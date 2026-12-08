@@ -19,6 +19,8 @@ interface UseTerminalWsOpts {
    */
   active?: boolean
   isFocusTarget?: boolean
+  /** The agent running in this session (`useAgentStore.agentTypes`), read through a ref at each Shift+Enter. */
+  agentType?: string
   onReady: () => void
   onDisconnect: () => void
   onReconnect: () => void
@@ -40,7 +42,7 @@ export function canReconnectTerminal(hostId: string): boolean {
   return canAttachTerminal(hostId)
 }
 
-export function useTerminalWs({ wsUrl, termRef, fitAddonRef, containerRef, hostId, active = false, isFocusTarget = false, onReady, onDisconnect, onReconnect, getTicket }: UseTerminalWsOpts) {
+export function useTerminalWs({ wsUrl, termRef, fitAddonRef, containerRef, hostId, active = false, isFocusTarget = false, agentType, onReady, onDisconnect, onReconnect, getTicket }: UseTerminalWsOpts) {
   const connRef = useRef<ReturnType<typeof connectTerminal> | null>(null)
   const revealDelayRef = useRef(useUISettingsStore.getState().terminalRevealDelay)
 
@@ -50,12 +52,14 @@ export function useTerminalWs({ wsUrl, termRef, fitAddonRef, containerRef, hostI
   const onReconnectRef = useRef(onReconnect)
   const activeRef = useRef(active)
   const isFocusTargetRef = useRef(isFocusTarget)
+  const agentTypeRef = useRef(agentType)
   useEffect(() => {
     onReadyRef.current = onReady
     onDisconnectRef.current = onDisconnect
     onReconnectRef.current = onReconnect
     activeRef.current = active
     isFocusTargetRef.current = isFocusTarget
+    agentTypeRef.current = agentType
   })
 
   useEffect(() => {
@@ -125,8 +129,13 @@ export function useTerminalWs({ wsUrl, termRef, fitAddonRef, containerRef, hostI
     // --- Shift+Enter: send \n (line feed) instead of \r (carriage return) ---
     // Traditional terminals can't distinguish Shift+Enter from Enter (both
     // send \r). We intercept on the container in capture phase (before xterm.js
-    // handles it on the textarea) and send \n directly, which CC accepts as a
+    // handles it on the textarea) and send \n directly, which agents accept as a
     // newline insertion (same as Ctrl+J).
+    // Claude Code gets the \n as a bracketed paste instead: under tmux
+    // `extended-keys always` a bare \n reaches it as the key Ctrl+J, and its
+    // Ctrl+J newline keeps the space it owes after an [Image #N] chip, which
+    // then lands before the first character of the new line. A pasted \n, like
+    // a real Shift+Enter, does not.
     let shiftEnterHandled = false
     const handleShiftEnter = (ev: Event) => {
       const ke = ev as KeyboardEvent
@@ -134,7 +143,7 @@ export function useTerminalWs({ wsUrl, termRef, fitAddonRef, containerRef, hostI
         ke.stopPropagation()
         ke.preventDefault()
         shiftEnterHandled = true
-        conn.send('\n')
+        conn.send(agentTypeRef.current === 'cc' ? '\x1b[200~\n\x1b[201~' : '\n')
       }
     }
     container.addEventListener('keydown', handleShiftEnter, true)

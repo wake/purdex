@@ -39,6 +39,9 @@ export default function TerminalView({ wsUrl, visible = true, isFocusTarget = fa
   const handleDisconnect = useCallback(() => { setDisconnected(true) }, [])
   const handleReconnect = useCallback(() => { setDisconnected(false) }, [])
 
+  const ck = hostId && sessionCode ? compositeKey(hostId, sessionCode) : undefined
+  const agentType = useAgentStore((s) => ck ? s.agentTypes[ck] : undefined)
+
   const connRef = useTerminalWs({
     wsUrl,
     termRef,
@@ -47,6 +50,7 @@ export default function TerminalView({ wsUrl, visible = true, isFocusTarget = fa
     hostId,
     active: visible,
     isFocusTarget,
+    agentType,
     onReady: handleReady,
     onDisconnect: handleDisconnect,
     onReconnect: handleReconnect,
@@ -66,7 +70,6 @@ export default function TerminalView({ wsUrl, visible = true, isFocusTarget = fa
   // Drag-drop state
   const [isDragging, setIsDragging] = useState(false)
   const dragCounter = useRef(0)
-  const ck = hostId && sessionCode ? compositeKey(hostId, sessionCode) : undefined
   const agentStatus = useAgentStore((s) => ck ? s.statuses[ck] : undefined)
   const agentActive = agentStatus != null
   const t = useI18nStore((s) => s.t)
