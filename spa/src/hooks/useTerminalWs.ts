@@ -4,6 +4,8 @@ import type { FitAddon } from '@xterm/addon-fit'
 import { connectTerminal } from '../lib/ws'
 import { useHostStore } from '../stores/useHostStore'
 import { useUISettingsStore } from '../stores/useUISettingsStore'
+import { useAgentStore } from '../stores/useAgentStore'
+import { compositeKey } from '../lib/composite-key'
 import { canAttachTerminal } from '../lib/rebuild/attach-gate'
 
 interface UseTerminalWsOpts {
@@ -12,6 +14,8 @@ interface UseTerminalWsOpts {
   fitAddonRef: React.RefObject<FitAddon | null>
   containerRef: React.RefObject<HTMLDivElement | null>
   hostId?: string
+  /** With hostId, names the session whose agent type decides what Shift+Enter sends. */
+  sessionCode?: string
   /**
    * The pane's tab is on screen, and the pane is its tab's focus target (shell cleanup spec §8.2). reveal() is a
    * first-mount activation path, so it focuses the terminal only when both hold at reveal time. Read through refs,
@@ -19,8 +23,6 @@ interface UseTerminalWsOpts {
    */
   active?: boolean
   isFocusTarget?: boolean
-  /** The agent running in this session (`useAgentStore.agentTypes`), read through a ref at each Shift+Enter. */
-  agentType?: string
   onReady: () => void
   onDisconnect: () => void
   onReconnect: () => void
@@ -42,7 +44,7 @@ export function canReconnectTerminal(hostId: string): boolean {
   return canAttachTerminal(hostId)
 }
 
-export function useTerminalWs({ wsUrl, termRef, fitAddonRef, containerRef, hostId, active = false, isFocusTarget = false, agentType, onReady, onDisconnect, onReconnect, getTicket }: UseTerminalWsOpts) {
+export function useTerminalWs({ wsUrl, termRef, fitAddonRef, containerRef, hostId, sessionCode, active = false, isFocusTarget = false, onReady, onDisconnect, onReconnect, getTicket }: UseTerminalWsOpts) {
   const connRef = useRef<ReturnType<typeof connectTerminal> | null>(null)
   const revealDelayRef = useRef(useUISettingsStore.getState().terminalRevealDelay)
 
@@ -52,14 +54,12 @@ export function useTerminalWs({ wsUrl, termRef, fitAddonRef, containerRef, hostI
   const onReconnectRef = useRef(onReconnect)
   const activeRef = useRef(active)
   const isFocusTargetRef = useRef(isFocusTarget)
-  const agentTypeRef = useRef(agentType)
   useEffect(() => {
     onReadyRef.current = onReady
     onDisconnectRef.current = onDisconnect
     onReconnectRef.current = onReconnect
     activeRef.current = active
     isFocusTargetRef.current = isFocusTarget
-    agentTypeRef.current = agentType
   })
 
   useEffect(() => {
@@ -135,7 +135,14 @@ export function useTerminalWs({ wsUrl, termRef, fitAddonRef, containerRef, hostI
     // `extended-keys always` a bare \n reaches it as the key Ctrl+J, and its
     // Ctrl+J newline keeps the space it owes after an [Image #N] chip, which
     // then lands before the first character of the new line. A pasted \n, like
-    // a real Shift+Enter, does not.
+    // a real Shift+Enter, does not. The agent type is read from the store at
+    // the keypress, so a session that just started or ended CC is never a
+    // render behind.
+    // shortcut: the agent type is per tmux session, not per pane, so a shell or
+    // editor pane beside a CC pane gets the pasted \n too (#4010); upgrade when
+    // the daemon reports the active pane's agent.
+    const inClaudeCode = () => !!hostId && !!sessionCode
+      && useAgentStore.getState().agentTypes[compositeKey(hostId, sessionCode)] === 'cc'
     let shiftEnterHandled = false
     const handleShiftEnter = (ev: Event) => {
       const ke = ev as KeyboardEvent
@@ -143,7 +150,7 @@ export function useTerminalWs({ wsUrl, termRef, fitAddonRef, containerRef, hostI
         ke.stopPropagation()
         ke.preventDefault()
         shiftEnterHandled = true
-        conn.send(agentTypeRef.current === 'cc' ? '\x1b[200~\n\x1b[201~' : '\n')
+        conn.send(inClaudeCode() ? '\x1b[200~\n\x1b[201~' : '\n')
       }
     }
     container.addEventListener('keydown', handleShiftEnter, true)
@@ -178,7 +185,7 @@ export function useTerminalWs({ wsUrl, termRef, fitAddonRef, containerRef, hostI
       conn.close()
       connRef.current = null
     }
-  // Other deps (containerRef, fitAddonRef, getTicket, hostId, termRef) are stable refs or
+  // Other deps (containerRef, fitAddonRef, getTicket, hostId, sessionCode, termRef) are stable refs or
   // props captured once at mount; callbacks stabilized via refs above.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wsUrl, attachAllowed, hostKnown])
