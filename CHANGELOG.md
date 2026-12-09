@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.0.0-alpha.786] - 2026-12-09
+
+> **終端機分頁裡，圖片之後換行不再多出一格空白。** 只改 SPA：**打包 Mac App，在 App 的「設定 → 開發」更新即可**。daemon、mod、wwd 都沒改：不部署 daemon、不跑 `pdx setup`、不重裝 wwd。依賴沒變。
+
+### Fixed
+
+- **Claude Code 終端機裡，拖曳上傳圖片後換行，新的一行開頭多一格空白（#4009）**：一行結尾出現 `[Image #N]` 之後按 Shift+Enter 換行，再打第一個字（數字或中文都一樣），行首會多出一格半形空白，每次都要手動刪。原因是 Claude Code 在圖片標記後面記著「下一個字前補一格空白」；Purdex 的 Shift+Enter 送的是 Ctrl+J，tmux 開了 `extended-keys always` 時會把它當成按鍵交給 Claude Code，而 Claude Code 用 Ctrl+J 換行時不會清掉那格待補的空白。現在在 Claude Code 的 session 裡，Shift+Enter 改把換行當成「貼上」送出，Claude Code 收到的是字面的換行，那格空白不會再落到下一行。其他 agent（codex、opencode）與一般 shell 的 Shift+Enter 不變。
+
+### Follow-up issues
+
+- 「是不是 Claude Code」是以整個 tmux session 判斷的。同一個 session 切成多個 pane 時，Claude Code 旁邊的 shell／編輯器 pane 按 Shift+Enter 也會收到貼上的換行（shell 會插入換行而不執行）。追蹤在 #4010。
+
 ## [1.0.0-alpha.785] - 2026-11-13
 
 > **daemon 會自動清掉工作目錄已經不在的 codex broker。** 只改 daemon：部署新 binary、重啟兩台即可，**不用跑 `pdx setup`**（mod 沒改）。SPA、wwd 都沒改：不打包 Mac App、不重裝 wwd。依賴沒變。
