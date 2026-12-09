@@ -45,6 +45,7 @@ export default function TerminalView({ wsUrl, visible = true, isFocusTarget = fa
     fitAddonRef,
     containerRef,
     hostId,
+    sessionCode,
     active: visible,
     isFocusTarget,
     onReady: handleReady,
