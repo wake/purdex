@@ -21,7 +21,8 @@ import (
 //
 //   - PreToolUse/AskUserQuestion, PermissionRequest (forwarded ungated by
 //     `pdx hook`): open a hook row flagged terminal_only when the session's
-//     mod has not said hello and someone remote is connected; the answer to
+//     mod has not said hello and someone remote can answer (connected, or a
+//     device registered for push); the answer to
 //     the hook is {} either way, so the native dialog shows at once.
 //   - PostToolUse, PostToolUseFailure, Stop, UserPromptSubmit, SessionEnd
 //     (forwarded only while the session's HookAsksDir flag exists): close

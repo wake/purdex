@@ -113,3 +113,13 @@ type AskReportRequest struct {
 	ToolUseID string `json:"tool_use_id,omitempty"`
 	Since     int64  `json:"since,omitempty"`
 }
+
+// PushRespondersKey is the service-registry key under which the push module publishes the push half of "can anyone remote
+// answer a hook row now" (spec §6.6 step 1): a phone in a pocket holds no WebSocket, but it is told of the ask by a push and
+// answers once it connects — only if the row was opened.
+const PushRespondersKey = "push.responders"
+
+// PushResponders is the value under PushRespondersKey.
+type PushResponders interface {
+	AnyDevice() bool // push is up and at least one device is registered for it
+}
