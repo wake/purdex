@@ -804,7 +804,8 @@ async function startReporter($, e) {
   startTeam($)
 }
 
-// sessionSwitch follows a /clear or a resume: the process goes on under a new session id,
+// sessionSwitch follows a /clear, a resume or a /branch (SessionEnd{resume}, then SessionStart{source:'fork'}): the process
+// goes on under a new session id,
 // in the same stream, its seq and heartbeat going on; the old conversation's mirror is gone.
 // The cwd and the background tasks stay (same process: the tasks run on; the next
 // classic.Stop refreshes them). It ends the pause session.end began, whatever happens here.
@@ -1272,7 +1273,7 @@ export function registerEvents(on) {
   on('session.start', { isInteractive: true }, onSessionStart).catch(($, e, next) => next(e))
   on('turn.start', { turnId: /^/ }, onTurnStart).catch(($, e, next) => next(e))
   on('turn.complete', { turnId: /^/ }, onTurnComplete).catch(($, e, next) => next(e))
-  on('classic.SessionStart', { source: ['clear', 'resume'] }, onSessionSwitch).catch(($, e, next) => next(e))
+  on('classic.SessionStart', { source: ['clear', 'resume', 'fork'] }, onSessionSwitch).catch(($, e, next) => next(e))
   on('session.compact', { trigger: /^/ }, onCompact).catch(($, e, next) => next(e))
   on('prompt.submit', { text: /^/ }, onPromptHold).catch(($, e, next) => {
     // The engine hands a failure of register.js's own prompt hold (beneath this one) to this outermost catch too.

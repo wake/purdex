@@ -508,6 +508,22 @@ test('between session.end{clear} and session.switch no heartbeat goes out; after
   expect(ofType(w, 'heartbeat')[0].data).toEqual({ asks: [], compacting: false, agents: [], error: false })
 })
 
+// /branch: Claude Code ends the session with reason 'resume' and starts the fork with source 'fork', in the same process.
+// Mutation gate: 'fork' not matched as a switch → the pause session.end began never ends: no session.switch, no heartbeat
+// again, the old sid for good (the daemon then finds no owner for the new session: no_owner_yet).
+test('a /branch (SessionEnd{resume}, SessionStart{fork}) is a switch: the heartbeat goes on under the new sid', async ($, on) => {
+  const w = evWorld(on)
+  await start($, w)
+  await end($, 'resume', SID1)
+  w.sid = SID2
+  await $.classic.SessionStart({ source: 'fork' } as any)
+  await w.clock.advance(10_150)
+  expect(evs(w).map((x) => [x.type, x.sid])).toEqual([
+    ['session.start', SID1], ['session.end', SID1], ['session.switch', SID2], ['heartbeat', SID2],
+  ])
+  expect(ofType(w, 'session.switch')[0].data).toEqual({ prev_sid: SID1, source: 'fork' })
+})
+
 // Mutation gate: the switch reported only after a next(e) that resolved → no session.switch
 // and the heartbeat stays silent for good.
 test('a SessionStart that fails beneath still ends the switch: the heartbeat goes on under the new sid', async ($, on) => {
