@@ -72,6 +72,29 @@ func TestAskBegin_NoRespondersOpensNothing(t *testing.T) {
 	f.sub = f.core.Events.AddTestSubscriber() // for the fixture's Cleanup
 }
 
+type fakePushResponders struct{ any bool }
+
+func (p *fakePushResponders) AnyDevice() bool { return p.any }
+
+// The push half of the responders: with nobody connected, a device registered for push still gets the row (the phone the
+// push wakes must find a card); a push side with no device changes nothing (drop pushResponder from anyResponder ⇒ red).
+func TestAskBegin_PushDeviceIsAResponderWithNobodyConnected(t *testing.T) {
+	f := newFixture(t)
+	f.core.Events.RemoveTestSubscriber(f.sub)
+	p := &fakePushResponders{}
+	f.core.Registry.Register(team.PushRespondersKey, team.PushResponders(p))
+	code, body := f.do(http.MethodPost, "/api/ask/begin", askBeginBody("sid-1", "toolu_1"))
+	if code != http.StatusConflict || decodeErr(t, body).Error != team.ErrNoResponders {
+		t.Fatalf("begin with no device = %d %s", code, body)
+	}
+	p.any = true
+	id := f.askBegin("toolu_1")
+	if a, ok, err := f.m.store.Get(id); err != nil || !ok || a.State != team.StateOpen {
+		t.Fatalf("row = %+v ok=%v err=%v", a, ok, err)
+	}
+	f.sub = f.core.Events.AddTestSubscriber() // for the fixture's Cleanup
+}
+
 func TestAskBegin_OpensRowWithNoDeadlineAndBroadcasts(t *testing.T) {
 	f := newFixture(t)
 	id := f.askBegin("toolu_1")

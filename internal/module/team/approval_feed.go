@@ -118,9 +118,9 @@ func (m *Module) HoldResponder() (release func()) {
 }
 
 // anyResponder is whether anyone remote could answer a terminal-only row now: a connected host-events subscriber (or
-// whatever m.responders adds) or a held responder.
+// whatever m.responders adds), a held responder, or a device registered for push (pushResponder).
 func (m *Module) anyResponder() bool {
-	return m.responderHolds.Load() > 0 || m.responders.Any()
+	return m.responderHolds.Load() > 0 || m.responders.Any() || m.pushResponder()
 }
 
 func sameSession(a, b string) bool { return a != "" && a == b } // exact: session ids are opaque
