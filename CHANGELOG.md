@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.0.0-alpha.788] - 2026-12-12
+
+> **`/branch` 之後，手機與 Mac App 送不出訊息、也停不了的問題修好了。** 只改 mod（內嵌在 pdx 裡）：部署新 binary、重啟兩台，**並跑 `pdx setup`**（會重載所有 session 的 mod；已經卡住的 session 重載後恢復）。SPA、wwd 都沒改：不打包 Mac App、不重裝 wwd。依賴沒變。
+
+### Fixed
+
+- **Claude Code 的 session 做過 `/branch` 之後，從 App 送訊息在 session 忙碌時一律被退回 `no_owner_yet`，停止鈕也沒有作用（#4015）**：`/branch` 時 Claude Code 在同一個行程裡先發 `SessionEnd{reason:"resume"}`、再發 `SessionStart{source:"fork"}`，對話 id 換新。mod 在前者暫停心跳，等「換對話」的 `SessionStart` 來解除，但只認 `clear` 與 `resume`，`fork` 不在裡面：暫停永遠不結束，心跳不再送出、回報仍掛在舊 id，daemon 用新 id 找不到這個 session 的 mod。現在 `fork` 也當成換對話處理。已在 Claude Code 2.1.337 重現並確認。
+
+### Follow-up issues
+
+- 換對話的來源是白名單：Claude Code 之後若新增別的來源值，會再卡一次。較耐用的做法是暫停期間任何 `SessionStart` 都解除暫停。
+- mod 自己的測試套件（`pdx test mod-hooks`）有 4 個測試在 main 上就失敗（`tool.check ask then tool.end clears the ask`、`a fetch that throws never changes the engine's result`、`a question ask is not approved by a render`、`the render hook returns next(e) unchanged`），與這版無關，待查。
+- mlab 的 wwd 裝前端依賴失敗（`ERR_PNPM_IGNORED_BUILDS`），`spa-full` 跑不起來。
+
 ## [1.0.0-alpha.787] - 2026-12-12
 
 > **沒有任何 client 連線時的提問，現在也會開提問卡並送提問推播。** 只改 daemon：部署新 binary、重啟兩台即可，**不用跑 `pdx setup`**（mod 沒改）。SPA、wwd 都沒改：不打包 Mac App、不重裝 wwd。依賴沒變。
