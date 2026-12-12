@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "purdex",
-  "version": "1.0.0-alpha.787",
+  "version": "1.0.0-alpha.788",
   "license": "MIT",
   "main": "out/main/index.mjs",
   "scripts": {
