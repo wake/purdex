@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.0.0-alpha.787] - 2026-12-12
+
+> **沒有任何 client 連線時的提問，現在也會開提問卡並送提問推播。** 只改 daemon：部署新 binary、重啟兩台即可，**不用跑 `pdx setup`**（mod 沒改）。SPA、wwd 都沒改：不打包 Mac App、不重裝 wwd。依賴沒變。
+
+### Fixed
+
+- **手機沒開著 Purdex、Mac App 也沒連線時，agent 的提問（AskUserQuestion）不開提問卡，之後打開手機也看不到，要切回終端機才看得到（#4013）**：daemon 判斷「現在有沒有人能回答」時只算連著的 client（host-events 訂閱者、開著的對話頁）。沒人連線就回 `no_responders`，不開申請，只剩終端機的原生選擇框。現在登記了推播的裝置也算能回答的人：申請照開、提問推播照送，手機一連上就有卡片。mlab 近兩週主對話 23 次提問裡有 2 次是這個情況。
+
+### Changed
+
+- **沒人連線時的提問改走提問專屬的推播**：以前這時收到的是一般的「等你回應」推播，會受手機的靜音與分頁設定過濾；現在和「Mac 連著但人不在」時一樣，送給所有登記的裝置。
+- **沒有 mod 的 session（Codex、safe mode）在沒人連線時也會開唯讀的申請**：不跳通知，但算進 badge 數字，關閉時多一次靜默的 badge 更新。
+
+### Follow-up issues
+
+- daemon 剛啟動、push 模組還沒登記進 registry 的極短時間內，提問仍會被當成沒人能回答。
+- 沒有在「沒人連線」的情境下實機驗證；#4013 的 review 是一輪 subagent，不是 codex 兩輪。
+
 ## [1.0.0-alpha.786] - 2026-12-09
 
 > **終端機分頁裡，圖片之後換行不再多出一格空白。** 只改 SPA：**打包 Mac App，在 App 的「設定 → 開發」更新即可**。daemon、mod、wwd 都沒改：不部署 daemon、不跑 `pdx setup`、不重裝 wwd。依賴沒變。
