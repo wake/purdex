@@ -180,7 +180,8 @@ describe('useExecutionListStore', () => {
     expect(kinds).toEqual([...SITE_STREAM_KINDS])
     // peer_message (Nexen v0.20.0): a peer-created turn publishes it instead of
     // execution.message_accepted, and it changes turn_count on the row.
-    for (const k of ['execution.running', 'execution.terminal', 'permission.requested', 'permission.resolved', 'tool_use', 'task_end', 'execution.archived', 'result', 'peer_message']) {
+    // execution.state_changed (Nexen v0.23.0): the row's running -> idle, which no other kind announces.
+    for (const k of ['execution.running', 'execution.terminal', 'permission.requested', 'permission.resolved', 'tool_use', 'task_end', 'execution.archived', 'result', 'peer_message', 'execution.state_changed']) {
       expect(kinds).toContain(k)
     }
     for (const k of ['stream_event', 'stream_snapshot', 'lease.renewed', 'assistant', 'user', 'system', 'rate_limit_event', 'control_request']) {
