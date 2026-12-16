@@ -54,8 +54,11 @@ var triggerKinds = map[string]bool{
 	// The peer equivalent of message_accepted (Nexen v0.20.0): a turn a
 	// peer creates publishes peer_message instead of it, and changes the
 	// same row fields (turn_count).
-	"peer_message":           true,
-	"execution.turn_stalled": true, "execution.turn_orphaned": true, "execution.terminated": true,
+	"peer_message": true,
+	// Nexen v0.23.0 (nexen#162): committed with the row's running -> idle,
+	// so the read it triggers sees that idle (or whatever followed it).
+	"execution.state_changed": true,
+	"execution.turn_stalled":  true, "execution.turn_orphaned": true, "execution.terminated": true,
 	"execution.archived": true, "execution.unarchived": true, "execution.title_changed": true,
 	"execution.observer_attached": true, "execution.observer_detached": true,
 	"execution.credential_repaired": true,
