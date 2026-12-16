@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.0.0-alpha.789] - 2026-12-16
+
+> **內嵌的 Nexen 升到 v0.23.0：送訊息可以帶冪等鍵，執行轉成閒置時會發事件。** 這是替 Aigora v2 的「頻道 agent」連接器準備的，Purdex 自己的畫面沒有可見的變化。改了 daemon 與 SPA：部署新 binary、重啟兩台，**不用跑 `pdx setup`**（mod 沒改）。SPA 只多一行事件白名單，下次打包 Mac App 時帶上即可，不必為這版單獨打包。wwd 沒改，不重裝。依賴：Nexen v0.22.1 → v0.23.0；Nexen 的 DB schema 仍是 v6，新表在啟動時自動補建，不必刪 DB，也沒有新設定。
+
+### Added
+
+- **`POST /api/nex/v1/executions/{id}/messages` 接受選填的 `client_msg_id`（#4017，Nexen v0.23.0）**：同一個執行內用同一把鍵重送，回的是原本那一輪（`duplicate: true`、`turn_state`），不會再建一輪；`delivery` 是那一輪現在的狀態。呼叫端在「送出後、收到回應前」當掉，重啟後可以用原鍵查有沒有送到。偵測看 `GET /api/nex/v1/capabilities` 的 `send.client_msg_id`。
+- **新事件 `execution.state_changed`（#4017，Nexen v0.23.0，nexen#162）**：執行的列從 running 轉成 idle 時，在同一個交易裡寫下這筆事件，內容是 `{from, to, turn_id?}`。收到後重讀，讀到的是 idle 或之後的狀態。後面還排著訊息、或致命結束時不發。
+
+### Changed
+
+- **daemon 在 `execution.state_changed` 到的時候重讀那一列**：以前只能在 `execution.terminal` 之後隔 150 ms、600 ms、2 s 各補讀一次去等列變成 idle。補讀還留著，但新事件會先到，補讀在第一次讀到非 running 時就結束。
+- **SPA 的站台級事件請求多帶這個 kind**：沒有列表差量的主機靠它刷新列表。pane 收到它只會重抓摘要，不顯示成訊息，也不當成輪次結束。
+
+### Follow-up issues
+
+- 補讀已經多餘，可以刪掉（#4018）。
+- `event-reducer.ts`、`execution-list-effects.ts`、`projector.go` 三個檔案偏大（#4019）。
+- Purdex 自己送訊息時還沒有帶 `client_msg_id`。
+
 ## [1.0.0-alpha.788] - 2026-12-12
 
 > **`/branch` 之後，手機與 Mac App 送不出訊息、也停不了的問題修好了。** 只改 mod（內嵌在 pdx 裡）：部署新 binary、重啟兩台，**並跑 `pdx setup`**（會重載所有 session 的 mod；已經卡住的 session 重載後恢復）。SPA、wwd 都沒改：不打包 Mac App、不重裝 wwd。依賴沒變。
