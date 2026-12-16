@@ -258,6 +258,14 @@ describe('applyDurableEvent', () => {
     expect(s.summaryStale).toBe(true)
   })
 
+  it('execution.state_changed (Nexen v0.23.0) only asks for the summary again: not a message, not a turn end', () => {
+    const base: ExecutionState = { ...defaultExecutionState(), turnLive: true }
+    const s = applyDurableEvent(base, ev(1, 'execution.state_changed', { from: 'running', to: 'idle', turn_id: 't' }))
+    expect(s.messages).toEqual([])
+    expect(s.summaryStale).toBe(true)
+    expect(s.turnLive).toBe(true)
+  })
+
   it('ignores events with a non-finite seq', () => {
     const s = defaultExecutionState()
     expect(applyDurableEvent(s, { ...ev(0, 'assistant'), seq: Number.NaN })).toBe(s)

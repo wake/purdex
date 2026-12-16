@@ -36,6 +36,8 @@ export const WALK_DEADLINE_MS = 60_000
  * `execution.message_accepted`, so a peer wake must refresh the list too; its
  * site-wide frame is stripped to msg_id / template_version / turn_id and only
  * refreshes — it never reaches a pane's reducer (peer mailbox spec §7).
+ * `execution.state_changed` (Nexen v0.23.0) is the row going running -> idle,
+ * which no other kind announces (`execution.terminal` is published before it).
  * Review this list when re-pinning Nexen.
  */
 export const SITE_STREAM_KINDS = [
@@ -43,6 +45,8 @@ export const SITE_STREAM_KINDS = [
   'execution.rejected',
   'execution.running',
   'execution.terminal',
+  // v0.23.0: committed with the row's running -> idle.
+  'execution.state_changed',
   'execution.interrupted',
   'execution.error',
   'execution.message_accepted',

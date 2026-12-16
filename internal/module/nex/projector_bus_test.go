@@ -24,7 +24,8 @@ func publish(b *bus.Bus, id, kind string) {
 }
 
 // specTriggers is §3.2's trigger list, spelled out, plus peer_message
-// (Nexen v0.20.0), which the list predates.
+// (Nexen v0.20.0) and execution.state_changed (v0.23.0), which the list
+// predates.
 var specTriggers = []string{
 	"execution.delegated", "execution.rejected", "execution.running", "execution.terminal",
 	"execution.interrupted", "execution.error", "execution.message_accepted", "execution.interrupt_requested",
@@ -32,7 +33,7 @@ var specTriggers = []string{
 	"execution.unarchived", "execution.title_changed", "execution.observer_attached", "execution.observer_detached",
 	"execution.credential_repaired", "permission.requested", "permission.resolved", "tool_use", "tool_result",
 	"task_start", "task_end", "result", "lease.acquired", "lease.released", "lease.renewed",
-	"peer_message",
+	"peer_message", "execution.state_changed",
 }
 
 // notRowChanges are the durable kinds Nexen declares (execution.EventKinds)
