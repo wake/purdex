@@ -22,8 +22,9 @@ export function ChangeRow({ file, expanded, onToggle, children }: { file: GitFil
       <button type="button" aria-expanded={expanded} onClick={onToggle} title={file.old_path ? `${file.old_path} → ${file.path}` : file.path} className="flex w-full cursor-pointer items-center gap-2 px-1 py-1 text-left text-xs hover:bg-surface-hover">
         <span title={t(`changes.status.${file.status}`)} className={`flex shrink-0 ${tone}`}><Icon size={14} /></span>
         <span className="flex min-w-0 flex-1 text-text-primary">
+          {/* the folder gives way first, all of it; the name is cut, at its end, only when it is wider than the row */}
           {cut > 0 && <span dir="rtl" className="truncate text-left"><bdi>{file.path.slice(0, cut)}</bdi></span>}
-          <span className="shrink-0">{file.path.slice(cut)}</span>
+          <span className="max-w-full shrink-0 truncate">{file.path.slice(cut)}</span>
         </span>
         {file.added !== null && file.removed !== null && (
           <span className="shrink-0 tabular-nums">

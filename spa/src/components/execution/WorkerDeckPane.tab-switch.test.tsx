@@ -27,8 +27,12 @@ import { clearAllChanges } from '../../lib/git-review/changes-memory'
 import { useI18nStore } from '../../stores/useI18nStore'
 import * as api from '../../lib/nex/nex-api'
 import * as lease from '../../hooks/useExecutionLease'
+import * as hostApi from '../../lib/host-api'
+import { useHostStore } from '../../stores/useHostStore'
+import { clearHostQuotaState } from '../../hooks/useHostQuota'
 
-vi.mock('../../lib/nex/nex-api', () => ({ sendMessage: vi.fn(), interruptExecution: vi.fn(), terminateExecution: vi.fn(), releaseLease: vi.fn(), uploadWorkerFile: vi.fn(), fetchExecutionPrelude: vi.fn(), listExecutions: vi.fn(), answerPermission: vi.fn(), fetchNexHost: vi.fn(() => new Promise(() => {})) }))
+vi.mock('../../lib/nex/nex-api', () => ({ sendMessage: vi.fn(), interruptExecution: vi.fn(), terminateExecution: vi.fn(), releaseLease: vi.fn(), uploadWorkerFile: vi.fn(), fetchExecutionPrelude: vi.fn(), listExecutions: vi.fn(), answerPermission: vi.fn() }))
+vi.mock('../../lib/host-api', async (orig) => ({ ...(await orig<typeof import('../../lib/host-api')>()), hostFetch: vi.fn() }))
 const gitStatus = vi.hoisted(() => vi.fn())
 const gitFile = vi.hoisted(() => vi.fn())
 vi.mock('../../lib/git-review/api', () => ({ fetchGitStatus: gitStatus, fetchGitFile: gitFile }))
@@ -56,6 +60,7 @@ const box = () => screen.getByRole('textbox') as HTMLTextAreaElement
 const realEnsure = useNexHostStore.getState().ensure
 
 beforeEach(() => {
+  clearHostQuotaState()
   cleanup(); clearAllChanges(); gitStatus.mockReset().mockReturnValue(new Promise(() => {})); clearModuleRegistry(); clearAllPanels(); clearAllSendQueues(); clearAllAdapters(); clearAllWorkerLeases(); clearAllDrafts(); clearAllWorkerDrafts(); clearAllPermissionCards()
   vi.mocked(api.sendMessage).mockReset().mockResolvedValue({} as never)
   registerModule({ id: 'nex', name: 'Nex', panes: [{ kind: 'execution', component: DeckRenderer }] })
@@ -183,6 +188,19 @@ describe('the worker deck\'s permission card across tab switches', () => {
     rerender(<TabContent activeTab={execTab} allTabs={all} />)
     expect(screen.queryByTestId('permission-card')).toBeNull()
     expect(permissionCardCount()).toBe(0)
+  })
+  it('the quota tag is there the moment the pane comes back, and coming back inside 10 minutes sends no request', async () => {
+    const claude = { provider: 'claude', account_id: 'a', state: 'ok', windows: [{ kind: '5h', minutes: 300, percent_used: 41, at: 1 }] }
+    vi.mocked(hostApi.hostFetch).mockReset().mockImplementation(async () => new Response(JSON.stringify({ readings: [claude] })))
+    useHostStore.setState({ hosts: { [H]: { id: H, name: 'h', ip: '1.2.3.4', port: 7860, order: 0 } }, runtime: { [H]: { status: 'connected' } } } as never)
+    useNexHostStore.setState({ byHost: { [H]: { phase: 'ready', capabilities: {}, daemonCapabilities: ['quota.v1'] } } } as never)
+    const { rerender } = render(<TabContent activeTab={execTab} allTabs={all} />)
+    expect(await screen.findByTestId('status-seg-usage-five-hour')).toHaveTextContent('59%')
+    rerender(<TabContent activeTab={dashTab} allTabs={all} />)
+    expect(screen.queryByTestId('status-seg-usage-five-hour')).toBeNull()
+    rerender(<TabContent activeTab={execTab} allTabs={all} />)
+    expect(screen.getByTestId('status-seg-usage-five-hour')).toHaveTextContent('59%') // no await: the numbers were kept
+    expect(hostApi.hostFetch).toHaveBeenCalledTimes(1)
   })
 })
 

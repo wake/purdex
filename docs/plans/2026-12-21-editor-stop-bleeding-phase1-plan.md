@@ -19,7 +19,7 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §5。本檔只寫�
 
 ## PR 1a：daemon
 
-做完量過超過 800 行，拆成三張，停在任何一張都不比現在差：**1a1**＝1a-1～1a-3（寫入仍是就地覆寫）；**1a2**＝1a-4 原子寫入＋1a-5 改名；**1a3**＝1a-4b 就地覆寫的備份與還原。
+做完量過超過 800 行，拆成三張，停在任何一張都不比現在差：**1a1**＝1a-1～1a-3（寫入仍是就地覆寫）；**1a2**＝1a-4 原子寫入；**1a3**＝1a-5 改名＋1a-4b 就地覆寫的備份與還原。改名的程式已寫好，在本地分支 `editor-1a2-with-rename` 的 `65ae20ddc`；把資料夾搬進自己底下會得到「不支援」的誤導訊息，一起修。
 
 1a2、1a3 要補的（我讀 diff 找到的）：
 - 暫存檔名只用 `.pdx-<隨機>`，不含原檔名：檔名接近系統上限時會存不了檔。
@@ -29,7 +29,8 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §5。本檔只寫�
 - 還原掃描：沒有 `meta.json` 的備份代表原檔還沒被動過（它最後才寫），直接刪掉。
 - 沒帶 `expect` 時以 `O_WRONLY` 打開（只能寫不能讀的檔案照舊存得了）。需要讀原內容的步驟（複製 xattr、備份）讀不到時：沒帶 `expect` 且無法備份，就維持 1a1 的直接覆寫，不拒絕。
 - 用這裡的失敗注入點補一個「關檔失敗就不回報成功」的測試；1a1 有做檢查但沒有測試。
-- 寫入結果一律從寫入的那個 fd 取，暫存檔的 fd 留到 `rename` 之後。
+- 寫入結果：就地覆寫從那個 fd 取；換檔的在 `rename` 之前就寫完、關檔並檢查，之後以路徑核對裝置、inode、大小、mtime 都相同才採用新戳記，否則回舊戳記，讓用戶端再看一次。
+- 不支援「不覆蓋改名」的磁碟上新增檔案失敗時，不依檔名刪除半成品：那時路徑可能已是別人的檔案。
 
 **1a-1 戳記與讀取標頭。** `stamp.go`＋`stamp_darwin.go`（`Ctimespec`）／`stamp_linux.go`（`Ctim`）：`<mtime ns>-<ctime ns>-<size>`。read 在讀之前對同一個 fd 取戳記；`head`、`full` 不帶標頭。`stat` 跟隨連結（維持 `os.Stat`）並加 `stamp`。CORS 加 `Access-Control-Expose-Headers`。
 
@@ -58,6 +59,7 @@ daemon 自己把父目錄改名、同時又在寫裡面的檔案：不另加父�
 
 ## PR 1b1：SPA 基準與排隊
 
+- 409 `changed`／`missing` 也會出現在沒帶 `expect` 的寫入：新增檔案時別的行程剛好先建了同名檔（以前是直接寫過去）。所有寫檔呼叫端都要有看得懂的訊息，並有測試（lead 核對 #4040 時提醒）。
 - `lib/fs-backend.ts` 加 `SupportsSafeWrite` 與 `supportsSafeWrite`；daemon 後端實作，兩處轉送。沒有標頭 → `meta: null`。
 - **沿用 `lastStat` 這個欄位名**，型別擴成 `{ mtime; size; stamp?; sha256? }`。spec 的 `base` 只是改名，會動到十幾個測試檔而沒有好處；spec 同步更正。
 - 載入改用 `readWithMeta`，基準與內容來自同一次讀取（A4）。沒有能力的後端改成**先 stat 再 read**：中間被改時基準是舊的，之後一定會偵測到。
@@ -93,3 +95,4 @@ daemon 自己把父目錄改名、同時又在寫裡面的檔案：不另加父�
 ## 進度
 
 - plan＋spec 審查：codex `task-mxwqelxo-a60zh0`（4 critical、7 important）。照改 C1、C2、I2、I4～I7；C4 用固定順序取代雙向確認；I1、I3 加上換檔前重驗，剩餘空窗是 spec 寫明的極限；C3 接受。
+- 1a1：#4040 已合併（`282833e2f`）。

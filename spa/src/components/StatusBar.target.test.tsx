@@ -14,10 +14,10 @@ import { compositeKey } from '../lib/composite-key'
 import { HOST_ID, GEN, cwdRefresh, setupStores, makeTab } from './StatusBar.test-helpers'
 
 vi.mock('../lib/copy-text', () => ({ copyText: vi.fn(async () => {}) }))
-// The worker bar reads the host quota through `fetchNexHost`; no test here may reach a real network.
-vi.mock('../lib/nex/nex-api', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../lib/nex/nex-api')>()
-  return { ...actual, fetchNexHost: vi.fn(async () => ({ active_account: 'a', quota: { five_hour_pct: 41, seven_day_pct: 72, resets_at: 0, source: 'usage_api' } })) }
+// The host's daemon readings: Claude 5h 41% used, 7d 72% used.
+vi.mock('../hooks/useHostQuota', () => {
+  const readings = [{ provider: 'claude', account_id: 'a', state: 'ok', balances: [], windows: [{ kind: '5h', minutes: 300, percent_used: 41, at: 1 }, { kind: '7d', minutes: 10080, percent_used: 72, at: 1 }] }]
+  return { useHostQuota: () => readings }
 })
 
 beforeEach(() => {
@@ -73,14 +73,14 @@ describe('StatusBar status target pane', () => {
   it('a worker pane shows the host quota, and a terminal beside it does not leak ccStatus into it', async () => {
     render(<StatusBar activeTab={splitTab('t1', { id: 'term', content: plainTerminal }, { id: 'w', content: workerContent })} />)
     await act(async () => {})
-    expect(screen.getByTestId('status-seg-quota-five-hour').textContent).toBe('59%')
-    expect(screen.getByTestId('status-seg-quota-seven-day').textContent).toBe('28%')
+    expect(screen.getByTestId('status-seg-usage-five-hour').textContent).toBe('59%')
+    expect(screen.getByTestId('status-seg-usage-seven-day').textContent).toBe('28%')
     // Both are in the controls, ahead of the mode buttons.
     const controls = screen.getByTestId('status-controls')
-    const five = screen.getByTestId('status-seg-quota-five-hour')
+    const five = screen.getByTestId('status-seg-usage-five-hour')
     expect(controls.contains(five)).toBe(true)
     expect(five.compareDocumentPosition(screen.getByTestId('status-mode-buttons')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(screen.getByTestId('status-segments').querySelector('[data-testid^="status-seg-quota"]')).toBeNull()
+    expect(screen.getByTestId('status-segments').querySelector('[data-testid^="status-seg-usage"]')).toBeNull()
     expect(screen.queryByTestId('status-seg-usage-context')).toBeNull()
   })
 

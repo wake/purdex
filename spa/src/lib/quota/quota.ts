@@ -1,0 +1,88 @@
+// spa/src/lib/quota/quota.ts — what `GET /api/quota` serves (internal/quota/types.go), read defensively, and the rules the status
+// bar draws it by. Times (`resets_at`, `at`) are unix MILLISECONDS here (the statusLine's are seconds). Pure: `now` is a parameter.
+import { rolledOver, type UsageWindow } from '../usage-display'
+
+export interface QuotaWindow {
+  kind: string
+  label?: string
+  minutes?: number
+  percent_used: number
+  resets_at?: number
+  at?: number
+}
+
+export interface QuotaBalance { kind: string; used?: number; limit?: number; remaining?: number; currency?: string; unlimited?: boolean }
+
+export interface QuotaReading {
+  provider: string
+  account_id: string
+  label?: string
+  plan?: string
+  state: string
+  windows: QuotaWindow[]
+  balances: QuotaBalance[]
+  at?: number
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined)
+const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+
+function parseWindow(raw: unknown): QuotaWindow | null {
+  if (!isObj(raw)) return null
+  const pct = num(raw.percent_used)
+  if (pct === undefined) return null
+  return { kind: str(raw.kind) ?? 'other', label: str(raw.label), minutes: num(raw.minutes), percent_used: pct, resets_at: num(raw.resets_at), at: num(raw.at) }
+}
+
+function parseBalance(raw: unknown): QuotaBalance | null {
+  if (!isObj(raw) || !str(raw.kind)) return null
+  return { kind: raw.kind as string, used: num(raw.used), limit: num(raw.limit), remaining: num(raw.remaining), currency: str(raw.currency), unlimited: raw.unlimited === true }
+}
+
+/** The body's `readings`: a reading without provider / account_id is dropped, so is a window without a finite percent_used. */
+export function parseReadings(json: unknown): QuotaReading[] {
+  const list = isObj(json) && Array.isArray(json.readings) ? json.readings : []
+  const out: QuotaReading[] = []
+  for (const raw of list) {
+    if (!isObj(raw)) continue
+    const provider = str(raw.provider)
+    const account_id = str(raw.account_id)
+    if (!provider || !account_id) continue
+    out.push({
+      provider, account_id, label: str(raw.label), plan: str(raw.plan), state: str(raw.state) ?? 'ok', at: num(raw.at),
+      windows: (Array.isArray(raw.windows) ? raw.windows : []).map(parseWindow).filter((w): w is QuotaWindow => w !== null),
+      balances: (Array.isArray(raw.balances) ? raw.balances : []).map(parseBalance).filter((b): b is QuotaBalance => b !== null),
+    })
+  }
+  return out
+}
+
+/** The same key as the daemon's `sameWindow` (internal/quota/merge.go). */
+export const windowKey = (w: QuotaWindow): string => `${w.kind}\0${w.label ?? ''}\0${w.minutes ?? 0}`
+
+/** The window as the rings read it: used share and reset time, rolled over to 0% used once the reset has passed. */
+export function viewOf(w: QuotaWindow, now: number): UsageWindow {
+  return rolledOver({ pct: w.percent_used, resetsAtMs: w.resets_at && w.resets_at > 0 ? w.resets_at : null }, now)!
+}
+
+/** The window with the highest used share (after rollover); a tie goes to the later reset. */
+export function tightest(r: QuotaReading, now: number): { window: QuotaWindow; view: UsageWindow } | null {
+  let best: { window: QuotaWindow; view: UsageWindow } | null = null
+  for (const window of r.windows) {
+    const view = viewOf(window, now)
+    if (!best || view.pct > best.view.pct || (view.pct === best.view.pct && (view.resetsAtMs ?? -1) > (best.view.resetsAtMs ?? -1))) best = { window, view }
+  }
+  return best
+}
+
+const ORDER = ['claude', 'codex', 'gemini', 'grok']
+const rank = (p: string) => { const i = ORDER.indexOf(p); return i < 0 ? ORDER.length : i }
+
+/** One reading per provider that has any window: claude, codex, gemini, grok first, the rest alphabetical. */
+export function byProvider(readings: QuotaReading[]): QuotaReading[] {
+  const seen = new Set<string>()
+  return readings
+    .filter((r) => r.windows.length > 0 && !seen.has(r.provider) && seen.add(r.provider))
+    .sort((a, b) => rank(a.provider) - rank(b.provider) || (a.provider < b.provider ? -1 : a.provider > b.provider ? 1 : 0))
+}
