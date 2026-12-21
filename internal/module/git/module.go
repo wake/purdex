@@ -19,6 +19,7 @@ const (
 	maxRequests = 2               // requests that run git at the same time
 	slotWait    = 5 * time.Second // how long a request waits for one of them
 	reqDeadline = 10 * time.Second
+	maxSnaps    = 16 // statuses remembered for the file endpoint
 )
 
 var errBusy = errors.New("git: busy")
@@ -45,6 +46,13 @@ type Module struct {
 
 	mu      sync.Mutex
 	flights map[string]*flight
+	snaps   []snapshot // oldest first
+}
+
+// snapshot is what the latest status of a (root, scope) listed; the file endpoint reads only what it names (spec 3.3).
+type snapshot struct {
+	root, scope, rev string
+	files            map[string]file
 }
 
 // flight is one status being computed; whoever asks for the same (cwd, scope) meanwhile waits for it.
@@ -70,6 +78,7 @@ func (m *Module) Init(c *core.Core) error {
 func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/conversations/{provider}/{session_id}/git/status", m.handleStatus)
 	mux.HandleFunc("GET /api/conversations/{provider}/{session_id}/git/worktrees", m.handleWorktrees)
+	mux.HandleFunc("GET /api/conversations/{provider}/{session_id}/git/file", m.handleFile)
 }
 
 func (m *Module) Start(context.Context) error { return nil }
@@ -138,7 +147,44 @@ func (m *Module) runStatus(cwd, scope string) (*Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	return m.r.status(ctx, rp, scope)
+	st, err := m.r.status(ctx, rp, scope)
+	if err != nil {
+		return nil, err
+	}
+	sn := snapshot{root: rp.root, scope: scope, rev: st.Rev, files: make(map[string]file, len(st.Files))}
+	for _, f := range st.Files {
+		sn.files[f.Path] = *f
+	}
+	m.remember(sn)
+	return st, nil
+}
+
+func (m *Module) remember(sn snapshot) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.snaps[:0]
+	for _, o := range m.snaps {
+		if o.root != sn.root || o.scope != sn.scope {
+			kept = append(kept, o)
+		}
+	}
+	m.snaps = append(kept, sn)
+	if len(m.snaps) > maxSnaps {
+		m.snaps = m.snaps[len(m.snaps)-maxSnaps:]
+	}
+}
+
+// lookup finds a file of the remembered status with exactly this rev; anything else is stale.
+func (m *Module) lookup(root, scope, rev, path string) (file, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, sn := range m.snaps {
+		if sn.root == root && sn.scope == scope && sn.rev == rev {
+			f, ok := sn.files[path]
+			return f, ok
+		}
+	}
+	return file{}, false
 }
 
 func (m *Module) worktrees(ctx context.Context, cwd string) ([]worktree, error) {
@@ -152,4 +198,25 @@ func (m *Module) worktrees(ctx context.Context, cwd string) ([]worktree, error) 
 		return nil, err
 	}
 	return m.r.worktrees(rctx, &m.wt, rp)
+}
+
+// file serves one file of the latest status: root and rev must still be the current ones, and the path one the status listed.
+func (m *Module) file(ctx context.Context, cwd, scope, root, rev, path string) (*FileView, error) {
+	rctx, done, err := m.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	rp, err := m.r.openRepo(rctx, cwd)
+	if err != nil {
+		return nil, err
+	}
+	if root != rp.root {
+		return nil, errRootChanged
+	}
+	f, ok := m.lookup(root, scope, rev, path)
+	if !ok {
+		return nil, errStaleRev
+	}
+	return m.r.file(rctx, rp, rev, f)
 }
