@@ -23,6 +23,23 @@ describe('panelDocks', () => {
   })
 })
 
+describe('panelDocks for the changes view (60 %, never under 320, no upper limit)', () => {
+  it('docks from 899 px; the other contents are untouched', () => {
+    expect(panelDocks(898, 'changes')).toBe(false)
+    expect(panelDocks(899, 'changes')).toBe(true)
+    expect(panelDocks(700, 'changes')).toBe(false)
+    expect(panelDocks(700, 'chain')).toBe(true)
+    expect(panelDocks(680, 'changes')).toBe(false)
+    for (const bad of [null, 0, NaN]) expect(panelDocks(bad, 'changes')).toBe(false)
+    expect(panelDocks(3000, 'changes')).toBe(true)
+  })
+
+  it('a pane of 700 px lays the changes view over the chat and a step beside it', () => {
+    r(700, { panelKind: 'changes' })
+    expect(screen.getByTestId('session-split').dataset.mode).toBe('overlay')
+  })
+})
+
 describe('SessionSplit', () => {
   it('wide container: the panel sits beside the chat, no overlay', () => {
     r(700)

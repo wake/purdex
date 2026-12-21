@@ -97,3 +97,4 @@ daemon 自己把父目錄改名、同時又在寫裡面的檔案：不另加父�
 - plan＋spec 審查：codex `task-mxwqelxo-a60zh0`（4 critical、7 important）。照改 C1、C2、I2、I4～I7；C4 用固定順序取代雙向確認；I1、I3 加上換檔前重驗，剩餘空窗是 spec 寫明的極限；C3 接受。
 - 1a1：#4040 已合併（`282833e2f`）。
 - 1a2：#4045 已合併（`e2ad02f23`）。
+- 1a3：#4050 已合併（`dd7fd26af`）。

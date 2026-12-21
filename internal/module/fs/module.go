@@ -47,7 +47,11 @@ func (m *FsModule) RegisterRoutes(mux *http.ServeMux) {
 
 func (m *FsModule) Start(_ context.Context) error {
 	log.Println("[fs] endpoints enabled")
-	// Listed now, handled off the start path; records made after this belong to live saves.
+	// Listed now, handled off the start path; what is made after this belongs to live saves. No other process can be
+	// mid-save here: the daemon holds the data dir's pid lock before it starts any module.
+	if names := m.backupNames(); len(names) > 0 {
+		go m.recoverAll(names)
+	}
 	if names := m.tempNames(); len(names) > 0 {
 		go m.sweepTemps(names)
 	}

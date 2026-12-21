@@ -8,7 +8,8 @@ import { useI18nStore } from '../../stores/useI18nStore'
 import { ChangesPanel } from './ChangesPanel'
 
 const gitStatus = vi.hoisted(() => vi.fn())
-vi.mock('../../lib/git-review/api', () => ({ fetchGitStatus: gitStatus }))
+const gitFile = vi.hoisted(() => vi.fn())
+vi.mock('../../lib/git-review/api', () => ({ fetchGitStatus: gitStatus, fetchGitFile: gitFile }))
 
 const t = (k: string) => useI18nStore.getState().t(k)
 const BIND = conversationBinding('h', 's')
@@ -17,7 +18,7 @@ const status = (over: Partial<GitStatus> = {}): GitStatus => ({ root: '/r', bran
 const mount = () => render(<ChangesPanel paneKey="p" binding={BIND} visible status="idle" turns={[]} />)
 const rows = () => screen.queryAllByTestId('change-row')
 
-beforeEach(() => { cleanup(); clearAllChanges(); gitStatus.mockReset() })
+beforeEach(() => { cleanup(); clearAllChanges(); gitStatus.mockReset(); gitFile.mockReset().mockReturnValue(new Promise(() => {})) })
 
 describe('the file list', () => {
   it('a row per file: the status as a title, the path, +N −M; rename title carries the old path; null counts draw nothing', async () => {
@@ -32,7 +33,7 @@ describe('the file list', () => {
     expect(mod).toHaveTextContent('a/b/mod.go')
     expect(mod).toHaveTextContent('+3')
     expect(mod).toHaveTextContent('−1')
-    expect(ren).toHaveAttribute('title', 'old.go → new.go')
+    expect(within(ren).getByRole('button')).toHaveAttribute('title', 'old.go → new.go') // on the row, not on the diff under it
     expect(bin).not.toHaveTextContent(/[+−]\d/)
     for (const s of ['conflicted', 'deleted', 'added', 'renamed', 'untracked']) expect(screen.getAllByTitle(t(`changes.status.${s}`)).length).toBeGreaterThan(0)
   })
@@ -113,5 +114,42 @@ describe('errors', () => {
     const err = await screen.findByText(t('changes.error.busy'))
     expect(rows()).toHaveLength(1)
     expect(err.compareDocumentPosition(rows()[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+})
+
+describe('opening a file', () => {
+  const open = (name: string) => screen.getByRole('button', { name: new RegExp(name) })
+  it('a click opens it and asks for it, one at a time; the same row again closes it', async () => {
+    gitStatus.mockResolvedValue(status({ files: [f('a.go', 'modified'), f('b.go', 'added')] }))
+    mount()
+    await waitFor(() => expect(rows()).toHaveLength(2))
+    expect(open('a.go')).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(open('a.go'))
+    expect(open('a.go')).toHaveAttribute('aria-expanded', 'true')
+    expect(gitFile.mock.calls[0].slice(0, 3)).toEqual(['h', 's', { scope: 'uncommitted', root: '/r', rev: 'abcdef0123456789', path: 'a.go' }])
+    fireEvent.click(open('b.go'))
+    expect([open('a.go').getAttribute('aria-expanded'), open('b.go').getAttribute('aria-expanded')]).toEqual(['false', 'true'])
+    fireEvent.click(open('b.go'))
+    expect(open('b.go')).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('reading a file shows on the refresh button', async () => {
+    gitStatus.mockResolvedValue(status({ files: [f('a.go', 'modified')] }))
+    mount()
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    const btn = screen.getByRole('button', { name: t('changes.refresh') })
+    expect(btn).not.toHaveAttribute('aria-busy', 'true')
+    fireEvent.click(open('a.go'))
+    expect(btn).toHaveAttribute('aria-busy', 'true')
+  })
+
+  it('is still open when the panel is mounted again (the tab was switched away and back)', async () => {
+    gitStatus.mockResolvedValue(status({ files: [f('a.go', 'modified')] }))
+    mount()
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    fireEvent.click(open('a.go'))
+    cleanup()
+    mount()
+    expect(open('a.go')).toHaveAttribute('aria-expanded', 'true')
   })
 })
