@@ -15,6 +15,7 @@ type FsModule struct {
 	sessions session.SessionProvider
 	locks    keyedMutex // per resolved path: writes and renames
 	dataDir  string     // fs-recovery lives here; empty disables in-place overwrite
+	ops      fsOps      // failure-injection seams for tests
 	maxRead  int64      // read and decoded-write size limit; a field so tests can use small files
 }
 
