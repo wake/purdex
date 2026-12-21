@@ -280,3 +280,15 @@ func TestValidAgentID(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeSubagent_UpdatesRowIsProgressAgentText(t *testing.T) {
+	a := []opt{sidechain(), with("agentId", agentX), with("thinkingDisplay", "updates")}
+	file := joinLines(
+		userRow("s0", 1, "go", sidechain(), with("agentId", agentX), without("origin"), without("promptSource"), without("turnOrigin"), without("turnPosition")),
+		assistantThinking("s1", 2, "found it\n\n", 2, a...),
+	)
+	items, _, _ := NormalizeSubagent(bytes.NewReader(file), agentX)
+	if len(items) != 2 || items[1].AgentText == nil || !items[1].AgentText.Progress || items[1].AgentText.Markdown != "found it" {
+		t.Fatalf("items = %+v", items)
+	}
+}

@@ -83,6 +83,63 @@ func TestThinking_TextKept(t *testing.T) {
 	}
 }
 
+func progressRow(uuid string, sec float64, text string, durMS int) []byte {
+	return assistantThinking(uuid, sec, text, durMS, with("thinkingDisplay", "updates"))
+}
+
+func TestThinking_UpdatesTextIsProgressAgentText(t *testing.T) {
+	c := conv(t, userRow("u1", 1, "hi"), progressRow("a1", 2, "found it\n\n", 2))
+	it := c.Turns[0].Items[1]
+	a := it.AgentText
+	if a == nil || it.Thinking != nil || a.Markdown != "found it" || !a.Progress || a.ID != "a1" || a.At != ms(2) || a.Truncated {
+		t.Fatalf("item = %+v", it)
+	}
+}
+
+func TestThinking_UpdatesEmptyStaysThinking(t *testing.T) {
+	c := conv(t, userRow("u1", 1, "hi"), progressRow("a1", 2, "", 653))
+	it := c.Turns[0].Items[1]
+	if it.AgentText != nil || it.Thinking == nil || it.Thinking.DurationMS != 653 {
+		t.Fatalf("item = %+v", it)
+	}
+}
+
+func TestThinking_UpdatesBlankTextStaysThinking(t *testing.T) {
+	c := conv(t, userRow("u1", 1, "hi"), progressRow("a1", 2, " \n\n", 5))
+	it := c.Turns[0].Items[1]
+	if it.AgentText != nil || it.Thinking == nil || it.Thinking.Text != " \n\n" || it.Thinking.DurationMS != 5 {
+		t.Fatalf("item = %+v", it)
+	}
+}
+
+func TestThinking_OtherDisplayStaysThinking(t *testing.T) {
+	c := conv(t, userRow("u1", 1, "hi"), assistantThinking("a1", 2, "hm\n\n", 0, with("thinkingDisplay", "summarized")))
+	it := c.Turns[0].Items[1]
+	if it.AgentText != nil || it.Thinking == nil || it.Thinking.Text != "hm\n\n" {
+		t.Fatalf("item = %+v", it)
+	}
+}
+
+func TestThinking_UpdatesCappedAfterTrim(t *testing.T) {
+	long := strings.Repeat("界", 30000)
+	c := conv(t, userRow("u1", 1, "hi"), progressRow("a1", 2, long+"\n\n", 0))
+	if a := c.Turns[0].Items[1].AgentText; a == nil || !a.Truncated || len(a.Markdown) > convmodel.MaxText || !utf8.ValidString(a.Markdown) {
+		t.Errorf("over cap: %+v", a)
+	}
+	exact := strings.Repeat("a", convmodel.MaxText)
+	c = conv(t, userRow("u1", 1, "hi"), progressRow("a1", 2, exact+"\n\n", 0))
+	if a := c.Turns[0].Items[1].AgentText; a == nil || a.Truncated || len(a.Markdown) != convmodel.MaxText {
+		t.Errorf("exact cap: %+v", a)
+	}
+}
+
+func TestAgentText_PlainTextIsNotProgress(t *testing.T) {
+	c := conv(t, userRow("u1", 1, "hi"), assistantText("a1", 2, "hello"))
+	if a := c.Turns[0].Items[1].AgentText; a == nil || a.Progress {
+		t.Errorf("agent text = %+v", a)
+	}
+}
+
 // ---- system items ---------------------------------------------------------
 
 func TestSystem_InterruptedReplacesMarker(t *testing.T) {

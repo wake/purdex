@@ -131,6 +131,7 @@ type AgentText struct {
 	Markdown  string `json:"markdown"`
 	Truncated bool   `json:"truncated,omitempty"`
 	Streaming bool   `json:"streaming,omitempty"`
+	Progress  bool   `json:"progress,omitempty"` // a progress update, not the turn's reply
 }
 
 // Thinking is a reasoning block; the text is often empty.

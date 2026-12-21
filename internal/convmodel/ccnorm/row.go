@@ -114,6 +114,7 @@ type rawLine struct {
 	PromptSource       json.RawMessage // "promptSource"
 	Entrypoint         json.RawMessage // "entrypoint"
 	ThinkingDurationMS json.RawMessage // "thinkingDurationMs"
+	ThinkingDisplay    json.RawMessage // "thinkingDisplay"
 	Effort             json.RawMessage // "effort"
 	PerTurnEffort      json.RawMessage // "perTurnEffort"
 	Error              json.RawMessage // "error": an API error row's kind
@@ -162,6 +163,7 @@ func decodeLine(line []byte) (rawLine, bool) {
 		PromptSource:       o["promptSource"],
 		Entrypoint:         o["entrypoint"],
 		ThinkingDurationMS: o["thinkingDurationMs"],
+		ThinkingDisplay:    o["thinkingDisplay"],
 		Effort:             o["effort"],
 		PerTurnEffort:      o["perTurnEffort"],
 		Error:              o["error"],
