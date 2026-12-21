@@ -305,6 +305,7 @@ func (m *Module) drain() {
 		m.mu.Unlock()
 	}
 	if visible && m.core != nil && m.core.Events != nil {
-		m.core.Events.Broadcast("", eventName, string(m.body()))
+		// a notice only: paired phones hear /ws/host-events but may not read the quota (like pool.changed); readers GET /api/quota
+		m.core.Events.Broadcast("", eventName, "{}")
 	}
 }

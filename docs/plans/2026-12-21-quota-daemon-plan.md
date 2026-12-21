@@ -73,7 +73,7 @@ func ClaudeIdentity(home, configDir, hostID string) (Identity, error) // stable�
 
 - `quota.db`：`readings(provider TEXT, account_id TEXT, value TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(provider, account_id))`，`value` 是 Reading JSON；
   `sessions(session_id TEXT PRIMARY KEY, provider TEXT NOT NULL, account_id TEXT NOT NULL, at INTEGER NOT NULL)`，`at` 是最近一次看到（每天最多更新一次），**不清理**：忘掉的 session 回來時會被記到當時登入的帳號；檔與 `-wal`、`-shm` 為 0600。壞掉的單列略過，不讓整個模組停用。
-- 記憶體為準，一把鎖。可見值有變時立刻寫 DB 並 `Events.Broadcast("", "quota.changed", <同 GET 的 JSON>)`；只有 `At` 變時最多每 5 分鐘寫一次、不廣播。寫入與廣播都在鎖外做，但要保證後寫的值不會被先前的舊值蓋掉（收件與寫入同一個 goroutine，HTTP 只放進有上限的佇列、滿了就丟；寫入失敗每分鐘重試；`Stop` 時沖完）。
+- 記憶體為準，一把鎖。可見值有變時立刻寫 DB 並 `Events.Broadcast("", "quota.changed", "{}")`（只是通知、不帶讀數：手機聽得到 host-events 但不得讀用量）；只有 `At` 變時最多每 5 分鐘寫一次、不廣播。寫入與廣播都在鎖外做，但要保證後寫的值不會被先前的舊值蓋掉（收件與寫入同一個 goroutine，HTTP 只放進有上限的佇列、滿了就丟；寫入失敗每分鐘重試；`Stop` 時沖完）。
 - `ObserveStatusline(raw)`：解析 → 設定目錄須為已知 → **同一 session 的視窗值與上次相同就返回** → 識別（每次重讀，不快取：剛重新登入時快取會把第一筆記到舊帳號）→
   **查 `sessions`：第一次看到就記下帳號；記錄的帳號與現在的不同就返回** → `MergeStatusline`。
   「每個 session 上次的值」存在記憶體，上限 512 筆，滿了刪最舊；自檢用的 nonce 流量在 agent 模組那邊就不會走到這裡。
@@ -152,7 +152,7 @@ type slot struct { nextAt, lastStart time.Time; backoff time.Duration; rejected 
 - `GET /api/quota?refresh=1`：把沒在退讓中、且距 `lastStart` ≥5 分鐘的 slot 的 `nextAt` 設成現在並喚醒，立即回現有讀數。
 - `Stop` 的順序：不再接受新的 observe／refresh → 取消並等 poller 與進行中的請求 → 沖完寫入 goroutine → `Close` 才關 DB。
 - 測試（假時鐘、計數的假 Source）：一小時內平常 4 次、瘋狂 `refresh=1` 最多 12 次；沒人看 0 次；同一 slot 不並行；429 期間 `refresh=1` 不發；被拒的權杖不重送，換了指紋才送；`login_expired` 時舊視窗還在；切換帳號時的結果歸屬；A 被 429／401 → 切到 B 正常 → 切回 A 仍受原限制；重建模組（同一個 DB）後上限、退讓、被拒指紋都還在；`Retry-After: 0` 與過期日期仍隔 5 分鐘；請求完成與 `Stop` 同時發生不 panic、不卡住、不遺失已合併的讀數；用可辨識的假權杖走完成功、401、429、解析失敗，`GET /api/quota`、`quota.changed`、`quota.db` 檔案內容與擷取的 log 都不含它。
-- 「目前登入的帳號」變了就廣播 `quota.changed`（`GET` 的內容因此不同，即使沒有新讀數）。
+- 「目前登入的帳號」變了就廣播 `quota.changed`（`GET` 的內容因此不同，即使沒有新讀數；事件本身仍是 `{}`）。
 - 正式組裝：Claude 與 Codex 兩個來源，只掛系統預設目錄；`KeychainRun: hostcred.RunSecurity`。
 
 ## 驗收（PR-2 之後，由 lead 部署）

@@ -176,7 +176,7 @@ func TestChangedEventOnlyForVisibleChanges(t *testing.T) {
 				var ev struct{ Type, Value string }
 				require.NoError(t, json.Unmarshal(msg, &ev))
 				assert.Equal(t, "quota.changed", ev.Type)
-				assert.JSONEq(t, string(e.m.body()), ev.Value, "the event carries the GET body")
+				assert.Equal(t, "{}", ev.Value, "a notice only: no account id, no email")
 				n++
 			default:
 				return n

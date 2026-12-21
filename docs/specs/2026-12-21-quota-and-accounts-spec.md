@@ -73,7 +73,7 @@ type Balance struct {
   - daemon 記下每個 session 第一次出現時的帳號（`quota.db`，重啟後仍在）。設定目錄現在的帳號與它不同時，無法確定那個 session 用的是哪個登入，
     它的 statusLine 數字一律不收，該帳號的額度改由輪詢取得：寧可少一個來源，不可記錯帳號。
 
-`GET /api/quota` 回 `{"readings":[…]}`。只有 admin token 可讀；不在手機的允許清單上，因為目前沒有任何手機畫面讀它，而且回應裡的 `label` 是帳號的 email。等 iOS 要做用量畫面時，再開這條路由，並在那時決定 email 是否送到手機。百分比、重置時間、狀態或餘額有變時廣播 `quota.changed`，內容同一份。
+`GET /api/quota` 回 `{"readings":[…]}`。只有 admin token 可讀；不在手機的允許清單上，因為目前沒有任何手機畫面讀它，而且回應裡的 `label` 是帳號的 email。等 iOS 要做用量畫面時，再開這條路由，並在那時決定 email 是否送到手機。百分比、重置時間、狀態或餘額有變時廣播 `quota.changed`；它只是通知，內容是 `{}`，不帶讀數，App 收到後再讀 `GET /api/quota`。原因：手機也聽得到 `/ws/host-events`，但不得讀用量（內含 email）。
 能力名 `quota.v1`，隨模組 ready。資料存在 `<data_dir>/quota.db`（0600），daemon 重啟後先回存檔的讀數。
 
 ## 4. 來源
@@ -96,7 +96,7 @@ type Balance struct {
 
 - 每個（供應商, 帳號）一條排程，**同一條同時最多一個請求**。
 - 只有「有人在看」才問：有 App 連著 host-events（`Events.HasSubscribers()`），或最近 15 分鐘內有人呼叫 `GET /api/quota`。
-- 一般間隔 15 分鐘。`GET /api/quota?refresh=1`（點開清單時送）可提前，但距上次請求不得少於 5 分鐘；請求不等供應商，先回現有讀數，新讀數以事件送達。
+- 一般間隔 15 分鐘。`GET /api/quota?refresh=1`（點開清單時送）可提前，但距上次請求不得少於 5 分鐘；請求不等供應商，先回現有讀數，有新讀數時以 `quota.changed` 通知，App 再讀 `GET /api/quota`。
 - 所以每個帳號**每小時最多 12 次、平常 4 次**；Gemini 每次是兩個請求（換權杖時三個），上限 24（36）個。
   Nexen 對 Claude 同一端點另有自己的讀取（2 分鐘快取，只在它的 App 輪詢與回合結束時發生），不在這個上限內；App 改用 `quota.v1` 之後，第 3 期把 App 對 Nexen 額度的輪詢停掉。
 - 429：照 `Retry-After`（上限 24 小時）；沒有就從 15 分鐘起加倍，封頂 4 小時。逾時與 5xx 同樣加倍，封頂 1 小時。`refresh=1` 不能越過退讓。
