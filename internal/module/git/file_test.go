@@ -204,3 +204,31 @@ func TestFile_UnreadableIsAnErrorNotEmpty(t *testing.T) {
 		assert.Error(t, err, p)
 	}
 }
+
+// Editors and agents save by renaming a new file over the old one; a read that meets that is stale, never "the file is empty".
+func TestReadWorktree_AFileReplacedMeanwhileIsNeverEmpty(t *testing.T) {
+	d := t.TempDir()
+	write(t, d, "a", "x\n")
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				os.WriteFile(filepath.Join(d, "tmp"), []byte("x\n"), 0o644)
+				os.Rename(filepath.Join(d, "tmp"), filepath.Join(d, "a"))
+			}
+		}
+	}()
+	defer func() { close(stop); <-done }()
+	for end := time.Now().Add(500 * time.Millisecond); time.Now().Before(end); {
+		data, _, err := readWorktree(d, "a")
+		if err != nil {
+			require.ErrorIs(t, err, errStaleRev)
+			continue
+		}
+		require.Equal(t, "x\n", string(data))
+	}
+}

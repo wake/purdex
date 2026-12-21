@@ -86,7 +86,7 @@ func absent(err error) bool {
 
 // readWorktree reads path as git sees it: a symlink is its target, a missing file or one behind a symlinked directory is empty,
 // only a regular file of at most maxSide is read. os.Root follows symlinks inside the root, so each directory is Lstat-ed and
-// the opened one must be the same file.
+// the opened one must be the same file; one replaced in between is errStaleRev, not an empty side.
 func readWorktree(root, path string) (data []byte, tooLarge bool, err error) {
 	rt, err := os.OpenRoot(root)
 	if err != nil {
@@ -103,7 +103,7 @@ func readWorktree(root, path string) (data []byte, tooLarge bool, err error) {
 			if next, err = rt.OpenRoot(c); err == nil {
 				var nfi os.FileInfo
 				if nfi, err = next.Stat("."); err == nil && !os.SameFile(fi, nfi) {
-					err = syscall.ENOTDIR
+					err = errStaleRev
 				}
 				if err != nil {
 					next.Close()
@@ -130,15 +130,15 @@ func readWorktree(root, path string) (data []byte, tooLarge bool, err error) {
 		return nil, false, nil
 	}
 	h, fi, err := openRegular(rt, name)
-	if errors.Is(err, errNotRegular) || absent(err) {
-		return nil, false, nil
+	if errors.Is(err, errNotRegular) {
+		return nil, false, errStaleRev
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, false, ignoreAbsent(err)
 	}
 	defer h.Close()
 	if !os.SameFile(lfi, fi) {
-		return nil, false, nil
+		return nil, false, errStaleRev
 	}
 	data, err = io.ReadAll(io.LimitReader(h, maxSide+1))
 	return data, len(data) > maxSide, err
