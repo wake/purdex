@@ -63,7 +63,7 @@ export function openDraftBox(windowId: string): DraftBox {
   async function aliveOf(ids: string[]): Promise<Set<string>> {
     if (locks?.request) {
       const { held } = await locks.query()
-      const names = new Set(held.map((h) => h.name))
+      const names = new Set((held ?? []).map((h) => h.name))
       return new Set(ids.filter((id) => names.has(LOCK_PREFIX + id)))
     }
     // No way to ask: treat everyone as alive so nothing is ever claimed.

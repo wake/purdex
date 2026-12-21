@@ -9,13 +9,14 @@ const draft = (over: Partial<Omit<EditorDraft, 'at'>> = {}): Omit<EditorDraft, '
   key: 'k', content: 'new', savedContent: 'old', encoding: 'utf8', lastStat: { size: 3, mtime: 1, stamp: 's', sha256: 'h' }, ...over,
 })
 const settle = () => new Promise((r) => setTimeout(r, 0))
-const tick = () => new Promise((r) => setImmediate(r)) // real even under the fake setTimeout: fake-indexeddb runs on it
+const tick = () => new Promise<void>((r) => { const id = setInterval(() => { clearInterval(id); r() }, 0) }) // real time even under the fake setTimeout
 
 // Same-name instances hear each other, never themselves; delivery is async like the real one.
 class FakeChannel {
   static all = new Set<FakeChannel>()
   onmessage: ((e: { data: unknown }) => void) | null = null
-  constructor(readonly name: string) { FakeChannel.all.add(this) }
+  readonly name: string
+  constructor(name: string) { this.name = name; FakeChannel.all.add(this) }
   postMessage(data: unknown) {
     for (const c of FakeChannel.all) if (c !== this && c.name === this.name) queueMicrotask(() => c.onmessage?.({ data }))
   }
