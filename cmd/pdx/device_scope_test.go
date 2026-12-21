@@ -116,7 +116,8 @@ func TestDeviceScope_RealDaemonRoutes(t *testing.T) {
 	// A path that is not canonical is redirected by the outer mux before any handler: never served, never allowed through.
 	assert.Equal(t, http.StatusTemporaryRedirect, callWith(t, c, "GET", "/api/info/../config", tok, nil).Code)
 	for _, r := range []struct{ method, path string }{
-		{"GET", "/api/config"}, {"PUT", "/api/config"}, {"POST", "/api/daemon/restart"},
+		{"GET", "/api/config"}, {"PUT", "/api/config"}, {"GET", "/api/quota"}, // the readings carry the account email as label; no phone screen reads them yet (admin only)
+		{"POST", "/api/daemon/restart"},
 		{"PUT", "/api/hostconfig/projects"}, {"GET", "/api/fleet/ssh-aliases"}, {"POST", "/api/fleet/probe-check"}, {"POST", "/api/fleet"}, {"PUT", "/api/hostconfig/probe-hosts"}, {"PUT", "/api/hostconfig/fleet"}, {"POST", "/api/hostconfig/check-path"},
 		{"GET", "/api/sessions"}, {"DELETE", "/api/sessions/x"}, {"PATCH", "/api/sessions/x"}, {"GET", "/api/sessions/x/home"},
 		{"POST", "/api/profiles"}, {"DELETE", "/api/profiles/p_0123456789ab"},
@@ -135,6 +136,7 @@ func TestDeviceScope_RealDaemonRoutes(t *testing.T) {
 		{"PUT", "/api/pool/hosts/air26/worker"}, {"POST", "/api/pool/hosts/air26/exceptions"}, {"DELETE", "/api/pool/hosts/air26/exceptions/pkg"}, // changing a host's worker is the admin's, not a phone's
 		{"GET", "/api/pool/hosts/air26/observations"}, {"GET", "/api/pool/hosts/air26/undeclared"}, // redacted command lines: the admin's until a phone's event page is decided (pool.observations.v1)
 		{"GET", "/api/workbook/conversations/claude/sid"}, {"GET", "/api/workbook/entries"}, {"GET", "/api/workbook/conversations/claude/sid/todos"}, // the workbook is gone
+		{"GET", "/api/conversations/claude/sid/git/status"}, {"GET", "/api/conversations/claude/sid/git/worktrees"}, // what an agent changed is the admin's until a phone has the screen
 		{"GET", "/api/journal"}, {"GET", "/api/journal/tasks"}, {"GET", "/api/journal/roadmap"}, {"PUT", "/api/journal/confirm"}, {"GET", "/api/journal/members"}, // so is the journal
 	} {
 		assert.True(t, forbidden(callWith(t, c, r.method, r.path, tok, nil)), "%s %s", r.method, r.path)

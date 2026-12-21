@@ -71,6 +71,7 @@ var capabilities = []string{
 	"team.max_members.v2",     // the member cap's ceiling is 9, not 8: PUT /api/team/max-members, max_members on a lead request, pdx lead request --max-members (NP-4a)
 	"team.lead_name.v1",       // a lead takes its name at approval: Grant.lead_name, 409 name_taken, LeadPayload.lead_names, GET /api/team/approvals/{id}/lead-names, and a person token that carries lead_name or card (NP-4c)
 	"team.compaction.v1",      // GET/PUT /api/team/compaction/{session_id}: a session's compaction override and effective settings
+	"git.status.v1",           // GET /api/conversations/{provider}/{session_id}/git/status?scope=uncommitted|base and .../git/worktrees: the conversation's changed files and its repo's worktrees; not a device route
 }
 
 // pushReady reports whether the push module is mounted AND has its key (its Status says ready). A mounted module whose
@@ -141,6 +142,9 @@ func (c *Core) capabilityList() []string {
 	}
 	if c.moduleReady("notify") {
 		out = append(out, "notify.group_labels.v1") // PUT /api/notify/group-labels {device, labels:[{root_session_id, group}]}: the App writes the task-group names of the sessions on this host (a whole set per device; 413 too_many_labels over 2000; admin token only, a device token is 403); the notification title shows the group when no team has one; only while the notify module runs
+	}
+	if c.moduleReady("quota") {
+		out = append(out, "quota.v1") // GET /api/quota {readings:[...]} (admin token only; a device token gets 403) and the quota.changed notice (value {}, no readings): the usage windows of the account Claude Code is logged in as; only while the quota module runs
 	}
 	if c.moduleReady("fleet") {
 		out = append(out, "fleet.v1") // GET /api/fleet, GET /api/fleet/ssh-aliases, the opt-in fleet.changed push (?fleet=v1)
