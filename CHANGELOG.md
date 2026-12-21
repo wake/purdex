@@ -1,5 +1,36 @@
 # Changelog
 
+## [1.0.0-alpha.791] - 2026-12-21
+
+> **編輯器不用外網就能開，存檔與改名前多了防覆蓋的檢查；daemon 多了三組還沒有畫面在用的 API（檔案錯誤分類、對話的 git 變更、額度讀數）。** 改了 daemon 與 SPA：部署新 binary、重啟兩台，**不用跑 `pdx setup`**（mod 沒改）；SPA 有改，要打包 Mac App（多約 22 MB）。wwd 沒改，不重裝。依賴沒變。daemon 會新建 `quota.db`（新檔，沒有既有 schema 要遷移）。
+
+### Fixed
+
+- **編輯器不再從外網載入（#4029）**：Monaco 原本在執行時從 `cdn.jsdelivr.net` 載入，沒外網就開不了檔。現在連同 worker 打包進 App，第一次開檔時才載入，主分塊大小不變。
+- **存檔保留 BOM（#4029）**：開檔時記下檔案開頭有沒有 BOM，存檔照原樣寫回；從備份還原後的重新載入也用同一套解碼。
+- **未命名檔第一次存檔、改名之前先確認目標不存在（#4029）**：檢查本身出錯（例如權限不足）時不再當成「目標不存在」而覆蓋既有檔案。App 比 daemon 新、且目標是讀不到的符號連結時仍可能誤判，下一期的不覆蓋改名根治。
+- **編輯器分塊載入失敗只影響那個窗格（#4029）**：原本會把整個 App 換成錯誤畫面，重新載入就丟掉未存內容。現在該窗格顯示錯誤與「重試」；Tiptap 原有的同樣問題一併修。
+- **寫檔不會再卡死 daemon（#4024）**：目標是沒有讀取端的 FIFO 時，原本會永久阻塞。現在以非阻塞方式開檔，在同一個 fd 上確認是一般檔案才截斷寫入。
+- **讀檔途中檔案變大不再回傳超過上限的內容（#4024）**：先讀完再回應，超過 10 MB 回 413。
+
+### Added
+
+- **檔案錯誤有固定代碼（#4024）**：`/api/fs/*` 的錯誤回應多一個 `code`（`not_found`、`permission_denied`、`exists`、`is_directory`、`not_regular`、`too_large`、`no_space`、`io_error`、`invalid_request`），SPA 依代碼顯示對應的訊息（#4029）。
+- **列目錄可含隱藏檔、讀檔可只讀開頭或整檔下載（#4024）**：`list` 收 `showHidden`；`read` 收 `head`（前 10 MB，不回 `too_large`）或 `full`（整檔串流，不設上限）。還沒有畫面在用。
+- **對話的 git 變更（#4027）**：`GET /api/conversations/{provider}/{session_id}/git/status?scope=uncommitted|base` 與 `…/git/worktrees`，能力 `git.status.v1`。工作目錄由 daemon 從對話所在的窗格查出，不收路徑；執行 git 時關掉 repo 內的 hook、fsmonitor 與 filter。手機權杖碰不到。還沒有畫面在用。
+- **額度讀數（#4028）**：daemon 把 Claude Code statusLine 帶的 5 小時與 7 天讀數存進 `quota.db`，重啟後還在；`GET /api/quota`（只限管理權杖）、`quota.changed` 通知（內容固定為 `{}`，收到後自己再查）、能力 `quota.v1`。這一版不碰任何登入權杖。還沒有畫面在用。
+
+### Changed
+
+- **`/api/fs/*` 的錯誤狀態碼改成依錯誤分類（#4024）**：例如列目錄遇到權限不足，從 404 變成 403；`error` 欄位照舊。SPA 唯一靠狀態碼判斷的地方（`open-file.ts` 的 `isNotFoundError`）已核對。
+- **寫檔上限 10 MB（#4024）**：與讀檔一致，超過回 413。
+- **`POST /api/agent/status` 的本文上限 1 MiB（#4028）**。
+
+### Follow-up
+
+- Monaco 的 editor、ts、json、css 四個 worker 已在 Electron 的 `app://` 協定下驗過（都有載入並回訊息，沒有退回主執行緒）；用的是 #4029 的打包產物與 repo 的 Electron，不是打包後的 `.app`，html 的 worker 沒驗。
+- `pdx jobs ls --all` 在工作多的主機會因回應超過 8 MB 而失敗（#4026）。
+
 ## [1.0.0-alpha.790] - 2026-12-21
 
 > **deck 看得到工具之間的進度說明了；對話裡的連結點擊比照終端機。** 改了 daemon 與 SPA：部署新 binary、重啟兩台，**不用跑 `pdx setup`**（mod 沒改）；SPA 有改，要打包 Mac App。wwd 沒改，不重裝。依賴沒變，沒有 schema 變更，也沒有新設定。
