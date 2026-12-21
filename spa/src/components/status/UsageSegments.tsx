@@ -6,9 +6,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { UsageSegment } from './UsageSegment'
 import { QuotaPanel } from './QuotaPanel'
-import { useNow } from '../../hooks/useNow'
+import { useNowEvery } from '../../hooks/useNowEvery'
 import { keepFocus } from '../../lib/keep-focus'
-import { PROVIDER_AGENT, PROVIDER_NAME, stateText, type T } from '../../lib/quota/text'
+import { PROVIDER_AGENT, PROVIDER_NAME, quotaWindowTitle, stateText, windowTitle, type T } from '../../lib/quota/text'
 import { useAgentStore } from '../../stores/useAgentStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { useUISettingsStore } from '../../stores/useUISettingsStore'
@@ -21,13 +21,6 @@ import {
   type UsageWindow,
 } from '../../lib/usage-display'
 import { Brain, CalendarBlank, Clock, Gauge } from '@phosphor-icons/react'
-
-function windowTitle(t: T, nameKey: string, w: UsageWindow, now: number, name = ''): string {
-  const parts = [t(nameKey, { left: remainingPct(w.pct), pct: usedPct(w.pct), name })]
-  const left = w.resetsAtMs === null ? null : formatResetsIn(w.resetsAtMs, now)
-  if (left) parts.push(t('status.usage.resets_in', { time: left }))
-  return parts.join(' — ')
-}
 
 /** A clock that also ticks once when the nearest upcoming reset time is crossed (one timer, cleared on unmount; no polling). */
 function useResetClock(windows: Array<UsageWindow | null>): number {
@@ -88,8 +81,6 @@ function LimitSegments({ fiveHour: fiveHourIn, sevenDay: sevenDayIn, now: nowIn,
 /** What the bottom bar does on a narrow window (the limit rings drop out); a status row keeps them (its text gives way instead). */
 const BAR_NARROW = 'max-[700px]:hidden'
 
-const WINDOW_KEY: Record<string, string> = { '5h': 'status.usage.five_hour', '7d': 'status.usage.seven_day', '30d': 'status.quota.window_30d' }
-
 /** What went wrong with the last look, if anything, and when the numbers were read. */
 function readingNote(t: T, r: QuotaReading, now: number): string[] {
   const lines: string[] = []
@@ -101,11 +92,7 @@ function readingNote(t: T, r: QuotaReading, now: number): string[] {
 
 function quotaTitle(t: T, r: QuotaReading, now: number): string {
   const lines = [[PROVIDER_NAME[r.provider] ?? r.provider, r.plan].filter(Boolean).join(' ')]
-  for (const w of r.windows) {
-    const key = WINDOW_KEY[w.kind]
-    lines.push(windowTitle(t, key ?? 'status.quota.window_named', viewOf(w, now), now, w.label ?? w.kind))
-  }
-  return [...lines, ...readingNote(t, r, now)].join('\n')
+  return [...lines, ...r.windows.map((w) => quotaWindowTitle(t, w, now)), ...readingNote(t, r, now)].join('\n')
 }
 
 /** One provider's tightest window: icon, ring, what is left and when it resets. Only the colour warns; an old reading is not dimmed. */
@@ -167,7 +154,7 @@ function QuotaButton({ className, children }: { className: string; children: Rea
 function QuotaSegments({ hostId, fallback, keep }: { hostId: string; fallback: { fiveHour: UsageWindow | null; sevenDay: UsageWindow | null } | null; keep: boolean }) {
   const t = useI18nStore((s) => s.t)
   const shown = useShownQuota(hostId)
-  const tick = useNow()
+  const tick = useNowEvery()
   const clock = useResetClock(shown.flatMap((r) => r.windows.map((w) => viewOf(w, 0))))
   const now = Math.max(tick, clock)
   const narrow = keep ? '' : BAR_NARROW

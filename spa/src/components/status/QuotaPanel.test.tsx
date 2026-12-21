@@ -94,8 +94,27 @@ describe('quota button and list', () => {
     expect(within(row).queryAllByTestId('quota-window')).toHaveLength(0)
     fireEvent.click(within(row).getByRole('button'))
     expect(within(row).getAllByTestId('quota-window').map((w) => w.textContent)).toEqual([expect.stringContaining('Fable'), expect.stringContaining('5-hour')])
-    expect(within(row).getByTestId('quota-balance').textContent).toContain('12.5')
+    expect(within(row).getByTestId('quota-balance').textContent).toBe('Credits12.5')
     expect(within(row).queryByTestId('quota-host-dot')).toBeNull() // one host: nothing to tell apart
+  })
+
+  it('extra usage says what was spent out of the limit', async () => {
+    setup({ h1: [claude({ balances: [{ kind: 'extra_usage', used: 12.5, limit: 50, currency: 'USD' }] })] })
+    render(<HostQuotaSegments hostId="h1" keep />)
+    await flush()
+    await openList()
+    fireEvent.click(within(screen.getByTestId('quota-account')).getByRole('button'))
+    expect(screen.getByTestId('quota-balance').textContent).toBe('Extra usage12.5 / 50 USD')
+  })
+
+  it('the row and its ring say the same: provider, plan, which window the number is of, when it was read', async () => {
+    setup({ h1: [claude({ plan: 'max' })] })
+    render(<HostQuotaSegments hostId="h1" keep />)
+    await flush()
+    await openList()
+    const tip = within(screen.getByTestId('quota-account')).getByRole('button').getAttribute('title')!
+    expect(tip).toMatch(/^Claude max\nWeekly limit: 60% left \(40% used\) — resets in 2h.*\nRead at /)
+    expect(screen.getByTestId('quota-row-ring').getAttribute('title')).toBe(tip)
   })
 
   it('the same account on two hosts is one row; each window\'s dot names the host its number came from', async () => {
@@ -141,16 +160,16 @@ describe('quota button and list', () => {
     expect(document.activeElement).toBe(term)
   })
 
-  it('pressing outside closes it and leaves the hosts alone: nothing more is read', async () => {
-    setup({ h1: [claude()] })
+  it('pressing outside closes it and lets go of the other hosts: only the bar\'s own is read again', async () => {
+    setup({ h1: [claude()], h2: [claude()] })
     render(<div><span data-testid="out">x</span><HostQuotaSegments hostId="h1" keep /></div>)
     await flush()
     await openList()
     fireEvent.mouseDown(screen.getByTestId('out'))
     expect(screen.queryByTestId('quota-panel')).toBeNull()
     hostFetch.mockClear()
-    await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000) })
-    expect(hostFetch).not.toHaveBeenCalled()
+    await act(async () => { await vi.advanceTimersByTimeAsync(11 * 60_000) })
+    expect(calls()).toEqual([['h1', '/api/quota']])
   })
 
   it('leaving the page (unmount) closes it', async () => {

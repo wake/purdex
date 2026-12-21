@@ -7,13 +7,13 @@ import { Gauge } from '@phosphor-icons/react'
 import { FloatingPanel } from '../FloatingPanel'
 import { Ring, UsageSegment } from './UsageSegment'
 import { peekHostQuota, subscribeHostQuota, QUOTA_CAPABILITY } from '../../hooks/useHostQuota'
-import { useNow } from '../../hooks/useNow'
+import { useNowEvery } from '../../hooks/useNowEvery'
 import { getAgentIcon } from '../../lib/agent-icons'
 import { resolveHostColors } from '../../lib/host-color'
 import { formatHandoffTime } from '../../lib/relay/handoff-time'
 import { mergeReadings, sortAccounts, type MergedAccount } from '../../lib/quota/merge'
 import { tightest, viewOf, type QuotaBalance } from '../../lib/quota/quota'
-import { PROVIDER_AGENT, PROVIDER_NAME, stateText, type T } from '../../lib/quota/text'
+import { PROVIDER_AGENT, PROVIDER_NAME, quotaWindowTitle, stateText, type T } from '../../lib/quota/text'
 import { formatResetsIn, remainingPct } from '../../lib/usage-display'
 import { useHostStore } from '../../stores/useHostStore'
 import { useI18nStore } from '../../stores/useI18nStore'
@@ -44,8 +44,11 @@ function useHostName() {
 
 function balanceText(t: T, b: QuotaBalance): string {
   if (b.unlimited) return t('status.quota.unlimited')
-  const n = b.remaining ?? (b.limit !== undefined && b.used !== undefined ? b.limit - b.used : b.used)
-  return n === undefined ? '—' : [n.toLocaleString(undefined, { maximumFractionDigits: 2 }), b.currency].filter(Boolean).join(' ')
+  const num = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 2 })
+  const said = b.used === undefined ? b.remaining : b.used
+  if (said === undefined) return '—'
+  const of = b.used !== undefined && b.limit !== undefined ? ` / ${num(b.limit)}` : ''
+  return [num(said) + of, b.currency].filter(Boolean).join(' ')
 }
 
 function AccountRow({ account, now }: { account: MergedAccount; now: number }) {
@@ -62,6 +65,7 @@ function AccountRow({ account, now }: { account: MergedAccount; now: number }) {
   const left = tight?.view.resetsAtMs == null ? null : formatResetsIn(tight.view.resetsAtMs, now)
   const tip = [
     [providerName, reading.plan].filter(Boolean).join(' '),
+    ...(tight ? [quotaWindowTitle(t, tight.window, now)] : []),
     ...account.states.flatMap((s) => { const w = stateText(t, s.state); return w ? [multi ? t('status.quota.host_state', { host: hostName(s.hostId), state: w }) : w] : [] }),
     ...account.states.flatMap((s) => (s.at ? [multi ? t('status.quota.host_read_at', { host: hostName(s.hostId), time: formatHandoffTime(s.at, now) }) : t('status.quota.read_at', { time: formatHandoffTime(s.at, now) })] : [])),
   ].join('\n')
@@ -75,9 +79,7 @@ function AccountRow({ account, now }: { account: MergedAccount; now: number }) {
         onClick={() => setOpen((o) => !o)}
         className="flex w-full min-w-0 items-center gap-2 rounded px-1 py-1 text-xs cursor-pointer hover:bg-surface-hover"
       >
-        {tight
-          ? <UsageSegment testId="quota-row-ring" icon={icon} used={tight.view.pct} ring="remaining" number="remaining" title={providerName} />
-          : <UsageSegment testId="quota-row-ring" icon={icon} used={null} ring="remaining" number="remaining" title={providerName} />}
+        <UsageSegment testId="quota-row-ring" icon={icon} used={tight?.view.pct ?? null} ring="remaining" number="remaining" title={tip} />
         <span className="min-w-0 flex-1 truncate text-left text-text-primary">{reading.label ?? providerName}</span>
         {left && <span data-testid="quota-row-resets" className="shrink-0 tabular-nums text-text-secondary">{left}</span>}
         {multi && tight && <HostDot hostId={account.windows.find((w) => w.item === tight.window)!.hostId} />}
@@ -114,7 +116,7 @@ function AccountRow({ account, now }: { account: MergedAccount; now: number }) {
 export function QuotaPanel({ anchorRef, onClose }: { anchorRef: RefObject<HTMLElement | null>; onClose: () => void }) {
   const t = useI18nStore((s) => s.t)
   const hosts = useQuotaHosts()
-  const now = useNow()
+  const now = useNowEvery()
   const [version, setVersion] = useState(0)
   useEffect(() => {
     const offs = hosts.map((id) => subscribeHostQuota(id, () => setVersion((v) => v + 1), { refresh: true }))

@@ -1,11 +1,14 @@
-// spa/src/hooks/useNow.ts — re-renders the caller every `ms` so "resets in" ages without a new snapshot arriving.
+// spa/src/hooks/useNow.ts — `Date.now()` as state, ticking once a second while `on` (an elapsed-time label); no timer while off.
 import { useEffect, useState } from 'react'
 
-export function useNow(ms = 30_000): number {
+export function useNow(on: boolean): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), ms)
-    return () => clearInterval(id)
-  }, [ms])
+    if (!on) return
+    // a turn-on after a long idle starts from the present, not from when this component mounted (a timeout, not a synchronous setState)
+    const first = setTimeout(() => setNow(Date.now()), 0)
+    const id = setInterval(() => setNow(Date.now()), 1000)
+    return () => { clearTimeout(first); clearInterval(id) }
+  }, [on])
   return now
 }
