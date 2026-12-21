@@ -254,10 +254,17 @@ func TestTypedSubmit_ExpectedSessionMismatchSendsNothing(t *testing.T) {
 	}
 }
 
-func TestTypedSubmit_ExpectedSessionMatchOrAbsentIsAsBefore(t *testing.T) {
+func TestTypedSubmit_ExpectedSessionMatchIsSent(t *testing.T) {
 	te := newTEnv(t)
 	answer(t, te.submitFor("es2", sid), 200, "handed", "fill", "")
-	answer(t, te.submit("es3", "x"), 200, "handed", "fill", "") // the field not given
+}
+
+func TestTypedSubmit_ExpectedSessionAbsentIsAsBefore(t *testing.T) {
+	te := newTEnv(t)
+	answer(t, te.submit("es3", "x"), 200, "handed", "fill", "")
+	if te.fm.count(promptq.KindFill) != 1 {
+		t.Fatalf("fills=%d", te.fm.count(promptq.KindFill))
+	}
 }
 
 func TestTypedSubmit_ExpectedSessionMalformedIs400(t *testing.T) {

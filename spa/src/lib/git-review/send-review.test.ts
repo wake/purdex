@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
 import { bindAdapter, clearAllAdapters, forgetAdaptersWhere, type DeckAdapter } from '../conversations/deck-adapter'
 import { draftKey } from '../conversations/draft-memory'
@@ -46,6 +46,8 @@ beforeEach(() => {
   calls = []
 })
 
+afterEach(() => { vi.restoreAllMocks() })
+
 describe('one send', () => {
   it('writes sentAt before it submits, asks for the same conversation, and marks every comment of the message', async () => {
     const [a] = comments(1)
@@ -82,6 +84,19 @@ describe('one send', () => {
     calls[0].answer(ok)
     await p
     expect(a).toBeTruthy()
+  })
+
+  it('storage that refuses the mark: nothing is submitted, and the comment is still unsent', async () => {
+    comments(1)
+    bind()
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError') })
+    await start()
+    full.mockRestore()
+    expect(calls).toHaveLength(0)
+    expect(list()[0].sentAt).toBeUndefined()
+    const { result } = renderHook(() => useReviewSend(SID))
+    expect(result.current.sending).toBe(false)
+    expect(result.current.note?.outcome).toEqual({ kind: 'rejected', status: 0, code: 'storage' })
   })
 
   it('a second press while one is running does nothing', async () => {
@@ -192,7 +207,20 @@ describe('changes while it is sending', () => {
     m.state.byConversation[SID].comments.find((c: { id: string }) => c.id === ids[1]).sentAt = 9
     localStorage.setItem(STORAGE_KEYS.REVIEW_COMMENTS, JSON.stringify(m))
   }, true))
-  it('the pane shows another adapter now', () => afterFirst(() => forgetAdaptersWhere(() => true)))
+  it('the pane shows another conversation now: the binding of this one is gone', () => afterFirst(() => forgetAdaptersWhere(() => true)))
+  it('the tab was left and opened again (the same conversation bound anew): the rest still goes out', async () => {
+    comments(2)
+    bind()
+    const p = start()
+    await flush()
+    bind()
+    calls[0].answer(ok)
+    await flush()
+    expect(calls).toHaveLength(2)
+    calls[1].answer(ok)
+    await p
+    expect(list().every((c) => typeof c.sentAt === 'number')).toBe(true)
+  })
 })
 
 describe('outside the component', () => {

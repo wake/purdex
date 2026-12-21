@@ -49,7 +49,7 @@ export interface SendReviewArgs {
 
 export async function sendReview({ paneKey, hostId, sessionId, lineOf }: SendReviewArgs): Promise<void> {
   if (running.has(sessionId)) return
-  const adapter = adapterOf(draftKey(paneKey, hostId, sessionId))
+  const key = draftKey(paneKey, hostId, sessionId)
   const store = useReviewCommentsStore
   const read = (): ReviewComment[] => {
     void store.persist.rehydrate() // another window may have sent or edited since: localStorage, synchronous
@@ -62,16 +62,21 @@ export async function sendReview({ paneKey, hostId, sessionId, lineOf }: SendRev
   publish(sessionId)
   const stop = (outcome: SendOutcome): void => { notes.set(sessionId, { outcome }) }
   try {
-    if (!adapter) return stop({ kind: 'rejected', status: 0, code: 'unbound' })
+    if (!adapterOf(key)) return stop({ kind: 'rejected', status: 0, code: 'unbound' })
     const bodyOf = new Map(todo.map((c) => [c.id, c.body]))
     const batches = buildBatches(todo.map((c) => ({ id: c.id, path: c.path, line: lineOf(c), lineText: c.lineText, body: c.body })))
     for (const batch of batches) {
-      if (adapterOf(draftKey(paneKey, hostId, sessionId)) !== adapter) return // the pane shows another conversation now
+      // The key names the conversation, and a pane that moves on to another one drops it. Read each time: a remounted tab binds a new adapter.
+      const adapter = adapterOf(key)
+      if (!adapter) return
       const now = new Map(read().map((c) => [c.id, c]))
       // changed, deleted, opened for editing, or sent by another window since the batches were made: what is left stays unsent
       if (batch.ids.some((id) => { const c = now.get(id); return !c || !pending(c) || c.body !== bodyOf.get(id) })) return
       const at = Date.now()
-      store.getState().markSent(sessionId, batch.ids, at)
+      try { store.getState().markSent(sessionId, batch.ids, at) } catch { // storage is full: without the mark it could be sent twice
+        read()
+        return stop({ kind: 'rejected', status: 0, code: 'storage' })
+      }
       let outcome: SendOutcome
       try { outcome = await adapter.port().submit(batch.text, newClientMsgId(), { sameSession: true }) } catch { outcome = { kind: 'network' } }
       if (mayHaveRun(outcome)) return stop(outcome)

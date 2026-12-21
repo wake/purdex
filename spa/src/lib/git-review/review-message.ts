@@ -38,21 +38,21 @@ export function buildBatches(input: ReviewItem[]): ReviewBatch[] {
   if (items.length === 0) return []
   const single = withHeader(WORDING.single, items)
   if (bytes(single) <= LIMIT) return [{ text: single, ids: items.map((i) => i.id) }]
-  // Numbers are written with the digits of the total for every part: the estimate can only be too big.
+  // How many messages there will be is known only at the end: measured with the number of comments, which is never smaller, then written for real.
   const total = items.length
-  const out: ReviewBatch[] = []
+  const parts: ReviewItem[][] = []
   let rest = items
   while (rest.length > 0) {
-    const k = out.length + 1
     // 1 comment always goes out, even when it cannot fit: `fits` is what keeps such a comment from being saved
-    if (bytes(lastText(rest, total)) <= LIMIT || rest.length === 1) { out.push({ text: lastText(rest, total), ids: rest.map((i) => i.id) }); break }
+    if (bytes(lastText(rest, total)) <= LIMIT || rest.length === 1) { parts.push(rest); break }
     let n = 1
-    while (n < rest.length - 1 && bytes(partText(rest.slice(0, n + 1), k, total)) <= LIMIT) n++
-    const part = rest.slice(0, n)
-    out.push({ text: partText(part, k, total), ids: part.map((i) => i.id) })
+    while (n < rest.length - 1 && bytes(partText(rest.slice(0, n + 1), total, total)) <= LIMIT) n++
+    parts.push(rest.slice(0, n))
     rest = rest.slice(n)
   }
-  return out
+  return parts.map((p, i) => ({
+    text: i === parts.length - 1 ? lastText(p, parts.length) : partText(p, i + 1, parts.length), ids: p.map((x) => x.id),
+  }))
 }
 
 /** Whether this comment, alone in a message of either part format, stays within the limit. The card refuses to save one that does not. */

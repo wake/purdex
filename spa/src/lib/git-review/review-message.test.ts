@@ -75,6 +75,7 @@ describe('split messages', () => {
   it('packs several comments into a message while they fit', () => {
     const r = buildBatches(items)
     expect(r.map((b) => b.ids)).toEqual([['a', 'b'], ['c']])
+    expect(r.map((b) => b.text.split('\n')[0])).toEqual([`${head(1, 2)}還有後續，先不要動手。`, head(2, 2)]) // counts the messages, not the comments
   })
 
   it('every message passes planSend unchanged, and each comment is in exactly one', () => {
