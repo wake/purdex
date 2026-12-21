@@ -133,12 +133,12 @@ function liveDeps(files: Record<string, { content: string; stat: { mtime: number
     readFile: async (fullPath: string) => {
       const f = files[fullPath]
       if (!f) throw new Error(`no file at ${fullPath}`)
-      return f
+      return { encoding: 'utf8' as const, ...f }
     },
     closeTabPane: (tabId: string, paneId: string) => useTabStore.getState().closePane(tabId, paneId),
     closeEditorPane: (paneId: string, key: string) => useEditorStore.getState().closePane(paneId, key),
-    reloadBuffer: (key: string, content: string, stat: { mtime: number; size: number }) =>
-      useEditorStore.getState().reloadBuffer(key, content, stat),
+    reloadBuffer: (key: string, content: string, stat: { mtime: number; size: number }, encoding: 'utf8' | 'utf8-bom') =>
+      useEditorStore.getState().reloadBuffer(key, content, stat, encoding),
     remountPane: (tabId: string, paneId: string) => useTabStore.getState().remountPane(tabId, paneId),
   }
 }

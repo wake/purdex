@@ -14,6 +14,7 @@
  * already-open pane (its path existed in the pre-restore tree), so only
  * `removed` + `modified` drive actions.
  */
+import type { EditorEncoding } from '../../stores/useEditorStore'
 import type { Tab, PaneContent } from '../../types/tab'
 import type { FileSource } from '../../types/fs'
 import { scanPaneTree } from '../pane-tree'
@@ -88,13 +89,13 @@ export function planReconciliation(
 export interface ReconcileDeps {
   getTabs: () => Record<string, Tab>
   /** Read a restored file's bytes back as text + stat (full path). */
-  readFile: (fullPath: string) => Promise<{ content: string; stat: { mtime: number; size: number } }>
+  readFile: (fullPath: string) => Promise<{ content: string; encoding: EditorEncoding; stat: { mtime: number; size: number } }>
   /** Close a pane in the tab store (mirrors storage-actions G2 ordering). */
   closeTabPane: (tabId: string, paneId: string) => void
   /** Close the matching editor buffer/pane state. */
   closeEditorPane: (paneId: string, expectedBufferKey: string) => void
   /** Re-align a clean buffer to the restored bytes (content/saved/dirty/stat). */
-  reloadBuffer: (bufferKey: string, content: string, stat: { mtime: number; size: number }) => void
+  reloadBuffer: (bufferKey: string, content: string, stat: { mtime: number; size: number }, encoding: EditorEncoding) => void
   /** Remount a leaf (new pane id) to force a preview re-read. */
   remountPane: (tabId: string, paneId: string) => string | null
 }
@@ -129,8 +130,8 @@ export async function applyReconciliation(
           deps.closeEditorPane(action.paneId, bufferKey(action.source, action.filePath))
           break
         case 'reload-editor': {
-          const { content, stat } = await deps.readFile(action.filePath)
-          deps.reloadBuffer(bufferKey(action.source, action.filePath), content, stat)
+          const { content, encoding, stat } = await deps.readFile(action.filePath)
+          deps.reloadBuffer(bufferKey(action.source, action.filePath), content, stat, encoding)
           break
         }
         case 'close-preview':
