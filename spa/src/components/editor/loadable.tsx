@@ -13,9 +13,10 @@ export function loadable<P extends object>(load: () => Promise<ComponentType<P>>
     const [attempt, setAttempt] = useState(0)
 
     useEffect(() => {
-      if (loaded) return
       let alive = true
-      load().then(
+      // Another instance may have loaded it since this one rendered.
+      const pending = loaded ? Promise.resolve(loaded) : load()
+      pending.then(
         (c) => { loaded = c; if (alive) setComp(() => c) },
         () => { if (alive) setFailed(true) },
       )

@@ -33,6 +33,18 @@ describe('loadable', () => {
     expect(screen.getByText('sibling')).toBeInTheDocument()
   })
 
+  it('retry shows the component when another instance has loaded it meanwhile', async () => {
+    const load = vi.fn<() => Promise<typeof Hello>>()
+      .mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('offline')).mockResolvedValue(Hello)
+    const Lazy = loadable(load)
+    render(<><Lazy name="one" /><Lazy name="two" /></>)
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(2))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Retry' })[0])
+    await screen.findByText('hello one')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('hello two')).toBeInTheDocument()
+  })
+
   it('does not throw to the boundary while the load keeps failing', async () => {
     const Lazy = loadable<{ name: string }>(() => Promise.reject(new Error('offline')))
     const onCatch = vi.fn()
