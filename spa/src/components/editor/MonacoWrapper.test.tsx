@@ -296,6 +296,14 @@ describe('MonacoWrapper', () => {
     )
   })
 
+  it('passes readOnly into the Monaco options, off by default', () => {
+    const props = { content: 'x', language: 'plaintext', modelId: 'm', isActive: true, initialViewState: null, onChange: () => {}, onCursorChange: () => {}, onViewStateChange: () => {}, onSave: () => {} }
+    const { rerender } = render(<MonacoWrapper {...props} />)
+    expect((editorPropsSpy.mock.calls.at(-1)?.[0] as { options: { readOnly: boolean } }).options.readOnly).toBe(false)
+    rerender(<MonacoWrapper {...props} readOnly />)
+    expect((editorPropsSpy.mock.calls.at(-1)?.[0] as { options: { readOnly: boolean } }).options.readOnly).toBe(true)
+  })
+
   it('enables scrollBeyondLastLine so the bottom has a scroll buffer', () => {
     render(
       <MonacoWrapper

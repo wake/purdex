@@ -46,7 +46,7 @@ export function useEditorRenameFlow({
 }: EditorRenameFlowArgs): EditorRenameFlow {
   const handleRenameSubmit = useCallback(async (nextName: string) => {
     const currentBuffer = useEditorStore.getState().buffers[key]
-    if (!currentBuffer) return
+    if (!currentBuffer || currentBuffer.readOnly) return
 
     if (renameMode === 'save') {
       await saveUntitledBuffer(nextName)

@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   __resetFileOpenBootstrap,
+  openFileAsBufferDirect,
   resolveOpenContextCwdFromSessions,
   tryOpenFileForTerminalLink,
 } from './file-open-bootstrap'
 import type { FileInfo } from '../../types/fs'
 import { useSessionStore } from '../../stores/useSessionStore'
+import { useTabStore } from '../../stores/useTabStore'
 import { useHostStore } from '../../stores/useHostStore'
 import { useWorkspaceStore } from '../../features/workspace/store'
 import { useEditorSettingsStore, DEFAULT_EDITOR_SETTINGS } from '../../stores/useEditorSettingsStore'
@@ -132,5 +134,40 @@ describe('layer 2 expand search wiring', () => {
       { kind: 'session-cwd', sessionCode: 'sess1' },
     ])
     expect(matches.map((m) => m.path)).toEqual(['/new/foo.go', '/old/foo.go'])
+  })
+})
+
+describe('opening a file no opener claims', () => {
+  const zip: FileInfo = { path: '/work/a.zip', name: 'a.zip', extension: 'zip', size: 1, isDirectory: false }
+  const ctx = { hostId: 'h1', cwd: '/', sourceWorkspaceId: 'w1' }
+  const source = { type: 'daemon', hostId: 'h1' } as const
+
+  beforeEach(async () => {
+    const { clearAllForHmr, registerFileOpener } = await import('../file-opener-registry')
+    const { roleForExtension } = await import('../file-extension-roles')
+    clearAllForHmr()
+    // Same match rule as the editor module's text opener (importing the module itself drags in Monaco).
+    registerFileOpener({
+      id: 'monaco-editor', label: 'Text Editor', icon: 'File', priority: 'default', ownerModuleId: 'editor',
+      match: (file) => !file.isDirectory && roleForExtension(file.extension) === 'text',
+      createContent: (src, file) => ({ kind: 'editor', source: src, filePath: file.path }),
+    })
+    useTabStore.setState({ tabs: {}, tabOrder: [], activeTabId: null, visitHistory: [] })
+  })
+
+  it('falls back to the text editor, which shows its unsupported-file view', () => {
+    openFileAsBufferDirect(zip, source, ctx)
+    const contents = Object.values(useTabStore.getState().tabs).map((t) => (t.layout as { pane: { content: unknown } }).pane.content)
+    expect(contents).toEqual([{ kind: 'editor', source, filePath: '/work/a.zip' }])
+  })
+
+  it('also covers a file with no extension at all', () => {
+    openFileAsBufferDirect({ ...zip, path: '/work/Makefile2', name: 'Makefile2', extension: '' }, source, ctx)
+    expect(Object.keys(useTabStore.getState().tabs)).toHaveLength(1)
+  })
+
+  it('still ignores a directory', () => {
+    openFileAsBufferDirect({ ...zip, path: '/work/dir', name: 'dir', extension: '', isDirectory: true }, source, ctx)
+    expect(Object.keys(useTabStore.getState().tabs)).toHaveLength(0)
   })
 })
