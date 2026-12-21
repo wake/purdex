@@ -103,7 +103,7 @@ func (g *Grok) Credential(context.Context) (Cred, error) {
 		return Cred{}, err
 	}
 	if e.expired() {
-		return Cred{}, ErrExpired
+		return expired(e.Key)
 	}
 	return newCred(e.Key, g.identity(e), "", map[string]string{"user_id": e.UserID}), nil
 }

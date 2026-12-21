@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest'
 import { render, screen, cleanup, waitFor, fireEvent, act } from '@testing-library/react'
 import { HookModuleCard } from './HookModuleCard'
 import { useHostStore } from '../../stores/useHostStore'
@@ -86,7 +86,8 @@ function mockModule(overrides?: Partial<HookModule>): HookModule {
 }
 
 function waitForLoaded() {
-  return waitFor(() => expect(screen.getByRole('button', { name: /Install/i })).toBeInTheDocument())
+  // The buttons are drawn while loading too, only disabled.
+  return waitFor(() => expect(screen.queryByText(useI18nStore.getState().t('hosts.loading'))).not.toBeInTheDocument())
 }
 
 beforeEach(() => {
@@ -193,6 +194,15 @@ describe('HookModuleCard', () => {
     await waitForLoaded()
     expect(screen.getByRole('button', { name: /Remove/i })).toBeDisabled()
     expect(screen.getByRole('button', { name: /Install/i })).not.toBeDisabled()
+  })
+
+  it.each(['en', 'zh-TW'])('waitForLoaded waits for the status, not for buttons that are drawn while loading (%s)', async (locale) => {
+    useI18nStore.getState().setLocale(locale)
+    onTestFinished(() => useI18nStore.getState().setLocale('en'))
+    const mod = mockModule({ fetchStatus: () => new Promise((resolve) => setTimeout(() => resolve(NOT_INSTALLED), 30)) })
+    render(<HookModuleCard module={mod} hostId={HOST_ID} refreshKey={0} />)
+    await waitForLoaded()
+    expect(screen.getAllByRole('button')[0]).not.toBeDisabled() // Install, whatever the language
   })
 
   // Round-3 review E1: legacy modules (tmux) omit the managed field.

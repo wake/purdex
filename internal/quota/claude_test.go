@@ -50,8 +50,9 @@ func TestClaudeCredentialStates(t *testing.T) {
 	c, home := claudeEnv(t, nil)
 	cf := filepath.Join(home, ".claude", ".credentials.json")
 	writeFile(t, cf, credDoc("t", time.Now().Add(-time.Hour), ""))
-	_, err := c.Credential(context.Background())
+	cred, err := c.Credential(context.Background())
 	assert.ErrorIs(t, err, ErrExpired)
+	assert.Equal(t, Cred{Fingerprint: newCred("t", Identity{}, "", nil).Fingerprint}, cred, "which token it is, never the token")
 	require.NoError(t, os.Remove(cf))
 	_, err = c.Credential(context.Background())
 	assert.ErrorIs(t, err, ErrNoLogin, "no keychain runner: no credential, never the real keychain")
@@ -81,6 +82,21 @@ func TestClaudeLockedKeychainNamesTheExitStatus(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(home, ".claude", ".credentials.json")))
 	_, err = c.Credential(context.Background())
 	assert.EqualError(t, err, "quota: cannot read the keychain")
+}
+
+func TestClaudeExpiredInOneStoreOnly(t *testing.T) {
+	keychain := credDoc("keychain-token", time.Now().Add(time.Hour), "")
+	c, home := claudeEnv(t, func(context.Context, string) ([]byte, error) { return []byte(keychain), nil })
+	writeFile(t, filepath.Join(home, ".claude", ".credentials.json"), credDoc("file-token", time.Now().Add(-48*time.Hour), ""))
+	cred, err := c.Credential(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "keychain-token", cred.Token)
+
+	keychain = credDoc("keychain-token", time.Now().Add(-time.Hour), "")
+	cred, err = c.Credential(context.Background())
+	assert.ErrorIs(t, err, ErrExpired)
+	assert.Equal(t, newCred("keychain-token", Identity{}, "", nil).Fingerprint, cred.Fingerprint, "the one that expired last")
+	assert.Empty(t, cred.Token)
 }
 
 func TestClaudeTwoDifferentTokensCannotBeToldApart(t *testing.T) {

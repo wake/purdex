@@ -47,7 +47,7 @@ func MergePoll(old, poll Reading, startedAt int64) Reading {
 
 // MergeStatusline folds the windows of one statusLine into the stored reading and says whether a visible value changed. Claude Code
 // redraws with the last numbers it had, so a window is only taken when it is not older than the stored one. The state is left alone
-// (a redraw must not wash out login_expired).
+// (a redraw must not wash out login_expired), except that a new number ends login_stale: the CLI it was waiting for has run.
 func MergeStatusline(old Reading, w []Window) (Reading, bool) {
 	out := old
 	out.Windows = append([]Window(nil), old.Windows...)
@@ -88,6 +88,9 @@ func MergeStatusline(old Reading, w []Window) (Reading, bool) {
 		if nw.At > out.At {
 			out.At = nw.At
 		}
+	}
+	if changed && out.State == "login_stale" {
+		out.State = "ok"
 	}
 	return out, changed
 }
