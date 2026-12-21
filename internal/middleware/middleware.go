@@ -162,6 +162,7 @@ func CORS(next http.Handler) http.Handler {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Last-Event-ID, X-Pdx-Client")
+		w.Header().Set("Access-Control-Expose-Headers", "X-Pdx-File-Sha256, X-Pdx-File-Stamp")
 		if r.Method == "OPTIONS" {
 			w.WriteHeader(204)
 			return

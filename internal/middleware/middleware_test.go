@@ -289,3 +289,12 @@ func TestCORSPassesThroughGET(t *testing.T) {
 		t.Errorf("want 200 for GET to pass through, got %d", rec.Code)
 	}
 }
+
+func TestCORSExposesFileBaselineHeaders(t *testing.T) {
+	rec := httptest.NewRecorder()
+	middleware.CORS(ok).ServeHTTP(rec, httptest.NewRequest("POST", "/", nil))
+	got := rec.Header().Get("Access-Control-Expose-Headers")
+	if !strings.Contains(got, "X-Pdx-File-Sha256") || !strings.Contains(got, "X-Pdx-File-Stamp") {
+		t.Fatalf("Expose-Headers = %q", got)
+	}
+}
