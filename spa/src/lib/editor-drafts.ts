@@ -17,7 +17,8 @@ export interface EditorDraft {
 export interface DraftBox {
   put(draft: Omit<EditorDraft, 'at'>): Promise<void>
   remove(key: string): Promise<void>
-  take(key: string): Promise<EditorDraft | undefined>
+  /** `use` is asked, inside the claim, whether the caller takes the draft found; one it declines stays exactly as it was, unclaimed. */
+  take(key: string, use?: (draft: EditorDraft) => boolean): Promise<EditorDraft | undefined>
   close(): void
 }
 
@@ -98,11 +99,11 @@ export function openDraftBox(windowId: string): DraftBox {
     remove: (key) => inLine(async () => {
       await (await openDrafts()).delete('drafts', [windowId, key])
     }),
-    take: (key) => inLine(async () => {
+    take: (key, use = () => true) => inLine(async () => {
       const db = await openDrafts()
       const others = ((await db.getAllFromIndex('drafts', 'key', key)) as Row[]).filter((r) => r.owner !== windowId)
       const own = (await db.get('drafts', [windowId, key])) as Row | undefined
-      if (own) return strip(own)
+      if (own) return use(strip(own)) ? strip(own) : undefined
       if (others.length === 0) return undefined
       await ready // a claimed draft is this window's: it must be seen alive first, or the next window takes the new owner for gone
       const asked = [...new Set(others.map((r) => r.owner))]
@@ -112,12 +113,14 @@ export function openDraftBox(windowId: string): DraftBox {
       const rows = (await tx.store.index('key').getAll(key)) as Row[]
       const mine = rows.find((r) => r.owner === windowId)
       const pick = mine ?? rows.filter((r) => asked.includes(r.owner) && !alive.has(r.owner)).sort((x, y) => y.at - x.at)[0]
-      if (pick && pick !== mine) {
+      // Asked here and not after: a draft claimed and then left unused would sit in this window's own slot, where its next write replaces it.
+      const used = pick && use(strip(pick))
+      if (pick && used && pick !== mine) {
         await tx.store.delete([pick.owner, key])
         await tx.store.put({ ...pick, owner: windowId } satisfies Row)
       }
       await tx.done
-      return pick && strip(pick)
+      return pick && used ? strip(pick) : undefined
     }),
     close() {
       closed = true

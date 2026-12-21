@@ -84,22 +84,25 @@ export function useEditorPaneLoadState({
     setLoadError(null)
     setUnsupportedState(null)
     if (useEditorStore.getState().buffers[key]) return // already loaded
+    // A draft is taken only by a pane still here with nothing open under the key: one found while the pane left, or after the file was opened elsewhere, stays unclaimed.
+    const free = () => !stale && !useEditorStore.getState().buffers[key]
     // Only an untitled pane may open an empty buffer (spec 1.2): it has no file
     // behind it yet. Everything else — including "not found" — becomes a load
     // error, because a buffer opened over an unreadable file would silently
     // truncate that file on the next save.
     if (isUntitled) {
-      const taking = takeEditorDraft(key)
+      const open = (draft?: EditorDraft) => {
+        if (!free()) return false
+        useEditorStore.getState().openBuffer(key, '', createMetadata(source, filePath, untitled))
+        if (draft) useEditorStore.getState().updateContent(key, draft.content)
+        return true
+      }
+      const taking = takeEditorDraft(key, open)
       if (!taking) {
         useEditorStore.getState().openBuffer(key, '', createMetadata(source, filePath, untitled))
         return
       }
-      void taking.then((draft) => {
-        const store = useEditorStore.getState()
-        if (stale || store.buffers[key]) return
-        store.openBuffer(key, '', createMetadata(source, filePath, untitled))
-        if (draft) store.updateContent(key, draft.content)
-      })
+      void taking.then((draft) => { if (!draft) open() })
       return () => { stale = true }
     }
 
@@ -155,30 +158,24 @@ export function useEditorPaneLoadState({
           if (!decoded) setUnsupportedState({ key, size: data.length })
           else openFromDisk(decoded, baseline)
         }
-        const taking = takeEditorDraft(key)
-        if (!taking) return show()
-        return taking.then((draft) => {
-          // Opened by another pane while the draft was fetched: that buffer is the truth now, and what was typed in it stays.
-          if (stale || useEditorStore.getState().buffers[key]) return
-          if (!draft) return show()
-          if (decoded?.text === draft.content) { dropEditorDraft(key); return show() }
-          if (decoded?.text === draft.savedContent) {
+        const restore = (draft: EditorDraft) => {
+          if (!free()) return false
+          if (decoded?.text === draft.content) { dropEditorDraft(key); show() }
+          else if (decoded?.text === draft.savedContent) {
             openFromDisk(decoded, baseline, draft.encoding)
             useEditorStore.getState().updateContent(key, draft.content)
-            return
-          }
-          openFromDraft(draft, decoded && { text: decoded.text, encoding: decoded.encoding }, baseline, false)
-        })
+          } else openFromDraft(draft, decoded && { text: decoded.text, encoding: decoded.encoding }, baseline, false)
+          return true
+        }
+        const taking = takeEditorDraft(key, restore)
+        if (!taking) return show()
+        return taking.then((draft) => { if (!draft && !stale) show() })
       })
       .catch((error: unknown) => {
         if (stale) return
-        const taking = isNotFoundError(error) ? takeEditorDraft(key) : undefined
+        const taking = isNotFoundError(error) ? takeEditorDraft(key, (draft) => free() && (openFromDraft(draft, null, null, true), true)) : undefined
         if (!taking) return fail(error)
-        void taking.then((draft) => {
-          if (stale) return
-          if (!draft) fail(error)
-          else if (!useEditorStore.getState().buffers[key]) openFromDraft(draft, null, null, true)
-        })
+        void taking.then((draft) => { if (!draft && !stale) fail(error) })
       })
 
     return () => { stale = true }

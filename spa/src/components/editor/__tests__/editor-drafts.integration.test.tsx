@@ -146,6 +146,13 @@ describe('a restart, other cases', () => {
     expect(buf()).toMatchObject({ content: MINE, isDirty: true })
   })
 
+  it('the file is gone and nothing was left unsaved: the load error, as without drafts', async () => {
+    getFsBackendMock.mockReturnValue(createFakeDisk('new').backend)
+    render(<Host />)
+    await waitFor(() => expect(screen.getByTestId('editor-load-error')).toBeTruthy())
+    expect(buf()).toBeUndefined()
+  })
+
   it('an unreachable host shows the load error and keeps the draft for the retry', async () => {
     const disk = await open('new')
     type(MINE)
@@ -179,13 +186,23 @@ describe('a restart, other cases', () => {
   })
 
   const aDraft = (over: Partial<EditorDraft> = {}): EditorDraft => ({ key, content: MINE, savedContent: BASE, encoding: 'utf8', lastStat: null, at: 1, ...over })
-  /** A window whose box answers `take` as the test says. */
-  function windowWith(take: () => Promise<EditorDraft | undefined>, tab = editorTab) {
+  let verdicts: boolean[] = []
+  /** A window whose box finds what the test says and, like the real one, hands a draft over only if the caller takes it. */
+  function windowWith(find: () => Promise<EditorDraft | undefined>, tab = editorTab) {
     const disk = createFakeDisk('new')
     disk.set(P, BASE)
     getFsBackendMock.mockReturnValue(disk.backend)
     stop?.()
-    stop = startEditorDrafts({ put: async () => {}, remove: async () => {}, take, close: () => {} })
+    verdicts = []
+    stop = startEditorDrafts({
+      put: async () => {}, remove: async () => {}, close: () => {},
+      take: async (_k, use = () => true) => {
+        const d = await find()
+        if (!d) return undefined
+        verdicts.push(use(d))
+        return verdicts.at(-1) ? d : undefined
+      },
+    })
     useTabStore.setState({ activeTabId: tab.id })
     return disk
   }
@@ -208,6 +225,44 @@ describe('a restart, other cases', () => {
     await act(async () => { answer(aDraft({ key: k, savedContent: 'older base' })); await tick() })
     expect(buf(k)).toMatchObject({ content: 'typed just now', savedContent: BASE })
     expect(buf(k).conflict).toBeUndefined()
+    expect(verdicts).toEqual([false])
+  })
+
+  it('the pane left while the draft was being fetched: the draft is not taken', async () => {
+    let answer!: (d: EditorDraft) => void
+    const asked = vi.fn(() => new Promise<EditorDraft | undefined>((r) => { answer = r }))
+    windowWith(asked)
+    render(<Host />)
+    await waitFor(() => expect(asked).toHaveBeenCalled())
+    cleanup() // the pane is unmounted
+    await act(async () => { answer(aDraft()); await tick() })
+    expect(verdicts).toEqual([false])
+    expect(buf()).toBeUndefined()
+  })
+
+  it('a draft not taken is not written over by what was typed meanwhile: it is offered the next time the file is opened', async () => {
+    const gone = openDraftBox('w-gone')
+    await gone.put({ key, content: MINE, savedContent: BASE, encoding: 'utf8', lastStat: null })
+    gone.close()
+    const disk = createFakeDisk('new')
+    disk.set(P, BASE)
+    getFsBackendMock.mockReturnValue(disk.backend)
+    stop?.()
+    const real = openDraftBox('w-now')
+    let letGo!: () => void
+    const held = new Promise<void>((r) => { letGo = r })
+    const asked = vi.fn()
+    stop = startEditorDrafts({ ...real, take: async (k, use) => { asked(); await held; return real.take(k, use) } })
+    render(<Host />)
+    await waitFor(() => expect(asked).toHaveBeenCalled())
+    act(() => {
+      useEditorStore.getState().openBuffer(key, BASE, { language: 'plaintext' }, disk.meta(P))
+      useEditorStore.getState().updateContent(key, 'typed just now')
+    })
+    await act(async () => { letGo(); await tick(); await flushEditorDrafts() }) // what was typed is now this window's draft
+    act(() => useEditorStore.getState().closeBuffer(key)) // and is given up
+    await restart()
+    await waitFor(() => expect(buf()).toMatchObject({ content: MINE, savedContent: BASE, isDirty: true }))
   })
 
   it('a draft box that fails to answer: the file opens from the disk as if there were none', async () => {

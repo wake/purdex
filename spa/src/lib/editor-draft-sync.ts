@@ -71,9 +71,9 @@ export function startEditorDrafts(box: DraftBox = openDraftBox(leaderWindowId())
   }
 }
 
-/** Synchronously undefined before start; a box that fails to answer counts as no draft. */
-export function takeEditorDraft(key: string): Promise<EditorDraft | undefined> | undefined {
-  return active?.box.take(key).catch(() => undefined)
+/** Synchronously undefined before start; a box that fails to answer counts as no draft. `use` puts the draft on screen and says whether it did (see DraftBox.take). */
+export function takeEditorDraft(key: string, use: (draft: EditorDraft) => boolean): Promise<EditorDraft | undefined> | undefined {
+  return active?.box.take(key, use).catch(() => undefined)
 }
 
 /** The draft was found to be of no use at load time. */
