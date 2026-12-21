@@ -119,7 +119,7 @@ daemon 自己把父目錄改名、同時又在寫裡面的檔案：不另加父�
 
 - 1b1a：#4058 已合併（`cef55a71d`）。
 - 1b1b：#4059 已 ready（head `71189965f`），由 lead 接手併 main、重跑、合併。lead 的條件：spec §5.2 的已知限制補一條「改名回應遺失時，時間與大小都相同的無關檔案會被誤認成改名結果；1b2 送 `expect` 後消失」。
-- **1b2a：分支 `editor-safe-write-1b2a`（疊在 1b1b 的 `71189965f` 上），只有 WIP commit。** 實作的 subagent 中途因登入失效停止，沒有回報：store 的 `conflict`、`lib/guarded-write.ts`、`lib/editor-reconcile.ts` 與測試已有草稿，**沒有審過，也不確定測試會過**。還沒做：`EditorConflictBanner`、`EditorPane` 換掉外部變更 effect、文案、`TabContent` 切分頁測試、⌘Z 能否救回重新載入的證據。接手先讀 WIP diff、跑它的兩個測試檔，再往下做。
+- **1b2a：分支 `editor-safe-write-1b2a`（疊在 1b1b 的 `71189965f` 上），只有 WIP commit。** 實作的 subagent 中途因登入失效停止，沒有回報：store 的 `conflict` 與 `lib/guarded-write.ts` 有草稿和測試；`lib/editor-reconcile.ts` **只是空殼**，它的測試先寫好了，現在一定是紅的。**都沒有審過。**還沒做：對帳本身、`EditorConflictBanner`、`EditorPane` 換掉外部變更 effect、文案、`TabContent` 切分頁測試、⌘Z 能否救回重新載入的證據。接手先讀 WIP diff、跑它的兩個測試檔，再往下做。
 
 ### 1b2b 另外要做的（除了上面 PR 1b2 列的）
 
