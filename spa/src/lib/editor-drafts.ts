@@ -95,6 +95,7 @@ export function openDraftBox(windowId: string): DraftBox {
       const own = (await db.get('drafts', [windowId, key])) as Row | undefined
       if (own) return strip(own)
       if (others.length === 0) return undefined
+      await ready // a claimed draft is this window's: it must be seen alive first, or the next window takes the new owner for gone
       const asked = [...new Set(others.map((r) => r.owner))]
       const alive = await aliveOf(asked)
       // Re-read inside the transaction: of two windows claiming one draft, only one finds it still there.

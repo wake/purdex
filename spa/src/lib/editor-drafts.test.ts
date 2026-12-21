@@ -125,6 +125,22 @@ describe('with Web Locks', () => {
     await done
     expect(await rows()).toHaveLength(1)
   })
+  it('a claim waits until the claimer holds its own lock: nobody may take the new owner for gone', async () => {
+    let free!: () => void
+    void locks.request('pdx-editor-drafts:b', {}, () => new Promise<void>((r) => { free = r }))
+    const a = open('a'), b = open('b')
+    await a.put(draft())
+    a.close(); await settle()
+    let got: EditorDraft | undefined
+    const taking = b.take('k').then((d) => { got = d })
+    for (let i = 0; i < 20; i++) await tick()
+    expect((await rows()).map((r) => r.owner)).toEqual(['a'])
+    expect(got).toBeUndefined()
+    free()
+    await taking
+    expect(got?.content).toBe('new')
+    expect((await rows()).map((r) => r.owner)).toEqual(['b'])
+  })
   it('closed before its lock was granted: the lock is let go once it arrives', async () => {
     let free!: () => void
     void locks.request('pdx-editor-drafts:a', {}, () => new Promise<void>((r) => { free = r }))
