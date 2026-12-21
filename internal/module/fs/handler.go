@@ -203,13 +203,14 @@ func (m *FsModule) handleRead(w http.ResponseWriter, r *http.Request) {
 	w.Write(data)
 }
 
-// handleWrite decodes base64 content and writes it to a file,
-// auto-creating parent directories as needed. Returns 204.
+// handleWrite decodes base64 content and writes it to a file, auto-creating parent directories.
+// An optional expect makes the write conditional on what is on disk.
 func (m *FsModule) handleWrite(w http.ResponseWriter, r *http.Request) {
 	limitBody(w, r, maxWriteSize)
 	var req struct {
-		Path    string `json:"path"`
-		Content string `json:"content"`
+		Path    string       `json:"path"`
+		Content string       `json:"content"`
+		Expect  *writeExpect `json:"expect"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		badBody(w, err)
@@ -218,6 +219,10 @@ func (m *FsModule) handleWrite(w http.ResponseWriter, r *http.Request) {
 	req.Path = filepath.Clean(req.Path)
 	if !validatePath(req.Path) {
 		jsonError(w, "path must be absolute", http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if e := req.Expect; e != nil && e.Missing == (e.Sha256 != "") {
+		jsonError(w, "expect needs exactly one of sha256 or missing", http.StatusBadRequest, "invalid_request")
 		return
 	}
 
@@ -235,40 +240,17 @@ func (m *FsModule) handleWrite(w http.ResponseWriter, r *http.Request) {
 		fsError(w, err)
 		return
 	}
-	// O_NONBLOCK keeps a write-open of a FIFO from blocking; no O_TRUNC so
-	// nothing is destroyed before the type check on the same fd.
-	f, err := os.OpenFile(req.Path, os.O_WRONLY|os.O_CREATE|syscall.O_NONBLOCK, 0o644)
+	target, err := resolveTarget(req.Path)
 	if err != nil {
 		fsError(w, err)
 		return
 	}
-	info, err := f.Stat()
+	res, err := m.writeFile(target, data, req.Expect)
 	if err != nil {
-		f.Close()
 		fsError(w, err)
 		return
 	}
-	if !info.Mode().IsRegular() {
-		f.Close()
-		jsonError(w, "path is not a regular file", http.StatusBadRequest, "not_regular")
-		return
-	}
-	if err := f.Truncate(0); err != nil {
-		f.Close()
-		fsError(w, err)
-		return
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		fsError(w, err)
-		return
-	}
-	if err := f.Close(); err != nil {
-		fsError(w, err)
-		return
-	}
-
-	w.WriteHeader(http.StatusNoContent)
+	jsonOK(w, res)
 }
 
 // handleStat returns metadata about a file or directory.
