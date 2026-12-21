@@ -78,12 +78,12 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §2～§4、§8。�
 - 測試：各 code、非 JSON 本體、`TypeError: Failed to fetch`、`AbortError`、沒有 code 的舊 daemon（顯示 daemon 的那句話，不是 JSON）。
 
 **0b-5 不支援的檔案。** `useEditorPaneLoadState` 增回傳 `unsupported: { size: number | null } | null` 與 `openReadOnly()`；
-`UnsupportedFileView.tsx`（檔名、大小、兩顆按鈕；下載用 `lib/download-file.ts:triggerDownload`，大小用 `lib/conversations/attachment-format.ts:formatBytes`）。`DaemonBackend.read(path, signal, { head?, full? })`，`FsBackend.read` 的第三個參數選填，
+`UnsupportedFileView.tsx`（檔名、大小、兩顆按鈕；下載用 `lib/download-file.ts:triggerDownload`，大小用 `lib/conversations/attachment-format.ts:formatBytes`）。`DaemonBackend.read(path, signal, { head? })`，`FsBackend.read` 的第三個參數選填，
 其他後端忽略。`createDaemonBackendForHost`（`fs-backend-daemon.ts:113`）與 `fs-backends.tsx:68` 的 active-host 代理都要轉送這個參數，後者連 `signal` 都沒轉，一起補上；`list` 的 `{ showHidden }` 同時補上。
 測試用綁主機的 backend 斷言 request body 真的帶到。413 之後另發 `stat` 取大小，失敗時 `size` 是 null、只顯示檔名。buffer 增 `readOnly`；store 的 `updateContent` 對唯讀直接返回；`MonacoWrapper` 收 `readOnly` 傳進 options；
 唯讀時強制 raw、工具列的存檔與改名停用、⌘S 不作用、狀態列在編碼後標「唯讀」。
 - 外部變更檢查對唯讀 buffer 直接略過（它的內容本來就不是檔案的忠實表示）。
-- 測試：非文字與 413 都進這個畫面、按唯讀後 Monaco 收到 `readOnly: true`、對唯讀 buffer 打字與 ⌘S 都不呼叫 `write`、下載走 `full: true`、
+- 測試：非文字與 413 都進這個畫面、按唯讀後 Monaco 收到 `readOnly: true`、對唯讀 buffer 打字與 ⌘S 都不呼叫 `write`、下載走 `readBlob`（daemon 帶 `full: true`，用 `res.blob()`；600 MB 實測畫面程序只多 8 MB，經 `arrayBuffer` 會多約 1,100 MB）、
   切走分頁再切回仍是唯讀 buffer（真的 `TabContent`）。
 
 **0b-6 終端機點開不能預覽的檔案。** `file-open-bootstrap.ts` 兩處：`getDefaultOpener(file) ?? getDefaultOpener({ ...file, extension: '' })`，抽成一個檔內函式。
@@ -147,3 +147,6 @@ export function closePane(tabId: string, paneId: string): void
 - 每張 PR 的 `ready` 都要附各測試的 job id；job 的 `snapshot.tree` 要等於 PR head 的 tree（`snapshot.commit` 是 wwd 的快照，不會等於 head）。所以最後一次測試要在全部 commit 之後跑。
 - PR 0b＝#4029。攻擊方 `review-mxwm0twr-72q2jw`、critic `review-mxwm46s9-0ftowm`；G1（未命名檔 stat）、G2（分塊失敗）、G3（還原的編碼）、G5（TypeError）要修，G4（舊 daemon 裸 404）留給第 1 期不覆蓋改名。
   打包驗證：`pdx test --adhoc -- pnpm exec electron-vite build`，靜態伺服器＋`playwright cli` 開 New File，能打字、除 daemon 外沒有對外請求；主分塊 6.92 MB 不變。修完要重跑一次，並移開 Monaco 分塊驗證只有該窗格失敗、放回後重試成功。
+- PR 0b #4029 已 merge（`495af0cb4`，隨 791 出版）。PR 0b2＝#4033：R1 `review-mxwnz1rr-mus7go`、攻擊方 `review-mxwnz1rr-y0s0g3`、critic `review-mxwo1pe3-vr146y`；H2（下載記憶體）已修，H1／H4 有證據反對，H3（舊 daemon）照本 plan「順序與風險」接受。
+- `app://` 下 editor／ts／json／css worker 已用隱藏視窗的 Electron 驗過。
+- 第 0 期三張 SPA PR 都進 main 後，用隔離的 daemon 把整期走一遍（大檔、二進位檔、下載、搬窗格），再寫第 1 期 plan。

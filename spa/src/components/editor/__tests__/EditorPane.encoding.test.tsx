@@ -69,8 +69,8 @@ describe('EditorPane — encoding', () => {
     registerTabPane(pane)
     renderEditorPane(pane)
 
-    await waitFor(() => expect(screen.getByTestId('editor-load-error')).toBeInTheDocument())
-    expect(screen.getByTestId('editor-load-error')).toHaveTextContent(/not a text file/i)
+    await waitFor(() => expect(screen.getByTestId('unsupported-file')).toBeInTheDocument())
+    expect(screen.queryByTestId('editor-load-error')).toBeNull()
     expect(useEditorStore.getState().buffers[getBufferKey('/notes/latin1.txt')]).toBeUndefined()
   })
 

@@ -11,6 +11,7 @@ import { openInAppFile } from '../../lib/open-in-app-file'
 import { MonacoWrapper } from './MonacoWrapper'
 import { DiffView } from './DiffView'
 import { EditorToolbar } from './EditorToolbar'
+import { UnsupportedFileView } from './UnsupportedFileView'
 import { EditorStatusBar } from './EditorStatusBar'
 import { RenamePopover } from '../RenamePopover'
 import { findPane } from '../../lib/pane-tree'
@@ -91,6 +92,7 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
   // onto the new one (attachPane rebuilds paneState to these exact defaults anyway).
   const alignedPaneState = paneState?.bufferKey === key ? paneState : undefined
   const isMarkdown = buffer?.language === 'markdown'
+  const readOnly = !!buffer?.readOnly
   // Spec 2.3: markdown whose content cannot survive a Live Mode round trip
   // (raw HTML, front matter, footnotes, anything the default-deny assessment
   // does not recognise) must not open there — the loss happens at parse time,
@@ -113,7 +115,7 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
   const editorMode = alignedPaneState
     ? (alignedPaneState.editorMode ?? (isMarkdown && !liveModeGate.forcesRaw ? 'wysiwyg' : 'raw'))
     : 'raw'
-  const effectiveEditorMode = isMarkdown ? editorMode : 'raw'
+  const effectiveEditorMode = isMarkdown && !readOnly ? editorMode : 'raw'
   // Explain raw ONLY when the gate is what produced it. Raw that the user chose,
   // or that a non-markdown language implies, needs no explanation; neither does
   // the transient stale-paneState window (no aligned state yet).
@@ -126,10 +128,10 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
   // it yet, so there is nothing to compare against). A loaded file whose stat is
   // absent must not masquerade as modified — that was what made every remote
   // file look dirty the moment it opened.
-  const canSave = buffer ? (buffer.isDirty || (!!buffer.untitled && !buffer.lastStat)) : false
+  const canSave = buffer && !readOnly ? (buffer.isDirty || (!!buffer.untitled && !buffer.lastStat)) : false
 
   const renamePopover = useRenamePopoverState(filePath)
-  const { activeLoadError, retryLoad } = useEditorPaneLoadState({
+  const { activeLoadError, unsupported, openReadOnly, retryLoad } = useEditorPaneLoadState({
     key, source, sourceId, filePath, untitled, isUntitled,
   })
   const { handleSave, saveUntitledBuffer, saveButtonRef } = useEditorSaveFlow({
@@ -188,7 +190,8 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
     if (isUntitled) return
 
     const buf = useEditorStore.getState().buffers[key]
-    if (!buf) return
+    // A read-only buffer is a lossy view, not a faithful copy of the file: there is nothing to compare or reload.
+    if (!buf || buf.readOnly) return
 
     const backend = getFsBackend(source)
     if (!backend) return
@@ -239,6 +242,9 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
   }, [isActive, isUntitled, key, source])
 
   if (!buffer) {
+    if (unsupported) {
+      return <UnsupportedFileView source={source} filePath={filePath} size={unsupported.size} onOpenReadOnly={openReadOnly} />
+    }
     // Spec 1.2: a failed load renders an explicit, retryable error instead of an
     // empty editor. No buffer exists here, so there is nothing to save over the
     // real file.
@@ -281,7 +287,7 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
         onSave={handleSave}
         saveButtonRef={saveButtonRef}
         onDiff={() => useEditorStore.getState().setShowDiff(paneId, !showDiff)}
-        onRenameStart={(anchorRect) => renamePopover.controls.openRename(anchorRect)}
+        onRenameStart={readOnly ? undefined : (anchorRect) => renamePopover.controls.openRename(anchorRect)}
         onBufferSwitch={(newKey) => {
           // Dirty-guard (spec v1.3 §4.8): prompt before leaving a dirty pane.
           const currentKey = bufferKey({ type: 'inapp' }, filePath)
@@ -343,6 +349,7 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
             modelId={buffer.modelId}
             isActive={isActive}
             isFocusTarget={isFocusTarget}
+            readOnly={readOnly}
             initialViewState={alignedPaneState?.monacoViewState ?? null}
             onChange={(value) => useEditorStore.getState().updateContent(key, value)}
             onCursorChange={handleCursorChange}
@@ -387,7 +394,8 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
         language={buffer.language}
         eol={buffer.eol}
         encoding={buffer.encoding}
-        isMarkdown={isMarkdown}
+        readOnly={readOnly}
+        isMarkdown={isMarkdown && !readOnly}
         editorMode={effectiveEditorMode}
         contentWidth={contentWidth}
         // Width toggle is a Live-Mode-only control: while DiffView is mounted the
@@ -396,7 +404,7 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
         // may still read 'wysiwyg' (AC4: raw/diff show no toggle).
         onContentWidthChange={showDiff ? undefined : (value) => useEditorSettingsStore.getState().setContentWidth(value)}
         onLanguageChange={(language) => useEditorStore.getState().setBufferLanguage(key, language)}
-        onModeChange={(mode) => {
+        onModeChange={readOnly ? undefined : (mode) => {
           if (!isMarkdown && mode === 'wysiwyg') return
           useEditorStore.getState().setEditorMode(paneId, mode)
         }}

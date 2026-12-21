@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect } from 'react'
 import { CaretUp, ArrowsInLineHorizontal, ArrowsOutLineHorizontal } from '@phosphor-icons/react'
 import { useClickOutside } from '../../hooks/useClickOutside'
 import { useHostLook, type HostLook } from '../../lib/host-look'
+import { useI18nStore } from '../../stores/useI18nStore'
 import type { FileSource } from '../../types/fs'
 import type { EditorEol, EditorEncoding } from '../../stores/useEditorStore'
 import type { ContentWidthOption } from '../../stores/useEditorSettingsStore'
@@ -13,6 +14,7 @@ interface Props {
   language: string
   eol: EditorEol
   encoding: EditorEncoding
+  readOnly?: boolean
   isMarkdown: boolean
   editorMode: 'raw' | 'wysiwyg'
   contentWidth?: ContentWidthOption
@@ -59,7 +61,8 @@ function languageLabel(language: string): string {
   return LANGUAGE_OPTIONS.find((option) => option.value === language)?.label ?? language
 }
 
-export function EditorStatusBar({ source, line, column, language, eol, encoding, isMarkdown, editorMode, contentWidth = 'narrow', onContentWidthChange, onModeChange, onLanguageChange }: Props) {
+export function EditorStatusBar({ source, line, column, language, eol, encoding, readOnly = false, isMarkdown, editorMode, contentWidth = 'narrow', onContentWidthChange, onModeChange, onLanguageChange }: Props) {
+  const t = useI18nStore((s) => s.t)
   const [modeMenuOpen, setModeMenuOpen] = useState(false)
   const [languageMenuOpen, setLanguageMenuOpen] = useState(false)
   const modeMenuRef = useRef<HTMLDivElement>(null)
@@ -94,6 +97,7 @@ export function EditorStatusBar({ source, line, column, language, eol, encoding,
         <span className="text-text-secondary select-none">Ln {line}, Col {column}</span>
         <span className="text-text-secondary select-none">{eol.toUpperCase()}</span>
         <span className="text-text-secondary select-none">{encoding.toUpperCase().replace('UTF8', 'UTF-8').replace('-BOM', ' BOM')}</span>
+        {readOnly && <span className="text-text-secondary select-none">{t('editor.status.read_only')}</span>}
         {onLanguageChange && (
           <div className="relative" ref={languageMenuRef}>
             <button

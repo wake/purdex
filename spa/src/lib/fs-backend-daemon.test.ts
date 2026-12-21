@@ -201,6 +201,35 @@ describe('createDaemonBackendForHost', () => {
     expect(testGlobal.fetch.mock.calls[0][0]).toBe('http://10.0.0.1:7860/api/fs/stat')
   })
 
+  it('carries read options, the signal and showHidden through to the request', async () => {
+    testGlobal.fetch.mockResolvedValue({ ok: true, arrayBuffer: async () => new ArrayBuffer(0), json: async () => ({ path: '/p', entries: [] }) })
+    const signal = new AbortController().signal
+    const backend = createDaemonBackendForHost('hostA')
+
+    await backend.read('/p/a.zip', signal, { head: true })
+    await backend.list('/p', { showHidden: true })
+
+    const [, readInit] = testGlobal.fetch.mock.calls[0]
+    expect(JSON.parse(readInit.body)).toEqual({ path: '/p/a.zip', head: true })
+    expect(readInit.signal).toBe(signal)
+    expect(JSON.parse(testGlobal.fetch.mock.calls[1][1].body)).toEqual({ path: '/p', showHidden: true })
+  })
+
+  it('downloads through the response blob, never through a buffer in this process', async () => {
+    const blob = new Blob(['x'])
+    const arrayBuffer = vi.fn()
+    testGlobal.fetch.mockResolvedValue({ ok: true, arrayBuffer, blob: async () => blob })
+    await expect(createDaemonBackendForHost('hostA').readBlob!('/p/a.zip')).resolves.toBe(blob)
+    expect(JSON.parse(testGlobal.fetch.mock.calls[0][1].body)).toEqual({ path: '/p/a.zip', full: true })
+    expect(arrayBuffer).not.toHaveBeenCalled()
+  })
+
+  it('sends a plain read body when no options are given', async () => {
+    testGlobal.fetch.mockResolvedValue({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) })
+    await createDaemonBackendForHost('hostA').read('/p/a.md')
+    expect(JSON.parse(testGlobal.fetch.mock.calls[0][1].body)).toEqual({ path: '/p/a.md' })
+  })
+
   it('rejects instead of falling back to the active host once its host is gone', async () => {
     // `getDaemonBase` answers an unknown host with the ACTIVE host's base, so a
     // backend bound to a removed host used to read — and write — the same path
