@@ -98,6 +98,23 @@ describe('quota button and list', () => {
     expect(within(row).queryByTestId('quota-host-dot')).toBeNull() // one host: nothing to tell apart
   })
 
+  it('a host whose accounts have no window (an API key, a login never read) still has the button: icon and a dash', async () => {
+    setup({ h1: [codex({ state: 'api_key', windows: [], balances: [{ kind: 'credits', remaining: 3 }] })], h2: [claude()] })
+    render(<HostQuotaSegments hostId="h1" />)
+    await flush()
+    expect(screen.getByTestId('status-quota-codex').textContent).toBe('—')
+    await openList()
+    expect(screen.getAllByTestId('quota-account')).toHaveLength(2)
+  })
+
+  it('without a window beside one that has: only the one with a window is in the bar', async () => {
+    setup({ h1: [claude(), codex({ state: 'api_key', windows: [] })] })
+    render(<HostQuotaSegments hostId="h1" />)
+    await flush()
+    expect(screen.queryByTestId('status-quota-codex')).toBeNull()
+    expect(screen.getByTestId('status-seg-usage-five-hour')).toBeTruthy()
+  })
+
   it('extra usage says what was spent out of the limit', async () => {
     setup({ h1: [claude({ balances: [{ kind: 'extra_usage', used: 12.5, limit: 50, currency: 'USD' }] })] })
     render(<HostQuotaSegments hostId="h1" keep />)

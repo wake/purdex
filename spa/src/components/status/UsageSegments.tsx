@@ -101,14 +101,13 @@ function QuotaTag({ reading, now, keep }: { reading: QuotaReading; now: number; 
   const ccVariant = useUISettingsStore((s) => s.ccIconVariant)
   const codexVariant = useUISettingsStore((s) => s.codexIconVariant)
   const tight = tightest(reading, now)
-  if (!tight) return null
   const icon = getAgentIcon(PROVIDER_AGENT[reading.provider] ?? '', { ccVariant, codexVariant }) ?? Gauge
-  const left = tight.view.resetsAtMs === null ? null : formatResetsIn(tight.view.resetsAtMs, now)
+  const left = tight?.view.resetsAtMs == null ? null : formatResetsIn(tight.view.resetsAtMs, now)
   return (
     <UsageSegment
       testId={`status-quota-${reading.provider}`}
       icon={icon}
-      used={tight.view.pct}
+      used={tight?.view.pct ?? null}
       ring="remaining"
       number="remaining"
       title={quotaTitle(t, reading, now)}
@@ -118,10 +117,13 @@ function QuotaTag({ reading, now, keep }: { reading: QuotaReading; now: number; 
   )
 }
 
-/** The providers worth a segment: the host daemon's readings that have a window. */
+/** The providers worth a segment: the readings that have a window; when none has (an API key, a login never read), all of them, so the list still has a way in. */
 function useShownQuota(hostId: string): QuotaReading[] {
   const readings = useHostQuota(hostId)
-  return useMemo(() => (readings ? byProvider(readings) : []), [readings])
+  return useMemo(() => {
+    const windowed = byProvider(readings ?? [])
+    return windowed.length > 0 ? windowed : (readings ?? [])
+  }, [readings])
 }
 
 /** The limits as one button: it opens the list of every account on every connected host. Looks as the bare segments did. */
@@ -158,8 +160,13 @@ function QuotaSegments({ hostId, fallback, keep }: { hostId: string; fallback: {
   const clock = useResetClock(shown.flatMap((r) => r.windows.map((w) => viewOf(w, 0))))
   const now = Math.max(tick, clock)
   const narrow = keep ? '' : BAR_NARROW
-  if (shown.length === 0) return fallback ? <LimitSegments {...fallback} now={tick} idPrefix="status-seg-usage" narrow={narrow} /> : null
-  if (shown.length === 1 && shown[0].provider === 'claude') {
+  const numbers = shown.some((r) => r.windows.length > 0)
+  if (!numbers && (fallback?.fiveHour || fallback?.sevenDay)) {
+    const rings = <LimitSegments {...fallback} now={tick} idPrefix="status-seg-usage" narrow={narrow} />
+    return shown.length > 0 ? <QuotaButton className={narrow}>{rings}</QuotaButton> : rings
+  }
+  if (shown.length === 0) return null
+  if (numbers && shown.length === 1 && shown[0].provider === 'claude') {
     const of = (kind: string) => { const w = shown[0].windows.find((x) => x.kind === kind); return w ? viewOf(w, 0) : null }
     return <QuotaButton className={narrow}><LimitSegments fiveHour={of('5h')} sevenDay={of('7d')} now={now} idPrefix="status-seg-usage" narrow={narrow} note={readingNote(t, shown[0], now)} /></QuotaButton>
   }

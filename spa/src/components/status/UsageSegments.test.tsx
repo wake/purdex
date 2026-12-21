@@ -318,6 +318,15 @@ describe('the host daemon\'s quota', () => {
     expect(tag('zed').title.startsWith('zed')).toBe(true)
   })
 
+  it('readings without any window do not replace the statusLine\'s own rings; those become the button', async () => {
+    useAgentStore.setState({ ccStatus: { [compositeKey('h1', 's1')]: { receivedAt: NOW, raw: payload({ rate_limits: { five_hour: { used_percentage: 70, resets_at: (NOW + 60_000) / 1000 } } }) } } })
+    await daemon([codex({ state: 'api_key', windows: [] })])
+    render(<CcUsageSegments hostId="h1" sessionCode="s1" />)
+    await act(async () => {})
+    expect(screen.queryByTestId('status-quota-codex')).toBeNull()
+    expect(screen.getByTestId('status-quota-button')).toContainElement(screen.getByTestId('status-seg-usage-five-hour'))
+  })
+
   it('the countdown drops first on a narrow window; the deck row keeps the tag and drops only the countdown', async () => {
     await daemon([claude(), codex()])
     const { container } = render(<><HostQuotaSegments hostId="h1" /><HostQuotaSegments hostId="h1" keep /></>)
