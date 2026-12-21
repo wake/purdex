@@ -553,8 +553,10 @@ describe('tearOff and a preload without tearOffTab (#1816)', () => {
     expect(isTabMoving(tab.id)).toBe(true) // #2140: a move, so the team lifecycle does not take it for a close
   })
 
-  describe('with unsaved text and drafts started', () => {
+  describe('with unsaved text', () => {
     const key = bufferKey({ type: 'inapp' }, '/a.md')
+    let confirmSpy: ReturnType<typeof vi.spyOn>
+    beforeEach(() => { confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false) })
     function dirtyWorld() {
       const tab = { ...createTab({ kind: 'new-tab' }), layout: { type: 'leaf' as const, pane: { id: 'p1', content: { kind: 'editor' as const, source: { type: 'inapp' as const }, filePath: '/a.md' } } } }
       useTabStore.getState().addTab(tab)
@@ -565,10 +567,20 @@ describe('tearOff and a preload without tearOffTab (#1816)', () => {
       useEditorStore.setState({ buffers: { [key]: { isDirty: true, content: 'typed' } as never } })
       return tab
     }
-    afterEach(() => { useEditorStore.setState({ buffers: {} }); vi.mocked(handOverEditorDrafts).mockReset(); vi.mocked(handOverEditorDrafts).mockReturnValue(undefined) })
+    afterEach(() => { confirmSpy.mockRestore(); useEditorStore.setState({ buffers: {} }); vi.mocked(handOverEditorDrafts).mockReset(); vi.mocked(handOverEditorDrafts).mockReturnValue(undefined) })
 
-    it('nothing is asked; the tab is sent once, after the draft is written', async () => {
-      const confirmSpy = vi.spyOn(window, 'confirm')
+    it('drafts not started and the question declined: the tab stays, is not sent, and is no longer moving', () => {
+      const tearOffTab = vi.fn()
+      setApi({ tearOffTab })
+      const tab = dirtyWorld()
+      tearOff(tab.id)
+      expect(confirmSpy).toHaveBeenCalledTimes(1)
+      expect(tearOffTab).not.toHaveBeenCalled()
+      expect(useTabStore.getState().tabs[tab.id]).toBeDefined()
+      expect(isTabMoving(tab.id)).toBe(false)
+    })
+
+    it('drafts started: nothing is asked; the tab is sent once, after the draft is written', async () => {
       let written!: () => void
       vi.mocked(handOverEditorDrafts).mockReturnValue(new Promise<void>((r) => { written = r }))
       const tearOffTab = vi.fn(() => Promise.resolve())
@@ -583,7 +595,7 @@ describe('tearOff and a preload without tearOffTab (#1816)', () => {
       expect(useEditorStore.getState().buffers[key]).toBeUndefined()
     })
 
-    it('the send is rejected: the tab comes back and is no longer moving', async () => {
+    it('drafts started, the send is rejected: the tab comes back and is no longer moving', async () => {
       vi.mocked(handOverEditorDrafts).mockReturnValue(Promise.resolve())
       const tearOffTab = vi.fn(() => Promise.reject(new Error('gone')))
       setApi({ tearOffTab })

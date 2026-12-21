@@ -70,13 +70,19 @@ describe('workspace move with unsaved text', () => {
     useEditorStore.setState({ buffers: { [key]: { isDirty: true, content: 'typed' } as never } })
   })
 
-  it('the draft is handed over before the IPC; the buffer closes after the move', async () => {
-    const order: string[] = []
-    vi.mocked(handOverEditorDrafts).mockImplementation((keys) => { order.push(`hand:${keys}`); return Promise.resolve() })
-    api({ tearOffWorkspace: vi.fn(async () => { order.push('ipc') }) })
+  it('the workspace is not sent until its drafts are handed over; the buffer closes after the move', async () => {
+    let written!: () => void
+    vi.mocked(handOverEditorDrafts).mockReturnValue(new Promise<void>((r) => { written = r }))
+    const tearOffWorkspace = vi.fn().mockResolvedValue(undefined)
+    api({ tearOffWorkspace })
     const { result } = renderHook(() => useWorkspaceWindowActions())
-    await act(async () => { await result.current.handleWsTearOff('w1') })
-    expect(order).toEqual([`hand:${key}`, 'ipc'])
+    let moving!: Promise<void>
+    await act(async () => { moving = result.current.handleWsTearOff('w1'); await Promise.resolve(); await Promise.resolve() })
+    expect(handOverEditorDrafts).toHaveBeenCalledWith([key])
+    expect(tearOffWorkspace).not.toHaveBeenCalled()
+    expect(useEditorStore.getState().buffers[key]).toBeDefined()
+    await act(async () => { written(); await moving })
+    expect(tearOffWorkspace).toHaveBeenCalledTimes(1)
     expect(useEditorStore.getState().buffers[key]).toBeUndefined()
     expect(takeBackEditorDrafts).not.toHaveBeenCalled()
   })

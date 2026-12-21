@@ -124,6 +124,20 @@ describe('with Web Locks', () => {
     expect((await b.take('k', () => true))?.content).toBe('leaving')
     expect((await rows()).map((r) => r.owner)).toEqual(['b'])
   })
+  it('handOver: newer than a draft a gone window left for the same file, so it is the one taken', async () => {
+    const gone = open('gone'), a = open('a'), b = open('b')
+    await gone.put(draft({ content: 'left by a crash' }))
+    gone.close(); await settle()
+    await new Promise((r) => setTimeout(r, 5))
+    await a.handOver(draft({ content: 'leaving' }))
+    expect((await b.take('k'))?.content).toBe('leaving')
+  })
+  it("no lock to be had: a hand-over is written all the same, being nobody's from the start", async () => {
+    const refusing = { request: () => Promise.reject(new DOMException('no', 'SecurityError')), query: async () => ({ held: [] }) }
+    vi.stubGlobal('navigator', navigatorWithLocks(refusing as unknown as FakeLockManager))
+    await open('a').handOver(draft())
+    expect((await rows()).map((r) => r.owner)).toEqual(['a:moved'])
+  })
   it('handOver called after a put that still waits for the lock runs after it', async () => {
     let free!: () => void
     void locks.request('pdx-editor-drafts:a', {}, () => new Promise<void>((r) => { free = r }))

@@ -71,8 +71,11 @@ describe('closeTabForMove', () => {
   it('the draft could not be written: the tab comes back, the buffer and its text untouched, what was written is taken back', async () => {
     handOver.mockReturnValue(Promise.reject(new Error('full')))
     seed(true)
+    const other = addTab({ type: 'leaf', pane: { id: 'p0', content: { kind: 'new-tab' } } })
     const tab = editorTab()
-    await expect(closeTabForMove(tab.id)).resolves.toBe(false)
+    const moving = closeTabForMove(tab.id)
+    expect(useTabStore.getState().activeTabId).toBe(other.id)
+    await expect(moving).resolves.toBe(false)
     expect(useTabStore.getState().tabs[tab.id]).toEqual(tab)
     expect(useTabStore.getState().activeTabId).toBe(tab.id)
     expect(Object.values(useWorkspaceStore.getState().workspaces).some((w) => w.tabs.includes(tab.id))).toBe(true)
