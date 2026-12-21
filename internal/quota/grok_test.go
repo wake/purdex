@@ -229,6 +229,34 @@ func TestGrokFetchFailureSendsOneRequest(t *testing.T) {
 	assert.False(t, strings.Contains(err.Error(), "not json"))
 }
 
+// A field that changes its type only loses itself; above all it never reads as 0% used.
+func TestGrokFieldOfAnotherType(t *testing.T) {
+	g := grokEnv(t, `{"https://auth.x.ai":{"key":"tok-a","user_id":"u-raw-1","team_id":7,"expires_at":1766900000}}`)
+	cred, err := g.Credential(context.Background())
+	require.NoError(t, err, "an expiry of another type is not a missing login")
+	assert.Equal(t, "tok-a", cred.Token)
+
+	for name, in := range map[string]string{
+		"tier and period": `{"creditUsagePercent":42.5,"subscriptionTier":{"id":1},"currentPeriod":"weekly"}`,
+		"budget":          `{"config":{"monthlyLimit":5,"used":[],"creditUsagePercent":"42.5"}}`,
+	} {
+		r, err, reqs, _ := grokFetch(t, body(in))
+		require.NoError(t, err, name)
+		assert.Len(t, reqs, 1, name)
+		require.Len(t, r.Windows, 1, name)
+		assert.Equal(t, 42.5, r.Windows[0].PercentUsed, name)
+	}
+	for _, pct := range []string{`"plenty"`, `{}`, `true`, `null`, `""`} {
+		r, err, reqs, _ := grokFetch(t, body(`{"creditUsagePercent":`+pct+`}`), body(`{}`))
+		require.NoError(t, err, pct)
+		assert.Len(t, reqs, 2, pct)
+		assert.Empty(t, r.Windows, pct)
+	}
+	_, err, reqs, _ := grokFetch(t, body(`[]`))
+	require.Error(t, err, "not an object: not an answer")
+	assert.Len(t, reqs, 1)
+}
+
 func TestGrokNoUserIDSendsNoUserHeader(t *testing.T) {
 	g := grokEnv(t, `{"https://auth.x.ai":{"key":"tok-a"}}`)
 	_, heads := grokServer(t, g, body(`{"creditUsagePercent":1}`))

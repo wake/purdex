@@ -64,8 +64,9 @@ func (g *Grok) read() (grokEntry, error) {
 	var first *grokEntry
 	for _, k := range keys {
 		var e grokEntry
-		if json.Unmarshal(raw[k], &e) != nil || e.Key == "" {
-			continue // a broken entry only loses itself
+		_ = json.Unmarshal(raw[k], &e) // a field of another type only loses itself
+		if e.Key == "" {
+			continue
 		}
 		if !e.expired() {
 			return e, nil
@@ -111,14 +112,14 @@ type grokMoney struct {
 	Val json.RawMessage `json:"val"`
 }
 
-// num reads a number or a numeric string.
-func (m grokMoney) num() (float64, bool) {
-	v, err := strconv.ParseFloat(strings.Trim(string(m.Val), `"`), 64)
+// grokNum reads a number or a numeric string. The numbers stay raw until here: a *float64 that meets another type is left pointing at 0.
+func grokNum(raw json.RawMessage) (float64, bool) {
+	v, err := strconv.ParseFloat(strings.Trim(string(raw), `"`), 64)
 	return v, err == nil && !math.IsNaN(v) && !math.IsInf(v, 0)
 }
 
 type grokBilling struct {
-	CreditUsagePercent *float64 `json:"creditUsagePercent"`
+	CreditUsagePercent json.RawMessage `json:"creditUsagePercent"`
 	CurrentPeriod      struct {
 		Type string `json:"type"`
 		End  string `json:"end"`
@@ -140,18 +141,17 @@ func (g *Grok) billing(ctx context.Context, cred Cred, path string) (grokBilling
 		req.Header.Set("x-userid", id)
 	}
 	req.Header.Set("Accept", "application/json")
-	// The content is either under "config" or flat.
-	var resp struct {
-		grokBilling
-		Config *grokBilling `json:"config"`
-	}
-	if err := getJSON(ctx, g.Client, req, &resp); err != nil {
+	var raw map[string]json.RawMessage
+	if err := getJSON(ctx, g.Client, req, &raw); err != nil {
 		return grokBilling{}, err
 	}
-	if resp.Config != nil {
-		return *resp.Config, nil
+	body := raw["config"] // the content is either in there or flat
+	if len(body) == 0 || string(body) == "null" {
+		body, _ = json.Marshal(raw)
 	}
-	return resp.grokBilling, nil
+	var b grokBilling
+	_ = json.Unmarshal(body, &b) // a field of another type only loses itself
+	return b, nil
 }
 
 // window turns one billing view into a window by the credit percent, else the monthly budget; false when it holds neither.
@@ -164,14 +164,14 @@ func (b grokBilling) window(at int64) (Window, bool) {
 	if t, err := time.Parse(time.RFC3339, end); err == nil {
 		resets = t.UnixMilli()
 	}
-	if p := b.CreditUsagePercent; p != nil && *p >= 0 && !math.IsInf(*p, 0) {
+	if p, ok := grokNum(b.CreditUsagePercent); ok && p >= 0 {
 		if b.CurrentPeriod.Type == "USAGE_PERIOD_TYPE_MONTHLY" {
-			return Window{Kind: "30d", Minutes: 43200, PercentUsed: min(*p, 100), ResetsAt: resets, At: at}, true
+			return Window{Kind: "30d", Minutes: 43200, PercentUsed: min(p, 100), ResetsAt: resets, At: at}, true
 		}
-		return Window{Kind: "7d", Minutes: 10080, PercentUsed: min(*p, 100), ResetsAt: resets, At: at}, true
+		return Window{Kind: "7d", Minutes: 10080, PercentUsed: min(p, 100), ResetsAt: resets, At: at}, true
 	}
-	limit, ok1 := b.MonthlyLimit.num()
-	used, ok2 := b.Used.num()
+	limit, ok1 := grokNum(b.MonthlyLimit.Val)
+	used, ok2 := grokNum(b.Used.Val)
 	if ok1 && ok2 && limit > 0 {
 		return Window{Kind: "30d", Minutes: 43200, PercentUsed: min(max(used/limit*100, 0), 100), ResetsAt: resets, At: at}, true
 	}
