@@ -8,7 +8,7 @@ mode = "rewrite"
 
 # The JSON report does not hold an error thrown outside a test, which ends the run with exit 1 and 0 failed; the default reporter puts it in the log (#4038).
 [tasks.spa-file]
-run     = "pnpm vitest run --reporter=default --reporter=json --outputFile={report} {files}"
+run     = "pnpm vitest run --reporter=json --reporter=default --outputFile={report} {files}"
 cwd     = "spa"
 args    = "files"
 local   = true
@@ -27,7 +27,7 @@ summary = "go-json"
 # no such tool never gets the job (#3546). Raising Go: see docs/wwd-deploy.md.
 
 [tasks.spa-related]
-run       = "pnpm vitest related --run --reporter=default --reporter=json --outputFile={report} {files}"
+run       = "pnpm vitest related --run --reporter=json --reporter=default --outputFile={report} {files}"
 cwd       = "spa"
 args      = "files"
 class     = "merge"
@@ -126,7 +126,7 @@ timeout       = "60m"
 summary       = "go-json"
 
 [tasks.spa-full]
-run           = "pnpm vitest run --maxWorkers=3 --reporter=default --reporter=json --outputFile={report}"
+run           = "pnpm vitest run --maxWorkers=3 --reporter=json --reporter=default --outputFile={report}"
 cwd           = "spa"
 args          = "none"
 class         = "release"

@@ -29,7 +29,7 @@ func TestPurdexReleaseTasksRunWhatTheReleaseGateRuns(t *testing.T) {
 	}
 	for name, run := range map[string]string{
 		"go-all":    "go test -json -p 3 -timeout 30m ./...",
-		"spa-full":  "pnpm vitest run --maxWorkers=3 --reporter=default --reporter=json --outputFile={report}",
+		"spa-full":  "pnpm vitest run --maxWorkers=3 --reporter=json --reporter=default --outputFile={report}",
 		"tsc-force": "pnpm tsc -b --force",
 		"mod-all":   "go test -json ./cmd/pdx/...",
 		"e2e":       "go test -json -tags e2e -run TestE2E -count=1 -timeout 20m ./cmd/wwd/",
