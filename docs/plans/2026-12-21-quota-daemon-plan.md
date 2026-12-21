@@ -83,7 +83,7 @@ func ClaudeIdentity(home, configDir, hostID string) (Identity, error) // stable�
 ## Task 4 — 接線
 
 - `internal/module/agent/handler.go` `handleAgentStatus`：在 `recordContextUsage` 之後呼叫 sink（取不到就略過）。測試：真的 POST 一筆 → sink 收到原始內容；nonce 流量收不到；沒有註冊 sink 時照常。
-- `cmd/pdx/main.go` `registerServeModules` 掛上模組；`cmd/pdx/device_scope.go` 加 `"GET /api/quota"`，同步 `TestDeviceAllowed_ExactSet`。
+- `cmd/pdx/main.go` `registerServeModules` 掛上模組；`GET /api/quota` **不**加進 `cmd/pdx/device_scope.go`（只給 admin token；`label` 是 email）；在 `device_scope_test.go` 的「裝置 token 不得到達」清單加 `GET /api/quota`。
 - `internal/core/info_handler.go`：`moduleReady("quota")` → `quota.v1`；測試照 `info_notify_test.go`，**另加一條真模組註冊 → `/api/info` 出現 `quota.v1`** 的測試（放在 `cmd/pdx`，用 `realDaemonMux`）。
 - 新檔要能過 `execstat` 守門（這張 PR 沒有任何 exec）。
 

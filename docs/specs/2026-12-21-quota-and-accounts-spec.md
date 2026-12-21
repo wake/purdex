@@ -22,7 +22,7 @@
 
 ## 2. 憑證規則（所有來源共同遵守）
 
-1. 權杖只在該主機的 daemon 行程內使用。API 回應、事件、log、DB、錯誤訊息、測試 fixture 都不含權杖、cookie、refresh token 或供應商回應原文，所以 App 與 iOS 拿不到。
+1. 權杖只在該主機的 daemon 行程內使用。API 回應、事件、log、DB、錯誤訊息、測試 fixture 都不含權杖、cookie、refresh token 或供應商回應原文，所以 App 與 iOS 拿不到（email 另論：見第 3 節，只有 admin token 讀得到）。
    有測試釘住：以可辨識的假權杖走完成功、401、429、解析失敗，檢查 `GET /api/quota`、`quota.changed`、`quota.db` 與擷取到的 log 都沒有它。
 2. **只讀不寫**：不刷新 Claude 與 Codex 的權杖，不改寫任何 CLI 的憑證檔。權杖過期就停下來，等 CLI 自己刷新。
    唯一的例外是 Gemini：它的權杖一小時就過期，daemon 用同一份 refresh token 向 Google 換短期權杖，**只放在記憶體，不寫回** `~/.gemini`。
@@ -73,7 +73,7 @@ type Balance struct {
   - daemon 記下每個 session 第一次出現時的帳號（`quota.db`，重啟後仍在）。設定目錄現在的帳號與它不同時，無法確定那個 session 用的是哪個登入，
     它的 statusLine 數字一律不收，該帳號的額度改由輪詢取得：寧可少一個來源，不可記錯帳號。
 
-`GET /api/quota` 回 `{"readings":[…]}`。任何有效 token 可讀（加入手機的允許清單）。百分比、重置時間、狀態或餘額有變時廣播 `quota.changed`，內容同一份。
+`GET /api/quota` 回 `{"readings":[…]}`。只有 admin token 可讀；不在手機的允許清單上，因為目前沒有任何手機畫面讀它，而且回應裡的 `label` 是帳號的 email。等 iOS 要做用量畫面時，再開這條路由，並在那時決定 email 是否送到手機。百分比、重置時間、狀態或餘額有變時廣播 `quota.changed`，內容同一份。
 能力名 `quota.v1`，隨模組 ready。資料存在 `<data_dir>/quota.db`（0600），daemon 重啟後先回存檔的讀數。
 
 ## 4. 來源
@@ -146,7 +146,7 @@ daemon 以憑證是否出現判斷登入完成。與既有帳號重複時，移�
 - 點標籤開清單：一列一個帳號，最緊的在上；展開看全部視窗與餘額。同一個帳號（`account_id` 相同）在多台主機有讀數時合併成一列，每個視窗取最新的，並以主機色點標出數字來自哪一台。
 - `login_expired` 等狀態不寫在列上，放在該列提示。
 - 設定頁：每台主機一個「帳號」區塊，依供應商分組，選取樣式表示目前用的，最後一列新增。
-- iOS 只用 `GET /api/quota` 與 `quota.changed`，介面另案。
+- iOS 暫不讀用量（`GET /api/quota` 只開給 admin token）；iOS 要做用量畫面時另案，同時決定開放路由與 email 是否送到手機。
 
 ## 8. 分期（每期一張 PR，≤800 行或 ≤20 檔）
 

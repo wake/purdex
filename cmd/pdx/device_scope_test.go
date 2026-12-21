@@ -65,7 +65,6 @@ func TestDeviceAllowed_ExactSet(t *testing.T) {
 		"GET /api/pool/hosts", "GET /api/pool/hosts/{alias}/exceptions", "GET /api/pool/hosts/{alias}/qualification", "GET /api/pool/hosts/{alias}/alerts", "GET /api/pool/facts/history", "GET /api/pool/facts/series", // the resource pool from wwd (read-only)
 		"GET /api/pool/jobs", "GET /api/pool/jobs/{id}", "GET /api/pool/jobs/{id}/log", // the pool's jobs (read-only)
 		"GET /api/watch/wake-settings", // the watcher's wake settings (read-only; the PUT is the admin's)
-		"GET /api/quota",               // the usage readings (capability quota.v1)
 		"/ws/host-events", "/ws/terminal/{code}", "GET /ws/conversations/{provider}/{session_id}",
 		"POST /api/sessions", "POST /api/sessions/{code}/send-keys", "POST /api/sessions/{code}/read", "POST /api/sessions/{code}/submit", "POST /api/sessions/{code}/recall", "POST /api/sessions/{code}/send-now", "GET /api/sessions/{code}/provenance", "GET /api/sessions/{code}/transcript",
 		"GET /api/sessions/{code}/launch-plan", "POST /api/sessions/{code}/launch", // the no-agent launch panel
@@ -117,7 +116,8 @@ func TestDeviceScope_RealDaemonRoutes(t *testing.T) {
 	// A path that is not canonical is redirected by the outer mux before any handler: never served, never allowed through.
 	assert.Equal(t, http.StatusTemporaryRedirect, callWith(t, c, "GET", "/api/info/../config", tok, nil).Code)
 	for _, r := range []struct{ method, path string }{
-		{"GET", "/api/config"}, {"PUT", "/api/config"}, {"POST", "/api/daemon/restart"},
+		{"GET", "/api/config"}, {"PUT", "/api/config"}, {"GET", "/api/quota"}, // the readings carry the account email as label; no phone screen reads them yet (admin only)
+		{"POST", "/api/daemon/restart"},
 		{"PUT", "/api/hostconfig/projects"}, {"GET", "/api/fleet/ssh-aliases"}, {"POST", "/api/fleet/probe-check"}, {"POST", "/api/fleet"}, {"PUT", "/api/hostconfig/probe-hosts"}, {"PUT", "/api/hostconfig/fleet"}, {"POST", "/api/hostconfig/check-path"},
 		{"GET", "/api/sessions"}, {"DELETE", "/api/sessions/x"}, {"PATCH", "/api/sessions/x"}, {"GET", "/api/sessions/x/home"},
 		{"POST", "/api/profiles"}, {"DELETE", "/api/profiles/p_0123456789ab"},

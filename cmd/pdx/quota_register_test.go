@@ -10,7 +10,7 @@ import (
 )
 
 // The quota module is mounted for real (Init opens quota.db in the data dir): /api/info announces quota.v1 and the route is
-// allowed for a paired phone. The route itself is not called: it would read the real home's account file.
+// mounted (admin token only; not on the phone allow-list). The route itself is not called: it would read the real home's account file.
 func TestRegisterServeModules_QuotaAnnounced(t *testing.T) {
 	c, mux := realDaemonMux(t)
 	rec := callWith(t, c, http.MethodGet, "/api/info", "t", nil)
