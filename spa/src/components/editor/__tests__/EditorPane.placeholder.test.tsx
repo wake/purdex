@@ -118,7 +118,7 @@ describe('T5.1 — an in-editor rename deregisters the placeholder', () => {
     backend.stat.mockImplementation(async (path: string) => {
       // The source exists; the rename target does not (no collision).
       if (path === PLACEHOLDER) return { isFile: true, isDirectory: false, size: 0, mtime: 1 }
-      throw new Error('ENOENT')
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
     })
     getFsBackendMock.mockReturnValue(backend)
     registerTabPane(pane)
