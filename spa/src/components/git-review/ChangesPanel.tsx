@@ -39,7 +39,7 @@ export function ChangesPanel({ paneKey, binding, visible, status, turns }: Props
   return (
     <div data-testid="changes-panel" className="space-y-2">
       <div className="flex items-center gap-2 text-xs">
-        {shown ? <WorktreeMenu hostId={hostId} sessionId={sessionId} label={shown.branch || shown.rev.slice(0, 8)} /> : <span className="flex-1" />}
+        {shown ? <WorktreeMenu hostId={hostId} sessionId={sessionId} label={shown.branch || shown.rev.slice(0, 8)} visible={visible} /> : <span className="flex-1" />}
         {state?.base && (
           <div className="flex shrink-0 overflow-hidden rounded border border-border-subtle">{seg('uncommitted', t('changes.uncommitted'))}{seg('base', state.base)}</div>
         )}

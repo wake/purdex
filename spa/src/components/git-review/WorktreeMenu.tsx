@@ -10,11 +10,20 @@ import { errorKey } from './error-text'
 
 type Result = { list: GitWorktree[] } | { error: string }
 
-export function WorktreeMenu({ hostId, sessionId, label }: { hostId: string; sessionId: string; label: string }) {
+interface Props {
+  hostId: string
+  sessionId: string
+  label: string
+  /** The pane is in front of its tab: the list is drawn on the page's body, so a hidden pane would not hide it. */
+  visible: boolean
+}
+
+export function WorktreeMenu({ hostId, sessionId, label, visible }: Props) {
   const t = useI18nStore((s) => s.t)
   const trigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [result, setResult] = useState<Result | null>(null)
+  if (open && !visible) setOpen(false)
 
   // Closing, a new conversation and unmounting all cancel the request; its late answer is dropped by the same signal.
   useEffect(() => {
@@ -28,18 +37,20 @@ export function WorktreeMenu({ hostId, sessionId, label }: { hostId: string; ses
   }, [open, hostId, sessionId])
 
   const close = () => setOpen(false)
-  const items: MenuEntry[] = !result ? [] : 'error' in result
+  const items: MenuEntry[] = !result
+    ? [{ id: 'loading', label: t('deck.loading'), busy: true, onSelect: () => {} }]
+    : 'error' in result
     ? [{ id: 'error', label: t(errorKey(result.error)), disabled: true, onSelect: () => {} }]
     : result.list.map((w) => ({
-      id: w.path, label: w.branch || w.path.split('/').filter(Boolean).pop() || w.path, title: w.path, checked: w.current,
+      id: w.path, label: w.branch || w.path.split('/').filter(Boolean).pop() || w.path, title: w.branch ? `${w.branch}\n${w.path}` : w.path, checked: w.current,
       hint: w.changed === null ? undefined : String(w.changed), trailing: w.locked ? <Lock size={12} aria-label={t('changes.locked')} /> : undefined,
       onSelect: () => {},
     }))
   return (
     <>
-      <button ref={trigger} type="button" aria-haspopup="menu" aria-expanded={open} aria-busy={open && !result} onClick={() => setOpen((o) => !o)}
+      <button ref={trigger} type="button" title={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}
         className="min-w-0 flex-1 cursor-pointer truncate text-left text-text-primary hover:underline">{label}</button>
-      <Menu trigger={trigger} open={open && result !== null} onClose={close} items={items} label={t('changes.worktrees')} testId="worktree-menu" />
+      <Menu trigger={trigger} open={open} onClose={close} items={items} label={t('changes.worktrees')} testId="worktree-menu" />
     </>
   )
 }

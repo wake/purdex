@@ -25,7 +25,7 @@ beforeEach(() => {
 
 describe('WorktreeMenu', () => {
   it('asks nothing until opened, and once on each opening', async () => {
-    render(<WorktreeMenu hostId="h" sessionId="s" label="feat" />)
+    render(<WorktreeMenu hostId="h" sessionId="s" label="feat" visible />)
     expect(wtMock).not.toHaveBeenCalled()
     fireEvent.click(trigger())
     expect(wtMock).toHaveBeenCalledTimes(1)
@@ -36,7 +36,7 @@ describe('WorktreeMenu', () => {
   })
 
   it('draws branch or folder name (detached), the count (not when null), the current one checked, the lock', async () => {
-    render(<WorktreeMenu hostId="h" sessionId="s" label="feat" />)
+    render(<WorktreeMenu hostId="h" sessionId="s" label="feat" visible />)
     fireEvent.click(trigger())
     await act(async () => calls[0].ok([
       wt({ path: '/w/main', branch: 'main', current: true, changed: 3 }),
@@ -51,28 +51,55 @@ describe('WorktreeMenu', () => {
   })
 
   it('an answer after closing, or after the conversation changed, is dropped', async () => {
-    const { rerender } = render(<WorktreeMenu hostId="h" sessionId="s" label="feat" />)
+    const { rerender } = render(<WorktreeMenu hostId="h" sessionId="s" label="feat" visible />)
     fireEvent.click(trigger())
     fireEvent.click(trigger())
     expect(calls[0].signal?.aborted).toBe(true)
     await act(async () => calls[0].ok([wt({})]))
     expect(screen.queryByRole('menu')).toBeNull()
     fireEvent.click(trigger())
-    rerender(<WorktreeMenu hostId="h" sessionId="s2" label="feat" />)
+    rerender(<WorktreeMenu hostId="h" sessionId="s2" label="feat" visible />)
     expect(calls[1].signal?.aborted).toBe(true)
     await act(async () => calls[1].ok([wt({})]))
+    expect(screen.queryByRole('menuitemradio')).toBeNull()
+  })
+
+  it('says it is loading until the answer', async () => {
+    render(<WorktreeMenu hostId="h" sessionId="s" label="feat" visible />)
+    fireEvent.click(trigger())
+    expect(screen.getByRole('menuitem')).toHaveTextContent(t('deck.loading'))
+    await act(async () => calls[0].ok([wt({})]))
+    expect(screen.queryByText(t('deck.loading'))).toBeNull()
+  })
+
+  it('a tab gone to the background closes the list and cancels the request; coming back does not reopen it', () => {
+    const { rerender } = render(<WorktreeMenu hostId="h" sessionId="s" label="feat" visible />)
+    fireEvent.click(trigger())
+    rerender(<WorktreeMenu hostId="h" sessionId="s" label="feat" visible={false} />)
     expect(screen.queryByRole('menu')).toBeNull()
+    expect(calls[0].signal?.aborted).toBe(true)
+    rerender(<WorktreeMenu hostId="h" sessionId="s" label="feat" visible />)
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(calls).toHaveLength(1)
+  })
+
+  it('a long branch name is readable in full: on the trigger, and with the path on its row', async () => {
+    render(<WorktreeMenu hostId="h" sessionId="s" label="feat" visible />)
+    expect(trigger()).toHaveAttribute('title', 'feat')
+    fireEvent.click(trigger())
+    await act(async () => calls[0].ok([wt({ path: '/w/a', branch: 'long-a' }), wt({ path: '/w/b', branch: '' })]))
+    expect(screen.getAllByRole('menuitemradio').map((i) => i.title)).toEqual(['long-a\n/w/a', '/w/b'])
   })
 
   it('a failure is one sentence', async () => {
-    render(<WorktreeMenu hostId="h" sessionId="s" label="feat" />)
+    render(<WorktreeMenu hostId="h" sessionId="s" label="feat" visible />)
     fireEvent.click(trigger())
     await act(async () => calls[0].fail(new ConversationApiError(503, 'busy')))
     expect(screen.getByText(t('changes.error.busy'))).toBeInTheDocument()
   })
 
   it('aborts the request on unmount', () => {
-    const { unmount } = render(<WorktreeMenu hostId="h" sessionId="s" label="feat" />)
+    const { unmount } = render(<WorktreeMenu hostId="h" sessionId="s" label="feat" visible />)
     fireEvent.click(trigger())
     unmount()
     expect(calls[0].signal?.aborted).toBe(true)
@@ -80,14 +107,14 @@ describe('WorktreeMenu', () => {
 })
 
 describe.each([[1200, 'docked'], [500, 'overlay']])('Esc in a %i px pane (%s)', (width, mode) => {
-  it('closes the list first and the panel on the next Esc', async () => {
+  it.each(['loading', 'answered'])('closes the list first (%s) and the panel on the next Esc', async (state) => {
     const B = conversationBinding('h', 's')
     statusMock.mockResolvedValue({ root: '/r', branch: 'feat', scope: 'uncommitted', rev: 'r', files: [], truncated: false })
     openPanel('p', B, { kind: 'changes' })
     render(<SessionPanelSplit paneKey="p" binding={B} turns={[]} active visible status="idle" widthOverride={width}><div /></SessionPanelSplit>)
     expect(screen.getByTestId('session-split').dataset.mode).toBe(mode)
     fireEvent.click(await screen.findByRole('button', { name: 'feat' }))
-    await act(async () => calls[0].ok([wt({ current: true })]))
+    if (state === 'answered') await act(async () => calls[0].ok([wt({ current: true })]))
     expect(screen.getByRole('menu')).toBeInTheDocument()
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
