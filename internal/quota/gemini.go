@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -147,4 +148,145 @@ func (g *Gemini) Credential(context.Context) (Cred, error) {
 		return expired(token)
 	}
 	return newCred(token, after, "", extra), nil
+}
+
+// swap trades the refresh token for an access token. Only the error field of a 400 is looked at, and only against one fixed word.
+func (g *Gemini) swap(ctx context.Context, refresh string) (string, error) {
+	form := url.Values{"client_id": {g.client[0]}, "client_secret": {g.client[1]}, "refresh_token": {refresh}, "grant_type": {"refresh_token"}}
+	req, err := http.NewRequest("POST", g.TokenURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", errors.New("request")
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := send(ctx, g.Client, req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	switch {
+	case err != nil:
+		return "", errors.New("network")
+	case resp.StatusCode == 429 || resp.StatusCode >= 500:
+		return "", statusError(resp)
+	case resp.StatusCode == 400:
+		var e struct{ Error string }
+		if len(b) <= maxBody && json.Unmarshal(b, &e) == nil && e.Error == "invalid_grant" {
+			return "", &HTTPError{Status: 401, Refused: fingerprint(refresh)} // the login was revoked
+		}
+		return "", errors.New("quota: the gemini token request was refused") // our client or request, not the user's login
+	case resp.StatusCode < 200 || resp.StatusCode > 299:
+		return "", errors.New("quota: the gemini token request was refused")
+	case len(b) > maxBody:
+		return "", errors.New("body too large")
+	}
+	var out struct {
+		Token     string          `json:"access_token"`
+		ExpiresIn json.RawMessage `json:"expires_in"`
+	}
+	if json.Unmarshal(b, &out) != nil || out.Token == "" {
+		return "", errors.New("decode")
+	}
+	life := time.Hour // none said: an hour, as Google's are
+	if e := out.ExpiresIn; len(e) > 0 && string(e) != "null" {
+		s, ok := grokNum(e)
+		if !ok || s <= 0 || s > 24*3600 {
+			return "", errors.New("decode") // no length of time: the token's date would be made up, and a refusal held for that long
+		}
+		life = time.Duration(s * float64(time.Second))
+	}
+	g.minted.refresh, g.minted.token, g.minted.expires = refresh, out.Token, g.Now().Add(life)
+	return out.Token, nil
+}
+
+func (g *Gemini) post(ctx context.Context, token, path, body string, out any) error {
+	req, err := http.NewRequest("POST", g.BaseURL+path, strings.NewReader(body))
+	if err != nil {
+		return errors.New("request")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	err = getJSON(ctx, g.Client, req, out)
+	var he *HTTPError
+	if errors.As(err, &he) && (he.Status == 401 || he.Status == 403) {
+		he.Refused = fingerprint(token) // the token sent, which may be one that was swapped in this round
+	}
+	return err
+}
+
+func (g *Gemini) Fetch(ctx context.Context, cred Cred) (Reading, error) {
+	token := cred.Token
+	if cred.extra["refresh"] != "" {
+		t, err := g.swap(ctx, cred.Token)
+		if err != nil {
+			return Reading{}, err
+		}
+		token = t
+	}
+	var la map[string]json.RawMessage
+	if err := g.post(ctx, token, "/v1internal:loadCodeAssist", `{"metadata":{"ideType":"GEMINI_CLI","pluginType":"GEMINI"}}`, &la); err != nil {
+		return Reading{}, err
+	}
+	if la == nil {
+		return Reading{}, errors.New("quota: the gemini answer is not an object")
+	}
+	var project, plan string
+	_ = json.Unmarshal(la["cloudaicompanionProject"], &project)
+	if project == "" {
+		return Reading{}, errors.New("quota: gemini has no project")
+	}
+	for _, k := range []string{"paidTier", "currentTier"} {
+		var t struct{ Name string }
+		_ = json.Unmarshal(la[k], &t)
+		if plan = strings.TrimSpace(t.Name); plan != "" {
+			break
+		}
+	}
+	body, _ := json.Marshal(map[string]string{"project": project})
+	var raw json.RawMessage
+	if err := g.post(ctx, token, "/v1internal:retrieveUserQuota", string(body), &raw); err != nil {
+		return Reading{}, err
+	}
+	var buckets []json.RawMessage
+	switch {
+	case strings.HasPrefix(string(raw), "["):
+		_ = json.Unmarshal(raw, &buckets)
+	case strings.HasPrefix(string(raw), "{"):
+		var o struct{ Buckets []json.RawMessage }
+		if json.Unmarshal(raw, &o) != nil { // buckets of another type is not "no buckets": the last reading stays
+			return Reading{}, errors.New("decode")
+		}
+		buckets = o.Buckets
+	default:
+		return Reading{}, errors.New("quota: the gemini answer is not an object")
+	}
+	at := g.Now().UnixMilli()
+	r := Reading{Provider: "gemini", State: "ok", Plan: plan, At: at}
+	seen := map[string]int{}
+	for _, raw := range buckets {
+		var bk struct {
+			Model    string          `json:"modelId"`
+			Fraction json.RawMessage `json:"remainingFraction"`
+			Reset    string          `json:"resetTime"`
+		}
+		_ = json.Unmarshal(raw, &bk) // a field of another type only loses itself
+		f, ok := grokNum(bk.Fraction)
+		if bk.Model == "" || !ok {
+			continue // no fraction is neither 100% used nor 0%
+		}
+		w := Window{Kind: "model", Label: strings.TrimPrefix(bk.Model, "gemini-"), PercentUsed: min(max((1-f)*100, 0), 100), At: at}
+		if t, err := time.Parse(time.RFC3339, bk.Reset); err == nil {
+			w.ResetsAt = t.UnixMilli()
+		}
+		if i, dup := seen[w.Label]; dup {
+			if w.PercentUsed > r.Windows[i].PercentUsed {
+				r.Windows[i] = w
+			}
+			continue
+		}
+		seen[w.Label] = len(r.Windows)
+		r.Windows = append(r.Windows, w)
+	}
+	return r, nil
 }

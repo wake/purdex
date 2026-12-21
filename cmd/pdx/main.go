@@ -548,7 +548,7 @@ func registerServeModules(c *core.Core, meta *store.MetaStore, agentEvents *stor
 
 	// quota (the usage windows Claude Code's statusLine carries, quota spec §8 phase 1) is always mounted: one small file, and it
 	// soft-fails like notify. The agent module hands it each statusline post through the registry.
-	// Phase 2: it also asks Claude, Codex and Grok for the quota with the login of the system default directories, but only while someone
+	// Phase 2: it also asks Claude, Codex, Grok and Gemini for the quota with the login of the system default directories, but only while someone
 	// watches. hostcred.RunSecurity (the keychain read) is wired here and nowhere else.
 	home, _ := os.UserHomeDir()
 	c.CfgMu.RLock()
@@ -557,7 +557,8 @@ func registerServeModules(c *core.Core, meta *store.MetaStore, agentEvents *stor
 	c.AddModule(quotamod.New(home,
 		quota.NewClaude(home, filepath.Join(home, ".claude"), hostID, hostcred.RunSecurity),
 		quota.NewCodex(filepath.Join(home, ".codex"), hostID),
-		quota.NewGrok(filepath.Join(home, ".grok"), hostID)))
+		quota.NewGrok(filepath.Join(home, ".grok"), hostID),
+		quota.NewGemini(home, hostID)))
 
 	// dialogue (what was said in every Claude Code session, as plain-text files, spec 2026-11-01-session-dialogue-log) is always
 	// mounted: one small db, and it soft-fails like the workbook. It reads the agent's turn ends and the conversation's turns.
