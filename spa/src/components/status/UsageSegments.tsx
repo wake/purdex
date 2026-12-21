@@ -117,13 +117,10 @@ function QuotaTag({ reading, now, keep }: { reading: QuotaReading; now: number; 
   )
 }
 
-/** The providers worth a segment: the readings that have a window; when none has (an API key, a login never read), all of them, so the list still has a way in. */
+/** The providers worth a segment, see `byProvider`. */
 function useShownQuota(hostId: string): QuotaReading[] {
   const readings = useHostQuota(hostId)
-  return useMemo(() => {
-    const windowed = byProvider(readings ?? [])
-    return windowed.length > 0 ? windowed : (readings ?? [])
-  }, [readings])
+  return useMemo(() => byProvider(readings ?? []), [readings])
 }
 
 /** The limits as one button: it opens the list of every account on every connected host. Looks as the bare segments did. */
