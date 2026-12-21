@@ -32,7 +32,7 @@ function TextDiff({ memoryKey, language, original, modified }: { memoryKey: stri
   const stop = useRef<(() => void) | null>(null)
   const [height, setHeight] = useState(() => readChanges(memoryKey)?.diffHeight ?? FIRST_PX)
   // The diff, folding and wrapping settle after the text is set, and setting it can move the scroll: until that text's first diff is
-  // in, no scroll is remembered, and then the remembered one goes back. A layout effect, to run before the editor takes the new text.
+  // in, neither height nor scroll is remembered, and then the remembered scroll goes back. A layout effect, to run before the editor takes the new text.
   const settled = useRef(false)
   useLayoutEffect(() => { settled.current = false }, [original, modified])
   useEffect(() => () => stop.current?.(), [])
@@ -42,8 +42,10 @@ function TextDiff({ memoryKey, language, original, modified }: { memoryKey: stri
     const orig = ed.getOriginalEditor()
     const mod = ed.getModifiedEditor()
     const viewport = box.current?.closest<HTMLElement>('[data-diff-viewport]') ?? null
-    // Equal values are not set: the editor's own resize must not come back as another round.
+    // Equal values are not set: the editor's own resize must not come back as another round. Before the diff is in nothing is folded,
+    // so the height is the whole file's: not measured, or the panel jumps and forgets the height it had.
     const measure = () => {
+      if (!settled.current) return
       const room = Math.max((viewport?.clientHeight ?? window.innerHeight) - ROW_PX, ROW_PX)
       const h = Math.min(Math.max(orig.getContentHeight(), mod.getContentHeight()), room)
       setHeight((cur) => (cur === h ? cur : h))
@@ -53,11 +55,11 @@ function TextDiff({ memoryKey, language, original, modified }: { memoryKey: stri
       orig.onDidContentSizeChange(measure),
       mod.onDidContentSizeChange(measure),
       ed.onDidUpdateDiff(() => {
-        measure()
-        if (settled.current) return
+        const first = !settled.current
         settled.current = true
+        measure()
         const top = readChanges(memoryKey)?.diffScrollTop
-        if (top) mod.setScrollTop(top)
+        if (first && top) mod.setScrollTop(top)
       }),
       mod.onDidScrollChange((e) => { if (settled.current && e.scrollTopChanged) setDiffScroll(memoryKey, e.scrollTop) }),
     ]

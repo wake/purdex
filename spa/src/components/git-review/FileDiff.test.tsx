@@ -101,6 +101,7 @@ describe('FileDiff', () => {
     await open({ path: 'a.go', kind: 'text', original: 'a', modified: 'b' })
     mount()
     expect(box().style.height).toBe('240px') // before any measure
+    emitDiff()
     fake.s.orig.height = 300; fake.s.mod.height = 120
     emit(fake.s.orig, 'size')
     expect(box().style.height).toBe('300px')
@@ -116,6 +117,7 @@ describe('FileDiff', () => {
   it('a shorter panel shrinks it, measured by the observer', async () => {
     await open({ path: 'a.go', kind: 'text', original: 'a', modified: 'b' })
     mount()
+    emitDiff()
     fake.s.mod.height = 5000
     emit(fake.s.mod, 'size')
     viewportH = 300
@@ -126,6 +128,7 @@ describe('FileDiff', () => {
   it('a measure that finds the same height draws nothing again (no loop with the editor\'s own resize)', async () => {
     await open({ path: 'a.go', kind: 'text', original: 'a', modified: 'b' })
     mount()
+    emitDiff()
     fake.s.mod.height = 200
     emit(fake.s.mod, 'size')
     const before = fake.s.renders
@@ -170,6 +173,23 @@ describe('FileDiff', () => {
     refreshChanges(K, 'h', 's'); await flush()
     expect(screen.queryByTestId('monaco-diff')).toBeNull()
     expect([fake.s.diffSubs.size, disconnected]).toEqual([0, 1])
+  })
+
+  it('does not jump to the whole file\'s height before the diff is in and folds it, at first or on new content', async () => {
+    await open({ path: 'a.go', kind: 'text', original: 'a', modified: 'b' })
+    setDiffHeight(K, 333)
+    mount()
+    fake.s.mod.height = 5000 // every line, nothing folded yet
+    emit(fake.s.mod, 'size')
+    expect([box().style.height, readChanges(K)?.diffHeight]).toEqual(['333px', 333])
+    fake.s.mod.height = 380
+    emitDiff()
+    expect([box().style.height, readChanges(K)?.diffHeight]).toEqual(['380px', 380])
+    fileMock.mockResolvedValue({ path: 'a.go', kind: 'text', original: 'a', modified: 'c' })
+    refreshChanges(K, 'h', 's'); await flush()
+    fake.s.mod.height = 5000
+    emit(fake.s.mod, 'size')
+    expect(box().style.height).toBe('380px')
   })
 
   it('starts from the remembered height', async () => {
