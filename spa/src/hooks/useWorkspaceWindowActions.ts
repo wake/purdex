@@ -3,6 +3,9 @@ import { markTabsMoving } from '../lib/team/moving-tabs'
 import { useTabStore } from '../stores/useTabStore'
 import { useWorkspaceStore } from '../stores/useWorkspaceStore'
 import { WATCH_WORKSPACE_ID } from '../lib/watch/ids'
+import { collectLeaves } from '../lib/pane-tree'
+import { dirtyKeysLostBy, discardUnreferenced } from '../lib/tab-lifecycle'
+import { handOverEditorDrafts, takeBackEditorDrafts } from '../lib/editor-draft-sync'
 
 /**
  * Workspace tear-off / merge handlers for Electron multi-window.
@@ -42,25 +45,37 @@ export function useWorkspaceWindowActions() {
     if (syncedTabId) useTabStore.getState().setActiveTab(syncedTabId)
   }, [])
 
-  const handleWsTearOff = useCallback(async (wsId: string) => {
-    if (!window.electronAPI) return
+  // Unsaved text goes first, as drafts, so a window that is already open finds them when the workspace arrives.
+  // shortcut: text typed between the hand-over and the tabs leaving (one IndexedDB write plus an IPC round trip) is not carried; acceptable for now.
+  const moveWorkspace = useCallback(async (wsId: string, send: (payload: string) => Promise<unknown>) => {
     const prepared = prepareWorkspacePayload(wsId)
     if (!prepared) return
+    const paneIds = new Set(prepared.ws.tabs.flatMap((id) => {
+      const tab = useTabStore.getState().tabs[id]
+      return tab ? collectLeaves(tab.layout).map((p) => p.id) : []
+    }))
+    const leaving = dirtyKeysLostBy(paneIds)
+    const handed = leaving.length > 0 ? handOverEditorDrafts(leaving) : undefined
     try {
-      await window.electronAPI.tearOffWorkspace(prepared.payload)
+      if (handed) await handed // not awaited when undefined: the timing stays as it was
+      await send(prepared.payload)
       removeWorkspaceFromStore(prepared.ws.tabs, wsId)
-    } catch { /* IPC failed — keep data intact */ }
+      if (handed) discardUnreferenced(leaving)
+    } catch {
+      /* IPC failed — keep data intact */
+      if (handed) takeBackEditorDrafts(leaving)
+    }
   }, [prepareWorkspacePayload, removeWorkspaceFromStore])
+
+  const handleWsTearOff = useCallback(async (wsId: string) => {
+    if (!window.electronAPI) return
+    await moveWorkspace(wsId, (payload) => window.electronAPI!.tearOffWorkspace(payload))
+  }, [moveWorkspace])
 
   const handleWsMergeTo = useCallback(async (wsId: string, targetWindowId: string) => {
     if (!window.electronAPI) return
-    const prepared = prepareWorkspacePayload(wsId)
-    if (!prepared) return
-    try {
-      await window.electronAPI.mergeWorkspace(prepared.payload, targetWindowId)
-      removeWorkspaceFromStore(prepared.ws.tabs, wsId)
-    } catch { /* IPC failed — keep data intact */ }
-  }, [prepareWorkspacePayload, removeWorkspaceFromStore])
+    await moveWorkspace(wsId, (payload) => window.electronAPI!.mergeWorkspace(payload, targetWindowId))
+  }, [moveWorkspace])
 
   return { handleWsTearOff, handleWsMergeTo }
 }
