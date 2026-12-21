@@ -798,67 +798,98 @@ func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(
 func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
 
 // The login token and what the provider says back never leave the poller: not in GET, the event, quota.db (nor its WAL) or the log.
+// Every source meets every kind of answer in its own environment, and its fake server must have been asked.
 func TestNothingSecretLeaksOutOfThePoller(t *testing.T) {
 	const secret = "sentinel-token-9f3a"
-	var mode atomic.Value
-	mode.Store("ok")
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch mode.Load().(string) {
-		case "ok":
-			fmt.Fprintf(w, `{"five_hour":{"utilization":5,"resets_at":1766900000},"echo":%q,"seven_day":{"utilization":"%s"}}`, secret, secret)
-		case "401":
-			w.WriteHeader(401)
-			fmt.Fprint(w, "bad token "+secret)
-		case "429":
-			w.Header().Set("Retry-After", "0")
-			w.WriteHeader(429)
-			fmt.Fprint(w, "slow down "+secret)
-		default:
-			fmt.Fprint(w, "<html>"+secret)
-		}
-	}))
-	defer srv.Close()
-	var logs syncBuf
-	log.SetOutput(&logs)
-	defer log.SetOutput(os.Stderr)
-
-	home, dir := t.TempDir(), t.TempDir()
-	login(t, home, uuidA)
-	require.NoError(t, os.MkdirAll(filepath.Join(home, ".claude"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(home, ".claude", ".credentials.json"),
-		[]byte(fmt.Sprintf(`{"claudeAiOauth":{"accessToken":%q,"expiresAt":%d}}`, secret, time.Now().Add(24*time.Hour).UnixMilli())), 0o600))
-	src := quota.NewClaude(home, filepath.Join(home, ".claude"), "", nil)
-	src.BaseURL = srv.URL
-	e := newEnvAt(t, home, dir, src)
-	sub := e.c.Events.AddTestSubscriber()
-	defer e.c.Events.RemoveTestSubscriber(sub)
-
-	var seen []string
-	collect := func() {
-		for len(sub.SendCh()) > 0 {
-			seen = append(seen, string(<-sub.SendCh()))
-		}
-		for _, f := range []string{"quota.db", "quota.db-wal", "quota.db-shm"} {
-			if b, err := os.ReadFile(filepath.Join(dir, f)); err == nil {
-				seen = append(seen, string(b))
-			}
-		}
+	okBody := map[string]string{
+		"claude": fmt.Sprintf(`{"five_hour":{"utilization":5,"resets_at":1766900000},"echo":%q,"seven_day":{"utilization":"%s"}}`, secret, secret),
+		"codex":  fmt.Sprintf(`{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":5,"limit_window_seconds":18000}},"echo":%q}`, secret),
+		"grok":   fmt.Sprintf(`{"creditUsagePercent":5,"subscriptionTier":"SUBSCRIPTION_TIER_PRO","echo":%q}`, secret),
 	}
-	for _, md := range []string{"ok", "401", "429", "garbage"} {
-		mode.Store(md)
-		e.advance(20 * time.Minute)
-		e.hit(t, "")
-		e.round()
-		body, err := json.Marshal(e.hit(t, ""))
-		require.NoError(t, err)
-		seen = append(seen, string(body))
-		collect()
+	setup := map[string]func(t *testing.T, home, url string) quota.Source{
+		"claude": func(t *testing.T, home, url string) quota.Source {
+			login(t, home, uuidA)
+			require.NoError(t, os.MkdirAll(filepath.Join(home, ".claude"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(home, ".claude", ".credentials.json"),
+				[]byte(fmt.Sprintf(`{"claudeAiOauth":{"accessToken":%q,"expiresAt":%d}}`, secret, time.Now().Add(24*time.Hour).UnixMilli())), 0o600))
+			src := quota.NewClaude(home, filepath.Join(home, ".claude"), "", nil)
+			src.BaseURL = url
+			return src
+		},
+		"codex": func(t *testing.T, home, url string) quota.Source {
+			require.NoError(t, os.MkdirAll(filepath.Join(home, ".codex"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(home, ".codex", "auth.json"),
+				[]byte(fmt.Sprintf(`{"tokens":{"access_token":%q,"account_id":"acct-leak"}}`, secret)), 0o600))
+			src := quota.NewCodex(filepath.Join(home, ".codex"), "h")
+			src.BaseURL = url
+			return src
+		},
+		"grok": func(t *testing.T, home, url string) quota.Source {
+			require.NoError(t, os.MkdirAll(filepath.Join(home, ".grok"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(home, ".grok", "auth.json"),
+				[]byte(fmt.Sprintf(`{"https://auth.x.ai":{"key":%q,"user_id":"u-leak","team_id":"t-leak","email":"leak@example.com"}}`, secret)), 0o600))
+			src := quota.NewGrok(filepath.Join(home, ".grok"), "h")
+			src.BaseURL = url
+			return src
+		},
 	}
-	require.NoError(t, e.m.Stop(context.Background()))
-	require.NoError(t, e.m.Close())
-	collect()
-	seen = append(seen, logs.String())
-	for i, s := range seen {
-		assert.False(t, strings.Contains(s, secret), "item %d holds the token", i)
+	for _, prov := range []string{"claude", "codex", "grok"} {
+		for _, md := range []string{"ok", "401", "429", "garbage"} {
+			t.Run(prov+"/"+md, func(t *testing.T) {
+				var asked atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					asked.Add(1)
+					switch md {
+					case "ok":
+						fmt.Fprint(w, okBody[prov])
+					case "401":
+						w.WriteHeader(401)
+						fmt.Fprint(w, "bad token "+secret)
+					case "429":
+						w.Header().Set("Retry-After", "0")
+						w.WriteHeader(429)
+						fmt.Fprint(w, "slow down "+secret)
+					default:
+						fmt.Fprint(w, "<html>"+secret)
+					}
+				}))
+				defer srv.Close()
+				var logs syncBuf
+				log.SetOutput(&logs)
+				defer log.SetOutput(os.Stderr)
+
+				home, dir := t.TempDir(), t.TempDir()
+				e := newEnvAt(t, home, dir, setup[prov](t, home, srv.URL))
+				sub := e.c.Events.AddTestSubscriber()
+				defer e.c.Events.RemoveTestSubscriber(sub)
+
+				var seen []string
+				collect := func() {
+					for len(sub.SendCh()) > 0 {
+						seen = append(seen, string(<-sub.SendCh()))
+					}
+					for _, f := range []string{"quota.db", "quota.db-wal", "quota.db-shm"} {
+						if b, err := os.ReadFile(filepath.Join(dir, f)); err == nil {
+							seen = append(seen, string(b))
+						}
+					}
+				}
+				e.advance(20 * time.Minute)
+				e.hit(t, "")
+				e.round()
+				body, err := json.Marshal(e.hit(t, ""))
+				require.NoError(t, err)
+				seen = append(seen, string(body))
+				collect()
+				require.NoError(t, e.m.Stop(context.Background()))
+				require.NoError(t, e.m.Close())
+				collect()
+				seen = append(seen, logs.String())
+				assert.GreaterOrEqual(t, asked.Load(), int32(1), "the fake server was never asked: the cell tests nothing")
+				for i, s := range seen {
+					assert.False(t, strings.Contains(s, secret), "item %d holds the token", i)
+				}
+			})
+		}
 	}
 }

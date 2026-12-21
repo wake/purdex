@@ -8,7 +8,7 @@ import { useEditorStore } from '../../../stores/useEditorStore'
 import { useTabStore } from '../../../stores/useTabStore'
 import { useUndoToast } from '../../../stores/useUndoToast'
 import { usePlaceholderFilesStore } from '../../../stores/usePlaceholderFilesStore'
-import { getFsBackend } from '../../../lib/fs-backend'
+import { getFsBackend, supportsSafeWrite, type FileMeta, type FsBackend } from '../../../lib/fs-backend'
 import { bufferKey } from '../../../lib/editor-buffer-key'
 import { recordRecentFile } from '../../../lib/recent-files/record-recent-file'
 import { isNotFoundError } from '../../../lib/file-open/open-file'
@@ -39,22 +39,19 @@ function afterPreviousSave(key: string, save: () => Promise<void>): Promise<void
 }
 
 /**
- * Post-write stat, demoted to a best-effort refresh of `lastStat`.
+ * The write's response is the new baseline; without one, a best-effort stat.
  *
- * A successful `write` means the bytes are on disk — the save has happened. The
- * follow-up `stat` only exists to refresh the external-change baseline, so a
- * rejection there (flaky link, host just removed, permissions) must NOT be
- * reported as a failed save: the user would be told nothing was written while
- * the file on disk already carries their edits, and the buffer would stay dirty
- * (or, for an untitled document, stay unnamed and out of the recent list).
- *
- * `undefined` is a safe value for `markSaved`, which falls back to the buffer's
- * existing `lastStat`.
+ * A successful write means the bytes are on disk, so a failed stat (flaky link,
+ * host just removed) must NOT be reported as a failed save. `undefined` makes
+ * `markSaved` keep mtime and size and drop the stamp and hash it can no longer vouch for.
  */
-async function readStatAfterWrite(
-  backend: { stat: (path: string) => Promise<{ mtime: number; size: number }> },
-  path: string,
-): Promise<{ mtime: number; size: number } | undefined> {
+async function writeAndBaseline(backend: FsBackend, path: string, bytes: Uint8Array): Promise<FileMeta | undefined> {
+  if (supportsSafeWrite(backend)) {
+    const meta = await backend.writeWithMeta(path, bytes)
+    if (meta) return meta
+  } else {
+    await backend.write(path, bytes)
+  }
   try {
     const stat = await backend.stat(path)
     return { mtime: stat.mtime, size: stat.size }
@@ -147,9 +144,10 @@ export function useEditorSaveFlow({
       }
     }
 
-    // The WRITE decides the outcome — see `readStatAfterWrite`.
+    // The WRITE decides the outcome — see `writeAndBaseline`.
+    let newStat: FileMeta | undefined
     try {
-      await backend.write(nextPath, encodeText(buf.content, buf.encoding))
+      newStat = await writeAndBaseline(backend, nextPath, encodeText(buf.content, buf.encoding))
     } catch (err) {
       showSaveToast('editor.save.failed', { reason: fsErrorText(err, t) })
       return
@@ -161,7 +159,6 @@ export function useEditorSaveFlow({
     usePlaceholderFilesStore.getState().unregister(source, filePath)
     usePlaceholderFilesStore.getState().unregister(source, nextPath)
 
-    const newStat = await readStatAfterWrite(backend, nextPath)
     const nextMetadata = buf.languageSource === 'manual'
       ? { language: buf.language, languageSource: 'manual' as const, untitled: undefined }
       : { ...createMetadata(source, nextPath), untitled: undefined }
@@ -214,9 +211,10 @@ export function useEditorSaveFlow({
       showSaveToast('editor.save.failed', { reason: t('editor.load_error.no_backend') })
       return
     }
-    // Only the WRITE decides success/failure (see `readStatAfterWrite`).
+    // Only the WRITE decides success/failure (see `writeAndBaseline`).
+    let newStat: FileMeta | undefined
     try {
-      await backend.write(filePath, encodeText(buf.content, buf.encoding))
+      newStat = await writeAndBaseline(backend, filePath, encodeText(buf.content, buf.encoding))
     } catch (err) {
       // Replaces a console.error the user could never see; the buffer stays
       // dirty and unmarked, so the toast is the only signal they get.
@@ -229,7 +227,6 @@ export function useEditorSaveFlow({
     // untouched reservation.
     usePlaceholderFilesStore.getState().unregister(source, filePath)
 
-    const newStat = await readStatAfterWrite(backend, filePath)
     useEditorStore.getState().markSaved(key, newStat, buf.content)
     recordRecentFile({ kind: 'editor', source, filePath })
     useEditorStore.getState().setShowDiff(paneId, false)

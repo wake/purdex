@@ -12,6 +12,8 @@ import { compositeKey } from '../../lib/composite-key'
 
 vi.mock('../../lib/host-api', async (orig) => ({ ...(await orig<typeof import('../../lib/host-api')>()), hostFetch: vi.fn() }))
 const hostFetch = vi.mocked(hostApi.hostFetch)
+vi.mock('@lobehub/icons-static-svg/icons/gemini.svg?react', () => ({ default: () => <svg data-testid="gemini-logo" /> }))
+vi.mock('@lobehub/icons-static-svg/icons/grok.svg?react', () => ({ default: () => <svg data-testid="grok-logo" /> }))
 
 const NOW = 1_800_000_000_000
 const payload = (over: Record<string, unknown> = {}) => ({
@@ -316,6 +318,14 @@ describe('the host daemon\'s quota', () => {
     await act(async () => {})
     expect(tag('zed').querySelector('svg')).toBeTruthy()
     expect(tag('zed').title.startsWith('zed')).toBe(true)
+  })
+
+  it('Gemini and Grok tags carry their own logo, not the gauge', async () => {
+    await daemon([claude(), codex({ provider: 'gemini' }), codex({ provider: 'grok', account_id: 'c' })])
+    render(<HostQuotaSegments hostId="h1" />)
+    await act(async () => {})
+    expect(tag('gemini').querySelector('[data-testid="gemini-logo"]')).toBeTruthy()
+    expect(tag('grok').querySelector('[data-testid="grok-logo"]')).toBeTruthy()
   })
 
   it('readings without any window do not replace the statusLine\'s own rings; those become the button', async () => {

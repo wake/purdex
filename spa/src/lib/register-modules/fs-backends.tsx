@@ -1,5 +1,5 @@
 import type { PlatformCapabilities } from '../platform'
-import { registerFsBackend, registerFsBackendResolver, getFsBackend, type FsBackend } from '../fs-backend'
+import { registerFsBackend, registerFsBackendResolver, getFsBackend, type FsBackend, type SupportsSafeWrite } from '../fs-backend'
 import { InAppBackend } from '../fs-backend-inapp'
 import { DaemonBackend, createDaemonBackendForHost } from '../fs-backend-daemon'
 import { LocalBackend } from '../fs-backend-local'
@@ -61,7 +61,7 @@ export function registerBuiltinFsBackends(caps: PlatformCapabilities): void {
       )
     }
 
-    registerFsBackend('daemon', {
+    const activeHostBackend: FsBackend & SupportsSafeWrite = {
       id: 'daemon',
       label: 'Remote Host',
       available: () => !!useHostStore.getState().activeHostId,
@@ -73,7 +73,10 @@ export function registerBuiltinFsBackends(caps: PlatformCapabilities): void {
       mkdir: (path, recursive) => getDaemon().mkdir(path, recursive),
       delete: (path, recursive) => getDaemon().delete(path, recursive),
       rename: (from, to) => getDaemon().rename(from, to),
-    })
+      readWithMeta: (path, signal) => getDaemon().readWithMeta(path, signal),
+      writeWithMeta: (path, bytes, opts) => getDaemon().writeWithMeta(path, bytes, opts),
+    }
+    registerFsBackend('daemon', activeHostBackend)
   }
 
   // LocalBackend (Electron IPC — local filesystem access)

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { registerBuiltinFsBackends } from '../fs-backends'
-import { getFsBackend, clearFsBackendRegistry } from '../../fs-backend'
+import { getFsBackend, clearFsBackendRegistry, supportsSafeWrite, type FsBackend, type SupportsSafeWrite } from '../../fs-backend'
 import { useHostStore } from '../../../stores/useHostStore'
 import type { PlatformCapabilities } from '../../platform'
 
@@ -14,6 +14,8 @@ type FetchMock = ReturnType<typeof vi.fn>
 function stubFetch(): FetchMock {
   const fetchMock = vi.fn(async () => ({
     ok: true,
+    status: 200,
+    headers: { get: () => null },
     arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
     json: async () => ({ path: '/', entries: [] }),
     text: async () => '',
@@ -111,6 +113,22 @@ describe('registerBuiltinFsBackends — daemon host binding', () => {
     expect(readInit.signal).toBe(signal)
     const listInit = (fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1]
     expect(JSON.parse(listInit.body as string)).toEqual({ path: '/p', showHidden: true })
+  })
+
+  it('active-host proxy forwards the safe write methods with the signal', async () => {
+    const fetchMock = stubFetch()
+    const proxy = getFsBackend({ type: 'daemon', hostId: '' })!
+    expect(supportsSafeWrite(proxy)).toBe(true)
+    const signal = new AbortController().signal
+
+    await (proxy as FsBackend & SupportsSafeWrite).readWithMeta('/p/a.md', signal)
+    await (proxy as FsBackend & SupportsSafeWrite).writeWithMeta('/p/a.md', new Uint8Array([1]), { signal })
+
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][]
+    expect(calls.map((c) => c[0])).toEqual([
+      'http://10.0.0.1:7860/api/fs/stat', 'http://10.0.0.1:7860/api/fs/read', 'http://10.0.0.1:7860/api/fs/write',
+    ])
+    expect(calls.map((c) => c[1].signal)).toEqual([signal, signal, signal])
   })
 
   it('active-host proxy follows the active host after a switch', async () => {

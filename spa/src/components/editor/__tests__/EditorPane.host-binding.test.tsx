@@ -74,7 +74,7 @@ describe('EditorPane — host-bound backend resolution', () => {
 
     fetchMock = vi.fn(async (url: string) => {
       if (url.endsWith('/api/fs/read')) {
-        return { ok: true, arrayBuffer: async () => new TextEncoder().encode('remote body').buffer }
+        return { ok: true, headers: { get: () => null }, arrayBuffer: async () => new TextEncoder().encode('remote body').buffer }
       }
       return { ok: true, json: async () => ({ size: 11, mtime: 42, isDirectory: false, isFile: true }) }
     })
