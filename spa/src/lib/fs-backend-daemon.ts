@@ -1,4 +1,4 @@
-import type { FsBackend } from './fs-backend'
+import type { FsBackend, ReadOptions } from './fs-backend'
 import type { FileStat, FileEntry } from '../types/fs'
 import { useHostStore } from '../stores/useHostStore'
 
@@ -41,8 +41,8 @@ export class DaemonBackend implements FsBackend {
     return res
   }
 
-  async read(path: string, signal?: AbortSignal): Promise<Uint8Array> {
-    const res = await this.post('/api/fs/read', { path }, signal)
+  async read(path: string, signal?: AbortSignal, opts?: ReadOptions): Promise<Uint8Array> {
+    const res = await this.post('/api/fs/read', { path, ...(opts?.head && { head: true }), ...(opts?.full && { full: true }) }, signal)
     const buf = await res.arrayBuffer()
     return new Uint8Array(buf)
   }
@@ -62,8 +62,8 @@ export class DaemonBackend implements FsBackend {
     return res.json() as Promise<FileStat>
   }
 
-  async list(path: string): Promise<FileEntry[]> {
-    const res = await this.post('/api/fs/list', { path })
+  async list(path: string, opts?: { showHidden?: boolean }): Promise<FileEntry[]> {
+    const res = await this.post('/api/fs/list', { path, ...(opts?.showHidden && { showHidden: true }) })
     const data = await res.json() as { path: string; entries: FileEntry[] }
     return data.entries
   }
@@ -120,10 +120,10 @@ export function createDaemonBackendForHost(hostId: string): FsBackend {
     id: 'daemon',
     label: 'Remote Host',
     available: () => !!useHostStore.getState().hosts[hostId],
-    read: (path, signal) => withDaemon((daemon) => daemon.read(path, signal)),
+    read: (path, signal, opts) => withDaemon((daemon) => daemon.read(path, signal, opts)),
     write: (path, content) => withDaemon((daemon) => daemon.write(path, content)),
     stat: (path) => withDaemon((daemon) => daemon.stat(path)),
-    list: (path) => withDaemon((daemon) => daemon.list(path)),
+    list: (path, opts) => withDaemon((daemon) => daemon.list(path, opts)),
     mkdir: (path, recursive) => withDaemon((daemon) => daemon.mkdir(path, recursive)),
     delete: (path, recursive) => withDaemon((daemon) => daemon.delete(path, recursive)),
     rename: (from, to) => withDaemon((daemon) => daemon.rename(from, to)),

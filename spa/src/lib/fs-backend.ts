@@ -1,15 +1,18 @@
 import type { FileSource, FileStat, FileEntry } from '../types/fs'
 
+/** Daemon-only read modes (mutually exclusive): `head` = first 10 MB without the size limit, `full` = the whole file streamed. Other backends ignore them. */
+export interface ReadOptions { head?: boolean; full?: boolean }
+
 export interface FsBackend {
   id: string
   label: string
   available(): boolean
 
   /** `signal` cancels the read where the backend can (the daemon's fetch does); a backend that cannot ignores it. */
-  read(path: string, signal?: AbortSignal): Promise<Uint8Array>
+  read(path: string, signal?: AbortSignal, opts?: ReadOptions): Promise<Uint8Array>
   write(path: string, content: Uint8Array): Promise<void>
   stat(path: string): Promise<FileStat>
-  list(path: string): Promise<FileEntry[]>
+  list(path: string, opts?: { showHidden?: boolean }): Promise<FileEntry[]>
   mkdir(path: string, recursive?: boolean): Promise<void>
   delete(path: string, recursive?: boolean): Promise<void>
   rename(from: string, to: string): Promise<void>
