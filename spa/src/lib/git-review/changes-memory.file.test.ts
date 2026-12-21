@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ConversationApiError } from '../conversations/api'
 import type { GitFile, GitFileContent, GitStatus } from './api'
-import { cancelChanges, changesBusy, changesKey, clearAllChanges, readChanges, refreshChanges, setChangesScope, setDiffHeight, setDiffScroll, toggleChangesFile } from './changes-memory'
+import { cancelChanges, changesBusy, changesKey, clearAllChanges, readChanges, refreshChanges, setChangesScope, setDiffHeight, setDiffView, toggleChangesFile } from './changes-memory'
 import { conversationBinding } from '../conversations/panel-memory'
 import { releasePane } from '../conversations/pane-release'
 
@@ -48,9 +48,9 @@ describe('expanding a file', () => {
     fCalls[0].ok(content('a.go'))
     await flush()
     expect(readChanges(K)).toMatchObject({ expanded: 'a.go', fileLoading: false, file: { path: 'a.go' } })
-    setDiffHeight(K, 200); setDiffScroll(K, 50)
+    setDiffHeight(K, 200); setDiffView(K, 'a.go', {} as never)
     toggleChangesFile(K, 'h', 's', 'a.go')
-    expect(readChanges(K)).toMatchObject({ expanded: undefined, file: undefined, diffHeight: undefined, diffScrollTop: undefined })
+    expect(readChanges(K)).toMatchObject({ expanded: undefined, file: undefined, diffHeight: undefined, diffView: undefined })
   })
 
   it('only one is open: the second row replaces the first, and the first one\'s late answer does not replace the second\'s', async () => {
@@ -66,6 +66,16 @@ describe('expanding a file', () => {
     fCalls[0].fail(new DOMException('x', 'AbortError'))
     await flush()
     expect(readChanges(K)?.fileError).toBeUndefined()
+  })
+
+  it('the place in a file that is not the open one any more is not kept (its editor goes after the next row opened)', async () => {
+    await withStatus()
+    toggleChangesFile(K, 'h', 's', 'a.go')
+    toggleChangesFile(K, 'h', 's', 'b.go')
+    setDiffView(K, 'a.go', {} as never)
+    expect(readChanges(K)?.diffView).toBeUndefined()
+    setDiffView(K, 'b.go', {} as never)
+    expect(readChanges(K)?.diffView).toEqual({})
   })
 
   it('a refused file keeps its code and asks nothing more when it is not a stale one', async () => {

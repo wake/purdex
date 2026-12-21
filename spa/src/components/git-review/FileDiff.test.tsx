@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GitFileContent, GitStatus } from '../../lib/git-review/api'
-import { changesKey, clearAllChanges, readChanges, refreshChanges, setDiffHeight, setDiffScroll, toggleChangesFile } from '../../lib/git-review/changes-memory'
+import { changesKey, clearAllChanges, readChanges, refreshChanges, setDiffHeight, setDiffView, toggleChangesFile } from '../../lib/git-review/changes-memory'
 import { conversationBinding } from '../../lib/conversations/panel-memory'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { FileDiff } from './FileDiff'
@@ -15,9 +15,9 @@ const fake = vi.hoisted(() => {
   const mkEditor = () => {
     const subs: Record<string, Set<Fn>> = {}
     const on = (name: string) => (fn: Fn) => { (subs[name] ??= new Set()).add(fn); return { dispose: () => subs[name].delete(fn) } }
-    return { height: 100, subs, getContentHeight() { return this.height }, setScrollTop: vi.fn(), onDidContentSizeChange: on('size'), onDidScrollChange: on('scroll') }
+    return { height: 100, subs, getContentHeight() { return this.height }, view: 'line 1', saveViewState() { return this.view }, restoreViewState: vi.fn(), onDidContentSizeChange: on('size') }
   }
-  const s = { orig: mkEditor(), mod: mkEditor(), diffSubs: new Set<Fn>(), props: null as null | Record<string, unknown>, mounts: 0, renders: 0 }
+  const s = { orig: mkEditor(), mod: mkEditor(), diffSubs: new Set<Fn>(), log: [] as string[], props: null as null | Record<string, unknown>, mounts: 0, renders: 0 }
   return { s, mkEditor }
 })
 vi.mock('../editor/monaco-lazy', async () => {
@@ -29,6 +29,8 @@ vi.mock('../editor/monaco-lazy', async () => {
       useEffect(() => {
         fake.s.mounts++
         ;(props.onMount as (d: unknown) => void)({
+          getModel: () => ({ original: { dispose: () => fake.s.log.push('original disposed') }, modified: { dispose: () => fake.s.log.push('modified disposed') } }),
+          setModel: (m: unknown) => fake.s.log.push(`model ${String(m)}`),
           getOriginalEditor: () => fake.s.orig, getModifiedEditor: () => fake.s.mod,
           onDidUpdateDiff: (fn: Fn) => { fake.s.diffSubs.add(fn); return { dispose: () => fake.s.diffSubs.delete(fn) } },
         })
@@ -43,7 +45,7 @@ const t = (k: string) => useI18nStore.getState().t(k)
 const K = changesKey('p', conversationBinding('h', 's'))
 const status = (): GitStatus => ({ root: '/r', branch: 'b', scope: 'uncommitted', rev: 'r1', files: [{ path: 'a.go', status: 'modified', added: 1, removed: 1 }], truncated: false })
 const flush = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
-const emit = (ed: ReturnType<typeof fake.mkEditor>, name: 'size' | 'scroll', e?: unknown) => act(() => { [...(ed.subs[name] ?? [])].forEach((f) => f(e)) })
+const emit = (ed: ReturnType<typeof fake.mkEditor>, name: 'size') => act(() => { [...(ed.subs[name] ?? [])].forEach((f) => f()) })
 const emitDiff = () => act(() => { [...fake.s.diffSubs].forEach((f) => f()) })
 const box = () => screen.getByTestId('monaco-diff').parentElement as HTMLElement
 
@@ -68,7 +70,7 @@ function mount() {
 
 beforeEach(() => {
   cleanup(); clearAllChanges(); statusMock.mockReset(); fileMock.mockReset()
-  fake.s.orig = fake.mkEditor(); fake.s.mod = fake.mkEditor(); fake.s.diffSubs = new Set(); fake.s.mounts = 0
+  fake.s.orig = fake.mkEditor(); fake.s.mod = fake.mkEditor(); fake.s.diffSubs = new Set(); fake.s.log = []; fake.s.mounts = 0
   viewportH = 600; roCallbacks = []; disconnected = 0
   vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { roCallbacks.push(cb) } observe() {} disconnect() { disconnected++ } })
 })
@@ -137,33 +139,38 @@ describe('FileDiff', () => {
     expect(fake.s.renders).toBe(before)
   })
 
-  it('the scroll goes back only after the first diff is computed; a scroll before that is not remembered', async () => {
+  it('leaving keeps the place, and it goes back only after the first diff is computed, once', async () => {
     await open({ path: 'a.go', kind: 'text', original: 'a', modified: 'b' })
-    setDiffScroll(K, 120)
+    const first = mount()
+    emitDiff()
+    fake.s.mod.view = 'line 100'
+    first.unmount()
+    fake.s.mod = fake.mkEditor()
     mount()
-    emit(fake.s.mod, 'scroll', { scrollTopChanged: true, scrollTop: 0 })
-    expect(readChanges(K)?.diffScrollTop).toBe(120)
-    expect(fake.s.mod.setScrollTop).not.toHaveBeenCalled()
+    expect(fake.s.mod.restoreViewState).not.toHaveBeenCalled()
     emitDiff()
-    expect(fake.s.mod.setScrollTop).toHaveBeenCalledWith(120)
     emitDiff()
-    expect(fake.s.mod.setScrollTop).toHaveBeenCalledTimes(1)
-    emit(fake.s.mod, 'scroll', { scrollTopChanged: true, scrollTop: 30 })
-    expect(readChanges(K)?.diffScrollTop).toBe(30)
+    expect(fake.s.mod.restoreViewState.mock.calls).toEqual([['line 100']])
   })
 
-  it('new content does not lose the place: the scroll it causes is not remembered, and the old one goes back after its diff', async () => {
+  it('leaving before the diff is in keeps the place there was, not the top it had not moved from yet', async () => {
+    await open({ path: 'a.go', kind: 'text', original: 'a', modified: 'b' })
+    setDiffView(K, 'a.go', 'line 100' as never)
+    mount().unmount()
+    expect(readChanges(K)?.diffView).toBe('line 100')
+  })
+
+  it('new content does not lose the place: taken before the editor gets it, put back after its diff', async () => {
     await open({ path: 'a.go', kind: 'text', original: 'a', modified: 'b' })
     mount()
     emitDiff()
-    emit(fake.s.mod, 'scroll', { scrollTopChanged: true, scrollTop: 90 })
+    fake.s.mod.view = 'line 100'
     fileMock.mockResolvedValue({ path: 'a.go', kind: 'text', original: 'a', modified: 'c' })
     refreshChanges(K, 'h', 's'); await flush()
     expect(fake.s.props?.modified).toBe('c')
-    emit(fake.s.mod, 'scroll', { scrollTopChanged: true, scrollTop: 0 })
-    expect(readChanges(K)?.diffScrollTop).toBe(90)
+    fake.s.mod.view = 'line 1'
     emitDiff()
-    expect(fake.s.mod.setScrollTop).toHaveBeenLastCalledWith(90)
+    expect(fake.s.mod.restoreViewState).toHaveBeenLastCalledWith('line 100')
   })
 
   it('a file that turns binary lets go of the editor it had', async () => {
@@ -197,6 +204,13 @@ describe('FileDiff', () => {
     setDiffHeight(K, 333)
     mount()
     expect(box().style.height).toBe('333px')
+  })
+
+  it('takes the texts out of the editor before it frees them (Monaco throws when they go first)', async () => {
+    await open({ path: 'a.go', kind: 'text', original: 'a', modified: 'b' })
+    const { unmount } = mount()
+    unmount()
+    expect(fake.s.log).toEqual(['model null', 'original disposed', 'modified disposed'])
   })
 
   it('goes unsubscribed on unmount', async () => {

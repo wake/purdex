@@ -2,8 +2,12 @@
 // latest status and its error. A tab-hosted view unmounts when its tab is switched away, so this lives outside the component, and
 // the status is kept so the list (and the scroll in panel-memory) is back before the next query answers. Memory only.
 import { useSyncExternalStore } from 'react'
+import type { editor } from 'monaco-editor'
 import { ConversationApiError } from '../conversations/api'
 import { fetchGitFile, fetchGitStatus, type GitFileContent, type GitScope, type GitStatus } from './api'
+
+/** Monaco's own view state. It knows the line, not only the pixels: those differ between side by side and inline. */
+type DiffPlace = ReturnType<editor.IStandaloneCodeEditor['saveViewState']>
 
 export interface ChangesState {
   scope: GitScope
@@ -19,12 +23,12 @@ export interface ChangesState {
   /** The file request's error code; the old `file` stays. */
   fileError?: string
   fileLoading?: boolean
-  /** The diff's height and its modified side's scroll, so a return finds the outer scroll's room already there. */
+  /** The diff's height, so a return finds the outer scroll's room already there, and the place in its modified side. */
   diffHeight?: number
-  diffScrollTop?: number
+  diffView?: DiffPlace
 }
 
-const NO_FILE = { expanded: undefined, file: undefined, fileError: undefined, fileLoading: undefined, diffHeight: undefined, diffScrollTop: undefined }
+const NO_FILE = { expanded: undefined, file: undefined, fileError: undefined, fileLoading: undefined, diffHeight: undefined, diffView: undefined }
 
 export const changesKey = (paneId: string, binding: string): string => `${paneId}\0${binding}`
 
@@ -136,14 +140,15 @@ export function toggleChangesFile(key: string, hostId: string, sessionId: string
   loadFile(key, hostId, sessionId, path, true)
 }
 
-/** Scrolling and sizing do not notify: nothing draws from them, the next mount reads them. */
+/** Height and place do not notify: nothing draws from them, the next mount reads them. */
 export function setDiffHeight(key: string, h: number): void {
   const s = states.get(key)
   if (s) s.diffHeight = h
 }
-export function setDiffScroll(key: string, top: number): void {
+/** Ignored for a file that is not the open one any more: its editor goes only after the next one was opened. */
+export function setDiffView(key: string, path: string, view: DiffPlace): void {
   const s = states.get(key)
-  if (s) s.diffScrollTop = top
+  if (s?.expanded === path) s.diffView = view
 }
 
 function forgetWhere(match: (key: string) => boolean): void {
