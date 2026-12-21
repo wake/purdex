@@ -15,7 +15,8 @@ interface Props {
   isFocusTarget?: boolean
   initialViewState?: TiptapViewState | null
   contentWidth?: ContentWidthOption
-  onChange: (markdown: string) => void
+  /** May return what the parent keeps for this markdown when that is not the markdown itself (the file's own line endings, its trailing newline). */
+  onChange: (markdown: string) => string | void
   onViewStateChange?: (viewState: TiptapViewState) => void
   onSave: () => void
 }
@@ -53,7 +54,7 @@ export function TiptapEditor({ content, isActive, isFocusTarget = false, initial
     isFocusTargetRef.current = isFocusTarget
   }, [isActive, isFocusTarget])
 
-  // The markdown the editor last reported: a `content` equal to it is the editor's own echo and must not be set again.
+  // What the parent kept for the editor's last report: a `content` equal to it is the editor's own echo and must not be set again.
   // Not a flag: typing and undoing before the parent renders leaves `content` unchanged, and a flag would stay set.
   const lastEmittedRef = useRef<string | null>(null)
 
@@ -63,8 +64,7 @@ export function TiptapEditor({ content, isActive, isFocusTarget = false, initial
     contentType: 'markdown',
     onUpdate: ({ editor: ed }) => {
       const md = ed.getMarkdown()
-      lastEmittedRef.current = md
-      onChange(md)
+      lastEmittedRef.current = onChange(md) ?? md
     },
     editorProps: {
       attributes: {
