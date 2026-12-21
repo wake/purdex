@@ -153,7 +153,7 @@ describe('in the whole views, whose host is the pane\'s', () => {
   })
 
   it('the chat draws it', async () => {
-    render(<ChatView paneKey="p-chat" hostId="host-9" sessionId="s" title="t" status="idle" turns={[{ id: 't1', index: 0, items: [user(MSG)] as ConversationItem[] }]} onSwitchToTerminal={() => {}} active />)
+    render(<ChatView paneKey="p-chat" hostId="host-9" sessionId="s" title="t" status="idle" turns={[{ id: 't1', index: 0, items: [user(MSG)] as ConversationItem[] }]} onSwitchToTerminal={() => {}} active visible />)
     await flush()
     expect(within(screen.getByTestId('chat-user-bubble')).getByRole('img', { name: 'a.png' })).toBeInTheDocument()
     expect(mocks.backend).toHaveBeenCalledWith('host-9')

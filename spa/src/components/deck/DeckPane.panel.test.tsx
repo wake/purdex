@@ -3,13 +3,17 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { emptyDoc } from '../../lib/conversations/model'
-import { clearAllPanels, conversationBinding, readPanel } from '../../lib/conversations/panel-memory'
+import { clearAllPanels, conversationBinding, openPanel, readPanel } from '../../lib/conversations/panel-memory'
 import { forgetFolds } from '../../lib/conversations/fold-memory'
 import type { ConversationItem, Turn } from '../../lib/conversations/types'
 import type { ConversationEntry } from '../../stores/useConversationStore'
 import type { PaneConversation } from '../../hooks/useConversationOfPane'
+import { clearAllChanges } from '../../lib/git-review/changes-memory'
 import { DeckPane } from './DeckPane'
 import { ChatPane } from './ChatPane'
+
+const gitStatus = vi.hoisted(() => vi.fn())
+vi.mock('../../lib/git-review/api', () => ({ fetchGitStatus: gitStatus }))
 
 const exec = {
   type: 'step', id: 'x1', at: 1, index: 0, kind: 'execute', tool: 'Bash', status: 'done', summary: 'ls', started_at: 1, input: null,
@@ -134,5 +138,26 @@ describe('the chat opens the right panel through the same split', () => {
     render(<ChatPane {...base} title="t" conversation={conv([turn(0, [])])} />)
     expect(screen.getByTestId('unreadable')).toBeInTheDocument()
     expect(screen.queryByTestId('session-split')).toBeNull()
+  })
+})
+
+describe('the changes panel asks while its pane is in front, focused or not', () => {
+  beforeEach(() => { clearAllChanges(); gitStatus.mockReset().mockReturnValue(new Promise(() => {})) })
+  const opened = () => openPanel(PANE, BIND, { kind: 'changes' })
+
+  it.each([
+    ['deck', DeckPane],
+    ['chat', ChatPane],
+  ] as const)('%s: in front without the focus asks and keeps its panel on Esc; behind it does not ask', (_, View) => {
+    opened()
+    const props = { ...base, title: 't', conversation: conv([turn(0, [exec])]) }
+    const { unmount } = render(<View {...props} isFocusTarget={false} />)
+    expect(gitStatus).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(readPanel(PANE)).toBeDefined()
+    unmount()
+    gitStatus.mockClear(); clearAllChanges()
+    render(<View {...props} isActive={false} isFocusTarget={false} />)
+    expect(gitStatus).not.toHaveBeenCalled()
   })
 })

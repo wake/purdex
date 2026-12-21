@@ -47,7 +47,7 @@ const footer = (ctx: ReturnType<typeof footerContext>) => <SessionInput {...ctx}
 function Pane({ h, view }: { h: Header; view: 'deck' | 'chat' }) {
   useSendQueueDriver(P, H, S, [], shownHeaderQueue(h.queued, h.status))
   if (view === 'chat') {
-    return <ChatView paneKey={P} hostId={H} sessionId={S} title="t" status={h.status} queued={h.queued} turns={[turn]} onSwitchToTerminal={() => {}} active input={<SessionInput paneKey={P} hostId={H} sessionId={S} capabilities={{ send: 'keys' }} pendingInStream onSwitchToTerminal={() => {}} />} />
+    return <ChatView paneKey={P} hostId={H} sessionId={S} title="t" status={h.status} queued={h.queued} turns={[turn]} onSwitchToTerminal={() => {}} active visible input={<SessionInput paneKey={P} hostId={H} sessionId={S} capabilities={{ send: 'keys' }} pendingInStream onSwitchToTerminal={() => {}} />} />
   }
   return <DeckView paneId={P} hostId={H} sessionId={S} onSwitchToTerminal={() => {}} entry={entryOf(h)} footer={footer} />
 }

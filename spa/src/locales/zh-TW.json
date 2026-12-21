@@ -3003,6 +3003,7 @@
   "panel.subagent.empty": "還沒有步驟",
   "panel.subagent.error": "讀不到這個 subagent 的步驟",
   "panel.gone": "這段內容已不在對話中",
+  "panel.changes": "變更",
   "chat.transcript": "聊天",
   "chat.progress": "正在：{{latest}}",
   "chat.status.running": "工作中",

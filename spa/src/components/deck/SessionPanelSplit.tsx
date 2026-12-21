@@ -14,12 +14,16 @@ interface Props {
   turns: PanelTurn[]
   /** True only for the focused pane: Esc closes the focused pane's panel and no other. */
   active: boolean
+  /** The pane is in front of its tab (focus or not): the changes panel asks only then. */
+  visible: boolean
+  /** The conversation's header status (the changes panel asks again when a turn stops running). */
+  status: string
   children: ReactNode
   /** Test hook: the container width instead of a measurement. */
   widthOverride?: number
 }
 
-export function SessionPanelSplit({ paneKey, binding, turns, active, children, widthOverride }: Props) {
+export function SessionPanelSplit({ paneKey, binding, turns, active, visible, status, children, widthOverride }: Props) {
   const state = usePanel(paneKey, binding)
   // A panel left over from another conversation (/clear, relay, rebuild) is never shown; it is dropped here, where it is seen
   // whether or not a panel is mounted (SessionSplit mounts it only while open).
@@ -30,7 +34,7 @@ export function SessionPanelSplit({ paneKey, binding, turns, active, children, w
   const onClose = useCallback(() => closePanel(paneKey), [paneKey])
   return (
     <SessionSplit open={state !== undefined} onClose={onClose} escActive={active} widthOverride={widthOverride}
-      panel={<SessionRightPanel paneKey={paneKey} binding={binding} turns={turns} active={active} />}>
+      panel={<SessionRightPanel paneKey={paneKey} binding={binding} turns={turns} active={active} visible={visible} status={status} />}>
       {children}
     </SessionSplit>
   )

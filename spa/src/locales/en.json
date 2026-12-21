@@ -3003,6 +3003,7 @@
   "panel.subagent.empty": "No steps yet",
   "panel.subagent.error": "Could not read this agent's steps",
   "panel.gone": "This is no longer in the conversation",
+  "panel.changes": "Changes",
   "chat.transcript": "Chat",
   "chat.progress": "Now: {{latest}}",
   "chat.status.running": "Working",

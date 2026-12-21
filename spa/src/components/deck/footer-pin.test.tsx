@@ -44,7 +44,7 @@ const views = [
     return () => r.rerender(el(2))
   }],
   ['chat', 'chat-scroll', () => {
-    const el = (n: number) => <ChatView paneKey="pin-chat" hostId="h" sessionId="s" title="t" status="idle" turns={chatTurns(n)} onSwitchToTerminal={() => {}} active />
+    const el = (n: number) => <ChatView paneKey="pin-chat" hostId="h" sessionId="s" title="t" status="idle" turns={chatTurns(n)} onSwitchToTerminal={() => {}} active visible />
     const r = render(el(1))
     return () => r.rerender(el(2))
   }],

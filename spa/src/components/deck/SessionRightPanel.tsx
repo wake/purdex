@@ -6,6 +6,7 @@ import { ArrowLeft, X } from '@phosphor-icons/react'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { closePanel, openPanel, panelBack, PANEL_WIDTH_STYLE, readPanel, setPanelScroll, usePanel } from '../../lib/conversations/panel-memory'
 import { panelTitle, resolvePanel, type PanelTurn } from '../../lib/conversations/panel-resolve'
+import { ChangesPanel } from '../git-review/ChangesPanel'
 import type { StepItem } from '../../lib/conversations/types'
 import { FoldContext, useFoldMemory } from '../room/fold-context'
 import { PanelBody } from './PanelBody'
@@ -17,18 +18,25 @@ interface Props {
   turns: PanelTurn[]
   /** REQUIRED. True only for the focused pane: Esc closes the focused pane's panel and no other (a split view has several). */
   active: boolean
+  /** REQUIRED. The pane is in front of its tab, focused or not (`active` is not that): the changes panel asks only then. */
+  visible: boolean
+  /** REQUIRED. The conversation's header status. */
+  status: string
 }
 
-export function SessionRightPanel({ paneKey, binding, turns, active }: Props) {
+export function SessionRightPanel({ paneKey, binding, turns, active, visible, status }: Props) {
   const t = useI18nStore((s) => s.t)
   // Deck mode puts the panel outside DeckView's fold provider; chat mode has one around it, which is reused so folds stay shared.
   const outerFold = useContext(FoldContext)
   const ownFold = useFoldMemory()
   const state = usePanel(paneKey, binding)
   const scroller = useRef<HTMLDivElement>(null)
-  const view = useMemo(() => (state ? resolvePanel(state.content, turns) : null), [state, turns])
+  const content = state?.content
+  const stepContent = content && content.kind !== 'changes' ? content : undefined
+  const view = useMemo(() => (stepContent ? resolvePanel(stepContent, turns) : null), [stepContent, turns])
   const open = state !== undefined
-  const turnId = state?.content.turnId
+  const turnId = stepContent?.turnId
+  const title = content?.kind === 'changes' ? t('panel.changes') : view ? panelTitle(view, t) : t('panel.gone')
 
   // A panel left over from another conversation (the session changed: /clear, relay, rebuild) is not shown and is dropped.
   useEffect(() => {
@@ -66,7 +74,7 @@ export function SessionRightPanel({ paneKey, binding, turns, active }: Props) {
 
   if (!state) return null
   return (
-    <aside data-testid="session-right-panel" aria-label={view ? panelTitle(view, t) : t('panel.gone')}
+    <aside data-testid="session-right-panel" aria-label={title}
       style={PANEL_WIDTH_STYLE} className="flex h-full shrink-0 flex-col border-l border-border-subtle bg-surface-primary">
       <div className="flex items-center gap-2 border-b border-border-subtle px-3 py-2 text-sm">
         {state.back && (
@@ -74,14 +82,15 @@ export function SessionRightPanel({ paneKey, binding, turns, active }: Props) {
             <ArrowLeft size={16} />
           </button>
         )}
-        <span data-testid="panel-title" className="min-w-0 flex-1 truncate text-text-primary">{view ? panelTitle(view, t) : t('panel.gone')}</span>
+        <span data-testid="panel-title" className="min-w-0 flex-1 truncate text-text-primary">{title}</span>
         <button type="button" data-testid="panel-close" aria-label={t('panel.close')} onClick={() => closePanel(paneKey)} className="cursor-pointer text-text-muted hover:text-text-primary">
           <X size={16} />
         </button>
       </div>
       <div ref={scroller} data-testid="panel-scroll" onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto p-3">
         <FoldContext.Provider value={outerFold ?? ownFold}>
-          {view ? <PanelBody view={view} actions={actions} /> : <div data-testid="panel-gone" className="text-sm text-text-muted">{t('panel.gone')}</div>}
+          {content?.kind === 'changes' ? <ChangesPanel paneKey={paneKey} binding={binding} visible={visible} status={status} turns={turns} />
+            : view ? <PanelBody view={view} actions={actions} /> : <div data-testid="panel-gone" className="text-sm text-text-muted">{t('panel.gone')}</div>}
         </FoldContext.Provider>
       </div>
     </aside>
