@@ -1,0 +1,250 @@
+# Spec — git 變更檢視：看 agent 總共改了什麼、行內評論送回
+
+日期：2026-12-21。七期，一期一張 PR。第 1～4 期是第一個交付（本檔寫細），第 5～7 期只寫到介面契約。
+研究：`docs/research/2026-12-21-orca-study/20-git-integration.md`。
+
+## 1. 為什麼、做到哪裡
+
+Purdex 看得到 agent 每一步改了什麼，看不到「到現在為止總共改了什麼」，也沒有地方對著某一行留評論再整批交回。
+
+做：daemon 唯讀的 git 查詢、對話右側面板的「變更」、行內評論、整批送回同一個對話；之後是 PR 與 checks 狀態。
+
+不做：stage、commit、push、discard；建立 worktree；選擇基準分支的介面；選擇送出對象；圖片比對；多行範圍評論；對刪除行（原始側）評論；手機端。
+
+## 2. 核對過的現況
+
+| 事實 | 依據 |
+|---|---|
+| daemon 記的 owner cwd 會跟著 `EnterWorktree` 走（每個 hook 事件都更新） | `store.UpdateSessionIdentity`；本對話實測 |
+| 用對話 id 就能找到終端機 pane（`ConfirmedOwners`）與 worker（`LiveWorker`）；後者目前沒帶 cwd | `agent/confirmed_owners.go`、`convfeed/exec_owner.go` |
+| 右側面板沒有分頁列：它一次顯示一種內容（`PanelContent`），由 `openPanel` 開啟，`keepBack` 時有返回鍵 | `panel-memory.ts`、`SessionRightPanel.tsx` |
+| 面板寬度固定 42%，320～640 px；只存在於指揮台與聊天檢視，終端機檢視沒有 | `panel-memory.ts` |
+| 送訊一則上限 4,000 bytes，開頭不能是 `/`、`!` | `conversation/submit.go`、`send-plan.ts` |
+| 送出已有佇列（忙碌重試、送達確認、失敗重送），終端機與 worker 共用 | `send-queue.ts`、`deck-adapter.ts` |
+| 新路由預設不開放給配對的裝置 | `cmd/pdx/device_scope.go` |
+| `git diff` 會執行 repo 設定的 `filter.<名>.clean`；任何讀 index 的指令（含 `ls-files`）會執行 `core.fsmonitor`；`core.worktree` 能把 toplevel 指到別處 | git 2.54 暫存 repo 實測 |
+| `git diff --raw --numstat -z <tree>` 一個行程就給出狀態、改名、增減行數與二進位標記 | 同上 |
+| 這個 repo 的一次狀態查詢約 0.17 秒；有 47 個 worktree | 實測 |
+
+## 3. daemon：git 模組（第 1、2 期）
+
+新模組 `internal/module/git`（模組名 `git`，依賴 `agent`）。三個端點都是 GET、以對話定址，工作目錄由 daemon 自己查，**呼叫端不能指定目錄**：
+
+- `GET /api/conversations/{provider}/{session_id}/git/status?scope=uncommitted|base`（第 1 期）
+- `GET /api/conversations/{provider}/{session_id}/git/worktrees`（第 1 期）
+- `GET /api/conversations/{provider}/{session_id}/git/file?root=&rev=&path=&old_path=`（第 2 期）
+
+能力名稱：第 1 期 `git.status.v1`，第 2 期 `git.file.v1`，無條件列出。App 只看 `git.file.v1`。
+
+### 3.1 找到 repo
+
+1. `ConfirmedOwners(session_id)`，多個取 `LastSeenAt` 最大的 `Cwd`；沒有才問 `LiveWorker`（`convfeed.ExecOwner` 增加 `Cwd`）。兩者都沒有 → `session_not_live`；查詢失敗 → `owner_lookup_failed`。
+2. 在 cwd 執行 `git rev-parse --path-format=absolute --show-toplevel --git-common-dir`。
+3. 路徑邊界：toplevel 與 cwd 都解開 symlink 之後，toplevel 必須等於 cwd 或是它的上層，否則回 `not_a_repo`（擋 `core.worktree`）。
+
+### 3.2 status
+
+比較的一邊是**工作目錄的現況**（含未 stage 與未追蹤），另一邊依 `scope`：
+
+- `uncommitted`（預設）：`HEAD`。還沒有任何 commit 時是空 tree。
+- `base`：`HEAD` 與基準分支的共同祖先。因此包含分支上已 commit 的**和**還沒 commit 的，就是「總共改了什麼」；只在基準分支上發生的變更不算。
+  基準依序取第一個存在的：`origin/HEAD` 指向的分支、`origin/main`、`origin/master`、本地 `main`、本地 `master`。都沒有、沒有共同祖先或沒有 commit → `no_base`。
+
+資料來自兩個指令：`git diff --raw --numstat -z -M --no-abbrev <rev>` 與 `git ls-files --others --exclude-standard -z`。
+未追蹤檔的行數由 daemon 自己數（每檔 1 MiB、合計 16 MiB 以內，超過就是 null）；結尾是 `/` 的項目（內嵌的 repo）略過。
+
+```json
+{
+  "root": "/abs/repo", "branch": "feat-x", "scope": "base", "rev": "<oid>",
+  "base": "origin/main",
+  "files": [
+    {"path": "a.go", "status": "modified", "added": 3, "removed": 1},
+    {"path": "new.go", "old_path": "old.go", "status": "renamed", "added": 0, "removed": 0},
+    {"path": "x.png", "status": "untracked", "added": null, "removed": null, "binary": true}
+  ],
+  "truncated": false
+}
+```
+
+- `status`：`modified`（含型別改變）、`added`、`deleted`、`renamed`、`untracked`、`conflicted`。同一路徑出現多筆時 `conflicted` 優先。
+- `rev` 是實際比較的那個 commit 或 tree 的完整 oid，讀檔時原樣帶回。`base` 只在 `scope=base` 出現。`branch` 在 detached HEAD 時是空字串。
+- 依路徑排序，最多 1,000 個檔案，超過 `truncated: true`。
+
+### 3.3 file
+
+回某個檔案兩側的完整內容，差異由 App 端的 Monaco 計算。
+
+```json
+{"path": "a.go", "kind": "text", "original": "…", "modified": "…"}
+```
+
+- `kind`：`text`｜`binary`｜`too_large`｜`submodule`。非 `text` 時兩側都不帶內容。某一側不存在（新增、刪除）時是空字串；清單上的狀態已經說明是哪一種。
+- 原始側：`git ls-tree -l -z --full-tree <rev> -- <old_path 或 path>` 取得模式、oid 與大小，再 `git cat-file blob <oid>`。mode `160000` → `submodule`。
+- 修改側：從工作目錄讀。`path` 必須是乾淨的相對路徑（`filepath.IsLocal`、不含 `.git` 元件）；以 `os.Root` 開檔，任何上層元件是 symlink 就視為不存在；檔案本身是 symlink 時內容是它的目標字串（git 的表示法）；只讀一般檔案，開檔帶 `O_NONBLOCK`，大小在同一個 fd 上檢查。
+- **只給變更清單可能出現的檔案**：`path` 必須是 git 追蹤的、未追蹤但沒有被忽略的，或在 `rev` 裡存在；否則 `not_found`。被忽略的 `.env`、`.git/config` 因此讀不到。
+- 降級：任一側超過 2 MiB → `too_large`（先看大小，不先讀內容）；前 8,000 bytes 有 NUL，或不是有效的 UTF-8 → `binary`。
+- `root` 必須等於目前查到的 toplevel，否則 `root_changed`（agent 換了 worktree，App 重抓狀態）。`rev` 必須是 40 或 64 位十六進位，找不到 → `stale_rev`。
+
+### 3.4 worktrees
+
+```json
+{"worktrees": [{"path": "/abs", "branch": "feat-x", "current": true, "locked": false, "changed": 3}]}
+```
+
+`git worktree list --porcelain -z` 一個行程列出全部（排除 bare 與目錄已不在的）。`changed`（未提交的檔案數）要逐一跑 `git status`，所以：目前的排第一，其餘依 index 檔的修改時間新到舊；**一次只跑一個**，合計 5 秒預算，用完之後的是 `null`（不知道）；結果快取 30 秒。
+
+### 3.5 git 怎麼跑
+
+所有 git 都走同一個執行函式：
+
+- `execstat.CommandContext`（tag `git.<用途>`），參數以陣列傳遞，不經 shell；使用者輸入（路徑）一律放在 `--` 之後，並帶 `--literal-pathspecs`。
+- 環境：`gitenv.Clean` 加 `GIT_OPTIONAL_LOCKS=0`（不寫 index）、`GIT_NO_LAZY_FETCH=1`（partial clone 不連網）、`LC_ALL=C`。
+- 固定參數：`--no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null`；`diff` 另加 `--no-ext-diff --no-textconv --no-color --no-relative --ignore-submodules=dirty`；`status` 另加 `--ignore-submodules=dirty`。
+- **repo 自帶的 filter 不執行**：先以 `git config --show-scope -z --get-regexp '^filter\.'` 找出 scope 是 `local` 或 `worktree` 的 filter 名稱，再以 `GIT_CONFIG_COUNT`／`KEY`／`VALUE` 把它們的 `clean`、`smudge`、`process` 設成空字串、`required` 設成 `false`。使用者全域設定的 filter（例如 LFS）照常。
+- 每個請求 10 秒逾時；stdout 上限 8 MiB，超過就停掉行程（status 視為截斷）。stderr 只進 daemon log 的前 500 bytes，不進回應。
+- 全模組同時最多 2 個請求在跑 git，排隊最多 5 秒，超過回 `busy`。相同的 `(root, scope)` status 請求正在跑時共用同一個結果。
+
+一次 status 是 5～7 個行程、一次 file 是 4～5 個行程。**daemon 自己不輪詢、不監看檔案**，只在 App 來問的時候跑（§4.3）。
+
+### 3.6 錯誤
+
+形狀沿用 `{"error": "<code>"}`：
+
+| HTTP | code |
+|---|---|
+| 400 | `bad_session_id`、`bad_scope`、`bad_rev`、`bad_path` |
+| 404 | `provider_unsupported`、`session_not_live`、`not_a_repo`、`not_found` |
+| 409 | `no_base`、`root_changed`、`stale_rev` |
+| 500 | `git_failed` |
+| 503 | `owner_lookup_failed`、`git_unavailable`、`busy` |
+| 504 | `git_timeout` |
+
+### 3.7 權限
+
+需要主機的管理權杖。**不加進 `deviceAllowed`**：手機端還沒有這個畫面，等 iOS 要做時再決定。測試固定這三條對裝置權杖回 403。
+
+## 4. App：變更檢視（第 3 期）
+
+### 4.1 進入點與面板
+
+- 指揮台與聊天檢視的狀態列右側加一個圖示鈕（Phosphor `GitDiff`，`aria-label`「變更」），開關右側面板。終端機 session 與 worker 都有；主機沒有 `git.file.v1` 時不出現。不顯示數量（那需要在面板關著時也去查）。
+- 面板內容增加一種 `{kind: 'changes'}`，沿用既有的 `openPanel`、返回鍵、Esc 與跨分頁記憶。從某一步的內容切到變更時可以返回。
+- 寬度：這種內容用 60%（下限 320、不設上限），其他內容維持 42%／640。容不下 360 px 的對話時照既有規則改成覆蓋式。
+
+### 4.2 畫面
+
+由上而下：
+
+1. **一列控制**：左邊分支名（點開是唯讀的 worktree 清單：分支或目錄名、未提交檔案數；目前的那個打勾）；中間切換「未提交｜origin/main」，預設未提交，第二顆直接顯示基準分支的名字；右邊重新整理鈕，第 4 期加「送出 N 則」。
+2. **檔案清單**：每列狀態圖示、路徑、`+N −M`。不分 staged／unstaged。改名顯示新路徑，舊路徑在 title。路徑太長時從前面截斷，保留檔名。
+3. **diff**：點一列，在該列下方展開；同時只展開一個，再點收合。重用 `editor/DiffView`（Monaco），語言由 `detectLanguage` 決定；未變更的長段落摺疊；編輯區寬度小於 560 px 時由 Monaco 自動改成單欄。高度隨內容，最高到面板可視高度減一列，超過的在 diff 內捲動，捲到底接續捲面板。
+
+其他狀態：沒有變更 → 「沒有變更」；`binary`／`too_large`／`submodule` → 一行說明，不展開編輯器；`truncated` → 清單尾端「只列出前 1,000 個檔案」；錯誤碼各對應一句話，`busy`、`git_timeout`、網路錯誤附重試鈕。已有資料時重抓失敗，保留舊資料並顯示錯誤。
+
+`DiffView` 屬於編輯器模組，需要它多兩個選填 props：`onMount` 與 `options`（併入現有選項）。由 lead 協調，不在這條線直接改。
+
+### 4.3 什麼時候查
+
+只有面板開著、內容是變更、而且分頁在前景（切走就 unmount）時才查：
+
+- 打開面板、切換範圍、按重新整理；
+- 對話狀態由執行中變成其他狀態；
+- 執行中有工具步驟完成：合併後查，兩次之間至少 10 秒。
+
+沒有定時輪詢。status 回來之後，展開中的檔案跟著重抓一次。過期的回應（範圍或對話已換）丟棄。worktree 清單只在點開時查。
+
+### 4.4 記憶
+
+`lib/git-review/changes-memory.ts`，以 `pane + 對話` 為鍵：範圍、展開的檔案、diff 內的捲動位置；清單捲動沿用 `panel-memory` 的 `scrollTop`。由 `pane-release` 釋放。以真的 `TabContent` 寫切走再切回的測試。
+
+## 5. App：行內評論與送回（第 4 期）
+
+### 5.1 評論
+
+```ts
+interface ReviewComment {
+  id: string; path: string
+  line: number          // 修改後那一側，1 起算
+  lineText: string      // 留評論當下那一行的內容
+  body: string
+  editing: boolean      // 卡片開著（草稿）
+  sentAt?: number
+}
+```
+
+- 滑到修改側的行首出現 `+`，點了在該行下方開輸入卡（Monaco view zone）。Enter 存、Shift+Enter 換行、Esc 取消；輸入法組字中的 Enter 不算。空白內容存檔等於取消。
+- 已存的評論以小卡顯示在行下，可編輯、可刪除。編輯已送出的評論會清掉 `sentAt`，下次再送。
+- 檔案列尾顯示未送出的評論數（有才顯示）。
+- 單則上限：組成的訊息要放得進 4,000 bytes；超過時卡片顯示原因、不能存。
+
+存在 persist store（device-local，照 repo 慣例登記跨視窗同步），鍵是 `主機 + 對話 id`。草稿也在裡面，所以切分頁、關 App 都不會掉。30 天沒動的對話在載入時清掉。
+
+評論屬於對話、不屬於比對範圍：切換範圍時，同一檔案在新範圍裡看得到那一行就照樣顯示。
+
+### 5.2 重新定位
+
+重抓內容後，每則評論依序判斷：原行號的內容仍等於 `lineText` → 不動；否則找內容相同、離原行號最近的一行 → 移過去（只影響顯示，不改寫存檔）；都沒有 → 顯示在 diff 上方，標原行號。檔案已不在清單裡的評論，在清單尾端以檔名加評論列出，仍可送出或刪除。不自動刪除任何評論。
+
+### 5.3 送出
+
+- 「送出 N 則」：N 是未送出、不在編輯中的評論數；0 則時不顯示。對象固定是這個對話，走既有的送出佇列（終端機與 worker 都適用）；`canSend` 為否時停用。
+- 依檔案路徑、行號排序。文字：
+
+```
+請依下列行內評論修改，不要 commit。
+
+spa/src/foo.ts:42
+> const x = 1
+這裡要處理 null
+
+internal/a.go:10
+> return err
+包一層說明
+```
+
+  第一行的措辭與格式在第 4 期實作前給使用者看過才定。路徑相對於 repo 根目錄；行號用重新定位後的；引用那一行最多 120 個字元，讓 agent 在行號漂移時仍找得到。
+- 超過 4,000 bytes 時在評論之間切開，分成多則依序送，每則都有第一行指示。
+- 進佇列時標記 `sentAt` 並淡化。之後的失敗、重送由佇列既有的訊息泡泡處理。使用者按泡泡的「復原」時，文字回到輸入框，評論維持已送出；要再送就編輯或刪除。
+- 評論文字不套用輸入框的「看起來有破壞性」二次確認：評論裡提到 `rm -rf` 是在描述，不是要執行。
+
+## 6. 第 5～7 期：介面契約
+
+**第 5 期，GitHub PR 與 checks。** `GET …/git/review`：
+
+```json
+{"provider": "github", "pr": {"number": 12, "url": "…", "title": "…", "state": "open", "draft": false},
+ "checks": {"passed": 5, "failed": 1, "pending": 0, "failing": [{"name": "lint", "url": "…"}]}}
+```
+
+daemon 依 origin 的主機決定 provider，在 toplevel 執行 `gh pr view --json`、`gh pr checks --json`（關掉互動、15 秒逾時、結果快取 60 秒）。沒有 PR 時 `pr: null`。錯誤碼 `cli_missing`、`cli_unauthenticated`、`provider_unsupported`。權杖留在 `gh`，不進回應與 log。App 在控制列下多一行：編號連結、狀態圖示、通過與失敗數；只有面板開著且有 pending 時每 60 秒重查。
+
+**第 6 期，送回 agent。** `GET …/git/review/feedback` 回失敗 check 的名稱、連結與 log 尾段，以及未解決的 review 留言（檔案、行、作者、內容），各有長度上限。App 組成文字，走 §5.3 的同一條送出路徑。留言來自外部的人，送出前讓使用者看到內容。
+
+**第 7 期，Gitea。** 同一個 `…/git/review` 契約，`provider: "gitea"`，由 `tea` 提供。動工前先驗證 `tea` 的輸出夠不夠；不夠就回報，不自行改用 REST。
+
+## 7. 分期
+
+| 期 | 內容 | 使用者看得到 |
+|---|---|---|
+| 1 | git 模組、執行函式與防護、status、worktrees、`ExecOwner.Cwd`、`git.status.v1` | 無 |
+| 2 | file 端點、降級、路徑限制、`git.file.v1` | 無 |
+| 3 | 狀態列鈕、變更面板、檔案清單、並排 diff、worktree 清單 | 看得到總改動 |
+| 4 | 評論 store、行內卡片、重新定位、送出 | 留評論並送回 |
+| 5～7 | 見 §6 | PR 狀態、一鍵送回失敗項目 |
+
+## 8. 與研究文件不同的地方
+
+- 端點以對話定址，不收目錄參數；研究建議用 projects 或 session cwd 驗證。前者少一個攻擊面，也讓 worker 直接適用。
+- 清單不分 staged／unstaged／untracked：這裡沒有 stage 操作，分組沒有用處，也少一個行程。
+- 「對基準分支」比的是工作目錄現況，不是只比已 commit 的。
+- 沒有 `log` 端點，因為沒有選擇基準的介面。
+- 內容上限 2 MiB 而不是 10 MiB。
+- 研究沒有提到 repo 自帶的 `filter.*` 會被 `git diff` 執行，這裡補上。
+- 訊息裡多引用一行程式碼，並處理 4,000 bytes 的上限。
+
+## 9. 已知限制
+
+- `filter`、`core.autocrlf`、`working-tree-encoding` 會讓工作目錄的位元組與 git 物件不同，這些檔案的 diff 可能整檔不同。用全域 LFS 的檔案，原始側會是 pointer。
+- 檔名不是有效 UTF-8 的檔案列得出來，但打不開。
+- 對話結束之後查不到工作目錄，面板說明「對話不在執行中」。
+- 接力或 `/clear` 之後是新的對話，舊對話未送出的評論不會搬過去。
