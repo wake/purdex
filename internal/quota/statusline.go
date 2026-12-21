@@ -14,7 +14,7 @@ type Statusline struct {
 
 // ParseStatusline reads session_id, the config directory (the part of transcript_path before its last "/projects/") and the
 // rate_limits windows, each stamped with now (unix milliseconds). It says false when there is no directory or no usable window; a
-// window that is malformed is dropped on its own.
+// window that is malformed, or whose reset has passed (an idle session redraws it for hours), is dropped on its own.
 func ParseStatusline(raw json.RawMessage, now int64) (Statusline, bool) {
 	var in struct {
 		SessionID      string `json:"session_id"`
@@ -41,7 +41,7 @@ func ParseStatusline(raw json.RawMessage, now int64) (Statusline, bool) {
 			Used   *float64 `json:"used_percentage"`
 			Resets *float64 `json:"resets_at"` // epoch seconds
 		}
-		if json.Unmarshal(s.raw, &v) != nil || v.Used == nil || v.Resets == nil {
+		if json.Unmarshal(s.raw, &v) != nil || v.Used == nil || v.Resets == nil || int64(*v.Resets*1000) <= now {
 			continue
 		}
 		out.Windows = append(out.Windows, Window{Kind: s.kind, Minutes: s.minutes, PercentUsed: *v.Used, ResetsAt: int64(*v.Resets * 1000), At: now})

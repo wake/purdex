@@ -132,9 +132,8 @@ func TestAccountSwitchedUnderASession(t *testing.T) {
 	e := newEnv(t)
 	e.post("old", 10, 20)
 	login(t, e.home, uuidB)
-	e.m.ids = map[string]cachedID{} // the 30 second identity cache
-	e.post("old", 10, 20)           // the same values again
-	e.post("old", 90, 90)           // new values
+	e.post("old", 10, 20) // the same values again
+	e.post("old", 90, 90) // new values
 	assert.Empty(t, e.get(t), "nothing was written to the new account")
 	e.post("fresh", 5, 6)
 	got := e.get(t)
@@ -142,7 +141,6 @@ func TestAccountSwitchedUnderASession(t *testing.T) {
 	assert.Equal(t, 5.0, pct(got[0], "5h"))
 
 	login(t, e.home, uuidA)
-	e.m.ids = map[string]cachedID{}
 	assert.Equal(t, 10.0, pct(e.get(t)[0], "5h"), "the first account's reading is untouched")
 
 	// the record of which account a session belongs to survives a restart
@@ -260,4 +258,28 @@ func TestOffWhenTheStoreCannotOpen(t *testing.T) {
 	assert.Equal(t, 404, rec.Code)
 	_, registered := e.c.Registry.Get(quota.StatuslineKey)
 	assert.False(t, registered)
+}
+
+// A session that sat idle past the reset still redraws the numbers of the window that is over.
+func TestWindowPastItsResetIsIgnored(t *testing.T) {
+	e := newEnv(t)
+	*e.clk = e.clk.Add(4 * time.Hour) // past the 5h reset of post, before the 7d one
+	e.post("s1", 88, 30)
+	r := e.get(t)
+	require.Len(t, r, 1)
+	assert.Equal(t, -1.0, pct(r[0], "5h"))
+	assert.Equal(t, 30.0, pct(r[0], "7d"))
+}
+
+func TestFailedWriteIsTriedAgain(t *testing.T) {
+	e := newEnv(t)
+	_, err := e.m.store.db.Exec(`ALTER TABLE readings RENAME TO away`)
+	require.NoError(t, err)
+	e.post("s1", 10, 20)
+	_, err = e.m.store.db.Exec(`ALTER TABLE away RENAME TO readings`)
+	require.NoError(t, err)
+	e.m.drain()
+	stored, err := e.m.store.Readings()
+	require.NoError(t, err)
+	assert.Len(t, stored, 1)
 }

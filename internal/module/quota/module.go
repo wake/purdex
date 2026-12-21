@@ -20,7 +20,6 @@ import (
 
 const (
 	maxSessions    = 512
-	identityTTL    = 30 * time.Second
 	atOnlyEvery    = 5 * time.Minute // a changed reading time alone is written at most this often
 	sessionRetain  = 90 * 24 * time.Hour
 	provider       = "claude"
@@ -31,11 +30,6 @@ const (
 type lastSeen struct {
 	sig string
 	n   uint64
-}
-
-type cachedID struct {
-	id quota.Identity
-	at time.Time
 }
 
 // Module implements core.Module and quota.StatuslineSink.
@@ -53,7 +47,6 @@ type Module struct {
 	lastWrite map[string]int64
 	last      map[string]lastSeen // session -> the windows it sent last
 	seq       uint64
-	ids       map[string]cachedID // config dir -> account, for identityTTL
 
 	inflight sync.WaitGroup // observers inside the store; Stop waits for them
 	writeMu  sync.Mutex     // one writer: a later value is never overwritten by an earlier one
@@ -93,7 +86,7 @@ func (m *Module) Init(c *core.Core) error {
 	}
 	m.store, m.ready, m.initErr = st, true, ""
 	m.readings, m.dirty, m.lastWrite = map[string]quota.Reading{}, map[string]bool{}, map[string]int64{}
-	m.last, m.ids = map[string]lastSeen{}, map[string]cachedID{}
+	m.last = map[string]lastSeen{}
 	for _, r := range loaded {
 		m.readings[r.Provider+"/"+r.AccountID] = r
 	}
@@ -177,27 +170,13 @@ func (m *Module) Close() error {
 
 func (m *Module) claudeDir() string { return filepath.Join(m.home, ".claude") }
 
-// identity is quota.ClaudeIdentity with a short cache: the statusLine arrives on every redraw.
+// identity reads the account file every time: a cached answer would file the first numbers after a new login under the old account.
+// It is only asked when a session's numbers changed or someone reads the quota.
 func (m *Module) identity(dir string) (quota.Identity, error) {
-	m.mu.Lock()
-	c, ok := m.ids[dir]
-	m.mu.Unlock()
-	if ok && m.now().Sub(c.at) < identityTTL {
-		return c.id, nil
-	}
 	m.core.CfgMu.RLock()
 	hostID := m.core.Cfg.HostID
 	m.core.CfgMu.RUnlock()
-	id, err := quota.ClaudeIdentity(m.home, dir, hostID)
-	if err != nil {
-		return id, err
-	}
-	m.mu.Lock()
-	if m.ids != nil {
-		m.ids[dir] = cachedID{id, m.now()}
-	}
-	m.mu.Unlock()
-	return id, nil
+	return quota.ClaudeIdentity(m.home, dir, hostID)
 }
 
 // enter admits one observer; false when the module is off or stopping.
@@ -312,6 +291,11 @@ func (m *Module) drain() {
 	for _, r := range batch {
 		if err := st.Put(r, now); err != nil {
 			log.Printf("[quota] write: %v", err)
+			m.mu.Lock()
+			if k := r.Provider + "/" + r.AccountID; !m.dirty[k] {
+				m.dirty[k] = false // the next drain (or Stop) tries again; a visible change was announced already
+			}
+			m.mu.Unlock()
 			continue
 		}
 		m.mu.Lock()
