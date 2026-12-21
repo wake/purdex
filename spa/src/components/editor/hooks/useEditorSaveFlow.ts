@@ -4,11 +4,11 @@
 // first save of an untitled document, the outcome toast every attempt raises
 // (T3.3) and the Save-button anchor the keyboard path falls back to.
 import { useCallback, useRef } from 'react'
-import { useEditorStore, type FileBaseline } from '../../../stores/useEditorStore'
+import { useEditorStore } from '../../../stores/useEditorStore'
 import { useTabStore } from '../../../stores/useTabStore'
 import { useUndoToast } from '../../../stores/useUndoToast'
 import { usePlaceholderFilesStore } from '../../../stores/usePlaceholderFilesStore'
-import { getFsBackend, supportsSafeWrite, type FsBackend } from '../../../lib/fs-backend'
+import { getFsBackend, supportsSafeWrite, type FileMeta, type FsBackend } from '../../../lib/fs-backend'
 import { bufferKey } from '../../../lib/editor-buffer-key'
 import { recordRecentFile } from '../../../lib/recent-files/record-recent-file'
 import { isNotFoundError } from '../../../lib/file-open/open-file'
@@ -45,7 +45,7 @@ function afterPreviousSave(key: string, save: () => Promise<void>): Promise<void
  * host just removed) must NOT be reported as a failed save. `undefined` makes
  * `markSaved` keep mtime and size and drop the stamp and hash it can no longer vouch for.
  */
-async function writeAndBaseline(backend: FsBackend, path: string, bytes: Uint8Array): Promise<FileBaseline | undefined> {
+async function writeAndBaseline(backend: FsBackend, path: string, bytes: Uint8Array): Promise<FileMeta | undefined> {
   if (supportsSafeWrite(backend)) {
     const meta = await backend.writeWithMeta(path, bytes)
     if (meta) return meta
@@ -145,7 +145,7 @@ export function useEditorSaveFlow({
     }
 
     // The WRITE decides the outcome — see `writeAndBaseline`.
-    let newStat: FileBaseline | undefined
+    let newStat: FileMeta | undefined
     try {
       newStat = await writeAndBaseline(backend, nextPath, encodeText(buf.content, buf.encoding))
     } catch (err) {
@@ -212,7 +212,7 @@ export function useEditorSaveFlow({
       return
     }
     // Only the WRITE decides success/failure (see `writeAndBaseline`).
-    let newStat: FileBaseline | undefined
+    let newStat: FileMeta | undefined
     try {
       newStat = await writeAndBaseline(backend, filePath, encodeText(buf.content, buf.encoding))
     } catch (err) {

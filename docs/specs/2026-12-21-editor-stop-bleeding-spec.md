@@ -181,10 +181,10 @@ daemon 在寫暫存檔途中被砍掉時，下次啟動依記錄清掉那個暫�
 **後端能力**照 repo 既有的 `Supports*` 慣例，不動 `FsBackend` 主介面：
 
 ```ts
-export interface FileMeta { size: number; mtime: number; stamp: string; sha256?: string }
+export interface FileMeta { size: number; mtime: number; stamp?: string; sha256?: string }
 export type WriteExpect = { sha256: string } | { missing: true }
 export interface SupportsSafeWrite {
-  readWithMeta(path: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; meta: FileMeta | null }>  // null：舊 daemon
+  readWithMeta(path: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; meta: FileMeta }>  // 舊 daemon 沒有 stamp、sha256
   writeWithMeta(path: string, bytes: Uint8Array, opts?: { expect?: WriteExpect; signal?: AbortSignal }): Promise<FileMeta | null>  // null：舊 daemon；不符 expect 時錯誤帶 fsCode `changed`／`missing`
 }
 ```

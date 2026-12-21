@@ -305,9 +305,9 @@ describe('safe write capability', () => {
     expect(meta).toEqual({ size: 3, mtime: 1234, stamp: 's2', sha256: 'aa' })
   })
 
-  it('readWithMeta gives meta null for a daemon that sends no headers', async () => {
+  it('readWithMeta gives only size and mtime for a daemon that sends no headers', async () => {
     serveFile({})
-    expect((await backend.readWithMeta('/p/a.md')).meta).toBeNull()
+    expect((await backend.readWithMeta('/p/a.md')).meta).toEqual({ size: 3, mtime: 1234 })
   })
 
   it('readWithMeta passes the signal to both requests', async () => {

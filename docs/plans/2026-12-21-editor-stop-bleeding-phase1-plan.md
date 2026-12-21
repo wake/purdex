@@ -60,7 +60,7 @@ daemon 自己把父目錄改名、同時又在寫裡面的檔案：不另加父�
 ## PR 1b1：SPA 基準與排隊
 
 - 409 `changed`／`missing` 也會出現在沒帶 `expect` 的寫入：新增檔案時別的行程剛好先建了同名檔（以前是直接寫過去）。所有寫檔呼叫端都要有看得懂的訊息，並有測試（lead 核對 #4040 時提醒）。
-- `lib/fs-backend.ts` 加 `SupportsSafeWrite` 與 `supportsSafeWrite`；daemon 後端實作，兩處轉送。沒有標頭 → `meta: null`。
+- `lib/fs-backend.ts` 加 `SupportsSafeWrite` 與 `supportsSafeWrite`；daemon 後端實作，兩處轉送。沒有標頭 → `meta` 只有 size 與讀取前 stat 到的 mtime。
 - **沿用 `lastStat` 這個欄位名**，型別擴成 `{ mtime; size; stamp?; sha256? }`。spec 的 `base` 只是改名，會動到十幾個測試檔而沒有好處；spec 同步更正。
 - 載入改用 `readWithMeta`，基準與內容來自同一次讀取（A4）。沒有能力的後端改成**先 stat 再 read**：中間被改時基準是舊的，之後一定會偵測到。
 - 存檔與改名共用一條隊伍：`afterPreviousSave` 移到 `lib/editor-file-queue.ts`，改名也走它。**隊伍是一個物件，不是 key**：物件記著目前的 key，工作執行時才讀它，不用閉包裡的路徑。改名成功時把同一個物件掛到新 key 下，舊 key 後面排著的工作與新 key 的新工作仍在同一條隊伍。新 key 還有別的隊伍沒跑完時，先等它結束。

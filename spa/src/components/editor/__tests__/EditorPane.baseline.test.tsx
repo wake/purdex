@@ -49,14 +49,13 @@ describe('buffer baseline', () => {
     expect(backend.stat).not.toHaveBeenCalled()
   })
 
-  it('an older daemon (no meta) loads as before and the baseline has no hash', async () => {
+  it('an older daemon loads with the baseline taken before the read, without a hash', async () => {
     const backend = safeBackend()
-    backend.readWithMeta.mockResolvedValue({ bytes: enc('abc'), meta: null })
-    backend.stat.mockResolvedValue(statOf(4, 3))
+    backend.readWithMeta.mockResolvedValue({ bytes: enc('abc'), meta: { mtime: 4, size: 3 } })
     await mount(backend)
     const last = useEditorStore.getState().buffers[key()].lastStat
     expect(last).toEqual({ mtime: 4, size: 3 })
-    expect(last).not.toHaveProperty('sha256')
+    expect(backend.stat).not.toHaveBeenCalled()
   })
 
   it('without the capability it stats BEFORE it reads, so a change in between is detected later', async () => {

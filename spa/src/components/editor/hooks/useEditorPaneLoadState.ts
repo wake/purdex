@@ -101,9 +101,7 @@ export function useEditorPaneLoadState({
     const loaded = (async () => {
       if (supportsSafeWrite(backend)) {
         const { bytes, meta } = await backend.readWithMeta(filePath)
-        // shortcut: an older daemon has no baseline headers, so stat after the read, until it is no longer supported.
-        const stat = meta ?? await backend.stat(filePath)
-        return { data: bytes, baseline: meta ?? { mtime: stat.mtime, size: stat.size } }
+        return { data: bytes, baseline: meta }
       }
       const stat = await backend.stat(filePath)
       return { data: await backend.read(filePath), baseline: { mtime: stat.mtime, size: stat.size } }

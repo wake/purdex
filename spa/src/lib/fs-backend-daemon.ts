@@ -64,14 +64,14 @@ export class DaemonBackend implements FsBackend, SupportsSafeWrite {
     await this.writeRequest(path, content)
   }
 
-  async readWithMeta(path: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; meta: FileMeta | null }> {
+  async readWithMeta(path: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; meta: FileMeta }> {
     // The stamp is opaque, so mtime cannot come from it: stat BEFORE the read, so a change in between leaves an older mtime and is seen later.
     const stat = await (await this.post('/api/fs/stat', { path }, signal)).json() as { mtime: number }
     const res = await this.post('/api/fs/read', { path }, signal)
     const bytes = new Uint8Array(await res.arrayBuffer())
     const sha256 = res.headers.get('X-Pdx-File-Sha256')
     const stamp = res.headers.get('X-Pdx-File-Stamp')
-    return { bytes, meta: sha256 && stamp ? { size: bytes.length, mtime: stat.mtime, stamp, sha256 } : null }
+    return { bytes, meta: { size: bytes.length, mtime: stat.mtime, ...(sha256 && stamp && { stamp, sha256 }) } }
   }
 
   async writeWithMeta(path: string, bytes: Uint8Array, opts?: { expect?: WriteExpect; signal?: AbortSignal }): Promise<FileMeta | null> {
