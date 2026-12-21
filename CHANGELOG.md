@@ -28,7 +28,7 @@
 
 ### Follow-up
 
-- Monaco 的 worker 在 Mac App 的 `app://` 協定下有沒有真的起來，出版當下只從程式判斷、還沒在真 App 實測；起不來時 Monaco 會退回主執行緒，仍可編輯。
+- Monaco 的 editor、ts、json、css 四個 worker 已在 Electron 的 `app://` 協定下驗過（都有載入並回訊息，沒有退回主執行緒）；用的是 #4029 的打包產物與 repo 的 Electron，不是打包後的 `.app`，html 的 worker 沒驗。
 - `pdx jobs ls --all` 在工作多的主機會因回應超過 8 MB 而失敗（#4026）。
 
 ## [1.0.0-alpha.790] - 2026-12-21
