@@ -232,3 +232,33 @@ func TestReadWorktree_AFileReplacedMeanwhileIsNeverEmpty(t *testing.T) {
 		require.Equal(t, "x\n", string(data))
 	}
 }
+
+// What was seen and is gone when it is opened is being replaced: stale, not "not there".
+func TestOpenSeen_GoneOrSwappedIsStale(t *testing.T) {
+	d := t.TempDir()
+	write(t, d, "a", "x\n")
+	write(t, d, "b", "x\n")
+	write(t, d, "dir/f", "x\n")
+	write(t, d, "dir2/f", "x\n")
+	rt, err := os.OpenRoot(d)
+	require.NoError(t, err)
+	defer rt.Close()
+	a, err := rt.Lstat("a")
+	require.NoError(t, err)
+	dir, err := rt.Lstat("dir")
+	require.NoError(t, err)
+
+	_, err = openSeenFile(rt, "b", a)
+	assert.ErrorIs(t, err, errStaleRev, "another file")
+	_, err = openSeenDir(rt, "dir2", dir)
+	assert.ErrorIs(t, err, errStaleRev, "another directory")
+	require.NoError(t, os.RemoveAll(filepath.Join(d, "a")))
+	require.NoError(t, os.RemoveAll(filepath.Join(d, "dir")))
+	_, err = openSeenFile(rt, "a", a)
+	assert.ErrorIs(t, err, errStaleRev, "file gone")
+	_, err = openSeenDir(rt, "dir", dir)
+	assert.ErrorIs(t, err, errStaleRev, "directory gone")
+	require.NoError(t, syscall.Mkfifo(filepath.Join(d, "a"), 0o644))
+	_, err = openSeenFile(rt, "a", a)
+	assert.ErrorIs(t, err, errStaleRev, "a pipe now")
+}

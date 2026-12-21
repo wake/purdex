@@ -84,62 +84,84 @@ func absent(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
+// staleIfGone is for what Lstat has already seen: gone or swapped by the time it is opened means it is being replaced.
+func staleIfGone(err error) error {
+	if absent(err) || errors.Is(err, errNotRegular) {
+		return errStaleRev
+	}
+	return err
+}
+
+// openSeenDir and openSeenFile open name and check it is still the one Lstat saw; os.Root follows symlinks inside the root.
+func openSeenDir(rt *os.Root, name string, seen os.FileInfo) (*os.Root, error) {
+	d, err := rt.OpenRoot(name)
+	if err != nil {
+		return nil, staleIfGone(err)
+	}
+	fi, err := d.Stat(".")
+	if err == nil && !os.SameFile(seen, fi) {
+		err = errStaleRev
+	}
+	if err != nil {
+		d.Close()
+		return nil, err
+	}
+	return d, nil
+}
+
+func openSeenFile(rt *os.Root, name string, seen os.FileInfo) (*os.File, error) {
+	h, fi, err := openRegular(rt, name)
+	if err != nil {
+		return nil, staleIfGone(err)
+	}
+	if !os.SameFile(seen, fi) {
+		h.Close()
+		return nil, errStaleRev
+	}
+	return h, nil
+}
+
 // readWorktree reads path as git sees it: a symlink is its target, a missing file or one behind a symlinked directory is empty,
-// only a regular file of at most maxSide is read. os.Root follows symlinks inside the root, so each directory is Lstat-ed and
-// the opened one must be the same file; one replaced in between is errStaleRev, not an empty side.
+// only a regular file of at most maxSide is read. One replaced while it is read is errStaleRev, not an empty side.
 func readWorktree(root, path string) (data []byte, tooLarge bool, err error) {
 	rt, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, false, err
 	}
+	defer func() { rt.Close() }()
 	parts := strings.Split(path, "/")
 	for _, c := range parts[:len(parts)-1] {
 		fi, err := rt.Lstat(c)
-		if err == nil && !fi.IsDir() {
-			err = syscall.ENOTDIR
-		}
-		var next *os.Root
-		if err == nil {
-			if next, err = rt.OpenRoot(c); err == nil {
-				var nfi os.FileInfo
-				if nfi, err = next.Stat("."); err == nil && !os.SameFile(fi, nfi) {
-					err = errStaleRev
-				}
-				if err != nil {
-					next.Close()
-				}
-			}
-		}
-		rt.Close()
 		if err != nil {
 			return nil, false, ignoreAbsent(err)
 		}
+		if !fi.IsDir() {
+			return nil, false, nil
+		}
+		next, err := openSeenDir(rt, c, fi)
+		if err != nil {
+			return nil, false, err
+		}
+		rt.Close()
 		rt = next
 	}
-	defer rt.Close()
 	name := parts[len(parts)-1]
-	lfi, err := rt.Lstat(name)
+	fi, err := rt.Lstat(name)
 	if err != nil {
 		return nil, false, ignoreAbsent(err)
 	}
 	switch {
-	case lfi.Mode()&os.ModeSymlink != 0:
+	case fi.Mode()&os.ModeSymlink != 0:
 		t, err := rt.Readlink(name)
-		return []byte(t), false, ignoreAbsent(err)
-	case !lfi.Mode().IsRegular():
+		return []byte(t), false, staleIfGone(err)
+	case !fi.Mode().IsRegular():
 		return nil, false, nil
 	}
-	h, fi, err := openRegular(rt, name)
-	if errors.Is(err, errNotRegular) {
-		return nil, false, errStaleRev
-	}
+	h, err := openSeenFile(rt, name, fi)
 	if err != nil {
-		return nil, false, ignoreAbsent(err)
+		return nil, false, err
 	}
 	defer h.Close()
-	if !os.SameFile(lfi, fi) {
-		return nil, false, errStaleRev
-	}
 	data, err = io.ReadAll(io.LimitReader(h, maxSide+1))
 	return data, len(data) > maxSide, err
 }
@@ -164,6 +186,9 @@ func (r runner) file(ctx context.Context, rp *repo, rev string, f file) (*FileVi
 	mod, big2, err := readWorktree(rp.root, f.Path)
 	if err != nil {
 		return nil, err
+	}
+	if ctx.Err() != nil {
+		return nil, errTimeout
 	}
 	switch {
 	case big1 || big2:

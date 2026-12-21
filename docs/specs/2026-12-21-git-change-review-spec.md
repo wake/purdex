@@ -81,7 +81,7 @@ Purdex 看得到 agent 每一步改了什麼，看不到「到現在為止總共
 - `kind`：`text`｜`binary`｜`too_large`｜`submodule`。非 `text` 時兩側都不帶內容。某一側不存在（新增、刪除）時是空字串；清單上的狀態已經說明是哪一種。
 - **只給最近一次 status 列出的檔案**：daemon 記住每個 `(root, scope)` 最近一次 status 的結果（`rev`、每個檔案的舊路徑、舊模式、舊 oid；只在記憶體，最多 16 份）。請求的 `root`、`scope`、`rev`、`path` 必須對得上其中一筆，否則 `stale_rev`，App 重抓 status。所以沒有變更的檔案、被忽略的 `.env`、`.git/config`、任意歷史版本都讀不到，改名的舊路徑也由 daemon 決定，不由呼叫端給。
 - 原始側：用記下的 oid 先跑 `git cat-file -s` 看大小，再決定要不要用 `git cat-file blob` 讀內容。衝突檔的內容剛好等於比較基準時 `git diff` 不列它，沒有 oid，改用 `git ls-tree` 查。舊模式或新模式是 `160000` → `submodule`。
-- 修改側：從工作目錄讀。不存在是空字串；讀不到（例如權限不足）是錯誤，不當成空的；讀的當下檔案剛好被換掉（agent 正在存檔）回 `stale_rev`，App 重抓。以 `os.Root` 開檔，任何上層元件是 symlink 就視為不存在；檔案本身是 symlink 時內容是它的目標字串（git 的表示法）；只讀一般檔案，開檔帶 `O_NONBLOCK`，大小在同一個 fd 上檢查。
+- 修改側：從工作目錄讀。不存在是空字串；讀不到（例如權限不足）是錯誤，不當成空的；讀的當下檔案剛好被換掉或刪除（agent 正在存檔）回 `stale_rev`，App 重抓。以 `os.Root` 開檔，任何上層元件是 symlink 就視為不存在；檔案本身是 symlink 時內容是它的目標字串（git 的表示法）；只讀一般檔案，開檔帶 `O_NONBLOCK`，大小在同一個 fd 上檢查。
 - 降級：任一側超過 2 MiB → `too_large`（先看大小，不先讀內容）；前 8,000 bytes 有 NUL，或不是有效的 UTF-8 → `binary`。
 - `root` 必須等於目前查到的 toplevel，否則 `root_changed`（agent 換了 worktree，App 重抓狀態）。
 
@@ -101,7 +101,7 @@ Purdex 看得到 agent 每一步改了什麼，看不到「到現在為止總共
 - 環境：`gitenv.Clean` 加 `GIT_OPTIONAL_LOCKS=0`（不寫 index）、`GIT_NO_LAZY_FETCH=1`（partial clone 不連網）、`LC_ALL=C`。
 - 固定參數：`--no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null`；`diff` 另加 `--no-ext-diff --no-textconv --no-color --no-relative --ignore-submodules=dirty`；`status` 另加 `--ignore-submodules=dirty`。
 - **repo 自帶的 filter 不執行**：先以 `git config --show-scope -z --get-regexp '^filter\.'` 找出 scope 是 `local` 或 `worktree` 的 filter 名稱，再以 `GIT_CONFIG_COUNT`／`KEY`／`VALUE` 把它們的 `clean`、`smudge`、`process` 設成空字串、`required` 設成 `false`。使用者自己全域設定的 filter（例如 LFS）照常：命令是主機的使用者寫的，repo 只能選用、不能定義；全部停掉會讓 LFS 檔案整批誤報成已修改。
-- 每個請求從取得名額起算共 10 秒，涵蓋它的所有 git 行程，不依賴客戶端斷線；stdout 上限 8 MiB，超過就停掉行程（status 視為截斷）。stderr 只進 daemon log 的前 500 bytes，不進回應。
+- 每個請求從取得名額起算共 10 秒，涵蓋它的所有 git 行程，不依賴客戶端斷線；daemon 自己讀檔案時在檔案之間與讀完之後檢查期限，單一次檔案系統呼叫停不掉（§9）；stdout 上限 8 MiB，超過就停掉行程（status 視為截斷）。stderr 只進 daemon log 的前 500 bytes，不進回應。
 - 全模組同時最多 2 個請求在跑 git，排隊最多 5 秒，超過回 `busy`。相同的 `(工作目錄, scope)` status 請求正在跑時共用同一個結果，等的人不占名額；鍵不用 root，因為取得 root 就要先跑 git、先占名額（同一個 repo 不同子目錄的兩個對話因此各跑各的）。
 
 一次 status 是 5～7 個行程、一次 file 是 4 個行程（遇到上面說的衝突檔多一個）。**daemon 自己不輪詢、不監看檔案**，只在 App 來問的時候跑（§4.3）。
@@ -258,6 +258,8 @@ daemon 依 origin 的主機決定 provider，在 toplevel 執行 `gh pr view --j
 
 - `filter`、`core.autocrlf`、`working-tree-encoding` 會讓工作目錄的位元組與 git 物件不同，這些檔案的 diff 可能整檔不同。用全域 LFS 的檔案，原始側會是 pointer。
 - 檔名不是有效 UTF-8 的檔案列得出來，但打不開。
+- repo 放在會卡死的檔案系統（斷線的 NFS、FUSE）時，讀檔的系統呼叫停不掉，請求會占住名額直到檔案系統恢復，期間其他 git 請求回 `busy`。只影響 git 模組。
+- 全是控制字元的檔案仍算文字，JSON 跳脫後的回應最多約為內容的六倍。
 - 兩個視窗在同一瞬間送出同一批評論時可能重複，不處理。
 - 用全域 LFS filter 時，git 自己可能在 `.git/lfs` 寫入物件，與平常執行 `git status` 相同。
 - 對話結束之後查不到工作目錄，面板說明「對話不在執行中」。
