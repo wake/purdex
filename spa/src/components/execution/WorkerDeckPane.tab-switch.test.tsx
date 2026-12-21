@@ -2,7 +2,7 @@
 // survives switching to another tab and back. The pane really unmounts (keepAliveCount 0, an execution pane is not a "light" kind), so this mounts the
 // real TabContent, not WorkerDeckPane alone.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { act, render, screen, fireEvent, cleanup, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, cleanup, within, waitFor } from '@testing-library/react'
 import { TabContent } from '../TabContent'
 import WorkerDeckPane from './WorkerDeckPane'
 import { registerModule, clearModuleRegistry, type PaneRendererProps } from '../../lib/module-registry'
@@ -23,6 +23,8 @@ import { UNDO_MS, clearAllSendQueues } from '../../lib/conversations/send-queue'
 import { clearAllAdapters } from '../../lib/conversations/deck-adapter'
 import { clearAllWorkerLeases } from '../../lib/conversations/worker-adapter'
 import { clearAllDrafts } from '../../lib/conversations/draft-memory'
+import { clearAllChanges } from '../../lib/git-review/changes-memory'
+import { useI18nStore } from '../../stores/useI18nStore'
 import * as api from '../../lib/nex/nex-api'
 import * as lease from '../../hooks/useExecutionLease'
 import * as hostApi from '../../lib/host-api'
@@ -31,6 +33,8 @@ import { clearHostQuotaState } from '../../hooks/useHostQuota'
 
 vi.mock('../../lib/nex/nex-api', () => ({ sendMessage: vi.fn(), interruptExecution: vi.fn(), terminateExecution: vi.fn(), releaseLease: vi.fn(), uploadWorkerFile: vi.fn(), fetchExecutionPrelude: vi.fn(), listExecutions: vi.fn(), answerPermission: vi.fn() }))
 vi.mock('../../lib/host-api', async (orig) => ({ ...(await orig<typeof import('../../lib/host-api')>()), hostFetch: vi.fn() }))
+const gitStatus = vi.hoisted(() => vi.fn())
+vi.mock('../../lib/git-review/api', () => ({ fetchGitStatus: gitStatus }))
 vi.mock('../../hooks/useExecutionSubscription', () => ({ useExecutionSubscription: vi.fn(() => ({ problem: null, paused: false })) }))
 vi.mock('../../hooks/useExecutionLease', () => ({ useExecutionLease: vi.fn() }))
 
@@ -55,7 +59,7 @@ const realEnsure = useNexHostStore.getState().ensure
 
 beforeEach(() => {
   clearHostQuotaState()
-  cleanup(); clearModuleRegistry(); clearAllPanels(); clearAllSendQueues(); clearAllAdapters(); clearAllWorkerLeases(); clearAllDrafts(); clearAllWorkerDrafts(); clearAllPermissionCards()
+  cleanup(); clearAllChanges(); gitStatus.mockReset().mockReturnValue(new Promise(() => {})); clearModuleRegistry(); clearAllPanels(); clearAllSendQueues(); clearAllAdapters(); clearAllWorkerLeases(); clearAllDrafts(); clearAllWorkerDrafts(); clearAllPermissionCards()
   vi.mocked(api.sendMessage).mockReset().mockResolvedValue({} as never)
   registerModule({ id: 'nex', name: 'Nex', panes: [{ kind: 'execution', component: DeckRenderer }] })
   registerModule({ id: 'dashboard', name: 'Dashboard', panes: [{ kind: 'dashboard', component: Other }] })
@@ -198,3 +202,59 @@ describe('the worker deck\'s permission card across tab switches', () => {
   })
 })
 
+
+
+describe('the changes panel of a worker', () => {
+  const label = () => useI18nStore.getState().t('panel.changes')
+  const status = { root: '/r', branch: 'feat', scope: 'uncommitted', rev: 'r1', base: 'origin/main', truncated: false, files: [{ path: 'a.go', status: 'modified', added: 1, removed: 0 }] }
+  beforeEach(() => {
+    useNexHostStore.setState({ byHost: { [H]: { phase: 'ready', capabilities: {}, daemonCapabilities: ['git.file.v1'] } } } as never)
+    // the split lays the panel out only once it has measured a width
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({ width: 1000, height: 600, top: 0, left: 0, right: 1000, bottom: 600, x: 0, y: 0, toJSON: () => ({}) }))
+  })
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('the worker footer carries the button', () => {
+    render(<TabContent activeTab={execTab} allTabs={all} />)
+    expect(within(screen.getByTestId('worker-deck-footer')).getByRole('button', { name: label() })).toBeInTheDocument()
+  })
+
+  it('stays open on the same range, with its list and scroll, when the reader switches away and back (the pane really unmounts)', async () => {
+    gitStatus.mockResolvedValue(status)
+    const { rerender } = render(<TabContent activeTab={execTab} allTabs={all} />)
+    fireEvent.click(screen.getByRole('button', { name: label() }))
+    await screen.findByText('a.go')
+    gitStatus.mockResolvedValue({ ...status, scope: 'base' })
+    fireEvent.click(screen.getByRole('button', { name: 'origin/main' }))
+    await waitFor(() => expect(gitStatus).toHaveBeenCalledTimes(2))
+    await screen.findByText('a.go')
+    const sc = screen.getByTestId('panel-scroll')
+    sc.scrollTop = 77
+    fireEvent.scroll(sc)
+
+    rerender(<TabContent activeTab={dashTab} allTabs={all} />)
+    expect(screen.queryByTestId('changes-panel')).toBeNull()
+    gitStatus.mockReturnValue(new Promise(() => {}))
+    rerender(<TabContent activeTab={execTab} allTabs={all} />)
+    expect(screen.getByTestId('changes-panel')).toBeInTheDocument()
+    expect(screen.getByText('a.go')).toBeInTheDocument() // the old list before the new answer
+    expect(screen.getByRole('button', { name: 'origin/main' })).toHaveAttribute('aria-pressed', 'true')
+    expect(gitStatus.mock.calls[gitStatus.mock.calls.length - 1][2]).toBe('base')
+    expect((screen.getByTestId('panel-scroll') as HTMLElement).scrollTop).toBe(77)
+  })
+
+  it('a tab kept mounted in the background asks nothing and drops its request; coming back asks once', () => {
+    useUISettingsStore.setState({ keepAliveCount: 1 })
+    const signals: AbortSignal[] = []
+    gitStatus.mockImplementation((_h, _s, _sc, signal) => { signals.push(signal); return new Promise(() => {}) })
+    const { rerender } = render(<TabContent activeTab={execTab} allTabs={all} />)
+    fireEvent.click(screen.getByRole('button', { name: label() }))
+    expect(gitStatus).toHaveBeenCalledTimes(1)
+    rerender(<TabContent activeTab={dashTab} allTabs={all} />)
+    expect(screen.getByTestId('changes-panel')).toBeInTheDocument() // still mounted, hidden
+    expect(signals[0].aborted).toBe(true)
+    expect(gitStatus).toHaveBeenCalledTimes(1)
+    rerender(<TabContent activeTab={execTab} allTabs={all} />)
+    expect(gitStatus).toHaveBeenCalledTimes(2)
+  })
+})

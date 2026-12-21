@@ -5,13 +5,15 @@ import { useAgentStore } from '../../stores/useAgentStore'
 import { useHostStore } from '../../stores/useHostStore'
 import { useSessionStore } from '../../stores/useSessionStore'
 import { SessionStatusRow } from './SessionStatusRow'
+import { useNexHostStore } from '../../stores/useNexHostStore'
+import { useI18nStore } from '../../stores/useI18nStore'
 import { hostTintBackground } from '../../lib/host-tint'
 
 const H = 'host-1'
 const CODE = 'dev001'
 const FUTURE = Math.floor(Date.now() / 1000) + 3600
 const WT = '/Users/wake/Workspace/wake/purdex/.claude/worktrees/iface-u1-3'
-const ctx = (usage?: { model?: string; effort?: string }) => ({ hostId: H, usage })
+const ctx = (usage?: { model?: string; effort?: string }) => ({ paneKey: 'p', hostId: H, sessionId: 's1', usage })
 const snapshot = (raw: Record<string, unknown>) => useAgentStore.setState({ ccStatus: { [`${H}:${CODE}`]: { receivedAt: Date.now(), raw } } })
 const line = () => screen.getByTestId('status-row-line').textContent
 
@@ -147,5 +149,18 @@ describe('SessionStatusRow', () => {
       render(<SessionStatusRow sessionCode={CODE} cwd="/x/purdex" ctx={ctx()} />)
       expect(line()).toBe('purdex [Opus 5.5]')
     })
+  })
+})
+
+describe('the changes button', () => {
+  const button = () => screen.queryByRole('button', { name: useI18nStore.getState().t('panel.changes') })
+  it('sits at the right end of the row when the host serves the git review, and is absent otherwise', () => {
+    useNexHostStore.setState({ byHost: { [H]: { daemonCapabilities: ['git.file.v1'] } } } as never)
+    render(<SessionStatusRow sessionCode={CODE} ctx={ctx()} />)
+    expect(screen.getByTestId('status-row').lastElementChild).toBe(button())
+    cleanup()
+    useNexHostStore.setState({ byHost: {} } as never)
+    render(<SessionStatusRow sessionCode={CODE} ctx={ctx()} />)
+    expect(button()).toBeNull()
   })
 })

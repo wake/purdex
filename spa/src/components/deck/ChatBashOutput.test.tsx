@@ -16,7 +16,7 @@ const userOut = (id: string, text: string): UserItem => ({ type: 'user', id, at:
 const agent = (id: string): ConversationItem => ({ type: 'agent_text', id, at: 3, index: 0, markdown: 'hello' }) as unknown as ConversationItem
 const mount = (items: ConversationItem[]) => {
   const turns: PanelTurn[] = [{ id: 't1', index: 0, items: items.map((it, index) => ({ ...it, index }) as ConversationItem) }]
-  const p: ChatViewProps = { paneKey: PANE, hostId: 'h', sessionId: 'session-1', title: 'x', status: 'idle', turns, onSwitchToTerminal: vi.fn(), active: true }
+  const p: ChatViewProps = { paneKey: PANE, hostId: 'h', sessionId: 'session-1', title: 'x', status: 'idle', turns, onSwitchToTerminal: vi.fn(), active: true, visible: true }
   return render(<ChatView {...p} />)
 }
 

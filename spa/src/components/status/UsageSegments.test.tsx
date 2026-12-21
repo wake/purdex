@@ -284,6 +284,14 @@ describe('the host daemon\'s quota', () => {
     expect(document.body.innerHTML).not.toContain('me@example.com')
   })
 
+  it.each([['one provider: the rings', [], 'status-seg-usage-seven-day'], ['two: the tag', [codex()], 'status-quota-claude']])('%s say in the tooltip that the login cannot be read, and how old the numbers are', async (_n, others, id) => {
+    await daemon([claude({ state: 'login_unreadable', at: NOW - 3_600_000 }), ...others])
+    render(<HostQuotaSegments hostId="h1" />)
+    await act(async () => {})
+    const title = screen.getByTestId(id).title
+    expect(title).toContain('Could not read the login'); expect(title).toContain('Read at')
+  })
+
   it('the tightest window moves on when its reset passes; once all have passed the tag stays, at 100% left, with no countdown', async () => {
     await daemon([claude({ windows: [win('5h', 95, NOW + 60_000), win('7d', 40, NOW + 3 * 3_600_000)] }), codex()])
     render(<HostQuotaSegments hostId="h1" />)

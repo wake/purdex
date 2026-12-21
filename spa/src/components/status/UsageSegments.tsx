@@ -134,13 +134,15 @@ function useResetClock(windows: Array<UsageWindow | null>): number {
 }
 
 /** The 5h and 7d rings; shared by both bars. */
-function LimitSegments({ fiveHour: fiveHourIn, sevenDay: sevenDayIn, now: nowIn, idPrefix, narrow }: {
+function LimitSegments({ fiveHour: fiveHourIn, sevenDay: sevenDayIn, now: nowIn, idPrefix, narrow, note = [] }: {
   fiveHour: UsageWindow | null
   sevenDay: UsageWindow | null
   now: number
   idPrefix: string
   /** The class that lets the segment drop out of a narrow window ('' = it stays). */
   narrow: string
+  /** More tooltip lines: a daemon reading's `readingNote`. */
+  note?: string[]
 }) {
   const t = useI18nStore((s) => s.t)
   const now = Math.max(nowIn, useResetClock([fiveHourIn, sevenDayIn]))
@@ -155,7 +157,7 @@ function LimitSegments({ fiveHour: fiveHourIn, sevenDay: sevenDayIn, now: nowIn,
           used={fiveHour.pct}
           ring="remaining"
           number="remaining"
-          title={windowTitle(t, 'status.usage.five_hour', fiveHour, now)}
+          title={[windowTitle(t, 'status.usage.five_hour', fiveHour, now), ...note].join('\n')}
           className={narrow}
         />
       )}
@@ -166,7 +168,7 @@ function LimitSegments({ fiveHour: fiveHourIn, sevenDay: sevenDayIn, now: nowIn,
           used={sevenDay.pct}
           ring="remaining"
           number="remaining"
-          title={windowTitle(t, 'status.usage.seven_day', sevenDay, now)}
+          title={[windowTitle(t, 'status.usage.seven_day', sevenDay, now), ...note].join('\n')}
           className={narrow}
         />
       )}
@@ -182,15 +184,23 @@ const PROVIDER_NAME: Record<string, string> = { claude: 'Claude', codex: 'Codex'
 const PROVIDER_AGENT: Record<string, string> = { claude: 'cc', codex: 'codex' }
 const WINDOW_KEY: Record<string, string> = { '5h': 'status.usage.five_hour', '7d': 'status.usage.seven_day', '30d': 'status.quota.window_30d' }
 
+const STATE_WORDS = new Set(['login_expired', 'login_unreadable', 'rate_limited'])
+
+/** What went wrong with the last look, if anything, and when the numbers were read. */
+function readingNote(t: T, r: QuotaReading, now: number): string[] {
+  const lines: string[] = []
+  if (r.state !== 'ok' && r.state !== 'api_key') lines.push(t(`status.quota.state.${STATE_WORDS.has(r.state) ? r.state : 'error'}`))
+  if (r.at) lines.push(t('status.quota.read_at', { time: formatHandoffTime(r.at, now) }))
+  return lines
+}
+
 function quotaTitle(t: T, r: QuotaReading, now: number): string {
   const lines = [[PROVIDER_NAME[r.provider] ?? r.provider, r.plan].filter(Boolean).join(' ')]
   for (const w of r.windows) {
     const key = WINDOW_KEY[w.kind]
     lines.push(windowTitle(t, key ?? 'status.quota.window_named', viewOf(w, now), now, w.label ?? w.kind))
   }
-  if (r.state !== 'ok' && r.state !== 'api_key') lines.push(t(`status.quota.state.${r.state === 'login_expired' || r.state === 'rate_limited' ? r.state : 'error'}`))
-  if (r.at) lines.push(t('status.quota.read_at', { time: formatHandoffTime(r.at, now) }))
-  return lines.join('\n')
+  return [...lines, ...readingNote(t, r, now)].join('\n')
 }
 
 /** One provider's tightest window: icon, ring, what is left and when it resets. Only the colour warns; an old reading is not dimmed. */
@@ -227,6 +237,7 @@ function useShownQuota(hostId: string): QuotaReading[] {
  * more as one tag each. Without them (an older daemon, nothing read yet) `fallback`, the statusLine's own 5h / 7d.
  */
 function QuotaSegments({ hostId, fallback, keep }: { hostId: string; fallback: { fiveHour: UsageWindow | null; sevenDay: UsageWindow | null } | null; keep: boolean }) {
+  const t = useI18nStore((s) => s.t)
   const shown = useShownQuota(hostId)
   const tick = useNow()
   const clock = useResetClock(shown.flatMap((r) => r.windows.map((w) => viewOf(w, 0))))
@@ -235,7 +246,7 @@ function QuotaSegments({ hostId, fallback, keep }: { hostId: string; fallback: {
   if (shown.length === 0) return fallback ? <LimitSegments {...fallback} now={tick} idPrefix="status-seg-usage" narrow={narrow} /> : null
   if (shown.length === 1 && shown[0].provider === 'claude') {
     const of = (kind: string) => { const w = shown[0].windows.find((x) => x.kind === kind); return w ? viewOf(w, 0) : null }
-    return <LimitSegments fiveHour={of('5h')} sevenDay={of('7d')} now={now} idPrefix="status-seg-usage" narrow={narrow} />
+    return <LimitSegments fiveHour={of('5h')} sevenDay={of('7d')} now={now} idPrefix="status-seg-usage" narrow={narrow} note={readingNote(t, shown[0], now)} />
   }
   return <>{shown.map((r) => <QuotaTag key={r.provider} reading={r} now={now} keep={keep} />)}</>
 }
