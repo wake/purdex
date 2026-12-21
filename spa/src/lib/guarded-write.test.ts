@@ -91,10 +91,13 @@ describe('guardedWrite', () => {
 })
 
 describe('sameDisk', () => {
-  it('compares stamps when both sides have one, else mtime and size', () => {
+  it('compares stamps when either side has one, else mtime and size', () => {
     expect(sameDisk({ mtime: 1, size: 1, stamp: 'a' }, { mtime: 2, size: 2, stamp: 'a' })).toBe(true)
     expect(sameDisk({ mtime: 1, size: 1, stamp: 'a' }, { mtime: 1, size: 1, stamp: 'b' })).toBe(false)
-    expect(sameDisk({ mtime: 1, size: 1 }, { mtime: 1, size: 1, stamp: 'b' })).toBe(true)
+    // a stamp on one side only: the same time and size do not prove the same version
+    expect(sameDisk({ mtime: 1, size: 1 }, { mtime: 1, size: 1, stamp: 'b' })).toBe(false)
+    expect(sameDisk({ mtime: 1, size: 1, stamp: 'b' }, { mtime: 1, size: 1 })).toBe(false)
+    expect(sameDisk({ mtime: 1, size: 1 }, { mtime: 1, size: 1 })).toBe(true)
     expect(sameDisk({ mtime: 1, size: 1 }, { mtime: 2, size: 1 })).toBe(false)
   })
 })

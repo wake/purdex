@@ -2,9 +2,9 @@ import { supportsSafeWrite, type FileMeta, type FsBackend, type WriteExpect } fr
 import { isNotFoundError } from './file-open/open-file'
 import { withTimeout, FS_TIMEOUT_MS } from './with-timeout'
 
-/** Two looks at one file are the same version: stamps when both sides have one, else mtime and size. */
+/** Two looks at one file are the same version: by stamp when either side has one (the same time and size prove nothing then), else by mtime and size. */
 export function sameDisk(a: { mtime: number; size: number; stamp?: string }, b: { mtime: number; size: number; stamp?: string }): boolean {
-  return a.stamp && b.stamp ? a.stamp === b.stamp : a.mtime === b.mtime && a.size === b.size
+  return a.stamp || b.stamp ? a.stamp === b.stamp : a.mtime === b.mtime && a.size === b.size
 }
 
 const refused = (fsCode: 'changed' | 'missing') => Object.assign(new Error(`The file on disk is ${fsCode === 'changed' ? 'not the version expected' : 'gone'}`), { fsCode })
@@ -21,7 +21,7 @@ async function checkOnDisk(backend: FsBackend, path: string, expected: FileMeta 
   }
 }
 
-/** Writes `bytes` only if the file on disk is still `expected`; otherwise rejects with fsCode `changed` or `missing` and writes nothing. */
+/** Writes `bytes` only if the file on disk is still `expected`, else rejects with fsCode `changed` or `missing`. The host holds the condition when it can; where it cannot, a stat just before the write does (`checkOnDisk` says what that leaves open). */
 export async function guardedWrite(
   backend: FsBackend, path: string, bytes: Uint8Array, expected: FileMeta | 'missing', signal?: AbortSignal,
 ): Promise<FileMeta | null> {

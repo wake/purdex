@@ -26,10 +26,12 @@ export async function reconcileCore(source: FileSource, key: string, filePath: s
 
 async function look(source: FileSource, key: string, filePath: string, signal: AbortSignal): Promise<void> {
   const store = useEditorStore.getState
+  // The buffer this look is about: one closed and opened again under the same key is another, loaded from a newer disk than these answers.
+  const asked = store().buffers[key]?.modelId
   // Read again after every await: the user may have typed, renamed or closed meanwhile, and a late answer must not change anything.
   const live = () => {
     const buf = signal.aborted ? undefined : store().buffers[key]
-    return buf && !buf.readOnly && !buf.untitled && buf.lastStat ? { ...buf, lastStat: buf.lastStat } : undefined
+    return buf && buf.modelId === asked && !buf.readOnly && !buf.untitled && buf.lastStat ? { ...buf, lastStat: buf.lastStat } : undefined
   }
   const gone = () => { if (live() && live()!.conflict?.kind !== 'deleted') store().setConflict(key, { kind: 'deleted', dismissed: false }) }
   const changed = (meta: FileMeta, disk: { text: string; encoding: EditorEncoding } | null) => {

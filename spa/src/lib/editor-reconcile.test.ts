@@ -88,8 +88,10 @@ describe.each(['new', 'old', 'plain'] as const)('reconcileWithDisk (%s host)', (
     await run()
     const c = buf().conflict!
     store().setConflict(K, { ...c, dismissed: true, comparing: true } as typeof c)
+    const reads = disk.calls.filter((x) => x !== 'stat').length
     await run()
     expect(buf().conflict).toMatchObject({ dismissed: true, comparing: true })
+    expect(disk.calls.filter((x) => x !== 'stat').length, 'the version the banner shows is not read again').toBe(reads)
     disk.set(P, 'theirs 2')
     await run()
     expect(buf().conflict).toMatchObject({ dismissed: false, comparing: true, disk: { text: 'theirs 2' } })
@@ -150,6 +152,16 @@ describe.each(['new', 'old', 'plain'] as const)('reconcileWithDisk (%s host)', (
     expect(buf().conflict).toBeUndefined()
   })
 
+  it('a conflict is dropped once the disk is the baseline version again', async () => {
+    const disk = open(mode)
+    type('mine')
+    store().setConflict(K, { kind: 'deleted', dismissed: false })
+    await run()
+    expect(disk.calls).toEqual(['stat'])
+    expect(buf()).toMatchObject({ content: 'mine', isDirty: true })
+    expect(buf().conflict).toBeUndefined()
+  })
+
   it('a dismissed deleted conflict stays dismissed on the next look', async () => {
     const disk = open(mode)
     disk.remove(P)
@@ -183,6 +195,21 @@ describe.each(['new', 'old', 'plain'] as const)('reconcileWithDisk (%s host)', (
       disk.hooks[hook] = () => { store().closeBuffer(K) }
       await expect(run()).resolves.toBeUndefined()
       expect(store().buffers).toEqual({})
+      store().clearAllBuffers()
+    }
+  })
+
+  it('a buffer closed and opened again under the same key meanwhile is not the one that was asked about', async () => {
+    for (const hook of ['stat', 'read'] as const) {
+      const disk = open(mode)
+      disk.set(P, 'theirs')
+      disk.hooks[hook] = () => {
+        store().closeBuffer(K)
+        store().openBuffer(K, 'fresh', { language: 'plaintext' }, { mtime: 99, size: 5 })
+      }
+      await run()
+      expect(buf()).toMatchObject({ content: 'fresh', savedContent: 'fresh', isDirty: false, lastStat: { mtime: 99, size: 5 } })
+      expect(buf().conflict).toBeUndefined()
       store().clearAllBuffers()
     }
   })
@@ -223,6 +250,16 @@ describe.each(['new', 'old', 'plain'] as const)('reconcileWithDisk (%s host)', (
 })
 
 describe('reconcileWithDisk queueing and timeout', () => {
+  it('a baseline without a stamp proves nothing against a stat that has one: the file is read', async () => {
+    const disk = createFakeDisk('new')
+    disk.set(P, 'bbbb')
+    backendMock.current = disk.backend
+    const { mtime, size } = disk.meta(P)
+    store().openBuffer(K, 'aaaa', { language: 'plaintext' }, { mtime, size })
+    await run()
+    expect(buf()).toMatchObject({ content: 'bbbb', savedContent: 'bbbb', lastStat: disk.meta(P) })
+  })
+
   it('a look that has not started yet is not queued twice; a running one does not count', async () => {
     const disk = open('new')
     let release!: () => void
@@ -235,6 +272,22 @@ describe('reconcileWithDisk queueing and timeout', () => {
     release()
     await Promise.all([first, second])
     expect(disk.count('stat')).toBe(2)
+    await run()
+    expect(disk.count('stat'), 'a look that ran no longer stands in for the next one').toBe(3)
+  })
+
+  it('an answer that comes after the 30 seconds changes nothing and asks nothing more', async () => {
+    vi.useFakeTimers()
+    const disk = open('new')
+    type('mine')
+    disk.set(P, 'theirs')
+    disk.hooks.stat = () => new Promise<void>((r) => { setTimeout(r, 31_000) })
+    const done = run()
+    await vi.advanceTimersByTimeAsync(30_500)
+    await done
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(disk.calls).toEqual(['stat'])
+    expect(buf().conflict).toBeUndefined()
   })
 
   it('gives up on a host that never answers after 30 seconds and changes nothing', async () => {
