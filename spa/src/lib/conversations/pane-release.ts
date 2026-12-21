@@ -12,6 +12,7 @@
 //   right panel  (panel-memory)            pane                                          releasePane (a stale binding is dropped by the panel itself)
 //   fold         (fold-memory)             deck: pane\0session   chat: pane\0host\0session releasePane, retireStaleSessions
 //   scroll       (transcript-scroll-memory) deck: pane\0session   chat: pane\0host\0session\0chat   releasePane, retireStaleSessions
+//   changes      (git-review/changes-memory) pane\0host\0session                       releasePane, retireStaleSessions (aborts the query)
 //   deck panes   (fold-memory `shown`)     pane                                          releasePane
 //
 // "Gone for good" is: the pane is in NO world any more — not on screen and not parked in the master's or a slave's world (a
@@ -32,6 +33,7 @@ import { forgetAdaptersWhere } from './deck-adapter'
 import { forgetClearedWhere } from './draft-clear'
 import { forgetDraftsWhere, draftKey } from './draft-memory'
 import { forgetDeckPane, forgetFoldsOfPane } from './fold-memory'
+import { forgetChangesOfPane } from '../git-review/changes-memory'
 import { chatScrollKey, conversationBinding, forgetPanel } from './panel-memory'
 import { forgetInputHistoryWhere } from './input-history'
 import { forgetTakeBackWhere } from './take-back'
@@ -49,6 +51,7 @@ export function releasePane(paneId: string): void {
   forgetUploadsWhere(mine)
   forgetClearedWhere(mine)
   forgetPanel(paneId)
+  forgetChangesOfPane(paneId)
   forgetFoldsOfPane(paneId)
   forgetScrollMemo(paneId)
   forgetScrollMemosWithPrefix(paneId)
@@ -75,6 +78,7 @@ export function retireStaleSessions(paneId: string, hostId: string, sessionId: s
   const deck = `${paneId}\0${sessionId}`
   const current = (key: string) => key === deck || key === chatFold || key === chatScrollKey(paneId, binding)
   forgetFoldsOfPane(paneId, current)
+  forgetChangesOfPane(paneId, chatFold)
   forgetScrollMemosWithPrefix(paneId, current)
 }
 

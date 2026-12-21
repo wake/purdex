@@ -67,7 +67,7 @@ Purdex 看得到 agent 每一步改了什麼，看不到「到現在為止總共
 ```
 
 - `status`：`modified`（含型別改變）、`added`、`deleted`、`renamed`、`untracked`、`conflicted`。同一路徑出現多筆時 `conflicted` 優先。
-- `rev` 是實際比較的那個 commit 或 tree 的完整 oid，讀檔時原樣帶回。`base` 只在 `scope=base` 出現。`branch` 在 detached HEAD 時是空字串。
+- `rev` 是實際比較的那個 commit 或 tree 的完整 oid，讀檔時原樣帶回。`base` 是基準分支的名字，兩種範圍都帶（App 的切換鈕要用），沒有基準分支時省略。`branch` 在 detached HEAD 時是空字串。
 - 依路徑排序，最多 1,000 個檔案，超過 `truncated: true`。
 
 ### 3.3 file
@@ -135,19 +135,19 @@ Purdex 看得到 agent 每一步改了什麼，看不到「到現在為止總共
 
 由上而下：
 
-1. **一列控制**：左邊分支名（點開是唯讀的 worktree 清單：分支或目錄名、未提交檔案數；目前的那個打勾）；中間切換「未提交｜origin/main」，預設未提交，第二顆直接顯示基準分支的名字；右邊重新整理鈕，第 4 期加「送出 N 則」。
+1. **一列控制**：左邊分支名（點開是唯讀的 worktree 清單：分支或目錄名、未提交檔案數；目前的那個打勾）；中間切換「未提交｜origin/main」，預設未提交，第二顆直接顯示基準分支的名字；`uncommitted` 的回應沒有 `base` 時不畫切換。右邊重新整理鈕，第 4 期加「送出 N 則」。
 2. **檔案清單**：每列狀態圖示、路徑、`+N −M`。不分 staged／unstaged。改名顯示新路徑，舊路徑在 title。路徑太長時從前面截斷，保留檔名。
 3. **diff**：點一列，在該列下方展開；同時只展開一個，再點收合。重用 `editor/DiffView`（Monaco），語言由 `detectLanguage` 決定；未變更的長段落摺疊；編輯區寬度小於 560 px 時由 Monaco 自動改成單欄。高度隨內容，最高到面板可視高度減一列，超過的在 diff 內捲動，捲到底接續捲面板。
 
-其他狀態：沒有變更 → 「沒有變更」；`binary`／`too_large`／`submodule` → 一行說明，不展開編輯器；`truncated` → 清單尾端「只列出前 1,000 個檔案」；錯誤碼各對應一句話，`busy`、`git_timeout`、網路錯誤附重試鈕。已有資料時重抓失敗，保留舊資料並顯示錯誤。
+其他狀態：沒有變更 → 「沒有變更」；`binary`／`too_large`／`submodule` → 一行說明，不展開編輯器；`truncated` → 清單尾端「只列出前 1,000 個檔案」；錯誤碼各對應一句話；不另放重試鈕，上面就有重新整理。已有資料時重抓失敗，保留舊資料並顯示錯誤。
 
 `DiffView` 屬於編輯器模組。lead 已授權第 3 期的 PR 替它加兩個選填 props：`onMount` 與 `options`（併入現有選項），只加這兩個；不傳時行為與現在完全相同，以一個測試釘住「不傳時 `DiffEditor` 收到的 props 不變」，並在 `ready` 裡點名這個檔。
 
-第 3 期排在編輯器線的 PR 0b（Monaco 改成打包進 App）之後，開工前先併入最新的 `origin/main`。0b 之後有守門測試擋直接匯入 `@monaco-editor/react`：Monaco 的值與型別一律從 0b 的 `monaco-lazy` 模組取。
+編輯器線的 PR 0b（#4029，Monaco 打包進 App）已進 main：Monaco 的元件一律從 `components/editor/monaco-lazy` 取（守門測試擋直接匯入值），型別用 `import type`；載入中與載入失敗由它處理。
 
 ### 4.3 什麼時候查
 
-只有面板開著、內容是變更、而且分頁在前景時才查。分頁在背景時元件**可能仍然掛載**（`keepAliveCount` 大於 0 時只是隱藏），所以要把 pane 的 `isActive` 傳進變更面板，為否時不查、不排程；回到前景時若期間有變動就查一次。查詢時機：
+只有面板開著、內容是變更、而且分頁在前景時才查。分頁在背景時元件**可能仍然掛載**（`keepAliveCount` 大於 0 時只是隱藏），所以要把 pane 的 `isActive` 傳進變更面板，為否時不查、不排程；回到前景就查一次。`isActive` 不看焦點：分割窗格裡沒有焦點的 pane 也在前景。查詢時機：
 
 - 打開面板、切換範圍、按重新整理；
 - 對話狀態由執行中變成其他狀態；
@@ -157,7 +157,7 @@ Purdex 看得到 agent 每一步改了什麼，看不到「到現在為止總共
 
 ### 4.4 記憶
 
-`lib/git-review/changes-memory.ts`，以 `pane + 對話` 為鍵：範圍、展開的檔案、diff 內的捲動位置；清單捲動沿用 `panel-memory` 的 `scrollTop`。由 `pane-release` 釋放。以真的 `TabContent` 寫切走再切回的測試，另測保持掛載的背景分頁不發出請求。
+`lib/git-review/changes-memory.ts`，以 `pane + 對話` 為鍵：範圍、最近一次的 status、展開的檔案與它的內容、diff 的高度與捲動位置（切回來先畫舊資料，外層捲動才還原得了）；清單捲動沿用 `panel-memory` 的 `scrollTop`。由 `pane-release` 釋放。以真的 `TabContent` 寫切走再切回的測試，另測保持掛載的背景分頁不發出請求。
 
 ## 5. App：行內評論與送回（第 4 期）
 
