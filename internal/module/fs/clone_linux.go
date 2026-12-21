@@ -1,0 +1,15 @@
+//go:build linux
+
+package fs
+
+import (
+	"errors"
+
+	"golang.org/x/sys/unix"
+)
+
+func cloneFile(string, string) error { return errors.ErrUnsupported }
+
+func renameExcl(from, to string) error {
+	return unix.Renameat2(unix.AT_FDCWD, from, unix.AT_FDCWD, to, unix.RENAME_NOREPLACE)
+}

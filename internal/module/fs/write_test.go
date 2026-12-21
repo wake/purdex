@@ -228,7 +228,7 @@ func TestFinishDescribesTheWrittenFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := finish(f, []byte("mine"))
+	res, err := new(FsModule).finish(f, []byte("mine"))
 	if err != nil {
 		t.Fatal(err)
 	}
