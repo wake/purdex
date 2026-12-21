@@ -120,3 +120,13 @@ func TestRenderItems(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderItem_ProgressUpdateIsSkipped(t *testing.T) {
+	prog := convmodel.Item{Type: convmodel.ItemAgentText, AgentText: &convmodel.AgentText{Markdown: "looking", Progress: true}}
+	if got := renderItem(prog); len(got) != 0 {
+		t.Errorf("progress rendered: %+v", got)
+	}
+	if got := renderItem(agent("looking")); len(got) != 1 {
+		t.Errorf("plain agent text: %+v", got)
+	}
+}

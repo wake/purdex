@@ -430,7 +430,7 @@ func findTarget(turns []convmodel.Turn, cursorFound bool, ev agentmod.TurnEndEve
 func lastWords(t convmodel.Turn) string {
 	var last string
 	for _, it := range t.Items {
-		if it.AgentText != nil {
+		if it.AgentText != nil && !it.AgentText.Progress {
 			if m := strings.TrimSpace(it.AgentText.Markdown); m != "" {
 				last = m
 			}
@@ -442,7 +442,7 @@ func lastWords(t convmodel.Turn) string {
 // summarisable: a turn with no assistant text and no tool step has nothing to say.
 func summarisable(t convmodel.Turn) bool {
 	for _, it := range t.Items {
-		if it.Step != nil || (it.AgentText != nil && strings.TrimSpace(it.AgentText.Markdown) != "") {
+		if it.Step != nil || (it.AgentText != nil && !it.AgentText.Progress && strings.TrimSpace(it.AgentText.Markdown) != "") {
 			return true
 		}
 	}

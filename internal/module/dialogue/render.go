@@ -73,7 +73,7 @@ func renderItem(it convmodel.Item) []element {
 			return renderUser(it.User)
 		}
 	case convmodel.ItemAgentText:
-		if a := it.AgentText; a != nil && strings.TrimSpace(a.Markdown) != "" {
+		if a := it.AgentText; a != nil && !a.Progress && strings.TrimSpace(a.Markdown) != "" {
 			return []element{{text: "agent: " + speech(a.Markdown, a.Truncated), para: true}}
 		}
 	case convmodel.ItemStep:
