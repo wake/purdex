@@ -1,0 +1,198 @@
+// Unsaved text survives a restart (spec 5.3). Real TabContent / EditorPane / stores / draft box (fake IndexedDB, fake locks).
+import { act, render, waitFor, cleanup, screen, fireEvent } from '@testing-library/react'
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
+import { TabContent } from '../../TabContent'
+import { EditorPane } from '../EditorPane'
+import { registerModule, clearModuleRegistry } from '../../../lib/module-registry'
+import { useEditorStore } from '../../../stores/useEditorStore'
+import { useTabStore } from '../../../stores/useTabStore'
+import { useUISettingsStore } from '../../../stores/useUISettingsStore'
+import { useWorkspaceStore } from '../../../features/workspace/store'
+import { createTab } from '../../../types/tab'
+import { bufferKey } from '../../../lib/editor-buffer-key'
+import { createFakeDisk, type DiskMode } from '../../../lib/__tests__/editor-fake-disk'
+import { FakeLockManager, navigatorWithLocks } from '../../../lib/storage/__tests__/fake-web-locks'
+import { openDraftBox } from '../../../lib/editor-drafts'
+import { flushEditorDrafts, startEditorDrafts } from '../../../lib/editor-draft-sync'
+import { closeTab } from '../../../lib/tab-lifecycle'
+import { closeAllIDB } from '../../../lib/storage/idb'
+import { getFsBackendMock } from './editor-pane-mocks'
+
+vi.mock('../../../lib/fs-backend', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../lib/fs-backend')>()
+  const mocks = await import('./editor-pane-mocks')
+  return { ...actual, getFsBackend: mocks.getFsBackendMock }
+})
+vi.mock('../MonacoWrapper', async () => ({ MonacoWrapper: (await import('./editor-pane-mocks')).MonacoWrapperStub }))
+vi.mock('../EditorStatusBar', async () => ({ EditorStatusBar: (await import('./editor-pane-mocks')).EditorStatusBarStub }))
+vi.mock('../DiffView', () => ({ DiffView: () => <div data-testid="diff-view" /> }))
+
+const SRC = { type: 'daemon' as const, hostId: 'h1' }
+const P = '/w/a.txt'
+const key = bufferKey(SRC, P)
+const BASE = 'on disk'
+const MINE = 'typed but never saved'
+const THEIRS = 'someone else wrote this'
+const editorTab = { ...createTab({ kind: 'editor', source: SRC, filePath: P }), id: 't-editor' }
+const UNTITLED_PATH = 'untitled:Untitled'
+const untitledKey = bufferKey(SRC, UNTITLED_PATH)
+const untitledTab = { ...createTab({ kind: 'editor', source: SRC, filePath: UNTITLED_PATH, untitled: { name: 'Untitled', suggestedExtension: '.txt', hasBeenRenamed: false } }), id: 't-untitled' }
+
+function Host() {
+  const tabs = useTabStore((s) => s.tabs)
+  const activeTabId = useTabStore((s) => s.activeTabId)
+  return <TabContent activeTab={activeTabId ? tabs[activeTabId] ?? null : null} allTabs={Object.values(tabs)} />
+}
+
+const banner = () => screen.queryByTestId('editor-conflict-banner')
+const buf = (k = key) => useEditorStore.getState().buffers[k]
+const type = (text: string, k = key) => act(() => useEditorStore.getState().updateContent(k, text))
+const tick = () => new Promise<void>((r) => { const id = setInterval(() => { clearInterval(id); r() }, 0) })
+
+let stop: (() => void) | undefined
+let n = 0
+const startWindow = () => { stop = startEditorDrafts(openDraftBox(`w${++n}`)) }
+/** Stop, unmount, forget every buffer, start as another window, show the tab again. */
+async function restart(tabId = editorTab.id) {
+  await act(async () => { await flushEditorDrafts() })
+  stop?.()
+  cleanup()
+  useEditorStore.setState({ buffers: {}, paneStates: {} })
+  startWindow()
+  useTabStore.setState({ activeTabId: tabId })
+  render(<Host />)
+}
+async function open(mode: DiskMode, tab = editorTab, k = key) {
+  const disk = createFakeDisk(mode)
+  disk.set(P, BASE)
+  getFsBackendMock.mockReturnValue(disk.backend)
+  useTabStore.setState({ tabs: { [tab.id]: tab }, tabOrder: [tab.id], activeTabId: tab.id, visitHistory: [] })
+  render(<Host />)
+  await waitFor(() => expect(buf(k)).toBeDefined())
+  return disk
+}
+
+beforeEach(async () => {
+  cleanup(); clearModuleRegistry(); vi.clearAllMocks()
+  vi.stubGlobal('navigator', navigatorWithLocks(new FakeLockManager()))
+  useEditorStore.getState().clearAllBuffers()
+  registerModule({ id: 'editor', name: 'Editor', panes: [{ kind: 'editor', component: EditorPane }] })
+  useUISettingsStore.setState({ keepAliveCount: 0 })
+  useWorkspaceStore.getState().reset()
+  for (const t of [editorTab, untitledTab]) useWorkspaceStore.getState().insertTab(t.id, useWorkspaceStore.getState().activeWorkspaceId ?? '')
+  useTabStore.setState({ tabs: { [editorTab.id]: editorTab, [untitledTab.id]: untitledTab }, tabOrder: [editorTab.id, untitledTab.id], activeTabId: editorTab.id, visitHistory: [] })
+  startWindow()
+})
+
+afterEach(async () => {
+  stop?.(); stop = undefined
+  cleanup()
+  vi.unstubAllGlobals(); vi.restoreAllMocks()
+  await tick()
+  await closeAllIDB()
+  indexedDB.deleteDatabase('pdx-editor-drafts')
+})
+
+describe.each<DiskMode>(['new', 'plain'])('a restart with unsaved text (%s)', (mode) => {
+  it('brings the typed text back, dirty, with the disk as the base and no banner', async () => {
+    await open(mode)
+    type(MINE)
+    await restart()
+    await waitFor(() => expect(buf()).toMatchObject({ content: MINE, savedContent: BASE, isDirty: true }))
+    expect(banner()).toBeNull()
+  })
+
+  it('the disk changed meanwhile: dirty with the changed banner; reloading drops the draft for good', async () => {
+    const disk = await open(mode)
+    type(MINE)
+    await act(async () => { await flushEditorDrafts() })
+    disk.set(P, THEIRS)
+    await restart()
+    await waitFor(() => expect(banner()?.dataset.conflict).toBe('changed'))
+    expect(buf()).toMatchObject({ content: MINE, savedContent: BASE, isDirty: true, conflict: { kind: 'changed', disk: { text: THEIRS } } })
+    fireEvent.click(screen.getByTestId('conflict-reload'))
+    await waitFor(() => expect(buf()).toMatchObject({ content: THEIRS, isDirty: false }))
+    await restart()
+    await waitFor(() => expect(buf()).toMatchObject({ content: THEIRS, isDirty: false }))
+    expect(banner()).toBeNull()
+  })
+})
+
+describe('a restart, other cases', () => {
+  it('the disk already has my text: clean, and the draft is gone', async () => {
+    const disk = await open('new')
+    type(MINE)
+    await act(async () => { await flushEditorDrafts() })
+    disk.set(P, MINE)
+    await restart()
+    await waitFor(() => expect(buf()).toMatchObject({ content: MINE, isDirty: false }))
+    await restart()
+    await waitFor(() => expect(buf()).toMatchObject({ content: MINE, isDirty: false }))
+    expect(banner()).toBeNull()
+  })
+
+  it('the file is gone: dirty with the deleted banner', async () => {
+    const disk = await open('new')
+    type(MINE)
+    await act(async () => { await flushEditorDrafts() })
+    disk.remove(P)
+    await restart()
+    await waitFor(() => expect(banner()?.dataset.conflict).toBe('deleted'))
+    expect(buf()).toMatchObject({ content: MINE, isDirty: true })
+  })
+
+  it('an unreachable host shows the load error and keeps the draft for the retry', async () => {
+    const disk = await open('new')
+    type(MINE)
+    await act(async () => { await flushEditorDrafts() })
+    disk.failures.read = Object.assign(new Error('down'), { fsCode: 'timeout' })
+    await restart()
+    await waitFor(() => expect(screen.getByTestId('editor-load-error')).toBeTruthy())
+    disk.failures.read = undefined
+    fireEvent.click(screen.getByTestId('editor-load-error-retry'))
+    await waitFor(() => expect(buf()).toMatchObject({ content: MINE, isDirty: true }))
+  })
+
+  it('a save leaves nothing to bring back', async () => {
+    await open('new')
+    type(MINE)
+    act(() => useEditorStore.getState().markSaved(key))
+    await restart()
+    await waitFor(() => expect(buf()).toBeDefined())
+    expect(buf().isDirty).toBe(false)
+  })
+
+  it('closing the tab: cancel keeps the draft, confirm drops it', async () => {
+    await open('new')
+    type(MINE)
+    await act(async () => { await flushEditorDrafts() })
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    act(() => closeTab(editorTab.id))
+    expect(buf()).toBeDefined()
+    await restart()
+    await waitFor(() => expect(buf()).toMatchObject({ content: MINE, isDirty: true }))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    act(() => closeTab(editorTab.id))
+    await waitFor(() => expect(buf()).toBeUndefined())
+    useTabStore.setState({ tabs: { [editorTab.id]: editorTab }, tabOrder: [editorTab.id] })
+    await restart()
+    await waitFor(() => expect(buf()).toBeDefined())
+    expect(buf().isDirty).toBe(false)
+  })
+
+  it('an untitled file keeps its text', async () => {
+    await open('new', untitledTab, untitledKey)
+    type(MINE, untitledKey)
+    await restart(untitledTab.id)
+    await waitFor(() => expect(buf(untitledKey)).toMatchObject({ content: MINE, isDirty: true }))
+  })
+
+  it('a draft whose window is still open is left alone', async () => {
+    const other = openDraftBox('w-other')
+    await other.put({ key, content: MINE, savedContent: BASE, encoding: 'utf8', lastStat: null })
+    await open('new')
+    expect(buf()).toMatchObject({ content: BASE, isDirty: false })
+    await expect(other.take(key)).resolves.toMatchObject({ content: MINE })
+    other.close()
+  })
+})
