@@ -5,7 +5,7 @@ import { writeWatchHostOrder } from './lib/watch-area'
 import { createTab } from '../../types/tab'
 import { getPrimaryPane, collectLeaves } from '../../lib/pane-tree'
 import { renameSession } from '../../lib/host-api'
-import { closeTab } from '../../lib/tab-lifecycle'
+import { closeTab, closeTabForMove, putTabBack } from '../../lib/tab-lifecycle'
 import { clearTabMoving, markTabsMoving } from '../../lib/team/moving-tabs'
 import { useUndoToast } from '../../stores/useUndoToast'
 import { useI18nStore } from '../../stores/useI18nStore'
@@ -119,15 +119,18 @@ export function useTabWorkspaceActions(displayTabs: Tab[]) {
     // markRead is handled by the cross-store subscription in active-session.ts
   }, [setActiveTab, findWorkspaceByTab, setActiveWorkspace, setWorkspaceActiveTab])
 
-  const handleCloseTab = useCallback((tabId: string) => {
-    closeTab(tabId)
-
-    // Clear rename popover if the renamed tab was closed
+  // Clear rename popover if the renamed tab was closed
+  const clearRenameFor = useCallback((tabId: string) => {
     if (renameTarget?.tabId === tabId) {
       setRenameTarget(null)
       setRenameError(undefined)
     }
   }, [renameTarget])
+
+  const handleCloseTab = useCallback((tabId: string) => {
+    closeTab(tabId)
+    clearRenameFor(tabId)
+  }, [clearRenameFor])
 
   const handleAddTab = useCallback(() => {
     const tab = createTab({ kind: 'new-tab' })
@@ -225,13 +228,18 @@ export function useTabWorkspaceActions(displayTabs: Tab[]) {
         if (!tabData) break
         // Must remove tab BEFORE IPC to avoid duplication if locked
         markTabsMoving([tab.id]) // a move, not a close: no group close, no ghost lead row (#2140)
-        handleCloseTab(tab.id)
-        // Only send to new window if tab was actually removed
-        if (!useTabStore.getState().tabs[tab.id]) {
-          window.electronAPI.tearOffTab(JSON.stringify(tabData))
-        } else {
-          clearTabMoving(tab.id) // kept (locked / close declined): it did not move
+        const finish = (removed: boolean) => {
+          // Only send to new window if tab was actually removed
+          if (!removed) { clearTabMoving(tab.id); return } // kept (locked / close declined / draft not written): it did not move
+          Promise.resolve(window.electronAPI?.tearOffTab(JSON.stringify(tabData))).catch(() => {
+            putTabBack(tabData)
+            clearTabMoving(tab.id)
+          })
         }
+        const moved = closeTabForMove(tab.id, handleCloseTab)
+        clearRenameFor(tab.id)
+        if (typeof moved === 'boolean') finish(moved && !useTabStore.getState().tabs[tab.id])
+        else void moved.then(finish)
         break
       }
       case 'rename': {
@@ -254,7 +262,7 @@ export function useTabWorkspaceActions(displayTabs: Tab[]) {
         break
       }
     }
-  }, [contextMenu, tabs, displayTabs, handleCloseTab, handleSelectTab, openRenameForTab])
+  }, [contextMenu, tabs, displayTabs, handleCloseTab, clearRenameFor, handleSelectTab, openRenameForTab])
 
   /**
    * The daemon rename. Takes its binding as an argument rather than reading
