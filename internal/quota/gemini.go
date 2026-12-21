@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -53,10 +54,14 @@ func (g *Gemini) dir() string { return filepath.Join(g.Home, ".gemini") }
 // readCreds says what oauth_creds.json holds; a file written a moment ago is an error for now, not an answer.
 func (g *Gemini) readCreds() (c geminiCreds, err error) {
 	path := filepath.Join(g.dir(), "oauth_creds.json")
-	st, err := os.Stat(path)
+	f, err := os.Open(path)
+	var st os.FileInfo
 	var b []byte
 	if err == nil {
-		b, err = os.ReadFile(path)
+		defer f.Close()
+		if st, err = f.Stat(); err == nil { // the date of the file that is read: the CLI replaces it whole, and the path may name the next one by then
+			b, err = io.ReadAll(f)
+		}
 	}
 	if errors.Is(err, os.ErrNotExist) {
 		return c, ErrNoLogin
