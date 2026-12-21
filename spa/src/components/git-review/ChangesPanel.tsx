@@ -1,4 +1,5 @@
 // spa/src/components/git-review/ChangesPanel.tsx — the right panel's changes content (spec §4.2): the control row, the file list.
+import { useState } from 'react'
 import { ArrowsClockwise } from '@phosphor-icons/react'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { changesKey, refreshChanges, setChangesScope, toggleChangesFile, useChanges } from '../../lib/git-review/changes-memory'
@@ -8,7 +9,7 @@ import type { PanelTurn } from '../../lib/conversations/panel-resolve'
 import { useChangesRefresh } from '../../hooks/useChangesRefresh'
 import { ChangeRow } from './ChangeRow'
 import { errorKey } from './error-text'
-import { WorktreeMenu } from './WorktreeMenu'
+import { WorktreeList } from './WorktreeList'
 import { FileDiff } from './FileDiff'
 
 interface Props {
@@ -28,9 +29,11 @@ export function ChangesPanel({ paneKey, binding, visible, status, turns }: Props
   const key = changesKey(paneKey, binding)
   useChangesRefresh({ key, hostId, sessionId, visible, running: status === 'running', stepsDone: stepsDone(turns) })
   const state = useChanges(key)
+  const [listOpen, setListOpen] = useState(false)
   const scope = state?.scope ?? 'uncommitted'
   const shown = state?.status
   const busy = state?.loading === true || state?.fileLoading === true
+  const branch = shown ? shown.branch || shown.rev.slice(0, 8) : ''
   const choose = (s: GitScope) => { setChangesScope(key, s); refreshChanges(key, hostId, sessionId) }
   const seg = (s: GitScope, text: string) => (
     <button type="button" aria-pressed={scope === s} onClick={() => scope !== s && choose(s)}
@@ -39,7 +42,9 @@ export function ChangesPanel({ paneKey, binding, visible, status, turns }: Props
   return (
     <div data-testid="changes-panel" className="space-y-2">
       <div className="flex items-center gap-2 text-xs">
-        {shown ? <WorktreeMenu hostId={hostId} sessionId={sessionId} label={shown.branch || shown.rev.slice(0, 8)} visible={visible} /> : <span className="flex-1" />}
+        {shown
+          ? <button type="button" title={branch} aria-expanded={listOpen} onClick={() => setListOpen((o) => !o)} className="min-w-0 flex-1 cursor-pointer truncate text-left text-text-primary hover:underline">{branch}</button>
+          : <span className="flex-1" />}
         {state?.base && (
           <div className="flex shrink-0 overflow-hidden rounded border border-border-subtle">{seg('uncommitted', t('changes.uncommitted'))}{seg('base', state.base)}</div>
         )}
@@ -48,6 +53,7 @@ export function ChangesPanel({ paneKey, binding, visible, status, turns }: Props
           <ArrowsClockwise size={14} className={busy ? 'animate-spin' : undefined} />
         </button>
       </div>
+      {shown && listOpen && <WorktreeList key={binding} hostId={hostId} sessionId={sessionId} />}
       {state?.error && <div data-testid="changes-error" className="text-xs text-status-error-text">{t(errorKey(state.error))}</div>}
       {shown && (shown.files.length === 0
         ? !state?.error && <div className="text-sm text-text-muted">{t('changes.empty')}</div>
