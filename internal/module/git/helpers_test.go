@@ -50,3 +50,11 @@ func commitAll(t *testing.T, dir, msg string) {
 	gitIn(t, dir, "add", "-A")
 	gitIn(t, dir, "commit", "-q", "-m", msg)
 }
+
+// mergeFails merges side into the current branch and returns the (expected) failure.
+func mergeFails(dir string) error {
+	cmd := exec.Command("git", "merge", "side")
+	cmd.Dir = dir
+	cmd.Env = append(gitenv.Clean(os.Environ()), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@e", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@e")
+	return cmd.Run()
+}
