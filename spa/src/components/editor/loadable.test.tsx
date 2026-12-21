@@ -34,7 +34,7 @@ describe('loadable', () => {
   })
 
   it('does not throw to the boundary while the load keeps failing', async () => {
-    const Lazy = loadable(() => Promise.reject(new Error('offline')))
+    const Lazy = loadable<{ name: string }>(() => Promise.reject(new Error('offline')))
     const onCatch = vi.fn()
     render(<Boundary onCatch={onCatch}><Lazy name="c" /><span>sibling</span></Boundary>)
     await screen.findByRole('button', { name: 'Retry' })
@@ -55,7 +55,7 @@ describe('loadable', () => {
 
   it('does not set state after unmount', async () => {
     let resolve!: (c: typeof Hello) => void
-    const Lazy = loadable(() => new Promise<typeof Hello>((r) => { resolve = r }))
+    const Lazy = loadable<{ name: string }>(() => new Promise<typeof Hello>((r) => { resolve = r }))
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { unmount } = render(<Lazy name="f" />)
     unmount()
