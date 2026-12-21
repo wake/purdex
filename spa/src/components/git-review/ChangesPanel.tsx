@@ -1,7 +1,7 @@
 // spa/src/components/git-review/ChangesPanel.tsx — the right panel's changes content (spec §4.2): the control row, the file list.
 import { ArrowsClockwise } from '@phosphor-icons/react'
 import { useI18nStore } from '../../stores/useI18nStore'
-import { changesKey, refreshChanges, setChangesScope, useChanges } from '../../lib/git-review/changes-memory'
+import { changesKey, refreshChanges, setChangesScope, toggleChangesFile, useChanges } from '../../lib/git-review/changes-memory'
 import { stepsDone } from '../../lib/git-review/steps-done'
 import type { GitScope } from '../../lib/git-review/api'
 import type { PanelTurn } from '../../lib/conversations/panel-resolve'
@@ -49,7 +49,7 @@ export function ChangesPanel({ paneKey, binding, visible, status, turns }: Props
       {state?.error && <div data-testid="changes-error" className="text-xs text-status-error-text">{t(`changes.error.${ERRORS.has(state.error) ? state.error : 'unknown'}`)}</div>}
       {shown && (shown.files.length === 0
         ? !state?.error && <div className="text-sm text-text-muted">{t('changes.empty')}</div>
-        : <ul>{shown.files.map((f) => <ChangeRow key={f.path} file={f} />)}</ul>)}
+        : <ul>{shown.files.map((f) => <ChangeRow key={f.path} file={f} expanded={state?.expanded === f.path} onToggle={() => toggleChangesFile(key, hostId, sessionId, f.path)} />)}</ul>)}
       {shown?.truncated && <div className="text-xs text-text-muted">{t('changes.truncated')}</div>}
     </div>
   )

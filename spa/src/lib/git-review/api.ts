@@ -31,3 +31,36 @@ export interface GitStatus {
 export function fetchGitStatus(hostId: string, sessionId: string, scope: GitScope, signal?: AbortSignal): Promise<GitStatus> {
   return pinnedHostFetch(hostId, `/api/conversations/claude/${encodeURIComponent(sessionId)}/git/status?scope=${scope}`, { signal }).then((r) => readJson<GitStatus>(r))
 }
+
+export type GitFileKind = 'text' | 'binary' | 'too_large' | 'submodule'
+
+export interface GitFileContent {
+  path: string
+  kind: GitFileKind
+  /** Absent unless `kind` is 'text'; an absent side is ''. */
+  original?: string
+  modified?: string
+}
+
+/** What a file request echoes back from the latest status (the daemon refuses anything else with `stale_rev`). */
+export interface GitFileRef { scope: GitScope; root: string; rev: string; path: string }
+
+export function fetchGitFile(hostId: string, sessionId: string, ref: GitFileRef, signal?: AbortSignal): Promise<GitFileContent> {
+  const q = (['scope', 'root', 'rev', 'path'] as const).map((k) => `${k}=${encodeURIComponent(ref[k])}`).join('&')
+  return pinnedHostFetch(hostId, `/api/conversations/claude/${encodeURIComponent(sessionId)}/git/file?${q}`, { signal }).then((r) => readJson<GitFileContent>(r))
+}
+
+export interface GitWorktree {
+  path: string
+  /** '' when detached. */
+  branch: string
+  current: boolean
+  locked: boolean
+  /** Uncommitted files; null: not known. */
+  changed: number | null
+}
+
+export function fetchGitWorktrees(hostId: string, sessionId: string, signal?: AbortSignal): Promise<GitWorktree[]> {
+  return pinnedHostFetch(hostId, `/api/conversations/claude/${encodeURIComponent(sessionId)}/git/worktrees`, { signal })
+    .then((r) => readJson<{ worktrees: GitWorktree[] }>(r)).then((b) => b.worktrees)
+}
