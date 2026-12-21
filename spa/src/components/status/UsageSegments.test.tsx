@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, act } from '@testing-library/react'
 import { Clock } from '@phosphor-icons/react'
-import { CcUsageSegments, HostQuotaSegments, UsageSegment } from './UsageSegments'
+import { CcUsageSegments, HostQuotaSegments } from './UsageSegments'
+import { UsageSegment } from './UsageSegment'
 import { clearHostQuotaState } from '../../hooks/useHostQuota'
 import { useHostStore } from '../../stores/useHostStore'
 import { useNexHostStore } from '../../stores/useNexHostStore'
@@ -315,6 +316,15 @@ describe('the host daemon\'s quota', () => {
     await act(async () => {})
     expect(tag('zed').querySelector('svg')).toBeTruthy()
     expect(tag('zed').title.startsWith('zed')).toBe(true)
+  })
+
+  it('readings without any window do not replace the statusLine\'s own rings; those become the button', async () => {
+    useAgentStore.setState({ ccStatus: { [compositeKey('h1', 's1')]: { receivedAt: NOW, raw: payload({ rate_limits: { five_hour: { used_percentage: 70, resets_at: (NOW + 60_000) / 1000 } } }) } } })
+    await daemon([codex({ state: 'api_key', windows: [] })])
+    render(<CcUsageSegments hostId="h1" sessionCode="s1" />)
+    await act(async () => {})
+    expect(screen.queryByTestId('status-quota-codex')).toBeNull()
+    expect(screen.getByTestId('status-quota-button')).toContainElement(screen.getByTestId('status-seg-usage-five-hour'))
   })
 
   it('the countdown drops first on a narrow window; the deck row keeps the tag and drops only the countdown', async () => {

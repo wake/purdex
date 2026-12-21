@@ -79,10 +79,14 @@ export function tightest(r: QuotaReading, now: number): { window: QuotaWindow; v
 const ORDER = ['claude', 'codex', 'gemini', 'grok']
 const rank = (p: string) => { const i = ORDER.indexOf(p); return i < 0 ? ORDER.length : i }
 
-/** One reading per provider that has any window: claude, codex, gemini, grok first, the rest alphabetical. */
+/**
+ * One reading per provider that has any window: claude, codex, gemini, grok first, the rest alphabetical. When none has (an API key,
+ * a login never read), one per provider all the same, so the bar still has a way into the list.
+ */
 export function byProvider(readings: QuotaReading[]): QuotaReading[] {
   const seen = new Set<string>()
-  return readings
-    .filter((r) => r.windows.length > 0 && !seen.has(r.provider) && seen.add(r.provider))
+  const windowed = readings.filter((r) => r.windows.length > 0)
+  return (windowed.length > 0 ? windowed : readings)
+    .filter((r) => !seen.has(r.provider) && seen.add(r.provider))
     .sort((a, b) => rank(a.provider) - rank(b.provider) || (a.provider < b.provider ? -1 : a.provider > b.provider ? 1 : 0))
 }
