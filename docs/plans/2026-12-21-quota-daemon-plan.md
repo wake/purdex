@@ -127,7 +127,7 @@ func getJSON(ctx context.Context, client *http.Client, req *http.Request, out an
 
 - 憑證：`<codexHome>/auth.json`。`auth_mode` 為 `chatgpt`、`chatgptAuthTokens` 或缺席且有 `tokens.access_token` 才算登入；`auth_mode=="apikey"` 或只有 `OPENAI_API_KEY` → `ErrAPIKey`。
   帳號＝`AccountKey("codex", tokens.account_id)`（缺席時用主機範圍），原始值只放在 `extra` 供標頭使用；Label＝`id_token` 內容的 `email`（只解碼、不驗章，失敗就沒有 Label）；access token 的 `exp` 已過 → `ErrExpired`。
-- 請求：`GET /backend-api/wham/usage`，標頭 `Authorization`、`ChatGPT-Account-Id`、`User-Agent: purdex`、`Accept: application/json`（實測 200）。
+- 請求：`GET /backend-api/wham/usage`，標頭 `Authorization`、`ChatGPT-Account-Id`、`Accept: application/json`；不設 `User-Agent`（送出 Go 的通用值，不把產品名送給供應商；實測 200）。
 - 解析：`rate_limit.primary_window`、`secondary_window` 依 `limit_window_seconds/60` 用 `KindOf` 歸類，`reset_at` 秒轉毫秒，null 就沒有；兩個都沒有時才用 `spend_control.individual_limit.remaining_percent` 產生 30d；
   `credits.has_credits || unlimited` 時輸出 `credits`，`balance` 可能是字串或數字；`plan_type` → Plan。
 - 測試一定要有「primary 是 604800、secondary 為 null」這個實測形狀，結果只有一個 7d 視窗。
@@ -148,7 +148,7 @@ type slot struct { nextAt, lastStart time.Time; backoff time.Duration; rejected 
 
 - `schedule(provider, account_id, last_start, next_at, backoff_ms, rejected, PRIMARY KEY(provider, account_id))`：**發請求之前**先寫 `last_start`，結果出來再寫其餘；寫不進去就不發。
 - 「可以發」只有一個判斷函式：`now >= max(nextAt, lastStart+5m)` 且指紋不等於 `rejected`；ticker、`refresh=1`、換帳號都經過它。
-- 每 30 秒看一次（時鐘與 ticker 可注入）；`watched()` ＝ `Events.HasSubscribers()` 或 15 分鐘內有 `GET /api/quota`。沒人看就不讀憑證也不發請求。
+- 每 30 秒看一次（時鐘與 ticker 可注入）；`watched()` ＝ 15 分鐘內有 `GET /api/quota`。沒人看就不讀憑證也不發請求。
 - 每輪逐來源：讀憑證 →
   - `ErrNoLogin`：`GET` 不再輸出該供應商（spec §3「沒登入的不出現」），DB 的列保留，憑證回來再顯示。讀憑證時的 I/O 錯誤不算沒登入，維持原狀。
     `GET` 只輸出「目前登入」的帳號；換帳號後舊帳號的列留在 DB、不輸出。PR-1 沒有排程，目前登入由 `ClaudeIdentity` 判定。

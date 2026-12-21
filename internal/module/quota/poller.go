@@ -16,6 +16,7 @@ const (
 	watchFor     = 15 * time.Minute // GET /api/quota counts as someone watching for this long
 	maxRateWait  = 4 * time.Hour
 	maxErrorWait = time.Hour
+	maxHoldOff   = 24 * time.Hour // the longest Retry-After the sources pass on
 )
 
 type slotKey struct{ provider, account string }
@@ -25,6 +26,23 @@ type slot struct {
 	nextAt, lastStart time.Time
 	backoff           time.Duration
 	rejected          string // fingerprint of the token the provider refused
+	unsaved           bool   // the last write failed: written again by the next round, or by Stop
+}
+
+// restored is a slot read back after a restart. The clock may have been set while the daemon was down, so the stored times are not
+// taken at their word: the last request counts as one made just now (five real minutes pass before the next), and the next one is
+// never further away than a hold-off can be.
+func (s *slot) restored(now time.Time) {
+	if !s.lastStart.IsZero() {
+		s.lastStart = now
+	}
+	limit := askEvery
+	if s.backoff > 0 {
+		limit = maxHoldOff
+	}
+	if last := now.Add(limit); s.nextAt.After(last) {
+		s.nextAt = last
+	}
 }
 
 // canSend is the one gate in front of every request: the poll timer, refresh=1 and an account switch all end here.
@@ -64,15 +82,34 @@ func (m *Module) poll(ctx context.Context, done chan struct{}) {
 	}
 }
 
+// watched: someone read the quota lately. An open /ws/host-events does not count, phones and idle apps hold one all day.
 func (m *Module) watched(now time.Time) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return !m.lastGet.IsZero() && now.Sub(m.lastGet) < watchFor ||
-		m.core != nil && m.core.Events != nil && m.core.Events.HasSubscribers()
+	return !m.lastGet.IsZero() && now.Sub(m.lastGet) < watchFor
+}
+
+func (m *Module) saveSlot(k slotKey, s *slot) error {
+	err := m.store.PutSlot(k, *s)
+	s.unsaved = err != nil
+	if err != nil {
+		log.Printf("[quota] schedule write: %v", err)
+	}
+	return err
+}
+
+// saveSlots writes the slots whose last write failed. Only the poller calls it, or Stop once the poller is gone.
+func (m *Module) saveSlots() {
+	for k, s := range m.slots {
+		if s.unsaved {
+			_ = m.saveSlot(k, s)
+		}
+	}
 }
 
 // pollRound looks at every source once, one after the other, so at most one request is out. Nobody watching: no login is read.
 func (m *Module) pollRound(ctx context.Context) {
+	m.saveSlots()
 	now := m.now()
 	if !m.watched(now) {
 		return
@@ -151,8 +188,7 @@ func (m *Module) pollSource(ctx context.Context, src quota.Source, now time.Time
 		return
 	}
 	s.lastStart = now
-	if err := m.store.PutSlot(k, *s); err != nil {
-		log.Printf("[quota] schedule write: %v", err)
+	if m.saveSlot(k, s) != nil {
 		return // no request that the schedule does not know about
 	}
 	r, ferr := src.Fetch(ctx, cred)
@@ -186,9 +222,7 @@ func (m *Module) pollSource(ctx context.Context, src quota.Source, now time.Time
 		s.backoff = grow(s.backoff, maxErrorWait)
 		s.nextAt = now.Add(s.backoff)
 	}
-	if err := m.store.PutSlot(k, *s); err != nil {
-		log.Printf("[quota] schedule write: %v", err)
-	}
+	_ = m.saveSlot(k, s)
 	m.apply(poll, now.UnixMilli())
 }
 

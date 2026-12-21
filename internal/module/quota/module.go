@@ -90,6 +90,9 @@ func (m *Module) Init(c *core.Core) error {
 		if loaded, err = st.Readings(); err == nil {
 			slots, err = st.Slots()
 		}
+		for _, s := range slots {
+			s.restored(m.now())
+		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -183,6 +186,7 @@ func (m *Module) Stop(context.Context) error {
 		cancel()
 		<-pollDone
 	}
+	m.saveSlots()
 	if quit != nil {
 		close(quit)
 		<-done

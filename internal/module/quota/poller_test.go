@@ -159,6 +159,69 @@ func TestNobodyWatchingMeansNoRequestAndNoLogin(t *testing.T) {
 	e.advance(watchFor + time.Minute)
 	e.round()
 	assert.Zero(t, f.creds.Load(), "a GET is remembered for 15 minutes only")
+	sub := e.c.Events.AddTestSubscriber() // a phone, or an app nobody looks at
+	defer e.c.Events.RemoveTestSubscriber(sub)
+	e.round()
+	assert.Zero(t, f.creds.Load(), "listening to the host's events is not looking at the quota")
+}
+
+func TestScheduleThatWasNotWrittenIsWrittenLater(t *testing.T) {
+	for _, stop := range []bool{false, true} { // by the next round, or by Stop
+		home, dir := t.TempDir(), t.TempDir()
+		f := newFake("claude", "A", "tok")
+		e := newEnvAt(t, home, dir, f)
+		f.onFetch = func(context.Context, quota.Cred) (quota.Reading, error) { // the write after the request fails
+			_, err := e.m.store.db.Exec(`ALTER TABLE schedule RENAME TO away`)
+			require.NoError(t, err)
+			return quota.Reading{}, &quota.HTTPError{Status: 401}
+		}
+		e.hit(t, "")
+		e.round()
+		_, err := e.m.store.db.Exec(`ALTER TABLE away RENAME TO schedule`)
+		require.NoError(t, err)
+		if !stop {
+			e.advance(time.Hour) // nobody watches any more
+			e.round()
+			slots, err := e.m.store.Slots()
+			require.NoError(t, err)
+			assert.Equal(t, "tok", slots[slotKey{"claude", "A"}].rejected)
+		}
+		require.NoError(t, e.m.Stop(context.Background()))
+		require.NoError(t, e.m.Close())
+
+		e2 := newEnvAt(t, home, dir, f)
+		e2.advance(time.Hour)
+		e2.hit(t, "")
+		e2.round()
+		assert.EqualValues(t, 1, f.fetches.Load(), "the refused token is remembered")
+	}
+}
+
+func TestRestartDoesNotTrustTheClock(t *testing.T) {
+	for _, jump := range []time.Duration{10 * time.Minute, -48 * time.Hour} { // the clock was set while the daemon was down
+		home, dir := t.TempDir(), t.TempDir()
+		f := newFake("claude", "A", "tok")
+		e := newEnvAt(t, home, dir, f)
+		e.hit(t, "")
+		e.round()
+		require.EqualValues(t, 1, f.fetches.Load())
+		require.NoError(t, e.m.Stop(context.Background()))
+		require.NoError(t, e.m.Close())
+
+		clk := e.clk.Add(jump)
+		m := New(home, f)
+		m.now = func() time.Time { return clk }
+		require.NoError(t, m.Init(e.c))
+		e2 := &env{m: m, c: e.c, home: home, dir: dir, clk: &clk}
+		t.Cleanup(func() { m.Stop(context.Background()); m.Close() })
+		e2.hit(t, "refresh=1")
+		e2.round()
+		assert.EqualValues(t, 1, f.fetches.Load(), "%v: five real minutes, whatever the clock says", jump)
+		e2.advance(askEvery)
+		e2.hit(t, "")
+		e2.round()
+		assert.EqualValues(t, 2, f.fetches.Load(), "%v: and never stuck", jump)
+	}
 }
 
 func TestRateLimitHoldsOffRefresh(t *testing.T) {
@@ -431,6 +494,7 @@ func TestSwitchingAccountIsAnnounced(t *testing.T) {
 	e := pollEnv(t, f)
 	sub := e.c.Events.AddTestSubscriber()
 	defer e.c.Events.RemoveTestSubscriber(sub)
+	e.hit(t, "")
 	e.round()
 	e.advance(minGap)
 	e.round()
@@ -445,6 +509,7 @@ func TestLogoutAndLoginAreAnnounced(t *testing.T) {
 	e := pollEnv(t, f)
 	sub := e.c.Events.AddTestSubscriber()
 	defer e.c.Events.RemoveTestSubscriber(sub)
+	e.hit(t, "")
 	e.round()
 	n := len(sub.SendCh())
 	for i, err := range []error{quota.ErrNoLogin, nil} {
