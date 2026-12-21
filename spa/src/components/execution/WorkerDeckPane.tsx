@@ -33,6 +33,7 @@ import { WorkerEndedFooter } from './WorkerEndedFooter'
 import { WorkerLifecycleRow } from './WorkerLifecycleRow'
 import { workerEndedKind } from '../../lib/nex/worker-ended'
 import PermissionRequestCard, { PermissionExpiredNotice } from './PermissionRequestCard'
+import { ChangesButton } from '../git-review/ChangesButton'
 import { permissionCardKey } from '../../lib/nex/permission-card-memory'
 import type { ExecutionFrom, ExecutionViewMode } from '../../types/tab'
 
@@ -200,7 +201,7 @@ export default function WorkerDeckPane({ hostId, executionId, isActive, isFocusT
       <FooterMark onChange={setFooterShown} />
       <div className="flex items-center">
         <div className="min-w-0 flex-1">
-          <StatusRow info={st.summary ? workerInfoText(st.summary, t) : undefined} cwd={st.summary?.cwd} model={ctx.usage?.model ?? null} effort={ctx.usage?.effort ?? null} cost={st.summary?.cost_usd ?? null} usage={<HostQuotaSegments hostId={hostId} keep />} />
+          <StatusRow info={st.summary ? workerInfoText(st.summary, t) : undefined} cwd={st.summary?.cwd} model={ctx.usage?.model ?? null} effort={ctx.usage?.effort ?? null} cost={st.summary?.cost_usd ?? null} usage={<HostQuotaSegments hostId={hostId} keep />} actions={<ChangesButton paneKey={ctx.paneKey} hostId={ctx.hostId} sessionId={ctx.sessionId} />} />
         </div>
         <WorkerChips sse={st.sse} observers={st.summary?.observers ?? 0} lease={st.summary?.lease} />
       </div>

@@ -13,9 +13,11 @@ export interface StatusRowProps extends SessionLineInput {
   info?: string
   /** The usage rings (context → 5h → 7d), at the right end. */
   usage?: ReactNode
+  /** Icon buttons at the very right (the changes button). */
+  actions?: ReactNode
 }
 
-export function StatusRow({ cost, tint, info, usage, ...line }: StatusRowProps) {
+export function StatusRow({ cost, tint, info, usage, actions, ...line }: StatusRowProps) {
   const text = formatSessionLine(line)
   return (
     <div
@@ -25,6 +27,7 @@ export function StatusRow({ cost, tint, info, usage, ...line }: StatusRowProps) 
       <span data-testid="status-row-line" title={info ? `${text}\n${info}` : text} className="min-w-0 flex-1 truncate">{text || '—'}</span>
       {cost !== null && Number.isFinite(cost) && <span data-testid="item-cost" className="min-w-0 truncate tabular-nums">${cost.toFixed(2)}</span>}
       {usage}
+      {actions}
     </div>
   )
 }
