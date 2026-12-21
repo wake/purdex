@@ -21,32 +21,41 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §5。本檔只寫�
 
 **1a-1 戳記與讀取標頭。** `stamp.go`＋`stamp_darwin.go`（`Ctimespec`）／`stamp_linux.go`（`Ctim`）：`<mtime ns>-<ctime ns>-<size>`。read 在讀之前對同一個 fd 取戳記；`head`、`full` 不帶標頭。`stat` 跟隨連結（維持 `os.Stat`）並加 `stamp`。CORS 加 `Access-Control-Expose-Headers`。
 
-**1a-2 寫入的目標與鎖。** 解開符號連結得到真正的路徑；檔案不存在時解開父目錄再接檔名；連結指向不存在的檔案時沿 `Readlink` 走到底（上限 40 層），維持今天「寫穿連結」的行為。鎖以解開後的路徑為 key，`keyedMutex` 的做法在本 package 重寫一份最小的，不跨 package 匯出。
+**1a-2 寫入的目標與鎖。** 先照舊 `MkdirAll` 父目錄（既有行為），再解開符號連結得到真正的路徑；連結指向不存在的檔案時沿 `Readlink` 走到底（上限 40 層），維持今天「寫穿連結」的行為。鎖以解開後的路徑為 key，`keyedMutex` 的做法在本 package 重寫一份最小的，不跨 package 匯出。
+
+daemon 自己把父目錄改名、同時又在寫裡面的檔案：不另加父子鎖。最後那次換檔會因路徑不存在而失敗、回錯誤，不會靜默掉資料。全域鎖反而會讓一個卡住的網路磁碟擋下整台主機的存檔。
 
 **1a-3 前置條件。** 在鎖內讀現在的內容比對，結果照 spec 的表。`expect` 兩個欄位都沒有或都有 → 400。磁碟上的檔案超過大小上限 → 當成 `changed`。沒帶 `expect` 照舊直接寫。200 的本體在有沒有 `expect` 時相同。
 
-**1a-4 原子寫入。** 照 spec，另加三條：
-- **先以 `O_WRONLY` 打開既有檔案再關掉**，確認有寫入權限。改名換檔只看目錄權限，少了這步，唯讀檔案（今天會回 `permission_denied`）會被蓋掉。
-- 暫存檔套用原檔的權限與 xattr（Linux 的 ACL 也在裡面）；xattr 個別失敗就略過。macOS 的 ACL 不在 xattr 裡，不保留，寫進程式註解。
-- 暫存檔名 `.<檔名>.pdx-<隨機>`，`O_EXCL`；任何失敗都刪掉它。
-- 就地覆寫的備份放 `<DataDir>/fs-recovery/`，目錄 0700、檔案 0600。備份含檔案內容，**不進 log**。
+**1a-4 原子寫入。** 照 spec，另定：
+- **先以 `O_WRONLY` 打開既有檔案**，確認有寫入權限，並記下 inode 與戳記。改名換檔只看目錄權限，少了這步，唯讀檔案（今天會回 `permission_denied`）會被蓋掉。
+- **換檔前重驗**路徑現在的 inode、戳記與硬連結數，和記下的不同就不換、回 `changed`（沒帶 `expect` 也一樣）。剩下的空窗只有重驗與 `rename` 之間，是 spec §5.1 寫明的極限。
+- **屬性不能默默掉**。macOS：暫存檔用 `unix.Clonefile(原檔, 暫存, CLONE_ACL)` 產生再截斷重寫，權限、ACL、xattr 都在（2026-12-21 在內建碟與 KC3 實測）。不支援 clone 的磁碟與 Linux：新建暫存檔、套權限、逐一複製 xattr（Linux 的 ACL 在裡面）。**任何一項複製失敗就改走就地覆寫**。非 APFS 磁碟上的 macOS ACL 偵測不到，寫進程式註解。
+- 暫存檔名 `.<檔名>.pdx-<隨機>`；任何失敗都刪掉它。
+- 就地覆寫全程用同一個 fd：讀原內容、備份、截斷、寫入、還原都不重新依路徑開檔。
 
-**1a-5 改名不覆蓋。** darwin `unix.RenameatxNp(…, RENAME_EXCL)`、linux `unix.Renameat2(…, RENAME_NOREPLACE)`；`ENOTSUP`／`EINVAL`／`ENOSYS` 退回先 `Lstat` 再改名。「只改大小寫」的條件是同一個目錄、`EqualFold`、而且 `os.SameFile`，三者都要：只看 `SameFile` 會把兩個硬連結誤認成同一個檔，而 `rename` 對它們什麼都不做。兩個路徑的鎖依字串順序取，避免互等。
+**1a-4b 就地覆寫中途當掉的還原。** 覆寫前在 `<DataDir>/fs-recovery/<隨機>/` 放三個檔並 `fsync`：原內容、新內容、`meta.json`（路徑、inode）。目錄 0700、檔案 0600，內容不進 log。模組啟動時掃一次，看磁碟上的檔案：
+- 等於原內容或新內容 → 刪備份。
+- 是新內容的開頭一段（含空檔）→ 寫到一半當掉，用同一套就地覆寫還原成原內容，成功才刪備份。
+- 其他情況（之後有人改過、檔案不在、inode 不同）→ 不動檔案，備份留著，log 記路徑。
 
-**測試**：spec §8 的 daemon 清單，加上：唯讀檔案仍被拒且內容不變、指向不存在檔案的連結、xattr 保留、兩個寫入帶同一個 `expect` 只有一個成功、硬連結改名回 `exists`、錯誤訊息與 log 不含檔案內容。寫入失敗用可替換的欄位注入，不靠把磁碟塞滿。`pdx test go-race ./internal/module/fs/`。
+**1a-5 改名不覆蓋。** darwin `unix.RenameatxNp(…, RENAME_EXCL)`、linux `unix.Renameat2(…, RENAME_NOREPLACE)`。只改大小寫在 macOS 直接成功（已實測），不必特例；目標是空資料夾也會被擋。
+檔案系統不支援時：一般檔案用 `os.Link` 再 `os.Remove`（`link` 遇到既有目標會失敗，同樣不會覆蓋）；資料夾、或 `link` 也不支援，就回錯誤不改名。**不用先檢查再改名的退回路徑**：中間有空窗，會蓋掉剛出現的檔案。兩個路徑的鎖依字串順序取。
+
+**測試**：spec §8 的 daemon 清單，加上：唯讀檔案仍被拒且內容不變、指向不存在檔案的連結、多層父目錄不存在、ACL 與 xattr 保留、屬性複製失敗改走就地覆寫、換檔前目標被換掉或多了硬連結、兩個寫入帶同一個 `expect` 只有一個成功、改名退回路徑（檔案、資料夾、檢查後才出現的目標）、當掉的四個時點（備份後、截斷後、寫一半、寫完還沒刪備份）重啟後的結果、錯誤訊息與 log 不含檔案內容。寫入失敗用可替換的欄位注入，不靠把磁碟塞滿。`pdx test go-race ./internal/module/fs/`。
 
 ## PR 1b1：SPA 基準與排隊
 
 - `lib/fs-backend.ts` 加 `SupportsSafeWrite` 與 `supportsSafeWrite`；daemon 後端實作，兩處轉送。沒有標頭 → `meta: null`。
 - **沿用 `lastStat` 這個欄位名**，型別擴成 `{ mtime; size; stamp?; sha256? }`。spec 的 `base` 只是改名，會動到十幾個測試檔而沒有好處；spec 同步更正。
 - 載入改用 `readWithMeta`，基準與內容來自同一次讀取（A4）。沒有能力的後端改成**先 stat 再 read**：中間被改時基準是舊的，之後一定會偵測到。
-- 存檔與改名共用一條隊伍：`afterPreviousSave` 移到 `lib/editor-file-queue.ts`，以 key 排隊，改名也走它。排到的工作要在執行時重新讀 store 決定路徑，不用閉包裡的。
+- 存檔與改名共用一條隊伍：`afterPreviousSave` 移到 `lib/editor-file-queue.ts`，改名也走它。**隊伍是一個物件，不是 key**：物件記著目前的 key，工作執行時才讀它，不用閉包裡的路徑。改名成功時把同一個物件掛到新 key 下，舊 key 後面排著的工作與新 key 的新工作仍在同一條隊伍。新 key 還有別的隊伍沒跑完時，先等它結束。
 - 逾時：載入 30 秒、存檔 60 秒，用 `AbortController`＋`setTimeout`（repo 慣例，fake timers 推得動）。有逾時後拿掉隊伍的 60 秒上限。
-- 先寫的重現測試：存檔途中改名（寫入先到、改名先到兩種順序）、載入途中檔案被改、存檔永遠不回應。
+- 先寫的重現測試：存檔途中改名（寫入先到、改名先到）、改名前後各排一個存檔再加新 key 的存檔、載入途中檔案被改、存檔永遠不回應。
 
 ## PR 1b2：SPA 對帳與橫幅
 
-- `lib/editor-reconcile.ts`：`reconcileWithDisk(key)`，照 spec 六步；排進同一條隊伍，所以不會看到自己寫到一半的結果。同一 key 同時只跑一次。
+- `lib/editor-reconcile.ts`：`reconcileWithDisk(key)`，照 spec 六步。分成兩層：對外的入口排進隊伍；**核心不排隊**，給已經在隊伍裡的存檔收到 409 時直接呼叫，否則會等自己而卡死。已有一個在排的對帳就不再加。
 - store 加 `conflict` 與 `lastSent`（逾時未決的內容）。
 - 存檔送 `expect`；基準沒有 `sha256` 時照 spec 先 stat 比對。未命名檔第一次存檔送 `{ missing: true }`。
 - `EditorConflictBanner`：沒有可沿用的橫幅元件（`HostConfigNotice` 只能放文字），新做一個，樣式沿用它的 `NOTICE`。圖示用 Phosphor。文案加進 en／zh-TW。
@@ -58,13 +67,17 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §5。本檔只寫�
 
 - 用既有的 `openIDB`（`lib/storage/idb.ts`），庫名 `pdx-editor-drafts`；測試用 `fake-indexeddb` 與 `FakeLockManager`。
 - 視窗 id 沿用 `leaderWindowId()`。
-- **沒有 `navigator.locks` 時（http 的開發版頁面）不存草稿**，行為與今天相同：分不出另一個視窗還在不在，就可能把別人正在編輯的內容拿走。正式 App 走 `app://`，有這個能力。
-- 移到另一個視窗：分頁與整個工作區兩條都要先寫完草稿再送出。目前工作區那條完全沒處理未存內容。分頁「併到另一個視窗」在 SPA 沒有入口，不做。
+- 沒有 `navigator.locks`、或要不到鎖時（http 的開發版頁面）：照樣存草稿，視窗 id 改放 `sessionStorage`，重新載入後認得回自己的；**別的 id 的草稿一律不認領、也不刪**，因為分不出那個視窗還在不在。
+- 移到另一個視窗：順序固定為「寫完草稿 → 把草稿標成無主 → 送出 → 送成功才移除來源的分頁與 buffer」；送失敗就收回所有權。草稿到存檔成功才會刪，所以目標視窗沒接好也不會掉，下次開檔會回來，不需要雙向確認。分頁與整個工作區兩條都要。目前工作區那條完全沒處理未存內容。分頁「併到另一個視窗」在 SPA 沒有入口，不做。
 - 草稿寫入失敗（空間不足）：不擋編輯，提示一次。
 
 ## 順序與風險
 
 - 沒有新能力的後端有兩個：In-App 與 Electron 的本機檔案（`fs-backend-local.ts`）。都走 stat 比對，這期不改它們。
-- App 比 daemon 新：`readWithMeta` 拿不到標頭，走 stat 比對；daemon 比 App 新：多出的標頭與本體沒人看。兩個方向都要有測試。
+- App 比 daemon 新：`readWithMeta` 拿不到標頭，走 stat 比對；接受一個殘留風險：舊 daemon 上存檔逾時後，那次寫入若晚到，可能蓋掉下一次存檔（新 daemon 由 `expect` 擋下）。兩者同一版一起部署，只在過渡期存在；daemon 比 App 新：多出的標頭與本體沒人看。兩個方向都要有測試。
 - 改名不覆蓋是行為改變。盤點過的呼叫端（改名流程、檔案樹尚未存在）都把「已存在」當錯誤處理。
 - 每張 PR ≤800 行。1b2 若超過，橫幅元件與文案先獨立成一張。
+
+## 進度
+
+- plan＋spec 審查：codex `task-mxwqelxo-a60zh0`（4 critical、7 important）。照改 C1、C2、I2、I4～I7；C4 用固定順序取代雙向確認；I1、I3 加上換檔前重驗，剩餘空窗是 spec 寫明的極限；C3 接受。
