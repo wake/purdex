@@ -500,3 +500,47 @@ describe('releasePane and markSaved content', () => {
     expect(useEditorStore.getState().buffers.k).toMatchObject({ savedContent: 'abc', isDirty: false })
   })
 })
+
+describe('useEditorStore conflict', () => {
+  const changed = { kind: 'changed' as const, meta: { mtime: 2, size: 3 }, disk: { text: 'disk', encoding: 'utf8' as const }, dismissed: false, comparing: false }
+
+  beforeEach(() => {
+    useEditorStore.getState().clearAllBuffers()
+    useEditorStore.getState().openBuffer('k', 'base', { language: 'plaintext' }, { mtime: 1, size: 4 })
+  })
+
+  it('a buffer without a conflict carries no conflict field value', () => {
+    expect(useEditorStore.getState().buffers.k.conflict).toBeUndefined()
+  })
+
+  it('sets and clears the conflict without touching the content or the baseline', () => {
+    useEditorStore.getState().updateContent('k', 'mine')
+    useEditorStore.getState().setConflict('k', changed)
+    expect(useEditorStore.getState().buffers.k).toMatchObject({ conflict: changed, content: 'mine', lastStat: { mtime: 1, size: 4 } })
+    useEditorStore.getState().setConflict('k', null)
+    expect(useEditorStore.getState().buffers.k.conflict).toBeUndefined()
+  })
+
+  it('setBaseline moves only the baseline', () => {
+    useEditorStore.getState().updateContent('k', 'mine')
+    useEditorStore.getState().setBaseline('k', { mtime: 9, size: 9, stamp: 's' })
+    expect(useEditorStore.getState().buffers.k).toMatchObject({ lastStat: { mtime: 9, size: 9, stamp: 's' }, content: 'mine', savedContent: 'base', isDirty: true })
+  })
+
+  it('markSaved and reloadBuffer clear the conflict; renameBuffer carries it', () => {
+    useEditorStore.getState().setConflict('k', changed)
+    useEditorStore.getState().renameBuffer('k', 'k2')
+    expect(useEditorStore.getState().buffers.k2.conflict).toEqual(changed)
+    useEditorStore.getState().markSaved('k2', { mtime: 3, size: 4 })
+    expect(useEditorStore.getState().buffers.k2.conflict).toBeUndefined()
+    useEditorStore.getState().setConflict('k2', changed)
+    useEditorStore.getState().reloadBuffer('k2', 'new')
+    expect(useEditorStore.getState().buffers.k2.conflict).toBeUndefined()
+  })
+
+  it('ignores a buffer that is gone', () => {
+    useEditorStore.getState().setConflict('nope', changed)
+    useEditorStore.getState().setBaseline('nope', { mtime: 1, size: 1 })
+    expect(useEditorStore.getState().buffers.nope).toBeUndefined()
+  })
+})

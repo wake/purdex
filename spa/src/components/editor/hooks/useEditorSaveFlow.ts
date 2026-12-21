@@ -8,7 +8,8 @@ import { useEditorStore } from '../../../stores/useEditorStore'
 import { useTabStore } from '../../../stores/useTabStore'
 import { useUndoToast } from '../../../stores/useUndoToast'
 import { usePlaceholderFilesStore } from '../../../stores/usePlaceholderFilesStore'
-import { getFsBackend, supportsSafeWrite, type FileMeta, type FsBackend } from '../../../lib/fs-backend'
+import { getFsBackend, type FileMeta } from '../../../lib/fs-backend'
+import { writeAndBaseline } from '../../../lib/guarded-write'
 import { enqueueFileJob, type FileJobContext } from '../../../lib/editor-file-queue'
 import { withTimeout, FS_TIMEOUT_MS } from '../../../lib/with-timeout'
 import { bufferKey } from '../../../lib/editor-buffer-key'
@@ -21,26 +22,6 @@ import { fileName, isInvalidRename } from '../editor-pane-naming'
 import type { RenamePopoverControls } from './useRenamePopoverState'
 import type { FileSource } from '../../../types/fs'
 import type { UntitledDocumentState } from '../../../types/tab'
-
-/**
- * The write's response is the new baseline; without one, a best-effort stat.
- *
- * A successful write means the bytes are on disk, so a failed stat (flaky link,
- * host just removed) must NOT be reported as a failed save. `undefined` makes
- * `markSaved` keep mtime and size and drop the stamp and hash it can no longer vouch for.
- */
-async function writeAndBaseline(backend: FsBackend, path: string, bytes: Uint8Array): Promise<FileMeta | undefined> {
-  const meta = await withTimeout(FS_TIMEOUT_MS, (signal) => supportsSafeWrite(backend)
-    ? backend.writeWithMeta(path, bytes, { signal })
-    : backend.write(path, bytes).then(() => null))
-  if (meta) return meta
-  try {
-    const stat = await withTimeout(FS_TIMEOUT_MS, () => backend.stat(path))
-    return { mtime: stat.mtime, size: stat.size }
-  } catch {
-    return undefined
-  }
-}
 
 export interface EditorSaveFlowArgs {
   key: string

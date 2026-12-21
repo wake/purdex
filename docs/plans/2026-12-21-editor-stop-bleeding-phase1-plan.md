@@ -114,3 +114,23 @@ daemon 自己把父目錄改名、同時又在寫裡面的檔案：不另加父�
 - 1a3：#4050 已合併（`dd7fd26af`）。
 - 1a4：#4051 已合併（`9a512d7d1`）。1a 四張隨 795 上線。
 - 1b1 超過上限拆兩張：1b1a #4058（安全讀寫與基準）、1b1b（排隊、逾時、訊息）。
+
+## 暫停時的狀態（2026-12-21，使用者指示關閉所有 member）
+
+- 1b1a：#4058 已合併（`cef55a71d`）。
+- 1b1b：#4059 已 ready（head `71189965f`），由 lead 接手併 main、重跑、合併。lead 的條件：spec §5.2 的已知限制補一條「改名回應遺失時，時間與大小都相同的無關檔案會被誤認成改名結果；1b2 送 `expect` 後消失」。
+- **1b2a：分支 `editor-safe-write-1b2a`（疊在 1b1b 的 `71189965f` 上），只有 WIP commit。** 實作的 subagent 中途因登入失效停止，沒有回報：store 的 `conflict`、`lib/guarded-write.ts`、`lib/editor-reconcile.ts` 與測試已有草稿，**沒有審過，也不確定測試會過**。還沒做：`EditorConflictBanner`、`EditorPane` 換掉外部變更 effect、文案、`TabContent` 切分頁測試、⌘Z 能否救回重新載入的證據。接手先讀 WIP diff、跑它的兩個測試檔，再往下做。
+
+### 1b2b 另外要做的（除了上面 PR 1b2 列的）
+
+- 測試：改名結果不明，新路徑上是別人的檔案、mtime 與 size 都和基準相同、內容不同 → 下一次存檔帶 `expect` → 收到 `changed`，不覆寫（lead 對 #4059 B3 的條件）。
+- 寫入成功但事後 stat 失敗時，基準的 mtime、size 是舊的；接著改名回應遺失，`renamedAnyway` 會判成沒改成，下一次存檔重建舊路徑。基準不可信時改用雜湊，或提示重新載入。要有測試。
+
+### 第 1 期之後
+
+- 確認編輯器分頁收合 diff 時有沒有「TextModel got disposed before DiffEditorWidget model got reset」。有的話把避開的做法（`onMount` 先 `setModel(null)` 再 dispose 兩個模型，見 `components/git-review/FileDiff.tsx`、#4049）收進 `DiffView`，兩邊共用，props 不變。
+- 第 2 期 merged 後：回報整體狀況，附給使用者看的白話說明（修了什麼、橫幅何時出現、四顆按鈕各做什麼）。
+
+### 跑測試的注意
+
+- 同一個 `pdx test` task 後送的會取代先送的：受影響測試與十個守門測試合成一個 `spa-related`，或接續跑。
