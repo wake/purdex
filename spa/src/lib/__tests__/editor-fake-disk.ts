@@ -3,7 +3,9 @@
 import type { FileMeta, FsBackend, SupportsSafeWrite, WriteExpect } from '../fs-backend'
 
 export type DiskMode = 'new' | 'old' | 'plain'
-interface Entry { bytes: Uint8Array; version: number }
+/** `other`: put with a version of its own, so a different file that happens to share the time. */
+interface Entry { bytes: Uint8Array; version: number; other?: number }
+const stampOf = (e: Entry) => `s${e.version}${e.other ? `#${e.other}` : ''}`
 
 const enc = (s: string) => new TextEncoder().encode(s)
 const dec = (b: Uint8Array) => new TextDecoder().decode(b)
@@ -21,10 +23,10 @@ export function createFakeDisk(mode: DiskMode = 'new') {
 
   const metaOf = (e: Entry): FileMeta => ({
     size: e.bytes.length, mtime: e.version,
-    ...(mode === 'new' && { stamp: `s${e.version}`, sha256: `sha:${dec(e.bytes)}` }),
+    ...(mode === 'new' && { stamp: stampOf(e), sha256: `sha:${dec(e.bytes)}` }),
   })
   const get = (path: string) => { const e = files.get(path); if (!e) throw notFound(); return e }
-  const put = (path: string, bytes: Uint8Array, version = ++clock) => { files.set(path, { bytes, version }) }
+  const put = (path: string, bytes: Uint8Array, version = ++clock, explicit = false) => { files.set(path, { bytes, version, ...(explicit && { other: ++clock }) }) }
 
   const backend = {
     id: 'fake', label: 'fake', available: () => true,
@@ -32,7 +34,7 @@ export function createFakeDisk(mode: DiskMode = 'new') {
       calls.push('stat'); await hooks.stat?.()
       if (failures.stat) throw failures.stat
       const e = get(path)
-      return { isFile: true, isDirectory: false, size: e.bytes.length, mtime: e.version, ...(mode === 'new' && { stamp: `s${e.version}` }) }
+      return { isFile: true, isDirectory: false, size: e.bytes.length, mtime: e.version, ...(mode === 'new' && { stamp: stampOf(e) }) }
     },
     async read(path: string) { calls.push('read'); await hooks.read?.(); if (failures.read) throw failures.read; return get(path).bytes },
     async write(path: string, bytes: Uint8Array) { calls.push('write'); await hooks.write?.(); writes.push({ path, text: dec(bytes) }); put(path, bytes) },
@@ -65,7 +67,7 @@ export function createFakeDisk(mode: DiskMode = 'new') {
 
   return {
     backend, calls, writes, hooks, failures,
-    set: (path: string, text: string, version?: number) => put(path, enc(text), version),
+    set: (path: string, text: string, version?: number) => put(path, enc(text), version ?? ++clock, version !== undefined),
     move: (from: string, to: string) => { files.set(to, get(from)); files.delete(from) },
     setBytes: (path: string, bytes: Uint8Array) => put(path, bytes),
     remove: (path: string) => { files.delete(path) },

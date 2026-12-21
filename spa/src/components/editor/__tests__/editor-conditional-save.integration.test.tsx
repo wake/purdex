@@ -1,6 +1,6 @@
 // The ordinary save is conditional too: it writes only over the version it was based on (spec 5.2, step 4 and "already known limits").
 // Real TabContent / EditorPane / stores / reconcile; only Monaco, the status bar, DiffView and the FS are replaced.
-import { act, render, waitFor, cleanup, screen } from '@testing-library/react'
+import { act, render, waitFor, cleanup, screen, fireEvent } from '@testing-library/react'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { TabContent } from '../../TabContent'
 import { EditorPane } from '../EditorPane'
@@ -223,5 +223,84 @@ describe.each<DiskMode>(['new', 'plain'])('a save whose answer was lost (%s)', (
     type('third')
     await leaveAndReturn()
     await waitFor(() => expect(banner()?.dataset.conflict).toBe('changed'))
+  })
+})
+
+const NEW = '/w/b.txt'
+const newKey = bufferKey(SRC, NEW)
+const lost = () => Object.assign(new TypeError('Failed to fetch'))
+
+/** Renames a.txt to b.txt in the popover; `rename` is what the host does with it. */
+async function renameWith(disk: ReturnType<typeof createFakeDisk>, rename: () => void) {
+  disk.backend.rename = async () => { rename(); throw lost() }
+  fireEvent.doubleClick(screen.getByText('a.txt'))
+  fireEvent.change(screen.getByDisplayValue('a.txt'), { target: { value: 'b.txt' } })
+  await act(async () => { fireEvent.keyDown(screen.getByDisplayValue('b.txt'), { key: 'Enter' }) })
+  await waitFor(() => expect(disk.backend.rename).toBeDefined())
+  await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+}
+
+describe.each<DiskMode>(['new', 'plain'])('a rename whose answer was lost and which lands late (%s)', (mode) => {
+  it('a save at the old path does not put the file back: the banner says deleted', async () => {
+    const disk = await open(mode)
+    await renameWith(disk, () => {}) // not done yet when the answer is looked for
+    expect(buf()).toBeDefined()
+    disk.move(P, NEW)
+    await save()
+    expect(disk.text(P)).toBeUndefined()
+    await waitFor(() => expect(banner()?.dataset.conflict).toBe('deleted'))
+  })
+
+  it('saved first and renamed after: coming back says deleted, the old path stays empty and the new one has the save', async () => {
+    const disk = await open(mode)
+    await renameWith(disk, () => {})
+    await save()
+    expect(disk.text(P)).toBe(MINE)
+    disk.move(P, NEW)
+    await leaveAndReturn()
+    await waitFor(() => expect(banner()?.dataset.conflict).toBe('deleted'))
+    expect(disk.text(P)).toBeUndefined()
+    expect(disk.text(NEW)).toBe(MINE)
+  })
+})
+
+describe('a rename taken for done on a stamp that proves nothing', () => {
+  it('another file at the new name with the baseline time and size: the buffer moves, and the save does not overwrite it', async () => {
+    const disk = await open('new')
+    const base = disk.meta(P)
+    await renameWith(disk, () => { disk.remove(P); disk.set(NEW, 'other!!', base.mtime) })
+    await waitFor(() => expect(useEditorStore.getState().buffers[newKey]).toBeDefined())
+    await save()
+    expect(disk.text(NEW)).toBe('other!!')
+    await waitFor(() => expect(banner()?.dataset.conflict).toBe('changed'))
+  })
+})
+
+describe('a write whose stat failed afterwards (old host)', () => {
+  /** Saved once and the look at the result failed: the baseline is the stale time and size. Then more typing. */
+  async function staleBaseline() {
+    const disk = await open('old')
+    let stats = 0
+    disk.hooks.stat = () => { if (++stats === 2) { disk.hooks.stat = undefined; throw Object.assign(new Error('boom'), { status: 500 }) } }
+    await save()
+    expect(disk.text(P)).toBe(MINE)
+    type('more')
+    return disk
+  }
+
+  it('the next save is not taken for a conflict: it settles the baseline and sends again', async () => {
+    const disk = await staleBaseline()
+    await save()
+    expect(disk.text(P)).toBe('more')
+    expect(banner()).toBeNull()
+    expect(buf()).toMatchObject({ isDirty: false })
+  })
+
+  it('and a rename that landed unseen does not let the save put the old path back', async () => {
+    const disk = await staleBaseline()
+    await renameWith(disk, () => disk.move(P, NEW))
+    await save()
+    expect(disk.text(P)).toBeUndefined()
+    await waitFor(() => expect(banner()?.dataset.conflict).toBe('deleted'))
   })
 })
