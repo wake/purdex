@@ -11,8 +11,10 @@ export interface FloatingPanelProps {
   width?: number
   testId?: string
   /** `'below'` (default): under the anchor, left edges aligned. `'right'`: beside
-   * it, bottom edges aligned — for a button at the bottom of a vertical bar. */
-  placement?: 'below' | 'right'
+   * it, bottom edges aligned — for a button at the bottom of a vertical bar.
+   * `'above'`: over it, left edges aligned, bottom edge just above the anchor's top
+   * — for a button on a bottom status row. */
+  placement?: 'below' | 'right' | 'above'
   children: ReactNode
 }
 
@@ -127,9 +129,30 @@ export function FloatingPanel({ title, anchorRef, onClose, width = 320, testId =
     applyPos(left, top)
   }
 
+  /** `'above'` is bounded by the room between the title bar and the anchor's top. */
+  const aboveMaxHeight = () => {
+    const a = anchorRef.current?.getBoundingClientRect()
+    return Math.max(0, (a ? a.top - PADDING : window.innerHeight - PADDING) - topInset)
+  }
+
+  // Over the anchor, the panel's bottom edge `PADDING` above the anchor's top, left edges
+  // aligned. Same measure-then-place as `placeRight`: set `maxHeight` first so a short window
+  // limits the height (the body scrolls), then end the panel at the anchor.
+  const placeAbove = () => {
+    const el = panelRef.current
+    if (el) el.style.maxHeight = `${aboveMaxHeight()}px`
+    const h = el ? el.getBoundingClientRect().height : 0
+    const a = anchorRef.current?.getBoundingClientRect()
+    let left = a ? a.left : PADDING
+    let top = a ? a.top - PADDING - h : topInset
+    left = Math.max(PADDING, Math.min(left, window.innerWidth - width - PADDING))
+    top = Math.max(topInset, Math.min(top, window.innerHeight - PADDING - h))
+    applyPos(left, top)
+  }
+
   // Used for the initial placement and to re-anchor on scroll/resize (and, for
-  // `'right'`, on a content-height change) while the panel hasn't been dragged.
-  const place = placement === 'right' ? placeRight : placeBelow
+  // `'right'`/`'above'`, on a content-height change) while the panel hasn't been dragged.
+  const place = placement === 'right' ? placeRight : placement === 'above' ? placeAbove : placeBelow
 
   // Initial position. Runs once per mount (a fresh instance every time the caller
   // re-opens the panel). `'right'` also re-places whenever the panel's own height
@@ -137,7 +160,7 @@ export function FloatingPanel({ title, anchorRef, onClose, width = 320, testId =
   useLayoutEffect(() => {
     place()
     const el = panelRef.current
-    if (placement !== 'right' || !el || typeof ResizeObserver === 'undefined') return
+    if (placement === 'below' || !el || typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(() => { if (!draggedRef.current) place() })
     ro.observe(el)
     return () => ro.disconnect()
@@ -248,7 +271,7 @@ export function FloatingPanel({ title, anchorRef, onClose, width = 320, testId =
         width,
         zIndex: Z_INDEX,
         // Mirrors the imperative value, so a re-render doesn't swap it for the other formula.
-        maxHeight: placement === 'right' && !draggedRef.current ? rightMaxHeight() : window.innerHeight - posRef.current.top - PADDING,
+        maxHeight: draggedRef.current || placement === 'below' ? window.innerHeight - posRef.current.top - PADDING : placement === 'right' ? rightMaxHeight() : aboveMaxHeight(),
         // Otherwise the panel sits inside the Electron title bar's OS drag
         // region and can neither be dragged nor have its × clicked (see `TitleBar.tsx`).
         WebkitAppRegion: 'no-drag',
