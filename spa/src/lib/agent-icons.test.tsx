@@ -8,6 +8,13 @@ vi.mock('@lobehub/icons-static-svg/icons/opencode.svg?react', () => ({
   ),
 }))
 
+vi.mock('@lobehub/icons-static-svg/icons/gemini.svg?react', () => ({
+  default: (props: import('react').SVGProps<SVGSVGElement>) => <svg data-testid="gemini-svg-marker" {...props} />,
+}))
+vi.mock('@lobehub/icons-static-svg/icons/grok.svg?react', () => ({
+  default: (props: import('react').SVGProps<SVGSVGElement>) => <svg data-testid="grok-svg-marker" {...props} />,
+}))
+
 describe('getAgentIcon', () => {
   it('returns bot variant for cc when ccVariant=bot', () => {
     expect(getAgentIcon('cc', { ccVariant: 'bot', codexVariant: 'openai' })).toBe(CC_ICON_VARIANTS.bot)
@@ -71,8 +78,15 @@ describe('getAgentIcon', () => {
     expect(withStar).toBe(CODEX_ICON_VARIANTS.codex)
   })
 
+  it.each(['gemini', 'grok'])('returns the brand logo for %s whatever the variants', (type) => {
+    const Icon = getAgentIcon(type, { ccVariant: 'bot', codexVariant: 'openai' })
+    expect(Icon).toBe(getAgentIcon(type, { ccVariant: 'star', codexVariant: 'codex' }))
+    const { container } = render(Icon ? <Icon size={16} /> : null)
+    expect(container.querySelector(`[data-testid="${type}-svg-marker"]`)).toBeTruthy()
+  })
+
   it('returns undefined for unknown agent types', () => {
-    expect(getAgentIcon('gemini', { ccVariant: 'bot', codexVariant: 'openai' })).toBeUndefined()
+    expect(getAgentIcon('zed', { ccVariant: 'bot', codexVariant: 'openai' })).toBeUndefined()
     expect(getAgentIcon('', { ccVariant: 'bot', codexVariant: 'openai' })).toBeUndefined()
   })
 })

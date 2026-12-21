@@ -28,8 +28,8 @@ const (
 // Fetch asks the provider with it.
 type Source interface {
 	Provider() string
-	Account() (Identity, error) // who is logged in now; sends nothing; ErrNoLogin, any other error means it cannot tell
-	Credential(ctx context.Context) (Cred, error)
+	Account() (Identity, error)                         // who is logged in now; sends nothing; ErrNoLogin, any other error means it cannot tell
+	Credential(ctx context.Context) (Cred, error)       // with ErrExpired the Cred holds the Fingerprint and nothing else
 	Fetch(ctx context.Context, c Cred) (Reading, error) // *HTTPError or another error; the reading has no AccountID
 }
 
@@ -54,6 +54,11 @@ type Cred struct {
 func newCred(token string, id Identity, plan string, extra map[string]string) Cred {
 	sum := sha256.Sum256([]byte(token))
 	return Cred{Token: token, Fingerprint: hex.EncodeToString(sum[:])[:16], Identity: id, Plan: plan, extra: extra}
+}
+
+// expired says which token has passed its own date, without handing it out.
+func expired(token string) (Cred, error) {
+	return Cred{Fingerprint: newCred(token, Identity{}, "", nil).Fingerprint}, ErrExpired
 }
 
 func (Cred) String() string               { return "[redacted]" }
@@ -113,4 +118,5 @@ func parseRetryAfter(h string, now time.Time) (time.Duration, bool) {
 const (
 	ClaudeBaseURL = "https://api.anthropic.com"
 	CodexBaseURL  = "https://chatgpt.com"
+	GrokBaseURL   = "https://cli-chat-proxy.grok.com"
 )

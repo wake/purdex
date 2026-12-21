@@ -56,6 +56,9 @@ func (f *fakeSource) Credential(context.Context) (quota.Cred, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.credErr != nil {
+		if errors.Is(f.credErr, quota.ErrExpired) {
+			return quota.Cred{Fingerprint: f.token}, f.credErr
+		}
 		return quota.Cred{}, f.credErr
 	}
 	return quota.Cred{Token: f.token, Fingerprint: f.token, Identity: f.id}, nil
@@ -349,7 +352,7 @@ func TestLoginStatesFromTheCredential(t *testing.T) {
 	for _, c := range []struct {
 		err   error
 		state string
-	}{{quota.ErrExpired, "login_expired"}, {quota.ErrAPIKey, "api_key"}} {
+	}{{quota.ErrExpired, "login_stale"}, {quota.ErrAPIKey, "api_key"}} {
 		f.set(func() { f.credErr = c.err })
 		e.round()
 		assert.Equal(t, c.state, e.stored("codex", "A").State)
@@ -366,7 +369,8 @@ func TestLoginStatesFromTheCredential(t *testing.T) {
 	assert.Equal(t, "ok", e.stored("codex", "A").State)
 }
 
-func TestLoginExpiredKeepsTheWindows(t *testing.T) {
+// The stored expiry has passed and nobody asked the server: the login is waiting for its CLI, not refused.
+func TestStaleLoginKeepsTheWindowsAndRecovers(t *testing.T) {
 	f := newFake("claude", "A", "tok")
 	e := pollEnv(t, f)
 	e.hit(t, "")
@@ -376,8 +380,37 @@ func TestLoginExpiredKeepsTheWindows(t *testing.T) {
 	e.hit(t, "")
 	e.round()
 	r := e.stored("claude", "A")
-	assert.Equal(t, "login_expired", r.State)
+	assert.Equal(t, "login_stale", r.State)
 	assert.Equal(t, 10.0, pct(r, "5h"))
+	assert.EqualValues(t, 1, f.fetches.Load(), "an expired token is not sent")
+
+	f.set(func() { f.credErr, f.token = nil, "renewed" })
+	e.advance(minGap)
+	e.hit(t, "")
+	e.round()
+	assert.Equal(t, "ok", e.stored("claude", "A").State)
+}
+
+// A refused token whose stored expiry then passes too is still refused: waiting for the CLI would hide it.
+func TestRefusedLoginDoesNotTurnStale(t *testing.T) {
+	f := newFake("claude", "A", "tok")
+	f.onFetch = failing(401, 0, false)
+	e := pollEnv(t, f)
+	e.hit(t, "")
+	e.round()
+	require.Equal(t, "login_expired", e.stored("claude", "A").State)
+	f.set(func() { f.credErr = quota.ErrExpired })
+	e.advance(minGap)
+	e.hit(t, "")
+	e.round()
+	assert.Equal(t, "login_expired", e.stored("claude", "A").State)
+
+	f.set(func() { f.token = "newer" }) // renewed since, and expired before anyone looked: nobody has refused this one
+	e.advance(minGap)
+	e.hit(t, "")
+	e.round()
+	assert.Equal(t, "login_stale", e.stored("claude", "A").State)
+	assert.EqualValues(t, 1, f.fetches.Load())
 }
 
 // A login that cannot be read is said, in the reading and once in the log; the numbers and their time stay.
@@ -538,7 +571,7 @@ func TestFailuresAreLoggedByClass(t *testing.T) {
 		{fetch: &quota.HTTPError{Status: 500}, want: "codex: error (http 500)"},
 		{fetch: errors.New("timeout"), want: "codex: error (timeout)"},
 		{fetch: &quota.HTTPError{Status: 429}, want: "codex: rate_limited (http 429)"},
-		{cred: quota.ErrExpired, want: "codex: login_expired (login expired)"},
+		{cred: quota.ErrExpired, want: "codex: login_stale (login expired)"},
 		{acct: errors.New("quota: cannot read the codex login"), want: "codex: login_unreadable (cannot read the codex login)"},
 		{fetch: &quota.HTTPError{Status: 401}, want: "codex: login_expired (http 401)"},
 	} {
@@ -798,67 +831,98 @@ func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(
 func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
 
 // The login token and what the provider says back never leave the poller: not in GET, the event, quota.db (nor its WAL) or the log.
+// Every source meets every kind of answer in its own environment, and its fake server must have been asked.
 func TestNothingSecretLeaksOutOfThePoller(t *testing.T) {
 	const secret = "sentinel-token-9f3a"
-	var mode atomic.Value
-	mode.Store("ok")
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch mode.Load().(string) {
-		case "ok":
-			fmt.Fprintf(w, `{"five_hour":{"utilization":5,"resets_at":1766900000},"echo":%q,"seven_day":{"utilization":"%s"}}`, secret, secret)
-		case "401":
-			w.WriteHeader(401)
-			fmt.Fprint(w, "bad token "+secret)
-		case "429":
-			w.Header().Set("Retry-After", "0")
-			w.WriteHeader(429)
-			fmt.Fprint(w, "slow down "+secret)
-		default:
-			fmt.Fprint(w, "<html>"+secret)
-		}
-	}))
-	defer srv.Close()
-	var logs syncBuf
-	log.SetOutput(&logs)
-	defer log.SetOutput(os.Stderr)
-
-	home, dir := t.TempDir(), t.TempDir()
-	login(t, home, uuidA)
-	require.NoError(t, os.MkdirAll(filepath.Join(home, ".claude"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(home, ".claude", ".credentials.json"),
-		[]byte(fmt.Sprintf(`{"claudeAiOauth":{"accessToken":%q,"expiresAt":%d}}`, secret, time.Now().Add(24*time.Hour).UnixMilli())), 0o600))
-	src := quota.NewClaude(home, filepath.Join(home, ".claude"), "", nil)
-	src.BaseURL = srv.URL
-	e := newEnvAt(t, home, dir, src)
-	sub := e.c.Events.AddTestSubscriber()
-	defer e.c.Events.RemoveTestSubscriber(sub)
-
-	var seen []string
-	collect := func() {
-		for len(sub.SendCh()) > 0 {
-			seen = append(seen, string(<-sub.SendCh()))
-		}
-		for _, f := range []string{"quota.db", "quota.db-wal", "quota.db-shm"} {
-			if b, err := os.ReadFile(filepath.Join(dir, f)); err == nil {
-				seen = append(seen, string(b))
-			}
-		}
+	okBody := map[string]string{
+		"claude": fmt.Sprintf(`{"five_hour":{"utilization":5,"resets_at":1766900000},"echo":%q,"seven_day":{"utilization":"%s"}}`, secret, secret),
+		"codex":  fmt.Sprintf(`{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":5,"limit_window_seconds":18000}},"echo":%q}`, secret),
+		"grok":   fmt.Sprintf(`{"creditUsagePercent":5,"subscriptionTier":"SUBSCRIPTION_TIER_PRO","echo":%q}`, secret),
 	}
-	for _, md := range []string{"ok", "401", "429", "garbage"} {
-		mode.Store(md)
-		e.advance(20 * time.Minute)
-		e.hit(t, "")
-		e.round()
-		body, err := json.Marshal(e.hit(t, ""))
-		require.NoError(t, err)
-		seen = append(seen, string(body))
-		collect()
+	setup := map[string]func(t *testing.T, home, url string) quota.Source{
+		"claude": func(t *testing.T, home, url string) quota.Source {
+			login(t, home, uuidA)
+			require.NoError(t, os.MkdirAll(filepath.Join(home, ".claude"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(home, ".claude", ".credentials.json"),
+				[]byte(fmt.Sprintf(`{"claudeAiOauth":{"accessToken":%q,"expiresAt":%d}}`, secret, time.Now().Add(24*time.Hour).UnixMilli())), 0o600))
+			src := quota.NewClaude(home, filepath.Join(home, ".claude"), "", nil)
+			src.BaseURL = url
+			return src
+		},
+		"codex": func(t *testing.T, home, url string) quota.Source {
+			require.NoError(t, os.MkdirAll(filepath.Join(home, ".codex"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(home, ".codex", "auth.json"),
+				[]byte(fmt.Sprintf(`{"tokens":{"access_token":%q,"account_id":"acct-leak"}}`, secret)), 0o600))
+			src := quota.NewCodex(filepath.Join(home, ".codex"), "h")
+			src.BaseURL = url
+			return src
+		},
+		"grok": func(t *testing.T, home, url string) quota.Source {
+			require.NoError(t, os.MkdirAll(filepath.Join(home, ".grok"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(home, ".grok", "auth.json"),
+				[]byte(fmt.Sprintf(`{"https://auth.x.ai":{"key":%q,"user_id":"u-leak","team_id":"t-leak","email":"leak@example.com"}}`, secret)), 0o600))
+			src := quota.NewGrok(filepath.Join(home, ".grok"), "h")
+			src.BaseURL = url
+			return src
+		},
 	}
-	require.NoError(t, e.m.Stop(context.Background()))
-	require.NoError(t, e.m.Close())
-	collect()
-	seen = append(seen, logs.String())
-	for i, s := range seen {
-		assert.False(t, strings.Contains(s, secret), "item %d holds the token", i)
+	for _, prov := range []string{"claude", "codex", "grok"} {
+		for _, md := range []string{"ok", "401", "429", "garbage"} {
+			t.Run(prov+"/"+md, func(t *testing.T) {
+				var asked atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					asked.Add(1)
+					switch md {
+					case "ok":
+						fmt.Fprint(w, okBody[prov])
+					case "401":
+						w.WriteHeader(401)
+						fmt.Fprint(w, "bad token "+secret)
+					case "429":
+						w.Header().Set("Retry-After", "0")
+						w.WriteHeader(429)
+						fmt.Fprint(w, "slow down "+secret)
+					default:
+						fmt.Fprint(w, "<html>"+secret)
+					}
+				}))
+				defer srv.Close()
+				var logs syncBuf
+				log.SetOutput(&logs)
+				defer log.SetOutput(os.Stderr)
+
+				home, dir := t.TempDir(), t.TempDir()
+				e := newEnvAt(t, home, dir, setup[prov](t, home, srv.URL))
+				sub := e.c.Events.AddTestSubscriber()
+				defer e.c.Events.RemoveTestSubscriber(sub)
+
+				var seen []string
+				collect := func() {
+					for len(sub.SendCh()) > 0 {
+						seen = append(seen, string(<-sub.SendCh()))
+					}
+					for _, f := range []string{"quota.db", "quota.db-wal", "quota.db-shm"} {
+						if b, err := os.ReadFile(filepath.Join(dir, f)); err == nil {
+							seen = append(seen, string(b))
+						}
+					}
+				}
+				e.advance(20 * time.Minute)
+				e.hit(t, "")
+				e.round()
+				body, err := json.Marshal(e.hit(t, ""))
+				require.NoError(t, err)
+				seen = append(seen, string(body))
+				collect()
+				require.NoError(t, e.m.Stop(context.Background()))
+				require.NoError(t, e.m.Close())
+				collect()
+				seen = append(seen, logs.String())
+				assert.GreaterOrEqual(t, asked.Load(), int32(1), "the fake server was never asked: the cell tests nothing")
+				for i, s := range seen {
+					assert.False(t, strings.Contains(s, secret), "item %d holds the token", i)
+				}
+			})
+		}
 	}
 }

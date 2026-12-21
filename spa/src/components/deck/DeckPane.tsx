@@ -82,7 +82,7 @@ export function DeckPane({ paneId, conversation, isActive, isFocusTarget, onSwit
   } else {
     const { hostId, sessionId, entry } = conversation
     body = (
-      <SessionPanelSplit paneKey={paneId} binding={binding} turns={entry.doc.turns} active={isActive && isFocusTarget} visible={isActive} status={entry.doc.header?.status ?? 'unknown'}>
+      <SessionPanelSplit paneKey={paneId} binding={binding} turns={entry.doc.turns} active={isActive && isFocusTarget} visible={isActive} status={entry.doc.header?.status ?? 'unknown'} capabilities={entry.doc.capabilities ?? undefined}>
         <DeckView key={sessionId} paneId={paneId} hostId={hostId} sessionId={sessionId} entry={entry}
           onSwitchToTerminal={onSwitchToTerminal} footer={footer} onOpenPanel={onOpenPanel} live={live} tail={tail} seat={seat} />
       </SessionPanelSplit>

@@ -19,6 +19,7 @@ import { retireStaleSessions } from '../../lib/conversations/pane-release'
 import { retiringInFlight, sendQueueFor, subscribeRetiring, type QueueEntry } from '../../lib/conversations/send-queue'
 import { registerWorkerLease, workerAdapter } from '../../lib/conversations/worker-adapter'
 import { runningToolName, workerBackground } from '../../lib/nex/worker-live'
+import { reviewWritesInFlight, subscribeReviewSend } from '../../lib/git-review/send-review'
 import { workerInfoText } from '../../lib/nex/worker-info'
 import { DeckPane } from '../deck/DeckPane'
 import { ChatPane } from '../deck/ChatPane'
@@ -80,7 +81,9 @@ export default function WorkerDeckPane({ hostId, executionId, isActive, isFocusT
   const queueEntries = useSyncExternalStore(queue ? queue.subscribe : noSubscribe, queue ? queue.entries : () => NO_ENTRIES)
   // A queue the pane left behind (the session moved on) is retired but its request in flight still runs: it counts until it has answered (#2659).
   const retiringWrites = useSyncExternalStore(subscribeRetiring, () => retiringInFlight(`${paneId}|`))
-  const queueWrite = retiringWrites > 0 || queueEntries.some((e) => e.state === 'undo' || e.state === 'sending')
+  // A review send writes to the same worker straight through its port, keyed by pane like the retiring queues above.
+  const reviewWrites = useSyncExternalStore(subscribeReviewSend, () => reviewWritesInFlight(paneId))
+  const queueWrite = retiringWrites > 0 || reviewWrites > 0 || queueEntries.some((e) => e.state === 'undo' || e.state === 'sending')
   const queueWriteRef = useRef(queueWrite)
   useLayoutEffect(() => { queueWriteRef.current = queueWrite })
   const handoff = useWorkerHandoff({ hostId, executionId, tabId, paneId, from, lease, st, problem, actionPending: queueWrite })

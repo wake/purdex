@@ -12,6 +12,8 @@ import { clearAllDrafts } from '../../lib/conversations/draft-memory'
 import { clearAllWorkerDrafts, readWorkerDraft } from '../../lib/nex/worker-draft-memory'
 import { clearAllPermissionCards } from '../../lib/nex/permission-card-memory'
 import WorkerDeckPane from './WorkerDeckPane'
+import { sendReview } from '../../lib/git-review/send-review'
+import { useReviewCommentsStore } from '../../stores/useReviewCommentsStore'
 import { emptyDoc } from '../../lib/conversations/model'
 import { clearAllPanels } from '../../lib/conversations/panel-memory'
 import type { ConversationItem, Turn } from '../../lib/conversations/types'
@@ -806,6 +808,25 @@ describe('WorkerDeckPane', () => {
     expect(screen.getByTestId('worker-deck-exit')).toBeDisabled() // the new session's queue is empty, the old request still runs
     expect(getTakeToTerminal('p-w')).toMatchObject({ busy: true })
     await act(async () => { answer({}); await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByTestId('worker-deck-exit')).not.toBeDisabled()
+    expect(getTakeToTerminal('p-w')).toMatchObject({ busy: false })
+  })
+
+  it('a review send in flight holds 退出 and 帶回終端機 like a queued message, and lets go when it has answered', async () => {
+    let answer: (v: unknown) => void = () => {}
+    vi.mocked(api.sendMessage).mockReset().mockImplementation(() => new Promise((r) => { answer = r }) as never)
+    seed(summary({ state: 'idle' }))
+    render(ui())
+    const id = useReviewCommentsStore.getState().open(SID, 'a.go', 1, 'q')
+    useReviewCommentsStore.getState().setDraft(SID, id, 'fix this')
+    useReviewCommentsStore.getState().save(SID, id)
+    expect(screen.getByTestId('worker-deck-exit')).not.toBeDisabled()
+    let done!: Promise<void>
+    await act(async () => { done = sendReview({ paneKey: 'p-w', hostId: H, sessionId: SID, lineOf: (c) => c.line }); await Promise.resolve() })
+    expect(api.sendMessage).toHaveBeenCalled()
+    expect(screen.getByTestId('worker-deck-exit')).toBeDisabled()
+    expect(getTakeToTerminal('p-w')).toMatchObject({ busy: true })
+    await act(async () => { answer({}); await done })
     expect(screen.getByTestId('worker-deck-exit')).not.toBeDisabled()
     expect(getTakeToTerminal('p-w')).toMatchObject({ busy: false })
   })

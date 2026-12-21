@@ -4,6 +4,7 @@
 import { useCallback, useEffect, type ReactNode } from 'react'
 import { closePanel, readPanel, usePanel } from '../../lib/conversations/panel-memory'
 import type { PanelTurn } from '../../lib/conversations/panel-resolve'
+import type { Capabilities } from '../../lib/conversations/types'
 import { SessionRightPanel } from './SessionRightPanel'
 import { SessionSplit } from './SessionSplit'
 
@@ -18,12 +19,14 @@ interface Props {
   visible: boolean
   /** The conversation's header status (the changes panel asks again when a turn stops running). */
   status: string
+  /** REQUIRED. The conversation's live capabilities (the input's source): whether a message can be sent. */
+  capabilities: Capabilities | undefined
   children: ReactNode
   /** Test hook: the container width instead of a measurement. */
   widthOverride?: number
 }
 
-export function SessionPanelSplit({ paneKey, binding, turns, active, visible, status, children, widthOverride }: Props) {
+export function SessionPanelSplit({ paneKey, binding, turns, active, visible, status, capabilities, children, widthOverride }: Props) {
   const state = usePanel(paneKey, binding)
   // A panel left over from another conversation (/clear, relay, rebuild) is never shown; it is dropped here, where it is seen
   // whether or not a panel is mounted (SessionSplit mounts it only while open).
@@ -34,7 +37,7 @@ export function SessionPanelSplit({ paneKey, binding, turns, active, visible, st
   const onClose = useCallback(() => closePanel(paneKey), [paneKey])
   return (
     <SessionSplit open={state !== undefined} panelKind={state?.content.kind} onClose={onClose} escActive={active} widthOverride={widthOverride}
-      panel={<SessionRightPanel paneKey={paneKey} binding={binding} turns={turns} active={active} visible={visible} status={status} />}>
+      panel={<SessionRightPanel paneKey={paneKey} binding={binding} turns={turns} active={active} visible={visible} status={status} capabilities={capabilities} />}>
       {children}
     </SessionSplit>
   )

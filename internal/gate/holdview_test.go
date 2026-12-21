@@ -59,6 +59,22 @@ func holdGate(t *testing.T) (*Gate, *holdsFake) {
 	return g, f
 }
 
+// anotherGate is a second gate process over g's directory: none of g's memory, but the test's clock, hold source and pressure. New
+// alone would read the memory pressure of the machine the test runs on.
+func anotherGate(g *Gate) *Gate {
+	g2 := New(g.Config())
+	g2.Now, g2.HoldFetch, g2.Pressure = g.Now, g.HoldFetch, g.Pressure
+	return g2
+}
+
+func TestHold_AnotherGateDoesNotReadTheRealHost(t *testing.T) {
+	g, _ := holdGate(t)
+	g.Pressure = peekOnly{Pressure{Level: 2}, true}
+	assert.Equal(t, "pressure", anotherGate(g).WouldWait(ClassHeavy).Reason)
+	g.Pressure = nil
+	assert.False(t, anotherGate(g).WouldWait(ClassHeavy).Wait)
+}
+
 func TestHold_HeavyWaitsForAnyHoldAndSaysWhich(t *testing.T) {
 	g, f := holdGate(t)
 	f.set(hold("hold-x", false, wire.HoldHeavy))
@@ -187,9 +203,7 @@ func TestHold_TheAnswerIsKeptFiveSecondsAcrossProcesses(t *testing.T) {
 	assert.EqualValues(t, 1, f.calls.Load(), "the same process asks once")
 
 	// another gate process: its own memory is empty, the file in the gate directory is what it reads
-	g2 := New(g.Config())
-	g2.Now = g.Now
-	g2.HoldFetch = f.fetch
+	g2 := anotherGate(g)
 	f.set() // the hold is gone, but nobody has looked since
 	assert.True(t, g2.WouldWait(ClassHeavy).Wait, "from the file")
 	assert.EqualValues(t, 1, f.calls.Load())
@@ -197,16 +211,12 @@ func TestHold_TheAnswerIsKeptFiveSecondsAcrossProcesses(t *testing.T) {
 	assert.NoError(t, err)
 
 	now = now.Add(holdTTL - time.Millisecond)
-	g3 := New(g.Config())
-	g3.Now = g.Now
-	g3.HoldFetch = f.fetch
+	g3 := anotherGate(g)
 	assert.True(t, g3.WouldWait(ClassHeavy).Wait, "still inside five seconds")
 	assert.EqualValues(t, 1, f.calls.Load())
 
 	now = now.Add(2 * time.Millisecond)
-	g4 := New(g.Config())
-	g4.Now = g.Now
-	g4.HoldFetch = f.fetch
+	g4 := anotherGate(g)
 	assert.False(t, g4.WouldWait(ClassHeavy).Wait, "after five seconds it asks again")
 	assert.EqualValues(t, 2, f.calls.Load())
 }
@@ -226,8 +236,7 @@ func TestHold_TheGateDirectoryIsMadeForTheCache(t *testing.T) {
 	g.SetConfig(func(c *Config) { c.Dir = dir })
 	f.set(hold("hold-x", false, wire.HoldHeavy))
 	require.True(t, g.WouldWait(ClassHeavy).Wait)
-	g2 := New(g.Config())
-	g2.HoldFetch = f.fetch
+	g2 := anotherGate(g)
 	require.True(t, g2.WouldWait(ClassHeavy).Wait)
 	assert.EqualValues(t, 1, f.calls.Load(), "the second process read the file")
 }

@@ -85,7 +85,7 @@ func (c *Codex) Credential(context.Context) (Cred, error) {
 	}
 	var claims struct{ Exp int64 }
 	if jwtClaims(a.Tokens.AccessToken, &claims) && claims.Exp > 0 && claims.Exp <= time.Now().Unix() {
-		return Cred{}, ErrExpired
+		return expired(a.Tokens.AccessToken)
 	}
 	return newCred(a.Tokens.AccessToken, c.identity(a), "", map[string]string{"account_id": a.Tokens.AccountID}), nil
 }
