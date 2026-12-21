@@ -38,6 +38,8 @@ type Module struct {
 	home       string // injected: tests never see the real home
 	now        func() time.Time
 	retryEvery time.Duration
+	pollEvery  time.Duration
+	sources    []quota.Source // fixed at construction, read-only after
 	core       *core.Core
 
 	mu        sync.Mutex // guards everything below; no file or database work is done under it; the readings are changed by the worker only
@@ -49,15 +51,27 @@ type Module struct {
 	lastWrite map[string]int64
 	last      map[string]lastSeen // session -> the windows it sent last
 	seq       uint64
+	lastGet   time.Time         // the last GET /api/quota: someone is watching
+	refresh   bool              // a GET asked for refresh=1; the poller takes it
+	announce  bool              // the logged-in account changed: announce even if no number did
+	cur       map[string]string // provider -> the account logged in when last asked, "" for no login
+
+	slots map[slotKey]*slot // the poller's alone once it runs
 
 	in   chan json.RawMessage // statusLine posts for the worker
+	kick chan struct{}        // the poller has something for the worker to write
+	wake chan struct{}        // the poller should look now
 	quit chan struct{}
 	done chan struct{}
+
+	pollCancel context.CancelFunc
+	pollDone   chan struct{}
 }
 
-// New returns the module for the given home directory.
-func New(home string) *Module {
-	return &Module{home: home, now: time.Now, retryEvery: retryEvery, in: make(chan json.RawMessage, queueLen)}
+// New returns the module for the given home directory; the sources are the logins it polls (none: statusLine readings only).
+func New(home string, sources ...quota.Source) *Module {
+	return &Module{home: home, now: time.Now, retryEvery: retryEvery, pollEvery: pollEvery, sources: sources, cur: map[string]string{},
+		in: make(chan json.RawMessage, queueLen), kick: make(chan struct{}, 1), wake: make(chan struct{}, 1)}
 }
 
 func (m *Module) Name() string           { return "quota" }
@@ -71,8 +85,11 @@ func (m *Module) Init(c *core.Core) error {
 	c.CfgMu.RUnlock()
 	st, err := OpenStore(filepath.Join(dataDir, "quota.db"))
 	var loaded []quota.Reading
+	var slots map[slotKey]*slot
 	if err == nil {
-		loaded, err = st.Readings()
+		if loaded, err = st.Readings(); err == nil {
+			slots, err = st.Slots()
+		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -86,7 +103,7 @@ func (m *Module) Init(c *core.Core) error {
 	}
 	m.store, m.ready, m.initErr = st, true, ""
 	m.readings, m.dirty, m.lastWrite = map[string]quota.Reading{}, map[string]bool{}, map[string]int64{}
-	m.last = map[string]lastSeen{}
+	m.last, m.slots = map[string]lastSeen{}, slots
 	for _, r := range loaded {
 		m.readings[r.Provider+"/"+r.AccountID] = r
 	}
@@ -111,6 +128,12 @@ func (m *Module) Start(context.Context) error {
 	}
 	m.quit, m.done = make(chan struct{}), make(chan struct{})
 	go m.work(m.quit, m.done)
+	if len(m.sources) > 0 {
+		var ctx context.Context
+		ctx, m.pollCancel = context.WithCancel(context.Background())
+		m.pollDone = make(chan struct{})
+		go m.poll(ctx, m.pollDone)
+	}
 	return nil
 }
 
@@ -124,6 +147,8 @@ func (m *Module) work(quit, done chan struct{}) {
 			return
 		case raw := <-m.in:
 			m.observe(raw)
+			m.drain()
+		case <-m.kick:
 			m.drain()
 		case <-t.C:
 			m.drain()
@@ -144,14 +169,19 @@ func (m *Module) finish() {
 	}
 }
 
-// Stop refuses new observations, waits for the worker, and takes and writes what is left. Close releases the store.
+// Stop refuses new observations, cancels and waits for the poller (a request in flight is cancelled with it), then waits for the
+// worker and takes and writes what is left. Close releases the store.
 func (m *Module) Stop(context.Context) error {
 	m.mu.Lock()
-	wasReady, quit, done := m.ready, m.quit, m.done
-	m.ready, m.quit, m.done = false, nil, nil
+	wasReady, quit, done, cancel, pollDone := m.ready, m.quit, m.done, m.pollCancel, m.pollDone
+	m.ready, m.quit, m.done, m.pollCancel, m.pollDone = false, nil, nil, nil, nil
 	m.mu.Unlock()
 	if !wasReady {
 		return nil
+	}
+	if cancel != nil {
+		cancel()
+		<-pollDone
 	}
 	if quit != nil {
 		close(quit)
@@ -284,7 +314,8 @@ func (m *Module) remember(sessionID, sig string) {
 func (m *Module) drain() {
 	m.mu.Lock()
 	var batch []quota.Reading
-	visible := false
+	visible := m.announce
+	m.announce = false
 	for k, vis := range m.dirty {
 		batch = append(batch, m.readings[k])
 		visible = visible || vis

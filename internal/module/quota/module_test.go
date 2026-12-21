@@ -40,10 +40,14 @@ func login(t *testing.T, home, uuid string) {
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".claude.json"), []byte(body), 0o600))
 }
 
-func newEnvAt(t *testing.T, home, dir string) *env {
+// newEnvAt builds the module over the given directories; without sources it polls the Claude login of home (no keychain).
+func newEnvAt(t *testing.T, home, dir string, sources ...quota.Source) *env {
 	t.Helper()
 	c := core.New(core.CoreDeps{Config: &config.Config{DataDir: dir, Token: "t"}})
-	m := New(home)
+	if len(sources) == 0 {
+		sources = []quota.Source{quota.NewClaude(home, filepath.Join(home, ".claude"), "", nil)}
+	}
+	m := New(home, sources...)
 	clk := time.Unix(1_700_000_000, 0)
 	m.now = func() time.Time { return clk }
 	require.NoError(t, m.Init(c))
