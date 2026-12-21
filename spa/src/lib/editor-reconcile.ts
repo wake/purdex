@@ -37,7 +37,7 @@ async function look(source: FileSource, key: string, filePath: string, signal: A
     const was = prev?.kind === 'changed' ? prev : undefined
     store().setConflict(key, {
       kind: 'changed', meta, disk,
-      // "Keep mine" holds for the content it was said about, not for the next change.
+      // "Keep mine" was said about this disk content: a different one asks again. Typing on does not; the next save does (spec 5.2).
       dismissed: !!was?.dismissed && !!disk && was.disk?.text === disk.text && was.disk.encoding === disk.encoding,
       comparing: !!was?.comparing && !!disk,
     })
