@@ -34,6 +34,9 @@ import type { PaneContent } from '../../types/tab'
 const FILE_KINDS = new Set<string>(['editor', 'image-preview', 'pdf-preview'])
 const isFileKind = (c: PaneContent): boolean => FILE_KINDS.has(c.kind)
 
+// An empty extension matches only the text editor, so .zip/.docx land on its unsupported-file view instead of doing nothing.
+const openerFor = (file: FileInfo) => getDefaultOpener(file) ?? getDefaultOpener({ ...file, extension: '' })
+
 /**
  * Resolve the cwd for `OpenFileContext` based on the active session, or
  * null when no session can be matched. Used as the path-cache scope key —
@@ -102,7 +105,7 @@ function buildPopupController(): PopupController {
             ...spec.file,
             path,
           }
-          const opener = getDefaultOpener(file)
+          const opener = openerFor(file)
           if (!opener) return
           const content = opener.createContent(spec.source, file)
           recordRecentFile(content)
@@ -126,7 +129,7 @@ function buildPopupController(): PopupController {
  * case.
  */
 function defaultTabOpener(file: FileInfo, source: FileSource, ctx: OpenFileContext): void {
-  const opener = getDefaultOpener(file)
+  const opener = openerFor(file)
   if (!opener) return
   const content = opener.createContent(source, file)
   recordRecentFile(content)
