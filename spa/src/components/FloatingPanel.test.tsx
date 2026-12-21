@@ -4,7 +4,7 @@ import { useRef, useState } from 'react'
 import { FloatingPanel, TITLE_BAR_HEIGHT } from './FloatingPanel'
 import { ConfirmDialog } from './ConfirmDialog'
 
-function Harness({ onClose, open = true, placement }: { onClose: () => void; open?: boolean; placement?: 'below' | 'right' }) {
+function Harness({ onClose, open = true, placement }: { onClose: () => void; open?: boolean; placement?: 'below' | 'right' | 'above' }) {
   const anchor = useRef<HTMLButtonElement>(null)
   return (
     <div>
@@ -514,6 +514,101 @@ describe("FloatingPanel — placement='right'", () => {
   it("'below' does not observe the panel", () => {
     render(<Harness onClose={() => {}} />)
     expect(observers).toHaveLength(0)
+  })
+})
+
+// placement='above' sits over the anchor with the bottom edge just above its top, from the panel's measured height.
+describe("FloatingPanel — placement='above'", () => {
+  let panelHeight = 0
+  let observers: { owner: object; el: Element; fire: () => void }[] = []
+
+  beforeEach(() => {
+    panelHeight = 200
+    observers = []
+    const original = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.testid !== 'floating-panel') return original.call(this)
+      const top = parseInt(this.style.top) || 0
+      const h = Math.min(panelHeight, parseInt(this.style.maxHeight) || panelHeight)
+      return { left: 0, top, width: 320, height: h, right: 320, bottom: top + h, x: 0, y: top, toJSON() {} } as DOMRect
+    })
+    vi.stubGlobal('ResizeObserver', class {
+      private cb: ResizeObserverCallback
+      constructor(cb: ResizeObserverCallback) { this.cb = cb }
+      observe(el: Element) { observers.push({ owner: this, el, fire: () => this.cb([], this as unknown as ResizeObserver) }) }
+      unobserve() {}
+      disconnect() { observers = observers.filter((o) => o.owner !== this) }
+    })
+  })
+
+  afterEach(() => {
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockRestore()
+    vi.unstubAllGlobals()
+  })
+
+  function openAbove(anchorRect: Partial<DOMRect>) {
+    const view = render(<Harness onClose={() => {}} open={false} placement="above" />)
+    rect(screen.getByTestId('anchor'), anchorRect)
+    view.rerender(<Harness onClose={() => {}} open placement="above" />)
+    return screen.getByTestId('floating-panel')
+  }
+  const resizePanel = (panel: HTMLElement) => observers.filter((o) => o.el === panel).forEach((o) => o.fire())
+
+  it('puts the panel bottom 4px above the anchor top, left edges aligned', () => {
+    const panel = openAbove({ left: 100, right: 140, top: 700, bottom: 740 })
+    expect(parseInt(panel.style.left)).toBe(100)
+    expect(parseInt(panel.style.top) + panelHeight).toBe(700 - 4)
+  })
+
+  it('keeps the bottom edge fixed when the content grows', () => {
+    const panel = openAbove({ left: 100, right: 140, top: 700, bottom: 740 })
+    panelHeight = 400
+    resizePanel(panel)
+    expect(parseInt(panel.style.top) + 400).toBe(696)
+  })
+
+  it('never rises above the title bar: maxHeight is the room between it and the anchor', () => {
+    const panel = openAbove({ left: 100, right: 140, top: 300, bottom: 340 })
+    expect(panel.style.maxHeight).toBe(`${300 - 4 - TITLE_BAR_HEIGHT}px`)
+    panelHeight = 900
+    resizePanel(panel)
+    expect(parseInt(panel.style.top)).toBe(TITLE_BAR_HEIGHT)
+  })
+
+  it('in a very short window it limits the height instead of overflowing', () => {
+    const panel = openAbove({ left: 100, right: 140, top: 50, bottom: 70 })
+    expect(parseInt(panel.style.maxHeight)).toBe(50 - 4 - TITLE_BAR_HEIGHT)
+    expect(parseInt(panel.style.top)).toBeGreaterThanOrEqual(TITLE_BAR_HEIGHT)
+  })
+
+  it('clamps the left edge inside the viewport', () => {
+    const panel = openAbove({ left: 900, right: 940, top: 700, bottom: 740 })
+    expect(parseInt(panel.style.left)).toBe(1000 - 320 - 4)
+  })
+
+  it('an anchor that stops being drawn (a narrow window hides it) leaves the panel where it was, still readable', () => {
+    const panel = openAbove({ left: 100, right: 140, top: 700, bottom: 740 })
+    const top0 = panel.style.top
+    rect(screen.getByTestId('anchor'), { left: 0, right: 0, top: 0, bottom: 0 })
+    fireEvent(window, new Event('resize'))
+    expect(panel.style.top).toBe(top0)
+    expect(panel.style.left).toBe('100px')
+    expect(parseInt(panel.style.maxHeight)).toBeGreaterThanOrEqual(panelHeight)
+  })
+
+  it('stops re-anchoring once dragged', () => {
+    const panel = openAbove({ left: 100, right: 140, top: 700, bottom: 740 })
+    const handle = screen.getByTestId('floating-panel-handle')
+    handle.setPointerCapture = () => {}
+    handle.releasePointerCapture = () => {}
+    fireEvent.pointerDown(handle, { clientX: 0, clientY: 0, pointerId: 1, button: 0 })
+    fireEvent.pointerMove(handle, { clientX: 50, clientY: -50, pointerId: 1 })
+    fireEvent.pointerUp(handle, { pointerId: 1 })
+    const left0 = panel.style.left, top0 = panel.style.top
+    panelHeight = 400
+    resizePanel(panel)
+    expect(panel.style.left).toBe(left0)
+    expect(panel.style.top).toBe(top0)
   })
 })
 

@@ -47,4 +47,8 @@ describe('byProvider', () => {
     const out = byProvider([r('zed', [w()]), r('grok', [w()]), r('opencode', [w()]), r('codex', [w()]), r('gemini', []), r('claude', [w()]), r('aa', [w()])])
     expect(out.map((x) => x.provider)).toEqual(['claude', 'codex', 'grok', 'aa', 'opencode', 'zed'])
   })
+
+  it('when no provider has a window: all of them, still one each', () => {
+    expect(byProvider([r('codex', []), r('codex', []), r('claude', [])]).map((x) => x.provider)).toEqual(['claude', 'codex'])
+  })
 })
