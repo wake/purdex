@@ -1,0 +1,121 @@
+// Unsaved-editor drafts in IndexedDB, one per (window, buffer key); see
+// docs/specs/2026-12-21-editor-stop-bleeding-spec.md §5.3. A window takes over a draft only when its owner is gone.
+import type { EditorEncoding } from '../stores/useEditorStore'
+import type { FileMeta } from './fs-backend'
+import { openIDB } from './storage/idb'
+
+export interface EditorDraft {
+  key: string
+  content: string
+  /** The on-disk text the draft was made from. */
+  savedContent: string
+  encoding: EditorEncoding
+  lastStat: FileMeta | null
+  at: number
+}
+
+export interface DraftBox {
+  put(draft: Omit<EditorDraft, 'at'>): Promise<void>
+  remove(key: string): Promise<void>
+  take(key: string): Promise<EditorDraft | undefined>
+  close(): void
+}
+
+const DB_NAME = 'pdx-editor-drafts'
+const CHANNEL = 'pdx-editor-drafts'
+const LOCK_PREFIX = 'pdx-editor-drafts:'
+const REPLY_WAIT_MS = 250
+
+type Row = EditorDraft & { owner: string }
+type Msg = { ask: string[] } | { alive: string }
+
+const openDrafts = () => openIDB(DB_NAME, 1, (db) => {
+  db.createObjectStore('drafts', { keyPath: ['owner', 'key'] }).createIndex('key', 'key')
+})
+
+export function openDraftBox(windowId: string): DraftBox {
+  const dbp = openDrafts()
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined
+  let release: () => void = () => {}
+  let channel: BroadcastChannel | undefined
+  const listeners = new Set<(id: string) => void>()
+  let ready: Promise<void>
+
+  if (locks?.request) {
+    // Held until close(); `ready` resolves once we hold it, i.e. once others can see we are here.
+    ready = new Promise<void>((granted) => {
+      void locks.request(LOCK_PREFIX + windowId, { mode: 'exclusive' }, () => new Promise<void>((done) => { release = done; granted() })).catch(() => granted())
+    })
+  } else {
+    ready = Promise.resolve()
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel(CHANNEL)
+      channel.onmessage = (e: MessageEvent<Msg>) => {
+        const m = e.data
+        if ('ask' in m) { if (m.ask.includes(windowId)) channel?.postMessage({ alive: windowId } satisfies Msg) }
+        else listeners.forEach((l) => l(m.alive))
+      }
+    }
+  }
+
+  /** Which of `ids` still have a live window. Anything unknowable counts as gone only if we could ask and nobody answered. */
+  async function aliveOf(ids: string[]): Promise<Set<string>> {
+    if (locks?.request) {
+      const { held } = await locks.query()
+      const names = new Set(held.map((h) => h.name))
+      return new Set(ids.filter((id) => names.has(LOCK_PREFIX + id)))
+    }
+    // No way to ask: treat everyone as alive so nothing is ever claimed.
+    if (!channel) return new Set(ids)
+    const ch = channel
+    const alive = new Set<string>()
+    await new Promise<void>((resolve) => {
+      const finish = () => { clearTimeout(timer); listeners.delete(onAlive); resolve() }
+      const onAlive = (id: string) => { if (ids.includes(id)) alive.add(id); if (alive.size === ids.length) finish() }
+      const timer = setTimeout(finish, REPLY_WAIT_MS)
+      listeners.add(onAlive)
+      ch.postMessage({ ask: ids } satisfies Msg)
+    })
+    return alive
+  }
+
+  return {
+    async put(d) {
+      const db = await dbp
+      await ready
+      await db.put('drafts', { ...d, owner: windowId, at: Date.now() } satisfies Row)
+    },
+    async remove(key) {
+      await (await dbp).delete('drafts', [windowId, key])
+    },
+    async take(key) {
+      const db = await dbp
+      const others = ((await db.getAllFromIndex('drafts', 'key', key)) as Row[]).filter((r) => r.owner !== windowId)
+      const own = (await db.get('drafts', [windowId, key])) as Row | undefined
+      if (own) return strip(own)
+      if (others.length === 0) return undefined
+      const asked = [...new Set(others.map((r) => r.owner))]
+      const alive = await aliveOf(asked)
+      // Re-read inside the transaction: of two windows claiming one draft, only one finds it still there.
+      const tx = db.transaction('drafts', 'readwrite')
+      const rows = (await tx.store.index('key').getAll(key)) as Row[]
+      const mine = rows.find((r) => r.owner === windowId)
+      const pick = mine ?? rows.filter((r) => asked.includes(r.owner) && !alive.has(r.owner)).sort((x, y) => y.at - x.at)[0]
+      if (pick && pick !== mine) {
+        await tx.store.delete([pick.owner, key])
+        await tx.store.put({ ...pick, owner: windowId } satisfies Row)
+      }
+      await tx.done
+      return pick && strip(pick)
+    },
+    close() {
+      release()
+      channel?.close()
+      listeners.clear()
+    },
+  }
+}
+
+function strip({ owner: _owner, ...d }: Row): EditorDraft {
+  return d
+}
