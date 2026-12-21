@@ -14,7 +14,7 @@ import { createFakeDisk, type DiskMode } from '../../../lib/__tests__/editor-fak
 import { FakeLockManager, navigatorWithLocks } from '../../../lib/storage/__tests__/fake-web-locks'
 import { openDraftBox, type EditorDraft } from '../../../lib/editor-drafts'
 import { flushEditorDrafts, startEditorDrafts } from '../../../lib/editor-draft-sync'
-import { closeTab } from '../../../lib/tab-lifecycle'
+import { closeTab, closeTabForMove } from '../../../lib/tab-lifecycle'
 import { closeAllIDB } from '../../../lib/storage/idb'
 import { getFsBackendMock } from './editor-pane-mocks'
 
@@ -332,5 +332,74 @@ describe('a restart, other cases', () => {
     expect(buf()).toMatchObject({ content: BASE, isDirty: false })
     await expect(other.take(key)).resolves.toMatchObject({ content: MINE })
     other.close()
+  })
+})
+
+describe('a tab moved to another window', () => {
+  const aDraft = (over: Partial<Omit<EditorDraft, 'at'>> = {}): Omit<EditorDraft, 'at'> => ({ key, content: MINE, savedContent: BASE, encoding: 'utf8', lastStat: null, ...over })
+  let source: ReturnType<typeof openDraftBox>
+  afterEach(() => source?.close())
+  /** The window the tab came from stays open (its box is not closed with the other window's). */
+  function sourceWindow() {
+    source = openDraftBox('w-src')
+    stop?.()
+    stop = startEditorDrafts({ ...source, close: () => {} })
+  }
+  /** What the other window starts from: its own box, nothing in memory, the tab shown. */
+  function otherWindow() {
+    stop?.()
+    cleanup()
+    useEditorStore.setState({ buffers: {}, paneStates: {} })
+    startWindow()
+    useTabStore.setState({ tabs: { [editorTab.id]: editorTab }, tabOrder: [editorTab.id], activeTabId: editorTab.id, visitHistory: [] })
+  }
+
+  it('typed, moved, opened in the other window: dirty with my text, no banner', async () => {
+    sourceWindow()
+    await open('new')
+    type(MINE)
+    await act(async () => { await expect(closeTabForMove(editorTab.id)).resolves.toBe(true) })
+    expect(buf()).toBeUndefined()
+    otherWindow()
+    render(<Host />)
+    await waitFor(() => expect(buf()).toMatchObject({ content: MINE, savedContent: BASE, isDirty: true }))
+    expect(banner()).toBeNull()
+  })
+
+  /** A window that already shows the file, and then the draft arrives from the other one; the pane mounts again. */
+  async function arrives(own: (() => void) | undefined, draft: Omit<EditorDraft, 'at'>) {
+    await open('new')
+    if (own) act(own)
+    cleanup() // the pane is gone, the buffer stays
+    sourceWindow()
+    await act(async () => { await source.handOver(draft) })
+    render(<Host />)
+    await act(async () => { await tick(); await tick() })
+  }
+  /** The file given up and opened again: what is left of the draft shows up. */
+  async function reopened() {
+    cleanup()
+    act(() => useEditorStore.getState().closeBuffer(key))
+    render(<Host />)
+    await waitFor(() => expect(buf()).toBeDefined())
+  }
+
+  it('the other window already shows the file, clean: the draft is applied', async () => {
+    await arrives(undefined, aDraft())
+    await waitFor(() => expect(buf()).toMatchObject({ content: MINE, isDirty: true }))
+  })
+
+  it('the other window has unsaved text of its own: left alone, the draft is kept for the next opening', async () => {
+    await arrives(() => useEditorStore.getState().updateContent(key, 'my own'), aDraft())
+    expect(buf()).toMatchObject({ content: 'my own', isDirty: true })
+    await reopened()
+    await waitFor(() => expect(buf()).toMatchObject({ content: MINE, isDirty: true }))
+  })
+
+  it('the draft was made from another version than the one shown: not applied, kept', async () => {
+    await arrives(undefined, aDraft({ savedContent: 'an older base' }))
+    expect(buf()).toMatchObject({ content: BASE, isDirty: false })
+    await reopened()
+    await waitFor(() => expect(buf()).toMatchObject({ content: MINE, isDirty: true }))
   })
 })
