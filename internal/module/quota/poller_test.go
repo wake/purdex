@@ -412,6 +412,81 @@ func TestUnreadableLoginIsSaid(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(logs.String(), "[quota] claude: ok again"))
 }
 
+// The account file: one bad look may be a file being rewritten, two in a row are said; a file that is whole again is asked about at
+// once, five minutes after the last request at the earliest.
+func TestUnreadableAccountFileIsSaid(t *testing.T) {
+	f := newFake("claude", "A", "tok")
+	e := pollEnv(t, f)
+	e.hit(t, "")
+	e.round()
+	broken := func() { f.accountErr = errors.New("quota: cannot parse the claude account file") }
+	look := func() string {
+		e.advance(pollEvery)
+		e.round()
+		got := e.hit(t, "")
+		require.Len(t, got, 1)
+		assert.Equal(t, 10.0, pct(got[0], "5h"))
+		return got[0].State
+	}
+	f.set(broken)
+	assert.Equal(t, "ok", look(), "one bad look")
+	f.set(func() { f.accountErr = nil })
+	assert.Equal(t, "ok", look())
+	f.set(broken)
+	assert.Equal(t, "ok", look(), "the count starts over")
+	assert.Equal(t, "login_unreadable", look())
+	f.set(func() { f.accountErr = nil })
+	assert.Equal(t, "login_unreadable", look())
+	assert.EqualValues(t, 1, f.fetches.Load(), "not before the five minutes are over")
+	e.advance(minGap)
+	assert.Equal(t, "ok", look())
+	assert.EqualValues(t, 2, f.fetches.Load())
+}
+
+func TestUnreadableAccountFileKeepsTheHoldOff(t *testing.T) {
+	f := newFake("claude", "A", "tok")
+	f.onFetch = failing(429, time.Hour, true)
+	e := pollEnv(t, f)
+	e.hit(t, "")
+	e.round()
+	f.set(func() { f.accountErr = errors.New("quota: cannot parse the claude account file") })
+	for i := 0; i < 3; i++ {
+		e.advance(pollEvery)
+		e.round()
+	}
+	f.set(func() { f.accountErr = nil })
+	e.advance(minGap)
+	e.hit(t, "")
+	e.round()
+	assert.EqualValues(t, 1, f.fetches.Load())
+}
+
+// The cure for exit status 36 is another start of the daemon: the log of the new one says that it worked.
+func TestRecoveryAcrossARestartIsLogged(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	f := newFake("claude", "A", "tok")
+	e := newEnvAt(t, home, dir, f)
+	e.hit(t, "")
+	e.round()
+	f.set(func() { f.credErr = errors.New("quota: cannot read the keychain, exit status 36") })
+	e.advance(askEvery)
+	e.hit(t, "")
+	e.round()
+	require.NoError(t, e.m.Stop(context.Background()))
+	require.NoError(t, e.m.Close())
+
+	var logs syncBuf
+	log.SetOutput(&logs)
+	defer log.SetOutput(os.Stderr)
+	f.set(func() { f.credErr = nil })
+	e2 := newEnvAt(t, home, dir, f)
+	e2.advance(askEvery)
+	e2.hit(t, "")
+	e2.round()
+	assert.Equal(t, "ok", e2.stored("claude", "A").State)
+	assert.Equal(t, 1, strings.Count(logs.String(), "[quota] claude: ok again"))
+}
+
 func TestMissingTokenMarksAReadingButMakesNone(t *testing.T) {
 	f := newFake("claude", "A", "tok")
 	f.credErr = quota.ErrNoLogin
@@ -468,6 +543,7 @@ func TestFailuresAreLoggedByClass(t *testing.T) {
 		})
 		e.advance(maxRateWait)
 		e.hit(t, "")
+		e.round()
 		e.round()
 		assert.Contains(t, logs.String(), "[quota] "+c.want+"\n")
 	}

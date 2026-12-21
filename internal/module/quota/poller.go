@@ -158,9 +158,11 @@ func (m *Module) account(src quota.Source) (quota.Identity, error) {
 func (m *Module) pollSource(ctx context.Context, src quota.Source, now time.Time) {
 	prov := src.Provider()
 	id, err := m.account(src)
+	again := m.misread[prov]
+	m.misread[prov] = err != nil && !errors.Is(err, quota.ErrNoLogin)
 	if err != nil {
-		if !errors.Is(err, quota.ErrNoLogin) {
-			m.note(prov, "login_unreadable", err)
+		if m.misread[prov] && again { // one bad look may be a file being rewritten
+			m.accountUnreadable(prov, err, now)
 		}
 		return
 	}
@@ -234,6 +236,23 @@ func (m *Module) pollSource(ctx context.Context, src quota.Source, now time.Time
 	m.note(prov, poll.State, ferr)
 	_ = m.saveSlot(k, s)
 	m.apply(poll, now.UnixMilli())
+}
+
+// accountUnreadable marks the reading of the account that was logged in last, the one GET goes on showing. The next request is due as
+// soon as the file reads again; a hold-off stands, and so do the five minutes.
+func (m *Module) accountUnreadable(prov string, err error, now time.Time) {
+	const state = "login_unreadable"
+	m.note(prov, state, err)
+	m.mu.Lock()
+	account := m.cur[prov]
+	m.mu.Unlock()
+	if !m.has(prov, account) {
+		return
+	}
+	if s := m.slotFor(slotKey{prov, account}); s.backoff == 0 {
+		s.nextAt = now
+	}
+	m.apply(quota.Reading{Provider: prov, AccountID: account, State: state}, now.UnixMilli())
 }
 
 // note logs what a source's last look came to, when that changed. The sources' errors name a class or a status, never a token.
