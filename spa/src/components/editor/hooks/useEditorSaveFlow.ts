@@ -10,6 +10,7 @@ import { useUndoToast } from '../../../stores/useUndoToast'
 import { usePlaceholderFilesStore } from '../../../stores/usePlaceholderFilesStore'
 import { getFsBackend, supportsSafeWrite, type FileMeta, type FsBackend } from '../../../lib/fs-backend'
 import { enqueueFileJob, type FileJobContext } from '../../../lib/editor-file-queue'
+import { withTimeout, FS_TIMEOUT_MS } from '../../../lib/with-timeout'
 import { bufferKey } from '../../../lib/editor-buffer-key'
 import { recordRecentFile } from '../../../lib/recent-files/record-recent-file'
 import { isNotFoundError } from '../../../lib/file-open/open-file'
@@ -29,14 +30,12 @@ import type { UntitledDocumentState } from '../../../types/tab'
  * `markSaved` keep mtime and size and drop the stamp and hash it can no longer vouch for.
  */
 async function writeAndBaseline(backend: FsBackend, path: string, bytes: Uint8Array): Promise<FileMeta | undefined> {
-  if (supportsSafeWrite(backend)) {
-    const meta = await backend.writeWithMeta(path, bytes)
-    if (meta) return meta
-  } else {
-    await backend.write(path, bytes)
-  }
+  const meta = await withTimeout(FS_TIMEOUT_MS, (signal) => supportsSafeWrite(backend)
+    ? backend.writeWithMeta(path, bytes, { signal })
+    : backend.write(path, bytes).then(() => null))
+  if (meta) return meta
   try {
-    const stat = await backend.stat(path)
+    const stat = await withTimeout(FS_TIMEOUT_MS, () => backend.stat(path))
     return { mtime: stat.mtime, size: stat.size }
   } catch {
     return undefined
@@ -116,7 +115,7 @@ export function useEditorSaveFlow({
     // does — a successful stat means the path is occupied and the first save of
     // this document must NOT clobber it.
     try {
-      await backend.stat(nextPath)
+      await withTimeout(FS_TIMEOUT_MS, () => backend.stat(nextPath))
       popover.setWarning(t('fs.error.exists'))
       return
     } catch (error) {

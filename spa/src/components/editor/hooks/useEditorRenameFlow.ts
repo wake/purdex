@@ -13,6 +13,7 @@ import { getFsBackend } from '../../../lib/fs-backend'
 import { isNotFoundError } from '../../../lib/file-open/open-file'
 import { fsErrorText } from '../../../lib/fs-error'
 import { enqueueFileJob, type FileJobContext } from '../../../lib/editor-file-queue'
+import { withTimeout, FS_TIMEOUT_MS } from '../../../lib/with-timeout'
 import { bufferKey } from '../../../lib/editor-buffer-key'
 import { createMetadata } from '../../../lib/editor-language'
 import { displayName, isCaseOnlyRename, isInvalidRename, renamePath, renameWarningMessage } from '../editor-pane-naming'
@@ -92,7 +93,7 @@ export function useEditorRenameFlow({
 
     if (!isCaseOnlyRename(filePath, nextPath)) {
       try {
-        await backend.stat(nextPath)
+        await withTimeout(FS_TIMEOUT_MS, () => backend.stat(nextPath))
         popover.setWarning(t('fs.error.exists'))
         return
       } catch (error) {
@@ -108,7 +109,7 @@ export function useEditorRenameFlow({
       // A line still running under the new name may be writing to it.
       await waitForKey(nextKey)
       if (currentBuffer?.lastStat) {
-        await backend.rename(filePath, nextPath)
+        await withTimeout(FS_TIMEOUT_MS, () => backend.rename(filePath, nextPath))
       }
       useTabStore.getState().renameEditorPanes(source, filePath, nextPath)
       const nextMetadata = currentBuffer?.languageSource === 'manual'
