@@ -19,11 +19,18 @@ export interface EditorBufferMetadata {
   readOnly?: boolean
 }
 
+/** The disk disagrees with the buffer and the user has not chosen yet; the baseline stays put until they do. */
+export type EditorConflict =
+  // meta: the version the banner shows, and the condition of "overwrite". disk null: that version is not text, or too large.
+  | { kind: 'changed'; meta: FileMeta; disk: { text: string; encoding: EditorEncoding } | null; dismissed: boolean; comparing: boolean }
+  | { kind: 'deleted'; dismissed: boolean }
+
 export interface EditorBuffer extends EditorBufferMetadata {
   content: string
   savedContent: string
   isDirty: boolean
   lastStat: FileMeta | null
+  conflict?: EditorConflict
   modelId: string
   // Spec 2.4 — the shape of the file AS LOADED, so Live Mode can serialize back
   // into it. Deliberately not part of `EditorBufferMetadata`: `eol` there is
@@ -82,6 +89,9 @@ interface EditorState {
   updateCursor: (paneId: string, line: number, column: number) => void
   saveMonacoViewState: (paneId: string, viewState: editor.ICodeEditorViewState | null) => void
   saveTiptapViewState: (paneId: string, viewState: TiptapViewState | null) => void
+  setConflict: (key: string, conflict: EditorConflict | null) => void
+  /** Moves the baseline only: the disk has the content the buffer was loaded from, with a newer stamp. */
+  setBaseline: (key: string, stat: FileMeta) => void
   clearAllBuffers: () => void
 }
 
@@ -251,6 +261,7 @@ export const useEditorStore = create<EditorState>()((set) => ({
           isDirty: buf.content !== savedContent,
           // A stamp or hash of an older write would later look like a conflict, so only mtime and size carry over.
           lastStat: stat ?? (buf.lastStat && { mtime: buf.lastStat.mtime, size: buf.lastStat.size }),
+          conflict: undefined,
         },
       },
     }
@@ -347,6 +358,7 @@ export const useEditorStore = create<EditorState>()((set) => ({
           ...detectSourceShape(content),
           lastStat: stat ?? buf.lastStat,
           encoding: encoding ?? buf.encoding,
+          conflict: undefined,
         },
       },
     }
@@ -420,6 +432,18 @@ export const useEditorStore = create<EditorState>()((set) => ({
         },
       },
     }
+  }),
+
+  setConflict: (key, conflict) => set((s) => {
+    const buf = s.buffers[key]
+    if (!buf) return s
+    return { buffers: { ...s.buffers, [key]: { ...buf, conflict: conflict ?? undefined } } }
+  }),
+
+  setBaseline: (key, stat) => set((s) => {
+    const buf = s.buffers[key]
+    if (!buf) return s
+    return { buffers: { ...s.buffers, [key]: { ...buf, lastStat: stat } } }
   }),
 
   clearAllBuffers: () => {

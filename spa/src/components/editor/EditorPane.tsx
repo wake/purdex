@@ -15,11 +15,10 @@ import { UnsupportedFileView } from './UnsupportedFileView'
 import { EditorStatusBar } from './EditorStatusBar'
 import { RenamePopover } from '../RenamePopover'
 import { findPane } from '../../lib/pane-tree'
-import { decodeText } from '../../lib/editor-text'
 import { bufferKey } from '../../lib/editor-buffer-key'
+import { reconcileWithDisk } from '../../lib/editor-reconcile'
 import { STORAGE_ROOT } from '../../lib/storage-paths'
 import { createUniqueInAppFile } from '../../lib/inapp-namer'
-import { getFsBackend } from '../../lib/fs-backend'
 import { closePaneAndSweepPlaceholder } from '../../lib/placeholder-sweep'
 import { confirmDiscard, discardUnreferenced } from '../../lib/tab-lifecycle'
 import { displayName, isInvalidRename, isUntitledPath } from './editor-pane-naming'
@@ -185,62 +184,11 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `source` is deliberately NOT a dep: `sourceIdentity` encodes it whole (type + hostId), so `sourceId` already covers every meaningful change, while a new-but-equal source object must not re-run this cleanup (that would close the pane and destroy an unsaved buffer on a plain re-render).
   }, [filePath, key, paneId, sourceId])
 
-  // Detect external file changes when tab becomes active
+  // What happened on disk while this tab was away: settled without asking where it can be, else `conflict` on the buffer.
   useEffect(() => {
-    if (!isActive) return
-    if (isUntitled) return
-
-    const buf = useEditorStore.getState().buffers[key]
-    // A read-only buffer is a lossy view, not a faithful copy of the file: there is nothing to compare or reload.
-    if (!buf || buf.readOnly) return
-
-    const backend = getFsBackend(source)
-    if (!backend) return
-
-    backend.stat(filePath)
-      .then((stat) => {
-        const currentBuf = useEditorStore.getState().buffers[key]
-        if (!currentBuf?.lastStat) return
-        if (stat.mtime === currentBuf.lastStat.mtime && stat.size === currentBuf.lastStat.size) return
-
-        // T5.1: past the mtime/size comparison, someone else has WRITTEN this
-        // file since we last touched it. That is the fact that ends the
-        // placeholder's life: the empty shell we minted is no longer ours alone,
-        // and with it goes our licence to delete the path unasked (T5.2).
-        //
-        // It is deliberately decided on the stat, not on the bytes. Comparing
-        // the reloaded text against `savedContent` misses the case that matters
-        // most for a 0 B reservation — an external writer leaving it empty (or
-        // writing back exactly what we saved) is still someone else touching the
-        // user's file, and the sweep's own "is it still 0 B" re-check would wave
-        // that straight through. It is also independent of our buffer's dirty
-        // state: the dirty branch below refuses to clobber the user's edits, but
-        // closing without saving would otherwise still hand the sweep an
-        // authorization over the externally written bytes.
-        //
-        // The unchanged case never gets here — the comparison above returns
-        // first — which is what keeps an untouched placeholder registered across
-        // every tab activation. `unregister` no-ops for non-in-app sources, so
-        // remote and local files are unaffected.
-        usePlaceholderFilesStore.getState().unregister(source, filePath)
-
-        return backend.read(filePath).then((data) => {
-          const decoded = decodeText(data)
-          const latestBuf = useEditorStore.getState().buffers[key]
-          // Not text any more: keep the buffer exactly as it is.
-          if (!decoded || !latestBuf) return
-          if (decoded.text === latestBuf.savedContent && decoded.encoding === latestBuf.encoding) return
-
-          if (!latestBuf.isDirty) {
-            useEditorStore.getState().reloadBuffer(key, decoded.text, { mtime: stat.mtime, size: stat.size }, decoded.encoding)
-          } else {
-            console.warn(`[editor] External change detected for ${filePath}, buffer is dirty`)
-          }
-        })
-      })
-      .catch(() => {}) // File may have been deleted
+    if (isActive) void reconcileWithDisk(key, source, filePath)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-check on tab activation, not on source/filePath change
-  }, [isActive, isUntitled, key, source])
+  }, [isActive, key, source])
 
   if (!buffer) {
     if (unsupported) {

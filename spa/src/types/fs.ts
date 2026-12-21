@@ -21,6 +21,8 @@ export interface FileStat {
   mtime: number       // Unix timestamp ms
   isDirectory: boolean
   isFile: boolean
+  /** Opaque change marker from the daemon; absent elsewhere. */
+  stamp?: string
 }
 
 /** list() 回傳的目錄條目 */
