@@ -9,6 +9,7 @@ const draft = (over: Partial<Omit<EditorDraft, 'at'>> = {}): Omit<EditorDraft, '
   key: 'k', content: 'new', savedContent: 'old', encoding: 'utf8', lastStat: { size: 3, mtime: 1, stamp: 's', sha256: 'h' }, ...over,
 })
 const settle = () => new Promise((r) => setTimeout(r, 0))
+const tick = () => new Promise((r) => setImmediate(r)) // real even under the fake setTimeout: fake-indexeddb runs on it
 
 // Same-name instances hear each other, never themselves; delivery is async like the real one.
 class FakeChannel {
@@ -123,6 +124,14 @@ describe('with Web Locks', () => {
     await done
     expect(await rows()).toHaveLength(1)
   })
+  it('closed before its lock was granted: the lock is let go once it arrives', async () => {
+    let free!: () => void
+    void locks.request('pdx-editor-drafts:a', {}, () => new Promise<void>((r) => { free = r }))
+    await settle()
+    open('a').close()
+    free(); await settle(); await settle()
+    expect(locks.isHeld('pdx-editor-drafts:a')).toBe(false)
+  })
   it('does not query locks when no one else has a draft for the key', async () => {
     const spy = vi.spyOn(locks, 'query')
     const a = open('a'), b = open('b')
@@ -146,13 +155,16 @@ describe('without Web Locks, with BroadcastChannel', () => {
     const a = open('a'), b = open('b')
     await a.put(draft())
     a.close()
+    const asked = vi.spyOn(FakeChannel.prototype, 'postMessage')
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     let got: EditorDraft | undefined, done = false
     void b.take('k').then((d) => { got = d; done = true })
+    while (asked.mock.calls.length === 0) await tick() // the wait starts when the question is out, not before
     await vi.advanceTimersByTimeAsync(249)
+    for (let i = 0; i < 20; i++) await tick()
     expect(done).toBe(false)
     await vi.advanceTimersByTimeAsync(1)
-    await vi.waitFor(() => expect(done).toBe(true), { timeout: 2000, interval: 1 })
+    while (!done) await tick()
     expect(got?.content).toBe('new')
   })
   it('another live window does not answer for a gone owner', async () => {

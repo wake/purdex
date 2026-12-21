@@ -37,6 +37,7 @@ export function openDraftBox(windowId: string): DraftBox {
   const dbp = openDrafts()
   const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined
   let release: () => void = () => {}
+  let closed = false // close() may come before the lock does: it is then let go as it arrives, or others would take this window for alive
   let channel: BroadcastChannel | undefined
   const listeners = new Set<(id: string) => void>()
   let ready: Promise<void>
@@ -44,7 +45,7 @@ export function openDraftBox(windowId: string): DraftBox {
   if (locks?.request) {
     // Held until close(); `ready` resolves once we hold it, i.e. once others can see we are here.
     ready = new Promise<void>((granted) => {
-      void locks.request(LOCK_PREFIX + windowId, { mode: 'exclusive' }, () => new Promise<void>((done) => { release = done; granted() })).catch(() => granted())
+      void locks.request(LOCK_PREFIX + windowId, { mode: 'exclusive' }, () => new Promise<void>((done) => { release = done; granted(); if (closed) done() })).catch(() => granted())
     })
   } else {
     ready = Promise.resolve()
@@ -109,6 +110,7 @@ export function openDraftBox(windowId: string): DraftBox {
       return pick && strip(pick)
     },
     close() {
+      closed = true
       release()
       channel?.close()
       listeners.clear()
