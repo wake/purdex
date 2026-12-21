@@ -8,6 +8,7 @@ import { isAgentPane } from '../hooks/useStatusTargetPane'
 import { collectLeaves, currentLayoutPattern } from '../lib/pane-tree'
 import { planLayoutChange, type LayoutChangePlan } from '../lib/layout-change'
 import { keepFocus } from '../lib/keep-focus'
+import { applyConfirmedLayout } from '../lib/tab-lifecycle'
 import type { LayoutPattern, Pane } from '../types/tab'
 import { CollapseButton } from '../features/workspace/components/CollapseButton'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -161,7 +162,7 @@ export function TitleBar({ title }: Props) {
       return
     }
     setPending(null)
-    useTabStore.getState().applyLayout(pending.tabId, pending.pattern, keepIds)
+    applyConfirmedLayout(pending.tabId, pending.pattern, keepIds)
   }
 
   return (

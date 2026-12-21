@@ -57,14 +57,10 @@ export function moveTabContentIntoPane(
   if (!findPane(target.layout, targetPaneId)) return false
 
   // 1. For editor content, pre-bind the target pane to the buffer BEFORE we
-  //    mutate the tab tree. A dirty editor buffer is ref-counted by the
-  //    paneStates referencing its key; the source EditorPane's unmount cleanup
-  //    (closePane) destroys the buffer once no paneState references it. That
-  //    cleanup runs synchronously in the same React commit as this move, BEFORE
-  //    the target EditorPane mounts and registers its own reference — so the
-  //    ref-count would momentarily hit zero and the unsaved edits would be lost.
-  //    Attaching the target here keeps the count > 0 across the unmount; the
-  //    target EditorPane's own attachPane on mount then no-ops (same key).
+  //    mutate the tab tree. The source EditorPane unmounts in the same React
+  //    commit, before the target one mounts; a clean buffer that no paneState
+  //    references is removed then, and the target would reload it from disk.
+  //    The target EditorPane's own attachPane on mount then no-ops (same key).
   if (sourceContent.kind === 'editor') {
     const key = bufferKey(sourceContent.source, sourceContent.filePath)
     useEditorStore.getState().attachPane(targetPaneId, key)
