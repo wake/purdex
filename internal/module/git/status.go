@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"syscall"
 )
 
 const (
@@ -199,12 +198,12 @@ func countUntracked(ctx context.Context, root string, files []*file) {
 // readCapped reads a regular file of at most limit bytes. The type and the size are the opened file's, not the path's, and what was
 // read is returned even when it is refused, so the caller's budget is of real reads.
 func readCapped(rt *os.Root, name string, limit int64) ([]byte, bool) {
-	h, err := rt.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	h, fi, err := openRegular(rt, name)
 	if err != nil {
 		return nil, false
 	}
 	defer h.Close()
-	if fi, err := h.Stat(); err != nil || !fi.Mode().IsRegular() || fi.Size() > limit {
+	if fi.Size() > limit {
 		return nil, false
 	}
 	data, err := io.ReadAll(io.LimitReader(h, limit+1))

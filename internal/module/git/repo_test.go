@@ -126,6 +126,8 @@ func TestRun_RepoConfigNeverRunsACommand(t *testing.T) {
 		append(append([]string{}, diffFixed...), "--raw", "--numstat", "-z", "HEAD"),
 		{"ls-files", "--others", "--exclude-standard", "-z"},
 		append(append([]string{}, statusFixed...), "--porcelain=v1", "-z"),
+		{"cat-file", "blob", "HEAD:f.a"},
+		{"ls-tree", "-z", "HEAD", "--", "f.a"},
 	} {
 		_, err := r.run(ctx, "t", dir, rp.env, args...)
 		require.NoError(t, err, args)
