@@ -11,6 +11,7 @@ import { usePlaceholderFilesStore } from '../../../stores/usePlaceholderFilesSto
 import { getFsBackend, type FileMeta } from '../../../lib/fs-backend'
 import { writeAndBaseline } from '../../../lib/guarded-write'
 import { enqueueFileJob, type FileJobContext } from '../../../lib/editor-file-queue'
+import { guardedSave } from '../../../lib/editor-guarded-save'
 import { withTimeout, FS_TIMEOUT_MS } from '../../../lib/with-timeout'
 import { bufferKey } from '../../../lib/editor-buffer-key'
 import { recordRecentFile } from '../../../lib/recent-files/record-recent-file'
@@ -110,8 +111,13 @@ export function useEditorSaveFlow({
     // The WRITE decides the outcome — see `writeAndBaseline`.
     let newStat: FileMeta | undefined
     try {
-      newStat = await writeAndBaseline(backend, nextPath, encodeText(buf.content, buf.encoding))
+      newStat = await writeAndBaseline(backend, nextPath, encodeText(buf.content, buf.encoding), 'missing')
     } catch (err) {
+      // Created by someone between the check above and this write.
+      if ((err as { fsCode?: unknown })?.fsCode === 'changed') {
+        popover.setWarning(t('fs.error.exists'))
+        return
+      }
       showSaveToast('editor.save.failed', { reason: fsErrorText(err, t) })
       return
     }
@@ -138,7 +144,7 @@ export function useEditorSaveFlow({
   }, [paneId, popover, showSaveToast, source, t, untitled])
 
   const writeBuffer = useCallback(async (anchorRect: DOMRect | undefined, ctx: FileJobContext) => {
-    const { key, filePath } = ctx
+    const { key } = ctx
     const buf = useEditorStore.getState().buffers[key]
     // No buffer: the pane is showing the loading / load-error surface, so there
     // is no document and no save attempt to report.
@@ -175,33 +181,8 @@ export function useEditorSaveFlow({
       return
     }
 
-    const backend = getFsBackend(source)
-    // An unresolvable backend is a failed save, not a no-op: without this the
-    // content silently stays unsaved (same silent-failure class as 1.2b).
-    if (!backend) {
-      showSaveToast('editor.save.failed', { reason: t('editor.load_error.no_backend') })
-      return
-    }
-    // Only the WRITE decides success/failure (see `writeAndBaseline`).
-    let newStat: FileMeta | undefined
-    try {
-      newStat = await writeAndBaseline(backend, filePath, encodeText(buf.content, buf.encoding))
-    } catch (err) {
-      // Replaces a console.error the user could never see; the buffer stays
-      // dirty and unmarked, so the toast is the only signal they get.
-      showSaveToast('editor.save.failed', { reason: fsErrorText(err, t) })
-      return
-    }
-    // T5.1: any successful write ends the file's placeholder life, permanently —
-    // INCLUDING a save of empty content, which is a deliberate user act and the
-    // exact case an inferred "still empty" predicate would have mistaken for an
-    // untouched reservation.
-    usePlaceholderFilesStore.getState().unregister(source, filePath)
-
-    useEditorStore.getState().markSaved(key, newStat, buf.content)
-    recordRecentFile({ kind: 'editor', source, filePath })
-    useEditorStore.getState().setShowDiff(paneId, false)
-    showSaveToast('editor.save.saved', { name: fileName(filePath) })
+    // The WRITE decides the outcome, and only over the version this buffer was based on (no baseline: as before).
+    await guardedSave({ source, ctx, paneId, t, resend: true, expected: (b) => b.lastStat ?? undefined })
   }, [paneId, popover, writeUntitled, showSaveToast, source, t])
 
   const saveUntitledBuffer = useCallback((name: string) => enqueueFileJob(key, filePath, (ctx) => writeUntitled(name, ctx)), [key, filePath, writeUntitled])

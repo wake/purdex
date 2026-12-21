@@ -145,12 +145,48 @@ describe('useEditorConflictFlow', () => {
     expect(conflict()).toMatchObject({ kind: 'changed', disk: { text: 'someone else' } })
   })
 
+  it('saving back a deleted file with nothing unsaved, when someone created it first: the banner asks about theirs and mine is not replaced unasked', async () => {
+    const disk = createFakeDisk('new')
+    backendRef.current = disk.backend
+    disk.set(P, 'base')
+    useEditorStore.getState().openBuffer(key, 'base', { language: 'plaintext' }, disk.meta(P))
+    disk.remove(P)
+    await reconcileWithDisk(key, SRC, P)
+    const hook = renderHook(() => useEditorConflictFlow({ key, source: SRC, filePath: P, paneId: 'p1', t }))
+    disk.set(P, 'theirs')
+    await act(async () => hook.result.current.overwrite())
+    expect(disk.text(P)).toBe('theirs')
+    expect(buf().content, 'the only copy of it').toBe('base')
+    expect(conflict()).toMatchObject({ kind: 'changed', disk: { text: 'theirs' } })
+  })
+
   it('any other failure toasts and keeps the conflict', async () => {
     const { disk, hook } = await setup()
     disk.hooks.write = () => { throw Object.assign(new Error('disk full'), { fsCode: 'no_space' }) }
     await act(async () => hook.result.current.overwrite())
     expect(useUndoToast.getState().toast?.message).toBe('editor.save.failed')
     expect(conflict()).toMatchObject({ kind: 'changed' })
+  })
+
+  it('overwrite refused because the disk went back to what the buffer was based on: said so, the conflict is over, and it is not sent again', async () => {
+    const { disk, hook } = await setup()
+    disk.set(P, 'base')
+    await act(async () => hook.result.current.overwrite())
+    expect(disk.text(P)).toBe('base')
+    expect(disk.writes).toHaveLength(1)
+    expect(useUndoToast.getState().toast?.message).toBe('editor.save.failed')
+    expect(buf()).toMatchObject({ isDirty: true, conflict: undefined })
+  })
+
+  it('an overwrite whose answer was lost but which landed is recognised at the next look: what was typed since is unsaved, not a conflict', async () => {
+    const { disk, hook } = await setup()
+    disk.hooks.write = () => { disk.hooks.write = undefined; disk.set(P, 'mine'); throw Object.assign(new Error('no answer'), { fsCode: 'timeout' }) }
+    await act(async () => hook.result.current.overwrite())
+    expect(useUndoToast.getState().toast?.message).toBe('editor.save.failed')
+    act(() => useEditorStore.getState().updateContent(key, 'mine and more'))
+    await act(async () => { await reconcileWithDisk(key, SRC, P) })
+    expect(conflict()).toBeUndefined()
+    expect(buf()).toMatchObject({ savedContent: 'mine', content: 'mine and more', isDirty: true })
   })
 
   it('while an overwrite is on its way no other answer is taken, and it is not sent twice', async () => {

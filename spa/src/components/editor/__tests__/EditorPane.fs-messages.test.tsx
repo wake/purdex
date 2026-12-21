@@ -50,7 +50,7 @@ describe('what the user is told when the host refuses', () => {
     ['timeout', 'The host did not respond, so it is unclear whether this finished.'],
   ])('a save refused with %s says so and stays dirty', async (code, text) => {
     const backend = await mountDirty()
-    backend.write.mockRejectedValueOnce(refused(code))
+    backend.write.mockRejectedValue(refused(code))
     await act(async () => { await press() })
     expect(toast()).toContain(text)
     expect(useEditorStore.getState().buffers[getBufferKey(PATH)].isDirty).toBe(true)
@@ -62,7 +62,8 @@ describe('what the user is told when the host refuses', () => {
     act(() => useEditorStore.getState().updateContent(getBufferKey('untitled:Untitled'), 'text'))
     fireEvent.click(screen.getByTitle('Save (⌘S)'))
     fireEvent.keyDown(screen.getByDisplayValue('Untitled.txt'), { key: 'Enter' })
-    await waitFor(() => expect(toast()).toContain('The file on disk just changed, so nothing was saved.'))
+    await waitFor(() => expect(screen.getByText('File already exists')).toBeInTheDocument())
+    expect(toast()).toBe('')
   })
 
   it('a rename that the host refuses with missing shows it in the popover', async () => {

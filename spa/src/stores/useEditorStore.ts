@@ -32,6 +32,8 @@ export interface EditorBuffer extends EditorBufferMetadata {
   isDirty: boolean
   lastStat: FileMeta | null
   conflict?: EditorConflict
+  /** What the last save whose outcome is unknown sent: if the disk holds it, that save did land. Forgotten by the next load or save. */
+  lastSent?: string
   modelId: string
   // Spec 2.4 — the shape of the file AS LOADED, so Live Mode can serialize back
   // into it. Deliberately not part of `EditorBufferMetadata`: `eol` there is
@@ -91,6 +93,7 @@ interface EditorState {
   saveMonacoViewState: (paneId: string, viewState: editor.ICodeEditorViewState | null) => void
   saveTiptapViewState: (paneId: string, viewState: TiptapViewState | null) => void
   setConflict: (key: string, conflict: EditorConflict | null) => void
+  setLastSent: (key: string, text: string) => void
   /** Moves the baseline only: the disk has the content the buffer was loaded from, with a newer stamp. */
   setBaseline: (key: string, stat: FileMeta) => void
   clearAllBuffers: () => void
@@ -263,6 +266,7 @@ export const useEditorStore = create<EditorState>()((set) => ({
           // A stamp or hash of an older write would later look like a conflict, so only mtime and size carry over.
           lastStat: stat ?? (buf.lastStat && { mtime: buf.lastStat.mtime, size: buf.lastStat.size }),
           conflict: undefined,
+          lastSent: undefined,
         },
       },
     }
@@ -360,6 +364,7 @@ export const useEditorStore = create<EditorState>()((set) => ({
           lastStat: stat ?? buf.lastStat,
           encoding: encoding ?? buf.encoding,
           conflict: undefined,
+          lastSent: undefined,
         },
       },
     }
@@ -433,6 +438,11 @@ export const useEditorStore = create<EditorState>()((set) => ({
         },
       },
     }
+  }),
+
+  setLastSent: (key, text) => set((s) => {
+    const buf = s.buffers[key]
+    return buf ? { buffers: { ...s.buffers, [key]: { ...buf, lastSent: text } } } : s
   }),
 
   setConflict: (key, conflict) => set((s) => {

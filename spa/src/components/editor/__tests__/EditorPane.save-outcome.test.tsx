@@ -171,6 +171,7 @@ describe('EditorPane — regular file save outcome', () => {
   })
 
   it('reports saved and clears dirty even when the post-write stat fails', async () => {
+    statMock.mockResolvedValueOnce({ mtime: 1, size: 5, isFile: true, isDirectory: false }) // the check before the conditional write
     statMock.mockRejectedValue(new Error('host unreachable'))
     renderEditorPane(makePane())
 
@@ -201,6 +202,7 @@ describe('EditorPane — regular file save outcome', () => {
   })
 
   it('refreshes lastStat when the post-write stat succeeds', async () => {
+    statMock.mockResolvedValueOnce({ mtime: 1, size: 5, isFile: true, isDirectory: false }) // the check before the conditional write
     statMock.mockResolvedValue({ mtime: 99, size: 11, isFile: true, isDirectory: false })
     renderEditorPane(makePane())
 

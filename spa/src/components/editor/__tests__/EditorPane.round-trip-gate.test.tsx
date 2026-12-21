@@ -4,7 +4,7 @@
 // This lives in its own file because it needs `round-trip-safety` replaced by a
 // spy: the sibling EditorPane suites import the component at the top with a
 // fixed mock set, so a call-count assertion cannot be retrofitted into them.
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createBackend,
@@ -13,7 +13,7 @@ import {
   renderEditorPane,
   resetEditorPaneStores,
 } from './editor-pane-harness'
-import { getFsBackendMock } from './editor-pane-mocks'
+import { getFsBackendMock, tiptapPropsSpy } from './editor-pane-mocks'
 import { EditorPane } from '../EditorPane'
 import { useEditorStore } from '../../../stores/useEditorStore'
 
@@ -51,6 +51,21 @@ function openMarkdownPane(paneId: string, filePath: string, content = '# hi') {
   useEditorStore.getState().attachPane(paneId, getBufferKey(filePath))
   return pane
 }
+
+describe('EditorPane Live Mode edit', () => {
+  beforeEach(() => { resetEditorPaneStores(); assessSpy.mockReset(); assessSpy.mockReturnValue({ safe: true, blockers: [] }) })
+
+  it('tells the editor what it kept for the edit, in the file\'s own shape: that is what the editor knows its echo by', async () => {
+    const pane = openMarkdownPane('pane-memo-kept', '/notes/kept.md', '# hi\n')
+    renderEditorPane(pane, true)
+    await waitFor(() => screen.getByTestId('tiptap-editor'))
+    const { onChange } = tiptapPropsSpy.mock.calls.at(-1)![0] as { onChange: (md: string) => string | void }
+    let kept!: string | void
+    act(() => { kept = onChange('# hi there') })
+    expect(kept).toBe('# hi there\n')
+    expect(useEditorStore.getState().buffers[getBufferKey('/notes/kept.md')].content).toBe('# hi there\n')
+  })
+})
 
 describe('EditorPane round-trip gate', () => {
   beforeEach(() => {

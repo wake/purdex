@@ -341,11 +341,15 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
               // before a table). Restoring the file's own shape HERE — before the
               // store sees it — is what keeps a one-word edit from rewriting
               // every line ending, and what lets `isDirty` compare like with like.
-              onChange={(md) => useEditorStore.getState().updateContent(key, normalizeSerializedMarkdown(md, {
-                eol: buffer.sourceEol,
-                trailingNewline: buffer.sourceTrailingNewline,
-                leadingBlankLines: buffer.sourceLeadingBlankLines,
-              }))}
+              onChange={(md) => {
+                const kept = normalizeSerializedMarkdown(md, {
+                  eol: buffer.sourceEol,
+                  trailingNewline: buffer.sourceTrailingNewline,
+                  leadingBlankLines: buffer.sourceLeadingBlankLines,
+                })
+                useEditorStore.getState().updateContent(key, kept)
+                return kept // the editor knows its own echo by this, not by the markdown it sent
+              }}
               onViewStateChange={(vs) => useEditorStore.getState().saveTiptapViewState(paneId, vs)}
               onSave={handleSave}
             />

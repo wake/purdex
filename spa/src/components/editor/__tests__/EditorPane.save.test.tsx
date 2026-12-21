@@ -152,6 +152,12 @@ describe('EditorPane', () => {
         size: 11,
         mtime: 123,
       })
+      .mockResolvedValueOnce({ // the check just before the conditional write
+        isFile: true,
+        isDirectory: false,
+        size: 11,
+        mtime: 123,
+      })
       .mockResolvedValueOnce({
         isFile: true,
         isDirectory: false,

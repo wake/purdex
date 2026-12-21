@@ -15,7 +15,8 @@ interface Props {
   isFocusTarget?: boolean
   initialViewState?: TiptapViewState | null
   contentWidth?: ContentWidthOption
-  onChange: (markdown: string) => void
+  /** May return what the parent keeps for this markdown when that is not the markdown itself (the file's own line endings, its trailing newline). */
+  onChange: (markdown: string) => string | void
   onViewStateChange?: (viewState: TiptapViewState) => void
   onSave: () => void
 }
@@ -53,18 +54,17 @@ export function TiptapEditor({ content, isActive, isFocusTarget = false, initial
     isFocusTargetRef.current = isFocusTarget
   }, [isActive, isFocusTarget])
 
-  // Track whether the latest content change came from user typing (onUpdate)
-  // to prevent the sync useEffect from re-setting content that just came from the editor
-  const internalUpdateRef = useRef(false)
+  // What the parent kept for the editor's last report: a `content` equal to it is the editor's own echo and must not be set again.
+  // Not a flag: typing and undoing before the parent renders leaves `content` unchanged, and a flag would stay set.
+  const lastEmittedRef = useRef<string | null>(null)
 
   const editor = useEditor({
     extensions: tiptapExtensions,
     content,
     contentType: 'markdown',
     onUpdate: ({ editor: ed }) => {
-      internalUpdateRef.current = true
       const md = ed.getMarkdown()
-      onChange(md)
+      lastEmittedRef.current = onChange(md) ?? md
     },
     editorProps: {
       attributes: {
@@ -119,11 +119,9 @@ export function TiptapEditor({ content, isActive, isFocusTarget = false, initial
       hasInitializedRef.current = true
       return
     }
-    if (internalUpdateRef.current) {
-      internalUpdateRef.current = false
-      return
-    }
+    if (content === lastEmittedRef.current) return
     editor.commands.setContent(content, { emitUpdate: false, contentType: 'markdown' })
+    lastEmittedRef.current = content // the editor now shows this, so a later content equal to an older report is no echo
   }, [content, editor])
 
   // Focus only at activation and only as the focus target; a target change inside a visible tab never focuses.

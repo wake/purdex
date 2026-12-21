@@ -49,6 +49,7 @@ describe('timeouts', () => {
     backend.write.mockImplementationOnce(never)
     vi.useFakeTimers()
     const saving = press()
+    await vi.advanceTimersByTimeAsync(0) // the look at the disk that comes before the write
     expect(backend.write).toHaveBeenCalledTimes(1)
     type('first and more')
     await vi.advanceTimersByTimeAsync(60_000)
@@ -129,7 +130,9 @@ describe('timeouts', () => {
     expect(buf()).toBeDefined()
     type('typed')
     await press()
-    expect(backend.write).toHaveBeenCalledExactlyOnceWith(PATH, enc('typed'))
+    // The old file is gone as well: a save no longer puts it back, the banner asks.
+    expect(backend.write).not.toHaveBeenCalled()
+    expect(buf()).toMatchObject({ isDirty: true, conflict: { kind: 'deleted' } })
   })
 
   it('a stat that never answers ends the rename after 60 s without renaming', async () => {
