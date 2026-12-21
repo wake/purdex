@@ -123,12 +123,13 @@ describe('registerBuiltinFsBackends — daemon host binding', () => {
 
     await (proxy as FsBackend & SupportsSafeWrite).readWithMeta('/p/a.md', signal)
     await (proxy as FsBackend & SupportsSafeWrite).writeWithMeta('/p/a.md', new Uint8Array([1]), { signal })
+    await proxy.rename('/p/a.md', '/p/b.md', signal)
 
     const calls = fetchMock.mock.calls as unknown as [string, RequestInit][]
     expect(calls.map((c) => c[0])).toEqual([
-      'http://10.0.0.1:7860/api/fs/stat', 'http://10.0.0.1:7860/api/fs/read', 'http://10.0.0.1:7860/api/fs/write',
+      'http://10.0.0.1:7860/api/fs/stat', 'http://10.0.0.1:7860/api/fs/read', 'http://10.0.0.1:7860/api/fs/write', 'http://10.0.0.1:7860/api/fs/rename',
     ])
-    expect(calls.map((c) => c[1].signal)).toEqual([signal, signal, signal])
+    expect(calls.map((c) => c[1].signal)).toEqual([signal, signal, signal, signal])
   })
 
   it('active-host proxy follows the active host after a switch', async () => {

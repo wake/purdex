@@ -17,7 +17,7 @@ export interface FsBackend {
   list(path: string, opts?: { showHidden?: boolean }): Promise<FileEntry[]>
   mkdir(path: string, recursive?: boolean): Promise<void>
   delete(path: string, recursive?: boolean): Promise<void>
-  rename(from: string, to: string): Promise<void>
+  rename(from: string, to: string, signal?: AbortSignal): Promise<void>
 }
 
 /**

@@ -83,6 +83,35 @@ describe('timeouts', () => {
     expect(buf()).toMatchObject({ isDirty: false })
   })
 
+  it.each([
+    ['timeout', async () => { await vi.advanceTimersByTimeAsync(60_000) }, never],
+    ['dropped connection', async () => { await vi.advanceTimersByTimeAsync(0) }, () => Promise.reject(new TypeError('Failed to fetch'))],
+  ])('a rename that went through but whose answer was lost (%s) is finished: the next save goes to the new path', async (_name, wait, answer) => {
+    const backend = createBackend()
+    await mount(backend)
+    const nf = () => Object.assign(new Error('nf'), { status: 404 })
+    let at = PATH
+    backend.stat.mockImplementation(async (p: string) => { if (p !== at) throw nf(); return { isFile: true, isDirectory: false, size: 3, mtime: 1 } })
+    let signal: AbortSignal | undefined
+    backend.rename.mockImplementationOnce((_from: string, to: string, s?: AbortSignal) => { at = to; signal = s; return answer() })
+    fireEvent.doubleClick(screen.getByText('a.txt'))
+    fireEvent.change(screen.getByDisplayValue('a.txt'), { target: { value: 'b.txt' } })
+    vi.useFakeTimers()
+    fireEvent.keyDown(screen.getByDisplayValue('b.txt'), { key: 'Enter' })
+    await vi.advanceTimersByTimeAsync(0)
+    if (_name === 'timeout') type('typed')
+    const saving = _name === 'timeout' ? press() : undefined
+    await act(wait)
+    await saving
+    if (_name === 'timeout') {
+      expect(signal?.aborted).toBe(true)
+      expect(backend.write).toHaveBeenCalledExactlyOnceWith('/notes/b.txt', enc('typed'))
+    }
+    expect(buf()).toBeUndefined()
+    expect(useEditorStore.getState().buffers[getBufferKey('/notes/b.txt')]).toMatchObject({ isDirty: false })
+    expect(screen.queryByDisplayValue('b.txt')).toBeNull()
+  })
+
   it('a stat that never answers ends the rename after 60 s without renaming', async () => {
     const backend = createBackend()
     await mount(backend)

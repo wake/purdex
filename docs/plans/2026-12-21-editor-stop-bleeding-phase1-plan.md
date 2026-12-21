@@ -77,6 +77,7 @@ daemon 自己把父目錄改名、同時又在寫裡面的檔案：不另加父�
 - `lib/editor-reconcile.ts`：`reconcileWithDisk(key)`，照 spec 六步。分成兩層：對外的入口排進隊伍；**核心不排隊**，給已經在隊伍裡的存檔收到 409 時直接呼叫，否則會等自己而卡死。已有一個在排的對帳就不再加。
 - store 加 `conflict` 與 `lastSent`（逾時未決的內容）。
 - 存檔送 `expect`；基準沒有 `sha256` 時照 spec 先 stat 比對。未命名檔第一次存檔送 `{ missing: true }`。
+- 改名的回應沒收到、查的時候還沒改成、之後才晚到（1b1b 的殘留）：下一次存檔會因舊路徑不在而收到 `missing`；切回分頁時對帳也會看到。要有測試，包括「先存到舊路徑、改名才晚到」。
 - 對帳發現內容等於基準、只有時間變時，更新 `lastStat`（#4058 的 A2）。回歸測試：連續兩次啟用分頁，第二次不再讀檔。
 - `EditorConflictBanner`：沒有可沿用的橫幅元件（`HostConfigNotice` 只能放文字），新做一個，樣式沿用它的 `NOTICE`。圖示用 Phosphor。文案加進 en／zh-TW。
 - 比較用 `DiffView`，props 不變。

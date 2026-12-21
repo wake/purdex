@@ -9,7 +9,7 @@ import { useEditorStore } from '../../../stores/useEditorStore'
 import { useTabStore } from '../../../stores/useTabStore'
 import { useRecentFilesStore } from '../../../stores/useRecentFilesStore'
 import { usePlaceholderFilesStore } from '../../../stores/usePlaceholderFilesStore'
-import { getFsBackend } from '../../../lib/fs-backend'
+import { getFsBackend, type FsBackend } from '../../../lib/fs-backend'
 import { isNotFoundError } from '../../../lib/file-open/open-file'
 import { fsErrorText } from '../../../lib/fs-error'
 import { enqueueFileJob, type FileJobContext } from '../../../lib/editor-file-queue'
@@ -33,6 +33,19 @@ export interface EditorRenameFlowArgs {
 
 export interface EditorRenameFlow {
   handleRenameSubmit: (nextName: string) => Promise<void>
+}
+
+const PROBE_TIMEOUT_MS = 5_000
+
+/**
+ * The answer was lost, not necessarily the rename: staying on the old path would make the next save create it again.
+ * shortcut: a rename that only lands after this check goes unnoticed, until saves send `expect` (phase 1b2).
+ */
+async function renamedAnyway(backend: FsBackend, from: string, to: string, error: unknown): Promise<boolean> {
+  if ((error as { fsCode?: unknown })?.fsCode !== 'timeout' && !(error instanceof TypeError)) return false
+  const probe = (path: string) => withTimeout(PROBE_TIMEOUT_MS, () => backend.stat(path))
+  const gone = await probe(from).then(() => false, isNotFoundError)
+  return gone && probe(to).then(() => true, () => false)
 }
 
 export function useEditorRenameFlow({
@@ -109,7 +122,9 @@ export function useEditorRenameFlow({
 
     try {
       if (currentBuffer?.lastStat) {
-        await withTimeout(FS_TIMEOUT_MS, () => backend.rename(filePath, nextPath))
+        await withTimeout(FS_TIMEOUT_MS, (signal) => backend.rename(filePath, nextPath, signal)).catch(async (error: unknown) => {
+          if (!await renamedAnyway(backend, filePath, nextPath, error)) throw error
+        })
       }
       useTabStore.getState().renameEditorPanes(source, filePath, nextPath)
       const nextMetadata = currentBuffer?.languageSource === 'manual'

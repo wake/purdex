@@ -102,8 +102,8 @@ export class DaemonBackend implements FsBackend, SupportsSafeWrite {
     await this.post('/api/fs/delete', { path, recursive: recursive ?? false })
   }
 
-  async rename(from: string, to: string): Promise<void> {
-    await this.post('/api/fs/rename', { from, to })
+  async rename(from: string, to: string, signal?: AbortSignal): Promise<void> {
+    await this.post('/api/fs/rename', { from, to }, signal)
   }
 
   // The unique-name reservation (#854) is an In-App-only capability
@@ -153,7 +153,7 @@ export function createDaemonBackendForHost(hostId: string): FsBackend & Supports
     list: (path, opts) => withDaemon((daemon) => daemon.list(path, opts)),
     mkdir: (path, recursive) => withDaemon((daemon) => daemon.mkdir(path, recursive)),
     delete: (path, recursive) => withDaemon((daemon) => daemon.delete(path, recursive)),
-    rename: (from, to) => withDaemon((daemon) => daemon.rename(from, to)),
+    rename: (from, to, signal) => withDaemon((daemon) => daemon.rename(from, to, signal)),
     readWithMeta: (path, signal) => withDaemon((daemon) => daemon.readWithMeta(path, signal)),
     writeWithMeta: (path, bytes, opts) => withDaemon((daemon) => daemon.writeWithMeta(path, bytes, opts)),
   }
