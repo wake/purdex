@@ -5,7 +5,8 @@ Spec：`docs/specs/2026-12-21-git-change-review-spec.md` §4。拆成三張 PR�
 - **3a-1**（Task 1～3）：資料層：daemon 帶基準分支名、API、記憶、什麼時候查。**沒有畫面，使用者看不到差別**；驗收是各自的單元測試。
 - **3a-2**（Task 4～5，依賴 3a-1）：狀態列的「變更」鈕、右側面板、檔案清單、兩種比較。合併後就能看到「改了哪些檔、各幾行」。
   原本 3a 是一張，實作後約 1,150 行，超過尺度才再拆。
-- **3b**：點一列展開並排 diff、面板寬度 60%、worktree 清單。
+- **3b-1**（Task 6～8）：點一列展開並排 diff、面板寬度 60%。
+- **3b-2**（Task 9）：worktree 清單。實作後 3b 約 1,000 行，所以再拆。
 
 codex 審過一輪（job `task-mxwnt73r-advl98`，8 條），全部採納，已寫進各 task。
 
@@ -69,7 +70,7 @@ codex 審過一輪（job `task-mxwnt73r-advl98`，8 條），全部採納，已�
 
 ### Task 7 — 讀檔與展開
 
-`fetchGitFile`；`changes-memory` 加 `expanded?: path`、`file?`、`fileError?`、`diffHeight?`、`diffScrollTop?`。
+`fetchGitFile`；`changes-memory` 加 `expanded?: path`、`file?`、`fileError?`、`diffHeight?`、`diffView?`（Monaco 的檢視狀態）。
 - 點一列展開、再點收合，同時只開一個（`aria-expanded`）。status 回來後展開中的檔案重抓；已不在清單上就收合。
 - 讀檔只有一條流程：`loadFile(key, path, {retry})`。`stale_rev`／`root_changed` 且 `retry` 為真 → 重抓 status，成功後 `loadFile(…, {retry: false})`；再失敗就顯示錯誤並停住。
   一般的 status 更新完成後呼叫 `loadFile(…, {retry: true})`；**重試途中的那次 status 不走這條通用路徑**，否則額度會被重設成無限循環。下一次查詢時機（步驟完成、重新整理…）才有新的額度。
@@ -80,7 +81,9 @@ codex 審過一輪（job `task-mxwnt73r-advl98`，8 條），全部採納，已�
 
 `components/git-review/FileDiff.tsx`：`DiffView` 加 options `{hideUnchangedRegions: {enabled: true}, renderSideBySideInlineBreakpoint: 560, useInlineViewWhenSpaceIsLimited: true, scrollBeyondLastLine: false, minimap: {enabled: false}, scrollbar: {alwaysConsumeMouseWheel: false}}`，語言由 `detectLanguage`。
 高度取兩個編輯器 `getContentHeight` 的較大者，上限是面板可視高度減一列。`onMount` 當下的值不準（diff 計算、摺疊、換行都在之後）：兩個編輯器都監聽 `onDidContentSizeChange`，面板可視高度用 `ResizeObserver`，任一變動就重算；算出來與現值相同時不設，避免互相觸發。
-高度記進記憶，切回來先用它佔位，外層捲動才還原得了。`diffScrollTop` 取自 modified 編輯器（並排時兩側由 Monaco 同步）；第一次 `onDidUpdateDiff` 之後才還原，內容更新後不跳回頂端。
+高度記進記憶，切回來先用它佔位，外層捲動才還原得了。**第一次 `onDidUpdateDiff` 之前不量高度**：那時還沒摺疊，量到的是整份檔案，畫面會先撐開再縮回。
+位置用 modified 編輯器的 `saveViewState`（離開時、內容更新前各存一次），第一次 `onDidUpdateDiff` 之後才還原。不用像素：編輯器剛掛上時寬度是 0，先走上下對照的排版，刪除的行會佔高度，真的 Monaco 裡量到偏 17 行。
+卸載時先 `setModel(null)` 再釋放兩份文字：包裝層的順序相反，Monaco 會丟未捕捉的錯誤。
 `binary`／`too_large`／`submodule` 各一行說明，不掛編輯器。
 寬度：`panelWidth`、`PANEL_WIDTH_STYLE`、`panelDocks` 改收內容種類，`changes` 是 60%、下限 320、無上限，其他完全不變；`SessionSplit` 由 `SessionPanelSplit` 傳入。
 測試：高度在內容變高、面板變矮時跟著變而且不超過上限；兩側任一變動都會重算；捲動在第一次 diff 算完後還原；卸載時解除所有監聽；寬度表（兩種內容 × 並排／覆蓋的分界）。
@@ -93,4 +96,4 @@ codex 審過一輪（job `task-mxwnt73r-advl98`，8 條），全部採納，已�
 ## 風險
 
 - `retireStaleSessions` 的鍵用 `\0`，與其他用 `|` 的不同；照 `forgetPanel` 旁邊 chat fold 的寫法。
-- 覆蓋模式的 Esc 有兩個監聽（`SessionSplit` 與 `SessionRightPanel`）；Task 9 的浮層用 `preventDefault` 擋住，兩邊都看 `defaultPrevented`。
+- 覆蓋模式的 Esc 有兩個監聽（`SessionSplit` 與 `SessionRightPanel`）；Task 9 的清單沿用 `components/Menu.tsx`，它在 capture 階段就攔下 Esc，兩邊都收不到。

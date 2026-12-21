@@ -33,7 +33,7 @@ export function SessionPanelSplit({ paneKey, binding, turns, active, visible, st
   }, [paneKey, binding])
   const onClose = useCallback(() => closePanel(paneKey), [paneKey])
   return (
-    <SessionSplit open={state !== undefined} onClose={onClose} escActive={active} widthOverride={widthOverride}
+    <SessionSplit open={state !== undefined} panelKind={state?.content.kind} onClose={onClose} escActive={active} widthOverride={widthOverride}
       panel={<SessionRightPanel paneKey={paneKey} binding={binding} turns={turns} active={active} visible={visible} status={status} />}>
       {children}
     </SessionSplit>

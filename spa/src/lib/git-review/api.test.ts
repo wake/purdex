@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ConversationApiError } from '../conversations/api'
-import { fetchGitStatus } from './api'
+import { fetchGitFile, fetchGitStatus } from './api'
 import { selectGitFileV1, useNexHostStore } from '../../stores/useNexHostStore'
 
 const fetchMock = vi.hoisted(() => vi.fn())
@@ -23,6 +23,24 @@ describe('fetchGitStatus', () => {
     fetchMock.mockImplementation(() => json(status, code ? { error: code } : {}))
     const err = await fetchGitStatus('h1', 's', 'base').catch((e) => e)
     expect(err).toBeInstanceOf(ConversationApiError)
+    expect([err.status, err.code]).toEqual([status, code])
+  })
+})
+
+describe('fetchGitFile', () => {
+  it.each(['a b.go', 'x?y#z&w%20.go', '中文/檔案.ts', 'a=b&scope=base'])('sends root, rev, scope and path %j back unchanged and keeps the answer', async (path) => {
+    fetchMock.mockImplementation(() => json(200, { path, kind: 'text', original: 'a', modified: 'b' }))
+    const ac = new AbortController()
+    await expect(fetchGitFile('h1', 'a/b', { scope: 'base', root: '/r o&ot', rev: 'abc', path }, ac.signal)).resolves.toMatchObject({ kind: 'text' })
+    const [host, url, init] = fetchMock.mock.calls[0]
+    const u = new URL(url, 'http://x')
+    expect([host, u.pathname, init.signal]).toEqual(['h1', '/api/conversations/claude/a%2Fb/git/file', ac.signal])
+    expect(Object.fromEntries(u.searchParams)).toEqual({ scope: 'base', root: '/r o&ot', rev: 'abc', path })
+  })
+
+  it.each([[409, 'stale_rev'], [409, 'root_changed'], [504, 'git_timeout']])('%i %s keeps the code', async (status, code) => {
+    fetchMock.mockImplementation(() => json(status, { error: code }))
+    const err = await fetchGitFile('h', 's', { scope: 'base', root: '/r', rev: 'x', path: 'p' }).catch((e) => e)
     expect([err.status, err.code]).toEqual([status, code])
   })
 })
