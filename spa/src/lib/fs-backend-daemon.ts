@@ -42,9 +42,13 @@ export class DaemonBackend implements FsBackend {
   }
 
   async read(path: string, signal?: AbortSignal, opts?: ReadOptions): Promise<Uint8Array> {
-    const res = await this.post('/api/fs/read', { path, ...(opts?.head && { head: true }), ...(opts?.full && { full: true }) }, signal)
+    const res = await this.post('/api/fs/read', { path, ...(opts?.head && { head: true }) }, signal)
     const buf = await res.arrayBuffer()
     return new Uint8Array(buf)
+  }
+
+  async readBlob(path: string): Promise<Blob> {
+    return (await this.post('/api/fs/read', { path, full: true })).blob()
   }
 
   async write(path: string, content: Uint8Array): Promise<void> {
@@ -121,6 +125,7 @@ export function createDaemonBackendForHost(hostId: string): FsBackend {
     label: 'Remote Host',
     available: () => !!useHostStore.getState().hosts[hostId],
     read: (path, signal, opts) => withDaemon((daemon) => daemon.read(path, signal, opts)),
+    readBlob: (path) => withDaemon((daemon) => daemon.readBlob(path)),
     write: (path, content) => withDaemon((daemon) => daemon.write(path, content)),
     stat: (path) => withDaemon((daemon) => daemon.stat(path)),
     list: (path, opts) => withDaemon((daemon) => daemon.list(path, opts)),

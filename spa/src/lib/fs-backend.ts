@@ -1,7 +1,7 @@
 import type { FileSource, FileStat, FileEntry } from '../types/fs'
 
-/** Daemon-only read modes (mutually exclusive): `head` = first 10 MB without the size limit, `full` = the whole file streamed. Other backends ignore them. */
-export interface ReadOptions { head?: boolean; full?: boolean }
+/** Daemon-only: `head` = the first 10 MB without the size limit. Other backends ignore it. */
+export interface ReadOptions { head?: boolean }
 
 export interface FsBackend {
   id: string
@@ -10,6 +10,8 @@ export interface FsBackend {
 
   /** `signal` cancels the read where the backend can (the daemon's fetch does); a backend that cannot ignores it. */
   read(path: string, signal?: AbortSignal, opts?: ReadOptions): Promise<Uint8Array>
+  /** The whole file, whatever its size, for a download. The bytes stay out of the renderer's heap, unlike `read`. */
+  readBlob?(path: string): Promise<Blob>
   write(path: string, content: Uint8Array): Promise<void>
   stat(path: string): Promise<FileStat>
   list(path: string, opts?: { showHidden?: boolean }): Promise<FileEntry[]>

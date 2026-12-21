@@ -38,8 +38,8 @@ export function UnsupportedFileView({ source, filePath, size, onOpenReadOnly }: 
   const download = () => run(async () => {
     const backend = getFsBackend(source)
     if (!backend) throw new Error(t('editor.load_error.no_backend'))
-    const bytes = await backend.read(filePath, undefined, { full: true })
-    triggerDownload(new Blob([bytes as BlobPart]), name)
+    const blob = await (backend.readBlob?.(filePath) ?? backend.read(filePath).then((bytes) => new Blob([bytes as BlobPart])))
+    triggerDownload(blob, name)
   })
 
   return (

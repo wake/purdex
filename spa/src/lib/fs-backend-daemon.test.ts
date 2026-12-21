@@ -207,14 +207,21 @@ describe('createDaemonBackendForHost', () => {
     const backend = createDaemonBackendForHost('hostA')
 
     await backend.read('/p/a.zip', signal, { head: true })
-    await backend.read('/p/a.zip', undefined, { full: true })
     await backend.list('/p', { showHidden: true })
 
     const [, readInit] = testGlobal.fetch.mock.calls[0]
     expect(JSON.parse(readInit.body)).toEqual({ path: '/p/a.zip', head: true })
     expect(readInit.signal).toBe(signal)
-    expect(JSON.parse(testGlobal.fetch.mock.calls[1][1].body)).toEqual({ path: '/p/a.zip', full: true })
-    expect(JSON.parse(testGlobal.fetch.mock.calls[2][1].body)).toEqual({ path: '/p', showHidden: true })
+    expect(JSON.parse(testGlobal.fetch.mock.calls[1][1].body)).toEqual({ path: '/p', showHidden: true })
+  })
+
+  it('downloads through the response blob, never through a buffer in this process', async () => {
+    const blob = new Blob(['x'])
+    const arrayBuffer = vi.fn()
+    testGlobal.fetch.mockResolvedValue({ ok: true, arrayBuffer, blob: async () => blob })
+    await expect(createDaemonBackendForHost('hostA').readBlob!('/p/a.zip')).resolves.toBe(blob)
+    expect(JSON.parse(testGlobal.fetch.mock.calls[0][1].body)).toEqual({ path: '/p/a.zip', full: true })
+    expect(arrayBuffer).not.toHaveBeenCalled()
   })
 
   it('sends a plain read body when no options are given', async () => {

@@ -96,16 +96,20 @@ describe('EditorPane unsupported file', () => {
     expect(backend.write).not.toHaveBeenCalled()
   })
 
-  it('downloads the whole file with a full read', async () => {
+  it('downloads the backend blob as it is, without reading the file again', async () => {
     const backend = setup()
+    const whole = new Blob([BINARY])
+    const readBlob = vi.fn(async () => whole)
+    Object.assign(backend, { readBlob })
     await screen.findByTestId('unsupported-file')
     fireEvent.click(downloadBtn())
 
     await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1))
-    expect(backend.read).toHaveBeenLastCalledWith(PATH, undefined, { full: true })
+    expect(readBlob).toHaveBeenCalledWith(PATH)
+    expect(backend.read).toHaveBeenCalledTimes(1)
     const [blob, name] = triggerDownload.mock.calls[0] as [Blob, string]
     expect(name).toBe('report.docx')
-    expect(blob.size).toBe(BINARY.length)
+    expect(blob).toBe(whole)
   })
 
   it('shows why a download or a read-only open failed', async () => {

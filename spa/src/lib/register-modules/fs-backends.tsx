@@ -66,6 +66,7 @@ export function registerBuiltinFsBackends(caps: PlatformCapabilities): void {
       label: 'Remote Host',
       available: () => !!useHostStore.getState().activeHostId,
       read: (path, signal, opts) => getDaemon().read(path, signal, opts),
+      readBlob: (path) => getDaemon().readBlob(path),
       write: (path, content) => getDaemon().write(path, content),
       stat: (path) => getDaemon().stat(path),
       list: (path, opts) => getDaemon().list(path, opts),
