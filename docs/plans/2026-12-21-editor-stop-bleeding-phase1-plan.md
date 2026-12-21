@@ -29,7 +29,8 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §5。本檔只寫�
 - 還原掃描：沒有 `meta.json` 的備份代表原檔還沒被動過（它最後才寫），直接刪掉。
 - 沒帶 `expect` 時以 `O_WRONLY` 打開（只能寫不能讀的檔案照舊存得了）。需要讀原內容的步驟（複製 xattr、備份）讀不到時：沒帶 `expect` 且無法備份，就維持 1a1 的直接覆寫，不拒絕。
 - 用這裡的失敗注入點補一個「關檔失敗就不回報成功」的測試；1a1 有做檢查但沒有測試。
-- 寫入結果一律從寫入的那個 fd 取，暫存檔的 fd 留到 `rename` 之後。
+- 寫入結果：就地覆寫從那個 fd 取；換檔的在 `rename` 之前就寫完、關檔並檢查，之後以路徑核對裝置、inode、大小、mtime 都相同才採用新戳記，否則回舊戳記，讓用戶端再看一次。
+- 不支援「不覆蓋改名」的磁碟上新增檔案失敗時，不依檔名刪除半成品：那時路徑可能已是別人的檔案。
 
 **1a-1 戳記與讀取標頭。** `stamp.go`＋`stamp_darwin.go`（`Ctimespec`）／`stamp_linux.go`（`Ctim`）：`<mtime ns>-<ctime ns>-<size>`。read 在讀之前對同一個 fd 取戳記；`head`、`full` 不帶標頭。`stat` 跟隨連結（維持 `os.Stat`）並加 `stamp`。CORS 加 `Access-Control-Expose-Headers`。
 

@@ -62,6 +62,10 @@ func resolveTarget(p string) (string, error) {
 	return "", syscall.ELOOP
 }
 
+func resultOf(fi os.FileInfo, data []byte) *writeResult {
+	return &writeResult{Size: fi.Size(), Mtime: fi.ModTime().UnixMilli(), Stamp: stampOf(fi), Sha256: sha256Hex(data)}
+}
+
 // finish closes f, where some filesystems first report a failed write, and describes the file just written. Looking the
 // path up again could describe a file another process put there meanwhile, which the client would take for its own write.
 func (m *FsModule) finish(f *os.File, data []byte) (*writeResult, error) {
@@ -72,7 +76,7 @@ func (m *FsModule) finish(f *os.File, data []byte) (*writeResult, error) {
 	if err := m.close(f); err != nil {
 		return nil, err
 	}
-	return &writeResult{Size: fi.Size(), Mtime: fi.ModTime().UnixMilli(), Stamp: stampOf(fi), Sha256: sha256Hex(data)}, nil
+	return resultOf(fi, data), nil
 }
 
 // writeFile applies the precondition and writes under the per-path lock; target is already symlink-resolved.

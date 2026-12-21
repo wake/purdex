@@ -386,18 +386,58 @@ func closeFailing(f *os.File) error {
 	return errors.New("close: input/output error")
 }
 
-func TestCreateWithoutExclusiveMoveRemovesItsOwnHalfWrittenFile(t *testing.T) {
+// The path may already belong to someone else by then, so a failed direct create never deletes by name.
+func TestFailedDirectCreateNeverDeletesAnotherFile(t *testing.T) {
 	m, dir := setupTestModule(t)
 	noExclusiveMove(m)
-	m.ops.closeFile = closeFailing
 	p := filepath.Join(dir, "f")
+	m.ops.closeFile = func(f *os.File) error {
+		if filepath.Base(f.Name()) != "f" { // the temp file
+			return f.Close()
+		}
+		os.Rename(p, p+".moved")
+		mustWrite(t, p, "theirs")
+		return closeFailing(f)
+	}
 	if w := writeReq(m, p, "mine", nil); w.Code == 200 {
 		t.Fatal("reported success")
 	}
-	if _, err := os.Lstat(p); !os.IsNotExist(err) {
-		t.Fatalf("half-written file left behind: %v", err)
+	if got := mustRead(t, p); got != "theirs" {
+		t.Fatalf("another process's file: %q", got)
 	}
-	noTempLeft(t, dir)
+}
+
+// link succeeded, so the content is saved; only the temp name could not be removed.
+func TestCreateSucceedsWhenOnlyTheTempNameCannotBeRemoved(t *testing.T) {
+	m, dir := setupTestModule(t)
+	noExclusiveMove(m)
+	m.ops.linkFile = func(from, to string) error {
+		if err := os.Link(from, to); err != nil {
+			return err
+		}
+		os.Remove(from)
+		mustWrite(t, filepath.Join(from, "busy"), "") // a non-empty directory cannot be removed
+		return nil
+	}
+	p := filepath.Join(dir, "f")
+	if w := writeReq(m, p, "new", nil); w.Code != 200 || mustRead(t, p) != "new" {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
+
+// A file touched between the swap and the answer must not be described as the client's own write.
+func TestLandedKeepsTheOldStampWhenTheFileWasTouched(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "f")
+	mustWrite(t, p, "mine")
+	fi, err := os.Lstat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, p, "theirs!")
+	now, _ := os.Lstat(p)
+	if got := landed(p, fi, []byte("mine")); got.Stamp == stampOf(now) || got.Size != 4 {
+		t.Fatalf("describes the other content: %+v", got)
+	}
 }
 
 func TestCloseFailureIsNotReportedAsSuccess(t *testing.T) {
@@ -429,6 +469,13 @@ func TestCloseFailureIsNotReportedAsSuccess(t *testing.T) {
 			if strings.Contains(w.Body.String(), c.content) {
 				t.Fatal("error carries file content")
 			}
+			if c.name == "replace" && mustRead(t, p) != "old" {
+				t.Fatal("reported failure after replacing the file")
+			}
+			if _, err := os.Lstat(p); c.name == "create" && !os.IsNotExist(err) {
+				t.Fatal("reported failure after creating the file")
+			}
+			noTempLeft(t, dir)
 		})
 	}
 }

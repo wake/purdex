@@ -16,6 +16,8 @@ var (
 	errInPlace = errors.New("in-place overwrite required")
 	// errNoExclusiveMove means the volume has neither a no-replace rename nor hard links.
 	errNoExclusiveMove = errors.New("rename without overwrite is not supported on this filesystem")
+	// errSourceLeft means the target is complete but the old name is still there too.
+	errSourceLeft = errors.New("the new name was created, but the old one could not be removed")
 )
 
 // fsOps are the seams tests use to inject failures; nil fields use the real thing.
@@ -57,6 +59,35 @@ func (m *FsModule) syncParent(p string) {
 
 func isUnsupported(err error) bool {
 	return errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS)
+}
+
+// flush forces f's content out; a volume without fsync still reports a lost write on close.
+func flush(f *os.File) error {
+	if err := f.Sync(); !isUnsupported(err) {
+		return err
+	}
+	return nil
+}
+
+// seal flushes and closes a finished temp file. Every write error has to surface here: the swap cannot be undone.
+func (m *FsModule) seal(tmp *os.File) (os.FileInfo, error) {
+	if err := flush(tmp); err != nil {
+		return nil, err
+	}
+	fi, err := tmp.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return fi, m.close(tmp)
+}
+
+// landed describes sealed content after its rename, which changed the ctime. When anything else touched the path
+// meanwhile the pre-rename stamp stays: it never matches the disk again, so the client looks at the content.
+func landed(target string, fi os.FileInfo, data []byte) *writeResult {
+	if cur, err := os.Lstat(target); err == nil && os.SameFile(cur, fi) && cur.Size() == fi.Size() && cur.ModTime().Equal(fi.ModTime()) {
+		fi = cur
+	}
+	return resultOf(fi, data)
 }
 
 // tempName is independent of the original name: a name near NAME_MAX would not fit a prefix and suffix.
@@ -117,7 +148,7 @@ func (m *FsModule) tempLike(src *os.File, srcPath, dst string, fi os.FileInfo) (
 }
 
 // replaceAtomic writes data to a sibling temp file and renames it over target, unless the file's identity
-// changed since f was opened. The result comes from the temp file's own descriptor, after the rename changed its ctime.
+// changed since f was opened.
 func (m *FsModule) replaceAtomic(target string, f *os.File, fi os.FileInfo, data []byte) (*writeResult, error) {
 	rec := sysOf(fi)
 	if rec.nlink > 1 || !canReplace(target) {
@@ -145,7 +176,7 @@ func (m *FsModule) replaceAtomic(target string, f *os.File, fi os.FileInfo, data
 	if _, err = tmp.Write(data); err != nil {
 		return nil, err
 	}
-	if err = tmp.Sync(); err != nil {
+	if tfi, err = m.seal(tmp); err != nil {
 		return nil, err
 	}
 	if err = m.beforeCommit(); err != nil {
@@ -162,7 +193,7 @@ func (m *FsModule) replaceAtomic(target string, f *os.File, fi os.FileInfo, data
 	}
 	swapped = true
 	m.syncParent(target)
-	return m.finish(tmp, data)
+	return landed(target, tfi, data), nil
 }
 
 // overwriteInPlace truncates and rewrites f. shortcut: no backup yet, a crash between truncate and write loses the old content; 1a3 adds fs-recovery.
@@ -198,26 +229,27 @@ func (m *FsModule) createAtomic(target string, data []byte) (*writeResult, error
 	if _, err = tmp.Write(data); err != nil {
 		return nil, err
 	}
-	if err = tmp.Sync(); err != nil {
+	fi, err := m.seal(tmp)
+	if err != nil {
 		return nil, err
 	}
 	if err = m.beforeCommit(); err != nil {
 		return nil, err
 	}
-	if err = m.moveNoReplace(tmpPath, target); err != nil {
+	if err = m.moveNoReplace(tmpPath, target); err != nil && !errors.Is(err, errSourceLeft) {
 		if errors.Is(err, fs.ErrExist) {
 			err = errChanged
 		}
 		return nil, err
 	}
-	moved = true
+	moved = err == nil
 	m.syncParent(target)
-	return m.finish(tmp, data)
+	return landed(target, fi, data), nil
 }
 
-// createDirect writes the new file in place of the target. shortcut: on volumes with neither no-replace rename nor
-// hard links (exFAT, some SMB) a crash mid-write leaves a partial new file; there is no old content to lose.
-func (m *FsModule) createDirect(target string, data []byte) (res *writeResult, err error) {
+// createDirect writes the new file straight to its name. shortcut: on volumes with neither no-replace rename nor hard
+// links (exFAT, some SMB) a failure leaves a partial new file; deleting it by name could hit someone else's file.
+func (m *FsModule) createDirect(target string, data []byte) (*writeResult, error) {
 	f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if errors.Is(err, fs.ErrExist) {
 		return nil, errChanged
@@ -225,16 +257,11 @@ func (m *FsModule) createDirect(target string, data []byte) (res *writeResult, e
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if err != nil {
-			f.Close()
-			os.Remove(target) // only ever a file this call just created
-		}
-	}()
-	if _, err = f.Write(data); err != nil {
+	defer f.Close()
+	if _, err := f.Write(data); err != nil {
 		return nil, err
 	}
-	if err = f.Sync(); err != nil {
+	if err := flush(f); err != nil {
 		return nil, err
 	}
 	return m.finish(f, data)
@@ -269,5 +296,8 @@ func (m *FsModule) moveNoReplace(from, to string) error {
 		}
 		return errNoExclusiveMove
 	}
-	return os.Remove(from)
+	if os.Remove(from) != nil {
+		return errSourceLeft
+	}
+	return nil
 }
