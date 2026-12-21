@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { act, render, screen, fireEvent, within } from '@testing-library/react'
 import { TitleBar, REPLAN_CONFIRM_LOCK_MS } from './TitleBar'
 import { useTabStore } from '../stores/useTabStore'
+import { useEditorStore } from '../stores/useEditorStore'
 import { useAgentStore } from '../stores/useAgentStore'
 import { usePaneFocusStore } from '../stores/usePaneFocusStore'
 import { useHostStore } from '../stores/useHostStore'
@@ -258,6 +259,24 @@ describe('TitleBar layout buttons', () => {
       fireEvent.click(screen.getByTestId('layout-apply-confirm'))
       expect(screen.queryByTestId('layout-apply-dialog')).toBeNull()
       expect(leafIds()).toEqual(['cc'])
+    })
+
+    it('the dialog already said unsaved changes are lost: Confirm does not ask a second time, and drops them', () => {
+      setAgent('cc1')
+      showTab(threePanes())
+      const key = 'inapp:/src/notes.md'
+      useEditorStore.setState({ buffers: {}, paneStates: {} })
+      useEditorStore.getState().openBuffer(key, 'saved', { language: 'markdown' })
+      useEditorStore.getState().updateContent(key, 'unsaved')
+      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+      render(<TitleBar title="t" />)
+      fireEvent.click(button(SINGLE))
+      expect(screen.getByTestId('layout-apply-editor-note')).toBeTruthy()
+      fireEvent.click(screen.getByTestId('layout-apply-confirm'))
+      expect(confirmSpy).not.toHaveBeenCalled()
+      expect(leafIds()).toEqual(['cc'])
+      expect(useEditorStore.getState().buffers[key]).toBeUndefined()
+      confirmSpy.mockRestore()
     })
 
     it('one CC terminal + an editor → single keeps the CC terminal after the confirm, even when it is second', () => {

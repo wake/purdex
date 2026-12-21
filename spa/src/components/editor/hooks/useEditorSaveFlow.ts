@@ -20,6 +20,24 @@ import type { RenamePopoverControls } from './useRenamePopoverState'
 import type { FileSource } from '../../../types/fs'
 import type { UntitledDocumentState } from '../../../types/tab'
 
+const savesInFlight = new Map<string, Promise<void>>()
+
+/**
+ * Saves of one buffer run one after the other: two writes in flight can land in either order, and the older text would win.
+ * shortcut: a write that never answers holds the next save back for 60 s at most, until saves get a timeout and a precondition (phase 1b).
+ */
+function afterPreviousSave(key: string, save: () => Promise<void>): Promise<void> {
+  const previous = savesInFlight.get(key)
+  const run = previous
+    ? Promise.race([previous, new Promise<void>((resolve) => setTimeout(resolve, 60_000))]).then(save)
+    : save()
+  const settled = run.catch(() => {}).then(() => {
+    if (savesInFlight.get(key) === settled) savesInFlight.delete(key)
+  })
+  savesInFlight.set(key, settled)
+  return run
+}
+
 /**
  * Post-write stat, demoted to a best-effort refresh of `lastStat`.
  *
@@ -86,7 +104,7 @@ export function useEditorSaveFlow({
     useUndoToast.getState().show(t(messageKey, params))
   }, [t])
 
-  const saveUntitledBuffer = useCallback(async (name: string) => {
+  const writeUntitled = useCallback(async (name: string) => {
     const buf = useEditorStore.getState().buffers[key]
     const backend = getFsBackend(source)
     // No buffer / not an untitled pane are preconditions, not outcomes: there is
@@ -149,7 +167,7 @@ export function useEditorSaveFlow({
       : { ...createMetadata(source, nextPath), untitled: undefined }
     useTabStore.getState().renameEditorPanes(source, filePath, nextPath)
     useEditorStore.getState().renameBuffer(key, nextKey, nextMetadata)
-    useEditorStore.getState().markSaved(nextKey, newStat)
+    useEditorStore.getState().markSaved(nextKey, newStat, buf.content)
     recordRecentFile({ kind: 'editor', source, filePath: nextPath })
     useEditorStore.getState().setShowDiff(paneId, false)
     popover.close()
@@ -158,7 +176,7 @@ export function useEditorSaveFlow({
     showSaveToast('editor.save.saved', { name: fileName(nextPath) })
   }, [filePath, key, paneId, popover, showSaveToast, source, t, untitled])
 
-  const handleSave = useCallback(async (anchorRect?: DOMRect) => {
+  const writeBuffer = useCallback(async (anchorRect?: DOMRect) => {
     const buf = useEditorStore.getState().buffers[key]
     // No buffer: the pane is showing the loading / load-error surface, so there
     // is no document and no save attempt to report.
@@ -185,7 +203,7 @@ export function useEditorSaveFlow({
         popover.openSave(anchor, untitledSuggestedName(buf.untitled))
         return
       }
-      await saveUntitledBuffer(buf.untitled.name)
+      await writeUntitled(buf.untitled.name)
       return
     }
 
@@ -212,11 +230,14 @@ export function useEditorSaveFlow({
     usePlaceholderFilesStore.getState().unregister(source, filePath)
 
     const newStat = await readStatAfterWrite(backend, filePath)
-    useEditorStore.getState().markSaved(key, newStat)
+    useEditorStore.getState().markSaved(key, newStat, buf.content)
     recordRecentFile({ kind: 'editor', source, filePath })
     useEditorStore.getState().setShowDiff(paneId, false)
     showSaveToast('editor.save.saved', { name: fileName(filePath) })
-  }, [filePath, key, paneId, popover, saveUntitledBuffer, showSaveToast, source, t])
+  }, [filePath, key, paneId, popover, writeUntitled, showSaveToast, source, t])
+
+  const saveUntitledBuffer = useCallback((name: string) => afterPreviousSave(key, () => writeUntitled(name)), [key, writeUntitled])
+  const handleSave = useCallback((anchorRect?: DOMRect) => afterPreviousSave(key, () => writeBuffer(anchorRect)), [key, writeBuffer])
 
   return { handleSave, saveUntitledBuffer, saveButtonRef }
 }
