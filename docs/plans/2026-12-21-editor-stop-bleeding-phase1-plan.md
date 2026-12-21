@@ -74,7 +74,7 @@ daemon 自己把父目錄改名、同時又在寫裡面的檔案：不另加父�
 
 ## PR 1b2：SPA 對帳與橫幅
 
-拆兩張。**1b2a**：對帳、store、橫幅與四顆按鈕、換掉 `EditorPane` 的外部變更 effect。**1b2b**：⌘S 與未命名檔第一次存檔送條件、`lastSent`、晚到的改名、B9。先有橫幅才擋存檔，否則使用者無路可走。
+拆三張。**1b2a 第一張（#4080，已合併）**：對帳、store、帶條件的寫入函式、換掉 `EditorPane` 的外部變更 effect，沒有畫面。**1b2a 第二張**：橫幅與四顆按鈕、有衝突時 ⌘S 不寫入而是讓橫幅再出現。**1b2b**：⌘S 與未命名檔第一次存檔送條件、`lastSent`、晚到的改名、B9。先有橫幅才擋存檔，否則使用者無路可走。
 
 - 寫入條件收成一個函式 `guardedWrite(backend, path, bytes, expected)`，`expected` 是 `FileMeta` 或 `'missing'`：後端有能力且有 `sha256` → 送 `expect`；否則先 stat 比對，不同就丟同樣的 `changed`／`missing`。1b2a 的「覆寫」「存回磁碟」與 1b2b 的 ⌘S 共用。
 - 每次 `await` 之後都重讀 buffer：期間使用者可能又打字、改名或關閉。

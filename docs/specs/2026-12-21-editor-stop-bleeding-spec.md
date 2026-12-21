@@ -195,8 +195,8 @@ export interface SupportsSafeWrite {
 
 ```ts
 type EditorConflict =
-  | { kind: 'changed'; meta: FileMeta; disk: { text: string; encoding: EditorEncoding } | null; dismissed: boolean; comparing: boolean }  // meta：橫幅看到的那一版，「覆寫」的前置條件；disk 為 null：那份不是文字或太大
-  | { kind: 'deleted'; dismissed: boolean }
+  | { kind: 'changed'; meta: FileMeta; disk: { text: string; encoding: EditorEncoding } | null; dismissed: boolean; comparing: boolean; writing?: boolean }  // meta：橫幅看到的那一版，「覆寫」的前置條件；disk 為 null：那份不是文字或太大
+  | { kind: 'deleted'; dismissed: boolean; writing?: boolean }  // writing：覆寫已送出、還沒有結果，這期間橫幅的按鈕都停用（記在 buffer 上，切分頁或開在兩個窗格都一致）
 ```
 
 **一個對帳函式** `reconcileWithDisk(key)`，取代 `EditorPane` 現在的外部變更 effect；分頁啟用、存檔收到 409、第 2 期的監看事件都呼叫它：

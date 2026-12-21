@@ -22,8 +22,9 @@ export interface EditorBufferMetadata {
 /** The disk disagrees with the buffer and the user has not chosen yet; the baseline stays put until they do. */
 export type EditorConflict =
   // meta: the version the banner shows, and the condition of "overwrite". disk null: that version is not text, or too large.
-  | { kind: 'changed'; meta: FileMeta; disk: { text: string; encoding: EditorEncoding } | null; dismissed: boolean; comparing: boolean }
-  | { kind: 'deleted'; dismissed: boolean }
+  // writing: an overwrite is on its way; kept here, not in the pane, so every pane of the buffer waits for it and a remount does not forget.
+  | { kind: 'changed'; meta: FileMeta; disk: { text: string; encoding: EditorEncoding } | null; dismissed: boolean; comparing: boolean; writing?: boolean }
+  | { kind: 'deleted'; dismissed: boolean; writing?: boolean }
 
 export interface EditorBuffer extends EditorBufferMetadata {
   content: string
