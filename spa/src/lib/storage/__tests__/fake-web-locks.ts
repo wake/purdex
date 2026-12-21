@@ -21,6 +21,11 @@ export class FakeLockManager {
     return this.held.has(name)
   }
 
+  /** The names held right now (the real `query()` also lists pending requests; nothing here needs them). */
+  async query(): Promise<{ held: { name: string }[] }> {
+    return { held: [...this.held].map((name) => ({ name })) }
+  }
+
   request<T>(name: string, options: { mode?: string; signal?: AbortSignal }, callback: (lock: { name: string }) => T | Promise<T>): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       const waiting: Waiting = {
