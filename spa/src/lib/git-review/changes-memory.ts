@@ -31,6 +31,8 @@ export interface ChangesState {
 const NO_FILE = { expanded: undefined, file: undefined, fileError: undefined, fileLoading: undefined, diffHeight: undefined, diffView: undefined }
 
 export const changesKey = (paneId: string, binding: string): string => `${paneId}\0${binding}`
+/** The conversation id of a key made by `changesKey` (pane, host, session). */
+export const sessionOfChangesKey = (key: string): string => key.split('\0')[2] ?? ''
 
 const states = new Map<string, ChangesState>()
 const listeners = new Map<string, Set<() => void>>()

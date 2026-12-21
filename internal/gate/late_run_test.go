@@ -42,7 +42,34 @@ func runPackaging(g *Gate, dir string) <-chan runResult {
 	return runAsync(g, context.Background(), Options{Argv: []string{"pnpm", "run", "build"}, Real: filepath.Join(dir, "fakepnpm")})
 }
 
+// stagedBeforeLate runs try with a late-slot delay that grows until try set its stage before the delay ran out. The delay counts from the
+// command's start, and a busy host takes longer than any fixed one to get a script going. try takes the time before it starts the
+// command and says whether the stage was set within the delay; when it was not, it has asserted nothing about the stage. Three tries,
+// each delay four times the last and none over 6 s: eventually gives a script 5 s to get going, so a slower host fails there.
+func stagedBeforeLate(t *testing.T, first time.Duration, try func(late time.Duration) bool) {
+	t.Helper()
+	late := first
+	for range 3 {
+		if try(late) {
+			return
+		}
+		late = min(4*late, 6*time.Second)
+	}
+	t.Fatal("the stage was never set before the late delay ran out, in three tries")
+}
+
 func lightHeld(g *Gate) []Holder { return g.pool(g.Config(), ClassLight).Held() }
+
+// recorded says the record of every holder is complete: a slot is locked, and so counted, a moment before its record is written, and
+// a late one names the command's pid only in the record that follows its placeholder.
+func recorded(held []Holder) bool {
+	for _, h := range held {
+		if h.NoRecord || h.Late && h.PGID <= 1 {
+			return false
+		}
+	}
+	return true
+}
 
 func lastDecision(t *testing.T, g *Gate) map[string]any {
 	t.Helper()
@@ -62,7 +89,7 @@ func TestPackaging_StartsAtOnceThenTakesALateSlot(t *testing.T) {
 	assert.Empty(t, lightHeld(g), "no slot at its start: it is never held back")
 	assert.Equal(t, 0, g.StatusWith(HoldersOrphaned).WaitLight)
 
-	eventually(t, "the late slot", func() bool { return len(lightHeld(g)) == 1 })
+	eventually(t, "the late slot", func() bool { held := lightHeld(g); return len(held) == 1 && recorded(held) })
 	h := lightHeld(g)[0]
 	assert.True(t, h.Late)
 	assert.False(t, h.Over)
@@ -117,7 +144,7 @@ func TestPackaging_AFullPoolIsGoneOverNotStopped(t *testing.T) {
 	dir := t.TempDir()
 	fakeTool(t, dir, "")
 	done := runPackaging(g, dir)
-	eventually(t, "the late slot over the pool", func() bool { return len(lightHeld(g)) == 2 })
+	eventually(t, "the late slot over the pool", func() bool { held := lightHeld(g); return len(held) == 2 && recorded(held) })
 	var over *Holder
 	for _, h := range lightHeld(g) {
 		if h.Over {
@@ -141,36 +168,44 @@ func TestPackaging_AFullPoolIsGoneOverNotStopped(t *testing.T) {
 
 // A tree that holds or waits for a slot below the script is not given a second one; when it lets go, the late slot is taken.
 func TestPackaging_NoLateSlotWhileTheTreeHoldsOne(t *testing.T) {
-	g := packagingGate(t, 900*time.Millisecond) // long enough to set the stage first on a busy host
-	dir := t.TempDir()
-	// the script starts a child and says its pid
-	fakeTool(t, dir, "sleep 30 & echo $! > "+dir+"/child")
-	done := runPackaging(g, dir)
-	eventually(t, "the child", func() bool { return exists(dir + "/child") })
-	b, err := os.ReadFile(dir + "/child")
-	require.NoError(t, err)
-	childPID, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = syscall.Kill(childPID, syscall.SIGKILL) })
+	stagedBeforeLate(t, 900*time.Millisecond, func(late time.Duration) bool {
+		g := packagingGate(t, late)
+		dir := t.TempDir()
+		// the script starts a child and says its pid
+		fakeTool(t, dir, "sleep 30 & echo $! > "+dir+"/child")
+		start := time.Now()
+		done := runPackaging(g, dir)
+		// started is written after child: child itself is there a moment before the pid is in it
+		eventually(t, "the child", func() bool { return exists(dir + "/started") })
+		b, err := os.ReadFile(dir + "/child")
+		require.NoError(t, err)
+		childPID, err := strconv.Atoi(strings.TrimSpace(string(b)))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = syscall.Kill(childPID, syscall.SIGKILL) })
 
-	// a slot held by that child (as its own gate would hold it)
-	pool := g.pool(g.Config(), ClassHeavy)
-	tk, err := pool.Enqueue()
-	require.NoError(t, err)
-	s, _, err := pool.TryTake(tk)
-	require.NoError(t, err)
-	tk.Drop()
-	require.NotNil(t, s)
-	require.NoError(t, s.SetHolder(Holder{PID: childPID, Argv: []string{"go", "test", "./..."}}))
+		// a slot held by that child (as its own gate would hold it)
+		pool := g.pool(g.Config(), ClassHeavy)
+		tk, err := pool.Enqueue()
+		require.NoError(t, err)
+		s, _, err := pool.TryTake(tk)
+		require.NoError(t, err)
+		tk.Drop()
+		require.NotNil(t, s)
+		require.NoError(t, s.SetHolder(Holder{PID: childPID, Argv: []string{"go", "test", "./..."}}))
+		staged := time.Since(start) < late
 
-	time.Sleep(1500 * time.Millisecond) // well past the delay
-	assert.Empty(t, lightHeld(g), "the tree below holds a slot: no second one for the same work")
+		if staged {
+			time.Sleep(late + 600*time.Millisecond) // well past the delay
+			assert.Empty(t, lightHeld(g), "the tree below holds a slot: no second one for the same work")
+		}
 
-	s.Release(nil) // it lets go
-	eventually(t, "the late slot once the tree is clear", func() bool { return len(lightHeld(g)) == 1 })
-	require.NoError(t, os.WriteFile(dir+"/go", nil, 0o644))
-	assert.Equal(t, 0, (<-done).code)
-	assert.Equal(t, true, lastDecision(t, g)["late_slot"])
+		s.Release(nil) // it lets go
+		eventually(t, "the late slot once the tree is clear", func() bool { return len(lightHeld(g)) == 1 })
+		require.NoError(t, os.WriteFile(dir+"/go", nil, 0o644))
+		assert.Equal(t, 0, (<-done).code)
+		assert.Equal(t, true, lastDecision(t, g)["late_slot"])
+		return staged
+	})
 }
 
 func TestTreeBusy(t *testing.T) {

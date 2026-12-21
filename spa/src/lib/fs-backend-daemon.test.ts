@@ -365,10 +365,11 @@ describe('createDaemonBackendForHost safe write', () => {
     const signal = new AbortController().signal
     await backend.readWithMeta('/p/a.md', signal)
     await backend.writeWithMeta('/p/a.md', new Uint8Array(), { signal })
+    await backend.rename('/p/a.md', '/p/b.md', signal)
     expect(testGlobal.fetch.mock.calls.map((c) => c[0])).toEqual([
-      'http://10.0.0.1:7860/api/fs/stat', 'http://10.0.0.1:7860/api/fs/read', 'http://10.0.0.1:7860/api/fs/write',
+      'http://10.0.0.1:7860/api/fs/stat', 'http://10.0.0.1:7860/api/fs/read', 'http://10.0.0.1:7860/api/fs/write', 'http://10.0.0.1:7860/api/fs/rename',
     ])
-    expect(testGlobal.fetch.mock.calls.map((c) => c[1].signal)).toEqual([signal, signal, signal])
+    expect(testGlobal.fetch.mock.calls.map((c) => c[1].signal)).toEqual([signal, signal, signal, signal])
   })
 
   it('fails once its host is gone', async () => {

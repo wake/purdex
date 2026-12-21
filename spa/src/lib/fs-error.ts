@@ -1,6 +1,6 @@
 const CODES = new Set([
   'not_found', 'not_directory', 'permission_denied', 'exists', 'is_directory', 'not_regular',
-  'no_space', 'too_large', 'invalid_request', 'io_error',
+  'no_space', 'too_large', 'invalid_request', 'io_error', 'changed', 'missing', 'timeout',
 ])
 
 /** One user-facing sentence for a failed FS call: the daemon's code first, then transport failures, then its own sentence. */
