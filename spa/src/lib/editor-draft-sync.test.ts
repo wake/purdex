@@ -44,7 +44,7 @@ describe('editor draft sync', () => {
   it('writes at least every 2 s while typing goes on', async () => {
     for (let i = 0; i < 7; i++) { store().updateContent(K, `t${i}`); await vi.advanceTimersByTimeAsync(300) }
     expect(puts.length).toBe(1) // at 2.0 s, not pushed back by the typing
-    expect(puts[0].content).toBe('t5')
+    expect(puts[0].content).toBe('t6')
   })
 
   it('typing back to the original writes nothing and removes, cancelling the wait', async () => {
