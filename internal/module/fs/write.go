@@ -62,17 +62,21 @@ func resolveTarget(p string) (string, error) {
 	return "", syscall.ELOOP
 }
 
+func resultOf(fi os.FileInfo, data []byte) *writeResult {
+	return &writeResult{Size: fi.Size(), Mtime: fi.ModTime().UnixMilli(), Stamp: stampOf(fi), Sha256: sha256Hex(data)}
+}
+
 // finish closes f, where some filesystems first report a failed write, and describes the file just written. Looking the
 // path up again could describe a file another process put there meanwhile, which the client would take for its own write.
-func finish(f *os.File, data []byte) (*writeResult, error) {
+func (m *FsModule) finish(f *os.File, data []byte) (*writeResult, error) {
 	fi, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
-	if err := f.Close(); err != nil {
+	if err := m.close(f); err != nil {
 		return nil, err
 	}
-	return &writeResult{Size: fi.Size(), Mtime: fi.ModTime().UnixMilli(), Stamp: stampOf(fi), Sha256: sha256Hex(data)}, nil
+	return resultOf(fi, data), nil
 }
 
 // writeFile applies the precondition and writes under the per-path lock; target is already symlink-resolved.
@@ -112,34 +116,25 @@ func (m *FsModule) writeFile(target string, data []byte, exp *writeExpect) (*wri
 		}
 		switch {
 		case bytes.Equal(cur, data):
-			return finish(f, data)
+			return m.finish(f, data)
 		case exp.Missing || sha256Hex(cur) != exp.Sha256:
 			return nil, errChanged
 		}
 	}
-	if err := f.Truncate(0); err != nil {
-		return nil, err
+	res, err := m.replaceAtomic(target, f, fi, data)
+	if errors.Is(err, errInPlace) {
+		return m.overwriteInPlace(target, f, fi, data)
 	}
-	if _, err := f.WriteAt(data, 0); err != nil {
-		return nil, err
-	}
-	return finish(f, data)
+	return res, err
 }
 
 func (m *FsModule) createFile(target string, data []byte, exp *writeExpect) (*writeResult, error) {
 	if exp != nil && !exp.Missing {
 		return nil, errMissing
 	}
-	f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if errors.Is(err, fs.ErrExist) {
-		return nil, errChanged
+	res, err := m.createAtomic(target, data)
+	if errors.Is(err, errNoExclusiveMove) {
+		return m.createDirect(target, data)
 	}
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	if _, err := f.Write(data); err != nil {
-		return nil, err
-	}
-	return finish(f, data)
+	return res, err
 }
