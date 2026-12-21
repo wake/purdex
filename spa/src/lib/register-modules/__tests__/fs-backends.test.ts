@@ -14,6 +14,8 @@ type FetchMock = ReturnType<typeof vi.fn>
 function stubFetch(): FetchMock {
   const fetchMock = vi.fn(async () => ({
     ok: true,
+    status: 200,
+    headers: { get: () => null },
     arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
     json: async () => ({ path: '/', entries: [] }),
     text: async () => '',
