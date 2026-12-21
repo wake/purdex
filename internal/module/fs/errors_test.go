@@ -29,6 +29,8 @@ func TestFsErrorCode(t *testing.T) {
 		{fs.ErrExist, "exists", 409},
 		{syscall.ENOTEMPTY, "exists", 409},
 		{syscall.EISDIR, "is_directory", 400},
+		{syscall.ENXIO, "not_regular", 400},
+		{syscall.EOPNOTSUPP, "not_regular", 400},
 		{syscall.ENOSPC, "no_space", 507},
 		{syscall.EDQUOT, "no_space", 507},
 		{&http.MaxBytesError{Limit: 1}, "too_large", 413},

@@ -23,6 +23,9 @@ func fsErrorCode(err error) (string, int) {
 		return "exists", http.StatusConflict
 	case errors.Is(err, syscall.EISDIR):
 		return "is_directory", http.StatusBadRequest
+	case errors.Is(err, syscall.ENXIO), errors.Is(err, syscall.EOPNOTSUPP):
+		// write-open of a FIFO with no reader, or of a unix socket (macOS)
+		return "not_regular", http.StatusBadRequest
 	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
 		return "no_space", http.StatusInsufficientStorage
 	}

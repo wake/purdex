@@ -1,6 +1,7 @@
 package fs
 
 import (
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -131,5 +132,42 @@ func TestHandleWriteRejectsNonRegularTargets(t *testing.T) {
 	}
 	if w := postJSON(m.handleWrite, map[string]string{"path": filepath.Join(dir, "new.txt"), "content": "eA=="}); w.Code != http.StatusNoContent {
 		t.Fatalf("new file must still be created, got %d", w.Code)
+	}
+}
+
+func TestHandleWriteFifoWithReaderWritesNothing(t *testing.T) {
+	m, dir := setupTestModule(t)
+	fifo := filepath.Join(dir, "pipe")
+	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rd, err := os.OpenFile(fifo, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rd.Close()
+	w := postJSON(m.handleWrite, map[string]string{"path": fifo, "content": "eA=="})
+	if code, _ := decodeErr(t, w); w.Code != http.StatusBadRequest || code != "not_regular" {
+		t.Fatalf("got %d %s", w.Code, code)
+	}
+	if n, _ := rd.Read(make([]byte, 8)); n != 0 {
+		t.Fatalf("reader received %d bytes", n)
+	}
+}
+
+func TestHandleWriteOverwriteKeepsModeAndLeavesNoTail(t *testing.T) {
+	m, dir := setupTestModule(t)
+	p := filepath.Join(dir, "f")
+	os.WriteFile(p, []byte("long old content"), 0o600)
+	os.Chmod(p, 0o600)
+	w := postJSON(m.handleWrite, map[string]string{"path": p, "content": base64.StdEncoding.EncodeToString([]byte("new"))})
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("got %d", w.Code)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "new" {
+		t.Fatalf("content %q", b)
+	}
+	if info, _ := os.Stat(p); info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", info.Mode().Perm())
 	}
 }

@@ -212,23 +212,39 @@ func (m *FsModule) handleWrite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Stat follows symlinks; opening a FIFO for write would block forever.
-	if info, err := os.Stat(req.Path); err == nil {
-		if info.IsDir() {
-			jsonError(w, "path is a directory", http.StatusBadRequest, "is_directory")
-			return
-		}
-		if !info.Mode().IsRegular() {
-			jsonError(w, "path is not a regular file", http.StatusBadRequest, "not_regular")
-			return
-		}
-	}
-
 	if err := os.MkdirAll(filepath.Dir(req.Path), 0o755); err != nil {
 		fsError(w, err)
 		return
 	}
-	if err := os.WriteFile(req.Path, data, 0o644); err != nil {
+	// O_NONBLOCK keeps a write-open of a FIFO from blocking; no O_TRUNC so
+	// nothing is destroyed before the type check on the same fd.
+	f, err := os.OpenFile(req.Path, os.O_WRONLY|os.O_CREATE|syscall.O_NONBLOCK, 0o644)
+	if err != nil {
+		fsError(w, err)
+		return
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		fsError(w, err)
+		return
+	}
+	if !info.Mode().IsRegular() {
+		f.Close()
+		jsonError(w, "path is not a regular file", http.StatusBadRequest, "not_regular")
+		return
+	}
+	if err := f.Truncate(0); err != nil {
+		f.Close()
+		fsError(w, err)
+		return
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		fsError(w, err)
+		return
+	}
+	if err := f.Close(); err != nil {
 		fsError(w, err)
 		return
 	}
