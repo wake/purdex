@@ -1,11 +1,14 @@
 // spa/src/components/room/RoomProse.test.tsx — the agent's prose in the room
 // (spec §4.1): markdown at the pane's one left edge, capped by a reading
 // measure only. Carried over from MessageBubble's assistant arm (T4.3).
-import { describe, it, expect, beforeEach } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+
+const { deps } = vi.hoisted(() => ({ deps: { openBrowserTab: vi.fn(), openExternal: vi.fn() } }))
+vi.mock('../../lib/link-open', async (orig) => ({ ...(await orig<typeof import('../../lib/link-open')>()), appLinkDeps: deps }))
 import RoomProse, { RoomProseLight } from './RoomProse'
 
-beforeEach(() => { cleanup() })
+beforeEach(() => { cleanup(); deps.openBrowserTab.mockClear(); deps.openExternal.mockClear() })
 
 describe('RoomProse', () => {
   it('renders markdown with inline code', () => {
@@ -171,5 +174,46 @@ describe('RoomProseLight', () => {
     expect(light.querySelector('.whitespace-pre-wrap')).not.toBeNull()
     expect(light.querySelector('[data-search-unit]')).toBeNull()
     expect(light.querySelector('pre, code, li, h1')).toBeNull()
+  })
+})
+
+describe('RoomProse links', () => {
+  // fires the event and returns whether the default action was prevented
+  const fire = (el: Element, type: 'click' | 'auxclick', init: MouseEventInit = {}) => {
+    const ev = new MouseEvent(type, { bubbles: true, cancelable: true, ...init })
+    fireEvent(el, ev)
+    return ev.defaultPrevented
+  }
+  const link = (md: string) => { render(<RoomProse content={md} />); return screen.getByRole('link') }
+
+  it('plain click opens a browser tab', () => {
+    expect(fire(link('[x](https://example.com)'), 'click')).toBe(true)
+    expect(deps.openBrowserTab).toHaveBeenCalledWith('https://example.com')
+    expect(deps.openExternal).not.toHaveBeenCalled()
+  })
+
+  it('shift and cmd click open the system browser', () => {
+    const a = link('[x](https://example.com)')
+    expect(fire(a, 'click', { shiftKey: true })).toBe(true)
+    expect(fire(a, 'click', { metaKey: true })).toBe(true)
+    expect(deps.openExternal).toHaveBeenCalledTimes(2)
+    expect(deps.openBrowserTab).not.toHaveBeenCalled()
+  })
+
+  it('middle click opens a browser tab; right click is left alone', () => {
+    const a = link('[x](https://example.com)')
+    expect(fire(a, 'auxclick', { button: 1 })).toBe(true)
+    expect(deps.openBrowserTab).toHaveBeenCalledWith('https://example.com')
+    deps.openBrowserTab.mockClear()
+    expect(fire(a, 'auxclick', { button: 2 })).toBe(false)
+    expect(deps.openBrowserTab).not.toHaveBeenCalled()
+  })
+
+  it.each(['[y](docs/a.md)', '[m](mailto:a@b.c)'])('%s is swallowed and opens nothing', (md) => {
+    const a = link(md)
+    expect(fire(a, 'click')).toBe(true)
+    expect(fire(a, 'auxclick', { button: 1 })).toBe(true)
+    expect(deps.openBrowserTab).not.toHaveBeenCalled()
+    expect(deps.openExternal).not.toHaveBeenCalled()
   })
 })

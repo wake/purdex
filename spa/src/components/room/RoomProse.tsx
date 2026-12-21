@@ -14,11 +14,21 @@ import { getWorkerTheme, workerThemeStyle } from '../../lib/worker-theme/registr
 import { cachedMarkdown } from '../../lib/conversations/markdown-cache'
 import { rehypeCjk } from '../../lib/conversations/cjk'
 import { CjkText } from '../deck/CjkText'
+import { openLinkByClick, appLinkDeps } from '../../lib/link-open'
 
 // A table (GFM, spec §5.3) scrolls horizontally inside its own wrapper —
 // never the whole transcript. The wrapper adds no text, so markdown-text.ts's
 // parity holds.
+// A link never navigates the app window: every click is swallowed, and http(s) ones open like a terminal link (lib/link-open.ts).
 const COMPONENTS = {
+  a: ({ node: _node, href, ...props }: ComponentProps<'a'> & { node?: unknown }) => (
+    <a
+      {...props}
+      href={href}
+      onClick={(e) => { e.preventDefault(); openLinkByClick(href ?? '', e, appLinkDeps) }}
+      onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); openLinkByClick(href ?? '', e, appLinkDeps) } }}
+    />
+  ),
   table: ({ node: _node, ...props }: ComponentProps<'table'> & { node?: unknown }) => (
     <div className="overflow-x-auto">
       <table {...props} />
