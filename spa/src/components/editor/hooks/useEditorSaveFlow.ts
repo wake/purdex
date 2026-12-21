@@ -144,17 +144,17 @@ export function useEditorSaveFlow({
     // is no document and no save attempt to report.
     // A read-only buffer is a lossy decode of a non-text file: writing it would corrupt the file.
     if (!buf || buf.readOnly) return
+    // Saving is not an answer to a conflict: the banner asks again instead of writing over the disk. Before "nothing to do":
+    // a clean buffer whose file was deleted has something to save. Only a buffer of a real file gets a conflict (reconcile skips the rest).
+    if (buf.conflict) {
+      useEditorStore.getState().setConflict(key, { ...buf.conflict, dismissed: false })
+      return
+    }
     // T3.3: an untouched, already-saved buffer is an explicit "nothing to do"
     // outcome. This branch used to swallow every ⌘S without a trace, which is
     // what made the key feel dead.
     if (!buf.isDirty && buf.lastStat) {
       showSaveToast('editor.save.unchanged')
-      return
-    }
-    // A conflict only ever sits on a buffer of a real file (reconcile skips untitled and read-only), so this is no untitled case.
-    // Saving is not an answer to it: the banner asks again instead of writing over the disk.
-    if (buf.conflict) {
-      useEditorStore.getState().setConflict(key, { ...buf.conflict, dismissed: false })
       return
     }
     if (buf.untitled) {

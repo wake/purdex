@@ -12,16 +12,18 @@ import { recordRecentFile } from '../../../lib/recent-files/record-recent-file'
 import { fsErrorText } from '../../../lib/fs-error'
 import { encodeText } from '../../../lib/editor-text'
 import { fileName } from '../editor-pane-naming'
+import type { FileMeta } from '../../../lib/fs-backend'
 import type { FileSource } from '../../../types/fs'
 
 export interface EditorConflictFlowArgs {
   key: string
   source: FileSource
   filePath: string
+  paneId: string
   t: (key: string, params?: Record<string, string>) => string
 }
 
-export function useEditorConflictFlow({ key, source, filePath, t }: EditorConflictFlowArgs) {
+export function useEditorConflictFlow({ key, source, filePath, paneId, t }: EditorConflictFlowArgs) {
   const reload = useCallback(() => {
     const s = useEditorStore.getState()
     const c = s.buffers[key]?.conflict
@@ -50,22 +52,26 @@ export function useEditorConflictFlow({ key, source, filePath, t }: EditorConfli
       toast('editor.save.failed', { reason: t('editor.load_error.no_backend') })
       return
     }
+    // Only the write decides the outcome, as in `writeBuffer`; what follows it is the same as after a save.
+    let newStat: FileMeta | undefined
     try {
-      const newStat = await writeAndBaseline(
+      newStat = await writeAndBaseline(
         backend, ctx.filePath, encodeText(buf.content, buf.encoding),
         conflict.kind === 'deleted' ? 'missing' : conflict.meta,
       )
-      usePlaceholderFilesStore.getState().unregister(source, ctx.filePath)
-      useEditorStore.getState().markSaved(ctx.key, newStat, buf.content)
-      recordRecentFile({ kind: 'editor', source, filePath: ctx.filePath })
-      toast('editor.save.saved', { name: fileName(ctx.filePath) })
     } catch (err) {
       const code = (err as { fsCode?: unknown })?.fsCode
       // Refused: the disk moved on since the banner. Not a failure; look again and the banner shows the new state.
       if (code === 'changed' || code === 'missing') await reconcileCore(source, ctx.key, ctx.filePath)
       else toast('editor.save.failed', { reason: fsErrorText(err, t) })
+      return
     }
-  }), [key, filePath, source, t])
+    usePlaceholderFilesStore.getState().unregister(source, ctx.filePath)
+    useEditorStore.getState().markSaved(ctx.key, newStat, buf.content)
+    recordRecentFile({ kind: 'editor', source, filePath: ctx.filePath })
+    useEditorStore.getState().setShowDiff(paneId, false)
+    toast('editor.save.saved', { name: fileName(ctx.filePath) })
+  }), [key, filePath, paneId, source, t])
 
   return { reload, keepMine, toggleCompare, overwrite }
 }

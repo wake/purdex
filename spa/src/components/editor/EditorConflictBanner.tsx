@@ -22,9 +22,9 @@ export function EditorConflictBanner({ conflict, onReload, onKeep, onCompare, on
     <div
       data-testid="editor-conflict-banner"
       data-conflict={conflict.kind}
-      className="flex items-center gap-1.5 px-3 py-1 text-xs text-text-secondary"
+      className="shrink-0 flex items-center gap-1.5 px-3 py-1 border-b border-border-subtle text-xs text-text-secondary"
     >
-      <WarningCircle size={14} />
+      <WarningCircle size={14} className="shrink-0" />
       <span>{t(deleted ? 'editor.conflict.deleted' : 'editor.conflict.changed')}</span>
       {hasDisk && <button type="button" data-testid="conflict-reload" onClick={onReload} className={BUTTON}>{t('editor.conflict.reload')}</button>}
       <button type="button" data-testid="conflict-keep" onClick={onKeep} className={BUTTON}>{t('editor.conflict.keep')}</button>

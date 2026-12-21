@@ -12,6 +12,7 @@ import { useWorkspaceStore } from '../../../features/workspace/store'
 import { createTab } from '../../../types/tab'
 import { bufferKey } from '../../../lib/editor-buffer-key'
 import { createFakeDisk, type DiskMode } from '../../../lib/__tests__/editor-fake-disk'
+import { reconcileWithDisk } from '../../../lib/editor-reconcile'
 import { getFsBackendMock, monacoPropsSpy } from './editor-pane-mocks'
 
 const diffSpy = vi.hoisted(() => vi.fn())
@@ -44,12 +45,14 @@ const buf = () => useEditorStore.getState().buffers[key]
 const click = (id: string) => act(() => { fireEvent.click(screen.getByTestId(`conflict-${id}`)) })
 const buttonIds = () => ['reload', 'keep', 'compare', 'overwrite'].filter((id) => screen.queryByTestId(`conflict-${id}`))
 
-/** Away to another tab and back: the pane remounts and asks the disk again. */
+/** Away to another tab and back: the pane remounts and asks the disk again. Over only when that look is: one more takes its turn behind it. */
 async function leaveAndReturn() {
   act(() => useTabStore.getState().setActiveTab(dashTab.id))
   act(() => useTabStore.getState().setActiveTab(editorTab.id))
   await waitFor(() => expect(screen.queryByTestId('monaco-wrapper') ?? screen.queryByTestId('diff-view')).toBeTruthy())
+  await act(async () => { await reconcileWithDisk(key, SRC, P) })
 }
+const save = () => act(async () => { await (monacoPropsSpy.mock.calls.at(-1)?.[0] as { onSave: () => Promise<void> }).onSave() })
 
 async function open(mode: DiskMode = 'new') {
   const disk = createFakeDisk(mode)
@@ -126,10 +129,33 @@ describe('the conflict banner', () => {
   it('saving after keep mine does not write; the banner comes back', async () => {
     const disk = await openConflicted()
     click('keep')
-    await act(async () => { (monacoPropsSpy.mock.calls.at(-1)?.[0] as { onSave: () => Promise<void> }).onSave() })
+    await save()
     expect(disk.writes).toEqual([])
     expect(banner()).toBeTruthy()
     expect(useUndoToast.getState().toast).toBeNull()
+  })
+
+  it('saving a clean buffer whose file was deleted asks again too, instead of saying there is nothing to save', async () => {
+    const disk = await open()
+    act(() => useEditorStore.getState().updateContent(key, BASE))
+    disk.remove(P)
+    await leaveAndReturn()
+    await waitFor(() => expect(banner()?.dataset.conflict).toBe('deleted'))
+    click('keep')
+    expect(banner()).toBeNull()
+    await save()
+    expect(banner()?.dataset.conflict).toBe('deleted')
+    expect(useUndoToast.getState().toast).toBeNull()
+    expect(disk.text(P)).toBeUndefined()
+  })
+
+  it('overwrite closes the saved-against-mine diff, as a save does', async () => {
+    await openConflicted()
+    const paneId = Object.keys(useEditorStore.getState().paneStates)[0]
+    act(() => useEditorStore.getState().setShowDiff(paneId, true))
+    await act(async () => { click('overwrite') })
+    await waitFor(() => expect(banner()).toBeNull())
+    expect(useEditorStore.getState().paneStates[paneId].showDiff).toBe(false)
   })
 
   it('compare shows the disk on the left and mine on the right; again goes back to the editor', async () => {

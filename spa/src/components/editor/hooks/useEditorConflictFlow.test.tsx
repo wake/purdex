@@ -28,7 +28,7 @@ async function setup(disk = createFakeDisk('new'), theirs = 'theirs') {
   useEditorStore.getState().updateContent(key, 'mine')
   disk.set(P, theirs)
   await reconcileWithDisk(key, SRC, P)
-  const hook = renderHook(() => useEditorConflictFlow({ key, source: SRC, filePath: P, t }))
+  const hook = renderHook(() => useEditorConflictFlow({ key, source: SRC, filePath: P, paneId: 'p1', t }))
   return { disk, hook }
 }
 

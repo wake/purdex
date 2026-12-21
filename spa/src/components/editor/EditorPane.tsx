@@ -141,7 +141,7 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
   const { handleSave, saveUntitledBuffer, saveButtonRef } = useEditorSaveFlow({
     key, source, filePath, paneId, untitled, popover: renamePopover.controls, t,
   })
-  const conflictFlow = useEditorConflictFlow({ key, source, filePath, t })
+  const conflictFlow = useEditorConflictFlow({ key, source, filePath, paneId, t })
   const { handleRenameSubmit } = useEditorRenameFlow({
     key, source, filePath,
     renameMode: renamePopover.mode,
