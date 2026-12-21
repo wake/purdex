@@ -11,6 +11,11 @@ export type PanelContent =
   | { kind: 'output'; turnId: string; stepId: string }
   /** A subagent step's own steps (same lookup rule). */
   | { kind: 'subagent'; turnId: string; stepId: string }
+  /** The git change review (`components/git-review`); not a reference into the conversation. */
+  | { kind: 'changes' }
+
+/** The contents that point into the conversation's turns. */
+export type StepPanelContent = Exclude<PanelContent, { kind: 'changes' }>
 
 export interface PanelState {
   /**

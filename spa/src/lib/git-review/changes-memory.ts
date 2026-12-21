@@ -8,6 +8,8 @@ import { fetchGitStatus, type GitScope, type GitStatus } from './api'
 export interface ChangesState {
   scope: GitScope
   status?: GitStatus
+  /** The latest status's base branch name, kept apart from it: the scope toggle stays drawn while the other range loads. */
+  base?: string
   /** The last query's error code ('offline' for a network failure); the old `status` stays. */
   error?: string
   loading: boolean
@@ -30,7 +32,7 @@ export const readChanges = (key: string): ChangesState | undefined => states.get
 /** Switches the range: the other range's list is not this one's, so it goes. The caller asks again. */
 export function setChangesScope(key: string, scope: GitScope): void {
   if (states.get(key)?.scope === scope) return
-  put(key, { scope, loading: false })
+  put(key, { scope, base: states.get(key)?.base, loading: false })
 }
 
 /** A request is in flight. */
@@ -57,7 +59,7 @@ export function refreshChanges(key: string, hostId: string, sessionId: string): 
     (status) => {
       if (stale()) return
       inflight.delete(key)
-      put(key, { scope: cur.scope, status, loading: false })
+      put(key, { scope: cur.scope, status, base: status.base, loading: false })
     },
     (e: unknown) => {
       if (stale()) return

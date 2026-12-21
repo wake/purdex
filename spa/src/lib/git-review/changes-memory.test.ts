@@ -53,6 +53,26 @@ describe('refreshChanges', () => {
     expect(readChanges(K)?.status).toBeUndefined()
   })
 
+  it('remembers the base name across a scope switch, until another status names one', async () => {
+    const calls = pending()
+    refreshChanges(K, 'h', 's')
+    calls[0].ok({ ...st('r1'), base: 'origin/main' })
+    await flush()
+    setChangesScope(K, 'base')
+    expect(readChanges(K)).toMatchObject({ scope: 'base', base: 'origin/main' })
+    expect(readChanges(K)?.status).toBeUndefined()
+  })
+
+  it('a status with no base clears the name: the agent moved to a repo that has none', async () => {
+    const calls = pending()
+    refreshChanges(K, 'h', 's')
+    calls[0].ok({ ...st('r1'), base: 'origin/main' })
+    await flush()
+    refreshChanges(K, 'h', 's')
+    calls[1].ok(st('r2'))
+    await flush()
+    expect(readChanges(K)?.base).toBeUndefined()
+  })
   it('a failure keeps the old data and records the code; no code at all is offline', async () => {
     const calls = pending()
     refreshChanges(K, 'h', 's')
