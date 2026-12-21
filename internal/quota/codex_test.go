@@ -46,8 +46,10 @@ func TestCodexLoginStates(t *testing.T) {
 		assert.NotContains(t, id.AccountID, "acct-raw")
 	}
 	c, _ := codexEnv(t, chatgptAuth(`"auth_mode":"chatgpt",`, fmt.Sprint(time.Now().Add(-time.Hour).Unix())))
-	_, err := c.Credential(context.Background())
+	cred, err := c.Credential(context.Background())
 	assert.ErrorIs(t, err, ErrExpired)
+	assert.Len(t, cred.Fingerprint, 16)
+	assert.Empty(t, cred.Token)
 
 	c, _ = codexEnv(t, `{"auth_mode":"apikey","OPENAI_API_KEY":"sk-sentinel"}`)
 	id, err := c.Account()

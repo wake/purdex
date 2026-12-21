@@ -99,6 +99,21 @@ func TestMergeStatusline(t *testing.T) {
 	}
 }
 
+// A new number means the CLI has run, which is what a stale login was waiting for; a redraw of the old one does not.
+func TestMergeStatusline_NewNumberEndsStale(t *testing.T) {
+	stale := Reading{Provider: "claude", State: "login_stale", At: 10, Windows: []Window{w("5h", 300, 50, 100_000, 10)}}
+	for _, c := range []struct {
+		in   Window
+		want string
+	}{
+		{w("5h", 300, 60, 100_000, 20), "ok"}, {w("5h", 300, 5, 200_000, 20), "ok"}, {w("7d", 10080, 3, 900_000, 20), "ok"},
+		{w("5h", 300, 50, 100_000, 20), "login_stale"}, {w("5h", 300, 40, 100_000, 20), "login_stale"},
+	} {
+		got, _ := MergeStatusline(stale, []Window{c.in})
+		assert.Equal(t, c.want, got.State, c.in)
+	}
+}
+
 func TestMergeStatusline_NewWindowAndFreshReading(t *testing.T) {
 	got, changed := MergeStatusline(Reading{}, []Window{w("5h", 300, 12, 1000, 5)})
 	assert.True(t, changed)

@@ -184,8 +184,8 @@ func (m *Module) pollSource(ctx context.Context, src quota.Source, now time.Time
 		switch {
 		case errors.Is(err, quota.ErrExpired):
 			state = "login_stale" // the CLI renews it on its next run
-			if s.rejected != "" {
-				state = "login_expired" // the server has refused it: its expiry passing changes nothing
+			if cred.Fingerprint == s.rejected {
+				state = "login_expired" // the server has refused this very token: its date passing changes nothing
 			}
 		case errors.Is(err, quota.ErrAPIKey):
 			state = "api_key"

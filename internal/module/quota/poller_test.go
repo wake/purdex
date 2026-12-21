@@ -56,6 +56,9 @@ func (f *fakeSource) Credential(context.Context) (quota.Cred, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.credErr != nil {
+		if errors.Is(f.credErr, quota.ErrExpired) {
+			return quota.Cred{Fingerprint: f.token}, f.credErr
+		}
 		return quota.Cred{}, f.credErr
 	}
 	return quota.Cred{Token: f.token, Fingerprint: f.token, Identity: f.id}, nil
@@ -401,6 +404,13 @@ func TestRefusedLoginDoesNotTurnStale(t *testing.T) {
 	e.hit(t, "")
 	e.round()
 	assert.Equal(t, "login_expired", e.stored("claude", "A").State)
+
+	f.set(func() { f.token = "newer" }) // renewed since, and expired before anyone looked: nobody has refused this one
+	e.advance(minGap)
+	e.hit(t, "")
+	e.round()
+	assert.Equal(t, "login_stale", e.stored("claude", "A").State)
+	assert.EqualValues(t, 1, f.fetches.Load())
 }
 
 // A login that cannot be read is said, in the reading and once in the log; the numbers and their time stay.
