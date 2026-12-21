@@ -100,9 +100,11 @@ describe('workspace move with unsaved text', () => {
     useWorkspaceStore.getState().addTabToWorkspace('w2', 'x')
     const mergeWorkspace = vi.fn().mockRejectedValue(new Error('x'))
     api({ mergeWorkspace })
+    const order = { tabs: useTabStore.getState().tabOrder, workspaces: useWorkspaceStore.getState().workspaces.map((w) => w.id) }
     const { result } = renderHook(() => useWorkspaceWindowActions())
     await act(async () => { await result.current.handleWsMergeTo('w1', 'win-2') })
     expect(mergeWorkspace).toHaveBeenCalledTimes(sends)
+    expect({ tabs: useTabStore.getState().tabOrder, workspaces: useWorkspaceStore.getState().workspaces.map((w) => w.id) }).toEqual(order)
     expect(takeBackEditorDrafts).toHaveBeenCalledWith([key])
     expect(Object.keys(useTabStore.getState().tabs).sort()).toEqual(['lead', 'm', 'x'])
     expect(useWorkspaceStore.getState().workspaces.find((w) => w.id === 'w1')?.tabs).toEqual(['lead', 'm'])

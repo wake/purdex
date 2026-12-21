@@ -113,6 +113,7 @@ describe('moveTabOut', () => {
     const tab = editorTab()
     const last = plainTab('p9')
     const home = useWorkspaceStore.getState().findWorkspaceByTab(tab.id)!
+    const order = useTabStore.getState().tabOrder
     const moving = moveTabOut(tab.id, send)
     expect(useTabStore.getState().tabs[tab.id]).toBeUndefined()
     // the user looks at another workspace meanwhile: the tab still comes back to its own
@@ -124,6 +125,7 @@ describe('moveTabOut', () => {
     expect(useTabStore.getState().activeTabId).toBe(tab.id)
     expect(tabsOf(home.id)).toEqual([first.id, tab.id, last.id])
     expect(tabsOf(elsewhere.id)).toEqual([])
+    expect(useTabStore.getState().tabOrder).toEqual(order)
     expect(useEditorStore.getState().buffers[key]).toMatchObject({ isDirty: true, content: 'typed' })
     expect(takeBack).toHaveBeenCalledWith([key])
   })

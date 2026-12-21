@@ -41,9 +41,11 @@ export function moveTabOut(tabId: string, send: (tab: Tab) => unknown, close: (t
   if (!tab || tab.locked) return false
   const home = useWorkspaceStore.getState().findWorkspaceByTab(tabId)
   const before = home ? home.tabs[home.tabs.indexOf(tabId) - 1] ?? null : undefined
+  const order = useTabStore.getState().tabOrder
   const sent = () => new Promise((done) => done(send(tab))) // a `send` that throws has failed like one that rejects
   const back = () => {
     useTabStore.getState().addTab(tab)
+    restoreTabOrder(order)
     useTabStore.getState().setActiveTab(tab.id)
     const workspaces = useWorkspaceStore.getState()
     workspaces.insertTab(tab.id, home?.id, before)
@@ -62,6 +64,12 @@ export function moveTabOut(tabId: string, send: (tab: Tab) => unknown, close: (t
     () => { discardUnreferenced(lost); return true },
     () => { takeBackEditorDrafts(lost); return back() },
   )
+}
+
+/** After a move that failed: the tabs stand again in the order they had (`before`), any opened meanwhile after them. */
+export function restoreTabOrder(before: readonly string[]): void {
+  const { tabs, tabOrder, reorderTabs } = useTabStore.getState()
+  reorderTabs([...before.filter((id) => tabs[id]), ...tabOrder.filter((id) => !before.includes(id))])
 }
 
 function editorKeyOf(content: PaneContent): string | null {
