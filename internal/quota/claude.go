@@ -25,7 +25,8 @@ type Claude struct {
 // NewClaude takes the keychain runner as a parameter: only the daemon's assembly passes hostcred.RunSecurity, nil means no keychain.
 func NewClaude(home, configDir, hostID string, keychainRun func(ctx context.Context, service string) ([]byte, error)) *Claude {
 	return &Claude{Home: home, ConfigDir: configDir, HostID: hostID, BaseURL: ClaudeBaseURL, Client: NewClient(),
-		reader: hostcred.Reader{Path: configDir + "/.credentials.json", Service: hostcred.DefaultKeychainService, KeychainRun: keychainRun}}
+		reader: hostcred.Reader{Path: configDir + "/.credentials.json", Service: hostcred.DefaultKeychainService, KeychainRun: keychainRun,
+			Now: func() time.Time { return time.Time{} }}} // hand out expired logins too: Credential judges the date, and must say which token it was
 }
 
 func (c *Claude) Provider() string { return "claude" }
@@ -45,9 +46,24 @@ func (c *Claude) Credential(ctx context.Context) (Cred, error) {
 	if err != nil {
 		return Cred{}, err
 	}
-	usable, reasons := c.reader.Read(ctx)
+	found, reasons := c.reader.Read(ctx)
+	var usable []hostcred.Credential
+	var last hostcred.Credential // the one that expired last
+	for _, f := range found {
+		if f.ExpiresAt == 0 || time.Now().Add(hostcred.ExpiryMargin).Before(time.UnixMilli(f.ExpiresAt)) { // 0: no known date, the server decides
+			usable = append(usable, f)
+			continue
+		}
+		reasons[f.Source] = hostcred.ErrExpired
+		if last.AccessToken == "" || f.ExpiresAt > last.ExpiresAt {
+			last = f
+		}
+	}
 	if len(usable) == 0 {
-		return Cred{}, unusable(reasons)
+		if err := unusable(reasons); !errors.Is(err, ErrExpired) {
+			return Cred{}, err
+		}
+		return expired(last.AccessToken)
 	}
 	best := usable[0]
 	// shortcut: two different tokens may belong to two accounts and nothing on disk says whose is whose, so there is no reading while
