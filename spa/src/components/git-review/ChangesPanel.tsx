@@ -53,7 +53,7 @@ export function ChangesPanel({ paneKey, binding, visible, status, turns }: Props
           <ArrowsClockwise size={14} className={busy ? 'animate-spin' : undefined} />
         </button>
       </div>
-      {shown && listOpen && <WorktreeList key={binding} hostId={hostId} sessionId={sessionId} />}
+      {shown && listOpen && visible && <WorktreeList key={binding} hostId={hostId} sessionId={sessionId} />}
       {state?.error && <div data-testid="changes-error" className="text-xs text-status-error-text">{t(errorKey(state.error))}</div>}
       {shown && (shown.files.length === 0
         ? !state?.error && <div className="text-sm text-text-muted">{t('changes.empty')}</div>

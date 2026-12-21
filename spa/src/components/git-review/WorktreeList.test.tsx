@@ -15,7 +15,7 @@ const t = (k: string) => useI18nStore.getState().t(k)
 const wt = (o: Partial<GitWorktree>): GitWorktree => ({ path: '/w/x', branch: 'x', current: false, locked: false, changed: 0, ...o })
 const trigger = () => screen.getByRole('button', { name: 'feat' })
 const list = () => screen.queryByRole('list', { name: t('changes.worktrees') })
-const panel = (sid = 's') => <ChangesPanel paneKey="p" binding={conversationBinding('h', sid)} visible status="idle" turns={[]} />
+const panel = (sid = 's', visible = true) => <ChangesPanel paneKey="p" binding={conversationBinding('h', sid)} visible={visible} status="idle" turns={[]} />
 
 type Call = { signal?: AbortSignal; ok: (l: GitWorktree[]) => void; fail: (e: unknown) => void }
 let calls: Call[]
@@ -76,6 +76,17 @@ describe('the worktree list', () => {
     expect(calls[0].signal?.aborted).toBe(true)
     await act(async () => calls[0].ok([wt({ branch: 'old' })]))
     expect(screen.queryByText('old')).toBeNull()
+  })
+
+  it('a tab in the background cancels the request; in front again, the open list asks once more', async () => {
+    const { rerender } = await open()
+    rerender(panel('s', false))
+    expect(calls[0].signal?.aborted).toBe(true)
+    expect(calls).toHaveLength(1)
+    rerender(panel())
+    expect(calls).toHaveLength(2)
+    await act(async () => calls[1].ok([wt({ branch: 'new' })]))
+    expect(screen.getByText('new')).toBeInTheDocument()
   })
 
   it('a failure is one sentence', async () => {
