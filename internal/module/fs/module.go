@@ -13,9 +13,10 @@ import (
 // `sessions` is required by handleSearch to resolve `kind: "session-cwd"` capability roots.
 type FsModule struct {
 	sessions session.SessionProvider
+	maxRead  int64 // read and decoded-write size limit; a field so tests can use small files
 }
 
-func New() *FsModule { return &FsModule{} }
+func New() *FsModule { return &FsModule{maxRead: maxReadSize} }
 
 func (m *FsModule) Name() string           { return "fs" }
 func (m *FsModule) Dependencies() []string { return []string{"session"} }
