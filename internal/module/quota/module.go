@@ -57,6 +57,7 @@ type Module struct {
 	cur       map[string]string // provider -> the account logged in when last asked, "" for no login
 
 	slots map[slotKey]*slot // the poller's alone once it runs
+	noted map[string]string // provider -> what the log last said about it; the poller's alone
 
 	in   chan json.RawMessage // statusLine posts for the worker
 	kick chan struct{}        // the poller has something for the worker to write
@@ -106,7 +107,7 @@ func (m *Module) Init(c *core.Core) error {
 	}
 	m.store, m.ready, m.initErr = st, true, ""
 	m.readings, m.dirty, m.lastWrite = map[string]quota.Reading{}, map[string]bool{}, map[string]int64{}
-	m.last, m.slots = map[string]lastSeen{}, slots
+	m.last, m.slots, m.noted = map[string]lastSeen{}, slots, map[string]string{}
 	for _, r := range loaded {
 		m.readings[r.Provider+"/"+r.AccountID] = r
 	}

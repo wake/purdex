@@ -15,7 +15,7 @@ type Reading struct {
 	AccountID string    `json:"account_id"`      // AccountKey: the same account has the same id on every host
 	Label     string    `json:"label,omitempty"` // email
 	Plan      string    `json:"plan,omitempty"`
-	State     string    `json:"state"` // ok | login_expired | rate_limited | error | api_key
+	State     string    `json:"state"` // ok | login_expired | login_unreadable | rate_limited | error | api_key
 	Windows   []Window  `json:"windows,omitempty"`
 	Balances  []Balance `json:"balances,omitempty"`
 	At        int64     `json:"at,omitempty"` // last successful reading, unix milliseconds
