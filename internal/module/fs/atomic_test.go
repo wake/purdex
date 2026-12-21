@@ -152,6 +152,7 @@ func TestDenyDeleteACLFallsBackToInPlace(t *testing.T) {
 	if w := writeReq(m, p, "new", nil); w.Code != 200 || mustRead(t, p) != "new" {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
+	noTempLeft(t, dir) // a clone would carry the same ACL and could not be removed
 }
 
 func TestAttrCopyFailureFallsBackToInPlace(t *testing.T) {

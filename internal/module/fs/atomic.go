@@ -120,7 +120,7 @@ func (m *FsModule) tempLike(src *os.File, srcPath, dst string, fi os.FileInfo) (
 // changed since f was opened. The result comes from the temp file's own descriptor, after the rename changed its ctime.
 func (m *FsModule) replaceAtomic(target string, f *os.File, fi os.FileInfo, data []byte) (*writeResult, error) {
 	rec := sysOf(fi)
-	if rec.nlink > 1 {
+	if rec.nlink > 1 || !canReplace(target) {
 		return nil, errInPlace
 	}
 	tmpPath := tempName(target)

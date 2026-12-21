@@ -34,8 +34,10 @@ func copyXattrs(src, dst *os.File) error {
 			return err
 		}
 		val := make([]byte, sz)
-		if sz, err = unix.Fgetxattr(sfd, name, val); err != nil {
-			return err
+		if sz > 0 { // an empty buffer would only ask for the size again
+			if sz, err = unix.Fgetxattr(sfd, name, val); err != nil {
+				return err
+			}
 		}
 		if err := unix.Fsetxattr(dfd, name, val[:sz], 0); err != nil {
 			return err
