@@ -91,7 +91,7 @@ export function useEditorSaveFlow({
     const backend = getFsBackend(source)
     // No buffer / not an untitled pane are preconditions, not outcomes: there is
     // no document to report on.
-    if (!buf || !untitled) return
+    if (!buf || !untitled || buf.readOnly) return
     // A missing backend IS an outcome, and the same one T3.3-4b reports on the
     // ordinary save path. Returning silently here left the user believing the
     // first save of a new document had landed when nothing was written at all.
@@ -162,7 +162,8 @@ export function useEditorSaveFlow({
     const buf = useEditorStore.getState().buffers[key]
     // No buffer: the pane is showing the loading / load-error surface, so there
     // is no document and no save attempt to report.
-    if (!buf) return
+    // A read-only buffer is a lossy decode of a non-text file: writing it would corrupt the file.
+    if (!buf || buf.readOnly) return
     // T3.3: an untouched, already-saved buffer is an explicit "nothing to do"
     // outcome. This branch used to swallow every ⌘S without a trace, which is
     // what made the key feel dead.

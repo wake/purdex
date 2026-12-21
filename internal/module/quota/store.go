@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"time"
 
 	_ "modernc.org/sqlite"
 
@@ -48,6 +49,15 @@ func OpenStore(path string) (*Store, error) {
 			provider   TEXT NOT NULL,
 			account_id TEXT NOT NULL,
 			at         INTEGER NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS schedule (
+			provider   TEXT NOT NULL,
+			account_id TEXT NOT NULL,
+			last_start INTEGER NOT NULL,
+			next_at    INTEGER NOT NULL,
+			backoff_ms INTEGER NOT NULL,
+			rejected   TEXT NOT NULL,
+			PRIMARY KEY (provider, account_id)
 		);`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate quota db: %w", err)
@@ -93,6 +103,50 @@ func (s *Store) Put(r quota.Reading, at int64) error {
 	_, err = s.db.Exec(`INSERT INTO readings (provider, account_id, value, updated_at) VALUES (?, ?, ?, ?)
 		ON CONFLICT (provider, account_id) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
 		r.Provider, r.AccountID, string(b), at)
+	return err
+}
+
+func unixMilli(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
+}
+
+func fromMilli(ms int64) time.Time {
+	if ms == 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(ms)
+}
+
+// Slots loads the schedule of every (provider, account).
+func (s *Store) Slots() (map[slotKey]*slot, error) {
+	rows, err := s.db.Query(`SELECT provider, account_id, last_start, next_at, backoff_ms, rejected FROM schedule`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[slotKey]*slot{}
+	for rows.Next() {
+		var k slotKey
+		var last, next, backoff int64
+		var sl slot
+		if err := rows.Scan(&k.provider, &k.account, &last, &next, &backoff, &sl.rejected); err != nil {
+			return nil, err
+		}
+		sl.lastStart, sl.nextAt, sl.backoff = fromMilli(last), fromMilli(next), time.Duration(backoff)*time.Millisecond
+		out[k] = &sl
+	}
+	return out, rows.Err()
+}
+
+// PutSlot stores one schedule row.
+func (s *Store) PutSlot(k slotKey, sl slot) error {
+	_, err := s.db.Exec(`INSERT INTO schedule (provider, account_id, last_start, next_at, backoff_ms, rejected) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (provider, account_id) DO UPDATE SET last_start = excluded.last_start, next_at = excluded.next_at,
+		backoff_ms = excluded.backoff_ms, rejected = excluded.rejected`,
+		k.provider, k.account, unixMilli(sl.lastStart), unixMilli(sl.nextAt), sl.backoff.Milliseconds(), sl.rejected)
 	return err
 }
 

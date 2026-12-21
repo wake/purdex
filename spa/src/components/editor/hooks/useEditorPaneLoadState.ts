@@ -9,7 +9,7 @@ import { getFsBackend } from '../../../lib/fs-backend'
 import { createMetadata } from '../../../lib/editor-language'
 import { fsErrorText } from '../../../lib/fs-error'
 import { useI18nStore } from '../../../stores/useI18nStore'
-import { decodeText } from '../../../lib/editor-text'
+import { decodeLossy, decodeText } from '../../../lib/editor-text'
 import type { FileSource } from '../../../types/fs'
 import type { UntitledDocumentState } from '../../../types/tab'
 
@@ -34,6 +34,10 @@ export interface EditorPaneLoadStateArgs {
 export interface EditorPaneLoadState {
   /** The failure produced by THIS buffer key, or null. */
   activeLoadError: LoadError | null
+  /** Set instead of a buffer when the file is not UTF-8 text or is over the read limit; `size` is null when unknown. */
+  unsupported: { size: number | null } | null
+  /** Rejects with the backend's error so the caller can say why it failed. */
+  openReadOnly: () => Promise<void>
   retryLoad: () => void
 }
 
@@ -54,6 +58,8 @@ export function useEditorPaneLoadState({
   // would actually retry that next file.
   const [loadError, setLoadError] = useState<{ key: string; error: LoadError } | null>(null)
   const activeLoadError = loadError?.key === key ? loadError.error : null
+  const [unsupportedState, setUnsupportedState] = useState<{ key: string; size: number | null } | null>(null)
+  const unsupported = unsupportedState?.key === key ? { size: unsupportedState.size } : null
   const [loadAttempt, setLoadAttempt] = useState(0)
   // Read at failure time so a locale switch does not re-run the load.
   const t = useI18nStore((s) => s.t)
@@ -70,6 +76,7 @@ export function useEditorPaneLoadState({
     let stale = false
     // eslint-disable-next-line react-hooks/set-state-in-effect -- preserved verbatim from EditorPane
     setLoadError(null)
+    setUnsupportedState(null)
     if (useEditorStore.getState().buffers[key]) return // already loaded
     // Only an untitled pane may open an empty buffer (spec 1.2): it has no file
     // behind it yet. Everything else — including "not found" — becomes a load
@@ -95,7 +102,7 @@ export function useEditorPaneLoadState({
         if (stale) return
         const decoded = decodeText(data)
         if (!decoded) {
-          setLoadError({ key, error: { messageKey: 'editor.load_error.not_text' } })
+          setUnsupportedState({ key, size: data.length })
           return
         }
         const metadata = { ...createMetadata(source, filePath, untitled), encoding: decoded.encoding }
@@ -106,6 +113,13 @@ export function useEditorPaneLoadState({
       })
       .catch((error: unknown) => {
         if (stale) return
+        // Over the read limit: the 413 carries no size, so ask stat; without one the view shows only the name.
+        if ((error as { fsCode?: unknown; status?: unknown })?.fsCode === 'too_large' || (error as { status?: unknown })?.status === 413) {
+          backend.stat(filePath).then((s) => s.size, () => null).then((size) => {
+            if (!stale) setUnsupportedState({ key, size })
+          })
+          return
+        }
         setLoadError({ key, error: { message: fsErrorText(error, tRef.current) } })
       })
 
@@ -117,5 +131,21 @@ export function useEditorPaneLoadState({
     setLoadAttempt((attempt) => attempt + 1)
   }, [])
 
-  return { activeLoadError, retryLoad }
+  // The key this mounted pane shows right now; null once it is gone.
+  const shownKeyRef = useRef<string | null>(null)
+  useEffect(() => {
+    shownKeyRef.current = key
+    return () => { shownKeyRef.current = null }
+  }, [key])
+
+  const openReadOnly = useCallback(async () => {
+    const backend = getFsBackend(source)
+    if (!backend) throw new Error(tRef.current('editor.load_error.no_backend'))
+    const data = await backend.read(filePath, undefined, { head: true })
+    // Closed or moved to another file meanwhile: an ownerless read-only buffer would keep the file read-only on its next open.
+    if (shownKeyRef.current !== key) return
+    useEditorStore.getState().openBuffer(key, decodeLossy(data), { ...createMetadata(source, filePath, untitled), readOnly: true })
+  }, [filePath, key, source, untitled])
+
+  return { activeLoadError, unsupported, openReadOnly, retryLoad }
 }

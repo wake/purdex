@@ -53,6 +53,17 @@ describe('EditorStatusBar', () => {
     expect(screen.getByText('UTF-8 BOM')).toBeInTheDocument()
   })
 
+  it('marks a read-only buffer after the encoding', () => {
+    const { rerender } = render(
+      <EditorStatusBar source={{ type: 'inapp' }} line={1} column={1} language="plaintext" eol="lf" encoding="utf8" isMarkdown={false} editorMode="raw" />,
+    )
+    expect(screen.queryByText('Read-only')).toBeNull()
+    rerender(
+      <EditorStatusBar source={{ type: 'inapp' }} line={1} column={1} language="plaintext" eol="lf" encoding="utf8" readOnly isMarkdown={false} editorMode="raw" />,
+    )
+    expect(screen.getByText('Read-only')).toBeInTheDocument()
+  })
+
   it('shows daemon host name on the left', () => {
     const hostId = useHostStore.getState().activeHostId!
     render(

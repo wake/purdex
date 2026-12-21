@@ -87,6 +87,32 @@ describe('registerBuiltinFsBackends — daemon host binding', () => {
     expect(urlOf(fetchMock)).toBe('http://10.0.0.1:7860/api/fs/stat')
   })
 
+  it('active-host proxy forwards readBlob', async () => {
+    const fetchMock = stubFetch()
+    setHosts('hostA')
+    registerBuiltinFsBackends(CAPS)
+    await getFsBackend({ type: 'daemon', hostId: '' })!.readBlob!('/p/a.zip').catch(() => {})
+    const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1]
+    expect(JSON.parse(init.body as string)).toEqual({ path: '/p/a.zip', full: true })
+  })
+
+  it('active-host proxy forwards the signal, read options and showHidden', async () => {
+    const fetchMock = stubFetch()
+    setHosts('hostA')
+    registerBuiltinFsBackends(CAPS)
+    const signal = new AbortController().signal
+    const proxy = getFsBackend({ type: 'daemon', hostId: '' })!
+
+    await proxy.read('/p/a.zip', signal, { head: true })
+    await proxy.list('/p', { showHidden: true })
+
+    const readInit = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1]
+    expect(JSON.parse(readInit.body as string)).toEqual({ path: '/p/a.zip', head: true })
+    expect(readInit.signal).toBe(signal)
+    const listInit = (fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1]
+    expect(JSON.parse(listInit.body as string)).toEqual({ path: '/p', showHidden: true })
+  })
+
   it('active-host proxy follows the active host after a switch', async () => {
     useHostStore.setState({ activeHostId: 'hostB' })
     const fetchMock = stubFetch()
