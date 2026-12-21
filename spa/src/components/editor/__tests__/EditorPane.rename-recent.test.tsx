@@ -141,7 +141,7 @@ describe('EditorPane', () => {
         size: 11,
         mtime: 123,
       })
-      .mockRejectedValueOnce(new Error('not found'))
+      .mockRejectedValueOnce(Object.assign(new Error('not found'), { status: 404 }))
     getFsBackendMock.mockReturnValue(backend)
     registerTabPane(pane)
     useEditorStore.getState().openBuffer(getBufferKey('/notes/taken.md'), 'draft', { language: 'markdown' })
@@ -183,7 +183,7 @@ describe('EditorPane', () => {
         size: 11,
         mtime: 123,
       })
-      .mockRejectedValueOnce(new Error('not found'))
+      .mockRejectedValueOnce(Object.assign(new Error('not found'), { status: 404 }))
     getFsBackendMock.mockReturnValue(backend)
     useTabStore.setState({
       tabs: {
@@ -245,7 +245,7 @@ describe('EditorPane', () => {
         size: 11,
         mtime: 123,
       })
-      .mockRejectedValueOnce(new Error('not found'))
+      .mockRejectedValueOnce(Object.assign(new Error('not found'), { status: 404 }))
     getFsBackendMock.mockReturnValue(backend)
     registerTabPane(pane)
 
@@ -323,7 +323,7 @@ describe('EditorPane — in-editor rename remaps the recent entry (T3.2)', () =>
     backend.stat
       // 1) the initial load, 2) the rename-target existence probe (must reject).
       .mockResolvedValueOnce({ isFile: true, isDirectory: false, size: 4, mtime: 1 })
-      .mockRejectedValueOnce(new Error('not found'))
+      .mockRejectedValueOnce(Object.assign(new Error('not found'), { status: 404 }))
     getFsBackendMock.mockReturnValue(backend)
     registerTabPane(pane)
     seedRecent({ type: 'inapp' }, '/notes/old.md')
@@ -358,7 +358,7 @@ describe('EditorPane — in-editor rename remaps the recent entry (T3.2)', () =>
     backend.rename.mockResolvedValue(undefined)
     backend.stat
       .mockResolvedValueOnce({ isFile: true, isDirectory: false, size: 4, mtime: 1 })
-      .mockRejectedValueOnce(new Error('not found'))
+      .mockRejectedValueOnce(Object.assign(new Error('not found'), { status: 404 }))
     getFsBackendMock.mockReturnValue(backend)
     registerTabPane(pane)
     // Same path on another host must NOT be dragged along.

@@ -3,22 +3,15 @@
 // Owns everything about GETTING a buffer into the store for this pane: the load
 // effect, the pane-local failure surface it produces (spec 1.2 / 1.2b) and the
 // retry that re-runs it.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useEditorStore } from '../../../stores/useEditorStore'
 import { getFsBackend } from '../../../lib/fs-backend'
 import { createMetadata } from '../../../lib/editor-language'
+import { fsErrorText } from '../../../lib/fs-error'
+import { useI18nStore } from '../../../stores/useI18nStore'
 import { decodeText } from '../../../lib/editor-text'
 import type { FileSource } from '../../../types/fs'
 import type { UntitledDocumentState } from '../../../types/tab'
-
-// Spec 1.2: a load failure must never degrade into an empty buffer. Extract the
-// most specific reason we can so the error surface tells the user *why* the file
-// could not be read (empty string → the generic i18n fallback).
-function loadErrorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message
-  if (typeof error === 'string') return error
-  return ''
-}
 
 /**
  * A pane-local load failure. Two shapes, because the two sources of failure carry
@@ -62,6 +55,10 @@ export function useEditorPaneLoadState({
   const [loadError, setLoadError] = useState<{ key: string; error: LoadError } | null>(null)
   const activeLoadError = loadError?.key === key ? loadError.error : null
   const [loadAttempt, setLoadAttempt] = useState(0)
+  // Read at failure time so a locale switch does not re-run the load.
+  const t = useI18nStore((s) => s.t)
+  const tRef = useRef(t)
+  useEffect(() => { tRef.current = t }, [t])
 
   // Load file on mount, cleanup buffer on unmount.
   // `loadAttempt` is a deps-only retry trigger (see retryLoad).
@@ -109,7 +106,7 @@ export function useEditorPaneLoadState({
       })
       .catch((error: unknown) => {
         if (stale) return
-        setLoadError({ key, error: { message: loadErrorMessage(error) } })
+        setLoadError({ key, error: { message: fsErrorText(error, tRef.current) } })
       })
 
     return () => { stale = true }

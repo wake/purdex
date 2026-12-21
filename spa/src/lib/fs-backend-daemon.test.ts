@@ -230,3 +230,27 @@ describe('createDaemonBackendForHost', () => {
     expect((error as { code?: string; status?: number }).status).toBeUndefined()
   })
 })
+
+describe('DaemonBackend error bodies', () => {
+  const testGlobal = globalThis as typeof globalThis & { fetch: ReturnType<typeof vi.fn> }
+  const backend = new DaemonBackend('http://localhost:7860', () => ({}))
+  beforeEach(() => { vi.stubGlobal('fetch', vi.fn()) })
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('unwraps the JSON error body into message, status and fsCode', async () => {
+    testGlobal.fetch.mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      text: () => Promise.resolve('{"error":"open /x: permission denied","code":"permission_denied"}'),
+    })
+    const err = await backend.stat('/x').catch((e: unknown) => e)
+    expect(err).toMatchObject({ message: 'open /x: permission denied', status: 403, fsCode: 'permission_denied' })
+  })
+
+  it('keeps the raw text when the body is not JSON or has no code', async () => {
+    testGlobal.fetch.mockResolvedValueOnce({ ok: false, status: 502, text: () => Promise.resolve('bad gateway') })
+    expect(await backend.stat('/x').catch((e: unknown) => e)).toMatchObject({ message: 'bad gateway', status: 502, fsCode: undefined })
+    testGlobal.fetch.mockResolvedValueOnce({ ok: false, status: 404, text: () => Promise.resolve('{"error":"no such file"}') })
+    expect(await backend.stat('/x').catch((e: unknown) => e)).toMatchObject({ message: 'no such file', status: 404, fsCode: undefined })
+  })
+})

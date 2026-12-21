@@ -11,19 +11,13 @@ import { usePlaceholderFilesStore } from '../../../stores/usePlaceholderFilesSto
 import { getFsBackend } from '../../../lib/fs-backend'
 import { bufferKey } from '../../../lib/editor-buffer-key'
 import { recordRecentFile } from '../../../lib/recent-files/record-recent-file'
+import { fsErrorText } from '../../../lib/fs-error'
 import { encodeText } from '../../../lib/editor-text'
 import { createMetadata, untitledStoragePath, untitledSuggestedName } from '../../../lib/editor-language'
 import { fileName, isInvalidRename } from '../editor-pane-naming'
 import type { RenamePopoverControls } from './useRenamePopoverState'
 import type { FileSource } from '../../../types/fs'
 import type { UntitledDocumentState } from '../../../types/tab'
-
-// Spec 3.2 (T3.3): the failure toast has to say *why* the save failed, so the
-// reason is extracted from whatever the backend rejected with.
-function saveErrorReason(error: unknown): string {
-  if (error instanceof Error && error.message) return error.message
-  return String(error)
-}
 
 /**
  * Post-write stat, demoted to a best-effort refresh of `lastStat`.
@@ -114,7 +108,7 @@ export function useEditorSaveFlow({
     const nextPath = untitledStoragePath(trimmedName)
     const nextKey = bufferKey(source, nextPath)
     if (nextKey !== key && useEditorStore.getState().buffers[nextKey]) {
-      popover.setWarning('File already exists')
+      popover.setWarning(t('fs.error.exists'))
       return
     }
     // An OPEN buffer is not the only way the name can be taken: the file may
@@ -124,7 +118,7 @@ export function useEditorSaveFlow({
     // this document must NOT clobber it.
     try {
       await backend.stat(nextPath)
-      popover.setWarning('File already exists')
+      popover.setWarning(t('fs.error.exists'))
       return
     } catch {
       // Missing target is the expected, writable case.
@@ -134,7 +128,7 @@ export function useEditorSaveFlow({
     try {
       await backend.write(nextPath, encodeText(buf.content, buf.encoding))
     } catch (err) {
-      showSaveToast('editor.save.failed', { reason: saveErrorReason(err) })
+      showSaveToast('editor.save.failed', { reason: fsErrorText(err, t) })
       return
     }
     // T5.1: the write landed, so this path is the user's from here on — even if
@@ -202,7 +196,7 @@ export function useEditorSaveFlow({
     } catch (err) {
       // Replaces a console.error the user could never see; the buffer stays
       // dirty and unmarked, so the toast is the only signal they get.
-      showSaveToast('editor.save.failed', { reason: saveErrorReason(err) })
+      showSaveToast('editor.save.failed', { reason: fsErrorText(err, t) })
       return
     }
     // T5.1: any successful write ends the file's placeholder life, permanently —

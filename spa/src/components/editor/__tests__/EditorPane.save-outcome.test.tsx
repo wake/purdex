@@ -88,7 +88,7 @@ describe('EditorPane — untitled first save', () => {
 
     expect(statMock).toHaveBeenCalledWith(TARGET_PATH)
     expect(writeMock).not.toHaveBeenCalled()
-    expect(screen.getByTestId('rename-popover').textContent).toBe('File already exists')
+    expect(screen.getByTestId('rename-popover').textContent).toBe('fs.error.exists')
     // The untitled buffer stays exactly where it was — nothing was renamed.
     expect(useEditorStore.getState().buffers[UNTITLED_KEY]).toBeTruthy()
     expect(useEditorStore.getState().buffers[TARGET_KEY]).toBeUndefined()
