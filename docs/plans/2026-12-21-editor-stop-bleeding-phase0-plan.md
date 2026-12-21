@@ -38,6 +38,8 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §2～§4、§8。�
 同時帶兩個回 400。寫入解碼後超過 `maxReadSize` 回 413；`maxWriteSize` 保留為本體上限。
 - 測試：把上限改成 `FsModule` 的欄位（預設＝常數）好讓測試用小檔；`head` 只回開頭、`full` 回全部、都沒帶照舊 413；寫入邊界（剛好等於、多 1 byte）。
 
+**0a-3b 寫入擋掉非一般檔案。** `handleWrite` 在寫之前檢查目標：目錄回 `is_directory`，FIFO／裝置檔回 `not_regular`，而且不得卡住（FIFO 測試要有逾時）。
+
 **0a-4 守門。** `cmd/pdx/device_scope_test.go`：增一則測試，斷言 `deviceAllowed` 沒有任何以 `/api/fs` 開頭的 pattern，之後第 1～3 期加路由時仍有效。
 
 ## PR 0b — SPA：Monaco、解碼、不支援的檔案
@@ -65,9 +67,10 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §2～§4、§8。�
 `lib/fs-error.ts:fsErrorText(err, t)`；locale 增 `fs.error.*`（en、zh-TW）。載入畫面、存檔 toast、改名警告三處改用它。
 - 測試：各 code、非 JSON 本體、`TypeError: Failed to fetch`、`AbortError`、沒有 code 的舊 daemon（顯示 daemon 的那句話，不是 JSON）。
 
-**0b-5 不支援的檔案。** `useEditorPaneLoadState` 增回傳 `unsupported: { size: number } | null` 與 `openReadOnly()`；
+**0b-5 不支援的檔案。** `useEditorPaneLoadState` 增回傳 `unsupported: { size: number | null } | null` 與 `openReadOnly()`；
 `UnsupportedFileView.tsx`（檔名、大小、兩顆按鈕）。`DaemonBackend.read(path, signal, { head?, full? })`，`FsBackend.read` 的第三個參數選填，
-其他後端忽略。buffer 增 `readOnly`；store 的 `updateContent` 對唯讀直接返回；`MonacoWrapper` 收 `readOnly` 傳進 options；
+其他後端忽略。`createDaemonBackendForHost` 與 `fs-backends.tsx` 的 active-host 代理都要轉送這個參數；`list` 的 `{ showHidden }` 同時補上。
+測試用綁主機的 backend 斷言 request body 真的帶到。413 之後另發 `stat` 取大小，失敗時 `size` 是 null、只顯示檔名。buffer 增 `readOnly`；store 的 `updateContent` 對唯讀直接返回；`MonacoWrapper` 收 `readOnly` 傳進 options；
 唯讀時強制 raw、工具列的存檔與改名停用、⌘S 不作用、狀態列在編碼後標「唯讀」。
 - 外部變更檢查對唯讀 buffer 直接略過（它的內容本來就不是檔案的忠實表示）。
 - 測試：非文字與 413 都進這個畫面、按唯讀後 Monaco 收到 `readOnly: true`、對唯讀 buffer 打字與 ⌘S 都不呼叫 `write`、下載走 `full: true`、
@@ -112,3 +115,17 @@ export function closePane(tabId: string, paneId: string): void
 - 0b-5 用到 0a-3 的 `head`／`full`。舊 daemon 忽略這兩個欄位：非文字的檔仍可用（≤10 MB 照常回全檔），>10 MB 會再收到 413，畫面顯示錯誤訊息。
 - 0b 估計最大（測試多）；超過 800 行就把 0b-5、0b-6 拆成第四張 PR。
 - 與 git 變更檢視那條線的交集：`DiffView.tsx` 只換元件來源，props 不變。
+
+## 進度（壓縮後從這裡與 `git log` 接回）
+
+- 任務 `4c713a-1`，lead `mlab/_i7k017`；規則在 `/Users/wake/.local/share/purdex-lead/briefs/orca-line-common-rules.md`。`ready` 後等放行才 merge。
+- 2026-12-21：spec 與本 plan 已 commit（`0b79df3dc`）。codex plan review job `task-mxwkp4c7-tpj9qv` 完成：12 條，接受 10 條並已改進 spec／plan；#1（舊 daemon 先 stat 再寫）保留做法、寫明限制；#3 駁回（它看到的是同時實作中的 0a）。
+- PR 0a 由 sonnet subagent 實作中（同一個 worktree，只動 `internal/module/fs/` 與 `cmd/pdx/device_scope_test.go`）。
+- 下一步：讀 codex 結果 → 修 spec／plan → 送 lead 十行摘要（草稿提前到 1c、監看改用 500 ms stat、`rename` 改成不覆蓋、#379 維持現狀）→ 0a 開 PR、R1／R2 → `pdx report ready`。
+- 待開 issue：混合行尾在第一次編輯時被統一（spec §2.1）。
+- worktree 的 `node_modules`、`spa/node_modules` 是指向主 checkout 的 symlink，不要 commit；`pdx test tsc` 要注意增量快取假綠。
+- 大量讀檔與核對交給 subagent，主對話只收結論與 file:line。
+- `DiffView.tsx`：lead 已同意 0b-1 只換匯入來源並包 `Suspense`，props 介面不變（chloe `mlab/_nhgmqi` 之後會加選填 props `onMount`、`options`）。
+  - 0b 要在 chloe 的第 3 期之前進 main。
+  - 型別的做法選定：守門測試放行 `import type`，不由 `monaco-lazy` re-export。守門測試要有一則案例證明 `import type { DiffOnMount } from '@monaco-editor/react'` 會過、值匯入會被擋。
+  - 0b merged 後送 chloe 一則訊息：元件值從 `./monaco-lazy` 取 `Editor`／`DiffEditor`，外面要有 `Suspense`；型別照常用 `import type`。

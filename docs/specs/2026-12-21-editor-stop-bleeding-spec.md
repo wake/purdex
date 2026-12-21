@@ -74,7 +74,7 @@
 | `exists` | 409 | `EEXIST`、`ENOTEMPTY` |
 | `is_directory` | 400 | 對目錄讀寫 |
 | `not_directory` | 400 | 對檔案列目錄 |
-| `not_regular` | 400 | 裝置檔、FIFO |
+| `not_regular` | 400 | 裝置檔、FIFO；讀與寫都擋，寫入不得因 FIFO 沒有讀者而卡住 |
 | `too_large` | 413 | 超過讀寫上限（寫入本體超過 `MaxBytesReader` 也是這個，現在誤報成 `invalid request body`） |
 | `no_space` | 507 | `ENOSPC`、`EDQUOT` |
 | `invalid_request` | 400 | 本體壞掉、路徑不是絕對路徑、base64 壞掉 |
@@ -82,7 +82,7 @@
 
 `list`、`stat`、`read`、`write`、`mkdir`、`delete`、`rename` 全部走同一個 `fsError(w, err)`。`delete` 的「路徑太淺」維持 403，code 是 `permission_denied`。
 
-- `list` 增 `showHidden: bool`，缺省 `false`＝現行行為。這一期沒有畫面會列遠端目錄，切換鈕在第 3 期的檔案樹上；這裡只把 daemon 與 `FsBackend.list(path, { showHidden })` 備好。
+- `list` 增 `showHidden: bool`，缺省 `false`＝現行行為。這一期沒有畫面會列遠端目錄，切換鈕在第 3 期的檔案樹上；這裡只把 daemon（0a）與 `FsBackend.list(path, { showHidden })`（0b，含綁主機的包裝與 active-host 代理）備好。
 - `read` 增兩個互斥的選項：`head: true` 最多回開頭 10 MB、不報 `too_large`；`full: true` 不設上限、串流輸出（給下載）。都沒帶＝現行行為。
 - 寫入上限改成與讀取對稱：解碼後超過 10 MB 回 `too_large`，不再能寫出自己讀不回來的檔（B4）。
 
@@ -100,7 +100,7 @@ export function encodeText(text: string, encoding: EditorEncoding): Uint8Array
 
 所有把位元組變成 buffer 或把 buffer 變成位元組的編輯器路徑（載入、外部重載、存檔、未命名檔第一次存檔）都用這一對。`encoding` 跟著 buffer 走，狀態列本來就會顯示它。
 
-**不支援的檔案**：載入結果是「不是文字」或 `too_large` 時，窗格不建立 buffer，改畫 `UnsupportedFileView`：檔名、大小、兩顆按鈕。
+**不支援的檔案**：載入結果是「不是文字」或 `too_large` 時，窗格不建立 buffer，改畫 `UnsupportedFileView`：檔名、大小、兩顆按鈕。`too_large` 的回應沒有大小，另發一次 `stat` 取得；取不到就只顯示檔名，按鈕照常可用。
 
 - **以唯讀文字開啟**：以 `head: true` 重讀，寬鬆解碼，建立 `readOnly: true` 的 buffer。Monaco 以 `readOnly` 開，不進 Live Mode；`updateContent` 對它不作用，存檔與改名停用；狀態列在編碼後面標「唯讀」。
 - **下載**：以 `full: true` 讀，交給既有的 `triggerDownload`。
@@ -165,7 +165,9 @@ CORS 要加 `Access-Control-Expose-Headers`（App 的來源是 `app://`）。
 
 **原子寫入**：解開符號連結找到真正的目標（連結本身不變）→ 同目錄暫存檔 → 寫入、`fsync`、套用原檔權限 → `rename` → `fsync` 目錄。新檔權限 `0644`（受 umask）。
 
-遇到下列情形改成就地覆寫，因為換掉 inode 會破壞東西：檔案有多個硬連結、擁有者或群組不是新檔會得到的那一組、目錄不可寫。就地覆寫失敗時不是原子的，這是已知限制，程式碼註明。
+遇到下列情形改成就地覆寫，因為換掉 inode 會破壞東西：檔案有多個硬連結、擁有者或群組不是新檔會得到的那一組、目錄不可寫。就地覆寫會先截斷，所以先把原內容完整寫進 daemon 資料目錄的 `fs-recovery/` 並 `fsync`；備份寫不成就不動原檔、回錯誤。覆寫失敗時用備份還原，還原也失敗就保留備份並在錯誤訊息裡給出路徑；成功才刪備份。daemon 在中途當掉時備份留在原地。
+
+寫入的對象不是一般檔案時回 `not_regular`／`is_directory`，不進上面任何一條。
 
 **改名不覆蓋**：macOS `renamex_np(RENAME_EXCL)`、Linux `renameat2(RENAME_NOREPLACE)`；檔案系統不支援時退回先 `lstat` 再改名。來源與目標是同一個檔案（只改大小寫）時直接改名。目標已存在回 409 `exists`。這是對既有行為的改變：目前沒有任何呼叫端依賴覆蓋。
 
@@ -178,11 +180,11 @@ export interface FileMeta { size: number; mtime: number; stamp: string; sha256?:
 export type WriteExpect = { sha256: string } | { missing: true }
 export interface SupportsSafeWrite {
   readWithMeta(path: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; meta: FileMeta | null }>  // null：舊 daemon
-  writeIfUnchanged(path: string, bytes: Uint8Array, expect: WriteExpect): Promise<FileMeta>                 // 409 → FileConflictError
+  writeIfUnchanged(path: string, bytes: Uint8Array, expect: WriteExpect, signal?: AbortSignal): Promise<FileMeta>  // 409 → FileConflictError
 }
 ```
 
-沒有這個能力的後端（In-App），或基準裡沒有 sha256（舊 daemon）：存檔前先 stat 一次，與基準不同就當衝突，相同才寫。
+沒有這個能力的後端（In-App），或基準裡沒有 sha256（舊 daemon）：存檔前先 stat 一次，與基準不同就當衝突，相同才寫。**這不等於前置條件寫入**：stat 與寫入是兩個請求，中間約一次網路往返的空窗擋不住。保留它而不是拒絕存檔，因為它只在 App 比 daemon 新的過渡期出現，空窗比現在（從載入到存檔全程不查）小得多，而拒絕存檔會讓人在那段時間完全不能用。
 
 **buffer** 增 `base: FileMeta | null`（取代 `lastStat`）與 `conflict`：
 
@@ -197,7 +199,7 @@ type EditorConflict =
 1. 戳記等於基準 → 沒事。
 2. 檔案不在（只認 404）→ `conflict = deleted`。其他錯誤不下結論。
 3. 內容等於基準 → 只更新戳記。
-4. 內容等於 buffer 現在的內容 → 視為已存。
+4. 內容等於 buffer 現在的內容 → 視為已存。等於**上一次送出但沒收到回應**的內容 → 那次其實寫成了：更新基準與 `savedContent`，buffer 之後打的字仍是髒的，不算衝突。
 5. buffer 乾淨 → 靜默重載（Monaco 的復原紀錄保留）。
 6. buffer 髒 → `conflict = changed`。
 
@@ -222,23 +224,24 @@ type EditorConflict =
 
 **改名**：目標檢查只把 404 當成「可以用」，其他錯誤照實顯示；daemon 回 `exists` 顯示既有的「File already exists」。
 
-**逾時**：載入 30 秒、存檔 60 秒。存檔逾時的說法是「沒有收到主機的回應，不確定是否已寫入」，buffer 保持髒；重按 ⌘S 由 daemon 的「內容已相同」規則收斂。
+**逾時**：載入 30 秒、存檔 60 秒。存檔逾時的說法是「沒有收到主機的回應，不確定是否已寫入」，buffer 保持髒並記住送出的內容。中止請求不代表 daemon 沒寫；晚到的回應一律忽略，不改狀態。重按 ⌘S：內容沒再變的由 daemon 的「內容已相同」收斂；又打了字的會收到 409，由對帳第 4 步認出是自己上次寫的，更新基準後再送一次。
 
 ### 5.3 PR 1c — SPA：未存草稿
 
 研究文件把這項排在第 5 期。**提前到這裡**，因為完成條件要求每條掉資料路徑都修好，而更新 App 會丟掉全部未存內容（A10）；依賴只有 §5.2 的基準與橫幅。
 
-- 髒 buffer 在停止輸入 500 ms 後寫進 IndexedDB（`pdx-editor-drafts`），連續輸入時最長 2 秒寫一次。內容：key、文字、編碼、基準、未命名檔的狀態。唯讀 buffer 不寫。
+- 髒 buffer 在停止輸入 500 ms 後寫進 IndexedDB（`pdx-editor-drafts`），連續輸入時最長 2 秒寫一次。內容：key、視窗 id、文字、`savedContent`（草稿所根據的磁碟內容全文，比對不依賴 daemon 有沒有給雜湊）、編碼、基準、未命名檔的狀態。唯讀 buffer 不寫。
 - 刪除草稿的時機與 §3 第 3 條一致：存檔成功、明確放棄、重新載入。buffer 單純離開記憶體**不**刪。
-- 載入檔案時查草稿：
-  - 磁碟內容等於草稿的基準 → 直接恢復成髒 buffer，不問。
-  - 磁碟內容不同 → 恢復成髒 buffer 並出 `changed` 橫幅。
-  - 檔案不在了 → 恢復並出 `deleted` 橫幅。
-  - 磁碟內容等於草稿內容 → 刪草稿，當成乾淨的檔案。
-  - 主機連不上 → 照常顯示載入失敗，草稿留著。
+- 載入檔案時查草稿，依序判斷：
+  1. 磁碟內容等於草稿內容 → 刪草稿，當成乾淨的檔案。
+  2. 磁碟內容等於草稿的 `savedContent` → 直接恢復成髒 buffer，不問。
+  3. 磁碟內容是別的 → 恢復成髒 buffer 並出 `changed` 橫幅。
+  4. 檔案不在了（只認 404）→ 恢復並出 `deleted` 橫幅。
+  5. 主機連不上或其他錯誤 → 照常顯示載入失敗，草稿留著。
+- **多視窗**：每個視窗各存自己的一份，草稿的主鍵是「視窗 id＋檔案 key」，視窗 id 每次載入頁面時產生。視窗用 Web Locks 持有以自己 id 命名的鎖；載入時只認領「主人已經不在」的草稿，不會拿到另一個開著的視窗正在編輯的內容。
+  同一檔案有好幾份無主草稿時，認領最新的一份，其餘留著，下次開這個檔案時再出現。認領＝在同一個 IndexedDB 交易裡改成自己的 id。
 - 沒有新的「還原草稿」畫面：重開 App 後，檔案就是使用者離開時的樣子，標題有未存的點。
-- **移到另一個視窗**：分頁與工作區的 tear-off／merge 先把草稿寫完再送出，目標視窗載入時自然拿到；分頁那條不再跳「未存變更」確認。來源視窗釋放 buffer 但不刪草稿。目標視窗已開著同一檔且是乾淨的，載入流程一樣套用草稿。
-- 已知限制：同一個檔案在兩個視窗各有不同的未存修改時，草稿只留最後寫的那一份。當下兩個視窗的內容都還在，只有緊接著當掉或合併視窗才會少一份。
+- **移到另一個視窗**：分頁與工作區的 tear-off／merge 先把草稿寫完再送出，目標視窗載入時自然拿到；分頁那條不再跳「未存變更」確認。來源視窗釋放 buffer，把草稿標成無主但不刪。目標視窗已開著同一檔：乾淨的就套用草稿；髒的不動，草稿留著，下次開這個檔案時再出現。
 
 最壞情況是 App 當掉前最後半秒到兩秒的輸入。
 
@@ -255,12 +258,13 @@ type EditorConflict =
 ```jsonc
 POST /api/fs/watch
 { "client": "<視窗的 uuid>", "paths": ["/abs/a.ts", "…"] }      // 整份取代這個 client 的清單；空陣列＝取消
-200 { "ttlSeconds": 60, "files": [{ "path", "state": "ok" | "missing" | "error", "size", "mtime", "stamp" }] }
+200 { "ttlSeconds": 60, "files": [{ "path", "state": "ok" | "missing" | "error" | "settling", "size", "mtime", "stamp" }] }
 ```
 
 - 訂閱是 60 秒的租約，用戶端每 30 秒重送一次。視窗關掉、斷線、當掉都不必另外清理。
 - 回應帶全部檔案目前的狀態，所以重送同時就是對帳：漏掉的事件最多 30 秒補回來。
 - 上限：每個 client 200 條路徑（超過 400 `invalid_request`），全主機 1000 條（超過 429 `watch_full`）。
+- 剛訂閱、或正在變動的檔案，POST 的回應給 `settling`，不給戳記；穩定後一定補送一則事件。HTTP 回應與事件因此守同一條規則，續租不會把寫到一半的狀態交出去。
 - 變化要**連續兩次 stat 相同**才送出，避免把寫到一半的檔案通知出去；一直在變的檔案最多壓 5 秒。
 
 事件走既有的 `/ws/host-events`，以 `fs=v1` 選擇加入（新的 `FeatureFsV1`），一個週期內的變化合成一則：
@@ -273,8 +277,8 @@ POST /api/fs/watch
 
 ### 6.2 PR 2b — SPA
 
-- 每台主機一份清單：所有開著的 daemon 檔案 buffer（含留著的髒 buffer）。清單變動、每 30 秒、WS 重新連上時送 `/api/fs/watch`；沒有開檔案就不送。
-- 回應與 `fs.changed` 事件都逐檔比對戳記，不同才呼叫 `reconcileWithDisk`。
+- 每台主機一份清單：**有窗格開著**的 daemon 檔案，畫面上看得到的排前面，最多取 200 條；排不進去的靠分頁啟用時的檢查。沒有窗格的髒 buffer 不監看：它再被打開時會先對帳，存檔也有前置條件。清單變動、每 30 秒、WS 重新連上時送 `/api/fs/watch`；沒有開檔案就不送。
+- 回應與 `fs.changed` 事件都逐檔比對戳記（`settling`、`error` 略過），不同才呼叫 `reconcileWithDisk`。
 - 舊 daemon（404）：這台主機不再送，退回「分頁啟用時查一次」。分頁啟用那次檢查不論如何都保留。
 - 效果：agent 改了你開著的檔案，沒改過的一秒左右自動換成新內容；改過的跳出橫幅。
 
@@ -306,7 +310,7 @@ Markdown 600 KB 上限、`.mdx`／`.markdown` 與更多語言、PDF 預覽在真
 
 - 每條「成立」的路徑先有失敗的測試，再修。PR 說明列出「路徑編號 → 測試名稱」。
 - 窗格與分頁的情境（A8、A9、N2～N5、切走再切回）用真的 `TabContent` 與真的 store 寫；只替換 Monaco 元件本身與網路。
-- daemon：前置條件的每一列、原子寫入（權限、符號連結、硬連結、寫入失敗時原檔完好）、改名不覆蓋與只改大小寫、裝置身分被拒、監看的租約到期與「兩次相同才送」。鎖與監看跑 `-race`。
+- daemon：前置條件的每一列、原子寫入（權限、符號連結、硬連結；暫存檔那條失敗時原檔完好，就地覆寫那條失敗時由備份還原）、改名不覆蓋與只改大小寫、裝置身分被拒、監看的租約到期與「兩次相同才送」。鎖與監看跑 `-race`。
 - 0b 另以無頭瀏覽器開打包後的產物，確認 Monaco 載入且沒有對外請求。
 
 ## 9. 做完之後使用者會看到的
