@@ -13,6 +13,7 @@ import { useWorkspaceStore } from '../../../features/workspace/store'
 import { createTab } from '../../../types/tab'
 import { bufferKey } from '../../../lib/editor-buffer-key'
 import { createFakeDisk, type DiskMode } from '../../../lib/__tests__/editor-fake-disk'
+import { reconcileWithDisk } from '../../../lib/editor-reconcile'
 import { getFsBackendMock, monacoPropsSpy } from './editor-pane-mocks'
 
 vi.mock('../../../lib/fs-backend', async (importOriginal) => {
@@ -43,6 +44,13 @@ const banner = () => screen.queryByTestId('editor-conflict-banner')
 const buf = () => useEditorStore.getState().buffers[key]
 const type = (text: string) => act(() => useEditorStore.getState().updateContent(key, text))
 const save = () => act(async () => { await (monacoPropsSpy.mock.calls.at(-1)?.[0] as { onSave: () => Promise<void> }).onSave() })
+/** Away to another tab and back: the pane remounts and asks the disk again. */
+async function leaveAndReturn() {
+  act(() => useTabStore.getState().setActiveTab(dashTab.id))
+  act(() => useTabStore.getState().setActiveTab(editorTab.id))
+  await waitFor(() => expect(screen.queryByTestId('monaco-wrapper')).toBeTruthy())
+  await act(async () => { await reconcileWithDisk(key, SRC, P) })
+}
 const toast = () => useUndoToast.getState().toast
 
 async function open(mode: DiskMode) {
@@ -159,3 +167,61 @@ describe('a save that lands after the buffer was closed and opened again', () =>
   })
 })
 
+
+/** The next write is not answered; `landed` says whether it reached the disk anyway. */
+function loseNextAnswer(disk: ReturnType<typeof createFakeDisk>, landed: boolean) {
+  disk.hooks.write = () => {
+    disk.hooks.write = undefined
+    if (landed) disk.set(P, buf().content)
+    throw Object.assign(new Error('no answer'), { fsCode: 'timeout' })
+  }
+}
+
+describe.each<DiskMode>(['new', 'plain'])('a save whose answer was lost (%s)', (mode) => {
+  it('it did land, and typing went on: the next save recognises its own text and sends again', async () => {
+    const disk = await open(mode)
+    loseNextAnswer(disk, true)
+    await save()
+    expect(toast()?.message).toMatch(/did not respond/)
+    expect(buf().isDirty).toBe(true)
+    type('more')
+    await save()
+    expect(disk.text(P)).toBe('more')
+    expect(buf()).toMatchObject({ isDirty: false })
+    expect(banner()).toBeNull()
+    expect(toast()?.message).not.toMatch(/failed/i)
+  })
+
+  it('it did not land and someone else wrote meanwhile: the banner, and the disk is left alone', async () => {
+    const disk = await open(mode)
+    loseNextAnswer(disk, false)
+    await save()
+    disk.set(P, THEIRS)
+    await save()
+    expect(disk.text(P)).toBe(THEIRS)
+    await waitFor(() => expect(banner()?.dataset.conflict).toBe('changed'))
+  })
+
+  it('it did land: coming back to the tab is no conflict, and what was typed since stays unsaved', async () => {
+    const disk = await open(mode)
+    loseNextAnswer(disk, true)
+    await save()
+    type('more')
+    await leaveAndReturn()
+    expect(banner()).toBeNull()
+    expect(buf()).toMatchObject({ savedContent: MINE, content: 'more', isDirty: true })
+    expect(disk.text(P)).toBe(MINE)
+  })
+
+  it('a later successful save makes it forget: the same text from someone else is a conflict', async () => {
+    const disk = await open(mode)
+    loseNextAnswer(disk, false)
+    await save()
+    type('second')
+    await save()
+    disk.set(P, MINE)
+    type('third')
+    await leaveAndReturn()
+    await waitFor(() => expect(banner()?.dataset.conflict).toBe('changed'))
+  })
+})

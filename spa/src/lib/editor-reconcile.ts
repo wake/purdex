@@ -86,6 +86,8 @@ async function look(source: FileSource, key: string, filePath: string, signal: A
     if (buf.conflict) store().setConflict(key, null)
   } else if (holds(buf.content)) { // step 4: the disk already has what the buffer has
     store().markSaved(key, meta, decoded.text)
+  } else if (buf.lastSent !== undefined && holds(buf.lastSent)) { // step 4, for a save whose answer was lost: it did land, what was typed since stays dirty
+    store().markSaved(key, meta, decoded.text)
   } else if (!buf.isDirty) { // step 5
     store().reloadBuffer(key, decoded.text, meta, decoded.encoding)
   } else { // step 6

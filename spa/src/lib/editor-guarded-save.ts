@@ -44,6 +44,8 @@ export async function guardedSave({ source, ctx, paneId, t, expected, resend }: 
     } catch (err) {
       const code = (err as { fsCode?: unknown })?.fsCode
       if (code !== 'changed' && code !== 'missing') {
+        // No answer: the bytes may be on disk. Remember what was sent so a later look can tell its own write from someone else's.
+        if (resend && (code === 'timeout' || err instanceof TypeError)) store().setLastSent(ctx.key, buf.content)
         toast('editor.save.failed', { reason: fsErrorText(err, t) })
         return
       }
