@@ -195,7 +195,7 @@ describe('a restart, other cases', () => {
     stop?.()
     verdicts = []
     stop = startEditorDrafts({
-      put: async () => {}, remove: async () => {}, close: () => {},
+      put: async () => {}, remove: async () => {}, handOver: async () => {}, close: () => {},
       take: async (_k, accept = () => true) => {
         const d = await find()
         if (!d) return undefined
@@ -276,7 +276,7 @@ describe('a restart, other cases', () => {
     if (what === 'not text on disk') disk.setBytes(P, new Uint8Array([0xff, 0xfe, 0x00, 0xd8]))
     getFsBackendMock.mockReturnValue(disk.backend)
     stop = startEditorDrafts({
-      put: async () => {}, remove: async () => {}, close: () => {},
+      put: async () => {}, remove: async () => {}, handOver: async () => {}, close: () => {},
       take: async (_k, accept) => { accept?.(aDraft()); throw new Error('the transaction did not commit') },
     })
     render(<Host />)
