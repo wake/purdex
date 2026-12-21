@@ -1,23 +1,31 @@
+import type { ComponentProps } from 'react'
 import { DiffEditor } from './monaco-lazy'
+
+type EditorProps = ComponentProps<typeof DiffEditor>
 
 interface Props {
   original: string
   modified: string
   language: string
+  onMount?: EditorProps['onMount']
+  /** Merged over the defaults; these win. */
+  options?: EditorProps['options']
 }
 
-export function DiffView({ original, modified, language }: Props) {
+export function DiffView({ original, modified, language, onMount, options }: Props) {
   return (
     <DiffEditor
       original={original}
       modified={modified}
       language={language}
       theme="vs-dark"
+      onMount={onMount}
       options={{
         readOnly: true,
         renderSideBySide: true,
         automaticLayout: true,
         fontSize: 13,
+        ...options,
       }}
     />
   )
