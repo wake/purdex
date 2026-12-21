@@ -12,7 +12,7 @@ import { createTab } from '../../../types/tab'
 import { bufferKey } from '../../../lib/editor-buffer-key'
 import { createFakeDisk, type DiskMode } from '../../../lib/__tests__/editor-fake-disk'
 import { FakeLockManager, navigatorWithLocks } from '../../../lib/storage/__tests__/fake-web-locks'
-import { openDraftBox } from '../../../lib/editor-drafts'
+import { openDraftBox, type EditorDraft } from '../../../lib/editor-drafts'
 import { flushEditorDrafts, startEditorDrafts } from '../../../lib/editor-draft-sync'
 import { closeTab } from '../../../lib/tab-lifecycle'
 import { closeAllIDB } from '../../../lib/storage/idb'
@@ -156,10 +156,40 @@ describe('a restart, other cases', () => {
   it('a save leaves nothing to bring back', async () => {
     await open('new')
     type(MINE)
+    await act(async () => { await flushEditorDrafts() }) // the draft is there before the save, or its going away proves nothing
     act(() => useEditorStore.getState().markSaved(key))
     await restart()
     await waitFor(() => expect(buf()).toBeDefined())
-    expect(buf().isDirty).toBe(false)
+    expect(buf()).toMatchObject({ content: BASE, isDirty: false })
+  })
+
+  it('the disk no longer holds text: dirty, with a banner that has nothing to compare', async () => {
+    const disk = await open('new')
+    type(MINE)
+    await act(async () => { await flushEditorDrafts() })
+    disk.setBytes(P, new Uint8Array([0xff, 0xfe, 0x00, 0xd8]))
+    await restart()
+    await waitFor(() => expect(banner()?.dataset.conflict).toBe('changed'))
+    expect(buf()).toMatchObject({ content: MINE, savedContent: BASE, isDirty: true, conflict: { kind: 'changed', disk: null } })
+  })
+
+  it('the file was opened and typed in while the draft was being fetched: what was typed stays', async () => {
+    const disk = createFakeDisk('new')
+    disk.set(P, BASE)
+    getFsBackendMock.mockReturnValue(disk.backend)
+    stop?.()
+    let answer!: (d: EditorDraft) => void
+    const asked = vi.fn(() => new Promise<EditorDraft | undefined>((r) => { answer = r }))
+    stop = startEditorDrafts({ put: async () => {}, remove: async () => {}, take: asked, close: () => {} })
+    render(<Host />)
+    await waitFor(() => expect(asked).toHaveBeenCalled())
+    act(() => {
+      useEditorStore.getState().openBuffer(key, BASE, { language: 'plaintext' }, disk.meta(P))
+      useEditorStore.getState().updateContent(key, 'typed just now')
+    })
+    await act(async () => { answer({ key, content: MINE, savedContent: 'older base', encoding: 'utf8', lastStat: null, at: 1 }); await tick() })
+    expect(buf()).toMatchObject({ content: 'typed just now', savedContent: BASE })
+    expect(buf().conflict).toBeUndefined()
   })
 
   it('closing the tab: cancel keeps the draft, confirm drops it', async () => {

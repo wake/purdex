@@ -158,7 +158,8 @@ export function useEditorPaneLoadState({
         const taking = takeEditorDraft(key)
         if (!taking) return show()
         return taking.then((draft) => {
-          if (stale) return
+          // Opened by another pane while the draft was fetched: that buffer is the truth now, and what was typed in it stays.
+          if (stale || useEditorStore.getState().buffers[key]) return
           if (!draft) return show()
           if (decoded?.text === draft.content) { dropEditorDraft(key); return show() }
           if (decoded?.text === draft.savedContent) {
@@ -175,8 +176,8 @@ export function useEditorPaneLoadState({
         if (!taking) return fail(error)
         void taking.then((draft) => {
           if (stale) return
-          if (draft) openFromDraft(draft, null, null, true)
-          else fail(error)
+          if (!draft) fail(error)
+          else if (!useEditorStore.getState().buffers[key]) openFromDraft(draft, null, null, true)
         })
       })
 

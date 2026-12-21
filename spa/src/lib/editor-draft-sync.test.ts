@@ -124,6 +124,12 @@ describe('editor draft sync', () => {
     expect(done).toBe(true)
   })
 
+  it('the page going away writes what is waiting at once', () => {
+    store().updateContent(K, 'typed')
+    window.dispatchEvent(new Event('pagehide'))
+    expect(puts.map((d) => d.content)).toEqual(['typed'])
+  })
+
   it('writes nothing after stop', async () => {
     store().updateContent(K, 'typed')
     stop!(); stop = undefined
