@@ -8,7 +8,7 @@ import { parseReadings, type QuotaReading } from '../lib/quota/quota'
 import { useHostStore } from '../stores/useHostStore'
 import { useNexHostStore } from '../stores/useNexHostStore'
 
-const QUOTA_CAPABILITY = 'quota.v1'
+export const QUOTA_CAPABILITY = 'quota.v1'
 export const QUOTA_REFRESH_MS = 10 * 60 * 1000
 export const QUOTA_RETRY_MS = 60 * 1000
 export const QUOTA_TIMEOUT_MS = 20 * 1000
@@ -110,6 +110,13 @@ export function subscribeHostQuota(hostId: string, cb: () => void, opts: { refre
 function onVisible(): void {
   if (!visible()) return
   for (const [hostId, e] of entries) if (e.subs.size > 0 && !e.inflight && (e.stale || Date.now() - e.at >= QUOTA_REFRESH_MS)) fire(hostId, e, false)
+}
+
+/** The readings held now for `hostId` (null: none, or they belong to another daemon). For readers that subscribe to many hosts at once. */
+export function peekHostQuota(hostId: string): QuotaReading[] | null {
+  const host = useHostStore.getState().hosts[hostId]
+  const e = entries.get(hostId)
+  return host && e && e.key === connectionKey(host) ? e.readings : null
 }
 
 /** Tests only: module state outlives a test. */
