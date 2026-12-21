@@ -34,7 +34,8 @@ export const mayHaveRun = (o: SendOutcome): boolean =>
   o.kind === 'unknown' || o.kind === 'network' || (o.kind === 'refused' && o.reason === 'text_left_in_terminal')
 
 export interface SendPort {
-  submit(text: string, clientMsgId: string): Promise<SendOutcome>
+  /** `sameSession`: the daemon refuses (owner_changed, nothing typed) when the pane shows another conversation than this port's. */
+  submit(text: string, clientMsgId: string, o?: { sameSession?: true }): Promise<SendOutcome>
   interrupt(): Promise<SendOutcome>
   /**
    * How the transcript echoes a message this port handed over, when it is not the terminal's (a row stamped within seconds of the hand-out, source
@@ -86,13 +87,13 @@ function fromStatus(status?: string, reason?: string): SendOutcome {
  * POST /api/sessions/{code}/submit (K-2): the daemon types the message. One answer shape `{outcome?, mode?, reason?, error?}`:
  * 200 handed / unknown, 409 / 429 refused (nothing sent, except text_left_in_terminal), 400 / 404 / 500 / 503 without an outcome (not run).
  */
-export async function submitTyped(hostId: string, target: SubmitTarget, text: string, clientMsgId: string): Promise<SendOutcome> {
+export async function submitTyped(hostId: string, target: SubmitTarget, text: string, clientMsgId: string, expectedSession?: string): Promise<SendOutcome> {
   const ac = new AbortController()
   const timer = setTimeout(() => ac.abort(), SUBMIT_TIMEOUT_MS)
   try {
     const res = await pinnedHostFetch(hostId, `/api/sessions/${encodeURIComponent(target.code)}/submit`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ac.signal,
-      body: JSON.stringify({ text, client_msg_id: clientMsgId, expected_tmux_instance: target.instance }),
+      body: JSON.stringify({ text, client_msg_id: clientMsgId, expected_tmux_instance: target.instance, ...(expectedSession ? { expected_session_id: expectedSession } : {}) }),
     })
     let json: { outcome?: string; mode?: string; reason?: string; error?: string } | null = null
     try { json = await res.json() } catch { /* no JSON body: the status alone */ }
@@ -241,10 +242,10 @@ export const unboundSendPort = (hostId: string, sessionId: string): SendPort => 
  * no target sends nothing. Interrupt stays on the mod route.
  */
 export const typedSendPort = (hostId: string, sessionId: string, target: () => SubmitTarget | null): SendPort => ({
-  submit: async (text, id) => {
+  submit: async (text, id, o) => {
     const t = target()
     if (!t || !t.code || !t.instance) return { kind: 'no_instance' }
-    return submitTyped(hostId, t, text, id)
+    return submitTyped(hostId, t, text, id, o?.sameSession ? sessionId : undefined)
   },
   interrupt: () => interruptSession(hostId, sessionId),
 })
@@ -261,7 +262,7 @@ export interface OutcomeMessage {
 /** The refusal codes a worker (Nexen) answers that have their own words (`execution.error.*`); any other code is shown as it is. */
 const WORKER_REFUSALS = new Set(['invalid_text', 'execution_archived', 'execution_terminal', 'turn_failed_to_launch', 'turn_stalled', 'interrupt_unconfirmed'])
 
-const REFUSED_REASONS = new Set(['input_not_empty', 'dialog_open', 'pane_busy', 'waiting', 'generation', 'no_owner_yet', 'text_left_in_terminal', 'busy'])
+const REFUSED_REASONS = new Set(['input_not_empty', 'dialog_open', 'pane_busy', 'waiting', 'generation', 'no_owner_yet', 'text_left_in_terminal', 'busy', 'owner_changed'])
 
 function refusedMessage(o: { reason: string; status: number }): OutcomeMessage {
   if (REFUSED_REASONS.has(o.reason)) return { key: `deck.send.refused.${o.reason}`, tone: o.reason === 'text_left_in_terminal' || o.reason === 'busy' ? 'warn' : 'error' }

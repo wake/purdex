@@ -2975,6 +2975,7 @@
   "deck.send.refused.no_owner_yet": "The session is not ready yet; not sent. Try again shortly",
   "deck.send.refused.text_left_in_terminal": "The text may be left in the terminal, check the terminal",
   "deck.send.refused.busy": "Busy, try again shortly",
+  "deck.send.refused.owner_changed": "This tab shows another conversation now; nothing was sent",
   "deck.send.refused_other": "Not sent ({{code}})",
   "deck.sendnow.done": "Sent the queued messages now; if Claude is writing a reply, this turn is interrupted.",
   "deck.sendnow.unknown": "Not sure it went out; check the terminal.",
