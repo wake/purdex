@@ -109,7 +109,6 @@ func (c *Codex) Fetch(ctx context.Context, cred Cred) (Reading, error) {
 	if id := cred.extra["account_id"]; id != "" {
 		req.Header.Set("ChatGPT-Account-Id", id)
 	}
-	req.Header.Set("User-Agent", "purdex")
 	req.Header.Set("Accept", "application/json")
 	// Each block is decoded on its own: a field that changes its type only loses its block.
 	var raw map[string]json.RawMessage

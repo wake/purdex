@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -101,7 +102,7 @@ func TestCodexMeasuredShape(t *testing.T) {
 		"secondary_window":null},"credits":{"has_credits":false,"unlimited":false,"balance":"0"},"spend_control":{"individual_limit":null}}`)
 	assert.Equal(t, "/backend-api/wham/usage", path)
 	assert.Equal(t, "acct-raw-1", hdr.Get("ChatGPT-Account-Id"))
-	assert.Equal(t, "purdex", hdr.Get("User-Agent"))
+	assert.NotContains(t, strings.ToLower(hdr.Get("User-Agent")), "purdex", "no product name goes to the provider")
 	assert.Equal(t, "application/json", hdr.Get("Accept"))
 	assert.Regexp(t, "^Bearer ey", hdr.Get("Authorization"))
 	assert.Equal(t, "codex", r.Provider)
