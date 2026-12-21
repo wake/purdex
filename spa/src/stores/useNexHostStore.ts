@@ -65,6 +65,11 @@ export function selectConversationsV1(hostId: string): (s: Pick<NexHostState, 'b
   return (s) => s.byHost[hostId]?.daemonCapabilities?.includes('conversations.v1') === true
 }
 
+/** The daemon lists `git.file.v1`: the git change review (`…/git/status`, `…/git/file`) is served. Key presence; false until the host's info has been fetched. */
+export function selectGitFileV1(hostId: string): (s: Pick<NexHostState, 'byHost'>) => boolean {
+  return (s) => s.byHost[hostId]?.daemonCapabilities?.includes('git.file.v1') === true
+}
+
 /** The daemon lists `session.launch.v1`: `GET /api/sessions/{code}/launch-plan` and `POST …/launch` are served (no-agent launch panel). */
 export function selectSessionLaunchV1(hostId: string): (s: Pick<NexHostState, 'byHost'>) => boolean {
   return (s) => s.byHost[hostId]?.daemonCapabilities?.includes('session.launch.v1') === true
