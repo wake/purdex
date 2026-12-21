@@ -10,6 +10,7 @@ import {
   resetEditorPaneStores,
 } from './editor-pane-harness'
 import { getFsBackendMock, monacoPropsSpy } from './editor-pane-mocks'
+import { enqueueFileJob } from '../../../lib/editor-file-queue'
 import { useEditorStore } from '../../../stores/useEditorStore'
 
 vi.mock('../../../lib/fs-backend', async (importOriginal) => {
@@ -113,6 +114,24 @@ describe('save and rename take turns', () => {
     expect([...disk.files.keys()]).toEqual([NEW])
     expect(disk.files.get(NEW)).toBe('typed meanwhile')
     expect(useEditorStore.getState().buffers[getBufferKey(NEW)]).toMatchObject({ content: 'typed meanwhile', isDirty: false })
+  })
+
+  it('a write still running under the new name is waited for BEFORE asking whether that name is free', async () => {
+    const disk = fakeDisk({ [OLD]: 'old' })
+    // A backend whose rename overwrites, so only the check protects the other file.
+    disk.backend.rename.mockImplementation(async (from: string, to: string) => {
+      disk.files.set(to, disk.files.get(from)!); disk.files.delete(from)
+    })
+    await mount(disk)
+    const other = gate()
+    const writing = enqueueFileJob(getBufferKey(NEW), NEW, async () => { await other.promise; disk.files.set(NEW, 'other text') })
+    submitRename('b.txt')
+    await new Promise((r) => setTimeout(r, 0))
+    other.open()
+    await writing
+
+    await waitFor(() => expect(screen.getByText('File already exists')).toBeInTheDocument())
+    expect(Object.fromEntries(disk.files)).toEqual({ [OLD]: 'old', [NEW]: 'other text' })
   })
 
   it('the checks of a queued rename use the state when its turn comes', async () => {

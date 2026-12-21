@@ -114,6 +114,7 @@ describe('timeouts', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
     expect(signal?.aborted).toBe(true)
     expect(buf()).toBeUndefined()
+    expect(screen.getByText('Cannot reach the host.')).toBeInTheDocument()
     expect(screen.getByText(/retry/i)).toBeInTheDocument()
   })
 })

@@ -91,6 +91,8 @@ export function useEditorRenameFlow({
       return
     }
 
+    // A line still running under the new name may be creating that file, so wait before asking whether the name is free.
+    await waitForKey(nextKey)
     if (!isCaseOnlyRename(filePath, nextPath)) {
       try {
         await withTimeout(FS_TIMEOUT_MS, () => backend.stat(nextPath))
@@ -106,8 +108,6 @@ export function useEditorRenameFlow({
     }
 
     try {
-      // A line still running under the new name may be writing to it.
-      await waitForKey(nextKey)
       if (currentBuffer?.lastStat) {
         await withTimeout(FS_TIMEOUT_MS, () => backend.rename(filePath, nextPath))
       }
