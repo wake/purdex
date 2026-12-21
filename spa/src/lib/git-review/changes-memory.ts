@@ -8,7 +8,7 @@ import { fetchGitStatus, type GitScope, type GitStatus } from './api'
 export interface ChangesState {
   scope: GitScope
   status?: GitStatus
-  /** The base branch's name from the latest status that had one: the scope toggle stays drawn while the other range loads. */
+  /** The latest status's base branch name, kept apart from it: the scope toggle stays drawn while the other range loads. */
   base?: string
   /** The last query's error code ('offline' for a network failure); the old `status` stays. */
   error?: string
@@ -56,7 +56,7 @@ export function refreshChanges(key: string, hostId: string, sessionId: string): 
     (status) => {
       if (stale()) return
       inflight.delete(key)
-      put(key, { scope: cur.scope, status, base: status.base ?? cur.base, loading: false })
+      put(key, { scope: cur.scope, status, base: status.base, loading: false })
     },
     (e: unknown) => {
       if (stale()) return
