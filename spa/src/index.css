@@ -323,3 +323,8 @@ button:disabled {
 /* Chinese text is spaced 1px apart, Latin letters are not: lib/conversations/cjk.ts wraps CJK runs (agent markdown outside code, the person's and peers'
    plain text) in span.cjk. The input box cannot do this per character, so it types at 0 spacing. */
 .cjk { letter-spacing: 1px; }
+
+/* The plus beside a line number of the changes view (git-review/useDiffComments): in Monaco's line-decoration column, which is there whether or not it shows.
+   Filled and on top: a changed line has the diff's own + in the same column. */
+.review-add-line { display: flex; align-items: center; justify-content: center; cursor: pointer; z-index: 1; border-radius: 3px; background: var(--color-accent); color: #fff; }
+.review-add-line::before { content: '+'; font-weight: 600; }
