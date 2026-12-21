@@ -380,6 +380,181 @@ func TestLoginExpiredKeepsTheWindows(t *testing.T) {
 	assert.Equal(t, 10.0, pct(r, "5h"))
 }
 
+// A login that cannot be read is said, in the reading and once in the log; the numbers and their time stay.
+func TestUnreadableLoginIsSaid(t *testing.T) {
+	var logs syncBuf
+	log.SetOutput(&logs)
+	defer log.SetOutput(os.Stderr)
+	f := newFake("claude", "A", "tok")
+	e := pollEnv(t, f)
+	e.hit(t, "")
+	e.round()
+	at := e.stored("claude", "A").At
+	assert.NotContains(t, logs.String(), "[quota]", "nothing to say while it works")
+
+	f.set(func() { f.credErr = errors.New("quota: cannot read the keychain, exit status 36") })
+	for i := 0; i < 5; i++ {
+		e.advance(askEvery)
+		e.hit(t, "")
+		e.round()
+	}
+	r := e.stored("claude", "A")
+	assert.Equal(t, "login_unreadable", r.State)
+	assert.Equal(t, 10.0, pct(r, "5h"))
+	assert.Equal(t, at, r.At)
+	const line = "[quota] claude: login_unreadable (cannot read the keychain, exit status 36)"
+	assert.Equal(t, 1, strings.Count(logs.String(), line), "once, not every round")
+
+	f.set(func() { f.credErr = nil })
+	e.advance(minGap)
+	e.round()
+	assert.Equal(t, "ok", e.stored("claude", "A").State)
+	assert.Equal(t, 1, strings.Count(logs.String(), "[quota] claude: ok again"))
+}
+
+// The account file: one bad look may be a file being rewritten, two in a row are said; a file that is whole again is asked about at
+// once, five minutes after the last request at the earliest.
+func TestUnreadableAccountFileIsSaid(t *testing.T) {
+	f := newFake("claude", "A", "tok")
+	e := pollEnv(t, f)
+	e.hit(t, "")
+	e.round()
+	broken := func() { f.accountErr = errors.New("quota: cannot parse the claude account file") }
+	look := func() string {
+		e.advance(pollEvery)
+		e.round()
+		got := e.hit(t, "")
+		require.Len(t, got, 1)
+		assert.Equal(t, 10.0, pct(got[0], "5h"))
+		return got[0].State
+	}
+	f.set(broken)
+	assert.Equal(t, "ok", look(), "one bad look")
+	f.set(func() { f.accountErr = nil })
+	assert.Equal(t, "ok", look())
+	f.set(broken)
+	assert.Equal(t, "ok", look(), "the count starts over")
+	e.round()
+	assert.Equal(t, "ok", e.stored("claude", "A").State, "a GET wakes the poller: two looks in one moment are one")
+	assert.Equal(t, "login_unreadable", look())
+	slots, err := e.m.store.Slots()
+	require.NoError(t, err)
+	assert.False(t, slots[slotKey{"claude", "A"}].nextAt.After(*e.clk), "a restart keeps that the next request is due")
+	f.set(func() { f.accountErr = nil })
+	assert.Equal(t, "login_unreadable", look())
+	assert.EqualValues(t, 1, f.fetches.Load(), "not before the five minutes are over")
+	e.advance(minGap)
+	assert.Equal(t, "ok", look())
+	assert.EqualValues(t, 2, f.fetches.Load())
+}
+
+func TestUnreadableAccountFileKeepsTheHoldOff(t *testing.T) {
+	f := newFake("claude", "A", "tok")
+	f.onFetch = failing(429, time.Hour, true)
+	e := pollEnv(t, f)
+	e.hit(t, "")
+	e.round()
+	f.set(func() { f.accountErr = errors.New("quota: cannot parse the claude account file") })
+	for i := 0; i < 3; i++ {
+		e.advance(pollEvery)
+		e.round()
+	}
+	f.set(func() { f.accountErr = nil })
+	e.advance(minGap)
+	e.hit(t, "")
+	e.round()
+	assert.EqualValues(t, 1, f.fetches.Load())
+}
+
+// The cure for exit status 36 is another start of the daemon: the log of the new one says that it worked.
+func TestRecoveryAcrossARestartIsLogged(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	f := newFake("claude", "A", "tok")
+	e := newEnvAt(t, home, dir, f)
+	e.hit(t, "")
+	e.round()
+	f.set(func() { f.credErr = errors.New("quota: cannot read the keychain, exit status 36") })
+	e.advance(askEvery)
+	e.hit(t, "")
+	e.round()
+	require.NoError(t, e.m.Stop(context.Background()))
+	require.NoError(t, e.m.Close())
+
+	var logs syncBuf
+	log.SetOutput(&logs)
+	defer log.SetOutput(os.Stderr)
+	f.set(func() { f.credErr = nil })
+	e2 := newEnvAt(t, home, dir, f)
+	e2.advance(askEvery)
+	e2.hit(t, "")
+	e2.round()
+	assert.Equal(t, "ok", e2.stored("claude", "A").State)
+	assert.Equal(t, 1, strings.Count(logs.String(), "[quota] claude: ok again"))
+}
+
+func TestMissingTokenMarksAReadingButMakesNone(t *testing.T) {
+	f := newFake("claude", "A", "tok")
+	f.credErr = quota.ErrNoLogin
+	e := pollEnv(t, f)
+	e.hit(t, "")
+	e.round()
+	assert.Empty(t, e.hit(t, ""), "nobody logged in: no reading made up")
+	f.set(func() { f.credErr = nil })
+	e.advance(minGap)
+	e.round()
+	f.set(func() { f.credErr = quota.ErrNoLogin })
+	e.advance(askEvery)
+	e.hit(t, "")
+	e.round()
+	assert.Equal(t, "login_unreadable", e.stored("claude", "A").State)
+}
+
+func TestStopWhileTheLoginIsReadMarksNothing(t *testing.T) {
+	f := newFake("claude", "A", "tok")
+	e := pollEnv(t, f)
+	e.hit(t, "")
+	e.round()
+	ctx, cancel := context.WithCancel(context.Background())
+	f.beforeCred = cancel
+	f.set(func() { f.credErr = errors.New("quota: cannot read the keychain") })
+	e.advance(askEvery)
+	e.hit(t, "")
+	e.m.pollRound(ctx)
+	e.m.drain()
+	assert.Equal(t, "ok", e.stored("claude", "A").State)
+}
+
+func TestFailuresAreLoggedByClass(t *testing.T) {
+	var logs syncBuf
+	log.SetOutput(&logs)
+	defer log.SetOutput(os.Stderr)
+	f := newFake("codex", "A", "tok")
+	e := pollEnv(t, f)
+	for _, c := range []struct {
+		fetch      error
+		cred, acct error
+		want       string
+	}{
+		{fetch: &quota.HTTPError{Status: 500}, want: "codex: error (http 500)"},
+		{fetch: errors.New("timeout"), want: "codex: error (timeout)"},
+		{fetch: &quota.HTTPError{Status: 429}, want: "codex: rate_limited (http 429)"},
+		{cred: quota.ErrExpired, want: "codex: login_expired (login expired)"},
+		{acct: errors.New("quota: cannot read the codex login"), want: "codex: login_unreadable (cannot read the codex login)"},
+		{fetch: &quota.HTTPError{Status: 401}, want: "codex: login_expired (http 401)"},
+	} {
+		f.set(func() {
+			f.credErr, f.accountErr = c.cred, c.acct
+			f.onFetch = func(context.Context, quota.Cred) (quota.Reading, error) { return quota.Reading{}, c.fetch }
+		})
+		e.advance(maxRateWait)
+		e.hit(t, "")
+		e.round()
+		e.advance(pollEvery)
+		e.round()
+		assert.Contains(t, logs.String(), "[quota] "+c.want+"\n")
+	}
+}
+
 func TestResultIsFiledUnderTheAccountThatWasAsked(t *testing.T) {
 	f := newFake("claude", "A", "tokA")
 	f.onFetch = func(context.Context, quota.Cred) (quota.Reading, error) {

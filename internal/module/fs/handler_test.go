@@ -295,8 +295,8 @@ func TestHandleReadWrite(t *testing.T) {
 		"path":    filePath,
 		"content": encoded,
 	})
-	if ww.Code != http.StatusNoContent {
-		t.Fatalf("write: expected 204, got %d: %s", ww.Code, ww.Body.String())
+	if ww.Code != http.StatusOK {
+		t.Fatalf("write: expected 200, got %d: %s", ww.Code, ww.Body.String())
 	}
 
 	// Read back
@@ -485,7 +485,7 @@ func TestHandleWriteLimitMatchesRead(t *testing.T) {
 			"content": base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("a"), n)),
 		})
 	}
-	if w := write(8); w.Code != http.StatusNoContent {
+	if w := write(8); w.Code != http.StatusOK {
 		t.Fatalf("exactly the limit: got %d", w.Code)
 	}
 	w := write(9)

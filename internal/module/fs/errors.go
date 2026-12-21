@@ -15,6 +15,12 @@ func fsErrorCode(err error) (string, int) {
 	switch {
 	case errors.As(err, &tooLarge):
 		return "too_large", http.StatusRequestEntityTooLarge
+	case errors.Is(err, errChanged):
+		return "changed", http.StatusConflict
+	case errors.Is(err, errMissing):
+		return "missing", http.StatusConflict
+	case errors.Is(err, errNotRegular):
+		return "not_regular", http.StatusBadRequest
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
 		return "not_found", http.StatusNotFound
 	case errors.Is(err, fs.ErrPermission):

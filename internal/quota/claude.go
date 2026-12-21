@@ -34,6 +34,10 @@ func (c *Claude) Account() (Identity, error) { return ClaudeIdentity(c.Home, c.C
 
 var maxTier = regexp.MustCompile(`max_(\d+x)$`)
 
+// exitStatus is all that is repeated of a keychain error. 36 (interaction not allowed) is a daemon outside the desktop login, such as
+// one first started over ssh; restarting it keeps that, since the daemon replaces itself in place.
+var exitStatus = regexp.MustCompile(`exit status \d+$`)
+
 // Credential names the account before and after reading the token: a login rewrites the account file and the credential at
 // different moments, and a token must never be filed under the other account.
 func (c *Claude) Credential(ctx context.Context) (Cred, error) {
@@ -76,7 +80,11 @@ func unusable(reasons map[hostcred.Source]error) error {
 	absent := errors.Is(chain, hostcred.ErrKeychainItemNotFound) || errors.Is(chain, hostcred.ErrNoKeychainRunner)
 	switch {
 	case errors.Is(chain, hostcred.ErrNoCredential) && !absent:
-		return errors.New("quota: cannot read the keychain")
+		msg := "quota: cannot read the keychain"
+		if code := exitStatus.FindString(chain.Error()); code != "" {
+			msg += ", " + code
+		}
+		return errors.New(msg)
 	case errors.Is(file, hostcred.ErrExpired) || errors.Is(chain, hostcred.ErrExpired):
 		return ErrExpired
 	case absent && errors.Is(file, hostcred.ErrNoCredential):

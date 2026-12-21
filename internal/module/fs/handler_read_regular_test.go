@@ -132,7 +132,7 @@ func TestHandleWriteRejectsNonRegularTargets(t *testing.T) {
 			}
 		})
 	}
-	if w := postJSON(m.handleWrite, map[string]string{"path": filepath.Join(dir, "new.txt"), "content": "eA=="}); w.Code != http.StatusNoContent {
+	if w := postJSON(m.handleWrite, map[string]string{"path": filepath.Join(dir, "new.txt"), "content": "eA=="}); w.Code != http.StatusOK {
 		t.Fatalf("new file must still be created, got %d", w.Code)
 	}
 }
@@ -163,7 +163,7 @@ func TestHandleWriteOverwriteKeepsModeAndLeavesNoTail(t *testing.T) {
 	os.WriteFile(p, []byte("long old content"), 0o600)
 	os.Chmod(p, 0o600)
 	w := postJSON(m.handleWrite, map[string]string{"path": p, "content": base64.StdEncoding.EncodeToString([]byte("new"))})
-	if w.Code != http.StatusNoContent {
+	if w.Code != http.StatusOK {
 		t.Fatalf("got %d", w.Code)
 	}
 	if b, _ := os.ReadFile(p); string(b) != "new" {
