@@ -240,3 +240,37 @@ func errCodeOf(body []byte) string {
 }
 
 func bytesContain(b []byte, s string) bool { return strings.Contains(string(b), s) }
+
+func TestRenameFolderIntoItselfSaysSo(t *testing.T) {
+	m, dir := setupTestModule(t)
+	d := filepath.Join(dir, "d")
+	os.MkdirAll(filepath.Join(d, "sub"), 0o755)
+	for _, to := range []string{filepath.Join(d, "x"), filepath.Join(d, "sub", "x")} {
+		w := postJSON(m.handleRename, map[string]string{"from": d, "to": to})
+		if w.Code != 400 || errCodeOf(w.Body.Bytes()) != "invalid_request" || !strings.Contains(w.Body.String(), "itself") {
+			t.Fatalf("%s: %d %s", to, w.Code, w.Body)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(d, "sub")); err != nil {
+		t.Fatal("folder changed")
+	}
+}
+
+// A sibling whose name merely starts with the folder's name is not inside it.
+func TestRenameFolderToSiblingWithSamePrefixWorks(t *testing.T) {
+	m, dir := setupTestModule(t)
+	os.Mkdir(filepath.Join(dir, "d"), 0o755)
+	if code, ec := renameReq(m, filepath.Join(dir, "d"), filepath.Join(dir, "d2")); code != 204 {
+		t.Fatalf("%d %s", code, ec)
+	}
+}
+
+// EINVAL from a volume that cannot rename exclusively is still reported as unsupported.
+func TestRenameFolderOnUnsupportedVolumeKeepsOldMessage(t *testing.T) {
+	m, dir := setupTestModule(t)
+	m.ops.renameExcl = func(string, string) error { return syscall.EINVAL }
+	os.Mkdir(filepath.Join(dir, "d"), 0o755)
+	if code, ec := renameReq(m, filepath.Join(dir, "d"), filepath.Join(dir, "e")); code != 500 || ec != "io_error" {
+		t.Fatalf("%d %s", code, ec)
+	}
+}

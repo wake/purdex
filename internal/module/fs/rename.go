@@ -1,15 +1,22 @@
 package fs
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 )
+
+var errIntoSelf = errors.New("a folder cannot be moved into itself")
 
 // renameNoReplace moves from to to and never replaces an existing target; a symlink is moved itself.
 func (m *FsModule) renameNoReplace(from, to string) error {
 	if from == to {
 		_, err := os.Lstat(from)
 		return err
+	}
+	if fi, err := os.Lstat(from); err == nil && fi.IsDir() && strings.HasPrefix(lockKey(to), lockKey(from)+string(filepath.Separator)) {
+		return errIntoSelf // the kernel answers EINVAL, which would read as "unsupported"
 	}
 	defer m.lockPaths(from, to)()
 	return m.moveNoReplace(from, to)

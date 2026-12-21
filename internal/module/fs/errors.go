@@ -19,6 +19,8 @@ func fsErrorCode(err error) (string, int) {
 		return "changed", http.StatusConflict
 	case errors.Is(err, errMissing):
 		return "missing", http.StatusConflict
+	case errors.Is(err, errIntoSelf):
+		return "invalid_request", http.StatusBadRequest
 	case errors.Is(err, errNotRegular):
 		return "not_regular", http.StatusBadRequest
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
