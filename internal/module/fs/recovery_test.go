@@ -195,16 +195,20 @@ func TestSameBytesRejectsAShortFile(t *testing.T) {
 	}
 }
 
-// The file is rewritten after it was judged half written and before the restore truncates it.
-func TestRecoveryRechecksRightBeforeRestoring(t *testing.T) {
-	captureLog(t)
-	m, dir := setupTestModule(t)
-	p := filepath.Join(dir, "f")
-	mustWrite(t, p, secNew[:9])
-	bk := plant(t, m, p, secOrig, secNew)
-	m.ops.beforeCommit = func() error { return os.WriteFile(p, []byte("theirs"), 0o644) }
-	m.recoverAll(m.backupNames())
-	if mustRead(t, p) != "theirs" || !exists(bk) {
-		t.Fatalf("file %q kept=%v", mustRead(t, p), exists(bk))
+// The file is rewritten after it was compared: neither restoring nor deleting the backup is right any more.
+func TestRecoveryRechecksRightBeforeActing(t *testing.T) {
+	for name, disk := range map[string]string{"half written": secNew[:9], "complete": secNew} {
+		t.Run(name, func(t *testing.T) {
+			captureLog(t)
+			m, dir := setupTestModule(t)
+			p := filepath.Join(dir, "f")
+			mustWrite(t, p, disk)
+			bk := plant(t, m, p, secOrig, secNew)
+			m.ops.beforeCommit = func() error { return os.WriteFile(p, []byte("theirs"), 0o644) }
+			m.recoverAll(m.backupNames())
+			if got := mustRead(t, p); (got != "theirs" && got != disk) || !exists(bk) {
+				t.Fatalf("file %q kept=%v", got, exists(bk))
+			}
+		})
 	}
 }

@@ -105,19 +105,19 @@ func (m *FsModule) settle(f *os.File, dir string, writeFailed bool) error {
 	size := fi.Size()
 	startsLike := func(ref *os.File, n int64) bool { return size <= n && sameBytes(f, ref, size) }
 	isOrig, isNew := startsLike(orig, ofi.Size()), startsLike(next, nfi.Size())
+	if err := m.beforeCommit(); err != nil {
+		return err
+	}
+	// comparing takes time on a large file: look once more before acting on the answer
+	if cur, err := f.Stat(); err != nil || stampOf(cur) != stampOf(fi) {
+		return errChanged
+	}
 	switch {
 	case !isOrig && !isNew:
 		return errChanged
 	case isOrig && size == ofi.Size(), isNew && size == nfi.Size() && !writeFailed:
 		dropBackup(dir)
 		return nil
-	}
-	if err := m.beforeCommit(); err != nil {
-		return err
-	}
-	// comparing takes time on a large file: look once more right before truncating
-	if cur, err := f.Stat(); err != nil || stampOf(cur) != stampOf(fi) {
-		return errChanged
 	}
 	if err := m.overwrite(f, io.NewSectionReader(orig, 0, ofi.Size())); err != nil {
 		return err
