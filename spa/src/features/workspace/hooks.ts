@@ -238,7 +238,7 @@ export function useTabWorkspaceActions(displayTabs: Tab[]) {
         }
         const moved = closeTabForMove(tab.id, handleCloseTab)
         clearRenameFor(tab.id)
-        if (typeof moved === 'boolean') finish(moved && !useTabStore.getState().tabs[tab.id])
+        if (typeof moved === 'boolean') finish(moved)
         else void moved.then(finish)
         break
       }

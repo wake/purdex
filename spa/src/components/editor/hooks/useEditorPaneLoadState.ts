@@ -82,15 +82,15 @@ export function useEditorPaneLoadState({
     let stale = false
     setLoadError(null)
     setUnsupportedState(null)
-    const loadedBuffer = useEditorStore.getState().buffers[key]
-    if (loadedBuffer) {
-      // Already loaded. A clean one may still be owed a draft that arrived from another window: applied only if it was made from what is shown, else it stays for the next opening.
-      if (loadedBuffer.isDirty || loadedBuffer.readOnly) return
+    const already = useEditorStore.getState().buffers[key]
+    if (already) {
+      // Already loaded. A clean one may still be owed a draft that came with a tab from another window: applied only if it was made from what is shown, else it stays for the next opening.
+      if (already.isDirty || already.readOnly) return
       void takeEditorDraft(key, (draft) => {
         const b = useEditorStore.getState().buffers[key]
         if (stale || !b || b.isDirty) return false
         if (draft.content === b.content) { dropEditorDraft(key); return true }
-        if (draft.savedContent !== b.savedContent) return false
+        if (draft.savedContent !== b.savedContent || draft.encoding !== b.encoding) return false
         useEditorStore.getState().updateContent(key, draft.content)
         return true
       })

@@ -125,6 +125,7 @@ export function openDraftBox(windowId: string): DraftBox {
       return pick && used ? strip(pick) : undefined
     }),
     // No `ready`: an ownerless draft says nothing about this window being here.
+    // shortcut: with neither Web Locks nor BroadcastChannel nobody can ever take it (see aliveOf); only the Mac App moves tabs and it has both. Refuse here if that stops being true.
     handOver: (d) => inLine(async () => {
       const tx = (await openDrafts()).transaction('drafts', 'readwrite')
       await tx.store.delete([windowId, d.key])

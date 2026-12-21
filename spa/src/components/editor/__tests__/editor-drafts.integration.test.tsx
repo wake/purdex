@@ -13,7 +13,7 @@ import { bufferKey } from '../../../lib/editor-buffer-key'
 import { createFakeDisk, type DiskMode } from '../../../lib/__tests__/editor-fake-disk'
 import { FakeLockManager, navigatorWithLocks } from '../../../lib/storage/__tests__/fake-web-locks'
 import { openDraftBox, type EditorDraft } from '../../../lib/editor-drafts'
-import { flushEditorDrafts, startEditorDrafts } from '../../../lib/editor-draft-sync'
+import { flushEditorDrafts, startEditorDrafts, takeEditorDraft } from '../../../lib/editor-draft-sync'
 import { closeTab, closeTabForMove } from '../../../lib/tab-lifecycle'
 import { closeAllIDB } from '../../../lib/storage/idb'
 import { getFsBackendMock } from './editor-pane-mocks'
@@ -366,15 +366,26 @@ describe('a tab moved to another window', () => {
     expect(banner()).toBeNull()
   })
 
-  /** A window that already shows the file, and then the draft arrives from the other one; the pane mounts again. */
-  async function arrives(own: (() => void) | undefined, draft: Omit<EditorDraft, 'at'>) {
+  /** Done once this window's box has answered everything asked of it so far: the box answers in order, so a question of our own is a barrier. */
+  const answered = () => act(async () => { await takeEditorDraft('-', () => false) })
+  /** Whether the draft still waits, nobody's, for whoever opens the file next (asked from a third window, which declines it). */
+  async function waits() {
+    let found = false
+    const probe = openDraftBox('w-probe')
+    await probe.take(key, () => { found = true; return false })
+    probe.close()
+    return found
+  }
+  /** A window that already shows the file, and then the draft arrives from another one that stays open; the pane mounts again. `before`: done to the buffer first. `meanwhile`: done after the mount, before the box has answered. */
+  async function arrives(draft: Omit<EditorDraft, 'at'>, { before, meanwhile }: { before?: () => void; meanwhile?: () => void } = {}) {
     await open('new')
-    if (own) act(own)
+    before?.()
     cleanup() // the pane is gone, the buffer stays
-    sourceWindow()
-    await act(async () => { await source.handOver(draft) })
+    source = openDraftBox('w-src')
+    await source.handOver(draft)
     render(<Host />)
-    await act(async () => { await tick(); await tick() })
+    meanwhile?.()
+    await answered()
   }
   /** The file given up and opened again: what is left of the draft shows up. */
   async function reopened() {
@@ -385,21 +396,56 @@ describe('a tab moved to another window', () => {
   }
 
   it('the other window already shows the file, clean: the draft is applied', async () => {
-    await arrives(undefined, aDraft())
-    await waitFor(() => expect(buf()).toMatchObject({ content: MINE, isDirty: true }))
+    await arrives(aDraft())
+    expect(buf()).toMatchObject({ content: MINE, savedContent: BASE, isDirty: true })
+    expect(await waits()).toBe(false)
   })
 
   it('the other window has unsaved text of its own: left alone, the draft is kept for the next opening', async () => {
-    await arrives(() => useEditorStore.getState().updateContent(key, 'my own'), aDraft())
+    await arrives(aDraft(), { before: () => type('my own') })
     expect(buf()).toMatchObject({ content: 'my own', isDirty: true })
+    expect(await waits()).toBe(true)
     await reopened()
     await waitFor(() => expect(buf()).toMatchObject({ content: MINE, isDirty: true }))
   })
 
   it('the draft was made from another version than the one shown: not applied, kept', async () => {
-    await arrives(undefined, aDraft({ savedContent: 'an older base' }))
+    await arrives(aDraft({ savedContent: 'an older base' }))
     expect(buf()).toMatchObject({ content: BASE, isDirty: false })
+    expect(await waits()).toBe(true)
     await reopened()
     await waitFor(() => expect(buf()).toMatchObject({ content: MINE, isDirty: true }))
+  })
+
+  it('made under another encoding than the one shown: not applied, kept', async () => {
+    await arrives(aDraft({ encoding: 'utf8-bom' }))
+    expect(buf()).toMatchObject({ content: BASE, encoding: 'utf8', isDirty: false })
+    expect(await waits()).toBe(true)
+  })
+
+  it('what is shown is already the text of the draft: it stays clean and the draft is dropped', async () => {
+    await arrives(aDraft({ content: BASE, savedContent: 'an older base' }))
+    await answered() // the drop
+    expect(buf()).toMatchObject({ content: BASE, isDirty: false })
+    stop?.(); stop = undefined // this window gone, a draft left in its own slot would wait too
+    expect(await waits()).toBe(false)
+  })
+
+  it('typed into before the box answered: the typing stays, the draft is kept', async () => {
+    await arrives(aDraft(), { meanwhile: () => type('my own') })
+    expect(buf()).toMatchObject({ content: 'my own', isDirty: true })
+    expect(await waits()).toBe(true)
+  })
+
+  it('the pane left before the box answered: not applied, kept', async () => {
+    await arrives(aDraft(), { meanwhile: cleanup })
+    expect(buf()).toMatchObject({ content: BASE, isDirty: false })
+    expect(await waits()).toBe(true)
+  })
+
+  it('shown read-only: not applied, kept', async () => {
+    await arrives(aDraft(), { before: () => act(() => useEditorStore.setState((s) => ({ buffers: { ...s.buffers, [key]: { ...s.buffers[key], readOnly: true } } }))) })
+    expect(buf()).toMatchObject({ content: BASE, isDirty: false })
+    expect(await waits()).toBe(true)
   })
 })

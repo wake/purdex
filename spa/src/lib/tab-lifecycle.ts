@@ -8,7 +8,7 @@ import { destroyBrowserViewIfNeeded } from './browser-cleanup'
 import { scanPaneTree, applyLayoutPattern, collectLeaves, countLeaves } from './pane-tree'
 import type { LayoutPattern, PaneContent, Tab } from '../types/tab'
 import { bufferKey } from './editor-buffer-key'
-import { handOverEditorDrafts } from './editor-draft-sync'
+import { handOverEditorDrafts, takeBackEditorDrafts } from './editor-draft-sync'
 
 /**
  * In the task-group view the tab shown after a close comes from the selected group's range (task groups spec §6.2), whichever control closed it (every close goes through here); the watcher area keeps the workspace rule.
@@ -47,7 +47,8 @@ export function closeTabForMove(tabId: string, close: (tabId: string) => void = 
   removeTab(tab)
   return handed.then(
     () => { discardUnreferenced(lost); return true },
-    () => { putTabBack(tab); return false }, // the buffer was never closed, so the text is still there
+    // The buffer was never closed, so the text is still there; of several drafts, those that were written come back as this window's.
+    () => { takeBackEditorDrafts(lost); putTabBack(tab); return false },
   )
 }
 

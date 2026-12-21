@@ -7,9 +7,9 @@ import { createTab } from '../types/tab'
 import type { PaneContent, PaneLayout } from '../types/tab'
 import { bufferKey } from './editor-buffer-key'
 import { closeTabForMove } from './tab-lifecycle'
-import { handOverEditorDrafts } from './editor-draft-sync'
+import { handOverEditorDrafts, takeBackEditorDrafts } from './editor-draft-sync'
 
-vi.mock('./editor-draft-sync', () => ({ handOverEditorDrafts: vi.fn() }))
+vi.mock('./editor-draft-sync', () => ({ handOverEditorDrafts: vi.fn(), takeBackEditorDrafts: vi.fn() }))
 const handOver = vi.mocked(handOverEditorDrafts)
 
 const source = { type: 'inapp' } as const
@@ -32,6 +32,7 @@ beforeEach(() => {
   useWorkspaceStore.getState().reset()
   useEditorStore.setState({ buffers: {} })
   handOver.mockReset()
+  vi.mocked(takeBackEditorDrafts).mockReset()
   confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
 })
 afterEach(() => { confirmSpy.mockRestore() })
@@ -64,9 +65,10 @@ describe('closeTabForMove', () => {
     written()
     await expect(moving).resolves.toBe(true)
     expect(useEditorStore.getState().buffers[key]).toBeUndefined()
+    expect(takeBackEditorDrafts).not.toHaveBeenCalled()
   })
 
-  it('the draft could not be written: the tab comes back, the buffer and its text untouched', async () => {
+  it('the draft could not be written: the tab comes back, the buffer and its text untouched, what was written is taken back', async () => {
     handOver.mockReturnValue(Promise.reject(new Error('full')))
     seed(true)
     const tab = editorTab()
@@ -75,6 +77,7 @@ describe('closeTabForMove', () => {
     expect(useTabStore.getState().activeTabId).toBe(tab.id)
     expect(Object.values(useWorkspaceStore.getState().workspaces).some((w) => w.tabs.includes(tab.id))).toBe(true)
     expect(useEditorStore.getState().buffers[key]).toMatchObject({ isDirty: true, content: 'typed' })
+    expect(takeBackEditorDrafts).toHaveBeenCalledWith([key])
   })
 
   it('a locked tab stays; a tab without unsaved text moves with no hand-over', () => {
