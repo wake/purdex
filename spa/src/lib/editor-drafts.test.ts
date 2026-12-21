@@ -60,6 +60,14 @@ function commonSuite() {
     expect((await a.take('k'))?.lastStat).toEqual({ size: 3, mtime: 1, stamp: 's', sha256: 'h' })
     expect(await rows()).toHaveLength(1)
   })
+  it('a draft the caller declines stays as it is', async () => {
+    const a = open('a')
+    await a.put(draft())
+    const accept = vi.fn<(d: EditorDraft) => boolean>(() => false)
+    expect(await a.take('k', accept)).toBeUndefined()
+    expect(accept.mock.calls.map(([d]) => d.content)).toEqual(['new'])
+    expect((await a.take('k'))?.content).toBe('new')
+  })
   it('remove deletes; removing a missing key does not throw', async () => {
     const a = open('a')
     await a.put(draft())
@@ -101,6 +109,14 @@ describe('with Web Locks', () => {
     expect((await b.take('k'))?.content).toBe('new')
     expect((await rows()).map((r) => r.owner)).toEqual(['b'])
     expect((await b.take('k'))?.content).toBe('new')
+  })
+  it("a gone owner's draft the caller declines is not claimed: it stays for whoever asks next", async () => {
+    const a = open('a'), b = open('b')
+    await a.put(draft())
+    a.close(); await settle()
+    expect(await b.take('k', () => false)).toBeUndefined()
+    expect((await rows()).map((r) => r.owner)).toEqual(['a'])
+    expect((await open('c').take('k'))?.content).toBe('new')
   })
   it('two ownerless drafts: newest claimed, older left, own one preferred next time', async () => {
     const a = open('a'), c = open('c'), b = open('b')

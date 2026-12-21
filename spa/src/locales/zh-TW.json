@@ -1030,6 +1030,7 @@
   "editor.save.failed": "儲存失敗：{{reason}}",
   "editor.conflict.changed": "磁碟上的檔案已變更",
   "editor.conflict.deleted": "檔案已從磁碟刪除",
+  "editor.draft.failed": "無法保留未存檔變更的備份",
   "editor.conflict.reload": "重新載入",
   "editor.conflict.keep": "保留我的",
   "editor.conflict.compare": "比較",

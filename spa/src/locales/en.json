@@ -1030,6 +1030,7 @@
   "editor.save.failed": "Save failed: {{reason}}",
   "editor.conflict.changed": "The file changed on disk",
   "editor.conflict.deleted": "The file was deleted from disk",
+  "editor.draft.failed": "Could not keep a copy of your unsaved changes",
   "editor.conflict.reload": "Reload",
   "editor.conflict.keep": "Keep mine",
   "editor.conflict.compare": "Compare",

@@ -4,13 +4,16 @@
 // effect, the pane-local failure surface it produces (spec 1.2 / 1.2b) and the
 // retry that re-runs it.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useEditorStore } from '../../../stores/useEditorStore'
-import { getFsBackend, supportsSafeWrite } from '../../../lib/fs-backend'
+import { useEditorStore, type EditorEncoding } from '../../../stores/useEditorStore'
+import { getFsBackend, supportsSafeWrite, type FileMeta } from '../../../lib/fs-backend'
 import { createMetadata } from '../../../lib/editor-language'
 import { withTimeout } from '../../../lib/with-timeout'
 import { fsErrorText } from '../../../lib/fs-error'
 import { useI18nStore } from '../../../stores/useI18nStore'
 import { decodeLossy, decodeText } from '../../../lib/editor-text'
+import { isNotFoundError } from '../../../lib/file-open/open-file'
+import { dropEditorDraft, takeEditorDraft } from '../../../lib/editor-draft-sync'
+import type { EditorDraft } from '../../../lib/editor-drafts'
 import type { FileSource } from '../../../types/fs'
 import type { UntitledDocumentState } from '../../../types/tab'
 
@@ -77,17 +80,29 @@ export function useEditorPaneLoadState({
   // verbatim rather than restructuring the load surface.
   useEffect(() => {
     let stale = false
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- preserved verbatim from EditorPane
     setLoadError(null)
     setUnsupportedState(null)
     if (useEditorStore.getState().buffers[key]) return // already loaded
+    // A draft is taken only by a pane still here with nothing open under the key: one found while the pane left, or after the file was opened elsewhere, stays unclaimed.
+    const free = () => !stale && !useEditorStore.getState().buffers[key]
     // Only an untitled pane may open an empty buffer (spec 1.2): it has no file
     // behind it yet. Everything else — including "not found" — becomes a load
     // error, because a buffer opened over an unreadable file would silently
     // truncate that file on the next save.
     if (isUntitled) {
-      useEditorStore.getState().openBuffer(key, '', createMetadata(source, filePath, untitled))
-      return
+      const open = (draft?: EditorDraft) => {
+        if (!free()) return false
+        useEditorStore.getState().openBuffer(key, '', createMetadata(source, filePath, untitled))
+        if (draft) useEditorStore.getState().updateContent(key, draft.content)
+        return true
+      }
+      const taking = takeEditorDraft(key, open)
+      if (!taking) {
+        useEditorStore.getState().openBuffer(key, '', createMetadata(source, filePath, untitled))
+        return
+      }
+      void taking.then((draft) => { if (!draft) open() })
+      return () => { stale = true }
     }
 
     // Spec 1.2b: no backend at all (a `local` source outside Electron, a daemon
@@ -109,29 +124,63 @@ export function useEditorPaneLoadState({
       const stat = await backend.stat(filePath)
       return { data: await backend.read(filePath, signal), baseline: { mtime: stat.mtime, size: stat.size } }
     })
+    // A draft is looked at only once the disk has answered; it opens the buffer as the user left it, with a banner when the disk moved on.
+    const openFromDraft = (draft: EditorDraft, disk: { text: string; encoding: EditorEncoding } | null, meta: FileMeta | null, deleted: boolean) => {
+      const store = useEditorStore.getState()
+      store.openBuffer(key, draft.savedContent, { ...createMetadata(source, filePath, untitled), encoding: draft.encoding }, draft.lastStat ?? undefined)
+      store.updateContent(key, draft.content)
+      store.setConflict(key, deleted || !meta
+        ? { kind: 'deleted', dismissed: false }
+        : { kind: 'changed', meta, disk, dismissed: false, comparing: false })
+    }
+    const fail = (error: unknown) => {
+      // Over the read limit: the 413 carries no size, so ask stat; without one the view shows only the name.
+      if ((error as { fsCode?: unknown; status?: unknown })?.fsCode === 'too_large' || (error as { status?: unknown })?.status === 413) {
+        backend.stat(filePath).then((s) => s.size, () => null).then((size) => {
+          if (!stale) setUnsupportedState({ key, size })
+        })
+        return
+      }
+      // The shared timeout text asks whether a write finished; a load only has to say the host is not answering.
+      const timedOut = (error as { fsCode?: unknown })?.fsCode === 'timeout'
+      setLoadError({ key, error: timedOut ? { messageKey: 'fs.error.network' } : { message: fsErrorText(error, tRef.current) } })
+    }
+    const openFromDisk = (decoded: NonNullable<ReturnType<typeof decodeText>>, baseline: FileMeta, encoding = decoded.encoding) => {
+      const metadata = { ...createMetadata(source, filePath, untitled), encoding }
+      useEditorStore.getState().openBuffer(key, decoded.text, metadata, baseline)
+    }
     loaded
       .then(({ data, baseline }) => {
         if (stale) return
         const decoded = decodeText(data)
-        if (!decoded) {
-          setUnsupportedState({ key, size: data.length })
-          return
+        const show = () => {
+          if (!decoded) setUnsupportedState({ key, size: data.length })
+          else openFromDisk(decoded, baseline)
         }
-        const metadata = { ...createMetadata(source, filePath, untitled), encoding: decoded.encoding }
-        useEditorStore.getState().openBuffer(key, decoded.text, metadata, baseline)
+        const restore = (draft: EditorDraft) => {
+          if (!free()) return false
+          if (decoded?.text === draft.content) { dropEditorDraft(key); show() }
+          else if (decoded?.text === draft.savedContent) {
+            openFromDisk(decoded, baseline, draft.encoding)
+            useEditorStore.getState().updateContent(key, draft.content)
+          } else openFromDraft(draft, decoded && { text: decoded.text, encoding: decoded.encoding }, baseline, false)
+          return true
+        }
+        const taking = takeEditorDraft(key, restore)
+        if (!taking) return show()
+        return taking.then((draft) => { if (!draft && !stale) show() })
       })
       .catch((error: unknown) => {
         if (stale) return
-        // Over the read limit: the 413 carries no size, so ask stat; without one the view shows only the name.
-        if ((error as { fsCode?: unknown; status?: unknown })?.fsCode === 'too_large' || (error as { status?: unknown })?.status === 413) {
-          backend.stat(filePath).then((s) => s.size, () => null).then((size) => {
-            if (!stale) setUnsupportedState({ key, size })
-          })
-          return
-        }
-        // The shared timeout text asks whether a write finished; a load only has to say the host is not answering.
-        const timedOut = (error as { fsCode?: unknown })?.fsCode === 'timeout'
-        setLoadError({ key, error: timedOut ? { messageKey: 'fs.error.network' } : { message: fsErrorText(error, tRef.current) } })
+        const taking = isNotFoundError(error)
+          ? takeEditorDraft(key, (draft) => {
+              if (!free()) return false
+              openFromDraft(draft, null, null, true)
+              return true
+            })
+          : undefined
+        if (!taking) return fail(error)
+        void taking.then((draft) => { if (!draft && !stale) fail(error) })
       })
 
     return () => { stale = true }
