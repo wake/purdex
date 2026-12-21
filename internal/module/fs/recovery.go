@@ -38,10 +38,10 @@ func sameBytes(a, b io.ReaderAt, n int64) bool {
 	x, y := make([]byte, 64<<10), make([]byte, 64<<10)
 	for off := int64(0); off < n; {
 		k := int(min(int64(len(x)), n-off))
-		if _, err := a.ReadAt(x[:k], off); err != nil && !(err == io.EOF) {
+		if got, _ := a.ReadAt(x[:k], off); got < k {
 			return false
 		}
-		if _, err := b.ReadAt(y[:k], off); err != nil && !(err == io.EOF) {
+		if got, _ := b.ReadAt(y[:k], off); got < k {
 			return false
 		}
 		if string(x[:k]) != string(y[:k]) {
@@ -90,11 +90,15 @@ func (m *FsModule) recoverOne(dir string) {
 	}
 	defer f.Close()
 	fi, err := f.Stat()
-	if s := sysOf(fi); err != nil || !fi.Mode().IsRegular() || s.dev != meta.Dev || s.ino != meta.Ino {
+	if err != nil || !fi.Mode().IsRegular() || sysOf(fi).dev != meta.Dev || sysOf(fi).ino != meta.Ino {
 		keep("the path is not the file that was backed up")
 		return
 	}
 	defer m.locks.lock(fileKey(fi))()
+	if fi, err = f.Stat(); err != nil { // a write through another name may have finished while we waited
+		keep("cannot read the file")
+		return
+	}
 	size := fi.Size()
 	matches := func(ref *os.File, n int64, exact bool) bool {
 		return (size == n || (!exact && size < n)) && sameBytes(f, ref, size)

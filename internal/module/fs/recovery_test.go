@@ -184,3 +184,13 @@ func TestRecoveryAndWriteOnTheSameFileDoNotOverwriteEachOther(t *testing.T) {
 		}
 	}
 }
+
+// A file that shrinks while it is compared must not count as equal: a match deletes the backup.
+func TestSameBytesRejectsAShortFile(t *testing.T) {
+	if sameBytes(strings.NewReader("ab"), strings.NewReader("ab\x00\x00"), 4) {
+		t.Fatal("a short read counted as equal")
+	}
+	if !sameBytes(strings.NewReader("abcd"), strings.NewReader("abcdef"), 4) {
+		t.Fatal("equal prefix rejected")
+	}
+}
