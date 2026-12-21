@@ -9,6 +9,7 @@ import { useHostStore } from '../stores/useHostStore'
 import { useAgentStore } from '../stores/useAgentStore'
 import { useUISettingsStore } from '../stores/useUISettingsStore'
 import { useShownHostsStore } from '../stores/useShownHostsStore'
+import { useNexHostStore } from '../stores/useNexHostStore'
 import { emptyPeerHostEntry, usePeerStore, type PeerHostEntry, type PeerRow } from '../stores/usePeerStore'
 import { emptySessionCwdEntry, useSessionCwdStore, type SessionCwdEntry } from '../stores/useSessionCwdStore'
 import { copyText } from '../lib/copy-text'
@@ -23,7 +24,7 @@ export const HOST_ID = 'test-host'
  */
 export const GEN = '6901:1789205013'
 
-// The peer stores are stubbed for *every* test in this file, not only the new
+// The peer stores (and the host-info read) are stubbed for *every* test in this file, not only the new
 // ones: `usePeerInfo` runs on every render of a session status bar, so an
 // un-stubbed store would put a real `fetch` behind the existing tests.
 export const peerRefresh = vi.fn(async (_hostId: string) => {})
@@ -58,6 +59,7 @@ export function setupStores() {
   copyTextMock.mockResolvedValue(undefined)
   usePeerStore.setState({ byHost: {}, refresh: peerRefresh })
   useSessionCwdStore.setState({ byHost: {}, refresh: cwdRefresh })
+  useNexHostStore.setState({ ensure: async () => {} })
   useShownHostsStore.setState({ ids: [HOST_ID] }) // shown in this workbench (H2d-4)
 }
 
