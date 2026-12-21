@@ -78,6 +78,7 @@ func (m *Module) Init(c *core.Core) error {
 func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/conversations/{provider}/{session_id}/git/status", m.handleStatus)
 	mux.HandleFunc("GET /api/conversations/{provider}/{session_id}/git/worktrees", m.handleWorktrees)
+	mux.HandleFunc("GET /api/conversations/{provider}/{session_id}/git/file", m.handleFile)
 }
 
 func (m *Module) Start(context.Context) error { return nil }
@@ -197,4 +198,25 @@ func (m *Module) worktrees(ctx context.Context, cwd string) ([]worktree, error) 
 		return nil, err
 	}
 	return m.r.worktrees(rctx, &m.wt, rp)
+}
+
+// file serves one file of the latest status: root and rev must still be the current ones, and the path one the status listed.
+func (m *Module) file(ctx context.Context, cwd, scope, root, rev, path string) (*FileView, error) {
+	rctx, done, err := m.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	rp, err := m.r.openRepo(rctx, cwd)
+	if err != nil {
+		return nil, err
+	}
+	if root != rp.root {
+		return nil, errRootChanged
+	}
+	f, ok := m.lookup(root, scope, rev, path)
+	if !ok {
+		return nil, errStaleRev
+	}
+	return m.r.file(rctx, rp, rev, f)
 }
