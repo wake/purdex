@@ -49,3 +49,18 @@ export function fetchGitFile(hostId: string, sessionId: string, ref: GitFileRef,
   const q = (['scope', 'root', 'rev', 'path'] as const).map((k) => `${k}=${encodeURIComponent(ref[k])}`).join('&')
   return pinnedHostFetch(hostId, `/api/conversations/claude/${encodeURIComponent(sessionId)}/git/file?${q}`, { signal }).then((r) => readJson<GitFileContent>(r))
 }
+
+export interface GitWorktree {
+  path: string
+  /** '' when detached. */
+  branch: string
+  current: boolean
+  locked: boolean
+  /** Uncommitted files; null: not known. */
+  changed: number | null
+}
+
+export function fetchGitWorktrees(hostId: string, sessionId: string, signal?: AbortSignal): Promise<GitWorktree[]> {
+  return pinnedHostFetch(hostId, `/api/conversations/claude/${encodeURIComponent(sessionId)}/git/worktrees`, { signal })
+    .then((r) => readJson<{ worktrees: GitWorktree[] }>(r)).then((b) => b.worktrees)
+}

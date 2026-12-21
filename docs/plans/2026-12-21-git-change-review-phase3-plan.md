@@ -90,10 +90,9 @@ codex 審過一輪（job `task-mxwnt73r-advl98`，8 條），全部採納，已�
 
 ### Task 9 — worktree 清單
 
-`fetchGitWorktrees`；分支名是按鈕，點開是唯讀清單：分支（detached 時目錄名）、未提交檔案數（`null` 不畫）、目前的打勾、鎖定的圖示。只在點開時查，沿用專案既有的選單／浮層元件，Esc 先關浮層、不關面板。結果只放在浮層元件裡，不進記憶。
-測試：沒點開不查、每次點開查一次；關閉或換對話後晚到的回應丟棄；Esc 只關浮層，再按一次才關面板（並排與覆蓋兩種模式）；`changed: null`、detached、目前、鎖定的呈現；錯誤一句話。
+`fetchGitWorktrees`；分支名是按鈕，點開是唯讀清單：分支（detached 時目錄名）、未提交檔案數（`null` 不畫）、目前的打勾、鎖定的圖示。只在點開時查。清單直接在控制列下方展開，不用選單：審查指出選單的列會被當成可以切換的選項，而且浮層要另外處理載入中的 Esc 與背景分頁。結果只放在清單元件裡，不進記憶。
+測試：沒點開不查、每次點開查一次；關閉或換對話後晚到的回應丟棄；清單裡沒有可以啟用的東西；`changed: null`、detached、目前、鎖定的呈現；錯誤一句話。
 
 ## 風險
 
 - `retireStaleSessions` 的鍵用 `\0`，與其他用 `|` 的不同；照 `forgetPanel` 旁邊 chat fold 的寫法。
-- 覆蓋模式的 Esc 有兩個監聽（`SessionSplit` 與 `SessionRightPanel`）；Task 9 的清單沿用 `components/Menu.tsx`，它在 capture 階段就攔下 Esc，兩邊都收不到。
