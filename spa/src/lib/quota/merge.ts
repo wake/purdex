@@ -1,5 +1,5 @@
 // spa/src/lib/quota/merge.ts — the quota list's rule for one account read by several hosts (spec §7). Pure.
-// Windows: per `windowKey`, the one with the newest `at`. Balances and plan: the whole set of the reading with the newest `at`.
+// Windows: per `windowKey`, the one with the newest `at` (its reading's when it has none; a tie keeps the first host). Balances and plan: the whole set of the reading with the newest `at`.
 // State is NOT merged (the data holds no time of the state change): every host's own state is kept, so one host's healthy
 // reading never hides another's expired login.
 import { tightest, windowKey, type QuotaBalance, type QuotaReading, type QuotaWindow } from './quota'
@@ -26,13 +26,13 @@ export function mergeReadings(all: HostReading[]): MergedAccount[] {
   }
   return [...groups].map(([key, list]) => {
     const newest = list.reduce((a, b) => ((b.reading.at ?? 0) > (a.reading.at ?? 0) ? b : a))
-    const byKey = new Map<string, Sourced<QuotaWindow>>()
+    const byKey = new Map<string, Sourced<QuotaWindow> & { at: number }>()
     for (const { hostId, reading } of list) {
       for (const w of reading.windows) {
         const k = windowKey(w)
         const cur = byKey.get(k)
-        const cand = { item: w, hostId }
-        if (!cur || (w.at ?? 0) > (cur.item.at ?? 0)) byKey.set(k, cand)
+        const at = w.at ?? reading.at ?? 0
+        if (!cur || at > cur.at) byKey.set(k, { item: w, hostId, at })
       }
     }
     const windows = [...byKey.values()]

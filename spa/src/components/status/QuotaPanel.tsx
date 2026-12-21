@@ -8,6 +8,7 @@ import { FloatingPanel } from '../FloatingPanel'
 import { Ring, UsageSegment } from './UsageSegment'
 import { peekHostQuota, subscribeHostQuota, QUOTA_CAPABILITY } from '../../hooks/useHostQuota'
 import { useNowEvery } from '../../hooks/useNowEvery'
+import { connectionKey } from '../../lib/host-connection-key'
 import { getAgentIcon } from '../../lib/agent-icons'
 import { resolveHostColors } from '../../lib/host-color'
 import { formatHandoffTime } from '../../lib/relay/handoff-time'
@@ -116,16 +117,18 @@ function AccountRow({ account, now }: { account: MergedAccount; now: number }) {
 export function QuotaPanel({ anchorRef, onClose }: { anchorRef: RefObject<HTMLElement | null>; onClose: () => void }) {
   const t = useI18nStore((s) => s.t)
   const hosts = useQuotaHosts()
+  // A re-pointed host keeps its id: its key is what says there is another daemon to read.
+  const keys = useHostStore((s) => hosts.map((id) => s.hosts[id] && connectionKey(s.hosts[id])).join('\n'))
   const now = useNowEvery()
   const [version, setVersion] = useState(0)
   useEffect(() => {
     const offs = hosts.map((id) => subscribeHostQuota(id, () => setVersion((v) => v + 1), { refresh: true }))
     return () => offs.forEach((off) => off())
-  }, [hosts])
+  }, [hosts, keys])
   const accounts = useMemo(
     () => sortAccounts(mergeReadings(hosts.flatMap((hostId) => (peekHostQuota(hostId) ?? []).map((reading) => ({ hostId, reading })))), now),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `version` is the readings changing
-    [hosts, version, now],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `version` and `keys` are the readings changing
+    [hosts, keys, version, now],
   )
   return (
     <FloatingPanel title={t('status.quota.panel_title')} anchorRef={anchorRef} onClose={onClose} placement="above" width={340} testId="quota-panel">

@@ -172,6 +172,21 @@ describe('quota button and list', () => {
     expect(calls()).toEqual([['h1', '/api/quota']])
   })
 
+  it('a host re-pointed while the list is open is read again at once, and its old rows are gone', async () => {
+    setup({ h1: [codex()], h2: [claude()] })
+    render(<HostQuotaSegments hostId="h1" keep />)
+    await flush()
+    await openList()
+    expect(screen.getAllByTestId('quota-account')).toHaveLength(2)
+    hostFetch.mockClear()
+    data.h2 = [claude({ account_id: 'z', label: 'other@example.test' })]
+    act(() => useHostStore.setState((s) => ({ hosts: { ...s.hosts, h2: { ...s.hosts.h2, ip: '9.9.9.9' } } })))
+    expect(screen.getAllByTestId('quota-account')).toHaveLength(1)
+    await flush()
+    expect(calls()).toContainEqual(['h2', '/api/quota?refresh=1'])
+    expect(screen.getByText('other@example.test')).toBeTruthy()
+  })
+
   it('leaving the page (unmount) closes it', async () => {
     setup({ h1: [claude()] })
     const view = render(<HostQuotaSegments hostId="h1" keep />)

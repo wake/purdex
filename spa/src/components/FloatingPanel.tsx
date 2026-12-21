@@ -129,22 +129,29 @@ export function FloatingPanel({ title, anchorRef, onClose, width = 320, testId =
     applyPos(left, top)
   }
 
+  /** The anchor's rect for `'above'`; null when it is gone or not drawn (a narrow window hides the status row's button). */
+  const drawnAnchor = () => {
+    const a = anchorRef.current?.getBoundingClientRect()
+    return a && a.bottom > a.top ? a : null
+  }
+
   /** `'above'` is bounded by the room between the title bar and the anchor's top. */
   const aboveMaxHeight = () => {
-    const a = anchorRef.current?.getBoundingClientRect()
+    const a = drawnAnchor()
     return Math.max(0, (a ? a.top - PADDING : window.innerHeight - PADDING) - topInset)
   }
 
   // Over the anchor, the panel's bottom edge `PADDING` above the anchor's top, left edges
   // aligned. Same measure-then-place as `placeRight`: set `maxHeight` first so a short window
-  // limits the height (the body scrolls), then end the panel at the anchor.
+  // limits the height (the body scrolls), then end the panel at the anchor. With no anchor
+  // drawn it stays where it is, inside the viewport.
   const placeAbove = () => {
     const el = panelRef.current
     if (el) el.style.maxHeight = `${aboveMaxHeight()}px`
     const h = el ? el.getBoundingClientRect().height : 0
-    const a = anchorRef.current?.getBoundingClientRect()
-    let left = a ? a.left : PADDING
-    let top = a ? a.top - PADDING - h : topInset
+    const a = drawnAnchor()
+    let left = a ? a.left : posRef.current.left
+    let top = a ? a.top - PADDING - h : posRef.current.top
     left = Math.max(PADDING, Math.min(left, window.innerWidth - width - PADDING))
     top = Math.max(topInset, Math.min(top, window.innerHeight - PADDING - h))
     applyPos(left, top)

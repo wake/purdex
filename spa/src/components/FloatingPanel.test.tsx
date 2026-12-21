@@ -586,6 +586,16 @@ describe("FloatingPanel — placement='above'", () => {
     expect(parseInt(panel.style.left)).toBe(1000 - 320 - 4)
   })
 
+  it('an anchor that stops being drawn (a narrow window hides it) leaves the panel where it was, still readable', () => {
+    const panel = openAbove({ left: 100, right: 140, top: 700, bottom: 740 })
+    const top0 = panel.style.top
+    rect(screen.getByTestId('anchor'), { left: 0, right: 0, top: 0, bottom: 0 })
+    fireEvent(window, new Event('resize'))
+    expect(panel.style.top).toBe(top0)
+    expect(panel.style.left).toBe('100px')
+    expect(parseInt(panel.style.maxHeight)).toBeGreaterThanOrEqual(panelHeight)
+  })
+
   it('stops re-anchoring once dragged', () => {
     const panel = openAbove({ left: 100, right: 140, top: 700, bottom: 740 })
     const handle = screen.getByTestId('floating-panel-handle')

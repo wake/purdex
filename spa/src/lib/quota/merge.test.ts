@@ -24,6 +24,13 @@ describe('mergeReadings', () => {
     expect([by('7d').hostId, by('7d').item.percent_used]).toEqual(['h1', 50])
   })
 
+  it('a window without its own `at` counts as read when its reading was; equal times keep the first host', () => {
+    const bare = (used: number): QuotaWindow => ({ ...w('5h', used, 0), at: undefined })
+    const at = (a: number, b: number) => mergeReadings([{ hostId: 'h1', reading: r({ at: a, windows: [bare(90)] }) }, { hostId: 'h2', reading: r({ at: b, windows: [bare(10)] }) }])[0].windows[0].hostId
+    expect(at(NOW - 5, NOW)).toBe('h2')
+    expect(at(NOW, NOW)).toBe('h1')
+  })
+
   it('windows of the same kind but another label or length do not overwrite each other', () => {
     const [m] = mergeReadings([
       { hostId: 'h1', reading: r({ windows: [w('model', 10, NOW, { label: 'Fable' }), w('model', 20, NOW, { label: 'Opus' }), w('5h', 1, NOW, { minutes: 300 }), w('5h', 2, NOW - 1, { minutes: 60 })] }) },
