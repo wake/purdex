@@ -143,6 +143,8 @@ Purdex 看得到 agent 每一步改了什麼，看不到「到現在為止總共
 
 `DiffView` 屬於編輯器模組。lead 已授權第 3 期的 PR 替它加兩個選填 props：`onMount` 與 `options`（併入現有選項），只加這兩個；不傳時行為與現在完全相同，以一個測試釘住「不傳時 `DiffEditor` 收到的 props 不變」，並在 `ready` 裡點名這個檔。
 
+第 3 期排在編輯器線的 PR 0b（Monaco 改成打包進 App）之後，開工前先併入最新的 `origin/main`。0b 之後有守門測試擋直接匯入 `@monaco-editor/react`：Monaco 的值與型別一律從 0b 的 `monaco-lazy` 模組取。
+
 ### 4.3 什麼時候查
 
 只有面板開著、內容是變更、而且分頁在前景（切走就 unmount）時才查：
