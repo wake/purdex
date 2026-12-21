@@ -13,7 +13,7 @@ import {
   createBackend,
   statMissingUntilWritten,
 } from './editor-pane-harness'
-import { getFsBackendMock } from './editor-pane-mocks'
+import { getFsBackendMock, monacoPropsSpy } from './editor-pane-mocks'
 import { useEditorStore } from '../../../stores/useEditorStore'
 
 vi.mock('../../../lib/fs-backend', async (importOriginal) => {
@@ -55,6 +55,28 @@ describe('typing during a save', () => {
     await pressCmdS()
     expect(backend.write).toHaveBeenLastCalledWith(path, enc('first and more'))
     expect(useEditorStore.getState().buffers[key]).toMatchObject({ savedContent: 'first and more', isDirty: false })
+  })
+
+  it('a second save waits for the first, so the older text can never land last', async () => {
+    const path = '/notes/overlap.txt'
+    const backend = await renderLoaded(createPane(path, 'pane-overlap'), 'old')
+    const key = getBufferKey(path)
+    act(() => useEditorStore.getState().updateContent(key, 'first'))
+    const gate = deferred()
+    backend.write.mockImplementationOnce(() => gate.promise)
+
+    const press = () => (monacoPropsSpy.mock.calls.at(-1)?.[0] as { onSave: () => Promise<void> }).onSave() // two overlapping act() calls would break the later tests
+    const first = press()
+    await waitFor(() => expect(backend.write).toHaveBeenCalledTimes(1))
+    act(() => useEditorStore.getState().updateContent(key, 'second'))
+    const second = press()
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+    expect(backend.write).toHaveBeenCalledTimes(1)
+
+    await act(async () => { gate.resolve(); await Promise.all([first, second]) })
+    await waitFor(() => expect(useEditorStore.getState().buffers[key]).toMatchObject({ savedContent: 'second', isDirty: false }))
+    expect(backend.write).toHaveBeenCalledTimes(2)
+    expect(backend.write).toHaveBeenLastCalledWith(path, enc('second'))
   })
 
   it('an edit that lands after the write returned but before the stat did is kept', async () => {
