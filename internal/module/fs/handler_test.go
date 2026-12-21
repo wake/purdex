@@ -17,7 +17,7 @@ import (
 func setupTestModule(t *testing.T) (*FsModule, string) {
 	t.Helper()
 	m := New()
-	m.dataDir = t.TempDir()
+	m.dataDir = t.TempDir() // in-place overwrite refuses to run without a recovery directory
 	return m, t.TempDir()
 }
 

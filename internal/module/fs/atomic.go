@@ -1,7 +1,10 @@
 package fs
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -26,7 +29,8 @@ type fsOps struct {
 	renameExcl   func(from, to string) error
 	linkFile     func(from, to string) error
 	syncDir      func(dir string) error
-	closeFile    func(f *os.File) error // must still release the descriptor
+	closeFile    func(f *os.File) error              // must still release the descriptor
+	overwrite    func(f *os.File, r io.Reader) error // replaces the in-place truncate, write and flush; also used to restore
 }
 
 func (m *FsModule) close(f *os.File) error {
@@ -44,16 +48,7 @@ func (m *FsModule) beforeCommit() error {
 }
 
 // syncParent flushes the rename itself; the content is already in place, so a volume that cannot do it is not a failed save.
-func (m *FsModule) syncParent(p string) {
-	if m.ops.syncDir != nil {
-		m.ops.syncDir(filepath.Dir(p))
-		return
-	}
-	if d, err := os.Open(filepath.Dir(p)); err == nil {
-		d.Sync()
-		d.Close()
-	}
-}
+func (m *FsModule) syncParent(p string) { m.syncDir(filepath.Dir(p)) }
 
 func isUnsupported(err error) bool {
 	return errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS)
@@ -188,21 +183,45 @@ func (m *FsModule) replaceAtomic(target string, f *os.File, fi os.FileInfo, data
 	return landed(target, tfi, data), nil
 }
 
-// overwriteInPlace truncates and rewrites f. shortcut: no backup yet, a crash between truncate and write loses the old content; 1a3 adds fs-recovery.
+// overwriteInPlace rewrites f after backing it up, and puts the original back when the write fails.
 func (m *FsModule) overwriteInPlace(target string, f *os.File, fi os.FileInfo, data []byte) (*writeResult, error) {
+	if m.dataDir == "" {
+		return nil, errNoRecovery
+	}
+	dir, err := m.newBackup(target, fi, data)
+	if err != nil {
+		return nil, err
+	}
+	drop := func() {
+		if dir != "" {
+			os.RemoveAll(dir)
+		}
+	}
+	// the backup is only valid while the file is what it was copied from, so recheck after taking it
 	if err := m.beforeCommit(); err != nil {
+		drop()
 		return nil, err
 	}
 	if err := sameFile(target, fi); err != nil {
+		drop()
 		return nil, err
 	}
-	if err := f.Truncate(0); err != nil {
-		return nil, err
+	if werr := m.overwrite(f, bytes.NewReader(data)); werr != nil {
+		if dir == "" {
+			return nil, werr
+		}
+		if rerr := m.restore(f, dir); rerr != nil {
+			return nil, fmt.Errorf("%w; the original could not be restored and is kept in %s", werr, dir)
+		}
+		drop()
+		return nil, werr
 	}
-	if _, err := f.WriteAt(data, 0); err != nil {
-		return nil, err
+	res, err := m.finish(f, data)
+	if err != nil && dir != "" {
+		return nil, fmt.Errorf("%w; a backup of the original is kept in %s", err, dir)
 	}
-	return m.finish(f, data)
+	drop()
+	return res, err
 }
 
 func (m *FsModule) createAtomic(target string, data []byte) (*writeResult, error) {
