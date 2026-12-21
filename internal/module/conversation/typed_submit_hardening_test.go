@@ -237,3 +237,30 @@ func TestTypedSubmit_NoFinaliserAfterShutdown(t *testing.T) {
 		t.Fatalf("finalisers after shutdown = %d", n)
 	}
 }
+
+// expected_session_id: a caller that means one conversation (the review's send) is refused when the pane shows another one now.
+func (te *tenv) submitFor(id, expectedSession string) *httptest.ResponseRecorder {
+	b, _ := json.Marshal(map[string]string{"text": "x", "client_msg_id": id, "expected_tmux_instance": tInst, "expected_session_id": expectedSession})
+	return te.post("/api/sessions/"+tCode+"/submit", string(b))
+}
+
+const otherSID = "11111111-2222-4333-8444-555555555555"
+
+func TestTypedSubmit_ExpectedSessionMismatchSendsNothing(t *testing.T) {
+	te := newTEnv(t)
+	answer(t, te.submitFor("es1", otherSID), 409, "refused", "", "owner_changed")
+	if te.fm.count(promptq.KindFill) != 0 || len(te.fm.jobs) != 0 || te.keys.n() != 0 {
+		t.Fatalf("a mismatch must send nothing: fills=%d jobs=%d keys=%d", te.fm.count(promptq.KindFill), len(te.fm.jobs), te.keys.n())
+	}
+}
+
+func TestTypedSubmit_ExpectedSessionMatchOrAbsentIsAsBefore(t *testing.T) {
+	te := newTEnv(t)
+	answer(t, te.submitFor("es2", sid), 200, "handed", "fill", "")
+	answer(t, te.submit("es3", "x"), 200, "handed", "fill", "") // the field not given
+}
+
+func TestTypedSubmit_ExpectedSessionMalformedIs400(t *testing.T) {
+	te := newTEnv(t)
+	errOf(t, te.submitFor("es4", "not-a-session-id"), 400, "bad_expected_session_id")
+}
