@@ -1,0 +1,103 @@
+import { act, renderHook } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useEditorConflictFlow } from './useEditorConflictFlow'
+import { useEditorStore } from '../../../stores/useEditorStore'
+import { useUndoToast } from '../../../stores/useUndoToast'
+import { reconcileWithDisk } from '../../../lib/editor-reconcile'
+import { bufferKey } from '../../../lib/editor-buffer-key'
+import { createFakeDisk } from '../../../lib/__tests__/editor-fake-disk'
+
+const backendRef = vi.hoisted(() => ({ current: undefined as unknown }))
+vi.mock('../../../lib/fs-backend', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../lib/fs-backend')>()),
+  getFsBackend: () => backendRef.current,
+}))
+
+const SRC = { type: 'daemon' as const, hostId: 'h1' }
+const P = '/w/a.txt'
+const key = bufferKey(SRC, P)
+const t = (k: string) => k
+const conflict = () => useEditorStore.getState().buffers[key]?.conflict
+const buf = () => useEditorStore.getState().buffers[key]
+
+/** A dirty buffer whose file was then rewritten by someone else, settled by the real reconcile. */
+async function setup(disk = createFakeDisk('new'), theirs = 'theirs') {
+  backendRef.current = disk.backend
+  disk.set(P, 'base')
+  useEditorStore.getState().openBuffer(key, 'base', { language: 'plaintext' }, disk.meta(P))
+  useEditorStore.getState().updateContent(key, 'mine')
+  disk.set(P, theirs)
+  await reconcileWithDisk(key, SRC, P)
+  const hook = renderHook(() => useEditorConflictFlow({ key, source: SRC, filePath: P, t }))
+  return { disk, hook }
+}
+
+beforeEach(() => {
+  useEditorStore.getState().clearAllBuffers()
+  useUndoToast.setState({ toast: null, notice: null })
+})
+
+describe('useEditorConflictFlow', () => {
+  it('reload takes the version the banner showed and does not read the disk again', async () => {
+    const { disk, hook } = await setup()
+    const reads = disk.count('readWithMeta')
+    await act(async () => hook.result.current.reload())
+    expect(buf()).toMatchObject({ content: 'theirs', isDirty: false, conflict: undefined })
+    expect(disk.count('readWithMeta')).toBe(reads)
+  })
+
+  it('keepMine dismisses and leaves the disk alone; compare toggles', async () => {
+    const { disk, hook } = await setup()
+    act(() => hook.result.current.toggleCompare())
+    expect(conflict()).toMatchObject({ comparing: true })
+    act(() => hook.result.current.toggleCompare())
+    expect(conflict()).toMatchObject({ comparing: false })
+    act(() => hook.result.current.toggleCompare())
+    act(() => hook.result.current.keepMine())
+    expect(conflict()).toMatchObject({ dismissed: true, comparing: false })
+    expect(disk.writes).toEqual([])
+  })
+
+  it('overwrite writes mine, clears the conflict and says saved', async () => {
+    const { disk, hook } = await setup()
+    await act(async () => hook.result.current.overwrite())
+    expect(disk.text(P)).toBe('mine')
+    expect(buf()).toMatchObject({ isDirty: false, conflict: undefined })
+    expect(useUndoToast.getState().toast?.message).toBe('editor.save.saved')
+  })
+
+  it('overwrite refused because the disk moved on: no write, no failure toast, the banner shows the newer version', async () => {
+    const { disk, hook } = await setup()
+    disk.set(P, 'newer still')
+    await act(async () => hook.result.current.overwrite())
+    expect(disk.text(P)).toBe('newer still')
+    expect(conflict()).toMatchObject({ kind: 'changed', disk: { text: 'newer still' }, dismissed: false })
+    expect(useUndoToast.getState().toast).toBeNull()
+  })
+
+  it('overwrite of a deleted file recreates it; if someone created it first the banner turns to changed', async () => {
+    const { disk, hook } = await setup()
+    disk.remove(P)
+    await act(async () => { await reconcileWithDisk(key, SRC, P) })
+    expect(conflict()).toMatchObject({ kind: 'deleted' })
+    disk.set(P, 'someone else')
+    await act(async () => hook.result.current.overwrite())
+    expect(disk.text(P)).toBe('someone else')
+    expect(conflict()).toMatchObject({ kind: 'changed', disk: { text: 'someone else' } })
+  })
+
+  it('any other failure toasts and keeps the conflict', async () => {
+    const { disk, hook } = await setup()
+    disk.hooks.write = () => { throw Object.assign(new Error('disk full'), { fsCode: 'no_space' }) }
+    await act(async () => hook.result.current.overwrite())
+    expect(useUndoToast.getState().toast?.message).toBe('editor.save.failed')
+    expect(conflict()).toMatchObject({ kind: 'changed' })
+  })
+
+  it('with no conflict any more, overwrite does nothing', async () => {
+    const { disk, hook } = await setup()
+    act(() => useEditorStore.getState().setConflict(key, null))
+    await act(async () => hook.result.current.overwrite())
+    expect(disk.text(P)).toBe('theirs')
+  })
+})
