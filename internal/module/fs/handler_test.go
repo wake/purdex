@@ -422,3 +422,26 @@ func TestHandleDeleteRejectsShallowRecursive(t *testing.T) {
 		t.Fatalf("expected 403, got %d: %s", w.Code, w.Body.String())
 	}
 }
+
+func TestHandleListShowHidden(t *testing.T) {
+	m, dir := setupTestModule(t)
+	for _, n := range []string{".env", "a.txt"} {
+		os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o644)
+	}
+	os.Mkdir(filepath.Join(dir, ".git"), 0o755)
+
+	names := func(body map[string]any) []string {
+		var out []string
+		for _, e := range decodeListResponse(t, postJSON(m.handleList, body)).Entries {
+			out = append(out, e.Name)
+		}
+		return out
+	}
+	if got := names(map[string]any{"path": dir}); len(got) != 1 || got[0] != "a.txt" {
+		t.Fatalf("default must hide dotfiles, got %v", got)
+	}
+	got := names(map[string]any{"path": dir, "showHidden": true})
+	if len(got) != 3 || got[0] != ".git" || got[1] != ".env" || got[2] != "a.txt" {
+		t.Fatalf("showHidden: dirs first then by name, got %v", got)
+	}
+}

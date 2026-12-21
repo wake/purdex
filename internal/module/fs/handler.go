@@ -62,16 +62,19 @@ func jsonOK(w http.ResponseWriter, data any) {
 
 // ── handlers ─────────────────────────────────────────────────────────────────
 
-// handleList reads a directory and returns its entries (hidden files skipped,
+// handleList reads a directory and returns its entries (hidden files skipped unless showHidden,
 // directories sorted first then alphabetically).
 func (m *FsModule) handleList(w http.ResponseWriter, r *http.Request) {
 	limitBody(w, r, maxBodySize)
-	path, err := decodePath(r)
-	if err != nil {
+	var req struct {
+		Path       string `json:"path"`
+		ShowHidden bool   `json:"showHidden"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		badBody(w, err)
 		return
 	}
-	path = filepath.Clean(path)
+	path := filepath.Clean(req.Path)
 	if !validatePath(path) {
 		jsonError(w, "path must be absolute", http.StatusBadRequest, "invalid_request")
 		return
@@ -89,7 +92,7 @@ func (m *FsModule) handleList(w http.ResponseWriter, r *http.Request) {
 
 	result := make([]fileEntry, 0, len(entries))
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".") {
+		if !req.ShowHidden && strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
 		info, err := e.Info()
