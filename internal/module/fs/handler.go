@@ -351,7 +351,7 @@ func (m *FsModule) handleDelete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleRename renames/moves a file or directory from → to. Returns 204.
+// handleRename renames/moves a file or directory from → to without replacing anything. Returns 204.
 func (m *FsModule) handleRename(w http.ResponseWriter, r *http.Request) {
 	limitBody(w, r, maxBodySize)
 	var req struct {
@@ -369,7 +369,7 @@ func (m *FsModule) handleRename(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := os.Rename(req.From, req.To); err != nil {
+	if err := m.renameNoReplace(req.From, req.To); err != nil {
 		fsError(w, err)
 		return
 	}
