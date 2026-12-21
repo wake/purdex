@@ -28,7 +28,7 @@ const (
 // Fetch asks the provider with it.
 type Source interface {
 	Provider() string
-	Account() (Identity, error) // who is logged in now; reads no token; ErrNoLogin
+	Account() (Identity, error) // who is logged in now; sends nothing; ErrNoLogin, any other error means it cannot tell
 	Credential(ctx context.Context) (Cred, error)
 	Fetch(ctx context.Context, c Cred) (Reading, error) // *HTTPError or another error; the reading has no AccountID
 }

@@ -61,6 +61,11 @@ func TestCodexLoginStates(t *testing.T) {
 	c, _ = codexEnv(t, `{}`)
 	_, err = c.Account()
 	assert.ErrorIs(t, err, ErrNoLogin)
+	c, _ = codexEnv(t, `{"tokens":{"access_token":"half-writ`)
+	_, err = c.Account()
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrNoLogin, "a broken file does not say that nobody is logged in")
+	assert.NotContains(t, err.Error(), "half-writ")
 	c = NewCodex(t.TempDir(), "h")
 	_, err = c.Credential(context.Background())
 	assert.ErrorIs(t, err, ErrNoLogin)
@@ -108,6 +113,10 @@ func TestCodexMeasuredShape(t *testing.T) {
 }
 
 func TestCodexTwoWindowsCreditsAndMonthly(t *testing.T) {
+	over, _, _ := codexFetch(t, `{"rate_limit":{"primary_window":{"used_percent":101,"limit_window_seconds":18000}}}`)
+	require.Len(t, over.Windows, 1, "over the limit is full, not absent")
+	assert.Equal(t, 100.0, over.Windows[0].PercentUsed)
+
 	r, _, _ := codexFetch(t, `{"rate_limit":{"primary_window":{"used_percent":10,"limit_window_seconds":18000,"reset_at":1766900000},
 		"secondary_window":{"used_percent":20,"limit_window_seconds":604800,"reset_at":1767500000}},
 		"credits":{"has_credits":true,"unlimited":false,"balance":"12.5"},"spend_control":{"individual_limit":{"remaining_percent":40}}}`)

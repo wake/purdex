@@ -125,7 +125,7 @@ func (c *Claude) Fetch(ctx context.Context, cred Cred) (Reading, error) {
 	return r, nil
 }
 
-// parseWindow takes utilization, used_percentage or percent (0-100); a missing or out-of-range percent means there is no window.
+// parseWindow takes utilization, used_percentage or percent (0-100, more counts as 100); a missing or negative one means no window.
 func parseWindow(raw json.RawMessage, kind, label string, minutes int, at int64) (Window, bool) {
 	var w struct {
 		Utilization    *float64
@@ -137,10 +137,10 @@ func parseWindow(raw json.RawMessage, kind, label string, minutes int, at int64)
 		return Window{}, false
 	}
 	p := firstNonNil(w.Utilization, w.UsedPercentage, w.Percent)
-	if p == nil || math.IsNaN(*p) || *p < 0 || *p > 100 {
+	if p == nil || *p < 0 {
 		return Window{}, false
 	}
-	return Window{Kind: kind, Label: label, Minutes: minutes, PercentUsed: *p, ResetsAt: epochMillis(w.ResetsAt), At: at}, true
+	return Window{Kind: kind, Label: label, Minutes: minutes, PercentUsed: min(*p, 100), ResetsAt: epochMillis(w.ResetsAt), At: at}, true
 }
 
 func firstNonNil(v ...*float64) *float64 {

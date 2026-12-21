@@ -79,7 +79,7 @@ func TestClaudeIdentity_Failures(t *testing.T) {
 	home := t.TempDir()
 	dir := filepath.Join(home, ".claude")
 	_, err := ClaudeIdentity(home, dir, "h")
-	assert.Error(t, err, "no file")
+	assert.ErrorIs(t, err, ErrNoLogin, "no file")
 
 	writeFile(t, filepath.Join(home, ".claude.json"), `{"secretField":"do-not-leak", broken`)
 	_, err = ClaudeIdentity(home, dir, "h")

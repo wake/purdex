@@ -141,9 +141,13 @@ func TestClaudeParseIsLenient(t *testing.T) {
 	assert.Equal(t, int64(1766900000000), r.Windows[0].ResetsAt, "milliseconds stay milliseconds")
 	assert.Equal(t, "Fable", r.Windows[1].Label)
 
-	r = parseBody(t, `{"five_hour":{"resets_at":1766900000},"seven_day":{"utilization":140},"limits":[{"kind":"weekly_scoped","percent":1,"scope":{"model":{"display_name":"Fable"}}}],"fable_weekly":{"utilization":9}}`)
+	r = parseBody(t, `{"five_hour":{"resets_at":1766900000},"seven_day":{"utilization":-1},"limits":[{"kind":"weekly_scoped","percent":1,"scope":{"model":{"display_name":"Fable"}}}],"fable_weekly":{"utilization":9}}`)
 	require.Len(t, r.Windows, 1, "no percent / out of range: only that window goes; limits win over the fallback names")
 	assert.Equal(t, 1.0, r.Windows[0].PercentUsed)
+
+	r = parseBody(t, `{"five_hour":{"utilization":104}}`)
+	require.Len(t, r.Windows, 1, "over the limit is full, not absent")
+	assert.Equal(t, 100.0, r.Windows[0].PercentUsed)
 
 	r = parseBody(t, `{"extra_usage":{"is_enabled":true,"monthly_limit":5000,"used_credits":250,"currency":"USD"}}`)
 	require.Len(t, r.Balances, 1)

@@ -36,12 +36,15 @@ type codexAuth struct {
 	} `json:"tokens"`
 }
 
-// read says what auth.json holds: an account (ChatGPT login or API key) or ErrNoLogin. The caller sees the token only through
+// read says what auth.json holds: an account (ChatGPT login or API key) or ErrNoLogin (another error: it cannot tell). The caller sees the token only through
 // Credential.
 func (c *Codex) read() (a codexAuth, apiKey bool, err error) {
 	b, err := os.ReadFile(filepath.Join(c.CodexHome, "auth.json"))
-	if err != nil || json.Unmarshal(b, &a) != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		return a, false, ErrNoLogin
+	}
+	if err != nil || json.Unmarshal(b, &a) != nil {
+		return a, false, errors.New("quota: cannot read the codex login")
 	}
 	switch {
 	case a.AuthMode == "apikey" || (a.Tokens.AccessToken == "" && a.OpenAIAPIKey != ""):
@@ -136,11 +139,11 @@ func (c *Codex) Fetch(ctx context.Context, cred Cred) (Reading, error) {
 			WindowSecs  int      `json:"limit_window_seconds"`
 			ResetAt     int64    `json:"reset_at"`
 		}
-		if json.Unmarshal(w, &in) != nil || in.UsedPercent == nil || *in.UsedPercent < 0 || *in.UsedPercent > 100 {
-			continue // null, malformed or out of range: only that window goes
+		if json.Unmarshal(w, &in) != nil || in.UsedPercent == nil || *in.UsedPercent < 0 {
+			continue // null, malformed or negative: only that window goes
 		}
 		m := in.WindowSecs / 60
-		r.Windows = append(r.Windows, Window{Kind: KindOf(m), Minutes: m, PercentUsed: *in.UsedPercent, ResetsAt: in.ResetAt * 1000, At: at})
+		r.Windows = append(r.Windows, Window{Kind: KindOf(m), Minutes: m, PercentUsed: min(*in.UsedPercent, 100), ResetsAt: in.ResetAt * 1000, At: at})
 	}
 	if p := raw.SpendControl.IndividualLimit.RemainingPercent; len(r.Windows) == 0 && p != nil && *p >= 0 && *p <= 100 {
 		r.Windows = []Window{{Kind: "30d", Minutes: 43200, PercentUsed: 100 - *p, At: at}}

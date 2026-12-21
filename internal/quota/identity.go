@@ -13,13 +13,16 @@ type Identity struct{ AccountID, Label string }
 // ClaudeIdentity says which account the Claude Code config directory is logged in as. The default directory's account lives in
 // <home>/.claude.json, any other directory's in its own .claude.json; only the three oauthAccount fields are read. An unreadable
 // or broken file is an error (the caller skips this round); a file without an account gives a host-scoped id that is not merged
-// across hosts. The statusLine and the OAuth poller both name the account through this function. Errors say nothing of the file.
+// across hosts; no file at all is ErrNoLogin. The statusLine and the OAuth poller both name the account through this function. Errors say nothing of the file.
 func ClaudeIdentity(home, configDir, hostID string) (Identity, error) {
 	path := filepath.Join(configDir, ".claude.json")
 	if configDir == filepath.Join(home, ".claude") {
 		path = filepath.Join(home, ".claude.json")
 	}
 	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return Identity{}, ErrNoLogin
+	}
 	if err != nil {
 		return Identity{}, errors.New("quota: cannot read the claude account file")
 	}

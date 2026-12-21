@@ -154,13 +154,13 @@ type slot struct { nextAt, lastStart time.Time; backoff time.Duration; rejected 
     `GET` 只輸出「目前登入」的帳號；換帳號後舊帳號的列留在 DB、不輸出。PR-1 沒有排程，目前登入由 `ClaudeIdentity` 判定。
   - `ErrExpired`：目前帳號設 `login_expired`，保留讀數。
   - `ErrAPIKey`：`api_key`，帳號鍵用 host 範圍。
-  - 有憑證：指紋等於 `rejected` 就跳過；到 `nextAt` 才發。
+  - 有憑證：指紋等於 `rejected` 就跳過，並隔 5 分鐘才再讀憑證（不要每 30 秒讀一次鑰匙圈；`refresh=1` 可立即再讀）；到 `nextAt` 才發。
 - 結果：成功 → `MergePoll`、`backoff=0`、`nextAt=+15m`、狀態 `ok`；401／403 → 記 `rejected`、`login_expired`；429 → `rate_limited`，`nextAt=+Retry-After`，沒有就 15m 起加倍封頂 4h；其他 → `error`，15m 起加倍封頂 1h。
 - 帳號換了（`AccountID` 不同）→ 立刻可問，但仍守 5 分鐘下限；退讓與指紋跟著帳號走，不跟著來源走。請求回來時如果登入的帳號已經不是請求時那個，結果仍記在請求時的帳號名下。
 - `GET /api/quota?refresh=1`：把沒在退讓中、且距 `lastStart` ≥5 分鐘的 slot 的 `nextAt` 設成現在並喚醒，立即回現有讀數。
 - `Stop` 的順序：不再接受新的 observe／refresh → 取消並等 poller 與進行中的請求 → 沖完寫入 goroutine → `Close` 才關 DB。
 - 測試（假時鐘、計數的假 Source）：一小時內平常 4 次、瘋狂 `refresh=1` 最多 12 次；沒人看 0 次；同一 slot 不並行；429 期間 `refresh=1` 不發；被拒的權杖不重送，換了指紋才送；`login_expired` 時舊視窗還在；切換帳號時的結果歸屬；A 被 429／401 → 切到 B 正常 → 切回 A 仍受原限制；重建模組（同一個 DB）後上限、退讓、被拒指紋都還在；`Retry-After: 0` 與過期日期仍隔 5 分鐘；請求完成與 `Stop` 同時發生不 panic、不卡住、不遺失已合併的讀數；用可辨識的假權杖走完成功、401、429、解析失敗，`GET /api/quota`、`quota.changed`、`quota.db` 檔案內容與擷取的 log 都不含它。
-- 「目前登入的帳號」變了就廣播 `quota.changed`（`GET` 的內容因此不同，即使沒有新讀數；事件本身仍是 `{}`）。
+- 「目前登入的帳號」變了（含登出與登入；暫時讀不到不算）就廣播 `quota.changed`（`GET` 的內容因此不同，即使沒有新讀數；事件本身仍是 `{}`）。
 - 正式組裝：Claude 與 Codex 兩個來源，只掛系統預設目錄；`KeychainRun: hostcred.RunSecurity`。
 
 ## 驗收（PR-2 之後，由 lead 部署）
