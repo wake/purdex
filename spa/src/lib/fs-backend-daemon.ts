@@ -1,8 +1,8 @@
-import type { FsBackend, ReadOptions } from './fs-backend'
+import type { FileMeta, FsBackend, ReadOptions, SupportsSafeWrite, WriteExpect } from './fs-backend'
 import type { FileStat, FileEntry } from '../types/fs'
 import { useHostStore } from '../stores/useHostStore'
 
-export class DaemonBackend implements FsBackend {
+export class DaemonBackend implements FsBackend, SupportsSafeWrite {
   readonly id = 'daemon'
   readonly label = 'Remote Host'
   private readonly baseUrl: string
@@ -51,14 +51,36 @@ export class DaemonBackend implements FsBackend {
     return (await this.post('/api/fs/read', { path, full: true })).blob()
   }
 
-  async write(path: string, content: Uint8Array): Promise<void> {
+  private writeRequest(path: string, content: Uint8Array, expect?: WriteExpect, signal?: AbortSignal): Promise<Response> {
     let binary = ''
     const chunkSize = 8192
     for (let i = 0; i < content.length; i += chunkSize) {
       binary += String.fromCharCode(...content.subarray(i, i + chunkSize))
     }
-    const base64 = btoa(binary)
-    await this.post('/api/fs/write', { path, content: base64 })
+    return this.post('/api/fs/write', { path, content: btoa(binary), ...(expect && { expect }) }, signal)
+  }
+
+  async write(path: string, content: Uint8Array): Promise<void> {
+    await this.writeRequest(path, content)
+  }
+
+  async readWithMeta(path: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; meta: FileMeta }> {
+    // The stamp is opaque, so mtime cannot come from it: stat BEFORE the read, so a change in between leaves an older mtime and is seen later.
+    const stat = await (await this.post('/api/fs/stat', { path }, signal)).json() as { mtime: number }
+    const res = await this.post('/api/fs/read', { path }, signal)
+    const bytes = new Uint8Array(await res.arrayBuffer())
+    const sha256 = res.headers.get('X-Pdx-File-Sha256')
+    const stamp = res.headers.get('X-Pdx-File-Stamp')
+    return { bytes, meta: { size: bytes.length, mtime: stat.mtime, ...(sha256 && stamp && { stamp, sha256 }) } }
+  }
+
+  async writeWithMeta(path: string, bytes: Uint8Array, opts?: { expect?: WriteExpect; signal?: AbortSignal }): Promise<FileMeta | null> {
+    const res = await this.writeRequest(path, bytes, opts?.expect, opts?.signal)
+    if (res.status === 204) return null
+    const m = await res.json().catch(() => null) as Partial<FileMeta> | null
+    return typeof m?.size === 'number' && typeof m.mtime === 'number' && typeof m.stamp === 'string' && typeof m.sha256 === 'string'
+      ? { size: m.size, mtime: m.mtime, stamp: m.stamp, sha256: m.sha256 }
+      : null
   }
 
   async stat(path: string): Promise<FileStat> {
@@ -112,7 +134,7 @@ export class DaemonBackend implements FsBackend {
  * around those awaits keeps catching it, and it carries no `code` / `status` —
  * `isNotFoundError` must not mistake a gone host for a missing file.
  */
-export function createDaemonBackendForHost(hostId: string): FsBackend {
+export function createDaemonBackendForHost(hostId: string): FsBackend & SupportsSafeWrite {
   const withDaemon = async <T>(run: (daemon: DaemonBackend) => Promise<T>): Promise<T> => {
     const state = useHostStore.getState()
     if (!state.hosts[hostId]) {
@@ -132,5 +154,7 @@ export function createDaemonBackendForHost(hostId: string): FsBackend {
     mkdir: (path, recursive) => withDaemon((daemon) => daemon.mkdir(path, recursive)),
     delete: (path, recursive) => withDaemon((daemon) => daemon.delete(path, recursive)),
     rename: (from, to) => withDaemon((daemon) => daemon.rename(from, to)),
+    readWithMeta: (path, signal) => withDaemon((daemon) => daemon.readWithMeta(path, signal)),
+    writeWithMeta: (path, bytes, opts) => withDaemon((daemon) => daemon.writeWithMeta(path, bytes, opts)),
   }
 }

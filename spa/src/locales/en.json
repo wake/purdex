@@ -3051,6 +3051,8 @@
   "changes.kind.binary": "Binary file",
   "changes.kind.too_large": "File too large to show",
   "changes.kind.submodule": "Submodule",
+  "changes.locked": "Locked",
+  "changes.worktrees": "Worktrees",
   "panel.changes": "Changes",
   "chat.transcript": "Chat",
   "chat.progress": "Now: {{latest}}",

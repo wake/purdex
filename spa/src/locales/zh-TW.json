@@ -3051,6 +3051,8 @@
   "changes.kind.binary": "二進位檔案",
   "changes.kind.too_large": "檔案太大，不顯示",
   "changes.kind.submodule": "子模組",
+  "changes.locked": "已鎖定",
+  "changes.worktrees": "工作樹",
   "panel.changes": "變更",
   "chat.transcript": "聊天",
   "chat.progress": "正在：{{latest}}",

@@ -5,7 +5,7 @@
 // retry that re-runs it.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useEditorStore } from '../../../stores/useEditorStore'
-import { getFsBackend } from '../../../lib/fs-backend'
+import { getFsBackend, supportsSafeWrite } from '../../../lib/fs-backend'
 import { createMetadata } from '../../../lib/editor-language'
 import { fsErrorText } from '../../../lib/fs-error'
 import { useI18nStore } from '../../../stores/useI18nStore'
@@ -97,8 +97,17 @@ export function useEditorPaneLoadState({
       return
     }
 
-    backend.read(filePath)
-      .then((data) => {
+    // The baseline must belong to the bytes shown: a daemon sends both in one read; otherwise stat BEFORE read, so a change in between leaves an older baseline.
+    const loaded = (async () => {
+      if (supportsSafeWrite(backend)) {
+        const { bytes, meta } = await backend.readWithMeta(filePath)
+        return { data: bytes, baseline: meta }
+      }
+      const stat = await backend.stat(filePath)
+      return { data: await backend.read(filePath), baseline: { mtime: stat.mtime, size: stat.size } }
+    })()
+    loaded
+      .then(({ data, baseline }) => {
         if (stale) return
         const decoded = decodeText(data)
         if (!decoded) {
@@ -106,10 +115,7 @@ export function useEditorPaneLoadState({
           return
         }
         const metadata = { ...createMetadata(source, filePath, untitled), encoding: decoded.encoding }
-        return backend.stat(filePath).then((stat) => {
-          if (stale) return
-          useEditorStore.getState().openBuffer(key, decoded.text, metadata, { mtime: stat.mtime, size: stat.size })
-        })
+        useEditorStore.getState().openBuffer(key, decoded.text, metadata, baseline)
       })
       .catch((error: unknown) => {
         if (stale) return

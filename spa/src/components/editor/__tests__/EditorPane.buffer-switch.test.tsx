@@ -53,7 +53,7 @@ vi.mock('../../../lib/inapp-namer', async () => ({
 }))
 vi.mock('../../../lib/fs-backend', async () => {
   const mocks = await import('./editor-pane-stub-mocks')
-  return { getFsBackend: () => mocks.backendRef.value, registerFsBackend: vi.fn() }
+  return { getFsBackend: () => mocks.backendRef.value, registerFsBackend: vi.fn(), supportsSafeWrite: () => false }
 })
 
 describe('EditorPane — breadcrumb quick-switch (T6)', () => {
