@@ -72,6 +72,8 @@ interface EditorState {
   setBufferLanguage: (key: string, language: string) => void
   closeBuffer: (key: string) => void
   closePane: (paneId: string, expectedBufferKey?: string) => void
+  /** Like `closePane`, but the last reference going away keeps a dirty buffer. */
+  releasePane: (paneId: string, expectedBufferKey?: string) => void
   reloadBuffer: (key: string, content: string, stat?: { mtime: number; size: number }, encoding?: EditorEncoding) => void
   setEditorMode: (paneId: string, mode: EditorMode) => void
   setShowDiff: (paneId: string, showDiff: boolean) => void
@@ -160,6 +162,13 @@ function normalizeMetadata(content: string, metadata: Partial<EditorBufferMetada
   }
 }
 
+/** Unsaved edits are the user's only copy: only a clean buffer may disappear with its last pane. */
+function withoutCleanBuffer(buffers: Record<string, EditorBuffer>, key: string): Record<string, EditorBuffer> {
+  if (buffers[key]?.isDirty) return buffers
+  const { [key]: _removed, ...rest } = buffers
+  return rest
+}
+
 export const useEditorStore = create<EditorState>()((set) => ({
   buffers: {},
   paneStates: {},
@@ -205,9 +214,8 @@ export const useEditorStore = create<EditorState>()((set) => ({
       return { paneStates: nextPaneStates }
     }
 
-    const { [currentPaneState.bufferKey]: _removedBuffer, ...restBuffers } = s.buffers
     return {
-      buffers: restBuffers,
+      buffers: withoutCleanBuffer(s.buffers, currentPaneState.bufferKey),
       paneStates: nextPaneStates,
     }
   }),
@@ -305,6 +313,17 @@ export const useEditorStore = create<EditorState>()((set) => ({
       buffers: restBuffers,
       paneStates: restPaneStates,
     }
+  }),
+
+  releasePane: (paneId, expectedBufferKey) => set((s) => {
+    const paneState = s.paneStates[paneId]
+    if (!paneState) return s
+    if (expectedBufferKey && paneState.bufferKey !== expectedBufferKey) return s
+
+    const { [paneId]: _removed, ...restPaneStates } = s.paneStates
+    const stillReferenced = Object.values(restPaneStates).some((state) => state.bufferKey === paneState.bufferKey)
+    if (stillReferenced) return { paneStates: restPaneStates }
+    return { buffers: withoutCleanBuffer(s.buffers, paneState.bufferKey), paneStates: restPaneStates }
   }),
 
   reloadBuffer: (key, content, stat, encoding) => set((s) => {
