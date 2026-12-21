@@ -13,6 +13,8 @@ var sessionIDRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 var (
 	errNotLive     = errors.New("git: session not live")
 	errOwnerLookup = errors.New("git: owner lookup failed")
+	errRootChanged = errors.New("git: root changed")
+	errStaleRev    = errors.New("git: stale rev")
 )
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -45,6 +47,10 @@ func fail(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not_a_repo")
 	case errors.Is(err, errNoBase):
 		writeError(w, http.StatusConflict, "no_base")
+	case errors.Is(err, errRootChanged):
+		writeError(w, http.StatusConflict, "root_changed")
+	case errors.Is(err, errStaleRev):
+		writeError(w, http.StatusConflict, "stale_rev")
 	default:
 		writeError(w, http.StatusInternalServerError, "git_failed")
 	}
@@ -91,17 +97,49 @@ func (m *Module) target(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return sid, true
 }
 
-func (m *Module) handleStatus(w http.ResponseWriter, r *http.Request) {
-	sid, ok := m.target(w, r)
-	if !ok {
-		return
-	}
+// scopeOf is the request's scope, "uncommitted" when it names none.
+func scopeOf(w http.ResponseWriter, r *http.Request) (string, bool) {
 	scope := r.URL.Query().Get("scope")
 	if scope == "" {
 		scope = "uncommitted"
 	}
 	if scope != "uncommitted" && scope != "base" {
 		writeError(w, http.StatusBadRequest, "bad_scope")
+		return "", false
+	}
+	return scope, true
+}
+
+func (m *Module) handleFile(w http.ResponseWriter, r *http.Request) {
+	sid, ok := m.target(w, r)
+	if !ok {
+		return
+	}
+	scope, ok := scopeOf(w, r)
+	if !ok {
+		return
+	}
+	cwd, err := m.ownerCwd(r.Context(), sid)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	q := r.URL.Query()
+	v, err := m.file(r.Context(), cwd, scope, q.Get("root"), q.Get("rev"), q.Get("path"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (m *Module) handleStatus(w http.ResponseWriter, r *http.Request) {
+	sid, ok := m.target(w, r)
+	if !ok {
+		return
+	}
+	scope, ok := scopeOf(w, r)
+	if !ok {
 		return
 	}
 	cwd, err := m.ownerCwd(r.Context(), sid)
