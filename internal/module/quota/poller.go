@@ -227,6 +227,9 @@ func (m *Module) pollSource(ctx context.Context, src quota.Source, now time.Time
 		s.backoff, s.rejected, s.nextAt = 0, "", now.Add(askEvery)
 	case errors.As(ferr, &he) && (he.Status == 401 || he.Status == 403):
 		poll.State, s.rejected, s.nextAt = "login_expired", cred.Fingerprint, now
+		if he.Refused != "" {
+			s.rejected = he.Refused // the token that was sent, when the source swapped it in itself
+		}
 	case errors.As(ferr, &he) && he.Status == 429:
 		poll.State = "rate_limited"
 		if he.HasRetryAfter {

@@ -38,6 +38,7 @@ type HTTPError struct {
 	Status        int
 	RetryAfter    time.Duration // capped at 24 hours
 	HasRetryAfter bool          // the header was there and valid
+	Refused       string        // fingerprint of the token the 401/403 was for, when that is not the Cred's own (a token swapped in during Fetch)
 }
 
 func (e *HTTPError) Error() string { return "http " + strconv.Itoa(e.Status) }
@@ -78,21 +79,34 @@ func NewClient() *http.Client {
 	}
 }
 
-// getJSON sends req and decodes a 2xx body (at most 1 MiB) into out. Its errors name a status or a class, never the body or a header.
-func getJSON(ctx context.Context, client *http.Client, req *http.Request, out any) error {
+// send sends req; its errors name a class, never the request.
+func send(ctx context.Context, client *http.Client, req *http.Request) (*http.Response, error) {
 	resp, err := client.Do(req.WithContext(ctx))
 	if err != nil {
 		var ne net.Error
 		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
-			return errors.New("timeout")
+			return nil, errors.New("timeout")
 		}
-		return errors.New("network")
+		return nil, errors.New("network")
+	}
+	return resp, nil
+}
+
+func statusError(resp *http.Response) *HTTPError {
+	he := &HTTPError{Status: resp.StatusCode}
+	he.RetryAfter, he.HasRetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+	return he
+}
+
+// getJSON sends req and decodes a 2xx body (at most 1 MiB) into out. Its errors name a status or a class, never the body or a header.
+func getJSON(ctx context.Context, client *http.Client, req *http.Request, out any) error {
+	resp, err := send(ctx, client, req)
+	if err != nil {
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		he := &HTTPError{Status: resp.StatusCode}
-		he.RetryAfter, he.HasRetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
-		return he
+		return statusError(resp)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {

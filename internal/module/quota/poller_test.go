@@ -839,7 +839,27 @@ func TestNothingSecretLeaksOutOfThePoller(t *testing.T) {
 		"codex":  fmt.Sprintf(`{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":5,"limit_window_seconds":18000}},"echo":%q}`, secret),
 		"grok":   fmt.Sprintf(`{"creditUsagePercent":5,"subscriptionTier":"SUBSCRIPTION_TIER_PRO","echo":%q}`, secret),
 	}
+	// Gemini swaps its refresh token first; its three tokens and the OAuth client's secret all carry the sentinel
+	geminiOK := map[string]string{
+		"/token":                        fmt.Sprintf(`{"access_token":%q,"expires_in":3600,"echo":%q}`, secret+"-minted", secret),
+		"/v1internal:loadCodeAssist":    fmt.Sprintf(`{"cloudaicompanionProject":"p","paidTier":{"name":"Pro"},"echo":%q}`, secret),
+		"/v1internal:retrieveUserQuota": fmt.Sprintf(`{"buckets":[{"modelId":"gemini-2.5-pro","remainingFraction":0.5}],"echo":%q}`, secret),
+	}
 	setup := map[string]func(t *testing.T, home, url string) quota.Source{
+		"gemini": func(t *testing.T, home, url string) quota.Source {
+			dir := filepath.Join(home, ".gemini")
+			require.NoError(t, os.MkdirAll(dir, 0o700))
+			creds := filepath.Join(dir, "oauth_creds.json")
+			require.NoError(t, os.WriteFile(creds, []byte(fmt.Sprintf(`{"access_token":%q,"refresh_token":%q,"expiry_date":%d}`,
+				secret, secret+"-refresh", time.Now().Add(-time.Hour).UnixMilli())), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "google_accounts.json"), []byte(`{"active":"leak@example.com"}`), 0o600))
+			old := time.Now().Add(-time.Minute)
+			require.NoError(t, os.Chtimes(creds, old, old))
+			src := quota.NewGemini(home, "h")
+			src.BaseURL, src.TokenURL = url, url+"/token"
+			src.FindClient = func() (string, string, bool) { return "fake-client-id", secret + "-client", true }
+			return src
+		},
 		"claude": func(t *testing.T, home, url string) quota.Source {
 			login(t, home, uuidA)
 			require.NoError(t, os.MkdirAll(filepath.Join(home, ".claude"), 0o700))
@@ -866,15 +886,25 @@ func TestNothingSecretLeaksOutOfThePoller(t *testing.T) {
 			return src
 		},
 	}
-	for _, prov := range []string{"claude", "codex", "grok"} {
-		for _, md := range []string{"ok", "401", "429", "garbage"} {
+	for _, prov := range []string{"claude", "codex", "grok", "gemini"} {
+		for _, md := range []string{"ok", "401", "429", "garbage", "swap refused"} {
+			if md == "swap refused" && prov != "gemini" {
+				continue
+			}
 			t.Run(prov+"/"+md, func(t *testing.T) {
 				var asked atomic.Int32
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					asked.Add(1)
 					switch md {
 					case "ok":
-						fmt.Fprint(w, okBody[prov])
+						if prov == "gemini" {
+							fmt.Fprint(w, geminiOK[r.URL.Path])
+						} else {
+							fmt.Fprint(w, okBody[prov])
+						}
+					case "swap refused": // what a rejected swap says back carries every token and the client secret
+						w.WriteHeader(400)
+						fmt.Fprint(w, `{"error":"invalid_grant","error_description":"`+secret+" "+secret+"-refresh "+secret+"-minted "+secret+"-client"+`"}`)
 					case "401":
 						w.WriteHeader(401)
 						fmt.Fprint(w, "bad token "+secret)
