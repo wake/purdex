@@ -37,6 +37,7 @@ afterEach(async () => {
   FakeChannel.all.clear()
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks() // a spy left on FakeChannel would hand its old calls to the next test that spies
   await settle()
   await closeAllIDB()
   const db = await openDB(DB, 1)
@@ -211,6 +212,21 @@ describe('without Web Locks, with BroadcastChannel', () => {
     expect(done).toBe(false)
     await vi.advanceTimersByTimeAsync(1)
     while (!done) await tick()
+    expect(got?.content).toBe('new')
+  })
+  it('the connection closed while the question was out: the claim opens a new one', async () => {
+    const a = open('a'), b = open('b')
+    await a.put(draft())
+    a.close()
+    const asked = vi.spyOn(FakeChannel.prototype, 'postMessage')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let got: EditorDraft | undefined, failed: unknown, done = false
+    void b.take('k').then((d) => { got = d; done = true }, (e: unknown) => { failed = e; done = true })
+    while (asked.mock.calls.length === 0) await tick()
+    await closeAllIDB()
+    await vi.advanceTimersByTimeAsync(250)
+    while (!done) await tick()
+    expect(failed).toBeUndefined()
     expect(got?.content).toBe('new')
   })
   it('another live window does not answer for a gone owner', async () => {

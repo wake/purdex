@@ -108,7 +108,7 @@ export function openDraftBox(windowId: string): DraftBox {
       const asked = [...new Set(others.map((r) => r.owner))]
       const alive = await aliveOf(asked)
       // Re-read inside the transaction: of two windows claiming one draft, only one finds it still there.
-      const tx = db.transaction('drafts', 'readwrite')
+      const tx = (await openDrafts()).transaction('drafts', 'readwrite') // asked for again: the wait above may have outlived the connection
       const rows = (await tx.store.index('key').getAll(key)) as Row[]
       const mine = rows.find((r) => r.owner === windowId)
       const pick = mine ?? rows.filter((r) => asked.includes(r.owner) && !alive.has(r.owner)).sort((x, y) => y.at - x.at)[0]
