@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, act, within } from '@testing-library/react'
 import { StatusBar } from './StatusBar'
 import { PaneLayoutRenderer } from './PaneLayoutRenderer'
@@ -19,6 +19,10 @@ vi.mock('../hooks/useHostQuota', () => {
   const readings = [{ provider: 'claude', account_id: 'a', state: 'ok', balances: [], windows: [{ kind: '5h', minutes: 300, percent_used: 41, at: 1 }, { kind: '7d', minutes: 10080, percent_used: 72, at: 1 }] }]
   return { useHostQuota: () => readings }
 })
+
+// The shared seed reaches no network: an answer landing after the file ended fails the whole run with no failed test (#4038).
+const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('no network in tests'))
+afterEach(() => { expect(fetchSpy.mock.calls.map((c) => String(c[0]))).toEqual([]) })
 
 beforeEach(() => {
   cleanup()
