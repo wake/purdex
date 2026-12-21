@@ -4,7 +4,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { ArrowLeft, X } from '@phosphor-icons/react'
 import { useI18nStore } from '../../stores/useI18nStore'
-import { closePanel, openPanel, panelBack, PANEL_WIDTH_STYLE, readPanel, setPanelScroll, usePanel } from '../../lib/conversations/panel-memory'
+import { closePanel, openPanel, panelBack, panelWidthStyle, readPanel, setPanelScroll, usePanel } from '../../lib/conversations/panel-memory'
 import { panelTitle, resolvePanel, type PanelTurn } from '../../lib/conversations/panel-resolve'
 import { ChangesPanel } from '../git-review/ChangesPanel'
 import type { StepItem } from '../../lib/conversations/types'
@@ -75,7 +75,7 @@ export function SessionRightPanel({ paneKey, binding, turns, active, visible, st
   if (!state) return null
   return (
     <aside data-testid="session-right-panel" aria-label={title}
-      style={PANEL_WIDTH_STYLE} className="flex h-full shrink-0 flex-col border-l border-border-subtle bg-surface-primary">
+      style={panelWidthStyle(content?.kind)} className="flex h-full shrink-0 flex-col border-l border-border-subtle bg-surface-primary">
       <div className="flex items-center gap-2 border-b border-border-subtle px-3 py-2 text-sm">
         {state.back && (
           <button type="button" data-testid="panel-back" aria-label={t('panel.back')} onClick={() => panelBack(paneKey)} className="cursor-pointer text-text-muted hover:text-text-primary">
@@ -87,7 +87,7 @@ export function SessionRightPanel({ paneKey, binding, turns, active, visible, st
           <X size={16} />
         </button>
       </div>
-      <div ref={scroller} data-testid="panel-scroll" onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto p-3">
+      <div ref={scroller} data-testid="panel-scroll" data-diff-viewport="" onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto p-3">
         <FoldContext.Provider value={outerFold ?? ownFold}>
           {content?.kind === 'changes' ? <ChangesPanel paneKey={paneKey} binding={binding} visible={visible} status={status} turns={turns} />
             : view ? <PanelBody view={view} actions={actions} /> : <div data-testid="panel-gone" className="text-sm text-text-muted">{t('panel.gone')}</div>}

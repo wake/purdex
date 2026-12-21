@@ -38,13 +38,21 @@ export const chatScrollKey = (paneKey: string, binding: string): string => `${pa
 export const PANEL_MIN_PX = 320
 export const PANEL_MAX_PX = 640
 export const PANEL_FRACTION = 0.42
+/** The changes view is a work surface (a side-by-side diff): wider, and with no upper limit. */
+export const CHANGES_FRACTION = 0.6
 
-/** The panel's width for a pane `containerPx` wide: 42 %, never under 320 nor over 640. */
-export function panelWidth(containerPx: number): number {
+export type PanelKind = PanelContent['kind']
+
+/** The panel's width for a pane `containerPx` wide: 42 %, never under 320 nor over 640; the changes view 60 %, never under 320. */
+export function panelWidth(containerPx: number, kind?: PanelKind): number {
+  if (kind === 'changes') return Math.max(PANEL_MIN_PX, Math.round(containerPx * CHANGES_FRACTION))
   return Math.min(PANEL_MAX_PX, Math.max(PANEL_MIN_PX, Math.round(containerPx * PANEL_FRACTION)))
 }
-/** The same rule as CSS (the pane's width is the CSS's to know): 42 % of the flex row, clamped by min / max. */
-export const PANEL_WIDTH_STYLE = { width: `${PANEL_FRACTION * 100}%`, minWidth: `${PANEL_MIN_PX}px`, maxWidth: `${PANEL_MAX_PX}px` } as const
+/** The same rule as CSS (the pane's width is the CSS's to know): a share of the flex row, clamped by min / max. */
+export function panelWidthStyle(kind?: PanelKind): { width: string; minWidth: string; maxWidth?: string } {
+  if (kind === 'changes') return { width: `${CHANGES_FRACTION * 100}%`, minWidth: `${PANEL_MIN_PX}px` }
+  return { width: `${PANEL_FRACTION * 100}%`, minWidth: `${PANEL_MIN_PX}px`, maxWidth: `${PANEL_MAX_PX}px` }
+}
 
 const states = new Map<string, PanelState>()
 const listeners = new Map<string, Set<() => void>>()

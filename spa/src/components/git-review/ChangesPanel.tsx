@@ -1,12 +1,14 @@
 // spa/src/components/git-review/ChangesPanel.tsx — the right panel's changes content (spec §4.2): the control row, the file list.
 import { ArrowsClockwise } from '@phosphor-icons/react'
 import { useI18nStore } from '../../stores/useI18nStore'
-import { changesKey, refreshChanges, setChangesScope, useChanges } from '../../lib/git-review/changes-memory'
+import { changesKey, refreshChanges, setChangesScope, toggleChangesFile, useChanges } from '../../lib/git-review/changes-memory'
 import { stepsDone } from '../../lib/git-review/steps-done'
 import type { GitScope } from '../../lib/git-review/api'
 import type { PanelTurn } from '../../lib/conversations/panel-resolve'
 import { useChangesRefresh } from '../../hooks/useChangesRefresh'
 import { ChangeRow } from './ChangeRow'
+import { errorKey } from './error-text'
+import { FileDiff } from './FileDiff'
 
 interface Props {
   paneKey: string
@@ -19,8 +21,6 @@ interface Props {
   turns: PanelTurn[]
 }
 
-const ERRORS = new Set(['not_a_repo', 'session_not_live', 'no_base', 'busy', 'git_timeout', 'git_unavailable', 'owner_lookup_failed', 'git_failed', 'root_changed', 'stale_rev', 'provider_unsupported', 'bad_session_id', 'bad_scope', 'offline'])
-
 export function ChangesPanel({ paneKey, binding, visible, status, turns }: Props) {
   const t = useI18nStore((s) => s.t)
   const [hostId, sessionId] = binding.split('\0')
@@ -29,6 +29,7 @@ export function ChangesPanel({ paneKey, binding, visible, status, turns }: Props
   const state = useChanges(key)
   const scope = state?.scope ?? 'uncommitted'
   const shown = state?.status
+  const busy = state?.loading === true || state?.fileLoading === true
   const choose = (s: GitScope) => { setChangesScope(key, s); refreshChanges(key, hostId, sessionId) }
   const seg = (s: GitScope, text: string) => (
     <button type="button" aria-pressed={scope === s} onClick={() => scope !== s && choose(s)}
@@ -41,15 +42,15 @@ export function ChangesPanel({ paneKey, binding, visible, status, turns }: Props
         {state?.base && (
           <div className="flex shrink-0 overflow-hidden rounded border border-border-subtle">{seg('uncommitted', t('changes.uncommitted'))}{seg('base', state.base)}</div>
         )}
-        <button type="button" aria-label={t('changes.refresh')} aria-busy={state?.loading === true} onClick={() => refreshChanges(key, hostId, sessionId)}
+        <button type="button" aria-label={t('changes.refresh')} aria-busy={busy} onClick={() => refreshChanges(key, hostId, sessionId)}
           className="flex shrink-0 cursor-pointer text-text-muted hover:text-text-primary">
-          <ArrowsClockwise size={14} className={state?.loading ? 'animate-spin' : undefined} />
+          <ArrowsClockwise size={14} className={busy ? 'animate-spin' : undefined} />
         </button>
       </div>
-      {state?.error && <div data-testid="changes-error" className="text-xs text-status-error-text">{t(`changes.error.${ERRORS.has(state.error) ? state.error : 'unknown'}`)}</div>}
+      {state?.error && <div data-testid="changes-error" className="text-xs text-status-error-text">{t(errorKey(state.error))}</div>}
       {shown && (shown.files.length === 0
         ? !state?.error && <div className="text-sm text-text-muted">{t('changes.empty')}</div>
-        : <ul>{shown.files.map((f) => <ChangeRow key={f.path} file={f} />)}</ul>)}
+        : <ul>{shown.files.map((f) => <ChangeRow key={f.path} file={f} expanded={state?.expanded === f.path} onToggle={() => toggleChangesFile(key, hostId, sessionId, f.path)}>{state?.expanded === f.path && <FileDiff memoryKey={key} path={f.path} />}</ChangeRow>)}</ul>)}
       {shown?.truncated && <div className="text-xs text-text-muted">{t('changes.truncated')}</div>}
     </div>
   )
