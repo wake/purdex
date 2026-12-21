@@ -62,8 +62,10 @@ func resolveTarget(p string) (string, error) {
 	return "", syscall.ELOOP
 }
 
-func resultFor(target string, data []byte) (*writeResult, error) {
-	fi, err := os.Stat(target)
+// resultOf describes the file behind f, the one just written. Looking the path up again could describe a file that
+// another process put there meanwhile, and the client would take that change for its own write.
+func resultOf(f *os.File, data []byte) (*writeResult, error) {
+	fi, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +111,7 @@ func (m *FsModule) writeFile(target string, data []byte, exp *writeExpect) (*wri
 	if _, err := f.WriteAt(data, 0); err != nil {
 		return nil, err
 	}
-	return resultFor(target, data)
+	return resultOf(f, data)
 }
 
 func (m *FsModule) createFile(target string, data []byte, exp *writeExpect) (*writeResult, error) {
@@ -127,5 +129,5 @@ func (m *FsModule) createFile(target string, data []byte, exp *writeExpect) (*wr
 	if _, err := f.Write(data); err != nil {
 		return nil, err
 	}
-	return resultFor(target, data)
+	return resultOf(f, data)
 }

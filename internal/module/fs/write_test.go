@@ -211,3 +211,31 @@ func TestWriteSameExpectOnlyOneWins(t *testing.T) {
 		t.Fatalf("%d writers won, want 1", ok)
 	}
 }
+
+// The answer to a write is about the file that was written, even when the path already leads somewhere else.
+func TestResultOfDescribesTheWrittenFile(t *testing.T) {
+	dir := t.TempDir()
+	p, other := filepath.Join(dir, "a.txt"), filepath.Join(dir, "b.txt")
+	mustWrite(t, p, "mine")
+	mustWrite(t, other, "theirs")
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := os.Rename(other, p); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := resultOf(f, []byte("mine"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Size != 4 || res.Stamp == stampOf(now) {
+		t.Fatalf("result describes the other file: %+v", res)
+	}
+}
