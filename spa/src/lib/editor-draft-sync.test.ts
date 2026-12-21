@@ -130,9 +130,18 @@ describe('editor draft sync', () => {
     expect(puts.map((d) => d.content)).toEqual(['typed'])
   })
 
+  it('a new baseline alone is written: a draft on an old one would come back as a conflict', async () => {
+    store().updateContent(K, 'typed')
+    await vi.advanceTimersByTimeAsync(500)
+    store().setBaseline(K, { size: 9, mtime: 9 })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(puts.map((d) => d.lastStat)).toEqual([stat, { size: 9, mtime: 9 }])
+  })
+
   it('writes nothing after stop', async () => {
     store().updateContent(K, 'typed')
     stop!(); stop = undefined
+    store().updateContent(K, 'typed more')
     await vi.advanceTimersByTimeAsync(3000)
     expect(puts).toEqual([])
     expect(box.close).toHaveBeenCalled()

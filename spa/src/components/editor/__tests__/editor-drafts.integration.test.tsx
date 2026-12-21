@@ -104,12 +104,16 @@ describe.each<DiskMode>(['new', 'plain'])('a restart with unsaved text (%s)', (m
 
   it('the disk changed meanwhile: dirty with the changed banner; reloading drops the draft for good', async () => {
     const disk = await open(mode)
+    const based = buf().lastStat
     type(MINE)
     await act(async () => { await flushEditorDrafts() })
     disk.set(P, THEIRS)
     await restart()
     await waitFor(() => expect(banner()?.dataset.conflict).toBe('changed'))
     expect(buf()).toMatchObject({ content: MINE, savedContent: BASE, isDirty: true, conflict: { kind: 'changed', disk: { text: THEIRS } } })
+    // The baseline is the version the draft was made from, the banner's is the disk's: swapped, the next look would call the conflict settled.
+    expect(buf().lastStat).toEqual(based)
+    expect(buf().conflict).toMatchObject({ meta: { mtime: disk.meta(P).mtime, size: disk.meta(P).size } })
     fireEvent.click(screen.getByTestId('conflict-reload'))
     await waitFor(() => expect(buf()).toMatchObject({ content: THEIRS, isDirty: false }))
     await restart()
@@ -126,8 +130,9 @@ describe('a restart, other cases', () => {
     disk.set(P, MINE)
     await restart()
     await waitFor(() => expect(buf()).toMatchObject({ content: MINE, isDirty: false }))
+    disk.set(P, THEIRS) // a draft left behind would now come back as a conflict
     await restart()
-    await waitFor(() => expect(buf()).toMatchObject({ content: MINE, isDirty: false }))
+    await waitFor(() => expect(buf()).toMatchObject({ content: THEIRS, isDirty: false }))
     expect(banner()).toBeNull()
   })
 
@@ -173,23 +178,49 @@ describe('a restart, other cases', () => {
     expect(buf()).toMatchObject({ content: MINE, savedContent: BASE, isDirty: true, conflict: { kind: 'changed', disk: null } })
   })
 
-  it('the file was opened and typed in while the draft was being fetched: what was typed stays', async () => {
+  const aDraft = (over: Partial<EditorDraft> = {}): EditorDraft => ({ key, content: MINE, savedContent: BASE, encoding: 'utf8', lastStat: null, at: 1, ...over })
+  /** A window whose box answers `take` as the test says. */
+  function windowWith(take: () => Promise<EditorDraft | undefined>, tab = editorTab) {
     const disk = createFakeDisk('new')
     disk.set(P, BASE)
     getFsBackendMock.mockReturnValue(disk.backend)
     stop?.()
+    stop = startEditorDrafts({ put: async () => {}, remove: async () => {}, take, close: () => {} })
+    useTabStore.setState({ activeTabId: tab.id })
+    return disk
+  }
+
+  it.each([
+    ['a file on disk', editorTab, key, false],
+    ['a file that is gone', editorTab, key, true],
+    ['an untitled file', untitledTab, untitledKey, false],
+  ])('%s opened and typed in while the draft was being fetched: what was typed stays', async (_n, tab, k, gone) => {
     let answer!: (d: EditorDraft) => void
     const asked = vi.fn(() => new Promise<EditorDraft | undefined>((r) => { answer = r }))
-    stop = startEditorDrafts({ put: async () => {}, remove: async () => {}, take: asked, close: () => {} })
+    const disk = windowWith(asked, tab)
+    if (gone) disk.remove(P)
     render(<Host />)
     await waitFor(() => expect(asked).toHaveBeenCalled())
     act(() => {
-      useEditorStore.getState().openBuffer(key, BASE, { language: 'plaintext' }, disk.meta(P))
-      useEditorStore.getState().updateContent(key, 'typed just now')
+      useEditorStore.getState().openBuffer(k, BASE, { language: 'plaintext' })
+      useEditorStore.getState().updateContent(k, 'typed just now')
     })
-    await act(async () => { answer({ key, content: MINE, savedContent: 'older base', encoding: 'utf8', lastStat: null, at: 1 }); await tick() })
-    expect(buf()).toMatchObject({ content: 'typed just now', savedContent: BASE })
-    expect(buf().conflict).toBeUndefined()
+    await act(async () => { answer(aDraft({ key: k, savedContent: 'older base' })); await tick() })
+    expect(buf(k)).toMatchObject({ content: 'typed just now', savedContent: BASE })
+    expect(buf(k).conflict).toBeUndefined()
+  })
+
+  it('a draft box that fails to answer: the file opens from the disk as if there were none', async () => {
+    windowWith(() => Promise.reject(new Error('no database')))
+    render(<Host />)
+    await waitFor(() => expect(buf()).toMatchObject({ content: BASE, isDirty: false }))
+    expect(screen.queryByTestId('editor-load-error')).toBeNull()
+  })
+
+  it('the buffer brought back is written as the draft was: its encoding, not the one just read', async () => {
+    windowWith(async () => aDraft({ encoding: 'utf8-bom' }))
+    render(<Host />)
+    await waitFor(() => expect(buf()).toMatchObject({ content: MINE, savedContent: BASE, encoding: 'utf8-bom' }))
   })
 
   it('closing the tab: cancel keeps the draft, confirm drops it', async () => {
