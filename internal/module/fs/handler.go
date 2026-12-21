@@ -170,18 +170,29 @@ func (m *FsModule) handleRead(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Read via the open fd to avoid TOCTOU between stat and read.
-	w.Header().Set("Content-Type", "application/octet-stream")
 	if req.Full {
+		w.Header().Set("Content-Type", "application/octet-stream")
 		// CopyN pins the body to the advertised length even if the file grows.
 		w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 		io.CopyN(w, f, info.Size())
 		return
 	}
-	limit := m.maxRead + 1
-	if req.Head {
-		limit = m.maxRead
+	// Buffered so a file that grew after stat is a clean 413 / error, not a
+	// 200 with a body cut mid-way.
+	data, over, err := readCapped(f, m.maxRead)
+	if err != nil {
+		fsError(w, err)
+		return
 	}
-	io.Copy(w, io.LimitReader(f, limit))
+	if over {
+		if !req.Head {
+			jsonError(w, "file too large (max 10 MB)", http.StatusRequestEntityTooLarge, "too_large")
+			return
+		}
+		data = data[:m.maxRead]
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Write(data)
 }
 
 // handleWrite decodes base64 content and writes it to a file,
@@ -373,4 +384,10 @@ func (m *FsModule) handleRename(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// readCapped reads at most limit+1 bytes; over reports that r held more than limit.
+func readCapped(r io.Reader, limit int64) (data []byte, over bool, err error) {
+	data, err = io.ReadAll(io.LimitReader(r, limit+1))
+	return data, int64(len(data)) > limit, err
 }

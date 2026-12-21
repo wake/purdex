@@ -6,8 +6,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -169,5 +171,19 @@ func TestHandleWriteOverwriteKeepsModeAndLeavesNoTail(t *testing.T) {
 	}
 	if info, _ := os.Stat(p); info.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v", info.Mode().Perm())
+	}
+}
+
+func TestReadCapped(t *testing.T) {
+	b, over, err := readCapped(strings.NewReader("0123456789"), 8)
+	if err != nil || !over || len(b) != 9 {
+		t.Fatalf("over: %q %v %v", b, over, err)
+	}
+	b, over, err = readCapped(strings.NewReader("01234567"), 8)
+	if err != nil || over || string(b) != "01234567" {
+		t.Fatalf("exact: %q %v %v", b, over, err)
+	}
+	if _, _, err = readCapped(iotest.ErrReader(syscall.EIO), 8); err == nil {
+		t.Fatal("read error must surface")
 	}
 }
