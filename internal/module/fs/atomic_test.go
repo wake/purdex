@@ -378,3 +378,56 @@ func mustDecode(t *testing.T, w *httptest.ResponseRecorder, v any) {
 		t.Fatal(err)
 	}
 }
+
+// closeFailing releases the descriptor and then reports a failure, as a network volume does for a lost write.
+func closeFailing(f *os.File) error {
+	f.Close()
+	return errors.New("close: input/output error")
+}
+
+func TestCreateWithoutExclusiveMoveRemovesItsOwnHalfWrittenFile(t *testing.T) {
+	m, dir := setupTestModule(t)
+	noExclusiveMove(m)
+	m.ops.closeFile = closeFailing
+	p := filepath.Join(dir, "f")
+	if w := writeReq(m, p, "mine", nil); w.Code == 200 {
+		t.Fatal("reported success")
+	}
+	if _, err := os.Lstat(p); !os.IsNotExist(err) {
+		t.Fatalf("half-written file left behind: %v", err)
+	}
+	noTempLeft(t, dir)
+}
+
+func TestCloseFailureIsNotReportedAsSuccess(t *testing.T) {
+	cases := []struct {
+		name, disk, content string
+		expect              any
+		link                bool
+	}{
+		{"replace", "old", "new", nil, false},
+		{"create", "", "new", nil, false},
+		{"already identical", "same", "same", map[string]any{"sha256": shaHex("other")}, false},
+		{"in place", "old", "new", nil, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m, dir := setupTestModule(t)
+			p := filepath.Join(dir, "f")
+			if c.disk != "" {
+				mustWrite(t, p, c.disk)
+			}
+			if c.link {
+				os.Link(p, p+".link")
+			}
+			m.ops.closeFile = closeFailing
+			w := writeReq(m, p, c.content, c.expect)
+			if w.Code != 500 || errCode(t, w) != "io_error" {
+				t.Fatalf("%d %s", w.Code, w.Body)
+			}
+			if strings.Contains(w.Body.String(), c.content) {
+				t.Fatal("error carries file content")
+			}
+		})
+	}
+}
