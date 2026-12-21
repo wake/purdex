@@ -705,7 +705,8 @@ export async function deleteStorageEntries(
       useTabStore.getState().closePane(tabId, pane.id)
       if (pane.content.kind === 'editor') {
         const key = bufferKey(pane.content.source, pane.content.filePath)
-        useEditorStore.getState().closePane(pane.id, key)
+        // Unsaved edits go only once the file itself is gone (step 2): a failed delete must not take them.
+        useEditorStore.getState().releasePane(pane.id, key)
       }
     }
     // Step 2: delete each surviving target. Folders go through the recursive

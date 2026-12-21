@@ -114,7 +114,7 @@ export function encodeText(text: string, encoding: EditorEncoding): Uint8Array
 
 **store 規則**：窗格與 buffer 的關係拆成兩個動作。
 
-- `closePane(paneId, key)`：維持現況，最後一個引用消失就移除 buffer。只給「使用者已確認放棄」或「檔案已被 App 刪除」的呼叫端用（In-App Storage 的刪除與還原，原樣不動）。
+- `closePane(paneId, key)`：維持現況，最後一個引用消失就移除 buffer。只給「檔案已被 App 刪除」的呼叫端用（備份還原）。In-App Storage 的刪除改用 `releasePane`，檔案真的刪掉後才丟 buffer：刪除失敗時未存內容要留著。
 - `releasePane(paneId, key)`（新）：拿掉窗格狀態；最後一個引用消失時，**乾淨的 buffer 移除，髒的留著**。`EditorPane` 卸載時的 cleanup 改用它；`attachPane` 換綁時套用同一條規則。
 
 留著的髒 buffer：再開同一個檔案，載入流程看到 buffer 已存在就直接用它，使用者看到的是自己沒存的內容。N2、N3、N4、A8 由這一條全部解決，不必逐一處理窗格搬移的順序。
