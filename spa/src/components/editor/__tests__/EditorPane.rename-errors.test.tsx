@@ -69,7 +69,7 @@ describe('EditorPane — rename pre-check', () => {
 
   it('renames when the stat says not found', async () => {
     const backend = await renameTo('new.md', async () => { throw Object.assign(new Error('nope'), { status: 404 }) })
-    await waitFor(() => expect(backend.rename).toHaveBeenCalledWith('/notes/old.md', '/notes/new.md'))
+    await waitFor(() => expect(backend.rename).toHaveBeenCalledWith('/notes/old.md', '/notes/new.md', expect.any(AbortSignal)))
   })
 
   it('renames a real In-App file (its not-found carries ENOENT)', async () => {

@@ -103,6 +103,8 @@ func TestAQuarantinedJobStillTakesItsHeavySlot(t *testing.T) {
 	time.Sleep(2 * unit)
 	q.round()
 	waitFor(t, "the claim", func() bool { claims, _, _ := c.seen(); return len(claims) == 1 })
+	// the claimed job goes on in its own goroutine and makes its workspace under the rig's root: over before the root is removed
+	waitFor(t, "the claimed job to be over", func() bool { return q.loop.Running() == 0 })
 }
 
 // A job is in the running map and in the quarantine from the moment its marker is written until its delivery is over: it counts once, so

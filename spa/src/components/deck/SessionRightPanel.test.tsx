@@ -33,7 +33,7 @@ const turnOf = (stepId: string) => turnsOf(outputCaps).find((t) => t.items.some(
 type Fx = { conversation: { turns: Array<{ id: string; index: number; items: unknown[] }> } }
 const turnsOf = (f: unknown) => (f as Fx).conversation.turns.map((t) => ({ ...t, items: t.items.map((it, index) => ({ ...(it as object), index }) as ConversationItem) }))
 const Fold = ({ children }: { children: ReactNode }) => <FoldContext.Provider value={usePaneFoldStore(PANE)}>{children}</FoldContext.Provider>
-const mount = (turns: ReturnType<typeof turnsOf>, active = true) => render(<Fold><SessionRightPanel paneKey={PANE} binding={BIND} turns={turns} active={active} visible status="idle" /></Fold>)
+const mount = (turns: ReturnType<typeof turnsOf>, active = true) => render(<Fold><SessionRightPanel paneKey={PANE} binding={BIND} turns={turns} active={active} visible status="idle" capabilities={undefined} /></Fold>)
 
 // The turn of plugin-submit with two work chains (a step, then text, then another step).
 const TWO = 'f3236e8d-7531-41bf-ac48-9950b41aa539'
@@ -113,21 +113,21 @@ describe('a different conversation in the same pane (/clear, relay, rebuild)', (
 
   it('the panel opened under the old session is not shown under the new one, and is dropped from memory', () => {
     openOn()
-    const { rerender } = render(<Fold><SessionRightPanel paneKey={PANE} binding={BIND} turns={twoTurns()} active visible status="idle" /></Fold>)
+    const { rerender } = render(<Fold><SessionRightPanel paneKey={PANE} binding={BIND} turns={twoTurns()} active visible status="idle" capabilities={undefined} /></Fold>)
     expect(screen.getByTestId('session-right-panel')).toBeInTheDocument()
     // /clear: the same pane, the same turn and step ids (a fixture replayed), a new session id
-    rerender(<Fold><SessionRightPanel paneKey={PANE} binding={NEXT} turns={twoTurns()} active visible status="idle" /></Fold>)
+    rerender(<Fold><SessionRightPanel paneKey={PANE} binding={NEXT} turns={twoTurns()} active visible status="idle" capabilities={undefined} /></Fold>)
     expect(screen.queryByTestId('session-right-panel')).toBeNull()
     expect(readPanel(PANE)).toBeUndefined()
     // and it does not come back if the old binding returns
-    rerender(<Fold><SessionRightPanel paneKey={PANE} binding={BIND} turns={twoTurns()} active visible status="idle" /></Fold>)
+    rerender(<Fold><SessionRightPanel paneKey={PANE} binding={BIND} turns={twoTurns()} active visible status="idle" capabilities={undefined} /></Fold>)
     expect(screen.queryByTestId('session-right-panel')).toBeNull()
   })
 
   it('a panel opened later under the new session works', () => {
     openOn()
-    const { rerender } = render(<Fold><SessionRightPanel paneKey={PANE} binding={BIND} turns={twoTurns()} active visible status="idle" /></Fold>)
-    rerender(<Fold><SessionRightPanel paneKey={PANE} binding={NEXT} turns={twoTurns()} active visible status="idle" /></Fold>)
+    const { rerender } = render(<Fold><SessionRightPanel paneKey={PANE} binding={BIND} turns={twoTurns()} active visible status="idle" capabilities={undefined} /></Fold>)
+    rerender(<Fold><SessionRightPanel paneKey={PANE} binding={NEXT} turns={twoTurns()} active visible status="idle" capabilities={undefined} /></Fold>)
     act(() => openPanel(PANE, NEXT, { kind: 'chain', turnId: TWO, firstStepId: runs()[0].stepIds[0] }))
     expect(screen.getByTestId('session-right-panel')).toBeInTheDocument()
   })
@@ -157,7 +157,7 @@ describe('closing and width', () => {
 
   it('Esc typed in a text field is the field\'s, and another key does nothing', () => {
     open()
-    render(<Fold><textarea data-testid="box" /><SessionRightPanel paneKey={PANE} binding={BIND} turns={twoTurns()} active visible status="idle" /></Fold>)
+    render(<Fold><textarea data-testid="box" /><SessionRightPanel paneKey={PANE} binding={BIND} turns={twoTurns()} active visible status="idle" capabilities={undefined} /></Fold>)
     fireEvent.keyDown(screen.getByTestId('box'), { key: 'Escape' })
     fireEvent.keyDown(document.body, { key: 'a' })
     expect(screen.getByTestId('session-right-panel')).toBeInTheDocument()
@@ -175,8 +175,8 @@ describe('closing and width', () => {
     openPanel('pane-right', B, { kind: 'chain', turnId: TWO, firstStepId: runsOfTwo()[0].stepIds[0] })
     const both = (focus: 'left' | 'right') => (
       <Fold>
-        <SessionRightPanel paneKey="pane-left" binding={BIND} turns={twoTurns()} active={focus === 'left'} visible status="idle" />
-        <SessionRightPanel paneKey="pane-right" binding={B} turns={twoTurns()} active={focus === 'right'} visible status="idle" />
+        <SessionRightPanel paneKey="pane-left" binding={BIND} turns={twoTurns()} active={focus === 'left'} visible status="idle" capabilities={undefined} />
+        <SessionRightPanel paneKey="pane-right" binding={B} turns={twoTurns()} active={focus === 'right'} visible status="idle" capabilities={undefined} />
       </Fold>
     )
     const { rerender } = render(both('right'))
@@ -214,7 +214,7 @@ describe('closing and width', () => {
 // The real TabContent: the alive pool keeps nothing (keepAliveCount 0), so the pane unmounts when the tab is left.
 const H = 'h'
 function PanelPane({ pane }: PaneRendererProps) {
-  return <Fold><SessionRightPanel paneKey={pane.id} binding={BIND} turns={twoTurns()} active visible status="idle" /></Fold>
+  return <Fold><SessionRightPanel paneKey={pane.id} binding={BIND} turns={twoTurns()} active visible status="idle" capabilities={undefined} /></Fold>
 }
 const Other = () => <div data-testid="other-tab" />
 const paneTab: Tab = { ...createTab({ kind: 'execution', executionId: 'exc_1', host: H }), id: 't-panel' }
@@ -271,7 +271,7 @@ describe('without an outer FoldContext (deck mode puts the panel outside DeckVie
     ] as unknown as ConversationItem[]
     const turns = [{ id: 'T', index: 0, items }]
     openPanel(PANE, BIND, { kind: 'chain', turnId: 'T', firstStepId: 's1' })
-    render(<SessionRightPanel paneKey={PANE} binding={BIND} turns={turns} active visible status="idle" />)
+    render(<SessionRightPanel paneKey={PANE} binding={BIND} turns={turns} active visible status="idle" capabilities={undefined} />)
     expect(screen.getByTestId('panel-chain')).toBeInTheDocument()
     expect(screen.getByTestId('output-toggle')).toBeInTheDocument()
     expect(screen.getByTestId('diff-expand')).toBeInTheDocument()
@@ -285,7 +285,7 @@ describe('the changes content', () => {
 
   it('is titled 變更 and asks for the status without resolving a step', () => {
     openPanel(PANE, BIND, CH)
-    render(<Fold><SessionRightPanel paneKey={PANE} binding={BIND} turns={twoTurns()} active visible status="idle" /></Fold>)
+    render(<Fold><SessionRightPanel paneKey={PANE} binding={BIND} turns={twoTurns()} active visible status="idle" capabilities={undefined} /></Fold>)
     expect(screen.getByTestId('panel-title')).toHaveTextContent(useI18nStore.getState().t('panel.changes'))
     expect(screen.getByTestId('changes-panel')).toBeInTheDocument()
     expect(gitStatus).toHaveBeenCalledTimes(1)
@@ -297,8 +297,8 @@ describe('the changes content', () => {
     openPanel('pane-left', BIND, CH)
     openPanel('pane-right', B, CH)
     render(<Fold>
-      <SessionRightPanel paneKey="pane-left" binding={BIND} turns={twoTurns()} active={false} visible status="idle" />
-      <SessionRightPanel paneKey="pane-right" binding={B} turns={twoTurns()} active visible={false} status="idle" />
+      <SessionRightPanel paneKey="pane-left" binding={BIND} turns={twoTurns()} active={false} visible status="idle" capabilities={undefined} />
+      <SessionRightPanel paneKey="pane-right" binding={B} turns={twoTurns()} active visible={false} status="idle" capabilities={undefined} />
     </Fold>)
     expect(gitStatus.mock.calls.map((c) => c[1])).toEqual(['session-1'])
     fireEvent.keyDown(document.body, { key: 'Escape' })
@@ -309,15 +309,15 @@ describe('the changes content', () => {
   it('opened from a step it goes back to that step', () => {
     openPanel(PANE, BIND, step())
     openPanel(PANE, BIND, CH, { keepBack: true })
-    render(<Fold><SessionRightPanel paneKey={PANE} binding={BIND} turns={twoTurns()} active visible status="idle" /></Fold>)
+    render(<Fold><SessionRightPanel paneKey={PANE} binding={BIND} turns={twoTurns()} active visible status="idle" capabilities={undefined} /></Fold>)
     fireEvent.click(screen.getByTestId('panel-back'))
     expect(screen.getByTestId('panel-chain')).toBeInTheDocument()
   })
 
   it('is dropped when the conversation changes', () => {
     openPanel(PANE, BIND, CH)
-    const { rerender } = render(<Fold><SessionRightPanel paneKey={PANE} binding={BIND} turns={twoTurns()} active visible status="idle" /></Fold>)
-    rerender(<Fold><SessionRightPanel paneKey={PANE} binding={conversationBinding('h', 'session-2')} turns={twoTurns()} active visible status="idle" /></Fold>)
+    const { rerender } = render(<Fold><SessionRightPanel paneKey={PANE} binding={BIND} turns={twoTurns()} active visible status="idle" capabilities={undefined} /></Fold>)
+    rerender(<Fold><SessionRightPanel paneKey={PANE} binding={conversationBinding('h', 'session-2')} turns={twoTurns()} active visible status="idle" capabilities={undefined} /></Fold>)
     expect(screen.queryByTestId('session-right-panel')).toBeNull()
     expect(readPanel(PANE)).toBeUndefined()
   })

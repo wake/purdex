@@ -15,7 +15,10 @@ const fake = vi.hoisted(() => {
   const mkEditor = () => {
     const subs: Record<string, Set<Fn>> = {}
     const on = (name: string) => (fn: Fn) => { (subs[name] ??= new Set()).add(fn); return { dispose: () => subs[name].delete(fn) } }
-    return { height: 100, subs, getContentHeight() { return this.height }, view: 'line 1', saveViewState() { return this.view }, restoreViewState: vi.fn(), onDidContentSizeChange: on('size') }
+    return { height: 100, subs, getContentHeight() { return this.height }, view: 'line 1', saveViewState() { return this.view }, restoreViewState: vi.fn(), onDidContentSizeChange: on('size'),
+      // what the comments hook asks of the modified editor; this file is about the height and the place
+      onMouseMove: on('move'), onMouseLeave: on('leave'), onMouseDown: on('down'), onDidScrollChange: on('scroll'), onDidLayoutChange: on('layout'),
+      getScrollLeft: () => 0, getLayoutInfo: () => ({ contentWidth: 500 }), changeViewZones: () => {}, createDecorationsCollection: () => ({ set() {}, clear() {} }), addAction: () => ({ dispose() {} }), focus() {} }
   }
   const s = { orig: mkEditor(), mod: mkEditor(), diffSubs: new Set<Fn>(), log: [] as string[], props: null as null | Record<string, unknown>, mounts: 0, renders: 0 }
   return { s, mkEditor }

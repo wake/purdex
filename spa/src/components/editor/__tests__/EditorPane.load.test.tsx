@@ -149,9 +149,9 @@ describe('EditorPane', () => {
       expect(useEditorStore.getState().buffers[getBufferKey('/notes/a.md')]?.content).toBe('file a v2')
     })
 
-    expect(backend.read).toHaveBeenNthCalledWith(1, '/notes/a.md')
-    expect(backend.read).toHaveBeenNthCalledWith(2, '/notes/b.md')
-    expect(backend.read).toHaveBeenNthCalledWith(3, '/notes/a.md')
+    expect(backend.read).toHaveBeenNthCalledWith(1, '/notes/a.md', expect.any(AbortSignal))
+    expect(backend.read).toHaveBeenNthCalledWith(2, '/notes/b.md', expect.any(AbortSignal))
+    expect(backend.read).toHaveBeenNthCalledWith(3, '/notes/a.md', expect.any(AbortSignal))
   })
 
   it('loads the initial file content through FsBackend', async () => {
@@ -178,7 +178,7 @@ describe('EditorPane', () => {
     })
 
     expect(screen.getByText('loaded.md')).toBeInTheDocument()
-    expect(backend.read).toHaveBeenCalledWith('/notes/loaded.md')
+    expect(backend.read).toHaveBeenCalledWith('/notes/loaded.md', expect.any(AbortSignal))
     expect(backend.stat).toHaveBeenCalledWith('/notes/loaded.md')
   })
 
@@ -422,7 +422,7 @@ describe('EditorPane — load failure (T1.2)', () => {
     const { rerender } = renderEditorPane(firstPane)
 
     await waitFor(() => {
-      expect(backend.read).toHaveBeenCalledWith('/notes/stale-fail.md')
+      expect(backend.read).toHaveBeenCalledWith('/notes/stale-fail.md', expect.any(AbortSignal))
     })
 
     registerTabPane(secondPane)

@@ -193,7 +193,8 @@ describe('delete — only what the FETCHED index shows nobody attached to', () =
     expect(refused).toHaveTextContent('Air')
     expect(refused).toHaveTextContent('Studio')
     expect(screen.queryByTestId('profile-sot-delete-dialog')).toBeNull()
-    expect(listProfiles).toHaveBeenCalledTimes(2) // and the index is asked again: it was out of date
+    // and the index is asked again: it was out of date. Waited for: the refusal shows in the commit that asks, and the request leaves in the effect after it
+    await waitFor(() => expect(listProfiles).toHaveBeenCalledTimes(2))
   })
 
   it('409 attached with nobody listed (they have just left): said as that', async () => {

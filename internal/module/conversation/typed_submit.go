@@ -19,6 +19,8 @@ type sessionSubmitRequest struct {
 	Text                 string `json:"text"`
 	ClientMsgID          string `json:"client_msg_id"`
 	ExpectedTmuxInstance string `json:"expected_tmux_instance"`
+	// Optional: the conversation the caller means. A pane that shows another one now is refused (owner_changed), nothing typed.
+	ExpectedSessionID string `json:"expected_session_id"`
 }
 
 // agentOwner is the resolved pane owner (an alias keeps the typed files short).
@@ -41,6 +43,9 @@ func (m *Module) handleSessionSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	case !tmux.ValidInstance(in.ExpectedTmuxInstance):
 		fail(w, http.StatusBadRequest, "bad_expected_tmux_instance")
+		return
+	case in.ExpectedSessionID != "" && !sessionIDRe.MatchString(in.ExpectedSessionID):
+		fail(w, http.StatusBadRequest, "bad_expected_session_id")
 		return
 	}
 	text, code := sanitizePrompt(in.Text) // the one sanitiser; a leading "/" or "!" is refused in both modes
@@ -72,6 +77,11 @@ func (m *Module) handleSessionSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	owner, ok := m.resolveClaudeOwner(w, r, td, scode)
 	if !ok {
+		return
+	}
+	// Once is enough: the owner is compared with itself again under the locks below.
+	if in.ExpectedSessionID != "" && in.ExpectedSessionID != owner.SessionID {
+		refuse(w, http.StatusConflict, "owner_changed")
 		return
 	}
 	// From here the message is followed (stage received); the handler's answer decides its last stage. A replay answered under

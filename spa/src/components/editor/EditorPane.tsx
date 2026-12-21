@@ -139,7 +139,7 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
     key, source, filePath, paneId, untitled, popover: renamePopover.controls, t,
   })
   const { handleRenameSubmit } = useEditorRenameFlow({
-    key, source, filePath, currentName,
+    key, source, filePath,
     renameMode: renamePopover.mode,
     saveUntitledBuffer,
     popover: renamePopover.controls,

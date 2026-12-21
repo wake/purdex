@@ -72,7 +72,7 @@ export function registerBuiltinFsBackends(caps: PlatformCapabilities): void {
       list: (path, opts) => getDaemon().list(path, opts),
       mkdir: (path, recursive) => getDaemon().mkdir(path, recursive),
       delete: (path, recursive) => getDaemon().delete(path, recursive),
-      rename: (from, to) => getDaemon().rename(from, to),
+      rename: (from, to, signal) => getDaemon().rename(from, to, signal),
       readWithMeta: (path, signal) => getDaemon().readWithMeta(path, signal),
       writeWithMeta: (path, bytes, opts) => getDaemon().writeWithMeta(path, bytes, opts),
     }

@@ -15,7 +15,7 @@ const t = (k: string) => useI18nStore.getState().t(k)
 const BIND = conversationBinding('h', 's')
 const f = (path: string, status: GitFile['status'], added: number | null = 1, removed: number | null = 0, more: Partial<GitFile> = {}): GitFile => ({ path, status, added, removed, ...more })
 const status = (over: Partial<GitStatus> = {}): GitStatus => ({ root: '/r', branch: 'feat', scope: 'uncommitted', rev: 'abcdef0123456789', base: 'origin/main', files: [], truncated: false, ...over })
-const mount = () => render(<ChangesPanel paneKey="p" binding={BIND} visible status="idle" turns={[]} />)
+const mount = () => render(<ChangesPanel paneKey="p" binding={BIND} visible status="idle" turns={[]} capabilities={undefined} />)
 const rows = () => screen.queryAllByTestId('change-row')
 
 beforeEach(() => { cleanup(); clearAllChanges(); gitStatus.mockReset(); gitFile.mockReset().mockReturnValue(new Promise(() => {})) })
