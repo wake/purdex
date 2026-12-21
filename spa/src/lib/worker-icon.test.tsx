@@ -67,11 +67,11 @@ describe('workerIcon — known-but-unlisted provider (opencode)', () => {
 
 describe('workerIcon — unknown provider', () => {
   it('→ Robot for mono and color', () => {
-    expect(workerIcon('gemini', 'mono', base)).toBe(ICON_MAP.Robot)
+    expect(workerIcon('zed', 'mono', base)).toBe(ICON_MAP.Robot)
     expect(workerIcon('', 'color', base)).toBe(ICON_MAP.Robot)
   })
   it('custom ignores the provider', () => {
-    expect(workerIcon('gemini', 'custom', { ...base, customIcon: 'Rocket' })).toBe(workerIcon('claude', 'custom', { ...base, customIcon: 'Rocket' }))
+    expect(workerIcon('zed', 'custom', { ...base, customIcon: 'Rocket' })).toBe(workerIcon('claude', 'custom', { ...base, customIcon: 'Rocket' }))
   })
 })
 
