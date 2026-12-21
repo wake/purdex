@@ -11,6 +11,7 @@ import { openInAppFile } from '../../lib/open-in-app-file'
 import { MonacoWrapper } from './MonacoWrapper'
 import { DiffView } from './DiffView'
 import { EditorToolbar } from './EditorToolbar'
+import { UnsupportedFileView } from './UnsupportedFileView'
 import { EditorStatusBar } from './EditorStatusBar'
 import { RenamePopover } from '../RenamePopover'
 import { findPane } from '../../lib/pane-tree'
@@ -130,7 +131,7 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
   const canSave = buffer && !readOnly ? (buffer.isDirty || (!!buffer.untitled && !buffer.lastStat)) : false
 
   const renamePopover = useRenamePopoverState(filePath)
-  const { activeLoadError, retryLoad } = useEditorPaneLoadState({
+  const { activeLoadError, unsupported, openReadOnly, retryLoad } = useEditorPaneLoadState({
     key, source, sourceId, filePath, untitled, isUntitled,
   })
   const { handleSave, saveUntitledBuffer, saveButtonRef } = useEditorSaveFlow({
@@ -241,6 +242,9 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
   }, [isActive, isUntitled, key, source])
 
   if (!buffer) {
+    if (unsupported) {
+      return <UnsupportedFileView source={source} filePath={filePath} size={unsupported.size} onOpenReadOnly={openReadOnly} />
+    }
     // Spec 1.2: a failed load renders an explicit, retryable error instead of an
     // empty editor. No buffer exists here, so there is nothing to save over the
     // real file.

@@ -24,3 +24,10 @@ export function encodeText(text: string, encoding: EditorEncoding): Uint8Array {
   out.set(body, 3)
   return out
 }
+
+const lenientDecoder = new TextDecoder('utf-8')
+
+/** Lossy UTF-8 (invalid bytes become U+FFFD) for the read-only view of a non-text file; the result must never be written back. */
+export function decodeLossy(bytes: Uint8Array): string {
+  return lenientDecoder.decode(bytes)
+}
