@@ -85,6 +85,13 @@ func TestDeviceAllowed_ExactSet(t *testing.T) {
 	assert.ElementsMatch(t, want, got)
 }
 
+// A device principal must never reach the filesystem API; guards routes added by later phases too.
+func TestDeviceAllowed_NoFsRoutes(t *testing.T) {
+	for pattern := range deviceAllowed {
+		assert.NotContains(t, pattern, "/api/fs", "device principals must not reach the fs API")
+	}
+}
+
 func mintAndUse(t *testing.T, c *core.Core, pairing, profile string) (id, token string) {
 	t.Helper()
 	mint := callWith(t, c, http.MethodPost, "/api/devices", "t", map[string]any{

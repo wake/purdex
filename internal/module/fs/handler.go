@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -49,10 +50,10 @@ func validatePath(path string) bool {
 	return filepath.IsAbs(filepath.Clean(path))
 }
 
-func jsonError(w http.ResponseWriter, msg string, code int) {
+func jsonError(w http.ResponseWriter, msg string, status int, code string) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(map[string]string{"error": msg, "code": code})
 }
 
 func jsonOK(w http.ResponseWriter, data any) {
@@ -62,30 +63,37 @@ func jsonOK(w http.ResponseWriter, data any) {
 
 // ── handlers ─────────────────────────────────────────────────────────────────
 
-// handleList reads a directory and returns its entries (hidden files skipped,
+// handleList reads a directory and returns its entries (hidden files skipped unless showHidden,
 // directories sorted first then alphabetically).
 func (m *FsModule) handleList(w http.ResponseWriter, r *http.Request) {
 	limitBody(w, r, maxBodySize)
-	path, err := decodePath(r)
-	if err != nil {
-		jsonError(w, "invalid request body", http.StatusBadRequest)
+	var req struct {
+		Path       string `json:"path"`
+		ShowHidden bool   `json:"showHidden"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		badBody(w, err)
 		return
 	}
-	path = filepath.Clean(path)
+	path := filepath.Clean(req.Path)
 	if !validatePath(path) {
-		jsonError(w, "path must be absolute", http.StatusBadRequest)
+		jsonError(w, "path must be absolute", http.StatusBadRequest, "invalid_request")
 		return
 	}
 
 	entries, err := os.ReadDir(path)
 	if err != nil {
-		jsonError(w, err.Error(), http.StatusNotFound)
+		if info, statErr := os.Stat(path); statErr == nil && !info.IsDir() {
+			jsonError(w, err.Error(), http.StatusBadRequest, "not_directory")
+			return
+		}
+		fsError(w, err)
 		return
 	}
 
 	result := make([]fileEntry, 0, len(entries))
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".") {
+		if !req.ShowHidden && strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
 		info, err := e.Info()
@@ -114,14 +122,22 @@ func (m *FsModule) handleList(w http.ResponseWriter, r *http.Request) {
 // handleRead returns the raw bytes of a file with Content-Type: application/octet-stream.
 func (m *FsModule) handleRead(w http.ResponseWriter, r *http.Request) {
 	limitBody(w, r, maxBodySize)
-	path, err := decodePath(r)
-	if err != nil {
-		jsonError(w, "invalid request body", http.StatusBadRequest)
+	var req struct {
+		Path string `json:"path"`
+		Head bool   `json:"head"` // first maxRead bytes, never too_large
+		Full bool   `json:"full"` // whole file streamed, no limit
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		badBody(w, err)
 		return
 	}
-	path = filepath.Clean(path)
+	path := filepath.Clean(req.Path)
 	if !validatePath(path) {
-		jsonError(w, "path must be absolute", http.StatusBadRequest)
+		jsonError(w, "path must be absolute", http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if req.Head && req.Full {
+		jsonError(w, "head and full are mutually exclusive", http.StatusBadRequest, "invalid_request")
 		return
 	}
 
@@ -130,32 +146,53 @@ func (m *FsModule) handleRead(w http.ResponseWriter, r *http.Request) {
 	// check below runs on the same fd, so there is no TOCTOU window.
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		jsonError(w, err.Error(), http.StatusNotFound)
+		fsError(w, err)
 		return
 	}
 	defer f.Close()
 
 	info, err := f.Stat()
 	if err != nil {
-		jsonError(w, err.Error(), http.StatusInternalServerError)
+		fsError(w, err)
 		return
 	}
 	if info.IsDir() {
-		jsonError(w, "path is a directory", http.StatusBadRequest)
+		jsonError(w, "path is a directory", http.StatusBadRequest, "is_directory")
 		return
 	}
 	if !info.Mode().IsRegular() {
-		jsonError(w, "path is not a regular file", http.StatusBadRequest)
+		jsonError(w, "path is not a regular file", http.StatusBadRequest, "not_regular")
 		return
 	}
-	if info.Size() > maxReadSize {
-		jsonError(w, "file too large (max 10 MB)", http.StatusRequestEntityTooLarge)
+	if !req.Head && !req.Full && info.Size() > m.maxRead {
+		jsonError(w, "file too large (max 10 MB)", http.StatusRequestEntityTooLarge, "too_large")
 		return
 	}
 
 	// Read via the open fd to avoid TOCTOU between stat and read.
+	if req.Full {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		// CopyN pins the body to the advertised length even if the file grows.
+		w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+		io.CopyN(w, f, info.Size())
+		return
+	}
+	// Buffered so a file that grew after stat is a clean 413 / error, not a
+	// 200 with a body cut mid-way.
+	data, over, err := readCapped(f, m.maxRead)
+	if err != nil {
+		fsError(w, err)
+		return
+	}
+	if over {
+		if !req.Head {
+			jsonError(w, "file too large (max 10 MB)", http.StatusRequestEntityTooLarge, "too_large")
+			return
+		}
+		data = data[:m.maxRead]
+	}
 	w.Header().Set("Content-Type", "application/octet-stream")
-	io.Copy(w, io.LimitReader(f, maxReadSize+1))
+	w.Write(data)
 }
 
 // handleWrite decodes base64 content and writes it to a file,
@@ -167,27 +204,59 @@ func (m *FsModule) handleWrite(w http.ResponseWriter, r *http.Request) {
 		Content string `json:"content"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		jsonError(w, "invalid request body", http.StatusBadRequest)
+		badBody(w, err)
 		return
 	}
 	req.Path = filepath.Clean(req.Path)
 	if !validatePath(req.Path) {
-		jsonError(w, "path must be absolute", http.StatusBadRequest)
+		jsonError(w, "path must be absolute", http.StatusBadRequest, "invalid_request")
 		return
 	}
 
 	data, err := base64.StdEncoding.DecodeString(req.Content)
 	if err != nil {
-		jsonError(w, "content must be base64 encoded", http.StatusBadRequest)
+		jsonError(w, "content must be base64 encoded", http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if int64(len(data)) > m.maxRead {
+		jsonError(w, "content too large (max 10 MB)", http.StatusRequestEntityTooLarge, "too_large")
 		return
 	}
 
 	if err := os.MkdirAll(filepath.Dir(req.Path), 0o755); err != nil {
-		jsonError(w, err.Error(), http.StatusInternalServerError)
+		fsError(w, err)
 		return
 	}
-	if err := os.WriteFile(req.Path, data, 0o644); err != nil {
-		jsonError(w, err.Error(), http.StatusInternalServerError)
+	// O_NONBLOCK keeps a write-open of a FIFO from blocking; no O_TRUNC so
+	// nothing is destroyed before the type check on the same fd.
+	f, err := os.OpenFile(req.Path, os.O_WRONLY|os.O_CREATE|syscall.O_NONBLOCK, 0o644)
+	if err != nil {
+		fsError(w, err)
+		return
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		fsError(w, err)
+		return
+	}
+	if !info.Mode().IsRegular() {
+		f.Close()
+		jsonError(w, "path is not a regular file", http.StatusBadRequest, "not_regular")
+		return
+	}
+	if err := f.Truncate(0); err != nil {
+		f.Close()
+		fsError(w, err)
+		return
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		fsError(w, err)
+		return
+	}
+	if err := f.Close(); err != nil {
+		fsError(w, err)
 		return
 	}
 
@@ -199,18 +268,18 @@ func (m *FsModule) handleStat(w http.ResponseWriter, r *http.Request) {
 	limitBody(w, r, maxBodySize)
 	path, err := decodePath(r)
 	if err != nil {
-		jsonError(w, "invalid request body", http.StatusBadRequest)
+		badBody(w, err)
 		return
 	}
 	path = filepath.Clean(path)
 	if !validatePath(path) {
-		jsonError(w, "path must be absolute", http.StatusBadRequest)
+		jsonError(w, "path must be absolute", http.StatusBadRequest, "invalid_request")
 		return
 	}
 
 	info, err := os.Stat(path)
 	if err != nil {
-		jsonError(w, err.Error(), http.StatusNotFound)
+		fsError(w, err)
 		return
 	}
 
@@ -230,12 +299,12 @@ func (m *FsModule) handleMkdir(w http.ResponseWriter, r *http.Request) {
 		Recursive bool   `json:"recursive"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		jsonError(w, "invalid request body", http.StatusBadRequest)
+		badBody(w, err)
 		return
 	}
 	req.Path = filepath.Clean(req.Path)
 	if !validatePath(req.Path) {
-		jsonError(w, "path must be absolute", http.StatusBadRequest)
+		jsonError(w, "path must be absolute", http.StatusBadRequest, "invalid_request")
 		return
 	}
 
@@ -246,7 +315,7 @@ func (m *FsModule) handleMkdir(w http.ResponseWriter, r *http.Request) {
 		err = os.Mkdir(req.Path, 0o755)
 	}
 	if err != nil {
-		jsonError(w, err.Error(), http.StatusInternalServerError)
+		fsError(w, err)
 		return
 	}
 
@@ -261,19 +330,19 @@ func (m *FsModule) handleDelete(w http.ResponseWriter, r *http.Request) {
 		Recursive bool   `json:"recursive"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		jsonError(w, "invalid request body", http.StatusBadRequest)
+		badBody(w, err)
 		return
 	}
 	req.Path = filepath.Clean(req.Path)
 	if !validatePath(req.Path) {
-		jsonError(w, "path must be absolute", http.StatusBadRequest)
+		jsonError(w, "path must be absolute", http.StatusBadRequest, "invalid_request")
 		return
 	}
 
 	// Reject recursive delete on shallow paths (depth < 3) to prevent catastrophic mistakes.
 	// e.g. /, /Users, /Users/wake are rejected; /Users/wake/projects is allowed.
 	if req.Recursive && strings.Count(req.Path, string(filepath.Separator)) < 3 {
-		jsonError(w, "recursive delete rejected: path too shallow", http.StatusForbidden)
+		jsonError(w, "recursive delete rejected: path too shallow", http.StatusForbidden, "permission_denied")
 		return
 	}
 
@@ -284,7 +353,7 @@ func (m *FsModule) handleDelete(w http.ResponseWriter, r *http.Request) {
 		err = os.Remove(req.Path)
 	}
 	if err != nil {
-		jsonError(w, err.Error(), http.StatusInternalServerError)
+		fsError(w, err)
 		return
 	}
 
@@ -299,20 +368,26 @@ func (m *FsModule) handleRename(w http.ResponseWriter, r *http.Request) {
 		To   string `json:"to"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		jsonError(w, "invalid request body", http.StatusBadRequest)
+		badBody(w, err)
 		return
 	}
 	req.From = filepath.Clean(req.From)
 	req.To = filepath.Clean(req.To)
 	if !validatePath(req.From) || !validatePath(req.To) {
-		jsonError(w, "paths must be absolute", http.StatusBadRequest)
+		jsonError(w, "paths must be absolute", http.StatusBadRequest, "invalid_request")
 		return
 	}
 
 	if err := os.Rename(req.From, req.To); err != nil {
-		jsonError(w, err.Error(), http.StatusInternalServerError)
+		fsError(w, err)
 		return
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// readCapped reads at most limit+1 bytes; over reports that r held more than limit.
+func readCapped(r io.Reader, limit int64) (data []byte, over bool, err error) {
+	data, err = io.ReadAll(io.LimitReader(r, limit+1))
+	return data, int64(len(data)) > limit, err
 }

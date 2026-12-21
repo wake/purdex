@@ -52,29 +52,29 @@ type httpSearchFilters struct {
 // 501 — daemon lacks a workspace registry; this is layer-3 follow-up.
 func (m *FsModule) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		jsonError(w, "method not allowed", http.StatusMethodNotAllowed)
+		jsonError(w, "method not allowed", http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
 	limitBody(w, r, maxBodySize)
 
 	var body httpSearchRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		jsonError(w, "invalid body: "+err.Error(), http.StatusBadRequest)
+		jsonError(w, "invalid body: "+err.Error(), http.StatusBadRequest, "invalid_request")
 		return
 	}
 	if body.Mode == "" {
 		body.Mode = "basename"
 	}
 	if body.Mode != "basename" {
-		jsonError(w, "unsupported mode: "+body.Mode, http.StatusBadRequest)
+		jsonError(w, "unsupported mode: "+body.Mode, http.StatusBadRequest, "invalid_request")
 		return
 	}
 	if body.Query.Basename == "" {
-		jsonError(w, "query.basename required", http.StatusBadRequest)
+		jsonError(w, "query.basename required", http.StatusBadRequest, "invalid_request")
 		return
 	}
 	if len(body.Roots) == 0 {
-		jsonError(w, "roots required", http.StatusBadRequest)
+		jsonError(w, "roots required", http.StatusBadRequest, "invalid_request")
 		return
 	}
 
@@ -90,7 +90,11 @@ func (m *FsModule) handleSearch(w http.ResponseWriter, r *http.Request) {
 
 	roots, status, err := m.resolveCapabilityRoots(ctx, body.Roots)
 	if err != nil {
-		jsonError(w, err.Error(), status)
+		code := "invalid_request"
+		if status == http.StatusNotImplemented {
+			code = "not_implemented"
+		}
+		jsonError(w, err.Error(), status, code)
 		return
 	}
 
@@ -112,11 +116,11 @@ func (m *FsModule) handleSearch(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := Search(ctx, req)
 	if errors.Is(err, ErrGitignoreParse) {
-		jsonError(w, "gitignore parse failure", http.StatusBadRequest)
+		jsonError(w, "gitignore parse failure", http.StatusBadRequest, "invalid_request")
 		return
 	}
 	if err != nil {
-		jsonError(w, err.Error(), http.StatusBadRequest)
+		jsonError(w, err.Error(), http.StatusBadRequest, "invalid_request")
 		return
 	}
 	jsonOK(w, resp)

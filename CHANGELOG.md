@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.0.0-alpha.790] - 2026-12-21
+
+> **deck 看得到工具之間的進度說明了；對話裡的連結點擊比照終端機。** 改了 daemon 與 SPA：部署新 binary、重啟兩台，**不用跑 `pdx setup`**（mod 沒改）；SPA 有改，要打包 Mac App。wwd 沒改，不重裝。依賴沒變，沒有 schema 變更，也沒有新設定。
+
+### Fixed
+
+- **進度說明顯示成回覆文字（#4021）**：Claude Code 在 `thinkingDisplay: "updates"` 的列上，把工具之間的進度說明寫成帶文字的 `thinking` 區塊，Purdex 一律當成思考：deck 預設收合、聊天檢視完全不顯示。現在這類區塊產出 `agent_text`，並帶新的選填欄位 `progress: true`；其餘 thinking 照舊。主對話、subagent、Nexen worker 的對話一併適用。聊天檢視會多出這些氣泡，原本連成一列的工具步驟會被它們切開。
+- **對話裡的連結不再開成 App 的子視窗（#4021）**：一般點擊（含中鍵）開在相鄰的瀏覽器分頁，Shift 或 Cmd 點擊開系統預設瀏覽器；只處理 http(s)，其餘連結點了不做事。
+
+### Added
+
+- **終端機的網址支援 Cmd+click 開系統預設瀏覽器（#4021）**：與 Shift+click 相同。deck 與終端機共用同一條規則（`spa/src/lib/link-open.ts`）。
+
+### Changed
+
+- **對話契約：`agent_text` 多一個選填欄位 `progress`**：只增不改，`false` 不輸出；`testdata/conversation/v1` 的既有案例沒有變動。iOS 不必改，會把它當成一般回覆文字顯示。
+- **回合摘要、recap 與對話檔略過 `progress` 項目**：「這一輪的結語」仍然只看一般的回覆文字，行為與上一版相同。
+
+### Follow-up
+
+- Electron 主視窗層沒有擋「頁面自己導航／開新視窗」，這次只在連結元件上攔；`PersonaCredits.tsx` 的 `target="_blank"` 與 `BrowserPane.tsx` 的 `window.open` 不在這次範圍。
+
 ## [1.0.0-alpha.789] - 2026-12-16
 
 > **內嵌的 Nexen 升到 v0.23.0：送訊息可以帶冪等鍵，執行轉成閒置時會發事件。** 這是替 Aigora v2 的「頻道 agent」連接器準備的，Purdex 自己的畫面沒有可見的變化。改了 daemon 與 SPA：部署新 binary、重啟兩台，**不用跑 `pdx setup`**（mod 沒改）。SPA 只多一行事件白名單，下次打包 Mac App 時帶上即可，不必為這版單獨打包。wwd 沒改，不重裝。依賴：Nexen v0.22.1 → v0.23.0；Nexen 的 DB schema 仍是 v6，新表在啟動時自動補建，不必刪 DB，也沒有新設定。
