@@ -3,8 +3,12 @@
 // `HostQuotaSegments` is a worker pane's. The limits come from `QuotaSegments`: the host daemon's readings (`useHostQuota`), a ring pair
 // when only Claude is logged in, one tag per provider when there are more. All draw through `UsageSegment`, so a
 // percentage looks the same wherever it comes from. Hidden when there is nothing to show.
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { UsageSegment } from './UsageSegment'
+import { QuotaPanel } from './QuotaPanel'
+import { useNow } from '../../hooks/useNow'
+import { keepFocus } from '../../lib/keep-focus'
+import { PROVIDER_AGENT, PROVIDER_NAME, stateText, type T } from '../../lib/quota/text'
 import { useAgentStore } from '../../stores/useAgentStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { useUISettingsStore } from '../../stores/useUISettingsStore'
@@ -17,18 +21,6 @@ import {
   type UsageWindow,
 } from '../../lib/usage-display'
 import { Brain, CalendarBlank, Clock, Gauge } from '@phosphor-icons/react'
-
-/** Re-renders the caller every `ms` so "resets in" ages without a new snapshot arriving. */
-function useNow(ms = 30_000): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), ms)
-    return () => clearInterval(id)
-  }, [ms])
-  return now
-}
-
-type T = (key: string, params?: Record<string, string | number>) => string
 
 function windowTitle(t: T, nameKey: string, w: UsageWindow, now: number, name = ''): string {
   const parts = [t(nameKey, { left: remainingPct(w.pct), pct: usedPct(w.pct), name })]
@@ -96,17 +88,13 @@ function LimitSegments({ fiveHour: fiveHourIn, sevenDay: sevenDayIn, now: nowIn,
 /** What the bottom bar does on a narrow window (the limit rings drop out); a status row keeps them (its text gives way instead). */
 const BAR_NARROW = 'max-[700px]:hidden'
 
-const PROVIDER_NAME: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', grok: 'Grok' }
-// A provider's usage is read under the agent type its icon is registered by.
-const PROVIDER_AGENT: Record<string, string> = { claude: 'cc', codex: 'codex' }
 const WINDOW_KEY: Record<string, string> = { '5h': 'status.usage.five_hour', '7d': 'status.usage.seven_day', '30d': 'status.quota.window_30d' }
-
-const STATE_WORDS = new Set(['login_expired', 'login_unreadable', 'rate_limited'])
 
 /** What went wrong with the last look, if anything, and when the numbers were read. */
 function readingNote(t: T, r: QuotaReading, now: number): string[] {
   const lines: string[] = []
-  if (r.state !== 'ok' && r.state !== 'api_key') lines.push(t(`status.quota.state.${STATE_WORDS.has(r.state) ? r.state : 'error'}`))
+  const state = stateText(t, r.state)
+  if (state) lines.push(state)
   if (r.at) lines.push(t('status.quota.read_at', { time: formatHandoffTime(r.at, now) }))
   return lines
 }
@@ -149,6 +137,29 @@ function useShownQuota(hostId: string): QuotaReading[] {
   return useMemo(() => (readings ? byProvider(readings) : []), [readings])
 }
 
+/** The limits as one button: it opens the list of every account on every connected host. Looks as the bare segments did. */
+function QuotaButton({ className, children }: { className: string; children: ReactNode }) {
+  const ref = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button
+        ref={ref}
+        type="button"
+        data-testid="status-quota-button"
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        onMouseDown={keepFocus}
+        onClick={() => setOpen((o) => !o)}
+        className={`flex shrink-0 items-center gap-2 rounded cursor-pointer hover:bg-surface-hover ${className}`}
+      >
+        {children}
+      </button>
+      {open && <QuotaPanel anchorRef={ref} onClose={() => setOpen(false)} />}
+    </>
+  )
+}
+
 /**
  * The limits of one host. The host daemon's readings when it has any: Claude alone as the 5h / weekly ring pair, two providers or
  * more as one tag each. Without them (an older daemon, nothing read yet) `fallback`, the statusLine's own 5h / 7d.
@@ -163,9 +174,9 @@ function QuotaSegments({ hostId, fallback, keep }: { hostId: string; fallback: {
   if (shown.length === 0) return fallback ? <LimitSegments {...fallback} now={tick} idPrefix="status-seg-usage" narrow={narrow} /> : null
   if (shown.length === 1 && shown[0].provider === 'claude') {
     const of = (kind: string) => { const w = shown[0].windows.find((x) => x.kind === kind); return w ? viewOf(w, 0) : null }
-    return <LimitSegments fiveHour={of('5h')} sevenDay={of('7d')} now={now} idPrefix="status-seg-usage" narrow={narrow} note={readingNote(t, shown[0], now)} />
+    return <QuotaButton className={narrow}><LimitSegments fiveHour={of('5h')} sevenDay={of('7d')} now={now} idPrefix="status-seg-usage" narrow={narrow} note={readingNote(t, shown[0], now)} /></QuotaButton>
   }
-  return <>{shown.map((r) => <QuotaTag key={r.provider} reading={r} now={now} keep={keep} />)}</>
+  return <QuotaButton className={narrow}>{shown.map((r) => <QuotaTag key={r.provider} reading={r} now={now} keep={keep} />)}</QuotaButton>
 }
 
 /**

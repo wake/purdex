@@ -22,7 +22,7 @@ function shownPct(used: number, mode: UsageMode): number {
 }
 
 /** From 12 o'clock: a `used` ring's bright arc grows counterclockwise; a `remaining` ring's runs clockwise (so it shrinks counterclockwise). Colour always follows `usageTone` of the USED share. */
-function Ring({ used, mode }: { used: number; mode: UsageMode }) {
+export function Ring({ used, mode }: { used: number; mode: UsageMode }) {
   const { sharePct: shown, direction, tone } = ringGeometry(used, mode)
   return (
     <svg width={RING_SIZE} height={RING_SIZE} viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`} aria-hidden="true" className="shrink-0">
