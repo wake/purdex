@@ -195,7 +195,7 @@ export interface SupportsSafeWrite {
 
 ```ts
 type EditorConflict =
-  | { kind: 'changed'; disk: { text: string; encoding: EditorEncoding; meta: FileMeta } | null; dismissed: boolean }  // null：磁碟上那份不是文字或太大
+  | { kind: 'changed'; meta: FileMeta; disk: { text: string; encoding: EditorEncoding } | null; dismissed: boolean; comparing: boolean }  // meta：橫幅看到的那一版，「覆寫」的前置條件；disk 為 null：那份不是文字或太大
   | { kind: 'deleted'; dismissed: boolean }
 ```
 

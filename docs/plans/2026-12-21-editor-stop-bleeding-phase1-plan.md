@@ -74,6 +74,13 @@ daemon 自己把父目錄改名、同時又在寫裡面的檔案：不另加父�
 
 ## PR 1b2：SPA 對帳與橫幅
 
+拆兩張。**1b2a**：對帳、store、橫幅與四顆按鈕、換掉 `EditorPane` 的外部變更 effect。**1b2b**：⌘S 與未命名檔第一次存檔送條件、`lastSent`、晚到的改名、B9。先有橫幅才擋存檔，否則使用者無路可走。
+
+- 寫入條件收成一個函式 `guardedWrite(backend, path, bytes, expected)`，`expected` 是 `FileMeta` 或 `'missing'`：後端有能力且有 `sha256` → 送 `expect`；否則先 stat 比對，不同就丟同樣的 `changed`／`missing`。1b2a 的「覆寫」「存回磁碟」與 1b2b 的 ⌘S 共用。
+- 每次 `await` 之後都重讀 buffer：期間使用者可能又打字、改名或關閉。
+- 「保留我的」記在 `conflict.dismissed`；同一版磁碟內容不再跳，磁碟又變一次才再跳。
+- 比較的開關放在 `conflict.comparing`（元件內的狀態切分頁就沒了）。
+
 - `lib/editor-reconcile.ts`：`reconcileWithDisk(key)`，照 spec 六步。分成兩層：對外的入口排進隊伍；**核心不排隊**，給已經在隊伍裡的存檔收到 409 時直接呼叫，否則會等自己而卡死。已有一個在排的對帳就不再加。
 - store 加 `conflict` 與 `lastSent`（逾時未決的內容）。
 - 存檔送 `expect`；基準沒有 `sha256` 時照 spec 先 stat 比對。未命名檔第一次存檔送 `{ missing: true }`。
