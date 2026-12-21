@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useEditorStore } from '../stores/useEditorStore'
 import { useUndoToast } from '../stores/useUndoToast'
 import type { DraftBox, EditorDraft } from './editor-drafts'
-import { dropEditorDraft, flushEditorDrafts, startEditorDrafts, takeEditorDraft } from './editor-draft-sync'
+import { dropEditorDraft, flushEditorDrafts, handOverEditorDrafts, startEditorDrafts, takeBackEditorDrafts, takeEditorDraft } from './editor-draft-sync'
 
 const K = 'k1'
 const stat = { size: 1, mtime: 1 }
@@ -12,17 +12,22 @@ const buf = () => store().buffers[K]
 let calls: string[]
 let puts: Array<Omit<EditorDraft, 'at'>>
 let putImpl: () => Promise<void>
+let handOverImpl: () => Promise<void>
+let handedOver: Array<Omit<EditorDraft, 'at'>>
+let taken: Array<{ key: string; accepted: boolean | undefined }>
 let box: DraftBox
 let stop: (() => void) | undefined
 
 beforeEach(() => {
   vi.useFakeTimers()
-  calls = []; puts = []
+  calls = []; puts = []; handedOver = []; taken = []
   putImpl = async () => {}
+  handOverImpl = async () => {}
   box = {
     put: async (d) => { calls.push(`put:${d.key}`); puts.push(d); return putImpl() },
     remove: async (k) => { calls.push(`remove:${k}`) },
-    take: async () => undefined,
+    take: async (key, accept) => { taken.push({ key, accepted: accept?.({} as EditorDraft) }); return undefined },
+    handOver: async (d) => { handedOver.push(d); return handOverImpl() },
     close: vi.fn(),
   }
   store().clearAllBuffers()
@@ -153,5 +158,36 @@ describe('editor draft sync', () => {
     stop!(); stop = undefined
     expect(takeEditorDraft(K, () => true)).toBeUndefined()
     expect(() => dropEditorDraft(K)).not.toThrow()
+  })
+
+  it('handing over: the buffer as it is now goes, the waiting write is cancelled, a clean key is skipped', async () => {
+    store().openBuffer('k2', 'x', { language: 'plaintext' }, stat)
+    store().updateContent(K, 'typed')
+    await handOverEditorDrafts([K, 'k2', 'gone'])
+    expect(handedOver).toEqual([{ key: K, content: 'typed', savedContent: 'base', encoding: 'utf8', lastStat: stat }])
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(puts).toEqual([])
+  })
+
+  it('handing over nothing is an already finished promise', async () => {
+    await expect(handOverEditorDrafts([])).resolves.toBeUndefined()
+    expect(handedOver).toEqual([])
+  })
+
+  it('one hand-over failing rejects', async () => {
+    store().updateContent(K, 'typed')
+    handOverImpl = () => Promise.reject(new Error('full'))
+    await expect(handOverEditorDrafts([K])).rejects.toThrow('full')
+  })
+
+  it('taking back asks the box for every key and accepts', async () => {
+    takeBackEditorDrafts([K, 'k2'])
+    expect(taken).toEqual([{ key: K, accepted: true }, { key: 'k2', accepted: true }])
+  })
+
+  it('before start: hand-over answers undefined synchronously and taking back does nothing', () => {
+    stop!(); stop = undefined
+    expect(handOverEditorDrafts([K])).toBeUndefined()
+    expect(() => takeBackEditorDrafts([K])).not.toThrow()
   })
 })
