@@ -151,6 +151,12 @@ export function useEditorSaveFlow({
       showSaveToast('editor.save.unchanged')
       return
     }
+    // A conflict only ever sits on a buffer of a real file (reconcile skips untitled and read-only), so this is no untitled case.
+    // Saving is not an answer to it: the banner asks again instead of writing over the disk.
+    if (buf.conflict) {
+      useEditorStore.getState().setConflict(key, { ...buf.conflict, dismissed: false })
+      return
+    }
     if (buf.untitled) {
       if (!buf.untitled.hasBeenRenamed) {
         // Opening the name popover is not a save outcome — no toast here; the

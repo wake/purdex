@@ -280,3 +280,18 @@ describe('TiptapEditor markdown round-trip (real editor)', () => {
     })
   })
 })
+
+describe('TiptapEditor external content swap (real editor)', () => {
+  it('undo returns to what was there before setContent replaced it', () => {
+    const editor = new Editor({ extensions: tiptapExtensions, content: 'mine', contentType: 'markdown' })
+    try {
+      // The same call TiptapEditor makes when the buffer's content is replaced from outside (reload from disk).
+      editor.commands.setContent('theirs', { emitUpdate: false, contentType: 'markdown' })
+      expect(editor.getMarkdown()).toBe('theirs')
+      editor.commands.undo()
+      expect(editor.getMarkdown()).toBe('mine')
+    } finally {
+      editor.destroy()
+    }
+  })
+})

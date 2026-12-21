@@ -11,6 +11,7 @@ import { openInAppFile } from '../../lib/open-in-app-file'
 import { MonacoWrapper } from './MonacoWrapper'
 import { DiffView } from './DiffView'
 import { EditorToolbar } from './EditorToolbar'
+import { EditorConflictBanner } from './EditorConflictBanner'
 import { UnsupportedFileView } from './UnsupportedFileView'
 import { EditorStatusBar } from './EditorStatusBar'
 import { RenamePopover } from '../RenamePopover'
@@ -26,6 +27,7 @@ import { useRenamePopoverState } from './hooks/useRenamePopoverState'
 import { loadable } from './loadable'
 import { useEditorPaneLoadState } from './hooks/useEditorPaneLoadState'
 import { useEditorSaveFlow } from './hooks/useEditorSaveFlow'
+import { useEditorConflictFlow } from './hooks/useEditorConflictFlow'
 import { useEditorRenameFlow } from './hooks/useEditorRenameFlow'
 import { useLiveModeGate } from './hooks/useLiveModeGate'
 import { normalizeSerializedMarkdown } from '../../lib/markdown/normalize-serialized'
@@ -123,6 +125,8 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
     ? liveModeGate.reason
     : undefined
   const showDiff = alignedPaneState?.showDiff ?? false
+  // Comparing wins over the saved-vs-mine diff: the banner's button asked for it last.
+  const conflictDisk = buffer?.conflict?.kind === 'changed' && buffer.conflict.comparing ? buffer.conflict.disk : null
   // Spec 1.3: a missing `lastStat` alone does NOT make a buffer savable. Only a
   // never-saved *untitled* buffer needs that escape hatch (it has no file behind
   // it yet, so there is nothing to compare against). A loaded file whose stat is
@@ -137,6 +141,7 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
   const { handleSave, saveUntitledBuffer, saveButtonRef } = useEditorSaveFlow({
     key, source, filePath, paneId, untitled, popover: renamePopover.controls, t,
   })
+  const conflictFlow = useEditorConflictFlow({ key, source, filePath, t })
   const { handleRenameSubmit } = useEditorRenameFlow({
     key, source, filePath,
     renameMode: renamePopover.mode,
@@ -284,8 +289,17 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
           if (useEditorStore.getState().buffers[key]?.content === agreed) discardUnreferenced(lost)
         }}
       />
+      <EditorConflictBanner
+        conflict={buffer.conflict}
+        onReload={conflictFlow.reload}
+        onKeep={conflictFlow.keepMine}
+        onCompare={conflictFlow.toggleCompare}
+        onOverwrite={conflictFlow.overwrite}
+      />
       <div className="flex-1 min-h-0 overflow-hidden">
-        {showDiff ? (
+        {conflictDisk ? (
+          <DiffView original={conflictDisk.text} modified={buffer.content} language={buffer.language} />
+        ) : showDiff ? (
           <DiffView
             original={buffer.savedContent}
             modified={buffer.content}
