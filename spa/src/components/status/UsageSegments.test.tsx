@@ -243,7 +243,7 @@ describe('the host daemon\'s quota', () => {
     await daemon([claude({ windows: [win('5h', 41, NOW + 90 * 60_000)] })])
     render(<HostQuotaSegments hostId="h1" />)
     await act(async () => {})
-    expect(hostFetch).toHaveBeenCalledWith('h1', '/api/quota')
+    expect(hostFetch).toHaveBeenCalledWith('h1', '/api/quota', expect.anything())
     const five = screen.getByTestId('status-seg-usage-five-hour')
     expect(five.textContent).toBe('59%')
     expect(five.title).toContain('resets in 1h30m')
