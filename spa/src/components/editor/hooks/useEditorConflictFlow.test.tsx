@@ -118,6 +118,22 @@ describe('useEditorConflictFlow', () => {
     expect(conflict()?.writing).toBeFalsy()
   })
 
+  it('an overwrite that lands after the buffer was closed and opened again leaves the new buffer alone', async () => {
+    const { disk, hook } = await setup()
+    let release!: () => void
+    disk.hooks.write = () => new Promise<void>((r) => { release = r })
+    let first!: Promise<unknown>
+    act(() => { first = hook.result.current.overwrite() })
+    act(() => {
+      useEditorStore.getState().closeBuffer(key)
+      useEditorStore.getState().openBuffer(key, 'opened again', { language: 'plaintext' }, { mtime: 99, size: 12 })
+    })
+    await act(async () => { release(); await first })
+    expect(disk.text(P), 'the write was asked for and is on disk').toBe('mine')
+    expect(buf()).toMatchObject({ content: 'opened again', savedContent: 'opened again', isDirty: false, lastStat: { mtime: 99, size: 12 } })
+    expect(useUndoToast.getState().toast).toBeNull()
+  })
+
   it('with no conflict any more, overwrite does nothing', async () => {
     const { disk, hook } = await setup()
     act(() => useEditorStore.getState().setConflict(key, null))

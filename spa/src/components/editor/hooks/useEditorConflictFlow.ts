@@ -70,8 +70,10 @@ export function useEditorConflictFlow({ key, source, filePath, paneId, t }: Edit
       return
     }
     usePlaceholderFilesStore.getState().unregister(source, ctx.filePath)
-    useEditorStore.getState().markSaved(ctx.key, newStat, buf.content)
     recordRecentFile({ kind: 'editor', source, filePath: ctx.filePath })
+    // Closed and opened again meanwhile: that buffer was loaded on its own, and its next look at the disk settles it against this write.
+    if (useEditorStore.getState().buffers[ctx.key]?.modelId !== buf.modelId) return
+    useEditorStore.getState().markSaved(ctx.key, newStat, buf.content)
     useEditorStore.getState().setShowDiff(paneId, false)
     toast('editor.save.saved', { name: fileName(ctx.filePath) })
   }, [paneId, source, t])
