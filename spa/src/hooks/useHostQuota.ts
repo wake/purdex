@@ -10,6 +10,7 @@ import { useNexHostStore } from '../stores/useNexHostStore'
 
 const QUOTA_CAPABILITY = 'quota.v1'
 export const QUOTA_REFRESH_MS = 10 * 60 * 1000
+export const QUOTA_RETRY_MS = 60 * 1000
 
 // again: a request is on its way and another is owed after it (1 = plain, 2 = with ?refresh=1).
 interface Entry { key: string; readings: QuotaReading[] | null; at: number; stale: boolean; inflight: 'plain' | 'refresh' | null; again: 0 | 1 | 2; subs: Set<() => void>; timer: ReturnType<typeof setTimeout> | null }
@@ -35,6 +36,7 @@ function fire(hostId: string, e: Entry, refresh: boolean): void {
   if (!host) return
   const key = connectionKey(host)
   let dropped = false
+  let failed = false
   e.key = key
   e.inflight = refresh ? 'refresh' : 'plain'
   e.stale = false
@@ -49,12 +51,12 @@ function fire(hostId: string, e: Entry, refresh: boolean): void {
       if (!now || connectionKey(now) !== key) { dropped = true; return } // the host was re-pointed: that answer is another daemon's
       e.readings = 'none' in got ? null : got.readings
     })
-    .catch(() => {}) // keeps the old readings; no error surface
+    .catch(() => { failed = true }) // keeps the old readings; no error surface
     .finally(() => {
       const again = e.again
       e.inflight = null
       e.again = 0
-      e.at = dropped ? 0 : Date.now()
+      e.at = dropped ? 0 : failed ? Date.now() - QUOTA_REFRESH_MS + QUOTA_RETRY_MS : Date.now()
       emit(e)
       if ((again || dropped) && e.subs.size > 0) fire(hostId, e, again === 2)
       else arm(hostId, e)
@@ -71,12 +73,12 @@ function ensureFresh(hostId: string, e: Entry, refresh: boolean): void {
   else arm(hostId, e)
 }
 
-/** `quota.changed` from `hostId`: read again, or only mark the readings old when nobody is reading them. */
+/** `quota.changed` from `hostId`: read again, or only mark the readings old while nobody reads them or the page is hidden. */
 export function quotaChanged(hostId: string): void {
   const e = entryOf(hostId)
-  if (e.subs.size === 0) e.stale = true
+  if (e.subs.size === 0 || (!visible() && !e.inflight)) e.stale = true
   else if (e.inflight) e.again = Math.max(e.again, 1) as 1 | 2
-  else if (visible()) fire(hostId, e, false)
+  else fire(hostId, e, false)
 }
 
 /** `refresh: true` is the list's: its first request is `?refresh=1` (the daemon asks the provider early). */
@@ -99,7 +101,7 @@ export function subscribeHostQuota(hostId: string, cb: () => void, opts: { refre
 
 function onVisible(): void {
   if (!visible()) return
-  for (const [hostId, e] of entries) if (e.subs.size > 0 && !e.inflight && Date.now() - e.at >= QUOTA_REFRESH_MS) fire(hostId, e, false)
+  for (const [hostId, e] of entries) if (e.subs.size > 0 && !e.inflight && (e.stale || Date.now() - e.at >= QUOTA_REFRESH_MS)) fire(hostId, e, false)
 }
 
 /** Tests only: module state outlives a test. */

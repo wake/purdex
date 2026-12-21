@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
-import { clearHostQuotaState, quotaChanged, subscribeHostQuota, useHostQuota, QUOTA_REFRESH_MS } from './useHostQuota'
+import { clearHostQuotaState, quotaChanged, subscribeHostQuota, useHostQuota, QUOTA_REFRESH_MS, QUOTA_RETRY_MS } from './useHostQuota'
 import { useHostStore } from '../stores/useHostStore'
 import { useNexHostStore } from '../stores/useNexHostStore'
 import * as hostApi from '../lib/host-api'
@@ -128,5 +128,23 @@ describe('useHostQuota', () => {
     hostFetch.mockResolvedValueOnce(new Response('', { status: 404 }))
     act(() => quotaChanged(H)); await flush()
     expect(result.current).toBeNull()
+  })
+
+  it('a failed read is tried again after a minute, not after the whole period', async () => {
+    hostFetch.mockImplementationOnce(async () => new Response('', { status: 502 }))
+    const { result } = renderHook(() => useHostQuota(H)); await flush()
+    expect(result.current).toBeNull()
+    await act(async () => { await vi.advanceTimersByTimeAsync(QUOTA_RETRY_MS - 1000) })
+    expect(hostFetch).toHaveBeenCalledTimes(1)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(hostFetch).toHaveBeenCalledTimes(2); expect(pct(result.current)).toBe(10)
+  })
+
+  it('a notice that arrives while the page is hidden is read when it is visible again', async () => {
+    renderHook(() => useHostQuota(H)); await flush()
+    act(() => { setVisibility('hidden'); quotaChanged(H) }); await flush()
+    expect(hostFetch).toHaveBeenCalledTimes(1)
+    act(() => setVisibility('visible')); await flush()
+    expect(hostFetch).toHaveBeenCalledTimes(2)
   })
 })

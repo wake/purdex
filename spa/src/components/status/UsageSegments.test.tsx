@@ -285,13 +285,13 @@ describe('the host daemon\'s quota', () => {
   })
 
   it('the tightest window moves on when its reset passes; once all have passed the tag stays, at 100% left, with no countdown', async () => {
-    await daemon([claude({ windows: [win('5h', 95, NOW + 60_000), win('7d', 40, NOW + 86_400_000)] }), codex()])
+    await daemon([claude({ windows: [win('5h', 95, NOW + 60_000), win('7d', 40, NOW + 3 * 3_600_000)] }), codex()])
     render(<HostQuotaSegments hostId="h1" />)
     await act(async () => {})
     expect(text(tag('claude'))).toBe('5%1m')
     await act(async () => { await vi.advanceTimersByTimeAsync(2 * 60_000) })
-    expect(text(tag('claude'))).toBe('60%23h58m')
-    await act(async () => { await vi.advanceTimersByTimeAsync(2 * 86_400_000) })
+    expect(text(tag('claude'))).toBe('60%2h58m')
+    await act(async () => { await vi.advanceTimersByTimeAsync(3 * 3_600_000) })
     expect(text(tag('claude'))).toBe('100%')
   })
 
