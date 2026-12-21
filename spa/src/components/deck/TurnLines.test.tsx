@@ -211,7 +211,7 @@ describe('where the lines sit', () => {
 
   it('chat: the same two lines', () => {
     const turns: PanelTurn[] = [doneTurn(0, [user('a')]), runTurn(1, [user('b'), step('s1')])]
-    render(<ChatView paneKey="p-lines" hostId="h" sessionId="s" title="t" status="running" turns={turns} onSwitchToTerminal={() => {}} active />)
+    render(<ChatView paneKey="p-lines" hostId="h" sessionId="s" title="t" status="running" turns={turns} onSwitchToTerminal={() => {}} active visible />)
     const box = screen.getByTestId('chat-scroll')
     expect(screen.getAllByTestId('turn-done')).toHaveLength(1)
     expect(box).toContainElement(screen.getByTestId('turn-live'))

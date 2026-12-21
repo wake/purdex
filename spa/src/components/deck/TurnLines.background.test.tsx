@@ -100,7 +100,7 @@ describe('where the deck and the chat draw it', () => {
     expect(screen.getAllByTestId('turn-done').map((e) => e.textContent).join('|')).not.toMatch(/background/)
   })
   it('the chat says it on the last turn only', () => {
-    render(<ChatView paneKey="p-bg" hostId="h" sessionId="s" title="t" status="idle" background={{ subagent: 1 }} turns={[doneTurn(0), doneTurn(1)]} onSwitchToTerminal={() => {}} active />)
+    render(<ChatView paneKey="p-bg" hostId="h" sessionId="s" title="t" status="idle" background={{ subagent: 1 }} turns={[doneTurn(0), doneTurn(1)]} onSwitchToTerminal={() => {}} active visible />)
     const lines = screen.getAllByTestId('turn-done').map((e) => e.textContent)
     expect(lines[0]).not.toMatch(/background/)
     expect(lines[1]).toMatch(/1 background subagent\(s\) still running$/)

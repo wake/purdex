@@ -126,7 +126,7 @@ function Deck({ pane: p }: PaneRendererProps) {
 }
 function Chat({ pane: p }: PaneRendererProps) {
   const s = useSyncExternalStore(subscribe, () => shown)
-  return <ChatView paneKey={p.id} hostId={H} sessionId="s" title="t" status="idle" turns={s.turns} onSwitchToTerminal={() => {}} active />
+  return <ChatView paneKey={p.id} hostId={H} sessionId="s" title="t" status="idle" turns={s.turns} onSwitchToTerminal={() => {}} active visible />
 }
 
 const views = [

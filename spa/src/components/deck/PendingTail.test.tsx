@@ -65,7 +65,7 @@ describe('where it is drawn', () => {
   })
 
   it('the chat view draws it in its scroll box too', () => {
-    render(<ChatView paneKey={P} hostId={H} sessionId={S} title="t" status="running" turns={[turn]} onSwitchToTerminal={() => {}} active input={<SessionInput paneKey={P} hostId={H} sessionId={S} capabilities={{ send: 'prompt' }} pendingInStream onSwitchToTerminal={() => {}} />} />)
+    render(<ChatView paneKey={P} hostId={H} sessionId={S} title="t" status="running" turns={[turn]} onSwitchToTerminal={() => {}} active visible input={<SessionInput paneKey={P} hostId={H} sessionId={S} capabilities={{ send: 'prompt' }} pendingInStream onSwitchToTerminal={() => {}} />} />)
     type('hold me'); enter()
     expect(screen.getByTestId('chat-scroll').contains(screen.getByTestId('queued-message'))).toBe(true)
   })
@@ -175,7 +175,7 @@ describe('Claude Code\'s own queue (header.queued)', () => {
   })
 
   it('the chat draws it too', () => {
-    render(<ChatView paneKey={P} hostId={H} sessionId={S} title="t" status="running" queued={[user]} turns={[turn]} onSwitchToTerminal={() => {}} active />)
+    render(<ChatView paneKey={P} hostId={H} sessionId={S} title="t" status="running" queued={[user]} turns={[turn]} onSwitchToTerminal={() => {}} active visible />)
     expect(screen.getByTestId('chat-scroll').contains(screen.getByTestId('header-queued'))).toBe(true)
   })
 })

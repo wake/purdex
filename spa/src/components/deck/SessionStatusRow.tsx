@@ -8,6 +8,7 @@ import { useHostTint } from '../../lib/host-tint'
 import { parseCcExtras } from '../../lib/usage-display'
 import type { DeckFooterContext } from './footer-context'
 import { CcUsageSegments } from '../status/UsageSegments'
+import { ChangesButton } from '../git-review/ChangesButton'
 import { StatusRow } from './StatusRow'
 import { readWhere } from './session-line'
 
@@ -16,7 +17,7 @@ interface Props {
   sessionCode: string
   /** The pane's recorded cwd (rebuild record): used when the snapshot has none. */
   cwd?: string
-  ctx: Pick<DeckFooterContext, 'hostId' | 'usage'>
+  ctx: Pick<DeckFooterContext, 'paneKey' | 'hostId' | 'sessionId' | 'usage'>
 }
 
 export function SessionStatusRow({ sessionCode, cwd, ctx }: Props) {
@@ -38,6 +39,7 @@ export function SessionStatusRow({ sessionCode, cwd, ctx }: Props) {
       cost={extras.cost}
       tint={tint}
       usage={<CcUsageSegments hostId={ctx.hostId} sessionCode={sessionCode} keep />}
+      actions={<ChangesButton paneKey={ctx.paneKey} hostId={ctx.hostId} sessionId={ctx.sessionId} />}
     />
   )
 }
