@@ -3059,6 +3059,7 @@
   "changes.comment.not_sent_busy": "Not sent: busy, try again",
   "changes.comment.not_sent_storage": "Not sent: storage is full",
   "changes.comment.unsent": "{{n}} unsent comments",
+  "changes.comment.add": "Add comment",
   "changes.comment.save": "Save",
   "changes.comment.cancel": "Cancel",
   "changes.comment.edit": "Edit",

@@ -3059,6 +3059,7 @@
   "changes.comment.not_sent_busy": "沒有送出：忙碌中，請再試一次",
   "changes.comment.not_sent_storage": "沒有送出：儲存空間已滿",
   "changes.comment.unsent": "{{n}} 則未送出的評論",
+  "changes.comment.add": "加評論",
   "changes.comment.save": "存檔",
   "changes.comment.cancel": "取消",
   "changes.comment.edit": "編輯",
