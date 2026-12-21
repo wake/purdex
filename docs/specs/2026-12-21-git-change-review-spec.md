@@ -20,7 +20,7 @@ Purdex 看得到 agent 每一步改了什麼，看不到「到現在為止總共
 | 右側面板沒有分頁列：它一次顯示一種內容（`PanelContent`），由 `openPanel` 開啟，`keepBack` 時有返回鍵 | `panel-memory.ts`、`SessionRightPanel.tsx` |
 | 面板寬度固定 42%，320～640 px；只存在於指揮台與聊天檢視，終端機檢視沒有 | `panel-memory.ts` |
 | 送訊一則上限 4,000 bytes，開頭不能是 `/`、`!` | `conversation/submit.go`、`send-plan.ts` |
-| 送出已有佇列（忙碌重試、送達確認、失敗重送），終端機與 worker 共用 | `send-queue.ts`、`deck-adapter.ts` |
+| 輸入框的送出佇列只在記憶體，復原窗口 1.5 秒，pane 釋放或換對話時丟掉還沒送的 | `send-queue.ts`、`pane-release.ts` |
 | 新路由預設不開放給配對的裝置 | `cmd/pdx/device_scope.go` |
 | `git diff` 會執行 repo 設定的 `filter.<名>.clean`；任何讀 index 的指令（含 `ls-files`）會執行 `core.fsmonitor`；`core.worktree` 能把 toplevel 指到別處 | git 2.54 暫存 repo 實測 |
 | `git diff --raw --numstat -z <tree>` 一個行程就給出狀態、改名、增減行數與二進位標記 | 同上 |
@@ -32,7 +32,7 @@ Purdex 看得到 agent 每一步改了什麼，看不到「到現在為止總共
 
 - `GET /api/conversations/{provider}/{session_id}/git/status?scope=uncommitted|base`（第 1 期）
 - `GET /api/conversations/{provider}/{session_id}/git/worktrees`（第 1 期）
-- `GET /api/conversations/{provider}/{session_id}/git/file?root=&rev=&path=&old_path=`（第 2 期）
+- `GET /api/conversations/{provider}/{session_id}/git/file?scope=&root=&rev=&path=`（第 2 期）
 
 能力名稱：第 1 期 `git.status.v1`，第 2 期 `git.file.v1`，無條件列出。App 只看 `git.file.v1`。
 
@@ -79,11 +79,11 @@ Purdex 看得到 agent 每一步改了什麼，看不到「到現在為止總共
 ```
 
 - `kind`：`text`｜`binary`｜`too_large`｜`submodule`。非 `text` 時兩側都不帶內容。某一側不存在（新增、刪除）時是空字串；清單上的狀態已經說明是哪一種。
-- 原始側：`git ls-tree -l -z --full-tree <rev> -- <old_path 或 path>` 取得模式、oid 與大小，再 `git cat-file blob <oid>`。mode `160000` → `submodule`。
-- 修改側：從工作目錄讀。`path` 必須是乾淨的相對路徑（`filepath.IsLocal`、不含 `.git` 元件）；以 `os.Root` 開檔，任何上層元件是 symlink 就視為不存在；檔案本身是 symlink 時內容是它的目標字串（git 的表示法）；只讀一般檔案，開檔帶 `O_NONBLOCK`，大小在同一個 fd 上檢查。
-- **只給變更清單可能出現的檔案**：`path` 必須是 git 追蹤的、未追蹤但沒有被忽略的，或在 `rev` 裡存在；否則 `not_found`。被忽略的 `.env`、`.git/config` 因此讀不到。
+- **只給最近一次 status 列出的檔案**：daemon 記住每個 `(root, scope)` 最近一次 status 的結果（`rev`、每個檔案的舊路徑、舊模式、舊 oid；只在記憶體，最多 16 份）。請求的 `root`、`scope`、`rev`、`path` 必須對得上其中一筆，否則 `stale_rev`，App 重抓 status。所以沒有變更的檔案、被忽略的 `.env`、`.git/config`、任意歷史版本都讀不到，改名的舊路徑也由 daemon 決定，不由呼叫端給。
+- 原始側：用記下的 oid 跑一次 `git cat-file --batch`，先讀標頭裡的大小再決定要不要讀內容。舊模式或新模式是 `160000` → `submodule`。
+- 修改側：從工作目錄讀。以 `os.Root` 開檔，任何上層元件是 symlink 就視為不存在；檔案本身是 symlink 時內容是它的目標字串（git 的表示法）；只讀一般檔案，開檔帶 `O_NONBLOCK`，大小在同一個 fd 上檢查。
 - 降級：任一側超過 2 MiB → `too_large`（先看大小，不先讀內容）；前 8,000 bytes 有 NUL，或不是有效的 UTF-8 → `binary`。
-- `root` 必須等於目前查到的 toplevel，否則 `root_changed`（agent 換了 worktree，App 重抓狀態）。`rev` 必須是 40 或 64 位十六進位，找不到 → `stale_rev`。
+- `root` 必須等於目前查到的 toplevel，否則 `root_changed`（agent 換了 worktree，App 重抓狀態）。
 
 ### 3.4 worktrees
 
@@ -97,14 +97,14 @@ Purdex 看得到 agent 每一步改了什麼，看不到「到現在為止總共
 
 所有 git 都走同一個執行函式：
 
-- `execstat.CommandContext`（tag `git.<用途>`），參數以陣列傳遞，不經 shell；使用者輸入（路徑）一律放在 `--` 之後，並帶 `--literal-pathspecs`。
+- `execstat.CommandContext`（tag `git.<用途>`），參數以陣列傳遞，不經 shell；呼叫端給的字串不會出現在任何 git 參數裡。
 - 環境：`gitenv.Clean` 加 `GIT_OPTIONAL_LOCKS=0`（不寫 index）、`GIT_NO_LAZY_FETCH=1`（partial clone 不連網）、`LC_ALL=C`。
 - 固定參數：`--no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null`；`diff` 另加 `--no-ext-diff --no-textconv --no-color --no-relative --ignore-submodules=dirty`；`status` 另加 `--ignore-submodules=dirty`。
-- **repo 自帶的 filter 不執行**：先以 `git config --show-scope -z --get-regexp '^filter\.'` 找出 scope 是 `local` 或 `worktree` 的 filter 名稱，再以 `GIT_CONFIG_COUNT`／`KEY`／`VALUE` 把它們的 `clean`、`smudge`、`process` 設成空字串、`required` 設成 `false`。使用者全域設定的 filter（例如 LFS）照常。
-- 每個請求 10 秒逾時；stdout 上限 8 MiB，超過就停掉行程（status 視為截斷）。stderr 只進 daemon log 的前 500 bytes，不進回應。
+- **repo 自帶的 filter 不執行**：先以 `git config --show-scope -z --get-regexp '^filter\.'` 找出 scope 是 `local` 或 `worktree` 的 filter 名稱，再以 `GIT_CONFIG_COUNT`／`KEY`／`VALUE` 把它們的 `clean`、`smudge`、`process` 設成空字串、`required` 設成 `false`。使用者自己全域設定的 filter（例如 LFS）照常：命令是主機的使用者寫的，repo 只能選用、不能定義；全部停掉會讓 LFS 檔案整批誤報成已修改。
+- 每個請求從取得名額起算共 10 秒，涵蓋它的所有 git 行程，不依賴客戶端斷線；stdout 上限 8 MiB，超過就停掉行程（status 視為截斷）。stderr 只進 daemon log 的前 500 bytes，不進回應。
 - 全模組同時最多 2 個請求在跑 git，排隊最多 5 秒，超過回 `busy`。相同的 `(root, scope)` status 請求正在跑時共用同一個結果。
 
-一次 status 是 5～7 個行程、一次 file 是 4～5 個行程。**daemon 自己不輪詢、不監看檔案**，只在 App 來問的時候跑（§4.3）。
+一次 status 是 5～7 個行程、一次 file 是 3 個行程。**daemon 自己不輪詢、不監看檔案**，只在 App 來問的時候跑（§4.3）。
 
 ### 3.6 錯誤
 
@@ -112,8 +112,8 @@ Purdex 看得到 agent 每一步改了什麼，看不到「到現在為止總共
 
 | HTTP | code |
 |---|---|
-| 400 | `bad_session_id`、`bad_scope`、`bad_rev`、`bad_path` |
-| 404 | `provider_unsupported`、`session_not_live`、`not_a_repo`、`not_found` |
+| 400 | `bad_session_id`、`bad_scope` |
+| 404 | `provider_unsupported`、`session_not_live`、`not_a_repo` |
 | 409 | `no_base`、`root_changed`、`stale_rev` |
 | 500 | `git_failed` |
 | 503 | `owner_lookup_failed`、`git_unavailable`、`busy` |
@@ -147,7 +147,7 @@ Purdex 看得到 agent 每一步改了什麼，看不到「到現在為止總共
 
 ### 4.3 什麼時候查
 
-只有面板開著、內容是變更、而且分頁在前景（切走就 unmount）時才查：
+只有面板開著、內容是變更、而且分頁在前景時才查。分頁在背景時元件**可能仍然掛載**（`keepAliveCount` 大於 0 時只是隱藏），所以要把 pane 的 `isActive` 傳進變更面板，為否時不查、不排程；回到前景時若期間有變動就查一次。查詢時機：
 
 - 打開面板、切換範圍、按重新整理；
 - 對話狀態由執行中變成其他狀態；
@@ -157,7 +157,7 @@ Purdex 看得到 agent 每一步改了什麼，看不到「到現在為止總共
 
 ### 4.4 記憶
 
-`lib/git-review/changes-memory.ts`，以 `pane + 對話` 為鍵：範圍、展開的檔案、diff 內的捲動位置；清單捲動沿用 `panel-memory` 的 `scrollTop`。由 `pane-release` 釋放。以真的 `TabContent` 寫切走再切回的測試。
+`lib/git-review/changes-memory.ts`，以 `pane + 對話` 為鍵：範圍、展開的檔案、diff 內的捲動位置；清單捲動沿用 `panel-memory` 的 `scrollTop`。由 `pane-release` 釋放。以真的 `TabContent` 寫切走再切回的測試，另測保持掛載的背景分頁不發出請求。
 
 ## 5. App：行內評論與送回（第 4 期）
 
@@ -189,7 +189,8 @@ interface ReviewComment {
 
 ### 5.3 送出
 
-- 「送出 N 則」：N 是未送出、不在編輯中的評論數；0 則時不顯示。對象固定是這個對話，走既有的送出佇列（終端機與 worker 都適用）；`canSend` 為否時停用。
+- 「送出 N 則」：N 是未送出、不在編輯中的評論數；0 則時不顯示。對象固定是這個對話；`canSend` 為否時停用。
+- 直接呼叫該對話 adapter 的 `port().submit`（終端機與 worker 都有），**不經過輸入框的送出佇列**：佇列只在記憶體、有 1.5 秒的復原窗口，還會在 pane 釋放時丟掉訊息，它的狀態沒辦法對應回評論。
 - 依檔案路徑、行號排序。文字：
 
 ```
@@ -206,7 +207,12 @@ internal/a.go:10
 
   第一行的措辭與格式在第 4 期實作前給使用者看過才定。路徑相對於 repo 根目錄；行號用重新定位後的；引用那一行最多 120 個字元，讓 agent 在行號漂移時仍找得到。
 - 超過 4,000 bytes 時在評論之間切開，分成多則依序送，每則都有第一行指示。
-- 進佇列時標記 `sentAt` 並淡化。之後的失敗、重送由佇列既有的訊息泡泡處理。使用者按泡泡的「復原」時，文字回到輸入框，評論維持已送出；要再送就編輯或刪除。
+- 一次送一則訊息，逐則等結果，按鈕在這段時間停用：
+  1. 送出前先把**這一則**裡的評論寫上 `sentAt`（存檔）。
+  2. 結果確定沒有送到（`mayHaveRun` 為否，例如忙碌、被拒、對話不在）→ 清掉 `sentAt`，停止，面板顯示原因，按鈕仍在。
+  3. 結果是送到或可能送到 → 維持 `sentAt` 並淡化；「可能」時面板註明，並停止送後面的。
+  這樣每則評論最多自動送一次：中途關掉 App，正在送的那則算已送，還沒輪到的仍是未送出。要再送某一則就編輯它。
+- worker 交接或退出時會檢查有沒有寫入正在進行；這條送出路徑必須算在內（第 4 期 plan 處理）。
 - 評論文字不套用輸入框的「看起來有破壞性」二次確認：評論裡提到 `rm -rf` 是在描述，不是要執行。
 
 ## 6. 第 5～7 期：介面契約
@@ -248,5 +254,7 @@ daemon 依 origin 的主機決定 provider，在 toplevel 執行 `gh pr view --j
 
 - `filter`、`core.autocrlf`、`working-tree-encoding` 會讓工作目錄的位元組與 git 物件不同，這些檔案的 diff 可能整檔不同。用全域 LFS 的檔案，原始側會是 pointer。
 - 檔名不是有效 UTF-8 的檔案列得出來，但打不開。
+- 兩個視窗在同一瞬間送出同一批評論時可能重複，不處理。
+- 用全域 LFS filter 時，git 自己可能在 `.git/lfs` 寫入物件，與平常執行 `git status` 相同。
 - 對話結束之後查不到工作目錄，面板說明「對話不在執行中」。
 - 接力或 `/clear` 之後是新的對話，舊對話未送出的評論不會搬過去。
