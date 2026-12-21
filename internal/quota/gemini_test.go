@@ -379,8 +379,8 @@ func TestGeminiSwapFailures(t *testing.T) {
 		}
 	}
 
-	// the answer's size is limited before it is read
-	e := gemEnv(t, creds("acc", "ref", time.Now().Add(-time.Hour)), `{"active":"u@example.com"}`, reply(400, strings.Repeat("x", 2<<20)))
+	// the answer's size is limited before it is read: what is cut off here would still parse, and say the login was revoked
+	e := gemEnv(t, creds("acc", "ref", time.Now().Add(-time.Hour)), `{"active":"u@example.com"}`, reply(400, `{"error":"invalid_grant"}`+strings.Repeat(" ", 2<<20)))
 	_, err := e.round()
 	require.Error(t, err)
 	var he *HTTPError
