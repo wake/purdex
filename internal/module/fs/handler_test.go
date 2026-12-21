@@ -199,7 +199,7 @@ func TestHandleListEmptyDirReturnsArray(t *testing.T) {
 	}
 }
 
-func TestHandleListPathIsFileReturnsNotFound(t *testing.T) {
+func TestHandleListPathIsFileReturnsNotDirectory(t *testing.T) {
 	m, dir := setupTestModule(t)
 	filePath := filepath.Join(dir, "somefile.txt")
 	if err := os.WriteFile(filePath, []byte("data"), 0o644); err != nil {
@@ -208,8 +208,8 @@ func TestHandleListPathIsFileReturnsNotFound(t *testing.T) {
 
 	w := postJSON(m.handleList, map[string]string{"path": filePath})
 
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("expected 404, got %d", w.Code)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", w.Code)
 	}
 }
 
