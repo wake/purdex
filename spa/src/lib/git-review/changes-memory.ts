@@ -33,6 +33,9 @@ export function setChangesScope(key: string, scope: GitScope): void {
   put(key, { scope, loading: false })
 }
 
+/** A request is in flight. */
+export const changesBusy = (key: string): boolean => inflight.has(key)
+
 /** Stops the request in flight (a pane going to the back): not an error, the old data stays. */
 export function cancelChanges(key: string): void {
   const cur = inflight.get(key)

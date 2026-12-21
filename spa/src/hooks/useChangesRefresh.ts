@@ -2,7 +2,7 @@
 // (`visible`, which is not focus); no polling. One effect looks at all the inputs and decides once, so the last step and the end
 // of a turn arriving in one update are one request.
 import { useEffect, useRef } from 'react'
-import { cancelChanges, refreshChanges } from '../lib/git-review/changes-memory'
+import { cancelChanges, changesBusy, refreshChanges } from '../lib/git-review/changes-memory'
 
 export const CHANGES_MIN_GAP_MS = 10_000
 
@@ -31,9 +31,12 @@ export function useChangesRefresh({ key, hostId, sessionId, visible, running, st
     if (!visible) { clear(); cancelChanges(key); return }
     if (!p || !p.visible || (p.running && !running)) { ask(); return }
     if (running && stepsDone !== p.stepsDone && !timer.current) {
+      // asking cancels the request in flight, and one may take longer than the gap: a step waits for it, or a slow host would never answer
+      const later = (ms: number) => { timer.current = setTimeout(() => (changesBusy(key) ? later(CHANGES_MIN_GAP_MS) : ask()), ms) }
       const wait = last.current + CHANGES_MIN_GAP_MS - Date.now()
-      if (wait <= 0) ask()
-      else timer.current = setTimeout(ask, wait)
+      if (wait > 0) later(wait)
+      else if (changesBusy(key)) later(CHANGES_MIN_GAP_MS)
+      else ask()
     }
   }, [key, hostId, sessionId, visible, running, stepsDone])
 
