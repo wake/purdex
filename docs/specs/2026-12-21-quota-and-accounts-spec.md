@@ -40,7 +40,7 @@ type Reading struct {
     AccountID string    `json:"account_id"`           // sha256("<provider>:<穩定識別>") 前 16 hex；同帳號跨主機相同
     Label     string    `json:"label,omitempty"`      // email
     Plan      string    `json:"plan,omitempty"`
-    State     string    `json:"state"`                // ok | login_expired | rate_limited | error | api_key
+    State     string    `json:"state"`                // ok | login_expired | login_unreadable | rate_limited | error | api_key
     Windows   []Window  `json:"windows,omitempty"`
     Balances  []Balance `json:"balances,omitempty"`
     At        int64     `json:"at,omitempty"`         // 最近一次成功讀數，unix 毫秒
@@ -89,6 +89,9 @@ type Balance struct {
 
 - Codex 不解析 rollout 檔（研究文件的原建議）：既然可以用權杖問，端點給的欄位更完整，少維護一個會漂移的內部格式。
 - API key 計費（沒有訂閱視窗）：`state=api_key`，沒有視窗。
+- 讀不到登入（鑰匙圈鎖住、檔案壞掉、兩份權杖分不出是誰的、權杖不見了）：`state=login_unreadable`，舊數字與 `at` 照留；從沒有過讀數又確定沒登入的不出現。帳號檔可能正好寫到一半，持續 30 秒讀不到才標；讀得到之後不等下一個 15 分鐘就重查，仍守 5 分鐘下限與退讓。
+- 每家的結果有變時 log 寫一行分類（`[quota] claude: login_unreadable (cannot read the keychain, exit status 36)`），恢復時也寫一行；只有分類、HTTP 狀態與結束碼，不含權杖與回應內容。
+- 結束碼 36 表示 daemon 不在桌面登入的環境裡，例如最初是從 ssh 啟動的。daemon 重啟是原地替換行程，環境會沿用；要先停掉，再從該主機的桌面啟動（2026-12-21 在 air26 實際遇到）。
 - Grok 讀到 `cursor::session` 之類的其他 issuer 當作沒登入；過期不替它跑 CLI。
 - 其餘供應商兩台都沒有，不做；型別的 `provider` 是字串，日後加一個來源檔即可。
 

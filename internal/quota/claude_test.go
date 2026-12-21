@@ -71,6 +71,18 @@ func TestClaudeCredentialStates(t *testing.T) {
 	assert.NotErrorIs(t, err, ErrNoLogin, "nor does a locked keychain")
 }
 
+// Exit 36 is a daemon outside the desktop login (started over ssh): the log needs the number to tell it from a timeout.
+func TestClaudeLockedKeychainNamesTheExitStatus(t *testing.T) {
+	c, home := claudeEnv(t, func(context.Context, string) ([]byte, error) { return nil, errors.New("sentinel: exit status 36") })
+	require.NoError(t, os.Remove(filepath.Join(home, ".claude", ".credentials.json")))
+	_, err := c.Credential(context.Background())
+	assert.EqualError(t, err, "quota: cannot read the keychain, exit status 36")
+	c, home = claudeEnv(t, func(context.Context, string) ([]byte, error) { return nil, errors.New("sentinel") })
+	require.NoError(t, os.Remove(filepath.Join(home, ".claude", ".credentials.json")))
+	_, err = c.Credential(context.Background())
+	assert.EqualError(t, err, "quota: cannot read the keychain")
+}
+
 func TestClaudeTwoDifferentTokensCannotBeToldApart(t *testing.T) {
 	c, home := claudeEnv(t, func(context.Context, string) ([]byte, error) {
 		return []byte(credDoc("keychain-token", time.Now().Add(5*time.Hour), "")), nil

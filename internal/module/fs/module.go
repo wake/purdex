@@ -13,7 +13,9 @@ import (
 // `sessions` is required by handleSearch to resolve `kind: "session-cwd"` capability roots.
 type FsModule struct {
 	sessions session.SessionProvider
-	maxRead  int64 // read and decoded-write size limit; a field so tests can use small files
+	locks    keyedMutex // per resolved path: writes and renames
+	dataDir  string     // fs-recovery lives here; empty disables in-place overwrite
+	maxRead  int64      // read and decoded-write size limit; a field so tests can use small files
 }
 
 func New() *FsModule { return &FsModule{maxRead: maxReadSize} }
@@ -23,6 +25,11 @@ func (m *FsModule) Dependencies() []string { return []string{"session"} }
 
 func (m *FsModule) Init(c *core.Core) error {
 	m.sessions = c.Registry.MustGet(session.RegistryKey).(session.SessionProvider)
+	if c.Cfg != nil {
+		c.CfgMu.RLock()
+		m.dataDir = c.Cfg.DataDir
+		c.CfgMu.RUnlock()
+	}
 	return nil
 }
 

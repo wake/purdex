@@ -166,11 +166,11 @@ CORS 要加 `Access-Control-Expose-Headers`（App 的來源是 `app://`）。
 
 **原子寫入**：解開符號連結找到真正的目標（連結本身不變）→ 同目錄暫存檔 → 寫入、`fsync`、套用原檔權限 → `rename` → `fsync` 目錄。新檔權限 `0644`（受 umask）。
 
-遇到下列情形改成就地覆寫，因為換掉 inode 會破壞東西：檔案有多個硬連結、擁有者或群組不是新檔會得到的那一組、目錄不可寫。就地覆寫會先截斷，所以先把原內容完整寫進 daemon 資料目錄的 `fs-recovery/` 並 `fsync`；備份寫不成就不動原檔、回錯誤。覆寫失敗時用備份還原，還原也失敗就保留備份並在錯誤訊息裡給出路徑；成功才刪備份。daemon 在中途當掉時備份留在原地。
+遇到下列情形改成就地覆寫，因為換掉 inode 會破壞東西：檔案有多個硬連結、擁有者或群組不是新檔會得到的那一組、目錄不可寫。就地覆寫會先截斷，所以先把原內容完整寫進 daemon 資料目錄的 `fs-recovery/` 並 `fsync`；備份寫不成就不動原檔、回錯誤。覆寫失敗時用備份還原，還原也失敗就保留備份並在錯誤訊息裡給出路徑；成功才刪備份。daemon 在中途當掉時，下次啟動若看得出檔案只寫到一半就還原，其他情況不動檔案、備份留在原地。權限、ACL、xattr 有任何一項帶不過去，也改走就地覆寫。
 
 寫入的對象不是一般檔案時回 `not_regular`／`is_directory`，不進上面任何一條。
 
-**改名不覆蓋**：macOS `renamex_np(RENAME_EXCL)`、Linux `renameat2(RENAME_NOREPLACE)`；檔案系統不支援時退回先 `lstat` 再改名。來源與目標是同一個檔案（只改大小寫）時直接改名。目標已存在回 409 `exists`。這是對既有行為的改變：目前沒有任何呼叫端依賴覆蓋。
+**改名不覆蓋**：macOS `renamex_np(RENAME_EXCL)`、Linux `renameat2(RENAME_NOREPLACE)`；檔案系統不支援時，一般檔案改用 `link`＋`unlink`（同樣不會覆蓋），資料夾回錯誤。只改大小寫照常可用。目標已存在回 409 `exists`。這是對既有行為的改變：目前沒有任何呼叫端依賴覆蓋。
 
 ### 5.2 PR 1b — SPA：存檔與衝突橫幅
 
@@ -187,7 +187,7 @@ export interface SupportsSafeWrite {
 
 沒有這個能力的後端（In-App），或基準裡沒有 sha256（舊 daemon）：存檔前先 stat 一次，與基準不同就當衝突，相同才寫。**這不等於前置條件寫入**：stat 與寫入是兩個請求，中間約一次網路往返的空窗擋不住。保留它而不是拒絕存檔，因為它只在 App 比 daemon 新的過渡期出現，空窗比現在（從載入到存檔全程不查）小得多，而拒絕存檔會讓人在那段時間完全不能用。
 
-**buffer** 增 `base: FileMeta | null`（取代 `lastStat`）與 `conflict`：
+**buffer** 的 `lastStat` 擴成帶 `stamp`、`sha256` 的基準（下文的「基準」；欄位名不改），並增 `conflict`：
 
 ```ts
 type EditorConflict =

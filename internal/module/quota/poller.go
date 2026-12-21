@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/wake/purdex/internal/quota"
@@ -155,27 +156,41 @@ func (m *Module) account(src quota.Source) (quota.Identity, error) {
 }
 
 func (m *Module) pollSource(ctx context.Context, src quota.Source, now time.Time) {
+	prov := src.Provider()
 	id, err := m.account(src)
+	if err != nil && !errors.Is(err, quota.ErrNoLogin) {
+		if since, ok := m.misread[prov]; !ok {
+			m.misread[prov] = now // it may be a file being rewritten
+		} else if now.Sub(since) >= pollEvery {
+			m.accountUnreadable(prov, err, now)
+		}
+		return
+	}
+	delete(m.misread, prov)
 	if err != nil {
 		return
 	}
-	prov := src.Provider()
 	s := m.slotFor(slotKey{prov, id.AccountID})
 	if now.Before(s.earliest()) {
 		return // no request is due: do not read the login either
 	}
 	cred, err := src.Credential(ctx)
-	switch {
-	case errors.Is(err, quota.ErrExpired):
+	if err != nil {
+		if ctx.Err() != nil {
+			return // Stop cut the read short: that says nothing about the login
+		}
 		s.nextAt = now.Add(minGap)
-		m.apply(quota.Reading{Provider: prov, AccountID: id.AccountID, Label: id.Label, State: "login_expired"}, now.UnixMilli())
-		return
-	case errors.Is(err, quota.ErrAPIKey):
-		s.nextAt = now.Add(minGap)
-		m.apply(quota.Reading{Provider: prov, AccountID: id.AccountID, Label: id.Label, State: "api_key"}, now.UnixMilli())
-		return
-	case err != nil:
-		s.nextAt = now.Add(minGap) // not logged in, or the login could not be read: look again later
+		state := "login_unreadable"
+		switch {
+		case errors.Is(err, quota.ErrExpired):
+			state = "login_expired"
+		case errors.Is(err, quota.ErrAPIKey):
+			state = "api_key"
+		}
+		m.note(prov, state, err)
+		if !errors.Is(err, quota.ErrNoLogin) || m.has(prov, id.AccountID) { // no login and no reading: nothing to show
+			m.apply(quota.Reading{Provider: prov, AccountID: id.AccountID, Label: id.Label, State: state}, now.UnixMilli())
+		}
 		return
 	}
 	// From here on everything is filed under the account the token belongs to, whoever is logged in when the answer comes.
@@ -222,8 +237,51 @@ func (m *Module) pollSource(ctx context.Context, src quota.Source, now time.Time
 		s.backoff = grow(s.backoff, maxErrorWait)
 		s.nextAt = now.Add(s.backoff)
 	}
+	m.note(prov, poll.State, ferr)
 	_ = m.saveSlot(k, s)
 	m.apply(poll, now.UnixMilli())
+}
+
+// accountUnreadable marks the reading of the account that was logged in last, the one GET goes on showing. The next request is due as
+// soon as the file reads again; a hold-off stands, and so do the five minutes.
+func (m *Module) accountUnreadable(prov string, err error, now time.Time) {
+	const state = "login_unreadable"
+	m.note(prov, state, err)
+	m.mu.Lock()
+	account := m.cur[prov]
+	m.mu.Unlock()
+	if !m.has(prov, account) {
+		return
+	}
+	k := slotKey{prov, account}
+	if s := m.slotFor(k); s.backoff == 0 && s.nextAt.After(now) {
+		s.nextAt = now
+		_ = m.saveSlot(k, s) // a failed write is made again by the next round
+	}
+	m.apply(quota.Reading{Provider: prov, AccountID: account, State: state}, now.UnixMilli())
+}
+
+// note logs what a source's last look came to, when that changed. The sources' errors name a class or a status, never a token.
+func (m *Module) note(prov, state string, err error) {
+	what := ""
+	if err != nil {
+		what = state + " (" + strings.TrimPrefix(err.Error(), "quota: ") + ")"
+	}
+	if m.noted[prov] == what {
+		return
+	}
+	m.noted[prov] = what
+	if what == "" {
+		what = "ok again"
+	}
+	log.Printf("[quota] %s: %s", prov, what)
+}
+
+func (m *Module) has(prov, account string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.readings[prov+"/"+account]
+	return ok
 }
 
 func (m *Module) slotFor(k slotKey) *slot {
