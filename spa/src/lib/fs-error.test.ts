@@ -6,9 +6,14 @@ const t = (key: string) => (en as Record<string, string>)[key] ?? `MISSING:${key
 const withCode = (fsCode: string, message = 'daemon sentence') => Object.assign(new Error(message), { fsCode })
 
 describe('fsErrorText', () => {
+  it('says what happened to the file for a failed precondition and for silence', () => {
+    expect(fsErrorText(withCode('changed'), t)).toBe('The file on disk just changed, so nothing was saved.')
+    expect(fsErrorText(withCode('missing'), t)).toBe('The file is no longer on disk, so nothing was saved.')
+    expect(fsErrorText(withCode('timeout'), t)).toBe('The host did not respond, so it is unclear whether this finished.')
+  })
   it.each([
     'not_found', 'not_directory', 'permission_denied', 'exists', 'is_directory', 'not_regular',
-    'no_space', 'too_large', 'invalid_request', 'io_error',
+    'no_space', 'too_large', 'invalid_request', 'io_error', 'changed', 'missing', 'timeout',
   ])('has a localized sentence for %s', (code) => {
     const text = fsErrorText(withCode(code), t)
     expect(text).not.toContain('MISSING')
