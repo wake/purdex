@@ -7,6 +7,7 @@ import { PaneSplitter } from './PaneSplitter'
 import { PaneHeader } from './PaneHeader'
 import { PaneContextMenu, type PaneMenuAction } from './PaneContextMenu'
 import { useTabStore } from '../stores/useTabStore'
+import { closePane } from '../lib/tab-lifecycle'
 import { usePaneFocusStore } from '../stores/usePaneFocusStore'
 import { focusTargetOf } from '../lib/pane-focus'
 import { useWorkspaceStore } from '../features/workspace/store'
@@ -166,7 +167,7 @@ export function PaneLayoutRenderer({ layout, tabId, isActive, showHeader = false
           } else if (action === 'split-v') {
             useTabStore.getState().splitPaneBlank(tabId, paneId, 'v')
           } else if (action === 'close') {
-            useTabStore.getState().closePane(tabId, paneId)
+            closePane(tabId, paneId)
           } else if (action === 'detach') {
             const newTabId = useTabStore.getState().detachPane(tabId, paneId, tabId)
             if (newTabId) {
@@ -199,7 +200,7 @@ export function PaneLayoutRenderer({ layout, tabId, isActive, showHeader = false
         >
           <PaneHeader
             title={content.kind}
-            onClose={() => useTabStore.getState().closePane(tabId, layout.pane.id)}
+            onClose={() => closePane(tabId, layout.pane.id)}
             onDetach={() => {
               const newTabId = useTabStore.getState().detachPane(tabId, layout.pane.id, tabId)
               if (newTabId) {

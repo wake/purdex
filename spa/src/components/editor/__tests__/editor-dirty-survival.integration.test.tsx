@@ -1,6 +1,6 @@
 // Unsaved edits survive every way a pane can leave the screen (spec 4.3, paths A8 A9 N2 N3 N4 N5 N6).
 // Real TabContent / PaneLayoutRenderer / tab, editor and workspace stores; only Monaco and the daemon FS are replaced.
-import { act, render, waitFor, cleanup, screen } from '@testing-library/react'
+import { act, render, waitFor, cleanup, screen, fireEvent } from '@testing-library/react'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { TabContent } from '../../TabContent'
 import { EditorPane } from '../EditorPane'
@@ -12,7 +12,7 @@ import { useWorkspaceStore } from '../../../features/workspace/store'
 import { createTab } from '../../../types/tab'
 import type { Tab, PaneContent } from '../../../types/tab'
 import { bufferKey } from '../../../lib/editor-buffer-key'
-import { closeTab } from '../../../lib/tab-lifecycle'
+import { closeTab, closePane, applyLayoutWithConfirm, removePanesWithConfirm } from '../../../lib/tab-lifecycle'
 import { swapPaneContent, collectLeaves } from '../../../lib/pane-tree'
 import { getFsBackendMock, monacoPropsSpy } from './editor-pane-mocks'
 
@@ -194,5 +194,121 @@ describe('a dirty buffer is not lost when its pane leaves', () => {
     const [paneA] = leafIds(tab.id)
     act(() => useTabStore.getState().closePane(tab.id, paneA))
     await waitFor(() => expect(useEditorStore.getState().buffers[keyA]).toBeUndefined())
+  })
+})
+
+describe('asking before unsaved edits are dropped', () => {
+  it('closing a tab whose file is open in another tab asks nothing and keeps the buffer', async () => {
+    const t1 = { ...createTab(editor(A)), id: 't1' }
+    const t2 = { ...createTab(editor(A)), id: 't2' }
+    setTabs([t1, t2], t1.id)
+    render(<Host />)
+    await waitLoaded(keyA)
+    dirty(keyA)
+    act(() => closeTab('t1'))
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(useTabStore.getState().tabs.t1).toBeUndefined()
+    expect(useEditorStore.getState().buffers[keyA]).toMatchObject({ content: DIRTY, isDirty: true })
+  })
+
+  it('closing the last pane that shows a dirty file asks; declining changes nothing', async () => {
+    const tab = splitTab()
+    render(<Host />)
+    await waitLoaded(keyA)
+    dirty(keyA)
+    confirmSpy.mockReturnValue(false)
+    const before = useTabStore.getState().tabs[tab.id].layout
+    const [paneA] = leafIds(tab.id)
+    act(() => closePane(tab.id, paneA))
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(useTabStore.getState().tabs[tab.id].layout).toBe(before)
+    expect(useEditorStore.getState().buffers[keyA]).toMatchObject({ content: DIRTY, isDirty: true })
+  })
+
+  it('agreeing removes the pane and drops the edits on purpose; reopening shows the disk', async () => {
+    const tab = splitTab()
+    render(<Host />)
+    await waitLoaded(keyA)
+    dirty(keyA)
+    const [paneA] = leafIds(tab.id)
+    act(() => closePane(tab.id, paneA))
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(leafIds(tab.id)).not.toContain(paneA)
+    await waitFor(() => expect(useEditorStore.getState().buffers[keyA]).toBeUndefined())
+    expect(await reopenShows(A)).toBe(DISK)
+  })
+
+  it('the pane header X goes through the same question', async () => {
+    const tab = splitTab()
+    render(<Host />)
+    await waitLoaded(keyA)
+    dirty(keyA)
+    confirmSpy.mockReturnValue(false)
+    fireEvent.click(screen.getAllByTitle('Close pane')[0])
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(leafIds(tab.id)).toHaveLength(2)
+  })
+
+  it('two panes on the same file: removing one asks nothing', async () => {
+    const tab = { ...createTab(editor(A)), id: 't-same' }
+    setTabs([tab], tab.id)
+    useTabStore.getState().splitPane(tab.id, collectLeaves(tab.layout)[0].id, 'h', editor(A))
+    render(<Host />)
+    await waitLoaded(keyA)
+    dirty(keyA)
+    act(() => closePane(tab.id, leafIds(tab.id)[0]))
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(useEditorStore.getState().buffers[keyA]).toMatchObject({ content: DIRTY, isDirty: true })
+  })
+
+  it('a layout change that drops a dirty pane asks first; declining keeps the layout', async () => {
+    const tab = splitTab()
+    render(<Host />)
+    await waitLoaded(keyA)
+    dirty(keyA)
+    const [paneA, paneB] = leafIds(tab.id)
+    confirmSpy.mockReturnValue(false)
+    const before = useTabStore.getState().tabs[tab.id].layout
+    act(() => { applyLayoutWithConfirm(tab.id, 'single', [paneB]) })
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(useTabStore.getState().tabs[tab.id].layout).toBe(before)
+
+    confirmSpy.mockReturnValue(true)
+    act(() => { applyLayoutWithConfirm(tab.id, 'single', [paneB]) })
+    expect(leafIds(tab.id)).toEqual([paneB])
+    expect(leafIds(tab.id)).not.toContain(paneA)
+    await waitFor(() => expect(useEditorStore.getState().buffers[keyA]).toBeUndefined())
+  })
+
+  it('a layout change that keeps the dirty pane does not ask', async () => {
+    const tab = splitTab()
+    render(<Host />)
+    await waitLoaded(keyA)
+    dirty(keyA)
+    const [paneA] = leafIds(tab.id)
+    act(() => { applyLayoutWithConfirm(tab.id, 'single', [paneA]) })
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(useEditorStore.getState().buffers[keyA]).toMatchObject({ content: DIRTY, isDirty: true })
+  })
+
+  it('a locked tab is not closed and nothing is asked or dropped', async () => {
+    const tab = { ...createTab(editor(A)), id: 't-locked', locked: true }
+    setTabs([tab], tab.id)
+    render(<Host />)
+    await waitLoaded(keyA)
+    dirty(keyA)
+    act(() => closeTab(tab.id))
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(useEditorStore.getState().buffers[keyA]).toMatchObject({ content: DIRTY, isDirty: true })
+  })
+
+  it('when the removal does not happen the agreed buffers are not dropped', async () => {
+    const tab = splitTab()
+    render(<Host />)
+    await waitLoaded(keyA)
+    dirty(keyA)
+    const [paneA] = leafIds(tab.id)
+    act(() => { removePanesWithConfirm(new Set([paneA]), () => {}) })
+    expect(useEditorStore.getState().buffers[keyA]).toMatchObject({ content: DIRTY, isDirty: true })
   })
 })
