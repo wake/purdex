@@ -118,7 +118,7 @@ func (r runner) status(ctx context.Context, rp *repo, scope string) (*Status, er
 	for _, f := range st.Files {
 		byPath[f.Path] = f
 	}
-	for _, p := range strings.Split(string(others), "\x00") {
+	for _, p := range completeRecords(others) {
 		if m := unmergedRe.FindStringSubmatch(p); m != nil { // git diff <tree> does not say "unmerged": the index does
 			if f := byPath[m[1]]; f != nil {
 				f.Status = "conflicted"
@@ -139,12 +139,21 @@ func (r runner) status(ctx context.Context, rp *repo, scope string) (*Status, er
 	if len(st.Files) > maxFiles {
 		st.Files, st.Truncated = st.Files[:maxFiles], true
 	}
-	countUntracked(rp.root, st.Files)
+	countUntracked(ctx, rp.root, st.Files)
+	if ctx.Err() != nil {
+		return nil, errTimeout
+	}
 	return st, nil
 }
 
+// completeRecords splits NUL-terminated output; a last piece without its NUL was cut off by the output limit and is dropped.
+func completeRecords(out []byte) []string {
+	s := string(out)
+	return strings.Split(s[:strings.LastIndexByte(s, 0)+1], "\x00")
+}
+
 // countUntracked fills in the lines of the untracked files; what is not a plain small file stays null (spec 3.2). A symlink is one line.
-func countUntracked(root string, files []*file) {
+func countUntracked(ctx context.Context, root string, files []*file) {
 	rt, err := os.OpenRoot(root)
 	if err != nil {
 		return
@@ -152,6 +161,9 @@ func countUntracked(root string, files []*file) {
 	defer rt.Close()
 	budget := int64(maxUntrackedAll)
 	for _, f := range files {
+		if ctx.Err() != nil {
+			return
+		}
 		if f.Status != "untracked" {
 			continue
 		}
@@ -162,15 +174,10 @@ func countUntracked(root string, files []*file) {
 		n := 1
 		switch {
 		case fi.Mode()&os.ModeSymlink != 0:
-		case fi.Mode().IsRegular() && fi.Size() <= maxUntrackedOne && fi.Size() <= budget:
-			budget -= fi.Size()
-			h, err := rt.OpenFile(f.Path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-			if err != nil {
-				continue
-			}
-			data, err := io.ReadAll(io.LimitReader(h, maxUntrackedOne+1))
-			h.Close()
-			if err != nil || len(data) > maxUntrackedOne {
+		case fi.Mode().IsRegular():
+			data, ok := readCapped(rt, f.Path, min(maxUntrackedOne, budget))
+			budget -= int64(len(data))
+			if !ok {
 				continue
 			}
 			if bytes.IndexByte(data[:min(len(data), 8000)], 0) >= 0 {
@@ -187,4 +194,19 @@ func countUntracked(root string, files []*file) {
 		zero := 0
 		f.Added, f.Removed = &n, &zero
 	}
+}
+
+// readCapped reads a regular file of at most limit bytes. The type and the size are the opened file's, not the path's, and what was
+// read is returned even when it is refused, so the caller's budget is of real reads.
+func readCapped(rt *os.Root, name string, limit int64) ([]byte, bool) {
+	h, err := rt.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, false
+	}
+	defer h.Close()
+	if fi, err := h.Stat(); err != nil || !fi.Mode().IsRegular() || fi.Size() > limit {
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(h, limit+1))
+	return data, err == nil && int64(len(data)) <= limit
 }

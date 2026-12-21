@@ -72,7 +72,7 @@ codex 審過一輪（job `task-mxwkrn66-x4hatd`，10 條）。採納 #1（file �
 - 模組依賴 `agent`；從 registry 取 `agent.module`（介面只宣告 `ConfirmedOwners`），worker 在請求時才取 `convfeed.ExecOwnerKey`（軟依賴，寫法照 `conversation/exec_owner.go`）。
 - 順序：驗證 provider、session id、scope → 查 owner → 取得名額 → 開 repo → 執行。任何驗證失敗時不起 git 行程。
 - 名額：容量 2 的 channel，最多等 5 秒；worktrees 也占一個名額。取得名額後建立 10 秒 deadline 的 context，涵蓋這個請求的所有 git 行程。
-- 相同 `(root, scope)` 的 status 共用：做法照 `execOwnerCache.do`（自己的 context，不綁第一個呼叫者），不加快取。跟著等的人不占名額。
+- 相同 `(工作目錄, scope)` 的 status 共用：做法照 `execOwnerCache.do`（自己的 context，不綁第一個呼叫者），不加快取。跟著等的人不占名額。
 - 錯誤對照 spec §3.6 的表，一個函式集中轉換。
 - `capabilities` 加 `git.status.v1`；`info_handler_test.go` 的完整清單跟著加。
 - `device_scope_test.go` 的禁止清單加兩條 git 路由。

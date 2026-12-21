@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -282,4 +283,45 @@ func TestStatus_ConflictInAPathWithANewline(t *testing.T) {
 	st := mustStatus(t, d, "uncommitted")
 	require.Len(t, st.Files, 1)
 	assert.Equal(t, "conflicted", st.Files[0].Status)
+}
+
+func TestCompleteRecords_DropsACutTail(t *testing.T) {
+	assert.Equal(t, []string{"a", "b", ""}, completeRecords([]byte("a\x00b\x00half")))
+	assert.Equal(t, []string{"a", ""}, completeRecords([]byte("a\x00")))
+	assert.Equal(t, []string{""}, completeRecords([]byte("half")))
+}
+
+// The budget is of bytes really read, across files; a request past its deadline stops counting.
+func TestCountUntracked_BudgetAndDeadline(t *testing.T) {
+	d := t.TempDir()
+	files := make([]*file, 18)
+	for i := range files {
+		files[i] = &file{Path: fmt.Sprintf("f%02d", i), Status: "untracked"}
+		write(t, d, files[i].Path, strings.Repeat("x", maxUntrackedOne))
+	}
+	countUntracked(context.Background(), d, files)
+	assert.NotNil(t, files[15].Added)
+	assert.Nil(t, files[16].Added, "over the 16 MiB total")
+
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	late := []*file{{Path: "f00", Status: "untracked"}}
+	countUntracked(gone, d, late)
+	assert.Nil(t, late[0].Added)
+}
+
+func TestReadCapped(t *testing.T) {
+	d := t.TempDir()
+	write(t, d, "f", "12345")
+	require.NoError(t, syscall.Mkfifo(filepath.Join(d, "pipe"), 0o644))
+	rt, err := os.OpenRoot(d)
+	require.NoError(t, err)
+	defer rt.Close()
+	data, ok := readCapped(rt, "f", 5)
+	assert.True(t, ok)
+	assert.Equal(t, "12345", string(data))
+	_, ok = readCapped(rt, "f", 4)
+	assert.False(t, ok)
+	_, ok = readCapped(rt, "pipe", 5)
+	assert.False(t, ok, "a pipe is not a file, and opening it does not block")
 }
