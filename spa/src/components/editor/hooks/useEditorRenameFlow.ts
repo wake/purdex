@@ -9,7 +9,7 @@ import { useEditorStore } from '../../../stores/useEditorStore'
 import { useTabStore } from '../../../stores/useTabStore'
 import { useRecentFilesStore } from '../../../stores/useRecentFilesStore'
 import { usePlaceholderFilesStore } from '../../../stores/usePlaceholderFilesStore'
-import { getFsBackend, type FsBackend } from '../../../lib/fs-backend'
+import { getFsBackend, type FileMeta, type FsBackend } from '../../../lib/fs-backend'
 import { isNotFoundError } from '../../../lib/file-open/open-file'
 import { fsErrorText } from '../../../lib/fs-error'
 import { enqueueFileJob, type FileJobContext } from '../../../lib/editor-file-queue'
@@ -41,11 +41,12 @@ const PROBE_TIMEOUT_MS = 5_000
  * The answer was lost, not necessarily the rename: staying on the old path would make the next save create it again.
  * shortcut: a rename that only lands after this check goes unnoticed, until saves send `expect` (phase 1b2).
  */
-async function renamedAnyway(backend: FsBackend, from: string, to: string, error: unknown): Promise<boolean> {
+async function renamedAnyway(backend: FsBackend, from: string, to: string, baseline: FileMeta, error: unknown): Promise<boolean> {
   if ((error as { fsCode?: unknown })?.fsCode !== 'timeout' && !(error instanceof TypeError)) return false
   const probe = (path: string) => withTimeout(PROBE_TIMEOUT_MS, () => backend.stat(path))
   const gone = await probe(from).then(() => false, isNotFoundError)
-  return gone && probe(to).then(() => true, () => false)
+  // A rename keeps mtime and size; anything else at the new name is someone else's file, which the next save must not overwrite.
+  return gone && probe(to).then((s) => s.mtime === baseline.mtime && s.size === baseline.size, () => false)
 }
 
 export function useEditorRenameFlow({
@@ -121,9 +122,10 @@ export function useEditorRenameFlow({
     }
 
     try {
-      if (currentBuffer?.lastStat) {
+      const baseline = currentBuffer.lastStat
+      if (baseline) {
         await withTimeout(FS_TIMEOUT_MS, (signal) => backend.rename(filePath, nextPath, signal)).catch(async (error: unknown) => {
-          if (!await renamedAnyway(backend, filePath, nextPath, error)) throw error
+          if (!await renamedAnyway(backend, filePath, nextPath, baseline, error)) throw error
         })
       }
       useTabStore.getState().renameEditorPanes(source, filePath, nextPath)

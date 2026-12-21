@@ -112,6 +112,26 @@ describe('timeouts', () => {
     expect(screen.queryByDisplayValue('b.txt')).toBeNull()
   })
 
+  it('another file at the new name is not taken for the renamed one, so the next save does not overwrite it', async () => {
+    const backend = createBackend()
+    await mount(backend)
+    // The rename never happened; meanwhile someone deleted the old file and created an unrelated one under the new name.
+    let swapped = false
+    backend.stat.mockImplementation(async (p: string) => {
+      if (swapped !== (p !== PATH)) throw Object.assign(new Error('nf'), { status: 404 })
+      return { isFile: true, isDirectory: false, size: swapped ? 9 : 3, mtime: swapped ? 7 : 1 }
+    })
+    backend.rename.mockImplementationOnce(() => { swapped = true; return Promise.reject(new TypeError('Failed to fetch')) })
+    fireEvent.doubleClick(screen.getByText('a.txt'))
+    fireEvent.change(screen.getByDisplayValue('a.txt'), { target: { value: 'b.txt' } })
+    fireEvent.keyDown(screen.getByDisplayValue('b.txt'), { key: 'Enter' })
+    await waitFor(() => expect(screen.getByText('Cannot reach the host.')).toBeInTheDocument())
+    expect(buf()).toBeDefined()
+    type('typed')
+    await press()
+    expect(backend.write).toHaveBeenCalledExactlyOnceWith(PATH, enc('typed'))
+  })
+
   it('a stat that never answers ends the rename after 60 s without renaming', async () => {
     const backend = createBackend()
     await mount(backend)
