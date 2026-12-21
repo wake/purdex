@@ -48,6 +48,18 @@ func TestExecutionOwns(t *testing.T) {
 	assert.False(t, executionOwns(row("a", "idle", false, "", "", 1), ""))
 }
 
+func TestLiveWorker_CarriesCwdAlsoFromCache(t *testing.T) {
+	r := row("01A", "idle", false, tS, "", 1)
+	r.Cwd = "/work/repo"
+	env := newOwnerEnv(t, r)
+	for range 2 { // the second call is a cache hit
+		o, ok, err := env.m.LiveWorker(context.Background(), tS)
+		require.NoError(t, err)
+		require.True(t, ok)
+		assert.Equal(t, "/work/repo", o.Cwd)
+	}
+}
+
 func TestLiveWorker_NewestLiveWinsAndFillsRow(t *testing.T) {
 	old := row("01A", "idle", false, tS, "", 1)
 	newer := row("01B", "running", false, tS, "", 5)

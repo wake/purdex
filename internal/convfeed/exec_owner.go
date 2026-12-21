@@ -12,6 +12,7 @@ type ExecOwner struct {
 	ExecID         string
 	Light          string // running | waiting | idle | error | unknown
 	TranscriptPath string // the row's transcript_path; may be empty
+	Cwd            string // the row's working directory; may be empty
 	Live           bool
 	At             time.Time // when Light was read
 }

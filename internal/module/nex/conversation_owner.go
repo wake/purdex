@@ -36,6 +36,7 @@ type ownerCacheEntry struct {
 	ok             bool
 	execID         string
 	transcriptPath string
+	cwd            string
 	state          store.State // the row's state at scan time: the light's fallback
 	err            error
 }
@@ -152,7 +153,7 @@ func (m *Module) LiveWorker(ctx context.Context, sid string) (convfeed.ExecOwner
 	if !e.ok {
 		return convfeed.ExecOwner{}, false, nil
 	}
-	return convfeed.ExecOwner{ExecID: e.execID, Light: m.executionLight(e.execID, e.state), TranscriptPath: e.transcriptPath, Live: true, At: m.execOwners.clock()}, true, nil
+	return convfeed.ExecOwner{ExecID: e.execID, Light: m.executionLight(e.execID, e.state), TranscriptPath: e.transcriptPath, Cwd: e.cwd, Live: true, At: m.execOwners.clock()}, true, nil
 }
 
 // scanOwner finds the owner among the session's live rows. A partial scan (an error after some rows) is an error:
@@ -164,7 +165,7 @@ func (m *Module) scanOwner(ctx context.Context, sid string) ownerCacheEntry {
 	}
 	for _, e := range rows { // newest first
 		if executionOwns(e, sid) {
-			return ownerCacheEntry{ok: true, execID: e.ID, transcriptPath: e.TranscriptPath, state: e.State}
+			return ownerCacheEntry{ok: true, execID: e.ID, transcriptPath: e.TranscriptPath, cwd: e.Cwd, state: e.State}
 		}
 	}
 	return ownerCacheEntry{}
