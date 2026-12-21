@@ -514,15 +514,34 @@ func TestGeminiBuckets(t *testing.T) {
 	require.Len(t, r.Windows, 1)
 	assert.Zero(t, r.Windows[0].ResetsAt)
 
-	for _, body := range []string{`{}`, `{"buckets":null}`, `{"buckets":[]}`, `{"buckets":"x"}`, `[]`} {
+	for _, body := range []string{`{}`, `{"buckets":null}`, `{"buckets":[]}`, `[]`, "\n  {\"buckets\":[]}", "  []\n"} {
 		r, err = run(body)
 		require.NoError(t, err, body)
 		assert.Equal(t, "ok", r.State, body)
 		assert.Empty(t, r.Windows, body)
 	}
-	for _, body := range []string{`null`, `"x"`, `5`, `<html>`} {
+	// buckets of another type is not "no buckets": the last reading must not be replaced by an empty one
+	for _, body := range []string{`null`, `"x"`, `5`, `<html>`, `{"buckets":"x"}`, `{"buckets":{}}`, `{"buckets":5}`} {
 		_, err = run(body)
 		assert.Error(t, err, "%s: not an answer", body)
+	}
+}
+
+// An expires_in that is there but is no length of time is not an answer: nothing is sent with that token and it is not kept.
+func TestGeminiSwapWithNoSensibleLifetime(t *testing.T) {
+	stale, acct := creds("acc", "ref", time.Now().Add(-time.Hour)), `{"active":"u@example.com"}`
+	for _, v := range []string{`0`, `-5`, `"soon"`, `1e300`, `90000`, `{}`, `true`} {
+		e := gemEnv(t, stale, acct, atPath("/token", 200, `{"access_token":"m","expires_in":`+v+`}`))
+		_, err := e.round()
+		require.Error(t, err, v)
+		assert.Equal(t, []string{"/token"}, e.calls(), v)
+		assert.Empty(t, e.g.minted.token, v)
+	}
+	for _, v := range []string{`null`, `3599`, `"3599"`} { // null: not said, like leaving it out
+		e := gemEnv(t, stale, acct, atPath("/token", 200, `{"access_token":"m","expires_in":`+v+`}`))
+		_, err := e.round()
+		require.NoError(t, err, v)
+		assert.Equal(t, "m", e.g.minted.token, v)
 	}
 }
 

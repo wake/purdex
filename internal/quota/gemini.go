@@ -187,8 +187,12 @@ func (g *Gemini) swap(ctx context.Context, refresh string) (string, error) {
 	if json.Unmarshal(b, &out) != nil || out.Token == "" {
 		return "", errors.New("decode")
 	}
-	life := time.Hour
-	if s, ok := grokNum(out.ExpiresIn); ok && s > 0 {
+	life := time.Hour // none said: an hour, as Google's are
+	if e := out.ExpiresIn; len(e) > 0 && string(e) != "null" {
+		s, ok := grokNum(e)
+		if !ok || s <= 0 || s > 24*3600 {
+			return "", errors.New("decode") // no length of time: the token's date would be made up, and a refusal held for that long
+		}
 		life = time.Duration(s * float64(time.Second))
 	}
 	g.minted.refresh, g.minted.token, g.minted.expires = refresh, out.Token, g.Now().Add(life)
@@ -250,7 +254,9 @@ func (g *Gemini) Fetch(ctx context.Context, cred Cred) (Reading, error) {
 		_ = json.Unmarshal(raw, &buckets)
 	case strings.HasPrefix(string(raw), "{"):
 		var o struct{ Buckets []json.RawMessage }
-		_ = json.Unmarshal(raw, &o) // buckets of another type: none
+		if json.Unmarshal(raw, &o) != nil { // buckets of another type is not "no buckets": the last reading stays
+			return Reading{}, errors.New("decode")
+		}
 		buckets = o.Buckets
 	default:
 		return Reading{}, errors.New("quota: the gemini answer is not an object")

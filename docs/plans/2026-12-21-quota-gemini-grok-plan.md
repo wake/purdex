@@ -100,9 +100,9 @@ client 不是使用者的秘密（每份安裝都一樣），但同樣不寫 log
   - 否則記憶體裡有同一個 `refresh_token` 換來、尚未過期的：用它，指紋取它自己。
   - 都沒有而需要換：指紋取 `refresh_token`，`Fetch` 再換。沒有 `refresh_token` 或找不到 OAuth client → `expired(refresh_token，沒有就 access_token)`，也就是 `login_stale`（daemon 換不了，等使用者跑一次 CLI）。找到的 client 留在記憶體；沒找到就下次再找（有人在看時最快 5 分鐘一次）。
 - `Fetch`，任何一步失敗就結束這一輪：
-  1. 需要時換權杖：表單 POST。`400` 才讀錯誤本文（上限 1 MiB），只拿 `error` 欄位與固定字串 `invalid_grant` 比對：相符是登入被撤銷 → `HTTPError{Status: 401}`，`Refused` 是 `refresh_token` 的指紋；其他值、`401` 或讀不出來是 client 或請求的問題 → 一般錯誤，不怪使用者的登入。欄位內容不進錯誤訊息。429、5xx 照原樣走既有退讓。成功時留在記憶體，期限照 `expires_in`，沒有就當一小時。
+  1. 需要時換權杖：表單 POST。`400` 才讀錯誤本文（上限 1 MiB），只拿 `error` 欄位與固定字串 `invalid_grant` 比對：相符是登入被撤銷 → `HTTPError{Status: 401}`，`Refused` 是 `refresh_token` 的指紋；其他值、`401` 或讀不出來是 client 或請求的問題 → 一般錯誤，不怪使用者的登入。欄位內容不進錯誤訊息。429、5xx 照原樣走既有退讓。成功時留在記憶體，期限照 `expires_in`，沒有（或 `null`）就當一小時；有給但不是正數、讀不成數字或超過 24 小時，當作讀不出來（一般錯誤），那個權杖不送也不留。
   2. `POST /v1internal:loadCodeAssist`，本文 `{"metadata":{"ideType":"GEMINI_CLI","pluginType":"GEMINI"}}`；取 `cloudaicompanionProject` 與方案名稱。沒有項目編號 → 一般錯誤（`no project`）。
-  3. `POST /v1internal:retrieveUserQuota`，本文 `{"project":…}`；`{buckets:[…]}` 或陣列都收。
+  3. `POST /v1internal:retrieveUserQuota`，本文 `{"project":…}`；`{buckets:[…]}` 或陣列都收，沒有 `buckets` 或是 `null` 當作沒有視窗；`buckets` 是別的型別當作讀不出來（一般錯誤），不拿空的讀數蓋掉上一筆。
   - 第 2、3 步回 401／403：`Refused` 填實際送出的權杖的指紋。換來的權杖留在記憶體，所以擋到它過期；過期後換一次新的再試，不會永久卡住，也不會重送同一個。
 - 視窗：`kind=model`、`label` 是模型名去掉 `gemini-` 前綴、不填 `minutes`；已用＝`(1 − remainingFraction) × 100`，夾在 0–100；`resetTime` 解析不了就不填。同名的留已用最高的。沒有 `remainingFraction` 的跳過。
 
