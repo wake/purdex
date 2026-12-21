@@ -1,5 +1,5 @@
 // spa/src/components/editor/EditorPane.tsx
-import { lazy, Suspense, useEffect, useCallback } from 'react'
+import { useEffect, useCallback } from 'react'
 import type { PaneRendererProps } from '../../lib/module-registry'
 import { useEditorStore } from '../../stores/useEditorStore'
 import { useEditorSettingsStore } from '../../stores/useEditorSettingsStore'
@@ -22,6 +22,7 @@ import { getFsBackend } from '../../lib/fs-backend'
 import { closePaneAndSweepPlaceholder } from '../../lib/placeholder-sweep'
 import { displayName, isInvalidRename, isUntitledPath } from './editor-pane-naming'
 import { useRenamePopoverState } from './hooks/useRenamePopoverState'
+import { loadable } from './loadable'
 import { useEditorPaneLoadState } from './hooks/useEditorPaneLoadState'
 import { useEditorSaveFlow } from './hooks/useEditorSaveFlow'
 import { useEditorRenameFlow } from './hooks/useEditorRenameFlow'
@@ -30,9 +31,7 @@ import { normalizeSerializedMarkdown } from '../../lib/markdown/normalize-serial
 import type { FileSource } from '../../types/fs'
 import type { UntitledDocumentState } from '../../types/tab'
 
-const TiptapEditor = lazy(() =>
-  import('./TiptapEditor').then((m) => ({ default: m.TiptapEditor }))
-)
+const TiptapEditor = loadable(() => import('./TiptapEditor').then((m) => m.TiptapEditor))
 
 function sourceIdentity(source: FileSource): string {
   return source.type === 'daemon' ? `daemon:${source.hostId}` : source.type
@@ -102,7 +101,7 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
   // Mode resolution, in order of precedence:
   //   1. stale/unaligned paneState → raw. Deriving raw while paneState hasn't
   //      rebound to THIS buffer keeps the #863 invariant: Tiptap (lazy) never
-  //      mounts against a stale paneState, and no `Loading editor…` Suspense
+  //      mounts against a stale paneState, and no `Loading editor…`
   //      flicker paints during a buffer switch. The wysiwyg default only kicks
   //      in once aligned.
   //   2. aligned + explicit user choice (concrete editorMode) → that choice; it
@@ -359,7 +358,6 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
              Mounting TiptapEditor against the aligned paneState is therefore safe: its
              one-shot restore reads the correct tiptapViewState and didRestoreRef is never
              locked against a stale state (supersedes PR #862's R3 post-commit gating). */
-          <Suspense fallback={<div className="flex-1 flex items-center justify-center text-text-muted text-xs">Loading editor...</div>}>
             <TiptapEditor
               key={buffer.modelId}
               content={buffer.content}
@@ -380,7 +378,6 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
               onViewStateChange={(vs) => useEditorStore.getState().saveTiptapViewState(paneId, vs)}
               onSave={handleSave}
             />
-          </Suspense>
         )}
       </div>
       <EditorStatusBar

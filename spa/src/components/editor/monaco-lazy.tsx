@@ -1,14 +1,14 @@
-import { lazy } from 'react'
+import { loadable } from './loadable'
 
 // Monaco is ~MBs: load it (and its workers) on first use, never in the main chunk.
-export const Editor = lazy(async () => {
+export const Editor = loadable(async () => {
   await import('./monaco-setup')
   const m = await import('@monaco-editor/react')
-  return { default: m.default }
+  return m.default
 })
 
-export const DiffEditor = lazy(async () => {
+export const DiffEditor = loadable(async () => {
   await import('./monaco-setup')
   const m = await import('@monaco-editor/react')
-  return { default: m.DiffEditor }
+  return m.DiffEditor
 })

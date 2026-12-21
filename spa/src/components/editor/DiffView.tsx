@@ -1,4 +1,3 @@
-import { Suspense } from 'react'
 import { DiffEditor } from './monaco-lazy'
 
 interface Props {
@@ -9,7 +8,6 @@ interface Props {
 
 export function DiffView({ original, modified, language }: Props) {
   return (
-    <Suspense fallback={<div className="flex-1 flex items-center justify-center text-text-muted text-xs">Loading editor...</div>}>
     <DiffEditor
       original={original}
       modified={modified}
@@ -22,6 +20,5 @@ export function DiffView({ original, modified, language }: Props) {
         fontSize: 13,
       }}
     />
-    </Suspense>
   )
 }

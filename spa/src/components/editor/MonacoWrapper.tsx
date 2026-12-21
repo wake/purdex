@@ -1,5 +1,5 @@
 import type { BeforeMount, OnMount } from '@monaco-editor/react'
-import { Suspense, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import type { editor } from 'monaco-editor'
 import { useEditorSettingsStore } from '../../stores/useEditorSettingsStore'
 import { useActivationFocus } from '../../hooks/useActivationFocus'
@@ -98,7 +98,6 @@ export function MonacoWrapper({ content, language, modelId, isActive, isFocusTar
   useActivationFocus(isActive, isFocusTarget, () => editorRef.current?.focus())
 
   return (
-    <Suspense fallback={<div className="flex-1 flex items-center justify-center text-text-muted text-xs">Loading editor...</div>}>
     <Editor
       path={modelId}
       value={content}
@@ -119,6 +118,5 @@ export function MonacoWrapper({ content, language, modelId, isActive, isFocusTar
         automaticLayout: true,
       }}
     />
-    </Suspense>
   )
 }
