@@ -13,6 +13,11 @@ export interface UsageWindow {
   resetsAtMs: number | null
 }
 
+/** A window whose reset time has passed has rolled over: 0% used (user 2026-10-12). No reset time = the value as given. */
+export function rolledOver(w: UsageWindow | null, now: number): UsageWindow | null {
+  return w && w.resetsAtMs !== null && w.resetsAtMs <= now ? { ...w, pct: 0 } : w
+}
+
 export interface CcUsage {
   context: number | null
   fiveHour: UsageWindow | null

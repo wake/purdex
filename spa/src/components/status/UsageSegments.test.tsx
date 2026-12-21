@@ -2,17 +2,15 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, act } from '@testing-library/react'
 import { Clock } from '@phosphor-icons/react'
 import { CcUsageSegments, HostQuotaSegments, UsageSegment } from './UsageSegments'
-import { clearNexQuotaShare } from '../../hooks/useNexHostQuota'
+import { clearHostQuotaState } from '../../hooks/useHostQuota'
+import { useHostStore } from '../../stores/useHostStore'
+import { useNexHostStore } from '../../stores/useNexHostStore'
+import * as hostApi from '../../lib/host-api'
 import { useAgentStore } from '../../stores/useAgentStore'
 import { compositeKey } from '../../lib/composite-key'
-import * as nexApi from '../../lib/nex/nex-api'
-import type { NexHostInfo } from '../../lib/nex/types'
 
-vi.mock('../../lib/nex/nex-api', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../lib/nex/nex-api')>()
-  return { ...actual, fetchNexHost: vi.fn() }
-})
-const mockFetchNexHost = vi.mocked(nexApi.fetchNexHost)
+vi.mock('../../lib/host-api', async (orig) => ({ ...(await orig<typeof import('../../lib/host-api')>()), hostFetch: vi.fn() }))
+const hostFetch = vi.mocked(hostApi.hostFetch)
 
 const NOW = 1_800_000_000_000
 const payload = (over: Record<string, unknown> = {}) => ({
@@ -26,12 +24,23 @@ const payload = (over: Record<string, unknown> = {}) => ({
 const seed = (raw: Record<string, unknown>, receivedAt = NOW) =>
   useAgentStore.setState({ ccStatus: { [compositeKey('h1', 's1')]: { receivedAt, raw } } })
 
+const win = (kind: string, used: number, resetsAt: number) => ({ kind, minutes: kind === '5h' ? 300 : 10080, percent_used: used, resets_at: resetsAt, at: NOW })
+const claude = (over: Record<string, unknown> = {}) => ({ provider: 'claude', account_id: 'a', state: 'ok', at: NOW, windows: [win('5h', 24, NOW + 133 * 60_000), win('7d', 93, NOW + 133 * 60_000 + 60_000 * 0)], ...over })
+const codex = (over: Record<string, unknown> = {}) => ({ provider: 'codex', account_id: 'b', state: 'ok', at: NOW, windows: [win('5h', 10, NOW + 60 * 60_000)], ...over })
+/** The host announces quota.v1 and answers `GET /api/quota` with these readings (`pending`: never answers). */
+async function daemon(readings: unknown[], pending?: Promise<never>) {
+  useNexHostStore.setState({ byHost: { h1: { daemonCapabilities: ['quota.v1'] } } } as never)
+  hostFetch.mockImplementation(async () => (pending ?? new Response(JSON.stringify({ readings }))) as never)
+}
+
 beforeEach(() => {
   vi.useFakeTimers()
   vi.setSystemTime(NOW)
   useAgentStore.setState({ ccStatus: {} })
-  mockFetchNexHost.mockReset()
-  clearNexQuotaShare()
+  clearHostQuotaState()
+  hostFetch.mockReset()
+  useHostStore.setState({ hosts: { h1: { id: 'h1', name: 'h', ip: '1.2.3.4', port: 7860, order: 0 } }, hostOrder: ['h1'], runtime: { h1: { status: 'connected' } } } as never)
+  useNexHostStore.setState({ byHost: {} } as never)
 })
 afterEach(() => {
   cleanup()
@@ -217,78 +226,129 @@ describe('accessible names and hiding', () => {
     const r2 = render(<CcUsageSegments hostId="h1" sessionCode="s1" />)
     expect(screen.getByTestId('status-usage').className).toContain('max-[700px]:hidden')
     r2.unmount()
-    mockFetchNexHost.mockResolvedValue({ active_account: 'a', quota: { five_hour_pct: 1, seven_day_pct: 2, resets_at: 0, source: 'x' } } as NexHostInfo)
+    await daemon([claude()])
     render(<HostQuotaSegments hostId="h1" />)
     await act(async () => {})
     expect(screen.getByTestId('status-usage').className).toContain('max-[700px]:hidden')
   })
 })
 
-describe('HostQuotaSegments', () => {
-  const host = (quota: NexHostInfo['quota']): NexHostInfo => ({ active_account: 'a', quota } as NexHostInfo)
+describe('the host daemon\'s quota', () => {
+  const tag = (p: string) => screen.getByTestId(`status-quota-${p}`)
+  // the brand logo's own <title> is not text the reader sees
+  const text = (el: HTMLElement) => { const c = el.cloneNode(true) as HTMLElement; c.querySelectorAll('svg').forEach((n) => n.remove()); return c.textContent }
+  const arcTone = (el: HTMLElement) => el.querySelector('[data-testid="usage-ring-arc"]')!.getAttribute('data-tone')
 
-  it('shows the host 5h and weekly quota once fetched', async () => {
-    mockFetchNexHost.mockResolvedValue(host({ five_hour_pct: 41, seven_day_pct: 72, resets_at: (NOW + 90 * 60_000) / 1000, source: 'usage_api' }))
+  it('Claude alone: the 5h / 7d rings (same test ids), from the daemon; a window it lacks is not drawn, never 0', async () => {
+    await daemon([claude({ windows: [win('5h', 41, NOW + 90 * 60_000)] })])
     render(<HostQuotaSegments hostId="h1" />)
     await act(async () => {})
-    expect(mockFetchNexHost).toHaveBeenCalledWith('h1')
-    const five = screen.getByTestId('status-seg-quota-five-hour')
+    expect(hostFetch).toHaveBeenCalledWith('h1', '/api/quota', expect.anything())
+    const five = screen.getByTestId('status-seg-usage-five-hour')
     expect(five.textContent).toBe('59%')
     expect(five.title).toContain('resets in 1h30m')
-    const week = screen.getByTestId('status-seg-quota-seven-day')
-    expect(week.textContent).toBe('28%')
-    // Nexen reports one reset time; it is not claimed for the weekly window.
-    expect(week.title).not.toContain('resets in')
+    expect(screen.queryByTestId('status-seg-usage-seven-day')).toBeNull()
   })
 
-  it('two readers of one host (the bottom bar and the deck row) share one request, and both draw the same quota', async () => {
-    mockFetchNexHost.mockResolvedValue(host({ five_hour_pct: 41, seven_day_pct: 72, resets_at: 0, source: 'x' }))
-    render(<><HostQuotaSegments hostId="h1" /><HostQuotaSegments hostId="h1" keep /></>)
+  it('two providers: one tag each, in order, with the remaining share and the countdown; only the colour warns', async () => {
+    await daemon([codex(), claude()])
+    render(<HostQuotaSegments hostId="h1" />)
     await act(async () => {})
-    expect(mockFetchNexHost).toHaveBeenCalledTimes(1)
-    expect(screen.getAllByTestId('status-seg-quota-five-hour')).toHaveLength(2)
+    expect(screen.getAllByTestId(/^status-quota-(claude|codex)$/).map((e) => e.dataset.testid)).toEqual(['status-quota-claude', 'status-quota-codex'])
+    expect(text(tag('claude'))).toBe('7%2h13m') // the tightest is the weekly window
+    expect(text(tag('codex'))).toBe('90%1h00m')
+    expect(tag('claude').querySelector('svg')).toBeTruthy()
+    expect(tag('claude').className).not.toMatch(/opacity|dim/)
+    expect(screen.queryByTestId('status-seg-usage-five-hour')).toBeNull()
   })
 
-  it('readers that mount at different times still share one poll: one request per refresh, none once the last has left', async () => {
-    mockFetchNexHost.mockResolvedValue(host({ five_hour_pct: 41, seven_day_pct: 72, resets_at: 0, source: 'x' }))
-    const a = render(<HostQuotaSegments hostId="h1" />)
+  it.each([[69, 'ok'], [70, 'warn'], [89, 'warn'], [90, 'danger']])('a tag at %i%% used is %s', async (used, tone) => {
+    await daemon([claude({ windows: [win('5h', used, NOW + 60_000)] }), codex()])
+    render(<HostQuotaSegments hostId="h1" />)
     await act(async () => {})
-    await act(async () => { vi.advanceTimersByTime(60_000) })
-    const b = render(<HostQuotaSegments hostId="h1" keep />)
-    expect(b.container.querySelector('[data-testid="status-seg-quota-five-hour"]')).toBeTruthy() // a late reader gets the reading at once
-    await act(async () => { vi.advanceTimersByTime(4 * 60_000) }) // 5 min since the first request
-    expect(mockFetchNexHost).toHaveBeenCalledTimes(2)
-    a.unmount()
-    await act(async () => { vi.advanceTimersByTime(5 * 60_000) })
-    expect(mockFetchNexHost).toHaveBeenCalledTimes(3) // b still reads
-    b.unmount()
-    await act(async () => { vi.advanceTimersByTime(10 * 60_000) })
-    expect(mockFetchNexHost).toHaveBeenCalledTimes(3)
+    expect(arcTone(tag('claude'))).toBe(tone)
   })
 
-  it('is hidden when the host has no quota, a non-finite one, or the fetch fails', async () => {
-    mockFetchNexHost.mockResolvedValue(host(null))
-    const { container, rerender } = render(<HostQuotaSegments hostId="h1" />)
+  it('the tooltip says provider, plan, every window, the state in words and when it was read; never the account', async () => {
+    await daemon([claude({ plan: 'max', state: 'login_expired', label: 'me@example.com', at: NOW - 3_600_000, windows: [win('5h', 24, NOW + 60_000), { kind: 'model', label: 'Fable', minutes: 10080, percent_used: 50, at: NOW }] }), codex({ state: 'rate_limited' })])
+    render(<HostQuotaSegments hostId="h1" />)
     await act(async () => {})
-    expect(container.innerHTML).toBe('')
-    mockFetchNexHost.mockResolvedValue(host({ five_hour_pct: NaN, seven_day_pct: 1, resets_at: 0, source: 'x' }))
-    rerender(<HostQuotaSegments hostId="h2" />)
-    await act(async () => {})
-    expect(container.innerHTML).toBe('')
-    mockFetchNexHost.mockRejectedValue(new Error('down'))
-    rerender(<HostQuotaSegments hostId="h3" />)
-    await act(async () => {})
-    expect(container.innerHTML).toBe('')
+    const title = tag('claude').title
+    expect(title).toContain('Claude max')
+    expect(title).toContain('5-hour limit: 76% left (24% used) — resets in 1m')
+    expect(title).toContain('Fable: 50% left (50% used)')
+    expect(title).toContain('Login expired')
+    expect(title).toMatch(/Read at \d\d:\d\d/)
+    expect(tag('claude').getAttribute('aria-label')).toBe(title)
+    expect(tag('codex').title).toContain('Rate limited')
+    expect(document.body.innerHTML).not.toContain('me@example.com')
   })
 
-  it('never shows host A\'s quota under host B while B is pending', async () => {
-    mockFetchNexHost.mockResolvedValueOnce(host({ five_hour_pct: 10, seven_day_pct: 20, resets_at: 0, source: 'x' }))
-    const { container, rerender } = render(<HostQuotaSegments hostId="A" />)
+  it.each([['one provider: the rings', [], 'status-seg-usage-seven-day'], ['two: the tag', [codex()], 'status-quota-claude']])('%s say in the tooltip that the login cannot be read, and how old the numbers are', async (_n, others, id) => {
+    await daemon([claude({ state: 'login_unreadable', at: NOW - 3_600_000 }), ...others])
+    render(<HostQuotaSegments hostId="h1" />)
     await act(async () => {})
-    expect(screen.getByTestId('status-seg-quota-five-hour')).toBeTruthy()
-    mockFetchNexHost.mockReturnValue(new Promise(() => {}))
-    rerender(<HostQuotaSegments hostId="B" />)
+    const title = screen.getByTestId(id).title
+    expect(title).toContain('Could not read the login'); expect(title).toContain('Read at')
+  })
+
+  it('the tightest window moves on when its reset passes; once all have passed the tag stays, at 100% left, with no countdown', async () => {
+    await daemon([claude({ windows: [win('5h', 95, NOW + 60_000), win('7d', 40, NOW + 3 * 3_600_000)] }), codex()])
+    render(<HostQuotaSegments hostId="h1" />)
+    await act(async () => {})
+    expect(text(tag('claude'))).toBe('5%1m')
+    await act(async () => { await vi.advanceTimersByTimeAsync(2 * 60_000) })
+    expect(text(tag('claude'))).toBe('60%2h58m')
+    await act(async () => { await vi.advanceTimersByTimeAsync(3 * 3_600_000) })
+    expect(text(tag('claude'))).toBe('100%')
+  })
+
+  it('Claude with no usable window leaves Codex alone, still as a tag; a provider the App has no logo for gets the gauge and its own name', async () => {
+    await daemon([claude({ windows: [] }), codex()])
+    render(<HostQuotaSegments hostId="h1" />)
+    await act(async () => {})
+    expect(tag('codex')).toBeTruthy()
+    expect(screen.queryByTestId('status-seg-usage-five-hour')).toBeNull()
+    cleanup(); clearHostQuotaState()
+    await daemon([claude(), codex({ provider: 'zed' })])
+    render(<HostQuotaSegments hostId="h1" />)
+    await act(async () => {})
+    expect(tag('zed').querySelector('svg')).toBeTruthy()
+    expect(tag('zed').title.startsWith('zed')).toBe(true)
+  })
+
+  it('the countdown drops first on a narrow window; the deck row keeps the tag and drops only the countdown', async () => {
+    await daemon([claude(), codex()])
+    const { container } = render(<><HostQuotaSegments hostId="h1" /><HostQuotaSegments hostId="h1" keep /></>)
+    await act(async () => {})
+    const [bar, deck] = screen.getAllByTestId('status-usage')
+    expect(bar.className).toContain('max-[700px]:hidden')
+    expect(deck.className).not.toContain('max-[')
+    expect(bar.querySelector('[data-testid="status-quota-resets"]')!.className).toContain('max-[900px]:hidden')
+    expect(deck.querySelector('[data-testid="status-quota-claude"]')!.className).not.toContain('max-[')
+    expect(deck.querySelector('[data-testid="status-quota-resets"]')!.className).toContain('max-[700px]:hidden')
+    expect(hostFetch).toHaveBeenCalledTimes(1) // both places, one request
+    expect(container).toBeTruthy()
+  })
+
+  it('a worker shows no quota from a daemon without quota.v1, or while nothing has been read; a session bar falls back to its statusLine then', async () => {
+    useNexHostStore.setState({ byHost: { h1: { daemonCapabilities: [] } } } as never)
+    const { container } = render(<HostQuotaSegments hostId="h1" />)
+    await act(async () => {})
     expect(container.innerHTML).toBe('')
+    expect(hostFetch).not.toHaveBeenCalled()
+    cleanup()
+    await daemon([claude()], new Promise(() => {})) // asked, not yet answered
+    seed(payload())
+    render(<CcUsageSegments hostId="h1" sessionCode="s1" />)
+    expect(screen.getByTestId('status-seg-usage-five-hour').textContent).toBe('76%')
+  })
+
+  it('a bar with no statusLine of its own still shows the daemon\'s numbers', async () => {
+    await daemon([claude(), codex()])
+    render(<CcUsageSegments hostId="h1" sessionCode="s1" />)
+    await act(async () => {})
+    expect(tag('codex')).toBeTruthy()
   })
 })
 
