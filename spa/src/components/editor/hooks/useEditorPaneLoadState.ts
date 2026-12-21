@@ -7,11 +7,14 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useEditorStore } from '../../../stores/useEditorStore'
 import { getFsBackend, supportsSafeWrite } from '../../../lib/fs-backend'
 import { createMetadata } from '../../../lib/editor-language'
+import { withTimeout } from '../../../lib/with-timeout'
 import { fsErrorText } from '../../../lib/fs-error'
 import { useI18nStore } from '../../../stores/useI18nStore'
 import { decodeLossy, decodeText } from '../../../lib/editor-text'
 import type { FileSource } from '../../../types/fs'
 import type { UntitledDocumentState } from '../../../types/tab'
+
+const LOAD_TIMEOUT_MS = 30_000
 
 /**
  * A pane-local load failure. Two shapes, because the two sources of failure carry
@@ -98,14 +101,14 @@ export function useEditorPaneLoadState({
     }
 
     // The baseline must belong to the bytes shown: a daemon sends both in one read; otherwise stat BEFORE read, so a change in between leaves an older baseline.
-    const loaded = (async () => {
+    const loaded = withTimeout(LOAD_TIMEOUT_MS, async (signal) => {
       if (supportsSafeWrite(backend)) {
-        const { bytes, meta } = await backend.readWithMeta(filePath)
+        const { bytes, meta } = await backend.readWithMeta(filePath, signal)
         return { data: bytes, baseline: meta }
       }
       const stat = await backend.stat(filePath)
-      return { data: await backend.read(filePath), baseline: { mtime: stat.mtime, size: stat.size } }
-    })()
+      return { data: await backend.read(filePath, signal), baseline: { mtime: stat.mtime, size: stat.size } }
+    })
     loaded
       .then(({ data, baseline }) => {
         if (stale) return
@@ -126,7 +129,9 @@ export function useEditorPaneLoadState({
           })
           return
         }
-        setLoadError({ key, error: { message: fsErrorText(error, tRef.current) } })
+        // The shared timeout text asks whether a write finished; a load only has to say the host is not answering.
+        const timedOut = (error as { fsCode?: unknown })?.fsCode === 'timeout'
+        setLoadError({ key, error: timedOut ? { messageKey: 'fs.error.network' } : { message: fsErrorText(error, tRef.current) } })
       })
 
     return () => { stale = true }

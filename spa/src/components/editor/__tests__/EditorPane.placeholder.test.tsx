@@ -132,7 +132,7 @@ describe('T5.1 — an in-editor rename deregisters the placeholder', () => {
     fireEvent.change(screen.getByDisplayValue('Untitled.md'), { target: { value: 'notes.md' } })
     fireEvent.keyDown(screen.getByDisplayValue('notes.md'), { key: 'Enter' })
 
-    await waitFor(() => expect(backend.rename).toHaveBeenCalledWith(PLACEHOLDER, '/buffer/notes.md'))
+    await waitFor(() => expect(backend.rename).toHaveBeenCalledWith(PLACEHOLDER, '/buffer/notes.md', expect.any(AbortSignal)))
     expect(isRegistered(PLACEHOLDER)).toBe(false)
     expect(isRegistered('/buffer/notes.md')).toBe(false)
     expect(usePlaceholderFilesStore.getState().paths).toEqual([])

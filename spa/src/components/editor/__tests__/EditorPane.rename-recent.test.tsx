@@ -219,7 +219,7 @@ describe('EditorPane', () => {
     fireEvent.keyDown(screen.getByDisplayValue('renamed.md'), { key: 'Enter' })
 
     await waitFor(() => {
-      expect(backend.rename).toHaveBeenCalledWith('/notes/rename.md', '/notes/renamed.md')
+      expect(backend.rename).toHaveBeenCalledWith('/notes/rename.md', '/notes/renamed.md', expect.any(AbortSignal))
     })
 
     expect(useEditorStore.getState().buffers[getBufferKey('/notes/rename.md')]).toBeUndefined()
@@ -338,7 +338,7 @@ describe('EditorPane — in-editor rename remaps the recent entry (T3.2)', () =>
     fireEvent.keyDown(screen.getByDisplayValue('new.md'), { key: 'Enter' })
 
     await waitFor(() => {
-      expect(backend.rename).toHaveBeenCalledWith('/notes/old.md', '/notes/new.md')
+      expect(backend.rename).toHaveBeenCalledWith('/notes/old.md', '/notes/new.md', expect.any(AbortSignal))
     })
     await waitFor(() => {
       expect(useRecentFilesStore.getState().files).toEqual([
@@ -385,7 +385,7 @@ describe('EditorPane — in-editor rename remaps the recent entry (T3.2)', () =>
     fireEvent.keyDown(screen.getByDisplayValue('new.md'), { key: 'Enter' })
 
     await waitFor(() => {
-      expect(backend.rename).toHaveBeenCalledWith('/remote/old.md', '/remote/new.md')
+      expect(backend.rename).toHaveBeenCalledWith('/remote/old.md', '/remote/new.md', expect.any(AbortSignal))
     })
     await waitFor(() => {
       expect(
