@@ -1009,6 +1009,7 @@
   "editor.load_error.unknown": "The file could not be read.",
   "editor.load_error.no_backend": "No FS backend is available for this file.",
   "editor.load_error.not_text": "This is not a text file and cannot be opened in the editor.",
+  "editor.status.read_only": "Read-only",
   "editor.load_error.chunk": "The editor failed to load.",
   "editor.load_error.retry": "Retry",
   "editor.live_mode.blocked": "raw — {{reasons}}",

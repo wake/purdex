@@ -419,3 +419,30 @@ describe('useEditorStore', () => {
     })
   })
 })
+
+describe('useEditorStore read-only buffers', () => {
+  beforeEach(() => {
+    useEditorStore.getState().clearAllBuffers()
+    useEditorStore.getState().openBuffer('ro', 'lossy \uFFFD text', { language: 'plaintext', readOnly: true })
+  })
+
+  it('is opened with readOnly set and ignores updateContent', () => {
+    useEditorStore.getState().updateContent('ro', 'typed')
+    expect(useEditorStore.getState().buffers.ro).toMatchObject({ readOnly: true, content: 'lossy \uFFFD text', isDirty: false })
+  })
+
+  it('markSaved never moves a read-only buffer', () => {
+    useEditorStore.getState().markSaved('ro', { mtime: 9, size: 9 })
+    expect(useEditorStore.getState().buffers.ro).toMatchObject({ savedContent: 'lossy \uFFFD text', lastStat: null })
+  })
+
+  it('a reload (restore reconcile, external change) keeps it read-only and clean', () => {
+    useEditorStore.getState().reloadBuffer('ro', 'fresh', { mtime: 2, size: 5 }, 'utf8')
+    expect(useEditorStore.getState().buffers.ro).toMatchObject({ readOnly: true, isDirty: false, content: 'fresh' })
+  })
+
+  it('an ordinary buffer is not read-only', () => {
+    useEditorStore.getState().openBuffer('rw', 'a', { language: 'plaintext' })
+    expect(useEditorStore.getState().buffers.rw.readOnly).toBeFalsy()
+  })
+})

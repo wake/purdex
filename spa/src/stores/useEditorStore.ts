@@ -14,6 +14,8 @@ export interface EditorBufferMetadata {
   eol: EditorEol
   encoding: EditorEncoding
   untitled?: UntitledDocumentState
+  /** Lossy-decoded view of a non-text file: never editable, never written back. Not persisted; a reopen decides again. */
+  readOnly?: boolean
 }
 
 export interface EditorBuffer extends EditorBufferMetadata {
@@ -154,6 +156,7 @@ function normalizeMetadata(content: string, metadata: Partial<EditorBufferMetada
     eol: metadata.eol ?? detectEol(content),
     encoding: metadata.encoding ?? 'utf8',
     untitled: metadata.untitled,
+    ...(metadata.readOnly && { readOnly: true }),
   }
 }
 
@@ -211,7 +214,7 @@ export const useEditorStore = create<EditorState>()((set) => ({
 
   updateContent: (key, content) => set((s) => {
     const buf = s.buffers[key]
-    if (!buf) return s
+    if (!buf || buf.readOnly) return s
     return {
       buffers: {
         ...s.buffers,
@@ -227,7 +230,7 @@ export const useEditorStore = create<EditorState>()((set) => ({
 
   markSaved: (key, stat) => set((s) => {
     const buf = s.buffers[key]
-    if (!buf) return s
+    if (!buf || buf.readOnly) return s
     return {
       buffers: {
         ...s.buffers,

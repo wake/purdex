@@ -26,6 +26,7 @@ interface Props {
   isActive: boolean
   /** This pane is its tab's focus target (`PaneRendererProps.isFocusTarget`); gates every programmatic focus. */
   isFocusTarget?: boolean
+  readOnly?: boolean
   initialViewState: editor.ICodeEditorViewState | null
   onChange: (value: string) => void
   onCursorChange: (line: number, column: number) => void
@@ -33,7 +34,7 @@ interface Props {
   onSave: () => void
 }
 
-export function MonacoWrapper({ content, language, modelId, isActive, isFocusTarget = false, initialViewState, onChange, onCursorChange, onViewStateChange, onSave }: Props) {
+export function MonacoWrapper({ content, language, modelId, isActive, isFocusTarget = false, readOnly = false, initialViewState, onChange, onCursorChange, onViewStateChange, onSave }: Props) {
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null)
   const onSaveRef = useRef(onSave)
   const onViewStateChangeRef = useRef(onViewStateChange)
@@ -116,6 +117,7 @@ export function MonacoWrapper({ content, language, modelId, isActive, isFocusTar
         insertSpaces,
         scrollBeyondLastLine: true,
         automaticLayout: true,
+        readOnly,
       }}
     />
   )

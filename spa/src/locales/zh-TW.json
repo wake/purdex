@@ -1009,6 +1009,7 @@
   "editor.load_error.unknown": "檔案讀取失敗。",
   "editor.load_error.no_backend": "找不到可用的檔案系統後端。",
   "editor.load_error.not_text": "不是文字檔，無法在編輯器開啟。",
+  "editor.status.read_only": "唯讀",
   "editor.load_error.chunk": "編輯器載入失敗。",
   "editor.load_error.retry": "重試",
   "editor.live_mode.blocked": "改以原始模式開啟 — {{reasons}}",
