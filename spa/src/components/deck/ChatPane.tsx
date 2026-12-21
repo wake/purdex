@@ -82,7 +82,7 @@ export function ChatPane({ paneId, conversation, title, isActive, isFocusTarget,
   let body
   if (conversation.state === 'off') {
     // Not a Claude Code session (or its host does not serve conversations): nothing to read, and no auto-switch.
-    body = <ChatView paneKey={paneId} hostId="" sessionId={null} title={title} status="unknown" turns={[]} onSwitchToTerminal={onSwitchToTerminal} active={false} />
+    body = <ChatView paneKey={paneId} hostId="" sessionId={null} title={title} status="unknown" turns={[]} onSwitchToTerminal={onSwitchToTerminal} active={false} visible={false} />
   } else if (conversation.state === 'unreadable') {
     body = frame(REASON[conversation.reason], conversation.retry)
   } else if (!ready || !ready.entry || ready.entry.status === 'unreadable' || (ready.entry.status === 'loading' && ready.entry.doc.turns.length === 0)) {
@@ -95,7 +95,7 @@ export function ChatPane({ paneId, conversation, title, isActive, isFocusTarget,
       <ChatView paneKey={paneId} hostId={ready.hostId} sessionId={ready.sessionId} title={entry.doc.header?.title || title}
         status={entry.doc.header?.status ?? 'unknown'} queued={entry.doc.header?.queued} background={entry.doc.header?.background} turns={entry.doc.turns} hasMoreBefore={entry.doc.hasMoreBefore} paging={entry.paging} generation={entry.doc.generation} onLoadOlder={onLoadOlder} onSwitchToTerminal={onSwitchToTerminal}
         input={footer?.(footerContext(paneId, ready.hostId, ready.sessionId, entry.doc, items, onSwitchToTerminal))}
-        active={isActive && isFocusTarget} />
+        active={isActive && isFocusTarget} visible={isActive} />
     )
   }
   return (

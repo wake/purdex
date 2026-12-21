@@ -63,6 +63,8 @@ export interface ChatViewProps {
   input?: ReactNode
   /** False for a pane that is not in front (REQUIRED: Esc closes only the focused pane's panel). */
   active: boolean
+  /** The pane is in front of its tab, focused or not (REQUIRED: the changes panel asks only then). */
+  visible: boolean
 }
 
 function Entry({ entry, paneKey, binding }: { entry: ChatEntry; paneKey: string; binding: string }) {
@@ -99,7 +101,7 @@ export function ChatView(props: ChatViewProps) {
 
 const NO_UNITS: SearchUnit[] = []
 
-function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queued, background, turns, unreadable, onRetry, onSwitchToTerminal, input, active, hasMoreBefore, paging, onLoadOlder, generation }: ChatViewProps & { binding: string }) {
+function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queued, background, turns, unreadable, onRetry, onSwitchToTerminal, input, active, visible, hasMoreBefore, paging, onLoadOlder, generation }: ChatViewProps & { binding: string }) {
   const t = useI18nStore((s) => s.t)
   const fold = usePaneFoldStore(`${paneKey}\0${binding}`)
   const entries = useMemo(() => buildChat(turns), [turns])
@@ -144,7 +146,7 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
             {input}
           </div>
         ) : (
-          <SessionPanelSplit paneKey={paneKey} binding={binding} turns={turns} active={active}>
+          <SessionPanelSplit paneKey={paneKey} binding={binding} turns={turns} active={active} visible={visible} status={status}>
             <ChatHeader title={title} status={status} latest={latest} />
             {find.open && <FindBar memoryKey={findMemory} owner={paneKey} container={boxEl} units={findUnits} fold={fold} onClose={closeBar} onJump={scroll.release} />}
             <div ref={setBox} onScroll={onScroll} data-testid="chat-scroll" aria-label={t('chat.transcript')} style={{ overflowAnchor: 'none' }} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">

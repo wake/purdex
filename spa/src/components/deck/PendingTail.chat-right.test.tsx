@@ -28,7 +28,7 @@ const header = (queued: HeaderQueued[]): Header => ({ title: 't', status: 'runni
 const entry = (h: Header): ConversationEntry => ({ doc: { ...emptyDoc(), turns: [turn], header: h, capabilities: { send: 'prompt' } }, status: 'live', reason: '', paging: false, subagents: {} })
 const port: SendPort = { submit: () => new Promise<SendOutcome>(() => {}), interrupt: () => Promise.resolve<SendOutcome>({ kind: 'accepted' }) }
 const input = <SessionInput paneKey={P} hostId={H} sessionId={S} capabilities={{ send: 'prompt' }} pendingInStream onSwitchToTerminal={() => {}} />
-const mountChat = (queued: HeaderQueued[] = []) => render(<ChatView paneKey={P} hostId={H} sessionId={S} title="t" status="running" queued={queued} turns={[turn]} onSwitchToTerminal={() => {}} active input={input} />)
+const mountChat = (queued: HeaderQueued[] = []) => render(<ChatView paneKey={P} hostId={H} sessionId={S} title="t" status="running" queued={queued} turns={[turn]} onSwitchToTerminal={() => {}} active visible input={input} />)
 const footer = (ctx: ReturnType<typeof footerContext>) => <SessionInput {...ctx} onSwitchToTerminal={() => {}} sessionCode="c" pendingInStream />
 const mountDeck = (queued: HeaderQueued[]) => render(<DeckView paneId={P} hostId={H} sessionId={S} onSwitchToTerminal={() => {}} entry={entry(header(queued))} footer={footer} />)
 const box = () => screen.getByRole('textbox') as HTMLTextAreaElement

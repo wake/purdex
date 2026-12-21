@@ -20,7 +20,7 @@ export const UNREADABLE_CODES = ['not_found', 'provider_unsupported'] as const
 
 const base = (sessionId: string) => `/api/conversations/claude/${encodeURIComponent(sessionId)}`
 
-async function readJson<T>(res: Response): Promise<T> {
+export async function readJson<T>(res: Response): Promise<T> {
   if (res.ok) return (await res.json()) as T
   let code = ''
   try {

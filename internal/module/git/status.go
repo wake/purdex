@@ -37,9 +37,9 @@ func isExit(err error, code int) bool {
 	return errors.As(err, &ge) && ge.exit == code
 }
 
-// resolveBase is the first of origin/HEAD's branch, origin/main, origin/master, main, master that exists (spec 3.2), as its
-// full ref name and the short name shown; errNoBase when none exists or HEAD shares no commit with it.
-func (r runner) resolveBase(ctx context.Context, rp *repo) (oid, name string, err error) {
+// pickBase is the first of origin/HEAD's branch, origin/main, origin/master, main, master that exists (spec 3.2), as its full ref
+// name and the short name shown; errNoBase when none exists.
+func (r runner) pickBase(ctx context.Context, rp *repo) (ref, name string, err error) {
 	out, err := r.run(ctx, "refs", rp.root, rp.env, "for-each-ref", "--format=%(refname)%09%(symref)", "refs/remotes/origin", "refs/heads/main", "refs/heads/master")
 	if err != nil {
 		return "", "", err
@@ -53,19 +53,28 @@ func (r runner) resolveBase(ctx context.Context, rp *repo) (oid, name string, er
 		}
 	}
 	for _, ref := range order {
-		if !have[ref] {
-			continue
+		if have[ref] {
+			return ref, strings.TrimPrefix(strings.TrimPrefix(ref, "refs/remotes/"), "refs/heads/"), nil
 		}
-		mb, err := r.run(ctx, "mergebase", rp.root, rp.env, "merge-base", "HEAD", ref)
-		if isExit(err, 1) {
-			return "", "", errNoBase
-		}
-		if err != nil {
-			return "", "", err
-		}
-		return strings.TrimSpace(string(mb)), strings.TrimPrefix(strings.TrimPrefix(ref, "refs/remotes/"), "refs/heads/"), nil
 	}
 	return "", "", errNoBase
+}
+
+// resolveBase is the merge base of HEAD and pickBase's branch, and that branch's short name; errNoBase when there is none or
+// HEAD shares no commit with it.
+func (r runner) resolveBase(ctx context.Context, rp *repo) (oid, name string, err error) {
+	ref, name, err := r.pickBase(ctx, rp)
+	if err != nil {
+		return "", "", err
+	}
+	mb, err := r.run(ctx, "mergebase", rp.root, rp.env, "merge-base", "HEAD", ref)
+	if isExit(err, 1) {
+		return "", "", errNoBase
+	}
+	if err != nil {
+		return "", "", err
+	}
+	return strings.TrimSpace(string(mb)), name, nil
 }
 
 // status compares the working tree with HEAD (uncommitted) or with the merge base (base): spec 3.2.
@@ -80,6 +89,11 @@ func (r runner) status(ctx context.Context, rp *repo, scope string) (*Status, er
 	unborn := isExit(err, 1)
 	if err != nil && !unborn {
 		return nil, err
+	}
+	if scope != "base" { // the App's toggle names the base; no candidate branch is not an error here
+		if _, st.Base, err = r.pickBase(ctx, rp); err != nil && !errors.Is(err, errNoBase) {
+			return nil, err
+		}
 	}
 	switch {
 	case scope == "base" && unborn:

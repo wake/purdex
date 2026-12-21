@@ -56,7 +56,9 @@ type Module struct {
 	announce  bool              // the logged-in account changed: announce even if no number did
 	cur       map[string]string // provider -> the account logged in when last asked, "" for no login
 
-	slots map[slotKey]*slot // the poller's alone once it runs
+	slots   map[slotKey]*slot    // the poller's alone once it runs
+	noted   map[string]string    // provider -> what the log last said about it; the poller's alone, like misread
+	misread map[string]time.Time // provider -> since when nobody can read who is logged in
 
 	in   chan json.RawMessage // statusLine posts for the worker
 	kick chan struct{}        // the poller has something for the worker to write
@@ -106,9 +108,12 @@ func (m *Module) Init(c *core.Core) error {
 	}
 	m.store, m.ready, m.initErr = st, true, ""
 	m.readings, m.dirty, m.lastWrite = map[string]quota.Reading{}, map[string]bool{}, map[string]int64{}
-	m.last, m.slots = map[string]lastSeen{}, slots
+	m.last, m.slots, m.noted, m.misread = map[string]lastSeen{}, slots, map[string]string{}, map[string]time.Time{}
 	for _, r := range loaded {
 		m.readings[r.Provider+"/"+r.AccountID] = r
+		if r.State != "ok" {
+			m.noted[r.Provider] = r.State // so that the log says when a restart was the cure
+		}
 	}
 	c.Registry.Register(quota.StatuslineKey, m)
 	return nil

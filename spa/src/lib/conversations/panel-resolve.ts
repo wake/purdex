@@ -2,7 +2,7 @@
 // steps of the conversation. A reference whose turn or step is gone (a reset, a window that moved) resolves to null and the
 // panel says so instead of showing stale items.
 import type { ConversationItem, StepItem } from './types'
-import type { PanelContent } from './panel-memory'
+import type { StepPanelContent } from './panel-memory'
 import { turnRows } from './turn-row'
 
 export interface PanelTurn { id: string; index: number; items: ConversationItem[]; started_at?: number; ended_at?: number; outcome?: string; duration_ms?: number; omitted_items?: number }
@@ -47,7 +47,7 @@ const findStep = (turns: PanelTurn[], turnId: string, id: string): StepItem | nu
   return turn ? findIn(turn.items, id) : null
 }
 
-export function resolvePanel(content: PanelContent, turns: PanelTurn[]): PanelView | null {
+export function resolvePanel(content: StepPanelContent, turns: PanelTurn[]): PanelView | null {
   if (content.kind === 'chain') {
     const turn = turns.find((t) => t.id === content.turnId)
     if (!turn) return null
