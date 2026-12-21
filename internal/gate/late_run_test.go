@@ -44,12 +44,18 @@ func runPackaging(g *Gate, dir string) <-chan runResult {
 
 // stagedBeforeLate runs try with a late-slot delay that grows until try set its stage before the delay ran out. The delay counts from the
 // command's start, and a busy host takes longer than any fixed one to get a script going. try takes the time before it starts the
-// command and says whether the stage was set within the delay; when it was not, it has asserted nothing about the stage.
+// command and says whether the stage was set within the delay; when it was not, it has asserted nothing about the stage. Three tries,
+// each delay four times the last and none over 6 s: eventually gives a script 5 s to get going, so a slower host fails there.
 func stagedBeforeLate(t *testing.T, first time.Duration, try func(late time.Duration) bool) {
 	t.Helper()
-	for late := first; !try(late); late *= 4 {
-		require.Less(t, late, 5*time.Second, "the stage was never set before the late delay ran out")
+	late := first
+	for range 3 {
+		if try(late) {
+			return
+		}
+		late = min(4*late, 6*time.Second)
 	}
+	t.Fatal("the stage was never set before the late delay ran out, in three tries")
 }
 
 func lightHeld(g *Gate) []Holder { return g.pool(g.Config(), ClassLight).Held() }
@@ -169,7 +175,8 @@ func TestPackaging_NoLateSlotWhileTheTreeHoldsOne(t *testing.T) {
 		fakeTool(t, dir, "sleep 30 & echo $! > "+dir+"/child")
 		start := time.Now()
 		done := runPackaging(g, dir)
-		eventually(t, "the child", func() bool { return exists(dir + "/child") })
+		// started is written after child: child itself is there a moment before the pid is in it
+		eventually(t, "the child", func() bool { return exists(dir + "/started") })
 		b, err := os.ReadFile(dir + "/child")
 		require.NoError(t, err)
 		childPID, err := strconv.Atoi(strings.TrimSpace(string(b)))
