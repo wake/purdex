@@ -92,9 +92,22 @@ describe.each(['new', 'old', 'plain'] as const)('reconcileWithDisk (%s host)', (
     await run()
     expect(buf().conflict).toMatchObject({ dismissed: true, comparing: true })
     expect(disk.calls.filter((x) => x !== 'stat').length, 'the version the banner shows is not read again').toBe(reads)
+    disk.set(P, 'theirs')
+    await run()
+    expect(buf().conflict, 'written again with the same content').toMatchObject({ dismissed: true, meta: disk.meta(P) })
     disk.set(P, 'theirs 2')
     await run()
     expect(buf().conflict).toMatchObject({ dismissed: false, comparing: true, disk: { text: 'theirs 2' } })
+    disk.setBytes(P, new Uint8Array([0, 1, 2]))
+    await run()
+    expect(buf().conflict, 'nothing left to compare with').toMatchObject({ disk: null, comparing: false })
+  })
+
+  it('the same text with a byte-order mark added is a change: a clean buffer takes the new encoding', async () => {
+    const disk = open(mode)
+    disk.setBytes(P, new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode('base')]))
+    await run()
+    expect(buf()).toMatchObject({ content: 'base', isDirty: false, encoding: 'utf8-bom', lastStat: disk.meta(P) })
   })
 
   it('a disk that is no longer text gives a conflict without a copy, clean or dirty, and leaves the content alone', async () => {
