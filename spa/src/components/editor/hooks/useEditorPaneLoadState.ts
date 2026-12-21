@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useEditorStore } from '../../../stores/useEditorStore'
 import { getFsBackend } from '../../../lib/fs-backend'
 import { createMetadata } from '../../../lib/editor-language'
+import { decodeText } from '../../../lib/editor-text'
 import type { FileSource } from '../../../types/fs'
 import type { UntitledDocumentState } from '../../../types/tab'
 
@@ -95,11 +96,15 @@ export function useEditorPaneLoadState({
     backend.read(filePath)
       .then((data) => {
         if (stale) return
-        const text = new TextDecoder().decode(data)
-        const metadata = createMetadata(source, filePath, untitled)
+        const decoded = decodeText(data)
+        if (!decoded) {
+          setLoadError({ key, error: { messageKey: 'editor.load_error.not_text' } })
+          return
+        }
+        const metadata = { ...createMetadata(source, filePath, untitled), encoding: decoded.encoding }
         return backend.stat(filePath).then((stat) => {
           if (stale) return
-          useEditorStore.getState().openBuffer(key, text, metadata, { mtime: stat.mtime, size: stat.size })
+          useEditorStore.getState().openBuffer(key, decoded.text, metadata, { mtime: stat.mtime, size: stat.size })
         })
       })
       .catch((error: unknown) => {

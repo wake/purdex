@@ -93,7 +93,7 @@ export function EditorStatusBar({ source, line, column, language, eol, encoding,
       <div className="ml-auto flex items-center gap-3">
         <span className="text-text-secondary select-none">Ln {line}, Col {column}</span>
         <span className="text-text-secondary select-none">{eol.toUpperCase()}</span>
-        <span className="text-text-secondary select-none">{encoding.toUpperCase().replace('UTF8', 'UTF-8')}</span>
+        <span className="text-text-secondary select-none">{encoding.toUpperCase().replace('UTF8', 'UTF-8').replace('-BOM', ' BOM')}</span>
         {onLanguageChange && (
           <div className="relative" ref={languageMenuRef}>
             <button

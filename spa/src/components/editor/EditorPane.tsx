@@ -14,6 +14,7 @@ import { EditorToolbar } from './EditorToolbar'
 import { EditorStatusBar } from './EditorStatusBar'
 import { RenamePopover } from '../RenamePopover'
 import { findPane } from '../../lib/pane-tree'
+import { decodeText } from '../../lib/editor-text'
 import { bufferKey } from '../../lib/editor-buffer-key'
 import { STORAGE_ROOT } from '../../lib/storage-paths'
 import { createUniqueInAppFile } from '../../lib/inapp-namer'
@@ -221,12 +222,14 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
         usePlaceholderFilesStore.getState().unregister(source, filePath)
 
         return backend.read(filePath).then((data) => {
-          const text = new TextDecoder().decode(data)
+          const decoded = decodeText(data)
           const latestBuf = useEditorStore.getState().buffers[key]
-          if (!latestBuf || text === latestBuf.savedContent) return
+          // Not text any more: keep the buffer exactly as it is.
+          if (!decoded || !latestBuf) return
+          if (decoded.text === latestBuf.savedContent && decoded.encoding === latestBuf.encoding) return
 
           if (!latestBuf.isDirty) {
-            useEditorStore.getState().reloadBuffer(key, text, { mtime: stat.mtime, size: stat.size })
+            useEditorStore.getState().reloadBuffer(key, decoded.text, { mtime: stat.mtime, size: stat.size }, decoded.encoding)
           } else {
             console.warn(`[editor] External change detected for ${filePath}, buffer is dirty`)
           }

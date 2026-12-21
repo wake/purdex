@@ -11,6 +11,7 @@ import { usePlaceholderFilesStore } from '../../../stores/usePlaceholderFilesSto
 import { getFsBackend } from '../../../lib/fs-backend'
 import { bufferKey } from '../../../lib/editor-buffer-key'
 import { recordRecentFile } from '../../../lib/recent-files/record-recent-file'
+import { encodeText } from '../../../lib/editor-text'
 import { createMetadata, untitledStoragePath, untitledSuggestedName } from '../../../lib/editor-language'
 import { fileName, isInvalidRename } from '../editor-pane-naming'
 import type { RenamePopoverControls } from './useRenamePopoverState'
@@ -131,7 +132,7 @@ export function useEditorSaveFlow({
 
     // The WRITE decides the outcome — see `readStatAfterWrite`.
     try {
-      await backend.write(nextPath, new TextEncoder().encode(buf.content))
+      await backend.write(nextPath, encodeText(buf.content, buf.encoding))
     } catch (err) {
       showSaveToast('editor.save.failed', { reason: saveErrorReason(err) })
       return
@@ -197,7 +198,7 @@ export function useEditorSaveFlow({
     }
     // Only the WRITE decides success/failure (see `readStatAfterWrite`).
     try {
-      await backend.write(filePath, new TextEncoder().encode(buf.content))
+      await backend.write(filePath, encodeText(buf.content, buf.encoding))
     } catch (err) {
       // Replaces a console.error the user could never see; the buffer stays
       // dirty and unmarked, so the toast is the only signal they get.

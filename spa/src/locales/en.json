@@ -995,6 +995,7 @@
   "editor.load_error.title": "Could not open this file",
   "editor.load_error.unknown": "The file could not be read.",
   "editor.load_error.no_backend": "No FS backend is available for this file.",
+  "editor.load_error.not_text": "This is not a text file and cannot be opened in the editor.",
   "editor.load_error.retry": "Retry",
   "editor.live_mode.blocked": "raw — {{reasons}}",
   "editor.live_mode.blocker.html": "contains raw HTML",
