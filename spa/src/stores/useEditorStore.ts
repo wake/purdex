@@ -18,11 +18,14 @@ export interface EditorBufferMetadata {
   readOnly?: boolean
 }
 
+/** What the disk said about the file when the buffer last matched it; stamp and sha256 only come from a daemon that has them. */
+export interface FileBaseline { mtime: number; size: number; stamp?: string; sha256?: string }
+
 export interface EditorBuffer extends EditorBufferMetadata {
   content: string
   savedContent: string
   isDirty: boolean
-  lastStat: { mtime: number; size: number } | null
+  lastStat: FileBaseline | null
   modelId: string
   // Spec 2.4 — the shape of the file AS LOADED, so Live Mode can serialize back
   // into it. Deliberately not part of `EditorBufferMetadata`: `eol` there is
@@ -64,18 +67,18 @@ export interface EditorPaneState {
 interface EditorState {
   buffers: Record<string, EditorBuffer>
   paneStates: Record<string, EditorPaneState>
-  openBuffer: (key: string, content: string, metadata: Partial<EditorBufferMetadata> & Pick<EditorBufferMetadata, 'language'>, stat?: { mtime: number; size: number }) => void
+  openBuffer: (key: string, content: string, metadata: Partial<EditorBufferMetadata> & Pick<EditorBufferMetadata, 'language'>, stat?: FileBaseline) => void
   attachPane: (paneId: string, bufferKey: string) => void
   updateContent: (key: string, content: string) => void
   /** `content` is what was actually written; typing during the write stays dirty. */
-  markSaved: (key: string, stat?: { mtime: number; size: number }, content?: string) => void
+  markSaved: (key: string, stat?: FileBaseline, content?: string) => void
   renameBuffer: (oldKey: string, newKey: string, metadata?: Partial<EditorBufferMetadata>) => void
   setBufferLanguage: (key: string, language: string) => void
   closeBuffer: (key: string) => void
   closePane: (paneId: string, expectedBufferKey?: string) => void
   /** Like `closePane`, but the last reference going away keeps a dirty buffer. */
   releasePane: (paneId: string, expectedBufferKey?: string) => void
-  reloadBuffer: (key: string, content: string, stat?: { mtime: number; size: number }, encoding?: EditorEncoding) => void
+  reloadBuffer: (key: string, content: string, stat?: FileBaseline, encoding?: EditorEncoding) => void
   setEditorMode: (paneId: string, mode: EditorMode) => void
   setShowDiff: (paneId: string, showDiff: boolean) => void
   updateCursor: (paneId: string, line: number, column: number) => void
@@ -248,7 +251,8 @@ export const useEditorStore = create<EditorState>()((set) => ({
           ...buf,
           savedContent,
           isDirty: buf.content !== savedContent,
-          lastStat: stat ?? buf.lastStat,
+          // A stamp or hash of an older write would later look like a conflict, so only mtime and size carry over.
+          lastStat: stat ?? (buf.lastStat && { mtime: buf.lastStat.mtime, size: buf.lastStat.size }),
         },
       },
     }
