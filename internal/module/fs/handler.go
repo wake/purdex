@@ -212,6 +212,18 @@ func (m *FsModule) handleWrite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Stat follows symlinks; opening a FIFO for write would block forever.
+	if info, err := os.Stat(req.Path); err == nil {
+		if info.IsDir() {
+			jsonError(w, "path is a directory", http.StatusBadRequest, "is_directory")
+			return
+		}
+		if !info.Mode().IsRegular() {
+			jsonError(w, "path is not a regular file", http.StatusBadRequest, "not_regular")
+			return
+		}
+	}
+
 	if err := os.MkdirAll(filepath.Dir(req.Path), 0o755); err != nil {
 		fsError(w, err)
 		return

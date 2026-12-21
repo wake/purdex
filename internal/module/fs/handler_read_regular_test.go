@@ -100,3 +100,36 @@ func TestHandleReadRegularEmptyMissingRelative(t *testing.T) {
 		t.Fatalf("relative: %d", w.Code)
 	}
 }
+
+func TestHandleWriteRejectsNonRegularTargets(t *testing.T) {
+	m, dir := setupTestModule(t)
+	fifo := filepath.Join(dir, "pipe")
+	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link-to-pipe")
+	os.Symlink(fifo, link)
+	cases := []struct{ name, path, code string }{
+		{"directory", dir, "is_directory"},
+		{"fifo", fifo, "not_regular"},
+		{"symlink to fifo", link, "not_regular"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			done := make(chan *httptest.ResponseRecorder, 1)
+			go func() { done <- postJSON(m.handleWrite, map[string]string{"path": c.path, "content": "eA=="}) }()
+			select {
+			case w := <-done:
+				if code, _ := decodeErr(t, w); w.Code != http.StatusBadRequest || code != c.code {
+					t.Fatalf("got %d %s", w.Code, code)
+				}
+			case <-time.After(2 * time.Second):
+				unblockFifo(fifo)()
+				t.Fatal("handleWrite blocked (>2s)")
+			}
+		})
+	}
+	if w := postJSON(m.handleWrite, map[string]string{"path": filepath.Join(dir, "new.txt"), "content": "eA=="}); w.Code != http.StatusNoContent {
+		t.Fatalf("new file must still be created, got %d", w.Code)
+	}
+}
