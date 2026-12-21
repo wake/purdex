@@ -146,12 +146,12 @@ describe('editor draft sync', () => {
     await vi.advanceTimersByTimeAsync(3000)
     expect(puts).toEqual([])
     expect(box.close).toHaveBeenCalled()
-    expect(takeEditorDraft(K)).toBeUndefined()
+    expect(takeEditorDraft(K, () => true)).toBeUndefined()
   })
 
   it('before start, take answers undefined synchronously', () => {
     stop!(); stop = undefined
-    expect(takeEditorDraft(K)).toBeUndefined()
+    expect(takeEditorDraft(K, () => true)).toBeUndefined()
     expect(() => dropEditorDraft(K)).not.toThrow()
   })
 })

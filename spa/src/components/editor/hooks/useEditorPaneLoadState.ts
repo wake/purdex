@@ -80,7 +80,6 @@ export function useEditorPaneLoadState({
   // verbatim rather than restructuring the load surface.
   useEffect(() => {
     let stale = false
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- preserved verbatim from EditorPane
     setLoadError(null)
     setUnsupportedState(null)
     if (useEditorStore.getState().buffers[key]) return // already loaded
@@ -173,7 +172,13 @@ export function useEditorPaneLoadState({
       })
       .catch((error: unknown) => {
         if (stale) return
-        const taking = isNotFoundError(error) ? takeEditorDraft(key, (draft) => free() && (openFromDraft(draft, null, null, true), true)) : undefined
+        const taking = isNotFoundError(error)
+          ? takeEditorDraft(key, (draft) => {
+              if (!free()) return false
+              openFromDraft(draft, null, null, true)
+              return true
+            })
+          : undefined
         if (!taking) return fail(error)
         void taking.then((draft) => { if (!draft && !stale) fail(error) })
       })

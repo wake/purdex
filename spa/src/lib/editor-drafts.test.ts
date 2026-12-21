@@ -63,9 +63,9 @@ function commonSuite() {
   it('a draft the caller declines stays as it is', async () => {
     const a = open('a')
     await a.put(draft())
-    const use = vi.fn<(d: EditorDraft) => boolean>(() => false)
-    expect(await a.take('k', use)).toBeUndefined()
-    expect(use.mock.calls.map(([d]) => d.content)).toEqual(['new'])
+    const accept = vi.fn<(d: EditorDraft) => boolean>(() => false)
+    expect(await a.take('k', accept)).toBeUndefined()
+    expect(accept.mock.calls.map(([d]) => d.content)).toEqual(['new'])
     expect((await a.take('k'))?.content).toBe('new')
   })
   it('remove deletes; removing a missing key does not throw', async () => {

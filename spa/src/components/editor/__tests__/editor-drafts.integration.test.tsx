@@ -196,10 +196,10 @@ describe('a restart, other cases', () => {
     verdicts = []
     stop = startEditorDrafts({
       put: async () => {}, remove: async () => {}, close: () => {},
-      take: async (_k, use = () => true) => {
+      take: async (_k, accept = () => true) => {
         const d = await find()
         if (!d) return undefined
-        verdicts.push(use(d))
+        verdicts.push(accept(d))
         return verdicts.at(-1) ? d : undefined
       },
     })
@@ -252,7 +252,7 @@ describe('a restart, other cases', () => {
     let letGo!: () => void
     const held = new Promise<void>((r) => { letGo = r })
     const asked = vi.fn()
-    stop = startEditorDrafts({ ...real, take: async (k, use) => { asked(); await held; return real.take(k, use) } })
+    stop = startEditorDrafts({ ...real, take: async (k, accept) => { asked(); await held; return real.take(k, accept) } })
     render(<Host />)
     await waitFor(() => expect(asked).toHaveBeenCalled())
     act(() => {
@@ -263,6 +263,28 @@ describe('a restart, other cases', () => {
     act(() => useEditorStore.getState().closeBuffer(key)) // and is given up
     await restart()
     await waitFor(() => expect(buf()).toMatchObject({ content: MINE, savedContent: BASE, isDirty: true }))
+  })
+
+  it.each([
+    ['text on disk', undefined],
+    ['not text on disk', 'changed'],
+    ['gone from disk', 'deleted'],
+  ])('the claim failing after the draft was shown leaves it on screen (%s)', async (what, shown) => {
+    stop?.()
+    const disk = createFakeDisk('new')
+    if (what === 'text on disk') disk.set(P, BASE)
+    if (what === 'not text on disk') disk.setBytes(P, new Uint8Array([0xff, 0xfe, 0x00, 0xd8]))
+    getFsBackendMock.mockReturnValue(disk.backend)
+    stop = startEditorDrafts({
+      put: async () => {}, remove: async () => {}, close: () => {},
+      take: async (_k, accept) => { accept?.(aDraft()); throw new Error('the transaction did not commit') },
+    })
+    render(<Host />)
+    await waitFor(() => expect(buf()).toMatchObject({ content: MINE, isDirty: true }))
+    await act(async () => { await tick() })
+    expect(banner()?.dataset.conflict).toBe(shown)
+    expect(screen.queryByTestId('unsupported-file')).toBeNull()
+    expect(screen.queryByTestId('editor-load-error')).toBeNull()
   })
 
   it('a draft box that fails to answer: the file opens from the disk as if there were none', async () => {
