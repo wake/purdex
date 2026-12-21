@@ -1,9 +1,9 @@
-import { fsErrorText } from '../../lib/fs-error'
 // spa/src/components/editor/editor-pane-naming.ts
 //
 // Pure file-name / path helpers shared by EditorPane and its flow hooks. They
 // live outside the component so the hooks can reuse them without importing
 // EditorPane (which would close an import cycle).
+import { fsErrorText } from '../../lib/fs-error'
 import type { UntitledDocumentState } from '../../types/tab'
 
 export function isUntitledPath(filePath: string): boolean {

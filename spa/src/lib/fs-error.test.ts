@@ -19,6 +19,9 @@ describe('fsErrorText', () => {
     expect(text).not.toContain('Failed to fetch')
     expect(text).not.toContain('MISSING')
   })
+  it('shows the original message of a TypeError that is not a failed fetch', () => {
+    expect(fsErrorText(new TypeError('x.map is not a function'), t)).toBe('x.map is not a function')
+  })
   it('says the request was cancelled for an AbortError', () => {
     const text = fsErrorText(new DOMException('aborted', 'AbortError'), t)
     expect(text).not.toContain('MISSING')

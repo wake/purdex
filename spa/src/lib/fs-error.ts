@@ -8,7 +8,7 @@ export function fsErrorText(err: unknown, t: (key: string) => string): string {
   const e = err as { fsCode?: unknown; name?: unknown; message?: unknown } | null | undefined
   if (typeof e?.fsCode === 'string' && CODES.has(e.fsCode)) return t(`fs.error.${e.fsCode}`)
   if (e?.name === 'AbortError') return t('fs.error.aborted')
-  if (err instanceof TypeError) return t('fs.error.network')
+  if (err instanceof TypeError && err.message === 'Failed to fetch') return t('fs.error.network')
   if (typeof e?.message === 'string' && e.message) return e.message
   if (typeof err === 'string' && err) return err
   return t('fs.error.unknown')
