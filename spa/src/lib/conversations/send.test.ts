@@ -199,6 +199,19 @@ describe('submitTyped (POST /api/sessions/{code}/submit)', () => {
 })
 
 describe('typedSendPort', () => {
+  it('names the conversation only when asked to (sameSession)', async () => {
+    fetchMock.mockImplementation(() => json(200, { outcome: 'handed', mode: 'fill' }))
+    const port = typedSendPort('h', SID, () => ({ code: 'dev001', instance: 'g' }))
+    await port.submit('a', 'c1')
+    await port.submit('a', 'c2', { sameSession: true })
+    expect(JSON.parse(fetchMock.mock.calls[0][2].body)).not.toHaveProperty('expected_session_id')
+    expect(JSON.parse(fetchMock.mock.calls[1][2].body).expected_session_id).toBe(SID)
+  })
+
+  it('a refusal of owner_changed has its own words', () => {
+    expect(outcomeMessage({ kind: 'refused', reason: 'owner_changed', status: 409 })).toEqual({ key: 'deck.send.refused.owner_changed', tone: 'error' })
+  })
+
   it('reads the target at each submit: a generation stamped later is the one sent', async () => {
     fetchMock.mockImplementation(() => json(200, { outcome: 'handed', mode: 'fill' }))
     let target: { code: string; instance: string } | null = { code: 'dev001', instance: '' }

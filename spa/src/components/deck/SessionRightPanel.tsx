@@ -7,7 +7,7 @@ import { useI18nStore } from '../../stores/useI18nStore'
 import { closePanel, openPanel, panelBack, panelWidthStyle, readPanel, setPanelScroll, usePanel } from '../../lib/conversations/panel-memory'
 import { panelTitle, resolvePanel, type PanelTurn } from '../../lib/conversations/panel-resolve'
 import { ChangesPanel } from '../git-review/ChangesPanel'
-import type { StepItem } from '../../lib/conversations/types'
+import type { Capabilities, StepItem } from '../../lib/conversations/types'
 import { FoldContext, useFoldMemory } from '../room/fold-context'
 import { PanelBody } from './PanelBody'
 
@@ -22,9 +22,11 @@ interface Props {
   visible: boolean
   /** REQUIRED. The conversation's header status. */
   status: string
+  /** REQUIRED. See SessionPanelSplit. */
+  capabilities: Capabilities | undefined
 }
 
-export function SessionRightPanel({ paneKey, binding, turns, active, visible, status }: Props) {
+export function SessionRightPanel({ paneKey, binding, turns, active, visible, status, capabilities }: Props) {
   const t = useI18nStore((s) => s.t)
   // Deck mode puts the panel outside DeckView's fold provider; chat mode has one around it, which is reused so folds stay shared.
   const outerFold = useContext(FoldContext)
@@ -89,7 +91,7 @@ export function SessionRightPanel({ paneKey, binding, turns, active, visible, st
       </div>
       <div ref={scroller} data-testid="panel-scroll" data-diff-viewport="" onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto p-3">
         <FoldContext.Provider value={outerFold ?? ownFold}>
-          {content?.kind === 'changes' ? <ChangesPanel paneKey={paneKey} binding={binding} visible={visible} status={status} turns={turns} />
+          {content?.kind === 'changes' ? <ChangesPanel paneKey={paneKey} binding={binding} visible={visible} status={status} turns={turns} capabilities={capabilities} />
             : view ? <PanelBody view={view} actions={actions} /> : <div data-testid="panel-gone" className="text-sm text-text-muted">{t('panel.gone')}</div>}
         </FoldContext.Provider>
       </div>

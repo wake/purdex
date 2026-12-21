@@ -66,6 +66,10 @@ export const STORAGE_KEYS = {
    *  終端機＝沒有紀錄；pane 重綁到別的 session 就回終端機；tab／pane 關掉時清。
    *  device-local，**永遠不進 SOT**（不得列入 lib/profile/projections.ts、也不放 pane content）；走 syncManager（同裝置多視窗互讀，否則後寫的視窗會蓋掉先寫的） */
   SESSION_VIEW: 'purdex-session-view',
+  /** 變更檢視的行內評論與草稿（useReviewCommentsStore，git 變更檢視第 4 期）：`{ byConversation: { [sessionId]: { touchedAt, comments: ReviewComment[] } } }`，
+   *  鍵只用對話 id（全域唯一，不帶主機 id，所以不進 rewriteHostRefs、刪除主機也不清）；30 天沒動的對話載入時清掉。
+   *  device-local，**永遠不進 SOT**（不得列入 lib/profile/projections.ts）；走 syncManager（每個動作先重讀，兩個視窗不互蓋） */
+  REVIEW_COMMENTS: 'purdex-review-comments',
   /** 任務編組的 session → lineage root 快取（lib/task-groups/root-cache.ts）：`{ roots: { [hostId]: { [agentSessionId]: rootSessionId } } }`，
    *  key 是本機 host id；主機移除／daemon 對不上時清該主機，沒有任何 world（含 parked）的分頁引用的條目也清。device-local，**永遠不進 SOT**、不走 syncManager */
   TASK_GROUP_ROOTS: 'purdex-task-group-roots',

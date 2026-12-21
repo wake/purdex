@@ -12,6 +12,8 @@ import { compositeKey } from '../../lib/composite-key'
 
 vi.mock('../../lib/host-api', async (orig) => ({ ...(await orig<typeof import('../../lib/host-api')>()), hostFetch: vi.fn() }))
 const hostFetch = vi.mocked(hostApi.hostFetch)
+vi.mock('@lobehub/icons-static-svg/icons/gemini.svg?react', () => ({ default: () => <svg data-testid="gemini-logo" /> }))
+vi.mock('@lobehub/icons-static-svg/icons/grok.svg?react', () => ({ default: () => <svg data-testid="grok-logo" /> }))
 
 const NOW = 1_800_000_000_000
 const payload = (over: Record<string, unknown> = {}) => ({
@@ -285,6 +287,24 @@ describe('the host daemon\'s quota', () => {
     expect(document.body.innerHTML).not.toContain('me@example.com')
   })
 
+  it('a login waiting for its CLI says which one, in calm words', async () => {
+    await daemon([claude({ state: 'login_stale' }), codex({ state: 'login_stale' }), codex({ provider: 'grok', account_id: 'g', state: 'login_stale' })])
+    render(<HostQuotaSegments hostId="h1" />)
+    await act(async () => {})
+    expect(tag('claude').title).toContain('Updates the next time Claude Code runs')
+    expect(tag('codex').title).toContain('Updates the next time Codex runs')
+    expect(tag('grok').title).toContain('Updates the next time Grok runs')
+  })
+
+  it('a state this App does not know keeps the numbers and says nothing; only error reads as one', async () => {
+    await daemon([claude({ state: 'invented_later' }), codex({ state: 'error' })])
+    render(<HostQuotaSegments hostId="h1" />)
+    await act(async () => {})
+    expect(tag('claude').title).toContain('left')
+    expect(tag('claude').title).not.toMatch(/Could not|invented_later|status\.quota/)
+    expect(tag('codex').title).toContain('Could not')
+  })
+
   it.each([['one provider: the rings', [], 'status-seg-usage-seven-day'], ['two: the tag', [codex()], 'status-quota-claude']])('%s say in the tooltip that the login cannot be read, and how old the numbers are', async (_n, others, id) => {
     await daemon([claude({ state: 'login_unreadable', at: NOW - 3_600_000 }), ...others])
     render(<HostQuotaSegments hostId="h1" />)
@@ -316,6 +336,14 @@ describe('the host daemon\'s quota', () => {
     await act(async () => {})
     expect(tag('zed').querySelector('svg')).toBeTruthy()
     expect(tag('zed').title.startsWith('zed')).toBe(true)
+  })
+
+  it('Gemini and Grok tags carry their own logo, not the gauge', async () => {
+    await daemon([claude(), codex({ provider: 'gemini' }), codex({ provider: 'grok', account_id: 'c' })])
+    render(<HostQuotaSegments hostId="h1" />)
+    await act(async () => {})
+    expect(tag('gemini').querySelector('[data-testid="gemini-logo"]')).toBeTruthy()
+    expect(tag('grok').querySelector('[data-testid="grok-logo"]')).toBeTruthy()
   })
 
   it('readings without any window do not replace the statusLine\'s own rings; those become the button', async () => {

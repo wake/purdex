@@ -26,6 +26,7 @@
    有測試釘住：以可辨識的假權杖走完成功、401、429、解析失敗，檢查 `GET /api/quota`、`quota.changed`、`quota.db` 與擷取到的 log 都沒有它。
 2. **只讀不寫**：不刷新 Claude 與 Codex 的權杖，不改寫任何 CLI 的憑證檔。權杖過期就停下來，等 CLI 自己刷新。
    唯一的例外是 Gemini：它的權杖一小時就過期，daemon 用同一份 refresh token 向 Google 換短期權杖，**只放在記憶體，不寫回** `~/.gemini`。
+   換權杖用的 OAuth client 從已安裝的 CLI 讀出（只讀檔，不執行），不寫進 repo 與 log；沒裝 CLI 就不換，權杖過期後標 `login_stale`。
 3. 每個來源寫死唯一的官方 https 主機名；**不跟隨重新導向、不走環境變數指定的 proxy**；回應本文上限 1 MiB；逾時 10 秒。測試以注入的 base URL 指向 `httptest`。
 4. 憑證讀取一律經注入的函式。單元測試沒有注入時等於「沒有憑證」，不會退回真的鑰匙圈。
 5. 錯誤只記分類（`http 429`、`timeout`、`decode`），不記本文。
@@ -40,7 +41,7 @@ type Reading struct {
     AccountID string    `json:"account_id"`           // sha256("<provider>:<穩定識別>") 前 16 hex；同帳號跨主機相同
     Label     string    `json:"label,omitempty"`      // email
     Plan      string    `json:"plan,omitempty"`
-    State     string    `json:"state"`                // ok | login_expired | login_unreadable | rate_limited | error | api_key
+    State     string    `json:"state"`                // ok | login_stale | login_expired | login_unreadable | rate_limited | error | api_key
     Windows   []Window  `json:"windows,omitempty"`
     Balances  []Balance `json:"balances,omitempty"`
     At        int64     `json:"at,omitempty"`         // 最近一次成功讀數，unix 毫秒
@@ -92,6 +93,8 @@ type Balance struct {
 - 讀不到登入（鑰匙圈鎖住、檔案壞掉、兩份權杖分不出是誰的、權杖不見了）：`state=login_unreadable`，舊數字與 `at` 照留；從沒有過讀數又確定沒登入的不出現。帳號檔可能正好寫到一半，持續 30 秒讀不到才標；讀得到之後不等下一個 15 分鐘就重查，仍守 5 分鐘下限與退讓。
 - 每家的結果有變時 log 寫一行分類（`[quota] claude: login_unreadable (cannot read the keychain, exit status 36)`），恢復時也寫一行；只有分類、HTTP 狀態與結束碼，不含權杖與回應內容。
 - 結束碼 36 表示 daemon 不在桌面登入的環境裡，例如最初是從 ssh 啟動的。daemon 重啟是原地替換行程，環境會沿用；要先停掉，再從該主機的桌面啟動（2026-12-21 在 air26 實際遇到）。
+- Gemini 的帳號（email）來自 `~/.gemini/google_accounts.json` 的 `active`，方案來自 `loadCodeAssist`。CLI 登入時先寫憑證、後寫帳號檔，所以剛寫 10 秒內的憑證檔先不讀。
+- Gemini 與 Grok 沒給百分比時不推算成 0%，標籤畫「—」。
 - Grok 讀到 `cursor::session` 之類的其他 issuer 當作沒登入；過期不替它跑 CLI。
 - 其餘供應商兩台都沒有，不做；型別的 `provider` 是字串，日後加一個來源檔即可。
 
@@ -100,13 +103,16 @@ type Balance struct {
 - 每個（供應商, 帳號）一條排程，**同一條同時最多一個請求**。
 - 只有「有人在看」才問：最近 15 分鐘內有人呼叫 `GET /api/quota`。連著 host-events 不算（手機與閒置的 App 整天都連著）；App 在額度看得見的時候每 10 分鐘重讀一次來維持（第 3 期）。
 - 一般間隔 15 分鐘。`GET /api/quota?refresh=1`（點開清單時送）可提前，但距上次請求不得少於 5 分鐘；請求不等供應商，先回現有讀數，有新讀數時以 `quota.changed` 通知，App 再讀 `GET /api/quota`。
-- 所以每個帳號**每小時最多 12 次、平常 4 次**；Gemini 每次是兩個請求（換權杖時三個），上限 24（36）個。
+- 所以每個帳號**每小時最多 12 次、平常 4 次**；Gemini 每次是兩個請求（換權杖時三個），上限 24（36）個；Grok 平常一個，沒有百分比時多問一次備援端點，上限 24 個。同一次裡前一個請求失敗，後面的就不送。
   Nexen 對 Claude 同一端點另有自己的讀取（2 分鐘快取，只在它的 App 輪詢與回合結束時發生），不在這個上限內；App 改用 `quota.v1` 之後，第 3 期把 App 對 Nexen 額度的輪詢停掉。
 - 429：照 `Retry-After`（上限 24 小時）；沒有就從 15 分鐘起加倍，封頂 4 小時。逾時與 5xx 同樣加倍，封頂 1 小時。`refresh=1` 不能越過退讓。
 - 任何情況兩次請求至少隔 5 分鐘：`Retry-After` 更短或已過期時以 5 分鐘為準。
 - 排程狀態（上次請求時間、下次可問時間、退讓、被拒指紋）以（供應商, 帳號）為鍵存進 `quota.db`，daemon 重啟與來回切換帳號都不會重置。寫入失敗的下一輪補寫，關閉前再補一次。
   重啟時不信任存下的時刻（停機期間時鐘可能被調過）：問過的帳號一律當成剛問過，再等滿 5 分鐘；下次可問時間最遠是 15 分鐘後，退讓中則是 24 小時後。
-- 401／403，或權杖自己寫明已過期：`login_expired`，**同一個權杖不再送第二次**（存權杖的 SHA-256 前 16 hex 當指紋判斷），等憑證變了才恢復。
+- 存下來的到期時間已過、還沒問過伺服器：`login_stale`，不送請求。這通常只是那台主機閒著，該家 CLI 下次執行時會自己更新，提示寫「等 Claude Code 下次執行時更新」（各家換名字）。daemon 不替它換權杖。伺服器拒絕過的同一個權杖（比對指紋），到期時間之後才過也仍是 `login_expired`。statusLine 帶來新的數字就代表 CLI 執行過了，`login_stale` 隨即結束。
+  已知限制：登入真的失效而那台又一直閒著時，會先顯示 `login_stale`，到 CLI 真的執行時才知道；憑證讀取程式遇到過期只回錯誤，不說能不能更新。
+- 401／403：`login_expired`，**同一個權杖不再送第二次**（存權杖的 SHA-256 前 16 hex 當指紋判斷），等憑證變了才恢復。Gemini 換來的短期權杖被拒時，擋到它過期為止，之後換一次新的再試；`refresh_token` 被 Google 判為撤銷（`invalid_grant`）才等憑證變。
+  已知限制：換來的權杖與它的到期時間只在記憶體，daemon 重啟後這個「擋到過期」就沒了，會在重啟後的第一輪（至少 5 分鐘後）再換一次、再問一次；每次重啟至多多這一輪，之後被拒的新權杖照樣擋到它過期。`invalid_grant` 記的是 `refresh_token` 的指紋，重啟後仍然有效。
 - 閒置帳號的權杖會自然過期：介面保留舊讀數與讀數時間，不當成要求重新登入。
 
 ## 6. 帳號
@@ -149,7 +155,7 @@ daemon 以憑證是否出現判斷登入完成。與既有帳號重複時，移�
 - 顏色沿用 70／90（`usageTone`），不因讀數舊而變暗；讀數時間只在提示裡。
 - 這台主機的帳號都沒有視窗時（API key 計費、登入從沒讀到過）：有 statusLine 的數字就照舊畫環，沒有就畫圖示加「—」；兩者都點得開清單。有任何一家有視窗時，沒有視窗的那家只出現在清單。
 - 點標籤開清單：一列一個帳號，最緊的在上；展開看全部視窗與餘額。同一個帳號（`account_id` 相同）在多台主機有讀數時合併成一列，每個視窗取最新的，並以主機色點標出數字來自哪一台（只有一台時不畫）。狀態不合併，提示逐台列出。
-- `login_expired` 等狀態不寫在列上，放在該列提示。
+- `login_stale`、`login_expired` 等狀態不寫在列上，放在該列提示，不加標籤或警示。App 不認得的狀態照舊顯示讀數，不寫狀態文字，不當成錯誤。
 - 設定頁：每台主機一個「帳號」區塊，依供應商分組，選取樣式表示目前用的，最後一列新增。
 - iOS 暫不讀用量（`GET /api/quota` 只開給 admin token）；iOS 要做用量畫面時另案，同時決定開放路由與 email 是否送到手機。
 
