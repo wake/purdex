@@ -7,7 +7,7 @@
 目標：現有的編輯器開遠端檔案時，**任何一條操作路徑都不會讓使用者的內容或磁碟上的檔案靜默消失**。
 
 - 「檔案」＝遠端主機上的檔案（`source.type === 'daemon'`）。
-- App 內筆記區（In-App Storage）與備份快照凍結：不加功能、不整理。共用的編輯器元件改了，它跟著受益；它自己的程式（`components/editor/storage/`、`lib/storage-backup/`、`fs-backend-inapp.ts`）不動。
+- App 內筆記區（In-App Storage）與備份快照凍結：不加功能、不整理。共用的編輯器元件改了，它跟著受益；它自己的程式（`components/editor/storage/`、`lib/storage-backup/`、`fs-backend-inapp.ts`）不動。唯一例外在 0c：髒 buffer 現在會比窗格活得久，所以刪除與還原前的檢查改成也看 buffer，否則刪掉的內容會出現在同名新檔。
 - `source.type === 'local'`（Electron `fs:*` IPC）：全 `spa/src` 沒有任何地方產生這種來源，只有後端註冊。不動它，也不補它。
 - 不做：自動儲存、format on save、vim、LSP、git 著色、多編碼（Big5 等）轉換。
 
@@ -123,13 +123,14 @@ export function encodeText(text: string, encoding: EditorEncoding): Uint8Array
 
 > 要被移除的窗格裡，有沒有髒 buffer，而且**移除之後沒有任何其他窗格開著同一個檔案**？有才問；使用者按確定，移除後明確丟掉那些 buffer。
 
-- `closeTab`、窗格標題列的 X、窗格選單的「關閉」、版面切換（`TitleBar` 的兩處 `applyLayout`）、「新增檔案」換掉目前窗格，全部走這條。
+- `closeTab`、窗格標題列的 X、窗格選單的「關閉」、「新增檔案」換掉目前窗格，全部走這條。等新檔建立的期間又打了字，就不丟。
+- 版面切換不再另外問：會關掉有內容的窗格時，既有的對話框已經寫明「關閉的編輯器會遺失尚未儲存的變更」，按下確定就丟。
 - 「併到另一個分頁」因為目標已經開著同一個檔案，不再跳確認，內容也不會丟。
 - 鎖定的分頁照舊不關。
 - 「切換清單」開的是另一個分頁，目前窗格不受影響；確認框保留，只把 key 改對。
 - 沿用 `window.confirm` 與既有文案。
 
-**存檔**：`markSaved(key, { content, stat })` 收下**實際寫出去的內容**當 `savedContent`，`isDirty` 重新計算（N1）。
+**存檔**：`markSaved(key, stat, content)` 收下**實際寫出去的內容**當 `savedContent`，`isDirty` 重新計算（N1）。同一檔案的存檔串行（原排在 1b，提前）：兩次寫入同時在路上時，較舊的可能最後落盤。前一次一直沒回應最多等 60 秒，1b 有逾時與前置條件後拿掉這個上限。
 
 **佔位檔清理**：`closePaneAndSweepPlaceholder` 在 buffer 還留著（髒）時不清。
 

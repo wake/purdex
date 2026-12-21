@@ -150,3 +150,5 @@ export function closePane(tabId: string, paneId: string): void
 - PR 0b #4029 已 merge（`495af0cb4`，隨 791 出版）。PR 0b2＝#4033：R1 `review-mxwnz1rr-mus7go`、攻擊方 `review-mxwnz1rr-y0s0g3`、critic `review-mxwo1pe3-vr146y`；H2（下載記憶體）已修，H1／H4 有證據反對，H3（舊 daemon）照本 plan「順序與風險」接受。
 - `app://` 下 editor／ts／json／css worker 已用隱藏視窗的 Electron 驗過。
 - 第 0 期三張 SPA PR 都進 main 後，用隔離的 daemon 把整期走一遍（大檔、二進位檔、下載、搬窗格），再寫第 1 期 plan。
+- PR 0b2 #4033 已 merge。PR 0c＝#4035：R1 `review-mxwoq179-vphdsx`（無 finding）、攻擊方 `review-mxwoq179-q54lux`、critic `review-mxwot5u5-7p33ja`。五條都修：「新增檔案」等待期間的輸入、重疊存檔、刪除與還原漏看沒有窗格的髒 buffer（「工作區移到另一個視窗」走得到）、版面切換問兩次。
+- 第 1 期要一起處理：存檔途中改名（寫入可能落在舊檔名，把舊檔又建出來），先寫測試重現；存檔串行的 60 秒上限改由逾時取代。

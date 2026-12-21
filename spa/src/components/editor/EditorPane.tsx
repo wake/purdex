@@ -312,6 +312,7 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
           // have their work discarded on pane swap.
           const lost = confirmDiscard(new Set([paneId]), 'editor.buffers.confirm_switch_dirty')
           if (!lost) return
+          const agreed = useEditorStore.getState().buffers[key]?.content
 
           // Eager unified namer (#854): atomically reserve a unique empty file
           // (collision-free even on a rapid double-click) and open its real path.
@@ -331,7 +332,8 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
             source: { type: 'inapp' },
             filePath: path,
           })
-          discardUnreferenced(lost)
+          // Typing went on while the file was being created: that text was not part of the answer.
+          if (useEditorStore.getState().buffers[key]?.content === agreed) discardUnreferenced(lost)
         }}
       />
       <div className="flex-1 min-h-0 overflow-hidden">

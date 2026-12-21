@@ -12,7 +12,7 @@ import { useWorkspaceStore } from '../../../features/workspace/store'
 import { createTab } from '../../../types/tab'
 import type { Tab, PaneContent } from '../../../types/tab'
 import { bufferKey } from '../../../lib/editor-buffer-key'
-import { closeTab, closePane, applyLayoutWithConfirm, removePanesWithConfirm } from '../../../lib/tab-lifecycle'
+import { closeTab, closePane, applyConfirmedLayout, removePanesWithConfirm } from '../../../lib/tab-lifecycle'
 import { swapPaneContent, collectLeaves } from '../../../lib/pane-tree'
 import { getFsBackendMock, monacoPropsSpy } from './editor-pane-mocks'
 
@@ -261,20 +261,14 @@ describe('asking before unsaved edits are dropped', () => {
     expect(useEditorStore.getState().buffers[keyA]).toMatchObject({ content: DIRTY, isDirty: true })
   })
 
-  it('a layout change that drops a dirty pane asks first; declining keeps the layout', async () => {
+  it('a layout change the dialog already confirmed drops the dirty pane without a second question', async () => {
     const tab = splitTab()
     render(<Host />)
     await waitLoaded(keyA)
     dirty(keyA)
     const [paneA, paneB] = leafIds(tab.id)
-    confirmSpy.mockReturnValue(false)
-    const before = useTabStore.getState().tabs[tab.id].layout
-    act(() => { applyLayoutWithConfirm(tab.id, 'single', [paneB]) })
-    expect(confirmSpy).toHaveBeenCalledTimes(1)
-    expect(useTabStore.getState().tabs[tab.id].layout).toBe(before)
-
-    confirmSpy.mockReturnValue(true)
-    act(() => { applyLayoutWithConfirm(tab.id, 'single', [paneB]) })
+    act(() => applyConfirmedLayout(tab.id, 'single', [paneB]))
+    expect(confirmSpy).not.toHaveBeenCalled()
     expect(leafIds(tab.id)).toEqual([paneB])
     expect(leafIds(tab.id)).not.toContain(paneA)
     await waitFor(() => expect(useEditorStore.getState().buffers[keyA]).toBeUndefined())
@@ -286,7 +280,7 @@ describe('asking before unsaved edits are dropped', () => {
     await waitLoaded(keyA)
     dirty(keyA)
     const [paneA] = leafIds(tab.id)
-    act(() => { applyLayoutWithConfirm(tab.id, 'single', [paneA]) })
+    act(() => applyConfirmedLayout(tab.id, 'single', [paneA]))
     expect(confirmSpy).not.toHaveBeenCalled()
     expect(useEditorStore.getState().buffers[keyA]).toMatchObject({ content: DIRTY, isDirty: true })
   })

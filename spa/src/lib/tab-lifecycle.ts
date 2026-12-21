@@ -82,11 +82,12 @@ export function closePane(tabId: string, paneId: string): void {
   removePanesWithConfirm(new Set([paneId]), () => useTabStore.getState().closePane(tabId, paneId))
 }
 
-/** `applyLayout` that first asks about the panes the new layout drops. */
-export function applyLayoutWithConfirm(tabId: string, pattern: LayoutPattern, keepIds?: readonly string[]): boolean {
+/** `applyLayout` once the layout dialog has said that closed editors lose their unsaved changes: no second question. */
+export function applyConfirmedLayout(tabId: string, pattern: LayoutPattern, keepIds: readonly string[]): void {
   const tab = useTabStore.getState().tabs[tabId]
-  if (!tab) return false
+  if (!tab) return
   const kept = new Set(collectLeaves(applyLayoutPattern(tab.layout, pattern, keepIds)).map((p) => p.id))
-  const removed = new Set(collectLeaves(tab.layout).map((p) => p.id).filter((id) => !kept.has(id)))
-  return removePanesWithConfirm(removed, () => useTabStore.getState().applyLayout(tabId, pattern, keepIds))
+  const lost = dirtyKeysLostBy(new Set(collectLeaves(tab.layout).map((p) => p.id).filter((id) => !kept.has(id))))
+  useTabStore.getState().applyLayout(tabId, pattern, keepIds)
+  discardUnreferenced(lost)
 }

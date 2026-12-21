@@ -8,7 +8,7 @@ import { isAgentPane } from '../hooks/useStatusTargetPane'
 import { collectLeaves, currentLayoutPattern } from '../lib/pane-tree'
 import { planLayoutChange, type LayoutChangePlan } from '../lib/layout-change'
 import { keepFocus } from '../lib/keep-focus'
-import { applyLayoutWithConfirm } from '../lib/tab-lifecycle'
+import { applyConfirmedLayout } from '../lib/tab-lifecycle'
 import type { LayoutPattern, Pane } from '../types/tab'
 import { CollapseButton } from '../features/workspace/components/CollapseButton'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -75,7 +75,7 @@ function startLayoutChange(tabId: string, pattern: LayoutPattern, planned = plan
   if (!planned) return null
   const { plan, leaves } = planned
   if (plan.kind === 'apply') {
-    applyLayoutWithConfirm(tabId, pattern, plan.keepIds)
+    useTabStore.getState().applyLayout(tabId, pattern, plan.keepIds)
     return null
   }
   return { ...plan, seq: ++pendingSeq, replanned: false, tabId, pattern, leaves }
@@ -162,7 +162,7 @@ export function TitleBar({ title }: Props) {
       return
     }
     setPending(null)
-    applyLayoutWithConfirm(pending.tabId, pending.pattern, keepIds)
+    applyConfirmedLayout(pending.tabId, pending.pattern, keepIds)
   }
 
   return (
