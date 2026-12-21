@@ -62,11 +62,14 @@ func resolveTarget(p string) (string, error) {
 	return "", syscall.ELOOP
 }
 
-// resultOf describes the file behind f, the one just written. Looking the path up again could describe a file that
-// another process put there meanwhile, and the client would take that change for its own write.
-func resultOf(f *os.File, data []byte) (*writeResult, error) {
+// finish closes f, where some filesystems first report a failed write, and describes the file just written. Looking the
+// path up again could describe a file another process put there meanwhile, which the client would take for its own write.
+func finish(f *os.File, data []byte) (*writeResult, error) {
 	fi, err := f.Stat()
 	if err != nil {
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
 		return nil, err
 	}
 	return &writeResult{Size: fi.Size(), Mtime: fi.ModTime().UnixMilli(), Stamp: stampOf(fi), Sha256: sha256Hex(data)}, nil
@@ -75,7 +78,11 @@ func resultOf(f *os.File, data []byte) (*writeResult, error) {
 // writeFile applies the precondition and writes under the per-path lock; target is already symlink-resolved.
 func (m *FsModule) writeFile(target string, data []byte, exp *writeExpect) (*writeResult, error) {
 	defer m.locks.lock(target)()
-	f, err := os.OpenFile(target, os.O_RDWR|syscall.O_NONBLOCK, 0)
+	flag := os.O_WRONLY
+	if exp != nil {
+		flag = os.O_RDWR
+	}
+	f, err := os.OpenFile(target, flag|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return m.createFile(target, data, exp)
 	}
@@ -89,6 +96,11 @@ func (m *FsModule) writeFile(target string, data []byte, exp *writeExpect) (*wri
 	}
 	if !fi.Mode().IsRegular() {
 		return nil, errNotRegular
+	}
+	// One file can have several paths (hard links, case-insensitive volumes), which the path lock tells apart.
+	defer m.locks.lock(fileKey(fi))()
+	if fi, err = f.Stat(); err != nil {
+		return nil, err
 	}
 	if exp != nil {
 		if fi.Size() > m.maxRead {
@@ -111,7 +123,7 @@ func (m *FsModule) writeFile(target string, data []byte, exp *writeExpect) (*wri
 	if _, err := f.WriteAt(data, 0); err != nil {
 		return nil, err
 	}
-	return resultOf(f, data)
+	return finish(f, data)
 }
 
 func (m *FsModule) createFile(target string, data []byte, exp *writeExpect) (*writeResult, error) {
@@ -129,5 +141,5 @@ func (m *FsModule) createFile(target string, data []byte, exp *writeExpect) (*wr
 	if _, err := f.Write(data); err != nil {
 		return nil, err
 	}
-	return resultOf(f, data)
+	return finish(f, data)
 }

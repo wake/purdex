@@ -27,11 +27,12 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §5。本檔只寫�
 - 不支援「不覆蓋改名」也不支援硬連結的磁碟（exFAT、部分 SMB）：新增檔案改用 `O_CREATE|O_EXCL` 直接寫目標，同樣不會蓋到別人，不能讓它變成無法新增檔案。
 - 就地覆寫之前同樣要重驗路徑的 inode、戳記與連結數。
 - 還原掃描：沒有 `meta.json` 的備份代表原檔還沒被動過（它最後才寫），直接刪掉。
+- 沒帶 `expect` 時以 `O_WRONLY` 打開（只能寫不能讀的檔案照舊存得了）。需要讀原內容的步驟（複製 xattr、備份）讀不到時：沒帶 `expect` 且無法備份，就維持 1a1 的直接覆寫，不拒絕。
 - 寫入結果一律從寫入的那個 fd 取，暫存檔的 fd 留到 `rename` 之後。
 
 **1a-1 戳記與讀取標頭。** `stamp.go`＋`stamp_darwin.go`（`Ctimespec`）／`stamp_linux.go`（`Ctim`）：`<mtime ns>-<ctime ns>-<size>`。read 在讀之前對同一個 fd 取戳記；`head`、`full` 不帶標頭。`stat` 跟隨連結（維持 `os.Stat`）並加 `stamp`。CORS 加 `Access-Control-Expose-Headers`。
 
-**1a-2 寫入的目標與鎖。** 先照舊 `MkdirAll` 父目錄（既有行為），再解開符號連結得到真正的路徑；連結指向不存在的檔案時沿 `Readlink` 走到底（上限 40 層），維持今天「寫穿連結」的行為。鎖以解開後的路徑為 key，`keyedMutex` 的做法在本 package 重寫一份最小的，不跨 package 匯出。
+**1a-2 寫入的目標與鎖。** 先照舊 `MkdirAll` 父目錄（既有行為），再解開符號連結得到真正的路徑；連結指向不存在的檔案時沿 `Readlink` 走到底（上限 40 層），維持今天「寫穿連結」的行為。鎖有兩層，順序固定：先以解開後的路徑為 key，打開檔案後再以裝置號＋inode 為 key（硬連結、大小寫不分的磁碟會讓同一個檔案有不同路徑），拿到後才比對 `expect`。`keyedMutex` 的做法在本 package 重寫一份最小的，不跨 package 匯出。
 
 daemon 自己把父目錄改名、同時又在寫裡面的檔案：不另加父子鎖。最後那次換檔會因路徑不存在而失敗、回錯誤，不會靜默掉資料。全域鎖反而會讓一個卡住的網路磁碟擋下整台主機的存檔。
 

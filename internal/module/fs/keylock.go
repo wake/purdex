@@ -2,7 +2,7 @@ package fs
 
 import "sync"
 
-// keyedMutex serialises work per key; entries are reference counted so the map does not grow.
+// keyedMutex serialises work per key (same idea as internal/module/team/approval_lock.go); entries are reference counted so the map does not grow.
 type keyedMutex struct {
 	mu    sync.Mutex
 	locks map[string]*keyedEntry

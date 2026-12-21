@@ -12,5 +12,5 @@ func sysOf(fi os.FileInfo) fileSys {
 	if !ok {
 		return fileSys{}
 	}
-	return fileSys{ino: uint64(st.Ino), nlink: uint64(st.Nlink), uid: st.Uid, gid: st.Gid, ctimeNs: st.Ctim.Nano()}
+	return fileSys{dev: uint64(st.Dev), ino: uint64(st.Ino), nlink: uint64(st.Nlink), uid: st.Uid, gid: st.Gid, ctimeNs: st.Ctim.Nano()}
 }

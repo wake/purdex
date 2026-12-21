@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -213,7 +214,7 @@ func TestWriteSameExpectOnlyOneWins(t *testing.T) {
 }
 
 // The answer to a write is about the file that was written, even when the path already leads somewhere else.
-func TestResultOfDescribesTheWrittenFile(t *testing.T) {
+func TestFinishDescribesTheWrittenFile(t *testing.T) {
 	dir := t.TempDir()
 	p, other := filepath.Join(dir, "a.txt"), filepath.Join(dir, "b.txt")
 	mustWrite(t, p, "mine")
@@ -227,9 +228,12 @@ func TestResultOfDescribesTheWrittenFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := resultOf(f, []byte("mine"))
+	res, err := finish(f, []byte("mine"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := finish(f, nil); err == nil {
+		t.Fatal("a file that cannot be closed cleanly must not report success")
 	}
 	now, err := os.Stat(p)
 	if err != nil {
@@ -237,5 +241,62 @@ func TestResultOfDescribesTheWrittenFile(t *testing.T) {
 	}
 	if res.Size != 4 || res.Stamp == stampOf(now) {
 		t.Fatalf("result describes the other file: %+v", res)
+	}
+}
+
+// Two names for one file (a hard link, or another case on a case-insensitive volume) must not both pass the same expect.
+func TestWriteSameExpectThroughAliasesOnlyOneWins(t *testing.T) {
+	for _, kind := range []string{"hard link", "case"} {
+		t.Run(kind, func(t *testing.T) {
+			m, dir := setupTestModule(t)
+			base := strings.Repeat("base", 1<<18)
+			for round := range 20 {
+				p := filepath.Join(dir, fmt.Sprintf("f%d.txt", round))
+				alias := filepath.Join(dir, fmt.Sprintf("F%d.TXT", round))
+				mustWrite(t, p, base)
+				if kind == "hard link" {
+					alias = filepath.Join(dir, fmt.Sprintf("link%d.txt", round))
+					if err := os.Link(p, alias); err != nil {
+						t.Fatal(err)
+					}
+				} else if _, err := os.Stat(alias); err != nil {
+					t.Skip("case-sensitive volume")
+				}
+				codes := make([]int, 2)
+				var wg sync.WaitGroup
+				for i, target := range []string{p, alias} {
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						codes[i] = writeReq(m, target, "from-"+string(rune('a'+i)), map[string]any{"sha256": shaHex(base)}).Code
+					}()
+				}
+				wg.Wait()
+				if codes[0]+codes[1] != 200+409 {
+					t.Fatalf("round %d: codes %v, want one 200 and one 409", round, codes)
+				}
+			}
+		})
+	}
+}
+
+func TestWriteWithoutExpectNeedsNoReadPermission(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores permissions")
+	}
+	m, dir := setupTestModule(t)
+	p := filepath.Join(dir, "drop.txt")
+	mustWrite(t, p, "old content")
+	if err := os.Chmod(p, 0o200); err != nil {
+		t.Fatal(err)
+	}
+	if w := writeReq(m, p, "new", nil); w.Code != 200 {
+		t.Fatalf("code %d %s", w.Code, w.Body)
+	}
+	if err := os.Chmod(p, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(p); string(got) != "new" {
+		t.Fatalf("content %q", got)
 	}
 }
