@@ -1,7 +1,9 @@
 package fs
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -179,6 +181,7 @@ func (m *FsModule) handleRead(w http.ResponseWriter, r *http.Request) {
 	}
 	// Buffered so a file that grew after stat is a clean 413 / error, not a
 	// 200 with a body cut mid-way.
+	stamp := stampOf(info)
 	data, over, err := readCapped(f, m.maxRead)
 	if err != nil {
 		fsError(w, err)
@@ -192,6 +195,11 @@ func (m *FsModule) handleRead(w http.ResponseWriter, r *http.Request) {
 		data = data[:m.maxRead]
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
+	if !req.Head {
+		sum := sha256.Sum256(data)
+		w.Header().Set("X-Pdx-File-Sha256", hex.EncodeToString(sum[:]))
+		w.Header().Set("X-Pdx-File-Stamp", stamp)
+	}
 	w.Write(data)
 }
 
@@ -288,6 +296,7 @@ func (m *FsModule) handleStat(w http.ResponseWriter, r *http.Request) {
 		"mtime":       info.ModTime().UnixMilli(),
 		"isDirectory": info.IsDir(),
 		"isFile":      info.Mode().IsRegular(),
+		"stamp":       stampOf(info),
 	})
 }
 
