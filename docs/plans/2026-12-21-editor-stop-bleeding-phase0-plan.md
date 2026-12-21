@@ -34,7 +34,7 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §2～§4、§8。�
 
 **0a-2 `showHidden`。** 缺省時結果與現在位元組相同；`true` 時含 dotfile，排序規則不變。
 
-**0a-3 `head`／`full` 與寫入上限。** `head`：`LimitReader(maxReadSize)`，不檢查大小。`full`：不設上限，`io.Copy` 串流，帶 `Content-Length`。
+**0a-3 `head`／`full` 與寫入上限。** `head`：`LimitReader(maxReadSize)`，不檢查大小。`full`：不設上限，`io.CopyN` 串流，帶 `Content-Length`。
 同時帶兩個回 400。寫入解碼後超過 `maxReadSize` 回 413；`maxWriteSize` 保留為本體上限。
 - 測試：把上限改成 `FsModule` 的欄位（預設＝常數）好讓測試用小檔；`head` 只回開頭、`full` 回全部、都沒帶照舊 413；寫入邊界（剛好等於、多 1 byte）。
 
@@ -129,3 +129,6 @@ export function closePane(tabId: string, paneId: string): void
   - 0b 要在 chloe 的第 3 期之前進 main。
   - 型別的做法選定：守門測試放行 `import type`，不由 `monaco-lazy` re-export。守門測試要有一則案例證明 `import type { DiffOnMount } from '@monaco-editor/react'` 會過、值匯入會被擋。
   - 0b merged 後送 chloe 一則訊息：元件值從 `./monaco-lazy` 取 `Editor`／`DiffEditor`，外面要有 `Suspense`；型別照常用 `import type`。
+- PR 0a＝#4024。R1 `review-mxwkycw8-f0nyep`、攻擊方 `review-mxwkzqhq-pste9h`、critic 已跑完。要修：F1（寫入改成非阻塞開檔、同一個 fd 檢查後才截斷）、F4（預設讀取先讀進記憶體，超過上限回 413）。
+  駁回：EPERM（Go 的 `ErrPermission` 已包含）、`full` 的 Content-Length（檔案途中縮短時讓下載明確失敗是要的行為）、handler.go 體積。
+  修完 → 增量 re-review（`--base 29ec96b0a`）→ 彙整表貼 PR → `pdx report ready`。
