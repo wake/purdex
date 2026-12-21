@@ -96,6 +96,7 @@ func ClaudeIdentity(home, configDir, hostID string) (Identity, error) // stable�
 ```go
 type Source interface {
     Provider() string
+    Account() (Identity, error)                       // 目前登入的帳號，只讀識別欄位、不碰權杖；ErrNoLogin
     Credential(ctx context.Context) (Cred, error)      // ErrNoLogin | ErrExpired | ErrAPIKey | 其他
     Fetch(ctx context.Context, c Cred) (Reading, error) // *HTTPError{Status, RetryAfter} 或其他錯誤
 }
@@ -110,7 +111,7 @@ func getJSON(ctx context.Context, client *http.Client, req *http.Request, out an
 
 ## Task 6 — Claude 來源（`internal/quota/claude.go` 與測試）
 
-- 帳號：`ClaudeIdentity`（與 statusLine 同一個函式）。測試：同一份 `.claude.json` 經 statusLine 與 OAuth 得到同一個 `account_id`。
+- 帳號：`ClaudeIdentity`（與 statusLine 同一個函式）。`Credential` 在讀權杖之前與之後各取一次帳號，不同就回錯誤（這輪跳過）：登入時兩個檔不是同時換的。測試：同一份 `.claude.json` 經 statusLine 與 OAuth 得到同一個 `account_id`。
 - 憑證：`hostcred.Reader{Path: <configDir>/.credentials.json, Service: hostcred.DefaultKeychainService, KeychainRun: 注入}`。
   可用憑證不只一份時取 `ExpiresAt` 較晚的；全部不可用時，任一原因是過期 → `ErrExpired`，否則 `ErrNoLogin`。
   方案由 `Raw` 的 `claudeAiOauth.subscriptionType`；`rateLimitTier` 符合 `max_(\d+x)$` 時寫成 `max_20x` 這種。
@@ -135,8 +136,15 @@ func getJSON(ctx context.Context, client *http.Client, req *http.Request, out an
 
 ```go
 // slots map[slotKey]*slot，slotKey＝{provider, accountID}；從 quota.db 的 schedule 表載入
-type slot struct { nextAt, lastStart time.Time; backoff time.Duration; rejected string; inflight bool }
+type slot struct { nextAt, lastStart time.Time; backoff time.Duration; rejected string }
 ```
+
+與第 1 期的接法：
+
+- 多一個 poller goroutine，**逐來源依序**做「讀憑證 → 判斷 → 發請求 → 套用」，所以同一時間最多一個請求，不需要 inflight 狀態。slots 只有它碰。
+- 套用讀數：在 `m.mu` 內對最新的 `m.readings` 做 `MergePoll` 並標 `dirty`，再以容量 1 的 `kick` 叫醒既有的 worker；**寫 `readings` 與廣播仍只由 worker 做**。`schedule` 表由 poller 自己寫。
+- `GET` 的「目前登入」改成對每個來源呼叫 `Account()`：不必等第一次輪詢就有答案。`ErrNoLogin` 不輸出該供應商。
+- 模組建構子改成 `New(home string, sources ...quota.Source)`；第 1 期的 `provider` 常數只留給 statusLine 用。`cmd/pdx` 的真模組測試不得讓來源讀到真的家目錄或鑰匙圈：沒有訂閱者、沒有 `GET` 時 poller 本來就不讀憑證，另外確認沒有測試在 `realDaemonMux` 上 `Start` 模組並打 `/api/quota`。
 
 - `schedule(provider, account_id, last_start, next_at, backoff_ms, rejected, PRIMARY KEY(provider, account_id))`：**發請求之前**先寫 `last_start`，結果出來再寫其餘；寫不進去就不發。
 - 「可以發」只有一個判斷函式：`now >= max(nextAt, lastStart+5m)` 且指紋不等於 `rejected`；ticker、`refresh=1`、換帳號都經過它。
