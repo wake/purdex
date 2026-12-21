@@ -52,9 +52,11 @@ import (
 	teammod "github.com/wake/purdex/internal/module/team"
 	watchmod "github.com/wake/purdex/internal/module/watch"
 	wwdalertsmod "github.com/wake/purdex/internal/module/wwdalerts"
+	"github.com/wake/purdex/internal/quota"
 	"github.com/wake/purdex/internal/store"
 	"github.com/wake/purdex/internal/tmux"
 	"github.com/wake/purdex/internal/tmuxenv"
+	"lab.protype.tw/wake/nexen/hostcred"
 )
 
 func main() {
@@ -546,8 +548,15 @@ func registerServeModules(c *core.Core, meta *store.MetaStore, agentEvents *stor
 
 	// quota (the usage windows Claude Code's statusLine carries, quota spec §8 phase 1) is always mounted: one small file, and it
 	// soft-fails like notify. The agent module hands it each statusline post through the registry.
+	// Phase 2: it also asks Claude and Codex for the quota with the login of the system default directories, but only while someone
+	// watches. hostcred.RunSecurity (the keychain read) is wired here and nowhere else.
 	home, _ := os.UserHomeDir()
-	c.AddModule(quotamod.New(home))
+	c.CfgMu.RLock()
+	hostID := c.Cfg.HostID
+	c.CfgMu.RUnlock()
+	c.AddModule(quotamod.New(home,
+		quota.NewClaude(home, filepath.Join(home, ".claude"), hostID, hostcred.RunSecurity),
+		quota.NewCodex(filepath.Join(home, ".codex"), hostID)))
 
 	// dialogue (what was said in every Claude Code session, as plain-text files, spec 2026-11-01-session-dialogue-log) is always
 	// mounted: one small db, and it soft-fails like the workbook. It reads the agent's turn ends and the conversation's turns.
