@@ -177,7 +177,10 @@ describe('useEditorConflictFlow', () => {
     expect(conflict()?.writing).toBeFalsy()
   })
 
-  it('an overwrite that lands after the buffer was closed and opened again leaves the new buffer alone', async () => {
+  it.each([
+    ['untouched: it takes what is on disk now', false],
+    ['edited: it gets the banner', true],
+  ] as const)('an overwrite that lands after the buffer was closed and opened again is not that buffer\'s save (%s)', async (_name, edited) => {
     const { disk, hook } = await setup()
     let release!: () => void
     disk.hooks.write = () => new Promise<void>((r) => { release = r })
@@ -185,12 +188,18 @@ describe('useEditorConflictFlow', () => {
     act(() => { first = hook.result.current.overwrite() })
     act(() => {
       useEditorStore.getState().closeBuffer(key)
-      useEditorStore.getState().openBuffer(key, 'opened again', { language: 'plaintext' }, { mtime: 99, size: 12 })
+      useEditorStore.getState().openBuffer(key, 'theirs', { language: 'plaintext' }, disk.meta(P)) // loaded before the write landed
+      if (edited) useEditorStore.getState().updateContent(key, 'typed since')
     })
     await act(async () => { release(); await first })
     expect(disk.text(P), 'the write was asked for and is on disk').toBe('mine')
-    expect(buf()).toMatchObject({ content: 'opened again', savedContent: 'opened again', isDirty: false, lastStat: { mtime: 99, size: 12 } })
-    expect(useUndoToast.getState().toast).toBeNull()
+    expect(useUndoToast.getState().toast, 'not said to be saved').toBeNull()
+    if (edited) {
+      expect(buf()).toMatchObject({ content: 'typed since', savedContent: 'theirs', isDirty: true, conflict: { kind: 'changed', disk: { text: 'mine' } } })
+    } else {
+      expect(buf()).toMatchObject({ content: 'mine', savedContent: 'mine', isDirty: false })
+      expect(conflict()).toBeUndefined()
+    }
   })
 
   it('with no conflict any more, overwrite does nothing', async () => {

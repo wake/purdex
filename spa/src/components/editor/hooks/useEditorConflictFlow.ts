@@ -71,8 +71,11 @@ export function useEditorConflictFlow({ key, source, filePath, paneId, t }: Edit
     }
     usePlaceholderFilesStore.getState().unregister(source, ctx.filePath)
     recordRecentFile({ kind: 'editor', source, filePath: ctx.filePath })
-    // Closed and opened again meanwhile: that buffer was loaded on its own, and its next look at the disk settles it against this write.
-    if (useEditorStore.getState().buffers[ctx.key]?.modelId !== buf.modelId) return
+    // Closed and opened again meanwhile: this was not that buffer's save. It was loaded on its own, so it is settled against the disk as it is now.
+    if (useEditorStore.getState().buffers[ctx.key]?.modelId !== buf.modelId) {
+      await reconcileCore(source, ctx.key, ctx.filePath)
+      return
+    }
     useEditorStore.getState().markSaved(ctx.key, newStat, buf.content)
     useEditorStore.getState().setShowDiff(paneId, false)
     toast('editor.save.saved', { name: fileName(ctx.filePath) })
