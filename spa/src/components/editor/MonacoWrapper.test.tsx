@@ -22,10 +22,10 @@ const editorMock = vi.hoisted(() => ({
 // the wrapper's own effects (activation focus included) run while the editor does not exist yet.
 const mountControl = vi.hoisted(() => ({ defer: false, pending: null as null | (() => void) }))
 
-vi.mock('@monaco-editor/react', async () => {
+vi.mock('./monaco-lazy', async () => {
   const { useEffect } = await import('react')
   return {
-    default: function MonacoEditorMock(props: Record<string, unknown>) {
+    Editor: function MonacoEditorMock(props: Record<string, unknown>) {
       editorPropsSpy(props)
       const onMount = props.onMount as ((editor: typeof editorMock, monaco: { KeyMod: { CtrlCmd: number }; KeyCode: { KeyS: number } }) => void) | undefined
       useEffect(() => {

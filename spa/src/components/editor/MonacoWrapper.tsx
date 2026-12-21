@@ -1,8 +1,9 @@
-import Editor, { type BeforeMount, type OnMount } from '@monaco-editor/react'
+import type { BeforeMount, OnMount } from '@monaco-editor/react'
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import type { editor } from 'monaco-editor'
 import { useEditorSettingsStore } from '../../stores/useEditorSettingsStore'
 import { useActivationFocus } from '../../hooks/useActivationFocus'
+import { Editor } from './monaco-lazy'
 
 // Custom dark theme: match VSCode's current-line highlight (subtle
 // background tint) instead of Monaco's default thin border. Everything

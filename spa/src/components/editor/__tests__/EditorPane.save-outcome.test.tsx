@@ -88,10 +88,23 @@ describe('EditorPane — untitled first save', () => {
 
     expect(statMock).toHaveBeenCalledWith(TARGET_PATH)
     expect(writeMock).not.toHaveBeenCalled()
-    expect(screen.getByTestId('rename-popover').textContent).toBe('File already exists')
+    expect(screen.getByTestId('rename-popover').textContent).toBe('fs.error.exists')
     // The untitled buffer stays exactly where it was — nothing was renamed.
     expect(useEditorStore.getState().buffers[UNTITLED_KEY]).toBeTruthy()
     expect(useEditorStore.getState().buffers[TARGET_KEY]).toBeUndefined()
+  })
+
+  it.each([
+    ['403', () => Object.assign(new Error('denied'), { status: 403, fsCode: 'permission_denied' })],
+    ['a network failure', () => new TypeError('Failed to fetch')],
+  ])('does not write when the pre-write stat fails with %s', async (_name, makeError) => {
+    statMock.mockRejectedValue(makeError())
+    renderEditorPane(makeUntitledPane())
+
+    await saveUntitledAs('report.md')
+
+    expect(writeMock).not.toHaveBeenCalled()
+    expect(useEditorStore.getState().buffers[UNTITLED_KEY]).toBeTruthy()
   })
 
   it('reports saved even when the post-write stat fails (the bytes did land)', async () => {

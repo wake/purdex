@@ -35,6 +35,24 @@ describe('EditorStatusBar', () => {
     expect(position).toHaveClass('text-text-secondary', 'select-none')
   })
 
+  it('shows a BOM encoding as "UTF-8 BOM"', () => {
+    render(
+      <EditorStatusBar
+        source={{ type: 'inapp' }}
+        line={1}
+        column={1}
+        language="plaintext"
+        eol="lf"
+        encoding="utf8-bom"
+        isMarkdown={false}
+        editorMode="raw"
+        onModeChange={() => {}}
+        onLanguageChange={() => {}}
+      />,
+    )
+    expect(screen.getByText('UTF-8 BOM')).toBeInTheDocument()
+  })
+
   it('shows daemon host name on the left', () => {
     const hostId = useHostStore.getState().activeHostId!
     render(

@@ -1,4 +1,4 @@
-import { DiffEditor } from '@monaco-editor/react'
+import { DiffEditor } from './monaco-lazy'
 
 interface Props {
   original: string

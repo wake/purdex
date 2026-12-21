@@ -85,10 +85,10 @@ vi.mock('../lib/rebuild/cwd-probe', () => ({ probeSessionCwd: vi.fn() }))
 vi.mock('../lib/rebuild/provenance-probe', () => ({ probeSessionProvenance: vi.fn() }))
 
 // Like the real editor, `onMount` fires once per instance, from an effect, with a fresh editor object.
-vi.mock('@monaco-editor/react', async () => {
+vi.mock('./editor/monaco-lazy', async () => {
   const { useEffect } = await import('react')
   return {
-    default: function MonacoEditorMock(props: { path: string; onMount?: (ed: unknown, monaco: unknown) => void }) {
+    Editor: function MonacoEditorMock(props: { path: string; onMount?: (ed: unknown, monaco: unknown) => void }) {
       useEffect(() => {
         const focus = vi.fn()
         leaves.editors.push({ path: props.path, focus })

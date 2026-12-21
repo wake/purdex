@@ -95,7 +95,7 @@ export class InAppBackend
   async read(path: string): Promise<Uint8Array> {
     const db = await this.db()
     const entry = (await db.get(STORE, path)) as StoredFile | undefined
-    if (!entry) throw new Error(`InAppBackend: file not found: ${path}`)
+    if (!entry) throw Object.assign(new Error(`InAppBackend: file not found: ${path}`), { code: 'ENOENT' })
     if (entry.isDirectory) throw new Error(`InAppBackend: path is a directory: ${path}`)
     return entry.content
   }
@@ -134,7 +134,7 @@ export class InAppBackend
   async stat(path: string): Promise<FileStat> {
     const db = await this.db()
     const entry = (await db.get(STORE, path)) as StoredFile | undefined
-    if (!entry) throw new Error(`InAppBackend: path not found: ${path}`)
+    if (!entry) throw Object.assign(new Error(`InAppBackend: path not found: ${path}`), { code: 'ENOENT' })
     return {
       size: entry.content.byteLength,
       mtime: entry.mtime,
@@ -218,7 +218,7 @@ export class InAppBackend
     )
     if (sourceKeys.length === 0) {
       await tx.done
-      throw new Error(`InAppBackend: path not found: ${from}`)
+      throw Object.assign(new Error(`InAppBackend: path not found: ${from}`), { code: 'ENOENT' })
     }
 
     // Full collision scan over the WHOLE target subtree BEFORE any mutation:

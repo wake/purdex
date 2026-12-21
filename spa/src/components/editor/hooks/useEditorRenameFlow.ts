@@ -10,6 +10,8 @@ import { useTabStore } from '../../../stores/useTabStore'
 import { useRecentFilesStore } from '../../../stores/useRecentFilesStore'
 import { usePlaceholderFilesStore } from '../../../stores/usePlaceholderFilesStore'
 import { getFsBackend } from '../../../lib/fs-backend'
+import { isNotFoundError } from '../../../lib/file-open/open-file'
+import { fsErrorText } from '../../../lib/fs-error'
 import { bufferKey } from '../../../lib/editor-buffer-key'
 import { createMetadata } from '../../../lib/editor-language'
 import { isCaseOnlyRename, isInvalidRename, renamePath, renameWarningMessage } from '../editor-pane-naming'
@@ -64,7 +66,7 @@ export function useEditorRenameFlow({
     const nextPath = renamePath(filePath, nextName, currentBuffer.untitled)
     const nextKey = bufferKey(source, nextPath)
     if (nextKey !== key && useEditorStore.getState().buffers[nextKey]) {
-      popover.setWarning('File already exists')
+      popover.setWarning(t('fs.error.exists'))
       return
     }
 
@@ -94,10 +96,14 @@ export function useEditorRenameFlow({
     if (!isCaseOnlyRename(filePath, nextPath)) {
       try {
         await backend.stat(nextPath)
-        popover.setWarning('File already exists')
+        popover.setWarning(t('fs.error.exists'))
         return
-      } catch {
-        // Missing target is expected.
+      } catch (error) {
+        // Only "not found" means the target is free: the daemon's rename overwrites, so any other failure must stop here.
+        if (!isNotFoundError(error)) {
+          popover.setWarning(fsErrorText(error, t))
+          return
+        }
       }
     }
 
@@ -123,7 +129,7 @@ export function useEditorRenameFlow({
       usePlaceholderFilesStore.getState().unregister(source, nextPath)
       popover.close()
     } catch (error) {
-      popover.setWarning(renameWarningMessage(error))
+      popover.setWarning(renameWarningMessage(error, t))
     }
   }, [currentName, filePath, key, popover, renameMode, saveUntitledBuffer, source, t])
 
