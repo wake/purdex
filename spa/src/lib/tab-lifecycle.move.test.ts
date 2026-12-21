@@ -6,7 +6,7 @@ import { useEditorStore } from '../stores/useEditorStore'
 import { createTab } from '../types/tab'
 import type { PaneContent, PaneLayout } from '../types/tab'
 import { bufferKey } from './editor-buffer-key'
-import { moveTabOut } from './tab-lifecycle'
+import { moveTabOut, restoreTabOrder } from './tab-lifecycle'
 import { handOverEditorDrafts, takeBackEditorDrafts } from './editor-draft-sync'
 
 vi.mock('./editor-draft-sync', () => ({ handOverEditorDrafts: vi.fn(), takeBackEditorDrafts: vi.fn() }))
@@ -145,6 +145,12 @@ describe('moveTabOut', () => {
     useWorkspaceStore.getState().removeWorkspace(home.id)
     await expect(moving).resolves.toBe(false)
     expect(useWorkspaceStore.getState().findWorkspaceByTab(tab.id)).not.toBeNull()
+  })
+
+  it('the order is restored around what happened meanwhile: a tab opened since follows the others, one closed since is left out', () => {
+    const a = plainTab('pa'), b = plainTab('pb'), opened = plainTab('pc')
+    restoreTabOrder([b.id, 'closed-since', a.id])
+    expect(useTabStore.getState().tabOrder).toEqual([b.id, a.id, opened.id])
   })
 
   it('a locked tab stays; a tab without unsaved text moves with no hand-over', async () => {
