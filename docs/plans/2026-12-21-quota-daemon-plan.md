@@ -96,6 +96,7 @@ func ClaudeIdentity(home, configDir, hostID string) (Identity, error) // stable�
 ```go
 type Source interface {
     Provider() string
+    Account() (Identity, error)                       // 目前登入的帳號，只讀識別欄位、不碰權杖；ErrNoLogin
     Credential(ctx context.Context) (Cred, error)      // ErrNoLogin | ErrExpired | ErrAPIKey | 其他
     Fetch(ctx context.Context, c Cred) (Reading, error) // *HTTPError{Status, RetryAfter} 或其他錯誤
 }
@@ -110,9 +111,9 @@ func getJSON(ctx context.Context, client *http.Client, req *http.Request, out an
 
 ## Task 6 — Claude 來源（`internal/quota/claude.go` 與測試）
 
-- 帳號：`ClaudeIdentity`（與 statusLine 同一個函式）。測試：同一份 `.claude.json` 經 statusLine 與 OAuth 得到同一個 `account_id`。
+- 帳號：`ClaudeIdentity`（與 statusLine 同一個函式）。`Credential` 在讀權杖之前與之後各取一次帳號，不同就回錯誤（這輪跳過）：登入時兩個檔不是同時換的。測試：同一份 `.claude.json` 經 statusLine 與 OAuth 得到同一個 `account_id`。
 - 憑證：`hostcred.Reader{Path: <configDir>/.credentials.json, Service: hostcred.DefaultKeychainService, KeychainRun: 注入}`。
-  可用憑證不只一份時取 `ExpiresAt` 較晚的；全部不可用時，任一原因是過期 → `ErrExpired`，否則 `ErrNoLogin`。
+  兩份可用憑證的權杖不同時，分不出是誰的 → 回錯誤、這輪跳過（不記到別人名下）。全部不可用時：鑰匙圈鎖住或沒回應 → 一般錯誤；任一份過期 → `ErrExpired`；兩邊都確定沒有 → `ErrNoLogin`；其他（半寫的檔案等）→ 一般錯誤。
   方案由 `Raw` 的 `claudeAiOauth.subscriptionType`；`rateLimitTier` 符合 `max_(\d+x)$` 時寫成 `max_20x` 這種。
   只有模組在正式組裝時傳入 `hostcred.RunSecurity`；測試沒傳就是沒有鑰匙圈。
 - 請求：`GET /api/oauth/usage`，標頭 `Authorization`、`anthropic-beta: oauth-2025-04-20`、`User-Agent` 用 `usageapi.DefaultUserAgent`。
@@ -135,8 +136,15 @@ func getJSON(ctx context.Context, client *http.Client, req *http.Request, out an
 
 ```go
 // slots map[slotKey]*slot，slotKey＝{provider, accountID}；從 quota.db 的 schedule 表載入
-type slot struct { nextAt, lastStart time.Time; backoff time.Duration; rejected string; inflight bool }
+type slot struct { nextAt, lastStart time.Time; backoff time.Duration; rejected string }
 ```
+
+與第 1 期的接法：
+
+- 多一個 poller goroutine，**逐來源依序**做「讀憑證 → 判斷 → 發請求 → 套用」，所以同一時間最多一個請求，不需要 inflight 狀態。slots 只有它碰。
+- 套用讀數：在 `m.mu` 內對最新的 `m.readings` 做 `MergePoll` 並標 `dirty`，再以容量 1 的 `kick` 叫醒既有的 worker；**寫 `readings` 與廣播仍只由 worker 做**。`schedule` 表由 poller 自己寫。
+- `GET` 的「目前登入」改成對每個來源呼叫 `Account()`：不必等第一次輪詢就有答案。`ErrNoLogin` 不輸出該供應商。
+- 模組建構子改成 `New(home string, sources ...quota.Source)`；第 1 期的 `provider` 常數只留給 statusLine 用。`cmd/pdx` 的真模組測試不得讓來源讀到真的家目錄或鑰匙圈：沒有訂閱者、沒有 `GET` 時 poller 本來就不讀憑證，另外確認沒有測試在 `realDaemonMux` 上 `Start` 模組並打 `/api/quota`。
 
 - `schedule(provider, account_id, last_start, next_at, backoff_ms, rejected, PRIMARY KEY(provider, account_id))`：**發請求之前**先寫 `last_start`，結果出來再寫其餘；寫不進去就不發。
 - 「可以發」只有一個判斷函式：`now >= max(nextAt, lastStart+5m)` 且指紋不等於 `rejected`；ticker、`refresh=1`、換帳號都經過它。
@@ -146,13 +154,13 @@ type slot struct { nextAt, lastStart time.Time; backoff time.Duration; rejected 
     `GET` 只輸出「目前登入」的帳號；換帳號後舊帳號的列留在 DB、不輸出。PR-1 沒有排程，目前登入由 `ClaudeIdentity` 判定。
   - `ErrExpired`：目前帳號設 `login_expired`，保留讀數。
   - `ErrAPIKey`：`api_key`，帳號鍵用 host 範圍。
-  - 有憑證：指紋等於 `rejected` 就跳過；到 `nextAt` 才發。
+  - 有憑證：指紋等於 `rejected` 就跳過，並隔 5 分鐘才再讀憑證（不要每 30 秒讀一次鑰匙圈；`refresh=1` 可立即再讀）；到 `nextAt` 才發。
 - 結果：成功 → `MergePoll`、`backoff=0`、`nextAt=+15m`、狀態 `ok`；401／403 → 記 `rejected`、`login_expired`；429 → `rate_limited`，`nextAt=+Retry-After`，沒有就 15m 起加倍封頂 4h；其他 → `error`，15m 起加倍封頂 1h。
 - 帳號換了（`AccountID` 不同）→ 立刻可問，但仍守 5 分鐘下限；退讓與指紋跟著帳號走，不跟著來源走。請求回來時如果登入的帳號已經不是請求時那個，結果仍記在請求時的帳號名下。
 - `GET /api/quota?refresh=1`：把沒在退讓中、且距 `lastStart` ≥5 分鐘的 slot 的 `nextAt` 設成現在並喚醒，立即回現有讀數。
 - `Stop` 的順序：不再接受新的 observe／refresh → 取消並等 poller 與進行中的請求 → 沖完寫入 goroutine → `Close` 才關 DB。
 - 測試（假時鐘、計數的假 Source）：一小時內平常 4 次、瘋狂 `refresh=1` 最多 12 次；沒人看 0 次；同一 slot 不並行；429 期間 `refresh=1` 不發；被拒的權杖不重送，換了指紋才送；`login_expired` 時舊視窗還在；切換帳號時的結果歸屬；A 被 429／401 → 切到 B 正常 → 切回 A 仍受原限制；重建模組（同一個 DB）後上限、退讓、被拒指紋都還在；`Retry-After: 0` 與過期日期仍隔 5 分鐘；請求完成與 `Stop` 同時發生不 panic、不卡住、不遺失已合併的讀數；用可辨識的假權杖走完成功、401、429、解析失敗，`GET /api/quota`、`quota.changed`、`quota.db` 檔案內容與擷取的 log 都不含它。
-- 「目前登入的帳號」變了就廣播 `quota.changed`（`GET` 的內容因此不同，即使沒有新讀數；事件本身仍是 `{}`）。
+- 「目前登入的帳號」變了（含登出與登入；暫時讀不到不算）就廣播 `quota.changed`（`GET` 的內容因此不同，即使沒有新讀數；事件本身仍是 `{}`）。
 - 正式組裝：Claude 與 Codex 兩個來源，只掛系統預設目錄；`KeychainRun: hostcred.RunSecurity`。
 
 ## 驗收（PR-2 之後，由 lead 部署）
