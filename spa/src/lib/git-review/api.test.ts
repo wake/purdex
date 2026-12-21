@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ConversationApiError } from '../conversations/api'
-import { fetchGitFile, fetchGitWorktrees, fetchGitStatus } from './api'
+import { fetchGitFile, fetchGitStatus } from './api'
 import { selectGitFileV1, useNexHostStore } from '../../stores/useNexHostStore'
 
 const fetchMock = vi.hoisted(() => vi.fn())
@@ -42,16 +42,6 @@ describe('fetchGitFile', () => {
     fetchMock.mockImplementation(() => json(status, { error: code }))
     const err = await fetchGitFile('h', 's', { scope: 'base', root: '/r', rev: 'x', path: 'p' }).catch((e) => e)
     expect([err.status, err.code]).toEqual([status, code])
-  })
-})
-
-describe('fetchGitWorktrees', () => {
-  it('asks the pinned host and returns the list', async () => {
-    fetchMock.mockImplementation(() => json(200, { worktrees: [{ path: '/a', branch: 'b', current: true, locked: false, changed: null }] }))
-    const ac = new AbortController()
-    await expect(fetchGitWorktrees('h1', 'a/b', ac.signal)).resolves.toEqual([{ path: '/a', branch: 'b', current: true, locked: false, changed: null }])
-    expect(fetchMock.mock.calls[0].slice(0, 2)).toEqual(['h1', '/api/conversations/claude/a%2Fb/git/worktrees'])
-    expect(fetchMock.mock.calls[0][2].signal).toBe(ac.signal)
   })
 })
 
