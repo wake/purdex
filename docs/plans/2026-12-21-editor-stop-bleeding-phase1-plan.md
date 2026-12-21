@@ -77,6 +77,7 @@ daemon 自己把父目錄改名、同時又在寫裡面的檔案：不另加父�
 - `lib/editor-reconcile.ts`：`reconcileWithDisk(key)`，照 spec 六步。分成兩層：對外的入口排進隊伍；**核心不排隊**，給已經在隊伍裡的存檔收到 409 時直接呼叫，否則會等自己而卡死。已有一個在排的對帳就不再加。
 - store 加 `conflict` 與 `lastSent`（逾時未決的內容）。
 - 存檔送 `expect`；基準沒有 `sha256` 時照 spec 先 stat 比對。未命名檔第一次存檔送 `{ missing: true }`。
+- 對帳發現內容等於基準、只有時間變時，更新 `lastStat`（#4058 的 A2）。回歸測試：連續兩次啟用分頁，第二次不再讀檔。
 - `EditorConflictBanner`：沒有可沿用的橫幅元件（`HostConfigNotice` 只能放文字），新做一個，樣式沿用它的 `NOTICE`。圖示用 Phosphor。文案加進 en／zh-TW。
 - 比較用 `DiffView`，props 不變。
 - B9（Live Mode 旗標卡住）：先寫測試；讀碼看起來在 `onChange` 沒有真的改變內容時會殘留，要重現才修。
@@ -103,3 +104,5 @@ daemon 自己把父目錄改名、同時又在寫裡面的檔案：不另加父�
 - 1a1：#4040 已合併（`282833e2f`）。
 - 1a2：#4045 已合併（`e2ad02f23`）。
 - 1a3：#4050 已合併（`dd7fd26af`）。
+- 1a4：#4051 已合併（`9a512d7d1`）。1a 四張隨 795 上線。
+- 1b1 超過上限拆兩張：1b1a #4058（安全讀寫與基準）、1b1b（排隊、逾時、訊息）。
