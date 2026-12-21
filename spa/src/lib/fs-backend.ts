@@ -125,6 +125,24 @@ export class TreeRevisionMismatchError extends Error {
   }
 }
 
+/** What the disk said about a file; an older daemon and the other backends have no stamp and sha256. */
+export interface FileMeta { size: number; mtime: number; stamp?: string; sha256?: string }
+export type WriteExpect = { sha256: string } | { missing: true }
+
+/** Optional capability: reads and writes that return the file's baseline from the same request, and a precondition on the write (daemon only). */
+export interface SupportsSafeWrite {
+  readWithMeta(path: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; meta: FileMeta }>
+  /** null: an older daemon (204, no body). A failed `expect` rejects with fsCode `changed` or `missing`. */
+  writeWithMeta(path: string, bytes: Uint8Array, opts?: { expect?: WriteExpect; signal?: AbortSignal }): Promise<FileMeta | null>
+}
+
+export function supportsSafeWrite(
+  backend: FsBackend | undefined,
+): backend is FsBackend & SupportsSafeWrite {
+  return typeof (backend as Partial<SupportsSafeWrite> | undefined)?.readWithMeta === 'function'
+    && typeof (backend as Partial<SupportsSafeWrite> | undefined)?.writeWithMeta === 'function'
+}
+
 /** Narrow a resolved backend to the atomic-subtree-replace capability (2c). */
 export function supportsReplaceTree(
   backend: FsBackend | undefined,

@@ -60,11 +60,16 @@ daemon 自己把父目錄改名、同時又在寫裡面的檔案：不另加父�
 ## PR 1b1：SPA 基準與排隊
 
 - 409 `changed`／`missing` 也會出現在沒帶 `expect` 的寫入：新增檔案時別的行程剛好先建了同名檔（以前是直接寫過去）。所有寫檔呼叫端都要有看得懂的訊息，並有測試（lead 核對 #4040 時提醒）。
-- `lib/fs-backend.ts` 加 `SupportsSafeWrite` 與 `supportsSafeWrite`；daemon 後端實作，兩處轉送。沒有標頭 → `meta: null`。
+- `lib/fs-backend.ts` 加 `SupportsSafeWrite` 與 `supportsSafeWrite`；daemon 後端實作，兩處轉送。沒有標頭 → `meta` 只有 size 與讀取前 stat 到的 mtime。
 - **沿用 `lastStat` 這個欄位名**，型別擴成 `{ mtime; size; stamp?; sha256? }`。spec 的 `base` 只是改名，會動到十幾個測試檔而沒有好處；spec 同步更正。
 - 載入改用 `readWithMeta`，基準與內容來自同一次讀取（A4）。沒有能力的後端改成**先 stat 再 read**：中間被改時基準是舊的，之後一定會偵測到。
 - 存檔與改名共用一條隊伍：`afterPreviousSave` 移到 `lib/editor-file-queue.ts`，改名也走它。**隊伍是一個物件，不是 key**：物件記著目前的 key，工作執行時才讀它，不用閉包裡的路徑。改名成功時把同一個物件掛到新 key 下，舊 key 後面排著的工作與新 key 的新工作仍在同一條隊伍。新 key 還有別的隊伍沒跑完時，先等它結束。
 - 逾時：載入 30 秒、存檔 60 秒，用 `AbortController`＋`setTimeout`（repo 慣例，fake timers 推得動）。有逾時後拿掉隊伍的 60 秒上限。
+- 介面只有兩個方法：`readWithMeta(path, signal?)` 與 `writeWithMeta(path, bytes, { expect?, signal? })`，後者回 `FileMeta | null`（204 或沒有本體的舊 daemon 回 null）。1b1 不送 `expect`：還沒有橫幅，擋下來使用者會無路可走；1b2 才送。
+- 存檔後的基準直接用寫入的回應，不再另外 stat；拿不到才 stat。連 stat 都失敗時沿用舊的 mtime、size，但**丟掉舊的 `stamp`、`sha256`**：留著舊雜湊，下一次存檔會被誤判成衝突。
+- 隊伍裡的工作執行時收到目前的 `{ key, filePath }`。改名（含它的 stat 與 rename 請求）也有 60 秒逾時，否則不回應的改名會永遠擋住存檔。
+- 逾時不等於沒寫：訊息要說「沒有回應，不確定有沒有存進去」，buffer 維持髒的。
+- `EditorPane` 的外部變更 effect 這張不動，1b2 整個換掉。
 - 先寫的重現測試：存檔途中改名（寫入先到、改名先到）、改名前後各排一個存檔再加新 key 的存檔、載入途中檔案被改、存檔永遠不回應。
 
 ## PR 1b2：SPA 對帳與橫幅
