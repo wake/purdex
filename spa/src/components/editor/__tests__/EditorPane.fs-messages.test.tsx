@@ -62,7 +62,8 @@ describe('what the user is told when the host refuses', () => {
     act(() => useEditorStore.getState().updateContent(getBufferKey('untitled:Untitled'), 'text'))
     fireEvent.click(screen.getByTitle('Save (⌘S)'))
     fireEvent.keyDown(screen.getByDisplayValue('Untitled.txt'), { key: 'Enter' })
-    await waitFor(() => expect(toast()).toContain('The file on disk just changed, so nothing was saved.'))
+    await waitFor(() => expect(screen.getByText('File already exists')).toBeInTheDocument())
+    expect(toast()).toBe('')
   })
 
   it('a rename that the host refuses with missing shows it in the popover', async () => {

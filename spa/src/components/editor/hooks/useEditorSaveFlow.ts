@@ -111,8 +111,13 @@ export function useEditorSaveFlow({
     // The WRITE decides the outcome — see `writeAndBaseline`.
     let newStat: FileMeta | undefined
     try {
-      newStat = await writeAndBaseline(backend, nextPath, encodeText(buf.content, buf.encoding))
+      newStat = await writeAndBaseline(backend, nextPath, encodeText(buf.content, buf.encoding), 'missing')
     } catch (err) {
+      // Created by someone between the check above and this write.
+      if ((err as { fsCode?: unknown })?.fsCode === 'changed') {
+        popover.setWarning(t('fs.error.exists'))
+        return
+      }
       showSaveToast('editor.save.failed', { reason: fsErrorText(err, t) })
       return
     }
