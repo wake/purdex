@@ -10,16 +10,15 @@ interface Props {
   onKeep: () => void
   onCompare: () => void
   onOverwrite: () => void
-  /** An overwrite is on its way: every answer waits for it. */
-  busy?: boolean
 }
 
-export function EditorConflictBanner({ conflict, onReload, onKeep, onCompare, onOverwrite, busy = false }: Props) {
+export function EditorConflictBanner({ conflict, onReload, onKeep, onCompare, onOverwrite }: Props) {
   const t = useI18nStore((s) => s.t)
   if (!conflict || conflict.dismissed) return null
   const deleted = conflict.kind === 'deleted'
   const hasDisk = conflict.kind === 'changed' && !!conflict.disk
   const comparing = conflict.kind === 'changed' && conflict.comparing
+  const busy = !!conflict.writing // an overwrite is on its way: every answer waits for it
   return (
     <div
       data-testid="editor-conflict-banner"

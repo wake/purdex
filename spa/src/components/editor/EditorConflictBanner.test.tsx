@@ -61,7 +61,7 @@ describe('EditorConflictBanner', () => {
 
   it('every button is off while an overwrite is on its way', () => {
     const a = actions()
-    render(<EditorConflictBanner conflict={changed()} {...a} busy />)
+    render(<EditorConflictBanner conflict={changed({ writing: true })} {...a} />)
     for (const button of screen.getAllByRole('button')) {
       expect((button as HTMLButtonElement).disabled).toBe(true)
       fireEvent.click(button)

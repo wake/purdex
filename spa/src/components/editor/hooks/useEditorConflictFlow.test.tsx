@@ -94,6 +94,30 @@ describe('useEditorConflictFlow', () => {
     expect(conflict()).toMatchObject({ kind: 'changed' })
   })
 
+  it('while an overwrite is on its way no other answer is taken, and it is not sent twice', async () => {
+    const { disk, hook } = await setup()
+    let release!: () => void
+    disk.hooks.write = () => new Promise<void>((r) => { release = r })
+    let first!: Promise<unknown>
+    act(() => { first = hook.result.current.overwrite() })
+    expect(conflict()).toMatchObject({ writing: true })
+    act(() => { hook.result.current.reload(); hook.result.current.keepMine(); hook.result.current.toggleCompare(); void hook.result.current.overwrite() })
+    expect(buf()).toMatchObject({ content: 'mine', conflict: { kind: 'changed', dismissed: false, comparing: false, writing: true } })
+    disk.hooks.write = undefined
+    await act(async () => { release(); await first })
+    expect(disk.writes.map((w) => w.text)).toEqual(['mine'])
+    expect(conflict()).toBeUndefined()
+  })
+
+  it('an overwrite that was refused or failed lets the banner answer again', async () => {
+    const { disk, hook } = await setup()
+    disk.failures.stat = Object.assign(new Error('boom'), { status: 500 })
+    disk.hooks.write = () => { throw Object.assign(new Error('boom'), { status: 500 }) }
+    await act(async () => { await hook.result.current.overwrite() })
+    expect(conflict()).toMatchObject({ kind: 'changed' })
+    expect(conflict()?.writing).toBeFalsy()
+  })
+
   it('with no conflict any more, overwrite does nothing', async () => {
     const { disk, hook } = await setup()
     act(() => useEditorStore.getState().setConflict(key, null))

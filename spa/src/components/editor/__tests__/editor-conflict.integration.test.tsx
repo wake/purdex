@@ -184,6 +184,11 @@ describe('the conflict banner', () => {
     for (const id of buttonIds()) expect((screen.getByTestId(`conflict-${id}`) as HTMLButtonElement).disabled, id).toBe(true)
     click('reload')
     expect(buf()).toMatchObject({ content: MINE, conflict: { kind: 'changed' } })
+    // the write is the buffer's business, not this pane's: a pane mounted meanwhile waits for it as well
+    act(() => useTabStore.getState().setActiveTab(dashTab.id))
+    act(() => useTabStore.getState().setActiveTab(editorTab.id))
+    await waitFor(() => expect(banner()).toBeTruthy())
+    for (const id of buttonIds()) expect((screen.getByTestId(`conflict-${id}`) as HTMLButtonElement).disabled, `${id} after coming back`).toBe(true)
     await act(async () => { release() })
     await waitFor(() => expect(banner()).toBeNull())
     expect(disk.text(P)).toBe(MINE)
