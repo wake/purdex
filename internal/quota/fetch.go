@@ -52,13 +52,17 @@ type Cred struct {
 }
 
 func newCred(token string, id Identity, plan string, extra map[string]string) Cred {
+	return Cred{Token: token, Fingerprint: fingerprint(token), Identity: id, Plan: plan, extra: extra}
+}
+
+func fingerprint(token string) string {
 	sum := sha256.Sum256([]byte(token))
-	return Cred{Token: token, Fingerprint: hex.EncodeToString(sum[:])[:16], Identity: id, Plan: plan, extra: extra}
+	return hex.EncodeToString(sum[:])[:16]
 }
 
 // expired says which token has passed its own date, without handing it out.
 func expired(token string) (Cred, error) {
-	return Cred{Fingerprint: newCred(token, Identity{}, "", nil).Fingerprint}, ErrExpired
+	return Cred{Fingerprint: fingerprint(token)}, ErrExpired
 }
 
 func (Cred) String() string               { return "[redacted]" }

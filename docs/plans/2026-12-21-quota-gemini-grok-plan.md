@@ -76,6 +76,8 @@ spec：`docs/specs/2026-12-21-quota-and-accounts-spec.md` §2（憑證規則）�
 
 # PR-4b：Gemini
 
+實作出來約 1250 行，拆成兩張：先是找 OAuth client 與讀登入（Task 4，Task 5 的識別、`Account()`、`Credential`），再是 `Fetch`、輪詢與接線（Task 5 其餘、Task 6）。第一張還沒有接進 daemon。
+
 ## Task 4 — `internal/quota/geminicli.go`：找 OAuth client（先寫測試）
 
 `findGeminiClient(home string) (id, secret string, ok bool)`，只讀檔、不執行任何東西：
@@ -96,7 +98,7 @@ client 不是使用者的秘密（每份安裝都一樣），但同樣不寫 log
 - `Credential`：不連網。讀權杖前後各讀一次帳號，不同就回錯誤（與 Claude 相同）。
   - 檔案裡的權杖還有 60 秒以上：用它，指紋取它自己。
   - 否則記憶體裡有同一個 `refresh_token` 換來、尚未過期的：用它，指紋取它自己。
-  - 都沒有而需要換：指紋取 `refresh_token`，`Fetch` 再換。沒有 `refresh_token` 或找不到 OAuth client → `ErrExpired`（daemon 換不了，等使用者跑一次 CLI）。找到的 client 留在記憶體；沒找到就下次再找（有人在看時最快 5 分鐘一次）。
+  - 都沒有而需要換：指紋取 `refresh_token`，`Fetch` 再換。沒有 `refresh_token` 或找不到 OAuth client → `expired(refresh_token，沒有就 access_token)`，也就是 `login_stale`（daemon 換不了，等使用者跑一次 CLI）。找到的 client 留在記憶體；沒找到就下次再找（有人在看時最快 5 分鐘一次）。
 - `Fetch`，任何一步失敗就結束這一輪：
   1. 需要時換權杖：表單 POST。`400` 才讀錯誤本文（上限 1 MiB），只拿 `error` 欄位與固定字串 `invalid_grant` 比對：相符是登入被撤銷 → `HTTPError{Status: 401}`，`Refused` 是 `refresh_token` 的指紋；其他值、`401` 或讀不出來是 client 或請求的問題 → 一般錯誤，不怪使用者的登入。欄位內容不進錯誤訊息。429、5xx 照原樣走既有退讓。成功時留在記憶體，期限照 `expires_in`，沒有就當一小時。
   2. `POST /v1internal:loadCodeAssist`，本文 `{"metadata":{"ideType":"GEMINI_CLI","pluginType":"GEMINI"}}`；取 `cloudaicompanionProject` 與方案名稱。沒有項目編號 → 一般錯誤（`no project`）。
