@@ -247,6 +247,12 @@ describe('useEditorStore', () => {
     expect(buf.lastStat).toEqual({ mtime: 1000, size: 30 })
   })
 
+  it('markSaved without a new baseline keeps mtime and size but drops the old stamp and hash', () => {
+    useEditorStore.getState().openBuffer('key1', 'hello', { language: 'typescript' }, { mtime: 1000, size: 30, stamp: 's', sha256: 'old' })
+    useEditorStore.getState().markSaved('key1')
+    expect(useEditorStore.getState().buffers['key1'].lastStat).toEqual({ mtime: 1000, size: 30 })
+  })
+
   it('tiptapViewState defaults to null and saveTiptapViewState writes it (AC4)', () => {
     const store = useEditorStore.getState()
     store.openBuffer('k1', 'hello', { language: 'markdown' })
