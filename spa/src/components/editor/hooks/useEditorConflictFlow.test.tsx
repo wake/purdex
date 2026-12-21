@@ -145,6 +145,21 @@ describe('useEditorConflictFlow', () => {
     expect(conflict()).toMatchObject({ kind: 'changed', disk: { text: 'someone else' } })
   })
 
+  it('saving back a deleted file with nothing unsaved, when someone created it first: the banner asks about theirs and mine is not replaced unasked', async () => {
+    const disk = createFakeDisk('new')
+    backendRef.current = disk.backend
+    disk.set(P, 'base')
+    useEditorStore.getState().openBuffer(key, 'base', { language: 'plaintext' }, disk.meta(P))
+    disk.remove(P)
+    await reconcileWithDisk(key, SRC, P)
+    const hook = renderHook(() => useEditorConflictFlow({ key, source: SRC, filePath: P, paneId: 'p1', t }))
+    disk.set(P, 'theirs')
+    await act(async () => hook.result.current.overwrite())
+    expect(disk.text(P)).toBe('theirs')
+    expect(buf().content, 'the only copy of it').toBe('base')
+    expect(conflict()).toMatchObject({ kind: 'changed', disk: { text: 'theirs' } })
+  })
+
   it('any other failure toasts and keeps the conflict', async () => {
     const { disk, hook } = await setup()
     disk.hooks.write = () => { throw Object.assign(new Error('disk full'), { fsCode: 'no_space' }) }

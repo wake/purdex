@@ -88,7 +88,7 @@ async function look(source: FileSource, key: string, filePath: string, signal: A
     store().markSaved(key, meta, decoded.text)
   } else if (buf.lastSent !== undefined && holds(buf.lastSent)) { // step 4, for a save whose answer was lost: it did land, what was typed since stays dirty
     store().markSaved(key, meta, decoded.text)
-  } else if (!buf.isDirty) { // step 5
+  } else if (!buf.isDirty && buf.conflict?.kind !== 'deleted') { // step 5; with the file gone the buffer is the only copy of its text, so what comes back differently asks
     store().reloadBuffer(key, decoded.text, meta, decoded.encoding)
   } else { // step 6
     changed(meta, decoded)
