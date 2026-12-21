@@ -3,7 +3,10 @@ package quota
 import (
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -100,4 +103,37 @@ func TestGeminiCandidates(t *testing.T) {
 	assert.Contains(t, got, nvm)
 	assert.Contains(t, got, local)
 	assert.Contains(t, got, "/opt/homebrew/bin/gemini")
+}
+
+// What is found by walking a tree the daemon does not own (#4077 R2).
+func TestFindGeminiClientOddFiles(t *testing.T) {
+	// two clients in one file: nothing pairs an id with its secret, so the file is passed over; one client written twice is one client
+	pkg, bin := npmLayout(t, t.TempDir())
+	writeFile(t, filepath.Join(pkg, "bundle", "a.js"), `OAUTH_CLIENT_ID="id-a";OAUTH_CLIENT_ID="id-b";OAUTH_CLIENT_SECRET="s-b";OAUTH_CLIENT_SECRET="s-a"`)
+	_, _, ok := geminiClientFrom([]string{bin})
+	assert.False(t, ok)
+	writeFile(t, filepath.Join(pkg, "bundle", "b.js"), clientJS+";"+clientJS)
+	id, secret, ok := geminiClientFrom([]string{bin})
+	require.True(t, ok)
+	assert.Equal(t, [2]string{fakeClientID, fakeClientSecret}, [2]string{id, secret})
+
+	// a package.json too large to be one is not read as one
+	pkg, bin = npmLayout(t, t.TempDir())
+	writeFile(t, filepath.Join(pkg, "bundle", "a.js"), clientJS)
+	writeFile(t, filepath.Join(pkg, "package.json"), `{"name":"@google/gemini-cli","pad":"`+strings.Repeat("a", 2<<20)+`"}`)
+	_, _, ok = geminiClientFrom([]string{bin})
+	assert.False(t, ok)
+
+	// a pipe named package.json on the way up is not waited on, and the package above it is still found
+	pkg, bin = npmLayout(t, t.TempDir())
+	writeFile(t, filepath.Join(pkg, "bundle", "a.js"), clientJS)
+	require.NoError(t, syscall.Mkfifo(filepath.Join(pkg, "bundle", "package.json"), 0o600))
+	done := make(chan bool, 1)
+	go func() { _, _, ok := geminiClientFrom([]string{bin}); done <- ok }()
+	select {
+	case ok := <-done:
+		assert.True(t, ok)
+	case <-time.After(5 * time.Second):
+		t.Fatal("waited on a pipe named package.json")
+	}
 }

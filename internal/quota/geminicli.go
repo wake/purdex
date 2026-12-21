@@ -3,13 +3,18 @@ package quota
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"syscall"
 )
 
-const maxClientFile = 32 << 20
+const (
+	maxClientFile  = 32 << 20
+	maxPackageFile = 1 << 20
+)
 
 var (
 	clientIDRe     = regexp.MustCompile(`OAUTH_CLIENT_ID\s*=\s*['"]([^'"]+)['"]`)
@@ -57,7 +62,7 @@ func geminiClientFrom(binaries []string) (id, secret string, ok bool) {
 func geminiPackage(dir string) string {
 	for i := 0; i < 8; i++ {
 		var p struct{ Name string }
-		if b, err := os.ReadFile(filepath.Join(dir, "package.json")); err == nil && json.Unmarshal(b, &p) == nil && p.Name == "@google/gemini-cli" {
+		if b, ok := readRegular(filepath.Join(dir, "package.json"), maxPackageFile); ok && json.Unmarshal(b, &p) == nil && p.Name == "@google/gemini-cli" {
 			return dir
 		}
 		dir = filepath.Dir(dir)
@@ -66,16 +71,38 @@ func geminiPackage(dir string) string {
 }
 
 func clientIn(path string) (id, secret string, ok bool) {
-	if st, err := os.Stat(path); err != nil || !st.Mode().IsRegular() || st.Size() > maxClientFile {
+	b, ok := readRegular(path, maxClientFile)
+	if !ok || !bytes.Contains(b, []byte("OAUTH_CLIENT_ID")) {
 		return "", "", false
 	}
-	b, err := os.ReadFile(path)
-	if err != nil || !bytes.Contains(b, []byte("OAUTH_CLIENT_ID")) {
-		return "", "", false
+	id, secret = only(clientIDRe, b), only(clientSecretRe, b)
+	return id, secret, id != "" && secret != ""
+}
+
+// only is the value every match in the file agrees on, "" when there is none or they differ: a file that holds two clients has no way
+// to say which secret goes with which id.
+func only(re *regexp.Regexp, b []byte) string {
+	v := ""
+	for _, m := range re.FindAllSubmatch(b, -1) {
+		if v != "" && v != string(m[1]) {
+			return ""
+		}
+		v = string(m[1])
 	}
-	i, s := clientIDRe.FindSubmatch(b), clientSecretRe.FindSubmatch(b)
-	if i == nil || s == nil {
-		return "", "", false
+	return v
+}
+
+// readRegular reads a regular file of at most max bytes. The file is opened once and the open file is asked what it is, without waiting
+// on a pipe: these paths come from walking a tree the daemon does not own.
+func readRegular(path string, max int64) ([]byte, bool) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, false
 	}
-	return string(i[1]), string(s[1]), true
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() || st.Size() > max {
+		return nil, false
+	}
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	return b, err == nil && int64(len(b)) <= max
 }
