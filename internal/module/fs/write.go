@@ -112,7 +112,7 @@ func (m *FsModule) writeFile(target string, data []byte, exp *writeExpect) (*wri
 		}
 		switch {
 		case bytes.Equal(cur, data):
-			return &writeResult{Size: fi.Size(), Mtime: fi.ModTime().UnixMilli(), Stamp: stampOf(fi), Sha256: sha256Hex(data)}, nil
+			return finish(f, data)
 		case exp.Missing || sha256Hex(cur) != exp.Sha256:
 			return nil, errChanged
 		}

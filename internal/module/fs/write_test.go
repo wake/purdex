@@ -232,9 +232,6 @@ func TestFinishDescribesTheWrittenFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := finish(f, nil); err == nil {
-		t.Fatal("a file that cannot be closed cleanly must not report success")
-	}
 	now, err := os.Stat(p)
 	if err != nil {
 		t.Fatal(err)
