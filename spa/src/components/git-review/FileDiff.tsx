@@ -1,6 +1,6 @@
 // spa/src/components/git-review/FileDiff.tsx — the open file's diff under its row (spec §4.2): Monaco, side by side. Its height follows both
 // editors' content, up to the panel's visible height minus one row; height and scroll are kept in changes-memory (the tab may unmount).
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { DiffOnMount } from '@monaco-editor/react'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { detectLanguage } from '../../lib/editor-language'
@@ -15,9 +15,26 @@ const OPTIONS = { hideUnchangedRegions: { enabled: true }, renderSideBySideInlin
 export function FileDiff({ memoryKey, path }: { memoryKey: string; path: string }) {
   const t = useI18nStore((s) => s.t)
   const s = useChanges(memoryKey)
+  const file = s?.file
+  return (
+    <div data-testid="file-diff" className="border-y border-border-subtle">
+      {s?.fileError && <div className="px-2 py-1 text-xs text-status-error-text">{t(errorKey(s.fileError))}</div>}
+      {file && (file.kind === 'text'
+        ? <TextDiff memoryKey={memoryKey} language={detectLanguage(path)} original={file.original ?? ''} modified={file.modified ?? ''} />
+        : <div className="px-2 py-1 text-xs text-text-muted">{t(`changes.kind.${file.kind}`)}</div>)}
+    </div>
+  )
+}
+
+/** Its own component: the editor's listeners go with it when the file stops being text. */
+function TextDiff({ memoryKey, language, original, modified }: { memoryKey: string; language: string; original: string; modified: string }) {
   const box = useRef<HTMLDivElement>(null)
   const stop = useRef<(() => void) | null>(null)
   const [height, setHeight] = useState(() => readChanges(memoryKey)?.diffHeight ?? FIRST_PX)
+  // The diff, folding and wrapping settle after the text is set, and setting it can move the scroll: until that text's first diff is
+  // in, no scroll is remembered, and then the remembered one goes back. A layout effect, to run before the editor takes the new text.
+  const settled = useRef(false)
+  useLayoutEffect(() => { settled.current = false }, [original, modified])
   useEffect(() => () => stop.current?.(), [])
 
   const onMount: DiffOnMount = (ed) => {
@@ -32,29 +49,22 @@ export function FileDiff({ memoryKey, path }: { memoryKey: string; path: string 
       setHeight((cur) => (cur === h ? cur : h))
       setDiffHeight(memoryKey, h)
     }
-    // The diff, folding and wrapping settle after mount: the scroll goes back only once the first diff is in.
-    let restored = false
     const subs = [
       orig.onDidContentSizeChange(measure),
       mod.onDidContentSizeChange(measure),
       ed.onDidUpdateDiff(() => {
-        if (!restored) { restored = true; const top = readChanges(memoryKey)?.diffScrollTop; if (top) mod.setScrollTop(top) }
         measure()
+        if (settled.current) return
+        settled.current = true
+        const top = readChanges(memoryKey)?.diffScrollTop
+        if (top) mod.setScrollTop(top)
       }),
-      mod.onDidScrollChange((e) => { if (restored && e.scrollTopChanged) setDiffScroll(memoryKey, e.scrollTop) }),
+      mod.onDidScrollChange((e) => { if (settled.current && e.scrollTopChanged) setDiffScroll(memoryKey, e.scrollTop) }),
     ]
     const ro = viewport && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null
     if (viewport) ro?.observe(viewport)
     stop.current = () => { subs.forEach((d) => d.dispose()); ro?.disconnect(); stop.current = null }
   }
 
-  const file = s?.file
-  return (
-    <div ref={box} data-testid="file-diff" className="border-y border-border-subtle">
-      {s?.fileError && <div className="px-2 py-1 text-xs text-status-error-text">{t(errorKey(s.fileError))}</div>}
-      {file && (file.kind === 'text'
-        ? <div style={{ height }}><DiffView original={file.original ?? ''} modified={file.modified ?? ''} language={detectLanguage(path)} onMount={onMount} options={OPTIONS} /></div>
-        : <div className="px-2 py-1 text-xs text-text-muted">{t(`changes.kind.${file.kind}`)}</div>)}
-    </div>
-  )
+  return <div ref={box} style={{ height }}><DiffView original={original} modified={modified} language={language} onMount={onMount} options={OPTIONS} /></div>
 }

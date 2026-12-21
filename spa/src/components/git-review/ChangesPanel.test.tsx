@@ -33,7 +33,7 @@ describe('the file list', () => {
     expect(mod).toHaveTextContent('a/b/mod.go')
     expect(mod).toHaveTextContent('+3')
     expect(mod).toHaveTextContent('−1')
-    expect(ren).toHaveAttribute('title', 'old.go → new.go')
+    expect(within(ren).getByRole('button')).toHaveAttribute('title', 'old.go → new.go') // on the row, not on the diff under it
     expect(bin).not.toHaveTextContent(/[+−]\d/)
     for (const s of ['conflicted', 'deleted', 'added', 'renamed', 'untracked']) expect(screen.getAllByTitle(t(`changes.status.${s}`)).length).toBeGreaterThan(0)
   })
@@ -131,6 +131,16 @@ describe('opening a file', () => {
     expect([open('a.go').getAttribute('aria-expanded'), open('b.go').getAttribute('aria-expanded')]).toEqual(['false', 'true'])
     fireEvent.click(open('b.go'))
     expect(open('b.go')).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('reading a file shows on the refresh button', async () => {
+    gitStatus.mockResolvedValue(status({ files: [f('a.go', 'modified')] }))
+    mount()
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    const btn = screen.getByRole('button', { name: t('changes.refresh') })
+    expect(btn).not.toHaveAttribute('aria-busy', 'true')
+    fireEvent.click(open('a.go'))
+    expect(btn).toHaveAttribute('aria-busy', 'true')
   })
 
   it('is still open when the panel is mounted again (the tab was switched away and back)', async () => {

@@ -54,8 +54,8 @@ export function setChangesScope(key: string, scope: GitScope): void {
   put(key, { scope, base: states.get(key)?.base, loading: false })
 }
 
-/** A request is in flight. */
-export const changesBusy = (key: string): boolean => inflight.has(key)
+/** A request is in flight: the status, or the open file that a new status would read again from the start. */
+export const changesBusy = (key: string): boolean => inflight.has(key) || fileInflight.has(key)
 
 /** Stops the request in flight (a pane going to the back): not an error, the old data stays. */
 export function cancelChanges(key: string): void {
@@ -86,12 +86,13 @@ function runStatus(key: string, hostId: string, sessionId: string, retryFor?: st
       const open = states.get(key)!.expanded
       if (!open) return
       if (status.files.some((f) => f.path === open)) loadFile(key, hostId, sessionId, open, !retryFor)
-      else put(key, { ...states.get(key)!, ...NO_FILE })
+      else { abortFile(key); put(key, { ...states.get(key)!, ...NO_FILE }) }
     },
     (e: unknown) => {
       if (stale()) return
       inflight.delete(key)
-      put(key, { ...states.get(key)!, loading: false, error: errCode(e), ...(retryFor ? { fileLoading: false, fileError: retryFor } : {}) })
+      // no file request: this one, or one it replaced, was the extra status a stale file was waiting for
+      put(key, { ...states.get(key)!, loading: false, error: errCode(e), fileLoading: fileInflight.has(key), ...(retryFor ? { fileError: retryFor } : {}) })
     },
   )
 }

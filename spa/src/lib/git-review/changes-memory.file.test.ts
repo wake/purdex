@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ConversationApiError } from '../conversations/api'
 import type { GitFile, GitFileContent, GitStatus } from './api'
-import { cancelChanges, changesKey, clearAllChanges, readChanges, refreshChanges, setChangesScope, setDiffHeight, setDiffScroll, toggleChangesFile } from './changes-memory'
+import { cancelChanges, changesBusy, changesKey, clearAllChanges, readChanges, refreshChanges, setChangesScope, setDiffHeight, setDiffScroll, toggleChangesFile } from './changes-memory'
 import { conversationBinding } from '../conversations/panel-memory'
 import { releasePane } from '../conversations/pane-release'
 
@@ -194,6 +194,39 @@ describe('cancelling and forgetting', () => {
     expect(readChanges(K)).toMatchObject({ scope: 'base' })
     expect(readChanges(K)?.expanded).toBeUndefined()
     expect(readChanges(K)?.file).toBeUndefined()
+  })
+
+  it('a file being read counts as busy: a finished step must not restart it over and over on a slow host', async () => {
+    await withStatus()
+    expect(changesBusy(K)).toBe(false)
+    toggleChangesFile(K, 'h', 's', 'a.go')
+    expect(changesBusy(K)).toBe(true)
+    fCalls[0].ok(content('a.go'))
+    await flush()
+    expect(changesBusy(K)).toBe(false)
+  })
+
+  it('the file leaving the list drops its request too: the late answer does not come back as a file nobody opened', async () => {
+    await withStatus()
+    toggleChangesFile(K, 'h', 's', 'a.go')
+    refreshChanges(K, 'h', 's')
+    sCalls[1].ok(st('r2', ['b.go']))
+    await flush()
+    expect(fCalls[0].signal?.aborted).toBe(true)
+    fCalls[0].ok(content('a.go'))
+    await flush()
+    expect(readChanges(K)).toMatchObject({ expanded: undefined, file: undefined })
+  })
+
+  it('a refresh that replaces the extra status and then fails does not leave the file loading for ever', async () => {
+    await withStatus()
+    toggleChangesFile(K, 'h', 's', 'a.go')
+    fCalls[0].fail(stale())
+    await flush()
+    refreshChanges(K, 'h', 's')
+    sCalls[2].fail(new ConversationApiError(503, 'busy'))
+    await flush()
+    expect(readChanges(K)).toMatchObject({ error: 'busy', fileLoading: false })
   })
 
   it('releasing the pane aborts the file request and an answer after it plants nothing', async () => {

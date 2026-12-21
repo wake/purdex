@@ -30,6 +30,7 @@ export function ChangesPanel({ paneKey, binding, visible, status, turns }: Props
   const state = useChanges(key)
   const scope = state?.scope ?? 'uncommitted'
   const shown = state?.status
+  const busy = state?.loading === true || state?.fileLoading === true
   const choose = (s: GitScope) => { setChangesScope(key, s); refreshChanges(key, hostId, sessionId) }
   const seg = (s: GitScope, text: string) => (
     <button type="button" aria-pressed={scope === s} onClick={() => scope !== s && choose(s)}
@@ -42,9 +43,9 @@ export function ChangesPanel({ paneKey, binding, visible, status, turns }: Props
         {state?.base && (
           <div className="flex shrink-0 overflow-hidden rounded border border-border-subtle">{seg('uncommitted', t('changes.uncommitted'))}{seg('base', state.base)}</div>
         )}
-        <button type="button" aria-label={t('changes.refresh')} aria-busy={state?.loading === true} onClick={() => refreshChanges(key, hostId, sessionId)}
+        <button type="button" aria-label={t('changes.refresh')} aria-busy={busy} onClick={() => refreshChanges(key, hostId, sessionId)}
           className="flex shrink-0 cursor-pointer text-text-muted hover:text-text-primary">
-          <ArrowsClockwise size={14} className={state?.loading ? 'animate-spin' : undefined} />
+          <ArrowsClockwise size={14} className={busy ? 'animate-spin' : undefined} />
         </button>
       </div>
       {state?.error && <div data-testid="changes-error" className="text-xs text-status-error-text">{t(errorKey(state.error))}</div>}

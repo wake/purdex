@@ -149,6 +149,29 @@ describe('FileDiff', () => {
     expect(readChanges(K)?.diffScrollTop).toBe(30)
   })
 
+  it('new content does not lose the place: the scroll it causes is not remembered, and the old one goes back after its diff', async () => {
+    await open({ path: 'a.go', kind: 'text', original: 'a', modified: 'b' })
+    mount()
+    emitDiff()
+    emit(fake.s.mod, 'scroll', { scrollTopChanged: true, scrollTop: 90 })
+    fileMock.mockResolvedValue({ path: 'a.go', kind: 'text', original: 'a', modified: 'c' })
+    refreshChanges(K, 'h', 's'); await flush()
+    expect(fake.s.props?.modified).toBe('c')
+    emit(fake.s.mod, 'scroll', { scrollTopChanged: true, scrollTop: 0 })
+    expect(readChanges(K)?.diffScrollTop).toBe(90)
+    emitDiff()
+    expect(fake.s.mod.setScrollTop).toHaveBeenLastCalledWith(90)
+  })
+
+  it('a file that turns binary lets go of the editor it had', async () => {
+    await open({ path: 'a.go', kind: 'text', original: 'a', modified: 'b' })
+    mount()
+    fileMock.mockResolvedValue({ path: 'a.go', kind: 'binary' })
+    refreshChanges(K, 'h', 's'); await flush()
+    expect(screen.queryByTestId('monaco-diff')).toBeNull()
+    expect([fake.s.diffSubs.size, disconnected]).toEqual([0, 1])
+  })
+
   it('starts from the remembered height', async () => {
     await open({ path: 'a.go', kind: 'text', original: 'a', modified: 'b' })
     setDiffHeight(K, 333)

@@ -18,8 +18,8 @@ export function ChangeRow({ file, expanded, onToggle, children }: { file: GitFil
   const { Icon, tone } = ICON[file.status] ?? ICON.modified
   const cut = file.path.lastIndexOf('/') + 1
   return (
-    <li data-testid="change-row" title={file.old_path ? `${file.old_path} → ${file.path}` : file.path}>
-      <button type="button" aria-expanded={expanded} onClick={onToggle} className="flex w-full cursor-pointer items-center gap-2 px-1 py-1 text-left text-xs hover:bg-surface-hover">
+    <li data-testid="change-row">
+      <button type="button" aria-expanded={expanded} onClick={onToggle} title={file.old_path ? `${file.old_path} → ${file.path}` : file.path} className="flex w-full cursor-pointer items-center gap-2 px-1 py-1 text-left text-xs hover:bg-surface-hover">
         <span title={t(`changes.status.${file.status}`)} className={`flex shrink-0 ${tone}`}><Icon size={14} /></span>
         <span className="flex min-w-0 flex-1 text-text-primary">
           {cut > 0 && <span dir="rtl" className="truncate text-left"><bdi>{file.path.slice(0, cut)}</bdi></span>}
