@@ -4,6 +4,7 @@
  * backend (Phase 2c T7). The UI calls `runRestore`; everything store/React-
  * coupled lives here so `restore.ts`/`reconcile-panes.ts` stay headless.
  */
+import { decodeText } from '../editor-text'
 import { restoreSnapshot, type RestoreResult } from './restore'
 import { applyReconciliation } from './reconcile-panes'
 import { findRestoreConflicts } from './restore-guard'
@@ -61,14 +62,18 @@ export async function runRestore(hostId: string, snapshotId: number): Promise<Re
       readFile: async (fullPath) => {
         const bytes = await backend.read(fullPath)
         const stat = await backend.stat(fullPath)
+        const decoded = decodeText(bytes)
+        // Throwing leaves the buffer as it is; applyReconciliation records the failure.
+        if (!decoded) throw new Error(`restored file is not UTF-8 text: ${fullPath}`)
         return {
-          content: new TextDecoder().decode(bytes),
+          content: decoded.text,
+          encoding: decoded.encoding,
           stat: { mtime: stat.mtime, size: stat.size },
         }
       },
       closeTabPane: (tabId, paneId) => useTabStore.getState().closePane(tabId, paneId),
       closeEditorPane: (paneId, key) => useEditorStore.getState().closePane(paneId, key),
-      reloadBuffer: (key, content, stat) => useEditorStore.getState().reloadBuffer(key, content, stat),
+      reloadBuffer: (key, content, stat, encoding) => useEditorStore.getState().reloadBuffer(key, content, stat, encoding),
       remountPane: (tabId, paneId) => useTabStore.getState().remountPane(tabId, paneId),
     })
     if (recon.failed.length > 0) {

@@ -26,7 +26,17 @@ export class DaemonBackend implements FsBackend {
     })
     if (!res.ok) {
       const text = await res.text().catch(() => `HTTP ${res.status}`)
-      throw Object.assign(new Error(text), { status: res.status })
+      // The daemon answers {error, code}; anything else (proxy, older daemon) keeps its raw text.
+      let message = text
+      let fsCode: string | undefined
+      try {
+        const body = JSON.parse(text) as { error?: unknown; code?: unknown }
+        if (typeof body.error === 'string') {
+          message = body.error
+          if (typeof body.code === 'string') fsCode = body.code
+        }
+      } catch { /* not JSON */ }
+      throw Object.assign(new Error(message), { status: res.status, fsCode })
     }
     return res
   }

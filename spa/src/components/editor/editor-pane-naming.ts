@@ -3,6 +3,7 @@
 // Pure file-name / path helpers shared by EditorPane and its flow hooks. They
 // live outside the component so the hooks can reuse them without importing
 // EditorPane (which would close an import cycle).
+import { fsErrorText } from '../../lib/fs-error'
 import type { UntitledDocumentState } from '../../types/tab'
 
 export function isUntitledPath(filePath: string): boolean {
@@ -35,10 +36,8 @@ export function isCaseOnlyRename(oldPath: string, nextPath: string): boolean {
   return oldPath !== nextPath && oldPath.toLowerCase() === nextPath.toLowerCase()
 }
 
-export function renameWarningMessage(error: unknown): string {
-  if (error instanceof Error) {
-    if (/exist/i.test(error.message)) return 'File already exists'
-    return error.message || 'Rename failed'
-  }
-  return 'Rename failed'
+export function renameWarningMessage(error: unknown, t: (key: string) => string): string {
+  // The In-App backend's collision error carries no code, only this sentence.
+  if (error instanceof Error && !('fsCode' in error) && /exist/i.test(error.message)) return t('fs.error.exists')
+  return fsErrorText(error, t)
 }

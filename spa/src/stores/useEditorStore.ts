@@ -6,7 +6,7 @@ import type { UntitledDocumentState } from '../types/tab'
 export type EditorMode = 'raw' | 'wysiwyg'
 export type EditorLanguageSource = 'extension' | 'template' | 'manual'
 export type EditorEol = 'lf' | 'crlf'
-export type EditorEncoding = 'utf8'
+export type EditorEncoding = 'utf8' | 'utf8-bom'
 
 export interface EditorBufferMetadata {
   language: string
@@ -70,7 +70,7 @@ interface EditorState {
   setBufferLanguage: (key: string, language: string) => void
   closeBuffer: (key: string) => void
   closePane: (paneId: string, expectedBufferKey?: string) => void
-  reloadBuffer: (key: string, content: string, stat?: { mtime: number; size: number }) => void
+  reloadBuffer: (key: string, content: string, stat?: { mtime: number; size: number }, encoding?: EditorEncoding) => void
   setEditorMode: (paneId: string, mode: EditorMode) => void
   setShowDiff: (paneId: string, showDiff: boolean) => void
   updateCursor: (paneId: string, line: number, column: number) => void
@@ -304,7 +304,7 @@ export const useEditorStore = create<EditorState>()((set) => ({
     }
   }),
 
-  reloadBuffer: (key, content, stat) => set((s) => {
+  reloadBuffer: (key, content, stat, encoding) => set((s) => {
     const buf = s.buffers[key]
     if (!buf) return s
     return {
@@ -320,6 +320,7 @@ export const useEditorStore = create<EditorState>()((set) => ({
           // serializer must write back changes with it.
           ...detectSourceShape(content),
           lastStat: stat ?? buf.lastStat,
+          encoding: encoding ?? buf.encoding,
         },
       },
     }
