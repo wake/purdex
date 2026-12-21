@@ -84,7 +84,7 @@ const BAR_NARROW = 'max-[700px]:hidden'
 /** What went wrong with the last look, if anything, and when the numbers were read. */
 function readingNote(t: T, r: QuotaReading, now: number): string[] {
   const lines: string[] = []
-  const state = stateText(t, r.state)
+  const state = stateText(t, r.provider, r.state)
   if (state) lines.push(state)
   if (r.at) lines.push(t('status.quota.read_at', { time: formatHandoffTime(r.at, now) }))
   return lines
