@@ -1,6 +1,4 @@
 import { describe, it, expect } from 'vitest'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, relative } from 'node:path'
 
 const MODULES = '(?:@monaco-editor/react|@monaco-editor/loader|monaco-editor)(?:/[^\'"]*)?'
 const STATIC_IMPORT = new RegExp(`^\\s*import\\s+(?!type\\b)[^;'"]*?from\\s+['"]${MODULES}['"]|^\\s*import\\s+['"]${MODULES}['"]`, 'm')
@@ -11,16 +9,8 @@ export function hasMonacoValueImport(source: string): boolean {
   return STATIC_IMPORT.test(source) || DYNAMIC_IMPORT.test(source)
 }
 
-const ALLOWED = new Set(['components/editor/monaco-lazy.tsx', 'components/editor/monaco-setup.ts'])
-
-function walk(dir: string, out: string[] = []): string[] {
-  for (const name of readdirSync(dir)) {
-    const p = join(dir, name)
-    if (statSync(p).isDirectory()) walk(p, out)
-    else if (/\.(ts|tsx)$/.test(name) && !/\.(test|spec)\.(ts|tsx)$/.test(name)) out.push(p)
-  }
-  return out
-}
+const ALLOWED = new Set(['/src/components/editor/monaco-lazy.tsx', '/src/components/editor/monaco-setup.ts'])
+const sources = import.meta.glob<string>('/src/**/*.{ts,tsx}', { query: '?raw', import: 'default', eager: true })
 
 describe('hasMonacoValueImport', () => {
   it('lets type imports through', () => {
@@ -40,11 +30,10 @@ describe('hasMonacoValueImport', () => {
 
 describe('monaco value imports stay behind monaco-lazy', () => {
   it('only monaco-lazy.tsx and monaco-setup.ts import monaco as a value', () => {
-    const srcRoot = join(__dirname, '..', '..')
-    const offenders = walk(srcRoot)
-      .map((f) => relative(srcRoot, f))
-      .filter((f) => !ALLOWED.has(f))
-      .filter((f) => hasMonacoValueImport(readFileSync(join(srcRoot, f), 'utf8')))
+    const offenders = Object.entries(sources)
+      .filter(([f]) => !ALLOWED.has(f) && !/\.(test|spec)\.(ts|tsx)$/.test(f))
+      .filter(([, src]) => hasMonacoValueImport(src))
+      .map(([f]) => f)
     expect(offenders).toEqual([])
   })
 })
