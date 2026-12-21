@@ -11,11 +11,6 @@ import type { ExecutionSummary } from '../lib/nex/types'
 import { HOST_ID, copyTextMock, setupStores, makeTab } from './StatusBar.test-helpers'
 
 vi.mock('../lib/copy-text', () => ({ copyText: vi.fn(async () => {}) }))
-// The worker bar reads the host quota through `fetchNexHost`; no test here may reach a real network.
-vi.mock('../lib/nex/nex-api', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../lib/nex/nex-api')>()
-  return { ...actual, fetchNexHost: vi.fn(async () => ({ active_account: 'a', quota: { five_hour_pct: 41, seven_day_pct: 72, resets_at: 0, source: 'usage_api' } })) }
-})
 
 beforeEach(() => {
   cleanup()

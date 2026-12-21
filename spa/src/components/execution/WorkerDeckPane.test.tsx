@@ -17,11 +17,13 @@ import { clearAllPanels } from '../../lib/conversations/panel-memory'
 import type { ConversationItem, Turn } from '../../lib/conversations/types'
 import { useConversationStore, type ConversationEntry } from '../../stores/useConversationStore'
 import { useExecutionStore } from '../../stores/useExecutionStore'
+import { useHostStore } from '../../stores/useHostStore'
 import { useNexHostStore } from '../../stores/useNexHostStore'
 import { useWorkerSettingsStore } from '../../stores/useWorkerSettingsStore'
 import { useHostConfigStore } from '../../stores/useHostConfigStore'
 import * as api from '../../lib/nex/nex-api'
-import { clearNexQuotaShare } from '../../hooks/useNexHostQuota'
+import { clearHostQuotaState } from '../../hooks/useHostQuota'
+import * as hostApi from '../../lib/host-api'
 import * as lease from '../../hooks/useExecutionLease'
 import { NexApiError } from '../../lib/nex/types'
 import { takeBack, takeToTerminal } from '../../lib/nex/handoff'
@@ -30,7 +32,8 @@ import { getTakeToTerminal } from '../../lib/nex/take-to-terminal-registry'
 import { getNexClientId } from '../../lib/nex/client-id'
 import { closeTab } from '../../lib/tab-lifecycle'
 
-vi.mock('../../lib/nex/nex-api', () => ({ sendMessage: vi.fn(), interruptExecution: vi.fn(), terminateExecution: vi.fn(), releaseLease: vi.fn(), uploadWorkerFile: vi.fn(), fetchExecutionPrelude: vi.fn(), listExecutions: vi.fn(), answerPermission: vi.fn(), fetchNexHost: vi.fn(() => new Promise(() => {})) }))
+vi.mock('../../lib/nex/nex-api', () => ({ sendMessage: vi.fn(), interruptExecution: vi.fn(), terminateExecution: vi.fn(), releaseLease: vi.fn(), uploadWorkerFile: vi.fn(), fetchExecutionPrelude: vi.fn(), listExecutions: vi.fn(), answerPermission: vi.fn() }))
+vi.mock('../../lib/host-api', async (orig) => ({ ...(await orig<typeof import('../../lib/host-api')>()), hostFetch: vi.fn() }))
 vi.mock('../../hooks/useExecutionSubscription', () => ({ useExecutionSubscription: vi.fn(() => ({ problem: null, paused: false })) }))
 vi.mock('../../hooks/useExecutionLease', () => ({ useExecutionLease: vi.fn() }))
 
@@ -58,7 +61,7 @@ function seed(sum: Record<string, unknown>, loaded = true) {
 const realEnsure = useNexHostStore.getState().ensure
 
 beforeEach(() => {
-  clearNexQuotaShare()
+  clearHostQuotaState()
   cleanup(); clearAllPanels(); clearAllSendQueues(); clearAllAdapters(); clearAllWorkerLeases(); clearAllUploads(); clearAllAttachments(); clearAllDrafts(); clearAllWorkerDrafts(); clearAllPermissionCards()
   useExecutionStore.setState({ executions: {} })
   useNexHostStore.setState({ ensure: async () => {}, byHost: { [H]: { phase: 'ready', capabilities: {} } } } as never)
@@ -132,12 +135,15 @@ describe('WorkerDeckPane', () => {
   })
 
   it('the status row ends with the host\'s 5h / 7d rings (the worker status bar\'s own segments), kept on a narrow row', async () => {
-    vi.mocked(api.fetchNexHost).mockResolvedValueOnce({ active_account: 'a', quota: { five_hour_pct: 41, seven_day_pct: 72, resets_at: 0, source: 'x' } } as never)
+    const claude = { provider: 'claude', account_id: 'a', state: 'ok', windows: [{ kind: '5h', minutes: 300, percent_used: 41, at: 1 }, { kind: '7d', minutes: 10080, percent_used: 72, at: 1 }] }
+    vi.mocked(hostApi.hostFetch).mockResolvedValue(new Response(JSON.stringify({ readings: [claude] })))
+    useHostStore.setState({ hosts: { [H]: { id: H, name: 'h', ip: '1.2.3.4', port: 7860, order: 0 } }, runtime: { [H]: { status: 'connected' } } } as never)
+    useNexHostStore.setState({ byHost: { [H]: { phase: 'ready', capabilities: {}, daemonCapabilities: ['quota.v1'] } } } as never)
     seed(summary())
     render(ui())
-    const five = await screen.findByTestId('status-seg-quota-five-hour')
+    const five = await screen.findByTestId('status-seg-usage-five-hour')
     expect(five).toHaveTextContent('59%')
-    expect(screen.getByTestId('status-seg-quota-seven-day')).toHaveTextContent('28%')
+    expect(screen.getByTestId('status-seg-usage-seven-day')).toHaveTextContent('28%')
     expect(screen.getByTestId('status-row')).toContainElement(five)
     expect(screen.getByTestId('status-row').lastElementChild).toBe(five.parentElement)
     expect(five.className).not.toMatch(/max-\[/)
