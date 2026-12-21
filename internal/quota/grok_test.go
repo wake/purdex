@@ -252,9 +252,14 @@ func TestGrokFieldOfAnotherType(t *testing.T) {
 		assert.Len(t, reqs, 2, pct)
 		assert.Empty(t, r.Windows, pct)
 	}
-	_, err, reqs, _ := grokFetch(t, body(`[]`))
-	require.Error(t, err, "not an object: not an answer")
-	assert.Len(t, reqs, 1)
+	for _, doc := range []string{`[]`, `null`} { // null decodes into a map without an error
+		_, err, reqs, _ := grokFetch(t, body(doc))
+		require.Error(t, err, "not an object: not an answer")
+		assert.Len(t, reqs, 1)
+		_, err = grokEnv(t, doc).Account()
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, ErrNoLogin, "a login file that is not an object is broken, not logged out")
+	}
 }
 
 func TestGrokNoUserIDSendsNoUserHeader(t *testing.T) {

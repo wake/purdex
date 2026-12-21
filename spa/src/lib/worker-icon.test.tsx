@@ -65,6 +65,15 @@ describe('workerIcon — known-but-unlisted provider (opencode)', () => {
   })
 })
 
+describe('workerIcon — gemini and grok', () => {
+  it.each(['gemini', 'grok'])('%s: its own logo, mono and color', (provider) => {
+    const expected = getAgentIcon(provider, base)
+    expect(expected).toBeDefined()
+    expect(workerIcon(provider, 'mono', base)).toBe(expected)
+    expect(workerIcon(provider, 'color', base)).toBe(expected)
+  })
+})
+
 describe('workerIcon — unknown provider', () => {
   it('→ Robot for mono and color', () => {
     expect(workerIcon('zed', 'mono', base)).toBe(ICON_MAP.Robot)

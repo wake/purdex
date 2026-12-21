@@ -40,7 +40,7 @@ const CODEX_VARIANTS: Record<CodexIconVariant, AgentIconComponent> = {
 // rejects introducing opencodeVariant for a single official svg).
 const OPENCODE_ICON: AgentIconComponent = wrapSvg(OpenCodeSvg)
 
-// Provider logos for the quota tags only (no agent runs under these types yet).
+// Drawn on the quota tags; a worker of one of these providers gets the same logo.
 const GEMINI_ICON: AgentIconComponent = wrapSvg(GeminiSvg)
 const GROK_ICON: AgentIconComponent = wrapSvg(GrokSvg)
 

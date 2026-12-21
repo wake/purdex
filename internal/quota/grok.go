@@ -51,7 +51,7 @@ func (g *Grok) read() (grokEntry, error) {
 		return grokEntry{}, ErrNoLogin
 	}
 	var raw map[string]json.RawMessage
-	if err != nil || json.Unmarshal(b, &raw) != nil {
+	if err != nil || json.Unmarshal(b, &raw) != nil || raw == nil { // nil: the file says null
 		return grokEntry{}, errors.New("quota: cannot read the grok login")
 	}
 	keys := make([]string, 0, len(raw))
@@ -144,6 +144,9 @@ func (g *Grok) billing(ctx context.Context, cred Cred, path string) (grokBilling
 	var raw map[string]json.RawMessage
 	if err := getJSON(ctx, g.Client, req, &raw); err != nil {
 		return grokBilling{}, err
+	}
+	if raw == nil {
+		return grokBilling{}, errors.New("quota: the grok answer is not an object")
 	}
 	body := raw["config"] // the content is either in there or flat
 	if len(body) == 0 || string(body) == "null" {

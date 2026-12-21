@@ -72,7 +72,7 @@ spec：`docs/specs/2026-12-21-quota-and-accounts-spec.md` §2（憑證規則）�
 
 `getAgentIcon` 認得 `gemini`、`grok`；`PROVIDER_AGENT` 補兩筆。測試：`agent-icons.test.tsx:75` 現在斷言 Gemini 是 `undefined`，改掉並加 Grok，「不認得」改用虛構的名稱；`UsageSegments.test.tsx` 斷言兩家的標籤畫品牌圖示、未知供應商仍退回 `Gauge`。
 
-`getAgentIcon` 的其他使用處（`useSessionAgentIndicator`、`worker-icon`）只傳現有的 agent 類型，不受影響。
+`getAgentIcon` 是共用的：provider 是 `gemini`／`grok` 的 worker 與 session 也會從通用圖示變成品牌圖示，與 Claude、Codex、OpenCode 一致。`worker-icon.test.tsx` 釘住。
 
 # PR-4b：Gemini
 
