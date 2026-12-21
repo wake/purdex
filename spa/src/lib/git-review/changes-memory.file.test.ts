@@ -145,6 +145,32 @@ describe('stale_rev and root_changed', () => {
     expect([sCalls.length, fCalls.length]).toEqual([2, 1])
   })
 
+  it('another file opened during the extra status keeps its own retry', async () => {
+    await withStatus('r1')
+    toggleChangesFile(K, 'h', 's', 'a.go')
+    fCalls[0].fail(stale())
+    await flush()
+    toggleChangesFile(K, 'h', 's', 'b.go')
+    sCalls[1].ok(st('r2'))
+    await flush()
+    expect(fCalls[2].args[2]).toMatchObject({ rev: 'r2', path: 'b.go' })
+    fCalls[2].fail(stale())
+    await flush()
+    expect(sCalls).toHaveLength(3) // b.go's own extra status
+    expect(readChanges(K)?.fileError).toBeUndefined()
+  })
+
+  it('another file opened during the extra status does not get the first one\'s error when that status fails', async () => {
+    await withStatus()
+    toggleChangesFile(K, 'h', 's', 'a.go')
+    fCalls[0].fail(stale())
+    await flush()
+    toggleChangesFile(K, 'h', 's', 'b.go')
+    sCalls[1].fail(new ConversationApiError(503, 'busy'))
+    await flush()
+    expect(readChanges(K)).toMatchObject({ expanded: 'b.go', error: 'busy', fileError: undefined, fileLoading: true })
+  })
+
   it('the file gone from the new list collapses instead of asking', async () => {
     await withStatus()
     toggleChangesFile(K, 'h', 's', 'a.go')

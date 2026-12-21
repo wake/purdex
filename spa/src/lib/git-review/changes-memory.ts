@@ -34,8 +34,11 @@ export const changesKey = (paneId: string, binding: string): string => `${paneId
 
 const states = new Map<string, ChangesState>()
 const listeners = new Map<string, Set<() => void>>()
-/** The request that may still write for a key: an answer from any other one is dropped. */
-const inflight = new Map<string, { ac: AbortController }>()
+/**
+ * The request that may still write for a key: an answer from any other one is dropped. `retryFor`: the error code of the open file
+ * that sent it; that file is asked once more after it and no more, and shows the code if this fails. Opening another file clears it.
+ */
+const inflight = new Map<string, { ac: AbortController; retryFor?: string }>()
 /** Same for the open file's request. */
 const fileInflight = new Map<string, { ac: AbortController }>()
 
@@ -74,11 +77,10 @@ export function refreshChanges(key: string, hostId: string, sessionId: string): 
   runStatus(key, hostId, sessionId)
 }
 
-/** `retryFor`: the file error code that sent us here. The file is asked once more after it and no more; if this fails, the file shows that code. */
 function runStatus(key: string, hostId: string, sessionId: string, retryFor?: string): void {
   inflight.get(key)?.ac.abort()
   const cur = states.get(key) ?? { scope: 'uncommitted' as const, loading: false }
-  const me = { ac: new AbortController() }
+  const me: { ac: AbortController; retryFor?: string } = { ac: new AbortController(), retryFor }
   inflight.set(key, me)
   put(key, { ...cur, loading: true })
   const stale = () => inflight.get(key) !== me || states.get(key)?.scope !== cur.scope
@@ -89,14 +91,14 @@ function runStatus(key: string, hostId: string, sessionId: string, retryFor?: st
       put(key, { ...states.get(key)!, status, base: status.base, loading: false, error: undefined })
       const open = states.get(key)!.expanded
       if (!open) return
-      if (status.files.some((f) => f.path === open)) loadFile(key, hostId, sessionId, open, !retryFor)
+      if (status.files.some((f) => f.path === open)) loadFile(key, hostId, sessionId, open, !me.retryFor)
       else { abortFile(key); put(key, { ...states.get(key)!, ...NO_FILE }) }
     },
     (e: unknown) => {
       if (stale()) return
       inflight.delete(key)
       // no file request: this one, or one it replaced, was the extra status a stale file was waiting for
-      put(key, { ...states.get(key)!, loading: false, error: errCode(e), fileLoading: fileInflight.has(key), ...(retryFor ? { fileError: retryFor } : {}) })
+      put(key, { ...states.get(key)!, loading: false, error: errCode(e), fileLoading: fileInflight.has(key), ...(me.retryFor ? { fileError: me.retryFor } : {}) })
     },
   )
 }
@@ -135,6 +137,8 @@ export function toggleChangesFile(key: string, hostId: string, sessionId: string
   const cur = states.get(key)
   if (!cur) return
   abortFile(key)
+  const st = inflight.get(key)
+  if (st) st.retryFor = undefined
   if (cur.expanded === path) { put(key, { ...cur, ...NO_FILE }); return }
   put(key, { ...cur, ...NO_FILE, expanded: path })
   loadFile(key, hostId, sessionId, path, true)
