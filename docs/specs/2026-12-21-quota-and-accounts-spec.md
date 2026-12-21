@@ -26,7 +26,7 @@
    有測試釘住：以可辨識的假權杖走完成功、401、429、解析失敗，檢查 `GET /api/quota`、`quota.changed`、`quota.db` 與擷取到的 log 都沒有它。
 2. **只讀不寫**：不刷新 Claude 與 Codex 的權杖，不改寫任何 CLI 的憑證檔。權杖過期就停下來，等 CLI 自己刷新。
    唯一的例外是 Gemini：它的權杖一小時就過期，daemon 用同一份 refresh token 向 Google 換短期權杖，**只放在記憶體，不寫回** `~/.gemini`。
-   換權杖用的 OAuth client 從已安裝的 CLI 讀出（只讀檔，不執行），不寫進 repo 與 log；沒裝 CLI 就不換，權杖過期後標 `login_expired`。
+   換權杖用的 OAuth client 從已安裝的 CLI 讀出（只讀檔，不執行），不寫進 repo 與 log；沒裝 CLI 就不換，權杖過期後標 `login_stale`。
 3. 每個來源寫死唯一的官方 https 主機名；**不跟隨重新導向、不走環境變數指定的 proxy**；回應本文上限 1 MiB；逾時 10 秒。測試以注入的 base URL 指向 `httptest`。
 4. 憑證讀取一律經注入的函式。單元測試沒有注入時等於「沒有憑證」，不會退回真的鑰匙圈。
 5. 錯誤只記分類（`http 429`、`timeout`、`decode`），不記本文。
@@ -41,7 +41,7 @@ type Reading struct {
     AccountID string    `json:"account_id"`           // sha256("<provider>:<穩定識別>") 前 16 hex；同帳號跨主機相同
     Label     string    `json:"label,omitempty"`      // email
     Plan      string    `json:"plan,omitempty"`
-    State     string    `json:"state"`                // ok | login_expired | login_unreadable | rate_limited | error | api_key
+    State     string    `json:"state"`                // ok | login_stale | login_expired | login_unreadable | rate_limited | error | api_key
     Windows   []Window  `json:"windows,omitempty"`
     Balances  []Balance `json:"balances,omitempty"`
     At        int64     `json:"at,omitempty"`         // 最近一次成功讀數，unix 毫秒
@@ -109,7 +109,9 @@ type Balance struct {
 - 任何情況兩次請求至少隔 5 分鐘：`Retry-After` 更短或已過期時以 5 分鐘為準。
 - 排程狀態（上次請求時間、下次可問時間、退讓、被拒指紋）以（供應商, 帳號）為鍵存進 `quota.db`，daemon 重啟與來回切換帳號都不會重置。寫入失敗的下一輪補寫，關閉前再補一次。
   重啟時不信任存下的時刻（停機期間時鐘可能被調過）：問過的帳號一律當成剛問過，再等滿 5 分鐘；下次可問時間最遠是 15 分鐘後，退讓中則是 24 小時後。
-- 401／403，或權杖自己寫明已過期：`login_expired`，**同一個權杖不再送第二次**（存權杖的 SHA-256 前 16 hex 當指紋判斷），等憑證變了才恢復。Gemini 換來的短期權杖被拒時，擋到它過期為止，之後換一次新的再試；`refresh_token` 被 Google 判為撤銷（`invalid_grant`）才等憑證變。
+- 存下來的到期時間已過、還沒問過伺服器：`login_stale`，不送請求。這通常只是那台主機閒著，該家 CLI 下次執行時會自己更新，提示寫「等 Claude Code 下次執行時更新」（各家換名字）。daemon 不替它換權杖。伺服器已經拒絕過的登入，到期時間之後才過也仍是 `login_expired`。
+  已知限制：登入真的失效而那台又一直閒著時，會先顯示 `login_stale`，到 CLI 真的執行時才知道；憑證讀取程式遇到過期只回錯誤，不說能不能更新。
+- 401／403：`login_expired`，**同一個權杖不再送第二次**（存權杖的 SHA-256 前 16 hex 當指紋判斷），等憑證變了才恢復。Gemini 換來的短期權杖被拒時，擋到它過期為止，之後換一次新的再試；`refresh_token` 被 Google 判為撤銷（`invalid_grant`）才等憑證變。
 - 閒置帳號的權杖會自然過期：介面保留舊讀數與讀數時間，不當成要求重新登入。
 
 ## 6. 帳號
@@ -152,7 +154,7 @@ daemon 以憑證是否出現判斷登入完成。與既有帳號重複時，移�
 - 顏色沿用 70／90（`usageTone`），不因讀數舊而變暗；讀數時間只在提示裡。
 - 這台主機的帳號都沒有視窗時（API key 計費、登入從沒讀到過）：有 statusLine 的數字就照舊畫環，沒有就畫圖示加「—」；兩者都點得開清單。有任何一家有視窗時，沒有視窗的那家只出現在清單。
 - 點標籤開清單：一列一個帳號，最緊的在上；展開看全部視窗與餘額。同一個帳號（`account_id` 相同）在多台主機有讀數時合併成一列，每個視窗取最新的，並以主機色點標出數字來自哪一台（只有一台時不畫）。狀態不合併，提示逐台列出。
-- `login_expired` 等狀態不寫在列上，放在該列提示。
+- `login_stale`、`login_expired` 等狀態不寫在列上，放在該列提示，不加標籤或警示。App 不認得的狀態照舊顯示讀數，不寫狀態文字，不當成錯誤。
 - 設定頁：每台主機一個「帳號」區塊，依供應商分組，選取樣式表示目前用的，最後一列新增。
 - iOS 暫不讀用量（`GET /api/quota` 只開給 admin token）；iOS 要做用量畫面時另案，同時決定開放路由與 email 是否送到手機。
 

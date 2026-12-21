@@ -68,7 +68,7 @@ function AccountRow({ account, now }: { account: MergedAccount; now: number }) {
   const tip = [
     [providerName, reading.plan].filter(Boolean).join(' '),
     ...(tight ? [quotaWindowTitle(t, tight.window, now)] : []),
-    ...account.states.flatMap((s) => { const w = stateText(t, s.state); return w ? [multi ? t('status.quota.host_state', { host: hostName(s.hostId), state: w }) : w] : [] }),
+    ...account.states.flatMap((s) => { const w = stateText(t, reading.provider, s.state); return w ? [multi ? t('status.quota.host_state', { host: hostName(s.hostId), state: w }) : w] : [] }),
     ...account.states.flatMap((s) => (s.at ? [multi ? t('status.quota.host_read_at', { host: hostName(s.hostId), time: formatHandoffTime(s.at, now) }) : t('status.quota.read_at', { time: formatHandoffTime(s.at, now) })] : [])),
   ].join('\n')
   const windows = [...account.windows].sort((a, b) => viewOf(b.item, now).pct - viewOf(a.item, now).pct)

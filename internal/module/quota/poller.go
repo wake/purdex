@@ -183,7 +183,10 @@ func (m *Module) pollSource(ctx context.Context, src quota.Source, now time.Time
 		state := "login_unreadable"
 		switch {
 		case errors.Is(err, quota.ErrExpired):
-			state = "login_expired"
+			state = "login_stale" // the CLI renews it on its next run
+			if s.rejected != "" {
+				state = "login_expired" // the server has refused it: its expiry passing changes nothing
+			}
 		case errors.Is(err, quota.ErrAPIKey):
 			state = "api_key"
 		}

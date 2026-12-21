@@ -21,10 +21,11 @@ export function windowTitle(t: T, nameKey: string, w: UsageWindow, now: number, 
 export const quotaWindowTitle = (t: T, w: QuotaWindow, now: number): string =>
   windowTitle(t, WINDOW_KEY[w.kind] ?? 'status.quota.window_named', viewOf(w, now), now, w.label ?? w.kind)
 
-const STATE_WORDS = new Set(['login_expired', 'login_unreadable', 'rate_limited'])
+const STATE_WORDS = new Set(['login_stale', 'login_expired', 'login_unreadable', 'rate_limited', 'error'])
 
-/** What is wrong with the last look, or null when nothing is (`ok`, or a key-based login). */
-export function stateText(t: T, state: string): string | null {
-  if (state === 'ok' || state === 'api_key') return null
-  return t(`status.quota.state.${STATE_WORDS.has(state) ? state : 'error'}`)
+/** What there is to say about the last look, or null: nothing is wrong (`ok`, a key-based login), or a newer daemon sent a state this
+ *  App has no words for, which is no reason to call it an error. */
+export function stateText(t: T, provider: string, state: string): string | null {
+  if (!STATE_WORDS.has(state)) return null
+  return t(`status.quota.state.${state}`, { cli: provider === 'claude' ? 'Claude Code' : PROVIDER_NAME[provider] ?? provider })
 }
