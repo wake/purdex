@@ -1432,7 +1432,7 @@ func (m *Module) handleAgentStatus(w http.ResponseWriter, r *http.Request) {
 		AgentType   string          `json:"agent_type"`
 		RawStatus   json.RawMessage `json:"raw_status"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&payload); err != nil {
 		http.Error(w, `{"error":"invalid JSON"}`, http.StatusBadRequest)
 		return
 	}

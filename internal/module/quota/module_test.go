@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -61,11 +62,14 @@ func (e *env) post(session string, five, seven float64) {
 }
 
 func (e *env) postAt(configDir, session string, five, seven float64) {
-	reset5, reset7 := time.Unix(1_700_000_000, 0).Add(3*time.Hour).Unix(), time.Unix(1_700_000_000, 0).Add(96*time.Hour).Unix()
-	raw := fmt.Sprintf(`{"session_id":%q,"transcript_path":%q,"rate_limits":{"five_hour":{"used_percentage":%v,"resets_at":%d},"seven_day":{"used_percentage":%v,"resets_at":%d}}}`,
-		session, filepath.Join(configDir, ".claude", "projects", "-x", "t.jsonl"), five, reset5, seven, reset7)
-	e.m.ObserveStatusline(json.RawMessage(raw))
+	e.m.observe(statusline(configDir, session, five, seven))
 	e.m.drain()
+}
+
+func statusline(configDir, session string, five, seven float64) json.RawMessage {
+	reset5, reset7 := time.Unix(1_700_000_000, 0).Add(3*time.Hour).Unix(), time.Unix(1_700_000_000, 0).Add(96*time.Hour).Unix()
+	return json.RawMessage(fmt.Sprintf(`{"session_id":%q,"transcript_path":%q,"rate_limits":{"five_hour":{"used_percentage":%v,"resets_at":%d},"seven_day":{"used_percentage":%v,"resets_at":%d}}}`,
+		session, filepath.Join(configDir, ".claude", "projects", "-x", "t.jsonl"), five, reset5, seven, reset7))
 }
 
 func (e *env) get(t *testing.T) []quota.Reading {
@@ -156,7 +160,7 @@ func TestUnknownConfigDirIsIgnored(t *testing.T) {
 	e := newEnv(t)
 	e.postAt(t.TempDir(), "s1", 10, 20)
 	assert.Empty(t, e.get(t))
-	e.m.ObserveStatusline(json.RawMessage(`{"session_id":"s1","transcript_path":"/etc/projects/x","rate_limits":{"five_hour":{"used_percentage":1,"resets_at":2}}}`))
+	e.m.observe(json.RawMessage(`{"session_id":"s1","transcript_path":"/etc/projects/x","rate_limits":{"five_hour":{"used_percentage":1,"resets_at":2}}}`))
 	e.m.drain()
 	assert.Empty(t, e.get(t))
 }
@@ -223,7 +227,7 @@ func TestConcurrentObserveAndGet(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 30; j++ {
-				e.postAt(e.home, fmt.Sprintf("s%d", i), float64(j), 5)
+				e.m.ObserveStatusline(statusline(e.home, fmt.Sprintf("s%d", i), float64(j), 5))
 			}
 		}()
 		go func() {
@@ -271,15 +275,49 @@ func TestWindowPastItsResetIsIgnored(t *testing.T) {
 	assert.Equal(t, 30.0, pct(r[0], "7d"))
 }
 
-func TestFailedWriteIsTriedAgain(t *testing.T) {
+func TestFailedWriteIsTriedAgainByTheWorker(t *testing.T) {
 	e := newEnv(t)
+	e.m.retryEvery = 10 * time.Millisecond
+	require.NoError(t, e.m.Start(context.Background()))
 	_, err := e.m.store.db.Exec(`ALTER TABLE readings RENAME TO away`)
 	require.NoError(t, err)
-	e.post("s1", 10, 20)
+	e.m.ObserveStatusline(statusline(e.home, "s1", 10, 20))
+	require.Eventually(t, func() bool { return len(e.get(t)) == 1 }, 2*time.Second, 5*time.Millisecond)
 	_, err = e.m.store.db.Exec(`ALTER TABLE away RENAME TO readings`)
 	require.NoError(t, err)
-	e.m.drain()
-	stored, err := e.m.store.Readings()
+	assert.Eventually(t, func() bool { rs, err := e.m.store.Readings(); return err == nil && len(rs) == 1 }, 2*time.Second, 5*time.Millisecond)
+}
+
+// The proxy waits two seconds for the daemon, a locked database is waited for up to five: the post must not be the one waiting.
+func TestObserveDoesNotWaitForTheDatabase(t *testing.T) {
+	e := newEnv(t)
+	require.NoError(t, e.m.Start(context.Background()))
+	conn, err := e.m.store.db.Conn(context.Background())
 	require.NoError(t, err)
-	assert.Len(t, stored, 1)
+	defer conn.Close()
+	_, err = conn.ExecContext(context.Background(), `BEGIN IMMEDIATE`)
+	require.NoError(t, err)
+	start := time.Now()
+	for i := 0; i < 3*queueLen; i++ { // more than the queue holds: dropped, not waited for
+		e.m.ObserveStatusline(statusline(e.home, "s1", float64(i%90), 20))
+	}
+	assert.Less(t, time.Since(start), time.Second)
+	_, err = conn.ExecContext(context.Background(), `ROLLBACK`)
+	require.NoError(t, err)
+	assert.Eventually(t, func() bool { return len(e.get(t)) == 1 }, 5*time.Second, 5*time.Millisecond)
+}
+
+func TestStopTakesWhatIsQueued(t *testing.T) {
+	e := newEnv(t)
+	e.m.ObserveStatusline(statusline(e.home, "s1", 10, 20)) // no worker yet
+	require.NoError(t, e.m.Stop(context.Background()))
+	rs, err := e.m.store.Readings()
+	require.NoError(t, err)
+	assert.Len(t, rs, 1)
+}
+
+func TestOverlongSessionIDIsIgnored(t *testing.T) {
+	e := newEnv(t)
+	e.post(strings.Repeat("x", maxSessionID+1), 10, 20)
+	assert.Empty(t, e.get(t))
 }

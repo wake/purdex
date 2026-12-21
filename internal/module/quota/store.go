@@ -96,7 +96,8 @@ func (s *Store) Put(r quota.Reading, at int64) error {
 	return err
 }
 
-// Seen records the account a session first showed up under and returns the account on record: the new one the first time, the
+// Seen records the account a session first showed up under (kept for good: a forgotten session would be filed under whoever is logged
+// in when it comes back) and returns the account on record: the new one the first time, the
 // earlier one after. Its time moves at most once a day.
 func (s *Store) Seen(sessionID, provider, accountID string, now int64) (string, error) {
 	if _, err := s.db.Exec(`INSERT OR IGNORE INTO sessions (session_id, provider, account_id, at) VALUES (?, ?, ?, ?)`, sessionID, provider, accountID, now); err != nil {
@@ -108,12 +109,6 @@ func (s *Store) Seen(sessionID, provider, accountID string, now int64) (string, 
 	var rec string
 	err := s.db.QueryRow(`SELECT account_id FROM sessions WHERE session_id = ?`, sessionID).Scan(&rec)
 	return rec, err
-}
-
-// Sweep forgets the sessions not seen since cutoff (unix milliseconds).
-func (s *Store) Sweep(cutoff int64) error {
-	_, err := s.db.Exec(`DELETE FROM sessions WHERE at < ?`, cutoff)
-	return err
 }
 
 // Close releases the database.

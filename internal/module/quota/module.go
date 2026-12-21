@@ -19,12 +19,13 @@ import (
 )
 
 const (
-	maxSessions    = 512
-	atOnlyEvery    = 5 * time.Minute // a changed reading time alone is written at most this often
-	sessionRetain  = 90 * 24 * time.Hour
-	provider       = "claude"
-	eventName      = "quota.changed"
-	writerQueueLen = 1
+	maxSessions  = 512
+	atOnlyEvery  = 5 * time.Minute // a changed reading time alone is written at most this often
+	retryEvery   = time.Minute     // a failed write is tried again this often
+	maxSessionID = 64
+	provider     = "claude"
+	eventName    = "quota.changed"
+	queueLen     = 64
 )
 
 type lastSeen struct {
@@ -34,11 +35,12 @@ type lastSeen struct {
 
 // Module implements core.Module and quota.StatuslineSink.
 type Module struct {
-	home string // injected: tests never see the real home
-	now  func() time.Time
-	core *core.Core
+	home       string // injected: tests never see the real home
+	now        func() time.Time
+	retryEvery time.Duration
+	core       *core.Core
 
-	mu        sync.Mutex // guards everything below; no file or database work is done under it
+	mu        sync.Mutex // guards everything below; no file or database work is done under it; the readings are changed by the worker only
 	store     *Store
 	ready     bool
 	initErr   string
@@ -48,16 +50,14 @@ type Module struct {
 	last      map[string]lastSeen // session -> the windows it sent last
 	seq       uint64
 
-	inflight sync.WaitGroup // observers inside the store; Stop waits for them
-	writeMu  sync.Mutex     // one writer: a later value is never overwritten by an earlier one
-	kick     chan struct{}
-	quit     chan struct{}
-	done     chan struct{}
+	in   chan json.RawMessage // statusLine posts for the worker
+	quit chan struct{}
+	done chan struct{}
 }
 
 // New returns the module for the given home directory.
 func New(home string) *Module {
-	return &Module{home: home, now: time.Now, kick: make(chan struct{}, writerQueueLen)}
+	return &Module{home: home, now: time.Now, retryEvery: retryEvery, in: make(chan json.RawMessage, queueLen)}
 }
 
 func (m *Module) Name() string           { return "quota" }
@@ -101,35 +101,50 @@ func (m *Module) Status() map[string]any {
 	return map[string]any{"ready": m.ready, "init_error": m.initErr}
 }
 
-// Start forgets old sessions and runs the writer until Stop.
+// Start runs the worker until Stop: the one goroutine that takes the statusLine posts and writes the database, so a post never waits
+// for a file or a lock and a later value is never overwritten by an earlier one.
 func (m *Module) Start(context.Context) error {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	if !m.ready || m.quit != nil {
-		m.mu.Unlock()
 		return nil
 	}
 	m.quit, m.done = make(chan struct{}), make(chan struct{})
-	quit, done := m.quit, m.done
-	st := m.store
-	m.mu.Unlock()
-	if err := st.Sweep(m.now().Add(-sessionRetain).UnixMilli()); err != nil {
-		log.Printf("[quota] sweep: %v", err)
-	}
-	go func() {
-		defer close(done)
-		for {
-			select {
-			case <-quit:
-				return
-			case <-m.kick:
-				m.drain()
-			}
-		}
-	}()
+	go m.work(m.quit, m.done)
 	return nil
 }
 
-// Stop refuses new observations, waits for the running ones and the writer, and writes what is left. Close releases the store.
+func (m *Module) work(quit, done chan struct{}) {
+	defer close(done)
+	t := time.NewTicker(m.retryEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-quit:
+			return
+		case raw := <-m.in:
+			m.observe(raw)
+			m.drain()
+		case <-t.C:
+			m.drain()
+		}
+	}
+}
+
+// finish takes the posts still queued and writes what is left.
+func (m *Module) finish() {
+	for {
+		select {
+		case raw := <-m.in:
+			m.observe(raw)
+		default:
+			m.drain()
+			return
+		}
+	}
+}
+
+// Stop refuses new observations, waits for the worker, and takes and writes what is left. Close releases the store.
 func (m *Module) Stop(context.Context) error {
 	m.mu.Lock()
 	wasReady, quit, done := m.ready, m.quit, m.done
@@ -138,12 +153,11 @@ func (m *Module) Stop(context.Context) error {
 	if !wasReady {
 		return nil
 	}
-	m.inflight.Wait()
 	if quit != nil {
 		close(quit)
 		<-done
 	}
-	m.drain()
+	m.finish()
 	return nil
 }
 
@@ -179,27 +193,25 @@ func (m *Module) identity(dir string) (quota.Identity, error) {
 	return quota.ClaudeIdentity(m.home, dir, hostID)
 }
 
-// enter admits one observer; false when the module is off or stopping.
-func (m *Module) enter() bool {
+// ObserveStatusline queues one statusLine post for the worker and never waits. A post that finds the queue full is dropped: the
+// session draws its numbers again.
+func (m *Module) ObserveStatusline(raw json.RawMessage) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.ready {
-		return false
-	}
-	m.inflight.Add(1)
-	return true
-}
-
-// ObserveStatusline takes one statusLine post. The transcript path is only compared with the known config directory, never used to
-// build a path.
-func (m *Module) ObserveStatusline(raw json.RawMessage) {
-	if !m.enter() {
 		return
 	}
-	defer m.inflight.Done()
+	select {
+	case m.in <- raw:
+	default:
+	}
+}
+
+// observe takes one post. The transcript path is only compared with the known config directory, never used to build a path.
+func (m *Module) observe(raw json.RawMessage) {
 	now := m.now().UnixMilli()
 	sl, ok := quota.ParseStatusline(raw, now)
-	if !ok || sl.SessionID == "" || filepath.Clean(sl.ConfigDir) != m.claudeDir() {
+	if !ok || sl.SessionID == "" || len(sl.SessionID) > maxSessionID || filepath.Clean(sl.ConfigDir) != m.claudeDir() {
 		return
 	}
 	for i := range sl.Windows { // the signature is the numbers only, not the time they arrived
@@ -249,12 +261,6 @@ func (m *Module) ObserveStatusline(raw json.RawMessage) {
 		m.dirty[key] = true
 	case res.At != old.At && !queued && now-m.lastWrite[key] >= atOnlyEvery.Milliseconds():
 		m.dirty[key] = false
-	default:
-		return
-	}
-	select {
-	case m.kick <- struct{}{}:
-	default:
 	}
 }
 
@@ -274,10 +280,8 @@ func (m *Module) remember(sessionID, sig string) {
 	m.last[sessionID] = lastSeen{sig, m.seq}
 }
 
-// drain writes what changed and announces the visible changes. One writer at a time, and it reads the newest value when it writes.
+// drain writes what changed and announces the visible changes. Worker only (or Stop, after it).
 func (m *Module) drain() {
-	m.writeMu.Lock()
-	defer m.writeMu.Unlock()
 	m.mu.Lock()
 	var batch []quota.Reading
 	visible := false
@@ -292,9 +296,7 @@ func (m *Module) drain() {
 		if err := st.Put(r, now); err != nil {
 			log.Printf("[quota] write: %v", err)
 			m.mu.Lock()
-			if k := r.Provider + "/" + r.AccountID; !m.dirty[k] {
-				m.dirty[k] = false // the next drain (or Stop) tries again; a visible change was announced already
-			}
+			m.dirty[r.Provider+"/"+r.AccountID] = false // tried again within retryEvery; a visible change was announced already
 			m.mu.Unlock()
 			continue
 		}
