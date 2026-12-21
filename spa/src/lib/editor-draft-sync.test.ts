@@ -84,7 +84,8 @@ describe('editor draft sync', () => {
 
   it('writes nothing for read-only or clean buffers', async () => {
     store().openBuffer('ro', 'x', { language: 'plaintext', readOnly: true })
-    store().updateContent('ro', 'y')
+    // Set by hand: the store refuses to edit a read-only buffer, so typing into it would prove nothing here.
+    useEditorStore.setState((s) => ({ buffers: { ...s.buffers, ro: { ...s.buffers.ro, content: 'y', isDirty: true } } }))
     await vi.advanceTimersByTimeAsync(3000)
     expect(calls).toEqual([])
   })

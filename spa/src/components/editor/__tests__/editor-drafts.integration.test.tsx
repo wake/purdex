@@ -217,10 +217,10 @@ describe('a restart, other cases', () => {
     expect(screen.queryByTestId('editor-load-error')).toBeNull()
   })
 
-  it('the buffer brought back is written as the draft was: its encoding, not the one just read', async () => {
-    windowWith(async () => aDraft({ encoding: 'utf8-bom' }))
+  it.each([BASE, 'an older base'])('the buffer brought back is written as the draft was: its encoding, not the one just read (base: %s)', async (savedContent) => {
+    windowWith(async () => aDraft({ encoding: 'utf8-bom', savedContent }))
     render(<Host />)
-    await waitFor(() => expect(buf()).toMatchObject({ content: MINE, savedContent: BASE, encoding: 'utf8-bom' }))
+    await waitFor(() => expect(buf()).toMatchObject({ content: MINE, savedContent, encoding: 'utf8-bom' }))
   })
 
   it('closing the tab: cancel keeps the draft, confirm drops it', async () => {
