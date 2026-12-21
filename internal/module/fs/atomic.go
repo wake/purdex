@@ -289,7 +289,10 @@ func (m *FsModule) moveNoReplace(from, to string) error {
 		}
 		return errNoExclusiveMove
 	}
-	if os.Remove(from) != nil {
+	// another process may have put a new file at from since the link; removing that would lose it
+	a, aerr := os.Lstat(from)
+	b, berr := os.Lstat(to)
+	if aerr != nil || berr != nil || !os.SameFile(a, b) || os.Remove(from) != nil {
 		return errSourceLeft
 	}
 	return nil

@@ -171,6 +171,27 @@ func TestRenameWithoutLinkEitherIsRefusedAndKeepsSource(t *testing.T) {
 	}
 }
 
+// Another process saves a new file over the source right after the link: both contents must survive.
+func TestRenameKeepsASourceReplacedAfterTheLink(t *testing.T) {
+	m, dir := setupTestModule(t)
+	m.ops.renameExcl = func(string, string) error { return syscall.EOPNOTSUPP }
+	from, to := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	mustWrite(t, from, "first")
+	m.ops.linkFile = func(f, g string) error {
+		if err := os.Link(f, g); err != nil {
+			return err
+		}
+		mustWrite(t, f+".tmp", "second")
+		return os.Rename(f+".tmp", f)
+	}
+	if code, _ := renameReq(m, from, to); code == 204 {
+		t.Fatal("reported a clean rename")
+	}
+	if mustRead(t, from) != "second" || mustRead(t, to) != "first" {
+		t.Fatal("a file was lost")
+	}
+}
+
 func TestRenamesToTheSameTargetOnlyOneWins(t *testing.T) {
 	m, dir := setupTestModule(t)
 	target := filepath.Join(dir, "target")
