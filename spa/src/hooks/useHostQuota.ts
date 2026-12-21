@@ -116,7 +116,9 @@ export function useHostQuota(hostId: string): QuotaReading[] | null {
   const live = useHostStore((s) => s.runtime[hostId]?.status === 'connected')
   const can = useNexHostStore((s) => s.byHost[hostId]?.daemonCapabilities?.includes(QUOTA_CAPABILITY) === true)
   const on = !!hostId && live && can
-  const sub = useCallback((cb: () => void) => (on ? subscribeHostQuota(hostId, cb) : () => {}), [hostId, on])
-  const readings = useSyncExternalStore(sub, () => (hostId ? entries.get(hostId)?.readings ?? null : null))
-  return readings
+  // The host as configured now: a re-pointed one subscribes again, and what another daemon said is never shown under it.
+  const key = useHostStore((s) => (s.hosts[hostId] ? connectionKey(s.hosts[hostId]) : ''))
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` is why the subscription starts over
+  const sub = useCallback((cb: () => void) => (on ? subscribeHostQuota(hostId, cb) : () => {}), [hostId, on, key])
+  return useSyncExternalStore(sub, () => { const e = entries.get(hostId); return e && e.key === key ? e.readings : null })
 }

@@ -147,4 +147,21 @@ describe('useHostQuota', () => {
     act(() => setVisibility('visible')); await flush()
     expect(hostFetch).toHaveBeenCalledTimes(2)
   })
+
+  it('a re-pointed host shows nothing of the old daemon, from the first render on, and is read at once', async () => {
+    const { result } = renderHook(() => useHostQuota(H)); await flush()
+    expect(pct(result.current)).toBe(10)
+    let answer!: (r: Response) => void
+    hostFetch.mockImplementationOnce(() => new Promise((r) => { answer = r }))
+    act(() => setHost('9.9.9.9'))
+    expect(result.current).toBeNull(); expect(hostFetch).toHaveBeenCalledTimes(2)
+    answer(ok(70)); await flush()
+    expect(pct(result.current)).toBe(70)
+  })
+
+  it('a re-pointed host shows nothing of the old daemon while it is not connected yet', async () => {
+    const { result } = renderHook(() => useHostQuota(H)); await flush()
+    act(() => { setHost('9.9.9.9'); useHostStore.setState({ runtime: { [H]: { status: 'disconnected' } } } as never) })
+    expect(result.current).toBeNull()
+  })
 })
