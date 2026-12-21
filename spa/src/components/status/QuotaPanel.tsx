@@ -11,6 +11,7 @@ import { useNowEvery } from '../../hooks/useNowEvery'
 import { connectionKey } from '../../lib/host-connection-key'
 import { getAgentIcon } from '../../lib/agent-icons'
 import { resolveHostColors } from '../../lib/host-color'
+import { hostLabel, useHostLook, useHostLookResolver } from '../../lib/host-look'
 import { formatHandoffTime } from '../../lib/relay/handoff-time'
 import { mergeReadings, sortAccounts, type MergedAccount } from '../../lib/quota/merge'
 import { tightest, viewOf, type QuotaBalance } from '../../lib/quota/quota'
@@ -32,15 +33,15 @@ function useQuotaHosts(): string[] {
 }
 
 function HostDot({ hostId }: { hostId: string }) {
-  const host = useHostStore((s) => s.hosts[hostId])
-  const name = host?.name ?? hostId
-  const color = resolveHostColors(host, 'console')?.main
+  const look = useHostLook(hostId)
+  const name = hostLabel(hostId, look)
+  const color = resolveHostColors(look, 'console')?.main
   return <span role="img" aria-label={name} title={name} data-testid="quota-host-dot" className={`size-2 shrink-0 rounded-full ${color ? '' : 'bg-text-muted'}`} style={color ? { background: color } : undefined} />
 }
 
 function useHostName() {
-  const hosts = useHostStore((s) => s.hosts)
-  return (id: string) => hosts[id]?.name ?? id
+  const lookOf = useHostLookResolver()
+  return (id: string) => hostLabel(id, lookOf(id))
 }
 
 function balanceText(t: T, b: QuotaBalance): string {

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, act, fireEvent, within } from '@testing-library/react'
 import { HostQuotaSegments } from './UsageSegments'
 import { clearHostQuotaState } from '../../hooks/useHostQuota'
+import { useHostLookStore } from '../../stores/useHostLookStore'
 import { useHostStore } from '../../stores/useHostStore'
 import { useNexHostStore } from '../../stores/useNexHostStore'
 import * as hostApi from '../../lib/host-api'
@@ -43,7 +44,7 @@ beforeEach(() => {
   Object.defineProperty(window, 'innerWidth', { value: 1000, configurable: true })
   Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true })
 })
-afterEach(() => { cleanup(); vi.useRealTimers() })
+afterEach(() => { cleanup(); vi.useRealTimers(); useHostLookStore.setState({ looks: {} }) })
 
 describe('quota button and list', () => {
   it('the bar segments are one button; the list is closed until pressed, pressing again closes it', async () => {
@@ -158,6 +159,21 @@ describe('quota button and list', () => {
     expect(tip).toContain('host-h2: Login expired')
     expect(tip).toContain('host-h1: read at')
     expect(tip).toContain('host-h2: read at')
+  })
+
+  it('a host is named and coloured by this workbench\'s own look, not by its connection record', async () => {
+    setup({ h1: [claude()], h2: [claude({ state: 'login_expired', windows: [win('5h', 90, NOW + 1)] })] })
+    useHostLookStore.setState({ looks: { h2: { name: 'studio', color: '#ff6633' } } })
+    render(<HostQuotaSegments hostId="h1" keep />)
+    await flush()
+    await openList()
+    const row = screen.getByTestId('quota-account')
+    const dot = within(row).getByTestId('quota-host-dot')
+    expect(dot.getAttribute('aria-label')).toBe('studio')
+    expect(dot.style.background).not.toBe('')
+    const tip = within(row).getAllByRole('button')[0].getAttribute('title')!
+    expect(tip).toContain('studio: Login expired')
+    expect(tip).not.toContain('host-h2')
   })
 
   it('Escape closes it and focus goes back to where it was before opening', async () => {
