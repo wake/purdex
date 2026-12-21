@@ -53,7 +53,7 @@ import { NewTabSubsection } from '../../components/settings/new-tab/NewTabSubsec
 import { registerBuiltinTerminalLinks, __resetBuiltinTerminalLinks } from '../terminal-link'
 import { fetchSessionCwd, fetchSessionHome } from '../host-api'
 import { useWorkspaceStore } from '../../stores/useWorkspaceStore'
-import { openBrowserTab } from '../open-browser-tab'
+import { appLinkDeps } from '../link-open'
 import { setHostBuiltinSections } from '../host-builtin-sections'
 import { useModuleEnabledStore } from '../../stores/useModuleEnabledStore'
 import { OverviewSection } from '../../components/hosts/OverviewSection'
@@ -368,10 +368,7 @@ export function registerBuiltinModules(): void {
   }
 
   registerBuiltinTerminalLinks({
-    urlOpener: {
-      openBrowserTab,
-      openExternal: (url) => window.electronAPI?.openExternalUrl(url),
-    },
+    urlOpener: appLinkDeps,
     filePathOpener: {
       // P5: file-path opener now drives the openFile pipeline (stat → cache
       // → popup) rather than calling tab APIs directly. The pipeline's

@@ -123,3 +123,15 @@ func mustPrompt(t *testing.T, turn convmodel.Turn, hook string) string {
 	}
 	return s
 }
+
+func TestBuildSummaryPrompt_ProgressUpdateIsNotTheReply(t *testing.T) {
+	prog := convmodel.Item{Type: convmodel.ItemAgentText, AgentText: &convmodel.AgentText{Markdown: "progress", Progress: true}}
+	only := convmodel.Turn{Items: []convmodel.Item{sumUser("u"), prog}}
+	if p := decodePrompt(t, mustPrompt(t, only, "final from hook")); p.Turn.AssistantText != "final from hook" {
+		t.Errorf("progress only: assistant_text = %q", p.Turn.AssistantText)
+	}
+	both := convmodel.Turn{Items: []convmodel.Item{sumUser("u"), sumAgent("real reply"), prog}}
+	if p := decodePrompt(t, mustPrompt(t, both, "")); p.Turn.AssistantText != "real reply" {
+		t.Errorf("both: assistant_text = %q", p.Turn.AssistantText)
+	}
+}

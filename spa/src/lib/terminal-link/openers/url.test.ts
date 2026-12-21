@@ -37,6 +37,15 @@ describe('url opener', () => {
     expect(openBrowserTab).not.toHaveBeenCalled()
   })
 
+  it('cmd+click: openExternal (OS default browser)', () => {
+    const openBrowserTab = vi.fn()
+    const openExternal = vi.fn()
+    const o = createUrlOpener({ openBrowserTab, openExternal })
+    o.open(token, {}, new MouseEvent('click', { metaKey: true }))
+    expect(openExternal).toHaveBeenCalledWith('https://example.com')
+    expect(openBrowserTab).not.toHaveBeenCalled()
+  })
+
   it('rejects non-http(s) schemes regardless of matcher output', () => {
     const openBrowserTab = vi.fn()
     const openExternal = vi.fn()

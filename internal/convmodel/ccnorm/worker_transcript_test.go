@@ -82,3 +82,10 @@ func TestWorkerTranscript_LastTurnClosesWhenTheExecutionEnds(t *testing.T) {
 		t.Errorf("after SetLive(false): %q ended_at %v, want done at the last row", tr.Outcome, tr.EndedAt)
 	}
 }
+
+func TestWorkerTranscript_UpdatesRowIsProgressAgentText(t *testing.T) {
+	c := conv(t, sdkUser("u1", 1, "go"), assistantThinking("a1", 2, "found it\n\n", 2, with("thinkingDisplay", "updates")))
+	if a := c.Turns[0].Items[1].AgentText; a == nil || !a.Progress || a.Markdown != "found it" {
+		t.Fatalf("items = %v", sigs(c.Turns[0].Items))
+	}
+}

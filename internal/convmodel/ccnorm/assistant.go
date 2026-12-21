@@ -2,6 +2,8 @@ package ccnorm
 
 import (
 	"fmt"
+	"strings"
+	"unicode"
 
 	"github.com/wake/purdex/internal/convmodel"
 )
@@ -59,6 +61,14 @@ func (n *Normalizer) assistantRow(l *rawLine, off int64) {
 				ID: next(), At: l.at, Markdown: text, Truncated: cut,
 			}})
 		case "thinking":
+			if l.str(l.ThinkingDisplay) == "updates" && strings.TrimSpace(b.text) != "" {
+				// Trim before capping so trailing blanks never cause a false truncation.
+				text, cut := capText(strings.TrimRightFunc(b.text, unicode.IsSpace), convmodel.MaxText)
+				items = append(items, convmodel.Item{Type: convmodel.ItemAgentText, AgentText: &convmodel.AgentText{
+					ID: next(), At: l.at, Markdown: text, Truncated: cut, Progress: true,
+				}})
+				continue
+			}
 			dur, _ := jsonInt(l.ThinkingDurationMS)
 			if b.text == "" && dur == 0 {
 				continue // nothing to show: no text, no duration

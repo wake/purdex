@@ -75,6 +75,7 @@ var ReadFields = []ReadField{
 
 	// assistant rows: text, thinking, tool_use, API errors
 	{Row: "assistant", Path: "thinkingDurationMs"},
+	{Row: "assistant", Path: "thinkingDisplay"},
 	{Row: "assistant", Path: "effort"},
 	{Row: "assistant", Path: "perTurnEffort"},
 	{Row: "assistant", Path: "isApiErrorMessage"},

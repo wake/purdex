@@ -273,7 +273,8 @@ Turn         { id, index, started_at, ended_at?, outcome: done|interrupted|faile
                error?{kind, message}, duration_ms?, items[] }
 item user        { id, at, text, truncated?, source, from?{kind, name?}, images?[{media_type, bytes}],
                    client_msg_id? }
-item agent_text  { id, at, markdown, truncated?, streaming? }
+item agent_text  { id, at, markdown, truncated?, streaming?, progress? }
+                 // progress: true = a progress update, not the turn's reply; clients show it as ordinary reply text
 item thinking    { id, at, text?, truncated?, duration_ms? }
 item step        { id, at, kind, tool, status: running|done|failed|denied, denial?, summary,
                    started_at, duration_ms?, input, input_truncated?, input_partial?,
@@ -322,7 +323,7 @@ Everything until the next opening belongs to the turn. An absorbed queued prompt
 
 User text keeps `[Image #n]` markers; image blocks become `images[{media_type, bytes}]` (the decoded size; the base64 is never kept). A bash-mode turn's output and a local command's `<local-command-stdout>` become one `system {kind: command_output, detail}`.
 
-**Agent text and thinking.** Each non-empty `text` block is one `agent_text` (`markdown` verbatim). Each `thinking` block is one `thinking` item with `text` when non-empty and `duration_ms` from `thinkingDurationMs`; a block with neither is dropped. `<synthetic>` rows are never agent text.
+**Agent text and thinking.** Each non-empty `text` block is one `agent_text` (`markdown` verbatim). Each `thinking` block is one `thinking` item with `text` when non-empty and `duration_ms` from `thinkingDurationMs`; a block with neither is dropped. Exception (2026-12-21): on a row whose `thinkingDisplay` is `"updates"`, a `thinking` block whose text is not blank is the agent's progress update, which the terminal shows as ordinary text; it is one `agent_text` with `progress: true` (`markdown` = the text without trailing white space, then capped), not a `thinking` item, and the row's `thinkingDurationMs` is not used. `<synthetic>` rows are never agent text.
 
 **System items.** `interrupted` at the interrupt marker (the marker text itself is not a user item); `compacted` at `compact_boundary` (`detail.trigger`; *U3-0:* `detail.summary` is the text of the `isCompactSummary` row that follows, capped like user text with `detail.truncated`); `handoff` at the first turn after a change of the rows' `entrypoint` between `cli` and `sdk-cli` (`detail.to: "execution" | "terminal"`); `model_changed` at the first turn whose main-thread model differs from the previous turn's (`detail.model`); `resumed` only when M-U1-4-a confirms a restart marker (else U1-5 brings it from the mod's `session.switch`); `command_output` as above; `notice` at a `system/informational` row (a mod's notice, e.g. "plugin.json changed — reloaded") with `detail {text, level?, truncated?}` (`level` is the row's `level` string such as `notice`, `info`, `warning`; the text is cut like `command_output`), placed in the last turn (the open turn, or the previous one when none is open; it never opens or ends a turn), and skipped and counted as `orphan_notice` before the first turn. `Turn.duration_ms` is the `durationMs` of the turn's last *valid* `turn_duration` row (a non-negative number; a later row with a missing or invalid value does not replace an earlier valid one, and the field is absent only when no row has a valid value) and does not change the outcome rules.
 

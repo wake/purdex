@@ -43,7 +43,7 @@ func buildSummaryPrompt(turn convmodel.Turn, recentTitles []string, hookText str
 		switch {
 		case it.User != nil:
 			users = append(users, it.User.Text)
-		case it.AgentText != nil && strings.TrimSpace(it.AgentText.Markdown) != "":
+		case it.AgentText != nil && !it.AgentText.Progress && strings.TrimSpace(it.AgentText.Markdown) != "":
 			reply = it.AgentText.Markdown // the session's last words of the turn
 		case it.Step != nil && len(in.Turn.Tools) < maxTools:
 			tool := it.Step.Tool

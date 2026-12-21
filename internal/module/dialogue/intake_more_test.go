@@ -254,3 +254,34 @@ func TestFindTargetTable(t *testing.T) {
 		})
 	}
 }
+
+func progressItem(id, md string) convmodel.Item {
+	return convmodel.Item{Type: convmodel.ItemAgentText, AgentText: &convmodel.AgentText{ID: id, Markdown: md, Progress: true}}
+}
+
+func TestFindTarget_ProgressUpdateIsNotTheReply(t *testing.T) {
+	c := mkTurn("c", convmodel.OutcomeDone, 10, "hello world", false)
+	mk := func(items ...convmodel.Item) convmodel.Turn {
+		tr := turn("n", convmodel.OutcomeRunning, items...)
+		tr.StartedAt, tr.EndedAt = 20, nil
+		return tr
+	}
+	ev := agentmod.TurnEndEvent{SessionID: sidS, Text: "final", At: 100}
+	step := stepItem("s", "Bash", "ls", convmodel.StepDone)
+	if got, caught := findTarget([]convmodel.Turn{c, mk(userItem("u", "q"), progressItem("p", "looking"), step)}, true, ev); got != -1 || caught {
+		t.Errorf("progress only: (%d, %v), want (-1, false)", got, caught)
+	}
+	plain := agentItem("p", "looking")
+	if got, caught := findTarget([]convmodel.Turn{c, mk(userItem("u", "q"), plain, step)}, true, ev); got != 1 || !caught {
+		t.Errorf("plain text control: (%d, %v), want (1, true)", got, caught)
+	}
+	if got, caught := findTarget([]convmodel.Turn{c, mk(userItem("u", "q"), progressItem("p", "looking"), step, agentItem("a", "final"))}, true, ev); got != 1 || !caught {
+		t.Errorf("progress then final: (%d, %v), want (1, true)", got, caught)
+	}
+}
+
+func TestSummarisable_ProgressOnlyIsNot(t *testing.T) {
+	if summarisable(turn("t", convmodel.OutcomeDone, userItem("u", "q"), progressItem("p", "looking"))) {
+		t.Error("a turn with only a progress update was summarisable")
+	}
+}
