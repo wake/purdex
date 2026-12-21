@@ -6,7 +6,7 @@ import { useEditorStore } from '../stores/useEditorStore'
 import { createTab } from '../types/tab'
 import type { PaneContent, PaneLayout } from '../types/tab'
 import { bufferKey } from './editor-buffer-key'
-import { moveTabOut, restoreTabOrder } from './tab-lifecycle'
+import { backInPlace, moveTabOut } from './tab-lifecycle'
 import { handOverEditorDrafts, takeBackEditorDrafts } from './editor-draft-sync'
 
 vi.mock('./editor-draft-sync', () => ({ handOverEditorDrafts: vi.fn(), takeBackEditorDrafts: vi.fn() }))
@@ -147,10 +147,15 @@ describe('moveTabOut', () => {
     expect(useWorkspaceStore.getState().findWorkspaceByTab(tab.id)).not.toBeNull()
   })
 
-  it('the order is restored around what happened meanwhile: a tab opened since follows the others, one closed since is left out', () => {
-    const a = plainTab('pa'), b = plainTab('pb'), opened = plainTab('pc')
-    restoreTabOrder([b.id, 'closed-since', a.id])
-    expect(useTabStore.getState().tabOrder).toEqual([b.id, a.id, opened.id])
+  it.each<[string, string, string, string, string]>([
+    ['the others were reordered meanwhile: their new order stays', 'a b c', 'c a b', 'b', 'c a b'],
+    ['it was the first', 'b a c', 'c a b', 'b', 'b c a'],
+    ['the one before it was closed meanwhile: after the nearest one still there', 'a p b c', 'c a b', 'b', 'c a b'],
+    ['one opened meanwhile stays where it is', 'a b', 'a x b', 'b', 'a b x'],
+    ['several come back: in the order they had', 'a m1 m2 z', 'z a m2 m1', 'm1 m2', 'z a m1 m2'],
+    ['one that did not come back is not invented', 'a b c', 'a c', 'b', 'a c'],
+  ])('back in place, %s', (_what, before, now, back, want) => {
+    expect(backInPlace(before.split(' '), now.split(' '), back.split(' '))).toEqual(want.split(' '))
   })
 
   it('a locked tab stays; a tab without unsaved text moves with no hand-over', async () => {

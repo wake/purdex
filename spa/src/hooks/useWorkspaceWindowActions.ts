@@ -4,7 +4,7 @@ import { useTabStore } from '../stores/useTabStore'
 import { useWorkspaceStore } from '../stores/useWorkspaceStore'
 import { WATCH_WORKSPACE_ID } from '../lib/watch/ids'
 import { collectLeaves } from '../lib/pane-tree'
-import { dirtyKeysLostBy, discardUnreferenced, restoreTabOrder } from '../lib/tab-lifecycle'
+import { backInPlace, dirtyKeysLostBy, discardUnreferenced } from '../lib/tab-lifecycle'
 import { handOverEditorDrafts, takeBackEditorDrafts } from '../lib/editor-draft-sync'
 
 /**
@@ -68,9 +68,9 @@ export function useWorkspaceWindowActions() {
       takeBackEditorDrafts(leaving)
       // Back as a window receiving it would take it in, then to where it stood, and shown again.
       for (const tab of prepared.tabData) useTabStore.getState().addTab(tab)
-      restoreTabOrder(order.tabs)
+      useTabStore.getState().reorderTabs(backInPlace(order.tabs, useTabStore.getState().tabOrder, prepared.ws.tabs))
       useWorkspaceStore.getState().importWorkspace(prepared.ws)
-      useWorkspaceStore.getState().reorderWorkspaces(order.workspaces)
+      useWorkspaceStore.getState().reorderWorkspaces(backInPlace(order.workspaces, useWorkspaceStore.getState().workspaces.map((w) => w.id), [wsId]))
       useWorkspaceStore.getState().setActiveWorkspace(wsId)
       const shown = prepared.ws.activeTabId ?? prepared.ws.tabs[0]
       if (shown) useTabStore.getState().setActiveTab(shown)

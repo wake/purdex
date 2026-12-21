@@ -45,7 +45,7 @@ export function moveTabOut(tabId: string, send: (tab: Tab) => unknown, close: (t
   const sent = () => new Promise((done) => done(send(tab))) // a `send` that throws has failed like one that rejects
   const back = () => {
     useTabStore.getState().addTab(tab)
-    restoreTabOrder(order)
+    useTabStore.getState().reorderTabs(backInPlace(order, useTabStore.getState().tabOrder, [tab.id]))
     useTabStore.getState().setActiveTab(tab.id)
     const workspaces = useWorkspaceStore.getState()
     workspaces.insertTab(tab.id, home?.id, before)
@@ -66,10 +66,16 @@ export function moveTabOut(tabId: string, send: (tab: Tab) => unknown, close: (t
   )
 }
 
-/** After a move that failed: the tabs stand again in the order they had (`before`), any opened meanwhile after them. */
-export function restoreTabOrder(before: readonly string[]): void {
-  const { tabs, tabOrder, reorderTabs } = useTabStore.getState()
-  reorderTabs([...before.filter((id) => tabs[id]), ...tabOrder.filter((id) => !before.includes(id))])
+/** After a move that failed: `now` with the ids that came `back` standing where they stood in `before`, each right after the nearest one that preceded it and is still there. The rest keep the order they have now. */
+export function backInPlace(before: readonly string[], now: readonly string[], back: readonly string[]): string[] {
+  const out = now.filter((id) => !back.includes(id))
+  for (const id of before) {
+    if (!back.includes(id) || !now.includes(id)) continue
+    let i = before.indexOf(id) - 1
+    while (i >= 0 && !out.includes(before[i])) i--
+    out.splice(i < 0 ? 0 : out.indexOf(before[i]) + 1, 0, id)
+  }
+  return out
 }
 
 function editorKeyOf(content: PaneContent): string | null {
