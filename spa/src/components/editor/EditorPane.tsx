@@ -295,6 +295,7 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
         onKeep={conflictFlow.keepMine}
         onCompare={conflictFlow.toggleCompare}
         onOverwrite={conflictFlow.overwrite}
+        busy={conflictFlow.busy}
       />
       <div className="flex-1 min-h-0 overflow-hidden">
         {conflictDisk ? (

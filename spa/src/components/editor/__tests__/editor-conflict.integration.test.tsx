@@ -175,6 +175,21 @@ describe('the conflict banner', () => {
     expect(buf()).toMatchObject({ isDirty: false })
   })
 
+  it('while the overwrite is on its way the other answers are off, so a second thought cannot race the write', async () => {
+    const disk = await openConflicted()
+    let release!: () => void
+    disk.hooks.write = () => new Promise<void>((r) => { release = r })
+    click('overwrite')
+    await waitFor(() => expect(release).toBeTypeOf('function'))
+    for (const id of buttonIds()) expect((screen.getByTestId(`conflict-${id}`) as HTMLButtonElement).disabled, id).toBe(true)
+    click('reload')
+    expect(buf()).toMatchObject({ content: MINE, conflict: { kind: 'changed' } })
+    await act(async () => { release() })
+    await waitFor(() => expect(banner()).toBeNull())
+    expect(disk.text(P)).toBe(MINE)
+    expect(buf()).toMatchObject({ content: MINE, isDirty: false })
+  })
+
   it.each<DiskMode>(['new', 'plain'])('overwrite while the disk moves on (%s): nothing is written, the banner shows the newer version, no failure toast', async (mode) => {
     const disk = await openConflicted(mode)
     let moved = false

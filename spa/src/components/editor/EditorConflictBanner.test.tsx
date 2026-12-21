@@ -59,6 +59,16 @@ describe('EditorConflictBanner', () => {
     expect(a.onOverwrite).toHaveBeenCalledTimes(1)
   })
 
+  it('every button is off while an overwrite is on its way', () => {
+    const a = actions()
+    render(<EditorConflictBanner conflict={changed()} {...a} busy />)
+    for (const button of screen.getAllByRole('button')) {
+      expect((button as HTMLButtonElement).disabled).toBe(true)
+      fireEvent.click(button)
+    }
+    for (const fn of Object.values(a)) expect(fn).not.toHaveBeenCalled()
+  })
+
   it('compare is pressed while comparing', () => {
     const { rerender } = render(<EditorConflictBanner conflict={changed()} {...actions()} />)
     expect(screen.getByTestId('conflict-compare').getAttribute('aria-pressed')).toBe('false')
