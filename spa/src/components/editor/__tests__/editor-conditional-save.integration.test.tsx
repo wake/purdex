@@ -168,12 +168,13 @@ describe('a save that lands after the buffer was closed and opened again', () =>
 })
 
 
+const timedOut = () => Object.assign(new Error('no answer'), { fsCode: 'timeout' })
 /** The next write is not answered; `landed` says whether it reached the disk anyway. */
-function loseNextAnswer(disk: ReturnType<typeof createFakeDisk>, landed: boolean) {
+function loseNextAnswer(disk: ReturnType<typeof createFakeDisk>, landed: boolean, error: () => unknown = timedOut) {
   disk.hooks.write = () => {
     disk.hooks.write = undefined
     if (landed) disk.set(P, buf().content)
-    throw Object.assign(new Error('no answer'), { fsCode: 'timeout' })
+    throw error()
   }
 }
 
@@ -213,6 +214,26 @@ describe.each<DiskMode>(['new', 'plain'])('a save whose answer was lost (%s)', (
     expect(disk.text(P)).toBe(MINE)
   })
 
+  it('a dropped connection is a lost answer as well', async () => {
+    const disk = await open(mode)
+    loseNextAnswer(disk, true, () => new TypeError('Failed to fetch'))
+    await save()
+    type('more')
+    await leaveAndReturn()
+    expect(banner()).toBeNull()
+    expect(buf()).toMatchObject({ savedContent: MINE, content: 'more', isDirty: true })
+  })
+
+  it('a host that said no is not a lost answer: the same text from someone else afterwards is a conflict', async () => {
+    const disk = await open(mode)
+    loseNextAnswer(disk, false, () => Object.assign(new Error('read-only volume'), { status: 500 }))
+    await save()
+    disk.set(P, MINE)
+    type('more')
+    await leaveAndReturn()
+    await waitFor(() => expect(banner()?.dataset.conflict).toBe('changed'))
+  })
+
   it('a later successful save makes it forget: the same text from someone else is a conflict', async () => {
     const disk = await open(mode)
     loseNextAnswer(disk, false)
@@ -223,6 +244,26 @@ describe.each<DiskMode>(['new', 'plain'])('a save whose answer was lost (%s)', (
     type('third')
     await leaveAndReturn()
     await waitFor(() => expect(banner()?.dataset.conflict).toBe('changed'))
+  })
+})
+
+describe('a lost answer for a buffer closed and opened again meanwhile', () => {
+  it('is not remembered for the new one: untouched, it takes the disk when the write turns out to have landed', async () => {
+    const disk = await open('new')
+    let lose!: () => void
+    disk.hooks.write = () => new Promise<void>((_, reject) => { lose = () => { disk.hooks.write = undefined; disk.set(P, MINE); reject(timedOut()) } })
+    let saving!: Promise<unknown>
+    act(() => { saving = (monacoPropsSpy.mock.calls.at(-1)?.[0] as { onSave: () => Promise<void> }).onSave() })
+    await waitFor(() => expect(lose).toBeTypeOf('function'))
+    const base = disk.meta(P)
+    act(() => {
+      useEditorStore.getState().closeBuffer(key)
+      useEditorStore.getState().openBuffer(key, BASE, { language: 'plaintext' }, base)
+    })
+    await act(async () => { lose(); await saving })
+    expect(buf().lastSent).toBeUndefined()
+    await leaveAndReturn()
+    expect(buf()).toMatchObject({ content: MINE, isDirty: false })
   })
 })
 
