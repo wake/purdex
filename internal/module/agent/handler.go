@@ -18,6 +18,7 @@ import (
 	agentpkg "github.com/wake/purdex/internal/agent"
 	"github.com/wake/purdex/internal/core"
 	"github.com/wake/purdex/internal/module/session"
+	"github.com/wake/purdex/internal/quota"
 )
 
 // statuslineMutex serializes concurrent /statusline/setup requests.
@@ -1431,7 +1432,7 @@ func (m *Module) handleAgentStatus(w http.ResponseWriter, r *http.Request) {
 		AgentType   string          `json:"agent_type"`
 		RawStatus   json.RawMessage `json:"raw_status"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&payload); err != nil {
 		http.Error(w, `{"error":"invalid JSON"}`, http.StatusBadRequest)
 		return
 	}
@@ -1463,6 +1464,7 @@ func (m *Module) handleAgentStatus(w http.ResponseWriter, r *http.Request) {
 	// is recorded before (and regardless of) resolving the tmux name: an
 	// unresolved tmux session still reports its own usage (spec §8.5).
 	m.recordContextUsage(payload.RawStatus)
+	m.observeQuota(payload.RawStatus)
 
 	code := m.resolveSessionCode(payload.TmuxSession)
 	if code == "" {
@@ -1475,6 +1477,18 @@ func (m *Module) handleAgentStatus(w http.ResponseWriter, r *http.Request) {
 	if m.core != nil {
 		body, _ := json.Marshal(snap)
 		m.core.Events.Broadcast(code, "agent.status", string(body))
+	}
+}
+
+// observeQuota hands the statusline to the quota module when it is mounted (this package cannot import it).
+func (m *Module) observeQuota(raw json.RawMessage) {
+	if m.core == nil || m.core.Registry == nil {
+		return
+	}
+	if svc, ok := m.core.Registry.Get(quota.StatuslineKey); ok {
+		if sink, ok := svc.(quota.StatuslineSink); ok {
+			sink.ObserveStatusline(raw)
+		}
 	}
 }
 
