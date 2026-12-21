@@ -56,13 +56,16 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §2～§4、§8。�
 - 驗證（主 session 做，不進測試套件）：`electron-vite build` 的 renderer 產物用靜態伺服器＋`playwright cli` 無頭開起來，
   確認編輯器出現、`requests` 沒有對外網址；比較前後主 chunk 大小。
 
+**0b-1b 分塊載入失敗只影響那個窗格。** 已用打包產物重現：分塊抓不到時 `lazy` 的錯誤一路到 App 級 `ErrorBoundary`，整個 App 只剩 Reload，按了就丟掉其他檔案的未存內容。
+改用 `components/editor/loadable.tsx`：`loadable(load)` 回傳元件，載入中顯示 `Loading editor...`，失敗顯示一句話與「重試」（重新呼叫 `load`），成功後快取在模組層。`Editor`、`DiffEditor`、`TiptapEditor` 三個都用它，不再用 `lazy`＋`Suspense`。
+
 **0b-2 `lib/editor-text.ts`。** `decodeText`：先看前三個位元組是不是 BOM；含 `0x00` 回 null；`TextDecoder('utf-8', {fatal: true, ignoreBOM: true})`
 丟錯回 null；BOM 由程式去掉並記成 `utf8-bom`。`encodeText` 補回 BOM。
 - 測試：空檔、純 ASCII、中文、BOM＋內容、只有 BOM、內容中間的 U+FEFF 保留、Latin-1、截斷的多位元組、NUL、原文真的含 U+FFFD（合法，要能開）；
   對合法輸入 `encodeText(decodeText(b)) === b` 逐位元組相等。
 
 **0b-3 接上載入、重載與存檔。** 解碼兩處（`useEditorPaneLoadState.ts:98`、`EditorPane.tsx:224`）、編碼兩處（`useEditorSaveFlow.ts:134`、`:200`）。 `EditorEncoding = 'utf8' | 'utf8-bom'`；`openBuffer` 由 metadata 收 `encoding`；`reloadBuffer` 增 `encoding`
-（省略＝沿用，`restore-wiring.ts` 不用改）；存檔兩處改用 `encodeText(buf.content, buf.encoding)`。外部重載拿到的不是文字時不動 buffer。
+（省略＝沿用）；`storage-backup/restore-wiring.ts` 的還原重載也改用 `decodeText` 並把 encoding 傳到 `reloadBuffer`，不是文字就丟錯、buffer 不動；存檔兩處改用 `encodeText(buf.content, buf.encoding)`。外部重載拿到的不是文字時不動 buffer。
 狀態列 `UTF8-BOM` 顯示成 `UTF-8 BOM`。
 - 重現測試（先紅）：開 BOM 檔、改一字、存檔，寫出去的前三個位元組是 BOM（A7）；開含非法位元組的檔，不產生可編輯的 buffer（A6）。
 
@@ -70,6 +73,8 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §2～§4、§8。�
 `lib/fs-error.ts:fsErrorText(err, t)`；locale 增 `fs.error.*`（en、zh-TW）。載入畫面、存檔 toast、改名警告三處改用它。
 - **改名前的 `stat` 只有「找不到」才算目標不存在**（`useEditorRenameFlow.ts:92-100` 現在吞掉所有錯誤，而 daemon 的改名目前會覆蓋既有檔，斷線或沒權限時就可能蓋掉別的檔案）。其他錯誤顯示警告、不改名；判斷沿用 `open-file.ts` 的 `isNotFoundError`（匯出共用）。硬編碼的 `File already exists` 改用 locale。先紅測試：`stat` 回 403 或網路錯誤時不得呼叫 `rename`。
   `InAppBackend` 的「找不到」目前是沒有代碼的 `Error`（`fs-backend-inapp.ts:98`、`:137`、`:221`），要帶 `code: 'ENOENT'`，否則筆記區改名會全部被擋；用真的 `InAppBackend` 測一次改名成功。
+- 未命名檔第一次存檔前的 `stat`（`useEditorSaveFlow.ts:119-129`）同一條規則：不是「找不到」就顯示警告、不寫。
+- 只有 `Failed to fetch` 的 `TypeError` 才說連不上主機，其他 `TypeError` 顯示原訊息。
 - 測試：各 code、非 JSON 本體、`TypeError: Failed to fetch`、`AbortError`、沒有 code 的舊 daemon（顯示 daemon 的那句話，不是 JSON）。
 
 **0b-5 不支援的檔案。** `useEditorPaneLoadState` 增回傳 `unsupported: { size: number | null } | null` 與 `openReadOnly()`；
@@ -140,3 +145,5 @@ export function closePane(tabId: string, paneId: string): void
 - 2026-12-21：PR 0a（#4024，head `347a7e9b2`）已報 `ready`，等 lead 放行；re-review `review-mxwl724m-7u1q9z` approve。放行後從分支 `worktree-editor-stop-bleeding` merge。
 - PR 0b 在同一個 worktree 的新分支 `editor-stop-bleeding-0b`，從 0a 疊上去；0a merged 後併入 `origin/main` 再開 PR。混合行尾 issue 是 #4025。
 - 每張 PR 的 `ready` 都要附各測試的 job id；job 的 `snapshot.tree` 要等於 PR head 的 tree（`snapshot.commit` 是 wwd 的快照，不會等於 head）。所以最後一次測試要在全部 commit 之後跑。
+- PR 0b＝#4029。攻擊方 `review-mxwm0twr-72q2jw`、critic `review-mxwm46s9-0ftowm`；G1（未命名檔 stat）、G2（分塊失敗）、G3（還原的編碼）、G5（TypeError）要修，G4（舊 daemon 裸 404）留給第 1 期不覆蓋改名。
+  打包驗證：`pdx test --adhoc -- pnpm exec electron-vite build`，靜態伺服器＋`playwright cli` 開 New File，能打字、除 daemon 外沒有對外請求；主分塊 6.92 MB 不變。修完要重跑一次，並移開 Monaco 分塊驗證只有該窗格失敗、放回後重試成功。
