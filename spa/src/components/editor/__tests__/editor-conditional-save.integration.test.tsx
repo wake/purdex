@@ -95,6 +95,7 @@ describe.each<DiskMode>(['new', 'plain'])('save over a disk that moved on (%s)',
     await save()
     expect(buf()).toMatchObject({ isDirty: false, savedContent: MINE })
     expect(banner()).toBeNull()
+    if (mode === 'plain') expect(disk.writes, 'nothing left to send').toEqual([])
   })
 
   it('the file is gone: it is not created again, the banner says deleted', async () => {
@@ -114,6 +115,18 @@ describe.each<DiskMode>(['new', 'plain'])('save over a disk that moved on (%s)',
     if (mode === 'new') expect(disk.writes[0].expect).toEqual({ sha256: base.sha256 })
     expect(buf()).toMatchObject({ isDirty: false })
     expect(toast()?.message).toBeTruthy()
+  })
+})
+
+describe('a host that keeps refusing while the disk shows no change', () => {
+  it('is told after one more try, and there is no third', async () => {
+    const disk = await open('new')
+    disk.hooks.write = () => { throw Object.assign(new Error('changed'), { status: 409, fsCode: 'changed' }) }
+    await save()
+    expect(toast()?.message).toMatch(/just changed/)
+    expect(disk.count('writeWithMeta')).toBe(2)
+    expect(buf()).toMatchObject({ isDirty: true })
+    expect(banner()).toBeNull()
   })
 })
 

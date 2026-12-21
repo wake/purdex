@@ -33,6 +33,19 @@ describe('TiptapEditor external reload (real editor)', () => {
     await waitFor(() => expect(ed.getMarkdown().trim()).toBe('reloaded from disk'))
   })
 
+  it('after a reload from outside, the text it reported before is no longer its echo', async () => {
+    const props = { isActive: false, onSave: () => {}, onChange: () => {} }
+    const { rerender } = render(<TiptapEditor content="hello" {...props} />)
+    await waitFor(() => expect(editorOf()).toBeTruthy())
+    const ed = editorOf()!
+    act(() => { ed.chain().insertContentAt(6, '!').run() })
+    rerender(<TiptapEditor content="hello!" {...props} />)
+    rerender(<TiptapEditor content="reloaded" {...props} />)
+    await waitFor(() => expect(ed.getMarkdown().trim()).toBe('reloaded'))
+    rerender(<TiptapEditor content="hello!" {...props} />)
+    await waitFor(() => expect(ed.getMarkdown().trim()).toBe('hello!'))
+  })
+
   it('its own edit coming back in the shape the parent keeps is still its echo: the document is not set again under the cursor', async () => {
     render(<Kept initial={'hello world\n'} />)
     await waitFor(() => expect(editorOf()).toBeTruthy())

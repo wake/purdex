@@ -153,6 +153,17 @@ describe('useEditorConflictFlow', () => {
     expect(conflict()).toMatchObject({ kind: 'changed' })
   })
 
+  it('an overwrite whose answer was lost but which landed is recognised at the next look: what was typed since is unsaved, not a conflict', async () => {
+    const { disk, hook } = await setup()
+    disk.hooks.write = () => { disk.hooks.write = undefined; disk.set(P, 'mine'); throw Object.assign(new Error('no answer'), { fsCode: 'timeout' }) }
+    await act(async () => hook.result.current.overwrite())
+    expect(useUndoToast.getState().toast?.message).toBe('editor.save.failed')
+    act(() => useEditorStore.getState().updateContent(key, 'mine and more'))
+    await act(async () => { await reconcileWithDisk(key, SRC, P) })
+    expect(conflict()).toBeUndefined()
+    expect(buf()).toMatchObject({ savedContent: 'mine', content: 'mine and more', isDirty: true })
+  })
+
   it('while an overwrite is on its way no other answer is taken, and it is not sent twice', async () => {
     const { disk, hook } = await setup()
     let release!: () => void

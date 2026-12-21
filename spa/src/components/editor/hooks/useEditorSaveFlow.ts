@@ -144,7 +144,7 @@ export function useEditorSaveFlow({
   }, [paneId, popover, showSaveToast, source, t, untitled])
 
   const writeBuffer = useCallback(async (anchorRect: DOMRect | undefined, ctx: FileJobContext) => {
-    const { key, filePath } = ctx
+    const { key } = ctx
     const buf = useEditorStore.getState().buffers[key]
     // No buffer: the pane is showing the loading / load-error surface, so there
     // is no document and no save attempt to report.

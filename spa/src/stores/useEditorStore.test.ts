@@ -207,6 +207,16 @@ describe('useEditorStore', () => {
     expect(buf.savedContent).toBe('changed')
   })
 
+  it('what a save of unknown outcome sent is forgotten by the next save and by a reload', () => {
+    useEditorStore.getState().openBuffer('key1', 'hello', { language: 'typescript' })
+    useEditorStore.getState().setLastSent('key1', 'sent')
+    useEditorStore.getState().markSaved('key1')
+    expect(useEditorStore.getState().buffers['key1'].lastSent).toBeUndefined()
+    useEditorStore.getState().setLastSent('key1', 'sent')
+    useEditorStore.getState().reloadBuffer('key1', 'new')
+    expect(useEditorStore.getState().buffers['key1'].lastSent).toBeUndefined()
+  })
+
   it('closeBuffer removes the buffer', () => {
     useEditorStore.getState().openBuffer('key1', 'hello', { language: 'typescript' })
     useEditorStore.getState().closeBuffer('key1')
