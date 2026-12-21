@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,7 +16,19 @@ import (
 
 func setupTestModule(t *testing.T) (*FsModule, string) {
 	t.Helper()
-	return New(), t.TempDir()
+	m := New()
+	m.dataDir = t.TempDir()
+	return m, t.TempDir()
+}
+
+func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
+
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var b bytes.Buffer
+	log.SetOutput(&b)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	return &b
 }
 
 func postJSON(handler http.HandlerFunc, body interface{}) *httptest.ResponseRecorder {

@@ -1,8 +1,6 @@
 package fs
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"io/fs"
 	"os"
@@ -90,13 +88,6 @@ func landed(target string, fi os.FileInfo, data []byte) *writeResult {
 	return resultOf(fi, data)
 }
 
-// tempName is independent of the original name: a name near NAME_MAX would not fit a prefix and suffix.
-func tempName(target string) string {
-	var b [8]byte
-	rand.Read(b[:])
-	return filepath.Join(filepath.Dir(target), ".pdx-"+hex.EncodeToString(b[:]))
-}
-
 // sameFile reports errChanged unless the path still leads to the file recorded in fi, unmodified and with the same links.
 func sameFile(target string, fi os.FileInfo) error {
 	cur, err := os.Lstat(target)
@@ -154,7 +145,8 @@ func (m *FsModule) replaceAtomic(target string, f *os.File, fi os.FileInfo, data
 	if rec.nlink > 1 || !canReplace(target) {
 		return nil, errInPlace
 	}
-	tmpPath := tempName(target)
+	tmpPath, release := m.newTemp(target)
+	defer release()
 	tmp, err := m.tempLike(f, target, tmpPath, fi)
 	if err != nil {
 		return nil, err
@@ -214,7 +206,8 @@ func (m *FsModule) overwriteInPlace(target string, f *os.File, fi os.FileInfo, d
 }
 
 func (m *FsModule) createAtomic(target string, data []byte) (*writeResult, error) {
-	tmpPath := tempName(target)
+	tmpPath, release := m.newTemp(target)
+	defer release()
 	tmp, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return nil, err
@@ -296,7 +289,10 @@ func (m *FsModule) moveNoReplace(from, to string) error {
 		}
 		return errNoExclusiveMove
 	}
-	if os.Remove(from) != nil {
+	// another process may have put a new file at from since the link; removing that would lose it
+	a, aerr := os.Lstat(from)
+	b, berr := os.Lstat(to)
+	if aerr != nil || berr != nil || !os.SameFile(a, b) || os.Remove(from) != nil {
 		return errSourceLeft
 	}
 	return nil
