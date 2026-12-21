@@ -79,10 +79,10 @@ function AccountRow({ account, now }: { account: MergedAccount; now: number }) {
         onClick={() => setOpen((o) => !o)}
         className="flex w-full min-w-0 items-center gap-2 rounded px-1 py-1 text-xs cursor-pointer hover:bg-surface-hover"
       >
-        <UsageSegment testId="quota-row-ring" icon={icon} used={tight?.view.pct ?? null} ring="remaining" number="remaining" title={tip} />
+        <UsageSegment testId="quota-row-ring" icon={icon} used={tight?.view.pct ?? null} ring="remaining" number="remaining" title={tip} className="w-16" />
         <span className="min-w-0 flex-1 truncate text-left text-text-primary">{reading.label ?? providerName}</span>
-        {left && <span data-testid="quota-row-resets" className="shrink-0 tabular-nums text-text-secondary">{left}</span>}
         {multi && tight && <HostDot hostId={account.windows.find((w) => w.item === tight.window)!.hostId} />}
+        {left && <span data-testid="quota-row-resets" className="shrink-0 tabular-nums text-text-secondary">{left}</span>}
       </button>
       {open && (
         <div data-testid="quota-account-detail" className="flex flex-col gap-1 py-1 pl-6 pr-1 text-xs">
@@ -94,17 +94,17 @@ function AccountRow({ account, now }: { account: MergedAccount; now: number }) {
               <div key={`${item.kind}|${item.label ?? ''}|${item.minutes ?? 0}`} data-testid="quota-window" className="flex items-center gap-2">
                 <Ring used={view.pct} mode="remaining" />
                 <span className="min-w-0 flex-1 truncate text-text-secondary">{name}</span>
+                {multi && <HostDot hostId={hostId} />}
                 <span className="tabular-nums text-text-primary">{remainingPct(view.pct)}%</span>
                 <span className="w-12 shrink-0 text-right tabular-nums text-text-secondary">{resets}</span>
-                {multi && <HostDot hostId={hostId} />}
               </div>
             )
           })}
           {account.balances.map(({ item, hostId }) => (
             <div key={item.kind} data-testid="quota-balance" className="flex items-center gap-2">
               <span className="min-w-0 flex-1 truncate text-text-secondary">{t(`status.quota.balance.${item.kind}`)}</span>
-              <span className="tabular-nums text-text-primary">{balanceText(t, item)}</span>
               {multi && <HostDot hostId={hostId} />}
+              <span className="tabular-nums text-text-primary">{balanceText(t, item)}</span>
             </div>
           ))}
         </div>
@@ -128,7 +128,7 @@ export function QuotaPanel({ anchorRef, onClose }: { anchorRef: RefObject<HTMLEl
     [hosts, version, now],
   )
   return (
-    <FloatingPanel title={t('status.quota.panel_title')} anchorRef={anchorRef} onClose={onClose} placement="above" width={300} testId="quota-panel">
+    <FloatingPanel title={t('status.quota.panel_title')} anchorRef={anchorRef} onClose={onClose} placement="above" width={340} testId="quota-panel">
       <div className="flex flex-col gap-0.5">
         {accounts.map((a) => <AccountRow key={a.key} account={a} now={now} />)}
       </div>
