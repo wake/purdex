@@ -60,7 +60,7 @@ describe('EditorPane Live Mode edit', () => {
     renderEditorPane(pane, true)
     await waitFor(() => screen.getByTestId('tiptap-editor'))
     const { onChange } = tiptapPropsSpy.mock.calls.at(-1)![0] as { onChange: (md: string) => string | void }
-    let kept: string | void
+    let kept!: string | void
     act(() => { kept = onChange('# hi there') })
     expect(kept).toBe('# hi there\n')
     expect(useEditorStore.getState().buffers[getBufferKey('/notes/kept.md')].content).toBe('# hi there\n')
