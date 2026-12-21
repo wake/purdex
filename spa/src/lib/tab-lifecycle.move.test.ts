@@ -66,11 +66,14 @@ describe('moveTabOut', () => {
     expect(useTabStore.getState().tabs[tab.id]).toBeDefined()
   })
 
-  it('drafts not started, the send fails: the tab comes back', async () => {
+  it.each<[string, () => unknown]>([
+    ['is rejected', () => Promise.reject(new Error('gone'))],
+    ['throws', () => { throw new Error('gone') }],
+  ])('drafts not started, the send %s: the tab comes back', async (_how, send) => {
     handOver.mockReturnValue(undefined)
     seed(false)
     const tab = editorTab()
-    await expect(moveTabOut(tab.id, () => Promise.reject(new Error('gone')))).resolves.toBe(false)
+    await expect(moveTabOut(tab.id, send)).resolves.toBe(false)
     expect(useTabStore.getState().tabs[tab.id]).toEqual(tab)
     expect(takeBack).not.toHaveBeenCalled()
   })

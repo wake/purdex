@@ -95,13 +95,16 @@ describe('workspace move with unsaved text', () => {
     ['the drafts cannot be written', () => Promise.reject(new Error('full')), 0],
   ])('%s: the drafts are taken back, the workspace is here again with its tabs and shown, the buffer untouched', async (_what, hand, sends) => {
     vi.mocked(handOverEditorDrafts).mockImplementation(hand)
+    // another workspace with a tab of its own: what this window shows while the first is away
+    useTabStore.getState().addTab({ ...useTabStore.getState().tabs.lead, id: 'x' })
+    useWorkspaceStore.getState().addTabToWorkspace('w2', 'x')
     const mergeWorkspace = vi.fn().mockRejectedValue(new Error('x'))
     api({ mergeWorkspace })
     const { result } = renderHook(() => useWorkspaceWindowActions())
     await act(async () => { await result.current.handleWsMergeTo('w1', 'win-2') })
     expect(mergeWorkspace).toHaveBeenCalledTimes(sends)
     expect(takeBackEditorDrafts).toHaveBeenCalledWith([key])
-    expect(Object.keys(useTabStore.getState().tabs).sort()).toEqual(['lead', 'm'])
+    expect(Object.keys(useTabStore.getState().tabs).sort()).toEqual(['lead', 'm', 'x'])
     expect(useWorkspaceStore.getState().workspaces.find((w) => w.id === 'w1')?.tabs).toEqual(['lead', 'm'])
     expect(useWorkspaceStore.getState().activeWorkspaceId).toBe('w1')
     expect(useTabStore.getState().activeTabId).toBe('lead')
