@@ -97,7 +97,7 @@ Purdex 看得到 agent 每一步改了什麼，看不到「到現在為止總共
 
 所有 git 都走同一個執行函式：
 
-- `execstat.CommandContext`（tag `git.<用途>`），參數以陣列傳遞，不經 shell；呼叫端給的字串不會出現在任何 git 參數裡。
+- `execstat.CommandContext`（tag `git.<用途>`），參數以陣列傳遞，不經 shell；呼叫端給的字串不會出現在任何 git 參數裡。唯一帶路徑的指令是 §3.3 的 `ls-tree`：用的是 daemon 記下的、git 自己列出的路徑，放在 `--` 之後，並以 `GIT_LITERAL_PATHSPECS=1` 關掉 pathspec 語法。
 - 環境：`gitenv.Clean` 加 `GIT_OPTIONAL_LOCKS=0`（不寫 index）、`GIT_NO_LAZY_FETCH=1`（partial clone 不連網）、`LC_ALL=C`。
 - 固定參數：`--no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null`；`diff` 另加 `--no-ext-diff --no-textconv --no-color --no-relative --ignore-submodules=dirty`；`status` 另加 `--ignore-submodules=dirty`。
 - **repo 自帶的 filter 不執行**：先以 `git config --show-scope -z --get-regexp '^filter\.'` 找出 scope 是 `local` 或 `worktree` 的 filter 名稱，再以 `GIT_CONFIG_COUNT`／`KEY`／`VALUE` 把它們的 `clean`、`smudge`、`process` 設成空字串、`required` 設成 `false`。使用者自己全域設定的 filter（例如 LFS）照常：命令是主機的使用者寫的，repo 只能選用、不能定義；全部停掉會讓 LFS 檔案整批誤報成已修改。
