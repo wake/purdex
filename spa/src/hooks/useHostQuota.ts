@@ -11,6 +11,7 @@ import { useNexHostStore } from '../stores/useNexHostStore'
 const QUOTA_CAPABILITY = 'quota.v1'
 export const QUOTA_REFRESH_MS = 10 * 60 * 1000
 export const QUOTA_RETRY_MS = 60 * 1000
+export const QUOTA_TIMEOUT_MS = 20 * 1000
 
 // again: a request is on its way and another is owed after it (1 = plain, 2 = with ?refresh=1).
 interface Entry { key: string; readings: QuotaReading[] | null; at: number; stale: boolean; inflight: 'plain' | 'refresh' | null; again: 0 | 1 | 2; subs: Set<() => void>; timer: ReturnType<typeof setTimeout> | null }
@@ -35,31 +36,38 @@ function fire(hostId: string, e: Entry, refresh: boolean): void {
   const host = useHostStore.getState().hosts[hostId]
   if (!host) return
   const key = connectionKey(host)
-  let dropped = false
+  // The host was re-pointed or removed meanwhile: whatever comes of this request is another daemon's.
+  const moved = () => { const now = useHostStore.getState().hosts[hostId]; return !now || connectionKey(now) !== key }
   let failed = false
   e.key = key
   e.inflight = refresh ? 'refresh' : 'plain'
   e.stale = false
-  hostFetch(hostId, `/api/quota${refresh ? '?refresh=1' : ''}`)
+  const abort = new AbortController()
+  const timeout = setTimeout(() => abort.abort(), QUOTA_TIMEOUT_MS)
+  hostFetch(hostId, `/api/quota${refresh ? '?refresh=1' : ''}`, { signal: abort.signal })
     .then(async (res) => {
       if (res.status === 403 || res.status === 404) return { none: true as const }
       if (!res.ok) throw new Error(String(res.status))
       return { readings: parseReadings(await res.json()) }
     })
     .then((got) => {
-      const now = useHostStore.getState().hosts[hostId]
-      if (!now || connectionKey(now) !== key) { dropped = true; return } // the host was re-pointed: that answer is another daemon's
-      e.readings = 'none' in got ? null : got.readings
+      if (!moved()) e.readings = 'none' in got ? null : got.readings
     })
     .catch(() => { failed = true }) // keeps the old readings; no error surface
     .finally(() => {
+      clearTimeout(timeout)
       const again = e.again
+      const dropped = moved()
       e.inflight = null
       e.again = 0
       e.at = dropped ? 0 : failed ? Date.now() - QUOTA_REFRESH_MS + QUOTA_RETRY_MS : Date.now()
       emit(e)
-      if ((again || dropped) && e.subs.size > 0) fire(hostId, e, again === 2)
-      else arm(hostId, e)
+      const owed = again > 0 || dropped
+      if (owed && e.subs.size > 0 && (visible() || again === 2)) fire(hostId, e, again === 2)
+      else {
+        if (owed) e.stale = true // read when the page is shown, or by the next reader
+        arm(hostId, e)
+      }
     })
 }
 

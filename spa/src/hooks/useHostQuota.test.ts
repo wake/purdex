@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
-import { clearHostQuotaState, quotaChanged, subscribeHostQuota, useHostQuota, QUOTA_REFRESH_MS, QUOTA_RETRY_MS } from './useHostQuota'
+import { clearHostQuotaState, quotaChanged, subscribeHostQuota, useHostQuota, QUOTA_REFRESH_MS, QUOTA_RETRY_MS, QUOTA_TIMEOUT_MS } from './useHostQuota'
 import { useHostStore } from '../stores/useHostStore'
 import { useNexHostStore } from '../stores/useNexHostStore'
 import * as hostApi from '../lib/host-api'
@@ -163,5 +163,34 @@ describe('useHostQuota', () => {
     const { result } = renderHook(() => useHostQuota(H)); await flush()
     act(() => { setHost('9.9.9.9'); useHostStore.setState({ runtime: { [H]: { status: 'disconnected' } } } as never) })
     expect(result.current).toBeNull()
+  })
+
+  it('a request that is never answered is given up after 20 seconds, then tried again a minute later', async () => {
+    hostFetch.mockImplementationOnce((_h, _p, init) => new Promise((_r, reject) => { init!.signal!.addEventListener('abort', () => reject(new Error('aborted'))) }))
+    const { result } = renderHook(() => useHostQuota(H))
+    await act(async () => { await vi.advanceTimersByTimeAsync(QUOTA_TIMEOUT_MS + QUOTA_RETRY_MS - 1000) })
+    expect(hostFetch).toHaveBeenCalledTimes(1)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(hostFetch).toHaveBeenCalledTimes(2); expect(pct(result.current)).toBe(10)
+  })
+
+  it('a read owed while the page is hidden waits until it is shown', async () => {
+    let answer!: (r: Response) => void
+    hostFetch.mockImplementationOnce(() => new Promise((r) => { answer = r }))
+    renderHook(() => useHostQuota(H))
+    act(() => { setVisibility('hidden'); quotaChanged(H) })
+    answer(ok()); await flush()
+    expect(hostFetch).toHaveBeenCalledTimes(1)
+    act(() => setVisibility('visible')); await flush()
+    expect(hostFetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('a request to the old daemon that fails after the host was re-pointed does not hold up the new one', async () => {
+    let fail!: (e: Error) => void
+    hostFetch.mockImplementationOnce(() => new Promise((_r, reject) => { fail = reject }))
+    const { result } = renderHook(() => useHostQuota(H))
+    act(() => setHost('9.9.9.9'))
+    fail(new Error('gone')); await flush()
+    expect(hostFetch).toHaveBeenCalledTimes(2); expect(pct(result.current)).toBe(10)
   })
 })
