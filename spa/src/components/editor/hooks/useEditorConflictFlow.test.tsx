@@ -1,9 +1,12 @@
 import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useEditorConflictFlow } from './useEditorConflictFlow'
-import { useEditorStore } from '../../../stores/useEditorStore'
+import { useEditorStore, type EditorConflict } from '../../../stores/useEditorStore'
+import { usePlaceholderFilesStore } from '../../../stores/usePlaceholderFilesStore'
+import { useRecentFilesStore } from '../../../stores/useRecentFilesStore'
 import { useUndoToast } from '../../../stores/useUndoToast'
 import { reconcileWithDisk } from '../../../lib/editor-reconcile'
+import { enqueueFileJob } from '../../../lib/editor-file-queue'
 import { bufferKey } from '../../../lib/editor-buffer-key'
 import { createFakeDisk } from '../../../lib/__tests__/editor-fake-disk'
 
@@ -18,6 +21,7 @@ const P = '/w/a.txt'
 const key = bufferKey(SRC, P)
 const t = (k: string) => k
 const conflict = () => useEditorStore.getState().buffers[key]?.conflict
+const changed = () => conflict() as Extract<EditorConflict, { kind: 'changed' }>
 const buf = () => useEditorStore.getState().buffers[key]
 
 /** A dirty buffer whose file was then rewritten by someone else, settled by the real reconcile. */
@@ -35,15 +39,25 @@ async function setup(disk = createFakeDisk('new'), theirs = 'theirs') {
 beforeEach(() => {
   useEditorStore.getState().clearAllBuffers()
   useUndoToast.setState({ toast: null, notice: null })
+  useRecentFilesStore.getState().clear()
 })
 
 describe('useEditorConflictFlow', () => {
   it('reload takes the version the banner showed and does not read the disk again', async () => {
     const { disk, hook } = await setup()
     const reads = disk.count('readWithMeta')
+    const seen = changed().meta
     await act(async () => hook.result.current.reload())
     expect(buf()).toMatchObject({ content: 'theirs', isDirty: false, conflict: undefined })
+    expect(buf()?.lastStat, 'the baseline is the version that was loaded').toEqual(seen)
     expect(disk.count('readWithMeta')).toBe(reads)
+  })
+
+  it('with no copy of the disk version, reload and compare do nothing', async () => {
+    const { hook } = await setup()
+    act(() => useEditorStore.getState().setConflict(key, { ...changed(), disk: null }))
+    act(() => { hook.result.current.reload(); hook.result.current.toggleCompare() })
+    expect(buf()).toMatchObject({ content: 'mine', isDirty: true, conflict: { kind: 'changed', disk: null, comparing: false } })
   })
 
   it('keepMine dismisses and leaves the disk alone; compare toggles', async () => {
@@ -73,6 +87,51 @@ describe('useEditorConflictFlow', () => {
     expect(disk.text(P)).toBe('newer still')
     expect(conflict()).toMatchObject({ kind: 'changed', disk: { text: 'newer still' }, dismissed: false })
     expect(useUndoToast.getState().toast).toBeNull()
+  })
+
+  it('overwrite refused because the file is gone meanwhile: no write, no failure toast, the banner turns to deleted', async () => {
+    const { disk, hook } = await setup()
+    disk.remove(P)
+    await act(async () => hook.result.current.overwrite())
+    expect(disk.text(P), 'not recreated').toBeUndefined()
+    expect(conflict()).toMatchObject({ kind: 'deleted' })
+    expect(useUndoToast.getState().toast).toBeNull()
+  })
+
+  it('a conflict settled while the overwrite waited its turn is not written over', async () => {
+    const { disk, hook } = await setup()
+    let release!: () => void
+    const ahead = enqueueFileJob(key, P, () => new Promise<void>((r) => { release = r }))
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+    let asked!: Promise<unknown>
+    act(() => { asked = hook.result.current.overwrite() })
+    // what a look ahead in the line does when the disk turns out to be back at the baseline
+    act(() => useEditorStore.getState().setConflict(key, null))
+    await act(async () => { release(); await ahead; await asked })
+    expect(disk.writes).toEqual([])
+    expect(disk.text(P)).toBe('theirs')
+  })
+
+  it('a successful overwrite ends like a save: the file is no placeholder any more and is on the recent list', async () => {
+    const { hook } = await setup()
+    // the registry only keeps in-app paths, so what is checked is that it was told (as the reconcile test does)
+    const unregister = vi.spyOn(usePlaceholderFilesStore.getState(), 'unregister')
+    try {
+      await act(async () => hook.result.current.overwrite())
+      expect(unregister).toHaveBeenCalledWith(SRC, P)
+    } finally {
+      unregister.mockRestore()
+    }
+    expect(useRecentFilesStore.getState().files).toContainEqual(expect.objectContaining({ path: P, kind: 'editor' }))
+  })
+
+  it('with no backend the overwrite says so and the banner answers again', async () => {
+    const { hook } = await setup()
+    backendRef.current = undefined
+    await act(async () => hook.result.current.overwrite())
+    expect(useUndoToast.getState().toast?.message).toBe('editor.save.failed')
+    expect(conflict()).toMatchObject({ kind: 'changed' })
+    expect(conflict()?.writing).toBeFalsy()
   })
 
   it('overwrite of a deleted file recreates it; if someone created it first the banner turns to changed', async () => {
