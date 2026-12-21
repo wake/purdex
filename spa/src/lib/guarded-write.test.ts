@@ -99,5 +99,6 @@ describe('sameDisk', () => {
     expect(sameDisk({ mtime: 1, size: 1, stamp: 'b' }, { mtime: 1, size: 1 })).toBe(false)
     expect(sameDisk({ mtime: 1, size: 1 }, { mtime: 1, size: 1 })).toBe(true)
     expect(sameDisk({ mtime: 1, size: 1 }, { mtime: 2, size: 1 })).toBe(false)
+    expect(sameDisk({ mtime: 1, size: 1 }, { mtime: 1, size: 2 })).toBe(false)
   })
 })

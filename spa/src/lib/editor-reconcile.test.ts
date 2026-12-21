@@ -127,6 +127,13 @@ describe.each(['new', 'old', 'plain'] as const)('reconcileWithDisk (%s host)', (
     disk.failures.read = Object.assign(new Error('big'), { status: 413, fsCode: 'too_large' })
     await run()
     expect(buf()).toMatchObject({ content: 'base', conflict: { kind: 'changed', disk: null, meta: { size: 5 } } })
+    // that version is known by the stat alone: keep mine holds for it, and it is not asked for again
+    const c = buf().conflict!
+    store().setConflict(K, { ...c, dismissed: true } as typeof c)
+    const reads = disk.calls.filter((x) => x !== 'stat').length
+    await run()
+    expect(buf().conflict).toMatchObject({ dismissed: true })
+    expect(disk.calls.filter((x) => x !== 'stat').length).toBe(reads)
   })
 
   it('step 2: only a not-found answer means deleted, and the text stays', async () => {
