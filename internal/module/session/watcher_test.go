@@ -491,6 +491,9 @@ func TestPushPaths_StuckReadTimesOutThenFreshAndSnapshotSucceed(t *testing.T) {
 			assert.Empty(t, drainSessionFrames(t, sub), "a timed-out read pushes nothing")
 
 			fake.SetReadHook(nil)
+			// The short budget was only there to bound the hung read. What follows is a healthy read, and on a busy host
+			// one can take longer than 100 ms: it gets the budget it has in production.
+			mod.listTimeout = 0
 			v := getFresh(t, mux)
 			assert.Equal(t, uint64(1), v.Seq, "the timed-out push consumed no seq")
 
