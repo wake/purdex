@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
 import { DaemonBackend, createDaemonBackendForHost } from './fs-backend-daemon'
+import { supportsSafeWrite, type FsBackend, type SupportsSafeWrite } from './fs-backend'
 import { useHostStore } from '../stores/useHostStore'
 
 describe('DaemonBackend', () => {
@@ -281,5 +282,99 @@ describe('DaemonBackend error bodies', () => {
     expect(await backend.stat('/x').catch((e: unknown) => e)).toMatchObject({ message: 'bad gateway', status: 502, fsCode: undefined })
     testGlobal.fetch.mockResolvedValueOnce({ ok: false, status: 404, text: () => Promise.resolve('{"error":"no such file"}') })
     expect(await backend.stat('/x').catch((e: unknown) => e)).toMatchObject({ message: 'no such file', status: 404, fsCode: undefined })
+  })
+})
+
+describe('safe write capability', () => {
+  const testGlobal = globalThis as typeof globalThis & { fetch: ReturnType<typeof vi.fn> }
+  const backend = new DaemonBackend('http://localhost:7860', () => ({}))
+  const headers = (h: Record<string, string>) => ({ get: (k: string) => h[k] ?? null })
+  beforeEach(() => { vi.stubGlobal('fetch', vi.fn()) })
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  const serveFile = (readHeaders: Record<string, string>, statStamp = 's1') =>
+    testGlobal.fetch.mockImplementation(async (url: string) => url.endsWith('/stat')
+      ? { ok: true, json: async () => ({ size: 9, mtime: 1234, stamp: statStamp }) }
+      : { ok: true, headers: headers(readHeaders), arrayBuffer: async () => new TextEncoder().encode('abc').buffer })
+
+  it('readWithMeta stats first, then reads, and takes stamp and hash from the read', async () => {
+    serveFile({ 'X-Pdx-File-Sha256': 'aa', 'X-Pdx-File-Stamp': 's2' }, 's1')
+    const { bytes, meta } = await backend.readWithMeta('/p/a.md')
+    expect(testGlobal.fetch.mock.calls.map((c) => c[0])).toEqual(['http://localhost:7860/api/fs/stat', 'http://localhost:7860/api/fs/read'])
+    expect(new TextDecoder().decode(bytes)).toBe('abc')
+    expect(meta).toEqual({ size: 3, mtime: 1234, stamp: 's2', sha256: 'aa' })
+  })
+
+  it('readWithMeta gives meta null for a daemon that sends no headers', async () => {
+    serveFile({})
+    expect((await backend.readWithMeta('/p/a.md')).meta).toBeNull()
+  })
+
+  it('readWithMeta passes the signal to both requests', async () => {
+    serveFile({ 'X-Pdx-File-Sha256': 'aa', 'X-Pdx-File-Stamp': 's1' })
+    const signal = new AbortController().signal
+    await backend.readWithMeta('/p/a.md', signal)
+    expect(testGlobal.fetch.mock.calls.map((c) => c[1].signal)).toEqual([signal, signal])
+  })
+
+  it('writeWithMeta returns the body of the response and sends expect and signal', async () => {
+    const body = { size: 3, mtime: 5, stamp: 's3', sha256: 'bb' }
+    testGlobal.fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => body })
+    const signal = new AbortController().signal
+    const meta = await backend.writeWithMeta('/p/a.md', new TextEncoder().encode('abc'), { expect: { sha256: 'aa' }, signal })
+    expect(meta).toEqual(body)
+    const init = testGlobal.fetch.mock.calls[0][1]
+    expect(JSON.parse(init.body)).toEqual({ path: '/p/a.md', content: btoa('abc'), expect: { sha256: 'aa' } })
+    expect(init.signal).toBe(signal)
+  })
+
+  it('writeWithMeta gives null for 204 and for a body that is not a file meta', async () => {
+    testGlobal.fetch.mockResolvedValueOnce({ ok: true, status: 204 })
+    expect(await backend.writeWithMeta('/p/a.md', new Uint8Array())).toBeNull()
+    testGlobal.fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ size: 'x' }) })
+    expect(await backend.writeWithMeta('/p/a.md', new Uint8Array())).toBeNull()
+    testGlobal.fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => { throw new SyntaxError('empty') } })
+    expect(await backend.writeWithMeta('/p/a.md', new Uint8Array())).toBeNull()
+  })
+
+  it('writeWithMeta keeps the changed code of a 409', async () => {
+    testGlobal.fetch.mockResolvedValueOnce({ ok: false, status: 409, text: async () => '{"error":"changed","code":"changed"}' })
+    expect(await backend.writeWithMeta('/p/a.md', new Uint8Array(), { expect: { missing: true } }).catch((e: unknown) => e)).toMatchObject({ fsCode: 'changed' })
+  })
+})
+
+describe('createDaemonBackendForHost safe write', () => {
+  const testGlobal = globalThis as typeof globalThis & { fetch: ReturnType<typeof vi.fn> }
+  beforeEach(() => {
+    useHostStore.setState({
+      hosts: { hostA: { id: 'hostA', name: 'A', ip: '10.0.0.1', port: 7860, order: 0 } },
+      hostOrder: ['hostA'],
+      activeHostId: 'hostA',
+    })
+    vi.stubGlobal('fetch', vi.fn())
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    useHostStore.getState().reset()
+  })
+
+  it('forwards both methods with the signal, to its own host', async () => {
+    testGlobal.fetch.mockResolvedValue({ ok: true, status: 204, json: async () => ({}), headers: { get: () => null }, arrayBuffer: async () => new ArrayBuffer(0) })
+    const backend = createDaemonBackendForHost('hostA') as FsBackend & SupportsSafeWrite
+    expect(supportsSafeWrite(backend)).toBe(true)
+    const signal = new AbortController().signal
+    await backend.readWithMeta('/p/a.md', signal)
+    await backend.writeWithMeta('/p/a.md', new Uint8Array(), { signal })
+    expect(testGlobal.fetch.mock.calls.map((c) => c[0])).toEqual([
+      'http://10.0.0.1:7860/api/fs/stat', 'http://10.0.0.1:7860/api/fs/read', 'http://10.0.0.1:7860/api/fs/write',
+    ])
+    expect(testGlobal.fetch.mock.calls.map((c) => c[1].signal)).toEqual([signal, signal, signal])
+  })
+
+  it('fails once its host is gone', async () => {
+    const backend = createDaemonBackendForHost('hostB') as FsBackend & SupportsSafeWrite
+    await expect(backend.readWithMeta('/p/a.md')).rejects.toThrow('no longer configured')
+    await expect(backend.writeWithMeta('/p/a.md', new Uint8Array())).rejects.toThrow('no longer configured')
+    expect(testGlobal.fetch).not.toHaveBeenCalled()
   })
 })
