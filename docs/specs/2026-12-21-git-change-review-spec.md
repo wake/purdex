@@ -80,8 +80,8 @@ Purdex 看得到 agent 每一步改了什麼，看不到「到現在為止總共
 
 - `kind`：`text`｜`binary`｜`too_large`｜`submodule`。非 `text` 時兩側都不帶內容。某一側不存在（新增、刪除）時是空字串；清單上的狀態已經說明是哪一種。
 - **只給最近一次 status 列出的檔案**：daemon 記住每個 `(root, scope)` 最近一次 status 的結果（`rev`、每個檔案的舊路徑、舊模式、舊 oid；只在記憶體，最多 16 份）。請求的 `root`、`scope`、`rev`、`path` 必須對得上其中一筆，否則 `stale_rev`，App 重抓 status。所以沒有變更的檔案、被忽略的 `.env`、`.git/config`、任意歷史版本都讀不到，改名的舊路徑也由 daemon 決定，不由呼叫端給。
-- 原始側：用記下的 oid 跑一次 `git cat-file --batch`，先讀標頭裡的大小再決定要不要讀內容。舊模式或新模式是 `160000` → `submodule`。
-- 修改側：從工作目錄讀。以 `os.Root` 開檔，任何上層元件是 symlink 就視為不存在；檔案本身是 symlink 時內容是它的目標字串（git 的表示法）；只讀一般檔案，開檔帶 `O_NONBLOCK`，大小在同一個 fd 上檢查。
+- 原始側：用記下的 oid 先跑 `git cat-file -s` 看大小，再決定要不要用 `git cat-file blob` 讀內容。衝突檔的內容剛好等於比較基準時 `git diff` 不列它，沒有 oid，改用 `git ls-tree` 查。舊模式或新模式是 `160000` → `submodule`。
+- 修改側：從工作目錄讀。不存在是空字串；讀不到（例如權限不足）是錯誤，不當成空的。以 `os.Root` 開檔，任何上層元件是 symlink 就視為不存在；檔案本身是 symlink 時內容是它的目標字串（git 的表示法）；只讀一般檔案，開檔帶 `O_NONBLOCK`，大小在同一個 fd 上檢查。
 - 降級：任一側超過 2 MiB → `too_large`（先看大小，不先讀內容）；前 8,000 bytes 有 NUL，或不是有效的 UTF-8 → `binary`。
 - `root` 必須等於目前查到的 toplevel，否則 `root_changed`（agent 換了 worktree，App 重抓狀態）。
 
@@ -104,7 +104,7 @@ Purdex 看得到 agent 每一步改了什麼，看不到「到現在為止總共
 - 每個請求從取得名額起算共 10 秒，涵蓋它的所有 git 行程，不依賴客戶端斷線；stdout 上限 8 MiB，超過就停掉行程（status 視為截斷）。stderr 只進 daemon log 的前 500 bytes，不進回應。
 - 全模組同時最多 2 個請求在跑 git，排隊最多 5 秒，超過回 `busy`。相同的 `(工作目錄, scope)` status 請求正在跑時共用同一個結果，等的人不占名額；鍵不用 root，因為取得 root 就要先跑 git、先占名額（同一個 repo 不同子目錄的兩個對話因此各跑各的）。
 
-一次 status 是 5～7 個行程、一次 file 是 3 個行程。**daemon 自己不輪詢、不監看檔案**，只在 App 來問的時候跑（§4.3）。
+一次 status 是 5～7 個行程、一次 file 是 4 個行程（遇到上面說的衝突檔多一個）。**daemon 自己不輪詢、不監看檔案**，只在 App 來問的時候跑（§4.3）。
 
 ### 3.6 錯誤
 
