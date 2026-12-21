@@ -49,7 +49,13 @@ export async function guardedSave({ source, ctx, paneId, t, expected, resend }: 
       }
       await reconcileCore(source, ctx.key, ctx.filePath)
       const now = store().buffers[ctx.key]
-      if (!resend || attempt > 0 || !now || now.modelId !== buf.modelId || now.conflict || !now.isDirty) return
+      // Gone, replaced, in conflict or clean: the banner says it, or the disk already has this text.
+      if (!now || now.modelId !== buf.modelId || now.conflict || !now.isDirty) return
+      if (!resend || attempt > 0) {
+        // The host refused and the disk gives no reason: say so.
+        toast('editor.save.failed', { reason: fsErrorText(err, t) })
+        return
+      }
       buf = now
     }
   }

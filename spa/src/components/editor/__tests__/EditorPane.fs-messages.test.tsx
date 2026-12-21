@@ -50,7 +50,7 @@ describe('what the user is told when the host refuses', () => {
     ['timeout', 'The host did not respond, so it is unclear whether this finished.'],
   ])('a save refused with %s says so and stays dirty', async (code, text) => {
     const backend = await mountDirty()
-    backend.write.mockRejectedValueOnce(refused(code))
+    backend.write.mockRejectedValue(refused(code))
     await act(async () => { await press() })
     expect(toast()).toContain(text)
     expect(useEditorStore.getState().buffers[getBufferKey(PATH)].isDirty).toBe(true)
