@@ -44,6 +44,7 @@ import (
 	poolmod "github.com/wake/purdex/internal/module/pool"
 	profilesmod "github.com/wake/purdex/internal/module/profiles"
 	pushmod "github.com/wake/purdex/internal/module/push"
+	quotamod "github.com/wake/purdex/internal/module/quota"
 	readsmod "github.com/wake/purdex/internal/module/reads"
 	resourcesmod "github.com/wake/purdex/internal/module/resources"
 	"github.com/wake/purdex/internal/module/session"
@@ -540,6 +541,11 @@ func registerServeModules(c *core.Core, meta *store.MetaStore, agentEvents *stor
 	// notify (the groups the App writes back for the notification title, notify-title spec §3.2) is always mounted: one small file, it
 	// soft-fails like devices, and the title is the Mac's too, so it does not wait for APNs. The agent module's labeler asks it.
 	c.AddModule(notifymod.New())
+
+	// quota (the usage windows Claude Code's statusLine carries, quota spec §8 phase 1) is always mounted: one small file, and it
+	// soft-fails like notify. The agent module hands it each statusline post through the registry.
+	home, _ := os.UserHomeDir()
+	c.AddModule(quotamod.New(home))
 
 	// dialogue (what was said in every Claude Code session, as plain-text files, spec 2026-11-01-session-dialogue-log) is always
 	// mounted: one small db, and it soft-fails like the workbook. It reads the agent's turn ends and the conversation's turns.

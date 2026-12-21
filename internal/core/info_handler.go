@@ -142,6 +142,9 @@ func (c *Core) capabilityList() []string {
 	if c.moduleReady("notify") {
 		out = append(out, "notify.group_labels.v1") // PUT /api/notify/group-labels {device, labels:[{root_session_id, group}]}: the App writes the task-group names of the sessions on this host (a whole set per device; 413 too_many_labels over 2000; admin token only, a device token is 403); the notification title shows the group when no team has one; only while the notify module runs
 	}
+	if c.moduleReady("quota") {
+		out = append(out, "quota.v1") // GET /api/quota {readings:[...]} (any token) and the quota.changed event with the same body: the usage windows of the account Claude Code is logged in as; only while the quota module runs
+	}
 	if c.moduleReady("fleet") {
 		out = append(out, "fleet.v1") // GET /api/fleet, GET /api/fleet/ssh-aliases, the opt-in fleet.changed push (?fleet=v1)
 	}

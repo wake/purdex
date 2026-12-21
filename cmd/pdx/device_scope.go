@@ -26,6 +26,7 @@ var deviceAllowed = map[string]bool{
 	"GET /api/pool/facts/series":                true, // the same history cut down to what a chart draws (capability pool.series.v1)
 	// the watcher's wake settings (capability watch.wake_settings.v1): a phone reads them, the PUT is the admin's
 	"GET /api/watch/wake-settings": true,
+	"GET /api/quota":               true, // usage readings (capability quota.v1); no secrets in them
 	// the pool's jobs (wwd spec §10), read-only like the hosts: the list, one job, its log. A phone sees the same job fields (task, args,
 	// summary, log) as the Mac App; both are the user's own devices (spec §11).
 	"GET /api/pool/jobs":          true,
