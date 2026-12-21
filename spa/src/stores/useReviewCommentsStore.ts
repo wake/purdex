@@ -48,7 +48,7 @@ function validComment(v: unknown): v is ReviewComment {
 export const useReviewCommentsStore = create<ReviewCommentsState>()(
   persist(
     (set, get) => {
-      /** Read storage again, change one conversation's list, write: all in one tick, so another window's write is never overwritten. */
+      /** Read storage again, change one conversation's list, write, in one tick: memory that has not heard of another window's write does not undo it. Two writes in the same instant still can. */
       const mutate = (sid: string, fn: (list: ReviewComment[]) => ReviewComment[]): void => {
         void useReviewCommentsStore.persist.rehydrate() // localStorage: synchronous
         const byConversation = { ...get().byConversation }
@@ -105,7 +105,9 @@ export const useReviewCommentsStore = create<ReviewCommentsState>()(
         const now = Date.now()
         for (const [sid, v] of Object.entries(raw as Record<string, unknown>)) {
           const e = v as Partial<ConversationComments> | null
-          if (!e || typeof e !== 'object' || !Number.isFinite(e.touchedAt) || now - (e.touchedAt as number) > KEEP_MS || !Array.isArray(e.comments)) continue
+          if (!e || typeof e !== 'object' || !Number.isFinite(e.touchedAt) || !Array.isArray(e.comments)) continue
+          // old ones go when the app loads, not while this window has them on screen
+          if (now - (e.touchedAt as number) > KEEP_MS && !Object.hasOwn(current.byConversation, sid)) continue
           const comments = e.comments.filter(validComment)
           if (comments.length > 0) byConversation[sid] = { touchedAt: e.touchedAt as number, comments }
         }

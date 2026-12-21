@@ -120,6 +120,18 @@ describe('persistence', () => {
   })
 })
 
+describe('a conversation in use past 30 days', () => {
+  it('keeps a draft this window has open: the first key after a month does not delete it', () => {
+    const id = st().open(S, 'a.go', 3, 'x')
+    st().setDraft(S, id, 'half')
+    const m = stored()
+    m[S].touchedAt = Date.now() - 31 * 86_400_000
+    localStorage.setItem(STORAGE_KEYS.REVIEW_COMMENTS, JSON.stringify({ state: { byConversation: m }, version: 0 }))
+    st().setDraft(S, id, 'half a')
+    expect(list()[0].draft).toBe('half a')
+  })
+})
+
 describe('two windows', () => {
   /** The other window writes storage; this window's memory has not heard yet. */
   const otherWindowWrites = (mutate: (m: Record<string, { comments: Array<Record<string, unknown>> }>) => void) => {

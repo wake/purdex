@@ -5,6 +5,7 @@ import { draftKey } from '../conversations/draft-memory'
 import type { SendOutcome, SendPort } from '../conversations/send'
 import { useReviewCommentsStore } from '../../stores/useReviewCommentsStore'
 import { STORAGE_KEYS } from '../storage'
+import { FakeLockManager, navigatorWithLocks } from '../storage/__tests__/fake-web-locks'
 import { reviewWritesInFlight, sendReview, subscribeReviewSend, useReviewSend } from './send-review'
 
 const SID = 's1', HOST = 'h', PANE = 'p1'
@@ -46,7 +47,7 @@ beforeEach(() => {
   calls = []
 })
 
-afterEach(() => { vi.restoreAllMocks() })
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
 
 describe('one send', () => {
   it('writes sentAt before it submits, asks for the same conversation, and marks every comment of the message', async () => {
@@ -220,6 +221,44 @@ describe('changes while it is sending', () => {
     calls[1].answer(ok)
     await p
     expect(list().every((c) => typeof c.sentAt === 'number')).toBe(true)
+  })
+})
+
+describe('two windows sending at once', () => {
+  it('the check and the mark are one step under the cross-window lock: what the other window took is not sent again', async () => {
+    const [a] = comments(1)
+    bind()
+    const locks = new FakeLockManager()
+    vi.stubGlobal('navigator', navigatorWithLocks(locks))
+    // the other window is inside the lock: it has checked, and marks before it leaves
+    let leave!: () => void
+    void locks.request(`purdex-review-send:${SID}`, {}, () => new Promise<void>((r) => { leave = r }))
+    const p = start()
+    await flush()
+    expect(calls).toHaveLength(0)
+    const m = JSON.parse(localStorage.getItem(STORAGE_KEYS.REVIEW_COMMENTS)!)
+    m.state.byConversation[SID].comments[0].sentAt = 9
+    localStorage.setItem(STORAGE_KEYS.REVIEW_COMMENTS, JSON.stringify(m))
+    leave()
+    await p
+    expect(calls).toHaveLength(0)
+    expect(sentAtInStorage(a)).toBe(9)
+  })
+
+  it('a lock never granted: nothing is sent, and it says busy', async () => {
+    comments(1)
+    bind()
+    const locks = new FakeLockManager()
+    vi.stubGlobal('navigator', navigatorWithLocks(locks))
+    void locks.request(`purdex-review-send:${SID}`, {}, () => new Promise<void>(() => {}))
+    vi.useFakeTimers()
+    const p = start()
+    await vi.advanceTimersByTimeAsync(5_000)
+    await p
+    vi.useRealTimers()
+    expect(calls).toHaveLength(0)
+    expect(list()[0].sentAt).toBeUndefined()
+    expect(renderHook(() => useReviewSend(SID)).result.current.note?.outcome).toEqual({ kind: 'busy' })
   })
 })
 

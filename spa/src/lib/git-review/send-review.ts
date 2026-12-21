@@ -6,6 +6,7 @@ import { useReviewCommentsStore, type ReviewComment } from '../../stores/useRevi
 import { adapterOf } from '../conversations/deck-adapter'
 import { draftKey } from '../conversations/draft-memory'
 import { mayHaveRun, newClientMsgId, type SendOutcome } from '../conversations/send'
+import { withNamedLock } from '../storage/world-lock'
 import { buildBatches } from './review-message'
 
 export interface ReviewSendNote { outcome: SendOutcome }
@@ -66,17 +67,23 @@ export async function sendReview({ paneKey, hostId, sessionId, lineOf }: SendRev
     const bodyOf = new Map(todo.map((c) => [c.id, c.body]))
     const batches = buildBatches(todo.map((c) => ({ id: c.id, path: c.path, line: lineOf(c), lineText: c.lineText, body: c.body })))
     for (const batch of batches) {
+      const at = Date.now()
+      // The check and the mark are one step for every window: two that press at once cannot both take a comment.
+      const claim = await withNamedLock<'mine' | 'changed' | SendOutcome>(`purdex-review-send:${sessionId}`, () => {
+        const now = new Map(read().map((c) => [c.id, c]))
+        // changed, deleted, opened for editing, or sent by another window since the batches were made: what is left stays unsent
+        if (batch.ids.some((id) => { const c = now.get(id); return !c || !pending(c) || c.body !== bodyOf.get(id) })) return 'changed'
+        try { store.getState().markSent(sessionId, batch.ids, at) } catch { // storage is full: without the mark it could be sent twice
+          read()
+          return { kind: 'rejected', status: 0, code: 'storage' }
+        }
+        return 'mine'
+      }, () => ({ kind: 'busy' }))
+      if (claim === 'changed') return
+      if (claim !== 'mine') return stop(claim)
       // The key names the conversation, and a pane that moves on to another one drops it. Read each time: a remounted tab binds a new adapter.
       const adapter = adapterOf(key)
-      if (!adapter) return
-      const now = new Map(read().map((c) => [c.id, c]))
-      // changed, deleted, opened for editing, or sent by another window since the batches were made: what is left stays unsent
-      if (batch.ids.some((id) => { const c = now.get(id); return !c || !pending(c) || c.body !== bodyOf.get(id) })) return
-      const at = Date.now()
-      try { store.getState().markSent(sessionId, batch.ids, at) } catch { // storage is full: without the mark it could be sent twice
-        read()
-        return stop({ kind: 'rejected', status: 0, code: 'storage' })
-      }
+      if (!adapter) { store.getState().unmarkSent(sessionId, batch.ids, at); return }
       let outcome: SendOutcome
       try { outcome = await adapter.port().submit(batch.text, newClientMsgId(), { sameSession: true }) } catch { outcome = { kind: 'network' } }
       if (mayHaveRun(outcome)) return stop(outcome)
