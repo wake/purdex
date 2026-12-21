@@ -371,6 +371,26 @@ describe('deleteStorageEntries — recursive folder delete + descendant-aware gu
     await expect(real.stat('/buffer/x.md')).rejects.toThrow()
   })
 
+  it('unsaved edits no pane shows any more are asked about, and go with the file', async () => {
+    await real.write('/buffer/dir/x.md', enc('XX'))
+    useTabStore.setState({ tabs: {}, tabOrder: [], activeTabId: null, visitHistory: [] })
+    const key = 'inapp:/buffer/dir/x.md'
+    const other = 'inapp:/buffer/dir2/x.md'
+    const buf = makeEditorBuffer({ content: 'unsaved', savedContent: 'XX', isDirty: true })
+    useEditorStore.setState({ buffers: { [key]: buf, [other]: buf }, paneStates: {} })
+    const confirmSpy = vi.fn((_message?: string) => false)
+    window.confirm = confirmSpy
+
+    expect(await deleteStorageEntries(['/buffer/dir'], t)).toEqual({ status: 'cancelled' })
+    expect(confirmSpy.mock.calls[0][0]).toContain('delete_dirty_confirm')
+    expect(useEditorStore.getState().buffers[key]).toBe(buf)
+
+    confirmSpy.mockReturnValue(true)
+    expect(await deleteStorageEntries(['/buffer/dir'], t)).toEqual({ status: 'deleted' })
+    expect(useEditorStore.getState().buffers[key]).toBeUndefined()
+    expect(useEditorStore.getState().buffers[other]).toBe(buf)
+  })
+
   it('T5-4b: file delete open in a LOCKED tab is refused (regression)', async () => {
     await real.write('/buffer/x.md', enc('XX'))
     useTabStore.setState({

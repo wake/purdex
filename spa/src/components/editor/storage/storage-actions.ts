@@ -20,7 +20,7 @@ import { getFsBackend, supportsCreateUnique, supportsMkdirUnique } from '../../.
 import { createUniqueInAppFile } from '../../../lib/inapp-namer'
 import { triggerDownload } from '../../../lib/download-file'
 import { isQuotaError } from '../../../lib/quota'
-import { bufferKey } from '../../../lib/editor-buffer-key'
+import { bufferKey, inAppPathOf } from '../../../lib/editor-buffer-key'
 import { scanPaneTree } from '../../../lib/pane-tree'
 import { isFilePaneContent } from '../../../lib/pane-utils'
 import { useEditorStore } from '../../../stores/useEditorStore'
@@ -678,11 +678,10 @@ export async function deleteStorageEntries(
   }
 
   // F5: dirty-specific confirm wins over generic.
-  const dirtyHits = openPanes.filter(([, pane]) => {
-    const content = pane.content
-    if (content.kind !== 'editor') return false
-    const key = bufferKey(content.source, content.filePath)
-    return useEditorStore.getState().buffers[key]?.isDirty === true
+  // Read from the buffers, not the panes: unsaved edits outlive the last pane that showed them.
+  const dirtyHits = Object.entries(useEditorStore.getState().buffers).flatMap(([key, buffer]) => {
+    const path = inAppPathOf(key)
+    return buffer.isDirty && path !== null && isAffectedByTargets(path, deletable) ? [{ key, path }] : []
   })
 
   if (dirtyHits.length > 0) {
@@ -719,6 +718,8 @@ export async function deleteStorageEntries(
         .then((s) => s.isDirectory)
         .catch(() => false)
       await backend.delete(path, isDir)
+      // A buffer left behind would reappear in a new file of the same name.
+      for (const hit of dirtyHits) if (isAffectedByTargets(hit.path, [path])) useEditorStore.getState().closeBuffer(hit.key)
       // T3.2: drop the deleted path (and, for a folder, its descendants — the
       // store applies the same prefix rule) from Recent. Placed AFTER the delete
       // so a mid-loop failure never evicts an entry whose file is still there.
