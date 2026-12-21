@@ -86,7 +86,8 @@ function mockModule(overrides?: Partial<HookModule>): HookModule {
 }
 
 function waitForLoaded() {
-  return waitFor(() => expect(screen.getByRole('button', { name: /Install/i })).toBeInTheDocument())
+  // The buttons are drawn while loading too, only disabled.
+  return waitFor(() => expect(screen.queryByText('Loading...')).not.toBeInTheDocument())
 }
 
 beforeEach(() => {
@@ -192,6 +193,13 @@ describe('HookModuleCard', () => {
     render(<HookModuleCard module={mod} hostId={HOST_ID} refreshKey={0} />)
     await waitForLoaded()
     expect(screen.getByRole('button', { name: /Remove/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Install/i })).not.toBeDisabled()
+  })
+
+  it('waitForLoaded waits for the status, not for buttons that are drawn while loading', async () => {
+    const mod = mockModule({ fetchStatus: () => new Promise((resolve) => setTimeout(() => resolve(NOT_INSTALLED), 30)) })
+    render(<HookModuleCard module={mod} hostId={HOST_ID} refreshKey={0} />)
+    await waitForLoaded()
     expect(screen.getByRole('button', { name: /Install/i })).not.toBeDisabled()
   })
 
