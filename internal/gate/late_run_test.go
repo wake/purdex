@@ -44,6 +44,17 @@ func runPackaging(g *Gate, dir string) <-chan runResult {
 
 func lightHeld(g *Gate) []Holder { return g.pool(g.Config(), ClassLight).Held() }
 
+// recorded says the record of every holder is complete: a slot is locked, and so counted, a moment before its record is written, and
+// a late one names the command's pid only in the record that follows its placeholder.
+func recorded(held []Holder) bool {
+	for _, h := range held {
+		if h.NoRecord || h.Late && h.PGID <= 1 {
+			return false
+		}
+	}
+	return true
+}
+
 func lastDecision(t *testing.T, g *Gate) map[string]any {
 	t.Helper()
 	recs := readDecisions(t, g)
@@ -62,7 +73,7 @@ func TestPackaging_StartsAtOnceThenTakesALateSlot(t *testing.T) {
 	assert.Empty(t, lightHeld(g), "no slot at its start: it is never held back")
 	assert.Equal(t, 0, g.StatusWith(HoldersOrphaned).WaitLight)
 
-	eventually(t, "the late slot", func() bool { return len(lightHeld(g)) == 1 })
+	eventually(t, "the late slot", func() bool { held := lightHeld(g); return len(held) == 1 && recorded(held) })
 	h := lightHeld(g)[0]
 	assert.True(t, h.Late)
 	assert.False(t, h.Over)
@@ -117,7 +128,7 @@ func TestPackaging_AFullPoolIsGoneOverNotStopped(t *testing.T) {
 	dir := t.TempDir()
 	fakeTool(t, dir, "")
 	done := runPackaging(g, dir)
-	eventually(t, "the late slot over the pool", func() bool { return len(lightHeld(g)) == 2 })
+	eventually(t, "the late slot over the pool", func() bool { held := lightHeld(g); return len(held) == 2 && recorded(held) })
 	var over *Holder
 	for _, h := range lightHeld(g) {
 		if h.Over {
