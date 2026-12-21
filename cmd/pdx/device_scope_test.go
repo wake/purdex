@@ -116,7 +116,8 @@ func TestDeviceScope_RealDaemonRoutes(t *testing.T) {
 	// A path that is not canonical is redirected by the outer mux before any handler: never served, never allowed through.
 	assert.Equal(t, http.StatusTemporaryRedirect, callWith(t, c, "GET", "/api/info/../config", tok, nil).Code)
 	for _, r := range []struct{ method, path string }{
-		{"GET", "/api/config"}, {"PUT", "/api/config"}, {"POST", "/api/daemon/restart"},
+		{"GET", "/api/config"}, {"PUT", "/api/config"}, {"GET", "/api/quota"}, // the readings carry the account email as label; no phone screen reads them yet (admin only)
+		{"POST", "/api/daemon/restart"},
 		{"PUT", "/api/hostconfig/projects"}, {"GET", "/api/fleet/ssh-aliases"}, {"POST", "/api/fleet/probe-check"}, {"POST", "/api/fleet"}, {"PUT", "/api/hostconfig/probe-hosts"}, {"PUT", "/api/hostconfig/fleet"}, {"POST", "/api/hostconfig/check-path"},
 		{"GET", "/api/sessions"}, {"DELETE", "/api/sessions/x"}, {"PATCH", "/api/sessions/x"}, {"GET", "/api/sessions/x/home"},
 		{"POST", "/api/profiles"}, {"DELETE", "/api/profiles/p_0123456789ab"},
