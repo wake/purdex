@@ -8,6 +8,7 @@ import type { PanelTurn } from '../../lib/conversations/panel-resolve'
 import { useChangesRefresh } from '../../hooks/useChangesRefresh'
 import { ChangeRow } from './ChangeRow'
 import { errorKey } from './error-text'
+import { WorktreeMenu } from './WorktreeMenu'
 import { FileDiff } from './FileDiff'
 
 interface Props {
@@ -38,7 +39,7 @@ export function ChangesPanel({ paneKey, binding, visible, status, turns }: Props
   return (
     <div data-testid="changes-panel" className="space-y-2">
       <div className="flex items-center gap-2 text-xs">
-        <span className="min-w-0 flex-1 truncate text-text-primary">{shown ? shown.branch || shown.rev.slice(0, 8) : ''}</span>
+        {shown ? <WorktreeMenu hostId={hostId} sessionId={sessionId} label={shown.branch || shown.rev.slice(0, 8)} /> : <span className="flex-1" />}
         {state?.base && (
           <div className="flex shrink-0 overflow-hidden rounded border border-border-subtle">{seg('uncommitted', t('changes.uncommitted'))}{seg('base', state.base)}</div>
         )}
