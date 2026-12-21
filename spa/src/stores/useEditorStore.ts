@@ -6,7 +6,7 @@ import type { UntitledDocumentState } from '../types/tab'
 export type EditorMode = 'raw' | 'wysiwyg'
 export type EditorLanguageSource = 'extension' | 'template' | 'manual'
 export type EditorEol = 'lf' | 'crlf'
-export type EditorEncoding = 'utf8'
+export type EditorEncoding = 'utf8' | 'utf8-bom'
 
 export interface EditorBufferMetadata {
   language: string
