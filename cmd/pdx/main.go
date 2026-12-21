@@ -31,6 +31,7 @@ import (
 	fleetmod "github.com/wake/purdex/internal/module/fleet"
 	fsmod "github.com/wake/purdex/internal/module/fs"
 	gatemod "github.com/wake/purdex/internal/module/gate"
+	gitmod "github.com/wake/purdex/internal/module/git"
 	hostconfigmod "github.com/wake/purdex/internal/module/hostconfig"
 	hosttransfermod "github.com/wake/purdex/internal/module/hosttransfer"
 	jobnotifymod "github.com/wake/purdex/internal/module/jobnotify"
@@ -494,6 +495,7 @@ func registerServeModules(c *core.Core, meta *store.MetaStore, agentEvents *stor
 		convMod.WithIndex(meta.Conversations())
 	}
 	c.AddModule(convMod)
+	c.AddModule(gitmod.New()) // what the conversation's agent changed: git status and worktrees of its directory
 	c.AddModule(profilesmod.New())
 	c.AddModule(hostconfigmod.New())
 	c.AddModule(hosttransfermod.New())
