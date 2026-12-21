@@ -118,26 +118,33 @@ func (g *Gemini) Credential(context.Context) (Cred, error) {
 		g.minted.token = ""
 	}
 	now := g.Now()
-	token, extra := c.Access, map[string]string(nil)
-	if ms, ok := grokNum(c.Expiry); c.Access == "" || (ok && !now.Add(geminiMargin).Before(time.UnixMilli(int64(ms)))) {
+	ms, dated := grokNum(c.Expiry)
+	token, extra, stale := c.Access, map[string]string(nil), false
+	// The file's token is used while it has a minute left. One with no date that can be read is used only when there is nothing to swap
+	// it for: the server decides.
+	if c.Access == "" || (dated && !now.Add(geminiMargin).Before(time.UnixMilli(int64(ms)))) || (!dated && c.Refresh != "") {
 		token = g.minted.token
 		if token == "" || !now.Add(geminiMargin).Before(g.minted.expires) {
 			if c.Refresh == "" {
-				return expired(c.Access)
-			}
-			if g.client[0] == "" {
-				id, secret, ok := g.FindClient()
-				if !ok {
-					return expired(c.Refresh) // the CLI renews it on its next run
+				token, stale = c.Access, true
+			} else {
+				token, extra = c.Refresh, map[string]string{"refresh": "1"}
+				if g.client[0] == "" {
+					if id, secret, ok := g.FindClient(); ok {
+						g.client = [2]string{id, secret}
+					} else {
+						stale = true // the CLI renews the file on its next run, and the client is looked for again
+					}
 				}
-				g.client = [2]string{id, secret}
 			}
-			token, extra = c.Refresh, map[string]string{"refresh": "1"}
 		}
 	}
 	after, err := g.Account()
 	if err != nil || after.AccountID != before.AccountID {
 		return Cred{}, errors.New("quota: the gemini login changed while reading it")
+	}
+	if stale { // said only of the account that was checked
+		return expired(token)
 	}
 	return newCred(token, after, "", extra), nil
 }

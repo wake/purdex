@@ -84,7 +84,7 @@ spec：`docs/specs/2026-12-21-quota-and-accounts-spec.md` §2（憑證規則）�
 
 1. 找 `gemini`：`exec.LookPath`，再試 `/opt/homebrew/bin`、`/usr/local/bin`、`<home>/.local/bin`、`<home>/.nvm/versions/node/*/bin`（daemon 的 PATH 不含 nvm）。每個候選都 `EvalSymlinks`。
 2. 從實際檔案往上最多 8 層，找 `package.json` 的 `name` 是 `@google/gemini-cli` 的目錄。
-3. 依序看：`node_modules/@google/gemini-cli-core/dist/src/code_assist/oauth2.js`、同層的 `../gemini-cli-core/dist/src/code_assist/oauth2.js`、`bundle/*.js`。兩個常數要在同一個檔案；單檔超過 32 MiB 跳過。
+3. 依序看：`node_modules/@google/gemini-cli-core/dist/src/code_assist/oauth2.js`、同層的 `../gemini-cli-core/dist/src/code_assist/oauth2.js`、`bundle/*.js`。兩個常數要在同一個檔案；單檔超過 32 MiB 跳過。同一個檔案裡同一個常數出現不同的值（兩組 client）就跳過這個檔。`package.json` 上限 1 MiB。讀檔一律只開一次、不是一般檔就不讀（不等 pipe）。
 4. 候選清單以參數注入，測試不碰真的 PATH 與家目錄。
 
 client 不是使用者的秘密（每份安裝都一樣），但同樣不寫 log、不寫進 repo 與測試；測試用假值。
@@ -96,7 +96,7 @@ client 不是使用者的秘密（每份安裝都一樣），但同樣不寫 log
 - 識別：`google_accounts.json` 的 `active` 轉小寫 → `AccountKey("gemini", email)`，`Label` 用原文；沒有這個檔或沒有 `active` 用 `host:` 退路。帳號檔壞掉回一般錯誤，不能悄悄換成另一個帳號識別。
 - `Account()`：憑證檔不存在，或兩個權杖都沒有：`ErrNoLogin`。憑證檔是 10 秒內才寫的：一般錯誤，下一輪再看。登入時帳號檔比憑證檔晚寫，這時讀到的 email 可能是前一個帳號；現有規則持續 30 秒讀不到才標記，所以畫面不會閃。
 - `Credential`：不連網。讀權杖前後各讀一次帳號，不同就回錯誤（與 Claude 相同）。
-  - 檔案裡的權杖還有 60 秒以上：用它，指紋取它自己。
+  - 檔案裡的權杖還有 60 秒以上：用它，指紋取它自己。`expiry_date` 缺少或讀不成數字時：有 `refresh_token` 就照下面去換，沒有就照用（由伺服器決定）。
   - 否則記憶體裡有同一個 `refresh_token` 換來、尚未過期的：用它，指紋取它自己。
   - 都沒有而需要換：指紋取 `refresh_token`，`Fetch` 再換。沒有 `refresh_token` 或找不到 OAuth client → `expired(refresh_token，沒有就 access_token)`，也就是 `login_stale`（daemon 換不了，等使用者跑一次 CLI）。找到的 client 留在記憶體；沒找到就下次再找（有人在看時最快 5 分鐘一次）。
 - `Fetch`，任何一步失敗就結束這一輪：

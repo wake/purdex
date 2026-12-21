@@ -214,3 +214,77 @@ func TestGeminiCredentialChoices(t *testing.T) {
 	assert.NotErrorIs(t, err, ErrExpired)
 	assert.NotErrorIs(t, err, ErrNoLogin)
 }
+
+// A file token with no date that can be read, and the account check on the two stale endings (#4077 R2).
+func TestGeminiCredentialUndatedAndStale(t *testing.T) {
+	ctx := context.Background()
+	const acct = `{"active":"u@example.com"}`
+
+	// no readable date: with a refresh token the daemon swaps instead of trusting the file's token; with none the server decides
+	for name, date := range map[string]string{"none": "", "null": `,"expiry_date":null`, "a word": `,"expiry_date":"soon"`, "an object": `,"expiry_date":{}`} {
+		e := gemEnv(t, `{"access_token":"acc","refresh_token":"ref"`+date+`}`, acct, nil)
+		cred, err := e.g.Credential(ctx)
+		require.NoError(t, err, name)
+		assert.Equal(t, "ref", cred.Token, name)
+		assert.Equal(t, fingerprint("ref"), cred.Fingerprint, name)
+		assert.Equal(t, "1", cred.extra["refresh"], name)
+		assert.Equal(t, 1, e.finds, name)
+
+		e = gemEnv(t, `{"access_token":"acc"`+date+`}`, acct, nil)
+		cred, err = e.g.Credential(ctx)
+		require.NoError(t, err, name)
+		assert.Equal(t, "acc", cred.Token, name)
+		assert.Nil(t, cred.extra, name)
+	}
+
+	// the account changing while a stale login is read: neither ending says "stale" of an account it did not check
+	swap := func(e *gem) {
+		writeFile(t, filepath.Join(e.g.Home, ".gemini", "google_accounts.json"), `{"active":"other@example.com"}`)
+	}
+	e := gemEnv(t, creds("acc", "", time.Now().Add(-time.Hour)), acct, nil) // nothing to swap with
+	looks := 0
+	e.g.Now = func() time.Time {
+		if looks++; looks == 2 { // the first look at the clock is before the account is first named
+			swap(e)
+		}
+		return e.clk
+	}
+	_, err := e.g.Credential(ctx)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrExpired)
+
+	e = gemEnv(t, creds("acc", "ref", time.Now().Add(-time.Hour)), acct, nil) // a refresh token, no client
+	e.g.FindClient = func() (string, string, bool) { swap(e); return "", "", false }
+	_, err = e.g.Credential(ctx)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrExpired)
+}
+
+// A token the daemon swapped for earlier is used while it lasts, and only for the refresh token it came from. Fetch is what puts one there.
+func TestGeminiCredentialMinted(t *testing.T) {
+	ctx := context.Background()
+	e := gemEnv(t, creds("acc", "ref", time.Now().Add(-time.Hour)), `{"active":"u@example.com"}`, nil)
+	e.g.minted.refresh, e.g.minted.token, e.g.minted.expires = "ref", "minted", e.clk.Add(2*time.Minute)
+	cred, err := e.g.Credential(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "minted", cred.Token)
+	assert.Equal(t, fingerprint("minted"), cred.Fingerprint)
+	assert.Nil(t, cred.extra)
+	assert.Zero(t, e.finds)
+
+	// under a minute left: swapped again
+	e.g.minted.expires = e.clk.Add(30 * time.Second)
+	cred, err = e.g.Credential(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "ref", cred.Token)
+
+	// another login's refresh token: the token swapped for the last one is dropped, not handed out
+	e.g.minted.expires = e.clk.Add(time.Hour)
+	writeFile(t, e.credPath, creds("acc", "ref-2", time.Now().Add(-time.Hour)))
+	old := time.Now().Add(-time.Minute)
+	require.NoError(t, os.Chtimes(e.credPath, old, old))
+	cred, err = e.g.Credential(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "ref-2", cred.Token)
+	assert.Empty(t, e.g.minted.token)
+}
