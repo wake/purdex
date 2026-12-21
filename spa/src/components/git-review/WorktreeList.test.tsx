@@ -15,7 +15,7 @@ const t = (k: string) => useI18nStore.getState().t(k)
 const wt = (o: Partial<GitWorktree>): GitWorktree => ({ path: '/w/x', branch: 'x', current: false, locked: false, changed: 0, ...o })
 const trigger = () => screen.getByRole('button', { name: 'feat' })
 const list = () => screen.queryByRole('list', { name: t('changes.worktrees') })
-const panel = (sid = 's', visible = true) => <ChangesPanel paneKey="p" binding={conversationBinding('h', sid)} visible={visible} status="idle" turns={[]} />
+const panel = (sid = 's', visible = true) => <ChangesPanel paneKey="p" binding={conversationBinding('h', sid)} visible={visible} status="idle" turns={[]} capabilities={undefined} />
 
 type Call = { signal?: AbortSignal; ok: (l: GitWorktree[]) => void; fail: (e: unknown) => void }
 let calls: Call[]

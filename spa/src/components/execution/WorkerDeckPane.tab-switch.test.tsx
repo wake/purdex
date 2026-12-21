@@ -24,6 +24,7 @@ import { clearAllAdapters } from '../../lib/conversations/deck-adapter'
 import { clearAllWorkerLeases } from '../../lib/conversations/worker-adapter'
 import { clearAllDrafts } from '../../lib/conversations/draft-memory'
 import { clearAllChanges } from '../../lib/git-review/changes-memory'
+import { useReviewCommentsStore } from '../../stores/useReviewCommentsStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import * as api from '../../lib/nex/nex-api'
 import * as lease from '../../hooks/useExecutionLease'
@@ -61,7 +62,7 @@ const realEnsure = useNexHostStore.getState().ensure
 
 beforeEach(() => {
   clearHostQuotaState()
-  cleanup(); clearAllChanges(); gitStatus.mockReset().mockReturnValue(new Promise(() => {})); clearModuleRegistry(); clearAllPanels(); clearAllSendQueues(); clearAllAdapters(); clearAllWorkerLeases(); clearAllDrafts(); clearAllWorkerDrafts(); clearAllPermissionCards()
+  cleanup(); clearAllChanges(); localStorage.removeItem('purdex-review-comments'); useReviewCommentsStore.setState({ byConversation: {} }); gitStatus.mockReset().mockReturnValue(new Promise(() => {})); clearModuleRegistry(); clearAllPanels(); clearAllSendQueues(); clearAllAdapters(); clearAllWorkerLeases(); clearAllDrafts(); clearAllWorkerDrafts(); clearAllPermissionCards()
   vi.mocked(api.sendMessage).mockReset().mockResolvedValue({} as never)
   registerModule({ id: 'nex', name: 'Nex', panes: [{ kind: 'execution', component: DeckRenderer }] })
   registerModule({ id: 'dashboard', name: 'Dashboard', panes: [{ kind: 'dashboard', component: Other }] })
@@ -258,6 +259,24 @@ describe('the changes panel of a worker', () => {
     gitStatus.mockReturnValue(new Promise(() => {}))
     rerender(<TabContent activeTab={execTab} allTabs={all} />)
     expect(screen.getByTestId('monaco-diff')).toHaveTextContent('new line')
+  })
+
+  it('a comment typed half way (its card open) is still typed, and the card still open, after the reader switches away and back', async () => {
+    gitStatus.mockResolvedValue(status)
+    const store = useReviewCommentsStore.getState()
+    // a file that is not in the list: its card is drawn by the panel itself, so this needs no editor
+    const id = store.open(SID, 'elsewhere.go', 4, 'x := 1')
+    const { rerender } = render(<TabContent activeTab={execTab} allTabs={all} />)
+    fireEvent.click(screen.getByRole('button', { name: label() }))
+    const card = await screen.findByRole('textbox', { name: useI18nStore.getState().t('changes.comment.placeholder') })
+    fireEvent.change(card, { target: { value: 'half typed' } })
+
+    rerender(<TabContent activeTab={dashTab} allTabs={all} />)
+    expect(screen.queryByTestId('changes-panel')).toBeNull()
+    rerender(<TabContent activeTab={execTab} allTabs={all} />)
+    const back = await screen.findByRole('textbox', { name: useI18nStore.getState().t('changes.comment.placeholder') })
+    expect((back as HTMLTextAreaElement).value).toBe('half typed')
+    expect(useReviewCommentsStore.getState().byConversation[SID].comments.find((c) => c.id === id)?.draft).toBe('half typed')
   })
 
   it('a tab kept mounted in the background asks nothing and drops its request; coming back asks once', () => {
