@@ -1,6 +1,6 @@
 // EditorPane — a file that is not UTF-8 text (or is over the read limit) gets the
 // UnsupportedFileView instead of a buffer: read-only open and download.
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createBackend,
@@ -12,6 +12,7 @@ import {
 } from './editor-pane-harness'
 import { getFsBackendMock, monacoPropsSpy } from './editor-pane-mocks'
 import { useEditorStore } from '../../../stores/useEditorStore'
+import { EditorPane } from '../EditorPane'
 
 const triggerDownload = vi.hoisted(() => vi.fn())
 vi.mock('../../../lib/download-file', () => ({ triggerDownload }))
@@ -45,9 +46,10 @@ function setup(readImpl?: (...args: unknown[]) => Promise<Uint8Array>) {
   backend.stat.mockResolvedValue({ isFile: true, isDirectory: false, size: 2048, mtime: 1 })
   getFsBackendMock.mockReturnValue(backend)
   registerTabPane(pane)
-  renderEditorPane(pane)
+  view = renderEditorPane(pane)
   return backend
 }
+let view: ReturnType<typeof renderEditorPane>
 const openBtn = () => screen.getByTestId('unsupported-open-read-only')
 const downloadBtn = () => screen.getByTestId('unsupported-download')
 
@@ -118,6 +120,20 @@ describe('EditorPane unsupported file', () => {
     backend.read.mockRejectedValue(Object.assign(new Error('gone'), { fsCode: 'not_found' }))
     fireEvent.click(openBtn())
     await waitFor(() => expect(screen.getByTestId('unsupported-error')).toHaveTextContent(/not found|exist/i))
+    expect(useEditorStore.getState().buffers[getBufferKey(PATH)]).toBeUndefined()
+  })
+
+  it.each([
+    ['closed', () => view.unmount()],
+    ['moved to another file', () => view.rerender(<EditorPane pane={createPane('/work/other.docx')} isActive />)],
+  ])('leaves no read-only buffer behind when the pane was %s during the read', async (_name, leave) => {
+    const backend = setup()
+    await screen.findByTestId('unsupported-file')
+    let finish!: (bytes: Uint8Array) => void
+    backend.read.mockImplementationOnce(() => new Promise<Uint8Array>((r) => { finish = r }))
+    fireEvent.click(openBtn())
+    leave()
+    await act(async () => { finish(BINARY) })
     expect(useEditorStore.getState().buffers[getBufferKey(PATH)]).toBeUndefined()
   })
 })

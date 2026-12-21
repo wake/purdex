@@ -132,10 +132,19 @@ export function useEditorPaneLoadState({
     setLoadAttempt((attempt) => attempt + 1)
   }, [])
 
+  // The key this mounted pane shows right now; null once it is gone.
+  const shownKeyRef = useRef<string | null>(null)
+  useEffect(() => {
+    shownKeyRef.current = key
+    return () => { shownKeyRef.current = null }
+  }, [key])
+
   const openReadOnly = useCallback(async () => {
     const backend = getFsBackend(source)
     if (!backend) throw new Error(tRef.current('editor.load_error.no_backend'))
     const data = await backend.read(filePath, undefined, { head: true })
+    // Closed or moved to another file meanwhile: an ownerless read-only buffer would keep the file read-only on its next open.
+    if (shownKeyRef.current !== key) return
     useEditorStore.getState().openBuffer(key, decodeLossy(data), { ...createMetadata(source, filePath, untitled), readOnly: true })
   }, [filePath, key, source, untitled])
 
