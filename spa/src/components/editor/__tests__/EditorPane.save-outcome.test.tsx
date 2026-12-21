@@ -94,6 +94,19 @@ describe('EditorPane — untitled first save', () => {
     expect(useEditorStore.getState().buffers[TARGET_KEY]).toBeUndefined()
   })
 
+  it.each([
+    ['403', () => Object.assign(new Error('denied'), { status: 403, fsCode: 'permission_denied' })],
+    ['a network failure', () => new TypeError('Failed to fetch')],
+  ])('does not write when the pre-write stat fails with %s', async (_name, makeError) => {
+    statMock.mockRejectedValue(makeError())
+    renderEditorPane(makeUntitledPane())
+
+    await saveUntitledAs('report.md')
+
+    expect(writeMock).not.toHaveBeenCalled()
+    expect(useEditorStore.getState().buffers[UNTITLED_KEY]).toBeTruthy()
+  })
+
   it('reports saved even when the post-write stat fails (the bytes did land)', async () => {
     // The write succeeds; every stat fails (host just went away / flaky link).
     // The file IS on disk, so the save must not be reported as a failure.

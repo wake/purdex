@@ -11,6 +11,7 @@ import { usePlaceholderFilesStore } from '../../../stores/usePlaceholderFilesSto
 import { getFsBackend } from '../../../lib/fs-backend'
 import { bufferKey } from '../../../lib/editor-buffer-key'
 import { recordRecentFile } from '../../../lib/recent-files/record-recent-file'
+import { isNotFoundError } from '../../../lib/file-open/open-file'
 import { fsErrorText } from '../../../lib/fs-error'
 import { encodeText } from '../../../lib/editor-text'
 import { createMetadata, untitledStoragePath, untitledSuggestedName } from '../../../lib/editor-language'
@@ -120,8 +121,12 @@ export function useEditorSaveFlow({
       await backend.stat(nextPath)
       popover.setWarning(t('fs.error.exists'))
       return
-    } catch {
-      // Missing target is the expected, writable case.
+    } catch (error) {
+      // Only "not found" means the name is free; any other failure must not end in a blind overwrite.
+      if (!isNotFoundError(error)) {
+        popover.setWarning(fsErrorText(error, t))
+        return
+      }
     }
 
     // The WRITE decides the outcome — see `readStatAfterWrite`.
