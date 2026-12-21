@@ -254,3 +254,32 @@ func TestParseDiff_CutAnywhereKeepsOnlyCompleteRecords(t *testing.T) {
 		}
 	}
 }
+
+// A path taken out of the index but still in the tree is "deleted" to git diff and "untracked" to ls-files: one row, not two.
+func TestStatus_RemovedFromIndexIsOneRow(t *testing.T) {
+	d := newRepo(t)
+	write(t, d, "a", "1\n")
+	commitAll(t, d, "x")
+	gitIn(t, d, "rm", "-q", "--cached", "a")
+	write(t, d, "a", "1\n2\n")
+	st := mustStatus(t, d, "uncommitted")
+	require.Len(t, st.Files, 1)
+	assert.Equal(t, "modified", st.Files[0].Status)
+	assert.Nil(t, st.Files[0].Added, "the counts of the deletion are not the file's")
+}
+
+func TestStatus_ConflictInAPathWithANewline(t *testing.T) {
+	d, name := newRepo(t), "a\nb"
+	write(t, d, name, "0\n")
+	commitAll(t, d, "base")
+	gitIn(t, d, "checkout", "-q", "-b", "side")
+	write(t, d, name, "side\n")
+	commitAll(t, d, "side")
+	gitIn(t, d, "checkout", "-q", "main")
+	write(t, d, name, "main\n")
+	commitAll(t, d, "main")
+	require.Error(t, mergeFails(d))
+	st := mustStatus(t, d, "uncommitted")
+	require.Len(t, st.Files, 1)
+	assert.Equal(t, "conflicted", st.Files[0].Status)
+}

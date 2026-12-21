@@ -51,8 +51,8 @@ func parseDiff(out []byte) []*file {
 			if n == 2 {
 				f.OldPath = toks[i+1]
 			}
-			st := map[byte]string{'M': "modified", 'T': "modified", 'A': "added", 'D': "deleted", 'R': "renamed", 'U': "conflicted"}[meta[4][0]]
-			if f.Status != "conflicted" && st != "" {
+			st := map[byte]string{'M': "modified", 'T': "modified", 'A': "added", 'D': "deleted", 'R': "renamed"}[meta[4][0]]
+			if st != "" {
 				f.Status = st
 			}
 			f.oldMode, f.newMode, f.oldOID = strings.TrimPrefix(meta[0], ":"), meta[1], meta[2]

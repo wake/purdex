@@ -18,7 +18,7 @@ const (
 	maxUntrackedAll = 16 << 20
 )
 
-var unmergedRe = regexp.MustCompile(`^[0-7]{6} [0-9a-f]+ [123]\t(.+)$`)
+var unmergedRe = regexp.MustCompile(`(?s)^[0-7]{6} [0-9a-f]+ [123]\t(.+)$`)
 
 var errNoBase = errors.New("git: no base")
 
@@ -128,6 +128,10 @@ func (r runner) status(ctx context.Context, rp *repo, scope string) (*Status, er
 				st.Files = append(st.Files, f)
 			}
 		} else if p != "" && !strings.HasSuffix(p, "/") { // a trailing slash is an embedded repo
+			if f := byPath[p]; f != nil { // out of the index, still in the tree: git diff called it deleted
+				f.Status, f.Added, f.Removed = "modified", nil, nil
+				continue
+			}
 			st.Files = append(st.Files, &file{Path: p, Status: "untracked"})
 		}
 	}
