@@ -185,7 +185,7 @@ export interface FileMeta { size: number; mtime: number; stamp: string; sha256?:
 export type WriteExpect = { sha256: string } | { missing: true }
 export interface SupportsSafeWrite {
   readWithMeta(path: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; meta: FileMeta | null }>  // null：舊 daemon
-  writeIfUnchanged(path: string, bytes: Uint8Array, expect: WriteExpect, signal?: AbortSignal): Promise<FileMeta>  // 409 → FileConflictError
+  writeWithMeta(path: string, bytes: Uint8Array, opts?: { expect?: WriteExpect; signal?: AbortSignal }): Promise<FileMeta | null>  // null：舊 daemon；不符 expect 時錯誤帶 fsCode `changed`／`missing`
 }
 ```
 
