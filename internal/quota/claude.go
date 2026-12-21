@@ -43,18 +43,13 @@ func (c *Claude) Credential(ctx context.Context) (Cred, error) {
 	}
 	usable, reasons := c.reader.Read(ctx)
 	if len(usable) == 0 {
-		for _, e := range reasons {
-			if errors.Is(e, hostcred.ErrExpired) {
-				return Cred{}, ErrExpired
-			}
-		}
-		return Cred{}, ErrNoLogin
+		return Cred{}, unusable(reasons)
 	}
 	best := usable[0]
-	for _, u := range usable[1:] {
-		if u.ExpiresAt > best.ExpiresAt {
-			best = u
-		}
+	// shortcut: two different tokens may belong to two accounts and nothing on disk says whose is whose, so there is no reading while
+	// both are valid; ask /api/oauth/profile for each if a host turns out to live in that state.
+	if len(usable) > 1 && usable[1].AccessToken != best.AccessToken {
+		return Cred{}, errors.New("quota: two claude logins, cannot tell whose is whose")
 	}
 	after, err := c.Account()
 	if err != nil || after.AccountID != before.AccountID {
@@ -72,6 +67,22 @@ func (c *Claude) Credential(ctx context.Context) (Cred, error) {
 		plan = "max_" + m[1]
 	}
 	return newCred(best.AccessToken, after, plan, nil), nil
+}
+
+// unusable says why neither the file nor the keychain gave a login: expired or none only when that is certain. A keychain that is
+// locked or did not answer (hostcred reports it without ErrKeychainItemNotFound) may hold a good login.
+func unusable(reasons map[hostcred.Source]error) error {
+	file, chain := reasons[hostcred.SourceFile], reasons[hostcred.SourceKeychain]
+	absent := errors.Is(chain, hostcred.ErrKeychainItemNotFound) || errors.Is(chain, hostcred.ErrNoKeychainRunner)
+	switch {
+	case errors.Is(chain, hostcred.ErrNoCredential) && !absent:
+		return errors.New("quota: cannot read the keychain")
+	case errors.Is(file, hostcred.ErrExpired) || errors.Is(chain, hostcred.ErrExpired):
+		return ErrExpired
+	case absent && errors.Is(file, hostcred.ErrNoCredential):
+		return ErrNoLogin
+	}
+	return errors.New("quota: cannot read the claude login")
 }
 
 func (c *Claude) Fetch(ctx context.Context, cred Cred) (Reading, error) {
@@ -152,7 +163,7 @@ func firstNonNil(v ...*float64) *float64 {
 	return nil
 }
 
-// epochMillis reads an ISO time, epoch seconds or epoch milliseconds (above 1e10); anything else is 0.
+// epochMillis reads an ISO time, epoch seconds or epoch milliseconds (above 1e10); anything else, or a time past year 5000, is 0.
 func epochMillis(raw json.RawMessage) int64 {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
@@ -162,7 +173,7 @@ func epochMillis(raw json.RawMessage) int64 {
 		return 0
 	}
 	var f float64
-	if json.Unmarshal(raw, &f) != nil || f <= 0 {
+	if json.Unmarshal(raw, &f) != nil || f <= 0 || f > 1e14 {
 		return 0
 	}
 	if f > 1e10 {

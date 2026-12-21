@@ -79,11 +79,16 @@ func TestRetryAfterFormats(t *testing.T) {
 		assert.LessOrEqual(t, he.RetryAfter, c.max, c.header)
 		srv.Close()
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(429) }))
-	defer srv.Close()
-	var he *HTTPError
-	require.ErrorAs(t, get(t, NewClient(), srv.URL, &struct{}{}), &he)
-	assert.False(t, he.HasRetryAfter)
+	for _, h := range []string{"", "soon", "120.0", "-1", "999999999999999999999"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Retry-After", h)
+			w.WriteHeader(429)
+		}))
+		var he *HTTPError
+		require.ErrorAs(t, get(t, NewClient(), srv.URL, &struct{}{}), &he)
+		assert.False(t, he.HasRetryAfter, "%q says nothing", h)
+		srv.Close()
+	}
 }
 
 func TestGetJSONBodyLimitAndErrorText(t *testing.T) {

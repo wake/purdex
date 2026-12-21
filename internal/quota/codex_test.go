@@ -113,6 +113,14 @@ func TestCodexMeasuredShape(t *testing.T) {
 }
 
 func TestCodexTwoWindowsCreditsAndMonthly(t *testing.T) {
+	odd, _, _ := codexFetch(t, `{"plan_type":7,"credits":{"has_credits":"yes"},"spend_control":[],
+		"rate_limit":{"primary_window":{"used_percent":10,"limit_window_seconds":18000,"reset_at":1766900000000},
+		"secondary_window":{"used_percent":20,"limit_window_seconds":604800,"reset_at":9223372036854775807}}}`)
+	require.Len(t, odd.Windows, 2, "a field of another type only loses itself")
+	assert.Equal(t, int64(1766900000000), odd.Windows[0].ResetsAt, "milliseconds stay milliseconds")
+	assert.Zero(t, odd.Windows[1].ResetsAt, "an impossible time is no time")
+	assert.Empty(t, odd.Balances)
+
 	over, _, _ := codexFetch(t, `{"rate_limit":{"primary_window":{"used_percent":101,"limit_window_seconds":18000}}}`)
 	require.Len(t, over.Windows, 1, "over the limit is full, not absent")
 	assert.Equal(t, 100.0, over.Windows[0].PercentUsed)

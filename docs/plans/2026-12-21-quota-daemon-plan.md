@@ -113,7 +113,7 @@ func getJSON(ctx context.Context, client *http.Client, req *http.Request, out an
 
 - 帳號：`ClaudeIdentity`（與 statusLine 同一個函式）。`Credential` 在讀權杖之前與之後各取一次帳號，不同就回錯誤（這輪跳過）：登入時兩個檔不是同時換的。測試：同一份 `.claude.json` 經 statusLine 與 OAuth 得到同一個 `account_id`。
 - 憑證：`hostcred.Reader{Path: <configDir>/.credentials.json, Service: hostcred.DefaultKeychainService, KeychainRun: 注入}`。
-  可用憑證不只一份時取 `ExpiresAt` 較晚的；全部不可用時，任一原因是過期 → `ErrExpired`，否則 `ErrNoLogin`。
+  兩份可用憑證的權杖不同時，分不出是誰的 → 回錯誤、這輪跳過（不記到別人名下）。全部不可用時：鑰匙圈鎖住或沒回應 → 一般錯誤；任一份過期 → `ErrExpired`；兩邊都確定沒有 → `ErrNoLogin`；其他（半寫的檔案等）→ 一般錯誤。
   方案由 `Raw` 的 `claudeAiOauth.subscriptionType`；`rateLimitTier` 符合 `max_(\d+x)$` 時寫成 `max_20x` 這種。
   只有模組在正式組裝時傳入 `hostcred.RunSecurity`；測試沒傳就是沒有鑰匙圈。
 - 請求：`GET /api/oauth/usage`，標頭 `Authorization`、`anthropic-beta: oauth-2025-04-20`、`User-Agent` 用 `usageapi.DefaultUserAgent`。

@@ -37,7 +37,7 @@ type Source interface {
 type HTTPError struct {
 	Status        int
 	RetryAfter    time.Duration // capped at 24 hours
-	HasRetryAfter bool
+	HasRetryAfter bool          // the header was there and valid
 }
 
 func (e *HTTPError) Error() string { return "http " + strconv.Itoa(e.Status) }
@@ -82,9 +82,7 @@ func getJSON(ctx context.Context, client *http.Client, req *http.Request, out an
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		he := &HTTPError{Status: resp.StatusCode}
-		if h := resp.Header.Get("Retry-After"); h != "" {
-			he.RetryAfter, he.HasRetryAfter = parseRetryAfter(h, time.Now()), true
-		}
+		he.RetryAfter, he.HasRetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
 		return he
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
@@ -100,14 +98,16 @@ func getJSON(ctx context.Context, client *http.Client, req *http.Request, out an
 	return nil
 }
 
-func parseRetryAfter(h string, now time.Time) time.Duration {
-	var d time.Duration
-	if s, err := strconv.ParseInt(h, 10, 64); err == nil {
-		d = time.Duration(min(s, int64(maxRetryAfter/time.Second))) * time.Second
-	} else if t, err := http.ParseTime(h); err == nil {
-		d = t.Sub(now)
+// parseRetryAfter reads seconds or an HTTP date (a past one is 0); false when the header is absent or says neither.
+func parseRetryAfter(h string, now time.Time) (time.Duration, bool) {
+	if s, err := strconv.ParseInt(h, 10, 64); err == nil && s >= 0 {
+		return time.Duration(min(s, int64(maxRetryAfter/time.Second))) * time.Second, true
 	}
-	return min(max(d, 0), maxRetryAfter)
+	t, err := http.ParseTime(h)
+	if err != nil {
+		return 0, false
+	}
+	return min(max(t.Sub(now), 0), maxRetryAfter), true
 }
 
 const (

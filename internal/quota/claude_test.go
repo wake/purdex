@@ -57,14 +57,43 @@ func TestClaudeCredentialStates(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNoLogin, "no keychain runner: no credential, never the real keychain")
 	writeFile(t, cf, `{"claudeAiOauth":{"accessToken":""}}`)
 	_, err = c.Credential(context.Background())
-	assert.ErrorIs(t, err, ErrNoLogin)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrNoLogin, "a file that cannot be read does not say that nobody is logged in")
+
+	c, home = claudeEnv(t, func(context.Context, string) ([]byte, error) { return nil, errors.New("locked") })
+	writeFile(t, filepath.Join(home, ".claude", ".credentials.json"), credDoc("t", time.Now().Add(-time.Hour), ""))
+	_, err = c.Credential(context.Background())
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrExpired, "the locked keychain may hold a good login")
+	require.NoError(t, os.Remove(filepath.Join(home, ".claude", ".credentials.json")))
+	_, err = c.Credential(context.Background())
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrNoLogin, "nor does a locked keychain")
 }
 
-func TestClaudeFreshestCredentialWins(t *testing.T) {
+func TestClaudeTwoDifferentTokensCannotBeToldApart(t *testing.T) {
+	c, home := claudeEnv(t, func(context.Context, string) ([]byte, error) {
+		return []byte(credDoc("keychain-token", time.Now().Add(5*time.Hour), "")), nil
+	})
+	cf := filepath.Join(home, ".claude", ".credentials.json")
+	writeFile(t, cf, credDoc("file-token", time.Now().Add(time.Hour), ""))
+	_, err := c.Credential(context.Background())
+	require.Error(t, err, "either may belong to another account")
+	assert.NotErrorIs(t, err, ErrNoLogin)
+	assert.NotContains(t, err.Error(), "token")
+
+	writeFile(t, cf, credDoc("keychain-token", time.Now().Add(time.Hour), ""))
+	cred, err := c.Credential(context.Background())
+	require.NoError(t, err, "the same token twice is one login")
+	assert.Equal(t, "keychain-token", cred.Token)
+}
+
+func TestClaudeKeychainCredential(t *testing.T) {
 	run := func(context.Context, string) ([]byte, error) {
 		return []byte(credDoc("keychain-token", time.Now().Add(5*time.Hour), "")), nil
 	}
-	c, _ := claudeEnv(t, run)
+	c, home := claudeEnv(t, run)
+	writeFile(t, filepath.Join(home, ".claude", ".credentials.json"), `{"claudeAiOauth":{"accessToken":""}}`) // as air26 has it
 	cred, err := c.Credential(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, "keychain-token", cred.Token)

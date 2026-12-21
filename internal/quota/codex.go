@@ -111,46 +111,47 @@ func (c *Codex) Fetch(ctx context.Context, cred Cred) (Reading, error) {
 	}
 	req.Header.Set("User-Agent", "purdex")
 	req.Header.Set("Accept", "application/json")
-	var raw struct {
-		PlanType  string `json:"plan_type"`
-		RateLimit struct {
-			Primary   json.RawMessage `json:"primary_window"`
-			Secondary json.RawMessage `json:"secondary_window"`
-		} `json:"rate_limit"`
-		Credits struct {
-			HasCredits bool            `json:"has_credits"`
-			Unlimited  bool            `json:"unlimited"`
-			Balance    json.RawMessage `json:"balance"`
-		} `json:"credits"`
-		SpendControl struct {
-			IndividualLimit struct {
-				RemainingPercent *float64 `json:"remaining_percent"`
-			} `json:"individual_limit"`
-		} `json:"spend_control"`
-	}
+	// Each block is decoded on its own: a field that changes its type only loses its block.
+	var raw map[string]json.RawMessage
 	if err := getJSON(ctx, c.Client, req, &raw); err != nil {
 		return Reading{}, err
 	}
+	var plan string
+	_ = json.Unmarshal(raw["plan_type"], &plan)
+	var limits map[string]json.RawMessage
+	_ = json.Unmarshal(raw["rate_limit"], &limits)
+	var credits struct {
+		HasCredits bool            `json:"has_credits"`
+		Unlimited  bool            `json:"unlimited"`
+		Balance    json.RawMessage `json:"balance"`
+	}
+	creditsErr := json.Unmarshal(raw["credits"], &credits)
+	var spend struct {
+		IndividualLimit struct {
+			RemainingPercent *float64 `json:"remaining_percent"`
+		} `json:"individual_limit"`
+	}
+	_ = json.Unmarshal(raw["spend_control"], &spend)
 	at := time.Now().UnixMilli()
-	r := Reading{Provider: "codex", State: "ok", Plan: raw.PlanType, At: at}
-	for _, w := range []json.RawMessage{raw.RateLimit.Primary, raw.RateLimit.Secondary} {
+	r := Reading{Provider: "codex", State: "ok", Plan: plan, At: at}
+	for _, w := range []json.RawMessage{limits["primary_window"], limits["secondary_window"]} {
 		var in struct {
-			UsedPercent *float64 `json:"used_percent"`
-			WindowSecs  int      `json:"limit_window_seconds"`
-			ResetAt     int64    `json:"reset_at"`
+			UsedPercent *float64        `json:"used_percent"`
+			WindowSecs  int             `json:"limit_window_seconds"`
+			ResetAt     json.RawMessage `json:"reset_at"`
 		}
 		if json.Unmarshal(w, &in) != nil || in.UsedPercent == nil || *in.UsedPercent < 0 {
 			continue // null, malformed or negative: only that window goes
 		}
 		m := in.WindowSecs / 60
-		r.Windows = append(r.Windows, Window{Kind: KindOf(m), Minutes: m, PercentUsed: min(*in.UsedPercent, 100), ResetsAt: in.ResetAt * 1000, At: at})
+		r.Windows = append(r.Windows, Window{Kind: KindOf(m), Minutes: m, PercentUsed: min(*in.UsedPercent, 100), ResetsAt: epochMillis(in.ResetAt), At: at})
 	}
-	if p := raw.SpendControl.IndividualLimit.RemainingPercent; len(r.Windows) == 0 && p != nil && *p >= 0 && *p <= 100 {
+	if p := spend.IndividualLimit.RemainingPercent; len(r.Windows) == 0 && p != nil && *p >= 0 && *p <= 100 {
 		r.Windows = []Window{{Kind: "30d", Minutes: 43200, PercentUsed: 100 - *p, At: at}}
 	}
-	if raw.Credits.HasCredits || raw.Credits.Unlimited {
-		b := Balance{Kind: "credits", Unlimited: raw.Credits.Unlimited}
-		if s := strings.Trim(string(raw.Credits.Balance), `"`); s != "" && s != "null" {
+	if creditsErr == nil && (credits.HasCredits || credits.Unlimited) {
+		b := Balance{Kind: "credits", Unlimited: credits.Unlimited}
+		if s := strings.Trim(string(credits.Balance), `"`); s != "" && s != "null" {
 			if v, err := strconv.ParseFloat(s, 64); err == nil {
 				b.Remaining = &v
 			}
