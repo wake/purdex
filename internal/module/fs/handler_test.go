@@ -445,3 +445,51 @@ func TestHandleListShowHidden(t *testing.T) {
 		t.Fatalf("showHidden: dirs first then by name, got %v", got)
 	}
 }
+
+func readBody(t *testing.T, m *FsModule, body map[string]any) *httptest.ResponseRecorder {
+	t.Helper()
+	return postJSON(m.handleRead, body)
+}
+
+func TestHandleReadHeadAndFull(t *testing.T) {
+	m, dir := setupTestModule(t)
+	m.maxRead = 8
+	p := filepath.Join(dir, "f.bin")
+	os.WriteFile(p, []byte("0123456789abcdef"), 0o644)
+
+	if w := readBody(t, m, map[string]any{"path": p}); w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("default must stay 413, got %d", w.Code)
+	}
+	if w := readBody(t, m, map[string]any{"path": p, "head": true}); w.Code != 200 || w.Body.String() != "01234567" {
+		t.Fatalf("head: got %d %q", w.Code, w.Body.String())
+	}
+	w := readBody(t, m, map[string]any{"path": p, "full": true})
+	if w.Code != 200 || w.Body.String() != "0123456789abcdef" || w.Header().Get("Content-Length") != "16" {
+		t.Fatalf("full: got %d %q cl=%q", w.Code, w.Body.String(), w.Header().Get("Content-Length"))
+	}
+	w = readBody(t, m, map[string]any{"path": p, "head": true, "full": true})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("head+full must be 400, got %d", w.Code)
+	}
+	if c, _ := decodeErr(t, w); c != "invalid_request" {
+		t.Fatalf("code %s", c)
+	}
+}
+
+func TestHandleWriteLimitMatchesRead(t *testing.T) {
+	m, dir := setupTestModule(t)
+	m.maxRead = 8
+	write := func(n int) *httptest.ResponseRecorder {
+		return postJSON(m.handleWrite, map[string]string{
+			"path":    filepath.Join(dir, "w.bin"),
+			"content": base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("a"), n)),
+		})
+	}
+	if w := write(8); w.Code != http.StatusNoContent {
+		t.Fatalf("exactly the limit: got %d", w.Code)
+	}
+	w := write(9)
+	if c, _ := decodeErr(t, w); w.Code != http.StatusRequestEntityTooLarge || c != "too_large" {
+		t.Fatalf("one byte over: got %d %s", w.Code, c)
+	}
+}

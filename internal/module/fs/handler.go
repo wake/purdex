@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -121,14 +122,22 @@ func (m *FsModule) handleList(w http.ResponseWriter, r *http.Request) {
 // handleRead returns the raw bytes of a file with Content-Type: application/octet-stream.
 func (m *FsModule) handleRead(w http.ResponseWriter, r *http.Request) {
 	limitBody(w, r, maxBodySize)
-	path, err := decodePath(r)
-	if err != nil {
+	var req struct {
+		Path string `json:"path"`
+		Head bool   `json:"head"` // first maxRead bytes, never too_large
+		Full bool   `json:"full"` // whole file streamed, no limit
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		badBody(w, err)
 		return
 	}
-	path = filepath.Clean(path)
+	path := filepath.Clean(req.Path)
 	if !validatePath(path) {
 		jsonError(w, "path must be absolute", http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if req.Head && req.Full {
+		jsonError(w, "head and full are mutually exclusive", http.StatusBadRequest, "invalid_request")
 		return
 	}
 
@@ -155,14 +164,24 @@ func (m *FsModule) handleRead(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "path is not a regular file", http.StatusBadRequest, "not_regular")
 		return
 	}
-	if info.Size() > maxReadSize {
+	if !req.Head && !req.Full && info.Size() > m.maxRead {
 		jsonError(w, "file too large (max 10 MB)", http.StatusRequestEntityTooLarge, "too_large")
 		return
 	}
 
 	// Read via the open fd to avoid TOCTOU between stat and read.
 	w.Header().Set("Content-Type", "application/octet-stream")
-	io.Copy(w, io.LimitReader(f, maxReadSize+1))
+	if req.Full {
+		// CopyN pins the body to the advertised length even if the file grows.
+		w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+		io.CopyN(w, f, info.Size())
+		return
+	}
+	limit := m.maxRead + 1
+	if req.Head {
+		limit = m.maxRead
+	}
+	io.Copy(w, io.LimitReader(f, limit))
 }
 
 // handleWrite decodes base64 content and writes it to a file,
@@ -186,6 +205,10 @@ func (m *FsModule) handleWrite(w http.ResponseWriter, r *http.Request) {
 	data, err := base64.StdEncoding.DecodeString(req.Content)
 	if err != nil {
 		jsonError(w, "content must be base64 encoded", http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if int64(len(data)) > m.maxRead {
+		jsonError(w, "content too large (max 10 MB)", http.StatusRequestEntityTooLarge, "too_large")
 		return
 	}
 
