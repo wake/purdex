@@ -23,6 +23,7 @@ export interface HostEvent {
     | 'relay.fresh'
     | 'jobs.changed'
     | 'pool.changed'
+    | 'quota.changed'
     | 'watch.changed'
     | 'nex.executions.hello'
     | 'nex.execution'
