@@ -67,7 +67,8 @@ interface EditorState {
   openBuffer: (key: string, content: string, metadata: Partial<EditorBufferMetadata> & Pick<EditorBufferMetadata, 'language'>, stat?: { mtime: number; size: number }) => void
   attachPane: (paneId: string, bufferKey: string) => void
   updateContent: (key: string, content: string) => void
-  markSaved: (key: string, stat?: { mtime: number; size: number }) => void
+  /** `content` is what was actually written; typing during the write stays dirty. */
+  markSaved: (key: string, stat?: { mtime: number; size: number }, content?: string) => void
   renameBuffer: (oldKey: string, newKey: string, metadata?: Partial<EditorBufferMetadata>) => void
   setBufferLanguage: (key: string, language: string) => void
   closeBuffer: (key: string) => void
@@ -236,16 +237,17 @@ export const useEditorStore = create<EditorState>()((set) => ({
     }
   }),
 
-  markSaved: (key, stat) => set((s) => {
+  markSaved: (key, stat, content) => set((s) => {
     const buf = s.buffers[key]
     if (!buf || buf.readOnly) return s
+    const savedContent = content ?? buf.content
     return {
       buffers: {
         ...s.buffers,
         [key]: {
           ...buf,
-          savedContent: buf.content,
-          isDirty: false,
+          savedContent,
+          isDirty: buf.content !== savedContent,
           lastStat: stat ?? buf.lastStat,
         },
       },

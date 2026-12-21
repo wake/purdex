@@ -149,7 +149,7 @@ export function useEditorSaveFlow({
       : { ...createMetadata(source, nextPath), untitled: undefined }
     useTabStore.getState().renameEditorPanes(source, filePath, nextPath)
     useEditorStore.getState().renameBuffer(key, nextKey, nextMetadata)
-    useEditorStore.getState().markSaved(nextKey, newStat)
+    useEditorStore.getState().markSaved(nextKey, newStat, buf.content)
     recordRecentFile({ kind: 'editor', source, filePath: nextPath })
     useEditorStore.getState().setShowDiff(paneId, false)
     popover.close()
@@ -212,7 +212,7 @@ export function useEditorSaveFlow({
     usePlaceholderFilesStore.getState().unregister(source, filePath)
 
     const newStat = await readStatAfterWrite(backend, filePath)
-    useEditorStore.getState().markSaved(key, newStat)
+    useEditorStore.getState().markSaved(key, newStat, buf.content)
     recordRecentFile({ kind: 'editor', source, filePath })
     useEditorStore.getState().setShowDiff(paneId, false)
     showSaveToast('editor.save.saved', { name: fileName(filePath) })
