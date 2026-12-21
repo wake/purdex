@@ -5,7 +5,8 @@ import { useWorkspaceStore } from '../features/workspace/store'
 import { WATCH_WORKSPACE_ID } from './watch/ids'
 import { selectedGroupRange } from './task-groups/range'
 import { destroyBrowserViewIfNeeded } from './browser-cleanup'
-import { scanPaneTree } from './pane-tree'
+import { scanPaneTree, applyLayoutPattern, collectLeaves, countLeaves } from './pane-tree'
+import type { LayoutPattern, PaneContent } from '../types/tab'
 import { bufferKey } from './editor-buffer-key'
 
 /**
@@ -16,16 +17,77 @@ export function closeTab(tabId: string, opts?: { skipHistory?: boolean; scope?: 
   const tab = useTabStore.getState().tabs[tabId]
   if (!tab || tab.locked) return
 
-  let dirty = false
-  scanPaneTree(tab.layout, (pane) => {
-    if (dirty) return
-    const c = pane.content
-    if (c.kind !== 'editor') return
-    if (useEditorStore.getState().buffers[bufferKey(c.source, c.filePath)]?.isDirty) dirty = true
-  })
-  if (dirty && !window.confirm(useI18nStore.getState().t('editor.close_dirty_confirm'))) return
+  const paneIds = new Set(collectLeaves(tab.layout).map((p) => p.id))
+  const lost = confirmDiscard(paneIds)
+  if (!lost) return
 
   destroyBrowserViewIfNeeded(tab)
   const scope = opts?.scope ?? (useWorkspaceStore.getState().activeWorkspaceId === WATCH_WORKSPACE_ID ? null : selectedGroupRange()) ?? undefined
   useWorkspaceStore.getState().closeTabInWorkspace(tabId, scope === undefined ? opts : { ...opts, scope })
+  discardUnreferenced(lost)
+}
+
+function editorKeyOf(content: PaneContent): string | null {
+  return content.kind === 'editor' ? bufferKey(content.source, content.filePath) : null
+}
+
+/** Keys of dirty buffers that no pane outside `removed` shows; every tab's layout counts, `paneStates` does not (an unmounted tab has none). */
+export function dirtyKeysLostBy(removed: ReadonlySet<string>): string[] {
+  const kept = new Set<string>()
+  const going = new Set<string>()
+  for (const tab of Object.values(useTabStore.getState().tabs)) {
+    scanPaneTree(tab.layout, (pane) => {
+      const key = editorKeyOf(pane.content)
+      if (key) (removed.has(pane.id) ? going : kept).add(key)
+    })
+  }
+  const { buffers } = useEditorStore.getState()
+  return [...going].filter((k) => !kept.has(k) && buffers[k]?.isDirty)
+}
+
+/** The keys that would be lost, once the user agrees (or there are none); null when they decline. */
+export function confirmDiscard(removed: ReadonlySet<string>, messageKey = 'editor.close_dirty_confirm'): string[] | null {
+  const lost = dirtyKeysLostBy(removed)
+  if (lost.length > 0 && !window.confirm(useI18nStore.getState().t(messageKey))) return null
+  return lost
+}
+
+/** Drop the agreed-to buffers, unless a pane still shows one (the removal did not happen, or the file was reopened meanwhile). */
+export function discardUnreferenced(keys: readonly string[]): void {
+  if (keys.length === 0) return
+  const shown = new Set<string>()
+  for (const tab of Object.values(useTabStore.getState().tabs)) {
+    scanPaneTree(tab.layout, (pane) => {
+      const key = editorKeyOf(pane.content)
+      if (key) shown.add(key)
+    })
+  }
+  for (const key of keys) if (!shown.has(key)) useEditorStore.getState().closeBuffer(key)
+}
+
+/** Ask first when the removal would drop unsaved edits, then remove, then drop them on purpose. False when the user declined. */
+export function removePanesWithConfirm(removed: ReadonlySet<string>, remove: () => void): boolean {
+  const lost = confirmDiscard(removed)
+  if (!lost) return false
+  remove()
+  discardUnreferenced(lost)
+  return true
+}
+
+export function closePane(tabId: string, paneId: string): void {
+  const tab = useTabStore.getState().tabs[tabId]
+  if (!tab) return
+  // The last pane is the tab itself: the tab path owns the lock check and the cleanup.
+  if (countLeaves(tab.layout) <= 1) { closeTab(tabId); return }
+  removePanesWithConfirm(new Set([paneId]), () => useTabStore.getState().closePane(tabId, paneId))
+}
+
+/** `applyLayout` once the layout dialog has said that closed editors lose their unsaved changes: no second question. */
+export function applyConfirmedLayout(tabId: string, pattern: LayoutPattern, keepIds: readonly string[]): void {
+  const tab = useTabStore.getState().tabs[tabId]
+  if (!tab) return
+  const kept = new Set(collectLeaves(applyLayoutPattern(tab.layout, pattern, keepIds)).map((p) => p.id))
+  const lost = dirtyKeysLostBy(new Set(collectLeaves(tab.layout).map((p) => p.id).filter((id) => !kept.has(id))))
+  useTabStore.getState().applyLayout(tabId, pattern, keepIds)
+  discardUnreferenced(lost)
 }

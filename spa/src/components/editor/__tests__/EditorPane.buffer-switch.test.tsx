@@ -1,6 +1,6 @@
 // EditorPane — the breadcrumb quick-switch (T6) and the language default a fresh
 // buffer opens in. Presentation is stubbed (see editor-pane-stub-mocks.tsx).
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   FILE,
@@ -156,6 +156,31 @@ describe('EditorPane — breadcrumb quick-switch (T6)', () => {
         usePlaceholderFilesStore.getState().isPlaceholder({ type: 'inapp' }, '/buffer/Untitled.md'),
       ).toBe(true),
     )
+  })
+
+  it.each([
+    ['nothing more was typed: the edit agreed to is dropped', null, undefined],
+    ['typed again while the new file was being created: the newer text is kept', 'typed after agreeing', 'typed after agreeing'],
+  ])('new buffer over unsaved edits, %s', async (_name, typedLater, kept) => {
+    // Earlier tests stub it, and zustand carries the stub into every later state object.
+    useTabStore.setState({ setPaneContent: useTabStore.getInitialState().setPaneContent })
+    listMock.mockResolvedValue([])
+    let created!: (path: string) => void
+    createUniqueInAppFileMock.mockReset()
+    createUniqueInAppFileMock.mockReturnValue(new Promise<string>((r) => { created = r }))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const key = bufferKey({ type: 'inapp' }, FILE)
+    renderPane()
+    act(() => useEditorStore.getState().updateContent(key, 'agreed to lose this'))
+
+    fireEvent.click(screen.getByRole('button', { name: /Purdex/ }))
+    fireEvent.click(await waitFor(() => screen.getByTestId('breadcrumb-popover-new-buffer')))
+    await waitFor(() => expect(createUniqueInAppFileMock).toHaveBeenCalled())
+    if (typedLater) act(() => useEditorStore.getState().updateContent(key, typedLater))
+    await act(async () => { created('/buffer/Untitled.md') })
+
+    expect(useTabStore.getState().tabs['tab-1'].layout).toMatchObject({ pane: { content: { filePath: '/buffer/Untitled.md' } } })
+    expect(useEditorStore.getState().buffers[key]?.content).toBe(kept)
   })
 
   it('opens a markdown file in Live Mode (wysiwyg) by default', async () => {

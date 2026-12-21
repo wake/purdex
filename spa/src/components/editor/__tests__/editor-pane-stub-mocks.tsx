@@ -21,6 +21,7 @@ export function inlinePortal(node: ReactNode) {
 export function useI18nStoreStub(selector: (s: { t: (k: string) => string }) => unknown) {
   return selector({ t: (k: string) => k })
 }
+useI18nStoreStub.getState = () => ({ t: (k: string) => k })
 
 // Stub the heavy editor surfaces so the tests never touch monaco / tiptap.
 export function MonacoStub() {

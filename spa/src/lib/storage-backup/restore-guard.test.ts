@@ -42,6 +42,18 @@ describe('findRestoreConflicts', () => {
     expect(conflicts).toEqual([{ type: 'locked', tabId: tab.id, filePath: '/buffer/a.md' }])
   })
 
+  it('blocks on a dirty inapp buffer that no pane shows; a daemon one does not count', () => {
+    const conflicts = findRestoreConflicts({
+      tabs: {},
+      buffers: {
+        [bufferKey(inapp, '/buffer/a.md')]: { isDirty: true },
+        [bufferKey(inapp, '/buffer/clean.md')]: { isDirty: false },
+        [bufferKey(daemon, '/buffer/a.md')]: { isDirty: true },
+      },
+    })
+    expect(conflicts).toEqual([{ type: 'dirty', tabId: null, filePath: '/buffer/a.md' }])
+  })
+
   it('allows a clean, unlocked inapp editor (no conflicts)', () => {
     const tab = tabWith(editorPane(inapp, '/buffer/a.md'))
     const conflicts = findRestoreConflicts({
