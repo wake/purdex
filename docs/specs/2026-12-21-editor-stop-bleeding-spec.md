@@ -88,7 +88,7 @@
 
 ### 4.2 PR 0b — SPA：Monaco 進 App、嚴格解碼、不支援的檔案
 
-**Monaco**：新增 `components/editor/monaco-setup.ts`，用 Vite 的 `?worker` 匯入設定 `MonacoEnvironment.getWorker`（editor、json、css、html、ts），呼叫 `loader.config({ monaco })`。它與 `@monaco-editor/react` 一起動態載入（`components/editor/monaco-lazy.ts` 匯出 lazy 的 `Editor`、`DiffEditor`），App 啟動不多載這 3.6 MB。已在 scratch 專案以無頭瀏覽器驗證：打包成功、沒有對外請求、TS worker 正常。守門測試：`spa/src` 除 `monaco-lazy.ts` 外不得直接匯入 `@monaco-editor/react` 的值。
+**Monaco**：新增 `components/editor/monaco-setup.ts`，用 Vite 的 `?worker` 匯入設定 `MonacoEnvironment.getWorker`（editor、json、css、html、ts），呼叫 `loader.config({ monaco })`。它與 `@monaco-editor/react` 一起動態載入（`components/editor/monaco-lazy.tsx` 匯出 lazy 的 `Editor`、`DiffEditor`），App 啟動不多載這 3.6 MB。已在 scratch 專案以無頭瀏覽器驗證：打包成功、沒有對外請求、TS worker 正常。守門測試：`spa/src` 除 `monaco-lazy.tsx` 外不得直接匯入 `@monaco-editor/react` 的值。
 
 **解碼**：新增 `lib/editor-text.ts`：
 

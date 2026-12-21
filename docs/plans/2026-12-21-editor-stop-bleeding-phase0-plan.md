@@ -44,12 +44,15 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §2～§4、§8。�
 
 ## PR 0b — SPA：Monaco、解碼、不支援的檔案
 
+拆成兩張：**PR 0b＝0b-1～0b-4**，**PR 0b2＝0b-5、0b-6**（合在一起會超過 800 行）。兩張之間，非文字檔先用既有的載入失敗畫面顯示「不是文字檔」，0b2 再換成 `UnsupportedFileView`。
+
 **0b-1 Monaco 進 App。** 新增 `components/editor/monaco-setup.ts`（worker＋`loader.config`）與 `monaco-lazy.tsx`
 （`lazy(async () => { await import('./monaco-setup'); const m = await import('@monaco-editor/react'); return { default: m.default } })`，
 `DiffEditor` 同理）。`MonacoWrapper`、`DiffView` 改從它取元件，外層包 `Suspense`，fallback 沿用 `Loading editor...` 那一段。
 - `MonacoWrapper` 的卸載 cleanup、`useActivationFocus`、`onMount` 補聚焦已經支援「元件先在、編輯器後到」，不改。
 - `MonacoWrapper.test.tsx`、`pane-focus.integration.test.tsx`：mock 的對象由 `@monaco-editor/react` 改成 `./monaco-lazy`，其餘不動。
-- 守門測試 `monaco-lazy.guard.test.ts`：掃 `spa/src`，除 `monaco-lazy.tsx` 外，非 `import type` 匯入 `@monaco-editor/react` 或 `monaco-editor` 的只能是 `monaco-setup.ts`。
+- 守門測試 `monaco-lazy.guard.test.ts`：掃 `spa/src` 的非測試檔，值匯入（靜態 `import` 與動態 `await import()`）`@monaco-editor/react`、`monaco-editor`、`@monaco-editor/loader` 的只能是 `monaco-lazy.tsx` 與 `monaco-setup.ts`。
+  放行 `import type` 與型別位置的 `import('monaco-editor').editor…`（`EditorPane.tsx:150` 有一處）。
 - 驗證（主 session 做，不進測試套件）：`electron-vite build` 的 renderer 產物用靜態伺服器＋`playwright cli` 無頭開起來，
   確認編輯器出現、`requests` 沒有對外網址；比較前後主 chunk 大小。
 
@@ -58,18 +61,19 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §2～§4、§8。�
 - 測試：空檔、純 ASCII、中文、BOM＋內容、只有 BOM、內容中間的 U+FEFF 保留、Latin-1、截斷的多位元組、NUL、原文真的含 U+FFFD（合法，要能開）；
   對合法輸入 `encodeText(decodeText(b)) === b` 逐位元組相等。
 
-**0b-3 接上載入、重載與存檔。** `EditorEncoding = 'utf8' | 'utf8-bom'`；`openBuffer` 由 metadata 收 `encoding`；`reloadBuffer` 增 `encoding`
+**0b-3 接上載入、重載與存檔。** 解碼兩處（`useEditorPaneLoadState.ts:98`、`EditorPane.tsx:224`）、編碼兩處（`useEditorSaveFlow.ts:134`、`:200`）。 `EditorEncoding = 'utf8' | 'utf8-bom'`；`openBuffer` 由 metadata 收 `encoding`；`reloadBuffer` 增 `encoding`
 （省略＝沿用，`restore-wiring.ts` 不用改）；存檔兩處改用 `encodeText(buf.content, buf.encoding)`。外部重載拿到的不是文字時不動 buffer。
 狀態列 `UTF8-BOM` 顯示成 `UTF-8 BOM`。
 - 重現測試（先紅）：開 BOM 檔、改一字、存檔，寫出去的前三個位元組是 BOM（A7）；開含非法位元組的檔，不產生可編輯的 buffer（A6）。
 
 **0b-4 錯誤訊息。** `DaemonBackend.post` 解析 JSON 本體，`message = error`，帶 `status`、`fsCode`；不是 JSON 時維持原文字。
 `lib/fs-error.ts:fsErrorText(err, t)`；locale 增 `fs.error.*`（en、zh-TW）。載入畫面、存檔 toast、改名警告三處改用它。
+- **改名前的 `stat` 只有「找不到」才算目標不存在**（`useEditorRenameFlow.ts:92-100` 現在吞掉所有錯誤，而 daemon 的改名目前會覆蓋既有檔，斷線或沒權限時就可能蓋掉別的檔案）。其他錯誤顯示警告、不改名；判斷沿用 `open-file.ts` 的 `isNotFoundError`（匯出共用）。硬編碼的 `File already exists` 改用 locale。先紅測試：`stat` 回 403 或網路錯誤時不得呼叫 `rename`。
 - 測試：各 code、非 JSON 本體、`TypeError: Failed to fetch`、`AbortError`、沒有 code 的舊 daemon（顯示 daemon 的那句話，不是 JSON）。
 
 **0b-5 不支援的檔案。** `useEditorPaneLoadState` 增回傳 `unsupported: { size: number | null } | null` 與 `openReadOnly()`；
-`UnsupportedFileView.tsx`（檔名、大小、兩顆按鈕）。`DaemonBackend.read(path, signal, { head?, full? })`，`FsBackend.read` 的第三個參數選填，
-其他後端忽略。`createDaemonBackendForHost` 與 `fs-backends.tsx` 的 active-host 代理都要轉送這個參數；`list` 的 `{ showHidden }` 同時補上。
+`UnsupportedFileView.tsx`（檔名、大小、兩顆按鈕；下載用 `lib/download-file.ts:triggerDownload`，大小用 `lib/conversations/attachment-format.ts:formatBytes`）。`DaemonBackend.read(path, signal, { head?, full? })`，`FsBackend.read` 的第三個參數選填，
+其他後端忽略。`createDaemonBackendForHost`（`fs-backend-daemon.ts:113`）與 `fs-backends.tsx:68` 的 active-host 代理都要轉送這個參數，後者連 `signal` 都沒轉，一起補上；`list` 的 `{ showHidden }` 同時補上。
 測試用綁主機的 backend 斷言 request body 真的帶到。413 之後另發 `stat` 取大小，失敗時 `size` 是 null、只顯示檔名。buffer 增 `readOnly`；store 的 `updateContent` 對唯讀直接返回；`MonacoWrapper` 收 `readOnly` 傳進 options；
 唯讀時強制 raw、工具列的存檔與改名停用、⌘S 不作用、狀態列在編碼後標「唯讀」。
 - 外部變更檢查對唯讀 buffer 直接略過（它的內容本來就不是檔案的忠實表示）。
@@ -132,3 +136,5 @@ export function closePane(tabId: string, paneId: string): void
 - PR 0a＝#4024。R1 `review-mxwkycw8-f0nyep`、攻擊方 `review-mxwkzqhq-pste9h`、critic 已跑完。要修：F1（寫入改成非阻塞開檔、同一個 fd 檢查後才截斷）、F4（預設讀取先讀進記憶體，超過上限回 413）。
   駁回：EPERM（Go 的 `ErrPermission` 已包含）、`full` 的 Content-Length（檔案途中縮短時讓下載明確失敗是要的行為）、handler.go 體積。
   修完 → 增量 re-review（`--base 29ec96b0a`）→ 彙整表貼 PR → `pdx report ready`。
+- 2026-12-21：PR 0a（#4024，head `347a7e9b2`）已報 `ready`，等 lead 放行；re-review `review-mxwl724m-7u1q9z` approve。放行後從分支 `worktree-editor-stop-bleeding` merge。
+- PR 0b 在同一個 worktree 的新分支 `editor-stop-bleeding-0b`，從 0a 疊上去；0a merged 後併入 `origin/main` 再開 PR。混合行尾 issue 是 #4025。
