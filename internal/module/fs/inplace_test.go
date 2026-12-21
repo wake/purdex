@@ -117,7 +117,7 @@ func TestInPlaceFailureRestoresOriginal(t *testing.T) {
 	cases := map[string]func(f *os.File, r io.Reader) error{
 		"write fails after truncating": func(f *os.File, r io.Reader) error {
 			f.Truncate(0)
-			f.WriteAt([]byte("SECRET-par"), 0)
+			f.WriteAt([]byte("SECRET-n"), 0)
 			return errors.New("write: disk fell over")
 		},
 		"flush fails after a full write": func(f *os.File, r io.Reader) error {
@@ -209,5 +209,49 @@ func TestInPlaceUnreadableHardLinkedFileIsStillSaved(t *testing.T) {
 	os.Chmod(p, 0o600)
 	if mustRead(t, p) != "new" || mustRead(t, p+".link") != "new" || len(backupDirs(t, m)) != 0 {
 		t.Fatal("not saved or backup left")
+	}
+}
+
+// Someone else finishes a write to the same file between our failure and the restore: their content must survive.
+func TestInPlaceFailureNeverRestoresOverAnotherWriter(t *testing.T) {
+	m, dir := setupTestModule(t)
+	p := filepath.Join(dir, "f")
+	linked(t, p, "SECRET-old")
+	calls := 0
+	m.ops.overwrite = func(f *os.File, r io.Reader) error {
+		if calls++; calls > 1 {
+			return overwriteFile(f, r)
+		}
+		f.Truncate(0)
+		f.WriteAt([]byte("theirs, complete"), 0)
+		return errors.New("write: disk fell over")
+	}
+	w := writeReq(m, p, "SECRET-new", nil)
+	bs := backupDirs(t, m)
+	if w.Code != 500 || mustRead(t, p) != "theirs, complete" {
+		t.Fatalf("%d %s %q", w.Code, w.Body, mustRead(t, p))
+	}
+	if len(bs) != 1 || !strings.Contains(w.Body.String(), bs[0]) || strings.Contains(w.Body.String(), "SECRET") {
+		t.Fatalf("backups %v message %s", bs, w.Body)
+	}
+}
+
+func TestInPlaceLogsABackupItCannotDelete(t *testing.T) {
+	logs := captureLog(t)
+	m, dir := setupTestModule(t)
+	p := filepath.Join(dir, "f")
+	linked(t, p, "SECRET-old")
+	m.ops.overwrite = func(f *os.File, r io.Reader) error {
+		os.Chmod(backupDirs(t, m)[0], 0o500)
+		return overwriteFile(f, r)
+	}
+	w := writeReq(m, p, "SECRET-new", nil)
+	bs := backupDirs(t, m)
+	if w.Code != 200 || len(bs) != 1 {
+		t.Fatalf("%d %s %v", w.Code, w.Body, bs)
+	}
+	os.Chmod(bs[0], 0o700)
+	if !strings.Contains(logs.String(), bs[0]) || strings.Contains(logs.String(), "SECRET") {
+		t.Fatalf("log %q", logs)
 	}
 }

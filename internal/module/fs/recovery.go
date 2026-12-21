@@ -55,7 +55,7 @@ func sameBytes(a, b io.ReaderAt, n int64) bool {
 func (m *FsModule) recoverOne(dir string) {
 	mb, err := os.ReadFile(filepath.Join(dir, "meta.json"))
 	if errors.Is(err, fs.ErrNotExist) { // meta is written last: the file was never touched
-		os.RemoveAll(dir)
+		dropBackup(dir)
 		return
 	}
 	var meta backupMeta
@@ -64,24 +64,6 @@ func (m *FsModule) recoverOne(dir string) {
 		return
 	}
 	keep := func(why string) { log.Printf("[fs] recovery: %s; backup kept: %s (file %s)", why, dir, meta.Path) }
-	orig, err1 := os.Open(filepath.Join(dir, "orig"))
-	next, err2 := os.Open(filepath.Join(dir, "new"))
-	if err1 == nil {
-		defer orig.Close()
-	}
-	if err2 == nil {
-		defer next.Close()
-	}
-	if err1 != nil || err2 != nil {
-		keep("backup content unreadable")
-		return
-	}
-	ofi, err1 := orig.Stat()
-	nfi, err2 := next.Stat()
-	if err1 != nil || err2 != nil {
-		keep("backup content unreadable")
-		return
-	}
 	defer m.locks.lock(meta.Path)()
 	f, err := os.OpenFile(meta.Path, os.O_RDWR|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -95,26 +77,51 @@ func (m *FsModule) recoverOne(dir string) {
 		return
 	}
 	defer m.locks.lock(fileKey(fi))()
-	if fi, err = f.Stat(); err != nil { // a write through another name may have finished while we waited
-		keep("cannot read the file")
-		return
+	if err := m.settle(f, dir, false); err != nil {
+		keep(err.Error())
+	}
+}
+
+// settle decides from f's content what an interrupted overwrite left, and puts the original back only when the file is
+// what our own write or restore leaves half way; writeFailed also takes back a complete write that reported an error.
+// Anything else is someone's later work: the file is left alone and the backup stays.
+func (m *FsModule) settle(f *os.File, dir string, writeFailed bool) error {
+	orig, err := os.Open(filepath.Join(dir, "orig"))
+	if err != nil {
+		return errors.New("backup content unreadable")
+	}
+	defer orig.Close()
+	next, err := os.Open(filepath.Join(dir, "new"))
+	if err != nil {
+		return errors.New("backup content unreadable")
+	}
+	defer next.Close()
+	ofi, err1 := orig.Stat()
+	nfi, err2 := next.Stat()
+	fi, err3 := f.Stat()
+	if err := errors.Join(err1, err2, err3); err != nil {
+		return err
 	}
 	size := fi.Size()
-	matches := func(ref *os.File, n int64, exact bool) bool {
-		return (size == n || (!exact && size < n)) && sameBytes(f, ref, size)
-	}
+	startsLike := func(ref *os.File, n int64) bool { return size <= n && sameBytes(f, ref, size) }
+	isOrig, isNew := startsLike(orig, ofi.Size()), startsLike(next, nfi.Size())
 	switch {
-	case size > ofi.Size() && size > nfi.Size():
-		keep("the file changed after the crash")
-	case matches(orig, ofi.Size(), true) || matches(next, nfi.Size(), true):
-		os.RemoveAll(dir)
-	case matches(next, nfi.Size(), false) || matches(orig, ofi.Size(), false):
-		if err := m.overwrite(f, io.NewSectionReader(orig, 0, ofi.Size())); err != nil {
-			keep("restore failed")
-			return
-		}
-		os.RemoveAll(dir)
-	default:
-		keep("the file changed after the crash")
+	case !isOrig && !isNew:
+		return errChanged
+	case isOrig && size == ofi.Size(), isNew && size == nfi.Size() && !writeFailed:
+		dropBackup(dir)
+		return nil
 	}
+	if err := m.beforeCommit(); err != nil {
+		return err
+	}
+	// comparing takes time on a large file: look once more right before truncating
+	if cur, err := f.Stat(); err != nil || stampOf(cur) != stampOf(fi) {
+		return errChanged
+	}
+	if err := m.overwrite(f, io.NewSectionReader(orig, 0, ofi.Size())); err != nil {
+		return err
+	}
+	dropBackup(dir)
+	return nil
 }

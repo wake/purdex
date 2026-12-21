@@ -194,3 +194,17 @@ func TestSameBytesRejectsAShortFile(t *testing.T) {
 		t.Fatal("equal prefix rejected")
 	}
 }
+
+// The file is rewritten after it was judged half written and before the restore truncates it.
+func TestRecoveryRechecksRightBeforeRestoring(t *testing.T) {
+	captureLog(t)
+	m, dir := setupTestModule(t)
+	p := filepath.Join(dir, "f")
+	mustWrite(t, p, secNew[:9])
+	bk := plant(t, m, p, secOrig, secNew)
+	m.ops.beforeCommit = func() error { return os.WriteFile(p, []byte("theirs"), 0o644) }
+	m.recoverAll(m.backupNames())
+	if mustRead(t, p) != "theirs" || !exists(bk) {
+		t.Fatalf("file %q kept=%v", mustRead(t, p), exists(bk))
+	}
+}

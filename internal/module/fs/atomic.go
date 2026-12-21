@@ -194,7 +194,7 @@ func (m *FsModule) overwriteInPlace(target string, f *os.File, fi os.FileInfo, d
 	}
 	drop := func() {
 		if dir != "" {
-			os.RemoveAll(dir)
+			dropBackup(dir)
 		}
 	}
 	// the backup is only valid while the file is what it was copied from, so recheck after taking it
@@ -210,10 +210,19 @@ func (m *FsModule) overwriteInPlace(target string, f *os.File, fi os.FileInfo, d
 		if dir == "" {
 			return nil, werr
 		}
-		if rerr := m.restore(f, dir); rerr != nil {
-			return nil, fmt.Errorf("%w; the original could not be restored and is kept in %s", werr, dir)
+		// f may be write-only, and settling reads the file first
+		rw, rerr := os.OpenFile(target, os.O_RDWR|unix.O_NONBLOCK, 0)
+		if rerr == nil {
+			defer rw.Close()
+			if cur, serr := rw.Stat(); serr != nil || !os.SameFile(cur, fi) {
+				rerr = errChanged
+			} else {
+				rerr = m.settle(rw, dir, true)
+			}
 		}
-		drop()
+		if rerr != nil {
+			return nil, fmt.Errorf("%w; the original was not restored (%v) and is kept in %s", werr, rerr, dir)
+		}
 		return nil, werr
 	}
 	res, err := m.finish(f, data)

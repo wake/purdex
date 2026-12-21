@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -119,12 +120,9 @@ func (m *FsModule) newBackup(target string, fi os.FileInfo, data []byte) (string
 	return dir, nil
 }
 
-// restore puts the backed-up original back through the same descriptor.
-func (m *FsModule) restore(f *os.File, dir string) error {
-	orig, err := os.Open(filepath.Join(dir, "orig"))
-	if err != nil {
-		return err
+// dropBackup deletes a backup that is no longer needed. It holds file content, so one that stays must be noticeable.
+func dropBackup(dir string) {
+	if err := os.RemoveAll(dir); err != nil {
+		log.Printf("[fs] backup could not be deleted: %s", dir)
 	}
-	defer orig.Close()
-	return m.overwrite(f, orig)
 }
