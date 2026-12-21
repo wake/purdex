@@ -158,12 +158,16 @@ func (m *Module) account(src quota.Source) (quota.Identity, error) {
 func (m *Module) pollSource(ctx context.Context, src quota.Source, now time.Time) {
 	prov := src.Provider()
 	id, err := m.account(src)
-	again := m.misread[prov]
-	m.misread[prov] = err != nil && !errors.Is(err, quota.ErrNoLogin)
-	if err != nil {
-		if m.misread[prov] && again { // one bad look may be a file being rewritten
+	if err != nil && !errors.Is(err, quota.ErrNoLogin) {
+		if since, ok := m.misread[prov]; !ok {
+			m.misread[prov] = now // it may be a file being rewritten
+		} else if now.Sub(since) >= pollEvery {
 			m.accountUnreadable(prov, err, now)
 		}
+		return
+	}
+	delete(m.misread, prov)
+	if err != nil {
 		return
 	}
 	s := m.slotFor(slotKey{prov, id.AccountID})
@@ -249,8 +253,10 @@ func (m *Module) accountUnreadable(prov string, err error, now time.Time) {
 	if !m.has(prov, account) {
 		return
 	}
-	if s := m.slotFor(slotKey{prov, account}); s.backoff == 0 {
+	k := slotKey{prov, account}
+	if s := m.slotFor(k); s.backoff == 0 && s.nextAt.After(now) {
 		s.nextAt = now
+		_ = m.saveSlot(k, s) // a failed write is made again by the next round
 	}
 	m.apply(quota.Reading{Provider: prov, AccountID: account, State: state}, now.UnixMilli())
 }
