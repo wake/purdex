@@ -3,7 +3,8 @@
 // `HostQuotaSegments` is a worker pane's. The limits come from `QuotaSegments`: the host daemon's readings (`useHostQuota`), a ring pair
 // when only Claude is logged in, one tag per provider when there are more. All draw through `UsageSegment`, so a
 // percentage looks the same wherever it comes from. Hidden when there is nothing to show.
-import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { UsageSegment } from './UsageSegment'
 import { useAgentStore } from '../../stores/useAgentStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { useUISettingsStore } from '../../stores/useUISettingsStore'
@@ -12,8 +13,8 @@ import { getAgentIcon } from '../../lib/agent-icons'
 import { byProvider, viewOf, tightest, type QuotaReading } from '../../lib/quota/quota'
 import { formatHandoffTime } from '../../lib/relay/handoff-time'
 import {
-  formatResetsIn, remainingPct, ringGeometry, ringTransform, rolledOver, usageFor, usedPct,
-  type UsageTone, type UsageWindow,
+  formatResetsIn, remainingPct, rolledOver, usageFor, usedPct,
+  type UsageWindow,
 } from '../../lib/usage-display'
 import { Brain, CalendarBlank, Clock, Gauge } from '@phosphor-icons/react'
 
@@ -25,90 +26,6 @@ function useNow(ms = 30_000): number {
     return () => clearInterval(id)
   }, [ms])
   return now
-}
-
-/** Ring colour per tone (on the USED share). The "ok" colour is the one to change if green gives way to neutral. */
-const RING_TONE_CLASS: Record<UsageTone, string> = {
-  ok: 'stroke-status-success',
-  warn: 'stroke-status-warning',
-  danger: 'stroke-status-error',
-}
-
-const RING_SIZE = 12
-const RING_STROKE = 2.5
-const RING_R = (RING_SIZE - RING_STROKE) / 2
-const RING_C = 2 * Math.PI * RING_R
-
-/** What a ring or a number shows. Context window: ring USED, number REMAINING. 5-hour / weekly limits: both REMAINING. */
-export type UsageMode = 'used' | 'remaining'
-
-function shownPct(used: number, mode: UsageMode): number {
-  return mode === 'used' ? usedPct(used) : remainingPct(used)
-}
-
-/** From 12 o'clock: a `used` ring's bright arc grows counterclockwise; a `remaining` ring's runs clockwise (so it shrinks counterclockwise). Colour always follows `usageTone` of the USED share. */
-function Ring({ used, mode }: { used: number; mode: UsageMode }) {
-  const { sharePct: shown, direction, tone } = ringGeometry(used, mode)
-  return (
-    <svg width={RING_SIZE} height={RING_SIZE} viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`} aria-hidden="true" className="shrink-0">
-      <circle cx={RING_SIZE / 2} cy={RING_SIZE / 2} r={RING_R} fill="none" strokeWidth={RING_STROKE} stroke="currentColor" className="text-border-default" />
-      <circle
-        data-testid="usage-ring-arc"
-        data-used={usedPct(used)}
-        data-shown={shown}
-        data-tone={tone}
-        data-direction={direction}
-        className={RING_TONE_CLASS[tone]}
-        cx={RING_SIZE / 2}
-        cy={RING_SIZE / 2}
-        r={RING_R}
-        fill="none"
-        strokeWidth={RING_STROKE}
-        strokeDasharray={`${(shown / 100) * RING_C} ${RING_C}`}
-        transform={ringTransform(RING_SIZE, direction)}
-      />
-    </svg>
-  )
-}
-
-/** icon + ring + % (each used or remaining per `ring` / `number`). No text label: the tooltip (and aria-label) names which limit this is. */
-export function UsageSegment({ testId, icon: IconCmp, used, ring, number, title, tail, className = '' }: {
-  testId: string
-  icon: ComponentType<{ size: number; className?: string }>
-  /** Used share, 0-100. Colour always follows it. `null` = no value: draws icon + 「—」 (never 0 %); only the status row passes it, the bars still hide a missing segment themselves. */
-  used: number | null
-  /** What the ring shows: 'used' fills with the used share, 'remaining' with what is left. */
-  ring: UsageMode
-  /** What the number shows. */
-  number: UsageMode
-  title: string
-  /** After the number: a tag's reset countdown. */
-  tail?: ReactNode
-  className?: string
-}) {
-  if (used === null) {
-    return (
-      <span data-testid={testId} data-missing="true" role="img" title={title} aria-label={title}
-        className={`flex shrink-0 items-center gap-1 select-none text-text-secondary ${className}`}>
-        <IconCmp size={10} />
-        <span>—</span>
-      </span>
-    )
-  }
-  return (
-    <span
-      data-testid={testId}
-      role="img"
-      title={title}
-      aria-label={title}
-      className={`flex shrink-0 items-center gap-1 tabular-nums select-none ${className}`}
-    >
-      <IconCmp size={10} className="text-text-secondary" />
-      <Ring used={used} mode={ring} />
-      <span className="text-text-secondary">{shownPct(used, number)}%</span>
-      {tail}
-    </span>
-  )
 }
 
 type T = (key: string, params?: Record<string, string | number>) => string
