@@ -47,6 +47,10 @@ func (m *FsModule) RegisterRoutes(mux *http.ServeMux) {
 
 func (m *FsModule) Start(_ context.Context) error {
 	log.Println("[fs] endpoints enabled")
+	// Listed now, handled off the start path; records made after this belong to live saves.
+	if names := m.tempNames(); len(names) > 0 {
+		go m.sweepTemps(names)
+	}
 	return nil
 }
 

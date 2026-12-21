@@ -145,7 +145,7 @@ describe('WorkerDeckPane', () => {
     expect(five).toHaveTextContent('59%')
     expect(screen.getByTestId('status-seg-usage-seven-day')).toHaveTextContent('28%')
     expect(screen.getByTestId('status-row')).toContainElement(five)
-    expect(screen.getByTestId('status-row').lastElementChild).toBe(five.parentElement)
+    expect(screen.getByTestId('status-row').lastElementChild).toContainElement(five)
     expect(five.className).not.toMatch(/max-\[/)
   })
 

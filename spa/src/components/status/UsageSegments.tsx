@@ -3,7 +3,12 @@
 // `HostQuotaSegments` is a worker pane's. The limits come from `QuotaSegments`: the host daemon's readings (`useHostQuota`), a ring pair
 // when only Claude is logged in, one tag per provider when there are more. All draw through `UsageSegment`, so a
 // percentage looks the same wherever it comes from. Hidden when there is nothing to show.
-import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { UsageSegment } from './UsageSegment'
+import { QuotaPanel } from './QuotaPanel'
+import { useNowEvery } from '../../hooks/useNowEvery'
+import { keepFocus } from '../../lib/keep-focus'
+import { PROVIDER_AGENT, PROVIDER_NAME, quotaWindowTitle, stateText, windowTitle, type T } from '../../lib/quota/text'
 import { useAgentStore } from '../../stores/useAgentStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { useUISettingsStore } from '../../stores/useUISettingsStore'
@@ -12,113 +17,10 @@ import { getAgentIcon } from '../../lib/agent-icons'
 import { byProvider, viewOf, tightest, type QuotaReading } from '../../lib/quota/quota'
 import { formatHandoffTime } from '../../lib/relay/handoff-time'
 import {
-  formatResetsIn, remainingPct, ringGeometry, ringTransform, rolledOver, usageFor, usedPct,
-  type UsageTone, type UsageWindow,
+  formatResetsIn, remainingPct, rolledOver, usageFor, usedPct,
+  type UsageWindow,
 } from '../../lib/usage-display'
 import { Brain, CalendarBlank, Clock, Gauge } from '@phosphor-icons/react'
-
-/** Re-renders the caller every `ms` so "resets in" ages without a new snapshot arriving. */
-function useNow(ms = 30_000): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), ms)
-    return () => clearInterval(id)
-  }, [ms])
-  return now
-}
-
-/** Ring colour per tone (on the USED share). The "ok" colour is the one to change if green gives way to neutral. */
-const RING_TONE_CLASS: Record<UsageTone, string> = {
-  ok: 'stroke-status-success',
-  warn: 'stroke-status-warning',
-  danger: 'stroke-status-error',
-}
-
-const RING_SIZE = 12
-const RING_STROKE = 2.5
-const RING_R = (RING_SIZE - RING_STROKE) / 2
-const RING_C = 2 * Math.PI * RING_R
-
-/** What a ring or a number shows. Context window: ring USED, number REMAINING. 5-hour / weekly limits: both REMAINING. */
-export type UsageMode = 'used' | 'remaining'
-
-function shownPct(used: number, mode: UsageMode): number {
-  return mode === 'used' ? usedPct(used) : remainingPct(used)
-}
-
-/** From 12 o'clock: a `used` ring's bright arc grows counterclockwise; a `remaining` ring's runs clockwise (so it shrinks counterclockwise). Colour always follows `usageTone` of the USED share. */
-function Ring({ used, mode }: { used: number; mode: UsageMode }) {
-  const { sharePct: shown, direction, tone } = ringGeometry(used, mode)
-  return (
-    <svg width={RING_SIZE} height={RING_SIZE} viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`} aria-hidden="true" className="shrink-0">
-      <circle cx={RING_SIZE / 2} cy={RING_SIZE / 2} r={RING_R} fill="none" strokeWidth={RING_STROKE} stroke="currentColor" className="text-border-default" />
-      <circle
-        data-testid="usage-ring-arc"
-        data-used={usedPct(used)}
-        data-shown={shown}
-        data-tone={tone}
-        data-direction={direction}
-        className={RING_TONE_CLASS[tone]}
-        cx={RING_SIZE / 2}
-        cy={RING_SIZE / 2}
-        r={RING_R}
-        fill="none"
-        strokeWidth={RING_STROKE}
-        strokeDasharray={`${(shown / 100) * RING_C} ${RING_C}`}
-        transform={ringTransform(RING_SIZE, direction)}
-      />
-    </svg>
-  )
-}
-
-/** icon + ring + % (each used or remaining per `ring` / `number`). No text label: the tooltip (and aria-label) names which limit this is. */
-export function UsageSegment({ testId, icon: IconCmp, used, ring, number, title, tail, className = '' }: {
-  testId: string
-  icon: ComponentType<{ size: number; className?: string }>
-  /** Used share, 0-100. Colour always follows it. `null` = no value: draws icon + 「—」 (never 0 %); only the status row passes it, the bars still hide a missing segment themselves. */
-  used: number | null
-  /** What the ring shows: 'used' fills with the used share, 'remaining' with what is left. */
-  ring: UsageMode
-  /** What the number shows. */
-  number: UsageMode
-  title: string
-  /** After the number: a tag's reset countdown. */
-  tail?: ReactNode
-  className?: string
-}) {
-  if (used === null) {
-    return (
-      <span data-testid={testId} data-missing="true" role="img" title={title} aria-label={title}
-        className={`flex shrink-0 items-center gap-1 select-none text-text-secondary ${className}`}>
-        <IconCmp size={10} />
-        <span>—</span>
-      </span>
-    )
-  }
-  return (
-    <span
-      data-testid={testId}
-      role="img"
-      title={title}
-      aria-label={title}
-      className={`flex shrink-0 items-center gap-1 tabular-nums select-none ${className}`}
-    >
-      <IconCmp size={10} className="text-text-secondary" />
-      <Ring used={used} mode={ring} />
-      <span className="text-text-secondary">{shownPct(used, number)}%</span>
-      {tail}
-    </span>
-  )
-}
-
-type T = (key: string, params?: Record<string, string | number>) => string
-
-function windowTitle(t: T, nameKey: string, w: UsageWindow, now: number, name = ''): string {
-  const parts = [t(nameKey, { left: remainingPct(w.pct), pct: usedPct(w.pct), name })]
-  const left = w.resetsAtMs === null ? null : formatResetsIn(w.resetsAtMs, now)
-  if (left) parts.push(t('status.usage.resets_in', { time: left }))
-  return parts.join(' — ')
-}
 
 /** A clock that also ticks once when the nearest upcoming reset time is crossed (one timer, cleared on unmount; no polling). */
 function useResetClock(windows: Array<UsageWindow | null>): number {
@@ -179,28 +81,18 @@ function LimitSegments({ fiveHour: fiveHourIn, sevenDay: sevenDayIn, now: nowIn,
 /** What the bottom bar does on a narrow window (the limit rings drop out); a status row keeps them (its text gives way instead). */
 const BAR_NARROW = 'max-[700px]:hidden'
 
-const PROVIDER_NAME: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', grok: 'Grok' }
-// A provider's usage is read under the agent type its icon is registered by.
-const PROVIDER_AGENT: Record<string, string> = { claude: 'cc', codex: 'codex' }
-const WINDOW_KEY: Record<string, string> = { '5h': 'status.usage.five_hour', '7d': 'status.usage.seven_day', '30d': 'status.quota.window_30d' }
-
-const STATE_WORDS = new Set(['login_expired', 'login_unreadable', 'rate_limited'])
-
 /** What went wrong with the last look, if anything, and when the numbers were read. */
 function readingNote(t: T, r: QuotaReading, now: number): string[] {
   const lines: string[] = []
-  if (r.state !== 'ok' && r.state !== 'api_key') lines.push(t(`status.quota.state.${STATE_WORDS.has(r.state) ? r.state : 'error'}`))
+  const state = stateText(t, r.state)
+  if (state) lines.push(state)
   if (r.at) lines.push(t('status.quota.read_at', { time: formatHandoffTime(r.at, now) }))
   return lines
 }
 
 function quotaTitle(t: T, r: QuotaReading, now: number): string {
   const lines = [[PROVIDER_NAME[r.provider] ?? r.provider, r.plan].filter(Boolean).join(' ')]
-  for (const w of r.windows) {
-    const key = WINDOW_KEY[w.kind]
-    lines.push(windowTitle(t, key ?? 'status.quota.window_named', viewOf(w, now), now, w.label ?? w.kind))
-  }
-  return [...lines, ...readingNote(t, r, now)].join('\n')
+  return [...lines, ...r.windows.map((w) => quotaWindowTitle(t, w, now)), ...readingNote(t, r, now)].join('\n')
 }
 
 /** One provider's tightest window: icon, ring, what is left and when it resets. Only the colour warns; an old reading is not dimmed. */
@@ -209,14 +101,13 @@ function QuotaTag({ reading, now, keep }: { reading: QuotaReading; now: number; 
   const ccVariant = useUISettingsStore((s) => s.ccIconVariant)
   const codexVariant = useUISettingsStore((s) => s.codexIconVariant)
   const tight = tightest(reading, now)
-  if (!tight) return null
   const icon = getAgentIcon(PROVIDER_AGENT[reading.provider] ?? '', { ccVariant, codexVariant }) ?? Gauge
-  const left = tight.view.resetsAtMs === null ? null : formatResetsIn(tight.view.resetsAtMs, now)
+  const left = tight?.view.resetsAtMs == null ? null : formatResetsIn(tight.view.resetsAtMs, now)
   return (
     <UsageSegment
       testId={`status-quota-${reading.provider}`}
       icon={icon}
-      used={tight.view.pct}
+      used={tight?.view.pct ?? null}
       ring="remaining"
       number="remaining"
       title={quotaTitle(t, reading, now)}
@@ -226,10 +117,33 @@ function QuotaTag({ reading, now, keep }: { reading: QuotaReading; now: number; 
   )
 }
 
-/** The providers worth a segment: the host daemon's readings that have a window. */
+/** The providers worth a segment, see `byProvider`. */
 function useShownQuota(hostId: string): QuotaReading[] {
   const readings = useHostQuota(hostId)
-  return useMemo(() => (readings ? byProvider(readings) : []), [readings])
+  return useMemo(() => byProvider(readings ?? []), [readings])
+}
+
+/** The limits as one button: it opens the list of every account on every connected host. Looks as the bare segments did. */
+function QuotaButton({ className, children }: { className: string; children: ReactNode }) {
+  const ref = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button
+        ref={ref}
+        type="button"
+        data-testid="status-quota-button"
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        onMouseDown={keepFocus}
+        onClick={() => setOpen((o) => !o)}
+        className={`flex shrink-0 items-center gap-2 rounded cursor-pointer hover:bg-surface-hover ${className}`}
+      >
+        {children}
+      </button>
+      {open && <QuotaPanel anchorRef={ref} onClose={() => setOpen(false)} />}
+    </>
+  )
 }
 
 /**
@@ -239,16 +153,21 @@ function useShownQuota(hostId: string): QuotaReading[] {
 function QuotaSegments({ hostId, fallback, keep }: { hostId: string; fallback: { fiveHour: UsageWindow | null; sevenDay: UsageWindow | null } | null; keep: boolean }) {
   const t = useI18nStore((s) => s.t)
   const shown = useShownQuota(hostId)
-  const tick = useNow()
+  const tick = useNowEvery()
   const clock = useResetClock(shown.flatMap((r) => r.windows.map((w) => viewOf(w, 0))))
   const now = Math.max(tick, clock)
   const narrow = keep ? '' : BAR_NARROW
-  if (shown.length === 0) return fallback ? <LimitSegments {...fallback} now={tick} idPrefix="status-seg-usage" narrow={narrow} /> : null
-  if (shown.length === 1 && shown[0].provider === 'claude') {
-    const of = (kind: string) => { const w = shown[0].windows.find((x) => x.kind === kind); return w ? viewOf(w, 0) : null }
-    return <LimitSegments fiveHour={of('5h')} sevenDay={of('7d')} now={now} idPrefix="status-seg-usage" narrow={narrow} note={readingNote(t, shown[0], now)} />
+  const numbers = shown.some((r) => r.windows.length > 0)
+  if (!numbers && (fallback?.fiveHour || fallback?.sevenDay)) {
+    const rings = <LimitSegments {...fallback} now={tick} idPrefix="status-seg-usage" narrow={narrow} />
+    return shown.length > 0 ? <QuotaButton className={narrow}>{rings}</QuotaButton> : rings
   }
-  return <>{shown.map((r) => <QuotaTag key={r.provider} reading={r} now={now} keep={keep} />)}</>
+  if (shown.length === 0) return null
+  if (numbers && shown.length === 1 && shown[0].provider === 'claude') {
+    const of = (kind: string) => { const w = shown[0].windows.find((x) => x.kind === kind); return w ? viewOf(w, 0) : null }
+    return <QuotaButton className={narrow}><LimitSegments fiveHour={of('5h')} sevenDay={of('7d')} now={now} idPrefix="status-seg-usage" narrow={narrow} note={readingNote(t, shown[0], now)} /></QuotaButton>
+  }
+  return <QuotaButton className={narrow}>{shown.map((r) => <QuotaTag key={r.provider} reading={r} now={now} keep={keep} />)}</QuotaButton>
 }
 
 /**
