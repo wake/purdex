@@ -69,6 +69,7 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §2～§4、§8。�
 **0b-4 錯誤訊息。** `DaemonBackend.post` 解析 JSON 本體，`message = error`，帶 `status`、`fsCode`；不是 JSON 時維持原文字。
 `lib/fs-error.ts:fsErrorText(err, t)`；locale 增 `fs.error.*`（en、zh-TW）。載入畫面、存檔 toast、改名警告三處改用它。
 - **改名前的 `stat` 只有「找不到」才算目標不存在**（`useEditorRenameFlow.ts:92-100` 現在吞掉所有錯誤，而 daemon 的改名目前會覆蓋既有檔，斷線或沒權限時就可能蓋掉別的檔案）。其他錯誤顯示警告、不改名；判斷沿用 `open-file.ts` 的 `isNotFoundError`（匯出共用）。硬編碼的 `File already exists` 改用 locale。先紅測試：`stat` 回 403 或網路錯誤時不得呼叫 `rename`。
+  `InAppBackend` 的「找不到」目前是沒有代碼的 `Error`（`fs-backend-inapp.ts:98`、`:137`、`:221`），要帶 `code: 'ENOENT'`，否則筆記區改名會全部被擋；用真的 `InAppBackend` 測一次改名成功。
 - 測試：各 code、非 JSON 本體、`TypeError: Failed to fetch`、`AbortError`、沒有 code 的舊 daemon（顯示 daemon 的那句話，不是 JSON）。
 
 **0b-5 不支援的檔案。** `useEditorPaneLoadState` 增回傳 `unsupported: { size: number | null } | null` 與 `openReadOnly()`；
@@ -138,3 +139,4 @@ export function closePane(tabId: string, paneId: string): void
   修完 → 增量 re-review（`--base 29ec96b0a`）→ 彙整表貼 PR → `pdx report ready`。
 - 2026-12-21：PR 0a（#4024，head `347a7e9b2`）已報 `ready`，等 lead 放行；re-review `review-mxwl724m-7u1q9z` approve。放行後從分支 `worktree-editor-stop-bleeding` merge。
 - PR 0b 在同一個 worktree 的新分支 `editor-stop-bleeding-0b`，從 0a 疊上去；0a merged 後併入 `origin/main` 再開 PR。混合行尾 issue 是 #4025。
+- 每張 PR 的 `ready` 都要附各測試的 job id；job 的 `snapshot.tree` 要等於 PR head 的 tree（`snapshot.commit` 是 wwd 的快照，不會等於 head）。所以最後一次測試要在全部 commit 之後跑。
