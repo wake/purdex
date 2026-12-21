@@ -173,14 +173,14 @@ func TestRenameWithoutLinkEitherIsRefusedAndKeepsSource(t *testing.T) {
 
 func TestRenamesToTheSameTargetOnlyOneWins(t *testing.T) {
 	m, dir := setupTestModule(t)
-	c := filepath.Join(dir, "c")
+	target := filepath.Join(dir, "target")
 	codes := make([]int, 6)
 	var wg sync.WaitGroup
 	for i := range codes {
 		src := filepath.Join(dir, string(rune('a'+i)))
 		mustWrite(t, src, "from "+src)
 		wg.Add(1)
-		go func() { defer wg.Done(); codes[i], _ = renameReq(m, src, c) }()
+		go func() { defer wg.Done(); codes[i], _ = renameReq(m, src, target) }()
 	}
 	wg.Wait()
 	won := 0
