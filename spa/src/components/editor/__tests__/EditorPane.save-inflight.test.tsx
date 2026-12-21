@@ -85,6 +85,7 @@ describe('typing during a save', () => {
     const key = getBufferKey(path)
     act(() => useEditorStore.getState().updateContent(key, 'first'))
     const gate = deferred()
+    backend.stat.mockResolvedValueOnce({ isFile: true, isDirectory: false, size: 3, mtime: 1 }) // the check before the conditional write
     backend.stat.mockImplementationOnce(async () => { await gate.promise; return { isFile: true, isDirectory: false, size: 5, mtime: 2 } })
 
     const saving = pressCmdS()

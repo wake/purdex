@@ -24,7 +24,7 @@ export function createFakeDisk(mode: DiskMode = 'new') {
     ...(mode === 'new' && { stamp: `s${e.version}`, sha256: `sha:${dec(e.bytes)}` }),
   })
   const get = (path: string) => { const e = files.get(path); if (!e) throw notFound(); return e }
-  const put = (path: string, bytes: Uint8Array) => { files.set(path, { bytes, version: ++clock }) }
+  const put = (path: string, bytes: Uint8Array, version = ++clock) => { files.set(path, { bytes, version }) }
 
   const backend = {
     id: 'fake', label: 'fake', available: () => true,
@@ -65,7 +65,8 @@ export function createFakeDisk(mode: DiskMode = 'new') {
 
   return {
     backend, calls, writes, hooks, failures,
-    set: (path: string, text: string) => put(path, enc(text)),
+    set: (path: string, text: string, version?: number) => put(path, enc(text), version),
+    move: (from: string, to: string) => { files.set(to, get(from)); files.delete(from) },
     setBytes: (path: string, bytes: Uint8Array) => put(path, bytes),
     remove: (path: string) => { files.delete(path) },
     text: (path: string) => (files.has(path) ? dec(files.get(path)!.bytes) : undefined),

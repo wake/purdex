@@ -1,0 +1,161 @@
+// The ordinary save is conditional too: it writes only over the version it was based on (spec 5.2, step 4 and "already known limits").
+// Real TabContent / EditorPane / stores / reconcile; only Monaco, the status bar, DiffView and the FS are replaced.
+import { act, render, waitFor, cleanup, screen } from '@testing-library/react'
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
+import { TabContent } from '../../TabContent'
+import { EditorPane } from '../EditorPane'
+import { registerModule, clearModuleRegistry } from '../../../lib/module-registry'
+import { useEditorStore } from '../../../stores/useEditorStore'
+import { useTabStore } from '../../../stores/useTabStore'
+import { useUISettingsStore } from '../../../stores/useUISettingsStore'
+import { useUndoToast } from '../../../stores/useUndoToast'
+import { useWorkspaceStore } from '../../../features/workspace/store'
+import { createTab } from '../../../types/tab'
+import { bufferKey } from '../../../lib/editor-buffer-key'
+import { createFakeDisk, type DiskMode } from '../../../lib/__tests__/editor-fake-disk'
+import { getFsBackendMock, monacoPropsSpy } from './editor-pane-mocks'
+
+vi.mock('../../../lib/fs-backend', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../lib/fs-backend')>()
+  const mocks = await import('./editor-pane-mocks')
+  return { ...actual, getFsBackend: mocks.getFsBackendMock }
+})
+vi.mock('../MonacoWrapper', async () => ({ MonacoWrapper: (await import('./editor-pane-mocks')).MonacoWrapperStub }))
+vi.mock('../EditorStatusBar', async () => ({ EditorStatusBar: (await import('./editor-pane-mocks')).EditorStatusBarStub }))
+vi.mock('../DiffView', () => ({ DiffView: () => <div data-testid="diff-view" /> }))
+
+const SRC = { type: 'daemon' as const, hostId: 'h1' }
+const P = '/w/a.txt'
+const key = bufferKey(SRC, P)
+const BASE = 'on disk'
+const MINE = 'typed but never saved'
+const THEIRS = 'someone else wrote this'
+const editorTab = { ...createTab({ kind: 'editor', source: SRC, filePath: P }), id: 't-editor' }
+const dashTab = { ...createTab({ kind: 'dashboard' }), id: 't-dash' }
+
+function Host() {
+  const tabs = useTabStore((s) => s.tabs)
+  const activeTabId = useTabStore((s) => s.activeTabId)
+  return <TabContent activeTab={activeTabId ? tabs[activeTabId] ?? null : null} allTabs={Object.values(tabs)} />
+}
+
+const banner = () => screen.queryByTestId('editor-conflict-banner')
+const buf = () => useEditorStore.getState().buffers[key]
+const type = (text: string) => act(() => useEditorStore.getState().updateContent(key, text))
+const save = () => act(async () => { await (monacoPropsSpy.mock.calls.at(-1)?.[0] as { onSave: () => Promise<void> }).onSave() })
+const toast = () => useUndoToast.getState().toast
+
+async function open(mode: DiskMode) {
+  const disk = createFakeDisk(mode)
+  disk.set(P, BASE)
+  getFsBackendMock.mockReturnValue(disk.backend)
+  render(<Host />)
+  await waitFor(() => expect(buf()).toBeDefined())
+  type(MINE)
+  return disk
+}
+
+beforeEach(() => {
+  cleanup(); clearModuleRegistry(); vi.clearAllMocks()
+  useEditorStore.getState().clearAllBuffers()
+  useUndoToast.setState({ toast: null, notice: null })
+  registerModule({ id: 'editor', name: 'Editor', panes: [{ kind: 'editor', component: EditorPane }] })
+  registerModule({ id: 'dashboard', name: 'Dashboard', panes: [{ kind: 'dashboard', component: () => <div /> }] })
+  useUISettingsStore.setState({ keepAliveCount: 0 })
+  useTabStore.setState({ tabs: { [editorTab.id]: editorTab, [dashTab.id]: dashTab }, tabOrder: [editorTab.id, dashTab.id], activeTabId: editorTab.id, visitHistory: [] })
+  useWorkspaceStore.getState().reset()
+  for (const t of [editorTab, dashTab]) useWorkspaceStore.getState().insertTab(t.id, useWorkspaceStore.getState().activeWorkspaceId ?? '')
+})
+
+afterEach(() => { vi.restoreAllMocks() })
+
+describe.each<DiskMode>(['new', 'plain'])('save over a disk that moved on (%s)', (mode) => {
+  it('someone else changed the file and no look has seen it yet: nothing is written, the banner carries their version', async () => {
+    const disk = await open(mode)
+    disk.set(P, THEIRS)
+    await save()
+    expect(disk.text(P)).toBe(THEIRS)
+    await waitFor(() => expect(banner()?.dataset.conflict).toBe('changed'))
+    expect(buf().conflict).toMatchObject({ kind: 'changed', disk: { text: THEIRS } })
+    expect(buf()).toMatchObject({ content: MINE, isDirty: true })
+    expect(toast()).toBeNull()
+  })
+
+  it('the disk already has my text: the buffer is clean and there is no banner', async () => {
+    const disk = await open(mode)
+    disk.set(P, MINE)
+    await save()
+    expect(buf()).toMatchObject({ isDirty: false, savedContent: MINE })
+    expect(banner()).toBeNull()
+  })
+
+  it('the file is gone: it is not created again, the banner says deleted', async () => {
+    const disk = await open(mode)
+    disk.remove(P)
+    await save()
+    expect(disk.text(P)).toBeUndefined()
+    await waitFor(() => expect(banner()?.dataset.conflict).toBe('deleted'))
+    expect(toast()).toBeNull()
+  })
+
+  it('an untouched disk: the save lands', async () => {
+    const disk = await open(mode)
+    const base = disk.meta(P)
+    await save()
+    expect(disk.text(P)).toBe(MINE)
+    if (mode === 'new') expect(disk.writes[0].expect).toEqual({ sha256: base.sha256 })
+    expect(buf()).toMatchObject({ isDirty: false })
+    expect(toast()?.message).toBeTruthy()
+  })
+})
+
+describe('a buffer with no baseline', () => {
+  it('is saved without a condition, as before', async () => {
+    const disk = await open('new')
+    disk.set(P, THEIRS)
+    act(() => useEditorStore.setState((s) => ({ buffers: { ...s.buffers, [key]: { ...s.buffers[key], lastStat: null } } })))
+    await save()
+    expect(disk.writes[0].expect).toBeUndefined()
+    expect(disk.text(P)).toBe(MINE)
+  })
+})
+
+describe('save to a host that ignores the condition (old)', () => {
+  it('a changed disk is still not written over', async () => {
+    const disk = await open('old')
+    disk.set(P, THEIRS)
+    await save()
+    expect(disk.text(P)).toBe(THEIRS)
+    expect(disk.writes).toEqual([])
+    await waitFor(() => expect(banner()?.dataset.conflict).toBe('changed'))
+  })
+})
+
+describe('a save that lands after the buffer was closed and opened again', () => {
+  it.each([
+    ['untouched: it takes the disk', false],
+    ['edited: it gets the banner', true],
+  ] as const)('is not that buffer\'s save (%s)', async (_name, edited) => {
+    const disk = await open('new')
+    let release!: () => void
+    disk.hooks.write = () => new Promise<void>((r) => { release = r })
+    let saving!: Promise<unknown>
+    act(() => { saving = (monacoPropsSpy.mock.calls.at(-1)?.[0] as { onSave: () => Promise<void> }).onSave() })
+    await waitFor(() => expect(release).toBeTypeOf('function'))
+    act(() => {
+      useEditorStore.getState().closeBuffer(key)
+      useEditorStore.getState().openBuffer(key, BASE, { language: 'plaintext' }, disk.meta(P))
+      if (edited) useEditorStore.getState().updateContent(key, 'typed since')
+    })
+    await act(async () => { release(); await saving })
+    expect(disk.text(P)).toBe(MINE)
+    expect(toast(), 'not said to be saved').toBeNull()
+    if (edited) {
+      expect(buf()).toMatchObject({ content: 'typed since', savedContent: BASE, isDirty: true, conflict: { kind: 'changed', disk: { text: MINE } } })
+    } else {
+      expect(buf()).toMatchObject({ content: MINE, savedContent: MINE, isDirty: false })
+      expect(buf().conflict).toBeUndefined()
+    }
+  })
+})
+
