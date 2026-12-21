@@ -55,7 +55,7 @@ export function closePaneAndSweepPlaceholder(
   source: FileSource,
   filePath: string,
 ): void {
-  useEditorStore.getState().closePane(paneId, key)
+  useEditorStore.getState().releasePane(paneId, key)
 
   // Defence in depth: the registry already refuses non-in-app sources, but this
   // branch ends in a delete, so the rule is restated at the point of no return —
@@ -65,6 +65,8 @@ export function closePaneAndSweepPlaceholder(
   const stillOpen = Object.values(useEditorStore.getState().paneStates)
     .some((paneState) => paneState.bufferKey === key)
   if (stillOpen) return
+  // A dirty buffer outlives its pane, so the file still has unsaved content tied to it.
+  if (useEditorStore.getState().buffers[key]) return
 
   usePlaceholderFilesStore.getState().unregister(source, filePath)
 

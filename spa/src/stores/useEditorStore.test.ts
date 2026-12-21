@@ -446,3 +446,51 @@ describe('useEditorStore read-only buffers', () => {
     expect(useEditorStore.getState().buffers.rw.readOnly).toBeFalsy()
   })
 })
+
+describe('releasePane and markSaved content', () => {
+  beforeEach(() => {
+    useEditorStore.getState().clearAllBuffers()
+  })
+
+  it('releasePane drops a clean buffer with its last pane and keeps a dirty one', () => {
+    const s = useEditorStore.getState()
+    s.openBuffer('clean', 'a', { language: 'plaintext' })
+    s.openBuffer('dirty', 'a', { language: 'plaintext' })
+    s.updateContent('dirty', 'b')
+    s.attachPane('p1', 'clean')
+    s.attachPane('p2', 'dirty')
+    s.releasePane('p1', 'clean')
+    s.releasePane('p2', 'dirty')
+    expect(useEditorStore.getState().buffers.clean).toBeUndefined()
+    expect(useEditorStore.getState().buffers.dirty).toMatchObject({ content: 'b', isDirty: true })
+    expect(useEditorStore.getState().paneStates).toEqual({})
+  })
+
+  it('closePane still drops a dirty buffer (the explicit discard callers rely on it)', () => {
+    const s = useEditorStore.getState()
+    s.openBuffer('dirty', 'a', { language: 'plaintext' })
+    s.updateContent('dirty', 'b')
+    s.attachPane('p', 'dirty')
+    s.closePane('p', 'dirty')
+    expect(useEditorStore.getState().buffers.dirty).toBeUndefined()
+  })
+
+  it('attachPane rebinding keeps the dirty buffer it leaves', () => {
+    const s = useEditorStore.getState()
+    s.openBuffer('x', 'a', { language: 'plaintext' })
+    s.updateContent('x', 'b')
+    s.attachPane('p', 'x')
+    s.attachPane('p', 'y')
+    expect(useEditorStore.getState().buffers.x?.isDirty).toBe(true)
+  })
+
+  it('markSaved takes the written content as savedContent and recomputes isDirty', () => {
+    const s = useEditorStore.getState()
+    s.openBuffer('k', 'a', { language: 'plaintext' })
+    s.updateContent('k', 'abc')
+    s.markSaved('k', undefined, 'ab')
+    expect(useEditorStore.getState().buffers.k).toMatchObject({ savedContent: 'ab', isDirty: true })
+    s.markSaved('k', undefined, 'abc')
+    expect(useEditorStore.getState().buffers.k).toMatchObject({ savedContent: 'abc', isDirty: false })
+  })
+})

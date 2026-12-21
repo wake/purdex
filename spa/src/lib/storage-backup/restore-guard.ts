@@ -15,13 +15,14 @@
  */
 import type { Tab } from '../../types/tab'
 import { scanPaneTree } from '../pane-tree'
-import { bufferKey } from '../editor-buffer-key'
+import { bufferKey, inAppPathOf } from '../editor-buffer-key'
 
 /** One reason a restore is blocked, tied to the offending tab + file. */
 export interface RestoreConflict {
   /** `dirty` = unsaved inapp buffer; `locked` = inapp editor inside a locked tab. */
   type: 'dirty' | 'locked'
-  tabId: string
+  /** null: a dirty buffer that no pane shows. */
+  tabId: string | null
   filePath: string
 }
 
@@ -53,6 +54,11 @@ export function findRestoreConflicts(deps: {
         conflicts.push({ type: 'locked', tabId: tab.id, filePath })
       }
     })
+  }
+  for (const [key, buffer] of Object.entries(deps.buffers)) {
+    const filePath = inAppPathOf(key)
+    if (!buffer?.isDirty || filePath === null) continue
+    if (!conflicts.some((c) => c.type === 'dirty' && c.filePath === filePath)) conflicts.push({ type: 'dirty', tabId: null, filePath })
   }
   return conflicts
 }

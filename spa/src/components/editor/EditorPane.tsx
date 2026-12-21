@@ -21,6 +21,7 @@ import { STORAGE_ROOT } from '../../lib/storage-paths'
 import { createUniqueInAppFile } from '../../lib/inapp-namer'
 import { getFsBackend } from '../../lib/fs-backend'
 import { closePaneAndSweepPlaceholder } from '../../lib/placeholder-sweep'
+import { confirmDiscard, discardUnreferenced } from '../../lib/tab-lifecycle'
 import { displayName, isInvalidRename, isUntitledPath } from './editor-pane-naming'
 import { useRenamePopoverState } from './hooks/useRenamePopoverState'
 import { loadable } from './loadable'
@@ -290,8 +291,7 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
         onRenameStart={readOnly ? undefined : (anchorRect) => renamePopover.controls.openRename(anchorRect)}
         onBufferSwitch={(newKey) => {
           // Dirty-guard (spec v1.3 §4.8): prompt before leaving a dirty pane.
-          const currentKey = bufferKey({ type: 'inapp' }, filePath)
-          const currentBuf = useEditorStore.getState().buffers[currentKey]
+          const currentBuf = useEditorStore.getState().buffers[key]
           if (currentBuf?.isDirty && !window.confirm(t('editor.buffers.confirm_switch_dirty'))) return
 
           // T6 (spec §3.3): route through the opener registry so a nested
@@ -310,9 +310,9 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
           // guard here. A user clicking "New buffer" from the popover
           // while the current pane has unsaved edits would otherwise
           // have their work discarded on pane swap.
-          const currentKey = bufferKey({ type: 'inapp' }, filePath)
-          const currentBuf = useEditorStore.getState().buffers[currentKey]
-          if (currentBuf?.isDirty && !window.confirm(t('editor.buffers.confirm_switch_dirty'))) return
+          const lost = confirmDiscard(new Set([paneId]), 'editor.buffers.confirm_switch_dirty')
+          if (!lost) return
+          const agreed = useEditorStore.getState().buffers[key]?.content
 
           // Eager unified namer (#854): atomically reserve a unique empty file
           // (collision-free even on a rapid double-click) and open its real path.
@@ -332,6 +332,8 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
             source: { type: 'inapp' },
             filePath: path,
           })
+          // Typing went on while the file was being created: that text was not part of the answer.
+          if (useEditorStore.getState().buffers[key]?.content === agreed) discardUnreferenced(lost)
         }}
       />
       <div className="flex-1 min-h-0 overflow-hidden">
