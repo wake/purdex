@@ -4,6 +4,7 @@
 // hands the chat as `children`, the panel as `panel`, and whether it is open.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useI18nStore } from '../../stores/useI18nStore'
+import type { PanelKind } from '../../lib/conversations/panel-memory'
 import { panelDocks } from './split-layout'
 
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])'
@@ -36,6 +37,8 @@ interface Props {
   /** The right panel (e.g. `<SessionRightPanel …/>`); drawn only while `open`. */
   panel: ReactNode
   open: boolean
+  /** What the panel shows: the changes view is wider, so it docks later. */
+  panelKind?: PanelKind
   /** Closes the panel (scrim click and Esc in overlay mode). */
   onClose: () => void
   /** False for a pane that is not the focused one: its overlay does not answer Esc (the scrim and the panel's ✕ still close it). Default true. */
@@ -44,11 +47,11 @@ interface Props {
   widthOverride?: number
 }
 
-export function SessionSplit({ children, panel, open, onClose, escActive = true, widthOverride }: Props) {
+export function SessionSplit({ children, panel, open, panelKind, onClose, escActive = true, widthOverride }: Props) {
   const t = useI18nStore((s) => s.t)
   const [width, attach] = useWidth(widthOverride)
   const measured = width !== null
-  const overlay = open && measured && !panelDocks(width)
+  const overlay = open && measured && !panelDocks(width, panelKind)
   // Modal behaviour (focus moves in, Tab is held, the chat is inert) belongs to the FOCUSED pane only: another pane's overlay,
   // e.g. one restored from memory, is drawn with its scrim but never takes the keyboard from the pane that has it.
   const modal = overlay && escActive

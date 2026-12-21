@@ -7,6 +7,9 @@ import type { GitScope } from '../../lib/git-review/api'
 import type { PanelTurn } from '../../lib/conversations/panel-resolve'
 import { useChangesRefresh } from '../../hooks/useChangesRefresh'
 import { ChangeRow } from './ChangeRow'
+import { errorKey } from './error-text'
+import { WorktreeMenu } from './WorktreeMenu'
+import { FileDiff } from './FileDiff'
 
 interface Props {
   paneKey: string
@@ -18,8 +21,6 @@ interface Props {
   status: string
   turns: PanelTurn[]
 }
-
-const ERRORS = new Set(['not_a_repo', 'session_not_live', 'no_base', 'busy', 'git_timeout', 'git_unavailable', 'owner_lookup_failed', 'git_failed', 'root_changed', 'stale_rev', 'provider_unsupported', 'bad_session_id', 'bad_scope', 'offline'])
 
 export function ChangesPanel({ paneKey, binding, visible, status, turns }: Props) {
   const t = useI18nStore((s) => s.t)
@@ -37,7 +38,7 @@ export function ChangesPanel({ paneKey, binding, visible, status, turns }: Props
   return (
     <div data-testid="changes-panel" className="space-y-2">
       <div className="flex items-center gap-2 text-xs">
-        <span className="min-w-0 flex-1 truncate text-text-primary">{shown ? shown.branch || shown.rev.slice(0, 8) : ''}</span>
+        {shown ? <WorktreeMenu hostId={hostId} sessionId={sessionId} label={shown.branch || shown.rev.slice(0, 8)} /> : <span className="flex-1" />}
         {state?.base && (
           <div className="flex shrink-0 overflow-hidden rounded border border-border-subtle">{seg('uncommitted', t('changes.uncommitted'))}{seg('base', state.base)}</div>
         )}
@@ -46,10 +47,10 @@ export function ChangesPanel({ paneKey, binding, visible, status, turns }: Props
           <ArrowsClockwise size={14} className={state?.loading ? 'animate-spin' : undefined} />
         </button>
       </div>
-      {state?.error && <div data-testid="changes-error" className="text-xs text-status-error-text">{t(`changes.error.${ERRORS.has(state.error) ? state.error : 'unknown'}`)}</div>}
+      {state?.error && <div data-testid="changes-error" className="text-xs text-status-error-text">{t(errorKey(state.error))}</div>}
       {shown && (shown.files.length === 0
         ? !state?.error && <div className="text-sm text-text-muted">{t('changes.empty')}</div>
-        : <ul>{shown.files.map((f) => <ChangeRow key={f.path} file={f} expanded={state?.expanded === f.path} onToggle={() => toggleChangesFile(key, hostId, sessionId, f.path)} />)}</ul>)}
+        : <ul>{shown.files.map((f) => <ChangeRow key={f.path} file={f} expanded={state?.expanded === f.path} onToggle={() => toggleChangesFile(key, hostId, sessionId, f.path)}>{state?.expanded === f.path && <FileDiff memoryKey={key} path={f.path} />}</ChangeRow>)}</ul>)}
       {shown?.truncated && <div className="text-xs text-text-muted">{t('changes.truncated')}</div>}
     </div>
   )
