@@ -14,7 +14,7 @@ import { createFakeDisk, type DiskMode } from '../../../lib/__tests__/editor-fak
 import { FakeLockManager, navigatorWithLocks } from '../../../lib/storage/__tests__/fake-web-locks'
 import { openDraftBox, type EditorDraft } from '../../../lib/editor-drafts'
 import { flushEditorDrafts, startEditorDrafts, takeEditorDraft } from '../../../lib/editor-draft-sync'
-import { closeTab, closeTabForMove } from '../../../lib/tab-lifecycle'
+import { closeTab, moveTabOut } from '../../../lib/tab-lifecycle'
 import { closeAllIDB } from '../../../lib/storage/idb'
 import { getFsBackendMock } from './editor-pane-mocks'
 
@@ -358,7 +358,7 @@ describe('a tab moved to another window', () => {
     sourceWindow()
     await open('new')
     type(MINE)
-    await act(async () => { await expect(closeTabForMove(editorTab.id)).resolves.toBe(true) })
+    await act(async () => { await expect(moveTabOut(editorTab.id, async () => {})).resolves.toBe(true) })
     expect(buf()).toBeUndefined()
     otherWindow()
     render(<Host />)

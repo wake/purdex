@@ -33,30 +33,35 @@ function removeTab(tab: Tab, opts?: { skipHistory?: boolean; scope?: readonly st
 }
 
 /**
- * A tab leaving for another window. Its unsaved text travels as a draft, so nothing is asked; with drafts not started it is an ordinary close (`close`, which the caller may wrap), question included. False when the tab stayed.
+ * A tab leaving for another window; `send` hands it there. Its unsaved text travels as a draft, so nothing is asked; with drafts not started it is an ordinary close (`close`, which the caller may wrap), question included.
+ * Whatever fails, the tab comes back to where it was with its text. False (at once when nothing left) when the tab stayed or came back.
  */
-export function closeTabForMove(tabId: string, close: (tabId: string) => void = closeTab): boolean | Promise<boolean> {
+export function moveTabOut(tabId: string, send: (tab: Tab) => unknown, close: (tabId: string) => void = closeTab): false | Promise<boolean> {
   const tab = useTabStore.getState().tabs[tabId]
   if (!tab || tab.locked) return false
+  const home = useWorkspaceStore.getState().findWorkspaceByTab(tabId)
+  const before = home ? home.tabs[home.tabs.indexOf(tabId) - 1] ?? null : undefined
+  const sent = () => new Promise((done) => done(send(tab))) // a `send` that throws has failed like one that rejects
+  const back = () => {
+    useTabStore.getState().addTab(tab)
+    useTabStore.getState().setActiveTab(tab.id)
+    const workspaces = useWorkspaceStore.getState()
+    workspaces.insertTab(tab.id, home?.id, before)
+    if (!workspaces.findWorkspaceByTab(tab.id)) workspaces.insertTab(tab.id) // its workspace is gone meanwhile: the one in front, not nowhere
+    return false
+  }
   const lost = dirtyKeysLostBy(new Set(collectLeaves(tab.layout).map((p) => p.id)))
   const handed = lost.length > 0 ? handOverEditorDrafts(lost) : undefined
   if (!handed) {
     close(tabId)
-    return !useTabStore.getState().tabs[tabId]
+    return !useTabStore.getState().tabs[tabId] && sent().then(() => true, back)
   }
   removeTab(tab)
-  return handed.then(
+  // The buffers go only once the tab is with the other window: until then the text is still here, whatever became of the drafts.
+  return handed.then(sent).then(
     () => { discardUnreferenced(lost); return true },
-    // The buffer was never closed, so the text is still there; of several drafts, those that were written come back as this window's.
-    () => { takeBackEditorDrafts(lost); putTabBack(tab); return false },
+    () => { takeBackEditorDrafts(lost); return back() },
   )
-}
-
-/** A tab that did not get to leave is added back the way a window receiving one does. */
-export function putTabBack(tab: Tab): void {
-  useTabStore.getState().addTab(tab)
-  useTabStore.getState().setActiveTab(tab.id)
-  useWorkspaceStore.getState().insertTab(tab.id)
 }
 
 function editorKeyOf(content: PaneContent): string | null {

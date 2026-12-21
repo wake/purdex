@@ -1,5 +1,5 @@
 import { useCallback } from 'react'
-import { markTabsMoving } from '../lib/team/moving-tabs'
+import { clearTabMoving, markTabsMoving } from '../lib/team/moving-tabs'
 import { useTabStore } from '../stores/useTabStore'
 import { useWorkspaceStore } from '../stores/useWorkspaceStore'
 import { WATCH_WORKSPACE_ID } from '../lib/watch/ids'
@@ -21,7 +21,7 @@ export function useWorkspaceWindowActions() {
     if (!ws || wsId === WATCH_WORKSPACE_ID || ws.tabs.length === 0) return null
     const tabData = ws.tabs.map(id => tabs[id]).filter(Boolean)
     if (tabData.length === 0) return null
-    return { ws, payload: JSON.stringify({ workspace: ws, tabData }) }
+    return { ws, tabData, payload: JSON.stringify({ workspace: ws, tabData }) }
   }, [workspaces, tabs])
 
   const removeWorkspaceFromStore = useCallback((tabIds: string[], wsId: string) => {
@@ -45,25 +45,33 @@ export function useWorkspaceWindowActions() {
     if (syncedTabId) useTabStore.getState().setActiveTab(syncedTabId)
   }, [])
 
-  // Unsaved text goes first, as drafts, so a window that is already open finds them when the workspace arrives.
-  // shortcut: text typed between the hand-over and the tabs leaving (one IndexedDB write plus an IPC round trip) is not carried; acceptable for now.
   const moveWorkspace = useCallback(async (wsId: string, send: (payload: string) => Promise<unknown>) => {
     const prepared = prepareWorkspacePayload(wsId)
     if (!prepared) return
-    const paneIds = new Set(prepared.ws.tabs.flatMap((id) => {
-      const tab = useTabStore.getState().tabs[id]
-      return tab ? collectLeaves(tab.layout).map((p) => p.id) : []
-    }))
-    const leaving = dirtyKeysLostBy(paneIds)
+    const leaving = dirtyKeysLostBy(new Set(prepared.tabData.flatMap((tab) => collectLeaves(tab.layout).map((p) => p.id))))
     const handed = leaving.length > 0 ? handOverEditorDrafts(leaving) : undefined
+    if (!handed) {
+      try {
+        await send(prepared.payload)
+        removeWorkspaceFromStore(prepared.ws.tabs, wsId)
+      } catch { /* IPC failed — keep data intact */ }
+      return
+    }
+    // With unsaved text the workspace leaves this window first: nothing more can be typed into what was handed over, and the drafts are there before a window already open takes the workspace in.
+    removeWorkspaceFromStore(prepared.ws.tabs, wsId)
     try {
-      if (handed) await handed // not awaited when undefined: the timing stays as it was
+      await handed
       await send(prepared.payload)
-      removeWorkspaceFromStore(prepared.ws.tabs, wsId)
-      if (handed) discardUnreferenced(leaving)
+      discardUnreferenced(leaving) // only now: until the other window has it, the text is still here
     } catch {
-      /* IPC failed — keep data intact */
-      if (handed) takeBackEditorDrafts(leaving)
+      takeBackEditorDrafts(leaving)
+      // Back as a window receiving it would take it in, and shown again.
+      for (const tab of prepared.tabData) useTabStore.getState().addTab(tab)
+      useWorkspaceStore.getState().importWorkspace(prepared.ws)
+      useWorkspaceStore.getState().setActiveWorkspace(wsId)
+      const shown = prepared.ws.activeTabId ?? prepared.ws.tabs[0]
+      if (shown) useTabStore.getState().setActiveTab(shown)
+      prepared.ws.tabs.forEach(clearTabMoving) // it did not move after all
     }
   }, [prepareWorkspacePayload, removeWorkspaceFromStore])
 

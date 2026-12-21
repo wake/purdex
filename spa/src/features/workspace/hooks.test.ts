@@ -592,7 +592,8 @@ describe('tearOff and a preload without tearOffTab (#1816)', () => {
       expect(useTabStore.getState().tabs[tab.id]).toBeUndefined()
       written()
       await vi.waitFor(() => expect(tearOffTab).toHaveBeenCalledTimes(1))
-      expect(useEditorStore.getState().buffers[key]).toBeUndefined()
+      await vi.waitFor(() => expect(useEditorStore.getState().buffers[key]).toBeUndefined())
+      expect(isTabMoving(tab.id)).toBe(true)
     })
 
     it('drafts started, the send is rejected: the tab comes back and is no longer moving', async () => {
@@ -602,7 +603,7 @@ describe('tearOff and a preload without tearOffTab (#1816)', () => {
       const tab = dirtyWorld()
       tearOff(tab.id)
       await vi.waitFor(() => expect(useTabStore.getState().tabs[tab.id]).toBeDefined())
-      expect(isTabMoving(tab.id)).toBe(false)
+      await vi.waitFor(() => expect(isTabMoving(tab.id)).toBe(false))
     })
   })
 })

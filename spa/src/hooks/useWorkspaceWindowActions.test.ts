@@ -70,7 +70,7 @@ describe('workspace move with unsaved text', () => {
     useEditorStore.setState({ buffers: { [key]: { isDirty: true, content: 'typed' } as never } })
   })
 
-  it('the workspace is not sent until its drafts are handed over; the buffer closes after the move', async () => {
+  it('the workspace leaves at once and is not sent until its drafts are handed over; the buffer closes after the move', async () => {
     let written!: () => void
     vi.mocked(handOverEditorDrafts).mockReturnValue(new Promise<void>((r) => { written = r }))
     const tearOffWorkspace = vi.fn().mockResolvedValue(undefined)
@@ -80,6 +80,9 @@ describe('workspace move with unsaved text', () => {
     await act(async () => { moving = result.current.handleWsTearOff('w1'); await Promise.resolve(); await Promise.resolve() })
     expect(handOverEditorDrafts).toHaveBeenCalledWith([key])
     expect(tearOffWorkspace).not.toHaveBeenCalled()
+    expect(Object.keys(useTabStore.getState().tabs)).toEqual([]) // nothing more can be typed into it, and a second request finds nothing
+    await act(async () => { await result.current.handleWsTearOff('w1') })
+    expect(handOverEditorDrafts).toHaveBeenCalledTimes(1)
     expect(useEditorStore.getState().buffers[key]).toBeDefined()
     await act(async () => { written(); await moving })
     expect(tearOffWorkspace).toHaveBeenCalledTimes(1)
@@ -87,14 +90,23 @@ describe('workspace move with unsaved text', () => {
     expect(takeBackEditorDrafts).not.toHaveBeenCalled()
   })
 
-  it('the IPC fails: the drafts are taken back, the tabs and the buffer stay', async () => {
-    vi.mocked(handOverEditorDrafts).mockReturnValue(Promise.resolve())
-    api({ mergeWorkspace: vi.fn().mockRejectedValue(new Error('x')) })
+  it.each<[string, () => Promise<void>, number]>([
+    ['the IPC fails', () => Promise.resolve(), 1],
+    ['the drafts cannot be written', () => Promise.reject(new Error('full')), 0],
+  ])('%s: the drafts are taken back, the workspace is here again with its tabs and shown, the buffer untouched', async (_what, hand, sends) => {
+    vi.mocked(handOverEditorDrafts).mockImplementation(hand)
+    const mergeWorkspace = vi.fn().mockRejectedValue(new Error('x'))
+    api({ mergeWorkspace })
     const { result } = renderHook(() => useWorkspaceWindowActions())
     await act(async () => { await result.current.handleWsMergeTo('w1', 'win-2') })
+    expect(mergeWorkspace).toHaveBeenCalledTimes(sends)
     expect(takeBackEditorDrafts).toHaveBeenCalledWith([key])
     expect(Object.keys(useTabStore.getState().tabs).sort()).toEqual(['lead', 'm'])
-    expect(useEditorStore.getState().buffers[key]).toBeDefined()
+    expect(useWorkspaceStore.getState().workspaces.find((w) => w.id === 'w1')?.tabs).toEqual(['lead', 'm'])
+    expect(useWorkspaceStore.getState().activeWorkspaceId).toBe('w1')
+    expect(useTabStore.getState().activeTabId).toBe('lead')
+    expect(isTabMoving('lead') || isTabMoving('m')).toBe(false)
+    expect(useEditorStore.getState().buffers[key]).toMatchObject({ isDirty: true, content: 'typed' })
   })
 
   it('drafts not started: the move is as before, the buffer is left alone', async () => {
