@@ -4,6 +4,8 @@ import { OpenAiLogo } from '@phosphor-icons/react'
 import ClaudeCodeBotSvg from '@lobehub/icons-static-svg/icons/claudecode.svg?react'
 import ClaudeStarSvg from '@lobehub/icons-static-svg/icons/claude.svg?react'
 import CodexLobeSvg from '@lobehub/icons-static-svg/icons/codex.svg?react'
+import GeminiSvg from '@lobehub/icons-static-svg/icons/gemini.svg?react'
+import GrokSvg from '@lobehub/icons-static-svg/icons/grok.svg?react'
 import OpenCodeSvg from '@lobehub/icons-static-svg/icons/opencode.svg?react'
 import ClaudeCodeBotColorSvg from '@lobehub/icons-static-svg/icons/claudecode-color.svg?react'
 import ClaudeStarColorSvg from '@lobehub/icons-static-svg/icons/claude-color.svg?react'
@@ -38,6 +40,10 @@ const CODEX_VARIANTS: Record<CodexIconVariant, AgentIconComponent> = {
 // rejects introducing opencodeVariant for a single official svg).
 const OPENCODE_ICON: AgentIconComponent = wrapSvg(OpenCodeSvg)
 
+// Provider logos for the quota tags only (no agent runs under these types yet).
+const GEMINI_ICON: AgentIconComponent = wrapSvg(GeminiSvg)
+const GROK_ICON: AgentIconComponent = wrapSvg(GrokSvg)
+
 export interface GetAgentIconOptions {
   ccVariant: CcIconVariant
   codexVariant: CodexIconVariant
@@ -49,6 +55,8 @@ export function getAgentIcon(agentType: string, options: GetAgentIconOptions): A
   if (agentType === 'cc') return CC_VARIANTS[options.ccVariant]
   if (agentType === 'codex') return CODEX_VARIANTS[options.codexVariant]
   if (agentType === 'opencode') return OPENCODE_ICON
+  if (agentType === 'gemini') return GEMINI_ICON
+  if (agentType === 'grok') return GROK_ICON
   return undefined
 }
 

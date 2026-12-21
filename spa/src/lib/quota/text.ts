@@ -7,7 +7,7 @@ export type T = (key: string, params?: Record<string, string | number>) => strin
 
 export const PROVIDER_NAME: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', grok: 'Grok' }
 // A provider's usage is read under the agent type its icon is registered by.
-export const PROVIDER_AGENT: Record<string, string> = { claude: 'cc', codex: 'codex' }
+export const PROVIDER_AGENT: Record<string, string> = { claude: 'cc', codex: 'codex', gemini: 'gemini', grok: 'grok' }
 
 const WINDOW_KEY: Record<string, string> = { '5h': 'status.usage.five_hour', '7d': 'status.usage.seven_day', '30d': 'status.quota.window_30d' }
 
