@@ -76,7 +76,6 @@ export function useEditorPaneLoadState({
     let stale = false
     // eslint-disable-next-line react-hooks/set-state-in-effect -- preserved verbatim from EditorPane
     setLoadError(null)
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- same reset as setLoadError above
     setUnsupportedState(null)
     if (useEditorStore.getState().buffers[key]) return // already loaded
     // Only an untitled pane may open an empty buffer (spec 1.2): it has no file
