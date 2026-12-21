@@ -1,0 +1,141 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useEditorStore } from '../stores/useEditorStore'
+import { useUndoToast } from '../stores/useUndoToast'
+import type { DraftBox, EditorDraft } from './editor-drafts'
+import { dropEditorDraft, flushEditorDrafts, startEditorDrafts, takeEditorDraft } from './editor-draft-sync'
+
+const K = 'k1'
+const stat = { size: 1, mtime: 1 }
+const store = () => useEditorStore.getState()
+const buf = () => store().buffers[K]
+
+let calls: string[]
+let puts: Array<Omit<EditorDraft, 'at'>>
+let putImpl: () => Promise<void>
+let box: DraftBox
+let stop: (() => void) | undefined
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  calls = []; puts = []
+  putImpl = async () => {}
+  box = {
+    put: async (d) => { calls.push(`put:${d.key}`); puts.push(d); return putImpl() },
+    remove: async (k) => { calls.push(`remove:${k}`) },
+    take: async () => undefined,
+    close: vi.fn(),
+  }
+  store().clearAllBuffers()
+  useUndoToast.setState({ toast: null, notice: null })
+  store().openBuffer(K, 'base', { language: 'plaintext' }, stat)
+  stop = startEditorDrafts(box)
+})
+afterEach(() => { stop?.(); stop = undefined; vi.useRealTimers(); vi.restoreAllMocks() })
+
+describe('editor draft sync', () => {
+  it('writes 500 ms after typing stops, with the buffer as it is then', async () => {
+    store().updateContent(K, 'typed')
+    await vi.advanceTimersByTimeAsync(499)
+    expect(puts).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(puts).toEqual([{ key: K, content: 'typed', savedContent: 'base', encoding: 'utf8', lastStat: stat }])
+  })
+
+  it('writes at least every 2 s while typing goes on', async () => {
+    for (let i = 0; i < 7; i++) { store().updateContent(K, `t${i}`); await vi.advanceTimersByTimeAsync(300) }
+    expect(puts.length).toBe(1) // at 2.0 s, not pushed back by the typing
+    expect(puts[0].content).toBe('t5')
+  })
+
+  it('typing back to the original writes nothing and removes, cancelling the wait', async () => {
+    store().updateContent(K, 'typed')
+    store().updateContent(K, 'base')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(calls).toEqual([`remove:${K}`])
+  })
+
+  it('a save removes; typing during the save stays dirty and writes again on the new base', async () => {
+    store().updateContent(K, 'a')
+    store().markSaved(K, { size: 2, mtime: 2 })
+    expect(calls).toEqual([`remove:${K}`])
+    store().updateContent(K, 'ab')
+    store().markSaved(K, { size: 3, mtime: 3 }, 'a') // saved 'a' while 'ab' was typed
+    expect(calls).toEqual([`remove:${K}`]) // no second remove: still dirty
+    await vi.advanceTimersByTimeAsync(500)
+    expect(puts.at(-1)).toMatchObject({ content: 'ab', savedContent: 'a', lastStat: { size: 3, mtime: 3 } })
+  })
+
+  it.each([
+    ['reloadBuffer', () => store().reloadBuffer(K, 'disk', stat)],
+    ['closeBuffer', () => store().closeBuffer(K)],
+  ])('%s removes', async (_n, act) => {
+    store().updateContent(K, 'typed')
+    act()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(calls).toEqual([`remove:${K}`])
+  })
+
+  it('a dirty rename removes the old key and writes the new one', async () => {
+    store().updateContent(K, 'typed')
+    store().renameBuffer(K, 'k2')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(calls).toEqual([`remove:${K}`, 'put:k2'])
+  })
+
+  it('writes nothing for read-only or clean buffers', async () => {
+    store().openBuffer('ro', 'x', { language: 'plaintext', readOnly: true })
+    store().updateContent('ro', 'y')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(calls).toEqual([])
+  })
+
+  it('removes at once, behind a put still in flight', async () => {
+    let finish!: () => void
+    putImpl = () => new Promise<void>((r) => { finish = r })
+    store().updateContent(K, 'typed')
+    await vi.advanceTimersByTimeAsync(500)
+    store().markSaved(K, stat)
+    expect(calls).toEqual([`put:${K}`, `remove:${K}`])
+    finish()
+  })
+
+  it('tells of a failed put once, and editing goes on', async () => {
+    putImpl = async () => { throw new Error('quota') }
+    store().updateContent(K, 'a')
+    await vi.advanceTimersByTimeAsync(500)
+    const first = useUndoToast.getState().toast
+    expect(first?.message).toBeTruthy()
+    useUndoToast.setState({ toast: null })
+    store().updateContent(K, 'ab')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(puts.length).toBe(2)
+    expect(useUndoToast.getState().toast).toBeNull()
+    expect(buf().content).toBe('ab')
+  })
+
+  it('flush writes what is waiting and resolves after the write', async () => {
+    let done = false
+    putImpl = async () => { await new Promise((r) => setTimeout(r, 100)); done = true }
+    store().updateContent(K, 'typed')
+    const p = flushEditorDrafts()
+    expect(puts.length).toBe(1)
+    await vi.advanceTimersByTimeAsync(100)
+    await p
+    expect(done).toBe(true)
+  })
+
+  it('writes nothing after stop', async () => {
+    store().updateContent(K, 'typed')
+    stop!(); stop = undefined
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(puts).toEqual([])
+    expect(box.close).toHaveBeenCalled()
+    expect(takeEditorDraft(K)).toBeUndefined()
+  })
+
+  it('before start, take answers undefined synchronously', () => {
+    stop!(); stop = undefined
+    expect(takeEditorDraft(K)).toBeUndefined()
+    expect(() => dropEditorDraft(K)).not.toThrow()
+  })
+})
