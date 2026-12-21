@@ -11,7 +11,7 @@ describe('openLinkByClick', () => {
   const deps = { openBrowserTab: vi.fn(), openExternal: vi.fn() }
   beforeEach(() => { deps.openBrowserTab.mockClear(); deps.openExternal.mockClear() })
 
-  it.each(['https://example.com/a', 'http://example.com'])('plain click on %s opens a browser tab', (u) => {
+  it.each(['https://example.com/a', 'http://example.com', 'HTTP://example.com', 'Https://example.com'])('plain click on %s opens a browser tab', (u) => {
     expect(openLinkByClick(u, plain, deps)).toBe(true)
     expect(deps.openBrowserTab).toHaveBeenCalledWith(u)
     expect(deps.openExternal).not.toHaveBeenCalled()
@@ -29,7 +29,7 @@ describe('openLinkByClick', () => {
     expect(deps.openBrowserTab).not.toHaveBeenCalled()
   })
 
-  it.each(['mailto:a@b.c', 'javascript:alert(1)', 'data:text/html,x', 'file:///etc/passwd', 'docs/a.md', ''])('%j opens nothing', (u) => {
+  it.each(['mailto:a@b.c', 'javascript:alert(1)', 'data:text/html,x', 'file:///etc/passwd', 'docs/a.md', '//example.com', ' https://example.com', ''])('%j opens nothing', (u) => {
     expect(openLinkByClick(u, plain, deps)).toBe(false)
     expect(openLinkByClick(u, { shiftKey: true, metaKey: true }, deps)).toBe(false)
     expect(deps.openBrowserTab).not.toHaveBeenCalled()
