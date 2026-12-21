@@ -92,7 +92,7 @@ func TestStatus_Uncommitted(t *testing.T) {
 	assert.Equal(t, want, rows(st))
 	assert.Equal(t, "main", st.Branch)
 	assert.Equal(t, gitIn(t, d, "rev-parse", "HEAD"), st.Rev)
-	assert.Empty(t, st.Base)
+	assert.Equal(t, "main", st.Base)
 	assert.False(t, st.Truncated)
 
 	// a user's diff preferences change nothing
@@ -324,4 +324,34 @@ func TestReadCapped(t *testing.T) {
 	assert.False(t, ok)
 	_, ok = readCapped(rt, "pipe", 5)
 	assert.False(t, ok, "a pipe is not a file, and opening it does not block")
+}
+
+func TestStatus_UncommittedCarriesBaseName(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, d string)
+		want  string
+	}{
+		{"origin/main", func(t *testing.T, d string) { gitIn(t, d, "update-ref", "refs/remotes/origin/main", "HEAD") }, "origin/main"},
+		{"only local main", func(*testing.T, string) {}, "main"},
+		{"no candidate: omitted, not an error", func(t *testing.T, d string) { gitIn(t, d, "branch", "-m", "work") }, ""},
+		{"no common ancestor: still named", func(t *testing.T, d string) {
+			gitIn(t, d, "checkout", "-q", "--orphan", "other")
+			write(t, d, "b", "1\n")
+			commitAll(t, d, "y")
+		}, "main"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d := newRepo(t)
+			write(t, d, "a", "1\n")
+			commitAll(t, d, "x")
+			c.setup(t, d)
+			assert.Equal(t, c.want, mustStatus(t, d, "uncommitted").Base)
+		})
+	}
+}
+
+func TestStatus_UnbornCarriesNoBase(t *testing.T) {
+	assert.Empty(t, mustStatus(t, newRepo(t), "uncommitted").Base)
 }
