@@ -7,7 +7,7 @@ import { useAgentStore } from '../../stores/useAgentStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { useNexHostQuota } from '../../hooks/useNexHostQuota'
 import {
-  epochToMs, formatResetsIn, remainingPct, ringGeometry, ringTransform, usageFor, usedPct,
+  epochToMs, formatResetsIn, remainingPct, ringGeometry, ringTransform, rolledOver, usageFor, usedPct,
   type UsageTone, type UsageWindow,
 } from '../../lib/usage-display'
 import type { Icon } from '@phosphor-icons/react'
@@ -111,11 +111,6 @@ function windowTitle(t: T, nameKey: string, w: UsageWindow, now: number): string
   const left = w.resetsAtMs === null ? null : formatResetsIn(w.resetsAtMs, now)
   if (left) parts.push(t('status.usage.resets_in', { time: left }))
   return parts.join(' — ')
-}
-
-/** A window whose reset time has passed has rolled over: 0% used (user 2026-10-12). No reset time = the value as given. */
-function rolledOver(w: UsageWindow | null, now: number): UsageWindow | null {
-  return w && w.resetsAtMs !== null && w.resetsAtMs <= now ? { ...w, pct: 0 } : w
 }
 
 /** A clock that also ticks once when the nearest upcoming reset time is crossed (one timer, cleared on unmount; no polling). */

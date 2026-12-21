@@ -1,0 +1,50 @@
+import { describe, it, expect } from 'vitest'
+import { byProvider, parseReadings, tightest, windowKey, type QuotaReading, type QuotaWindow } from './quota'
+
+const NOW = 1_800_000_000_000
+const w = (over: Partial<QuotaWindow> = {}): QuotaWindow => ({ kind: '5h', minutes: 300, percent_used: 10, resets_at: NOW + 3_600_000, at: NOW, ...over })
+const r = (provider: string, windows: QuotaWindow[]): QuotaReading => ({ provider, account_id: 'a', state: 'ok', windows, balances: [] })
+
+describe('parseReadings', () => {
+  it('drops a reading without provider / account_id and a window without a finite percent_used; ignores unknown fields', () => {
+    const out = parseReadings({ readings: [
+      null, 'x', { account_id: 'a' }, { provider: 'claude' },
+      { provider: 'claude', account_id: 'a', plan: 'max', extra: 1, windows: [{ kind: '5h', percent_used: 'x' }, null, { kind: '7d', percent_used: 40, resets_at: 5, at: 6 }], balances: [{ kind: 'credits', remaining: 3 }, {}] },
+    ] })
+    expect(out).toHaveLength(1)
+    expect(out[0].windows).toEqual([{ kind: '7d', label: undefined, minutes: undefined, percent_used: 40, resets_at: 5, at: 6 }])
+    expect(out[0].balances.map((b) => b.kind)).toEqual(['credits'])
+    expect(out[0].plan).toBe('max')
+  })
+  it.each([[null], [{}], [{ readings: 3 }], ['x']])('a body of %j is no readings', (j) => expect(parseReadings(j)).toEqual([]))
+})
+
+describe('windowKey', () => {
+  it('is (kind, label, minutes): same kind with another label or length is another window', () => {
+    expect(windowKey(w())).toBe(windowKey(w({ percent_used: 99 })))
+    expect(windowKey(w())).not.toBe(windowKey(w({ label: 'Fable' })))
+    expect(windowKey(w())).not.toBe(windowKey(w({ minutes: 301 })))
+  })
+})
+
+describe('tightest', () => {
+  it('takes the highest used share; a tie goes to the later reset; none is null', () => {
+    expect(tightest(r('claude', [w({ percent_used: 20 }), w({ kind: '7d', percent_used: 60 })]), NOW)!.window.kind).toBe('7d')
+    expect(tightest(r('claude', [w({ percent_used: 50, resets_at: NOW + 1000 }), w({ kind: '7d', percent_used: 50, resets_at: NOW + 9000 })]), NOW)!.window.kind).toBe('7d')
+    expect(tightest(r('claude', []), NOW)).toBeNull()
+  })
+  it('a window whose reset has passed counts 0% used, so the next tightest takes over; all expired still gives a window', () => {
+    const rd = r('claude', [w({ percent_used: 95, resets_at: NOW + 1000 }), w({ kind: '7d', percent_used: 40 })])
+    expect(tightest(rd, NOW)!.window.kind).toBe('5h')
+    expect(tightest(rd, NOW + 2000)!.window.kind).toBe('7d')
+    const all = tightest(r('claude', [w({ percent_used: 95, resets_at: NOW - 1 })]), NOW)!
+    expect(all.view.pct).toBe(0)
+  })
+})
+
+describe('byProvider', () => {
+  it('orders claude, codex, gemini, grok, then the rest alphabetically; a provider without windows is not one', () => {
+    const out = byProvider([r('zed', [w()]), r('grok', [w()]), r('opencode', [w()]), r('codex', [w()]), r('gemini', []), r('claude', [w()]), r('aa', [w()])])
+    expect(out.map((x) => x.provider)).toEqual(['claude', 'codex', 'grok', 'aa', 'opencode', 'zed'])
+  })
+})
