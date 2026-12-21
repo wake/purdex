@@ -66,6 +66,13 @@ function commonSuite() {
     expect(await a.take('k')).toBeUndefined()
     await expect(a.remove('nope')).resolves.toBeUndefined()
   })
+  it('the connection closed under the box (another version upgrading, the browser reclaiming it): the next call opens a new one', async () => {
+    const a = open('a')
+    await a.put(draft())
+    await closeAllIDB()
+    await a.put(draft({ content: 'after' }))
+    expect((await a.take('k'))?.content).toBe('after')
+  })
   it('remove only deletes own draft', async () => {
     const a = open('a'), b = open('b')
     await a.put(draft({ content: 'A' }))
@@ -140,6 +147,28 @@ describe('with Web Locks', () => {
     await taking
     expect(got?.content).toBe('new')
     expect((await rows()).map((r) => r.owner)).toEqual(['b'])
+  })
+  it('remove called after a put that still waits for the lock runs after it: nothing is left', async () => {
+    let free!: () => void
+    void locks.request('pdx-editor-drafts:a', {}, () => new Promise<void>((r) => { free = r }))
+    await settle()
+    const a = open('a')
+    const both = Promise.all([a.put(draft()), a.remove('k')])
+    for (let i = 0; i < 20; i++) await tick()
+    free()
+    await both
+    expect(await rows()).toHaveLength(0)
+  })
+  it('no lock to be had: nothing is written and nothing is claimed, so no live window is taken for gone', async () => {
+    const a = open('a')
+    await a.put(draft())
+    const refusing = { request: () => Promise.reject(new DOMException('no', 'SecurityError')), query: async () => ({ held: [] }) }
+    vi.stubGlobal('navigator', navigatorWithLocks(refusing as unknown as FakeLockManager))
+    const b = open('b')
+    await expect(b.put(draft({ key: 'x' }))).rejects.toThrow()
+    await expect(b.take('k')).rejects.toThrow()
+    expect(await b.take('nobody-has-this')).toBeUndefined()
+    expect((await rows()).map((r) => `${r.owner}:${r.key}`)).toEqual(['a:k'])
   })
   it('closed before its lock was granted: the lock is let go once it arrives', async () => {
     let free!: () => void

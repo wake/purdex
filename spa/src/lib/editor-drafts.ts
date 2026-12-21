@@ -34,7 +34,6 @@ const openDrafts = () => openIDB(DB_NAME, 1, (db) => {
 })
 
 export function openDraftBox(windowId: string): DraftBox {
-  const dbp = openDrafts()
   const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined
   let release: () => void = () => {}
   let closed = false // close() may come before the lock does: it is then let go as it arrives, or others would take this window for alive
@@ -44,9 +43,11 @@ export function openDraftBox(windowId: string): DraftBox {
 
   if (locks?.request) {
     // Held until close(); `ready` resolves once we hold it, i.e. once others can see we are here.
-    ready = new Promise<void>((granted) => {
-      void locks.request(LOCK_PREFIX + windowId, { mode: 'exclusive' }, () => new Promise<void>((done) => { release = done; granted(); if (closed) done() })).catch(() => granted())
+    // No lock to be had: `ready` rejects, so this window writes and claims nothing. Written without the lock, its drafts would look ownerless to everyone.
+    ready = new Promise<void>((granted, refused) => {
+      locks.request(LOCK_PREFIX + windowId, { mode: 'exclusive' }, () => new Promise<void>((done) => { release = done; granted(); if (closed) done() })).catch(refused)
     })
+    ready.catch(() => {})
   } else {
     ready = Promise.resolve()
     if (typeof BroadcastChannel !== 'undefined') {
@@ -80,17 +81,25 @@ export function openDraftBox(windowId: string): DraftBox {
     return alive
   }
 
+  // One call at a time, in the order made: a remove must not overtake a put still waiting for the lock and leave its stale draft behind.
+  let line: Promise<unknown> = Promise.resolve()
+  const inLine = <T>(op: () => Promise<T>): Promise<T> => {
+    const p = line.then(op, op)
+    line = p.catch(() => {})
+    return p
+  }
+
   return {
-    async put(d) {
-      const db = await dbp
+    put: (d) => inLine(async () => {
       await ready
-      await db.put('drafts', { ...d, owner: windowId, at: Date.now() } satisfies Row)
-    },
-    async remove(key) {
-      await (await dbp).delete('drafts', [windowId, key])
-    },
-    async take(key) {
-      const db = await dbp
+      // The connection is asked for per call: one closed under us (another version upgrading) is replaced by openIDB.
+      await (await openDrafts()).put('drafts', { ...d, owner: windowId, at: Date.now() } satisfies Row)
+    }),
+    remove: (key) => inLine(async () => {
+      await (await openDrafts()).delete('drafts', [windowId, key])
+    }),
+    take: (key) => inLine(async () => {
+      const db = await openDrafts()
       const others = ((await db.getAllFromIndex('drafts', 'key', key)) as Row[]).filter((r) => r.owner !== windowId)
       const own = (await db.get('drafts', [windowId, key])) as Row | undefined
       if (own) return strip(own)
@@ -109,7 +118,7 @@ export function openDraftBox(windowId: string): DraftBox {
       }
       await tx.done
       return pick && strip(pick)
-    },
+    }),
     close() {
       closed = true
       release()
