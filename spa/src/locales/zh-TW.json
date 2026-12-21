@@ -1113,6 +1113,7 @@
   "status.usage.resets_in": "{{time}}後重置",
   "status.quota.window_30d": "30 天額度：剩 {{left}}%（已用 {{pct}}%）",
   "status.quota.window_named": "{{name}}：剩 {{left}}%（已用 {{pct}}%）",
+  "status.quota.state.login_stale": "等 {{cli}} 下次執行時更新",
   "status.quota.state.login_expired": "登入已過期",
   "status.quota.state.login_unreadable": "讀不到登入",
   "status.quota.state.rate_limited": "被限流",

@@ -60,8 +60,9 @@ func TestGrokLoginStates(t *testing.T) {
 	g = grokEnv(t, `{"https://auth.x.ai":`+grokAuthEntry("tok-old", `,"expires_at":"`+past+`"`)+`}`)
 	_, err = g.Account()
 	require.NoError(t, err)
-	_, err = g.Credential(ctx)
+	cred, err = g.Credential(ctx)
 	assert.ErrorIs(t, err, ErrExpired)
+	assert.Equal(t, Cred{Fingerprint: newCred("tok-old", Identity{}, "", nil).Fingerprint}, cred)
 
 	// an expiry that does not parse is sent as is
 	g = grokEnv(t, `{"https://auth.x.ai":`+grokAuthEntry("tok-a", `,"expires_at":"soon"`)+`}`)
