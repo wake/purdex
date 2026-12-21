@@ -113,4 +113,5 @@ func parseRetryAfter(h string, now time.Time) (time.Duration, bool) {
 const (
 	ClaudeBaseURL = "https://api.anthropic.com"
 	CodexBaseURL  = "https://chatgpt.com"
+	GrokBaseURL   = "https://cli-chat-proxy.grok.com"
 )
