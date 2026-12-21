@@ -34,7 +34,9 @@ import { clearHostQuotaState } from '../../hooks/useHostQuota'
 vi.mock('../../lib/nex/nex-api', () => ({ sendMessage: vi.fn(), interruptExecution: vi.fn(), terminateExecution: vi.fn(), releaseLease: vi.fn(), uploadWorkerFile: vi.fn(), fetchExecutionPrelude: vi.fn(), listExecutions: vi.fn(), answerPermission: vi.fn() }))
 vi.mock('../../lib/host-api', async (orig) => ({ ...(await orig<typeof import('../../lib/host-api')>()), hostFetch: vi.fn() }))
 const gitStatus = vi.hoisted(() => vi.fn())
-vi.mock('../../lib/git-review/api', () => ({ fetchGitStatus: gitStatus }))
+const gitFile = vi.hoisted(() => vi.fn())
+vi.mock('../../lib/git-review/api', () => ({ fetchGitStatus: gitStatus, fetchGitFile: gitFile }))
+vi.mock('../editor/monaco-lazy', () => ({ DiffEditor: (p: { modified: string }) => <div data-testid="monaco-diff">{p.modified}</div> }))
 vi.mock('../../hooks/useExecutionSubscription', () => ({ useExecutionSubscription: vi.fn(() => ({ problem: null, paused: false })) }))
 vi.mock('../../hooks/useExecutionLease', () => ({ useExecutionLease: vi.fn() }))
 
@@ -241,6 +243,21 @@ describe('the changes panel of a worker', () => {
     expect(screen.getByRole('button', { name: 'origin/main' })).toHaveAttribute('aria-pressed', 'true')
     expect(gitStatus.mock.calls[gitStatus.mock.calls.length - 1][2]).toBe('base')
     expect((screen.getByTestId('panel-scroll') as HTMLElement).scrollTop).toBe(77)
+  })
+
+  it('an open diff is back at once, before any new answer, when the reader switches away and back', async () => {
+    gitStatus.mockResolvedValue(status)
+    gitFile.mockResolvedValue({ path: 'a.go', kind: 'text', original: '', modified: 'new line' })
+    const { rerender } = render(<TabContent activeTab={execTab} allTabs={all} />)
+    fireEvent.click(screen.getByRole('button', { name: label() }))
+    fireEvent.click(await screen.findByText('a.go'))
+    expect(await screen.findByTestId('monaco-diff')).toHaveTextContent('new line')
+
+    rerender(<TabContent activeTab={dashTab} allTabs={all} />)
+    expect(screen.queryByTestId('monaco-diff')).toBeNull()
+    gitStatus.mockReturnValue(new Promise(() => {}))
+    rerender(<TabContent activeTab={execTab} allTabs={all} />)
+    expect(screen.getByTestId('monaco-diff')).toHaveTextContent('new line')
   })
 
   it('a tab kept mounted in the background asks nothing and drops its request; coming back asks once', () => {

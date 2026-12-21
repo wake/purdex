@@ -199,6 +199,16 @@ describe('closing and width', () => {
     const el = screen.getByTestId('session-right-panel')
     expect([el.style.width, el.style.minWidth, el.style.maxWidth]).toEqual(['42%', '320px', '640px'])
   })
+
+  it('the changes view is 60 % of the pane, never under 320 px, with no upper limit', () => {
+    expect(panelWidth(1000, 'changes')).toBe(600)
+    expect(panelWidth(400, 'changes')).toBe(320)
+    expect(panelWidth(3000, 'changes')).toBe(1800)
+    gitStatus.mockReturnValue(new Promise(() => {}))
+    openPanel(PANE, BIND, { kind: 'changes' }); mount(twoTurns())
+    const el = screen.getByTestId('session-right-panel')
+    expect([el.style.width, el.style.minWidth, el.style.maxWidth]).toEqual(['60%', '320px', ''])
+  })
 })
 
 // The real TabContent: the alive pool keeps nothing (keepAliveCount 0), so the pane unmounts when the tab is left.
