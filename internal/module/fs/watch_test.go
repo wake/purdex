@@ -413,6 +413,7 @@ func TestWatch_GoroutineRunsOnlyWhileSubscribed(t *testing.T) {
 	assert.False(t, w.isRunning())
 	after := d.count("/a")
 	w.set("c2", []string{"/a"}, time.Now())
+	assert.False(t, w.isRunning(), "nothing starts after stop")
 	time.Sleep(20 * time.Millisecond)
 	assert.Equal(t, after, d.count("/a"), "no stat after stop")
 }
@@ -487,16 +488,20 @@ func TestWatch_RunReadsTheClockAgainAfterItsLooks(t *testing.T) {
 	assert.Equal(t, 2, emits, "a period with nothing to say announces nothing")
 }
 
-// A stat on a dead mount may never come back: the daemon's shutdown waits for the goroutine only as long as its budget.
+// A stat on a dead mount may never come back: the daemon's shutdown waits for the goroutine only as long as its budget, and
+// a stat that does come back after the stop announces nothing.
 func TestWatch_StopWaitsNoLongerThanItsContext(t *testing.T) {
 	w, d, _ := testWatcher(t)
 	w.interval = 2 * time.Millisecond
 	d.put("/a", 1)
 	hung, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once
+	var n, emits atomic.Int32
+	w.emit = func([]watchFile) { emits.Add(1) }
 	w.stat = func(p string) (os.FileInfo, error) {
-		once.Do(func() { close(hung) })
-		<-release
+		if n.Add(1) == 2 { // the look that would announce the settled state
+			close(hung)
+			<-release
+		}
 		return d.stat(p)
 	}
 	w.start(context.Background())
@@ -514,4 +519,6 @@ func TestWatch_StopWaitsNoLongerThanItsContext(t *testing.T) {
 	assert.True(t, w.isRunning(), "still in its stat")
 	close(release)
 	eventually(t, "the goroutine to end once its stat is back", func() bool { return !w.isRunning() })
+	assert.Zero(t, emits.Load(), "stopped while the stat was out")
+	w.stop(context.Background()) // a second stop finds nothing to wait for
 }

@@ -74,9 +74,8 @@ type watcher struct {
 
 	ctx     context.Context
 	cancel  context.CancelFunc
-	wg      sync.WaitGroup
-	running bool // a run goroutine exists; guarded by mu together with clients
-	stopped bool
+	running bool          // a run goroutine exists; guarded by mu together with clients
+	done    chan struct{} // closed when the latest run goroutine has returned
 }
 
 func newWatcher() *watcher {
@@ -249,13 +248,14 @@ func (w *watcher) start(ctx context.Context) {
 // back, and the daemon's shutdown must not wait for it.
 func (w *watcher) stop(ctx context.Context) {
 	w.mu.Lock()
-	w.stopped = true
 	if w.cancel != nil {
 		w.cancel()
 	}
+	done := w.done
 	w.mu.Unlock()
-	done := make(chan struct{})
-	go func() { w.wg.Wait(); close(done) }()
+	if done == nil {
+		return
+	}
 	select {
 	case <-done:
 	case <-ctx.Done():
@@ -264,35 +264,33 @@ func (w *watcher) stop(ctx context.Context) {
 
 // startLocked launches the one run goroutine; running is set under the same lock that looks at the clients.
 func (w *watcher) startLocked() {
-	if w.running || w.stopped || w.ctx == nil || len(w.clients) == 0 {
+	if w.running || w.ctx == nil || w.ctx.Err() != nil || len(w.clients) == 0 {
 		return
 	}
-	w.running = true
-	w.wg.Add(1)
-	go w.run(w.ctx)
+	w.running, w.done = true, make(chan struct{})
+	go w.run(w.ctx, w.done)
 }
 
-func (w *watcher) run(ctx context.Context) {
-	defer w.wg.Done()
+func (w *watcher) run(ctx context.Context, done chan struct{}) {
+	defer close(done)
 	t := time.NewTicker(w.interval)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			w.mu.Lock()
-			w.running = false
-			w.mu.Unlock()
-			return
 		case <-t.C:
 		}
 		w.mu.Lock()
-		if len(w.clients) == 0 {
+		if ctx.Err() != nil || len(w.clients) == 0 {
 			w.running = false
 			w.mu.Unlock()
 			return
 		}
 		w.mu.Unlock()
 		looks := w.look(w.now())
+		if ctx.Err() != nil {
+			continue // stopped while a stat was out: nothing more is announced
+		}
 		// The clock is read again: the 5 s starts when the stats are back, not when they were asked for.
 		if files := w.apply(looks, w.now()); len(files) > 0 && w.emit != nil {
 			w.emit(files)
