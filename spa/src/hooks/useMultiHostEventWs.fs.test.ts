@@ -96,14 +96,25 @@ describe('useMultiHostEventWs fs=v1', () => {
     view.unmount()
   })
 
-  it('fs.changed queued on the socket of a re-pointed or removed host is dropped', async () => {
+  it('fs.changed queued on the socket of a re-pointed host is dropped', async () => {
     vi.mocked(handleFsEvent).mockReturnValue(true)
     const view = await connect()
-    act(() => { useHostStore.setState({ hosts: { [HOST]: { id: HOST, name: 'Host', ip: '9.9.9.9', port: 7860, order: 0 } } }) })
-    act(() => { sockets[0].emit(fsFrame) })
+    // the host store changes first; the effect that closes the old socket has not run yet (same act)
+    act(() => {
+      useHostStore.setState({ hosts: { [HOST]: { id: HOST, name: 'Host', ip: '9.9.9.9', port: 7860, order: 0 } } })
+      sockets[0].emit(fsFrame)
+    })
     expect(handleFsEvent).not.toHaveBeenCalled()
-    act(() => { useHostStore.setState({ hosts: {}, hostOrder: [] }) })
-    act(() => { sockets[0].emit(fsFrame) })
+    view.unmount()
+  })
+
+  it('and so is one queued on the socket of a removed host', async () => {
+    vi.mocked(handleFsEvent).mockReturnValue(true)
+    const view = await connect()
+    act(() => {
+      useHostStore.setState({ hosts: {}, hostOrder: [] })
+      sockets[0].emit(fsFrame)
+    })
     expect(handleFsEvent).not.toHaveBeenCalled()
     view.unmount()
   })
