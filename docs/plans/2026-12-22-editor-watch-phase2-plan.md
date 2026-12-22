@@ -15,6 +15,8 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §6。本檔只寫�
 
 ## PR 2a：daemon
 
+做完量過超過 800 行，拆成兩張，停在第一張也不比現在差（程式還沒被任何人呼叫）：**2a1**＝2a-1 的狀態機（`set`／`step`，不啟動 goroutine、不碰 HTTP）；**2a2**＝2a-1 的計時與生命週期、2a-2 端點、2a-3 事件、2a-4 裝置。
+
 新檔 `internal/module/fs/watch.go`（監看器與 handler）、`watch_test.go`；改 `module.go`（`Init` 存 `c.Events`、註冊路由、`Stop` 停掉監看器）、`internal/core/events.go`（`FeatureFsV1`、`featuresOf`）與它的測試、`cmd/pdx/device_scope_test.go`。預估 600 行以內。
 
 ### 2a-1 監看器（純邏輯，不碰 HTTP 與 WS）
