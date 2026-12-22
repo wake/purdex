@@ -83,7 +83,7 @@ func TestGH_ArgsEnvAndDir(t *testing.T) {
 	bin, dir := fakeGH(t, step{out: prJSON(pr(12, "OPEN"))})
 	got, err := ghRunner{bin: bin}.review(context.Background(), "o", "r", "-feat")
 	require.NoError(t, err)
-	assert.Equal(t, 12, got.PR.Number)
+	assert.Equal(t, PR{Number: 12, URL: "https://github.com/o/r/pull/12", Title: "t", State: "open"}, *got.PR)
 	assert.Equal(t, "pr\nlist\n--head=-feat\n--state\nopen\n--limit\n30\n--json\nnumber,url,title,state,isDraft,isCrossRepository,statusCheckRollup\n-R\no/r\n", readFile(t, dir, "args.1"))
 	env := "\n" + readFile(t, dir, "env.1")
 	for _, want := range []string{"GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "GH_NO_EXTENSION_UPDATE_NOTIFIER=1", "GH_PAGER=cat", "NO_COLOR=1"} {
@@ -108,15 +108,19 @@ func TestGH_Errors(t *testing.T) {
 		{"other", step{errOut: "boom", code: 1}, errProviderFailed},
 		{"bad json", step{out: "not json"}, errProviderFailed},
 		{"over the limit", step{raw: "/bin/dd if=/dev/zero bs=1048576 count=9 2>/dev/null"}, errProviderFailed},
-		{"timeout", step{raw: "/bin/sleep 5"}, errProviderTimeout},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			bin, _ := fakeGH(t, c.s)
-			_, err := ghRunner{bin: bin, timeout: 300 * time.Millisecond}.review(context.Background(), "o", "r", "b")
+			bin, _ := fakeGH(t, c.s, step{out: "[]"}) // a failure taken for "no pull request" would go on to the second query and succeed
+			_, err := ghRunner{bin: bin}.review(context.Background(), "o", "r", "b")
 			assert.ErrorIs(t, err, c.want)
 		})
 	}
+	t.Run("timeout", func(t *testing.T) { // the only one with a short deadline: on a busy host the others would run into it
+		bin, _ := fakeGH(t, step{raw: "exec /bin/sleep 5"})
+		_, err := ghRunner{bin: bin, timeout: 300 * time.Millisecond}.review(context.Background(), "o", "r", "b")
+		assert.ErrorIs(t, err, errProviderTimeout)
+	})
 	t.Run("missing", func(t *testing.T) {
 		_, err := ghRunner{bin: filepath.Join(t.TempDir(), "nope")}.review(context.Background(), "o", "r", "b")
 		assert.ErrorIs(t, err, errCLIMissing)
@@ -187,10 +191,13 @@ func TestGH_NoChecksIsZeros(t *testing.T) {
 
 func TestGH_OpenFirstThenAll(t *testing.T) {
 	t.Run("open found: one call", func(t *testing.T) {
-		bin, dir := fakeGH(t, step{out: prJSON(pr(3, "OPEN"), pr(7, "OPEN"))})
+		draft := pr(7, "OPEN")
+		draft["isDraft"] = true
+		bin, dir := fakeGH(t, step{out: prJSON(pr(3, "OPEN"), draft)})
 		got, err := ghRunner{bin: bin}.review(context.Background(), "o", "r", "b")
 		require.NoError(t, err)
 		assert.Equal(t, 7, got.PR.Number, "the newest")
+		assert.True(t, got.PR.Draft)
 		assert.NoFileExists(t, filepath.Join(dir, "args.2"))
 	})
 	t.Run("none open: asks for all and takes the newest", func(t *testing.T) {
@@ -236,8 +243,11 @@ func TestGH_FindsGHInTheProbeDirsAndNeverTheRealOne(t *testing.T) {
 	_, err := ghRunner{probe: []string{empty}}.review(context.Background(), "o", "r", "b")
 	assert.ErrorIs(t, err, errCLIMissing, "nothing on PATH or in the probe dirs: no fallback to a real gh")
 
+	notExec, isDir := t.TempDir(), t.TempDir() // neither is a gh that can run: the search goes on
+	require.NoError(t, os.WriteFile(filepath.Join(notExec, "gh"), []byte("#!/bin/sh\n"), 0o644))
+	require.NoError(t, os.Mkdir(filepath.Join(isDir, "gh"), 0o755))
 	bin, _ := fakeGH(t, step{out: prJSON(pr(2, "OPEN"))})
-	got, err := ghRunner{probe: []string{empty, filepath.Dir(bin)}}.review(context.Background(), "o", "r", "b")
+	got, err := ghRunner{probe: []string{empty, notExec, isDir, filepath.Dir(bin)}}.review(context.Background(), "o", "r", "b")
 	require.NoError(t, err)
 	assert.Equal(t, 2, got.PR.Number)
 

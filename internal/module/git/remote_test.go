@@ -32,6 +32,8 @@ func TestParseRemote(t *testing.T) {
 		{"bad chars", "https://github.com/o/r%20x", "", "", "", false},
 		{"empty", "", "", "", "", false},
 		{"local path", "/srv/git/r.git", "", "", "", false},
+		{"local path with a colon", "srv/git:o/r", "", "", "", false},
+		{"http", "http://github.com/o/r", "", "", "", false},
 		{"file", "file:///srv/o/r", "", "", "", false},
 	}
 	for _, c := range cases {
@@ -108,4 +110,5 @@ func TestRemote_NoOriginInLog(t *testing.T) {
 	_, err = remoteOf(t, d)
 	assert.ErrorIs(t, err, errNoRemote)
 	assert.NotContains(t, buf.String(), "FAKE-TOKEN")
+	assert.Contains(t, buf.String(), "No such remote", "what a failed git said is still logged")
 }
