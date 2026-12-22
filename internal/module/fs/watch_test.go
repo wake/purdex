@@ -352,10 +352,17 @@ func TestWatch_ALookFromBeforeAPathWasDroppedIsNotItsFirstLook(t *testing.T) {
 	w, d, now := testWatcher(t)
 	d.put("/a", 1)
 	w.set("c1", []string{"/a"}, *now)
+	w.step(tick(now)) // seen once: one more equal look would send
 	looks := w.look(tick(now))
 	w.set("c1", nil, *now)
+	assert.Empty(t, w.apply(looks, *now), "nobody watches it any more")
+
+	w.set("c1", []string{"/a"}, *now)
+	w.step(tick(now))
+	looks = w.look(tick(now))
+	w.set("c1", nil, *now)
 	w.set("c2", []string{"/a"}, *now) // watched again while the stat was out
-	assert.Empty(t, w.apply(looks, *now))
+	assert.Empty(t, w.apply(looks, *now), "that look was for the entry that is gone")
 	assert.Empty(t, w.step(tick(now)), "the first look since it is watched again")
 	require.Len(t, w.step(tick(now)), 1)
 }
