@@ -97,6 +97,29 @@ func TestGH_Threads(t *testing.T) {
 		assert.Equal(t, 2, got[0].CommentsOmitted, "what is not listed, hidden ones too")
 		assert.Equal(t, "https://github.com/o/r/pull/12#discussion_r3", got[0].URL, "the thread's link is still its first comment")
 	})
+	t.Run("hidden comments do not use up the three, and a thread whose visible ones were not fetched stays", func(t *testing.T) {
+		hidden := func(n int) map[string]any {
+			c := one(n)
+			c["isMinimized"] = true
+			return c
+		}
+		var all []map[string]any
+		for i := 1; i <= 10; i++ {
+			all = append(all, hidden(i))
+		}
+		got, _, err := threadsOf(t, threadsJSON(
+			node(false, false, "mixed.go", 1, 1, 7, hidden(1), hidden(2), hidden(3), one(4), one(5), one(6), one(7)),
+			node(false, false, "behind.go", 2, 2, 12, all...),
+		))
+		require.NoError(t, err)
+		require.Len(t, got, 2)
+		assert.Equal(t, []Comment{{Author: "alice", Body: "c4"}, {Author: "alice", Body: "c5"}, {Author: "alice", Body: "c6"}}, got[0].Comments)
+		assert.Equal(t, 4, got[0].CommentsOmitted)
+		assert.Equal(t, "behind.go", got[1].Path, "two more comments were not fetched: they may be visible")
+		assert.Empty(t, got[1].Comments)
+		assert.Equal(t, 12, got[1].CommentsOmitted)
+		assert.Equal(t, "https://github.com/o/r/pull/12#discussion_r1", got[1].URL)
+	})
 	t.Run("a long path and a long author", func(t *testing.T) {
 		got, _, err := threadsOf(t, threadsJSON(node(false, false, strings.Repeat("世", 200), 1, 1, 1, cmt(strings.Repeat("é", 100), "hi", ""))))
 		require.NoError(t, err)
@@ -165,7 +188,7 @@ func TestGH_ThreadsArguments(t *testing.T) {
 	assert.Equal(t, []string{"api", "graphql", "-f"}, args[:3])
 	assert.Equal(t, "query="+threadsQuery, args[3])
 	assert.Contains(t, threadsQuery, "reviewThreads(last:100)", "past 100 threads it is the newest that count")
-	assert.Contains(t, threadsQuery, "nodes{isMinimized ")
+	assert.Contains(t, threadsQuery, "comments(first:10){totalCount nodes{isMinimized ", "more than the three that go out: hidden ones are skipped")
 	assert.Equal(t, []string{"-f", "owner=o", "-f", "name=r", "-F", "number=12"}, args[4:])
 	assert.NotContains(t, args, "-X")
 	assert.NotContains(t, threadsQuery, "mutation")

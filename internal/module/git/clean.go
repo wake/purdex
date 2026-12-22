@@ -11,9 +11,22 @@ const maxURL = 300
 // escapes: CSI (ESC [ ... final byte, which covers the bracketed-paste end ESC [ 201 ~) and OSC (ESC ] ... BEL or ST).
 var escapes = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
 
+// hidden is what a prompt loses before it is sent (conversation/submit.go hidden: bidi controls, direction marks, zero-width
+// space, word joiner, BOM; the joiners stay, emoji and several scripts need them), so the preview is what goes out. Plus the tag
+// block, which that list does not have: invisible on screen, and plain ASCII to a model.
+func hidden(r rune) bool {
+	switch {
+	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069, r == 0x200E, r == 0x200F, r == 0x061C:
+		return true
+	case r == 0x200B, r == 0x2060, r == 0xFEFF, r >= 0xE0000 && r <= 0xE007F:
+		return true
+	}
+	return false
+}
+
 // clean makes text from gh safe to paste into a terminal and the same to the eye as to whoever reads its bytes: valid UTF-8, no
-// escape sequences, no control or format characters (bidi overrides, zero-width ones; Tab becomes a space, \r\n and the Unicode
-// line separators a newline). maxLines 1 is a single-line field: newlines go too. The cut is on a character boundary; cut says it happened.
+// escape sequences, no control or hidden characters (Tab becomes a space, \r\n and the Unicode line separators a newline).
+// maxLines 1 is a single-line field: newlines go too. The cut is on a character boundary; cut says it happened.
 func clean(s string, maxBytes, maxLines int) (out string, cut bool) {
 	s = escapes.ReplaceAllString(strings.ToValidUTF8(s, "\ufffd"), "")
 	s = strings.ReplaceAll(s, "\r\n", "\n")
@@ -34,7 +47,7 @@ func clean(s string, maxBytes, maxLines int) (out string, cut bool) {
 				return b.String(), true
 			}
 			lines++
-		case unicode.IsControl(r), unicode.Is(unicode.Cf, r):
+		case unicode.IsControl(r), hidden(r):
 			continue
 		}
 		if b.Len()+len(string(r)) > maxBytes {

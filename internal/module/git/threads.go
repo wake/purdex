@@ -18,7 +18,7 @@ const (
 )
 
 // threadsQuery is the one gh api call of this module: read-only, a constant, its values passed as variables.
-const threadsQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(last:100){nodes{isResolved isOutdated path line originalLine comments(first:3){totalCount nodes{isMinimized author{login} body url}}}}}}}`
+const threadsQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(last:100){nodes{isResolved isOutdated path line originalLine comments(first:10){totalCount nodes{isMinimized author{login} body url}}}}}}}`
 
 // Thread is an unresolved review conversation on a line of the diff; Line is the original line when the code moved on (Outdated).
 type Thread struct {
@@ -89,14 +89,14 @@ func (g ghRunner) threads(ctx context.Context, owner, repo string, number int) (
 		}
 		t.Path, _ = clean(n.Path, maxPath, 1)
 		for i, c := range n.Comments.Nodes {
-			if i >= maxThreadComment {
-				break
-			}
 			if i == 0 {
 				t.URL = cleanURL(c.URL)
 			}
 			if c.IsMinimized { // hidden on the page (spam, abuse, off-topic): not something a reviewer is asking for
 				continue
+			}
+			if len(t.Comments) == maxThreadComment {
+				break
 			}
 			var cc Comment
 			if c.Author != nil {
@@ -105,7 +105,7 @@ func (g ghRunner) threads(ctx context.Context, owner, repo string, number int) (
 			cc.Body, cc.Truncated = clean(c.Body, maxBody, maxBodyLines)
 			t.Comments = append(t.Comments, cc)
 		}
-		if len(t.Comments) == 0 {
+		if len(t.Comments) == 0 && n.Comments.TotalCount <= len(n.Comments.Nodes) { // every comment it has is hidden
 			continue
 		}
 		t.CommentsOmitted = max(0, n.Comments.TotalCount-len(t.Comments))

@@ -70,7 +70,7 @@ spec：`docs/specs/2026-12-21-git-change-review-spec.md` §6「第 6 期，送�
 
 - 沒有 PR、detached：`"pr": null`，`checks` 與 `threads` 是空陣列。PR 不是 open 的照樣回（合併後也可能想看留言）。
 - `checks`：失敗的，最多 10 個，照 5a 的 `failing` 順序；超過的數量在 `checks_omitted`。`name` 最多 200 bytes、單行。前 3 個有 Actions job 的才抓 log；`log` 最多 30 行、2,500 bytes，是以最後一個 `##[error]` 結尾的那幾行（沒有標記就是最後 30 行），每行去掉 job、step、時間戳。抓不到（不是 Actions、log 過期、逾時、輸出超過上限）是空字串，不讓整個請求失敗。抓 log 的部分合計最多 20 秒，超過的不抓。
-- `threads`：未解決的，最多 20 串；先排沒過時的，再排過時的，各自照 `gh` 回的順序。`path` 最多 300 bytes、單行。`line` 過時的用 `originalLine`，都沒有是 0。每串最多前 3 則留言，每則 `author` 最多 80 bytes、單行，`body` 最多 800 bytes、15 行；在頁面上被隱藏的留言（垃圾訊息、離題等）不列，一則都不剩的串不列；沒列出的數量在 `comments_omitted`。只看最新的 100 串（一次查詢的上限）。
+- `threads`：未解決的，最多 20 串；先排沒過時的，再排過時的，各自照 `gh` 回的順序。`path` 最多 300 bytes、單行。`line` 過時的用 `originalLine`，都沒有是 0。每串最多 3 則留言（從前 10 則裡取沒被隱藏的前 3 則），每則 `author` 最多 80 bytes、單行，`body` 最多 800 bytes、15 行；在頁面上被隱藏的留言（垃圾訊息、離題等）不列，所有留言都被隱藏的串不列；前 10 則全被隱藏而後面還有留言的串照樣列出，`comments` 是空的。沒列出的數量在 `comments_omitted`。只看最新的 100 串（一次查詢的上限）。
 - 連結不是 `https://` 的、超過 300 bytes 的、清理後與原本不同的，都給空字串。
 - 錯誤碼與 5a 相同：`cli_missing`、`cli_unauthenticated`、`rate_limited`、`busy`、`remote_unsupported`、`provider_timeout`、`provider_failed`、`forbidden`。找 PR 或查留言失敗，整個請求失敗；被限流或沒登入時抓 log 也讓整個請求失敗（並開始暫停）。
 - 一個項目（一個 check 或一串留言）組成文字後要放得進一則 4,000 bytes 的訊息。daemon 的欄位上限讓最壞情形落在 3,400 bytes 以內（check：200＋300＋2,500＋30 行的引用符號；留言串：300＋300＋3×(80＋800＋15 行的引用符號)），留 600 bytes 給開頭、次序與結尾的文字。**真正的保證在 App 組文字的地方**（Task 5）：組好的一項超過 3,400 bytes 就從引用內容的尾端截掉並標記，測試用最壞的輸入直接量每一則送出的訊息。
@@ -78,7 +78,7 @@ spec：`docs/specs/2026-12-21-git-change-review-spec.md` §6「第 6 期，送�
 ## Task 1：`ghRunner.run` 與清理函式（6a）
 
 - 抽出 `run(ctx, tag, args) (stdout []byte, err error)`：`look`、`paused`、逾時、`execCapped`、失敗分類、log 一行（只有分類與結束碼）。`list` 改用它，行為不變（既有測試全綠）。
-- `clean(s string, maxBytes, maxLines int) (string, bool)`：合法 UTF-8、拿掉 `ESC [ … 字母` 與 `ESC ] … BEL` 序列、其餘控制字元（含 DEL 與 C1）拿掉、Tab 換空白、`\r\n` 變 `\n`；`maxLines` 是 1 時換行也拿掉；截在字元邊界，回傳有沒有截斷。
+- `clean(s string, maxBytes, maxLines int) (string, bool)`：合法 UTF-8、拿掉 `ESC [ … 字母` 與 `ESC ] … BEL` 序列、其餘控制字元（含 DEL 與 C1）拿掉、看不見卻會改變顯示的字元拿掉（與送出前 `sanitizePrompt` 拿掉的同一組：文字方向控制、方向標記、零寬空白、word joiner、BOM；另加 tag 字元。ZWJ／ZWNJ 留著，表情符號與幾種文字需要）、Tab 換空白、`\r\n` 與 U+2028／U+2029 變 `\n`；`maxLines` 是 1 時換行也拿掉；截在字元邊界，回傳有沒有截斷。
 - `cleanURL(s string) string`：`https://` 開頭、不超過 300 bytes、清理後不變才留，否則空字串。
 
 測試：`list` 的既有測試不改；`clean` 表格測試（ANSI 顏色、OSC、`\x1b[201~`、NUL、壞的 UTF-8、多位元組截斷邊界、行數上限、單行欄位裡的換行）；`cleanURL`（`http://`、`javascript:`、帶控制字元、過長）。
@@ -142,6 +142,14 @@ https://github.com/o/r/pull/12#discussion_r1
 - 預覽內容在 `review-memory` 的 feedback 子狀態（Task 5），切分頁回來還在；收起、送出、換分支、pane 釋放時丟掉。不寫 log 與 localStorage。
 
 測試：按鈕出現的條件、停用的條件、預覽顯示的內容等於送出的內容、空的情形、每一種錯誤、切分頁回來預覽還在（用真的 `TabContent`）、換分支後預覽消失、兩份語系檔。最後用隱藏的 Electron 視窗截寬窄各一張。
+
+## 依 review 補的（6a1）
+
+R1 與攻擊輪沒有 finding。之後自己補的兩處、與 critic 對它們的判定：
+
+- 留言串改查最新的 100 串（原本是最舊的 100 串）。critic 同意。
+- 在頁面上被隱藏的留言不列。critic 有證據反對第一版：只查前 3 則，三則都被隱藏時整串消失，後面沒被隱藏的留言就看不到。改成查前 10 則、取沒被隱藏的前 3 則；10 則全被隱藏而後面還有留言時，這一串照樣列出（沒有引用內容，只有位置、連結與沒列出的數量）。
+- 清理多拿掉看不見的字元。critic 對第一版（整個 Unicode format 類別）有疑慮：會拆開用 ZWJ 組合的表情符號、弄壞需要 ZWNJ 的文字。改成與送出前 `sanitizePrompt`（`internal/module/conversation/submit.go:hidden`）相同的那一組，另加 tag 字元（畫面上看不見，模型卻讀得到，那一組沒有）。這樣預覽看到的就是送出去的。
 
 ## 已知限制
 
