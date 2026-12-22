@@ -183,6 +183,7 @@ func TestReview_ConcurrentAsksRunOnceAndSurviveACallerLeaving(t *testing.T) {
 	blocked, fifo := blockingGH(t)
 	m, _, ghDir, _ := reviewModule(t, blocked)
 	ctx1, cancel1 := context.WithCancel(context.Background())
+	left := make(chan struct{})
 	recs := make([]*httptest.ResponseRecorder, 4)
 	var wg sync.WaitGroup
 	for i := range recs {
@@ -192,18 +193,48 @@ func TestReview_ConcurrentAsksRunOnceAndSurviveACallerLeaving(t *testing.T) {
 			ctx := context.Background()
 			if i == 0 {
 				ctx = ctx1
+				defer close(left)
 			}
 			recs[i] = asAdmin(m, ctx)
 		}()
 	}
 	waitStarted(t, ghDir)
 	cancel1() // the first caller leaves while gh still runs
+	select {
+	case <-left:
+	case <-time.After(10 * time.Second):
+		t.Error("the caller that left is still waiting")
+	}
 	release(t, fifo)
 	wg.Wait()
 	for _, rec := range recs[1:] {
 		assert.Equal(t, 200, rec.Code, rec.Body.String())
 	}
 	assert.Equal(t, 1, execs(t, ghDir))
+}
+
+func TestReview_ARunningLookupIsNotEvicted(t *testing.T) {
+	blocked, fifo := blockingGH(t)
+	m, d, ghDir, _ := reviewModule(t, blocked, okPR(2))
+	m.reviewMax = 1
+	first := make(chan *httptest.ResponseRecorder)
+	go func() { first <- asAdmin(m, context.Background()) }()
+	waitStarted(t, ghDir)
+	gitIn(t, d, "checkout", "-q", "-b", "b2")
+	require.Equal(t, 200, asAdmin(m, context.Background()).Code, "the cache is full of a lookup that still runs: it stays, and this one is added")
+	gitIn(t, d, "checkout", "-q", "main")
+	release(t, fifo)
+	require.Equal(t, 200, (<-first).Code)
+	assert.Equal(t, 200, asAdmin(m, context.Background()).Code)
+	assert.Equal(t, 2, execs(t, ghDir), "the first branch was not asked a second time")
+}
+
+func TestReview_AnotherRepoOnTheSameBranchIsAnotherLookup(t *testing.T) {
+	m, d, ghDir, _ := reviewModule(t, okPR(1), okPR(2))
+	require.Equal(t, 200, asAdmin(m, context.Background()).Code)
+	gitIn(t, d, "remote", "set-url", "origin", "git@github.com:o/other.git")
+	assert.Contains(t, asAdmin(m, context.Background()).Body.String(), `"number":2`)
+	assert.Contains(t, readFile(t, ghDir, "args.2"), "-R\no/other\n")
 }
 
 func TestReview_AStuckGHDoesNotHoldTheGitSlots(t *testing.T) {
