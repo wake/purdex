@@ -23,7 +23,7 @@ async function seed(review: GitReview | Error, old?: GitReview) {
   await new Promise((r) => setTimeout(r, 0))
 }
 const err = (code: string) => new ConversationApiError(500, code)
-const mount = () => render(<ReviewLine memoryKey={KEY} />)
+const mount = (at = 'b') => render(<ReviewLine memoryKey={KEY} at={at} />)
 
 beforeEach(() => { cleanup(); clearAllReviews(); fetchMock.mockReset(); deps.openBrowserTab.mockClear(); deps.openExternal.mockClear() })
 
@@ -153,6 +153,28 @@ describe('without a PR', () => {
     expect(container).toBeEmptyDOMElement()
     await seed({ provider: 'github', pr: null })
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it('an answer for another place is not drawn, in the very render that learns of the new place: neither its pull request nor its error', async () => {
+    await seed({ provider: 'github', pr: pr() })
+    const v = mount()
+    expect(screen.getByText('#12')).toBeInTheDocument()
+    v.rerender(<ReviewLine memoryKey={KEY} at="other" />)
+    expect(v.container).toBeEmptyDOMElement()
+    v.rerender(<ReviewLine memoryKey={KEY} at={undefined} />)
+    expect(v.container).toBeEmptyDOMElement()
+    cleanup(); clearAllReviews()
+    await seed(err('cli_missing'))
+    expect(mount('other').container).toBeEmptyDOMElement()
+  })
+
+  it('a response of another shape (no url at all) is text and does not throw', async () => {
+    await seed({ provider: 'github', pr: pr({ url: undefined as never }), checks: checks({ failed: 1, failing: [{ name: 'lint' } as never] }) })
+    mount()
+    expect(screen.getByText('#12')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button'))
+    expect(screen.getByText('lint')).toBeInTheDocument()
+    expect(screen.queryByRole('link')).toBeNull()
   })
 
   it('an error after an old answer draws the old answer only', async () => {

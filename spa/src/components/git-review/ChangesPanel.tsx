@@ -7,6 +7,7 @@ import { changesKey, readChanges, refreshChanges, setChangesScope, toggleChanges
 import { stepsDone } from '../../lib/git-review/steps-done'
 import { placeComments } from '../../lib/git-review/comment-place'
 import { sendReview, useReviewSend } from '../../lib/git-review/send-review'
+import { reviewPlace } from '../../lib/git-review/review-memory'
 import { outcomeMessage, type SendOutcome } from '../../lib/conversations/send'
 import type { Capabilities } from '../../lib/conversations/types'
 import type { GitScope } from '../../lib/git-review/api'
@@ -101,7 +102,7 @@ export function ChangesPanel({ paneKey, binding, visible, status, turns, capabil
           <ArrowsClockwise size={14} className={busy ? 'animate-spin' : undefined} />
         </button>
       </div>
-      <ReviewLine memoryKey={key} />
+      <ReviewLine memoryKey={key} at={state?.status && reviewPlace(state.status)} />
       {note && <div role="status" className={`text-xs ${TONE[note.tone]}`}>{t(note.key, note.params)}</div>}
       {shown && listOpen && visible && <WorktreeList key={binding} hostId={hostId} sessionId={sessionId} />}
       {state?.error && <div data-testid="changes-error" className="text-xs text-status-error-text">{t(errorKey(state.error))}</div>}

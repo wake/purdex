@@ -11,15 +11,18 @@ const OWN_LINE = new Set(['cli_missing', 'cli_unauthenticated', 'rate_limited'])
 
 /** A link only for an https url; anything else (an empty one included) is plain text. */
 function Linked({ url, title, className, children }: { url: string; title?: string; className?: string; children: string }) {
-  if (!url.startsWith('https://')) return <span title={title} className={`text-text-primary ${className ?? ''}`}>{children}</span>
+  if (typeof url !== 'string' || !url.startsWith('https://')) return <span title={title} className={`text-text-primary ${className ?? ''}`}>{children}</span>
   const open = (e: MouseEvent) => { e.preventDefault(); openLinkByClick(url, e, appLinkDeps) }
   return <a href={url} title={title} onClick={open} className={`cursor-pointer text-accent hover:underline ${className ?? ''}`}>{children}</a>
 }
 
-export function ReviewLine({ memoryKey }: { memoryKey: string }) {
+/** `at` is the place the panel shows now (`reviewPlace` of its status). */
+export function ReviewLine({ memoryKey, at }: { memoryKey: string; at: string | undefined }) {
   const t = useI18nStore((s) => s.t)
   const [open, setOpen] = useState(false)
-  const state = useReview(memoryKey)
+  const kept = useReview(memoryKey)
+  // checked here and not only when the hook asks: that is an effect, one painted frame after the status that names the new branch
+  const state = kept?.at === at ? kept : undefined
   const pr = state?.review?.pr
   if (!pr) {
     const e = state?.error

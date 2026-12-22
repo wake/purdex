@@ -2,7 +2,7 @@
 // each new status of the file list (the list's own refresh drives this), and again after a minute while checks are still running.
 // One effect looks at all the inputs and decides once, as `useChangesRefresh` does.
 import { useEffect, useRef } from 'react'
-import { cancelReview, refreshReview, useReview } from '../lib/git-review/review-memory'
+import { cancelReview, refreshReview, reviewPlace, useReview } from '../lib/git-review/review-memory'
 import type { GitStatus } from '../lib/git-review/api'
 import { selectGitReviewV1, useNexHostStore } from '../stores/useNexHostStore'
 
@@ -32,7 +32,7 @@ export function useGitReview({ key, hostId, sessionId, visible, status }: Args):
     clear()
     if (!supported || !visible) { cancelReview(key); return }
     if (!status) return
-    const ask = () => refreshReview(key, hostId, sessionId, `${status.root}\0${status.branch}`)
+    const ask = () => refreshReview(key, hostId, sessionId, reviewPlace(status))
     if (!p || !p.supported || !p.visible || p.status !== status) { ask(); return }
     // `review` is a dependency: each answer re-arms the timer; an error leaves it unchanged, so a failed poll is not retried
     if (pending) timer.current = setTimeout(ask, REVIEW_POLL_MS)

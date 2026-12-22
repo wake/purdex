@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import type { GitReview, GitStatus } from '../../lib/git-review/api'
-import { clearAllChanges } from '../../lib/git-review/changes-memory'
-import { clearAllReviews } from '../../lib/git-review/review-memory'
+import { changesKey, clearAllChanges } from '../../lib/git-review/changes-memory'
+import { clearAllReviews, refreshReview } from '../../lib/git-review/review-memory'
 import { conversationBinding } from '../../lib/conversations/panel-memory'
 import { useNexHostStore } from '../../stores/useNexHostStore'
 import { ChangesPanel } from './ChangesPanel'
@@ -46,6 +46,15 @@ describe('the review line in the changes panel', () => {
     mount()
     await screen.findByText('feat')
     expect(gitReview).not.toHaveBeenCalled()
+    expect(screen.queryByText('Add the thing')).toBeNull()
+  })
+
+  it('does not draw the pull request it remembers for another branch (nothing has to be asked for that)', async () => {
+    refreshReview(changesKey('p', BIND), 'h', 's', '/r\0old')
+    await waitFor(() => expect(gitReview).toHaveBeenCalledTimes(1))
+    caps([]) // so the hook asks nothing and the memory keeps the other branch's answer: only the line can leave it out
+    mount()
+    await screen.findByText('feat')
     expect(screen.queryByText('Add the thing')).toBeNull()
   })
 

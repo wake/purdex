@@ -24,6 +24,9 @@ function put(key: string, s: ReviewState): void {
   listeners.get(key)?.forEach((fn) => fn())
 }
 
+/** The place of a status: what `ReviewState.at` holds. */
+export const reviewPlace = (s: { root: string; branch: string }): string => `${s.root}\0${s.branch}`
+
 export const readReview = (key: string): ReviewState | undefined => states.get(key)
 export const reviewBusy = (key: string): boolean => inflight.has(key)
 
