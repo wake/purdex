@@ -301,8 +301,8 @@ func TestWatch_Limits(t *testing.T) {
 	// Reusing a path someone already watches costs nothing.
 	_, err = w.set("c6", mk("p", 1), *now)
 	assert.NoError(t, err)
-	// Replacing the list of a client at the limit is judged without its old list.
-	_, err = w.set("c5", mk("c5", 200), *now)
+	// Replacing the list of a client at the limit is judged without its old list: 200 other paths still fit.
+	_, err = w.set("c5", mk("z", 200), *now)
 	assert.NoError(t, err)
 	// A client whose lease ran out no longer counts, even before a period has dropped it.
 	*now = now.Add(61 * time.Second)
