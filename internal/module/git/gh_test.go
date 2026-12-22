@@ -79,6 +79,8 @@ func TestGH_ArgsEnvAndDir(t *testing.T) {
 	t.Setenv("GH_HOST", "evil.example")
 	t.Setenv("GH_DEBUG", "api")
 	t.Setenv("DEBUG", "1")
+	t.Setenv("CLICOLOR_FORCE", "1") // gh would colour the JSON even with NO_COLOR
+	t.Setenv("GH_FORCE_TTY", "100%")
 	t.Setenv("GIT_DIR", "/elsewhere")
 	bin, dir := fakeGH(t, step{out: prJSON(pr(12, "OPEN"))})
 	got, err := ghRunner{bin: bin}.review(context.Background(), "o", "r", "-feat")
@@ -89,7 +91,7 @@ func TestGH_ArgsEnvAndDir(t *testing.T) {
 	for _, want := range []string{"GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "GH_NO_EXTENSION_UPDATE_NOTIFIER=1", "GH_PAGER=cat", "NO_COLOR=1"} {
 		assert.Contains(t, env, "\n"+want+"\n")
 	}
-	for _, bad := range []string{"GH_REPO=", "GH_HOST=", "GH_DEBUG=", "DEBUG=", "GIT_DIR="} {
+	for _, bad := range []string{"GH_REPO=", "GH_HOST=", "GH_DEBUG=", "DEBUG=", "CLICOLOR_FORCE=", "GH_FORCE_TTY=", "GIT_DIR="} {
 		assert.NotContains(t, env, "\n"+bad)
 	}
 	assert.Equal(t, "/\n", readFile(t, dir, "pwd.1"))
@@ -105,6 +107,8 @@ func TestGH_Errors(t *testing.T) {
 		{"401", step{errOut: "HTTP 401: Bad credentials", code: 1}, errCLIUnauthenticated},
 		{"rate limit", step{errOut: "GraphQL: API Rate Limit exceeded", code: 1}, errRateLimited},
 		{"429", step{errOut: "HTTP 429", code: 1}, errRateLimited},
+		{"secondary rate limit", step{errOut: "HTTP 403: You have exceeded a secondary rate limit. Please wait a few minutes before you try again.", code: 1}, errRateLimited},
+		{"abuse detection", step{errOut: "HTTP 403: You have triggered an abuse detection mechanism. Please wait a few minutes before you try again.", code: 1}, errRateLimited},
 		{"other", step{errOut: "boom", code: 1}, errProviderFailed},
 		{"bad json", step{out: "not json"}, errProviderFailed},
 		{"over the limit", step{raw: "/bin/dd if=/dev/zero bs=1048576 count=9 2>/dev/null"}, errProviderFailed},
@@ -161,10 +165,22 @@ func TestGH_RerunCountsTheLatestOnly(t *testing.T) {
 		run("a", "COMPLETED", "SUCCESS", "2026-01-01T00:05:00Z"),
 		run("b", "COMPLETED", "SUCCESS", "2026-01-01T00:09:00Z"),
 		run("b", "COMPLETED", "FAILURE", "2026-01-01T00:01:00Z"),
+		run("c", "COMPLETED", "FAILURE", "2026-01-01T00:00:00Z"),
+		run("c", "COMPLETED", "SUCCESS", "2026-01-01T00:00:00.5Z"), // later, though it sorts first as text
 	))})
 	got, err := ghRunner{bin: bin}.review(context.Background(), "o", "r", "b")
 	require.NoError(t, err)
-	assert.Equal(t, Checks{Passed: 2, Failing: []FailedCheck{}}, *got.Checks)
+	assert.Equal(t, Checks{Passed: 3, Failing: []FailedCheck{}}, *got.Checks)
+}
+
+func TestGH_AStatusAndACheckRunOfOneNameAreTwoChecks(t *testing.T) {
+	app := run("ci", "COMPLETED", "SUCCESS", "2026-01-02T00:00:00Z")
+	app["workflowName"] = "" // a check run posted by an app has no workflow
+	bin, _ := fakeGH(t, step{out: prJSON(pr(1, "OPEN", ctxStatus("ci", "FAILURE"), app))})
+	got, err := ghRunner{bin: bin}.review(context.Background(), "o", "r", "b")
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.Checks.Passed)
+	assert.Equal(t, 1, got.Checks.Failed, "the later success of the other kind does not replace the failed status")
 }
 
 func TestGH_FailingIsCapped(t *testing.T) {

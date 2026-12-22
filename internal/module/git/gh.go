@@ -90,7 +90,7 @@ func ghEnv() []string {
 	var env []string
 	for _, kv := range gitenv.Clean(os.Environ()) {
 		switch name, _, _ := strings.Cut(kv, "="); name {
-		case "GH_REPO", "GH_HOST", "GH_DEBUG", "DEBUG":
+		case "GH_REPO", "GH_HOST", "GH_DEBUG", "DEBUG", "CLICOLOR_FORCE", "GH_FORCE_TTY": // the last two turn colour back on, in the JSON too
 		default:
 			env = append(env, kv)
 		}
@@ -99,16 +99,16 @@ func ghEnv() []string {
 }
 
 type rawCheck struct {
-	Typename     string `json:"__typename"`
-	Name         string `json:"name"`
-	WorkflowName string `json:"workflowName"`
-	Status       string `json:"status"`
-	Conclusion   string `json:"conclusion"`
-	DetailsURL   string `json:"detailsUrl"`
-	Context      string `json:"context"`
-	State        string `json:"state"`
-	TargetURL    string `json:"targetUrl"`
-	StartedAt    string `json:"startedAt"`
+	Typename     string    `json:"__typename"`
+	Name         string    `json:"name"`
+	WorkflowName string    `json:"workflowName"`
+	Status       string    `json:"status"`
+	Conclusion   string    `json:"conclusion"`
+	DetailsURL   string    `json:"detailsUrl"`
+	Context      string    `json:"context"`
+	State        string    `json:"state"`
+	TargetURL    string    `json:"targetUrl"`
+	StartedAt    time.Time `json:"startedAt"`
 }
 
 type rawPR struct {
@@ -156,7 +156,7 @@ func (g ghRunner) list(ctx context.Context, owner, repo, branch, state string, l
 		switch {
 		case ee.ExitCode() == 4, strings.Contains(low, "http 401"):
 			class = errCLIUnauthenticated
-		case strings.Contains(low, "rate limit"), strings.Contains(low, "http 429"):
+		case strings.Contains(low, "rate limit"), strings.Contains(low, "abuse detection"), strings.Contains(low, "http 429"):
 			class = errRateLimited
 		default:
 			class = errProviderFailed
@@ -174,6 +174,8 @@ func (g ghRunner) list(ctx context.Context, owner, repo, branch, state string, l
 
 // review finds the newest pull request of branch in owner/repo, from the same repository (a fork's branch of the same name is not
 // it), asking for open ones first: one `all` query could miss an older open one after the branch name was reused.
+// shortcut: gh cannot ask for one head repository, so forks are dropped after its limit: 30 open (or 10 of any state) newer
+// fork pull requests of the same branch name hide ours. Upgrade to a paged query if that is ever seen.
 func (g ghRunner) review(ctx context.Context, owner, repo, branch string) (*Review, error) {
 	for _, q := range []struct{ state, limit string }{{"open", "30"}, {"all", "10"}} {
 		prs, err := g.list(ctx, owner, repo, branch, q.state, q.limit)
@@ -203,18 +205,18 @@ func httpsOnly(u string) string {
 
 // summarize counts the latest run of each check (a rerun leaves the old one behind).
 func summarize(in []rawCheck) *Checks {
-	type key struct{ wf, name string }
+	type key struct{ kind, wf, name string } // a status and an app's check run may share a name: they are two checks
 	latest := map[key]rawCheck{}
 	var order []key
 	for _, c := range in {
-		k := key{c.WorkflowName, c.Name}
+		k := key{c.Typename, c.WorkflowName, c.Name}
 		if c.Typename == "StatusContext" {
-			k = key{"", c.Context}
+			k.wf, k.name = "", c.Context
 		}
 		if old, ok := latest[k]; !ok {
 			order = append(order, k)
 			latest[k] = c
-		} else if c.StartedAt > old.StartedAt {
+		} else if c.StartedAt.After(old.StartedAt) {
 			latest[k] = c
 		}
 	}

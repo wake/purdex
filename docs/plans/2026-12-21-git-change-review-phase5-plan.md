@@ -102,6 +102,13 @@ spec：`docs/specs/2026-12-21-git-change-review-spec.md` §6（這份 plan 同�
 - 只支援 origin 在 github.com，而且 PR 開在同一個 repo。從 fork 開到上游的 PR 看不到。
 - 用本地分支名找 PR；推上去時改了名字就找不到。
 - 超過 100 個 checks 的 PR 只算 `gh` 回的前 100 個。
+- `gh pr list --head` 不能指定「哪個 repo 的分支」，fork 的同名分支是拿到結果之後才排除的。同名分支在 fork 上比我們新的 PR 有 30 個以上還開著（或不分狀態 10 個以上）時，同一個 repo 的那一個排不進結果，會顯示成沒有 PR。
+
+## 依 review 補的（5a 第一張）
+
+- 環境多拿掉 `CLICOLOR_FORCE`、`GH_FORCE_TTY`：它們會蓋過 `NO_COLOR`，讓 `--json` 的輸出帶顏色碼而解析失敗。
+- stderr 有 `abuse detection` 也算 `rate_limited`（GitHub 舊版的次級限流訊息；新版的 `secondary rate limit` 本來就含 `rate limit`）。
+- checks 去重的鍵多一個種類：同名的 `StatusContext` 與 app 貼的 `CheckRun`（沒有 workflow）是兩個 check。開始時間用時間比，不用字串比。
 
 ## 不做
 
