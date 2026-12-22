@@ -103,12 +103,19 @@ spec：`docs/specs/2026-12-21-git-change-review-spec.md` §6（這份 plan 同�
 - 用本地分支名找 PR；推上去時改了名字就找不到。
 - 超過 100 個 checks 的 PR 只算 `gh` 回的前 100 個。
 - `gh pr list --head` 不能指定「哪個 repo 的分支」，fork 的同名分支是拿到結果之後才排除的。同名分支在 fork 上比我們新的 PR 有 30 個以上還開著（或不分狀態 10 個以上）時，同一個 repo 的那一個排不進結果，會顯示成沒有 PR。
+- 「被限流後不再執行 `gh`」從 daemon 記下限流的那一刻起算：當時已經在執行的另一個 `gh`（同時最多兩個），或剛好在那一瞬間通過檢查的一個，不會被擋下，最多多送出一次查詢。
 
 ## 依 review 補的（5a 第一張）
 
 - 環境多拿掉 `CLICOLOR_FORCE`、`GH_FORCE_TTY`：它們會蓋過 `NO_COLOR`，讓 `--json` 的輸出帶顏色碼而解析失敗。
 - stderr 有 `abuse detection` 也算 `rate_limited`（GitHub 舊版的次級限流訊息；新版的 `secondary rate limit` 本來就含 `rate limit`）。
 - checks 去重的鍵多一個種類：同名的 `StatusContext` 與 app 貼的 `CheckRun`（沒有 workflow）是兩個 check。開始時間用時間比，不用字串比。
+
+## 依 review 補的（5a 第二張）
+
+- 每啟動一個 `gh` 行程之前都看一次限流（`ghRunner.paused`）：查詢等名額的期間、或它的兩次查詢（open、all）之間別的查詢被限流時，它不再啟動 `gh`，直接回 `rate_limited`。
+- 15 分鐘從 `gh` 回報限流的那一刻起算：暫停期間被擋下的查詢不會把它往後推。
+- 快取滿了而且每一筆都還在跑時，新的鍵不加進去，回 `busy`：64 筆的上限在任何時候都成立，等名額的 goroutine 也跟著有上限。
 
 ## 不做
 

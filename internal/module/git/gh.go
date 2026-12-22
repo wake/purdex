@@ -58,10 +58,12 @@ type FailedCheck struct {
 }
 
 // ghRunner starts the gh CLI; bin is the executable (empty: PATH, then probe), timeout and probe are fields for tests.
+// paused, when set, is asked before every gh process: while it says yes none starts.
 type ghRunner struct {
 	bin     string
 	timeout time.Duration
 	probe   []string
+	paused  func() bool
 }
 
 // look finds gh: PATH first, then the places a daemon started by launchd does not have on its PATH.
@@ -123,6 +125,9 @@ type rawPR struct {
 
 // list runs one `gh pr list` and classifies its failure; stderr only ever lives here, in memory.
 func (g ghRunner) list(ctx context.Context, owner, repo, branch, state string, limit string) ([]rawPR, error) {
+	if g.paused != nil && g.paused() {
+		return nil, errRateLimited
+	}
 	exe, err := g.look()
 	if err != nil {
 		return nil, err

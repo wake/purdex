@@ -47,6 +47,14 @@ type Module struct {
 	mu      sync.Mutex
 	flights map[string]*flight
 	snaps   []snapshot // oldest first
+
+	gh           ghRunner
+	ghSem        chan struct{}
+	ghWait       time.Duration
+	now          func() time.Time
+	reviews      map[string]*reviewEntry
+	reviewMax    int
+	limitedUntil time.Time // no gh before this (a rate limit)
 }
 
 // snapshot is what the latest status of a (root, scope) listed; the file endpoint reads only what it names (spec 3.3).
@@ -63,7 +71,10 @@ type flight struct {
 }
 
 func New() *Module {
-	return &Module{sem: make(chan struct{}, maxRequests), slotWait: slotWait, timeout: reqDeadline, flights: map[string]*flight{}}
+	m := &Module{sem: make(chan struct{}, maxRequests), slotWait: slotWait, timeout: reqDeadline, flights: map[string]*flight{},
+		ghSem: make(chan struct{}, maxGH), ghWait: ghSlotWait, now: time.Now, reviews: map[string]*reviewEntry{}, reviewMax: reviewMax}
+	m.gh.paused = m.ghPaused
+	return m
 }
 
 func (m *Module) Name() string           { return "git" }
@@ -79,6 +90,7 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/conversations/{provider}/{session_id}/git/status", m.handleStatus)
 	mux.HandleFunc("GET /api/conversations/{provider}/{session_id}/git/worktrees", m.handleWorktrees)
 	mux.HandleFunc("GET /api/conversations/{provider}/{session_id}/git/file", m.handleFile)
+	mux.HandleFunc("GET /api/conversations/{provider}/{session_id}/git/review", m.handleReview)
 }
 
 func (m *Module) Start(context.Context) error { return nil }

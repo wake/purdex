@@ -33,6 +33,18 @@ func fail(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, context.Canceled):
 		// the client is gone
+	case errors.Is(err, errRemoteUnsupported):
+		writeError(w, http.StatusNotFound, "remote_unsupported")
+	case errors.Is(err, errCLIMissing):
+		writeError(w, http.StatusServiceUnavailable, "cli_missing")
+	case errors.Is(err, errCLIUnauthenticated):
+		writeError(w, http.StatusServiceUnavailable, "cli_unauthenticated")
+	case errors.Is(err, errRateLimited):
+		writeError(w, http.StatusServiceUnavailable, "rate_limited")
+	case errors.Is(err, errProviderTimeout):
+		writeError(w, http.StatusGatewayTimeout, "provider_timeout")
+	case errors.Is(err, errProviderFailed):
+		writeError(w, http.StatusBadGateway, "provider_failed")
 	case errors.Is(err, errBusy):
 		writeError(w, http.StatusServiceUnavailable, "busy")
 	case errors.Is(err, errOwnerLookup):
