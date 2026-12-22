@@ -230,7 +230,7 @@ internal/a.go:10
  "checks": {"passed": 5, "failed": 1, "pending": 0, "failing": [{"name": "lint", "url": "…"}]}}
 ```
 
-daemon 依 origin 的主機決定 provider，在 toplevel 執行 `gh pr view --json`、`gh pr checks --json`（關掉互動、15 秒逾時、結果快取 60 秒）。沒有 PR 時 `pr: null`。錯誤碼 `cli_missing`、`cli_unauthenticated`、`provider_unsupported`。權杖留在 `gh`，不進回應與 log。App 在控制列下多一行：編號連結、狀態圖示、通過與失敗數；只有面板開著且有 pending 時每 60 秒重查。
+daemon 依 origin 的主機決定 provider，用主機上 `gh` 目前的登入執行 `gh pr list --head=<分支> -R <owner>/<repo>`（關掉互動、15 秒逾時、結果快取 60 秒；先問 open 的，沒有才問全部）。`state` 是 `open`、`merged`、`closed`；沒有 PR 或 detached 時 `pr: null`，沒有 `checks`。只算開在同一個 repo 的 PR。連結不是 `https://` 的給空字串。只給管理權杖。錯誤碼：`cli_missing`、`cli_unauthenticated`、`rate_limited`、`busy`（503），`remote_unsupported`（404，沒有 origin 或不是支援的主機），`provider_timeout`（504），`provider_failed`（502），`forbidden`（403），其餘與其他 git 端點相同。被限流後 15 分鐘內不再執行 `gh`。能力名 `git.review.v1`。權杖留在 `gh` 自己的行程，`gh` 的輸出與 origin 的原始網址不進回應與 log。App 在控制列下多一行：編號連結、狀態圖示、通過與失敗數；只有面板開著且有 pending 時每 60 秒重查。
 
 **第 6 期，送回 agent。** `GET …/git/review/feedback` 回失敗 check 的名稱、連結與 log 尾段，以及未解決的 review 留言（檔案、行、作者、內容），各有長度上限。App 組成文字，走 §5.3 的同一條送出路徑。留言來自外部的人，送出前讓使用者看到內容。
 
