@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
 import { DaemonBackend, createDaemonBackendForHost } from './fs-backend-daemon'
-import { supportsSafeWrite, type FsBackend, type SupportsSafeWrite } from './fs-backend'
+import { supportsSafeWrite, supportsWatch, type FsBackend, type SupportsSafeWrite } from './fs-backend'
 import { useHostStore } from '../stores/useHostStore'
 
 describe('DaemonBackend', () => {
@@ -377,5 +377,50 @@ describe('createDaemonBackendForHost safe write', () => {
     await expect(backend.readWithMeta('/p/a.md')).rejects.toThrow('no longer configured')
     await expect(backend.writeWithMeta('/p/a.md', new Uint8Array())).rejects.toThrow('no longer configured')
     expect(testGlobal.fetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('watch capability', () => {
+  const testGlobal = globalThis as typeof globalThis & { fetch: ReturnType<typeof vi.fn> }
+  const backend = () => new DaemonBackend('http://localhost:7860', () => ({}))
+  beforeEach(() => { vi.stubGlobal('fetch', vi.fn()) })
+  afterEach(() => { vi.unstubAllGlobals(); useHostStore.getState().reset() })
+
+  it('posts client and paths and returns the lease and files', async () => {
+    const reply = { ttlSeconds: 60, files: [{ path: '/a', state: 'missing' }] }
+    testGlobal.fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => reply })
+    expect(await backend().watch('c1', ['/a'])).toEqual(reply)
+    const [url, options] = testGlobal.fetch.mock.calls[0]
+    expect(url).toBe('http://localhost:7860/api/fs/watch')
+    expect(JSON.parse(options.body)).toEqual({ client: 'c1', paths: ['/a'] })
+  })
+
+  it('answers null on 404 (an older daemon)', async () => {
+    testGlobal.fetch.mockResolvedValueOnce({ ok: false, status: 404, text: async () => 'not found' })
+    expect(await backend().watch('c1', ['/a'])).toBeNull()
+  })
+
+  it.each([400, 429])('rethrows %i with its status', async (status) => {
+    testGlobal.fetch.mockResolvedValueOnce({ ok: false, status, text: async () => JSON.stringify({ error: 'no', code: 'watch_full' }) })
+    expect(await backend().watch('c1', ['/a']).catch((e: unknown) => e)).toMatchObject({ status, fsCode: 'watch_full' })
+  })
+
+  it('rethrows a network error', async () => {
+    testGlobal.fetch.mockRejectedValueOnce(new Error('offline'))
+    await expect(backend().watch('c1', [])).rejects.toThrow('offline')
+  })
+
+  it('the host-bound backend has it, sends to its own host, and fails once the host is gone', async () => {
+    useHostStore.setState({
+      hosts: { hostA: { id: 'hostA', name: 'A', ip: '10.0.0.1', port: 7860, order: 0 } },
+      hostOrder: ['hostA'],
+      activeHostId: 'hostA',
+    })
+    testGlobal.fetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ ttlSeconds: 60, files: [] }) })
+    const a = createDaemonBackendForHost('hostA')
+    expect(supportsWatch(a)).toBe(true)
+    await a.watch('c1', [])
+    expect(testGlobal.fetch.mock.calls[0][0]).toBe('http://10.0.0.1:7860/api/fs/watch')
+    await expect(createDaemonBackendForHost('hostB').watch('c1', [])).rejects.toThrow('no longer configured')
   })
 })
