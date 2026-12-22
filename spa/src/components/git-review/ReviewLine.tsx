@@ -13,7 +13,7 @@ const ERROR_KEY: Record<string, string> = {
 
 /** A link only for an https url; anything else (an empty one included) is plain text. */
 function Linked({ url, title, className, children }: { url: string; title?: string; className?: string; children: string }) {
-  if (!url.startsWith('https://')) return <span title={title} className={className}>{children}</span>
+  if (!url.startsWith('https://')) return <span title={title} className={`text-text-primary ${className ?? ''}`}>{children}</span>
   const open = (e: MouseEvent) => { e.preventDefault(); openLinkByClick(url, e, appLinkDeps) }
   return <a href={url} title={title} onClick={open} className={`cursor-pointer text-accent hover:underline ${className ?? ''}`}>{children}</a>
 }
@@ -53,7 +53,7 @@ export function ReviewLine({ memoryKey }: { memoryKey: string }) {
         </span>
       </div>
       {open && failing.length > 0 && (
-        <ul className="pl-5 text-xs">
+        <ul className="pl-[22px] text-xs">
           {failing.map((f, i) => <li key={i} className="truncate"><Linked url={f.url} title={f.name}>{f.name}</Linked></li>)}
         </ul>
       )}

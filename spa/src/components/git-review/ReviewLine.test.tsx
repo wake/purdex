@@ -118,7 +118,7 @@ describe('the links', () => {
     await seed({ provider: 'github', pr: pr({ url: '' }) })
     mount()
     expect(screen.queryByRole('link')).toBeNull()
-    expect(screen.getByText('#12')).toBeInTheDocument()
+    expect(screen.getByText('#12').className).toContain('text-text-primary') // text that is no link still has a colour of its own
     cleanup(); clearAllReviews()
     await seed({ provider: 'github', pr: pr({ url: 'javascript:alert(1)' }) })
     mount()
