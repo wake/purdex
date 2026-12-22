@@ -298,11 +298,15 @@ func TestReview_AStuckGHDoesNotHoldTheGitSlots(t *testing.T) {
 
 func TestReview_RateLimitStopsGHForFifteenMinutes(t *testing.T) {
 	m, d, ghDir, clk := reviewModule(t, okPR(1), step{code: 1, errOut: "API rate limit exceeded"}, okPR(3))
+	m.ghWait = 30 * time.Millisecond
 	require.Equal(t, 200, asAdmin(m, context.Background()).Code) // branch main: cached
 	gitIn(t, d, "checkout", "-q", "-b", "b2")
 	assert.Equal(t, "rate_limited", errCode(t, asAdmin(m, context.Background())))
 	gitIn(t, d, "checkout", "-q", "-b", "b3")
 	clk.add(61 * time.Second)
+	for range maxGH { // every gh slot taken: under the pause an ask is answered at once, it does not queue for one
+		m.ghSem <- struct{}{}
+	}
 	rec := asAdmin(m, context.Background())
 	assert.Equal(t, "rate_limited", errCode(t, rec))
 	assert.Equal(t, 2, execs(t, ghDir), "no gh while the limit holds")
@@ -310,6 +314,9 @@ func TestReview_RateLimitStopsGHForFifteenMinutes(t *testing.T) {
 	rec = asAdmin(m, context.Background()) // expired by now, but the limit is on: no gh either
 	assert.Equal(t, "rate_limited", errCode(t, rec))
 	assert.Equal(t, 2, execs(t, ghDir))
+	for range maxGH {
+		<-m.ghSem
+	}
 
 	clk.add(15*time.Minute - 61*time.Second) // counted from gh's answer: asking meanwhile did not push it back
 	assert.Equal(t, 200, asAdmin(m, context.Background()).Code)
