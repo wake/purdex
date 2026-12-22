@@ -6,10 +6,8 @@ import { useI18nStore } from '../../stores/useI18nStore'
 import { useReview } from '../../lib/git-review/review-memory'
 import { appLinkDeps, openLinkByClick } from '../../lib/link-open'
 
-const ERROR_KEY: Record<string, string> = {
-  cli_missing: 'cli_missing', cli_unauthenticated: 'cli_unauthenticated', rate_limited: 'rate_limited',
-  provider_timeout: 'unreadable', provider_failed: 'unreadable', busy: 'unreadable',
-}
+/** The errors with a sentence of their own. Any other one reads "unreadable"; a remote that is not GitHub draws nothing. */
+const OWN_LINE = new Set(['cli_missing', 'cli_unauthenticated', 'rate_limited'])
 
 /** A link only for an https url; anything else (an empty one included) is plain text. */
 function Linked({ url, title, className, children }: { url: string; title?: string; className?: string; children: string }) {
@@ -24,7 +22,8 @@ export function ReviewLine({ memoryKey }: { memoryKey: string }) {
   const state = useReview(memoryKey)
   const pr = state?.review?.pr
   if (!pr) {
-    const k = state?.error && ERROR_KEY[state.error]
+    const e = state?.error
+    const k = !e || e === 'remote_unsupported' ? null : OWN_LINE.has(e) ? e : 'unreadable'
     return k ? <div className="text-xs text-text-muted">{t(`changes.review.error.${k}`)}</div> : null
   }
   const checks = state.review?.checks

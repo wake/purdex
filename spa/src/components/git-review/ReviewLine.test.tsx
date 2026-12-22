@@ -131,6 +131,10 @@ describe('without a PR', () => {
     ['cli_missing', 'changes.review.error.cli_missing'], ['cli_unauthenticated', 'changes.review.error.cli_unauthenticated'],
     ['rate_limited', 'changes.review.error.rate_limited'], ['provider_timeout', 'changes.review.error.unreadable'],
     ['provider_failed', 'changes.review.error.unreadable'], ['busy', 'changes.review.error.unreadable'],
+    // a code nobody listed still says the state could not be read: an empty line would read as "no pull request"
+    ['forbidden', 'changes.review.error.unreadable'], ['offline', 'changes.review.error.unreadable'],
+    ['not_a_repo', 'changes.review.error.unreadable'], ['unknown_thing', 'changes.review.error.unreadable'],
+    ['constructor', 'changes.review.error.unreadable'],
   ])('%s is one line of muted text', async (code, key) => {
     await seed(err(code))
     const { container } = mount()
@@ -138,8 +142,8 @@ describe('without a PR', () => {
     expect(container.textContent).toBe(t(key))
   })
 
-  it.each(['remote_unsupported', 'forbidden', 'offline', 'not_a_repo', 'unknown_thing'])('%s draws nothing', async (code) => {
-    await seed(err(code))
+  it('a remote that is not GitHub draws nothing', async () => {
+    await seed(err('remote_unsupported'))
     const { container } = mount()
     expect(container).toBeEmptyDOMElement()
   })
