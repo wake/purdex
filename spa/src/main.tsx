@@ -6,6 +6,7 @@ import { registerBuiltinLocales } from './lib/register-locales'
 import { registerBuiltinThemes } from './lib/register-themes'
 import { registerBuiltinModules } from './lib/register-modules'
 import { startEditorDrafts } from './lib/editor-draft-sync'
+import { startEditorWatch } from './lib/editor-watch'
 import { startBackupAutoTrigger } from './lib/storage-backup/backup-auto-trigger'
 import { ensureDefaultDeviceName } from './stores/useDeviceNameStore'
 import { startHostConfigLoader } from './lib/host-config-loader'
@@ -49,6 +50,7 @@ registerBuiltinModules()
 // app's lifetime; never disposed.
 startBackupAutoTrigger()
 startEditorDrafts()
+startEditorWatch()
 // Default device name (Electron hostname / UA) for Settings › Profile and the profile wizard.
 // Never rejects; a failure keeps the store's fallback name.
 void ensureDefaultDeviceName()

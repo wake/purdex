@@ -4,6 +4,7 @@ import { useHostStore, type HostRuntime } from '../stores/useHostStore'
 import { useSessionStore } from '../stores/useSessionStore'
 import { useAgentStore } from '../stores/useAgentStore'
 import { useRebuildStore, type OperationLockGrant } from '../stores/useRebuildStore'
+import { editorWatchOpened, handleFsEvent } from '../lib/editor-watch'
 import { connectHostEvents, type EventConnection } from '../lib/host-events'
 import { dispatchAgentWsEvent, isAgentWsEvent } from '../lib/agent-ws'
 import { dispatchBackupWsEvent } from '../lib/storage-backup/backup-ws-dispatch'
@@ -146,6 +147,8 @@ export function useMultiHostEventWs() {
       // `reads=v1` opts in to `session.reads` (every remembered read, on connect) and `session.read` (one per accepted
       // read) — read sync (app-badge spec §7.2). A daemon that does not know it ignores the parameter.
       wsUrlObj.searchParams.set('reads', 'v1')
+      // `fs=v1` opts in to `fs.changed`, the files the editor asked the daemon to watch (`POST /api/fs/watch`).
+      wsUrlObj.searchParams.set('fs', 'v1')
       const wsUrl = wsUrlObj.toString()
       const baseUrl = useHostStore.getState().getDaemonBase(hostId)
 
@@ -222,7 +225,7 @@ export function useMultiHostEventWs() {
             handleSessionsFrame(hostId, event)
             return
           }
-          if (event.type === 'agent.snapshot' || event.type === 'hook' || event.type === 'session.reads' || event.type === 'session.read') {
+          if (event.type === 'agent.snapshot' || event.type === 'hook' || event.type === 'session.reads' || event.type === 'session.read' || (event.type as string) === 'fs.changed') {
             // Bound to the host this connection was made for (as approval / team frames below): a removal or a
             // re-point reaches the host store before this effect closes the old socket, and a frame still queued on
             // it in between would bring the old daemon's lights back. After the close, host-events.ts's epoch drops
@@ -256,6 +259,7 @@ export function useMultiHostEventWs() {
             } catch { /* ignore */ }
           }
           if (handleReadsEvent(hostId, event)) return
+          if (handleFsEvent(hostId, event)) return
           if (event.type === 'tmux') {
             useHostStore.getState().setRuntime(hostId, {
               tmuxState: event.value === 'ok' ? 'ok' : 'unavailable',
@@ -419,6 +423,7 @@ export function useMultiHostEventWs() {
           hookCursor = null
           resyncing = false
           connectionOpened(hostId)
+          editorWatchOpened(hostId)
           useTeamRosterStore.getState().dropConnection(hostId) // its roster is no longer from the live connection (member spec R4)
           useHostStore.getState().setRuntime(hostId, {
             status: 'connected',
