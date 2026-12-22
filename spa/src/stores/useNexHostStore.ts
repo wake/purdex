@@ -70,6 +70,11 @@ export function selectGitFileV1(hostId: string): (s: Pick<NexHostState, 'byHost'
   return (s) => s.byHost[hostId]?.daemonCapabilities?.includes('git.file.v1') === true
 }
 
+/** The daemon lists `git.review.v1`: `GET …/git/review` (the branch's pull request and its checks) is served. */
+export function selectGitReviewV1(hostId: string): (s: Pick<NexHostState, 'byHost'>) => boolean {
+  return (s) => s.byHost[hostId]?.daemonCapabilities?.includes('git.review.v1') === true
+}
+
 /** The daemon lists `session.launch.v1`: `GET /api/sessions/{code}/launch-plan` and `POST …/launch` are served (no-agent launch panel). */
 export function selectSessionLaunchV1(hostId: string): (s: Pick<NexHostState, 'byHost'>) => boolean {
   return (s) => s.byHost[hostId]?.daemonCapabilities?.includes('session.launch.v1') === true

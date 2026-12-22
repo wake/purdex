@@ -64,3 +64,30 @@ export function fetchGitWorktrees(hostId: string, sessionId: string, signal?: Ab
   return pinnedHostFetch(hostId, `/api/conversations/claude/${encodeURIComponent(sessionId)}/git/worktrees`, { signal })
     .then((r) => readJson<{ worktrees: GitWorktree[] }>(r)).then((b) => b.worktrees)
 }
+
+export interface GitReviewPR {
+  number: number
+  url: string
+  title: string
+  state: 'open' | 'merged' | 'closed'
+  draft: boolean
+}
+
+export interface GitReviewChecks {
+  passed: number
+  failed: number
+  pending: number
+  /** `url` is '' when the check has none. */
+  failing: Array<{ name: string; url: string }>
+}
+
+export interface GitReview {
+  provider: string
+  /** null: the branch has no pull request (then there is no `checks`). */
+  pr: GitReviewPR | null
+  checks?: GitReviewChecks
+}
+
+export function fetchGitReview(hostId: string, sessionId: string, signal?: AbortSignal): Promise<GitReview> {
+  return pinnedHostFetch(hostId, `/api/conversations/claude/${encodeURIComponent(sessionId)}/git/review`, { signal }).then((r) => readJson<GitReview>(r))
+}
