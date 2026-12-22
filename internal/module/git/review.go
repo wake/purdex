@@ -128,6 +128,8 @@ func (m *Module) runReview(e *reviewEntry, ri remoteInfo) {
 		return
 	}
 	e.expires = now.Add(reviewTTL)
+	// shortcut: the pause starts here, once the lookup is back, so the other gh process that may be running (maxGH) or
+	// starting in this instant is not stopped. Start gh under a lock shared with this line if one more call under a limit matters.
 	if errors.Is(e.err, errRateLimited) && !now.Before(m.limitedUntil) { // a lookup the pause itself stopped does not push it back
 		m.limitedUntil = now.Add(rateBackoff)
 	}
