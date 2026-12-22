@@ -221,7 +221,9 @@ func TestReview_AFullCacheOfRunningLookupsIsBusy(t *testing.T) {
 	go func() { first <- asAdmin(m, context.Background()) }()
 	waitStarted(t, ghDir)
 	gitIn(t, d, "checkout", "-q", "-b", "b2")
-	assert.Equal(t, "busy", errCode(t, asAdmin(m, context.Background())), "nothing to evict: the running lookup stays and no other is added")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second) // a wrong answer here would wait for the blocked gh
+	defer cancel()
+	assert.Equal(t, "busy", errCode(t, asAdmin(m, ctx)), "nothing to evict: the running lookup stays and no other is added")
 	gitIn(t, d, "checkout", "-q", "main")
 	release(t, fifo)
 	require.Equal(t, 200, (<-first).Code)
@@ -283,7 +285,7 @@ func TestReview_RateLimitStopsGHForFifteenMinutes(t *testing.T) {
 	assert.Equal(t, "rate_limited", errCode(t, rec))
 	assert.Equal(t, 2, execs(t, ghDir))
 
-	clk.add(15 * time.Minute)
+	clk.add(15*time.Minute - 61*time.Second) // counted from gh's answer: asking meanwhile did not push it back
 	assert.Equal(t, 200, asAdmin(m, context.Background()).Code)
 	assert.Equal(t, 3, execs(t, ghDir))
 }
