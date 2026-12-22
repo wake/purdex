@@ -44,7 +44,7 @@ func reviewModule(t *testing.T, steps ...step) (*Module, string, string, *clock)
 	gitIn(t, d, "remote", "add", "origin", "https://FAKE-TOKEN-do-not-leak@github.com/o/r.git")
 	bin, ghDir := fakeGH(t, steps...)
 	m := newModule(fakePanes{owners: []agent.PaneOwner{{Cwd: d}}}, &fakeWorker{})
-	m.gh = ghRunner{bin: bin}
+	m.gh.bin = bin
 	clk := &clock{t: time.Unix(1_000_000, 0)}
 	m.now = clk.now
 	return m, d, ghDir, clk
@@ -116,7 +116,7 @@ func TestReview_ErrorsAreAnsweredAndCached(t *testing.T) {
 	}
 	t.Run("missing", func(t *testing.T) {
 		m, _, _, _ := reviewModule(t)
-		m.gh = ghRunner{bin: filepath.Join(t.TempDir(), "nope")}
+		m.gh.bin = filepath.Join(t.TempDir(), "nope")
 		rec := asAdmin(m, context.Background())
 		assert.Equal(t, 503, rec.Code)
 		assert.Equal(t, "cli_missing", errCode(t, rec))
@@ -247,6 +247,32 @@ func TestReview_ALookupThatWaitedForASlotDoesNotRunOnceTheLimitIsOn(t *testing.T
 	assert.Equal(t, "rate_limited", errCode(t, <-first))
 	assert.Equal(t, "rate_limited", errCode(t, <-second))
 	assert.Equal(t, 1, execs(t, ghDir), "the one that waited did not ask gh")
+}
+
+func TestReview_ARunningLookupStartsNoSecondGHOnceTheLimitIsOn(t *testing.T) {
+	limited, fifoA := blockingGH(t)
+	limited.raw, limited.errOut, limited.code = "read x < "+fifoA, "API rate limit exceeded", 1
+	empty, fifoB := blockingGH(t)
+	empty.raw = "read x < " + fifoB + "\necho '[]'"
+	m, d, ghDir, clk := reviewModule(t, limited, empty, okPR(3))
+	first := make(chan *httptest.ResponseRecorder)
+	go func() { first <- asAdmin(m, context.Background()) }()
+	waitStarted(t, ghDir)
+	gitIn(t, d, "checkout", "-q", "-b", "b2")
+	second := make(chan *httptest.ResponseRecorder)
+	go func() { second <- asAdmin(m, context.Background()) }()
+	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(ghDir, "args.2")); return err == nil }, 10*time.Second, 5*time.Millisecond,
+		"the second lookup asks for its open ones")
+	release(t, fifoA)
+	assert.Equal(t, "rate_limited", errCode(t, <-first))
+	clk.add(time.Minute)
+	release(t, fifoB) // no open one: it would go on to ask for the closed ones
+	assert.Equal(t, "rate_limited", errCode(t, <-second))
+	assert.Equal(t, 2, execs(t, ghDir), "no gh process starts under the limit, not even a lookup's second")
+
+	clk.add(14 * time.Minute) // fifteen from gh's answer: the lookup the pause stopped did not push it back
+	assert.Equal(t, 200, asAdmin(m, context.Background()).Code)
+	assert.Equal(t, 3, execs(t, ghDir))
 }
 
 func TestReview_AnotherRepoOnTheSameBranchIsAnotherLookup(t *testing.T) {

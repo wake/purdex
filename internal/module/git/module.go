@@ -71,8 +71,10 @@ type flight struct {
 }
 
 func New() *Module {
-	return &Module{sem: make(chan struct{}, maxRequests), slotWait: slotWait, timeout: reqDeadline, flights: map[string]*flight{},
+	m := &Module{sem: make(chan struct{}, maxRequests), slotWait: slotWait, timeout: reqDeadline, flights: map[string]*flight{},
 		ghSem: make(chan struct{}, maxGH), ghWait: ghSlotWait, now: time.Now, reviews: map[string]*reviewEntry{}, reviewMax: reviewMax}
+	m.gh.paused = m.ghPaused
+	return m
 }
 
 func (m *Module) Name() string           { return "git" }

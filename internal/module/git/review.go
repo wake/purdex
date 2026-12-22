@@ -117,14 +117,7 @@ func (m *Module) runReview(e *reviewEntry, ri remoteInfo) {
 	select {
 	case m.ghSem <- struct{}{}:
 		defer func() { <-m.ghSem }()
-		m.mu.Lock()
-		limited := m.now().Before(m.limitedUntil) // the limit may have come while this one waited for its slot
-		m.mu.Unlock()
-		if limited {
-			e.err = errRateLimited
-		} else {
-			e.res, e.err = m.gh.review(context.Background(), ri.owner, ri.repo, ri.branch)
-		}
+		e.res, e.err = m.gh.review(context.Background(), ri.owner, ri.repo, ri.branch)
 	case <-t.C:
 		e.err = errBusy
 	}
@@ -135,9 +128,17 @@ func (m *Module) runReview(e *reviewEntry, ri remoteInfo) {
 		return
 	}
 	e.expires = now.Add(reviewTTL)
-	if errors.Is(e.err, errRateLimited) {
+	if errors.Is(e.err, errRateLimited) && !now.Before(m.limitedUntil) { // a lookup the pause itself stopped does not push it back
 		m.limitedUntil = now.Add(rateBackoff)
 	}
+}
+
+// ghPaused is asked before every gh process (ghRunner.paused): the limit may have come while a lookup waited for its slot,
+// or between its two queries.
+func (m *Module) ghPaused() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.now().Before(m.limitedUntil)
 }
 
 // adminOnly: a device, a one-time ticket and a host principal are not the admin. (Same rule as the jobs and pool modules' control routes.)
