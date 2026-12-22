@@ -71,6 +71,20 @@ func TestGH_Threads(t *testing.T) {
 		assert.Len(t, got[0].Comments, 3)
 		assert.Equal(t, 4, got[0].CommentsOmitted)
 	})
+	t.Run("a gh that hands over more comments than asked for: still 3, and the link is the first one's", func(t *testing.T) {
+		got, _, err := threadsOf(t, threadsJSON(node(false, false, "a.go", 1, 1, 5, one(1), one(2), one(3), one(4), one(5))))
+		require.NoError(t, err)
+		require.Len(t, got[0].Comments, 3)
+		assert.Equal(t, "c3", got[0].Comments[2].Body)
+		assert.Equal(t, 2, got[0].CommentsOmitted)
+		assert.Equal(t, "https://github.com/o/r/pull/12#discussion_r1", got[0].URL)
+	})
+	t.Run("a long path and a long author", func(t *testing.T) {
+		got, _, err := threadsOf(t, threadsJSON(node(false, false, strings.Repeat("世", 200), 1, 1, 1, cmt(strings.Repeat("é", 100), "hi", ""))))
+		require.NoError(t, err)
+		assert.Equal(t, strings.Repeat("世", 100), got[0].Path, "300 bytes, on a character boundary")
+		assert.Equal(t, strings.Repeat("é", 40), got[0].Comments[0].Author, "80 bytes")
+	})
 	t.Run("long and many-lined bodies", func(t *testing.T) {
 		long := cmt("a", strings.Repeat("é", 500), "")
 		lines := cmt("a", strings.Repeat("x\n", 40), "")
