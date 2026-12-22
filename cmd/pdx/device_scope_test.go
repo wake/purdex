@@ -137,7 +137,7 @@ func TestDeviceScope_RealDaemonRoutes(t *testing.T) {
 		{"PUT", "/api/pool/hosts/air26/worker"}, {"POST", "/api/pool/hosts/air26/exceptions"}, {"DELETE", "/api/pool/hosts/air26/exceptions/pkg"}, // changing a host's worker is the admin's, not a phone's
 		{"GET", "/api/pool/hosts/air26/observations"}, {"GET", "/api/pool/hosts/air26/undeclared"}, // redacted command lines: the admin's until a phone's event page is decided (pool.observations.v1)
 		{"GET", "/api/workbook/conversations/claude/sid"}, {"GET", "/api/workbook/entries"}, {"GET", "/api/workbook/conversations/claude/sid/todos"}, // the workbook is gone
-		{"GET", "/api/conversations/claude/sid/git/status"}, {"GET", "/api/conversations/claude/sid/git/worktrees"}, {"GET", "/api/conversations/claude/sid/git/file"}, // what an agent changed is the admin's until a phone has the screen
+		{"GET", "/api/conversations/claude/sid/git/status"}, {"GET", "/api/conversations/claude/sid/git/worktrees"}, {"GET", "/api/conversations/claude/sid/git/file"}, {"GET", "/api/conversations/claude/sid/git/review"}, // what an agent changed is the admin's until a phone has the screen
 		{"GET", "/api/journal"}, {"GET", "/api/journal/tasks"}, {"GET", "/api/journal/roadmap"}, {"PUT", "/api/journal/confirm"}, {"GET", "/api/journal/members"}, // so is the journal
 	} {
 		assert.True(t, forbidden(callWith(t, c, r.method, r.path, tok, nil)), "%s %s", r.method, r.path)

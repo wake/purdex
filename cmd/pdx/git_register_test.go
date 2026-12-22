@@ -11,7 +11,7 @@ import (
 // session), /api/info announces git.status.v1, and no device-token route reaches them (device_scope_test lists them as forbidden).
 func TestGitModule_RegisteredInTheRealDaemon(t *testing.T) {
 	c, mux := realDaemonMux(t)
-	for _, p := range []string{"GET /api/conversations/{provider}/{session_id}/git/status", "GET /api/conversations/{provider}/{session_id}/git/worktrees", "GET /api/conversations/{provider}/{session_id}/git/file"} {
+	for _, p := range []string{"GET /api/conversations/{provider}/{session_id}/git/status", "GET /api/conversations/{provider}/{session_id}/git/worktrees", "GET /api/conversations/{provider}/{session_id}/git/file", "GET /api/conversations/{provider}/{session_id}/git/review"} {
 		_, got := mux.Handler(requestFor(p))
 		assert.Equal(t, p, got)
 	}
@@ -21,4 +21,5 @@ func TestGitModule_RegisteredInTheRealDaemon(t *testing.T) {
 	info := callWith(t, c, http.MethodGet, "/api/info", "t", nil).Body.String()
 	assert.Contains(t, info, `"git.status.v1"`)
 	assert.Contains(t, info, `"git.file.v1"`)
+	assert.Contains(t, info, `"git.review.v1"`)
 }
