@@ -14,7 +14,8 @@ vi.mock('../../lib/git-review/api', () => ({ fetchGitStatus: gitStatus, fetchGit
 const BIND = conversationBinding('h', 's')
 const status = (): GitStatus => ({ root: '/r', branch: 'feat', scope: 'uncommitted', rev: 'abcdef0123456789', base: 'origin/main', files: [], truncated: false })
 const review: GitReview = { provider: 'github', pr: { number: 12, url: 'https://x/12', title: 'Add the thing', state: 'open', draft: false }, checks: { passed: 3, failed: 0, pending: 0, failing: [] } }
-const mount = () => render(<ChangesPanel paneKey="p" binding={BIND} visible status="idle" turns={[]} capabilities={undefined} />)
+const panel = (visible = true) => <ChangesPanel paneKey="p" binding={BIND} visible={visible} status="idle" turns={[]} capabilities={undefined} />
+const mount = () => render(panel())
 const caps = (c: string[]) => useNexHostStore.setState({ byHost: { h: { daemonCapabilities: c } } } as never)
 
 beforeEach(() => {
@@ -46,6 +47,15 @@ describe('the review line in the changes panel', () => {
     await screen.findByText('feat')
     expect(gitReview).not.toHaveBeenCalled()
     expect(screen.queryByText('Add the thing')).toBeNull()
+  })
+
+  it('follows the pane to the back and to the front: it asks again as soon as the pane is in front', async () => {
+    const v = mount()
+    await v.findByText('Add the thing')
+    gitStatus.mockReturnValue(new Promise(() => {})) // no new status: only the pane coming to the front can be what asks
+    v.rerender(panel(false))
+    v.rerender(panel())
+    await waitFor(() => expect(gitReview).toHaveBeenCalledTimes(2))
   })
 
   it('coming back from another tab draws the remembered answer at once, before any new one', async () => {

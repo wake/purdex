@@ -59,17 +59,27 @@ describe('useGitReview', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('a status on another branch drops the old branch\'s pull request before the new answer', async () => {
+  it.each([{ branch: 'c' }, { root: '/other' }])('a status of another place (%j) drops the old pull request before the new answer', async (moved) => {
     fetchMock.mockImplementationOnce(() => Promise.resolve(review(0))).mockImplementation(() => new Promise(() => {}))
     const { rerender } = mount()
     await settle()
     expect(readReview(KEY)?.review?.pr?.number).toBe(1)
     rerender({ visible: true, status: status('2') })
     await settle()
-    expect(readReview(KEY)?.review?.pr?.number).toBe(1) // the same branch: kept while asking
-    rerender({ visible: true, status: { ...status('3'), branch: 'c' } })
+    expect(readReview(KEY)?.review?.pr?.number).toBe(1) // the same branch of the same repo: kept while asking
+    rerender({ visible: true, status: { ...status('3'), ...moved } })
     await settle()
     expect(readReview(KEY)?.review).toBeUndefined()
+  })
+
+  it('asks when the host turns out to serve it (its info came after the panel opened)', async () => {
+    setCaps(undefined)
+    mount()
+    await settle()
+    expect(fetchMock).not.toHaveBeenCalled()
+    act(() => setCaps(['git.review.v1']))
+    await settle()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('does not ask when the host lacks git.review.v1', async () => {

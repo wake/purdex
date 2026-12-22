@@ -77,6 +77,10 @@ describe('refreshReview', () => {
     calls[3].fail(new TypeError('x'))
     await flush()
     expect(readReview(K)).toMatchObject({ review: rv(1), error: 'offline' })
+    refreshReview(K, 'h', 's', 'b')
+    calls[4].ok(rv(2))
+    await flush()
+    expect(readReview(K)!.error).toBeUndefined() // the next answer takes the error away
   })
 })
 

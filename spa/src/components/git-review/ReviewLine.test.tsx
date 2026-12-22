@@ -32,6 +32,7 @@ describe('the state icon', () => {
     [{ state: 'open' }, 'changes.review.state.open', 'text-status-success-text'],
     [{ state: 'open', draft: true }, 'changes.review.state.draft', 'text-text-muted'],
     [{ state: 'merged' }, 'changes.review.state.merged', 'text-accent'],
+    [{ state: 'merged', draft: true }, 'changes.review.state.merged', 'text-accent'],
     [{ state: 'closed' }, 'changes.review.state.closed', 'text-status-error-text'],
   ] as const)('%j', async (over, key, color) => {
     await seed({ provider: 'github', pr: pr(over) })
@@ -40,6 +41,14 @@ describe('the state icon', () => {
     expect(icon).toHaveAttribute('title', t(key))
     expect(icon).toBeInstanceOf(HTMLElement) // an svg's title attribute shows no tooltip
     expect(icon.getAttribute('class')).toContain(color)
+  })
+
+  it('merged has a drawing of its own', async () => {
+    await seed({ provider: 'github', pr: pr({ state: 'merged' }) })
+    const merged = mount().getByLabelText(t('changes.review.state.merged')).innerHTML
+    cleanup(); clearAllReviews()
+    await seed({ provider: 'github', pr: pr() })
+    expect(mount().getByLabelText(t('changes.review.state.open')).innerHTML).not.toBe(merged)
   })
 
   it('draws the number, and the title with the whole title on hover', async () => {
