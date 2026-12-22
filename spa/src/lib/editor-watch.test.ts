@@ -1,11 +1,16 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { watchLists, isCleanAbsolute, reconcileFiles, forgetHost, forgetGone, MAX_WATCH_PATHS } from './editor-watch'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { watchLists, isCleanAbsolute, reconcileFiles, forgetHost, forgetGone, startEditorWatch, editorWatchOpened, handleFsEvent, MAX_WATCH_PATHS } from './editor-watch'
 import { reconcileWithDisk } from './editor-reconcile'
 import { useEditorStore } from '../stores/useEditorStore'
 import type { WatchedFile } from './fs-backend'
+import { useTabStore } from '../stores/useTabStore'
+import type { HostEvent } from './host-events'
 import type { Tab, PaneContent, PaneLayout } from '../types/tab'
 
 vi.mock('./editor-reconcile', () => ({ reconcileWithDisk: vi.fn(() => Promise.resolve()) }))
+const watchMock = vi.hoisted(() => ({ watch: vi.fn() }))
+vi.mock('./fs-backend', async (importOriginal) => ({ ...(await importOriginal<typeof import('./fs-backend')>()), getFsBackend: () => watchMock }))
+vi.mock('./profile/leader', () => ({ leaderWindowId: () => 'win-1' }))
 const leaf = (id: string, content: PaneContent): PaneLayout => ({ type: 'leaf', pane: { id, content } })
 const file = (hostId: string, filePath: string): PaneContent => ({ kind: 'editor', source: { type: 'daemon', hostId }, filePath })
 const tab = (id: string, layout: PaneLayout): Tab => ({ id, pinned: false, locked: false, createdAt: 0, layout })
@@ -146,5 +151,154 @@ describe('reconcileFiles', () => {
     forgetGone(H, [])
     reconcileFiles(H, [ok('/a', 's2')])
     expect(calls()).toHaveLength(2)
+  })
+})
+
+describe('the watch requests', () => {
+  const watch = watchMock.watch
+  let stop: () => void
+  const open = (...files: Array<[string, string]>) => useTabStore.setState({
+    tabs: Object.fromEntries(files.map(([h, p], i) => [`t${i}`, tab(`t${i}`, leaf(`p${i}`, file(h, p)))])),
+    tabOrder: files.map((_, i) => `t${i}`), activeTabId: null,
+  })
+  const sent = () => watch.mock.calls.map((c) => c as [string, string[]])
+  const reply = (files: WatchedFile[] = []) => ({ ttlSeconds: 60, files })
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    watch.mockReset()
+    watch.mockResolvedValue(reply())
+    vi.mocked(reconcileWithDisk).mockClear()
+    open()
+    forgetHost('h1')
+    stop = startEditorWatch()
+  })
+  afterEach(() => { stop(); open(); vi.useRealTimers() })
+
+  it('sends the list once when it changes, several changes in one turn make one request', async () => {
+    open(['h1', '/a'])
+    open(['h1', '/a'], ['h1', '/b'])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent()).toEqual([['win-1', ['/a', '/b']]])
+    open(['h1', '/a'], ['h1', '/b'])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(watch).toHaveBeenCalledTimes(1)
+  })
+
+  it('renews every 30 seconds', async () => {
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(sent()).toEqual([['win-1', ['/a']], ['win-1', ['/a']]])
+  })
+
+  it('sends when the connection opens, and sends nothing for an empty list', async () => {
+    editorWatchOpened('h1')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(watch).not.toHaveBeenCalled()
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(0)
+    editorWatchOpened('h1')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(watch).toHaveBeenCalledTimes(2)
+  })
+
+  it('cancels once with an empty list when the last file goes, then stays quiet', async () => {
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(0)
+    open()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent()[1]).toEqual(['win-1', []])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(watch).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps one request in flight per host: three triggers meanwhile send one more, with the latest list', async () => {
+    let release: (v: ReturnType<typeof reply>) => void = () => {}
+    let inFlight = 0
+    let maxInFlight = 0
+    watch.mockImplementation(() => {
+      maxInFlight = Math.max(maxInFlight, ++inFlight)
+      return new Promise((r) => { release = (v) => { inFlight--; r(v) } })
+    })
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(0)
+    open(['h1', '/a'], ['h1', '/b'])
+    await vi.advanceTimersByTimeAsync(0)
+    open(['h1', '/a'], ['h1', '/b'], ['h1', '/c'])
+    await vi.advanceTimersByTimeAsync(0)
+    editorWatchOpened('h1')
+    expect(watch).toHaveBeenCalledTimes(1)
+    release(reply())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(watch).toHaveBeenCalledTimes(2)
+    expect(sent()[1]).toEqual(['win-1', ['/a', '/b', '/c']])
+    release(reply())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(watch).toHaveBeenCalledTimes(2)
+    expect(maxInFlight).toBe(1)
+  })
+
+  it('stops sending to a host that answers null, and tries again when its connection opens', async () => {
+    watch.mockResolvedValue(null)
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(watch).toHaveBeenCalledTimes(1)
+    editorWatchOpened('h1')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(watch).toHaveBeenCalledTimes(2)
+  })
+
+  it('a refused or failed request is quiet and the next round sends again', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    watch.mockRejectedValueOnce(Object.assign(new Error('full'), { status: 429 }))
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(0)
+    watch.mockRejectedValueOnce(new Error('offline'))
+    await vi.advanceTimersByTimeAsync(30_000)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(watch).toHaveBeenCalledTimes(3)
+    expect(err).not.toHaveBeenCalled()
+    err.mockRestore()
+  })
+
+  it('gives the reply files to the comparison', async () => {
+    useEditorStore.getState().openBuffer('daemon:h1:/a', 'x', { language: 'plaintext' }, { size: 1, mtime: 1, stamp: 's1' })
+    watch.mockResolvedValue(reply([{ path: '/a', state: 'ok', size: 2, mtime: 2, stamp: 's2' }]))
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.mocked(reconcileWithDisk).mock.calls.map((c) => c[0])).toEqual(['daemon:h1:/a'])
+    useEditorStore.getState().clearAllBuffers()
+  })
+
+  it('stopping removes the timer and the subscription', async () => {
+    stop()
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(watch).not.toHaveBeenCalled()
+  })
+})
+
+describe('handleFsEvent', () => {
+  const ev = (type: string, value: string) => ({ type, session: '', value }) as HostEvent
+  beforeEach(() => {
+    useEditorStore.getState().clearAllBuffers()
+    forgetHost('h1')
+    vi.mocked(reconcileWithDisk).mockClear()
+    useEditorStore.getState().openBuffer('daemon:h1:/a', 'x', { language: 'plaintext' }, { size: 1, mtime: 1, stamp: 's1' })
+  })
+
+  it('answers false for other events', () => {
+    expect(handleFsEvent('h1', ev('sessions', '{}'))).toBe(false)
+  })
+
+  it('takes fs.changed, skips malformed files, and drops a malformed whole', () => {
+    expect(handleFsEvent('h1', ev('fs.changed', 'nope'))).toBe(true)
+    expect(handleFsEvent('h1', ev('fs.changed', '{"files":5}'))).toBe(true)
+    expect(reconcileWithDisk).not.toHaveBeenCalled()
+    const files = [{ path: 1, state: 'ok' }, { path: '/a', state: 'bogus' }, { path: '/a', state: 'ok', size: 2, mtime: 2, stamp: 's2' }]
+    expect(handleFsEvent('h1', ev('fs.changed', JSON.stringify({ files })))).toBe(true)
+    expect(vi.mocked(reconcileWithDisk).mock.calls.map((c) => c[0])).toEqual(['daemon:h1:/a'])
   })
 })

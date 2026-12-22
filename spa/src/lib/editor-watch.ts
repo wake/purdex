@@ -3,7 +3,10 @@ import { collectLeaves } from './pane-tree'
 import { bufferKey } from './editor-buffer-key'
 import { reconcileWithDisk } from './editor-reconcile'
 import { sameDisk } from './guarded-write'
-import type { FileMeta, WatchedFile } from './fs-backend'
+import { getFsBackend, supportsWatch, type FileMeta, type WatchedFile } from './fs-backend'
+import { leaderWindowId } from './profile/leader'
+import type { HostEvent } from './host-events'
+import { useTabStore } from '../stores/useTabStore'
 import { useEditorStore } from '../stores/useEditorStore'
 import type { Tab } from '../types/tab'
 
@@ -78,4 +81,92 @@ export function reconcileFiles(hostId: string, files: WatchedFile[]): void {
     mine.set(f.path, version)
     void reconcileWithDisk(key, source, f.path)
   }
+}
+
+const RENEW_MS = 30_000
+
+interface HostWatch {
+  sent: string | null // the list last sent, to tell a change from a renewal
+  subscribed: boolean // a non-empty list is out there, so an empty one must cancel it
+  inFlight: boolean
+  again: boolean
+  unsupported: boolean // 404: an older daemon, until its connection opens again
+}
+const hosts = new Map<string, HostWatch>()
+const hostWatch = (id: string): HostWatch => {
+  let h = hosts.get(id)
+  if (!h) hosts.set(id, (h = { sent: null, subscribed: false, inFlight: false, again: false, unsupported: false }))
+  return h
+}
+
+/** One request per host at a time: a request replaces the whole list, so two in flight could land in the wrong order. */
+async function send(hostId: string, force: boolean): Promise<void> {
+  const h = hostWatch(hostId)
+  const paths = watchLists(useTabStore.getState()).get(hostId) ?? []
+  forgetGone(hostId, paths)
+  if (h.unsupported || (!paths.length && !h.subscribed)) return
+  const sig = JSON.stringify(paths)
+  if (!force && sig === h.sent) return
+  if (h.inFlight) { h.again = true; return }
+  const backend = getFsBackend({ type: 'daemon', hostId })
+  if (!supportsWatch(backend)) return
+  h.inFlight = true
+  h.sent = sig
+  try {
+    const res = await backend.watch(leaderWindowId(), paths)
+    if (res === null) h.unsupported = true
+    else {
+      h.subscribed = paths.length > 0
+      reconcileFiles(hostId, res.files)
+    }
+  } catch {
+    h.sent = null // refused or unreachable: the next change or renewal sends again
+  } finally {
+    h.inFlight = false
+  }
+  if (h.again) { h.again = false; await send(hostId, true) }
+}
+
+function syncAll(force: boolean): void {
+  const ids = new Set([...watchLists(useTabStore.getState()).keys(), ...hosts.keys()])
+  for (const id of ids) void send(id, force)
+}
+
+/** Watches the tab store and renews every 30 seconds; the returned function undoes both. */
+export function startEditorWatch(): () => void {
+  let queued = false
+  const unsub = useTabStore.subscribe(() => {
+    if (queued) return
+    queued = true
+    queueMicrotask(() => { queued = false; syncAll(false) })
+  })
+  const timer = setInterval(() => syncAll(true), RENEW_MS)
+  return () => { unsub(); clearInterval(timer); hosts.clear(); asked.clear() }
+}
+
+/** The event connection to `hostId` opened (again): the daemon may have been upgraded or restarted. */
+export function editorWatchOpened(hostId: string): void {
+  forgetHost(hostId)
+  hostWatch(hostId).unsupported = false
+  void send(hostId, true)
+}
+
+function parseFiles(value: string): WatchedFile[] | null {
+  let body: unknown
+  try { body = JSON.parse(value) } catch { return null }
+  const files = typeof body === 'object' && body !== null ? (body as { files?: unknown }).files : undefined
+  if (!Array.isArray(files)) return null
+  return files.filter((f): f is WatchedFile => {
+    if (typeof f !== 'object' || f === null) return false
+    const { path, state } = f as Record<string, unknown>
+    return typeof path === 'string' && (state === 'ok' || state === 'missing' || state === 'error' || state === 'settling')
+  })
+}
+
+/** Handles `fs.changed`; false for any other event. */
+export function handleFsEvent(hostId: string, event: HostEvent): boolean {
+  if ((event.type as string) !== 'fs.changed') return false // shortcut: 'fs.changed' is not in HostEvent['type'] until the hook wires it
+  const files = parseFiles(event.value)
+  if (files) reconcileFiles(hostId, files)
+  return true
 }
