@@ -225,7 +225,7 @@ export function useMultiHostEventWs() {
             handleSessionsFrame(hostId, event)
             return
           }
-          if (event.type === 'agent.snapshot' || event.type === 'hook' || event.type === 'session.reads' || event.type === 'session.read' || (event.type as string) === 'fs.changed') {
+          if (event.type === 'agent.snapshot' || event.type === 'hook' || event.type === 'session.reads' || event.type === 'session.read' || event.type === 'fs.changed') {
             // Bound to the host this connection was made for (as approval / team frames below): a removal or a
             // re-point reaches the host store before this effect closes the old socket, and a frame still queued on
             // it in between would bring the old daemon's lights back. After the close, host-events.ts's epoch drops

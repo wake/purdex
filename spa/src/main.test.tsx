@@ -9,6 +9,7 @@ vi.mock('./lib/register-themes', () => ({ registerBuiltinThemes: vi.fn() }))
 vi.mock('./lib/register-modules', () => ({ registerBuiltinModules: vi.fn() }))
 vi.mock('./lib/storage-backup/backup-auto-trigger', () => ({ startBackupAutoTrigger: vi.fn() }))
 vi.mock('./lib/host-config-loader', () => ({ startHostConfigLoader: vi.fn() }))
+vi.mock('./lib/editor-watch', () => ({ startEditorWatch: vi.fn() }))
 vi.mock('./lib/names/persona-loader', () => ({ startPersonaLoader: vi.fn() }))
 vi.mock('./lib/host-lifecycle', () => ({ startPeerCacheInvalidation: vi.fn() }))
 // The store itself stays real: the watcher area's start-up subscribes to it (the jobs tab appears once a daemon announces `jobs.v1`).
@@ -65,6 +66,14 @@ describe('boot', () => {
     const { startPendingRevocationRetry } = await import('./lib/pending-revocation-retry')
     await import('./main')
     expect(startPendingRevocationRetry).toHaveBeenCalledTimes(1)
+  })
+
+  // Editor phase 2: without it nothing asks a daemon to watch the open files, and the event socket's `fs.changed` finds
+  // a watch that sends nothing — app lifetime, once.
+  it('starts the editor file watch once', async () => {
+    const { startEditorWatch } = await import('./lib/editor-watch')
+    await import('./main')
+    expect(startEditorWatch).toHaveBeenCalledTimes(1)
   })
 
   // RA-3 (relay v2 contract 5): the per-host list of written handoff files is kept current for the app's lifetime — once.

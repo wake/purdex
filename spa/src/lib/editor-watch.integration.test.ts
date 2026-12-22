@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { handleFsEvent, forgetHost } from './editor-watch'
 import { useEditorStore } from '../stores/useEditorStore'
 import { createFakeDisk } from './__tests__/editor-fake-disk'
-import type { HostEvent } from './host-events'
 
 const backendMock = vi.hoisted(() => ({ current: undefined as unknown }))
 vi.mock('./fs-backend', async (importOriginal) => ({ ...(await importOriginal<typeof import('./fs-backend')>()), getFsBackend: () => backendMock.current }))
@@ -17,7 +16,7 @@ const store = () => useEditorStore.getState()
 async function changed(disk: ReturnType<typeof createFakeDisk>): Promise<void> {
   const stat = await disk.backend.stat(P) as { size: number; mtime: number; stamp?: string }
   const value = JSON.stringify({ files: [{ path: P, state: 'ok', size: stat.size, mtime: stat.mtime, stamp: stat.stamp }] })
-  handleFsEvent(H, { type: 'fs.changed', session: '', value } as unknown as HostEvent)
+  handleFsEvent(H, { type: 'fs.changed', session: '', value })
 }
 
 beforeEach(() => { store().clearAllBuffers(); forgetHost(H) })
