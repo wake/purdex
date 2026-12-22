@@ -20,8 +20,8 @@ interface Args {
 
 export function useGitReview({ key, hostId, sessionId, visible, status }: Args): void {
   const supported = useNexHostStore(selectGitReviewV1(hostId))
-  const review = useReview(key)?.review
-  const pending = (review?.checks?.pending ?? 0) > 0
+  const state = useReview(key)
+  const pending = (state?.review?.checks?.pending ?? 0) > 0
   const prev = useRef<{ key: string; supported: boolean; visible: boolean; status: GitStatus | undefined } | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const clear = () => { if (timer.current) { clearTimeout(timer.current); timer.current = null } }
@@ -34,9 +34,10 @@ export function useGitReview({ key, hostId, sessionId, visible, status }: Args):
     if (!status) return
     const ask = () => refreshReview(key, hostId, sessionId, reviewPlace(status))
     if (!p || !p.supported || !p.visible || p.status !== status) { ask(); return }
-    // `review` is a dependency: each answer re-arms the timer; an error leaves it unchanged, so a failed poll is not retried
-    if (pending) timer.current = setTimeout(ask, REVIEW_POLL_MS)
-  }, [key, hostId, sessionId, supported, visible, status, review, pending])
+    // `state` is a dependency: every answer and every failure re-arms the timer (a failed poll keeps the old answer, so it is tried
+    // again a minute later); none is armed while a request is on its way
+    if (pending && !state?.loading) timer.current = setTimeout(ask, REVIEW_POLL_MS)
+  }, [key, hostId, sessionId, supported, visible, status, state, pending])
 
   useEffect(() => () => { clear(); cancelReview(key); prev.current = null }, [key])
 }

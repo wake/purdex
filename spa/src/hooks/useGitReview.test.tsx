@@ -18,7 +18,8 @@ const mount = (p: Partial<P> = {}, key = KEY) => renderHook((props: P & { key?: 
 const setCaps = (caps: string[] | undefined) => useNexHostStore.setState({ byHost: { h: { daemonCapabilities: caps } } } as never)
 const signals: AbortSignal[] = []
 // a hook that asks on its own answer would never settle: it fails here instead of running the worker out of memory
-const answers = (pending: number) => fetchMock.mockImplementation((_h, _s, signal) => { if (signals.push(signal) > 50) throw new Error('runaway'); return Promise.resolve(review(pending)) })
+const guarded = (make: () => Promise<GitReview>) => fetchMock.mockImplementation((_h, _s, signal) => { if (signals.push(signal) > 50) throw new Error('runaway'); return make() })
+const answers = (pending: number) => guarded(() => Promise.resolve(review(pending)))
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -104,6 +105,34 @@ describe('useGitReview', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
     await act(async () => { await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS) })
     expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('a poll that fails is tried again a minute later: the kept answer still has checks running', async () => {
+    answers(1)
+    mount()
+    await settle()
+    guarded(() => Promise.reject(new Error('x')))
+    await act(async () => { await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS) })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await act(async () => { await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS - 1) })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    await act(async () => { await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS) })
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(readReview(KEY)).toMatchObject({ review: review(1), error: 'offline' })
+  })
+
+  it('does not ask again while a poll is still on its way', async () => {
+    answers(1)
+    mount()
+    await settle()
+    guarded(() => new Promise(() => {}))
+    await act(async () => { await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS) })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await act(async () => { await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS * 3) })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(signals[1].aborted).toBe(false)
   })
 
   it('sets no timer when nothing is pending, and none after an error', async () => {
