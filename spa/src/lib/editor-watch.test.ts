@@ -259,6 +259,19 @@ describe('the watch requests', () => {
     expect(watch).toHaveBeenCalledTimes(2)
   })
 
+  it('a null that lands after the connection opened again does not count: the daemon behind the host may be another one', async () => {
+    let release: (v: null) => void = () => {}
+    watch.mockImplementationOnce(() => new Promise((r) => { release = r }))
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(0)
+    editorWatchOpened('h1') // the host was pointed at another daemon while the old one had not answered yet
+    release(null)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(watch).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(watch).toHaveBeenCalledTimes(3)
+  })
+
   it('a refused or failed request is quiet and the next round sends again', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
     watch.mockRejectedValueOnce(Object.assign(new Error('full'), { status: 429 }))

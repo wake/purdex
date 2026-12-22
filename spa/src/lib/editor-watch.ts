@@ -122,7 +122,9 @@ async function send(hostId: string, force: boolean): Promise<void> {
   try {
     const res = await backend.watch(leaderWindowId(), paths)
     if (live !== me) return
-    if (res === null) h.unsupported = true
+    // A 404 counts only when nothing asked meanwhile: a connection that opened during the flight may be to another
+    // daemon (the host was pointed elsewhere), so the send below asks again and that answer decides.
+    if (res === null) h.unsupported = !h.again
     else {
       h.subscribed = paths.length > 0
       reconcileFiles(hostId, res.files)
