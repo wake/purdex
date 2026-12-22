@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"github.com/wake/purdex/internal/devices"
 	"github.com/wake/purdex/internal/execstat"
 	"log"
 	"net/http"
@@ -67,6 +68,12 @@ const FeatureReadsV1 = "reads.v1"
 // even use the shared send queue: they go through BroadcastNewestTo's per-subscriber slot, newest-wins, so a slow client
 // loses old pushes (the next one supersedes them) and is never disconnected over one.
 const FeatureFleetV1 = "fleet.v1"
+
+// FeatureFsV1 is the opt-in to fs.changed (editor watch spec 6.1): the files editors have open changed on disk, asked for with
+// /ws/host-events?fs=v1. Like reads.v1 it does NOT make the whole connection strict; only fs.changed itself is sent strict
+// (BroadcastStrictTo), so a full buffer closes the connection and its reconnect re-posts /api/fs/watch for the full state.
+// The frame carries file paths, so a device identity never gets this feature (featuresOf).
+const FeatureFsV1 = "fs.v1"
 
 const (
 	// defaultSendBuffer is a subscriber's send buffer, in frames.
@@ -613,7 +620,8 @@ func (eb *EventsBroadcaster) OnSubscribe(fn func(sub *EventSubscriber)) {
 // while ?nex=v2&nex=v1 would not; an ambiguous request gets the conservative
 // answer instead, since opting in changes what the connection is sent and
 // when it is closed. A bad value for one feature leaves the other alone.
-// reads is read the same way (exactly "v1"). fleet is read the same way. The result is in a fixed order: nex, agent, reads, fleet.
+// reads is read the same way (exactly "v1"). fleet is read the same way. fs is read the same way, but a request carrying a
+// device identity never gets it (the frame has file paths). The result is in a fixed order: nex, agent, reads, fleet, fs.
 func featuresOf(r *http.Request) []string {
 	q := r.URL.Query()
 	var features []string
@@ -628,6 +636,11 @@ func featuresOf(r *http.Request) []string {
 	}
 	if fleet := q["fleet"]; len(fleet) == 1 && fleet[0] == "v1" {
 		features = append(features, FeatureFleetV1)
+	}
+	if fsq := q["fs"]; len(fsq) == 1 && fsq[0] == "v1" {
+		if _, device := devices.PrincipalFrom(r.Context()); !device {
+			features = append(features, FeatureFsV1)
+		}
 	}
 	return features
 }

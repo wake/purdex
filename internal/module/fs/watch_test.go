@@ -1,9 +1,11 @@
 package fs
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -365,4 +367,148 @@ func TestWatch_ALookFromBeforeAPathWasDroppedIsNotItsFirstLook(t *testing.T) {
 	assert.Empty(t, w.apply(looks, *now), "that look was for the entry that is gone")
 	assert.Empty(t, w.step(tick(now)), "the first look since it is watched again")
 	require.Len(t, w.step(tick(now)), 1)
+}
+
+// eventually polls cond for up to 2 s.
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func (w *watcher) isRunning() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.running
+}
+
+func TestWatch_GoroutineRunsOnlyWhileSubscribed(t *testing.T) {
+	w, d, _ := testWatcher(t)
+	w.interval = 2 * time.Millisecond
+	var emitted sync.Mutex
+	var got [][]watchFile
+	w.emit = func(f []watchFile) { emitted.Lock(); got = append(got, f); emitted.Unlock() }
+	d.put("/a", 1)
+	w.set("early", []string{"/a"}, time.Now())
+	assert.False(t, w.isRunning(), "not started yet")
+	w.start(context.Background())
+	assert.True(t, w.isRunning(), "a list that came before the start is polled from the start")
+	w.set("early", nil, time.Now())
+	eventually(t, "the goroutine to end", func() bool { return !w.isRunning() })
+	w.set("c1", []string{"/a"}, time.Now())
+	eventually(t, "an event", func() bool { emitted.Lock(); defer emitted.Unlock(); return len(got) > 0 })
+	w.set("c1", nil, time.Now())
+	eventually(t, "the goroutine to end", func() bool { return !w.isRunning() })
+
+	n := d.count("/a")
+	w.set("c1", []string{"/a"}, time.Now())
+	eventually(t, "it to run again", func() bool { return d.count("/a") > n })
+	w.stop(context.Background())
+	assert.False(t, w.isRunning())
+	after := d.count("/a")
+	w.set("c2", []string{"/a"}, time.Now())
+	time.Sleep(20 * time.Millisecond)
+	assert.Equal(t, after, d.count("/a"), "no stat after stop")
+}
+
+func TestWatch_ResubscribeRightAfterCancelNeverOverlaps(t *testing.T) {
+	w, d, _ := testWatcher(t)
+	w.interval = 2 * time.Millisecond
+	d.put("/a", 1)
+	var inFlight, overlaps, calls atomic.Int32
+	w.stat = func(p string) (os.FileInfo, error) {
+		if inFlight.Add(1) > 1 {
+			overlaps.Add(1)
+		}
+		calls.Add(1)
+		time.Sleep(time.Millisecond)
+		inFlight.Add(-1)
+		return d.stat(p)
+	}
+	w.start(context.Background())
+	begin := time.Now()
+	for i := 0; i < 200; i++ {
+		w.set("c1", []string{"/a"}, time.Now())
+		time.Sleep(300 * time.Microsecond)
+		w.set("c1", nil, time.Now())
+	}
+	w.set("c1", []string{"/a"}, time.Now())
+	time.Sleep(30 * time.Millisecond)
+	w.stop(context.Background())
+	assert.Zero(t, overlaps.Load(), "two period goroutines stat-ed at once")
+	assert.LessOrEqual(t, int64(calls.Load()), int64(time.Since(begin)/w.interval)+1, "more periods than time allows")
+}
+
+// The run loop reads the clock again once its stats are back; one reading for both halves would count a hung stat against the 5 s.
+func TestWatch_RunReadsTheClockAgainAfterItsLooks(t *testing.T) {
+	w, _, _ := testWatcher(t)
+	w.interval = 2 * time.Millisecond
+	base := time.Unix(10_000, 0)
+	var ms atomic.Int64
+	w.now = func() time.Time { return base.Add(time.Duration(ms.Load()) * time.Millisecond) }
+	var n atomic.Int32
+	w.stat = func(string) (os.FileInfo, error) {
+		size := int64(4) // the fifth look on
+		switch n.Add(1) {
+		case 1, 2:
+			size = 1
+		case 3:
+			size = 2
+			ms.Add(6000) // this stat hung for 6 s
+		case 4:
+			size = 3
+		}
+		return fakeInfo{size: size, mtime: time.Unix(1000, 0)}, nil
+	}
+	var mu sync.Mutex
+	var got []int64
+	w.emit = func(fs []watchFile) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, f := range fs {
+			got = append(got, *f.Size)
+		}
+	}
+	w.start(context.Background())
+	w.set("c1", []string{"/a"}, base)
+	eventually(t, "size 4", func() bool { mu.Lock(); defer mu.Unlock(); return len(got) > 0 && got[len(got)-1] == 4 })
+	w.stop(context.Background())
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []int64{1, 4}, got, "3 was seen once, right after the stat that hung")
+}
+
+// A stat on a dead mount may never come back: the daemon's shutdown waits for the goroutine only as long as its budget.
+func TestWatch_StopWaitsNoLongerThanItsContext(t *testing.T) {
+	w, d, _ := testWatcher(t)
+	w.interval = 2 * time.Millisecond
+	d.put("/a", 1)
+	hung, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	w.stat = func(p string) (os.FileInfo, error) {
+		once.Do(func() { close(hung) })
+		<-release
+		return d.stat(p)
+	}
+	w.start(context.Background())
+	w.set("c1", []string{"/a"}, time.Now())
+	<-hung
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	stopped := make(chan struct{})
+	go func() { w.stop(ctx); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stop waited for the hung stat")
+	}
+	assert.True(t, w.isRunning(), "still in its stat")
+	close(release)
+	eventually(t, "the goroutine to end once its stat is back", func() bool { return !w.isRunning() })
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -129,7 +130,7 @@ func TestDeviceScope_RealDaemonRoutes(t *testing.T) {
 		{"GET", "/api/team/paused/x/release"}, {"DELETE", "/api/team/paused/x"}, {"POST", "/api/team/paused"},
 		{"POST", "/api/devices"}, {"GET", "/api/devices"}, {"DELETE", "/api/devices/d_aaaaaaaaaaaa"},
 		{"PUT", "/api/notify/group-labels"}, // the groups the App writes back are written with the admin token (notify.group_labels.v1), never a phone's
-		{"GET", "/api/fs/read"}, {"POST", "/api/host-transfer/redeem"}, {"GET", "/api/nothing-here"},
+		{"GET", "/api/fs/read"}, {"POST", "/api/fs/watch"}, {"POST", "/api/host-transfer/redeem"}, {"GET", "/api/nothing-here"},
 		{"GET", "/debug/pprof/"}, {"GET", "/debug/pprof/cmdline"}, {"GET", "/debug/pprof/heap"}, {"GET", "/debug/pprof/profile"}, {"GET", "/api/debug/execstat"}, // the profiler and the fork counters are the admin's alone
 		{"PUT", "/api/watch/wake-settings"},                                                                                                                // the wake settings are read here, never changed (the admin writes them)
 		{"POST", "/api/pool/jobs"}, {"DELETE", "/api/pool/jobs/j_abc"}, {"POST", "/api/pool/jobs/j_abc/cancel"}, {"POST", "/api/pool/jobs/j_abc/position"}, // the jobs are read here, never changed (cancel and position are the admin's: jobs.control.v1)
@@ -265,6 +266,42 @@ func TestDeviceScope_TicketToAllowedWebSocketAndRevokeSevers(t *testing.T) {
 	_, resp, err = dial("/ws/host-events")
 	require.Error(t, err)
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+}
+
+// Through the real handler chain (ticket, middleware, host-events): a device that asks for fs=v1 is not given it, the admin is.
+// fs.changed carries file paths (editor watch spec 6.1).
+func TestDeviceScope_FsV1IsNeverADevices(t *testing.T) {
+	c, mux := realDaemonMux(t)
+	_, tok := mintAndUse(t, c, "00000000-0000-4000-8000-00000000000c", "p_0123456789ad")
+	srv := httptest.NewServer(newOuterHandler(c, mux, mux, []string{"127.0.0.1"}))
+	defer srv.Close()
+	var mu sync.Mutex
+	var wants []bool
+	c.Events.OnSubscribe(func(sub *core.EventSubscriber) {
+		mu.Lock()
+		defer mu.Unlock()
+		wants = append(wants, sub.Wants(core.FeatureFsV1))
+	})
+	open := func(bearer string) []bool {
+		before := func() int { mu.Lock(); defer mu.Unlock(); return len(wants) }()
+		req, _ := http.NewRequest("POST", srv.URL+"/api/ws-ticket", nil)
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		var b struct{ Ticket string }
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&b))
+		u := url.URL{Scheme: "ws", Host: strings.TrimPrefix(srv.URL, "http://"), Path: "/ws/host-events", RawQuery: "fs=v1&ticket=" + b.Ticket}
+		conn, _, err := websocket.DefaultDialer.Dial(u.String(), nil)
+		require.NoError(t, err)
+		defer conn.Close()
+		require.Eventually(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(wants) > before }, 2*time.Second, time.Millisecond)
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]bool(nil), wants[before:]...)
+	}
+	assert.Equal(t, []bool{false}, open(tok), "the device")
+	assert.Equal(t, []bool{true}, open("t"), "the admin")
 }
 
 // The launch panel's two routes end to end with a device bearer: the scope lets them through to the session module's own

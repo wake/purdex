@@ -1,16 +1,24 @@
 package fs
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
+	"net/http"
 	"os"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/wake/purdex/internal/core"
 )
 
 const (
+	watchInterval   = 500 * time.Millisecond
 	watchLease      = 60 * time.Second
 	watchMaxSettle  = 5 * time.Second
 	watchPerClient  = 200
@@ -59,11 +67,23 @@ type watcher struct {
 	clients map[string]*watchClient
 	paths   map[string]*pathWatch
 
-	stat func(string) (os.FileInfo, error)
+	stat     func(string) (os.FileInfo, error)
+	interval time.Duration
+	emit     func([]watchFile)
+	now      func() time.Time
+
+	ctx     context.Context
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
+	running bool // a run goroutine exists; guarded by mu together with clients
+	stopped bool
 }
 
 func newWatcher() *watcher {
-	return &watcher{clients: map[string]*watchClient{}, paths: map[string]*pathWatch{}, stat: os.Stat}
+	return &watcher{
+		clients: map[string]*watchClient{}, paths: map[string]*pathWatch{},
+		stat: os.Stat, interval: watchInterval, now: time.Now,
+	}
 }
 
 func (s *diskState) same(o *diskState) bool {
@@ -158,6 +178,7 @@ func (w *watcher) set(client string, paths []string, now time.Time) ([]watchFile
 		ps.owed = true
 		files = append(files, watchFile{Path: p, State: watchSettling})
 	}
+	w.startLocked()
 	return files, nil
 }
 
@@ -214,4 +235,123 @@ func (w *watcher) apply(looks []looked, now time.Time) []watchFile {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out
+}
+
+// start hands the watcher its lifetime; polling begins once someone subscribes.
+func (w *watcher) start(ctx context.Context) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.ctx, w.cancel = context.WithCancel(ctx)
+	w.startLocked()
+}
+
+// stop ends polling for good and waits for the goroutine, but no longer than ctx: a stat on a dead mount may never come
+// back, and the daemon's shutdown must not wait for it.
+func (w *watcher) stop(ctx context.Context) {
+	w.mu.Lock()
+	w.stopped = true
+	if w.cancel != nil {
+		w.cancel()
+	}
+	w.mu.Unlock()
+	done := make(chan struct{})
+	go func() { w.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+// startLocked launches the one run goroutine; running is set under the same lock that looks at the clients.
+func (w *watcher) startLocked() {
+	if w.running || w.stopped || w.ctx == nil || len(w.clients) == 0 {
+		return
+	}
+	w.running = true
+	w.wg.Add(1)
+	go w.run(w.ctx)
+}
+
+func (w *watcher) run(ctx context.Context) {
+	defer w.wg.Done()
+	t := time.NewTicker(w.interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			w.mu.Lock()
+			w.running = false
+			w.mu.Unlock()
+			return
+		case <-t.C:
+		}
+		w.mu.Lock()
+		if len(w.clients) == 0 {
+			w.running = false
+			w.mu.Unlock()
+			return
+		}
+		w.mu.Unlock()
+		looks := w.look(w.now())
+		// The clock is read again: the 5 s starts when the stats are back, not when they were asked for.
+		if files := w.apply(looks, w.now()); len(files) > 0 && w.emit != nil {
+			w.emit(files)
+		}
+	}
+}
+
+var watchClientID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// handleWatch replaces a client's watch list. It never stats: the watcher's period does, off the request path.
+func (m *FsModule) handleWatch(w http.ResponseWriter, r *http.Request) {
+	limitBody(w, r, maxBodySize)
+	var req struct {
+		Client string   `json:"client"`
+		Paths  []string `json:"paths"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		badBody(w, err)
+		return
+	}
+	bad := func(msg string) { jsonError(w, msg, http.StatusBadRequest, "invalid_request") }
+	if !watchClientID.MatchString(req.Client) {
+		bad("client must be 1-64 of A-Z a-z 0-9 _ -")
+		return
+	}
+	seen := map[string]struct{}{}
+	paths := make([]string, 0, len(req.Paths))
+	for _, p := range req.Paths {
+		// Answers and events echo the path as sent, so a path that would be cleaned is refused instead.
+		if !validatePath(p) || filepath.Clean(p) != p {
+			bad("paths must be clean absolute paths")
+			return
+		}
+		if _, dup := seen[p]; !dup {
+			seen[p] = struct{}{}
+			paths = append(paths, p)
+		}
+	}
+	files, err := m.watch.set(req.Client, paths, m.watch.now())
+	switch {
+	case errors.Is(err, errTooMany):
+		bad(err.Error())
+		return
+	case errors.Is(err, errFull):
+		jsonError(w, err.Error(), http.StatusTooManyRequests, "watch_full")
+		return
+	}
+	jsonOK(w, map[string]any{"ttlSeconds": int(watchLease / time.Second), "files": files})
+}
+
+// emitChanged sends one period's changes to every fs=v1 connection, whichever path each client watches (they filter).
+// Strict: a connection that cannot take it is closed and its reconnect re-posts the watch list for the full state.
+func (m *FsModule) emitChanged(files []watchFile) {
+	if m.events == nil {
+		return
+	}
+	val, err := json.Marshal(map[string]any{"files": files})
+	if err != nil {
+		return
+	}
+	m.events.BroadcastStrictTo(core.FeatureFsV1, core.HostEvent{Type: "fs.changed", Value: string(val)})
 }
