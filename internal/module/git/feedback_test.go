@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -280,6 +281,7 @@ func TestFeedback_AdminOnlyAndAddressing(t *testing.T) {
 func TestFeedback_EveryFieldIsCleaned(t *testing.T) {
 	const bad = "\x1b[201~"
 	p := pr(1, "OPEN", failRun("na"+bad+"me\x00", jobLink(1)), failRun("u", "https://x/"+bad))
+	p["url"] = "https://github.com/o/r/pull/1/" + bad
 	m, _, _, _ := reviewModule(t, step{out: prJSON(p)}, oneThread(), step{raw: `printf 'job\tstep\t2026-12-11T18:14:29Z lo\033[201~g\000end\n'`})
 	rec := askFeedback(m, context.Background())
 	f := decode(t, rec)
@@ -289,9 +291,69 @@ func TestFeedback_EveryFieldIsCleaned(t *testing.T) {
 	assert.Equal(t, "ci / name", f.Checks[0].Name)
 	assert.Equal(t, "logend", f.Checks[0].Log)
 	assert.Equal(t, "", f.Checks[1].URL)
-	long := strings.Repeat("n", 500)
-	m, _, _, _ = reviewModule(t, step{out: prJSON(pr(1, "OPEN", failRun(long, "https://ci.example/x")))}, oneThread())
-	assert.LessOrEqual(t, len(decode(t, askFeedback(m, context.Background())).Checks[0].Name), 200)
+	assert.Equal(t, "", f.PR.URL)
+	wide := strings.Repeat("世", 300) // the PR line keeps 200 characters of a name: 590 bytes here
+	m, _, _, _ = reviewModule(t, step{out: prJSON(pr(1, "OPEN", failRun(wide, "https://ci.example/x")))}, oneThread())
+	assert.Equal(t, "ci / "+strings.Repeat("世", 65), decode(t, askFeedback(m, context.Background())).Checks[0].Name, "200 bytes, on a character boundary")
+}
+
+func TestFeedback_ALongLogIsMarkedAsCut(t *testing.T) {
+	var lines []string
+	for i := range 40 {
+		lines = append(lines, logLine("Run", fmt.Sprintf("line %d", i)))
+	}
+	m, _, _, _ := reviewModule(t, failPR(1, failRun("a", jobLink(1))), oneThread(), step{out: strings.Join(lines, "\n")})
+	f := decode(t, askFeedback(m, context.Background()))
+	assert.True(t, f.Checks[0].LogTruncated)
+	assert.Equal(t, 30, strings.Count(f.Checks[0].Log, "\n")+1)
+}
+
+func TestFeedback_WhatIsLeftOutIsCountedFromAllThatFailed(t *testing.T) {
+	var cs []map[string]any
+	for i := 1; i <= 60; i++ {
+		cs = append(cs, failRun(fmt.Sprintf("c%02d", i), "https://ci.example/x"))
+	}
+	m, _, _, _ := reviewModule(t, failPR(1, cs...), oneThread())
+	f := decode(t, askFeedback(m, context.Background()))
+	assert.Len(t, f.Checks, 10)
+	assert.Equal(t, 50, f.ChecksOmitted, "60 failed; the PR line itself lists 50 of them at most")
+}
+
+func TestFeedback_ANewPullRequestOfTheBranchIsNotAnsweredWithTheOldOnes(t *testing.T) {
+	m, _, ghDir, clk := reviewModule(t, failPR(1), oneThread(), failPR(2), step{out: threadsJSON()})
+	require.Equal(t, 200, asAdmin(m, context.Background()).Code)
+	clk.add(30 * time.Second)
+	assert.Equal(t, 1, decode(t, askFeedback(m, context.Background())).PR.Number)
+	clk.add(31 * time.Second) // the PR line's answer has run out, the feedback's has 29 seconds left
+	f := decode(t, askFeedback(m, context.Background()))
+	assert.Equal(t, 2, f.PR.Number)
+	assert.Empty(t, f.Threads)
+	assert.Equal(t, 4, execs(t, ghDir))
+	assert.Contains(t, readFile(t, ghDir, "args.4"), "number=2\n")
+}
+
+func TestFeedback_SurvivesTheCallerThatStartedItLeaving(t *testing.T) {
+	fifo := filepath.Join(t.TempDir(), "go")
+	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
+	m, _, ghDir, _ := reviewModule(t, failPR(1), step{raw: "read x < " + fifo + "\nprintf '%s\\n' '" + threadsJSON() + "'"})
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- askFeedback(m, ctx1) }()
+	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(ghDir, "args.2")); return err == nil }, 10*time.Second, 5*time.Millisecond)
+	cancel1()
+	assert.Empty(t, (<-first).Body.String(), "the one that left is answered nothing")
+	second := make(chan *httptest.ResponseRecorder, 1)
+	go func() { second <- askFeedback(m, context.Background()) }()
+	var f *os.File
+	require.Eventually(t, func() bool { // without O_NONBLOCK this would wait for ever on a gh that was stopped
+		var err error
+		f, err = os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+		return err == nil
+	}, 3*time.Second, 5*time.Millisecond, "the gh the first caller started is still running")
+	f.WriteString("go\n")
+	f.Close()
+	assert.Equal(t, 1, decode(t, <-second).PR.Number)
+	assert.Equal(t, 2, execs(t, ghDir), "the same run answered")
 }
 
 func TestFeedback_NoExternalContentInTheDaemonLog(t *testing.T) {
