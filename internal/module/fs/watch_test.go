@@ -468,9 +468,11 @@ func TestWatch_RunReadsTheClockAgainAfterItsLooks(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var got []int64
+	emits := 0
 	w.emit = func(fs []watchFile) {
 		mu.Lock()
 		defer mu.Unlock()
+		emits++
 		for _, f := range fs {
 			got = append(got, *f.Size)
 		}
@@ -482,6 +484,7 @@ func TestWatch_RunReadsTheClockAgainAfterItsLooks(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Equal(t, []int64{1, 4}, got, "3 was seen once, right after the stat that hung")
+	assert.Equal(t, 2, emits, "a period with nothing to say announces nothing")
 }
 
 // A stat on a dead mount may never come back: the daemon's shutdown waits for the goroutine only as long as its budget.
