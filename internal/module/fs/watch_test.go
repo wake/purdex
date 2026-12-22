@@ -1,11 +1,9 @@
 package fs
 
 import (
-	"context"
 	"io/fs"
 	"os"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -327,80 +325,4 @@ func TestWatch_RevertThenNewStateNeedsTwoLooks(t *testing.T) {
 	got := w.step(tick(now))
 	require.Len(t, got, 1)
 	assert.Equal(t, int64(3), *got[0].Size)
-}
-
-// eventually polls cond for up to 2 s.
-func eventually(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %s", what)
-}
-
-func (w *watcher) isRunning() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.running
-}
-
-func TestWatch_GoroutineRunsOnlyWhileSubscribed(t *testing.T) {
-	w, d, _ := testWatcher(t)
-	w.interval = 2 * time.Millisecond
-	var emitted sync.Mutex
-	var got [][]watchFile
-	w.emit = func(f []watchFile) { emitted.Lock(); got = append(got, f); emitted.Unlock() }
-	d.put("/a", 1)
-	w.set("early", []string{"/a"}, time.Now())
-	assert.False(t, w.isRunning(), "not started yet")
-	w.start(context.Background())
-	assert.True(t, w.isRunning(), "a list that came before the start is polled from the start")
-	w.set("early", nil, time.Now())
-	eventually(t, "the goroutine to end", func() bool { return !w.isRunning() })
-	w.set("c1", []string{"/a"}, time.Now())
-	eventually(t, "an event", func() bool { emitted.Lock(); defer emitted.Unlock(); return len(got) > 0 })
-	w.set("c1", nil, time.Now())
-	eventually(t, "the goroutine to end", func() bool { return !w.isRunning() })
-
-	n := d.count("/a")
-	w.set("c1", []string{"/a"}, time.Now())
-	eventually(t, "it to run again", func() bool { return d.count("/a") > n })
-	w.stop()
-	assert.False(t, w.isRunning())
-	after := d.count("/a")
-	w.set("c2", []string{"/a"}, time.Now())
-	time.Sleep(20 * time.Millisecond)
-	assert.Equal(t, after, d.count("/a"), "no stat after stop")
-}
-
-func TestWatch_ResubscribeRightAfterCancelNeverOverlaps(t *testing.T) {
-	w, d, _ := testWatcher(t)
-	w.interval = 2 * time.Millisecond
-	d.put("/a", 1)
-	var inFlight, overlaps, calls atomic.Int32
-	w.stat = func(p string) (os.FileInfo, error) {
-		if inFlight.Add(1) > 1 {
-			overlaps.Add(1)
-		}
-		calls.Add(1)
-		time.Sleep(time.Millisecond)
-		inFlight.Add(-1)
-		return d.stat(p)
-	}
-	w.start(context.Background())
-	begin := time.Now()
-	for i := 0; i < 200; i++ {
-		w.set("c1", []string{"/a"}, time.Now())
-		time.Sleep(300 * time.Microsecond)
-		w.set("c1", nil, time.Now())
-	}
-	w.set("c1", []string{"/a"}, time.Now())
-	time.Sleep(30 * time.Millisecond)
-	w.stop()
-	assert.Zero(t, overlaps.Load(), "two period goroutines stat-ed at once")
-	assert.LessOrEqual(t, int64(calls.Load()), int64(time.Since(begin)/w.interval)+1, "more periods than time allows")
 }

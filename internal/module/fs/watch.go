@@ -1,7 +1,6 @@
 package fs
 
 import (
-	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -12,7 +11,6 @@ import (
 )
 
 const (
-	watchInterval   = 500 * time.Millisecond
 	watchLease      = 60 * time.Second
 	watchMaxSettle  = 5 * time.Second
 	watchPerClient  = 200
@@ -61,23 +59,11 @@ type watcher struct {
 	clients map[string]*watchClient
 	paths   map[string]*pathWatch
 
-	stat     func(string) (os.FileInfo, error)
-	interval time.Duration
-	emit     func([]watchFile)
-	now      func() time.Time
-
-	ctx     context.Context
-	cancel  context.CancelFunc
-	wg      sync.WaitGroup
-	running bool // a run goroutine exists; guarded by mu together with clients
-	stopped bool
+	stat func(string) (os.FileInfo, error)
 }
 
 func newWatcher() *watcher {
-	return &watcher{
-		clients: map[string]*watchClient{}, paths: map[string]*pathWatch{},
-		stat: os.Stat, interval: watchInterval, now: time.Now,
-	}
+	return &watcher{clients: map[string]*watchClient{}, paths: map[string]*pathWatch{}, stat: os.Stat}
 }
 
 func (s *diskState) same(o *diskState) bool {
@@ -172,7 +158,6 @@ func (w *watcher) set(client string, paths []string, now time.Time) ([]watchFile
 		ps.owed = true
 		files = append(files, watchFile{Path: p, State: watchSettling})
 	}
-	w.startLocked()
 	return files, nil
 }
 
@@ -219,59 +204,4 @@ func (w *watcher) step(now time.Time) []watchFile {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out
-}
-
-// start hands the watcher its lifetime; polling begins once someone subscribes.
-func (w *watcher) start(ctx context.Context) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.ctx, w.cancel = context.WithCancel(ctx)
-	w.startLocked()
-}
-
-// stop ends polling for good and waits for the goroutine.
-func (w *watcher) stop() {
-	w.mu.Lock()
-	w.stopped = true
-	if w.cancel != nil {
-		w.cancel()
-	}
-	w.mu.Unlock()
-	w.wg.Wait()
-}
-
-// startLocked launches the one run goroutine; running is set under the same lock that looks at the clients.
-func (w *watcher) startLocked() {
-	if w.running || w.stopped || w.ctx == nil || len(w.clients) == 0 {
-		return
-	}
-	w.running = true
-	w.wg.Add(1)
-	go w.run(w.ctx)
-}
-
-func (w *watcher) run(ctx context.Context) {
-	defer w.wg.Done()
-	t := time.NewTicker(w.interval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			w.mu.Lock()
-			w.running = false
-			w.mu.Unlock()
-			return
-		case <-t.C:
-		}
-		w.mu.Lock()
-		if len(w.clients) == 0 {
-			w.running = false
-			w.mu.Unlock()
-			return
-		}
-		w.mu.Unlock()
-		if files := w.step(w.now()); len(files) > 0 && w.emit != nil {
-			w.emit(files)
-		}
-	}
 }
