@@ -12,6 +12,8 @@ import type { Capabilities } from '../../lib/conversations/types'
 import type { GitScope } from '../../lib/git-review/api'
 import type { PanelTurn } from '../../lib/conversations/panel-resolve'
 import { useChangesRefresh } from '../../hooks/useChangesRefresh'
+import { useGitReview } from '../../hooks/useGitReview'
+import { ReviewLine } from './ReviewLine'
 import { ChangeRow } from './ChangeRow'
 import { CommentList } from './CommentList'
 import { FilePath } from './FilePath'
@@ -47,6 +49,7 @@ export function ChangesPanel({ paneKey, binding, visible, status, turns, capabil
   const key = changesKey(paneKey, binding)
   useChangesRefresh({ key, hostId, sessionId, visible, running: status === 'running', stepsDone: stepsDone(turns) })
   const state = useChanges(key)
+  useGitReview({ key, hostId, sessionId, visible, status: state?.status })
   const [listOpen, setListOpen] = useState(false)
   const scope = state?.scope ?? 'uncommitted'
   const shown = state?.status
@@ -98,6 +101,7 @@ export function ChangesPanel({ paneKey, binding, visible, status, turns, capabil
           <ArrowsClockwise size={14} className={busy ? 'animate-spin' : undefined} />
         </button>
       </div>
+      <ReviewLine memoryKey={key} />
       {note && <div role="status" className={`text-xs ${TONE[note.tone]}`}>{t(note.key, note.params)}</div>}
       {shown && listOpen && visible && <WorktreeList key={binding} hostId={hostId} sessionId={sessionId} />}
       {state?.error && <div data-testid="changes-error" className="text-xs text-status-error-text">{t(errorKey(state.error))}</div>}
