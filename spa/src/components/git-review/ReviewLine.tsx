@@ -1,0 +1,61 @@
+// spa/src/components/git-review/ReviewLine.tsx — the one line under the changes panel's control row: the branch's pull request and its
+// checks. Reads the review memory only; the hook that asks lives in ChangesPanel.
+import { useState, type MouseEvent } from 'react'
+import { Check, CircleNotch, GitMerge, GitPullRequest, X } from '@phosphor-icons/react'
+import { useI18nStore } from '../../stores/useI18nStore'
+import { useReview } from '../../lib/git-review/review-memory'
+import { appLinkDeps, openLinkByClick } from '../../lib/link-open'
+
+const ERROR_KEY: Record<string, string> = {
+  cli_missing: 'cli_missing', cli_unauthenticated: 'cli_unauthenticated', rate_limited: 'rate_limited',
+  provider_timeout: 'unreadable', provider_failed: 'unreadable', busy: 'unreadable',
+}
+
+/** A link only for an https url; anything else (an empty one included) is plain text. */
+function Linked({ url, title, className, children }: { url: string; title?: string; className?: string; children: string }) {
+  if (!url.startsWith('https://')) return <span title={title} className={className}>{children}</span>
+  const open = (e: MouseEvent) => { e.preventDefault(); openLinkByClick(url, e, appLinkDeps) }
+  return <a href={url} title={title} onClick={open} className={`cursor-pointer text-accent hover:underline ${className ?? ''}`}>{children}</a>
+}
+
+export function ReviewLine({ memoryKey }: { memoryKey: string }) {
+  const t = useI18nStore((s) => s.t)
+  const [open, setOpen] = useState(false)
+  const state = useReview(memoryKey)
+  const pr = state?.review?.pr
+  if (!pr) {
+    const k = state?.error && ERROR_KEY[state.error]
+    return k ? <div className="text-xs text-text-muted">{t(`changes.review.error.${k}`)}</div> : null
+  }
+  const checks = state.review?.checks
+  const kind = pr.state === 'open' && pr.draft ? 'draft' : pr.state
+  const label = t(`changes.review.state.${kind}`)
+  const icon = { size: 14, 'aria-label': label, title: label }
+  const count = (n: number, key: string, color: string, Icon: typeof Check) => n > 0 && (
+    <span aria-label={t(key, { n })} className={`flex items-center gap-0.5 ${color}`}><Icon size={14} />{n}</span>
+  )
+  const failing = checks?.failing ?? []
+  const failed = count(checks?.failed ?? 0, 'changes.review.failed', 'text-status-error-text', X)
+  return (
+    <div>
+      <div className="flex items-center gap-2 text-xs">
+        {kind === 'merged' ? <GitMerge {...icon} className="shrink-0 text-accent" />
+          : <GitPullRequest {...icon} className={`shrink-0 ${kind === 'open' ? 'text-status-success-text' : kind === 'draft' ? 'text-text-muted' : 'text-status-error-text'}`} />}
+        <Linked url={pr.url} className="shrink-0">{`#${pr.number}`}</Linked>
+        <span title={pr.title} className="min-w-0 flex-1 truncate text-text-primary">{pr.title}</span>
+        <span className="flex shrink-0 items-center gap-2 tabular-nums">
+          {count(checks?.passed ?? 0, 'changes.review.passed', 'text-status-success-text', Check)}
+          {failed && (failing.length > 0
+            ? <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="cursor-pointer hover:underline">{failed}</button>
+            : failed)}
+          {count(checks?.pending ?? 0, 'changes.review.pending', 'text-status-warning-text', CircleNotch)}
+        </span>
+      </div>
+      {open && failing.length > 0 && (
+        <ul className="pl-5 text-xs">
+          {failing.map((f, i) => <li key={i} className="truncate"><Linked url={f.url} title={f.name}>{f.name}</Linked></li>)}
+        </ul>
+      )}
+    </div>
+  )
+}
