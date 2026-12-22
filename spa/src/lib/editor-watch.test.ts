@@ -357,6 +357,17 @@ describe('the watch requests', () => {
     expect(sent()).toEqual([['win-1', ['/a']], ['win-1', ['/a']]])
   })
 
+  it('a renewal that came due while a request was in flight is sent once it lands', async () => {
+    let release: (v: ReturnType<typeof reply>) => void = () => {}
+    watch.mockImplementationOnce(() => new Promise((r) => { release = r }))
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(watch).toHaveBeenCalledTimes(1)
+    release(reply())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent()).toEqual([['win-1', ['/a']], ['win-1', ['/a']]])
+  })
+
   it('a list that failed is sent again at the next tab change, without waiting for the renewal', async () => {
     watch.mockRejectedValueOnce(new Error('offline'))
     open(['h1', '/a'])
@@ -428,7 +439,8 @@ describe('the watch requests', () => {
     watch.mockImplementationOnce(() => new Promise((r) => { release = r }))
     open(['h1', '/a'])
     await vi.advanceTimersByTimeAsync(0)
-    editorWatchOpened('h1')
+    open(['h1', '/a'], ['h1', '/b']) // something to send once it lands
+    await vi.advanceTimersByTimeAsync(0)
     stop()
     release(reply([changedA]))
     await vi.advanceTimersByTimeAsync(0)
