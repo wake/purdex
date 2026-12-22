@@ -6,6 +6,8 @@ import { ConversationApiError } from '../conversations/api'
 import { fetchGitReview, type GitReview } from './api'
 
 export interface ReviewState {
+  /** The place (repo root and branch) the request was made for: an answer for another one is not this one's. */
+  at: string
   review?: GitReview
   /** The last request's error code ('offline' for a network failure); the old `review` stays. */
   error?: string
@@ -27,21 +29,22 @@ export const reviewBusy = (key: string): boolean => inflight.has(key)
 
 const errCode = (e: unknown): string => (e instanceof ConversationApiError ? e.code || 'unknown' : 'offline')
 
-export function refreshReview(key: string, hostId: string, sessionId: string): void {
+export function refreshReview(key: string, hostId: string, sessionId: string, at: string): void {
   inflight.get(key)?.abort()
   const ac = new AbortController()
   inflight.set(key, ac)
-  put(key, { ...states.get(key), loading: true })
+  const cur = states.get(key)
+  put(key, cur?.at === at ? { ...cur, loading: true } : { at, loading: true })
   fetchGitReview(hostId, sessionId, ac.signal).then(
     (review) => {
       if (inflight.get(key) !== ac) return
       inflight.delete(key)
-      put(key, { review, error: undefined, loading: false })
+      put(key, { at, review, error: undefined, loading: false })
     },
     (e: unknown) => {
       if (inflight.get(key) !== ac) return
       inflight.delete(key)
-      put(key, { ...states.get(key), error: errCode(e), loading: false })
+      put(key, { ...states.get(key)!, error: errCode(e), loading: false })
     },
   )
 }

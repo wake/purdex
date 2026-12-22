@@ -17,9 +17,9 @@ const pr = (over: Partial<NonNullable<GitReview['pr']>> = {}) => ({ number: 12, 
 const checks = (over: Partial<NonNullable<GitReview['checks']>> = {}) => ({ passed: 0, failed: 0, pending: 0, failing: [], ...over })
 /** Puts an answer (or an error, with `old` kept) in the memory the line reads. */
 async function seed(review: GitReview | Error, old?: GitReview) {
-  if (old) { fetchMock.mockResolvedValueOnce(old); refreshReview(KEY, 'h', 's'); await new Promise((r) => setTimeout(r, 0)) }
+  if (old) { fetchMock.mockResolvedValueOnce(old); refreshReview(KEY, 'h', 's', 'b'); await new Promise((r) => setTimeout(r, 0)) }
   if (review instanceof Error) fetchMock.mockRejectedValueOnce(review); else fetchMock.mockResolvedValueOnce(review)
-  refreshReview(KEY, 'h', 's')
+  refreshReview(KEY, 'h', 's', 'b')
   await new Promise((r) => setTimeout(r, 0))
 }
 const err = (code: string) => new ConversationApiError(500, code)
@@ -38,6 +38,7 @@ describe('the state icon', () => {
     mount()
     const icon = screen.getByLabelText(t(key))
     expect(icon).toHaveAttribute('title', t(key))
+    expect(icon).toBeInstanceOf(HTMLElement) // an svg's title attribute shows no tooltip
     expect(icon.getAttribute('class')).toContain(color)
   })
 
@@ -54,6 +55,7 @@ describe('the numbers', () => {
     await seed({ provider: 'github', pr: pr(), checks: checks({ passed: 5, pending: 2 }) })
     mount()
     expect(screen.getByLabelText(t('changes.review.passed', { n: 5 }))).toHaveTextContent('5')
+    expect(screen.getByLabelText(t('changes.review.passed', { n: 5 }))).toHaveAttribute('title', t('changes.review.passed', { n: 5 }))
     expect(screen.getByLabelText(t('changes.review.pending', { n: 2 }))).toHaveTextContent('2')
     expect(screen.queryByLabelText(t('changes.review.failed', { n: 0 }))).toBeNull()
   })

@@ -31,9 +31,11 @@ export function useGitReview({ key, hostId, sessionId, visible, status }: Args):
     prev.current = { key, supported, visible, status }
     clear()
     if (!supported || !visible) { cancelReview(key); return }
-    if (status && (!p || !p.supported || !p.visible || p.status !== status)) { refreshReview(key, hostId, sessionId); return }
+    if (!status) return
+    const ask = () => refreshReview(key, hostId, sessionId, `${status.root}\0${status.branch}`)
+    if (!p || !p.supported || !p.visible || p.status !== status) { ask(); return }
     // `review` is a dependency: each answer re-arms the timer; an error leaves it unchanged, so a failed poll is not retried
-    if (pending) timer.current = setTimeout(() => refreshReview(key, hostId, sessionId), REVIEW_POLL_MS)
+    if (pending) timer.current = setTimeout(ask, REVIEW_POLL_MS)
   }, [key, hostId, sessionId, supported, visible, status, review, pending])
 
   useEffect(() => () => { clear(); cancelReview(key); prev.current = null }, [key])

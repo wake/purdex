@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
 import { REVIEW_POLL_MS, useGitReview } from './useGitReview'
 import { changesKey } from '../lib/git-review/changes-memory'
-import { clearAllReviews } from '../lib/git-review/review-memory'
+import { clearAllReviews, readReview } from '../lib/git-review/review-memory'
 import type { GitReview, GitStatus } from '../lib/git-review/api'
 import { useNexHostStore } from '../stores/useNexHostStore'
 
@@ -57,6 +57,19 @@ describe('useGitReview', () => {
     rerender({ visible: true, status: S1 })
     await settle()
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('a status on another branch drops the old branch\'s pull request before the new answer', async () => {
+    fetchMock.mockImplementationOnce(() => Promise.resolve(review(0))).mockImplementation(() => new Promise(() => {}))
+    const { rerender } = mount()
+    await settle()
+    expect(readReview(KEY)?.review?.pr?.number).toBe(1)
+    rerender({ visible: true, status: status('2') })
+    await settle()
+    expect(readReview(KEY)?.review?.pr?.number).toBe(1) // the same branch: kept while asking
+    rerender({ visible: true, status: { ...status('3'), branch: 'c' } })
+    await settle()
+    expect(readReview(KEY)?.review).toBeUndefined()
   })
 
   it('does not ask when the host lacks git.review.v1', async () => {

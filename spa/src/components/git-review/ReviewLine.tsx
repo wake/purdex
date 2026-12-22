@@ -30,17 +30,18 @@ export function ReviewLine({ memoryKey }: { memoryKey: string }) {
   const checks = state.review?.checks
   const kind = pr.state === 'open' && pr.draft ? 'draft' : pr.state
   const label = t(`changes.review.state.${kind}`)
-  const icon = { size: 14, 'aria-label': label, title: label }
+  const Icon = kind === 'merged' ? GitMerge : GitPullRequest
+  const tone = { open: 'text-status-success-text', draft: 'text-text-muted', merged: 'text-accent', closed: 'text-status-error-text' }[kind]
   const count = (n: number, key: string, color: string, Icon: typeof Check) => n > 0 && (
-    <span aria-label={t(key, { n })} className={`flex items-center gap-0.5 ${color}`}><Icon size={14} />{n}</span>
+    <span aria-label={t(key, { n })} title={t(key, { n })} className={`flex items-center gap-0.5 ${color}`}><Icon size={14} />{n}</span>
   )
   const failing = checks?.failing ?? []
   const failed = count(checks?.failed ?? 0, 'changes.review.failed', 'text-status-error-text', X)
   return (
     <div>
       <div className="flex items-center gap-2 text-xs">
-        {kind === 'merged' ? <GitMerge {...icon} className="shrink-0 text-accent" />
-          : <GitPullRequest {...icon} className={`shrink-0 ${kind === 'open' ? 'text-status-success-text' : kind === 'draft' ? 'text-text-muted' : 'text-status-error-text'}`} />}
+        {/* the title is on the span: an svg's title attribute shows no tooltip */}
+        <span role="img" aria-label={label} title={label} className={`flex shrink-0 ${tone}`}><Icon size={14} /></span>
         <Linked url={pr.url} className="shrink-0">{`#${pr.number}`}</Linked>
         <span title={pr.title} className="min-w-0 flex-1 truncate text-text-primary">{pr.title}</span>
         <span className="flex shrink-0 items-center gap-2 tabular-nums">
