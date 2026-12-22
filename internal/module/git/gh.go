@@ -123,8 +123,8 @@ type rawPR struct {
 	Rollup    []rawCheck `json:"statusCheckRollup"`
 }
 
-// list runs one `gh pr list` and classifies its failure; stderr only ever lives here, in memory.
-func (g ghRunner) list(ctx context.Context, owner, repo, branch, state string, limit string) ([]rawPR, error) {
+// run starts one gh under tag (the execstat label) and classifies its failure; stderr only ever lives here, in memory.
+func (g ghRunner) run(ctx context.Context, tag string, args []string) ([]byte, error) {
 	if g.paused != nil && g.paused() {
 		return nil, errRateLimited
 	}
@@ -138,18 +138,12 @@ func (g ghRunner) list(ctx context.Context, owner, repo, branch, state string, l
 	}
 	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
-	args := []string{"pr", "list", "--head=" + branch, "--state", state, "--limit", limit, "--json", prFields, "-R", owner + "/" + repo}
-	out, stderr, err := execCapped(ctx, "gh.prlist", exe, "/", ghEnv(), args)
+	out, stderr, err := execCapped(ctx, tag, exe, "/", ghEnv(), args)
 	var ee *exec.ExitError
 	var class error
 	switch {
 	case err == nil:
-		var prs []rawPR
-		if json.Unmarshal(out, &prs) != nil {
-			class = errProviderFailed
-		} else {
-			return prs, nil
-		}
+		return out, nil
 	case errors.Is(err, errNoExe):
 		return nil, errCLIMissing
 	case errors.Is(err, errTimeout):
@@ -173,8 +167,23 @@ func (g ghRunner) list(ctx context.Context, owner, repo, branch, state string, l
 	if ee != nil {
 		code = ee.ExitCode()
 	}
-	log.Printf("[gh] prlist: %v (exit %d)", class, code)
+	log.Printf("[gh] %s: %v (exit %d)", strings.TrimPrefix(tag, "gh."), class, code)
 	return nil, class
+}
+
+// list runs one `gh pr list`.
+func (g ghRunner) list(ctx context.Context, owner, repo, branch, state string, limit string) ([]rawPR, error) {
+	args := []string{"pr", "list", "--head=" + branch, "--state", state, "--limit", limit, "--json", prFields, "-R", owner + "/" + repo}
+	out, err := g.run(ctx, "gh.prlist", args)
+	if err != nil {
+		return nil, err
+	}
+	var prs []rawPR
+	if json.Unmarshal(out, &prs) != nil {
+		log.Printf("[gh] prlist: %v (exit 0)", errProviderFailed)
+		return nil, errProviderFailed
+	}
+	return prs, nil
 }
 
 // review finds the newest pull request of branch in owner/repo, from the same repository (a fork's branch of the same name is not
