@@ -393,8 +393,12 @@ describe('the watch requests', () => {
   })
 
   it('stopping removes the timer, the subscription and the visibility listener', async () => {
+    const queued = vi.spyOn(globalThis, 'queueMicrotask') // a stopped watch sends nothing either way: what is left behind shows here
     stop()
+    expect(vi.getTimerCount()).toBe(0)
     open(['h1', '/a'])
+    expect(queued).not.toHaveBeenCalled()
+    queued.mockRestore()
     await vi.advanceTimersByTimeAsync(60_000)
     document.dispatchEvent(new Event('visibilitychange'))
     await vi.advanceTimersByTimeAsync(0)
