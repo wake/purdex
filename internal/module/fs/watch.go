@@ -76,6 +76,7 @@ type watcher struct {
 	cancel  context.CancelFunc
 	running bool          // a run goroutine exists; guarded by mu together with clients
 	done    chan struct{} // closed when the latest run goroutine has returned
+	say     sync.Mutex    // held to announce and to cancel, taken before mu: after stop nothing is announced
 }
 
 func newWatcher() *watcher {
@@ -247,12 +248,14 @@ func (w *watcher) start(ctx context.Context) {
 // stop ends polling for good and waits for the goroutine, but no longer than ctx: a stat on a dead mount may never come
 // back, and the daemon's shutdown must not wait for it.
 func (w *watcher) stop(ctx context.Context) {
+	w.say.Lock() // an announcement under way goes out first; it never holds this across a stat
 	w.mu.Lock()
 	if w.cancel != nil {
 		w.cancel()
 	}
 	done := w.done
 	w.mu.Unlock()
+	w.say.Unlock()
 	if done == nil {
 		return
 	}
@@ -288,13 +291,14 @@ func (w *watcher) run(ctx context.Context, done chan struct{}) {
 		}
 		w.mu.Unlock()
 		looks := w.look(w.now())
-		if ctx.Err() != nil {
-			continue // stopped while a stat was out: nothing more is announced
+		w.say.Lock()
+		if ctx.Err() == nil { // stopped while a stat was out: nothing more is announced
+			// The clock is read again: the 5 s starts when the stats are back, not when they were asked for.
+			if files := w.apply(looks, w.now()); len(files) > 0 && w.emit != nil {
+				w.emit(files)
+			}
 		}
-		// The clock is read again: the 5 s starts when the stats are back, not when they were asked for.
-		if files := w.apply(looks, w.now()); len(files) > 0 && w.emit != nil {
-			w.emit(files)
-		}
+		w.say.Unlock()
 	}
 }
 

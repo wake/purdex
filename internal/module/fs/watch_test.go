@@ -522,3 +522,42 @@ func TestWatch_StopWaitsNoLongerThanItsContext(t *testing.T) {
 	assert.Zero(t, emits.Load(), "stopped while the stat was out")
 	w.stop(context.Background()) // a second stop finds nothing to wait for
 }
+
+// Once stop has returned nothing is announced, even when its context was already spent: an announcement under way is
+// waited for, and none begins after the cancel.
+func TestWatch_NothingIsAnnouncedOnceStopHasReturned(t *testing.T) {
+	w, d, _ := testWatcher(t)
+	w.interval = 2 * time.Millisecond
+	d.put("/a", 1)
+	var reads atomic.Int32
+	inWindow, release := make(chan struct{}), make(chan struct{})
+	w.now = func() time.Time {
+		if reads.Add(1) == 4 { // the second period's reading for its apply: its looks are back, the settled state is next
+			close(inWindow)
+			<-release
+		}
+		return time.Now()
+	}
+	var returned atomic.Bool
+	var early, late atomic.Int32
+	w.emit = func([]watchFile) {
+		if returned.Load() {
+			late.Add(1)
+		} else {
+			early.Add(1)
+		}
+	}
+	w.start(context.Background())
+	w.set("c1", []string{"/a"}, time.Now())
+	<-inWindow
+	spent, cancel := context.WithCancel(context.Background())
+	cancel()
+	stopped := make(chan struct{})
+	go func() { w.stop(spent); returned.Store(true); close(stopped) }()
+	time.Sleep(20 * time.Millisecond) // a stop that does not wait for the announcement has returned by now
+	close(release)
+	<-stopped
+	eventually(t, "the goroutine to end", func() bool { return !w.isRunning() })
+	assert.Zero(t, late.Load(), "announced after stop had returned")
+	assert.Equal(t, int32(1), early.Load(), "the announcement under way was let through")
+}
