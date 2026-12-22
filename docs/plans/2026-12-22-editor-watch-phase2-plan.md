@@ -43,7 +43,7 @@ type watchFile struct {
   - 回傳這個週期要送出的清單（依路徑排序，測試好比對）。
 - stat 的對應：成功 → `ok`（檔案與目錄都算，第 3 期的檔案樹會訂目錄）；`errors.Is(err, fs.ErrNotExist)` 或 `syscall.ENOTDIR` → `missing`；其他 → `error`。用 `os.Stat`（跟著符號連結走，與 `handleStat` 一致）。兩個狀態「相同」＝`State` 與 `Stamp` 都相同。
 - 計時：一個 goroutine 用 `time.Ticker`（500 ms）呼叫 `apply(look(time.Now()), time.Now())`（**第二個 `time.Now()` 要在 `look` 返回之後才取**，不能先取一個時間兩邊共用），有東西要送就交給 `emit`。**沒有 client 時它結束，而且任何時候最多只有一個**：`watcher` 有 `running` 旗標，與 client 清單受同一把鎖保護；`set` 在鎖內看到「有 client 而且 `running` 是 false」才設成 true 並啟動 goroutine；goroutine 每一輪在鎖內看到沒有 client 就把 `running` 設回 false 然後返回（判斷與清旗標在同一次持鎖裡）。所以「最後一個取消後馬上又有人訂」只有兩種結果：舊的還沒結束 → `running` 仍是 true，不另外啟動，舊的下一輪看到有 client 就繼續；舊的已經結束 → 啟動新的。兩個週期之間一定隔一個間隔，「連續兩次相同」才有意義。
-- 生命週期比照 `internal/module/reads/module.go:106-128`：`FsModule.Start` 留下 `ctx`，goroutine 用 `sync.WaitGroup` 記著，`FsModule.Stop(ctx)` 取消監看的 `ctx` 並等它結束，**但最多等到 `Stop` 拿到的 `ctx`（daemon 關閉流程的時限）為止**：stat 卡在斷線的掛載上可能永遠不回來，不能讓它卡住 daemon 重啟；`Stop` 之後的 `set` 不再啟動。
+- 生命週期比照 `internal/module/reads/module.go:106-128`：`FsModule.Start` 留下 `ctx`，goroutine 用 `sync.WaitGroup` 記著，`FsModule.Stop(ctx)` 取消監看的 `ctx` 並等它結束，**但最多等到 `Stop` 拿到的 `ctx`（daemon 關閉流程的時限）為止**：stat 卡在斷線的掛載上可能永遠不回來，不能讓它卡住 daemon 重啟。**`Stop` 一開始，之後才回來的 stat 結果不套用也不送**（迴圈在 `look` 返回後先看 `ctx`）；`Stop` 之後的 `set` 不再啟動。等待用 goroutine 自己結束時關掉的 channel，不另外開等待用的 goroutine（stat 永遠不回來時不多留一個）。
 - 間隔（500 ms）、租約（60 s）、上限（5 s）、stat 函式、時鐘都是 `watcher` 的欄位，測試直接呼叫 `look`／`apply`（測試檔裡的 `step(now)` 是「stat 立刻回來」的簡寫，兩步共用同一個時間，產品程式不能這樣接）並換掉 stat；只有一條測試用很短的間隔跑真的 `run`，確認「有訂閱才跑、沒訂閱就結束」。
 
 測試（`watch_test.go`，鎖與 goroutine 那幾條跑 `-race`）：
@@ -61,7 +61,7 @@ type watchFile struct {
 12. **stat 卡住**：已確認 A → `look` 之後磁碟才回（過了 6 秒）看到 B → 下一個週期第一次看到 C：**不送**（5 秒從看完 B 起算，不是從開始看起算），再看到一次 C 才送。
 13. **stat 途中被拿掉**：`look` 之後、`apply` 之前取消 → 這批結果不送任何東西；取消後又重新訂 → 這批結果不算新訂閱的第一次，新訂閱仍要自己看兩次。
 14. 真的 goroutine 的時間（2a2）：假時鐘在某一次 stat 裡前進 6 秒，下一次第一眼看到的新狀態**不送**（迴圈在 `look` 返回後重新讀了時間）；沒有東西要送的週期不呼叫 `emit`。
-15. 關閉（2a2）：stat 卡住時，`stop(ctx)` 在 `ctx` 到期時返回；stat 回來後 goroutine 自己結束。
+15. 關閉（2a2）：stat 卡住時（卡在「回來就會送出」的那一次），`stop(ctx)` 在 `ctx` 到期時返回；stat 回來後 goroutine 自己結束，**一則都不送**；再 `stop` 一次不會卡住。`stop` 之後的 `set` 不啟動任何東西。
 
 ### 2a-2 `POST /api/fs/watch`
 
@@ -113,6 +113,7 @@ type watchFile struct {
 
 - 2026-12-22 codex `task-mxxzaghz-nhzrzs`（plan＋spec 一輪）：兩條 critical（週期 goroutine 可能重疊；`pendingSince` 在變回已確認狀態時沒歸零）、兩條 important（2b 的請求要一個一個送；沒有戳記的基準會每 30 秒重讀）、一條 minor（Reuse 表的證據只搜了一個目錄）。五條都已改進本檔：2a-1 的計時與 `pendingSince`、測試 10、11；2b 的「同時只有一個請求」與「同一個磁碟狀態只叫一次」；Reuse 表。
 - 2a1 的 PR（#4096）：攻擊方（`review-mxy0beka-otk5no`）兩條，都是 stat 很慢時的時序——5 秒從 stat 開始前起算、鎖外的結果套到重新訂閱的路徑上——改成上面的 `look`／`apply` 兩步與測試 12、13；critic（`review-mxy0p1eq-y5al30`）同意兩條的處理，另指出這份 plan 還寫著 `step(time.Now())`，照著接會把第一條做回來，已改。
+- 2a2 的 PR（#4097）：R1（`review-mxy1r82z-srmm6o`）沒有 finding；攻擊方（`review-mxy1sxaz-j89wx8`）一條 high——有時限的 `Stop` 返回後，卡住的 stat 回來時仍會送出事件，而且等待用的 goroutine 會跟著卡住——改成上面的寫法與測試 15。
 
 ## Reuse
 
