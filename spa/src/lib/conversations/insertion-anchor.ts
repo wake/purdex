@@ -6,7 +6,7 @@
 export type InsertMode = 'inline' | 'line'
 
 interface Anchor { id: string; group: string; order: number; pos: number }
-/** What landed in the draft: `length` characters at `at`. `end` is where typing goes on behind it: past the space after it. */
+/** What landed in the draft: `length` characters at `at`. `end` is where typing goes on behind it: past the space (or line break) after it. */
 export interface Landing { at: number; length: number; end: number }
 
 const anchors = new Map<string, Anchor[]>()
@@ -76,8 +76,8 @@ export function insertAt(draft: string, pos: number, text: string, mode: InsertM
   const pre = before !== '' && (mode === 'inline' ? !/\s$/.test(before) : !before.endsWith('\n')) ? sep : ''
   const post = after !== '' && (mode === 'inline' ? !/^\s/.test(after) : !after.startsWith('\n')) ? sep : ''
   const put = `${pre}${text}${post}`
-  // the space behind it may be one that was already there
-  return { draft: `${before}${put}${after}`, at, length: put.length, end: at + put.length + (post === '' && after.startsWith(' ') ? 1 : 0) }
+  // the separator behind it (a space, or the line break of a path on its own line) may be one that was already there
+  return { draft: `${before}${put}${after}`, at, length: put.length, end: at + put.length + (post === '' && after.startsWith(sep) ? 1 : 0) }
 }
 
 /** Where a caret at `pos` is once `l` has landed: at the point itself it goes behind what landed, anywhere else it keeps its place in the text. */

@@ -202,6 +202,22 @@ describe('SessionInput: the caret after a placeholder lands', () => {
     caretIs('hello [Image #1] X')
   })
 
+  it('a file that is not a picture, whose path gets a line of its own: on the next line, whether the line break was put in or was there', async () => {
+    const pdf = () => new File(['x'], 'doc.pdf', { type: 'application/pdf' })
+    render(ui())
+    const up = held()
+    type('before after', 6)
+    drop(pdf())
+    await up.land()
+    expect(box().value).toBe('before\n/up/dev001/doc.pdf\n after')
+    caretIs('before\n/up/dev001/doc.pdf\n')
+    type('before\nafter', 6)
+    drop(pdf())
+    await up.land()
+    expect(box().value).toBe('before\n/up/dev001/doc.pdf\nafter')
+    caretIs('before\n/up/dev001/doc.pdf\n')
+  })
+
   it('at the end of the draft it is the end', async () => {
     render(ui())
     const up = held()
