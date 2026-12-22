@@ -43,7 +43,7 @@ type watchFile struct {
   - 回傳這個週期要送出的清單（依路徑排序，測試好比對）。
 - stat 的對應：成功 → `ok`（檔案與目錄都算，第 3 期的檔案樹會訂目錄）；`errors.Is(err, fs.ErrNotExist)` 或 `syscall.ENOTDIR` → `missing`；其他 → `error`。用 `os.Stat`（跟著符號連結走，與 `handleStat` 一致）。兩個狀態「相同」＝`State` 與 `Stamp` 都相同。
 - 計時：一個 goroutine 用 `time.Ticker`（500 ms）呼叫 `apply(look(time.Now()), time.Now())`（**第二個 `time.Now()` 要在 `look` 返回之後才取**，不能先取一個時間兩邊共用），有東西要送就交給 `emit`。**沒有 client 時它結束，而且任何時候最多只有一個**：`watcher` 有 `running` 旗標，與 client 清單受同一把鎖保護；`set` 在鎖內看到「有 client 而且 `running` 是 false」才設成 true 並啟動 goroutine；goroutine 每一輪在鎖內看到沒有 client 就把 `running` 設回 false 然後返回（判斷與清旗標在同一次持鎖裡）。所以「最後一個取消後馬上又有人訂」只有兩種結果：舊的還沒結束 → `running` 仍是 true，不另外啟動，舊的下一輪看到有 client 就繼續；舊的已經結束 → 啟動新的。兩個週期之間一定隔一個間隔，「連續兩次相同」才有意義。
-- 生命週期比照 `internal/module/reads/module.go:106-128`：`FsModule.Start` 留下 `ctx`，goroutine 用 `sync.WaitGroup` 記著，`FsModule.Stop` 取消 `ctx` 並等它結束；`Stop` 之後的 `set` 不再啟動。
+- 生命週期比照 `internal/module/reads/module.go:106-128`：`FsModule.Start` 留下 `ctx`，goroutine 用 `sync.WaitGroup` 記著，`FsModule.Stop(ctx)` 取消監看的 `ctx` 並等它結束，**但最多等到 `Stop` 拿到的 `ctx`（daemon 關閉流程的時限）為止**：stat 卡在斷線的掛載上可能永遠不回來，不能讓它卡住 daemon 重啟；`Stop` 之後的 `set` 不再啟動。
 - 間隔（500 ms）、租約（60 s）、上限（5 s）、stat 函式、時鐘都是 `watcher` 的欄位，測試直接呼叫 `look`／`apply`（測試檔裡的 `step(now)` 是「stat 立刻回來」的簡寫，兩步共用同一個時間，產品程式不能這樣接）並換掉 stat；只有一條測試用很短的間隔跑真的 `run`，確認「有訂閱才跑、沒訂閱就結束」。
 
 測試（`watch_test.go`，鎖與 goroutine 那幾條跑 `-race`）：
@@ -60,6 +60,8 @@ type watchFile struct {
 11. 已確認 A → 看到 B → 又變回 A（不送）→ 過了 5 秒以上才第一次看到 C：**這一輪不送**，要再看到一次相同的 C 才送。
 12. **stat 卡住**：已確認 A → `look` 之後磁碟才回（過了 6 秒）看到 B → 下一個週期第一次看到 C：**不送**（5 秒從看完 B 起算，不是從開始看起算），再看到一次 C 才送。
 13. **stat 途中被拿掉**：`look` 之後、`apply` 之前取消 → 這批結果不送任何東西；取消後又重新訂 → 這批結果不算新訂閱的第一次，新訂閱仍要自己看兩次。
+14. 真的 goroutine 的時間（2a2）：假時鐘在某一次 stat 裡前進 6 秒，下一次第一眼看到的新狀態**不送**（迴圈在 `look` 返回後重新讀了時間）；沒有東西要送的週期不呼叫 `emit`。
+15. 關閉（2a2）：stat 卡住時，`stop(ctx)` 在 `ctx` 到期時返回；stat 回來後 goroutine 自己結束。
 
 ### 2a-2 `POST /api/fs/watch`
 
@@ -68,7 +70,7 @@ type watchFile struct {
 - 成功：200 `{"ttlSeconds": 60, "files": [...]}`，`files` 的順序與請求的 `paths` 相同（去重後）。
 - handler 不做 stat：stat 只在監看器的週期裡做（一處、在鎖外）。
 
-測試：請求形狀錯誤的每一種（缺 client、client 有奇怪字元、相對路徑、`/a/../b`、`/a//b`、結尾斜線、非 JSON）都是 400；201 條是 400；429；成功的回應形狀；空陣列取消。
+測試：請求形狀錯誤的每一種（缺 client、client 有奇怪字元、相對路徑、`/a/../b`、`/a//b`、結尾斜線、非 JSON）都是 400；201 條是 400；429；成功的回應形狀；空陣列取消。另外一條整段走過的：真的模組 `Start` → 經 mux 打 `POST /api/fs/watch` 訂一個真的檔案 → 改檔 → `fs.v1` 的連線收到 `fs.changed` → `Stop` 後不再輪詢（守住路由註冊、`Start`／`Stop` 與 `emit` 的接線）。
 
 ### 2a-3 事件
 
@@ -79,7 +81,7 @@ type watchFile struct {
 
 ### 2a-4 裝置
 
-- `/api/fs/watch` 不加進 `deviceAllowed`。`TestDeviceAllowed_NoFsRoutes` 已經守著白名單；另外在 `cmd/pdx/device_scope_test.go` 加一條：用裝置 token 打 `POST /api/fs/watch` 得到 403（照該檔現有打其他被拒路由的寫法）。
+- `/api/fs/watch` 不加進 `deviceAllowed`。`TestDeviceAllowed_NoFsRoutes` 已經守著白名單；另外在 `cmd/pdx/device_scope_test.go` 加兩條：用裝置 token 打 `POST /api/fs/watch` 得到 403（照該檔現有打其他被拒路由的寫法）；經過真的處理鏈（ticket → middleware → `/ws/host-events?fs=v1`）連上來的裝置，訂閱者身上**沒有** `fs.v1`，管理者有（用 `OnSubscribe` 看 `sub.Wants`）。
 
 ### 2a 的決定（spec 沒寫到的）
 
