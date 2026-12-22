@@ -16,7 +16,7 @@ export const MAX_WATCH_PATHS = 200
 export function isCleanAbsolute(p: string): boolean {
   if (!p.startsWith('/')) return false
   if (p === '/') return true
-  return !p.endsWith('/') && !p.slice(1).split('/').some((s) => s === '' || s === '.' || s === '..')
+  return !p.slice(1).split('/').some((s) => s === '' || s === '.' || s === '..') // a trailing slash is an empty segment
 }
 
 interface TabState { tabs: Record<string, Tab>; tabOrder: string[]; activeTabId: string | null }
@@ -151,11 +151,11 @@ export function editorWatchOpened(hostId: string): void {
   void send(hostId, true)
 }
 
-function parseFiles(value: string): WatchedFile[] | null {
+function parseFiles(value: string): WatchedFile[] {
   let body: unknown
-  try { body = JSON.parse(value) } catch { return null }
+  try { body = JSON.parse(value) } catch { return [] }
   const files = typeof body === 'object' && body !== null ? (body as { files?: unknown }).files : undefined
-  if (!Array.isArray(files)) return null
+  if (!Array.isArray(files)) return []
   return files.filter((f): f is WatchedFile => {
     if (typeof f !== 'object' || f === null) return false
     const { path, state } = f as Record<string, unknown>
@@ -166,7 +166,6 @@ function parseFiles(value: string): WatchedFile[] | null {
 /** Handles `fs.changed`; false for any other event. */
 export function handleFsEvent(hostId: string, event: HostEvent): boolean {
   if (event.type !== 'fs.changed') return false
-  const files = parseFiles(event.value)
-  if (files) reconcileFiles(hostId, files)
+  reconcileFiles(hostId, parseFiles(event.value))
   return true
 }

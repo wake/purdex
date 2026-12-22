@@ -263,6 +263,56 @@ describe('the watch requests', () => {
     err.mockRestore()
   })
 
+  const changedA: WatchedFile = { path: '/a', state: 'ok', size: 5, mtime: 2, stamp: 's2' }
+  const openBufferA = () => {
+    useEditorStore.getState().clearAllBuffers()
+    useEditorStore.getState().openBuffer('daemon:h1:/a', 'x', { language: 'plaintext' }, { size: 5, mtime: 1, stamp: 's1' })
+    watch.mockImplementation((_client: string, paths: string[]) => Promise.resolve(reply(paths.includes('/a') ? [changedA] : [])))
+  }
+
+  it('a file that left the tabs is forgotten by the next send, so it is looked at again when it is reopened', async () => {
+    openBufferA()
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(reconcileWithDisk).toHaveBeenCalledTimes(1)
+    open(['h1', '/other'])
+    await vi.advanceTimersByTimeAsync(0)
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(reconcileWithDisk).toHaveBeenCalledTimes(2)
+  })
+
+  it('a connection that opens again looks once more at a version it already asked about', async () => {
+    openBufferA()
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(watch).toHaveBeenCalledTimes(2)
+    expect(reconcileWithDisk).toHaveBeenCalledTimes(1)
+    editorWatchOpened('h1')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(reconcileWithDisk).toHaveBeenCalledTimes(2)
+  })
+
+  it('a connection that opens while a request is in flight sends the same list once more: the daemon behind it may be a new one', async () => {
+    let release: (v: ReturnType<typeof reply>) => void = () => {}
+    watch.mockImplementationOnce(() => new Promise((r) => { release = r }))
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(0)
+    editorWatchOpened('h1')
+    release(reply())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent()).toEqual([['win-1', ['/a']], ['win-1', ['/a']]])
+  })
+
+  it('a list that failed is sent again at the next tab change, without waiting for the renewal', async () => {
+    watch.mockRejectedValueOnce(new Error('offline'))
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(0)
+    useTabStore.setState({ activeTabId: 't0' }) // the same list
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent()).toEqual([['win-1', ['/a']], ['win-1', ['/a']]])
+  })
+
   it('gives the reply files to the comparison', async () => {
     useEditorStore.getState().openBuffer('daemon:h1:/a', 'x', { language: 'plaintext' }, { size: 1, mtime: 1, stamp: 's1' })
     watch.mockResolvedValue(reply([{ path: '/a', state: 'ok', size: 2, mtime: 2, stamp: 's2' }]))
