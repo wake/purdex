@@ -107,7 +107,14 @@ type watchFile struct {
 
 測試：清單（排序、上限、去重、只收這台主機、路徑不合的略過）；時機用 fake timers（變動、30 秒、WS 開、空清單不送與取消一次、404 之後不送、WS 再開重試）；**請求在路上時又觸發三次 → 回來後只再送一次、送的是最新的清單、任何時候不超過一個在路上**；比對（`settling`／`error` 略過、相同不叫、不同叫一次、`missing` 對已知刪除不叫、被關掉的衝突在同一個戳記下不叫）；**基準沒有戳記的 buffer（`lastStat` 與 `conflict.meta` 各一條）連續三次續訂拿到同一個戳記 → 只叫一次；對帳失敗（讀不到）之後同一個戳記不再叫，WS 重新開之後再叫一次**；一條整合測試用真的 `reconcileWithDisk` 與假後端：乾淨的 buffer 收到新戳記的 `fs.changed` 後內容換掉，髒的出現橫幅。合併前另跑 `-related` 與十個守門測試。
 
-2b 的細節在 2a 合併後依現場再補進本檔。
+依現場補的（2a 合併後）：
+
+- **分成兩張**，停在第一張不比現在差：**2b1**＝`fs-backend-daemon.ts` 的 `watch`、`editor-watch.ts`（清單、比對、時機與請求）與它們的測試，**不啟動、不接 WS**，所以行為不變；**2b2**＝`useMultiHostEventWs.ts`（`fs=v1`、分派、`onOpen`）、`main.tsx` 啟動、整合測試。
+- `editor-watch.ts` 的三個入口：`startEditorWatch()`（訂閱 tab store＋30 秒計時，回傳收掉用的函式）、`editorWatchOpened(hostId)`（WS 開了）、`handleFsEvent(hostId, event)`（`fs.changed` 回 true，寫法照 `lib/read-sync/ws.ts` 的 `handleReadsEvent`）。後端的能力判斷照 `supportsSafeWrite` 加一個 `supportsWatch`。
+- `fs.changed` 要加進 `useMultiHostEventWs.ts` 裡「先確認這條連線還是這台主機現在的設定」的那一組事件：主機被移除或改指到別台時，舊連線上還沒收完的事件不能拿去對新主機的 buffer。
+- `lastStat` 是 `null` 的 buffer（還沒有基準）：`missing` 視為相同、`ok` 視為不同。
+- 清單裡的路徑要過與 daemon 相同的判斷（`validatePath` 且等於 `filepath.Clean` 的結果）：放進一條 daemon 會拒絕的，整份清單都會被 400。
+- `client`＝`leaderWindowId()` 是 32 個十六進位字元，合乎 daemon 的 `^[A-Za-z0-9_-]{1,64}$`。
 
 ## 審閱紀錄
 
