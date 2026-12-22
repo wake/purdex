@@ -15,7 +15,7 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §6。本檔只寫�
 
 ## PR 2a：daemon
 
-做完量過超過 800 行，拆成兩張，停在第一張也不比現在差（程式還沒被任何人呼叫）：**2a1**＝2a-1 的狀態機（`set`／`step`，不啟動 goroutine、不碰 HTTP）；**2a2**＝2a-1 的計時與生命週期、2a-2 端點、2a-3 事件、2a-4 裝置。
+做完量過超過 800 行，拆成兩張，停在第一張也不比現在差（程式還沒被任何人呼叫）：**2a1**＝2a-1 的狀態機（`set`／`look`／`apply`，不啟動 goroutine、不碰 HTTP）；**2a2**＝2a-1 的計時與生命週期、2a-2 端點、2a-3 事件、2a-4 裝置。
 
 新檔 `internal/module/fs/watch.go`（監看器與 handler）、`watch_test.go`；改 `module.go`（`Init` 存 `c.Events`、註冊路由、`Stop` 停掉監看器）、`internal/core/events.go`（`FeatureFsV1`、`featuresOf`）與它的測試、`cmd/pdx/device_scope_test.go`。預估 600 行以內。
 
@@ -33,28 +33,33 @@ type watchFile struct {
 
 - `watcher` 持有：每個 client 的路徑集合與到期時間；每條路徑的 `seen`（上一次 stat 的結果）、`confirmed`（已確認的狀態，nil 表示還沒有）、`stable`（`seen` 是否已連續兩次相同）、`pendingSince`（`seen` 開始與 `confirmed` 不同的時間）、`owed`（有人拿到過 `settling`）。
 - `set(client, paths, now) (files []watchFile, err)`：整份取代這個 client 的清單，空清單＝刪掉這個 client。先清掉已到期的 client。上限在套用**之前**檢查，超過就整個拒絕、這個 client 原本的清單與租約**不動**：單一 client 超過 200 條回 `errTooMany`；套用後全主機**相異路徑**超過 1000 條回 `errFull`。回傳清單裡每條路徑：有 `confirmed` 且 `stable` 就回 `confirmed`，否則回 `settling` 並把 `owed` 設成 true。
-- `step(now) []watchFile`：一個週期。先清掉到期的 client 與沒有人訂的路徑；在鎖外對剩下的路徑做 stat（先在鎖內抄一份路徑，stat 完再進鎖套用，套用時略過已經不在的路徑）；每條路徑：
+- 一個週期分兩步，各拿各的時間：
+  - `look(now) []looked`：先清掉到期的 client 與沒有人訂的路徑，在鎖內抄出每條路徑**與它當時的那一筆狀態（指標）**，再到鎖外逐條 stat。
+  - `apply(looks, now) []watchFile`：`now` 是 **stat 都回來之後**才取的時間（stat 卡住的時間不算進 5 秒）。進鎖套用，**路徑現在對應的那一筆不是當初抄的那一筆就略過**（已經沒人訂，或被拿掉後又重新訂了：重新訂的要從頭看兩次）。
+- `apply` 對每條路徑：
   - 這次與 `seen` 相同 → `stable = true`；不同 → `seen = 這次`、`stable = false`。
-  - 接著對 `pendingSince`：`seen` 與 `confirmed` 相同 → **歸零**（變了又變回來不算在等）；不同而且是零值 → 記下 `now`。
+  - 接著對 `pendingSince`：`seen` 與 `confirmed` 相同 → **歸零**（變了又變回來不算在等）；不同而且是零值 → 記下 `now`（`apply` 的 `now`，也就是第一次**看完**這個不同的時間）。
   - 要送出的條件：（`stable` 且（`seen ≠ confirmed` 或 `owed`））或（`seen ≠ confirmed` 且 `now − pendingSince ≥ 5s`）。送出時 `confirmed = seen`、`owed = false`、`pendingSince` 歸零。
   - 回傳這個週期要送出的清單（依路徑排序，測試好比對）。
 - stat 的對應：成功 → `ok`（檔案與目錄都算，第 3 期的檔案樹會訂目錄）；`errors.Is(err, fs.ErrNotExist)` 或 `syscall.ENOTDIR` → `missing`；其他 → `error`。用 `os.Stat`（跟著符號連結走，與 `handleStat` 一致）。兩個狀態「相同」＝`State` 與 `Stamp` 都相同。
-- 計時：一個 goroutine 用 `time.Ticker`（500 ms）呼叫 `step(time.Now())`，有東西要送就交給 `emit`。**沒有 client 時它結束，而且任何時候最多只有一個**：`watcher` 有 `running` 旗標，與 client 清單受同一把鎖保護；`set` 在鎖內看到「有 client 而且 `running` 是 false」才設成 true 並啟動 goroutine；goroutine 每一輪在鎖內看到沒有 client 就把 `running` 設回 false 然後返回（判斷與清旗標在同一次持鎖裡）。所以「最後一個取消後馬上又有人訂」只有兩種結果：舊的還沒結束 → `running` 仍是 true，不另外啟動，舊的下一輪看到有 client 就繼續；舊的已經結束 → 啟動新的。兩個週期之間一定隔一個間隔，「連續兩次相同」才有意義。
+- 計時：一個 goroutine 用 `time.Ticker`（500 ms）呼叫 `apply(look(time.Now()), time.Now())`（**第二個 `time.Now()` 要在 `look` 返回之後才取**，不能先取一個時間兩邊共用），有東西要送就交給 `emit`。**沒有 client 時它結束，而且任何時候最多只有一個**：`watcher` 有 `running` 旗標，與 client 清單受同一把鎖保護；`set` 在鎖內看到「有 client 而且 `running` 是 false」才設成 true 並啟動 goroutine；goroutine 每一輪在鎖內看到沒有 client 就把 `running` 設回 false 然後返回（判斷與清旗標在同一次持鎖裡）。所以「最後一個取消後馬上又有人訂」只有兩種結果：舊的還沒結束 → `running` 仍是 true，不另外啟動，舊的下一輪看到有 client 就繼續；舊的已經結束 → 啟動新的。兩個週期之間一定隔一個間隔，「連續兩次相同」才有意義。
 - 生命週期比照 `internal/module/reads/module.go:106-128`：`FsModule.Start` 留下 `ctx`，goroutine 用 `sync.WaitGroup` 記著，`FsModule.Stop` 取消 `ctx` 並等它結束；`Stop` 之後的 `set` 不再啟動。
-- 間隔（500 ms）、租約（60 s）、上限（5 s）、stat 函式、時鐘都是 `watcher` 的欄位，測試直接呼叫 `step(now)` 並換掉 stat；只有一條測試用很短的間隔跑真的 `run`，確認「有訂閱才跑、沒訂閱就結束」。
+- 間隔（500 ms）、租約（60 s）、上限（5 s）、stat 函式、時鐘都是 `watcher` 的欄位，測試直接呼叫 `look`／`apply`（測試檔裡的 `step(now)` 是「stat 立刻回來」的簡寫，兩步共用同一個時間，產品程式不能這樣接）並換掉 stat；只有一條測試用很短的間隔跑真的 `run`，確認「有訂閱才跑、沒訂閱就結束」。
 
 測試（`watch_test.go`，鎖與 goroutine 那幾條跑 `-race`）：
 1. 新訂閱：回應是 `settling`；第一個週期不送；第二個週期（兩次相同）送出一則，內容是 `ok` 與戳記。
 2. 之後的續訂回應是 `ok`＋同一個戳記，不再送事件。
-3. 檔案改了：改的那個週期不送，下一個相同的週期才送；連續在變的檔案在 5 秒時送出當下的狀態，之後繼續變就再等 5 秒。
+3. 檔案改了：改的那個週期不送，下一個相同的週期才送；連續在變的檔案在「第一次看完不同的狀態」之後 5 秒送出當下的狀態，之後繼續變就再等 5 秒（所以連續在變時每 5.5 秒一則：5 秒加上先看到下一個不同的那個週期）。
 4. 變動途中續訂：回應是 `settling`（不是舊戳記，也不是寫到一半的戳記）；穩定後一定有一則事件，**即使穩定下來的狀態與上次送出的相同**。
 5. 刪除 → `missing`（沒有 size／mtime／stamp）；再建回來 → `ok`。權限錯誤 → `error`。目錄 → `ok`。
 6. 一個 client 換清單：拿掉的路徑不再 stat；兩個 client 訂同一條路徑，其中一個取消，另一個照常收到。
 7. 租約：60 秒沒續訂的 client 在下一個週期被清掉，它獨有的路徑不再 stat；有續訂的不受影響。
 8. 上限：201 條 → `errTooMany`；相異路徑第 1001 條 → `errFull`；兩種被拒時這個 client 原本的清單還在。
 9. 真的 goroutine（很短的間隔）：第一個訂閱啟動它、最後一個取消後它結束、`Stop` 之後不再 stat（用計數的假 stat 斷言）。
-10. **取消後馬上重訂**（反覆多次）：同時在跑的週期 goroutine 從不超過一個（在 `step` 進出各記一次，斷言沒有重疊，而且一段時間內的週期數不超過「時間 ÷ 間隔 ＋ 1」）；這條跑 `-race`。
+10. **取消後馬上重訂**（反覆多次）：同時在跑的週期 goroutine 從不超過一個（在一個週期的進出各記一次，斷言沒有重疊，而且一段時間內的週期數不超過「時間 ÷ 間隔 ＋ 1」）；這條跑 `-race`。
 11. 已確認 A → 看到 B → 又變回 A（不送）→ 過了 5 秒以上才第一次看到 C：**這一輪不送**，要再看到一次相同的 C 才送。
+12. **stat 卡住**：已確認 A → `look` 之後磁碟才回（過了 6 秒）看到 B → 下一個週期第一次看到 C：**不送**（5 秒從看完 B 起算，不是從開始看起算），再看到一次 C 才送。
+13. **stat 途中被拿掉**：`look` 之後、`apply` 之前取消 → 這批結果不送任何東西；取消後又重新訂 → 這批結果不算新訂閱的第一次，新訂閱仍要自己看兩次。
 
 ### 2a-2 `POST /api/fs/watch`
 
@@ -105,6 +110,7 @@ type watchFile struct {
 ## 審閱紀錄
 
 - 2026-12-22 codex `task-mxxzaghz-nhzrzs`（plan＋spec 一輪）：兩條 critical（週期 goroutine 可能重疊；`pendingSince` 在變回已確認狀態時沒歸零）、兩條 important（2b 的請求要一個一個送；沒有戳記的基準會每 30 秒重讀）、一條 minor（Reuse 表的證據只搜了一個目錄）。五條都已改進本檔：2a-1 的計時與 `pendingSince`、測試 10、11；2b 的「同時只有一個請求」與「同一個磁碟狀態只叫一次」；Reuse 表。
+- 2a1 的 PR（#4096）：攻擊方（`review-mxy0beka-otk5no`）兩條，都是 stat 很慢時的時序——5 秒從 stat 開始前起算、鎖外的結果套到重新訂閱的路徑上——改成上面的 `look`／`apply` 兩步與測試 12、13；critic（`review-mxy0p1eq-y5al30`）同意兩條的處理，另指出這份 plan 還寫著 `step(time.Now())`，照著接會把第一條做回來，已改。
 
 ## Reuse
 
