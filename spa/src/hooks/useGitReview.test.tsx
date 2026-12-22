@@ -1,0 +1,122 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { act, renderHook } from '@testing-library/react'
+import { REVIEW_POLL_MS, useGitReview } from './useGitReview'
+import { changesKey } from '../lib/git-review/changes-memory'
+import { clearAllReviews } from '../lib/git-review/review-memory'
+import type { GitReview, GitStatus } from '../lib/git-review/api'
+import { useNexHostStore } from '../stores/useNexHostStore'
+
+const fetchMock = vi.hoisted(() => vi.fn())
+vi.mock('../lib/git-review/api', () => ({ fetchGitReview: fetchMock }))
+
+const KEY = changesKey('p', 'h\0s')
+const status = (rev: string): GitStatus => ({ root: '/r', branch: 'b', scope: 'uncommitted', rev, files: [], truncated: false })
+const review = (pending: number): GitReview => ({ provider: 'github', pr: { number: 1, url: 'https://x', title: 't', state: 'open', draft: false }, checks: { passed: 0, failed: 0, pending, failing: [] } })
+type P = { visible: boolean; status: GitStatus | undefined }
+const S1 = status('1')
+const mount = (p: Partial<P> = {}, key = KEY) => renderHook((props: P & { key?: string }) => useGitReview({ key: props.key ?? key, hostId: 'h', sessionId: 's', visible: props.visible, status: props.status }), { initialProps: { visible: true, status: S1, ...p } as P & { key?: string } })
+const setCaps = (caps: string[] | undefined) => useNexHostStore.setState({ byHost: { h: { daemonCapabilities: caps } } } as never)
+const signals: AbortSignal[] = []
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  clearAllReviews(); signals.length = 0
+  setCaps(['git.review.v1'])
+  fetchMock.mockReset().mockImplementation((_h, _s, signal) => { signals.push(signal); return Promise.resolve(review(0)) })
+})
+afterEach(() => vi.useRealTimers())
+
+/** Lets the answer of a request land. */
+const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(0) })
+
+describe('useGitReview', () => {
+  it('asks once when the status first has a value, never before', async () => {
+    const { rerender } = mount({ status: undefined })
+    await settle()
+    expect(fetchMock).not.toHaveBeenCalled()
+    rerender({ visible: true, status: S1 })
+    await settle()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks again for a new status object, not for a rerender with the same one', async () => {
+    const { rerender } = mount()
+    await settle()
+    rerender({ visible: true, status: S1 })
+    await settle()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    rerender({ visible: true, status: status('2') })
+    await settle()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not ask while hidden, and asks when it comes to the front', async () => {
+    const { rerender } = mount({ visible: false })
+    await settle()
+    expect(fetchMock).not.toHaveBeenCalled()
+    rerender({ visible: true, status: S1 })
+    await settle()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not ask when the host lacks git.review.v1', async () => {
+    setCaps(['git.file.v1'])
+    mount()
+    await settle()
+    vi.advanceTimersByTime(REVIEW_POLL_MS * 2)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('asks again after REVIEW_POLL_MS while checks are pending, and keeps going', async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(review(2)))
+    mount()
+    await settle()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await act(async () => { await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS - 1) })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await act(async () => { await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS) })
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('sets no timer when nothing is pending, and none after an error', async () => {
+    mount()
+    await settle()
+    await act(async () => { await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS * 3) })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+    clearAllReviews(); fetchMock.mockReset().mockRejectedValue(new Error('x'))
+    mount({}, changesKey('p2', 'h\0s'))
+    await settle()
+    await act(async () => { await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS * 3) })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('the timer does not fire after it goes to the back, nor after unmount', async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(review(1)))
+    const a = mount()
+    await settle()
+    a.rerender({ visible: false, status: S1 })
+    await act(async () => { await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS * 2) })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    clearAllReviews(); a.unmount(); fetchMock.mockClear()
+    const b = mount({}, changesKey('p3', 'h\0s'))
+    await settle()
+    b.unmount()
+    await act(async () => { await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS * 2) })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancels the request in flight when it goes to the back or unmounts', async () => {
+    fetchMock.mockImplementation((_h, _s, signal) => { signals.push(signal); return new Promise(() => {}) })
+    const { rerender, unmount } = mount()
+    await settle()
+    rerender({ visible: false, status: S1 })
+    expect(signals[0].aborted).toBe(true)
+    rerender({ visible: true, status: S1 })
+    await settle()
+    unmount()
+    expect(signals[1].aborted).toBe(true)
+  })
+})
