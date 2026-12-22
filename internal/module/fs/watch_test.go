@@ -103,6 +103,7 @@ func TestWatch_NewSubscribeSettlesThenSendsOnce(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, "ok", got[0].State)
 	assert.Equal(t, int64(5), *got[0].Size)
+	assert.Equal(t, int64(1_000_000), *got[0].Mtime, "milliseconds, as /api/fs/stat gives them")
 	assert.NotEmpty(t, got[0].Stamp)
 	assert.Empty(t, w.step(tick(now)))
 }
