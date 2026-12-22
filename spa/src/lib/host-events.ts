@@ -22,6 +22,7 @@ export interface HostEvent {
     | 'team.roster'
     | 'relay.fresh'
     | 'jobs.changed'
+    | 'fs.changed'
     | 'pool.changed'
     | 'quota.changed'
     | 'watch.changed'

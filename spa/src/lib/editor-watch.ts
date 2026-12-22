@@ -165,7 +165,7 @@ function parseFiles(value: string): WatchedFile[] | null {
 
 /** Handles `fs.changed`; false for any other event. */
 export function handleFsEvent(hostId: string, event: HostEvent): boolean {
-  if ((event.type as string) !== 'fs.changed') return false // shortcut: 'fs.changed' is not in HostEvent['type'] until the hook wires it
+  if (event.type !== 'fs.changed') return false
   const files = parseFiles(event.value)
   if (files) reconcileFiles(hostId, files)
   return true
