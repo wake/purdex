@@ -100,8 +100,13 @@ const hostWatch = (id: string): HostWatch => {
   return h
 }
 
+// The start that is running: nothing is sent outside one, and a reply that lands after its start stopped is dropped.
+let live: object | null = null
+
 /** One request per host at a time: a request replaces the whole list, so two in flight could land in the wrong order. */
 async function send(hostId: string, force: boolean): Promise<void> {
+  const me = live
+  if (!me) return
   const h = hostWatch(hostId)
   const paths = watchLists(useTabStore.getState()).get(hostId) ?? []
   forgetGone(hostId, paths)
@@ -116,6 +121,7 @@ async function send(hostId: string, force: boolean): Promise<void> {
   h.sent = sig
   try {
     const res = await backend.watch(leaderWindowId(), paths)
+    if (live !== me) return
     if (res === null) h.unsupported = true
     else {
       h.subscribed = paths.length > 0
@@ -136,6 +142,7 @@ function syncAll(force: boolean): void {
 
 /** Watches the tab store, renews every 30 seconds and when the window is shown again; the returned function undoes it all. */
 export function startEditorWatch(): () => void {
+  live = {}
   let queued = false
   const unsub = useTabStore.subscribe(() => {
     if (queued) return
@@ -146,7 +153,7 @@ export function startEditorWatch(): () => void {
   // A hidden window's timers can be held back past the 60 s lease: renew as soon as it is shown again.
   const shown = () => { if (document.visibilityState === 'visible') syncAll(true) }
   document.addEventListener('visibilitychange', shown)
-  return () => { unsub(); clearInterval(timer); document.removeEventListener('visibilitychange', shown); hosts.clear(); asked.clear() }
+  return () => { live = null; unsub(); clearInterval(timer); document.removeEventListener('visibilitychange', shown); hosts.clear(); asked.clear() }
 }
 
 /** The event connection to `hostId` opened (again): the daemon may have been upgraded or restarted. */

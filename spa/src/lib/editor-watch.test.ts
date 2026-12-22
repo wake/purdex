@@ -370,6 +370,28 @@ describe('the watch requests', () => {
     visibility.mockRestore()
   })
 
+  it('a tab change queued just before stopping sends nothing', async () => {
+    open(['h1', '/a'])
+    stop()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(watch).not.toHaveBeenCalled()
+  })
+
+  it('a request in flight when it stops is not followed by another, and its reply is not compared', async () => {
+    useEditorStore.getState().clearAllBuffers()
+    useEditorStore.getState().openBuffer('daemon:h1:/a', 'x', { language: 'plaintext' }, { size: 5, mtime: 1, stamp: 's1' })
+    let release: (v: ReturnType<typeof reply>) => void = () => {}
+    watch.mockImplementationOnce(() => new Promise((r) => { release = r }))
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(0)
+    editorWatchOpened('h1')
+    stop()
+    release(reply([changedA]))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(watch).toHaveBeenCalledTimes(1)
+    expect(reconcileWithDisk).not.toHaveBeenCalled()
+  })
+
   it('stopping removes the timer, the subscription and the visibility listener', async () => {
     stop()
     open(['h1', '/a'])

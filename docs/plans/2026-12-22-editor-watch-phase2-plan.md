@@ -110,7 +110,7 @@ type watchFile struct {
 依現場補的（2a 合併後）：
 
 - **分成兩張**，停在第一張不比現在差：**2b1**＝`fs-backend-daemon.ts` 的 `watch`、`editor-watch.ts`（清單、比對、時機與請求）與它們的測試，**不啟動、不接 WS**，所以行為不變；**2b2**＝`useMultiHostEventWs.ts`（`fs=v1`、分派、`onOpen`）、`main.tsx` 啟動、整合測試。
-- `editor-watch.ts` 的三個入口：`startEditorWatch()`（訂閱 tab store＋30 秒計時，回傳收掉用的函式）、`editorWatchOpened(hostId)`（WS 開了）、`handleFsEvent(hostId, event)`（`fs.changed` 回 true，寫法照 `lib/read-sync/ws.ts` 的 `handleReadsEvent`）。後端的能力判斷照 `supportsSafeWrite` 加一個 `supportsWatch`。
+- `editor-watch.ts` 的三個入口：`startEditorWatch()`（訂閱 tab store＋30 秒計時＋視窗顯示，回傳收掉用的函式；收掉之後，已經排進去或還在路上的不再送，晚到的回應也不拿來比對）、`editorWatchOpened(hostId)`（WS 開了）、`handleFsEvent(hostId, event)`（`fs.changed` 回 true，寫法照 `lib/read-sync/ws.ts` 的 `handleReadsEvent`）。後端的能力判斷照 `supportsSafeWrite` 加一個 `supportsWatch`。
 - `fs.changed` 要加進 `useMultiHostEventWs.ts` 裡「先確認這條連線還是這台主機現在的設定」的那一組事件：主機被移除或改指到別台時，舊連線上還沒收完的事件不能拿去對新主機的 buffer。
 - `lastStat` 是 `null` 的 buffer（還沒有基準）：`missing` 視為相同、`ok` 視為不同。
 - 清單裡的路徑要過與 daemon 相同的判斷（`validatePath` 且等於 `filepath.Clean` 的結果）：放進一條 daemon 會拒絕的，整份清單都會被 400。
