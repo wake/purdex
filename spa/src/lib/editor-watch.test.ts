@@ -260,6 +260,19 @@ describe('the watch requests', () => {
     expect(watch).toHaveBeenCalledTimes(2)
   })
 
+  it('a null that lands after the connection opened again is not the answer of the daemon behind it now', async () => {
+    let release: (v: null) => void = () => {}
+    watch.mockImplementationOnce(() => new Promise((r) => { release = r }))
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(0)
+    editorWatchOpened('h1') // the daemon restarted, perhaps upgraded, before the old one's answer landed
+    release(null)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(watch).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(watch).toHaveBeenCalledTimes(3)
+  })
+
   describe('an answer that lands after the host was pointed at another daemon is not that daemon\'s', () => {
     const pointAt = (ip: string) => useHostStore.setState({ hosts: { h1: { id: 'h1', name: 'H', ip, port: 7860, order: 0 } } })
     let release: (v: ReturnType<typeof reply> | null) => void
