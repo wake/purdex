@@ -2,7 +2,6 @@ package git
 
 import (
 	"context"
-	"errors"
 	"strconv"
 	"time"
 )
@@ -91,11 +90,7 @@ func (g ghRunner) feedback(ctx context.Context, ri remoteInfo, rv *Review) (*Fee
 			logs++
 			if lctx.Err() == nil {
 				if fc.Log, fc.LogTruncated, err = g.failedLog(lctx, ri.owner, ri.repo, job); err != nil {
-					if errors.Is(err, context.Canceled) && ctx.Err() == nil {
-						err = nil
-					} else {
-						return nil, err
-					}
+					return nil, err
 				}
 			}
 		}
