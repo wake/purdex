@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/wake/purdex/internal/devices"
+	"github.com/wake/purdex/internal/middleware"
 	"github.com/wake/purdex/internal/module/agent"
 )
 
@@ -95,7 +96,7 @@ func TestReview_ErrorsAreAnsweredAndCached(t *testing.T) {
 	}{
 		{"unauthenticated", step{code: 4, errOut: "FAKE-TOKEN-do-not-leak"}, 503, "cli_unauthenticated"},
 		{"rate limited", step{code: 1, errOut: "rate limit"}, 503, "rate_limited"},
-		{"timeout", step{raw: "/bin/sleep 5"}, 504, "provider_timeout"},
+		{"timeout", step{raw: "exec /bin/sleep 5"}, 504, "provider_timeout"},
 		{"failed", step{code: 1, errOut: "boom"}, 502, "provider_failed"},
 	}
 	for _, c := range cases {
@@ -144,6 +145,7 @@ func TestReview_AdminOnlyAndAddressingErrors(t *testing.T) {
 		"no mark (a ticket)": context.Background(),
 		"device":             devices.WithPrincipal(context.Background(), devices.Principal{ID: "d_aaaaaaaaaaaa"}),
 		"device with admin":  devices.WithAdmin(devices.WithPrincipal(context.Background(), devices.Principal{ID: "d_aaaaaaaaaaaa"})),
+		"another host":       middleware.WithPrincipal(devices.WithAdmin(context.Background()), middleware.Principal{Kind: middleware.PrincipalHost}),
 	} {
 		rec := m.do(ctx, reviewURL)
 		assert.Equal(t, 403, rec.Code, name)

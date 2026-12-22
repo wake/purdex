@@ -70,7 +70,7 @@ func (m *Module) review(ctx context.Context, cwd string) (*Review, error) {
 		}
 		e = &reviewEntry{done: make(chan struct{})}
 		m.reviews[key] = e
-		go m.runReview(key, e, ri)
+		go m.runReview(e, ri)
 	}
 	m.mu.Unlock()
 	select {
@@ -106,7 +106,7 @@ func (m *Module) evictOne() bool {
 }
 
 // runReview runs gh on its own context: a caller that goes away does not fail the others waiting on the same entry.
-func (m *Module) runReview(key string, e *reviewEntry, ri remoteInfo) {
+func (m *Module) runReview(e *reviewEntry, ri remoteInfo) {
 	defer close(e.done)
 	t := time.NewTimer(m.ghWait)
 	defer t.Stop()
@@ -120,14 +120,12 @@ func (m *Module) runReview(key string, e *reviewEntry, ri remoteInfo) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := m.now()
-	switch {
-	case errors.Is(e.err, errBusy): // not a verdict about the branch: the next ask tries again
-		delete(m.reviews, key)
-	default:
-		e.expires = now.Add(reviewTTL)
-		if errors.Is(e.err, errRateLimited) {
-			m.limitedUntil = now.Add(rateBackoff)
-		}
+	if errors.Is(e.err, errBusy) { // not a verdict about the branch: left already expired, so the next ask tries again
+		return
+	}
+	e.expires = now.Add(reviewTTL)
+	if errors.Is(e.err, errRateLimited) {
+		m.limitedUntil = now.Add(rateBackoff)
 	}
 }
 
