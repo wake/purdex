@@ -5,9 +5,11 @@ import { reconcileWithDisk } from './editor-reconcile'
 import { sameDisk } from './guarded-write'
 import { getFsBackend, supportsWatch, type FileMeta, type WatchedFile } from './fs-backend'
 import { leaderWindowId } from './profile/leader'
+import { connectionKey } from './host-connection-key'
 import type { HostEvent } from './host-events'
 import { useTabStore } from '../stores/useTabStore'
 import { useEditorStore } from '../stores/useEditorStore'
+import { useHostStore } from '../stores/useHostStore'
 import type { Tab } from '../types/tab'
 
 export const MAX_WATCH_PATHS = 200
@@ -92,12 +94,19 @@ interface HostWatch {
   inFlight: boolean
   again: boolean
   unsupported: boolean // 404: an older daemon, until its connection opens again
+  opens: number // times its connection opened: with `daemonOf`, which daemon an answer is from
 }
 const hosts = new Map<string, HostWatch>()
 const hostWatch = (id: string): HostWatch => {
   let h = hosts.get(id)
-  if (!h) hosts.set(id, (h = { sent: null, subscribed: false, inFlight: false, again: false, unsupported: false }))
+  if (!h) hosts.set(id, (h = { sent: null, subscribed: false, inFlight: false, again: false, unsupported: false, opens: 0 }))
   return h
+}
+
+/** Which daemon the host points at (as `lib/watch/launch.ts`): an answer counts only for the one it was asked of. */
+const daemonOf = (hostId: string): string | null => {
+  const host = useHostStore.getState().hosts[hostId]
+  return host ? connectionKey(host) : null
 }
 
 // The start that is running: nothing is sent outside one, and a reply that lands after its start stopped is dropped.
@@ -117,12 +126,16 @@ async function send(hostId: string, force: boolean): Promise<void> {
   if ((!paths.length && !h.subscribed) || (!force && sig === h.sent)) return
   const backend = getFsBackend({ type: 'daemon', hostId })
   if (!supportsWatch(backend)) return
+  const from = () => `${h.opens} ${daemonOf(hostId)}`
+  const at = from()
   h.inFlight = true
   h.sent = sig
   try {
     const res = await backend.watch(leaderWindowId(), paths)
     if (live !== me) return
-    if (res === null) h.unsupported = true
+    // The connection opened again (a restart, an upgrade) or the host points elsewhere: not the answer of the daemon there now.
+    if (from() !== at) h.sent = null
+    else if (res === null) h.unsupported = true
     else {
       h.subscribed = paths.length > 0
       reconcileFiles(hostId, res.files)
@@ -159,7 +172,9 @@ export function startEditorWatch(): () => void {
 /** The event connection to `hostId` opened (again): the daemon may have been upgraded or restarted. */
 export function editorWatchOpened(hostId: string): void {
   forgetHost(hostId)
-  hostWatch(hostId).unsupported = false
+  const h = hostWatch(hostId)
+  h.unsupported = false
+  h.opens++
   void send(hostId, true)
 }
 

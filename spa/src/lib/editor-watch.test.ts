@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { watchLists, isCleanAbsolute, reconcileFiles, forgetHost, forgetGone, startEditorWatch, editorWatchOpened, handleFsEvent, MAX_WATCH_PATHS } from './editor-watch'
 import { reconcileWithDisk } from './editor-reconcile'
 import { useEditorStore } from '../stores/useEditorStore'
+import { useHostStore } from '../stores/useHostStore'
 import type { WatchedFile } from './fs-backend'
 import { useTabStore } from '../stores/useTabStore'
 import type { HostEvent } from './host-events'
@@ -259,6 +260,49 @@ describe('the watch requests', () => {
     expect(watch).toHaveBeenCalledTimes(2)
   })
 
+  it('a null that lands after the connection opened again is not the answer of the daemon behind it now', async () => {
+    let release: (v: null) => void = () => {}
+    watch.mockImplementationOnce(() => new Promise((r) => { release = r }))
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(0)
+    editorWatchOpened('h1') // the daemon restarted, perhaps upgraded, before the old one's answer landed
+    release(null)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(watch).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(watch).toHaveBeenCalledTimes(3)
+  })
+
+  describe('an answer that lands after the host was pointed at another daemon is not that daemon\'s', () => {
+    const pointAt = (ip: string) => useHostStore.setState({ hosts: { h1: { id: 'h1', name: 'H', ip, port: 7860, order: 0 } } })
+    let release: (v: ReturnType<typeof reply> | null) => void
+    beforeEach(async () => {
+      pointAt('1.1.1.1')
+      useEditorStore.getState().clearAllBuffers()
+      useEditorStore.getState().openBuffer('daemon:h1:/a', 'x', { language: 'plaintext' }, { size: 5, mtime: 1, stamp: 's1' })
+      watch.mockImplementationOnce(() => new Promise((r) => { release = r }))
+      open(['h1', '/a'])
+      await vi.advanceTimersByTimeAsync(0)
+      pointAt('2.2.2.2')
+    })
+    afterEach(() => useHostStore.setState({ hosts: {} }))
+
+    it('a null does not stop the sends', async () => {
+      release(null)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(watch).toHaveBeenCalledTimes(2)
+    })
+
+    it('its files are not compared, and the list does not count as sent', async () => {
+      release(reply([changedA]))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reconcileWithDisk).not.toHaveBeenCalled()
+      useTabStore.setState({ activeTabId: 't0' }) // the same list
+      await vi.advanceTimersByTimeAsync(0)
+      expect(sent()).toEqual([['win-1', ['/a']], ['win-1', ['/a']]])
+    })
+  })
+
   it('a refused or failed request is quiet and the next round sends again', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
     watch.mockRejectedValueOnce(Object.assign(new Error('full'), { status: 429 }))
@@ -308,6 +352,17 @@ describe('the watch requests', () => {
     open(['h1', '/a'])
     await vi.advanceTimersByTimeAsync(0)
     editorWatchOpened('h1')
+    release(reply())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent()).toEqual([['win-1', ['/a']], ['win-1', ['/a']]])
+  })
+
+  it('a renewal that came due while a request was in flight is sent once it lands', async () => {
+    let release: (v: ReturnType<typeof reply>) => void = () => {}
+    watch.mockImplementationOnce(() => new Promise((r) => { release = r }))
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(watch).toHaveBeenCalledTimes(1)
     release(reply())
     await vi.advanceTimersByTimeAsync(0)
     expect(sent()).toEqual([['win-1', ['/a']], ['win-1', ['/a']]])
@@ -384,7 +439,8 @@ describe('the watch requests', () => {
     watch.mockImplementationOnce(() => new Promise((r) => { release = r }))
     open(['h1', '/a'])
     await vi.advanceTimersByTimeAsync(0)
-    editorWatchOpened('h1')
+    open(['h1', '/a'], ['h1', '/b']) // something to send once it lands
+    await vi.advanceTimersByTimeAsync(0)
     stop()
     release(reply([changedA]))
     await vi.advanceTimersByTimeAsync(0)
