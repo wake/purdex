@@ -53,7 +53,7 @@ type watchClient struct {
 	expires time.Time
 }
 
-// watcher polls the paths clients ask for. Pure state machine: set and step take the time, stat is a field.
+// watcher polls the paths clients ask for. Pure state machine: set, look and apply take the time, stat is a field.
 type watcher struct {
 	mu      sync.Mutex
 	clients map[string]*watchClient
@@ -161,34 +161,44 @@ func (w *watcher) set(client string, paths []string, now time.Time) ([]watchFile
 	return files, nil
 }
 
-// step is one period: it returns the files to announce, sorted by path. stat runs outside the lock.
-func (w *watcher) step(now time.Time) []watchFile {
+// looked is one path's stat, with the entry it was taken for.
+type looked struct {
+	path  string
+	ps    *pathWatch
+	state *diskState
+}
+
+// look is the first half of a period: who is still watched, then one stat each, outside the lock.
+func (w *watcher) look(now time.Time) []looked {
 	w.mu.Lock()
 	w.dropExpired(now)
 	w.prune()
-	todo := make([]string, 0, len(w.paths))
-	for p := range w.paths {
-		todo = append(todo, p)
+	looks := make([]looked, 0, len(w.paths))
+	for p, ps := range w.paths {
+		looks = append(looks, looked{path: p, ps: ps})
 	}
 	w.mu.Unlock()
-
-	looks := make(map[string]*diskState, len(todo))
-	for _, p := range todo {
-		looks[p] = statState(w.stat, p)
+	for i := range looks {
+		looks[i].state = statState(w.stat, looks[i].path)
 	}
+	return looks
+}
 
+// apply is the second half: it returns the files to announce, sorted by path. now is when the looks came back, so a
+// stat that hung does not eat into the 5 s.
+func (w *watcher) apply(looks []looked, now time.Time) []watchFile {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	var out []watchFile
-	for p, look := range looks {
-		ps := w.paths[p]
-		if ps == nil {
+	for _, l := range looks {
+		ps := l.ps
+		if w.paths[l.path] != ps { // dropped meanwhile; one dropped and watched again starts over
 			continue
 		}
-		if ps.seen.same(look) {
+		if ps.seen.same(l.state) {
 			ps.stable = true
 		} else {
-			ps.seen, ps.stable = look, false
+			ps.seen, ps.stable = l.state, false
 		}
 		// Changed and changed back is not waiting, so the 5 s cap only counts a real difference.
 		differs := !ps.seen.same(ps.confirmed)
@@ -199,7 +209,7 @@ func (w *watcher) step(now time.Time) []watchFile {
 		}
 		if (ps.stable && (differs || ps.owed)) || (differs && now.Sub(ps.pendingSince) >= watchMaxSettle) {
 			ps.confirmed, ps.owed, ps.pendingSince = ps.seen, false, time.Time{}
-			out = append(out, ps.seen.file(p))
+			out = append(out, ps.seen.file(l.path))
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })

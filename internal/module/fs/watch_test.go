@@ -83,6 +83,9 @@ func testWatcher(t *testing.T) (*watcher, *fakeDisk, *time.Time) {
 
 func tick(now *time.Time) time.Time { *now = now.Add(500 * time.Millisecond); return *now }
 
+// step is one period whose looks come back at once.
+func (w *watcher) step(now time.Time) []watchFile { return w.apply(w.look(now), now) }
+
 func states(fs []watchFile) []string {
 	var out []string
 	for _, f := range fs {
@@ -326,4 +329,33 @@ func TestWatch_RevertThenNewStateNeedsTwoLooks(t *testing.T) {
 	got := w.step(tick(now))
 	require.Len(t, got, 1)
 	assert.Equal(t, int64(3), *got[0].Size)
+}
+
+func TestWatch_ASlowLookDoesNotEatTheFiveSeconds(t *testing.T) {
+	w, d, now := testWatcher(t)
+	d.put("/a", 1)
+	w.set("c1", []string{"/a"}, *now)
+	w.step(tick(now))
+	w.step(tick(now)) // confirmed at size 1
+	d.put("/a", 2)
+	looks := w.look(tick(now))
+	*now = now.Add(6 * time.Second) // the stat hung
+	assert.Empty(t, w.apply(looks, *now))
+	d.put("/a", 3)
+	assert.Empty(t, w.step(tick(now)), "seen once, half a second after the difference was first known")
+	got := w.step(tick(now))
+	require.Len(t, got, 1)
+	assert.Equal(t, int64(3), *got[0].Size)
+}
+
+func TestWatch_ALookFromBeforeAPathWasDroppedIsNotItsFirstLook(t *testing.T) {
+	w, d, now := testWatcher(t)
+	d.put("/a", 1)
+	w.set("c1", []string{"/a"}, *now)
+	looks := w.look(tick(now))
+	w.set("c1", nil, *now)
+	w.set("c2", []string{"/a"}, *now) // watched again while the stat was out
+	assert.Empty(t, w.apply(looks, *now))
+	assert.Empty(t, w.step(tick(now)), "the first look since it is watched again")
+	require.Len(t, w.step(tick(now)), 1)
 }
