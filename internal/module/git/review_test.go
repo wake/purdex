@@ -213,7 +213,7 @@ func TestReview_ConcurrentAsksRunOnceAndSurviveACallerLeaving(t *testing.T) {
 	assert.Equal(t, 1, execs(t, ghDir))
 }
 
-func TestReview_ARunningLookupIsNotEvicted(t *testing.T) {
+func TestReview_AFullCacheOfRunningLookupsIsBusy(t *testing.T) {
 	blocked, fifo := blockingGH(t)
 	m, d, ghDir, _ := reviewModule(t, blocked, okPR(2))
 	m.reviewMax = 1
@@ -221,12 +221,30 @@ func TestReview_ARunningLookupIsNotEvicted(t *testing.T) {
 	go func() { first <- asAdmin(m, context.Background()) }()
 	waitStarted(t, ghDir)
 	gitIn(t, d, "checkout", "-q", "-b", "b2")
-	require.Equal(t, 200, asAdmin(m, context.Background()).Code, "the cache is full of a lookup that still runs: it stays, and this one is added")
+	assert.Equal(t, "busy", errCode(t, asAdmin(m, context.Background())), "nothing to evict: the running lookup stays and no other is added")
 	gitIn(t, d, "checkout", "-q", "main")
 	release(t, fifo)
 	require.Equal(t, 200, (<-first).Code)
 	assert.Equal(t, 200, asAdmin(m, context.Background()).Code)
-	assert.Equal(t, 2, execs(t, ghDir), "the first branch was not asked a second time")
+	assert.Equal(t, 1, execs(t, ghDir), "the first branch was not asked a second time, the other not at all")
+}
+
+func TestReview_ALookupThatWaitedForASlotDoesNotRunOnceTheLimitIsOn(t *testing.T) {
+	limited, fifo := blockingGH(t)
+	limited.raw, limited.errOut, limited.code = "read x < "+fifo, "API rate limit exceeded", 1
+	m, d, ghDir, _ := reviewModule(t, limited, okPR(2))
+	m.ghSem <- struct{}{} // one slot left
+	first := make(chan *httptest.ResponseRecorder)
+	go func() { first <- asAdmin(m, context.Background()) }()
+	waitStarted(t, ghDir)
+	gitIn(t, d, "checkout", "-q", "-b", "b2")
+	second := make(chan *httptest.ResponseRecorder)
+	go func() { second <- asAdmin(m, context.Background()) }()
+	require.Eventually(t, func() bool { m.mu.Lock(); defer m.mu.Unlock(); return len(m.reviews) == 2 }, 10*time.Second, 5*time.Millisecond, "the second is in, waiting for the slot")
+	release(t, fifo)
+	assert.Equal(t, "rate_limited", errCode(t, <-first))
+	assert.Equal(t, "rate_limited", errCode(t, <-second))
+	assert.Equal(t, 1, execs(t, ghDir), "the one that waited did not ask gh")
 }
 
 func TestReview_AnotherRepoOnTheSameBranchIsAnotherLookup(t *testing.T) {

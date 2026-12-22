@@ -110,6 +110,11 @@ spec：`docs/specs/2026-12-21-git-change-review-spec.md` §6（這份 plan 同�
 - stderr 有 `abuse detection` 也算 `rate_limited`（GitHub 舊版的次級限流訊息；新版的 `secondary rate limit` 本來就含 `rate limit`）。
 - checks 去重的鍵多一個種類：同名的 `StatusContext` 與 app 貼的 `CheckRun`（沒有 workflow）是兩個 check。開始時間用時間比，不用字串比。
 
+## 依 review 補的（5a 第二張）
+
+- 查詢排到 `gh` 名額之後、執行之前再看一次限流：在它等名額的期間別的查詢被限流時，它不執行 `gh`，直接回 `rate_limited`。
+- 快取滿了而且每一筆都還在跑時，新的鍵不加進去，回 `busy`：64 筆的上限在任何時候都成立，等名額的 goroutine 也跟著有上限。
+
 ## 不做
 
 - 自己呼叫 GitHub API、自己存權杖、Webhook。

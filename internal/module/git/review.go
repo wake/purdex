@@ -66,7 +66,11 @@ func (m *Module) review(ctx context.Context, cwd string) (*Review, error) {
 			m.mu.Unlock()
 			return nil, errRateLimited
 		}
-		for len(m.reviews) >= m.reviewMax && m.evictOne() {
+		for len(m.reviews) >= m.reviewMax {
+			if !m.evictOne() { // every one of them still runs
+				m.mu.Unlock()
+				return nil, errBusy
+			}
 		}
 		e = &reviewEntry{done: make(chan struct{})}
 		m.reviews[key] = e
@@ -113,7 +117,14 @@ func (m *Module) runReview(e *reviewEntry, ri remoteInfo) {
 	select {
 	case m.ghSem <- struct{}{}:
 		defer func() { <-m.ghSem }()
-		e.res, e.err = m.gh.review(context.Background(), ri.owner, ri.repo, ri.branch)
+		m.mu.Lock()
+		limited := m.now().Before(m.limitedUntil) // the limit may have come while this one waited for its slot
+		m.mu.Unlock()
+		if limited {
+			e.err = errRateLimited
+		} else {
+			e.res, e.err = m.gh.review(context.Background(), ri.owner, ri.repo, ri.branch)
+		}
 	case <-t.C:
 		e.err = errBusy
 	}
