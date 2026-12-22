@@ -17,12 +17,15 @@ const S1 = status('1')
 const mount = (p: Partial<P> = {}, key = KEY) => renderHook((props: P & { key?: string }) => useGitReview({ key: props.key ?? key, hostId: 'h', sessionId: 's', visible: props.visible, status: props.status }), { initialProps: { visible: true, status: S1, ...p } as P & { key?: string } })
 const setCaps = (caps: string[] | undefined) => useNexHostStore.setState({ byHost: { h: { daemonCapabilities: caps } } } as never)
 const signals: AbortSignal[] = []
+// a hook that asks on its own answer would never settle: it fails here instead of running the worker out of memory
+const answers = (pending: number) => fetchMock.mockImplementation((_h, _s, signal) => { if (signals.push(signal) > 50) throw new Error('runaway'); return Promise.resolve(review(pending)) })
 
 beforeEach(() => {
   vi.useFakeTimers()
   clearAllReviews(); signals.length = 0
   setCaps(['git.review.v1'])
-  fetchMock.mockReset().mockImplementation((_h, _s, signal) => { signals.push(signal); return Promise.resolve(review(0)) })
+  fetchMock.mockReset()
+  answers(0)
 })
 afterEach(() => vi.useRealTimers())
 
@@ -91,7 +94,7 @@ describe('useGitReview', () => {
   })
 
   it('asks again after REVIEW_POLL_MS while checks are pending, and keeps going', async () => {
-    fetchMock.mockImplementation(() => Promise.resolve(review(2)))
+    answers(2)
     mount()
     await settle()
     expect(fetchMock).toHaveBeenCalledTimes(1)
@@ -117,7 +120,7 @@ describe('useGitReview', () => {
   })
 
   it('the timer does not fire after it goes to the back, nor after unmount', async () => {
-    fetchMock.mockImplementation(() => Promise.resolve(review(1)))
+    answers(1)
     const a = mount()
     await settle()
     a.rerender({ visible: false, status: S1 })
