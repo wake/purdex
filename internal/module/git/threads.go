@@ -18,7 +18,7 @@ const (
 )
 
 // threadsQuery is the one gh api call of this module: read-only, a constant, its values passed as variables.
-const threadsQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved isOutdated path line originalLine comments(first:3){totalCount nodes{author{login} body url}}}}}}}`
+const threadsQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(last:100){nodes{isResolved isOutdated path line originalLine comments(first:3){totalCount nodes{isMinimized author{login} body url}}}}}}}`
 
 // Thread is an unresolved review conversation on a line of the diff; Line is the original line when the code moved on (Outdated).
 type Thread struct {
@@ -51,7 +51,8 @@ type rawThreads struct {
 						Comments     struct {
 							TotalCount int `json:"totalCount"`
 							Nodes      []struct {
-								Author *struct {
+								IsMinimized bool `json:"isMinimized"`
+								Author      *struct {
 									Login string `json:"login"`
 								} `json:"author"`
 								Body string `json:"body"`
@@ -65,8 +66,8 @@ type rawThreads struct {
 	} `json:"data"`
 }
 
-// threads lists the unresolved review threads of a pull request (the first 100 it has), current ones before outdated ones; omitted
-// is how many past maxThreads were left out. Every string is external text and is cleaned here.
+// threads lists the unresolved review threads of a pull request (of the newest 100 it has), current ones before outdated ones;
+// omitted is how many past maxThreads were left out. Every string is external text and is cleaned here.
 func (g ghRunner) threads(ctx context.Context, owner, repo string, number int) ([]Thread, int, error) {
 	out, err := g.run(ctx, "gh.threads", []string{"api", "graphql", "-f", "query=" + threadsQuery, "-f", "owner=" + owner, "-f", "name=" + repo, "-F", "number=" + strconv.Itoa(number)})
 	if err != nil {
@@ -94,12 +95,18 @@ func (g ghRunner) threads(ctx context.Context, owner, repo string, number int) (
 			if i == 0 {
 				t.URL = cleanURL(c.URL)
 			}
+			if c.IsMinimized { // hidden on the page (spam, abuse, off-topic): not something a reviewer is asking for
+				continue
+			}
 			var cc Comment
 			if c.Author != nil {
 				cc.Author, _ = clean(c.Author.Login, maxAuthor, 1)
 			}
 			cc.Body, cc.Truncated = clean(c.Body, maxBody, maxBodyLines)
 			t.Comments = append(t.Comments, cc)
+		}
+		if len(t.Comments) == 0 {
+			continue
 		}
 		t.CommentsOmitted = max(0, n.Comments.TotalCount-len(t.Comments))
 		all = append(all, t)

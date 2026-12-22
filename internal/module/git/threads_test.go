@@ -79,6 +79,24 @@ func TestGH_Threads(t *testing.T) {
 		assert.Equal(t, 2, got[0].CommentsOmitted)
 		assert.Equal(t, "https://github.com/o/r/pull/12#discussion_r1", got[0].URL)
 	})
+	t.Run("a comment hidden on the page is left out, and a thread with nothing left is not listed", func(t *testing.T) {
+		hidden := func(n int) map[string]any {
+			c := one(n)
+			c["isMinimized"] = true
+			return c
+		}
+		got, omitted, err := threadsOf(t, threadsJSON(
+			node(false, false, "spam.go", 1, 1, 2, hidden(1), hidden(2)),
+			node(false, false, "a.go", 1, 1, 4, hidden(3), one(4), one(5)),
+		))
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Zero(t, omitted)
+		assert.Equal(t, "a.go", got[0].Path)
+		assert.Equal(t, []Comment{{Author: "alice", Body: "c4"}, {Author: "alice", Body: "c5"}}, got[0].Comments)
+		assert.Equal(t, 2, got[0].CommentsOmitted, "what is not listed, hidden ones too")
+		assert.Equal(t, "https://github.com/o/r/pull/12#discussion_r3", got[0].URL, "the thread's link is still its first comment")
+	})
 	t.Run("a long path and a long author", func(t *testing.T) {
 		got, _, err := threadsOf(t, threadsJSON(node(false, false, strings.Repeat("世", 200), 1, 1, 1, cmt(strings.Repeat("é", 100), "hi", ""))))
 		require.NoError(t, err)
@@ -146,6 +164,8 @@ func TestGH_ThreadsArguments(t *testing.T) {
 	require.Len(t, args, 10)
 	assert.Equal(t, []string{"api", "graphql", "-f"}, args[:3])
 	assert.Equal(t, "query="+threadsQuery, args[3])
+	assert.Contains(t, threadsQuery, "reviewThreads(last:100)", "past 100 threads it is the newest that count")
+	assert.Contains(t, threadsQuery, "nodes{isMinimized ")
 	assert.Equal(t, []string{"-f", "owner=o", "-f", "name=r", "-F", "number=12"}, args[4:])
 	assert.NotContains(t, args, "-X")
 	assert.NotContains(t, threadsQuery, "mutation")

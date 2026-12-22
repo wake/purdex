@@ -70,7 +70,7 @@ spec：`docs/specs/2026-12-21-git-change-review-spec.md` §6「第 6 期，送�
 
 - 沒有 PR、detached：`"pr": null`，`checks` 與 `threads` 是空陣列。PR 不是 open 的照樣回（合併後也可能想看留言）。
 - `checks`：失敗的，最多 10 個，照 5a 的 `failing` 順序；超過的數量在 `checks_omitted`。`name` 最多 200 bytes、單行。前 3 個有 Actions job 的才抓 log；`log` 最多 30 行、2,500 bytes，是以最後一個 `##[error]` 結尾的那幾行（沒有標記就是最後 30 行），每行去掉 job、step、時間戳。抓不到（不是 Actions、log 過期、逾時、輸出超過上限）是空字串，不讓整個請求失敗。抓 log 的部分合計最多 20 秒，超過的不抓。
-- `threads`：未解決的，最多 20 串；先排沒過時的，再排過時的，各自照 `gh` 回的順序。`path` 最多 300 bytes、單行。`line` 過時的用 `originalLine`，都沒有是 0。每串最多前 3 則留言，每則 `author` 最多 80 bytes、單行，`body` 最多 800 bytes、15 行；其餘的數量在 `comments_omitted`。只看前 100 串（一次查詢的上限）。
+- `threads`：未解決的，最多 20 串；先排沒過時的，再排過時的，各自照 `gh` 回的順序。`path` 最多 300 bytes、單行。`line` 過時的用 `originalLine`，都沒有是 0。每串最多前 3 則留言，每則 `author` 最多 80 bytes、單行，`body` 最多 800 bytes、15 行；在頁面上被隱藏的留言（垃圾訊息、離題等）不列，一則都不剩的串不列；沒列出的數量在 `comments_omitted`。只看最新的 100 串（一次查詢的上限）。
 - 連結不是 `https://` 的、超過 300 bytes 的、清理後與原本不同的，都給空字串。
 - 錯誤碼與 5a 相同：`cli_missing`、`cli_unauthenticated`、`rate_limited`、`busy`、`remote_unsupported`、`provider_timeout`、`provider_failed`、`forbidden`。找 PR 或查留言失敗，整個請求失敗；被限流或沒登入時抓 log 也讓整個請求失敗（並開始暫停）。
 - 一個項目（一個 check 或一串留言）組成文字後要放得進一則 4,000 bytes 的訊息。daemon 的欄位上限讓最壞情形落在 3,400 bytes 以內（check：200＋300＋2,500＋30 行的引用符號；留言串：300＋300＋3×(80＋800＋15 行的引用符號)），留 600 bytes 給開頭、次序與結尾的文字。**真正的保證在 App 組文字的地方**（Task 5）：組好的一項超過 3,400 bytes 就從引用內容的尾端截掉並標記，測試用最壞的輸入直接量每一則送出的訊息。
@@ -146,7 +146,7 @@ https://github.com/o/r/pull/12#discussion_r1
 ## 已知限制
 
 - 只有 GitHub Actions 的 check 有 log；log 過期（90 天）或超過 8 MB 時沒有片段。
-- 只抓前 3 個失敗 check 的 log；只看前 100 串留言。
+- 只抓前 3 個失敗 check 的 log；只看最新的 100 串留言。
 - 不能挑選要送哪幾項：全部送或不送。
 - 一般的 PR 留言（不在程式碼行上的）與 review 的總評不送，只送行上的留言串。
 - 預覽的內容不是即時的：60 秒內重開是同一份。
