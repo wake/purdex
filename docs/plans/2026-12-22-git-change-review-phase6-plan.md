@@ -78,7 +78,7 @@ spec：`docs/specs/2026-12-21-git-change-review-spec.md` §6「第 6 期，送�
 ## Task 1：`ghRunner.run` 與清理函式（6a）
 
 - 抽出 `run(ctx, tag, args) (stdout []byte, err error)`：`look`、`paused`、逾時、`execCapped`、失敗分類、log 一行（只有分類與結束碼）。`list` 改用它，行為不變（既有測試全綠）。
-- `clean(s string, maxBytes, maxLines int) (string, bool)`：合法 UTF-8、拿掉 `ESC [ … 字母` 與 `ESC ] … BEL` 序列、其餘控制字元（含 DEL 與 C1）拿掉、看不見卻會改變顯示的字元拿掉（與送出前 `sanitizePrompt` 拿掉的同一組：文字方向控制、方向標記、零寬空白、word joiner、BOM；另加 tag 字元。ZWJ／ZWNJ 留著，表情符號與幾種文字需要）、Tab 換空白、`\r\n` 與 U+2028／U+2029 變 `\n`；`maxLines` 是 1 時換行也拿掉；截在字元邊界，回傳有沒有截斷。
+- `clean(s string, maxBytes, maxLines int) (string, bool)`：合法 UTF-8、拿掉 `ESC [ … 字母` 與 `ESC ] … BEL` 序列、其餘控制字元（含 DEL 與 C1）拿掉、Unicode 的 format 字元拿掉（文字方向控制、方向標記、零寬空白、word joiner、BOM、tag 字元、看不見的運算符號等；涵蓋送出前 `sanitizePrompt` 拿掉的那一組。只有 ZWJ／ZWNJ 留著，表情符號與幾種文字需要）、Tab 換空白、`\r\n` 與 U+2028／U+2029 變 `\n`；`maxLines` 是 1 時換行也拿掉；截在字元邊界，回傳有沒有截斷。
 - `cleanURL(s string) string`：`https://` 開頭、不超過 300 bytes、清理後不變才留，否則空字串。
 
 測試：`list` 的既有測試不改；`clean` 表格測試（ANSI 顏色、OSC、`\x1b[201~`、NUL、壞的 UTF-8、多位元組截斷邊界、行數上限、單行欄位裡的換行）；`cleanURL`（`http://`、`javascript:`、帶控制字元、過長）。
@@ -149,7 +149,7 @@ R1 與攻擊輪沒有 finding。之後自己補的兩處、與 critic 對它們�
 
 - 留言串改查最新的 100 串（原本是最舊的 100 串）。critic 同意。
 - 在頁面上被隱藏的留言不列。critic 有證據反對第一版：只查前 3 則，三則都被隱藏時整串消失，後面沒被隱藏的留言就看不到。改成查前 10 則、取沒被隱藏的前 3 則；10 則全被隱藏而後面還有留言時，這一串照樣列出（沒有引用內容，只有位置、連結與沒列出的數量）。
-- 清理多拿掉看不見的字元。critic 對第一版（整個 Unicode format 類別）有疑慮：會拆開用 ZWJ 組合的表情符號、弄壞需要 ZWNJ 的文字。改成與送出前 `sanitizePrompt`（`internal/module/conversation/submit.go:hidden`）相同的那一組，另加 tag 字元（畫面上看不見，模型卻讀得到，那一組沒有）。這樣預覽看到的就是送出去的。
+- 清理多拿掉看不見的字元。critic 對第一版（整個 Unicode format 類別）有疑慮：會拆開用 ZWJ 組合的表情符號、弄壞需要 ZWNJ 的文字。第二版縮成與送出前 `sanitizePrompt`（`internal/module/conversation/submit.go:hidden`）相同的那一組加上 tag 字元；增量複審（P2）指出這樣又放過其他看不見的 format 字元（U+2061–2064、U+00AD 等）。定案：整個 format 類別都拿掉，只留 ZWJ 與 ZWNJ。它涵蓋送出前會拿掉的那一組，所以預覽看到的就是送出去的；代價是少數看得見的 format 字元（阿拉伯文的數字記號等）也會不見。
 
 ## 已知限制
 

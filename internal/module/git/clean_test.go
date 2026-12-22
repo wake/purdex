@@ -28,6 +28,7 @@ func TestClean(t *testing.T) {
 		{"bidi override and zero width: what is shown must be what is read", "a\u202egnp.exe\u202c\u200bb\ufeff\u2066c\u2069", 100, 1, "agnp.exeb" + "c", false},
 		{"direction marks", "a\u200eb\u200fc\u061cd\u2060e", 100, 1, "abcde", false},
 		{"the joiners stay: emoji sequences and several scripts need them", "\U0001F468\u200d\U0001F469 \u0645\u06cc\u200c\u062e", 100, 1, "\U0001F468\u200d\U0001F469 \u0645\u06cc\u200c\u062e", false},
+		{"every other format character: invisible operators, soft hyphen, musical controls", "a\u2061b\u2064c\u00add\U0001D173e", 100, 1, "abcde", false},
 		{"tag characters: invisible, and ASCII to a model", "ok\U000E0001\U000E0069\U000E0067\U000E007F", 100, 1, "ok", false},
 		{"line and paragraph separators are newlines", "a\u2028b\u2029c", 100, 5, "a\nb\nc", false},
 		{"line separators count against the line limit", "1\u20282\u20293", 100, 2, "1\n2", true},
