@@ -98,16 +98,23 @@ type watchFile struct {
 新檔 `spa/src/lib/editor-watch.ts` 與測試；改 `hooks/useMultiHostEventWs.ts`（加 `fs=v1`、分派 `fs.changed`、`onOpen` 通知）、`lib/fs-backend-daemon.ts`（`watch(client, paths)`，404 時回 null）、`main.tsx`（啟動，放在草稿啟動的旁邊）。
 
 - **清單**（每台主機一份）：所有分頁的 layout 裡 `kind === 'editor'`、`source.type === 'daemon'`、`hostId` 是這台的窗格；目前分頁的排前面，去重，最多 200 條；不是整理過的絕對路徑的不放進去（那個檔靠分頁啟用時的檢查）。
-- **什麼時候送**：清單內容變了（tab store 的訂閱，同一輪事件迴圈合成一次）、每 30 秒、這台主機的 WS 開了。清單是空的就不送；從有變成沒有時送一次空陣列取消。`client` 用 `leaderWindowId()`。
-- **一台主機同時只有一個請求在路上**：請求是「整份取代」，兩個同時在路上時先送的可能後到、把新的清單蓋掉。所以在路上時又有觸發，只記一個「還要再送」；回來之後用**當下**的清單再送一次。
+- **什麼時候送**：清單內容變了（tab store 的訂閱，同一輪事件迴圈合成一次）、每 30 秒、這台主機的 WS 開了、**視窗從隱藏變回顯示**（背景視窗的計時器會被瀏覽器放慢，30 秒的續訂可能拖過 60 秒的租約，而 WS 沒斷就不會有「WS 開了」那一次）。清單是空的就不送；從有變成沒有時送一次空陣列取消。`client` 用 `leaderWindowId()`。
+- **一台主機同時只有一個請求在路上**：請求是「整份取代」，兩個同時在路上時先送的可能後到、把新的清單蓋掉。所以在路上時又有觸發，只記一個「還要再送」；回來之後用**當下**的清單再送一次。**「在路上」的判斷排在「空清單不送」之前**：第一個請求還沒回來時還不算訂到，這時最後一個檔關掉，要等它回來再決定——成功就補送空陣列取消，失敗就不必送。
 - **比對**：回應與 `fs.changed` 的每個檔案，`settling`、`error` 略過；其餘跟這個 buffer「已經知道的磁碟狀態」比：衝突是 `deleted` → 已知是 missing；衝突是 `changed` → `conflict.meta`；否則 `lastStat`。比法用 `lib/guarded-write.ts` 的 `sameDisk`（`reconcileCore` 第 1、3 步用的同一個），不自己寫另一套。不同才 `reconcileWithDisk(key, source, filePath)`。buffer 不存在（還在載入）或唯讀的不處理。
-- **同一個磁碟狀態只叫一次**：每個 key 記住「上次為了哪個戳記（或 missing）叫過 `reconcileWithDisk`」，相同就不再叫。原因：對帳不一定會把基準更新成新戳記（讀不到、檔案太大、基準本身沒有戳記的舊 buffer 等），不記的話每 30 秒的續訂都會再讀一次。key 離開清單時刪掉紀錄；這台主機的 WS 重新開的時候整台清掉（連線斷過，值得再試一次）。分頁啟用時的那一次檢查不看這份紀錄。
+- **同一個磁碟狀態只叫一次**：每個 key 記住「上次為了哪個戳記（或 missing）、**當時 buffer 已知的磁碟狀態是什麼**，叫過 `reconcileWithDisk`」，兩者都相同就不再叫。連同已知狀態一起記，是因為基準會前進（存檔、重新載入）：磁碟 s2 問過一次之後使用者覆寫存成 s3，外部又把檔案改回 s2，這時必須再問一次。原因：對帳不一定會把基準更新成新戳記（讀不到、檔案太大、基準本身沒有戳記的舊 buffer 等），不記的話每 30 秒的續訂都會再讀一次。key 離開清單時刪掉紀錄；這台主機的 WS 重新開的時候整台清掉（連線斷過，值得再試一次）。分頁啟用時的那一次檢查不看這份紀錄。
 - **舊 daemon**：404 → 這台主機記成不支援，不再送；WS 重新開的時候重試一次（daemon 可能升級了）。400、429、網路錯誤只是這一輪沒續上，下一輪照送。
 - 分頁啟用時那一次 `reconcileWithDisk`（`EditorPane.tsx:194`）不動。
 
 測試：清單（排序、上限、去重、只收這台主機、路徑不合的略過）；時機用 fake timers（變動、30 秒、WS 開、空清單不送與取消一次、404 之後不送、WS 再開重試）；**請求在路上時又觸發三次 → 回來後只再送一次、送的是最新的清單、任何時候不超過一個在路上**；比對（`settling`／`error` 略過、相同不叫、不同叫一次、`missing` 對已知刪除不叫、被關掉的衝突在同一個戳記下不叫）；**基準沒有戳記的 buffer（`lastStat` 與 `conflict.meta` 各一條）連續三次續訂拿到同一個戳記 → 只叫一次；對帳失敗（讀不到）之後同一個戳記不再叫，WS 重新開之後再叫一次**；一條整合測試用真的 `reconcileWithDisk` 與假後端：乾淨的 buffer 收到新戳記的 `fs.changed` 後內容換掉，髒的出現橫幅。合併前另跑 `-related` 與十個守門測試。
 
-2b 的細節在 2a 合併後依現場再補進本檔。
+依現場補的（2a 合併後）：
+
+- **分成兩張**，停在第一張不比現在差：**2b1**＝`fs-backend-daemon.ts` 的 `watch`、`editor-watch.ts`（清單、比對、時機與請求）與它們的測試，**不啟動、不接 WS**，所以行為不變；**2b2**＝`useMultiHostEventWs.ts`（`fs=v1`、分派、`onOpen`）、`main.tsx` 啟動、整合測試。
+- `editor-watch.ts` 的三個入口：`startEditorWatch()`（訂閱 tab store＋30 秒計時＋視窗顯示，回傳收掉用的函式；收掉之後，已經排進去或還在路上的不再送，晚到的回應也不拿來比對）、`editorWatchOpened(hostId)`（WS 開了）、`handleFsEvent(hostId, event)`（`fs.changed` 回 true，寫法照 `lib/read-sync/ws.ts` 的 `handleReadsEvent`）。後端的能力判斷照 `supportsSafeWrite` 加一個 `supportsWatch`。
+- `fs.changed` 要加進 `useMultiHostEventWs.ts` 裡「先確認這條連線還是這台主機現在的設定」的那一組事件：主機被移除或改指到別台時，舊連線上還沒收完的事件不能拿去對新主機的 buffer。
+- `lastStat` 是 `null` 的 buffer（還沒有基準）：`missing` 視為相同、`ok` 視為不同。
+- 清單裡的路徑要過與 daemon 相同的判斷（`validatePath` 且等於 `filepath.Clean` 的結果）：放進一條 daemon 會拒絕的，整份清單都會被 400。
+- `client`＝`leaderWindowId()` 是 32 個十六進位字元，合乎 daemon 的 `^[A-Za-z0-9_-]{1,64}$`。
 
 ## 審閱紀錄
 

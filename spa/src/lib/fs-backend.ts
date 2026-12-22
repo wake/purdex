@@ -143,6 +143,21 @@ export function supportsSafeWrite(
     && typeof (backend as Partial<SupportsSafeWrite> | undefined)?.writeWithMeta === 'function'
 }
 
+/** One file in a watch reply or `fs.changed` event; `size`, `mtime` (ms) and `stamp` are only there for `ok`. */
+export interface WatchedFile { path: string; state: 'ok' | 'missing' | 'error' | 'settling'; size?: number; mtime?: number; stamp?: string }
+
+/** Optional capability: subscribe to disk changes (daemon only). */
+export interface SupportsWatch {
+  /** Replaces this client's list (empty cancels). null: an older daemon (404). Other failures reject like any other call. */
+  watch(client: string, paths: string[]): Promise<{ ttlSeconds: number; files: WatchedFile[] } | null>
+}
+
+export function supportsWatch(
+  backend: FsBackend | undefined,
+): backend is FsBackend & SupportsWatch {
+  return typeof (backend as Partial<SupportsWatch> | undefined)?.watch === 'function'
+}
+
 /** Narrow a resolved backend to the atomic-subtree-replace capability (2c). */
 export function supportsReplaceTree(
   backend: FsBackend | undefined,

@@ -1,8 +1,8 @@
-import type { FileMeta, FsBackend, ReadOptions, SupportsSafeWrite, WriteExpect } from './fs-backend'
+import type { FileMeta, FsBackend, ReadOptions, SupportsSafeWrite, SupportsWatch, WatchedFile, WriteExpect } from './fs-backend'
 import type { FileStat, FileEntry } from '../types/fs'
 import { useHostStore } from '../stores/useHostStore'
 
-export class DaemonBackend implements FsBackend, SupportsSafeWrite {
+export class DaemonBackend implements FsBackend, SupportsSafeWrite, SupportsWatch {
   readonly id = 'daemon'
   readonly label = 'Remote Host'
   private readonly baseUrl: string
@@ -83,6 +83,15 @@ export class DaemonBackend implements FsBackend, SupportsSafeWrite {
       : null
   }
 
+  async watch(client: string, paths: string[]): Promise<{ ttlSeconds: number; files: WatchedFile[] } | null> {
+    try {
+      return await (await this.post('/api/fs/watch', { client, paths })).json() as { ttlSeconds: number; files: WatchedFile[] }
+    } catch (e) {
+      if ((e as { status?: number }).status === 404) return null
+      throw e
+    }
+  }
+
   async stat(path: string): Promise<FileStat> {
     const res = await this.post('/api/fs/stat', { path })
     return res.json() as Promise<FileStat>
@@ -134,7 +143,7 @@ export class DaemonBackend implements FsBackend, SupportsSafeWrite {
  * around those awaits keeps catching it, and it carries no `code` / `status` —
  * `isNotFoundError` must not mistake a gone host for a missing file.
  */
-export function createDaemonBackendForHost(hostId: string): FsBackend & SupportsSafeWrite {
+export function createDaemonBackendForHost(hostId: string): FsBackend & SupportsSafeWrite & SupportsWatch {
   const withDaemon = async <T>(run: (daemon: DaemonBackend) => Promise<T>): Promise<T> => {
     const state = useHostStore.getState()
     if (!state.hosts[hostId]) {
@@ -156,5 +165,6 @@ export function createDaemonBackendForHost(hostId: string): FsBackend & Supports
     rename: (from, to, signal) => withDaemon((daemon) => daemon.rename(from, to, signal)),
     readWithMeta: (path, signal) => withDaemon((daemon) => daemon.readWithMeta(path, signal)),
     writeWithMeta: (path, bytes, opts) => withDaemon((daemon) => daemon.writeWithMeta(path, bytes, opts)),
+    watch: (client, paths) => withDaemon((daemon) => daemon.watch(client, paths)),
   }
 }
