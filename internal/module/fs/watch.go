@@ -133,9 +133,10 @@ func (w *watcher) set(client string, paths []string, now time.Time) ([]watchFile
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.dropExpired(now)
+	// Pruned on the way out: a path nobody watches keeps no state, so a later subscriber is never told what it once was.
+	defer w.prune()
 	if len(paths) == 0 {
 		delete(w.clients, client)
-		w.prune()
 		return []watchFile{}, nil
 	}
 	if len(paths) > watchPerClient {
@@ -157,7 +158,6 @@ func (w *watcher) set(client string, paths []string, now time.Time) ([]watchFile
 		return nil, errFull
 	}
 	w.clients[client] = &watchClient{paths: paths, expires: now.Add(watchLease)}
-	w.prune()
 	files := make([]watchFile, 0, len(paths))
 	for _, p := range paths {
 		ps := w.paths[p]

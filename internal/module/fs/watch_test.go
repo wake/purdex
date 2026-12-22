@@ -204,6 +204,11 @@ func TestWatch_MissingErrorDirectory(t *testing.T) {
 	got = w.step(tick(now))
 	require.Len(t, got, 1)
 	assert.Equal(t, "ok", got[0].State)
+
+	// Neither has a stamp: an error that turns into a missing file is still a change.
+	d.fail("/perm", fs.ErrNotExist)
+	w.step(tick(now))
+	assert.Equal(t, []string{"/perm=missing"}, states(w.step(tick(now))))
 }
 
 func TestWatch_ENOTDIRIsMissingOtherErrorsAreError(t *testing.T) {
@@ -230,13 +235,31 @@ func TestWatch_ReplacingAListAndSharedPaths(t *testing.T) {
 	w.set("c1", nil, *now) // c2 still wants /a
 	aBefore := d.count("/a")
 	w.step(tick(now))
-	got := w.step(tick(now))
+	w.step(tick(now))
 	assert.Greater(t, d.count("/a"), aBefore)
 	d.put("/a", 9)
 	w.step(tick(now))
-	got = w.step(tick(now))
+	got := w.step(tick(now))
 	require.Len(t, got, 1)
 	assert.Equal(t, "/a", got[0].Path)
+}
+
+func TestWatch_ResubscribingAfterCancelStartsOver(t *testing.T) {
+	w, d, now := testWatcher(t)
+	d.put("/a", 1)
+	w.set("c1", []string{"/a"}, *now)
+	w.step(tick(now))
+	require.Len(t, w.step(tick(now)), 1) // confirmed at size 1
+	w.set("c1", nil, tick(now))
+	d.put("/a", 2) // changes while nobody watches, and no period runs
+	*now = now.Add(time.Hour)
+	files, err := w.set("c1", []string{"/a"}, *now)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/a=settling"}, states(files), "not what the file was an hour ago")
+	w.step(tick(now))
+	got := w.step(tick(now))
+	require.Len(t, got, 1)
+	assert.Equal(t, int64(2), *got[0].Size)
 }
 
 func TestWatch_LeaseExpiry(t *testing.T) {
@@ -282,6 +305,10 @@ func TestWatch_Limits(t *testing.T) {
 	// Replacing the list of a client at the limit is judged without its old list.
 	_, err = w.set("c5", mk("c5", 200), *now)
 	assert.NoError(t, err)
+	// A client whose lease ran out no longer counts, even before a period has dropped it.
+	*now = now.Add(61 * time.Second)
+	_, err = w.set("late", mk("late", 200), *now)
+	assert.NoError(t, err)
 }
 
 func TestWatch_RevertThenNewStateNeedsTwoLooks(t *testing.T) {
@@ -322,16 +349,18 @@ func (w *watcher) isRunning() bool {
 }
 
 func TestWatch_GoroutineRunsOnlyWhileSubscribed(t *testing.T) {
-	w, d, now := testWatcher(t)
+	w, d, _ := testWatcher(t)
 	w.interval = 2 * time.Millisecond
 	var emitted sync.Mutex
 	var got [][]watchFile
 	w.emit = func(f []watchFile) { emitted.Lock(); got = append(got, f); emitted.Unlock() }
 	d.put("/a", 1)
+	w.set("early", []string{"/a"}, time.Now())
+	assert.False(t, w.isRunning(), "not started yet")
 	w.start(context.Background())
-	assert.False(t, w.isRunning(), "nobody subscribed yet")
-	w.now = time.Now
-	_ = now
+	assert.True(t, w.isRunning(), "a list that came before the start is polled from the start")
+	w.set("early", nil, time.Now())
+	eventually(t, "the goroutine to end", func() bool { return !w.isRunning() })
 	w.set("c1", []string{"/a"}, time.Now())
 	eventually(t, "an event", func() bool { emitted.Lock(); defer emitted.Unlock(); return len(got) > 0 })
 	w.set("c1", nil, time.Now())
