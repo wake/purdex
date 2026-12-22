@@ -53,7 +53,7 @@ export function ReviewLine({ memoryKey }: { memoryKey: string }) {
         </span>
       </div>
       {open && failing.length > 0 && (
-        <ul className="pl-[22px] text-xs">
+        <ul className="pl-[22px] text-xs text-text-primary">
           {failing.map((f, i) => <li key={i} className="truncate"><Linked url={f.url} title={f.name}>{f.name}</Linked></li>)}
         </ul>
       )}
