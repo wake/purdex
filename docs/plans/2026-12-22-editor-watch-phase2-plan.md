@@ -32,11 +32,13 @@ type watchFile struct {
 - `watcher` 持有：每個 client 的路徑集合與到期時間；每條路徑的 `seen`（上一次 stat 的結果）、`confirmed`（已確認的狀態，nil 表示還沒有）、`stable`（`seen` 是否已連續兩次相同）、`pendingSince`（`seen` 開始與 `confirmed` 不同的時間）、`owed`（有人拿到過 `settling`）。
 - `set(client, paths, now) (files []watchFile, err)`：整份取代這個 client 的清單，空清單＝刪掉這個 client。先清掉已到期的 client。上限在套用**之前**檢查，超過就整個拒絕、這個 client 原本的清單與租約**不動**：單一 client 超過 200 條回 `errTooMany`；套用後全主機**相異路徑**超過 1000 條回 `errFull`。回傳清單裡每條路徑：有 `confirmed` 且 `stable` 就回 `confirmed`，否則回 `settling` 並把 `owed` 設成 true。
 - `step(now) []watchFile`：一個週期。先清掉到期的 client 與沒有人訂的路徑；在鎖外對剩下的路徑做 stat（先在鎖內抄一份路徑，stat 完再進鎖套用，套用時略過已經不在的路徑）；每條路徑：
-  - 這次與 `seen` 相同 → `stable = true`；不同 → `seen = 這次`、`stable = false`，若 `pendingSince` 是零值就記下 `now`。
+  - 這次與 `seen` 相同 → `stable = true`；不同 → `seen = 這次`、`stable = false`。
+  - 接著對 `pendingSince`：`seen` 與 `confirmed` 相同 → **歸零**（變了又變回來不算在等）；不同而且是零值 → 記下 `now`。
   - 要送出的條件：（`stable` 且（`seen ≠ confirmed` 或 `owed`））或（`seen ≠ confirmed` 且 `now − pendingSince ≥ 5s`）。送出時 `confirmed = seen`、`owed = false`、`pendingSince` 歸零。
   - 回傳這個週期要送出的清單（依路徑排序，測試好比對）。
 - stat 的對應：成功 → `ok`（檔案與目錄都算，第 3 期的檔案樹會訂目錄）；`errors.Is(err, fs.ErrNotExist)` 或 `syscall.ENOTDIR` → `missing`；其他 → `error`。用 `os.Stat`（跟著符號連結走，與 `handleStat` 一致）。兩個狀態「相同」＝`State` 與 `Stamp` 都相同。
-- 計時：`run(ctx)` 用 `time.Ticker`（500 ms）呼叫 `step(time.Now())`，有東西要送就交給 `emit`。**沒有 client 時 goroutine 結束**：`set` 發現從 0 個 client 變成有 client 時啟動它；`step` 在鎖內發現沒有 client 了就標記停止並讓 `run` 返回。`stop()` 給 `FsModule.Stop` 用。
+- 計時：一個 goroutine 用 `time.Ticker`（500 ms）呼叫 `step(time.Now())`，有東西要送就交給 `emit`。**沒有 client 時它結束，而且任何時候最多只有一個**：`watcher` 有 `running` 旗標，與 client 清單受同一把鎖保護；`set` 在鎖內看到「有 client 而且 `running` 是 false」才設成 true 並啟動 goroutine；goroutine 每一輪在鎖內看到沒有 client 就把 `running` 設回 false 然後返回（判斷與清旗標在同一次持鎖裡）。所以「最後一個取消後馬上又有人訂」只有兩種結果：舊的還沒結束 → `running` 仍是 true，不另外啟動，舊的下一輪看到有 client 就繼續；舊的已經結束 → 啟動新的。兩個週期之間一定隔一個間隔，「連續兩次相同」才有意義。
+- 生命週期比照 `internal/module/reads/module.go:106-128`：`FsModule.Start` 留下 `ctx`，goroutine 用 `sync.WaitGroup` 記著，`FsModule.Stop` 取消 `ctx` 並等它結束；`Stop` 之後的 `set` 不再啟動。
 - 間隔（500 ms）、租約（60 s）、上限（5 s）、stat 函式、時鐘都是 `watcher` 的欄位，測試直接呼叫 `step(now)` 並換掉 stat；只有一條測試用很短的間隔跑真的 `run`，確認「有訂閱才跑、沒訂閱就結束」。
 
 測試（`watch_test.go`，鎖與 goroutine 那幾條跑 `-race`）：
@@ -48,7 +50,9 @@ type watchFile struct {
 6. 一個 client 換清單：拿掉的路徑不再 stat；兩個 client 訂同一條路徑，其中一個取消，另一個照常收到。
 7. 租約：60 秒沒續訂的 client 在下一個週期被清掉，它獨有的路徑不再 stat；有續訂的不受影響。
 8. 上限：201 條 → `errTooMany`；相異路徑第 1001 條 → `errFull`；兩種被拒時這個 client 原本的清單還在。
-9. 真的 `run`：第一個訂閱啟動 goroutine、最後一個取消後它結束、`stop()` 之後不再 stat（用計數的假 stat 斷言）。
+9. 真的 goroutine（很短的間隔）：第一個訂閱啟動它、最後一個取消後它結束、`Stop` 之後不再 stat（用計數的假 stat 斷言）。
+10. **取消後馬上重訂**（反覆多次）：同時在跑的週期 goroutine 從不超過一個（在 `step` 進出各記一次，斷言沒有重疊，而且一段時間內的週期數不超過「時間 ÷ 間隔 ＋ 1」）；這條跑 `-race`。
+11. 已確認 A → 看到 B → 又變回 A（不送）→ 過了 5 秒以上才第一次看到 C：**這一輪不送**，要再看到一次相同的 C 才送。
 
 ### 2a-2 `POST /api/fs/watch`
 
@@ -86,13 +90,19 @@ type watchFile struct {
 
 - **清單**（每台主機一份）：所有分頁的 layout 裡 `kind === 'editor'`、`source.type === 'daemon'`、`hostId` 是這台的窗格；目前分頁的排前面，去重，最多 200 條；不是整理過的絕對路徑的不放進去（那個檔靠分頁啟用時的檢查）。
 - **什麼時候送**：清單內容變了（tab store 的訂閱，同一輪事件迴圈合成一次）、每 30 秒、這台主機的 WS 開了。清單是空的就不送；從有變成沒有時送一次空陣列取消。`client` 用 `leaderWindowId()`。
-- **比對**：回應與 `fs.changed` 的每個檔案，`settling`、`error` 略過；其餘跟這個 buffer「已經知道的磁碟狀態」比：衝突是 `deleted` → 已知是 missing；衝突是 `changed` → `conflict.meta.stamp`；否則 `lastStat.stamp`。不同才 `reconcileWithDisk(key, source, filePath)`。buffer 不存在（還在載入）或唯讀的不處理。
+- **一台主機同時只有一個請求在路上**：請求是「整份取代」，兩個同時在路上時先送的可能後到、把新的清單蓋掉。所以在路上時又有觸發，只記一個「還要再送」；回來之後用**當下**的清單再送一次。
+- **比對**：回應與 `fs.changed` 的每個檔案，`settling`、`error` 略過；其餘跟這個 buffer「已經知道的磁碟狀態」比：衝突是 `deleted` → 已知是 missing；衝突是 `changed` → `conflict.meta`；否則 `lastStat`。比法用 `lib/guarded-write.ts` 的 `sameDisk`（`reconcileCore` 第 1、3 步用的同一個），不自己寫另一套。不同才 `reconcileWithDisk(key, source, filePath)`。buffer 不存在（還在載入）或唯讀的不處理。
+- **同一個磁碟狀態只叫一次**：每個 key 記住「上次為了哪個戳記（或 missing）叫過 `reconcileWithDisk`」，相同就不再叫。原因：對帳不一定會把基準更新成新戳記（讀不到、檔案太大、基準本身沒有戳記的舊 buffer 等），不記的話每 30 秒的續訂都會再讀一次。key 離開清單時刪掉紀錄；這台主機的 WS 重新開的時候整台清掉（連線斷過，值得再試一次）。分頁啟用時的那一次檢查不看這份紀錄。
 - **舊 daemon**：404 → 這台主機記成不支援，不再送；WS 重新開的時候重試一次（daemon 可能升級了）。400、429、網路錯誤只是這一輪沒續上，下一輪照送。
 - 分頁啟用時那一次 `reconcileWithDisk`（`EditorPane.tsx:194`）不動。
 
-測試：清單（排序、上限、去重、只收這台主機、路徑不合的略過）；時機用 fake timers（變動、30 秒、WS 開、空清單不送與取消一次、404 之後不送、WS 再開重試）；比對（`settling`／`error` 略過、相同不叫、不同叫一次、`missing` 對已知刪除不叫、被關掉的衝突在同一個戳記下不叫）；一條整合測試用真的 `reconcileWithDisk` 與假後端：乾淨的 buffer 收到新戳記的 `fs.changed` 後內容換掉，髒的出現橫幅。合併前另跑 `-related` 與十個守門測試。
+測試：清單（排序、上限、去重、只收這台主機、路徑不合的略過）；時機用 fake timers（變動、30 秒、WS 開、空清單不送與取消一次、404 之後不送、WS 再開重試）；**請求在路上時又觸發三次 → 回來後只再送一次、送的是最新的清單、任何時候不超過一個在路上**；比對（`settling`／`error` 略過、相同不叫、不同叫一次、`missing` 對已知刪除不叫、被關掉的衝突在同一個戳記下不叫）；**基準沒有戳記的 buffer（`lastStat` 與 `conflict.meta` 各一條）連續三次續訂拿到同一個戳記 → 只叫一次；對帳失敗（讀不到）之後同一個戳記不再叫，WS 重新開之後再叫一次**；一條整合測試用真的 `reconcileWithDisk` 與假後端：乾淨的 buffer 收到新戳記的 `fs.changed` 後內容換掉，髒的出現橫幅。合併前另跑 `-related` 與十個守門測試。
 
 2b 的細節在 2a 合併後依現場再補進本檔。
+
+## 審閱紀錄
+
+- 2026-12-22 codex `task-mxxzaghz-nhzrzs`（plan＋spec 一輪）：兩條 critical（週期 goroutine 可能重疊；`pendingSince` 在變回已確認狀態時沒歸零）、兩條 important（2b 的請求要一個一個送；沒有戳記的基準會每 30 秒重讀）、一條 minor（Reuse 表的證據只搜了一個目錄）。五條都已改進本檔：2a-1 的計時與 `pendingSince`、測試 10、11；2b 的「同時只有一個請求」與「同一個磁碟狀態只叫一次」；Reuse 表。
 
 ## Reuse
 
@@ -103,7 +113,8 @@ type watchFile struct {
 | 錯誤回應 | `internal/module/fs/handler.go:jsonError`、`limitBody`，`errors.go:badBody` | reuse | 既有的錯誤格式與 body 上限 | `rg -n "func (jsonError\|badBody\|limitBody)" internal/module/fs` |
 | 選擇加入的事件 | `internal/core/events.go:featuresOf`、`BroadcastStrictTo` | extend | 加一個 feature；送法與 `reads.v1` 相同 | `rg -n "FeatureReadsV1" internal` |
 | 裝置身分 | `internal/devices/devices.go:PrincipalFrom` | reuse | WS 的 context 已帶 ticket 的 Caller | `rg -n "WithCaller" internal/middleware` |
-| 週期性的 stat 監看 | 無 | new | repo 沒有 fsnotify 也沒有輪詢監看；`rg -n "fsnotify\|time.NewTicker" internal/module/fs` 沒有結果 | 同左 |
+| 週期性的 stat 監看 | 無可直接重用的；生命週期比照 `internal/module/reads/module.go:106-128`（`ctx`＋`WaitGroup`＋`Stop` 等它結束） | new | repo 沒有 fsnotify（`go.mod` 沒有）。既有的 ticker 迴圈（`rg -n "time.NewTicker" internal --type go -g '!*_test.go'`，約 30 處）都是各模組自己的：模組存活期間一直跑（`reads`、`jobnotify`、`convfeed`），或每個目標一個 goroutine（`internal/agent/probe/activity.go:256` 監看一個 tmux 畫面）。沒有「對一組路徑做 stat」的，也沒有「有訂閱才跑、沒有就停」的共用元件 | 同左 |
+| SPA 的「磁碟上是不是同一版」 | `spa/src/lib/guarded-write.ts:sameDisk` | reuse | 對帳本身就用它判斷「沒變」，監看用同一個才不會叫了卻沒事做 | `rg -n "sameDisk" spa/src/lib` |
 | SPA 的磁碟對帳 | `spa/src/lib/editor-reconcile.ts:reconcileWithDisk` | reuse | spec 指定監看事件呼叫它 | `rg -n "reconcileWithDisk" spa/src` |
 | 視窗 id | `spa/src/lib/profile/leader.ts:leaderWindowId` | reuse | 草稿已經用它當視窗身分 | `rg -n "leaderWindowId" spa/src/lib` |
 | buffer 的 key | `spa/src/lib/editor-buffer-key.ts:bufferKey` | reuse | 同上 | `rg -n "bufferKey" spa/src/lib` |
