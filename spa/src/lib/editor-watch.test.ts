@@ -145,6 +145,15 @@ describe('reconcileFiles', () => {
     expect(calls()).toHaveLength(2)
   })
 
+  it('a version asked about is asked about again once the baseline has moved on: saved over it, then the disk goes back', () => {
+    open('/a', { size: 5, mtime: 1, stamp: 's1' })
+    reconcileFiles(H, [ok('/a', 's2')])
+    store().setBaseline(key('/a'), { size: 5, mtime: 3, stamp: 's3' })
+    reconcileFiles(H, [ok('/a', 's2')])
+    reconcileFiles(H, [ok('/a', 's2')])
+    expect(calls()).toHaveLength(2)
+  })
+
   it('a file that left the list is forgotten, so it asks again when it comes back', () => {
     open('/a', { size: 5, mtime: 1, stamp: 's1' })
     reconcileFiles(H, [ok('/a', 's2')])
@@ -322,10 +331,51 @@ describe('the watch requests', () => {
     useEditorStore.getState().clearAllBuffers()
   })
 
-  it('stopping removes the timer and the subscription', async () => {
+  it('the last file closing while the first request is in flight is cancelled when that request lands', async () => {
+    let release: (v: ReturnType<typeof reply>) => void = () => {}
+    watch.mockImplementationOnce(() => new Promise((r) => { release = r }))
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(0)
+    open()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(watch).toHaveBeenCalledTimes(1)
+    release(reply())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent()).toEqual([['win-1', ['/a']], ['win-1', []]])
+  })
+
+  it('and is not cancelled when that request failed: nothing was subscribed', async () => {
+    let fail: (e: Error) => void = () => {}
+    watch.mockImplementationOnce(() => new Promise((_r, reject) => { fail = reject }))
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(0)
+    open()
+    await vi.advanceTimersByTimeAsync(0)
+    fail(new Error('offline'))
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(watch).toHaveBeenCalledTimes(1)
+  })
+
+  it('renews at once when the window is shown again: its timers may have been held back past the lease', async () => {
+    open(['h1', '/a'])
+    await vi.advanceTimersByTimeAsync(0)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(watch).toHaveBeenCalledTimes(1)
+    visibility.mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent()).toEqual([['win-1', ['/a']], ['win-1', ['/a']]])
+    visibility.mockRestore()
+  })
+
+  it('stopping removes the timer, the subscription and the visibility listener', async () => {
     stop()
     open(['h1', '/a'])
     await vi.advanceTimersByTimeAsync(60_000)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(0)
     expect(watch).not.toHaveBeenCalled()
   })
 })

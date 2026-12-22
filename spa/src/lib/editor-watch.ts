@@ -38,8 +38,9 @@ export function watchLists({ tabs, tabOrder, activeTabId }: TabState): Map<strin
   return new Map([...lists].map(([host, set]) => [host, [...set]]))
 }
 
-// host -> path -> the disk version (stamp, or 'missing') `reconcileWithDisk` was last called for. A look does not always
-// move the baseline (unreadable, too large, a baseline with no stamp), so without this every renewal would read again.
+// host -> path -> the disk version (stamp, or 'missing') `reconcileWithDisk` was last called for, with what the buffer knew
+// then. A look does not always move the baseline (unreadable, too large, a baseline with no stamp), so without this every
+// renewal would read again; a baseline that did move (a save, a reload) may meet an old version again, and asks again.
 const asked = new Map<string, Map<string, string>>()
 
 /** The connection to `hostId` opened again: it is worth one more look at everything. */
@@ -74,7 +75,7 @@ export function reconcileFiles(hostId: string, files: WatchedFile[]): void {
       ? base == null
       : !!base && typeof f.size === 'number' && typeof f.mtime === 'number' && sameDisk(base, { size: f.size, mtime: f.mtime, stamp: f.stamp })
     if (same) continue
-    const version = f.state === 'missing' ? 'missing' : (f.stamp ?? `${f.mtime}:${f.size}`)
+    const version = `${f.state === 'missing' ? 'missing' : (f.stamp ?? `${f.mtime}:${f.size}`)}|${base ? (base.stamp ?? `${base.mtime}:${base.size}`) : base}`
     const mine = asked.get(hostId) ?? new Map<string, string>()
     asked.set(hostId, mine)
     if (mine.get(f.path) === version) continue
@@ -104,10 +105,11 @@ async function send(hostId: string, force: boolean): Promise<void> {
   const h = hostWatch(hostId)
   const paths = watchLists(useTabStore.getState()).get(hostId) ?? []
   forgetGone(hostId, paths)
-  if (h.unsupported || (!paths.length && !h.subscribed)) return
+  if (h.unsupported) return
   const sig = JSON.stringify(paths)
-  if (!force && sig === h.sent) return
-  if (h.inFlight) { h.again = true; return }
+  // First of all: what is in flight may still subscribe, so even an empty list waits for it and is decided when it lands.
+  if (h.inFlight) { h.again ||= force || sig !== h.sent; return }
+  if ((!paths.length && !h.subscribed) || (!force && sig === h.sent)) return
   const backend = getFsBackend({ type: 'daemon', hostId })
   if (!supportsWatch(backend)) return
   h.inFlight = true
@@ -132,7 +134,7 @@ function syncAll(force: boolean): void {
   for (const id of ids) void send(id, force)
 }
 
-/** Watches the tab store and renews every 30 seconds; the returned function undoes both. */
+/** Watches the tab store, renews every 30 seconds and when the window is shown again; the returned function undoes it all. */
 export function startEditorWatch(): () => void {
   let queued = false
   const unsub = useTabStore.subscribe(() => {
@@ -141,7 +143,10 @@ export function startEditorWatch(): () => void {
     queueMicrotask(() => { queued = false; syncAll(false) })
   })
   const timer = setInterval(() => syncAll(true), RENEW_MS)
-  return () => { unsub(); clearInterval(timer); hosts.clear(); asked.clear() }
+  // A hidden window's timers can be held back past the 60 s lease: renew as soon as it is shown again.
+  const shown = () => { if (document.visibilityState === 'visible') syncAll(true) }
+  document.addEventListener('visibilitychange', shown)
+  return () => { unsub(); clearInterval(timer); document.removeEventListener('visibilitychange', shown); hosts.clear(); asked.clear() }
 }
 
 /** The event connection to `hostId` opened (again): the daemon may have been upgraded or restarted. */
