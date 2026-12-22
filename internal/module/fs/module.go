@@ -13,18 +13,25 @@ import (
 // `sessions` is required by handleSearch to resolve `kind: "session-cwd"` capability roots.
 type FsModule struct {
 	sessions session.SessionProvider
-	locks    keyedMutex // per resolved path: writes and renames
-	dataDir  string     // fs-recovery lives here; empty disables in-place overwrite
-	ops      fsOps      // failure-injection seams for tests
-	maxRead  int64      // read and decoded-write size limit; a field so tests can use small files
+	locks    keyedMutex              // per resolved path: writes and renames
+	dataDir  string                  // fs-recovery lives here; empty disables in-place overwrite
+	ops      fsOps                   // failure-injection seams for tests
+	maxRead  int64                   // read and decoded-write size limit; a field so tests can use small files
+	watch    *watcher                // polls the files editors have open (POST /api/fs/watch)
+	events   *core.EventsBroadcaster // nil in tests without a core
 }
 
-func New() *FsModule { return &FsModule{maxRead: maxReadSize} }
+func New() *FsModule {
+	m := &FsModule{maxRead: maxReadSize, watch: newWatcher()}
+	m.watch.emit = m.emitChanged
+	return m
+}
 
 func (m *FsModule) Name() string           { return "fs" }
 func (m *FsModule) Dependencies() []string { return []string{"session"} }
 
 func (m *FsModule) Init(c *core.Core) error {
+	m.events = c.Events
 	m.sessions = c.Registry.MustGet(session.RegistryKey).(session.SessionProvider)
 	if c.Cfg != nil {
 		c.CfgMu.RLock()
@@ -43,9 +50,11 @@ func (m *FsModule) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/fs/delete", m.handleDelete)
 	mux.HandleFunc("POST /api/fs/rename", m.handleRename)
 	mux.HandleFunc("POST /api/fs/search", m.handleSearch)
+	mux.HandleFunc("POST /api/fs/watch", m.handleWatch)
 }
 
-func (m *FsModule) Start(_ context.Context) error {
+func (m *FsModule) Start(ctx context.Context) error {
+	m.watch.start(ctx)
 	log.Println("[fs] endpoints enabled")
 	// Listed now, handled off the start path; what is made after this belongs to live saves. No other process can be
 	// mid-save here: the daemon holds the data dir's pid lock before it starts any module.
@@ -58,4 +67,7 @@ func (m *FsModule) Start(_ context.Context) error {
 	return nil
 }
 
-func (m *FsModule) Stop(_ context.Context) error { return nil }
+func (m *FsModule) Stop(ctx context.Context) error {
+	m.watch.stop(ctx)
+	return nil
+}

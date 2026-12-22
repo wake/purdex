@@ -43,7 +43,7 @@ type watchFile struct {
   - 回傳這個週期要送出的清單（依路徑排序，測試好比對）。
 - stat 的對應：成功 → `ok`（檔案與目錄都算，第 3 期的檔案樹會訂目錄）；`errors.Is(err, fs.ErrNotExist)` 或 `syscall.ENOTDIR` → `missing`；其他 → `error`。用 `os.Stat`（跟著符號連結走，與 `handleStat` 一致）。兩個狀態「相同」＝`State` 與 `Stamp` 都相同。
 - 計時：一個 goroutine 用 `time.Ticker`（500 ms）呼叫 `apply(look(time.Now()), time.Now())`（**第二個 `time.Now()` 要在 `look` 返回之後才取**，不能先取一個時間兩邊共用），有東西要送就交給 `emit`。**沒有 client 時它結束，而且任何時候最多只有一個**：`watcher` 有 `running` 旗標，與 client 清單受同一把鎖保護；`set` 在鎖內看到「有 client 而且 `running` 是 false」才設成 true 並啟動 goroutine；goroutine 每一輪在鎖內看到沒有 client 就把 `running` 設回 false 然後返回（判斷與清旗標在同一次持鎖裡）。所以「最後一個取消後馬上又有人訂」只有兩種結果：舊的還沒結束 → `running` 仍是 true，不另外啟動，舊的下一輪看到有 client 就繼續；舊的已經結束 → 啟動新的。兩個週期之間一定隔一個間隔，「連續兩次相同」才有意義。
-- 生命週期比照 `internal/module/reads/module.go:106-128`：`FsModule.Start` 留下 `ctx`，goroutine 用 `sync.WaitGroup` 記著，`FsModule.Stop` 取消 `ctx` 並等它結束；`Stop` 之後的 `set` 不再啟動。
+- 生命週期比照 `internal/module/reads/module.go:106-128`：`FsModule.Start` 留下 `ctx`，goroutine 用 `sync.WaitGroup` 記著，`FsModule.Stop(ctx)` 取消監看的 `ctx` 並等它結束，**但最多等到 `Stop` 拿到的 `ctx`（daemon 關閉流程的時限）為止**：stat 卡在斷線的掛載上可能永遠不回來，不能讓它卡住 daemon 重啟。**`Stop` 返回之後不會再送任何事件**：迴圈在 `look` 返回後拿著一把「送出」用的鎖看 `ctx`、套用、送出，`Stop` 也拿著同一把鎖取消，所以正在送的那一則會先送完（這把鎖不會跨著 stat 拿，`Stop` 不會因此被卡住的磁碟拖住），取消之後才回來的 stat 結果不套用也不送；`Stop` 之後的 `set` 不再啟動。等待用 goroutine 自己結束時關掉的 channel，不另外開等待用的 goroutine（stat 永遠不回來時不多留一個）。
 - 間隔（500 ms）、租約（60 s）、上限（5 s）、stat 函式、時鐘都是 `watcher` 的欄位，測試直接呼叫 `look`／`apply`（測試檔裡的 `step(now)` 是「stat 立刻回來」的簡寫，兩步共用同一個時間，產品程式不能這樣接）並換掉 stat；只有一條測試用很短的間隔跑真的 `run`，確認「有訂閱才跑、沒訂閱就結束」。
 
 測試（`watch_test.go`，鎖與 goroutine 那幾條跑 `-race`）：
@@ -60,6 +60,8 @@ type watchFile struct {
 11. 已確認 A → 看到 B → 又變回 A（不送）→ 過了 5 秒以上才第一次看到 C：**這一輪不送**，要再看到一次相同的 C 才送。
 12. **stat 卡住**：已確認 A → `look` 之後磁碟才回（過了 6 秒）看到 B → 下一個週期第一次看到 C：**不送**（5 秒從看完 B 起算，不是從開始看起算），再看到一次 C 才送。
 13. **stat 途中被拿掉**：`look` 之後、`apply` 之前取消 → 這批結果不送任何東西；取消後又重新訂 → 這批結果不算新訂閱的第一次，新訂閱仍要自己看兩次。
+14. 真的 goroutine 的時間（2a2）：假時鐘在某一次 stat 裡前進 6 秒，下一次第一眼看到的新狀態**不送**（迴圈在 `look` 返回後重新讀了時間）；沒有東西要送的週期不呼叫 `emit`。
+15. 關閉（2a2）：stat 卡住時（卡在「回來就會送出」的那一次），`stop(ctx)` 在 `ctx` 到期時返回；stat 回來後 goroutine 自己結束，**一則都不送**；再 `stop` 一次不會卡住。stat 已經回來、正要送出時 `stop`（時限已經用完）：那一則在 `stop` 返回之前送完，返回之後沒有任何一則。`stop` 之後的 `set` 不啟動任何東西。
 
 ### 2a-2 `POST /api/fs/watch`
 
@@ -68,7 +70,7 @@ type watchFile struct {
 - 成功：200 `{"ttlSeconds": 60, "files": [...]}`，`files` 的順序與請求的 `paths` 相同（去重後）。
 - handler 不做 stat：stat 只在監看器的週期裡做（一處、在鎖外）。
 
-測試：請求形狀錯誤的每一種（缺 client、client 有奇怪字元、相對路徑、`/a/../b`、`/a//b`、結尾斜線、非 JSON）都是 400；201 條是 400；429；成功的回應形狀；空陣列取消。
+測試：請求形狀錯誤的每一種（缺 client、client 有奇怪字元、相對路徑、`/a/../b`、`/a//b`、結尾斜線、非 JSON）都是 400；201 條是 400；429；成功的回應形狀；空陣列取消。另外一條整段走過的：真的模組 `Start` → 經 mux 打 `POST /api/fs/watch` 訂一個真的檔案 → 改檔 → `fs.v1` 的連線收到 `fs.changed` → `Stop` 後不再輪詢（守住路由註冊、`Start`／`Stop` 與 `emit` 的接線）。
 
 ### 2a-3 事件
 
@@ -79,7 +81,7 @@ type watchFile struct {
 
 ### 2a-4 裝置
 
-- `/api/fs/watch` 不加進 `deviceAllowed`。`TestDeviceAllowed_NoFsRoutes` 已經守著白名單；另外在 `cmd/pdx/device_scope_test.go` 加一條：用裝置 token 打 `POST /api/fs/watch` 得到 403（照該檔現有打其他被拒路由的寫法）。
+- `/api/fs/watch` 不加進 `deviceAllowed`。`TestDeviceAllowed_NoFsRoutes` 已經守著白名單；另外在 `cmd/pdx/device_scope_test.go` 加兩條：用裝置 token 打 `POST /api/fs/watch` 得到 403（照該檔現有打其他被拒路由的寫法）；經過真的處理鏈（ticket → middleware → `/ws/host-events?fs=v1`）連上來的裝置，訂閱者身上**沒有** `fs.v1`，管理者有（用 `OnSubscribe` 看 `sub.Wants`）。
 
 ### 2a 的決定（spec 沒寫到的）
 
@@ -111,6 +113,7 @@ type watchFile struct {
 
 - 2026-12-22 codex `task-mxxzaghz-nhzrzs`（plan＋spec 一輪）：兩條 critical（週期 goroutine 可能重疊；`pendingSince` 在變回已確認狀態時沒歸零）、兩條 important（2b 的請求要一個一個送；沒有戳記的基準會每 30 秒重讀）、一條 minor（Reuse 表的證據只搜了一個目錄）。五條都已改進本檔：2a-1 的計時與 `pendingSince`、測試 10、11；2b 的「同時只有一個請求」與「同一個磁碟狀態只叫一次」；Reuse 表。
 - 2a1 的 PR（#4096）：攻擊方（`review-mxy0beka-otk5no`）兩條，都是 stat 很慢時的時序——5 秒從 stat 開始前起算、鎖外的結果套到重新訂閱的路徑上——改成上面的 `look`／`apply` 兩步與測試 12、13；critic（`review-mxy0p1eq-y5al30`）同意兩條的處理，另指出這份 plan 還寫著 `step(time.Now())`，照著接會把第一條做回來，已改。
+- 2a2 的 PR（#4097）：R1（`review-mxy1r82z-srmm6o`）沒有 finding；攻擊方（`review-mxy1sxaz-j89wx8`）一條 high——有時限的 `Stop` 返回後，卡住的 stat 回來時仍會送出事件，而且等待用的 goroutine 會跟著卡住——改成上面的寫法與測試 15；critic（`review-mxy2htzo-sjbg7a`）指出 `look` 之後的 `ctx` 檢查與送出之間仍有空檔（`Stop` 的時限已用完時會在空檔裡返回），加上「送出」用的鎖；Reuse 表「週期性的 stat 監看」一列改掉 `WaitGroup`。
 
 ## Reuse
 
@@ -121,7 +124,7 @@ type watchFile struct {
 | 錯誤回應 | `internal/module/fs/handler.go:jsonError`、`limitBody`，`errors.go:badBody` | reuse | 既有的錯誤格式與 body 上限 | `rg -n "func (jsonError\|badBody\|limitBody)" internal/module/fs` |
 | 選擇加入的事件 | `internal/core/events.go:featuresOf`、`BroadcastStrictTo` | extend | 加一個 feature；送法與 `reads.v1` 相同 | `rg -n "FeatureReadsV1" internal` |
 | 裝置身分 | `internal/devices/devices.go:PrincipalFrom` | reuse | WS 的 context 已帶 ticket 的 Caller | `rg -n "WithCaller" internal/middleware` |
-| 週期性的 stat 監看 | 無可直接重用的；生命週期比照 `internal/module/reads/module.go:106-128`（`ctx`＋`WaitGroup`＋`Stop` 等它結束） | new | repo 沒有 fsnotify（`go.mod` 沒有）。既有的 ticker 迴圈（`rg -n "time.NewTicker" internal --type go -g '!*_test.go'`，約 30 處）都是各模組自己的：模組存活期間一直跑（`reads`、`jobnotify`、`convfeed`），或每個目標一個 goroutine（`internal/agent/probe/activity.go:256` 監看一個 tmux 畫面）。沒有「對一組路徑做 stat」的，也沒有「有訂閱才跑、沒有就停」的共用元件 | 同左 |
+| 週期性的 stat 監看 | 無可直接重用的；生命週期比照 `internal/module/reads/module.go:106-128`（`ctx`＋`Stop` 等它結束），但等的是 goroutine 自己關掉的 channel、而且有時限（`reads` 用 `WaitGroup` 無限期等；這裡的 goroutine 會做可能卡住的 stat） | new | repo 沒有 fsnotify（`go.mod` 沒有）。既有的 ticker 迴圈（`rg -n "time.NewTicker" internal --type go -g '!*_test.go'`，約 30 處）都是各模組自己的：模組存活期間一直跑（`reads`、`jobnotify`、`convfeed`），或每個目標一個 goroutine（`internal/agent/probe/activity.go:256` 監看一個 tmux 畫面）。沒有「對一組路徑做 stat」的，也沒有「有訂閱才跑、沒有就停」的共用元件 | 同左 |
 | SPA 的「磁碟上是不是同一版」 | `spa/src/lib/guarded-write.ts:sameDisk` | reuse | 對帳本身就用它判斷「沒變」，監看用同一個才不會叫了卻沒事做 | `rg -n "sameDisk" spa/src/lib` |
 | SPA 的磁碟對帳 | `spa/src/lib/editor-reconcile.ts:reconcileWithDisk` | reuse | spec 指定監看事件呼叫它 | `rg -n "reconcileWithDisk" spa/src` |
 | 視窗 id | `spa/src/lib/profile/leader.ts:leaderWindowId` | reuse | 草稿已經用它當視窗身分 | `rg -n "leaderWindowId" spa/src/lib` |
