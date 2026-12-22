@@ -192,6 +192,16 @@ describe('SessionInput: the caret after a placeholder lands', () => {
     caretIs('hello [Image #1] wo', 'hello [Image #1] worl')
   })
 
+  it('the caret is put back once: what is typed afterwards is left alone', async () => {
+    render(ui())
+    const up = held()
+    type('helloworld', 5)
+    drop()
+    await up.land()
+    typeAt('hello [Image #1] Xworld', 18)
+    caretIs('hello [Image #1] X')
+  })
+
   it('at the end of the draft it is the end', async () => {
     render(ui())
     const up = held()
