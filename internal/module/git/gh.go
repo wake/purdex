@@ -64,6 +64,8 @@ type ghRunner struct {
 	timeout time.Duration
 	probe   []string
 	paused  func() bool
+	// logBudget is what all the logs of one feedback may take together (empty: 20 seconds).
+	logBudget time.Duration
 }
 
 // look finds gh: PATH first, then the places a daemon started by launchd does not have on its PATH.

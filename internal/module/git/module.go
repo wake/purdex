@@ -91,6 +91,7 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/conversations/{provider}/{session_id}/git/worktrees", m.handleWorktrees)
 	mux.HandleFunc("GET /api/conversations/{provider}/{session_id}/git/file", m.handleFile)
 	mux.HandleFunc("GET /api/conversations/{provider}/{session_id}/git/review", m.handleReview)
+	mux.HandleFunc("GET /api/conversations/{provider}/{session_id}/git/review/feedback", m.handleFeedback)
 }
 
 func (m *Module) Start(context.Context) error { return nil }
