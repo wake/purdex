@@ -6,6 +6,8 @@
 export type InsertMode = 'inline' | 'line'
 
 interface Anchor { id: string; group: string; order: number; pos: number }
+/** What landed in the draft: `length` characters at `at`. `end` is where typing goes on behind it: past the space (or line break) after it. */
+export interface Landing { at: number; length: number; end: number }
 
 const anchors = new Map<string, Anchor[]>()
 let seq = 0
@@ -66,7 +68,7 @@ export function rebaseAnchors(key: string, from: string, to: string, caret?: num
 }
 
 /** `text` put into `draft` at `pos` (clamped): inline with a space kept on each side, or on a line of its own. */
-export function insertAt(draft: string, pos: number, text: string, mode: InsertMode): { draft: string; at: number; length: number } {
+export function insertAt(draft: string, pos: number, text: string, mode: InsertMode): Landing & { draft: string } {
   const at = Math.max(0, Math.min(pos, draft.length))
   const before = draft.slice(0, at)
   const after = draft.slice(at)
@@ -74,15 +76,19 @@ export function insertAt(draft: string, pos: number, text: string, mode: InsertM
   const pre = before !== '' && (mode === 'inline' ? !/\s$/.test(before) : !before.endsWith('\n')) ? sep : ''
   const post = after !== '' && (mode === 'inline' ? !/^\s/.test(after) : !after.startsWith('\n')) ? sep : ''
   const put = `${pre}${text}${post}`
-  return { draft: `${before}${put}${after}`, at, length: put.length }
+  // the separator behind it (a space, or the line break of a path on its own line) may be one that was already there
+  return { draft: `${before}${put}${after}`, at, length: put.length, end: at + put.length + (post === '' && after.startsWith(sep) ? 1 : 0) }
 }
+
+/** Where a caret at `pos` is once `l` has landed: at the point itself it goes behind what landed, anywhere else it keeps its place in the text. */
+export const caretAfter = (pos: number, l: Landing): number => (pos === l.at ? l.end : shiftOffset(pos, l.at, 0, l.length))
 
 /**
  * Puts `text` where the point `id` is and closes it; `write` stores the new draft. The other points move with the insertion, except
  * that a file of the same drop that comes earlier stays in front (so the files end up in their order whichever lands first).
  * An unknown point (the pane was released, or the file came without a caret) appends, as an upload without a caret always did.
  */
-export function landAnchor(key: string, id: string, draft: string, text: string, mode: InsertMode, write: (next: string) => void): void {
+export function landAnchor(key: string, id: string, draft: string, text: string, mode: InsertMode, write: (next: string) => void): Landing {
   const list = anchors.get(key) ?? []
   const me = list.find((a) => a.id === id)
   const placed = insertAt(draft, me ? me.pos : draft.length, text, mode)
@@ -96,6 +102,7 @@ export function landAnchor(key: string, id: string, draft: string, text: string,
   }
   landing = true
   try { write(placed.draft) } finally { landing = false }
+  return { at: placed.at, length: placed.length, end: placed.end }
 }
 
 export function forgetAnchorsWhere(match: (key: string) => boolean): void {

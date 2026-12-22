@@ -115,3 +115,116 @@ describe('SessionInput: the placeholder goes where the caret was', () => {
     expect(box().value).toBe('hello [Image #1] [Image #2] world')
   })
 })
+
+// A change of the text made by the App (not typed) leaves the browser's caret at the end of the whole text: the placeholder landed
+// in the middle and the caret jumped away from it.
+describe('SessionInput: the caret after a placeholder lands', () => {
+  const drop = (...files: File[]) => fireEvent.drop(screen.getByTestId('session-input-drop'), { dataTransfer: { files: files.length ? files : [png()], types: ['Files'] } })
+  const caretIs = (start: string, end = start) => expect([box().selectionStart, box().selectionEnd]).toEqual([start.length, end.length])
+
+  it('is behind the placeholder and the space after it', async () => {
+    render(ui())
+    const up = held()
+    type('helloworld', 5)
+    drop()
+    await up.land()
+    expect(box().value).toBe('hello [Image #1] world')
+    caretIs('hello [Image #1] ')
+  })
+
+  it('a space that was already there is stepped over the same way', async () => {
+    render(ui())
+    const up = held()
+    type('hello world', 5)
+    drop()
+    await up.land()
+    expect(box().value).toBe('hello [Image #1] world')
+    caretIs('hello [Image #1] ')
+  })
+
+  it('a line break after the point is not stepped over', async () => {
+    render(ui())
+    const up = held()
+    type('hello\nworld', 5)
+    drop()
+    await up.land()
+    expect(box().value).toBe('hello [Image #1]\nworld')
+    caretIs('hello [Image #1]')
+  })
+
+  it('two pictures of one drop: behind the last of them', async () => {
+    render(ui())
+    const up = held()
+    type('helloworld', 5)
+    drop(png('a.png'), png('b.png'))
+    await up.land()
+    expect(box().value).toBe('hello [Image #1] [Image #2] world')
+    caretIs('hello [Image #1] [Image #2] ')
+  })
+
+  it('a caret moved in front of the point meanwhile stays where it is', async () => {
+    render(ui())
+    const up = held()
+    type('helloworld', 5)
+    drop()
+    box().setSelectionRange(2, 2)
+    await up.land()
+    caretIs('he')
+  })
+
+  it('a caret moved behind the point meanwhile keeps its place in the text', async () => {
+    render(ui())
+    const up = held()
+    type('helloworld', 5)
+    drop()
+    box().setSelectionRange(8, 8)
+    await up.land()
+    caretIs('hello [Image #1] wor')
+  })
+
+  it('a selection is carried the same way', async () => {
+    render(ui())
+    const up = held()
+    type('helloworld', 5)
+    drop()
+    box().setSelectionRange(7, 9)
+    await up.land()
+    caretIs('hello [Image #1] wo', 'hello [Image #1] worl')
+  })
+
+  it('the caret is put back once: what is typed afterwards is left alone', async () => {
+    render(ui())
+    const up = held()
+    type('helloworld', 5)
+    drop()
+    await up.land()
+    typeAt('hello [Image #1] Xworld', 18)
+    caretIs('hello [Image #1] X')
+  })
+
+  it('a file that is not a picture, whose path gets a line of its own: on the next line, whether the line break was put in or was there', async () => {
+    const pdf = () => new File(['x'], 'doc.pdf', { type: 'application/pdf' })
+    render(ui())
+    const up = held()
+    type('before after', 6)
+    drop(pdf())
+    await up.land()
+    expect(box().value).toBe('before\n/up/dev001/doc.pdf\n after')
+    caretIs('before\n/up/dev001/doc.pdf\n')
+    type('before\nafter', 6)
+    drop(pdf())
+    await up.land()
+    expect(box().value).toBe('before\n/up/dev001/doc.pdf\nafter')
+    caretIs('before\n/up/dev001/doc.pdf\n')
+  })
+
+  it('at the end of the draft it is the end', async () => {
+    render(ui())
+    const up = held()
+    type('hello', 5)
+    drop()
+    await up.land()
+    expect(box().value).toBe('hello [Image #1]')
+    caretIs('hello [Image #1]')
+  })
+})

@@ -5,7 +5,7 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import { addAttachment, attachmentText, isImageFile, makePreviewUrl, nextAttachmentSeq, reconcileAttachments, revokePreviewUrl, trackUpload } from './attachment-memory'
 import { imagePlaceholder } from './image-placeholder'
-import { closeAnchor, forgetAnchorsWhere, landAnchor, openAnchors } from './insertion-anchor'
+import { closeAnchor, forgetAnchorsWhere, landAnchor, openAnchors, type Landing } from './insertion-anchor'
 import { readDraft, writeDraft } from './draft-memory'
 import { discardCleared } from './draft-clear'
 import type { UploadFn } from './deck-adapter'
@@ -15,17 +15,17 @@ export interface UploadFailure { name: string; error: unknown }
 
 const EMPTY: readonly Uploading[] = []
 const running = new Map<string, readonly Uploading[]>()
-const listeners = new Map<string, Set<() => void>>()
+const listeners = new Map<string, Set<(landed?: Landing) => void>>()
 /** Failures not shown yet: a mounted input takes them at once, a remounted one when it comes back. */
 const unseen = new Map<string, UploadFailure[]>()
 let seq = 0
 
-const notify = (key: string): void => { for (const l of [...(listeners.get(key) ?? [])]) l() }
+const notify = (key: string, landed?: Landing): void => { for (const l of [...(listeners.get(key) ?? [])]) l(landed) }
 
 export const uploadsOf = (key: string): readonly Uploading[] => running.get(key) ?? EMPTY
 
-/** Called on every change of this key's uploads, and when one has landed in the memories. */
-export function subscribeUploads(key: string, cb: () => void): () => void {
+/** Called on every change of this key's uploads, and when one has landed in the memories: `landed` is then what it put into the draft. */
+export function subscribeUploads(key: string, cb: (landed?: Landing) => void): () => void {
   let set = listeners.get(key)
   if (!set) listeners.set(key, (set = new Set()))
   set.add(cb)
@@ -43,10 +43,10 @@ export function takeUnseenFailures(key: string): UploadFailure[] {
   return list
 }
 
-function setRunning(key: string, next: readonly Uploading[]): void {
+function setRunning(key: string, next: readonly Uploading[], landed?: Landing): void {
   if (next.length === 0) running.delete(key)
   else running.set(key, next)
-  notify(key)
+  notify(key, landed)
 }
 
 /**
@@ -65,11 +65,11 @@ export function startUploads(key: string, upload: UploadFn, files: readonly File
     const previewUrl = image ? makePreviewUrl(file) : undefined
     let handedOver = false // the chip owns the URL from then on
     setRunning(key, [...uploadsOf(key), { id, name: file.name, percent: 0, image, size: file.size, previewUrl }])
-    const done = () => {
+    const done = (landed?: Landing) => {
       untrack()
       closeAnchor(key, anchorId)
       if (!handedOver) revokePreviewUrl(previewUrl)
-      setRunning(key, uploadsOf(key).filter((x) => x.id !== id))
+      setRunning(key, uploadsOf(key).filter((x) => x.id !== id), landed)
     }
     upload(file, {
       signal: ctl.signal,
@@ -83,10 +83,10 @@ export function startUploads(key: string, upload: UploadFn, files: readonly File
       const seq = image ? nextAttachmentSeq() : undefined
       const text = seq === undefined ? attachmentText(path, false) : imagePlaceholder(seq)
       discardCleared(key) // something new lands in the draft: an earlier clear can no longer be undone over it
-      landAnchor(key, anchorId, readDraft(key) ?? '', text, seq === undefined ? 'line' : 'inline', (next) => writeDraft(key, next))
+      const landed = landAnchor(key, anchorId, readDraft(key) ?? '', text, seq === undefined ? 'line' : 'inline', (next) => writeDraft(key, next))
       handedOver = true
       addAttachment(key, { id, name: file.name, path, text, image, mime: file.type, size: file.size, previewUrl, seq })
-      done() // notifies after the memories are written
+      done(landed) // notifies after the memories are written
     }, (error) => {
       done()
       if ((error as { kind?: string })?.kind === 'aborted' || ctl.signal.aborted) return

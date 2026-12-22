@@ -11,6 +11,7 @@ import { registerDropTarget } from '../../lib/conversations/pane-drop'
 import { pickAdapter } from '../../lib/conversations/deck-adapter'
 import { paneSendTarget, terminalAdapter } from '../../lib/conversations/terminal-adapter'
 import { startUploads, subscribeUploads, takeUnseenFailures, useUploads } from '../../lib/conversations/attachment-upload'
+import { caretAfter, type Landing } from '../../lib/conversations/insertion-anchor'
 import { draftKey, readDraft, writeDraft } from '../../lib/conversations/draft-memory'
 import { clearDraft, discardCleared, hasCleared, undoClear, useHasCleared } from '../../lib/conversations/draft-clear'
 import { uploadFailureText } from '../../lib/upload-failure'
@@ -110,8 +111,15 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
   // The uploads run in a module (they outlive this input, which unmounts on a tab switch); this input shows them and, when one
   // lands or fails, takes the result from the memories.
   const uploading = useUploads(dKey)
+  // a landing changes the text from outside the box, which leaves the browser's caret at the end of all of it: the caret goes behind
+  // what landed when it was at that point, and keeps its place in the text otherwise (two may land before the box is drawn again)
+  const landedCaret = useRef<[number, number] | null>(null)
   useEffect(() => {
-    const sync = () => {
+    const sync = (landed?: Landing) => {
+      if (landed && box.current) {
+        const [start, end] = landedCaret.current ?? [box.current.selectionStart, box.current.selectionEnd]
+        landedCaret.current = [caretAfter(start, landed), caretAfter(end, landed)]
+      }
       setChips(readAttachments(dKey))
       setDraft(readDraft(dKey) ?? '')
       const failed = takeUnseenFailures(dKey)
@@ -131,6 +139,11 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
     if (!atEnd.current || !box.current) return
     atEnd.current = false
     box.current.setSelectionRange(draft.length, draft.length)
+  }, [draft])
+  useLayoutEffect(() => {
+    if (!landedCaret.current || !box.current) return
+    box.current.setSelectionRange(...landedCaret.current)
+    landedCaret.current = null
   }, [draft])
   // dragging files over the input: counted enter / leave (moving over a child fires leave on the parent)
   const [dragging, setDragging] = useState(false)
