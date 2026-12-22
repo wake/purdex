@@ -1,8 +1,11 @@
 import { useCallback } from 'react'
-import { markTabsMoving } from '../lib/team/moving-tabs'
+import { clearTabMoving, markTabsMoving } from '../lib/team/moving-tabs'
 import { useTabStore } from '../stores/useTabStore'
 import { useWorkspaceStore } from '../stores/useWorkspaceStore'
 import { WATCH_WORKSPACE_ID } from '../lib/watch/ids'
+import { collectLeaves } from '../lib/pane-tree'
+import { backInPlace, dirtyKeysLostBy, discardUnreferenced } from '../lib/tab-lifecycle'
+import { handOverEditorDrafts, takeBackEditorDrafts } from '../lib/editor-draft-sync'
 
 /**
  * Workspace tear-off / merge handlers for Electron multi-window.
@@ -18,7 +21,7 @@ export function useWorkspaceWindowActions() {
     if (!ws || wsId === WATCH_WORKSPACE_ID || ws.tabs.length === 0) return null
     const tabData = ws.tabs.map(id => tabs[id]).filter(Boolean)
     if (tabData.length === 0) return null
-    return { ws, payload: JSON.stringify({ workspace: ws, tabData }) }
+    return { ws, tabData, payload: JSON.stringify({ workspace: ws, tabData }) }
   }, [workspaces, tabs])
 
   const removeWorkspaceFromStore = useCallback((tabIds: string[], wsId: string) => {
@@ -42,25 +45,48 @@ export function useWorkspaceWindowActions() {
     if (syncedTabId) useTabStore.getState().setActiveTab(syncedTabId)
   }, [])
 
-  const handleWsTearOff = useCallback(async (wsId: string) => {
-    if (!window.electronAPI) return
+  const moveWorkspace = useCallback(async (wsId: string, send: (payload: string) => Promise<unknown>) => {
     const prepared = prepareWorkspacePayload(wsId)
     if (!prepared) return
+    const leaving = dirtyKeysLostBy(new Set(prepared.tabData.flatMap((tab) => collectLeaves(tab.layout).map((p) => p.id))))
+    const handed = leaving.length > 0 ? handOverEditorDrafts(leaving) : undefined
+    if (!handed) {
+      try {
+        await send(prepared.payload)
+        removeWorkspaceFromStore(prepared.ws.tabs, wsId)
+      } catch { /* IPC failed — keep data intact */ }
+      return
+    }
+    // With unsaved text the workspace leaves this window first: nothing more can be typed into what was handed over, and the drafts are there before a window already open takes the workspace in.
+    const order = { tabs: useTabStore.getState().tabOrder, workspaces: useWorkspaceStore.getState().workspaces.map((w) => w.id) }
+    removeWorkspaceFromStore(prepared.ws.tabs, wsId)
     try {
-      await window.electronAPI.tearOffWorkspace(prepared.payload)
-      removeWorkspaceFromStore(prepared.ws.tabs, wsId)
-    } catch { /* IPC failed — keep data intact */ }
+      await handed
+      await send(prepared.payload)
+      discardUnreferenced(leaving) // only now: until the other window has it, the text is still here
+    } catch {
+      takeBackEditorDrafts(leaving)
+      // Back as a window receiving it would take it in, then to where it stood, and shown again.
+      for (const tab of prepared.tabData) useTabStore.getState().addTab(tab)
+      useTabStore.getState().reorderTabs(backInPlace(order.tabs, useTabStore.getState().tabOrder, prepared.ws.tabs))
+      useWorkspaceStore.getState().importWorkspace(prepared.ws)
+      useWorkspaceStore.getState().reorderWorkspaces(backInPlace(order.workspaces, useWorkspaceStore.getState().workspaces.map((w) => w.id), [wsId]))
+      useWorkspaceStore.getState().setActiveWorkspace(wsId)
+      const shown = prepared.ws.activeTabId ?? prepared.ws.tabs[0]
+      if (shown) useTabStore.getState().setActiveTab(shown)
+      prepared.ws.tabs.forEach(clearTabMoving) // it did not move after all
+    }
   }, [prepareWorkspacePayload, removeWorkspaceFromStore])
+
+  const handleWsTearOff = useCallback(async (wsId: string) => {
+    if (!window.electronAPI) return
+    await moveWorkspace(wsId, (payload) => window.electronAPI!.tearOffWorkspace(payload))
+  }, [moveWorkspace])
 
   const handleWsMergeTo = useCallback(async (wsId: string, targetWindowId: string) => {
     if (!window.electronAPI) return
-    const prepared = prepareWorkspacePayload(wsId)
-    if (!prepared) return
-    try {
-      await window.electronAPI.mergeWorkspace(prepared.payload, targetWindowId)
-      removeWorkspaceFromStore(prepared.ws.tabs, wsId)
-    } catch { /* IPC failed — keep data intact */ }
-  }, [prepareWorkspacePayload, removeWorkspaceFromStore])
+    await moveWorkspace(wsId, (payload) => window.electronAPI!.mergeWorkspace(payload, targetWindowId))
+  }, [moveWorkspace])
 
   return { handleWsTearOff, handleWsMergeTo }
 }

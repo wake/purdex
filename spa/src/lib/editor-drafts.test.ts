@@ -89,6 +89,22 @@ function commonSuite() {
     await a.remove('k')
     expect((await rows()).map((r) => r.owner)).toEqual(['b'])
   })
+  it('handOver: this window\'s own copy goes, one ownerless draft with the given content stays', async () => {
+    const a = open('a')
+    await a.put(draft({ content: 'mine' }))
+    await a.handOver(draft({ content: 'leaving' }))
+    const all = await rows()
+    expect(all.map((r) => r.owner)).toEqual(['a:moved'])
+    expect(all[0].content).toBe('leaving')
+  })
+  it('handOver twice for one key: only the latest ownerless draft is left', async () => {
+    const a = open('a')
+    await a.handOver(draft({ content: 'one' }))
+    await a.handOver(draft({ content: 'two' }))
+    const all = await rows()
+    expect(all).toHaveLength(1)
+    expect(all[0].content).toBe('two')
+  })
 }
 
 describe('with Web Locks', () => {
@@ -96,6 +112,45 @@ describe('with Web Locks', () => {
   beforeEach(() => { vi.stubGlobal('BroadcastChannel', undefined); locks = withLocks() })
   commonSuite()
 
+  it('handOver: the window itself can take it back', async () => {
+    const a = open('a')
+    await a.handOver(draft({ content: 'leaving' }))
+    expect((await a.take('k', () => true))?.content).toBe('leaving')
+    expect((await rows()).map((r) => r.owner)).toEqual(['a'])
+  })
+  it('handOver: a window takes it while the sender is still open', async () => {
+    const a = open('a'), b = open('b')
+    await a.handOver(draft({ content: 'leaving' }))
+    expect((await b.take('k', () => true))?.content).toBe('leaving')
+    expect((await rows()).map((r) => r.owner)).toEqual(['b'])
+  })
+  it('handOver: newer than a draft a gone window left for the same file, so it is the one taken', async () => {
+    const gone = open('gone'), a = open('a'), b = open('b')
+    await gone.put(draft({ content: 'left by a crash' }))
+    gone.close(); await settle()
+    await new Promise((r) => setTimeout(r, 5))
+    await a.handOver(draft({ content: 'leaving' }))
+    expect((await b.take('k'))?.content).toBe('leaving')
+  })
+  it("no lock to be had: a hand-over is written all the same, being nobody's from the start", async () => {
+    const refusing = { request: () => Promise.reject(new DOMException('no', 'SecurityError')), query: async () => ({ held: [] }) }
+    vi.stubGlobal('navigator', navigatorWithLocks(refusing as unknown as FakeLockManager))
+    await open('a').handOver(draft())
+    expect((await rows()).map((r) => r.owner)).toEqual(['a:moved'])
+  })
+  it('handOver called after a put that still waits for the lock runs after it', async () => {
+    let free!: () => void
+    void locks.request('pdx-editor-drafts:a', {}, () => new Promise<void>((r) => { free = r }))
+    await settle()
+    const a = open('a')
+    const both = Promise.all([a.put(draft({ content: 'typed' })), a.handOver(draft({ content: 'leaving' }))])
+    for (let i = 0; i < 20; i++) await tick()
+    free()
+    await both
+    const all = await rows()
+    expect(all.map((r) => r.owner)).toEqual(['a:moved'])
+    expect(all[0].content).toBe('leaving')
+  })
   it('owner still alive: not claimed, draft untouched', async () => {
     const a = open('a'), b = open('b')
     await a.put(draft())
@@ -209,6 +264,18 @@ describe('without Web Locks, with BroadcastChannel', () => {
   beforeEach(() => { withChannel() })
   commonSuite()
 
+  it('handOver: the window itself can take it back', async () => {
+    const a = open('a')
+    await a.handOver(draft({ content: 'leaving' }))
+    expect((await a.take('k', () => true))?.content).toBe('leaving')
+    expect((await rows()).map((r) => r.owner)).toEqual(['a'])
+  })
+  it('handOver: a window takes it after the wait, though the sender still answers for itself', async () => {
+    const a = open('a'), b = open('b')
+    await a.handOver(draft({ content: 'leaving' }))
+    expect((await b.take('k', () => true))?.content).toBe('leaving')
+    expect((await rows()).map((r) => r.owner)).toEqual(['b'])
+  })
   it('owner answering: not claimed', async () => {
     const a = open('a'), b = open('b')
     await a.put(draft())

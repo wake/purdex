@@ -12,6 +12,9 @@ import { useTabMenuExtrasStore } from '../../stores/useTabMenuExtrasStore'
 import { useTabWorkspaceActions } from './hooks'
 import { getVisibleTabIds } from './lib/getVisibleTabIds'
 import { closeTab } from '../../lib/tab-lifecycle'
+import { handOverEditorDrafts } from '../../lib/editor-draft-sync'
+import { useEditorStore } from '../../stores/useEditorStore'
+import { bufferKey } from '../../lib/editor-buffer-key'
 import { isTabMoving } from '../../lib/team/moving-tabs'
 import { createTab } from '../../types/tab'
 import type { Tab } from '../../types/tab'
@@ -20,6 +23,12 @@ import type { Tab } from '../../types/tab'
 vi.mock('../../lib/tab-lifecycle', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/tab-lifecycle')>()
   return { ...actual, closeTab: vi.fn(actual.closeTab) }
+})
+
+// Drafts count as not started unless a case says so.
+vi.mock('../../lib/editor-draft-sync', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/editor-draft-sync')>()
+  return { ...actual, handOverEditorDrafts: vi.fn((): Promise<void> | undefined => undefined) }
 })
 
 describe('workspace tab recall', () => {
@@ -542,6 +551,60 @@ describe('tearOff and a preload without tearOffTab (#1816)', () => {
     expect(useWorkspaceStore.getState().workspaces.find((w) => w.id === wsId)?.tabs).not.toContain(tab.id)
     expect(useUndoToast.getState().toast).toBeNull()
     expect(isTabMoving(tab.id)).toBe(true) // #2140: a move, so the team lifecycle does not take it for a close
+  })
+
+  describe('with unsaved text', () => {
+    const key = bufferKey({ type: 'inapp' }, '/a.md')
+    let confirmSpy: ReturnType<typeof vi.spyOn>
+    beforeEach(() => { confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false) })
+    function dirtyWorld() {
+      const tab = { ...createTab({ kind: 'new-tab' }), layout: { type: 'leaf' as const, pane: { id: 'p1', content: { kind: 'editor' as const, source: { type: 'inapp' as const }, filePath: '/a.md' } } } }
+      useTabStore.getState().addTab(tab)
+      useTabStore.getState().setActiveTab(tab.id)
+      const ws = useWorkspaceStore.getState().addWorkspace('A')
+      useWorkspaceStore.getState().addTabToWorkspace(ws.id, tab.id)
+      useWorkspaceStore.getState().setActiveWorkspace(ws.id)
+      useEditorStore.setState({ buffers: { [key]: { isDirty: true, content: 'typed' } as never } })
+      return tab
+    }
+    afterEach(() => { confirmSpy.mockRestore(); useEditorStore.setState({ buffers: {} }); vi.mocked(handOverEditorDrafts).mockReset(); vi.mocked(handOverEditorDrafts).mockReturnValue(undefined) })
+
+    it('drafts not started and the question declined: the tab stays, is not sent, and is no longer moving', () => {
+      const tearOffTab = vi.fn()
+      setApi({ tearOffTab })
+      const tab = dirtyWorld()
+      tearOff(tab.id)
+      expect(confirmSpy).toHaveBeenCalledTimes(1)
+      expect(tearOffTab).not.toHaveBeenCalled()
+      expect(useTabStore.getState().tabs[tab.id]).toBeDefined()
+      expect(isTabMoving(tab.id)).toBe(false)
+    })
+
+    it('drafts started: nothing is asked; the tab is sent once, after the draft is written', async () => {
+      let written!: () => void
+      vi.mocked(handOverEditorDrafts).mockReturnValue(new Promise<void>((r) => { written = r }))
+      const tearOffTab = vi.fn(() => Promise.resolve())
+      setApi({ tearOffTab })
+      const tab = dirtyWorld()
+      tearOff(tab.id)
+      expect(confirmSpy).not.toHaveBeenCalled()
+      expect(tearOffTab).not.toHaveBeenCalled()
+      expect(useTabStore.getState().tabs[tab.id]).toBeUndefined()
+      written()
+      await vi.waitFor(() => expect(tearOffTab).toHaveBeenCalledTimes(1))
+      await vi.waitFor(() => expect(useEditorStore.getState().buffers[key]).toBeUndefined())
+      expect(isTabMoving(tab.id)).toBe(true)
+    })
+
+    it('drafts started, the send is rejected: the tab comes back and is no longer moving', async () => {
+      vi.mocked(handOverEditorDrafts).mockReturnValue(Promise.resolve())
+      const tearOffTab = vi.fn(() => Promise.reject(new Error('gone')))
+      setApi({ tearOffTab })
+      const tab = dirtyWorld()
+      tearOff(tab.id)
+      await vi.waitFor(() => expect(useTabStore.getState().tabs[tab.id]).toBeDefined())
+      await vi.waitFor(() => expect(isTabMoving(tab.id)).toBe(false))
+    })
   })
 })
 

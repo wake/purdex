@@ -82,7 +82,20 @@ export function useEditorPaneLoadState({
     let stale = false
     setLoadError(null)
     setUnsupportedState(null)
-    if (useEditorStore.getState().buffers[key]) return // already loaded
+    const already = useEditorStore.getState().buffers[key]
+    if (already) {
+      // Already loaded. A clean one may still be owed a draft that came with a tab from another window: applied only if it was made from what is shown, else it stays for the next opening.
+      if (already.isDirty || already.readOnly) return
+      void takeEditorDraft(key, (draft) => {
+        const b = useEditorStore.getState().buffers[key]
+        if (stale || !b || b.isDirty) return false
+        if (draft.content === b.content) { dropEditorDraft(key); return true }
+        if (draft.savedContent !== b.savedContent || draft.encoding !== b.encoding) return false
+        useEditorStore.getState().updateContent(key, draft.content)
+        return true
+      })
+      return () => { stale = true }
+    }
     // A draft is taken only by a pane still here with nothing open under the key: one found while the pane left, or after the file was opened elsewhere, stays unclaimed.
     const free = () => !stale && !useEditorStore.getState().buffers[key]
     // Only an untitled pane may open an empty buffer (spec 1.2): it has no file

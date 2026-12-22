@@ -19,6 +19,8 @@ export interface DraftBox {
   remove(key: string): Promise<void>
   /** `accept` is asked, inside the claim, whether the caller takes the draft found; one it declines stays exactly as it was, unclaimed. */
   take(key: string, accept?: (draft: EditorDraft) => boolean): Promise<EditorDraft | undefined>
+  /** The draft leaves with a tab moved to another window: written as nobody's, so the window that opens the file takes it. This window's own copy goes. */
+  handOver(draft: Omit<EditorDraft, 'at'>): Promise<void>
   close(): void
 }
 
@@ -121,6 +123,14 @@ export function openDraftBox(windowId: string): DraftBox {
       }
       await tx.done
       return pick && used ? strip(pick) : undefined
+    }),
+    // No `ready`: an ownerless draft says nothing about this window being here.
+    // shortcut: with neither Web Locks nor BroadcastChannel nobody can ever take it (see aliveOf); only the Mac App moves tabs and it has both. Refuse here if that stops being true.
+    handOver: (d) => inLine(async () => {
+      const tx = (await openDrafts()).transaction('drafts', 'readwrite')
+      await tx.store.delete([windowId, d.key])
+      await tx.store.put({ ...d, owner: `${windowId}:moved`, at: Date.now() } satisfies Row)
+      await tx.done
     }),
     close() {
       closed = true

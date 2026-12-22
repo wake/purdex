@@ -8,7 +8,7 @@ import { openDraftBox, type DraftBox, type EditorDraft } from './editor-drafts'
 const QUIET_MS = 500
 const MAX_WAIT_MS = 2000
 
-let active: { box: DraftBox; flush: () => Promise<void> } | undefined
+let active: { box: DraftBox; flush: () => Promise<void>; cancel: (key: string) => void } | undefined
 
 const wanted = (b: EditorBuffer | undefined): b is EditorBuffer => !!b && b.isDirty && !b.readOnly
 const changed = (a: EditorBuffer, b: EditorBuffer) =>
@@ -58,7 +58,7 @@ export function startEditorDrafts(box: DraftBox = openDraftBox(leaderWindowId())
   })
   const onHide = () => { void flush() }
   window.addEventListener('pagehide', onHide)
-  const me = { box, flush }
+  const me = { box, flush, cancel }
   active = me
 
   return () => {
@@ -83,4 +83,23 @@ export function dropEditorDraft(key: string): void {
 
 export function flushEditorDrafts(): Promise<void> {
   return active?.flush() ?? Promise.resolve()
+}
+
+/** Undefined before start (the caller then does what it did before drafts). Captures each dirty buffer as it is now. */
+export function handOverEditorDrafts(keys: readonly string[]): Promise<void> | undefined {
+  if (!active) return undefined
+  const { box, cancel } = active
+  const writes: Promise<void>[] = []
+  for (const key of keys) {
+    const b = useEditorStore.getState().buffers[key]
+    if (!wanted(b)) continue
+    cancel(key)
+    writes.push(box.handOver({ key, content: b.content, savedContent: b.savedContent, encoding: b.encoding, lastStat: b.lastStat }))
+  }
+  return Promise.all(writes).then(() => undefined)
+}
+
+/** The hand-over did not lead to a move: each draft comes back to this window's own slot. */
+export function takeBackEditorDrafts(keys: readonly string[]): void {
+  for (const key of keys) active?.box.take(key, () => true).catch(() => {})
 }
