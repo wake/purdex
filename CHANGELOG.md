@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.0.0-alpha.803] - 2026-12-22
+
+> **daemon 能回答「這個對話所在的分支有沒有 PR、checks 過了沒」了；App 的畫面在下一張，這一版看不到變化。** 只改了 daemon：部署新 binary、重啟兩台，**不用跑 `pdx setup`**（mod 沒改）；SPA 沒改，照例打包 Mac App（版本號）。wwd 沒改，不重裝。依賴沒變。沒有 schema 變動。
+
+### Added
+
+- **git 變更檢視：分支的 PR 與 checks（daemon，#4101、#4103）**：`GET /api/conversations/{provider}/{session_id}/git/review` 回這個對話工作目錄所在分支的 PR（編號、標題、連結、狀態、是否草稿），以及 checks 通過、失敗、進行中的數量與失敗項目的名稱、連結。
+  - 用主機上已經登入的 `gh` 查，只執行 `gh pr list`。daemon 不讀 `gh` 的設定、不碰鑰匙圈、不自己存權杖；`gh` 的錯誤輸出與 origin 的原始網址不進回應與 log。
+  - 只支援 origin 在 github.com、PR 開在同一個 repo。沒有 PR 或 detached 時回 `"pr": null`。
+  - 結果快取 60 秒（錯誤也是）；同一個分支同時有多個查詢只查一次；同時最多跑兩個 `gh`。
+  - 被 GitHub 限流後，這台主機 15 分鐘內不再執行 `gh`；還在快取裡的結果照常回。
+  - **只給管理權杖**：配對的裝置（手機）、主機身分與一次性票證都拿不到。
+  - 沒裝 `gh`、沒登入、被限流、逾時、忙碌各有自己的錯誤碼（`cli_missing`、`cli_unauthenticated`、`rate_limited`、`provider_timeout`、`busy`）。能力名 `git.review.v1`。
+
+### Follow-up
+
+- **出版前只用假的 `gh` 測過**：部署後在 mlab 用真的 `gh` 走一次。
+- 同名分支在 fork 上比我們新的 PR 很多時（開著的 30 個以上），會顯示成沒有 PR（#4102）。
+- 限流的回覆到暫停生效之間的一瞬間，可能多送出一次查詢（#4104）。
+- 用本地分支名找 PR，推上去時改了名字就找不到；超過 100 個 checks 的 PR 只算前 100 個。
+
 ## [1.0.0-alpha.802] - 2026-12-22
 
 > **編輯器開著的檔案會自己跟上磁碟：agent 或其他工具改了檔案，不用切分頁就看得到。** daemon 與 SPA 都有改：部署新 binary、重啟兩台，**不用跑 `pdx setup`**（mod 沒改）；要打包 Mac App。wwd 沒改，不重裝。依賴沒變。沒有 schema 變動。
