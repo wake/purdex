@@ -23,18 +23,21 @@ func TestMergeCompactionOverride_KeepsBothAndIsAtomic(t *testing.T) {
 	// outlast the store's 5 s busy_timeout on a loaded host (SQLITE_BUSY in the 806 release gate).
 	for i := 0; i < 50; i++ {
 		sid := fmt.Sprintf("c%d", i)
-		var wg sync.WaitGroup
-		start := make(chan struct{}) // both writers of the pair leave together
+		var wg, ready sync.WaitGroup
+		start := make(chan struct{}) // both writers of the pair leave together, once both are at the gate
 		for _, p := range []team.CompactionOverride{{Idle: ptr(false)}, {Threshold: ptr(40)}} {
 			wg.Add(1)
+			ready.Add(1)
 			go func() {
 				defer wg.Done()
+				ready.Done()
 				<-start
 				if err := s.MergeCompactionOverride(sid, p, 1); err != nil {
 					t.Error(err)
 				}
 			}()
 		}
+		ready.Wait()
 		close(start)
 		wg.Wait()
 	}
