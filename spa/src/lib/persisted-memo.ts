@@ -44,11 +44,13 @@ export function persistedMemo<T>(name: string, valid: (v: unknown) => v is T, to
   const cutoff = Date.now() - PERSISTED_MEMO_KEEP_MS
   for (const key of storedKeys(name)) { const e = readEnvelope(key); if (!e || e.at < cutoff) drop(key) } // a sound envelope with a value this build rejects may be a newer build's: kept until it expires
 
+  // keys whose latest value never reached storage: an event from another window must not throw away the only copy
+  const unsaved = new Set<string>()
   try {
     window.addEventListener('storage', (e) => {
       if (e.storageArea !== localStorage) return
-      if (e.key === null) mem.clear()
-      else if (e.key.startsWith(`${name}:`)) mem.delete(e.key.slice(name.length + 1))
+      if (e.key === null) { for (const k of [...mem.keys()]) if (!unsaved.has(k)) mem.delete(k) }
+      else if (e.key.startsWith(`${name}:`)) { const k = e.key.slice(name.length + 1); if (!unsaved.has(k)) mem.delete(k) }
     })
   } catch { /* no window */ }
 
@@ -61,10 +63,10 @@ export function persistedMemo<T>(name: string, valid: (v: unknown) => v is T, to
     },
     set(key, value) {
       mem.set(key, value)
-      try { localStorage.setItem(id(key), JSON.stringify({ v: toStored ? toStored(value) : value, at: Date.now() })) } catch { /* quota: memory only */ }
+      try { localStorage.setItem(id(key), JSON.stringify({ v: toStored ? toStored(value) : value, at: Date.now() })); unsaved.delete(key) } catch { unsaved.add(key) /* quota: memory only */ }
     },
-    delete(key) { mem.delete(key); drop(key) },
+    delete(key) { mem.delete(key); unsaved.delete(key); drop(key) },
     keys: () => [...new Set([...mem.keys(), ...storedKeys(name)])],
-    clear() { mem.clear(); for (const key of storedKeys(name)) drop(key) },
+    clear() { mem.clear(); unsaved.clear(); for (const key of storedKeys(name)) drop(key) },
   }
 }

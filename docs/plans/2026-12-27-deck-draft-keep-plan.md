@@ -66,6 +66,7 @@ export function persistedMemo<T>(name: string, valid: (v: unknown) => v is T, to
 - `delete` 兩邊都刪。`clear` 清記憶體，並刪掉這個前綴底下的每一筆。
 - `keys()`＝記憶體的 key ∪ `localStorage` 裡這個前綴底下的 key（去掉前綴）。
 - 建立時清一次：這個前綴底下 `at` 超過 30 天的、信封讀不懂的（JSON 壞、沒有數字 `at`）刪掉；信封讀得懂、沒過期但 `valid(v)` 不過的留著（可能是較新版本寫的；`get` 當作沒有、`keys()` 仍列出、滿 30 天才清）。
+- `set` 寫 storage 失敗的 key 記在 `unsaved`（成功、`delete`、`clear` 時拿掉），storage 事件不丟它。
 - 建立時掛 `storage` 事件：另一個視窗寫入或刪除 `<name>:` 底下的 key，就丟掉記憶體裡那個 key（`key === null` 則整個清掉），下次 `get` 重讀 storage。
 - 所有碰 `localStorage` 的地方都包 try/catch（它可能不存在或被停用）。
 - 前綴用 `:` 接，所以 `purdex-deck-attachments:` 不會吃到 `purdex-deck-attachment-seq`。
@@ -77,7 +78,7 @@ export function persistedMemo<T>(name: string, valid: (v: unknown) => v is T, to
 ### Task 1：`persisted-memo.ts`
 
 - 新檔 `spa/src/lib/persisted-memo.ts`、`spa/src/lib/persisted-memo.test.ts`。
-- 測試：`set` 後用新的 `persistedMemo(同名)` 讀得到（模擬重開）；`toStored` 拿掉的欄位不在 `localStorage` 裡、但同一次執行的 `get` 還拿得到原值；`delete` 後新的 memo 讀不到；`keys()` 含只在 `localStorage` 的 key、不含別的前綴（用 `a` 與 `a-b` 兩個名字驗）；建立時刪掉超過 30 天的（`vi.setSystemTime`）、JSON 壞掉的、`valid` 不過的，留下期限內的；`setItem` 丟例外時 `set` 不丟、`get` 仍回值；`clear` 只清自己的前綴。
+- 測試：`set` 後用新的 `persistedMemo(同名)` 讀得到（模擬重開）；`toStored` 拿掉的欄位不在 `localStorage` 裡、但同一次執行的 `get` 還拿得到原值；`delete` 後新的 memo 讀不到；`keys()` 含只在 `localStorage` 的 key、不含別的前綴（用 `a` 與 `a-b` 兩個名字驗）；建立時刪掉超過 30 天的（`vi.setSystemTime`）、信封壞掉的，留下期限內的（含信封好但 `valid` 不過的：`get` 回 undefined、`keys()` 有它、`delete` 刪得掉）；storage 事件丟掉記憶體舊值，但寫入 storage 失敗的 key 不丟；`setItem` 丟例外時 `set` 不丟、`get` 仍回值；`clear` 只清自己的前綴。
 
 ### Task 2：文字
 
@@ -91,7 +92,7 @@ export function persistedMemo<T>(name: string, valid: (v: unknown) => v is T, to
 - `isAttachmentList`：陣列，每項的 `id`、`name`、`path`、`text` 是字串；有給的話 `image` 是布林、`mime` 是字串、`size` 與 `hiddenSince` 是有限數字、`seq` 是正整數；`previewUrl` 不得存在。任何一項不合，整份清單當成讀不懂。
 - 圖片編號：`nextAttachmentSeq()` 讀 `STORAGE_KEYS.DECK_ATTACHMENT_SEQ`（整數；讀不懂當 0），`lastSeq = Math.max(lastSeq, 已存的) + 1`，寫回。模組載入時把 `lastSeq` 墊高到 `chips.keys()` 每一份清單裡最大的 `seq`（編號那一筆沒寫成功時的保險）。`clearAllAttachments` 連這個 key 一起刪。讀寫都包 try/catch。
 - 檔頭註解改掉「Memory only」。
-- `attachment-memory.test.ts` 加：加一個帶 `previewUrl` 的附件 → 重開 → 讀得到、欄位都在、沒有 `previewUrl`；`localStorage` 裡的那一筆也沒有 `previewUrl`；`removeAttachment` 拿掉最後一個、`takeAttachments`、`forgetAttachmentsWhere`（含沒讀過的 key）之後重開讀不到；`reconcileAttachments` 蓋的 `hiddenSince` 重開後還在；發過號 3 之後重開，下一個是 4；編號那個 key 不在（或比較小）而存著的清單裡有 `seq: 7` 時，重開後下一個是 8；`localStorage` 裡形狀不對的清單讀成空的而且那一筆被刪掉（各一例：不是陣列、`seq` 是字串、`image` 是字串、`size` 是 `null`、帶著 `previewUrl`）。
+- `attachment-memory.test.ts` 加：加一個帶 `previewUrl` 的附件 → 重開 → 讀得到、欄位都在、沒有 `previewUrl`；`localStorage` 裡的那一筆也沒有 `previewUrl`；`removeAttachment` 拿掉最後一個、`takeAttachments`、`forgetAttachmentsWhere`（含沒讀過的 key）之後重開讀不到；`reconcileAttachments` 蓋的 `hiddenSince` 重開後還在；發過號 3 之後重開，下一個是 4；編號那個 key 不在（或比較小）而存著的清單裡有 `seq: 7` 時，重開後下一個是 8；`localStorage` 裡形狀不對的清單讀成空的、那一筆留在 storage（可能是較新版本寫的）（各一例：不是陣列、`seq` 是字串、`image` 是字串、`size` 是 `null`、帶著 `previewUrl`）。
 
 ### Task 4：worker 的文字
 

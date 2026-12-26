@@ -95,6 +95,36 @@ describe('persistedMemo', () => {
       expect(m.get('k')).toBe('b')
     })
 
+    describe('a value only memory holds (the write failed)', () => {
+      const failedSet = (m: ReturnType<typeof persistedMemo<string>>) => {
+        const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('quota', 'QuotaExceededError') })
+        m.set('k', 'new')
+        spy.mockRestore()
+      }
+
+      it('survives an event for its key', () => {
+        const m = persistedMemo('a', isString)
+        failedSet(m)
+        ev('a:k')
+        expect(m.get('k')).toBe('new')
+      })
+
+      it('survives a whole-storage clear event', () => {
+        const m = persistedMemo('a', isString)
+        failedSet(m)
+        ev(null)
+        expect(m.get('k')).toBe('new')
+      })
+
+      it('follows events again once a later set is stored', () => {
+        const m = persistedMemo('a', isString)
+        failedSet(m)
+        m.set('k', 'newer')
+        localStorage.setItem('a:k', JSON.stringify({ v: 'elsewhere', at: Date.now() })); ev('a:k')
+        expect(m.get('k')).toBe('elsewhere')
+      })
+    })
+
     it('an event for another name does not touch the cache', () => {
       const m = persistedMemo('a', isString)
       m.set('k', 'a')
