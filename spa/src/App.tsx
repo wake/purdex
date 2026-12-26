@@ -24,6 +24,8 @@ import { TeamDisplayProvider } from './components/team/TeamDisplayProvider'
 import { TeamPanelArea } from './components/team/TeamPanelArea'
 import { startTeamTabLifecycle } from './lib/team/team-tab-lifecycle'
 import './lib/browser-shortcuts'
+import './lib/quick-open/quick-open-shortcuts'
+import { QuickOpenDialog } from './components/quick-open/QuickOpenDialog'
 import { useNotificationDispatcher } from './hooks/useNotificationDispatcher'
 import { useWorkerAgentProjection } from './hooks/useWorkerAgentProjection'
 import { usePushPresence } from './hooks/usePushPresence'
@@ -314,6 +316,7 @@ export default function App() {
         <HandoffDialogHost />
         {/* The one approval dialog (lead-team spec §6.3): fed by the approval.request WS branch and the daemon's snapshot. */}
         <ApprovalDialogHost />
+        <QuickOpenDialog />
         </div>
       </div>
       <GlobalUndoToast />

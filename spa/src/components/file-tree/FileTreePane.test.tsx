@@ -12,6 +12,7 @@ import { FileTreePane } from './FileTreePane'
 import { renderToString } from 'react-dom/server'
 import { treeBinding, clearAllTreeMemory, getTreeMemory, updateTreeMemory } from '../../lib/file-tree-memory'
 import { useFileTreePrefsStore } from '../../stores/useFileTreePrefsStore'
+import { useQuickOpenStore } from '../../lib/quick-open/quick-open-store'
 
 const e = (name: string, isDir = false): TreeEntry => ({ name, isDir, isSymlink: false, size: 3, mtime: 0 })
 const listing = (entries: TreeEntry[], truncated = false): TreeListResult => ({ root: '/proj', entries, truncated })
@@ -40,6 +41,14 @@ beforeEach(() => {
 const names = () => screen.queryAllByTestId('file-tree-row').map((r) => r.getAttribute('data-path'))
 
 describe('FileTreePane', () => {
+  it('the magnifier opens quick open for this session', async () => {
+    treeList.mockResolvedValue(listing([]))
+    mount()
+    fireEvent.click(screen.getByLabelText('Search files'))
+    expect(useQuickOpenStore.getState().target).toEqual({ hostId: 'h1', sessionCode: 's1', sourceWorkspaceId: 'ws1', mode: 'files' })
+    useQuickOpenStore.getState().close()
+  })
+
   it('lists the root with folders first', async () => {
     treeList.mockResolvedValue(listing([e('b.txt'), e('src', true)]))
     mount()
