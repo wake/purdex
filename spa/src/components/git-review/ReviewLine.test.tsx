@@ -255,6 +255,8 @@ describe('sending the PR feedback back', () => {
     fireEvent.click(button()!)
     expect(feedbackMock.mock.calls[0].slice(0, 2)).toEqual(['h', 's'])
     expect(button()).toHaveAttribute('aria-busy', 'true')
+    expect(button()).toBeDisabled() // a second press while it asks would ask again
+    expect(screen.queryByRole('button', { name: t('changes.review.feedback.cancel') })).toBeNull() // no preview yet, so nothing to cancel
     expect(button()!.querySelector('svg')?.getAttribute('class')).toContain('animate-spin')
     expect(screen.getByRole('status').textContent).toBe('') // there before the answer, so that the answer is read out
     await act(async () => { answer(data) })
@@ -287,6 +289,12 @@ describe('sending the PR feedback back', () => {
     fireEvent.click(a)
     expect(deps.openBrowserTab).toHaveBeenCalledWith('https://github.com/o/r/actions/runs/1/job/2')
     expect(document.querySelector('pre')!.textContent).toBe(buildFeedback(data)[0])
+  })
+
+  it('a link with anything after it on its line is text', async () => {
+    await open(true, { ...data, checks: [{ ...data.checks[0], url: 'https://github.com/o/r/x and more' }] })
+    expect(document.querySelector('pre')!.textContent).toContain('https://github.com/o/r/x and more')
+    expect(screen.queryByRole('link', { name: /and more/ })).toBeNull()
   })
 
   it('send hands over exactly the messages shown, and closes the preview once all of them were taken', async () => {

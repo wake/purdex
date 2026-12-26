@@ -111,6 +111,16 @@ describe('the feedback preview in the changes panel', () => {
     expect(gitFeedback).toHaveBeenCalledTimes(1)
   })
 
+  it('the button is off when the conversation cannot take a message, and when there is none', async () => {
+    clearAllAdapters(); bindAdapter(draftKey('p', 'h', 's'), { ...adapter, canSend: () => false })
+    const first = mount()
+    expect(await screen.findByRole('button', { name: t('changes.review.feedback.button') })).toBeDisabled()
+    first.unmount()
+    clearAllAdapters()
+    mount()
+    expect(await screen.findByRole('button', { name: t('changes.review.feedback.button') })).toBeDisabled()
+  })
+
   it('is gone when the branch changes', async () => {
     mount()
     await open()
