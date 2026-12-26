@@ -13,6 +13,9 @@ describe('hit indexes', () => {
   it('match İ in the query against its decomposed lower case in the path', () => {
     expect(rankFiles(['ai\u0307b.ts'], 'İb')[0]?.hits).toEqual([1, 2, 3])
   })
+  it('lowercase the query by the same per-character rule as the path (final sigma)', () => {
+    expect(rankFiles(['ΟΣ'], 'ΟΣ')[0]?.hits).toEqual([0, 1])
+  })
   it('count an emoji as two units', () => {
     expect(rankFiles(['😀/ab.ts'], 'ab')[0].hits).toEqual([3, 4])
   })

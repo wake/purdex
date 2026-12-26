@@ -37,7 +37,8 @@ function score(p: string, hits: number[], nameStart: number): number {
 
 /** Subsequence ranking; a match inside the filename (last segment) beats one that needs the folders. */
 export function rankFiles(files: string[], query: string, limit = 50): RankedFile[] {
-  const q = Array.from(query.replace(/\s+/g, '').toLowerCase())
+  // Same rule as the path side, character by character: lowercasing the whole string is context-sensitive (final Σ → ς).
+  const q = Array.from(query.replace(/\s+/g, '')).flatMap((c) => Array.from(c.toLowerCase()))
   if (!q.length) return files.slice(0, limit).map((path) => ({ path, score: 0, hits: [] }))
   const out: RankedFile[] = []
   for (const path of files) {
