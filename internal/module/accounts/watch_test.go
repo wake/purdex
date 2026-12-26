@@ -61,6 +61,7 @@ func TestWatch_DuplicateEndsSessionThenRemovesDirectory(t *testing.T) {
 	e := newEnv(t, nil)
 	same := []byte(`{"oauthAccount":{"accountUuid":"same","organizationUuid":"o"}}`)
 	require.NoError(t, os.WriteFile(filepath.Join(e.home, ".claude.json"), same, 0o600)) // the default login
+	e.defaultCredential()
 	var dirThen atomic.Bool
 	e.m.tx = orderTx{Executor: e.tx, dirThen: &dirThen, parent: filepath.Join(e.data, "accounts", "claude")}
 	id, _ := create(t, e, "claude")
@@ -80,6 +81,7 @@ func TestWatch_DuplicateEndsSessionThenRemovesDirectory(t *testing.T) {
 func TestWatch_OtherInstanceIsNotKilled(t *testing.T) {
 	e := newEnv(t, nil)
 	os.WriteFile(filepath.Join(e.home, ".claude.json"), []byte(`{"oauthAccount":{"accountUuid":"same","organizationUuid":"o"}}`), 0o600)
+	e.defaultCredential()
 	id, _ := create(t, e, "claude")
 	e.tx.SetInstance("restarted") // tmux restarted: the id may now be someone else's session
 	e.loginAs("claude", id, "same")
@@ -121,6 +123,7 @@ func TestNothingLeaks(t *testing.T) {
 	note(e.call("DELETE", "/api/accounts/claude/"+id, "", nil).Body)
 
 	os.WriteFile(filepath.Join(e.home, ".claude.json"), []byte(`{"oauthAccount":{"accountUuid":"same","organizationUuid":"o"},"mcpServers":{"x":"`+fakeHeader+`"}}`), 0o600)
+	e.defaultCredential()
 	id2, rec := create(t, e, "claude") // duplicate of default
 	note(rec.Body)
 	e.loginAs("claude", id2, "same")
@@ -157,4 +160,20 @@ func TestWatch_OfTwoNewDuplicatesTheLowerIDStays(t *testing.T) {
 	accB, _, _ := e.m.find("claude", b)
 	e.m.loginDone(context.Background(), accB, "login-claude-"+b, "", "")
 	assert.NoDirExists(t, filepath.Join(e.data, "accounts", "claude", b))
+}
+
+// defaultCredential gives the default directory a readable login, as Claude Code keeps it without a keychain.
+func (e *env) defaultCredential() {
+	os.MkdirAll(filepath.Join(e.home, ".claude"), 0o700)
+	os.WriteFile(filepath.Join(e.home, ".claude", ".credentials.json"), []byte(`{"claudeAiOauth":{"accessToken":"`+fakeToken+`","expiresAt":4102444800000}}`), 0o600)
+}
+
+// A default with the same identity but no readable credential is no keeper: the new, whole login stays.
+func TestWatch_AKeeperNeedsAWholeLogin(t *testing.T) {
+	e := newEnv(t, nil)
+	os.WriteFile(filepath.Join(e.home, ".claude.json"), []byte(`{"oauthAccount":{"accountUuid":"u1","organizationUuid":"o"}}`), 0o600)
+	id, _ := create(t, e, "claude")
+	e.loginAs("claude", id, "u1")
+	e.waitLog(t, "login done")
+	assert.DirExists(t, filepath.Join(e.data, "accounts", "claude", id))
 }

@@ -58,13 +58,23 @@ func (m *Module) hostID() string {
 // loginDone announces the login, or, when it is an account the host already has, ends the login session and removes the new
 // directory (the session first: it holds the directory as its config).
 func (m *Module) loginDone(ctx context.Context, a accounts.Account, name, tmuxID, instance string) {
+	cr := m.session()
+	if cr == nil {
+		return
+	}
+	unlock, err := cr.LockCreates(ctx) // the keeper is chosen and this one removed under one hold: a DELETE cannot take the keeper in between
+	if err != nil {
+		return
+	}
+	defer unlock()
 	list, err := m.store.List()
 	if err != nil {
 		return
 	}
 	dup := ""
-	for _, o := range list { // the keeper is the default, else the lowest id: two logins that finish together agree on it
-		if o.Provider == a.Provider && o.ID != a.ID && (o.ID == "default" || o.ID < a.ID) && o.LoggedIn && o.AccountID == a.AccountID {
+	for _, o := range list { // the keeper is the default, else the lowest id, and only one whose login is whole
+		if o.Provider == a.Provider && o.ID != a.ID && (o.ID == "default" || o.ID < a.ID) && o.LoggedIn && o.AccountID == a.AccountID &&
+			m.credentialReadable(ctx, o) {
 			dup = o.Provider + "/" + o.ID
 			break
 		}
@@ -74,15 +84,6 @@ func (m *Module) loginDone(ctx context.Context, a accounts.Account, name, tmuxID
 		m.changed("{}")
 		return
 	}
-	cr := m.session()
-	if cr == nil {
-		return
-	}
-	unlock, err := cr.LockCreates(ctx)
-	if err != nil {
-		return
-	}
-	defer unlock()
 	if _, err := m.tx.KillSessionIfInstance(tmuxID, instance); err != nil || !m.sessionGone(ctx, name) {
 		log.Printf("[accounts] login session of %s/%s not ended; the duplicate stays", a.Provider, a.ID) // never a live session on a removed directory
 		return
