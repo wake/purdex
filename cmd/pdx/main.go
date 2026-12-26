@@ -557,11 +557,12 @@ func registerServeModules(c *core.Core, meta *store.MetaStore, agentEvents *stor
 	c.CfgMu.RUnlock()
 	// accounts (the extra Claude and Codex logins, spec §6) is mounted next to it; it types the keychain read the same way.
 	c.AddModule(accountsmod.New(home, c.Tmux, hostcred.RunSecurity))
+	acctSources, acctSelected := quotaAccounts(c, home, hostID)
 	c.AddModule(quotamod.New(home,
 		quota.NewClaude(home, filepath.Join(home, ".claude"), hostID, hostcred.RunSecurity),
 		quota.NewCodex(filepath.Join(home, ".codex"), hostID),
 		quota.NewGrok(filepath.Join(home, ".grok"), hostID),
-		quota.NewGemini(home, hostID)))
+		quota.NewGemini(home, hostID)).WithAccounts(acctSources, acctSelected))
 
 	// dialogue (what was said in every Claude Code session, as plain-text files, spec 2026-11-01-session-dialogue-log) is always
 	// mounted: one small db, and it soft-fails like the workbook. It reads the agent's turn ends and the conversation's turns.

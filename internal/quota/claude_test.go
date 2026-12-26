@@ -242,3 +242,17 @@ func TestClaudeKeychainService(t *testing.T) {
 	assert.Len(t, want, len("Claude Code-credentials-")+8)
 	assert.Equal(t, want, NewClaude("/h", other, "", nil).reader.Service)
 }
+
+// #4078: an expired login is only said of the account checked after the read, like every other answer.
+func TestClaudeExpiredButTheLoginChangedWhileReading(t *testing.T) {
+	var home string
+	c, h := claudeEnv(t, func(context.Context, string) ([]byte, error) {
+		writeFile(t, filepath.Join(home, ".claude.json"), `{"oauthAccount":{"accountUuid":"b0000000-0000-0000-0000-000000000000","organizationUuid":"o"}}`) // a new login lands during the read
+		return []byte(credDoc("keychain-token", time.Now().Add(-time.Hour), "")), nil
+	})
+	home = h
+	writeFile(t, filepath.Join(home, ".claude", ".credentials.json"), credDoc("file-token", time.Now().Add(-48*time.Hour), ""))
+	_, err := c.Credential(context.Background())
+	assert.NotErrorIs(t, err, ErrExpired)
+	assert.ErrorContains(t, err, "changed while reading")
+}

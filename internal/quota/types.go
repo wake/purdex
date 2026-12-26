@@ -18,7 +18,8 @@ type Reading struct {
 	State     string    `json:"state"` // ok | login_stale (expired by its own date, the server was not asked) | login_expired (the server refused it) | login_unreadable | rate_limited | error | api_key
 	Windows   []Window  `json:"windows,omitempty"`
 	Balances  []Balance `json:"balances,omitempty"`
-	At        int64     `json:"at,omitempty"` // last successful reading, unix milliseconds
+	At        int64     `json:"at,omitempty"`       // last successful reading, unix milliseconds
+	Selected  bool      `json:"selected,omitempty"` // the account the host's new sessions use; set on the copy GET serves, never stored
 }
 
 // Window is one usage window. Its key is (Kind, Label, Minutes).
@@ -44,6 +45,9 @@ type Balance struct {
 // StatuslineKey is where the quota module registers itself in the service registry; the agent module looks it up on each statusLine
 // post (it cannot import the module).
 const StatuslineKey = "quota.statusline"
+
+// PlansKey is where the quota module registers its Plans() map[string]string (account_id -> plan); the accounts module fills its list from it.
+const PlansKey = "quota.plans"
 
 // StatuslineSink takes the raw statusLine JSON Claude Code sends.
 type StatuslineSink interface{ ObserveStatusline(raw json.RawMessage) }

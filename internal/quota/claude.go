@@ -43,6 +43,7 @@ func ClaudeKeychainService(home, dir string) string {
 }
 
 func (c *Claude) Provider() string { return "claude" }
+func (c *Claude) Key() string      { return "claude:" + c.ConfigDir }
 
 func (c *Claude) Account() (Identity, error) { return ClaudeIdentity(c.Home, c.ConfigDir, c.HostID) }
 
@@ -75,6 +76,9 @@ func (c *Claude) Credential(ctx context.Context) (Cred, error) {
 	if len(usable) == 0 {
 		if err := unusable(reasons); !errors.Is(err, ErrExpired) {
 			return Cred{}, err
+		}
+		if after, err := c.Account(); err != nil || after.AccountID != before.AccountID { // #4078: said only of the account checked
+			return Cred{}, errors.New("quota: the claude login changed while reading it")
 		}
 		return expired(last.AccessToken)
 	}

@@ -26,7 +26,7 @@ import (
 )
 
 type fakeSource struct {
-	prov                string
+	prov, key           string // key defaults to prov
 	mu                  sync.Mutex
 	id                  quota.Identity
 	token               string
@@ -42,6 +42,12 @@ func newFake(prov, account, token string) *fakeSource {
 }
 
 func (f *fakeSource) Provider() string { return f.prov }
+func (f *fakeSource) Key() string {
+	if f.key != "" {
+		return f.key
+	}
+	return f.prov
+}
 func (f *fakeSource) Account() (quota.Identity, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -734,7 +740,7 @@ func TestGetAnswersWhenTheDatabaseCannotBeOpened(t *testing.T) {
 	m := New(t.TempDir(), newFake("codex", "A", "tok"))
 	_ = m.Init(core.New(core.CoreDeps{Config: &config.Config{DataDir: dir, Token: "t"}}))
 	require.False(t, m.ready)
-	assert.JSONEq(t, `{"readings":[]}`, string(m.body()))
+	assert.JSONEq(t, `{"readings":[],"sessions":{}}`, string(m.body()))
 }
 
 func TestUnreadableLoginIsNotALogout(t *testing.T) {
@@ -954,5 +960,228 @@ func TestNothingSecretLeaksOutOfThePoller(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func twoClaudes(t *testing.T) (a, b *fakeSource, e *env) {
+	a, b = newFake("claude", "A", "ta"), newFake("claude", "B", "tb")
+	a.key, b.key = "claude:/x/a", "claude:/x/b"
+	return a, b, pollEnv(t, a, b)
+}
+
+func accountsOf(rs []quota.Reading) map[string]string {
+	out := map[string]string{}
+	for _, r := range rs {
+		out[r.AccountID] = r.State
+	}
+	return out
+}
+
+func TestTwoClaudeSourcesPollAndBackOffApart(t *testing.T) {
+	a, b, e := twoClaudes(t)
+	b.onFetch = failing(429, time.Hour, true)
+	e.hit(t, "")
+	e.round()
+	assert.EqualValues(t, 1, a.fetches.Load())
+	assert.EqualValues(t, 1, b.fetches.Load())
+	e.advance(16 * time.Minute)
+	e.hit(t, "")
+	e.round()
+	assert.EqualValues(t, 2, a.fetches.Load(), "A is due again")
+	assert.EqualValues(t, 1, b.fetches.Load(), "B is held off for an hour")
+	assert.Equal(t, map[string]string{"A": "ok", "B": "rate_limited"}, accountsOf(e.hit(t, "")))
+}
+
+func TestOneUnreadableIdentityKeepsTheOthersTimerAndLog(t *testing.T) {
+	a, b, e := twoClaudes(t)
+	e.hit(t, "")
+	e.round()
+	b.set(func() { b.accountErr = errors.New("rewriting") })
+	e.round() // B's first miss starts its 30 second clock; A answering must not wipe it
+	e.m.mu.Lock()
+	_, started := e.m.misread["claude:/x/b"]
+	e.m.mu.Unlock()
+	assert.True(t, started)
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	e.advance(31 * time.Second)
+	e.round()
+	assert.Equal(t, map[string]string{"A": "ok", "B": "login_unreadable"}, accountsOf(e.hit(t, "")))
+	e.advance(15 * time.Minute) // A is due again and answers "ok"
+	e.hit(t, "")
+	e.round() // A's "ok" says nothing about B: the log does not say B is fine again
+	assert.EqualValues(t, 2, a.fetches.Load())
+	assert.NotContains(t, buf.String(), "ok again")
+}
+
+// An added account's log line names its directory's last part, never the whole path.
+func TestAddedAccountLogNamesItsDirectory(t *testing.T) {
+	a, b := newFake("claude", "A", "ta"), newFake("claude", "B", "tb")
+	b.key, b.credErr = "claude:/x/accounts/claude/b1", errors.New("broken")
+	e := pollEnv(t, a)
+	e.m.WithAccounts(func() []quota.Source { return []quota.Source{b} }, nil)
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	e.hit(t, "")
+	e.round()
+	assert.Contains(t, buf.String(), "[quota] claude/b1: login_unreadable")
+	assert.NotContains(t, buf.String(), "/x/accounts")
+}
+
+func TestAddedAccountIsPolledAndARemovedOneLeavesGET(t *testing.T) {
+	a, b := newFake("claude", "A", "ta"), newFake("claude", "B", "tb")
+	a.key, b.key = "claude:/x/a", "claude:/x/b"
+	e := pollEnv(t, a)
+	var mu sync.Mutex
+	var extra []quota.Source
+	e.m.WithAccounts(func() []quota.Source {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]quota.Source(nil), extra...)
+	}, nil)
+	setExtra := func(s ...quota.Source) { mu.Lock(); extra = s; mu.Unlock() }
+	e.hit(t, "")
+	e.round()
+	assert.EqualValues(t, 0, b.fetches.Load())
+	assert.Equal(t, map[string]string{"A": "ok"}, accountsOf(e.hit(t, "")))
+	setExtra(b)
+	e.advance(time.Minute)
+	e.round()
+	assert.EqualValues(t, 1, b.fetches.Load(), "the next round asks the new account")
+	assert.Equal(t, map[string]string{"A": "ok", "B": "ok"}, accountsOf(e.hit(t, "")))
+	setExtra()
+	assert.Equal(t, map[string]string{"A": "ok"}, accountsOf(e.hit(t, "")), "its reading is no longer served")
+	assert.Equal(t, "ok", e.stored("claude", "B").State, "but it stays on record")
+}
+
+type fullBody struct {
+	Readings []quota.Reading
+	Sessions map[string]string
+}
+
+func (e *env) full(t *testing.T) fullBody {
+	t.Helper()
+	mux := http.NewServeMux()
+	e.m.RegisterRoutes(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/quota", nil))
+	require.Equal(t, 200, rec.Code)
+	var out fullBody
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	return out
+}
+
+func TestSelectedMarksTheHostsAccountOncePerProvider(t *testing.T) {
+	a, b, e := twoClaudes(t)
+	g := newFake("grok", "G", "tg")
+	e.m.sources, e.m.fixed = []quota.Source{a, g}, map[string]bool{a.Key(): true, g.Key(): true} // A and Grok are fixed, B is added below
+	pick := ""
+	e.m.WithAccounts(func() []quota.Source { return []quota.Source{b} }, func(string) string { return pick })
+	e.hit(t, "")
+	e.round()
+	selectedOf := func() map[string]bool {
+		out := map[string]bool{}
+		for _, r := range e.full(t).Readings {
+			out[r.AccountID] = r.Selected
+		}
+		return out
+	}
+	assert.Equal(t, map[string]bool{"A": true, "B": false, "G": true}, selectedOf(), "no pick: the fixed source")
+	pick = "/x/b"
+	assert.Equal(t, map[string]bool{"A": false, "B": true, "G": true}, selectedOf())
+	stored, err := e.m.store.Readings()
+	require.NoError(t, err)
+	for _, r := range stored {
+		assert.False(t, r.Selected, "the mark is never written to the database")
+	}
+}
+
+func TestSessionsAreTheLast48HoursCappedAt512(t *testing.T) {
+	e := pollEnv(t, newFake("claude", "A", "ta"))
+	now := e.clk.UnixMilli()
+	since := now - 48*60*60*1000
+	for id, at := range map[string]int64{"edge": since, "old": since - 1, "new": now} {
+		_, err := e.m.store.Seen(id, "claude", "A-"+id, at)
+		require.NoError(t, err)
+	}
+	got := e.full(t).Sessions
+	assert.Equal(t, map[string]string{"edge": "A-edge", "new": "A-new"}, got)
+	for i := 0; i < 600; i++ {
+		_, err := e.m.store.Seen(fmt.Sprintf("s%03d", i), "claude", "A", now-int64(i))
+		require.NoError(t, err)
+	}
+	got = e.full(t).Sessions
+	assert.Len(t, got, 512)
+	assert.Contains(t, got, "s000", "the newest stay")
+	assert.NotContains(t, got, "s599", "the oldest go")
+	assert.NotNil(t, pollEnv(t, newFake("claude", "A", "ta")).full(t).Sessions, "an empty answer is {} not null")
+}
+
+// An added account's directory is as tight as the default one: its token, and what the server says back, reach no log, event or GET.
+func TestNothingSecretLeaksFromAnAddedAccountDir(t *testing.T) {
+	const secret = "FAKE-TOKEN-do-not-leak"
+	for _, md := range []string{"ok", "401", "429", "garbage"} {
+		t.Run(md, func(t *testing.T) {
+			var asked atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				asked.Add(1)
+				switch md {
+				case "ok":
+					fmt.Fprintf(w, `{"five_hour":{"utilization":5,"resets_at":1766900000},"echo":%q}`, secret)
+				case "401":
+					w.WriteHeader(401)
+					fmt.Fprint(w, "bad token "+secret)
+				case "429":
+					w.Header().Set("Retry-After", "0")
+					w.WriteHeader(429)
+					fmt.Fprint(w, "slow down "+secret)
+				default:
+					fmt.Fprint(w, "<html>"+secret)
+				}
+			}))
+			defer srv.Close()
+			var logs syncBuf
+			log.SetOutput(&logs)
+			defer log.SetOutput(os.Stderr)
+
+			home, dir, acct := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "ab12cd34")
+			require.NoError(t, os.MkdirAll(acct, 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(acct, ".claude.json"),
+				[]byte(`{"oauthAccount":{"accountUuid":"`+uuidB+`","organizationUuid":"o","emailAddress":"b@example.com"}}`), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(acct, ".credentials.json"),
+				[]byte(fmt.Sprintf(`{"claudeAiOauth":{"accessToken":%q,"expiresAt":%d}}`, secret, time.Now().Add(24*time.Hour).UnixMilli())), 0o600))
+			src := quota.NewClaude(home, acct, "", nil)
+			src.BaseURL = srv.URL
+			e := newEnvAt(t, home, dir, newFake("grok", "G", "tg"))
+			e.m.WithAccounts(func() []quota.Source { return []quota.Source{src} }, nil)
+			sub := e.c.Events.AddTestSubscriber()
+			defer e.c.Events.RemoveTestSubscriber(sub)
+
+			e.advance(20 * time.Minute)
+			e.hit(t, "")
+			e.round()
+			seen := []string{}
+			body, err := json.Marshal(e.hit(t, ""))
+			require.NoError(t, err)
+			seen = append(seen, string(body))
+			for len(sub.SendCh()) > 0 {
+				seen = append(seen, string(<-sub.SendCh()))
+			}
+			require.NoError(t, e.m.Stop(context.Background()))
+			require.NoError(t, e.m.Close())
+			for _, f := range []string{"quota.db", "quota.db-wal", "quota.db-shm"} {
+				if b, err := os.ReadFile(filepath.Join(dir, f)); err == nil {
+					seen = append(seen, string(b))
+				}
+			}
+			seen = append(seen, logs.String())
+			assert.GreaterOrEqual(t, asked.Load(), int32(1), "the fake server was never asked: the test checks nothing")
+			for i, s := range seen {
+				assert.False(t, strings.Contains(s, secret), "item %d holds the token", i)
+				assert.False(t, strings.Contains(s, acct), "item %d holds the directory", i)
+			}
+		})
 	}
 }

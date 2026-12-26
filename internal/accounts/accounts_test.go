@@ -221,3 +221,15 @@ func TestRemove_SelectionFirst_AFailedSaveKeepsTheAccount(t *testing.T) {
 	_, err = os.Stat(a.Dir)
 	assert.NoError(t, err, "the account is still there when Remove says it failed")
 }
+
+// The conversations of every account land under the default projects (the agent module reads transcripts only there), even when
+// the default directory had none yet.
+func TestCreate_ClaudeProjectsAlwaysLinked(t *testing.T) {
+	s, home := newStore(t)
+	a, err := s.Create("claude")
+	require.NoError(t, err)
+	l, err := os.Readlink(filepath.Join(a.Dir, "projects"))
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(home, ".claude", "projects"), l)
+	assert.DirExists(t, l)
+}

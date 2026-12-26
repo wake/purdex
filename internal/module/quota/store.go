@@ -165,5 +165,23 @@ func (s *Store) Seen(sessionID, provider, accountID string, now int64) (string, 
 	return rec, err
 }
 
+// Sessions is session id -> account of the sessions seen since the given time, newest first up to limit.
+func (s *Store) Sessions(since int64, limit int) (map[string]string, error) {
+	rows, err := s.db.Query(`SELECT session_id, account_id FROM sessions WHERE at >= ? ORDER BY at DESC LIMIT ?`, since, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, account string
+		if err := rows.Scan(&id, &account); err != nil {
+			return nil, err
+		}
+		out[id] = account
+	}
+	return out, rows.Err()
+}
+
 // Close releases the database.
 func (s *Store) Close() error { return s.db.Close() }

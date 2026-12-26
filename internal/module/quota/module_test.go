@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/wake/purdex/internal/accounts"
 	"github.com/wake/purdex/internal/config"
 	"github.com/wake/purdex/internal/core"
 	"github.com/wake/purdex/internal/quota"
@@ -324,4 +325,47 @@ func TestOverlongSessionIDIsIgnored(t *testing.T) {
 	e := newEnv(t)
 	e.post(strings.Repeat("x", maxSessionID+1), 10, 20)
 	assert.Empty(t, e.get(t))
+}
+
+func TestStatuslineOfAnAddedAccountDirIsTaken(t *testing.T) {
+	e := newEnv(t)
+	parent := t.TempDir()
+	dir := filepath.Join(parent, ".claude") // statusline() puts ".claude" under the directory it is given
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".claude.json"),
+		[]byte(`{"oauthAccount":{"accountUuid":"`+uuidB+`","organizationUuid":"00000000-0000-4000-8000-0000000000c0","emailAddress":"b@example.com"}}`), 0o600))
+	id, err := quota.ClaudeIdentity(e.home, dir, "")
+	require.NoError(t, err)
+
+	e.postAt(parent, "s-other", 40, 50)
+	assert.Empty(t, e.stored("claude", id.AccountID).Windows, "a directory nobody added is not taken")
+
+	e.m.WithAccounts(func() []quota.Source { return []quota.Source{quota.NewClaude(e.home, dir, "", nil)} }, nil)
+	e.postAt(parent, "s-other", 41, 51)
+	assert.Equal(t, 41.0, pct(e.stored("claude", id.AccountID), "5h"))
+	assert.Equal(t, "b@example.com", e.stored("claude", id.AccountID).Label)
+}
+
+// Plans is the reading's own data: it must not ask the accounts module, which asks it in turn for the same thing.
+type tripwireAccounts struct{ t *testing.T }
+
+func (w tripwireAccounts) Dirs(string) []string {
+	w.t.Error("Plans called the accounts module")
+	return nil
+}
+func (w tripwireAccounts) List() ([]accounts.Account, error) {
+	w.t.Error("Plans called the accounts module")
+	return nil, nil
+}
+
+func TestPlansListsTheNonEmptyPlansAndCallsNobody(t *testing.T) {
+	e := newEnv(t)
+	e.c.Registry.Register(accounts.EnvKey, tripwireAccounts{t})
+	svc, ok := e.c.Registry.Get(quota.PlansKey)
+	require.True(t, ok)
+	e.m.mu.Lock()
+	e.m.readings["claude/A"] = quota.Reading{Provider: "claude", AccountID: "A", Plan: "max_5x"}
+	e.m.readings["codex/B"] = quota.Reading{Provider: "codex", AccountID: "B"}
+	e.m.mu.Unlock()
+	assert.Equal(t, map[string]string{"A": "max_5x"}, svc.(interface{ Plans() map[string]string }).Plans())
 }

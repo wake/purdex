@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -54,11 +55,14 @@ type Module struct {
 	lastGet   time.Time         // the last GET /api/quota: someone is watching
 	refresh   bool              // a GET asked for refresh=1; the poller takes it
 	announce  bool              // the logged-in account changed: announce even if no number did
-	cur       map[string]string // provider -> the account logged in when last asked, "" for no login
+	cur       map[string]string // source key -> the account logged in when last asked, "" for no login
 
-	slots   map[slotKey]*slot    // the poller's alone once it runs
-	noted   map[string]string    // provider -> what the log last said about it; the poller's alone, like misread
-	misread map[string]time.Time // provider -> since when nobody can read who is logged in
+	slots    map[slotKey]*slot    // the poller's alone once it runs
+	noted    map[string]string    // source key -> what the log last said about it; the poller's alone, like misread
+	misread  map[string]time.Time // source key -> since when nobody can read who is logged in
+	fixed    map[string]bool      // the keys of the sources given to New
+	extra    func() []quota.Source
+	selected func(provider string) string
 
 	in   chan json.RawMessage // statusLine posts for the worker
 	kick chan struct{}        // the poller has something for the worker to write
@@ -72,7 +76,11 @@ type Module struct {
 
 // New returns the module for the given home directory; the sources are the logins it polls (none: statusLine readings only).
 func New(home string, sources ...quota.Source) *Module {
-	return &Module{home: home, now: time.Now, retryEvery: retryEvery, pollEvery: pollEvery, sources: sources, cur: map[string]string{},
+	fixed := map[string]bool{}
+	for _, s := range sources {
+		fixed[s.Key()] = true
+	}
+	return &Module{home: home, now: time.Now, retryEvery: retryEvery, pollEvery: pollEvery, sources: sources, fixed: fixed, cur: map[string]string{},
 		in: make(chan json.RawMessage, queueLen), kick: make(chan struct{}, 1), wake: make(chan struct{}, 1)}
 }
 
@@ -112,11 +120,29 @@ func (m *Module) Init(c *core.Core) error {
 	for _, r := range loaded {
 		m.readings[r.Provider+"/"+r.AccountID] = r
 		if r.State != "ok" {
-			m.noted[r.Provider] = r.State // so that the log says when a restart was the cure
+			for _, s := range m.sources { // the fixed source of that provider: an added account's state is not known yet
+				if s.Provider() == r.Provider {
+					m.noted[s.Key()] = r.State // so that the log says when a restart was the cure
+				}
+			}
 		}
 	}
 	c.Registry.Register(quota.StatuslineKey, m)
+	c.Registry.Register(quota.PlansKey, m)
 	return nil
+}
+
+// Plans is account_id -> plan of the readings that have one. It reads memory under mu and calls no other module.
+func (m *Module) Plans() map[string]string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]string{}
+	for _, r := range m.readings {
+		if r.Plan != "" {
+			out[r.AccountID] = r.Plan
+		}
+	}
+	return out
 }
 
 // Status is what the daemon reports (the quota.v1 capability follows `ready`).
@@ -136,7 +162,7 @@ func (m *Module) Start(context.Context) error {
 	}
 	m.quit, m.done = make(chan struct{}), make(chan struct{})
 	go m.work(m.quit, m.done)
-	if len(m.sources) > 0 {
+	if len(m.sources) > 0 || m.extra != nil {
 		var ctx context.Context
 		ctx, m.pollCancel = context.WithCancel(context.Background())
 		m.pollDone = make(chan struct{})
@@ -221,6 +247,34 @@ func (m *Module) Close() error {
 	return st.Close()
 }
 
+// WithAccounts adds the logins of the accounts the host created (spec §6): sources lists the extra sources as they are now, selected
+// gives the config directory of the account new sessions use for a provider ("" for the system default). Call it before Start.
+func (m *Module) WithAccounts(sources func() []quota.Source, selected func(provider string) string) *Module {
+	m.extra, m.selected = sources, selected
+	return m
+}
+
+// allSources is the fixed sources and the added accounts' now; the caller does not change the slice.
+func (m *Module) allSources() []quota.Source {
+	if m.extra == nil {
+		return m.sources
+	}
+	return append(slices.Clone(m.sources), m.extra()...)
+}
+
+// claudeDirKnown: the default directory, or one of an added account (compared as written, links are not followed).
+func (m *Module) claudeDirKnown(dir string) bool {
+	if dir == m.claudeDir() {
+		return true
+	}
+	for _, src := range m.allSources() {
+		if c, ok := src.(*quota.Claude); ok && filepath.Clean(c.ConfigDir) == dir {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Module) claudeDir() string { return filepath.Join(m.home, ".claude") }
 
 // identity reads the account file every time: a cached answer would file the first numbers after a new login under the old account.
@@ -250,7 +304,7 @@ func (m *Module) ObserveStatusline(raw json.RawMessage) {
 func (m *Module) observe(raw json.RawMessage) {
 	now := m.now().UnixMilli()
 	sl, ok := quota.ParseStatusline(raw, now)
-	if !ok || sl.SessionID == "" || len(sl.SessionID) > maxSessionID || filepath.Clean(sl.ConfigDir) != m.claudeDir() {
+	if !ok || sl.SessionID == "" || len(sl.SessionID) > maxSessionID || !m.claudeDirKnown(filepath.Clean(sl.ConfigDir)) {
 		return
 	}
 	for i := range sl.Windows { // the signature is the numbers only, not the time they arrived
