@@ -2,6 +2,7 @@ package teammod
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -68,18 +69,23 @@ func TestRetiredHostConfig_SoloBeginHelloAndCompaction(t *testing.T) {
 	}
 }
 
-// Unattended on and the lead's pool at 0: a lead's relay of a member neither spends the pool, nor opens a card, nor pauses (spec §2.1).
+// Unattended on: a lead's relay of a member neither spends the pool, nor opens a card, nor pauses (spec §2.1), with the pool empty
+// (nothing to gate on) and with 2 left (the quota rule, PUT on, would have spent one).
 func TestRetiredHostConfig_LeadRelayOfALocalMemberIsNotGated(t *testing.T) {
-	f := gateFixture(t, true, true, 0)
-	retiredHostConfig(t, f)
-	f.streamOf()
+	for _, pool := range []int{0, 2} {
+		t.Run(fmt.Sprintf("pool %d", pool), func(t *testing.T) {
+			f := gateFixture(t, true, true, pool)
+			retiredHostConfig(t, f)
+			f.streamOf()
 
-	code, op, ae := f.createRelay(rid(410), "/tmp/10.sock", "_mem001")
-	if code != http.StatusCreated || op.State != team.RelayRequested {
-		t.Fatalf("relay: %d %+v %+v, want 201 requested", code, op, ae)
-	}
-	if f.rowCount("member_relay") != 0 || len(f.pauses()) != 0 || f.poolLeft("sid-1") != 0 {
-		t.Fatalf("cards %d, pauses %d, pool %d: want 0, 0, 0", f.rowCount("member_relay"), len(f.pauses()), f.poolLeft("sid-1"))
+			code, op, ae := f.createRelay(rid(410), "/tmp/10.sock", "_mem001")
+			if code != http.StatusCreated || op.State != team.RelayRequested {
+				t.Fatalf("relay: %d %+v %+v, want 201 requested", code, op, ae)
+			}
+			if f.rowCount("member_relay") != 0 || len(f.pauses()) != 0 || f.poolLeft("sid-1") != pool {
+				t.Fatalf("cards %d, pauses %d, pool %d: want 0, 0, %d", f.rowCount("member_relay"), len(f.pauses()), f.poolLeft("sid-1"), pool)
+			}
+		})
 	}
 }
 
