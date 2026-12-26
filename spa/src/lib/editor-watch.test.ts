@@ -484,3 +484,15 @@ describe('handleFsEvent', () => {
     expect(vi.mocked(reconcileWithDisk).mock.calls.map((c) => c[0])).toEqual(['daemon:h1:/a'])
   })
 })
+
+describe('handleFsEvent hands paths to the tree', () => {
+  it('an event path reaches the reloader of the tree that has it expanded', async () => {
+    const mem = await import('./file-tree-memory')
+    mem.updateTreeMemory('tt', (m) => { m.binding = mem.treeBinding('h1', 's'); m.rootAbs = '/proj'; m.expanded.add('src') })
+    const reload = vi.fn()
+    mem.registerTreeReloader('tt', reload)
+    handleFsEvent('h1', { type: 'fs.changed', value: JSON.stringify({ files: [{ path: '/proj/src', state: 'ok' }] }) } as HostEvent)
+    expect(reload).toHaveBeenCalledWith('src')
+    mem.clearAllTreeMemory()
+  })
+})

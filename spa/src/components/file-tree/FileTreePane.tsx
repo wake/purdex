@@ -1,16 +1,17 @@
 import { useCallback, useState, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Eye, EyeSlash, FilePlus, FolderPlus } from '@phosphor-icons/react'
-import { treeList, treeCreate, treeRename, TreeUnsupportedError } from '../../lib/fs-tree-api'
+import { treeList, treeCreate, treeRename, treeDelete, TreeUnsupportedError } from '../../lib/fs-tree-api'
 import { sortEntries } from '../../lib/file-tree-sort'
 import {
-  treeBinding, forgetTreeMemory, getTreeMemory, treeMemoryBelongs, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, renamePathUnder, type TreeLevel, type TreeMemory,
+  treeBinding, forgetTreeMemory, getTreeMemory, treeMemoryBelongs, expandLevel, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, renamePathUnder, removePathUnder, registerTreeReloader, type TreeLevel, type TreeMemory,
 } from '../../lib/file-tree-memory'
 import { openFileAsBufferDirect } from '../../lib/register-modules/file-open-bootstrap'
 import { bufferKey } from '../../lib/editor-buffer-key'
 import { fsErrorText } from '../../lib/fs-error'
 import { isPathUnder } from '../../lib/path-remap'
 import { basename, join } from '../../lib/storage-paths'
+import { DeleteConfirmDialog } from '../editor/storage/DeleteConfirmDialog'
 import { Menu, type MenuEntry } from '../Menu'
 import { applyPathMutation } from '../editor/storage/storage-actions'
 import { useEditorStore } from '../../stores/useEditorStore'
@@ -86,10 +87,26 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
       const open = ['', ...m.expanded]
       updateTreeMemory(treeId, (mm) => mm.children.clear())
       open.forEach((p) => void load(p))
-    } else if (!m?.children.has('')) {
-      void load('')
+    } else {
+      // the root unless remembered, and open levels forgotten while unmounted (changed on disk meanwhile)
+      for (const p of ['', ...(m?.expanded ?? [])]) if (!m?.children.has(p)) void load(p)
     }
   }, [treeId, hostId, sessionCode, showHidden, load])
+
+  // A folder the daemon reports changed is listed again; while one listing runs, more events add at most one more.
+  useEffect(() => {
+    const state = new Map<string, boolean>() // path -> another listing wanted
+    const run = (path: string) => {
+      if (state.has(path)) { state.set(path, true); return }
+      state.set(path, false)
+      void load(path).finally(() => {
+        const again = state.get(path)
+        state.delete(path)
+        if (again) run(path)
+      })
+    }
+    return registerTreeReloader(treeId, run)
+  }, [treeId, load])
 
   const rows = useMemo<FileTreeRowData[]>(() => {
     const out: FileTreeRowData[] = []
@@ -125,7 +142,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
 
   const toggle = (path: string) => {
     const open = !getTreeMemory(treeId)?.expanded.has(path)
-    updateTreeMemory(treeId, (m) => { if (open) m.expanded.add(path); else m.expanded.delete(path) })
+    updateTreeMemory(treeId, (m) => { if (open) expandLevel(m, path); else { m.expanded.delete(path); m.openedAt.delete(path) } })
     if (open) void load(path) // a remembered level is drawn at once and listed again in the background
   }
 
@@ -149,7 +166,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
   const startDraft = (kind: 'file' | 'dir') => {
     const sel = rows.find((r): r is EntryRow => r.kind === 'entry' && r.path === mem?.selected)
     const parent = !sel ? '' : sel.isDir ? sel.path : dirOf(sel.path)
-    updateTreeMemory(treeId, (m) => { if (parent) m.expanded.add(parent); m.draft = { parent, kind, name: '' } })
+    updateTreeMemory(treeId, (m) => { if (parent) expandLevel(m, parent); m.draft = { parent, kind, name: '' } })
     if (parent && !getTreeMemory(treeId)?.children.has(parent)) void load(parent)
   }
 
@@ -208,6 +225,46 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
     await load(dirOf(to))
   }
 
+  // The dialog remembers the session it was opened for: it is not drawn, and deletes nothing, for any other.
+  const [pendingDelete, setPendingDelete] = useState<{ path: string; isDir: boolean; binding: string } | null>(null)
+  const pending = pendingDelete?.binding === binding ? pendingDelete : null
+  // while the dialog is open its unsaved-files note follows the buffers
+  useEditorStore((s) => (pending ? s.buffers : null))
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+
+  // Unsaved buffers at or under the target (orphans without a tab included): the dialog names them, nothing here touches them.
+  const dirtyUnder = (path: string): string[] => {
+    const rootAbs = getTreeMemory(treeId)?.rootAbs
+    if (!rootAbs) return []
+    const prefix = bufferKey({ type: 'daemon', hostId }, '')
+    const target = bufferKey({ type: 'daemon', hostId }, join(rootAbs, path))
+    return Object.entries(useEditorStore.getState().buffers)
+      .filter(([k, b]) => b.isDirty && (k === target || k.startsWith(`${target}/`)))
+      .map(([k]) => k.slice(prefix.length))
+  }
+
+  const askDelete = (path: string) => {
+    const isDir = !!getTreeMemory(treeId)?.children.has(path) || rows.some((r) => r.kind === 'entry' && r.path === path && r.isDir)
+    setDeleteError(null)
+    setPendingDelete({ path, isDir, binding })
+  }
+
+  const confirmDelete = async () => {
+    const p = pending
+    setPendingDelete(null)
+    const mine = getTreeMemory(treeId)
+    if (!p || !mine) return
+    try {
+      await treeDelete(hostId, sessionCode, { path: p.path })
+    } catch (e) {
+      return setDeleteError(fsErrorText(e, t))
+    }
+    // a tree reset meanwhile (another session) is not this one's any more
+    if (getTreeMemory(treeId) !== mine) return
+    updateTreeMemory(treeId, (m) => removePathUnder(m, p.path))
+    await load(dirOf(p.path))
+  }
+
   // path of the row the menu is for ('' is the root); the menu is anchored under that row's element
   const [menu, setMenu] = useState<string | null>(null)
   const menuAnchor = useRef<HTMLElement | null>(null)
@@ -220,7 +277,10 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
     const rootAbs = getTreeMemory(treeId)?.rootAbs ?? ''
     const copy = (text: string) => void navigator.clipboard?.writeText(text).catch(() => {})
     return [
-      ...(path ? [{ id: 'rename', label: t('file_tree.rename'), onSelect: () => startRename(path) }] : []),
+      ...(path ? [
+        { id: 'rename', label: t('file_tree.rename'), onSelect: () => startRename(path) },
+        { id: 'delete', label: t('file_tree.delete'), onSelect: () => askDelete(path) },
+      ] : []),
       { id: 'copy-path', label: t('file_tree.copy_path'), onSelect: () => copy(join(rootAbs, path)) },
       { id: 'copy-relative', label: t('file_tree.copy_relative_path'), onSelect: () => copy(path || '.') },
     ]
@@ -244,6 +304,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
     else if (e.key === 'ArrowLeft' && cur?.isDir && mem?.expanded.has(cur.path)) toggle(cur.path)
     else if (e.key === 'Enter' && cur) activate(cur)
     else if (e.key === 'F2' && cur) startRename(cur.path)
+    else if (e.key === 'Backspace' && cur) askDelete(cur.path)
     else return
     e.preventDefault()
     if (next) {
@@ -339,6 +400,21 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
             })}
           </div>
         </div>
+      )}
+      {deleteError && <div role="alert" className="shrink-0 px-2 py-1 text-xs text-status-error">{deleteError}</div>}
+      {pending && (
+        <DeleteConfirmDialog
+          testIdPrefix="file-tree-delete"
+          initialFocus="cancel"
+          title={t('file_tree.delete_title', { name: basename(pending.path) })}
+          message={t(pending.isDir ? 'file_tree.delete_folder_message' : 'file_tree.delete_file_message', { name: basename(pending.path) })}
+          note={dirtyUnder(pending.path).length ? t('file_tree.delete_unsaved_note', { count: dirtyUnder(pending.path).length }) : undefined}
+          paths={dirtyUnder(pending.path).length ? dirtyUnder(pending.path) : [join(getTreeMemory(treeId)?.rootAbs ?? '', pending.path)]}
+          confirmLabel={t('common.delete')}
+          cancelLabel={t('common.cancel')}
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={() => void confirmDelete()}
+        />
       )}
       <Menu trigger={menuAnchor} open={menu !== null} onClose={() => setMenu(null)} items={menu === null ? [] : menuItems(menu)} label={t('file_tree.menu')} />
     </div>

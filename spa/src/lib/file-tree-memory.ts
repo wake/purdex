@@ -4,6 +4,7 @@
 // the pane id can hold it; `treeId` rides along inside the content. Memory only: a reload starts at the root.
 import type { TreeEntry } from './fs-tree-api'
 import { isPathUnder, remapPathUnder } from './path-remap'
+import { join } from './storage-paths'
 
 export interface TreeLevel {
   entries: TreeEntry[]
@@ -20,6 +21,8 @@ export interface TreeMemory {
   rootAbs: string | null
   /** Relative paths of expanded folders; the root (`""`) is always open. */
   expanded: Set<string>
+  /** When each expanded folder was expanded (a counter shared by all trees): the watch list takes the newest first. */
+  openedAt: Map<string, number>
   /** Listed levels by relative path. */
   children: Map<string, TreeLevel>
   scrollTop: number
@@ -55,7 +58,7 @@ export function getTreeMemory(treeId: string): TreeMemory | undefined {
 export function updateTreeMemory(treeId: string, change: (m: TreeMemory) => void, notify = true): TreeMemory {
   let m = memories.get(treeId)
   if (!m) {
-    m = { binding: '', rootAbs: null, expanded: new Set(), children: new Map(), scrollTop: 0, selected: null, listedHidden: false, loads: new Map(), draft: null, renaming: null }
+    m = { binding: '', rootAbs: null, expanded: new Set(), openedAt: new Map(), children: new Map(), scrollTop: 0, selected: null, listedHidden: false, loads: new Map(), draft: null, renaming: null }
     memories.set(treeId, m)
   }
   change(m)
@@ -89,8 +92,67 @@ export function clearAllTreeMemory(): void {
 export function renamePathUnder(m: TreeMemory, from: string, to: string): void {
   const swap = (p: string) => (isPathUnder(p, from) ? remapPathUnder(p, from, to) : p)
   m.expanded = new Set([...m.expanded].map(swap))
+  m.openedAt = new Map([...m.openedAt].map(([p, n]) => [swap(p), n]))
   m.children = new Map([...m.children].map(([p, lv]) => [swap(p), lv]))
   if (m.selected !== null) m.selected = swap(m.selected)
   // a listing on its way for the old path must not be written back after the rename
   for (const p of [...m.loads.keys()]) if (isPathUnder(p, from)) m.loads.delete(p)
+}
+
+let openSeq = 0
+/** Expand a folder of the tree, remembering when (for the watch list's order). */
+export function expandLevel(m: TreeMemory, path: string): void {
+  m.expanded.add(path)
+  m.openedAt.set(path, ++openSeq)
+}
+
+/** After a delete on disk: everything the tree remembers about `path` and under it is dropped. */
+export function removePathUnder(m: TreeMemory, path: string): void {
+  for (const p of [...m.expanded]) if (isPathUnder(p, path)) { m.expanded.delete(p); m.openedAt.delete(p) }
+  for (const p of [...m.children.keys()]) if (isPathUnder(p, path)) m.children.delete(p)
+  for (const p of [...m.loads.keys()]) if (isPathUnder(p, path)) m.loads.delete(p)
+  if (m.selected !== null && isPathUnder(m.selected, path)) m.selected = null
+  // a name box for something that is gone would come back if the path were made again
+  if (m.draft && isPathUnder(m.draft.parent, path)) m.draft = null
+  if (m.renaming && isPathUnder(m.renaming.path, path)) m.renaming = null
+}
+
+const hostOf = (m: TreeMemory) => m.binding.split('\0')[0]
+
+/** Host id -> absolute paths of the folders its trees show open: each tree's root, then its expanded folders, newest first. */
+export function watchedDirsByHost(): Map<string, string[]> {
+  const roots = new Map<string, string[]>()
+  const open = new Map<string, { abs: string; at: number }[]>()
+  for (const m of memories.values()) {
+    if (!m.rootAbs || !m.binding) continue
+    const host = hostOf(m)
+    roots.set(host, [...(roots.get(host) ?? []), m.rootAbs])
+    const list = open.get(host) ?? []
+    for (const p of [...m.expanded].reverse()) list.push({ abs: join(m.rootAbs, p), at: m.openedAt.get(p) ?? 0 })
+    open.set(host, list)
+  }
+  // every tree's root first, then the expanded folders of all the host's trees, most recently expanded first
+  return new Map([...roots].map(([h, r]) => [h, [...new Set([...r, ...(open.get(h) ?? []).sort((x, y) => y.at - x.at).map((o) => o.abs)])]]))
+}
+
+// A mounted pane registers how to list one of its levels again.
+const reloaders = new Map<string, (path: string) => void>()
+export function registerTreeReloader(treeId: string, reload: (path: string) => void): () => void {
+  reloaders.set(treeId, reload)
+  return () => { if (reloaders.get(treeId) === reload) reloaders.delete(treeId) }
+}
+
+/** The daemon says these folders changed on disk: every tree of that host lists its open levels at those paths again. */
+export function notifyTreeDirsChanged(hostId: string, absPaths: string[]): void {
+  const changed = new Set(absPaths)
+  for (const [id, m] of memories) {
+    if (!m.rootAbs || !m.binding || hostOf(m) !== hostId) continue
+    const reload = reloaders.get(id)
+    for (const p of ['', ...m.expanded]) {
+      if (!changed.has(join(m.rootAbs, p))) continue
+      // a tree that is not mounted forgets the level, and lists it again when it mounts
+      if (reload) reload(p)
+      else { m.children.delete(p); m.loads.delete(p) } // a listing on its way would write the old contents back
+    }
+  }
 }

@@ -415,7 +415,7 @@ describe('FileTreePane context menu', () => {
     mount()
     await waitFor(() => expect(names()).toEqual(['src', 'b.txt']))
     fireEvent.contextMenu(screen.getByText('b.txt'))
-    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Rename', 'Copy path', 'Copy relative path'])
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Rename', 'Delete', 'Copy path', 'Copy relative path'])
     fireEvent.click(screen.getByText('Copy path'))
     expect(writeText).toHaveBeenLastCalledWith('/proj/b.txt')
     fireEvent.contextMenu(screen.getByText('b.txt'))

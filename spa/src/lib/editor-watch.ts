@@ -9,6 +9,7 @@ import { connectionKey } from './host-connection-key'
 import type { HostEvent } from './host-events'
 import { useTabStore } from '../stores/useTabStore'
 import { useEditorStore } from '../stores/useEditorStore'
+import { watchedDirsByHost, subscribeTreeMemory, notifyTreeDirsChanged } from './file-tree-memory'
 import { useHostStore } from '../stores/useHostStore'
 import type { Tab } from '../types/tab'
 
@@ -23,7 +24,7 @@ export function isCleanAbsolute(p: string): boolean {
 
 interface TabState { tabs: Record<string, Tab>; tabOrder: string[]; activeTabId: string | null }
 
-/** Host id -> paths of the daemon files open in an editor pane: the active tab first, the rest in tab order, at most 200. */
+/** Host id -> paths to watch: the daemon files open in an editor pane (the active tab first, the rest in tab order), then the open folders of file trees; at most 200. */
 export function watchLists({ tabs, tabOrder, activeTabId }: TabState): Map<string, string[]> {
   const ids = activeTabId ? [activeTabId, ...tabOrder.filter((id) => id !== activeTabId)] : tabOrder
   const lists = new Map<string, Set<string>>()
@@ -36,6 +37,12 @@ export function watchLists({ tabs, tabOrder, activeTabId }: TabState): Map<strin
       if (set.size < MAX_WATCH_PATHS) set.add(content.filePath)
       lists.set(content.source.hostId, set)
     }
+  }
+  // Open folders of the file trees come after every editor file, so they only fill what is left.
+  for (const [host, dirs] of watchedDirsByHost()) {
+    const set = lists.get(host) ?? new Set<string>()
+    for (const d of dirs) if (set.size < MAX_WATCH_PATHS && isCleanAbsolute(d)) set.add(d)
+    if (set.size) lists.set(host, set)
   }
   return new Map([...lists].map(([host, set]) => [host, [...set]]))
 }
@@ -157,11 +164,14 @@ function syncAll(force: boolean): void {
 export function startEditorWatch(): () => void {
   live = {}
   let queued = false
-  const unsub = useTabStore.subscribe(() => {
+  const schedule = () => {
     if (queued) return
     queued = true
     queueMicrotask(() => { queued = false; syncAll(false) })
-  })
+  }
+  const unsubTabs = useTabStore.subscribe(schedule)
+  const unsubTrees = subscribeTreeMemory(schedule)
+  const unsub = () => { unsubTabs(); unsubTrees() }
   const timer = setInterval(() => syncAll(true), RENEW_MS)
   // A hidden window's timers can be held back past the 60 s lease: renew as soon as it is shown again.
   const shown = () => { if (document.visibilityState === 'visible') syncAll(true) }
@@ -193,6 +203,8 @@ function parseFiles(value: string): WatchedFile[] {
 /** Handles `fs.changed`; false for any other event. */
 export function handleFsEvent(hostId: string, event: HostEvent): boolean {
   if (event.type !== 'fs.changed') return false
-  reconcileFiles(hostId, parseFiles(event.value))
+  const files = parseFiles(event.value)
+  reconcileFiles(hostId, files)
+  notifyTreeDirsChanged(hostId, files.map((f) => f.path))
   return true
 }

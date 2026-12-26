@@ -41,6 +41,11 @@ export async function treeRename(hostId: string, sessionCode: string, req: { fro
   await treeDaemon(hostId).post('/api/fs/tree/rename', { root: { kind: 'session-cwd', sessionCode }, ...req })
 }
 
+/** Delete a file or a folder with everything in it. */
+export async function treeDelete(hostId: string, sessionCode: string, req: { path: string }): Promise<void> {
+  await treeDaemon(hostId).post('/api/fs/tree/delete', { root: { kind: 'session-cwd', sessionCode }, ...req })
+}
+
 /** `path` is relative to the session's root; `""` is the root. */
 export async function treeList(
   hostId: string,

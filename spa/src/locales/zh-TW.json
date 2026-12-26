@@ -3561,5 +3561,10 @@
   "file_tree.open_buffer_exists": "已經有開著的同名檔案",
   "file_tree.copy_path": "複製路徑",
   "file_tree.copy_relative_path": "複製相對路徑",
+  "file_tree.delete": "刪除",
+  "file_tree.delete_title": "刪除 {{name}}",
+  "file_tree.delete_file_message": "要刪除 {{name}} 嗎？刪除後無法復原。",
+  "file_tree.delete_folder_message": "要刪除資料夾 {{name}} 連同裡面的所有內容嗎？刪除後無法復原。",
+  "file_tree.delete_unsaved_note": "有 {{count}} 個檔案含未存內容：",
   "file_tree.menu": "檔案操作"
 }
