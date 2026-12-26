@@ -30,15 +30,17 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §7.1 與 §7.1.1。
 
 1. `devices.PrincipalFrom(r.Context())` 是裝置 → 403 `device_forbidden`。
 2. `root.kind` 不是 `session-cwd` → 400；解析根；`os.OpenRoot(abs)`，打不開 → 404 `session_not_found`（目錄被刪）。
-3. 相對路徑驗證 `relOK(p)`：不能是絕對路徑、`filepath.Clean` 後不能以 `..` 開頭 → 400 `outside_root`。真正的邊界是 `os.Root`；它回的逃逸錯誤（訊息含 `path escapes from parent`，用 `errors.Is` 不可得時比對 `*os.PathError` 的 err 字串）也對到 400 `outside_root`，寫一個 `treeError(w, err)` 包 `fsError`。
+3. 相對路徑驗證 `relOK(p)`：不能是絕對路徑、`filepath.Clean` 後不能以 `..` 開頭 → 400 `outside_root`。真正的邊界是 `os.Root`。它的逃逸錯誤沒有公開的 sentinel，**不比對錯誤字串**：`treeError(w, abs, rel, err)` 在 `os.Root` 回錯誤時，先看 `errors.Is` 的 `ErrNotExist`／`ErrExist`／`ErrPermission` 照 `fsError` 對應；其餘的錯誤再做一次事後診斷：`filepath.EvalSymlinks(join(abs, rel))`（或它最深的存在的上層）不在 `abs` 底下就回 400 `outside_root`，否則交給 `fsError`。診斷只決定錯誤碼，安全仍由 `os.Root` 擋（診斷判錯最多是回錯的碼，不會放行）。
 4. handler 一律 `defer root.Close()`。
+5. **威脅模型**：邊界擋的是「請求內容」（相對路徑、根內的符號連結）讓 daemon 碰到根外。不擋同一台主機上的其他行程在請求進行中把根內的資料夾搬出去：那些行程與 daemon 同一個使用者，而這組端點的管理權杖本來就能用絕對路徑端點寫任何地方，擋了也沒有提高門檻。`os.Root` 本身也是這個語意。寫進 `tree.go` 檔頭註解。
 
 ### 3a-3 四個端點
 
-- **list**：`root.Open(path)` → `Stat` 不是資料夾 400 `not_dir` → `f.ReadDir(5001)`（`io.EOF` 視為空）。超過 5000 就截到 5000、`truncated: true`。`showHidden` 為 false 時略過 `.` 開頭。每項：`DirEntry.Info()`（Lstat 語意）取 `size`、`mtime`（UnixMilli）、`isSymlink`；符號連結再 `root.Stat(join(path,name))`，成功且是資料夾才 `isDir: true`，失敗（外指或斷掉）`isDir: false`。不排序（SPA 排）。回 `{root: abs, entries, truncated}`。
+- **list**：`root.Open(path)` → `Stat` 不是資料夾 400 `not_dir` → 迴圈 `f.ReadDir(1024)` 直到 `io.EOF`，**先濾隱藏檔再計數**（`showHidden` 為 false 時略過 `.` 開頭），收到第 5001 個可見項就停、截到 5000、`truncated: true`。每項：`DirEntry.Info()`（Lstat 語意）取 `size`、`mtime`（UnixMilli）、`isSymlink`；符號連結再 `root.Stat(join(path,name))`，成功且是資料夾才 `isDir: true`，失敗（外指或斷掉）`isDir: false`。不排序（SPA 排）。回 `{root: abs, entries, truncated}`。
 - **create**：`path` 是根 400；`kind: "file"` → `root.OpenFile(path, O_CREATE|O_EXCL|O_WRONLY, 0o644)` 後關掉；`"dir"` → `root.Mkdir(path, 0o755)`；其他 kind 400。回 201 `{path}`。
-- **rename**：`from`、`to` 任一是根 400；`to` 在 `from` 底下（`to == from` 或前綴 `from + "/"`）400 `invalid_request`（沿用 `errIntoSelf` 的意思）。`root.Open(dir(from))`、`root.Open(dir(to))` 取 fd，`lockPaths(join(abs,from), join(abs,to))` 後呼叫 `m.ops.renameExclAt(fromFd, base(from), toFd, base(to))`。只改大小寫（`strings.EqualFold` 且同資料夾）時，不覆蓋旗標在大小寫不敏感的檔案系統會回 `EEXIST`：比照 `rename.go` 既有的大小寫處理（先看它怎麼做，照抄；沒有就回 409，不另寫）。不支援 `RENAME_EXCL` 的檔案系統（`ENOTSUP`／`EINVAL`）回 500 `io_error`，**不退回 link＋remove**（那條路沒有 root 保護）。
+- **rename**：`from`、`to` 任一是根 400；`to` 在 `from` 底下（`to == from` 或前綴 `from + "/"`）400 `invalid_request`（沿用 `errIntoSelf` 的意思）。先 `lockPaths(join(abs,from), join(abs,to))`，鎖內再 `root.Open(dir(from))`、`root.Open(dir(to))` 取 fd（縮短開 fd 到改名之間的窗口），呼叫 `m.ops.renameExclAt(fromFd, base(from), toFd, base(to))`。只改大小寫（`strings.EqualFold` 且同資料夾）時，不覆蓋旗標在大小寫不敏感的檔案系統會回 `EEXIST`：比照 `rename.go` 既有的大小寫處理（先看它怎麼做，照抄；沒有就回 409，不另寫）。不支援 `RENAME_EXCL` 的檔案系統（`ENOTSUP`／`EINVAL`）回 500 `io_error`，**不退回 link＋remove**（那條路沒有 root 保護）。
 - **delete**：`path` 是根 400；先 `root.Lstat(path)` 不存在 404；`root.RemoveAll(path)`。符號連結本身被刪，不跟進去（`RemoveAll` 的行為，測試釘住）。
+- 成功狀態：list 200、create 201 `{path}`、rename 與 delete 204 空 body，測試逐一斷言。
 
 ### 3a-4 `renameExclAt`
 
@@ -48,7 +50,8 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §7.1 與 §7.1.1。
 
 `tree_test.go`，用 `newFakeSessionProvider().setCwd("s1", t.TempDir())`：
 - list：資料夾與檔案欄位正確；隱藏檔預設不列、`showHidden` 列；5001 個檔 → 5000 筆＋`truncated`；路徑是檔案 → `not_dir`；不存在 → 404。
-- 符號連結：指向根內資料夾 `isDir: true`、`isSymlink: true`；指向根外資料夾 `isDir: false`；`list` 的 `path` 經由外指連結進去 → 400 `outside_root`；`path: "../x"`、`"/etc"` → 400。
+- 符號連結：指向根內資料夾 `isDir: true`、`isSymlink: true`；指向根外資料夾 `isDir: false`；`list` 的 `path` 經由外指連結進去 → 400 `outside_root`；兩層連結（根內連結 → 根內連結 → 根外）、目標是 `../..` 的相對連結，也都 400 `outside_root`；`create`、`rename`、`delete` 各有一條經外指連結的案例；`path: "../x"`、`"/etc"` → 400。
+- list 的上限與隱藏檔：4999 個可見＋10 個隱藏 → 預設回 4999、`truncated: false`；`showHidden` 回 5000、`truncated: true`。
 - create：檔案與資料夾建立；已存在 → 409 `exists`，原檔內容不變；上層不存在 → 404；`path: ""` → 400。
 - rename：成功；目標已存在 → 409 且兩邊內容都不變；搬進自己底下 → 400；`to` 經外指連結的資料夾 → 400 `outside_root` 且沒有東西被搬出去；根 → 400。
 - delete：檔案、整個資料夾；連結只刪連結、目標還在；根 → 400；不存在 → 404。
@@ -59,7 +62,9 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §7.1 與 §7.1.1。
 
 PR 層：`pdx test go-changed ./internal/module/fs/ ./cmd/pdx/`、`pdx test lint`。不改鎖、不加 goroutine，不跑 race。
 
-## PR 3b：SPA 唯讀樹（預估 650 行）
+## PR 3b：SPA 唯讀樹（拆兩張：3b1 元件、3b2 接進 App）
+
+**3b1**（還沒有入口，使用者看不到）：`fs-tree-api.ts`、`file-tree-sort.ts`、`file-tree-memory.ts`、`FileTreePane.tsx`、`FileTreeRow.tsx` 與它們的測試、語系 key，約 12 檔。**3b2**：pane kind 註冊、右鍵入口、`tab-lifecycle` 清理、`pane-labels`／`route-utils`／`host-identity` 與既有測試、切走再切回與搬窗格的回歸測試，約 12 檔。
 
 新檔：`spa/src/lib/fs-tree-api.ts`（四個端點的用戶端，3b 只用 list）、`spa/src/lib/file-tree-memory.ts`、`spa/src/lib/file-tree-sort.ts`、`spa/src/components/file-tree/FileTreePane.tsx`、`FileTreeRow.tsx`，與各自的測試。改：`types/tab.ts`、`editor-module.tsx`、`pane-labels.ts`、`route-utils.ts`、`host-identity.ts`、`PaneLayoutRenderer.tsx`、`PaneContextMenu.tsx`（action 型別）、`locales/en.json`、`zh-TW.json`。
 
@@ -74,7 +79,7 @@ PR 層：`pdx test go-changed ./internal/module/fs/ ./cmd/pdx/`、`pdx test lint
 
 ### 3b-3 元件外的狀態 `file-tree-memory.ts`
 
-以 pane id 為 key 的模組層 `Map`（照 `lib/relay-prompt-draft-memory.ts`），每個值：`expanded: Set<string>`（相對路徑，`""` 恆展開）、`children: Map<string, {entries, truncated, error?}>`、`scrollTop`、`selected`。export `getTreeMemory(paneId)`、`forgetTreeMemory(paneId)`，外加 zustand 的小 store 讓元件訂閱變動（或在元件內用 `useSyncExternalStore`；照 repo 既有的模組記憶怎麼通知元件，挑同一種）。窗格關閉時清掉：找既有「pane 被移除」的掛鉤（`tab-lifecycle` 或 `useTabStore` 的 close 流程裡有沒有 per-kind cleanup）；沒有現成掛鉤就不清（每個樹的記憶很小，關掉的窗格 id 不會再出現），在檔頭寫 `shortcut:` 註記。
+以 **`treeId`** 為 key 的模組層 `Map`（不用 pane id：`detachPane` 搬到別的分頁時用 `createTab(pane.content)` 建新的 pane id，`useTabStore.ts:861`；`treeId` 放在 pane content 裡會跟著搬）（照 `lib/relay-prompt-draft-memory.ts`），每個值：`expanded: Set<string>`（相對路徑，`""` 恆展開）、`children: Map<string, {entries, truncated, error?}>`、`scrollTop`、`selected`。export `getTreeMemory(paneId)`、`forgetTreeMemory(paneId)`，外加 zustand 的小 store 讓元件訂閱變動（或在元件內用 `useSyncExternalStore`；照 repo 既有的模組記憶怎麼通知元件，挑同一種）。窗格關閉時清掉：在 `lib/tab-lifecycle.ts` 的 `closePane`（`:128`）與 `closeTab`（`:17`）裡，對被關掉的 `file-tree` 內容呼叫 `forgetTreeMemory(content.treeId)`（照同檔對 browser 的 `destroyBrowserViewIfNeeded` 做法）。`detachPane` 不走這兩條，所以搬窗格不會清。
 隱藏檔切換：`useFileTreePrefsStore`（persist，一個 `showHidden: boolean`）。
 
 ### 3b-4 元件
@@ -87,14 +92,14 @@ PR 層：`pdx test go-changed ./internal/module/fs/ ./cmd/pdx/`、`pdx test lint
 
 ### 3b-5 pane kind 與打開方式
 
-- `PaneContent` 加 `{kind: 'file-tree'; hostId: string; sessionCode: string}`；`editor-module.tsx` `panes` 註冊；`pane-labels.ts` 標題＝根目錄名稱（拿不到時用 i18n「檔案」），圖示 `FolderOpen`；`route-utils.ts` 加 case（照 `editor-buffers`）；`host-identity.ts` `mapContent` 加 case（照 `tmux-session` 處理 `hostId`）。
-- 右鍵選單：`PaneMenuAction` 加 `'open-file-tree'`；`PaneLayoutRenderer` 在 `content.kind === 'tmux-session'` 時把它放進 `extraItems`，`onAction` 呼叫 `splitPane(tabId, paneId, 'h', {kind:'file-tree', hostId, sessionCode})`。
+- `PaneContent` 加 `{kind: 'file-tree'; hostId: string; sessionCode: string; treeId: string}`（`treeId` 開啟時用 `crypto.randomUUID()` 產生）；`editor-module.tsx` `panes` 註冊；`pane-labels.ts` 標題＝根目錄名稱（拿不到時用 i18n「檔案」），圖示 `FolderOpen`；`route-utils.ts` 加 case（照 `editor-buffers`）；`host-identity.ts` `mapContent` 加 case（照 `tmux-session` 處理 `hostId`）。
+- 右鍵選單：`PaneMenuAction` 加 `'open-file-tree'`；`PaneLayoutRenderer` 在 `content.kind === 'tmux-session'` 時把它放進 `extraItems`，`onAction` 呼叫 `splitPane(tabId, paneId, 'h', {kind:'file-tree', hostId, sessionCode, treeId})`。
 
 ### 3b 測試
 
 - `file-tree-sort.test.ts`（上述）。
 - `FileTreePane.test.tsx`：假 API；根列出、資料夾在前；展開才 list 子層（斷言呼叫次數）；隱藏檔切換重列且帶 `showHidden`；`truncated` 列；錯誤列＋重試；點檔案呼叫 `openFileAsBufferDirect` 且路徑是絕對路徑；舊 daemon 的訊息。
-- `FileTreePane.tab-switch.test.tsx`：照 `WorkerDeckPane.tab-switch.test.tsx`，真的 `TabContent`、`keepAliveCount: 0`；展開兩層、選一列、設 `scrollTop` → 切到別的分頁（斷言已卸載）→ 切回：展開、選取、`scrollTop` 都還在，且沒有重新 list 根以外的層之前就畫出了內容。
+- `FileTreePane.tab-switch.test.tsx`：照 `WorkerDeckPane.tab-switch.test.tsx`，真的 `TabContent`、`keepAliveCount: 0`；展開兩層、選一列、設 `scrollTop` → 切到別的分頁（斷言已卸載）→ 切回：展開、選取、`scrollTop` 都還在，且沒有重新 list 根以外的層之前就畫出了內容。另一條：`detachPane` 把樹搬到新分頁後狀態還在；`closePane`、`closeTab` 之後 `getTreeMemory(treeId)` 是空的。
 - `PaneLayoutRenderer` 既有測試補一條：`tmux-session` 窗格右鍵有「檔案」，點了之後版面多一個 `file-tree` 窗格；editor 窗格沒有這一項。
 - `route-utils`、`host-identity` 既有的窮盡測試若有，補 case。
 
@@ -110,11 +115,11 @@ PR 層：`pdx test spa-related -- <改到的來源檔> <十個守門檔>`、`pdx
 
 ### 3c-2 改名
 
-右鍵「改名」或選取後按 Enter（Enter 在 3b 是開檔：改成**F2 與右鍵改名**，Enter 維持開檔，避免改掉 3b 的行為；spec 寫 Enter，這裡以 F2 為準並回寫 spec）。列變成輸入框，預選主檔名不含副檔名。送出 `treeRename`；409 同上；成功 → 重列兩邊的層、`applyPathMutation({type:'daemon', hostId}, join(rootAbs, from), join(rootAbs, to))`，讓開著的分頁與 buffer 換到新路徑（未存內容跟著走）。展開狀態與選取中的路徑在 memory 裡同步換前綴。
+右鍵「改名」或選取後按 Enter（Enter 在 3b 是開檔：改成**F2 與右鍵改名**，Enter 維持開檔，避免改掉 3b 的行為；spec 寫 Enter，這裡以 F2 為準並回寫 spec）。列變成輸入框，預選主檔名不含副檔名。送出 `treeRename`；409 同上；送出前先查目標：`useEditorStore` 裡有任何 key 等於 `daemon:<hostId>:<新絕對路徑>` 或以 `daemon:<hostId>:<新絕對路徑>/` 開頭的 buffer（例如刪除後留下、還沒存回的那份）→ 不送，輸入框下方「已經有開著的同名檔案」。否則 `applyPathMutation` 的 `renameBuffer` 會蓋掉它（`useEditorStore.ts:275`）。成功 → 重列兩邊的層、`applyPathMutation({type:'daemon', hostId}, join(rootAbs, from), join(rootAbs, to))`，讓開著的分頁與 buffer 換到新路徑（未存內容跟著走）。展開狀態與選取中的路徑在 memory 裡同步換前綴。
 
 ### 3c-3 刪除
 
-右鍵「刪除」或 ⌫（macOS 的 Delete 鍵）。`DeleteConfirmDialog`：`paths` 是要刪的那一條；資料夾時 `message` 寫「連同裡面的所有內容」；`note` 點名底下「開著且有未存內容」的檔案（從 `useEditorStore` 找 `source.type==='daemon'`、同 host、路徑在要刪的範圍內、dirty 的 buffer）。確認 → `treeDelete` → 重列上層、清掉 memory 裡那個前綴的展開與選取。**不碰 buffer 與分頁**：開著的檔案由第 2 期監看收到 `missing`，出現「檔案已從磁碟刪除」橫幅，「存回」會重新建立。測試要釘住：刪除後 dirty buffer 的內容還在、`closeBuffer` 沒被呼叫。
+右鍵「刪除」或 ⌫（macOS 的 Delete 鍵）。`DeleteConfirmDialog`：`paths` 是要刪的那一條；資料夾時 `message` 寫「連同裡面的所有內容」；`note` 點名底下「有未存內容」的檔案：buffer key 是 `daemon:<hostId>:<絕對路徑>`（`lib/editor-buffer-key.ts`），找 key 等於 `daemon:<hostId>:<目標>` 或以 `daemon:<hostId>:<目標>/` 開頭、`isDirty` 的 buffer，路徑從 key 去掉前綴得到（含沒有分頁的孤兒 buffer）。確認 → `treeDelete` → 重列上層、清掉 memory 裡那個前綴的展開與選取。**不碰 buffer 與分頁**：開著的檔案由第 2 期監看收到 `missing`，出現「檔案已從磁碟刪除」橫幅，「存回」會重新建立。測試要釘住：刪除後 dirty buffer 的內容還在、`closeBuffer` 沒被呼叫。
 
 ### 3c-4 右鍵選單
 
@@ -130,8 +135,8 @@ PR 層：`pdx test spa-related -- <改到的來源檔> <十個守門檔>`、`pdx
 ### 3c 測試
 
 - 新增：檔案與資料夾；409 留在輸入框並顯示訊息；Esc 取消不送請求；含 `/` 擋下；新檔案建好後開編輯器；輸入中切走再切回，輸入框與文字還在。
-- 改名：成功後呼叫 `applyPathMutation` 帶絕對路徑；資料夾改名後，裡面展開的子資料夾仍展開；409 不動。整合測試一條：開著且 dirty 的檔案被改名 → 分頁的路徑換新、buffer 內容不變（真的 `useEditorStore` 與 `useTabStore`）。
-- 刪除：確認框內容（資料夾字樣、dirty 檔案點名）；取消不送請求；確認後重列；dirty buffer 內容保留且未被關閉。
+- 改名：目標已有 buffer（dirty 的孤兒）→ 不送請求、buffer 內容不變；成功後呼叫 `applyPathMutation` 帶絕對路徑；資料夾改名後，裡面展開的子資料夾仍展開；409 不動。整合測試一條：開著且 dirty 的檔案被改名 → 分頁的路徑換新、buffer 內容不變（真的 `useEditorStore` 與 `useTabStore`）。
+- 刪除：確認框內容（資料夾字樣、dirty 檔案點名：資料夾底下的子孫、同檔開兩個窗格只列一次、別台 host 同路徑的不列、`/a/bc` 不算在 `/a/b` 底下）；取消不送請求；確認後重列；dirty buffer 內容保留且未被關閉。
 - 監看：`watchLists` 合併順序與上限（199 個編輯器檔＋5 個資料夾 → 只送 1 個資料夾）；資料夾事件觸發那一層重列、沒展開的不重列；編輯器既有監看測試照過。
 
 PR 層同 3b，另外 `lib/editor-watch.ts` 的既有測試在 related 裡。
