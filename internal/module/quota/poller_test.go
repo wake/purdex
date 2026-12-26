@@ -1100,3 +1100,70 @@ func TestSessionsAreTheLast48HoursCappedAt512(t *testing.T) {
 	assert.NotContains(t, got, "s599", "the oldest go")
 	assert.NotNil(t, pollEnv(t, newFake("claude", "A", "ta")).full(t).Sessions, "an empty answer is {} not null")
 }
+
+// An added account's directory is as tight as the default one: its token, and what the server says back, reach no log, event or GET.
+func TestNothingSecretLeaksFromAnAddedAccountDir(t *testing.T) {
+	const secret = "FAKE-TOKEN-do-not-leak"
+	for _, md := range []string{"ok", "401", "429", "garbage"} {
+		t.Run(md, func(t *testing.T) {
+			var asked atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				asked.Add(1)
+				switch md {
+				case "ok":
+					fmt.Fprintf(w, `{"five_hour":{"utilization":5,"resets_at":1766900000},"echo":%q}`, secret)
+				case "401":
+					w.WriteHeader(401)
+					fmt.Fprint(w, "bad token "+secret)
+				case "429":
+					w.Header().Set("Retry-After", "0")
+					w.WriteHeader(429)
+					fmt.Fprint(w, "slow down "+secret)
+				default:
+					fmt.Fprint(w, "<html>"+secret)
+				}
+			}))
+			defer srv.Close()
+			var logs syncBuf
+			log.SetOutput(&logs)
+			defer log.SetOutput(os.Stderr)
+
+			home, dir, acct := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "ab12cd34")
+			require.NoError(t, os.MkdirAll(acct, 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(acct, ".claude.json"),
+				[]byte(`{"oauthAccount":{"accountUuid":"`+uuidB+`","organizationUuid":"o","emailAddress":"b@example.com"}}`), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(acct, ".credentials.json"),
+				[]byte(fmt.Sprintf(`{"claudeAiOauth":{"accessToken":%q,"expiresAt":%d}}`, secret, time.Now().Add(24*time.Hour).UnixMilli())), 0o600))
+			src := quota.NewClaude(home, acct, "", nil)
+			src.BaseURL = srv.URL
+			e := newEnvAt(t, home, dir, newFake("grok", "G", "tg"))
+			e.m.WithAccounts(func() []quota.Source { return []quota.Source{src} }, nil)
+			sub := e.c.Events.AddTestSubscriber()
+			defer e.c.Events.RemoveTestSubscriber(sub)
+
+			e.advance(20 * time.Minute)
+			e.hit(t, "")
+			e.round()
+			seen := []string{}
+			body, err := json.Marshal(e.hit(t, ""))
+			require.NoError(t, err)
+			seen = append(seen, string(body))
+			for len(sub.SendCh()) > 0 {
+				seen = append(seen, string(<-sub.SendCh()))
+			}
+			require.NoError(t, e.m.Stop(context.Background()))
+			require.NoError(t, e.m.Close())
+			for _, f := range []string{"quota.db", "quota.db-wal", "quota.db-shm"} {
+				if b, err := os.ReadFile(filepath.Join(dir, f)); err == nil {
+					seen = append(seen, string(b))
+				}
+			}
+			seen = append(seen, logs.String())
+			assert.GreaterOrEqual(t, asked.Load(), int32(1), "the fake server was never asked: the test checks nothing")
+			for i, s := range seen {
+				assert.False(t, strings.Contains(s, secret), "item %d holds the token", i)
+				assert.False(t, strings.Contains(s, acct), "item %d holds the directory", i)
+			}
+		})
+	}
+}
