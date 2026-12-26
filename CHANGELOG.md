@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.0.0-alpha.808] - 2026-12-27
+
+> **自動接力退場第 1、2 期：三個自動接力開關固定為關，設定頁拿掉對應的切換鈕；編輯器第 5 期第一張：大檔的 markdown 先用原始碼開、更多語言有語法上色。** daemon 與 SPA 都改了：部署新 binary、重啟兩台、打包 Mac App；**不用跑 `pdx setup`**（mod 沒改）。wwd 沒改，不重裝。依賴沒變。沒有 schema 變動。
+
+### Added
+
+- **編輯器認得更多語言（#4146）**：`.tsx`／`.jsx` 在編輯器與 diff 裡有語法上色，JSX 不再被畫成語法錯誤（之前交給 Monaco 的是它不認得的語言 id）。另外認得 `Dockerfile`、`.env`／`.env.*`、`.markdown`、`.mdx`（只走原始碼）、`.xml`／`.svg`、`.toml`、`.ini`、`.graphql`、`.lua`、`.scss`、`.less`、`.mjs`、`.mts`、`.cs`、`.proto`、`.tf` 等。
+
+### Changed
+
+- **超過 600 KB 的 markdown 先用原始碼開（#4146）**：以存到磁碟的位元組算（含 UTF-8 BOM），工具列寫「檔案超過 600 KB」；要用 Live Mode 仍可從工具列切過去。大檔不再先跑一次詞法分析。
+- **三個自動接力開關與接力額度規則一律是「關」（#4137）**：`self_solo`、`self_lead`、`member_auto` 與 `relay_quota.rule` 不論資料庫裡存什麼，讀出來都是關；寫入時型別檢查照舊，存成關。兩台主機從 11-07 起就全關，所以現有主機上看不出差別。
+  - 唯一會不同的情況：無人值守開著、而且存的額度規則是開的主機，lead 的 `pdx relay <ref>` 不再扣 member 池額度，直接生效。
+  - 從沒寫過設定的主機，`GET /api/hostconfig` 也輸出三個 key（值是 false）：舊版 App 遇到缺少的 `member_auto` 會當成開。
+  - `spawn_resource_check` 與三段接力 prompt 不受影響。
+- **開機時清一次自動接力留下的東西（#4137）**：關掉開著的 member 接力申請、把開著的 `self_relay`／`member_relay` 核准卡關成取消（對應的接力跟著取消）、解除因此還在暫停的對話。排在無人值守的開機核准之前，不會先被核准。乾淨的資料庫上不寫 log、不廣播。
+- **設定頁「接力」區塊拿掉三個切換鈕與說明（#4141）**，三段接力 prompt 的編輯器照舊。設定值壞掉時的修復改成：儲存任一段提示詞就把整列重寫一次（沒改字也能按「儲存」）。
+
+### 保留不變
+
+- 手動 `/relay`、lead 的 `pdx relay <ref>`、`pdx kill <ref> --handoff`、壓縮控制與壓縮後的 recap 都照舊。
+
+### Follow-up
+
+- team 模組裡「開關開著時」才會走到的程式與測試都還在，從第 3 期起分區刪除（約十張 PR）。
+- 資料庫裡存著 true 的舊列不主動改寫，下一次寫入才變成 false。
+- 舊 mod 的閒置計時器照舊會到期並問一次（拿到 409），跟今天一樣；mod 在第 3 期處理。
+- 807 的限制照舊。
+
 ## [1.0.0-alpha.807] - 2026-12-27
 
 > **deck 沒送出的輸入與附件在 App 重開後還在；⌘P 快速開檔與檔案內容搜尋。** daemon 與 SPA 都改了：部署新 binary、重啟兩台、打包 Mac App；**不用跑 `pdx setup`**（mod 沒改）。wwd 沒改，不重裝。依賴沒變。沒有 schema 變動。
