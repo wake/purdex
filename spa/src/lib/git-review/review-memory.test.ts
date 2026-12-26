@@ -1,13 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ConversationApiError } from '../conversations/api'
-import type { GitReview } from './api'
-import { cancelReview, clearAllReviews, forgetReviewOfPane, readReview, refreshReview, reviewBusy } from './review-memory'
+import type { GitReview, GitReviewFeedback } from './api'
+import { cancelReview, clearAllReviews, closeFeedback, forgetReviewOfPane, openFeedback, readReview, refreshReview, reviewBusy } from './review-memory'
 import { changesKey } from './changes-memory'
 import { conversationBinding } from '../conversations/panel-memory'
 import { releasePane, retireStaleSessions } from '../conversations/pane-release'
 
 const fetchMock = vi.hoisted(() => vi.fn())
-vi.mock('./api', () => ({ fetchGitReview: fetchMock }))
+const feedbackMock = vi.hoisted(() => vi.fn())
+vi.mock('./api', () => ({ fetchGitReview: fetchMock, fetchGitReviewFeedback: feedbackMock }))
 
 const K = changesKey('p1', conversationBinding('h', 's'))
 const rv = (n: number): GitReview => ({ provider: 'github', pr: { number: n, url: 'https://x', title: 't', state: 'open', draft: false } })
@@ -19,7 +20,7 @@ function pending() {
 }
 const flush = () => new Promise((r) => setTimeout(r, 0))
 
-beforeEach(() => { clearAllReviews(); fetchMock.mockReset() })
+beforeEach(() => { clearAllReviews(); fetchMock.mockReset(); feedbackMock.mockReset() })
 
 describe('refreshReview', () => {
   it('marks loading, then keeps the answer and clears the error', async () => {
@@ -128,5 +129,128 @@ describe('release', () => {
     refreshReview(K, 'h', 's', 'b'); refreshReview(other, 'h', 'old', 'b')
     forgetReviewOfPane('p1', K)
     expect([readReview(K), readReview(other)].map(Boolean)).toEqual([true, false])
+  })
+})
+
+const fb = (n: number): GitReviewFeedback => ({ provider: 'github', pr: { number: n, url: 'https://x' }, checks: [], checks_omitted: 0, threads: [], threads_omitted: 0 })
+function pendingFeedback() {
+  const calls: Array<{ signal?: AbortSignal; ok: (r: GitReviewFeedback) => void; fail: (e: unknown) => void }> = []
+  feedbackMock.mockImplementation((_h: string, _s: string, signal?: AbortSignal) => new Promise((ok, fail) => { calls.push({ signal, ok, fail } as never) }))
+  return calls
+}
+/** A review in the memory for place 'b': the preview opens on a PR that is known. */
+async function withReview() {
+  fetchMock.mockResolvedValue(rv(1))
+  refreshReview(K, 'h', 's', 'b')
+  await flush()
+}
+
+describe('the feedback preview', () => {
+  it('marks loading, then keeps the answer; an open without a review in memory asks nothing', async () => {
+    const calls = pendingFeedback()
+    openFeedback(K, 'h', 's')
+    expect(calls).toHaveLength(0)
+    await withReview()
+    openFeedback(K, 'h', 's')
+    expect(readReview(K)?.feedback).toEqual({ loading: true })
+    calls[0].ok(fb(1))
+    await flush()
+    expect(readReview(K)?.feedback).toEqual({ loading: false, data: fb(1) })
+  })
+
+  it('records the error code, and a network failure is offline', async () => {
+    const calls = pendingFeedback()
+    await withReview()
+    openFeedback(K, 'h', 's')
+    calls[0].fail(new ConversationApiError(429, 'rate_limited'))
+    await flush()
+    expect(readReview(K)?.feedback).toEqual({ loading: false, error: 'rate_limited' })
+    openFeedback(K, 'h', 's')
+    calls[1].fail(new TypeError('x'))
+    await flush()
+    expect(readReview(K)?.feedback).toEqual({ loading: false, error: 'offline' })
+  })
+
+  it('a second open cancels the first, and the first answer is dropped', async () => {
+    const calls = pendingFeedback()
+    await withReview()
+    openFeedback(K, 'h', 's')
+    openFeedback(K, 'h', 's')
+    expect(calls[0].signal?.aborted).toBe(true)
+    calls[0].ok(fb(1))
+    await flush()
+    expect(readReview(K)?.feedback).toEqual({ loading: true })
+    calls[1].ok(fb(2))
+    await flush()
+    expect(readReview(K)?.feedback?.data?.pr?.number).toBe(2)
+  })
+
+  it('close aborts the request and takes the whole sub-state away, answer and all', async () => {
+    const calls = pendingFeedback()
+    await withReview()
+    openFeedback(K, 'h', 's')
+    closeFeedback(K)
+    expect(calls[0].signal?.aborted).toBe(true)
+    expect(readReview(K)).toEqual({ at: 'b', review: rv(1), error: undefined, loading: false })
+    expect('feedback' in readReview(K)!).toBe(false)
+    calls[0].ok(fb(1))
+    await flush()
+    expect('feedback' in readReview(K)!).toBe(false)
+    openFeedback(K, 'h', 's')
+    calls[1].ok(fb(1))
+    await flush()
+    closeFeedback(K)
+    expect('feedback' in readReview(K)!).toBe(false)
+  })
+
+  it('a refresh of the same place leaves it alone, the answer of the refresh included', async () => {
+    const calls = pendingFeedback()
+    await withReview()
+    openFeedback(K, 'h', 's')
+    calls[0].ok(fb(1))
+    await flush()
+    refreshReview(K, 'h', 's', 'b')
+    expect(readReview(K)?.feedback).toEqual({ loading: false, data: fb(1) })
+    await flush()
+    expect(readReview(K)?.feedback).toEqual({ loading: false, data: fb(1) })
+    openFeedback(K, 'h', 's')
+    refreshReview(K, 'h', 's', 'b')
+    expect(calls[1].signal?.aborted).toBe(false)
+  })
+
+  it('another place drops the preview and its request', async () => {
+    const calls = pendingFeedback()
+    await withReview()
+    openFeedback(K, 'h', 's')
+    fetchMock.mockReturnValue(new Promise(() => {}))
+    refreshReview(K, 'h', 's', 'other')
+    expect(calls[0].signal?.aborted).toBe(true)
+    calls[0].ok(fb(1))
+    await flush()
+    expect(readReview(K)).toEqual({ at: 'other', loading: true })
+  })
+
+  it('release forgets it and an answer after does not plant it back', async () => {
+    const calls = pendingFeedback()
+    await withReview()
+    openFeedback(K, 'h', 's')
+    releasePane('p1')
+    expect(calls[0].signal?.aborted).toBe(true)
+    calls[0].ok(fb(1))
+    await flush()
+    expect(readReview(K)).toBeUndefined()
+  })
+
+  it('clearAllReviews and forgetReviewOfPane cancel it too', async () => {
+    const calls = pendingFeedback()
+    await withReview()
+    openFeedback(K, 'h', 's')
+    clearAllReviews()
+    expect(calls[0].signal?.aborted).toBe(true)
+    await withReview()
+    openFeedback(K, 'h', 's')
+    forgetReviewOfPane('p1')
+    expect(calls[1].signal?.aborted).toBe(true)
+    expect(readReview(K)).toBeUndefined()
   })
 })
