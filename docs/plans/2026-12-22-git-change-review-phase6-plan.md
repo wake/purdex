@@ -46,7 +46,7 @@ spec：`docs/specs/2026-12-21-git-change-review-spec.md` §6「第 6 期，送�
 |---|---|---|---|---|
 | 執行 `gh`、分類失敗 | `internal/module/git/gh.go:ghRunner.list` | extend：把「找到 gh、問暫停、執行、分類」抽成 `ghRunner.run(ctx, tag, args)`，`list` 與新的兩個指令共用 | 三個指令的失敗分類相同 | `gh.go:124-170` |
 | 找這個分支的 PR 與失敗的 checks | `review.go:Module.review` | reuse：feedback 先呼叫它（走快取與單次查詢），拿到之後才排自己那一段 | 繞過它會讓同一個分支同時查兩次 PR，也用不到 60 秒內已有的結果 | `review.go:33-86` |
-| 同一個查詢只跑一次、留 60 秒、上限 64 筆、限流暫停 | `review.go:Module.review`、`runReview` | extend：entry 的結果改成 `any`，鍵加上種類；「讀 origin 與分支」抽成 `locate`，`review` 與 `feedback` 共用同一個 `lookup` | 行為完全相同，只差執行什麼 | `review.go:33-135` |
+| 同一個查詢只跑一次、留 60 秒、上限 64 筆、限流暫停 | `review.go:Module.review`、`runReview` | extend：entry 的結果改成 `any`，鍵加上種類；「讀 origin 與分支」抽成 `locate`，`review` 與 `feedback` 共用同一個 `cached` | 行為完全相同，只差執行什麼 | `review.go:33-135` |
 | 只給管理權杖、路由、錯誤碼對應 | `review.go:adminOnly`、`handleReview` | reuse／照樣寫一個 handler | 同一套 | `review.go:144-178` |
 | 清掉控制字元 | 沒有合用的（`internal/push` 的標題清理只處理單行標題） | new：`clean(s, maxBytes)`，這個模組內 | 多行、要保留換行、要拿掉 ANSI | 搜尋：`rg -n "ToValidUTF8\|unicode.IsControl" internal/` |
 | App 的記憶 | `spa/src/lib/git-review/review-memory.ts` | extend：同一份狀態多一個 `feedback` 子狀態（查詢中、內容、錯誤），自己的一個進行中請求 | 預覽是「等使用者確認的內容」，切分頁回來要還在；位置（repo＋分支）換了、pane 釋放時要跟著 PR 一起丟，這些 `review-memory` 已經有了 | `review-memory.ts`、`pane-release.ts:54,82` |
