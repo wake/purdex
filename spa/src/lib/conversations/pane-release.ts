@@ -14,6 +14,7 @@
 //   scroll       (transcript-scroll-memory) deck: pane\0session   chat: pane\0host\0session\0chat   releasePane, retireStaleSessions
 //   changes      (git-review/changes-memory) pane\0host\0session                       releasePane, retireStaleSessions (aborts the query)
 //   review       (git-review/review-memory)  pane\0host\0session                       releasePane, retireStaleSessions (aborts the query)
+//   file tree    (file-tree-memory)         pane                                          releasePane
 //   deck panes   (fold-memory `shown`)     pane                                          releasePane
 //
 // "Gone for good" is: the pane is in NO world any more — not on screen and not parked in the master's or a slave's world (a
@@ -35,6 +36,7 @@ import { forgetClearedWhere } from './draft-clear'
 import { forgetDraftsWhere, draftKey } from './draft-memory'
 import { forgetDeckPane, forgetFoldsOfPane } from './fold-memory'
 import { forgetChangesOfPane } from '../git-review/changes-memory'
+import { forgetTreeMemory } from '../file-tree-memory'
 import { forgetReviewOfPane } from '../git-review/review-memory'
 import { chatScrollKey, conversationBinding, forgetPanel } from './panel-memory'
 import { forgetInputHistoryWhere } from './input-history'
@@ -55,6 +57,7 @@ export function releasePane(paneId: string): void {
   forgetPanel(paneId)
   forgetChangesOfPane(paneId)
   forgetReviewOfPane(paneId)
+  forgetTreeMemory(paneId)
   forgetFoldsOfPane(paneId)
   forgetScrollMemo(paneId)
   forgetScrollMemosWithPrefix(paneId)

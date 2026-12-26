@@ -6,6 +6,7 @@ import { ArrowLeft, X } from '@phosphor-icons/react'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { closePanel, openPanel, panelBack, panelWidthStyle, readPanel, setPanelScroll, usePanel } from '../../lib/conversations/panel-memory'
 import { panelTitle, resolvePanel, type PanelTurn } from '../../lib/conversations/panel-resolve'
+import { FileTreePane } from '../file-tree/FileTreePane'
 import { ChangesPanel } from '../git-review/ChangesPanel'
 import type { Capabilities, StepItem } from '../../lib/conversations/types'
 import { FoldContext, useFoldMemory } from '../room/fold-context'
@@ -34,11 +35,11 @@ export function SessionRightPanel({ paneKey, binding, turns, active, visible, st
   const state = usePanel(paneKey, binding)
   const scroller = useRef<HTMLDivElement>(null)
   const content = state?.content
-  const stepContent = content && content.kind !== 'changes' ? content : undefined
+  const stepContent = content && content.kind !== 'changes' && content.kind !== 'files' ? content : undefined
   const view = useMemo(() => (stepContent ? resolvePanel(stepContent, turns) : null), [stepContent, turns])
   const open = state !== undefined
   const turnId = stepContent?.turnId
-  const title = content?.kind === 'changes' ? t('panel.changes') : view ? panelTitle(view, t) : t('panel.gone')
+  const title = content?.kind === 'changes' ? t('panel.changes') : content?.kind === 'files' ? t('file_tree.panel_title') : view ? panelTitle(view, t) : t('panel.gone')
 
   // A panel left over from another conversation (the session changed: /clear, relay, rebuild) is not shown and is dropped.
   useEffect(() => {
@@ -92,6 +93,7 @@ export function SessionRightPanel({ paneKey, binding, turns, active, visible, st
       <div ref={scroller} data-testid="panel-scroll" data-diff-viewport="" onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto p-3">
         <FoldContext.Provider value={outerFold ?? ownFold}>
           {content?.kind === 'changes' ? <ChangesPanel paneKey={paneKey} binding={binding} visible={visible} status={status} turns={turns} capabilities={capabilities} />
+            : content?.kind === 'files' ? <FileTreePane treeKey={paneKey} paneId={paneKey} hostId={content.hostId} sessionCode={content.sessionCode} />
             : view ? <PanelBody view={view} actions={actions} /> : <div data-testid="panel-gone" className="text-sm text-text-muted">{t('panel.gone')}</div>}
         </FoldContext.Provider>
       </div>

@@ -29,6 +29,15 @@ export interface TreeMemory {
   loads: Map<string, number>
 }
 
+/** host + tmux session code, the same shape as `useSessionViewStore`'s `sessionBinding`; not imported from there because
+ *  that module subscribes to the tab store as it loads. */
+export const treeBinding = (hostId: string, sessionCode: string): string => `${hostId}\0${sessionCode}`
+
+/** Does this memory belong to the tree's current host and session? A memory of another one (or none) must not be drawn. */
+export function treeMemoryBelongs(mem: TreeMemory | undefined, hostId: string, sessionCode: string): boolean {
+  return mem !== undefined && mem.binding === treeBinding(hostId, sessionCode)
+}
+
 const memories = new Map<string, TreeMemory>()
 const listeners = new Set<() => void>()
 let version = 0

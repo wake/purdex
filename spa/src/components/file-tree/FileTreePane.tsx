@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Eye, EyeSlash } from '@phosphor-icons/react'
-import type { PaneRendererProps } from '../../lib/module-registry'
 import { treeList, TreeUnsupportedError } from '../../lib/fs-tree-api'
 import { sortEntries } from '../../lib/file-tree-sort'
 import {
-  forgetTreeMemory, getTreeMemory, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, type TreeLevel,
+  treeBinding, forgetTreeMemory, getTreeMemory, treeMemoryBelongs, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, type TreeLevel,
 } from '../../lib/file-tree-memory'
 import { openFileAsBufferDirect } from '../../lib/register-modules/file-open-bootstrap'
 import { basename, join } from '../../lib/storage-paths'
@@ -13,9 +12,6 @@ import { useFileTreePrefsStore } from '../../stores/useFileTreePrefsStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { resolveWorkspaceId } from '../../lib/resolve-pane-workspace'
 import { FILE_TREE_ROW_HEIGHT, FileTreeRow, type FileTreeRowData } from './FileTreeRow'
-
-/** Local until 3b2 moves it into `PaneContent`. `treeId` keys the memory and travels with the pane. */
-export interface FileTreeContent { kind: 'file-tree'; hostId: string; sessionCode: string; treeId: string }
 
 type EntryRow = Extract<FileTreeRowData, { kind: 'entry' }>
 
@@ -26,16 +22,24 @@ let loadSeq = 0
 
 const rowId = (treeId: string, path: string) => `file-tree-${treeId}-${encodeURIComponent(path)}`
 
-export function FileTreePane({ pane }: PaneRendererProps) {
-  const { hostId, sessionCode, treeId } = pane.content as unknown as FileTreeContent
+interface Props {
+  /** Keys the memory: the pane key of the session pane that hosts the panel. */
+  treeKey: string
+  /** The hosting pane, to find its workspace when a file is opened. */
+  paneId: string
+  hostId: string
+  sessionCode: string
+}
+
+export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: Props) {
   const t = useI18nStore((s) => s.t)
   const showHidden = useFileTreePrefsStore((s) => s.showHidden)
-  useSyncExternalStore(subscribeTreeMemory, getTreeMemoryVersion)
-  const binding = `${hostId}\n${sessionCode}`
+  useSyncExternalStore(subscribeTreeMemory, getTreeMemoryVersion, getTreeMemoryVersion)
+  const binding = treeBinding(hostId, sessionCode)
   // Memory of another binding is not drawn: between this render and the effect that resets it, its rows must not be
   // clickable (they would open the old root's paths on the new host).
   const raw = getTreeMemory(treeId)
-  const mem = raw?.binding === binding ? raw : undefined
+  const mem = treeMemoryBelongs(raw, hostId, sessionCode) ? raw : undefined
   const scrollRef = useRef<HTMLDivElement>(null)
 
   const load = useCallback(async (path: string) => {
@@ -65,7 +69,7 @@ export function FileTreePane({ pane }: PaneRendererProps) {
   // another tree while this one was unmounted) are all listed again.
   useEffect(() => {
     let m = getTreeMemory(treeId)
-    if (m && m.binding !== binding) {
+    if (m && !treeMemoryBelongs(m, hostId, sessionCode)) {
       forgetTreeMemory(treeId)
       m = undefined
     }
@@ -76,7 +80,7 @@ export function FileTreePane({ pane }: PaneRendererProps) {
     } else if (!m?.children.has('')) {
       void load('')
     }
-  }, [treeId, binding, showHidden, load])
+  }, [treeId, hostId, sessionCode, showHidden, load])
 
   const rows = useMemo<FileTreeRowData[]>(() => {
     const out: FileTreeRowData[] = []
@@ -119,7 +123,7 @@ export function FileTreePane({ pane }: PaneRendererProps) {
 
   const open = (row: EntryRow) => {
     const rootAbs = getTreeMemory(treeId)?.rootAbs
-    const workspaceId = resolveWorkspaceId(pane.id)
+    const workspaceId = resolveWorkspaceId(paneId)
     if (!rootAbs || !workspaceId) return
     const dot = row.name.lastIndexOf('.')
     openFileAsBufferDirect(
