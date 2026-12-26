@@ -244,3 +244,8 @@ export function startNexHostInvalidation(): () => void {
 export function selectFsTreeV1(hostId: string): (s: Pick<NexHostState, 'byHost'>) => boolean {
   return (s) => s.byHost[hostId]?.daemonCapabilities?.includes('fs.tree.v1') === true
 }
+
+/** The daemon lists `fs.search.v2`: `POST /api/fs/search` with `mode: "files"` / `"content"`. */
+export function selectFsSearchV2(hostId: string): (s: Pick<NexHostState, 'byHost'>) => boolean {
+  return (s) => s.byHost[hostId]?.daemonCapabilities?.includes('fs.search.v2') === true
+}
