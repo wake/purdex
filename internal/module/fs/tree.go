@@ -138,11 +138,8 @@ func escapesRoot(abs, rel string) bool {
 			return false
 		}
 		if filepath.IsAbs(target) {
-			t := filepath.Clean(target)
-			if !within(t) {
-				return true
-			}
-			r, _ := filepath.Rel(abs, t)
+			// restart from the root; a target outside it comes out as ../… and the walk sees it leave
+			r, _ := filepath.Rel(abs, filepath.Clean(target))
 			cur, parts = abs, append(strings.Split(filepath.ToSlash(r), "/"), parts...)
 			continue
 		}
