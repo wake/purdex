@@ -28,6 +28,9 @@ describe('monacoThemeFor', () => {
     expect(monacoThemeFor('light', tokensOf('light')).data.base).toBe('vs')
     for (const id of ['dark', 'nord', 'dracula']) expect(monacoThemeFor(id, tokensOf(id)).data.base).toBe('vs-dark')
     expect(monacoThemeFor('c', { ...tokensOf('dark'), 'surface-primary': '#ffffff' }).data.base).toBe('vs')
+    // either side of the 0.5 relative luminance line: #c0c0c0 is 0.527, #b0b0b0 is 0.434
+    expect(monacoThemeFor('c', { ...tokensOf('dark'), 'surface-primary': '#c0c0c0' }).data.base).toBe('vs')
+    expect(monacoThemeFor('c', { ...tokensOf('dark'), 'surface-primary': '#b0b0b0' }).data.base).toBe('vs-dark')
   })
   it('maps tokens to colors; line highlight has no border', () => {
     const c = monacoThemeFor('dracula', tokensOf('dracula')).data.colors
