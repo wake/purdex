@@ -206,6 +206,9 @@ type Module struct {
 	presenceLogged map[string]int64
 	// bootTrace, when set, is told the name of each boot reconciliation step as it starts (tests).
 	bootTrace func(step string)
+	// bootSkip, when set, names boot steps that do not run (tests): the code the retired auto relay still has keeps its boot tests by
+	// skipping the step that clears what they seed.
+	bootSkip map[string]bool
 	// endedOps are the forwarded relay ops a command settle ended, until that settle has committed (relay_forwarded.go).
 	endedOpsMu sync.Mutex
 	endedOps   map[*sql.Tx][]string

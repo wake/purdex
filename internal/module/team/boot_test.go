@@ -10,7 +10,7 @@ import (
 
 // #1968: the boot's reconciliation is one phase whose order and failure policy are written in boot.go.
 
-var wantBootOrder = []string{"relay dir", "leases", "roster baseline", "relay", "kill recover", "spawn resume", "unattended", "pauses"}
+var wantBootOrder = []string{"relay dir", "leases", "roster baseline", "auto relay retired", "relay", "kill recover", "spawn resume", "unattended", "pauses"}
 
 func (f *fixture) startTraced() (order []string, err error) {
 	f.m.bootTrace = func(step string) { order = append(order, step) }
@@ -35,6 +35,7 @@ func TestBoot_TheStepsRunInTheStatedOrder(t *testing.T) {
 // sweep, so it is approved (PU-1b3). Mutation gate: run "unattended" before "leases" → the row stays open (red).
 func TestBoot_AnExpiredLeaseIsExtendedBeforeTheUnattendedSweepLooksAtIt(t *testing.T) {
 	f := newFixture(t)
+	f.skipRetiredStep()
 	relay := f.begin("sid-1") // lease 1_030_000
 	f.unatt.set(true)
 	f.clock.Add(35_000) // down for longer than the lease
