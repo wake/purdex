@@ -24,7 +24,8 @@ func (f *fakeNoter) NoteTranscript(a, s, p string) {
 	f.calls = append(f.calls, noteCall{a, s, p})
 }
 
-// Only a process start or end can change or reveal the account, so only those two are parsed for it: the rest of the hooks pay nothing.
+// Only a process start can change the account; a start the daemon missed (it was down) is caught at the next stop failure (what
+// the rate-limit card asks about) or the end. Those three are parsed for it: the rest of the hooks pay nothing.
 func TestNoteTranscript_StartAndEndReachTheAccountsService(t *testing.T) {
 	codexStart, err := os.ReadFile(filepath.Join("..", "..", "agent", "codex", "testdata", "codex-0.153.4-payloads", "PdxSessionStart.json"))
 	if err != nil {
@@ -58,7 +59,7 @@ func TestNoteTranscript_StartAndEndReachTheAccountsService(t *testing.T) {
 					t.Fatal(err)
 				}
 				want := []noteCall{{c.agent, c.sid, c.path}}
-				if event != "SessionStart" && event != "SessionEnd" {
+				if event == "PostToolUse" {
 					want = nil
 				}
 				if len(n.calls) != len(want) || (len(want) == 1 && n.calls[0] != want[0]) {

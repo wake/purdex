@@ -17,7 +17,7 @@
 - `internal/accounts` 加介面，跟 `EnvSource` 同一種接法：
   ```go
   const ConversationKey = "accounts.conversations"
-  // ConversationNoter hears every hook's transcript path; it must be cheap when nothing is new.
+  // ConversationNoter hears the transcript path of every SessionStart, StopFailure and SessionEnd (the other hooks are not parsed for it); it must be cheap when nothing is new.
   type ConversationNoter interface{ NoteTranscript(agentType, sessionID, transcriptPath string) }
   ```
 - `Store.AccountOfTranscript(provider, path) (id string, ok bool)`：
