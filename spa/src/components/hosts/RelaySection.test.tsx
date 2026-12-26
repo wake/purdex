@@ -121,7 +121,9 @@ describe('RelaySection prompts', () => {
     vi.mocked(fetchRelayPrompts).mockResolvedValue('unsupported')
     seed(entry({ self_solo: true, self_lead: true, member_auto: true }))
     render(<RelaySection hostId={H} />)
-    expect((await screen.findByTestId('relay-prompts-unsupported')).textContent).toContain('太舊')
+    const line = (await screen.findByTestId('relay-prompts-unsupported')).textContent
+    expect(line).toContain('太舊')
+    expect(line).not.toContain('開關') // the switches are gone: the line must not send anyone to them
     expect(screen.queryByTestId('relay-prompt-write')).toBeNull()
   })
 

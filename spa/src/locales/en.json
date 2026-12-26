@@ -1899,7 +1899,7 @@
   "hosts.relay.prompts.not_utf8": "Holds a broken character (an unpaired surrogate) that would not be stored as written.",
   "hosts.relay.prompts.has_tag": "May not contain [pdx-relay: the machine tag is the mod's.",
   "hosts.relay.prompts.control_chars": "No control characters other than newline and tab.",
-  "hosts.relay.prompts.unsupported": "This host's daemon is too old for relay prompts, so the mod uses its built-in text. The switches above still work.",
+  "hosts.relay.prompts.unsupported": "This host's daemon is too old for relay prompts, so the mod uses its built-in text.",
   "hosts.relay.prompts.load_failed": "Could not load the relay prompts: {{reason}}",
   "peers.desc": "Daemon-to-daemon pairings configured on this host. Both directions are verified live on every refresh; nothing is cached.",
   "peers.refresh": "Refresh",
