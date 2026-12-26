@@ -222,7 +222,7 @@ func (s *Store) CloseAllRelayAsks(now int64) (int64, error) {
 		return 0, fmt.Errorf("close all relay asks: %w", err)
 	}
 	defer tx.Rollback()
-	n, err := closeAsksIn(tx, `1 = 1`, nil, team.RelayAskWithdrawMemberLeft, now, team.PauseResumedUnansweredEnded)
+	n, err := closeAsksIn(tx, `1 = 1`, nil, team.RelayAskWithdrawRetired, now, team.PauseResumedUnansweredEnded)
 	if err != nil {
 		return 0, fmt.Errorf("close all relay asks: %w", err)
 	}

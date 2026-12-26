@@ -30,12 +30,27 @@ func retiredResidue(t *testing.T) *fixture {
 		t.Fatalf("hello: %d %s", code, body)
 	}
 
+	// a third member holds an ordinary open ask (never lapsed into a pause)
+	m3 := newMember("op-m3", uid(1), "sid-m3", "_mem003", f.clock.Load())
+	m3.ProcStart, m3.PaneID = memStart, "%3"
+	if err := f.m.store.InsertMember(m3); err != nil {
+		t.Fatal(err)
+	}
+	f.liveMember("sid-m3", "_mem003", "three", "self/w-three", "tm-3")
+	f.origins.setInbox("sid-m3", "/tmp/m3.sock")
+	if code, body := f.do(http.MethodPost, "/api/relay/hello", team.RelayHelloRequest{SessionID: "sid-m3", ModVersion: "5", Agent: "cc"}); code != http.StatusOK {
+		t.Fatalf("hello: %d %s", code, body)
+	}
+
 	// sid-m1's final ask: its window passes and it is marked unanswered with the member's relay_unanswered pause (the sweeper's step,
 	// run directly: a sweep would also expire the cards below)
 	if code, _, _ := f.postAsk(rid(900), "sid-m1", 91); code != 200 {
 		t.Fatalf("ask: %d", code)
 	}
 	f.clock.Add(team.RelayAskHoldS*1000 + 1)
+	if code, _, _ := f.postAsk(rid(901), "sid-m3", 91); code != 200 {
+		t.Fatalf("ask m3: %d", code)
+	}
 	if _, err := f.m.store.MarkFinalAsksUnanswered(f.clock.Load()); err != nil {
 		t.Fatal(err)
 	}
@@ -120,8 +135,8 @@ func TestBootRetired_ClearsTheResidueEvenWithUnattendedOn(t *testing.T) {
 	if !f.anyPausedInRoster() {
 		t.Fatal("fixture: the roster shows no pause before the boot")
 	}
-	if f.count(`SELECT COUNT(*) FROM relay_asks WHERE state = 'open'`) != 1 || f.rowCount("self_relay") != 1 || f.rowCount("member_relay") != 1 {
-		t.Fatalf("fixture: open asks %d, self_relay cards %d, member_relay cards %d, want 1, 1, 1",
+	if f.count(`SELECT COUNT(*) FROM relay_asks WHERE state = 'open'`) != 2 || f.rowCount("self_relay") != 1 || f.rowCount("member_relay") != 1 {
+		t.Fatalf("fixture: open asks %d, self_relay cards %d, member_relay cards %d, want 2, 1, 1",
 			f.count(`SELECT COUNT(*) FROM relay_asks WHERE state = 'open'`), f.rowCount("self_relay"), f.rowCount("member_relay"))
 	}
 	f.m.rosterFlush()
@@ -134,6 +149,9 @@ func TestBootRetired_ClearsTheResidueEvenWithUnattendedOn(t *testing.T) {
 
 	if n := f.count(`SELECT COUNT(*) FROM relay_asks WHERE state = 'open'`); n != 0 {
 		t.Fatalf("%d asks still open", n)
+	}
+	if n := f.count(`SELECT COUNT(*) FROM relay_asks WHERE state = 'withdrawn' AND reason = 'retired'`); n != 2 {
+		t.Fatalf("asks withdrawn as retired = %d, want 2", n)
 	}
 	for _, kind := range []string{"self_relay", "member_relay"} {
 		if n := f.count(`SELECT COUNT(*) FROM approval_requests WHERE kind = '` + kind + `' AND state = 'cancelled'`); n != 1 {
@@ -212,5 +230,26 @@ func TestBootRetired_ACleanDatabaseIsSilent(t *testing.T) {
 	w.none("a clean database")
 	if f.drainAll() != 0 {
 		t.Fatal("an event was broadcast on a clean database")
+	}
+}
+
+// Other kinds of card are not the retired relay's: one left open stays open, unlogged and unannounced.
+// Mutation gate: drop the kind filter in retireAutoRelay → the card is cancelled (red).
+func TestBootRetired_LeavesOtherCardKindsAlone(t *testing.T) {
+	f := newFixture(t)
+	a := f.create(uid(5)) // a lead request; unattended is off, so it stays open
+	logs := f.logs()
+	f.drainAll()
+
+	f.m.retireAutoRelay()
+
+	if got, _, _ := f.m.store.Get(a.ID); got.State != team.StateOpen {
+		t.Fatalf("lead card state = %s, want open", got.State)
+	}
+	if l := logs(); len(l) != 0 {
+		t.Fatalf("log lines: %q", l)
+	}
+	if f.drainAll() != 0 {
+		t.Fatal("an event was broadcast")
 	}
 }
