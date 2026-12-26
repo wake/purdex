@@ -7,11 +7,14 @@ import (
 	"log"
 	"net/http"
 	"path/filepath"
+	"time"
 
 	"github.com/wake/purdex/internal/accounts"
 	"github.com/wake/purdex/internal/devices"
 	"github.com/wake/purdex/internal/module/session"
 )
+
+const cleanupWait = 5 * time.Second
 
 var loginCommand = map[string]string{"claude": "claude auth login && exit", "codex": "codex login --device-auth && exit"}
 
@@ -102,10 +105,12 @@ func (m *Module) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		// a create can fail after new-session made the session: it goes first, and the directory only once tmux says no session is left
-		if !m.sessionGone(r.Context(), name) {
+		cctx, cancel := context.WithTimeout(context.Background(), cleanupWait) // its own budget: the request may be gone already
+		defer cancel()
+		if !m.sessionGone(cctx, name) {
 			_ = m.tx.KillSession(name)
 		}
-		if !m.sessionGone(r.Context(), name) {
+		if !m.sessionGone(cctx, name) {
 			log.Printf("[accounts] login session for %s/%s failed and is still there; the directory stays", acc.Provider, acc.ID)
 			writeError(w, http.StatusInternalServerError, "login_session_failed")
 			return
