@@ -27,6 +27,7 @@ type fsOps struct {
 	copyAttrs    func(src, dst *os.File) error
 	beforeCommit func() error // after the new content is ready, before it replaces the old
 	renameExcl   func(from, to string) error
+	renameExclAt func(fromDir int, from string, toDir int, to string) error // the tree's rename, relative to two open folders
 	linkFile     func(from, to string) error
 	syncDir      func(dir string) error
 	closeFile    func(f *os.File) error              // must still release the descriptor
