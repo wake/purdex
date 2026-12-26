@@ -1,0 +1,197 @@
+package accounts
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	uuidA = "00000000-0000-4000-8000-00000000000a"
+	uuidO = "00000000-0000-4000-8000-0000000000b0"
+)
+
+func write(t *testing.T, path, body string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+}
+
+func newStore(t *testing.T) (*Store, string) {
+	t.Helper()
+	home := t.TempDir()
+	return New(filepath.Join(t.TempDir(), "data"), home, "host-1"), home
+}
+
+// login makes the account directory look logged in, as the CLI would.
+func login(t *testing.T, s *Store, a Account, provider string) {
+	t.Helper()
+	if provider == "claude" {
+		write(t, filepath.Join(a.Dir, ".claude.json"), `{"oauthAccount":{"accountUuid":"`+uuidA+`","organizationUuid":"`+uuidO+`","emailAddress":"a@example.com"}}`)
+		return
+	}
+	write(t, filepath.Join(a.Dir, "auth.json"), `{"tokens":{"access_token":"FAKE-TOKEN-do-not-leak","account_id":"acct-1"}}`)
+}
+
+func TestCreate_ClaudeLinksOnlyWhatExists(t *testing.T) {
+	s, home := newStore(t)
+	write(t, filepath.Join(home, ".claude", "settings.json"), `{}`)
+	write(t, filepath.Join(home, ".claude", "projects", "p", "a.jsonl"), `x`)
+	write(t, filepath.Join(home, ".claude", ".credentials.json"), `FAKE-TOKEN-do-not-leak`)
+	write(t, filepath.Join(home, ".claude.json"), `{"theme":"dark","mcpServers":{"m":{}},"projects":{"/w":{"hasTrustDialogAccepted":true,"allowedTools":["x"]}},"oauthAccount":{"emailAddress":"x@example.com"},"userID":"u"}`)
+	a, err := s.Create("claude")
+	require.NoError(t, err)
+	assert.Regexp(t, `^[0-9a-f]{8}$`, a.ID)
+	assert.Equal(t, filepath.Join(s.root, "claude", a.ID), a.Dir)
+	st, _ := os.Stat(a.Dir)
+	assert.Equal(t, os.FileMode(0o700), st.Mode().Perm())
+	l, err := os.Readlink(filepath.Join(a.Dir, "settings.json"))
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(home, ".claude", "settings.json"), l)
+	_, err = os.Lstat(filepath.Join(a.Dir, "projects"))
+	assert.NoError(t, err)
+	for _, n := range []string{"CLAUDE.md", "skills", ".credentials.json"} {
+		_, err = os.Lstat(filepath.Join(a.Dir, n))
+		assert.True(t, os.IsNotExist(err), n)
+	}
+	b, err := os.ReadFile(filepath.Join(a.Dir, ".claude.json"))
+	require.NoError(t, err)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(b, &got))
+	assert.Equal(t, map[string]any{
+		"hasCompletedOnboarding": true, "theme": "dark", "mcpServers": map[string]any{"m": map[string]any{}},
+		"projects": map[string]any{"/w": map[string]any{"hasTrustDialogAccepted": true}},
+	}, got)
+	assert.NotContains(t, string(b), "oauthAccount")
+}
+
+func TestCreate_NoSourceFileOrBrokenOne(t *testing.T) {
+	for _, body := range []string{"", "not json"} {
+		s, home := newStore(t)
+		if body != "" {
+			write(t, filepath.Join(home, ".claude.json"), body)
+		}
+		a, err := s.Create("claude")
+		require.NoError(t, err)
+		b, _ := os.ReadFile(filepath.Join(a.Dir, ".claude.json"))
+		assert.JSONEq(t, `{"hasCompletedOnboarding":true}`, string(b))
+	}
+}
+
+func TestCreate_Codex(t *testing.T) {
+	s, home := newStore(t)
+	write(t, filepath.Join(home, ".codex", "config.toml"), ``)
+	write(t, filepath.Join(home, ".codex", "auth.json"), `FAKE-TOKEN-do-not-leak`)
+	a, err := s.Create("codex")
+	require.NoError(t, err)
+	_, err = os.Lstat(filepath.Join(a.Dir, "config.toml"))
+	assert.NoError(t, err)
+	_, err = os.Lstat(filepath.Join(a.Dir, "auth.json"))
+	assert.True(t, os.IsNotExist(err))
+}
+
+func TestCreate_UnknownProvider(t *testing.T) {
+	s, _ := newStore(t)
+	for _, p := range []string{"gemini", "", "../x", "Claude"} {
+		_, err := s.Create(p)
+		assert.ErrorIs(t, err, ErrUnknownProvider, p)
+	}
+}
+
+func TestRemove_DoesNotFollowLinksAndRejectsBadIds(t *testing.T) {
+	s, home := newStore(t)
+	write(t, filepath.Join(home, ".claude", "projects", "p", "a.jsonl"), `keep`)
+	write(t, filepath.Join(home, ".claude", "settings.json"), `keep`)
+	a, err := s.Create("claude")
+	require.NoError(t, err)
+	require.NoError(t, s.Remove("claude", a.ID))
+	_, err = os.Stat(a.Dir)
+	assert.True(t, os.IsNotExist(err))
+	b, err := os.ReadFile(filepath.Join(home, ".claude", "projects", "p", "a.jsonl"))
+	require.NoError(t, err)
+	assert.Equal(t, "keep", string(b))
+	_, err = os.Stat(filepath.Join(home, ".claude", "settings.json"))
+	assert.NoError(t, err)
+
+	assert.ErrorIs(t, s.Remove("claude", a.ID), ErrNotFound)
+	assert.ErrorIs(t, s.Remove("claude", "default"), ErrReservedID)
+	for _, id := range []string{"../../x", "ABCDEF12", "1234567", ""} {
+		assert.ErrorIs(t, s.Remove("claude", id), ErrNotFound, id)
+	}
+	assert.ErrorIs(t, s.Remove("gemini", a.ID), ErrUnknownProvider)
+}
+
+func TestSelect_NeedsLoginAndFallsBack(t *testing.T) {
+	s, _ := newStore(t)
+	a, err := s.Create("claude")
+	require.NoError(t, err)
+	assert.ErrorIs(t, s.Select("claude", a.ID), ErrNotLoggedIn)
+	assert.ErrorIs(t, s.Select("claude", "deadbeef"), ErrNotFound)
+	assert.ErrorIs(t, s.Select("gemini", "default"), ErrUnknownProvider)
+	assert.Empty(t, s.Env())
+
+	login(t, s, a, "claude")
+	require.NoError(t, s.Select("claude", a.ID))
+	assert.Equal(t, []string{"CLAUDE_CONFIG_DIR=" + a.Dir, "ANTHROPIC_API_KEY=", "ANTHROPIC_AUTH_TOKEN=", "CLAUDE_CODE_OAUTH_TOKEN="}, s.Env())
+	st, _ := os.Stat(filepath.Join(s.root, "selection.json"))
+	assert.Equal(t, os.FileMode(0o600), st.Mode().Perm())
+	// a fresh store reads the saved selection
+	assert.Equal(t, s.Env(), New(filepath.Dir(s.root), s.home, "host-1").Env())
+
+	accs, err := s.List()
+	require.NoError(t, err)
+	require.Len(t, accs, 3) // claude default + new, codex default
+	assert.Equal(t, "default", accs[0].ID)
+	assert.False(t, accs[0].Selected)
+	assert.Equal(t, a.ID, accs[1].ID)
+	assert.True(t, accs[1].Selected)
+	assert.True(t, accs[1].LoggedIn)
+	assert.Equal(t, "a@example.com", accs[1].Email)
+
+	require.NoError(t, os.Remove(filepath.Join(a.Dir, ".claude.json"))) // logged out later: back to default, file untouched
+	assert.Empty(t, s.Env())
+	accs, _ = s.List()
+	assert.True(t, accs[0].Selected)
+	assert.False(t, accs[1].Selected)
+
+	require.NoError(t, s.Select("claude", "default"))
+	assert.Empty(t, s.Env())
+}
+
+func TestEnv_CodexAndBoth(t *testing.T) {
+	s, _ := newStore(t)
+	c, _ := s.Create("codex")
+	l, _ := s.Create("claude")
+	login(t, s, c, "codex")
+	login(t, s, l, "claude")
+	require.NoError(t, s.Select("codex", c.ID))
+	assert.Equal(t, []string{"CODEX_HOME=" + c.Dir}, s.Env())
+	require.NoError(t, s.Select("claude", l.ID))
+	assert.Len(t, s.Env(), 5)
+	assert.Equal(t, []string{"CODEX_HOME=" + c.Dir}, s.EnvFor("codex", c.ID))
+	assert.Equal(t, []string{"CLAUDE_CONFIG_DIR=" + l.Dir, "ANTHROPIC_API_KEY=", "ANTHROPIC_AUTH_TOKEN=", "CLAUDE_CODE_OAUTH_TOKEN="}, s.EnvFor("claude", l.ID))
+	assert.Nil(t, s.EnvFor("claude", "../x"))
+}
+
+func TestRemove_SelectedFallsBackToDefault(t *testing.T) {
+	s, _ := newStore(t)
+	a, _ := s.Create("codex")
+	login(t, s, a, "codex")
+	require.NoError(t, s.Select("codex", a.ID))
+	require.NoError(t, s.Remove("codex", a.ID))
+	assert.Empty(t, s.Env())
+	b, _ := os.ReadFile(filepath.Join(s.root, "selection.json"))
+	assert.NotContains(t, string(b), a.ID)
+}
+
+func TestDirs(t *testing.T) {
+	s, _ := newStore(t)
+	assert.Empty(t, s.Dirs("claude"))
+	a, _ := s.Create("claude")
+	assert.Equal(t, []string{a.Dir}, s.Dirs("claude"))
+	assert.Empty(t, s.Dirs("codex"))
+}
