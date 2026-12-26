@@ -242,3 +242,38 @@ func TestReadLine_DropsOverLongLineAndKeepsGoing(t *testing.T) {
 	}
 	assert.Equal(t, []string{"ab", "<long>", "cd", "last"}, got)
 }
+
+// fakeRg writes an executable that ignores its arguments and runs body.
+func fakeRg(t *testing.T, body string) func() (string, error) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "rg")
+	require.NoError(t, os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755))
+	return func() (string, error) { return p, nil }
+}
+
+func TestSearch_UsesRgWhenAvailable(t *testing.T) {
+	root := t.TempDir()
+	m := New()
+	m.rgPath = fakeRg(t, `printf 'from-rg.txt\n'`)
+	got, _ := m.searchFiles(t.Context(), textSearch{root: root, max: 10})
+	assert.Equal(t, []string{"from-rg.txt"}, got)
+
+	m.rgPath = fakeRg(t, `printf '{"type":"match","data":{"path":{"text":"a.txt"},"lines":{"text":"zz hit\\n"},"line_number":7,"submatches":[{"start":3}]}}\n{"type":"summary","data":{}}\n'`)
+	ms, _ := m.searchContent(t.Context(), textSearch{root: root, query: "hit", max: 10})
+	assert.Equal(t, []contentMatch{{Path: "a.txt", Line: 7, Column: 4, Preview: "zz hit"}}, ms)
+}
+
+func TestSearch_FallsBackToGoWhenRgCannotStart(t *testing.T) {
+	root := filesFixture(t)
+	for name, f := range map[string]func() (string, error){
+		"lookup fails": func() (string, error) { return "", errRgStart },
+		"missing file": func() (string, error) { return "/nonexistent/rg", nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := New()
+			m.rgPath = f
+			got, _ := m.searchFiles(t.Context(), textSearch{root: root, max: 100})
+			assert.Contains(t, got, "src/a.ts")
+		})
+	}
+}

@@ -9,10 +9,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -20,6 +22,8 @@ import (
 	"unicode/utf8"
 
 	gitignore "github.com/sabhiram/go-gitignore"
+
+	"github.com/wake/purdex/internal/execstat"
 )
 
 const (
@@ -32,6 +36,7 @@ const (
 
 	maxContentFile = 1 << 20 // bigger files are skipped
 	maxContentLine = 1 << 20 // longer lines are skipped whole, never cut: a cut line would answer differently per engine
+	maxRgLine      = 4 << 20 // rg --json wraps a line in more JSON; longer ones are dropped
 	binarySniff    = 8 << 10
 	previewBefore  = 60
 	previewMax     = 240
@@ -114,14 +119,126 @@ func (m *FsModule) handleTextSearch(w http.ResponseWriter, r *http.Request, body
 
 var errRgStart = errors.New("rg did not start")
 
-func lookRg() (string, error) { return "", errRgStart }
+// lookRg finds rg: PATH first, then the places a daemon started by launchd does not have on its PATH (same as git's gh).
+func lookRg() (string, error) {
+	if p, err := exec.LookPath("rg"); err == nil {
+		return p, nil
+	}
+	home, _ := os.UserHomeDir()
+	for _, d := range []string{"/opt/homebrew/bin", "/usr/local/bin", filepath.Join(home, ".local", "bin")} {
+		p := filepath.Join(d, "rg")
+		if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
+			return p, nil
+		}
+	}
+	return "", errRgStart
+}
 
 func (m *FsModule) searchFiles(ctx context.Context, s textSearch) ([]string, bool) {
+	if rg, err := m.rgPath(); err == nil {
+		if out, trunc, err := rgFiles(ctx, rg, s); err == nil {
+			return out, trunc
+		}
+	}
 	return goFiles(ctx, s)
 }
 
 func (m *FsModule) searchContent(ctx context.Context, s textSearch) ([]contentMatch, bool) {
+	if rg, err := m.rgPath(); err == nil {
+		if out, trunc, err := rgContent(ctx, rg, s); err == nil {
+			return out, trunc
+		}
+	}
 	return goContent(ctx, s)
+}
+
+func (s textSearch) rgArgs(tail ...string) []string {
+	// --no-require-git: read .gitignore without a .git dir, like the Go walk; the -g globs match a name at any depth.
+	args := []string{"--no-config", "--no-messages", "--hidden", "--no-require-git", "--no-ignore-global", "--no-ignore-parent"}
+	for _, d := range mandatoryExcludeDirs {
+		args = append(args, "-g", "!"+d)
+	}
+	for _, g := range mandatoryExcludeBasenameGlobs {
+		args = append(args, "-g", "!"+g)
+	}
+	if !s.respectGI {
+		args = append(args, "--no-ignore-vcs")
+	}
+	return append(args, tail...)
+}
+
+// runRg feeds each stdout line to onLine until it returns false (a cap was hit) or ctx ends; either kills rg.
+// errRgStart means rg never ran, so the caller may use the Go walk instead.
+func runRg(ctx context.Context, rg string, s textSearch, args []string, onLine func([]byte) bool) (bool, error) {
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := execstat.CommandContext(cctx, "fs-search", rg, args...)
+	cmd.Dir = s.root
+	out, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		return false, errRgStart
+	}
+	br := bufio.NewReaderSize(out, 64<<10)
+	capped := false
+	for {
+		line, long, err := readLine(br, maxRgLine)
+		if err != nil {
+			break
+		}
+		if !long && !onLine(line) {
+			capped = true
+			break
+		}
+	}
+	cancel()
+	_ = cmd.Wait() // exit 2 (some file unreadable) still has usable output
+	return capped || ctx.Err() != nil, nil
+}
+
+func rgFiles(ctx context.Context, rg string, s textSearch) ([]string, bool, error) {
+	out := []string{}
+	trunc, err := runRg(ctx, rg, s, s.rgArgs("--files"), func(l []byte) bool {
+		if len(out) >= s.max {
+			return false
+		}
+		out = append(out, string(l))
+		return true
+	})
+	return out, trunc, err
+}
+
+type rgEvent struct {
+	Type string `json:"type"`
+	Data struct {
+		Path       struct{ Text string } `json:"path"`
+		Lines      struct{ Text string } `json:"lines"`
+		LineNumber int                   `json:"line_number"`
+		Submatches []struct{ Start int } `json:"submatches"`
+	} `json:"data"`
+}
+
+func rgContent(ctx context.Context, rg string, s textSearch) ([]contentMatch, bool, error) {
+	// No --max-columns: it would cut the line the hit sits in. The query goes after -e and -- ends the flags.
+	tail := []string{"--json", "--fixed-strings", "--max-filesize", "1M"}
+	if !s.caseSensitive {
+		tail = append(tail, "--ignore-case")
+	}
+	out := []contentMatch{}
+	trunc, err := runRg(ctx, rg, s, s.rgArgs(append(tail, "-e", s.query, "--")...), func(l []byte) bool {
+		var ev rgEvent
+		if json.Unmarshal(l, &ev) != nil || ev.Type != "match" || ev.Data.Path.Text == "" || len(ev.Data.Submatches) == 0 ||
+			len(ev.Data.Lines.Text) > maxContentLine {
+			return true
+		}
+		if len(out) >= s.max {
+			return false
+		}
+		line := strings.TrimRight(ev.Data.Lines.Text, "\r\n")
+		idx := min(ev.Data.Submatches[0].Start, len(line))
+		out = append(out, contentMatch{Path: ev.Data.Path.Text, Line: ev.Data.LineNumber, Column: utf16Column(line, idx), Preview: preview(line, idx)})
+		return true
+	})
+	return out, trunc, err
 }
 
 var mandatoryDirSet = func() map[string]struct{} {
