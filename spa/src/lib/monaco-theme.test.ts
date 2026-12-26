@@ -34,7 +34,7 @@ describe('monacoThemeFor', () => {
     expect(c['editor.background']).toBe('#282a36')
     expect(c['editorCursor.foreground']).toBe(tokensOf('dracula').accent)
     expect(c['editor.selectionBackground']).toBe('#bd93f933')
-    expect(c['editor.lineHighlightBorder']).toBe(c['editor.lineHighlightBackground'])
+    expect(c['editor.lineHighlightBorder']).toBe('#00000000')
   })
   it('every builtin theme gives both diff colors an alpha', () => {
     for (const id of ['dark', 'light', 'nord', 'dracula']) {

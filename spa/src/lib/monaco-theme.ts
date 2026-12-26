@@ -33,12 +33,12 @@ const withAlpha = (c: string | undefined) => (c && c.length === 7 ? c + '33' : c
 
 export function monacoThemeFor(themeId: string, tokens: ThemeTokens): { id: string; data: MonacoThemeData } {
   const c = (k: keyof ThemeTokens) => toMonacoColor(tokens[k])
-  const hover = c('surface-hover')
   const candidates: Record<string, string | undefined> = {
     'editor.background': c('surface-primary'),
     'editor.foreground': c('text-primary'),
-    'editor.lineHighlightBackground': hover,
-    'editor.lineHighlightBorder': hover,
+    'editor.lineHighlightBackground': c('surface-hover'),
+    // Monaco draws a 2px border whenever the theme defines this color, even when it matches the background.
+    'editor.lineHighlightBorder': '#00000000',
     'editor.selectionBackground': c('accent-muted'),
     'editorCursor.foreground': c('accent'),
     'editorLineNumber.foreground': c('text-muted'),
