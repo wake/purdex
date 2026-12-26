@@ -45,6 +45,9 @@ function OpenDialog({ target }: { target: QuickOpenTarget }) {
 
   const ranked = useMemo(() => rankFiles(list?.files ?? [], query), [list, query])
 
+  // The list can shrink under the selection (refresh); -1 means nothing to select.
+  const cur = Math.min(sel, ranked.length - 1)
+
   const openAt = (i: number) => {
     const hit = ranked[i]
     if (!hit || !list) return
@@ -60,9 +63,9 @@ function OpenDialog({ target }: { target: QuickOpenTarget }) {
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') { e.preventDefault(); close() }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); setSel((s) => Math.min(s + 1, ranked.length - 1)) }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); setSel((s) => Math.max(s - 1, 0)) }
-    else if (e.key === 'Enter') { e.preventDefault(); openAt(sel) }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); setSel(Math.max(0, Math.min(cur + 1, ranked.length - 1))) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setSel(Math.max(cur - 1, 0)) }
+    else if (e.key === 'Enter') { e.preventDefault(); openAt(cur) }
   }
 
   const note = !supported ? t('quick_open.unsupported')
@@ -78,6 +81,7 @@ function OpenDialog({ target }: { target: QuickOpenTarget }) {
           role="combobox"
           aria-expanded="true"
           aria-controls="quick-open-list"
+          aria-activedescendant={cur >= 0 ? `quick-open-opt-${cur}` : undefined}
           aria-label={t('quick_open.title')}
           placeholder={t('quick_open.title')}
           value={query}
@@ -96,12 +100,13 @@ function OpenDialog({ target }: { target: QuickOpenTarget }) {
           {ranked.map((r, i) => (
             <li
               key={r.path}
+              id={`quick-open-opt-${i}`}
               role="option"
-              aria-selected={i === sel}
-              ref={(el) => { if (i === sel) el?.scrollIntoView?.({ block: 'nearest' }) }}
+              aria-selected={i === cur}
+              ref={(el) => { if (i === cur) el?.scrollIntoView?.({ block: 'nearest' }) }}
               onMouseMove={() => setSel(i)}
               onClick={() => openAt(i)}
-              className={`px-3 py-1 truncate cursor-pointer text-text-muted ${i === sel ? 'bg-surface-hover' : ''}`}
+              className={`px-3 py-1 truncate cursor-pointer text-text-muted ${i === cur ? 'bg-surface-hover' : ''}`}
             >
               <Highlighted path={r.path} hits={r.hits} />
             </li>

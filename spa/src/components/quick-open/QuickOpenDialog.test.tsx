@@ -8,6 +8,7 @@ vi.mock('../../lib/register-modules/file-open-bootstrap', () => ({ openFileAsBuf
 import { QuickOpenDialog } from './QuickOpenDialog'
 import { useQuickOpenStore, filesCache } from '../../lib/quick-open/quick-open-store'
 import { useNexHostStore } from '../../stores/useNexHostStore'
+import { useWorkspaceStore } from '../../stores/useWorkspaceStore'
 
 const target = { hostId: 'h1', sessionCode: 's1', sourceWorkspaceId: 'ws1', mode: 'files' as const }
 const caps = (c: string[]) => useNexHostStore.setState({ byHost: { h1: { daemonCapabilities: c } } } as never)
@@ -123,5 +124,49 @@ describe('QuickOpenDialog', () => {
     openDialog()
     expect(screen.getByText(/too old/)).toBeTruthy()
     expect(fsListFiles).not.toHaveBeenCalled()
+  })
+
+  it('Enter opens the first row when Down was pressed on an empty list', async () => {
+    let resolve!: (v: unknown) => void
+    fsListFiles.mockReturnValueOnce(new Promise((r) => { resolve = r }))
+    openDialog()
+    fireEvent.keyDown(input(), { key: 'ArrowDown' })
+    resolve(listing(['a.ts', 'b.ts']))
+    await waitFor(() => expect(rows()).toHaveLength(2))
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(openFile.mock.calls[0][0].name).toBe('a.ts')
+  })
+
+  it('clamps the selection when a refresh shortens the list', async () => {
+    filesCache.set('h1:s1', listing(['a', 'b', 'c', 'd', 'e']) as never)
+    let resolve!: (v: unknown) => void
+    fsListFiles.mockReturnValueOnce(new Promise((r) => { resolve = r }))
+    openDialog()
+    for (let i = 0; i < 3; i++) fireEvent.keyDown(input(), { key: 'ArrowDown' })
+    resolve(listing(['a', 'b']))
+    await waitFor(() => expect(rows()).toHaveLength(2))
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(openFile.mock.calls[0][0].name).toBe('b')
+  })
+
+  it('points aria-activedescendant at the selected option', async () => {
+    fsListFiles.mockResolvedValue(listing(['a.ts', 'b.ts']))
+    openDialog()
+    await waitFor(() => expect(rows()).toHaveLength(2))
+    fireEvent.keyDown(input(), { key: 'ArrowDown' })
+    const selected = screen.getAllByRole('option').find((o) => o.getAttribute('aria-selected') === 'true')!
+    expect(selected.id).toBeTruthy()
+    expect(input().getAttribute('aria-activedescendant')).toBe(selected.id)
+    expect(new Set(screen.getAllByRole('option').map((o) => o.id)).size).toBe(2)
+  })
+
+  it('keeps the workspace captured at open when the active workspace changes before Enter', async () => {
+    fsListFiles.mockResolvedValue(listing(['a.ts']))
+    useQuickOpenStore.getState().open({ ...target, sourceWorkspaceId: 'ws-A' })
+    render(<QuickOpenDialog />)
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    useWorkspaceStore.setState({ activeWorkspaceId: 'ws-B' })
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(openFile.mock.calls[0][2].sourceWorkspaceId).toBe('ws-A')
   })
 })
