@@ -248,6 +248,19 @@ func (m *Module) allSources() []quota.Source {
 	return append(slices.Clone(m.sources), m.extra()...)
 }
 
+// claudeDirKnown: the default directory, or one of an added account (compared as written, links are not followed).
+func (m *Module) claudeDirKnown(dir string) bool {
+	if dir == m.claudeDir() {
+		return true
+	}
+	for _, src := range m.allSources() {
+		if c, ok := src.(*quota.Claude); ok && filepath.Clean(c.ConfigDir) == dir {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Module) claudeDir() string { return filepath.Join(m.home, ".claude") }
 
 // identity reads the account file every time: a cached answer would file the first numbers after a new login under the old account.
@@ -277,7 +290,7 @@ func (m *Module) ObserveStatusline(raw json.RawMessage) {
 func (m *Module) observe(raw json.RawMessage) {
 	now := m.now().UnixMilli()
 	sl, ok := quota.ParseStatusline(raw, now)
-	if !ok || sl.SessionID == "" || len(sl.SessionID) > maxSessionID || filepath.Clean(sl.ConfigDir) != m.claudeDir() {
+	if !ok || sl.SessionID == "" || len(sl.SessionID) > maxSessionID || !m.claudeDirKnown(filepath.Clean(sl.ConfigDir)) {
 		return
 	}
 	for i := range sl.Windows { // the signature is the numbers only, not the time they arrived
