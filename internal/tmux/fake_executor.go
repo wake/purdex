@@ -397,14 +397,12 @@ func (f *FakeExecutor) NewSessionContext(ctx context.Context, name, cwd string, 
 	if err := f.NewSession(name, cwd); err != nil {
 		return err
 	}
-	if len(env) > 0 {
-		f.mu.Lock()
-		if f.sessionEnv == nil {
-			f.sessionEnv = map[string][]string{}
-		}
-		f.sessionEnv[name] = append([]string(nil), env...)
-		f.mu.Unlock()
+	f.mu.Lock()
+	if f.sessionEnv == nil {
+		f.sessionEnv = map[string][]string{}
 	}
+	f.sessionEnv[name] = append([]string(nil), env...) // a name made again gets only its own entries
+	f.mu.Unlock()
 	return nil
 }
 

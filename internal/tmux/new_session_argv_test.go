@@ -68,6 +68,15 @@ func TestFakeExecutor_RecordsSessionEnv(t *testing.T) {
 	if _, ok, _ := f.SessionEnvValue("s", "NOPE"); ok {
 		t.Fatal("NOPE set")
 	}
+	if err := f.KillSession("s"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.NewSessionContext(t.Context(), "s", "/w"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := f.SessionEnvValue("s", "FOO"); ok {
+		t.Fatal("a session made again under the name kept the old one's FOO")
+	}
 }
 
 // Real tmux on a private socket dir (TMUX_TMPDIR), through the real executor: -e reaches the session on both create
