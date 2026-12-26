@@ -23,7 +23,7 @@
 ### 2.1 留下來，行為不變
 
 - 使用者自己打的 `/relay`（person token 那條路）。它本來就不看主機開關、不看 `/relay off`、不扣額度（`internal/module/team/relay_begin.go` 的 `case person`）。
-- lead 命令 member 接力：`pdx relay <ref> [--wait]`，含跨主機（forwarded、moved）與 `session_lineage`。
+- lead 命令 member 接力：`pdx relay <ref> [--wait]`，含跨主機（forwarded、moved）與 `session_lineage`。唯一的差別在無人值守開著、而且額度規則也開著的主機：原本這個指令會扣 lead 的 member 池額度，額度用完時暫停那位 member 或開一張卡等使用者核准（`relay_member.go` 的 `memberRelayGate`）。這一段是額度的一部分（§2.2），釘死後不再發生，指令直接生效，跟今天無人值守關著時一樣。
 - `pdx kill <ref> --handoff`，含重用剛寫好的交接檔與分頁上的交接標記（`relay_fresh_half` 表、`relay.fresh` 事件、`HalfHandoffMark`）。
 - 壓縮控制（`pdx compact`、mod 依門檻觸發、閒置壓縮開關）與壓縮後的 recap。
 - 無人值守開關本體、開關日誌，以及它與接力無關的三個用途：開著時拒絕 agent 自己的 lead／adopt 申請、拒絕 agent 的 spawn 資源卡、影響守門員的巡檢間隔。
@@ -74,7 +74,7 @@ team 模組的測試用假的開關讀取器，所以它們證明不了釘死有
 
 - `POST /api/relay/begin` 沒有 person token 時回 409 `self_relay_off`（今天兩台主機就是這樣）。
 - `POST /api/relay/ask` 回 409（`member_auto` 關時今天的回應）。
-- lead 的 `pdx relay <ref>` 不扣池額度、不產生 `member_relay` 卡、不暫停 member（額度規則關時今天的行為）。
+- lead 的 `pdx relay <ref>` 不扣池額度、不產生 `member_relay` 卡、不暫停 member（額度規則關時今天的行為）；無人值守開著、DB 裡存的規則是開的時候也一樣。
 - 無人值守開著時也不會自動核准任何接力（沒有卡會被建立）。
 - `pdx compact` 與 `pdx team` 的 COMPACT 欄不再出現「接力」這個值（`compaction.go` 的 `Managed` 恆為 true）。
 
@@ -84,7 +84,7 @@ daemon 啟動時做一次，冪等，之後每次啟動都是空操作。放在�
 
 1. 還開著的 member 申請（`relay_asks`）全部關掉。
 2. 還開著的 `self_relay`／`member_relay` 核准卡關成取消（走現有的關卡流程，對應的、停在 `awaiting_approval` 的接力會跟著取消）。
-3. `session_pauses`、`pause_outbox`、`pause_bounces`、`pause_release_tokens` 四張表清空。**不通知**：排隊中的通知講的都是已經不存在的暫停；暫停期間送來的訊息當時就退回給寄件人了，沒有扣在這裡的訊息會因此遺失。
+3. 還在暫停的對話全部解除，走現有的解除流程（`pause_resume.go` 的 `resumePauses`，全部）：被解除的對話收到「已恢復」的通知與暫停期間被退回的訊息清單，roster 重新公告。**不能直接把表清空**：對話的 mod 自己記著「我被暫停了」，要收到 daemon 的 reask 才會放開，放開之前它不會依門檻觸發壓縮（`register.js` 的 `pausedLatch`）；開機時 roster 的基準也已經帶著暫停狀態。無人值守關著的主機，開機最後一步本來就會做這件事；這裡補的是無人值守開著的主機。因為「最後一次申請沒回」而暫停的，在第 1、2 步關掉申請與卡的時候就跟著解除了。
 
 兩台主機現在這些都是 0 筆。寫這段是為了「把舊的 DB 備份還原到新 daemon」這種情況：沒有清理的話，一筆停在等待核准的接力會永遠算進 `relays_active`，擋住 `pdx setup` 與那個 session 之後的接力。
 
@@ -96,7 +96,7 @@ daemon 啟動時做一次，冪等，之後每次啟動都是空操作。放在�
 
 | 舊 mod 的呼叫 | daemon 的回應 | 保留到 |
 |---|---|---|
-| `pdx relay hello` | 自動接力狀態 `off`；不再給閒置分鐘數與攔截旗標 | 一直 |
+| `pdx relay hello` | 自動接力狀態 `off`、沒有攔截旗標（釘死後自動成立）。**閒置分鐘數與門檻第 1 期照舊給**，跟今天兩台主機一樣：舊 mod 的閒置計時器到期後問一次 `begin`，拿到 409 `self_relay_off`。第 5 期刪閒置半接力時才拿掉，那之後舊 mod 會把它當成不支援閒置接力的 daemon，計時器不再啟動 | 一直 |
 | `pdx relay begin`（沒有 person token） | 409 `self_relay_off` | 一直（這也是之後的正式行為） |
 | `pdx relay ask` | 409 `relay_unsupported`（今天 `member_auto` 關時對 member 的回應；舊 mod 把它記成「問過了」，要再漲 10 個百分點才會再問）。不是 member 的照舊 409 `not_member` | 刪 A2 之後再留一版，然後拿掉子指令與路由 |
 | `pdx relay self`（`/relay off` 等） | 回固定的「off」 | 同上 |
@@ -132,7 +132,7 @@ daemon 啟動時做一次，冪等，之後每次啟動都是空操作。放在�
 | 期 | 內容 | 先後 |
 |---|---|---|
 | 1 | **釘死**（daemon）：§3.1、§3.2，加上「釘死後自動成立」的那五條測試 | 最先 |
-| 2 | **App 拿掉切換鈕**：設定頁的三個切換鈕（prompt 編輯器留著）。與第 1 期同一版出，免得出現切了會彈回去的按鈕。額度規則在 App 上沒有切換鈕，不用處理 | 與 1 同版 |
+| 2 | **App 拿掉切換鈕**：設定頁的三個切換鈕（prompt 編輯器留著）。與第 1 期同一版出，免得出現切了會彈回去的按鈕。額度規則在 App 上沒有切換鈕，不用處理。主機存的接力設定格式壞掉時，原本靠「切換任一開關」重寫；改成 prompt 編輯器的「儲存」在這個情況下不必先改字就能按，提示文字跟著改 | 與 1 同版 |
 | 3 | **mod**：刪門檻觸發、member 申請、閒置計時、半接力、重問、閒置攔截、`/relay off｜on｜status`；`pdx-team` 技能文件改成只講手動 `/relay` 與 lead 命令 | 1 之後 |
 | 4 | **daemon 刪 A2、A3**：member 申請、四種通知與攔截、`--deny`、`pdx team` 的倒數 | 1 之後 |
 | 5 | **daemon 刪 A1 的閒置與半接力**（`--handoff` 共用的部分留） | 4 之後 |
@@ -141,7 +141,9 @@ daemon 啟動時做一次，冪等，之後每次啟動都是空操作。放在�
 | 8 | **App 刪核准卡**：`self_relay`／`member_relay`／沒回的分支 | 1 之後 |
 | 9a、9b | **App 刪額度與暫停畫面**；`useUnattendedStore` 只瘦身不刪（它還放了別的能力旗標） | 1 之後 |
 | 10 | **CLI 收尾**：`pdx relay ask`／`self`、沒有用的旗標、`device_scope.go` 的兩條 | 3、4 之後一版 |
-| 11 | **設定形狀與文字**：host config 的三個 key 從形狀拿掉（容忍舊列）、`Managed` 的判斷簡化、語系檔清掉沒人用的 key、專案文件 | 最後 |
+| 11 | **設定形狀與文字**：host config 的三個 key 從形狀拿掉（容忍舊列）、`Managed` 的判斷簡化、語系檔掃一次剩下沒人用的 key、專案文件 | 最後 |
+
+語系 key 跟著最後一個用它的畫面，在同一張 PR 刪（兩份語系檔一起）；第 11 期只掃漏掉的。
 
 第 3 期改到 mod，那一版部署要跑 `pdx setup`。
 
@@ -154,7 +156,7 @@ daemon 啟動時做一次，冪等，之後每次啟動都是空操作。放在�
 
 ## 8 測試
 
-- 第 1 期：hostconfig 的三條路徑各一組（存 true 也讀到 false；從沒寫過的主機 `GET` 三個 key 都在且是 false；`PUT` true 存成 false）；`spawn_resource_check` 與 prompt 不受影響；真的 hostconfig 接上 team 模組的那一條；一次性清理（有殘留時清掉、無人值守開著也不會先被核准、第二次啟動不動、開機步驟順序的測試同步改）。§3.1 的五條與 §4.1 的回應現有測試都已涵蓋（用假的讀取器），計畫裡逐條點名，不重寫。
+- 第 1 期：hostconfig 的三條路徑各一組（存 true 也讀到 false；從沒寫過的主機 `GET` 三個 key 都在且是 false；`PUT` true 存成 false）；`spawn_resource_check` 與 prompt 不受影響；真的 hostconfig 接上 team 模組的那一條；真的 hostconfig 接上 team 模組的那幾條（`begin`、`hello`、無人值守開著時 lead 的指令）；一次性清理（有殘留時清掉、無人值守開著也不會先被核准、被暫停的對話收到解除通知且 roster 不再標示暫停、第二次啟動不動、開機步驟順序的測試同步改）。§3.1 其餘幾條與 §4.1 的回應現有測試都已涵蓋（用假的讀取器），計畫裡逐條點名，不重寫。
 - 第 3 期：mod 不再發起（門檻、閒置、70% 都不會呼叫 `begin`／`ask`）；手動 `/relay`、lead 的控制訊息、壓縮觸發照舊；舊 daemon 送來的 `reask` 被吞掉。
 - 刪除的各期：照 §7；測試分層照專案規定（只跑改到的套件，`-race` 只在改到鎖或 goroutine 時跑）。
 
