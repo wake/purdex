@@ -26,6 +26,8 @@ export interface PinnedTransport {
   /** Throws if the host's ip/port/token changed (or vanished) since the pin. */
   assertUnchanged(): void
   createSession(name: string, cwd: string, mode: string, opts?: CreateSessionOpts): Promise<Session>
+  /** Ends a session on the pinned daemon; throws on any answer but 2xx. */
+  deleteSession(sessionCode: string): Promise<void>
   /**
    * One session as the pinned daemon sees it NOW, or `null` when it answers
    * "not found". The generation on the answer is the only authority on what a
@@ -117,6 +119,10 @@ export function pinHost(hostId: string, expected?: HostIdentity): PinnedTranspor
       const res = await request('/api/sessions', { name, cwd, mode, ...opts })
       if (!res.ok) throw new HostApiError(res.status, res.statusText)
       return res.json()
+    },
+    async deleteSession(sessionCode) {
+      const res = await fetch(`${base}/api/sessions/${sessionCode}`, { method: 'DELETE', headers: authHeaders() })
+      if (!res.ok) throw new HostApiError(res.status, res.statusText)
     },
     async getSession(sessionCode) {
       const res = await fetch(`${base}/api/sessions/${sessionCode}`, { headers: authHeaders() })

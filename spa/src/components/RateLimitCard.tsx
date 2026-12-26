@@ -33,7 +33,9 @@ export function RateLimitCard({ hostId, sessionCode, sessionId, tabId, paneId }:
   const shown = useShownQuota(hostId, sessionCode)
   const now = useNowEvery()
   const op = useRebuildStore((s) => s.operations[paneId])
-  const [current, setCurrent] = useState<Current | undefined>(undefined)
+  // the answer is kept with the conversation it is about: another conversation's is no answer for this one
+  const [asked, setAsked] = useState<{ sid: string; current: Current } | null>(null)
+  const current = asked && asked.sid === sessionId ? asked.current : undefined
   const [open, setOpen] = useState(false)
 
   useEffect(() => {
@@ -43,7 +45,7 @@ export function RateLimitCard({ hostId, sessionCode, sessionId, tabId, paneId }:
   useEffect(() => {
     if (!hit || !canRestart || !sessionId) return
     let live = true
-    conversationAccount(hostId, sessionId).then((c) => live && setCurrent(c), () => live && setCurrent(null))
+    conversationAccount(hostId, sessionId).then((c) => live && setAsked({ sid: sessionId, current: c }), () => live && setAsked({ sid: sessionId, current: null }))
     return () => { live = false }
   }, [hit, canRestart, hostId, sessionId])
 

@@ -172,3 +172,18 @@ describe('RateLimitCard restart', () => {
     expect(JSON.stringify([log.mock.calls, warn.mock.calls, error.mock.calls])).not.toContain('example.com')
   })
 })
+
+describe('RateLimitCard on another conversation', () => {
+  it("forgets the last conversation's account while it asks about the new one", async () => {
+    let answer: (v: { provider: string; id: string } | null) => void = () => {}
+    setEvent(failure())
+    const view = mount()
+    await waitFor(() => expect(screen.getByTestId('rate-limit-restart')).toBeTruthy())
+    api.conversationAccount.mockReset().mockReturnValue(new Promise((r) => { answer = r }))
+    view.rerender(<RateLimitCard hostId={H} sessionCode={CODE} sessionId="S2" tabId="t1" paneId="p1" />)
+    expect(screen.queryByTestId('rate-limit-restart')).toBeNull()
+    await act(async () => answer({ provider: 'claude', id: 'b1' }))
+    fireEvent.click(screen.getByTestId('rate-limit-restart'))
+    expect(screen.getAllByTestId('rate-limit-account').map((b) => b.textContent)).toEqual(['account-a@example.com'])
+  })
+})

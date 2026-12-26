@@ -65,6 +65,19 @@ describe('restartOnAccount', () => {
     expect(boundCode()).toBe('new1')
   })
 
+  it('ends the old session only on the daemon it created on: a host re-pointed meanwhile gets nothing', async () => {
+    routes = (method, path) => {
+      if (method === 'POST' && path === '/api/sessions') {
+        useHostStore.setState((st) => ({ hosts: { h1: { ...st.hosts.h1, ip: '10.0.0.9' } } }))
+        return created()
+      }
+      return new Response(null, { status: 204 })
+    }
+    const report = await restartOnAccount('h1', 't1', 'p1', 'old111', account)
+    expect(log.some((l) => l.includes('10.0.0.9'))).toBe(false)
+    expect(report.steps.create.status).toBe('failed')
+  })
+
   it('keeps the old session when the create fails', async () => {
     routes = (method, path) => (method === 'POST' && path === '/api/sessions' ? new Response('{}', { status: 409 }) : new Response(null, { status: 204 }))
     const report = await restartOnAccount('h1', 't1', 'p1', 'old111', account)
