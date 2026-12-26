@@ -156,3 +156,35 @@ describe('FileTreePane delete', () => {
     expect(getTreeMemory('t1')?.selected).toBe('b.txt')
   })
 })
+
+describe('FileTreePane watch reload', () => {
+  it('an event for an expanded level lists it again, one more time at most while one is running', async () => {
+    const { notifyTreeDirsChanged } = await import('../../lib/file-tree-memory')
+    render(<FileTreePane {...base} />)
+    await waitFor(() => expect(names()).toContain('src'))
+    fireEvent.click(row('src'))
+    await waitFor(() => expect(names()).toContain('src/a.ts'))
+    const srcCalls = () => treeList.mock.calls.filter((c) => c[2] === 'src').length
+    const before = srcCalls()
+    let release!: () => void
+    treeList.mockImplementation((_h, _s, path) => new Promise((res) => { release = () => res(listing([e(path === 'src' ? 'new.ts' : 'src', path !== 'src')])) }))
+    notifyTreeDirsChanged('h1', ['/proj/src'])
+    notifyTreeDirsChanged('h1', ['/proj/src'])
+    notifyTreeDirsChanged('h1', ['/proj/src'])
+    expect(srcCalls()).toBe(before + 1)
+    release()
+    await waitFor(() => expect(srcCalls()).toBe(before + 2))
+    release()
+    await waitFor(() => expect(names()).toContain('src/new.ts'))
+    expect(srcCalls()).toBe(before + 2)
+  })
+
+  it('an event for a folder that is not expanded lists nothing', async () => {
+    const { notifyTreeDirsChanged } = await import('../../lib/file-tree-memory')
+    render(<FileTreePane {...base} />)
+    await waitFor(() => expect(names()).toContain('src'))
+    const n = treeList.mock.calls.length
+    notifyTreeDirsChanged('h1', ['/proj/src'])
+    expect(treeList.mock.calls.length).toBe(n)
+  })
+})

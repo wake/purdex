@@ -4,6 +4,7 @@
 // the pane id can hold it; `treeId` rides along inside the content. Memory only: a reload starts at the root.
 import type { TreeEntry } from './fs-tree-api'
 import { isPathUnder, remapPathUnder } from './path-remap'
+import { join } from './storage-paths'
 
 export interface TreeLevel {
   entries: TreeEntry[]
@@ -101,4 +102,37 @@ export function removePathUnder(m: TreeMemory, path: string): void {
   for (const p of [...m.children.keys()]) if (isPathUnder(p, path)) m.children.delete(p)
   for (const p of [...m.loads.keys()]) if (isPathUnder(p, path)) m.loads.delete(p)
   if (m.selected !== null && isPathUnder(m.selected, path)) m.selected = null
+}
+
+const hostOf = (m: TreeMemory) => m.binding.split('\0')[0]
+
+/** Host id -> absolute paths of the folders its trees show open: each tree's root, then its expanded folders, newest first. */
+export function watchedDirsByHost(): Map<string, string[]> {
+  const out = new Map<string, Set<string>>()
+  for (const m of memories.values()) {
+    if (!m.rootAbs || !m.binding) continue
+    const set = out.get(hostOf(m)) ?? new Set<string>()
+    set.add(m.rootAbs)
+    for (const p of [...m.expanded].reverse()) set.add(join(m.rootAbs, p))
+    out.set(hostOf(m), set)
+  }
+  return new Map([...out].map(([h, s]) => [h, [...s]]))
+}
+
+// A mounted pane registers how to list one of its levels again.
+const reloaders = new Map<string, (path: string) => void>()
+export function registerTreeReloader(treeId: string, reload: (path: string) => void): () => void {
+  reloaders.set(treeId, reload)
+  return () => { if (reloaders.get(treeId) === reload) reloaders.delete(treeId) }
+}
+
+/** The daemon says these folders changed on disk: every tree of that host lists its open levels at those paths again. */
+export function notifyTreeDirsChanged(hostId: string, absPaths: string[]): void {
+  const changed = new Set(absPaths)
+  for (const [id, m] of memories) {
+    if (!m.rootAbs || !m.binding || hostOf(m) !== hostId) continue
+    const reload = reloaders.get(id)
+    if (!reload) continue
+    for (const p of ['', ...m.expanded]) if (changed.has(join(m.rootAbs, p))) reload(p)
+  }
 }

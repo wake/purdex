@@ -1,0 +1,59 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { clearAllTreeMemory, updateTreeMemory, treeBinding, watchedDirsByHost, registerTreeReloader, notifyTreeDirsChanged } from './file-tree-memory'
+import { watchLists, MAX_WATCH_PATHS } from './editor-watch'
+import type { Tab, PaneContent } from '../types/tab'
+
+const tree = (id: string, host: string, rootAbs: string, expanded: string[]) =>
+  updateTreeMemory(id, (m) => { m.binding = treeBinding(host, 's'); m.rootAbs = rootAbs; expanded.forEach((p) => m.expanded.add(p)) })
+const file = (hostId: string, filePath: string): PaneContent => ({ kind: 'editor', source: { type: 'daemon', hostId }, filePath })
+const tab = (i: number, filePath: string): Tab => ({ id: `t${i}`, pinned: false, locked: false, createdAt: 0, layout: { type: 'leaf', pane: { id: `p${i}`, content: file('h1', filePath) } } })
+const state = (tabs: Tab[]) => ({ tabs: Object.fromEntries(tabs.map((t) => [t.id, t])), tabOrder: tabs.map((t) => t.id), activeTabId: null })
+
+beforeEach(() => clearAllTreeMemory())
+
+describe('watchedDirsByHost', () => {
+  it('lists the root and the expanded folders as absolute paths, most recently expanded first after the root', () => {
+    tree('a', 'h1', '/proj', ['src', 'docs'])
+    expect(watchedDirsByHost().get('h1')).toEqual(['/proj', '/proj/docs', '/proj/src'])
+  })
+  it('groups by host and ignores trees that have no root yet', () => {
+    tree('a', 'h1', '/p1', [])
+    tree('b', 'h2', '/p2', [])
+    updateTreeMemory('c', (m) => { m.binding = treeBinding('h3', 's') })
+    expect(Object.fromEntries(watchedDirsByHost())).toEqual({ h1: ['/p1'], h2: ['/p2'] })
+  })
+})
+
+describe('watchLists with folders', () => {
+  it('puts editor files first and folders after', () => {
+    tree('a', 'h1', '/proj', ['src'])
+    expect(watchLists(state([tab(0, '/proj/a.ts')])).get('h1')).toEqual(['/proj/a.ts', '/proj', '/proj/src'])
+  })
+  it('199 editor files + 5 folders -> only 1 folder fits under the cap', () => {
+    tree('a', 'h1', '/proj', ['d1', 'd2', 'd3', 'd4'])
+    const tabs = Array.from({ length: MAX_WATCH_PATHS - 1 }, (_, i) => tab(i, `/f${i}`))
+    const list = watchLists(state(tabs)).get('h1')!
+    expect(list).toHaveLength(MAX_WATCH_PATHS)
+    expect(list.slice(0, MAX_WATCH_PATHS - 1)).toEqual(tabs.map((_, i) => `/f${i}`))
+    expect(list[MAX_WATCH_PATHS - 1]).toBe('/proj')
+  })
+  it('a host with folders only still gets a list', () => {
+    tree('a', 'h2', '/p2', [])
+    expect(watchLists(state([])).get('h2')).toEqual(['/p2'])
+  })
+})
+
+describe('notifyTreeDirsChanged', () => {
+  it('asks only the expanded levels whose path changed, on the same host', () => {
+    tree('a', 'h1', '/proj', ['src', 'docs'])
+    tree('b', 'h2', '/proj', ['src'])
+    const a = vi.fn(); const b = vi.fn()
+    registerTreeReloader('a', a); registerTreeReloader('b', b)
+    notifyTreeDirsChanged('h1', ['/proj/src', '/proj/collapsed', '/proj/src/deep'])
+    expect(a.mock.calls).toEqual([['src']])
+    expect(b).not.toHaveBeenCalled()
+    notifyTreeDirsChanged('h1', ['/proj'])
+    expect(a).toHaveBeenLastCalledWith('')
+  })
+})
+

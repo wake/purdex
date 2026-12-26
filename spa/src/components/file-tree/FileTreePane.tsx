@@ -4,7 +4,7 @@ import { Eye, EyeSlash, FilePlus, FolderPlus } from '@phosphor-icons/react'
 import { treeList, treeCreate, treeRename, treeDelete, TreeUnsupportedError } from '../../lib/fs-tree-api'
 import { sortEntries } from '../../lib/file-tree-sort'
 import {
-  treeBinding, forgetTreeMemory, getTreeMemory, treeMemoryBelongs, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, renamePathUnder, removePathUnder, type TreeLevel, type TreeMemory,
+  treeBinding, forgetTreeMemory, getTreeMemory, treeMemoryBelongs, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, renamePathUnder, removePathUnder, registerTreeReloader, type TreeLevel, type TreeMemory,
 } from '../../lib/file-tree-memory'
 import { openFileAsBufferDirect } from '../../lib/register-modules/file-open-bootstrap'
 import { bufferKey } from '../../lib/editor-buffer-key'
@@ -91,6 +91,21 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
       void load('')
     }
   }, [treeId, hostId, sessionCode, showHidden, load])
+
+  // A folder the daemon reports changed is listed again; while one listing runs, more events add at most one more.
+  useEffect(() => {
+    const state = new Map<string, boolean>() // path -> another listing wanted
+    const run = (path: string) => {
+      if (state.has(path)) { state.set(path, true); return }
+      state.set(path, false)
+      void load(path).finally(() => {
+        const again = state.get(path)
+        state.delete(path)
+        if (again) run(path)
+      })
+    }
+    return registerTreeReloader(treeId, run)
+  }, [treeId, load])
 
   const rows = useMemo<FileTreeRowData[]>(() => {
     const out: FileTreeRowData[] = []
