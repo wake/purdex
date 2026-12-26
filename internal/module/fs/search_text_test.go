@@ -386,6 +386,23 @@ func TestSearch_UnreadableEntryIsTruncated(t *testing.T) {
 	})
 }
 
+// A file the walk lists but content search cannot open is a hole in the answer too.
+func TestSearchContent_UnreadableFileIsTruncated(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	forEachEngine(t, func(t *testing.T, m *FsModule) {
+		root := t.TempDir()
+		writeFile(t, root, "ok.txt", "hit\n")
+		writeFile(t, root, "locked.txt", "hit\n")
+		require.NoError(t, os.Chmod(filepath.Join(root, "locked.txt"), 0))
+		ms, trunc := m.searchContent(t.Context(), textSearch{root: root, query: "hit", max: 100})
+		require.Len(t, ms, 1)
+		assert.Equal(t, "ok.txt", ms[0].Path)
+		assert.True(t, trunc)
+	})
+}
+
 func TestSearch_FileNamesWithNewlineOrBadUTF8(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, m *FsModule) {
 		root := t.TempDir()
