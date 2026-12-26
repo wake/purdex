@@ -175,3 +175,38 @@ func TestConversationsLeakNothing(t *testing.T) {
 	assert.NotContains(t, e.logs.String(), "example.com")
 	assert.NotContains(t, e.logs.String(), fakeToken)
 }
+
+// A record the disk dropped for being among the oldest is written again the next time it is noted: what is cached as written
+// never outlives the disk (and the cache is bounded by the same limit).
+func TestConversations_APrunedRecordIsWrittenAgain(t *testing.T) {
+	c, err := openConversations(filepath.Join(t.TempDir(), "c.db"))
+	require.NoError(t, err)
+	c.limit, c.every = 2, time.Hour
+	c.start()
+	t.Cleanup(c.close)
+	settled := func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.pending) == 0 }
+	for _, s := range []string{"s1", "s2", "s3"} {
+		c.note(convRow{s, "claude", "default"})
+		waitFor(t, settled)
+		time.Sleep(2 * time.Millisecond) // a later write has a later time
+	}
+	_, _, ok := c.lookup("s1")
+	require.False(t, ok, "s1 is the oldest of three with room for two")
+	c.note(convRow{"s1", "claude", "default"})
+	waitFor(t, settled)
+	_, _, ok = c.lookup("s1")
+	assert.True(t, ok)
+}
+
+// A note after close has begun is dropped instead of sitting in a queue nobody will write.
+func TestConversations_NothingIsQueuedAfterClose(t *testing.T) {
+	c, err := openConversations(filepath.Join(t.TempDir(), "c.db"))
+	require.NoError(t, err)
+	c.start()
+	c.note(convRow{"s1", "claude", "default"})
+	c.close()
+	c.note(convRow{"s2", "claude", "default"})
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	assert.Empty(t, c.pending)
+}

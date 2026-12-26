@@ -204,7 +204,7 @@ func (m *Module) payloadSessionID(req EventRequest) string {
 }
 
 func (m *Module) applyFrameEvent(req EventRequest, result agentpkg.DeriveResult, broadcastTs int64) (*SessionProjection, FrameTraceMeta, error) {
-	m.noteTranscript(req) // every hook kind, SessionEnd included: it needs no frame
+	m.noteTranscript(req) // before the frame checks: SessionEnd may find its frame gone
 	if m.frames == nil {
 		return nil, FrameTraceMeta{Decision: "skipped", Reason: "frame_store_unavailable", Before: map[string]any{}, After: map[string]any{}}, nil
 	}
@@ -2778,7 +2778,12 @@ func isProxySubagentStopReason(reason string) bool {
 }
 
 // noteTranscript tells the accounts module which directory a conversation's transcript is under; none registered means none.
+// A conversation's account changes only when a process starts, so only the start and the end (which catches a conversation
+// begun while the daemon was down) are parsed for it: every other hook pays nothing.
 func (m *Module) noteTranscript(req EventRequest) {
+	if req.PurdexName != "PdxSessionStart" && req.PurdexName != "PdxSessionEnd" {
+		return
+	}
 	if m.core == nil || m.core.Registry == nil {
 		return
 	}

@@ -24,7 +24,8 @@ func (f *fakeNoter) NoteTranscript(a, s, p string) {
 	f.calls = append(f.calls, noteCall{a, s, p})
 }
 
-func TestNoteTranscript_EveryHookKindReachesTheAccountsService(t *testing.T) {
+// Only a process start or end can change or reveal the account, so only those two are parsed for it: the rest of the hooks pay nothing.
+func TestNoteTranscript_StartAndEndReachTheAccountsService(t *testing.T) {
 	codexStart, err := os.ReadFile(filepath.Join("..", "..", "agent", "codex", "testdata", "codex-0.153.4-payloads", "PdxSessionStart.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +44,7 @@ func TestNoteTranscript_EveryHookKindReachesTheAccountsService(t *testing.T) {
 		{"codex", codexSession.SessionID, codexSession.Path},
 	}
 	for _, c := range cases {
-		for _, event := range []string{"SessionStart", "StopFailure", "SessionEnd"} {
+		for _, event := range []string{"SessionStart", "StopFailure", "PostToolUse", "SessionEnd"} {
 			t.Run(c.agent+"/"+event, func(t *testing.T) {
 				m := newIdentityTestModule(t)
 				m.core = core.New(core.CoreDeps{Registry: core.NewServiceRegistry()})
@@ -56,8 +57,12 @@ func TestNoteTranscript_EveryHookKindReachesTheAccountsService(t *testing.T) {
 				if _, _, err := m.applyFrameEvent(req, result, 100); err != nil {
 					t.Fatal(err)
 				}
-				if len(n.calls) != 1 || n.calls[0] != (noteCall{c.agent, c.sid, c.path}) {
-					t.Fatalf("calls = %+v", n.calls)
+				want := []noteCall{{c.agent, c.sid, c.path}}
+				if event != "SessionStart" && event != "SessionEnd" {
+					want = nil
+				}
+				if len(n.calls) != len(want) || (len(want) == 1 && n.calls[0] != want[0]) {
+					t.Fatalf("calls = %+v, want %+v", n.calls, want)
 				}
 			})
 		}
