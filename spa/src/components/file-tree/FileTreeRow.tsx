@@ -9,6 +9,8 @@ export type FileTreeRowData =
   | { kind: 'error'; path: string; depth: number; message: string }
 
 interface Props {
+  /** DOM id, so the tree can point aria-activedescendant at the selected row. */
+  id: string
   row: FileTreeRowData
   selected: boolean
   expanded: boolean
@@ -18,7 +20,7 @@ interface Props {
 
 export const FILE_TREE_ROW_HEIGHT = 24
 
-export function FileTreeRow({ row, selected, expanded, onActivate, onRetry }: Props) {
+export function FileTreeRow({ id, row, selected, expanded, onActivate, onRetry }: Props) {
   const t = useI18nStore((s) => s.t)
   const pad = { paddingLeft: 8 + row.depth * 16, height: FILE_TREE_ROW_HEIGHT }
 
@@ -37,6 +39,7 @@ export function FileTreeRow({ row, selected, expanded, onActivate, onRetry }: Pr
   const Icon = ICON_MAP[fileIconForPath(row.path, { isDir: row.isDir, expanded })] ?? ICON_MAP.File
   return (
     <div
+      id={id}
       role="treeitem"
       aria-selected={selected}
       aria-expanded={row.isDir ? expanded : undefined}

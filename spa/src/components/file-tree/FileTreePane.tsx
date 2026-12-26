@@ -5,7 +5,7 @@ import type { PaneRendererProps } from '../../lib/module-registry'
 import { treeList, TreeUnsupportedError } from '../../lib/fs-tree-api'
 import { sortEntries } from '../../lib/file-tree-sort'
 import {
-  getTreeMemory, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, type TreeLevel,
+  forgetTreeMemory, getTreeMemory, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, type TreeLevel,
 } from '../../lib/file-tree-memory'
 import { openFileAsBufferDirect } from '../../lib/register-modules/file-open-bootstrap'
 import { basename, join } from '../../lib/storage-paths'
@@ -21,18 +21,25 @@ type EntryRow = Extract<FileTreeRowData, { kind: 'entry' }>
 
 const childPath = (dir: string, name: string) => (dir ? `${dir}/${name}` : name)
 
+/** Listing requests are numbered across all trees, so a request from before a reset can never match a newer one. */
+let loadSeq = 0
+
+const rowId = (treeId: string, path: string) => `file-tree-${treeId}-${encodeURIComponent(path)}`
+
 export function FileTreePane({ pane }: PaneRendererProps) {
   const { hostId, sessionCode, treeId } = pane.content as unknown as FileTreeContent
   const t = useI18nStore((s) => s.t)
   const showHidden = useFileTreePrefsStore((s) => s.showHidden)
   useSyncExternalStore(subscribeTreeMemory, getTreeMemoryVersion)
-  const mem = getTreeMemory(treeId)
+  const binding = `${hostId}\n${sessionCode}`
+  const raw = getTreeMemory(treeId)
+  const mem = raw?.binding === binding ? raw : undefined
   const scrollRef = useRef<HTMLDivElement>(null)
 
   const load = useCallback(async (path: string) => {
     const hidden = useFileTreePrefsStore.getState().showHidden
-    let req = 0
-    updateTreeMemory(treeId, (m) => { req = (m.loads.get(path) ?? 0) + 1; m.loads.set(path, req) }, false)
+    const req = ++loadSeq
+    updateTreeMemory(treeId, (m) => { m.binding = binding; m.loads.set(path, req) }, false)
     let level: TreeLevel
     let rootAbs: string | undefined
     try {
@@ -50,12 +57,16 @@ export function FileTreePane({ pane }: PaneRendererProps) {
       m.listedHidden = hidden
       if (rootAbs) m.rootAbs = rootAbs
     })
-  }, [hostId, sessionCode, treeId])
+  }, [hostId, sessionCode, treeId, binding])
 
   // Mount: list the root unless it is remembered. Levels listed with the other hidden-files setting (switched here, or in
   // another tree while this one was unmounted) are all listed again.
   useEffect(() => {
-    const m = getTreeMemory(treeId)
+    let m = getTreeMemory(treeId)
+    if (m && m.binding !== binding) {
+      forgetTreeMemory(treeId)
+      m = undefined
+    }
     if (m && m.children.size > 0 && m.listedHidden !== showHidden) {
       const open = ['', ...m.expanded]
       updateTreeMemory(treeId, (mm) => mm.children.clear())
@@ -63,7 +74,7 @@ export function FileTreePane({ pane }: PaneRendererProps) {
     } else if (!m?.children.has('')) {
       void load('')
     }
-  }, [treeId, showHidden, load])
+  }, [treeId, binding, showHidden, load])
 
   const rows = useMemo<FileTreeRowData[]>(() => {
     const out: FileTreeRowData[] = []
@@ -169,6 +180,7 @@ export function FileTreePane({ pane }: PaneRendererProps) {
           data-testid="file-tree-scroll"
           role="tree"
           tabIndex={0}
+          aria-activedescendant={mem?.selected != null ? rowId(treeId, mem.selected) : undefined}
           onKeyDown={onKeyDown}
           onScroll={(e) => updateTreeMemory(treeId, (m) => { m.scrollTop = e.currentTarget.scrollTop }, false)}
           className="flex-1 overflow-auto outline-none"
@@ -179,6 +191,7 @@ export function FileTreePane({ pane }: PaneRendererProps) {
               return (
                 <div key={`${row.kind}:${row.path}`} style={{ position: 'absolute', top: 0, left: 0, right: 0, transform: `translateY(${v.start}px)` }}>
                   <FileTreeRow
+                    id={rowId(treeId, row.path)}
                     row={row}
                     selected={row.kind === 'entry' && mem?.selected === row.path}
                     expanded={row.kind === 'entry' && !!mem?.expanded.has(row.path)}

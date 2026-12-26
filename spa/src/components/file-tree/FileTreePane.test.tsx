@@ -103,6 +103,34 @@ describe('FileTreePane', () => {
     expect(names()).toEqual(['new'])
   })
 
+  it('starts over when the pane is bound to another host, and drops the old host\'s late listing', async () => {
+    let resolveOld!: (r: TreeListResult) => void
+    treeList.mockImplementationOnce(() => new Promise<TreeListResult>((r) => { resolveOld = r }))
+    treeList.mockResolvedValueOnce({ root: '/other', entries: [e('b')], truncated: false })
+    const view = mount()
+    await waitFor(() => expect(treeList).toHaveBeenCalledTimes(1))
+    const moved = { id: 'p1', content: { ...content, hostId: 'h2' } } as unknown as Pane
+    view.rerender(<FileTreePane pane={moved} isActive />)
+    await waitFor(() => expect(names()).toEqual(['b']))
+    expect(treeList).toHaveBeenLastCalledWith('h2', 's1', '', false)
+    resolveOld(listing([e('a')]))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(names()).toEqual(['b'])
+    expect(screen.getByText('other')).toBeTruthy()
+  })
+
+  it('points aria-activedescendant at the selected row', async () => {
+    treeList.mockResolvedValue(listing([e('a b.txt'), e('c')]))
+    mount()
+    await waitFor(() => expect(names()).toEqual(['a b.txt', 'c']))
+    const tree = screen.getByRole('tree')
+    expect(tree.getAttribute('aria-activedescendant')).toBeNull()
+    fireEvent.keyDown(tree, { key: 'ArrowDown' })
+    const id = tree.getAttribute('aria-activedescendant')
+    expect(id).toBeTruthy()
+    expect(document.getElementById(id!)?.getAttribute('data-path')).toBe('a b.txt')
+  })
+
   it('shows a truncated row', async () => {
     treeList.mockResolvedValue(listing([e('a')], true))
     mount()

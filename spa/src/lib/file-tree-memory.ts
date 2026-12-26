@@ -13,6 +13,8 @@ export interface TreeLevel {
 }
 
 export interface TreeMemory {
+  /** The host and session the remembered levels came from; a tree bound to another one starts over. */
+  binding: string
   /** Absolute path of the root, known after the first successful list. */
   rootAbs: string | null
   /** Relative paths of expanded folders; the root (`""`) is always open. */
@@ -39,7 +41,7 @@ export function getTreeMemory(treeId: string): TreeMemory | undefined {
 export function updateTreeMemory(treeId: string, change: (m: TreeMemory) => void, notify = true): TreeMemory {
   let m = memories.get(treeId)
   if (!m) {
-    m = { rootAbs: null, expanded: new Set(), children: new Map(), scrollTop: 0, selected: null, listedHidden: false, loads: new Map() }
+    m = { binding: '', rootAbs: null, expanded: new Set(), children: new Map(), scrollTop: 0, selected: null, listedHidden: false, loads: new Map() }
     memories.set(treeId, m)
   }
   change(m)
