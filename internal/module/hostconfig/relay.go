@@ -33,8 +33,8 @@ const RelayPromptsKey = "hostconfig.relay-prompts"
 type RelaySwitches struct {
 	SelfSolo bool `json:"self_solo"` // a session that is neither lead nor member
 	SelfLead bool `json:"self_lead"` // a lead
-	// MemberAuto is retired and always false. It is serialized (as false) only by MarshalJSON, so an old Mac App that does
-	// not know the key never sees it on a default row.
+	// MemberAuto is retired and always false. MarshalJSON and the answer for a never-written row (relaySwitchesJSON) both
+	// spell out member_auto:false: an older Mac App still reads the key.
 	MemberAuto bool `json:"-"`
 	// SpawnResourceCheck: a spawn in the warning or danger zone opens a spawn_resources card (RT-5a). Off by default (and left
 	// out of the stored row while off): the Mac App has to show the card first; the lead turns it on.
