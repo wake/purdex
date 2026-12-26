@@ -128,7 +128,21 @@ func (m *Module) Init(c *core.Core) error {
 		}
 	}
 	c.Registry.Register(quota.StatuslineKey, m)
+	c.Registry.Register(quota.PlansKey, m)
 	return nil
+}
+
+// Plans is account_id -> plan of the readings that have one. It reads memory under mu and calls no other module.
+func (m *Module) Plans() map[string]string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]string{}
+	for _, r := range m.readings {
+		if r.Plan != "" {
+			out[r.AccountID] = r.Plan
+		}
+	}
+	return out
 }
 
 // Status is what the daemon reports (the quota.v1 capability follows `ready`).

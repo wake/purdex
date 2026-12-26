@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/wake/purdex/internal/accounts"
 	"github.com/wake/purdex/internal/config"
 	"github.com/wake/purdex/internal/core"
 	"github.com/wake/purdex/internal/quota"
@@ -343,4 +344,28 @@ func TestStatuslineOfAnAddedAccountDirIsTaken(t *testing.T) {
 	e.postAt(parent, "s-other", 41, 51)
 	assert.Equal(t, 41.0, pct(e.stored("claude", id.AccountID), "5h"))
 	assert.Equal(t, "b@example.com", e.stored("claude", id.AccountID).Label)
+}
+
+// Plans is the reading's own data: it must not ask the accounts module, which asks it in turn for the same thing.
+type tripwireAccounts struct{ t *testing.T }
+
+func (w tripwireAccounts) Dirs(string) []string {
+	w.t.Error("Plans called the accounts module")
+	return nil
+}
+func (w tripwireAccounts) List() ([]accounts.Account, error) {
+	w.t.Error("Plans called the accounts module")
+	return nil, nil
+}
+
+func TestPlansListsTheNonEmptyPlansAndCallsNobody(t *testing.T) {
+	e := newEnv(t)
+	e.c.Registry.Register(accounts.EnvKey, tripwireAccounts{t})
+	svc, ok := e.c.Registry.Get(quota.PlansKey)
+	require.True(t, ok)
+	e.m.mu.Lock()
+	e.m.readings["claude/A"] = quota.Reading{Provider: "claude", AccountID: "A", Plan: "max_5x"}
+	e.m.readings["codex/B"] = quota.Reading{Provider: "codex", AccountID: "B"}
+	e.m.mu.Unlock()
+	assert.Equal(t, map[string]string{"A": "max_5x"}, svc.(interface{ Plans() map[string]string }).Plans())
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/wake/purdex/internal/accounts"
 	"github.com/wake/purdex/internal/devices"
 	"github.com/wake/purdex/internal/module/session"
+	"github.com/wake/purdex/internal/quota"
 )
 
 const cleanupWait = 5 * time.Second
@@ -71,6 +72,16 @@ func (m *Module) handleList(w http.ResponseWriter, r *http.Request) {
 	}
 	if list == nil {
 		list = []accounts.Account{}
+	}
+	if svc, ok := m.core.Registry.Get(quota.PlansKey); ok { // outside the store's lock: the quota module never calls back
+		if p, ok := svc.(interface{ Plans() map[string]string }); ok {
+			plans := p.Plans()
+			for i := range list {
+				if list[i].Plan == "" {
+					list[i].Plan = plans[list[i].AccountID]
+				}
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"accounts": list})
 }

@@ -46,6 +46,9 @@ type Balance struct {
 // post (it cannot import the module).
 const StatuslineKey = "quota.statusline"
 
+// PlansKey is where the quota module registers its Plans() map[string]string (account_id -> plan); the accounts module fills its list from it.
+const PlansKey = "quota.plans"
+
 // StatuslineSink takes the raw statusLine JSON Claude Code sends.
 type StatuslineSink interface{ ObserveStatusline(raw json.RawMessage) }
 

@@ -20,6 +20,7 @@ import (
 	"github.com/wake/purdex/internal/core"
 	"github.com/wake/purdex/internal/devices"
 	"github.com/wake/purdex/internal/module/session"
+	"github.com/wake/purdex/internal/quota"
 	"github.com/wake/purdex/internal/tmux"
 )
 
@@ -281,4 +282,43 @@ func TestCreate_SessionMissingFromTheListingKeepsTheDirectory(t *testing.T) {
 	assert.Equal(t, 500, rec.Code)
 	entries, _ := os.ReadDir(filepath.Join(e.data, "accounts", "claude"))
 	assert.Len(t, entries, 1, "has-session still sees it, so the directory stays")
+}
+
+// fakePlans answers like the quota module, and while it does it reads the accounts store (which takes the store's lock): a list
+// that still held the lock when it asked would hang here.
+type fakePlans struct {
+	m     *Module
+	plans map[string]string
+	err   error
+}
+
+func (f *fakePlans) Plans() map[string]string {
+	done := make(chan error, 1)
+	go func() { _, err := f.m.store.List(); done <- err }()
+	select {
+	case f.err = <-done:
+	case <-time.After(2 * time.Second):
+		f.err = fmt.Errorf("the accounts store was locked while Plans ran")
+	}
+	return f.plans
+}
+
+func TestList_PlanComesFromTheQuotaReadingOutsideTheStoreLock(t *testing.T) {
+	e := newEnv(t, nil)
+	id, _ := create(t, e, "claude")
+	e.loginAs("claude", id, "uuid-1")
+	key := quota.AccountKey("claude", "uuid-1/o")
+	plans := &fakePlans{m: e.m, plans: map[string]string{key: "max_5x"}}
+	e.m.core.Registry.Register(quota.PlansKey, plans)
+	rec := e.call("GET", "/api/accounts", "", nil)
+	require.Equal(t, 200, rec.Code)
+	var out struct{ Accounts []struct{ ID, Plan string } }
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	require.NoError(t, plans.err)
+	got := map[string]string{}
+	for _, a := range out.Accounts {
+		got[a.ID] = a.Plan
+	}
+	assert.Equal(t, "max_5x", got[id])
+	assert.Equal(t, "", got["default"])
 }
