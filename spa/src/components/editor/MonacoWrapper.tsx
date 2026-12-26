@@ -1,6 +1,8 @@
 import type { BeforeMount, OnMount } from '@monaco-editor/react'
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import type { editor } from 'monaco-editor'
+import { useThemeStore } from '../../stores/useThemeStore'
+import { monacoThemeId } from '../../lib/monaco-theme'
 import { useEditorSettingsStore } from '../../stores/useEditorSettingsStore'
 import { useActivationFocus } from '../../hooks/useActivationFocus'
 import { monacoLanguageId, monacoModelPath } from '../../lib/editor-language'
@@ -15,20 +17,6 @@ type Monaco = Parameters<BeforeMount>[0]
 function syncModelAt(monaco: Monaco, path: string, content: string): void {
   const model = monaco.editor.getModel(monaco.Uri.parse(path))
   if (model && model.getValue() !== content) model.setValue(content)
-}
-
-// Custom dark theme: match VSCode's current-line highlight (subtle
-// background tint) instead of Monaco's default thin border. Everything
-// else inherits from `vs-dark`.
-const PURDEX_THEME_ID = 'purdex-dark'
-const PURDEX_THEME_DATA: editor.IStandaloneThemeData = {
-  base: 'vs-dark',
-  inherit: true,
-  rules: [],
-  colors: {
-    'editor.lineHighlightBackground': '#FFFFFF0D',
-    'editor.lineHighlightBorder': '#00000000',
-  },
 }
 
 interface Props {
@@ -57,6 +45,7 @@ export function MonacoWrapper({ content, language, modelId, isActive, isFocusTar
   const isFocusTargetRef = useRef(isFocusTarget)
   const revealRef = useRef(reveal)
   const onRevealedRef = useRef(onRevealed)
+  const activeThemeId = useThemeStore((s) => s.activeThemeId)
   const tabSize = useEditorSettingsStore((s) => s.tabSize)
   const insertSpaces = useEditorSettingsStore((s) => s.insertSpaces)
   const wordWrap = useEditorSettingsStore((s) => s.wordWrap)
@@ -109,7 +98,6 @@ export function MonacoWrapper({ content, language, modelId, isActive, isFocusTar
 
   const handleBeforeMount: BeforeMount = useCallback((monaco) => {
     monacoRef.current = monaco
-    monaco.editor.defineTheme(PURDEX_THEME_ID, PURDEX_THEME_DATA)
     syncModelAt(monaco, pathRef.current, contentRef.current) // the model this mount will take, if one is held already
   }, [])
 
@@ -151,7 +139,7 @@ export function MonacoWrapper({ content, language, modelId, isActive, isFocusTar
       path={path}
       value={content}
       language={monacoLanguageId(language)}
-      theme={PURDEX_THEME_ID}
+      theme={monacoThemeId(activeThemeId)}
       beforeMount={handleBeforeMount}
       onChange={(value) => onChange(value ?? '')}
       onMount={handleMount}
