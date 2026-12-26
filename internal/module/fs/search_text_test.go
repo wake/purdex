@@ -144,6 +144,18 @@ func TestSearchFiles(t *testing.T) {
 	})
 }
 
+// A session cwd that is not a git checkout still has its .gitignore honoured (rg needs --no-require-git for that).
+func TestSearchFiles_GitignoreWithoutGitDir(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, m *FsModule) {
+		root := t.TempDir()
+		writeFile(t, root, "keep.txt", "x")
+		writeFile(t, root, "ignored/i.txt", "x")
+		writeFile(t, root, ".gitignore", "ignored/\n")
+		got, _ := m.searchFiles(t.Context(), textSearch{root: root, max: 100, respectGI: true, gi: mustGI(t, root, true)})
+		assert.ElementsMatch(t, []string{"keep.txt", ".gitignore"}, got)
+	})
+}
+
 func mustGI(t *testing.T, root string, respect bool) *gitignore.GitIgnore {
 	t.Helper()
 	gi, err := rootGitignore(root, respect)
