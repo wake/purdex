@@ -191,8 +191,11 @@ func (m *Module) handleDelete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// sessionGone is true only when tmux listed its sessions and name is not among them (has-session cannot tell an error from none).
+// sessionGone needs both answers: has-session folds an error into "none", and the listing skips a line it cannot parse.
 func (m *Module) sessionGone(ctx context.Context, name string) bool {
+	if m.tx.HasSession(name) {
+		return false
+	}
 	list, err := m.tx.ListSessions(ctx)
 	if err != nil {
 		return false

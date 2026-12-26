@@ -265,3 +265,19 @@ func TestCreate_UnreadableSessionListKeepsTheDirectory(t *testing.T) {
 	entries, _ := os.ReadDir(filepath.Join(e.data, "accounts", "claude"))
 	assert.Len(t, entries, 1, "a session that may still be there keeps its directory")
 }
+
+// hideListTx lists no sessions, like a listing whose lines tmux printed in a form the parser skips.
+type hideListTx struct{ *tmux.FakeExecutor }
+
+func (hideListTx) ListSessions(context.Context) ([]tmux.TmuxSession, error) { return nil, nil }
+func (hideListTx) KillSession(string) error                                 { return fmt.Errorf("kill failed") }
+
+func TestCreate_SessionMissingFromTheListingKeepsTheDirectory(t *testing.T) {
+	e := newEnv(t, nil)
+	e.ses.failAfter = true
+	e.m.tx = hideListTx{e.tx}
+	rec := e.call("POST", "/api/accounts", `{"provider":"claude"}`, nil)
+	assert.Equal(t, 500, rec.Code)
+	entries, _ := os.ReadDir(filepath.Join(e.data, "accounts", "claude"))
+	assert.Len(t, entries, 1, "has-session still sees it, so the directory stays")
+}
