@@ -3,13 +3,19 @@ package fs
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"github.com/wake/purdex/internal/core"
+	"github.com/wake/purdex/internal/module/session"
+	"github.com/wake/purdex/internal/store"
+	"github.com/wake/purdex/internal/tmux"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	gitignore "github.com/sabhiram/go-gitignore"
 	"github.com/stretchr/testify/assert"
@@ -276,4 +282,54 @@ func TestSearch_FallsBackToGoWhenRgCannotStart(t *testing.T) {
 			assert.Contains(t, got, "src/a.ts")
 		})
 	}
+}
+
+func TestSearch_GoEngineCancelledContextIsTruncated(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	root := filesFixture(t)
+	_, trunc := goFiles(ctx, textSearch{root: root, max: 100})
+	assert.True(t, trunc)
+	_, trunc = goContent(ctx, textSearch{root: root, query: "x", max: 100})
+	assert.True(t, trunc)
+}
+
+func TestSearch_RgEngineDeadlineKeepsWhatItHad(t *testing.T) {
+	m := New()
+	m.rgPath = fakeRg(t, `printf 'first.txt\n'; exec sleep 30`)
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	got, trunc := m.searchFiles(ctx, textSearch{root: t.TempDir(), max: 10})
+	assert.Equal(t, []string{"first.txt"}, got)
+	assert.True(t, trunc)
+	assert.Less(t, time.Since(start), 5*time.Second, "the slow rg must be killed, not waited for")
+}
+
+func TestTextSearchHandler_DeadlineAnswers200Truncated(t *testing.T) {
+	m, _ := setupSearchHandlerTest(t, t.TempDir())
+	m.rgPath = fakeRg(t, `printf 'first.txt\n'; exec sleep 30`)
+	w := postSearch(t, m, map[string]any{"mode": "files", "roots": sessRoot(), "limits": map[string]any{"timeoutMs": 300}})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"truncated":true`)
+	assert.Contains(t, w.Body.String(), `first.txt`)
+}
+
+func TestTextSearchHandler_DeadlineInSessionLookupKeepsTheErrorCode(t *testing.T) {
+	meta, err := store.OpenMeta(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { meta.Close() })
+	fake := tmux.NewFakeExecutor()
+	fake.AddSession("dev", t.TempDir())
+	sessions := session.NewSessionModule(meta)
+	require.NoError(t, sessions.Init(core.New(core.CoreDeps{Tmux: fake, Registry: core.NewServiceRegistry()})))
+	fake.SetReadHook(tmux.BlockReadsUntil(make(chan struct{}), nil))
+	code, err := session.EncodeSessionID("$0")
+	require.NoError(t, err)
+
+	m := newTestFsModule(t, sessions)
+	w := postSearch(t, m, map[string]any{"mode": "files", "limits": map[string]any{"timeoutMs": 100},
+		"roots": []map[string]any{{"kind": "session-cwd", "sessionCode": code}}})
+	assert.Equal(t, http.StatusBadRequest, w.Code, "nothing was searched, so there is no partial answer: %s", w.Body.String())
+	assert.Contains(t, w.Body.String(), "session lookup failed")
 }
