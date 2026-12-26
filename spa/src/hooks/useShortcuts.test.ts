@@ -17,6 +17,7 @@ import { getPrimaryPane } from '../lib/pane-tree'
 import { useHostStore } from '../stores/useHostStore'
 import { useShownHostsStore } from '../stores/useShownHostsStore'
 import { useShortcuts } from './useShortcuts'
+import { usePaneFocusStore } from '../stores/usePaneFocusStore'
 import { useLocalProfilesStore } from '../stores/useLocalProfilesStore'
 import { useProfileSwitcherStore } from '../stores/useProfileSwitcherStore'
 
@@ -761,6 +762,49 @@ describe('useShortcuts', () => {
 
       fire('reload')
       // Should not throw — falls through to unknown action log
+    })
+
+    describe('focused pane of a split tab', () => {
+      const setup = (recent?: string[]) => {
+        const browser = vi.fn()
+        const editor = vi.fn()
+        registerTabShortcuts('browser', { print: browser })
+        registerTabShortcuts('editor', { print: editor })
+        const { fire } = mockElectronAPI()
+        const tab = createTab({ kind: 'browser', url: 'https://example.com' })
+        tab.layout = {
+          type: 'split', id: 's', direction: 'h', sizes: [50, 50],
+          children: [
+            { type: 'leaf', pane: { id: 'pb', content: { kind: 'browser', url: 'https://example.com' } } },
+            { type: 'leaf', pane: { id: 'pe', content: { kind: 'editor', source: { type: 'daemon', hostId: 'h' }, filePath: '/a.ts' } } },
+          ],
+        }
+        useTabStore.getState().addTab(tab)
+        useTabStore.getState().setActiveTab(tab.id)
+        useWorkspaceStore.getState().addTabToWorkspace(useWorkspaceStore.getState().activeWorkspaceId!, tab.id)
+        usePaneFocusStore.setState({ recent: recent ? { [tab.id]: recent } : {} })
+        renderHook(() => useShortcuts())
+        fire('print')
+        return { browser, editor }
+      }
+      afterEach(() => usePaneFocusStore.setState({ recent: {} }))
+
+      it('uses the focused editor pane', () => {
+        const { browser, editor } = setup(['pe'])
+        expect(editor).toHaveBeenCalledOnce()
+        expect(editor.mock.calls[0][1].id).toBe('pe')
+        expect(browser).not.toHaveBeenCalled()
+      })
+      it('uses the focused browser pane', () => {
+        const { browser, editor } = setup(['pb'])
+        expect(browser).toHaveBeenCalledOnce()
+        expect(editor).not.toHaveBeenCalled()
+      })
+      it('falls back to the primary pane without a focus record', () => {
+        const { browser, editor } = setup()
+        expect(browser).toHaveBeenCalledOnce()
+        expect(editor).not.toHaveBeenCalled()
+      })
     })
   })
 })

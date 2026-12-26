@@ -13,7 +13,9 @@ import { useTeamUiStore } from '../stores/useTeamUiStore'
 import { closeTab } from '../lib/tab-lifecycle'
 import { selectedGroupRange } from '../lib/task-groups/range'
 import { getTabShortcutHandler } from '../lib/tab-shortcut-registry'
-import { collectLeaves, getPrimaryPane } from '../lib/pane-tree'
+import { collectLeaves, findPane, getPrimaryPane } from '../lib/pane-tree'
+import { focusTargetOf } from '../lib/pane-focus'
+import { usePaneFocusStore } from '../stores/usePaneFocusStore'
 import { useHostStore } from '../stores/useHostStore'
 import { hostRefOf, landOnHostsPageIfHidden } from '../lib/shown-hosts'
 import { hasLocalSlaves, useProfileSwitcherStore } from '../stores/useProfileSwitcherStore'
@@ -187,7 +189,9 @@ export function useShortcuts(): void {
       if (activeTabId) {
         const tab = tabs[activeTabId]
         if (tab) {
-          const pane = getPrimaryPane(tab.layout)
+          // The pane the user last focused, so a split tab's shortcut goes to that pane's kind.
+          const focusId = focusTargetOf(tab, usePaneFocusStore.getState().recent[tab.id])
+          const pane = findPane(tab.layout, focusId) ?? getPrimaryPane(tab.layout)
           const handler = getTabShortcutHandler(pane.content.kind, action)
           if (handler) {
             handler(tab, pane)
