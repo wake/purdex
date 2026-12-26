@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { fsSearchByCapability, fsListFiles, type SearchRootCapability } from './fs-search'
+import { fsSearchByCapability, fsListFiles, fsSearchContent, type SearchRootCapability } from './fs-search'
 import { useHostStore } from '../../stores/useHostStore'
 
 describe('fsSearchByCapability', () => {
@@ -86,6 +86,24 @@ describe('fsSearchByCapability', () => {
   it('fsListFiles throws FsSearchError with the status', async () => {
     globalThis.fetch = vi.fn(async () => new Response('x', { status: 400 })) as never
     await expect(fsListFiles('h1', 's1')).rejects.toMatchObject({ status: 400 })
+  })
+
+  it('fsSearchContent posts mode content with the query and case flag and returns the body', async () => {
+    const body = { root: '/p', matches: [{ path: 'a.ts', line: 3, column: 5, preview: 'x foo' }], truncated: true }
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify(body), { status: 200 })) as never
+    const ac = new AbortController()
+    const res = await fsSearchContent('h1', 's1', 'foo', true, ac.signal)
+    expect(res).toEqual(body)
+    const [, init] = (globalThis.fetch as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls[0]
+    expect(JSON.parse(init.body as string)).toEqual({ mode: 'content', query: { text: 'foo', caseSensitive: true }, roots: [{ kind: 'session-cwd', sessionCode: 's1' }] })
+    expect(init.signal).toBe(ac.signal)
+  })
+
+  it('fsSearchContent tolerates a sparse body and throws FsSearchError', async () => {
+    globalThis.fetch = vi.fn(async () => new Response('{}', { status: 200 })) as never
+    expect(await fsSearchContent('h1', 's1', 'foo', false)).toEqual({ root: '', matches: [], truncated: false })
+    globalThis.fetch = vi.fn(async () => new Response('x', { status: 400 })) as never
+    await expect(fsSearchContent('h1', 's1', 'foo', false)).rejects.toMatchObject({ status: 400 })
   })
 
   // Restore baseline so other tests in this file (if added later) and global state aren't polluted.
