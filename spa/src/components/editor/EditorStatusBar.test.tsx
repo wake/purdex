@@ -53,6 +53,19 @@ describe('EditorStatusBar', () => {
     expect(screen.getByText('UTF-8 BOM')).toBeInTheDocument()
   })
 
+  it('shows Mixed with the unify target as its title when the source mixed line endings', () => {
+    const { rerender } = render(
+      <EditorStatusBar source={{ type: 'inapp' }} line={1} column={1} language="plaintext" eol="crlf" sourceMixedEol="lf" encoding="utf8" isMarkdown={false} editorMode="raw" />,
+    )
+    expect(screen.queryByText('CRLF')).toBeNull()
+    expect(screen.getByText('Mixed')).toHaveAttribute('title', 'Line endings are unified to LF on save')
+    rerender(<EditorStatusBar source={{ type: 'inapp' }} line={1} column={1} language="plaintext" eol="crlf" sourceMixedEol="crlf" encoding="utf8" isMarkdown={false} editorMode="raw" />)
+    expect(screen.getByText('Mixed')).toHaveAttribute('title', 'Line endings are unified to CRLF on save')
+    rerender(<EditorStatusBar source={{ type: 'inapp' }} line={1} column={1} language="plaintext" eol="crlf" sourceMixedEol={null} encoding="utf8" isMarkdown={false} editorMode="raw" />)
+    expect(screen.queryByText('Mixed')).toBeNull()
+    expect(screen.getByText('CRLF')).toBeInTheDocument()
+  })
+
   it('marks a read-only buffer after the encoding', () => {
     const { rerender } = render(
       <EditorStatusBar source={{ type: 'inapp' }} line={1} column={1} language="plaintext" eol="lf" encoding="utf8" isMarkdown={false} editorMode="raw" />,

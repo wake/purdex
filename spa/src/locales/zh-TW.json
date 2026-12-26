@@ -1012,6 +1012,8 @@
   "editor.load_error.unknown": "檔案讀取失敗。",
   "editor.load_error.no_backend": "找不到可用的檔案系統後端。",
   "editor.status.read_only": "唯讀",
+  "editor.status.mixed_eol": "混合",
+  "editor.status.mixed_eol_title": "存檔時會統一成 {{eol}}",
   "editor.unsupported.open_read_only": "以唯讀文字開啟",
   "editor.unsupported.download": "下載",
   "editor.load_error.chunk": "編輯器載入失敗。",

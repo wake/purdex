@@ -303,6 +303,27 @@ describe('useEditorStore', () => {
     })
   })
 
+  it('sourceMixedEol follows Monaco: CR-led endings over half -> crlf, else lf, one kind -> null', () => {
+    const open = (c: string) => { useEditorStore.getState().clearAllBuffers(); useEditorStore.getState().openBuffer('m', c, { language: 'plaintext' }); return useEditorStore.getState().buffers['m']!.sourceMixedEol }
+    expect(open('a\r\nb\nc\n')).toBe('lf')
+    expect(open('a\r\nb\r\nc\n')).toBe('crlf')
+    expect(open('a\r\nb\n')).toBe('lf')
+    expect(open('a\rb\r\nc\n')).toBe('crlf')
+    expect(open('a\r\nb\r\n')).toBeNull()
+    expect(open('a\nb\n')).toBeNull()
+    expect(open('abc')).toBeNull()
+  })
+
+  it('reloadBuffer recomputes sourceMixedEol, updateContent leaves it', () => {
+    useEditorStore.getState().openBuffer('m', 'a\r\nb\nc\n', { language: 'plaintext' })
+    useEditorStore.getState().updateContent('m', 'a\nb\nc\n')
+    expect(useEditorStore.getState().buffers['m']!.sourceMixedEol).toBe('lf')
+    useEditorStore.getState().reloadBuffer('m', 'a\r\nb\r\nc\r\n', null)
+    expect(useEditorStore.getState().buffers['m']!.sourceMixedEol).toBeNull()
+    useEditorStore.getState().reloadBuffer('m', 'a\r\nb\r\nc\r\nd\n', null)
+    expect(useEditorStore.getState().buffers['m']!.sourceMixedEol).toBe('crlf')
+  })
+
   it('leaves the source shape alone while the content changes, unlike eol (T2.4)', () => {
     useEditorStore.getState().openBuffer('key1', 'a\r\nb\r\n', { language: 'markdown' })
 

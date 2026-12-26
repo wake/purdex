@@ -43,6 +43,8 @@ export interface EditorBuffer extends EditorBufferMetadata {
   // buffer's life; keeping them out of the metadata type is also what stops a
   // future metadata caller from merging over them.
   sourceEol: EditorEol
+  /** Set when the file mixes CRLF and LF: the one ending Monaco will normalize it to on save. null = not mixed. */
+  sourceMixedEol: 'crlf' | 'lf' | null
   sourceTrailingNewline: boolean
   /**
    * Blank lines at the very start of the file. Tiptap drops them at parse time
@@ -53,7 +55,7 @@ export interface EditorBuffer extends EditorBufferMetadata {
 }
 
 /** The load-time half of `EditorBuffer`, as one movable unit. */
-type SourceShape = Pick<EditorBuffer, 'sourceEol' | 'sourceTrailingNewline' | 'sourceLeadingBlankLines'>
+type SourceShape = Pick<EditorBuffer, 'sourceEol' | 'sourceMixedEol' | 'sourceTrailingNewline' | 'sourceLeadingBlankLines'>
 
 export interface TiptapViewState {
   scrollTop: number
@@ -122,6 +124,16 @@ function detectEol(content: string): EditorEol {
   return content.includes('\r\n') ? 'crlf' : 'lf'
 }
 
+/** Monaco's rule (pieceTreeTextBufferBuilder `_getEOL`): CR-led endings over half -> CRLF, else LF. Null when only one kind exists. */
+export function mixedEolTarget(content: string): 'crlf' | 'lf' | null {
+  const crlf = (content.match(/\r\n/g) ?? []).length
+  const cr = (content.match(/\r(?!\n)/g) ?? []).length
+  const lf = (content.match(/(?<!\r)\n/g) ?? []).length
+  const kinds = [crlf, cr, lf].filter((n) => n > 0).length
+  if (kinds < 2) return null
+  return crlf + cr > (crlf + cr + lf) / 2 ? 'crlf' : 'lf'
+}
+
 /**
  * Blank lines before the first line with any content.
  *
@@ -147,6 +159,7 @@ function countLeadingBlankLines(content: string): number {
 function detectSourceShape(content: string): SourceShape {
   return {
     sourceEol: detectEol(content),
+    sourceMixedEol: mixedEolTarget(content),
     sourceTrailingNewline: content.endsWith('\n'),
     sourceLeadingBlankLines: countLeadingBlankLines(content),
   }
@@ -162,6 +175,7 @@ function detectSourceShape(content: string): SourceShape {
 function keepSourceShape(buffer: EditorBuffer): SourceShape {
   return {
     sourceEol: buffer.sourceEol,
+    sourceMixedEol: buffer.sourceMixedEol,
     sourceTrailingNewline: buffer.sourceTrailingNewline,
     sourceLeadingBlankLines: buffer.sourceLeadingBlankLines,
   }

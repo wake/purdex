@@ -13,6 +13,7 @@ interface Props {
   column: number
   language: string
   eol: EditorEol
+  sourceMixedEol?: 'crlf' | 'lf' | null
   encoding: EditorEncoding
   readOnly?: boolean
   isMarkdown: boolean
@@ -61,7 +62,7 @@ function languageLabel(language: string): string {
   return LANGUAGE_OPTIONS.find((option) => option.value === language)?.label ?? language
 }
 
-export function EditorStatusBar({ source, line, column, language, eol, encoding, readOnly = false, isMarkdown, editorMode, contentWidth = 'narrow', onContentWidthChange, onModeChange, onLanguageChange }: Props) {
+export function EditorStatusBar({ source, line, column, language, eol, sourceMixedEol = null, encoding, readOnly = false, isMarkdown, editorMode, contentWidth = 'narrow', onContentWidthChange, onModeChange, onLanguageChange }: Props) {
   const t = useI18nStore((s) => s.t)
   const [modeMenuOpen, setModeMenuOpen] = useState(false)
   const [languageMenuOpen, setLanguageMenuOpen] = useState(false)
@@ -95,7 +96,9 @@ export function EditorStatusBar({ source, line, column, language, eol, encoding,
       <span className="text-text-secondary select-none">{currentSource}</span>
       <div className="ml-auto flex items-center gap-3">
         <span className="text-text-secondary select-none">Ln {line}, Col {column}</span>
-        <span className="text-text-secondary select-none">{eol.toUpperCase()}</span>
+        {sourceMixedEol
+          ? <span className="text-text-secondary select-none" title={t('editor.status.mixed_eol_title', { eol: sourceMixedEol.toUpperCase() })}>{t('editor.status.mixed_eol')}</span>
+          : <span className="text-text-secondary select-none">{eol.toUpperCase()}</span>}
         <span className="text-text-secondary select-none">{encoding.toUpperCase().replace('UTF8', 'UTF-8').replace('-BOM', ' BOM')}</span>
         {readOnly && <span className="text-text-secondary select-none">{t('editor.status.read_only')}</span>}
         {onLanguageChange && (
