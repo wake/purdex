@@ -27,9 +27,8 @@ export function AccountsSection({ hostId }: { hostId: string }) {
   const entry = useAccountsStore((s) => s.byHost[hostId])
   // What the last action in a group or on a row said: keyed `provider` or `provider/id`.
   const [notes, setNotes] = useState<Record<string, string>>({})
-  // A group with an action on its way takes no other (the ref guards a second click before the state renders).
+  // A group with an action on its way takes no other: its controls are disabled until the answer.
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
-  const busyRef = useRef(new Set<string>())
   // Whether this page still shows this host: an answer that comes back after it left opens and says nothing.
   const shown = useRef({ alive: true, hostId })
   useEffect(() => { shown.current = { alive: true, hostId }; return () => { shown.current.alive = false } }, [hostId])
@@ -45,12 +44,8 @@ export function AccountsSection({ hostId }: { hostId: string }) {
     setNotes((n) => Object.fromEntries(Object.entries(n).filter(([k]) => k.split('/')[0] !== provider)))
   }
   const reload = () => useAccountsStore.getState().load(hostId)
-  const mark = (provider: string, on: boolean) => {
-    if (on) busyRef.current.add(provider); else busyRef.current.delete(provider)
-    setBusy(new Set(busyRef.current))
-  }
+  const mark = (provider: string, on: boolean) => setBusy((b) => { const n = new Set(b); if (on) n.add(provider); else n.delete(provider); return n })
   const run = async (provider: string, job: (here: () => boolean) => Promise<void>) => {
-    if (busyRef.current.has(provider)) return
     begin(provider)
     mark(provider, true)
     const daemon = hostIdentityNow(hostId)
@@ -66,7 +61,7 @@ export function AccountsSection({ hostId }: { hostId: string }) {
   })
 
   const remove = (a: Account) => {
-    if (busyRef.current.has(a.provider) || !window.confirm(t('hosts.accounts.delete_confirm'))) return
+    if (!window.confirm(t('hosts.accounts.delete_confirm'))) return
     return run(a.provider, async (here) => {
       const r = await deleteAccount(hostId, a.provider, a.id)
       if (!here()) return
