@@ -4,6 +4,8 @@
 import { create } from 'zustand'
 import { listAccounts, type Account } from '../lib/accounts-api'
 import { hostIdentityNow } from '../lib/team/quota-host'
+import { useHostStore } from './useHostStore'
+import { useNexHostStore } from './useNexHostStore'
 
 export interface DuplicateOf { provider: string; id: string }
 interface HostAccounts { accounts: Account[] | null; duplicate: DuplicateOf | null }
@@ -11,7 +13,7 @@ interface HostAccounts { accounts: Account[] | null; duplicate: DuplicateOf | nu
 interface AccountsState {
   byHost: Record<string, HostAccounts>
   load: (hostId: string) => Promise<void>
-  /** `accounts.changed`: the event's value is JSON, `{}` or `{"duplicate_of":"<provider>/<id>"}`. Always loads again. */
+  /** `accounts.changed`: the event's value is JSON, `{}` or `{"duplicate_of":"<provider>/<id>"}`. Loads again when the host is connected and announces `accounts.v1`. */
   noteChanged: (hostId: string, value: string) => void
   /** The user did something in this group: the notice is old news. */
   clearDuplicate: (hostId: string, provider: string) => void
@@ -49,7 +51,9 @@ export const useAccountsStore = create<AccountsState>()((set, get) => ({
   noteChanged: (hostId, value) => {
     const duplicate = parseDuplicate(value)
     if (duplicate) set((s) => patch(s, hostId, { duplicate }))
-    void get().load(hostId)
+    // The page's own gate: nothing is asked of a host that is not connected or does not announce the routes.
+    const on = useHostStore.getState().runtime[hostId]?.status === 'connected' && useNexHostStore.getState().byHost[hostId]?.daemonCapabilities?.includes('accounts.v1') === true
+    if (on) void get().load(hostId)
   },
   clearDuplicate: (hostId, provider) => {
     if (get().byHost[hostId]?.duplicate?.provider === provider) set((s) => patch(s, hostId, { duplicate: null }))

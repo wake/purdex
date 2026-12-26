@@ -37,6 +37,8 @@ async function call(hostId: string, path: string, init?: RequestInit): Promise<{
   return err
 }
 
+const isAccount = (a: unknown): a is Account => typeof (a as Account | null)?.id === 'string' && typeof (a as Account).provider === 'string'
+
 const send = (method: string, body?: unknown): RequestInit => ({
   method,
   ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
@@ -46,14 +48,15 @@ export async function listAccounts(hostId: string): Promise<{ kind: 'ok'; accoun
   const r = await call(hostId, '/api/accounts')
   if ('kind' in r) return r
   const list = r.body?.accounts
-  return Array.isArray(list) ? { kind: 'ok', accounts: list } : { kind: 'error', status: 200, code: 'unknown' }
+  return Array.isArray(list) && list.every(isAccount) ? { kind: 'ok', accounts: list } : { kind: 'error', status: 200, code: 'unknown' }
 }
 
 export async function createAccount(hostId: string, provider: string): Promise<{ kind: 'ok'; account: Account; code: string } | ApiError> {
   const r = await call(hostId, '/api/accounts', send('POST', { provider }))
   if ('kind' in r) return r
   const code = r.body?.session?.code
-  return typeof code === 'string' ? { kind: 'ok', account: r.body!.account!, code } : { kind: 'error', status: 201, code: 'unknown' }
+  const account = r.body?.account
+  return typeof code === 'string' && code !== '' && isAccount(account) ? { kind: 'ok', account, code } : { kind: 'error', status: 201, code: 'unknown' }
 }
 
 export async function selectAccount(hostId: string, provider: string, id: string): Promise<{ kind: 'ok' } | ApiError> {

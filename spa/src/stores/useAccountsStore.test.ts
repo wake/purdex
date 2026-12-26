@@ -4,12 +4,15 @@ const listAccounts = vi.fn()
 vi.mock('../lib/accounts-api', () => ({ listAccounts: (...a: unknown[]) => listAccounts(...a) }))
 const { useAccountsStore } = await import('./useAccountsStore')
 const { useHostStore } = await import('./useHostStore')
+const { useNexHostStore } = await import('./useNexHostStore')
 
 const acct = { id: 'default', provider: 'claude', logged_in: true, selected: true }
 const st = () => useAccountsStore.getState()
 beforeEach(() => {
   useAccountsStore.setState({ byHost: {} })
   listAccounts.mockReset().mockResolvedValue({ kind: 'ok', accounts: [acct] })
+  useHostStore.setState({ runtime: { h: { status: 'connected' } } } as never)
+  useNexHostStore.setState({ byHost: { h: { daemonCapabilities: ['accounts.v1'] } } } as never)
 })
 
 describe('useAccountsStore', () => {
@@ -56,6 +59,17 @@ describe('useAccountsStore', () => {
   it.each(['{}', '{"duplicate_of":"claude/a1"}', 'not json'])('noteChanged(%s) loads again', async (v) => {
     st().noteChanged('h', v)
     await vi.waitFor(() => expect(listAccounts).toHaveBeenCalledTimes(1))
+  })
+
+  it.each([
+    ['offline', () => useHostStore.setState({ runtime: { h: { status: 'disconnected' } } } as never)],
+    ['without accounts.v1', () => useNexHostStore.setState({ byHost: { h: { daemonCapabilities: [] } } } as never)],
+  ])('an event while %s is noted but asks for nothing', async (_, cut) => {
+    cut()
+    st().noteChanged('h', '{"duplicate_of":"claude/a1"}')
+    await Promise.resolve()
+    expect(listAccounts).not.toHaveBeenCalled()
+    expect(st().byHost.h.duplicate).toEqual({ provider: 'claude', id: 'a1' })
   })
 
   it('remembers duplicate_of, and a later plain change does not clear it', () => {

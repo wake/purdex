@@ -46,17 +46,13 @@ const show = async () => {
 }
 
 describe('AccountsSection', () => {
-  it('without accounts.v1 says so and asks for nothing', () => {
-    useNexHostStore.setState({ byHost: { [H]: { daemonCapabilities: [] } } } as never)
+  it.each([
+    ['without accounts.v1', '此主機的 daemon 還不支援帳號。', () => useNexHostStore.setState({ byHost: { [H]: { daemonCapabilities: [] } } } as never)],
+    ['offline', '主機未連線', () => useHostStore.setState({ runtime: { [H]: { status: 'disconnected' } } } as never)],
+  ])('%s says so and asks for nothing', (_, words, cut) => {
+    cut()
     render(<AccountsSection hostId={H} />)
-    expect(screen.getByText('此主機的 daemon 還不支援帳號。')).toBeTruthy()
-    expect(api.listAccounts).not.toHaveBeenCalled()
-  })
-
-  it('offline says so and asks for nothing', () => {
-    useHostStore.setState({ runtime: { [H]: { status: 'disconnected' } } } as never)
-    render(<AccountsSection hostId={H} />)
-    expect(screen.getByText('主機未連線')).toBeTruthy()
+    expect(screen.getByText(words)).toBeTruthy()
     expect(api.listAccounts).not.toHaveBeenCalled()
   })
 
@@ -66,16 +62,11 @@ describe('AccountsSection', () => {
     expect(rows('codex')).toEqual(['accounts-row-codex-x2', 'accounts-row-codex-default'])
   })
 
-  it('names rows by email, system default, or not signed in; the plan follows the email', async () => {
+  it('names rows by email, system default, or not signed in, the plan after the email; marks only the selected row', async () => {
     await show()
     expect(screen.getByTestId('accounts-row-claude-default').textContent).toContain('系統預設')
-    expect(screen.getByTestId('accounts-row-claude-c3').textContent).toContain('b@x.io')
-    expect(screen.getByTestId('accounts-row-claude-c3').textContent).toContain('max')
+    expect(screen.getByTestId('accounts-row-claude-c3').textContent).toBe('b@x.iomax')
     expect(screen.getByTestId('accounts-row-claude-c2').textContent).toContain('未登入')
-  })
-
-  it('marks only the selected row', async () => {
-    await show()
     const marked = screen.getAllByTestId(/^accounts-row-/).filter((e) => e.getAttribute('data-selected') === 'true')
     expect(marked.map((e) => e.getAttribute('data-testid'))).toEqual(['accounts-row-claude-c3', 'accounts-row-codex-default'])
   })
@@ -87,6 +78,22 @@ describe('AccountsSection', () => {
     fireEvent.click(screen.getByTestId('accounts-pick-claude-c4'))
     await waitFor(() => expect(api.selectAccount).toHaveBeenCalledWith(H, 'claude', 'c4'))
     await waitFor(() => expect(api.listAccounts).toHaveBeenCalled())
+  })
+
+  it('while one action in a group is on its way, the group takes no other', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    let done!: (v: unknown) => void
+    api.selectAccount.mockImplementation(() => new Promise((r) => { done = r }))
+    await show()
+    fireEvent.click(screen.getByTestId('accounts-pick-claude-c4'))
+    fireEvent.click(screen.getByTestId('accounts-pick-claude-default'))
+    fireEvent.click(screen.getByTestId('accounts-delete-claude-c4'))
+    fireEvent.click(screen.getByTestId('accounts-add-claude'))
+    expect(api.selectAccount).toHaveBeenCalledTimes(1)
+    expect(api.deleteAccount).not.toHaveBeenCalled()
+    expect(api.createAccount).not.toHaveBeenCalled()
+    await act(async () => { done({ kind: 'ok' }) })
+    await waitFor(() => expect((screen.getByTestId('accounts-pick-claude-default') as HTMLButtonElement).disabled).toBe(false))
   })
 
   it('a row that is not signed in cannot be picked', async () => {
@@ -105,24 +112,15 @@ describe('AccountsSection', () => {
     expect(await screen.findByText('沒有成功，請再試一次')).toBeTruthy()
   })
 
-  it('the default has no delete button', async () => {
+  it('the default has no delete; delete asks first, does nothing when declined, and reads the list again after', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    api.deleteAccount.mockResolvedValue({ kind: 'ok' })
     await show()
     expect(screen.queryByTestId('accounts-delete-claude-default')).toBeNull()
-    expect(screen.getByTestId('accounts-delete-claude-c2')).toBeTruthy()
-  })
-
-  it('delete asks first and does nothing when declined', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
-    await show()
     fireEvent.click(screen.getByTestId('accounts-delete-claude-c4'))
     expect(confirm).toHaveBeenCalled()
     expect(api.deleteAccount).not.toHaveBeenCalled()
-  })
-
-  it('delete after confirm calls the API and reads the list again', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
-    api.deleteAccount.mockResolvedValue({ kind: 'ok' })
-    await show()
+    confirm.mockReturnValue(true)
     api.listAccounts.mockClear()
     fireEvent.click(screen.getByTestId('accounts-delete-claude-c4'))
     await waitFor(() => expect(api.deleteAccount).toHaveBeenCalledWith(H, 'claude', 'c4'))
@@ -149,33 +147,36 @@ describe('AccountsSection', () => {
     }
     const setSessions = (list: unknown[]) => useSessionStore.setState({ sessions: { [H]: list }, fetchHost: vi.fn(async () => {}) } as never)
 
-    it('a second click while one add is on its way makes no second account', async () => {
+    it.each([
+      ['the page is left', (v: { unmount: () => void }) => v.unmount()],
+      ['the host is re-pointed', () => useHostStore.setState({ hosts: { [H]: { id: H, name: 'mlab', ip: '9.9.9.9', port: 7860, order: 0 } } })],
+    ])('when %s while it waits, it looks for nothing and opens nothing', async (_, leave) => {
       let done!: (v: unknown) => void
       api.createAccount.mockImplementation(() => new Promise((r) => { done = r }))
       setSessions([SESSION])
-      await show()
+      const v = await show()
       fireEvent.click(screen.getByTestId('accounts-add-claude'))
-      fireEvent.click(screen.getByTestId('accounts-add-claude'))
-      expect(api.createAccount).toHaveBeenCalledTimes(1)
+      act(() => leave(v))
       await act(async () => { done({ kind: 'ok', account: A({ id: 'n', provider: 'claude', logged_in: false }), code: 'abc' }) })
-      await waitFor(() => expect((screen.getByTestId('accounts-add-claude') as HTMLButtonElement).disabled).toBe(false))
+      expect(useSessionStore.getState().fetchHost).not.toHaveBeenCalled()
+      expect(openSessionTab).not.toHaveBeenCalled()
     })
 
-    it('opens the login tab when the first fetch has the session', async () => {
-      const fetchHost = vi.fn(async () => { useSessionStore.setState({ sessions: { [H]: [SESSION] } } as never) })
+    it('a session list that cannot be read counts as not found, twice, then the note', async () => {
+      const fetchHost = vi.fn(async () => { throw new Error('500') })
       useSessionStore.setState({ sessions: {}, fetchHost } as never)
       await add()
-      await waitFor(() => expect(openSessionTab).toHaveBeenCalledWith(H, SESSION))
-      expect(fetchHost).toHaveBeenCalledTimes(1)
-    })
-
-    it('fetches a second time when the first did not have it', async () => {
-      let n = 0
-      const fetchHost = vi.fn(async () => { if (++n === 2) useSessionStore.setState({ sessions: { [H]: [SESSION] } } as never) })
-      useSessionStore.setState({ sessions: {}, fetchHost } as never)
-      await add()
-      await waitFor(() => expect(openSessionTab).toHaveBeenCalledWith(H, SESSION))
+      expect(await within(screen.getByTestId('accounts-group-claude')).findByText('登入分頁已建立，請到主機的 session 清單打開')).toBeTruthy()
       expect(fetchHost).toHaveBeenCalledTimes(2)
+    })
+
+    it.each([1, 2])('opens the login tab when fetch %i has the session, fetching no more', async (on) => {
+      let n = 0
+      const fetchHost = vi.fn(async () => { if (++n === on) useSessionStore.setState({ sessions: { [H]: [SESSION] } } as never) })
+      useSessionStore.setState({ sessions: {}, fetchHost } as never)
+      await add()
+      await waitFor(() => expect(openSessionTab).toHaveBeenCalledWith(H, SESSION))
+      expect(fetchHost).toHaveBeenCalledTimes(on)
     })
 
     it('shows the note and opens nothing when it is never found (also when a fetch wrote nothing)', async () => {

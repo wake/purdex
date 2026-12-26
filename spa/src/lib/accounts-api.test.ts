@@ -69,3 +69,14 @@ describe('a request that never got an answer', () => {
     expect(await listAccounts('h1')).toEqual({ kind: 'error', status: 0, code: 'unknown' })
   })
 })
+
+describe('a 2xx that is not what the routes give', () => {
+  it.each([[{ accounts: [null] }], [{ accounts: [{ id: 'a' }] }]])('list %j is unknown', async (body) => {
+    hostFetch.mockResolvedValue(json(200, body))
+    expect(await listAccounts('h')).toEqual({ kind: 'error', status: 200, code: 'unknown' })
+  })
+  it.each([[{ account: { id: 'a', provider: 'claude' }, session: { code: '' } }], [{ session: { code: 'abc' } }]])('create %j is unknown', async (body) => {
+    hostFetch.mockResolvedValue(json(201, body))
+    expect(await createAccount('h', 'claude')).toEqual({ kind: 'error', status: 201, code: 'unknown' })
+  })
+})
