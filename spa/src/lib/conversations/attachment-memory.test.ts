@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { visibleAttachments, trackUpload, addAttachment, attachmentText, clearAllAttachments, forgetAttachmentsWhere, insertAttachmentText, isImageFile, readAttachments, removeAttachment, removeAttachmentText } from './attachment-memory'
 
 afterEach(() => clearAllAttachments())
@@ -65,5 +65,70 @@ describe('visibleAttachments: the draft is the truth', () => {
     const list = [a('1', '/up/a.pdf'), a('2', '/up/a.pdf')]
     expect(visibleAttachments('/up/a.pdf', list).map((c) => c.id)).toEqual(['1'])
     expect(visibleAttachments('/up/a.pdf\n/up/a.pdf', list)).toHaveLength(2)
+  })
+})
+
+describe('attachment persistence across a restart', () => {
+  const PFX = 'purdex-deck-attachments'
+  const SEQ = 'purdex-deck-attachment-seq'
+  const load = async () => { vi.resetModules(); return import('./attachment-memory') }
+  const att = (id: string, extra: Record<string, unknown> = {}) => ({ id, name: `${id}.png`, path: `/up/${id}.png`, text: `[Image #${id}]`, ...extra })
+  const store = (key: string, v: unknown) => localStorage.setItem(`${PFX}:${key}`, JSON.stringify({ v, at: Date.now() }))
+  beforeEach(() => { localStorage.clear() })
+  afterEach(() => { localStorage.clear() })
+
+  it('keeps every field but previewUrl', async () => {
+    const m = await load()
+    m.addAttachment('k', { ...att('1'), image: true, mime: 'image/png', size: 9, seq: 1, hiddenSince: 5, previewUrl: 'blob:x' })
+    expect(localStorage.getItem(`${PFX}:k`)).not.toContain('previewUrl')
+    const [back] = (await load()).readAttachments('k')
+    expect(back).toEqual({ ...att('1'), image: true, mime: 'image/png', size: 9, seq: 1, hiddenSince: 5 })
+    expect(back).not.toHaveProperty('previewUrl')
+  })
+
+  it('removeAttachment of the last one, takeAttachments and forgetAttachmentsWhere (an unread key too) leave nothing after a restart', async () => {
+    const m = await load()
+    m.addAttachment('a', att('1')); m.removeAttachment('a', '1')
+    m.addAttachment('b', att('2')); m.takeAttachments('b')
+    store('c', [att('3')])
+    m.forgetAttachmentsWhere((k) => k === 'c')
+    const again = await load()
+    expect(['a', 'b', 'c'].map((k) => again.readAttachments(k))).toEqual([[], [], []])
+  })
+
+  it('reconcileAttachments hiddenSince survives', async () => {
+    const m = await load()
+    m.addAttachment('k', att('1'))
+    m.reconcileAttachments('k', 'no marker', { now: 1234 })
+    expect((await load()).readAttachments('k')[0].hiddenSince).toBe(1234)
+  })
+
+  it('image numbers continue after a restart', async () => {
+    const m = await load()
+    expect([m.nextAttachmentSeq(), m.nextAttachmentSeq(), m.nextAttachmentSeq()]).toEqual([1, 2, 3])
+    expect((await load()).nextAttachmentSeq()).toBe(4)
+  })
+
+  it('a stored list with seq 7 and no number key makes the next number 8', async () => {
+    store('k', [att('1', { seq: 7 })])
+    expect((await load()).nextAttachmentSeq()).toBe(8)
+  })
+
+  it('clearAllAttachments also forgets the number', async () => {
+    const m = await load()
+    m.nextAttachmentSeq(); m.clearAllAttachments()
+    expect(localStorage.getItem(SEQ)).toBeNull()
+  })
+
+  it.each([
+    ['not an array', { id: '1' }],
+    ['seq is a string', [att('1', { seq: '1' })]],
+    ['image is a string', [att('1', { image: 'yes' })]],
+    ['size is null', [att('1', { size: null })]],
+    ['carries a previewUrl', [att('1', { previewUrl: 'blob:x' })]],
+  ])('a malformed stored list (%s) reads as empty and is deleted', async (_n, v) => {
+    store('k', v)
+    expect((await load()).readAttachments('k')).toEqual([])
+    expect(localStorage.getItem(`${PFX}:k`)).toBeNull()
   })
 })
