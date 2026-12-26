@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { fsSearchByCapability, type SearchRootCapability } from './fs-search'
+import { fsSearchByCapability, fsListFiles, type SearchRootCapability } from './fs-search'
 import { useHostStore } from '../../stores/useHostStore'
 
 describe('fsSearchByCapability', () => {
@@ -70,6 +70,22 @@ describe('fsSearchByCapability', () => {
     await expect(
       fsSearchByCapability('h1', 'foo.go', [{ kind: 'session-cwd', sessionCode: 's1' }]),
     ).rejects.toMatchObject({ status: 500 })
+  })
+
+  it('fsListFiles posts mode files with one session-cwd root and returns the body', async () => {
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ root: '/p', files: ['a.ts'], truncated: false }), { status: 200 })) as never
+    const ac = new AbortController()
+    const res = await fsListFiles('h1', 's1', ac.signal)
+    expect(res).toEqual({ root: '/p', files: ['a.ts'], truncated: false })
+    const [url, init] = (globalThis.fetch as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls[0]
+    expect(url).toBe('http://daemon/api/fs/search')
+    expect(JSON.parse(init.body as string)).toEqual({ mode: 'files', roots: [{ kind: 'session-cwd', sessionCode: 's1' }] })
+    expect(init.signal).toBe(ac.signal)
+  })
+
+  it('fsListFiles throws FsSearchError with the status', async () => {
+    globalThis.fetch = vi.fn(async () => new Response('x', { status: 400 })) as never
+    await expect(fsListFiles('h1', 's1')).rejects.toMatchObject({ status: 400 })
   })
 
   // Restore baseline so other tests in this file (if added later) and global state aren't polluted.
