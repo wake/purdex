@@ -21,7 +21,7 @@ function OpenDialog({ target }: { target: QuickOpenTarget }) {
   const supported = useNexHostStore(selectFsSearchV2(target.hostId))
   const key = filesCacheKey(target.hostId, target.sessionCode)
   const [list, setList] = useState<FilesCacheEntry | undefined>(() => filesCache.get(key))
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [query, setQuery] = useState('')
   const [sel, setSel] = useState(0)
@@ -39,7 +39,7 @@ function OpenDialog({ target }: { target: QuickOpenTarget }) {
     const ac = new AbortController()
     fsListFiles(target.hostId, target.sessionCode, ac.signal)
       .then((res) => { filesCache.set(key, res); setList(res) })
-      .catch((e) => { if (!ac.signal.aborted) setError(e instanceof Error ? e.message : String(e)) })
+      .catch(() => { if (!ac.signal.aborted) setError(true) })
     return () => ac.abort()
   }, [supported, target.hostId, target.sessionCode, key, attempt])
 
@@ -88,8 +88,8 @@ function OpenDialog({ target }: { target: QuickOpenTarget }) {
         {note && <div className="px-3 py-2 text-text-muted">{note}</div>}
         {error && (
           <div className="px-3 py-2 flex items-center gap-2 text-text-muted">
-            <span className="truncate">{error}</span>
-            <button type="button" className="underline" onClick={() => { setError(null); setAttempt((n) => n + 1) }}>{t('quick_open.retry')}</button>
+            <span className="truncate">{t('quick_open.failed')}</span>
+            <button type="button" className="underline" onClick={() => { setError(false); setAttempt((n) => n + 1) }}>{t('quick_open.retry')}</button>
           </div>
         )}
         <ul id="quick-open-list" role="listbox" className="max-h-[50vh] overflow-y-auto">

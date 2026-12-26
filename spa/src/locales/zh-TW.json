@@ -3571,6 +3571,7 @@
   "quick_open.loading": "讀取中…",
   "quick_open.unsupported": "這台主機的 daemon 太舊，更新後才能用快速開檔。",
   "quick_open.retry": "重試",
+  "quick_open.failed": "讀不到檔案清單。",
   "quick_open.capped": "只列出前 {{count}} 個",
   "quick_open.incomplete": "結果可能不完整",
   "quick_open.search_files": "搜尋檔案"

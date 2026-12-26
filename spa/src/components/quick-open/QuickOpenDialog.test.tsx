@@ -109,9 +109,10 @@ describe('QuickOpenDialog', () => {
   })
 
   it('shows the error with a retry that lists again', async () => {
-    fsListFiles.mockRejectedValueOnce(new Error('boom'))
+    fsListFiles.mockRejectedValueOnce(new Error('fs list failed: 500 {"error":"boom"}'))
     openDialog()
-    await waitFor(() => expect(screen.getByText('boom')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText("Couldn't load the file list.")).toBeTruthy())
+    expect(screen.queryByText(/boom/)).toBeNull()
     fsListFiles.mockResolvedValueOnce(listing(['a.ts']))
     fireEvent.click(screen.getByText('Retry'))
     await waitFor(() => expect(rows()).toEqual(['a.ts']))

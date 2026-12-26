@@ -3571,6 +3571,7 @@
   "quick_open.loading": "Loading…",
   "quick_open.unsupported": "This host's daemon is too old. Update it to use quick open.",
   "quick_open.retry": "Retry",
+  "quick_open.failed": "Couldn't load the file list.",
   "quick_open.capped": "Only the first {{count}} are listed",
   "quick_open.incomplete": "Results may be incomplete",
   "quick_open.search_files": "Search files"
