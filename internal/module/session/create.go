@@ -218,6 +218,9 @@ func (m *SessionModule) CreateSessionEnv(name, cwd string, env []string) (*Sessi
 
 // accountEnv is what the selected accounts add to a new session; no accounts service means none.
 func (m *SessionModule) accountEnv() []string {
+	if m.core == nil {
+		return nil
+	}
 	if svc, ok := m.core.Registry.Get(accounts.EnvKey); ok {
 		if src, ok := svc.(accounts.EnvSource); ok {
 			return src.SessionEnv()

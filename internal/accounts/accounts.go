@@ -47,9 +47,9 @@ var providers = []string{"claude", "codex"}
 type Account struct {
 	ID        string `json:"id"`
 	Provider  string `json:"provider"`
-	Email     string `json:"email"`
-	Plan      string `json:"plan"`
-	LoggedIn  bool   `json:"loggedIn"`
+	Email     string `json:"email,omitempty"`
+	Plan      string `json:"plan,omitempty"`
+	LoggedIn  bool   `json:"logged_in"`
 	Selected  bool   `json:"selected"`
 	Dir       string `json:"-"`
 	AccountID string `json:"-"`

@@ -131,7 +131,8 @@ type Balance struct {
 ### 6.2 切換的生效範圍
 
 - 切換只改「之後新建的終端機 session 用哪個」。daemon 建 tmux session 時以 `new-session -e CLAUDE_CONFIG_DIR=… -e CODEX_HOME=…` 帶入；選系統預設就不帶。
-  所有經 daemon 建的 session（新分頁、team member、復原、守門員）都走同一個 `newSessionCommand`，所以只有一個注入點。
+  經 session 模組建的 session（新分頁、team member、復原、nex 的接到終端機）都走同一個 `createSession`，所以只有一個注入點。
+  守門員（`internal/watch/pane.go` 自己執行 new-session）不經這條路，照舊用系統預設登入，與 Nexen worker 一樣算系統角色（2026-12-26 實作時查到）。
 - 已經開著的終端機 session 完全不變，之後在裡面重跑 `claude` 仍是原帳號。
 - 接力是同一個行程 `/clear`，帳號自然沿用。從已結束的對話復原時，用該對話原本的帳號（daemon 由 statusLine 回報的 `transcript_path` 得知設定目錄，記下「對話 → 帳號」）；帳號已移除才用目前選的。
 - **Nexen worker 不受影響**，仍用系統預設登入（Nexen 自己管登入）。

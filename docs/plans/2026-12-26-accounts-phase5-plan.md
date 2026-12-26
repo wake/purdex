@@ -57,7 +57,7 @@
 - accounts：`t.TempDir()` 當 home 與 data_dir；建立後連結齊全、`.claude.json` 白名單（放一個假的 `oauthAccount` 確認沒被帶過去）、移除後連結目標內容還在、選取存取與回退、未登入不可選、`Env()` 各組合、id 與 provider 格式拒絕。
 - tmux：`newSessionTaggedArgs` 與一般 new-session 的參數順序；不合格的 env 被拒；真 tmux（`-L <label>`、`unset TMUX`）：一般與 tagged 兩種各建一個帶 `-e FOO=bar` 的 session，`show-environment` 看得到，tagged 的 `-P` 輸出照樣解析得到 id 與 generation、user option 照樣設上；`SessionEnvValue` 有值、沒值兩種。
 - session：fake registry 給 env，一般與 tagged 兩條 `createSession` 都把它交給 executor；tagged 的 set-option 失敗時 `dropHalfCreate` 照樣清掉；override 時不看 registry。
-- team spawn（`internal/module/team` 的既有 spawn 測試）加一條：registry 有 env 時 member 的 session 收到它。守門員與 nex 的 take-to-terminal 若也經 `createSession` 就不另測，實作時 grep 確認並在 PR 說明列出。
+- team spawn 經 `CreateSessionTagged`，由 session 模組的 tagged 測試涵蓋；team 套件裡用真 session 模組的測試過不了 generation 探測（`tmuxInstanceFn` 未匯出），所以不另寫。nex 的 take-to-terminal 經 `CreateSession`；守門員自己執行 new-session，不注入（spec §6.2 已註明）。
 
 ## 5b：帳號 API 與登入 session
 
