@@ -65,7 +65,7 @@ describe('byProvider', () => {
     const rs = [acct('claude', 'c1'), acct('claude', 'c2', { selected: true }), acct('claude', 'c3'), acct('codex', 'x1'), acct('codex', 'x2', { selected: true })]
     expect(byProvider(rs, 'c3').map((x) => x.account_id)).toEqual(['c3', 'x2'])
     expect(byProvider(rs).map((x) => x.account_id)).toEqual(['c2', 'x2'])
-    expect(byProvider(rs, 'gone').map((x) => x.account_id)).toEqual(['c2', 'x2'], 'a session account with no reading here')
+    expect(byProvider(rs, 'gone').map((x) => x.account_id)).toEqual(['c2', 'x2']) // a session account with no reading here
     expect(byProvider([acct('claude', 'c1'), acct('claude', 'c2')]).map((x) => x.account_id)).toEqual(['c1'])
   })
 
