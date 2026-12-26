@@ -146,6 +146,9 @@ func (c *Core) capabilityList() []string {
 	if c.moduleReady("notify") {
 		out = append(out, "notify.group_labels.v1") // PUT /api/notify/group-labels {device, labels:[{root_session_id, group}]}: the App writes the task-group names of the sessions on this host (a whole set per device; 413 too_many_labels over 2000; admin token only, a device token is 403); the notification title shows the group when no team has one; only while the notify module runs
 	}
+	if c.moduleReady("accounts") {
+		out = append(out, "accounts.v1") // GET /api/accounts, POST /api/accounts, PUT /api/accounts/selection, DELETE /api/accounts/{provider}/{id} and the accounts.changed notice (value {} or {"duplicate_of"}): the extra Claude and Codex logins of this host (admin token only; a device token gets 403); only while the accounts module runs
+	}
 	if c.moduleReady("quota") {
 		out = append(out, "quota.v1") // GET /api/quota {readings:[...]} (admin token only; a device token gets 403) and the quota.changed notice (value {}, no readings): the usage windows of the accounts logged in on this host (Claude, Codex, Grok, Gemini); only while the quota module runs
 	}
