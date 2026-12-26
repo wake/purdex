@@ -8,7 +8,7 @@ vi.mock('../../lib/register-modules/file-open-bootstrap', () => ({ openFileAsBuf
 vi.mock('../../lib/resolve-pane-workspace', () => ({ resolveWorkspaceId: () => 'ws1' }))
 
 import { FileTreePane } from './FileTreePane'
-import { clearAllTreeMemory, getTreeMemory, updateTreeMemory } from '../../lib/file-tree-memory'
+import { clearAllTreeMemory, forgetTreeMemory, getTreeMemory, updateTreeMemory } from '../../lib/file-tree-memory'
 import { useEditorStore } from '../../stores/useEditorStore'
 import { useFileTreePrefsStore } from '../../stores/useFileTreePrefsStore'
 import { makeEditorBuffer } from '../../stores/__tests__/editor-buffer-fixture'
@@ -145,6 +145,22 @@ describe('FileTreePane delete', () => {
     await waitFor(() => expect(screen.queryByTestId('file-tree-delete-dialog')).toBeNull())
     expect(useEditorStore.getState().buffers['daemon:h1:/proj/b.txt'].content).toBe('keep me')
     expect(closeBuffer).not.toHaveBeenCalled()
+  })
+
+  it('a delete answered after the tree moved to another session leaves the new tree alone', async () => {
+    let finish!: () => void
+    treeDelete.mockImplementationOnce(() => new Promise<void>((r) => { finish = r }))
+    await mountAndSelect('b.txt')
+    pressDelete()
+    fireEvent.click(await screen.findByTestId('file-tree-delete-confirm'))
+    await waitFor(() => expect(treeDelete).toHaveBeenCalled())
+    forgetTreeMemory('t1')
+    const fresh = updateTreeMemory('t1', (m) => { m.binding = 'other'; m.selected = 'b.txt' }, false)
+    const calls = treeList.mock.calls.length
+    finish()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(fresh.selected).toBe('b.txt')
+    expect(treeList.mock.calls.length).toBe(calls)
   })
 
   it('a failed delete shows the error and leaves the tree alone', async () => {
