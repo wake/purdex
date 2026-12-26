@@ -31,6 +31,15 @@ func (m *Module) body() []byte {
 		_, _ = m.account(src)
 	}
 	m.mu.Lock()
+	live := map[string]bool{}
+	for _, src := range srcs {
+		live[src.Key()] = true
+	}
+	for k := range m.cur {
+		if !live[k] {
+			delete(m.cur, k) // a removed account's source is gone
+		}
+	}
 	shown := map[string]bool{} // provider/account_id of every source's current login
 	for _, src := range srcs {
 		shown[src.Provider()+"/"+m.cur[src.Key()]] = true

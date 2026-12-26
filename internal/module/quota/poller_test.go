@@ -1011,3 +1011,29 @@ func TestOneUnreadableIdentityKeepsTheOthersTimerAndLog(t *testing.T) {
 	e.round() // A's "ok" says nothing about B: the log does not say B is fine again
 	assert.NotContains(t, buf.String(), "ok again")
 }
+
+func TestAddedAccountIsPolledAndARemovedOneLeavesGET(t *testing.T) {
+	a, b := newFake("claude", "A", "ta"), newFake("claude", "B", "tb")
+	a.key, b.key = "claude:/x/a", "claude:/x/b"
+	e := pollEnv(t, a)
+	var mu sync.Mutex
+	var extra []quota.Source
+	e.m.WithAccounts(func() []quota.Source {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]quota.Source(nil), extra...)
+	}, nil)
+	setExtra := func(s ...quota.Source) { mu.Lock(); extra = s; mu.Unlock() }
+	e.hit(t, "")
+	e.round()
+	assert.EqualValues(t, 0, b.fetches.Load())
+	assert.Equal(t, map[string]string{"A": "ok"}, accountsOf(e.hit(t, "")))
+	setExtra(b)
+	e.advance(time.Minute)
+	e.round()
+	assert.EqualValues(t, 1, b.fetches.Load(), "the next round asks the new account")
+	assert.Equal(t, map[string]string{"A": "ok", "B": "ok"}, accountsOf(e.hit(t, "")))
+	setExtra()
+	assert.Equal(t, map[string]string{"A": "ok"}, accountsOf(e.hit(t, "")), "its reading is no longer served")
+	assert.Equal(t, "ok", e.stored("claude", "B").State, "but it stays on record")
+}

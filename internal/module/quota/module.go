@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -56,10 +57,12 @@ type Module struct {
 	announce  bool              // the logged-in account changed: announce even if no number did
 	cur       map[string]string // source key -> the account logged in when last asked, "" for no login
 
-	slots   map[slotKey]*slot    // the poller's alone once it runs
-	noted   map[string]string    // source key -> what the log last said about it; the poller's alone, like misread
-	misread map[string]time.Time // source key -> since when nobody can read who is logged in
-	fixed   map[string]bool      // the keys of the sources given to New
+	slots    map[slotKey]*slot    // the poller's alone once it runs
+	noted    map[string]string    // source key -> what the log last said about it; the poller's alone, like misread
+	misread  map[string]time.Time // source key -> since when nobody can read who is logged in
+	fixed    map[string]bool      // the keys of the sources given to New
+	extra    func() []quota.Source
+	selected func(provider string) string
 
 	in   chan json.RawMessage // statusLine posts for the worker
 	kick chan struct{}        // the poller has something for the worker to write
@@ -145,7 +148,7 @@ func (m *Module) Start(context.Context) error {
 	}
 	m.quit, m.done = make(chan struct{}), make(chan struct{})
 	go m.work(m.quit, m.done)
-	if len(m.sources) > 0 {
+	if len(m.sources) > 0 || m.extra != nil {
 		var ctx context.Context
 		ctx, m.pollCancel = context.WithCancel(context.Background())
 		m.pollDone = make(chan struct{})
@@ -230,8 +233,20 @@ func (m *Module) Close() error {
 	return st.Close()
 }
 
-// allSources is the fixed sources; the caller does not change the slice.
-func (m *Module) allSources() []quota.Source { return m.sources }
+// WithAccounts adds the logins of the accounts the host created (spec §6): sources lists the extra sources as they are now, selected
+// gives the config directory of the account new sessions use for a provider ("" for the system default). Call it before Start.
+func (m *Module) WithAccounts(sources func() []quota.Source, selected func(provider string) string) *Module {
+	m.extra, m.selected = sources, selected
+	return m
+}
+
+// allSources is the fixed sources and the added accounts' now; the caller does not change the slice.
+func (m *Module) allSources() []quota.Source {
+	if m.extra == nil {
+		return m.sources
+	}
+	return append(slices.Clone(m.sources), m.extra()...)
+}
 
 func (m *Module) claudeDir() string { return filepath.Join(m.home, ".claude") }
 
