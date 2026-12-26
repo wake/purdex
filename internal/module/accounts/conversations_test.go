@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -187,6 +188,16 @@ func TestChooser(t *testing.T) {
 	env, err := ch.EnvForAccount("claude", b)
 	require.NoError(t, err)
 	assert.True(t, has(env, b) && !has(env, a))
+	defaultLogin := func(on bool) {
+		body := `{}`
+		if on {
+			body = `{"oauthAccount":{"accountUuid":"ud","organizationUuid":"o","emailAddress":"ud@example.com"}}`
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(e.home, ".claude.json"), []byte(body), 0o600))
+	}
+	_, err = ch.EnvForAccount("claude", "default")
+	assert.ErrorIs(t, err, accounts.ErrUnavailable, "a logged-out default is no account to start on")
+	defaultLogin(true)
 	env, err = ch.EnvForAccount("claude", "default")
 	require.NoError(t, err)
 	assert.Empty(t, env, "default is chosen over the selected a")
@@ -203,6 +214,9 @@ func TestChooser(t *testing.T) {
 	assert.True(t, has(ch.EnvForConversation("s1"), b))
 	e.m.NoteTranscript("cc", "s1", e.transcript("claude", "default")) // b, then default: the last one
 	assert.Empty(t, ch.EnvForConversation("s1"))
+	e.m.NoteTranscript("cc", "s2", e.transcript("claude", "default"))
+	defaultLogin(false)
+	assert.True(t, has(ch.EnvForConversation("s2"), a), "its default logged out: the selected one")
 	e.m.NoteTranscript("cc", "s1", e.transcript("claude", b))
 	e.tx.KillSession("login-claude-" + b)
 	require.Equal(t, 204, e.call("DELETE", "/api/accounts/claude/"+b, "", nil).Code)

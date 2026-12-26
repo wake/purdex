@@ -19,14 +19,8 @@ func (m *Module) NoteTranscript(agentType, sessionID, path string) {
 	}
 }
 
-// account is the named account's entry, the default being always there.
+// account is the named account's entry as the list has it: the default is always there, logged in or not.
 func (m *Module) account(provider, id string) (accounts.Account, bool) {
-	if provider != "claude" && provider != "codex" {
-		return accounts.Account{}, false
-	}
-	if id == "default" {
-		return accounts.Account{ID: id, Provider: provider, LoggedIn: true}, true
-	}
 	a, ok, err := m.find(provider, id)
 	return a, ok && err == nil
 }
