@@ -2779,10 +2779,11 @@ func isProxySubagentStopReason(reason string) bool {
 
 // noteTranscript tells the accounts module which directory a conversation's transcript is under; none registered means none.
 // A conversation's account changes only when a process starts; a start missed while the daemon was down is caught at the next
-// stop failure (the rate-limit card asks right then) or the end. Only those three are parsed for it: every other hook pays nothing.
+// prompt, before a rate limit can stop that turn (a stop failure may carry no transcript path), or at the stop failure or the end.
+// Only those four are parsed for it: the tool hooks, with their large payloads, pay nothing.
 func (m *Module) noteTranscript(req EventRequest) {
 	switch req.PurdexName {
-	case "PdxSessionStart", "PdxStopFailure", "PdxSessionEnd":
+	case "PdxSessionStart", "PdxUserPromptSubmit", "PdxStopFailure", "PdxSessionEnd":
 	default:
 		return
 	}
