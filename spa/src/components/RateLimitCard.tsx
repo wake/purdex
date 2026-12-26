@@ -7,6 +7,7 @@ import { useAccountsStore } from '../stores/useAccountsStore'
 import { useNexHostStore } from '../stores/useNexHostStore'
 import { useRebuildStore } from '../stores/useRebuildStore'
 import { useI18nStore } from '../stores/useI18nStore'
+import { useNowEvery } from '../hooks/useNowEvery'
 import { useShownQuota } from '../hooks/useShownQuota'
 import { conversationAccount } from '../lib/accounts-api'
 import { compositeKey } from '../lib/composite-key'
@@ -30,6 +31,7 @@ export function RateLimitCard({ hostId, sessionCode, sessionId, tabId, paneId }:
   const canRestart = hasAccounts && caps?.includes('accounts.session.v1') === true && provider !== undefined
   const accounts = useAccountsStore((s) => s.byHost[hostId]?.accounts)
   const shown = useShownQuota(hostId, sessionCode)
+  const now = useNowEvery()
   const op = useRebuildStore((s) => s.operations[paneId])
   const [current, setCurrent] = useState<Current | undefined>(undefined)
   const [open, setOpen] = useState(false)
@@ -39,18 +41,17 @@ export function RateLimitCard({ hostId, sessionCode, sessionId, tabId, paneId }:
   }, [hit, hasAccounts, hostId])
 
   useEffect(() => {
-    if (!hit || !canRestart || !sessionId) { setCurrent(null); return }
+    if (!hit || !canRestart || !sessionId) return
     let live = true
     conversationAccount(hostId, sessionId).then((c) => live && setCurrent(c), () => live && setCurrent(null))
     return () => { live = false }
   }, [hit, canRestart, hostId, sessionId])
 
   if (!hit) return null
-  const now = Date.now()
   const reading = shown.find((r) => r.provider === provider)
   const resetsAt = reading ? tightest(reading, now)?.view.resetsAtMs : null
   const left = resetsAt == null ? null : formatResetsIn(resetsAt, now)
-  const others = canRestart && accounts && current !== undefined
+  const others = canRestart && accounts && (current !== undefined || !sessionId)
     ? accounts.filter((a) => a.provider === provider && a.logged_in && !(current && a.id === current.id && a.provider === current.provider))
     : []
   const running = op?.status === 'running'

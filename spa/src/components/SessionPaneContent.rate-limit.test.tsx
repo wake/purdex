@@ -2,7 +2,7 @@
 // NA-1: SessionPaneContent decides when a live session with no agent shows the launch panel, and renders the SAME panel for the
 // deck and the chat, before the split into DeckPane / ChatPane (so neither DeckUnreadable no_session nor an empty ChatView).
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, cleanup, act, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, act } from '@testing-library/react'
 import { TabContent } from './TabContent'
 import { SessionPaneContent } from './SessionPaneContent'
 import { registerModule, clearModuleRegistry } from '../lib/module-registry'
@@ -13,7 +13,6 @@ import { useSessionStore } from '../stores/useSessionStore'
 import { useNexHostStore } from '../stores/useNexHostStore'
 import { useSessionViewStore, sessionBinding } from '../stores/useSessionViewStore'
 import { useLaunchPlanStore, resetLaunchPlanFlights } from '../stores/useLaunchPlanStore'
-import { useAgentStore } from '../stores/useAgentStore'
 import { useShownHostsStore } from '../stores/useShownHostsStore'
 import { createTab } from '../types/tab'
 import type { Tab } from '../types/tab'
