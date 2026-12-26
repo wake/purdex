@@ -62,3 +62,10 @@ describe('accounts-api', () => {
     expect(await listAccounts('h')).toEqual({ kind: 'error', status: 500, code: 'unknown' })
   })
 })
+
+describe('a request that never got an answer', () => {
+  it('is status 0, code unknown, and does not throw', async () => {
+    hostFetch.mockImplementationOnce(() => Promise.reject(new TypeError('network')))
+    expect(await listAccounts('h1')).toEqual({ kind: 'error', status: 0, code: 'unknown' })
+  })
+})
