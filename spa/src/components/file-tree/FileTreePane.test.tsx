@@ -1,0 +1,151 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import type { Pane } from '../../types/tab'
+import type { TreeEntry, TreeListResult } from '../../lib/fs-tree-api'
+
+const { treeList, openFile } = vi.hoisted(() => ({ treeList: vi.fn(), openFile: vi.fn() }))
+vi.mock('../../lib/fs-tree-api', async (orig) => ({ ...(await orig<typeof import('../../lib/fs-tree-api')>()), treeList }))
+vi.mock('../../lib/register-modules/file-open-bootstrap', () => ({ openFileAsBufferDirect: openFile }))
+vi.mock('../editor/storage/StoragePane', () => ({ resolveWorkspaceId: () => 'ws1' }))
+
+import { TreeUnsupportedError } from '../../lib/fs-tree-api'
+import { FileTreePane, type FileTreeContent } from './FileTreePane'
+import { clearAllTreeMemory, getTreeMemory } from '../../lib/file-tree-memory'
+import { useFileTreePrefsStore } from '../../stores/useFileTreePrefsStore'
+
+const e = (name: string, isDir = false): TreeEntry => ({ name, isDir, isSymlink: false, size: 3, mtime: 0 })
+const listing = (entries: TreeEntry[], truncated = false): TreeListResult => ({ root: '/proj', entries, truncated })
+
+const content: FileTreeContent = { kind: 'file-tree', hostId: 'h1', sessionCode: 's1', treeId: 't1' }
+const pane = { id: 'p1', content } as unknown as Pane
+const mount = () => render(<FileTreePane pane={pane} isActive />)
+
+beforeEach(() => {
+  cleanup()
+  clearAllTreeMemory()
+  treeList.mockReset()
+  openFile.mockReset()
+  useFileTreePrefsStore.setState({ showHidden: false })
+})
+
+const names = () => screen.queryAllByTestId('file-tree-row').map((r) => r.getAttribute('data-path'))
+
+describe('FileTreePane', () => {
+  it('lists the root with folders first', async () => {
+    treeList.mockResolvedValue(listing([e('b.txt'), e('src', true)]))
+    mount()
+    await waitFor(() => expect(names()).toEqual(['src', 'b.txt']))
+    expect(treeList).toHaveBeenCalledWith('h1', 's1', '', false, expect.anything())
+    expect(screen.getByText('proj')).toBeTruthy()
+  })
+
+  it('lists a folder only when it is expanded, once', async () => {
+    treeList.mockImplementation(async (_h, _s, path) =>
+      path === '' ? listing([e('src', true)]) : listing([e('a.ts')]))
+    mount()
+    await waitFor(() => expect(names()).toEqual(['src']))
+    expect(treeList).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByTestId('file-tree-row'))
+    await waitFor(() => expect(names()).toEqual(['src', 'src/a.ts']))
+    expect(treeList).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getAllByTestId('file-tree-row')[0])
+    expect(names()).toEqual(['src'])
+    fireEvent.click(screen.getAllByTestId('file-tree-row')[0])
+    await waitFor(() => expect(names()).toEqual(['src', 'src/a.ts']))
+    expect(treeList).toHaveBeenCalledTimes(2)
+  })
+
+  it('toggling hidden files lists again with showHidden', async () => {
+    treeList.mockResolvedValue(listing([e('a')]))
+    mount()
+    await waitFor(() => expect(names()).toEqual(['a']))
+    fireEvent.click(screen.getByLabelText('Show hidden files'))
+    await waitFor(() => expect(treeList).toHaveBeenLastCalledWith('h1', 's1', '', true, expect.anything()))
+    expect(useFileTreePrefsStore.getState().showHidden).toBe(true)
+  })
+
+  it('shows a truncated row', async () => {
+    treeList.mockResolvedValue(listing([e('a')], true))
+    mount()
+    await screen.findByText('More entries exist but are not listed')
+  })
+
+  it('shows an error row with retry that lists the level again', async () => {
+    treeList.mockRejectedValueOnce(new Error('boom')).mockResolvedValue(listing([e('a')]))
+    mount()
+    await screen.findByText('boom')
+    fireEvent.click(screen.getByText('Retry'))
+    await waitFor(() => expect(names()).toEqual(['a']))
+    expect(treeList).toHaveBeenCalledTimes(2)
+  })
+
+  it('opens a file by its absolute path', async () => {
+    treeList.mockImplementation(async (_h, _s, path) =>
+      path === '' ? listing([e('src', true)]) : listing([e('a.ts')]))
+    mount()
+    await waitFor(() => expect(names()).toEqual(['src']))
+    fireEvent.click(screen.getByTestId('file-tree-row'))
+    await waitFor(() => expect(names()).toEqual(['src', 'src/a.ts']))
+    fireEvent.click(screen.getAllByTestId('file-tree-row')[1])
+    expect(openFile).toHaveBeenCalledWith(
+      { name: 'a.ts', path: '/proj/src/a.ts', extension: 'ts', size: 3, isDirectory: false },
+      { type: 'daemon', hostId: 'h1' },
+      { hostId: 'h1', cwd: '/proj', sourceWorkspaceId: 'ws1', sessionCode: 's1' },
+    )
+  })
+
+  it('moves selection and expands/collapses from the keyboard', async () => {
+    treeList.mockImplementation(async (_h, _s, path) =>
+      path === '' ? listing([e('a', true), e('b.txt')]) : listing([e('c')]))
+    mount()
+    await waitFor(() => expect(names()).toEqual(['a', 'b.txt']))
+    const tree = screen.getByRole('tree')
+    fireEvent.keyDown(tree, { key: 'ArrowDown' })
+    expect(getTreeMemory('t1')?.selected).toBe('a')
+    fireEvent.keyDown(tree, { key: 'ArrowRight' })
+    await waitFor(() => expect(names()).toEqual(['a', 'a/c', 'b.txt']))
+    fireEvent.keyDown(tree, { key: 'ArrowDown' })
+    expect(getTreeMemory('t1')?.selected).toBe('a/c')
+    fireEvent.keyDown(tree, { key: 'ArrowUp' })
+    fireEvent.keyDown(tree, { key: 'ArrowLeft' })
+    expect(names()).toEqual(['a', 'b.txt'])
+    fireEvent.keyDown(tree, { key: 'ArrowDown' })
+    fireEvent.keyDown(tree, { key: 'Enter' })
+    expect(openFile).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the old-daemon message', async () => {
+    treeList.mockRejectedValue(new TreeUnsupportedError())
+    mount()
+    await screen.findByText("This host's daemon is too old. Update it to use the file tree.")
+  })
+
+  it('draws remembered levels on remount without listing them again', async () => {
+    treeList.mockImplementation(async (_h, _s, path) =>
+      path === '' ? listing([e('src', true)]) : listing([e('a.ts')]))
+    const first = mount()
+    await waitFor(() => expect(names()).toEqual(['src']))
+    fireEvent.click(screen.getByTestId('file-tree-row'))
+    await waitFor(() => expect(names()).toEqual(['src', 'src/a.ts']))
+    fireEvent.click(screen.getAllByTestId('file-tree-row')[1])
+    first.unmount()
+    treeList.mockClear()
+    mount()
+    expect(names()).toEqual(['src', 'src/a.ts'])
+    expect(treeList).not.toHaveBeenCalled()
+    expect(getTreeMemory('t1')?.selected).toBe('src/a.ts')
+  })
+
+  it('restores scrollTop and records it on scroll', async () => {
+    treeList.mockResolvedValue(listing([e('a')]))
+    const first = mount()
+    await waitFor(() => expect(names()).toEqual(['a']))
+    const sc = screen.getByTestId('file-tree-scroll')
+    sc.scrollTop = 120
+    fireEvent.scroll(sc)
+    expect(getTreeMemory('t1')?.scrollTop).toBe(120)
+    first.unmount()
+    mount()
+    expect(screen.getByTestId('file-tree-scroll').scrollTop).toBe(120)
+  })
+})

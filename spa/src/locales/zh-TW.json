@@ -3542,5 +3542,9 @@
   "recap.empty.no_turns": "做完第一個回合、寫出回合摘要後，打開這裡就會產生第一則；之後每累積 30 則回合摘要自動產生一則。",
   "recap.empty.press": "按「重新產生」產生第一則。",
   "team.panel.ended": "已結束 ({{count}})",
-  "team.panel.ended_hint": "已結束，點一下看 recap"
+  "team.panel.ended_hint": "已結束，點一下看 recap",
+  "file_tree.show_hidden": "顯示隱藏檔",
+  "file_tree.truncated": "還有更多，沒有列出",
+  "file_tree.retry": "重試",
+  "file_tree.unsupported": "這台主機的 daemon 太舊，更新後才能用檔案樹"
 }
