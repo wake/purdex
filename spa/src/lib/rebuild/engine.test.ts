@@ -114,7 +114,7 @@ describe('rebuildPane', () => {
   })
 
   it('names the conversation of the record when it resumes, and only then', async () => {
-    const create = vi.fn(async () => session({ code: 'new1', name: 'dev', tmux_instance: '222:2000' }))
+    const create = vi.fn(async (..._a: unknown[]) => session({ code: 'new1', name: 'dev', tmux_instance: '222:2000' }))
     await rebuildPane('h1', 't1', 'p1', plan, { createSession: create, sendKeys: vi.fn() })
     expect(create.mock.calls[0][4]).toEqual({ conversation: 'S1' })
     useRebuildStore.setState({ operations: {}, lockedBy: null })
@@ -125,7 +125,7 @@ describe('rebuildPane', () => {
 
   it('names no conversation when the record has no session id', async () => {
     seedPane('h1', 't1', 'p1', { cwd: '/w', agent: { type: 'cc', updatedAt: 1 } })
-    const create = vi.fn(async () => session({ code: 'new1', name: 'dev', tmux_instance: '222:2000' }))
+    const create = vi.fn(async (..._a: unknown[]) => session({ code: 'new1', name: 'dev', tmux_instance: '222:2000' }))
     await rebuildPane('h1', 't1', 'p1', plan, { createSession: create, sendKeys: vi.fn() })
     expect(create.mock.calls[0][4]).toBeUndefined()
   })
