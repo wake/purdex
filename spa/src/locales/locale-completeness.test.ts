@@ -129,7 +129,7 @@ describe('locale completeness', () => {
       expect(Object.keys(zh)).not.toContain('approval.dialog.no_more_asking') // the box is gone (relay v2 App contract 1)
       expect(Object.keys(zh)).not.toContain('approval.dialog.pause_failed')
       expect(zh['hosts.relay']).toBe('接力')
-      expect(zh['hosts.relay.member_auto']).toBe('member 自動接力提醒')
+      for (const k of ['self_solo', 'self_lead', 'member_auto', 'member_auto_note', 'desc']) expect(Object.keys(zh)).not.toContain(`hosts.relay.${k}`)
       expect(Object.keys(zh)).not.toContain('hosts.relay.member_note')
     })
 
