@@ -29,7 +29,7 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §7.3（「Markdown 
 
 ### 5a 測試
 
-- `useLiveModeGate` 測試：剛好 600 KB（位元組）不擋、多一個位元組擋；20 萬個繁中字（約 600 KB 位元組、20 萬字元）要擋；blocker 是 `too-large`，且**沒有呼叫** `assessMarkdownRoundTrip`（mock 它）。語系完整性測試自然涵蓋新 key。
+- `useLiveModeGate` 測試：剛好 600 KB（位元組）不擋、多一個位元組擋；20 萬個繁中字（600,000 位元組，未超過 614,400）不擋、205,000 個要擋（字元數遠低於上限，證明量的是位元組）；blocker 是 `too-large`，且**沒有呼叫** `assessMarkdownRoundTrip`（mock 它）。語系完整性測試自然涵蓋新 key。
 - `editor-language.test.ts`：檔名優先（`Dockerfile`、`path/to/Dockerfile`、`.env.local`）、每個新副檔名、大小寫、`monacoLanguageId` 兩個轉換與原樣。
 - `MonacoWrapper.test.tsx`：`language="typescriptreact"` 時交給 Monaco 的是 `typescript`。
 - `EditorPane`：600 KB 以上的 `.md` 開成 raw、`rawReason` 是大小那句；切到 Live Mode 仍可切。
@@ -81,11 +81,30 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §7.3（「Markdown 
 - `FileDiff.test.tsx` 照跑（不改斷言）；PR 層 related 清單列入 `components/git-review/FileDiff.tsx` 與它的測試。
 - **修正後用真的 Monaco 再驗一次**：同一支隱藏視窗腳本對修好的 `DiffView` 跑三條路徑（直接卸載 `DiffView`、帶 FileDiff 那種 `onMount` 的卸載、EditorPane 的 showDiff 開關），各 3 次，斷言沒有 uncaught error；結果與腳本位置寫進 PR 說明（假 DiffEditor 的單元測試只證明呼叫順序）。
 
-## PR 5d：PDF 預覽（已驗證；做法待 lead 決定，決定後補實作、測試與驗收）
+## PR 5d：PDF 預覽（lead 2026-12-27 定案：做法 A `<embed>`）
 
 - **驗證結果（2026-12-27，Electron 41.0.4／Chromium 146，主視窗同樣的 webPreferences，blob URL 載入假 PDF）**：現況 `<iframe sandbox="">` 整片空白（主程序 `ERR_BLOCKED_BY_CLIENT`）；`<iframe>` 不帶 sandbox 與 `<embed type="application/pdf">` 都畫得出來；`plugins: true` 對三者都沒有影響（不必加）。畫得出來時檢視器是獨立的 `chrome-extension://` frame、獨立程序；不帶 sandbox 的 iframe 外層 blob frame 與父頁面同源（父頁面可存取它的 document），`<embed>` 沒有 `contentWindow`。repo 裡沒有 `pdfjs-dist`。
 - 驗證步驟（留作紀錄）：用隱藏視窗 Electron 在主視窗同樣的 webPreferences（`contextIsolation`、`sandbox: true`、無 `plugins`）下開一份假 PDF，分別試：現況（`<iframe sandbox="">` + blob URL）、`<iframe>` 不帶 sandbox、`<embed type="application/pdf">`、`plugins: true` 時的前三者、pdf.js（若要評估，只看 bundle 大小與能否在無外網下載入）。每種記：畫得出來嗎、截圖、要放寬什麼（iframe 沙箱、主視窗 plugins、多載入的程式碼）、PDF 裡的 JavaScript／連結能做到什麼。
-- 回報給 lead「現況、幾種做法、各自要放寬什麼」，**lead 決定後**再補這一節的實作與測試。改 `electron/` 要重新打包 App，由 lead 在出版時做。
+- 回報過的四種做法：A `<embed type="application/pdf">`、B `<iframe>` 拿掉 sandbox、C pdf.js、D 交給系統程式。**lead 選 A**：不改 `electron/`、不開 `plugins`，檢視器在獨立程序，頁面與它互相碰不到；B 的外層 frame 與我們同源，內容若不是 PDF 就等於在我們的來源跑別人的 HTML，不做；C、D 不做。
+
+### 5d 實作
+
+- `PdfPreviewPane.tsx`：`<iframe sandbox="" src=…>` 換成 `<embed type="application/pdf" src={objectUrl}>`，尺寸與外框照現在的 iframe。blob 仍是 `new Blob([bytes], { type: 'application/pdf' })`，兩處的型別都寫死，不從檔案內容或副檔名以外推。
+- blob URL 在分頁關掉或換檔時 `revokeObjectURL`（現況的 cleanup 沿用，補測試）。
+
+### 5d 的四個條件（lead 定，各有測試或隱藏視窗驗證紀錄）
+
+1. **型別寫死**：單元測試斷言 Blob 的 `type` 與 `<embed>` 的 `type` 都是 `application/pdf`。隱藏視窗：副檔名 `.pdf`、內容其實是 HTML 的假檔，結果必須是「檢視器顯示打不開」，不能被當網頁畫出來（截圖＋頁面 DOM 檢查）。
+2. **PDF 裡的連結**：不得讓主視窗或 App 的頁面導走，也不得在 embed 裡載入遠端網頁。先用隱藏視窗驗現況會走到哪（主視窗的 `setWindowOpenHandler`、`will-navigate`，`electron/` 以實際程式為準）。能照 deck 連結的規則開（相鄰分頁／系統瀏覽器）最好，做不到就擋掉不開。**要改 `electron/` 才做得到時，先回報 lead，不直接改。**
+3. **PDF 內的 JavaScript**：用含 JavaScript（`/OpenAction` 的 `app.alert` 之類）的假 PDF 驗：碰不到我們的頁面、不會跳出擋住 App 的原生對話框；跳得出來就回報 lead。
+4. **revoke**：關分頁、換檔各一條單元測試，`revokeObjectURL` 被呼叫且用的是當初那個 URL。
+
+驗證用的 PDF 一律程式產生，不拿主機上真的檔；隱藏視窗照下節規矩。
+
+### 5d 測試
+
+- `PdfPreviewPane.test.tsx`：畫的是 `<embed type="application/pdf">`、沒有 iframe；Blob `type`；unmount 與換 `filePath` 時 revoke 舊 URL。
+- 隱藏視窗驗證紀錄（條件 1–3）寫進 PR 說明，附腳本位置與截圖說明（截圖不 commit）。
 
 ## 隱藏視窗（5c 重現、5d 驗證）
 
