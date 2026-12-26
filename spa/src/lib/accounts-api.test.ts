@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const hostFetch = vi.fn()
 vi.mock('./host-api', () => ({ hostFetch: (...a: unknown[]) => hostFetch(...a) }))
-const { listAccounts, createAccount, selectAccount, deleteAccount } = await import('./accounts-api')
+const { listAccounts, createAccount, selectAccount, deleteAccount, conversationAccount } = await import('./accounts-api')
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
 beforeEach(() => hostFetch.mockReset())
@@ -78,5 +78,17 @@ describe('a 2xx that is not what the routes give', () => {
   it.each([[{ account: { id: 'a', provider: 'claude' }, session: { code: '' } }], [{ account: { id: 'a' }, session: { code: 'abc' } }], [{ session: { code: 'abc' } }]])('create %j is unknown', async (body) => {
     hostFetch.mockResolvedValue(json(201, body))
     expect(await createAccount('h', 'claude')).toEqual({ kind: 'error', status: 201, code: 'unknown' })
+  })
+
+  it('asks which account a conversation ran under; no record is null, any other failure throws', async () => {
+    hostFetch.mockResolvedValue(json(200, { provider: 'claude', id: 'a1' }))
+    expect(await conversationAccount('h', 'S 1')).toEqual({ provider: 'claude', id: 'a1' })
+    expect(hostFetch).toHaveBeenCalledWith('h', '/api/accounts/conversation/S%201')
+    hostFetch.mockResolvedValue(json(404, { error: 'not_found' }))
+    expect(await conversationAccount('h', 'S1')).toBeNull()
+    hostFetch.mockResolvedValue(json(500, { error: 'list_failed' }))
+    await expect(conversationAccount('h', 'S1')).rejects.toThrow('list_failed')
+    hostFetch.mockResolvedValue(json(200, { provider: 1 }))
+    await expect(conversationAccount('h', 'S1')).rejects.toThrow()
   })
 })

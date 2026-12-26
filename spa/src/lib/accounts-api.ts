@@ -11,7 +11,7 @@ export interface Account {
   selected: boolean
 }
 
-type Body = { error?: unknown; sessions?: unknown; accounts?: Account[]; account?: Account; session?: { code?: unknown } } | null
+type Body = { provider?: unknown; id?: unknown; error?: unknown; sessions?: unknown; accounts?: Account[]; account?: Account; session?: { code?: unknown } } | null
 
 export type ApiError = { kind: 'error'; status: number; code: string; sessions?: number }
 
@@ -67,4 +67,16 @@ export async function selectAccount(hostId: string, provider: string, id: string
 export async function deleteAccount(hostId: string, provider: string, id: string): Promise<{ kind: 'ok' } | ApiError> {
   const r = await call(hostId, `/api/accounts/${encodeURIComponent(provider)}/${encodeURIComponent(id)}`, send('DELETE'))
   return 'kind' in r ? r : { kind: 'ok' }
+}
+
+/** The account a conversation last ran under; null when the daemon has no record. Unlike the rest, a failure throws (the code only, never a body). */
+export async function conversationAccount(hostId: string, sessionId: string): Promise<{ provider: string; id: string } | null> {
+  const r = await call(hostId, `/api/accounts/conversation/${encodeURIComponent(sessionId)}`)
+  if ('kind' in r) {
+    if (r.status === 404) return null
+    throw new Error(`conversation account: ${r.code}`)
+  }
+  const { provider, id } = r.body ?? {}
+  if (typeof provider !== 'string' || typeof id !== 'string') throw new Error('conversation account: unknown')
+  return { provider, id }
 }
