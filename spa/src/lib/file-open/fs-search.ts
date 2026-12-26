@@ -38,40 +38,14 @@ export class FsSearchError extends Error {
   }
 }
 
-/**
- * Call `POST {hostBaseUrl}/api/fs/search` with capability roots and a basename
- * query. Returns matches sorted by `modTime` desc.
- *
- * The body uses the daemon's "mode envelope" shape:
- *   { mode: "basename", query: { basename }, roots, limits?, filters? }
- * leaving room for future `mode: "fuzzy" | "content"` extensions.
- */
-export async function fsSearchByCapability(
-  hostId: string,
-  basename: string,
-  roots: SearchRootCapability[],
-  limits?: SearchLimits,
-  signal?: AbortSignal,
-): Promise<SearchMatch[]> {
+async function postSearch(hostId: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
   const state = useHostStore.getState()
   const base = state.getDaemonBase(hostId)
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...state.getAuthHeaders(hostId),
   }
-  const body: Record<string, unknown> = {
-    mode: 'basename',
-    query: { basename },
-    roots,
-  }
-  if (limits && Object.keys(limits).length > 0) {
-    body.limits = limits
-  }
-  // R2-M1: thread the popup's AbortSignal so dismissing the popup actually
-  // tears down the in-flight HTTP request (and the daemon-side WalkDir).
-  // Without this, closing the popup left the request running until the
-  // daemon completed its scan, even though the SPA-side `if (signal.aborted)
-  // return` already prevented the result from being merged.
+  // The signal tears down the in-flight request (and the daemon-side walk) when the caller dismisses.
   const res = await fetch(`${base}/api/fs/search`, {
     method: 'POST',
     headers,
@@ -87,7 +61,29 @@ export async function fsSearchByCapability(
     }
     throw new FsSearchError(res.status, res.statusText, text)
   }
-  const json = (await res.json()) as SearchResponse
+  return res.json()
+}
+
+/**
+ * Call `POST {hostBaseUrl}/api/fs/search` with capability roots and a basename
+ * query. Returns matches sorted by `modTime` desc.
+ */
+export async function fsSearchByCapability(
+  hostId: string,
+  basename: string,
+  roots: SearchRootCapability[],
+  limits?: SearchLimits,
+  signal?: AbortSignal,
+): Promise<SearchMatch[]> {
+  const body: Record<string, unknown> = {
+    mode: 'basename',
+    query: { basename },
+    roots,
+  }
+  if (limits && Object.keys(limits).length > 0) {
+    body.limits = limits
+  }
+  const json = (await postSearch(hostId, body, signal)) as SearchResponse
   // Sort matches by modTime DESC (newest first). Strings are ISO-8601, so
   // string comparison is sufficient.
   const matches = [...(json.matches ?? [])].sort((a, b) => {
@@ -95,4 +91,48 @@ export async function fsSearchByCapability(
     return a.modTime < b.modTime ? 1 : -1
   })
   return matches
+}
+
+export interface FilesResponse {
+  root: string
+  /** Relative to `root`, `/`-separated. */
+  files: string[]
+  /** The list may be incomplete: the cap was hit, or a timeout / unreadable entry cut it short. */
+  truncated: boolean
+}
+
+/** `mode: "files"` (daemon `fs.search.v2`): every file under the session's cwd. */
+export async function fsListFiles(hostId: string, sessionCode: string, signal?: AbortSignal): Promise<FilesResponse> {
+  const body = { mode: 'files', roots: [{ kind: 'session-cwd', sessionCode }] }
+  const json = (await postSearch(hostId, body, signal)) as Partial<FilesResponse>
+  return { root: json.root ?? '', files: json.files ?? [], truncated: json.truncated === true }
+}
+
+export interface ContentMatch {
+  /** Relative to `root`, `/`-separated. */
+  path: string
+  /** 1-based. */
+  line: number
+  /** 1-based, UTF-16. */
+  column: number
+  preview: string
+}
+
+export interface ContentResponse {
+  root: string
+  matches: ContentMatch[]
+  truncated: boolean
+}
+
+/** `mode: "content"` (daemon `fs.search.v2`): fixed-string text hits, first hit per line, under the session's cwd. */
+export async function fsSearchContent(
+  hostId: string,
+  sessionCode: string,
+  text: string,
+  caseSensitive: boolean,
+  signal?: AbortSignal,
+): Promise<ContentResponse> {
+  const body = { mode: 'content', query: { text, caseSensitive }, roots: [{ kind: 'session-cwd', sessionCode }] }
+  const json = (await postSearch(hostId, body, signal)) as Partial<ContentResponse>
+  return { root: json.root ?? '', matches: json.matches ?? [], truncated: json.truncated === true }
 }

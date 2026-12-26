@@ -12,6 +12,8 @@ import { useHostStore } from '../../stores/useHostStore'
 import { useWorkspaceStore } from '../../features/workspace/store'
 import { useEditorSettingsStore, DEFAULT_EDITOR_SETTINGS } from '../../stores/useEditorSettingsStore'
 import { __disposeFileNotFoundPopupForTests } from '../file-open'
+import { getPrimaryPane } from '../pane-tree'
+import { peekReveal, clearAllReveals } from '../editor-reveal'
 
 // We exercise the layer 2 expand wiring by spying on global fetch — same
 // approach fs-search.test.ts uses: the session search builds a session-cwd
@@ -169,5 +171,39 @@ describe('opening a file no opener claims', () => {
   it('still ignores a directory', () => {
     openFileAsBufferDirect({ ...zip, path: '/work/dir', name: 'dir', extension: '', isDirectory: true }, source, ctx)
     expect(Object.keys(useTabStore.getState().tabs)).toHaveLength(0)
+  })
+})
+
+describe('opening a file at a line', () => {
+  const ctx = { hostId: 'h1', cwd: '/', sourceWorkspaceId: 'w1' }
+  const source = { type: 'daemon', hostId: 'h1' } as const
+  const file: FileInfo = { path: '/work/a.ts', name: 'a.ts', extension: 'ts', size: 0, isDirectory: false }
+
+  beforeEach(async () => {
+    const { clearAllForHmr, registerFileOpener } = await import('../file-opener-registry')
+    clearAllForHmr()
+    registerFileOpener({
+      id: 'monaco-editor', label: 'Text Editor', icon: 'File', priority: 'default', ownerModuleId: 'editor',
+      match: () => true,
+      createContent: (src, f) => ({ kind: 'editor', source: src, filePath: f.path }),
+    })
+    useTabStore.setState({ tabs: {}, tabOrder: [], activeTabId: null, visitHistory: [] })
+    clearAllReveals()
+  })
+
+  const primaryPaneId = () => getPrimaryPane(useTabStore.getState().tabs[useTabStore.getState().activeTabId!].layout).id
+
+  it('asks the primary pane of the opened tab to scroll there', () => {
+    openFileAsBufferDirect({ ...file, line: 40, column: 5 }, source, ctx)
+    expect(peekReveal(primaryPaneId())).toEqual({ line: 40, column: 5 })
+  })
+
+  it('defaults the column to 1, and targets the existing tab when the file is already open', () => {
+    openFileAsBufferDirect(file, source, ctx)
+    const before = primaryPaneId()
+    expect(peekReveal(before)).toBeUndefined()
+    openFileAsBufferDirect({ ...file, line: 40 }, source, ctx)
+    expect(Object.keys(useTabStore.getState().tabs)).toHaveLength(1)
+    expect(peekReveal(before)).toEqual({ line: 40, column: 1 })
   })
 })

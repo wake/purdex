@@ -90,7 +90,7 @@ PR 層：`pdx test go-changed ./internal/module/fs/ ./internal/core/ ./cmd/pdx/`
 
 ### 4b-3 對話框
 
-- 狀態在 `quick-open-store.ts`（zustand，非 persist）：`target: {hostId, sessionCode, sourceWorkspaceId, mode: 'files' | 'content'} | null`（`sourceWorkspaceId` 在**打開的當下**由入口算好存進來，Enter 時不再看作用中的窗格）、`open(target)`、`close()`；另有模組層快取 `filesCache: Map<'<hostId>:<sessionCode>', {root, files, truncated, at}>`。
+- 狀態在 `quick-open-store.ts`（zustand，非 persist）：`target: {hostId, sessionCode, sourceWorkspaceId, mode: 'files' | 'content'} | null`（`sourceWorkspaceId` 在**打開的當下**由入口算好存進來，Enter 時不再看作用中的窗格）、`open(target)`、`close()`；另有模組層快取 `filesCache: Map<'<hostId>:<sessionCode>', {root, files, truncated}>`。
 - `QuickOpenDialog` 掛在 App 根層一次，`target` 有值才畫。打開時：有快取先用快取畫，背景重列一次（`AbortController`，關閉時中止）；沒有快取顯示「讀取中」。輸入即時重算（純前端，不發請求）。
 - 鍵盤：↑↓ 移動、Enter 開檔、Esc 關閉、點外面關閉；焦點進來在輸入框、關閉後還給原本的元素。列表最多畫 50 列（不必虛擬清單）。`truncated` 時列表底下一列「結果可能不完整」（筆數到上限時寫「只列出前 N 個」）。
 - 開檔：`openFileAsBufferDirect({name, path: join(root, rel), extension, size: 0, isDirectory: false}, {type: 'daemon', hostId}, {hostId, cwd: root, sessionCode, sourceWorkspaceId: target.sourceWorkspaceId})`。入口算 workspace 照檔案樹的做法：`lib/resolve-pane-workspace.ts` 的 `resolveWorkspaceId(paneId)`（⌘P 用傳進 handler 的 `pane.id`；檔案樹的鈕用自己的 `paneId`；不另寫第四份，#4117 另案）。

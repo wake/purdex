@@ -1,7 +1,9 @@
 // spa/src/lib/conversations/attachment-memory.ts — the attachments of a session pane's input: the "attached xxx" chips and the
 // text an attachment puts in the draft. Kept outside the component like the draft (the tab-hosted rule: a pane the alive pool
-// does not keep unmounts on a tab switch). Memory only; keyed like the draft (`draftKey`), freed by `pane-release`.
+// does not keep unmounts on a tab switch). Shadowed in localStorage (persisted-memo) so an App restart keeps them; keyed like the draft (`draftKey`), freed by `pane-release`.
 import { IMAGE_EXT } from './image-sniff'
+import { persistedMemo } from '../persisted-memo'
+import { STORAGE_KEYS } from '../storage/keys'
 
 export interface Attachment {
   id: string
@@ -38,15 +40,32 @@ export function revokePreviewUrl(url: string | undefined): void {
   if (url && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url)
 }
 
-const chips = new Map<string, readonly Attachment[]>()
+const optional = (v: unknown, ok: (x: unknown) => boolean) => v === undefined || ok(v)
+const isAttachment = (v: unknown): v is Attachment => {
+  if (typeof v !== 'object' || v === null) return false
+  const a = v as Record<string, unknown>
+  return ['id', 'name', 'path', 'text'].every((k) => typeof a[k] === 'string')
+    && optional(a.image, (x) => typeof x === 'boolean') && optional(a.mime, (x) => typeof x === 'string')
+    && optional(a.size, Number.isFinite) && optional(a.hiddenSince, Number.isFinite)
+    && optional(a.seq, (x) => Number.isInteger(x) && (x as number) > 0) && !('previewUrl' in a)
+}
+const isAttachmentList = (v: unknown): v is readonly Attachment[] => Array.isArray(v) && v.every(isAttachment)
+
+// a blob: URL is only valid in the run that made it; the chip's thumbnail reads the file from the host instead
+const chips = persistedMemo<readonly Attachment[]>(STORAGE_KEYS.DECK_ATTACHMENTS, isAttachmentList, (list) => list.map(({ previewUrl: _, ...rest }) => rest))
 /**
  * The last image number handed out, ONE count for the whole app: a `[Image #N]` pasted into another pane (or draft) then names no
  * chip there and stays text, instead of expanding into somebody else's picture. Never reset, whatever is sent or released.
+ * Also stored (SEQ key) so a restart continues the count; the start is lifted to the largest stored chip seq in case that write failed.
  */
 let lastSeq = 0
+for (const key of chips.keys()) for (const a of chips.get(key) ?? []) lastSeq = Math.max(lastSeq, a.seq ?? 0)
 
 export function nextAttachmentSeq(): number {
-  return ++lastSeq
+  try { lastSeq = Math.max(lastSeq, Number.parseInt(localStorage.getItem(STORAGE_KEYS.DECK_ATTACHMENT_SEQ) ?? '', 10) || 0) } catch { /* storage unavailable */ }
+  lastSeq += 1
+  try { localStorage.setItem(STORAGE_KEYS.DECK_ATTACHMENT_SEQ, String(lastSeq)) } catch { /* quota: memory only */ }
+  return lastSeq
 }
 
 export const readAttachments = (key: string): readonly Attachment[] => chips.get(key) ?? []
@@ -123,7 +142,7 @@ export function reconcileAttachments(key: string, draft: string, opts: { sweep?:
 }
 
 /** Tests only: module state outlives a test. */
-export const clearAllAttachments = (): void => { for (const list of chips.values()) for (const a of list) revokePreviewUrl(a.previewUrl); chips.clear(); lastSeq = 0; uploads.clear() }
+export const clearAllAttachments = (): void => { for (const key of chips.keys()) for (const a of readAttachments(key)) revokePreviewUrl(a.previewUrl); chips.clear(); lastSeq = 0; uploads.clear(); try { localStorage.removeItem(STORAGE_KEYS.DECK_ATTACHMENT_SEQ) } catch { /* storage unavailable */ } }
 
 /* ─── the draft text an attachment stands for ─── */
 

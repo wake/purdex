@@ -3566,5 +3566,18 @@
   "file_tree.delete_file_message": "要刪除 {{name}} 嗎？刪除後無法復原。",
   "file_tree.delete_folder_message": "要刪除資料夾 {{name}} 連同裡面的所有內容嗎？刪除後無法復原。",
   "file_tree.delete_unsaved_note": "有 {{count}} 個檔案含未存內容：",
-  "file_tree.menu": "檔案操作"
+  "file_tree.menu": "檔案操作",
+  "quick_open.title": "前往檔案",
+  "quick_open.loading": "讀取中…",
+  "quick_open.unsupported": "這台主機的 daemon 太舊，更新後才能用快速開檔。",
+  "quick_open.retry": "重試",
+  "quick_open.failed": "讀不到檔案清單。",
+  "quick_open.capped": "只列出前 {{count}} 個",
+  "quick_open.incomplete": "結果可能不完整",
+  "quick_open.mode_files": "檔案",
+  "quick_open.mode_content": "內容",
+  "quick_open.match_case": "區分大小寫",
+  "quick_open.search_failed": "搜尋失敗。",
+  "quick_open.content_placeholder": "搜尋檔案內容",
+  "quick_open.search_content": "搜尋檔案內容"
 }

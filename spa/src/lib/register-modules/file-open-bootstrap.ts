@@ -16,6 +16,8 @@ import {
   type SearchRootCapability,
 } from '../file-open'
 import { createDaemonBackendForHost } from '../fs-backend-daemon'
+import { getPrimaryPane } from '../pane-tree'
+import { requestReveal } from '../editor-reveal'
 import { recordRecentFile } from '../recent-files/record-recent-file'
 import type { FileInfo, FileSource } from '../../types/fs'
 import type { PaneContent } from '../../types/tab'
@@ -136,6 +138,8 @@ function defaultTabOpener(file: FileInfo, source: FileSource, ctx: OpenFileConte
   const afterTabId = computeClusterInsertTarget(ctx.sourceWorkspaceId, isFileKind)
   const tabId = useTabStore.getState().openSingletonTab(content, { afterTabId })
   useWorkspaceStore.getState().insertTab(tabId, ctx.sourceWorkspaceId, afterTabId)
+  const tab = useTabStore.getState().tabs[tabId]
+  if (file.line && tab) requestReveal(getPrimaryPane(tab.layout).id, { line: file.line, column: file.column ?? 1 })
 }
 
 /** Singleton terminal-link open service (lazy-built so HMR test resets are clean). */

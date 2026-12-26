@@ -112,4 +112,13 @@ export const STORAGE_KEYS = {
    *  原由已刪除的 lib/profile/pull-unconfirmed.ts 管理。舊版留下的值由 lib/legacy-residue-cleanup.ts 在開機時刪除；
    *  保留這個名字只為記錄它曾被使用、不得挪作他用 */
   PROFILE_PULL_UNCONFIRMED: 'purdex-profile-pull-unconfirmed',
+  /** 手動管理（非 Zustand store）：這是 key 的**前綴** —— lib/persisted-memo.ts 組出 `<前綴>:<輸入框 key>`，值 `{v, at}`；
+   *  lib/conversations/draft-memory.ts 用，deck 輸入框沒送出的文字。device-local，不註冊 syncManager */
+  DECK_DRAFTS: 'purdex-deck-drafts',
+  /** 手動管理（非 Zustand store）：前綴（同 DECK_DRAFTS）—— lib/conversations/attachment-memory.ts 用，一個輸入框的附件清單（不含 previewUrl）。不註冊 syncManager */
+  DECK_ATTACHMENTS: 'purdex-deck-attachments',
+  /** 手動管理（非 Zustand store）：**完整的 key**（不是前綴）—— lib/conversations/attachment-memory.ts 用，整個 App 共用的 `[Image #N]` 編號，十進位整數。不註冊 syncManager */
+  DECK_ATTACHMENT_SEQ: 'purdex-deck-attachment-seq',
+  /** 手動管理（非 Zustand store）：前綴（同 DECK_DRAFTS）—— lib/nex/worker-draft-memory.ts 用，worker 輸入框沒送出的文字。不註冊 syncManager */
+  WORKER_DRAFTS: 'purdex-worker-drafts',
 } as const

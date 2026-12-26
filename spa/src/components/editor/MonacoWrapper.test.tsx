@@ -15,6 +15,8 @@ const editorMock = vi.hoisted(() => ({
   restoreViewState: vi.fn(),
   saveViewState: vi.fn(() => ({ scrollTop: 42 })),
   focus: vi.fn(),
+  setPosition: vi.fn(),
+  revealLineInCenter: vi.fn(),
 }))
 
 // Like the real @monaco-editor/react, the mock calls `onMount` ONCE per editor instance, from an effect. With
@@ -323,5 +325,37 @@ describe('MonacoWrapper', () => {
     expect(lastCall.options).toEqual(
       expect.objectContaining({ scrollBeyondLastLine: true }),
     )
+  })
+
+  describe('reveal', () => {
+    const base = { content: 'hello', language: 'typescript', modelId: 'model-1', isActive: true, onChange: () => {}, onCursorChange: () => {}, onViewStateChange: () => {}, onSave: () => {} }
+
+    it('scrolls after restoring the view state when mounted with a reveal, then reports it', () => {
+      const onRevealed = vi.fn()
+      render(<MonacoWrapper {...base} initialViewState={{ scrollTop: 9 } as unknown as editor.ICodeEditorViewState} reveal={{ line: 40, column: 3 }} onRevealed={onRevealed} />)
+      expect(editorMock.setPosition).toHaveBeenCalledWith({ lineNumber: 40, column: 3 })
+      expect(editorMock.revealLineInCenter).toHaveBeenCalledWith(40)
+      expect(editorMock.restoreViewState.mock.invocationCallOrder[0]).toBeLessThan(editorMock.revealLineInCenter.mock.invocationCallOrder[0])
+      expect(onRevealed).toHaveBeenCalledTimes(1)
+    })
+
+    it('scrolls when the reveal arrives after the editor is mounted', () => {
+      const onRevealed = vi.fn()
+      const { rerender } = render(<MonacoWrapper {...base} initialViewState={null} onRevealed={onRevealed} />)
+      expect(editorMock.revealLineInCenter).not.toHaveBeenCalled()
+      rerender(<MonacoWrapper {...base} initialViewState={null} reveal={{ line: 7, column: 1 }} onRevealed={onRevealed} />)
+      expect(editorMock.revealLineInCenter).toHaveBeenCalledWith(7)
+      expect(onRevealed).toHaveBeenCalledTimes(1)
+    })
+
+    it('waits for the editor when Monaco has not loaded yet', () => {
+      mountControl.defer = true
+      const onRevealed = vi.fn()
+      render(<MonacoWrapper {...base} initialViewState={null} reveal={{ line: 5, column: 1 }} onRevealed={onRevealed} />)
+      expect(onRevealed).not.toHaveBeenCalled()
+      act(() => { mountControl.pending?.() })
+      expect(editorMock.revealLineInCenter).toHaveBeenCalledWith(5)
+      expect(onRevealed).toHaveBeenCalledTimes(1)
+    })
   })
 })
