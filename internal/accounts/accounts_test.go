@@ -175,6 +175,7 @@ func TestEnv_CodexAndBoth(t *testing.T) {
 	assert.Equal(t, []string{"CODEX_HOME=" + c.Dir}, s.EnvFor("codex", c.ID))
 	assert.Equal(t, []string{"CLAUDE_CONFIG_DIR=" + l.Dir, "ANTHROPIC_API_KEY=", "ANTHROPIC_AUTH_TOKEN=", "CLAUDE_CODE_OAUTH_TOKEN="}, s.EnvFor("claude", l.ID))
 	assert.Nil(t, s.EnvFor("claude", "../x"))
+	assert.Nil(t, s.EnvFor("claude", "default"), "the default directory gets no variables")
 }
 
 func TestRemove_SelectedFallsBackToDefault(t *testing.T) {
@@ -192,7 +193,8 @@ func TestDirs(t *testing.T) {
 	s, _ := newStore(t)
 	assert.Empty(t, s.Dirs("claude"))
 	a, _ := s.Create("claude")
-	assert.Equal(t, []string{a.Dir}, s.Dirs("claude"))
+	require.NoError(t, os.Mkdir(filepath.Join(s.root, "claude", "not-an-id"), 0o700))
+	assert.Equal(t, []string{a.Dir}, s.Dirs("claude"), "only account directories")
 	assert.Empty(t, s.Dirs("codex"))
 }
 
