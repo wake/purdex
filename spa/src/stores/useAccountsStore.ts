@@ -3,6 +3,7 @@
 // while the settings page is not mounted, and the daemon has already removed the duplicate, so nothing would show it again.
 import { create } from 'zustand'
 import { listAccounts, type Account } from '../lib/accounts-api'
+import { hostIdentityNow } from '../lib/team/quota-host'
 
 export interface DuplicateOf { provider: string; id: string }
 interface HostAccounts { accounts: Account[] | null; duplicate: DuplicateOf | null }
@@ -14,6 +15,8 @@ interface AccountsState {
   noteChanged: (hostId: string, value: string) => void
   /** The user did something in this group: the notice is old news. */
   clearDuplicate: (hostId: string, provider: string) => void
+  /** The host was removed or re-pointed (`startPeerCacheInvalidation`): what is here is another daemon's. */
+  forgetHost: (hostId: string) => void
 }
 
 const empty: HostAccounts = { accounts: null, duplicate: null }
@@ -29,10 +32,18 @@ function parseDuplicate(value: string): DuplicateOf | null {
   }
 }
 
+// The latest load per host: an earlier one that answers later is older news.
+const latest = new Map<string, number>()
+let seq = 0
+
 export const useAccountsStore = create<AccountsState>()((set, get) => ({
   byHost: {},
   load: async (hostId) => {
+    const mine = ++seq
+    latest.set(hostId, mine)
+    const daemon = hostIdentityNow(hostId)
     const r = await listAccounts(hostId)
+    if (latest.get(hostId) !== mine || hostIdentityNow(hostId) !== daemon) return
     if (r.kind === 'ok') set((s) => patch(s, hostId, { accounts: r.accounts }))
   },
   noteChanged: (hostId, value) => {
@@ -42,5 +53,9 @@ export const useAccountsStore = create<AccountsState>()((set, get) => ({
   },
   clearDuplicate: (hostId, provider) => {
     if (get().byHost[hostId]?.duplicate?.provider === provider) set((s) => patch(s, hostId, { duplicate: null }))
+  },
+  forgetHost: (hostId) => {
+    latest.delete(hostId)
+    set((s) => { const { [hostId]: _gone, ...rest } = s.byHost; return { byHost: rest } })
   },
 }))

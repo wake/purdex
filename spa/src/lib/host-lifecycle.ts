@@ -16,6 +16,7 @@ import { useNexHostStore } from '../stores/useNexHostStore'
 import { useExecutionListStore } from '../stores/useExecutionListStore'
 import { pinnedLeaseRelease } from './nex/nex-api'
 import { usePeerStore } from '../stores/usePeerStore'
+import { useAccountsStore } from '../stores/useAccountsStore'
 import { useSessionCwdStore } from '../stores/useSessionCwdStore'
 import { useTeamUiStore } from '../stores/useTeamUiStore'
 import { useApprovalStore } from '../stores/useApprovalStore'
@@ -427,6 +428,7 @@ export function startPeerCacheInvalidation(): () => void {
       if (after && hostIdentity(prev.hosts[hostId]) === hostIdentity(after)) continue
       usePeerStore.getState().forgetHost(hostId)
       useSessionCwdStore.getState().forgetHost(hostId)
+      useAccountsStore.getState().forgetHost(hostId) // its emails too
     }
   })
 }

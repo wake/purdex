@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const listAccounts = vi.fn()
 vi.mock('../lib/accounts-api', () => ({ listAccounts: (...a: unknown[]) => listAccounts(...a) }))
 const { useAccountsStore } = await import('./useAccountsStore')
+const { useHostStore } = await import('./useHostStore')
 
 const acct = { id: 'default', provider: 'claude', logged_in: true, selected: true }
 const st = () => useAccountsStore.getState()
@@ -12,6 +13,34 @@ beforeEach(() => {
 })
 
 describe('useAccountsStore', () => {
+  it('an older answer that comes back last does not overwrite the newer one', async () => {
+    const other = { ...acct, id: 'b2', selected: false }
+    let first!: (v: unknown) => void
+    listAccounts.mockImplementationOnce(() => new Promise((r) => { first = r })).mockResolvedValueOnce({ kind: 'ok', accounts: [acct, other] })
+    const one = st().load('h')
+    await st().load('h')
+    first({ kind: 'ok', accounts: [acct] })
+    await one
+    expect(st().byHost.h.accounts).toEqual([acct, other])
+  })
+
+  it('an answer for a host re-pointed meanwhile is another daemon\'s: dropped', async () => {
+    useHostStore.setState({ hosts: { h: { id: 'h', name: 'h', ip: '1.1.1.1', port: 1, order: 0 } } } as never)
+    let first!: (v: unknown) => void
+    listAccounts.mockImplementationOnce(() => new Promise((r) => { first = r }))
+    const one = st().load('h')
+    useHostStore.setState({ hosts: { h: { id: 'h', name: 'h', ip: '2.2.2.2', port: 1, order: 0 } } } as never)
+    first({ kind: 'ok', accounts: [acct] })
+    await one
+    expect(st().byHost.h).toBeUndefined()
+  })
+
+  it('forgetHost drops the host, its notice included', () => {
+    st().noteChanged('h', '{"duplicate_of":"claude/a1"}')
+    st().forgetHost('h')
+    expect(st().byHost.h).toBeUndefined()
+  })
+
   it('load keeps the list in API order', async () => {
     await st().load('h')
     expect(st().byHost.h.accounts).toEqual([acct])
