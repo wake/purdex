@@ -5,8 +5,8 @@ export interface RankedFile {
   hits: number[]
 }
 
-/** Per-character case fold (upper then lower): ς, σ and Σ all become σ, and İ still expands to i̇. Both sides use it. */
-const fold = (c: string) => Array.from(c.toUpperCase().toLowerCase())
+/** Per-character lower case with the final sigma folded into σ; İ still expands to i̇. Both sides use it. */
+const fold = (c: string) => Array.from(c.toLowerCase().replace('ς', 'σ'))
 
 const isBoundary = (p: string, i: number) => i === 0 || '/-_.'.includes(p[i - 1]) || (p[i - 1] === p[i - 1].toLowerCase() && p[i] !== p[i].toLowerCase())
 

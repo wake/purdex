@@ -21,6 +21,10 @@ describe('hit indexes', () => {
     expect(rankFiles(['ΟΣ'], 'ος')[0]?.hits).toEqual([0, 1])
     expect(rankFiles(['οσ'], 'ος')[0]?.hits).toEqual([0, 1])
   })
+  it('match ß and ẞ either way round', () => {
+    expect(rankFiles(['ß.md'], 'ẞ')[0]?.hits).toEqual([0])
+    expect(rankFiles(['ẞ.md'], 'ß')[0]?.hits).toEqual([0])
+  })
   it('count an emoji as two units', () => {
     expect(rankFiles(['😀/ab.ts'], 'ab')[0].hits).toEqual([3, 4])
   })
