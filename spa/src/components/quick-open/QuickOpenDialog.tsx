@@ -12,7 +12,12 @@ const FILES_CAP = 20000
 
 function Highlighted({ path, hits }: { path: string; hits: number[] }) {
   const set = new Set(hits)
-  return <>{Array.from(path).map((ch, i) => (set.has(i) ? <b key={i} className="text-text-primary">{ch}</b> : ch))}</>
+  let at = 0 // hits are UTF-16 offsets; Array.from walks code points
+  return <>{Array.from(path).map((ch) => {
+    const start = at
+    at += ch.length
+    return set.has(start) ? <b key={start} className="text-text-primary">{ch}</b> : ch
+  })}</>
 }
 
 function OpenDialog({ target }: { target: QuickOpenTarget }) {

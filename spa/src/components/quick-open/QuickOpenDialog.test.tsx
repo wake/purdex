@@ -169,4 +169,13 @@ describe('QuickOpenDialog', () => {
     fireEvent.keyDown(input(), { key: 'Enter' })
     expect(openFile.mock.calls[0][2].sourceWorkspaceId).toBe('ws-A')
   })
+
+  it('bolds exactly the matched characters of a path with an emoji', async () => {
+    fsListFiles.mockResolvedValue(listing(['😀/ab.ts']))
+    openDialog()
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    fireEvent.change(input(), { target: { value: 'ab' } })
+    await waitFor(() => expect(screen.getAllByRole('option')[0].querySelectorAll('b')).toHaveLength(2))
+    expect([...screen.getAllByRole('option')[0].querySelectorAll('b')].map((b) => b.textContent)).toEqual(['a', 'b'])
+  })
 })

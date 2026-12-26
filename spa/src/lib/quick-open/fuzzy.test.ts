@@ -3,6 +3,15 @@ import { rankFiles } from './fuzzy'
 
 const paths = (r: { path: string }[]) => r.map((x) => x.path)
 
+describe('hit indexes', () => {
+  it('are UTF-16 offsets into the original string even when lowercasing changes its length', () => {
+    expect(rankFiles(['İx.ts'], 'x')[0].hits).toEqual([1])
+  })
+  it('count an emoji as two units', () => {
+    expect(rankFiles(['😀/ab.ts'], 'ab')[0].hits).toEqual([3, 4])
+  })
+})
+
 describe('rankFiles', () => {
   it('matches subsequences, case-insensitively, and drops the rest', () => {
     expect(paths(rankFiles(['src/FooBar.ts', 'README.md'], 'fbr'))).toEqual(['src/FooBar.ts'])

@@ -7,17 +7,17 @@ export interface RankedFile {
 
 const isBoundary = (p: string, i: number) => i === 0 || '/-_.'.includes(p[i - 1]) || (p[i - 1] === p[i - 1].toLowerCase() && p[i] !== p[i].toLowerCase())
 
-/** Greedy in-order match of `q` (lowercase) in `p` from `from`; null when it is not a subsequence. */
+/** Greedy in-order match of `q` (lowercase) in `p` from `from`; hits are UTF-16 offsets into `p`. Null when it is not a subsequence. */
 function match(p: string, q: string, from: number): number[] | null {
-  const lower = p.toLowerCase()
+  const want = Array.from(q)
   const hits: number[] = []
-  let at = from
-  for (const ch of q) {
-    at = lower.indexOf(ch, at)
-    if (at < 0) return null
-    hits.push(at++)
+  // Compare per character of the original string: lowercasing the whole string can change its length (İ).
+  for (let i = from; i < p.length && hits.length < want.length; ) {
+    const ch = String.fromCodePoint(p.codePointAt(i)!)
+    if (ch.toLowerCase() === want[hits.length]) hits.push(i)
+    i += ch.length
   }
-  return hits
+  return hits.length === want.length ? hits : null
 }
 
 function score(p: string, hits: number[], nameStart: number): number {
