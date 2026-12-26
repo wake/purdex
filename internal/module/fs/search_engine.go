@@ -154,16 +154,9 @@ func Search(ctx context.Context, req SearchRequest) (SearchResponse, error) {
 	partial := false
 
 	for _, root := range req.Roots {
-		var gi *gitignore.GitIgnore
-		if respectGI {
-			gp := filepath.Join(root.Absolute, ".gitignore")
-			if data, err := os.ReadFile(gp); err == nil {
-				if perr := preflightGitignore(string(data)); perr != nil {
-					return SearchResponse{}, perr
-				}
-				gi = gitignore.CompileIgnoreLines(strings.Split(string(data), "\n")...)
-			}
-			// Missing .gitignore is fine — nothing to filter.
+		gi, gerr := rootGitignore(root.Absolute, respectGI)
+		if gerr != nil {
+			return SearchResponse{}, gerr
 		}
 
 		walkErr := filepath.WalkDir(root.Absolute, func(path string, d os.DirEntry, walkErr error) error {
@@ -186,13 +179,7 @@ func Search(ctx context.Context, req SearchRequest) (SearchResponse, error) {
 
 			if d.IsDir() {
 				// Mandatory + caller dir excludes by basename.
-				if path != root.Absolute {
-					if _, skip := excludeDirs[d.Name()]; skip {
-						return filepath.SkipDir
-					}
-				}
-				// Gitignore prune — note the trailing slash so dir-only patterns match.
-				if gi != nil && rel != "." && gi.MatchesPath(rel+"/") {
+				if rel != "." && skipEntry(d.Name(), rel, true, excludeDirs, nil, gi) {
 					return filepath.SkipDir
 				}
 				if depth > req.Limits.MaxDepth {
@@ -207,12 +194,7 @@ func Search(ctx context.Context, req SearchRequest) (SearchResponse, error) {
 			}
 
 			// Mandatory + caller basename glob excludes.
-			for _, glob := range excludeGlobs {
-				if ok, _ := filepath.Match(glob, d.Name()); ok {
-					return nil
-				}
-			}
-			if gi != nil && gi.MatchesPath(rel) {
+			if skipEntry(d.Name(), rel, false, nil, excludeGlobs, gi) {
 				return nil
 			}
 			if d.Name() != req.Query.Basename {
@@ -251,6 +233,38 @@ func Search(ctx context.Context, req SearchRequest) (SearchResponse, error) {
 
 	sort.Slice(matches, func(i, j int) bool { return matches[i].ModTime.After(matches[j].ModTime) })
 	return SearchResponse{Matches: matches, Partial: partial}, nil
+}
+
+// rootGitignore compiles the root's .gitignore (nil when absent or not respected); a malformed one is ErrGitignoreParse.
+func rootGitignore(root string, respect bool) (*gitignore.GitIgnore, error) {
+	if !respect {
+		return nil, nil
+	}
+	data, err := os.ReadFile(filepath.Join(root, ".gitignore"))
+	if err != nil {
+		return nil, nil
+	}
+	if perr := preflightGitignore(string(data)); perr != nil {
+		return nil, perr
+	}
+	return gitignore.CompileIgnoreLines(strings.Split(string(data), "\n")...), nil
+}
+
+// skipEntry is the exclusion test shared by every search mode; a directory is matched by name and a file by basename glob.
+func skipEntry(name, rel string, isDir bool, dirs map[string]struct{}, globs []string, gi *gitignore.GitIgnore) bool {
+	if isDir {
+		if _, ok := dirs[name]; ok {
+			return true
+		}
+		// Trailing slash so dir-only patterns match.
+		return gi != nil && gi.MatchesPath(rel+"/")
+	}
+	for _, g := range globs {
+		if ok, _ := filepath.Match(g, name); ok {
+			return true
+		}
+	}
+	return gi != nil && gi.MatchesPath(rel)
 }
 
 // preflightGitignore performs a minimal sanity check on .gitignore contents
