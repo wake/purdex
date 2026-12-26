@@ -1,17 +1,14 @@
-// spa/src/components/hosts/RelaySection.tsx — Hosts › 接力 (lead-team-relay spec §8.7 (a), §8.8): the two per-host
-// self-relay switches the daemon reads when a session asks to relay, the one line that says a member has none, and
-// the three relay prompt editors (U21). Same gate and queued CAS saves as the other host config sections. The
-// switches and the bodies are one `relay` row with one revision, so every write — a toggle or a body — is one PUT of
-// the whole object on the one queue key, built from the store when its task RUNS: two quick actions serialize
-// instead of racing on the revision, and neither drops what the other wrote.
+// spa/src/components/hosts/RelaySection.tsx — Hosts › 接力 (lead-team-relay spec §8.8): the three relay prompt
+// editors (U21). Same gate and queued CAS saves as the other host config sections. The bodies are one `relay` row
+// (the daemon still carries the retired switches in it), so every write is one PUT of the whole object on the one
+// queue key, built from the store when its task RUNS: two quick saves serialize instead of racing on the revision.
 import { useCallback, useEffect, useState } from 'react'
-import { HostConfigConflictError, type RelaySwitches } from '../../lib/host-config-api'
+import type { RelaySwitches } from '../../lib/host-config-api'
 import { hostConfigQueueKey, queueHostConfigSave } from '../../lib/host-config-queue'
 import { fetchRelayPrompts, RELAY_PROMPT_KINDS, type RelayPromptKind, type RelayPrompts } from '../../lib/relay-prompts-api'
 import { beginHostRequest, hostEndpointKey, hostRequestStillCurrent, useHostConfigStore } from '../../stores/useHostConfigStore'
 import { useHostStore } from '../../stores/useHostStore'
 import { useI18nStore } from '../../stores/useI18nStore'
-import { ToggleSwitch } from '../settings/ToggleSwitch'
 import { HostConfigNotice, HostConfigProblemNotice, useHostConfigGate } from './HostConfigNotice'
 import { RelayPromptEditor } from './RelayPromptEditor'
 
@@ -30,8 +27,6 @@ export function RelaySection({ hostId }: { hostId: string }) {
   const { entry, editable, notice } = useHostConfigGate(hostId)
   const online = useHostStore((s) => s.runtime[hostId]?.status === 'connected')
   const endpoint = useHostStore((s) => hostEndpointKey(s.hosts[hostId]))
-  const [saveError, setSaveError] = useState<string | null>(null)
-  const [pending, setPending] = useState(false)
 
   // The defaults, fixed parts and variables come from the daemon (one source); the bodies come from the host config
   // row, which a save updates. What is on screen must be the daemon's that the boxes save to — the default decides
@@ -70,27 +65,6 @@ export function RelaySection({ hostId }: { hostId: string }) {
     return () => abort.abort()
   }, [hostId, promptsKey])
 
-  const toggle = useCallback((field: 'self_solo' | 'self_lead' | 'member_auto') => {
-    setPending(true)
-    setSaveError(null)
-    // A click is a TOGGLE of the value stored when its task RUNS (PR #1742 R1): two quick clicks queue two tasks
-    // that both captured the same rendered `checked`; flipping the store's current value makes the second undo
-    // the first, as the person meant, instead of writing the same value twice.
-    void queueHostConfigSave(hostConfigQueueKey(hostId, 'relay'), async () => {
-      try {
-        const current = useHostConfigStore.getState().byHost[hostId]?.relay
-        if (!current) return
-        await useHostConfigStore.getState().saveRelay(hostId, { ...current, [field]: !current[field] })
-      } catch (err) {
-        setSaveError(err instanceof HostConfigConflictError
-          ? t('host_config.conflict')
-          : t('host_config.save_failed', { reason: err instanceof Error ? err.message : String(err) }))
-      } finally {
-        setPending(false)
-      }
-    })
-  }, [hostId, t])
-
   // A body save keeps the switches and the other two bodies: the whole stored row, one field replaced. It rejects
   // on failure, so the editor keeps the draft and shows why (a 409 included).
   const savePrompt = useCallback((kind: RelayPromptKind, value: string) =>
@@ -100,49 +74,18 @@ export function RelaySection({ hostId }: { hostId: string }) {
       await useHostConfigStore.getState().saveRelay(hostId, { ...current, [PROMPT_FIELD[kind]]: value })
     }), [hostId])
 
-  // Not locked while a save is in flight: the queue serializes a second toggle behind the first (and the task reads
-  // the store when it runs), so a fast second click is kept, not dropped.
   const locked = !editable
 
   return (
-    <div className="max-w-3xl" data-testid="relay-section" aria-busy={pending || undefined}>
+    <div className="max-w-3xl" data-testid="relay-section">
       <h2 className="text-lg font-semibold mb-4">{t('hosts.relay')}</h2>
       <HostConfigNotice notice={notice} />
-      {/* An unreadable value shows both switches off, as the daemon reads it; a toggle rewrites it. */}
+      {/* An unreadable value reads as the defaults; saving any prompt rewrites it (`rewrite` below). */}
       <HostConfigProblemNotice problem={entry.problems.relay} title="hosts.relay" />
       {unsupported ? (
         <p data-testid="relay-unsupported" className="text-xs text-text-muted">{t('hosts.relay.unsupported')}</p>
       ) : (
         <>
-          <p className="mb-4 text-xs text-text-muted">{t('hosts.relay.desc')}</p>
-          <div className="border border-border-subtle rounded-lg divide-y divide-border-subtle">
-            <div className="flex items-center justify-between gap-4 px-3 py-2">
-              <span className="text-sm text-text-primary">{t('hosts.relay.self_solo')}</span>
-              <span className={locked ? 'opacity-50 pointer-events-none' : ''}>
-                <ToggleSwitch testId="relay-self-solo" label={t('hosts.relay.self_solo')} checked={entry.relay.self_solo}
-                  onChange={() => { if (!locked) toggle('self_solo') }} />
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-4 px-3 py-2">
-              <span className="text-sm text-text-primary">{t('hosts.relay.self_lead')}</span>
-              <span className={locked ? 'opacity-50 pointer-events-none' : ''}>
-                <ToggleSwitch testId="relay-self-lead" label={t('hosts.relay.self_lead')} checked={entry.relay.self_lead}
-                  onChange={() => { if (!locked) toggle('self_lead') }} />
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-4 px-3 py-2">
-              <span className="flex flex-col gap-0.5">
-                <span className="text-sm text-text-primary">{t('hosts.relay.member_auto')}</span>
-                <span data-testid="relay-member-auto-note" className="text-xs text-text-muted">{t('hosts.relay.member_auto_note')}</span>
-              </span>
-              <span className={locked ? 'opacity-50 pointer-events-none' : ''}>
-                <ToggleSwitch testId="relay-member-auto" label={t('hosts.relay.member_auto')} checked={entry.relay.member_auto}
-                  onChange={() => { if (!locked) toggle('member_auto') }} />
-              </span>
-            </div>
-          </div>
-          {saveError && <p data-testid="relay-save-error" className="mt-3 text-xs text-status-warning-text whitespace-pre-wrap">{saveError}</p>}
-
           {shown.status === 'unsupported' && (
             <p data-testid="relay-prompts-unsupported" className="mt-6 text-xs text-text-muted">{t('hosts.relay.prompts.unsupported')}</p>
           )}
@@ -159,7 +102,7 @@ export function RelaySection({ hostId }: { hostId: string }) {
                   {RELAY_PROMPT_KINDS.map((kind) => (
                     <RelayPromptEditor key={`${hostId}:${kind}`} hostId={hostId} kind={kind}
                       fixed={shown.prompts.fixed[kind]} defaultBody={shown.prompts.defaults[kind]}
-                      stored={entry.relay[PROMPT_FIELD[kind]] ?? ''} variables={shown.prompts.variables} locked={locked}
+                      stored={entry.relay[PROMPT_FIELD[kind]] ?? ''} variables={shown.prompts.variables} locked={locked} rewrite={entry.problems.relay !== undefined}
                       onSave={(value) => savePrompt(kind, value)} onRestore={() => savePrompt(kind, '')} />
                   ))}
                 </div>
