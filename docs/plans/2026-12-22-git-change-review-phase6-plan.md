@@ -46,7 +46,7 @@ spec：`docs/specs/2026-12-21-git-change-review-spec.md` §6「第 6 期，送�
 |---|---|---|---|---|
 | 執行 `gh`、分類失敗 | `internal/module/git/gh.go:ghRunner.list` | extend：把「找到 gh、問暫停、執行、分類」抽成 `ghRunner.run(ctx, tag, args)`，`list` 與新的兩個指令共用 | 三個指令的失敗分類相同 | `gh.go:124-170` |
 | 找這個分支的 PR 與失敗的 checks | `review.go:Module.review` | reuse：feedback 先呼叫它（走快取與單次查詢），拿到之後才排自己那一段 | 繞過它會讓同一個分支同時查兩次 PR，也用不到 60 秒內已有的結果 | `review.go:33-86` |
-| 同一個查詢只跑一次、留 60 秒、上限 64 筆、限流暫停 | `review.go:Module.review`、`runReview` | extend：entry 的結果改成 `any`，鍵加上種類；「讀 origin 與分支」抽成 `locate`，`review` 與 `feedback` 共用同一個 `lookup` | 行為完全相同，只差執行什麼 | `review.go:33-135` |
+| 同一個查詢只跑一次、留 60 秒、上限 64 筆、限流暫停 | `review.go:Module.review`、`runReview` | extend：entry 的結果改成 `any`，鍵加上種類；「讀 origin 與分支」抽成 `locate`，`review` 與 `feedback` 共用同一個 `cached` | 行為完全相同，只差執行什麼 | `review.go:33-135` |
 | 只給管理權杖、路由、錯誤碼對應 | `review.go:adminOnly`、`handleReview` | reuse／照樣寫一個 handler | 同一套 | `review.go:144-178` |
 | 清掉控制字元 | 沒有合用的（`internal/push` 的標題清理只處理單行標題） | new：`clean(s, maxBytes)`，這個模組內 | 多行、要保留換行、要拿掉 ANSI | 搜尋：`rg -n "ToValidUTF8\|unicode.IsControl" internal/` |
 | App 的記憶 | `spa/src/lib/git-review/review-memory.ts` | extend：同一份狀態多一個 `feedback` 子狀態（查詢中、內容、錯誤），自己的一個進行中請求 | 預覽是「等使用者確認的內容」，切分頁回來要還在；位置（repo＋分支）換了、pane 釋放時要跟著 PR 一起丟，這些 `review-memory` 已經有了 | `review-memory.ts`、`pane-release.ts:54,82` |
@@ -114,6 +114,7 @@ spec：`docs/specs/2026-12-21-git-change-review-spec.md` §6「第 6 期，送�
 - `feedback-message.ts`：把一個 check、一串留言各組成一段文字，**每一段超過 3,400 bytes 就從引用內容的尾端截掉並加一行「（已截斷）」**；措辭集中在 `FEEDBACK_WORDING`。
 - `send-review.ts`：把「逐則 submit、結果判斷、記 `notes`」抽成內部函式，`sendReview` 的認領與 `sentAt` 不動（既有測試全綠）。`sendFeedback({ paneKey, hostId, sessionId, texts })`：共用 `running` 與 `notes`；**整段送出握著 `purdex-review-send:<session>` 這把具名鎖**，拿不到就回忙碌、什麼都不送。每一則送出前確認 pane 仍綁著這個對話，`submit` 帶 `sameSession`（同 §5.3）。
 - 回饋每一次送出都是使用者按下的，沒有自動重送，所以不需要 `sentAt` 那種落地的記號（內容也不落地）。
+- 拆成多則而送到一半停下來時（忙碌、被拒、對話換人、可能已送到）：`sendFeedback` 回傳被接受的則數，「可能已送到」的那一則算在內（比照評論的 `sentAt`，不自動重送）。預覽只有在全部被接受時才收起；否則留著，已算送出的淡化，再按一次只送剩下的，編號照舊。進度記在 review-memory 的 `feedback.taken`（只在記憶體）；重新按一次查詢就是從頭來。送出期間「取消」停用。（PR review 時補上：#4122 的攻擊方與 critic。）
 
 送出的文字（單則時）：
 
