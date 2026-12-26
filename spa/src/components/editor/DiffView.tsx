@@ -1,5 +1,5 @@
-import type { ComponentProps } from 'react'
-import { monacoLanguageId } from '../../lib/editor-language'
+import { useId, type ComponentProps } from 'react'
+import { monacoLanguageId, monacoModelPath } from '../../lib/editor-language'
 import { DiffEditor } from './monaco-lazy'
 
 type EditorProps = ComponentProps<typeof DiffEditor>
@@ -14,8 +14,11 @@ interface Props {
 }
 
 export function DiffView({ original, modified, language, onMount, options }: Props) {
+  const base = `diff-${useId().replace(/[^a-zA-Z0-9]/g, '')}`
   return (
     <DiffEditor
+      originalModelPath={monacoModelPath(`${base}-original`, language)}
+      modifiedModelPath={monacoModelPath(`${base}-modified`, language)}
       original={original}
       modified={modified}
       language={monacoLanguageId(language)}

@@ -37,6 +37,13 @@ export function monacoLanguageId(lang: string): string {
   return lang
 }
 
+/** Monaco's TS worker picks JSX vs plain script kind from the model URI extension, so react languages need one. */
+export function monacoModelPath(base: string, lang: string): string {
+  if (lang === 'typescriptreact') return `${base}.tsx`
+  if (lang === 'javascriptreact') return `${base}.jsx`
+  return base
+}
+
 // Matches a root-level `Untitled` / `Untitled-N` document name (relative to
 // STORAGE_ROOT) — e.g. `Untitled.md`, `Untitled-2.txt`. Nested paths keep the
 // folder segment in `relativeToRoot`, so `^Untitled…` won't match them

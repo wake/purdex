@@ -366,4 +366,16 @@ describe('MonacoWrapper', () => {
       expect(onRevealed).toHaveBeenCalledTimes(1)
     })
   })
+
+  it('gives react languages a .tsx/.jsx model path and leaves others bare', () => {
+    const r = (language: string) => {
+      editorPropsSpy.mockClear()
+      render(<MonacoWrapper content="x" language={language} modelId="model-1" isActive={true}
+        initialViewState={null} onChange={() => {}} onCursorChange={() => {}} onViewStateChange={() => {}} onSave={() => {}} />)
+      return editorPropsSpy.mock.calls[0][0].path
+    }
+    expect(r('typescriptreact')).toBe('model-1.tsx')
+    expect(r('javascriptreact')).toBe('model-1.jsx')
+    expect(r('typescript')).toBe('model-1')
+  })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { detectLanguage, monacoLanguageId } from './editor-language'
+import { detectLanguage, monacoLanguageId, monacoModelPath } from './editor-language'
 
 describe('detectLanguage', () => {
   it('prefers the file name over the extension', () => {
@@ -38,5 +38,15 @@ describe('monacoLanguageId', () => {
   })
   it('passes others through', () => {
     expect(monacoLanguageId('go')).toBe('go')
+  })
+})
+
+describe('monacoModelPath', () => {
+  it('gives react languages the extension Monaco keys script kind on', () => {
+    expect(monacoModelPath('m1', 'typescriptreact')).toBe('m1.tsx')
+    expect(monacoModelPath('m1', 'javascriptreact')).toBe('m1.jsx')
+  })
+  it('leaves other languages alone', () => {
+    expect(monacoModelPath('m1', 'typescript')).toBe('m1')
   })
 })

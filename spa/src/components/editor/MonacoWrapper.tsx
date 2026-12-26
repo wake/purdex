@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import type { editor } from 'monaco-editor'
 import { useEditorSettingsStore } from '../../stores/useEditorSettingsStore'
 import { useActivationFocus } from '../../hooks/useActivationFocus'
-import { monacoLanguageId } from '../../lib/editor-language'
+import { monacoLanguageId, monacoModelPath } from '../../lib/editor-language'
 import { Editor } from './monaco-lazy'
 import type { RevealPos } from '../../lib/editor-reveal'
 
@@ -124,7 +124,7 @@ export function MonacoWrapper({ content, language, modelId, isActive, isFocusTar
 
   return (
     <Editor
-      path={modelId}
+      path={monacoModelPath(modelId, language)}
       value={content}
       language={monacoLanguageId(language)}
       theme={PURDEX_THEME_ID}
