@@ -26,7 +26,7 @@ import { resumeLookupFor } from '../resume-templates'
 import { useHostConfigStore } from '../../stores/useHostConfigStore'
 import { resolveResumeCommand } from './composer'
 import { findPane } from '../pane-tree'
-import type { Session } from '../host-api'
+import type { CreateSessionOpts, Session } from '../host-api'
 import type { TmuxSessionContent } from '../../types/tab'
 
 /** Which of the three editable rows the user left checked. */
@@ -57,7 +57,7 @@ export interface RebuildReport {
 }
 
 export interface RebuildDeps {
-  createSession?: (hostId: string, name: string, cwd: string, mode: string) => Promise<Session>
+  createSession?: (hostId: string, name: string, cwd: string, mode: string, opts?: CreateSessionOpts) => Promise<Session>
   /**
    * `expectedTmuxInstance` is the generation the resume is authorised against
    * — the daemon refuses the keystroke when it does not hold (spec §4.6.2).
@@ -533,18 +533,20 @@ async function runRebuild(
   })
 
   const createSession = deps.createSession
-    ?? ((_hostId: string, name: string, dir: string, mode: string) => pinned.createSession(name, dir, mode))
+    ?? ((_hostId: string, name: string, dir: string, mode: string, opts?: CreateSessionOpts) => pinned.createSession(name, dir, mode, opts))
   const sendKeys = deps.sendKeys
     ?? ((_hostId: string, code: string, command: string, expected: string) => pinned.sendKeys(code, command, expected))
   const repoint = deps.repoint ?? defaultRepoint
 
+  // Resuming continues that conversation, so the daemon starts it under the account it last ran with (an older daemon ignores the field).
+  const conversation = plan.runResume ? record?.agent?.sessionId : undefined
   let created: Session | undefined
   if (plan.createSession) {
     for (let attempt = 1; attempt <= CREATE_ATTEMPT_CAP; attempt++) {
       const name = attempt === 1 ? baseName : `${baseName}-${attempt}`
       try {
         pinned.assertUnchanged()
-        created = await createSession(hostId, name, cwd, 'terminal')
+        created = await createSession(hostId, name, cwd, 'terminal', conversation ? { conversation } : undefined)
         report.steps.create = { status: 'ok' }
         // The daemon's response is authoritative for the name actually used.
         report.created = {
