@@ -740,7 +740,7 @@ func TestGetAnswersWhenTheDatabaseCannotBeOpened(t *testing.T) {
 	m := New(t.TempDir(), newFake("codex", "A", "tok"))
 	_ = m.Init(core.New(core.CoreDeps{Config: &config.Config{DataDir: dir, Token: "t"}}))
 	require.False(t, m.ready)
-	assert.JSONEq(t, `{"readings":[]}`, string(m.body()))
+	assert.JSONEq(t, `{"readings":[],"sessions":{}}`, string(m.body()))
 }
 
 func TestUnreadableLoginIsNotALogout(t *testing.T) {
@@ -1036,4 +1036,67 @@ func TestAddedAccountIsPolledAndARemovedOneLeavesGET(t *testing.T) {
 	setExtra()
 	assert.Equal(t, map[string]string{"A": "ok"}, accountsOf(e.hit(t, "")), "its reading is no longer served")
 	assert.Equal(t, "ok", e.stored("claude", "B").State, "but it stays on record")
+}
+
+type fullBody struct {
+	Readings []quota.Reading
+	Sessions map[string]string
+}
+
+func (e *env) full(t *testing.T) fullBody {
+	t.Helper()
+	mux := http.NewServeMux()
+	e.m.RegisterRoutes(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/quota", nil))
+	require.Equal(t, 200, rec.Code)
+	var out fullBody
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	return out
+}
+
+func TestSelectedMarksTheHostsAccountOncePerProvider(t *testing.T) {
+	a, b, e := twoClaudes(t)
+	g := newFake("grok", "G", "tg")
+	e.m.sources, e.m.fixed = []quota.Source{a, g}, map[string]bool{a.Key(): true, g.Key(): true} // A and Grok are fixed, B is added below
+	pick := ""
+	e.m.WithAccounts(func() []quota.Source { return []quota.Source{b} }, func(string) string { return pick })
+	e.hit(t, "")
+	e.round()
+	selectedOf := func() map[string]bool {
+		out := map[string]bool{}
+		for _, r := range e.full(t).Readings {
+			out[r.AccountID] = r.Selected
+		}
+		return out
+	}
+	assert.Equal(t, map[string]bool{"A": true, "B": false, "G": true}, selectedOf(), "no pick: the fixed source")
+	pick = "/x/b"
+	assert.Equal(t, map[string]bool{"A": false, "B": true, "G": true}, selectedOf())
+	stored, err := e.m.store.Readings()
+	require.NoError(t, err)
+	for _, r := range stored {
+		assert.False(t, r.Selected, "the mark is never written to the database")
+	}
+}
+
+func TestSessionsAreTheLast48HoursCappedAt512(t *testing.T) {
+	e := pollEnv(t, newFake("claude", "A", "ta"))
+	now := e.clk.UnixMilli()
+	since := now - 48*60*60*1000
+	for id, at := range map[string]int64{"edge": since, "old": since - 1, "new": now} {
+		_, err := e.m.store.Seen(id, "claude", "A-"+id, at)
+		require.NoError(t, err)
+	}
+	got := e.full(t).Sessions
+	assert.Equal(t, map[string]string{"edge": "A-edge", "new": "A-new"}, got)
+	for i := 0; i < 600; i++ {
+		_, err := e.m.store.Seen(fmt.Sprintf("s%03d", i), "claude", "A", now-int64(i))
+		require.NoError(t, err)
+	}
+	got = e.full(t).Sessions
+	assert.Len(t, got, 512)
+	assert.Contains(t, got, "s000", "the newest stay")
+	assert.NotContains(t, got, "s599", "the oldest go")
+	assert.NotNil(t, pollEnv(t, newFake("claude", "A", "ta")).full(t).Sessions, "an empty answer is {} not null")
 }

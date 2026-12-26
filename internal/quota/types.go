@@ -18,7 +18,8 @@ type Reading struct {
 	State     string    `json:"state"` // ok | login_stale (expired by its own date, the server was not asked) | login_expired (the server refused it) | login_unreadable | rate_limited | error | api_key
 	Windows   []Window  `json:"windows,omitempty"`
 	Balances  []Balance `json:"balances,omitempty"`
-	At        int64     `json:"at,omitempty"` // last successful reading, unix milliseconds
+	At        int64     `json:"at,omitempty"`       // last successful reading, unix milliseconds
+	Selected  bool      `json:"selected,omitempty"` // the account the host's new sessions use; set on the copy GET serves, never stored
 }
 
 // Window is one usage window. Its key is (Kind, Label, Minutes).

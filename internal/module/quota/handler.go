@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"sort"
+
+	"github.com/wake/purdex/internal/quota"
 )
 
 // GET /api/quota -> {"readings":[...]}. Only the admin token may read it (a device token gets 403: the label is the
@@ -24,9 +26,21 @@ func (m *Module) handleGet(w http.ResponseWriter, r *http.Request) {
 
 func (m *Module) body() []byte {
 	out := struct {
-		Readings []any `json:"readings"`
-	}{Readings: []any{}}
+		Readings []quota.Reading   `json:"readings"`
+		Sessions map[string]string `json:"sessions"`
+	}{Readings: []quota.Reading{}, Sessions: map[string]string{}}
 	srcs := m.allSources()
+	picked := map[string]string{} // provider -> the source key of the host's selected account
+	for _, src := range srcs {
+		if p := src.Provider(); picked[p] == "" && m.fixed[src.Key()] {
+			picked[p] = src.Key()
+		}
+		if m.selected != nil {
+			if dir := m.selected(src.Provider()); dir != "" && src.Key() == src.Provider()+":"+dir {
+				picked[src.Provider()] = src.Key()
+			}
+		}
+	}
 	for _, src := range srcs {
 		_, _ = m.account(src)
 	}
@@ -52,9 +66,16 @@ func (m *Module) body() []byte {
 	}
 	sort.Strings(keep) // the key is provider/account_id
 	for _, k := range keep {
-		out.Readings = append(out.Readings, m.readings[k])
+		r := m.readings[k]
+		r.Selected = m.cur[picked[r.Provider]] == r.AccountID && picked[r.Provider] != ""
+		out.Readings = append(out.Readings, r)
 	}
 	m.mu.Unlock()
+	if m.store != nil {
+		if s, err := m.store.Sessions(m.now().UnixMilli()-48*60*60*1000, maxSessions); err == nil {
+			out.Sessions = s
+		}
+	}
 	b, _ := json.Marshal(out)
 	return b
 }
