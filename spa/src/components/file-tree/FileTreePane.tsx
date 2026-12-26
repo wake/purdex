@@ -8,6 +8,7 @@ import {
 } from '../../lib/file-tree-memory'
 import { openFileAsBufferDirect } from '../../lib/register-modules/file-open-bootstrap'
 import { bufferKey } from '../../lib/editor-buffer-key'
+import { fsErrorText } from '../../lib/fs-error'
 import { basename, join } from '../../lib/storage-paths'
 import { Menu, type MenuEntry } from '../Menu'
 import { applyPathMutation } from '../editor/storage/storage-actions'
@@ -159,7 +160,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
     try {
       await treeCreate(hostId, sessionCode, { path, kind: d.kind })
     } catch (e) {
-      const msg = (e as { status?: number }).status === 409 ? t('file_tree.name_exists') : e instanceof Error ? e.message : String(e)
+      const msg = (e as { status?: number }).status === 409 ? t('file_tree.name_exists') : fsErrorText(e, t)
       return setDraft((x) => { x.error = msg })
     }
     updateTreeMemory(treeId, (m) => { m.draft = null; m.selected = path })
@@ -189,7 +190,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
     try {
       await treeRename(hostId, sessionCode, { from: r.path, to })
     } catch (e) {
-      const msg = (e as { status?: number }).status === 409 ? t('file_tree.name_exists') : e instanceof Error ? e.message : String(e)
+      const msg = (e as { status?: number }).status === 409 ? t('file_tree.name_exists') : fsErrorText(e, t)
       return setRenaming((x) => { x.error = msg })
     }
     applyPathMutation({ type: 'daemon', hostId }, join(rootAbs, r.path), join(rootAbs, to))
@@ -307,15 +308,15 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
                       initial: mem.renaming.name,
                       error: mem.renaming.error,
                       selectStem: true,
-                      blurCancels: 'always',
-                      onChange: (v) => updateTreeMemory(treeId, (m) => { if (m.renaming) { m.renaming.name = v; m.renaming.error = undefined } }, false),
+                      keepOnBlur: (v) => v.trim() !== '' && v !== basename(row.path),
+                      onChange: (v) => updateTreeMemory(treeId, (m) => { if (m.renaming) { m.renaming.name = v; m.renaming.error = undefined } }, mem.renaming.error !== undefined),
                       onSubmit: (v) => void submitRename(v),
                       onCancel: () => updateTreeMemory(treeId, (m) => { m.renaming = null }),
                     } : row.kind === 'draft' && mem?.draft ? {
                       initial: mem.draft.name,
                       error: mem.draft.error,
-                      blurCancels: 'empty',
-                      onChange: (v) => updateTreeMemory(treeId, (m) => { if (m.draft) { m.draft.name = v; m.draft.error = undefined } }, false),
+                      keepOnBlur: (v) => v.trim() !== '',
+                      onChange: (v) => updateTreeMemory(treeId, (m) => { if (m.draft) { m.draft.name = v; m.draft.error = undefined } }, mem.draft.error !== undefined),
                       onSubmit: (v) => void submitDraft(v),
                       onCancel: () => updateTreeMemory(treeId, (m) => { m.draft = null }),
                     } : undefined}

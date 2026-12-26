@@ -224,6 +224,40 @@ describe('FileTreePane rename', () => {
     expect(input().value).toBe('src')
   })
 
+  it('a rename being typed survives an unmount and remount, and a blur with a changed name keeps it', async () => {
+    const view = mount()
+    await startRename('b.txt')
+    type('c.txt')
+    fireEvent.blur(input())
+    expect(input().value).toBe('c.txt')
+    view.unmount()
+    mount()
+    await waitFor(() => expect(input().value).toBe('c.txt'))
+    expect(getTreeMemory('t1')?.renaming).toMatchObject({ path: 'b.txt', name: 'c.txt' })
+  })
+
+  it('a blur with the name unchanged cancels', async () => {
+    mount()
+    await startRename('b.txt')
+    fireEvent.blur(input())
+    expect(screen.queryByRole('textbox')).toBeNull()
+  })
+
+  it('typing again clears the message; another failure shows the translated error', async () => {
+    treeRename.mockRejectedValueOnce(Object.assign(new Error('exists'), { status: 409, fsCode: 'exists' }))
+    treeRename.mockRejectedValueOnce(Object.assign(new Error('raw daemon text'), { status: 403, fsCode: 'permission_denied' }))
+    mount()
+    await startRename('b.txt')
+    type('src')
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(await screen.findByText('That name already exists')).toBeTruthy()
+    type('src2')
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    await waitFor(() => expect(screen.getByRole('alert').textContent).not.toBe(''))
+    expect(screen.getByRole('alert').textContent).not.toContain('raw daemon text')
+  })
+
   it('Esc cancels without a request', async () => {
     mount()
     await startRename('b.txt')
