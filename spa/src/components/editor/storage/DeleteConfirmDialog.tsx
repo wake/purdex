@@ -20,6 +20,7 @@ export function DeleteConfirmDialog({
   paths,
   confirmLabel,
   cancelLabel,
+  initialFocus,
   onCancel,
   onConfirm,
 }: {
@@ -31,6 +32,8 @@ export function DeleteConfirmDialog({
   paths: string[]
   confirmLabel: string
   cancelLabel: string
+  /** Which button holds focus when the dialog opens; unset leaves focus where it was. */
+  initialFocus?: 'cancel'
   onCancel: () => void
   onConfirm: () => void
 }) {
@@ -59,6 +62,7 @@ export function DeleteConfirmDialog({
         <div className="flex justify-end gap-2 border-t border-border-subtle px-4 py-3">
           <button
             data-testid={`${testIdPrefix}-cancel`}
+            autoFocus={initialFocus === 'cancel'}
             onClick={onCancel}
             className="px-3 py-1 rounded-md text-xs text-text-secondary hover:bg-surface-hover"
           >

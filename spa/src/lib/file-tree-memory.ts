@@ -94,3 +94,11 @@ export function renamePathUnder(m: TreeMemory, from: string, to: string): void {
   // a listing on its way for the old path must not be written back after the rename
   for (const p of [...m.loads.keys()]) if (isPathUnder(p, from)) m.loads.delete(p)
 }
+
+/** After a delete on disk: everything the tree remembers about `path` and under it is dropped. */
+export function removePathUnder(m: TreeMemory, path: string): void {
+  for (const p of [...m.expanded]) if (isPathUnder(p, path)) m.expanded.delete(p)
+  for (const p of [...m.children.keys()]) if (isPathUnder(p, path)) m.children.delete(p)
+  for (const p of [...m.loads.keys()]) if (isPathUnder(p, path)) m.loads.delete(p)
+  if (m.selected !== null && isPathUnder(m.selected, path)) m.selected = null
+}
