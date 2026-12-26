@@ -2,6 +2,7 @@ package accounts
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/wake/purdex/internal/accounts"
+	"github.com/wake/purdex/internal/devices"
 )
 
 func waitFor(t *testing.T, ok func() bool) {
@@ -36,13 +40,11 @@ func (e *env) transcript(provider, id string) string {
 	return filepath.Join(e.data, "accounts", "codex", id, "sessions", "2026", "r.jsonl")
 }
 
-// whose reads the record as the route will answer it: 200 with provider and id, or 404.
 func (e *env) whose(sid string) (map[string]string, int) {
-	provider, id, ok := e.m.conv.lookup(sid)
-	if !ok {
-		return nil, 404
-	}
-	return map[string]string{"provider": provider, "id": id}, 200
+	rec := e.call("GET", "/api/accounts/conversation/"+sid, "", nil)
+	var out map[string]string
+	json.Unmarshal(rec.Body.Bytes(), &out)
+	return out, rec.Code
 }
 
 func TestNoteTranscript_RecordsTheAccountPerConversation(t *testing.T) {
@@ -152,6 +154,61 @@ func TestStop_WritesWhatIsQueued(t *testing.T) {
 	assert.True(t, ok)
 }
 
+func TestConversationRoute_AdminOnlyAndDeletedAccountIs404(t *testing.T) {
+	e := newEnv(t, nil)
+	id, _ := create(t, e, "claude")
+	e.tx.KillSession("login-claude-" + id)
+	e.m.NoteTranscript("cc", "s1", e.transcript("claude", id))
+	dev := e.call("GET", "/api/accounts/conversation/s1", "", func(c context.Context) context.Context {
+		return devices.WithPrincipal(devices.WithAdmin(c), devices.Principal{ID: "d_aaaaaaaaaaaa"})
+	})
+	assert.Equal(t, 403, dev.Code)
+	assert.Equal(t, 403, e.call("GET", "/api/accounts/conversation/s1", "", func(c context.Context) context.Context { return c }).Code)
+	rec := e.call("GET", "/api/accounts/conversation/s1", "", nil)
+	assert.JSONEq(t, `{"provider":"claude","id":"`+id+`"}`, rec.Body.String())
+	require.Equal(t, 204, e.call("DELETE", "/api/accounts/claude/"+id, "", nil).Code)
+	_, code := e.whose("s1")
+	assert.Equal(t, 404, code, "the record stays, the answer says the account is gone")
+}
+
+func TestChooser(t *testing.T) {
+	e := newEnv(t, nil)
+	a, _ := create(t, e, "claude")
+	b, _ := create(t, e, "claude")
+	e.loginAs("claude", a, "ua")
+	e.loginAs("claude", b, "ub")
+	var ch accounts.EnvChooser = e.m
+	dir := func(id string) string { return filepath.Join(e.data, "accounts", "claude", id) }
+	has := func(env []string, id string) bool {
+		return strings.Contains(strings.Join(env, "\n"), "CLAUDE_CONFIG_DIR="+dir(id))
+	}
+
+	require.Equal(t, 204, e.call("PUT", "/api/accounts/selection", `{"provider":"claude","id":"`+a+`"}`, nil).Code)
+	env, err := ch.EnvForAccount("claude", b)
+	require.NoError(t, err)
+	assert.True(t, has(env, b) && !has(env, a))
+	env, err = ch.EnvForAccount("claude", "default")
+	require.NoError(t, err)
+	assert.Empty(t, env, "default is chosen over the selected a")
+	for _, c := range [][2]string{{"claude", "00000000"}, {"grok", "default"}, {"codex", "0a1b2c3d"}} {
+		_, err = ch.EnvForAccount(c[0], c[1])
+		assert.ErrorIs(t, err, accounts.ErrUnavailable, c)
+	}
+	unlogged, _ := create(t, e, "claude")
+	_, err = ch.EnvForAccount("claude", unlogged)
+	assert.ErrorIs(t, err, accounts.ErrUnavailable)
+
+	assert.True(t, has(ch.EnvForConversation("none"), a), "no record: the selected account")
+	e.m.NoteTranscript("cc", "s1", e.transcript("claude", b))
+	assert.True(t, has(ch.EnvForConversation("s1"), b))
+	e.m.NoteTranscript("cc", "s1", e.transcript("claude", "default")) // b, then default: the last one
+	assert.Empty(t, ch.EnvForConversation("s1"))
+	e.m.NoteTranscript("cc", "s1", e.transcript("claude", b))
+	e.tx.KillSession("login-claude-" + b)
+	require.Equal(t, 204, e.call("DELETE", "/api/accounts/claude/"+b, "", nil).Code)
+	assert.True(t, has(ch.EnvForConversation("s1"), a), "a deleted account: the selected one")
+}
+
 func TestConversationsLeakNothing(t *testing.T) {
 	var failing atomic.Bool
 	var data string
@@ -171,7 +228,8 @@ func TestConversationsLeakNothing(t *testing.T) {
 	failing.Store(true)
 	e.m.NoteTranscript("cc", "s2", e.transcript("claude", id))
 	waitFor(t, func() bool { return strings.Contains(e.logs.String(), "not written") })
-	assert.NotContains(t, e.logs.String(), e.data)
-	assert.NotContains(t, e.logs.String(), "example.com")
-	assert.NotContains(t, e.logs.String(), fakeToken)
+	body := e.call("GET", "/api/accounts/conversation/s1", "", nil).Body.String()
+	assert.NotContains(t, body+e.logs.String(), e.data)
+	assert.NotContains(t, body+e.logs.String(), "example.com")
+	assert.NotContains(t, body+e.logs.String(), fakeToken)
 }

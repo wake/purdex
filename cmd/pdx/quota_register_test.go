@@ -33,7 +33,8 @@ func TestRegisterServeModules_AccountsAnnounced(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &info))
 	assert.Contains(t, info.Capabilities, "accounts.v1")
-	for _, p := range []string{"GET /api/accounts", "POST /api/accounts", "PUT /api/accounts/selection", "DELETE /api/accounts/{provider}/{id}"} {
+	assert.Contains(t, info.Capabilities, "accounts.session.v1")
+	for _, p := range []string{"GET /api/accounts", "POST /api/accounts", "PUT /api/accounts/selection", "DELETE /api/accounts/{provider}/{id}", "GET /api/accounts/conversation/{session_id}"} {
 		_, got := mux.Handler(requestFor(p))
 		assert.Equal(t, p, got)
 	}

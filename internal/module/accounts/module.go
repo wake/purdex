@@ -63,6 +63,7 @@ func (m *Module) Init(c *core.Core) error {
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.ready = true
 	c.Registry.Register(accounts.EnvKey, m.store)
+	c.Registry.Register(accounts.ChooserKey, m)
 	if conv, err := openConversations(filepath.Join(dataDir, "accounts", "conversations.db")); err != nil {
 		log.Printf("[accounts] conversations are not recorded: %v", err)
 	} else {
@@ -99,6 +100,7 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/accounts", m.handleList)
 	mux.HandleFunc("POST /api/accounts", m.handleCreate)
 	mux.HandleFunc("PUT /api/accounts/selection", m.handleSelect)
+	mux.HandleFunc("GET /api/accounts/conversation/{session_id}", m.handleConversation)
 	mux.HandleFunc("DELETE /api/accounts/{provider}/{id}", m.handleDelete)
 }
 

@@ -8,8 +8,11 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strings"
 	"time"
 
+	"github.com/wake/purdex/internal/accounts"
+	"github.com/wake/purdex/internal/devices"
 	"github.com/wake/purdex/internal/tmux"
 )
 
@@ -118,6 +121,41 @@ type createRequest struct {
 	Name string `json:"name"`
 	Cwd  string `json:"cwd"`
 	Mode string `json:"mode"`
+	// Account is "<provider>/<id>" (admin token only); Conversation is a session id whose last account is restored.
+	Account      string `json:"account"`
+	Conversation string `json:"conversation"`
+}
+
+// chooseEnv is the env a create asks for by account or conversation; ok false means the reply is already written.
+func (m *SessionModule) chooseEnv(w http.ResponseWriter, r *http.Request, req createRequest) (env []string, chosen, ok bool) {
+	if req.Account == "" && req.Conversation == "" {
+		return nil, false, true
+	}
+	var ch accounts.EnvChooser
+	if m.core != nil {
+		svc, _ := m.core.Registry.Get(accounts.ChooserKey)
+		ch, _ = svc.(accounts.EnvChooser)
+	}
+	if req.Account != "" {
+		if _, device := devices.PrincipalFrom(r.Context()); device || !devices.IsAdmin(r.Context()) {
+			http.Error(w, "admin only", http.StatusForbidden)
+			return nil, false, false
+		}
+		provider, id, _ := strings.Cut(req.Account, "/")
+		var err error
+		if ch != nil {
+			env, err = ch.EnvForAccount(provider, id)
+		}
+		if ch == nil || err != nil {
+			http.Error(w, "account not available", http.StatusConflict)
+			return nil, false, false
+		}
+		return env, true, true
+	}
+	if ch == nil {
+		return nil, false, true
+	}
+	return ch.EnvForConversation(req.Conversation), true, true
 }
 
 func (m *SessionModule) handleCreate(w http.ResponseWriter, r *http.Request) {
@@ -143,7 +181,17 @@ func (m *SessionModule) handleCreate(w http.ResponseWriter, r *http.Request) {
 	// critical section live in CreateSession (shared with the nex module);
 	// this handler only maps its stages onto the HTTP codes and texts the
 	// SPA has always seen.
-	info, err := m.CreateSessionContext(r.Context(), req.Name, req.Cwd)
+	env, chosen, ok := m.chooseEnv(w, r, req)
+	if !ok {
+		return
+	}
+	var info *SessionInfo
+	var err error
+	if chosen {
+		info, err = m.createSession(r.Context(), req.Name, req.Cwd, nil, env, true)
+	} else {
+		info, err = m.CreateSessionContext(r.Context(), req.Name, req.Cwd)
+	}
 	if err != nil {
 		var ce *CreateError
 		if !errors.As(err, &ce) {

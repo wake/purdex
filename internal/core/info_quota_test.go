@@ -31,3 +31,16 @@ func TestHandleInfo_QuotaCapabilityFollowsReadiness(t *testing.T) {
 	broken := &quotaStub{stubModule{name: "quota"}, map[string]any{"ready": false, "init_error": "open quota db: cannot create the file"}}
 	assert.NotContains(t, infoOf(t, build(broken))["capabilities"], "quota.v1")
 }
+
+// accounts.session.v1 comes with accounts.v1 and goes with it.
+func TestHandleInfo_AccountsSessionCapabilityFollowsReadiness(t *testing.T) {
+	build := func(stub *quotaStub) *Core {
+		c := devicesCore(nil)
+		c.AddModule(stub)
+		return c
+	}
+	ready := &quotaStub{stubModule{name: "accounts"}, map[string]any{"ready": true}}
+	assert.Contains(t, infoOf(t, build(ready))["capabilities"], "accounts.session.v1")
+	off := &quotaStub{stubModule{name: "accounts"}, map[string]any{"ready": false}}
+	assert.NotContains(t, infoOf(t, build(off))["capabilities"], "accounts.session.v1")
+}
