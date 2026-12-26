@@ -18,7 +18,7 @@ spec：`docs/specs/2026-12-21-quota-and-accounts-spec.md` §6、§7「設定頁�
   - 點未選取、已登入的列＝`PUT /api/accounts/selection`。未登入的列不可點，主文字改成「未登入」（淡色），同列有「刪除」。
   - 非 default 的列在 hover 時出現刪除鈕（垃圾桶圖示）；按下 `window.confirm`，刪除。`409 in_use` 時在該列下方顯示「還有 N 個終端機在用這個帳號」，不刪。
 - 每組最後一列「＋ 新增帳號」：`POST /api/accounts {provider}` → 回 `session.code` → `useSessionStore.getState().fetchHost(hostId)` 後用 code 找到 Session → `openSessionTab(hostId, session)`，分頁就是登入畫面。找不到（列表還沒更新）就再 fetch 一次，仍找不到就在該列顯示「登入分頁已建立，請到主機的 session 清單打開」。
-- 重複帳號：`accounts.changed` 的 value 帶 `duplicate_of` 時，在那一組顯示一次「這個帳號已經有了」，指出是哪一列（用列的 email 或「系統預設」），幾秒後不消失，直到下一次操作。
+- 重複帳號：`accounts.changed` 的 value 帶 `duplicate_of` 時，在那一組顯示「這個帳號已經有了」，文字不帶帳號名稱或 email；被重複的那一列（`duplicate_of` 指的那一個）加上記號（`data-duplicate`、accent 虛線邊框），看得出是哪一列。提示只放記憶體（不 persist、不進 localStorage），切分頁回來還在，直到同一組的下一個操作才清掉（2026-12-26 lead 定）。
 
 ## API（#4119 定的形狀，只限 admin token）
 
