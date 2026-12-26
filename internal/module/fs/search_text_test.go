@@ -345,3 +345,21 @@ func TestTextSearchHandler_DeadlineInSessionLookupKeepsTheErrorCode(t *testing.T
 	assert.Equal(t, http.StatusBadRequest, w.Code, "nothing was searched, so there is no partial answer: %s", w.Body.String())
 	assert.Contains(t, w.Body.String(), "session lookup failed")
 }
+
+// A hit count equal to the cap may have more behind it, so it is reported as possibly incomplete.
+func TestSearch_ExactlyMaxResultsIsTruncated(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, m *FsModule) {
+		root := t.TempDir()
+		for _, n := range []string{"a.txt", "b.txt", "c.txt"} {
+			writeFile(t, root, n, "hit\n")
+		}
+		fs, trunc := m.searchFiles(t.Context(), textSearch{root: root, max: 3})
+		assert.Len(t, fs, 3)
+		assert.True(t, trunc, "files")
+		ms, trunc := m.searchContent(t.Context(), textSearch{root: root, query: "hit", max: 3})
+		assert.Len(t, ms, 3)
+		assert.True(t, trunc, "content")
+		_, trunc = m.searchFiles(t.Context(), textSearch{root: root, max: 4})
+		assert.False(t, trunc)
+	})
+}

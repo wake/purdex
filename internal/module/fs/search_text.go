@@ -198,11 +198,8 @@ func runRg(ctx context.Context, rg string, s textSearch, args []string, onLine f
 func rgFiles(ctx context.Context, rg string, s textSearch) ([]string, bool, error) {
 	out := []string{}
 	trunc, err := runRg(ctx, rg, s, s.rgArgs("--files"), func(l []byte) bool {
-		if len(out) >= s.max {
-			return false
-		}
 		out = append(out, string(l))
-		return true
+		return len(out) < s.max
 	})
 	return out, trunc, err
 }
@@ -230,13 +227,10 @@ func rgContent(ctx context.Context, rg string, s textSearch) ([]contentMatch, bo
 			len(ev.Data.Lines.Text) > maxContentLine {
 			return true
 		}
-		if len(out) >= s.max {
-			return false
-		}
 		line := strings.TrimRight(ev.Data.Lines.Text, "\r\n")
 		idx := min(ev.Data.Submatches[0].Start, len(line))
 		out = append(out, contentMatch{Path: ev.Data.Path.Text, Line: ev.Data.LineNumber, Column: utf16Column(line, idx), Preview: preview(line, idx)})
-		return true
+		return len(out) < s.max
 	})
 	return out, trunc, err
 }
@@ -285,12 +279,9 @@ func goFiles(ctx context.Context, s textSearch) ([]string, bool) {
 	out := []string{}
 	trunc := false
 	cut := walkFiles(ctx, s, func(_, rel string) bool {
-		if len(out) >= s.max {
-			trunc = true
-			return false
-		}
 		out = append(out, rel)
-		return true
+		trunc = len(out) >= s.max
+		return !trunc
 	})
 	return out, trunc || cut
 }
@@ -375,11 +366,11 @@ func goContent(ctx context.Context, s textSearch) ([]contentMatch, bool) {
 			if idx > len(line) {
 				idx = len(line)
 			}
+			out = append(out, contentMatch{Path: rel, Line: n, Column: utf16Column(line, idx), Preview: preview(line, idx)})
 			if len(out) >= s.max {
 				trunc = true
 				return false
 			}
-			out = append(out, contentMatch{Path: rel, Line: n, Column: utf16Column(line, idx), Preview: preview(line, idx)})
 		}
 	})
 	return out, trunc || cut
