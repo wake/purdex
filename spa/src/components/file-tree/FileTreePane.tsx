@@ -5,7 +5,7 @@ import type { PaneRendererProps } from '../../lib/module-registry'
 import { treeList, TreeUnsupportedError } from '../../lib/fs-tree-api'
 import { sortEntries } from '../../lib/file-tree-sort'
 import {
-  forgetTreeMemory, getTreeMemory, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, type TreeLevel,
+  forgetTreeMemory, getTreeMemory, treeBinding, treeMemoryBelongs, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, type TreeLevel,
 } from '../../lib/file-tree-memory'
 import { openFileAsBufferDirect } from '../../lib/register-modules/file-open-bootstrap'
 import { basename, join } from '../../lib/storage-paths'
@@ -31,11 +31,11 @@ export function FileTreePane({ pane }: PaneRendererProps) {
   const t = useI18nStore((s) => s.t)
   const showHidden = useFileTreePrefsStore((s) => s.showHidden)
   useSyncExternalStore(subscribeTreeMemory, getTreeMemoryVersion)
-  const binding = `${hostId}\n${sessionCode}`
+  const binding = treeBinding(hostId, sessionCode)
   // Memory of another binding is not drawn: between this render and the effect that resets it, its rows must not be
   // clickable (they would open the old root's paths on the new host).
   const raw = getTreeMemory(treeId)
-  const mem = raw?.binding === binding ? raw : undefined
+  const mem = treeMemoryBelongs(raw, hostId, sessionCode) ? raw : undefined
   const scrollRef = useRef<HTMLDivElement>(null)
 
   const load = useCallback(async (path: string) => {
@@ -65,7 +65,7 @@ export function FileTreePane({ pane }: PaneRendererProps) {
   // another tree while this one was unmounted) are all listed again.
   useEffect(() => {
     let m = getTreeMemory(treeId)
-    if (m && m.binding !== binding) {
+    if (m && !treeMemoryBelongs(m, hostId, sessionCode)) {
       forgetTreeMemory(treeId)
       m = undefined
     }
