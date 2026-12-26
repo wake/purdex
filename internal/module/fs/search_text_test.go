@@ -1,6 +1,7 @@
 package fs
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"net/http"
@@ -142,4 +143,102 @@ func mustGI(t *testing.T, root string, respect bool) *gitignore.GitIgnore {
 	gi, err := rootGitignore(root, respect)
 	require.NoError(t, err)
 	return gi
+}
+
+func contentFixture(t *testing.T) string {
+	root := t.TempDir()
+	writeFile(t, root, "zh.txt", "第一行\n中文abc\n")
+	writeFile(t, root, "emoji.txt", "😀abc\n")
+	writeFile(t, root, "case.txt", "Hello World\n")
+	writeFile(t, root, "dash.txt", "use -e flag\nrun --files now\n")
+	writeFile(t, root, "twice.txt", "foo and foo again\n")
+	writeFile(t, root, "bin.dat", "needle\x00binary")
+	writeFile(t, root, "big.txt", "needle\n"+strings.Repeat("x", 2<<20))
+	writeFile(t, root, "long.txt", strings.Repeat("a", 2999)+"needle"+strings.Repeat("b", 2000)+"\n")
+	writeFile(t, root, "huge.txt", "needle"+strings.Repeat("y", 1<<20)+"\nneedle ok\n")
+	writeFile(t, root, "node_modules/n.js", "needle\n")
+	return root
+}
+
+func findContent(ms []contentMatch, path string) *contentMatch {
+	for i := range ms {
+		if ms[i].Path == path {
+			return &ms[i]
+		}
+	}
+	return nil
+}
+
+func TestSearchContent(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, m *FsModule) {
+		root := contentFixture(t)
+		run := func(q string, cs bool, max int) ([]contentMatch, bool) {
+			return m.searchContent(t.Context(), textSearch{root: root, query: q, caseSensitive: cs, max: max})
+		}
+
+		ms, _ := run("abc", false, 100)
+		zh := findContent(ms, "zh.txt")
+		require.NotNil(t, zh)
+		assert.Equal(t, contentMatch{Path: "zh.txt", Line: 2, Column: 3, Preview: "中文abc"}, *zh)
+		assert.Equal(t, 3, findContent(ms, "emoji.txt").Column, "emoji is two UTF-16 units")
+
+		ms, _ = run("hello", false, 100)
+		assert.NotNil(t, findContent(ms, "case.txt"))
+		ms, _ = run("hello", true, 100)
+		assert.Nil(t, findContent(ms, "case.txt"))
+		ms, _ = run("Hello", true, 100)
+		assert.NotNil(t, findContent(ms, "case.txt"))
+
+		ms, _ = run("-e", false, 100)
+		d := findContent(ms, "dash.txt")
+		require.NotNil(t, d)
+		assert.Equal(t, 1, d.Line)
+		assert.Equal(t, 5, d.Column)
+		ms, _ = run("--files", false, 100)
+		d = findContent(ms, "dash.txt")
+		require.NotNil(t, d)
+		assert.Equal(t, 2, d.Line)
+
+		ms, _ = run("foo", false, 100)
+		n := 0
+		for _, x := range ms {
+			if x.Path == "twice.txt" {
+				n++
+			}
+		}
+		assert.Equal(t, 1, n, "one hit per line")
+
+		ms, _ = run("needle", false, 100)
+		assert.Nil(t, findContent(ms, "bin.dat"))
+		assert.Nil(t, findContent(ms, "big.txt"))
+		assert.Nil(t, findContent(ms, "node_modules/n.js"))
+		l := findContent(ms, "long.txt")
+		require.NotNil(t, l)
+		assert.Equal(t, 3000, l.Column)
+		assert.Contains(t, l.Preview, "needle")
+		assert.LessOrEqual(t, len([]rune(l.Preview)), 240)
+		// A line over 1 MiB only fits in a file over 1 MiB, which both engines skip whole.
+		assert.Nil(t, findContent(ms, "huge.txt"))
+
+		ms, trunc := run("a", false, 2)
+		assert.Len(t, ms, 2)
+		assert.True(t, trunc)
+	})
+}
+
+func TestReadLine_DropsOverLongLineAndKeepsGoing(t *testing.T) {
+	br := bufio.NewReaderSize(strings.NewReader("ab\n"+strings.Repeat("x", 200)+"\ncd\r\nlast"), 16)
+	var got []string
+	for {
+		b, long, err := readLine(br, 100)
+		if err != nil {
+			break
+		}
+		if long {
+			got = append(got, "<long>")
+			continue
+		}
+		got = append(got, string(b))
+	}
+	assert.Equal(t, []string{"ab", "<long>", "cd", "last"}, got)
 }

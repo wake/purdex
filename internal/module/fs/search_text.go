@@ -6,12 +6,18 @@
 package fs
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	gitignore "github.com/sabhiram/go-gitignore"
 )
@@ -23,6 +29,12 @@ const (
 	contentHardMax    = 1000
 	maxQueryBytes     = 256
 	textSearchTimeout = 10 * time.Second
+
+	maxContentFile = 1 << 20 // bigger files are skipped
+	maxContentLine = 1 << 20 // longer lines are skipped whole, never cut: a cut line would answer differently per engine
+	binarySniff    = 8 << 10
+	previewBefore  = 60
+	previewMax     = 240
 )
 
 type contentMatch struct {
@@ -109,7 +121,7 @@ func (m *FsModule) searchFiles(ctx context.Context, s textSearch) ([]string, boo
 }
 
 func (m *FsModule) searchContent(ctx context.Context, s textSearch) ([]contentMatch, bool) {
-	return []contentMatch{}, false
+	return goContent(ctx, s)
 }
 
 var mandatoryDirSet = func() map[string]struct{} {
@@ -162,6 +174,96 @@ func goFiles(ctx context.Context, s textSearch) ([]string, bool) {
 		}
 		out = append(out, rel)
 		return true
+	})
+	return out, trunc || cut
+}
+
+// readLine returns the next line without its terminator; tooLong lines are consumed to their end and returned empty.
+func readLine(br *bufio.Reader, limit int) (line []byte, tooLong bool, err error) {
+	for {
+		frag, more, e := br.ReadLine()
+		if e != nil {
+			return nil, false, e
+		}
+		if !tooLong && len(line)+len(frag) > limit {
+			tooLong, line = true, nil
+		}
+		if !tooLong {
+			line = append(line, frag...)
+		}
+		if !more {
+			return line, tooLong, nil
+		}
+	}
+}
+
+// utf16Column is the 1-based Monaco column of byte offset idx in line.
+func utf16Column(line string, idx int) int {
+	n := 0
+	for _, r := range line[:idx] {
+		n += len(utf16.Encode([]rune{r}))
+	}
+	return n + 1
+}
+
+// preview is the line from up to previewBefore characters ahead of the hit, at most previewMax characters.
+func preview(line string, idx int) string {
+	rs := []rune(line)
+	hit := utf8.RuneCountInString(line[:idx])
+	start := max(0, hit-previewBefore)
+	return string(rs[start:min(len(rs), start+previewMax)])
+}
+
+func goContent(ctx context.Context, s textSearch) ([]contentMatch, bool) {
+	out := []contentMatch{}
+	trunc := false
+	needle := s.query
+	if !s.caseSensitive {
+		needle = strings.ToLower(needle) // shortcut: letters whose lower case changes byte length may differ from rg's folding
+	}
+	cut := walkFiles(ctx, s, func(abs, rel string) bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		fi, err := os.Lstat(abs)
+		if err != nil || fi.Size() > maxContentFile {
+			return true
+		}
+		f, err := os.Open(abs)
+		if err != nil {
+			return true
+		}
+		defer f.Close()
+		br := bufio.NewReaderSize(f, 64<<10)
+		if head, _ := br.Peek(binarySniff); bytes.IndexByte(head, 0) >= 0 {
+			return true
+		}
+		for n := 1; ; n++ {
+			b, long, err := readLine(br, maxContentLine)
+			if err != nil && (err != io.EOF || len(b) == 0) {
+				return true
+			}
+			if long {
+				continue
+			}
+			line := string(b)
+			hay := line
+			if !s.caseSensitive {
+				hay = strings.ToLower(line)
+			}
+			idx := strings.Index(hay, needle)
+			if idx < 0 {
+				continue
+			}
+			if idx > len(line) {
+				idx = len(line)
+			}
+			if len(out) >= s.max {
+				trunc = true
+				return false
+			}
+			out = append(out, contentMatch{Path: rel, Line: n, Column: utf16Column(line, idx), Preview: preview(line, idx)})
+		}
 	})
 	return out, trunc || cut
 }
