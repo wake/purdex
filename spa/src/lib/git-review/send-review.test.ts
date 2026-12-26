@@ -245,6 +245,20 @@ describe('two windows sending at once', () => {
     expect(sentAtInStorage(a)).toBe(9)
   })
 
+  it('holds the cross-window lock until its message is answered: nothing of another window goes out in between', async () => {
+    comments(1)
+    bind()
+    const locks = new FakeLockManager()
+    vi.stubGlobal('navigator', navigatorWithLocks(locks))
+    const p = start()
+    await flush()
+    expect(calls).toHaveLength(1)
+    expect(locks.isHeld(`purdex-review-send:${SID}`)).toBe(true) // the message is out and not yet answered
+    calls[0].answer(ok)
+    await p
+    expect(locks.isHeld(`purdex-review-send:${SID}`)).toBe(false)
+  })
+
   it('a lock never granted: nothing is sent, and it says busy', async () => {
     comments(1)
     bind()

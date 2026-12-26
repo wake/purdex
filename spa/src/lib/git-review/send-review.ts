@@ -39,13 +39,18 @@ export function useReviewSend(sessionId: string): Snapshot {
   return useSyncExternalStore(subscribeReviewSend, () => snaps.get(sessionId) ?? NONE)
 }
 
-/** One send of a conversation at a time: marks it running, hands `body` a way to leave a note, and always lets go at the end. */
+/**
+ * One send of a conversation at a time, in this window (`running`) and in every window (the named lock, held until the last message is
+ * answered: a send that let go of it between its check and its answer would let another window's messages in between). A lock that is
+ * not granted leaves "busy" and sends nothing. Hands `body` a way to leave a note, and always lets go at the end.
+ */
 async function runSend(paneKey: string, sessionId: string, body: (stop: (o: SendOutcome) => void) => Promise<void>): Promise<void> {
   running.set(sessionId, paneKey)
   notes.delete(sessionId)
   publish(sessionId)
+  const stop = (outcome: SendOutcome): void => { notes.set(sessionId, { outcome }) }
   try {
-    await body((outcome) => { notes.set(sessionId, { outcome }) })
+    await withNamedLock<Promise<void>>(lockName(sessionId), () => body(stop), async () => stop({ kind: 'busy' }))
   } finally {
     running.delete(sessionId)
     publish(sessionId)
@@ -86,19 +91,14 @@ export async function sendReview({ paneKey, hostId, sessionId, lineOf }: SendRev
     const batches = buildBatches(todo.map((c) => ({ id: c.id, path: c.path, line: lineOf(c), lineText: c.lineText, body: c.body })))
     for (const batch of batches) {
       const at = Date.now()
-      // The check and the mark are one step for every window: two that press at once cannot both take a comment.
-      const claim = await withNamedLock<'mine' | 'changed' | SendOutcome>(lockName(sessionId), () => {
-        const now = new Map(read().map((c) => [c.id, c]))
-        // changed, deleted, opened for editing, or sent by another window since the batches were made: what is left stays unsent
-        if (batch.ids.some((id) => { const c = now.get(id); return !c || !pending(c) || c.body !== bodyOf.get(id) })) return 'changed'
-        try { store.getState().markSent(sessionId, batch.ids, at) } catch { // storage is full: without the mark it could be sent twice
-          read()
-          return { kind: 'rejected', status: 0, code: 'storage' }
-        }
-        return 'mine'
-      }, () => ({ kind: 'busy' }))
-      if (claim === 'changed') return
-      if (claim !== 'mine') return stop(claim)
+      // The check and the mark are one step for every window (the send holds the lock): two that press at once cannot both take a comment.
+      const now = new Map(read().map((c) => [c.id, c]))
+      // changed, deleted, opened for editing, or sent by another window since the batches were made: what is left stays unsent
+      if (batch.ids.some((id) => { const c = now.get(id); return !c || !pending(c) || c.body !== bodyOf.get(id) })) return
+      try { store.getState().markSent(sessionId, batch.ids, at) } catch { // storage is full: without the mark it could be sent twice
+        read()
+        return stop({ kind: 'rejected', status: 0, code: 'storage' })
+      }
       // The key names the conversation, and a pane that moves on to another one drops it.
       const outcome = await submitText(key, batch.text)
       if (!outcome) { store.getState().unmarkSent(sessionId, batch.ids, at); return }
@@ -113,22 +113,18 @@ export async function sendReview({ paneKey, hostId, sessionId, lineOf }: SendRev
 export interface SendFeedbackArgs { paneKey: string; hostId: string; sessionId: string; texts: string[] }
 
 /**
- * Sends the PR feedback messages. Every press is the user's own and nothing is written down, so there is no mark to claim; the lock
- * is held for the whole send instead: two windows that press at once cannot both send, the later one is told it is busy.
+ * Sends the PR feedback messages. Every press is the user's own and nothing is written down, so there is no mark to claim: the send's
+ * lock alone keeps two windows that press at once from both sending.
  */
 export async function sendFeedback({ paneKey, hostId, sessionId, texts }: SendFeedbackArgs): Promise<void> {
   if (running.has(sessionId) || texts.length === 0) return
   const key = draftKey(paneKey, hostId, sessionId)
   await runSend(paneKey, sessionId, async (stop) => {
-    const end = await withNamedLock<Promise<SendOutcome | null>>(lockName(sessionId), async () => {
-      if (!adapterOf(key)) return { kind: 'rejected', status: 0, code: 'unbound' }
-      for (const text of texts) {
-        const outcome = await submitText(key, text)
-        if (!outcome) return null
-        if (outcome.kind !== 'accepted' && outcome.kind !== 'handed') return outcome
-      }
-      return null
-    }, () => Promise.resolve({ kind: 'busy' }))
-    if (end) stop(end)
+    if (!adapterOf(key)) return stop({ kind: 'rejected', status: 0, code: 'unbound' })
+    for (const text of texts) {
+      const outcome = await submitText(key, text)
+      if (!outcome) return
+      if (outcome.kind !== 'accepted' && outcome.kind !== 'handed') return stop(outcome)
+    }
   })
 }
