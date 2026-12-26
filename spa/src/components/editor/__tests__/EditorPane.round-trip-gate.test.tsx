@@ -42,11 +42,11 @@ vi.mock('../TiptapEditor', async () => ({
   TiptapEditor: (await import('./editor-pane-mocks')).TiptapEditorStub,
 }))
 
-function openMarkdownPane(paneId: string, filePath: string, content = '# hi') {
+function openMarkdownPane(paneId: string, filePath: string, content = '# hi', encoding: 'utf8' | 'utf8-bom' = 'utf8') {
   const pane = createPane(filePath, paneId)
   getFsBackendMock.mockReturnValue(createBackend())
   useEditorStore.getState().openBuffer(getBufferKey(filePath), content, {
-    language: 'markdown', languageSource: 'manual', eol: 'lf', encoding: 'utf8',
+    language: 'markdown', languageSource: 'manual', eol: 'lf', encoding,
   })
   useEditorStore.getState().attachPane(paneId, getBufferKey(filePath))
   return pane
@@ -139,5 +139,12 @@ describe('EditorPane round-trip gate', () => {
     expect(screen.queryByTestId('tiptap-editor')).toBeNull()
     expect(screen.getByTestId('editor-raw-reason').textContent).toMatch(/600 KB/)
     expect(assessSpy).not.toHaveBeenCalled()
+  })
+
+  it('counts the BOM a utf8-bom file writes back: text 3 bytes under the limit still opens raw', async () => {
+    const pane = openMarkdownPane('pane-memo-bom', '/notes/bom.md', 'a'.repeat(600 * 1024 - 2), 'utf8-bom')
+    renderEditorPane(pane, true)
+    await waitFor(() => screen.getByTestId('monaco-wrapper'))
+    expect(screen.getByTestId('editor-raw-reason').textContent).toMatch(/600 KB/)
   })
 })
