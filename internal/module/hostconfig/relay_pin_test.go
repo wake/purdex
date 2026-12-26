@@ -70,3 +70,39 @@ func TestRelayPin_PutValidationUnchanged(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, serve(m, http.MethodPut, "/api/hostconfig/relay", body).Code, body)
 	}
 }
+
+// The quota rule is retired the same way; validation stays so an older App's PUT still lands.
+func TestRelayPin_QuotaRuleReadsOffAndStoresOff(t *testing.T) {
+	m := newTestModule(t)
+	putRow(t, m, KeyRelayQuota, `{"rule":true}`)
+	on, err := m.RelayQuotaRule()
+	require.NoError(t, err)
+	assert.False(t, on)
+
+	rr := serve(m, http.MethodGet, "/api/hostconfig", "")
+	assert.Contains(t, rr.Body.String(), `"relayQuota":{"items":{"rule":false}`)
+
+	rr = serve(m, http.MethodPut, "/api/hostconfig/relay_quota", `{"items":{"rule":true},"baseRevision":1}`)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	assert.Contains(t, rr.Body.String(), `"rule":false`)
+	e, err := m.store.Get(KeyRelayQuota)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"rule":false}`, string(e.Value))
+
+	for _, body := range []string{`{"items":{"rule":"x"},"baseRevision":2}`, `{"items":{},"baseRevision":2}`} {
+		assert.Equal(t, http.StatusBadRequest, serve(m, http.MethodPut, "/api/hostconfig/relay_quota", body).Code, body)
+	}
+
+	putRow2Key(t, m, KeyRelayQuota, `{"rule":"x"}`)
+	_, err = m.RelayQuotaRule()
+	assert.Error(t, err, "a bad stored value still errors")
+}
+
+func putRow2Key(t *testing.T, m *Module, key, value string) {
+	t.Helper()
+	e, err := m.store.Get(key)
+	require.NoError(t, err)
+	_, stored, err := m.store.Put(key, e.Revision, raw(value))
+	require.NoError(t, err)
+	require.True(t, stored)
+}
