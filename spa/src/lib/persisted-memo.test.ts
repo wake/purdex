@@ -66,4 +66,37 @@ describe('persistedMemo', () => {
     expect(raw('a:only-stored')).toBeNull()
     expect(raw('a-b:k')).not.toBeNull()
   })
+
+  describe('another window (the storage event)', () => {
+    const ev = (key: string | null) => window.dispatchEvent(new StorageEvent('storage', { key, newValue: null, storageArea: localStorage }))
+
+    it('a delete made elsewhere drops the cached value', () => {
+      const m = persistedMemo('a', isString)
+      m.set('k', 'a')
+      localStorage.removeItem('a:k'); ev('a:k')
+      expect(m.get('k')).toBeUndefined()
+      expect(m.keys()).not.toContain('k')
+    })
+
+    it('a change made elsewhere is read on the next get', () => {
+      const m = persistedMemo('a', isString)
+      m.set('k', 'a')
+      localStorage.setItem('a:k', JSON.stringify({ v: 'b', at: Date.now() })); ev('a:k')
+      expect(m.get('k')).toBe('b')
+    })
+
+    it('an event for another name does not touch the cache', () => {
+      const m = persistedMemo('a', isString)
+      m.set('k', 'a')
+      localStorage.removeItem('a:k'); ev('a-b:k'); ev('other')
+      expect(m.get('k')).toBe('a')
+    })
+
+    it('a whole-storage clear (key null) rereads storage', () => {
+      const m = persistedMemo('a', isString)
+      m.set('k', 'a')
+      localStorage.clear(); ev(null)
+      expect(m.get('k')).toBeUndefined()
+    })
+  })
 })

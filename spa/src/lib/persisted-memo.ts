@@ -1,5 +1,6 @@
 // spa/src/lib/persisted-memo.ts — a Map kept in memory with a localStorage shadow, one item per key (`<name>:<key>` = {"v","at"}),
 // so two windows writing different keys never overwrite each other. Reads stay synchronous (a `useState` initializer can use them).
+// Another window's write or delete invalidates the cached value (the `storage` event).
 
 export const PERSISTED_MEMO_KEEP_MS = 30 * 86_400_000
 
@@ -38,6 +39,14 @@ export function persistedMemo<T>(name: string, valid: (v: unknown) => v is T, to
 
   const cutoff = Date.now() - PERSISTED_MEMO_KEEP_MS
   for (const key of storedKeys(name)) { const e = readStored(key); if (!e || e.at < cutoff) drop(key) }
+
+  try {
+    window.addEventListener('storage', (e) => {
+      if (e.storageArea !== localStorage) return
+      if (e.key === null) mem.clear()
+      else if (e.key.startsWith(`${name}:`)) mem.delete(e.key.slice(name.length + 1))
+    })
+  } catch { /* no window */ }
 
   return {
     get(key) {
