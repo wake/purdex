@@ -34,7 +34,7 @@ interface Props {
 export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: Props) {
   const t = useI18nStore((s) => s.t)
   const showHidden = useFileTreePrefsStore((s) => s.showHidden)
-  useSyncExternalStore(subscribeTreeMemory, getTreeMemoryVersion)
+  useSyncExternalStore(subscribeTreeMemory, getTreeMemoryVersion, getTreeMemoryVersion)
   const binding = treeBinding(hostId, sessionCode)
   // Memory of another binding is not drawn: between this render and the effect that resets it, its rows must not be
   // clickable (they would open the old root's paths on the new host).

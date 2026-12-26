@@ -9,7 +9,8 @@ vi.mock('../../lib/resolve-pane-workspace', () => ({ resolveWorkspaceId: () => '
 
 import { TreeUnsupportedError } from '../../lib/fs-tree-api'
 import { FileTreePane } from './FileTreePane'
-import { clearAllTreeMemory, getTreeMemory } from '../../lib/file-tree-memory'
+import { renderToString } from 'react-dom/server'
+import { clearAllTreeMemory, getTreeMemory, treeBinding, updateTreeMemory } from '../../lib/file-tree-memory'
 import { useFileTreePrefsStore } from '../../stores/useFileTreePrefsStore'
 
 const e = (name: string, isDir = false): TreeEntry => ({ name, isDir, isSymlink: false, size: 3, mtime: 0 })
@@ -126,6 +127,17 @@ describe('FileTreePane', () => {
     view.rerender(<FileTreePane {...base} sessionCode="s2" />)
     await waitFor(() => expect(names()).toEqual(['b']))
     expect(treeList).toHaveBeenLastCalledWith('h1', 's2', '', false)
+  })
+
+  it('does not draw a memory of another host even before the effect that resets it runs', () => {
+    // renderToString runs no effects: what it returns is exactly the first render
+    updateTreeMemory('t1', (m) => {
+      m.binding = treeBinding('h-old', 's1')
+      m.rootAbs = '/old'
+      m.children.set('', { entries: [e('stale.txt')], truncated: false })
+    })
+    const html = renderToString(<FileTreePane {...base} />)
+    expect(html).not.toContain('stale.txt')
   })
 
   it('points aria-activedescendant at the selected row', async () => {
