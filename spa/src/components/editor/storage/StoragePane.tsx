@@ -49,7 +49,7 @@ import { computeMoveFromDragEnd } from './storage-dnd'
  * NOT guess the active workspace (R2-2): `openInAppFile` refuses a null id
  * rather than land the tab in the wrong place.
  */
-export function resolveWorkspaceId(paneId: string): string | null {
+function resolveWorkspaceId(paneId: string): string | null {
   const wsState = useWorkspaceStore.getState()
   const { tabs } = useTabStore.getState()
   for (const [tabId, tab] of Object.entries(tabs)) {

@@ -11,7 +11,7 @@ import { openFileAsBufferDirect } from '../../lib/register-modules/file-open-boo
 import { basename, join } from '../../lib/storage-paths'
 import { useFileTreePrefsStore } from '../../stores/useFileTreePrefsStore'
 import { useI18nStore } from '../../stores/useI18nStore'
-import { resolveWorkspaceId } from '../editor/storage/StoragePane'
+import { resolveWorkspaceId } from '../../lib/resolve-pane-workspace'
 import { FILE_TREE_ROW_HEIGHT, FileTreeRow, type FileTreeRowData } from './FileTreeRow'
 
 /** Local until 3b2 moves it into `PaneContent`. `treeId` keys the memory and travels with the pane. */

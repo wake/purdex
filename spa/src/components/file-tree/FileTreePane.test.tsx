@@ -6,7 +6,7 @@ import type { TreeEntry, TreeListResult } from '../../lib/fs-tree-api'
 const { treeList, openFile } = vi.hoisted(() => ({ treeList: vi.fn(), openFile: vi.fn() }))
 vi.mock('../../lib/fs-tree-api', async (orig) => ({ ...(await orig<typeof import('../../lib/fs-tree-api')>()), treeList }))
 vi.mock('../../lib/register-modules/file-open-bootstrap', () => ({ openFileAsBufferDirect: openFile }))
-vi.mock('../editor/storage/StoragePane', () => ({ resolveWorkspaceId: () => 'ws1' }))
+vi.mock('../../lib/resolve-pane-workspace', () => ({ resolveWorkspaceId: () => 'ws1' }))
 
 import { TreeUnsupportedError } from '../../lib/fs-tree-api'
 import { FileTreePane, type FileTreeContent } from './FileTreePane'
