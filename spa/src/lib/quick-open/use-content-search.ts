@@ -13,7 +13,8 @@ export const CONTENT_CAP = 200
  */
 export function useContentSearch(hostId: string, sessionCode: string, enabled: boolean, query: string, caseSensitive: boolean) {
   const key = filesCacheKey(hostId, sessionCode)
-  const [result, setResult] = useState(() => contentMemory.get(key)?.result)
+  // The answer is kept with the query it answers; `result` below is only given out while that still matches.
+  const [answer, setAnswer] = useState(() => contentMemory.get(key))
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -23,17 +24,23 @@ export function useContentSearch(hostId: string, sessionCode: string, enabled: b
     const prev = contentMemory.get(key)
     const answers = prev?.result && prev.query === query && prev.caseSensitive === caseSensitive
     contentMemory.set(key, { query, caseSensitive, result: answers ? prev.result : undefined })
-    if (query.length < CONTENT_MIN_CHARS) { setResult(undefined); setLoading(false); setError(false); return }
-    if (answers && attempt === 0) { setResult(prev.result); return }
+    if (query.length < CONTENT_MIN_CHARS) { setAnswer(undefined); setLoading(false); setError(false); return }
+    if (answers && attempt === 0) { setAnswer(prev); return }
     const ac = new AbortController()
     const timer = setTimeout(() => {
       setLoading(true); setError(false)
       fsSearchContent(hostId, sessionCode, query, caseSensitive, ac.signal)
-        .then((res) => { contentMemory.set(key, { query, caseSensitive, result: res }); setResult(res); setLoading(false) })
+        .then((res) => {
+          if (ac.signal.aborted) return
+          const next = { query, caseSensitive, result: res }
+          contentMemory.set(key, next); setAnswer(next); setLoading(false)
+        })
         .catch(() => { if (!ac.signal.aborted) { setError(true); setLoading(false) } })
     }, CONTENT_DEBOUNCE_MS)
     return () => { clearTimeout(timer); ac.abort() }
   }, [enabled, hostId, sessionCode, key, query, caseSensitive, attempt])
+
+  const result = enabled && answer?.query === query && answer.caseSensitive === caseSensitive ? answer.result : undefined
 
   return { result, loading, error, retry: () => setAttempt((n) => n + 1) }
 }

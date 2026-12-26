@@ -327,4 +327,44 @@ describe('QuickOpenDialog content mode', () => {
     expect(screen.getByText(/too old/)).toBeTruthy()
     expect(input().disabled).toBe(true)
   })
+
+  it('hides the old hits and ignores Enter while a changed query is pending', async () => {
+    fsSearchContent.mockResolvedValueOnce(answer([hit('a.ts', 1, 'foo')]))
+    openContent()
+    await type('foo')
+    expect(rows()).toHaveLength(1)
+    fsSearchContent.mockReturnValueOnce(new Promise(() => {}))
+    fireEvent.change(input(), { target: { value: 'bar' } })
+    expect(screen.queryAllByRole('option')).toHaveLength(0)
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+    expect(screen.queryAllByRole('option')).toHaveLength(0)
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(openFile).not.toHaveBeenCalled()
+  })
+
+  it('hides the old hits and ignores Enter while the Aa toggle is pending', async () => {
+    fsSearchContent.mockResolvedValueOnce(answer([hit('a.ts', 1, 'foo')]))
+    openContent()
+    await type('foo')
+    fsSearchContent.mockReturnValueOnce(new Promise(() => {}))
+    fireEvent.click(screen.getByRole('button', { name: 'Match case' }))
+    expect(screen.queryAllByRole('option')).toHaveLength(0)
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(openFile).not.toHaveBeenCalled()
+  })
+
+  it('drops a late answer from an aborted request: not drawn, not remembered', async () => {
+    let resolveOld!: (v: unknown) => void
+    fsSearchContent.mockReturnValueOnce(new Promise((r) => { resolveOld = r }))
+    fsSearchContent.mockReturnValueOnce(new Promise(() => {}))
+    openContent()
+    await type('foo')
+    await type('bar')
+    await act(async () => { resolveOld(answer([hit('a.ts', 1, 'foo')])) })
+    expect(screen.queryAllByRole('option')).toHaveLength(0)
+    expect(contentMemory.get('h1:s1')?.query).toBe('bar')
+    expect(contentMemory.get('h1:s1')?.result).toBeUndefined()
+  })
+
 })
