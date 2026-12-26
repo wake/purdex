@@ -7,6 +7,9 @@ describe('hit indexes', () => {
   it('are UTF-16 offsets into the original string even when lowercasing changes its length', () => {
     expect(rankFiles(['İx.ts'], 'x')[0].hits).toEqual([1])
   })
+  it('match a query letter whose lower case is longer (İ → i̇)', () => {
+    expect(rankFiles(['aİb.ts'], 'İb')[0]?.hits).toEqual([1, 2])
+  })
   it('count an emoji as two units', () => {
     expect(rankFiles(['😀/ab.ts'], 'ab')[0].hits).toEqual([3, 4])
   })
