@@ -1,6 +1,6 @@
 import { useCallback, useState, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { Eye, EyeSlash, FilePlus, FolderPlus } from '@phosphor-icons/react'
+import { Eye, EyeSlash, FilePlus, FolderPlus, MagnifyingGlass } from '@phosphor-icons/react'
 import { treeList, treeCreate, treeRename, treeDelete, TreeUnsupportedError } from '../../lib/fs-tree-api'
 import { sortEntries } from '../../lib/file-tree-sort'
 import {
@@ -18,6 +18,7 @@ import { useEditorStore } from '../../stores/useEditorStore'
 import { useFileTreePrefsStore } from '../../stores/useFileTreePrefsStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { resolveWorkspaceId } from '../../lib/resolve-pane-workspace'
+import { useQuickOpenStore } from '../../lib/quick-open/quick-open-store'
 import { FILE_TREE_ROW_HEIGHT, FileTreeRow, type FileTreeRowData } from './FileTreeRow'
 
 type TreeMemoryDraft = TreeMemory['draft']
@@ -341,6 +342,18 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
             <Icon size={14} />
           </button>
         ))}
+        <button
+          type="button"
+          aria-label={t('quick_open.search_files')}
+          title={t('quick_open.search_files')}
+          onClick={() => {
+            const sourceWorkspaceId = resolveWorkspaceId(paneId)
+            if (sourceWorkspaceId) useQuickOpenStore.getState().open({ hostId, sessionCode, sourceWorkspaceId, mode: 'files' })
+          }}
+          className="p-1 rounded text-text-muted hover:text-text-primary hover:bg-surface-hover"
+        >
+          <MagnifyingGlass size={14} />
+        </button>
         <button
           type="button"
           aria-label={hiddenLabel}
