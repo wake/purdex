@@ -32,7 +32,10 @@ export function FileTreePane({ pane }: PaneRendererProps) {
   const showHidden = useFileTreePrefsStore((s) => s.showHidden)
   useSyncExternalStore(subscribeTreeMemory, getTreeMemoryVersion)
   const binding = `${hostId}\n${sessionCode}`
-  const mem = getTreeMemory(treeId)
+  // Memory of another binding is not drawn: between this render and the effect that resets it, its rows must not be
+  // clickable (they would open the old root's paths on the new host).
+  const raw = getTreeMemory(treeId)
+  const mem = raw?.binding === binding ? raw : undefined
   const scrollRef = useRef<HTMLDivElement>(null)
 
   const load = useCallback(async (path: string) => {
@@ -109,7 +112,7 @@ export function FileTreePane({ pane }: PaneRendererProps) {
   const toggle = (path: string) => {
     const open = !getTreeMemory(treeId)?.expanded.has(path)
     updateTreeMemory(treeId, (m) => { if (open) m.expanded.add(path); else m.expanded.delete(path) })
-    if (open && !getTreeMemory(treeId)?.children.has(path)) void load(path)
+    if (open) void load(path) // a remembered level is drawn at once and listed again in the background
   }
 
   const select = (path: string) => updateTreeMemory(treeId, (m) => { m.selected = path })
@@ -151,6 +154,9 @@ export function FileTreePane({ pane }: PaneRendererProps) {
     }
   }
 
+  // only a row that is drawn can be the active descendant
+  const activeRendered = mem?.selected != null &&
+    virtualizer.getVirtualItems().some((v) => rows[v.index]?.kind === 'entry' && rows[v.index].path === mem.selected)
   const unsupported = mem?.children.get('')?.unsupported
   const rootName = mem?.rootAbs ? basename(mem.rootAbs) : ''
   const hiddenLabel = t('file_tree.show_hidden')
@@ -179,7 +185,7 @@ export function FileTreePane({ pane }: PaneRendererProps) {
           data-testid="file-tree-scroll"
           role="tree"
           tabIndex={0}
-          aria-activedescendant={mem?.selected != null ? rowId(treeId, mem.selected) : undefined}
+          aria-activedescendant={activeRendered ? rowId(treeId, mem!.selected!) : undefined}
           onKeyDown={onKeyDown}
           onScroll={(e) => updateTreeMemory(treeId, (m) => { m.scrollTop = e.currentTarget.scrollTop }, false)}
           className="flex-1 overflow-auto outline-none"

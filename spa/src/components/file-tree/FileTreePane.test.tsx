@@ -49,9 +49,9 @@ describe('FileTreePane', () => {
     expect(screen.getByText('proj')).toBeTruthy()
   })
 
-  it('lists a folder only when it is expanded, once', async () => {
-    treeList.mockImplementation(async (_h, _s, path) =>
-      path === '' ? listing([e('src', true)]) : listing([e('a.ts')]))
+  it('lists a folder when it is expanded; expanding it again draws the remembered level and lists it in the background', async () => {
+    let srcListing = listing([e('a.ts')])
+    treeList.mockImplementation(async (_h, _s, path) => (path === '' ? listing([e('src', true)]) : srcListing))
     mount()
     await waitFor(() => expect(names()).toEqual(['src']))
     expect(treeList).toHaveBeenCalledTimes(1)
@@ -60,9 +60,11 @@ describe('FileTreePane', () => {
     expect(treeList).toHaveBeenCalledTimes(2)
     fireEvent.click(screen.getAllByTestId('file-tree-row')[0])
     expect(names()).toEqual(['src'])
+    srcListing = listing([e('a.ts'), e('b.ts')])
     fireEvent.click(screen.getAllByTestId('file-tree-row')[0])
-    await waitFor(() => expect(names()).toEqual(['src', 'src/a.ts']))
-    expect(treeList).toHaveBeenCalledTimes(2)
+    expect(names()).toEqual(['src', 'src/a.ts']) // remembered, at once
+    await waitFor(() => expect(names()).toEqual(['src', 'src/a.ts', 'src/b.ts']))
+    expect(treeList).toHaveBeenCalledTimes(3)
   })
 
   it('toggling hidden files lists again with showHidden', async () => {
@@ -139,6 +141,20 @@ describe('FileTreePane', () => {
     const id = tree.getAttribute('aria-activedescendant')
     expect(id).toBeTruthy()
     expect(document.getElementById(id!)?.getAttribute('data-path')).toBe('a b.txt')
+  })
+
+  it('drops aria-activedescendant when the selected row is gone', async () => {
+    treeList.mockResolvedValueOnce(listing([e('.env'), e('a')]))
+    treeList.mockResolvedValueOnce(listing([e('a')]))
+    useFileTreePrefsStore.setState({ showHidden: true })
+    mount()
+    await waitFor(() => expect(names()).toEqual(['.env', 'a']))
+    const tree = screen.getByRole('tree')
+    fireEvent.keyDown(tree, { key: 'ArrowDown' })
+    expect(tree.getAttribute('aria-activedescendant')).toBeTruthy()
+    useFileTreePrefsStore.setState({ showHidden: false })
+    await waitFor(() => expect(names()).toEqual(['a']))
+    expect(tree.getAttribute('aria-activedescendant')).toBeNull()
   })
 
   it('shows a truncated row', async () => {
