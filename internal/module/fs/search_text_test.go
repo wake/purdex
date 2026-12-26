@@ -363,3 +363,25 @@ func TestSearch_ExactlyMaxResultsIsTruncated(t *testing.T) {
 		assert.False(t, trunc)
 	})
 }
+
+// Whatever could be read is still returned; the folder that could not be read makes the answer possibly incomplete.
+func TestSearch_UnreadableEntryIsTruncated(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	forEachEngine(t, func(t *testing.T, m *FsModule) {
+		root := t.TempDir()
+		writeFile(t, root, "ok.txt", "hit\n")
+		writeFile(t, root, "locked/in.txt", "hit\n")
+		require.NoError(t, os.Chmod(filepath.Join(root, "locked"), 0))
+		t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "locked"), 0o755) })
+
+		fs, trunc := m.searchFiles(t.Context(), textSearch{root: root, max: 100})
+		assert.Equal(t, []string{"ok.txt"}, fs)
+		assert.True(t, trunc, "files")
+		ms, trunc := m.searchContent(t.Context(), textSearch{root: root, query: "hit", max: 100})
+		require.Len(t, ms, 1)
+		assert.Equal(t, "ok.txt", ms[0].Path)
+		assert.True(t, trunc, "content")
+	})
+}

@@ -190,9 +190,15 @@ func runRg(ctx context.Context, rg string, s textSearch, args []string, onLine f
 			break
 		}
 	}
-	cancel()
-	_ = cmd.Wait() // exit 2 (some file unreadable) still has usable output
-	return capped || ctx.Err() != nil, nil
+	if capped || ctx.Err() != nil {
+		cancel()
+		_ = cmd.Wait()
+		return true, nil
+	}
+	// Exit 1 is "no hit"; 2 (some file unreadable) still has usable output but the answer may be incomplete.
+	werr := cmd.Wait()
+	var ee *exec.ExitError
+	return werr != nil && !(errors.As(werr, &ee) && ee.ExitCode() == 1), nil
 }
 
 func rgFiles(ctx context.Context, rg string, s textSearch) ([]string, bool, error) {
@@ -244,11 +250,12 @@ var mandatoryDirSet = func() map[string]struct{} {
 }()
 
 // walkFiles calls fn with each regular file's absolute and root-relative (slash) path until fn returns false or ctx ends;
-// the second result is true when the walk stopped short for ctx.
+// the result is true when the walk stopped short for ctx or skipped an entry it could not read.
 func walkFiles(ctx context.Context, s textSearch, fn func(abs, rel string) bool) (cut bool) {
 	_ = filepath.WalkDir(s.root, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
-			return nil // unreadable entries are skipped, not fatal
+			cut = true // unreadable entries are skipped, not fatal
+			return nil
 		}
 		if ctx.Err() != nil {
 			cut = true
@@ -324,7 +331,7 @@ func preview(line string, idx int) string {
 
 func goContent(ctx context.Context, s textSearch) ([]contentMatch, bool) {
 	out := []contentMatch{}
-	trunc := false
+	trunc, bad := false, false
 	needle := s.query
 	if !s.caseSensitive {
 		needle = strings.ToLower(needle) // shortcut: letters whose lower case changes byte length may differ from rg's folding
@@ -334,11 +341,16 @@ func goContent(ctx context.Context, s textSearch) ([]contentMatch, bool) {
 			return false
 		}
 		fi, err := os.Lstat(abs)
-		if err != nil || fi.Size() > maxContentFile {
+		if err != nil {
+			bad = true
+			return true
+		}
+		if fi.Size() > maxContentFile {
 			return true
 		}
 		f, err := os.Open(abs)
 		if err != nil {
+			bad = true
 			return true
 		}
 		defer f.Close()
@@ -349,6 +361,7 @@ func goContent(ctx context.Context, s textSearch) ([]contentMatch, bool) {
 		for n := 1; ; n++ {
 			b, long, err := readLine(br, maxContentLine)
 			if err != nil && (err != io.EOF || len(b) == 0) {
+				bad = bad || err != io.EOF
 				return true
 			}
 			if long {
@@ -373,5 +386,5 @@ func goContent(ctx context.Context, s textSearch) ([]contentMatch, bool) {
 			}
 		}
 	})
-	return out, trunc || cut
+	return out, trunc || cut || bad
 }
