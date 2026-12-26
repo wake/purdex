@@ -26,6 +26,8 @@ export interface RelayPromptEditorProps {
   /** The `{{name}}`s a body may use, as the daemon reports them. */
   variables: string[]
   locked: boolean
+  /** The stored `relay` value is unreadable: 儲存 may rewrite the row without an edit. */
+  rewrite?: boolean
   /** Saves the value to store (`""` = the default); rejects when the save failed. */
   onSave: (value: string) => Promise<void>
   /** Saves `""`. */
@@ -36,7 +38,7 @@ const PLACEHOLDER = /\{\{([a-z_]+)\}\}/g
 const FIXED_CLASS = 'whitespace-pre-wrap break-words rounded border border-dashed border-border-default bg-surface-secondary px-2 py-1 font-mono text-xs text-text-secondary'
 const BUTTON_CLASS = 'px-3 py-1.5 rounded text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed'
 
-export function RelayPromptEditor({ hostId, kind, fixed, defaultBody, stored, variables, locked, onSave, onRestore }: RelayPromptEditorProps) {
+export function RelayPromptEditor({ hostId, kind, fixed, defaultBody, stored, variables, locked, rewrite, onSave, onRestore }: RelayPromptEditorProps) {
   const t = useI18nStore((s) => s.t)
   const key = relayPromptDraftKey(hostId, kind)
   // The memory is the draft's home; this state only re-renders when it changes.
@@ -48,7 +50,7 @@ export function RelayPromptEditor({ hostId, kind, fixed, defaultBody, stored, va
   const text = draft ?? base
   const value = relayPromptValueToStore(text, defaultBody)
   const problem = value === '' ? null : checkRelayPromptBody(value)
-  const canSave = !locked && !busy && problem === null && value !== stored
+  const canSave = !locked && !busy && problem === null && (rewrite === true || value !== stored)
   const canRestore = !locked && !busy && (stored !== '' || draft !== undefined)
 
   // The mod's own placeholders in the fixed parts: the others are in the variable list.

@@ -59,89 +59,41 @@ beforeEach(() => {
 afterEach(() => clearAllRelayPromptDrafts())
 
 describe('RelaySection', () => {
-  it('shows the three switches with the stored values (spec §8.7 (a))', () => {
+  it('draws the relay section with the three prompt editors and no switches (retired, spec §4.3)', async () => {
     seed(entry({ self_solo: true, self_lead: false, member_auto: true }))
     render(<RelaySection hostId={H} />)
     expect(screen.getByText('接力')).toBeTruthy()
-    expect(screen.getByTestId('relay-self-solo').getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByTestId('relay-self-lead').getAttribute('aria-checked')).toBe('false')
-    expect(screen.getByTestId('relay-member-auto').getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByText('member 自動接力提醒')).toBeTruthy()
-    expect(screen.getByTestId('relay-member-auto-note').textContent)
-      .toBe('到門檻或閒置時通知 lead、擋下 member 的閒置壓縮請 lead 決定。關閉後 member 由 Claude Code 自行壓縮，lead 仍可手動 pdx relay。')
+    expect(await screen.findByTestId('relay-prompt-write')).toBeTruthy()
+    expect(screen.getByTestId('relay-prompt-fix')).toBeTruthy()
+    expect(screen.getByTestId('relay-prompt-seed')).toBeTruthy()
+    for (const id of ['relay-self-solo', 'relay-self-lead', 'relay-member-auto', 'relay-member-auto-note']) {
+      expect(screen.queryByTestId(id), id).toBeNull()
+    }
   })
 
-  it('a toggle PUTs the whole relay object with the one field changed', async () => {
-    seed(entry({ self_solo: true, self_lead: true, member_auto: true }))
-    render(<RelaySection hostId={H} />)
-    fireEvent.click(screen.getByTestId('relay-self-solo'))
-    await waitFor(() => expect(saveRelay).toHaveBeenCalledWith(H, { self_solo: false, self_lead: true, member_auto: true }))
-    await waitFor(() => expect(screen.getByTestId('relay-self-solo').getAttribute('aria-checked')).toBe('false'))
-    fireEvent.click(screen.getByTestId('relay-self-lead'))
-    await waitFor(() => expect(saveRelay).toHaveBeenLastCalledWith(H, { self_solo: false, self_lead: false, member_auto: true }))
-  })
-
-  it('the member switch sends the flipped value; locked (offline) sends nothing', async () => {
-    seed(entry({ self_solo: true, self_lead: true, member_auto: true }))
-    render(<RelaySection hostId={H} />)
-    fireEvent.click(screen.getByTestId('relay-member-auto'))
-    await waitFor(() => expect(saveRelay).toHaveBeenCalledWith(H, { self_solo: true, self_lead: true, member_auto: false }))
-    await waitFor(() => expect(screen.getByTestId('relay-member-auto').getAttribute('aria-checked')).toBe('false'))
-    fireEvent.click(screen.getByTestId('relay-member-auto'))
-    await waitFor(() => expect(saveRelay).toHaveBeenLastCalledWith(H, { self_solo: true, self_lead: true, member_auto: true }))
-  })
-
-  it('the member switch shows English text in en', () => {
-    useI18nStore.getState().setLocale('en')
-    seed(entry({ self_solo: true, self_lead: true, member_auto: true }))
-    render(<RelaySection hostId={H} />)
-    expect(screen.getByText('Automatic relay reminders for members')).toBeTruthy()
-    expect(screen.getByTestId('relay-member-auto-note').textContent).toBe(
-      "Tells the lead at the threshold or when idle, and holds a member's idle compaction for the lead to decide. Off: members compact on their own; the lead can still run pdx relay.")
-  })
-
-  it('two clicks in one tick serialize: the second saves on top of the first, not over it', async () => {
-    seed(entry({ self_solo: true, self_lead: true, member_auto: true }))
-    render(<RelaySection hostId={H} />)
-    fireEvent.click(screen.getByTestId('relay-self-solo'))
-    fireEvent.click(screen.getByTestId('relay-self-lead'))
-    await waitFor(() => expect(saveRelay).toHaveBeenCalledTimes(2))
-    expect(saveRelay.mock.calls[1][1]).toEqual({ self_solo: false, self_lead: false, member_auto: true })
-  })
-
-  it('a double click on ONE switch in one tick toggles twice: back to where it was (PR #1742 R1)', async () => {
-    seed(entry({ self_solo: true, self_lead: true, member_auto: true }))
-    render(<RelaySection hostId={H} />)
-    fireEvent.click(screen.getByTestId('relay-self-solo'))
-    fireEvent.click(screen.getByTestId('relay-self-solo')) // same render: both clicks saw checked=true
-    await waitFor(() => expect(saveRelay).toHaveBeenCalledTimes(2))
-    expect(saveRelay.mock.calls[0][1]).toEqual({ self_solo: false, self_lead: true, member_auto: true })
-    expect(saveRelay.mock.calls[1][1]).toEqual({ self_solo: true, self_lead: true, member_auto: true })
-  })
-
-  it('a save failure is shown and the switch keeps the daemon copy', async () => {
+  it('a save failure is shown by the editor, which keeps the draft', async () => {
     seed(entry({ self_solo: true, self_lead: true, member_auto: true }))
     saveRelay.mockRejectedValueOnce(new Error('boom'))
     render(<RelaySection hostId={H} />)
-    fireEvent.click(screen.getByTestId('relay-self-lead'))
-    await waitFor(() => expect(screen.getByTestId('relay-save-error').textContent).toContain('boom'))
-    expect(screen.getByTestId('relay-self-lead').getAttribute('aria-checked')).toBe('true')
+    await screen.findByTestId('relay-prompt-write')
+    fireEvent.change(screen.getByTestId('relay-prompt-write-box'), { target: { value: 'my write' } })
+    fireEvent.click(screen.getByTestId('relay-prompt-write-save'))
+    await waitFor(() => expect(screen.getByTestId('relay-prompt-write-error').textContent).toContain('boom'))
+    expect((screen.getByTestId('relay-prompt-write-box') as HTMLTextAreaElement).value).toBe('my write')
   })
 
-  it('an older daemon (no relay field) shows the unsupported note and no switches', () => {
+  it('an older daemon (no relay field) shows the unsupported note and no editors', () => {
     seed(entry({ self_solo: true, self_lead: true, member_auto: true }, false))
     render(<RelaySection hostId={H} />)
     expect(screen.getByTestId('relay-unsupported').textContent).toContain('太舊')
-    expect(screen.queryByTestId('relay-self-solo')).toBeNull()
+    expect(screen.queryByTestId('relay-prompts')).toBeNull()
   })
 
-  it('offline: the notice shows and a click saves nothing', async () => {
+  it('offline: the notice shows, the editors cannot save, and nothing is read', async () => {
     seed(entry({ self_solo: true, self_lead: true, member_auto: true }))
     useHostStore.setState((s) => ({ runtime: { ...s.runtime, [H]: { status: 'disconnected' } } }))
     render(<RelaySection hostId={H} />)
     expect(screen.getByTestId('host-config-notice').dataset.notice).toBe('host_config.offline')
-    fireEvent.click(screen.getByTestId('relay-self-solo'))
-    // A save would run from the queue, a microtask later: let it run before asserting it never did.
     await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
     expect(saveRelay).not.toHaveBeenCalled()
     expect(fetchRelayPrompts).not.toHaveBeenCalled()
@@ -165,23 +117,19 @@ describe('RelaySection prompts', () => {
     expect(vi.mocked(fetchRelayPrompts).mock.calls[0][0]).toBe(H)
   })
 
-  it('an older daemon (plain 404): one line, no editors, and the toggles still work', async () => {
+  it('an older daemon (plain 404): one line, no editors', async () => {
     vi.mocked(fetchRelayPrompts).mockResolvedValue('unsupported')
     seed(entry({ self_solo: true, self_lead: true, member_auto: true }))
     render(<RelaySection hostId={H} />)
     expect((await screen.findByTestId('relay-prompts-unsupported')).textContent).toContain('太舊')
     expect(screen.queryByTestId('relay-prompt-write')).toBeNull()
-    click('relay-self-lead')
-    await waitFor(() => expect(saveRelay).toHaveBeenCalledWith(H, { self_solo: true, self_lead: false, member_auto: true }))
   })
 
-  it('a load failure is said, and the toggles still work', async () => {
+  it('a load failure is said', async () => {
     vi.mocked(fetchRelayPrompts).mockRejectedValue(new Error('storage_error'))
     seed(entry({ self_solo: true, self_lead: true, member_auto: true }))
     render(<RelaySection hostId={H} />)
     expect((await screen.findByTestId('relay-prompts-error')).textContent).toContain('storage_error')
-    click('relay-self-solo')
-    await waitFor(() => expect(saveRelay).toHaveBeenCalledTimes(1))
   })
 
   it('a save PUTs the whole relay object, both switches and the other bodies included, through the relay queue', async () => {
@@ -198,47 +146,8 @@ describe('RelaySection prompts', () => {
     expect(screen.getByTestId('relay-prompt-write-badge').textContent).toBe('自訂')
   })
 
-  it('a toggle and a save in one tick serialize: the save reads the switch the toggle just wrote', async () => {
-    seed(entry({ self_solo: true, self_lead: true, member_auto: true }))
-    render(<RelaySection hostId={H} />)
-    await screen.findByTestId('relay-prompt-write')
-    type('write', 'my write')
-    click('relay-self-solo')
-    click('relay-prompt-write-save')
-    await waitFor(() => expect(saveRelay).toHaveBeenCalledTimes(2))
-    expect(saveRelay.mock.calls[0][1]).toEqual({ self_solo: false, self_lead: true, member_auto: true })
-    expect(saveRelay.mock.calls[1][1]).toEqual({ self_solo: false, self_lead: true, member_auto: true, prompt_write: 'my write' })
-  })
 
-  it('member_auto false survives a self-switch toggle, a prompt save, and a toggle after a 409 refresh', async () => {
-    seed(entry({ self_solo: true, self_lead: true, member_auto: false }))
-    render(<RelaySection hostId={H} />)
-    await screen.findByTestId('relay-prompt-write')
-    fireEvent.click(screen.getByTestId('relay-self-solo'))
-    await waitFor(() => expect(saveRelay).toHaveBeenLastCalledWith(H, { self_solo: false, self_lead: true, member_auto: false }))
-    type('write', 'my write')
-    click('relay-prompt-write-save')
-    await waitFor(() => expect(saveRelay).toHaveBeenLastCalledWith(H, { self_solo: false, self_lead: true, member_auto: false, prompt_write: 'my write' }))
-    saveRelay.mockImplementationOnce(async () => {
-      useHostConfigStore.setState((st) => ({ byHost: { ...st.byHost, [H]: { ...st.byHost[H], relay: { self_solo: false, self_lead: true, member_auto: false } } } }))
-      throw new HostConfigConflictError({ items: { self_solo: false, self_lead: true, member_auto: false }, revision: 9 })
-    })
-    fireEvent.click(screen.getByTestId('relay-self-lead'))
-    await waitFor(() => expect(screen.getByTestId('relay-save-error')).toBeTruthy())
-    fireEvent.click(screen.getByTestId('relay-self-lead'))
-    await waitFor(() => expect(saveRelay).toHaveBeenLastCalledWith(H, { self_solo: false, self_lead: false, member_auto: false }))
-  })
 
-  it('a toggle after a save keeps the bodies', async () => {
-    seed(entry({ self_solo: true, self_lead: true, member_auto: true }))
-    render(<RelaySection hostId={H} />)
-    await screen.findByTestId('relay-prompt-seed')
-    type('seed', 'my seed')
-    click('relay-prompt-seed-save')
-    await waitFor(() => expect(saveRelay).toHaveBeenCalledTimes(1))
-    click('relay-self-lead')
-    await waitFor(() => expect(saveRelay).toHaveBeenLastCalledWith(H, { self_solo: true, self_lead: false, member_auto: true, prompt_seed: 'my seed' }))
-  })
 
   it('還原預設 PUTs "" for that body only', async () => {
     seed(entry({ self_solo: true, self_lead: false, member_auto: true, prompt_write: 'my write', prompt_seed: 'my seed' }))
@@ -362,12 +271,4 @@ describe('RelaySection prompts across hosts and endpoints', () => {
     expect(box('write').value).toBe('other write')
   })
 
-  it('offline: a click on the member_auto switch saves nothing (the onChange guard, not only pointer-events)', async () => {
-    seed(entry({ self_solo: true, self_lead: true, member_auto: true }))
-    useHostStore.setState((s) => ({ runtime: { ...s.runtime, [H]: { status: 'disconnected' } } }))
-    render(<RelaySection hostId={H} />)
-    fireEvent.click(screen.getByTestId('relay-member-auto')) // jsdom ignores pointer-events-none, so this reaches onChange
-    await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
-    expect(saveRelay).not.toHaveBeenCalled()
-  })
 })
