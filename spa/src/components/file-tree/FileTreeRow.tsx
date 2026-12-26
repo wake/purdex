@@ -18,13 +18,14 @@ interface Props {
   expanded: boolean
   /** The row is a name box (a draft row, or an entry being renamed). */
   edit?: Omit<React.ComponentProps<typeof FileTreeInput>, 'label'>
+  onContextMenu?: (row: Extract<FileTreeRowData, { kind: 'entry' }>, el: HTMLElement) => void
   onActivate: (row: Extract<FileTreeRowData, { kind: 'entry' }>) => void
   onRetry: (path: string) => void
 }
 
 export const FILE_TREE_ROW_HEIGHT = 24
 
-export function FileTreeRow({ id, row, selected, expanded, edit, onActivate, onRetry }: Props) {
+export function FileTreeRow({ id, row, selected, expanded, edit, onContextMenu, onActivate, onRetry }: Props) {
   const t = useI18nStore((s) => s.t)
   const pad = { paddingLeft: 8 + row.depth * 16, height: FILE_TREE_ROW_HEIGHT }
 
@@ -61,6 +62,7 @@ export function FileTreeRow({ id, row, selected, expanded, edit, onActivate, onR
       data-path={row.path}
       style={pad}
       onClick={() => onActivate(row)}
+      onContextMenu={(e) => { e.preventDefault(); onContextMenu?.(row, e.currentTarget) }}
       className={
         'flex items-center gap-1.5 pr-3 text-xs cursor-pointer text-text-primary ' +
         (selected ? 'bg-surface-active' : 'hover:bg-surface-hover')

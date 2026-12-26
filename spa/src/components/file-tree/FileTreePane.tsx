@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
+import { useCallback, useState, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Eye, EyeSlash, FilePlus, FolderPlus } from '@phosphor-icons/react'
 import { treeList, treeCreate, treeRename, TreeUnsupportedError } from '../../lib/fs-tree-api'
@@ -9,6 +9,7 @@ import {
 import { openFileAsBufferDirect } from '../../lib/register-modules/file-open-bootstrap'
 import { bufferKey } from '../../lib/editor-buffer-key'
 import { basename, join } from '../../lib/storage-paths'
+import { Menu, type MenuEntry } from '../Menu'
 import { applyPathMutation } from '../editor/storage/storage-actions'
 import { useEditorStore } from '../../stores/useEditorStore'
 import { useFileTreePrefsStore } from '../../stores/useFileTreePrefsStore'
@@ -196,6 +197,24 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
     await load(dirOf(to))
   }
 
+  // path of the row the menu is for ('' is the root); the menu is anchored under that row's element
+  const [menu, setMenu] = useState<string | null>(null)
+  const menuAnchor = useRef<HTMLElement | null>(null)
+  const openMenu = (path: string, el: HTMLElement) => {
+    menuAnchor.current = el
+    if (path) select(path)
+    setMenu(path)
+  }
+  const menuItems = (path: string): MenuEntry[] => {
+    const rootAbs = getTreeMemory(treeId)?.rootAbs ?? ''
+    const copy = (text: string) => void navigator.clipboard?.writeText(text).catch(() => {})
+    return [
+      ...(path ? [{ id: 'rename', label: t('file_tree.rename'), onSelect: () => startRename(path) }] : []),
+      { id: 'copy-path', label: t('file_tree.copy_path'), onSelect: () => copy(join(rootAbs, path)) },
+      { id: 'copy-relative', label: t('file_tree.copy_relative_path'), onSelect: () => copy(path || '.') },
+    ]
+  }
+
   const activate = (row: EntryRow) => {
     select(row.path)
     if (row.isDir) toggle(row.path)
@@ -232,7 +251,10 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
 
   return (
     <div className="h-full flex flex-col bg-surface-primary">
-      <div className="shrink-0 flex items-center gap-2 px-2 h-8 border-b border-border-subtle text-xs text-text-primary">
+      <div
+        className="shrink-0 flex items-center gap-2 px-2 h-8 border-b border-border-subtle text-xs text-text-primary"
+        onContextMenu={(e) => { e.preventDefault(); openMenu('', e.currentTarget) }}
+      >
         <span className="truncate flex-1 font-medium">{rootName}</span>
         {([['file', FilePlus, 'file_tree.new_file'], ['dir', FolderPlus, 'file_tree.new_folder']] as const).map(([kind, Icon, key]) => (
           <button
@@ -297,6 +319,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
                       onSubmit: (v) => void submitDraft(v),
                       onCancel: () => updateTreeMemory(treeId, (m) => { m.draft = null }),
                     } : undefined}
+                    onContextMenu={(r, el) => openMenu(r.path, el)}
                     onActivate={activate}
                     onRetry={(p) => void load(p)}
                   />
@@ -306,6 +329,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
           </div>
         </div>
       )}
+      <Menu trigger={menuAnchor} open={menu !== null} onClose={() => setMenu(null)} items={menu === null ? [] : menuItems(menu)} label={t('file_tree.menu')} />
     </div>
   )
 }

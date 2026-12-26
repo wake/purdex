@@ -233,3 +233,40 @@ describe('FileTreePane rename', () => {
     expect(treeRename).not.toHaveBeenCalled()
   })
 })
+
+describe('FileTreePane context menu', () => {
+  const writeText = vi.fn()
+  beforeEach(() => {
+    writeText.mockReset().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+  })
+
+  it('a row offers rename and both copies; copy path is absolute, copy relative is relative', async () => {
+    mount()
+    await waitFor(() => expect(names()).toEqual(['src', 'b.txt']))
+    fireEvent.contextMenu(screen.getByText('b.txt'))
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Rename', 'Copy path', 'Copy relative path'])
+    fireEvent.click(screen.getByText('Copy path'))
+    expect(writeText).toHaveBeenLastCalledWith('/proj/b.txt')
+    fireEvent.contextMenu(screen.getByText('b.txt'))
+    fireEvent.click(screen.getByText('Copy relative path'))
+    expect(writeText).toHaveBeenLastCalledWith('b.txt')
+  })
+
+  it('Rename in the menu starts editing that row', async () => {
+    mount()
+    await waitFor(() => expect(names()).toEqual(['src', 'b.txt']))
+    fireEvent.contextMenu(screen.getByText('b.txt'))
+    fireEvent.click(screen.getByText('Rename'))
+    expect(input().value).toBe('b.txt')
+  })
+
+  it('the root header has only the two copies', async () => {
+    mount()
+    await waitFor(() => expect(names()).toEqual(['src', 'b.txt']))
+    fireEvent.contextMenu(screen.getByText('proj'))
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Copy path', 'Copy relative path'])
+    fireEvent.click(screen.getByText('Copy path'))
+    expect(writeText).toHaveBeenLastCalledWith('/proj')
+  })
+})
