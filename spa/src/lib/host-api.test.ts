@@ -103,6 +103,18 @@ describe('createSession', () => {
   })
 })
 
+describe('createSession opts', () => {
+  const body = (spy: ReturnType<typeof vi.spyOn>) => JSON.parse((spy.mock.calls[0][1] as RequestInit).body as string)
+  it('puts account and conversation in the body only when given', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify(mockSession), { status: 201 }))
+    await createSession(HOST_ID, 'test', '/tmp', 'terminal', { account: 'claude/b1', conversation: 'S1' })
+    expect(body(spy)).toEqual({ name: 'test', cwd: '/tmp', mode: 'terminal', account: 'claude/b1', conversation: 'S1' })
+    spy.mockClear()
+    await createSession(HOST_ID, 'test', '/tmp', 'terminal')
+    expect(body(spy)).toEqual({ name: 'test', cwd: '/tmp', mode: 'terminal' })
+  })
+})
+
 describe('deleteSession', () => {
   it('sends DELETE with auth', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(

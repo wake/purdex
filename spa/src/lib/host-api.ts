@@ -362,13 +362,16 @@ export async function listSessionsFresh(hostId: string): Promise<FreshSessions> 
   return { kind: 'versioned', epoch: v.epoch, seq: v.seq, sessions: sessions as Session[] }
 }
 
+/** `account`: `"<provider>/<id>"` (accounts.session.v1, admin only); `conversation`: the session id the new session continues. Only set keys are sent. */
+export interface CreateSessionOpts { account?: string; conversation?: string }
+
 export async function createSession(
-  hostId: string, name: string, cwd: string, mode: string,
+  hostId: string, name: string, cwd: string, mode: string, opts?: CreateSessionOpts,
 ): Promise<Session> {
   const res = await hostFetch(hostId, '/api/sessions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, cwd, mode }),
+    body: JSON.stringify({ name, cwd, mode, ...opts }),
   })
   // Typed so a 409 (duplicate name) stays distinguishable from 400/500; the
   // message is unchanged, so existing callers that only render it are unaffected.

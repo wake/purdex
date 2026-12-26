@@ -10,7 +10,7 @@
 // themselves, pinned.
 import { useHostStore } from '../../stores/useHostStore'
 import { HostApiError } from '../host-api'
-import type { Session } from '../host-api'
+import type { CreateSessionOpts, Session } from '../host-api'
 
 /** The address an operation is pinned to — what "the same host" means here. */
 export interface HostIdentity {
@@ -25,7 +25,7 @@ export interface PinnedTransport {
   identity: HostIdentity
   /** Throws if the host's ip/port/token changed (or vanished) since the pin. */
   assertUnchanged(): void
-  createSession(name: string, cwd: string, mode: string): Promise<Session>
+  createSession(name: string, cwd: string, mode: string, opts?: CreateSessionOpts): Promise<Session>
   /**
    * One session as the pinned daemon sees it NOW, or `null` when it answers
    * "not found". The generation on the answer is the only authority on what a
@@ -113,8 +113,8 @@ export function pinHost(hostId: string, expected?: HostIdentity): PinnedTranspor
     hostId,
     identity: pinned,
     assertUnchanged,
-    async createSession(name, cwd, mode) {
-      const res = await request('/api/sessions', { name, cwd, mode })
+    async createSession(name, cwd, mode, opts) {
+      const res = await request('/api/sessions', { name, cwd, mode, ...opts })
       if (!res.ok) throw new HostApiError(res.status, res.statusText)
       return res.json()
     },
