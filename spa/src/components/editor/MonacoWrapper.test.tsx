@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactElement } from 'react'
 import type { editor } from 'monaco-editor'
 import { MonacoWrapper } from './MonacoWrapper'
+import { useThemeStore } from '../../stores/useThemeStore'
 import {
   DEFAULT_EDITOR_SETTINGS,
   useEditorSettingsStore,
@@ -86,6 +87,14 @@ describe('MonacoWrapper', () => {
         onChange={() => {}} onCursorChange={() => {}} onViewStateChange={() => {}} onSave={() => {}} />,
     )
     expect(editorPropsSpy.mock.calls.at(-1)?.[0].language).toBe('typescript')
+  })
+
+  it('follows the active Purdex theme', () => {
+    renderMonaco(true, false)
+    expect(editorPropsSpy.mock.calls.at(-1)?.[0].theme).toBe('purdex-dark')
+    act(() => useThemeStore.getState().setActiveTheme('nord'))
+    expect(editorPropsSpy.mock.calls.at(-1)?.[0].theme).toBe('purdex-nord')
+    act(() => useThemeStore.getState().setActiveTheme('dark'))
   })
 
   it('uses the provided modelId as Monaco path', () => {
