@@ -4,9 +4,8 @@ import { Eye, EyeSlash } from '@phosphor-icons/react'
 import { treeList, TreeUnsupportedError } from '../../lib/fs-tree-api'
 import { sortEntries } from '../../lib/file-tree-sort'
 import {
-  forgetTreeMemory, getTreeMemory, treeMemoryBelongs, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, type TreeLevel,
+  treeBinding, forgetTreeMemory, getTreeMemory, treeMemoryBelongs, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, type TreeLevel,
 } from '../../lib/file-tree-memory'
-import { sessionBinding } from '../../stores/useSessionViewStore'
 import { openFileAsBufferDirect } from '../../lib/register-modules/file-open-bootstrap'
 import { basename, join } from '../../lib/storage-paths'
 import { useFileTreePrefsStore } from '../../stores/useFileTreePrefsStore'
@@ -36,7 +35,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
   const t = useI18nStore((s) => s.t)
   const showHidden = useFileTreePrefsStore((s) => s.showHidden)
   useSyncExternalStore(subscribeTreeMemory, getTreeMemoryVersion, getTreeMemoryVersion)
-  const binding = sessionBinding(hostId, sessionCode)
+  const binding = treeBinding(hostId, sessionCode)
   // Memory of another binding is not drawn: between this render and the effect that resets it, its rows must not be
   // clickable (they would open the old root's paths on the new host).
   const raw = getTreeMemory(treeId)

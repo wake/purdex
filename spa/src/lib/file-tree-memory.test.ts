@@ -1,8 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
-  clearAllTreeMemory, forgetTreeMemory, treeMemoryBelongs, getTreeMemory, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory,
+  treeBinding, clearAllTreeMemory, forgetTreeMemory, treeMemoryBelongs, getTreeMemory, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory,
 } from './file-tree-memory'
-import { sessionBinding } from '../stores/useSessionViewStore'
 
 beforeEach(() => clearAllTreeMemory())
 
@@ -36,7 +35,7 @@ describe('file-tree-memory', () => {
 describe('treeMemoryBelongs', () => {
   const mem = (binding: string) => updateTreeMemory('b', (m) => { m.binding = binding })
   it('is true only for the host and session the memory was listed for', () => {
-    const m = mem(sessionBinding('h1', 's1'))
+    const m = mem(treeBinding('h1', 's1'))
     expect(treeMemoryBelongs(m, 'h1', 's1')).toBe(true)
     expect(treeMemoryBelongs(m, 'h2', 's1')).toBe(false)
     expect(treeMemoryBelongs(m, 'h1', 's2')).toBe(false)
