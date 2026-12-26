@@ -102,6 +102,9 @@ export function removePathUnder(m: TreeMemory, path: string): void {
   for (const p of [...m.children.keys()]) if (isPathUnder(p, path)) m.children.delete(p)
   for (const p of [...m.loads.keys()]) if (isPathUnder(p, path)) m.loads.delete(p)
   if (m.selected !== null && isPathUnder(m.selected, path)) m.selected = null
+  // a name box for something that is gone would come back if the path were made again
+  if (m.draft && isPathUnder(m.draft.parent, path)) m.draft = null
+  if (m.renaming && isPathUnder(m.renaming.path, path)) m.renaming = null
 }
 
 const hostOf = (m: TreeMemory) => m.binding.split('\0')[0]

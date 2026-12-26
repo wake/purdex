@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
-  renamePathUnder, treeBinding, clearAllTreeMemory, forgetTreeMemory, treeMemoryBelongs, getTreeMemory, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory,
+  removePathUnder, renamePathUnder, treeBinding, clearAllTreeMemory, forgetTreeMemory, treeMemoryBelongs, getTreeMemory, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory,
 } from './file-tree-memory'
 
 beforeEach(() => clearAllTreeMemory())
@@ -66,5 +66,18 @@ describe('renamePathUnder', () => {
     m.selected = 'ab/x'
     renamePathUnder(m, 'a', 'q')
     expect(m.selected).toBe('ab/x')
+  })
+})
+
+describe('removePathUnder', () => {
+  it('drops a new-file box inside the deleted folder and a rename of anything under it, not a sibling with the same prefix', () => {
+    const m = updateTreeMemory('rm', (x) => { x.draft = { parent: 'a/sub', kind: 'file', name: 'n' }; x.renaming = { path: 'a/f.txt', name: 'g.txt' } })
+    removePathUnder(m, 'a')
+    expect(m.draft).toBeNull()
+    expect(m.renaming).toBeNull()
+    const k = updateTreeMemory('rk', (x) => { x.draft = { parent: 'ab', kind: 'dir', name: 'n' }; x.renaming = { path: 'ab/f.txt', name: 'g' } })
+    removePathUnder(k, 'a')
+    expect(k.draft).not.toBeNull()
+    expect(k.renaming).not.toBeNull()
   })
 })
