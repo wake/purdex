@@ -107,7 +107,8 @@ func treeError(w http.ResponseWriter, abs, rel string, err error) {
 // escapesRoot walks rel under abs one name at a time, following links (also to targets that do not exist), and reports
 // whether any step lands outside abs. A name missing inside the root ends the walk: that is not an escape.
 func escapesRoot(abs, rel string) bool {
-	within := func(p string) bool { return p == abs || strings.HasPrefix(p, abs+string(filepath.Separator)) }
+	prefix := strings.TrimSuffix(abs, string(filepath.Separator)) + string(filepath.Separator) // "/" stays "/"
+	within := func(p string) bool { return p == abs || strings.HasPrefix(p, prefix) }
 	cur, parts := abs, strings.Split(filepath.ToSlash(rel), "/")
 	for hops := 0; len(parts) > 0; {
 		name := parts[0]

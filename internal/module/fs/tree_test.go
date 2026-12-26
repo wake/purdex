@@ -441,3 +441,12 @@ func TestTree_RoutesRegistered(t *testing.T) {
 		assert.Equal(t, "POST /api/fs/tree/"+op, pattern)
 	}
 }
+
+func TestTreeError_RootIsSlash(t *testing.T) {
+	p := newFakeSessionProvider()
+	p.setCwd("s1", "/")
+	e := &treeEnv{m: newTestFsModule(t, p), root: "/"}
+	w := e.call(e.m.handleTreeList, map[string]any{"path": "no-such-dir-purdex-tree-test"})
+	assert.Equal(t, 404, w.Code, w.Body.String())
+	assert.Equal(t, "not_found", errCode(t, w))
+}
