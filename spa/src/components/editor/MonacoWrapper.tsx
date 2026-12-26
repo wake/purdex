@@ -4,6 +4,7 @@ import type { editor } from 'monaco-editor'
 import { useEditorSettingsStore } from '../../stores/useEditorSettingsStore'
 import { useActivationFocus } from '../../hooks/useActivationFocus'
 import { Editor } from './monaco-lazy'
+import type { RevealPos } from '../../lib/editor-reveal'
 
 // Custom dark theme: match VSCode's current-line highlight (subtle
 // background tint) instead of Monaco's default thin border. Everything
@@ -32,14 +33,19 @@ interface Props {
   onCursorChange: (line: number, column: number) => void
   onViewStateChange: (viewState: editor.ICodeEditorViewState | null) => void
   onSave: () => void
+  /** A line to scroll to; applied once the editor exists, then `onRevealed` tells the owner to drop it. */
+  reveal?: RevealPos
+  onRevealed?: () => void
 }
 
-export function MonacoWrapper({ content, language, modelId, isActive, isFocusTarget = false, readOnly = false, initialViewState, onChange, onCursorChange, onViewStateChange, onSave }: Props) {
+export function MonacoWrapper({ content, language, modelId, isActive, isFocusTarget = false, readOnly = false, initialViewState, onChange, onCursorChange, onViewStateChange, onSave, reveal, onRevealed }: Props) {
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null)
   const onSaveRef = useRef(onSave)
   const onViewStateChangeRef = useRef(onViewStateChange)
   const isActiveRef = useRef(isActive)
   const isFocusTargetRef = useRef(isFocusTarget)
+  const revealRef = useRef(reveal)
+  const onRevealedRef = useRef(onRevealed)
   const tabSize = useEditorSettingsStore((s) => s.tabSize)
   const insertSpaces = useEditorSettingsStore((s) => s.insertSpaces)
   const wordWrap = useEditorSettingsStore((s) => s.wordWrap)
@@ -60,7 +66,23 @@ export function MonacoWrapper({ content, language, modelId, isActive, isFocusTar
   useLayoutEffect(() => {
     isActiveRef.current = isActive
     isFocusTargetRef.current = isFocusTarget
-  }, [isActive, isFocusTarget])
+    revealRef.current = reveal
+    onRevealedRef.current = onRevealed
+  }, [isActive, isFocusTarget, reveal, onRevealed])
+
+  // Cleared as it is applied: the owner's `onRevealed` re-renders later, and that stale prop must not scroll twice.
+  const applyReveal = useCallback((ed: editor.IStandaloneCodeEditor) => {
+    const r = revealRef.current
+    if (!r) return
+    revealRef.current = undefined
+    ed.setPosition({ lineNumber: r.line, column: r.column })
+    ed.revealLineInCenter(r.line)
+    onRevealedRef.current?.()
+  }, [])
+
+  useEffect(() => {
+    if (reveal && editorRef.current) applyReveal(editorRef.current)
+  }, [reveal, applyReveal])
 
   const handleBeforeMount: BeforeMount = useCallback((monaco) => {
     monaco.editor.defineTheme(PURDEX_THEME_ID, PURDEX_THEME_DATA)
@@ -71,6 +93,7 @@ export function MonacoWrapper({ content, language, modelId, isActive, isFocusTar
     if (initialViewState) {
       ed.restoreViewState(initialViewState)
     }
+    applyReveal(ed) // after the restore, or the saved scroll position wins
     // Monaco loads asynchronously, so the editor often mounts AFTER the activation below already ran with no editor
     // to focus. Mounting while active is therefore the activation's focus — taken iff this pane is still the focus
     // target right now (spec §8.2). When both paths do fire, they focus the same editor, which is harmless.
@@ -86,7 +109,7 @@ export function MonacoWrapper({ content, language, modelId, isActive, isFocusTar
     ed.onDidChangeCursorPosition((e) => {
       onCursorChange(e.position.lineNumber, e.position.column)
     })
-  }, [initialViewState, onCursorChange])
+  }, [initialViewState, onCursorChange, applyReveal])
 
   useEffect(() => {
     return () => {
