@@ -43,7 +43,7 @@ export interface EditorBuffer extends EditorBufferMetadata {
   // buffer's life; keeping them out of the metadata type is also what stops a
   // future metadata caller from merging over them.
   sourceEol: EditorEol
-  /** Set when the file mixes CRLF and LF: the one ending Monaco will normalize it to on save. null = not mixed. */
+  /** Set when the file on disk mixes CRLF and LF: the one ending Monaco will normalize it to on save. null = not mixed. Moves on reload and save. */
   sourceMixedEol: 'crlf' | 'lf' | null
   sourceTrailingNewline: boolean
   /**
