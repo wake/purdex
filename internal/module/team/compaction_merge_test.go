@@ -24,15 +24,18 @@ func TestMergeCompactionOverride_KeepsBothAndIsAtomic(t *testing.T) {
 	for i := 0; i < 50; i++ {
 		sid := fmt.Sprintf("c%d", i)
 		var wg sync.WaitGroup
+		start := make(chan struct{}) // both writers of the pair leave together
 		for _, p := range []team.CompactionOverride{{Idle: ptr(false)}, {Threshold: ptr(40)}} {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
+				<-start
 				if err := s.MergeCompactionOverride(sid, p, 1); err != nil {
 					t.Error(err)
 				}
 			}()
 		}
+		close(start)
 		wg.Wait()
 	}
 	for i := 0; i < 50; i++ {
