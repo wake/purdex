@@ -87,6 +87,22 @@ describe('FileTreePane', () => {
     expect(names()).toEqual(['.env', 'a'])
   })
 
+  it('drops a listing that comes back after the switch went there and back', async () => {
+    let resolveOld!: (r: TreeListResult) => void
+    treeList.mockImplementationOnce(() => new Promise<TreeListResult>((r) => { resolveOld = r }))
+    treeList.mockResolvedValueOnce(listing([e('.env'), e('a')]))
+    treeList.mockResolvedValueOnce(listing([e('new')]))
+    mount()
+    await waitFor(() => expect(treeList).toHaveBeenCalledTimes(1))
+    useFileTreePrefsStore.setState({ showHidden: true })
+    await waitFor(() => expect(names()).toEqual(['.env', 'a']))
+    useFileTreePrefsStore.setState({ showHidden: false })
+    await waitFor(() => expect(names()).toEqual(['new']))
+    resolveOld(listing([e('old')])) // same setting as now, but older than the listing shown
+    await new Promise((r) => setTimeout(r, 0))
+    expect(names()).toEqual(['new'])
+  })
+
   it('shows a truncated row', async () => {
     treeList.mockResolvedValue(listing([e('a')], true))
     mount()

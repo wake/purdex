@@ -31,6 +31,8 @@ export function FileTreePane({ pane }: PaneRendererProps) {
 
   const load = useCallback(async (path: string) => {
     const hidden = useFileTreePrefsStore.getState().showHidden
+    let req = 0
+    updateTreeMemory(treeId, (m) => { req = (m.loads.get(path) ?? 0) + 1; m.loads.set(path, req) }, false)
     let level: TreeLevel
     let rootAbs: string | undefined
     try {
@@ -42,7 +44,7 @@ export function FileTreePane({ pane }: PaneRendererProps) {
         ? { entries: [], truncated: false, unsupported: true }
         : { entries: [], truncated: false, error: e instanceof Error ? e.message : String(e) }
     }
-    if (useFileTreePrefsStore.getState().showHidden !== hidden) return // the switch already started its own listing
+    if (getTreeMemory(treeId)?.loads.get(path) !== req) return // a newer listing of this level was started
     updateTreeMemory(treeId, (m) => {
       m.children.set(path, level)
       m.listedHidden = hidden
