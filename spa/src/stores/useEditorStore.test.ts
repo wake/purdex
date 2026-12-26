@@ -324,6 +324,15 @@ describe('useEditorStore', () => {
     expect(useEditorStore.getState().buffers['m']!.sourceMixedEol).toBe('crlf')
   })
 
+  it('a file with lone CRs is marked too: Monaco rewrites every one of them', () => {
+    const open = (c: string) => { useEditorStore.getState().clearAllBuffers(); useEditorStore.getState().openBuffer('m', c, { language: 'plaintext' }); return useEditorStore.getState().buffers['m']!.sourceMixedEol }
+    expect(open('a\rb\r')).toBe('crlf')
+    expect(open('a\rb\r\n')).toBe('crlf')
+    expect(open('a\rb\nc\nd\n')).toBe('lf')
+    expect(open('')).toBeNull()
+    expect(open('a\r\nb')).toBeNull()
+  })
+
   it('a save clears the mixed mark: what went to disk is one kind', () => {
     useEditorStore.getState().openBuffer('m', 'a\r\nb\nc\n', { language: 'plaintext' })
     useEditorStore.getState().updateContent('m', 'a\nb\nc\nd\n')

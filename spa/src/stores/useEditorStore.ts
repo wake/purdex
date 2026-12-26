@@ -124,13 +124,15 @@ function detectEol(content: string): EditorEol {
   return content.includes('\r\n') ? 'crlf' : 'lf'
 }
 
-/** Monaco's rule (pieceTreeTextBufferBuilder `_getEOL`): CR-led endings over half -> CRLF, else LF. Null when only one kind exists. */
-export function mixedEolTarget(content: string): 'crlf' | 'lf' | null {
+/**
+ * The ending Monaco will rewrite the file to, or null when it keeps it as is (pieceTreeTextBufferBuilder `_getEOL` and `create`):
+ * CR-led endings over half -> CRLF, else LF; it rewrites whenever a lone CR is there, or CRLF and LF both are.
+ */
+function mixedEolTarget(content: string): 'crlf' | 'lf' | null {
   const crlf = (content.match(/\r\n/g) ?? []).length
   const cr = (content.match(/\r(?!\n)/g) ?? []).length
   const lf = (content.match(/(?<!\r)\n/g) ?? []).length
-  const kinds = [crlf, cr, lf].filter((n) => n > 0).length
-  if (kinds < 2) return null
+  if (cr === 0 && (crlf === 0 || lf === 0)) return null
   return crlf + cr > (crlf + cr + lf) / 2 ? 'crlf' : 'lf'
 }
 
