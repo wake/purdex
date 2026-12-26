@@ -3574,5 +3574,10 @@
   "quick_open.failed": "讀不到檔案清單。",
   "quick_open.capped": "只列出前 {{count}} 個",
   "quick_open.incomplete": "結果可能不完整",
-  "quick_open.search_files": "搜尋檔案"
+  "quick_open.mode_files": "檔案",
+  "quick_open.mode_content": "內容",
+  "quick_open.match_case": "區分大小寫",
+  "quick_open.search_failed": "搜尋失敗。",
+  "quick_open.content_placeholder": "搜尋檔案內容",
+  "quick_open.search_content": "搜尋檔案內容"
 }
