@@ -3,7 +3,15 @@
 // return draws the old answer before the next one comes. Memory only: a PR's title and link are not written anywhere.
 import { useSyncExternalStore } from 'react'
 import { ConversationApiError } from '../conversations/api'
-import { fetchGitReview, type GitReview } from './api'
+import { fetchGitReview, fetchGitReviewFeedback, type GitReview, type GitReviewFeedback } from './api'
+
+/** The preview of what would go back to the agent. Its presence is "the preview is open"; it is dropped with the place and never written anywhere. */
+export interface FeedbackState {
+  loading: boolean
+  data?: GitReviewFeedback
+  /** The request's error code ('offline' for a network failure). */
+  error?: string
+}
 
 export interface ReviewState {
   /** The place (repo root and branch) the request was made for: an answer for another one is not this one's. */
@@ -12,12 +20,16 @@ export interface ReviewState {
   /** The last request's error code ('offline' for a network failure); the old `review` stays. */
   error?: string
   loading: boolean
+  /** Not touched by a refresh of the same place: it is content the user has yet to confirm. */
+  feedback?: FeedbackState
 }
 
 const states = new Map<string, ReviewState>()
 const listeners = new Map<string, Set<() => void>>()
 /** The one request that may still write for a key: an answer from any other one is dropped. */
 const inflight = new Map<string, AbortController>()
+/** The same for the feedback request. */
+const feedbackInflight = new Map<string, AbortController>()
 
 function put(key: string, s: ReviewState): void {
   states.set(key, s)
@@ -37,12 +49,14 @@ export function refreshReview(key: string, hostId: string, sessionId: string, at
   const ac = new AbortController()
   inflight.set(key, ac)
   const cur = states.get(key)
+  if (cur?.at !== at) abortFeedback(key)
   put(key, cur?.at === at ? { ...cur, loading: true } : { at, loading: true })
   fetchGitReview(hostId, sessionId, ac.signal).then(
     (review) => {
       if (inflight.get(key) !== ac) return
       inflight.delete(key)
-      put(key, { at, review, error: undefined, loading: false })
+      const cur = states.get(key)
+      put(key, { ...(cur?.at === at ? cur : {}), at, review, error: undefined, loading: false })
     },
     (e: unknown) => {
       if (inflight.get(key) !== ac) return
@@ -60,11 +74,47 @@ export function cancelReview(key: string): void {
   if (s?.loading) put(key, { ...s, loading: false })
 }
 
+function abortFeedback(key: string): void {
+  feedbackInflight.get(key)?.abort()
+  feedbackInflight.delete(key)
+}
+
+/** Asks what would go back to the agent for the place the review in memory is for; an answer for any other place is dropped. */
+export function openFeedback(key: string, hostId: string, sessionId: string): void {
+  const at = states.get(key)?.at
+  if (at === undefined) return
+  abortFeedback(key)
+  const ac = new AbortController()
+  feedbackInflight.set(key, ac)
+  const write = (feedback: FeedbackState): void => {
+    if (feedbackInflight.get(key) !== ac) return
+    const cur = states.get(key)
+    if (cur?.at !== at) return
+    feedbackInflight.delete(key)
+    put(key, { ...cur, feedback })
+  }
+  put(key, { ...states.get(key)!, feedback: { loading: true } })
+  fetchGitReviewFeedback(hostId, sessionId, ac.signal).then(
+    (data) => write({ loading: false, data }),
+    (e: unknown) => write({ loading: false, error: errCode(e) }),
+  )
+}
+
+/** Closes the preview: stops the request and drops everything it holds. */
+export function closeFeedback(key: string): void {
+  abortFeedback(key)
+  const cur = states.get(key)
+  if (!cur || !('feedback' in cur)) return
+  const { feedback: _, ...rest } = cur
+  put(key, rest)
+}
+
 function forgetWhere(match: (key: string) => boolean): void {
-  for (const key of [...states.keys(), ...inflight.keys()]) {
+  for (const key of [...states.keys(), ...inflight.keys(), ...feedbackInflight.keys()]) {
     if (!match(key)) continue
     inflight.get(key)?.abort()
     inflight.delete(key)
+    abortFeedback(key)
     if (states.delete(key)) listeners.get(key)?.forEach((fn) => fn())
   }
 }
