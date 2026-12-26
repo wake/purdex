@@ -69,6 +69,7 @@ import { SnapshotsSection } from '../../components/hosts/SnapshotsSection'
 import { PeersSection } from '../../components/hosts/PeersSection'
 import { RelaySection } from '../../components/hosts/RelaySection'
 import { CompactionSection } from '../../components/hosts/CompactionSection'
+import { AccountsSection } from '../../components/hosts/AccountsSection'
 import { editorModuleDefinition, registerEditorNewTabProviders } from './editor-module'
 import { registerBuiltinFsBackends } from './fs-backends'
 import {
@@ -412,6 +413,7 @@ export function registerBuiltinModules(): void {
     { localId: 'peers',     labelKey: 'hosts.peers',     order: 10, component: PeersSection },
     { localId: 'relay',     labelKey: 'hosts.relay',     order: 11, component: RelaySection },
     { localId: 'compaction', labelKey: 'hosts.compaction', order: 12, component: CompactionSection },
+    { localId: 'accounts', labelKey: 'hosts.accounts', order: 13, component: AccountsSection },
   ])
 
   // Reconcile module-declared file openers with the file-opener registry.
