@@ -1,0 +1,30 @@
+import { describe, it, expect } from 'vitest'
+import { rankFiles } from './fuzzy'
+
+const paths = (r: { path: string }[]) => r.map((x) => x.path)
+
+describe('rankFiles', () => {
+  it('matches subsequences, case-insensitively, and drops the rest', () => {
+    expect(paths(rankFiles(['src/FooBar.ts', 'README.md'], 'fbr'))).toEqual(['src/FooBar.ts'])
+  })
+  it('prefers a filename hit over a folder hit', () => {
+    expect(paths(rankFiles(['bar/foo.ts', 'src/foo/bar.ts'], 'foo'))[0]).toBe('bar/foo.ts')
+    expect(paths(rankFiles(['src/foo/bar.ts', 'bar/foo.ts'], 'foo'))[0]).toBe('bar/foo.ts')
+  })
+  it('prefers consecutive hits and segment starts', () => {
+    expect(paths(rankFiles(['a/xaxbxc.ts', 'a/abc.ts'], 'abc'))[0]).toBe('a/abc.ts')
+    expect(paths(rankFiles(['a/zzabc.ts', 'a/zz-abc.ts'], 'abc'))[0]).toBe('a/zz-abc.ts')
+  })
+  it('prefers shorter paths on a tie', () => {
+    expect(paths(rankFiles(['a/b/c/x.ts', 'x.ts'], 'x'))[0]).toBe('x.ts')
+  })
+  it('empty query returns the first limit entries in order', () => {
+    expect(paths(rankFiles(['c', 'a', 'b'], '  ', 2))).toEqual(['c', 'a'])
+  })
+  it('limits results', () => {
+    expect(rankFiles(['a1', 'a2', 'a3'], 'a', 2)).toHaveLength(2)
+  })
+  it('reports hit positions', () => {
+    expect(rankFiles(['src/foo.ts'], 'sf')[0].hits).toEqual([0, 4])
+  })
+})

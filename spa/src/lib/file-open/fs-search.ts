@@ -102,9 +102,8 @@ export interface FilesResponse {
 }
 
 /** `mode: "files"` (daemon `fs.search.v2`): every file under the session's cwd. */
-export async function fsListFiles(hostId: string, sessionCode: string, signal?: AbortSignal, maxResults?: number): Promise<FilesResponse> {
-  const body: Record<string, unknown> = { mode: 'files', roots: [{ kind: 'session-cwd', sessionCode }] }
-  if (maxResults) body.limits = { maxResults }
+export async function fsListFiles(hostId: string, sessionCode: string, signal?: AbortSignal): Promise<FilesResponse> {
+  const body = { mode: 'files', roots: [{ kind: 'session-cwd', sessionCode }] }
   const json = (await postSearch(hostId, body, signal)) as Partial<FilesResponse>
   return { root: json.root ?? '', files: json.files ?? [], truncated: json.truncated === true }
 }
