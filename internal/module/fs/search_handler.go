@@ -19,7 +19,9 @@ import (
 type httpSearchRequest struct {
 	Mode  string `json:"mode"`
 	Query struct {
-		Basename string `json:"basename"`
+		Basename      string `json:"basename"`
+		Text          string `json:"text"`
+		CaseSensitive bool   `json:"caseSensitive"`
 	} `json:"query"`
 	Roots   []httpSearchRoot   `json:"roots"`
 	Limits  *httpSearchLimits  `json:"limits,omitempty"`
@@ -64,6 +66,10 @@ func (m *FsModule) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Mode == "" {
 		body.Mode = "basename"
+	}
+	if body.Mode == "files" || body.Mode == "content" {
+		m.handleTextSearch(w, r, &body)
+		return
 	}
 	if body.Mode != "basename" {
 		jsonError(w, "unsupported mode: "+body.Mode, http.StatusBadRequest, "invalid_request")
