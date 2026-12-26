@@ -117,6 +117,30 @@ describe('FileTreePane create', () => {
     expect(treeCreate).not.toHaveBeenCalled()
   })
 
+  it('a late answer to an earlier create leaves a newer draft alone; a late failure is not shown on it', async () => {
+    let finish!: () => void
+    let fail!: () => void
+    treeCreate.mockImplementationOnce(() => new Promise<void>((r) => { finish = r }))
+    treeCreate.mockImplementationOnce(() => new Promise<void>((_, j) => { fail = () => j(Object.assign(new Error('x'), { status: 409, fsCode: 'exists' })) }))
+    mount()
+    await waitFor(() => expect(names()).toEqual(['src', 'b.txt']))
+    fireEvent.click(screen.getByLabelText('New folder'))
+    type('one')
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    await waitFor(() => expect(treeCreate).toHaveBeenCalledTimes(1))
+    updateTreeMemory('t1', (m) => { m.draft = { parent: '', kind: 'dir', name: 'two' } })
+    finish()
+    await waitFor(() => expect(treeList).toHaveBeenCalledTimes(2))
+    expect(getTreeMemory('t1')?.draft).toEqual({ parent: '', kind: 'dir', name: 'two' })
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    await waitFor(() => expect(treeCreate).toHaveBeenCalledTimes(2))
+    updateTreeMemory('t1', (m) => { m.draft = { parent: '', kind: 'file', name: 'three' } })
+    fail()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(getTreeMemory('t1')?.draft).toEqual({ parent: '', kind: 'file', name: 'three' })
+    updateTreeMemory('t1', (m) => { m.draft = null })
+  })
+
   it('the draft and its text survive an unmount and remount', async () => {
     const view = mount()
     await waitFor(() => expect(names()).toEqual(['src', 'b.txt']))
@@ -256,6 +280,34 @@ describe('FileTreePane rename', () => {
     fireEvent.keyDown(input(), { key: 'Enter' })
     await waitFor(() => expect(screen.getByRole('alert').textContent).not.toBe(''))
     expect(screen.getByRole('alert').textContent).not.toContain('raw daemon text')
+  })
+
+  it('a late answer to an earlier rename leaves a newer rename alone, but still moves what the tree remembers', async () => {
+    let finish!: () => void
+    treeRename.mockImplementationOnce(() => new Promise<void>((r) => { finish = r }))
+    mount()
+    await startRename('b.txt')
+    type('c.txt')
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    await waitFor(() => expect(treeRename).toHaveBeenCalled())
+    updateTreeMemory('t1', (m) => { m.renaming = { path: 'src', name: 'lib' } })
+    finish()
+    await waitFor(() => expect(getTreeMemory('t1')?.selected).toBe('c.txt'))
+    expect(getTreeMemory('t1')?.renaming).toEqual({ path: 'src', name: 'lib' })
+  })
+
+  it('a late failure of an earlier rename is not shown on a newer one', async () => {
+    let fail!: () => void
+    treeRename.mockImplementationOnce(() => new Promise<void>((_, j) => { fail = () => j(Object.assign(new Error('x'), { status: 409, fsCode: 'exists' })) }))
+    mount()
+    await startRename('b.txt')
+    type('src')
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    await waitFor(() => expect(treeRename).toHaveBeenCalled())
+    updateTreeMemory('t1', (m) => { m.renaming = { path: 'src', name: 'lib' } })
+    fail()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(getTreeMemory('t1')?.renaming).toEqual({ path: 'src', name: 'lib' })
   })
 
   it('Esc cancels without a request', async () => {

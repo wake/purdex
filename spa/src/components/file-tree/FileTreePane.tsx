@@ -161,9 +161,10 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
       await treeCreate(hostId, sessionCode, { path, kind: d.kind })
     } catch (e) {
       const msg = (e as { status?: number }).status === 409 ? t('file_tree.name_exists') : fsErrorText(e, t)
-      return setDraft((x) => { x.error = msg })
+      return setDraft((x) => { if (x === d) x.error = msg })
     }
-    updateTreeMemory(treeId, (m) => { m.draft = null; m.selected = path })
+    // a newer draft started while this one was on its way is left alone
+    updateTreeMemory(treeId, (m) => { if (m.draft === d) { m.draft = null; m.selected = path } })
     await load(d.parent)
     if (d.kind === 'file') open({ name, path, size: 0 })
   }
@@ -191,10 +192,11 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
       await treeRename(hostId, sessionCode, { from: r.path, to })
     } catch (e) {
       const msg = (e as { status?: number }).status === 409 ? t('file_tree.name_exists') : fsErrorText(e, t)
-      return setRenaming((x) => { x.error = msg })
+      return setRenaming((x) => { if (x === r) x.error = msg })
     }
     applyPathMutation({ type: 'daemon', hostId }, join(rootAbs, r.path), join(rootAbs, to))
-    updateTreeMemory(treeId, (mm) => { mm.renaming = null; renamePathUnder(mm, r.path, to) })
+    // the disk did change, so what the tree remembers moves either way; a newer rename started meanwhile stays
+    updateTreeMemory(treeId, (mm) => { if (mm.renaming === r) mm.renaming = null; renamePathUnder(mm, r.path, to) })
     await load(dirOf(to))
   }
 
