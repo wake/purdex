@@ -22,6 +22,7 @@ import (
 	"github.com/wake/purdex/internal/core"
 	"github.com/wake/purdex/internal/execstat"
 	"github.com/wake/purdex/internal/locale"
+	accountsmod "github.com/wake/purdex/internal/module/accounts"
 	"github.com/wake/purdex/internal/module/agent"
 	backupmod "github.com/wake/purdex/internal/module/backup"
 	conversationmod "github.com/wake/purdex/internal/module/conversation"
@@ -554,6 +555,8 @@ func registerServeModules(c *core.Core, meta *store.MetaStore, agentEvents *stor
 	c.CfgMu.RLock()
 	hostID := c.Cfg.HostID
 	c.CfgMu.RUnlock()
+	// accounts (the extra Claude and Codex logins, spec §6) is mounted next to it; it types the keychain read the same way.
+	c.AddModule(accountsmod.New(home, c.Tmux, hostcred.RunSecurity))
 	c.AddModule(quotamod.New(home,
 		quota.NewClaude(home, filepath.Join(home, ".claude"), hostID, hostcred.RunSecurity),
 		quota.NewCodex(filepath.Join(home, ".codex"), hostID),

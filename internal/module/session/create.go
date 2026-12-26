@@ -460,3 +460,12 @@ func (m *SessionModule) createSession(ctx context.Context, name, cwd string, tag
 
 	return fail(CreateStageList, errors.New("session created but not found"))
 }
+
+// LockCreates holds off every create until unlock is called: the accounts module reads which sessions use an account directory
+// and removes it without a create slipping in between (spec §6.2).
+func (m *SessionModule) LockCreates(ctx context.Context) (unlock func(), err error) {
+	if err := m.createMu.LockContext(ctx); err != nil {
+		return nil, err
+	}
+	return m.createMu.Unlock, nil
+}

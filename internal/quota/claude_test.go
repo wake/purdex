@@ -2,6 +2,8 @@ package quota
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -229,4 +231,14 @@ func TestClaudeFetchErrors(t *testing.T) {
 	var he *HTTPError
 	require.ErrorAs(t, err, &he)
 	assert.Equal(t, 401, he.Status)
+}
+
+func TestClaudeKeychainService(t *testing.T) {
+	assert.Equal(t, "Claude Code-credentials", ClaudeKeychainService("/h", "/h/.claude"))
+	other := "/data/accounts/claude/0a1b2c3d"
+	sum := sha256.Sum256([]byte(other))
+	want := "Claude Code-credentials-" + hex.EncodeToString(sum[:])[:8]
+	assert.Equal(t, want, ClaudeKeychainService("/h", other))
+	assert.Len(t, want, len("Claude Code-credentials-")+8)
+	assert.Equal(t, want, NewClaude("/h", other, "", nil).reader.Service)
 }

@@ -76,6 +76,13 @@
 - 能力 `accounts.v1`，隨模組 ready（`internal/core/info_handler.go` 的 `capabilityList`）。
 - 不在 log 寫 email；log 只寫 provider、id 與分類。
 
+### 5a 合併後補上的（2026-12-26，攻擊方與 lead）
+
+- **刪除與建立的競態**：session 模組匯出 `LockCreates(ctx) (unlock func(), error)`（就是 `createMu`）。DELETE 拿著這把鎖做「列 tmux session → 逐個 `SessionEnvValue` → 判斷 in_use → 移除目錄」，所以不會有「已經讀到帳號 env、還沒建出 session」的 create 夾在中間（5a 已把讀 env 移進 `createMu`）。登入觀察移除重複帳號時也拿這把鎖。
+- **`ClaudeKeychainService(home, dir)`** 從 5c 提前到 5b：登入觀察要用它判斷新目錄的憑證出現了沒（等驗證第 4 項）。
+- **`.claude.json` 的內容**（含複製來的 `mcpServers`，可能有標頭的值）不得出現在任何 API 回應、事件、log 與錯誤訊息：測試在預設的 `~/.claude.json` 放可辨識的假值（`FAKE-HEADER-do-not-leak`），走完建立、列出、選取、刪除、登入完成、重複、各種失敗，檢查所有回應本文、廣播內容與擷取到的 log 都沒有它；憑證同樣用 `FAKE-TOKEN-do-not-leak` 檢查。
+- **≤800 行**（程式加測試）。超過就把登入觀察拆成 5b2。
+
 ### 測試
 
 handler 每條路由（admin／device token、錯誤碼、回應只有六個欄位）；POST 用 fake executor 確認送出的鍵與 env；DELETE 遇到用著該目錄的 session 回 409 且目錄還在；

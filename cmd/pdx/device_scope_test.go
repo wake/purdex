@@ -118,6 +118,7 @@ func TestDeviceScope_RealDaemonRoutes(t *testing.T) {
 	assert.Equal(t, http.StatusTemporaryRedirect, callWith(t, c, "GET", "/api/info/../config", tok, nil).Code)
 	for _, r := range []struct{ method, path string }{
 		{"GET", "/api/config"}, {"PUT", "/api/config"}, {"GET", "/api/quota"}, // the readings carry the account email as label; no phone screen reads them yet (admin only)
+		{"GET", "/api/accounts"}, {"POST", "/api/accounts"}, {"PUT", "/api/accounts/selection"}, {"DELETE", "/api/accounts/claude/0a1b2c3d"}, // the logins are the admin's
 		{"POST", "/api/daemon/restart"},
 		{"PUT", "/api/hostconfig/projects"}, {"GET", "/api/fleet/ssh-aliases"}, {"POST", "/api/fleet/probe-check"}, {"POST", "/api/fleet"}, {"PUT", "/api/hostconfig/probe-hosts"}, {"PUT", "/api/hostconfig/fleet"}, {"POST", "/api/hostconfig/check-path"},
 		{"GET", "/api/sessions"}, {"DELETE", "/api/sessions/x"}, {"PATCH", "/api/sessions/x"}, {"GET", "/api/sessions/x/home"},
