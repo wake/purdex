@@ -314,6 +314,61 @@ POST /api/fs/watch
 - SPA 懶載入，一次只列展開的那層；顯示隱藏檔的切換在樹的工具列。
 - 裝置身分不開放。
 
+#### 7.1.1 細節（2026-12-26 開工前補）
+
+**現況**（盤點結果）：App 沒有任何檔案樹。唯一接近的 `StoragePane`（pane kind `editor-buffers`）寫死 App 內儲存、一次載完整棵樹、展開狀態放在 `useState`（切走就歸零），不擴充它，只重用零件：`RenamePopover`、`DeleteConfirmDialog`、`fileIconForPath`。daemon 的 `list` 沒有上限、不回 mtime 與符號連結；`showHidden` 參數 daemon 與 `DaemonBackend.list` 都有，但介面上沒有切換。
+
+**放哪裡、怎麼打開**
+
+- 新的 pane kind `file-tree`，參數 `{hostId, sessionCode}`。終端機窗格的右鍵選單（`PaneContextMenu`）多一項「檔案」，只對 `tmux-session` 窗格出現：把這個窗格左右分割，新窗格是那個 session 的檔案樹。之後就是一般窗格，可以拖、關、調寬度。
+- 不做浮動側欄：`TeamPanelArea` 是固定給 team／recap 的單一面板，加一種內容要動共用外殼；窗格分割是現成的。
+- 根＝session 建立時的目錄（tmux `#{session_path}`，與 §7.2 搜尋同一個根），**不跟著終端機裡的 `cd` 變**；樹頂端顯示根目錄名稱。
+- 與搜尋不同：根是 `$HOME` 也可以開（搜尋擋 `$HOME`、`/Users` 等是怕走訪太大，樹是懶載入，沒有這個問題）。
+
+**使用者看得到的行為**
+
+- 一次只列展開的那一層。資料夾在前，名稱自然排序（`file2` 在 `file10` 前面）。單擊資料夾展開／收合，單擊檔案開編輯器分頁（走既有開檔流程，所以大檔、二進位、圖片、PDF 照第 0 期的規則）。
+- 一層超過 5000 項（隱藏檔不顯示時不計入）時只列前 5000 項，最後一列寫「還有更多，沒有列出」。
+- 工具列三個圖示：新增檔案、新增資料夾、顯示隱藏檔（切換狀態記在本機，所有樹共用）。外部改動靠監看自動更新，所以沒有重新整理鈕；讀取失敗的那一層在原處顯示錯誤與「重試」。
+- 新增：在選取的資料夾（沒選就是根）裡出現一列輸入框，Enter 建立、Esc 取消。名稱已存在時輸入框下方顯示「已經有這個名稱」，不覆蓋。新增的檔案建好就開編輯器。
+- 改名：選取後按 F2 或右鍵「改名」（Enter 是開檔），列變成輸入框（行內，不用 popover）。目標已存在一樣回「已經有這個名稱」；目標路徑上有開著的檔案（例如刪掉後還沒存回的那份），不改名並說「已經有開著的同名檔案」，免得蓋掉它的未存內容。改名的檔案若有開著的編輯器分頁，分頁跟著換到新路徑，未存內容保留；資料夾改名時，裡面所有開著的檔案一起換。
+- 刪除：右鍵「刪除」或 ⌫，一定先確認。確認框列出要刪的路徑；資料夾寫明「連同裡面的所有內容」。刪掉的東西裡若有開著且有未存內容的檔案，確認框另外點名它們。**刪除後未存內容不丟**：分頁留著，buffer 不動，第 2 期的橫幅顯示「檔案已被刪除」，使用者按「存回」（既有按鈕，以「磁碟上不存在」為前提寫入）就會用 buffer 的內容重新建立檔案（這是 §3 第 3 條「被 App 自己刪除」的例外：刪檔不再等於丟 buffer）。沒有未存內容的分頁不動，橫幅照第 2 期的規則出現。
+- 右鍵選單：改名、刪除、複製路徑、複製相對路徑。不做拖放、多選、git 著色、資料夾合併（compact folders）、復原。
+- 切走分頁再切回來、或把窗格拖到別的分頁：展開了哪些資料夾、捲到哪裡、選了哪一列都還在。App 重開後回到只展開根目錄。
+
+**daemon 契約**
+
+所有請求都帶 `root: {kind: "session-cwd", sessionCode}`（命名照 `search_handler.go` 的 camelCase）與相對路徑 `path`（`""` 是根）。daemon 每次請求重新查 session 拿 `session_path`、`os.OpenRoot` 打開、請求結束關掉。
+
+| 端點 | 請求 | 成功 | 失敗 |
+|---|---|---|---|
+| `tree/list` | `{root, path, showHidden}` | `{root: <根的絕對路徑>, entries: [{name, isDir, isSymlink, size, mtime}], truncated}` | 404 `not_found`；路徑不是資料夾 400 `not_dir` |
+| `tree/create` | `{root, path, kind: "file"\|"dir"}` | 201 `{path}` | 409 `exists`；上層不存在 404 |
+| `tree/rename` | `{root, from, to}` | 204 | 409 `exists`；`from` 不存在 404；`from` 或 `to` 是根 400 |
+| `tree/delete` | `{root, path}` | 204（資料夾整個刪） | 404；`path` 是根 400 |
+
+- 邊界擋的是請求內容（相對路徑、根內的符號連結）；同一台主機上的其他行程在請求進行中把根內資料夾搬出去不在範圍內（同一個使用者、管理權杖本來就能寫任何絕對路徑）。逃逸的錯誤碼由事後診斷決定，不比對錯誤字串。
+- 共同失敗：session 不存在或沒有工作目錄 404 `session_not_found`；路徑逃出根（`..`、絕對路徑、指向外面的符號連結）400 `outside_root`；裝置身分 403 `device_forbidden`（不加進 `device_scope.go` 允許清單，handler 也用 `devices.PrincipalFrom` 自己擋）。錯誤形狀沿用 fs 模組既有的 `{error, code}`。
+- `list` 的 `root` 回絕對路徑，給 SPA 開檔與監看用（這組端點的管理權杖本來就能用絕對路徑端點讀任何檔，不是新的洩漏）。`isDir` 對符號連結看它指向的東西（在根內才算，指向外面的算檔案且 `isDir: false`）；`size`、`mtime` 用 `Lstat`。
+- `create` 檔案用 `O_CREATE|O_EXCL`、資料夾用 `Mkdir`，已存在都回 409。
+- `rename` 不覆蓋：上層資料夾經 `os.Root` 打開取得 fd，再用 `renameat` 系列的不覆蓋旗標（darwin `RENAME_EXCL`、linux `RENAME_NOREPLACE`，沿用 `rename.go` 的做法）只對最後一段名稱操作；不用 `Root.Rename`（它會覆蓋）。兩邊的絕對路徑一樣進 `lockPaths`，與編輯器的存檔互斥。
+- `delete` 用 `Root.RemoveAll`。
+
+**SPA**
+
+- 監看：展開的資料夾（絕對路徑）加進第 2 期的監看清單，和編輯器的檔案合併成一份送出；編輯器的檔案優先，資料夾排在後面，合計仍受 200 條上限。資料夾的 `fs.changed` 事件只重列那一層。
+- 展開狀態、每層的內容、捲動位置、選取放在元件外（以 pane content 裡的 `treeId` 為 key 的模組層記憶，照 `relay-prompt-draft-memory.ts` 的做法；不用 pane id，搬到別的分頁時 pane id 會換），窗格或分頁關掉時清掉。
+- 列數多時用虛擬清單（有現成依賴才用，沒有就先不做，5000 項的上限內直接畫）。
+
+**分期（每張 ≤800 行或 ≤20 檔）**
+
+| PR | 內容 |
+|---|---|
+| 3a daemon | 四個端點、`os.Root` 邊界、不覆蓋改名、裝置身分被拒；測試含逃逸（`..`、外指符號連結、絕對路徑）、5000 上限與 `truncated`、409、刪根被拒 |
+| 3b1 SPA 樹元件 | 懶載入、自然排序、開檔、隱藏檔切換、元件外的狀態（還沒有入口） |
+| 3b2 SPA 接進 App | `file-tree` pane kind、右鍵開啟、關閉時清狀態；用真的 `TabContent` 寫切走再切回、搬窗格的回歸測試 |
+| 3c SPA 改動與監看 | 新增、改名（含開著的分頁換路徑）、刪除（確認框、未存內容不丟）、右鍵選單、展開的資料夾進監看清單 |
+
 ### 7.2 第 4 期 搜尋
 
 - `POST /api/fs/search` 增 `mode: "files"`（整份檔名清單，SPA 端比對）與 `mode: "content"`；既有的 basename 模式不動。兩者都有筆數上限與 `truncated`，沿用現有的取消機制。
