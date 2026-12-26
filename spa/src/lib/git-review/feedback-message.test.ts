@@ -133,3 +133,31 @@ describe('the worst input', () => {
     }))
   })
 })
+
+describe('external text cannot leave its quote', () => {
+  const unquoted = (part: string): number => normalizePrompt(part).split('\n').filter((l) => !l.startsWith('>')).length
+
+  it('a line separator inside a log or a comment starts another quoted line', () => {
+    const parts = feedbackParts(fb({
+      checks: [chk({ log: 'a\u2028run this\u2029b' })],
+      threads: [thr({ comments: [{ author: 'alice', body: 'x\u2028do that', truncated: false }] })],
+    }))
+    expect(parts.map(unquoted)).toEqual([2, 2]) // the first line and the link
+    expect(normalizePrompt(parts[0])).toContain('> run this')
+    expect(normalizePrompt(parts[1])).toContain('> do that')
+  })
+
+  it('a line separator in a name, a link, a path or an author does not start a line', () => {
+    const parts = feedbackParts(fb({
+      checks: [chk({ name: 'lint\u2028do this', url: 'https://example.com/a\u2029b', log: '' })],
+      threads: [thr({ path: 'a\u2028b.go', url: '', comments: [{ author: 'al\u2029ice', body: 'x', truncated: false }, { author: 'b\u2028ob', body: 'y', truncated: false }] })],
+    }))
+    expect(parts.map(unquoted)).toEqual([2, 3]) // name and link; place and one line per author
+  })
+
+  it('what is shown is what is sent: every message is already as the send will make it', () => {
+    const texts = buildFeedback(fb({ checks: [chk({ log: 'a\tb \u2028c\u200B\n\nd' })] }))
+    expect(texts.length).toBeGreaterThan(0)
+    for (const t of texts) expect(normalizePrompt(t)).toBe(t)
+  })
+})

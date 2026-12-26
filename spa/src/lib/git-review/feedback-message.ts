@@ -17,7 +17,10 @@ const PART_MAX = 3400
 const CUT = '（已截斷）'
 
 const bytes = (s: string): number => utf8Bytes(normalizePrompt(s))
-const quoted = (s: string): string[] => (s === '' ? [] : s.split(/\r?\n/).map((l) => `> ${l}`))
+// External text is put the way the send will put it before it is laid out: a separator the send turns into a line break
+// must not start a line outside the quote, and the preview must be what goes out.
+const quoted = (s: string): string[] => { const t = normalizePrompt(s); return t === '' ? [] : t.split('\n').map((l) => `> ${l}`) }
+const flat = (s: string): string => normalizePrompt(s).replace(/\n+/g, ' ')
 
 /** The largest `n` in [0, max] for which `ok(n)` holds, when `ok` is true up to some point and false after it. */
 function largest(max: number, ok: (n: number) => boolean): number {
@@ -50,14 +53,14 @@ export function feedbackParts(data: GitReviewFeedback): string[] {
   if (!data.pr) return []
   const parts: string[] = []
   for (const c of data.checks) {
-    parts.push(section([`失敗的 check：${c.name}`, ...(c.url ? [c.url] : [])], quoted(c.log), c.log_truncated ? ['（log 已截斷）'] : []))
+    parts.push(section([`失敗的 check：${flat(c.name)}`, ...(c.url ? [flat(c.url)] : [])], quoted(c.log), c.log_truncated ? ['（log 已截斷）'] : []))
   }
   if (data.checks_omitted > 0) parts.push(`另有 ${data.checks_omitted} 個失敗的 check 沒有列出`)
   for (const t of data.threads) {
-    const first = t.comments[0]?.author
-    const where = `${t.path}${t.line > 0 ? `:${t.line}` : ''}`
-    const head = [`review 留言：${where}${first ? `（${first}）` : ''}${t.outdated ? '（已過時）' : ''}`, ...(t.url ? [t.url] : [])]
-    const body = t.comments.flatMap((c) => [...(t.comments.length > 1 ? [`${c.author}：`] : []), ...quoted(c.body)])
+    const first = flat(t.comments[0]?.author ?? '')
+    const where = `${flat(t.path)}${t.line > 0 ? `:${t.line}` : ''}`
+    const head = [`review 留言：${where}${first ? `（${first}）` : ''}${t.outdated ? '（已過時）' : ''}`, ...(t.url ? [flat(t.url)] : [])]
+    const body = t.comments.flatMap((c) => [...(t.comments.length > 1 ? [`${flat(c.author)}：`] : []), ...quoted(c.body)])
     const notes = [
       ...(t.comments.some((c) => c.truncated) ? ['（留言已截斷）'] : []),
       ...(t.comments_omitted > 0 ? [`（另有 ${t.comments_omitted} 則留言沒有列出）`] : []),
@@ -72,5 +75,5 @@ export function feedbackParts(data: GitReviewFeedback): string[] {
 export function buildFeedback(data: GitReviewFeedback): string[] {
   const parts = feedbackParts(data)
   if (!data.pr || parts.length === 0) return []
-  return splitBatches(parts, { ...FEEDBACK_WORDING, single: FEEDBACK_WORDING.single(data.pr.number) }).map((b) => b.text)
+  return splitBatches(parts, { ...FEEDBACK_WORDING, single: FEEDBACK_WORDING.single(data.pr.number) }).map((b) => normalizePrompt(b.text))
 }
