@@ -74,6 +74,7 @@ var capabilities = []string{
 	"git.status.v1",           // GET /api/conversations/{provider}/{session_id}/git/status?scope=uncommitted|base and .../git/worktrees: the conversation's changed files and its repo's worktrees; not a device route
 	"git.file.v1",             // GET /api/conversations/{provider}/{session_id}/git/file?scope=&root=&rev=&path=: the two sides of a file the latest git status listed; not a device route
 	"git.review.v1",           // GET /api/conversations/{provider}/{session_id}/git/review: the pull request of the conversation's branch and its checks, through the host's gh; admin token only, not a device route
+	"git.review.feedback.v1",  // GET /api/conversations/{provider}/{session_id}/git/review/feedback: the failed checks (log excerpts) and unresolved review threads of that pull request, to send back to the agent; admin token only, not a device route
 }
 
 // pushReady reports whether the push module is mounted AND has its key (its Status says ready). A mounted module whose
