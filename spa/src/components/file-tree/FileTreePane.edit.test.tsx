@@ -160,6 +160,18 @@ describe('FileTreePane create', () => {
     expect(openFile).not.toHaveBeenCalled()
   })
 
+  it('a failure other than an existing name shows the translated error, not the daemon text', async () => {
+    treeCreate.mockRejectedValueOnce(Object.assign(new Error('raw daemon text'), { status: 403, fsCode: 'permission_denied' }))
+    mount()
+    await waitFor(() => expect(names()).toEqual(['src', 'b.txt']))
+    fireEvent.click(screen.getByLabelText('New file'))
+    type('n.txt')
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    await waitFor(() => expect(screen.getByRole('alert').textContent).not.toBe(''))
+    expect(screen.getByRole('alert').textContent).not.toContain('raw daemon text')
+    updateTreeMemory('t1', (m) => { m.draft = null })
+  })
+
   it('the draft and its text survive an unmount and remount', async () => {
     const view = mount()
     await waitFor(() => expect(names()).toEqual(['src', 'b.txt']))
