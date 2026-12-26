@@ -16,6 +16,11 @@ describe('hit indexes', () => {
   it('lowercase the query by the same per-character rule as the path (final sigma)', () => {
     expect(rankFiles(['ΟΣ'], 'ΟΣ')[0]?.hits).toEqual([0, 1])
   })
+  it('treat both lower-case sigmas as the same letter, either way round', () => {
+    expect(rankFiles(['ος'], 'ΟΣ')[0]?.hits).toEqual([0, 1])
+    expect(rankFiles(['ΟΣ'], 'ος')[0]?.hits).toEqual([0, 1])
+    expect(rankFiles(['οσ'], 'ος')[0]?.hits).toEqual([0, 1])
+  })
   it('count an emoji as two units', () => {
     expect(rankFiles(['😀/ab.ts'], 'ab')[0].hits).toEqual([3, 4])
   })

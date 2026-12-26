@@ -5,6 +5,9 @@ export interface RankedFile {
   hits: number[]
 }
 
+/** Per-character case fold (upper then lower): ς, σ and Σ all become σ, and İ still expands to i̇. Both sides use it. */
+const fold = (c: string) => Array.from(c.toUpperCase().toLowerCase())
+
 const isBoundary = (p: string, i: number) => i === 0 || '/-_.'.includes(p[i - 1]) || (p[i - 1] === p[i - 1].toLowerCase() && p[i] !== p[i].toLowerCase())
 
 /** Greedy in-order match of the lowercased query code points in `p` from `from`; hits are UTF-16 offsets into `p`. Null when it is not a subsequence. */
@@ -14,7 +17,7 @@ function match(p: string, want: string[], from: number): number[] | null {
   // Lowercase each original character on its own (İ becomes two code points) so every match maps back to a UTF-16 offset in `p`.
   for (let i = from; i < p.length && k < want.length; ) {
     const ch = String.fromCodePoint(p.codePointAt(i)!)
-    for (const c of ch.toLowerCase()) {
+    for (const c of fold(ch)) {
       if (k < want.length && c === want[k]) {
         if (hits[hits.length - 1] !== i) hits.push(i)
         k++
@@ -37,8 +40,8 @@ function score(p: string, hits: number[], nameStart: number): number {
 
 /** Subsequence ranking; a match inside the filename (last segment) beats one that needs the folders. */
 export function rankFiles(files: string[], query: string, limit = 50): RankedFile[] {
-  // Same rule as the path side, character by character: lowercasing the whole string is context-sensitive (final Σ → ς).
-  const q = Array.from(query.replace(/\s+/g, '')).flatMap((c) => Array.from(c.toLowerCase()))
+  // Same fold as the path side, character by character: lowercasing the whole string is context-sensitive (final Σ → ς).
+  const q = Array.from(query.replace(/\s+/g, '')).flatMap(fold)
   if (!q.length) return files.slice(0, limit).map((path) => ({ path, score: 0, hits: [] }))
   const out: RankedFile[] = []
   for (const path of files) {
