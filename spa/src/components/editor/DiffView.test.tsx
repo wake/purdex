@@ -34,4 +34,12 @@ describe('DiffView', () => {
     expect(a.originalModelPath).not.toBe(a.modifiedModelPath)
     expect(a.originalModelPath.replace(/\.tsx$/, '')).not.toBe(b.originalModelPath.replace(/\.jsx$/, ''))
   })
+
+  it('keeps its model paths when the language changes (the wrapper reuses a model at a known path without syncing it)', () => {
+    const { rerender } = render(<DiffView original="a" modified="b" language="typescriptreact" />)
+    rerender(<DiffView original="a" modified="b" language="typescript" />)
+    const [first, last] = [spy.mock.calls[0][0], spy.mock.calls.at(-1)![0]]
+    expect(last.originalModelPath).toBe(first.originalModelPath)
+    expect(last.modifiedModelPath).toBe(first.modifiedModelPath)
+  })
 })

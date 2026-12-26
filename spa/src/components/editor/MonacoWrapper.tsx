@@ -7,6 +7,16 @@ import { monacoLanguageId, monacoModelPath } from '../../lib/editor-language'
 import { Editor } from './monaco-lazy'
 import type { RevealPos } from '../../lib/editor-reveal'
 
+// One path per model for the model's lifetime (models are kept, `keepCurrentModel`): @monaco-editor/react reuses an existing model at a
+// path without syncing `value`, so a path that changed with the language and later changed back would show stale text and lose edits.
+// shortcut: the script kind (.tsx/.jsx) is the one of the first language seen; a later switch to/from a react language keeps it.
+const modelPaths = new Map<string, string>()
+function pinnedModelPath(modelId: string, language: string): string {
+  let p = modelPaths.get(modelId)
+  if (p === undefined) { p = monacoModelPath(modelId, language); modelPaths.set(modelId, p) }
+  return p
+}
+
 // Custom dark theme: match VSCode's current-line highlight (subtle
 // background tint) instead of Monaco's default thin border. Everything
 // else inherits from `vs-dark`.
@@ -124,7 +134,7 @@ export function MonacoWrapper({ content, language, modelId, isActive, isFocusTar
 
   return (
     <Editor
-      path={monacoModelPath(modelId, language)}
+      path={pinnedModelPath(modelId, language)}
       value={content}
       language={monacoLanguageId(language)}
       theme={PURDEX_THEME_ID}

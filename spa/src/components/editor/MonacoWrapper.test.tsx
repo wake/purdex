@@ -368,14 +368,27 @@ describe('MonacoWrapper', () => {
   })
 
   it('gives react languages a .tsx/.jsx model path and leaves others bare', () => {
-    const r = (language: string) => {
+    const r = (language: string, modelId: string) => {
       editorPropsSpy.mockClear()
-      render(<MonacoWrapper content="x" language={language} modelId="model-1" isActive={true}
+      render(<MonacoWrapper content="x" language={language} modelId={modelId} isActive={true}
         initialViewState={null} onChange={() => {}} onCursorChange={() => {}} onViewStateChange={() => {}} onSave={() => {}} />)
       return editorPropsSpy.mock.calls[0][0].path
     }
-    expect(r('typescriptreact')).toBe('model-1.tsx')
-    expect(r('javascriptreact')).toBe('model-1.jsx')
-    expect(r('typescript')).toBe('model-1')
+    expect(r('typescriptreact', 'm-tsx')).toBe('m-tsx.tsx')
+    expect(r('javascriptreact', 'm-jsx')).toBe('m-jsx.jsx')
+    expect(r('typescript', 'm-ts')).toBe('m-ts')
+  })
+
+  // The wrapper reuses an existing model at a path without syncing `value`, so a path that changed back would show stale text.
+  it('keeps one model path per modelId when the language changes, also across remounts', () => {
+    const el = (language: string) => (
+      <MonacoWrapper content="x" language={language} modelId="m-pinned" isActive={true}
+        initialViewState={null} onChange={() => {}} onCursorChange={() => {}} onViewStateChange={() => {}} onSave={() => {}} />
+    )
+    const { rerender, unmount } = render(el('typescriptreact'))
+    rerender(el('typescript'))
+    unmount()
+    render(el('plaintext'))
+    expect(new Set(editorPropsSpy.mock.calls.map((c) => c[0].path))).toEqual(new Set(['m-pinned.tsx']))
   })
 })

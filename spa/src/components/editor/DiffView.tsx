@@ -1,4 +1,4 @@
-import { useId, type ComponentProps } from 'react'
+import { useId, useState, type ComponentProps } from 'react'
 import { monacoLanguageId, monacoModelPath } from '../../lib/editor-language'
 import { DiffEditor } from './monaco-lazy'
 
@@ -15,10 +15,12 @@ interface Props {
 
 export function DiffView({ original, modified, language, onMount, options }: Props) {
   const base = `diff-${useId().replace(/[^a-zA-Z0-9]/g, '')}`
+  // Fixed for the instance: the wrapper reuses a model at a known path without syncing its text, so the path must not follow the language.
+  const [paths] = useState(() => ({ original: monacoModelPath(`${base}-original`, language), modified: monacoModelPath(`${base}-modified`, language) }))
   return (
     <DiffEditor
-      originalModelPath={monacoModelPath(`${base}-original`, language)}
-      modifiedModelPath={monacoModelPath(`${base}-modified`, language)}
+      originalModelPath={paths.original}
+      modifiedModelPath={paths.modified}
       original={original}
       modified={modified}
       language={monacoLanguageId(language)}
