@@ -63,8 +63,8 @@ func (m *Module) loginDone(ctx context.Context, a accounts.Account, name, tmuxID
 		return
 	}
 	dup := ""
-	for _, o := range list {
-		if o.Provider == a.Provider && o.ID != a.ID && o.LoggedIn && o.AccountID == a.AccountID {
+	for _, o := range list { // the keeper is the default, else the lowest id: two logins that finish together agree on it
+		if o.Provider == a.Provider && o.ID != a.ID && (o.ID == "default" || o.ID < a.ID) && o.LoggedIn && o.AccountID == a.AccountID {
 			dup = o.Provider + "/" + o.ID
 			break
 		}

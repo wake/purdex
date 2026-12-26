@@ -137,3 +137,24 @@ func TestNothingLeaks(t *testing.T) {
 	assert.NotContains(t, quiet, "example.com")
 	assert.Contains(t, all, "login done") // the log was really captured
 }
+
+// Two new logins of one account finish together: both watchers keep the same one (the lower id), whichever looks first.
+func TestWatch_OfTwoNewDuplicatesTheLowerIDStays(t *testing.T) {
+	e := newEnv(t, nil)
+	e.m.every = time.Hour // the watchers stay out of it; loginDone is called by hand
+	a, _ := create(t, e, "claude")
+	b, _ := create(t, e, "claude")
+	if b < a {
+		a, b = b, a
+	}
+	e.loginAs("claude", a, "u1")
+	e.loginAs("claude", b, "u1")
+	e.tx.KillSession("login-claude-" + a) // both login sessions ended by themselves
+	e.tx.KillSession("login-claude-" + b)
+	accA, _, _ := e.m.find("claude", a)
+	e.m.loginDone(context.Background(), accA, "login-claude-"+a, "", "")
+	assert.DirExists(t, filepath.Join(e.data, "accounts", "claude", a), "the lower id is the keeper")
+	accB, _, _ := e.m.find("claude", b)
+	e.m.loginDone(context.Background(), accB, "login-claude-"+b, "", "")
+	assert.NoDirExists(t, filepath.Join(e.data, "accounts", "claude", b))
+}
