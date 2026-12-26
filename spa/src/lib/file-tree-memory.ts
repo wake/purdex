@@ -132,7 +132,11 @@ export function notifyTreeDirsChanged(hostId: string, absPaths: string[]): void 
   for (const [id, m] of memories) {
     if (!m.rootAbs || !m.binding || hostOf(m) !== hostId) continue
     const reload = reloaders.get(id)
-    if (!reload) continue
-    for (const p of ['', ...m.expanded]) if (changed.has(join(m.rootAbs, p))) reload(p)
+    for (const p of ['', ...m.expanded]) {
+      if (!changed.has(join(m.rootAbs, p))) continue
+      // a tree that is not mounted forgets the level, and lists it again when it mounts
+      if (reload) reload(p)
+      else m.children.delete(p)
+    }
   }
 }

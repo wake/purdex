@@ -87,8 +87,9 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
       const open = ['', ...m.expanded]
       updateTreeMemory(treeId, (mm) => mm.children.clear())
       open.forEach((p) => void load(p))
-    } else if (!m?.children.has('')) {
-      void load('')
+    } else {
+      // the root unless remembered, and open levels forgotten while unmounted (changed on disk meanwhile)
+      for (const p of ['', ...(m?.expanded ?? [])]) if (!m?.children.has(p)) void load(p)
     }
   }, [treeId, hostId, sessionCode, showHidden, load])
 

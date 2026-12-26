@@ -129,6 +129,18 @@ describe('FileTreePane', () => {
     expect(treeList).toHaveBeenLastCalledWith('h1', 's2', '', false)
   })
 
+  it('on mount, an expanded folder with nothing remembered (changed on disk meanwhile) is listed again', async () => {
+    updateTreeMemory('t1', (m) => {
+      m.binding = treeBinding('h1', 's1')
+      m.rootAbs = '/proj'
+      m.expanded.add('src')
+      m.children.set('', { entries: [e('src', true)], truncated: false })
+    })
+    mount()
+    await waitFor(() => expect(treeList).toHaveBeenCalledWith('h1', 's1', 'src', false))
+    expect(treeList).not.toHaveBeenCalledWith('h1', 's1', '', false)
+  })
+
   it('does not draw a memory of another host even before the effect that resets it runs', () => {
     // renderToString runs no effects: what it returns is exactly the first render
     updateTreeMemory('t1', (m) => {

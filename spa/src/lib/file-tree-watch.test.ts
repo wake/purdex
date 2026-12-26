@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { clearAllTreeMemory, updateTreeMemory, treeBinding, watchedDirsByHost, registerTreeReloader, notifyTreeDirsChanged } from './file-tree-memory'
+import { clearAllTreeMemory, getTreeMemory, updateTreeMemory, treeBinding, watchedDirsByHost, registerTreeReloader, notifyTreeDirsChanged } from './file-tree-memory'
 import { watchLists, MAX_WATCH_PATHS } from './editor-watch'
 import type { Tab, PaneContent } from '../types/tab'
 
@@ -54,6 +54,14 @@ describe('notifyTreeDirsChanged', () => {
     expect(b).not.toHaveBeenCalled()
     notifyTreeDirsChanged('h1', ['/proj'])
     expect(a).toHaveBeenLastCalledWith('')
+  })
+
+  it('a tree that is not mounted forgets the changed levels, so they are listed again when it comes back', () => {
+    tree('c', 'h1', '/proj', ['src', 'docs'])
+    updateTreeMemory('c', (m) => { for (const p of ['', 'src', 'docs']) m.children.set(p, { entries: [], truncated: false }) })
+    notifyTreeDirsChanged('h1', ['/proj/src'])
+    expect([...getTreeMemory('c')!.children.keys()].sort()).toEqual(['', 'docs'])
+    expect(getTreeMemory('c')!.expanded.has('src')).toBe(true)
   })
 })
 
