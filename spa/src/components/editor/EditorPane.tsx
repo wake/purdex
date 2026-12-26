@@ -102,7 +102,7 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
   // before the user touches anything. The verdict is taken on `savedContent`,
   // i.e. on the file: a draft-based verdict flips mid-keystroke and remounts the
   // editor under the user (T2.3b).
-  const liveModeGate = useLiveModeGate(buffer?.savedContent, isMarkdown, t)
+  const liveModeGate = useLiveModeGate(buffer?.savedContent, isMarkdown, t, buffer?.encoding)
   // Mode resolution, in order of precedence:
   //   1. stale/unaligned paneState → raw. Deriving raw while paneState hasn't
   //      rebound to THIS buffer keeps the #863 invariant: Tiptap (lazy) never

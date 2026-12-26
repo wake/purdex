@@ -35,4 +35,13 @@ describe('useLiveModeGate size limit', () => {
     expect(result.current.forcesRaw).toBe(true)
     expect(assess).not.toHaveBeenCalled()
   })
+
+  it('counts the 3-byte UTF-8 BOM that is stripped from the text and rewritten on save', () => {
+    const fit = renderHook(() => useLiveModeGate('a'.repeat(614_397), true, t, 'utf8-bom'))
+    expect(fit.result.current.forcesRaw).toBe(false)
+    const over = renderHook(() => useLiveModeGate('a'.repeat(614_398), true, t, 'utf8-bom'))
+    expect(over.result.current.forcesRaw).toBe(true)
+    const plain = renderHook(() => useLiveModeGate('a'.repeat(614_398), true, t, 'utf8'))
+    expect(plain.result.current.forcesRaw).toBe(false)
+  })
 })
