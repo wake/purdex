@@ -193,7 +193,7 @@ func (m *Module) handleDelete(w http.ResponseWriter, r *http.Request) {
 
 // sessionGone needs both answers: has-session folds an error into "none", and the listing skips a line it cannot parse.
 func (m *Module) sessionGone(ctx context.Context, name string) bool {
-	if m.tx.HasSession(name) {
+	if there, err := m.tx.HasSessionContext(ctx, name); err != nil || there {
 		return false
 	}
 	list, err := m.tx.ListSessions(ctx)
