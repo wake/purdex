@@ -1,5 +1,8 @@
 import { BrowserWindow, app, ipcMain } from 'electron'
 import { join } from 'path'
+import { guardAppWindow } from './app-window-guard'
+
+const BUNDLED_URL = 'app://./index.html'
 
 interface WindowInfo {
   id: string
@@ -8,6 +11,8 @@ interface WindowInfo {
 
 export class WindowManager {
   private windows = new Map<string, BrowserWindow>()
+  // The URL this manager last loaded into each window; the guard trusts this, never the live getURL().
+  private loadedUrls = new WeakMap<BrowserWindow, string>()
   private onWindowClosed?: (win: BrowserWindow) => void
 
   setOnWindowClosed(cb: (win: BrowserWindow) => void): void {
@@ -28,6 +33,8 @@ export class WindowManager {
         preload: join(__dirname, '../preload/index.js'),
       },
     })
+
+    guardAppWindow(win.webContents, () => this.loadedUrls.get(win) ?? BUNDLED_URL)
 
     this.windows.set(id, win)
 
@@ -78,7 +85,8 @@ export class WindowManager {
   private static readonly DEV_SERVER = 'http://100.64.0.2:5174'
 
   loadSPA(win: BrowserWindow): void {
-    win.loadURL('app://./index.html')
+    this.loadedUrls.set(win, BUNDLED_URL)
+    win.loadURL(BUNDLED_URL)
   }
 
   reloadSPA(webContents: Electron.WebContents): void {
@@ -94,9 +102,11 @@ export class WindowManager {
       // immediately, so a failure would strand the user on an error page.
       const res = await fetch(WindowManager.DEV_SERVER, { signal: AbortSignal.timeout(2000) })
       if (!res.ok) throw new Error(`Dev server responded with ${res.status}`)
+      this.loadedUrls.set(win, WindowManager.DEV_SERVER)
       await win.loadURL(WindowManager.DEV_SERVER)
     } else if (mode === 'bundled') {
-      await win.loadURL('app://./index.html')
+      this.loadedUrls.set(win, BUNDLED_URL)
+      await win.loadURL(BUNDLED_URL)
     }
   }
 
