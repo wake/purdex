@@ -13,7 +13,8 @@ import (
 
 // KeyRelay is the host_config row of the relay switches (lead-team-relay
 // spec §8.7 (a)): per host, read by the team module when a session asks to
-// self-relay. Both default to true; a member has no switch (U13). The same
+// self-relay. The three switches are retired (auto relay retirement, 2026-12-27):
+// they always read and store false. The same
 // row holds the three relay prompt bodies (spec §8.8, U21 (a)).
 const KeyRelay = "relay"
 
@@ -25,16 +26,16 @@ const RelaySwitchesKey = "hostconfig.relay-switches"
 // (GET /api/relay/prompts, spec §8.8).
 const RelayPromptsKey = "hostconfig.relay-prompts"
 
-// RelaySwitches is the stored shape and the GET field `relay.items`: the two
-// switches, and the prompt bodies, where "" is unset (the built-in
+// RelaySwitches is the stored shape and the GET field `relay.items`: the three retired
+// switches (always false), and the prompt bodies, where "" is unset (the built-in
 // default). The bodies are omitempty, so a row without them serializes as
 // it did before P9a.
 type RelaySwitches struct {
 	SelfSolo bool `json:"self_solo"` // a session that is neither lead nor member
 	SelfLead bool `json:"self_lead"` // a lead
 	// MemberAuto: the automatic relay help for a member on this host (idle-compaction hold, lead notices, 70% ask; spec
-	// 2026-10-24 member-relay-switch). Default true. It is serialized only while false (MarshalJSON), so an old Mac App that
-	// does not know the key never sees it on a default row.
+	// 2026-10-24 member-relay-switch). Retired. It is serialized only while false (MarshalJSON), so an old Mac App that
+	// does not know the key never sees it on a default row. Retired: always false.
 	MemberAuto bool `json:"-"`
 	// SpawnResourceCheck: a spawn in the warning or danger zone opens a spawn_resources card (RT-5a). Off by default (and left
 	// out of the stored row while off): the Mac App has to show the card first; the lead turns it on.
@@ -45,7 +46,7 @@ type RelaySwitches struct {
 }
 
 // DefaultRelaySwitches is what a host that never wrote the row reads as.
-var DefaultRelaySwitches = RelaySwitches{SelfSolo: true, SelfLead: true, MemberAuto: true}
+var DefaultRelaySwitches = RelaySwitches{}
 
 // MarshalJSON writes member_auto only while it is false; every other field serializes exactly as before.
 func (r RelaySwitches) MarshalJSON() ([]byte, error) {
@@ -61,7 +62,7 @@ func (r RelaySwitches) MarshalJSON() ([]byte, error) {
 
 // relaySwitchesJSON is DefaultRelaySwitches as the GET answers it for a
 // never-written key (emptyFor).
-const relaySwitchesJSON = `{"self_solo":true,"self_lead":true}`
+const relaySwitchesJSON = `{"self_solo":false,"self_lead":false,"member_auto":false}`
 
 // RelaySwitchReader is what the team module type-asserts on the registry value.
 type RelaySwitchReader interface {
@@ -92,16 +93,16 @@ func relayFields(raw json.RawMessage) (map[string]json.RawMessage, error) {
 	return fields, nil
 }
 
-// relaySwitchesOf reads the two switches: booleans, a field left out keeps
-// its default (true). Field by field so that an explicit null is seen: a
-// *bool would read `{"self_solo":null}` as "left out" and silently reset
-// the switch.
+// relaySwitchesOf validates the switches and returns the stored shape. self_solo, self_lead and member_auto are
+// retired: their keys stay (an older App still sends and reads them) and are still type-checked, but the value is
+// always false. spawn_resource_check is live. Field by field so that an explicit null is seen: a *bool would read
+// `{"self_solo":null}` as "left out".
 func relaySwitchesOf(fields map[string]json.RawMessage) (RelaySwitches, error) {
 	out := DefaultRelaySwitches
 	for _, f := range []struct {
 		key string
 		dst *bool
-	}{{"self_solo", &out.SelfSolo}, {"self_lead", &out.SelfLead}, {"spawn_resource_check", &out.SpawnResourceCheck}, {"member_auto", &out.MemberAuto}} {
+	}{{"self_solo", new(bool)}, {"self_lead", new(bool)}, {"spawn_resource_check", &out.SpawnResourceCheck}, {"member_auto", new(bool)}} {
 		v, present := fields[f.key]
 		if !present {
 			continue
