@@ -484,6 +484,7 @@ func TestTick_RefusalSetForgetsClosedRows(t *testing.T) {
 // drop the boot sweep from Start → red.
 func TestStart_UnattendedOnSweepsAtBoot(t *testing.T) {
 	f := newFixture(t)
+	f.skipRetiredStep()
 	f.create(uid(1)) // a lead request: refused at boot (RT-1b)
 	relay := f.begin("sid-2")
 	f.unatt.set(true)
@@ -550,6 +551,7 @@ func TestDecide_RacesUnattendedOneWins(t *testing.T) {
 // guard from the daemon's approve → red (approved, op claimed).
 func TestStart_UnattendedLeavesAnOverdueRowToTheSweeper(t *testing.T) {
 	f := newFixture(t)
+	f.skipRetiredStep()
 	relay := f.begin("sid-2")
 	f.clock.Add(team.SelfRelayDeadlineS * 1000) // the daemon was down past the deadline
 	f.unatt.set(true)

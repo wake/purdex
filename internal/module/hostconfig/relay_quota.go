@@ -49,7 +49,8 @@ func relayQuotaOf(raw json.RawMessage) (RelayQuotaSwitch, error) {
 	if !present || bytes.Equal(bytes.TrimSpace(v), []byte("null")) || json.Unmarshal(v, &b) != nil {
 		return RelayQuotaSwitch{}, errors.New("rule must be a boolean")
 	}
-	return RelayQuotaSwitch{Rule: b}, nil
+	// Retired (auto relay retirement, 2026-12-27): the value is validated for an older App's sake, then dropped.
+	return RelayQuotaSwitch{}, nil
 }
 
 // normalizeRelayQuota validates a PUT body.

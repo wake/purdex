@@ -214,6 +214,24 @@ func (s *Store) WithdrawAsksOfInactiveMembers(now int64) (int64, error) {
 	return n, nil
 }
 
+// CloseAllRelayAsks withdraws every open ask, whoever it belongs to (auto relay retired: nothing answers them any more). A member
+// left paused by its unanswered ask is resumed with the "ended" text. n is how many asks closed.
+func (s *Store) CloseAllRelayAsks(now int64) (int64, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, fmt.Errorf("close all relay asks: %w", err)
+	}
+	defer tx.Rollback()
+	n, err := closeAsksIn(tx, `1 = 1`, nil, team.RelayAskWithdrawRetired, now, team.PauseResumedUnansweredEnded)
+	if err != nil {
+		return 0, fmt.Errorf("close all relay asks: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("close all relay asks: %w", err)
+	}
+	return n, nil
+}
+
 // WithdrawRelayAsk closes the session's open ask as withdrawn with reason; ok says one was open. A session its unanswered ask had
 // paused is resumed with the "ended" text.
 func (s *Store) WithdrawRelayAsk(sessionID, reason string, now int64) (bool, error) {

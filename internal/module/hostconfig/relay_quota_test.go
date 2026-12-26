@@ -23,10 +23,10 @@ func TestRelayQuota_DefaultsOffAndRoundTrips(t *testing.T) {
 
 	rr = serve(m, http.MethodPut, "/api/hostconfig/relay_quota", `{"items":{"rule":true},"baseRevision":0}`)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	assert.JSONEq(t, `{"items":{"rule":true},"revision":1}`, rr.Body.String())
+	assert.JSONEq(t, `{"items":{"rule":false},"revision":1}`, rr.Body.String(), "the rule is retired: a PUT of true stores false")
 	on, err = m.RelayQuotaRule()
 	require.NoError(t, err)
-	assert.True(t, on)
+	assert.False(t, on)
 }
 
 func TestRelayQuota_IsStrict(t *testing.T) {
@@ -51,16 +51,17 @@ func TestRelayQuota_AStoredGarbageValueIsAnErrorNotOn(t *testing.T) {
 }
 
 // The reason it is its own key: an older App's full-replace PUT of `relay` (which knows nothing of the rule) must
-// leave the rule as it was. Mutation gate: make the rule a field of the relay payload → red.
-func TestRelayQuota_AnOlderAppsRelayPutLeavesTheRuleOn(t *testing.T) {
+// leave the relay_quota row as it was. Mutation gate: make the rule a field of the relay payload → red.
+func TestRelayQuota_AnOlderAppsRelayPutLeavesTheQuotaRowAlone(t *testing.T) {
 	m := newTestModule(t)
 	rr := serve(m, http.MethodPut, "/api/hostconfig/relay_quota", `{"items":{"rule":true},"baseRevision":0}`)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	rr = serve(m, http.MethodPut, "/api/hostconfig/relay", `{"items":{"self_solo":false},"baseRevision":0}`) // the old App's body: no rule
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	on, err := m.RelayQuotaRule()
+	e, err := m.store.Get(KeyRelayQuota)
 	require.NoError(t, err)
-	assert.True(t, on, "saving the relay switches reset the quota rule")
+	assert.Equal(t, int64(1), e.Revision, "saving the relay switches rewrote the relay_quota row")
+	assert.JSONEq(t, `{"rule":false}`, string(e.Value))
 	sw, err := m.RelaySwitches()
 	require.NoError(t, err)
 	assert.False(t, sw.SelfSolo)

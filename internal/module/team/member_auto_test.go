@@ -15,7 +15,7 @@ import (
 // member of this host. Every test flips the switch through the fixture's fake reader, as the host config would.
 
 func (f *fixture) memberAuto(on bool) {
-	sw := hostconfig.DefaultRelaySwitches
+	sw := fakeAllOn
 	sw.MemberAuto = on
 	f.switches.set(sw)
 }
