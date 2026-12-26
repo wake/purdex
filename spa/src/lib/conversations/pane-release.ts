@@ -37,6 +37,7 @@ import { forgetDraftsWhere, draftKey } from './draft-memory'
 import { forgetDeckPane, forgetFoldsOfPane } from './fold-memory'
 import { forgetChangesOfPane } from '../git-review/changes-memory'
 import { forgetTreeMemory } from '../file-tree-memory'
+import { forgetReveal } from '../editor-reveal'
 import { forgetReviewOfPane } from '../git-review/review-memory'
 import { chatScrollKey, conversationBinding, forgetPanel } from './panel-memory'
 import { forgetInputHistoryWhere } from './input-history'
@@ -58,6 +59,7 @@ export function releasePane(paneId: string): void {
   forgetChangesOfPane(paneId)
   forgetReviewOfPane(paneId)
   forgetTreeMemory(paneId)
+  forgetReveal(paneId)
   forgetFoldsOfPane(paneId)
   forgetScrollMemo(paneId)
   forgetScrollMemosWithPrefix(paneId)
