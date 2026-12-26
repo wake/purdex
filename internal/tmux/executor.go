@@ -57,15 +57,18 @@ type Executor interface {
 	// client says nothing about the server: new-session may still have
 	// created the session, so a caller whose ctx ended asks HasSessionContext
 	// before concluding that nothing exists.
-	NewSessionContext(ctx context.Context, name, cwd string) error
+	NewSessionContext(ctx context.Context, name, cwd string, env ...string) error
 	// NewSessionTaggedContext is NewSessionContext that also sets the new
 	// session's user option (`@name`) to value in the same invocation, and
 	// returns the id and generation new-session printed (also with an
 	// error); PaneIdentity reads a pane's server generation, session and
 	// pane ids, that option and its directory in one invocation
 	// (pane_identity.go).
-	NewSessionTaggedContext(ctx context.Context, name, cwd, option, value string) (sessionID, instance string, err error)
+	NewSessionTaggedContext(ctx context.Context, name, cwd, option, value string, env ...string) (sessionID, instance string, err error)
 	PaneIdentity(ctx context.Context, target, option string) (PaneIdentity, error)
+	// SessionEnvValue is the session's own environment value of key (show-environment); a variable that is
+	// not set, or was removed (a "-KEY" line), answers ("", false, nil).
+	SessionEnvValue(name, key string) (string, bool, error)
 	KillSession(name string) error
 	RenameSession(oldName, newName string) error
 	HasSession(name string) bool
@@ -506,16 +509,39 @@ func newSessionCommand(args ...string) []string {
 	return append(claudeenv.TmuxGlobalUnsetArgs(), args...)
 }
 
-func plainNewSessionArgs(name, cwd string) []string {
-	return newSessionCommand("new-session", "-d", "-s", name, "-c", cwd)
+var envEntryPattern = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*=[^\n]*$`)
+
+func validateEnv(env []string) error {
+	for _, e := range env {
+		if !envEntryPattern.MatchString(e) {
+			return fmt.Errorf("tmux: %q is not a KEY=value environment entry", e)
+		}
+	}
+	return nil
+}
+
+// newSessionEnvArgs is new-session followed by one -e K=V per entry. The entries must already be validated.
+func newSessionEnvArgs(env []string, rest ...string) []string {
+	args := []string{"new-session"}
+	for _, e := range env {
+		args = append(args, "-e", e)
+	}
+	return append(args, rest...)
+}
+
+func plainNewSessionArgs(name, cwd string, env ...string) []string {
+	return newSessionCommand(newSessionEnvArgs(env, "-d", "-s", name, "-c", cwd)...)
 }
 
 func (r *RealExecutor) NewSession(name, cwd string) error {
 	return tmuxCmd(plainNewSessionArgs(name, cwd)...).Run()
 }
 
-func (r *RealExecutor) NewSessionContext(ctx context.Context, name, cwd string) error {
-	err := boundedRead(ctx, "tmux.read.NewSessionContext", plainNewSessionArgs(name, cwd)...).Run()
+func (r *RealExecutor) NewSessionContext(ctx context.Context, name, cwd string, env ...string) error {
+	if err := validateEnv(env); err != nil {
+		return err
+	}
+	err := boundedRead(ctx, "tmux.read.NewSessionContext", plainNewSessionArgs(name, cwd, env...)...).Run()
 	if err == nil {
 		return nil
 	}
@@ -523,6 +549,22 @@ func (r *RealExecutor) NewSessionContext(ctx context.Context, name, cwd string) 
 		return cerr
 	}
 	return err
+}
+
+func (r *RealExecutor) SessionEnvValue(name, key string) (string, bool, error) {
+	out, err := tmuxCmd("show-environment", "-t", "="+name, key).Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && strings.Contains(string(exitErr.Stderr), "unknown variable") {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("tmux show-environment: %w", err)
+	}
+	line := strings.TrimSuffix(string(out), "\n")
+	if v, ok := strings.CutPrefix(line, key+"="); ok {
+		return v, true, nil
+	}
+	return "", false, nil
 }
 
 func (r *RealExecutor) KillSession(name string) error {

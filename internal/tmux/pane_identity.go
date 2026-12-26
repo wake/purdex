@@ -63,12 +63,15 @@ func parsePaneIdentity(out string) (PaneIdentity, error) {
 // after it fails (exit 1); when new-session itself fails it prints nothing
 // (all measured, tmux 3.6a). The value must be inert in a tmux command (the
 // generation's character set).
-func newSessionTaggedArgs(name, cwd, option, value string) ([]string, error) {
+func newSessionTaggedArgs(name, cwd, option, value string, env ...string) ([]string, error) {
 	if !userOptionPattern.MatchString(option) || !instancePattern.MatchString(value) {
 		return nil, fmt.Errorf("tmux: option %q = %q cannot tag a session", option, value)
 	}
-	return newSessionCommand("new-session", "-d", "-s", name, "-c", cwd, "-P", "-F", "#{session_id} #{pid}:#{start_time}",
-		";", "set-option", option, value), nil
+	if err := validateEnv(env); err != nil {
+		return nil, err
+	}
+	return newSessionCommand(newSessionEnvArgs(env, "-d", "-s", name, "-c", cwd, "-P", "-F", "#{session_id} #{pid}:#{start_time}",
+		";", "set-option", option, value)...), nil
 }
 
 // parseCreatedSession reads new-session's -P line; "" for anything else.
@@ -85,8 +88,8 @@ func parseCreatedSession(out string) (sessionID, instance string) {
 // the id and generation of the session its new-session made, as that
 // command printed them, even with an error: a set-option that failed after
 // it leaves that session behind, and only the caller can remove it by id.
-func (r *RealExecutor) NewSessionTaggedContext(ctx context.Context, name, cwd, option, value string) (string, string, error) {
-	args, err := newSessionTaggedArgs(name, cwd, option, value)
+func (r *RealExecutor) NewSessionTaggedContext(ctx context.Context, name, cwd, option, value string, env ...string) (string, string, error) {
+	args, err := newSessionTaggedArgs(name, cwd, option, value, env...)
 	if err != nil {
 		return "", "", err
 	}
