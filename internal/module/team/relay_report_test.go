@@ -233,6 +233,7 @@ func TestRelayReport_CancelledClosesTheOpenApprovalOnce(t *testing.T) {
 // move, which is a no-op when it already happened.
 func TestStart_ReconcilesSelfRelayOps(t *testing.T) {
 	f := newFixture(t)
+	f.skipRetiredStep() // the boot's own step for these ops, not the one that cancels the open cards
 	// (1) approved while the daemon was down: close the row directly, bypassing afterClose.
 	o1 := f.begin("sid-1")
 	if _, won, err := f.m.store.CloseIfOpen(o1.RequestID, Close{State: team.StateApproved, DecidedAt: f.clock.Load()}); err != nil || !won {
@@ -281,6 +282,7 @@ func (f *fixture) reboot(titles TitleMover) *fixture {
 	g.m.logf = func(string, ...any) {}
 	g.m.now = func() int64 { return g.clock.Load() }
 	g.m.newID = sequentialIDs()
+	g.m.bootSkip = f.m.bootSkip
 	g.m.clearedWait, g.m.clearedPoll = 200*time.Millisecond, 10*time.Millisecond
 	if err := g.m.Init(f.core); err != nil {
 		f.t.Fatal(err)
@@ -520,6 +522,7 @@ func TestRelayReport_TerminalReportClosesTheRowFirst(t *testing.T) {
 // already terminal.
 func TestRelayReport_FollowUpsAreRetriedOnResendAndAtBoot(t *testing.T) {
 	f := newFixture(t)
+	f.skipRetiredStep()
 	out := f.begin("sid-1")
 	f.decide(out.RequestID, "approve")
 
