@@ -20,20 +20,20 @@ const (
 
 var errRemoteUnsupported = errors.New("git: origin is not on github.com")
 
-// reviewEntry is one (owner/repo, branch) lookup: running until done is closed, then kept until expires.
+// reviewEntry is one lookup (kind, owner/repo, branch): running until done is closed, then kept until expires.
 type reviewEntry struct {
 	done    chan struct{}
-	res     *Review
+	res     any
 	err     error
 	expires time.Time
 }
 
-// review answers for the conversation's branch: origin and branch are read under a git slot, which is let go before gh runs
-// (a stuck network call must not hold the git slots). One lookup per owner/repo+branch at a time, kept for reviewTTL, errors too.
-func (m *Module) review(ctx context.Context, cwd string) (*Review, error) {
+// locate reads origin and the branch under a git slot, which is let go before gh runs (a stuck network call must not hold the
+// git slots). A detached HEAD comes back with an empty branch.
+func (m *Module) locate(ctx context.Context, cwd string) (remoteInfo, error) {
 	rctx, done, err := m.begin(ctx)
 	if err != nil {
-		return nil, err
+		return remoteInfo{}, err
 	}
 	rp, err := m.r.openRepo(rctx, cwd)
 	var ri remoteInfo
@@ -43,15 +43,38 @@ func (m *Module) review(ctx context.Context, cwd string) (*Review, error) {
 	done()
 	switch {
 	case errors.Is(err, errNoRemote):
-		return nil, errRemoteUnsupported
+		return remoteInfo{}, errRemoteUnsupported
 	case err != nil:
-		return nil, err
+		return remoteInfo{}, err
 	case ri.host != "github.com":
-		return nil, errRemoteUnsupported
-	case ri.branch == "":
+		return remoteInfo{}, errRemoteUnsupported
+	}
+	return ri, nil
+}
+
+// review answers for the conversation's branch.
+func (m *Module) review(ctx context.Context, cwd string) (*Review, error) {
+	ri, err := m.locate(ctx, cwd)
+	if err != nil {
+		return nil, err
+	}
+	if ri.branch == "" {
 		return &Review{Provider: "github"}, nil
 	}
-	key := ri.owner + "/" + ri.repo + "\x00" + ri.branch
+	return m.pullRequest(ctx, ri)
+}
+
+func (m *Module) pullRequest(ctx context.Context, ri remoteInfo) (*Review, error) {
+	v, err := m.cached(ctx, ri, "review", func() (any, error) { return m.gh.review(context.Background(), ri.owner, ri.repo, ri.branch) })
+	if err != nil {
+		return nil, err
+	}
+	return v.(*Review), nil
+}
+
+// cached runs fn once per kind+owner/repo+branch at a time under a gh slot, and keeps the answer for reviewTTL, errors too.
+func (m *Module) cached(ctx context.Context, ri remoteInfo, kind string, fn func() (any, error)) (any, error) {
+	key := kind + "\x00" + ri.owner + "/" + ri.repo + "\x00" + ri.branch
 
 	m.mu.Lock()
 	now := m.now()
@@ -74,7 +97,7 @@ func (m *Module) review(ctx context.Context, cwd string) (*Review, error) {
 		}
 		e = &reviewEntry{done: make(chan struct{})}
 		m.reviews[key] = e
-		go m.runReview(e, ri)
+		go m.runReview(e, fn)
 	}
 	m.mu.Unlock()
 	select {
@@ -110,14 +133,14 @@ func (m *Module) evictOne() bool {
 }
 
 // runReview runs gh on its own context: a caller that goes away does not fail the others waiting on the same entry.
-func (m *Module) runReview(e *reviewEntry, ri remoteInfo) {
+func (m *Module) runReview(e *reviewEntry, fn func() (any, error)) {
 	defer close(e.done)
 	t := time.NewTimer(m.ghWait)
 	defer t.Stop()
 	select {
 	case m.ghSem <- struct{}{}:
 		defer func() { <-m.ghSem }()
-		e.res, e.err = m.gh.review(context.Background(), ri.owner, ri.repo, ri.branch)
+		e.res, e.err = fn()
 	case <-t.C:
 		e.err = errBusy
 	}
@@ -156,17 +179,26 @@ func adminOnly(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-func (m *Module) handleReview(w http.ResponseWriter, r *http.Request) {
+// adminCwd is what both routes start with: the admin token, the conversation's address, and where it works.
+func (m *Module) adminCwd(w http.ResponseWriter, r *http.Request) (string, bool) {
 	if !adminOnly(w, r) {
-		return
+		return "", false
 	}
 	sid, ok := m.target(w, r)
 	if !ok {
-		return
+		return "", false
 	}
 	cwd, err := m.ownerCwd(r.Context(), sid)
 	if err != nil {
 		fail(w, err)
+		return "", false
+	}
+	return cwd, true
+}
+
+func (m *Module) handleReview(w http.ResponseWriter, r *http.Request) {
+	cwd, ok := m.adminCwd(w, r)
+	if !ok {
 		return
 	}
 	rv, err := m.review(r.Context(), cwd)
@@ -175,4 +207,17 @@ func (m *Module) handleReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, rv)
+}
+
+func (m *Module) handleFeedback(w http.ResponseWriter, r *http.Request) {
+	cwd, ok := m.adminCwd(w, r)
+	if !ok {
+		return
+	}
+	fb, err := m.feedback(r.Context(), cwd)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, fb)
 }
