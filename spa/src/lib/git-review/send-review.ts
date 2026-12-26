@@ -115,16 +115,20 @@ export interface SendFeedbackArgs { paneKey: string; hostId: string; sessionId: 
 /**
  * Sends the PR feedback messages. Every press is the user's own and nothing is written down, so there is no mark to claim: the send's
  * lock alone keeps two windows that press at once from both sending.
+ * Answers how many of the messages were taken (one that may have run is not counted): fewer than `texts.length` and the rest is unsent,
+ * which the caller sends without the first ones again.
  */
-export async function sendFeedback({ paneKey, hostId, sessionId, texts }: SendFeedbackArgs): Promise<void> {
-  if (running.has(sessionId) || texts.length === 0) return
+export async function sendFeedback({ paneKey, hostId, sessionId, texts }: SendFeedbackArgs): Promise<number> {
+  if (running.has(sessionId) || texts.length === 0) return 0
   const key = draftKey(paneKey, hostId, sessionId)
+  let taken = 0
   await runSend(paneKey, sessionId, async (stop) => {
-    if (!adapterOf(key)) return stop({ kind: 'rejected', status: 0, code: 'unbound' })
     for (const text of texts) {
-      const outcome = await submitText(key, text)
-      if (!outcome) return
+      // No adapter, or the pane shows another conversation by now: said, so that a send that stopped half way is not taken for a whole one.
+      const outcome: SendOutcome = (await submitText(key, text)) ?? { kind: 'rejected', status: 0, code: 'unbound' }
       if (outcome.kind !== 'accepted' && outcome.kind !== 'handed') return stop(outcome)
+      taken++
     }
   })
+  return taken
 }

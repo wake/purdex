@@ -374,14 +374,34 @@ describe('sendFeedback', () => {
     expect(note()).toEqual({ kind: 'rejected', status: 0, code: 'unbound' })
   })
 
-  it('the pane shows another conversation by the second message: the rest stays unsent', async () => {
+  it('the pane shows another conversation by the second message: the rest stays unsent, and it says so', async () => {
     bind()
     const p = feedback(['one', 'two'])
     await flush()
     forgetAdaptersWhere(() => true)
     calls[0].answer(ok)
-    await p
+    expect(await p).toBe(1)
     expect(calls).toHaveLength(1)
+    expect(note()).toEqual({ kind: 'rejected', status: 0, code: 'unbound' }) // a send that stopped half way is not taken for a whole one
+  })
+
+  it('answers how many messages were taken, so that what is left can be sent without the first ones again', async () => {
+    bind()
+    const whole = feedback(['one', 'two'])
+    await flush()
+    calls[0].answer(ok)
+    await flush()
+    calls[1].answer({ kind: 'accepted' } as SendOutcome)
+    expect(await whole).toBe(2)
+    const half = feedback(['one', 'two', 'three'])
+    await flush()
+    calls[2].answer(ok)
+    await flush()
+    calls[3].answer({ kind: 'network' })
+    expect(await half).toBe(1) // the one that may have run is not counted
+    expect(await feedback([])).toBe(0)
+    forgetAdaptersWhere(() => true)
+    expect(await feedback(['one'])).toBe(0)
   })
 
   it('nothing to send, or one already running: no second send', async () => {
