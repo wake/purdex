@@ -32,15 +32,20 @@ func TestHandleInfo_QuotaCapabilityFollowsReadiness(t *testing.T) {
 	assert.NotContains(t, infoOf(t, build(broken))["capabilities"], "quota.v1")
 }
 
-// accounts.session.v1 comes with accounts.v1 and goes with it.
+// accounts.session.v1 needs the accounts module ready and its conversation records open: without them a conversation
+// would silently start on the selected account and the conversation route would answer 404 for everything.
 func TestHandleInfo_AccountsSessionCapabilityFollowsReadiness(t *testing.T) {
 	build := func(stub *quotaStub) *Core {
 		c := devicesCore(nil)
 		c.AddModule(stub)
 		return c
 	}
-	ready := &quotaStub{stubModule{name: "accounts"}, map[string]any{"ready": true}}
+	ready := &quotaStub{stubModule{name: "accounts"}, map[string]any{"ready": true, "conversations": true}}
 	assert.Contains(t, infoOf(t, build(ready))["capabilities"], "accounts.session.v1")
-	off := &quotaStub{stubModule{name: "accounts"}, map[string]any{"ready": false}}
+	noRecords := &quotaStub{stubModule{name: "accounts"}, map[string]any{"ready": true, "conversations": false}}
+	caps := infoOf(t, build(noRecords))["capabilities"]
+	assert.Contains(t, caps, "accounts.v1")
+	assert.NotContains(t, caps, "accounts.session.v1")
+	off := &quotaStub{stubModule{name: "accounts"}, map[string]any{"ready": false, "conversations": true}}
 	assert.NotContains(t, infoOf(t, build(off))["capabilities"], "accounts.session.v1")
 }

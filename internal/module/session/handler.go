@@ -152,7 +152,9 @@ func (m *SessionModule) chooseEnv(w http.ResponseWriter, r *http.Request, req cr
 		}
 		return env, true, true
 	}
-	if ch == nil {
+	// A conversation names an account as surely as account does: only the admin token's is followed; any other token's is
+	// ignored and the session starts on the selected accounts, as from a client that never sent it.
+	if _, device := devices.PrincipalFrom(r.Context()); ch == nil || device || !devices.IsAdmin(r.Context()) {
 		return nil, false, true
 	}
 	return ch.EnvForConversation(req.Conversation), true, true

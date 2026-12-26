@@ -86,16 +86,17 @@ func TestCreate_UnavailableAccountIs409AndCreatesNothing(t *testing.T) {
 	assert.Equal(t, 409, rec.Code)
 }
 
-func TestCreate_DeviceTokenMayNotPickAnAccount(t *testing.T) {
+func TestCreate_DeviceTokenPicksNoAccountNorConversation(t *testing.T) {
 	mod, fake := chooserModule(t)
 	dir := t.TempDir()
 	assert.Equal(t, 403, postCreate(t, mod, `{"name":"d1","cwd":"`+dir+`","account":"claude/0a1b2c3d"}`, asDevice).Code)
 	assert.Equal(t, 403, postCreate(t, mod, `{"name":"d2","cwd":"`+dir+`","account":"claude/0a1b2c3d","conversation":"conv-1"}`, asDevice).Code)
 	assert.Equal(t, 403, postCreate(t, mod, `{"name":"d3","cwd":"`+dir+`","account":"claude/0a1b2c3d"}`, nil).Code, "no principal at all")
 	assert.False(t, fake.HasSession("d1") || fake.HasSession("d2") || fake.HasSession("d3"))
+	// A conversation id names an account too: from a phone it is ignored, and the session starts as one from an old client.
 	rec := postCreate(t, mod, `{"name":"d4","cwd":"`+dir+`","conversation":"conv-1"}`, asDevice)
-	require.Equal(t, 201, rec.Code, "a conversation only restores, so any token may")
-	assert.Equal(t, []string{"CLAUDE_CONFIG_DIR=/a"}, fake.SessionEnv("d4"))
+	require.Equal(t, 201, rec.Code)
+	assert.Equal(t, []string{"CODEX_HOME=/selected"}, fake.SessionEnv("d4"))
 }
 
 func TestCreate_ConversationAndPrecedence(t *testing.T) {

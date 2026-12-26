@@ -63,7 +63,6 @@ func (m *Module) Init(c *core.Core) error {
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.ready = true
 	c.Registry.Register(accounts.EnvKey, m.store)
-	c.Registry.Register(accounts.ChooserKey, m)
 	if conv, err := openConversations(filepath.Join(dataDir, "accounts", "conversations.db")); err != nil {
 		log.Printf("[accounts] conversations are not recorded: %v", err)
 	} else {
@@ -73,11 +72,15 @@ func (m *Module) Init(c *core.Core) error {
 		m.conv = conv
 		conv.start()
 		c.Registry.Register(accounts.ConversationKey, m)
+		c.Registry.Register(accounts.ChooserKey, m) // without the records a named start would work but a conversation's own could not: neither is offered
+
 	}
 	return nil
 }
 
-func (m *Module) Status() map[string]any { return map[string]any{"ready": m.ready} }
+func (m *Module) Status() map[string]any {
+	return map[string]any{"ready": m.ready, "conversations": m.conv != nil}
+}
 
 func (m *Module) Start(context.Context) error { return nil }
 

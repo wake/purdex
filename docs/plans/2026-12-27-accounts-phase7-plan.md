@@ -55,7 +55,7 @@
     - 只收管理權杖，手機的 device 權杖帶了就回 403 `admin only`。檢查方式照 5b1 的 `admin()`：`devices.PrincipalFrom`、`devices.IsAdmin`。
     - 不是已登入的帳號時回 409 `account not available`，不建任何東西。
     - 沒有帳號服務（帳號模組沒起來）時，也是 409。
-  - `conversation`：對話的 session id。任何可以建 session 的權杖都能帶，因為它只會還原成原本的帳號，不給人挑。
+  - `conversation`：對話的 session id。只有管理權杖帶的才算數；手機的 device 權杖帶了不回錯，直接忽略，照選取的帳號建，跟舊 client 一樣（攻擊方 review：對話 id 也等於指定了一個帳號）。
   - 兩個都帶時，以 `account` 為準。兩個都沒帶，照原本的做法（用選取的帳號）。
   - handler 算好 env 之後，呼叫既有的 `m.createSession(ctx, name, cwd, nil, env, true)`。
 - 新路由 `GET /api/accounts/conversation/{session_id}`，只收管理權杖：
