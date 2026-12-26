@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import type { TreeEntry, TreeListResult } from '../../lib/fs-tree-api'
+import { sessionBinding } from '../../stores/useSessionViewStore'
 
 const { treeList, openFile } = vi.hoisted(() => ({ treeList: vi.fn(), openFile: vi.fn() }))
 vi.mock('../../lib/fs-tree-api', async (orig) => ({ ...(await orig<typeof import('../../lib/fs-tree-api')>()), treeList }))
@@ -10,7 +11,7 @@ vi.mock('../../lib/resolve-pane-workspace', () => ({ resolveWorkspaceId: () => '
 import { TreeUnsupportedError } from '../../lib/fs-tree-api'
 import { FileTreePane } from './FileTreePane'
 import { renderToString } from 'react-dom/server'
-import { clearAllTreeMemory, getTreeMemory, treeBinding, updateTreeMemory } from '../../lib/file-tree-memory'
+import { clearAllTreeMemory, getTreeMemory, updateTreeMemory } from '../../lib/file-tree-memory'
 import { useFileTreePrefsStore } from '../../stores/useFileTreePrefsStore'
 
 const e = (name: string, isDir = false): TreeEntry => ({ name, isDir, isSymlink: false, size: 3, mtime: 0 })
@@ -132,7 +133,7 @@ describe('FileTreePane', () => {
   it('does not draw a memory of another host even before the effect that resets it runs', () => {
     // renderToString runs no effects: what it returns is exactly the first render
     updateTreeMemory('t1', (m) => {
-      m.binding = treeBinding('h-old', 's1')
+      m.binding = sessionBinding('h-old', 's1')
       m.rootAbs = '/old'
       m.children.set('', { entries: [e('stale.txt')], truncated: false })
     })

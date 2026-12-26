@@ -11,11 +11,12 @@ export function FilesButton({ paneKey, hostId, sessionId, sessionCode }: { paneK
   const binding = conversationBinding(hostId, sessionId)
   const content = usePanel(paneKey, binding)?.content
   const pressed = content?.kind === 'files'
-  // The conversation can outlive its tmux session (a rebuild): an open tree of the old one follows the current one.
+  // The conversation can outlive its tmux session (a rebuild): an open tree of the old one is closed, as the changes
+  // panel is when its conversation changes; the button opens the current one.
   const stale = content?.kind === 'files' && (content.hostId !== hostId || content.sessionCode !== sessionCode)
   useEffect(() => {
-    if (stale) openPanel(paneKey, binding, { kind: 'files', hostId, sessionCode })
-  }, [stale, paneKey, binding, hostId, sessionCode])
+    if (stale) closePanel(paneKey)
+  }, [stale, paneKey])
   if (!capable) return null
   return (
     <button type="button" data-testid="files-button" aria-label={t('file_tree.panel_title')} aria-pressed={pressed}

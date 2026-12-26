@@ -3,6 +3,7 @@
 // (default keepAliveCount 0) and `detachPane` gives the moved pane a new pane id, so neither the component's state nor
 // the pane id can hold it; `treeId` rides along inside the content. Memory only: a reload starts at the root.
 import type { TreeEntry } from './fs-tree-api'
+import { sessionBinding } from '../stores/useSessionViewStore'
 
 export interface TreeLevel {
   entries: TreeEntry[]
@@ -30,11 +31,9 @@ export interface TreeMemory {
 }
 
 /** What a memory is bound to: the host and session its levels were listed from. */
-export const treeBinding = (hostId: string, sessionCode: string): string => `${hostId}\n${sessionCode}`
-
 /** Does this memory belong to the tree's current host and session? A memory of another one (or none) must not be drawn. */
 export function treeMemoryBelongs(mem: TreeMemory | undefined, hostId: string, sessionCode: string): boolean {
-  return mem !== undefined && mem.binding === treeBinding(hostId, sessionCode)
+  return mem !== undefined && mem.binding === sessionBinding(hostId, sessionCode)
 }
 
 const memories = new Map<string, TreeMemory>()

@@ -37,10 +37,10 @@ describe('FilesButton', () => {
     expect(readPanel('p')?.back).toEqual({ kind: 'chain', turnId: 't', firstStepId: 'x' })
   })
 
-  it('an open files panel of an older tmux session of the same conversation follows the current one', () => {
+  it('an open files panel of an older tmux session of the same conversation is closed', () => {
     openPanel('p', conversationBinding('h', 'sid'), { kind: 'files', hostId: 'h', sessionCode: 'old' })
     mount()
-    expect(readPanel('p')?.content).toEqual({ kind: 'files', hostId: 'h', sessionCode: 'code' })
-    expect(screen.getByRole('button', { name: label() })).toHaveAttribute('aria-pressed', 'true')
+    expect(readPanel('p')).toBeUndefined()
+    expect(screen.getByRole('button', { name: label() })).toHaveAttribute('aria-pressed', 'false')
   })
 })
