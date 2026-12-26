@@ -393,12 +393,18 @@ describe('sendFeedback', () => {
     await flush()
     calls[1].answer({ kind: 'accepted' } as SendOutcome)
     expect(await whole).toBe(2)
-    const half = feedback(['one', 'two', 'three'])
+    const maybe = feedback(['one', 'two', 'three'])
     await flush()
     calls[2].answer(ok)
     await flush()
     calls[3].answer({ kind: 'network' })
-    expect(await half).toBe(1) // the one that may have run is not counted
+    expect(await maybe).toBe(2) // the one that may have run is counted: like a comment that may have been sent, it is not sent again
+    const refused = feedback(['one', 'two'])
+    await flush()
+    calls[4].answer(ok)
+    await flush()
+    calls[5].answer({ kind: 'refused', reason: 'busy_streaming' } as SendOutcome)
+    expect(await refused).toBe(1) // surely not run: it is what is sent next
     expect(await feedback([])).toBe(0)
     forgetAdaptersWhere(() => true)
     expect(await feedback(['one'])).toBe(0)

@@ -115,8 +115,8 @@ export interface SendFeedbackArgs { paneKey: string; hostId: string; sessionId: 
 /**
  * Sends the PR feedback messages. Every press is the user's own and nothing is written down, so there is no mark to claim: the send's
  * lock alone keeps two windows that press at once from both sending.
- * Answers how many of the messages were taken (one that may have run is not counted): fewer than `texts.length` and the rest is unsent,
- * which the caller sends without the first ones again.
+ * Answers how many of the messages were taken, one that may have run included: fewer than `texts.length` and the rest is surely unsent,
+ * which the caller sends without the first ones again. The note says when the last of them is only a "may have".
  */
 export async function sendFeedback({ paneKey, hostId, sessionId, texts }: SendFeedbackArgs): Promise<number> {
   if (running.has(sessionId) || texts.length === 0) return 0
@@ -126,8 +126,9 @@ export async function sendFeedback({ paneKey, hostId, sessionId, texts }: SendFe
     for (const text of texts) {
       // No adapter, or the pane shows another conversation by now: said, so that a send that stopped half way is not taken for a whole one.
       const outcome: SendOutcome = (await submitText(key, text)) ?? { kind: 'rejected', status: 0, code: 'unbound' }
+      // One that may have run counts as taken, as a comment that may have been sent keeps its mark: it is never sent a second time unasked.
+      if (outcome.kind === 'accepted' || outcome.kind === 'handed' || mayHaveRun(outcome)) taken++
       if (outcome.kind !== 'accepted' && outcome.kind !== 'handed') return stop(outcome)
-      taken++
     }
   })
   return taken
