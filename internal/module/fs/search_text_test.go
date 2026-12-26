@@ -422,3 +422,15 @@ func TestSearch_RgNonUTF8PathIsSkippedAndTruncated(t *testing.T) {
 	assert.Empty(t, ms)
 	assert.True(t, trunc)
 }
+
+// Lower-casing "İ" changes its byte length, so a position found in the folded text must be mapped back.
+func TestSearchContent_CaseFoldKeepsColumn(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, m *FsModule) {
+		root := t.TempDir()
+		writeFile(t, root, "i.txt", "İİx\n")
+		ms, _ := m.searchContent(t.Context(), textSearch{root: root, query: "x", max: 10})
+		require.Len(t, ms, 1)
+		assert.Equal(t, 3, ms[0].Column)
+		assert.Contains(t, ms[0].Preview, "x")
+	})
+}

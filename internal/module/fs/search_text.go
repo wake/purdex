@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -356,12 +357,29 @@ func preview(line string, idx int) string {
 	return string(rs[start:min(len(rs), start+previewMax)])
 }
 
+// foldIndex is the byte offset in line of the first match of the already folded needle, ignoring case.
+func foldIndex(line, needle string) int {
+	var hay strings.Builder
+	var offs []int // hay byte -> line byte, since folding can change a rune's length
+	for i, r := range line {
+		start := hay.Len()
+		hay.WriteRune(unicode.ToLower(r))
+		for range hay.Len() - start {
+			offs = append(offs, i)
+		}
+	}
+	if idx := strings.Index(hay.String(), needle); idx >= 0 {
+		return offs[idx]
+	}
+	return -1
+}
+
 func goContent(ctx context.Context, s textSearch) ([]contentMatch, bool) {
 	out := []contentMatch{}
 	trunc, bad := false, false
 	needle := s.query
 	if !s.caseSensitive {
-		needle = strings.ToLower(needle) // shortcut: letters whose lower case changes byte length may differ from rg's folding
+		needle = strings.Map(unicode.ToLower, needle) // simple per-rune folding; rg may fold a few letters differently
 	}
 	cut := walkFiles(ctx, s, func(abs, rel string) bool {
 		if ctx.Err() != nil {
@@ -395,16 +413,12 @@ func goContent(ctx context.Context, s textSearch) ([]contentMatch, bool) {
 				continue
 			}
 			line := string(b)
-			hay := line
+			idx := strings.Index(line, needle)
 			if !s.caseSensitive {
-				hay = strings.ToLower(line)
+				idx = foldIndex(line, needle)
 			}
-			idx := strings.Index(hay, needle)
 			if idx < 0 {
 				continue
-			}
-			if idx > len(line) {
-				idx = len(line)
 			}
 			out = append(out, contentMatch{Path: rel, Line: n, Column: utf16Column(line, idx), Preview: preview(line, idx)})
 			if len(out) >= s.max {
