@@ -3546,5 +3546,6 @@
   "file_tree.show_hidden": "Show hidden files",
   "file_tree.truncated": "More entries exist but are not listed",
   "file_tree.retry": "Retry",
-  "file_tree.unsupported": "This host's daemon is too old. Update it to use the file tree."
+  "file_tree.unsupported": "This host's daemon is too old. Update it to use the file tree.",
+  "file_tree.panel_title": "Files"
 }
