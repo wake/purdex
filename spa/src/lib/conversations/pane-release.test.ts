@@ -12,6 +12,7 @@ import { commitTabWorld } from '../profile/master-world'
 import { useHistoryStore } from '../../stores/useHistoryStore'
 import { useWorkspaceStore } from '../../features/workspace/store'
 import { useLocalProfilesStore } from '../../stores/useLocalProfilesStore'
+import { clearAllTreeMemory, getTreeMemory, updateTreeMemory } from '../file-tree-memory'
 import { installPaneRelease, releasePane, retireStaleSessions } from './pane-release'
 import { clearAllSendQueues, hasSendQueue, retiringQueueCount, sendQueueCount, sendQueueFor } from './send-queue'
 import type { SendOutcome, SendPort } from './send'
@@ -84,6 +85,16 @@ describe('releasePane', () => {
     expect(has(A, 's1')).toEqual(NONE)
     expect(has(B, 's1')).toEqual(ALL)
     expect(sendQueueCount()).toBe(1)
+  })
+
+  it('frees the pane\'s file tree memory (keyed by the pane) and leaves another pane\'s alone', () => {
+    clearAllTreeMemory()
+    updateTreeMemory(A, (m) => { m.selected = 'x' })
+    updateTreeMemory(B, (m) => { m.selected = 'y' })
+    releasePane(A)
+    expect(getTreeMemory(A)).toBeUndefined()
+    expect(getTreeMemory(B)?.selected).toBe('y')
+    clearAllTreeMemory()
   })
 
   it('frees the memories of EVERY session the pane showed', () => {
