@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Eye, EyeSlash } from '@phosphor-icons/react'
-import type { PaneRendererProps } from '../../lib/module-registry'
 import { treeList, TreeUnsupportedError } from '../../lib/fs-tree-api'
 import { sortEntries } from '../../lib/file-tree-sort'
 import {
@@ -14,9 +13,6 @@ import { useI18nStore } from '../../stores/useI18nStore'
 import { resolveWorkspaceId } from '../../lib/resolve-pane-workspace'
 import { FILE_TREE_ROW_HEIGHT, FileTreeRow, type FileTreeRowData } from './FileTreeRow'
 
-/** Local until 3b2 moves it into `PaneContent`. `treeId` keys the memory and travels with the pane. */
-export interface FileTreeContent { kind: 'file-tree'; hostId: string; sessionCode: string; treeId: string }
-
 type EntryRow = Extract<FileTreeRowData, { kind: 'entry' }>
 
 const childPath = (dir: string, name: string) => (dir ? `${dir}/${name}` : name)
@@ -26,8 +22,16 @@ let loadSeq = 0
 
 const rowId = (treeId: string, path: string) => `file-tree-${treeId}-${encodeURIComponent(path)}`
 
-export function FileTreePane({ pane }: PaneRendererProps) {
-  const { hostId, sessionCode, treeId } = pane.content as unknown as FileTreeContent
+interface Props {
+  /** Keys the memory: the pane key of the session pane that hosts the panel. */
+  treeKey: string
+  /** The hosting pane, to find its workspace when a file is opened. */
+  paneId: string
+  hostId: string
+  sessionCode: string
+}
+
+export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: Props) {
   const t = useI18nStore((s) => s.t)
   const showHidden = useFileTreePrefsStore((s) => s.showHidden)
   useSyncExternalStore(subscribeTreeMemory, getTreeMemoryVersion)
@@ -119,7 +123,7 @@ export function FileTreePane({ pane }: PaneRendererProps) {
 
   const open = (row: EntryRow) => {
     const rootAbs = getTreeMemory(treeId)?.rootAbs
-    const workspaceId = resolveWorkspaceId(pane.id)
+    const workspaceId = resolveWorkspaceId(paneId)
     if (!rootAbs || !workspaceId) return
     const dot = row.name.lastIndexOf('.')
     openFileAsBufferDirect(
