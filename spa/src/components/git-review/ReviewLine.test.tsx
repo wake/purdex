@@ -1,15 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ConversationApiError } from '../../lib/conversations/api'
-import type { GitReview } from '../../lib/git-review/api'
+import type { GitReview, GitReviewFeedback } from '../../lib/git-review/api'
+import { buildFeedback } from '../../lib/git-review/feedback-message'
 import { changesKey } from '../../lib/git-review/changes-memory'
-import { clearAllReviews, refreshReview } from '../../lib/git-review/review-memory'
+import { clearAllReviews, readReview, refreshReview } from '../../lib/git-review/review-memory'
 import { useI18nStore } from '../../stores/useI18nStore'
+import { useNexHostStore } from '../../stores/useNexHostStore'
 import { ReviewLine } from './ReviewLine'
 
-const { deps, fetchMock } = vi.hoisted(() => ({ deps: { openBrowserTab: vi.fn(), openExternal: vi.fn() }, fetchMock: vi.fn() }))
+const { deps, fetchMock, feedbackMock, sendFeedback, sendState } = vi.hoisted(() => ({
+  deps: { openBrowserTab: vi.fn(), openExternal: vi.fn() }, fetchMock: vi.fn(), feedbackMock: vi.fn(), sendFeedback: vi.fn(), sendState: { sending: false },
+}))
 vi.mock('../../lib/link-open', async (orig) => ({ ...(await orig<typeof import('../../lib/link-open')>()), appLinkDeps: deps }))
-vi.mock('../../lib/git-review/api', () => ({ fetchGitReview: fetchMock }))
+vi.mock('../../lib/git-review/api', () => ({ fetchGitReview: fetchMock, fetchGitReviewFeedback: feedbackMock }))
+vi.mock('../../lib/git-review/send-review', () => ({ sendFeedback, useReviewSend: () => sendState }))
 
 const t = (k: string, p?: Record<string, string | number>) => useI18nStore.getState().t(k, p)
 const KEY = changesKey('p', 'h\0s')
@@ -25,7 +30,8 @@ async function seed(review: GitReview | Error, old?: GitReview) {
 const err = (code: string) => new ConversationApiError(500, code)
 const mount = (at = 'b') => render(<ReviewLine memoryKey={KEY} at={at} />)
 
-beforeEach(() => { cleanup(); clearAllReviews(); fetchMock.mockReset(); deps.openBrowserTab.mockClear(); deps.openExternal.mockClear() })
+beforeEach(() => { cleanup(); clearAllReviews(); fetchMock.mockReset(); feedbackMock.mockReset(); sendFeedback.mockReset(); sendState.sending = false
+  useNexHostStore.setState({ byHost: { h: { daemonCapabilities: ['git.review.v1', 'git.review.feedback.v1'] } } } as never); deps.openBrowserTab.mockClear(); deps.openExternal.mockClear() })
 
 describe('the state icon', () => {
   it.each([
@@ -182,5 +188,146 @@ describe('without a PR', () => {
     const { container } = mount()
     expect(screen.getByText('#12')).toBeInTheDocument()
     expect(container).not.toHaveTextContent(t('changes.review.error.rate_limited'))
+  })
+})
+
+describe('sending the PR feedback back', () => {
+  const data: GitReviewFeedback = {
+    provider: 'github', pr: { number: 12, url: 'https://github.com/o/r/pull/12' },
+    checks: [{ name: 'lint', url: 'https://github.com/o/r/actions/runs/1/job/2', log: 'Error: unused x', log_truncated: false }],
+    checks_omitted: 0,
+    threads: [{ path: 'a.go', line: 10, outdated: false, url: '', comments: [{ author: 'alice', body: '這裡要處理 nil', truncated: false }], comments_omitted: 0 }],
+    threads_omitted: 0,
+  }
+  const label = () => t('changes.review.feedback.button')
+  const button = () => screen.queryByRole('button', { name: label() })
+  const mountSend = (canSend = true) => render(<ReviewLine memoryKey={KEY} at="b" target={{ paneKey: 'p', hostId: 'h', sessionId: 's', canSend }} />)
+  const open = async (canSend = true, answer: GitReviewFeedback | Error = data) => {
+    await seed({ provider: 'github', pr: pr() })
+    if (answer instanceof Error) feedbackMock.mockRejectedValue(answer); else feedbackMock.mockResolvedValue(answer)
+    const v = mountSend(canSend)
+    fireEvent.click(button()!)
+    await waitFor(() => expect(readReview(KEY)?.feedback?.loading).toBe(false))
+    return v
+  }
+
+  it('is an icon button at the end of the line, named by its label and title', async () => {
+    await seed({ provider: 'github', pr: pr() })
+    mountSend()
+    const b = button()!
+    expect(b).toHaveAttribute('title', label())
+    expect(b.textContent).toBe('')
+    expect(b.closest('.flex.items-center.gap-2.text-xs')?.lastElementChild).toBe(b)
+  })
+
+  it.each([
+    ['the host does not list the capability', () => useNexHostStore.setState({ byHost: { h: { daemonCapabilities: ['git.review.v1'] } } } as never)],
+    ['there is no PR', () => undefined],
+  ])('not drawn when %s', async (_n, arrange) => {
+    await seed({ provider: 'github', pr: pr() })
+    arrange()
+    if (_n === 'there is no PR') { cleanup(); clearAllReviews(); await seed({ provider: 'github', pr: null }) }
+    mountSend()
+    expect(button()).toBeNull()
+  })
+
+  it('not drawn when the line is not told what to send to', async () => {
+    await seed({ provider: 'github', pr: pr() })
+    mount()
+    expect(button()).toBeNull()
+  })
+
+  it('disabled when the conversation cannot take a message, and while a send is running', async () => {
+    await seed({ provider: 'github', pr: pr() })
+    mountSend(false)
+    expect(button()).toBeDisabled()
+    cleanup()
+    sendState.sending = true
+    mountSend()
+    expect(button()).toBeDisabled()
+  })
+
+  it('asks while it spins, then shows each message that would go out in a block of its own', async () => {
+    await seed({ provider: 'github', pr: pr() })
+    let answer!: (d: GitReviewFeedback) => void
+    feedbackMock.mockReturnValue(new Promise((r) => { answer = r }))
+    mountSend()
+    fireEvent.click(button()!)
+    expect(feedbackMock.mock.calls[0].slice(0, 2)).toEqual(['h', 's'])
+    expect(button()).toHaveAttribute('aria-busy', 'true')
+    expect(button()!.querySelector('svg')?.getAttribute('class')).toContain('animate-spin')
+    await act(async () => { answer(data) })
+    const blocks = [...document.querySelectorAll('pre')].map((p) => p.textContent)
+    expect(blocks).toEqual(buildFeedback(data))
+    expect(blocks.length).toBeGreaterThan(0)
+    expect(document.querySelector('pre')!.parentElement!.className).toMatch(/max-h-64.*overflow-y-auto/)
+    expect(screen.getByRole('button', { name: t('changes.review.feedback.send') })).toBeEnabled()
+    expect(screen.getByRole('button', { name: t('changes.review.feedback.cancel') })).toBeInTheDocument()
+  })
+
+  it('the preview sits under the failing checks list', async () => {
+    await seed({ provider: 'github', pr: pr(), checks: checks({ failed: 1, failing: [{ name: 'lint', url: '' }] }) })
+    feedbackMock.mockResolvedValue(data)
+    mountSend()
+    fireEvent.click(screen.getByRole('button', { name: t('changes.review.failed', { n: 1 }) }))
+    fireEvent.click(button()!)
+    const pre = await screen.findAllByText(/失敗的 check：lint/)
+    const list = screen.getByRole('list')
+    expect(list.compareDocumentPosition(pre[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('a link on a line of its own is clickable, and goes the way the PR link does', async () => {
+    await open()
+    const a = screen.getByRole('link', { name: 'https://github.com/o/r/actions/runs/1/job/2' })
+    fireEvent.click(a)
+    expect(deps.openBrowserTab).toHaveBeenCalledWith('https://github.com/o/r/actions/runs/1/job/2')
+    expect(document.querySelector('pre')!.textContent).toBe(buildFeedback(data)[0])
+  })
+
+  it('send hands over exactly the messages shown, then closes the preview', async () => {
+    await open()
+    const shown = [...document.querySelectorAll('pre')].map((p) => p.textContent)
+    fireEvent.click(screen.getByRole('button', { name: t('changes.review.feedback.send') }))
+    expect(sendFeedback).toHaveBeenCalledWith({ paneKey: 'p', hostId: 'h', sessionId: 's', texts: shown })
+    expect(shown).toEqual(buildFeedback(data))
+    expect(readReview(KEY)?.feedback).toBeUndefined()
+    expect(document.querySelector('pre')).toBeNull()
+  })
+
+  it('cancel closes it and sends nothing', async () => {
+    await open()
+    fireEvent.click(screen.getByRole('button', { name: t('changes.review.feedback.cancel') }))
+    expect(sendFeedback).not.toHaveBeenCalled()
+    expect(document.querySelector('pre')).toBeNull()
+  })
+
+  it('send is off when the conversation cannot take a message', async () => {
+    const v = await open()
+    v.rerender(<ReviewLine memoryKey={KEY} at="b" target={{ paneKey: 'p', hostId: 'h', sessionId: 's', canSend: false }} />)
+    expect(screen.getByRole('button', { name: t('changes.review.feedback.send') })).toBeDisabled()
+  })
+
+  it('nothing to send: one sentence and only cancel', async () => {
+    await open(true, { ...data, checks: [], threads: [] })
+    expect(screen.getByText(t('changes.review.feedback.empty'))).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: t('changes.review.feedback.send') })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: t('changes.review.feedback.cancel') }))
+    expect(screen.queryByText(t('changes.review.feedback.empty'))).toBeNull()
+  })
+
+  it.each([
+    ['cli_missing', 'cli_missing'], ['cli_unauthenticated', 'cli_unauthenticated'], ['rate_limited', 'rate_limited'],
+    ['provider_failed', 'unreadable'], ['busy', 'unreadable'], ['provider_timeout', 'unreadable'],
+  ])('failing with %s says %s, with cancel and no send', async (code, key) => {
+    await open(true, err(code))
+    expect(screen.getAllByText(t(`changes.review.error.${key}`))).not.toHaveLength(0)
+    expect(screen.queryByRole('button', { name: t('changes.review.feedback.send') })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: t('changes.review.feedback.cancel') }))
+    expect(readReview(KEY)?.feedback).toBeUndefined()
+  })
+
+  it('a network failure reads like an unreadable one', async () => {
+    await open(true, new TypeError('x'))
+    expect(screen.getByText(t('changes.review.error.unreadable'))).toBeInTheDocument()
   })
 })
