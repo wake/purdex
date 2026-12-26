@@ -76,6 +76,7 @@ var capabilities = []string{
 	"git.review.v1",           // GET /api/conversations/{provider}/{session_id}/git/review: the pull request of the conversation's branch and its checks, through the host's gh; admin token only, not a device route
 	"git.review.feedback.v1",  // GET /api/conversations/{provider}/{session_id}/git/review/feedback: the failed checks (log excerpts) and unresolved review threads of that pull request, to send back to the agent; admin token only, not a device route
 	"fs.tree.v1",              // POST /api/fs/tree/{list,create,rename,delete}: the session-rooted file tree (relative paths under the session cwd)
+	"fs.search.v2",            // POST /api/fs/search accepts mode "files" (all file paths under the session cwd) and mode "content" (fixed-string text hits with line and UTF-16 column)
 }
 
 // pushReady reports whether the push module is mounted AND has its key (its Status says ready). A mounted module whose
