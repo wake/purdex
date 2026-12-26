@@ -110,6 +110,11 @@ func (s *Store) Create(provider string) (acc Account, err error) {
 		}
 	}()
 	def := filepath.Join(s.home, "."+provider)
+	if provider == "claude" { // the agent module reads transcripts under the default projects only: every account's go there
+		if err = os.MkdirAll(filepath.Join(def, "projects"), 0o700); err != nil {
+			return Account{}, err
+		}
+	}
 	for _, n := range shared[provider] {
 		if _, serr := os.Stat(filepath.Join(def, n)); serr != nil {
 			continue
