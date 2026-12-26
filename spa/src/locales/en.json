@@ -3093,6 +3093,7 @@
   "changes.review.feedback.send": "Send",
   "changes.review.feedback.cancel": "Cancel",
   "changes.review.feedback.empty": "No failed checks and no unresolved comments",
+  "changes.review.feedback.ready": "Preview ready: {{n}} to send",
   "panel.changes": "Changes",
   "chat.transcript": "Chat",
   "chat.progress": "Now: {{latest}}",

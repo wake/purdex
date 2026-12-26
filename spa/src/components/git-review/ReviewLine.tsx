@@ -95,10 +95,17 @@ export function ReviewLine({ memoryKey, at, target }: { memoryKey: string; at: s
           {failing.map((f, i) => <li key={i} className="truncate"><Linked url={f.url} title={f.name}>{f.name}</Linked></li>)}
         </ul>
       )}
+      {/* There from the press on, so that a screen reader reads the answer out when it is in: the error, that there is nothing, or how
+          many messages. The messages themselves are other people's words and are not read out unasked. */}
+      {fb && (
+        <div role="status" className="pl-[22px] text-xs text-text-muted">
+          {!fb.loading && (fb.error !== undefined ? <div className="pt-1">{t(`changes.review.error.${errorKey ?? 'unreadable'}`)}</div>
+            : messages.length === 0 ? <div className="pt-1">{t('changes.review.feedback.empty')}</div>
+              : <span className="sr-only">{t('changes.review.feedback.ready', { n: messages.length })}</span>)}
+        </div>
+      )}
       {fb && !fb.loading && (
         <div className="space-y-1 pl-[22px] pt-1 text-xs">
-          {fb.error !== undefined && <div className="text-text-muted">{t(`changes.review.error.${errorKey ?? 'unreadable'}`)}</div>}
-          {fb.data && messages.length === 0 && <div className="text-text-muted">{t('changes.review.feedback.empty')}</div>}
           {messages.length > 0 && (
             <div className="max-h-64 space-y-1 overflow-y-auto">
               {messages.map((m, i) => <pre key={i} className={`whitespace-pre-wrap break-words text-xs text-text-primary ${i < taken ? 'opacity-50' : ''}`}><Body text={m} /></pre>)}

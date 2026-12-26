@@ -122,7 +122,7 @@ describe('the feedback preview in the changes panel', () => {
 })
 
 describe('the feedback words', () => {
-  it.each(['button', 'send', 'cancel', 'empty'])('%s is in both language files', (k) => {
+  it.each(['button', 'send', 'cancel', 'empty', 'ready'])('%s is in both language files', (k) => {
     for (const f of [en, zhTW] as Array<Record<string, string>>) expect(f[`changes.review.feedback.${k}`]?.length).toBeGreaterThan(0)
   })
 })

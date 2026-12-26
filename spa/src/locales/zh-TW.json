@@ -3093,6 +3093,7 @@
   "changes.review.feedback.send": "送出",
   "changes.review.feedback.cancel": "取消",
   "changes.review.feedback.empty": "沒有失敗的 checks，也沒有未解決的留言",
+  "changes.review.feedback.ready": "預覽好了，共 {{n}} 則",
   "panel.changes": "變更",
   "chat.transcript": "聊天",
   "chat.progress": "正在：{{latest}}",

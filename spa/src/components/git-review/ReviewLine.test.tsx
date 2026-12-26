@@ -256,7 +256,12 @@ describe('sending the PR feedback back', () => {
     expect(feedbackMock.mock.calls[0].slice(0, 2)).toEqual(['h', 's'])
     expect(button()).toHaveAttribute('aria-busy', 'true')
     expect(button()!.querySelector('svg')?.getAttribute('class')).toContain('animate-spin')
+    expect(screen.getByRole('status').textContent).toBe('') // there before the answer, so that the answer is read out
     await act(async () => { answer(data) })
+    // a screen reader is told the answer is in and how many messages; the content, other people's words, is not read out unasked
+    expect(screen.getByRole('status').textContent).toBe(t('changes.review.feedback.ready', { n: buildFeedback(data).length }))
+    expect(screen.getByRole('status').querySelector('pre')).toBeNull()
+    expect(screen.getByText(t('changes.review.feedback.ready', { n: buildFeedback(data).length })).className).toContain('sr-only') // said, not drawn
     const blocks = [...document.querySelectorAll('pre')].map((p) => p.textContent)
     expect(blocks).toEqual(buildFeedback(data))
     expect(blocks.length).toBeGreaterThan(0)
@@ -340,9 +345,11 @@ describe('sending the PR feedback back', () => {
   it('nothing to send: one sentence and only cancel', async () => {
     await open(true, { ...data, checks: [], threads: [] })
     expect(screen.getByText(t('changes.review.feedback.empty'))).toBeInTheDocument()
+    expect(screen.getByRole('status').textContent).toBe(t('changes.review.feedback.empty'))
     expect(screen.queryByRole('button', { name: t('changes.review.feedback.send') })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: t('changes.review.feedback.cancel') }))
     expect(screen.queryByText(t('changes.review.feedback.empty'))).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
   })
 
   it.each([
@@ -359,5 +366,6 @@ describe('sending the PR feedback back', () => {
   it('a network failure reads like an unreadable one', async () => {
     await open(true, new TypeError('x'))
     expect(screen.getByText(t('changes.review.error.unreadable'))).toBeInTheDocument()
+    expect(screen.getByRole('status').textContent).toBe(t('changes.review.error.unreadable'))
   })
 })
