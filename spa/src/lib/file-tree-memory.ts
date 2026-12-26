@@ -21,6 +21,8 @@ export interface TreeMemory {
   children: Map<string, TreeLevel>
   scrollTop: number
   selected: string | null
+  /** The hidden-files setting the remembered levels were listed with; another tree may flip it while this one is unmounted. */
+  listedHidden: boolean
 }
 
 const memories = new Map<string, TreeMemory>()
@@ -35,7 +37,7 @@ export function getTreeMemory(treeId: string): TreeMemory | undefined {
 export function updateTreeMemory(treeId: string, change: (m: TreeMemory) => void, notify = true): TreeMemory {
   let m = memories.get(treeId)
   if (!m) {
-    m = { rootAbs: null, expanded: new Set(), children: new Map(), scrollTop: 0, selected: null }
+    m = { rootAbs: null, expanded: new Set(), children: new Map(), scrollTop: 0, selected: null, listedHidden: false }
     memories.set(treeId, m)
   }
   change(m)

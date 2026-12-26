@@ -146,6 +146,22 @@ describe('FileTreePane', () => {
     expect(getTreeMemory('t1')?.selected).toBe('src/a.ts')
   })
 
+  it('lists again on remount when hidden files were switched while it was unmounted', async () => {
+    treeList.mockImplementation(async (_h, _s, path) =>
+      path === '' ? listing([e('src', true)]) : listing([e('a.ts')]))
+    const first = mount()
+    await waitFor(() => expect(names()).toEqual(['src']))
+    fireEvent.click(screen.getByTestId('file-tree-row'))
+    await waitFor(() => expect(names()).toEqual(['src', 'src/a.ts']))
+    first.unmount()
+    useFileTreePrefsStore.setState({ showHidden: true }) // switched in another tree
+    treeList.mockClear()
+    mount()
+    await waitFor(() => expect(treeList).toHaveBeenCalledTimes(2))
+    expect(treeList).toHaveBeenCalledWith('h1', 's1', '', true)
+    expect(treeList).toHaveBeenCalledWith('h1', 's1', 'src', true)
+  })
+
   it('restores scrollTop and records it on scroll', async () => {
     treeList.mockResolvedValue(listing([e('a')]))
     const first = mount()

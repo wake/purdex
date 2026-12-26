@@ -45,17 +45,17 @@ export function FileTreePane({ pane }: PaneRendererProps) {
     if (useFileTreePrefsStore.getState().showHidden !== hidden) return // the switch already started its own listing
     updateTreeMemory(treeId, (m) => {
       m.children.set(path, level)
+      m.listedHidden = hidden
       if (rootAbs) m.rootAbs = rootAbs
     })
   }, [hostId, sessionCode, treeId])
 
-  // Mount: list the root unless it is remembered. A hidden-files switch lists every shown level again.
-  const lastHidden = useRef(showHidden)
+  // Mount: list the root unless it is remembered. Levels listed with the other hidden-files setting (switched here, or in
+  // another tree while this one was unmounted) are all listed again.
   useEffect(() => {
     const m = getTreeMemory(treeId)
-    if (lastHidden.current !== showHidden) {
-      lastHidden.current = showHidden
-      const open = ['', ...(m?.expanded ?? [])]
+    if (m && m.children.size > 0 && m.listedHidden !== showHidden) {
+      const open = ['', ...m.expanded]
       updateTreeMemory(treeId, (mm) => mm.children.clear())
       open.forEach((p) => void load(p))
     } else if (!m?.children.has('')) {
