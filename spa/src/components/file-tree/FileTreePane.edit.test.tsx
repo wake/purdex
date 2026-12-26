@@ -236,6 +236,20 @@ describe('FileTreePane rename', () => {
     expect(t.layout.type === 'leaf' && t.layout.pane.content).toMatchObject({ kind: 'editor', filePath: '/proj/c.txt' })
   })
 
+  it('an expanded folder whose listing was still on its way is listed again under its new name', async () => {
+    treeRename.mockResolvedValue(undefined)
+    treeList.mockImplementation(async (_h, _s, path) => (path === '' ? listing([e('src', true), e('b.txt')]) : new Promise(() => {})))
+    mount()
+    await waitFor(() => expect(names()).toEqual(['src', 'b.txt']))
+    fireEvent.click(screen.getAllByTestId('file-tree-row')[0])
+    await waitFor(() => expect(treeList).toHaveBeenCalledWith('h1', 's1', 'src', false))
+    expect(getTreeMemory('t1')?.expanded.has('src')).toBe(true)
+    fireEvent.keyDown(screen.getByRole('tree'), { key: 'F2' })
+    type('lib')
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    await waitFor(() => expect(treeList).toHaveBeenCalledWith('h1', 's1', 'lib', false))
+  })
+
   it('a buffer opened at the target while the rename was on its way is not overwritten', async () => {
     let finish!: () => void
     treeRename.mockImplementationOnce(() => new Promise<void>((r) => { finish = r }))
