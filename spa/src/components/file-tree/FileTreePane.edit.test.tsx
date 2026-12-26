@@ -2,13 +2,17 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vites
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import type { TreeEntry, TreeListResult } from '../../lib/fs-tree-api'
 
-const { treeList, treeCreate, openFile } = vi.hoisted(() => ({ treeList: vi.fn(), treeCreate: vi.fn(), openFile: vi.fn() }))
-vi.mock('../../lib/fs-tree-api', async (orig) => ({ ...(await orig<typeof import('../../lib/fs-tree-api')>()), treeList, treeCreate }))
+const { treeList, treeCreate, treeRename, openFile } = vi.hoisted(() => ({ treeList: vi.fn(), treeCreate: vi.fn(), treeRename: vi.fn(), openFile: vi.fn() }))
+vi.mock('../../lib/fs-tree-api', async (orig) => ({ ...(await orig<typeof import('../../lib/fs-tree-api')>()), treeList, treeCreate, treeRename }))
 vi.mock('../../lib/register-modules/file-open-bootstrap', () => ({ openFileAsBufferDirect: openFile }))
 vi.mock('../../lib/resolve-pane-workspace', () => ({ resolveWorkspaceId: () => 'ws1' }))
 
 import { FileTreePane } from './FileTreePane'
 import { clearAllTreeMemory, getTreeMemory, updateTreeMemory } from '../../lib/file-tree-memory'
+import { useEditorStore } from '../../stores/useEditorStore'
+import { useTabStore } from '../../stores/useTabStore'
+import { makeEditorBuffer, makeEditorPaneState } from '../../stores/__tests__/editor-buffer-fixture'
+import type { Tab } from '../../types/tab'
 import { useFileTreePrefsStore } from '../../stores/useFileTreePrefsStore'
 
 const e = (name: string, isDir = false): TreeEntry => ({ name, isDir, isSymlink: false, size: 3, mtime: 0 })
@@ -29,8 +33,10 @@ afterAll(() => {
 })
 beforeEach(() => {
   cleanup(); clearAllTreeMemory()
-  treeList.mockReset(); treeCreate.mockReset(); openFile.mockReset()
+  treeList.mockReset(); treeCreate.mockReset(); treeRename.mockReset(); openFile.mockReset()
   useFileTreePrefsStore.setState({ showHidden: false })
+  useEditorStore.setState({ buffers: {}, paneStates: {} })
+  useTabStore.setState({ tabs: {}, tabOrder: [], activeTabId: null, visitHistory: [] })
   treeList.mockImplementation(async (_h, _s, path) => (path === '' ? listing([e('src', true), e('b.txt')]) : listing([e('a.ts')])))
 })
 
@@ -131,5 +137,99 @@ describe('FileTreePane create', () => {
     fireEvent.click(screen.getByLabelText('New file'))
     fireEvent.keyDown(input(), { key: 'ArrowDown' })
     expect(getTreeMemory('t1')?.selected).toBe('b.txt')
+  })
+})
+
+const select = async (row: string) => {
+  await waitFor(() => expect(names()).toContain(row))
+  fireEvent.click(screen.getByText(row.split('/').pop()!))
+  openFile.mockReset()
+}
+const startRename = async (row: string) => {
+  await select(row)
+  fireEvent.keyDown(screen.getByRole('tree'), { key: 'F2' })
+}
+
+describe('FileTreePane rename', () => {
+  it('F2 turns the row into an input with the stem selected; Enter in it does not open the file', async () => {
+    mount()
+    await startRename('b.txt')
+    expect(input().value).toBe('b.txt')
+    expect([input().selectionStart, input().selectionEnd]).toEqual([0, 1])
+    fireEvent.keyDown(input(), { key: 'Enter' }) // unchanged name: just closes
+    expect(openFile).not.toHaveBeenCalled()
+    expect(treeRename).not.toHaveBeenCalled()
+  })
+
+  it('renames, lists the level again and tells the editor stores the absolute paths', async () => {
+    treeRename.mockResolvedValue(undefined)
+    mount()
+    await startRename('b.txt')
+    type('c.txt')
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    await waitFor(() => expect(treeRename).toHaveBeenCalledWith('h1', 's1', { from: 'b.txt', to: 'c.txt' }))
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
+    expect(getTreeMemory('t1')?.selected).toBe('c.txt')
+    expect(treeList.mock.calls.filter((c) => c[2] === '').length).toBe(2)
+  })
+
+  it('an open dirty file follows the rename: the tab path changes and the buffer keeps its content', async () => {
+    treeRename.mockResolvedValue(undefined)
+    const tab: Tab = { id: 'T1', pinned: false, locked: false, createdAt: 0, layout: { type: 'leaf', pane: { id: 'P1', content: { kind: 'editor', source: { type: 'daemon', hostId: 'h1' }, filePath: '/proj/b.txt' } } } }
+    useTabStore.setState({ tabs: { T1: tab }, tabOrder: ['T1'], activeTabId: 'T1', visitHistory: [] })
+    useEditorStore.setState({
+      buffers: { 'daemon:h1:/proj/b.txt': makeEditorBuffer({ content: 'unsaved', savedContent: 'saved', isDirty: true }) },
+      paneStates: { P1: makeEditorPaneState('daemon:h1:/proj/b.txt') },
+    })
+    mount()
+    await startRename('b.txt')
+    type('c.txt')
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    await waitFor(() => expect(useEditorStore.getState().buffers['daemon:h1:/proj/c.txt']).toBeDefined())
+    const buf = useEditorStore.getState().buffers['daemon:h1:/proj/c.txt']
+    expect(buf).toMatchObject({ content: 'unsaved', isDirty: true })
+    expect(useEditorStore.getState().buffers['daemon:h1:/proj/b.txt']).toBeUndefined()
+    const t = useTabStore.getState().tabs.T1
+    expect(t.layout.type === 'leaf' && t.layout.pane.content).toMatchObject({ kind: 'editor', filePath: '/proj/c.txt' })
+  })
+
+  it('refuses when a buffer is open at the target, and sends nothing', async () => {
+    useEditorStore.setState({ buffers: { 'daemon:h1:/proj/c.txt': makeEditorBuffer({ content: 'orphan', isDirty: true }) } })
+    mount()
+    await startRename('b.txt')
+    type('c.txt')
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(await screen.findByText('A file with that name is already open')).toBeTruthy()
+    expect(treeRename).not.toHaveBeenCalled()
+    expect(useEditorStore.getState().buffers['daemon:h1:/proj/c.txt'].content).toBe('orphan')
+  })
+
+  it('a buffer under a folder at the target also refuses', async () => {
+    useEditorStore.setState({ buffers: { 'daemon:h1:/proj/c/x.txt': makeEditorBuffer({ isDirty: true }) } })
+    mount()
+    await startRename('b.txt')
+    type('c')
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(await screen.findByText('A file with that name is already open')).toBeTruthy()
+    expect(treeRename).not.toHaveBeenCalled()
+  })
+
+  it('409 keeps the input and does not touch the editor stores', async () => {
+    treeRename.mockRejectedValue(Object.assign(new Error('exists'), { status: 409, fsCode: 'exists' }))
+    mount()
+    await startRename('b.txt')
+    type('src')
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(await screen.findByText('That name already exists')).toBeTruthy()
+    expect(input().value).toBe('src')
+  })
+
+  it('Esc cancels without a request', async () => {
+    mount()
+    await startRename('b.txt')
+    type('zzz')
+    fireEvent.keyDown(input(), { key: 'Escape' })
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(treeRename).not.toHaveBeenCalled()
   })
 })

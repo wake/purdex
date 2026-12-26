@@ -68,7 +68,7 @@ export function FileTreeRow({ id, row, selected, expanded, edit, onActivate, onR
     >
       {row.isDir ? (expanded ? <CaretDown size={12} className="shrink-0 text-text-muted" /> : <CaretRight size={12} className="shrink-0 text-text-muted" />) : <span className="w-3 shrink-0" />}
       <Icon size={14} className="shrink-0 text-text-muted" />
-      <span className="truncate">{row.name}</span>
+      {edit ? <FileTreeInput {...edit} label={t('file_tree.rename')} /> : <span className="truncate">{row.name}</span>}
     </div>
   )
 }

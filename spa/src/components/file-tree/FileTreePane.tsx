@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Eye, EyeSlash, FilePlus, FolderPlus } from '@phosphor-icons/react'
-import { treeList, treeCreate, TreeUnsupportedError } from '../../lib/fs-tree-api'
+import { treeList, treeCreate, treeRename, TreeUnsupportedError } from '../../lib/fs-tree-api'
 import { sortEntries } from '../../lib/file-tree-sort'
 import {
-  treeBinding, forgetTreeMemory, getTreeMemory, treeMemoryBelongs, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, type TreeLevel, type TreeMemory,
+  treeBinding, forgetTreeMemory, getTreeMemory, treeMemoryBelongs, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, renamePathUnder, type TreeLevel, type TreeMemory,
 } from '../../lib/file-tree-memory'
 import { openFileAsBufferDirect } from '../../lib/register-modules/file-open-bootstrap'
+import { bufferKey } from '../../lib/editor-buffer-key'
 import { basename, join } from '../../lib/storage-paths'
+import { applyPathMutation } from '../editor/storage/storage-actions'
+import { useEditorStore } from '../../stores/useEditorStore'
 import { useFileTreePrefsStore } from '../../stores/useFileTreePrefsStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { resolveWorkspaceId } from '../../lib/resolve-pane-workspace'
@@ -163,6 +166,36 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
     if (d.kind === 'file') open({ name, path, size: 0 })
   }
 
+  const setRenaming = (change: (r: NonNullable<TreeMemory['renaming']>) => void) =>
+    updateTreeMemory(treeId, (m) => { if (m.renaming) change(m.renaming) })
+
+  const startRename = (path: string) =>
+    updateTreeMemory(treeId, (m) => { m.renaming = { path, name: basename(path) } })
+
+  const submitRename = async (name: string) => {
+    const m = getTreeMemory(treeId)
+    const r = m?.renaming
+    if (!m || !r || !m.rootAbs) return
+    if (invalidName(name)) return setRenaming((x) => { x.error = t('file_tree.invalid_name') })
+    const to = childPath(dirOf(r.path), name)
+    if (to === r.path) return updateTreeMemory(treeId, (mm) => { mm.renaming = null })
+    const rootAbs = m.rootAbs
+    const target = bufferKey({ type: 'daemon', hostId }, join(rootAbs, to))
+    // applyPathMutation re-keys over a buffer already at the target (an orphan not yet saved back): refuse instead.
+    if (Object.keys(useEditorStore.getState().buffers).some((k) => k === target || k.startsWith(`${target}/`))) {
+      return setRenaming((x) => { x.error = t('file_tree.open_buffer_exists') })
+    }
+    try {
+      await treeRename(hostId, sessionCode, { from: r.path, to })
+    } catch (e) {
+      const msg = (e as { status?: number }).status === 409 ? t('file_tree.name_exists') : e instanceof Error ? e.message : String(e)
+      return setRenaming((x) => { x.error = msg })
+    }
+    applyPathMutation({ type: 'daemon', hostId }, join(rootAbs, r.path), join(rootAbs, to))
+    updateTreeMemory(treeId, (mm) => { mm.renaming = null; renamePathUnder(mm, r.path, to) })
+    await load(dirOf(to))
+  }
+
   const activate = (row: EntryRow) => {
     select(row.path)
     if (row.isDir) toggle(row.path)
@@ -180,6 +213,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
     else if (e.key === 'ArrowRight' && cur?.isDir && !mem?.expanded.has(cur.path)) toggle(cur.path)
     else if (e.key === 'ArrowLeft' && cur?.isDir && mem?.expanded.has(cur.path)) toggle(cur.path)
     else if (e.key === 'Enter' && cur) activate(cur)
+    else if (e.key === 'F2' && cur) startRename(cur.path)
     else return
     e.preventDefault()
     if (next) {
@@ -247,7 +281,15 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
                     row={row}
                     selected={row.kind === 'entry' && mem?.selected === row.path}
                     expanded={row.kind === 'entry' && !!mem?.expanded.has(row.path)}
-                    edit={row.kind === 'draft' && mem?.draft ? {
+                    edit={row.kind === 'entry' && mem?.renaming?.path === row.path ? {
+                      initial: mem.renaming.name,
+                      error: mem.renaming.error,
+                      selectStem: true,
+                      blurCancels: 'always',
+                      onChange: (v) => updateTreeMemory(treeId, (m) => { if (m.renaming) { m.renaming.name = v; m.renaming.error = undefined } }, false),
+                      onSubmit: (v) => void submitRename(v),
+                      onCancel: () => updateTreeMemory(treeId, (m) => { m.renaming = null }),
+                    } : row.kind === 'draft' && mem?.draft ? {
                       initial: mem.draft.name,
                       error: mem.draft.error,
                       blurCancels: 'empty',

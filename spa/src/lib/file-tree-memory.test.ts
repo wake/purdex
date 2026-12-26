@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
-  treeBinding, clearAllTreeMemory, forgetTreeMemory, treeMemoryBelongs, getTreeMemory, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory,
+  renamePathUnder, treeBinding, clearAllTreeMemory, forgetTreeMemory, treeMemoryBelongs, getTreeMemory, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory,
 } from './file-tree-memory'
 
 beforeEach(() => clearAllTreeMemory())
@@ -43,5 +43,22 @@ describe('treeMemoryBelongs', () => {
   it('is false for no memory, and a fresh memory (empty binding) belongs to nobody', () => {
     expect(treeMemoryBelongs(undefined, 'h1', 's1')).toBe(false)
     expect(treeMemoryBelongs(mem(''), 'h1', 's1')).toBe(false)
+  })
+})
+
+describe('renamePathUnder', () => {
+  it('moves expanded folders, listed levels and the selection under the renamed folder, not a sibling with the same prefix', () => {
+    const m = updateTreeMemory('rn', (x) => {
+      x.expanded = new Set(['a', 'a/sub', 'ab'])
+      x.children = new Map([['a', { entries: [], truncated: false }], ['a/sub', { entries: [], truncated: false }], ['ab', { entries: [], truncated: false }]])
+      x.selected = 'a/sub/f.txt'
+    })
+    renamePathUnder(m, 'a', 'z')
+    expect([...m.expanded].sort()).toEqual(['ab', 'z', 'z/sub'])
+    expect([...m.children.keys()].sort()).toEqual(['ab', 'z', 'z/sub'])
+    expect(m.selected).toBe('z/sub/f.txt')
+    m.selected = 'ab/x'
+    renamePathUnder(m, 'a', 'q')
+    expect(m.selected).toBe('ab/x')
   })
 })
