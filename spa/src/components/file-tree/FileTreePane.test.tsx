@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import type { Pane } from '../../types/tab'
 import type { TreeEntry, TreeListResult } from '../../lib/fs-tree-api'
@@ -20,6 +20,16 @@ const content: FileTreeContent = { kind: 'file-tree', hostId: 'h1', sessionCode:
 const pane = { id: 'p1', content } as unknown as Pane
 const mount = () => render(<FileTreePane pane={pane} isActive />)
 
+// jsdom has no layout: the virtualizer reads the scroll box's size from offsetHeight / offsetWidth.
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 400 })
+  Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get: () => 300 })
+})
+afterAll(() => {
+  delete (HTMLElement.prototype as unknown as Record<string, unknown>).offsetHeight
+  delete (HTMLElement.prototype as unknown as Record<string, unknown>).offsetWidth
+})
+
 beforeEach(() => {
   cleanup()
   clearAllTreeMemory()
@@ -35,7 +45,7 @@ describe('FileTreePane', () => {
     treeList.mockResolvedValue(listing([e('b.txt'), e('src', true)]))
     mount()
     await waitFor(() => expect(names()).toEqual(['src', 'b.txt']))
-    expect(treeList).toHaveBeenCalledWith('h1', 's1', '', false, expect.anything())
+    expect(treeList).toHaveBeenCalledWith('h1', 's1', '', false)
     expect(screen.getByText('proj')).toBeTruthy()
   })
 
@@ -60,7 +70,7 @@ describe('FileTreePane', () => {
     mount()
     await waitFor(() => expect(names()).toEqual(['a']))
     fireEvent.click(screen.getByLabelText('Show hidden files'))
-    await waitFor(() => expect(treeList).toHaveBeenLastCalledWith('h1', 's1', '', true, expect.anything()))
+    await waitFor(() => expect(treeList).toHaveBeenLastCalledWith('h1', 's1', '', true))
     expect(useFileTreePrefsStore.getState().showHidden).toBe(true)
   })
 
