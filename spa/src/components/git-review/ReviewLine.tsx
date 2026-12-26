@@ -4,7 +4,7 @@ import { useState, type MouseEvent } from 'react'
 import { Check, CircleNotch, GitMerge, GitPullRequest, PaperPlaneRight, X } from '@phosphor-icons/react'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { selectGitReviewFeedbackV1, useNexHostStore } from '../../stores/useNexHostStore'
-import { closeFeedback, openFeedback, useReview } from '../../lib/git-review/review-memory'
+import { closeFeedback, feedbackTaken, openFeedback, useReview } from '../../lib/git-review/review-memory'
 import { buildFeedback } from '../../lib/git-review/feedback-message'
 import { sendFeedback, useReviewSend } from '../../lib/git-review/send-review'
 import { appLinkDeps, openLinkByClick } from '../../lib/link-open'
@@ -59,10 +59,13 @@ export function ReviewLine({ memoryKey, at, target }: { memoryKey: string; at: s
   const failing = checks?.failing ?? []
   const off = !target?.canSend || sending || fb?.loading === true
   const errorKey = errorLine(fb?.error)
+  const taken = fb?.taken ?? 0
+  // The preview closes only when every message was taken; after a send that stopped half way it stays, and sends the rest.
   const send = () => {
-    if (!target) return
-    void sendFeedback({ paneKey: target.paneKey, hostId: target.hostId, sessionId: target.sessionId, texts: messages })
-    closeFeedback(memoryKey)
+    const data = fb?.data
+    if (!target || !data) return
+    void sendFeedback({ paneKey: target.paneKey, hostId: target.hostId, sessionId: target.sessionId, texts: messages.slice(taken) })
+      .then((n) => feedbackTaken(memoryKey, data, taken + n, messages.length))
   }
   const fbLabel = t('changes.review.feedback.button')
   const failed = count(checks?.failed ?? 0, 'changes.review.failed', 'text-status-error-text', X)
@@ -98,14 +101,14 @@ export function ReviewLine({ memoryKey, at, target }: { memoryKey: string; at: s
           {fb.data && messages.length === 0 && <div className="text-text-muted">{t('changes.review.feedback.empty')}</div>}
           {messages.length > 0 && (
             <div className="max-h-64 space-y-1 overflow-y-auto">
-              {messages.map((m, i) => <pre key={i} className="whitespace-pre-wrap break-words text-xs text-text-primary"><Body text={m} /></pre>)}
+              {messages.map((m, i) => <pre key={i} className={`whitespace-pre-wrap break-words text-xs text-text-primary ${i < taken ? 'opacity-50' : ''}`}><Body text={m} /></pre>)}
             </div>
           )}
           <div className="flex gap-2">
             {messages.length > 0 && (
               <button type="button" disabled={off} onClick={send} className="cursor-pointer rounded bg-accent px-2 py-0.5 text-white disabled:cursor-default disabled:opacity-50">{t('changes.review.feedback.send')}</button>
             )}
-            <button type="button" onClick={() => closeFeedback(memoryKey)} className="cursor-pointer text-text-muted hover:text-text-primary">{t('changes.review.feedback.cancel')}</button>
+            <button type="button" disabled={sending} onClick={() => closeFeedback(memoryKey)} className="cursor-pointer text-text-muted hover:text-text-primary disabled:cursor-default disabled:opacity-50 disabled:hover:text-text-muted">{t('changes.review.feedback.cancel')}</button>
           </div>
         </div>
       )}

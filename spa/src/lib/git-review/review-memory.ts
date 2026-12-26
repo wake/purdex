@@ -11,6 +11,8 @@ export interface FeedbackState {
   data?: GitReviewFeedback
   /** The request's error code ('offline' for a network failure). */
   error?: string
+  /** How many of the messages built from `data` a send has taken (a "may have" included); the preview stays open for the rest. */
+  taken?: number
 }
 
 export interface ReviewState {
@@ -101,6 +103,14 @@ export function openFeedback(key: string, hostId: string, sessionId: string): vo
 }
 
 /** Closes the preview: stops the request and drops everything it holds. */
+/** A send took `taken` of the `total` messages of `data`: all of them closes the preview, fewer keeps it open for the rest. */
+export function feedbackTaken(key: string, data: GitReviewFeedback, taken: number, total: number): void {
+  const cur = states.get(key)
+  if (cur?.feedback?.data !== data) return // closed, or asked again, while the send ran
+  if (taken >= total) closeFeedback(key)
+  else put(key, { ...cur, feedback: { ...cur.feedback, taken } })
+}
+
 export function closeFeedback(key: string): void {
   abortFeedback(key)
   const cur = states.get(key)

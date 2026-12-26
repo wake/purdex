@@ -284,14 +284,43 @@ describe('sending the PR feedback back', () => {
     expect(document.querySelector('pre')!.textContent).toBe(buildFeedback(data)[0])
   })
 
-  it('send hands over exactly the messages shown, then closes the preview', async () => {
+  it('send hands over exactly the messages shown, and closes the preview once all of them were taken', async () => {
     await open()
+    let taken!: (n: number) => void
+    sendFeedback.mockReturnValue(new Promise<number>((r) => { taken = r }))
     const shown = [...document.querySelectorAll('pre')].map((p) => p.textContent)
     fireEvent.click(screen.getByRole('button', { name: t('changes.review.feedback.send') }))
     expect(sendFeedback).toHaveBeenCalledWith({ paneKey: 'p', hostId: 'h', sessionId: 's', texts: shown })
     expect(shown).toEqual(buildFeedback(data))
+    expect(document.querySelector('pre')).not.toBeNull() // still there while it sends
+    await act(async () => { taken(shown.length) })
     expect(readReview(KEY)?.feedback).toBeUndefined()
     expect(document.querySelector('pre')).toBeNull()
+  })
+
+  it('a send that stopped half way keeps the preview: what was taken is dimmed, and the next press sends only the rest', async () => {
+    const log = Array.from({ length: 30 }, (_, i) => `line ${i} ${'y'.repeat(60)}`).join('\n')
+    const big = { ...data, checks: ['a', 'b', 'c'].map((name) => ({ name, url: '', log, log_truncated: false })) }
+    await open(true, big)
+    const shown = buildFeedback(big)
+    expect(shown.length).toBeGreaterThan(2)
+    const pres = () => [...document.querySelectorAll('pre')]
+    const press = () => fireEvent.click(screen.getByRole('button', { name: t('changes.review.feedback.send') }))
+    sendFeedback.mockResolvedValueOnce(1)
+    press()
+    await waitFor(() => expect(readReview(KEY)?.feedback?.taken).toBe(1))
+    expect(pres().map((p) => p.className.includes('opacity-50'))).toEqual(shown.map((_, i) => i === 0))
+    sendFeedback.mockResolvedValueOnce(shown.length - 1)
+    press()
+    expect(sendFeedback).toHaveBeenLastCalledWith({ paneKey: 'p', hostId: 'h', sessionId: 's', texts: shown.slice(1) })
+    await waitFor(() => expect(document.querySelector('pre')).toBeNull())
+  })
+
+  it('cancel is off while a send is running', async () => {
+    const v = await open()
+    sendState.sending = true
+    v.rerender(<ReviewLine memoryKey={KEY} at="b" target={{ paneKey: 'p', hostId: 'h', sessionId: 's', canSend: true }} />)
+    expect(screen.getByRole('button', { name: t('changes.review.feedback.cancel') })).toBeDisabled()
   })
 
   it('cancel closes it and sends nothing', async () => {

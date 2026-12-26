@@ -114,6 +114,7 @@ spec：`docs/specs/2026-12-21-git-change-review-spec.md` §6「第 6 期，送�
 - `feedback-message.ts`：把一個 check、一串留言各組成一段文字，**每一段超過 3,400 bytes 就從引用內容的尾端截掉並加一行「（已截斷）」**；措辭集中在 `FEEDBACK_WORDING`。
 - `send-review.ts`：把「逐則 submit、結果判斷、記 `notes`」抽成內部函式，`sendReview` 的認領與 `sentAt` 不動（既有測試全綠）。`sendFeedback({ paneKey, hostId, sessionId, texts })`：共用 `running` 與 `notes`；**整段送出握著 `purdex-review-send:<session>` 這把具名鎖**，拿不到就回忙碌、什麼都不送。每一則送出前確認 pane 仍綁著這個對話，`submit` 帶 `sameSession`（同 §5.3）。
 - 回饋每一次送出都是使用者按下的，沒有自動重送，所以不需要 `sentAt` 那種落地的記號（內容也不落地）。
+- 拆成多則而送到一半停下來時（忙碌、被拒、對話換人、可能已送到）：`sendFeedback` 回傳被接受的則數，「可能已送到」的那一則算在內（比照評論的 `sentAt`，不自動重送）。預覽只有在全部被接受時才收起；否則留著，已算送出的淡化，再按一次只送剩下的，編號照舊。進度記在 review-memory 的 `feedback.taken`（只在記憶體）；重新按一次查詢就是從頭來。送出期間「取消」停用。（PR review 時補上：#4122 的攻擊方與 critic。）
 
 送出的文字（單則時）：
 
