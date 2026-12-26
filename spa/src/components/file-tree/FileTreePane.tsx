@@ -32,8 +32,7 @@ export function FileTreePane({ pane }: PaneRendererProps) {
   const showHidden = useFileTreePrefsStore((s) => s.showHidden)
   useSyncExternalStore(subscribeTreeMemory, getTreeMemoryVersion)
   const binding = `${hostId}\n${sessionCode}`
-  const raw = getTreeMemory(treeId)
-  const mem = raw?.binding === binding ? raw : undefined
+  const mem = getTreeMemory(treeId)
   const scrollRef = useRef<HTMLDivElement>(null)
 
   const load = useCallback(async (path: string) => {

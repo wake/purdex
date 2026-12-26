@@ -119,6 +119,16 @@ describe('FileTreePane', () => {
     expect(screen.getByText('other')).toBeTruthy()
   })
 
+  it('lists again when the pane is bound to another host after its root was listed', async () => {
+    treeList.mockResolvedValueOnce(listing([e('a')]))
+    treeList.mockResolvedValueOnce({ root: '/other', entries: [e('b')], truncated: false })
+    const view = mount()
+    await waitFor(() => expect(names()).toEqual(['a']))
+    view.rerender(<FileTreePane pane={{ id: 'p1', content: { ...content, sessionCode: 's2' } } as unknown as Pane} isActive />)
+    await waitFor(() => expect(names()).toEqual(['b']))
+    expect(treeList).toHaveBeenLastCalledWith('h1', 's2', '', false)
+  })
+
   it('points aria-activedescendant at the selected row', async () => {
     treeList.mockResolvedValue(listing([e('a b.txt'), e('c')]))
     mount()
