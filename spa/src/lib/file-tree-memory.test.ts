@@ -47,6 +47,12 @@ describe('treeMemoryBelongs', () => {
 })
 
 describe('renamePathUnder', () => {
+  it('keeps when each moved folder was expanded', () => {
+    const m = updateTreeMemory('ro', (x) => { x.expanded = new Set(['a', 'a/sub']); x.openedAt = new Map([['a', 3], ['a/sub', 5], ['b', 1]]) })
+    renamePathUnder(m, 'a', 'z')
+    expect(Object.fromEntries(m.openedAt)).toEqual({ z: 3, 'z/sub': 5, b: 1 })
+  })
+
   it('drops the listings on their way under the old path, so a late one is not written back', () => {
     const m = updateTreeMemory('rl', (x) => { x.loads = new Map([['a', 1], ['a/sub', 2], ['ab', 3]]) })
     renamePathUnder(m, 'a', 'z')
