@@ -19,10 +19,11 @@ type FsModule struct {
 	maxRead  int64                   // read and decoded-write size limit; a field so tests can use small files
 	watch    *watcher                // polls the files editors have open (POST /api/fs/watch)
 	events   *core.EventsBroadcaster // nil in tests without a core
+	rgPath   func() (string, error)  // finds ripgrep; a field so tests can force the Go walk
 }
 
 func New() *FsModule {
-	m := &FsModule{maxRead: maxReadSize, watch: newWatcher()}
+	m := &FsModule{maxRead: maxReadSize, watch: newWatcher(), rgPath: lookRg}
 	m.watch.emit = m.emitChanged
 	return m
 }
