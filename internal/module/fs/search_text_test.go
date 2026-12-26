@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	gitignore "github.com/sabhiram/go-gitignore"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -86,4 +87,59 @@ func writeFile(t *testing.T, root, rel, content string) {
 	p := filepath.Join(root, filepath.FromSlash(rel))
 	require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
 	require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
+}
+
+// forEachEngine runs fn once with the Go walk forced and once with ripgrep (skipped when the host has none).
+func forEachEngine(t *testing.T, fn func(t *testing.T, m *FsModule)) {
+	t.Helper()
+	t.Run("go", func(t *testing.T) {
+		m := New()
+		m.rgPath = func() (string, error) { return "", errRgStart }
+		fn(t, m)
+	})
+	t.Run("rg", func(t *testing.T) {
+		if _, err := lookRg(); err != nil {
+			t.Skip("rg not installed")
+		}
+		fn(t, New())
+	})
+}
+
+func filesFixture(t *testing.T) string {
+	root := t.TempDir()
+	writeFile(t, root, "src/a.ts", "x")
+	writeFile(t, root, "b.md", "x")
+	writeFile(t, root, "node_modules/x.js", "x")
+	writeFile(t, root, ".git/config", "x")
+	writeFile(t, root, "debug.log", "x")
+	writeFile(t, root, "ignored/i.txt", "x")
+	writeFile(t, root, ".hidden/a.txt", "x")
+	writeFile(t, root, ".gitignore", "ignored/\n")
+	return root
+}
+
+func TestSearchFiles(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, m *FsModule) {
+		root := filesFixture(t)
+		ctx := t.Context()
+		got, trunc := m.searchFiles(ctx, textSearch{root: root, max: 100, respectGI: true, gi: mustGI(t, root, true)})
+		assert.False(t, trunc)
+		assert.ElementsMatch(t, []string{"src/a.ts", "b.md", ".hidden/a.txt", ".gitignore"}, got)
+
+		got, _ = m.searchFiles(ctx, textSearch{root: root, max: 100})
+		assert.Contains(t, got, "ignored/i.txt")
+		assert.NotContains(t, got, "node_modules/x.js")
+		assert.NotContains(t, got, "debug.log")
+
+		got, trunc = m.searchFiles(ctx, textSearch{root: root, max: 3})
+		assert.Len(t, got, 3)
+		assert.True(t, trunc)
+	})
+}
+
+func mustGI(t *testing.T, root string, respect bool) *gitignore.GitIgnore {
+	t.Helper()
+	gi, err := rootGitignore(root, respect)
+	require.NoError(t, err)
+	return gi
 }

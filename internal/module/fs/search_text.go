@@ -9,6 +9,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"time"
 
 	gitignore "github.com/sabhiram/go-gitignore"
@@ -103,9 +105,63 @@ var errRgStart = errors.New("rg did not start")
 func lookRg() (string, error) { return "", errRgStart }
 
 func (m *FsModule) searchFiles(ctx context.Context, s textSearch) ([]string, bool) {
-	return []string{}, false
+	return goFiles(ctx, s)
 }
 
 func (m *FsModule) searchContent(ctx context.Context, s textSearch) ([]contentMatch, bool) {
 	return []contentMatch{}, false
+}
+
+var mandatoryDirSet = func() map[string]struct{} {
+	d := make(map[string]struct{}, len(mandatoryExcludeDirs))
+	for _, n := range mandatoryExcludeDirs {
+		d[n] = struct{}{}
+	}
+	return d
+}()
+
+// walkFiles calls fn with each regular file's absolute and root-relative (slash) path until fn returns false or ctx ends;
+// the second result is true when the walk stopped short for ctx.
+func walkFiles(ctx context.Context, s textSearch, fn func(abs, rel string) bool) (cut bool) {
+	_ = filepath.WalkDir(s.root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil // unreadable entries are skipped, not fatal
+		}
+		if ctx.Err() != nil {
+			cut = true
+			return ctx.Err()
+		}
+		rel, rerr := filepath.Rel(s.root, p)
+		if rerr != nil || rel == "." {
+			return nil
+		}
+		if skipEntry(d.Name(), rel, d.IsDir(), mandatoryDirSet, mandatoryExcludeBasenameGlobs, s.gi) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		if !fn(p, filepath.ToSlash(rel)) {
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return cut
+}
+
+func goFiles(ctx context.Context, s textSearch) ([]string, bool) {
+	out := []string{}
+	trunc := false
+	cut := walkFiles(ctx, s, func(_, rel string) bool {
+		if len(out) >= s.max {
+			trunc = true
+			return false
+		}
+		out = append(out, rel)
+		return true
+	})
+	return out, trunc || cut
 }
