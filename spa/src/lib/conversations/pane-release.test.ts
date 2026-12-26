@@ -76,7 +76,7 @@ beforeEach(() => {
   useLocalProfilesStore.setState({ activeProfileId: 'master', parkedMaster: null, slaves: {}, slaveOrder: [] })
   off = installPaneRelease()
 })
-afterEach(() => { off(); vi.restoreAllMocks(); vi.useRealTimers(); clearAllSendQueues(); clearAllDrafts(); clearAllAttachments(); clearAllPanels() })
+afterEach(() => { off(); vi.restoreAllMocks(); vi.useRealTimers(); clearAllSendQueues(); clearAllDrafts(); clearAllAttachments(); clearAllPanels(); localStorage.clear() })
 
 describe('releasePane', () => {
   it('frees every memory of the pane and leaves another pane\'s alone', () => {
@@ -487,5 +487,41 @@ describe('a worker\'s own draft outlives the pane, its attachments do not: the m
     fill(A, 's1')
     releasePane(A)
     expect(has(A, 's1')).toEqual(NONE)
+  })
+})
+
+describe('what is stored survives a restart until the pane is really gone', () => {
+  const PREFIX_D = 'purdex-deck-drafts:', PREFIX_A = 'purdex-deck-attachments:'
+  const stored = (pane: string, s: string) => [localStorage.getItem(`${PREFIX_D}${draftKey(pane, H, s)}`), localStorage.getItem(`${PREFIX_A}${draftKey(pane, H, s)}`)]
+
+  it('installPaneRelease keeps the stored draft and attachments of a pane that is in the tab store', async () => {
+    fill(A, 's1')
+    off(); off = installPaneRelease()
+    await settle()
+    expect(stored(A, 's1').map((v) => v !== null)).toEqual([true, true])
+  })
+
+  it('closing that tab (not in closedTabs) removes both stored items', async () => {
+    fill(A, 's1')
+    expect(stored(A, 's1').map((v) => v !== null)).toEqual([true, true])
+    useTabStore.setState({ tabs: { [tabB.id]: tabB }, tabOrder: [tabB.id], activeTabId: tabB.id })
+    await settle()
+    expect(stored(A, 's1')).toEqual([null, null])
+  })
+
+  it('retireStaleSessions with no conversation yet (not ready) clears nothing', () => {
+    fill(A, 's1')
+    retireStaleSessions(A, H, '')
+    expect(has(A, 's1')).toEqual(ALL)
+    expect(stored(A, 's1').map((v) => v !== null)).toEqual([true, true])
+  })
+
+  it('retireStaleSessions with a session keeps its stored items and clears the others\', including one this run never read', () => {
+    fill(A, 's1')
+    localStorage.setItem(`${PREFIX_D}${draftKey(A, H, 'old')}`, JSON.stringify({ v: 'stale', at: Date.now() }))
+    localStorage.setItem(`${PREFIX_A}${draftKey(A, H, 'old')}`, JSON.stringify({ v: [{ id: 'x', name: 'x', path: '/x', text: '/x' }], at: Date.now() }))
+    retireStaleSessions(A, H, 's1')
+    expect(stored(A, 's1').map((v) => v !== null)).toEqual([true, true])
+    expect(stored(A, 'old')).toEqual([null, null])
   })
 })
