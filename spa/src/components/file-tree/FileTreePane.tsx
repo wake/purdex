@@ -309,14 +309,14 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
                       error: mem.renaming.error,
                       selectStem: true,
                       keepOnBlur: (v) => v.trim() !== '' && v !== basename(row.path),
-                      onChange: (v) => updateTreeMemory(treeId, (m) => { if (m.renaming) { m.renaming.name = v; m.renaming.error = undefined } }, mem.renaming.error !== undefined),
+                      onChange: (v) => updateTreeMemory(treeId, (m) => { if (m.renaming) { m.renaming.name = v; m.renaming.error = undefined } }, mem?.renaming?.error !== undefined),
                       onSubmit: (v) => void submitRename(v),
                       onCancel: () => updateTreeMemory(treeId, (m) => { m.renaming = null }),
                     } : row.kind === 'draft' && mem?.draft ? {
                       initial: mem.draft.name,
                       error: mem.draft.error,
                       keepOnBlur: (v) => v.trim() !== '',
-                      onChange: (v) => updateTreeMemory(treeId, (m) => { if (m.draft) { m.draft.name = v; m.draft.error = undefined } }, mem.draft.error !== undefined),
+                      onChange: (v) => updateTreeMemory(treeId, (m) => { if (m.draft) { m.draft.name = v; m.draft.error = undefined } }, mem?.draft?.error !== undefined),
                       onSubmit: (v) => void submitDraft(v),
                       onCancel: () => updateTreeMemory(treeId, (m) => { m.draft = null }),
                     } : undefined}
