@@ -37,7 +37,6 @@ function OpenDialog({ target }: { target: QuickOpenTarget }) {
   useEffect(() => {
     if (!supported) return
     const ac = new AbortController()
-    setError(null)
     fsListFiles(target.hostId, target.sessionCode, ac.signal)
       .then((res) => { filesCache.set(key, res); setList(res) })
       .catch((e) => { if (!ac.signal.aborted) setError(e instanceof Error ? e.message : String(e)) })
@@ -90,7 +89,7 @@ function OpenDialog({ target }: { target: QuickOpenTarget }) {
         {error && (
           <div className="px-3 py-2 flex items-center gap-2 text-text-muted">
             <span className="truncate">{error}</span>
-            <button type="button" className="underline" onClick={() => setAttempt((n) => n + 1)}>{t('quick_open.retry')}</button>
+            <button type="button" className="underline" onClick={() => { setError(null); setAttempt((n) => n + 1) }}>{t('quick_open.retry')}</button>
           </div>
         )}
         <ul id="quick-open-list" role="listbox" className="max-h-[50vh] overflow-y-auto">
