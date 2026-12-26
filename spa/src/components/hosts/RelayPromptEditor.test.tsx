@@ -163,6 +163,23 @@ describe('RelayPromptEditor', () => {
     expect(readRelayPromptDraft(KEY)).toBe('mine')
   })
 
+  it('rewrite: 儲存 works with nothing changed, and sends the text as it is', async () => {
+    const { props } = setup({ stored: 'mine', rewrite: true })
+    expect(save().disabled).toBe(false)
+    fireEvent.click(save())
+    await act(async () => {})
+    expect(props.onSave).toHaveBeenCalledWith('mine')
+  })
+
+  it('rewrite does not unlock a locked editor, a busy one, or a body the daemon would refuse', () => {
+    setup({ locked: true, stored: 'mine', rewrite: true })
+    expect(save().disabled).toBe(true)
+    cleanup()
+    setup({ stored: 'mine', rewrite: true })
+    type('see [pdx-relay fix]')
+    expect(save().disabled).toBe(true)
+  })
+
   it('locked: the box is read-only and both buttons are disabled', () => {
     setup({ locked: true, stored: 'mine' })
     expect(box().readOnly).toBe(true)
