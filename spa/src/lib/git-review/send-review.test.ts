@@ -259,6 +259,16 @@ describe('two windows sending at once', () => {
     expect(locks.isHeld(`purdex-review-send:${SID}`)).toBe(false)
   })
 
+  it('a lock manager that fails: the comments stay unsent, and it says busy instead of throwing', async () => {
+    comments(1)
+    bind()
+    vi.stubGlobal('navigator', Object.create(navigator, { locks: { value: { request: () => Promise.reject(new Error('x')) } } }))
+    await start()
+    expect(calls).toHaveLength(0)
+    expect(list()[0].sentAt).toBeUndefined()
+    expect(renderHook(() => useReviewSend(SID)).result.current.note?.outcome).toEqual({ kind: 'busy' })
+  })
+
   it('a lock never granted: nothing is sent, and it says busy', async () => {
     comments(1)
     bind()
@@ -440,6 +450,28 @@ describe('sendFeedback', () => {
     await p
     await expect(other).resolves.toBe('taken')
     expect(locks.isHeld(lockName)).toBe(false)
+  })
+
+  it('a lock manager that fails is said, not thrown: busy when nothing went out, "may have" when the send broke off', async () => {
+    const failing = (request: unknown) => vi.stubGlobal('navigator', Object.create(navigator, { locks: { value: { request } } }))
+    bind()
+    failing(() => Promise.reject(new Error('x')))
+    expect(await feedback(['one'])).toBe(0)
+    expect(calls).toHaveLength(0)
+    expect(note()).toEqual({ kind: 'busy' })
+    failing(async (_n: string, _o: unknown, body: () => Promise<void>) => { await body(); throw new Error('x') })
+    const p = feedback(['one', 'two'])
+    await flush()
+    calls[0].answer(ok)
+    await flush()
+    calls[1].answer(ok)
+    expect(await p).toBe(2)
+    expect(note()).toEqual({ kind: 'unknown' })
+    vi.unstubAllGlobals()
+    const again = feedback(['one']) // and the conversation is free again
+    await flush()
+    calls[2].answer(ok)
+    expect(await again).toBe(1)
   })
 
   it('a lock held by another window and never let go: nothing is sent, and it says busy', async () => {

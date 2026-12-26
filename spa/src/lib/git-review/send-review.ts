@@ -42,15 +42,19 @@ export function useReviewSend(sessionId: string): Snapshot {
 /**
  * One send of a conversation at a time, in this window (`running`) and in every window (the named lock, held until the last message is
  * answered: a send that let go of it between its check and its answer would let another window's messages in between). A lock that is
- * not granted leaves "busy" and sends nothing. Hands `body` a way to leave a note, and always lets go at the end.
+ * not granted leaves "busy" and sends nothing. Hands `body` a way to leave a note, always lets go at the end, and never rejects.
  */
 async function runSend(paneKey: string, sessionId: string, body: (stop: (o: SendOutcome) => void) => Promise<void>): Promise<void> {
   running.set(sessionId, paneKey)
   notes.delete(sessionId)
   publish(sessionId)
   const stop = (outcome: SendOutcome): void => { notes.set(sessionId, { outcome }) }
+  let entered = false
   try {
-    await withNamedLock<Promise<void>>(lockName(sessionId), () => body(stop), async () => stop({ kind: 'busy' }))
+    await withNamedLock<Promise<void>>(lockName(sessionId), () => { entered = true; return body(stop) }, async () => stop({ kind: 'busy' }))
+  } catch {
+    // The lock manager failed, or the send broke off: said, never thrown at the caller. Before `body` nothing went out; after it, who knows.
+    stop(entered ? { kind: 'unknown' } : { kind: 'busy' })
   } finally {
     running.delete(sessionId)
     publish(sessionId)

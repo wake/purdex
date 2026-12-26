@@ -1,15 +1,21 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { GitReview, GitStatus } from '../../lib/git-review/api'
 import { changesKey, clearAllChanges } from '../../lib/git-review/changes-memory'
 import { clearAllReviews, refreshReview } from '../../lib/git-review/review-memory'
 import { conversationBinding } from '../../lib/conversations/panel-memory'
+import { bindAdapter, clearAllAdapters, type DeckAdapter } from '../../lib/conversations/deck-adapter'
+import { draftKey } from '../../lib/conversations/draft-memory'
+import { useI18nStore } from '../../stores/useI18nStore'
 import { useNexHostStore } from '../../stores/useNexHostStore'
+import en from '../../locales/en.json'
+import zhTW from '../../locales/zh-TW.json'
 import { ChangesPanel } from './ChangesPanel'
 
 const gitStatus = vi.hoisted(() => vi.fn())
 const gitReview = vi.hoisted(() => vi.fn())
-vi.mock('../../lib/git-review/api', () => ({ fetchGitStatus: gitStatus, fetchGitFile: vi.fn(), fetchGitReview: gitReview }))
+const gitFeedback = vi.hoisted(() => vi.fn())
+vi.mock('../../lib/git-review/api', () => ({ fetchGitStatus: gitStatus, fetchGitFile: vi.fn(), fetchGitReview: gitReview, fetchGitReviewFeedback: gitFeedback }))
 
 const BIND = conversationBinding('h', 's')
 const status = (): GitStatus => ({ root: '/r', branch: 'feat', scope: 'uncommitted', rev: 'abcdef0123456789', base: 'origin/main', files: [], truncated: false })
@@ -76,5 +82,57 @@ describe('the review line in the changes panel', () => {
     mount()
     expect(screen.getByText('Add the thing')).toBeInTheDocument()
     await waitFor(() => expect(gitStatus).toHaveBeenCalledTimes(2))
+  })
+})
+
+describe('the feedback preview in the changes panel', () => {
+  const feedback = { provider: 'github', pr: { number: 12, url: 'https://x/12' }, checks: [{ name: 'lint', url: '', log: 'boom', log_truncated: false }], checks_omitted: 0, threads: [], threads_omitted: 0 }
+  const adapter: DeckAdapter = { kind: 'terminal', canSend: () => true, recall: false, port: () => ({ interrupt: async () => ({ kind: 'accepted' }), submit: async () => ({ kind: 'accepted' }) }), upload: null }
+  const t = (k: string) => useI18nStore.getState().t(k)
+  const open = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: t('changes.review.feedback.button') }))
+    await screen.findByText(/失敗的 check：lint/)
+  }
+
+  beforeEach(() => {
+    clearAllAdapters(); bindAdapter(draftKey('p', 'h', 's'), adapter)
+    gitFeedback.mockReset().mockResolvedValue(feedback)
+    caps(['git.review.v1', 'git.review.feedback.v1'])
+  })
+
+  it('is still open when the tab is switched away and back, and asks nothing again', async () => {
+    const first = mount()
+    await open()
+    first.unmount()
+    gitStatus.mockReturnValue(new Promise(() => {}))
+    gitReview.mockReturnValue(new Promise(() => {}))
+    mount()
+    expect(screen.getByText(/失敗的 check：lint/)).toBeInTheDocument()
+    expect(gitFeedback).toHaveBeenCalledTimes(1)
+  })
+
+  it('the button is off when the conversation cannot take a message, and when there is none', async () => {
+    clearAllAdapters(); bindAdapter(draftKey('p', 'h', 's'), { ...adapter, canSend: () => false })
+    const first = mount()
+    expect(await screen.findByRole('button', { name: t('changes.review.feedback.button') })).toBeDisabled()
+    first.unmount()
+    clearAllAdapters()
+    mount()
+    expect(await screen.findByRole('button', { name: t('changes.review.feedback.button') })).toBeDisabled()
+  })
+
+  it('is gone when the branch changes', async () => {
+    mount()
+    await open()
+    gitStatus.mockResolvedValue({ ...status(), branch: 'other' })
+    fireEvent.click(screen.getByRole('button', { name: t('changes.refresh') }))
+    await screen.findByRole('button', { name: 'other' })
+    await waitFor(() => expect(screen.queryByText(/失敗的 check：lint/)).toBeNull())
+  })
+})
+
+describe('the feedback words', () => {
+  it.each(['button', 'send', 'cancel', 'empty', 'ready'])('%s is in both language files', (k) => {
+    for (const f of [en, zhTW] as Array<Record<string, string>>) expect(f[`changes.review.feedback.${k}`]?.length).toBeGreaterThan(0)
   })
 })

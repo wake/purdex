@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ConversationApiError } from '../conversations/api'
 import type { GitReview, GitReviewFeedback } from './api'
-import { cancelReview, clearAllReviews, closeFeedback, forgetReviewOfPane, openFeedback, readReview, refreshReview, reviewBusy } from './review-memory'
+import { cancelReview, clearAllReviews, closeFeedback, feedbackTaken, forgetReviewOfPane, openFeedback, readReview, refreshReview, reviewBusy } from './review-memory'
 import { changesKey } from './changes-memory'
 import { conversationBinding } from '../conversations/panel-memory'
 import { releasePane, retireStaleSessions } from '../conversations/pane-release'
@@ -201,6 +201,40 @@ describe('the feedback preview', () => {
     await flush()
     closeFeedback(K)
     expect('feedback' in readReview(K)!).toBe(false)
+  })
+
+  it('a send that took fewer than all keeps it open with the count, a refresh of the same place included; all of them closes it', async () => {
+    const calls = pendingFeedback()
+    await withReview()
+    openFeedback(K, 'h', 's')
+    const data = fb(1)
+    calls[0].ok(data)
+    await flush()
+    feedbackTaken(K, data, 1, 3)
+    expect(readReview(K)?.feedback).toEqual({ loading: false, data, taken: 1 })
+    refreshReview(K, 'h', 's', 'b')
+    await flush()
+    expect(readReview(K)?.feedback?.taken).toBe(1)
+    feedbackTaken(K, data, 3, 3)
+    expect('feedback' in readReview(K)!).toBe(false)
+  })
+
+  it('the count of a send is dropped when its preview was closed or asked again meanwhile', async () => {
+    const calls = pendingFeedback()
+    await withReview()
+    openFeedback(K, 'h', 's')
+    const old = fb(1)
+    calls[0].ok(old)
+    await flush()
+    closeFeedback(K)
+    feedbackTaken(K, old, 1, 3)
+    expect('feedback' in readReview(K)!).toBe(false)
+    openFeedback(K, 'h', 's')
+    const fresh = fb(1)
+    calls[1].ok(fresh)
+    await flush()
+    feedbackTaken(K, old, 3, 3) // would close it
+    expect(readReview(K)?.feedback).toEqual({ loading: false, data: fresh })
   })
 
   it('a refresh of the same place leaves it alone, the answer of the refresh included', async () => {
