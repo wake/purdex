@@ -1,11 +1,13 @@
 // spa/src/lib/conversations/draft-memory.ts — the text typed in a session pane's input, kept outside the component (the
 // tab-hosted rule: a pane the alive pool does not keep unmounts on a tab switch, and component state would start empty).
-// Memory only, like the scroll memo: a reload starts empty. Keyed by the pane (the caller's pane key).
+// Shadowed in localStorage (persisted-memo) so an App restart keeps what was typed. Keyed by the pane (the caller's pane key).
 
 import { adapterOf } from './deck-adapter'
 import { rebaseAnchors } from './insertion-anchor'
+import { persistedMemo } from '../persisted-memo'
+import { STORAGE_KEYS } from '../storage/keys'
 
-const drafts = new Map<string, string>()
+const drafts = persistedMemo<string>(STORAGE_KEYS.DECK_DRAFTS, (v): v is string => typeof v === 'string')
 
 /** A draft belongs to a pane AND the session it is bound to: a pane re-pointed at another session must not carry the text over. */
 export const draftKey = (paneKey: string, hostId: string, sessionId: string): string => `${paneKey}|${hostId}|${sessionId}`
