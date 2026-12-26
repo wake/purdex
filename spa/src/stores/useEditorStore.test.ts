@@ -324,6 +324,13 @@ describe('useEditorStore', () => {
     expect(useEditorStore.getState().buffers['m']!.sourceMixedEol).toBe('crlf')
   })
 
+  it('a save clears the mixed mark: what went to disk is one kind', () => {
+    useEditorStore.getState().openBuffer('m', 'a\r\nb\nc\n', { language: 'plaintext' })
+    useEditorStore.getState().updateContent('m', 'a\nb\nc\nd\n')
+    useEditorStore.getState().markSaved('m')
+    expect(useEditorStore.getState().buffers['m']!.sourceMixedEol).toBeNull()
+  })
+
   it('leaves the source shape alone while the content changes, unlike eol (T2.4)', () => {
     useEditorStore.getState().openBuffer('key1', 'a\r\nb\r\n', { language: 'markdown' })
 

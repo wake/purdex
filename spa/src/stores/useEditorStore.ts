@@ -277,6 +277,7 @@ export const useEditorStore = create<EditorState>()((set) => ({
           ...buf,
           savedContent,
           isDirty: buf.content !== savedContent,
+          sourceMixedEol: mixedEolTarget(savedContent), // a save writes Monaco's one ending; the "mixed" mark goes with it
           // A stamp or hash of an older write would later look like a conflict, so only mtime and size carry over.
           lastStat: stat ?? (buf.lastStat && { mtime: buf.lastStat.mtime, size: buf.lastStat.size }),
           conflict: undefined,
