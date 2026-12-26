@@ -64,7 +64,7 @@ PR 層：`pdx test go-changed ./internal/module/fs/ ./cmd/pdx/`、`pdx test lint
 
 ## PR 3b：SPA 唯讀樹（拆兩張：3b1 元件、3b2 接進 App）
 
-**3b1**（還沒有入口，使用者看不到）：`fs-tree-api.ts`、`file-tree-sort.ts`、`file-tree-memory.ts`、`FileTreePane.tsx`、`FileTreeRow.tsx` 與它們的測試、語系 key，約 12 檔。**3b2**：pane kind 註冊、右鍵入口、`tab-lifecycle` 清理、`pane-labels`／`route-utils`／`host-identity` 與既有測試、切走再切回與搬窗格的回歸測試，約 12 檔。
+**3b1**（還沒有入口，使用者看不到）：`fs-tree-api.ts`、`file-tree-sort.ts`、`file-tree-memory.ts`、`FileTreePane.tsx`、`FileTreeRow.tsx` 與它們的測試、語系 key，約 12 檔。**3b2**：能力名 `fs.tree.v1`、狀態列「檔案」按鈕、右側面板 `files`、`releasePane` 清理、切走再切回的回歸測試，約 12 檔（見 3b-5）。
 
 新檔：`spa/src/lib/fs-tree-api.ts`（四個端點的用戶端，3b 只用 list）、`spa/src/lib/file-tree-memory.ts`、`spa/src/lib/file-tree-sort.ts`、`spa/src/components/file-tree/FileTreePane.tsx`、`FileTreeRow.tsx`，與各自的測試。改：`types/tab.ts`、`editor-module.tsx`、`pane-labels.ts`、`route-utils.ts`、`host-identity.ts`、`PaneLayoutRenderer.tsx`、`PaneContextMenu.tsx`（action 型別）、`locales/en.json`、`zh-TW.json`。
 
