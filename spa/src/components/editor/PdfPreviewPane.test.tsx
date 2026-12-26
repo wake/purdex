@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, waitFor } from '@testing-library/react'
 import { PdfPreviewPane } from './PdfPreviewPane'
 import type { Pane } from '../../types/tab'
 import type { FileSource } from '../../types/fs'
@@ -55,6 +55,47 @@ describe('PdfPreviewPane', () => {
     const root = iframe.parentElement?.parentElement as HTMLElement
     expect(root.className).toContain('h-full')
     expect(root.className).not.toContain('flex-1')
+  })
+
+  describe('embed + blob lifecycle', () => {
+    let n = 0
+    beforeEach(() => {
+      n = 0
+      globalThis.URL.createObjectURL = vi.fn(() => `blob:mock-${++n}`)
+    })
+
+    it('renders an <embed type="application/pdf"> with the object URL and no iframe', async () => {
+      const { container } = render(<PdfPreviewPane pane={makePane('/doc.pdf')} isActive={true} />)
+      const embed = await screen.findByTitle('doc.pdf')
+      expect(embed.tagName).toBe('EMBED')
+      expect(embed.getAttribute('type')).toBe('application/pdf')
+      expect(embed.getAttribute('src')).toBe('blob:mock-1')
+      expect(container.querySelector('iframe')).toBeNull()
+    })
+
+    it('always builds the Blob as application/pdf, ignoring filename and content', async () => {
+      read.mockResolvedValueOnce(new TextEncoder().encode('<html><script>alert(1)</script></html>'))
+      render(<PdfPreviewPane pane={makePane('/evil.html')} isActive={true} />)
+      await screen.findByTitle('evil.html')
+      const blob = vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob
+      expect(blob.type).toBe('application/pdf')
+    })
+
+    it('revokes the original URL on unmount', async () => {
+      const { unmount } = render(<PdfPreviewPane pane={makePane('/a.pdf')} isActive={true} />)
+      await screen.findByTitle('a.pdf')
+      unmount()
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-1')
+    })
+
+    it('revokes the old URL and creates a new one when filePath changes', async () => {
+      const { rerender } = render(<PdfPreviewPane pane={makePane('/a.pdf')} isActive={true} />)
+      await screen.findByTitle('a.pdf')
+      rerender(<PdfPreviewPane pane={makePane('/b.pdf')} isActive={true} />)
+      await waitFor(() => expect(screen.getByTitle('b.pdf').getAttribute('src')).toBe('blob:mock-2'))
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-1')
+      expect(URL.revokeObjectURL).not.toHaveBeenCalledWith('blob:mock-2')
+    })
   })
 
   // Real-consumer coverage for host-bound resolution (T1.1). The read effect is
