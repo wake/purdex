@@ -3566,5 +3566,12 @@
   "file_tree.delete_file_message": "Delete {{name}}? This cannot be undone.",
   "file_tree.delete_folder_message": "Delete the folder {{name}} and everything inside it? This cannot be undone.",
   "file_tree.delete_unsaved_note": "Unsaved changes in {{count}} file(s), listed below:",
-  "file_tree.menu": "File actions"
+  "file_tree.menu": "File actions",
+  "quick_open.title": "Go to file",
+  "quick_open.loading": "Loading…",
+  "quick_open.unsupported": "This host's daemon is too old. Update it to use quick open.",
+  "quick_open.retry": "Retry",
+  "quick_open.capped": "Only the first {{count}} are listed",
+  "quick_open.incomplete": "Results may be incomplete",
+  "quick_open.search_files": "Search files"
 }
