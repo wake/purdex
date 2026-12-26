@@ -25,6 +25,7 @@ export interface HostEvent {
     | 'fs.changed'
     | 'pool.changed'
     | 'quota.changed'
+    | 'accounts.changed'
     | 'watch.changed'
     | 'nex.executions.hello'
     | 'nex.execution'

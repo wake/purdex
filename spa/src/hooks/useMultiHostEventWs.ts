@@ -39,6 +39,7 @@ import { jobsDriver, startJobsCatchUp } from '../lib/pool/jobs-driver-live'
 import { handleJobsEvent, isJobsEvent } from '../lib/pool/jobs-events'
 import { handlePoolEvent, isPoolEvent } from '../lib/pool/pool-events'
 import { quotaChanged } from './useHostQuota'
+import { useAccountsStore } from '../stores/useAccountsStore'
 import { handleAlertsEvent, isAlertsEvent } from '../lib/pool/alerts-events'
 import { alertsConnectionOpened } from '../lib/pool/alerts-store'
 import { usePoolStore } from '../lib/pool/store'
@@ -369,6 +370,13 @@ export function useMultiHostEventWs() {
             const now = useHostStore.getState().hosts[hostId]
             if (!now || connectionKey(now) !== configKey) return
             quotaChanged(hostId)
+            return
+          }
+          if (event.type === 'accounts.changed') {
+            // The host's accounts changed (`accounts.v1`): the store reads them again and keeps a duplicate notice. Bound to the connection like the frames above.
+            const now = useHostStore.getState().hosts[hostId]
+            if (!now || connectionKey(now) !== configKey) return
+            useAccountsStore.getState().noteChanged(hostId, event.value)
             return
           }
           if (isAlertsEvent(event.type)) {
