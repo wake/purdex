@@ -27,7 +27,7 @@ func TestQuotaAccountsSourcesAndSelected(t *testing.T) {
 	f := &fakeAccountDirs{dirs: map[string][]string{"claude": {"/d/a"}, "codex": {"/d/c"}}, list: []accounts.Account{
 		{ID: "default", Provider: "claude"},
 		{ID: "aaaaaaaa", Provider: "claude", Dir: "/d/a", Selected: true},
-		{ID: "default", Provider: "codex", Selected: true}}}
+		{ID: "default", Provider: "codex", Dir: "/h/.codex", Selected: true}}}
 	c.Registry.Register(accounts.EnvKey, f)
 	first := sources()
 	if assert.Len(t, first, 2) {

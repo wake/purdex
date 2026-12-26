@@ -993,7 +993,7 @@ func TestTwoClaudeSourcesPollAndBackOffApart(t *testing.T) {
 }
 
 func TestOneUnreadableIdentityKeepsTheOthersTimerAndLog(t *testing.T) {
-	_, b, e := twoClaudes(t)
+	a, b, e := twoClaudes(t)
 	e.hit(t, "")
 	e.round()
 	b.set(func() { b.accountErr = errors.New("rewriting") })
@@ -1008,8 +1008,26 @@ func TestOneUnreadableIdentityKeepsTheOthersTimerAndLog(t *testing.T) {
 	e.advance(31 * time.Second)
 	e.round()
 	assert.Equal(t, map[string]string{"A": "ok", "B": "login_unreadable"}, accountsOf(e.hit(t, "")))
+	e.advance(15 * time.Minute) // A is due again and answers "ok"
+	e.hit(t, "")
 	e.round() // A's "ok" says nothing about B: the log does not say B is fine again
+	assert.EqualValues(t, 2, a.fetches.Load())
 	assert.NotContains(t, buf.String(), "ok again")
+}
+
+// An added account's log line names its directory's last part, never the whole path.
+func TestAddedAccountLogNamesItsDirectory(t *testing.T) {
+	a, b := newFake("claude", "A", "ta"), newFake("claude", "B", "tb")
+	b.key, b.credErr = "claude:/x/accounts/claude/b1", errors.New("broken")
+	e := pollEnv(t, a)
+	e.m.WithAccounts(func() []quota.Source { return []quota.Source{b} }, nil)
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	e.hit(t, "")
+	e.round()
+	assert.Contains(t, buf.String(), "[quota] claude/b1: login_unreadable")
+	assert.NotContains(t, buf.String(), "/x/accounts")
 }
 
 func TestAddedAccountIsPolledAndARemovedOneLeavesGET(t *testing.T) {
