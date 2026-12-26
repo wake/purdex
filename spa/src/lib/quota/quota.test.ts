@@ -69,6 +69,12 @@ describe('byProvider', () => {
     expect(byProvider([acct('claude', 'c1'), acct('claude', 'c2')]).map((x) => x.account_id)).toEqual(['c1'])
   })
 
+  it('the account is picked first: one without windows is not swapped for another account that has some', () => {
+    const rs = [acct('claude', 'c1'), acct('claude', 'c2', { windows: [] }), acct('codex', 'x1', { windows: [], selected: true }), acct('codex', 'x2'), acct('grok', 'g1')]
+    expect(byProvider(rs, 'c2').map((x) => x.account_id)).toEqual(['g1']) // claude and codex go to the list only
+    expect(byProvider([acct('claude', 'c1', { windows: [] }), acct('claude', 'c2', { windows: [], selected: true })]).map((x) => x.account_id)).toEqual(['c2'])
+  })
+
   it('when no provider has a window: all of them, still one each', () => {
     expect(byProvider([r('codex', []), r('codex', []), r('claude', [])]).map((x) => x.provider)).toEqual(['claude', 'codex'])
   })

@@ -91,18 +91,20 @@ const rank = (p: string) => { const i = ORDER.indexOf(p); return i < 0 ? ORDER.l
 
 /**
  * One reading per provider that has any window: claude, codex, gemini, grok first, the rest alphabetical. When none has (an API key,
- * a login never read), one per provider all the same, so the bar still has a way into the list. Of a provider's accounts: for
+ * a login never read), one per provider all the same, so the bar still has a way into the list. The account is chosen first; of a provider's accounts: for
  * claude the one `claudeAccount` names (this session's), else the host's selected one, else the first; for the others the selected
  * one, else the first.
  */
 export function byProvider(readings: QuotaReading[], claudeAccount?: string): QuotaReading[] {
-  const windowed = readings.filter((r) => r.windows.length > 0)
   const pick = new Map<string, QuotaReading>()
   const score = (r: QuotaReading) => (r.provider === 'claude' && claudeAccount && r.account_id === claudeAccount ? 2 : r.selected ? 1 : 0)
-  for (const r of windowed.length > 0 ? windowed : readings) {
+  for (const r of readings) {
     const cur = pick.get(r.provider)
     if (!cur || score(r) > score(cur)) pick.set(r.provider, r)
   }
-  return [...pick.values()]
+  // the account first, then whether it has numbers: another account's windows never stand in for this one's
+  const picked = [...pick.values()]
+  const windowed = picked.filter((r) => r.windows.length > 0)
+  return (windowed.length > 0 ? windowed : picked)
     .sort((a, b) => rank(a.provider) - rank(b.provider) || (a.provider < b.provider ? -1 : a.provider > b.provider ? 1 : 0))
 }
