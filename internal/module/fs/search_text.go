@@ -167,9 +167,9 @@ func (s textSearch) rgArgs(tail ...string) []string {
 	return append(args, tail...)
 }
 
-// runRg feeds each stdout line to onLine until it returns false (a cap was hit) or ctx ends; either kills rg.
+// runRg feeds each stdout record (a line, or a NUL-terminated path when nul) to onLine until it returns false (a cap was hit) or ctx ends; either kills rg.
 // errRgStart means rg never ran, so the caller may use the Go walk instead.
-func runRg(ctx context.Context, rg string, s textSearch, args []string, onLine func([]byte) bool) (bool, error) {
+func runRg(ctx context.Context, rg string, s textSearch, args []string, nul bool, onLine func([]byte) bool) (bool, error) {
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := execstat.CommandContext(cctx, "fs-search", rg, args...)
@@ -181,7 +181,15 @@ func runRg(ctx context.Context, rg string, s textSearch, args []string, onLine f
 	br := bufio.NewReaderSize(out, 64<<10)
 	capped := false
 	for {
-		line, long, err := readLine(br, maxRgLine)
+		var line []byte
+		long, err := false, error(nil)
+		if nul {
+			if line, err = br.ReadBytes(0); len(line) > 0 {
+				line, err = bytes.TrimSuffix(line, []byte{0}), nil // the last path may lack its NUL
+			}
+		} else {
+			line, long, err = readLine(br, maxRgLine)
+		}
 		if err != nil {
 			break
 		}
@@ -203,11 +211,16 @@ func runRg(ctx context.Context, rg string, s textSearch, args []string, onLine f
 
 func rgFiles(ctx context.Context, rg string, s textSearch) ([]string, bool, error) {
 	out := []string{}
-	trunc, err := runRg(ctx, rg, s, s.rgArgs("--files"), func(l []byte) bool {
+	bad := false
+	trunc, err := runRg(ctx, rg, s, s.rgArgs("--files", "--null"), true, func(l []byte) bool {
+		if !utf8.Valid(l) {
+			bad = true // the JSON answer cannot carry it
+			return true
+		}
 		out = append(out, string(l))
 		return len(out) < s.max
 	})
-	return out, trunc, err
+	return out, trunc || bad, err
 }
 
 type rgEvent struct {
@@ -227,10 +240,17 @@ func rgContent(ctx context.Context, rg string, s textSearch) ([]contentMatch, bo
 		tail = append(tail, "--ignore-case")
 	}
 	out := []contentMatch{}
-	trunc, err := runRg(ctx, rg, s, s.rgArgs(append(tail, "-e", s.query, "--")...), func(l []byte) bool {
+	bad := false
+	trunc, err := runRg(ctx, rg, s, s.rgArgs(append(tail, "-e", s.query, "--")...), false, func(l []byte) bool {
 		var ev rgEvent
-		if json.Unmarshal(l, &ev) != nil || ev.Type != "match" || ev.Data.Path.Text == "" || len(ev.Data.Submatches) == 0 ||
-			len(ev.Data.Lines.Text) > maxContentLine {
+		if json.Unmarshal(l, &ev) != nil || ev.Type != "match" {
+			return true
+		}
+		if ev.Data.Path.Text == "" { // rg sends only path.bytes for a non-UTF-8 name
+			bad = true
+			return true
+		}
+		if len(ev.Data.Submatches) == 0 || len(ev.Data.Lines.Text) > maxContentLine {
 			return true
 		}
 		line := strings.TrimRight(ev.Data.Lines.Text, "\r\n")
@@ -238,7 +258,7 @@ func rgContent(ctx context.Context, rg string, s textSearch) ([]contentMatch, bo
 		out = append(out, contentMatch{Path: ev.Data.Path.Text, Line: ev.Data.LineNumber, Column: utf16Column(line, idx), Preview: preview(line, idx)})
 		return len(out) < s.max
 	})
-	return out, trunc, err
+	return out, trunc || bad, err
 }
 
 var mandatoryDirSet = func() map[string]struct{} {
@@ -263,6 +283,13 @@ func walkFiles(ctx context.Context, s textSearch, fn func(abs, rel string) bool)
 		}
 		rel, rerr := filepath.Rel(s.root, p)
 		if rerr != nil || rel == "." {
+			return nil
+		}
+		if !utf8.ValidString(rel) { // the JSON answer cannot carry it
+			cut = true
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if skipEntry(d.Name(), rel, d.IsDir(), mandatoryDirSet, mandatoryExcludeBasenameGlobs, s.gi) {

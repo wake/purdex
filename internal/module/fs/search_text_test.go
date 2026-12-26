@@ -272,7 +272,7 @@ func fakeRg(t *testing.T, body string) func() (string, error) {
 func TestSearch_UsesRgWhenAvailable(t *testing.T) {
 	root := t.TempDir()
 	m := New()
-	m.rgPath = fakeRg(t, `printf 'from-rg.txt\n'`)
+	m.rgPath = fakeRg(t, `printf 'from-rg.txt\000'`)
 	got, _ := m.searchFiles(t.Context(), textSearch{root: root, max: 10})
 	assert.Equal(t, []string{"from-rg.txt"}, got)
 
@@ -308,7 +308,7 @@ func TestSearch_GoEngineCancelledContextIsTruncated(t *testing.T) {
 
 func TestSearch_RgEngineDeadlineKeepsWhatItHad(t *testing.T) {
 	m := New()
-	m.rgPath = fakeRg(t, `printf 'first.txt\n'; exec sleep 30`)
+	m.rgPath = fakeRg(t, `printf 'first.txt\000'; exec sleep 30`)
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
 	start := time.Now()
@@ -320,7 +320,7 @@ func TestSearch_RgEngineDeadlineKeepsWhatItHad(t *testing.T) {
 
 func TestTextSearchHandler_DeadlineAnswers200Truncated(t *testing.T) {
 	m, _ := setupSearchHandlerTest(t, t.TempDir())
-	m.rgPath = fakeRg(t, `printf 'first.txt\n'; exec sleep 30`)
+	m.rgPath = fakeRg(t, `printf 'first.txt\000'; exec sleep 30`)
 	w := postSearch(t, m, map[string]any{"mode": "files", "roots": sessRoot(), "limits": map[string]any{"timeoutMs": 300}})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), `"truncated":true`)
@@ -384,4 +384,41 @@ func TestSearch_UnreadableEntryIsTruncated(t *testing.T) {
 		assert.Equal(t, "ok.txt", ms[0].Path)
 		assert.True(t, trunc, "content")
 	})
+}
+
+func TestSearch_FileNamesWithNewlineOrBadUTF8(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, m *FsModule) {
+		root := t.TempDir()
+		writeFile(t, root, "a\nb.txt", "hit\n")
+		writeFile(t, root, "ok.txt", "hit\n")
+		fs, trunc := m.searchFiles(t.Context(), textSearch{root: root, max: 100})
+		assert.ElementsMatch(t, []string{"a\nb.txt", "ok.txt"}, fs)
+		assert.False(t, trunc)
+		ms, _ := m.searchContent(t.Context(), textSearch{root: root, query: "hit", max: 100})
+		require.NotNil(t, findContent(ms, "a\nb.txt"))
+
+		if err := os.WriteFile(filepath.Join(root, "bad\xff.txt"), []byte("hit\n"), 0o644); err != nil {
+			t.Skip("filesystem refuses non-UTF-8 names: ", err)
+		}
+		fs, trunc = m.searchFiles(t.Context(), textSearch{root: root, max: 100})
+		assert.ElementsMatch(t, []string{"a\nb.txt", "ok.txt"}, fs)
+		assert.True(t, trunc, "files")
+		ms, trunc = m.searchContent(t.Context(), textSearch{root: root, query: "hit", max: 100})
+		assert.Len(t, ms, 2)
+		assert.True(t, trunc, "content")
+	})
+}
+
+// APFS cannot make a non-UTF-8 name, so the rg side of that case is driven by a fake rg.
+func TestSearch_RgNonUTF8PathIsSkippedAndTruncated(t *testing.T) {
+	m := New()
+	m.rgPath = fakeRg(t, `printf 'bad\377.txt\000ok.txt'`)
+	fs, trunc := m.searchFiles(t.Context(), textSearch{root: t.TempDir(), max: 10})
+	assert.Equal(t, []string{"ok.txt"}, fs)
+	assert.True(t, trunc)
+
+	m.rgPath = fakeRg(t, `printf '{"type":"match","data":{"path":{"bytes":"YmFk/y50eHQ="},"lines":{"text":"hit\\n"},"line_number":1,"submatches":[{"start":0}]}}\n'`)
+	ms, trunc := m.searchContent(t.Context(), textSearch{root: t.TempDir(), query: "hit", max: 10})
+	assert.Empty(t, ms)
+	assert.True(t, trunc)
 }
