@@ -217,7 +217,10 @@ func (m *FsModule) handleTreeCreate(w http.ResponseWriter, r *http.Request) {
 			treeError(w, abs, rel, err)
 			return
 		}
-		f.Close()
+		if err := f.Close(); err != nil {
+			treeError(w, abs, rel, err)
+			return
+		}
 	case "dir":
 		if err := root.Mkdir(rel, 0o755); err != nil {
 			treeError(w, abs, rel, err)
