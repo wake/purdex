@@ -13,9 +13,11 @@ export type PanelContent =
   | { kind: 'subagent'; turnId: string; stepId: string }
   /** The git change review (`components/git-review`); not a reference into the conversation. */
   | { kind: 'changes' }
+  /** The session's file tree (`components/file-tree`); not a reference into the conversation. */
+  | { kind: 'files'; hostId: string; sessionCode: string }
 
 /** The contents that point into the conversation's turns. */
-export type StepPanelContent = Exclude<PanelContent, { kind: 'changes' }>
+export type StepPanelContent = Exclude<PanelContent, { kind: 'changes' | 'files' }>
 
 export interface PanelState {
   /**

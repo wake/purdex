@@ -26,6 +26,10 @@ import subChild from '../../../../testdata/conversation/v1/cc-transcript/subagen
 const gitStatus = vi.hoisted(() => vi.fn())
 vi.mock('../../lib/git-review/api', () => ({ fetchGitStatus: gitStatus }))
 
+vi.mock('../file-tree/FileTreePane', () => ({
+  FileTreePane: (p: { treeKey: string; paneId: string; hostId: string; sessionCode: string }) => <div data-testid="file-tree-stub">{`${p.treeKey}|${p.paneId}|${p.hostId}|${p.sessionCode}`}</div>,
+}))
+
 const PANE = 'panel-test'
 const BIND = conversationBinding('h', 'session-1')
 /** The turn of outputCaps that holds a step. */
@@ -320,5 +324,14 @@ describe('the changes content', () => {
     rerender(<Fold><SessionRightPanel paneKey={PANE} binding={conversationBinding('h', 'session-2')} turns={twoTurns()} active visible status="idle" capabilities={undefined} /></Fold>)
     expect(screen.queryByTestId('session-right-panel')).toBeNull()
     expect(readPanel(PANE)).toBeUndefined()
+  })
+})
+
+describe('files', () => {
+  it('draws the file tree of the host and session in the panel content, titled Files', () => {
+    openPanel(PANE, BIND, { kind: 'files', hostId: 'h', sessionCode: 'code' })
+    mount([])
+    expect(screen.getByTestId('panel-title')).toHaveTextContent(useI18nStore.getState().t('file_tree.panel_title'))
+    expect(screen.getByTestId('file-tree-stub')).toHaveTextContent(`${PANE}|${PANE}|h|code`)
   })
 })

@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
-import type { Pane } from '../../types/tab'
 import type { TreeEntry, TreeListResult } from '../../lib/fs-tree-api'
 
 const { treeList, openFile } = vi.hoisted(() => ({ treeList: vi.fn(), openFile: vi.fn() }))
@@ -9,16 +8,16 @@ vi.mock('../../lib/register-modules/file-open-bootstrap', () => ({ openFileAsBuf
 vi.mock('../../lib/resolve-pane-workspace', () => ({ resolveWorkspaceId: () => 'ws1' }))
 
 import { TreeUnsupportedError } from '../../lib/fs-tree-api'
-import { FileTreePane, type FileTreeContent } from './FileTreePane'
-import { clearAllTreeMemory, getTreeMemory } from '../../lib/file-tree-memory'
+import { FileTreePane } from './FileTreePane'
+import { renderToString } from 'react-dom/server'
+import { treeBinding, clearAllTreeMemory, getTreeMemory, updateTreeMemory } from '../../lib/file-tree-memory'
 import { useFileTreePrefsStore } from '../../stores/useFileTreePrefsStore'
 
 const e = (name: string, isDir = false): TreeEntry => ({ name, isDir, isSymlink: false, size: 3, mtime: 0 })
 const listing = (entries: TreeEntry[], truncated = false): TreeListResult => ({ root: '/proj', entries, truncated })
 
-const content: FileTreeContent = { kind: 'file-tree', hostId: 'h1', sessionCode: 's1', treeId: 't1' }
-const pane = { id: 'p1', content } as unknown as Pane
-const mount = () => render(<FileTreePane pane={pane} isActive />)
+const base = { treeKey: 't1', paneId: 'p1', hostId: 'h1', sessionCode: 's1' }
+const mount = () => render(<FileTreePane {...base} />)
 
 // jsdom has no layout: the virtualizer reads the scroll box's size from offsetHeight / offsetWidth.
 beforeAll(() => {
@@ -111,8 +110,7 @@ describe('FileTreePane', () => {
     treeList.mockResolvedValueOnce({ root: '/other', entries: [e('b')], truncated: false })
     const view = mount()
     await waitFor(() => expect(treeList).toHaveBeenCalledTimes(1))
-    const moved = { id: 'p1', content: { ...content, hostId: 'h2' } } as unknown as Pane
-    view.rerender(<FileTreePane pane={moved} isActive />)
+    view.rerender(<FileTreePane {...base} hostId="h2" />)
     await waitFor(() => expect(names()).toEqual(['b']))
     expect(treeList).toHaveBeenLastCalledWith('h2', 's1', '', false)
     resolveOld(listing([e('a')]))
@@ -126,9 +124,20 @@ describe('FileTreePane', () => {
     treeList.mockResolvedValueOnce({ root: '/other', entries: [e('b')], truncated: false })
     const view = mount()
     await waitFor(() => expect(names()).toEqual(['a']))
-    view.rerender(<FileTreePane pane={{ id: 'p1', content: { ...content, sessionCode: 's2' } } as unknown as Pane} isActive />)
+    view.rerender(<FileTreePane {...base} sessionCode="s2" />)
     await waitFor(() => expect(names()).toEqual(['b']))
     expect(treeList).toHaveBeenLastCalledWith('h1', 's2', '', false)
+  })
+
+  it('does not draw a memory of another host even before the effect that resets it runs', () => {
+    // renderToString runs no effects: what it returns is exactly the first render
+    updateTreeMemory('t1', (m) => {
+      m.binding = treeBinding('h-old', 's1')
+      m.rootAbs = '/old'
+      m.children.set('', { entries: [e('stale.txt')], truncated: false })
+    })
+    const html = renderToString(<FileTreePane {...base} />)
+    expect(html).not.toContain('stale.txt')
   })
 
   it('points aria-activedescendant at the selected row', async () => {

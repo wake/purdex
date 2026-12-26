@@ -8,6 +8,7 @@ import { useHostTint } from '../../lib/host-tint'
 import { parseCcExtras } from '../../lib/usage-display'
 import type { DeckFooterContext } from './footer-context'
 import { CcUsageSegments } from '../status/UsageSegments'
+import { FilesButton } from '../file-tree/FilesButton'
 import { ChangesButton } from '../git-review/ChangesButton'
 import { StatusRow } from './StatusRow'
 import { readWhere } from './session-line'
@@ -39,7 +40,10 @@ export function SessionStatusRow({ sessionCode, cwd, ctx }: Props) {
       cost={extras.cost}
       tint={tint}
       usage={<CcUsageSegments hostId={ctx.hostId} sessionCode={sessionCode} keep />}
-      actions={<ChangesButton paneKey={ctx.paneKey} hostId={ctx.hostId} sessionId={ctx.sessionId} />}
+      actions={<>
+        <FilesButton paneKey={ctx.paneKey} hostId={ctx.hostId} sessionId={ctx.sessionId} sessionCode={sessionCode} />
+        <ChangesButton paneKey={ctx.paneKey} hostId={ctx.hostId} sessionId={ctx.sessionId} />
+      </>}
     />
   )
 }

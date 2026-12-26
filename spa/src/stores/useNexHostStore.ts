@@ -239,3 +239,8 @@ export function startNexHostInvalidation(): () => void {
     }
   })
 }
+
+/** The daemon lists `fs.tree.v1`: `POST /api/fs/tree/{list,create,rename,delete}` (the session file tree) is served. */
+export function selectFsTreeV1(hostId: string): (s: Pick<NexHostState, 'byHost'>) => boolean {
+  return (s) => s.byHost[hostId]?.daemonCapabilities?.includes('fs.tree.v1') === true
+}
