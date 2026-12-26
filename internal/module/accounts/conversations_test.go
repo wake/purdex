@@ -15,7 +15,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/wake/purdex/internal/accounts"
+	"github.com/wake/purdex/internal/config"
+	"github.com/wake/purdex/internal/core"
 	"github.com/wake/purdex/internal/devices"
+	"github.com/wake/purdex/internal/module/session"
+	"github.com/wake/purdex/internal/tmux"
 )
 
 func waitFor(t *testing.T, ok func() bool) {
@@ -281,4 +285,20 @@ func TestConversations_NothingIsQueuedAfterClose(t *testing.T) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	assert.Empty(t, c.pending)
+}
+
+// Without its conversation records the module offers neither a named start nor a conversation's own, and says so in its status
+// (which accounts.session.v1 reads): a conversation would otherwise start silently on the selected account.
+func TestInit_NoConversationRecordsOffersNoChooser(t *testing.T) {
+	data := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(data, "accounts", "conversations.db"), 0o700)) // a directory cannot be opened as one
+	c := core.New(core.CoreDeps{Config: &config.Config{DataDir: data, Token: "t", HostID: "h"}})
+	tx := tmux.NewFakeExecutor()
+	c.Registry.Register(session.RegistryKey, &fakeSessions{tx: tx})
+	m := New(t.TempDir(), tx, nil)
+	require.NoError(t, m.Init(c))
+	t.Cleanup(func() { m.Stop(context.Background()) })
+	assert.Equal(t, map[string]any{"ready": true, "conversations": false}, m.Status())
+	_, ok := c.Registry.Get(accounts.ChooserKey)
+	assert.False(t, ok)
 }
