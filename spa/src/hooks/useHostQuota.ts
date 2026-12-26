@@ -4,7 +4,7 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import { hostFetch } from '../lib/host-api'
 import { connectionKey } from '../lib/host-connection-key'
-import { parseReadings, type QuotaReading } from '../lib/quota/quota'
+import { parseReadings, parseSessions, type QuotaReading } from '../lib/quota/quota'
 import { useHostStore } from '../stores/useHostStore'
 import { useNexHostStore } from '../stores/useNexHostStore'
 
@@ -14,12 +14,13 @@ export const QUOTA_RETRY_MS = 60 * 1000
 export const QUOTA_TIMEOUT_MS = 20 * 1000
 
 // again: a request is on its way and another is owed after it (1 = plain, 2 = with ?refresh=1).
-interface Entry { key: string; readings: QuotaReading[] | null; at: number; stale: boolean; inflight: 'plain' | 'refresh' | null; again: 0 | 1 | 2; subs: Set<() => void>; timer: ReturnType<typeof setTimeout> | null }
+interface Entry { key: string; readings: QuotaReading[] | null; sessions: Record<string, string>; at: number; stale: boolean; inflight: 'plain' | 'refresh' | null; again: 0 | 1 | 2; subs: Set<() => void>; timer: ReturnType<typeof setTimeout> | null }
 const entries = new Map<string, Entry>()
+const NO_SESSIONS: Record<string, string> = {}
 
 const entryOf = (hostId: string): Entry => {
   let e = entries.get(hostId)
-  if (!e) entries.set(hostId, (e = { key: '', readings: null, at: 0, stale: false, inflight: null, again: 0, subs: new Set(), timer: null }))
+  if (!e) entries.set(hostId, (e = { key: '', readings: null, sessions: NO_SESSIONS, at: 0, stale: false, inflight: null, again: 0, subs: new Set(), timer: null }))
   return e
 }
 const visible = () => typeof document === 'undefined' || document.visibilityState === 'visible'
@@ -48,10 +49,13 @@ function fire(hostId: string, e: Entry, refresh: boolean): void {
     .then(async (res) => {
       if (res.status === 403 || res.status === 404) return { none: true as const }
       if (!res.ok) throw new Error(String(res.status))
-      return { readings: parseReadings(await res.json()) }
+      const json: unknown = await res.json()
+      return { readings: parseReadings(json), sessions: parseSessions(json) }
     })
     .then((got) => {
-      if (!moved()) e.readings = 'none' in got ? null : got.readings
+      if (moved()) return
+      e.readings = 'none' in got ? null : got.readings
+      e.sessions = 'none' in got ? NO_SESSIONS : got.sessions
     })
     .catch(() => { failed = true }) // keeps the old readings; no error surface
     .finally(() => {
@@ -93,7 +97,7 @@ export function quotaChanged(hostId: string): void {
 export function subscribeHostQuota(hostId: string, cb: () => void, opts: { refresh?: boolean } = {}): () => void {
   const e = entryOf(hostId)
   const host = useHostStore.getState().hosts[hostId]
-  if (host && e.key && e.key !== connectionKey(host)) { e.readings = null; e.at = 0 } // another daemon's numbers are not this host's
+  if (host && e.key && e.key !== connectionKey(host)) { e.readings = null; e.sessions = NO_SESSIONS; e.at = 0 } // another daemon's numbers are not this host's
   e.subs.add(cb)
   if (e.subs.size === 1) document.addEventListener('visibilitychange', onVisible)
   ensureFresh(hostId, e, !!opts.refresh)
@@ -117,6 +121,13 @@ export function peekHostQuota(hostId: string): QuotaReading[] | null {
   const host = useHostStore.getState().hosts[hostId]
   const e = entries.get(hostId)
   return host && e && e.key === connectionKey(host) ? e.readings : null
+}
+
+/** Claude session id -> account_id from the same answer as the readings (empty: none, or another daemon's). It changes only with them. */
+export function peekHostQuotaSessions(hostId: string): Record<string, string> {
+  const host = useHostStore.getState().hosts[hostId]
+  const e = entries.get(hostId)
+  return host && e && e.key === connectionKey(host) ? e.sessions : NO_SESSIONS
 }
 
 /** Tests only: module state outlives a test. */

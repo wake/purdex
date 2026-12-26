@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { byProvider, parseReadings, tightest, windowKey, type QuotaReading, type QuotaWindow } from './quota'
+import { byProvider, parseReadings, parseSessions, tightest, windowKey, type QuotaReading, type QuotaWindow } from './quota'
 
 const NOW = 1_800_000_000_000
 const w = (over: Partial<QuotaWindow> = {}): QuotaWindow => ({ kind: '5h', minutes: 300, percent_used: 10, resets_at: NOW + 3_600_000, at: NOW, ...over })
@@ -17,6 +17,18 @@ describe('parseReadings', () => {
     expect(out[0].plan).toBe('max')
   })
   it.each([[null], [{}], [{ readings: 3 }], ['x']])('a body of %j is no readings', (j) => expect(parseReadings(j)).toEqual([]))
+  it('reads selected only when it is true', () => {
+    const out = parseReadings({ readings: [{ provider: 'claude', account_id: 'a', selected: true }, { provider: 'claude', account_id: 'b', selected: 'yes' }] })
+    expect(out.map((x) => x.selected)).toEqual([true, undefined])
+  })
+})
+
+describe('parseSessions', () => {
+  it('keeps string pairs only; an older daemon without it is none', () => {
+    expect(parseSessions({ sessions: { s1: 'a', s2: 3, '': 'b' } })).toEqual({ s1: 'a' })
+    expect(parseSessions({ readings: [] })).toEqual({})
+    expect(parseSessions(null)).toEqual({})
+  })
 })
 
 describe('windowKey', () => {
@@ -46,6 +58,15 @@ describe('byProvider', () => {
   it('orders claude, codex, gemini, grok, then the rest alphabetically; a provider without windows is not one', () => {
     const out = byProvider([r('zed', [w()]), r('grok', [w()]), r('opencode', [w()]), r('codex', [w()]), r('gemini', []), r('claude', [w()]), r('aa', [w()])])
     expect(out.map((x) => x.provider)).toEqual(['claude', 'codex', 'grok', 'aa', 'opencode', 'zed'])
+  })
+
+  const acct = (provider: string, id: string, over: Partial<QuotaReading> = {}): QuotaReading => ({ ...r(provider, [w()]), account_id: id, ...over })
+  it('claude: the account of this session, else the selected one, else the first; the others: the selected one, else the first', () => {
+    const rs = [acct('claude', 'c1'), acct('claude', 'c2', { selected: true }), acct('claude', 'c3'), acct('codex', 'x1'), acct('codex', 'x2', { selected: true })]
+    expect(byProvider(rs, 'c3').map((x) => x.account_id)).toEqual(['c3', 'x2'])
+    expect(byProvider(rs).map((x) => x.account_id)).toEqual(['c2', 'x2'])
+    expect(byProvider(rs, 'gone').map((x) => x.account_id)).toEqual(['c2', 'x2'], 'a session account with no reading here')
+    expect(byProvider([acct('claude', 'c1'), acct('claude', 'c2')]).map((x) => x.account_id)).toEqual(['c1'])
   })
 
   it('when no provider has a window: all of them, still one each', () => {
