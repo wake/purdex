@@ -155,4 +155,7 @@
 ## 風險
 
 - Codex 的 hook 是不是給「沒解析連結」的 `CODEX_HOME` 路徑，還沒在真的 CLI 上驗過（Claude 已驗）。如果它給的是解析之後的路徑，每個 Codex 對話都會記成 `default`，復原時就用系統預設。這會寫在 PR 說明，等使用者驗證時一起看。
-- 新 session 建好、舊 session 也結束了，但 resume 失敗時，分頁綁在新 session 上，是一個停在 shell 的分頁，報告寫在 rebuild store。使用者可以照原本重建流程的「重試 resume」再試一次。這時用的仍然是新帳號，因為 env 是建 session 時就帶進去的。
+- 新 session 建好、舊 session 也結束了，但 resume 失敗時：
+  - engine 照它對所有重建的做法，不重新綁定（`engine.ts` 的 `runRepointStep`）。舊 session 已經不在，分頁會變成 TerminatedPane，上面是這次的 rebuild 報告和「重試 resume」（`RebuildActionSet`）。
+  - 重試會把 resume 送到新 session，成功後重新綁定。這時用的仍然是新帳號，因為 env 是建 session 時就帶進去的。
+  - 測試：`restart-on-account.test.ts` 的「a resume that fails…」（7b critic 指出這裡原本寫成「分頁綁在新 session 上」，與實作不符）。
