@@ -81,7 +81,7 @@
 - **刪除與建立的競態**：session 模組匯出 `LockCreates(ctx) (unlock func(), error)`（就是 `createMu`）。DELETE 拿著這把鎖做「列 tmux session → 逐個 `SessionEnvValue` → 判斷 in_use → 移除目錄」，所以不會有「已經讀到帳號 env、還沒建出 session」的 create 夾在中間（5a 已把讀 env 移進 `createMu`）。登入觀察移除重複帳號時也拿這把鎖。
 - **`ClaudeKeychainService(home, dir)`** 從 5c 提前到 5b：登入觀察要用它判斷新目錄的憑證出現了沒（等驗證第 4 項）。
 - **`.claude.json` 的內容**（含複製來的 `mcpServers`，可能有標頭的值）不得出現在任何 API 回應、事件、log 與錯誤訊息：測試在預設的 `~/.claude.json` 放可辨識的假值（`FAKE-HEADER-do-not-leak`），走完建立、列出、選取、刪除、登入完成、重複、各種失敗，檢查所有回應本文、廣播內容與擷取到的 log 都沒有它；憑證同樣用 `FAKE-TOKEN-do-not-leak` 檢查。
-- **≤800 行**（程式加測試）。超過就把登入觀察拆成 5b2。
+- **≤800 行**（程式加測試）。實作後是 875 行，所以拆成兩張：**5b1** 是四條路由、登入 session、`accounts.v1`、洩漏測試；**5b2** 是登入觀察（完成判斷、重複帳號移除、完成事件）。5b1 只先單獨合併時，新增帳號照樣能登入、能選；`logged_in` 由 List 讀身分判斷，只是重複帳號要到 5b2 才會被自動移除。兩張都等驗證 PASS 才合併。
 
 ### 測試
 

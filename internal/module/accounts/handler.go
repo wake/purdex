@@ -109,7 +109,6 @@ func (m *Module) handleCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "login_session_failed")
 		return
 	}
-	m.watch(acc, name, info.TmuxID, info.TmuxInstance)
 	m.changed("{}")
 	writeJSON(w, http.StatusCreated, map[string]any{"account": acc, "session": map[string]string{"code": info.Code}})
 }
