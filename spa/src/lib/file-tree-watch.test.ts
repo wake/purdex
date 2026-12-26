@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { clearAllTreeMemory, getTreeMemory, updateTreeMemory, treeBinding, watchedDirsByHost, registerTreeReloader, notifyTreeDirsChanged } from './file-tree-memory'
+import { clearAllTreeMemory, expandLevel, getTreeMemory, updateTreeMemory, treeBinding, watchedDirsByHost, registerTreeReloader, notifyTreeDirsChanged } from './file-tree-memory'
 import { watchLists, MAX_WATCH_PATHS } from './editor-watch'
 import type { Tab, PaneContent } from '../types/tab'
 
@@ -27,6 +27,14 @@ describe('watchedDirsByHost', () => {
     tree('b', 'h1', '/pb', ['x'])
     const dirs = watchedDirsByHost().get('h1')!
     expect(dirs.slice(0, 2)).toEqual(['/pa', '/pb'])
+  })
+  it('expanded folders of all the host\'s trees go by when they were expanded, newest first', () => {
+    tree('a', 'h1', '/pa', [])
+    tree('b', 'h1', '/pb', [])
+    updateTreeMemory('a', (m) => { for (let i = 0; i < 250; i++) expandLevel(m, `d${i}`) })
+    updateTreeMemory('b', (m) => expandLevel(m, 'x'))
+    updateTreeMemory('a', (m) => expandLevel(m, 'late'))
+    expect(watchedDirsByHost().get('h1')!.slice(0, 5)).toEqual(['/pa', '/pb', '/pa/late', '/pb/x', '/pa/d249'])
   })
 })
 

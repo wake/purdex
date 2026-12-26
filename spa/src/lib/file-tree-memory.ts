@@ -21,6 +21,8 @@ export interface TreeMemory {
   rootAbs: string | null
   /** Relative paths of expanded folders; the root (`""`) is always open. */
   expanded: Set<string>
+  /** When each expanded folder was expanded (a counter shared by all trees): the watch list takes the newest first. */
+  openedAt: Map<string, number>
   /** Listed levels by relative path. */
   children: Map<string, TreeLevel>
   scrollTop: number
@@ -56,7 +58,7 @@ export function getTreeMemory(treeId: string): TreeMemory | undefined {
 export function updateTreeMemory(treeId: string, change: (m: TreeMemory) => void, notify = true): TreeMemory {
   let m = memories.get(treeId)
   if (!m) {
-    m = { binding: '', rootAbs: null, expanded: new Set(), children: new Map(), scrollTop: 0, selected: null, listedHidden: false, loads: new Map(), draft: null, renaming: null }
+    m = { binding: '', rootAbs: null, expanded: new Set(), openedAt: new Map(), children: new Map(), scrollTop: 0, selected: null, listedHidden: false, loads: new Map(), draft: null, renaming: null }
     memories.set(treeId, m)
   }
   change(m)
@@ -90,15 +92,23 @@ export function clearAllTreeMemory(): void {
 export function renamePathUnder(m: TreeMemory, from: string, to: string): void {
   const swap = (p: string) => (isPathUnder(p, from) ? remapPathUnder(p, from, to) : p)
   m.expanded = new Set([...m.expanded].map(swap))
+  m.openedAt = new Map([...m.openedAt].map(([p, n]) => [swap(p), n]))
   m.children = new Map([...m.children].map(([p, lv]) => [swap(p), lv]))
   if (m.selected !== null) m.selected = swap(m.selected)
   // a listing on its way for the old path must not be written back after the rename
   for (const p of [...m.loads.keys()]) if (isPathUnder(p, from)) m.loads.delete(p)
 }
 
+let openSeq = 0
+/** Expand a folder of the tree, remembering when (for the watch list's order). */
+export function expandLevel(m: TreeMemory, path: string): void {
+  m.expanded.add(path)
+  m.openedAt.set(path, ++openSeq)
+}
+
 /** After a delete on disk: everything the tree remembers about `path` and under it is dropped. */
 export function removePathUnder(m: TreeMemory, path: string): void {
-  for (const p of [...m.expanded]) if (isPathUnder(p, path)) m.expanded.delete(p)
+  for (const p of [...m.expanded]) if (isPathUnder(p, path)) { m.expanded.delete(p); m.openedAt.delete(p) }
   for (const p of [...m.children.keys()]) if (isPathUnder(p, path)) m.children.delete(p)
   for (const p of [...m.loads.keys()]) if (isPathUnder(p, path)) m.loads.delete(p)
   if (m.selected !== null && isPathUnder(m.selected, path)) m.selected = null
@@ -112,15 +122,17 @@ const hostOf = (m: TreeMemory) => m.binding.split('\0')[0]
 /** Host id -> absolute paths of the folders its trees show open: each tree's root, then its expanded folders, newest first. */
 export function watchedDirsByHost(): Map<string, string[]> {
   const roots = new Map<string, string[]>()
-  const open = new Map<string, string[]>()
-  const push = (map: Map<string, string[]>, host: string, path: string) => { const l = map.get(host) ?? []; l.push(path); map.set(host, l) }
+  const open = new Map<string, { abs: string; at: number }[]>()
   for (const m of memories.values()) {
     if (!m.rootAbs || !m.binding) continue
-    push(roots, hostOf(m), m.rootAbs)
-    for (const p of [...m.expanded].reverse()) push(open, hostOf(m), join(m.rootAbs, p))
+    const host = hostOf(m)
+    roots.set(host, [...(roots.get(host) ?? []), m.rootAbs])
+    const list = open.get(host) ?? []
+    for (const p of [...m.expanded].reverse()) list.push({ abs: join(m.rootAbs, p), at: m.openedAt.get(p) ?? 0 })
+    open.set(host, list)
   }
-  // every tree's root comes before any expanded folder, so one big tree cannot crowd another out of the cap
-  return new Map([...roots].map(([h, r]) => [h, [...new Set([...r, ...(open.get(h) ?? [])])]]))
+  // every tree's root first, then the expanded folders of all the host's trees, most recently expanded first
+  return new Map([...roots].map(([h, r]) => [h, [...new Set([...r, ...(open.get(h) ?? []).sort((x, y) => y.at - x.at).map((o) => o.abs)])]]))
 }
 
 // A mounted pane registers how to list one of its levels again.

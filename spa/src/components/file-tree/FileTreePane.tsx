@@ -4,7 +4,7 @@ import { Eye, EyeSlash, FilePlus, FolderPlus } from '@phosphor-icons/react'
 import { treeList, treeCreate, treeRename, treeDelete, TreeUnsupportedError } from '../../lib/fs-tree-api'
 import { sortEntries } from '../../lib/file-tree-sort'
 import {
-  treeBinding, forgetTreeMemory, getTreeMemory, treeMemoryBelongs, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, renamePathUnder, removePathUnder, registerTreeReloader, type TreeLevel, type TreeMemory,
+  treeBinding, forgetTreeMemory, getTreeMemory, treeMemoryBelongs, expandLevel, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, renamePathUnder, removePathUnder, registerTreeReloader, type TreeLevel, type TreeMemory,
 } from '../../lib/file-tree-memory'
 import { openFileAsBufferDirect } from '../../lib/register-modules/file-open-bootstrap'
 import { bufferKey } from '../../lib/editor-buffer-key'
@@ -142,7 +142,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
 
   const toggle = (path: string) => {
     const open = !getTreeMemory(treeId)?.expanded.has(path)
-    updateTreeMemory(treeId, (m) => { if (open) m.expanded.add(path); else m.expanded.delete(path) })
+    updateTreeMemory(treeId, (m) => { if (open) expandLevel(m, path); else { m.expanded.delete(path); m.openedAt.delete(path) } })
     if (open) void load(path) // a remembered level is drawn at once and listed again in the background
   }
 
@@ -166,7 +166,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
   const startDraft = (kind: 'file' | 'dir') => {
     const sel = rows.find((r): r is EntryRow => r.kind === 'entry' && r.path === mem?.selected)
     const parent = !sel ? '' : sel.isDir ? sel.path : dirOf(sel.path)
-    updateTreeMemory(treeId, (m) => { if (parent) m.expanded.add(parent); m.draft = { parent, kind, name: '' } })
+    updateTreeMemory(treeId, (m) => { if (parent) expandLevel(m, parent); m.draft = { parent, kind, name: '' } })
     if (parent && !getTreeMemory(treeId)?.children.has(parent)) void load(parent)
   }
 
