@@ -21,42 +21,61 @@ const WIDEST_COUNT = 9999
 const bytes = (s: string): number => utf8Bytes(normalizePrompt(s))
 const quote = (s: string): string => Array.from(s).slice(0, QUOTE_CHARS).join('')
 const itemText = (i: ReviewItem): string => `${i.path}:${i.line}\n> ${quote(i.lineText)}\n${i.body}`
-const join = (items: ReviewItem[]): string => items.map(itemText).join('\n\n')
-const withHeader = (head: string, items: ReviewItem[], foot?: string): string => `${head}\n\n${join(items)}${foot ? `\n\n${foot}` : ''}`
+
+/** The words around the parts of a message; `single` heads a lone message (no numbering, no footer). */
+export interface BatchWording {
+  single: string
+  part: (k: number, n: number) => string
+  lastPart: (n: number) => string
+  lastFooter: string
+}
+
+const withHeader = (head: string, parts: string[], foot?: string): string => `${head}\n\n${parts.join('\n\n')}${foot ? `\n\n${foot}` : ''}`
 
 /** Sorted by path, line, then the order given. */
 function sorted(items: ReviewItem[]): ReviewItem[] {
   return items.map((it, n) => ({ it, n })).sort((a, b) => (a.it.path < b.it.path ? -1 : a.it.path > b.it.path ? 1 : a.it.line - b.it.line || a.n - b.n)).map((x) => x.it)
 }
 
-const lastText = (items: ReviewItem[], total: number): string => withHeader(WORDING.lastPart(total), items, WORDING.lastFooter)
-const partText = (items: ReviewItem[], k: number, total: number): string => withHeader(WORDING.part(k, total), items)
+const lastText = (w: BatchWording, parts: string[], total: number): string => withHeader(w.lastPart(total), parts, w.lastFooter)
+const partText = (w: BatchWording, parts: string[], k: number, total: number): string => withHeader(w.part(k, total), parts, undefined)
 
-/** One message when it fits; else split between comments (never inside one), every part numbered, only the last one asking for the change. */
-export function buildBatches(input: ReviewItem[]): ReviewBatch[] {
-  const items = sorted(input)
-  if (items.length === 0) return []
-  const single = withHeader(WORDING.single, items)
-  if (bytes(single) <= LIMIT) return [{ text: single, ids: items.map((i) => i.id) }]
-  // How many messages there will be is known only at the end: measured with the number of comments, which is never smaller, then written for real.
-  const total = items.length
-  const parts: ReviewItem[][] = []
-  let rest = items
+/**
+ * One message when it fits; else split between parts (never inside one), every message numbered, only the last one asking for the work.
+ * `count` is how many of the given parts the message holds, in order.
+ */
+export function splitBatches(parts: string[], w: BatchWording): Array<{ text: string; count: number }> {
+  if (parts.length === 0) return []
+  const single = withHeader(w.single, parts)
+  if (bytes(single) <= LIMIT) return [{ text: single, count: parts.length }]
+  // How many messages there will be is known only at the end: measured with the number of parts, which is never smaller, then written for real.
+  const total = parts.length
+  const groups: string[][] = []
+  let rest = parts
   while (rest.length > 0) {
-    // 1 comment always goes out, even when it cannot fit: `fits` is what keeps such a comment from being saved
-    if (bytes(lastText(rest, total)) <= LIMIT || rest.length === 1) { parts.push(rest); break }
+    // 1 part always goes out, even when it cannot fit: `fits` is what keeps such a comment from being saved
+    if (bytes(lastText(w, rest, total)) <= LIMIT || rest.length === 1) { groups.push(rest); break }
     let n = 1
-    while (n < rest.length - 1 && bytes(partText(rest.slice(0, n + 1), total, total)) <= LIMIT) n++
-    parts.push(rest.slice(0, n))
+    while (n < rest.length - 1 && bytes(partText(w, rest.slice(0, n + 1), total, total)) <= LIMIT) n++
+    groups.push(rest.slice(0, n))
     rest = rest.slice(n)
   }
-  return parts.map((p, i) => ({
-    text: i === parts.length - 1 ? lastText(p, parts.length) : partText(p, i + 1, parts.length), ids: p.map((x) => x.id),
-  }))
+  return groups.map((g, i) => ({ text: i === groups.length - 1 ? lastText(w, g, groups.length) : partText(w, g, i + 1, groups.length), count: g.length }))
+}
+
+/** Same as `splitBatches`, for the saved comments (sorted first); each message carries the ids of its comments. */
+export function buildBatches(input: ReviewItem[]): ReviewBatch[] {
+  const items = sorted(input)
+  let from = 0
+  return splitBatches(items.map(itemText), WORDING).map(({ text, count }) => {
+    const ids = items.slice(from, from + count).map((i) => i.id)
+    from += count
+    return { text, ids }
+  })
 }
 
 /** Whether this comment, alone in a message of either part format, stays within the limit. The card refuses to save one that does not. */
 export function fits(item: Omit<ReviewItem, 'id'>): boolean {
-  const it = { ...item, id: '' }
-  return bytes(lastText([it], WIDEST_COUNT)) <= LIMIT && bytes(partText([it], WIDEST_COUNT, WIDEST_COUNT)) <= LIMIT
+  const one = [itemText({ ...item, id: '' })]
+  return bytes(lastText(WORDING, one, WIDEST_COUNT)) <= LIMIT && bytes(partText(WORDING, one, WIDEST_COUNT, WIDEST_COUNT)) <= LIMIT
 }
