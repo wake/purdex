@@ -449,4 +449,9 @@ func TestTreeError_RootIsSlash(t *testing.T) {
 	w := e.call(e.m.handleTreeList, map[string]any{"path": "no-such-dir-purdex-tree-test"})
 	assert.Equal(t, 404, w.Code, w.Body.String())
 	assert.Equal(t, "not_found", errCode(t, w))
+
+	// a leading .. under / does not leave the root by walking (the parent of / is /), so the lexical check answers it
+	w = e.call(e.m.handleTreeList, map[string]any{"path": "../tmp"})
+	assert.Equal(t, 400, w.Code, w.Body.String())
+	assert.Equal(t, "outside_root", errCode(t, w))
 }
