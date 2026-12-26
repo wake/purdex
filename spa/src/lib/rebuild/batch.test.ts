@@ -676,7 +676,7 @@ describe('a conversation-ended pane', () => {
       const report = await rebuildPane('h1', 't1', 'p1', { createSession: true, applyCwd: true, runResume: true },
         { createSession: create, sendKeys })
 
-      expect(create).toHaveBeenCalledWith('h1', 'proj-2', '/w/proj', 'terminal')
+      expect(create).toHaveBeenCalledWith('h1', 'proj-2', '/w/proj', 'terminal', { conversation: S })
       expect(sendKeys).toHaveBeenCalledWith('h1', 'new1', `claude --resume ${S}`, '222:2000')
       expect(create.mock.invocationCallOrder[0]).toBeLessThan(sendKeys.mock.invocationCallOrder[0])
       expect(report.repointed).toBe(true)
@@ -708,7 +708,7 @@ describe('a conversation-ended pane', () => {
     const report = await runBatchRebuild({ createSession: create, sendKeys })
 
     expect(report.status).toBe('ok')
-    expect(create.mock.calls).toEqual([['h1', 'proj-2', '/w/proj', 'terminal'], ['h1', 'other-1', '/w/other', 'terminal']])
+    expect(create.mock.calls).toEqual([['h1', 'proj-2', '/w/proj', 'terminal', { conversation: S }], ['h1', 'other-1', '/w/other', 'terminal', { conversation: S2 }]])
     expect(sendKeys.mock.calls).toEqual([
       ['h1', 'new-proj-2', `claude --resume ${S}`, '222:2000'],
       ['h1', 'new-other-1', `claude --resume ${S2}`, '222:2000'],
