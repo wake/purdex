@@ -17,7 +17,17 @@ const NAMED_BLOCKERS = new Set([
   'bracketed-url',
   'html-entity',
   'mixed-eol',
+  'too-large',
 ])
+
+export const LIVE_MODE_MAX_BYTES = 600 * 1024
+
+/** True when the UTF-8 size exceeds the limit. Each UTF-16 unit is 1-3 bytes, so only the middle band needs a real encode. */
+function exceedsLimit(s: string): boolean {
+  if (s.length * 3 <= LIVE_MODE_MAX_BYTES) return false
+  if (s.length > LIVE_MODE_MAX_BYTES) return true
+  return new TextEncoder().encode(s).length > LIVE_MODE_MAX_BYTES
+}
 
 /**
  * `assessMarkdownRoundTrip` is default-deny: an unrecognised token contributes
@@ -68,6 +78,7 @@ export function useLiveModeGate(
 ): LiveModeGate {
   const verdict = useMemo(() => {
     if (!isMarkdown || savedContent === undefined) return null
+    if (exceedsLimit(savedContent)) return { safe: false, blockers: ['too-large'] }
     try {
       return assessMarkdownRoundTrip(savedContent)
     } catch {

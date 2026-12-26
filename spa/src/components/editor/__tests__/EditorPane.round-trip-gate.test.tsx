@@ -131,4 +131,13 @@ describe('EditorPane round-trip gate', () => {
     expect(screen.queryByTestId('tiptap-editor')).toBeNull()
     expect(screen.getByTestId('editor-raw-reason')).toBeInTheDocument()
   })
+
+  it('opens a markdown file over 600 KB raw with the size reason, without lexing', async () => {
+    const pane = openMarkdownPane('pane-memo-big', '/notes/big.md', 'a'.repeat(600 * 1024 + 1))
+    renderEditorPane(pane, true)
+    await waitFor(() => screen.getByTestId('monaco-wrapper'))
+    expect(screen.queryByTestId('tiptap-editor')).toBeNull()
+    expect(screen.getByTestId('editor-raw-reason').textContent).toMatch(/600 KB/)
+    expect(assessSpy).not.toHaveBeenCalled()
+  })
 })
