@@ -17,7 +17,7 @@ export class DaemonBackend implements FsBackend, SupportsSafeWrite, SupportsWatc
     return !!this.baseUrl
   }
 
-  private async post(endpoint: string, body: unknown, signal?: AbortSignal): Promise<Response> {
+  async post(endpoint: string, body: unknown, signal?: AbortSignal): Promise<Response> {
     const res = await fetch(`${this.baseUrl}${endpoint}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...this.getHeaders() },
