@@ -101,11 +101,11 @@ func (m *Module) handleCreate(w http.ResponseWriter, r *http.Request) {
 		err = m.tx.SendKeys("="+name+":", loginCommand[acc.Provider])
 	}
 	if err != nil {
-		// a create can fail after new-session made the session: it goes first, and the directory only once no session is left on it
-		if m.tx.HasSession(name) {
+		// a create can fail after new-session made the session: it goes first, and the directory only once tmux says no session is left
+		if !m.sessionGone(r.Context(), name) {
 			_ = m.tx.KillSession(name)
 		}
-		if m.tx.HasSession(name) {
+		if !m.sessionGone(r.Context(), name) {
 			log.Printf("[accounts] login session for %s/%s failed and is still there; the directory stays", acc.Provider, acc.ID)
 			writeError(w, http.StatusInternalServerError, "login_session_failed")
 			return
@@ -189,6 +189,20 @@ func (m *Module) handleDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	m.changed("{}")
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// sessionGone is true only when tmux listed its sessions and name is not among them (has-session cannot tell an error from none).
+func (m *Module) sessionGone(ctx context.Context, name string) bool {
+	list, err := m.tx.ListSessions(ctx)
+	if err != nil {
+		return false
+	}
+	for _, s := range list {
+		if s.Name == name {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *Module) sessionsUsing(ctx context.Context, acc accounts.Account) (int, error) {

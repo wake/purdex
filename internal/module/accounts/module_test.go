@@ -250,3 +250,18 @@ func TestDelete_UnreadableStoreIsNotNotFound(t *testing.T) {
 	assert.Equal(t, 500, rec.Code)
 	assert.JSONEq(t, `{"error":"list_failed"}`, rec.Body.String())
 }
+
+func TestCreate_UnreadableSessionListKeepsTheDirectory(t *testing.T) {
+	e := newEnv(t, nil)
+	e.ses.failAfter = true
+	e.tx.SetReadHook(func(_ context.Context, op tmux.ReadOp, _ string) error {
+		if op == tmux.ReadListSessions {
+			return fmt.Errorf("tmux did not answer")
+		}
+		return nil
+	})
+	rec := e.call("POST", "/api/accounts", `{"provider":"claude"}`, nil)
+	assert.Equal(t, 500, rec.Code)
+	entries, _ := os.ReadDir(filepath.Join(e.data, "accounts", "claude"))
+	assert.Len(t, entries, 1, "a session that may still be there keeps its directory")
+}
