@@ -19,6 +19,7 @@ import { useConversationViewGate } from '../hooks/useConversationViewGate'
 import { useLaunchPlanCandidate } from '../hooks/useLaunchPlanCandidate'
 import { ChatPane } from './deck/ChatPane'
 import { AskStrip } from './dock/AskStrip'
+import { RateLimitCard } from './RateLimitCard'
 import { QuestionDock } from './dock/QuestionDock'
 import { openAsks } from '../lib/conversations/asks'
 import { DeckPane } from './deck/DeckPane'
@@ -187,6 +188,7 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
         inert={!showTerminal}
       >
         <AskStrip open={showTerminal && readyDoc !== undefined && openAsks(readyDoc.approvals).length > 0} />
+        {showTerminal && <RateLimitCard hostId={hostId} sessionCode={sessionCode} sessionId={content.rebuild?.agent?.sessionId} tabId={tabId} paneId={pane.id} />}
         <TerminalView
           key={pane.id}
           wsUrl={`${wsBase}/ws/terminal/${encodeURIComponent(sessionCode)}`}
