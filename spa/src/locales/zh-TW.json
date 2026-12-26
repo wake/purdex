@@ -3103,6 +3103,11 @@
   "changes.review.error.cli_unauthenticated": "這台主機的 gh 還沒登入",
   "changes.review.error.rate_limited": "GitHub 暫時限流，稍後再試",
   "changes.review.error.unreadable": "讀不到 PR 狀態",
+  "changes.review.feedback.button": "送回 agent",
+  "changes.review.feedback.send": "送出",
+  "changes.review.feedback.cancel": "取消",
+  "changes.review.feedback.empty": "沒有失敗的 checks，也沒有未解決的留言",
+  "changes.review.feedback.ready": "預覽好了，共 {{n}} 則",
   "panel.changes": "變更",
   "chat.transcript": "聊天",
   "chat.progress": "正在：{{latest}}",
@@ -3561,5 +3566,14 @@
   "file_tree.truncated": "還有更多，沒有列出",
   "file_tree.retry": "重試",
   "file_tree.unsupported": "這台主機的 daemon 太舊，更新後才能用檔案樹",
-  "file_tree.panel_title": "檔案"
+  "file_tree.panel_title": "檔案",
+  "file_tree.new_file": "新增檔案",
+  "file_tree.new_folder": "新增資料夾",
+  "file_tree.name_exists": "已經有這個名稱",
+  "file_tree.invalid_name": "名稱不可用",
+  "file_tree.rename": "改名",
+  "file_tree.open_buffer_exists": "已經有開著的同名檔案",
+  "file_tree.copy_path": "複製路徑",
+  "file_tree.copy_relative_path": "複製相對路徑",
+  "file_tree.menu": "檔案操作"
 }

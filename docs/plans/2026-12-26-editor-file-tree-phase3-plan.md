@@ -112,6 +112,8 @@ PR 層：`pdx test spa-related -- <改到的來源檔> <十個守門檔>`、`pdx
 
 ## PR 3c：SPA 改動與監看（預估 600 行）
 
+拆兩張（每張程式＋測試 ≤800 行）：**3c1** 新增、改名、右鍵選單（3c-1、3c-2、3c-4；選單先放改名與複製兩項）；**3c2** 刪除與三道保護、監看（3c-3、3c-5；選單補「刪除」）。
+
 改：`fs-tree-api.ts`（create／rename／delete）、`FileTreePane.tsx`、`FileTreeRow.tsx`、新檔 `FileTreeContextMenu.tsx`（或沿用 `components/Menu.tsx`）、`lib/editor-watch.ts`、`file-tree-memory.ts`、語系檔。
 
 ### 3c-1 新增

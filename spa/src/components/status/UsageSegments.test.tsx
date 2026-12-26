@@ -265,6 +265,21 @@ describe('the host daemon\'s quota', () => {
     expect(screen.queryByTestId('status-seg-usage-five-hour')).toBeNull()
   })
 
+  it('the Claude tag is the account of this terminal session; without one, the host\'s selected account', async () => {
+    const readings = [claude({ account_id: 'a1', windows: [win('5h', 10, NOW + 60_000)] }), claude({ account_id: 'a2', selected: true, windows: [win('5h', 40, NOW + 60_000)] }),
+      claude({ account_id: 'a3', windows: [win('5h', 70, NOW + 60_000)] }), codex()]
+    useNexHostStore.setState({ byHost: { h1: { daemonCapabilities: ['quota.v1'] } } } as never)
+    hostFetch.mockImplementation(async () => new Response(JSON.stringify({ readings, sessions: { 'cc-1': 'a3' } })) as never)
+    seed(payload({ session_id: 'cc-1' }))
+    render(<CcUsageSegments hostId="h1" sessionCode="s1" />)
+    await act(async () => {})
+    expect(text(tag('claude'))).toMatch(/^30%/)
+    cleanup()
+    render(<HostQuotaSegments hostId="h1" />)
+    await act(async () => {})
+    expect(text(tag('claude'))).toMatch(/^60%/)
+  })
+
   it.each([[69, 'ok'], [70, 'warn'], [89, 'warn'], [90, 'danger']])('a tag at %i%% used is %s', async (used, tone) => {
     await daemon([claude({ windows: [win('5h', used, NOW + 60_000)] }), codex()])
     render(<HostQuotaSegments hostId="h1" />)

@@ -3103,6 +3103,11 @@
   "changes.review.error.cli_unauthenticated": "gh is not signed in on this host",
   "changes.review.error.rate_limited": "GitHub is rate limiting, try again later",
   "changes.review.error.unreadable": "Could not read the PR status",
+  "changes.review.feedback.button": "Send back to agent",
+  "changes.review.feedback.send": "Send",
+  "changes.review.feedback.cancel": "Cancel",
+  "changes.review.feedback.empty": "No failed checks and no unresolved comments",
+  "changes.review.feedback.ready": "Preview ready: {{n}} to send",
   "panel.changes": "Changes",
   "chat.transcript": "Chat",
   "chat.progress": "Now: {{latest}}",
@@ -3561,5 +3566,14 @@
   "file_tree.truncated": "More entries exist but are not listed",
   "file_tree.retry": "Retry",
   "file_tree.unsupported": "This host's daemon is too old. Update it to use the file tree.",
-  "file_tree.panel_title": "Files"
+  "file_tree.panel_title": "Files",
+  "file_tree.new_file": "New file",
+  "file_tree.new_folder": "New folder",
+  "file_tree.name_exists": "That name already exists",
+  "file_tree.invalid_name": "Invalid name",
+  "file_tree.rename": "Rename",
+  "file_tree.open_buffer_exists": "A file with that name is already open",
+  "file_tree.copy_path": "Copy path",
+  "file_tree.copy_relative_path": "Copy relative path",
+  "file_tree.menu": "File actions"
 }

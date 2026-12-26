@@ -3,6 +3,7 @@
 // (default keepAliveCount 0) and `detachPane` gives the moved pane a new pane id, so neither the component's state nor
 // the pane id can hold it; `treeId` rides along inside the content. Memory only: a reload starts at the root.
 import type { TreeEntry } from './fs-tree-api'
+import { isPathUnder, remapPathUnder } from './path-remap'
 
 export interface TreeLevel {
   entries: TreeEntry[]
@@ -27,6 +28,10 @@ export interface TreeMemory {
   listedHidden: boolean
   /** The newest listing request per level: an older one that comes back later is dropped. */
   loads: Map<string, number>
+  /** A new-file / new-folder row being typed; kept here so it survives a tab switch. */
+  /** The entry whose name is being edited in place. */
+  renaming: { path: string; name: string; error?: string } | null
+  draft: { parent: string; kind: 'file' | 'dir'; name: string; error?: string } | null
 }
 
 /** host + tmux session code, the same shape as `useSessionViewStore`'s `sessionBinding`; not imported from there because
@@ -50,7 +55,7 @@ export function getTreeMemory(treeId: string): TreeMemory | undefined {
 export function updateTreeMemory(treeId: string, change: (m: TreeMemory) => void, notify = true): TreeMemory {
   let m = memories.get(treeId)
   if (!m) {
-    m = { binding: '', rootAbs: null, expanded: new Set(), children: new Map(), scrollTop: 0, selected: null, listedHidden: false, loads: new Map() }
+    m = { binding: '', rootAbs: null, expanded: new Set(), children: new Map(), scrollTop: 0, selected: null, listedHidden: false, loads: new Map(), draft: null, renaming: null }
     memories.set(treeId, m)
   }
   change(m)
@@ -78,4 +83,14 @@ export const getTreeMemoryVersion = () => version
 export function clearAllTreeMemory(): void {
   memories.clear()
   emit()
+}
+
+/** After a rename on disk: what the tree remembers about `from` and everything under it moves to `to`. */
+export function renamePathUnder(m: TreeMemory, from: string, to: string): void {
+  const swap = (p: string) => (isPathUnder(p, from) ? remapPathUnder(p, from, to) : p)
+  m.expanded = new Set([...m.expanded].map(swap))
+  m.children = new Map([...m.children].map(([p, lv]) => [swap(p), lv]))
+  if (m.selected !== null) m.selected = swap(m.selected)
+  // a listing on its way for the old path must not be written back after the rename
+  for (const p of [...m.loads.keys()]) if (isPathUnder(p, from)) m.loads.delete(p)
 }

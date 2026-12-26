@@ -24,6 +24,23 @@ export class TreeUnsupportedError extends Error {
   }
 }
 
+function treeDaemon(hostId: string): DaemonBackend {
+  const state = useHostStore.getState()
+  if (!state.hosts[hostId]) throw new Error(`Host ${hostId} is no longer configured`)
+  return new DaemonBackend(state.getDaemonBase(hostId), () => state.getAuthHeaders(hostId))
+}
+
+/** Create a file or folder at a relative path; resolves to the created path. A 409 (`fsCode: 'exists'`) means the name is taken. */
+export async function treeCreate(hostId: string, sessionCode: string, req: { path: string; kind: 'file' | 'dir' }): Promise<string> {
+  const res = await treeDaemon(hostId).post('/api/fs/tree/create', { root: { kind: 'session-cwd', sessionCode }, ...req })
+  return (await res.json() as { path: string }).path
+}
+
+/** Rename without overwriting; a 409 (`fsCode: 'exists'`) means the target is taken. */
+export async function treeRename(hostId: string, sessionCode: string, req: { from: string; to: string }): Promise<void> {
+  await treeDaemon(hostId).post('/api/fs/tree/rename', { root: { kind: 'session-cwd', sessionCode }, ...req })
+}
+
 /** `path` is relative to the session's root; `""` is the root. */
 export async function treeList(
   hostId: string,

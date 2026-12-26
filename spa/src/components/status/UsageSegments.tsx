@@ -12,7 +12,7 @@ import { PROVIDER_AGENT, PROVIDER_NAME, quotaWindowTitle, stateText, windowTitle
 import { useAgentStore } from '../../stores/useAgentStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { useUISettingsStore } from '../../stores/useUISettingsStore'
-import { useHostQuota } from '../../hooks/useHostQuota'
+import { peekHostQuotaSessions, useHostQuota } from '../../hooks/useHostQuota'
 import { getAgentIcon } from '../../lib/agent-icons'
 import { byProvider, viewOf, tightest, type QuotaReading } from '../../lib/quota/quota'
 import { formatHandoffTime } from '../../lib/relay/handoff-time'
@@ -117,10 +117,13 @@ function QuotaTag({ reading, now, keep }: { reading: QuotaReading; now: number; 
   )
 }
 
-/** The providers worth a segment, see `byProvider`. */
-function useShownQuota(hostId: string): QuotaReading[] {
+/** The providers worth a segment, see `byProvider`; Claude's is the account of the terminal session `sessionCode` runs, when known. */
+function useShownQuota(hostId: string, sessionCode?: string | null): QuotaReading[] {
   const readings = useHostQuota(hostId)
-  return useMemo(() => byProvider(readings ?? []), [readings])
+  const raw = useAgentStore((s) => (sessionCode ? s.ccStatus[`${hostId}:${sessionCode}`]?.raw : undefined))
+  const claudeSession = typeof raw?.session_id === 'string' ? raw.session_id : ''
+  // the sessions come with the readings, so a new answer is a new `readings`
+  return useMemo(() => byProvider(readings ?? [], peekHostQuotaSessions(hostId)[claudeSession]), [readings, hostId, claudeSession])
 }
 
 /** The limits as one button: it opens the list of every account on every connected host. Looks as the bare segments did. */
@@ -150,9 +153,9 @@ function QuotaButton({ className, children }: { className: string; children: Rea
  * The limits of one host. The host daemon's readings when it has any: Claude alone as the 5h / weekly ring pair, two providers or
  * more as one tag each. Without them (an older daemon, nothing read yet) `fallback`, the statusLine's own 5h / 7d.
  */
-function QuotaSegments({ hostId, fallback, keep }: { hostId: string; fallback: { fiveHour: UsageWindow | null; sevenDay: UsageWindow | null } | null; keep: boolean }) {
+function QuotaSegments({ hostId, sessionCode, fallback, keep }: { hostId: string; sessionCode?: string | null; fallback: { fiveHour: UsageWindow | null; sevenDay: UsageWindow | null } | null; keep: boolean }) {
   const t = useI18nStore((s) => s.t)
-  const shown = useShownQuota(hostId)
+  const shown = useShownQuota(hostId, sessionCode)
   const tick = useNowEvery()
   const clock = useResetClock(shown.flatMap((r) => r.windows.map((w) => viewOf(w, 0))))
   const now = Math.max(tick, clock)
@@ -195,7 +198,7 @@ export function CcUsageSegments({ hostId, sessionCode, keep = false }: { hostId:
           className={keep ? '' : 'max-[600px]:hidden'}
         />
       )}
-      <QuotaSegments hostId={hostId} fallback={usage && { fiveHour: usage.fiveHour, sevenDay: usage.sevenDay }} keep={keep} />
+      <QuotaSegments hostId={hostId} sessionCode={sessionCode} fallback={usage && { fiveHour: usage.fiveHour, sevenDay: usage.sevenDay }} keep={keep} />
     </div>
   )
 }
