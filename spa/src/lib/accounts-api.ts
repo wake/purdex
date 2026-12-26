@@ -11,6 +11,8 @@ export interface Account {
   selected: boolean
 }
 
+type Body = { error?: unknown; sessions?: unknown; accounts?: Account[]; account?: Account; session?: { code?: unknown } } | null
+
 export type ApiError = { kind: 'error'; status: number; code: string; sessions?: number }
 
 const CODES = new Set([
@@ -18,20 +20,20 @@ const CODES = new Set([
   'not_found', 'not_logged_in', 'select_failed', 'default_account', 'in_use', 'busy', 'sessions_unreadable', 'remove_failed',
 ])
 
-async function call(hostId: string, path: string, init?: RequestInit): Promise<{ ok: true; body: any } | ApiError> {
+async function call(hostId: string, path: string, init?: RequestInit): Promise<{ ok: true; body: Body } | ApiError> {
   let res: Response
   try {
     res = init ? await hostFetch(hostId, path, init) : await hostFetch(hostId, path)
   } catch {
     return { kind: 'error', status: 0, code: 'unknown' }
   }
-  let body: any = null
+  let body: Body = null
   try { body = await res.json() } catch { /* 204, or not JSON */ }
   if (res.ok) return { ok: true, body }
-  const raw = body && typeof body.error === 'string' ? body.error : ''
+  const raw = typeof body?.error === 'string' ? body.error : ''
   const code = CODES.has(raw) ? raw : 'unknown'
   const err: ApiError = { kind: 'error', status: res.status, code }
-  if (code === 'in_use' && typeof body.sessions === 'number') err.sessions = body.sessions
+  if (code === 'in_use' && typeof body?.sessions === 'number') err.sessions = body.sessions
   return err
 }
 
@@ -43,14 +45,15 @@ const send = (method: string, body?: unknown): RequestInit => ({
 export async function listAccounts(hostId: string): Promise<{ kind: 'ok'; accounts: Account[] } | ApiError> {
   const r = await call(hostId, '/api/accounts')
   if ('kind' in r) return r
-  return Array.isArray(r.body?.accounts) ? { kind: 'ok', accounts: r.body.accounts } : { kind: 'error', status: 200, code: 'unknown' }
+  const list = r.body?.accounts
+  return Array.isArray(list) ? { kind: 'ok', accounts: list } : { kind: 'error', status: 200, code: 'unknown' }
 }
 
 export async function createAccount(hostId: string, provider: string): Promise<{ kind: 'ok'; account: Account; code: string } | ApiError> {
   const r = await call(hostId, '/api/accounts', send('POST', { provider }))
   if ('kind' in r) return r
   const code = r.body?.session?.code
-  return typeof code === 'string' ? { kind: 'ok', account: r.body.account, code } : { kind: 'error', status: 201, code: 'unknown' }
+  return typeof code === 'string' ? { kind: 'ok', account: r.body!.account!, code } : { kind: 'error', status: 201, code: 'unknown' }
 }
 
 export async function selectAccount(hostId: string, provider: string, id: string): Promise<{ kind: 'ok' } | ApiError> {
