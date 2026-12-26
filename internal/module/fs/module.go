@@ -51,6 +51,10 @@ func (m *FsModule) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/fs/rename", m.handleRename)
 	mux.HandleFunc("POST /api/fs/search", m.handleSearch)
 	mux.HandleFunc("POST /api/fs/watch", m.handleWatch)
+	mux.HandleFunc("POST /api/fs/tree/list", m.handleTreeList)
+	mux.HandleFunc("POST /api/fs/tree/create", m.handleTreeCreate)
+	mux.HandleFunc("POST /api/fs/tree/rename", m.handleTreeRename)
+	mux.HandleFunc("POST /api/fs/tree/delete", m.handleTreeDelete)
 }
 
 func (m *FsModule) Start(ctx context.Context) error {
