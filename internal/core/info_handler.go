@@ -148,6 +148,9 @@ func (c *Core) capabilityList() []string {
 	}
 	if c.moduleReady("accounts") {
 		out = append(out, "accounts.v1") // GET /api/accounts, POST /api/accounts, PUT /api/accounts/selection, DELETE /api/accounts/{provider}/{id} and the accounts.changed notice (value {} or {"duplicate_of"}): the extra Claude and Codex logins of this host (admin token only; a device token gets 403); only while the accounts module runs
+		if c.moduleFlag("accounts", "conversations") {
+			out = append(out, "accounts.session.v1") // POST /api/sessions also takes account "<provider>/<id>" (admin token only, 403 admin only otherwise; 409 account not available) and conversation (a session id, starts on the account it last ran under; followed for the admin token only, ignored for any other), and GET /api/accounts/conversation/{session_id} {provider,id} (admin token only; 404 not_found); only while the accounts module runs with its conversation records open
+		}
 	}
 	if c.moduleReady("quota") {
 		out = append(out, "quota.v1") // GET /api/quota {readings:[...]} (admin token only; a device token gets 403) and the quota.changed notice (value {}, no readings): the usage windows of the accounts logged in on this host (Claude, Codex, Grok, Gemini); only while the quota module runs

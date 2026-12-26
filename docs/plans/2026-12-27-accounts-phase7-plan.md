@@ -55,7 +55,7 @@
     - 只收管理權杖，手機的 device 權杖帶了就回 403 `admin only`。檢查方式照 5b1 的 `admin()`：`devices.PrincipalFrom`、`devices.IsAdmin`。
     - 不是已登入的帳號時回 409 `account not available`，不建任何東西。
     - 沒有帳號服務（帳號模組沒起來）時，也是 409。
-  - `conversation`：對話的 session id。任何可以建 session 的權杖都能帶，因為它只會還原成原本的帳號，不給人挑。
+  - `conversation`：對話的 session id。只有管理權杖帶的才算數；手機的 device 權杖帶了不回錯，直接忽略，照選取的帳號建，跟舊 client 一樣（攻擊方 review：對話 id 也等於指定了一個帳號）。
   - 兩個都帶時，以 `account` 為準。兩個都沒帶，照原本的做法（用選取的帳號）。
   - handler 算好 env 之後，呼叫既有的 `m.createSession(ctx, name, cwd, nil, env, true)`。
 - 新路由 `GET /api/accounts/conversation/{session_id}`，只收管理權杖：
@@ -139,7 +139,7 @@
 - **重置時間**：有讀數時顯示，沒有就不顯示。
 - 截圖（假帳號）放進 PR 說明，跟第 6 期一樣。
 
-## 要 lead 決定的兩點（都會改 spec 的字，plan review #9、#11）
+## lead 已定的兩點（2026-12-27，都照下面的建議；spec §6.2 已改，見 7a2）
 
 1. 「復原用原本的帳號」的範圍。spec §6.2 寫的是「從已結束的對話復原時」。我建議套用到所有「重建並 resume」的情況：分頁的 session 被關掉、tmux 重啟之後重建，也算接著同一個對話。另一個選項是只套用到從已結束的對話清單打開的分頁（`terminated.reason === 'conversation-ended'`），其他的重建照目前選的帳號。
    - 建議的理由：兩者都是接著同一個對話；而 §6.2 也說，已經開著的 session 不跟著選取改帳號。
