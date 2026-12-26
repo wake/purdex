@@ -41,11 +41,11 @@ beforeEach(() => {
 const names = () => screen.queryAllByTestId('file-tree-row').map((r) => r.getAttribute('data-path'))
 
 describe('FileTreePane', () => {
-  it('the magnifier opens quick open for this session', async () => {
+  it('the magnifier opens content search for this session', async () => {
     treeList.mockResolvedValue(listing([]))
     mount()
-    fireEvent.click(screen.getByLabelText('Search files'))
-    expect(useQuickOpenStore.getState().target).toEqual({ hostId: 'h1', sessionCode: 's1', sourceWorkspaceId: 'ws1', mode: 'files' })
+    fireEvent.click(screen.getByLabelText('Search file contents'))
+    expect(useQuickOpenStore.getState().target).toEqual({ hostId: 'h1', sessionCode: 's1', sourceWorkspaceId: 'ws1', mode: 'content' })
     useQuickOpenStore.getState().close()
   })
 
