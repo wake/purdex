@@ -315,6 +315,7 @@ describe('sending the PR feedback back', () => {
     press()
     await waitFor(() => expect(readReview(KEY)?.feedback?.taken).toBe(1))
     expect(pres().map((p) => p.className.includes('opacity-50'))).toEqual(shown.map((_, i) => i === 0))
+    expect(screen.getByRole('status').textContent).toBe(t('changes.review.feedback.ready', { n: shown.length - 1 })) // what is left to send
     sendFeedback.mockResolvedValueOnce(shown.length - 1)
     press()
     expect(sendFeedback).toHaveBeenLastCalledWith({ paneKey: 'p', hostId: 'h', sessionId: 's', texts: shown.slice(1) })

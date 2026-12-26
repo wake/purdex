@@ -96,12 +96,12 @@ export function ReviewLine({ memoryKey, at, target }: { memoryKey: string; at: s
         </ul>
       )}
       {/* There from the press on, so that a screen reader reads the answer out when it is in: the error, that there is nothing, or how
-          many messages. The messages themselves are other people's words and are not read out unasked. */}
+          many messages are left to send. The messages themselves are other people's words and are not read out unasked. */}
       {fb && (
         <div role="status" className="pl-[22px] text-xs text-text-muted">
           {!fb.loading && (fb.error !== undefined ? <div className="pt-1">{t(`changes.review.error.${errorKey ?? 'unreadable'}`)}</div>
             : messages.length === 0 ? <div className="pt-1">{t('changes.review.feedback.empty')}</div>
-              : <span className="sr-only">{t('changes.review.feedback.ready', { n: messages.length })}</span>)}
+              : <span className="sr-only">{t('changes.review.feedback.ready', { n: messages.length - taken })}</span>)}
         </div>
       )}
       {fb && !fb.loading && (
