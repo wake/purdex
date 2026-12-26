@@ -140,7 +140,7 @@ func TestRelayBegin_Refusals(t *testing.T) {
 	check("not self", notSelf, http.StatusBadRequest, team.ErrBadRequest)
 	f.switches.set(hostconfig.RelaySwitches{SelfSolo: false, SelfLead: true, MemberAuto: true})
 	check("switch off", beginReq("sid-1"), http.StatusConflict, team.ErrSelfRelayOff)
-	f.switches.set(hostconfig.DefaultRelaySwitches)
+	f.switches.set(fakeAllOn)
 	if code, _ := f.do(http.MethodPost, "/api/relay/self", team.RelaySelfRequest{SessionID: "sid-1", Action: "off"}); code != http.StatusOK {
 		t.Fatalf("self off: %d", code)
 	}
@@ -220,7 +220,7 @@ func TestRelayHelloAndSelf(t *testing.T) {
 	if r := self("on"); r.SelfRelay != "off" || r.HostSwitch {
 		t.Fatalf("on under a host switch that is off = %+v (a session switch only narrows)", r)
 	}
-	f.switches.set(hostconfig.DefaultRelaySwitches)
+	f.switches.set(fakeAllOn)
 	if r := self("status"); r.SelfRelay != "on" {
 		t.Fatalf("after on + switch restored = %+v", r)
 	}

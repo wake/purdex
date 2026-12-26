@@ -52,7 +52,7 @@ func TestRelayHello_MemberAnswersSelfRelayOff(t *testing.T) {
 			t.Fatalf("member hello under %+v: %d %s, want role member, self_relay off", sw, code, body)
 		}
 	}
-	f.switches.set(hostconfig.DefaultRelaySwitches)
+	f.switches.set(fakeAllOn)
 	if code, h, body := f.hello("sid-2"); code != http.StatusOK || h.Role != "lead" || h.SelfRelay != "on" {
 		t.Fatalf("the team's lead: %d %s, want role lead, on", code, body)
 	}
@@ -83,7 +83,7 @@ func TestRelayBegin_MemberIsRefused(t *testing.T) {
 	}
 	// The team's lead may still self-relay (self_lead on): its op gets the
 	// first ids, so the refusals minted none.
-	f.switches.set(hostconfig.DefaultRelaySwitches)
+	f.switches.set(fakeAllOn)
 	if out := f.begin("sid-2"); out.Op.ID != rid(1) || out.RequestID != rid(2) {
 		t.Fatalf("lead begin = %+v, want op %s request %s", out, rid(1), rid(2))
 	}
