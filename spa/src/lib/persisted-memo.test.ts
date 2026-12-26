@@ -98,7 +98,7 @@ describe('persistedMemo', () => {
     it('an event for another name does not touch the cache', () => {
       const m = persistedMemo('a', isString)
       m.set('k', 'a')
-      localStorage.removeItem('a:k'); ev('a-b:k'); ev('other')
+      localStorage.removeItem('a:k'); ev('a-b:k'); ev('other'); ev('b:k')
       expect(m.get('k')).toBe('a')
     })
 
