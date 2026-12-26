@@ -43,18 +43,18 @@ func (m *Module) session() creator {
 	return c
 }
 
-// find is the account's current entry.
-func (m *Module) find(provider, id string) (accounts.Account, bool) {
+// find is the account's current entry; an error is a store that cannot be read, not a missing account.
+func (m *Module) find(provider, id string) (accounts.Account, bool, error) {
 	list, err := m.store.List()
 	if err != nil {
-		return accounts.Account{}, false
+		return accounts.Account{}, false, err
 	}
 	for _, a := range list {
 		if a.Provider == provider && a.ID == id {
-			return a, true
+			return a, true, nil
 		}
 	}
-	return accounts.Account{}, false
+	return accounts.Account{}, false, nil
 }
 
 func (m *Module) handleList(w http.ResponseWriter, r *http.Request) {
@@ -99,11 +99,17 @@ func (m *Module) handleCreate(w http.ResponseWriter, r *http.Request) {
 	info, err := cr.CreateSessionEnv(name, m.home, m.store.EnvFor(acc.Provider, acc.ID))
 	if err == nil {
 		err = m.tx.SendKeys("="+name+":", loginCommand[acc.Provider])
-		if err != nil {
-			_ = m.tx.KillSession(name)
-		}
 	}
 	if err != nil {
+		// a create can fail after new-session made the session: it goes first, and the directory only once no session is left on it
+		if m.tx.HasSession(name) {
+			_ = m.tx.KillSession(name)
+		}
+		if m.tx.HasSession(name) {
+			log.Printf("[accounts] login session for %s/%s failed and is still there; the directory stays", acc.Provider, acc.ID)
+			writeError(w, http.StatusInternalServerError, "login_session_failed")
+			return
+		}
 		_ = m.store.Remove(acc.Provider, acc.ID)
 		log.Printf("[accounts] login session for %s/%s failed", acc.Provider, acc.ID)
 		writeError(w, http.StatusInternalServerError, "login_session_failed")
@@ -159,7 +165,11 @@ func (m *Module) handleDelete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "default_account")
 		return
 	}
-	acc, ok := m.find(provider, id)
+	acc, ok, err := m.find(provider, id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "list_failed")
+		return
+	}
 	if !ok {
 		writeError(w, http.StatusNotFound, "not_found")
 		return

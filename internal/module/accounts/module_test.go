@@ -30,9 +30,10 @@ const (
 
 // fakeSessions stands in for the session module over the fake tmux: it makes the session with the env it is given.
 type fakeSessions struct {
-	tx      *tmux.FakeExecutor
-	mu      sync.Mutex
-	failNew bool
+	tx        *tmux.FakeExecutor
+	mu        sync.Mutex
+	failNew   bool
+	failAfter bool // the session is made, then the create reports an error (a later step of it failed)
 }
 
 func (f *fakeSessions) CreateSessionEnv(name, cwd string, env []string) (*session.SessionInfo, error) {
@@ -41,6 +42,9 @@ func (f *fakeSessions) CreateSessionEnv(name, cwd string, env []string) (*sessio
 	}
 	if err := f.tx.NewSessionContext(context.Background(), name, cwd, env...); err != nil {
 		return nil, err
+	}
+	if f.failAfter {
+		return nil, fmt.Errorf("meta write failed")
 	}
 	list, _ := f.tx.ListSessions(context.Background())
 	for _, s := range list {
@@ -222,4 +226,27 @@ func TestInitFailureMeansNoRoutes(t *testing.T) {
 	m.RegisterRoutes(mux)
 	_, pattern := mux.Handler(httptest.NewRequest("GET", "/api/accounts", nil))
 	assert.Empty(t, pattern)
+}
+
+func TestCreate_SessionMadeThenFailedIsKilledBeforeTheDirectoryGoes(t *testing.T) {
+	e := newEnv(t, nil)
+	e.ses.failAfter = true
+	rec := e.call("POST", "/api/accounts", `{"provider":"claude"}`, nil)
+	assert.Equal(t, 500, rec.Code)
+	list, _ := e.tx.ListSessions(context.Background())
+	assert.Empty(t, list, "no login session is left behind")
+	entries, _ := os.ReadDir(filepath.Join(e.data, "accounts", "claude"))
+	assert.Empty(t, entries)
+}
+
+func TestDelete_UnreadableStoreIsNotNotFound(t *testing.T) {
+	e := newEnv(t, nil)
+	id, _ := create(t, e, "claude")
+	e.tx.KillSession("login-claude-" + id)
+	dir := filepath.Join(e.data, "accounts", "claude")
+	require.NoError(t, os.Chmod(dir, 0o000))
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	rec := e.call("DELETE", "/api/accounts/claude/"+id, "", nil)
+	assert.Equal(t, 500, rec.Code)
+	assert.JSONEq(t, `{"error":"list_failed"}`, rec.Body.String())
 }
