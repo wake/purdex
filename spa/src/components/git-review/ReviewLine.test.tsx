@@ -316,11 +316,12 @@ describe('sending the PR feedback back', () => {
     await waitFor(() => expect(document.querySelector('pre')).toBeNull())
   })
 
-  it('cancel is off while a send is running', async () => {
+  it('while a send is running cancel is off, and the send button says it is busy', async () => {
     const v = await open()
     sendState.sending = true
     v.rerender(<ReviewLine memoryKey={KEY} at="b" target={{ paneKey: 'p', hostId: 'h', sessionId: 's', canSend: true }} />)
     expect(screen.getByRole('button', { name: t('changes.review.feedback.cancel') })).toBeDisabled()
+    expect(screen.getByRole('button', { name: t('changes.review.feedback.send') })).toHaveAttribute('aria-busy', 'true')
   })
 
   it('cancel closes it and sends nothing', async () => {

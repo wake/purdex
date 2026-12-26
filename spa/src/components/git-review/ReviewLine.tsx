@@ -106,7 +106,7 @@ export function ReviewLine({ memoryKey, at, target }: { memoryKey: string; at: s
           )}
           <div className="flex gap-2">
             {messages.length > 0 && (
-              <button type="button" disabled={off} onClick={send} className="cursor-pointer rounded bg-accent px-2 py-0.5 text-white disabled:cursor-default disabled:opacity-50">{t('changes.review.feedback.send')}</button>
+              <button type="button" disabled={off} aria-busy={sending} onClick={send} className="cursor-pointer rounded bg-accent px-2 py-0.5 text-white disabled:cursor-default disabled:opacity-50">{t('changes.review.feedback.send')}</button>
             )}
             <button type="button" disabled={sending} onClick={() => closeFeedback(memoryKey)} className="cursor-pointer text-text-muted hover:text-text-primary disabled:cursor-default disabled:opacity-50 disabled:hover:text-text-muted">{t('changes.review.feedback.cancel')}</button>
           </div>
