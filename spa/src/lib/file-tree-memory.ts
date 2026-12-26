@@ -27,6 +27,8 @@ export interface TreeMemory {
   listedHidden: boolean
   /** The newest listing request per level: an older one that comes back later is dropped. */
   loads: Map<string, number>
+  /** A new-file / new-folder row being typed; kept here so it survives a tab switch. */
+  draft: { parent: string; kind: 'file' | 'dir'; name: string; error?: string } | null
 }
 
 /** host + tmux session code, the same shape as `useSessionViewStore`'s `sessionBinding`; not imported from there because
@@ -50,7 +52,7 @@ export function getTreeMemory(treeId: string): TreeMemory | undefined {
 export function updateTreeMemory(treeId: string, change: (m: TreeMemory) => void, notify = true): TreeMemory {
   let m = memories.get(treeId)
   if (!m) {
-    m = { binding: '', rootAbs: null, expanded: new Set(), children: new Map(), scrollTop: 0, selected: null, listedHidden: false, loads: new Map() }
+    m = { binding: '', rootAbs: null, expanded: new Set(), children: new Map(), scrollTop: 0, selected: null, listedHidden: false, loads: new Map(), draft: null }
     memories.set(treeId, m)
   }
   change(m)

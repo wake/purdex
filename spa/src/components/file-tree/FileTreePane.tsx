@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { Eye, EyeSlash } from '@phosphor-icons/react'
-import { treeList, TreeUnsupportedError } from '../../lib/fs-tree-api'
+import { Eye, EyeSlash, FilePlus, FolderPlus } from '@phosphor-icons/react'
+import { treeList, treeCreate, TreeUnsupportedError } from '../../lib/fs-tree-api'
 import { sortEntries } from '../../lib/file-tree-sort'
 import {
-  treeBinding, forgetTreeMemory, getTreeMemory, treeMemoryBelongs, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, type TreeLevel,
+  treeBinding, forgetTreeMemory, getTreeMemory, treeMemoryBelongs, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, type TreeLevel, type TreeMemory,
 } from '../../lib/file-tree-memory'
 import { openFileAsBufferDirect } from '../../lib/register-modules/file-open-bootstrap'
 import { basename, join } from '../../lib/storage-paths'
@@ -13,8 +13,11 @@ import { useI18nStore } from '../../stores/useI18nStore'
 import { resolveWorkspaceId } from '../../lib/resolve-pane-workspace'
 import { FILE_TREE_ROW_HEIGHT, FileTreeRow, type FileTreeRowData } from './FileTreeRow'
 
+type TreeMemoryDraft = TreeMemory['draft']
 type EntryRow = Extract<FileTreeRowData, { kind: 'entry' }>
 
+const dirOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf('/'), 0))
+const invalidName = (name: string) => name.trim() === '' || name.includes('/') || name === '.' || name === '..'
 const childPath = (dir: string, name: string) => (dir ? `${dir}/${name}` : name)
 
 /** Listing requests are numbered across all trees, so a request from before a reset can never match a newer one. */
@@ -88,6 +91,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
       const level = mem?.children.get(dir)
       if (!level) return
       if (level.error) out.push({ kind: 'error', path: dir, depth, message: level.error })
+      if (mem?.draft?.parent === dir) out.push({ kind: 'draft', path: `${dir}\0draft`, depth, isDir: mem.draft.kind === 'dir' })
       for (const en of level.entries) {
         const path = childPath(dir, en.name)
         out.push({ kind: 'entry', path, name: en.name, isDir: en.isDir, depth, size: en.size })
@@ -121,7 +125,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
 
   const select = (path: string) => updateTreeMemory(treeId, (m) => { m.selected = path })
 
-  const open = (row: EntryRow) => {
+  const open = (row: Pick<EntryRow, 'name' | 'path' | 'size'>) => {
     const rootAbs = getTreeMemory(treeId)?.rootAbs
     const workspaceId = resolveWorkspaceId(paneId)
     if (!rootAbs || !workspaceId) return
@@ -131,6 +135,32 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
       { type: 'daemon', hostId },
       { hostId, cwd: rootAbs, sourceWorkspaceId: workspaceId, sessionCode },
     )
+  }
+
+  const setDraft = (change: (d: NonNullable<TreeMemoryDraft>) => void) =>
+    updateTreeMemory(treeId, (m) => { if (m.draft) change(m.draft) })
+
+  const startDraft = (kind: 'file' | 'dir') => {
+    const sel = rows.find((r): r is EntryRow => r.kind === 'entry' && r.path === mem?.selected)
+    const parent = !sel ? '' : sel.isDir ? sel.path : dirOf(sel.path)
+    updateTreeMemory(treeId, (m) => { if (parent) m.expanded.add(parent); m.draft = { parent, kind, name: '' } })
+    if (parent && !getTreeMemory(treeId)?.children.has(parent)) void load(parent)
+  }
+
+  const submitDraft = async (name: string) => {
+    const d = getTreeMemory(treeId)?.draft
+    if (!d) return
+    if (invalidName(name)) return setDraft((x) => { x.error = t('file_tree.invalid_name') })
+    const path = childPath(d.parent, name)
+    try {
+      await treeCreate(hostId, sessionCode, { path, kind: d.kind })
+    } catch (e) {
+      const msg = (e as { status?: number }).status === 409 ? t('file_tree.name_exists') : e instanceof Error ? e.message : String(e)
+      return setDraft((x) => { x.error = msg })
+    }
+    updateTreeMemory(treeId, (m) => { m.draft = null; m.selected = path })
+    await load(d.parent)
+    if (d.kind === 'file') open({ name, path, size: 0 })
   }
 
   const activate = (row: EntryRow) => {
@@ -170,6 +200,19 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
     <div className="h-full flex flex-col bg-surface-primary">
       <div className="shrink-0 flex items-center gap-2 px-2 h-8 border-b border-border-subtle text-xs text-text-primary">
         <span className="truncate flex-1 font-medium">{rootName}</span>
+        {([['file', FilePlus, 'file_tree.new_file'], ['dir', FolderPlus, 'file_tree.new_folder']] as const).map(([kind, Icon, key]) => (
+          <button
+            key={kind}
+            type="button"
+            aria-label={t(key)}
+            title={t(key)}
+            disabled={!mem?.rootAbs}
+            onClick={() => startDraft(kind)}
+            className="p-1 rounded text-text-muted hover:text-text-primary hover:bg-surface-hover disabled:opacity-40"
+          >
+            <Icon size={14} />
+          </button>
+        ))}
         <button
           type="button"
           aria-label={hiddenLabel}
@@ -204,6 +247,14 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
                     row={row}
                     selected={row.kind === 'entry' && mem?.selected === row.path}
                     expanded={row.kind === 'entry' && !!mem?.expanded.has(row.path)}
+                    edit={row.kind === 'draft' && mem?.draft ? {
+                      initial: mem.draft.name,
+                      error: mem.draft.error,
+                      blurCancels: 'empty',
+                      onChange: (v) => updateTreeMemory(treeId, (m) => { if (m.draft) { m.draft.name = v; m.draft.error = undefined } }, false),
+                      onSubmit: (v) => void submitDraft(v),
+                      onCancel: () => updateTreeMemory(treeId, (m) => { m.draft = null }),
+                    } : undefined}
                     onActivate={activate}
                     onRetry={(p) => void load(p)}
                   />
