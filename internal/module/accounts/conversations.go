@@ -26,7 +26,8 @@ type convRow struct{ sessionID, provider, id string }
 // reports it waits on nothing, and the one writer goroutine takes the batch from the pending map.
 type conversations struct {
 	mu      sync.Mutex
-	written map[string]convRow // what is on disk
+	written map[string]convRow // what is on disk, as far as the cache knows: cleared when it reaches the limit (see flush)
+	closing bool               // close has begun: a note now would sit in a queue nobody writes
 	pending map[string]convRow // the newest not yet written, one per conversation
 	kick    chan struct{}
 	stop    chan struct{}
@@ -83,6 +84,10 @@ func (c *conversations) loop() {
 // note queues one conversation's account; it is cheap when nothing changed.
 func (c *conversations) note(r convRow) {
 	c.mu.Lock()
+	if c.closing {
+		c.mu.Unlock()
+		return
+	}
 	// While a record is queued the disk may be about to change under us, so only an empty queue lets "same as written" stop here.
 	if _, queued := c.pending[r.sessionID]; !queued && c.written[r.sessionID] == r {
 		c.mu.Unlock()
@@ -116,6 +121,11 @@ func (c *conversations) flush() {
 		if c.pending[r.sessionID] == r {
 			delete(c.pending, r.sessionID)
 		}
+	}
+	// The disk drops the oldest rows past the limit. A cached row can be among them only after this run wrote that many newer
+	// ones, so the cache reaching the limit is when it may be wrong: start it over, and the next note writes again.
+	if len(c.written) >= c.limit {
+		c.written = map[string]convRow{}
 	}
 	c.mu.Unlock()
 }
@@ -152,6 +162,9 @@ func (c *conversations) lookup(sessionID string) (provider, id string, ok bool) 
 
 // close writes what is queued (waiting at most convStopWait) and closes the file.
 func (c *conversations) close() {
+	c.mu.Lock()
+	c.closing = true // every note before this is in pending, and the writer's last flush takes it
+	c.mu.Unlock()
 	c.once.Do(func() { close(c.stop) })
 	select {
 	case <-c.done:
