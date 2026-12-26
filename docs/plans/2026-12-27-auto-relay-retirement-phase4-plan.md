@@ -113,7 +113,8 @@ spec：`docs/specs/2026-12-27-auto-relay-retirement-spec.md`
 |---|---|---|
 | `relay_ask_handler_test.go`（約 267） | 刪 | 把 `postAsk`（`:17`）搬到 `member_auto_test.go` |
 | `relay_ask_sweep_test.go`（約 216） | 刪 | `askedFixture` 透過路由開申請 |
-| `relay_ask_unanswered_test.go`（312） | 刪 | 先把 `TestRelayAsks_UnansweredAtColumnOnAnOldTable`（`:171-185`）搬到 `boot_retired_test.go`，並把 `GetRelayAsk` 改成直接下 SQL 讀。這是保留中的遷移（`store.go:230`）的測試 |
+| `relay_ask_unanswered_test.go`（312） | 刪 | 先把 `TestRelayAsks_UnansweredAtColumnOnAnOldTable`（`:171-185`）搬到 `boot_retired_test.go`，並把 `GetRelayAsk` 改成直接下 SQL 讀。這是保留中的遷移（`store.go:230`）的測試。**再把 `TestFinalAsk_EveryWayOutResumesTheMember` 的「the lead accepts」那一個 case（`:113-155`）改寫後搬到 `relay_ask_accept_test.go`**（§5.4-6）：它是 L2 留下的 `leaveAskAcceptedIn`（`relay_member_store.go:100-115`）唯一的回歸測試（codex plan review） |
+| `relay_ask_accept_test.go` | 改 | 收下上面那條改寫後的測試（用 SQL 種資料）。這個檔在 4c 還會再改一次 helper |
 | `relay_ask_unattended_test.go`（126） | 刪 | |
 | `relay_ask_remote_review_test.go`（137） | 刪 | |
 | `relay_ask_remote_test.go` | 改 | 只留兩條佇列測試並改寫：不再走 `postAsk`，改成直接用 `writeFactIn` 寫一筆 `relay_ask` fact（§5.4-4）。`remoteAskFixture`、`askFactsOf` 視需要留，其餘刪 |
@@ -154,7 +155,7 @@ spec：`docs/specs/2026-12-27-auto-relay-retirement-spec.md`
 | `relay_ask_deny_test.go`（74） | 刪 | |
 | `relay_ask_store_test.go`（221） | 刪 | `closeAsksIn` 之後只由 `boot_retired_test.go` 覆蓋 |
 | `relay_ask_view_test.go`（40） | 刪 | |
-| `relay_ask_accept_test.go` | 改 | 測的是 L2 留下的 lead 路徑接受申請，測試留著。`openAsk`（`:15-23`）改成 SQL INSERT（比照 `commands_relay_test.go:152`），`ask`（`:25-32`）改成 SQL SELECT 讀進測試自己的小 struct，只需 `State` 與 `OpID` |
+| `relay_ask_accept_test.go` | 改 | 測的是 L2 留下的 lead 路徑接受申請，測試留著。`openAsk`（`:15-23`）改成 SQL INSERT（比照 `commands_relay_test.go:152`），`ask`（`:25-32`）改成 SQL SELECT 讀進測試自己的小 struct，要有 `State`、`OpID`、`ClosedAt` 三欄（`TestRelayCreate_AcceptsTheOpenAsk` 在 `:42` 斷言 `ClosedAt != 0`，這個斷言不能刪；codex plan review） |
 | `cmd/pdx/relay_member_cmd_test.go` | 改 | 刪 `TestRelayCmd_DenyDeclinesTheAsk`（`:352-372`），以及假 daemon 的 `deny` 欄位與路由分支（`:24, 39-45`）。新增未知旗標測試（§5.4-5） |
 | `cmd/pdx/relay_ask_cmd_test.go` | 改 | `TestTeamCmd_TaskColumnShowsAnOpenRelayAsk`（`:107-128`）改寫成「舊 daemon 還送 `relay_ask_until` 時，TASK 欄照樣不顯示」。`ask` 子指令的五條測試留到第 10 期 |
 
@@ -356,6 +357,8 @@ spec：`docs/specs/2026-12-27-auto-relay-retirement-spec.md`
 - mod 的 `register.js` 還在呼叫 `pdx relay ask` 與 `compacted --intercepted`，`SKILL.md:42-44` 還寫著 `--deny` 與各種通知，都屬第 3 期，所以這些搜尋在第 3 期合併前不會是 0。
 - 外殼測試（`TitleBar` 等，spec §7）：本期沒有改 SPA，不適用。
 
+6. **lead 接受一筆沒回的申請**（4b，`relay_ask_accept_test.go`，取代 `TestFinalAsk_EveryWayOutResumesTheMember` 的 accept case）：用 SQL INSERT 一筆 `sid-m1` 的開著申請（`unanswered_at>0`），`f.m.store.AddPause` 種一筆 `relay_unanswered` 暫停，`pause_bounces` INSERT 一列；lead 用 `f.createRelay` 接力這位 member，回 201。斷言與原測試相同：`relay_unanswered` 暫停列不見了；`f.noticesOf("sid-m1")` 的倒數第二則是 `team.PauseResumedMemberAccepted`、最後一則以「[pdx team] 暫停期間有 1 則訊息被退回」開頭；那筆申請的 state 是 accepted、`op_id` 是新 op、`closed_at` 不為 0。先寫好、確認在刪檔前就是綠的，再刪 `relay_ask_unanswered_test.go`。
+
 ## 8 Mutation
 
 只對本期新增或改寫的測試做 mutation。
@@ -373,14 +376,15 @@ spec：`docs/specs/2026-12-27-auto-relay-retirement-spec.md`
 | M9 | 4c | `Stale` 改成永遠回 false | §5.4-4 情況 A（`relay_ask` 被送出） |
 | M10 | 4c | 留著 `fs.Bool("deny", …)` 但不做事 | §5.4-5 |
 | M11 | 4c | `team_show_cmd.go` 的倒數放回去 | 改寫後的 `relay_ask_cmd_test.go` |
-| M12 | 4c | 拿掉 L2 留下的 lead 路徑 `UPDATE relay_asks` | `relay_ask_accept_test.go` 的 `TestRelayCreate_AcceptsTheOpenAsk`，證明 SQL 種資料可用 |
+| M12 | 4c | 拿掉 L2 留下的 lead 路徑 `UPDATE relay_asks`；另一條：UPDATE 不寫 `closed_at` | `relay_ask_accept_test.go` 的 `TestRelayCreate_AcceptsTheOpenAsk`，證明 SQL 種資料可用、`ClosedAt` 的斷言還在 |
+| M13 | 4b | 拿掉 `relay_member_store.go` 接受申請時的 `leaveAskAcceptedIn` 呼叫 | §5.4-6（暫停列還在、沒有恢復通知） |
 
 ## 9 PR 層指令與規模
 
 | PR | 檔數 | 程式（刪／加） | 測試（刪／加） | 指令 |
 |---|---|---|---|---|
 | 4a | 19 | 約 565／12 | 約 1,605／100 | `pdx test go-pkg --json -- ./internal/module/team/`；`pdx test lint --json` |
-| 4b | 19 | 約 460／12 | 約 1,480／170 | `pdx test go-pkg --json -- ./internal/module/team/ ./internal/module/peers/`；`pdx test go-race --json -- ./internal/module/team/`（handler 不再拿 `createMu`，屬鎖的變動，D9）；`pdx test lint --json` |
+| 4b | 20 | 約 460／12 | 約 1,480／210 | `pdx test go-pkg --json -- ./internal/module/team/ ./internal/module/peers/`；`pdx test go-race --json -- ./internal/module/team/`（handler 不再拿 `createMu`，屬鎖的變動，D9）；`pdx test lint --json` |
 | 4c | 19 | 約 835／10 | 約 405／50 | `pdx test go-pkg --json -- ./internal/module/team/`；`pdx test mod-changed --json`（動到 `cmd/pdx`）；`pdx test lint --json` |
 
 合計：57 檔，程式約刪 1,860 行、加 35 行；測試約刪 3,490 行、加 320 行；整檔刪 18 個（程式 814 行、測試 2,694 行）。
@@ -424,7 +428,9 @@ spec：`docs/specs/2026-12-27-auto-relay-retirement-spec.md`
   2. 換掉 `handleRelayAsk`，暫時留著 `relay_ask.go:117-243`。
   3. 把 `postAsk` 搬到 `member_auto_test.go`；改寫 `boot_retired_test.go` 並收下舊表遷移測試；刪 `relay_ask_handler_test.go`、`relay_ask_sweep_test.go`、`relay_ask_unanswered_test.go`、`relay_ask_unattended_test.go`、`relay_ask_remote_review_test.go`；把 `relay_ask_remote_test.go` 縮成兩條佇列測試；刪 `member_auto_test.go` 的 A2 測試。
 
-  完成條件：M5、M8 驗過。
+  4. 在刪 `relay_ask_unanswered_test.go` 之前，先把 §5.4-6 寫進 `relay_ask_accept_test.go` 並確認是綠的。
+
+  完成條件：M5、M8、M13 驗過。
 - **4b-T2 背景的申請處理**：
   1. 先寫 §5.4-1 第二條（紅）。
   2. 刪 `relay_ask.go:117-243`、`sweeper.go:84`、`facts_handler.go:114-118`、`relay_ask_unattended.go`、`unattended.go:420`；刪 `notice_crosshost_test.go` 的兩條 `TestRelayAskFact_*`。
@@ -459,7 +465,7 @@ spec：`docs/specs/2026-12-27-auto-relay-retirement-spec.md`
 
 ## 11 lead 的決定（2026-12-27）
 
-D1～D9、D11 照下面的「建議」做，實作時不用再問。**D10 不採用**：三張都走完整流程（R1 → 攻擊 → critic），因為每張都有少量新邏輯（固定回應、`Stale` 的改寫、CLI 旗標），而且「純刪除只跑 R1」是 spec §9 還沒由使用者決定的事。
+D1～D9、D11 照下面的「建議」做，實作時不用再問。codex plan review（task-my52tlhp-8f1zsx）的兩條 finding 已併入：`ask` helper 要讀 `closed_at`（§2.3）、「lead 接受沒回的申請」的回歸測試在 4b 改寫保留（§5.4-6、M13），4b 因此是 20 檔。**D10 不採用**：三張都走完整流程（R1 → 攻擊 → critic），因為每張都有少量新邏輯（固定回應、`Stale` 的改寫、CLI 旗標），而且「純刪除只跑 R1」是 spec §9 還沒由使用者決定的事。
 
 - **D1 拆張**：建議拆成 4a、4b、4c 三張，每張 19 檔。理由：每張 ≤20 檔（CLAUDE.md:101、spec §6），而且每張刪的都是正式環境不會執行的程式，各自上線都安全。替代方案是兩張（約 19 加 38 檔，違反規定），或一張（57 檔）。
 - **D2 固定回應的形狀與位置**：建議照 §2.4，留在 `relay_ask.go`，保留 503 與 400 的檢查，不拿 `createMu`，沿用 `writeMemberAutoOff` 的文字。理由：回應完全不變，第 10 期連檔帶路由一起刪即可。替代方案是搬到 `relay_handler.go` 旁邊、刪掉 `relay_ask.go`；這樣會多動一個檔，但沒有好處。
