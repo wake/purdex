@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ConversationApiError } from '../conversations/api'
-import { fetchGitFile, fetchGitReview, fetchGitWorktrees, fetchGitStatus } from './api'
-import { selectGitFileV1, selectGitReviewV1, useNexHostStore } from '../../stores/useNexHostStore'
+import { fetchGitFile, fetchGitReview, fetchGitReviewFeedback, fetchGitWorktrees, fetchGitStatus } from './api'
+import { selectGitFileV1, selectGitReviewFeedbackV1, selectGitReviewV1, useNexHostStore } from '../../stores/useNexHostStore'
 
 const fetchMock = vi.hoisted(() => vi.fn())
 vi.mock('../host-api', () => ({ pinnedHostFetch: fetchMock }))
@@ -86,5 +86,31 @@ describe('selectGitReviewV1', () => {
     useNexHostStore.setState({ byHost: { h: { daemonCapabilities: caps } } } as never)
     expect(selectGitReviewV1('h')(useNexHostStore.getState())).toBe(want)
     expect(selectGitReviewV1('other')(useNexHostStore.getState())).toBe(false)
+  })
+})
+
+describe('fetchGitReviewFeedback', () => {
+  it('asks the pinned host with the encoded session id and returns the answer', async () => {
+    const body = { provider: 'github', pr: null, checks: [], checks_omitted: 0, threads: [], threads_omitted: 0 }
+    fetchMock.mockImplementation(() => json(200, body))
+    const ac = new AbortController()
+    await expect(fetchGitReviewFeedback('h1', 'a/b c', ac.signal)).resolves.toEqual(body)
+    expect(fetchMock.mock.calls[0].slice(0, 2)).toEqual(['h1', '/api/conversations/claude/a%2Fb%20c/git/review/feedback'])
+    expect(fetchMock.mock.calls[0][2].signal).toBe(ac.signal)
+  })
+
+  it.each([[400, 'cli_missing'], [401, 'cli_unauthenticated'], [429, 'rate_limited'], [503, 'busy']])('%i %s keeps the code', async (status, code) => {
+    fetchMock.mockImplementation(() => json(status, { error: code }))
+    const err = await fetchGitReviewFeedback('h', 's').catch((e) => e)
+    expect(err).toBeInstanceOf(ConversationApiError)
+    expect([err.status, err.code]).toEqual([status, code])
+  })
+})
+
+describe('selectGitReviewFeedbackV1', () => {
+  it.each([[['git.review.feedback.v1'], true], [['git.review.v1'], false], [undefined, false]])('%j -> %s', (caps, want) => {
+    useNexHostStore.setState({ byHost: { h: { daemonCapabilities: caps } } } as never)
+    expect(selectGitReviewFeedbackV1('h')(useNexHostStore.getState())).toBe(want)
+    expect(selectGitReviewFeedbackV1('other')(useNexHostStore.getState())).toBe(false)
   })
 })
