@@ -25,6 +25,7 @@ export function AccountsSection({ hostId }: { hostId: string }) {
   const entry = useAccountsStore((s) => s.byHost[hostId])
   // What the last action in a group or on a row said: keyed `provider` or `provider/id`.
   const [notes, setNotes] = useState<Record<string, string>>({})
+  const [adding, setAdding] = useState<ReadonlySet<string>>(new Set()) // a provider whose add is on its way: one login at a time
   const note = (key: string, text: string | null) => setNotes((n) => { const { [key]: _gone, ...rest } = n; return text ? { ...rest, [key]: text } : rest })
 
   const on = live && can
@@ -59,8 +60,11 @@ export function AccountsSection({ hostId }: { hostId: string }) {
   }
 
   const add = async (provider: string) => {
+    if (adding.has(provider)) return
     begin(provider)
+    setAdding((s) => new Set(s).add(provider))
     const r = await createAccount(hostId, provider)
+    setAdding((s) => { const n = new Set(s); n.delete(provider); return n })
     if (r.kind === 'error') { note(provider, failText(r)); return }
     void reload()
     const find = () => useSessionStore.getState().sessions[hostId]?.find((s) => s.code === r.code)
@@ -127,8 +131,9 @@ export function AccountsSection({ hostId }: { hostId: string }) {
               <li>
                 <button
                   data-testid={`accounts-add-${provider}`}
+                  disabled={adding.has(provider)}
                   onClick={() => void add(provider)}
-                  className="flex w-full items-center gap-2 rounded-lg border border-dashed border-border-default px-3 py-2 text-sm text-text-secondary hover:bg-surface-hover cursor-pointer"
+                  className="flex w-full items-center gap-2 rounded-lg border border-dashed border-border-default px-3 py-2 text-sm text-text-secondary enabled:hover:bg-surface-hover enabled:cursor-pointer disabled:opacity-50"
                 ><Plus size={14} />{t('hosts.accounts.add')}</button>
                 {notes[provider] && <p className="mt-1 text-xs text-yellow-400">{notes[provider]}</p>}
               </li>

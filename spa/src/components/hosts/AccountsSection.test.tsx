@@ -149,6 +149,18 @@ describe('AccountsSection', () => {
     }
     const setSessions = (list: unknown[]) => useSessionStore.setState({ sessions: { [H]: list }, fetchHost: vi.fn(async () => {}) } as never)
 
+    it('a second click while one add is on its way makes no second account', async () => {
+      let done!: (v: unknown) => void
+      api.createAccount.mockImplementation(() => new Promise((r) => { done = r }))
+      setSessions([SESSION])
+      await show()
+      fireEvent.click(screen.getByTestId('accounts-add-claude'))
+      fireEvent.click(screen.getByTestId('accounts-add-claude'))
+      expect(api.createAccount).toHaveBeenCalledTimes(1)
+      await act(async () => { done({ kind: 'ok', account: A({ id: 'n', provider: 'claude', logged_in: false }), code: 'abc' }) })
+      await waitFor(() => expect((screen.getByTestId('accounts-add-claude') as HTMLButtonElement).disabled).toBe(false))
+    })
+
     it('opens the login tab when the first fetch has the session', async () => {
       const fetchHost = vi.fn(async () => { useSessionStore.setState({ sessions: { [H]: [SESSION] } } as never) })
       useSessionStore.setState({ sessions: {}, fetchHost } as never)
