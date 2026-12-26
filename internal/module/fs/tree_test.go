@@ -176,6 +176,9 @@ func TestTreeEscapes_OutsideRoot(t *testing.T) {
 	e.link(t, outside, "out")
 	e.link(t, "out", "out2")
 	e.link(t, "../..", "up")
+	e.link(t, "../../no-such-dir/x", "gone")                    // leaves the root, and what it points at is missing
+	e.link(t, filepath.Join(outside, "no-such-dir"), "goneAbs") // absolute, missing
+	e.link(t, "gone", "gone2")                                  // two links, the last one leaves and is missing
 	cases := []struct {
 		name string
 		h    http.HandlerFunc
@@ -184,6 +187,10 @@ func TestTreeEscapes_OutsideRoot(t *testing.T) {
 		{"list through link", e.m.handleTreeList, map[string]any{"path": "out"}},
 		{"list through two links", e.m.handleTreeList, map[string]any{"path": "out2"}},
 		{"list through relative link", e.m.handleTreeList, map[string]any{"path": "up"}},
+		{"list through link to a missing outside path", e.m.handleTreeList, map[string]any{"path": "gone"}},
+		{"list through absolute link to a missing outside path", e.m.handleTreeList, map[string]any{"path": "goneAbs"}},
+		{"list through two links to a missing outside path", e.m.handleTreeList, map[string]any{"path": "gone2"}},
+		{"create under a link to a missing outside path", e.m.handleTreeCreate, map[string]any{"path": "gone/n", "kind": "file"}},
 		{"list dotdot", e.m.handleTreeList, map[string]any{"path": "../x"}},
 		{"list absolute", e.m.handleTreeList, map[string]any{"path": "/etc"}},
 		{"create through link", e.m.handleTreeCreate, map[string]any{"path": "out/n", "kind": "file"}},

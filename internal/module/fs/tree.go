@@ -94,28 +94,62 @@ func outsideRoot(w http.ResponseWriter) {
 }
 
 // treeError answers a failure from an os.Root call. os.Root's escape error has no sentinel and its text is not matched:
-// an error that is not a plain not-exist, exists or permission is diagnosed by resolving the deepest existing part of the
-// path and checking where it lands.
+// every failure is diagnosed by walking the path the way os.Root does and checking whether it leaves the root. The
+// diagnosis only picks the code; os.Root is what refused.
 func treeError(w http.ResponseWriter, abs, rel string, err error) {
-	if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fs.ErrExist) && !errors.Is(err, fs.ErrPermission) && escapesRoot(abs, rel) {
+	if escapesRoot(abs, rel) {
 		outsideRoot(w)
 		return
 	}
 	fsError(w, err)
 }
 
+// escapesRoot walks rel under abs one name at a time, following links (also to targets that do not exist), and reports
+// whether any step lands outside abs. A name missing inside the root ends the walk: that is not an escape.
 func escapesRoot(abs, rel string) bool {
-	p := filepath.Join(abs, rel)
-	for {
-		if r, err := filepath.EvalSymlinks(p); err == nil {
-			return r != abs && !strings.HasPrefix(r, abs+string(filepath.Separator))
+	within := func(p string) bool { return p == abs || strings.HasPrefix(p, abs+string(filepath.Separator)) }
+	cur, parts := abs, strings.Split(filepath.ToSlash(rel), "/")
+	for hops := 0; len(parts) > 0; {
+		name := parts[0]
+		parts = parts[1:]
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+		default:
+			cur = filepath.Join(cur, name)
 		}
-		parent := filepath.Dir(p)
-		if parent == p || len(parent) < len(abs) {
+		if !within(cur) {
+			return true
+		}
+		fi, err := os.Lstat(cur)
+		if err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+			if err != nil {
+				return false
+			}
+			continue
+		}
+		if hops++; hops > 40 {
+			return false // a loop: not an escape this check can see
+		}
+		target, err := os.Readlink(cur)
+		if err != nil {
 			return false
 		}
-		p = parent
+		if filepath.IsAbs(target) {
+			t := filepath.Clean(target)
+			if !within(t) {
+				return true
+			}
+			r, _ := filepath.Rel(abs, t)
+			cur, parts = abs, append(strings.Split(filepath.ToSlash(r), "/"), parts...)
+			continue
+		}
+		cur = filepath.Dir(cur)
+		parts = append(strings.Split(filepath.ToSlash(target), "/"), parts...)
 	}
+	return false
 }
 
 // treePaths validates each given path; on a bad one the response is written. The root is accepted ("." comes back).
@@ -176,8 +210,12 @@ func (m *FsModule) handleTreeList(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			info, ierr := de.Info()
-			if ierr != nil {
+			if errors.Is(ierr, fs.ErrNotExist) {
 				continue // gone since the read
+			}
+			if ierr != nil {
+				treeError(w, abs, rel, ierr)
+				return
 			}
 			e := treeEntry{Name: de.Name(), IsDir: info.IsDir(), IsSymlink: info.Mode()&fs.ModeSymlink != 0, Size: info.Size(), Mtime: info.ModTime().UnixMilli()}
 			if e.IsSymlink {
