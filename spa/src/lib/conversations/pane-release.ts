@@ -5,9 +5,9 @@
 //   memo                                   key                                           freed by
 //   send queue   (send-queue)              pane|host|session                             releasePane, retireStaleSessions
 //   adapter      (deck-adapter)            pane|host|session                             releasePane, retireStaleSessions
-//   draft        (draft-memory)            pane|host|session                             releasePane, retireStaleSessions
+//   draft        (draft-memory)            pane|host|session                             releasePane, retireStaleSessions (also in localStorage)
 //   input history (input-history)          pane|host|session                             releasePane, retireStaleSessions
-//   attachments  (attachment-memory)      pane|host|session                             releasePane, retireStaleSessions
+//   attachments  (attachment-memory)      pane|host|session                             releasePane, retireStaleSessions (also in localStorage)
 //   uploads      (attachment-upload)       pane|host|session                             releasePane, retireStaleSessions (aborts; drops unseen failures)
 //   right panel  (panel-memory)            pane                                          releasePane (a stale binding is dropped by the panel itself)
 //   fold         (fold-memory)             deck: pane\0session   chat: pane\0host\0session releasePane, retireStaleSessions
@@ -29,9 +29,10 @@ import { forgetScrollMemo, forgetScrollMemosWithPrefix } from '../nex/transcript
 import { useHistoryStore } from '../../stores/useHistoryStore'
 import { useLocalProfilesStore } from '../../stores/useLocalProfilesStore'
 import { useTabStore } from '../../stores/useTabStore'
-import { forgetAttachmentsWhere } from './attachment-memory'
+import { forgetAttachmentsWhere, readAttachments, removeAttachmentText } from './attachment-memory'
+import { removePlaceholderText } from './image-placeholder'
 import { forgetUploadsWhere } from './attachment-upload'
-import { forgetAdaptersWhere } from './deck-adapter'
+import { adaptersWhere, forgetAdaptersWhere } from './deck-adapter'
 import { forgetClearedWhere } from './draft-clear'
 import { forgetDraftsWhere, draftKey } from './draft-memory'
 import { forgetDeckPane, forgetFoldsOfPane } from './fold-memory'
@@ -44,10 +45,23 @@ import { forgetInputHistoryWhere } from './input-history'
 import { forgetTakeBackWhere } from './take-back'
 import { releaseSendQueues, retireSendQueues } from './send-queue'
 
+/** A worker's draft (its adapter's own) outlives the pane but its attachments do not: take their markers out so no orphan `[Image #N]` is kept. */
+function stripOwnDraftMarkers(match: (key: string) => boolean): void {
+  for (const [key, adapter] of adaptersWhere(match)) {
+    const own = adapter.draft
+    const before = own?.read()
+    if (!own || before === undefined) continue
+    let next = before
+    for (const a of readAttachments(key)) next = a.seq === undefined ? removeAttachmentText(next, a.text) : removePlaceholderText(next, a.text)
+    if (next !== before) own.write(next)
+  }
+}
+
 /** Everything the pane keeps in memory, for good. */
 export function releasePane(paneId: string): void {
   const mine = (key: string) => key.startsWith(`${paneId}|`)
   releaseSendQueues(mine)
+  stripOwnDraftMarkers(mine)
   forgetAdaptersWhere(mine)
   forgetTakeBackWhere(mine)
   forgetInputHistoryWhere(mine)
@@ -75,6 +89,7 @@ export function retireStaleSessions(paneId: string, hostId: string, sessionId: s
   if (!sessionId) return
   const now = draftKey(paneId, hostId, sessionId)
   retireSendQueues((key) => key.startsWith(`${paneId}|`) && key !== now)
+  stripOwnDraftMarkers((key) => key.startsWith(`${paneId}|`) && key !== now)
   forgetAdaptersWhere((key) => key.startsWith(`${paneId}|`) && key !== now)
   forgetTakeBackWhere((key) => key.startsWith(`${paneId}|`) && key !== now)
   forgetInputHistoryWhere((key) => key.startsWith(`${paneId}|`) && key !== now)

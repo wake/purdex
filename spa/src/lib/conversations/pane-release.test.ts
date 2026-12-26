@@ -16,6 +16,7 @@ import { clearAllTreeMemory, getTreeMemory, updateTreeMemory } from '../file-tre
 import { installPaneRelease, releasePane, retireStaleSessions } from './pane-release'
 import { clearAllSendQueues, hasSendQueue, retiringQueueCount, sendQueueCount, sendQueueFor } from './send-queue'
 import type { SendOutcome, SendPort } from './send'
+import { bindAdapter, clearAllAdapters, unavailableAdapter } from './deck-adapter'
 
 const H = 'host-1'
 const mkTab = (id: string, code: string): Tab => ({ ...createTab({ kind: 'tmux-session', hostId: H, sessionCode: code, mode: 'terminal', cachedName: code, tmuxInstance: 'i' }), id })
@@ -75,7 +76,7 @@ beforeEach(() => {
   useLocalProfilesStore.setState({ activeProfileId: 'master', parkedMaster: null, slaves: {}, slaveOrder: [] })
   off = installPaneRelease()
 })
-afterEach(() => { off(); vi.restoreAllMocks(); vi.useRealTimers(); clearAllSendQueues(); clearAllDrafts(); clearAllAttachments(); clearAllPanels() })
+afterEach(() => { off(); vi.restoreAllMocks(); vi.useRealTimers(); clearAllSendQueues(); clearAllDrafts(); clearAllAttachments(); clearAllPanels(); localStorage.clear() })
 
 describe('releasePane', () => {
   it('frees every memory of the pane and leaves another pane\'s alone', () => {
@@ -117,6 +118,7 @@ describe('releasePane', () => {
     sendQueueFor(dk, () => port).enqueue('never sent')
     await vi.advanceTimersByTimeAsync(1000)
     releasePane(A)
+    await vi.advanceTimersByTimeAsync(0) // jsdom queues a (fake) timer for each localStorage write the release makes
     expect(vi.getTimerCount()).toBe(0)
     await vi.advanceTimersByTimeAsync(10_000)
     expect(calls).toHaveLength(0)
@@ -451,5 +453,75 @@ describe('retireStaleSessions: the pane shows another conversation now', () => {
     fill(A, 's1')
     retireStaleSessions(A, H, 's1')
     expect(has(A, 's1')).toEqual(ALL)
+  })
+})
+
+describe('a worker\'s own draft outlives the pane, its attachments do not: the markers go out first', () => {
+  const ownDraft = (init: string) => {
+    let text = init
+    bindAdapter(draftKey(A, H, 's1'), { ...unavailableAdapter, draft: { read: () => (text === '' ? undefined : text), write: (t) => { text = t }, forget: () => { text = '' } } })
+    return () => text
+  }
+  const attach = (seq?: number) => addAttachment(draftKey(A, H, 's1'), seq === undefined
+    ? { id: 'f1', name: 'a.pdf', path: '/up/a.pdf', text: '/up/a.pdf' }
+    : { id: 'a1', name: 'a.png', path: '/up/a.png', text: `[Image #${seq}]`, image: true, seq })
+  afterEach(() => clearAllAdapters())
+
+  it('releasePane leaves the text without the image and file markers, the rest stays', () => {
+    const text = ownDraft('look [Image #1] here\n/up/a.pdf\nkeep me')
+    attach(1); attach()
+    releasePane(A)
+    expect(text()).toBe('look here\nkeep me')
+    expect(readAttachments(draftKey(A, H, 's1'))).toEqual([])
+  })
+
+  it('retireStaleSessions does the same for the session it retires', () => {
+    const text = ownDraft('[Image #1]\nkeep me')
+    attach(1)
+    retireStaleSessions(A, H, 's2')
+    expect(text()).toBe('keep me')
+    expect(readAttachments(draftKey(A, H, 's1'))).toEqual([])
+  })
+
+  it('an ordinary session (no draft of its own) is untouched: its text goes with the attachments', () => {
+    fill(A, 's1')
+    releasePane(A)
+    expect(has(A, 's1')).toEqual(NONE)
+  })
+})
+
+describe('what is stored survives a restart until the pane is really gone', () => {
+  const PREFIX_D = 'purdex-deck-drafts:', PREFIX_A = 'purdex-deck-attachments:'
+  const stored = (pane: string, s: string) => [localStorage.getItem(`${PREFIX_D}${draftKey(pane, H, s)}`), localStorage.getItem(`${PREFIX_A}${draftKey(pane, H, s)}`)]
+
+  it('installPaneRelease keeps the stored draft and attachments of a pane that is in the tab store', async () => {
+    fill(A, 's1')
+    off(); off = installPaneRelease()
+    await settle()
+    expect(stored(A, 's1').map((v) => v !== null)).toEqual([true, true])
+  })
+
+  it('closing that tab (not in closedTabs) removes both stored items', async () => {
+    fill(A, 's1')
+    expect(stored(A, 's1').map((v) => v !== null)).toEqual([true, true])
+    useTabStore.setState({ tabs: { [tabB.id]: tabB }, tabOrder: [tabB.id], activeTabId: tabB.id })
+    await settle()
+    expect(stored(A, 's1')).toEqual([null, null])
+  })
+
+  it('retireStaleSessions with no conversation yet (not ready) clears nothing', () => {
+    fill(A, 's1')
+    retireStaleSessions(A, H, '')
+    expect(has(A, 's1')).toEqual(ALL)
+    expect(stored(A, 's1').map((v) => v !== null)).toEqual([true, true])
+  })
+
+  it('retireStaleSessions with a session keeps its stored items and clears the others\', including one this run never read', () => {
+    fill(A, 's1')
+    localStorage.setItem(`${PREFIX_D}${draftKey(A, H, 'old')}`, JSON.stringify({ v: 'stale', at: Date.now() }))
+    localStorage.setItem(`${PREFIX_A}${draftKey(A, H, 'old')}`, JSON.stringify({ v: [{ id: 'x', name: 'x', path: '/x', text: '/x' }], at: Date.now() }))
+    retireStaleSessions(A, H, 's1')
+    expect(stored(A, 's1').map((v) => v !== null)).toEqual([true, true])
+    expect(stored(A, 'old')).toEqual([null, null])
   })
 })

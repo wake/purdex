@@ -75,5 +75,8 @@ export function forgetAdaptersWhere(match: (key: string) => boolean): void {
   for (const key of [...bound.keys()]) if (match(key)) bound.delete(key)
 }
 
+/** The bindings whose key matches. */
+export const adaptersWhere = (match: (key: string) => boolean): Array<[string, DeckAdapter]> => [...bound].filter(([key]) => match(key))
+
 /** Tests only: module state outlives a test. */
 export const clearAllAdapters = (): void => { bound.clear() }
