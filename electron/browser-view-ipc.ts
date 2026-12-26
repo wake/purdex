@@ -7,7 +7,7 @@ import type { MiniWindowManager } from './mini-browser-window'
 // shell.openExternal can reject (no OS handler, platform failure); we catch so
 // neither the fire-and-forget link-click path nor the ipcMain.handle path can
 // surface an unhandled promise rejection in the main process.
-async function openAllowedExternalUrl(url: string): Promise<void> {
+export async function openAllowedExternalUrl(url: string): Promise<void> {
   if (!isAllowedUrl(url)) return
   try {
     await shell.openExternal(url)
