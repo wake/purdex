@@ -8,7 +8,13 @@ import (
 )
 
 // Identity names an account. AccountID is already an AccountKey: the provider's own identifier never leaves ClaudeIdentity.
-type Identity struct{ AccountID, Label string }
+type Identity struct {
+	AccountID, Label string
+	hostScoped       bool // the id fell back to the host and directory: no account identifier was found
+}
+
+// IsHostScoped says the identity is the host-scoped fallback, not an account the provider named.
+func IsHostScoped(id Identity) bool { return id.hostScoped }
 
 // ClaudeIdentity says which account the Claude Code config directory is logged in as. The default directory's account lives in
 // <home>/.claude.json, any other directory's in its own .claude.json; only the three oauthAccount fields are read. An unreadable
@@ -39,5 +45,5 @@ func ClaudeIdentity(home, configDir, hostID string) (Identity, error) {
 	if a := f.OAuthAccount; a != nil && a.AccountUUID != "" {
 		return Identity{AccountID: AccountKey("claude", a.AccountUUID+"/"+a.OrganizationUUID), Label: a.EmailAddress}, nil
 	}
-	return Identity{AccountID: AccountKey("claude", "host:"+hostID+":"+configDir)}, nil
+	return Identity{AccountID: AccountKey("claude", "host:"+hostID+":"+configDir), hostScoped: true}, nil
 }

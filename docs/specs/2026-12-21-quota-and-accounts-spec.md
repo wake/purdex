@@ -131,7 +131,8 @@ type Balance struct {
 ### 6.2 切換的生效範圍
 
 - 切換只改「之後新建的終端機 session 用哪個」。daemon 建 tmux session 時以 `new-session -e CLAUDE_CONFIG_DIR=… -e CODEX_HOME=…` 帶入；選系統預設就不帶。
-  所有經 daemon 建的 session（新分頁、team member、復原、守門員）都走同一個 `newSessionCommand`，所以只有一個注入點。
+  經 session 模組建的 session（新分頁、team member、復原、nex 的接到終端機）都走同一個 `createSession`，所以只有一個注入點。
+  守門員（`internal/watch/pane.go` 自己執行 new-session）不經這條路，照舊用系統預設登入，與 Nexen worker 一樣算系統角色（2026-12-26 實作時查到）。
 - 已經開著的終端機 session 完全不變，之後在裡面重跑 `claude` 仍是原帳號。
 - 接力是同一個行程 `/clear`，帳號自然沿用。從已結束的對話復原時，用該對話原本的帳號（daemon 由 statusLine 回報的 `transcript_path` 得知設定目錄，記下「對話 → 帳號」）；帳號已移除才用目前選的。
 - **Nexen worker 不受影響**，仍用系統預設登入（Nexen 自己管登入）。
@@ -172,9 +173,10 @@ daemon 以憑證是否出現判斷登入完成。與既有帳號重複時，移�
 | 7 | 碰到上限的卡片與「用其他帳號重新開始」 |
 | 8 | OpenCode 今日花費 |
 
-第 5 期開工前要先用真的 CLI 驗證（驗證不過就回來改 §6.1）：
+第 5 期第一張能建帳號的 PR（5b）合併前要先用真的 CLI 驗證（驗證不過就回來改 §6.1；2026-12-26 改：不依賴驗證的 5a 先做先合併）：
 
 - [x] Claude Code 寫設定時會沿著 symlink 寫回原檔，連結保留（2026-12-21，2.1.353，在暫存目錄安裝與停用外掛）。
+- [x] hook 收到的 `transcript_path` 是沒解析連結的 `<設定目錄>/projects/…`，對話檔沿連結寫進目標目錄（2026-12-26，2.1.358，未登入的暫存目錄）。
 - [ ] 新目錄沿用 `projects` 時能否 `--resume` 同一個對話。
 - [ ] 兩個帳號同時各開一個 session，互不覆蓋對方的登入（含權杖刷新之後）。
 - [ ] 空字串的認證變數是否等同沒設（未登入的目錄測過一樣；已登入的目錄還沒測）。
