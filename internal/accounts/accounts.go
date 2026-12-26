@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/wake/purdex/internal/quota"
@@ -22,6 +23,14 @@ const EnvKey = "accounts.env"
 
 // EnvSource is what session creation asks for: environment entries (K=V) for the next tmux session.
 type EnvSource interface{ SessionEnv() []string }
+
+// ConversationKey registers a ConversationNoter.
+const ConversationKey = "accounts.conversations"
+
+// ConversationNoter hears every hook's transcript path; it must be cheap when nothing is new.
+type ConversationNoter interface {
+	NoteTranscript(agentType, sessionID, transcriptPath string)
+}
 
 var (
 	ErrUnknownProvider = errors.New("accounts: unknown provider")
@@ -345,4 +354,22 @@ func (s *Store) Dirs(provider string) []string {
 		}
 	}
 	return out
+}
+
+// AccountOfTranscript names the account whose directory a hook's transcript path is under. It never resolves links: the
+// shared projects and sessions are links back to the default directory, so a resolved path is always the default's.
+func (s *Store) AccountOfTranscript(provider, path string) (string, bool) {
+	seg := map[string]string{"claude": "/projects/", "codex": "/sessions/"}[provider]
+	i := strings.LastIndex(path, seg)
+	if seg == "" || i < 0 {
+		return "", false
+	}
+	dir := filepath.Clean(path[:i])
+	if def, err := s.dir(provider, defaultID); err == nil && dir == filepath.Clean(def) {
+		return defaultID, true
+	}
+	if filepath.Dir(dir) == filepath.Join(s.root, provider) && idPattern.MatchString(filepath.Base(dir)) {
+		return filepath.Base(dir), true
+	}
+	return "", false
 }
