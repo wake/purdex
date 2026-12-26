@@ -1069,16 +1069,6 @@ test('a compaction skipped beneath appends nothing', async ($, on) => {
   expect(w.appends).toEqual([])
 })
 
-test('a member’s idle compaction stopped by the relay appends nothing', async ($, on) => {
-  const hello = JSON.stringify({ ok: true, role: 'member', self_relay: 'on', threshold: 70, min_growth: 20000, idle_intercept: 1 })
-  const w = evWorld(on, { compactContext: () => CTX_OK(), pdx: (argv) => (argv[0] === 'relay' && argv[1] === 'hello' ? { exitCode: 0, stdout: hello } : { exitCode: 0, stdout: '{}' }) })
-  await start($, w)
-  const r = await compactOf($, 'auto')
-  expect(r.skip).toBeDefined() // the relay stopped it: the engine never compacts
-  await w.clock.advance(5000)
-  expect(w.appends).toEqual([])
-})
-
 for (const [name, answer] of [
   ['204', { status: 204 }], ['an error status', { status: 500, text: '{}' }], ['broken JSON', { status: 200, text: '{' }],
   ['an empty text', { status: 200, text: '{"text":""}' }], ['a refused fetch', { deny: 'no' }],
@@ -1741,17 +1731,6 @@ test('a compaction skipped beneath lets a held prompt go at once', async ($, on)
   await w.clock.settle()
   expect(w.submitCalls.length).toBe(1)
   expect(w.appends).toEqual([])
-})
-
-test('a member’s idle compaction stopped by the relay holds nothing', async ($, on) => {
-  const hello = JSON.stringify({ ok: true, role: 'member', self_relay: 'on', threshold: 70, min_growth: 20000, idle_intercept: 1 })
-  const w = evWorld(on, { compactContext: () => CTX_OK(), pdx: (argv) => (argv[0] === 'relay' && argv[1] === 'hello' ? { exitCode: 0, stdout: hello } : { exitCode: 0, stdout: '{}' }) })
-  await start($, w)
-  expect((await compactOf($, 'auto')).skip).toBeDefined()
-  void typed($, 'q')
-  await w.clock.settle()
-  expect(w.submitCalls.length).toBe(1)
-  expect(w.sleeps).toEqual([])
 })
 
 test('an empty answer lets a held prompt go as soon as it is in', async ($, on) => {
@@ -2806,11 +2785,11 @@ test('a manual compaction is never skipped', async ($, on) => {
   expect(w.compactCalls).toEqual(['manual'])
 })
 
-test('a member’s own intercept comes first', async ($, on) => {
+test('an older daemon’s idle_intercept 1: a member’s idle compaction is skipped by the setting, not by the relay', async ($, on) => {
   const w = idleWorld(on, POLICY({ idle: false }), { pdx: pdxHello(JSON.stringify({ ok: true, role: 'member', self_relay: 'on', threshold: 70, min_growth: 20000, idle_intercept: 1 })) })
   await start($, w)
   const r: any = await compactOf($, 'auto')
-  expect(r.skip).toBe('member 閒置：已通知 lead 決定')
+  expect(r.skip).toBe('設定已關閉閒置壓縮')
 })
 
 for (const [name, team] of [

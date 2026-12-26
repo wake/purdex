@@ -858,17 +858,6 @@ test('RT-3c T39: a member op without the handoff mode still clears', async ($, o
 const compactEvent = (trigger: string, extra: any = {}) => ({ trigger, messages: [{ role: 'user', text: 'hi', toolUses: [] }], ...extra })
 const compactCalls = (f: World) => f.argvs.map(sub).filter((c) => c.startsWith('relay compacted'))
 
-// In a member, an auto compaction with no main turn running is Claude Code's idle compaction: the hook answers {skip} and the daemon is told,
-// intercepted, from a timer. Mutation gates: no skip → the compaction runs (red); the report without --intercepted → red; not from a member → red.
-test('RT-4 T42: a member’s idle compaction is skipped and reported as intercepted', async ($, on) => {
-  const f = memberWorld(on, 'member', memberPdx())
-  await start($, f)
-  const r = await $.session.compact(compactEvent('auto'))
-  expect(r).toEqual({ skip: expect.stringContaining('閒置') })
-  await f.clock.advance(100)
-  expect(compactCalls(f)).toEqual(['relay compacted --session sid-old --trigger idle --intercepted'])  // no turn ended yet: no stretch name
-})
-
 test('RT-4 T42: a context-full auto compaction (a turn is running) in a member runs and is reported as today', async ($, on) => {
   const f = memberWorld(on, 'member', memberPdx())
   await start($, f)
@@ -909,66 +898,6 @@ test('RT-4 T42: a member whose relay is under way is not intercepted (the relay�
   expect(compactCalls(f)).toEqual([])
 })
 
-// The report names the idle stretch by when the last main turn ended; the guard needs hello answered; a daemon that routes the intercept silent makes
-// the mod drop its role and say hello again. Mutation gates: no --period → red; no helloOK in the guard → red; the role kept → red.
-test('RT-4 T42: the interception names the idle stretch by the end of the last turn', async ($, on) => {
-  const f = memberWorld(on, 'member', memberPdx())
-  await start($, f)
-  await f.clock.advance(1000) // the mock clock starts at 0, which is "no turn seen": a real clock never reads 0
-  await $.turn.start({ text: 'work', turnId: 't1' })
-  await complete($, 't1')
-  await f.clock.advance(5000)
-  expect(await $.session.compact(compactEvent('auto'))).toEqual({ skip: expect.any(String) })
-  await f.clock.advance(100)
-  expect(compactCalls(f)).toEqual([expect.stringMatching(/^relay compacted --session sid-old --trigger idle --intercepted --period [1-9][0-9]*$/)])
-})
-
-test('RT-4 T42: before hello has answered nothing is intercepted (the role is not the daemon’s yet)', async ($, on) => {
-  const f = memberWorld(on, 'member', (argv) => (argv[1] === 'hello' ? { exitCode: 20, stderr: 'unreachable' } : undefined))
-  await start($, f)
-  const r = await $.session.compact(compactEvent('auto'))
-  expect(r.skip).toBeUndefined()
-})
-
-// A daemon that does not say it decides idle compactions (an older one, or level 0) leaves the compaction as before: nothing is skipped.
-// Mutation gate: the level not read (skip on the role alone) → red.
-test('RT-4 T42: a member of a daemon without idle_intercept is not intercepted', async ($, on) => {
-  const f = memberWorld(on, 'member', (argv) => (argv[1] === 'hello' ? { exitCode: 0, stdout: HELLO('member', 0) } : undefined))
-  await start($, f)
-  const r = await $.session.compact(compactEvent('auto'))
-  expect(r.skip).toBeUndefined()
-  await f.clock.advance(100)
-  expect(compactCalls(f).filter((c: string) => c.includes('--intercepted'))).toEqual([]) // the compaction runs and is reported as an ordinary one
-})
-
-// R2 of RT-4a: a hello whose answer is lost is said again from a timer (an idle session has no turn end to retry at), with a pause that
-// doubles; the answer arms the intercept. Mutation gates: no timer → no second hello (red); the pause not doubled → the third hello comes at
-// 60 s (red); a timer per failure (more than one hello per pause) → red.
-test('RT-4 R2: an unanswered hello is retried from a timer, doubling the pause, and the answer arms the intercept', async ($, on) => {
-  let failures = 2
-  const f = memberWorld(on, 'member', (argv) => {
-    if (argv[1] === 'hello' && failures-- > 0) return { exitCode: 20, stderr: 'unreachable' }
-    return undefined
-  })
-  await start($, f)
-  await f.clock.advance(100)
-  expect(calls(f, 'hello').length).toBe(1) // the first one failed
-  expect((await $.session.compact(compactEvent('auto'))).skip).toBeUndefined() // no answer yet: no level, nothing skipped
-  await f.clock.advance(29_000)
-  expect(calls(f, 'hello').length).toBe(1)
-  await f.clock.advance(2_000) // 30 s after the failure
-  expect(calls(f, 'hello').length).toBe(2) // retried; failed again
-  await f.clock.advance(57_000)
-  expect(calls(f, 'hello').length).toBe(2) // the pause doubled: not yet at 60 s
-  await f.clock.advance(2_000)
-  expect(calls(f, 'hello').length).toBe(4) // the third was answered; the fourth is the acknowledgement that carries the level it brought
-  await f.clock.advance(300_000)
-  expect(calls(f, 'hello').length).toBe(4) // and no more retries or acknowledgements
-  expect(calls(f, 'hello').slice(0, 3).every((c: string) => !c.includes('--idle-intercept'))).toBe(true) // before an answer the mod knows nothing
-  expect(calls(f, 'hello')[3]).toContain('--idle-intercept 1')
-  expect(await $.session.compact(compactEvent('auto'))).toEqual({ skip: expect.any(String) })
-})
-
 // One timer at a time: the hello that a turn end sends, and fails, does not add a second timer to the one that is waiting.
 // Mutation gate: no pending guard → a hello at 65 s that this test says is not there (red).
 test('RT-4 R2: a failed turn-end hello does not add a second retry timer', async ($, on) => {
@@ -983,52 +912,41 @@ test('RT-4 R2: a failed turn-end hello does not add a second retry timer', async
   expect(calls(f, 'hello').length).toBe(3)
 })
 
-// A reload loses the mod's clock: the report then carries no --period (the daemon's own period stands in), and still reaches the daemon.
-test('RT-4 T42: with no turn seen since the mod started the report has no period', async ($, on) => {
+
+// ---------- auto-relay retirement phase 3: the mod starts nothing ----------
+
+// N7. An older daemon's hello (idle_intercept 1) changes nothing about the lead's control. Mutation gate (M7): the claim not scheduled → red.
+test('phase 3: with an older daemon’s hello the lead’s control is still seen and claimed', async ($, on) => {
   const f = memberWorld(on, 'member', memberPdx())
   await start($, f)
-  expect(await $.session.compact(compactEvent('auto'))).toEqual({ skip: expect.any(String) })
-  await f.clock.advance(100)
-  expect(compactCalls(f)).toEqual(['relay compacted --session sid-old --trigger idle --intercepted'])
+  await receive($, ENVELOPE(CONTROL))
+  await f.clock.advance(200)
+  expect(calls(f, 'seen').length).toBe(1)
+  expect(calls(f, 'claim').length).toBe(1)
 })
 
-test('RT-4 T42: a daemon that routes the intercept silent makes the mod drop the role: hello again, and the next idle compaction runs', async ($, on) => {
-  let role = 'member'
+// N8. A daemon that still says idle_intercept 1: the member's idle compaction runs and is reported as an ordinary auto one.
+// Mutation gate (M8): a skip for a member's idle auto compaction → red.
+test('phase 3: an older daemon’s idle_intercept 1: a member’s idle compaction runs and is reported --trigger auto', async ($, on) => {
+  const f = memberWorld(on, 'member', memberPdx())
+  await start($, f)
+  const r = await $.session.compact(compactEvent('auto'))
+  expect(r.skip).toBeUndefined()
+  await f.clock.advance(100)
+  expect(compactCalls(f)).toEqual(['relay compacted --session sid-old --trigger auto'])
+})
+
+// N9. hello never carries --idle-intercept, the retries and the acknowledgement included. Mutation gate (M9): the flag added → red.
+test('phase 3: hello never carries --idle-intercept (retries included)', async ($, on) => {
+  let failures = 2
   const f = memberWorld(on, 'member', (argv) => {
-    if (argv[1] === 'compacted') return { exitCode: 0, stdout: '{"noticed":false,"route":"silent"}' }
-    if (argv[1] === 'hello') return { exitCode: 0, stdout: HELLO(role) }
+    if (argv[1] === 'hello' && failures-- > 0) return { exitCode: 20, stderr: 'unreachable' }
     return undefined
   })
   await start($, f)
-  expect(await $.session.compact(compactEvent('auto'))).toEqual({ skip: expect.any(String) })
-  const before = calls(f, 'hello').length
-  role = 'none' // the daemon's answer to the hello that follows
-  await f.clock.advance(300)
-  expect(calls(f, 'hello').length).toBe(before + 1)
-  const r2 = await $.session.compact(compactEvent('auto'))
-  expect(r2.skip).toBeUndefined()
-})
-
-// member_auto off (spec 2026-10-24 §2-1, T4): a mod that heard idle_intercept 1 before the switch went off is intercepted once; the daemon routes that
-// silent, the mod drops its role and says hello again, and this time the daemon answers role member WITHOUT idle_intercept. From then on idle
-// compactions run as ordinary ones. (The 409 member_relay_is_leads and the +10-point ask wait after relay_unsupported are covered in relay.test.ts:
-// "RT-2c: a begin refused member_relay_is_leads at ≥ 90 % still lets the member ask its lead" and "a 409 relay_unsupported also waits for +10 points".)
-test('member_auto off: silent, then hello answers member without idle_intercept: the next idle compaction is not intercepted', async ($, on) => {
-  let level = 1
-  const f = memberWorld(on, 'member', (argv) => {
-    if (argv[1] === 'compacted') return { exitCode: 0, stdout: '{"noticed":false,"route":"silent"}' }
-    if (argv[1] === 'hello') return { exitCode: 0, stdout: HELLO('member', level) }
-    return undefined
-  })
-  await start($, f)
-  expect(await $.session.compact(compactEvent('auto'))).toEqual({ skip: expect.any(String) }) // the one the old hello still armed
-  const before = calls(f, 'hello').length
-  level = 0 // the daemon's answer to the hello that follows: still a member, no idle_intercept
-  await f.clock.advance(300)
-  expect(calls(f, 'hello').length).toBe(before + 1)
-  const r2 = await $.session.compact(compactEvent('auto'))
-  expect(r2.skip).toBeUndefined()
-  await f.clock.advance(100)
-  // Only the first report was an interception; the second compaction is reported (if at all) as an ordinary one.
-  expect(compactCalls(f).filter((c: string) => c.includes('--intercepted')).length).toBe(1)
+  await f.clock.advance(31_000)
+  await f.clock.advance(61_000)
+  await f.clock.advance(300_000)
+  expect(calls(f, 'hello').length).toBe(3)
+  expect(calls(f, 'hello').every((c: string) => !c.includes('--idle-intercept'))).toBe(true)
 })
