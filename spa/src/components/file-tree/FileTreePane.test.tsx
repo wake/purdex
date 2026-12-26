@@ -81,8 +81,8 @@ describe('FileTreePane', () => {
     mount()
     await waitFor(() => expect(treeList).toHaveBeenCalledTimes(1))
     useFileTreePrefsStore.setState({ showHidden: true })
-    resolveOld(listing([e('a')]))
     await waitFor(() => expect(names()).toEqual(['.env', 'a']))
+    resolveOld(listing([e('a')])) // the old listing lands after the new one
     await new Promise((r) => setTimeout(r, 0))
     expect(names()).toEqual(['.env', 'a'])
   })
