@@ -89,11 +89,6 @@ function TextDiff({ memoryKey, path, language, original, modified, canAdd }: { m
       detachComments() // the zones first, then the texts
       subs.forEach((d) => d.dispose())
       ro?.disconnect()
-      // The wrapper frees the texts while the editor still holds them, which Monaco reports as an uncaught error. This runs before it.
-      const texts = ed.getModel()
-      ed.setModel(null)
-      texts?.original.dispose()
-      texts?.modified.dispose()
     }
   }
 
