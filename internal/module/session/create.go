@@ -16,6 +16,7 @@ import (
 	"os"
 	"sync"
 
+	"github.com/wake/purdex/internal/accounts"
 	"github.com/wake/purdex/internal/store"
 )
 
@@ -185,7 +186,7 @@ type SessionTag struct{ Option, Value string }
 
 // CreateSessionTagged is CreateSession with tag set at birth.
 func (m *SessionModule) CreateSessionTagged(name, cwd string, tag SessionTag) (*SessionInfo, error) {
-	return m.createSession(context.Background(), name, cwd, &tag)
+	return m.createSession(context.Background(), name, cwd, &tag, nil, false)
 }
 
 // dropHalfCreate cleans up after a tagged create whose one invocation failed
@@ -207,7 +208,25 @@ func (m *SessionModule) dropHalfCreate(name, sessionID, instance string) {
 
 // CreateSessionContext is createSession without a tag.
 func (m *SessionModule) CreateSessionContext(ctx context.Context, name, cwd string) (*SessionInfo, error) {
-	return m.createSession(ctx, name, cwd, nil)
+	return m.createSession(ctx, name, cwd, nil, nil, false)
+}
+
+// CreateSessionEnv is CreateSession with env (K=V entries) instead of the selected accounts' (the login session's own).
+func (m *SessionModule) CreateSessionEnv(name, cwd string, env []string) (*SessionInfo, error) {
+	return m.createSession(context.Background(), name, cwd, nil, env, true)
+}
+
+// accountEnv is what the selected accounts add to a new session; no accounts service means none.
+func (m *SessionModule) accountEnv() []string {
+	if m.core == nil {
+		return nil
+	}
+	if svc, ok := m.core.Registry.Get(accounts.EnvKey); ok {
+		if src, ok := svc.(accounts.EnvSource); ok {
+			return src.SessionEnv()
+		}
+	}
+	return nil
 }
 
 // createSession is CreateSession whose caller context governs only
@@ -231,7 +250,7 @@ func (m *SessionModule) CreateSessionContext(ctx context.Context, name, cwd stri
 // caller's cancellation but capped at listReadTimeout: abandoning it would
 // leave a tmux session without a meta row, and a hung tmux still cannot hold
 // createMu forever. A tag is set by new-session's own invocation.
-func (m *SessionModule) createSession(ctx context.Context, name, cwd string, tag *SessionTag) (*SessionInfo, error) {
+func (m *SessionModule) createSession(ctx context.Context, name, cwd string, tag *SessionTag, env []string, override bool) (*SessionInfo, error) {
 	fail := func(stage CreateStage, err error) (*SessionInfo, error) {
 		return nil, &CreateError{Stage: stage, Name: name, Err: err}
 	}
@@ -304,15 +323,18 @@ func (m *SessionModule) createSession(ctx context.Context, name, cwd string, tag
 		return fail(CreateStageCancelled, err)
 	}
 
+	if !override { // read under createMu, next to new-session: a create that waited for the lock gets the selection of now
+		env = m.accountEnv()
+	}
 	// new-session runs on its own cap, never the caller's (see
 	// createSession).
 	newCtx, cancelNew := context.WithTimeout(context.Background(), m.readTimeout())
 	var newErr error
 	var madeID, madeInstance string // what a tagged new-session printed
 	if tag != nil {
-		madeID, madeInstance, newErr = m.tmux.NewSessionTaggedContext(newCtx, name, cwd, tag.Option, tag.Value)
+		madeID, madeInstance, newErr = m.tmux.NewSessionTaggedContext(newCtx, name, cwd, tag.Option, tag.Value, env...)
 	} else {
-		newErr = m.tmux.NewSessionContext(newCtx, name, cwd)
+		newErr = m.tmux.NewSessionContext(newCtx, name, cwd, env...)
 	}
 	cancelNew()
 
