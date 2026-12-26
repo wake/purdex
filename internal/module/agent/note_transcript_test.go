@@ -24,8 +24,9 @@ func (f *fakeNoter) NoteTranscript(a, s, p string) {
 	f.calls = append(f.calls, noteCall{a, s, p})
 }
 
-// Only a process start can change the account; a start the daemon missed (it was down) is caught at the next stop failure (what
-// the rate-limit card asks about) or the end. Those three are parsed for it: the rest of the hooks pay nothing.
+// Only a process start can change the account; a start the daemon missed (it was down) is caught at the next prompt, before any
+// rate limit can stop that turn (a stop failure may carry no transcript path), or at the stop failure or the end. Those four are
+// parsed for it: the tool hooks, with their large payloads, pay nothing.
 func TestNoteTranscript_StartAndEndReachTheAccountsService(t *testing.T) {
 	codexStart, err := os.ReadFile(filepath.Join("..", "..", "agent", "codex", "testdata", "codex-0.153.4-payloads", "PdxSessionStart.json"))
 	if err != nil {
@@ -45,7 +46,7 @@ func TestNoteTranscript_StartAndEndReachTheAccountsService(t *testing.T) {
 		{"codex", codexSession.SessionID, codexSession.Path},
 	}
 	for _, c := range cases {
-		for _, event := range []string{"SessionStart", "StopFailure", "PostToolUse", "SessionEnd"} {
+		for _, event := range []string{"SessionStart", "UserPromptSubmit", "StopFailure", "PostToolUse", "SessionEnd"} {
 			t.Run(c.agent+"/"+event, func(t *testing.T) {
 				m := newIdentityTestModule(t)
 				m.core = core.New(core.CoreDeps{Registry: core.NewServiceRegistry()})
