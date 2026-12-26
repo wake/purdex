@@ -44,15 +44,15 @@ afterEach(() => {
 })
 
 describe('PdfPreviewPane', () => {
-  it('fills its mount with an explicit height (h-full) so the iframe height chain works under a non-flex parent', async () => {
+  it('fills its mount with an explicit height (h-full) so the embed height chain works under a non-flex parent', async () => {
     // Same root cause as ImagePreviewPane: the per-tab mount wrapper in
     // TabContent is position:absolute (a plain block, not a flex container), so
-    // a `flex-1` root collapses to content height and the iframe's `h-full` has
+    // a `flex-1` root collapses to content height and the embed's `h-full` has
     // no definite height to resolve against. The pane must claim height via
     // `h-full w-full` like EditorPane. Guards against regressing to `flex-1`.
     render(<PdfPreviewPane pane={makePane('/doc.pdf')} isActive={true} />)
-    const iframe = await screen.findByTitle('doc.pdf')
-    const root = iframe.parentElement?.parentElement as HTMLElement
+    const viewer = await screen.findByTitle('doc.pdf')
+    const root = viewer.parentElement?.parentElement as HTMLElement
     expect(root.className).toContain('h-full')
     expect(root.className).not.toContain('flex-1')
   })
