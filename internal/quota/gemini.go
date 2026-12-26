@@ -43,6 +43,7 @@ func NewGemini(home, hostID string) *Gemini {
 }
 
 func (g *Gemini) Provider() string { return "gemini" }
+func (g *Gemini) Key() string      { return "gemini" }
 
 type geminiCreds struct {
 	Access  string          `json:"access_token"`

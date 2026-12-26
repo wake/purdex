@@ -28,6 +28,7 @@ const (
 // Fetch asks the provider with it.
 type Source interface {
 	Provider() string
+	Key() string                                        // what tells two sources of one provider apart: provider plus config directory, or the provider alone
 	Account() (Identity, error)                         // who is logged in now; sends nothing; ErrNoLogin, any other error means it cannot tell
 	Credential(ctx context.Context) (Cred, error)       // with ErrExpired the Cred holds the Fingerprint and nothing else
 	Fetch(ctx context.Context, c Cred) (Reading, error) // *HTTPError or another error; the reading has no AccountID

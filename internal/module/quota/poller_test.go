@@ -26,7 +26,7 @@ import (
 )
 
 type fakeSource struct {
-	prov                string
+	prov, key           string // key defaults to prov
 	mu                  sync.Mutex
 	id                  quota.Identity
 	token               string
@@ -42,6 +42,12 @@ func newFake(prov, account, token string) *fakeSource {
 }
 
 func (f *fakeSource) Provider() string { return f.prov }
+func (f *fakeSource) Key() string {
+	if f.key != "" {
+		return f.key
+	}
+	return f.prov
+}
 func (f *fakeSource) Account() (quota.Identity, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

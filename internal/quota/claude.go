@@ -43,6 +43,7 @@ func ClaudeKeychainService(home, dir string) string {
 }
 
 func (c *Claude) Provider() string { return "claude" }
+func (c *Claude) Key() string      { return "claude:" + c.ConfigDir }
 
 func (c *Claude) Account() (Identity, error) { return ClaudeIdentity(c.Home, c.ConfigDir, c.HostID) }
 

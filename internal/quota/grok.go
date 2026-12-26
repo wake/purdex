@@ -26,6 +26,7 @@ func NewGrok(grokHome, hostID string) *Grok {
 }
 
 func (g *Grok) Provider() string { return "grok" }
+func (g *Grok) Key() string      { return "grok" }
 
 const grokIssuer = "https://auth.x.ai"
 

@@ -25,6 +25,7 @@ func NewCodex(codexHome, hostID string) *Codex {
 }
 
 func (c *Codex) Provider() string { return "codex" }
+func (c *Codex) Key() string      { return "codex:" + c.CodexHome }
 
 type codexAuth struct {
 	AuthMode     string `json:"auth_mode"`
