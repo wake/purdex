@@ -14,6 +14,7 @@
 ## 2. 行為（兩個 App 相同）
 
 1. 輸入框裡**還沒送出的文字**，與**已上傳完成的附件**（縮圖列上的項目，以及它在文字裡的標記），App 關掉再開之後還在，可以接著打、接著送。包含正常結束、被系統收掉與當機。
+   例外：整個 App 被強制終止（或主行程當機）的那一刻，最後幾秒打的字可能還沒落到磁碟（Mac App 的 `localStorage` 由瀏覽器引擎延後幾秒寫入；iOS 延後 0.5 秒合併寫檔，離開前景時立刻寫）。
 2. 每個輸入框各存各的，沿用現在區分輸入框的方式，不改：
    - Mac App：pane＋主機＋對話（`draftKey`）；worker 的文字是主機＋execution（`workerDraftKey`）。
    - iOS：分頁（`tabID`）。
@@ -51,7 +52,7 @@
 
 - 文字：原樣。空字串＝刪掉那一筆。
 - 附件：`Attachment` 的每個欄位，**除了 `previewUrl`**（那是這次執行才有效的 blob 網址；還原後縮圖走 `ChipThumb` 現有的「沒有 `previewUrl` 就從主機讀」）。
-- 圖片編號：`nextAttachmentSeq()` 每次發號都寫回；讀的時候取「記憶體」與「已存的」較大者再加一。重開後不會從 1 重來，所以新上傳的圖不會撞到還原回來的 `[Image #N]`。
+- 圖片編號：`nextAttachmentSeq()` 每次發號都寫回；讀的時候取「記憶體」與「已存的」較大者再加一。模組載入時另外把起點墊高到「已存的每一份附件清單裡最大的編號」：編號那一筆沒寫成功（額度滿）而清單寫成功時，重開後也不會重複發號。所以新上傳的圖不會撞到還原回來的 `[Image #N]`。
 - 不存：上傳中的項目（`attachment-upload`）、清空後的復原（`draft-clear`）、輸入歷史、送出佇列。
 
 ### 4.3 什麼時候丟掉
@@ -59,6 +60,7 @@
 - 現有的三個入口照舊，而且要連 `localStorage` 裡的一起清：`forgetDraft`／`forgetDraftsWhere`、`forgetAttachmentsWhere`／`removeAttachment`／`takeAttachments`、`forgetWorkerDraft`。
   「連這次執行沒讀過的 key 也要清得到」：`forgetDraftsWhere` 與 `forgetAttachmentsWhere` 比對的對象是「記憶體裡的 key ∪ `localStorage` 裡這個前綴底下的 key」。
 - 開 App 時清一次：超過 30 天沒動的、讀不懂的。
+- **worker 的輸入框**：文字跟著 worker 走（key 是主機＋execution，pane 關了還在，worker 結束才丟：現有設計，`useWorkerSession.ts:31-34`），附件跟著 pane 走。所以 pane 放掉、或 pane 改讀另一個對話而丟掉附件時，**先把那些附件在 worker 文字裡的標記拿掉**，再丟附件。否則會留下一段寫著 `[Image #N]`、卻沒有對應附件的文字（這個落差原本就有，只是以前重新整理就消失，現在會被存下來）。
 - 開機時不會被誤清：`installPaneRelease` 只放掉「這次執行曾經看到、後來消失」的 pane，而且等三個 store 都還原完才判斷；`retireStaleSessions` 只在對話讀到 `ready` 時、用真正的對話 id 呼叫。這兩點是現有行為，這次用測試釘住。
 
 ### 4.4 已知限制
@@ -66,6 +68,7 @@
 - 主機 id 被重新解析（`host-reresolve`）之後，舊 key 底下的草稿讀不到，30 天後清掉。
 - 使用者在設定頁把主機上的上傳檔刪掉之後，還原回來的附件縮圖讀不到、送出去的路徑也不存在。
 - 同一個輸入框同時開在兩個視窗時，後寫的蓋掉先寫的。
+- worker 的 pane 在這次執行從沒掛上過就被關掉時（沒有綁 adapter），上一條的「先拿掉標記」做不到：文字裡會留下沒有對應附件的 `[Image #N]`，送出時是純文字。
 
 ## 5. iOS App（repo：purdex-ios）
 
@@ -86,6 +89,6 @@
 
 ## 7. 測試
 
-- Mac：小工具的單元測試（讀寫、刪除、30 天清理、讀不懂的值、寫入失敗、列出沒讀過的 key）；三個記憶各自的「重開」測試（寫入 → `vi.resetModules()` 重新載入模組 → 讀得回來；送出／清空／放掉之後重開讀不到）；圖片編號重開後接續；用真的 `SessionInput` 的一條：打字、附一張圖、卸載、重新載入模組、再掛上，文字與縮圖都在，而且 `previewUrl` 沒有被存下來；`installPaneRelease` 開機後不清掉現有 pane 的草稿。
+- Mac：小工具的單元測試（讀寫、刪除、30 天清理、讀不懂的值、寫入失敗、列出沒讀過的 key）；三個記憶各自的「重開」測試（寫入 → `vi.resetModules()` 重新載入模組 → 讀得回來；送出／清空／放掉之後重開讀不到）；圖片編號重開後接續；用真的 `SessionInput` 的一條：打字、附一張圖、卸載、重新載入模組、再掛上，文字與縮圖都在，而且 `previewUrl` 沒有被存下來；`installPaneRelease` 開機後不清掉現有 pane 的草稿；`retireStaleSessions` 用目前的對話 id 呼叫時留下目前這份、清掉別的對話的（含這次執行沒讀過的）；worker pane 重開後文字與附件都在；pane 放掉時 worker 文字裡的標記被拿掉。
 - iOS：草稿存檔的單元測試（存取、空了刪檔、讀壞的檔案改名留著、30 天清理）；`WorkbenchStore` 的草稿讀寫；附件存取的往返（含縮圖）。
 - 實機：Mac App 與 iPhone 各做一次「打字＋附圖 → 完全關掉 App → 重開」。
