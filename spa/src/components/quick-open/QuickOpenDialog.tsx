@@ -80,9 +80,18 @@ function OpenDialog({ target }: { target: QuickOpenTarget }) {
 
   const switchMode = () => { setMode((m) => (m === 'files' ? 'content' : 'files')); setSel(0) }
 
+  // ARIA tabs: arrows/Home/End select and focus a tab. Tab (anywhere in the dialog) toggles the mode and returns to the input.
+  const onTabKey = (e: React.KeyboardEvent) => {
+    const to = e.key === 'ArrowLeft' || e.key === 'Home' ? 'files' : e.key === 'ArrowRight' || e.key === 'End' ? 'content' : null
+    if (!to) return
+    e.preventDefault()
+    if (mode !== to) { setMode(to); setSel(0) }
+    document.getElementById(`quick-open-tab-${to}`)?.focus()
+  }
+
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') { e.preventDefault(); close() }
-    else if (e.key === 'Tab') { e.preventDefault(); switchMode() }
+    else if (e.key === 'Tab') { e.preventDefault(); switchMode(); inputRef.current?.focus() }
     else if (e.key === 'ArrowDown') { e.preventDefault(); setSel(Math.max(0, Math.min(cur + 1, count - 1))) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setSel(Math.max(cur - 1, 0)) }
     else if (e.key === 'Enter') { e.preventDefault(); openAt(cur) }
@@ -106,8 +115,11 @@ function OpenDialog({ target }: { target: QuickOpenTarget }) {
               key={m}
               type="button"
               role="tab"
-              tabIndex={-1}
+              id={`quick-open-tab-${m}`}
+              aria-controls="quick-open-panel"
+              tabIndex={mode === m ? 0 : -1}
               aria-selected={mode === m}
+              onKeyDown={onTabKey}
               onClick={() => { if (mode !== m) switchMode(); inputRef.current?.focus() }}
               className={`px-2 py-0.5 rounded text-xs ${mode === m ? 'bg-surface-hover text-text-primary' : 'text-text-muted'}`}
             >
@@ -148,6 +160,7 @@ function OpenDialog({ target }: { target: QuickOpenTarget }) {
             <button type="button" className="underline" onClick={mode === 'files' ? () => { setError(false); setAttempt((n) => n + 1) } : content.retry}>{t('quick_open.retry')}</button>
           </div>
         )}
+        <div id="quick-open-panel" role="tabpanel" aria-labelledby={`quick-open-tab-${mode}`}>
         {mode === 'content' && content.result ? (
           <ContentResults result={content.result} query={query} caseSensitive={caseSensitive} cur={cur} onHover={setSel} onOpen={openAt} />
         ) : mode === 'files' && (
@@ -168,6 +181,7 @@ function OpenDialog({ target }: { target: QuickOpenTarget }) {
           ))}
         </ul>
         )}
+        </div>
         {truncated && (
           <div className="px-3 py-1 border-t border-border-subtle text-xs text-text-muted">
             {capped ? t('quick_open.capped', { count: mode === 'files' ? FILES_CAP : CONTENT_CAP }) : t('quick_open.incomplete')}
