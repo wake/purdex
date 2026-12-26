@@ -3,8 +3,19 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import type { editor } from 'monaco-editor'
 import { useEditorSettingsStore } from '../../stores/useEditorSettingsStore'
 import { useActivationFocus } from '../../hooks/useActivationFocus'
+import { monacoLanguageId, monacoModelPath } from '../../lib/editor-language'
 import { Editor } from './monaco-lazy'
 import type { RevealPos } from '../../lib/editor-reveal'
+
+type Monaco = Parameters<BeforeMount>[0]
+
+// Models are kept (`keepCurrentModel`), and @monaco-editor/react takes a model it finds at `path` as is, without syncing `value`. The path
+// follows the language (.tsx/.jsx script kind), so switching back, or remounting, can land on a model with older text: bring it up to the
+// buffer before the wrapper picks it, or the next keystroke would write that older text back. Equal text is left alone (keeps undo).
+function syncModelAt(monaco: Monaco, path: string, content: string): void {
+  const model = monaco.editor.getModel(monaco.Uri.parse(path))
+  if (model && model.getValue() !== content) model.setValue(content)
+}
 
 // Custom dark theme: match VSCode's current-line highlight (subtle
 // background tint) instead of Monaco's default thin border. Everything
@@ -84,8 +95,22 @@ export function MonacoWrapper({ content, language, modelId, isActive, isFocusTar
     if (reveal && editorRef.current) applyReveal(editorRef.current)
   }, [reveal, applyReveal])
 
+  const path = monacoModelPath(modelId, language)
+  const monacoRef = useRef<Monaco | null>(null)
+  const pathRef = useRef(path)
+  const contentRef = useRef(content)
+  useLayoutEffect(() => { contentRef.current = content }, [content])
+  // A layout effect runs before the wrapper's own (passive) path effect, which is where it would pick the model up.
+  useLayoutEffect(() => {
+    if (pathRef.current === path) return
+    pathRef.current = path
+    if (monacoRef.current) syncModelAt(monacoRef.current, path, contentRef.current)
+  }, [path])
+
   const handleBeforeMount: BeforeMount = useCallback((monaco) => {
+    monacoRef.current = monaco
     monaco.editor.defineTheme(PURDEX_THEME_ID, PURDEX_THEME_DATA)
+    syncModelAt(monaco, pathRef.current, contentRef.current) // the model this mount will take, if one is held already
   }, [])
 
   const handleMount: OnMount = useCallback((ed, monaco) => {
@@ -123,9 +148,9 @@ export function MonacoWrapper({ content, language, modelId, isActive, isFocusTar
 
   return (
     <Editor
-      path={modelId}
+      path={path}
       value={content}
-      language={language}
+      language={monacoLanguageId(language)}
       theme={PURDEX_THEME_ID}
       beforeMount={handleBeforeMount}
       onChange={(value) => onChange(value ?? '')}

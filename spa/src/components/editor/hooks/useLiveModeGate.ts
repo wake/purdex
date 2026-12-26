@@ -17,7 +17,18 @@ const NAMED_BLOCKERS = new Set([
   'bracketed-url',
   'html-entity',
   'mixed-eol',
+  'too-large',
 ])
+
+export const LIVE_MODE_MAX_BYTES = 600 * 1024
+
+/** True when the UTF-8 size exceeds the limit. Each UTF-16 unit is 1-3 bytes, so only the middle band needs a real encode. */
+function exceedsLimit(s: string, bomBytes: number): boolean {
+  const limit = LIVE_MODE_MAX_BYTES - bomBytes
+  if (s.length * 3 <= limit) return false
+  if (s.length > limit) return true
+  return new TextEncoder().encode(s).length > limit
+}
 
 /**
  * `assessMarkdownRoundTrip` is default-deny: an unrecognised token contributes
@@ -65,15 +76,19 @@ export function useLiveModeGate(
   savedContent: string | undefined,
   isMarkdown: boolean,
   t: (key: string, params?: Record<string, string>) => string,
+  encoding?: string,
 ): LiveModeGate {
+  // The BOM is stripped from savedContent on decode but written back on save, so it counts toward the limit.
+  const bomBytes = encoding === 'utf8-bom' ? 3 : 0
   const verdict = useMemo(() => {
     if (!isMarkdown || savedContent === undefined) return null
+    if (exceedsLimit(savedContent, bomBytes)) return { safe: false, blockers: ['too-large'] }
     try {
       return assessMarkdownRoundTrip(savedContent)
     } catch {
       return { safe: false, blockers: ['parse-error'] }
     }
-  }, [savedContent, isMarkdown])
+  }, [savedContent, isMarkdown, bomBytes])
 
   return useMemo(() => {
     if (!verdict || verdict.safe) return { forcesRaw: false }

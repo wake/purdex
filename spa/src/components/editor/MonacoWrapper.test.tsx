@@ -24,14 +24,23 @@ const editorMock = vi.hoisted(() => ({
 // the wrapper's own effects (activation focus included) run while the editor does not exist yet.
 const mountControl = vi.hoisted(() => ({ defer: false, pending: null as null | (() => void) }))
 
+// Models Monaco already holds, by URI path: the real wrapper reuses one found at `path` as is.
+const models = vi.hoisted(() => new Map<string, { getValue: () => string; setValue: (v: string) => void }>())
+const fakeMonaco = vi.hoisted(() => ({
+  KeyMod: { CtrlCmd: 1 }, KeyCode: { KeyS: 2 },
+  Uri: { parse: (p: string) => ({ path: p }) },
+  editor: { defineTheme: () => {}, getModel: (uri: { path: string }) => models.get(uri.path) ?? null },
+}))
+
 vi.mock('./monaco-lazy', async () => {
   const { useEffect } = await import('react')
   return {
     Editor: function MonacoEditorMock(props: Record<string, unknown>) {
       editorPropsSpy(props)
-      const onMount = props.onMount as ((editor: typeof editorMock, monaco: { KeyMod: { CtrlCmd: number }; KeyCode: { KeyS: number } }) => void) | undefined
+      const onMount = props.onMount as ((editor: typeof editorMock, monaco: typeof fakeMonaco) => void) | undefined
       useEffect(() => {
-        const fire = () => onMount?.(editorMock, { KeyMod: { CtrlCmd: 1 }, KeyCode: { KeyS: 2 } })
+        ;(props.beforeMount as ((monaco: typeof fakeMonaco) => void) | undefined)?.(fakeMonaco)
+        const fire = () => onMount?.(editorMock, fakeMonaco)
         if (mountControl.defer) mountControl.pending = fire
         else fire()
         // eslint-disable-next-line react-hooks/exhaustive-deps -- once per instance, like the real editor
@@ -69,6 +78,14 @@ describe('MonacoWrapper', () => {
   afterEach(() => {
     cleanup()
     useEditorSettingsStore.setState({ ...DEFAULT_EDITOR_SETTINGS })
+  })
+
+  it('hands Monaco typescript for typescriptreact', () => {
+    render(
+      <MonacoWrapper content="x" language="typescriptreact" modelId="m" isActive={true} initialViewState={null}
+        onChange={() => {}} onCursorChange={() => {}} onViewStateChange={() => {}} onSave={() => {}} />,
+    )
+    expect(editorPropsSpy.mock.calls.at(-1)?.[0].language).toBe('typescript')
   })
 
   it('uses the provided modelId as Monaco path', () => {
@@ -357,5 +374,37 @@ describe('MonacoWrapper', () => {
       expect(editorMock.revealLineInCenter).toHaveBeenCalledWith(5)
       expect(onRevealed).toHaveBeenCalledTimes(1)
     })
+  })
+
+  it('gives react languages a .tsx/.jsx model path and leaves others bare', () => {
+    const r = (language: string, modelId: string) => {
+      editorPropsSpy.mockClear()
+      render(<MonacoWrapper content="x" language={language} modelId={modelId} isActive={true}
+        initialViewState={null} onChange={() => {}} onCursorChange={() => {}} onViewStateChange={() => {}} onSave={() => {}} />)
+      return editorPropsSpy.mock.calls[0][0].path
+    }
+    expect(r('typescriptreact', 'm-tsx')).toBe('m-tsx.tsx')
+    expect(r('javascriptreact', 'm-jsx')).toBe('m-jsx.jsx')
+    expect(r('typescript', 'm-ts')).toBe('m-ts')
+  })
+
+  // The wrapper reuses a model it finds at `path` without syncing `value`: a path that changed back, or a remount, would show stale text.
+  it('brings a model already held at the path up to the content, on mount and when the language moves the path', () => {
+    const model = (v: string) => { const m = { v, getValue: () => m.v, setValue: vi.fn((x: string) => { m.v = x }) }; return m }
+    const tsx = model('old tsx'), ts = model('old ts'), same = model('now')
+    models.set('m-sync.tsx', tsx); models.set('m-sync', ts); models.set('m-same', same)
+    const el = (language: string, content: string) => (
+      <MonacoWrapper content={content} language={language} modelId="m-sync" isActive={true}
+        initialViewState={null} onChange={() => {}} onCursorChange={() => {}} onViewStateChange={() => {}} onSave={() => {}} />
+    )
+    const { rerender } = render(el('typescriptreact', 'now'))
+    expect(tsx.setValue).toHaveBeenCalledWith('now')
+    rerender(el('typescript', 'later'))
+    expect(ts.setValue).toHaveBeenCalledWith('later')
+    expect(editorPropsSpy.mock.calls.at(-1)![0].path).toBe('m-sync')
+    render(<MonacoWrapper content="now" language="go" modelId="m-same" isActive={true}
+      initialViewState={null} onChange={() => {}} onCursorChange={() => {}} onViewStateChange={() => {}} onSave={() => {}} />)
+    expect(same.setValue).not.toHaveBeenCalled() // already current: undo history is kept
+    models.clear()
   })
 })

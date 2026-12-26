@@ -12,7 +12,9 @@ const BASE = { readOnly: true, renderSideBySide: true, automaticLayout: true, fo
 describe('DiffView', () => {
   it('without the optional props the editor gets exactly what it always got', () => {
     render(<DiffView original="a" modified="b" language="go" />)
-    expect(spy.mock.calls[0][0]).toEqual({ original: 'a', modified: 'b', language: 'go', theme: 'vs-dark', options: BASE })
+    const { originalModelPath, modifiedModelPath, ...rest } = spy.mock.calls[0][0]
+    expect(rest).toEqual({ original: 'a', modified: 'b', language: 'go', theme: 'vs-dark', options: BASE })
+    expect(originalModelPath).not.toBe(modifiedModelPath)
   })
 
   it('options are merged over the defaults, later ones win; onMount is passed through', () => {
@@ -21,5 +23,23 @@ describe('DiffView', () => {
     const p = spy.mock.calls[0][0]
     expect(p.options).toEqual({ ...BASE, fontSize: 11, minimap: { enabled: false } })
     expect(p.onMount).toBe(onMount)
+  })
+
+  it('react languages get .tsx/.jsx model paths, distinct per side and per instance', () => {
+    render(<><DiffView original="a" modified="b" language="typescriptreact" /><DiffView original="a" modified="b" language="javascriptreact" /></>)
+    const [a, b] = [spy.mock.calls[0][0], spy.mock.calls[1][0]]
+    expect(a.originalModelPath).toMatch(/\.tsx$/)
+    expect(a.modifiedModelPath).toMatch(/\.tsx$/)
+    expect(b.originalModelPath).toMatch(/\.jsx$/)
+    expect(a.originalModelPath).not.toBe(a.modifiedModelPath)
+    expect(a.originalModelPath.replace(/\.tsx$/, '')).not.toBe(b.originalModelPath.replace(/\.jsx$/, ''))
+  })
+
+  it('keeps its model paths when the language changes (the wrapper reuses a model at a known path without syncing it)', () => {
+    const { rerender } = render(<DiffView original="a" modified="b" language="typescriptreact" />)
+    rerender(<DiffView original="a" modified="b" language="typescript" />)
+    const [first, last] = [spy.mock.calls[0][0], spy.mock.calls.at(-1)![0]]
+    expect(last.originalModelPath).toBe(first.originalModelPath)
+    expect(last.modifiedModelPath).toBe(first.modifiedModelPath)
   })
 })
