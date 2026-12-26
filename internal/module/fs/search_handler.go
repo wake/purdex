@@ -147,29 +147,9 @@ func (m *FsModule) resolveCapabilityRoots(ctx context.Context, roots []httpSearc
 			if r.SessionCode == "" {
 				return nil, http.StatusBadRequest, errors.New("sessionCode required for session-cwd root")
 			}
-			info, err := session.GetSessionWithin(ctx, m.sessions, r.SessionCode)
+			// R2-H1: both the cleaned and the symlink-resolved form are checked (see resolveSessionCwd).
+			abs, _, _, err := m.resolveSessionCwd(ctx, r.SessionCode, validateNotSystemPath)
 			if err != nil {
-				return nil, http.StatusBadRequest, errors.New("session lookup failed: " + err.Error())
-			}
-			if info == nil || info.Cwd == "" {
-				return nil, http.StatusBadRequest, errors.New("session cwd not found for " + r.SessionCode)
-			}
-			// R2-H1: Resolve symlinks before walking so the allowlist runs
-			// against the *real* tree. We validate BOTH forms — cleaned (catches
-			// lexical attempts like `/etc`, even though macOS resolves it to
-			// `/private/etc`) and resolved (catches sneaky symlinks that point
-			// from a benign-looking `/tmp/...` into `$HOME` or other system
-			// roots). The walker walks the resolved path, so it's the ground
-			// truth for trust.
-			cleaned := filepath.Clean(info.Cwd)
-			if err := validateNotSystemPath(cleaned); err != nil {
-				return nil, http.StatusBadRequest, err
-			}
-			abs, err := filepath.EvalSymlinks(cleaned)
-			if err != nil {
-				return nil, http.StatusBadRequest, errors.New("session cwd unresolvable: " + err.Error())
-			}
-			if err := validateNotSystemPath(abs); err != nil {
 				return nil, http.StatusBadRequest, err
 			}
 			out = append(out, SearchRoot{Kind: r.Kind, Absolute: abs})
@@ -210,4 +190,35 @@ func validateNotSystemPath(p string) error {
 		}
 	}
 	return nil
+}
+
+// resolveSessionCwd maps a session code to its symlink-resolved working directory. validate, when set, runs on both the
+// cleaned and the resolved form: the cleaned one catches lexical attempts like `/etc` (macOS resolves it to
+// `/private/etc`), the resolved one catches links from a benign-looking path into a system root. On error the status and
+// code say what the caller should answer; a lookup failure, a missing session or cwd, or an unresolvable cwd are all
+// 404 session_not_found.
+func (m *FsModule) resolveSessionCwd(ctx context.Context, code string, validate func(string) error) (string, int, string, error) {
+	info, err := session.GetSessionWithin(ctx, m.sessions, code)
+	if err != nil {
+		return "", http.StatusNotFound, "session_not_found", errors.New("session lookup failed: " + err.Error())
+	}
+	if info == nil || info.Cwd == "" {
+		return "", http.StatusNotFound, "session_not_found", errors.New("session cwd not found for " + code)
+	}
+	cleaned := filepath.Clean(info.Cwd)
+	if validate != nil {
+		if err := validate(cleaned); err != nil {
+			return "", http.StatusBadRequest, "invalid_request", err
+		}
+	}
+	abs, err := filepath.EvalSymlinks(cleaned)
+	if err != nil {
+		return "", http.StatusNotFound, "session_not_found", errors.New("session cwd unresolvable: " + err.Error())
+	}
+	if validate != nil {
+		if err := validate(abs); err != nil {
+			return "", http.StatusBadRequest, "invalid_request", err
+		}
+	}
+	return abs, http.StatusOK, "", nil
 }

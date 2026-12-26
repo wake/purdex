@@ -16,3 +16,7 @@ func canReplace(p string) bool { return unix.Access(p, 1<<12) == nil }
 func renameExcl(from, to string) error {
 	return unix.RenameatxNp(unix.AT_FDCWD, from, unix.AT_FDCWD, to, unix.RENAME_EXCL)
 }
+
+func renameExclAt(fromDir int, from string, toDir int, to string) error {
+	return unix.RenameatxNp(fromDir, from, toDir, to, unix.RENAME_EXCL)
+}
