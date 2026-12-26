@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { restartOnAccount } from './restart-on-account'
+import { retryResume } from './engine'
 import { useRebuildStore } from '../../stores/useRebuildStore'
 import { useHostStore } from '../../stores/useHostStore'
 import { useTabStore } from '../../stores/useTabStore'
@@ -107,6 +108,41 @@ describe('restartOnAccount', () => {
     expect(report.steps.create.status).toBe('failed')
     expect(log.some((l) => l.includes('/send-keys'))).toBe(false)
     expect(boundCode()).toBe('old111')
+  })
+
+  it('re-binds to the new session even when the pane was marked terminated mid-way (the old session just went)', async () => {
+    const base = routes
+    routes = (method, path, body) => {
+      if (method === 'DELETE' && path === '/api/sessions/old111') {
+        useTabStore.setState((st) => {
+          const tab = st.tabs.t1
+          if (tab.layout.type !== 'leaf' || tab.layout.pane.content.kind !== 'tmux-session') throw new Error('leaf')
+          const pane = { ...tab.layout.pane, content: { ...tab.layout.pane.content, terminated: 'session-closed' as const } }
+          return { tabs: { t1: { ...tab, layout: { type: 'leaf' as const, pane } } } }
+        })
+      }
+      return base(method, path, body)
+    }
+    const report = await restartOnAccount('h1', 't1', 'p1', 'old111', account)
+    expect(report.steps.repoint.status).toBe('ok')
+    expect(boundCode()).toBe('new1')
+  })
+
+  it('a resume that fails leaves the pane on its report; retrying the resume sends it to the new session and re-binds', async () => {
+    const base = routes
+    let sendFails = true
+    routes = (method, path, body) => (method === 'POST' && path.endsWith('/send-keys') && sendFails ? new Response(null, { status: 500 }) : base(method, path, body))
+    const report = await restartOnAccount('h1', 't1', 'p1', 'old111', account)
+    expect(report.steps.resume.status).toBe('failed')
+    expect(report.created?.code).toBe('new1')
+    expect(boundCode()).toBe('old111') // the terminated pane shows this report and its retry (TerminatedPane → RebuildActionSet)
+    sendFails = false
+    log.length = 0
+    const retried = await retryResume('p1')
+    expect(log.some((l) => l === 'POST /api/sessions/new1/send-keys')).toBe(true)
+    expect(log.some((l) => l.startsWith('POST /api/sessions '))).toBe(false)
+    expect(retried?.steps.repoint.status).toBe('ok')
+    expect(boundCode()).toBe('new1')
   })
 
   it('needs no component: the report lands in the rebuild store', async () => {
