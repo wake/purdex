@@ -90,20 +90,23 @@ PR 層：`pdx test go-changed ./internal/module/fs/ ./cmd/pdx/`、`pdx test lint
 - 開檔：`openFileAsBufferDirect({name, path: join(rootAbs, rel), extension, size, isDirectory: false}, {type:'daemon', hostId}, {hostId, cwd: rootAbs, sourceWorkspaceId: <照 StoragePane.resolveWorkspaceId 從 pane 反查>, sessionCode})`。
 - `TreeUnsupportedError` → 整個樹顯示一列「這台主機的 daemon 太舊，更新後才能用檔案樹」。
 
-### 3b-5 pane kind 與打開方式
+### 3b-5 入口與面板（3b2；2026-12-26 lead 選 A：比照變更面板）
 
-- `PaneContent` 加 `{kind: 'file-tree'; hostId: string; sessionCode: string; treeId: string}`（`treeId` 開啟時用 `crypto.randomUUID()` 產生）；`editor-module.tsx` `panes` 註冊；`pane-labels.ts` 標題＝根目錄名稱（拿不到時用 i18n「檔案」），圖示 `FolderOpen`；`route-utils.ts` 加 case（照 `editor-buffers`）；`host-identity.ts` `mapContent` 加 case（照 `tmux-session` 處理 `hostId`）。
-- 右鍵選單：`PaneMenuAction` 加 `'open-file-tree'`；`PaneLayoutRenderer` 在 `content.kind === 'tmux-session'` 時把它放進 `extraItems`，`onAction` 呼叫 `splitPane(tabId, paneId, 'h', {kind:'file-tree', hostId, sessionCode, treeId})`。
-
-**入口位置（layla 12-26 指示）**：使用者平常用 deck 模式。3b2 要確認 deck 模式顯示的終端機窗格，右鍵也有「檔案」（`PaneLayoutRenderer` 的 tmux-session 分支有沒有涵蓋到）；沒有就補上。也要查 git 線的變更面板（ChangesPanel）是從哪裡打開的，兩個入口放在同一個地方、用同一種操作。結果寫進 PR 說明。
+- daemon：`internal/core/info_handler.go` 的 `capabilities` 加 `"fs.tree.v1"`（註解寫 `POST /api/fs/tree/{list,create,rename,delete}`），測試照既有能力名的測試（真模組註冊、打 `/api/info` 看得到）。SPA：`stores/useNexHostStore.ts` 加 `selectFsTreeV1(hostId)`，照 `selectGitFileV1`。
+- `lib/conversations/panel-memory.ts`：`PanelContent` 加 `{ kind: 'files'; hostId: string; sessionCode: string }`；`StepPanelContent` 也排除 `files`。寬度用預設的 42%。
+- `components/file-tree/FilesButton.tsx`：照 `ChangesButton`（圖示 `FolderOpen`、`aria-label`、`aria-pressed`，再按一次 `closePanel`），沒有 `fs.tree.v1` 回 null。掛在 `components/deck/SessionStatusRow.tsx` 的 `actions`，放在 `ChangesButton` 旁邊（用 fragment 包兩個）。`WorkerDeckPane` 不加（執行體沒有 tmux session）。
+- `components/deck/SessionRightPanel.tsx`：`content.kind === 'files'` 時畫 `FileTreePane`，標題用 i18n「檔案」。
+- `FileTreePane` 的 props 從 `PaneRendererProps` 改成 `{ treeKey, paneId, hostId, sessionCode }`：`treeKey` 是 pane key（記憶的 key），`paneId` 給 `resolveWorkspaceId`。3b1 的 `FileTreeContent` 本地型別與 `treeId` 拿掉。
+- 記憶歸屬抽成純函式 `treeMemoryBelongs(mem, hostId, sessionCode): boolean`（`file-tree-memory.ts`），render 與 effect 都用它，直接寫單元測試（lead 指示：3b1 存活的那處突變由此擋下）。
+- `lib/conversations/pane-release.ts` 的 `releasePane` 加 `forgetTreeMemory(paneId)`。
 
 ### 3b 測試
 
 - `file-tree-sort.test.ts`（上述）。
 - `FileTreePane.test.tsx`：假 API；根列出、資料夾在前；展開才 list 子層（斷言呼叫次數）；隱藏檔切換重列且帶 `showHidden`；`truncated` 列；錯誤列＋重試；點檔案呼叫 `openFileAsBufferDirect` 且路徑是絕對路徑；舊 daemon 的訊息。
-- `FileTreePane.tab-switch.test.tsx`：照 `WorkerDeckPane.tab-switch.test.tsx`，真的 `TabContent`、`keepAliveCount: 0`；展開兩層、選一列、設 `scrollTop` → 切到別的分頁（斷言已卸載）→ 切回：展開、選取、`scrollTop` 都還在，且沒有重新 list 根以外的層之前就畫出了內容。另一條：`detachPane` 把樹搬到新分頁後狀態還在；`closePane`、`closeTab` 之後 `getTreeMemory(treeId)` 是空的。
-- `PaneLayoutRenderer` 既有測試補一條：`tmux-session` 窗格右鍵有「檔案」，點了之後版面多一個 `file-tree` 窗格；editor 窗格沒有這一項。
-- `route-utils`、`host-identity` 既有的窮盡測試若有，補 case。
+- `FileTreePane.tab-switch.test.tsx`（3b2）：照 `WorkerDeckPane.tab-switch.test.tsx`，真的 `TabContent`、`keepAliveCount: 0`；測試用的 pane 元件畫 `SessionRightPanel` 或直接畫 `FileTreePane`（以 pane key 為 `treeKey`）。展開兩層、選一列、設 `scrollTop` → 切到別的分頁（斷言已卸載）→ 切回：面板還開著，展開、選取、`scrollTop` 都還在，且沒有重新 list 已記住的層就畫出內容。`releasePane` 之後 `getTreeMemory(key)` 是空的。
+- `FilesButton.test.tsx`：沒有 `fs.tree.v1` 不出現；按一下 `openPanel` 帶 `{kind:'files', hostId, sessionCode}`、`aria-pressed`；再按一下關掉。
+- `treeMemoryBelongs` 的單元測試；`SessionRightPanel` 畫 `files` 的一條；能力名的 Go 測試。
 
 PR 層：`pdx test spa-related -- <改到的來源檔> <十個守門檔>`、`pdx test tsc-force`、eslint（改到的檔）。語系檔不列進 related，另跑 `locales/locale-completeness.test.ts`。
 
