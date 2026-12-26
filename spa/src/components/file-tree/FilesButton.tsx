@@ -12,7 +12,7 @@ export function FilesButton({ paneKey, hostId, sessionId, sessionCode }: { paneK
   if (!capable) return null
   return (
     <button type="button" data-testid="files-button" aria-label={t('file_tree.panel_title')} aria-pressed={pressed}
-      onClick={() => (pressed ? closePanel(paneKey) : openPanel(paneKey, binding, { kind: 'files', hostId, sessionCode }))}
+      onClick={() => (pressed ? closePanel(paneKey) : openPanel(paneKey, binding, { kind: 'files', hostId, sessionCode }, { keepBack: true }))}
       className={`flex shrink-0 cursor-pointer items-center ${pressed ? 'text-accent' : 'text-text-muted hover:text-text-primary'}`}>
       <FolderOpen size={14} />
     </button>

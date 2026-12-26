@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { clearAllPanels, conversationBinding, readPanel } from '../../lib/conversations/panel-memory'
+import { clearAllPanels, conversationBinding, openPanel, readPanel } from '../../lib/conversations/panel-memory'
 import { useNexHostStore } from '../../stores/useNexHostStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { FilesButton } from './FilesButton'
@@ -28,5 +28,12 @@ describe('FilesButton', () => {
     fireEvent.click(btn)
     expect(readPanel('p')).toBeUndefined()
     expect(btn).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('opened over a step it can go back there, like the changes button', () => {
+    openPanel('p', conversationBinding('h', 'sid'), { kind: 'chain', turnId: 't', firstStepId: 'x' })
+    mount()
+    fireEvent.click(screen.getByRole('button', { name: label() }))
+    expect(readPanel('p')?.back).toEqual({ kind: 'chain', turnId: 't', firstStepId: 'x' })
   })
 })

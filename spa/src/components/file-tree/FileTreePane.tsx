@@ -80,7 +80,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
     } else if (!m?.children.has('')) {
       void load('')
     }
-  }, [treeId, binding, showHidden, load])
+  }, [treeId, hostId, sessionCode, showHidden, load])
 
   const rows = useMemo<FileTreeRowData[]>(() => {
     const out: FileTreeRowData[] = []
