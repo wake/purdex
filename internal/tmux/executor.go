@@ -506,12 +506,16 @@ func newSessionCommand(args ...string) []string {
 	return append(claudeenv.TmuxGlobalUnsetArgs(), args...)
 }
 
+func plainNewSessionArgs(name, cwd string) []string {
+	return newSessionCommand("new-session", "-d", "-s", name, "-c", cwd)
+}
+
 func (r *RealExecutor) NewSession(name, cwd string) error {
-	return tmuxCmd(newSessionCommand("new-session", "-d", "-s", name, "-c", cwd)...).Run()
+	return tmuxCmd(plainNewSessionArgs(name, cwd)...).Run()
 }
 
 func (r *RealExecutor) NewSessionContext(ctx context.Context, name, cwd string) error {
-	err := boundedRead(ctx, "tmux.read.NewSessionContext", newSessionCommand("new-session", "-d", "-s", name, "-c", cwd)...).Run()
+	err := boundedRead(ctx, "tmux.read.NewSessionContext", plainNewSessionArgs(name, cwd)...).Run()
 	if err == nil {
 		return nil
 	}
