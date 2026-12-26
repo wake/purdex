@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import { useAgentStore } from '../stores/useAgentStore'
 import { useAccountsStore } from '../stores/useAccountsStore'
 import { useNexHostStore } from '../stores/useNexHostStore'
-import { useRebuildStore } from '../stores/useRebuildStore'
+import { usePaneOperation } from '../stores/useRebuildStore'
 import { useI18nStore } from '../stores/useI18nStore'
 import { useNowEvery } from '../hooks/useNowEvery'
 import { useShownQuota } from '../hooks/useShownQuota'
@@ -13,13 +13,16 @@ import { conversationAccount } from '../lib/accounts-api'
 import { compositeKey } from '../lib/composite-key'
 import { restartOnAccount } from '../lib/rebuild/restart-on-account'
 import { tightest } from '../lib/quota/quota'
+import { resolveResumeCommand } from '../lib/rebuild/composer'
+import { resumeLookupFor } from '../lib/resume-templates'
+import type { PaneRebuildRecord } from '../types/tab'
 import { formatResetsIn } from '../lib/usage-display'
 import { ArrowsClockwise } from '@phosphor-icons/react'
 
 const PROVIDER_OF: Record<string, string> = { cc: 'claude', codex: 'codex' }
-type Current = { provider: string; id: string } | null
+type Current = { provider: string; id: string } | null | 'failed'
 
-export function RateLimitCard({ hostId, sessionCode, sessionId, tabId, paneId }: { hostId: string; sessionCode: string; sessionId?: string; tabId: string; paneId: string }) {
+export function RateLimitCard({ hostId, sessionCode, tmuxInstance, record, tabId, paneId }: { hostId: string; sessionCode: string; tmuxInstance: string; record?: PaneRebuildRecord; tabId: string; paneId: string }) {
   const t = useI18nStore((s) => s.t)
   const key = compositeKey(hostId, sessionCode)
   const event = useAgentStore((s) => s.lastEvents[key])
@@ -28,11 +31,14 @@ export function RateLimitCard({ hostId, sessionCode, sessionId, tabId, paneId }:
   const provider = PROVIDER_OF[event?.agent_type ?? '']
   const caps = useNexHostStore((s) => s.byHost[hostId]?.daemonCapabilities)
   const hasAccounts = caps?.includes('accounts.v1') === true
-  const canRestart = hasAccounts && caps?.includes('accounts.session.v1') === true && provider !== undefined
+  const sessionId = record?.agent?.sessionId
+  // no conversation to carry on (no id, or no command to resume it): ending this session would only leave a bare shell
+  const resumable = !!sessionId && resolveResumeCommand(record, resumeLookupFor(hostId)) !== ''
+  const canRestart = hasAccounts && caps?.includes('accounts.session.v1') === true && provider !== undefined && resumable
   const accounts = useAccountsStore((s) => s.byHost[hostId]?.accounts)
   const shown = useShownQuota(hostId, sessionCode)
   const now = useNowEvery()
-  const op = useRebuildStore((s) => s.operations[paneId])
+  const op = usePaneOperation(paneId, { hostId, sessionCode, tmuxInstance }) // only this binding's: an older rebuild of the pane is not this one
   // the answer is kept with the conversation it is about: another conversation's is no answer for this one
   const [asked, setAsked] = useState<{ sid: string; current: Current } | null>(null)
   const current = asked && asked.sid === sessionId ? asked.current : undefined
@@ -45,7 +51,7 @@ export function RateLimitCard({ hostId, sessionCode, sessionId, tabId, paneId }:
   useEffect(() => {
     if (!hit || !canRestart || !sessionId) return
     let live = true
-    conversationAccount(hostId, sessionId).then((c) => live && setAsked({ sid: sessionId, current: c }), () => live && setAsked({ sid: sessionId, current: null }))
+    conversationAccount(hostId, sessionId).then((c) => live && setAsked({ sid: sessionId, current: c }), () => live && setAsked({ sid: sessionId, current: 'failed' }))
     return () => { live = false }
   }, [hit, canRestart, hostId, sessionId])
 
@@ -53,7 +59,8 @@ export function RateLimitCard({ hostId, sessionCode, sessionId, tabId, paneId }:
   const reading = shown.find((r) => r.provider === provider)
   const resetsAt = reading ? tightest(reading, now)?.view.resetsAtMs : null
   const left = resetsAt == null ? null : formatResetsIn(resetsAt, now)
-  const others = canRestart && accounts && (current !== undefined || !sessionId)
+  // a failed question is no answer: it could offer the very account at its limit
+  const others = canRestart && accounts && current !== undefined && current !== 'failed'
     ? accounts.filter((a) => a.provider === provider && a.logged_in && !(current && a.id === current.id && a.provider === current.provider))
     : []
   const running = op?.status === 'running'

@@ -78,6 +78,16 @@ describe('restartOnAccount', () => {
     expect(report.steps.create.status).toBe('failed')
   })
 
+  it('names the new session in the report when it could not be removed either', async () => {
+    routes = (method, path) => {
+      if (method === 'POST' && path === '/api/sessions') return created()
+      return new Response(null, { status: 500 })
+    }
+    const report = await restartOnAccount('h1', 't1', 'p1', 'old111', account)
+    expect(report.steps.create.status).toBe('failed')
+    expect(JSON.stringify(report.steps.create)).toContain('new1')
+  })
+
   it('keeps the old session when the create fails', async () => {
     routes = (method, path) => (method === 'POST' && path === '/api/sessions' ? new Response('{}', { status: 409 }) : new Response(null, { status: 204 }))
     const report = await restartOnAccount('h1', 't1', 'p1', 'old111', account)

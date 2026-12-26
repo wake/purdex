@@ -188,7 +188,7 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
         inert={!showTerminal}
       >
         <AskStrip open={showTerminal && readyDoc !== undefined && openAsks(readyDoc.approvals).length > 0} />
-        {showTerminal && <RateLimitCard hostId={hostId} sessionCode={sessionCode} sessionId={content.rebuild?.agent?.sessionId} tabId={tabId} paneId={pane.id} />}
+        {showTerminal && <RateLimitCard hostId={hostId} sessionCode={sessionCode} tmuxInstance={content.tmuxInstance} record={content.rebuild} tabId={tabId} paneId={pane.id} />}
         <TerminalView
           key={pane.id}
           wsUrl={`${wsBase}/ws/terminal/${encodeURIComponent(sessionCode)}`}

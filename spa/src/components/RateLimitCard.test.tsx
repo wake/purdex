@@ -8,6 +8,7 @@ import { useRebuildStore } from '../stores/useRebuildStore'
 import { useI18nStore } from '../stores/useI18nStore'
 import type { Account } from '../lib/accounts-api'
 import type { QuotaReading } from '../lib/quota/quota'
+import type { PaneRebuildRecord } from '../types/tab'
 
 const api = vi.hoisted(() => ({ conversationAccount: vi.fn() }))
 const restart = vi.hoisted(() => ({ restartOnAccount: vi.fn() }))
@@ -27,7 +28,12 @@ const setEvent = (e: NormalizedEvent | null) => act(() => {
 })
 const setCaps = (caps: string[]) => useNexHostStore.setState({ byHost: { [H]: { daemonCapabilities: caps } } } as unknown as ReturnType<typeof useNexHostStore.getState>['byHost'])
 const load = vi.fn(async () => {})
-const mount = () => render(<RateLimitCard hostId={H} sessionCode={CODE} sessionId="S1" tabId="t1" paneId="p1" />)
+const record = (over: Partial<PaneRebuildRecord> = {}, sessionId: string | undefined = 'S1'): PaneRebuildRecord => ({
+  sessionName: 'dev', tmuxInstance: 'i1', capturedAt: 1, cwd: '/w', agent: { type: 'cc', sessionId, updatedAt: 1 }, ...over,
+})
+const BINDING = { hostId: H, sessionCode: CODE, tmuxInstance: 'i1' }
+const card = (rec: PaneRebuildRecord | undefined) => <RateLimitCard hostId={H} sessionCode={CODE} tmuxInstance="i1" record={rec} tabId="t1" paneId="p1" />
+const mount = (...rec: [PaneRebuildRecord?]) => render(card(rec.length ? rec[0] : record())) // mount(undefined) is a pane with no record
 
 beforeEach(() => {
   cleanup()
@@ -114,6 +120,22 @@ describe('RateLimitCard button', () => {
     await act(async () => {})
     expect(button()).toBeNull()
   })
+  it('is not there without the conversation to resume: no session id, or no resume command', async () => {
+    setEvent(failure())
+    for (const rec of [record({ agent: { type: 'cc', updatedAt: 1 } }), record({ agent: { type: 'no-template', sessionId: 'S1', updatedAt: 1 } }), record({ agent: undefined }), undefined]) {
+      cleanup()
+      mount(rec)
+      await act(async () => {})
+      expect(button()).toBeNull()
+    }
+  })
+  it('is not there when asking for the current account failed: the one at its limit could be offered', async () => {
+    api.conversationAccount.mockRejectedValue(new Error('500'))
+    setEvent(failure())
+    mount()
+    await act(async () => {})
+    expect(button()).toBeNull()
+  })
   it('lists every logged-in account of the provider when the current one is unknown', async () => {
     api.conversationAccount.mockResolvedValue(null)
     setEvent(failure())
@@ -159,9 +181,11 @@ describe('RateLimitCard restart', () => {
   })
   it('disables the button while a rebuild of the pane runs, and says so when it failed', async () => {
     await open()
-    act(() => useRebuildStore.setState({ operations: { p1: { status: 'running' } } as never }))
+    act(() => useRebuildStore.setState({ operations: { p1: { status: 'running', binding: { ...BINDING, sessionCode: 'other' } } } as never }))
+    expect((screen.getByTestId('rate-limit-restart') as HTMLButtonElement).disabled).toBe(false) // another binding's operation is not this one's
+    act(() => useRebuildStore.setState({ operations: { p1: { status: 'running', binding: BINDING } } as never }))
     expect((screen.getByTestId('rate-limit-restart') as HTMLButtonElement).disabled).toBe(true)
-    act(() => useRebuildStore.setState({ operations: { p1: { status: 'done', report: { steps: { create: { status: 'failed' }, resume: { status: 'skipped' }, repoint: { status: 'skipped' } } } } } as never }))
+    act(() => useRebuildStore.setState({ operations: { p1: { status: 'done', binding: BINDING, report: { steps: { create: { status: 'failed' }, resume: { status: 'skipped' }, repoint: { status: 'skipped' } } } } } as never }))
     expect((screen.getByTestId('rate-limit-restart') as HTMLButtonElement).disabled).toBe(false)
     expect(screen.getByTestId('rate-limit-failed')).toBeTruthy()
   })
@@ -180,7 +204,7 @@ describe('RateLimitCard on another conversation', () => {
     const view = mount()
     await waitFor(() => expect(screen.getByTestId('rate-limit-restart')).toBeTruthy())
     api.conversationAccount.mockReset().mockReturnValue(new Promise((r) => { answer = r }))
-    view.rerender(<RateLimitCard hostId={H} sessionCode={CODE} sessionId="S2" tabId="t1" paneId="p1" />)
+    view.rerender(card(record({}, 'S2')))
     expect(screen.queryByTestId('rate-limit-restart')).toBeNull()
     await act(async () => answer({ provider: 'claude', id: 'b1' }))
     fireEvent.click(screen.getByTestId('rate-limit-restart'))

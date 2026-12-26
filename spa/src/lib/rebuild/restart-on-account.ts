@@ -18,7 +18,8 @@ export function restartOnAccount(
         await pinned.deleteSession(oldCode)
       } catch (err) {
         // Never two processes on one conversation: the new one (still a bare shell) goes too, and the engine records a create failure.
-        await pinned.deleteSession(created.code).catch(() => {})
+        const left = await pinned.deleteSession(created.code).then(() => false, () => true)
+        if (left) throw new Error(`${err instanceof Error ? err.message : String(err)}; the new session ${created.code} could not be removed either`)
         throw err
       }
       return created
