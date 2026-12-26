@@ -77,16 +77,13 @@ func (m *FsModule) openTree(w http.ResponseWriter, r *http.Request) (req treeReq
 	return req, root, abs, true
 }
 
-// relPath validates a request path: relative, and not leading out by a lexical `..`. "" is the root and comes back as ".".
+// relPath validates a request path: relative. "" is the root and comes back as ".". A `..` that leads out is os.Root's
+// to refuse; treeError then answers outside_root.
 func relPath(p string) (string, bool) {
-	if filepath.IsAbs(p) || strings.HasPrefix(p, "/") {
+	if filepath.IsAbs(p) {
 		return "", false
 	}
-	c := filepath.Clean(p)
-	if c == ".." || strings.HasPrefix(c, "../") {
-		return "", false
-	}
-	return c, true
+	return filepath.Clean(p), true
 }
 
 func outsideRoot(w http.ResponseWriter) {
