@@ -177,3 +177,14 @@ func TestWatch_AKeeperNeedsAWholeLogin(t *testing.T) {
 	e.waitLog(t, "login done")
 	assert.DirExists(t, filepath.Join(e.data, "accounts", "claude", id))
 }
+
+// A finished login is announced, and an expired credential is still a finished one: it is there.
+func TestWatch_ExpiredLoginIsDoneAndAnnounced(t *testing.T) {
+	e := newEnv(t, nil)
+	id, _ := create(t, e, "claude")
+	e.loginAs("claude", id, "u1")
+	os.WriteFile(filepath.Join(e.data, "accounts", "claude", id, ".credentials.json"),
+		[]byte(`{"claudeAiOauth":{"accessToken":"`+fakeToken+`","expiresAt":1000}}`), 0o600)
+	e.waitLog(t, "login done")
+	assert.GreaterOrEqual(t, strings.Count(strings.Join(e.events(), "\n"), `"accounts.changed"`), 2, "the create and the finished login")
+}
