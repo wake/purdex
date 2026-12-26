@@ -15,6 +15,9 @@ describe('sessionForFile', () => {
   it('takes the longest ancestor cwd', () => {
     expect(sessionForFile([sess('a', '/a'), sess('b', '/a/b')], '/a/b/c.ts')?.code).toBe('b')
   })
+  it('takes the longest ancestor cwd regardless of order', () => {
+    expect(sessionForFile([sess('b', '/a/b'), sess('a', '/a')], '/a/b/c.ts')?.code).toBe('b')
+  })
   it('does not count /a/bc as under /a/b', () => {
     expect(sessionForFile([sess('b', '/a/b')], '/a/bc/x.ts')).toBeUndefined()
   })

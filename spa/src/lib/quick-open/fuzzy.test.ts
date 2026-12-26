@@ -15,6 +15,12 @@ describe('rankFiles', () => {
     expect(paths(rankFiles(['a/xaxbxc.ts', 'a/abc.ts'], 'abc'))[0]).toBe('a/abc.ts')
     expect(paths(rankFiles(['a/zzabc.ts', 'a/zz-abc.ts'], 'abc'))[0]).toBe('a/zz-abc.ts')
   })
+  it('scores a filename hit above a folder-only hit even when the fallback order matches', () => {
+    expect(paths(rankFiles(['f/b/z', 'f/zz/b.ts'], 'fb'))[0]).toBe('f/zz/b.ts')
+  })
+  it('scores consecutive hits above scattered ones when nothing else differs', () => {
+    expect(paths(rankFiles(['x/zbxc.ts', 'x/zbcqqqqq.ts'], 'bc'))[0]).toBe('x/zbcqqqqq.ts')
+  })
   it('prefers shorter paths on a tie', () => {
     expect(paths(rankFiles(['a/b/c/x.ts', 'x.ts'], 'x'))[0]).toBe('x.ts')
   })
