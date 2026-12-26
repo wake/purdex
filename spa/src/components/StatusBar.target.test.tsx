@@ -17,7 +17,7 @@ vi.mock('../lib/copy-text', () => ({ copyText: vi.fn(async () => {}) }))
 // The host's daemon readings: Claude 5h 41% used, 7d 72% used.
 vi.mock('../hooks/useHostQuota', () => {
   const readings = [{ provider: 'claude', account_id: 'a', state: 'ok', balances: [], windows: [{ kind: '5h', minutes: 300, percent_used: 41, at: 1 }, { kind: '7d', minutes: 10080, percent_used: 72, at: 1 }] }]
-  return { useHostQuota: () => readings }
+  return { useHostQuota: () => readings, peekHostQuotaSessions: () => ({}) }
 })
 
 // The shared seed reaches no network: an answer landing after the file ended fails the whole run with no failed test (#4038).

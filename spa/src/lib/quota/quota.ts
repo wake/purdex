@@ -22,6 +22,8 @@ export interface QuotaReading {
   windows: QuotaWindow[]
   balances: QuotaBalance[]
   at?: number
+  /** The account the host's new sessions use (5c, `GET /api/quota` of a daemon with accounts); absent on older daemons. */
+  selected?: boolean
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
@@ -51,10 +53,18 @@ export function parseReadings(json: unknown): QuotaReading[] {
     if (!provider || !account_id) continue
     out.push({
       provider, account_id, label: str(raw.label), plan: str(raw.plan), state: str(raw.state) ?? 'ok', at: num(raw.at),
+      ...(raw.selected === true ? { selected: true } : {}),
       windows: (Array.isArray(raw.windows) ? raw.windows : []).map(parseWindow).filter((w): w is QuotaWindow => w !== null),
       balances: (Array.isArray(raw.balances) ? raw.balances : []).map(parseBalance).filter((b): b is QuotaBalance => b !== null),
     })
   }
+  return out
+}
+
+/** The body's `sessions`: Claude session id -> account_id of the sessions seen lately; none from an older daemon. */
+export function parseSessions(json: unknown): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (isObj(json) && isObj(json.sessions)) for (const [k, v] of Object.entries(json.sessions)) if (k !== '' && str(v)) out[k] = v as string
   return out
 }
 
@@ -81,12 +91,20 @@ const rank = (p: string) => { const i = ORDER.indexOf(p); return i < 0 ? ORDER.l
 
 /**
  * One reading per provider that has any window: claude, codex, gemini, grok first, the rest alphabetical. When none has (an API key,
- * a login never read), one per provider all the same, so the bar still has a way into the list.
+ * a login never read), one per provider all the same, so the bar still has a way into the list. The account is chosen first; of a provider's accounts: for
+ * claude the one `claudeAccount` names (this session's), else the host's selected one, else the first; for the others the selected
+ * one, else the first.
  */
-export function byProvider(readings: QuotaReading[]): QuotaReading[] {
-  const seen = new Set<string>()
-  const windowed = readings.filter((r) => r.windows.length > 0)
-  return (windowed.length > 0 ? windowed : readings)
-    .filter((r) => !seen.has(r.provider) && seen.add(r.provider))
+export function byProvider(readings: QuotaReading[], claudeAccount?: string): QuotaReading[] {
+  const pick = new Map<string, QuotaReading>()
+  const score = (r: QuotaReading) => (r.provider === 'claude' && claudeAccount && r.account_id === claudeAccount ? 2 : r.selected ? 1 : 0)
+  for (const r of readings) {
+    const cur = pick.get(r.provider)
+    if (!cur || score(r) > score(cur)) pick.set(r.provider, r)
+  }
+  // the account first, then whether it has numbers: another account's windows never stand in for this one's
+  const picked = [...pick.values()]
+  const windowed = picked.filter((r) => r.windows.length > 0)
+  return (windowed.length > 0 ? windowed : picked)
     .sort((a, b) => rank(a.provider) - rank(b.provider) || (a.provider < b.provider ? -1 : a.provider > b.provider ? 1 : 0))
 }

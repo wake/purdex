@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
-import { clearHostQuotaState, quotaChanged, subscribeHostQuota, useHostQuota, QUOTA_REFRESH_MS, QUOTA_RETRY_MS, QUOTA_TIMEOUT_MS } from './useHostQuota'
+import { clearHostQuotaState, peekHostQuotaSessions, quotaChanged, subscribeHostQuota, useHostQuota, QUOTA_REFRESH_MS, QUOTA_RETRY_MS, QUOTA_TIMEOUT_MS } from './useHostQuota'
 import { useHostStore } from '../stores/useHostStore'
 import { useNexHostStore } from '../stores/useNexHostStore'
 import * as hostApi from '../lib/host-api'
@@ -33,6 +33,15 @@ describe('useHostQuota', () => {
     await flush()
     expect(urls()).toEqual(['/api/quota'])
     expect(pct(a.result.current)).toBe(10); expect(pct(b.result.current)).toBe(10)
+  })
+
+  it('keeps the sessions of the same answer; another daemon\'s are none', async () => {
+    hostFetch.mockImplementation(async () => new Response(JSON.stringify({ ...body(10), sessions: { s1: 'a' } }), { status: 200 }))
+    renderHook(() => useHostQuota(H))
+    await flush()
+    expect(peekHostQuotaSessions(H)).toEqual({ s1: 'a' })
+    setHost('5.6.7.8')
+    expect(peekHostQuotaSessions(H)).toEqual({})
   })
 
   it.each([['no quota.v1', () => setCaps([])], ['not connected', () => useHostStore.setState({ runtime: { [H]: { status: 'disconnected' } } } as never)]])('%s: nothing is read', async (_n, arrange) => {
