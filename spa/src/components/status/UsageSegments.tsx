@@ -3,7 +3,7 @@
 // `HostQuotaSegments` is a worker pane's. The limits come from `QuotaSegments`: the host daemon's readings (`useHostQuota`), a ring pair
 // when only Claude is logged in, one tag per provider when there are more. All draw through `UsageSegment`, so a
 // percentage looks the same wherever it comes from. Hidden when there is nothing to show.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { UsageSegment } from './UsageSegment'
 import { QuotaPanel } from './QuotaPanel'
 import { useNowEvery } from '../../hooks/useNowEvery'
@@ -12,9 +12,9 @@ import { PROVIDER_AGENT, PROVIDER_NAME, quotaWindowTitle, stateText, windowTitle
 import { useAgentStore } from '../../stores/useAgentStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { useUISettingsStore } from '../../stores/useUISettingsStore'
-import { peekHostQuotaSessions, useHostQuota } from '../../hooks/useHostQuota'
+import { useShownQuota } from '../../hooks/useShownQuota'
 import { getAgentIcon } from '../../lib/agent-icons'
-import { byProvider, viewOf, tightest, type QuotaReading } from '../../lib/quota/quota'
+import { viewOf, tightest, type QuotaReading } from '../../lib/quota/quota'
 import { formatHandoffTime } from '../../lib/relay/handoff-time'
 import {
   formatResetsIn, remainingPct, rolledOver, usageFor, usedPct,
@@ -115,15 +115,6 @@ function QuotaTag({ reading, now, keep }: { reading: QuotaReading; now: number; 
       className={keep ? '' : BAR_NARROW}
     />
   )
-}
-
-/** The providers worth a segment, see `byProvider`; Claude's is the account of the terminal session `sessionCode` runs, when known. */
-function useShownQuota(hostId: string, sessionCode?: string | null): QuotaReading[] {
-  const readings = useHostQuota(hostId)
-  const raw = useAgentStore((s) => (sessionCode ? s.ccStatus[`${hostId}:${sessionCode}`]?.raw : undefined))
-  const claudeSession = typeof raw?.session_id === 'string' ? raw.session_id : ''
-  // the sessions come with the readings, so a new answer is a new `readings`
-  return useMemo(() => byProvider(readings ?? [], peekHostQuotaSessions(hostId)[claudeSession]), [readings, hostId, claudeSession])
 }
 
 /** The limits as one button: it opens the list of every account on every connected host. Looks as the bare segments did. */
