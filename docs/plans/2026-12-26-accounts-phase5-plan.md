@@ -26,7 +26,7 @@
 
 - `Store{root, home, hostID}`，`root = <data_dir>/accounts`（0700）。帳號＝`<root>/<provider>/<id>/`（0700），`id` 是 8 位小寫 hex（crypto/rand），`default` 保留給系統預設。
   provider 只收 `claude`、`codex`；其他一律 `ErrUnknownProvider`。
-- `Create(provider) (Account, error)`：建目錄；預設目錄裡**存在的**共用項目各建一條 symlink（清單照 spec §6.1，寫成常數）。
+- `Create(provider) (Account, error)`：建目錄；預設目錄裡**存在的**共用項目各建一條 symlink（清單照 spec §6.1，寫成常數）；Claude 的 `projects` 不存在時先建（5c1 補，見 spec §6.1 的例外）。
   Claude 另寫 `.claude.json`（0600），只取 `~/.claude.json` 的 `theme`、`mcpServers`、`projects.*.hasTrustDialogAccepted`，加上 `hasCompletedOnboarding: true`；不含 `oauthAccount`。來源檔沒有或壞掉就只寫 `{"hasCompletedOnboarding":true}`。
   任一步失敗就移除剛建的目錄（`os.RemoveAll` 不跟隨連結；有測試釘住連結目標的內容還在）。
 - `List() ([]Account, error)`：每家先列 `default`，再依建立時間列目錄。每一筆讀身分：Claude 用 `quota.ClaudeIdentity`、Codex 用 `quota.NewCodex(dir, hostID).Account()`。

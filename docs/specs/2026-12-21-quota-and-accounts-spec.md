@@ -123,6 +123,7 @@ type Balance struct {
 - 新增帳號＝`<data_dir>/accounts/<provider>/<id>/`（0700）一個設定目錄。憑證由 CLI 自己存；路徑一旦建立不再變（Claude 的鑰匙圈項目名含路徑雜湊）。
 - 目錄內容：**共用的用 symlink 連回預設目錄，只有登入是自己的。**
   - Claude 連回：`settings.json`、`CLAUDE.md`、`skills`、`plugins`、`agents`、`commands`、`projects`、`sessions`、`history.jsonl`、`file-history`、`plans`、`notes` 等存在的項目；
+    例外是 `projects`：預設目錄還沒有時由 Purdex 建一個空的（0700）再連，因為 agent 模組只讀 `~/.claude/projects` 底下的對話檔（2026-12-26 實作時查到）。這是 Purdex 唯一會在預設目錄裡建的東西，不碰登入與既有檔案。
     不連：`.claude.json`、`.credentials.json`、快取與備份。`.claude.json` 由白名單欄位建立（介面偏好、`mcpServers`、各專案信任旗標），不含 `oauthAccount`。
   - Codex 連回：`config.toml`、`AGENTS.md`、`hooks.json`、`rules`、`skills`、`prompts`、`plugins`、`sessions`、`archived_sessions`、`history.jsonl`；不連 `auth.json` 與 sqlite 狀態檔。
   - 好處：hook、statusLine、對話檔、peer 註冊表都還在原位，Purdex 讀 `~/.claude/...` 的程式不必改（對話檔的位置檢查本來就先解析 symlink）；換帳號也能 resume 同一個對話。
