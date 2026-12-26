@@ -1,4 +1,5 @@
 import type { ComponentProps } from 'react'
+import { monacoLanguageId } from '../../lib/editor-language'
 import { DiffEditor } from './monaco-lazy'
 
 type EditorProps = ComponentProps<typeof DiffEditor>
@@ -17,7 +18,7 @@ export function DiffView({ original, modified, language, onMount, options }: Pro
     <DiffEditor
       original={original}
       modified={modified}
-      language={language}
+      language={monacoLanguageId(language)}
       theme="vs-dark"
       onMount={onMount}
       options={{

@@ -71,6 +71,14 @@ describe('MonacoWrapper', () => {
     useEditorSettingsStore.setState({ ...DEFAULT_EDITOR_SETTINGS })
   })
 
+  it('hands Monaco typescript for typescriptreact', () => {
+    render(
+      <MonacoWrapper content="x" language="typescriptreact" modelId="m" isActive={true} initialViewState={null}
+        onChange={() => {}} onCursorChange={() => {}} onViewStateChange={() => {}} onSave={() => {}} />,
+    )
+    expect(editorPropsSpy.mock.calls.at(-1)?.[0].language).toBe('typescript')
+  })
+
   it('uses the provided modelId as Monaco path', () => {
     render(
       <MonacoWrapper
