@@ -95,6 +95,8 @@ PR 層：`pdx test go-changed ./internal/module/fs/ ./cmd/pdx/`、`pdx test lint
 - `PaneContent` 加 `{kind: 'file-tree'; hostId: string; sessionCode: string; treeId: string}`（`treeId` 開啟時用 `crypto.randomUUID()` 產生）；`editor-module.tsx` `panes` 註冊；`pane-labels.ts` 標題＝根目錄名稱（拿不到時用 i18n「檔案」），圖示 `FolderOpen`；`route-utils.ts` 加 case（照 `editor-buffers`）；`host-identity.ts` `mapContent` 加 case（照 `tmux-session` 處理 `hostId`）。
 - 右鍵選單：`PaneMenuAction` 加 `'open-file-tree'`；`PaneLayoutRenderer` 在 `content.kind === 'tmux-session'` 時把它放進 `extraItems`，`onAction` 呼叫 `splitPane(tabId, paneId, 'h', {kind:'file-tree', hostId, sessionCode, treeId})`。
 
+**入口位置（layla 12-26 指示）**：使用者平常用 deck 模式。3b2 要確認 deck 模式顯示的終端機窗格，右鍵也有「檔案」（`PaneLayoutRenderer` 的 tmux-session 分支有沒有涵蓋到）；沒有就補上。也要查 git 線的變更面板（ChangesPanel）是從哪裡打開的，兩個入口放在同一個地方、用同一種操作。結果寫進 PR 說明。
+
 ### 3b 測試
 
 - `file-tree-sort.test.ts`（上述）。
@@ -120,6 +122,8 @@ PR 層：`pdx test spa-related -- <改到的來源檔> <十個守門檔>`、`pdx
 ### 3c-3 刪除
 
 右鍵「刪除」或 ⌫（macOS 的 Delete 鍵）。`DeleteConfirmDialog`：`paths` 是要刪的那一條；資料夾時 `message` 寫「連同裡面的所有內容」；`note` 點名底下「有未存內容」的檔案：buffer key 是 `daemon:<hostId>:<絕對路徑>`（`lib/editor-buffer-key.ts`），找 key 等於 `daemon:<hostId>:<目標>` 或以 `daemon:<hostId>:<目標>/` 開頭、`isDirty` 的 buffer，路徑從 key 去掉前綴得到（含沒有分頁的孤兒 buffer）。確認 → `treeDelete` → 重列上層、清掉 memory 裡那個前綴的展開與選取。**不碰 buffer 與分頁**：開著的檔案由第 2 期監看收到 `missing`，出現「檔案已從磁碟刪除」橫幅，「存回」會重新建立。測試要釘住：刪除後 dirty buffer 的內容還在、`closeBuffer` 沒被呼叫。
+
+**刪除的三道保護（layla 12-26 指示，各有測試）**：(a) 確認框打開時焦點在「取消」，直接按 Enter 不會刪；(b) 文字寫明「刪除後無法復原」，資料夾時寫出資料夾名稱與「連同裡面的所有內容」；(c) 列正在改名或新增（輸入框有焦點）時，⌫ 只是刪字，不觸發刪除。`DeleteConfirmDialog` 若預設焦點在確認鍵，加一個參數改掉，筆記區照舊。
 
 ### 3c-4 右鍵選單
 
