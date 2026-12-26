@@ -1,0 +1,72 @@
+// spa/src/lib/file-tree-memory.ts — what a file tree pane remembers (expanded folders, listed levels, selection,
+// scroll), kept outside the component and keyed by the pane content's `treeId`. A tab switch unmounts the pane
+// (default keepAliveCount 0) and `detachPane` gives the moved pane a new pane id, so neither the component's state nor
+// the pane id can hold it; `treeId` rides along inside the content. Memory only: a reload starts at the root.
+import type { TreeEntry } from './fs-tree-api'
+
+export interface TreeLevel {
+  entries: TreeEntry[]
+  truncated: boolean
+  error?: string
+  /** The host's daemon has no tree/list. */
+  unsupported?: boolean
+}
+
+export interface TreeMemory {
+  /** The host and session the remembered levels came from; a tree bound to another one starts over. */
+  binding: string
+  /** Absolute path of the root, known after the first successful list. */
+  rootAbs: string | null
+  /** Relative paths of expanded folders; the root (`""`) is always open. */
+  expanded: Set<string>
+  /** Listed levels by relative path. */
+  children: Map<string, TreeLevel>
+  scrollTop: number
+  selected: string | null
+  /** The hidden-files setting the remembered levels were listed with; another tree may flip it while this one is unmounted. */
+  listedHidden: boolean
+  /** The newest listing request per level: an older one that comes back later is dropped. */
+  loads: Map<string, number>
+}
+
+const memories = new Map<string, TreeMemory>()
+const listeners = new Set<() => void>()
+let version = 0
+
+export function getTreeMemory(treeId: string): TreeMemory | undefined {
+  return memories.get(treeId)
+}
+
+/** Change a tree's memory (created on first use) and tell subscribers. */
+export function updateTreeMemory(treeId: string, change: (m: TreeMemory) => void, notify = true): TreeMemory {
+  let m = memories.get(treeId)
+  if (!m) {
+    m = { binding: '', rootAbs: null, expanded: new Set(), children: new Map(), scrollTop: 0, selected: null, listedHidden: false, loads: new Map() }
+    memories.set(treeId, m)
+  }
+  change(m)
+  if (notify) emit()
+  return m
+}
+
+export function forgetTreeMemory(treeId: string): void {
+  if (memories.delete(treeId)) emit()
+}
+
+function emit() {
+  version++
+  listeners.forEach((l) => l())
+}
+
+/** For `useSyncExternalStore`: the snapshot is a counter bumped by every change. */
+export function subscribeTreeMemory(l: () => void): () => void {
+  listeners.add(l)
+  return () => { listeners.delete(l) }
+}
+export const getTreeMemoryVersion = () => version
+
+/** Tests only: module state outlives a test. */
+export function clearAllTreeMemory(): void {
+  memories.clear()
+  emit()
+}

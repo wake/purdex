@@ -1,0 +1,214 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
+import { Eye, EyeSlash } from '@phosphor-icons/react'
+import type { PaneRendererProps } from '../../lib/module-registry'
+import { treeList, TreeUnsupportedError } from '../../lib/fs-tree-api'
+import { sortEntries } from '../../lib/file-tree-sort'
+import {
+  forgetTreeMemory, getTreeMemory, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, type TreeLevel,
+} from '../../lib/file-tree-memory'
+import { openFileAsBufferDirect } from '../../lib/register-modules/file-open-bootstrap'
+import { basename, join } from '../../lib/storage-paths'
+import { useFileTreePrefsStore } from '../../stores/useFileTreePrefsStore'
+import { useI18nStore } from '../../stores/useI18nStore'
+import { resolveWorkspaceId } from '../../lib/resolve-pane-workspace'
+import { FILE_TREE_ROW_HEIGHT, FileTreeRow, type FileTreeRowData } from './FileTreeRow'
+
+/** Local until 3b2 moves it into `PaneContent`. `treeId` keys the memory and travels with the pane. */
+export interface FileTreeContent { kind: 'file-tree'; hostId: string; sessionCode: string; treeId: string }
+
+type EntryRow = Extract<FileTreeRowData, { kind: 'entry' }>
+
+const childPath = (dir: string, name: string) => (dir ? `${dir}/${name}` : name)
+
+/** Listing requests are numbered across all trees, so a request from before a reset can never match a newer one. */
+let loadSeq = 0
+
+const rowId = (treeId: string, path: string) => `file-tree-${treeId}-${encodeURIComponent(path)}`
+
+export function FileTreePane({ pane }: PaneRendererProps) {
+  const { hostId, sessionCode, treeId } = pane.content as unknown as FileTreeContent
+  const t = useI18nStore((s) => s.t)
+  const showHidden = useFileTreePrefsStore((s) => s.showHidden)
+  useSyncExternalStore(subscribeTreeMemory, getTreeMemoryVersion)
+  const binding = `${hostId}\n${sessionCode}`
+  // Memory of another binding is not drawn: between this render and the effect that resets it, its rows must not be
+  // clickable (they would open the old root's paths on the new host).
+  const raw = getTreeMemory(treeId)
+  const mem = raw?.binding === binding ? raw : undefined
+  const scrollRef = useRef<HTMLDivElement>(null)
+
+  const load = useCallback(async (path: string) => {
+    const hidden = useFileTreePrefsStore.getState().showHidden
+    const req = ++loadSeq
+    updateTreeMemory(treeId, (m) => { m.binding = binding; m.loads.set(path, req) }, false)
+    let level: TreeLevel
+    let rootAbs: string | undefined
+    try {
+      const res = await treeList(hostId, sessionCode, path, hidden)
+      level = { entries: sortEntries(res.entries), truncated: res.truncated }
+      rootAbs = res.root
+    } catch (e) {
+      level = e instanceof TreeUnsupportedError
+        ? { entries: [], truncated: false, unsupported: true }
+        : { entries: [], truncated: false, error: e instanceof Error ? e.message : String(e) }
+    }
+    if (getTreeMemory(treeId)?.loads.get(path) !== req) return // a newer listing of this level was started
+    updateTreeMemory(treeId, (m) => {
+      m.children.set(path, level)
+      m.listedHidden = hidden
+      if (rootAbs) m.rootAbs = rootAbs
+    })
+  }, [hostId, sessionCode, treeId, binding])
+
+  // Mount: list the root unless it is remembered. Levels listed with the other hidden-files setting (switched here, or in
+  // another tree while this one was unmounted) are all listed again.
+  useEffect(() => {
+    let m = getTreeMemory(treeId)
+    if (m && m.binding !== binding) {
+      forgetTreeMemory(treeId)
+      m = undefined
+    }
+    if (m && m.children.size > 0 && m.listedHidden !== showHidden) {
+      const open = ['', ...m.expanded]
+      updateTreeMemory(treeId, (mm) => mm.children.clear())
+      open.forEach((p) => void load(p))
+    } else if (!m?.children.has('')) {
+      void load('')
+    }
+  }, [treeId, binding, showHidden, load])
+
+  const rows = useMemo<FileTreeRowData[]>(() => {
+    const out: FileTreeRowData[] = []
+    const walk = (dir: string, depth: number) => {
+      const level = mem?.children.get(dir)
+      if (!level) return
+      if (level.error) out.push({ kind: 'error', path: dir, depth, message: level.error })
+      for (const en of level.entries) {
+        const path = childPath(dir, en.name)
+        out.push({ kind: 'entry', path, name: en.name, isDir: en.isDir, depth, size: en.size })
+        if (en.isDir && mem?.expanded.has(path)) walk(path, depth + 1)
+      }
+      if (level.truncated) out.push({ kind: 'truncated', path: dir, depth })
+    }
+    walk('', 0)
+    return out
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mem is mutated in place; the store version re-renders us
+  }, [mem, getTreeMemoryVersion()])
+
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => FILE_TREE_ROW_HEIGHT,
+    overscan: 8,
+    initialRect: { width: 300, height: 400 }, // fallback for environments without layout (jsdom)
+    initialOffset: mem?.scrollTop ?? 0,
+  })
+
+  useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = getTreeMemory(treeId)?.scrollTop ?? 0
+  }, [treeId])
+
+  const toggle = (path: string) => {
+    const open = !getTreeMemory(treeId)?.expanded.has(path)
+    updateTreeMemory(treeId, (m) => { if (open) m.expanded.add(path); else m.expanded.delete(path) })
+    if (open) void load(path) // a remembered level is drawn at once and listed again in the background
+  }
+
+  const select = (path: string) => updateTreeMemory(treeId, (m) => { m.selected = path })
+
+  const open = (row: EntryRow) => {
+    const rootAbs = getTreeMemory(treeId)?.rootAbs
+    const workspaceId = resolveWorkspaceId(pane.id)
+    if (!rootAbs || !workspaceId) return
+    const dot = row.name.lastIndexOf('.')
+    openFileAsBufferDirect(
+      { name: row.name, path: join(rootAbs, row.path), extension: dot > 0 ? row.name.slice(dot + 1) : '', size: row.size, isDirectory: false },
+      { type: 'daemon', hostId },
+      { hostId, cwd: rootAbs, sourceWorkspaceId: workspaceId, sessionCode },
+    )
+  }
+
+  const activate = (row: EntryRow) => {
+    select(row.path)
+    if (row.isDir) toggle(row.path)
+    else open(row)
+  }
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const entries = rows.filter((r): r is EntryRow => r.kind === 'entry')
+    const selected = getTreeMemory(treeId)?.selected
+    const i = entries.findIndex((r) => r.path === selected)
+    const cur = entries[i]
+    let next: EntryRow | undefined
+    if (e.key === 'ArrowDown') next = entries[Math.min(i + 1, entries.length - 1)]
+    else if (e.key === 'ArrowUp') next = entries[Math.max(i - 1, 0)]
+    else if (e.key === 'ArrowRight' && cur?.isDir && !mem?.expanded.has(cur.path)) toggle(cur.path)
+    else if (e.key === 'ArrowLeft' && cur?.isDir && mem?.expanded.has(cur.path)) toggle(cur.path)
+    else if (e.key === 'Enter' && cur) activate(cur)
+    else return
+    e.preventDefault()
+    if (next) {
+      select(next.path)
+      virtualizer.scrollToIndex(rows.indexOf(next))
+    }
+  }
+
+  // only a row that is drawn can be the active descendant
+  const activeRendered = mem?.selected != null &&
+    virtualizer.getVirtualItems().some((v) => rows[v.index]?.kind === 'entry' && rows[v.index].path === mem.selected)
+  const unsupported = mem?.children.get('')?.unsupported
+  const rootName = mem?.rootAbs ? basename(mem.rootAbs) : ''
+  const hiddenLabel = t('file_tree.show_hidden')
+  const HiddenIcon = showHidden ? Eye : EyeSlash
+
+  return (
+    <div className="h-full flex flex-col bg-surface-primary">
+      <div className="shrink-0 flex items-center gap-2 px-2 h-8 border-b border-border-subtle text-xs text-text-primary">
+        <span className="truncate flex-1 font-medium">{rootName}</span>
+        <button
+          type="button"
+          aria-label={hiddenLabel}
+          title={hiddenLabel}
+          aria-pressed={showHidden}
+          onClick={() => useFileTreePrefsStore.getState().setShowHidden(!showHidden)}
+          className="p-1 rounded text-text-muted hover:text-text-primary hover:bg-surface-hover"
+        >
+          <HiddenIcon size={14} />
+        </button>
+      </div>
+      {unsupported ? (
+        <div className="p-3 text-xs text-text-muted">{t('file_tree.unsupported')}</div>
+      ) : (
+        <div
+          ref={scrollRef}
+          data-testid="file-tree-scroll"
+          role="tree"
+          tabIndex={0}
+          aria-activedescendant={activeRendered ? rowId(treeId, mem!.selected!) : undefined}
+          onKeyDown={onKeyDown}
+          onScroll={(e) => updateTreeMemory(treeId, (m) => { m.scrollTop = e.currentTarget.scrollTop }, false)}
+          className="flex-1 overflow-auto outline-none"
+        >
+          <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
+            {virtualizer.getVirtualItems().map((v) => {
+              const row = rows[v.index]
+              return (
+                <div key={`${row.kind}:${row.path}`} style={{ position: 'absolute', top: 0, left: 0, right: 0, transform: `translateY(${v.start}px)` }}>
+                  <FileTreeRow
+                    id={rowId(treeId, row.path)}
+                    row={row}
+                    selected={row.kind === 'entry' && mem?.selected === row.path}
+                    expanded={row.kind === 'entry' && !!mem?.expanded.has(row.path)}
+                    onActivate={activate}
+                    onRetry={(p) => void load(p)}
+                  />
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
