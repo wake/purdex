@@ -36,6 +36,7 @@ type Module struct {
 	every    time.Duration // how often a login is looked at
 	core     *core.Core
 	store    *accounts.Store
+	conv     *conversations
 	ready    bool
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -62,6 +63,16 @@ func (m *Module) Init(c *core.Core) error {
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.ready = true
 	c.Registry.Register(accounts.EnvKey, m.store)
+	if conv, err := openConversations(filepath.Join(dataDir, "accounts", "conversations.db")); err != nil {
+		log.Printf("[accounts] conversations are not recorded: %v", err)
+	} else {
+		if convWriteSeam != nil {
+			conv.write = convWriteSeam(conv.write)
+		}
+		m.conv = conv
+		conv.start()
+		c.Registry.Register(accounts.ConversationKey, m)
+	}
 	return nil
 }
 
@@ -71,6 +82,9 @@ func (m *Module) Start(context.Context) error { return nil }
 
 // Stop ends the login watchers.
 func (m *Module) Stop(context.Context) error {
+	if m.conv != nil {
+		m.conv.close()
+	}
 	if m.cancel != nil {
 		m.cancel()
 		m.wg.Wait()

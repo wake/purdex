@@ -1,0 +1,80 @@
+package agent
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/wake/purdex/internal/accounts"
+	"github.com/wake/purdex/internal/core"
+)
+
+type noteCall struct{ agentType, sessionID, path string }
+
+type fakeNoter struct {
+	mu    sync.Mutex
+	calls []noteCall
+}
+
+func (f *fakeNoter) NoteTranscript(a, s, p string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, noteCall{a, s, p})
+}
+
+func TestNoteTranscript_EveryHookKindReachesTheAccountsService(t *testing.T) {
+	codexStart, err := os.ReadFile(filepath.Join("..", "..", "agent", "codex", "testdata", "codex-0.153.4-payloads", "PdxSessionStart.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var codexSession struct {
+		SessionID string `json:"session_id"`
+		Path      string `json:"transcript_path"`
+	}
+	if err := json.Unmarshal(codexStart, &codexSession); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		agent, sid, path string
+	}{
+		{"cc", "cc-sess", "/h/.claude/projects/-w/cc-sess.jsonl"},
+		{"codex", codexSession.SessionID, codexSession.Path},
+	}
+	for _, c := range cases {
+		for _, event := range []string{"SessionStart", "StopFailure", "SessionEnd"} {
+			t.Run(c.agent+"/"+event, func(t *testing.T) {
+				m := newIdentityTestModule(t)
+				m.core = core.New(core.CoreDeps{Registry: core.NewServiceRegistry()})
+				n := &fakeNoter{}
+				m.core.Registry.Register(accounts.ConversationKey, n)
+				seedFrame(t, m, "%5", c.agent, 100, "t100", 10)
+				raw, _ := json.Marshal(map[string]any{"hook_event_name": event, "session_id": c.sid, "cwd": "/w", "transcript_path": c.path})
+				req, result := ordinaryEventReq("%5", 100, "t100", raw)
+				req.AgentType, req.PurdexName = c.agent, "Pdx"+event
+				if _, _, err := m.applyFrameEvent(req, result, 100); err != nil {
+					t.Fatal(err)
+				}
+				if len(n.calls) != 1 || n.calls[0] != (noteCall{c.agent, c.sid, c.path}) {
+					t.Fatalf("calls = %+v", n.calls)
+				}
+			})
+		}
+	}
+}
+
+func TestNoteTranscript_NoServiceOrNoCoreIsFine(t *testing.T) {
+	m := newIdentityTestModule(t)
+	seedFrame(t, m, "%5", "cc", 100, "t100", 10)
+	raw := json.RawMessage(`{"session_id":"s","cwd":"/w","transcript_path":"/h/.claude/projects/p/s.jsonl"}`)
+	req, result := ordinaryEventReq("%5", 100, "t100", raw)
+	if _, _, err := m.applyFrameEvent(req, result, 100); err != nil { // core is nil
+		t.Fatal(err)
+	}
+	m.core = core.New(core.CoreDeps{Registry: core.NewServiceRegistry()})
+	m.core.Registry.Register(accounts.ConversationKey, "not a noter")
+	if _, _, err := m.applyFrameEvent(req, result, 200); err != nil {
+		t.Fatal(err)
+	}
+}

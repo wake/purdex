@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/wake/purdex/internal/accounts"
 	agentpkg "github.com/wake/purdex/internal/agent"
 	"github.com/wake/purdex/internal/lights"
 	"github.com/wake/purdex/internal/store"
@@ -203,6 +204,7 @@ func (m *Module) payloadSessionID(req EventRequest) string {
 }
 
 func (m *Module) applyFrameEvent(req EventRequest, result agentpkg.DeriveResult, broadcastTs int64) (*SessionProjection, FrameTraceMeta, error) {
+	m.noteTranscript(req) // every hook kind, SessionEnd included: it needs no frame
 	if m.frames == nil {
 		return nil, FrameTraceMeta{Decision: "skipped", Reason: "frame_store_unavailable", Before: map[string]any{}, After: map[string]any{}}, nil
 	}
@@ -2773,4 +2775,20 @@ func isProxySubagentStopReason(reason string) bool {
 		return true
 	}
 	return false
+}
+
+// noteTranscript tells the accounts module which directory a conversation's transcript is under; none registered means none.
+func (m *Module) noteTranscript(req EventRequest) {
+	if m.core == nil || m.core.Registry == nil {
+		return
+	}
+	svc, ok := m.core.Registry.Get(accounts.ConversationKey)
+	if !ok {
+		return
+	}
+	if n, ok := svc.(accounts.ConversationNoter); ok {
+		if tp, sid := agentpkg.ExtractTranscriptPath(req.RawEvent), m.payloadSessionID(req); tp != "" && sid != "" {
+			n.NoteTranscript(req.AgentType, sid, tp)
+		}
+	}
 }

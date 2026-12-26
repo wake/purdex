@@ -233,3 +233,37 @@ func TestCreate_ClaudeProjectsAlwaysLinked(t *testing.T) {
 	assert.Equal(t, filepath.Join(home, ".claude", "projects"), l)
 	assert.DirExists(t, l)
 }
+
+func TestAccountOfTranscript(t *testing.T) {
+	s, home := newStore(t)
+	acc := filepath.Join(s.root, "claude", "0a1b2c3d")
+	cx := filepath.Join(s.root, "codex", "0a1b2c3d")
+	cases := []struct {
+		name, provider, path, want string
+		ok                         bool
+	}{
+		{"claude account", "claude", acc + "/projects/p/s.jsonl", "0a1b2c3d", true},
+		{"claude default", "claude", home + "/.claude/projects/p/s.jsonl", "default", true},
+		{"codex account", "codex", cx + "/sessions/2026/09/18/r.jsonl", "0a1b2c3d", true},
+		{"codex default", "codex", home + "/.codex/sessions/2026/r.jsonl", "default", true},
+		{"outside dir is not recorded", "claude", "/elsewhere/.claude/projects/p/s.jsonl", "", false},
+		{"no projects segment", "claude", acc + "/other/s.jsonl", "", false},
+		{"two projects segments: the last one splits", "claude", acc + "/projects/-w/projects/s.jsonl", "", false},
+		{"an account of the other provider", "codex", acc + "/sessions/s.jsonl", "", false},
+		{"unknown provider", "grok", acc + "/projects/s.jsonl", "", false},
+		{"a path already resolved to the default dir is default (known limit)", "claude", home + "/.claude/projects/p/s.jsonl", "default", true},
+	}
+	for _, c := range cases {
+		id, ok := s.AccountOfTranscript(c.provider, c.path)
+		assert.Equal(t, c.ok, ok, c.name)
+		assert.Equal(t, c.want, id, c.name)
+	}
+}
+
+func TestAccountOfTranscript_TheLastProjectsSegmentSplits(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "projects", "me")
+	s := New(filepath.Join(home, "data"), home, "h")
+	id, ok := s.AccountOfTranscript("claude", home+"/.claude/projects/-w/s.jsonl")
+	assert.True(t, ok)
+	assert.Equal(t, "default", id)
+}
