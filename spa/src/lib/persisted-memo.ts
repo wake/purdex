@@ -26,19 +26,23 @@ function storedKeys(name: string): string[] {
 export function persistedMemo<T>(name: string, valid: (v: unknown) => v is T, toStored?: (value: T) => unknown): PersistedMemo<T> {
   const mem = new Map<string, T>()
   const id = (key: string) => `${name}:${key}`
-  const readStored = (key: string): { v: T; at: number } | undefined => {
+  const readEnvelope = (key: string): { v: unknown; at: number } | undefined => {
     try {
       const text = localStorage.getItem(id(key))
       if (text === null) return undefined
       const o = JSON.parse(text) as { v?: unknown; at?: unknown } | null
-      if (o && typeof o.at === 'number' && valid(o.v)) return { v: o.v, at: o.at }
+      if (o && typeof o.at === 'number') return { v: o.v, at: o.at }
     } catch { /* unreadable: treated as absent */ }
     return undefined
+  }
+  const readStored = (key: string): { v: T; at: number } | undefined => {
+    const e = readEnvelope(key)
+    return e && valid(e.v) ? { v: e.v, at: e.at } : undefined
   }
   const drop = (key: string) => { try { localStorage.removeItem(id(key)) } catch { /* storage unavailable */ } }
 
   const cutoff = Date.now() - PERSISTED_MEMO_KEEP_MS
-  for (const key of storedKeys(name)) { const e = readStored(key); if (!e || e.at < cutoff) drop(key) }
+  for (const key of storedKeys(name)) { const e = readEnvelope(key); if (!e || e.at < cutoff) drop(key) } // a sound envelope with a value this build rejects may be a newer build's: kept until it expires
 
   try {
     window.addEventListener('storage', (e) => {

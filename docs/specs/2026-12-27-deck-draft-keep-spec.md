@@ -59,7 +59,7 @@
 
 - 現有的三個入口照舊，而且要連 `localStorage` 裡的一起清：`forgetDraft`／`forgetDraftsWhere`、`forgetAttachmentsWhere`／`removeAttachment`／`takeAttachments`、`forgetWorkerDraft`。
   「連這次執行沒讀過的 key 也要清得到」：`forgetDraftsWhere` 與 `forgetAttachmentsWhere` 比對的對象是「記憶體裡的 key ∪ `localStorage` 裡這個前綴底下的 key」。
-- 開 App 時清一次：超過 30 天沒動的、讀不懂的。
+- 建立時清一次：清掉信封讀不懂的與超過 30 天的；信封讀得懂但內容不合格的（可能是較新版本寫的）留著，當作沒有，滿 30 天才清。另一個視窗寫入或刪除同一個 key 時，這個視窗丟掉記憶體裡的舊值，下次讀取重讀 storage。
 - **worker 的輸入框**：文字跟著 worker 走（key 是主機＋execution，pane 關了還在，worker 結束才丟：現有設計，`useWorkerSession.ts:31-34`），附件跟著 pane 走。所以 pane 放掉、或 pane 改讀另一個對話而丟掉附件時，**先把那些附件在 worker 文字裡的標記拿掉**，再丟附件。否則會留下一段寫著 `[Image #N]`、卻沒有對應附件的文字（這個落差原本就有，只是以前重新整理就消失，現在會被存下來）。
 - 開機時不會被誤清：`installPaneRelease` 只放掉「這次執行曾經看到、後來消失」的 pane，而且等三個 store 都還原完才判斷；`retireStaleSessions` 只在對話讀到 `ready` 時、用真正的對話 id 呼叫。這兩點是現有行為，這次用測試釘住。
 
@@ -67,7 +67,8 @@
 
 - 主機 id 被重新解析（`host-reresolve`）之後，舊 key 底下的草稿讀不到，30 天後清掉。
 - 使用者在設定頁把主機上的上傳檔刪掉之後，還原回來的附件縮圖讀不到、送出去的路徑也不存在。
-- 同一個輸入框同時開在兩個視窗時，後寫的蓋掉先寫的。
+- 同一個輸入框同時開在兩個視窗時，已掛載的輸入框不會即時跟著另一個視窗變；切走再切回才讀到最新的。兩邊都在打字時後寫的為準。
+- 兩個視窗在同一瞬間各上傳一張圖時，可能拿到同一個圖片編號（這次之前兩個視窗本來就各數各的）。
 - worker 的 pane 在這次執行從沒掛上過就被關掉時（沒有綁 adapter），上一條的「先拿掉標記」做不到：文字裡會留下沒有對應附件的 `[Image #N]`，送出時是純文字。
 
 ## 5. iOS App（repo：purdex-ios）

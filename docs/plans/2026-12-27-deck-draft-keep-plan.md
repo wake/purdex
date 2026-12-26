@@ -65,7 +65,8 @@ export function persistedMemo<T>(name: string, valid: (v: unknown) => v is T, to
 - `set` 兩邊都寫，`at` 取當下；`setItem` 丟例外時吞掉（那一筆只留在記憶體）。
 - `delete` 兩邊都刪。`clear` 清記憶體，並刪掉這個前綴底下的每一筆。
 - `keys()`＝記憶體的 key ∪ `localStorage` 裡這個前綴底下的 key（去掉前綴）。
-- 建立時清一次：這個前綴底下 `at` 超過 30 天的、JSON 讀不懂的、形狀不對的（沒有數字 `at`、`valid(v)` 是 false）一律刪掉。
+- 建立時清一次：這個前綴底下 `at` 超過 30 天的、信封讀不懂的（JSON 壞、沒有數字 `at`）刪掉；信封讀得懂、沒過期但 `valid(v)` 不過的留著（可能是較新版本寫的；`get` 當作沒有、`keys()` 仍列出、滿 30 天才清）。
+- 建立時掛 `storage` 事件：另一個視窗寫入或刪除 `<name>:` 底下的 key，就丟掉記憶體裡那個 key（`key === null` 則整個清掉），下次 `get` 重讀 storage。
 - 所有碰 `localStorage` 的地方都包 try/catch（它可能不存在或被停用）。
 - 前綴用 `:` 接，所以 `purdex-deck-attachments:` 不會吃到 `purdex-deck-attachment-seq`。
 

@@ -126,9 +126,9 @@ describe('attachment persistence across a restart', () => {
     ['image is a string', [att('1', { image: 'yes' })]],
     ['size is null', [att('1', { size: null })]],
     ['carries a previewUrl', [att('1', { previewUrl: 'blob:x' })]],
-  ])('a malformed stored list (%s) reads as empty and is deleted', async (_n, v) => {
+  ])('a malformed stored list (%s) reads as empty (and is kept: a newer build may have written it)', async (_n, v) => {
     store('k', v)
     expect((await load()).readAttachments('k')).toEqual([])
-    expect(localStorage.getItem(`${PFX}:k`)).toBeNull()
+    expect(localStorage.getItem(`${PFX}:k`)).not.toBeNull()
   })
 })

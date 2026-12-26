@@ -36,17 +36,27 @@ describe('persistedMemo', () => {
     expect(m.keys().sort()).toEqual(['mem', 'only-stored'])
   })
 
-  it('creation sweeps expired, unparsable and invalid entries but keeps fresh ones', () => {
+  it('creation sweeps broken envelopes and expired entries (whatever they hold)', () => {
     vi.useFakeTimers(); vi.setSystemTime(1_000_000_000_000)
     const now = Date.now()
     localStorage.setItem('a:old', JSON.stringify({ v: 'x', at: now - PERSISTED_MEMO_KEEP_MS - 1 }))
+    localStorage.setItem('a:old-bad-value', JSON.stringify({ v: 5, at: now - PERSISTED_MEMO_KEEP_MS - 1 }))
     localStorage.setItem('a:bad-json', '{nope')
-    localStorage.setItem('a:bad-shape', JSON.stringify({ v: 5, at: now }))
     localStorage.setItem('a:no-at', JSON.stringify({ v: 'x' }))
     localStorage.setItem('a:fresh', JSON.stringify({ v: 'x', at: now - PERSISTED_MEMO_KEEP_MS + 1000 }))
     persistedMemo('a', isString)
-    expect(['a:old', 'a:bad-json', 'a:bad-shape', 'a:no-at'].map(raw)).toEqual([null, null, null, null])
+    expect(['a:old', 'a:old-bad-value', 'a:bad-json', 'a:no-at'].map(raw)).toEqual([null, null, null, null])
     expect(raw('a:fresh')).not.toBeNull()
+  })
+
+  it('a sound, fresh envelope whose value is rejected is kept: absent to get, listed by keys, deletable', () => {
+    localStorage.setItem('a:newer', JSON.stringify({ v: 5, at: Date.now() }))
+    const m = persistedMemo('a', isString)
+    expect(raw('a:newer')).not.toBeNull()
+    expect(m.get('newer')).toBeUndefined()
+    expect(m.keys()).toContain('newer')
+    m.delete('newer')
+    expect(raw('a:newer')).toBeNull()
   })
 
   it('a throwing setItem does not throw and the value stays in memory', () => {
