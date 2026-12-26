@@ -1,7 +1,6 @@
 package accounts
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -67,7 +67,7 @@ type env struct {
 	tx   *tmux.FakeExecutor
 	ses  *fakeSessions
 	sub  *core.EventSubscriber
-	logs *bytes.Buffer
+	logs *syncBuf
 }
 
 func newEnv(t *testing.T, keychain Keychain) *env {
@@ -78,12 +78,13 @@ func newEnv(t *testing.T, keychain Keychain) *env {
 	data := t.TempDir()
 	c := core.New(core.CoreDeps{Config: &config.Config{DataDir: data, Token: "t", HostID: "h"}})
 	tx := tmux.NewFakeExecutor()
+	tx.SetInstance("i1")
 	ses := &fakeSessions{tx: tx}
 	c.Registry.Register(session.RegistryKey, ses)
 	m := New(home, tx, keychain)
-	m.every = 5 * 1e6
+	m.every = 5 * time.Millisecond
 	require.NoError(t, m.Init(c))
-	logs := &bytes.Buffer{}
+	logs := &syncBuf{}
 	logOut := captureLog(logs)
 	t.Cleanup(func() { m.Stop(context.Background()); logOut() })
 	return &env{m: m, home: home, data: data, tx: tx, ses: ses, sub: c.Events.AddTestSubscriber(), logs: logs}
