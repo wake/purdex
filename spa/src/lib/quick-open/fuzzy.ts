@@ -7,16 +7,22 @@ export interface RankedFile {
 
 const isBoundary = (p: string, i: number) => i === 0 || '/-_.'.includes(p[i - 1]) || (p[i - 1] === p[i - 1].toLowerCase() && p[i] !== p[i].toLowerCase())
 
-/** Greedy in-order match of `want` (each character lowercased on its own) in `p` from `from`; hits are UTF-16 offsets into `p`. Null when it is not a subsequence. */
+/** Greedy in-order match of the lowercased query code points in `p` from `from`; hits are UTF-16 offsets into `p`. Null when it is not a subsequence. */
 function match(p: string, want: string[], from: number): number[] | null {
   const hits: number[] = []
-  // Compare per character of the original string: lowercasing the whole string can change its length (İ).
-  for (let i = from; i < p.length && hits.length < want.length; ) {
+  let k = 0
+  // Lowercase each original character on its own (İ becomes two code points) so every match maps back to a UTF-16 offset in `p`.
+  for (let i = from; i < p.length && k < want.length; ) {
     const ch = String.fromCodePoint(p.codePointAt(i)!)
-    if (ch.toLowerCase() === want[hits.length]) hits.push(i)
+    for (const c of ch.toLowerCase()) {
+      if (k < want.length && c === want[k]) {
+        if (hits[hits.length - 1] !== i) hits.push(i)
+        k++
+      }
+    }
     i += ch.length
   }
-  return hits.length === want.length ? hits : null
+  return k === want.length ? hits : null
 }
 
 function score(p: string, hits: number[], nameStart: number): number {
@@ -31,8 +37,7 @@ function score(p: string, hits: number[], nameStart: number): number {
 
 /** Subsequence ranking; a match inside the filename (last segment) beats one that needs the folders. */
 export function rankFiles(files: string[], query: string, limit = 50): RankedFile[] {
-  // Lowercase per character, like the path side: lowercasing the whole query would split İ into two code points.
-  const q = Array.from(query.replace(/\s+/g, '')).map((c) => c.toLowerCase())
+  const q = Array.from(query.replace(/\s+/g, '').toLowerCase())
   if (!q.length) return files.slice(0, limit).map((path) => ({ path, score: 0, hits: [] }))
   const out: RankedFile[] = []
   for (const path of files) {
