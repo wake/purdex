@@ -77,6 +77,9 @@ func (c *Claude) Credential(ctx context.Context) (Cred, error) {
 		if err := unusable(reasons); !errors.Is(err, ErrExpired) {
 			return Cred{}, err
 		}
+		if after, err := c.Account(); err != nil || after.AccountID != before.AccountID { // #4078: said only of the account checked
+			return Cred{}, errors.New("quota: the claude login changed while reading it")
+		}
 		return expired(last.AccessToken)
 	}
 	best := usable[0]
