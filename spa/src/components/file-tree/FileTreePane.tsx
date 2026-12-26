@@ -344,11 +344,11 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
         ))}
         <button
           type="button"
-          aria-label={t('quick_open.search_files')}
-          title={t('quick_open.search_files')}
+          aria-label={t('quick_open.search_content')}
+          title={t('quick_open.search_content')}
           onClick={() => {
             const sourceWorkspaceId = resolveWorkspaceId(paneId)
-            if (sourceWorkspaceId) useQuickOpenStore.getState().open({ hostId, sessionCode, sourceWorkspaceId, mode: 'files' })
+            if (sourceWorkspaceId) useQuickOpenStore.getState().open({ hostId, sessionCode, sourceWorkspaceId, mode: 'content' })
           }}
           className="p-1 rounded text-text-muted hover:text-text-primary hover:bg-surface-hover"
         >
