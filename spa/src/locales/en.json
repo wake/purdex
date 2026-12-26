@@ -3542,5 +3542,9 @@
   "recap.empty.no_turns": "Once the first turn is done and summarized, opening this makes the first recap; after that one is made automatically for every 30 turn summaries.",
   "recap.empty.press": "Press Regenerate to make the first one.",
   "team.panel.ended": "Ended ({{count}})",
-  "team.panel.ended_hint": "Ended - click to see its recap"
+  "team.panel.ended_hint": "Ended - click to see its recap",
+  "file_tree.show_hidden": "Show hidden files",
+  "file_tree.truncated": "More entries exist but are not listed",
+  "file_tree.retry": "Retry",
+  "file_tree.unsupported": "This host's daemon is too old. Update it to use the file tree."
 }
