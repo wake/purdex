@@ -104,3 +104,17 @@ func TestClaudeIdentity_HostScopedWhenNoAccount(t *testing.T) {
 		assert.False(t, strings.Contains(id.Label+id.AccountID, "do-not-leak"), name)
 	}
 }
+
+func TestIsHostScoped(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "acct")
+	writeFile(t, filepath.Join(dir, ".claude.json"), `{"hasCompletedOnboarding":true}`)
+	id, err := ClaudeIdentity(home, dir, "h")
+	require.NoError(t, err)
+	assert.True(t, IsHostScoped(id), "no oauthAccount: the host-scoped fallback")
+	writeFile(t, filepath.Join(dir, ".claude.json"), claudeJSON(""))
+	id, err = ClaudeIdentity(home, dir, "h")
+	require.NoError(t, err)
+	assert.False(t, IsHostScoped(id))
+	assert.False(t, IsHostScoped(Identity{AccountID: "x"}))
+}
