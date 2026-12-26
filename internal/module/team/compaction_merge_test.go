@@ -19,9 +19,11 @@ func TestMergeCompactionOverride_KeepsBothAndIsAtomic(t *testing.T) {
 	if o, _ := s.CompactionOverride("a"); o.Idle == nil || *o.Idle || o.Threshold == nil || *o.Threshold != 50 {
 		t.Fatalf("merge lost a field: %+v", o)
 	}
-	var wg sync.WaitGroup
+	// The race is between the two writers of one session, so one pair runs at a time: a hundred writers at once can
+	// outlast the store's 5 s busy_timeout on a loaded host (SQLITE_BUSY in the 806 release gate).
 	for i := 0; i < 50; i++ {
 		sid := fmt.Sprintf("c%d", i)
+		var wg sync.WaitGroup
 		for _, p := range []team.CompactionOverride{{Idle: ptr(false)}, {Threshold: ptr(40)}} {
 			wg.Add(1)
 			go func() {
@@ -31,8 +33,8 @@ func TestMergeCompactionOverride_KeepsBothAndIsAtomic(t *testing.T) {
 				}
 			}()
 		}
+		wg.Wait()
 	}
-	wg.Wait()
 	for i := 0; i < 50; i++ {
 		if o, _ := s.CompactionOverride(fmt.Sprintf("c%d", i)); o.Idle == nil || o.Threshold == nil {
 			t.Fatalf("session c%d lost a concurrent set: %+v", i, o)
