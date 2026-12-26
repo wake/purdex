@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -126,7 +127,7 @@ func (m *Module) pollRound(ctx context.Context) {
 			}
 		}
 	}
-	for _, src := range m.sources {
+	for _, src := range m.allSources() {
 		if ctx.Err() != nil {
 			return
 		}
@@ -144,8 +145,8 @@ func (m *Module) account(src quota.Source) (quota.Identity, error) {
 		return id, err
 	}
 	m.mu.Lock()
-	prev, ok := m.cur[src.Provider()]
-	m.cur[src.Provider()] = id.AccountID
+	prev, ok := m.cur[src.Key()]
+	m.cur[src.Key()] = id.AccountID
 	changed := ok && prev != id.AccountID
 	m.announce = m.announce || changed
 	m.mu.Unlock()
@@ -156,17 +157,17 @@ func (m *Module) account(src quota.Source) (quota.Identity, error) {
 }
 
 func (m *Module) pollSource(ctx context.Context, src quota.Source, now time.Time) {
-	prov := src.Provider()
+	prov, key := src.Provider(), src.Key()
 	id, err := m.account(src)
 	if err != nil && !errors.Is(err, quota.ErrNoLogin) {
-		if since, ok := m.misread[prov]; !ok {
-			m.misread[prov] = now // it may be a file being rewritten
+		if since, ok := m.misread[key]; !ok {
+			m.misread[key] = now // it may be a file being rewritten
 		} else if now.Sub(since) >= pollEvery {
-			m.accountUnreadable(prov, err, now)
+			m.accountUnreadable(src, err, now)
 		}
 		return
 	}
-	delete(m.misread, prov)
+	delete(m.misread, key)
 	if err != nil {
 		return
 	}
@@ -190,7 +191,7 @@ func (m *Module) pollSource(ctx context.Context, src quota.Source, now time.Time
 		case errors.Is(err, quota.ErrAPIKey):
 			state = "api_key"
 		}
-		m.note(prov, state, err)
+		m.note(src, state, err)
 		if !errors.Is(err, quota.ErrNoLogin) || m.has(prov, id.AccountID) { // no login and no reading: nothing to show
 			m.apply(quota.Reading{Provider: prov, AccountID: id.AccountID, Label: id.Label, State: state}, now.UnixMilli())
 		}
@@ -243,18 +244,19 @@ func (m *Module) pollSource(ctx context.Context, src quota.Source, now time.Time
 		s.backoff = grow(s.backoff, maxErrorWait)
 		s.nextAt = now.Add(s.backoff)
 	}
-	m.note(prov, poll.State, ferr)
+	m.note(src, poll.State, ferr)
 	_ = m.saveSlot(k, s)
 	m.apply(poll, now.UnixMilli())
 }
 
 // accountUnreadable marks the reading of the account that was logged in last, the one GET goes on showing. The next request is due as
 // soon as the file reads again; a hold-off stands, and so do the five minutes.
-func (m *Module) accountUnreadable(prov string, err error, now time.Time) {
+func (m *Module) accountUnreadable(src quota.Source, err error, now time.Time) {
 	const state = "login_unreadable"
-	m.note(prov, state, err)
+	prov := src.Provider()
+	m.note(src, state, err)
 	m.mu.Lock()
-	account := m.cur[prov]
+	account := m.cur[src.Key()]
 	m.mu.Unlock()
 	if !m.has(prov, account) {
 		return
@@ -268,15 +270,19 @@ func (m *Module) accountUnreadable(prov string, err error, now time.Time) {
 }
 
 // note logs what a source's last look came to, when that changed. The sources' errors name a class or a status, never a token.
-func (m *Module) note(prov, state string, err error) {
+func (m *Module) note(src quota.Source, state string, err error) {
+	key, prov := src.Key(), src.Provider()
+	if key != prov && !m.fixed[key] {
+		prov += "/" + filepath.Base(strings.TrimPrefix(key, prov+":")) // an added account: the last part of its directory
+	}
 	what := ""
 	if err != nil {
 		what = state + " (" + strings.TrimPrefix(err.Error(), "quota: ") + ")"
 	}
-	if m.noted[prov] == what {
+	if m.noted[key] == what {
 		return
 	}
-	m.noted[prov] = what
+	m.noted[key] = what
 	if what == "" {
 		what = "ok again"
 	}

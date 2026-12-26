@@ -962,3 +962,52 @@ func TestNothingSecretLeaksOutOfThePoller(t *testing.T) {
 		}
 	}
 }
+
+func twoClaudes(t *testing.T) (a, b *fakeSource, e *env) {
+	a, b = newFake("claude", "A", "ta"), newFake("claude", "B", "tb")
+	a.key, b.key = "claude:/x/a", "claude:/x/b"
+	return a, b, pollEnv(t, a, b)
+}
+
+func accountsOf(rs []quota.Reading) map[string]string {
+	out := map[string]string{}
+	for _, r := range rs {
+		out[r.AccountID] = r.State
+	}
+	return out
+}
+
+func TestTwoClaudeSourcesPollAndBackOffApart(t *testing.T) {
+	a, b, e := twoClaudes(t)
+	b.onFetch = failing(429, time.Hour, true)
+	e.hit(t, "")
+	e.round()
+	assert.EqualValues(t, 1, a.fetches.Load())
+	assert.EqualValues(t, 1, b.fetches.Load())
+	e.advance(16 * time.Minute)
+	e.hit(t, "")
+	e.round()
+	assert.EqualValues(t, 2, a.fetches.Load(), "A is due again")
+	assert.EqualValues(t, 1, b.fetches.Load(), "B is held off for an hour")
+	assert.Equal(t, map[string]string{"A": "ok", "B": "rate_limited"}, accountsOf(e.hit(t, "")))
+}
+
+func TestOneUnreadableIdentityKeepsTheOthersTimerAndLog(t *testing.T) {
+	_, b, e := twoClaudes(t)
+	e.hit(t, "")
+	e.round()
+	b.set(func() { b.accountErr = errors.New("rewriting") })
+	e.round() // B's first miss starts its 30 second clock; A answering must not wipe it
+	e.m.mu.Lock()
+	_, started := e.m.misread["claude:/x/b"]
+	e.m.mu.Unlock()
+	assert.True(t, started)
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	e.advance(31 * time.Second)
+	e.round()
+	assert.Equal(t, map[string]string{"A": "ok", "B": "login_unreadable"}, accountsOf(e.hit(t, "")))
+	e.round() // A's "ok" says nothing about B: the log does not say B is fine again
+	assert.NotContains(t, buf.String(), "ok again")
+}

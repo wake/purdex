@@ -26,13 +26,18 @@ func (m *Module) body() []byte {
 	out := struct {
 		Readings []any `json:"readings"`
 	}{Readings: []any{}}
-	for _, src := range m.sources {
+	srcs := m.allSources()
+	for _, src := range srcs {
 		_, _ = m.account(src)
 	}
 	m.mu.Lock()
+	shown := map[string]bool{} // provider/account_id of every source's current login
+	for _, src := range srcs {
+		shown[src.Provider()+"/"+m.cur[src.Key()]] = true
+	}
 	var keep []string
 	for k, r := range m.readings {
-		if m.cur[r.Provider] == r.AccountID {
+		if shown[r.Provider+"/"+r.AccountID] {
 			keep = append(keep, k)
 		}
 	}

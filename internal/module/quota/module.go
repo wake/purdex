@@ -54,11 +54,12 @@ type Module struct {
 	lastGet   time.Time         // the last GET /api/quota: someone is watching
 	refresh   bool              // a GET asked for refresh=1; the poller takes it
 	announce  bool              // the logged-in account changed: announce even if no number did
-	cur       map[string]string // provider -> the account logged in when last asked, "" for no login
+	cur       map[string]string // source key -> the account logged in when last asked, "" for no login
 
 	slots   map[slotKey]*slot    // the poller's alone once it runs
-	noted   map[string]string    // provider -> what the log last said about it; the poller's alone, like misread
-	misread map[string]time.Time // provider -> since when nobody can read who is logged in
+	noted   map[string]string    // source key -> what the log last said about it; the poller's alone, like misread
+	misread map[string]time.Time // source key -> since when nobody can read who is logged in
+	fixed   map[string]bool      // the keys of the sources given to New
 
 	in   chan json.RawMessage // statusLine posts for the worker
 	kick chan struct{}        // the poller has something for the worker to write
@@ -72,7 +73,11 @@ type Module struct {
 
 // New returns the module for the given home directory; the sources are the logins it polls (none: statusLine readings only).
 func New(home string, sources ...quota.Source) *Module {
-	return &Module{home: home, now: time.Now, retryEvery: retryEvery, pollEvery: pollEvery, sources: sources, cur: map[string]string{},
+	fixed := map[string]bool{}
+	for _, s := range sources {
+		fixed[s.Key()] = true
+	}
+	return &Module{home: home, now: time.Now, retryEvery: retryEvery, pollEvery: pollEvery, sources: sources, fixed: fixed, cur: map[string]string{},
 		in: make(chan json.RawMessage, queueLen), kick: make(chan struct{}, 1), wake: make(chan struct{}, 1)}
 }
 
@@ -112,7 +117,11 @@ func (m *Module) Init(c *core.Core) error {
 	for _, r := range loaded {
 		m.readings[r.Provider+"/"+r.AccountID] = r
 		if r.State != "ok" {
-			m.noted[r.Provider] = r.State // so that the log says when a restart was the cure
+			for _, s := range m.sources { // the fixed source of that provider: an added account's state is not known yet
+				if s.Provider() == r.Provider {
+					m.noted[s.Key()] = r.State // so that the log says when a restart was the cure
+				}
+			}
 		}
 	}
 	c.Registry.Register(quota.StatuslineKey, m)
@@ -220,6 +229,9 @@ func (m *Module) Close() error {
 	}
 	return st.Close()
 }
+
+// allSources is the fixed sources; the caller does not change the slice.
+func (m *Module) allSources() []quota.Source { return m.sources }
 
 func (m *Module) claudeDir() string { return filepath.Join(m.home, ".claude") }
 
