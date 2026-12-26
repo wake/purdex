@@ -47,6 +47,12 @@ describe('treeMemoryBelongs', () => {
 })
 
 describe('renamePathUnder', () => {
+  it('drops the listings on their way under the old path, so a late one is not written back', () => {
+    const m = updateTreeMemory('rl', (x) => { x.loads = new Map([['a', 1], ['a/sub', 2], ['ab', 3]]) })
+    renamePathUnder(m, 'a', 'z')
+    expect([...m.loads.keys()]).toEqual(['ab'])
+  })
+
   it('moves expanded folders, listed levels and the selection under the renamed folder, not a sibling with the same prefix', () => {
     const m = updateTreeMemory('rn', (x) => {
       x.expanded = new Set(['a', 'a/sub', 'ab'])

@@ -9,6 +9,7 @@ import {
 import { openFileAsBufferDirect } from '../../lib/register-modules/file-open-bootstrap'
 import { bufferKey } from '../../lib/editor-buffer-key'
 import { fsErrorText } from '../../lib/fs-error'
+import { isPathUnder } from '../../lib/path-remap'
 import { basename, join } from '../../lib/storage-paths'
 import { Menu, type MenuEntry } from '../Menu'
 import { applyPathMutation } from '../editor/storage/storage-actions'
@@ -153,7 +154,8 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
   }
 
   const submitDraft = async (name: string) => {
-    const d = getTreeMemory(treeId)?.draft
+    const mine = getTreeMemory(treeId)
+    const d = mine?.draft
     if (!d) return
     if (invalidName(name)) return setDraft((x) => { x.error = t('file_tree.invalid_name') })
     const path = childPath(d.parent, name)
@@ -163,7 +165,8 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
       const msg = (e as { status?: number }).status === 409 ? t('file_tree.name_exists') : fsErrorText(e, t)
       return setDraft((x) => { if (x === d) x.error = msg })
     }
-    // a newer draft started while this one was on its way is left alone
+    // a tree reset meanwhile (another session) is not this one's any more; a newer draft is left alone
+    if (getTreeMemory(treeId) !== mine) return
     updateTreeMemory(treeId, (m) => { if (m.draft === d) { m.draft = null; m.selected = path } })
     await load(d.parent)
     if (d.kind === 'file') open({ name, path, size: 0 })
@@ -185,18 +188,23 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
     const rootAbs = m.rootAbs
     const target = bufferKey({ type: 'daemon', hostId }, join(rootAbs, to))
     // applyPathMutation re-keys over a buffer already at the target (an orphan not yet saved back): refuse instead.
-    if (Object.keys(useEditorStore.getState().buffers).some((k) => k === target || k.startsWith(`${target}/`))) {
-      return setRenaming((x) => { x.error = t('file_tree.open_buffer_exists') })
-    }
+    const targetTaken = () => Object.keys(useEditorStore.getState().buffers).some((k) => k === target || k.startsWith(`${target}/`))
+    if (targetTaken()) return setRenaming((x) => { x.error = t('file_tree.open_buffer_exists') })
     try {
       await treeRename(hostId, sessionCode, { from: r.path, to })
     } catch (e) {
       const msg = (e as { status?: number }).status === 409 ? t('file_tree.name_exists') : fsErrorText(e, t)
       return setRenaming((x) => { if (x === r) x.error = msg })
     }
-    applyPathMutation({ type: 'daemon', hostId }, join(rootAbs, r.path), join(rootAbs, to))
-    // the disk did change, so what the tree remembers moves either way; a newer rename started meanwhile stays
+    // A buffer opened at the target while this was on its way is not overwritten: the old one stays at the old path,
+    // which is gone, so the editor shows it as deleted from disk and nothing unsaved is lost.
+    if (!targetTaken()) applyPathMutation({ type: 'daemon', hostId }, join(rootAbs, r.path), join(rootAbs, to))
+    // the disk did change, so the buffers move above either way; a tree reset meanwhile (another session) is left alone
+    if (getTreeMemory(treeId) !== m) return
     updateTreeMemory(treeId, (mm) => { if (mm.renaming === r) mm.renaming = null; renamePathUnder(mm, r.path, to) })
+    const after = getTreeMemory(treeId)
+    // levels under the new path whose listing was dropped by the rename are listed again
+    after?.expanded.forEach((p) => { if (isPathUnder(p, to) && !after.children.has(p)) void load(p) })
     await load(dirOf(to))
   }
 

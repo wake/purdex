@@ -3,6 +3,7 @@
 // (default keepAliveCount 0) and `detachPane` gives the moved pane a new pane id, so neither the component's state nor
 // the pane id can hold it; `treeId` rides along inside the content. Memory only: a reload starts at the root.
 import type { TreeEntry } from './fs-tree-api'
+import { isPathUnder, remapPathUnder } from './path-remap'
 
 export interface TreeLevel {
   entries: TreeEntry[]
@@ -84,13 +85,12 @@ export function clearAllTreeMemory(): void {
   emit()
 }
 
-/** `/a/bc` is not under `/a/b`. */
-const under = (p: string, dir: string) => p === dir || p.startsWith(`${dir}/`)
-
 /** After a rename on disk: what the tree remembers about `from` and everything under it moves to `to`. */
 export function renamePathUnder(m: TreeMemory, from: string, to: string): void {
-  const swap = (p: string) => (under(p, from) ? to + p.slice(from.length) : p)
+  const swap = (p: string) => (isPathUnder(p, from) ? remapPathUnder(p, from, to) : p)
   m.expanded = new Set([...m.expanded].map(swap))
   m.children = new Map([...m.children].map(([p, lv]) => [swap(p), lv]))
   if (m.selected !== null) m.selected = swap(m.selected)
+  // a listing on its way for the old path must not be written back after the rename
+  for (const p of [...m.loads.keys()]) if (isPathUnder(p, from)) m.loads.delete(p)
 }

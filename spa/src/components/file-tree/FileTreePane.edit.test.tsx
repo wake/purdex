@@ -8,7 +8,7 @@ vi.mock('../../lib/register-modules/file-open-bootstrap', () => ({ openFileAsBuf
 vi.mock('../../lib/resolve-pane-workspace', () => ({ resolveWorkspaceId: () => 'ws1' }))
 
 import { FileTreePane } from './FileTreePane'
-import { clearAllTreeMemory, getTreeMemory, updateTreeMemory } from '../../lib/file-tree-memory'
+import { clearAllTreeMemory, forgetTreeMemory, getTreeMemory, updateTreeMemory } from '../../lib/file-tree-memory'
 import { useEditorStore } from '../../stores/useEditorStore'
 import { useTabStore } from '../../stores/useTabStore'
 import { makeEditorBuffer, makeEditorPaneState } from '../../stores/__tests__/editor-buffer-fixture'
@@ -141,6 +141,25 @@ describe('FileTreePane create', () => {
     updateTreeMemory('t1', (m) => { m.draft = null })
   })
 
+  it('a create answered after the tree moved to another session leaves the new tree alone and opens nothing', async () => {
+    let finish!: () => void
+    treeCreate.mockImplementationOnce(() => new Promise<void>((r) => { finish = r }))
+    mount()
+    await waitFor(() => expect(names()).toEqual(['src', 'b.txt']))
+    fireEvent.click(screen.getByLabelText('New file'))
+    type('n.txt')
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    await waitFor(() => expect(treeCreate).toHaveBeenCalled())
+    forgetTreeMemory('t1')
+    const fresh = updateTreeMemory('t1', (m) => { m.binding = 'other'; m.rootAbs = '/elsewhere' }, false)
+    const calls = treeList.mock.calls.length
+    finish()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(fresh).toMatchObject({ binding: 'other', selected: null })
+    expect(treeList.mock.calls.length).toBe(calls)
+    expect(openFile).not.toHaveBeenCalled()
+  })
+
   it('the draft and its text survive an unmount and remount', async () => {
     const view = mount()
     await waitFor(() => expect(names()).toEqual(['src', 'b.txt']))
@@ -215,6 +234,45 @@ describe('FileTreePane rename', () => {
     expect(useEditorStore.getState().buffers['daemon:h1:/proj/b.txt']).toBeUndefined()
     const t = useTabStore.getState().tabs.T1
     expect(t.layout.type === 'leaf' && t.layout.pane.content).toMatchObject({ kind: 'editor', filePath: '/proj/c.txt' })
+  })
+
+  it('a buffer opened at the target while the rename was on its way is not overwritten', async () => {
+    let finish!: () => void
+    treeRename.mockImplementationOnce(() => new Promise<void>((r) => { finish = r }))
+    const tab: Tab = { id: 'T1', pinned: false, locked: false, createdAt: 0, layout: { type: 'leaf', pane: { id: 'P1', content: { kind: 'editor', source: { type: 'daemon', hostId: 'h1' }, filePath: '/proj/b.txt' } } } }
+    useTabStore.setState({ tabs: { T1: tab }, tabOrder: ['T1'], activeTabId: 'T1', visitHistory: [] })
+    useEditorStore.setState({ buffers: { 'daemon:h1:/proj/b.txt': makeEditorBuffer({ content: 'old', isDirty: true }) }, paneStates: { P1: makeEditorPaneState('daemon:h1:/proj/b.txt') } })
+    mount()
+    await startRename('b.txt')
+    type('c.txt')
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    await waitFor(() => expect(treeRename).toHaveBeenCalled())
+    useEditorStore.setState((st) => ({ buffers: { ...st.buffers, 'daemon:h1:/proj/c.txt': makeEditorBuffer({ content: 'new', isDirty: true }) } }))
+    finish()
+    await waitFor(() => expect(treeList.mock.calls.length).toBeGreaterThan(1))
+    expect(useEditorStore.getState().buffers['daemon:h1:/proj/c.txt']).toMatchObject({ content: 'new' })
+    expect(useEditorStore.getState().buffers['daemon:h1:/proj/b.txt']).toMatchObject({ content: 'old' })
+  })
+
+  it('a rename answered after the tree moved to another session still moves the buffers, but leaves the new tree alone', async () => {
+    let finish!: () => void
+    treeRename.mockImplementationOnce(() => new Promise<void>((r) => { finish = r }))
+    const tab: Tab = { id: 'T1', pinned: false, locked: false, createdAt: 0, layout: { type: 'leaf', pane: { id: 'P1', content: { kind: 'editor', source: { type: 'daemon', hostId: 'h1' }, filePath: '/proj/b.txt' } } } }
+    useTabStore.setState({ tabs: { T1: tab }, tabOrder: ['T1'], activeTabId: 'T1', visitHistory: [] })
+    useEditorStore.setState({ buffers: { 'daemon:h1:/proj/b.txt': makeEditorBuffer({ content: 'old', isDirty: true }) }, paneStates: { P1: makeEditorPaneState('daemon:h1:/proj/b.txt') } })
+    mount()
+    await startRename('b.txt')
+    type('c.txt')
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    await waitFor(() => expect(treeRename).toHaveBeenCalled())
+    forgetTreeMemory('t1')
+    const fresh = updateTreeMemory('t1', (m) => { m.binding = 'other'; m.selected = 'b.txt' }, false)
+    const calls = treeList.mock.calls.length
+    finish()
+    await waitFor(() => expect(useEditorStore.getState().buffers['daemon:h1:/proj/c.txt']).toBeDefined())
+    expect(getTreeMemory('t1')).toBe(fresh)
+    expect(fresh).toMatchObject({ binding: 'other', selected: 'b.txt' })
+    expect(treeList.mock.calls.length).toBe(calls)
   })
 
   it('refuses when a buffer is open at the target, and sends nothing', async () => {
