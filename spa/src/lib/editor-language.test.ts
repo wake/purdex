@@ -50,3 +50,10 @@ describe('monacoModelPath', () => {
     expect(monacoModelPath('m1', 'typescript')).toBe('m1')
   })
 })
+
+describe('detectLanguage extensionless names', () => {
+  it('still resolves a bare name against the extension table', () => {
+    expect(detectLanguage('md')).toBe('markdown')
+    expect(detectLanguage('/notes/md')).toBe('markdown')
+  })
+})

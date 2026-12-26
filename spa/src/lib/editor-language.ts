@@ -26,7 +26,8 @@ export function detectLanguage(filePath: string): string {
   const name = (filePath.split('/').pop() ?? '').toLowerCase()
   if (NAME_MAP[name]) return NAME_MAP[name]
   if (name.startsWith('.env.')) return 'ini'
-  const ext = name.includes('.') ? name.split('.').pop()! : ''
+  // no dot: the whole name is the extension (a file literally called `md`), as the old split('.').pop() did
+  const ext = name.split('.').pop()!
   return EXT_MAP[ext] ?? 'plaintext'
 }
 
