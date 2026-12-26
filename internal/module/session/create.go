@@ -251,9 +251,6 @@ func (m *SessionModule) accountEnv() []string {
 // leave a tmux session without a meta row, and a hung tmux still cannot hold
 // createMu forever. A tag is set by new-session's own invocation.
 func (m *SessionModule) createSession(ctx context.Context, name, cwd string, tag *SessionTag, env []string, override bool) (*SessionInfo, error) {
-	if !override {
-		env = m.accountEnv()
-	}
 	fail := func(stage CreateStage, err error) (*SessionInfo, error) {
 		return nil, &CreateError{Stage: stage, Name: name, Err: err}
 	}
@@ -326,6 +323,9 @@ func (m *SessionModule) createSession(ctx context.Context, name, cwd string, tag
 		return fail(CreateStageCancelled, err)
 	}
 
+	if !override { // read under createMu, next to new-session: a create that waited for the lock gets the selection of now
+		env = m.accountEnv()
+	}
 	// new-session runs on its own cap, never the caller's (see
 	// createSession).
 	newCtx, cancelNew := context.WithTimeout(context.Background(), m.readTimeout())

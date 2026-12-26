@@ -28,6 +28,7 @@ var (
 	ErrNotLoggedIn     = errors.New("accounts: account is not logged in")
 	ErrNotFound        = errors.New("accounts: no such account")
 	ErrReservedID      = errors.New("accounts: the default account cannot be changed")
+	ErrNotDirectory    = errors.New("accounts: the accounts directory is not a plain directory")
 	ErrInUse           = errors.New("accounts: a session still uses this account") // returned by the API layer, which sees the sessions
 )
 
@@ -94,6 +95,11 @@ func (s *Store) Create(provider string) (acc Account, err error) {
 	dir := filepath.Join(s.root, provider, id)
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return Account{}, err
+	}
+	for _, p := range []string{s.root, filepath.Dir(dir)} { // a link here would put the account outside the root
+		if fi, err := os.Lstat(p); err != nil || !fi.IsDir() {
+			return Account{}, ErrNotDirectory
+		}
 	}
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return Account{}, err
@@ -278,13 +284,12 @@ func (s *Store) Remove(provider, id string) error {
 	if _, err := os.Lstat(dir); err != nil {
 		return ErrNotFound
 	}
-	if err := os.RemoveAll(dir); err != nil {
-		return err
+	if s.selection()[provider] == id { // first: a failure here leaves the account whole, one after it leaves it unselected
+		if err := s.saveSelection(provider, defaultID); err != nil {
+			return err
+		}
 	}
-	if s.selection()[provider] == id {
-		return s.saveSelection(provider, defaultID)
-	}
-	return nil
+	return os.RemoveAll(dir)
 }
 
 func envOf(provider, dir string) []string {

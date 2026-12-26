@@ -195,3 +195,27 @@ func TestDirs(t *testing.T) {
 	assert.Equal(t, []string{a.Dir}, s.Dirs("claude"))
 	assert.Empty(t, s.Dirs("codex"))
 }
+
+func TestCreate_RefusesALinkedProviderDirectory(t *testing.T) {
+	s, _ := newStore(t)
+	outside := t.TempDir()
+	require.NoError(t, os.MkdirAll(s.root, 0o700))
+	require.NoError(t, os.Symlink(outside, filepath.Join(s.root, "claude")))
+	_, err := s.Create("claude")
+	assert.ErrorIs(t, err, ErrNotDirectory)
+	entries, _ := os.ReadDir(outside)
+	assert.Empty(t, entries, "nothing is written through the link")
+}
+
+func TestRemove_SelectionFirst_AFailedSaveKeepsTheAccount(t *testing.T) {
+	s, _ := newStore(t)
+	a, err := s.Create("claude")
+	require.NoError(t, err)
+	login(t, s, a, "claude")
+	require.NoError(t, s.Select("claude", a.ID))
+	require.NoError(t, os.Chmod(s.root, 0o500)) // the selection cannot be rewritten
+	t.Cleanup(func() { os.Chmod(s.root, 0o700) })
+	require.Error(t, s.Remove("claude", a.ID))
+	_, err = os.Stat(a.Dir)
+	assert.NoError(t, err, "the account is still there when Remove says it failed")
+}
