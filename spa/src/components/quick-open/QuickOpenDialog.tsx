@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { fsListFiles } from '../../lib/file-open/fs-search'
 import { openFileAsBufferDirect } from '../../lib/register-modules/file-open-bootstrap'
 import { rankFiles } from '../../lib/quick-open/fuzzy'
@@ -43,7 +43,9 @@ function OpenDialog({ target }: { target: QuickOpenTarget }) {
     return () => ac.abort()
   }, [supported, target.hostId, target.sessionCode, key, attempt])
 
-  const ranked = useMemo(() => rankFiles(list?.files ?? [], query), [list, query])
+  // Ranking a big list is slow; let typing stay urgent and the list catch up.
+  const deferredQuery = useDeferredValue(query)
+  const ranked = useMemo(() => rankFiles(list?.files ?? [], deferredQuery), [list, deferredQuery])
 
   // The list can shrink under the selection (refresh); -1 means nothing to select.
   const cur = Math.min(sel, ranked.length - 1)
