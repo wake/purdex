@@ -5,8 +5,8 @@ const e = (name: string, isDir = false) => ({ name, isDir, isSymlink: false, siz
 
 describe('sortEntries', () => {
   it('puts folders first and sorts names naturally', () => {
-    const out = sortEntries([e('file10'), e('b', true), e('file2'), e('a', true)])
-    expect(out.map((x) => x.name)).toEqual(['a', 'b', 'file2', 'file10'])
+    const out = sortEntries([e('file10'), e('z', true), e('file2'), e('y', true)])
+    expect(out.map((x) => x.name)).toEqual(['y', 'z', 'file2', 'file10'])
   })
 
   it('orders names that differ only by case the same way every time', () => {

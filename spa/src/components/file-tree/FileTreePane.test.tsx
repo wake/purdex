@@ -74,6 +74,19 @@ describe('FileTreePane', () => {
     expect(useFileTreePrefsStore.getState().showHidden).toBe(true)
   })
 
+  it('drops a listing that comes back after hidden files were switched', async () => {
+    let resolveOld!: (r: TreeListResult) => void
+    treeList.mockImplementationOnce(() => new Promise<TreeListResult>((r) => { resolveOld = r }))
+    treeList.mockResolvedValueOnce(listing([e('.env'), e('a')]))
+    mount()
+    await waitFor(() => expect(treeList).toHaveBeenCalledTimes(1))
+    useFileTreePrefsStore.setState({ showHidden: true })
+    resolveOld(listing([e('a')]))
+    await waitFor(() => expect(names()).toEqual(['.env', 'a']))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(names()).toEqual(['.env', 'a'])
+  })
+
   it('shows a truncated row', async () => {
     treeList.mockResolvedValue(listing([e('a')], true))
     mount()
