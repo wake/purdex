@@ -16,6 +16,7 @@ import { UnsupportedFileView } from './UnsupportedFileView'
 import { EditorStatusBar } from './EditorStatusBar'
 import { RenamePopover } from '../RenamePopover'
 import { findPane } from '../../lib/pane-tree'
+import { takeReveal, usePendingReveal } from '../../lib/editor-reveal'
 import { bufferKey } from '../../lib/editor-buffer-key'
 import { reconcileWithDisk } from '../../lib/editor-reconcile'
 import { STORAGE_ROOT } from '../../lib/storage-paths'
@@ -161,6 +162,12 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
   useEffect(() => {
     useEditorStore.getState().attachPane(paneId, key)
   }, [paneId, key])
+
+  // Live Mode has no line to scroll to; drop the request so switching to raw later does not jump.
+  const reveal = usePendingReveal(paneId)
+  useEffect(() => {
+    if (reveal && effectiveEditorMode === 'wysiwyg') takeReveal(paneId)
+  }, [reveal, effectiveEditorMode, paneId])
 
   useEffect(() => {
     if (!isMarkdown && editorMode !== 'raw') {
@@ -319,6 +326,8 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
             onCursorChange={handleCursorChange}
             onViewStateChange={handleViewStateChange}
             onSave={handleSave}
+            reveal={reveal}
+            onRevealed={() => { takeReveal(paneId) }}
           />
         ) : (
           /* wysiwyg path. effectiveEditorMode === 'wysiwyg' requires alignedPaneState:

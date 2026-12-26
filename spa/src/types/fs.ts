@@ -13,6 +13,9 @@ export interface FileInfo {
   extension: string
   size: number
   isDirectory: boolean
+  /** Scroll the editor to this line (1-based) once opened; `column` is UTF-16, 1-based. */
+  line?: number
+  column?: number
 }
 
 /** stat() 回傳的檔案狀態 */

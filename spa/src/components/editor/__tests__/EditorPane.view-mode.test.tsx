@@ -13,6 +13,7 @@ import { editorStatusBarMock, getFsBackendMock, monacoPropsSpy, tiptapPropsSpy }
 import { EditorPane } from '../EditorPane'
 import { useEditorStore } from '../../../stores/useEditorStore'
 import { useEditorSettingsStore } from '../../../stores/useEditorSettingsStore'
+import { clearAllReveals, peekReveal, requestReveal } from '../../../lib/editor-reveal'
 
 vi.mock('../../../lib/fs-backend', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../lib/fs-backend')>()
@@ -556,4 +557,37 @@ describe('EditorPane', () => {
     expect(buffer.isDirty).toBe(false)
   })
 
+  describe('reveal a line', () => {
+    beforeEach(clearAllReveals)
+
+    it('hands a pending reveal to Monaco; its onRevealed takes it', async () => {
+      const pane = createPane('/notes/r.txt', 'pane-reveal')
+      getFsBackendMock.mockReturnValue(createBackend())
+      useEditorStore.getState().openBuffer(getBufferKey('/notes/r.txt'), 'hello', {
+        language: 'plaintext', languageSource: 'manual', eol: 'lf', encoding: 'utf8',
+      })
+      useEditorStore.getState().attachPane(pane.id, getBufferKey('/notes/r.txt'))
+      renderEditorPane(pane)
+      await waitFor(() => screen.getByTestId('monaco-wrapper'))
+      act(() => requestReveal(pane.id, { line: 40, column: 2 }))
+      const last = monacoPropsSpy.mock.calls.at(-1)![0] as { reveal?: unknown; onRevealed?: () => void }
+      expect(last.reveal).toEqual({ line: 40, column: 2 })
+      act(() => last.onRevealed!())
+      expect(peekReveal(pane.id)).toBeUndefined()
+    })
+
+    it('drops a reveal that arrives while the markdown pane is in wysiwyg, so raw mode does not jump later', async () => {
+      const pane = createPane('/notes/r.md', 'pane-reveal-md')
+      getFsBackendMock.mockReturnValue(createBackend())
+      useEditorStore.getState().openBuffer(getBufferKey('/notes/r.md'), '# hello', {
+        language: 'markdown', languageSource: 'manual', eol: 'lf', encoding: 'utf8',
+      })
+      useEditorStore.getState().attachPane(pane.id, getBufferKey('/notes/r.md'))
+      useEditorStore.getState().setEditorMode(pane.id, 'wysiwyg')
+      renderEditorPane(pane)
+      await waitFor(() => screen.getByTestId('tiptap-editor'))
+      act(() => requestReveal(pane.id, { line: 3, column: 1 }))
+      expect(peekReveal(pane.id)).toBeUndefined()
+    })
+  })
 })

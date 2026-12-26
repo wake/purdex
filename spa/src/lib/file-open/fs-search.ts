@@ -107,3 +107,32 @@ export async function fsListFiles(hostId: string, sessionCode: string, signal?: 
   const json = (await postSearch(hostId, body, signal)) as Partial<FilesResponse>
   return { root: json.root ?? '', files: json.files ?? [], truncated: json.truncated === true }
 }
+
+export interface ContentMatch {
+  /** Relative to `root`, `/`-separated. */
+  path: string
+  /** 1-based. */
+  line: number
+  /** 1-based, UTF-16. */
+  column: number
+  preview: string
+}
+
+export interface ContentResponse {
+  root: string
+  matches: ContentMatch[]
+  truncated: boolean
+}
+
+/** `mode: "content"` (daemon `fs.search.v2`): fixed-string text hits, first hit per line, under the session's cwd. */
+export async function fsSearchContent(
+  hostId: string,
+  sessionCode: string,
+  text: string,
+  caseSensitive: boolean,
+  signal?: AbortSignal,
+): Promise<ContentResponse> {
+  const body = { mode: 'content', query: { text, caseSensitive }, roots: [{ kind: 'session-cwd', sessionCode }] }
+  const json = (await postSearch(hostId, body, signal)) as Partial<ContentResponse>
+  return { root: json.root ?? '', matches: json.matches ?? [], truncated: json.truncated === true }
+}

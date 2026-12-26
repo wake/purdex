@@ -3569,5 +3569,10 @@
   "quick_open.failed": "Couldn't load the file list.",
   "quick_open.capped": "Only the first {{count}} are listed",
   "quick_open.incomplete": "Results may be incomplete",
-  "quick_open.search_files": "Search files"
+  "quick_open.mode_files": "Files",
+  "quick_open.mode_content": "Content",
+  "quick_open.match_case": "Match case",
+  "quick_open.search_failed": "Couldn't search.",
+  "quick_open.content_placeholder": "Search file contents",
+  "quick_open.search_content": "Search file contents"
 }
