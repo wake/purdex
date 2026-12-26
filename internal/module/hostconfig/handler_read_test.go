@@ -72,7 +72,7 @@ func TestHandlerGet_MixedRowsAnswerTheGoodOnesAndDropped(t *testing.T) {
 		"dropped":{"count":2,"reasons":["item 1: invalid slug \"BAD\"","item 2: duplicate id \"p1\""]}}`, string(got["projects"]))
 	assert.JSONEq(t, `{"items":{"cc":{"exact":"x {id}","fallback":"x"}},"revision":1,
 		"dropped":{"count":1,"reasons":["invalid agent type \"Codex\""]}}`, string(got["resumeTemplates"]))
-	assert.JSONEq(t, `{"items":{"self_solo":false,"self_lead":true,"prompt_write":"W"},"revision":1,
+	assert.JSONEq(t, `{"items":{"self_solo":false,"self_lead":false,"member_auto":false,"prompt_write":"W"},"revision":1,
 		"dropped":{"count":1,"reasons":["prompt_fix: a relay prompt may not contain [pdx-relay: the machine tag is the mod's"]}}`, string(got["relay"]))
 
 	for field, path := range map[string]string{"projects": "projects", "resumeTemplates": "resume-templates", "relay": "relay"} {

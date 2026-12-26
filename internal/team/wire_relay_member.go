@@ -144,6 +144,7 @@ const (
 	RelayAskWithdrawPaused     = "paused" // unattended accepted it and the lead's pool was empty: the member was paused instead
 	RelayAskWithdrawCompacted  = "compacted"
 	RelayAskWithdrawMemberLeft = "member_left"
+	RelayAskWithdrawRetired    = "retired" // auto relay retired: the daemon closes every still-open ask at boot
 )
 
 // RelayAskRequest is POST /api/relay/ask: a member's mod asks its lead to relay it. RequestID is the mod's UUID, so a

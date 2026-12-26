@@ -16,6 +16,8 @@ import (
 //	leases            approval_requests.lease_until (W)                         —                             FATAL: Start fails
 //	roster baseline   the roster (R) → the last roster sent                     leases; BEFORE every write    log, go on
 //	                  below, so each of them announces itself
+//	auto relay        relay_asks (W), open self_relay / member_relay cards      roster baseline; BEFORE        log, go on
+//	retired           (W, cancelled), session_pauses (W) through resumePauses  relay and unattended
 //	relay             relay_ops, approval_requests (R/W), titles, frames,       leases (no row is overdue)    log, go on
 //	                  member control messages
 //	kill recover      team_members killing → active (W), the registry (R)       —                             log, go on
@@ -60,6 +62,7 @@ func (m *Module) bootSteps() []bootStep {
 			m.rosterBaseline() // before the boot's own writes: each of them announces itself
 			return nil
 		}},
+		{"auto relay retired", false, func() error { m.retireAutoRelay(); return nil }},
 		{"relay", false, func() error { m.reconcileRelays(); return nil }},
 		{"kill recover", false, func() error {
 			m.recoverKillingMembers() // a kill that died between its claim and its end (#2152)
@@ -86,6 +89,9 @@ func (m *Module) bootSteps() []bootStep {
 // bootReconcile runs the steps in order. A fatal step's error is returned at once (the steps after it do not run).
 func (m *Module) bootReconcile() error {
 	for _, s := range m.bootSteps() {
+		if m.bootSkip[s.name] {
+			continue
+		}
 		if m.bootTrace != nil {
 			m.bootTrace(s.name)
 		}
@@ -94,4 +100,42 @@ func (m *Module) bootReconcile() error {
 		}
 	}
 	return nil
+}
+
+// retireAutoRelay clears what the retired auto relay left open: the asks, the self_relay / member_relay cards and the pauses. It runs
+// once per boot and finds nothing on a clean database. Before "unattended", which would approve the cards, and before "relay", which
+// reconciles the ops the cancelled cards leave behind.
+func (m *Module) retireAutoRelay() {
+	m.askMu.Lock()
+	closed, err := m.store.CloseAllRelayAsks(m.now())
+	m.askMu.Unlock()
+	if err != nil {
+		m.logf("[team] auto relay retired: close asks: %v", err)
+	}
+	if closed > 0 {
+		m.askAnswered()
+		m.logf("[team] auto relay retired: %d relay ask(s) withdrawn", closed)
+	}
+
+	m.createMu.Lock()
+	defer m.createMu.Unlock()
+	open, err := m.store.ListOpen()
+	if err != nil {
+		m.logf("[team] auto relay retired: list open cards: %v", err)
+	}
+	cancelled := 0
+	for _, a := range open {
+		if a.Kind != team.KindSelfRelay && a.Kind != team.KindMemberRelay {
+			continue
+		}
+		if _, ok, err := m.closeAs(a.ID, Close{State: team.StateCancelled, DecidedAt: m.now()}); err != nil {
+			m.logf("[team] auto relay retired: cancel %s: %v", a.ID, err)
+		} else if ok {
+			cancelled++
+		}
+	}
+	if cancelled > 0 {
+		m.logf("[team] auto relay retired: %d relay card(s) cancelled", cancelled)
+	}
+	m.resumePauses("auto relay retired", true)
 }

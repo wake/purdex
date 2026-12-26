@@ -319,6 +319,11 @@ func (f *fakeOrigins) lookup(sid string) (team.Origin, bool, error) {
 
 // fakeSwitches is the hostconfig RelaySwitchReader of these tests, and its
 // RelayPromptReader (the same row in production).
+// fakeAllOn is the switches' state these tests were written against: all three auto relay switches on. The real hostconfig now
+// reads them off (auto relay retired), which is what the faked reader stands in for while the team code that honours them is
+// still here.
+var fakeAllOn = hostconfig.RelaySwitches{SelfSolo: true, SelfLead: true, MemberAuto: true}
+
 type fakeSwitches struct {
 	mu         sync.Mutex
 	sw         hostconfig.RelaySwitches
@@ -513,7 +518,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	// sid-1b / sid-1c are what sid-1's process (pid 10) becomes after a
 	// /clear; the registry of these tests already shows them.
-	f := &fixture{t: t, origins: &fakeOrigins{cleared: map[string]int{"sid-1b": 10, "sid-1c": 10}}, switches: &fakeSwitches{sw: hostconfig.DefaultRelaySwitches}, titles: &fakeTitles{has: map[string]bool{"sid-1": true}}, usage: &fakeUsage{}, unatt: &fakeUnattended{}, sender: &fakeSender{}, qrule: &fakeQuotaRule{}, compact: &fakeCompaction{d: hostconfig.DefaultCompaction}}
+	f := &fixture{t: t, origins: &fakeOrigins{cleared: map[string]int{"sid-1b": 10, "sid-1c": 10}}, switches: &fakeSwitches{sw: fakeAllOn}, titles: &fakeTitles{has: map[string]bool{"sid-1": true}}, usage: &fakeUsage{}, unatt: &fakeUnattended{}, sender: &fakeSender{}, qrule: &fakeQuotaRule{}, compact: &fakeCompaction{d: hostconfig.DefaultCompaction}}
 	f.clock.Store(1_000_000)
 	f.core = core.New(core.CoreDeps{Config: &config.Config{HostID: "h:1", DataDir: t.TempDir()}})
 	f.core.Registry.Register(peersmod.OriginResolverKey, f.origins)

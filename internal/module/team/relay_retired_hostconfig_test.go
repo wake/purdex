@@ -1,0 +1,105 @@
+package teammod
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/wake/purdex/internal/config"
+	"github.com/wake/purdex/internal/core"
+	"github.com/wake/purdex/internal/module/hostconfig"
+	"github.com/wake/purdex/internal/team"
+)
+
+// retiredHostConfig puts the REAL hostconfig module behind the fixture's three readers (the switches, the prompts and the quota rule)
+// and PUTs every auto relay switch and the quota rule ON, the way an older Mac App still can. Every other team test reads a faked
+// reader, so none of them can tell whether the pin in hostconfig reaches the team module.
+func retiredHostConfig(t *testing.T, f *fixture) {
+	t.Helper()
+	hc := hostconfig.New()
+	if err := hc.Init(core.New(core.CoreDeps{Config: &config.Config{DataDir: t.TempDir()}})); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = hc.Stop(context.Background()) })
+	f.m.switches, f.m.prompts, f.m.quotaRule = hc, hc, hc
+	mux := http.NewServeMux()
+	hc.RegisterRoutes(mux)
+	for path, items := range map[string]string{
+		"/api/hostconfig/relay":       `{"self_solo":true,"self_lead":true,"member_auto":true}`,
+		"/api/hostconfig/relay_quota": `{"rule":true}`,
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, path, strings.NewReader(`{"items":`+items+`,"baseRevision":0}`)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("PUT %s: %d %s", path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// A session's own begin is refused, a person's still goes through, hello says off with no intercept flag but keeps the idle numbers
+// (spec §4.1), and the compaction view is managed.
+func TestRetiredHostConfig_SoloBeginHelloAndCompaction(t *testing.T) {
+	f := newFixture(t)
+	retiredHostConfig(t, f)
+
+	code, body := f.beginRaw("sid-1")
+	if code != http.StatusConflict || decodeErr(t, body).Error != team.ErrSelfRelayOff {
+		t.Fatalf("begin without a person token: %d %s, want 409 %s", code, body, team.ErrSelfRelayOff)
+	}
+
+	tok := f.mintPerson("sid-1", team.PersonCmdRelay)
+	if code, body := f.beginPerson("sid-1", tok.Token); code != http.StatusCreated {
+		t.Fatalf("person begin: %d %s, want it approved as before", code, body)
+	}
+
+	code, h, body := f.hello("sid-2")
+	if code != http.StatusOK || h.SelfRelay != "off" || h.IdleIntercept != 0 || strings.Contains(string(body), "idle_intercept") {
+		t.Fatalf("hello: %d %s, want self_relay off and no idle_intercept", code, body)
+	}
+	if h.IdleMinutes != team.RelayIdleMinutes || h.IdleThreshold != team.RelayIdleThresholdPct {
+		t.Fatalf("hello idle numbers = %d / %d, want %d / %d (kept until the mod stops asking)", h.IdleMinutes, h.IdleThreshold, team.RelayIdleMinutes, team.RelayIdleThresholdPct)
+	}
+
+	v, err := f.m.compactionView("sid-2")
+	if err != nil || !v.Effective.Managed {
+		t.Fatalf("compaction view = %+v err=%v, want managed", v, err)
+	}
+}
+
+// Unattended on: a lead's relay of a member neither spends the pool, nor opens a card, nor pauses (spec §2.1), with the pool empty
+// (nothing to gate on) and with 2 left (the quota rule, PUT on, would have spent one).
+func TestRetiredHostConfig_LeadRelayOfALocalMemberIsNotGated(t *testing.T) {
+	for _, pool := range []int{0, 2} {
+		t.Run(fmt.Sprintf("pool %d", pool), func(t *testing.T) {
+			f := gateFixture(t, true, true, pool)
+			retiredHostConfig(t, f)
+			f.streamOf()
+
+			code, op, ae := f.createRelay(rid(410), "/tmp/10.sock", "_mem001")
+			if code != http.StatusCreated || op.State != team.RelayRequested {
+				t.Fatalf("relay: %d %+v %+v, want 201 requested", code, op, ae)
+			}
+			if f.rowCount("member_relay") != 0 || len(f.pauses()) != 0 || f.poolLeft("sid-1") != pool {
+				t.Fatalf("cards %d, pauses %d, pool %d: want 0, 0, %d", f.rowCount("member_relay"), len(f.pauses()), f.poolLeft("sid-1"), pool)
+			}
+		})
+	}
+}
+
+func TestRetiredHostConfig_LeadRelayOfARemoteMemberIsNotGated(t *testing.T) {
+	f, _ := fwdRelayFixture(t)
+	retiredHostConfig(t, f)
+	f.unatt.set(true)
+	f.setPool("sid-1", 0)
+
+	op := f.relayForwarded(fwdOp)
+	if op.State != team.RelayForwarded && op.State != team.RelayRequested {
+		t.Fatalf("op = %+v, want it past the card (forwarded), not awaiting approval", op)
+	}
+	if f.rowCount("member_relay") != 0 || len(f.pauses()) != 0 || f.poolLeft("sid-1") != 0 {
+		t.Fatalf("cards %d, pauses %d, pool %d: want 0, 0, 0", f.rowCount("member_relay"), len(f.pauses()), f.poolLeft("sid-1"))
+	}
+}
