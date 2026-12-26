@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react'
 import type { TreeEntry, TreeListResult } from '../../lib/fs-tree-api'
 
 const { treeList, treeDelete } = vi.hoisted(() => ({ treeList: vi.fn(), treeDelete: vi.fn() }))
@@ -161,6 +161,27 @@ describe('FileTreePane delete', () => {
     await new Promise((r) => setTimeout(r, 0))
     expect(fresh.selected).toBe('b.txt')
     expect(treeList.mock.calls.length).toBe(calls)
+  })
+
+  it('a dialog opened for one session never deletes in another: it closes when the session changes', async () => {
+    treeDelete.mockResolvedValue(undefined)
+    const view = render(<FileTreePane {...base} />)
+    await waitFor(() => expect(names()).toContain('src'))
+    updateTreeMemory('t1', (m) => { m.selected = 'src' })
+    pressDelete()
+    await screen.findByTestId('file-tree-delete-dialog')
+    view.rerender(<FileTreePane {...base} sessionCode="s2" />)
+    expect(screen.queryByTestId('file-tree-delete-dialog')).toBeNull()
+    expect(treeDelete).not.toHaveBeenCalled()
+  })
+
+  it('the unsaved-files note follows the buffers while the dialog is open', async () => {
+    await mountAndSelect('src')
+    pressDelete()
+    await screen.findByTestId('file-tree-delete-dialog')
+    expect(screen.queryByTestId('file-tree-delete-note')).toBeNull()
+    act(() => { useEditorStore.setState({ buffers: { 'daemon:h1:/proj/src/a.ts': dirty() } }) })
+    expect(screen.getByTestId('file-tree-delete-note')).toBeTruthy()
   })
 
   it('a failed delete shows the error and leaves the tree alone', async () => {

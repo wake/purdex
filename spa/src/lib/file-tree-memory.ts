@@ -111,15 +111,16 @@ const hostOf = (m: TreeMemory) => m.binding.split('\0')[0]
 
 /** Host id -> absolute paths of the folders its trees show open: each tree's root, then its expanded folders, newest first. */
 export function watchedDirsByHost(): Map<string, string[]> {
-  const out = new Map<string, Set<string>>()
+  const roots = new Map<string, string[]>()
+  const open = new Map<string, string[]>()
+  const push = (map: Map<string, string[]>, host: string, path: string) => { const l = map.get(host) ?? []; l.push(path); map.set(host, l) }
   for (const m of memories.values()) {
     if (!m.rootAbs || !m.binding) continue
-    const set = out.get(hostOf(m)) ?? new Set<string>()
-    set.add(m.rootAbs)
-    for (const p of [...m.expanded].reverse()) set.add(join(m.rootAbs, p))
-    out.set(hostOf(m), set)
+    push(roots, hostOf(m), m.rootAbs)
+    for (const p of [...m.expanded].reverse()) push(open, hostOf(m), join(m.rootAbs, p))
   }
-  return new Map([...out].map(([h, s]) => [h, [...s]]))
+  // every tree's root comes before any expanded folder, so one big tree cannot crowd another out of the cap
+  return new Map([...roots].map(([h, r]) => [h, [...new Set([...r, ...(open.get(h) ?? [])])]]))
 }
 
 // A mounted pane registers how to list one of its levels again.
@@ -139,7 +140,7 @@ export function notifyTreeDirsChanged(hostId: string, absPaths: string[]): void 
       if (!changed.has(join(m.rootAbs, p))) continue
       // a tree that is not mounted forgets the level, and lists it again when it mounts
       if (reload) reload(p)
-      else m.children.delete(p)
+      else { m.children.delete(p); m.loads.delete(p) } // a listing on its way would write the old contents back
     }
   }
 }

@@ -225,7 +225,11 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
     await load(dirOf(to))
   }
 
-  const [pendingDelete, setPendingDelete] = useState<{ path: string; isDir: boolean } | null>(null)
+  // The dialog remembers the session it was opened for: it is not drawn, and deletes nothing, for any other.
+  const [pendingDelete, setPendingDelete] = useState<{ path: string; isDir: boolean; binding: string } | null>(null)
+  const pending = pendingDelete?.binding === binding ? pendingDelete : null
+  // while the dialog is open its unsaved-files note follows the buffers
+  useEditorStore((s) => (pending ? s.buffers : null))
   const [deleteError, setDeleteError] = useState<string | null>(null)
 
   // Unsaved buffers at or under the target (orphans without a tab included): the dialog names them, nothing here touches them.
@@ -242,11 +246,11 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
   const askDelete = (path: string) => {
     const isDir = !!getTreeMemory(treeId)?.children.has(path) || rows.some((r) => r.kind === 'entry' && r.path === path && r.isDir)
     setDeleteError(null)
-    setPendingDelete({ path, isDir })
+    setPendingDelete({ path, isDir, binding })
   }
 
   const confirmDelete = async () => {
-    const p = pendingDelete
+    const p = pending
     setPendingDelete(null)
     const mine = getTreeMemory(treeId)
     if (!p || !mine) return
@@ -398,14 +402,14 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
         </div>
       )}
       {deleteError && <div role="alert" className="shrink-0 px-2 py-1 text-xs text-status-error">{deleteError}</div>}
-      {pendingDelete && (
+      {pending && (
         <DeleteConfirmDialog
           testIdPrefix="file-tree-delete"
           initialFocus="cancel"
-          title={t('file_tree.delete_title', { name: basename(pendingDelete.path) })}
-          message={t(pendingDelete.isDir ? 'file_tree.delete_folder_message' : 'file_tree.delete_file_message', { name: basename(pendingDelete.path) })}
-          note={dirtyUnder(pendingDelete.path).length ? t('file_tree.delete_unsaved_note', { count: dirtyUnder(pendingDelete.path).length }) : undefined}
-          paths={dirtyUnder(pendingDelete.path).length ? dirtyUnder(pendingDelete.path) : [join(getTreeMemory(treeId)?.rootAbs ?? '', pendingDelete.path)]}
+          title={t('file_tree.delete_title', { name: basename(pending.path) })}
+          message={t(pending.isDir ? 'file_tree.delete_folder_message' : 'file_tree.delete_file_message', { name: basename(pending.path) })}
+          note={dirtyUnder(pending.path).length ? t('file_tree.delete_unsaved_note', { count: dirtyUnder(pending.path).length }) : undefined}
+          paths={dirtyUnder(pending.path).length ? dirtyUnder(pending.path) : [join(getTreeMemory(treeId)?.rootAbs ?? '', pending.path)]}
           confirmLabel={t('common.delete')}
           cancelLabel={t('common.cancel')}
           onCancel={() => setPendingDelete(null)}

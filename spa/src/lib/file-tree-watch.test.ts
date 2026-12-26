@@ -22,6 +22,12 @@ describe('watchedDirsByHost', () => {
     updateTreeMemory('c', (m) => { m.binding = treeBinding('h3', 's') })
     expect(Object.fromEntries(watchedDirsByHost())).toEqual({ h1: ['/p1'], h2: ['/p2'] })
   })
+  it('every tree of a host gets its root in before any expanded folder, so one big tree cannot crowd out another', () => {
+    tree('a', 'h1', '/pa', Array.from({ length: 250 }, (_, i) => `d${i}`))
+    tree('b', 'h1', '/pb', ['x'])
+    const dirs = watchedDirsByHost().get('h1')!
+    expect(dirs.slice(0, 2)).toEqual(['/pa', '/pb'])
+  })
 })
 
 describe('watchLists with folders', () => {
@@ -62,6 +68,13 @@ describe('notifyTreeDirsChanged', () => {
     notifyTreeDirsChanged('h1', ['/proj/src'])
     expect([...getTreeMemory('c')!.children.keys()].sort()).toEqual(['', 'docs'])
     expect(getTreeMemory('c')!.expanded.has('src')).toBe(true)
+  })
+
+  it('a tree that is not mounted also drops the listing on its way for a changed level, so it cannot write the old contents back', () => {
+    tree('d', 'h1', '/proj', ['src'])
+    updateTreeMemory('d', (m) => { m.loads.set('src', 7) })
+    notifyTreeDirsChanged('h1', ['/proj/src'])
+    expect(getTreeMemory('d')!.loads.has('src')).toBe(false)
   })
 })
 
