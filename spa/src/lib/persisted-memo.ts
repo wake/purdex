@@ -1,0 +1,57 @@
+// spa/src/lib/persisted-memo.ts — a Map kept in memory with a localStorage shadow, one item per key (`<name>:<key>` = {"v","at"}),
+// so two windows writing different keys never overwrite each other. Reads stay synchronous (a `useState` initializer can use them).
+
+export const PERSISTED_MEMO_KEEP_MS = 30 * 86_400_000
+
+export interface PersistedMemo<T> {
+  get(key: string): T | undefined
+  set(key: string, value: T): void
+  delete(key: string): void
+  /** Every key that has an entry: the ones read or written this run AND the ones only storage holds. */
+  keys(): string[]
+  clear(): void
+}
+
+/** The keys of the storage items under `<name>:`; the colon keeps `a` from matching `a-b`. */
+function storedKeys(name: string): string[] {
+  const out: string[] = []
+  try {
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k?.startsWith(`${name}:`)) out.push(k.slice(name.length + 1)) }
+  } catch { /* storage unavailable */ }
+  return out
+}
+
+/** `valid` says whether a value read back is usable; `toStored` drops what must not outlive this run. */
+export function persistedMemo<T>(name: string, valid: (v: unknown) => v is T, toStored?: (value: T) => unknown): PersistedMemo<T> {
+  const mem = new Map<string, T>()
+  const id = (key: string) => `${name}:${key}`
+  const readStored = (key: string): { v: T; at: number } | undefined => {
+    try {
+      const text = localStorage.getItem(id(key))
+      if (text === null) return undefined
+      const o = JSON.parse(text) as { v?: unknown; at?: unknown } | null
+      if (o && typeof o.at === 'number' && valid(o.v)) return { v: o.v, at: o.at }
+    } catch { /* unreadable: treated as absent */ }
+    return undefined
+  }
+  const drop = (key: string) => { try { localStorage.removeItem(id(key)) } catch { /* storage unavailable */ } }
+
+  const cutoff = Date.now() - PERSISTED_MEMO_KEEP_MS
+  for (const key of storedKeys(name)) { const e = readStored(key); if (!e || e.at < cutoff) drop(key) }
+
+  return {
+    get(key) {
+      if (mem.has(key)) return mem.get(key)
+      const e = readStored(key)
+      if (e) mem.set(key, e.v)
+      return e?.v
+    },
+    set(key, value) {
+      mem.set(key, value)
+      try { localStorage.setItem(id(key), JSON.stringify({ v: toStored ? toStored(value) : value, at: Date.now() })) } catch { /* quota: memory only */ }
+    },
+    delete(key) { mem.delete(key); drop(key) },
+    keys: () => [...new Set([...mem.keys(), ...storedKeys(name)])],
+    clear() { mem.clear(); for (const key of storedKeys(name)) drop(key) },
+  }
+}
