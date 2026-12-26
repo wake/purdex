@@ -6,14 +6,14 @@ import type { SendOutcome, SendPort } from '../conversations/send'
 import { useReviewCommentsStore } from '../../stores/useReviewCommentsStore'
 import { STORAGE_KEYS } from '../storage'
 import { FakeLockManager, navigatorWithLocks } from '../storage/__tests__/fake-web-locks'
-import { reviewWritesInFlight, sendReview, subscribeReviewSend, useReviewSend } from './send-review'
+import { reviewWritesInFlight, sendFeedback, sendReview, subscribeReviewSend, useReviewSend } from './send-review'
 
 const SID = 's1', HOST = 'h', PANE = 'p1'
 const KEY = draftKey(PANE, HOST, SID)
 const flush = () => new Promise((r) => setTimeout(r, 0))
 const st = () => useReviewCommentsStore.getState()
 const list = () => st().byConversation[SID]?.comments ?? []
-const sentAtInStorage = (id: string) => JSON.parse(localStorage.getItem(STORAGE_KEYS.REVIEW_COMMENTS)!).state.byConversation[SID].comments.find((c: { id: string }) => c.id === id)?.sentAt
+const sentAtInStorage = (id: string) => JSON.parse(localStorage.getItem(STORAGE_KEYS.REVIEW_COMMENTS) ?? '{"state":{"byConversation":{}}}').state.byConversation[SID]?.comments.find((c: { id: string }) => c.id === id)?.sentAt
 
 type Call = { text: string; id: string; o?: { sameSession?: true }; answer: (o: SendOutcome) => void; fail: (e: unknown) => void; sentAtThen: number | undefined }
 let calls: Call[]
@@ -245,6 +245,20 @@ describe('two windows sending at once', () => {
     expect(sentAtInStorage(a)).toBe(9)
   })
 
+  it('holds the cross-window lock until its message is answered: nothing of another window goes out in between', async () => {
+    comments(1)
+    bind()
+    const locks = new FakeLockManager()
+    vi.stubGlobal('navigator', navigatorWithLocks(locks))
+    const p = start()
+    await flush()
+    expect(calls).toHaveLength(1)
+    expect(locks.isHeld(`purdex-review-send:${SID}`)).toBe(true) // the message is out and not yet answered
+    calls[0].answer(ok)
+    await p
+    expect(locks.isHeld(`purdex-review-send:${SID}`)).toBe(false)
+  })
+
   it('a lock never granted: nothing is sent, and it says busy', async () => {
     comments(1)
     bind()
@@ -310,5 +324,163 @@ describe('outside the component', () => {
     calls[1].answer(ok)
     await p
     expect(a).toBeTruthy()
+  })
+})
+
+describe('sendFeedback', () => {
+  const feedback = (texts: string[]) => sendFeedback({ paneKey: PANE, hostId: HOST, sessionId: SID, texts })
+  const note = () => renderHook(() => useReviewSend(SID)).result.current.note?.outcome
+  const lockName = `purdex-review-send:${SID}`
+
+  it('sends the messages one after the other, each for the same conversation, and leaves no note', async () => {
+    bind()
+    const p = feedback(['one', 'two'])
+    await flush()
+    expect(calls.map((c) => c.text)).toEqual(['one'])
+    expect(calls[0].o).toEqual({ sameSession: true })
+    calls[0].answer(ok)
+    await flush()
+    expect(calls.map((c) => c.text)).toEqual(['one', 'two'])
+    calls[1].answer({ kind: 'accepted' })
+    await p
+    expect(note()).toBeUndefined()
+  })
+
+  it.each<[string, SendOutcome]>([
+    ['may have run', { kind: 'network' }],
+    ['refused', { kind: 'refused', reason: 'busy_streaming' } as SendOutcome],
+    ['rejected', { kind: 'rejected', status: 409, code: 'owner_changed' }],
+  ])('stops at a message that was %s: the rest is not sent, and the outcome is the note', async (_n, outcome) => {
+    bind()
+    const p = feedback(['one', 'two'])
+    await flush()
+    calls[0].answer(outcome)
+    await p
+    expect(calls).toHaveLength(1)
+    expect(note()).toEqual(outcome)
+  })
+
+  it('a throw is taken as network', async () => {
+    bind()
+    const p = feedback(['one'])
+    await flush()
+    calls[0].fail(new Error('x'))
+    await p
+    expect(note()).toEqual({ kind: 'network' })
+  })
+
+  it('does nothing for a conversation with no adapter bound, and says so', async () => {
+    await feedback(['one'])
+    expect(note()).toEqual({ kind: 'rejected', status: 0, code: 'unbound' })
+  })
+
+  it('the pane shows another conversation by the second message: the rest stays unsent, and it says so', async () => {
+    bind()
+    const p = feedback(['one', 'two'])
+    await flush()
+    forgetAdaptersWhere(() => true)
+    calls[0].answer(ok)
+    expect(await p).toBe(1)
+    expect(calls).toHaveLength(1)
+    expect(note()).toEqual({ kind: 'rejected', status: 0, code: 'unbound' }) // a send that stopped half way is not taken for a whole one
+  })
+
+  it('answers how many messages were taken, so that what is left can be sent without the first ones again', async () => {
+    bind()
+    const whole = feedback(['one', 'two'])
+    await flush()
+    calls[0].answer(ok)
+    await flush()
+    calls[1].answer({ kind: 'accepted' } as SendOutcome)
+    expect(await whole).toBe(2)
+    const maybe = feedback(['one', 'two', 'three'])
+    await flush()
+    calls[2].answer(ok)
+    await flush()
+    calls[3].answer({ kind: 'network' })
+    expect(await maybe).toBe(2) // the one that may have run is counted: like a comment that may have been sent, it is not sent again
+    const refused = feedback(['one', 'two'])
+    await flush()
+    calls[4].answer(ok)
+    await flush()
+    calls[5].answer({ kind: 'refused', reason: 'busy_streaming' } as SendOutcome)
+    expect(await refused).toBe(1) // surely not run: it is what is sent next
+    expect(await feedback([])).toBe(0)
+    forgetAdaptersWhere(() => true)
+    expect(await feedback(['one'])).toBe(0)
+  })
+
+  it('nothing to send, or one already running: no second send', async () => {
+    bind()
+    await feedback([])
+    expect(calls).toHaveLength(0)
+    const p = feedback(['one'])
+    await flush()
+    void feedback(['again'])
+    await flush()
+    expect(calls.map((c) => c.text)).toEqual(['one'])
+    calls[0].answer(ok)
+    await p
+  })
+
+  it('holds the cross-window lock for the whole send: another window gets busy and sends nothing, and the lock is let go at the end', async () => {
+    bind()
+    const locks = new FakeLockManager()
+    vi.stubGlobal('navigator', navigatorWithLocks(locks))
+    const p = feedback(['one', 'two'])
+    await flush()
+    expect(locks.isHeld(lockName)).toBe(true)
+    calls[0].answer(ok)
+    await flush()
+    expect(locks.isHeld(lockName)).toBe(true) // between the messages as well
+    vi.useFakeTimers()
+    const other = locks.request(lockName, {}, () => 'taken')
+    calls[1].answer(ok)
+    await vi.advanceTimersByTimeAsync(0)
+    await p
+    await expect(other).resolves.toBe('taken')
+    expect(locks.isHeld(lockName)).toBe(false)
+  })
+
+  it('a lock held by another window and never let go: nothing is sent, and it says busy', async () => {
+    bind()
+    const locks = new FakeLockManager()
+    vi.stubGlobal('navigator', navigatorWithLocks(locks))
+    void locks.request(lockName, {}, () => new Promise<void>(() => {}))
+    vi.useFakeTimers()
+    const p = feedback(['one'])
+    await vi.advanceTimersByTimeAsync(5_000)
+    await p
+    vi.useRealTimers()
+    expect(calls).toHaveLength(0)
+    expect(note()).toEqual({ kind: 'busy' })
+  })
+
+  it('while it sends, the comments of the conversation are not sent, and it counts as a write in flight for its pane', async () => {
+    comments(1)
+    bind()
+    const p = feedback(['one'])
+    await flush()
+    expect(reviewWritesInFlight(PANE)).toBe(1)
+    expect(renderHook(() => useReviewSend(SID)).result.current.sending).toBe(true)
+    await start()
+    expect(calls.map((c) => c.text)).toEqual(['one'])
+    calls[0].answer(ok)
+    await p
+    expect(reviewWritesInFlight(PANE)).toBe(0)
+  })
+
+  it('the note of the last send is cleared when the next starts', async () => {
+    bind()
+    let p = feedback(['one'])
+    await flush()
+    calls[0].answer({ kind: 'network' })
+    await p
+    expect(note()).toEqual({ kind: 'network' })
+    p = feedback(['two'])
+    await flush()
+    expect(note()).toBeUndefined()
+    calls[1].answer(ok)
+    await p
   })
 })

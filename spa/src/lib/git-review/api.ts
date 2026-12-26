@@ -91,3 +91,21 @@ export interface GitReview {
 export function fetchGitReview(hostId: string, sessionId: string, signal?: AbortSignal): Promise<GitReview> {
   return pinnedHostFetch(hostId, `/api/conversations/claude/${encodeURIComponent(sessionId)}/git/review`, { signal }).then((r) => readJson<GitReview>(r))
 }
+
+export interface FeedbackCheck { name: string; url: string; log: string; log_truncated: boolean }
+export interface FeedbackComment { author: string; body: string; truncated: boolean }
+export interface FeedbackThread { path: string; line: number; outdated: boolean; url: string; comments: FeedbackComment[]; comments_omitted: number }
+
+/** What goes back to the agent: the failed checks and unresolved review threads of the branch's PR. External text: held in memory only. */
+export interface GitReviewFeedback {
+  provider: string
+  pr: { number: number; url: string } | null
+  checks: FeedbackCheck[]
+  checks_omitted: number
+  threads: FeedbackThread[]
+  threads_omitted: number
+}
+
+export function fetchGitReviewFeedback(hostId: string, sessionId: string, signal?: AbortSignal): Promise<GitReviewFeedback> {
+  return pinnedHostFetch(hostId, `/api/conversations/claude/${encodeURIComponent(sessionId)}/git/review/feedback`, { signal }).then((r) => readJson<GitReviewFeedback>(r))
+}

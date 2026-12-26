@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { MAX_PROMPT_BYTES, planSend, utf8Bytes } from '../conversations/send-plan'
-import { buildBatches, fits, WORDING, type ReviewItem } from './review-message'
+import { buildBatches, fits, splitBatches, WORDING, type ReviewItem } from './review-message'
 
 const it1 = (path: string, line: number, lineText: string, body: string, id = `${path}:${line}`): ReviewItem => ({ id, path, line, lineText, body })
 const LIMIT = MAX_PROMPT_BYTES - 1
@@ -103,4 +103,19 @@ describe('fits', () => {
   it('is decided by the longest wording', () => {
     expect(WORDING.part(1, 2)).toContain('先不要動手')
   })
+})
+
+describe('splitBatches', () => {
+  const W = { single: 'S', part: (k: number, n: number) => `P${k}/${n}`, lastPart: (n: number) => `L${n}`, lastFooter: 'F' }
+  it('one message without numbering or footer when the parts fit', () => {
+    expect(splitBatches(['a', 'b'], W)).toEqual([{ text: 'S\n\na\n\nb', count: 2 }])
+  })
+  it('splits between parts, numbers every message, and asks for the work only in the last', () => {
+    const big = 'x'.repeat(1500)
+    const r = splitBatches([big, big, big], W)
+    expect(r.map((b) => b.count)).toEqual([2, 1])
+    expect(r[0].text.startsWith('P1/2\n\n')).toBe(true)
+    expect(r[1].text).toBe(`L2\n\n${big}\n\nF`)
+  })
+  it('no parts, no messages', () => { expect(splitBatches([], W)).toEqual([]) })
 })
