@@ -30,7 +30,8 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §7.2。本檔只寫
 | `content` | `query: {text, caseSensitive?}`，`text` 非空、≤ 256 bytes | `{root, matches: [{path, line, column, preview}], truncated}` |
 
 - `roots` 必須**剛好一個** `session-cwd`（多個或零個 400 `invalid_request`）；解析沿用 `resolveCapabilityRoots`，系統路徑照樣 400（與 basename 一致）。`root` 回解析後的絕對路徑；`files[]` 與 `matches[].path` 是相對 `root`、以 `/` 分隔的路徑（SPA 自己 join，跟檔案樹一樣）。
-- 上限：files 預設 20000、硬上限 50000；content 預設 200、硬上限 1000。`limits.maxResults` 超過硬上限就夾到硬上限。滿了就停、`truncated: true`。
+- 上限：files 預設 20000、硬上限 50000；content 預設 200、硬上限 1000。`limits.maxResults` 超過硬上限就夾到硬上限。收到第 max 筆就停、`truncated: true`（剛好 max 筆也算，不再多讀一筆確認）。
+- `truncated` 的意思是「**結果可能不完整**」，不只是碰到上限：逾時、用戶端中斷、有項目讀不到（WalkDir／Lstat／Open／讀檔錯誤、rg 結束碼 2）、有檔名無法無損放進 JSON（非 UTF-8）而略過，也都設 `truncated: true`，已收集的照回。（PR 4a codex 攻擊方 A1／A3／A4）
 - 逾時：沒給 `timeoutMs` 時新模式預設 10 秒（basename 照舊沒有預設）。同一個期限照舊包住查 session 與搜尋兩段：**查 session 那段**失敗（含期限到）維持現有錯誤碼（什麼都還沒搜，沒有部分結果可回）；**搜尋那段**逾時或用戶端中斷：已收集的照回、HTTP 200、`truncated: true`（不是錯誤）。用戶端已斷線時寫不出去也無妨。
 - `line` 從 1 起算；`column` 從 1 起算、以 **UTF-16 code unit** 計（Monaco 的欄位就是 JS 字串索引；BMP 外的字元如 emoji 算 2），由該行第一個命中位置之前的位元組換算；只回每行第一個命中（同一行多處不重複列）。`preview` 是那一行去掉行尾換行後、從命中處往前最多 60 個字元起算、最多 240 個字元（rune 邊界截斷）：命中在長行的後段也看得到。SPA 標粗時在 `preview` 裡自己找查詢字串，不另回位移。
 - 長行：兩個引擎都**略過長於 1 MiB 的單行**（該檔其餘的行照比），不截斷後再比（避免命中落在截斷處之後而兩個引擎答案不同）。
@@ -91,7 +92,7 @@ PR 層：`pdx test go-changed ./internal/module/fs/ ./internal/core/ ./cmd/pdx/`
 
 - 狀態在 `quick-open-store.ts`（zustand，非 persist）：`target: {hostId, sessionCode, sourceWorkspaceId, mode: 'files' | 'content'} | null`（`sourceWorkspaceId` 在**打開的當下**由入口算好存進來，Enter 時不再看作用中的窗格）、`open(target)`、`close()`；另有模組層快取 `filesCache: Map<'<hostId>:<sessionCode>', {root, files, truncated, at}>`。
 - `QuickOpenDialog` 掛在 App 根層一次，`target` 有值才畫。打開時：有快取先用快取畫，背景重列一次（`AbortController`，關閉時中止）；沒有快取顯示「讀取中」。輸入即時重算（純前端，不發請求）。
-- 鍵盤：↑↓ 移動、Enter 開檔、Esc 關閉、點外面關閉；焦點進來在輸入框、關閉後還給原本的元素。列表最多畫 50 列（不必虛擬清單）。`truncated` 時列表底下一列「檔案太多，只列出前 N 個」。
+- 鍵盤：↑↓ 移動、Enter 開檔、Esc 關閉、點外面關閉；焦點進來在輸入框、關閉後還給原本的元素。列表最多畫 50 列（不必虛擬清單）。`truncated` 時列表底下一列「結果可能不完整」（筆數到上限時寫「只列出前 N 個」）。
 - 開檔：`openFileAsBufferDirect({name, path: join(root, rel), extension, size: 0, isDirectory: false}, {type: 'daemon', hostId}, {hostId, cwd: root, sessionCode, sourceWorkspaceId: target.sourceWorkspaceId})`。入口算 workspace 照檔案樹的做法：`lib/resolve-pane-workspace.ts` 的 `resolveWorkspaceId(paneId)`（⌘P 用傳進 handler 的 `pane.id`；檔案樹的鈕用自己的 `paneId`；不另寫第四份，#4117 另案）。
 - 沒有 `fs.search.v2`：對話框只畫一列「這台主機的 daemon 太舊，更新後才能用快速開檔」。請求失敗：一列錯誤＋「重試」。
 
@@ -129,7 +130,7 @@ PR 層：`pdx test spa-related -- <改到的來源> <測試> src/locales/locale-
 
 - 對話框上方兩顆切換：「檔案」「內容」（`role="tablist"`）；⌘P 開「檔案」，對話框裡 `Tab` 鍵在兩者間切換（輸入框內容保留）。**不加 ⌘⇧F**：要改 Electron 選單、重新打包 App，留給之後（見「不做」）。
 - 檔案樹的放大鏡鈕開「內容」模式（檔名篩選有 ⌘P 了，樹上的鈕給內容搜尋比較有用）。4b 的那顆鈕在 4c 改成開內容模式，測試跟著改。
-- 內容模式：輸入停 250 ms 才送、少於 2 個字不送；新請求送出前中止上一個（`AbortController`）；「區分大小寫」一個切換鈕（`Aa`，`aria-pressed`）。結果依檔案分組（檔案一列＋其下每個命中一列：行號＋`preview`，命中字標粗），↑↓ 只在命中列間移動，Enter 開檔帶 `line`／`column`。`truncated` 底下一列「結果太多，只列出前 N 筆」。
+- 內容模式：輸入停 250 ms 才送、少於 2 個字不送；新請求送出前中止上一個（`AbortController`）；「區分大小寫」一個切換鈕（`Aa`，`aria-pressed`）。結果依檔案分組（檔案一列＋其下每個命中一列：行號＋`preview`，命中字標粗），↑↓ 只在命中列間移動，Enter 開檔帶 `line`／`column`。`truncated` 底下一列「結果可能不完整」（筆數到上限時寫「只列出前 N 筆」）。
 - 結果與查詢存在 `quick-open-store`（不放元件 state）：關掉再打開（同一個 host＋session）還在。
 
 ### 4c 測試
