@@ -56,9 +56,9 @@ func (c *Codex) read() (a codexAuth, apiKey bool, err error) {
 }
 
 func (c *Codex) identity(a codexAuth) Identity {
-	id := Identity{AccountID: AccountKey("codex", "host:"+c.HostID+":"+c.CodexHome)}
+	id := Identity{AccountID: AccountKey("codex", "host:"+c.HostID+":"+c.CodexHome), hostScoped: true}
 	if a.Tokens.AccountID != "" {
-		id.AccountID = AccountKey("codex", a.Tokens.AccountID)
+		id.AccountID, id.hostScoped = AccountKey("codex", a.Tokens.AccountID), false
 	}
 	var claims struct{ Email string }
 	if jwtClaims(a.Tokens.IDToken, &claims) {

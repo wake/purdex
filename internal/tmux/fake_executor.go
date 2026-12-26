@@ -106,6 +106,7 @@ type FakeExecutor struct {
 	FailKillIfInstance    bool            // if true, KillSessionIfInstance returns an error (nothing killed)
 	killIfInstanceCalls   []KillIfInstanceCall
 	tags                  map[string]map[string]string // session name → user option → value
+	sessionEnv            map[string][]string          // session name → the -e entries it was created with
 	FailSetTag            bool                         // NewSessionTaggedContext makes the session, then fails its set-option
 	paneIdentityErr       error                        // SetPaneIdentityErr: every PaneIdentity fails with it
 	// ForceNewSessionCwd, when non-empty, is the cwd NewSession records for the
@@ -386,19 +387,47 @@ func (f *FakeExecutor) NewSession(name, cwd string) error {
 }
 
 // NewSessionContext is NewSession behind the create hook.
-func (f *FakeExecutor) NewSessionContext(ctx context.Context, name, cwd string) error {
+func (f *FakeExecutor) NewSessionContext(ctx context.Context, name, cwd string, env ...string) error {
+	if err := validateEnv(env); err != nil {
+		return err
+	}
 	if err := f.beginCreateOp(ctx, OpNewSession, name); err != nil {
 		return err
 	}
-	return f.NewSession(name, cwd)
+	if err := f.NewSession(name, cwd); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	if f.sessionEnv == nil {
+		f.sessionEnv = map[string][]string{}
+	}
+	f.sessionEnv[name] = append([]string(nil), env...) // a name made again gets only its own entries
+	f.mu.Unlock()
+	return nil
+}
+
+// SessionEnv is the -e entries the session was created with.
+func (f *FakeExecutor) SessionEnv(name string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.sessionEnv[name]...)
+}
+
+func (f *FakeExecutor) SessionEnvValue(name, key string) (string, bool, error) {
+	for _, e := range f.SessionEnv(name) {
+		if v, ok := strings.CutPrefix(e, key+"="); ok {
+			return v, true, nil
+		}
+	}
+	return "", false, nil
 }
 
 // NewSessionTaggedContext is NewSessionContext plus the session's user option,
 // answering the new session's id and the fake's instance. With FailSetTag the
 // session is made and the set-option fails, as one invocation whose second
 // command errs: the id is still answered.
-func (f *FakeExecutor) NewSessionTaggedContext(ctx context.Context, name, cwd, option, value string) (string, string, error) {
-	if err := f.NewSessionContext(ctx, name, cwd); err != nil {
+func (f *FakeExecutor) NewSessionTaggedContext(ctx context.Context, name, cwd, option, value string, env ...string) (string, string, error) {
+	if err := f.NewSessionContext(ctx, name, cwd, env...); err != nil {
 		return "", "", err
 	}
 	f.mu.Lock()

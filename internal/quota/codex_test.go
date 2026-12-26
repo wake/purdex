@@ -147,3 +147,14 @@ func TestCodexTwoWindowsCreditsAndMonthly(t *testing.T) {
 	assert.True(t, r.Balances[0].Unlimited)
 	assert.Equal(t, 7.0, *r.Balances[0].Remaining, "a number balance too")
 }
+
+func TestCodexIdentity_IsHostScopedWithoutAnAccountId(t *testing.T) {
+	c, _ := codexEnv(t, chatgptAuth("", "9999999999"))
+	id, err := c.Account()
+	require.NoError(t, err)
+	assert.False(t, IsHostScoped(id))
+	c, _ = codexEnv(t, `{"tokens":{"access_token":"FAKE-TOKEN-do-not-leak"}}`)
+	id, err = c.Account()
+	require.NoError(t, err)
+	assert.True(t, IsHostScoped(id))
+}
