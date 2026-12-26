@@ -471,29 +471,31 @@ N6 和 N7 在 Task 1 先寫，刪除前後都要綠（spec §7 的「留下的�
 
 - 內容：本計畫。
 
-**Task 1：門檻觸發和 member 申請（A1 門檻、A2 的 mod 端）**
+**Task 1：閒置計時、mod 自己的半接力、member 閒置攔截（A1 閒置與半接力、A3 的 mod 端）**
 
-- 先寫 N1、N2，必須是紅的；再寫 N6、N7，必須是綠的。
+排在門檻之前：半接力寫完後的那個分支（`onWriteTurnDone` 1910–1926）自己會呼叫 `maybeBegin`（1924），先刪門檻的話這個分支與它的測試會壞（codex plan review，task-my50yfvq-8v7pwp）。這個分支連同那一行呼叫在這裡整段刪掉。
+
+- 先寫 N3、N8、N9，必須是紅的；再寫 N6、N7，必須是綠的（留下的路，刪除前後都要綠）。
+- 刪整個閒置段（1582–1665 裡除了留下的函式）、`interceptedLater`、`backgroundBusy`（events.js）。
+- 刪 half 的生產端：`--half`、`p.half`、`halfStatus`、`STATUS_HALF`、`toastHalf`、`clearStatus`（D4）、`onWriteTurnDone` 1910–1926 整個 half 分支。
+- 刪 `session.compact` 2228–2238（D5）、`prompt.submit` 2177–2194 和 2198 的 `half`、`settle` 1396、`begin` 的 idle 和 half 參數（`maybeBegin`、`reaskBegin`、`relayNow` 三個呼叫端跟著改成過渡的簽名）、hello 的 246–250 和 267–281 裡屬於閒置與攔截的行（**`threshold`、`min_growth` 那兩行留給 Task 2**）、14 個 `disarmIdle` 呼叫點、`whyOf` 的 idle。
+- 改寫 freshWorld 系列，刪 §5.2 裡屬於閒置、半接力、攔截的測試。留下的測試這時仍用門檻起頭，不動。
+- 完成條件：
+  - mod-hooks 全綠。
+  - 閒置、半接力、攔截那一批搜到 0。
+  - M2、M6、M7、M8、M9、M10、M11 都會變紅。
+
+**Task 2：門檻觸發和 member 申請（A1 門檻、A2 的 mod 端）**
+
+- 先寫 N1、N2，必須是紅的。
 - 做 §5.1 的預跑，並記錄結果。
 - 刪 `maybeBegin`、`maybeAsk`、`ask`、`recheckMember`、`uuid4`。
-- 刪 `threshold`、`minGrowth`、`floor`、`lastAskPct`、`askEpoch`、`askBusy`、`roleCheckedAt`、`envThreshold`，以及它們的常數、環境變數讀取（2004–2007）、hello 的 262–264 和 270–271、`begin` 的 801、805–807、823、`turn.complete` 2070、`onWriteTurnDone` 1924、`onSeedTurnDone` 1959–1960、`classic.SessionStart` 2116–2117 和 2136–2137、`session.compact` 2253–2255、`selfCompacted` 1565–1567、`adoptWaitingLater` 1800、`whyOf` 的 threshold。
+- 刪 `threshold`、`minGrowth`、`floor`、`lastAskPct`、`askEpoch`、`askBusy`、`roleCheckedAt`、`envThreshold`，以及它們的常數、環境變數讀取（2004–2007）、hello 的 262–264 和 270–271、`begin` 的 801、805–807、823、`turn.complete` 2070、`onSeedTurnDone` 1959–1960、`classic.SessionStart` 2116–2117 和 2136–2137、`session.compact` 2253–2255、`selfCompacted` 1565–1567、`adoptWaitingLater` 1800、`whyOf` 的 threshold。
 - 換掉留下測試的起頭，刪 §5.2 裡屬於門檻的測試。
 - 完成條件：
   - mod-hooks 全綠。
   - §7 裡門檻那一批搜到 0。
-  - M1、M6、M7 都會變紅。
-
-**Task 2：閒置計時、mod 自己的半接力、member 閒置攔截（A1 閒置與半接力、A3 的 mod 端）**
-
-- 先寫 N3、N8、N9，必須是紅的。
-- 刪整個閒置段（1582–1665 裡除了留下的函式）、`interceptedLater`、`backgroundBusy`（events.js）。
-- 刪 half 的生產端：`--half`、`p.half`、`halfStatus`、`STATUS_HALF`、`toastHalf`、`clearStatus`（D4）。
-- 刪 `session.compact` 2228–2238（D5）、`prompt.submit` 2177–2194 和 2198 的 `half`、`settle` 1396、`begin` 的 idle 和 half 參數、hello 的 246–250 和 267–281、14 個 `disarmIdle` 呼叫點、`whyOf` 的 idle。
-- 改寫 freshWorld 系列。
-- 完成條件：
-  - 全綠。
-  - 閒置、半接力、攔截那一批搜到 0。
-  - M2、M8、M9、M10、M11 都會變紅。
+  - M1 會變紅；M6、M7 仍然會變紅。
 
 **Task 3：reask、paused latch、沒回應的卡**
 
