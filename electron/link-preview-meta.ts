@@ -104,7 +104,9 @@ function decodeEntities(s: string): string {
   }
 }
 
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/g
+// Control (C0, DEL, C1), format (bidi, zero-width, BOM, soft hyphen, tags), line / paragraph separators, and the
+// Hangul fillers, which draw nothing: none of them may hide or reorder what a title shows.
+const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115f\u1160\u3164\uffa0]/gu
 
 function clean(raw: string | undefined, max: number): string | undefined {
   if (raw === undefined) return undefined
@@ -114,10 +116,11 @@ function clean(raw: string | undefined, max: number): string | undefined {
 }
 
 export function extractPreview(html: string): LinkPreview {
-  let s = html
-  const headEnd = asciiLower(s.length > NO_HEAD_END_LIMIT * 4 ? s.slice(0, NO_HEAD_END_LIMIT * 4) : s).indexOf('</head')
-  s = headEnd >= 0 ? s.slice(0, headEnd) : s.slice(0, NO_HEAD_END_LIMIT)
+  // Comments, scripts and styles go first, so a `</head` inside one of them does not end the head.
+  let s = html.length > NO_HEAD_END_LIMIT * 4 ? html.slice(0, NO_HEAD_END_LIMIT * 4) : html
   s = strip(strip(strip(s, '<!--', '-->', false), '<script', '</script', true), '<style', '</style', true)
+  const headEnd = asciiLower(s).indexOf('</head')
+  s = headEnd >= 0 ? s.slice(0, headEnd) : s.slice(0, NO_HEAD_END_LIMIT)
   const lower = asciiLower(s)
 
   const found: Record<string, string> = {}

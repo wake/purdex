@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { extractPreview, MAX_TITLE, MAX_DESCRIPTION, MAX_SITE_NAME } from './link-preview-meta'
 
-const BAD = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/
+// control, format (bidi, zero-width, BOM, soft hyphen, tags), line / paragraph separators, Hangul fillers
+const BAD = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115f\u1160\u3164\uffa0]/u
 const page = (head: string) => `<html><head>${head}</head><body></body></html>`
 
 describe('extractPreview fields', () => {
@@ -66,6 +67,12 @@ describe('scope', () => {
     expect(extractPreview(page(`<script>${fake}`))).toEqual({})
     expect(extractPreview(page(`<script>x</script>${fake.replace('fake', 'real')}`)).title).toBe('real')
   })
+  it('a </head inside script, style or a comment does not end the head', () => {
+    const real = `<meta property="og:title" content="T">`
+    expect(extractPreview(`<head><script>var x = '</head>'</script>${real}</head>`).title).toBe('T')
+    expect(extractPreview(`<head><style>/* </head> */</style>${real}</head>`).title).toBe('T')
+    expect(extractPreview(`<head><!-- </head> -->${real}</head>`).title).toBe('T')
+  })
   it('title without end is no title', () => {
     expect(extractPreview(`<head><title>abc`)).toEqual({})
   })
@@ -80,6 +87,13 @@ describe('control characters', () => {
     expect(BAD.test(r1.title!)).toBe(false)
     expect(BAD.test(r1.description!)).toBe(false)
     expect(BAD.test(extractPreview(page(`<title>a\u2028b\u2066c\u061cd</title>`)).title!)).toBe(false)
+  })
+  it('removes invisible format characters, raw and entity-encoded', () => {
+    const raw = 'pay\u200bpa\u200cl\u200d.\u2060c\ufeffo\u00adm\u3164x\u{e0041}'
+    const r = extractPreview(page(`<meta property="og:title" content="${raw}"><meta name="description" content="p&#x200B;a&#xFEFF;y&#x2060;p&#xAD;a&#x3164;l">`))
+    expect(BAD.test(r.title!)).toBe(false)
+    expect(BAD.test(r.description!)).toBe(false)
+    expect(r.description).toBe('p a y p a l')
   })
 })
 
