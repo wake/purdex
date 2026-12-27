@@ -30,8 +30,9 @@ describe('proseText', () => {
     expect(text).toContain('const x = 1')
   })
 
-  it('drops an image\'s alt text (the DOM has no text for an img)', () => {
-    expect(count(proseText('![a needle](x.png) end'), 'needle')).toBe(0)
+  it('counts an image as its alt, or its address without one: RoomProse draws it as a link (#4216)', () => {
+    expect(count(proseText('![a needle](x.png) end'), 'needle')).toBe(1)
+    expect(proseText('![](https://needle.dev/n.png)')).toBe('https://needle.dev/n.png')
   })
 
   it('an occurrence split by emphasis is one match', () => {
@@ -56,6 +57,9 @@ describe('proseText', () => {
     ['link', 'see [docs](https://needle.dev/x) then needle here'],
     ['fence language', 'x\n\n```needle\nneedle()\n```\n\nneedle'],
     ['image alt', '![needle](n.png) needle'],
+    ['image without alt', '![](https://needle.dev/n.png) needle'],
+    ['image with an unsafe address', '![](javascript:needle) needle'],
+    ['image inside a link', '[![needle](n.png)](https://x.dev) needle'],
     ['emphasis', 'nee**dle** and **Needle**'],
     ['raw html', 'a <span title="needle">needle</span> <!-- needle -->'],
     ['entities', 'needle &amp; needle &lt;needle&gt;'],

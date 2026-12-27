@@ -1,5 +1,5 @@
 // spa/src/lib/task-groups/root-cache.ts — a session's lineage root, kept on this device (task groups TG-2r; spec §5). A manual task group stores roots, so a relay keeps the membership; the daemon lists the
-// root of every live session in `GET /api/team/unattended` (`team.relay_quota.v1`), and what it listed stays here so an offline host still answers.
+// root of every live session in `GET /api/team/unattended` (`team.session_roots.v1`, or the older `team.relay_quota.v1`), and what it listed stays here so an offline host still answers.
 //   - `rootOf` is a pure cache read: a session that was never listed is `null` (nothing is guessed, never its own id).
 //   - `resolveRoot` is the cache's answer if it has one; otherwise it reads that host through the shared reader, caches the page and answers; `null` when the read fails, the host lacks the capability, or the page does
 //     not list the session. The daemon read for a root lives here and in session-roots-lifecycle.ts, nowhere else.
@@ -129,7 +129,7 @@ export const useRootCacheStore = create<RootCacheState>()(
   ),
 )
 
-/** Whether the host may be asked for roots: its daemon lists `team.relay_quota.v1` (the quota rows carry them) and answers as the daemon it is stored as. */
+/** Whether the host may be asked for roots: its daemon lists `team.session_roots.v1` (or the older `team.relay_quota.v1`) (the quota rows carry them) and answers as the daemon it is stored as. */
 export function rootsSupported(hostId: string): boolean {
   if (selectDaemonIdMismatch(useHostStore.getState(), hostId) !== undefined) return false
   return useUnattendedStore.getState().byHost[hostId]?.quotaSupport === 'yes'

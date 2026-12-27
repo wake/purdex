@@ -45,7 +45,7 @@
 ### 2.3 不在這次範圍
 
 - 資料表不 `DROP`。停止讀寫的表與欄位留在 DB 裡（§5）。
-- 能力名 `team.relay_quota.v1` 與 App 裡 `relay-quota` 這個名字不改：task groups 靠它拿每個 session 的 root（§4.3）。改名另開 issue。
+- App 裡 `relay-quota` 這個名字（store、旗標 `quotaSupport`）不改，改名另開 issue。能力名 `team.relay_quota.v1` 原本也不改；12-28 改為分家（§4.3），因為 iOS 的額度區塊也掛在它上面。
 - mlab 上 10-21 留下的那筆跨主機 member 接力：它走的是留下來的程式，另外處理。
 - 壓縮相關的新功能（例如 member 被壓縮時通知 lead）。A3 的通知在兩台主機上本來就是關的，拿掉後行為不變；之後想要再當成獨立功能做。
 
@@ -109,7 +109,8 @@ daemon 啟動時做一次，冪等，之後每次啟動都是空操作。放在�
 ### 4.3 App 與 daemon
 
 - **舊 App 配新 daemon**：`GET /api/hostconfig` 的 `relay` 繼續輸出三個 key（值是 false），因為 App 的解析是嚴格的，少了 key 會判成壞掉（#3970 的教訓）。等兩台 App 都不再讀它們之後，最後一期才從輸出拿掉。
-- **root 的來源不變**：task groups 用的 session root 今天掛在額度資料上（`GET /api/team/unattended` 回應裡的 `quotas` 列，能力名 `team.relay_quota.v1`）。這次保留這個回應欄位、root 的計算與能力名，只拿掉額度的寫入、扣減與規則；額度數字欄位輸出固定值。App 端只刪額度的畫面，不動 root 的讀取。
+- **root 的來源不變**：task groups 用的 session root 今天掛在額度資料上（`GET /api/team/unattended` 回應裡的 `quotas` 列，能力名 `team.relay_quota.v1`）。這次保留這個回應欄位與 root 的計算，只拿掉額度的寫入、扣減與規則；額度數字欄位輸出固定值。App 端只刪額度的畫面，不動 root 的讀取。
+- **能力名分家（12-28 追加，第 7 期 plan D2）**：`team.relay_quota.v1` 同時管 iOS 的額度區塊（主機沒宣告就整塊不顯示）與 SPA 的 root。第 7 期先新增只代表 root 的 `team.session_roots.v1`，App 的能力探測改成新舊任一個有就算支援，這一張單獨先出一版；之後在額度第一次失效的那一張拿掉 `team.relay_quota.v1`，至少晚一版出。
 - **能力名**：`team.pause.v1`、`relay.unanswered.v1` 在刪掉對應功能的那一期一起拿掉（App 看不到就不畫）；`relay.unattended.v1`、`relay.half.v1`、`team.decision_log.v1`、`team.person.v1` 留著。`internal/core/info_handler_test.go` 釘住整份清單，要同步改。
 
 ## 5 資料
