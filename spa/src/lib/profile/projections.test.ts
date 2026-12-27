@@ -360,7 +360,7 @@ describe('PROJECTIONS', () => {
     const valueFields = Object.keys(state).filter((k) => typeof state[k] !== 'function').sort()
     const listed = [...settingsFieldsByStore()[STORAGE_KEYS.UI_SETTINGS]].sort()
     expect(listed).toEqual(valueFields.filter((k) => k !== 'terminalSettingsVersion'))
-    expect(listed).toHaveLength(25) // fleetCellIndicator (#3033, ordinal 11) went with MON-12c, settings ordinal 14
+    expect(listed).toHaveLength(26) // fleetCellIndicator (#3033, ordinal 11) went with MON-12c, settings ordinal 14; + linkHoverPreview, ordinal 15
   })
 })
 
@@ -823,7 +823,7 @@ describe('shape: fingerprint and ordinal', () => {
       expect(PROJECTIONS.settings).not.toContain(FIELD)
       expect(Object.keys(useUISettingsStore.getState())).not.toContain('fleetCellIndicator')
       expect(WIRE_MARKERS.settings).toEqual(['@wire:host-id=d1', '@wire:host-look=1', '@wire:shown-hosts=1', '@wire:hosts-retired=1'])
-      expect(SECTION_SCHEMA_ORDINAL.settings).toBe(14)
+      expect(SECTION_SCHEMA_ORDINAL.settings).toBeGreaterThanOrEqual(14)
     })
 
     it('an index holding a settings row of this build → sot-is-newer (locked:schema) for the ordinal-13 client', async () => {
@@ -834,6 +834,45 @@ describe('shape: fingerprint and ordinal', () => {
     })
 
     it('this build meets an ordinal-13 settings row as i-am-newer (pulls it, no lock)', async () => {
+      const mine = { fingerprint: await sectionFingerprint('settings'), ordinal: SECTION_SCHEMA_ORDINAL.settings }
+      const old = (await oldShapes()).settings
+      expect(compareShape(mine, old)).toBe('i-am-newer')
+      const oldRow: SotIndexEntry = { section: 'settings', rev: 1, hash: 'h', ...old }
+      expect(profileLock([oldRow], { ...(await oldShapes()), settings: mine })).toBeNull()
+    })
+  })
+
+  // 連結停留預覽 (link hover preview PR1b): `purdex-ui-settings.linkHoverPreview` joins `settings` beside the link detection
+  // settings — a projection change, so the fingerprint moves by itself (no marker) and the ordinal goes 14 → 15. The
+  // ordinal-14 client meets a settings row of this build as newer and locks; this build pulls an ordinal-14 row (the
+  // missing field reads as on, the store's rehydrate).
+  describe('link hover preview: the ordinal-14 settings client and this build', () => {
+    const FIELD = 'purdex-ui-settings.linkHoverPreview'
+    async function oldShapes(): Promise<Record<SectionKind, Shape>> {
+      const row = async (kind: SectionKind): Promise<Shape> => ({ fingerprint: await sectionFingerprint(kind), ordinal: SECTION_SCHEMA_ORDINAL[kind] })
+      return {
+        hosts: await row('hosts'),
+        tabs: await row('tabs'),
+        workspaces: await row('workspaces'),
+        settings: { fingerprint: await fingerprintOf([...PROJECTIONS.settings.filter((p) => p !== FIELD), ...WIRE_MARKERS.settings]), ordinal: 14 },
+      }
+    }
+
+    it('the field is listed, the store has it, no new marker, settings ordinal 15', () => {
+      expect(PROJECTIONS.settings).toContain(FIELD)
+      expect(Object.keys(useUISettingsStore.getState())).toContain('linkHoverPreview')
+      expect(WIRE_MARKERS.settings).toEqual(['@wire:host-id=d1', '@wire:host-look=1', '@wire:shown-hosts=1', '@wire:hosts-retired=1'])
+      expect(SECTION_SCHEMA_ORDINAL.settings).toBe(15)
+    })
+
+    it('an index holding a settings row of this build → sot-is-newer (locked:schema) for the ordinal-14 client', async () => {
+      const entry: SotIndexEntry = {
+        section: 'settings', rev: 1, hash: 'h', fingerprint: await sectionFingerprint('settings'), ordinal: SECTION_SCHEMA_ORDINAL.settings,
+      }
+      expect(profileLock([entry], await oldShapes())).toMatchObject({ section: 'settings', kind: 'settings', verdict: 'sot-is-newer' })
+    })
+
+    it('this build meets an ordinal-14 settings row as i-am-newer (pulls it, no lock)', async () => {
       const mine = { fingerprint: await sectionFingerprint('settings'), ordinal: SECTION_SCHEMA_ORDINAL.settings }
       const old = (await oldShapes()).settings
       expect(compareShape(mine, old)).toBe('i-am-newer')
@@ -858,8 +897,8 @@ describe('shape: fingerprint and ordinal', () => {
           3,
         ],
         "settings": [
-          "5a244497f2e6c5b8a26a3a1ac263421955372a3b4da342e5bba35dbf4b03cd7a",
-          14,
+          "3962fdf3fd00a31e6f5d8aeb83b77e693d9174f4ac39e39f6f17b8fd336f6194",
+          15,
         ],
         "tabs": [
           "411e633f8b3d40cc46b8bb33d1693a16d6670c536ce8b11d3b7b2e566010a59e",

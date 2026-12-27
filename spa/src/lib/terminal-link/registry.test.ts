@@ -49,15 +49,22 @@ describe('terminal-link registry', () => {
 })
 
 describe('terminal-link registry hover', () => {
-  it('forwards only url tokens', async () => {
+  it('forwards only url tokens, and only when the setting is on', async () => {
+    const { useUISettingsStore } = await import('../../stores/useUISettingsStore')
     const hover = await import('./link-hover')
     const r = createRegistry()
     const anchor = { left: 0, top: 0, bottom: 1 }
     const tok = (type: string): LinkToken => ({ type, text: 'https://e.com', range: { startCol: 0, endCol: 1 } })
     vi.useFakeTimers(); hover.resetLinkHover()
+    useUISettingsStore.setState({ linkHoverPreview: true })
     r.hover('o', tok('file-path'), anchor)
     vi.advanceTimersByTime(600)
     expect(hover.getLinkHover()).toBeNull()
+    useUISettingsStore.setState({ linkHoverPreview: false })
+    r.hover('o', tok('url'), anchor)
+    vi.advanceTimersByTime(600)
+    expect(hover.getLinkHover()).toBeNull()
+    useUISettingsStore.setState({ linkHoverPreview: true })
     r.hover('o', tok('url'), anchor)
     vi.advanceTimersByTime(600)
     expect(hover.getLinkHover()?.url).toBe('https://e.com')
