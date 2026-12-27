@@ -190,7 +190,7 @@ func adoptApprovedIn(tx *sql.Tx, id string, c Close, p team.AdoptPayload, chk ad
 		}
 	}
 	if refused != "" {
-		n, err = closeRowIn(tx, id, Close{State: team.StateCancelled, DecidedAt: c.DecidedAt, UnexpiredAt: c.UnexpiredAt, Reason: refused}, "", 0)
+		n, err = closeRowIn(tx, id, Close{State: team.StateCancelled, DecidedAt: c.DecidedAt, Reason: refused}, "", 0)
 		if err != nil || n == 0 {
 			return 0, "", err // lost the CAS: someone else's close stands, and nothing is ours to report
 		}

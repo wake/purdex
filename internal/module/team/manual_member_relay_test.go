@@ -223,7 +223,6 @@ func TestManualReconcile_AnApprovedManualRowIsClaimedForAMember(t *testing.T) {
 func TestManualUnattended_AMembersManualRelayAlwaysWaitsForAPerson(t *testing.T) {
 	f := newFixture(t)
 	f.makeMember("sid-1")
-	f.qrule.set(true, nil)
 	f.unatt.set(true)
 	f.setQuota("sid-1", 2)
 	f.events()

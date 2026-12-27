@@ -285,14 +285,13 @@ func TestCreateMemberRelayOp_AFailureRollsEverythingBack(t *testing.T) {
 
 // gateFixture: a member team (sid-m1) with the pool at pool, unattended and the quota rule as given. Nothing reads the pool or the
 // rule any more on a member relay; the fixture stays for the tests that prove it.
-func gateFixture(t *testing.T, unattended, rule bool, pool int) *fixture {
+func gateFixture(t *testing.T, unattended, _ bool, pool int) *fixture {
 	t.Helper()
 	f := newFixture(t)
 	f.memberTeam("2")
 	f.setPool("sid-1", pool)
 	f.setQuota("sid-1", 5)
 	f.unatt.set(unattended)
-	f.qrule.set(rule, nil)
 	return f
 }
 

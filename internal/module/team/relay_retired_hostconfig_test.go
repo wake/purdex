@@ -25,7 +25,7 @@ func retiredHostConfig(t *testing.T, f *fixture) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = hc.Stop(context.Background()) })
-	f.m.switches, f.m.prompts, f.m.quotaRule = hc, hc, hc
+	f.m.switches, f.m.prompts = hc, hc
 	mux := http.NewServeMux()
 	hc.RegisterRoutes(mux)
 	for path, items := range map[string]string{
@@ -136,5 +136,26 @@ func TestRetiredHostConfig_AnOlderModsIdleBeginIsRefused(t *testing.T) {
 		if code != http.StatusConflict || decodeErr(t, body).Error != team.ErrSelfRelayOff {
 			t.Fatalf("idle begin (half=%v): %d %s, want 409 %s", half, code, body, team.ErrSelfRelayOff)
 		}
+	}
+}
+
+// A stored relay_quota rule (an older Mac App can still PUT it) is never read: with unattended on, a person's /relay and a begin
+// behave as with it off, and the quota row stays as it was. Mutation gate: read the stored rule again and branch on it -> red.
+func TestRetiredHostConfig_AStoredQuotaRuleChangesNothing(t *testing.T) {
+	f := newFixture(t)
+	retiredHostConfig(t, f)
+	f.unatt.set(true)
+	f.setQuota("sid-1", 0)
+
+	code, body := f.beginRaw("sid-1")
+	if code != http.StatusConflict || decodeErr(t, body).Error != team.ErrSelfRelayOff {
+		t.Fatalf("begin: %d %s, want 409 %s as with the rule off", code, body, team.ErrSelfRelayOff)
+	}
+	tok := f.mintPerson("sid-1", team.PersonCmdRelay)
+	if code, body := f.beginPerson("sid-1", tok.Token); code != http.StatusCreated {
+		t.Fatalf("person begin: %d %s, want 201", code, body)
+	}
+	if n := f.selfLeft("sid-1"); n != 0 {
+		t.Fatalf("self_left %d, want 0 untouched", n)
 	}
 }

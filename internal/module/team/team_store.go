@@ -304,7 +304,7 @@ func (s *Store) closeSelfRelayApprovedIn(tx *sql.Tx, id string, c Close, session
 		_, cancel, err = selfRelayMemberIn(tx, id, sessionID)
 	}
 	if cancel {
-		c = Close{State: team.StateCancelled, DecidedAt: c.DecidedAt, UnexpiredAt: c.UnexpiredAt}
+		c = Close{State: team.StateCancelled, DecidedAt: c.DecidedAt}
 	}
 	if err == nil {
 		n, err = closeRowIn(tx, id, c, "", 0)
