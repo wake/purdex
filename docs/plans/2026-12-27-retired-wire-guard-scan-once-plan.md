@@ -19,17 +19,32 @@
 
 ## 修法（只改 `spa/src/lib/retired-wire.guard.test.ts`）
 
-1. **先用原文篩再 parse**：`FLEET_READERS.test(text) && FLEET_READERS.test(stripped(text))`。`stripComments` 只把註解字元換成空白（換行保留），不改程式碼字元，所以去掉註解後比得到的名字，原文一定也比得到；用原文先篩不會漏。邊界字元原本是 `/`、`*` 這類非單字字元，換成空白之後一樣是邊界。
+1. **先用原文篩再 parse**：抽成 export 的 `namesFleetReader(text)`，內容是 `FLEET_READERS.test(text) && FLEET_READERS.test(stripped(text))`。`stripComments` 只把註解字元換成空白（換行保留），不改程式碼字元，所以去掉註解後比得到的名字，原文一定也比得到；用原文先篩不會漏。邊界字元原本是 `/`、`*` 這類非單字字元，換成空白之後一樣是邊界。
 2. **每份文字只 parse 一次**：在檔內加一個 `stripped(text)` 快取，`fleetImportsIn` 和第三條共用。對外 export 的 `stripComments` 不改，維持純函式。
 3. **目錄只走一次、每個檔只讀一次**：在模組層用一個 lazy 函式收集 `{ rel, full, text, isTest }`，第三、四、五條共用。第四、五條照舊排除測試檔。
 4. 不調 timeout：60 秒和 30 秒都照舊。
 
-守門的能力不變，用突變驗證：一次加一個違規、跑紅、還原，前後 `git status --short` 都是空的。
-- a. 在 src 加一個檔 `import x from '../fleet/store'`，第三條要紅；
-- b. 一個非測試檔寫 `useFleetStore.getState()`，第三條要紅，這是驗證有了篩選之後仍然抓得到；
-- c. 同一個名字只寫在註解裡，第三條要**不紅**（註解照舊不算）；
-- d. 寫 `fetchGateDecisions()`，第四條要紅；
-- e. 寫 `'/api/watch/events'`，第五條要紅。
+守門的能力不變，用以下兩組驗證（codex plan review task-my5ni6ha-sgg0j3）。
+
+**detector 測試**（進 repo，放在既有的「the detector catches what it is for」那條，codex 3）：`namesFleetReader` 對下列情況要跟 `FLEET_READERS.test(stripComments(text))` 一致：
+- 一般程式碼裡的名字：會抓到；
+- 名字只寫在 `//` 或 `/* */` 註解裡：不會抓到；
+- 名字前後緊貼註解，例如 `/*x*/useFleetStore/*y*/`：會抓到；
+- JSX text 裡寫 `/* useFleetStore */`：那是畫面上的文字，會抓到；
+- JSX 的 `{/* useFleetStore */}`：是註解，不會抓到；
+- 模板字串 `` `useFleetStore` `` 與 `` `${useFleetStore}` ``：會抓到；
+- 模板 expression 裡的註解 `` `${/* useFleetStore */ x}` ``：不會抓到。
+
+**突變**（一次一個，跑紅或跑綠、還原，前後 `git status --short` 都是空的）：
+- a. `src/lib/pool/x.ts` 寫 `import x from '../fleet/store'`：第三條要紅（codex 1：路徑要固定，相對 import 的解析跟檔案位置有關）。
+- b. `src/lib/pool/x.ts` 寫 `useFleetStore.getState()`：第三條要紅。
+- c. 同一個名字只寫在註解裡：第三條要不紅。
+- d. `src/lib/pool/x.test.ts` 寫 `useFleetStore.getState()`：第三條要紅，因為它涵蓋測試檔（codex 2）。
+- e. `src/lib/pool/x.ts` 寫 `fetchGateDecisions()`：第四條要紅。
+- f. `src/lib/pool/x.test.ts` 寫 `fetchGateDecisions()`：第四條要不紅，因為它照設計排除測試檔（codex 2）。
+- g. `src/lib/pool/x.ts` 寫 `'/api/watch/events'`：第五條要紅；寫在 `x.test.ts`：要不紅（codex 2）。
+
+**掃描次數**（codex 4）：用一次性的計數驗證，不進 repo。修前修後各跑一次，在 `readdirSync`、`readFileSync`、`stripComments` 外面包一層計數，數字寫進 PR 說明。守門測試本身不加計數裝置：那等於替測試再加一層測試裝置，用修前修後的耗時當證據就夠了。
 
 ## 其他九個守門測試
 
