@@ -49,6 +49,8 @@ type fakeAPI struct {
 	usage         wire.UsageResponse
 	usageQ        client.UsageQuery
 	err           error // returned by every call when set (wwd unreachable)
+	// bigWithoutNewest: Jobs answers as today's wwd does to a list with no ?newest=: the whole table, over the client's limit (#4026)
+	bigWithoutNewest bool
 }
 
 func (f *fakeAPI) Usage(_ context.Context, q client.UsageQuery) (wire.UsageResponse, error) {
@@ -60,6 +62,9 @@ func (f *fakeAPI) Info(context.Context) (wire.Info, error) { return f.info, f.er
 func (f *fakeAPI) Pool(context.Context) (wire.Pool, error) { return f.pool, f.err }
 func (f *fakeAPI) Jobs(_ context.Context, q client.JobsQuery) ([]wire.Job, error) {
 	f.query = q
+	if f.bigWithoutNewest && q.Newest == 0 {
+		return nil, fmt.Errorf("%w: the answer is over 8 bytes: %w", client.ErrBadResponse, client.ErrTooLarge)
+	}
 	return append([]wire.Job(nil), f.jobs...), f.err
 }
 func (f *fakeAPI) Job(_ context.Context, id string) (wire.Job, error) {
@@ -212,12 +217,16 @@ func TestLsOptions(t *testing.T) {
 		f.jobs = append(f.jobs, job(fmt.Sprintf("j_%02d", i), wire.StateQueued, i))
 	}
 	_, out, _ := runJobs(f, "--limit", "5")
-	if strings.Count(out, "j_") != 5 || !strings.Contains(out, "and 20 more") {
+	if strings.Count(out, "j_") != 5 || !strings.Contains(out, "… and more (--limit)") || f.query.Newest != 6 {
 		t.Fatalf("limit:\n%s", out)
 	}
 	_, out, _ = runJobs(f)
-	if strings.Count(out, "j_") != 20 {
-		t.Fatalf("the default limit is 20:\n%s", out)
+	if strings.Count(out, "j_") != 20 || f.query.Newest != 21 {
+		t.Fatalf("the default limit is 20 (asks for 21):\n%s", out)
+	}
+	f.jobs = f.jobs[:20]
+	if _, out, _ = runJobs(f); strings.Contains(out, "more") {
+		t.Fatalf("exactly limit jobs: nothing more to say:\n%s", out)
 	}
 	_, out, _ = runJobs(f, "--json", "--limit", "2")
 	var got []wire.Job
@@ -500,5 +509,17 @@ func TestHelpAndUnknown(t *testing.T) {
 	}
 	if code, _, _ := runWWD(&fakeAPI{}, "frobnicate"); code != ExitUsage {
 		t.Fatalf("unknown wwd subcommand: %d", code)
+	}
+}
+
+// #4026: a wwd with a long history answered the whole table, over the client's limit, and every pdx jobs failed. ls asks for the newest
+// limit+1 only, so it works where the unbounded list does not.
+func TestLsAsksForTheNewestSoABigTableDoesNotBreakIt(t *testing.T) {
+	f := &fakeAPI{bigWithoutNewest: true, jobs: []wire.Job{job("j_a", wire.StateRunning, 1)}}
+	if code, out, errOut := runJobs(f, "ls"); code != 0 || !strings.Contains(out, "j_a") {
+		t.Fatalf("code %d out %q err %q", code, out, errOut)
+	}
+	if code, _, _ := runJobs(f, "ls", "--all"); code != 0 || f.query.Session != "" || f.query.Newest != 21 {
+		t.Fatalf("code %d query %+v", code, f.query)
 	}
 }

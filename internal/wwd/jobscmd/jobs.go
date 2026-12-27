@@ -245,14 +245,16 @@ func jobsLs(ctx context.Context, args []string, env Env) int {
 	if flags["all"] == "" {
 		q.Session = env.Session
 	}
+	// One more than the limit, so "and more" is known; a wwd from before ?newest= answers all of them, and the cut below still holds.
+	q.Newest = limit + 1
 	jobs, err := env.API.Jobs(ctx, q)
 	if err != nil {
 		return fail(env, "jobs", err)
 	}
 	sort.SliceStable(jobs, func(i, j int) bool { return jobs[i].CreatedAt.After(jobs[j].CreatedAt) })
-	more := 0
-	if len(jobs) > limit {
-		more, jobs = len(jobs)-limit, jobs[:limit]
+	more := len(jobs) > limit
+	if more {
+		jobs = jobs[:limit]
 	}
 	if flags["json"] != "" {
 		writeJSON(env.Stdout, jobs)
@@ -268,8 +270,8 @@ func jobsLs(ctx context.Context, args []string, env Env) int {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", testcmd.CleanLine(j.ID), testcmd.CleanLine(j.Task), j.State, j.Class, testcmd.CleanLine(hostOf(j)), age(env.now(), j.CreatedAt))
 	}
 	tw.Flush()
-	if more > 0 {
-		fmt.Fprintf(env.Stdout, "… and %d more (--limit)\n", more)
+	if more {
+		fmt.Fprintln(env.Stdout, "… and more (--limit)")
 	}
 	return ExitOK
 }
