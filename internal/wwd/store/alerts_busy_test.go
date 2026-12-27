@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -29,14 +30,28 @@ func otherWrites(t *testing.T, s *Store, stop <-chan struct{}) *sync.WaitGroup {
 				default:
 				}
 				// distinct stamps: a start is recorded once per millisecond, and each one is a write transaction of its own
+				began := time.Now()
 				if err := s.RecordStartAt(time.Now().Add(time.Duration(w*1000000+i)*time.Millisecond), "v", ""); err != nil {
+					// #4170: the test's own loop takes the write lock again the moment it lets go, so these writers wait in SQLite's busy
+					// handler for as long as the loop runs (measured: not one write of theirs lands before it ends), and a loop of slow
+					// commits outlasts the busy timeout. That is their wait, not a failure of what is tested: they try again.
+					if strings.Contains(err.Error(), "SQLITE_BUSY") {
+						continue
+					}
 					t.Errorf("other writer: %v", err)
 					return
 				}
-				// Not a loop that never lets go: SQLite's busy handler is not fair, and three writers that never pause can keep one
-				// that waits from the lock for longer than the busy timeout when the host is loaded (the 5.1 s "database is locked" of a
-				// run beside other test packages). A pause still leaves the writes close enough together to cross a read and a write.
-				time.Sleep(200 * time.Microsecond)
+				// Not a loop that never lets go: SQLite's busy handler polls and is not fair, so a writer that comes back at once keeps
+				// the others from the lock. A fixed pause is not enough: it is a share of the cycle that shrinks as the commits get slow,
+				// and on a loaded host (#4170: fsync at 27 ms, not 1.3 ms) 200 microseconds left the lock free under 1% of the time, which
+				// kept RaiseAlert itself waiting past the busy timeout. Resting three times as long as the write took, the three of them
+				// together ask for the lock at most three quarters of the time whatever the disk does, and their writes still come close
+				// enough together to cross a read and a write.
+				select {
+				case <-stop:
+					return
+				case <-time.After(max(200*time.Microsecond, 3*time.Since(began))):
+				}
 			}
 		}()
 	}
