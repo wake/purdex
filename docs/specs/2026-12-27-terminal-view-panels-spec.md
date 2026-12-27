@@ -11,7 +11,7 @@
 
 1. **入口**：終端機下方放同一條 `SessionStatusRow`（cwd／branch／model／花費／用量環＋兩顆鈕），跟 deck／chat 的狀態列是同一個元件、同樣高 24 px。不另外做終端機版的入口，也不加標籤或說明字。
 2. **面板**：terminal 層改成用同一個 `SessionPanelSplit` 包住「終端機＋狀態列」。寬的窗格面板停靠在旁邊，窄的疊在上面，行為跟 deck／chat 一樣。面板開著、view 切走再切回來，面板照樣開著（`panel-memory` 本來就以窗格為單位）。
-3. **沒有對話的終端機**（純 shell、對話還沒讀到）：狀態列照樣顯示，只是「變更」鈕不出現，因為沒有對話就沒有 git API。「檔案」鈕照常可以用，綁定改用 `hostId`＋空的 sessionId；之後對話出現了，綁定跟著換，原本開著的檔案面板會關掉，跟 /clear 換對話時一樣。
+3. **沒有對話的終端機**（純 shell、對話還沒讀到）：狀態列照樣顯示，「變更」鈕不出現（沒有對話就沒有 git API），「檔案」鈕照常，綁定用 `hostId`＋空的 sessionId。之後在 shell 裡啟動 claude、對話出現時，**開著的檔案面板留著**：檔案樹只靠 `hostId`＋`sessionCode`，所以綁定換了也不關，只有「變更」鈕從無到有。這條規則 deck／chat 一樣適用（/clear、接力之後檔案樹還開著）；「變更」與步驟面板換對話照舊關掉；tmux session 換了，檔案面板也照舊關掉。
 4. **#4117**：`StoragePane.tsx`、`EditorPane.tsx` 各自那份 `resolveWorkspaceId` 刪掉，改成 import `lib/resolve-pane-workspace.ts` 那份共用版，規則不變。
 
 截圖基準（隱藏視窗、假資料，不進 repo）：`~/.local/share/purdex-lead/editor/shots-4118/`
@@ -21,7 +21,13 @@
 - `term-files-narrow.png`：窄的窗格，面板疊在上面。
 - `term-changes.png`：「變更」面板。
 
-## 待決（只列真的要決定的）
+## 已定案（lead，2026-12-27）
+
+- D1：寬的停靠、窄的疊上，跟 deck／chat 同一套判斷，不加設定項。
+- D2：沒有對話的終端機也顯示狀態列。
+- 另需各有一條測試：面板開、關各只改一次 tmux 尺寸；列數扣掉狀態列；關掉後焦點回終端機；面板開著時切走分頁再切回來；對話出現時檔案面板留著。
+
+## 當時的待決
 
 **D1. 寬的窗格裡，面板要停靠在終端機旁邊（終端機變窄），還是一律疊在上面？**
 - 停靠：看得到整個終端機的輸出，但終端機變窄就會讓 tmux 視窗跟著縮小。同一個 session 的其他連線（例如另一台機器 attach 的）也會看到，裡面跑的全螢幕程式（例如 Claude Code）會重新排版；關掉面板就恢復原寬。
