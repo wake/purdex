@@ -315,14 +315,15 @@ func TestSearch_GoEngineCancelledContextIsTruncated(t *testing.T) {
 // #4176: a deadline on the clock also has to cover the start of the fake rg's shell, and on a loaded host that took longer than the
 // 300 ms these tests gave it, so the deadline came first and there was nothing to keep. The fake rg leaves a mark after its printf:
 // by then the path is in the pipe, where the kill cannot lose it.
-func hangingRg(t *testing.T) (func() (string, error), context.Context) {
+func hangingRg(t *testing.T) (func() (string, error), *deadlineOnCue) {
 	t.Helper()
 	mark := filepath.Join(t.TempDir(), "printed")
-	done := make(chan struct{})
+	c := &deadlineOnCue{Context: t.Context(), done: make(chan struct{})}
 	go func() {
-		defer close(done)
+		defer close(c.done)
 		for {
 			if _, err := os.Stat(mark); err == nil {
+				c.at = time.Now()
 				return
 			}
 			select {
@@ -332,18 +333,19 @@ func hangingRg(t *testing.T) (func() (string, error), context.Context) {
 			}
 		}
 	}()
-	return fakeRg(t, `printf 'first.txt\000'; : > '`+mark+`'; exec sleep 30`), deadlineOnCue{t.Context(), done}
+	return fakeRg(t, `printf 'first.txt\000'; : > '`+mark+`'; exec sleep 30`), c
 }
 
-// deadlineOnCue ends the way a context ends at its deadline, when done is closed.
+// deadlineOnCue ends the way a context ends at its deadline, when done is closed. at is when the mark was seen: read it after done.
 type deadlineOnCue struct {
 	context.Context
-	done <-chan struct{}
+	done chan struct{}
+	at   time.Time
 }
 
-func (c deadlineOnCue) Done() <-chan struct{} { return c.done }
+func (c *deadlineOnCue) Done() <-chan struct{} { return c.done }
 
-func (c deadlineOnCue) Err() error {
+func (c *deadlineOnCue) Err() error {
 	select {
 	case <-c.done:
 		return context.DeadlineExceeded
@@ -354,25 +356,41 @@ func (c deadlineOnCue) Err() error {
 
 func TestSearch_RgEngineDeadlineKeepsWhatItHad(t *testing.T) {
 	m := New()
-	var ctx context.Context
-	m.rgPath, ctx = hangingRg(t)
-	start := time.Now()
+	rg, ctx := hangingRg(t)
+	m.rgPath = rg
 	got, trunc := m.searchFiles(ctx, textSearch{root: t.TempDir(), max: 10})
 	assert.Equal(t, []string{"first.txt"}, got)
 	assert.True(t, trunc)
-	// 20 s is a slow start of the fake rg at its worst, and still not the 30 s that it sleeps
-	assert.Less(t, time.Since(start), 20*time.Second, "the slow rg must be killed, not waited for")
+	select {
+	case <-ctx.Done():
+		// counted from the deadline, so that a slow start of the fake rg is not taken for a rg that was waited for
+		assert.Less(t, time.Since(ctx.at), 5*time.Second, "the slow rg must be killed, not waited for")
+	default:
+		t.Error("the fake rg left no mark, so the deadline never came")
+	}
 }
 
-// That limits.timeoutMs is the deadline of this context is TestTextSearchHandler_DeadlineInSessionLookupKeepsTheErrorCode's to show.
+// What the search keeps at its deadline. That limits.timeoutMs is that deadline is the next test's to show.
 func TestTextSearchHandler_DeadlineAnswers200Truncated(t *testing.T) {
 	m, _ := setupSearchHandlerTest(t, t.TempDir())
-	var ctx context.Context
-	m.rgPath, ctx = hangingRg(t)
+	rg, ctx := hangingRg(t)
+	m.rgPath = rg
 	w := postSearchCtx(t, ctx, m, map[string]any{"mode": "files", "roots": sessRoot()})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), `"truncated":true`)
 	assert.Contains(t, w.Body.String(), `first.txt`)
+}
+
+// limits.timeoutMs is the deadline of the search itself, not only of the session lookup before it: a rg that never answers is cut off
+// by it, before the default would have. This fake rg prints nothing, so how fast it starts changes nothing here (#4176).
+func TestTextSearchHandler_TimeoutMsCutsOffTheSearch(t *testing.T) {
+	m, _ := setupSearchHandlerTest(t, t.TempDir())
+	m.rgPath = fakeRg(t, `exec sleep 30`)
+	start := time.Now()
+	w := postSearch(t, m, map[string]any{"mode": "files", "roots": sessRoot(), "limits": map[string]any{"timeoutMs": 1000}})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"truncated":true`)
+	assert.Less(t, time.Since(start), textSearchTimeout, "cut off by limits.timeoutMs, not by the default")
 }
 
 func TestTextSearchHandler_DeadlineInSessionLookupKeepsTheErrorCode(t *testing.T) {
