@@ -50,6 +50,29 @@ func TestStoreClose_NonAutoCannotNameTheUnattendedDecider(t *testing.T) {
 	}
 }
 
+// Mutation gate: record DecidedBy as given for an Auto close → red.
+func TestStoreClose_AutoIsRecordedAsUnattendedWhateverDecidedByHolds(t *testing.T) {
+	s := openTestStore(t)
+	if _, _, _, err := s.Create(openApproval(uid(1), "sid-1", 1000), "h"); err != nil {
+		t.Fatal(err)
+	}
+	app := team.Client{Kind: "app", Label: "Purdex.app"}
+	after, won, err := s.CloseIfOpen(uid(1), Close{State: team.StateDenied, DecidedAt: 2000, DecidedBy: &app, Auto: true})
+	if err != nil || !won {
+		t.Fatalf("close = %v %v", won, err)
+	}
+	if after.DecidedBy == nil || after.DecidedBy.Kind != team.ClientKindUnattended || after.DecidedBy.Label != team.UnattendedLabel {
+		t.Fatalf("decided_by = %+v, want the unattended decider", after.DecidedBy)
+	}
+}
+
+// The daemon's own approvals still go through: every path sets Auto via daemonClose.
+func TestDaemonClose_IsAuto(t *testing.T) {
+	if c := daemonClose(1, nil); !c.Auto || c.DecidedBy == nil || c.DecidedBy.Kind != team.ClientKindUnattended {
+		t.Fatalf("daemonClose = %+v", c)
+	}
+}
+
 // A row written before RQ-0, when a decide request could name `unattended` (it always carried its RemoteAddr), is
 // not the daemon's approval. Mutation gate: drop the addr condition from autoApprovedQuery → red.
 func TestListAutoApproved_SkipsAPreRQ0RowThatNamedTheKindWithAnAddr(t *testing.T) {

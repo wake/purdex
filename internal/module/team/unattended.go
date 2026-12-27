@@ -136,6 +136,13 @@ func (m *Module) unattendedOn() bool {
 	return st.On
 }
 
+// daemonClose is the Close of an approval the daemon makes itself (U23):
+// decided by {kind unattended, label 無人值守模式}, no addr. Only tests use it now; 7-2b deletes it together with Close.Auto.
+func daemonClose(at int64, g *team.Grant) Close {
+	by := team.UnattendedClient()
+	return Close{State: team.StateApproved, DecidedAt: at, DecidedBy: &by, Grant: g, Auto: true}
+}
+
 // createApprovedLead is handleCreate's write while the switch is on (PU-1b2
 // rule 1): the row is inserted and approved in one transaction (its first
 // committed state is approved, so no snapshot or poll sees it open), then

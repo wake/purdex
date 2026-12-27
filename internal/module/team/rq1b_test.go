@@ -98,7 +98,7 @@ func TestQuotaRule_TwoApprovalsForTheLastUnit(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			c := approvedClose(2000, nil)
+			c := daemonClose(2000, nil)
 			c.SpendQuota = true
 			_, wins[i], _, errs[i] = s.CloseSelfRelayApproved(id, c, "s"+id[1:])
 		}()
@@ -162,7 +162,7 @@ func BenchmarkQuotaRule_ApproveWithSpendOn10DeepChain(b *testing.B) {
 		if _, _, _, err := s.Create(a, "h-"+id); err != nil {
 			b.Fatal(err)
 		}
-		c := approvedClose(2000, nil)
+		c := daemonClose(2000, nil)
 		c.SpendQuota = true
 		b.StartTimer()
 		if _, won, _, err := s.CloseSelfRelayApproved(id, c, "c10"); err != nil || !won {
@@ -187,7 +187,7 @@ func BenchmarkQuotaRule_ApproveWithoutSpend(b *testing.B) {
 			b.Fatal(err)
 		}
 		b.StartTimer()
-		if _, won, _, err := s.CloseSelfRelayApproved(id, approvedClose(2000, nil), "c10"); err != nil || !won {
+		if _, won, _, err := s.CloseSelfRelayApproved(id, daemonClose(2000, nil), "c10"); err != nil || !won {
 			b.Fatalf("close: %v %v", won, err)
 		}
 	}

@@ -303,15 +303,19 @@ func (s *Store) closeSelfRelayApprovedIn(tx *sql.Tx, id string, c Close, session
 	if err == nil {
 		member, cancel, err = selfRelayMemberIn(tx, id, sessionID)
 	}
+	if err == nil && member && !cancel && c.Auto {
+		// A person's manual relay of a member (MR-1, D2): the daemon never approves it, whatever the unattended mode.
+		err = ErrManualMemberNeedsPerson
+	}
 	if cancel {
 		c = Close{State: team.StateCancelled, DecidedAt: c.DecidedAt, UnexpiredAt: c.UnexpiredAt}
 	}
 	if err == nil {
 		n, err = closeRowIn(tx, id, c, "", 0)
 	}
-	// The relay-quota rule (#2062): a close of a row that is really approved (not the member's cancel above) that asked for it
-	// spends — in this transaction. Nothing asks any more (7-2b removes this).
-	if err == nil && !member && n == 1 && c.SpendQuota {
+	// The relay-quota rule (#2062): only a close the daemon makes itself (Auto), of a row that is really approved
+	// (not the member's cancel above), and only when the module asked for it, spends — in this transaction.
+	if err == nil && !member && n == 1 && c.Auto && c.SpendQuota {
 		if err = spendSelfQuotaIn(tx, sessionID, c.DecidedAt); err == nil && c.SpentOut != nil {
 			*c.SpentOut = true
 		}
