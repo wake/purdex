@@ -326,7 +326,7 @@ func (m *Module) moveTitle(op team.RelayOp) {
 // retireAutoRelay runs before this, so no member_relay card is open here.
 // Two member arms stay: a `requested` op is sent its control message again
 // (a lead's relay of a member; idempotent), and an op left awaiting approval
-// with its card no longer open (a restored old backup) is cancelled{abandoned}:
+// (a restored old backup) is cancelled{abandoned} whatever its card says:
 // nobody approves a member relay any more, not even for an approved card.
 func (m *Module) reconcileRelays() {
 	ops, err := m.store.ListActiveRelayOps()
@@ -387,14 +387,8 @@ func (m *Module) reconcileRelays() {
 		case team.RelayRequested:
 			m.sendMemberControlAsync(op)
 		case team.RelayAwaitingApproval:
-			row, ok, err := m.store.Get(op.RequestID)
-			if err != nil { // as every boot step: logged, left to the next boot
-				m.logf("[team] boot: member relay op %s: its card %s: %v", op.ID, op.RequestID, err)
-				continue
-			}
-			if ok && row.State == team.StateOpen {
-				continue
-			}
+			// Whatever its card says (retireAutoRelay closed every open one above, and a card that is still open, because that
+			// step failed, closes later without touching an op that no longer awaits): no read, so no read can leave it here.
 			rep := RelayReport{State: team.RelayCancelled, Reason: team.RelayReasonAbandoned, At: now}
 			if _, _, err := m.store.ReportRelay(op.ID, rep); err != nil && !errors.Is(err, ErrNoSuchRelayOp) {
 				m.logf("[team] boot: member relay op %s: %v", op.ID, err)
