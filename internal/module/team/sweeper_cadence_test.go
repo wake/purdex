@@ -71,7 +71,7 @@ func TestTick_AnAutoApprovableRequestKeepsTheEveryTickRead(t *testing.T) {
 	f := newFixture(t)
 	f.create(uid(1))
 	f.m.tick()
-	f.m.openAutoApprovable = true // as the read sets it for a list that holds a request the switch may approve
+	f.m.openRefusable = true // as the read sets it for a list that holds a request the switch refuses
 	f.unatt.mu.Lock()
 	f.unatt.on = true
 	f.unatt.mu.Unlock()

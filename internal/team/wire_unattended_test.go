@@ -25,9 +25,6 @@ func TestWireUnattended_LiteralsArePinned(t *testing.T) {
 	if UnattendedPageDefault != 50 || UnattendedPageMax != 200 {
 		t.Errorf("page sizes = %d / %d, want 50 / 200", UnattendedPageDefault, UnattendedPageMax)
 	}
-	if UnattendedLeadMaxMembers != 3 {
-		t.Errorf("UnattendedLeadMaxMembers = %d, want 3 (D-U24-7)", UnattendedLeadMaxMembers)
-	}
 	if got, want := UnattendedClient(), (Client{Kind: "unattended", Label: "無人值守模式"}); got != want {
 		t.Errorf("UnattendedClient() = %+v, want %+v (no addr: the daemon decided)", got, want)
 	}
@@ -71,14 +68,14 @@ func TestWireUnattended_JSONShapes(t *testing.T) {
 	full := UnattendedView{
 		UnattendedState: UnattendedState{On: true, Since: 1000, ChangedAt: 1000, ChangedBy: by},
 		Approved:        []Approval{{ID: "a", Kind: KindLead, State: StateApproved, DecidedAt: 1500, DecidedBy: &Client{Kind: ClientKindUnattended, Label: UnattendedLabel}}},
-		Truncated:       true, NextBefore: 1500, Swept: 2, Pending: 1, ListFailed: true,
+		Truncated:       true, NextBefore: 1500, Refused: 1, ListFailed: true,
 		Log: []UnattendedLogEntry{},
 	}
 	raw, err := json.Marshal(full)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"approved", "changed_at", "changed_by", "held", "list_failed", "log", "next_before", "on", "pending", "quotas", "since", "swept", "truncated"}
+	want := []string{"approved", "changed_at", "changed_by", "held", "list_failed", "log", "next_before", "on", "quotas", "refused", "since", "truncated"}
 	if got := jsonKeys(t, raw); !reflect.DeepEqual(got, want) {
 		t.Fatalf("keys = %v, want %v (state flattened)", got, want)
 	}
@@ -109,17 +106,14 @@ func TestWireUnattended_JSONShapes(t *testing.T) {
 	}
 }
 
-// Only the relays are under the switch (RT-1b: lead and adopt are refused while it is on, no longer approved); never the hook
-// kinds, which stay with the person (U23 "不在範圍內"). Mutation gate: put KindLead back → red.
-func TestAutoApprovable_RelaysOnly_LeadAndAdoptAreRefused(t *testing.T) {
+// Only a lead and an adopt request are refused while the switch is on, never the relays or the hook kinds, which stay with the
+// person (U23 "不在範圍內"). Mutation gate: put KindSelfRelay in UnattendedRefusable → red.
+func TestUnattendedRefusable_LeadAndAdoptOnly(t *testing.T) {
 	for k, want := range map[Kind]bool{
-		KindLead: false, KindSelfRelay: true, KindAdopt: false, KindMemberRelay: true,
+		KindLead: true, KindSelfRelay: false, KindAdopt: true, KindMemberRelay: false,
 		KindHookAsk: false, KindHookPermission: false, "adopt ": false, "": false, "LEAD": false,
 	} {
-		if got := AutoApprovable(k); got != want {
-			t.Errorf("AutoApprovable(%q) = %v, want %v", k, got, want)
-		}
-		if got, want := UnattendedRefusable(k), k == KindLead || k == KindAdopt; got != want {
+		if got := UnattendedRefusable(k); got != want {
 			t.Errorf("UnattendedRefusable(%q) = %v, want %v", k, got, want)
 		}
 	}

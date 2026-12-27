@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/wake/purdex/internal/team"
 )
@@ -58,71 +57,8 @@ func (f *fixture) rowState(id string) team.State {
 	return a.State
 }
 
-// Rule off (the default): unattended mode behaves exactly as U23 did, whatever the quota says. Mutation gate: spend with
-// the switch off → red.
-func TestQuotaRule_OffSpendsNothing(t *testing.T) {
-	f := newFixture(t)
-	f.unatt.set(true)
-	f.setQuota("sid-1", 0)
-	b := f.begin("sid-1") // approved at begin although the quota is 0
-	if st := f.rowState(b.RequestID); st != team.StateApproved {
-		t.Fatalf("rule off: row %s, want approved as in U23", st)
-	}
-	f.setQuota("sid-2", 5)
-	f.begin("sid-2")
-	if n := f.selfLeft("sid-2"); n != 5 {
-		t.Fatalf("rule off: self_left %d, want untouched 5", n)
-	}
-}
-
-// Rule on: an automatic approval at begin spends one, in the same transaction as the approval. Mutation gate: no spend → red.
-func TestQuotaRule_OnSpendsOnTheAutomaticApprovalAtBegin(t *testing.T) {
-	f := newFixture(t)
-	f.qrule.set(true, nil)
-	f.unatt.set(true)
-	f.setQuota("sid-1", 2)
-	b := f.begin("sid-1")
-	if st := f.rowState(b.RequestID); st != team.StateApproved || f.selfLeft("sid-1") != 1 {
-		t.Fatalf("row %s, self_left %d; want approved and 1", f.rowState(b.RequestID), f.selfLeft("sid-1"))
-	}
-}
-
 // (An exhausted begin while unattended no longer opens a card: the session is paused instead — UP-2a, pause_enter_test.go. The held
 // card of a request that was OPEN when the switch went on is the sweep's, below.)
-
-// The sweeps hold an exhausted row quietly (one log line, listed in the unattended view) and approve it within one
-// tick of the user raising the quota. Mutation gate: log every tick → red; never release → red.
-func TestQuotaRule_SweepHoldsQuietlyAndApprovesOnceTheQuotaIsRaised(t *testing.T) {
-	disablePauseEntry(t) // this tests the held card (the legacy path); the pause that replaces it with the gate open has its own tests
-	f := newFixture(t)
-	logs := f.logs()
-	b := f.begin("sid-1") // unattended off: an open request
-	f.qrule.set(true, nil)
-	f.unatt.set(true)
-	for range 4 {
-		f.m.tick()
-	}
-	if st := f.rowState(b.RequestID); st != team.StateOpen {
-		t.Fatalf("row %s, want held open", st)
-	}
-	if n := countLines(logs(), "not auto-approved"); n != 1 {
-		t.Fatalf("%d refusal lines in %q, want exactly 1", n, logs())
-	}
-	if _, v, _ := f.getUnattended(""); len(v.Held) != 1 || v.Held[0].ID != b.RequestID {
-		t.Fatalf("held = %+v, want the open row", v.Held)
-	}
-	// the user raises the quota from the App: the next tick approves it and spends one
-	if code, _, body := f.putQuota(team.RelayQuotaPutRequest{SessionID: "sid-1", SelfLeft: ip(1), Client: appClient2}); code != http.StatusOK {
-		t.Fatalf("put: %d %s", code, body)
-	}
-	f.m.tick()
-	if st := f.rowState(b.RequestID); st != team.StateApproved || f.selfLeft("sid-1") != 0 {
-		t.Fatalf("row %s self_left %d, want approved and 0", f.rowState(b.RequestID), f.selfLeft("sid-1"))
-	}
-	if _, v, _ := f.getUnattended(""); len(v.Held) != 0 {
-		t.Fatalf("held = %+v after the approval, want none", v.Held)
-	}
-}
 
 // A person's click spends nothing, with the rule on and the quota at 0. Mutation gate: spend on a click → red.
 func TestQuotaRule_AClickSpendsNothing(t *testing.T) {
@@ -135,17 +71,6 @@ func TestQuotaRule_AClickSpendsNothing(t *testing.T) {
 	}
 	if n := f.selfLeft("sid-1"); n != 3 {
 		t.Fatalf("self_left %d after a click, want 3", n)
-	}
-}
-
-// A switch that cannot be read is off (the host behaves as before the rule). Mutation gate: treat an error as on → red.
-func TestQuotaRule_AnUnreadableSwitchIsOff(t *testing.T) {
-	f := newFixture(t)
-	f.qrule.set(true, errors.New("bad stored value"))
-	f.unatt.set(true)
-	b := f.begin("sid-1") // quota 0, rule unreadable: approved as U23 did
-	if st := f.rowState(b.RequestID); st != team.StateApproved {
-		t.Fatalf("row %s, want approved (switch off)", st)
 	}
 }
 
@@ -197,40 +122,6 @@ func TestQuotaRule_TwoApprovalsForTheLastUnit(t *testing.T) {
 	}
 	if q, _, _ := s.RelayQuotaOf("s1"); q.SelfLeft != 0 {
 		t.Fatalf("self_left %d, want 0 (never negative)", q.SelfLeft)
-	}
-}
-
-// SpendQuota is honoured for an Auto close only: a forged non-Auto close spends nothing.
-func TestQuotaRule_SpendQuotaWithoutAutoSpendsNothing(t *testing.T) {
-	s := openTestStore(t)
-	two := 2
-	if _, _, err := s.SetRelayQuota("s1", &two, nil, 1, "app"); err != nil {
-		t.Fatal(err)
-	}
-	a := openApproval("a1", "s1", 1000)
-	a.Kind = team.KindSelfRelay
-	if _, _, _, err := s.Create(a, "h"); err != nil {
-		t.Fatal(err)
-	}
-	app := team.Client{Kind: "app", Label: "x"}
-	if _, won, _, err := s.CloseSelfRelayApproved("a1", Close{State: team.StateApproved, DecidedAt: 2000, DecidedBy: &app, SpendQuota: true}, "s1"); err != nil || !won {
-		t.Fatalf("close: %v %v", won, err)
-	}
-	if q, _, _ := s.RelayQuotaOf("s1"); q.SelfLeft != 2 {
-		t.Fatalf("self_left %d, want 2", q.SelfLeft)
-	}
-}
-
-// Every session of a relay chain spends the one shared row (R3): A relayed, A′ asks again.
-func TestQuotaRule_TheChainSharesOneQuota(t *testing.T) {
-	f := newFixture(t)
-	f.qrule.set(true, nil)
-	f.unatt.set(true)
-	lineage(t, f.m.store, "sid-1", "sid-0") // sid-1 is the successor of sid-0: one chain, root sid-0
-	f.setQuota("sid-0", 1)
-	b := f.begin("sid-1")
-	if st := f.rowState(b.RequestID); st != team.StateApproved || f.selfLeft("sid-0") != 0 {
-		t.Fatalf("row %s, chain self_left %d, want approved and 0 on the root", f.rowState(b.RequestID), f.selfLeft("sid-0"))
 	}
 }
 
@@ -302,63 +193,12 @@ func BenchmarkQuotaRule_ApproveWithoutSpend(b *testing.B) {
 	}
 }
 
-// A request that was open when the switch went on and finds no quota is listed as held once the sweep has seen it. Mutation gate:
-// don't hold in the sweep → red.
-func TestQuotaRule_AnOpenRequestIsHeldOnceTheSweepSeesIt(t *testing.T) {
-	disablePauseEntry(t) // this tests the held card (the legacy path); the pause that replaces it with the gate open has its own tests
-	f := newFixture(t)
-	f.qrule.set(true, nil)
-	b := f.begin("sid-1") // unattended off: opens for a person
-	f.unatt.set(true)
-	f.m.tick()
-	_, v, raw := f.getUnattended("")
-	if len(v.Held) != 1 || v.Held[0].ID != b.RequestID {
-		t.Fatalf("held = %+v (%s), want the open request after the sweep", v.Held, raw)
-	}
-	// with the switch off nothing is held for quota: every request waits for a person anyway
-	f.unatt.set(false)
-	if _, v, raw = f.getUnattended(""); v.Held == nil || len(v.Held) != 0 || !strings.Contains(string(raw), `"held":[]`) {
-		t.Fatalf("switch off: held = %+v (%s), want []", v.Held, raw)
-	}
-}
-
 // held is [] when nothing waits (read and none), never absent.
 func TestQuotaRule_HeldIsAnEmptyListWhenNothingWaits(t *testing.T) {
 	f := newFixture(t)
 	_, raw := f.do(http.MethodGet, UnattendedRoute, nil)
 	if !strings.Contains(string(raw), `"held":[]`) {
 		t.Fatalf("%s, want \"held\":[]", raw)
-	}
-}
-
-// A spend is a write of the chain's row: rev goes up in the same transaction and the new numbers are announced as a
-// team.relay_quota event (the App orders by rev). Mutation gate: spend without rev + 1 → red; no event → red.
-func TestQuotaRule_ASpendBumpsRevAndAnnouncesTheNewNumbers(t *testing.T) {
-	f := newFixture(t)
-	f.qrule.set(true, nil)
-	f.unatt.set(true)
-	f.setQuota("sid-1", 2) // rev 1
-	sub := f.core.Events.AddTestSubscriber()
-	defer f.core.Events.RemoveTestSubscriber(sub)
-	f.begin("sid-1")
-	q, _, _ := f.m.store.RelayQuotaOf("sid-1")
-	if q.SelfLeft != 1 || q.Rev != 2 {
-		t.Fatalf("after the spend: %+v, want self_left 1, rev 2", q)
-	}
-	got := ""
-	for {
-		select {
-		case raw := <-sub.SendCh():
-			if strings.Contains(string(raw), team.RelayQuotaEventType) {
-				got = string(raw)
-			}
-			continue
-		default:
-		}
-		break
-	}
-	if !strings.Contains(got, `self_left\":1`) || !strings.Contains(got, `rev\":2`) {
-		t.Fatalf("last quota event = %s, want self_left 1 and rev 2", got)
 	}
 }
 
@@ -374,73 +214,5 @@ func (f *fixture) quotaEvents(sub interface{ SendCh() <-chan []byte }) []string 
 		default:
 		}
 		return out
-	}
-}
-
-// An automatic approval with the rule OFF spends nothing and announces no quota. Mutation gate: announce on every
-// unattended approval → red.
-func TestQuotaRule_NoQuotaEventWhenNothingWasSpent(t *testing.T) {
-	f := newFixture(t)
-	f.unatt.set(true) // rule off
-	f.setQuota("sid-1", 2)
-	sub := f.core.Events.AddTestSubscriber()
-	defer f.core.Events.RemoveTestSubscriber(sub)
-	f.begin("sid-1")
-	if evs := f.quotaEvents(sub); len(evs) != 0 {
-		t.Fatalf("events = %v, want none: nothing was spent", evs)
-	}
-}
-
-// A spend's event leaves in the PUT's section, reading the current row: with a PUT held inside it, the spend's event
-// waits and carries a rev no lower than the PUT's. Mutation gate: publish outside quotaMu → the spend's older rev
-// goes out first → red.
-func TestQuotaRule_ASpendEventFollowsAPutInTheSection(t *testing.T) {
-	f := newFixture(t)
-	f.qrule.set(true, nil)
-	f.unatt.set(true)
-	f.setQuota("sid-1", 3) // rev 1
-	sub := f.core.Events.AddTestSubscriber()
-	defer f.core.Events.RemoveTestSubscriber(sub)
-	inPut, releasePut := make(chan struct{}), make(chan struct{})
-	f.m.afterQuotaSet = func() { close(inPut); <-releasePut }
-	donePut, doneBegin := make(chan struct{}), make(chan struct{})
-	go func() {
-		f.putQuota(team.RelayQuotaPutRequest{SessionID: "sid-1", MemberPoolLeft: ip(5), Client: appClient2})
-		close(donePut)
-	}()
-	<-inPut // the PUT committed rev 2 and sits in the section
-	go func() { f.begin("sid-1"); close(doneBegin) }()
-	time.Sleep(150 * time.Millisecond) // the begin commits its spend (rev 3) and waits for the section
-	close(releasePut)
-	<-donePut
-	<-doneBegin
-	evs := f.quotaEvents(sub)
-	if len(evs) != 2 || !strings.Contains(evs[0], `rev\":2`) || !strings.Contains(evs[1], `rev\":3`) {
-		t.Fatalf("quota events = %v, want rev 2 then rev 3", evs)
-	}
-}
-
-// An exhausted request that is denied before any tick leaves no trace in the held set. Mutation gate: no unhold at the
-// winner point → red.
-func TestQuotaRule_AClosedHeldRequestIsForgotten(t *testing.T) {
-	disablePauseEntry(t) // this tests the held card (the legacy path); the pause that replaces it with the gate open has its own tests
-	f := newFixture(t)
-	f.qrule.set(true, nil)
-	b := f.begin("sid-1") // unattended off: an open request
-	f.unatt.set(true)
-	f.m.tick() // the sweep holds it: no quota
-	f.m.heldMu.Lock()
-	held := len(f.m.heldQuota)
-	f.m.heldMu.Unlock()
-	if held != 1 {
-		t.Fatalf("held = %d, want 1", held)
-	}
-	if code, body := f.decide(b.RequestID, "deny"); code != http.StatusOK {
-		t.Fatalf("deny: %d %s", code, body)
-	}
-	f.m.heldMu.Lock()
-	defer f.m.heldMu.Unlock()
-	if len(f.m.heldQuota) != 0 {
-		t.Fatalf("held set = %v after the deny, want empty", f.m.heldQuota)
 	}
 }

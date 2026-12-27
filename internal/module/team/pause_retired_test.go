@@ -222,33 +222,6 @@ func TestPauseRetired_AReaskIdIsIgnored(t *testing.T) {
 	}
 }
 
-// A re-ask card left over from before the pause was retired (payload reask, opened with a release token) stays a person's: when the
-// boot's "auto relay retired" step could not cancel it, the unattended sweep (boot, tick and switch-on all use autoApprovableRow)
-// must not approve it, while an ordinary self_relay card is approved as always (codex 6a-3 A-1). Mutation gate: drop the reask
-// exclusion → the re-ask card is approved (red).
-func TestPauseRetired_ALeftoverReaskCardIsNeverAutoApproved(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		reask bool
-		want  team.State
-	}{{"an ordinary card is approved", false, team.StateApproved}, {"a re-ask card stays open", true, team.StateOpen}} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t)
-			card := f.finalCard("sid-1", 75) // unattended off: a card open for a person
-			if tc.reask {
-				if _, err := f.m.store.db.Exec(`UPDATE approval_requests SET payload_json = json_set(payload_json, '$.reask', json('true'), '$.reask_id', '0b6f0c1e-8d3a-4c3e-9f1a-6b2d7e4a5c90') WHERE id = ?`, card.RequestID); err != nil {
-					t.Fatal(err)
-				}
-			}
-			f.unatt.set(true)
-			f.sweep()
-			if got := f.row(card.RequestID).State; got != tc.want {
-				t.Fatalf("card after the unattended sweep = %s, want %s", got, tc.want)
-			}
-		})
-	}
-}
-
 // seedRetiredPause writes one leftover session_pauses row by SQL (a database from an old backup has them) and returns a dump of the
 // table, so a test can see that nothing touched it.
 func seedRetiredPause(t *testing.T, f *fixture, sid string) func() string {

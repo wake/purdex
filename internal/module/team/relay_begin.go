@@ -204,12 +204,6 @@ func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	exhausted := false // the chain has no quota left: the request opens for a person below and is listed as held at once
-	if m.unattendedOn() {
-		var done bool
-		if done, exhausted = m.beginApproved(w, op, row, hash); done {
-			return // approved at begin, or refused
-		}
-	}
 	if err := m.store.CreateRelayOp(op); err != nil {
 		// The table's one-open-op index caught a creator the check above
 		// did not see (PR P5a-1a codex R1): the same 409, not a 500.

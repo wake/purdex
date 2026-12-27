@@ -22,9 +22,8 @@ import (
 //	                  member control messages
 //	kill recover      team_members killing → active (W), the registry (R)       —                             log, go on
 //	spawn resume      spawn_ops (R/W), tmux sessions (R/W), starts runners      —                             log, go on
-//	unattended        approval_requests (R/W) through autoApprove, which opens  leases (an overdue row is     log, go on
-//	                  ops and may enqueue commands                              left to the sweeper), relay
-//	                                                                            and spawn reconciled first
+//	unattended        approval_requests (R/W): refuses an agent's lead / adopt  relay and spawn reconciled     log, go on
+//	                  / spawn card left open while the switch is on             first
 //
 // What Start does after it, in its own order: the event subscriptions and the background goroutines, then expireCommands (a
 // spawn / adopt / relay command past its 10 minutes is voided BEFORE the pumps run, #2265), then the pumps.
@@ -70,7 +69,7 @@ func (m *Module) bootSteps() []bootStep {
 		}},
 		{"spawn resume", false, func() error { m.resumeSpawns(); return nil }},
 		{"unattended", false, func() error {
-			// U23 rule 7: requests left open across a restart while the switch is on are approved now, not at the first
+			// U23 rule 7: agent requests left open across a restart while the switch is on are refused now, not at the first
 			// tick; createMu as every reader of the switch.
 			m.createMu.Lock()
 			defer m.createMu.Unlock()
