@@ -1,11 +1,18 @@
 import '@testing-library/jest-dom/vitest'
 import 'fake-indexeddb/auto'
-import { afterEach, beforeAll, beforeEach } from 'vitest'
+import { afterEach, beforeAll, beforeEach, vi } from 'vitest'
 import { cleanup } from '@testing-library/react'
 import { registerBuiltinLocales } from './lib/register-locales'
 import { clearLocaleRegistry } from './lib/locale-registry'
 import { keyboardGuard } from './components/approval-dialog-helpers'
 import { clearAllWorkerDrafts } from './lib/nex/worker-draft-memory'
+
+// The workspace icon set is fetched from /icons/<weight>.json at run time; no test reaches that file (#4038). The prefetch is
+// a no-op everywhere, so icons draw their fallback; icon-path-cache.test.ts unmocks the module to test the real fetch.
+vi.mock('./features/workspace/lib/icon-path-cache', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./features/workspace/lib/icon-path-cache')>()),
+  prefetchWeight: vi.fn(() => Promise.resolve()),
+}))
 
 // Register built-in locales once so t() returns real strings in all tests
 beforeAll(() => {

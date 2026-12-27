@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
+// test-setup.ts mocks this module for every other test; this file tests the real fetch and cache.
+vi.unmock('./icon-path-cache')
+
 let prefetchWeight: typeof import('./icon-path-cache').prefetchWeight
 let getIconPath: typeof import('./icon-path-cache').getIconPath
 let isWeightLoaded: typeof import('./icon-path-cache').isWeightLoaded
