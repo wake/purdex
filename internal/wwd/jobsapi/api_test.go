@@ -476,10 +476,14 @@ func TestListNewestStaysUnderTheSizeBudget(t *testing.T) {
 	kept, more = fitNewest(small, 1<<20)
 	assert.Len(t, kept, 3)
 	assert.False(t, more)
-	kept, more = fitNewest(small, 1)
-	assert.Equal(t, []string{"j_1"}, jobIDs(kept), "never an empty answer: the newest job alone")
+	// A job over the budget alone is left out and the ones after it still come: it is its encoding that counts, and "<" is six bytes
+	// of it ("\u003c"), so 1000 of them are over a budget that 1000 letters fit.
+	wide := []wire.Job{{ID: "j_1"}, {ID: "j_2", Args: []string{strings.Repeat("<", 1000)}}, {ID: "j_3", Args: []string{strings.Repeat("a", 1000)}}}
+	fits, _ := json.Marshal(wide[2])
+	kept, more = fitNewest(wide, len(one)+len(fits)+2)
+	assert.Equal(t, []string{"j_1", "j_3"}, jobIDs(kept))
 	assert.True(t, more)
-	kept, more = fitNewest(small[:1], 1)
-	assert.Len(t, kept, 1)
-	assert.False(t, more, "nothing was left out")
+	kept, more = fitNewest(wide[1:2], len(fits))
+	assert.Empty(t, kept, "never an answer over the budget, even for one job")
+	assert.True(t, more)
 }

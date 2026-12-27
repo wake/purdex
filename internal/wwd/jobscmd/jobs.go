@@ -268,7 +268,7 @@ func jobsLs(ctx context.Context, args []string, env Env) int {
 		}
 		return ExitOK
 	}
-	if len(jobs) == 0 {
+	if len(jobs) == 0 && !r.More {
 		fmt.Fprintln(env.Stdout, "no jobs")
 		return ExitOK
 	}

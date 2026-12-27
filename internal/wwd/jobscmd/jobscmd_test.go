@@ -256,6 +256,10 @@ func TestLsSaysWhenWWDLeftJobsOut(t *testing.T) {
 	if _, out, errOut = runJobs(f, "ls", "--json"); errOut != "" || strings.Contains(out, "more") {
 		t.Fatalf("nothing left out: out %q err %q", out, errOut)
 	}
+	// every job asked for was too big: that is not "no jobs"
+	if _, out, _ = runJobs(&fakeAPI{more: true}, "ls"); strings.Contains(out, "no jobs") || !strings.Contains(out, "… and more (too big for one answer") {
+		t.Fatalf("all left out:\n%s", out)
+	}
 }
 
 func TestLsRefusesBadInput(t *testing.T) {

@@ -133,17 +133,24 @@ func (a *API) Submit() http.HandlerFunc {
 	}
 }
 
-// fitNewest keeps the leading jobs whose encoding fits budget, and reports whether any were left out. The first job always stays: an
-// empty answer would hide it, and a job too big to read alone is as unreadable from GET /v1/jobs/{id}.
+// fitNewest keeps, in order, the jobs whose encoding fits budget together, and reports whether any were left out. A job over the budget
+// alone is left out and the ones after it still come: escaping can make one job several times its stored size ("<" is six bytes
+// encoded), and a job that big cannot be read from GET /v1/jobs/{id} either.
 func fitNewest(jobs []wire.Job, budget int) ([]wire.Job, bool) {
-	size := 0
-	for i, j := range jobs {
+	kept, size, more := make([]wire.Job, 0, len(jobs)), 0, false
+	for _, j := range jobs {
 		b, _ := json.Marshal(j) // as writeJSON encodes it
-		if size += len(b) + 1; size > budget && i > 0 {
-			return jobs[:i], true
+		n := len(b) + 1
+		if n > budget {
+			more = true
+			continue
 		}
+		if size+n > budget {
+			return kept, true
+		}
+		kept, size = append(kept, j), size+n
 	}
-	return jobs, false
+	return kept, more
 }
 
 // List is GET /v1/jobs with ?state=, ?submitter.session=, ?after=<cursor> and ?limit=. The answer always has the origin's cursor: the
