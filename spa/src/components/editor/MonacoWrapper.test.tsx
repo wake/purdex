@@ -431,4 +431,19 @@ describe('MonacoWrapper', () => {
     rerender(el(null))
     expect(editorPropsSpy.mock.calls.at(-1)![0].value).toBe('a\r\nb\nc\r')
   })
+
+  it('a remount reads the EOL of the model Monaco kept from its very first render', () => {
+    const el = (modelId: string) => (
+      <MonacoWrapper content={'a\r\nb\n'} language="plaintext" modelId={modelId} isActive={true} mixedEol="lf"
+        initialViewState={null} onChange={() => {}} onCursorChange={() => {}} onViewStateChange={() => {}} onSave={() => {}} />
+    )
+    render(el('m-first')).unmount() // Monaco is loaded from here on
+    const kept = { v: 'a\r\nb\r\n', getValue: () => kept.v, setValue: vi.fn((x: string) => { kept.v = x }), getEOL: () => '\r\n' }
+    models.set('m-kept', kept)
+    editorPropsSpy.mockClear()
+    render(el('m-kept'))
+    expect(editorPropsSpy.mock.calls[0]![0].value).toBe('a\r\nb\r\n')
+    expect(kept.setValue).not.toHaveBeenCalled()
+    models.clear()
+  })
 })

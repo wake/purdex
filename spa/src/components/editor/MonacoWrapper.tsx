@@ -12,6 +12,10 @@ import type { RevealPos } from '../../lib/editor-reveal'
 
 type Monaco = Parameters<BeforeMount>[0]
 
+// Monaco once it has loaded (it is one instance for the app): models outlive a mount, so the first render of a remount can read the
+// EOL of the model it is about to take.
+let loadedMonaco: Monaco | null = null
+
 // Models are kept (`keepCurrentModel`), and @monaco-editor/react takes a model it finds at `path` as is, without syncing `value`. The path
 // follows the language (.tsx/.jsx script kind), so switching back, or remounting, can land on a model with older text: bring it up to the
 // buffer before the wrapper picks it, or the next keystroke would write that older text back. Equal text is left alone (keeps undo).
@@ -93,7 +97,7 @@ export function MonacoWrapper({ content, language, modelId, isActive, isFocusTar
   // @monaco-editor/react replaces the whole model whenever `value !== editor.getValue()`, so the value must be in the model's own EOL.
   const modelValue = useMemo(() => {
     if (!mixedEol) return content
-    const model = monacoRef.current?.editor.getModel(monacoRef.current.Uri.parse(path))
+    const model = loadedMonaco?.editor.getModel(loadedMonaco.Uri.parse(path))
     const eol = model ? model.getEOL() : mixedEol === 'crlf' ? '\r\n' : '\n'
     return toSingleEol(content, eol as '\r\n' | '\n')
   }, [content, path, mixedEol])
@@ -108,6 +112,7 @@ export function MonacoWrapper({ content, language, modelId, isActive, isFocusTar
 
   const handleBeforeMount: BeforeMount = useCallback((monaco) => {
     monacoRef.current = monaco
+    loadedMonaco = monaco
     syncModelAt(monaco, pathRef.current, contentRef.current) // the model this mount will take, if one is held already
   }, [])
 
