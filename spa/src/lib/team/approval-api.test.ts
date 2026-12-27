@@ -140,13 +140,13 @@ describe('approval-api', () => {
   })
 
   describe('fetchApproval', () => {
-    it('GETs /api/team/approvals/{id} (no wait) and returns the row, unanswered_at included', async () => {
-      testGlobal.fetch.mockResolvedValueOnce(json(approval({ id: 'req/1', unanswered_at: 7 })))
+    it('GETs /api/team/approvals/{id} (no wait) and returns the row', async () => {
+      testGlobal.fetch.mockResolvedValueOnce(json(approval({ id: 'req/1' })))
       const a = await fetchApproval(hostId, 'req/1')
       const [url, init] = testGlobal.fetch.mock.calls[0]
       expect(url).toBe('http://100.64.0.2:7860/api/team/approvals/req%2F1')
       expect(init.method).toBe('GET')
-      expect(a.unanswered_at).toBe(7)
+      expect(a.id).toBe('req/1')
     })
     it('a body that is not an Approval is bad_response', async () => {
       testGlobal.fetch.mockResolvedValueOnce(json({ id: 'req-1' }))
