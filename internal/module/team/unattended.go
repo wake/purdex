@@ -42,6 +42,12 @@ func (m *Module) approve(a team.Approval, c Close) (after team.Approval, won, me
 			}
 			return row, won, err
 		})
+	case team.KindMemberRelay:
+		// member_relay is retired: nothing can approve it, so the click cancels the card (its op follows, D9).
+		after, won, err = m.closeAs(a.ID, Close{State: team.StateCancelled, DecidedAt: c.DecidedAt, DecidedBy: c.DecidedBy})
+		if err == nil && won {
+			err = &adoptRefusedError{Code: team.ErrUnsupportedKind}
+		}
 	default:
 		after, won, err = m.closeAs(a.ID, c)
 	}

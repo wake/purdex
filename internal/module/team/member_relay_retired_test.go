@@ -56,12 +56,13 @@ func TestMemberRelayBoot_ARemoteAwaitingOpOfAnApprovedCardIsNotForwarded(t *test
 func TestMemberRelayCard_AnApproveClickDoesNotRequestTheOp(t *testing.T) {
 	f := newFixture(t)
 	op, row := f.awaitingMemberRelay(rid(310), rid(311))
-	// the close of a member_relay row refuses an approve; the click is a storage error, the card and the op stay as they were
-	if code, body := f.decide(row.ID, "approve"); code != http.StatusInternalServerError {
-		t.Fatalf("approve: %d %s, want 500", code, body)
+	// member_relay is retired: nothing can approve it, so the click cancels the card and its op (409 unsupported_kind)
+	code, body := f.decide(row.ID, "approve")
+	if code != http.StatusConflict || decodeErr(t, body).Error != team.ErrUnsupportedKind {
+		t.Fatalf("approve: %d %s, want 409 unsupported_kind", code, body)
 	}
-	if cur := f.op(op.ID); cur.State != team.RelayAwaitingApproval || f.rowState(row.ID) != team.StateOpen {
-		t.Fatalf("op = %+v, row %s: the click moved something", cur, f.rowState(row.ID))
+	if cur := f.op(op.ID); cur.State != team.RelayCancelled || f.rowState(row.ID) != team.StateCancelled {
+		t.Fatalf("op = %+v, row %s: want both cancelled", cur, f.rowState(row.ID))
 	}
 	time.Sleep(60 * time.Millisecond)
 	if n := len(f.sender.calls()); n != 0 {
