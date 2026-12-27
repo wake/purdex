@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	peersmod "github.com/wake/purdex/internal/module/peers"
+	ipeers "github.com/wake/purdex/internal/peers"
 	"github.com/wake/purdex/internal/team"
 )
 
@@ -444,5 +445,59 @@ func TestPauseRetired_AnOldDatabaseKeepsItsPauseTablesAsTheyWere(t *testing.T) {
 	defer s.Close()
 	if after := dump(s.db); after != before {
 		t.Fatalf("pause tables changed on open:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+}
+
+// The cross-host lead notices are gone: the member host refuses both kinds like any unknown kind, and stores nothing for them (no
+// remote_notices row, no command log row), so a lead host of an older version is simply told 400.
+func TestPauseRetired_TheRouteRefusesTheLeadNotices(t *testing.T) {
+	f := newFixture(t)
+	f.setLeadHost(true)
+	f.origins.show(team.Origin{SessionID: "sid-t", Ref: "_tgt001", PID: 42, ProcStart: "ps2", Cwd: "/w"})
+	if code, body := f.postCmd(leadPrincipal(), wireAdopt(cmdUUID1, cmdUUID1, "sid-t")); code != http.StatusOK {
+		t.Fatalf("adopt: %d %s", code, body)
+	}
+	logBefore := logCount(t, f)
+	for i, kind := range []string{"team.lead_paused", "team.lead_resumed"} {
+		c := relCmd([]string{cmdUUID2, cmdUUID3}[i], kind, "")
+		c.ToHostID = "h:1"
+		code, body := f.postCmd(leadPrincipal(), c)
+		if code != http.StatusBadRequest || errCode(t, body) != team.ErrCommandUnsupportedKind {
+			t.Fatalf("%s: %d %s, want 400 unsupported_kind", kind, code, body)
+		}
+	}
+	n, err := f.m.store.RemoteNotices(cmdUUID1)
+	if err != nil || len(n) != 1 || n[0].Kind != noticeAdopted {
+		t.Fatalf("notices = %+v, %v; want only the adopted one", n, err)
+	}
+	if got := logCount(t, f); got != logBefore {
+		t.Fatalf("command log %d -> %d: a refused kind was stored", logBefore, got)
+	}
+}
+
+// A team.lead_paused left in this host's own queue (an old backup, or sent just before the upgrade) is sent like any command; the
+// member host answers 400 unsupported_kind, the pump settles it and the command behind it still goes out.
+// The capabilities here still list the kind (a cache up to 30 s old): the entry must not be held as "announced but refused".
+func TestPauseRetired_ALeftoverLeadNoticeIsSettledAndTheQueueGoesOn(t *testing.T) {
+	f, fc := remoteFixture(t)
+	fc.caps["hostM"] = ipeers.TeamCaps{Kinds: append(append([]string{}, allKinds...), "team.lead_paused"), AllowTeam: true}
+	fc.script = func(host string, body map[string]any) peersmod.CallResult {
+		if body["kind"] == "team.lead_paused" {
+			return peersmod.CallResult{Class: peersmod.ClassRefused, Status: 400, Code: team.ErrCommandUnsupportedKind}
+		}
+		return peersmod.CallResult{Class: peersmod.ClassDone, Body: json.RawMessage(fmt.Sprintf(`{"id":%q,"host_id":%q,"outcome":{"state":"ok"}}`, body["id"], host))}
+	}
+	f.remoteRow("abc12", "hostM", "mk1", rowActive)
+	f.enqueue(f.cmd("c1", "team.lead_paused", "hostM", ""))
+	f.enqueue(f.cmd("c2", CmdRelease, "hostM", "mk1"))
+	f.m.sweepWG.Add(1)
+	go f.m.cmdPump.run()
+	f.m.kickCommands()
+	waitFor(t, func() bool { return f.cmdState("c2").State == cmdDone })
+	c1 := f.cmdState("c1")
+	var o map[string]string
+	_ = json.Unmarshal(c1.Outcome, &o)
+	if c1.State != cmdDone || o["refused"] != team.ErrCommandUnsupportedKind {
+		t.Fatalf("the leftover is %s %s, want done with the refusal as its outcome", c1.State, c1.Outcome)
 	}
 }

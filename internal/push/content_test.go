@@ -72,26 +72,6 @@ func TestApprovalContent_ThreeKindsInBothLocales(t *testing.T) {
 		t.Fatalf("self_relay en = %+v", c)
 	}
 
-	// A card whose session's mod writes a half on the timeout (half_on_timeout) says so; any other idle card keeps the old wording,
-	// since a mod before protocol 8 compacts later and writes nothing.
-	idle := approvalOpened("self_relay", map[string]any{"used_percentage": 55.4, "reason": "idle", "idle_minutes": 40, "half_on_timeout": true}, "", "worker-7")
-	c, ok = ApprovalContent(idle, "mlab", "zh-TW")
-	if !ok || c.Title != "mlab：worker-7 閒置 40 分鐘，申請接力（已用 55%）" || !strings.Contains(c.Body, "趁快取還在時接力最省；不核准的話，5 分鐘後會先寫好接力檔（不清空）") || c.Kind != "self_relay" {
-		t.Fatalf("idle self_relay zh-TW = %+v", c)
-	}
-	c, _ = ApprovalContent(idle, "mlab", "en")
-	if c.Title != "mlab: worker-7 has been idle 40 min and requests a relay (55% used)" || !strings.Contains(c.Body, "cache is warm is cheapest; otherwise a handoff file is written in 5 minutes (nothing is cleared)") {
-		t.Fatalf("idle self_relay en = %+v", c)
-	}
-	oldMod := approvalOpened("self_relay", map[string]any{"used_percentage": 55.4, "reason": "idle", "idle_minutes": 40}, "", "worker-7")
-	c, _ = ApprovalContent(oldMod, "mlab", "zh-TW")
-	if !strings.Contains(c.Body, "不核准的話，Claude Code 稍後會自行壓縮") || strings.Contains(c.Body, "接力檔") {
-		t.Fatalf("idle self_relay zh-TW without half_on_timeout = %+v, want the compaction wording", c)
-	}
-	c, _ = ApprovalContent(oldMod, "mlab", "en")
-	if !strings.Contains(c.Body, "otherwise Claude Code compacts it later") || strings.Contains(c.Body, "handoff file") {
-		t.Fatalf("idle self_relay en without half_on_timeout = %+v, want the compaction wording", c)
-	}
 	// Any other reason keeps the ordinary text.
 	other := approvalOpened("self_relay", map[string]any{"used_percentage": 71.6, "reason": "x", "idle_minutes": 40}, "", "worker-7")
 	if c, _ = ApprovalContent(other, "mlab", "zh-TW"); c.Title != "mlab：worker-7 申請接力（已用 72%）" {
@@ -259,20 +239,21 @@ func TestPayload_FixedFieldsOverTheLimitAreAnError(t *testing.T) {
 	}
 }
 
-// Codex attack: only a well-formed idle payload (minutes 1–59) gets the idle text; a damaged one reads as an ordinary ask.
-func TestApprovalContent_SelfRelayIdleNeedsSaneMinutes(t *testing.T) {
-	for _, mins := range []any{0, -3, 60, 1440, nil} {
-		payload := map[string]any{"used_percentage": 55.4, "reason": "idle"}
-		if mins != nil {
-			payload["idle_minutes"] = mins
+// The idle self_relay wording is gone (idle relay is retired): an old payload that still says reason=idle reads as an ordinary ask.
+func TestApprovalContent_AnIdleSelfRelayPayloadReadsAsAnOrdinaryAsk(t *testing.T) {
+	for _, half := range []bool{false, true} {
+		idle := approvalOpened("self_relay", map[string]any{"used_percentage": 55.4, "reason": "idle", "idle_minutes": 40, "half_on_timeout": half}, "", "worker-7")
+		c, ok := ApprovalContent(idle, "mlab", "zh-TW")
+		if !ok || c.Title != "mlab：worker-7 申請接力（已用 55%）" || strings.Contains(c.Title+c.Body, "閒置") || strings.Contains(c.Body, "趁快取") || !strings.Contains(c.Body, "接力檔") {
+			t.Fatalf("half=%v zh-TW = %+v", half, c)
 		}
-		c, ok := ApprovalContent(approvalOpened("self_relay", payload, "", "worker-7"), "mlab", "zh-TW")
-		if !ok || c.Title != "mlab：worker-7 申請接力（已用 55%）" {
-			t.Fatalf("idle_minutes %v: title = %q, want the ordinary text", mins, c.Title)
+		c, _ = ApprovalContent(idle, "mlab", "en")
+		if c.Title != "mlab: worker-7 requests a relay (55% used)" || strings.Contains(c.Title+c.Body, "idle") || !strings.Contains(c.Body, "relay file") {
+			t.Fatalf("half=%v en = %+v", half, c)
 		}
 	}
 	c, _ := ApprovalContent(approvalOpened("self_relay", map[string]any{"used_percentage": 55.4, "reason": "idle", "idle_minutes": 40}, "", "worker-7"), "mlab", "fr")
-	if c.Title != "mlab：worker-7 閒置 40 分鐘，申請接力（已用 55%）" {
+	if c.Title != "mlab：worker-7 申請接力（已用 55%）" {
 		t.Fatalf("unknown locale falls back to zh-TW: %q", c.Title)
 	}
 }
