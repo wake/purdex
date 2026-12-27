@@ -419,8 +419,6 @@ export interface UnattendedView extends UnattendedState {
    */
   quotas?: SessionQuota[]
   quotasFailed?: boolean
-  /** GET only (daemon D3): the open self_relay requests held for quota. Absent = none sent; `[]` = none held. */
-  held?: Approval[]
 }
 
 // ---- RQ-A: per-session relay quota (spec docs/specs/2026-10-09-relay-quota-spec-plan.md; daemon `wire_quota.go`) ----
@@ -436,9 +434,6 @@ export const TEAM_EDIT_CAPABILITY = 'team.edit.v1'
 
 /** The daemon stores per-session compaction settings (`GET`/`PUT /api/team/compaction/{id}`). */
 export const COMPACTION_CAPABILITY = 'team.compaction.v1'
-
-/** The daemon pauses unattended sessions whose relay quota ran out and lets the App release them (`GET /api/team/paused`, UP-5b). */
-export const TEAM_PAUSE_CAPABILITY = 'team.pause.v1'
 
 /** The cap's range (the daemon's `TeamMaxMembers`): never below 1; up to 8 against a daemon with `team.max_members.v1`, up to 9 against one that also lists v2. */
 export const MAX_MEMBERS_MIN = 1
@@ -463,37 +458,15 @@ export interface MaxMembersView {
   max_members: number
   in_use: number
 }
-/** The two numbers of a chain: the session's own auto-relay quota and (leads) the pool for its members' relays. Integers 0-99. */
-export interface RelayQuotaPair {
+/** One live session of a host in `UnattendedView.quotas`. `rev` is the chain root row's write counter (daemon D2). */
+export interface SessionQuota {
   self_left: number
   member_pool_left: number
-}
-export type RelayQuotaField = keyof RelayQuotaPair
-
-/** One live session of a host in `UnattendedView.quotas`. `rev` is the chain root row's write counter (daemon D2). */
-export interface SessionQuota extends RelayQuotaPair {
   session_id: string
   root_session_id: string
   title?: string
   address: string
   is_lead: boolean
-  rev: number
-}
-
-/** The answer of `PUT /api/team/relay-quota`. `pending_lineage`: the value went to a provisional root that will be orphaned. */
-export interface RelayQuotaView extends RelayQuotaPair {
-  session_id: string
-  root_session_id: string
-  rev: number
-  pending_lineage?: boolean
-  updated_at: number
-  updated_by?: string
-}
-
-/** `HostEvent.value` of a `team.relay_quota` event. */
-export interface RelayQuotaEvent extends RelayQuotaPair {
-  op: 'changed'
-  root_session_id: string
   rev: number
 }
 
