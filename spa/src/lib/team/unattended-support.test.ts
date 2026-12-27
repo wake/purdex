@@ -138,6 +138,18 @@ describe('startUnattendedSupport', () => {
     expect(useUnattendedStore.getState().byHost.h2?.personSupport).toBe('no')
   })
 
+  it.each([
+    [['team.session_roots.v1'], 'yes'],
+    [['team.relay_quota.v1'], 'yes'],
+    [[], 'no'],
+  ])('quotaSupport for capabilities %j is %s (either roots or quota name opens it)', async (caps, want) => {
+    useHostStore.setState({ runtime: { h1: { status: 'connected' } } })
+    fetchHostInfo.mockResolvedValue(info(caps))
+    stop = startUnattendedSupport()
+    await flush()
+    expect(useUnattendedStore.getState().byHost.h1?.quotaSupport).toBe(want)
+  })
+
   // #2309: every capability flag follows the connection by the one rule - unknown on a disconnect, unknown from the
   // reconnect until the probe answers, whatever the probe says once it does, and unknown after a failed probe.
   describe.each([

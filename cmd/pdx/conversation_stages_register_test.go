@@ -36,3 +36,16 @@ func TestRegisterServeModules_ConversationAnnouncesStages(t *testing.T) {
 	assert.Contains(t, caps(), "conversations.stages.v1")
 	assert.Contains(t, caps(), "sessions.send_now.v1")
 }
+
+// P7-0: with the real modules registered, /api/info announces both the roots name and the older quota name (a client built on either keeps working).
+func TestRegisterServeModules_AnnouncesSessionRootsAndRelayQuota(t *testing.T) {
+	c := core.New(core.CoreDeps{Config: &config.Config{DataDir: t.TempDir(), Token: "t"}})
+	require.NoError(t, registerServeModules(c, nil, nil))
+	require.NoError(t, c.InitModules())
+	info := callWith(t, c, http.MethodGet, "/api/info", "t", nil)
+	require.Equal(t, http.StatusOK, info.Code)
+	var body struct{ Capabilities []string }
+	require.NoError(t, json.Unmarshal(info.Body.Bytes(), &body))
+	assert.Contains(t, body.Capabilities, "team.session_roots.v1")
+	assert.Contains(t, body.Capabilities, "team.relay_quota.v1")
+}

@@ -13,7 +13,7 @@ export type UnattendedSupport = 'unknown' | 'yes' | 'no'
 
 export interface UnattendedHostEntry {
   support: UnattendedSupport
-  /** Whether the daemon lists `team.relay_quota.v1` (relay quota, plan RQ-A): absent until the probe answered. */
+  /** Whether the daemon lists `team.session_roots.v1` or the older `team.relay_quota.v1` (relay quota, plan RQ-A): absent until the probe answered. */
   quotaSupport?: UnattendedSupport
   /** Whether the daemon lists `team.max_members.v1` (the team cap stepper): absent until the probe answered. */
   maxMembersSupport?: UnattendedSupport
