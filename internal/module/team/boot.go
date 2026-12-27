@@ -17,7 +17,7 @@ import (
 //	roster baseline   the roster (R) → the last roster sent                     leases; BEFORE every write    log, go on
 //	                  below, so each of them announces itself
 //	auto relay        relay_asks (W), open self_relay / member_relay cards      roster baseline; BEFORE        log, go on
-//	retired           (W, cancelled), session_pauses (W) through resumePauses  relay and unattended
+//	retired           (W, cancelled)                                            relay and unattended
 //	relay             relay_ops, approval_requests (R/W), titles, frames,       leases (no row is overdue)    log, go on
 //	                  member control messages
 //	kill recover      team_members killing → active (W), the registry (R)       —                             log, go on
@@ -79,10 +79,6 @@ func (m *Module) bootSteps() []bootStep {
 			}
 			return nil
 		}},
-		{"pauses", false, func() error {
-			m.reconcilePauses(true) // a pause whose switch went off (or on again) while the daemon was down (UP-3a)
-			return nil
-		}},
 	}
 }
 
@@ -102,7 +98,7 @@ func (m *Module) bootReconcile() error {
 	return nil
 }
 
-// retireAutoRelay clears what the retired auto relay left open: the asks, the self_relay / member_relay cards and the pauses. It runs
+// retireAutoRelay clears what the retired auto relay left open: the asks and the self_relay / member_relay cards. It runs
 // once per boot and finds nothing on a clean database. Before "unattended", which would approve the cards, and before "relay", which
 // reconciles the ops the cancelled cards leave behind.
 func (m *Module) retireAutoRelay() {
@@ -136,5 +132,4 @@ func (m *Module) retireAutoRelay() {
 	if cancelled > 0 {
 		m.logf("[team] auto relay retired: %d relay card(s) cancelled", cancelled)
 	}
-	m.resumePauses("auto relay retired", true)
 }
