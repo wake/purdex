@@ -43,7 +43,11 @@ func (m *Module) approve(a team.Approval, c Close) (after team.Approval, won, me
 			return row, won, err
 		})
 	case team.KindMemberRelay:
-		after, won, err = m.approveMemberRelay(a, c)
+		// member_relay is retired: nothing can approve it, so the click cancels the card (its op follows, D9).
+		after, won, err = m.closeAs(a.ID, Close{State: team.StateCancelled, DecidedAt: c.DecidedAt, DecidedBy: c.DecidedBy})
+		if err == nil && won {
+			err = &adoptRefusedError{Code: team.ErrUnsupportedKind}
+		}
 	default:
 		after, won, err = m.closeAs(a.ID, c)
 	}
@@ -106,9 +110,6 @@ func (m *Module) afterApproved(a team.Approval) {
 	m.rosterChanged()
 	if a.Kind == team.KindSelfRelay && m.takeSpent(a.ID) {
 		m.announceSpend(a.Origin.SessionID) // the approval's own transaction spent a unit: announce the chain's new numbers
-	}
-	if a.Kind == team.KindMemberRelay {
-		m.afterMemberRelayApproved(a)
 	}
 	if a.Kind == team.KindAdopt {
 		m.kickNotices() // the adopted member is owed its notice

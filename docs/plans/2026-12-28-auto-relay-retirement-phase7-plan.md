@@ -99,17 +99,16 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 
 - **正式碼**：
   - 先把 `member_relay.go:139-141` 搬進 `relay_report.go:376` 附近的 `reconcileRelays`（D10），然後整檔刪 `member_relay.go`。
+  - `reconcileRelays` 的另一個 member arm（12-28 lead 同意）：停在 `awaiting_approval` 的 member op 一律回報 `cancelled{abandoned}`，**不讀它的卡**，卡被核准過也一樣，不再轉 `requested` 或 forward。`retireAutoRelay` 先跑，已在同一個交易裡取消 open 的卡與 op；這裡剩下的只會來自還原的舊備份。不讀卡，就不會因為一次讀取失敗而讓 op 留下來算進 `relays_active`（7-1b 的 review）；若那張卡因 retire 失敗還開著，它之後關閉時 `moveOpWithRowIn` 不動已不在 awaiting 的 op。
   - `member_relay_store.go`：刪 `recheckMemberRelayIn`、`CloseMemberRelayApproved`、`spendPoolIn`、`CancelMemberRelayIfGone`，以及 recheck 用的兩個常數。D9 列的那些留著。
   - `relay_member_store.go`：刪 `forwardAwaitingOpIn`、`ForwardAwaitingOp`；同一張刪 `relay_forwarded.go` 的 `forwardEnqueuerFor`。
   - `store.go`：刪 `Close.Forward`（`:574`）。
-  - `unattended.go`：刪 `approve` 的 `case team.KindMemberRelay`（`:45-46`）與 `afterApproved` 的 `:107-112`。
+  - `unattended.go`：`approve` 的 `case team.KindMemberRelay`（`:45-46`）改成取消那張卡（op 由 `closeMemberRelay` 在同一個交易裡跟著取消），回 409 `unsupported_kind`；`afterApproved` 的 `:107-112` 刪掉。人點舊卡的「核准」原本會走到 `closeMemberRelay` 的拒絕而回 500。
   - `sweeper.go`：刪 `:108-118`。
-  - `relay_report.go`：刪 `:84-90`。
-  - `relay_claim.go`：刪 `:61-67`。
-  - `relay_store_report.go`：刪 `relayTransitionOK` 的 member 分支（`:30-34`）。
+  - `relay_report.go:84-90`、`relay_claim.go:61-67` 的 awaiting 守門**留著**；`relay_store_report.go` 的 `relayTransitionOK` member 分支改成 awaiting 只能轉 `cancelled`。原本寫「刪」，7-1b 的 R1 指出刪了之後，還原舊備份留下的 awaiting member op 可以被直接 claim（`TestClaim_IsIdempotentAndCarriesTheLead` 釘著）。
   - `internal/team/wire_relay_member.go`：刪 `MemberRelayPayload`（`:88-98`），並順手刪第 4 期留下、沒有呼叫者的死常數 `UnattendedAskAcceptedFmt` 等（`:117-131`），刪前先 `git grep`。
 - **測試**：
-  - `rq2a_test.go`：刪盤點 §2.1 列的那些；`TestRelayTransitionOK_PerKindMatrix` 改成只驗 self；`TestMemberRelay_ClosesMoveTheOpInTheSameTransaction`（`:237`）留著（D9）；`TestMemberRelay_BootRepairsAndResendsControl`（`:356`）的第 4 段搬出來，成為新的獨立守護測試。
+  - `rq2a_test.go`：刪盤點 §2.1 列的那些；`TestRelayTransitionOK_PerKindMatrix` 改成 member 的 awaiting 只能轉 cancelled；`TestMemberRelay_ClosesMoveTheOpInTheSameTransaction`（`:237`）留著（D9）；`TestMemberRelay_BootRepairsAndResendsControl`（`:356`）的第 4 段搬出來，成為新的獨立守護測試。
   - `relay_forwarded_card_test.go` 刪。其中 `TestForwardedUnpair_ALateMovedDoesNotReviveTheOp`（`:284`）若測的是 forwarded op 與 unpair，就搬進 `relay_forwarded_test.go`。
   - 跟著改：`outbox_kick_test.go:125`、`wire_relay_contract_test.go`、`boot_retired_test.go`（只動引用被刪符號的地方，取消舊卡的斷言要留）。
 - **新守護測試**：開機時 `requested` 的 member op 重送控制訊息（D10）。基底上綠，搬移之後也要綠。

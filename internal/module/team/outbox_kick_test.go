@@ -118,12 +118,3 @@ func TestResumeSpawns_KicksTheFactsPumpForTheFactAFailedCorruptOpQueued(t *testi
 		t.Fatal("the facts pump was not kicked for the fact the boot queued")
 	}
 }
-
-// An approved member relay whose op cannot be read back still has its command committed; the kick comes before the read can fail.
-func TestAfterMemberRelayApproved_KicksEvenWhenTheOpCannotBeRead(t *testing.T) {
-	f, _, _ := pumpFixture(t)
-	f.m.afterMemberRelayApproved(team.Approval{ID: "no-such-request"})
-	if !kicked(f.m.cmdPump) {
-		t.Fatal("the commands pump was not kicked")
-	}
-}

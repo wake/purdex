@@ -136,36 +136,3 @@ func (s *Store) enqueueRelayIn(tx *sql.Tx, enqueue func(tx *sql.Tx, op team.Rela
 func (s *Store) isRemoteOp(op team.RelayOp) bool {
 	return op.HostID != "" && s.localHostID != "" && op.HostID != s.localHostID
 }
-
-// forwardAwaitingOpIn moves a remote op awaiting_approval → forwarded and queues its `relay` command, in tx. at is when the
-// command is queued (its created_at, which the member host's age check reads).
-func (s *Store) forwardAwaitingOpIn(tx *sql.Tx, forward func(tx *sql.Tx, op team.RelayOp, at int64) error, op team.RelayOp, at int64) error {
-	if forward == nil {
-		return fmt.Errorf("op %s is a remote member's: it needs its relay command to be forwarded", op.ID)
-	}
-	r, err := tx.Exec(`UPDATE relay_ops SET state = 'forwarded', updated_at = ? WHERE id = ? AND state = 'awaiting_approval'`, at, op.ID)
-	if err != nil {
-		return err
-	}
-	if n, _ := r.RowsAffected(); n != 1 {
-		return fmt.Errorf("op %s is no longer awaiting approval", op.ID)
-	}
-	return s.enqueueRelayIn(tx, forward, op, at)
-}
-
-// ForwardAwaitingOp is the boot's repair of a remote op whose approved row did not carry it along: forwarded, with its command.
-func (s *Store) ForwardAwaitingOp(op team.RelayOp, forward func(tx *sql.Tx, op team.RelayOp, at int64) error, at int64) error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := s.forwardAwaitingOpIn(tx, forward, op, at); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	s.notifyOp(op.ID)
-	return nil
-}
