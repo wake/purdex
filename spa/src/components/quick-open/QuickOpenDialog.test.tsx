@@ -280,6 +280,14 @@ describe('QuickOpenDialog content mode', () => {
     expect(fsSearchContent.mock.calls.at(-1)!.slice(2, 4)).toEqual(['Foo', false])
   })
 
+  it('holding Alt+Cmd+C toggles once: the key repeats are taken but change nothing', () => {
+    openContent()
+    const aa = screen.getByRole('button', { name: 'Match case' })
+    fireEvent.keyDown(input(), optC)
+    for (let i = 0; i < 3; i++) expect(fireEvent.keyDown(input(), { ...optC, repeat: true })).toBe(false)
+    expect(aa.getAttribute('aria-pressed')).toBe('true')
+  })
+
   it('Alt+Cmd+C does nothing in files mode', () => {
     fsListFiles.mockResolvedValue(listing(['a.ts']))
     useQuickOpenStore.getState().open({ ...target, mode: 'files' })

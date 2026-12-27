@@ -91,7 +91,7 @@ function OpenDialog({ target }: { target: QuickOpenTarget }) {
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') { e.preventDefault(); close() }
-    else if (mode === 'content' && e.metaKey && e.altKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyC') { e.preventDefault(); setCaseSensitive((v) => !v) }
+    else if (mode === 'content' && e.metaKey && e.altKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyC') { e.preventDefault(); if (!e.repeat) setCaseSensitive((v) => !v) } // held down: one toggle
     else if (e.key === 'Tab') { e.preventDefault(); switchMode(); inputRef.current?.focus() }
     else if (e.key === 'ArrowDown') { e.preventDefault(); setSel(Math.max(0, Math.min(cur + 1, count - 1))) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setSel(Math.max(cur - 1, 0)) }
