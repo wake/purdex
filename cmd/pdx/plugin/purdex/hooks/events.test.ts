@@ -904,13 +904,18 @@ test('heartbeat omits agents when agent.list throws', async ($, on) => {
 // 16 ms after the person approves (M-U1-6, CC 2.1.294). The render hook only looks: whatever is
 // beneath answers is what the engine draws.
 const DRAWN = { type: 'engine', ref: 7 } as const
+const drawnText = (id: string) => `drawn beneath for ${id}`
 const toolRow = (id: string, tool: string, isRunning: boolean) => ({
   surface: 'terminal', component: 'ToolUse', requestId: id,
   props: { tool_use_id: id, tool, input: {}, isRunning, isErrored: false, isInterrupted: false },
 }) as any
 function renderWorld(on: any, opts: Partial<W> = {}) {
   const seen: any[] = []
-  on('ui.render', { component: 'ToolUse' }, async (_$: any, e: any) => { seen.push(e); return DRAWN })
+  on('ui.render', { component: 'ToolUse' }, async (_$: any, e: any) => {
+    seen.push(e)
+    const { Text } = _$.ui.resolve(e)
+    return h(Text, {}, drawnText(e.requestId))
+  })
   return { w: evWorld(on, { decision: 'ask', ...opts }), seen }
 }
 
@@ -934,15 +939,15 @@ test('a permission ask leaves on the ToolUse render with isRunning true and repo
 // Mutation gate: approve question asks too → red.
 test('a question ask is not approved by a render', async ($, on) => {
   let release!: () => void
-  on('classic.PermissionRequest', async () => { // $.tool.call's own tool.check asks: the plan dialog is up
-    await new Promise<void>((r) => { release = r })
-    return { decision: { behavior: 'allow' } }
+  on('tool.call', { tool: 'ExitPlanMode' }, async () => {
+    await new Promise<void>((r) => { release = r }) // the plan dialog is up
+    return BASH_OK
   })
-  on('tool.call', { tool: 'ExitPlanMode' }, async () => BASH_OK)
   const { w } = renderWorld(on)
   await start($, w)
   await turnStart($, 't1')
   await $.tool.check({ tool: 'AskUserQuestion', input: {}, tool_use_id: 'tu-q' } as any) // a check naming a question tool
+  w.decision = 'allow' // $.tool.call checks the plan call itself: allowed, so only its tool.start opens the question
   const call = $.tool.call({ tool: 'ExitPlanMode', plan: 'p' } as any) // its tool.start opens a question
   await w.clock.advance(150)
   const plan = ofType(w, 'tool.start')[0].data.tool_use_id
@@ -976,8 +981,12 @@ test('the render hook returns next(e) unchanged', async ($, on) => {
   await start($, w)
   await $.tool.check({ tool: 'Bash', input: {}, tool_use_id: 'tu-1' } as any)
   const rows = [toolRow('tu-1', 'Bash', false), toolRow('tu-1', 'Bash', true), toolRow('tu-x', 'Read', true)]
-  // what beneath drew, as drawn: the engine hands back its own ref for an engine element, so only the type is fixed
-  for (const row of rows) expect(await $.ui.render(row)).toEqual({ type: DRAWN.type, ref: expect.any(Number) })
+  // what beneath drew, as drawn: $.ui.render hands back only an opaque engine ref, so the drawn tree is read from a mount
+  for (const row of rows) {
+    const ui = await $.ui.mount({ plugin: 'purdex', surface: row.surface, component: row.component, requestId: row.requestId, props: row.props })
+    expect(await ui.drawn()).toMatchObject({ type: 'Text', children: [drawnText(row.requestId)] })
+    await ui.unmount()
+  }
   expect(seen.map((e) => e.props)).toEqual(rows.map((r) => r.props)) // and beneath saw the props as given
   expect(seen.map((e) => e.requestId)).toEqual(['tu-1', 'tu-1', 'tu-x'])
 })
