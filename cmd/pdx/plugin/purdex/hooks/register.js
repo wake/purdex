@@ -232,8 +232,8 @@ const HELLO_RETRY_FIRST_MS = 30_000
 const HELLO_RETRY_MAX_MS = 300_000
 
 // retryHelloLater says hello again after a pause while no hello has been answered (the daemon was down, or its answer was lost): the
-// mod learns what the daemon decides for idle compactions (hello's idle_intercept) only from an answer, and an idle session has no turn
-// end to retry at. One timer at a time; the pause doubles up to five minutes; a /clear (a new generation) drops it.
+// daemon knows the mod is here, and which protocol it speaks (a lead's command needs ≥ 2), only from an answered hello, and an idle
+// session has no turn end to retry at. One timer at a time; the pause doubles up to five minutes; a /clear (a new generation) drops it.
 function retryHelloLater($) {
   if (!s.interactive || s.helloOK || s.helloRetryPending) return
   const gen = s.gen
