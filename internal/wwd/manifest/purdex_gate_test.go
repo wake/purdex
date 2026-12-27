@@ -109,24 +109,30 @@ func TestReleaseGateTaskListMatchesTheManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var listed []string
-	for _, line := range strings.Split(string(src), "\n") {
-		if rest, ok := strings.CutPrefix(line, "GATE_TASKS="); ok {
-			listed = strings.Fields(strings.Trim(rest, `"' `))
+	list := func(prefix string) []string {
+		for _, line := range strings.Split(string(src), "\n") {
+			if rest, ok := strings.CutPrefix(line, prefix); ok {
+				return strings.Fields(strings.Trim(rest, `"' `))
+			}
+		}
+		t.Fatalf("release-gate.sh has no %s line", prefix)
+		return nil
+	}
+	listed, mod := list("GATE_TASKS="), list("MOD_TASKS=")
+	// --mod sends both of the mod's suites: go test of cmd/pdx, and its own *.test.ts, which go test does not run (#4154 was red for weeks)
+	if !slices.Equal(mod, []string{"mod-all", "mod-hooks"}) {
+		t.Errorf("release-gate.sh --mod sends %v, want mod-all and mod-hooks", mod)
+	}
+	for _, name := range append(slices.Clone(listed), mod...) {
+		// lint and mod-hooks are merge tasks that the gate runs as well (make lint: gofmt, go vet, the Linux vet of wwd; mod-hooks: the
+		// mod's own tests)
+		if task := m.Tasks[name]; task == nil || (task.Class != wire.ClassRelease && name != "lint" && name != "mod-hooks") {
+			t.Errorf("release-gate.sh sends %s, which is not a release task (or lint, mod-hooks) of the manifest", name)
 		}
 	}
-	if len(listed) == 0 {
-		t.Fatal("release-gate.sh has no GATE_TASKS= line")
-	}
-	for _, name := range listed {
-		// lint is a merge task that the gate runs as well (make lint: gofmt, go vet, the Linux vet of wwd)
-		if task := m.Tasks[name]; task == nil || (task.Class != wire.ClassRelease && name != "lint") {
-			t.Errorf("release-gate.sh sends %s, which is not a release task (or lint) of the manifest", name)
-		}
-	}
-	// every release task is in the gate, except mod-all (--mod: the lead sends it only when cmd/pdx/plugin changed)
+	// every release task is in the gate, the --mod ones included (the lead sends them only when cmd/pdx/plugin changed)
 	for name, task := range m.Tasks {
-		if task.Class == wire.ClassRelease && name != "mod-all" && !slices.Contains(listed, name) {
+		if task.Class == wire.ClassRelease && !slices.Contains(listed, name) && !slices.Contains(mod, name) {
 			t.Errorf("release task %s is not sent by release-gate.sh", name)
 		}
 	}

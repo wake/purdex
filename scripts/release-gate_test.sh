@@ -66,6 +66,8 @@ for t in $ALL; do
 	has "$out" "$t" "table row of $t"
 done
 hasnt "$(cat "$tmp/log")" "mod-all" "mod-all is not sent without --mod"
+hasnt "$(cat "$tmp/log")" "mod-hooks" "mod-hooks is not sent without --mod"
+hasnt "$out" "mod-hooks" "no row for mod-hooks without --mod"
 grep -q "^$clone test" "$tmp/log" || fail "pdx must run in the gate clone: $(cat "$tmp/log")"
 [ "$(git -C "$clone" rev-parse HEAD)" = "$c1" ] || fail "the clone is not at the commit"
 [ "$(git -C "$clone" remote get-url origin)" = "$remote" ] || fail "the clone's origin is not the remote"
@@ -114,12 +116,29 @@ has "$out" "--mod" "the refusal says why"
 run --mod --skip mod-all --skip wwd-linux --skip wwd-linux-vet "$c1"
 [ "$rc" = 3 ] || fail "--mod with --skip mod-all: exit $rc, want 3: $out"
 echo "$out" | grep "mod-all" | grep -q "跳過" || fail "mod-all must say 跳過: $out"
+run --skip mod-hooks "$c1"
+[ "$rc" = 2 ] || fail "--skip mod-hooks without --mod: exit $rc, want 2: $out"
+has "$out" "--mod" "the refusal says why"
+run --mod --skip mod-hooks "$c1"
+[ "$rc" = 3 ] || fail "--mod with --skip mod-hooks: exit $rc, want 3: $out"
+echo "$out" | grep "mod-hooks" | grep -q "跳過" || fail "mod-hooks must say 跳過: $out"
+grep -q "mod-hooks" "$tmp/log" && fail "a skipped mod-hooks was sent: $(cat "$tmp/log")"
 
-# 5. --no-cache goes to every pdx test; --mod adds mod-all
+# 5. --no-cache goes to every pdx test; --mod adds the mod's two suites, mod-all (go test) and mod-hooks (its own *.test.ts), a row each
 run --no-cache "$c1"
 [ "$(grep -c -- "--no-cache" "$tmp/log")" = 12 ] || fail "--no-cache on each of the 12 tasks: $(cat "$tmp/log")"
 run --mod "$c1"
-grep -q " test mod-all --json" "$tmp/log" || fail "--mod must send mod-all"
+[ "$rc" = 0 ] || fail "--mod all pass: exit $rc: $out"
+for t in mod-all mod-hooks; do
+	grep -q " test $t --json\$" "$tmp/log" || fail "--mod must send $t: $(cat "$tmp/log")"
+	echo "$out" | grep "^$t " | grep -q "pass" || fail "--mod: $t must have a pass row: $out"
+done
+has "$out" "14 passed" "--mod counts both mod tasks"
+export FAKE_RC_mod_hooks=1
+run --mod "$c1"
+unset FAKE_RC_mod_hooks
+[ "$rc" = 1 ] || fail "a red mod-hooks fails the gate: exit $rc: $out"
+echo "$out" | grep "^mod-hooks " | grep -q "FAIL" || fail "mod-hooks must be marked FAIL: $out"
 
 # 6. a commit the remote does not have: nothing is sent, exit 2
 run 0123456789012345678901234567890123456789
