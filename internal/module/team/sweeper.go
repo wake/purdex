@@ -102,14 +102,9 @@ func (m *Module) tick() {
 		var won bool
 		var err error
 		switch {
-		case a.DeadlineAt <= now && isFinalCard(a):
-			// the last ask of the ladder is not timed out: the card stays open and the session stops (RT-2a1)
-			m.markUnanswered(a, now)
-			continue
 		case a.DeadlineAt <= now:
 			after, won, err = m.closeExpired(a.ID, now, team.StateTimeout)
-		case a.LeaseUntil <= now && a.UnansweredAt == 0:
-			// an unanswered card is never abandoned for its lease (S-13): it ends by an answer, the session's end or a compaction
+		case a.LeaseUntil <= now:
 			after, won, err = m.closeExpired(a.ID, now, team.StateAbandoned)
 		case a.Kind == team.KindMemberRelay:
 			// Liveness is the TEAM's (RQ-2 §4.2): the origin is the lead at create, which the lead's own relay ends while
@@ -165,14 +160,14 @@ func (m *Module) openForTick(checkLive bool) ([]team.Approval, bool) {
 	m.openSettle = !dvOk && gen != m.openGen
 	m.openRead, m.openGen, m.openAt, m.openDV, m.openDVOk = true, gen, now, dv, dvOk
 	m.openAutoApprovable = slices.ContainsFunc(open, func(a team.Approval) bool { return autoApprovableRow(a) || team.UnattendedRefusable(a.Kind) })
-	// the next moment a request falls due: only deadlines and leases still ahead count; one already past that stays open (a
-	// final card, an unanswered one) is looked at again by the periodic read, not on every tick
+	// the next moment a request falls due: only deadlines and leases still ahead count; one already past that stays open is looked
+	// at again by the periodic read, not on every tick
 	m.openNext = int64(math.MaxInt64)
 	for _, a := range open {
 		if a.DeadlineAt > now && a.DeadlineAt < m.openNext {
 			m.openNext = a.DeadlineAt
 		}
-		if a.UnansweredAt == 0 && a.LeaseUntil > now && a.LeaseUntil < m.openNext {
+		if a.LeaseUntil > now && a.LeaseUntil < m.openNext {
 			m.openNext = a.LeaseUntil
 		}
 	}

@@ -224,11 +224,6 @@ func OpenStore(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate team db (relay asks): %w", err)
 	}
-	// unanswered_at: a member's FINAL ask (used ≥ RelayLastAskPct) its lead let lapse (RT-2b T23)
-	if err := ensureColumn(db, "relay_asks", "unanswered_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("migrate team db (relay asks unanswered_at): %w", err)
-	}
 	if _, err := db.Exec(teamSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate team db (teams): %w", err)
@@ -381,10 +376,6 @@ func OpenStore(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate team db (pause causes): %w", err)
 	}
-	if err := ensureColumn(db, "approval_requests", "unanswered_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("migrate team db (unanswered_at): %w", err)
-	}
 	// the daemon's refusals of a lead / adopt request (ListRecentDecisions), after close_reason exists
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS approval_requests_refused ON approval_requests (kind, decided_at) WHERE close_reason = '` + team.ErrUnattendedRefused + `'`); err != nil {
 		db.Close()
@@ -406,7 +397,7 @@ func (s *Store) Close() error {
 }
 
 const selectCols = `id, kind, host_id, origin_json, payload_json, request_hash, state,
-	created_at, deadline_at, lease_until, decided_by_json, decided_at, grant_json, close_reason, unanswered_at`
+	created_at, deadline_at, lease_until, decided_by_json, decided_at, grant_json, close_reason`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -423,7 +414,7 @@ func scanRow(r rowScanner) (team.Approval, string, error) {
 	var hash, originJSON, payloadJSON string
 	var decidedBy, grant sql.NullString
 	if err := r.Scan(&a.ID, &a.Kind, &a.HostID, &originJSON, &payloadJSON, &hash, &a.State,
-		&a.CreatedAt, &a.DeadlineAt, &a.LeaseUntil, &decidedBy, &a.DecidedAt, &grant, &a.CloseReason, &a.UnansweredAt); err != nil {
+		&a.CreatedAt, &a.DeadlineAt, &a.LeaseUntil, &decidedBy, &a.DecidedAt, &grant, &a.CloseReason); err != nil {
 		return team.Approval{}, "", err
 	}
 	if err := json.Unmarshal([]byte(originJSON), &a.Origin); err != nil {
@@ -676,7 +667,7 @@ func (s *Store) closeWhere(id string, c Close, guard string, guardArg int64) (te
 	if found && kind == team.KindMemberRelay {
 		return s.closeMemberRelay(id, c, guard, guardArg) // the row and its op move in one transaction (RQ-2 §4.4)
 	}
-	tx, err := s.db.Begin() // a transaction: a close that ends an unanswered card's pause writes more than the row (RT-2a1)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return team.Approval{}, false, fmt.Errorf("close approval %s: begin: %w", id, err)
 	}
@@ -736,13 +727,6 @@ func closeRowIn(ex dbtx, id string, c Close, guard string, guardArg int64) (int6
 	n, err := res.RowsAffected()
 	if err != nil {
 		return 0, fmt.Errorf("close approval %s rows affected: %w", id, err)
-	}
-	if n == 1 {
-		// A final card the daemon left open because nobody answered (RT-2a1): its close ends the session's pause in the SAME
-		// transaction, whichever path closed it. Every caller that can close one holds a transaction.
-		if err := leaveUnansweredIn(ex, id, c); err != nil {
-			return 0, err
-		}
 	}
 	return n, nil
 }
