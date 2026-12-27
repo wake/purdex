@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { extractPreview, MAX_TITLE, MAX_DESCRIPTION, MAX_SITE_NAME } from './link-preview-meta'
 
-// control, format (bidi, zero-width, BOM, soft hyphen, tags), line / paragraph separators, Hangul fillers
-const BAD = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115f\u1160\u3164\uffa0]/u
+// control, format (bidi, zero-width, BOM, soft hyphen, tags), line / paragraph separators, every default-ignorable
+const BAD = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u
 const page = (head: string) => `<html><head>${head}</head><body></body></html>`
 
 describe('extractPreview fields', () => {
@@ -73,6 +73,11 @@ describe('scope', () => {
     expect(extractPreview(`<head><style>/* </head> */</style>${real}</head>`).title).toBe('T')
     expect(extractPreview(`<head><!-- </head> -->${real}</head>`).title).toBe('T')
   })
+  it('without </head>, only the first 256 KB of the raw HTML count, even after a long script', () => {
+    const late = `<meta property="og:title" content="late">`
+    expect(extractPreview(`<html><head><script>${'x'.repeat(300 * 1024)}</script>${late}`)).toEqual({})
+    expect(extractPreview(`<html><head><script>x</script>${late}`).title).toBe('late')
+  })
   it('title without end is no title', () => {
     expect(extractPreview(`<head><title>abc`)).toEqual({})
   })
@@ -82,18 +87,19 @@ describe('control characters', () => {
   it('removes raw and entity-encoded ones', () => {
     const raw = 'a\u0000b\u001bc\u202Ed'
     const r1 = extractPreview(page(`<meta property="og:title" content="${raw}"><meta name="description" content="x&#0;y&#27;z&#x202E;w&#x85;">`))
-    expect(r1.title).toBe('a b c d')
-    expect(r1.description).toBe('x y z w')
+    expect(r1.title).toBe('a b cd')
+    expect(r1.description).toBe('x y zw')
     expect(BAD.test(r1.title!)).toBe(false)
     expect(BAD.test(r1.description!)).toBe(false)
     expect(BAD.test(extractPreview(page(`<title>a\u2028b\u2066c\u061cd</title>`)).title!)).toBe(false)
   })
   it('removes invisible format characters, raw and entity-encoded', () => {
-    const raw = 'pay\u200bpa\u200cl\u200d.\u2060c\ufeffo\u00adm\u3164x\u{e0041}'
-    const r = extractPreview(page(`<meta property="og:title" content="${raw}"><meta name="description" content="p&#x200B;a&#xFEFF;y&#x2060;p&#xAD;a&#x3164;l">`))
+    const raw = 'pay\u200bpa\u200cl\u200d.\u2060c\ufeffo\u00adm\u3164\u034f\u180b\ufe0f\u{e0041}'
+    const r = extractPreview(page(`<meta property="og:title" content="${raw}"><meta name="description" content="p&#x200B;a&#xFEFF;y&#x2060;p&#xAD;a&#x3164;l&#x34F;.&#x180B;c&#xFE0F;o">`))
+    // removed, not turned into spaces: what is shown is then exactly what the text is
+    expect(r.title).toBe('paypal.com')
+    expect(r.description).toBe('paypal.co')
     expect(BAD.test(r.title!)).toBe(false)
-    expect(BAD.test(r.description!)).toBe(false)
-    expect(r.description).toBe('p a y p a l')
   })
 })
 

@@ -104,23 +104,26 @@ function decodeEntities(s: string): string {
   }
 }
 
-// Control (C0, DEL, C1), format (bidi, zero-width, BOM, soft hyphen, tags), line / paragraph separators, and the
-// Hangul fillers, which draw nothing: none of them may hide or reorder what a title shows.
-const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115f\u1160\u3164\uffa0]/gu
+// Control characters and line / paragraph separators become a space (they separate words). Format characters (bidi,
+// zero-width, BOM, soft hyphen, tags) and every other default-ignorable code point (variation selectors, grapheme
+// joiner, Hangul fillers) draw nothing and are removed, so what a title shows is exactly what it is.
+const SPACE_LIKE = /[\p{Cc}\p{Zl}\p{Zp}]/gu
+const INVISIBLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
 
 function clean(raw: string | undefined, max: number): string | undefined {
   if (raw === undefined) return undefined
-  let t = decodeEntities(raw).replace(CONTROL, ' ').replace(/\s+/g, ' ').trim()
+  let t = decodeEntities(raw).replace(SPACE_LIKE, ' ').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim()
   if (t.length > max) t = Array.from(t).slice(0, max).join('')
   return t === '' ? undefined : t
 }
 
 export function extractPreview(html: string): LinkPreview {
-  // Comments, scripts and styles go first, so a `</head` inside one of them does not end the head.
-  let s = html.length > NO_HEAD_END_LIMIT * 4 ? html.slice(0, NO_HEAD_END_LIMIT * 4) : html
-  s = strip(strip(strip(s, '<!--', '-->', false), '<script', '</script', true), '<style', '</style', true)
+  // Comments, scripts and styles go first, so a `</head` inside one of them does not end the head. With no `</head`,
+  // the limit is the first 256 KB of the raw HTML, not of what is left after stripping.
+  const skip = (t: string) => strip(strip(strip(t, '<!--', '-->', false), '<script', '</script', true), '<style', '</style', true)
+  let s = skip(html.length > NO_HEAD_END_LIMIT * 4 ? html.slice(0, NO_HEAD_END_LIMIT * 4) : html)
   const headEnd = asciiLower(s).indexOf('</head')
-  s = headEnd >= 0 ? s.slice(0, headEnd) : s.slice(0, NO_HEAD_END_LIMIT)
+  s = headEnd >= 0 ? s.slice(0, headEnd) : skip(html.slice(0, NO_HEAD_END_LIMIT))
   const lower = asciiLower(s)
 
   const found: Record<string, string> = {}
