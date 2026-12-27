@@ -100,7 +100,7 @@ func (c *Client) Submit(ctx context.Context, body any) (wire.JobSubmissionRespon
 type JobsQuery struct {
 	State   wire.JobState
 	Session string // the submitter's session
-	Newest  int    // above 0: only the newest Newest jobs, newest first (?newest=)
+	Newest  int    // above 0: only the newest Newest jobs, newest first (?newest=). Jobs only: JobsPage reads by cursor and does not send it
 }
 
 // Jobs is GET /v1/jobs.

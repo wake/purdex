@@ -228,8 +228,9 @@ func jobsLs(ctx context.Context, args []string, env Env) int {
 	}
 	limit := defaultLimit
 	if err == nil && flags["limit"] != "" {
-		if _, e := fmt.Sscanf(flags["limit"], "%d", &limit); e != nil || limit < 1 {
-			err = fmt.Errorf("--limit must be a positive number")
+		// ls asks wwd for one more than the limit, and wwd takes at most wire.MaxJobsLimit
+		if _, e := fmt.Sscanf(flags["limit"], "%d", &limit); e != nil || limit < 1 || limit >= wire.MaxJobsLimit {
+			err = fmt.Errorf("--limit must be a number from 1 to %d", wire.MaxJobsLimit-1)
 		}
 	}
 	q := client.JobsQuery{}
@@ -245,7 +246,8 @@ func jobsLs(ctx context.Context, args []string, env Env) int {
 	if flags["all"] == "" {
 		q.Session = env.Session
 	}
-	// One more than the limit, so "and more" is known; a wwd from before ?newest= answers all of them, and the cut below still holds.
+	// One more than the limit, so "and more" is known. A wwd from before ?newest= ignores it and answers every job, as it always did:
+	// the cut below still gives the right list, unless that answer is over the client's cap (#4026, which only the new wwd fixes).
 	q.Newest = limit + 1
 	jobs, err := env.API.Jobs(ctx, q)
 	if err != nil {

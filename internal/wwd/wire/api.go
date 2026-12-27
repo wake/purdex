@@ -363,6 +363,9 @@ func (r PoolHostsResponse) Validate() error {
 	return nil
 }
 
+// MaxJobsLimit bounds ?limit= and ?newest= of GET /v1/jobs: a list is read in pieces, not all at once.
+const MaxJobsLimit = 10000
+
 // JobsListResponse is the answer to GET /v1/jobs. Cursor is the origin's position after the last change the answer carries: sent back as
 // ?after=<cursor> it returns the jobs that changed since, each once, in the state it is in now. It is a decimal string made on the
 // origin (never a time of a worker's) that the client treats as opaque. It is empty only in an answer that is not a cursor read.

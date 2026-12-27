@@ -224,6 +224,10 @@ func TestLsOptions(t *testing.T) {
 	if strings.Count(out, "j_") != 20 || f.query.Newest != 21 {
 		t.Fatalf("the default limit is 20 (asks for 21):\n%s", out)
 	}
+	// the API takes newest up to wire.MaxJobsLimit, and ls asks for one more than its limit
+	if code, _, _ := runJobs(f, "--limit", fmt.Sprint(wire.MaxJobsLimit-1)); code != 0 || f.query.Newest != wire.MaxJobsLimit {
+		t.Fatalf("the largest limit: code %d asks for %d", code, f.query.Newest)
+	}
 	f.jobs = f.jobs[:20]
 	if _, out, _ = runJobs(f); strings.Contains(out, "more") {
 		t.Fatalf("exactly limit jobs: nothing more to say:\n%s", out)
@@ -236,7 +240,7 @@ func TestLsOptions(t *testing.T) {
 }
 
 func TestLsRefusesBadInput(t *testing.T) {
-	for _, args := range [][]string{{"ls", "--state", "bogus"}, {"--limit", "0"}, {"--limit", "x"}, {"--nope"}, {"ls", "extra"}, {"--state"}} {
+	for _, args := range [][]string{{"ls", "--state", "bogus"}, {"--limit", "0"}, {"--limit", "x"}, {"--limit", fmt.Sprint(wire.MaxJobsLimit)}, {"--limit", "9223372036854775807"}, {"--nope"}, {"ls", "extra"}, {"--state"}} {
 		if code, _, errOut := runJobs(&fakeAPI{}, args...); code != ExitUsage || errOut == "" {
 			t.Errorf("%v: code %d err %q", args, code, errOut)
 		}

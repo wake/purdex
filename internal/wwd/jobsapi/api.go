@@ -22,8 +22,8 @@ import (
 const (
 	// maxBody bounds a submission (the biggest part is the argument list).
 	maxBody = 1 << 20
-	// maxLimit bounds ?limit=: a list is read in pieces, not all at once.
-	maxLimit = 10000
+	// maxLimit bounds ?limit= and ?newest=.
+	maxLimit = wire.MaxJobsLimit
 )
 
 // API serves one queue.
