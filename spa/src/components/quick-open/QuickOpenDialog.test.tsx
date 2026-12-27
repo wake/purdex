@@ -263,6 +263,37 @@ describe('QuickOpenDialog content mode', () => {
     expect(fsSearchContent.mock.calls.at(-1)!.slice(2, 4)).toEqual(['Foo', true])
   })
 
+  const optC = { metaKey: true, altKey: true, code: 'KeyC', key: 'ç' }
+
+  it('Alt+Cmd+C toggles match case and the next request carries it', async () => {
+    fsSearchContent.mockResolvedValue(answer([]))
+    openContent()
+    const aa = screen.getByRole('button', { name: 'Match case' })
+    await type('Foo')
+    fireEvent.keyDown(input(), optC)
+    expect(aa.getAttribute('aria-pressed')).toBe('true')
+    await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+    expect(fsSearchContent.mock.calls.at(-1)!.slice(2, 4)).toEqual(['Foo', true])
+    fireEvent.keyDown(input(), optC)
+    expect(aa.getAttribute('aria-pressed')).toBe('false')
+    await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+    expect(fsSearchContent.mock.calls.at(-1)!.slice(2, 4)).toEqual(['Foo', false])
+  })
+
+  it('Alt+Cmd+C does nothing in files mode', () => {
+    fsListFiles.mockResolvedValue(listing(['a.ts']))
+    useQuickOpenStore.getState().open({ ...target, mode: 'files' })
+    render(<QuickOpenDialog />)
+    expect(fireEvent.keyDown(input(), optC)).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Match case' })).toBeNull()
+  })
+
+  it('announces its shortcuts', () => {
+    openContent()
+    expect(screen.getByRole('button', { name: 'Match case' }).getAttribute('aria-keyshortcuts')).toBe('Alt+Meta+C')
+    for (const tab of screen.getAllByRole('tab')) expect(tab.getAttribute('aria-keyshortcuts')).toBe('Tab')
+  })
+
   it('a reopen shows the last results and query without asking again', async () => {
     fsSearchContent.mockResolvedValue(answer([hit('a.ts', 1, 'foo')]))
     const first = openContent()
