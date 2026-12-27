@@ -52,6 +52,25 @@ func TestMemberRelayBoot_ARemoteAwaitingOpOfAnApprovedCardIsNotForwarded(t *test
 	}
 }
 
+// The boot does not read the card: an op left awaiting approval is cancelled even while its card is still open (the
+// retired step that closes the cards failed), so no failed read can leave it counted in relays_active. That card closes later
+// without touching the op (moveOpWithRowIn leaves an op that no longer awaits).
+func TestMemberRelayBoot_AnAwaitingOpOfAStillOpenCardIsCancelledAndTheCardClosesLater(t *testing.T) {
+	f := newFixture(t)
+	op, row := f.awaitingMemberRelay(rid(310), rid(311))
+	f.m.reconcileRelays()
+	if cur := f.op(op.ID); cur.State != team.RelayCancelled || cur.Reason != team.RelayReasonAbandoned {
+		t.Fatalf("op = %+v, want cancelled{abandoned}", cur)
+	}
+	after, won, err := f.m.closeAs(row.ID, Close{State: team.StateTimeout, DecidedAt: f.m.now()})
+	if err != nil || !won || after.State != team.StateTimeout {
+		t.Fatalf("closing the card later: %+v won=%v err=%v", after, won, err)
+	}
+	if cur := f.op(op.ID); cur.State != team.RelayCancelled || cur.Reason != team.RelayReasonAbandoned {
+		t.Fatalf("op after the card closed = %+v, want it untouched", cur)
+	}
+}
+
 // A person clicking approve on an old member_relay card no longer starts the relay.
 func TestMemberRelayCard_AnApproveClickDoesNotRequestTheOp(t *testing.T) {
 	f := newFixture(t)
