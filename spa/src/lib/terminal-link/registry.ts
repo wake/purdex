@@ -1,3 +1,4 @@
+import { useUISettingsStore } from '../../stores/useUISettingsStore'
 import { hoverLink, leaveLink } from './link-hover'
 import type { LinkMatcher, LinkOpener, TerminalLinkRegistry } from './types'
 
@@ -34,7 +35,7 @@ export function createRegistry(): TerminalLinkRegistry {
       return false
     },
     hover(owner, token, anchor) {
-      if (token.type !== 'url') return
+      if (token.type !== 'url' || !useUISettingsStore.getState().linkHoverPreview) return
       hoverLink(owner, token.text, anchor)
     },
     leave(owner) {

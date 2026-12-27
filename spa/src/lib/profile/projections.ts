@@ -56,7 +56,7 @@ export const PROJECTIONS: Record<SectionKind, readonly string[]> = {
     // them are listed EXCEPT `terminalSettingsVersion` (a reconnect bump counter).
     ...settingsPaths('purdex-ui-settings', [
       'terminalRevealDelay', 'terminalRenderer', 'keepAliveCount', 'keepAlivePinned',
-      'linkDetectAbsolute', 'linkDetectTilde', 'linkDetectRelativeSlash', 'linkDetectBareFilename',
+      'linkDetectAbsolute', 'linkDetectTilde', 'linkDetectRelativeSlash', 'linkDetectBareFilename', 'linkHoverPreview',
       'tabIndicatorStyle', 'ccIconVariant', 'codexIconVariant', 'dynamicTabName', 'tabNameTooltipMode',
       'showAgentTitleInStatusBar', 'stripAgentTitleMarker',
       'hostBadgeSidebarEnabled', 'hostBadgeSidebarLineColor', 'hostBadgeSidebarBox', 'hostBadgeSidebarInset',
@@ -152,7 +152,10 @@ export const SECTION_SCHEMA_ORDINAL: Record<SectionKind, number> = {
   //    older-shape payload on a clean local settings section, so nothing local is lost.
   //14: purdex-ui-settings.fleetCellIndicator removed (monitoring tabs W7, MON-12c) — a projection change, so the fingerprint moves by itself (no marker). An ordinal-13 payload still carries
   //    the field: the pull drops it first (applier `upcastLegacySettings`) because the guard refuses an unlisted field, and the field is not applied.
-  settings: 14,
+  //15: purdex-ui-settings.linkHoverPreview (link hover preview PR1b) — a projection change, so the fingerprint moves by itself (no marker).
+  //    An ordinal-14 payload lacks the field: applying it clears the field, and the store's rehydrate (`onRehydrateStorage`) reads a
+  //    missing or non-boolean value as on, the default.
+  settings: 15,
   workspaces: 1,
   // 2: `tmux-session.hostId`, daemon `source.hostId`, `execution.host` are WIRE ids (host-sync-identity). The projection is
   //    unchanged; the fingerprint moves through WIRE_MARKERS.tabs.

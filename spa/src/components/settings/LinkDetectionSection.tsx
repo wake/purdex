@@ -6,6 +6,8 @@ import { ToggleSwitch } from './ToggleSwitch'
 export function LinkDetectionSection() {
   const linkDetectBareFilename = useUISettingsStore((s) => s.linkDetectBareFilename)
   const setLinkDetectBareFilename = useUISettingsStore((s) => s.setLinkDetectBareFilename)
+  const linkHoverPreview = useUISettingsStore((s) => s.linkHoverPreview)
+  const setLinkHoverPreview = useUISettingsStore((s) => s.setLinkHoverPreview)
   const t = useI18nStore((s) => s.t)
 
   return (
@@ -15,6 +17,10 @@ export function LinkDetectionSection() {
 
       <SettingItem label={t('settings.terminal.link_detect.bare.label')} description={t('settings.terminal.link_detect.bare.desc')}>
         <ToggleSwitch label={t('settings.terminal.link_detect.bare.label')} checked={linkDetectBareFilename} onChange={setLinkDetectBareFilename} />
+      </SettingItem>
+
+      <SettingItem label={t('settings.terminal.link_detect.hover.label')}>
+        <ToggleSwitch label={t('settings.terminal.link_detect.hover.label')} checked={linkHoverPreview} onChange={setLinkHoverPreview} />
       </SettingItem>
     </div>
   )

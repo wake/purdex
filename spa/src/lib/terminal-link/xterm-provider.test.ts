@@ -3,6 +3,7 @@ import type { Terminal } from '@xterm/xterm'
 import { createRegistry } from './registry'
 import { createXtermLinkProvider } from './xterm-provider'
 import { getLinkHover, resetLinkHover } from './link-hover'
+import { useUISettingsStore } from '../../stores/useUISettingsStore'
 
 function makeTerm(
   lineText: string,
@@ -153,7 +154,7 @@ describe('createXtermLinkProvider hover', () => {
   }
   const ev = (buttons = 0) => ({ buttons }) as MouseEvent
 
-  beforeEach(() => { vi.useFakeTimers(); resetLinkHover() })
+  beforeEach(() => { vi.useFakeTimers(); resetLinkHover(); useUISettingsStore.setState({ linkHoverPreview: true }) })
   afterEach(() => { resetLinkHover(); vi.useRealTimers() })
 
   it('hover shows the card at 500ms with the computed anchor; leave closes it', () => {
@@ -169,6 +170,13 @@ describe('createXtermLinkProvider hover', () => {
 
   it('does not forward non-url tokens', () => {
     setup({ type: 'file-path' }).link.hover?.(ev(), 'x')
+    vi.advanceTimersByTime(1000)
+    expect(getLinkHover()).toBeNull()
+  })
+
+  it('does not forward when the setting is off', () => {
+    useUISettingsStore.setState({ linkHoverPreview: false })
+    setup().link.hover?.(ev(), 'x')
     vi.advanceTimersByTime(1000)
     expect(getLinkHover()).toBeNull()
   })
