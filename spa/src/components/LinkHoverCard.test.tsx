@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { LinkHoverCard } from './LinkHoverCard'
 import { ConfirmDialog } from './ConfirmDialog'
 import { useUISettingsStore } from '../stores/useUISettingsStore'
+import { resetLinkPreviewCache } from '../lib/link-preview/preview-cache'
 import { hoverLink, leaveLink, getLinkHover, resetLinkHover } from '../lib/terminal-link/link-hover'
 
 const url = 'https://example.com/a/very/long/path?q=1'
@@ -127,5 +128,111 @@ describe('LinkHoverCard', () => {
     act(() => { window.dispatchEvent(new Event('blur')) })
     expect(getLinkHover()).toBeNull()
     expect(screen.queryByTestId('link-hover-card')).toBeNull()
+  })
+})
+
+describe('LinkHoverCard preview content', () => {
+  const urlB = 'https://example.org/b'
+  const anchor = { left: 100, top: 300, bottom: 320 }
+  const fetchLinkPreview = vi.fn()
+  const flush = () => act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve() })
+  const showUrl = (u: string) => act(() => { hoverLink('o', u, anchor); vi.advanceTimersByTime(500) })
+  const saved = window.electronAPI
+
+  beforeEach(() => {
+    vi.useFakeTimers(); resetLinkHover(); resetLinkPreviewCache(); fetchLinkPreview.mockReset()
+    useUISettingsStore.setState({ linkHoverPreview: true })
+    window.electronAPI = { fetchLinkPreview } as never
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60)
+    Object.defineProperty(window, 'innerWidth', { value: 1000, configurable: true })
+    Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true })
+  })
+  afterEach(() => { vi.restoreAllMocks(); resetLinkHover(); resetLinkPreviewCache(); window.electronAPI = saved; vi.useRealTimers() })
+
+  it('asks the bridge only once the card is shown', async () => {
+    fetchLinkPreview.mockResolvedValue({ title: 'T' })
+    render(<LinkHoverCard />)
+    act(() => { hoverLink('o', url, anchor); vi.advanceTimersByTime(499) })
+    await flush()
+    expect(fetchLinkPreview).not.toHaveBeenCalled()
+    act(() => { vi.advanceTimersByTime(1) })
+    await flush()
+    expect(fetchLinkPreview).toHaveBeenCalledTimes(1)
+    expect(fetchLinkPreview).toHaveBeenCalledWith(url)
+  })
+
+  it('shows title, site name and description instead of the url', async () => {
+    fetchLinkPreview.mockResolvedValue({ title: 'Title', siteName: 'Site', description: 'Desc' })
+    render(<LinkHoverCard />)
+    showUrl(url)
+    expect(screen.getByTestId('link-hover-card').textContent).toBe(url)
+    await flush()
+    const card = screen.getByTestId('link-hover-card')
+    expect(card.textContent).toBe('TitleSiteDesc')
+    expect(screen.getByText('Title').className).toMatch(/font-medium.*line-clamp-2|line-clamp-2.*font-medium/)
+    expect(screen.getByText('Site').className).toMatch(/text-text-muted/)
+    expect(screen.getByText('Desc').className).toMatch(/text-text-secondary/)
+    expect(card.className).not.toContain('break-all')
+  })
+
+  it('shows only the url when the page has nothing', async () => {
+    fetchLinkPreview.mockResolvedValue(null)
+    render(<LinkHoverCard />)
+    showUrl(url)
+    await flush()
+    expect(screen.getByTestId('link-hover-card').textContent).toBe(url)
+  })
+
+  it('does not show a result that arrives after the card moved to another url', async () => {
+    let resolveA!: (v: unknown) => void
+    fetchLinkPreview.mockImplementation((u: string) => u === url ? new Promise((r) => { resolveA = r }) : new Promise(() => {}))
+    render(<LinkHoverCard />)
+    showUrl(url)
+    showUrl(urlB)
+    resolveA({ title: 'A title' })
+    await flush()
+    expect(screen.getByTestId('link-hover-card').textContent).toBe(urlB)
+  })
+
+  it('moving from a loaded A to an unloaded B has no A title in the first render', async () => {
+    fetchLinkPreview.mockImplementation((u: string) => u === url ? Promise.resolve({ title: 'A title' }) : new Promise(() => {}))
+    render(<LinkHoverCard />)
+    showUrl(url)
+    await flush()
+    expect(screen.getByTestId('link-hover-card').textContent).toBe('A title')
+    showUrl(urlB)
+    expect(screen.getByTestId('link-hover-card').textContent).toBe(urlB)
+  })
+
+  it('renders markup in a title as text', async () => {
+    fetchLinkPreview.mockResolvedValue({ title: '<b>x</b>' })
+    render(<LinkHoverCard />)
+    showUrl(url)
+    await flush()
+    const card = screen.getByTestId('link-hover-card')
+    expect(card.textContent).toBe('<b>x</b>')
+    expect(card.querySelector('b')).toBeNull()
+  })
+
+  it('does not call the bridge when the switch is off', async () => {
+    useUISettingsStore.setState({ linkHoverPreview: false })
+    render(<LinkHoverCard />)
+    showUrl(url) // hoverLink itself is not gated; the cache is
+    await flush()
+    expect(fetchLinkPreview).not.toHaveBeenCalled()
+    expect(screen.getByTestId('link-hover-card').textContent).toBe(url)
+  })
+
+  it('re-decides above or below when content makes the card taller', async () => {
+    fetchLinkPreview.mockResolvedValue({ title: 'T' })
+    const h = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60)
+    render(<LinkHoverCard />)
+    act(() => { hoverLink('o', url, { left: 100, top: 100, bottom: 120 }); vi.advanceTimersByTime(500) })
+    expect(screen.getByTestId('link-hover-card').style.transform).toContain('-100%')
+    h.mockReturnValue(500) // taller than the 88px above, more room below
+    await flush()
+    const card = screen.getByTestId('link-hover-card')
+    expect(card.style.top).toBe('124px')
+    expect(card.style.transform).not.toContain('-100%')
   })
 })
