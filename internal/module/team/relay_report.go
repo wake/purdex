@@ -180,7 +180,7 @@ func (m *Module) refuseResumed(w http.ResponseWriter, opID string) bool {
 	if !ok {
 		return true
 	}
-	m.writeJSON(w, http.StatusBadRequest, team.APIError{Error: team.ErrBadTransition, Detail: "resumed is not a reason any relay takes", Op: &op})
+	m.writeJSON(w, http.StatusBadRequest, team.APIError{Error: team.ErrBadTransition, Detail: "resumed is only for an idle relay ask", Op: &op})
 	return false
 }
 

@@ -302,7 +302,7 @@ func (m *Module) replayOfBegin(w http.ResponseWriter, req team.RelayBeginRequest
 		return true
 	}
 	if !sameBeginPayload(m, op, req) {
-		m.writeErr(w, http.StatusConflict, team.ErrBadRequest, "request_id reused with a different used_percentage, window, manual, reason or idle_minutes", nil)
+		m.writeErr(w, http.StatusConflict, team.ErrBadRequest, "request_id reused with a different used_percentage, window or manual", nil)
 		return true
 	}
 	m.writeJSON(w, http.StatusCreated, team.RelayBeginResponse{Op: op, RequestID: op.RequestID})

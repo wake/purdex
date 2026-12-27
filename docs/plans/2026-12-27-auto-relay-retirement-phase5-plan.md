@@ -147,7 +147,7 @@ rg -n 'HalfOnTimeout|IdleThreshold' internal/team internal/module/team cmd/pdx
 rg -n 'RelayBeginReasonIdle|RelayReasonResumed|\.IdleMinutes|\.Half\b' internal/module/team --glob '!*_test.go'
 ```
 
-第三條在非測試檔只允許 `pause_unanswered.go:22` 一筆（L5）。
+第三條在非測試檔只允許兩筆：`pause_unanswered.go:22`（L5）與 `relay_report.go` 讀 `RelayReasonResumed` 的那一行（L8）。
 
 ### 7.2 必須還在
 

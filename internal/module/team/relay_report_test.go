@@ -616,7 +616,9 @@ func TestRelayReport_ResumedIsRefusedForEveryOp(t *testing.T) {
 	if code, _, ae := f.report("no-such-op", team.RelayReportRequest{State: team.RelayCancelled, Error: team.RelayReasonResumed}); code != http.StatusNotFound {
 		t.Fatalf("unknown op: %d %+v, want 404", code, ae)
 	}
-	if code, _, ae := f.report(person.Op.ID, team.RelayReportRequest{State: team.RelayFailed, Error: team.RelayReasonResumed}); code != http.StatusBadRequest {
-		t.Fatalf("failed{resumed}: %d %+v, want 400", code, ae)
+	for _, st := range []team.RelayState{team.RelayWriting, team.RelayDone, team.RelayFailed} { // resumed pairs with cancelled only
+		if code, _, ae := f.report(person.Op.ID, team.RelayReportRequest{State: st, Error: team.RelayReasonResumed}); code != http.StatusBadRequest {
+			t.Fatalf("%s{resumed}: %d %+v, want 400", st, code, ae)
+		}
 	}
 }
