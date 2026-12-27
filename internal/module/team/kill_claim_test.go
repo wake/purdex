@@ -40,8 +40,8 @@ func (f *fixture) observeAt(key, target, teamID, sessionID string, out *atSignal
 		out.state = f.killRowState(key)
 		code, m, _, _ := f.release(target)
 		out.releaseCode, out.releaseState = code, m.State
-		_, _, out.relayErr = f.m.store.CreateMemberRelayOp(team.RelayOp{ID: "relay-at-signal", Kind: team.RelayKindMember, HostID: "h:1",
-			SessionID: sessionID, Ref: target, TeamID: teamID, HandoffPath: "/x", CreatedAt: 1, UpdatedAt: 1}, nil)
+		_, out.relayErr = f.m.store.CreateMemberRelayOp(team.RelayOp{ID: "relay-at-signal", Kind: team.RelayKindMember, HostID: "h:1",
+			SessionID: sessionID, Ref: target, TeamID: teamID, HandoffPath: "/x", CreatedAt: 1, UpdatedAt: 1})
 		c2, _, e2, _ := f.killTarget(target)
 		out.secondKillCode, out.secondKillErr = c2, e2.Error
 		out.rowAfterRaces = f.killRowState(key)

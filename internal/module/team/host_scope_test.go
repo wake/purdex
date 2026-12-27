@@ -84,7 +84,7 @@ func TestHostScope_AMemberRelayOfARemoteRowIsRefused(t *testing.T) {
 		t.Fatalf("relay of a remote member = %d %s, want 409 relay_unsupported", code, ae.Error)
 	}
 	// the store's own gate: the op's session is not an active LOCAL member
-	_, _, err := f.m.store.CreateMemberRelayOp(team.RelayOp{ID: "op-x", Kind: team.RelayKindMember, HostID: "h:1", SessionID: "sid-abc12", Ref: remoteRef, TeamID: uid(1), HandoffPath: "/x", CreatedAt: 1, UpdatedAt: 1}, nil)
+	_, err := f.m.store.CreateMemberRelayOp(team.RelayOp{ID: "op-x", Kind: team.RelayKindMember, HostID: "h:1", SessionID: "sid-abc12", Ref: remoteRef, TeamID: uid(1), HandoffPath: "/x", CreatedAt: 1, UpdatedAt: 1})
 	if err == nil {
 		t.Fatal("the store accepted a member relay op for a remote row")
 	}

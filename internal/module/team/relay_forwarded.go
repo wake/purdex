@@ -20,7 +20,7 @@ import (
 // state and never see `forwarded` (relay_forwarded_test.go pins it).
 
 // createRemoteMemberRelay is handleRelayCreate for a remote row, under createMu. M must announce `relay` (and have allowed
-// this host): that is read BEFORE the gate, so nothing is spent for a host that cannot apply the command. The liveness, mod and
+// this host): that is read first, so nothing is written for a host that cannot apply the command. The liveness, mod and
 // process checks are M's.
 func (m *Module) createRemoteMemberRelay(w http.ResponseWriter, req team.RelayCreateRequest, t team.Team, mr memberRow) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
@@ -37,25 +37,15 @@ func (m *Module) createRemoteMemberRelay(w http.ResponseWriter, req team.RelayCr
 	if m.writeRelayOpen(w, mr.SessionID) {
 		return
 	}
-	leadOrigin, lok, lerr := m.origins.ResolveOriginBySession(t.LeadSessionID)
-	if lerr != nil || !lok {
-		m.writeErr(w, http.StatusServiceUnavailable, team.ErrNotReady, "the lead is not in the registry; retry", nil)
-		return
-	}
 	now := m.now()
 	op := team.RelayOp{
 		ID: req.ID, Kind: team.RelayKindMember, HostID: mr.HostID, SessionID: mr.SessionID, Ref: mr.Ref, TeamID: t.ID,
 		State: team.RelayForwarded, PID: mr.PID, PaneID: mr.PaneID, ProcStart: mr.ProcStart, CreatedAt: now, UpdatedAt: now,
 	}
-	var spent bool
-	var held *team.Approval
-	op, _, err := m.store.CreateRemoteMemberRelayOp(op, m.memberRelayGate(leadOrigin, mr, &spent, &held), m.relayEnqueuer(mr.HostID, mr.SpawnOp))
+	op, err := m.store.CreateRemoteMemberRelayOp(op, m.relayEnqueuer(mr.HostID, mr.SpawnOp))
 	switch {
 	case errors.Is(err, ErrMemberNotActive):
 		m.writeErr(w, http.StatusConflict, team.ErrNotYourMember, "member "+mr.Ref+" left the team while the relay was being opened", nil)
-		return
-	case errors.Is(err, errLeadChanged):
-		m.writeErr(w, http.StatusServiceUnavailable, team.ErrNotReady, "the team's lead changed; retry", nil)
 		return
 	case errors.Is(err, ErrRelayOpOpen):
 		if !m.writeRelayOpen(w, mr.SessionID) {
@@ -69,22 +59,14 @@ func (m *Module) createRemoteMemberRelay(w http.ResponseWriter, req team.RelayCr
 		return
 	}
 	m.logf("[team] relay op %s forwarded: member %s (%s) of team %s on %s", op.ID, mr.Ref, mr.SessionID, t.ID, mr.HostID)
-	if spent {
-		m.announceSpend(t.LeadSessionID)
-	}
-	if held != nil { // the pool is spent out: a person decides (RQ-2 §4.1); the approve forwards the op
-		m.holdForQuota(held.ID)
-		m.broadcast("opened", held)
-	} else {
-		m.kickCommands()
-	}
+	m.kickCommands()
 	m.writeJSON(w, http.StatusCreated, team.RelayCreateResponse{Op: op})
 }
 
 // relayEnqueuer builds the closure that queues op's `relay` command in the op's transaction. The team, the lead's tuple and the
 // member's key are read INSIDE that transaction, under its write lock: a lead that moved (or a team renamed) before the
-// transaction is the one the command carries, the one whose pool pays. at is when the command is queued — its created_at, which
-// the member host's age check reads (an op that waited for a card is not 'old').
+// transaction is the one the command carries. at is when the command is queued — its created_at, which
+// the member host's age check reads.
 func (m *Module) relayEnqueuer(hostID, spawnOp string) func(tx *sql.Tx, op team.RelayOp, at int64) error {
 	return func(tx *sql.Tx, op team.RelayOp, at int64) error {
 		t, err := scanTeam(tx.QueryRow(`SELECT `+teamCols+` FROM teams WHERE id = ?`, op.TeamID))

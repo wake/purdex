@@ -12,13 +12,11 @@ import (
 
 // MR-3a-2 (member relay spec §3.4 RQ-2 delta, D9, D11): the held card, the 10 minute expiry with its void, the unpair clean-up.
 
-// heldRemoteRelay opens the lead's relay of the remote member with the pool spent out: the op waits for a card.
+// heldRemoteRelay writes what an older daemon's gate left for the remote member: the op awaiting its card (the pool was spent out).
 func (f *fixture) heldRemoteRelay(opID string) team.RelayOp {
 	f.t.Helper()
-	f.unatt.set(true)
-	f.qrule.set(true, nil)
-	f.setPool("sid-1", 0)
-	return f.relayForwarded(opID)
+	op, _ := f.insertAwaitingMemberRelay(opID, rid(701), team.RelayOp{HostID: "hostM", SessionID: "sid-abc12", Ref: remoteRef, PID: 42})
+	return op
 }
 
 // ---- the held card ----
