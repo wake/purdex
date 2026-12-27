@@ -370,6 +370,7 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
         column={alignedPaneState?.cursorPosition.column ?? 1}
         language={buffer.language}
         eol={buffer.eol}
+        sourceMixedEol={buffer.sourceMixedEol}
         encoding={buffer.encoding}
         readOnly={readOnly}
         isMarkdown={isMarkdown && !readOnly}

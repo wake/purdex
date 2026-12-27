@@ -25,6 +25,7 @@ export function makeEditorBuffer(overrides: Partial<EditorBuffer> = {}): EditorB
     eol: 'lf',
     encoding: 'utf8',
     sourceEol: 'lf',
+    sourceMixedEol: null,
     sourceTrailingNewline: false,
     sourceLeadingBlankLines: 0,
     ...overrides,

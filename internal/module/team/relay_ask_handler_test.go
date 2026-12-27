@@ -40,14 +40,6 @@ func (f *fixture) sendFails(err error) {
 	f.sender.mu.Unlock()
 }
 
-// livenessTick runs one liveness tick of the sweeper and waits for the goroutines it started.
-func (f *fixture) livenessTick() {
-	f.t.Helper()
-	f.m.tickN = livenessEvery - 1
-	f.m.tick()
-	time.Sleep(80 * time.Millisecond)
-}
-
 func TestRelayAskNotice_FormatIsPinned(t *testing.T) {
 	got := fmt.Sprintf(team.RelayAskNoticeFmt, "mlab/work-1", "abc123", "A 線", 71, 5, "abc123", "abc123")
 	want := "[pdx team] member mlab/work-1 [abc123]「A 線」已用 71%，申請接力。\n5 分鐘內請回覆：同意 pdx relay _abc123；不同意 pdx relay _abc123 --deny"
