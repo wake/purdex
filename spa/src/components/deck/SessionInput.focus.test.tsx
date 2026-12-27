@@ -83,6 +83,15 @@ describe('the deck input takes the focus when its tab comes back', () => {
     expect(box().selectionEnd).toBe('half a thought'.length)
   })
 
+  it('a draft that ends with the separator an upload left (#4111, a restored draft too) gets the caret behind it', () => {
+    writeDraft(draftKey(paneId, H, SID), 'look [Image #1] ')
+    render(<TabContent activeTab={sessionTab} allTabs={all} />)
+    settle()
+    expect(document.activeElement).toBe(box())
+    expect(box().value).toBe('look [Image #1] ')
+    expect(box().selectionStart).toBe('look [Image #1] '.length)
+  })
+
   it('the input that mounts after the activation (the conversation was still resolving) gets it then', () => {
     conv = { state: 'resolving' }
     render(<TabContent activeTab={sessionTab} allTabs={all} />)
