@@ -99,7 +99,6 @@ describe('pathological input stays linear', () => {
       const t0 = performance.now()
       const r = extractPreview(html)
       const dt = performance.now() - t0
-      console.info(`[timing] ${name}: ${dt.toFixed(1)} ms`)
       expect(dt).toBeLessThan(200)
       expect(typeof r).toBe('object')
     })
