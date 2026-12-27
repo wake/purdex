@@ -28,17 +28,6 @@ func relayAskFact(id, mk, ask string, pct, expiresInS int) team.TeamFact {
 	return team.TeamFact{ID: id, Kind: team.FactRelayAsk, ToHostID: "h:1", TeamID: uid(1), MK: mk, AskID: ask, UsedPct: pct, Window: 200000, ExpiresInS: expiresInS}
 }
 
-func leadAskFixture(t *testing.T) (*fixture, *fakeHostCaller) {
-	t.Helper()
-	f, fc := factsFixture(t)
-	f.setLeadHost(true)
-	fc.aliases = map[string]string{"lead": "lead:1"}
-	f.m.cmdCaller = fc
-	f.approveLead(uid(1))
-	f.remoteRow("abc12", "lead:1", "mk1", rowActive)
-	return f, fc
-}
-
 // A `relay_ask` fact left in the facts queue by an older daemon is never sent: the pump drops it and the `ended` fact queued
 // behind it still goes. Whether the lead host announces the kind or not.
 
