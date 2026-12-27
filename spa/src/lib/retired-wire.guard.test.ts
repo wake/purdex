@@ -110,8 +110,21 @@ export function hitsIn(text: string): string[] {
   return hits
 }
 
+// Parsing is the slow part, and the fleet check and the detector ask for the same text: each text is parsed once.
+const strippedCache = new Map<string, string>()
+function stripped(text: string): string {
+  let out = strippedCache.get(text)
+  if (out === undefined) strippedCache.set(text, (out = stripComments(text)))
+  return out
+}
+
 /** The names of what read the fleet store and its views. Looked for in every file under src, tests included (comments stripped). */
 const FLEET_READERS = /\b(useFleetStore|useFleetHostViews|readFleetView|useFleetConfigStore)\b/
+
+/** Whether the code (comments stripped) names a reader. Comment stripping only blanks characters, so a name absent from the raw text is absent from the stripped text too: the raw match comes first and spares the parse. */
+export function namesFleetReader(text: string): boolean {
+  return FLEET_READERS.test(text) && FLEET_READERS.test(stripped(text))
+}
 
 /**
  * The relative module specifiers of `file` that resolve into `lib/fleet`: any relative string literal (`from`, `import()`, `require`, `vi.mock`, `vi.importActual`…), resolved against the file's own directory,
@@ -121,7 +134,7 @@ export function fleetImportsIn(file: string, text: string, src: string): string[
   if (!text.includes('fleet')) return []
   const root = join(src, 'lib', 'fleet')
   const out: string[] = []
-  for (const m of stripComments(text).matchAll(/['"`](\.{1,2}\/[^'"`]*)['"`]/g)) {
+  for (const m of stripped(text).matchAll(/['"`](\.{1,2}\/[^'"`]*)['"`]/g)) {
     const target = join(dirname(file), m[1])
     if (target === root || target.startsWith(root + '/')) out.push(m[1])
   }
@@ -143,14 +156,26 @@ export function retiredWatchRoutesIn(text: string): string[] {
   return out
 }
 
-function sources(dir: string, withTests = false, out: string[] = []): string[] {
-  for (const name of readdirSync(dir) as string[]) {
-    if (name === 'node_modules') continue
-    const full = join(dir, name)
-    if (statSync(full).isDirectory()) sources(full, withTests, out)
-    else if (/\.(ts|tsx)$/.test(name) && (withTests || !/\.test\.(ts|tsx)$/.test(name))) out.push(full)
+type Source = { rel: string; text: string; isTest: boolean; full: string }
+let sourceFiles: Source[] | undefined
+
+/** Every ts / tsx file under src (SELF left out), found and read once for all the scans below. */
+function allSources(): Source[] {
+  if (sourceFiles) return sourceFiles
+  const out: Source[] = []
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir) as string[]) {
+      if (name === 'node_modules') continue
+      const full = join(dir, name)
+      if (statSync(full).isDirectory()) walk(full)
+      else if (/\.(ts|tsx)$/.test(name)) {
+        const rel = relative(SRC, full)
+        if (rel !== SELF) out.push({ rel, full, text: readFileSync(full, 'utf8') as string, isTest: /\.test\.(ts|tsx)$/.test(name) })
+      }
+    }
   }
-  return out
+  walk(SRC)
+  return (sourceFiles = out)
 }
 
 describe('the retired wire stays retired', () => {
@@ -165,33 +190,22 @@ describe('the retired wire stays retired', () => {
   // The whole of src, tests too: a test that imports or names what is gone would be the first step of bringing it back.
   it('nothing under src imports lib/fleet or names a reader of the fleet store', () => {
     const hits: string[] = []
-    for (const file of sources(SRC, true)) {
-      const rel = relative(SRC, file)
-      if (rel === SELF) continue
-      const text = readFileSync(file, 'utf8')
-      for (const spec of fleetImportsIn(file, text, SRC)) hits.push(`${rel}: imports ${spec}`)
-      if (FLEET_READERS.test(stripComments(text))) hits.push(`${rel}: names a fleet reader`)
+    for (const { rel, full, text } of allSources()) {
+      for (const spec of fleetImportsIn(full, text, SRC)) hits.push(`${rel}: imports ${spec}`)
+      if (namesFleetReader(text)) hits.push(`${rel}: names a fleet reader`)
     }
     expect(hits).toEqual([])
   }, 60_000)
 
   it('no source file names a retired route, capability or identifier', () => {
     const hits: string[] = []
-    for (const file of sources(SRC)) {
-      const rel = relative(SRC, file)
-      if (rel === SELF) continue
-      for (const h of hitsIn(readFileSync(file, 'utf8'))) hits.push(`${rel}: ${h}`)
-    }
+    for (const { rel, text, isTest } of allSources()) if (!isTest) for (const h of hitsIn(text)) hits.push(`${rel}: ${h}`)
     expect(hits).toEqual([])
   }, 30_000)
 
   it('the only /api/watch/ routes in code are the status, the wake and the start', () => {
     const hits: string[] = []
-    for (const file of sources(SRC)) {
-      const rel = relative(SRC, file)
-      if (rel === SELF) continue
-      for (const h of retiredWatchRoutesIn(readFileSync(file, 'utf8'))) hits.push(`${rel}: ${h}`)
-    }
+    for (const { rel, text, isTest } of allSources()) if (!isTest) for (const h of retiredWatchRoutesIn(text)) hits.push(`${rel}: ${h}`)
     expect(hits).toEqual([])
   }, 30_000)
 
@@ -256,5 +270,16 @@ describe('the retired wire stays retired', () => {
     expect(hitsIn('const x = { /* fetchGateDecisions */ }')).toEqual([])
     expect(hitsIn('function f() { // fetchGateDecisions\n}')).toEqual([])
     expect(hitsIn('const a = [/* selectGateDecisionsV1 */]; f(/* parseGateDecisions */)')).toEqual([])
+    // the prefilter on the raw text agrees with matching the comment-stripped text
+    const reader = (text: string, want: boolean) => { expect(namesFleetReader(text), text).toBe(want); expect(FLEET_READERS.test(stripComments(text)), text).toBe(want) }
+    reader('const s = useFleetStore.getState()', true)
+    reader('// useFleetStore\nconst a = 1', false)
+    reader('/* useFleetStore */ const a = 1', false)
+    reader('/*x*/useFleetStore/*y*/', true)
+    reader('const a = <div>/* useFleetStore */</div>', true)
+    reader('const a = <div>{/* useFleetStore */}</div>', false)
+    reader('const a = `useFleetStore`', true)
+    reader('const a = `${useFleetStore}`', true)
+    reader('const a = `${/* useFleetStore */ x}`', false)
   })
 })
