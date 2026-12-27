@@ -441,8 +441,45 @@ func TestListNewest(t *testing.T) {
 	got := decode[wire.JobsListResponse](t, w)
 	assert.Equal(t, []string{made[3], made[2]}, jobIDs(got.Jobs))
 	assert.Empty(t, got.Cursor, "newest is not a sync position")
+	assert.False(t, got.More, "everything asked for is in it")
 
 	for _, q := range []string{"newest=0", "newest=abc", "newest=10001", "newest=2&after=0", "newest=2&limit=5"} {
 		assert.Equal(t, 400, call(r.local, "GET", "/v1/jobs?"+q, nil).Code, q)
 	}
+}
+
+// A job can carry about 1 MiB of arguments and the client reads at most 8 MiB: the newest jobs that fit the budget are answered, and
+// More says the rest were left out (#4026).
+func TestListNewestStaysUnderTheSizeBudget(t *testing.T) {
+	r := newRig(t)
+	big := strings.Repeat("a", 900<<10)
+	var made []string
+	for i := 0; i < 10; i++ { // 9 MiB of jobs: over what the client reads
+		made = append(made, r.submit(t, func(s *wire.JobSubmission) { s.SupersedeKey = ""; s.Args = []string{big} }))
+	}
+	w := call(r.local, "GET", "/v1/jobs?newest=10", nil)
+	require.Equal(t, 200, w.Code)
+	require.Less(t, w.Body.Len(), 8<<20, "over what the client reads")
+	got := decode[wire.JobsListResponse](t, w)
+	require.True(t, got.More)
+	require.NotEmpty(t, got.Jobs)
+	require.Less(t, len(got.Jobs), 10)
+	for i, j := range got.Jobs {
+		assert.Equal(t, made[9-i], j.ID, "the newest ones, newest first")
+	}
+
+	small := []wire.Job{{ID: "j_1"}, {ID: "j_2"}, {ID: "j_3"}}
+	one, _ := json.Marshal(small[0])
+	kept, more := fitNewest(small, 2*len(one)+2)
+	assert.Equal(t, []string{"j_1", "j_2"}, jobIDs(kept))
+	assert.True(t, more)
+	kept, more = fitNewest(small, 1<<20)
+	assert.Len(t, kept, 3)
+	assert.False(t, more)
+	kept, more = fitNewest(small, 1)
+	assert.Equal(t, []string{"j_1"}, jobIDs(kept), "never an empty answer: the newest job alone")
+	assert.True(t, more)
+	kept, more = fitNewest(small[:1], 1)
+	assert.Len(t, kept, 1)
+	assert.False(t, more, "nothing was left out")
 }

@@ -103,8 +103,8 @@ type JobsQuery struct {
 	Newest  int    // above 0: only the newest Newest jobs, newest first (?newest=). Jobs only: JobsPage reads by cursor and does not send it
 }
 
-// Jobs is GET /v1/jobs.
-func (c *Client) Jobs(ctx context.Context, f JobsQuery) ([]wire.Job, error) {
+// Jobs is GET /v1/jobs: the whole answer, since More of a Newest read is part of it.
+func (c *Client) Jobs(ctx context.Context, f JobsQuery) (wire.JobsListResponse, error) {
 	q := url.Values{}
 	if f.State != "" {
 		q.Set("state", string(f.State))
@@ -115,8 +115,7 @@ func (c *Client) Jobs(ctx context.Context, f JobsQuery) ([]wire.Job, error) {
 	if f.Newest > 0 {
 		q.Set("newest", strconv.Itoa(f.Newest))
 	}
-	r, err := call[wire.JobsListResponse](ctx, c, http.MethodGet, "/v1/jobs", q, nil)
-	return r.Jobs, err
+	return call[wire.JobsListResponse](ctx, c, http.MethodGet, "/v1/jobs", q, nil)
 }
 
 // JobsAfter is GET /v1/jobs?after=<cursor>: the jobs that changed after the cursor (oldest change first, each once, in the state it is

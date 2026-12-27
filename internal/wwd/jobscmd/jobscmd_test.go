@@ -51,6 +51,7 @@ type fakeAPI struct {
 	err           error // returned by every call when set (wwd unreachable)
 	// bigWithoutNewest: Jobs answers as today's wwd does to a list with no ?newest=: the whole table, over the client's limit (#4026)
 	bigWithoutNewest bool
+	more             bool // wwd left jobs out of a ?newest= answer to keep it small
 }
 
 func (f *fakeAPI) Usage(_ context.Context, q client.UsageQuery) (wire.UsageResponse, error) {
@@ -60,12 +61,12 @@ func (f *fakeAPI) Usage(_ context.Context, q client.UsageQuery) (wire.UsageRespo
 
 func (f *fakeAPI) Info(context.Context) (wire.Info, error) { return f.info, f.err }
 func (f *fakeAPI) Pool(context.Context) (wire.Pool, error) { return f.pool, f.err }
-func (f *fakeAPI) Jobs(_ context.Context, q client.JobsQuery) ([]wire.Job, error) {
+func (f *fakeAPI) Jobs(_ context.Context, q client.JobsQuery) (wire.JobsListResponse, error) {
 	f.query = q
 	if f.bigWithoutNewest && q.Newest == 0 {
-		return nil, fmt.Errorf("%w: the answer is over 8 bytes: %w", client.ErrBadResponse, client.ErrTooLarge)
+		return wire.JobsListResponse{}, fmt.Errorf("%w: the answer is over 8 bytes: %w", client.ErrBadResponse, client.ErrTooLarge)
 	}
-	return append([]wire.Job(nil), f.jobs...), f.err
+	return wire.JobsListResponse{Jobs: append([]wire.Job(nil), f.jobs...), More: f.more}, f.err
 }
 func (f *fakeAPI) Job(_ context.Context, id string) (wire.Job, error) {
 	if f.jobErr != nil || f.err != nil {
@@ -236,6 +237,24 @@ func TestLsOptions(t *testing.T) {
 	var got []wire.Job
 	if err := json.Unmarshal([]byte(out), &got); err != nil || len(got) != 2 {
 		t.Fatalf("json %q: %v", out, err)
+	}
+}
+
+// wwd answers fewer than asked when the newest jobs are too big for one answer: ls says so, and not as a matter of --limit (#4026).
+func TestLsSaysWhenWWDLeftJobsOut(t *testing.T) {
+	f := &fakeAPI{more: true, jobs: []wire.Job{job("j_a", wire.StateQueued, 1), job("j_b", wire.StateQueued, 2)}}
+	code, out, _ := runJobs(f, "ls")
+	if code != 0 || strings.Count(out, "j_") != 2 || !strings.Contains(out, "… and more (too big for one answer") || strings.Contains(out, "(--limit)") {
+		t.Fatalf("code %d:\n%s", code, out)
+	}
+	code, out, errOut := runJobs(f, "ls", "--json")
+	var got []wire.Job
+	if err := json.Unmarshal([]byte(out), &got); code != 0 || err != nil || len(got) != 2 || !strings.Contains(errOut, "too big for one answer") {
+		t.Fatalf("code %d json %q err %q: %v", code, out, errOut, err)
+	}
+	f.more = false
+	if _, out, errOut = runJobs(f, "ls", "--json"); errOut != "" || strings.Contains(out, "more") {
+		t.Fatalf("nothing left out: out %q err %q", out, errOut)
 	}
 }
 

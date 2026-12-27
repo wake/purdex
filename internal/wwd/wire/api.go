@@ -373,10 +373,13 @@ const MaxJobsLimit = 10000
 // Epoch names the database the cursor belongs to: it is made when the queue's tables are created and never changes after, so a wwd.db
 // that was removed and made again has another one. A client keeps it with its cursor, and a cursor kept under a different epoch means
 // nothing here: it starts again from "0". It is empty only from a server that predates it.
+//
+// More is set in a ?newest= answer only: jobs that were asked for are not in it, left out to keep the answer small enough to read.
 type JobsListResponse struct {
 	Jobs   []Job  `json:"jobs"`
 	Cursor string `json:"cursor"`
 	Epoch  string `json:"epoch"`
+	More   bool   `json:"more,omitempty"`
 }
 
 var cursorRe = regexp.MustCompile(`^[0-9]{1,18}$`)

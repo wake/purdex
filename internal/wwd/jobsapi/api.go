@@ -24,6 +24,9 @@ const (
 	maxBody = 1 << 20
 	// maxLimit bounds ?limit= and ?newest=.
 	maxLimit = wire.MaxJobsLimit
+	// newestBudget bounds the jobs of a ?newest= answer, in encoded bytes. A count alone does not: one job can carry a submission and a
+	// result of maxBody each, and the client stops reading at 8 MiB (client.maxBody).
+	newestBudget = 6 << 20
 )
 
 // API serves one queue.
@@ -130,6 +133,19 @@ func (a *API) Submit() http.HandlerFunc {
 	}
 }
 
+// fitNewest keeps the leading jobs whose encoding fits budget, and reports whether any were left out. The first job always stays: an
+// empty answer would hide it, and a job too big to read alone is as unreadable from GET /v1/jobs/{id}.
+func fitNewest(jobs []wire.Job, budget int) ([]wire.Job, bool) {
+	size := 0
+	for i, j := range jobs {
+		b, _ := json.Marshal(j) // as writeJSON encodes it
+		if size += len(b) + 1; size > budget && i > 0 {
+			return jobs[:i], true
+		}
+	}
+	return jobs, false
+}
+
 // List is GET /v1/jobs with ?state=, ?submitter.session=, ?after=<cursor> and ?limit=. The answer always has the origin's cursor: the
 // number of the last change in it, or the one asked with when there is nothing new. ?newest=<n> instead answers the newest n jobs, newest
 // first, with no cursor, and is refused together with after or limit. Jobs come oldest change first, each once, in the
@@ -169,7 +185,8 @@ func (a *API) List(peer bool) http.HandlerFunc {
 				fail(w, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, wire.JobsListResponse{Jobs: jobs, Epoch: epoch})
+			jobs, more := fitNewest(jobs, newestBudget)
+			writeJSON(w, http.StatusOK, wire.JobsListResponse{Jobs: jobs, Epoch: epoch, More: more})
 			return
 		}
 		if s := q.Get("limit"); s != "" {
