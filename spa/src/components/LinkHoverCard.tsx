@@ -16,6 +16,7 @@ export function LinkHoverCard() {
   const [height, setHeight] = useState(0)
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set()) // srcs whose <img> errored (the cache only lets data URLs through)
   const [, setLoaded] = useState(0) // a load finished: draw again (the preview itself is read from the cache at render)
+  const [decoded, setDecoded] = useState(0) // an <img> finished decoding: its height is known only now, so measure again
 
   useEffect(() => {
     window.addEventListener('blur', dismissAllLinks)
@@ -33,11 +34,11 @@ export function LinkHoverCard() {
   const preview = url ? peekLinkPreview(url) : undefined
   useLayoutEffect(() => {
     if (state && ref.current) setHeight(ref.current.scrollHeight) // scrollHeight: maxHeight below caps offsetHeight
-  }, [state, preview, failed])
+  }, [state, preview, failed, decoded])
 
   if (!state) return null
   const img = (src: string | undefined, className: string) => src && !failed.has(src)
-    ? <img src={src} alt="" draggable={false} className={className} onError={() => setFailed((f) => new Set(f).add(src))} />
+    ? <img src={src} alt="" draggable={false} className={className} onLoad={() => setDecoded((n) => n + 1)} onError={() => setFailed((f) => new Set(f).add(src))} />
     : null
   const { anchor } = state
   const shown = preview && (preview.title || preview.siteName || preview.description) ? preview : undefined

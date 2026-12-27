@@ -282,4 +282,18 @@ describe('LinkHoverCard preview content', () => {
     expect(card.style.top).toBe('124px')
     expect(card.style.transform).not.toContain('-100%')
   })
+
+  it('re-decides above or below when a thumbnail finishes loading', async () => {
+    fetchLinkPreview.mockResolvedValue({ title: 'T', image: IMG })
+    const h = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60)
+    render(<LinkHoverCard />)
+    act(() => { hoverLink('o', url, { left: 100, top: 100, bottom: 120 }); vi.advanceTimersByTime(500) })
+    await flush()
+    const card = screen.getByTestId('link-hover-card')
+    expect(card.style.transform).toContain('-100%') // drawn, the image not decoded yet
+    h.mockReturnValue(500) // the decoded thumbnail makes it taller than the 88px above
+    act(() => { fireEvent.load(card.querySelector('img')!) })
+    expect(card.style.top).toBe('124px')
+    expect(card.style.transform).not.toContain('-100%')
+  })
 })
