@@ -111,29 +111,34 @@ describe('failures', () => {
 })
 
 describe('isSpaMainFrame', () => {
-  const main = { id: 'main' }
-  const win = { id: 'win' }
-  const mk = (over: Record<string, unknown> = {}) => ({
-    sender: { isDestroyed: () => false, mainFrame: main, ...over },
-    senderFrame: main as unknown,
-  })
-  const of = (w: unknown) => () => w
+  const mkSender = (over: Record<string, unknown> = {}) => {
+    const mainFrame = { id: 'main' }
+    return { isDestroyed: () => false, mainFrame, ...over }
+  }
+  const ev = (sender: { mainFrame: unknown; isDestroyed(): boolean }, frame: unknown = sender.mainFrame) => ({ sender, senderFrame: frame })
   it('accepts the main frame of a listed window', () => {
-    expect(isSpaMainFrame(mk(), [win], of(win))).toBe(true)
+    const wc = mkSender()
+    expect(isSpaMainFrame(ev(wc), [{ webContents: wc }])).toBe(true)
   })
   it('accepts either of two windows', () => {
-    const w2 = { id: 'w2' }, m2 = { id: 'm2' }
-    const e2 = { sender: { isDestroyed: () => false, mainFrame: m2 }, senderFrame: m2 }
-    const windowOf = (wc: unknown) => (wc === e2.sender ? w2 : win)
-    expect(isSpaMainFrame(mk(), [win, w2], windowOf)).toBe(true)
-    expect(isSpaMainFrame(e2, [win, w2], windowOf)).toBe(true)
+    const a = mkSender(), b = mkSender()
+    expect(isSpaMainFrame(ev(a), [{ webContents: a }, { webContents: b }])).toBe(true)
+    expect(isSpaMainFrame(ev(b), [{ webContents: a }, { webContents: b }])).toBe(true)
   })
-  it('rejects a subframe, a null frame, an unlisted or null window, a destroyed or throwing sender', () => {
-    expect(isSpaMainFrame({ ...mk(), senderFrame: {} }, [win], of(win))).toBe(false)
-    expect(isSpaMainFrame({ ...mk(), senderFrame: null }, [win], of(win))).toBe(false)
-    expect(isSpaMainFrame(mk(), [win], of({}))).toBe(false)
-    expect(isSpaMainFrame(mk(), [win], of(null))).toBe(false)
-    expect(isSpaMainFrame(mk({ isDestroyed: () => true }), [win], of(win))).toBe(false)
-    expect(isSpaMainFrame(mk({ isDestroyed: () => { throw new Error('x') } }), [win], of(win))).toBe(false)
+  it('rejects a view hosted in a listed window: its webContents is not the window\'s own', () => {
+    // An embedded browser's WebContentsView sits on the SPA window, and its frame is its own main frame.
+    const own = mkSender(), view = mkSender()
+    expect(isSpaMainFrame(ev(view), [{ webContents: own }])).toBe(false)
+  })
+  it('rejects a subframe, a null frame, an unlisted sender, a destroyed or throwing sender', () => {
+    const wc = mkSender()
+    const listed = [{ webContents: wc }]
+    expect(isSpaMainFrame(ev(wc, {}), listed)).toBe(false)
+    expect(isSpaMainFrame(ev(wc, null), listed)).toBe(false)
+    expect(isSpaMainFrame(ev(wc), [])).toBe(false)
+    const dead = mkSender({ isDestroyed: () => true })
+    expect(isSpaMainFrame(ev(dead), [{ webContents: dead }])).toBe(false)
+    const bad = mkSender({ isDestroyed: () => { throw new Error('x') } })
+    expect(isSpaMainFrame(ev(bad), [{ webContents: bad }])).toBe(false)
   })
 })

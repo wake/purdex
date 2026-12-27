@@ -108,11 +108,16 @@ function decodeEntities(s: string): string {
 // zero-width, BOM, soft hyphen, tags) and every other default-ignorable code point (variation selectors, grapheme
 // joiner, Hangul fillers) draw nothing and are removed, so what a title shows is exactly what it is.
 const SPACE_LIKE = /[\p{Cc}\p{Zl}\p{Zp}]/gu
-const INVISIBLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
+const INVISIBLE = /[\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/gu  // Cs: a lone surrogate, e.g. where RAW_FIELD_LIMIT cut a pair
+
+// A field keeps at most 300 code points, so a value of up to 1 MB is cut before any work on it. 8 KB covers 300 code
+// points written as entities (`&#x1F600;` is 10 characters) with room to spare; a value padded past that with
+// whitespace or invisible characters loses its tail, which only the page's own author can cause.
+const RAW_FIELD_LIMIT = 8 * 1024
 
 function clean(raw: string | undefined, max: number): string | undefined {
   if (raw === undefined) return undefined
-  let t = decodeEntities(raw).replace(SPACE_LIKE, ' ').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim()
+  let t = decodeEntities(raw.slice(0, RAW_FIELD_LIMIT)).replace(SPACE_LIKE, ' ').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim()
   if (t.length > max) t = Array.from(t).slice(0, max).join('')
   return t === '' ? undefined : t
 }

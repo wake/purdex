@@ -57,11 +57,16 @@ export function createLinkPreviewService(deps: LinkPreviewServiceDeps) {
 
 export interface SenderLike { sender: { isDestroyed(): boolean; mainFrame: unknown }; senderFrame: unknown }
 
-export function isSpaMainFrame(event: SenderLike, spaWindows: readonly unknown[], windowOf: (wc: SenderLike['sender']) => unknown): boolean {
+/**
+ * True only for the main frame of a SPA window's own webContents. The sender is compared with each window's webContents
+ * itself, not looked up through BrowserWindow.fromWebContents: a WebContentsView (the embedded browser) hosted on a SPA
+ * window would resolve to that window, and its frame is its own main frame.
+ */
+export function isSpaMainFrame(event: SenderLike, spaWindows: readonly { webContents: unknown }[]): boolean {
   try {
     if (event.sender.isDestroyed()) return false
     if (event.senderFrame == null || event.senderFrame !== event.sender.mainFrame) return false
-    return spaWindows.includes(windowOf(event.sender))
+    return spaWindows.some((w) => w.webContents === event.sender)
   } catch {
     return false
   }

@@ -78,6 +78,11 @@ describe('scope', () => {
     expect(extractPreview(`<html><head><script>${'x'.repeat(300 * 1024)}</script>${late}`)).toEqual({})
     expect(extractPreview(`<html><head><script>x</script>${late}`).title).toBe('late')
   })
+  it('a value is cut at 8 KB before cleaning, and a pair split by the cut leaves no lone surrogate', () => {
+    const long = ' '.repeat(8 * 1024 - 1) + '\u{1F600}tail'
+    expect(extractPreview(page(`<meta property="og:title" content="${long}">`))).toEqual({})
+    expect(extractPreview(page(`<meta property="og:title" content="${'a'.repeat(10_000)}">`)).title).toBe('a'.repeat(200))
+  })
   it('title without end is no title', () => {
     expect(extractPreview(`<head><title>abc`)).toEqual({})
   })
