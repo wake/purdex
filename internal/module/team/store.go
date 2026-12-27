@@ -104,7 +104,7 @@ type Store struct {
 	afterRelayCommandEnqueue func() error
 	// afterAskAccept, when set, fails CreateMemberRelayOp right after the open ask was marked accepted, before the commit (tests).
 	afterAskAccept func(tx *sql.Tx) error
-	// afterAskDeny, when set, fails ReleaseDeniedAsk after the ask closed and before the other causes are released (tests).
+	// afterAskDeny, when set, fails releaseCard after the card's deny and before the other causes are released (tests).
 	afterAskDeny func() error
 	// beforeMemberOpMove, when set, runs in a member_relay row's transaction after the row's close and before its op's
 	// move; an error fails (and rolls back) the whole close (tests: fault injection). nil in production.
@@ -598,8 +598,8 @@ type Close struct {
 	// sweeper's timeout or abandonment, in the same statement. A click
 	// leaves it 0 and runs today's SQL.
 	UnexpiredAt int64
-	// Reason is the code a request cancelled with a reason carries (close_reason): an adopt request cancelled at approve (ErrAdopt*), and
-	// the member-relay card an idle half closed ("half", closeRequestOfReportedOp); empty for every other close.
+	// Reason is the code a request cancelled with a reason carries (close_reason): an adopt request cancelled at approve (ErrAdopt*);
+	// empty for every other close.
 	Reason string
 	// Forward, set by approveMemberRelay for a remote member's op, queues the `relay` command in the approve's transaction.
 	Forward func(tx *sql.Tx, op team.RelayOp, at int64) error

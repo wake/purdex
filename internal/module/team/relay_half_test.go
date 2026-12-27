@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/wake/purdex/internal/module/hostconfig"
 	"github.com/wake/purdex/internal/team"
 )
 
@@ -50,12 +49,6 @@ func TestRelayFreshHalf_TableExists(t *testing.T) {
 
 // ---- T29: begin half, idle in unattended, the idle card's life, the switch-on split ----
 
-func halfBeginReq(sid string, half bool) team.RelayBeginRequest {
-	r := beginReq(sid)
-	r.Reason, r.IdleMinutes, r.Half = team.RelayBeginReasonIdle, 40, half
-	return r
-}
-
 func (f *fixture) beginRaw2(r team.RelayBeginRequest) (int, team.RelayBeginResponse, []byte) {
 	f.t.Helper()
 	code, body := f.do(http.MethodPost, "/api/relay/begin", r)
@@ -68,125 +61,19 @@ func (f *fixture) beginRaw2(r team.RelayBeginRequest) (int, team.RelayBeginRespo
 	return code, out, body
 }
 
-// A half begin is claimed at once, mode half, approved by the daemon's own client, and spends nothing - even with no quota left.
-// Mutation gates: spend on a half (Auto) → the quota drops / the begin is paused (red); leave the mode ” → red.
-func TestHalfBegin_ClaimedAtOnceNothingSpent(t *testing.T) {
-	f := newFixture(t)
-	f.quotaWorld()
-	f.setQuota("sid-1", 0)
-	code, resp, body := f.beginRaw2(halfBeginReq("sid-1", true))
-	if code != http.StatusCreated {
-		t.Fatalf("half begin: %d %s", code, body)
-	}
-	if resp.Op.State != team.RelayClaimed || resp.Op.Mode != team.RelayModeHalf {
-		t.Fatalf("op = %+v, want claimed, mode half", resp.Op)
-	}
-	row := f.row(resp.RequestID)
-	if row.State != team.StateApproved || row.DecidedBy == nil || row.DecidedBy.Kind != "daemon" || row.DecidedBy.Label != "閒置寫接力檔" {
-		t.Fatalf("row = %s by %+v, want approved by the daemon's half client", row.State, row.DecidedBy)
-	}
-	if f.selfLeft("sid-1") != 0 || len(f.pauses()) != 0 {
-		t.Fatalf("self_left %d, pauses %+v: a half spends nothing and pauses nobody", f.selfLeft("sid-1"), f.pauses())
-	}
-}
-
-func TestHalfBegin_OnlyWithReasonIdle(t *testing.T) {
-	f := newFixture(t)
-	r := beginReq("sid-1")
-	r.Half = true
-	if code, _, body := f.beginRaw2(r); code != http.StatusBadRequest {
-		t.Fatalf("half without idle: %d %s, want 400", code, body)
-	}
-}
-
-// The switch refusals still apply to a half. Mutation gate: skip them for a half → the off host opens one (red).
-func TestHalfBegin_TheSwitchRefusalsApply(t *testing.T) {
-	f := newFixture(t)
-	f.switches.set(hostconfig.RelaySwitches{SelfSolo: false, SelfLead: true, MemberAuto: true})
-	code, _, body := f.beginRaw2(halfBeginReq("sid-1", true))
-	if code != http.StatusConflict || !strings.Contains(string(body), team.ErrSelfRelayOff) {
-		t.Fatalf("half on an off host: %d %s, want 409 self_relay_off", code, body)
-	}
-}
-
-// Unattended + idle: a mod that speaks the half (protocol ≥ 8) gets a half; an older one gets today's approval. Mutation gates: ignore the
-// version → mod 7 gets a half (red); never half → mod 8 spends and is approved (red).
-func TestIdleBegin_UnattendedSplitsOnTheModVersion(t *testing.T) {
-	for _, tc := range []struct {
-		ver      string
-		wantMode string
-		wantLeft int
-	}{{"8", team.RelayModeHalf, 2}, {"7", "", 1}} {
-		f := newFixture(t)
-		f.quotaWorld()
-		f.setQuota("sid-1", 2)
-		f.modHello("sid-1", tc.ver)
-		code, resp, body := f.beginRaw2(halfBeginReq("sid-1", false))
-		if code != http.StatusCreated || resp.Op.State != team.RelayClaimed || resp.Op.Mode != tc.wantMode {
-			t.Fatalf("mod %s: %d %s, want claimed with mode %q", tc.ver, code, body, tc.wantMode)
-		}
-		if got := f.selfLeft("sid-1"); got != tc.wantLeft {
-			t.Fatalf("mod %s: self_left %d, want %d", tc.ver, got, tc.wantLeft)
-		}
-	}
-}
-
-// An idle card (the switch off) lives five minutes, a threshold card ten. Mutation gate: the same deadline for both → red.
-func TestIdleCard_FiveMinutes(t *testing.T) {
-	f := newFixture(t)
-	_, resp, _ := f.beginRaw2(halfBeginReq("sid-1", false))
-	if row := f.row(resp.RequestID); row.DeadlineAt-row.CreatedAt != team.SelfRelayIdleDeadlineS*1000 {
-		t.Fatalf("idle card life = %d ms, want %d", row.DeadlineAt-row.CreatedAt, team.SelfRelayIdleDeadlineS*1000)
-	}
-	f2 := newFixture(t)
-	_, resp2, _ := f2.beginRaw2(beginReq("sid-1"))
-	if row := f2.row(resp2.RequestID); row.DeadlineAt-row.CreatedAt != team.SelfRelayDeadlineS*1000 {
-		t.Fatalf("threshold card life = %d ms, want %d", row.DeadlineAt-row.CreatedAt, team.SelfRelayDeadlineS*1000)
-	}
-}
-
-// The switch goes on with an idle card open: a mod ≥ 8 runs the half itself (the card times out, close_reason unattended); an older mod's
-// card is approved as today. Mutation gates: approve both → the mod 8 case is red; time both out → the mod 7 case is red.
-func TestIdleCard_SwitchOnSplitsOnTheModVersion(t *testing.T) {
-	for _, tc := range []struct {
-		ver  string
-		want team.State
-	}{{"8", team.StateTimeout}, {"7", team.StateApproved}} {
-		f := newFixture(t)
-		f.qrule.set(false, nil)
-		f.modHello("sid-1", tc.ver)
-		_, resp, _ := f.beginRaw2(halfBeginReq("sid-1", false)) // the switch is off: a card
-		if st := f.row(resp.RequestID).State; st != team.StateOpen {
-			t.Fatalf("mod %s: card = %s, want open", tc.ver, st)
-		}
-		f.switchTo(true)
-		row := f.row(resp.RequestID)
-		if row.State != tc.want {
-			t.Fatalf("mod %s: card = %s after switch-on, want %s", tc.ver, row.State, tc.want)
-		}
-		if tc.want == team.StateTimeout {
-			var reason string
-			_ = f.m.store.db.QueryRow(`SELECT close_reason FROM approval_requests WHERE id = ?`, resp.RequestID).Scan(&reason)
-			if reason != "unattended" {
-				t.Fatalf("close_reason = %q, want unattended", reason)
-			}
-		}
-	}
-}
-
 // ---- T30: `written` closes a half or a handoff ----
 
-// halfOp opens a half op (claimed, mode half) and walks it to writing.
+// halfOp makes a half op as an old daemon left it (claimed, mode half) and walks it to writing: a person's begin, then the mode set by hand.
 func (f *fixture) halfOp(sid string) team.RelayOp {
 	f.t.Helper()
-	code, resp, body := f.beginRaw2(halfBeginReq(sid, true))
-	if code != http.StatusCreated {
-		f.t.Fatalf("half begin: %d %s", code, body)
+	resp := f.personOpened(sid)
+	if _, err := f.m.store.db.Exec(`UPDATE relay_ops SET mode = ? WHERE id = ?`, team.RelayModeHalf, resp.Op.ID); err != nil {
+		f.t.Fatal(err)
 	}
 	if c, _, ae := f.report(resp.Op.ID, team.RelayReportRequest{State: team.RelayWriting}); c != http.StatusOK {
 		f.t.Fatalf("writing: %d %+v", c, ae)
 	}
-	return resp.Op
+	return f.op(resp.Op.ID)
 }
 
 func (f *fixture) freshHalf(sid string) (opID, path string, ok bool) {
@@ -439,25 +326,9 @@ func TestReuse_AnOlderHalfIsNotTheFreshOne(t *testing.T) {
 
 // ---- codex: replay identity, half + reask, fresh vs begin ----
 
-// The same request_id with another half / reuse_op is a conflicting reuse, not a replay. Mutation gates: drop the half comparison → the
-// first case replays (red); drop the reuse comparison → the second and third replay (red).
-func TestBeginReplay_HalfAndReuseAreTheRequestsIdentity(t *testing.T) {
-	f := newFixture(t)
-	rid1 := "11111111-1111-4111-8111-111111111111"
-	r := halfBeginReq("sid-1", true)
-	r.RequestID = rid1
-	if code, _, body := f.beginRaw2(r); code != http.StatusCreated {
-		t.Fatalf("half: %d %s", code, body)
-	}
-	if code, _, body := f.beginRaw2(r); code != http.StatusCreated { // the same request replays
-		t.Fatalf("replay of the half: %d %s", code, body)
-	}
-	same := halfBeginReq("sid-1", false) // same id, now an ordinary idle begin
-	same.RequestID = rid1
-	if code, _, body := f.beginRaw2(same); code != http.StatusConflict {
-		t.Fatalf("a half replayed as an ordinary begin: %d %s, want 409", code, body)
-	}
-	// reuse
+// The same request_id with another reuse_op is a conflicting reuse, not a replay. Mutation gate: drop the reuse comparison → the second
+// and third replay (red).
+func TestBeginReplay_ReuseIsTheRequestsIdentity(t *testing.T) {
 	f2 := newFixture(t)
 	half := f2.freshHalfWithFile("sid-1")
 	rid2 := "22222222-2222-4222-8222-222222222222"
@@ -478,16 +349,6 @@ func TestBeginReplay_HalfAndReuseAreTheRequestsIdentity(t *testing.T) {
 	other.RequestID = rid2
 	if code, _, body := f2.beginRaw2(other); code != http.StatusConflict {
 		t.Fatalf("a reuse replayed with another op: %d %s, want 409", code, body)
-	}
-}
-
-// A half is never a card: with a reask token it is refused. Mutation gate: drop the check → the reask branch opens a card (red).
-func TestHalfBegin_RefusesAReaskToken(t *testing.T) {
-	f := newFixture(t)
-	r := halfBeginReq("sid-1", true)
-	r.ReaskID = "33333333-3333-4333-8333-333333333333"
-	if code, _, body := f.beginRaw2(r); code != http.StatusBadRequest {
-		t.Fatalf("half + reask_id: %d %s, want 400", code, body)
 	}
 }
 
@@ -547,5 +408,44 @@ func TestReuseCard_ApproveRefusesWhenTheFreshHalfIsGone(t *testing.T) {
 	plain := f2.begin("sid-1")
 	if c, _ := f2.decide(plain.RequestID, "approve"); c != http.StatusOK {
 		t.Fatalf("an ordinary approve: %d", c)
+	}
+}
+
+// Phase 5 N2: an older mod's idle and half flags are ignored: an ordinary ten-minute card, nothing of them stored, no fresh half.
+func TestBegin_AnOlderModsIdleAndHalfAreIgnored(t *testing.T) {
+	f := newFixture(t)
+	r := beginReq("sid-1")
+	r.Reason, r.IdleMinutes, r.Half = team.RelayBeginReasonIdle, 40, true
+	code, resp, body := f.beginRaw2(r)
+	if code != http.StatusCreated || resp.Op.State != team.RelayAwaitingApproval || resp.Op.Mode != "" {
+		t.Fatalf("begin: %d %s, want 201 awaiting_approval with no mode", code, body)
+	}
+	row := f.row(resp.RequestID)
+	if row.State != team.StateOpen || row.DeadlineAt-row.CreatedAt != team.SelfRelayDeadlineS*1000 {
+		t.Fatalf("row = %s life %d ms, want an open card of %d s", row.State, row.DeadlineAt-row.CreatedAt, team.SelfRelayDeadlineS)
+	}
+	var payload string
+	if err := f.m.store.db.QueryRow(`SELECT payload_json FROM approval_requests WHERE id = ?`, resp.RequestID).Scan(&payload); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{`"reason"`, `"idle_minutes"`, `"half"`, `"half_on_timeout"`} {
+		if strings.Contains(payload, k) {
+			t.Fatalf("payload keeps %s: %s", k, payload)
+		}
+	}
+	if _, _, ok := f.freshHalf("sid-1"); ok {
+		t.Fatal("a fresh half appeared")
+	}
+
+	// unattended on, a mod that speaks the half: still the ordinary auto approval, not a half
+	g := newFixture(t)
+	g.quotaWorld()
+	g.setQuota("sid-1", 2)
+	g.modHello("sid-1", "8")
+	r2 := beginReq("sid-1")
+	r2.Reason, r2.IdleMinutes = team.RelayBeginReasonIdle, 40
+	code, resp2, body := g.beginRaw2(r2)
+	if code != http.StatusCreated || resp2.Op.State != team.RelayClaimed || resp2.Op.Mode != "" {
+		t.Fatalf("unattended begin: %d %s, want claimed with no mode", code, body)
 	}
 }

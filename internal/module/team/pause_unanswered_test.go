@@ -155,17 +155,6 @@ func TestFinalCard_OthersTimeOutAsToday(t *testing.T) {
 		open func(f *fixture) team.RelayBeginResponse
 	}{
 		{"89 %", func(f *fixture) team.RelayBeginResponse { return f.finalCard("sid-1", 89) }},
-		{"an idle ask at 95 %", func(f *fixture) team.RelayBeginResponse {
-			r := beginReq("sid-1")
-			r.UsedPercentage, r.Reason, r.IdleMinutes = 95, team.RelayBeginReasonIdle, 40
-			code, body := f.do(http.MethodPost, "/api/relay/begin", r)
-			if code != http.StatusCreated {
-				t.Fatalf("idle begin: %d %s", code, body)
-			}
-			var out team.RelayBeginResponse
-			_ = json.Unmarshal(body, &out)
-			return out
-		}},
 		{"a manual card at 95 %", func(f *fixture) team.RelayBeginResponse {
 			r := manualReq("sid-1")
 			r.UsedPercentage = 95

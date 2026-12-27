@@ -52,8 +52,8 @@ const (
 	RelayReasonTimeout           = "timeout"             // cancelled
 	RelayReasonCompacted         = "compacted"           // cancelled
 	RelayReasonHalf              = "half"                // cancelled: a half (or handoff) op whose file was written - its end, not a failure (RT-3a1, S-9)
-	RelayBeginReasonIdle         = "idle"                // begin's reason for an idle relay ask (the threshold ask has none)
-	RelayReasonResumed           = "resumed"             // cancelled: a prompt arrived while an idle ask was open (idle relay D6); only an idle op takes it
+	RelayBeginReasonIdle         = "idle"                // the CLI and old rows only; the daemon no longer reads it from a begin
+	RelayReasonResumed           = "resumed"             // cancelled: no op takes it now, the daemon answers 400 bad_transition
 	RelayReasonAbandoned         = "abandoned"           // cancelled
 	RelayReasonPausedNoQuota     = "paused_no_quota"     // cancelled: the held card's session was paused when the unattended switch went on (UP-2b)
 	RelayReasonModReloaded       = "mod_reloaded"        // failed: the mod reloaded (pdx setup) while the write was under way (#2441)
@@ -72,14 +72,10 @@ const (
 
 // Relay limits (spec §8.1, §8.7).
 const (
-	RelayThresholdPct     = 70    // U1: used ≥ 70 % triggers the ask
-	RelayIdleMinutes      = 40    // idle relay D1: a session idle this long is told to / asks for a relay
-	RelayIdleThresholdPct = 40    // idle relay D1: … when its context use is at least this much
-	RelayMinGrowth        = 20000 // §8.1 loop guard: tokens a seeded conversation must grow before asking again
-	SelfRelayDeadlineS    = 600   // §8.7: 10 minutes, absolute
-	// SelfRelayIdleDeadlineS is an idle card's life while the host switch is off (RT-3a1 T29): five minutes, then it times out.
-	SelfRelayIdleDeadlineS = 300
-	RelayDir               = "relay" // <data_dir>/relay/<op id>.md
+	RelayThresholdPct  = 70      // U1: used ≥ 70 % triggers the ask
+	RelayMinGrowth     = 20000   // §8.1 loop guard: tokens a seeded conversation must grow before asking again
+	SelfRelayDeadlineS = 600     // §8.7: 10 minutes, absolute
+	RelayDir           = "relay" // <data_dir>/relay/<op id>.md
 )
 
 // RelayOp is one relay operation, self or member (spec §8.1).
@@ -118,9 +114,8 @@ type SelfRelayPayload struct {
 	Effort         string  `json:"effort,omitempty"`
 	// Manual: a person typed /relay (MR-1, U-M1). It is the row's, never a caller's: every later gate reads it from here.
 	Manual bool `json:"manual,omitempty"`
-	// Reason / IdleMinutes: the ask is an idle relay (idle relay spec §2). The row's, copied from begin.
-	Reason      string `json:"reason,omitempty"`
-	IdleMinutes int    `json:"idle_minutes,omitempty"`
+	// Reason: only an old row has it (an idle ask); nothing writes it now. isFinalCard reads it until the pause code is gone.
+	Reason string `json:"reason,omitempty"`
 	// Reask: the request was made with a valid release token (UP-3b): a card for a person, never paused and never approved by the
 	// daemon, whatever the switch and the quota say. The row's, set by the daemon when it consumed the token; a caller cannot send it.
 	Reask bool `json:"reask,omitempty"`
@@ -129,12 +124,8 @@ type SelfRelayPayload struct {
 	// Person: the begin was a person's own /relay (RT-1a), approved at begin by the person. The row's, set by the daemon when it
 	// consumed the token; a caller cannot send it.
 	Person bool `json:"person,omitempty"`
-	// Half / ReuseOp: what the caller asked for (RT-3a1), kept so a replay of the begin can be told from another request.
-	Half    bool   `json:"half,omitempty"`
+	// ReuseOp: what the caller asked for (RT-3a1), kept so a replay of the begin can be told from another request.
 	ReuseOp string `json:"reuse_op,omitempty"`
-	// HalfOnTimeout: an idle card whose session's mod (protocol >= MinHalfModVersion) writes a half when the card times out. The row's, set
-	// by the daemon at begin; the push says "a handoff file in 5 minutes" only for such a card (RT-3a2).
-	HalfOnTimeout bool `json:"half_on_timeout,omitempty"`
 }
 
 // RelayLastAskPct is the context use at which a self-relay ask is the LAST one (relay/team rules v2, §4.2): from here an ask that
@@ -184,10 +175,6 @@ type RelayHelloResponse struct {
 	SelfRelay string `json:"self_relay"` // "on" | "off" | "paused"
 	Threshold int    `json:"threshold"`  // RelayThresholdPct
 	MinGrowth int    `json:"min_growth"` // RelayMinGrowth
-	// IdleMinutes / IdleThreshold are the idle relay's numbers (RelayIdleMinutes, RelayIdleThresholdPct). Absent or 0
-	// from a daemon older than the feature: the mod then keeps it off whatever its env says (idle relay spec D9).
-	IdleMinutes   int `json:"idle_minutes,omitempty"`
-	IdleThreshold int `json:"idle_threshold,omitempty"`
 	// ActiveRelay is the relay the session was in the middle of when its mod (re)loaded (#2441): its open op in
 	// claimed / writing / written, and the lead of a member op. A mod that holds no state of its own for that op
 	// picks it up (written: /clear and seed; claimed / writing: failed, mod_reloaded). Absent for every other
@@ -221,7 +208,7 @@ type RelayBeginRequest struct {
 	// Manual says the begin is a person's /relay (member relay MR-1, U-M1): a member's refusals are lifted for it. It
 	// grants nothing by itself: the request still opens a card a person must approve.
 	Manual bool `json:"manual,omitempty"`
-	// Reason is "" (the threshold ask) or RelayBeginReasonIdle; IdleMinutes is 1–59 iff the reason is idle, else 0.
+	// Reason / IdleMinutes / Half: an older mod still sends them; the daemon does not read them. The flags go when the CLI is cleaned up.
 	Reason      string `json:"reason,omitempty"`
 	IdleMinutes int    `json:"idle_minutes,omitempty"`
 	// ReaskID is the release token of a re-ask after a pause (`pdx relay begin --reask <uuid>`, UP-3b): a UUID the daemon wrote when it
@@ -231,8 +218,7 @@ type RelayBeginRequest struct {
 	// ReuseOp (RT-3a1 T31) names a fresh half's op whose handoff file this begin reuses instead of writing a new one. Valid: the session's own
 	// cancelled / half op, still the session's fresh half, its file there and not empty. Else 409 reuse_invalid and nothing is written.
 	ReuseOp string `json:"reuse_op,omitempty"`
-	// Half (with reason idle, RT-3a1) asks for the idle half: the daemon claims the op at once (mode half, approved by its own client, no
-	// quota, no card) and the mod writes the handoff file only - no /clear, no seed. Without reason idle it is 400.
+	// Half: see Reason above; not read.
 	Half bool `json:"half,omitempty"`
 	// PersonToken (with Manual) says the begin is the person's own /relay: the one-use token the daemon minted for the mod
 	// (POST /api/relay/person). Valid, it makes the relay direct: no card, no quota, whatever the switches. Invalid → 409
@@ -320,8 +306,6 @@ type LineageReader interface {
 const (
 	RelayModeHalf    = "half"
 	RelayModeHandoff = "handoff"
-	// MinHalfModVersion is the mod protocol that runs the idle half itself; an older mod keeps today's auto-approve, never a half.
-	MinHalfModVersion = 8
 	// MinHandoffModVersion is the mod protocol that writes a handoff op's file and goes on (pdx kill --handoff, RT-3c).
 	MinHandoffModVersion = 8
 )
