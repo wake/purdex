@@ -200,13 +200,6 @@ func (f *fixture) giveToken(sid string, at int64) string {
 	return tok
 }
 
-func (f *fixture) beginWith(sid, token string) (int, []byte) {
-	f.t.Helper()
-	r := beginReq(sid)
-	r.ReaskID = token
-	return f.do(http.MethodPost, "/api/relay/begin", r)
-}
-
 // A valid token with no quota and unattended on: a card for a person — not a pause, not approved by the daemon (not now, not at the
 // next sweep, not after the quota is raised) — and the token is spent in the same step.
 // Mutation gates: ignore the token → the begin is paused (red); do not spend it → the token is still there (red).
