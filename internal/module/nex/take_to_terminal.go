@@ -314,7 +314,8 @@ func (m *Module) handleTakeToTerminal(w http.ResponseWriter, r *http.Request) {
 		resp["exited"], resp["archived"] = out.Exited(), out.Archived || exec.ArchivedAt != 0
 	}
 
-	// Step 13.
+	// Step 13: the terminal owns S once the resume succeeded, whether or not the worker was live or could exit.
+	m.broadcastBackend(sid, "terminal", execID, info.Code, "take_to_terminal")
 	m.logf("nex: take-to-terminal %s → session %s/%s (session %s, exited=%v)", execID, info.Code, info.Name, sid, resp["exited"])
 	writeJSON(w, http.StatusOK, resp)
 }

@@ -67,7 +67,15 @@ type handoffSessions struct {
 	creates     []createCall         // CreateSession arguments
 }
 
-func (f *handoffSessions) ListSessions() ([]session.SessionInfo, error) { return nil, nil }
+func (f *handoffSessions) ListSessions() ([]session.SessionInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []session.SessionInfo
+	for _, s := range f.sessions {
+		out = append(out, *s)
+	}
+	return out, nil
+}
 func (f *handoffSessions) GetSession(code string) (*session.SessionInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
