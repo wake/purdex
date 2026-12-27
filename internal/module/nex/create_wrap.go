@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+
+	"lab.protype.tw/wake/nexen/store"
 )
 
 // createBodyMax must equal the engine's create-request cap (api/attachments.go maxRequestBytes),
@@ -33,9 +35,9 @@ func (m *Module) handleCreateExecution(next http.Handler) http.Handler {
 		// The engine stores the id lower-cased; the owner lookups compare it as given.
 		sid := ""
 		if json.Unmarshal(head, &req) == nil {
-			sid = req.ResumeSessionID
+			sid = store.NormalizeResumeSessionID(req.ResumeSessionID)
 		}
-		if sid == "" {
+		if sid == "" || store.ValidateResumeSessionID(sid) != nil {
 			next.ServeHTTP(w, r)
 			return
 		}
