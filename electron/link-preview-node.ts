@@ -35,7 +35,7 @@ export function createNodeDeps(mods: NodeModules): PreviewFetchDeps {
         signal.removeEventListener('abort', cancel)
       }
     },
-    request(url, pinned, signal) {
+    request(url, pinned, signal, accept) {
       const mod = url.protocol === 'https:' ? mods.https : mods.http
       const lookup = (_host: string, a: unknown, b?: unknown) => {
         const cb = (typeof a === 'function' ? a : b) as (...x: unknown[]) => void
@@ -51,7 +51,7 @@ export function createNodeDeps(mods: NodeModules): PreviewFetchDeps {
           lookup,
           // SNI must be a name, never an IP; harmless on plain http.
           ...(hostIsIpLiteral(url.hostname) ? {} : { servername: url.hostname }),
-          headers: { 'user-agent': PREVIEW_USER_AGENT, accept: 'text/html', 'accept-encoding': 'identity' },
+          headers: { 'user-agent': PREVIEW_USER_AGENT, accept, 'accept-encoding': 'identity' },
         } as httpsMod.RequestOptions)
         req.on('response', (res) => {
           const headers: Record<string, string | undefined> = {}

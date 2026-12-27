@@ -35,7 +35,7 @@
   - 視窗是 `WindowManager` 管理的 SPA 視窗：`BrowserWindow.fromWebContents(event.sender)` 要在 WindowManager 的清單裡。App 允許開多個 SPA 視窗，所以不綁單一個全域主視窗。mini window 這類其他視窗一律拒絕。
 - **欄位上限**（codex 8）：
   - 文字欄位：title 200 字元、description 300 字元、siteName 100 字元，超過就截斷，不整筆丟棄。
-  - 圖片（PR3）：image 解碼後最多 256 KB，favicon 最多 32 KB。類型只收 png、jpeg、gif、webp，超過或類型不對就只丟那一欄。
+  - 圖片（PR4，原寫 PR3）：image 最多 512 KB（原 256 KB，lead 12-28 改：常見的 og:image JPEG 在 100～500 KB），favicon 最多 32 KB；寬高任一邊不超過 2048 px。類型只收 png、jpeg、gif、webp，超過或類型不對就只丟那一欄。
 - **快取**：成功的結果與 `null` 都快取。成功保留 10 分鐘，`null` 保留 1 分鐘，免得暫時性的失敗一直被當成沒有資料。總筆數上限 200，超過時先丟最舊的。
 - **PR2／PR3 的驗收測試**（codex 11）：
   - sender：子框架被拒、非 WindowManager 的視窗被拒、每個合法 SPA 視窗的主框架都接受、sender 已銷毀時被拒；

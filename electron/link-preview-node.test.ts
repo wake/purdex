@@ -62,7 +62,7 @@ describe('request', () => {
   it('routes by protocol with safe options', async () => {
     const a = setup()
     const sig = new AbortController().signal
-    void a.deps.request(new URL('https://example.com/x'), pinned, sig)
+    void a.deps.request(new URL('https://example.com/x'), pinned, sig, 'text/html')
     expect(a.httpsRequest).toHaveBeenCalledTimes(1)
     expect(a.httpRequest).not.toHaveBeenCalled()
     const o = optsOf(a.httpsRequest)
@@ -73,20 +73,20 @@ describe('request', () => {
     expect(o.headers['user-agent']).toBe(PREVIEW_USER_AGENT)
     expect(a.req.end).toHaveBeenCalled()
     const b = setup()
-    void b.deps.request(new URL('http://example.com/'), pinned, sig)
+    void b.deps.request(new URL('http://example.com/'), pinned, sig, 'text/html')
     expect(b.httpRequest).toHaveBeenCalledTimes(1)
     expect(b.httpsRequest).not.toHaveBeenCalled()
   })
   it('omits servername for IP literals', () => {
     for (const u of ['https://1.2.3.4/', 'https://[2606::1]/']) {
       const a = setup()
-      void a.deps.request(new URL(u), pinned, new AbortController().signal)
+      void a.deps.request(new URL(u), pinned, new AbortController().signal, 'text/html')
       expect(Object.keys(optsOf(a.httpsRequest))).not.toContain('servername')
     }
   })
   it('lookup always answers the pinned address without DNS', () => {
     const a = setup()
-    void a.deps.request(new URL('https://example.com/'), pinned, new AbortController().signal)
+    void a.deps.request(new URL('https://example.com/'), pinned, new AbortController().signal, 'text/html')
     const lookup = optsOf(a.httpsRequest).lookup
     const cb = vi.fn()
     lookup('example.com', { all: true }, cb)
@@ -99,7 +99,7 @@ describe('request', () => {
   })
   it('resolves with response, joins array headers, destroys both', async () => {
     const a = setup()
-    const p = a.deps.request(new URL('https://example.com/'), pinned, new AbortController().signal)
+    const p = a.deps.request(new URL('https://example.com/'), pinned, new AbortController().signal, 'text/html')
     const res = Object.assign(Readable.from([Buffer.from('hi')]), {
       statusCode: 200, headers: { 'content-type': 'text/html', 'set-x': ['a', 'b'] },
     })
@@ -114,8 +114,25 @@ describe('request', () => {
   })
   it('rejects on request error', async () => {
     const a = setup()
-    const p = a.deps.request(new URL('https://example.com/'), pinned, new AbortController().signal)
+    const p = a.deps.request(new URL('https://example.com/'), pinned, new AbortController().signal, 'text/html')
     a.req.emit('error', new Error('boom'))
     await expect(p).rejects.toThrow('boom')
+  })
+})
+
+describe('request headers are the same for every kind', () => {
+  it('differ only in accept', () => {
+    const sent: Record<string, string>[] = []
+    for (const accept of ['text/html', 'image/png,image/jpeg,image/gif,image/webp']) {
+      const a = setup()
+      void a.deps.request(new URL('https://a.test/'), pinned, new AbortController().signal, accept)
+      sent.push(optsOf(a.httpsRequest).headers)
+    }
+    const { accept: a0, ...rest0 } = sent[0]
+    const { accept: a1, ...rest1 } = sent[1]
+    expect(a0).toBe('text/html')
+    expect(a1).toBe('image/png,image/jpeg,image/gif,image/webp')
+    expect(rest1).toEqual(rest0)
+    expect(rest1).toEqual({ 'user-agent': PREVIEW_USER_AGENT, 'accept-encoding': 'identity' })
   })
 })
