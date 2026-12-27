@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, waitFor } from '@testing-library/react'
 import { PdfPreviewPane } from './PdfPreviewPane'
 import type { Pane } from '../../types/tab'
 import type { FileSource } from '../../types/fs'
@@ -44,17 +44,123 @@ afterEach(() => {
 })
 
 describe('PdfPreviewPane', () => {
-  it('fills its mount with an explicit height (h-full) so the iframe height chain works under a non-flex parent', async () => {
+  it('fills its mount with an explicit height (h-full) so the embed height chain works under a non-flex parent', async () => {
     // Same root cause as ImagePreviewPane: the per-tab mount wrapper in
     // TabContent is position:absolute (a plain block, not a flex container), so
-    // a `flex-1` root collapses to content height and the iframe's `h-full` has
+    // a `flex-1` root collapses to content height and the embed's `h-full` has
     // no definite height to resolve against. The pane must claim height via
     // `h-full w-full` like EditorPane. Guards against regressing to `flex-1`.
     render(<PdfPreviewPane pane={makePane('/doc.pdf')} isActive={true} />)
-    const iframe = await screen.findByTitle('doc.pdf')
-    const root = iframe.parentElement?.parentElement as HTMLElement
+    const viewer = await screen.findByTitle('doc.pdf')
+    const root = viewer.parentElement?.parentElement as HTMLElement
     expect(root.className).toContain('h-full')
     expect(root.className).not.toContain('flex-1')
+  })
+
+  describe('embed + blob lifecycle', () => {
+    let n = 0
+    beforeEach(() => {
+      n = 0
+      globalThis.URL.createObjectURL = vi.fn(() => `blob:mock-${++n}`)
+    })
+
+    it('renders an <embed type="application/pdf"> with the object URL and no iframe', async () => {
+      const { container } = render(<PdfPreviewPane pane={makePane('/doc.pdf')} isActive={true} />)
+      const embed = await screen.findByTitle('doc.pdf')
+      expect(embed.tagName).toBe('EMBED')
+      expect(embed.getAttribute('type')).toBe('application/pdf')
+      expect(embed.getAttribute('src')).toBe('blob:mock-1')
+      expect(container.querySelector('iframe')).toBeNull()
+    })
+
+    it('always builds the Blob as application/pdf, ignoring filename and content', async () => {
+      read.mockResolvedValueOnce(new TextEncoder().encode('<html><script>alert(1)</script></html>'))
+      render(<PdfPreviewPane pane={makePane('/evil.html')} isActive={true} />)
+      await screen.findByTitle('evil.html')
+      const blob = vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob
+      expect(blob.type).toBe('application/pdf')
+    })
+
+    it('revokes the original URL on unmount', async () => {
+      const { unmount } = render(<PdfPreviewPane pane={makePane('/a.pdf')} isActive={true} />)
+      await screen.findByTitle('a.pdf')
+      unmount()
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-1')
+    })
+
+    it('revokes the old URL and creates a new one when filePath changes', async () => {
+      const { rerender } = render(<PdfPreviewPane pane={makePane('/a.pdf')} isActive={true} />)
+      await screen.findByTitle('a.pdf')
+      rerender(<PdfPreviewPane pane={makePane('/b.pdf')} isActive={true} />)
+      await waitFor(() => expect(screen.getByTitle('b.pdf').getAttribute('src')).toBe('blob:mock-2'))
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-1')
+      expect(URL.revokeObjectURL).not.toHaveBeenCalledWith('blob:mock-2')
+    })
+
+    it('does not show the old PDF under the new name while the new one is still loading', async () => {
+      const { rerender } = render(<PdfPreviewPane pane={makePane('/a.pdf')} isActive={true} />)
+      await screen.findByTitle('a.pdf')
+      let finish!: (d: Uint8Array) => void
+      read.mockImplementationOnce(() => new Promise<Uint8Array>((r) => { finish = r }))
+      rerender(<PdfPreviewPane pane={makePane('/b.pdf')} isActive={true} />)
+      expect(screen.queryByTitle('b.pdf')).toBeNull()
+      expect(screen.queryByTitle('a.pdf')).toBeNull()
+      expect(screen.getByText('Loading...')).toBeTruthy()
+      finish(new Uint8Array([4]))
+      await waitFor(() => expect(screen.getByTitle('b.pdf').getAttribute('src')).toBe('blob:mock-2'))
+    })
+
+    it('the same path read from another backend shows Loading, not the first backend\'s PDF', async () => {
+      const { rerender } = render(<PdfPreviewPane pane={makePane('/doc.pdf')} isActive={true} />)
+      await screen.findByTitle('doc.pdf')
+      let finish!: (d: Uint8Array) => void
+      const other = { read: vi.fn(() => new Promise<Uint8Array>((r) => { finish = r })) }
+      vi.mocked(getFsBackend).mockReturnValue(other as unknown as ReturnType<typeof getFsBackend>)
+      rerender(<PdfPreviewPane pane={makePane('/doc.pdf', { type: 'daemon', hostId: 'hostB' })} isActive={true} />)
+      expect(screen.queryByTitle('doc.pdf')).toBeNull()
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-1')
+      finish(new Uint8Array([4]))
+      await waitFor(() => expect(screen.getByTitle('doc.pdf').getAttribute('src')).toBe('blob:mock-2'))
+    })
+
+    it('a read that finishes after the pane moved on makes no object URL (nothing left unrevoked)', async () => {
+      let finishA!: (d: Uint8Array) => void
+      read.mockImplementationOnce(() => new Promise<Uint8Array>((r) => { finishA = r }))
+      const { rerender } = render(<PdfPreviewPane pane={makePane('/a.pdf')} isActive={true} />)
+      rerender(<PdfPreviewPane pane={makePane('/b.pdf')} isActive={true} />)
+      await screen.findByTitle('b.pdf')
+      finishA(new Uint8Array([9]))
+      await new Promise((r) => setTimeout(r, 0))
+      expect(URL.createObjectURL).toHaveBeenCalledTimes(1)
+      expect(screen.getByTitle('b.pdf').getAttribute('src')).toBe('blob:mock-1')
+    })
+
+    it('switching away and straight back shows Loading, not the revoked URL of the first read', async () => {
+      const { rerender } = render(<PdfPreviewPane pane={makePane('/a.pdf')} isActive={true} />)
+      await screen.findByTitle('a.pdf')
+      const pending: Array<(d: Uint8Array) => void> = []
+      read.mockImplementation(() => new Promise<Uint8Array>((r) => { pending.push(r) }))
+      rerender(<PdfPreviewPane pane={makePane('/b.pdf')} isActive={true} />)
+      rerender(<PdfPreviewPane pane={makePane('/a.pdf')} isActive={true} />)
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-1')
+      expect(screen.queryByTitle('a.pdf')).toBeNull()
+      pending[1](new Uint8Array([5]))
+      await waitFor(() => expect(screen.getByTitle('a.pdf').getAttribute('src')).toBe('blob:mock-2'))
+      read.mockReset()
+      read.mockResolvedValue(new Uint8Array([1, 2, 3]))
+    })
+
+    it("a failed read of the old file does not stand in for the new one", async () => {
+      read.mockRejectedValueOnce(new Error('boom'))
+      const { rerender } = render(<PdfPreviewPane pane={makePane('/a.pdf')} isActive={true} />)
+      await screen.findByText('boom')
+      let finish!: (d: Uint8Array) => void
+      read.mockImplementationOnce(() => new Promise<Uint8Array>((r) => { finish = r }))
+      rerender(<PdfPreviewPane pane={makePane('/b.pdf')} isActive={true} />)
+      expect(screen.queryByText('boom')).toBeNull()
+      finish(new Uint8Array([4]))
+      await screen.findByTitle('b.pdf')
+    })
   })
 
   // Real-consumer coverage for host-bound resolution (T1.1). The read effect is

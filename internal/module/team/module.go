@@ -129,21 +129,11 @@ type Module struct {
 	// copies model_id / effort from it into the self_relay payload (the mod
 	// sends neither). Nil when the agent module is absent: both stay "".
 	usage agent.ContextUsageReader
-	// status is the agent module's status per tmux session and noticeAt the percentage the 70% idle notice fires at
-	// (PDX_RELAY_THRESHOLD, read once at Init; P7-1).
+	// status is the agent module's status per tmux session.
 	status   AgentStatusReader
-	noticeAt int
-	// The member idle notice (idle relay spec §3.3): minutes and percentage from the environment (read once at Init),
-	// and per session the current idle period (its start, generation and whether it was told), in memory behind idleMu.
-	idleMinutes   int
-	idleThreshold int
-	idleMu        sync.Mutex
-	memberIdle    map[string]*idlePeriod
-	interceptTold map[string]interceptToldRec // session -> the last intercepted idle compaction told to its lead: membership and time (under idleMu)
-	idleGenSeq    uint64
-	newID         func() string
-	relayDir      string
-	modSeen       map[string]helloInfo
+	newID    func() string
+	relayDir string
+	modSeen  map[string]helloInfo
 
 	// dataDir is the daemon's data dir; the hook lock flags live under
 	// <dataDir>/hooklocks (spec §6.6): the hook decide route removes a flag
@@ -547,8 +537,6 @@ func (m *Module) Init(c *core.Core) error {
 			m.status = r
 		}
 	}
-	m.noticeAt = noticeThreshold()
-	m.idleMinutes, m.idleThreshold = noticeIdleMinutes(), noticeIdleThreshold()
 	if svc, ok := c.Registry.Get(peersmod.HostCallerKey); ok {
 		if hc, ok := svc.(hostCaller); ok {
 			m.cmdCaller = hc

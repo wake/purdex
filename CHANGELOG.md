@@ -1,5 +1,73 @@
 # Changelog
 
+## [1.0.0-alpha.809] - 2026-12-27
+
+> **App 視窗的安全修正：主視窗與迷你瀏覽器視窗不再能被頁面內容開出新的 App 視窗或導走；編輯器第 5 期其餘三張：跟著 App 主題與繁中語言包、混合行尾標示、PDF 預覽；自動接力退場第 4 期第一張。** daemon、SPA 與 Electron 主程序都改了：部署新 binary、重啟兩台、打包 Mac App（**這一版的主程序有改，App 一定要更新才有視窗的修正**）；**不用跑 `pdx setup`**（mod 沒改）。wwd 沒改，不重裝。依賴沒變。沒有 schema 變動。
+
+### Security
+
+- **App 視窗不開新的 App 視窗、不被導走（#4149）**：主視窗與迷你瀏覽器視窗都帶 App 的內部介面（preload）。之前視窗裡任何一個 frame 的 `window.open` 都會開出新的 App 視窗載入任意網址，主 frame 也能被 `location.href` 或 302 導到別的網址，導走之後那一頁拿得到內部介面。現在：
+  - `window.open` 一律不開視窗；網址解析後剛好是 `http:`／`https:` 的交給系統瀏覽器，其他 scheme（`file:`、`javascript:`、`data:`、自訂 scheme）與解析失敗的都不開。
+  - 主 frame 只能停在 App 自己的頁（dev server 比 origin；打包的頁比 protocol＋host＋路徑，query 與 hash 可以變）。別的網址的導航與伺服器端轉址都擋下，對方不會收到請求。
+  - 信任的網址是 App 自己載入的那一個，不看視窗當下回報的網址；載入中新舊都信任，落地才換。
+  - 內嵌瀏覽器（分頁裡的網頁本身）的行為不變。
+
+### Added
+
+- **編輯器跟著 App 的主題走（#4147）**：Monaco 編輯器與 diff 用 Purdex 目前主題的顏色，切主題時跟著換；Monaco 自己的介面文字（右鍵選單、搜尋框）有繁體中文。
+- **混合行尾的檔案有標示（#4153）**：同時有 CRLF 與 LF 的檔案，狀態列顯示「混合」，滑過去寫「存檔時會統一成 CRLF／LF」（Monaco 存檔時會把整份統一成占多數的那一種）。重新載入與存檔後重算。
+- **PDF 預覽顯示得出來（#4155）**：改用 Chromium 內建的 PDF 檢視器，有頁數、縮放、下載、列印的工具列。PDF 裡的連結用系統瀏覽器開。內容不是 PDF 的 `.pdf`（例如改名的 HTML）只顯示載入失敗，不會被當成網頁執行；PDF 內嵌的 JavaScript 不執行。
+
+### Changed
+
+- **「用外部瀏覽器開」改成真的用系統瀏覽器（#4149）**：內嵌瀏覽器工具列、迷你瀏覽器視窗的同一顆按鈕，以及設定 → 角色的作者／授權連結。之前其實是開一個新的 App 視窗載入那頁。
+- **PDF 預覽換檔時先顯示 Loading（#4155）**，不再短暫把上一個 PDF 顯示在新檔名底下。
+- **開關 diff 不再丟出 "TextModel got disposed"（#4153）**。
+- **daemon 刪掉四種已經不會發生的通知與攔截（#4151，自動接力退場第 4 期第一張）**：member 的 70% 用量通知、閒置通知、閒置壓縮攔截、「已自動壓縮」通知。808 把 `member_auto` 固定為關之後這些就不會發生，這一版拿掉的是走不到的程式，使用者看不出差別。
+  - `pdx relay compacted` 照舊收下並回 200，壓縮後丟掉過期交接檔那一段留著；`--intercepted` 一律回 `route: "silent"`。
+  - hello 不再給 `idle_intercept`，其餘欄位（門檻、閒置分鐘數、`fresh_half`、`active_relay`）不變。
+  - `team_members.notice_armed` 與 `mod_hello.idle_intercept` 停止讀寫，欄位與遷移都留著。
+
+### 已知限制
+
+- Monaco 介面文字的語言是載入時決定的：App 換語系之後，要重新整理（或重開 App）Monaco 的選單才會跟著換（#4147）。
+- mod 的測試（`mod-hooks`）有 4 條在乾淨的 main 上是紅的，原因是 Claude Code 更新後 plugin test 引擎的行為變了，與這一版的改動無關；出版檢查不跑這組測試（#4154）。
+
+### Follow-up
+
+- 自動接力退場：第 3 期（mod 不再發起任何接力）實作中；第 4 期還有三張（member 申請接力的主幹、跨主機的申請事實、收尾）。
+- team 模組的 `module.go` 與共用測試檔偏大，等退場各期刪完再拆（#4152）。
+- 808 的限制照舊。
+
+## [1.0.0-alpha.808] - 2026-12-27
+
+> **自動接力退場第 1、2 期：三個自動接力開關固定為關，設定頁拿掉對應的切換鈕；編輯器第 5 期第一張：大檔的 markdown 先用原始碼開、更多語言有語法上色。** daemon 與 SPA 都改了：部署新 binary、重啟兩台、打包 Mac App；**不用跑 `pdx setup`**（mod 沒改）。wwd 沒改，不重裝。依賴沒變。沒有 schema 變動。
+
+### Added
+
+- **編輯器認得更多語言（#4146）**：`.tsx`／`.jsx` 在編輯器與 diff 裡有語法上色，JSX 不再被畫成語法錯誤（之前交給 Monaco 的是它不認得的語言 id）。另外認得 `Dockerfile`、`.env`／`.env.*`、`.markdown`、`.mdx`（只走原始碼）、`.xml`／`.svg`、`.toml`、`.ini`、`.graphql`、`.lua`、`.scss`、`.less`、`.mjs`、`.mts`、`.cs`、`.proto`、`.tf` 等。
+
+### Changed
+
+- **超過 600 KB 的 markdown 先用原始碼開（#4146）**：以存到磁碟的位元組算（含 UTF-8 BOM），工具列寫「檔案超過 600 KB」；要用 Live Mode 仍可從工具列切過去。大檔不再先跑一次詞法分析。
+- **三個自動接力開關與接力額度規則一律是「關」（#4137）**：`self_solo`、`self_lead`、`member_auto` 與 `relay_quota.rule` 不論資料庫裡存什麼，讀出來都是關；寫入時型別檢查照舊，存成關。兩台主機從 11-07 起就全關，所以現有主機上看不出差別。
+  - 唯一會不同的情況：無人值守開著、而且存的額度規則是開的主機，lead 的 `pdx relay <ref>` 不再扣 member 池額度，直接生效。
+  - 從沒寫過設定的主機，`GET /api/hostconfig` 也輸出三個 key（值是 false）：舊版 App 遇到缺少的 `member_auto` 會當成開。
+  - `spawn_resource_check` 與三段接力 prompt 不受影響。
+- **開機時清一次自動接力留下的東西（#4137）**：關掉開著的 member 接力申請、把開著的 `self_relay`／`member_relay` 核准卡關成取消（對應的接力跟著取消）、解除因此還在暫停的對話。排在無人值守的開機核准之前，不會先被核准。乾淨的資料庫上不寫 log、不廣播。
+- **設定頁「接力」區塊拿掉三個切換鈕與說明（#4141）**，三段接力 prompt 的編輯器照舊。設定值壞掉時的修復改成：儲存任一段提示詞就把整列重寫一次（沒改字也能按「儲存」）。
+
+### 保留不變
+
+- 手動 `/relay`、lead 的 `pdx relay <ref>`、`pdx kill <ref> --handoff`、壓縮控制與壓縮後的 recap 都照舊。
+
+### Follow-up
+
+- team 模組裡「開關開著時」才會走到的程式與測試都還在，從第 3 期起分區刪除（約十張 PR）。
+- 資料庫裡存著 true 的舊列不主動改寫，下一次寫入才變成 false。
+- 舊 mod 的閒置計時器照舊會到期並問一次（拿到 409），跟今天一樣；mod 在第 3 期處理。
+- 807 的限制照舊。
+
 ## [1.0.0-alpha.807] - 2026-12-27
 
 > **deck 沒送出的輸入與附件在 App 重開後還在；⌘P 快速開檔與檔案內容搜尋。** daemon 與 SPA 都改了：部署新 binary、重啟兩台、打包 Mac App；**不用跑 `pdx setup`**（mod 沒改）。wwd 沒改，不重裝。依賴沒變。沒有 schema 變動。

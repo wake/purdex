@@ -43,6 +43,8 @@ export interface EditorBuffer extends EditorBufferMetadata {
   // buffer's life; keeping them out of the metadata type is also what stops a
   // future metadata caller from merging over them.
   sourceEol: EditorEol
+  /** Set when the file on disk mixes CRLF and LF: the one ending Monaco will normalize it to on save. null = not mixed. Moves on reload and save. */
+  sourceMixedEol: 'crlf' | 'lf' | null
   sourceTrailingNewline: boolean
   /**
    * Blank lines at the very start of the file. Tiptap drops them at parse time
@@ -53,7 +55,7 @@ export interface EditorBuffer extends EditorBufferMetadata {
 }
 
 /** The load-time half of `EditorBuffer`, as one movable unit. */
-type SourceShape = Pick<EditorBuffer, 'sourceEol' | 'sourceTrailingNewline' | 'sourceLeadingBlankLines'>
+type SourceShape = Pick<EditorBuffer, 'sourceEol' | 'sourceMixedEol' | 'sourceTrailingNewline' | 'sourceLeadingBlankLines'>
 
 export interface TiptapViewState {
   scrollTop: number
@@ -123,6 +125,18 @@ function detectEol(content: string): EditorEol {
 }
 
 /**
+ * The ending Monaco will rewrite the file to, or null when it keeps it as is (pieceTreeTextBufferBuilder `_getEOL` and `create`):
+ * CR-led endings over half -> CRLF, else LF; it rewrites whenever a lone CR is there, or CRLF and LF both are.
+ */
+function mixedEolTarget(content: string): 'crlf' | 'lf' | null {
+  const crlf = (content.match(/\r\n/g) ?? []).length
+  const cr = (content.match(/\r(?!\n)/g) ?? []).length
+  const lf = (content.match(/(?<!\r)\n/g) ?? []).length
+  if (cr === 0 && (crlf === 0 || lf === 0)) return null
+  return crlf + cr > (crlf + cr + lf) / 2 ? 'crlf' : 'lf'
+}
+
+/**
  * Blank lines before the first line with any content.
  *
  * A file made of nothing but newlines is the degenerate case, and it is the one
@@ -147,6 +161,7 @@ function countLeadingBlankLines(content: string): number {
 function detectSourceShape(content: string): SourceShape {
   return {
     sourceEol: detectEol(content),
+    sourceMixedEol: mixedEolTarget(content),
     sourceTrailingNewline: content.endsWith('\n'),
     sourceLeadingBlankLines: countLeadingBlankLines(content),
   }
@@ -162,6 +177,7 @@ function detectSourceShape(content: string): SourceShape {
 function keepSourceShape(buffer: EditorBuffer): SourceShape {
   return {
     sourceEol: buffer.sourceEol,
+    sourceMixedEol: buffer.sourceMixedEol,
     sourceTrailingNewline: buffer.sourceTrailingNewline,
     sourceLeadingBlankLines: buffer.sourceLeadingBlankLines,
   }
@@ -263,6 +279,7 @@ export const useEditorStore = create<EditorState>()((set) => ({
           ...buf,
           savedContent,
           isDirty: buf.content !== savedContent,
+          sourceMixedEol: mixedEolTarget(savedContent), // a save writes Monaco's one ending; the "mixed" mark goes with it
           // A stamp or hash of an older write would later look like a conflict, so only mtime and size carry over.
           lastStat: stat ?? (buf.lastStat && { mtime: buf.lastStat.mtime, size: buf.lastStat.size }),
           conflict: undefined,

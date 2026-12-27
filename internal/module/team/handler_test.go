@@ -1294,3 +1294,30 @@ func TestGet_RenewLeaseFailureIs503(t *testing.T) {
 		t.Fatalf("%d events after a failed poll", n)
 	}
 }
+
+// noticeFixture is an approved lead team (lead sid-1) with one active member op-a (sid-ma, tmux tm-op-a).
+func noticeFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := newFixture(t)
+	f.approveLead(uid(1))
+	seedMember(t, f.m.store, "op-a", uid(1), "sid-ma", f.clock.Load())
+	f.liveMember("sid-ma", "_memop-a", "worker", "h/_memop-a", "tm-op-a") // a live local session: the registry has an inbox to speak as
+	f.origins.setInbox("sid-ma", "/tmp/ma-notice.sock")
+	return f
+}
+
+func (f *fixture) advance(ms int64) { f.clock.Add(ms) }
+
+// livenessTick runs one liveness tick of the sweeper and waits for the goroutines it started.
+func (f *fixture) livenessTick() {
+	f.t.Helper()
+	f.m.tickN = livenessEvery - 1
+	f.m.tick()
+	time.Sleep(80 * time.Millisecond)
+}
+
+func (f *fixture) forgetSent() {
+	f.sender.mu.Lock()
+	f.sender.sent = nil
+	f.sender.mu.Unlock()
+}

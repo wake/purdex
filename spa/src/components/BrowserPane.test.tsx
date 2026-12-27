@@ -155,4 +155,17 @@ describe('BrowserPane with an older preload (#1816)', () => {
 
     expect(handlerErrors(() => fireEvent.click(screen.getByRole('button', { name: 'Reload' })))).toEqual([])
   })
+  it('"Open in browser" goes through electronAPI.openExternalUrl, not window.open', () => {
+    const openExternalUrl = vi.fn()
+    const winOpen = vi.spyOn(window, 'open').mockImplementation(() => null)
+    setApi({ ...fullApi(), openExternalUrl } as unknown as Partial<Api>)
+    render(<BrowserPane paneId="p2" url="https://example.com" />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    fireEvent.click(screen.getByText('Open in browser'))
+
+    expect(openExternalUrl).toHaveBeenCalledWith('https://example.com')
+    expect(winOpen).not.toHaveBeenCalled()
+    winOpen.mockRestore()
+  })
 })
