@@ -24,8 +24,8 @@ export function createLinkPreviewService(deps: LinkPreviewServiceDeps) {
 
   async function load(url: URL): Promise<LinkPreview | null> {
     try {
-      const html = await fetchPreviewHtml(url, deps)
-      const p = html === null ? null : extractPreview(html)
+      const got = await fetchPreviewHtml(url, deps)
+      const p = got === null ? null : extractPreview(got.html)
       return p && (p.title || p.description || p.siteName) ? p : null
     } catch {
       return null
