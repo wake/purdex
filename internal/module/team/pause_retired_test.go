@@ -141,41 +141,6 @@ func TestPauseRetired_AnOldDatabaseWithUnansweredAtOpensAndTheRowsClose(t *testi
 	}
 }
 
-// pausesWritten counts the session_pauses rows (the table is made first when a new database does not have it).
-func pausesWritten(t *testing.T, f *fixture) int {
-	t.Helper()
-	retiredPauseTable(t, f.m.store)
-	var n int
-	if err := f.m.store.db.QueryRow(`SELECT COUNT(*) FROM session_pauses`).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n
-}
-
-// An exhausted relay quota while unattended is the card that waits for a person, not a pause: no 409, no session_pauses row. (No disablePauseEntry: nothing is left to close.)
-// Mutation gate: approve the card at once instead of opening it → red.
-func TestPauseRetired_AnExhaustedQuotaOpensACardNotAPause(t *testing.T) {
-	t.Run("self relay", func(t *testing.T) {
-		f := newFixture(t)
-		f.quotaWorld()
-		f.origins.show(team.Origin{SessionID: "sid-1", Ref: "_abc123", Title: "boss", Address: "self/boss", PID: 10})
-		code, body := f.beginRaw("sid-1")
-		if code != http.StatusCreated {
-			t.Fatalf("begin = %d %s, want 201 (a card), not 409 paused_no_quota", code, body)
-		}
-		var resp team.RelayBeginResponse
-		if err := json.Unmarshal(body, &resp); err != nil {
-			t.Fatal(err)
-		}
-		if a := f.row(resp.RequestID); a.State != team.StateOpen || f.op(resp.Op.ID).State != team.RelayAwaitingApproval {
-			t.Fatalf("card %s, op %s, want a card open for a person", a.State, f.op(resp.Op.ID).State)
-		}
-		if n := pausesWritten(t, f); n != 0 {
-			t.Fatalf("session_pauses has %d rows, want none", n)
-		}
-	})
-}
-
 // A begin that names a reask_id is an ordinary begin: the id is not looked up, not spent, and the card does not carry it. With the real
 // hostconfig (the pin), a begin without a person token is refused self_relay_off, the id changes nothing.
 // Mutation gate: honour a valid release token again → the payload has reask (red).

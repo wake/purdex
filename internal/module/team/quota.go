@@ -10,11 +10,7 @@ import (
 
 // The relay quota's storage (#2062, RQ-1a; docs/specs/2026-10-09-relay-quota-spec-plan.md §3.1–3.2). A quota is keyed
 // by the CHAIN ROOT of a session: a relay never copies or moves it, so every session of the chain reads one row.
-// The rule that spends it is RQ-1b and lives behind its own host switch; nothing here spends anything.
-
-// ErrQuotaExhausted is an automatic approval of a self relay that found the chain's self_left at 0: the transaction
-// rolls back and the row stays open for a person (RQ-1b).
-var ErrQuotaExhausted = errors.New("relay quota exhausted")
+// Nothing here spends anything: the rule that did was removed (phase 7).
 
 // ErrLineageCycle is a session_lineage that loops (impossible by construction, guarded anyway).
 var ErrLineageCycle = errors.New("session_lineage has a cycle")
@@ -232,23 +228,4 @@ func (s *Store) ProcessOfSession(sid string) (pid int, procStart string, err err
 		return 0, "", fmt.Errorf("process of %s: %w", sid, err)
 	}
 	return int(p.Int64), ps.String, nil
-}
-
-// quotaRuleOn reads the rule's switch, once per decision (flipping it needs no restart). Off when the module has no
-// reader, and off — logged once per distinct error — when the stored value does not read: the host then behaves as it
-// did before the rule existed.
-func (m *Module) quotaRuleOn() bool {
-	if m.quotaRule == nil {
-		return false
-	}
-	on, err := m.quotaRule.RelayQuotaRule()
-	if err != nil {
-		if err.Error() != m.quotaRuleErr {
-			m.quotaRuleErr = err.Error()
-			m.logf("[team] relay_quota switch unreadable, treated as off: %v", err)
-		}
-		return false
-	}
-	m.quotaRuleErr = ""
-	return on
 }

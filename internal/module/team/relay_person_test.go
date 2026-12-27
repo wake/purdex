@@ -95,8 +95,11 @@ func TestPersonRelay_AnOpenCardIsApprovedByThePerson(t *testing.T) {
 // Mutation gate: send a person begin through the unattended branch → quota is spent / the session is paused (red).
 func TestPersonRelay_UnattendedWithNoQuotaStillApprovedAndSpendsNothing(t *testing.T) {
 	f := newFixture(t)
-	f.quotaWorld()
-	f.setQuota("sid-1", 0)
+	f.unatt.set(true)
+	if _, err := f.m.store.db.Exec(`INSERT INTO relay_quotas (root_session_id, self_left, member_pool_left, updated_at, updated_by, rev)
+		VALUES ('sid-1', 0, 0, 7, 'app', 3)`); err != nil {
+		t.Fatal(err)
+	}
 	out := f.personOpened("sid-1")
 	f.approvedByPerson(out)
 	if got := f.selfLeft("sid-1"); got != 0 {
@@ -104,7 +107,7 @@ func TestPersonRelay_UnattendedWithNoQuotaStillApprovedAndSpendsNothing(t *testi
 	}
 	// and with quota left, none is spent
 	g := newFixture(t)
-	g.quotaWorld()
+	g.unatt.set(true)
 	g.setQuota("sid-1", 2)
 	g.approvedByPerson(g.personOpened("sid-1"))
 	if got := g.selfLeft("sid-1"); got != 2 {

@@ -25,7 +25,6 @@ func TestQuotaRetired_ALeadsRelayOfALocalMemberIsRequestedAtOnce(t *testing.T) {
 func TestQuotaRetired_ALeadsRelayOfARemoteMemberIsForwardedWithItsCommand(t *testing.T) {
 	f, _ := fwdRelayFixture(t)
 	f.unatt.set(true)
-	f.qrule.set(true, nil)
 	f.setPool("sid-1", 0)
 	op := f.relayForwarded(fwdOp)
 	if op.State != team.RelayForwarded || op.RequestID != "" {

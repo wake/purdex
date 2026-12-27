@@ -5,21 +5,9 @@ package teammod
 import (
 	"encoding/json"
 	"net/http"
-	"testing"
 
 	"github.com/wake/purdex/internal/team"
 )
-
-// disablePauseEntry does nothing now: the pause is gone, so there is no gate to close. The four quota test files still call it; it goes
-// with them in phase 7.
-func disablePauseEntry(t *testing.T) { t.Helper() }
-
-// quotaWorld: the host is unattended, the relay-quota rule is on.
-func (f *fixture) quotaWorld() {
-	f.t.Helper()
-	f.unatt.set(true)
-	f.qrule.set(true, nil)
-}
 
 func (f *fixture) beginRaw(sid string) (int, []byte) {
 	f.t.Helper()
@@ -66,4 +54,29 @@ func (f *fixture) row(id string) team.Approval {
 		f.t.Fatalf("row %s: ok=%v err=%v", id, ok, err)
 	}
 	return a
+}
+
+func (f *fixture) selfLeft(sid string) int {
+	f.t.Helper()
+	q, _, err := f.m.store.RelayQuotaOf(sid)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return q.SelfLeft
+}
+
+func (f *fixture) setQuota(sid string, self int) {
+	f.t.Helper()
+	if _, _, err := f.m.store.SetRelayQuota(sid, &self, nil, f.clock.Load(), "app"); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *fixture) rowState(id string) team.State {
+	f.t.Helper()
+	a, ok, err := f.m.store.Get(id)
+	if err != nil || !ok {
+		f.t.Fatalf("get %s: %v %v", id, ok, err)
+	}
+	return a.State
 }

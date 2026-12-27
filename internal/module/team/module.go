@@ -114,7 +114,6 @@ type Module struct {
 	// read error logged, so a corrupt value logs once, not every tick.
 	unattended    hostconfig.UnattendedStore
 	unattendedErr string
-	quotaRuleErr  string // under createMu like unattendedErr: the last unreadable-switch error logged
 	titles        TitleMover
 	// usage is the agent module's per-session statusline reading; begin
 	// copies model_id / effort from it into the self_relay payload (the mod
@@ -366,8 +365,6 @@ type Module struct {
 	// noticeKick is a test seam called after kickNotices when an adopt approval won; afterApproved is its
 	// only caller. nil until then (tests count it).
 	noticeKick func()
-	// quotaRule reads the relay-quota rule's switch (hostconfig key relay_quota, #2062); nil → the rule is off.
-	quotaRule hostconfig.RelayQuotaReader
 	// quotaMu serialises a relay-quota PUT's commit, event and roster signal (quota_handler.go); afterQuotaSet is a test seam.
 	quotaMu       sync.Mutex
 	afterQuotaSet func()
@@ -487,11 +484,6 @@ func (m *Module) Init(c *core.Core) error {
 	}
 	if m.unattended, err = lookup[hostconfig.UnattendedStore](c, hostconfig.UnattendedKey); err != nil {
 		return err
-	}
-	if svc, ok := c.Registry.Get(hostconfig.RelayQuotaKey); ok { // optional: without it the rule is off
-		if r, ok := svc.(hostconfig.RelayQuotaReader); ok {
-			m.quotaRule = r
-		}
 	}
 	if err := m.initSpawn(c); err != nil {
 		return err

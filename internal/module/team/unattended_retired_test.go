@@ -8,7 +8,7 @@ import (
 
 // With the unattended switch on and the stored quota rule on (an older Mac App can still PUT both), an open self_relay card is
 // never approved by the daemon: not by the boot's "unattended" step, not by the sweeper's tick, not by the switch being turned on.
-// Mutation gate: make quotaRuleOn report false (or let the unattended sweep approve self_relay again) -> the card is approved (red).
+// Mutation gate: let the unattended sweep approve self_relay again) -> the card is approved (red).
 func TestUnattendedRetired_AnOpenSelfRelayCardIsNeverAutoApproved(t *testing.T) {
 	for _, reask := range []bool{false, true} {
 		name := "an ordinary card"

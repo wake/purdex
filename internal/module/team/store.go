@@ -562,11 +562,6 @@ type Close struct {
 	DecidedBy *team.Client
 	Grant     *team.Grant
 	Hook      *team.HookDecision // hook kinds: stored in grant_json in Grant's place
-	// UnexpiredAt, when non-zero, makes the CAS also require that the row is
-	// not overdue at it (deadline_at and lease_until both after it): such an
-	// approve leaves an overdue row to the sweeper's timeout or abandonment,
-	// in the same statement. A click leaves it 0 and runs today's SQL.
-	UnexpiredAt int64
 	// Reason is the code a request cancelled with a reason carries (close_reason): an adopt request cancelled at approve (ErrAdopt*);
 	// empty for every other close.
 	Reason string
@@ -672,10 +667,6 @@ func closeRowIn(ex dbtx, id string, c Close, guard string, guardArg int64) (int6
 	args := []any{string(c.State), c.DecidedAt, decidedBy, grant, c.Reason, id}
 	if guard != "" {
 		args = append(args, guardArg)
-	}
-	if c.UnexpiredAt != 0 {
-		guard += " AND deadline_at > ? AND lease_until > ?"
-		args = append(args, c.UnexpiredAt, c.UnexpiredAt)
 	}
 	approvalWrites.Add(1)
 	res, err := ex.Exec(`

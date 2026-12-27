@@ -428,7 +428,7 @@ func TestBegin_AnOlderModsIdleAndHalfAreIgnored(t *testing.T) {
 
 	// unattended on, a mod that speaks the half: still the ordinary card (the daemon approves nothing), not a half
 	g := newFixture(t)
-	g.quotaWorld()
+	g.unatt.set(true)
 	g.setQuota("sid-1", 2)
 	g.modHello("sid-1", "8")
 	r2 := beginReq("sid-1")
