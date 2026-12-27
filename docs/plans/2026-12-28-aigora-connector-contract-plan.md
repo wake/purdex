@@ -1,28 +1,30 @@
 # 給 Aigora 連接器的契約 — plan
 
-spec：`docs/specs/2026-12-28-aigora-connector-contract-spec.md`（r1）。行號以 `5cb18c4f4` 為準。
+spec：`docs/specs/2026-12-28-aigora-connector-contract-spec.md`（r2）。行號以 `5cb18c4f4` 為準。
 四張 PR，每張 ≤ 800 行或 ≤ 20 檔；每個 task 一個 commit，先寫測試。測試照 CLAUDE.md 的三層，重指令一律 `pdx test`。
+codex 審查 `task-my6a1pa3-cnb9f0` 的十條已併入，對照表在最後。
 
 ## Reuse
 
 | Need | Existing path:symbol | Decision | Reason | Evidence |
 |---|---|---|---|---|
 | 由冪等鍵導出 tmux 名 | `internal/team/wire_team.go:135` `SpawnTmuxName`、`isCanonicalUUIDv4` | extend | 同一條規則換前綴；抽成共用的內部函式，`SpawnTmuxName` 行為不變 | `rg -n 'func SpawnTmuxName' internal/team` |
-| 建 session 並在出生時寫 tag | `internal/module/session/create.go:188` `CreateSessionTagged` | reuse | 一次呼叫建好並寫選項，半途失敗它自己收拾 | `rg -n 'CreateSessionTagged' internal/module/session` |
-| 讀回 tag | `internal/tmux/pane_identity.go:109` `PaneIdentity` | reuse | team spawn 就是用它確認「這個 session 是我的」 | `internal/module/team/spawn_tmux.go:62` |
-| 只在 shell 提示字元時打字 | `tmux.SendKeysIfInstanceAndShell`（`internal/module/session/launch.go:302` 的用法） | reuse | 現有 launch 的同一個守衛 | 同左 |
+| 建 session 並在出生時寫 tag | `internal/module/session/create.go:188` `CreateSessionTagged` | reuse | 一次呼叫建好並寫選項。**它只收拾 `new-session`／`set-option` 的失敗**；之後幾步（列表、世代、`SetMeta`）失敗會留下已建好的 session，要由呼叫端清（見 P1 T3） | `nl -ba internal/module/session/create.go \| sed -n '188,440p'` |
+| 讀回 tag | `internal/tmux/pane_identity.go:109` `PaneIdentity` | reuse | team spawn 用它確認「這個 session 是我的」 | `internal/module/team/spawn_tmux.go:62` |
+| 認得世代的刪除 | `internal/tmux/kill_session_conditional.go:98` `KillSessionIfInstance` | reuse | 依 session id＋世代刪，不會刪到同名的新 session | `internal/module/nex/take_to_terminal.go:322` |
+| 只在 shell 提示字元時打字 | `tmux.SendKeysIfInstanceAndShell`（`internal/module/session/launch.go:302`） | reuse | 現有 launch 的同一個守衛 | 同左 |
+| 「剛打過字、還在啟動」的記號 | `internal/module/session/launch_claim.go` `launchClaims`（`take`／`release`，TTL 15 秒，root `SessionStart` 時釋放） | reuse | 現有 launch 用它擋重複送出 | `rg -n 'claims\.' internal/module/session` |
 | fresh／resume 的那一行 | `internal/module/session/launch.go:168` `planFor`（`freshLines`、主機 resume 範本） | reuse | 和 App 啟動器打同一行 | 同左 |
-| 值的引號 | `internal/module/session` 的 `shellQuote`（`launch.go:297` 在用） | reuse | — | `rg -n 'func shellQuote' internal/module/session` |
-| model／effort 檢查 | `internal/team` `ValidModel`、`ValidEffort` | reuse | `internal/team` 只 import `internal/peers` 與 `textwidth`，session 模組引用不會成環（`go list -f '{{.Imports}}' ./internal/team`） | 同左 |
-| 標題檢查與寫入 | `internal/peers` `ValidateTitle`；`store.PeerLabelStore.Claim`（`internal/module/team/spawn_register.go:26` `TitleSetter`） | reuse | spawn 設標題的同一個呼叫；store 在 `cmd/pdx/main.go:457` 取得 | 同左 |
-| tmux session 現在跑的是哪段對話 | `internal/module/agent/provenance_handler.go` `resolveSessionOwner` | extend | 經 `session.LaunchAgentFacts`（`launch.go:25`）多開一個方法給 session 模組問 | `rg -n 'resolveSessionOwner' internal/module/agent` |
-| 只送給 `nex=v1` 訂閱者的幀 | `internal/core/events.go` `FeatureNexV1`、`BroadcastEvent`（`nex.execution` 的送法，`internal/module/nex/projector.go`） | reuse | 同一條連線、同樣嚴格 | `rg -n 'FeatureNexV1' internal` |
+| 值的引號 | session 模組的 `shellQuote`（`launch.go:297` 在用） | reuse | — | `rg -n 'func shellQuote' internal/module/session` |
+| model／effort 檢查 | `internal/team` `ValidModel`、`ValidEffort` | reuse | `internal/team` 只 import `internal/peers` 與 `textwidth`，不會成環 | `go list -f '{{.Imports}}' ./internal/team` |
+| 標題檢查與寫入 | `internal/peers` `ValidateTitle`；`store.PeerLabelStore.Claim`（`internal/module/team/spawn_register.go:26`） | reuse | spawn 設標題的同一個呼叫；store 在 `cmd/pdx/main.go:457` 取得 | 同左 |
+| tmux session 現在跑的是哪段對話 | `internal/module/agent/provenance_handler.go` `resolveSessionOwner` | extend | 經 `session.LaunchAgentFacts`（`launch.go:25`）多開一個方法 | `rg -n 'resolveSessionOwner' internal/module/agent` |
+| 只送給 `nex=v1` 訂閱者 | `internal/core/events.go:432` `BroadcastStrictTo`（`internal/module/nex/projector.go:445` 的用法） | reuse | `nex.execution` 就是這樣送。**並行呼叫的順序它不保證**，呼叫端要自己排（P2 T1） | `rg -n 'BroadcastStrictTo' internal` |
 | 事件的代號 | `core.BootID`（`internal/core/core.go:90`）、`HostEvent.Epoch`／`Seq` | reuse | 幀上現成的兩個欄位 | `internal/core/events.go:16` |
-
 | 「這段對話有沒有人持有」 | `internal/module/nex/owners.go:135` `checkOwners` | reuse | Purdex 自己的切換用的同一個檢查與同一個 409 | `rg -n 'checkOwners\(' internal/module/nex` |
-| 包住 Nexen 的一條路由 | `internal/module/nex/module.go:433`（`GET …/v1/executions` 的包法） | reuse | 同一種包法 | 同左 |
+| 用更特定的路由樣式蓋過整包轉發 | `internal/module/nex/module.go:433`（`GET …/v1/executions`） | reuse | 只沿用「註冊一條更特定的樣式」這件事 | 同左 |
 
-新增的只有：launch 的 handler、`conversation.backend` 的發送函式與它的流水號、建立請求前的那個檢查。
+新增的：launch 的 handler、`conversation.backend` 的發送函式（含鎖與流水號）、建立請求前的檢查與它的 body 原樣轉交（repo 裡沒有現成的：`rg -n 'MaxBytesReader|LimitReader|GetBody' internal/module/nex` 無結果）。
 
 ## PR P1 — `POST /api/sessions/launches`（daemon）
 
@@ -30,64 +32,87 @@ spec：`docs/specs/2026-12-28-aigora-connector-contract-spec.md`（r1）。行�
 - `internal/team`：把 `SpawnTmuxName` 的導出抽成 `tmuxNameFor(prefix, id)`，新增 `LaunchTmuxName(id)`（前綴 `ag-`）。測試：`SpawnTmuxName` 既有測試不改且照過；新函式對非 UUIDv4 回錯。
 - `internal/module/session/launches.go`：`launchLineFor(kind, sessionID, model, effort, resumeTemplate) (string, error)`。
   - `fresh`：`claude`；`continue`：`claude --continue`；`resume`：主機的 cc resume 範本代入 id（沒有範本就 `claude --resume '<id>'`）。
-  - 之後接 ` --model '<m>'`、` --effort <e>`（effort 是列舉，不加引號，和 `team.launchLine` 相同）。
-  - 測試：每種 kind 逐字比對；`model` 含 `[1m]` 有引號；不合法的 model／effort／id 回錯且不產生任何字串。
+  - 之後接 ` --model '<m>'`、` --effort '<e>'`，**兩個值都單引號**（spec §2 步驟 3；和 `team.launchLine` 的 effort 不加引號不同，以 spec 為準）。
+  - 測試：每種 kind 逐字比對；`model` 含 `[1m]`；不合法的 model／effort／id 回錯且不產生任何字串。
 - `launchParamsHash(req)`：`cwd`、`kind`、`session_id`、`model`、`effort`、`title` 的雜湊（不含 `id`）。測試：任一欄不同雜湊就不同。
 
 **T2 問 agent 模組「這個 session 現在是哪段對話」**
-- `session.LaunchAgentFacts` 加 `RootSession(ctx, code) (sessionID string, startedAt int64, found bool, err error)`；agent 模組用 `resolveSessionOwner` 實作，只認 `AgentType == "cc"`。
+- `session.LaunchAgentFacts` 加 `RootSession(ctx, code) (sessionID string, found bool, err error)`；agent 模組用 `resolveSessionOwner` 實作，只認 `AgentType == "cc"`。
 - 測試：有 root frame 回它的 session id；沒有回 `found=false`；codex 的 frame 不算。
 
-**T3 handler**
-- 請求解碼與驗證（spec §2 步驟 1）；`title`、`model`、`effort` 可空。
-- 每個 `id` 一把行程內的鎖（`sync.Map` 存 `*sync.Mutex`，用完不刪也無妨：一個 `id` 一筆、36 bytes），讓同一個 `id` 的並行請求排隊。
-- 名字 `LaunchTmuxName(id)`。`GetSessionContext` 查得到 → 用 `PaneIdentity(…, "@pdx_launch")` 讀 tag：值不是 `<id>:<hash>` 的 `<id>` → 500（名字被別人占了）；`<hash>` 不同 → 409 `id_conflict`；相同 → 重送，跳到「等」。
-- 查不到 → `CreateSessionTagged(name, cwd, SessionTag{"@pdx_launch", id+":"+hash})` → `launchLineFor` → `SendKeysIfInstanceAndShell`。打字失敗：殺掉剛建的 session（用現有的刪除路徑），回 500。
-- 等：每 250 ms 問一次 `RootSession`，最多 60 秒；請求的 context 結束就停（session 留著）。逾時回 504 `start_timeout` 帶 `code`。
-- 有 `title` → `titles.Claim(sessionID, title, now)`，錯誤只記 log。
-- 回 200 `{code, tmux_instance, session_id, replayed}`。
-- 測試（用模組現有的 fake tmux 與 fake facts）：spec §9 P1 列的每一條；另加「兩個並行的同 `id` 請求只建一個 session、只打一次字」「重送時 session 已有別的 tag → 500 且不打字」「逾時後重送、這次 `RootSession` 有了 → 200 `replayed: true`」。
+**T3 handler**（每個 `id` 一把行程內的鎖，同一個 `id` 的並行請求排隊）
+
+1. 解碼與驗證（spec §2 步驟 1）。
+2. 名字 `LaunchTmuxName(id)`，tag 選項 `@pdx_launch`，值 `<id>:<hash>`。
+3. `PaneIdentity("=<name>:", "@pdx_launch")` 看那個名字的 tmux session：
+   - 不存在 → `CreateSessionTagged`。回錯時再看一次 `PaneIdentity`：存在而且 tag 是這個 `id` 的 → `KillSessionIfInstance(id.SessionID, id.Instance)`；刪掉了回 500，刪不掉回 500 並在訊息帶 session 名。
+   - 存在、tag 的 `<id>` 不是這個 → 500（名字被別的東西占了），不碰它。
+   - 存在、`<hash>` 不同 → 409 `id_conflict`。
+   - 存在、相同 → 重送（`replayed: true`）。session 模組查不到它的資料（上一次建到一半）→ 照「回錯」那條清掉後重建一次。
+4. 決定要不要打字（spec §2「什麼時候打字」）：
+   - `RootSession` 找到 → 不打，直接到 6。
+   - 取 launch claim（`launchClaimKey(code, instance)`）。取不到 → 不打，到 5。
+   - 取到 → `launchLineFor` → `SendKeysIfInstanceAndShell`。`ErrPaneBusy` → 放掉 claim，回 409 `busy` 帶 `code`；其他錯誤 → 放掉 claim，回 500 帶 `code`；成功 → claim 留著（root `SessionStart` 或 TTL 會放）。**都不刪 session。**
+5. 等：每 250 ms 問一次 `RootSession`，最多 60 秒；請求的 context 結束就停。逾時回 504 `start_timeout` 帶 `code`。
+6. 有 `title` → `titles.Claim(sessionID, title, now)`，錯誤只記 log。回 200。
+
+測試（模組現有的 fake tmux、fake facts）：
+- 每一種 400，都不建 session。
+- 第一次：建一個、打一次（逐字）、等到、設標題、200。
+- 重送：agent 在跑 → 不打，`replayed: true`；claim 還在 → 不打、接著等；claim 過期且 pane 在 shell → 再打一次；pane 忙 → 409 `busy`、不打。
+- 兩個並行的同 `id` 請求：只建一個、只打一次。
+- 同 `id` 不同參數 → 409，不打。名字被占（tag 是別的）→ 500，不打、不刪。
+- `CreateSessionTagged` 回錯而 tmux session 已存在 → 被 `KillSessionIfInstance` 清掉；清除被拒（世代不符）或出錯 → 500 帶名字；清掉之後同 `id` 重送成功。
+- 打字回錯 → 500、session 還在、claim 已放；同 `id` 重送再打一次。
+- 逾時 → 504 帶 `code`、session 還在。
 
 **T4 接線**
-- 路由註冊在 session 模組；`deviceAllowed` 不加（測試：裝置權杖 403 `device_forbidden`）。
-- 標題 store 由 `cmd/pdx/main.go` 交給 session 模組（一個 setter；nil 時不設標題，和 team 相同）。
+- 路由註冊在 session 模組；`deviceAllowed` 不加。測試走整條 handler 鏈：裝置權杖 403 `device_forbidden`。
+- 標題 store 由 `cmd/pdx/main.go` 交給 session 模組（一個 setter；nil 時不設標題）。
 - `/api/info` 加能力 `sessions.launches.v1`；測試用真的模組註冊（比照 `cmd/pdx/conversation_stages_register_test.go`）。
 
-**PR 層**：`go-pkg ./internal/module/session/ ./internal/module/agent/ ./internal/team/ ./internal/core/ ./cmd/pdx/`、`make lint`；新增 `exec.Command` 的話加跑 `./internal/execstat/`（預期沒有：都走既有的 tmux executor）。mutation：拿掉「重送不打字」、拿掉 hash 比對，各要紅。
+**PR 層**：`go-pkg ./internal/module/session/ ./internal/module/agent/ ./internal/team/ ./internal/core/ ./cmd/pdx/`、`make lint`；新增 `exec.Command` 的話加跑 `./internal/execstat/`（預期沒有）。per-id 的鎖是新的並行碼：session 套件加跑 `-race`。mutation：拿掉 claim 檢查、拿掉 hash 比對、拿掉「回錯後清掉」，各要紅。
 
 ## PR P2 — `conversation.backend`（daemon）
 
 **T1 發送函式**
-- `internal/module/nex/backend_event.go`：`broadcastBackend(sid, backend, execID, tmuxSession, cause)`。幀的 `Type` 是 `conversation.backend`、`Session` 是 `tmuxSession`、`Epoch` 是 `core.BootID`、`Seq` 是模組內 `atomic.Uint64` 加一之後的值；只送給 `nex=v1` 的訂閱者（照 `nex.execution` 的送法，動手前先讀 `internal/core/events.go:420-440` 那段怎麼限定對象）。
-- `sid` 是空字串就不發（log 一行）。
-- 測試：欄位逐一比對；兩次呼叫 `seq` 遞增；沒帶 `nex=v1` 的訂閱者收不到；`core` 或 `Events` 是 nil 不 panic（比照 `broadcastWorkerExited`）。
+- `internal/module/nex/backend_event.go`：`broadcastBackend(sid, backend, execID, tmuxSession, cause)`。
+- 一把模組內的 mutex 包住「`seq++`」與「`BroadcastStrictTo(core.FeatureNexV1, ev)`」，所以並行呼叫送出的順序就是 `seq` 的順序。這把鎖不在持有模組其他鎖時取（發送點都在 handler 尾端，動手前逐一確認）。
+- 幀：`Type` `conversation.backend`、`Session` 是 `tmuxSession`、`Epoch` 是 `core.BootID`、`Seq`。
+- 裝置權杖也能訂閱 `nex=v1`，所以它也收得到（spec §1）；不另外擋。
+- `sid` 空字串不發（log 一行）；`core` 或 `Events` 是 nil 不 panic。
+- 測試：欄位逐一比對；沒帶 `nex=v1` 的訂閱者收不到；50 個 goroutine 並行發送，訂閱者收到的 `seq` 嚴格遞增（跑 `-race`）。
 
-**T2 四個發送點**（都在成功之後、回應之前）
-- `handoff.go`：組成功回應的地方（`:421` 一帶，`result.ID`、`sid`、`code` 都在）。
-- `takeback.go:303` 之前：`exitWorker` 回來之後。
-- `take_to_terminal.go:319` 之前。
+**T2 四個發送點**
+- `handoff.go`：新 execution 建立成功、組成功回應的地方（`:421` 一帶）。
+- `takeback.go`、`take_to_terminal.go`：**resume 成功之後、`exitWorker` 之後**發，不放在「退場成功」的分支裡。
 - `manual_resume.go:302`：緊接 `broadcastWorkerExited`。
-- 測試：四條路各一個「成功 → 一則、欄位正確」與一個「失敗（挑一個該路徑現有的失敗測試）→ 零則」；`nex-worker-exited` 的既有測試不改。
+- 測試：四條路各一個「成功 → 一則、欄位正確」；handoff 建立失敗 → 零則；takeback 與 take-to-terminal 各一個「resume 之前失敗 → 零則」與「resume 成功、`exitWorker` 回錯 → 仍一則」；`nex-worker-exited` 的既有測試不改。
 
 **T3 能力**：`/api/info` 加 `conversation.backend.v1`，真模組註冊測試。
 
-**PR 層**：`go-pkg ./internal/module/nex/ ./internal/core/ ./cmd/pdx/`、`make lint`；`atomic` 計數不算改到鎖，不跑 `-race`，除非發送函式最後得拿模組的鎖。mutation：把 handoff 的發送移到建立之前（失敗路徑的測試要紅）。
+**PR 層**：`go-pkg ./internal/module/nex/ ./internal/core/ ./cmd/pdx/`（nex 套件 `-race`）、`make lint`。mutation：把鎖拿掉（並行測試要紅）；把 takeback 的發送搬進退場成功的分支（「仍一則」要紅）。
 
-## PR P3 — SPA 的三個確認
+## PR P3 — 確認（測試為主）
 
 - App 的 host-events 對不認得的 type 是忽略：`spa/src/lib/host-events.ts` 加一個測試送 `conversation.backend`，斷言不丟例外、其他幀照常處理。不是就修。
 - execution 分頁可以拖到另一個 workspace：在現有的跨 workspace 拖曳測試旁加一個 `kind: 'execution'` 的案例（`spa/src/features/workspace/`）。
-- launch 開的 session 在主機的 session 清單裡認得出來：先看清單現在顯示什麼（`spa/src/components/hosts/SessionsSection.tsx`）。顯示的是 tmux 名而不是標題的話，這張把有標題的那一列改成顯示標題；改動超出一個元件就先回報。
+- launch 開的 session 在主機的 session 清單裡認得出來：先看清單現在顯示什麼（`spa/src/components/hosts/SessionsSection.tsx`）。顯示的是 tmux 名而不是標題的話，把有標題的那一列改成顯示標題；改動超出一個元件就先回報。
+- spec §4 的確認（daemon 測試，`internal/module/team/`）：一個不是任何 team 成員的 session，`ask begin`（`hook_ask`）開得出卡、`POST /api/team/approvals/{id}/decide` 答得了、答案回得到那個 session。現況做不到就不在這張修，回報後另開。
 
-**PR 層**：`npx vitest related --run <改到的檔>`、十個 guard 測試、`tsc`（送 mserv）。
+**PR 層**：`npx vitest related --run <改到的檔>`、十個 guard 測試、`tsc`（送 mserv）；Go 那一條跑 `go-pkg ./internal/module/team/` 指名測試。
 
 ## PR P4 — 外部建立請求的持有檢查（daemon）
 
-- `internal/module/nex/module.go`：`POST RoutePrefix+"/v1/executions"` 先經一個包裝，再交給原本的 handler（比照 `:433` 的 GET 包法）。
-- 包裝：讀 body（上限沿用 Nexen 建立請求的上限；超過就原樣交給 Nexen 去拒絕），只解 `resume_session_id` 一欄；空的就把 body 原樣還回去、往下交。有值就 `checkOwners(ctx, sid, "", "")`：回錯就用現有的 `handoffError` 寫法回應，不往下交；沒事就把 body 原樣還回去、往下交。
-- Purdex 自己的切換不走這條 HTTP 路由（它們直接呼叫 engine），所以不會被檢查兩次；動手前用 `rg -n 'Delegate\(' internal/module/nex` 確認。
-- 測試：spec §9 P4 的五條；另加「往下交的 body 與收到的逐位元組相同」「JSON 解不開 → 原樣往下交（讓 Nexen 回它自己的 400）」。
-- **PR 層**：`go-pkg ./internal/module/nex/`、`make lint`。mutation：拿掉檢查（終端機那條要紅）。
+- 動手前：`rg -n 'resume_session_id' <nexen>/api` 確認只有建立請求收這個欄位（現況只有 `api/handlers.go:50`）；`rg -n 'Delegate\(' internal/module/nex` 確認 Purdex 自己的切換不走這條 HTTP 路由，不會被檢查兩次。
+- `internal/module/nex/module.go`：註冊 `POST RoutePrefix+"/v1/executions"`，先經包裝再交給原本的 handler。
+- 包裝：
+  1. `io.ReadAll(io.LimitReader(r.Body, max+1))`，`max` 是 Nexen 建立請求的上限（從 engine 的 capabilities 取 `max_request_bytes`，取不到就不檢查、原樣往下交）。
+  2. 讀到超過 `max`：`r.Body` 換成「已讀的＋還沒讀的」（`io.MultiReader`），其餘不動，往下交。
+  3. 否則 `r.Body` 換成讀到的那一段（位元組相同，`ContentLength` 不必改）。用 `json.Unmarshal` 解整段到只有 `resume_session_id` 一欄的結構：解不開（含物件後面有多餘的字、不是物件）→ 往下交；欄位是空的 → 往下交。
+  4. 有值 → `checkOwners(ctx, sid, "", "")`：回錯就照現有 `handoffError` 的寫法回應，不往下交；沒事往下交。
+- 測試：spec §9 P4 全部；往下交時 Nexen 那邊讀到的 body 與 `Content-Length` 和原請求相同（合法、超限、解不開、物件後接垃圾、空 body 各一）；對話被持有而 body 壞掉時仍由 Nexen 回 400（不是 409）。
+- **PR 層**：`go-pkg ./internal/module/nex/`、`make lint`。mutation：拿掉檢查（終端機那條要紅）；把「解不開就往下交」改成回錯（那條要紅）。
 - PR 說明列「既有條件 → 新條件」：外部帶 `resume_session_id` 建立，原本一律放行 → 對話被持有時 409。
 
 ## 真機驗收（P1、P2 合併後）
@@ -96,4 +121,19 @@ spec：`docs/specs/2026-12-28-aigora-connector-contract-spec.md`（r1）。行�
 
 ## 出版
 
-三張都不動 mod、不動 wwd；P3 動 SPA 要打包 App。隨當時的下一版出。
+四張都不動 mod、不動 wwd；P3 動 SPA 要打包 App。隨當時的下一版出。
+
+## codex 審查對照（`task-my6a1pa3-cnb9f0`）
+
+| # | 問題 | 處理 |
+|---|---|---|
+| 1 | `seq` 與送出沒有包在一起，並行時順序會亂 | P2 T1 加鎖與並行測試；spec §3.1 改成只保證這種事件彼此的順序 |
+| 2 | 裝置權杖也收得到事件，和 spec「只收管理權杖」不符 | spec §1 改正：事件和 `nex.execution` 同一個可見範圍；路由仍只收管理權杖 |
+| 3 | effort 的引號 plan 與 spec 相反 | plan 改成兩個值都加引號 |
+| 4 | `CreateSessionTagged` 後段失敗會留下 session | P1 T3 步驟 3：回錯後自己清，附測試 |
+| 5 | 打字失敗後的清除沒有定義 | 改成不刪：session 留著，重送照規則再打（spec §2 錯誤表） |
+| 6 | 回終端機的兩條路「部分成功」沒分清 | spec §3 與 P2 T2：resume 成功就發，不論退場成功與否 |
+| 7 | P4 的 body 原樣轉交說得不夠 | P4 包裝四步與測試清單 |
+| 8 | 少了「非成員 session 的提問卡」這個確認 | 加進 P3 |
+| 9 | Reuse 表寫錯送法 | 改成 `BroadcastStrictTo` |
+| 10 | Reuse 表拿 GET 包裝當 body 轉交的依據 | 改成只沿用路由樣式；body 轉交列為新增 |

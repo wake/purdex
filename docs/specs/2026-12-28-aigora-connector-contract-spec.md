@@ -1,6 +1,6 @@
 # 給 Aigora 連接器的契約 — spec
 
-> 狀態：r1（2026-12-28），等使用者決定 U1、U2；plan 還沒寫。
+> 狀態：r2（2026-12-28），codex 帶 plan 審過一輪（`task-my6a1pa3-cnb9f0`，十條都已併入）；等使用者決定 U1、U2。
 > 來源：Aigora v2 的 `docket/ideas/agent-modes-and-environments.md`「要 Purdex 配合的事」八項。
 > 行號以 Purdex `5cb18c4f4`（alpha.816）、Nexen `8ff60f6`（v0.23.0）為準。現況事實的完整出處在 mlab 的 `~/.local/share/purdex-lead/aigora-asks/facts.md`。
 
@@ -29,7 +29,7 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 
 **建議：連接器繼續用管理權杖，不另做身分。** 理由：連接器本來就能經 Nexen 以 `trusted` 等級起 agent，等於能以這個 OS 使用者執行任何指令；再做一個只開幾條路由的權杖擋不住什麼，卻多一套發放、撤銷與白名單要維護。連接器與 daemon 不在同一台、或連接器換成別人營運時再做。
 
-本 spec 新增的路由與事件都照「只收管理權杖」設計；U1 若改成要窄權杖，是另一期，不影響 §2、§3 的形狀。
+§2 的路由只收管理權杖。§3 的事件和 `nex.execution` 同一個可見範圍：帶 `nex=v1` 的訂閱者都收得到，包括配對的手機（裝置權杖本來就能訂閱 `nex.execution`，`internal/core/events.go:625`；這則事件沒有多給它看不到的東西）。U1 若改成要窄權杖，是另一期，不影響 §2、§3 的形狀。
 
 ## 2. P1 — 開一個終端機型對話
 
@@ -45,9 +45,11 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 流程：
 
 1. **驗證**（任何一項不過回 400，不建任何東西）：`id` 是 UUIDv4；`cwd` 是存在的絕對目錄；`kind` 三選一；`session_id` 只在 `resume` 時帶，而且符合現有的 `resumeIDPattern`（`internal/module/session/launch.go:39`）；`model`／`effort` 用 `team.ValidModel`／`ValidEffort`；`title` 用 `ipeers.ValidateTitle`。provider 只有 Claude Code。
-2. **冪等**：tmux session 的名字由 `id` 導出（比照 `team.SpawnTmuxName`，前綴 `ag-`）。那個 session 已經存在就是重送：不再建、不再打字，直接到步驟 4，回應 `replayed: true`。請求參數的雜湊在建立時寫成那個 tmux session 的選項（現有的 `CreateSessionTagged`，`internal/module/session/create.go:188`）；重送的參數不同回 409 `id_conflict`。狀態都在 tmux 上，daemon 重啟後照樣成立，不新增資料表。
-3. **建立並啟動**：建好 session 後打一行由 daemon 自己組的指令，和 App 的啟動器打的是同一行（`fresh` 是 `claude`，`resume` 是主機的 resume 範本代入 id，`internal/module/session/launch.go:168`），`continue` 是 `claude --continue`；再接 `--model`、`--effort`，值一律單引號。呼叫端給不了任何一段指令文字。打字用現有的 `SendKeysIfInstanceAndShell`：pane 不在 shell 提示字元就不打。mod 的載入方式和使用者自己開的 session 相同（`pdx setup` 寫進 Claude Code 設定的 `CLAUDE_CODE_PLUGIN_DIRS`），所以主機要跑過 `pdx setup`。
-   - 捷徑：daemon 剛好在「建好」與「打字」之間當掉時，重送只會等到逾時（不會重打，所以不會打兩次）。那個 `id` 作廢，換一個重來。
+2. **冪等**：tmux session 的名字由 `id` 導出（比照 `team.SpawnTmuxName`，前綴 `ag-`）。請求參數的雜湊在建立時寫成那個 tmux session 的選項（現有的 `CreateSessionTagged`，`internal/module/session/create.go:188`）。那個 session 已經存在而且選項是這個 `id` 的，就是重送（回應 `replayed: true`），不再建；參數不同回 409 `id_conflict`。狀態在 tmux 上，不新增資料表。
+3. **啟動**：打一行由 daemon 自己組的指令，和 App 的啟動器打的是同一行（`fresh` 是 `claude`，`resume` 是主機的 resume 範本代入 id，`internal/module/session/launch.go:168`），`continue` 是 `claude --continue`；再接 `--model`、`--effort`，值一律單引號。呼叫端給不了任何一段指令文字。mod 的載入方式和使用者自己開的 session 相同（`pdx setup` 寫進 Claude Code 設定的 `CLAUDE_CODE_PLUGIN_DIRS`），所以主機要跑過 `pdx setup`。
+   - **什麼時候打字**：三個條件都成立才打：那個 session 裡沒有 agent 在跑；pane 停在 shell 提示字元（現有的 `SendKeysIfInstanceAndShell`）；沒有還沒到期的 launch claim（現有的 `launchClaims`：打字前取得，root `SessionStart` 或 15 秒後釋放，`internal/module/session/launch_claim.go`）。
+   - 所以重送時：agent 已經在跑，直接回它的 session id；上一次打的字還在啟動中，只等不打；上一次根本沒打成，或 `claude` 起來又退出了，再打一次。和人按 App 的啟動鈕是同一套規則。
+   - daemon 在打字後、`SessionStart` 前重啟時 claim 會不見；那段時間的重送由「pane 不在 shell 提示字元就不打」擋住。
 4. **等對話出現**：等這個 session 的 root `SessionStart`，最多 60 秒，取得對話的 session id。
 5. **標題**：有 `title` 就用 spawn 那個呼叫設上去（`titleSet.Claim`，`internal/module/team/spawn_register.go:261`）。設不上只記 log，不讓整個請求失敗。
 6. 回 200。
@@ -56,9 +58,11 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 
 | 情況 | 回應 | 之後 |
 |---|---|---|
-| 60 秒沒等到 | 504 `start_timeout`，帶 `code` | tmux session 留著（人可以進去看）；同一個 `id` 重送會接著等 |
+| 60 秒沒等到 | 504 `start_timeout`，帶 `code` | tmux session 留著（人可以進去看）；同一個 `id` 重送照上面的規則接著等或再打一次 |
 | 同 `id` 不同參數 | 409 `id_conflict` | 換新的 `id` |
-| 建 session 或打字失敗 | 500，帶原因 | 沒建成的不留東西；同一個 `id` 可重送 |
+| pane 不在 shell 提示字元、也還沒有 agent | 409 `busy`，帶 `code` | 稍後用同一個 `id` 重送 |
+| 打字失敗 | 500，帶 `code` | session 留著；同一個 `id` 重送會再試 |
+| 建 session 失敗 | 500 | 建到一半的（名字與選項都是這個 `id` 的）用認得世代的刪法清掉（`KillSessionIfInstance`）；清不掉就在回應寫出 session 名。同一個 `id` 可重送 |
 
 **開場文字不在這條路由。** 連接器拿到 `session_id` 之後用 §4 的送出路由送第一則，用自己的 `client_msg_id`。mod 的串流可能比 `SessionStart` 晚一點接上，這時送出會回 409 `no_mod`：連接器用**同一個** `client_msg_id` 每秒重試，最多 30 秒。（捷徑：launch 不等 mod。實測若常態要等好幾秒，再讓 launch 多等到 mod 接上才回。）
 
@@ -80,12 +84,12 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 | take-to-terminal 成功（`take_to_terminal.go`） | `terminal` | 剛結束的那個 | 新開的 session |
 | 手動 `claude --resume` 搶走 worker（`manual_resume.go`） | `terminal` | 被搶的那個 | 可能是空字串（現況就查不到） |
 
-- 只在**成功之後**發，一次切換一則。既有的 `nex-worker-exited` 不動（App 在用）。
+- 一次切換一則。Hand to nex：新 execution 建立成功之後發。回終端機的三種：終端機那邊 resume 成功之後就發，**不論 worker 退場有沒有成功**（現況這時也是回 200，`internal/module/nex/takeback.go:302`）；resume 之前就失敗的不發。既有的 `nex-worker-exited` 不動（App 在用）。
 - **只送給帶 `?nex=v1` 的訂閱者**，和 `nex.execution` 走同一條連線（`internal/core/events.go:26`：沒要求這個功能的訂閱者不會收到不認得的 type，iOS 就是這樣）。App 有帶 `nex=v1`，所以 plan 階段要用一個測試確認它對不認得的 type 是忽略，不是就先修。
 
 ### 3.1 先後與交錯
 
-- **同一條連線上的順序就是發生的順序**，而且帶 `nex=v1` 的訂閱者不會無聲掉幀：緩衝滿了連線會被切斷，連接器重連後照下面「對帳」做。
+- **`conversation.backend` 彼此之間**在同一條連線上依 `seq` 的順序送達：發送時用一把鎖把「取號」與「送出」包在一起（`BroadcastStrictTo` 自己不保證並行呼叫的順序，`internal/core/events.go:427`）。它和 `nex.execution` 幀之間**沒有**先後保證。帶 `nex=v1` 的訂閱者不會無聲掉幀：緩衝滿了連線會被切斷，連接器重連後照下面「對帳」做。
 - **相對於 execution 的先後**：`backend: execution` 一定在新 execution 建立成功之後才發，收到時 `GET /api/nex/v1/executions/{execution_id}` 查得到；`backend: terminal` 一定在終端機那邊 resume 成功、並且已經叫 worker 退場之後才發。
 - **序號**：每則帶 `epoch`（這次 daemon 啟動的代號）與 `seq`（這種事件在這次啟動內的流水號，只增不減），放在幀上現成的兩個欄位（`HostEvent.Epoch`／`Seq`）。同一個 `epoch` 裡 `seq` 大的比較新；`epoch` 變了就是 daemon 重啟過，照「對帳」做。
 - **和連接器自己的請求交錯**：連接器剛對一個 execution 送出、Purdex 同時把它接手成終端機時，那次送出會被 Nexen 拒絕（execution 已結束，或 lease 已經不是它的）。這時以 `GET /api/conversations/claude/{session_id}` 的 `header.backend` 為準，**不要自己再建一個 execution 去接同一個 session id**：Nexen 不擋兩個 execution 接同一段對話。
@@ -151,13 +155,13 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 |---|---|---|
 | P1 | §2 的路由 | daemon（session 模組） |
 | P2 | §3 的事件，四個發送點 | daemon（nex 模組） |
-| P3 | §6 的測試 | SPA |
+| P3 | §6 的測試、§4 的確認 | SPA＋一個 daemon 測試 |
 | P4 | §5.1 的檢查 | daemon（nex 模組） |
 
 每張 ≤ 800 行或 ≤ 20 檔。
 
-- P1：每一種 400；`fresh`／`continue`／`resume` 各自打出來的那一行（逐字比對，含引號）；同 `id` 重送不建第二個 session、不再打字；同 `id` 不同參數 409；60 秒逾時留著 session 且重送接著等；標題設上去；裝置權杖 403。
-- P2：四個發送點各一個測試，斷言欄位與「失敗時不發」；`nex-worker-exited` 照舊。
-- P3：見 §6。
-- P4：帶 `resume_session_id` 而對話開在終端機 → 409 且沒有轉給 Nexen；有活著的 worker → 409 帶 `execution_id`；沒人持有 → 原樣轉給 Nexen（請求內容逐位元組相同）；不帶 `resume_session_id` → 不檢查；檢查本身失敗 → 503 `owner_check_failed`、不轉。
+- P1：每一種 400；`fresh`／`continue`／`resume` 各自打出來的那一行（逐字比對，含引號）；同 `id` 重送不建第二個 session；agent 在跑或 claim 還在時不再打字，pane 回到 shell 且 claim 過期時再打一次；同 `id` 不同參數 409；60 秒逾時留著 session；建到一半失敗會清掉、清不掉會說；標題設上去；裝置權杖 403。
+- P2：四個發送點各一個「成功 → 一則、欄位正確」；「resume 之前失敗 → 不發」；「resume 成功而 worker 退場失敗 → 仍發一則」；並行發送依 `seq` 順序送達；`nex-worker-exited` 照舊。
+- P3：見 §6；另加 §4 的確認：不是 team 成員的 session，mod 開的提問卡開得出來、`decide` 答得了。
+- P4：帶 `resume_session_id` 而對話開在終端機 → 409 且沒有轉給 Nexen；有活著的 worker → 409 帶 `execution_id`；沒人持有 → 原樣轉給 Nexen（請求內容逐位元組相同、`Content-Length` 不變）；不帶 `resume_session_id` → 不檢查；檢查本身失敗 → 503 `owner_check_failed`、不轉；整份 body 不是剛好一個 JSON 物件（解不開、後面有多餘的字、超過 Nexen 的上限）→ 不檢查、原樣轉給 Nexen，讓它回自己的 400。
 - 真機驗收（P1、P2 合併後，我自己的埠與暫存資料目錄）：launch 一個 `fresh` → 用 §4 送出一則並看到回合結束 → Hand to nex 看到事件與新的 execution id → take-to-terminal 看到事件。會用到額度的步驟先問使用者。
