@@ -367,6 +367,17 @@ describe('useEditorStore', () => {
     expect(st.getState().buffers['m']!.content).toBe('a\r\nb\nc\ndX\n')
   })
 
+  it('a save that leaves one kind of ending keeps restoring: the editor still holds the model it loaded in its own EOL', () => {
+    const st = useEditorStore
+    st.getState().openBuffer('m', 'a\r\nb\r\nc\n', { language: 'plaintext' }) // CRLF-led: Monaco's model is CRLF
+    st.getState().updateContent('m', 'c\r\n') // a and b deleted
+    expect(st.getState().buffers['m']!.content).toBe('c\n')
+    st.getState().markSaved('m')
+    st.getState().updateContent('m', 'cX\r\n')
+    expect(st.getState().buffers['m']!.content).toBe('cX\n')
+    expect(st.getState().buffers['m']!.sourceMixedEol).toBe('crlf')
+  })
+
   it('leaves the source shape alone while the content changes, unlike eol (T2.4)', () => {
     useEditorStore.getState().openBuffer('key1', 'a\r\nb\r\n', { language: 'markdown' })
 

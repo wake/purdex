@@ -44,7 +44,8 @@ export interface EditorBuffer extends EditorBufferMetadata {
   // buffer's life; keeping them out of the metadata type is also what stops a
   // future metadata caller from merging over them.
   sourceEol: EditorEol
-  /** Set when the file on disk mixes CRLF and LF (or has lone CR): the one ending Monaco normalizes its model to. The store keeps `content` in disk form (`restoreLineEndings`), so a save keeps every line's own ending. null = not mixed. Moves on reload and save. */
+  /** Set when the file on disk mixes CRLF and LF (or has lone CR): the one ending Monaco normalizes its model to. The store keeps `content` in disk form (`restoreLineEndings`), so a save keeps every line's own ending. null = not mixed. Moves on reload only: the editor keeps the model it loaded, in that model's
+   * EOL, so a save that happens to leave one kind of ending must still be restored against. */
   sourceMixedEol: 'crlf' | 'lf' | null
   sourceTrailingNewline: boolean
   /**
@@ -282,7 +283,6 @@ export const useEditorStore = create<EditorState>()((set) => ({
           ...buf,
           savedContent,
           isDirty: buf.content !== savedContent,
-          sourceMixedEol: mixedEolTarget(savedContent), // a save writes the restored text, so the file stays mixed; the mark is recomputed from what was written
           // A stamp or hash of an older write would later look like a conflict, so only mtime and size carry over.
           lastStat: stat ?? (buf.lastStat && { mtime: buf.lastStat.mtime, size: buf.lastStat.size }),
           conflict: undefined,
