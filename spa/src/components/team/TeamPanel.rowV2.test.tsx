@@ -13,6 +13,7 @@ vi.mock('./TeamSeatIcon', () => ({
 import { TeamPanelArea } from './TeamPanelArea'
 import { TeamDisplayProvider } from './TeamDisplayProvider'
 import { HOST, resetTeamStores, seedScene } from '../../lib/team/__tests__/team-fixture'
+import { useTeamRosterStore } from '../../stores/useTeamRosterStore'
 import { useShownHostsStore } from '../../stores/useShownHostsStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { useAgentStore } from '../../stores/useAgentStore'
@@ -101,5 +102,13 @@ describe('a row of the full panel (v2)', () => {
     expect(within(a).getByTestId('team-panel-seat-title').className).toMatch(/text-text-muted/)
     expect(within(a).getByTestId('team-panel-avatar').querySelector('img')).toHaveAttribute('src', 'data:image/png;base64,AA==')
   })
-})
 
+  it('a roster entry that carries paused draws no paused chip and no release button (the parser keeps the field, no screen reads it)', () => {
+    const teams = useTeamRosterStore.getState().byHost[HOST]
+    useTeamRosterStore.getState().apply(HOST, teams.map((t) => ({ ...t, members: t.members.map((m) => ({ ...m, paused: { causes: ['quota' as never], since: 1 } })) })))
+    mount()
+    expect(row('A')).toBeTruthy()
+    expect(screen.queryByTestId('team-panel-paused')).toBeNull()
+    expect(screen.queryByTestId('pause-release')).toBeNull()
+  })
+})

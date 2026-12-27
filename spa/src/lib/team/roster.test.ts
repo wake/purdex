@@ -209,3 +209,28 @@ describe('team_color on the roster (TR-1)', () => {
     }
   })
 })
+
+// Kept until phase 11 (D4): an older daemon may still send paused on a roster entry. Moved here from paused-api.test.ts (9a).
+describe('roster paused', () => {
+  const leadWith = (extra: Record<string, unknown>) => ({ session_id: 'L', ref: '_l', address: 'h/l', live: true, ...extra })
+  const parse = (extra: Record<string, unknown>) => {
+    const ev = parseRosterEvent({ op: 'snapshot', teams: [{ id: 't', host_id: 'h', created_at: 1, lead: leadWith(extra), members: [] }] })
+    if (typeof ev === 'string') throw new Error(ev)
+    return ev.teams[0].lead
+  }
+  it('null / missing -> absent', () => {
+    expect(parse({ paused: null }).paused).toBeUndefined()
+    expect(parse({}).paused).toBeUndefined()
+  })
+  it('an object is kept, unknown causes dropped', () => {
+    expect(parse({ paused: { causes: ['quota', 'x'], since: 9 } }).paused).toEqual({ causes: ['quota'], since: 9 })
+  })
+  it('a roster pause with only relay_unanswered is kept', () => {
+    expect(parse({ paused: { causes: ['relay_unanswered'], since: 9 } }).paused).toEqual({ causes: ['relay_unanswered'], since: 9 })
+  })
+  it('a malformed value becomes absent and does not drop the frame', () => {
+    expect(parse({ paused: { causes: [], since: 9 } }).paused).toBeUndefined()
+    expect(parse({ paused: { causes: ['quota'], since: 'x' } }).paused).toBeUndefined()
+    expect(parse({ paused: 'yes' }).paused).toBeUndefined()
+  })
+})
