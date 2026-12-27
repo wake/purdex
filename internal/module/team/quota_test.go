@@ -601,3 +601,20 @@ func TestTeamGet_OmitsTheLeadsQuotaWhenItCannotBeRead(t *testing.T) {
 		t.Fatalf("GET /api/team = %d %s, want 200 without lead_relay_quota", code, body)
 	}
 }
+
+// Phase 7 D3: the roster and GET /api/team no longer carry the relay-quota numbers: no relay_quota on a roster lead or
+// member, no relay_quota on a team view member, no lead_relay_quota on the view. Mutation gate: fill any of them again → red.
+func TestTeamAndRoster_CarryNoRelayQuotaKeys(t *testing.T) {
+	f := newFixture(t)
+	f.approveLead(uid(1))
+	f.makeMemberOfLead("sid-2")
+	for _, route := range []string{RosterRoute, "/api/team?origin_inbox=%2Ftmp%2F10.sock"} {
+		code, body := f.do(http.MethodGet, route, nil)
+		if code != http.StatusOK || !strings.Contains(string(body), "sid-2") {
+			t.Fatalf("GET %s = %d %s, want 200 with the member", route, code, body)
+		}
+		if strings.Contains(string(body), "relay_quota") {
+			t.Errorf("GET %s still carries a relay_quota key: %s", route, body)
+		}
+	}
+}
