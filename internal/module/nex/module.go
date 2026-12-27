@@ -104,6 +104,8 @@ type Module struct {
 	tmux      tmux.Executor
 	locks     *session.HandoffLocks // per-session-code; same type the stream relay uses
 
+	backendEv backendEvents // conversation.backend seq and its lock (backend_event.go)
+
 	// Handoff timing (handoff.go); zero values take the defaults in Init.
 	handoffResolveTimeout   time.Duration // ResolveSessionOwner
 	handoffInterruptTimeout time.Duration // CCOperator.Interrupt
