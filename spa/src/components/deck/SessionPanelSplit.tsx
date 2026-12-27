@@ -21,12 +21,14 @@ interface Props {
   status: string
   /** REQUIRED. The conversation's live capabilities (the input's source): whether a message can be sent. */
   capabilities: Capabilities | undefined
+  /** False while the view is not the one on show (the terminal layer under the deck): the panel is shut there, memory untouched. Default true. */
+  shown?: boolean
   children: ReactNode
   /** Test hook: the container width instead of a measurement. */
   widthOverride?: number
 }
 
-export function SessionPanelSplit({ paneKey, binding, turns, active, visible, status, capabilities, children, widthOverride }: Props) {
+export function SessionPanelSplit({ paneKey, binding, turns, active, visible, status, capabilities, shown = true, children, widthOverride }: Props) {
   const state = usePanel(paneKey, binding)
   // A panel left over from another conversation (/clear, relay, rebuild) is never shown; it is dropped (the files panel rebound) here, where it is seen
   // whether or not a panel is mounted (SessionSplit mounts it only while open).
@@ -36,7 +38,7 @@ export function SessionPanelSplit({ paneKey, binding, turns, active, visible, st
   }, [paneKey, binding])
   const onClose = useCallback(() => closePanel(paneKey), [paneKey])
   return (
-    <SessionSplit open={state !== undefined} panelKind={state?.content.kind} onClose={onClose} escActive={active} widthOverride={widthOverride}
+    <SessionSplit open={state !== undefined && shown} panelKind={state?.content.kind} onClose={onClose} escActive={active} widthOverride={widthOverride}
       panel={<SessionRightPanel paneKey={paneKey} binding={binding} turns={turns} active={active} visible={visible} status={status} capabilities={capabilities} />}>
       {children}
     </SessionSplit>
