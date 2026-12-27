@@ -14,6 +14,7 @@ export function LinkHoverCard() {
   const state = useSyncExternalStore(subscribeLinkHover, getLinkHover)
   const ref = useRef<HTMLDivElement>(null)
   const [height, setHeight] = useState(0)
+  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set()) // srcs whose <img> errored (the cache only lets data URLs through)
   const [, setLoaded] = useState(0) // a load finished: draw again (the preview itself is read from the cache at render)
 
   useEffect(() => {
@@ -25,15 +26,19 @@ export function LinkHoverCard() {
 
   const url = state?.url
   useEffect(() => {
+    setFailed(new Set())
     if (url) void loadLinkPreview(url).then(() => setLoaded((n) => n + 1))
   }, [url])
 
   const preview = url ? peekLinkPreview(url) : undefined
   useLayoutEffect(() => {
     if (state && ref.current) setHeight(ref.current.scrollHeight) // scrollHeight: maxHeight below caps offsetHeight
-  }, [state, preview])
+  }, [state, preview, failed])
 
   if (!state) return null
+  const img = (src: string | undefined, className: string) => src && !failed.has(src)
+    ? <img src={src} alt="" draggable={false} className={className} onError={() => setFailed((f) => new Set(f).add(src))} />
+    : null
   const { anchor } = state
   const shown = preview && (preview.title || preview.siteName || preview.description) ? preview : undefined
   const roomAbove = anchor.top - GAP - MARGIN
@@ -61,8 +66,14 @@ export function LinkHoverCard() {
     >
       {shown ? (
         <>
+          {img(shown.image, 'mb-1 block max-h-40 w-full rounded object-cover')}
           {shown.title && <div className="font-medium line-clamp-2">{shown.title}</div>}
-          {shown.siteName && <div className="text-text-muted truncate">{shown.siteName}</div>}
+          {(shown.siteName || shown.favicon) && (
+            <div className="flex items-center gap-1 min-w-0">
+              {img(shown.favicon, 'h-4 w-4 shrink-0 rounded-sm')}
+              {shown.siteName && <span className="text-text-muted truncate">{shown.siteName}</span>}
+            </div>
+          )}
           {shown.description && <div className="text-text-secondary line-clamp-2">{shown.description}</div>}
         </>
       ) : url}
