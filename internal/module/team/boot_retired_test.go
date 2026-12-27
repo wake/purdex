@@ -52,7 +52,6 @@ func retiredResidue(t *testing.T) *fixture {
 	f.setPool("sid-1", 0)
 	f.setQuota("sid-1", 5)
 	f.unatt.set(true)
-	f.qrule.set(true, nil)
 	f.insertAwaitingMemberRelay(rid(401), rid(402), team.RelayOp{HostID: "h:1", SessionID: "sid-m2", Ref: "_mem002", PID: m2.PID, PaneID: "%2", ProcStart: memStart,
 		HandoffPath: "/p/" + rid(401) + ".md"}) // the card an older daemon opened for this member (pool spent out)
 

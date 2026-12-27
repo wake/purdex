@@ -142,6 +142,7 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 - **7-2b-1（扣減與 held）**：`Close.Auto`、`SpendQuota`、`SpentOut`、`decidedByOf` 的 `Auto` 分支、`daemonClose`、`withQuotaRule`、`spendSelfQuotaIn`、`team_store.go` 的扣減與 `ErrManualMemberNeedsPerson`、`markSpent`、`takeSpent`、`announceSpend`、`spent`；`holdForQuota`、`unhold`、`fillHeld`、`heldMu`、`heldQuota`、wire 的 `Held`、`relay_begin.go` 的 `exhausted`。`rq1b_test.go` 只刪驗扣減與 held 的測試。新測試放在 `relay_person_test.go`。
 - **7-2b-2（規則讀取）**：`quotaRuleOn`、`quotaRule`、`quotaRuleErr`、`qrule`、`ErrQuotaExhausted`、`module.go` 對 `hostconfig.RelayQuotaKey` 的讀取、`quotaWorld`、`disablePauseEntry`，`rq1b_test.go` 整檔刪（`fakeQuotaRule`、`setQuota`、`selfLeft` 先搬走；`rowState` 在 `remote_kill_test.go`，不必搬）。
 - 下面點名的 `relay_timeouts_test.go`、`relay_ask_accept_test.go`、`remote_members_test.go` 實際沒有引用被刪的符號，兩張都不改。
+- 7-2b-2 另外刪 `Close.UnexpiredAt`：原本只有 `autoApprove` 會設成非 0，7-2a 之後只剩 `adopt_store.go`、`team_store.go` 原樣傳遞，`closeRowIn` 對應的 SQL 條件也成了死碼（layla 的 7-2b-1 review）。`rowState` 其實在 `rq1b_test.go`，跟 `selfLeft`、`setQuota` 一起搬進 `helpers_test.go`。
 
 下面是原本的整張清單，保留給兩張對照：
 
