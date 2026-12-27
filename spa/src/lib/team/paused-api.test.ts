@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ApprovalApiError } from './approval-api'
 import { fetchPaused, parsePausedView, postPauseRelease } from './paused-api'
 import { parseRosterEvent } from './roster'
-import { pausedLightText } from './paused-text'
 import * as approvalApi from './approval-api'
 
 vi.mock('./approval-api', async (orig) => ({ ...(await orig<typeof import('./approval-api')>()), send: vi.fn() }))
@@ -95,26 +94,5 @@ describe('fetchPaused / postPauseRelease', () => {
     expect(await postPauseRelease('h', 'S')).toEqual({ kind: 'error', message: 'down' })
     send.mockRejectedValueOnce(new ApprovalApiError(500, 'http_500'))
     expect((await postPauseRelease('h', 'S')).kind).toBe('error')
-  })
-})
-
-describe('pausedLightText', () => {
-  const t = (k: string, p?: Record<string, string | number>) => (p ? `${k}:${JSON.stringify(p)}` : k)
-  it('quota', () => expect(pausedLightText(t, ['quota'], 0, 'solo')).toBe('paused.light.quota'))
-  it('lead only', () => expect(pausedLightText(t, ['lead'], 0, 'member')).toBe('paused.light.lead'))
-  it('quota + lead reads as quota', () => expect(pausedLightText(t, ['lead', 'quota'], 0, 'member')).toBe('paused.light.quota'))
-  it('bounced 0 adds nothing, N adds the suffix', () => {
-    expect(pausedLightText(t, ['quota'], 0, 'solo')).not.toContain('bounced')
-    expect(pausedLightText(t, ['quota'], 3, 'solo')).toBe('paused.light.quota' + 'paused.light.bounced:{"n":3}')
-  })
-  it('relay_unanswered: solo and lead read the unanswered text, a member waits for its lead', () => {
-    expect(pausedLightText(t, ['relay_unanswered'], 0, 'solo')).toBe('paused.light.unanswered')
-    expect(pausedLightText(t, ['relay_unanswered'], 0, 'lead')).toBe('paused.light.unanswered')
-    expect(pausedLightText(t, ['relay_unanswered'], 0, 'member')).toBe('paused.light.unanswered_member')
-  })
-  it('relay_unanswered wins over quota and lead whatever the order', () => {
-    expect(pausedLightText(t, ['quota', 'relay_unanswered'], 0, 'solo')).toBe('paused.light.unanswered')
-    expect(pausedLightText(t, ['lead', 'quota', 'relay_unanswered'], 0, 'member')).toBe('paused.light.unanswered_member')
-    expect(pausedLightText(t, ['relay_unanswered', 'lead'], 2, 'lead')).toBe('paused.light.unanswered' + 'paused.light.bounced:{"n":2}')
   })
 })

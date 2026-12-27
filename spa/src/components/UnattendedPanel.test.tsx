@@ -8,6 +8,7 @@ import { useHostStore } from '../stores/useHostStore'
 import { useI18nStore } from '../stores/useI18nStore'
 import { ApprovalApiError } from '../lib/team/approval-api'
 import { getUnattended } from '../lib/team/unattended-api'
+import { usePausedStore } from '../stores/usePausedStore'
 import { useUnattendedStore } from '../stores/useUnattendedStore'
 import { useTeamRosterStore } from '../stores/useTeamRosterStore'
 import { useRelayQuotaStore, quotaKey } from '../lib/team/relay-quota'
@@ -686,6 +687,14 @@ describe('UnattendedPanel layout', () => {
     const blocks = Array.from(screen.getByTestId('unattended-panel').querySelector('[aria-busy]')!.children).map((c) => c.getAttribute('data-testid'))
     expect(blocks).toEqual(['quota-section', 'held-section', 'unattended-approved-section'])
     expect(screen.getByTestId('quota-section').parentElement!.className).toContain('divide-y')
+  })
+
+  it('draws no paused section, even when a host has a paused session', async () => {
+    usePausedStore.getState().set(A, [{ session_id: 'S', ref: '_s', title: 't', role: 'solo', causes: ['quota'], since: 1, lead_ref: '', bounced: 0 }], 1)
+    mockedGet.mockResolvedValue(page([approved('a1', at(9, 30))]))
+    open([A])
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    expect(screen.queryByTestId('paused-section')).toBeNull()
   })
 
   it('is 480 px wide, whether or not a team cap is shown', async () => {
