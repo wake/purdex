@@ -37,8 +37,14 @@ spec：`docs/specs/2026-12-27-terminal-view-panels-spec.md`。D1、D2 已定案�
 - 測試（`SessionPaneContent.terminal-panel.test.tsx`，新檔）：
   - 終端機 view 有狀態列；有對話時兩顆鈕都在，沒有對話時只有「檔案」；
   - 狀態列不在 TerminalView 的容器裡，而且終端機盒子是 `min-h-0 flex-1`；
-  - 按「檔案」開了面板，換到 deck view 時終端機層的面板收起來、deck 的面板顯示；
-  - 停靠模式按 ✕ 關掉面板之後，`refocus` 有送到，終端機的 `focus` 被叫到一次（mock xterm）；
+  - view 切換（codex plan review 4）：
+    - 按「檔案」開了面板，換到 deck view：終端機層的面板收起來，deck 的面板顯示；
+    - 再換回 terminal view：只有終端機層那一份（`session-right-panel` 只有一個）；
+    - 按 Esc 只會關一次，`panel-memory` 確實清掉；
+  - 焦點（codex plan review 3）：
+    - 停靠模式下，✕、FilesButton 再按一次、Esc 三種關法，關掉之後都只叫一次終端機的 `focus`；
+    - 疊上模式下，✕、scrim、Esc 三種關法，關掉之後 `document.activeElement` 最後都落在終端機（mock 的 focus 會把 activeElement 設成假的 textarea）；
+    - deck view 時，終端機層的 split 是隱藏的，在 deck 開關面板都不會叫到終端機的 `focus`；
   - 純 shell 開著檔案樹，對話出現之後面板還在，而且多了「變更」鈕（第 5 點，整合層再驗一次）。
 
 ## T3. 面板開合只改一次 tmux 尺寸（lead 第 1 點）
@@ -47,7 +53,14 @@ spec：`docs/specs/2026-12-27-terminal-view-panels-spec.md`。D1、D2 已定案�
 - 要補的只有測試，不改程式：
   - `useTerminal` 的測試裡，同一個 frame 送三次 ResizeObserver 回呼，`fit` 只被叫到一次；
   - `SessionSplit` 從關到開（停靠寬度），`split-chat` 的寬度條件只換一次，不經過 `measuring`；疊上寬度下 `split-chat` 不變。
-  - 不用真瀏覽器量 tmux 的 resize 次數：jsdom 沒有版面。真機驗證寫在 PR 說明，請 lead 或使用者在 App 裡看。
+  - **直接數 `conn.resize`**（codex plan review 1）：`SessionPaneContent` 整合測試。用假的 ResizeObserver（測試自己觸發回呼）、假的 FitAddon（`fit()` 依測試設定的寬度算出 cols 後呼叫 `term.resize`）、假的 xterm（只有 cols／rows 真的變了才發 `onResize`），`conn` 換成 spy。
+    - 開面板：同一個 frame 觸發三次 RO 回呼，跑完 rAF 之後 `conn.resize` 正好多一次；
+    - 關面板：同樣多一次；
+    - 疊上寬度：開、關都是零次。
+- **列數扣掉狀態列**（codex plan review 2）：jsdom 沒有版面，算不出真的列數，單元測試只能鎖住結構（T2 那條）。真的列數改用隱藏視窗驗證：
+  - 掛真的 `TerminalView`＋xterm＋FitAddon，不接 WebSocket；
+  - 量 `term.rows × 每列高度 ≤ 終端機盒子高度`，而且狀態列的 rect 跟 xterm 畫面的最後一列不重疊；
+  - 結果與截圖附在 PR 說明。App 打包期間不跑。
 
 ## T4. 切走分頁再切回來（lead 第 4 點）
 
