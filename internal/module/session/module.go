@@ -126,6 +126,12 @@ type SessionModule struct {
 
 	// claims is the launch panel's one-launch-at-a-time table (launch_claim.go).
 	claims *launchClaims
+
+	// POST /api/sessions/launches: a lock per id, the wait's poll interval and limit (0 = the defaults), the title store (nil = none).
+	launchLocks  keyedMutex
+	launchPoll   time.Duration
+	launchWait   time.Duration
+	launchTitles LaunchTitleSetter
 }
 
 // defaultSnapshotRetryDelays is the wait before each subscribe-snapshot
@@ -190,6 +196,7 @@ func (m *SessionModule) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/sessions/{code}/send-keys", m.handleSendKeys)
 	mux.HandleFunc("GET /api/sessions/{code}/launch-plan", m.handleLaunchPlan)
 	mux.HandleFunc("POST /api/sessions/{code}/launch", m.handleLaunch)
+	mux.HandleFunc("POST /api/sessions/launches", m.handleLaunches)
 	mux.HandleFunc("/ws/terminal/{code}", m.handleTerminalWS)
 	mux.HandleFunc("POST /api/shell/resolve-command", m.handleShellResolveCommand)
 	mux.HandleFunc("GET /api/hooks/tmux/status", m.handleTmuxHookStatus)
