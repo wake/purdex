@@ -135,8 +135,10 @@ function probeSource(md: string, add: (blocker: string) => void): void {
  * The buffer records ONE `sourceEol`, so the Live Mode path can restore only one
  * line ending: `a\r\nb\nc\r\n` is written back as `a\r\nb\r\nc\r\n`, silently
  * rewriting a line the user never touched. A per-line mixture cannot be
- * reconstructed from a single value, so a mixed file opens raw instead — Monaco
- * hands back exactly the bytes in its model.
+ * reconstructed from a single value, so a mixed file opens raw instead. Raw is
+ * not byte-exact either: Monaco normalizes the model to one ending (the
+ * majority, see `mixedEolTarget`) when it hands the text back, which the status
+ * bar flags as "Mixed".
  */
 function hasMixedLineEndings(md: string): boolean {
   return md.includes('\r\n') && md.replace(/\r\n/g, '').includes('\n')

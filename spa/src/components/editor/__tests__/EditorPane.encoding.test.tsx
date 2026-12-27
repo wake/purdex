@@ -11,7 +11,7 @@ import {
   renderEditorPane,
   resetEditorPaneStores,
 } from './editor-pane-harness'
-import { getFsBackendMock } from './editor-pane-mocks'
+import { editorStatusBarMock, getFsBackendMock } from './editor-pane-mocks'
 import { EditorPane } from '../EditorPane'
 import { useEditorStore } from '../../../stores/useEditorStore'
 
@@ -58,6 +58,17 @@ describe('EditorPane — encoding', () => {
 
     const written = backend.write.mock.calls[0][1] as Uint8Array
     expect(Array.from(written)).toEqual([0xef, 0xbb, 0xbf, 0x61, 0x62])
+  })
+
+  it('tells the status bar a file mixes line endings, and which one a save will keep', async () => {
+    const pane = createPane('/notes/mixed.txt', 'pane-mixed')
+    const backend = createBackend()
+    backend.read.mockResolvedValue(new TextEncoder().encode('a\r\nb\nc\n'))
+    backend.stat.mockResolvedValue(stat(8, 1))
+    getFsBackendMock.mockReturnValue(backend)
+    registerTabPane(pane)
+    renderEditorPane(pane)
+    await waitFor(() => expect(editorStatusBarMock).toHaveBeenLastCalledWith(expect.objectContaining({ sourceMixedEol: 'lf' })))
   })
 
   it('refuses to open bytes that are not UTF-8 text and shows why (A6)', async () => {
