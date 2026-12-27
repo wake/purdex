@@ -517,6 +517,27 @@ describe('link detection settings', () => {
     expect(s.linkDetectBareFilename).toBe(false)
   })
 
+  it('linkHoverPreview defaults to true and its setter writes it', () => {
+    expect(useUISettingsStore.getInitialState().linkHoverPreview).toBe(true)
+    useUISettingsStore.getState().setLinkHoverPreview(false)
+    expect(useUISettingsStore.getState().linkHoverPreview).toBe(false)
+    useUISettingsStore.getState().setLinkHoverPreview(true)
+  })
+
+  // An ordinal-14 settings payload has no linkHoverPreview: the profile apply sets it undefined, then rehydrates (apply-to-stores).
+  it('a cleared or non-boolean linkHoverPreview reads as on after rehydrate; an explicit off stays off', async () => {
+    useUISettingsStore.setState({ linkHoverPreview: undefined as unknown as boolean })
+    await useUISettingsStore.persist.rehydrate()
+    expect(useUISettingsStore.getState().linkHoverPreview).toBe(true)
+    useUISettingsStore.setState({ linkHoverPreview: 'no' as unknown as boolean })
+    await useUISettingsStore.persist.rehydrate()
+    expect(useUISettingsStore.getState().linkHoverPreview).toBe(true)
+    useUISettingsStore.getState().setLinkHoverPreview(false)
+    await useUISettingsStore.persist.rehydrate()
+    expect(useUISettingsStore.getState().linkHoverPreview).toBe(false)
+    useUISettingsStore.getState().setLinkHoverPreview(true)
+  })
+
   it('setters toggle the flags in both directions', () => {
     const store = useUISettingsStore.getState()
     store.setLinkDetectAbsolute(false)

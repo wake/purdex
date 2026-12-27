@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import {
   getLinkHover, subscribeLinkHover, enterCard, leaveCard, dismissAllLinks,
 } from '../lib/terminal-link/link-hover'
+import { useUISettingsStore } from '../stores/useUISettingsStore'
 
 const GAP = 4
 const MARGIN = 8
@@ -15,7 +16,9 @@ export function LinkHoverCard() {
 
   useEffect(() => {
     window.addEventListener('blur', dismissAllLinks)
-    return () => window.removeEventListener('blur', dismissAllLinks)
+    // the toggle can go off with the pointer on a link (another window's sync, a profile pull): drop a pending or shown card
+    const unsub = useUISettingsStore.subscribe((s, prev) => { if (prev.linkHoverPreview !== false && s.linkHoverPreview === false) dismissAllLinks() })
+    return () => { window.removeEventListener('blur', dismissAllLinks); unsub() }
   }, [])
 
   useLayoutEffect(() => {
