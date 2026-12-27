@@ -19,6 +19,7 @@ vi.mock('./stores/useNexHostStore', async (importOriginal) => ({
 }))
 vi.mock('./stores/useExecutionListStore', () => ({ startExecutionListInvalidation: vi.fn() }))
 vi.mock('./lib/nex/worker-title-prefetch', () => ({ startWorkerTitlePrefetch: vi.fn() }))
+vi.mock('./lib/nex/worker-draft-prune', () => ({ startWorkerDraftPrune: vi.fn() }))
 vi.mock('./lib/profile/start', () => ({ startProfileSync: vi.fn() }))
 vi.mock('./lib/pending-revocation-retry', () => ({ startPendingRevocationRetry: vi.fn() }))
 vi.mock('./features/workspace/lib/adopt-standalone', () => ({ startStandaloneAdoption: vi.fn() }))
@@ -59,6 +60,13 @@ describe('boot', () => {
     const { startWorkerTitlePrefetch } = await import('./lib/nex/worker-title-prefetch')
     await import('./main')
     expect(startWorkerTitlePrefetch).toHaveBeenCalledTimes(1)
+  })
+
+  // #4143: an ended worker's reply draft goes when its host's list says so — app lifetime, once.
+  it('starts the worker draft prune once', async () => {
+    const { startWorkerDraftPrune } = await import('./lib/nex/worker-draft-prune')
+    await import('./main')
+    expect(startWorkerDraftPrune).toHaveBeenCalledTimes(1)
   })
 
   // QR pairing QP-3: a revocation a host could not take is retried when that host connects — app lifetime, once.
