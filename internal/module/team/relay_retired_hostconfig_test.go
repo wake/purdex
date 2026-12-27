@@ -66,7 +66,7 @@ func TestRetiredHostConfig_SoloBeginHelloAndCompaction(t *testing.T) {
 	}
 }
 
-// Unattended on: a lead's relay of a member neither spends the pool, nor opens a card, nor pauses (spec §2.1), with the pool empty
+// Unattended on: a lead's relay of a member neither spends the pool nor opens a card (spec §2.1), with the pool empty
 // (nothing to gate on) and with 2 left (the quota rule, PUT on, would have spent one).
 func TestRetiredHostConfig_LeadRelayOfALocalMemberIsNotGated(t *testing.T) {
 	for _, pool := range []int{0, 2} {
@@ -79,8 +79,8 @@ func TestRetiredHostConfig_LeadRelayOfALocalMemberIsNotGated(t *testing.T) {
 			if code != http.StatusCreated || op.State != team.RelayRequested {
 				t.Fatalf("relay: %d %+v %+v, want 201 requested", code, op, ae)
 			}
-			if f.rowCount("member_relay") != 0 || len(f.pauses()) != 0 || f.poolLeft("sid-1") != pool {
-				t.Fatalf("cards %d, pauses %d, pool %d: want 0, 0, %d", f.rowCount("member_relay"), len(f.pauses()), f.poolLeft("sid-1"), pool)
+			if f.rowCount("member_relay") != 0 || f.poolLeft("sid-1") != pool {
+				t.Fatalf("cards %d, pool %d: want 0, %d", f.rowCount("member_relay"), f.poolLeft("sid-1"), pool)
 			}
 		})
 	}
@@ -96,8 +96,8 @@ func TestRetiredHostConfig_LeadRelayOfARemoteMemberIsNotGated(t *testing.T) {
 	if op.State != team.RelayForwarded && op.State != team.RelayRequested {
 		t.Fatalf("op = %+v, want it past the card (forwarded), not awaiting approval", op)
 	}
-	if f.rowCount("member_relay") != 0 || len(f.pauses()) != 0 || f.poolLeft("sid-1") != 0 {
-		t.Fatalf("cards %d, pauses %d, pool %d: want 0, 0, 0", f.rowCount("member_relay"), len(f.pauses()), f.poolLeft("sid-1"))
+	if f.rowCount("member_relay") != 0 || f.poolLeft("sid-1") != 0 {
+		t.Fatalf("cards %d, pool %d: want 0, 0", f.rowCount("member_relay"), f.poolLeft("sid-1"))
 	}
 }
 

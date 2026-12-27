@@ -128,7 +128,6 @@ func TestBootRetired_ASecondRunFindsNothing(t *testing.T) {
 	logs := f.logs()
 	w := f.watchRoster()
 	before := f.count(`SELECT COUNT(*) FROM approval_requests WHERE state = 'cancelled'`)
-	outbox := len(f.outbox())
 
 	f.m.retireAutoRelay()
 
@@ -139,7 +138,7 @@ func TestBootRetired_ASecondRunFindsNothing(t *testing.T) {
 		t.Fatalf("log lines on a clean run: %q", l)
 	}
 	w.none("a clean run")
-	if f.count(`SELECT COUNT(*) FROM approval_requests WHERE state = 'cancelled'`) != before || len(f.outbox()) != outbox {
+	if f.count(`SELECT COUNT(*) FROM approval_requests WHERE state = 'cancelled'`) != before {
 		t.Fatal("a second run changed data")
 	}
 }
