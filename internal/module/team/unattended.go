@@ -336,7 +336,7 @@ func (m *Module) forgetClosedRefusals(open []team.Approval) {
 // autoApprovableRow is whether the daemon may approve a for the person: its kind is AutoApprovable and it is not a re-ask card
 // (a self_relay row opened with a release token, payload reask — a person's alone, UP-3b). No re-ask card is opened any more
 // (6a-3), but one left over in an old database stays a person's when the boot's cleanup could not cancel it (codex 6a-3 A-1); this
-// goes with SelfRelayPayload.Reask (6b-2).
+// goes with the field the shared payload type no longer has (6b-2): it is read here, for the old data only.
 func autoApprovableRow(a team.Approval) bool {
 	if !team.AutoApprovable(a.Kind) {
 		return false
@@ -344,7 +344,9 @@ func autoApprovableRow(a team.Approval) bool {
 	if a.Kind != team.KindSelfRelay {
 		return true
 	}
-	var p team.SelfRelayPayload
+	var p struct {
+		Reask bool `json:"reask"`
+	}
 	return json.Unmarshal(a.Payload, &p) != nil || !p.Reask
 }
 

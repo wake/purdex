@@ -55,7 +55,6 @@ const (
 	RelayBeginReasonIdle         = "idle"                // the CLI and old rows only; the daemon no longer reads it from a begin
 	RelayReasonResumed           = "resumed"             // cancelled: no op takes it now, the daemon answers 400 bad_transition
 	RelayReasonAbandoned         = "abandoned"           // cancelled
-	RelayReasonPausedNoQuota     = "paused_no_quota"     // cancelled: the held card's session was paused when the unattended switch went on (UP-2b)
 	RelayReasonModReloaded       = "mod_reloaded"        // failed: the mod reloaded (pdx setup) while the write was under way (#2441)
 )
 
@@ -114,13 +113,6 @@ type SelfRelayPayload struct {
 	Effort         string  `json:"effort,omitempty"`
 	// Manual: a person typed /relay (MR-1, U-M1). It is the row's, never a caller's: every later gate reads it from here.
 	Manual bool `json:"manual,omitempty"`
-	// Reason: only an old row has it (an idle ask); nothing writes it now. isFinalCard reads it until the pause code is gone.
-	Reason string `json:"reason,omitempty"`
-	// Reask: the request was made with a valid release token (UP-3b): a card for a person, never paused and never approved by the
-	// daemon, whatever the switch and the quota say. The row's, set by the daemon when it consumed the token; a caller cannot send it.
-	Reask bool `json:"reask,omitempty"`
-	// ReaskID is the (spent) release token the card was opened with: a replay of the begin must carry the same one.
-	ReaskID string `json:"reask_id,omitempty"`
 	// Person: the begin was a person's own /relay (RT-1a), approved at begin by the person. The row's, set by the daemon when it
 	// consumed the token; a caller cannot send it.
 	Person bool `json:"person,omitempty"`
@@ -131,17 +123,6 @@ type SelfRelayPayload struct {
 // RelayLastAskPct is the context use at which a self-relay ask is the LAST one (relay/team rules v2, §4.2): from here an ask that
 // nobody answers pauses the session instead of timing out, whatever PDX_RELAY_THRESHOLD says.
 const RelayLastAskPct = 90
-
-// UnansweredDeadlineMs is the deadline_at of an unanswered final card: 9999-12-31, far enough to mean "none".
-const UnansweredDeadlineMs int64 = 253402300799000
-
-// RelayWaiting is the final card a reloaded mod must pick up again (RelayHelloResponse.Waiting): the session's open op
-// awaiting approval whose card is unanswered.
-type RelayWaiting struct {
-	RequestID    string  `json:"request_id"`
-	Op           RelayOp `json:"op"`
-	UnansweredAt int64   `json:"unanswered_at"`
-}
 
 // RelayFreshHalf is a session's fresh half: the handoff file an idle half wrote, and when.
 type RelayFreshHalf struct {
@@ -182,9 +163,6 @@ type RelayHelloResponse struct {
 	ActiveRelay *RelayClaimResponse `json:"active_relay,omitempty"`
 	// FreshHalf is this session's fresh half (RT-3a1 C#18): an idle half whose handoff file is still current. A reloaded mod can reuse it.
 	FreshHalf *RelayFreshHalf `json:"fresh_half,omitempty"`
-	// Waiting is this session's unanswered final card (RT-2a1): a mod that reloaded and holds no request adopts it again.
-	// Absent for an ordinary open card and from a daemon older than this field.
-	Waiting *RelayWaiting `json:"waiting,omitempty"`
 	// IdleIntercept is the level of Claude Code idle compactions this daemon decides for (RT-4): 1 = members. Absent from an older daemon.
 	IdleIntercept int `json:"idle_intercept,omitempty"`
 }

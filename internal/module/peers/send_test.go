@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 	"github.com/wake/purdex/internal/module/agent"
 	"github.com/wake/purdex/internal/module/session"
 	ipeers "github.com/wake/purdex/internal/peers"
+	"github.com/wake/purdex/internal/peers/ccuds"
 	"github.com/wake/purdex/internal/store"
 )
 
@@ -2422,4 +2424,28 @@ func TestSend_NoGateServiceDeliversEverywhere(t *testing.T) {
 		t.Fatalf("deliver: %+v", resp)
 	}
 	e.recvLine()
+}
+
+// A team lead is told about a member of another host from its own inbox (SendSelfNotice): delivered to it, where an ordinary send to
+// oneself is refused self_target. Mutation gates: no exception -> the notice is refused (red); the exception for every send -> the
+// ordinary one is delivered (red).
+func TestSelfNotice_DeliveredToTheSessionItself(t *testing.T) {
+	s := newSendEnv(t, envOpts{})
+	req := s.localSendReq()
+	req.To = localAlias + "/" + ipeers.RefID(targetSessionID)
+	req.Text = "[pdx team] member air26/_abc123 已用 90%"
+	assertRefused(t, s.send(adminCtx(), req), http.StatusBadRequest, ipeers.ErrSelfTarget)
+	resp, err := moduleSender{m: s.m}.SendSelfNotice(context.Background(), req)
+	if err != nil || resp.Result != ipeers.ResultDelivered {
+		t.Fatalf("SendSelfNotice to itself: %+v %v", resp, err)
+	}
+	// the frame offers no way to answer: its reply route is not the session's own socket (a reply would loop back unaudited)
+	line := fmt.Sprint(s.recvLine())
+	fr, perr := ccuds.ParseFrame([]byte(line))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if _, ok := ccuds.FromSocket(fr.From); ok || fr.From != "" || strings.Contains(line, "uds:") || strings.Contains(line, req.OriginInbox) || !strings.Contains(fr.Message.Content, `from=""`) || !strings.Contains(fr.Message.Content, `from-name="`+systemNoticeName+`"`) {
+		t.Fatalf("frame = %s, want no reply address anywhere (frame from, wrapper from) and the name %q", line, systemNoticeName)
+	}
 }
