@@ -463,9 +463,6 @@ export interface MaxMembersView {
   max_members: number
   in_use: number
 }
-/** `HostEvent.type` of a quota change. */
-export const RELAY_QUOTA_EVENT_TYPE = 'team.relay_quota'
-
 /** The two numbers of a chain: the session's own auto-relay quota and (leads) the pool for its members' relays. Integers 0-99. */
 export interface RelayQuotaPair {
   self_left: number
