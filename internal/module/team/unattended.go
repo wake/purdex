@@ -232,7 +232,7 @@ func (m *Module) sweepUnattended(why string) (refused int) {
 // the tick's own list, read before its closes: it only says whether a sweep is worth createMu; the sweep re-reads what is still
 // open. The switch is read under createMu, as every caller of unattendedOn does.
 func (m *Module) reconcileUnattended(open []team.Approval) {
-	if !slices.ContainsFunc(open, func(a team.Approval) bool { return team.UnattendedRefusable(a.Kind) }) {
+	if !slices.ContainsFunc(open, unattendedRefusableRow) {
 		return
 	}
 	m.createMu.Lock()
@@ -250,6 +250,9 @@ func personLeadCard(a team.Approval) bool {
 	var p team.LeadPayload
 	return json.Unmarshal(a.Payload, &p) == nil && p.Person
 }
+
+// unattendedRefusableRow is an open request the switch-on sweep may refuse: a lead or adopt request, or an agent's spawn card.
+func unattendedRefusableRow(a team.Approval) bool { return team.UnattendedRefusable(a.Kind) || agentSpawnCard(a) }
 
 // agentSpawnCard is an open spawn_resources card of an agent's spawn: the switch-on sweep refuses it like a lead or adopt request
 // (RT-5a). A card of the person's own /team spawn is left for the person.

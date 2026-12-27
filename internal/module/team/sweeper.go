@@ -148,7 +148,7 @@ func (m *Module) openForTick(checkLive bool) ([]team.Approval, bool) {
 	// usually committed (a transaction that outlasts a tick is found by the periodic read).
 	m.openSettle = !dvOk && gen != m.openGen
 	m.openRead, m.openGen, m.openAt, m.openDV, m.openDVOk = true, gen, now, dv, dvOk
-	m.openRefusable = slices.ContainsFunc(open, func(a team.Approval) bool { return team.UnattendedRefusable(a.Kind) })
+	m.openRefusable = slices.ContainsFunc(open, unattendedRefusableRow)
 	// the next moment a request falls due: only deadlines and leases still ahead count; one already past that stays open is looked
 	// at again by the periodic read, not on every tick
 	m.openNext = int64(math.MaxInt64)
