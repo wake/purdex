@@ -5,7 +5,7 @@
 // 409. Only the daemon call is mocked. The WS branch is P3b's; a `closed` from elsewhere is played
 // here as the branch will play it: `applyClosed` → `'elsewhere'` → `toastClosed`.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, act } from '@testing-library/react'
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
 import { ApprovalDialogHost } from './ApprovalDialogHost'
 import { ConfirmDialog } from './ConfirmDialog'
 import { approvalKey, useApprovalStore } from '../stores/useApprovalStore'
@@ -232,6 +232,18 @@ describe('ApprovalDialogHost', () => {
       expect(screen.getByTestId('approval-queued').textContent).toBe('已記下「拒絕」，恢復連線後送出')
       expect(screen.getByTestId('approval-deny')).toBeDisabled()
       expect(screen.getByTestId('approval-approve')).toBeDisabled()
+    })
+
+    it('offline, two decision clicks in one tick: the FIRST queued decision wins (PR #1742 A-2)', async () => {
+      render(<ApprovalDialogHost />)
+      open(approval())
+      setStatus('reconnecting')
+      act(() => {
+        fireEvent.click(screen.getByTestId('approval-approve'))
+        fireEvent.click(screen.getByTestId('approval-deny'))
+      })
+      await waitFor(() => expect(Object.keys(useApprovalStore.getState().queued)).toHaveLength(1))
+      expect(Object.values(useApprovalStore.getState().queued)[0].decision).toBe('approve')
     })
 
     it('a queued approve carries the edited grant', () => {
