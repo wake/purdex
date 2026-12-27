@@ -2,7 +2,7 @@
 // (lead-team spec §6.3, §6.5). Pure; the i18n `t` is passed in so lib code and tests do not depend on the
 // store's locale.
 import { seatLabel } from '../names/seat'
-import { clipForDisplay, memberRelayPayloadOf, type Approval, type ApprovalKind, type MemberRelayPayload, type Origin } from './types'
+import type { Approval, ApprovalKind, Origin } from './types'
 
 export type T = (key: string, params?: Record<string, string | number>) => string
 
@@ -32,31 +32,11 @@ export function formatOriginAddress(host: string, o: Origin): string {
 }
 
 export function approvalKindLabel(t: T, kind: ApprovalKind): string {
-  return t(kind === 'self_relay' ? 'approval.kind.self_relay'
-    : kind === 'member_relay' ? 'approval.kind.member_relay'
-      : kind === 'adopt' ? 'approval.kind.adopt' : 'approval.kind.lead')
-}
-
-/**
- * Who a member-relay card names: the lead's title (else the origin's own label), the member's title (else its ref), and the
- * context usage as a whole percent. The strings are written by the sessions: callers clip them for display.
- */
-export function memberRelayNames(a: Approval): { lead: string; member: string; pct: number; payload: MemberRelayPayload } {
-  const payload = memberRelayPayloadOf(a)
-  // The aliases are written by the sessions: control and direction characters are taken out BEFORE asking whether one is
-  // empty, or an alias made of nothing but them (an RLO) would win over the trusted fallback and then display as blank.
-  const plain = (s: string): string => clipForDisplay(s, Number.MAX_SAFE_INTEGER).trim()
-  const lead = plain(payload.lead_title) || plain(approvalSessionLabel(a.origin)) || plain(a.origin.ref)
-  const member = plain(payload.member_title) || plain(payload.member_ref)
-  return { lead, member, pct: Math.round(payload.used_percentage), payload }
+  return t(kind === 'adopt' ? 'approval.kind.adopt' : 'approval.kind.lead')
 }
 
 /** `close_reason` of a lead / adopt card unattended mode refused (`team.person.v1`). */
 export const UNATTENDED_REFUSED = 'unattended_refused'
-
-/** `close_reason` of a relay card whose op ended `cancelled` / `half` (`relay.half.v1`): the handoff file is written and the session
- *  was not cleared. A normal end, not a failure and not a cancel. */
-export const RELAY_HALF = 'half'
 
 /**
  * The toast for a request closed by someone else (spec §6.3 / §6.5): `<主機>：<session> 的 <kind> 已由 <client> 核准／拒絕`;
@@ -73,9 +53,6 @@ export function closedToastText(t: T, host: string, a: Approval): string {
   }
   // Unattended mode refuses lead and adopt cards (`team.person.v1`): not a failure, the mode did what it says.
   if (a.state === 'cancelled' && a.close_reason === UNATTENDED_REFUSED) return t('approval.toast.unattended_refused', { host, session, kind })
-  // A relay that wrote its handoff file and left the session as it was (`relay.half.v1`): the file is the result. Only the two
-  // relay kinds end this way; a stray `half` on any other kind is the plain ended wording.
-  if (a.state === 'cancelled' && a.close_reason === RELAY_HALF && (a.kind === 'self_relay' || a.kind === 'member_relay')) return t('relay.half.toast', { host, session })
   return t('approval.toast.ended', { host, session, kind, state: t(`approval.state.${a.state}`) })
 }
 

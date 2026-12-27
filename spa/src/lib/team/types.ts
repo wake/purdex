@@ -9,7 +9,7 @@ export const APPROVAL_EVENT_TYPE = 'approval.request'
 
 /** The two 分流 kinds (spec §6.6, U19) ride the same event; the Mac App draws no card for them (U19 (b)) and drops them at the WS boundary (approval-ws.ts). */
 export type HookKind = 'hook_ask' | 'hook_permission'
-export type ApprovalKind = 'lead' | 'self_relay' | 'member_relay' | 'adopt' | HookKind
+export type ApprovalKind = 'lead' | 'adopt' | HookKind
 
 /** `answered_local`, `terminal_override` and `dismissed` close hook kinds only; `approved` on a hook kind means "answered remotely". */
 export type ApprovalState = 'open' | 'approved' | 'denied' | 'timeout' | 'cancelled' | 'abandoned' | 'answered_local' | 'terminal_override' | 'dismissed'
@@ -103,37 +103,6 @@ export interface LeadPayload {
   team_label?: string
   /** The names the lead can take, at request time (stale by the time the dialog opens: the dialog reads a fresh list). `undefined` = the daemon has no lead names. */
   lead_names?: LeadNameCandidate[]
-}
-
-/** `Approval.payload` for kind `self_relay` (spec §8.7): the usage the mod reported when it asked. */
-export interface SelfRelayPayload {
-  op_id: string
-  used_percentage: number
-  window: number
-  model_id?: string
-  effort?: string
-  /** 'idle' for an idle-relay ask (idle relay spec §2); absent for the threshold ask. Kept only as a non-empty string. */
-  reason?: string
-  /** Minutes the session had been idle, 1–59; kept only as such an integer. */
-  idle_minutes?: number
-  /** True when the person is back and the request is sent again after a pause (UP-5a); absent otherwise. */
-  reask?: boolean
-}
-
-/**
- * `Approval.payload` for kind `member_relay` (RQ-2 spec §4.2; daemon `MemberRelayPayload`): a lead's member relay that
- * waits for a person because the lead's member pool ran out. Only the card's text: nothing in it is trusted at approve
- * (the daemon re-checks the op, the team and the member).
- */
-export interface MemberRelayPayload {
-  op_id: string
-  team_id: string
-  lead_ref: string
-  lead_title: string
-  member_session_id: string
-  member_ref: string
-  member_title: string
-  used_percentage: number
 }
 
 /**
@@ -244,7 +213,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
-const APPROVAL_KINDS: readonly string[] = ['lead', 'self_relay', 'member_relay', 'adopt', 'hook_ask', 'hook_permission'] satisfies ApprovalKind[]
+const APPROVAL_KINDS: readonly string[] = ['lead', 'adopt', 'hook_ask', 'hook_permission'] satisfies ApprovalKind[]
 
 /**
  * A row whose kind this build does not know (a later daemon's): a record with a string `kind` outside
@@ -298,35 +267,6 @@ export function isApproval(v: unknown): v is Approval {
 
 /** `/api/info` capabilities entry of a daemon that has the person decider and, under 無人值守模式, refuses lead / adopt cards itself (`decided_by.kind = "person"`, `unattended_refused`, PUT `refused`). */
 export const PERSON_CAPABILITY = 'team.person.v1'
-
-/** The self-relay payload, defensively: a missing or non-finite percentage reads as 0, strings as ''. */
-export function selfRelayPayloadOf(a: Approval): SelfRelayPayload {
-  const p = isRecord(a.payload) ? a.payload : {}
-  const pct = typeof p.used_percentage === 'number' && Number.isFinite(p.used_percentage) ? p.used_percentage : 0
-  const window = typeof p.window === 'number' && Number.isFinite(p.window) ? Math.trunc(p.window) : 0
-  return {
-    op_id: typeof p.op_id === 'string' ? p.op_id : '',
-    used_percentage: pct,
-    window,
-    ...(typeof p.model_id === 'string' && p.model_id !== '' ? { model_id: p.model_id } : {}),
-    ...(typeof p.effort === 'string' && p.effort !== '' ? { effort: p.effort } : {}),
-    ...(typeof p.reason === 'string' && p.reason !== '' ? { reason: p.reason } : {}),
-    ...(p.reask === true ? { reask: true } : {}),
-    ...(typeof p.idle_minutes === 'number' && Number.isInteger(p.idle_minutes) && p.idle_minutes >= 1 && p.idle_minutes <= 59 ? { idle_minutes: p.idle_minutes } : {}),
-  }
-}
-
-/** The member-relay payload, defensively: every string '' when missing or of another type, a bad percentage 0. */
-export function memberRelayPayloadOf(a: Approval): MemberRelayPayload {
-  const p = isRecord(a.payload) ? a.payload : {}
-  const s = (k: string): string => (typeof p[k] === 'string' ? (p[k] as string) : '')
-  const pct = typeof p.used_percentage === 'number' && Number.isFinite(p.used_percentage) ? p.used_percentage : 0
-  return {
-    op_id: s('op_id'), team_id: s('team_id'), lead_ref: s('lead_ref'), lead_title: s('lead_title'),
-    member_session_id: s('member_session_id'), member_ref: s('member_ref'), member_title: s('member_title'),
-    used_percentage: pct,
-  }
-}
 
 /** The adopt payload, defensively: every field a string, '' when missing or of another type. */
 export function adoptPayloadOf(a: Approval): AdoptPayload {

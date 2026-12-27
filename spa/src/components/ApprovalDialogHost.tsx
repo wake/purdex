@@ -1,8 +1,8 @@
 // spa/src/components/ApprovalDialogHost.tsx — the one approval dialog (lead-team spec §6.3, §8.7), mounted once with the
 // app-level overlays, next to HandoffDialogHost. It renders the oldest open request across hosts from
 // `useApprovalStore`, which the `approval.request` WS branch and the daemon's snapshot feed (P3b); several requests
-// queue, one dialog at a time. The body switches on `kind`: `lead` (reason, editable grant) and `self_relay` (the
-// session, its usage and what approving does — P5a).
+// queue, one dialog at a time. The body switches on `kind`: `lead` (reason, editable grant) and `adopt` (the
+// session the lead asks to take in).
 //
 // It cannot be dismissed: no Escape, no backdrop click. A request ends by a decision — 核准 / 拒絕, one click each on any
 // Purdex.app (U5b, U13a) — or by the daemon closing it (decided elsewhere, timeout, cancel), which removes it from the
@@ -36,15 +36,14 @@ import { adoptionAlias } from '../lib/team/adoption-wait'
 import { hostLabel, useHostLook } from '../lib/host-look'
 import { deriveTeamLabel, goTrim, labelProblem, TEAM_LABEL_MAX_WIDTH } from '../lib/team/label'
 import { cellWidth } from '../lib/textwidth'
-import { adoptPayloadOf, adoptTargetLabel, clipForDisplay, leadPayloadOf, maxMembersMax, selfRelayPayloadOf, DEFAULT_MAX_MEMBERS, type Grant, type LeadNameCandidate } from '../lib/team/types'
+import { adoptPayloadOf, adoptTargetLabel, clipForDisplay, leadPayloadOf, maxMembersMax, DEFAULT_MAX_MEMBERS, type Grant, type LeadNameCandidate } from '../lib/team/types'
 import { fetchLeadNames } from '../lib/team/approval-api'
 import { LeadNameCard } from './LeadNameCard'
 import { usePersonaRevision } from '../lib/names/seat'
-import { approvalSessionLabel, formatCountdown, formatOriginAddress, memberRelayNames } from '../lib/team/approval-format'
+import { approvalSessionLabel, formatCountdown, formatOriginAddress } from '../lib/team/approval-format'
 import { buttonBase, fieldClass, keyboardGuard, parseRoots, tabStops, teamNameOk } from './approval-dialog-helpers'
 import { submitDecision, subscribeNameTaken } from '../lib/team/approval-decide'
 import { parseOriginTmux } from '../lib/team/approval-goto'
-import { RelayRecap, RelayTitle } from './approval/RelayBrief'
 
 
 export function ApprovalDialogHost() {
@@ -71,17 +70,12 @@ function OpenApprovalDialog({ entry, minimized }: { entry: ApprovalEntry; minimi
   const connected = useHostStore((s) => s.runtime[hostId]?.status === 'connected')
   const queued = useApprovalStore((s) => s.queued[approvalKey(hostId, approval.id)])
   const openCount = useApprovalStore(selectOpenCount)
-  const isSelfRelay = approval.kind === 'self_relay'
-  // An adoption (U24): the lead asks to take a session in. One click, like a relay: no grant inputs.
+  // An adoption (U24): the lead asks to take a session in. One click: no grant inputs.
   const isAdopt = approval.kind === 'adopt'
-  // A member relay waiting because the lead's member pool is out (RQ-2): one click too, no grant, nothing to remember.
-  const isMemberRelay = approval.kind === 'member_relay'
-  const memberRelay = memberRelayNames(approval)
   const adopt = adoptPayloadOf(approval)
   // The member ceiling follows the host that asked: 9 against team.max_members.v2, else 8 (name pool v2 §5.1).
   const ceiling = maxMembersMax(useUnattendedStore((s) => s.byHost[hostId]?.maxMembersV2Support === 'yes'))
   const payload = leadPayloadOf(approval, ceiling)
-  const relay = selfRelayPayloadOf(approval)
   const [maxMembers, setMaxMembers] = useState(String(DEFAULT_MAX_MEMBERS)) // U25: always 3; the lead's request is only named beside the field
   // Shown only when the payload has a team_name (a daemon that knows names, D-N10), prefilled with the requested one.
   // Kept here beside the member limit, so minimize / restore (the dialog stays mounted) keeps the edit.
@@ -235,11 +229,11 @@ function OpenApprovalDialog({ entry, minimized }: { entry: ApprovalEntry; minimi
   const onTakenRef = useRef(onNameTaken)
   onTakenRef.current = onNameTaken
   useEffect(() => subscribeNameTaken((h, id, names) => { if (h === hostId && id === approval.id) onTakenRef.current(names) }), [hostId, approval.id])
-  const nameShown = !isSelfRelay && !isAdopt && !isMemberRelay && payload.team_name !== undefined
+  const nameShown = !isAdopt && payload.team_name !== undefined
   const trimmedName = goTrim(teamName)
   const nameOk = !nameShown || teamNameOk(trimmedName)
   const nameErrorId = useId()
-  const labelShown = !isSelfRelay && !isAdopt && !isMemberRelay && payload.team_label !== undefined
+  const labelShown = !isAdopt && payload.team_label !== undefined
   const trimmedLabel = goTrim(teamLabel)
   const labelBad = labelShown ? labelProblem(trimmedLabel) : null
   const labelOk = labelBad === null
@@ -247,8 +241,8 @@ function OpenApprovalDialog({ entry, minimized }: { entry: ApprovalEntry; minimi
   const labelCountId = useId()
   // What an empty label becomes (D-L3): derived from the name as it stands in the dialog (edited or not), else 「（無）」.
   const derivedLabel = labelShown ? deriveTeamLabel(nameShown ? trimmedName : (payload.team_name ?? '')) : ''
-  // A self relay and an adoption carry no grant (U13a: one click); only the lead kind validates its fields.
-  const grantOk = isSelfRelay || isAdopt || isMemberRelay || (membersOk && rootsOk && nameOk && labelOk)
+  // An adoption carries no grant (U13a: one click); only the lead kind validates its fields.
+  const grantOk = isAdopt || (membersOk && rootsOk && nameOk && labelOk)
   const locked = busy || queued !== undefined
 
   // A button the person just pressed turns disabled while the decision is in flight or queued, and a disabled element
@@ -273,7 +267,7 @@ function OpenApprovalDialog({ entry, minimized }: { entry: ApprovalEntry; minimi
   const decide = async (decision: Decision, reveal = false) => {
     if (inFlight.current || locked) return
     if (decision === 'approve' && !grantOk) return
-    const grant: Grant | undefined = !isSelfRelay && !isAdopt && !isMemberRelay && decision === 'approve' ? { max_members: members, roots, ...(nameShown ? { team_name: trimmedName } : {}), ...(labelShown ? { team_label: trimmedLabel } : {}), ...(leadNameShown && pickedName !== null ? { lead_name: pickedName } : {}) } : undefined
+    const grant: Grant | undefined = !isAdopt && decision === 'approve' ? { max_members: members, roots, ...(nameShown ? { team_name: trimmedName } : {}), ...(labelShown ? { team_label: trimmedLabel } : {}), ...(leadNameShown && pickedName !== null ? { lead_name: pickedName } : {}) } : undefined
     if (!connected) {
       // A second click in the same tick still sees locked=false (React has not re-rendered the queued state):
       // the store is read synchronously so the FIRST queued decision wins (PR #1742 attacker A-2).
@@ -321,9 +315,7 @@ function OpenApprovalDialog({ entry, minimized }: { entry: ApprovalEntry; minimi
             <h3 id={titleId} className="break-words text-sm font-medium text-text-primary">
               {isAdopt
                 ? t('approval.dialog.title_adopt', { host: hostName, lead: session, target: clipForDisplay(adoptTargetLabel(adopt), 60) })
-                : isMemberRelay
-                  ? t('approval.dialog.title_member_relay', { lead: clipForDisplay(memberRelay.lead, 60), member: clipForDisplay(memberRelay.member, 60), pct: memberRelay.pct })
-                  : t(isSelfRelay ? 'approval.dialog.title_self_relay' : 'approval.dialog.title_lead', { host: hostName, session })}
+                : t('approval.dialog.title_lead', { host: hostName, session })}
             </h3>
             {/* Never disabled: minimizing during a send is harmless (the outcome lands in the store either way). */}
             <button
@@ -343,12 +335,6 @@ function OpenApprovalDialog({ entry, minimized }: { entry: ApprovalEntry; minimi
             <dd data-testid="approval-session" className="text-text-primary">{session}</dd>
             <dt className="text-text-muted">{t('approval.dialog.address')}</dt>
             <dd data-testid="approval-address" className="font-mono text-text-primary">{formatOriginAddress(hostName, approval.origin)}</dd>
-            {isSelfRelay && (
-              <>
-                <dt className="text-text-muted">{t('approval.dialog.ref')}</dt>
-                <dd className="text-text-primary"><span data-testid="approval-ref" className="font-mono">{approval.origin.ref}</span><RelayTitle title={approval.origin.title ?? ''} reask={relay.reask} /></dd>
-              </>
-            )}
             <dt className="text-text-muted">{t('approval.dialog.cwd')}</dt>
             <dd data-testid="approval-cwd" className="font-mono break-all text-text-primary">{approval.origin.cwd}</dd>
             {isAdopt ? (
@@ -376,28 +362,6 @@ function OpenApprovalDialog({ entry, minimized }: { entry: ApprovalEntry; minimi
                 <dt className="text-text-muted">{t('approval.dialog.adopt_team')}</dt>
                 <dd data-testid="approval-adopt-team" className="font-mono break-all text-text-primary">{adopt.team_id !== '' ? clipForDisplay(adopt.team_id, 64) : '—'}</dd>
               </>
-            ) : isMemberRelay ? (
-              <>
-                {/* The titles are written by the sessions: aliases, never the identity (the ref and ids are the daemon's). */}
-                <dt className="text-text-muted">{t('approval.dialog.member')}</dt>
-                <dd data-testid="approval-member" dir="auto" className="break-all text-text-primary">{clipForDisplay(memberRelay.member, 80) || '—'}</dd>
-                <dt className="text-text-muted">{t('approval.dialog.member_ref')}</dt>
-                <dd className="break-all text-text-primary"><span data-testid="approval-member-ref" className="font-mono">{memberRelay.payload.member_ref !== '' ? clipForDisplay(memberRelay.payload.member_ref, 40) : '—'}</span><RelayTitle title={memberRelay.payload.member_title} /></dd>
-                <dt className="text-text-muted">{t('approval.dialog.usage')}</dt>
-                <dd data-testid="approval-usage" className="text-text-primary">{t('approval.dialog.usage_value', { pct: memberRelay.pct })}</dd>
-              </>
-            ) : isSelfRelay ? (
-              <>
-                {/* An idle-relay ask (spec §6): why it is asked now, above the usage. Only for a well-formed payload. */}
-                {relay.reason === 'idle' && relay.idle_minutes !== undefined && (
-                  <div className="col-span-2">
-                    <dt className="sr-only">{t('approval.dialog.idle_label')}</dt>
-                    <dd data-testid="approval-idle-note" className="text-text-primary">{t('approval.dialog.idle_note', { n: relay.idle_minutes })}</dd>
-                  </div>
-                )}
-                <dt className="text-text-muted">{t('approval.dialog.usage')}</dt>
-                <dd data-testid="approval-usage" className="text-text-primary">{t('approval.dialog.usage_value', { pct: Math.round(relay.used_percentage) })}</dd>
-              </>
             ) : (
               <>
                 <dt className="text-text-muted">{t('approval.dialog.tmux')}</dt>
@@ -409,14 +373,8 @@ function OpenApprovalDialog({ entry, minimized }: { entry: ApprovalEntry; minimi
             <dt className="text-text-muted">{t('approval.dialog.deadline')}</dt>
             <dd data-testid="approval-countdown" className="font-mono text-text-primary">{formatCountdown(approval.deadline_at - now)}</dd>
           </dl>
-          {isSelfRelay && <RelayRecap hostId={hostId} sessionId={approval.origin.session_id} />}
-          {isMemberRelay && <RelayRecap hostId={hostId} sessionId={memberRelay.payload.member_session_id} />}
           {isAdopt ? (
             <p data-testid="approval-adopt-note" className="mt-3 text-xs text-text-secondary">{adopt.target_host_id !== '' ? t('approval.dialog.adopt_note_remote', { alias: adoptionAlias(adopt) }) : t('approval.dialog.adopt_note')}</p>
-          ) : isMemberRelay ? (
-            <p data-testid="approval-member-relay-note" className="mt-3 text-xs text-text-secondary">{t('approval.dialog.member_relay_note')}</p>
-          ) : isSelfRelay ? (
-            <p data-testid="approval-self-relay-note" className="mt-3 text-xs text-text-secondary">{t('approval.dialog.self_relay_note')}</p>
           ) : (
             <>
               {leadNameShown && leadNames !== undefined && (
