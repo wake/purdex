@@ -3,7 +3,7 @@
 // edge: no bubble, no percentage clamp, only a reading measure so a paragraph
 // does not run the width of a wide pane. Code blocks inside it still get the
 // measure; output, diffs and tables are other blocks and take the full width.
-import { useMemo, type ComponentProps, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
@@ -15,20 +15,41 @@ import { cachedMarkdown } from '../../lib/conversations/markdown-cache'
 import { rehypeCjk } from '../../lib/conversations/cjk'
 import { CjkText } from '../deck/CjkText'
 import { openLinkByClick, appLinkDeps } from '../../lib/link-open'
+import { newLinkOwner, hoverUrl, leaveLink, dismissLink } from '../../lib/terminal-link/link-hover'
+
+/**
+ * A prose link: opens like a terminal link on click and shares the one hover card (lib/terminal-link/link-hover.ts, which
+ * also closes it when something around the link scrolls). It adds no text or element, so markdown-text.ts's parity holds.
+ */
+function ProseLink({ node: _node, href, ...props }: ComponentProps<'a'> & { node?: unknown }) {
+  const [owner] = useState(newLinkOwner)
+  const ref = useRef<HTMLAnchorElement>(null)
+  useEffect(() => () => dismissLink(owner), [owner])
+  const open = (e: { shiftKey: boolean; metaKey: boolean }) => { dismissLink(owner); openLinkByClick(href ?? '', e, appLinkDeps) }
+
+  return (
+    <a
+      {...props}
+      ref={ref}
+      href={href}
+      onMouseEnter={() => {
+        const el = ref.current!
+        const r = el.getBoundingClientRect()
+        hoverUrl(owner, href ?? '', { left: r.left, top: r.top, bottom: r.bottom }, el)
+      }}
+      onMouseLeave={() => leaveLink(owner)}
+      onClick={(e) => { e.preventDefault(); open(e) }}
+      onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); open(e) } }}
+    />
+  )
+}
 
 // A table (GFM, spec §5.3) scrolls horizontally inside its own wrapper —
 // never the whole transcript. The wrapper adds no text, so markdown-text.ts's
 // parity holds.
 // A link never navigates the app window: every click is swallowed, and http(s) ones open like a terminal link (lib/link-open.ts).
 const COMPONENTS = {
-  a: ({ node: _node, href, ...props }: ComponentProps<'a'> & { node?: unknown }) => (
-    <a
-      {...props}
-      href={href}
-      onClick={(e) => { e.preventDefault(); openLinkByClick(href ?? '', e, appLinkDeps) }}
-      onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); openLinkByClick(href ?? '', e, appLinkDeps) } }}
-    />
-  ),
+  a: ProseLink,
   table: ({ node: _node, ...props }: ComponentProps<'table'> & { node?: unknown }) => (
     <div className="overflow-x-auto">
       <table {...props} />

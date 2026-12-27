@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import {
   getLinkHover, subscribeLinkHover, enterCard, leaveCard, dismissAllLinks,
 } from '../lib/terminal-link/link-hover'
+import { loadLinkPreview, peekLinkPreview } from '../lib/link-preview/preview-cache'
 import { useUISettingsStore } from '../stores/useUISettingsStore'
 
 const GAP = 4
@@ -13,6 +14,7 @@ export function LinkHoverCard() {
   const state = useSyncExternalStore(subscribeLinkHover, getLinkHover)
   const ref = useRef<HTMLDivElement>(null)
   const [height, setHeight] = useState(0)
+  const [, setLoaded] = useState(0) // a load finished: draw again (the preview itself is read from the cache at render)
 
   useEffect(() => {
     window.addEventListener('blur', dismissAllLinks)
@@ -21,12 +23,19 @@ export function LinkHoverCard() {
     return () => { window.removeEventListener('blur', dismissAllLinks); unsub() }
   }, [])
 
+  const url = state?.url
+  useEffect(() => {
+    if (url) void loadLinkPreview(url).then(() => setLoaded((n) => n + 1))
+  }, [url])
+
+  const preview = url ? peekLinkPreview(url) : undefined
   useLayoutEffect(() => {
     if (state && ref.current) setHeight(ref.current.scrollHeight) // scrollHeight: maxHeight below caps offsetHeight
-  }, [state])
+  }, [state, preview])
 
   if (!state) return null
-  const { anchor, url } = state
+  const { anchor } = state
+  const shown = preview && (preview.title || preview.siteName || preview.description) ? preview : undefined
   const roomAbove = anchor.top - GAP - MARGIN
   const roomBelow = window.innerHeight - anchor.bottom - GAP - MARGIN
   // above when it fits there, otherwise the larger side; a long url scrolls inside that side
@@ -41,7 +50,7 @@ export function LinkHoverCard() {
       onMouseEnter={enterCard}
       onMouseLeave={leaveCard}
       // z-40, one under the modal backdrops' z-50: this portals after #root, so on the same level it would paint over them
-      className="fixed z-40 overflow-y-auto select-text break-all rounded bg-surface-secondary border border-border-default px-2 py-1 text-xs text-text-primary shadow-lg"
+      className={`fixed z-40 overflow-y-auto select-text rounded bg-surface-secondary border border-border-default px-2 py-1 text-xs text-text-primary shadow-lg${shown ? '' : ' break-all'}`}
       style={{
         left,
         width,
@@ -50,7 +59,13 @@ export function LinkHoverCard() {
         transform: below ? undefined : 'translateY(-100%)',
       }}
     >
-      {url}
+      {shown ? (
+        <>
+          {shown.title && <div className="font-medium line-clamp-2">{shown.title}</div>}
+          {shown.siteName && <div className="text-text-muted truncate">{shown.siteName}</div>}
+          {shown.description && <div className="text-text-secondary line-clamp-2">{shown.description}</div>}
+        </>
+      ) : url}
     </div>,
     document.body,
   )

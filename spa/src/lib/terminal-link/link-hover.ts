@@ -1,4 +1,6 @@
-// Module-level hover state for terminal URL links. One card at a time, owned by the terminal that opened it.
+import { useUISettingsStore } from '../../stores/useUISettingsStore'
+
+// Module-level hover state for URL links, shared by the terminal and RoomProse links. One card at a time, owned by whoever opened it.
 export interface LinkAnchor { left: number; top: number; bottom: number }
 export interface LinkHoverState { url: string; anchor: LinkAnchor }
 
@@ -12,6 +14,7 @@ let snapshot: LinkHoverState | null = null
 let showTimer: ReturnType<typeof setTimeout> | null = null
 let closeTimer: ReturnType<typeof setTimeout> | null = null
 let ownerSeq = 0
+let unwatch: (() => void) | null = null
 const listeners = new Set<() => void>()
 
 const notify = () => listeners.forEach((l) => l())
@@ -20,6 +23,7 @@ const clearClose = () => { if (closeTimer) clearTimeout(closeTimer); closeTimer 
 
 function close() {
   clearShow(); clearClose()
+  unwatch?.()
   const wasShown = snapshot !== null
   current = null
   snapshot = null
@@ -40,7 +44,22 @@ export function subscribeLinkHover(l: () => void): () => void {
   return () => { listeners.delete(l) }
 }
 
-export function hoverLink(owner: string, url: string, anchor: LinkAnchor): void {
+/**
+ * While a card is pending or shown for a link in the page (not a terminal: it passes no element), a scroll of anything that
+ * holds the link moves it away from the card's anchor, so the card closes. One listener at most, removed by close(). It sits
+ * on `window` in the capture phase: a scroll aimed at `window` never passes through `document`, and one aimed at `document`
+ * or any element reaches `window` first. The one scroll target that is not a Node is the window: the page itself scrolled.
+ */
+function watchScroll(el: Element) {
+  const h = (e: Event) => {
+    const t = e.target
+    if (!(t instanceof Node) || t === document || t.contains(el)) close()
+  }
+  window.addEventListener('scroll', h, true)
+  unwatch = () => { window.removeEventListener('scroll', h, true); unwatch = null }
+}
+
+export function hoverLink(owner: string, url: string, anchor: LinkAnchor, el?: Element): void {
   if (current && current.owner === owner && current.url === url) {
     clearClose()
     current.anchor = anchor
@@ -49,6 +68,7 @@ export function hoverLink(owner: string, url: string, anchor: LinkAnchor): void 
   }
   close()
   current = { owner, url, anchor, shown: false }
+  if (el) watchScroll(el)
   showTimer = setTimeout(() => {
     showTimer = null
     if (!current) return
@@ -56,6 +76,12 @@ export function hoverLink(owner: string, url: string, anchor: LinkAnchor): void 
     snapshot = { url: current.url, anchor: current.anchor }
     notify()
   }, SHOW_DELAY_MS)
+}
+
+/** hoverLink for a URL: only http(s), and only while the hover-preview switch is on. `el`: the link in the page, if any. */
+export function hoverUrl(owner: string, url: string, anchor: LinkAnchor, el?: Element): void {
+  if (!/^https?:\/\//i.test(url) || useUISettingsStore.getState().linkHoverPreview === false) return
+  hoverLink(owner, url, anchor, el)
 }
 
 export function leaveLink(owner: string): void {
