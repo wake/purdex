@@ -1,7 +1,7 @@
 {
   "name": "spa",
   "private": true,
-  "version": "1.0.0-alpha.813",
+  "version": "1.0.0-alpha.814",
   "license": "MIT",
   "type": "module",
   "scripts": {
