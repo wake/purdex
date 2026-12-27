@@ -387,7 +387,12 @@ func (m *Module) reconcileRelays() {
 		case team.RelayRequested:
 			m.sendMemberControlAsync(op)
 		case team.RelayAwaitingApproval:
-			if row, ok, err := m.store.Get(op.RequestID); err != nil || (ok && row.State == team.StateOpen) {
+			row, ok, err := m.store.Get(op.RequestID)
+			if err != nil { // as every boot step: logged, left to the next boot
+				m.logf("[team] boot: member relay op %s: its card %s: %v", op.ID, op.RequestID, err)
+				continue
+			}
+			if ok && row.State == team.StateOpen {
 				continue
 			}
 			rep := RelayReport{State: team.RelayCancelled, Reason: team.RelayReasonAbandoned, At: now}
