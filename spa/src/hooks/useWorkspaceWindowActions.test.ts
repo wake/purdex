@@ -2,7 +2,7 @@
 // team lifecycle does not read the lead's departure as a close.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
-import { useWorkspaceWindowActions } from './useWorkspaceWindowActions'
+import { useWorkspaceWindowActions, resetMovingWorkspaces } from './useWorkspaceWindowActions'
 import { isTabMoving, resetMovingTabs } from '../lib/team/moving-tabs'
 import { useTabStore } from '../stores/useTabStore'
 import { useWorkspaceStore } from '../stores/useWorkspaceStore'
@@ -20,6 +20,7 @@ vi.mock('../lib/editor-draft-sync', () => ({
 beforeEach(() => {
   resetTeamStores()
   resetMovingTabs()
+  resetMovingWorkspaces()
   seedScene({
     members: [],
     tabs: [['lead', null], ['m', null]],
@@ -121,5 +122,143 @@ describe('workspace move with unsaved text', () => {
     expect(Object.keys(useTabStore.getState().tabs)).toEqual([])
     expect(useEditorStore.getState().buffers[key]).toBeDefined()
     expect(takeBackEditorDrafts).not.toHaveBeenCalled()
+  })
+})
+
+describe('a workspace is sent once (#4091)', () => {
+  const api = (over: Record<string, unknown>) => { ;(window as unknown as Record<string, unknown>).electronAPI = over }
+  const pending = () => {
+    let resolve!: () => void
+    let reject!: (e: Error) => void
+    const p = new Promise<void>((res, rej) => { resolve = res; reject = rej })
+    return { p, resolve, reject }
+  }
+  const flush = async () => { await Promise.resolve(); await Promise.resolve() }
+  const hasW1 = () => useWorkspaceStore.getState().workspaces.some((w) => w.id === 'w1')
+
+  it('1. tear-off twice while the IPC is pending: sent once, workspace removed after', async () => {
+    const d = pending()
+    const tearOffWorkspace = vi.fn().mockReturnValue(d.p)
+    api({ tearOffWorkspace })
+    const { result } = renderHook(() => useWorkspaceWindowActions())
+    let a!: Promise<void>, b!: Promise<void>
+    await act(async () => { a = result.current.handleWsTearOff('w1'); b = result.current.handleWsTearOff('w1'); await flush() })
+    expect(tearOffWorkspace).toHaveBeenCalledTimes(1)
+    await act(async () => { d.resolve(); await a; await b })
+    expect(tearOffWorkspace).toHaveBeenCalledTimes(1)
+    expect(hasW1()).toBe(false)
+  })
+
+  it('2. tear-off and merge interleaved: sent once', async () => {
+    const d = pending()
+    const tearOffWorkspace = vi.fn().mockReturnValue(d.p)
+    const mergeWorkspace = vi.fn().mockResolvedValue(undefined)
+    api({ tearOffWorkspace, mergeWorkspace })
+    const { result } = renderHook(() => useWorkspaceWindowActions())
+    let a!: Promise<void>, b!: Promise<void>
+    await act(async () => { a = result.current.handleWsTearOff('w1'); b = result.current.handleWsMergeTo('w1', 'win-2'); await flush() })
+    await act(async () => { d.resolve(); await a; await b })
+    expect(tearOffWorkspace).toHaveBeenCalledTimes(1)
+    expect(mergeWorkspace).not.toHaveBeenCalled()
+  })
+
+  it('3. with unsaved text, two calls in one tick: sent once, drafts handed over once', async () => {
+    const key = bufferKey({ type: 'inapp' }, '/a.md')
+    const tabs = useTabStore.getState().tabs
+    useTabStore.setState({ tabs: { ...tabs, m: { ...tabs.m, layout: { type: 'leaf', pane: { id: 'p1', content: { kind: 'editor', source: { type: 'inapp' }, filePath: '/a.md' } } } } as never } })
+    useEditorStore.setState({ buffers: { [key]: { isDirty: true, content: 'typed' } as never } })
+    vi.mocked(handOverEditorDrafts).mockResolvedValue(undefined)
+    const tearOffWorkspace = vi.fn().mockResolvedValue(undefined)
+    api({ tearOffWorkspace })
+    const { result } = renderHook(() => useWorkspaceWindowActions())
+    await act(async () => { await Promise.all([result.current.handleWsTearOff('w1'), result.current.handleWsTearOff('w1')]) })
+    expect(handOverEditorDrafts).toHaveBeenCalledTimes(1)
+    expect(tearOffWorkspace).toHaveBeenCalledTimes(1)
+  })
+
+  it('4. after the IPC rejects it can be sent again', async () => {
+    const tearOffWorkspace = vi.fn().mockRejectedValue(new Error('x'))
+    api({ tearOffWorkspace })
+    const { result } = renderHook(() => useWorkspaceWindowActions())
+    await act(async () => { await result.current.handleWsTearOff('w1') })
+    await act(async () => { await result.current.handleWsTearOff('w1') })
+    expect(tearOffWorkspace).toHaveBeenCalledTimes(2)
+  })
+
+  it('5. two different workspaces move together, once each', async () => {
+    const a = pending(), b = pending()
+    const tearOffWorkspace = vi.fn().mockReturnValueOnce(a.p).mockReturnValueOnce(b.p)
+    api({ tearOffWorkspace })
+    const { result } = renderHook(() => useWorkspaceWindowActions())
+    useTabStore.getState().addTab({ ...useTabStore.getState().tabs.lead, id: 'y' })
+    useWorkspaceStore.getState().addTabToWorkspace('w2', 'y')
+    let p1!: Promise<void>, p2!: Promise<void>
+    await act(async () => { p1 = result.current.handleWsTearOff('w1'); p2 = result.current.handleWsTearOff('w2'); await flush() })
+    expect(tearOffWorkspace).toHaveBeenCalledTimes(2)
+    await act(async () => { a.resolve(); b.resolve(); await p1; await p2 })
+    expect(tearOffWorkspace).toHaveBeenCalledTimes(2)
+  })
+
+  it('6. reads the stores, not the render-time closure', async () => {
+    const tearOffWorkspace = vi.fn().mockResolvedValue(undefined)
+    api({ tearOffWorkspace })
+    const { result } = renderHook(() => useWorkspaceWindowActions())
+    const old = result.current.handleWsTearOff
+    useTabStore.setState({ tabs: { ...useTabStore.getState().tabs, m: { ...useTabStore.getState().tabs.m, title: 'fresh-title' } as never } })
+    await act(async () => { await old('w1') })
+    expect(tearOffWorkspace).toHaveBeenCalledTimes(1)
+    expect(tearOffWorkspace.mock.calls[0][0]).toContain('fresh-title')
+  })
+
+  it('6b. a workspace already gone from the store is not sent by a stale handler', async () => {
+    const tearOffWorkspace = vi.fn().mockResolvedValue(undefined)
+    api({ tearOffWorkspace })
+    const { result } = renderHook(() => useWorkspaceWindowActions())
+    const old = result.current.handleWsTearOff
+    useWorkspaceStore.getState().removeWorkspace('w1')
+    await act(async () => { await old('w1') })
+    expect(tearOffWorkspace).not.toHaveBeenCalled()
+  })
+
+  it('7. two mounted hook instances: sent once', async () => {
+    const d = pending()
+    const tearOffWorkspace = vi.fn().mockReturnValue(d.p)
+    api({ tearOffWorkspace })
+    const h1 = renderHook(() => useWorkspaceWindowActions())
+    const h2 = renderHook(() => useWorkspaceWindowActions())
+    let a!: Promise<void>, b!: Promise<void>
+    await act(async () => { a = h1.result.current.handleWsTearOff('w1'); b = h2.result.current.handleWsTearOff('w1'); await flush() })
+    expect(tearOffWorkspace).toHaveBeenCalledTimes(1)
+    await act(async () => { d.resolve(); await a; await b })
+  })
+
+  it('8. unmount mid-IPC then a new instance: not resent until the IPC is back', async () => {
+    const d = pending()
+    const tearOffWorkspace = vi.fn().mockReturnValueOnce(d.p).mockResolvedValue(undefined)
+    api({ tearOffWorkspace })
+    const h1 = renderHook(() => useWorkspaceWindowActions())
+    let a!: Promise<void>
+    await act(async () => { a = h1.result.current.handleWsTearOff('w1'); await flush() })
+    h1.unmount()
+    const h2 = renderHook(() => useWorkspaceWindowActions())
+    await act(async () => { await h2.result.current.handleWsTearOff('w1') })
+    expect(tearOffWorkspace).toHaveBeenCalledTimes(1)
+    await act(async () => { d.reject(new Error('x')); await a })
+    await act(async () => { await h2.result.current.handleWsTearOff('w1') })
+    expect(tearOffWorkspace).toHaveBeenCalledTimes(2)
+  })
+
+  it('9. with unsaved text, a failed send (or failed handover) can be retried', async () => {
+    const key = bufferKey({ type: 'inapp' }, '/a.md')
+    const tabs = useTabStore.getState().tabs
+    useTabStore.setState({ tabs: { ...tabs, m: { ...tabs.m, layout: { type: 'leaf', pane: { id: 'p1', content: { kind: 'editor', source: { type: 'inapp' }, filePath: '/a.md' } } } } as never } })
+    useEditorStore.setState({ buffers: { [key]: { isDirty: true, content: 'typed' } as never } })
+    vi.mocked(handOverEditorDrafts).mockResolvedValue(undefined)
+    const mergeWorkspace = vi.fn().mockRejectedValue(new Error('x'))
+    api({ mergeWorkspace })
+    const { result } = renderHook(() => useWorkspaceWindowActions())
+    await act(async () => { await result.current.handleWsMergeTo('w1', 'win-2') })
+    await act(async () => { await result.current.handleWsMergeTo('w1', 'win-2') })
+    expect(mergeWorkspace).toHaveBeenCalledTimes(2)
   })
 })
