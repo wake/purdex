@@ -410,10 +410,13 @@ test('heartbeat every 10 s carries turn_id, asks and agents', async ($, on) => {
 
 test('tool.check ask then tool.end clears the ask', async ($, on) => {
   let release!: () => void
-  on('tool.call', { tool: 'Write' }, async () => {
+  // $.tool.call decides the call inside its own chain (M-U1-3), raising tool.check for its own tool_use_id; an ask
+  // waits on classic.PermissionRequest, which stands in for the permission dialog here: it says yes once released.
+  on('classic.PermissionRequest', async () => {
     await new Promise<void>((r) => { release = r }) // the permission dialog is up
-    return BASH_OK
+    return { decision: { behavior: 'allow' } }
   })
+  on('tool.call', { tool: 'Write' }, async () => BASH_OK)
   const w = evWorld(on, { decision: 'ask' })
   await start($, w)
   await turnStart($, 't1')
@@ -421,9 +424,6 @@ test('tool.check ask then tool.end clears the ask', async ($, on) => {
   await w.clock.advance(150)
   const id = ofType(w, 'tool.start')[0].data.tool_use_id
   expect(id).toMatch(/.+/)
-  // The engine decides a real call inside its tool.call chain (M-U1-3), for that call's own
-  // tool_use_id (a test hook cannot raise it beneath, so the test raises it here, in its place).
-  await $.tool.check({ tool: 'Write', input: { file_path: '/x' }, tool_use_id: id } as any)
   await w.clock.advance(10_000)
   expect(ofType(w, 'heartbeat')[0].data.asks).toEqual([id])
   release()
@@ -653,7 +653,8 @@ test('a fetch that throws never changes the engine\'s result', async ($, on) => 
   expect(ran).toBe(1)
   await w.clock.advance(1000)
   expect(w.posts.length).toBe(2) // retried with backoff, the tool's events with it
-  expect(w.posts[1].body.events.map((e: any) => e.type)).toEqual(['session.start', 'turn.start', 'tool.start', 'tool.end'])
+  // $.tool.call raises its own tool.check (allowed) between the start and the end
+  expect(w.posts[1].body.events.map((e: any) => e.type)).toEqual(['session.start', 'turn.start', 'tool.start', 'tool.check', 'tool.end'])
 })
 
 test('agent.spawn, session.measure and classic.Stop report agent.spawn, usage and background', async ($, on) => {
@@ -903,13 +904,18 @@ test('heartbeat omits agents when agent.list throws', async ($, on) => {
 // 16 ms after the person approves (M-U1-6, CC 2.1.294). The render hook only looks: whatever is
 // beneath answers is what the engine draws.
 const DRAWN = { type: 'engine', ref: 7 } as const
+const drawnText = (id: string) => `drawn beneath for ${id}`
 const toolRow = (id: string, tool: string, isRunning: boolean) => ({
   surface: 'terminal', component: 'ToolUse', requestId: id,
   props: { tool_use_id: id, tool, input: {}, isRunning, isErrored: false, isInterrupted: false },
 }) as any
 function renderWorld(on: any, opts: Partial<W> = {}) {
   const seen: any[] = []
-  on('ui.render', { component: 'ToolUse' }, async (_$: any, e: any) => { seen.push(e); return DRAWN })
+  on('ui.render', { component: 'ToolUse' }, async (_$: any, e: any) => {
+    seen.push(e)
+    const { Text } = _$.ui.resolve(e)
+    return h(Text, {}, drawnText(e.requestId))
+  })
   return { w: evWorld(on, { decision: 'ask', ...opts }), seen }
 }
 
@@ -941,6 +947,7 @@ test('a question ask is not approved by a render', async ($, on) => {
   await start($, w)
   await turnStart($, 't1')
   await $.tool.check({ tool: 'AskUserQuestion', input: {}, tool_use_id: 'tu-q' } as any) // a check naming a question tool
+  w.decision = 'allow' // $.tool.call checks the plan call itself: allowed, so only its tool.start opens the question
   const call = $.tool.call({ tool: 'ExitPlanMode', plan: 'p' } as any) // its tool.start opens a question
   await w.clock.advance(150)
   const plan = ofType(w, 'tool.start')[0].data.tool_use_id
@@ -974,7 +981,12 @@ test('the render hook returns next(e) unchanged', async ($, on) => {
   await start($, w)
   await $.tool.check({ tool: 'Bash', input: {}, tool_use_id: 'tu-1' } as any)
   const rows = [toolRow('tu-1', 'Bash', false), toolRow('tu-1', 'Bash', true), toolRow('tu-x', 'Read', true)]
-  for (const row of rows) expect(await $.ui.render(row)).toEqual(DRAWN) // what beneath drew, as drawn
+  // what beneath drew, as drawn: $.ui.render hands back only an opaque engine ref, so the drawn tree is read from a mount
+  for (const row of rows) {
+    const ui = await $.ui.mount({ plugin: 'purdex', surface: row.surface, component: row.component, requestId: row.requestId, props: row.props })
+    expect(await ui.drawn()).toMatchObject({ type: 'Text', children: [drawnText(row.requestId)] })
+    await ui.unmount()
+  }
   expect(seen.map((e) => e.props)).toEqual(rows.map((r) => r.props)) // and beneath saw the props as given
   expect(seen.map((e) => e.requestId)).toEqual(['tu-1', 'tu-1', 'tu-x'])
 })

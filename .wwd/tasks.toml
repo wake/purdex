@@ -49,8 +49,9 @@ timeout   = "30m"
 summary   = "go-json"
 
 # For a change to a lock or a goroutine: the race detector on the changed packages only.
+# -timeout: go's own default is 10m, which internal/module/team under -race exceeds; below the task's 30m so go names the stuck test (#4158).
 [tasks.go-race]
-run       = "go test -race -json {packages}"
+run       = "go test -race -json -timeout 25m {packages}"
 args      = "packages"
 class     = "merge"
 labels    = ["os:darwin", "repo:purdex", "tool:go1.26"]
