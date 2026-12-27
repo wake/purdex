@@ -138,7 +138,7 @@ func (m *Module) judgeMemberRequested(op team.RelayOp, now, claimMs, stallMs int
 	}
 }
 
-// memberAgentStatus reads the member's agent status as noticeUsage does; known is false when there is no reading or the
+// memberAgentStatus reads the member's agent status; known is false when there is no reading or the
 // session is no active member of a live team (then the old rule applies). A store error is returned, not folded into
 // "unknown": the caller must not judge on it. The agent module drops the reading of a cleared session, so a `clear` is
 // "unknown" too.

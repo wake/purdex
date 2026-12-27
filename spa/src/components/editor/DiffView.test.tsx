@@ -1,6 +1,7 @@
-import { cleanup, render } from '@testing-library/react'
+import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DiffView } from './DiffView'
+import { useThemeStore } from '../../stores/useThemeStore'
 
 const spy = vi.hoisted(() => vi.fn())
 vi.mock('./monaco-lazy', () => ({ DiffEditor: (p: Record<string, unknown>) => { spy(p); return <div data-testid="diff" /> } }))
@@ -13,8 +14,15 @@ describe('DiffView', () => {
   it('without the optional props the editor gets exactly what it always got', () => {
     render(<DiffView original="a" modified="b" language="go" />)
     const { originalModelPath, modifiedModelPath, ...rest } = spy.mock.calls[0][0]
-    expect(rest).toEqual({ original: 'a', modified: 'b', language: 'go', theme: 'vs-dark', options: BASE })
+    expect(rest).toEqual({ original: 'a', modified: 'b', language: 'go', theme: 'purdex-dark', options: BASE })
     expect(originalModelPath).not.toBe(modifiedModelPath)
+  })
+
+  it('follows the active Purdex theme', () => {
+    render(<DiffView original="a" modified="b" language="go" />)
+    act(() => useThemeStore.getState().setActiveTheme('light'))
+    expect(spy.mock.calls.at(-1)![0].theme).toBe('purdex-light')
+    act(() => useThemeStore.getState().setActiveTheme('dark'))
   })
 
   it('options are merged over the defaults, later ones win; onMount is passed through', () => {
