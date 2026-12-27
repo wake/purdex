@@ -56,3 +56,12 @@ func (m *Module) AgentRunning(ctx context.Context, code string) (bool, error) {
 	}
 	return ev != nil, nil
 }
+
+// RootSession implements session.LaunchAgentFacts: the conversation (session id) of the session's live Claude Code root frame.
+func (m *Module) RootSession(ctx context.Context, code string) (string, bool, error) {
+	owner, found, err := m.resolveSessionOwnerErr(ctx, code)
+	if err != nil || !found || owner.AgentType != "cc" || owner.SessionID == "" {
+		return "", false, err
+	}
+	return owner.SessionID, true, nil
+}
