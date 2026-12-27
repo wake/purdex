@@ -2,6 +2,7 @@ package nex
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wake/purdex/internal/module/agent"
 )
@@ -268,4 +270,147 @@ func TestCreateWrap_IsMountedInFrontOfTheEngine(t *testing.T) {
 	if rec := post(); rec.Code != http.StatusConflict || probe.called {
 		t.Fatalf("owned session: code=%d engine called=%v", rec.Code, probe.called)
 	}
+}
+
+// readSpy is a body that records whether anyone read it.
+type readSpy struct {
+	r    io.Reader
+	read chan struct{} // closed on the first Read
+	once bool
+}
+
+func newSpy(b []byte) *readSpy { return &readSpy{r: bytes.NewReader(b), read: make(chan struct{})} }
+
+func (s *readSpy) Read(p []byte) (int, error) {
+	if !s.once {
+		s.once = true
+		close(s.read)
+	}
+	return s.r.Read(p)
+}
+func (s *readSpy) Close() error { return nil }
+func (s *readSpy) wasRead() bool {
+	select {
+	case <-s.read:
+		return true
+	default:
+		return false
+	}
+}
+
+// fillSlots takes every large-body slot and gives them back at the end of the test.
+func fillSlots(t *testing.T) {
+	t.Helper()
+	n := cap(createLargeSlots) - len(createLargeSlots)
+	for i := 0; i < n; i++ {
+		createLargeSlots <- struct{}{}
+	}
+	t.Cleanup(func() {
+		for i := 0; i < n; i++ {
+			<-createLargeSlots
+		}
+	})
+}
+
+// startCreate runs the wrapper in a goroutine over a body of the given declared length.
+func startCreate(env *takebackEnv, ctx context.Context, spy *readSpy, cl int64, next http.Handler) (done chan struct{}, rec *httptest.ResponseRecorder) {
+	req := httptest.NewRequest(http.MethodPost, "/v1/executions", nil).WithContext(ctx)
+	req.Body, req.ContentLength = spy, cl
+	rec = httptest.NewRecorder()
+	done = make(chan struct{})
+	go func() {
+		defer close(done)
+		env.m.handleCreateExecution(next).ServeHTTP(rec, req)
+	}()
+	return
+}
+
+func finished(done chan struct{}, d time.Duration) bool {
+	select {
+	case <-done:
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
+
+func TestCreateWrap_LargeBodiesWaitForASlot(t *testing.T) {
+	for name, cl := range map[string]int64{"unknown length": -1, "over the early threshold": createEarlyThreshold + 1} {
+		t.Run(name+": waits unread, runs once a slot frees", func(t *testing.T) {
+			env := newTakebackEnv(t)
+			fillSlots(t)
+			probe := &createProbe{}
+			spy := newSpy(createBody(tS))
+			done, _ := startCreate(env, context.Background(), spy, cl, probe)
+			if finished(done, 50*time.Millisecond) || spy.wasRead() || probe.called {
+				t.Fatalf("should be waiting: read=%v called=%v", spy.wasRead(), probe.called)
+			}
+			<-createLargeSlots
+			if !finished(done, 2*time.Second) || !probe.called {
+				t.Fatal("did not run after a slot was freed")
+			}
+			createLargeSlots <- struct{}{}
+		})
+	}
+	t.Run("cancelled while waiting → gone, unread, nothing written", func(t *testing.T) {
+		env := newTakebackEnv(t)
+		fillSlots(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		probe := &createProbe{}
+		spy := newSpy(createBody(tS))
+		done, rec := startCreate(env, ctx, spy, -1, probe)
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+		if !finished(done, 2*time.Second) || spy.wasRead() || probe.called || rec.Body.Len() != 0 || rec.Code != 200 {
+			t.Fatalf("read=%v called=%v body=%q code=%d", spy.wasRead(), probe.called, rec.Body, rec.Code)
+		}
+	})
+	t.Run("small known length does not wait", func(t *testing.T) {
+		env := newTakebackEnv(t)
+		fillSlots(t)
+		probe := &createProbe{}
+		body := createBody(tS)
+		done, _ := startCreate(env, context.Background(), newSpy(body), int64(len(body)), probe)
+		if !finished(done, 2*time.Second) || !probe.called {
+			t.Fatal("small request waited")
+		}
+	})
+	t.Run("declared over the cap → handed down unread, no slot, no check", func(t *testing.T) {
+		env := newTakebackEnv(t)
+		terminalOwns(env)
+		fillSlots(t)
+		spy := newSpy(createBody(tS))
+		var readAtNext bool
+		next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { readAtNext = spy.wasRead() })
+		done, _ := startCreate(env, context.Background(), spy, createBodyMax+1, next)
+		if !finished(done, 2*time.Second) || readAtNext || env.terminals.Calls() != 0 {
+			t.Fatalf("readAtNext=%v lookups=%d", readAtNext, env.terminals.Calls())
+		}
+	})
+	t.Run("unknown length, really over the cap → read through, handed down whole, no check", func(t *testing.T) {
+		env := newTakebackEnv(t)
+		terminalOwns(env)
+		body := append([]byte(`{"resume_session_id":"`+tS+`","brief":"`), bytes.Repeat([]byte("a"), createBodyMax)...)
+		probe := &createProbe{}
+		done, _ := startCreate(env, context.Background(), newSpy(body), -1, probe)
+		if !finished(done, 20*time.Second) || !probe.called || len(probe.body) != len(body) || env.terminals.Calls() != 0 {
+			t.Fatalf("called=%v len=%d lookups=%d", probe.called, len(probe.body), env.terminals.Calls())
+		}
+	})
+	t.Run("slots are given back after a 409 and after a hand-down", func(t *testing.T) {
+		env := newTakebackEnv(t)
+		before := len(createLargeSlots)
+		terminalOwns(env)
+		done, rec := startCreate(env, context.Background(), newSpy(createBody(tS)), -1, &createProbe{})
+		<-done
+		if rec.Code != 409 || len(createLargeSlots) != before {
+			t.Fatalf("409 path: code=%d slots=%d want %d", rec.Code, len(createLargeSlots), before)
+		}
+		env2 := newTakebackEnv(t)
+		done, _ = startCreate(env2, context.Background(), newSpy(createBody(tS)), -1, &createProbe{})
+		<-done
+		if len(createLargeSlots) != before {
+			t.Fatalf("hand-down path: slots=%d want %d", len(createLargeSlots), before)
+		}
+	})
 }
