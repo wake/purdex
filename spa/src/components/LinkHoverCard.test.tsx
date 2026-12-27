@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { LinkHoverCard } from './LinkHoverCard'
+import { ConfirmDialog } from './ConfirmDialog'
 import { hoverLink, leaveLink, getLinkHover, resetLinkHover } from '../lib/terminal-link/link-hover'
 
 const url = 'https://example.com/a/very/long/path?q=1'
@@ -12,7 +13,7 @@ function show(anchor = { left: 100, top: 300, bottom: 320 }) {
 describe('LinkHoverCard', () => {
   beforeEach(() => {
     vi.useFakeTimers(); resetLinkHover()
-    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(60)
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60)
     Object.defineProperty(window, 'innerWidth', { value: 1000, configurable: true })
     Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true })
   })
@@ -46,6 +47,33 @@ describe('LinkHoverCard', () => {
     const card = screen.getByTestId('link-hover-card')
     expect(card.style.top).toBe('34px')
     expect(card.style.transform).not.toContain('-100%')
+  })
+
+  it('a card taller than the room above flips to the larger side and scrolls inside the window', () => {
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(2000)
+    render(<LinkHoverCard />)
+    show({ left: 100, top: 10, bottom: 30 })
+    const card = screen.getByTestId('link-hover-card')
+    expect(card.style.top).toBe('34px')
+    expect(card.style.maxHeight).toBe('758px') // 800 - 30 - 4 - 8
+    expect(card.className).toContain('overflow-y-auto')
+  })
+
+  it('stays above when it fits nowhere but above has more room', () => {
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(2000)
+    render(<LinkHoverCard />)
+    show({ left: 100, top: 500, bottom: 520 })
+    const card = screen.getByTestId('link-hover-card')
+    expect(card.style.transform).toContain('-100%')
+    expect(card.style.maxHeight).toBe('488px') // 500 - 4 - 8
+  })
+
+  // Mutation gate: put the card back on the dialogs' z-50 (it portals after #root, so it would paint over the backdrop) → red.
+  it('sits under a modal backdrop', () => {
+    const z = (id: string) => Number(/z-(\d+)/.exec(screen.getByTestId(id).className)?.[1])
+    render(<><LinkHoverCard /><ConfirmDialog testIdPrefix="t" title="t" body="b" confirmLabel="ok" onCancel={() => {}} onConfirm={() => {}} /></>)
+    show()
+    expect(z('t-dialog')).toBeGreaterThan(z('link-hover-card'))
   })
 
   it('clamps horizontally inside the window', () => {
