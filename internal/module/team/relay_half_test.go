@@ -176,17 +176,17 @@ func TestIdleCard_SwitchOnSplitsOnTheModVersion(t *testing.T) {
 
 // ---- T30: `written` closes a half or a handoff ----
 
-// halfOp opens a half op (claimed, mode half) and walks it to writing.
+// halfOp makes a half op as an old daemon left it (claimed, mode half) and walks it to writing: a person's begin, then the mode set by hand.
 func (f *fixture) halfOp(sid string) team.RelayOp {
 	f.t.Helper()
-	code, resp, body := f.beginRaw2(halfBeginReq(sid, true))
-	if code != http.StatusCreated {
-		f.t.Fatalf("half begin: %d %s", code, body)
+	resp := f.personOpened(sid)
+	if _, err := f.m.store.db.Exec(`UPDATE relay_ops SET mode = ? WHERE id = ?`, team.RelayModeHalf, resp.Op.ID); err != nil {
+		f.t.Fatal(err)
 	}
 	if c, _, ae := f.report(resp.Op.ID, team.RelayReportRequest{State: team.RelayWriting}); c != http.StatusOK {
 		f.t.Fatalf("writing: %d %+v", c, ae)
 	}
-	return resp.Op
+	return f.op(resp.Op.ID)
 }
 
 func (f *fixture) freshHalf(sid string) (opID, path string, ok bool) {
