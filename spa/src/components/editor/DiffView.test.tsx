@@ -4,16 +4,22 @@ import { DiffView } from './DiffView'
 import { useThemeStore } from '../../stores/useThemeStore'
 
 const spy = vi.hoisted(() => vi.fn())
-vi.mock('./monaco-lazy', () => ({ DiffEditor: (p: Record<string, unknown>) => { spy(p); return <div data-testid="diff" /> } }))
+const order = vi.hoisted(() => [] as string[])
+// The fake DiffEditor records its own dispose on unmount, like the real wrapper.
+vi.mock('./monaco-lazy', async () => {
+  const { useEffect } = await import('react')
+  return { DiffEditor: (p: Record<string, unknown>) => { spy(p); useEffect(() => () => { order.push('wrapper-dispose') }, []); return <div data-testid="diff" /> } }
+})
 
-afterEach(() => { cleanup(); spy.mockClear() })
+afterEach(() => { cleanup(); spy.mockClear(); order.length = 0 })
 
 const BASE = { readOnly: true, renderSideBySide: true, automaticLayout: true, fontSize: 13 }
 
 describe('DiffView', () => {
   it('without the optional props the editor gets exactly what it always got', () => {
     render(<DiffView original="a" modified="b" language="go" />)
-    const { originalModelPath, modifiedModelPath, ...rest } = spy.mock.calls[0][0]
+    const { originalModelPath, modifiedModelPath, onMount, ...rest } = spy.mock.calls[0][0]
+    expect(typeof onMount).toBe('function')
     expect(rest).toEqual({ original: 'a', modified: 'b', language: 'go', theme: 'purdex-dark', options: BASE })
     expect(originalModelPath).not.toBe(modifiedModelPath)
   })
@@ -30,7 +36,24 @@ describe('DiffView', () => {
     render(<DiffView original="a" modified="b" language="go" onMount={onMount} options={{ fontSize: 11, minimap: { enabled: false } }} />)
     const p = spy.mock.calls[0][0]
     expect(p.options).toEqual({ ...BASE, fontSize: 11, minimap: { enabled: false } })
-    expect(p.onMount).toBe(onMount)
+    expect(typeof p.onMount).toBe('function')
+    const ed = { getModel: () => null, setModel: vi.fn() }
+    p.onMount(ed, {})
+    expect(onMount).toHaveBeenCalledWith(ed, {})
+  })
+
+  it('on unmount detaches the models before the wrapper disposes, then disposes each once', () => {
+    const models = { original: { dispose: vi.fn(() => order.push('dispose-o')) }, modified: { dispose: vi.fn(() => order.push('dispose-m')) } }
+    const ed = { getModel: () => models, setModel: vi.fn((m: unknown) => order.push(`setModel-${m}`)) }
+    const onMount = vi.fn()
+    const { unmount } = render(<DiffView original="a" modified="b" language="go" onMount={onMount} />)
+    spy.mock.calls[0][0].onMount(ed, {})
+    unmount()
+    expect(order[0]).toBe('setModel-null')
+    expect(order.indexOf('setModel-null')).toBeLessThan(order.indexOf('wrapper-dispose'))
+    expect(models.original.dispose).toHaveBeenCalledTimes(1)
+    expect(models.modified.dispose).toHaveBeenCalledTimes(1)
+    expect(onMount).toHaveBeenCalledTimes(1)
   })
 
   it('react languages get .tsx/.jsx model paths, distinct per side and per instance', () => {

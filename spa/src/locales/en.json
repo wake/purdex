@@ -1012,6 +1012,8 @@
   "editor.load_error.unknown": "The file could not be read.",
   "editor.load_error.no_backend": "No FS backend is available for this file.",
   "editor.status.read_only": "Read-only",
+  "editor.status.mixed_eol": "Mixed",
+  "editor.status.mixed_eol_title": "Line endings are unified to {{eol}} on save",
   "editor.unsupported.open_read_only": "Open as read-only text",
   "editor.unsupported.download": "Download",
   "editor.load_error.chunk": "The editor failed to load.",
