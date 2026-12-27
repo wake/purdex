@@ -24,16 +24,18 @@ export async function fetchPreviewHtml(url, deps): Promise<{ html: string; url: 
 
 - 網址規則、位址防護、DNS 釘選、轉址、identity 編碼、宣告長度與逐塊累計的上限全部不變，只把「收哪些 content-type、多大、多久」變成參數。HTML：`text/html`、1 MB、5 秒（照舊）。
 - 圖：`image/png`、`image/jpeg`、`image/gif`、`image/webp`；**image 512 KB**（lead：256 KB 會擋掉不少常見 100～500 KB 的 JPEG og:image）、favicon 32 KB；**每張圖 3 秒**（見 §4）。
-- **送出的 header 與 HTML 完全相同**：同一個 UA、`accept-encoding: identity`，不帶 Referer、cookie、Authorization（請求由 `link-preview-node.ts` 的同一支 `request` 發出，`agent:false`、不經使用者 session）。有測試斷言送出的 header 集合。
+- **送出的 header 與 HTML 相同，只有 `accept` 依種類不同**：同一個 UA、`accept-encoding: identity`，不帶 Referer、cookie、Authorization（請求由 `link-preview-node.ts` 的同一支 `request` 發出，`agent:false`、不經使用者 session）。`accept`：HTML 照舊 `text/html`，圖改送 `image/png,image/jpeg,image/gif,image/webp`（codex plan review #1：寫死 `text/html` 會讓做內容協商的伺服器回 HTML 或 406）。`accept` 由 `Accept.types` 組出來傳給 `request`（`link-preview-node.ts:47` 現在寫死）。測試斷言兩種請求的 header 集合（鍵與值），差別只有 `accept`。
+- **DNS 釘選**：圖片請求走同一支 `fetchPreviewBody`，所以同樣是「解析 → 全部公開才放行 → 用第一個位址連線、request 的 `lookup` 只回那個位址」（`link-preview-fetch.ts:69`、`link-preview-node.ts:40`）。這要有圖片自己的測試（見測試第 4 項），不能只靠共用函式。
 - **既有 HTML 測試不得刪改**：`link-preview-fetch.test.ts` 的位址與轉址測試只改回傳形狀（`string` → `{ html, url }`），斷言內容不動；PR 說明逐一列出改了哪些測試與原因。
-- 回傳的 `url` 是轉址後的最終網址，用來解析頁面裡的相對網址。
+- 回傳的 `url` 是轉址後的最終網址（每一次 `Location` 以前一跳網址為基準解析，最後那一個），用來解析頁面裡的相對網址。
 
 ### 2. 取圖片網址（`link-preview-meta.ts`）
 
 - `og:image`（`property`／`name`），沒有再看 `og:image:url`、`twitter:image`。
 - favicon：`<link rel=…>` 的 `rel` 以空白切開後含 `icon`（涵蓋 `icon`、`shortcut icon`）或 `apple-touch-icon`；多個時取第一個 `type` 不是 `image/svg+xml`／`image/x-icon`／`image/vnd.microsoft.icon` 的。**不抓預設的 `/favicon.ico`**（lead 同意：ICO 不在白名單）。
-- `extractPreview` 回傳多兩個欄位 `imageUrl?`、`iconUrl?`（原始字串，長度上限 2048，沿用同一個線性掃描；`<link` 與 `<meta` 共用 `parseAttrs`）。
+- `extractPreview` 回傳多兩個欄位 `imageUrl?`、`iconUrl?`（屬性值先經同檔的 `decodeEntities`（`link-preview-meta.ts:80`）解碼，`&amp;` → `&`，再去前後空白；長度上限 2048；沿用同一個線性掃描；`<link` 與 `<meta` 共用 `parseAttrs`）。
 - 解析：`new URL(raw, 最終頁面網址)` 再過 `parsePreviewUrl`（http(s)、長度、無帳密）；不過就丟那一欄。`data:` 網址一律不收（不讓頁面直接塞圖）。
+- **沒有任何文字欄位時整筆是 `null`，也不抓圖**（照舊 `link-preview.ts:27` 的規則）：卡片只顯示網址，與「抓不到資料」相同；圖只在已經有標題、站名或描述時才去抓，省下兩個請求。spec「卡片內容」的縮圖是「有才顯示」，不單獨成卡。
 
 ### 3. 檔頭判斷：MIME 與像素尺寸（新檔 `link-preview-image.ts`）
 
@@ -49,14 +51,15 @@ export function toDataUrl(bytes: Uint8Array, mime: string): string
 - **寬高從檔頭讀**（lead 第 1 點），讀不出來或任一邊 > 2048 就丟那一欄：
   - PNG：IHDR 必須緊接在簽章後（offset 12 是 `IHDR`），寬 16–19、高 20–23（big-endian）。
   - GIF：logical screen，寬 6–7、高 8–9（little-endian）。
-  - JPEG：從 offset 2 逐段走 marker（`FF xx` ＋ 2 位元組長度），遇到 SOF0–SOF15（排除 C4 DHT、C8 JPG、CC DAC）讀高 `+5..+6`、寬 `+7..+8`；遇到 SOS 或 EOI 還沒看到 SOF → 丟。每段長度 < 2 或超出 buffer → 丟（不會無窮迴圈：每步至少前進 2）。
-  - WebP：`VP8 `（lossy）：offset 23–25 必須是 `9D 01 2A`，寬高是 26–27、28–29 的低 14 位元；`VP8L`：offset 20 是 `2F`，接下來 28 位元是 (寬-1)、(高-1) 各 14 位元；`VP8X`：canvas 寬 24–26、高 27–29（24 位元 little-endian，加 1）。
+  - JPEG：從 offset 2 逐段走 marker。先跳過連續的 `FF` 填充位元組；`01`（TEM）與 `D0`–`D7`（RST）是沒有長度的獨立 marker，只前進 2；`D8`（SOI 重現）→ 丟；其餘讀 2 位元組長度，遇到 SOF0–SOF15（排除 C4 DHT、C8 JPG、CC DAC）讀高 `+5..+6`、寬 `+7..+8`（SOF 段長度至少 8）；遇到 SOS（`DA`）或 EOI（`D9`）還沒看到 SOF → 丟。marker 不是以 `FF` 開頭、段長度 < 2、或任何讀取超出 buffer → 丟。每一步至少前進 1 個位元組，所以一定結束。
+  - WebP：先驗容器：`RIFF` 的 size（offset 4–7，LE）要 ≥ 12 而且 `size + 8 ≤ 實際長度`；第一個 chunk 的宣告長度（offset 16–19）要 ≤ 剩下的位元組，且至少：`VP8 ` 10、`VP8L` 5、`VP8X` 10。然後：`VP8 `（lossy）：offset 20 的最低位元必須是 0（key frame），offset 23–25 必須是 `9D 01 2A`，寬高是 26–27、28–29 的低 14 位元；`VP8L`：offset 20 是 `2F`，接下來 28 位元是 (寬-1)、(高-1) 各 14 位元；`VP8X`：canvas 寬 24–26、高 27–29（24 位元 little-endian，加 1）。
   - 寬或高是 0 也丟。
 - 測試用手造的最小 header（每種格式一組合法、一組超過 2048、一組截斷），不放真的圖檔。
 
 ### 4. 請求數與時間上限（`link-preview.ts`，lead 第 4 點）
 
-- 並行上限改成算**請求**而不是預覽：一個信號量 `MAX_REQUESTS = 4`，HTML、image、favicon 每個請求都要先拿到一個名額。HTML 拿不到 → 整筆 `null`（照舊，不快取）；圖拿不到 → 只丟那一欄。
+- 並行上限改成算**請求**而不是預覽：一個計數器 `MAX_REQUESTS = 4`，HTML、image、favicon 每個請求都要先拿到一個名額。**拿名額是 `tryAcquire`，不排隊**：拿不到就立刻放棄。HTML 拿不到 → 整筆 `null`（照舊，不快取）；圖拿不到 → 只丟那一欄。
+- 名額在 `fetchPreviewBody` 外面拿、在 `finally` 還：DNS、request、讀 body、轉址、逾時、throw 每一條結束路徑都經過同一個 `finally`；一個請求的轉址在同一個名額裡跑，不另拿。既有的 `inFlight`（同 URL 併請求）保留：同一個網址同時被要兩次只跑一組 HTML＋圖。
 - 一個預覽最多 3 個請求：HTML 之後，image 與 favicon **同時**抓，各自 3 秒期限。
 - **整體時間上限 8 秒**：HTML 最多 5 秒＋圖最多 3 秒。renderer 只呼叫一次 IPC、拿到的是完整結果，所以卡片最多等 8 秒才有文字。
   - 替代方案（我傾向不做，列給 lead 判斷）：拆成兩次 IPC，文字先回、圖另一次。好處是文字不必等圖；代價是多一個頻道與它的 sender 檢查、renderer 要處理兩段式更新。PR3 的卡片在文字回來前本來就只顯示網址，多等最多 3 秒可以接受。
@@ -65,9 +68,11 @@ export function toDataUrl(bytes: Uint8Array, mime: string): string
 
 ### 5. 快取的位元組上限（lead 第 3 點）
 
-- 主行程：除了 200 筆，再加**總位元組上限 32 MB**（以 data URL 字串長度計；文字欄位很小，算進去但可忽略）。寫入後從最舊的刪到總量 ≤ 32 MB。單筆最大約 (512＋32) KB × 4/3 ≈ 725 KB，所以 32 MB 至少放得下約 45 筆完整的預覽。
+- **計量單位**：data URL 只含 ASCII，字串長度＝它的位元組數；文字欄位用字串長度（JS 的 UTF-16 單位）近似，最多 600 個 code point，相對圖片可忽略。
+- **每一條刪除路徑都扣回總量**：覆寫同一個網址、筆數上限淘汰、位元組上限淘汰、到期時刪除、renderer 的 reset（總量歸零）。實作上用一組 `put`／`drop` 包住 Map，刪除只經過 `drop`。
+- 主行程：除了 200 筆，再加**總位元組上限 32 MB**。寫入後從最舊的刪到總量 ≤ 32 MB。單筆最大約 (512＋32) KB × 4/3 ≈ 725 KB，所以 32 MB 至少放得下約 45 筆完整的預覽。
 - renderer：100 筆以外加**總量 16 MB**（約 22 筆最大的），同樣從最舊的刪。
-- `clean()`（renderer）多收 `image`、`favicon`，但**只收符合 `^data:image/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+=*$` 而且長度在上限內**的字串（image ≤ 700,000、favicon ≤ 44,000 字元，即 512 KB／32 KB 的 base64 再留一點餘量）；其他一律丟那一欄。renderer 永遠拿不到遠端網址。
+- `clean()`（renderer）多收 `image`、`favicon`，但**只收符合 `^data:image/(png|jpeg|gif|webp);base64,(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$`、base64 部分不是空的，而且長度在上限內**的字串（image ≤ 700,000、favicon ≤ 44,000 字元，即 512 KB／32 KB 的 base64 再留一點餘量）；其他一律丟那一欄。renderer 永遠拿不到遠端網址。
 
 ### 6. 卡片（`spa/src/components/LinkHoverCard.tsx`）
 
@@ -103,14 +108,34 @@ export function toDataUrl(bytes: Uint8Array, mime: string): string
 | 6 | 圖因名額或逾時缺席時整筆照樣快取 10 分鐘，寫明刻意 | §4 |
 | 7 | 截圖：假資料、假 bridge、不對外連線 | PR 層 |
 
+### codex plan review（`task-my67kuhh-8oscpt`）的十條
+
+| # | 內容 | 處理 |
+|---|---|---|
+| 1 | 圖片請求仍送 `accept: text/html` | §1：`accept` 依種類，其餘 header 相同 |
+| 2 | 只有圖沒有文字的結果 | §2：整筆 `null`、不抓圖 |
+| 3 | WebP 沒驗容器與 chunk 長度、key frame | §3 WebP、測試 1 |
+| 4 | JPEG 填充位元組與獨立 marker | §3 JPEG、測試 1 |
+| 5 | 圖片網址沒解 HTML entity | §2：先 `decodeEntities` |
+| 6 | 名額的取得、釋放、與 inFlight 的關係 | §4、測試 4 |
+| 7 | 「位元組」的定義與每條刪除路徑的扣回 | §5、測試 4／5 |
+| 8 | 圖片請求的 DNS 釘選沒有自己的測試 | §1、測試 4 |
+| 9 | data URL regex 不是嚴格的 base64 | §5、測試 5 |
+| 10 | 最終網址的解析案例不足 | §1、測試 2／4 |
+
 ## 測試（TDD，一個檔一個 commit）
 
-1. `link-preview-image.test.ts`：四種格式各自的合法 header 讀出正確寬高；> 2048 丟；截斷丟；magic bytes 與宣告類型不同時以 magic 為準；SVG（`<svg`）、ICO（`00 00 01 00`）、空 buffer 丟；JPEG 的段長度 0／1／超出 buffer 不會無窮迴圈（時間 < 50 ms）。
-2. `link-preview-fetch.test.ts`（擴充）：`fetchPreviewBody` 對圖：類型白名單、512 KB／32 KB 上限（宣告與逐塊）、3 秒期限；回傳最終網址（經過轉址）；HTML 路徑的既有 41 個測試只改回傳形狀照過。`link-preview-node.test.ts`：圖片請求送出的 header 集合與 HTML 相同（UA、`accept-encoding: identity`，沒有 Referer、cookie、Authorization）。
+1. `link-preview-image.test.ts`：四種格式各自的合法 header 讀出正確寬高；> 2048 丟；寬或高是 0 丟；截斷丟；magic bytes 與宣告類型不同時以 magic 為準；SVG（`<svg`）、ICO（`00 00 01 00`）、空 buffer 丟。
+   - JPEG：SOF 前有 APP0／APP1、DQT 段；連續 `FF` 填充；TEM 與 RST 獨立 marker；SOF 前遇到 SOS 或 EOI 丟；SOI 重現丟；尾端只剩一個 `FF` 丟；段長度 0／1／超出 buffer 丟；全部在 50 ms 內結束。
+   - WebP：RIFF size 太小或大於實際長度丟；chunk 宣告長度大於剩下的、或小於該格式的最小值丟；VP8 非 key frame 丟；VP8 起始碼錯丟；VP8L 簽章錯丟。
+2. `link-preview-fetch.test.ts`（擴充）：`fetchPreviewBody` 對圖：類型白名單、512 KB／32 KB 上限（宣告與逐塊）、3 秒期限；回傳最終網址：經過轉址、`Location` 是相對路徑、跨 origin 的轉址；HTML 路徑的既有 41 個測試只改回傳形狀照過。`link-preview-node.test.ts`：圖片請求送出的 header 集合與 HTML 相同（UA、`accept-encoding: identity`，沒有 Referer、cookie、Authorization）。
 3. `link-preview-meta.test.ts`（擴充）：og:image／twitter:image 的優先順序、`<link rel>` 的各種寫法、跳過 SVG／ICO 類型、`data:` 不收、長度上限。
-4. `link-preview.test.ts`（擴充）：相對網址以最終頁面網址解析、解析後過 `parsePreviewUrl`；信號量：4 個請求在飛時圖拿不到名額只丟那一欄；圖失敗不影響文字；32 MB 位元組上限從最舊的刪；整體不超過 8 秒（假時鐘）。
+4. `link-preview.test.ts`（擴充）：相對網址以最終頁面網址解析（`a.png`、`/a.png`、`../a.png`、`?v=2`、`//cdn.example/a.png`；最終網址有沒有目錄尾斜線兩種），解析後過 `parsePreviewUrl`；只有圖沒有文字的頁面 → `null` 而且圖一次都沒抓；圖失敗不影響文字；整體不超過 8 秒（假時鐘）。
+   - 名額：4 個請求在飛時圖拿不到名額只丟那一欄；第 5 個預覽的 HTML 拿不到名額 → `null` 且不快取；image 與 favicon 同時各占一格；請求失敗、逾時、throw 之後名額都回來（之後能再拿滿 4 個）；轉址不多占名額；同一個網址同時要兩次只有一組 HTML＋圖的請求。
+   - 位元組上限：32 MB 從最舊的刪；覆寫同一個網址、到期刪除之後總量正確（之後再寫入不會提早淘汰）。
+   - **圖片的 DNS 釘選**：image 與 favicon 各自：主機解析出多個全公開位址時，假 request 收到的 `lookup` 回的是第一個位址，而且 request 期間不再呼叫 DNS。
    - **圖片位址防護**（lead 第 1 點；公開頁面叫 App 去打內網的那條路，不能只靠「共用同一支函式」保證）：頁面在公開主機，`og:image` 或 icon 指向 loopback（`127.0.0.1`、`localhost` 解析到 127.0.0.1）、私有網段（10/8、172.16/12、192.168/16）、`169.254.169.254`、100.64/10、`::1`、fc00::/7、IPv4-mapped（`::ffff:10.0.0.1`）；圖片網址轉址到上述位址；scheme 是 `file:`、`data:`、`javascript:`、`blob:`；帶帳密的網址。每一種都斷言：**假 HTTP 對那個主機一次都沒被呼叫**、那一欄缺席、文字照樣回來。
-5. `spa` `preview-cache.test.ts`（擴充）：data URL 白名單 regex、長度上限、16 MB 總量。
+5. `spa` `preview-cache.test.ts`（擴充）：data URL 白名單（拒絕：遠端網址、`image/svg+xml`、padding 過多、長度模 4 不對、base64 部分空的、超過長度上限）；16 MB 總量；覆寫、到期、reset 之後的總量正確。
 6. `spa` `LinkHoverCard.test.tsx`（擴充）：縮圖與 favicon 的位置、`onError` 隱藏、只會渲染 data URL（非 data URL 的值不會出現在 `src`）。
 
 全部用注入的假 DNS／HTTP，不對外連線。
