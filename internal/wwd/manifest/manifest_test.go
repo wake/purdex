@@ -227,6 +227,10 @@ func TestPurdexManifest(t *testing.T) {
 	if h := m.Tasks["mod-hooks"]; h != nil && !slices.Contains(h.Labels, "tool:claude") {
 		t.Error("mod-hooks runs the claude CLI and must need tool:claude (#3908)")
 	}
+	// its result depends on the Claude Code patch, and the host fingerprint keeps only the major: a cached pass may be another patch's (#4162)
+	if h := m.Tasks["mod-hooks"]; h != nil && h.Cacheable {
+		t.Error("mod-hooks must not be cacheable: the cache key does not hold the Claude Code patch it ran under")
+	}
 	for _, name := range []string{"go-changed", "go-race", "mod-changed", "mod-hooks"} {
 		if task := m.Tasks[name]; task != nil && !slices.Contains(task.Labels, "repo:purdex") {
 			t.Errorf("%s lacks the repo:purdex label", name)
