@@ -110,6 +110,19 @@ describe('PdfPreviewPane', () => {
       await waitFor(() => expect(screen.getByTitle('b.pdf').getAttribute('src')).toBe('blob:mock-2'))
     })
 
+    it('the same path read from another backend shows Loading, not the first backend\'s PDF', async () => {
+      const { rerender } = render(<PdfPreviewPane pane={makePane('/doc.pdf')} isActive={true} />)
+      await screen.findByTitle('doc.pdf')
+      let finish!: (d: Uint8Array) => void
+      const other = { read: vi.fn(() => new Promise<Uint8Array>((r) => { finish = r })) }
+      vi.mocked(getFsBackend).mockReturnValue(other as unknown as ReturnType<typeof getFsBackend>)
+      rerender(<PdfPreviewPane pane={makePane('/doc.pdf', { type: 'daemon', hostId: 'hostB' })} isActive={true} />)
+      expect(screen.queryByTitle('doc.pdf')).toBeNull()
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-1')
+      finish(new Uint8Array([4]))
+      await waitFor(() => expect(screen.getByTitle('doc.pdf').getAttribute('src')).toBe('blob:mock-2'))
+    })
+
     it("a failed read of the old file does not stand in for the new one", async () => {
       read.mockRejectedValueOnce(new Error('boom'))
       const { rerender } = render(<PdfPreviewPane pane={makePane('/a.pdf')} isActive={true} />)

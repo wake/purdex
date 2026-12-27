@@ -12,11 +12,12 @@ export function PdfPreviewPane({ pane }: PaneRendererProps) {
 }
 
 function PdfPreviewPaneInner({ source, filePath }: { source: FileSource; filePath: string }) {
-  // Keyed by the file it was read for, so while another file loads the old PDF (or its error) is not shown under the new name.
-  const [loaded, setLoaded] = useState<{ filePath: string; url?: string; error?: string } | null>(null)
-  const objectUrl = loaded?.filePath === filePath ? loaded.url ?? null : null
-  const error = loaded?.filePath === filePath ? loaded.error ?? null : null
   const backend = getFsBackend(source)
+  // Keyed by the file and backend it was read from, so while another one loads the old PDF (or its error) is not shown under the new name.
+  const [loaded, setLoaded] = useState<{ backend: unknown; filePath: string; url?: string; error?: string } | null>(null)
+  const current = loaded?.filePath === filePath && loaded.backend === backend ? loaded : null
+  const objectUrl = current?.url ?? null
+  const error = current?.error ?? null
 
   useEffect(() => {
     if (!backend) return
@@ -28,10 +29,10 @@ function PdfPreviewPaneInner({ source, filePath }: { source: FileSource; filePat
       .then((data) => {
         if (stale) return
         url = URL.createObjectURL(new Blob([new Uint8Array(data)], { type: 'application/pdf' }))
-        setLoaded({ filePath, url })
+        setLoaded({ backend, filePath, url })
       })
       .catch((err: Error) => {
-        if (!stale) setLoaded({ filePath, error: err.message })
+        if (!stale) setLoaded({ backend, filePath, error: err.message })
       })
 
     return () => { stale = true; if (url) URL.revokeObjectURL(url) }
