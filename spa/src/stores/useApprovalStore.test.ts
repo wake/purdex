@@ -50,8 +50,10 @@ describe('useApprovalStore', () => {
 
     // Compat (plan 4.1): an older daemon may still send unanswered_at on a lead card; it is just an extra field.
     it('a lead card carrying unanswered_at enters the store through a snapshot and through opened', () => {
-      s().applySnapshot('h1', [approval({ id: 'a', unanswered_at: 600_000 })])
-      expect(s().applyOpened('h1', approval({ id: 'b', unanswered_at: 600_000 }))).toBe(true)
+      // The field is no longer in the type: added the way it arrives off the wire, past the excess-property check.
+      const withField = (id: string) => Object.assign(approval({ id }), { unanswered_at: 600_000 })
+      s().applySnapshot('h1', [withField('a')])
+      expect(s().applyOpened('h1', withField('b'))).toBe(true)
       expect(ids()).toEqual(['h1:a', 'h1:b'])
     })
 
