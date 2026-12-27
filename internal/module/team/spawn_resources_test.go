@@ -314,3 +314,15 @@ func TestSpawnResources_SwitchOffMeansNoCard(t *testing.T) {
 		})
 	}
 }
+
+// R1 of 7-2a: an agent's spawn card that the switch-on sweep missed (a transient store error) is refused by the next tick, as a
+// lead or adopt request is; before, only those two made the tick sweep, so the card stayed open while unattended.
+func TestSpawnResources_TheTickRefusesAnAgentCardTheSwitchOnSweepMissed(t *testing.T) {
+	f, root := newSpawnFixture(t, 2)
+	warnedSpawn(t, f, root) // an agent's open card
+	f.unatt.set(true)       // on, without the switch-on sweep
+	f.m.tick()
+	if a, _, _ := f.m.store.Get(spawnID(1)); a.State != team.StateCancelled || a.CloseReason != team.ErrUnattendedRefused {
+		t.Fatalf("agent card after the tick = %+v; want cancelled / %s", a, team.ErrUnattendedRefused)
+	}
+}
