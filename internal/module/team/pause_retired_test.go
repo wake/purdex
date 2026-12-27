@@ -136,3 +136,99 @@ func TestPauseRetired_AnOldDatabaseWithUnansweredAtOpensAndTheRowsClose(t *testi
 		t.Fatalf("close asks: n=%d err=%v", n, err)
 	}
 }
+
+// pausesWritten counts the session_pauses rows (the table is made first when a new database does not have it).
+func pausesWritten(t *testing.T, f *fixture) int {
+	t.Helper()
+	retiredPauseTable(t, f.m.store)
+	var n int
+	if err := f.m.store.db.QueryRow(`SELECT COUNT(*) FROM session_pauses`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// An exhausted relay quota while unattended is the card that waits for a person, not a pause: no 409, no session_pauses row. A lead's
+// relay of a member with the pool at 0 is the same. (No disablePauseEntry: nothing is left to close.)
+// Mutation gate: approve the card at once instead of opening it → red.
+func TestPauseRetired_AnExhaustedQuotaOpensACardNotAPause(t *testing.T) {
+	t.Run("self relay", func(t *testing.T) {
+		f := newFixture(t)
+		f.quotaWorld()
+		f.origins.show(team.Origin{SessionID: "sid-1", Ref: "_abc123", Title: "boss", Address: "self/boss", PID: 10})
+		code, body := f.beginRaw("sid-1")
+		if code != http.StatusCreated {
+			t.Fatalf("begin = %d %s, want 201 (a card), not 409 paused_no_quota", code, body)
+		}
+		var resp team.RelayBeginResponse
+		if err := json.Unmarshal(body, &resp); err != nil {
+			t.Fatal(err)
+		}
+		if a := f.row(resp.RequestID); a.State != team.StateOpen || f.op(resp.Op.ID).State != team.RelayAwaitingApproval {
+			t.Fatalf("card %s, op %s, want a card open for a person", a.State, f.op(resp.Op.ID).State)
+		}
+		if n := pausesWritten(t, f); n != 0 {
+			t.Fatalf("session_pauses has %d rows, want none", n)
+		}
+	})
+	t.Run("a lead's relay of a member, pool 0", func(t *testing.T) {
+		f := gateFixture(t, true, true, 0)
+		f.streamOf()
+		code, op, ae := f.createRelay(rid(500), "/tmp/10.sock", "_mem001")
+		if code != http.StatusCreated || op.State != team.RelayAwaitingApproval || ae.Error != "" {
+			t.Fatalf("relay: %d %+v %+v, want the card that waits", code, op, ae)
+		}
+		if f.rowCount("member_relay") != 1 || f.poolLeft("sid-1") != 0 {
+			t.Fatalf("cards %d, pool %d, want 1 card and the pool untouched", f.rowCount("member_relay"), f.poolLeft("sid-1"))
+		}
+		if n := pausesWritten(t, f); n != 0 {
+			t.Fatalf("session_pauses has %d rows, want none", n)
+		}
+	})
+}
+
+// A begin that names a reask_id is an ordinary begin: the id is not looked up, not spent, and the card does not carry it. With the real
+// hostconfig (the pin), a begin without a person token is refused self_relay_off, the id changes nothing.
+// Mutation gate: honour a valid release token again → the payload has reask (red).
+func TestPauseRetired_AReaskIdIsIgnored(t *testing.T) {
+	const token = "7c1f0c52-6f35-4a39-9f39-0a5b3f6f2d11"
+	f := newFixture(t)
+	if _, err := f.m.store.db.Exec(`CREATE TABLE IF NOT EXISTS pause_release_tokens (token TEXT PRIMARY KEY, session_id TEXT NOT NULL, created_at INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.store.db.Exec(`INSERT INTO pause_release_tokens (token, session_id, created_at) VALUES (?, 'sid-1', ?)`, token, f.clock.Load()); err != nil {
+		t.Fatal(err)
+	}
+	r := beginReq("sid-1")
+	r.ReaskID = token
+	code, body := f.do(http.MethodPost, "/api/relay/begin", r)
+	if code != http.StatusCreated {
+		t.Fatalf("begin: %d %s", code, body)
+	}
+	var resp team.RelayBeginResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(f.row(resp.RequestID).Payload, &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"reask", "reask_id"} {
+		if v, ok := raw[k]; ok && string(v) != "false" && string(v) != `""` {
+			t.Fatalf("the card payload carries %s = %s", k, v)
+		}
+	}
+	var left int
+	if err := f.m.store.db.QueryRow(`SELECT COUNT(*) FROM pause_release_tokens`).Scan(&left); err != nil || left != 1 {
+		t.Fatalf("tokens left = %d err=%v, want the token untouched", left, err)
+	}
+
+	g := newFixture(t)
+	retiredHostConfig(t, g)
+	r = beginReq("sid-1")
+	r.ReaskID = token
+	code, body = g.do(http.MethodPost, "/api/relay/begin", r)
+	if code != http.StatusConflict || decodeErr(t, body).Error != team.ErrSelfRelayOff {
+		t.Fatalf("real hostconfig: %d %s, want 409 %s", code, body, team.ErrSelfRelayOff)
+	}
+}
