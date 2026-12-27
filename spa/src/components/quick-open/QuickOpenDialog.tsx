@@ -120,7 +120,7 @@ function OpenDialog({ target }: { target: QuickOpenTarget }) {
               aria-controls="quick-open-panel"
               tabIndex={mode === m ? 0 : -1}
               aria-selected={mode === m}
-              aria-keyshortcuts="Tab"
+              aria-keyshortcuts={mode === m ? undefined : 'Tab'}
               onKeyDown={onTabKey}
               onClick={() => { if (mode !== m) switchMode(); inputRef.current?.focus() }}
               className={`px-2 py-0.5 rounded text-xs ${mode === m ? 'bg-surface-hover text-text-primary' : 'text-text-muted'}`}

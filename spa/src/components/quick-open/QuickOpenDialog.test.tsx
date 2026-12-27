@@ -291,7 +291,10 @@ describe('QuickOpenDialog content mode', () => {
   it('announces its shortcuts', () => {
     openContent()
     expect(screen.getByRole('button', { name: 'Match case' }).getAttribute('aria-keyshortcuts')).toBe('Alt+Meta+C')
-    for (const tab of screen.getAllByRole('tab')) expect(tab.getAttribute('aria-keyshortcuts')).toBe('Tab')
+    // Tab switches to the other mode: only the tab it would select carries it
+    const shortcut = (name: string) => screen.getByRole('tab', { name }).getAttribute('aria-keyshortcuts')
+    expect(shortcut('Files')).toBe('Tab')
+    expect(shortcut('Content')).toBeNull()
   })
 
   it('a reopen shows the last results and query without asking again', async () => {
