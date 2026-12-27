@@ -20,15 +20,12 @@ var relayTransitions = map[team.RelayState]map[team.RelayState]bool{
 	team.RelayCleared:          {team.RelayDone: true, team.RelayFailed: true},
 }
 
-// relayTransitionOK is relayTransitions per kind (RQ-2 §4.5): only the one state differs. A self op leaves
-// awaiting_approval for claimed (its approval's close); a MEMBER op for requested (its member_relay row's approve) —
-// it must not be claimed, and so relayed, before a person approves. Every other row of the map is shared.
+// relayTransitionOK is relayTransitions for an op of this kind. Only awaiting_approval differs: a self op leaves it for
+// claimed (its approval's close) or cancelled; a MEMBER op only for cancelled. A member op awaits approval only when it
+// comes from a restored old backup, and only its card's close or the boot may end it, as cancelled; it is never claimed.
 func relayTransitionOK(kind team.RelayKind, from, to team.RelayState) bool {
-	if from == team.RelayAwaitingApproval {
-		if kind == team.RelayKindMember {
-			return to == team.RelayRequested || to == team.RelayCancelled
-		}
-		return to == team.RelayClaimed || to == team.RelayCancelled
+	if from == team.RelayAwaitingApproval && kind == team.RelayKindMember {
+		return to == team.RelayCancelled
 	}
 	return relayTransitions[from][to]
 }

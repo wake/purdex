@@ -547,3 +547,186 @@ func TestForwarded_ARelayFailedEndsTheOpAfterAPersonsMovedChangedTheRowsSession(
 		t.Fatalf("op = %+v", got)
 	}
 }
+
+// ---- D9: the command expires; its void ends the op ----
+
+func (f *fixture) voidsOf() []commandRow { return f.commandsOf(CmdVoid) }
+
+func TestForwardedVoid_ARelayCommandNotDoneIn10MinutesIsVoided(t *testing.T) {
+	f, _ := fwdRelayFixture(t)
+	op := f.relayForwarded(fwdOp)
+	cmd := f.relayCommands()[0]
+	f.clock.Add(commandExpiryMS - 1_000)
+	f.m.expireCommands()
+	if len(f.voidsOf()) != 0 {
+		t.Fatal("voided early")
+	}
+	f.clock.Add(1_000)
+	f.m.expireCommands()
+	if st := f.cmdState(cmd.ID).State; st != cmdVoid {
+		t.Fatalf("command = %s, want void", st)
+	}
+	voids := f.voidsOf()
+	if len(voids) != 1 {
+		t.Fatalf("%d voids", len(voids))
+	}
+	var body team.TeamCommand
+	if err := json.Unmarshal(voids[0].Body, &body); err != nil || body.CommandID != cmd.ID || body.TeamID != uid(1) || body.MK != "mk1" {
+		t.Fatalf("void = %+v err=%v", body, err)
+	}
+	if got := f.op(op.ID); got.State != team.RelayForwarded {
+		t.Fatalf("the op ends by the void's outcome, not by the expiry: %+v", got)
+	}
+}
+
+// An expired relay command is never sent (the pump's head skips it, as for an adopt).
+func TestForwardedVoid_AnExpiredRelayCommandIsNeverSent(t *testing.T) {
+	f, _ := fwdRelayFixture(t)
+	f.relayForwarded(fwdOp)
+	f.clock.Add(commandExpiryMS)
+	ob := &commandOutbox{s: f.m.store, out: remoteOutcomes{m: f.m}, now: f.m.now}
+	if _, _, ok, err := ob.Head("hostM"); err != nil || ok {
+		t.Fatalf("head ok=%v err=%v: an expired relay command is still offered", ok, err)
+	}
+}
+
+// The void's outcome: not_applied and undone end the op failed{remote_unreachable}; too_late leaves it for the fact.
+// Mutation gate: end it on too_late too → red.
+func TestForwardedVoid_TheOutcomeEndsTheOpOnlyWhenTheCommandDidNotRun(t *testing.T) {
+	for state, want := range map[string]team.RelayState{team.VoidNotApplied: team.RelayFailed, team.VoidUndone: team.RelayFailed, team.VoidTooLate: team.RelayForwarded} {
+		f, _ := fwdRelayFixture(t)
+		op := f.relayForwarded(fwdOp)
+		f.clock.Add(commandExpiryMS)
+		f.m.expireCommands()
+		void := f.voidsOf()[0]
+		if _, err := f.m.store.SettleCommand(void.ID, answerOf(void.ID, team.VoidOutcome{State: state}), f.clock.Load(), remoteOutcomes{m: f.m}); err != nil {
+			t.Fatalf("%s: settle: %v", state, err)
+		}
+		got := f.op(op.ID)
+		if got.State != want || (want == team.RelayFailed && got.Reason != "remote_unreachable") {
+			t.Errorf("%s: op = %+v, want %s", state, got, want)
+		}
+	}
+}
+
+// Void and fact in either order: the first to land ends the op, the other changes nothing (D10).
+func TestForwardedVoid_ReverseArrivalWithTheFacts(t *testing.T) {
+	f, _ := fwdRelayFixture(t)
+	op := f.relayForwarded(fwdOp)
+	f.clock.Add(commandExpiryMS)
+	f.m.expireCommands()
+	void := f.voidsOf()[0]
+	f.postFact(memberPrincipal(), movedOf(fwdOp, factUUID1)) // the command had run after all
+	if _, err := f.m.store.SettleCommand(void.ID, answerOf(void.ID, team.VoidOutcome{State: team.VoidUndone}), f.clock.Load(), remoteOutcomes{m: f.m}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.op(op.ID); got.State != team.RelayDone {
+		t.Fatalf("a late void rewrote the done op: %+v", got)
+	}
+	g, _ := fwdRelayFixture(t)
+	op2 := g.relayForwarded(fwdOp)
+	g.clock.Add(commandExpiryMS)
+	g.m.expireCommands()
+	void2 := g.voidsOf()[0]
+	if _, err := g.m.store.SettleCommand(void2.ID, answerOf(void2.ID, team.VoidOutcome{State: team.VoidNotApplied}), g.clock.Load(), remoteOutcomes{m: g.m}); err != nil {
+		t.Fatal(err)
+	}
+	g.postFact(memberPrincipal(), movedOf(fwdOp, factUUID1))
+	if got := g.op(op2.ID); got.State != team.RelayFailed || got.Reason != "remote_unreachable" {
+		t.Fatalf("a late moved rewrote the failed op: %+v", got)
+	}
+	if row := g.dumpMember("abc12"); row.Session != "sid-new" {
+		t.Fatalf("the row must still move: %+v", row)
+	}
+}
+
+// A void of an adopt or a spawn is not about a relay op: unchanged.
+func TestForwardedVoid_AMalformedOutcomeSettlesNothing(t *testing.T) {
+	f, _ := fwdRelayFixture(t)
+	f.relayForwarded(fwdOp)
+	f.clock.Add(commandExpiryMS)
+	f.m.expireCommands()
+	void := f.voidsOf()[0]
+	for _, res := range []peersmod.CallResult{answerOf(void.ID, nil), answerOf(void.ID, team.VoidOutcome{State: "maybe"}), answerOf("other", team.VoidOutcome{State: team.VoidUndone})} {
+		if settled, err := f.m.store.SettleCommand(void.ID, res, f.clock.Load(), remoteOutcomes{m: f.m}); err == nil || settled {
+			t.Errorf("settled=%v err=%v for a malformed void answer", settled, err)
+		}
+	}
+	if got := f.op(fwdOp); got.State != team.RelayForwarded {
+		t.Fatalf("op = %+v", got)
+	}
+}
+
+func TestForwardedVoid_TheEndWakesThePollAndTellsTheLeadOnce(t *testing.T) {
+	f, _ := fwdRelayFixture(t)
+	f.relayForwarded(fwdOp)
+	f.clock.Add(commandExpiryMS)
+	f.m.expireCommands()
+	void := f.voidsOf()[0]
+	if _, err := f.m.store.SettleCommand(void.ID, answerOf(void.ID, team.VoidOutcome{State: team.VoidUndone}), f.clock.Load(), remoteOutcomes{m: f.m}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return len(f.leadNotices()) == 1 })
+	if n := f.leadNotices()[0]; n != "[pdx team] member 接力失敗：air26/_rabc12（remote_unreachable）" {
+		t.Fatalf("notice = %q", n)
+	}
+}
+
+// ---- D11: unpairing ends the host's forwarded ops ----
+
+// Mutation gate: leave them → the op stays forwarded and its session cannot be relayed again (red).
+func TestForwardedUnpair_EndsTheHostsForwardedOpsAndOnlyThose(t *testing.T) {
+	f, _ := fwdRelayFixture(t)
+	op := f.relayForwarded(fwdOp)
+	f.remoteRow("ghi56", "hostN", "mk3", rowActive)
+	other := team.RelayOp{ID: "11111111-1111-4111-8111-0000000000aa", Kind: team.RelayKindMember, HostID: "hostN", SessionID: "sid-ghi56", Ref: "_rghi56", TeamID: uid(1),
+		State: team.RelayForwarded, CreatedAt: f.clock.Load(), UpdatedAt: f.clock.Load()}
+	if err := f.m.store.CreateRelayOp(other); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.m.unpairHost("hostM", "unpaired_by_peer"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.op(op.ID); got.State != team.RelayFailed || got.Reason != "unpaired" {
+		t.Fatalf("op = %+v, want failed/unpaired", got)
+	}
+	if got := f.op(other.ID); got.State != team.RelayForwarded {
+		t.Fatalf("another host's op = %+v", got)
+	}
+	if open, found, _ := f.m.store.OpenRelayOpBySession("sid-abc12"); found {
+		t.Fatalf("the session still has an open op: %+v", open)
+	}
+}
+
+func TestForwardedUnpair_WakesThePollAndTellsTheLeadOnce(t *testing.T) {
+	f, _ := fwdRelayFixture(t)
+	f.relayForwarded(fwdOp)
+	if err := f.m.unpairHost("hostM", "unpaired"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return len(f.leadNotices()) == 1 })
+	if err := f.m.unpairHost("hostM", "unpaired"); err != nil { // a second clean-up finds nothing to end
+		t.Fatal(err)
+	}
+	time.Sleep(60 * time.Millisecond)
+	if n := len(f.leadNotices()); n != 1 {
+		t.Fatalf("%d notices, want 1", n)
+	}
+}
+
+// A command in flight when the host is unpaired is dropped, and the facts that follow (the member host may still send them
+// until it learns of the unpairing) cannot bring the op back.
+func TestForwardedUnpair_ALateMovedDoesNotReviveTheOp(t *testing.T) {
+	f, _ := fwdRelayFixture(t)
+	op := f.relayForwarded(fwdOp)
+	if err := f.m.unpairHost("hostM", "unpaired"); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.cmdState(f.relayCommands()[0].ID).State; st != cmdDropped {
+		t.Fatalf("command = %s, want dropped", st)
+	}
+	f.postFact(memberPrincipal(), movedOf(fwdOp, factUUID1))
+	if got := f.op(op.ID); got.State != team.RelayFailed || got.Reason != "unpaired" {
+		t.Fatalf("op = %+v", got)
+	}
+}
