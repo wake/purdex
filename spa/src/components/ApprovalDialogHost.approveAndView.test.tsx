@@ -28,8 +28,6 @@ const mockedGoto = vi.mocked(gotoRequester)
 const H = 'h1'
 const PAYLOADS: Record<string, unknown> = {
   lead: { reason: 'r', max_members: 3, roots: ['/w/purdex'] },
-  self_relay: { op_id: 'op-1', used_percentage: 71, window: 200_000 },
-  member_relay: { member_ref: '_mem001', member_title: 'm', member_name: 'm-1', used_percentage: 90, window: 200_000 },
   adopt: { target_host_id: '', target_ref: '_t00001', target_session_id: 'TS', target_address: 'mlab/t', target_cwd: '/w', target_tmux: 't:@1.%1', team_id: 'team-1' },
 }
 const approval = (kind: ApprovalKind = 'lead', over: Partial<Approval> = {}): Approval => ({
@@ -73,7 +71,7 @@ afterEach(() => {
 })
 
 describe('核准 / 核准並檢視', () => {
-  it.each<ApprovalKind>(['lead', 'self_relay', 'member_relay', 'adopt'])('%s: 核准 approves and does not switch tabs', async (kind) => {
+  it.each<ApprovalKind>(['lead', 'adopt'])('%s: 核准 approves and does not switch tabs', async (kind) => {
     mockedDecide.mockResolvedValueOnce(approval(kind, { state: 'approved' }))
     render(<ApprovalDialogHost />)
     open(approval(kind))
@@ -84,7 +82,7 @@ describe('核准 / 核准並檢視', () => {
     expect(mockedGoto).not.toHaveBeenCalled()
   })
 
-  it.each<ApprovalKind>(['lead', 'self_relay', 'member_relay', 'adopt'])('%s: 核准並檢視 approves and switches to the requester', async (kind) => {
+  it.each<ApprovalKind>(['lead', 'adopt'])('%s: 核准並檢視 approves and switches to the requester', async (kind) => {
     const closed = approval(kind, { state: 'approved' })
     mockedDecide.mockResolvedValueOnce(closed)
     render(<ApprovalDialogHost />)
@@ -108,7 +106,7 @@ describe('核准 / 核准並檢視', () => {
     expect(mockedGoto).not.toHaveBeenCalled()
   })
 
-  it.each<ApprovalKind>(['lead', 'self_relay', 'member_relay', 'adopt'])('%s: no tmux origin → no 核准並檢視 button', (kind) => {
+  it.each<ApprovalKind>(['lead', 'adopt'])('%s: no tmux origin → no 核准並檢視 button', (kind) => {
     render(<ApprovalDialogHost />)
     open(noTmux(kind))
     expect(viewBtn()).toBeNull()

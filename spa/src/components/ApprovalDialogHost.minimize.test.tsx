@@ -2,7 +2,7 @@
 // dialog is hidden (still mounted, so the grant edits survive) and a corner pill shows `待核准 N · m:ss`. It is not
 // modal then: no Escape swallow, no Tab trap, no focus guard, and the keyboard goes back to where it was before the
 // dialog took it. A new request updates N and flashes the pill but never expands it; only a click on the pill does.
-// The last close ends the minimize, so the next request opens the dialog. Both kinds, `lead` and `self_relay` (U22 (c)).
+// The last close ends the minimize, so the next request opens the dialog. Both kinds, `lead` and `adopt` (U22 (c)).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { StrictMode } from 'react'
 import { render, screen, fireEvent, act } from '@testing-library/react'
@@ -25,12 +25,12 @@ const NOW = 1_000_000
 const request = (kind: ApprovalKind, id: string, created: number, deadline: number): Approval => ({
   id, kind, host_id: 'd1',
   origin: { session_id: `S-${id}`, ref: '_40iueq', name: `requester-${id}`, pid: 1, proc_start: 'p', cwd: '/w/purdex', tmux: `s-${id}:@1.%2` },
-  payload: kind === 'self_relay'
-    ? { op_id: `op-${id}`, used_percentage: 72, window: 1_000_000 }
+  payload: kind === 'adopt'
+    ? { team_id: 'team-1', lead_session_id: `S-${id}`, target_ref: '_t00001', target_session_id: 'TS', target_address: 'mlab/t', target_cwd: '/w', target_tmux: 't:@1.%1' }
     : { reason: 'r', max_members: 3, roots: ['/w/purdex'] },
   state: 'open', created_at: created, deadline_at: deadline, lease_until: created + 30_000,
 })
-const KINDS: ApprovalKind[] = ['lead', 'self_relay']
+const KINDS: ApprovalKind[] = ['lead', 'adopt']
 
 const dialog = () => screen.queryByTestId('approval-dialog')
 const pill = () => screen.queryByTestId('approval-pill')
@@ -171,14 +171,14 @@ describe('ApprovalDialogHost — 縮小 (U22 b)', () => {
     renderWithTerminal()
     const a = request('lead', 'a', NOW - 5_000, NOW + 60_000)
     open('h1', a)
-    open('h2', request('self_relay', 'b', NOW, NOW + 500_000))
+    open('h2', request('adopt', 'b', NOW, NOW + 500_000))
     minimize()
 
     closeElsewhere('h1', a)
     expect(pill()!.textContent).toBe('待核准 1 · 8:20')
     expect(pill()!.dataset.flash).toBe('0')
     // The current request changed: a fresh dialog (its key), mounted hidden, which does not take the keyboard.
-    expect(dialog()!.dataset.kind).toBe('self_relay')
+    expect(dialog()!.dataset.kind).toBe('adopt')
     expect(dialog()!.hidden).toBe(true)
     expect(document.activeElement).toBe(terminal())
   })
@@ -213,7 +213,7 @@ describe('ApprovalDialogHost — 縮小 (U22 b)', () => {
     renderWithTerminal()
     const a = request('lead', 'a', NOW - 5_000, NOW + 500_000)
     open('h1', a)
-    open('h1', request('self_relay', 'b', NOW, NOW + 500_000))
+    open('h1', request('adopt', 'b', NOW, NOW + 500_000))
     fireEvent.change(screen.getByTestId('approval-max-members'), { target: { value: '5' } })
     fireEvent.change(screen.getByTestId('approval-roots'), { target: { value: '/w/purdex\n/w/nexen' } })
     minimize()
@@ -221,10 +221,11 @@ describe('ApprovalDialogHost — 縮小 (U22 b)', () => {
     expect((screen.getByTestId('approval-max-members') as HTMLInputElement).value).toBe('5')
     expect((screen.getByTestId('approval-roots') as HTMLTextAreaElement).value).toBe('/w/purdex\n/w/nexen')
 
-    // The self_relay request (next after a) has nothing to edit: the 不再詢問 box is gone.
+    // The adopt request (next after a) has nothing to edit: the 不再詢問 box is gone.
     closeElsewhere('h1', a)
-    expect(dialog()!.dataset.kind).toBe('self_relay')
+    expect(dialog()!.dataset.kind).toBe('adopt')
     expect(screen.queryByTestId('approval-no-more-asking')).toBeNull()
+    expect(screen.queryByTestId('approval-max-members')).toBeNull()
   })
 
   it('the edited team name survives minimize and restore (the dialog stays mounted)', () => {
@@ -263,7 +264,7 @@ describe('ApprovalDialogHost — 縮小 (U22 b)', () => {
     expect(dialog()).toBeNull()
     expect(useApprovalStore.getState().minimized).toBe(false)
 
-    open('h2', request('self_relay', 'b', NOW, NOW + 500_000))
+    open('h2', request('adopt', 'b', NOW, NOW + 500_000))
     expect(dialog()!.hidden).toBe(false)
     expect(pill()).toBeNull()
     expect(document.activeElement).toBe(screen.getByTestId('approval-approve'))
