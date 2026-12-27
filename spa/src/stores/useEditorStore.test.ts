@@ -333,11 +333,38 @@ describe('useEditorStore', () => {
     expect(open('a\r\nb')).toBeNull()
   })
 
-  it('a save clears the mixed mark: what went to disk is one kind', () => {
-    useEditorStore.getState().openBuffer('m', 'a\r\nb\nc\n', { language: 'plaintext' })
-    useEditorStore.getState().updateContent('m', 'a\nb\nc\nd\n')
-    useEditorStore.getState().markSaved('m')
-    expect(useEditorStore.getState().buffers['m']!.sourceMixedEol).toBeNull()
+  it('a mixed buffer keeps the original endings except the edit, whatever EOL Monaco hands over', () => {
+    const st = useEditorStore
+    st.getState().openBuffer('m', 'a\r\nb\nc\rd\n', { language: 'plaintext' })
+    st.getState().updateContent('m', 'a\nbX\nc\nd\n')
+    expect(st.getState().buffers['m']!.content).toBe('a\r\nbX\nc\rd\n')
+    expect(st.getState().buffers['m']!.isDirty).toBe(true)
+  })
+
+  it('an undo to the normalized original is clean and equals savedContent', () => {
+    const st = useEditorStore
+    st.getState().openBuffer('m', 'a\r\nb\nc\n', { language: 'plaintext' })
+    st.getState().updateContent('m', 'a\nbX\nc\n')
+    st.getState().updateContent('m', 'a\nb\nc\n')
+    const b = st.getState().buffers['m']!
+    expect(b.isDirty).toBe(false)
+    expect(b.content).toBe(b.savedContent)
+  })
+
+  it('a non-mixed buffer stores what it is given', () => {
+    useEditorStore.getState().openBuffer('m', 'a\r\nb\r\n', { language: 'plaintext' })
+    useEditorStore.getState().updateContent('m', 'a\nb\nc\n')
+    expect(useEditorStore.getState().buffers['m']!.content).toBe('a\nb\nc\n')
+  })
+
+  it('a save keeps the file mixed and the next update restores against what was written', () => {
+    const st = useEditorStore
+    st.getState().openBuffer('m', 'a\r\nb\nc\n', { language: 'plaintext' })
+    st.getState().updateContent('m', 'a\nb\nc\nd\n')
+    st.getState().markSaved('m')
+    expect(st.getState().buffers['m']!.sourceMixedEol).not.toBeNull()
+    st.getState().updateContent('m', 'a\nb\nc\ndX\n')
+    expect(st.getState().buffers['m']!.content).toBe('a\r\nb\nc\ndX\n')
   })
 
   it('leaves the source shape alone while the content changes, unlike eol (T2.4)', () => {

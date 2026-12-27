@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import type { editor } from 'monaco-editor'
 import type { FileMeta } from '../lib/fs-backend'
 import type { UntitledDocumentState } from '../types/tab'
+import { restoreLineEndings } from '../lib/editor-eol'
 
 export type EditorMode = 'raw' | 'wysiwyg'
 export type EditorLanguageSource = 'extension' | 'template' | 'manual'
@@ -43,7 +44,7 @@ export interface EditorBuffer extends EditorBufferMetadata {
   // buffer's life; keeping them out of the metadata type is also what stops a
   // future metadata caller from merging over them.
   sourceEol: EditorEol
-  /** Set when the file on disk mixes CRLF and LF: the one ending Monaco will normalize it to on save. null = not mixed. Moves on reload and save. */
+  /** Set when the file on disk mixes CRLF and LF (or has lone CR): the one ending Monaco normalizes its model to. The store keeps `content` in disk form (`restoreLineEndings`), so a save keeps every line's own ending. null = not mixed. Moves on reload and save. */
   sourceMixedEol: 'crlf' | 'lf' | null
   sourceTrailingNewline: boolean
   /**
@@ -252,9 +253,11 @@ export const useEditorStore = create<EditorState>()((set) => ({
     }
   }),
 
-  updateContent: (key, content) => set((s) => {
+  updateContent: (key, newContent) => set((s) => {
     const buf = s.buffers[key]
     if (!buf || buf.readOnly) return s
+    // Monaco hands over its model's single EOL; a mixed file is stored in disk form so the save keeps each line's ending.
+    const content = buf.sourceMixedEol !== null ? restoreLineEndings(buf.savedContent, newContent) : newContent
     return {
       buffers: {
         ...s.buffers,
@@ -279,7 +282,7 @@ export const useEditorStore = create<EditorState>()((set) => ({
           ...buf,
           savedContent,
           isDirty: buf.content !== savedContent,
-          sourceMixedEol: mixedEolTarget(savedContent), // a save writes Monaco's one ending; the "mixed" mark goes with it
+          sourceMixedEol: mixedEolTarget(savedContent), // a save writes the restored text, so the file stays mixed; the mark is recomputed from what was written
           // A stamp or hash of an older write would later look like a conflict, so only mtime and size carry over.
           lastStat: stat ?? (buf.lastStat && { mtime: buf.lastStat.mtime, size: buf.lastStat.size }),
           conflict: undefined,
