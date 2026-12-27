@@ -31,7 +31,7 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 | D8 | **資料**：`relay_quotas` 表與欄位留在既有 DB，不遷移、不 DROP。root 的計算改成只讀 `session_lineage`。建表與 `migrateRelayQuotaRev`（`relay_store.go:63-70`、`migrate.go:279-290`、`store.go:276-279`）跟最後一個讀它的程式同一張刪（7-3a），之後新建的 DB 不會有這張表。hostconfig 的 `relay_quota` 列留在 DB，不再讀。`approval_requests` 裡舊的 `self_relay`、`member_relay` 列留著，決定紀錄與 kind 常數也留著 | spec §5；第 6 期 D10 的做法。刪的那一張要確認：非測試程式已經沒有任何一句 SQL 提到 `relay_quotas` |
 | D9 | **「卡關閉 → op 跟著取消」這一整套這一期都留著，到第 11 期**。範圍是 `closeMemberRelay`（`member_relay_store.go:76-111`）、`kindOf`、`lockApproval`、`opOfRowIn`、`moveOpWithRowIn`、`closeWhere` 的 member_relay 分支（`store.go:644-650`）、`afterClose`（`relay_close.go:23-54`）、`closedRowReport`、`reconcileAwaitingOp`、`relay_report.go:104-132,356-370`。第 7 期與 7b 只刪「開卡、核准、扣額度」 | spec §3.2 的開機清理 `retireAutoRelay`（`boot.go:109-135`）每次開機都跑而且冪等，它就靠這一套取消舊卡與連帶的 op。刪掉的話，還原一份舊備份時，op 會永遠停在 `awaiting_approval` 並算進 `relays_active`，擋住 `pdx setup`，這正是 §3.2 要防的。`boot_retired_test.go`、`pause_retired_test.go` 守著它 |
 | D10 | `member_relay.go:139-141`（開機時對 `requested` 的 member op 重送控制訊息）屬於「lead 命令 member 接力」，要留。7-1b 整檔刪之前先搬進 `relay_report.go` 的 `reconcileRelays`，並補一條獨立的守護測試 | 目前只有 `rq2a_test.go:356` 的第 4 段在守它，而那個檔在 7-1b 會被刪掉或縮小 |
-| D11 | 無人值守的每秒重試（`sweeper.go` 的 `unattendedRetry`）在 7-2a 只拿掉自動核准那一半，拒絕 lead／adopt／agent spawn 卡的那一半照舊；`openAutoApprovable` 的判斷式改成只看 `UnattendedRefusable` | spec §2.1：無人值守開關本體與它三個非接力用途要留，守門員巡檢的時序不能變 |
+| D11 | 無人值守的每秒重試（`sweeper.go` 的 `unattendedRetry`）在 7-2a 只拿掉自動核准那一半，拒絕 lead／adopt／agent spawn 卡的那一半照舊；`openAutoApprovable` 的判斷式改成 `unattendedRefusableRow`（lead／adopt，或 agent 的 spawn 卡；7-2a R1：只看 `UnattendedRefusable` 會漏掉 spawn 卡） | spec §2.1：無人值守開關本體與它三個非接力用途要留，守門員巡檢的時序不能變 |
 | D12 | **沒有跨主機專屬的種類要收**。`team_caps` 的兩張清單與 `factKindApplied` 裡都沒有額度、池或卡片的種類，所以不用比照第 6 期 D7 同一張拿掉兩邊。唯一碰到跨主機的是遠端 member 的 op：原本被池的 gate 留在 `awaiting_approval`、核准後才排 `relay` 命令；7-1a 之後一律是 `forwarded`，而且立刻排命令。命令格式不變，新舊 lead 主機與 member 主機怎麼搭都相容 | `internal/module/peers/team_caps.go:16-25`、`team/facts_handler.go:126`、`relay_member_store.go:72-74,153-167` |
 | D13 | **舊 mod**：沒有 token 的 `begin` 照舊回 409 `self_relay_off`；手動的 member 也回 409 `self_relay_off`，非手動的 member 回 409 `member_relay_is_leads`。7b 只拿掉 hello 的 `threshold`、`min_growth`。`selfRelayState`、`RelaySwitches()` 的檢查與 hello 的 `self_relay` 是 A6，第 10 期才動，7b-1b 簡化 `relay_begin.go:56-92` 時不能拿掉 | spec §4.1、§6。舊 mod 讀這兩個數字時有 `> 0` 才用的守門（`431709a10:cmd/pdx/plugin/purdex/hooks/register.js:270-271`），沒有就用自己的預設（`:60-61`） |
 | D14 | **7b 先改測試，再刪程式**。7b-0a、7b-0b 只動測試：把「沒有 token 的 `begin`」入口換成 person 路徑（`personOpened`、`beginPerson`），拿掉緊接著的 `decide` 步驟。這兩張改完，在現有 daemon 上就要綠。7b-1a、7b-1b 才刪正式碼，並刪只測卡片本身的測試（盤點 §2.3 的 (b) 類） | spec §6 7b 的理由：約 30 個測試檔拿這條 `begin` 當入口。先刪入口，等於要在同一張裡改寫一批測試，那一張會超過 20 檔，也看不出哪些測試是改寫、哪些是刪除 |
@@ -116,10 +116,10 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 ### 7-2a 刪無人值守對接力的自動核准
 
 - **正式碼**：
-  - `unattended.go`：刪 `unattendedGrant`、`beginApproved`、`autoApprove`、`rememberRefusal`、`forgetRefusal`、`forgetClosedRefusals`、`autoApprovableRow`；`approve` 的 self_relay 分支在 7b-1b 才刪（D14）。`sweepUnattended` 只留拒絕的那一半（`:370-379`），刪 `:380-387` 與 `approved`／`pending` 的回傳。`reconcileUnattended` 改成只看 `UnattendedRefusable`。
+  - `unattended.go`：刪 `unattendedGrant`、`beginApproved`、`autoApprove`、`rememberRefusal`、`forgetRefusal`、`forgetClosedRefusals`、`autoApprovableRow`；`approve` 的 self_relay 分支在 7b-1b 才刪（D14）。`sweepUnattended` 只留拒絕的那一半（`:370-379`），刪 `:380-387` 與 `approved`／`pending` 的回傳。`reconcileUnattended` 改成只看 `unattendedRefusableRow`（D11）。
   - `relay_begin.go`：只改 `:206-212`，拿掉 `beginApproved` 的呼叫；`exhausted` 到 7-2b 才拿掉。
   - `sweeper.go`：刪 `:147` 的 `notAutoApprovedN`，`:161` 的 `openAutoApprovable` 判斷式改成只看拒絕（D11）。
-  - `module.go`：刪 `notAutoApproved`、`notAutoApprovedN`、`beforeAutoApprove`（`:118-124,214,375-377`）；`openAutoApprovable` 改名 `openRefusable`，只看 `UnattendedRefusable`（D11）。
+  - `module.go`：刪 `notAutoApproved`、`notAutoApprovedN`、`beforeAutoApprove`（`:118-124,214,375-377`）；`openAutoApprovable` 改名 `openRefusable`，只看 `unattendedRefusableRow`（D11）。
   - `daemonClose`、`Close.Auto` 這張留著（只剩測試在用），7-2b 一起刪；原本列在這張，搬過去是因為 7-2a 改完是 24 檔。
   - `unattended_handler.go`：刪 `Swept`、`Pending` 的計數。
   - `internal/team/wire_unattended.go`：刪 `AutoApprovable`、`Swept`、`Pending`；`UnattendedLeadMaxMembers` 若只剩測試在用，也一起刪。
