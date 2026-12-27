@@ -214,6 +214,10 @@ func TestPurdexManifest(t *testing.T) {
 	if r := m.Tasks["go-race"]; r != nil && !strings.Contains(r.Run, "-race") {
 		t.Error("go-race must run the race detector")
 	}
+	// 25m: above go's default 10m, which internal/module/team under -race exceeds, and below the task's own 30m (#4158).
+	if r := m.Tasks["go-race"]; r != nil && !strings.Contains(r.Run, "-timeout 25m {packages}") {
+		t.Errorf("go-race must run with -timeout 25m before the packages, got %q", r.Run)
+	}
 	if c := m.Tasks["mod-changed"]; c != nil && !strings.HasSuffix(c.Run, "./cmd/pdx/...") {
 		t.Errorf("mod-changed must cover all of cmd/pdx, got %q", c.Run)
 	}
