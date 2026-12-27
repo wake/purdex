@@ -22,6 +22,8 @@ import { NOTIFY_GROUP_LABELS_CAPABILITY } from '../notify/types'
 import { STAGES_CAPABILITY } from '../conversations/types'
 import { COMPACTION_CAPABILITY, TEAM_MAX_MEMBERS_V2_CAPABILITY, PERSON_CAPABILITY, RELAY_QUOTA_CAPABILITY, TEAM_EDIT_CAPABILITY, TEAM_MAX_MEMBERS_CAPABILITY, UNATTENDED_CAPABILITY } from './types'
 
+// The daemon announces the roots name next to the older quota name; either opens the quota rows (and the roots they carry).
+const SESSION_ROOTS_CAPABILITY = 'team.session_roots.v1'
 const identity = (h: HostConfig): string => `${hostEndpoint(h)}:${h.token ?? ''}`
 
 export function startUnattendedSupport(): () => void {
@@ -43,7 +45,7 @@ export function startUnattendedSupport(): () => void {
         const caps: unknown = info?.capabilities
         const listed = Array.isArray(caps) ? caps : []
         useUnattendedStore.getState().setSupport(hostId, listed.includes(UNATTENDED_CAPABILITY) ? 'yes' : 'no')
-        useUnattendedStore.getState().setQuotaSupport(hostId, listed.includes(RELAY_QUOTA_CAPABILITY) ? 'yes' : 'no')
+        useUnattendedStore.getState().setQuotaSupport(hostId, listed.includes(SESSION_ROOTS_CAPABILITY) || listed.includes(RELAY_QUOTA_CAPABILITY) ? 'yes' : 'no')
         useUnattendedStore.getState().setMaxMembersSupport(hostId, listed.includes(TEAM_MAX_MEMBERS_CAPABILITY) ? 'yes' : 'no')
         useUnattendedStore.getState().setEditSupport(hostId, listed.includes(TEAM_EDIT_CAPABILITY) ? 'yes' : 'no')
         useUnattendedStore.getState().setPersonSupport(hostId, listed.includes(PERSON_CAPABILITY) ? 'yes' : 'no')

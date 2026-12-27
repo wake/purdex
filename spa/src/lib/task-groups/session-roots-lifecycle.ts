@@ -1,5 +1,5 @@
 // spa/src/lib/task-groups/session-roots-lifecycle.ts — the roots read, outside React (task groups TG-2r; moved out of hooks/useSessionRoots.ts). The one source is `UnattendedView.quotas` (`GET /api/team/unattended`,
-// `team.relay_quota.v1`): the daemon lists every live session of the host with the root of its chain. The read goes through the shared reader (it joins a read already out and seeds `useRelayQuotaStore.reads`), and
+// `team.session_roots.v1`, or the older `team.relay_quota.v1`): the daemon lists every live session of the host with the root of its chain. The read goes through the shared reader (it joins a read already out and seeds `useRelayQuotaStore.reads`), and
 // only while a caller says the task-group view is on (`setRootsInterest`):
 //   - once for a wanted host that has no read yet (never read, or fenced by a reconnect);
 //   - once more, debounced, when a wanted session is in neither the cache nor the last read — once per session per host epoch, so a daemon that never lists it is not asked again and again.
