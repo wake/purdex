@@ -1,6 +1,7 @@
 package nex
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/wake/purdex/internal/core"
+	"github.com/wake/purdex/internal/module/session"
 
 	"lab.protype.tw/wake/nexen/execution"
 	"lab.protype.tw/wake/nexen/store"
@@ -140,23 +142,70 @@ func TestBackendEvent_TakeToTerminal(t *testing.T) {
 	})
 }
 
-func TestBackendEvent_ManualResume(t *testing.T) {
-	env := newHandoffEnv(t)
-	sub := env.backendSub(t)
-	liveTerminal(env, true)
-	fakeStore(env).listRows = []store.Execution{row("E1", "idle", false, tS, "", 1)}
-	env.svc.lease = store.Lease{ID: "L-d"}
-	env.m.onSessionStart(ev("resume"))
-	// the existing nex-worker-exited is untouched and comes first; take the backend frame
-	var got core.HostEvent
-	for i := 0; i < 2; i++ {
-		got, _ = nextFrame(t, sub)
-		if got.Type == "conversation.backend" {
-			break
+// backendFrames drains the queue and returns the conversation.backend frames and every type seen, in order.
+func backendFrames(t *testing.T, sub *core.EventSubscriber) (frames []core.HostEvent, types []string) {
+	t.Helper()
+	for {
+		select {
+		case raw := <-sub.SendCh():
+			var ev core.HostEvent
+			require.NoError(t, json.Unmarshal(raw, &ev))
+			types = append(types, ev.Type)
+			if ev.Type == "conversation.backend" {
+				frames = append(frames, ev)
+			}
+		case <-time.After(30 * time.Millisecond):
+			return frames, types
 		}
 	}
-	require.Equal(t, "conversation.backend", got.Type)
-	_, v, _ := decodeBackend(t, got)
-	assert.Equal(t, backendValue{"claude", tS, "terminal", "E1", "proj-2", "manual_resume"}, v)
-	assert.Equal(t, "proj-2", got.Session)
+}
+
+func TestBackendEvent_ManualResume(t *testing.T) {
+	setup := func(t *testing.T, w store.Execution) (*handoffEnv, *core.EventSubscriber) {
+		env := newHandoffEnv(t)
+		sub := env.backendSub(t)
+		liveTerminal(env, true)
+		fakeStore(env).listRows = []store.Execution{w}
+		env.svc.lease = store.Lease{ID: "L-d"}
+		return env, sub
+	}
+	t.Run("the worker exits: one frame, tmux_session is the session's code, not the hook's tmux name", func(t *testing.T) {
+		env, sub := setup(t, row("E1", "idle", false, tS, "", 1))
+		env.sessions.sessions["p2c"] = &session.SessionInfo{Code: "p2c", Name: "proj-2"}
+		env.m.onSessionStart(ev("resume"))
+		frames, types := backendFrames(t, sub)
+		require.Len(t, frames, 1, "%v", types)
+		assert.Contains(t, types, "nex-worker-exited", "the existing event is still sent")
+		_, v, _ := decodeBackend(t, frames[0])
+		assert.Equal(t, backendValue{"claude", tS, "terminal", "E1", "p2c", "manual_resume"}, v)
+		assert.Equal(t, "p2c", frames[0].Session)
+	})
+	t.Run("a tmux name no session has: tmux_session is empty", func(t *testing.T) {
+		env, sub := setup(t, row("E1", "idle", false, tS, "", 1))
+		env.m.onSessionStart(ev("resume"))
+		frames, _ := backendFrames(t, sub)
+		require.Len(t, frames, 1)
+		_, v, _ := decodeBackend(t, frames[0])
+		assert.Equal(t, "", v.TmuxSession)
+	})
+	t.Run("a non-pdx holder keeps the worker (held_by): the terminal runs S all the same, one frame and no worker-exited", func(t *testing.T) {
+		w := row("E1", "idle", false, tS, "", 1)
+		w.LeaseID, w.LeasePrincipalID, w.LeaseExpiresAt = "L-p", "ploom:agent-7", nowMs()+60_000
+		env, sub := setup(t, w)
+		env.svc.acquireErr = store.ErrLeaseHeld
+		env.m.onSessionStart(ev("resume"))
+		frames, types := backendFrames(t, sub)
+		require.Len(t, frames, 1, "%v", types)
+		assert.NotContains(t, types, "nex-worker-exited")
+		_, v, _ := decodeBackend(t, frames[0])
+		assert.Equal(t, backendValue{"claude", tS, "terminal", "E1", "", "manual_resume"}, v)
+	})
+	t.Run("an exit that failed for another reason is retried, not announced", func(t *testing.T) {
+		env, sub := setup(t, row("E1", "idle", false, tS, "", 1))
+		env.svc.terminateErr = errors.New("engine wedged")
+		env.svc.archiveErr = errors.New("db locked")
+		env.m.onSessionStart(ev("resume"))
+		frames, types := backendFrames(t, sub)
+		assert.Empty(t, frames, "%v", types)
+	})
 }

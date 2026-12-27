@@ -2,6 +2,8 @@ package nex
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -99,4 +101,20 @@ func TestBackendEvent_NoSessionIDOrNoCore(t *testing.T) {
 		(&Module{logf: discardLogf}).broadcastBackend("sid-1", "terminal", "e", "c", "takeback")
 		(&Module{core: &core.Core{}, logf: discardLogf}).broadcastBackend("sid-1", "terminal", "e", "c", "takeback")
 	})
+}
+
+// The capability reaches /api/info from the REAL module: core reads the module's Name() and its Status()["ready"], and core's own
+// test uses a stub named "nex", which cannot tell whether the real one provides them.
+func TestBackendEvent_CapabilityIsAnnouncedByTheRealModule(t *testing.T) {
+	f := newMountFixture(t)
+	c := f.m.core
+	c.AddModule(f.m)
+	mux := http.NewServeMux()
+	c.RegisterCoreRoutes(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/info", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var body struct{ Capabilities []string }
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Contains(t, body.Capabilities, "conversation.backend.v1")
 }

@@ -36,3 +36,20 @@ func (m *Module) broadcastBackend(sid, backend, execID, tmuxSession, cause strin
 		Epoch: m.core.BootID, Seq: m.backendEv.seq,
 	})
 }
+
+// sessionCodeOf is the code of the tmux session a hook named, "" when unknown: tmux_session is a session code on every cause.
+func (m *Module) sessionCodeOf(tmuxName string) string {
+	if tmuxName == "" || m.sessions == nil {
+		return ""
+	}
+	list, err := m.sessions.ListSessions()
+	if err != nil {
+		return ""
+	}
+	for _, s := range list {
+		if s.Name == tmuxName {
+			return s.Code
+		}
+	}
+	return ""
+}

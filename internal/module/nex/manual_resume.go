@@ -294,13 +294,16 @@ func (m *Module) exitManualResumeWorker(parent context.Context, sid, tmuxSession
 	if herr != nil || !out.Exited() {
 		m.logf("nex: manual resume %s: exiting %s failed: %v", sid, execID, herr)
 		if herr != nil && herr.code == "held_by" {
-			return false, "" // D4: a non-pdx holder keeps refusing; retrying cannot help
+			// D4: a non-pdx holder keeps refusing; retrying cannot help. The terminal runs S all the same (header.backend says
+			// terminal), so the holder is told: it is the one that can still write to S, and the one that can end its worker.
+			m.broadcastBackend(sid, "terminal", execID, m.sessionCodeOf(tmuxSession), "manual_resume")
+			return false, ""
 		}
 		return false, "exiting " + execID + " failed"
 	}
 	m.logf("nex: manual resume %s in %s -> worker %s exited", sid, tmuxSession, execID)
 	m.broadcastWorkerExited(execID, sid, tmuxSession)
-	m.broadcastBackend(sid, "terminal", execID, tmuxSession, "manual_resume")
+	m.broadcastBackend(sid, "terminal", execID, m.sessionCodeOf(tmuxSession), "manual_resume")
 	return true, ""
 }
 
