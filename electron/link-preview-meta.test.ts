@@ -84,6 +84,8 @@ describe('control characters', () => {
 })
 
 describe('pathological input stays linear', () => {
+  // A backtracking or quadratic scan of these takes minutes; a linear one takes milliseconds. The bound is loose because
+  // the test hosts are shared (255 ms was seen once under load against an earlier 200 ms bound).
   const MB = 1024 * 1024
   const cases: Array<[string, string]> = [
     ['unclosed <script', '<head><script' + 'x'.repeat(MB)],
@@ -99,7 +101,7 @@ describe('pathological input stays linear', () => {
       const t0 = performance.now()
       const r = extractPreview(html)
       const dt = performance.now() - t0
-      expect(dt).toBeLessThan(200)
+      expect(dt).toBeLessThan(1000)
       expect(typeof r).toBe('object')
     })
   }
