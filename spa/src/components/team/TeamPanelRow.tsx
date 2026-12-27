@@ -10,8 +10,6 @@ import { MODEL_LABEL } from './model-family'
 import { notInApp, transitionOf } from './seat-flags'
 import { ctxLeftText, ctxTip, useRosterSession, useSeatReading } from './team-readings'
 import { useMemberDrag } from './useMemberDrag'
-import { PauseReleaseButton } from '../PauseReleaseButton'
-import { pausedLightText } from '../../lib/team/paused-text'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { keepFocus, useReturnFocus } from './panel-focus'
 import { HalfHandoffMark } from '../relay/HalfHandoffMark'
@@ -36,7 +34,6 @@ export function PanelRow({ teamKey, seat, color, isActive, onOpen, drag, insert,
   const r = useSeatReading(teamKey, seat.sessionId)
   const modelText = r.model ? MODEL_LABEL[r.model] : r.modelRaw ?? '—'
   const rosterSession = useRosterSession(teamKey, seat.sessionId)
-  const paused = rosterSession?.paused
   const freshHandoff = useFreshHandoffOfRosterSession(rosterSession)
   const { remember, restore } = useReturnFocus()
   const transition = transitionOf(seat)
@@ -118,14 +115,7 @@ export function PanelRow({ teamKey, seat, color, isActive, onOpen, drag, insert,
         </span>
         <RecapRowButton target={recapTarget} />
       </div>
-      {/* 被擋下 (UP-5b): the roster row says it is paused; the chip's 解除 goes to the host the seat lives on. */}
-      {paused && (
-        <div data-testid="team-panel-paused" className="mt-1 flex items-center gap-2 text-[11px] leading-[16px] text-status-warning-text">
-          <span className="min-w-0 flex-1 truncate">{pausedLightText(t, paused.causes, 0, seat.role)}</span>
-          {seat.hostId !== '' && <PauseReleaseButton hostId={seat.hostId} sessionId={seat.sessionId} causes={paused.causes} />}
-        </div>
-      )}
-      {/* The row's second line: the newest recap's headline (under the paused chip). */}
+      {/* The row's second line: the newest recap's headline. */}
       <RecapLine hostId={seat.hostId} sessionId={seat.sessionId} onOpen={() => openRecapView(recapTarget)} />
       </div>
     </div>
