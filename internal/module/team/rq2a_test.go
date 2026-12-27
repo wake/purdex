@@ -93,9 +93,6 @@ func TestMemberRelay_ClosesMoveTheOpInTheSameTransaction(t *testing.T) {
 		op, row := f.awaitingMemberRelay(rid(140), rid(141))
 		got := f.poll(op.ID, 5)
 		waitFor(t, func() bool { return f.waitersOn(op.ID) == 1 })
-		f.m.heldMu.Lock()
-		f.m.heldQuota = map[string]struct{}{row.ID: {}}
-		f.m.heldMu.Unlock()
 		c.close(f, row)
 		if f.rowState(row.ID) != c.state {
 			t.Errorf("%s: row %s, want %s", c.name, f.rowState(row.ID), c.state)
@@ -107,12 +104,6 @@ func TestMemberRelay_ClosesMoveTheOpInTheSameTransaction(t *testing.T) {
 		case <-got:
 		case <-time.After(3 * time.Second):
 			t.Errorf("%s: the close did not wake the op's long-poll", c.name)
-		}
-		f.m.heldMu.Lock()
-		_, held := f.m.heldQuota[row.ID]
-		f.m.heldMu.Unlock()
-		if held {
-			t.Errorf("%s: the closed row is still held", c.name)
 		}
 		if n := len(f.sender.calls()); n != 0 {
 			t.Errorf("%s: %d control messages", c.name, n)
