@@ -30,3 +30,14 @@
 突變：(a) 拿掉 `workerEndedKind` 判斷，改成「在清單裡就丟」，測試 1 會紅；(b) 不比 host，只比 executionId，測試 5 會紅；(c) 拿掉 phase 判斷，測試 4 會紅；(d) 啟動時不先檢查一次，測試 6 會紅。
 
 `main.tsx` 的接線：比照其他 `start*()`，不另外寫測試。PR 說明會寫清楚這一點。
+
+## codex plan 審閱（task-my5y52xi-2j3dtz）之後的補充
+
+- **取捨確認**（codex 1）：failed／rejected 的 worker 重建或 resume 時會產生新的 execution，不會沿用同一個 executionId，所以丟掉舊 key 沒問題。被封存的 worker 之後 unarchive，草稿不會回來，但這跟 pane 那條路的現有行為一致。
+- **涵蓋面**（codex 2）：會載入清單的是任一分頁的 pane tree 裡有 execution pane 的主機，不限目前掛載或選取的 pane。
+- **成本**（codex 3）：每次回呼只在開頭讀一次 `workerDraftKeys()`，不逐台主機、也不逐列重讀。不做節流。
+- **測試補充**（codex 4）：
+  8. `phase: 'ready'`、`complete: false`，清單裡有一列已結束：照樣丟掉。`complete` 只管「缺列」能不能下結論。
+  9. 實際的 store 變化：同一列從活著變成 `terminated`，丟掉；變化前草稿還在。
+  10. `phase: 'error'`，但保留了先前已結束的那些列：不動。
+- 突變補充：(e) 只在啟動時檢查、不訂閱，測試 9 會紅；(c) 拿掉 phase 判斷，測試 4、10 會紅。
