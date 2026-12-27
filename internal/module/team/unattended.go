@@ -219,30 +219,8 @@ func (m *Module) createApprovedLead(w http.ResponseWriter, row team.Approval, ha
 // for a person as with unattended mode off, and lists it as held for quota. Caller holds createMu.
 func (m *Module) beginApproved(w http.ResponseWriter, op team.RelayOp, row team.Approval, hash string) (done, exhausted bool) {
 	c := m.withQuotaRule(daemonClose(row.CreatedAt, nil), team.KindSelfRelay)
-	st, _ := m.unattended.Unattended()
-	var after team.Approval
-	var claimed team.RelayOp
-	outcome := PauseNone
-	var err error
-	if pauseEntryOn {
-		after, claimed, outcome, err = m.store.CreateSelfRelayOrPause(op, row, hash, c,
-			PausePlan{SessionID: op.SessionID, Ref: op.Ref, Title: row.Origin.Title, OnSince: st.Since, At: row.CreatedAt})
-	} else {
-		// The pause is not released yet (pauseEntryEnabled): an exhausted quota is the held card it has always been.
-		after, claimed, err = m.store.CreateSelfRelayApproved(op, row, hash, c)
-	}
+	after, claimed, err := m.store.CreateSelfRelayApproved(op, row, hash, c)
 	switch {
-	case err == nil && outcome != PauseNone:
-		// The chain has no quota left and the host is unattended: the session is paused instead of getting a card (spec §3.3),
-		// or it already was. No op exists; the mod is answered 409 and goes idle.
-		if outcome == PausePaused {
-			m.logf("[team] relay begin %s: no relay quota while unattended: the session is paused (ref %s)", op.SessionID, op.Ref)
-			m.rosterChanged() // the roster shows the pause
-			m.kickPauseOutbox()
-			m.kickCommands() // a lead's remote members are told (UP-3c)
-		}
-		m.writeErr(w, http.StatusConflict, team.ErrPausedNoQuota, "relay quota is used up; the session is paused until a person is back", nil)
-		return true, false
 	case errors.Is(err, ErrQuotaExhausted):
 		// The chain has no quota left (the rule is on): nothing was written; the caller opens the request for a person
 		// exactly as with unattended mode off. The sweeps hold it quietly and approve it once the quota is raised.
@@ -310,9 +288,6 @@ func (m *Module) autoApprove(a team.Approval) (approved, open bool) {
 			return true, false
 		}
 	}
-	if pauseEntryOn && errors.Is(err, ErrQuotaExhausted) && m.pauseHeldCard(a) {
-		return false, false // the card is cancelled with its op and its session is paused (spec §3.3)
-	}
 	if m.notAutoApproved[a.ID] != err.Error() {
 		m.rememberRefusal(a.ID, err.Error())
 		m.logf("[team] approval %s not auto-approved: %v", a.ID, err)
@@ -358,18 +333,8 @@ func (m *Module) forgetClosedRefusals(open []team.Approval) {
 	}
 }
 
-// autoApprovableRow is whether the daemon may approve a for the person: its kind is AutoApprovable and it is not a re-ask card
-// (a self_relay row opened with a release token, payload reask — a person's alone, UP-3b).
-func autoApprovableRow(a team.Approval) bool {
-	if !team.AutoApprovable(a.Kind) {
-		return false
-	}
-	if a.Kind != team.KindSelfRelay {
-		return true
-	}
-	var p team.SelfRelayPayload
-	return json.Unmarshal(a.Payload, &p) != nil || !p.Reask
-}
+// autoApprovableRow is whether the daemon may approve a for the person: its kind is AutoApprovable.
+func autoApprovableRow(a team.Approval) bool { return team.AutoApprovable(a.Kind) }
 
 // sweepTick is sweepUnattended's why for the tick's reconciliation, whose
 // summary line is logged only when it approved something (a row a rule

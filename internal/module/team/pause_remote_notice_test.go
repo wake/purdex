@@ -6,7 +6,6 @@ package teammod
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"testing"
 
@@ -15,10 +14,9 @@ import (
 )
 
 // remoteLeadWorld: sid-1 leads the team with a local member sid-m1 and remote members on hostM (mk1, mk3) and hostN (mk2); unattended
-// on, the rule on, the quota 0, the release gate open, the registry showing sid-1.
+// on, the rule on, the quota 0, the registry showing sid-1.
 func remoteLeadWorld(t *testing.T) (*fixture, *fakeHostCaller) {
 	t.Helper()
-	enablePauseEntry(t)
 	f, fc := remoteFixture(t)
 	f.liveMember("sid-m1", "_mem001", "worker", "self/w-one", "tm-1")
 	if err := f.m.store.InsertMember(newMember("op-m1", uid(1), "sid-m1", "_mem001", f.clock.Load())); err != nil {
@@ -56,119 +54,14 @@ func equalStrings(a, b []string) bool {
 
 // ---- the lead host ----
 
-// A lead that pauses queues ONE team.lead_paused per member host with an active remote member — not one per member — and its local
-// member is paused as before.
-func TestLeadNotice_APausedLeadQueuesLeadPausedForEachMemberHost(t *testing.T) {
-	f, _ := remoteLeadWorld(t)
-	if code, body := f.beginRaw("sid-1"); code != http.StatusConflict {
-		t.Fatalf("begin: %d %s", code, body)
-	}
-	if got := f.cmdHosts(CmdLeadPaused); !equalStrings(got, []string{"hostM", "hostN"}) {
-		t.Fatalf("lead_paused hosts = %v, want hostM, hostN once each", got)
-	}
-	c := f.commandsOf(CmdLeadPaused)[0]
-	var body team.TeamCommand
-	if err := json.Unmarshal(c.Body, &body); err != nil || body.Kind != team.CommandLeadPaused || body.TeamID != uid(1) || body.ToHostID != "hostM" || body.MK != "" || body.Lead.SessionID != "sid-1" {
-		t.Fatalf("body = %+v (%v)", body, err)
-	}
-	if _, ok := f.pauses()["sid-m1/lead"]; !ok {
-		t.Fatalf("the local member was not paused: %+v", f.pauses())
-	}
-	if len(f.commandsOf(CmdLeadResumed)) != 0 {
-		t.Fatal("a resume was queued by a pause")
-	}
-}
-
-// The command and the pause are one transaction: a failure after the command was queued leaves neither.
-// Mutation gate: queue the command after the commit / in its own transaction → the failed begin still leaves a command (red).
-func TestLeadNotice_TheCommandIsQueuedInThePauseTransaction(t *testing.T) {
-	f, _ := remoteLeadWorld(t)
-	f.m.store.afterLeadNotice = func() error { return errors.New("boom") }
-	if code, _ := f.beginRaw("sid-1"); code == http.StatusConflict {
-		t.Fatal("the begin paused through an injected failure")
-	}
-	f.m.store.afterLeadNotice = nil
-	if len(f.pauses()) != 0 || len(f.commandsOf(CmdLeadPaused)) != 0 || len(f.outbox()) != 0 {
-		t.Fatalf("pauses %d, commands %d, outbox %d: want a rollback of all", len(f.pauses()), len(f.commandsOf(CmdLeadPaused)), len(f.outbox()))
-	}
-}
-
-// Only ACTIVE remote members of a live team are told: one that is killing, releasing, joining, released or gone is not.
-// Mutation gate: count `killing` as a remote member in play → the host gets a command (red).
-func TestLeadNotice_OnlyActiveRemoteMembersAreTold(t *testing.T) {
-	for _, st := range []string{rowKilling, rowReleasing, rowJoining, rowGone, rowFailed} {
-		enablePauseEntry(t)
-		f, _ := remoteFixture(t)
-		f.remoteRow("abc12", "hostM", "mk1", st)
-		f.quotaWorld()
-		f.setQuota("sid-1", 0)
-		f.origins.show(team.Origin{SessionID: "sid-1", Ref: "_abc123", Title: "boss", Address: "self/boss", PID: 10})
-		if code, body := f.beginRaw("sid-1"); code != http.StatusConflict {
-			t.Fatalf("%s: begin: %d %s", st, code, body)
-		}
-		if got := f.cmdHosts(CmdLeadPaused); len(got) != 0 {
-			t.Fatalf("a %s remote member was told: %v", st, got)
-		}
-	}
-}
-
-// A solo session (no team) queues nothing.
-func TestLeadNotice_ASoloSessionQueuesNothing(t *testing.T) {
-	enablePauseEntry(t)
-	f := newFixture(t)
-	f.quotaWorld()
-	f.setQuota("sid-1", 0)
-	f.origins.show(team.Origin{SessionID: "sid-1", Ref: "_abc123", Title: "boss", Address: "self/boss", PID: 10})
-	if code, body := f.beginRaw("sid-1"); code != http.StatusConflict {
-		t.Fatalf("begin: %d %s", code, body)
-	}
-	if len(f.commandsOf(CmdLeadPaused)) != 0 {
-		t.Fatal("a solo session queued a lead_paused")
-	}
-}
-
-// The release gate closed: no pause, so no command.
-func TestLeadNotice_GateClosedQueuesNothing(t *testing.T) {
-	disablePauseEntry(t) // the release gate closed: today's held card
-	f, _ := remoteFixture(t)
-	f.remoteRow("abc12", "hostM", "mk1", rowActive)
-	f.quotaWorld()
-	f.setQuota("sid-1", 0)
-	f.origins.show(team.Origin{SessionID: "sid-1", Ref: "_abc123", Title: "boss", Address: "self/boss", PID: 10})
-	f.begin("sid-1")
-	if len(f.commandsOf(CmdLeadPaused)) != 0 || len(f.pauses()) != 0 {
-		t.Fatalf("commands %d, pauses %d with the gate closed", len(f.commandsOf(CmdLeadPaused)), len(f.pauses()))
-	}
-}
-
-// The held-card sweep that pauses a lead queues the command too (UP-2b's cascade).
-func TestLeadNotice_TheHeldCardSweepQueuesItToo(t *testing.T) {
-	enablePauseEntry(t)
-	f, _ := remoteFixture(t)
-	f.remoteRow("abc12", "hostM", "mk1", rowActive)
-	f.qrule.set(true, nil)
-	f.setQuota("sid-1", 0)
-	f.origins.show(team.Origin{SessionID: "sid-1", Ref: "_abc123", Title: "boss", Address: "self/boss", PID: 10})
-	f.begin("sid-1") // unattended off: a person's card
-	f.unatt.set(true)
-	f.m.tick()
-	if _, ok := f.pauses()["sid-1/quota"]; !ok {
-		t.Fatalf("the sweep did not pause: %+v", f.pauses())
-	}
-	if got := f.cmdHosts(CmdLeadPaused); !equalStrings(got, []string{"hostM"}) {
-		t.Fatalf("lead_paused hosts = %v", got)
-	}
-}
-
 // The resume group writes team.lead_resumed for the same hosts: the switch off.
 func TestLeadNotice_TheResumeGroupQueuesLeadResumed(t *testing.T) {
 	for name, resume := range map[string]func(*fixture){
 		"switch off": func(f *fixture) { f.switchOff() },
 	} {
 		f, _ := remoteLeadWorld(t)
-		if code, body := f.beginRaw("sid-1"); code != http.StatusConflict {
-			t.Fatalf("%s: begin: %d %s", name, code, body)
-		}
+		st, _ := f.unatt.Unattended() // the pause is seeded: no begin writes one now
+		f.seedPause("sid-1", team.PauseCauseQuota, team.PauseRoleLead, "_abc123", "boss", st.Since)
 		resume(f)
 		if got := f.cmdHosts(CmdLeadResumed); !equalStrings(got, []string{"hostM", "hostN"}) {
 			t.Fatalf("%s: lead_resumed hosts = %v", name, got)
