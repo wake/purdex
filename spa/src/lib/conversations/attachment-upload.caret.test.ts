@@ -331,6 +331,12 @@ describe('a path that lands before an image of the same drop keeps its line (#41
     expect(readDraft(KEY)).not.toContain('\n')
     expect(readDraft(KEY)).toContain(`[Image #${seqOf('a.png')}] `)
   })
+  it('a path line the reader changed (typed onto it) is no longer the landed line: the image takes a space', async () => {
+    const h = await dropAt('', 0, [png('a.png'), pdf('b.pdf')], ['b.pdf'])
+    writeDraft(KEY, '/up/dev001/b.pdfZ\n')
+    await h.land('a.png')
+    expect(readDraft(KEY)).toBe(`[Image #${seqOf('a.png')}] /up/dev001/b.pdfZ\n`)
+  })
   it('a released pane forgets the landing of the drop', async () => {
     const h = await dropAt('', 0, [png('a.png'), pdf('b.pdf')], ['b.pdf'])
     releasePane('pane-c')
