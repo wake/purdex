@@ -16,6 +16,7 @@ Aigora 的「值守」要能用終端機型的對話：由連接器在 Purdex �
 | 2 | 終端機 ↔ worker 切換的通知 | **新做**一個主機事件 | §3（P2） |
 | 3 | deck 介面 | 已有，這份文件就是契約 | §4 |
 | 4 | 交回 worker 後接續 | 已有：用對話的 session id 接，不帶 labels | §5 |
+| — | 查規格時發現的洞：外部可以建一個 execution 去接一段已被持有的對話 | **新做**：擋掉 | §5.1（P4） |
 | 5 | 歸到 Workspace | 已有；補一個拖曳測試 | §6（P3） |
 | 6 | 名稱 | 終端機的標題併進 §2；其餘是回答 | §7 |
 | 7、8、worker 標題 | Nexen 的事 | 另開規格 | §8 |
@@ -88,7 +89,7 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 - **相對於 execution 的先後**：`backend: execution` 一定在新 execution 建立成功之後才發，收到時 `GET /api/nex/v1/executions/{execution_id}` 查得到；`backend: terminal` 一定在終端機那邊 resume 成功、並且已經叫 worker 退場之後才發。
 - **序號**：每則帶 `epoch`（這次 daemon 啟動的代號）與 `seq`（這種事件在這次啟動內的流水號，只增不減），放在幀上現成的兩個欄位（`HostEvent.Epoch`／`Seq`）。同一個 `epoch` 裡 `seq` 大的比較新；`epoch` 變了就是 daemon 重啟過，照「對帳」做。
 - **和連接器自己的請求交錯**：連接器剛對一個 execution 送出、Purdex 同時把它接手成終端機時，那次送出會被 Nexen 拒絕（execution 已結束，或 lease 已經不是它的）。這時以 `GET /api/conversations/claude/{session_id}` 的 `header.backend` 為準，**不要自己再建一個 execution 去接同一個 session id**：Nexen 不擋兩個 execution 接同一段對話。
-- **對帳**（重連、`epoch` 變了、或上一條發生時）：讀 `header.backend`；是 `execution` 而手上沒有 execution id，就用 `GET /api/nex/v1/executions?label.purdex.session_id=<session_id>` 找（Purdex 建的 execution 都帶這個 label，`internal/module/nex/owners.go:123`）。事件不補送。
+- **對帳**（重連、`epoch` 變了、或上一條發生時）：讀 `header.backend`；是 `execution` 而手上沒有 execution id，就用 `GET /api/nex/v1/executions?session_id=<session_id>` 找還活著的那一筆（Purdex 自己找「這段對話的 worker」就是用這個過濾，`internal/module/nex/owners.go:24`）。事件不補送。
 
 ## 4. deck 契約（不改程式）
 
@@ -107,7 +108,7 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 
 ## 5. 交回 worker 後的接續（不改程式）
 
-**用對話的 session id 接，不把 Aigora 的 labels 與來源網址帶到新的 execution。** 連接器為了用 deck 本來就要記每個討論串對應的 session id；§3 的事件直接給新的 execution id，重連時用 `label.purdex.session_id` 找得到。
+**用對話的 session id 接，不把 Aigora 的 labels 與來源網址帶到新的 execution。** 連接器為了用 deck 本來就要記每個討論串對應的 session id；§3 的事件直接給新的 execution id，重連時用 `?session_id=` 找得到。
 
 不帶的理由：
 
@@ -116,6 +117,14 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 - labels 建立後不能改，抄過去的 `attempt` 會和已封存的那一個相同。
 
 後果：連接器用 `label.source=aigora` 列不到交回來的 execution，要改成「依 session id 認」。使用者在終端機裡 `/clear` 之後是一段新的對話（新的 session id），不沿用原來的討論串。
+
+### 5.1 P4 — 外部不能建一個 execution 去接已被持有的對話
+
+現況：Purdex 自己的切換（Hand to nex、重建 worker、take-to-terminal）都先過 `checkOwners`（`internal/module/nex/owners.go:135`），對話正開在終端機或已有活著的 worker 時回 409 `session_owned`。但外部直接打 `POST /api/nex/v1/executions` 並帶 `resume_session_id` 時不經過這個檢查（`internal/module/nex/module.go:429` 整包轉給 Nexen，Nexen 自己不擋），結果是兩邊同時寫同一份對話紀錄。Aigora 的連接器今天就會這樣做：討論串原本的 execution 被接回終端機之後，下一則訊息會另建 execution 去接同一個 session id。
+
+改成：帶 `resume_session_id` 的建立請求先過同一個 `checkOwners`，被持有就回它現有的 409 `session_owned`（內容不變：`owner` 是 `terminal` 或 `worker`；是 `worker` 時帶 `execution_id`）。不帶 `resume_session_id` 的請求、以及其他路由完全不動。這是把 2026-10-06 核可的「一段對話同時只處於一種狀態」補到外部入口，不是新規則。
+
+連接器收到 409 `session_owned`：`owner: worker` 就改用回應裡的 `execution_id`；`owner: terminal` 就把那個討論串當成「在終端機」（值守用 §4 的 deck，其他標成已在 Purdex 接手）。
 
 ## 6. Workspace 與入口（U2，等使用者決定）
 
@@ -143,10 +152,12 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 | P1 | §2 的路由 | daemon（session 模組） |
 | P2 | §3 的事件，四個發送點 | daemon（nex 模組） |
 | P3 | §6 的測試 | SPA |
+| P4 | §5.1 的檢查 | daemon（nex 模組） |
 
 每張 ≤ 800 行或 ≤ 20 檔。
 
 - P1：每一種 400；`fresh`／`continue`／`resume` 各自打出來的那一行（逐字比對，含引號）；同 `id` 重送不建第二個 session、不再打字；同 `id` 不同參數 409；60 秒逾時留著 session 且重送接著等；標題設上去；裝置權杖 403。
 - P2：四個發送點各一個測試，斷言欄位與「失敗時不發」；`nex-worker-exited` 照舊。
 - P3：見 §6。
+- P4：帶 `resume_session_id` 而對話開在終端機 → 409 且沒有轉給 Nexen；有活著的 worker → 409 帶 `execution_id`；沒人持有 → 原樣轉給 Nexen（請求內容逐位元組相同）；不帶 `resume_session_id` → 不檢查；檢查本身失敗 → 503 `owner_check_failed`、不轉。
 - 真機驗收（P1、P2 合併後，我自己的埠與暫存資料目錄）：launch 一個 `fresh` → 用 §4 送出一則並看到回合結束 → Hand to nex 看到事件與新的 execution id → take-to-terminal 看到事件。會用到額度的步驟先問使用者。

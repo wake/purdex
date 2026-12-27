@@ -1,7 +1,7 @@
 # 給 Aigora 連接器的契約 — plan
 
 spec：`docs/specs/2026-12-28-aigora-connector-contract-spec.md`（r1）。行號以 `5cb18c4f4` 為準。
-三張 PR，每張 ≤ 800 行或 ≤ 20 檔；每個 task 一個 commit，先寫測試。測試照 CLAUDE.md 的三層，重指令一律 `pdx test`。
+四張 PR，每張 ≤ 800 行或 ≤ 20 檔；每個 task 一個 commit，先寫測試。測試照 CLAUDE.md 的三層，重指令一律 `pdx test`。
 
 ## Reuse
 
@@ -19,7 +19,10 @@ spec：`docs/specs/2026-12-28-aigora-connector-contract-spec.md`（r1）。行�
 | 只送給 `nex=v1` 訂閱者的幀 | `internal/core/events.go` `FeatureNexV1`、`BroadcastEvent`（`nex.execution` 的送法，`internal/module/nex/projector.go`） | reuse | 同一條連線、同樣嚴格 | `rg -n 'FeatureNexV1' internal` |
 | 事件的代號 | `core.BootID`（`internal/core/core.go:90`）、`HostEvent.Epoch`／`Seq` | reuse | 幀上現成的兩個欄位 | `internal/core/events.go:16` |
 
-新增的只有：launch 的 handler、`conversation.backend` 的發送函式與它的流水號。
+| 「這段對話有沒有人持有」 | `internal/module/nex/owners.go:135` `checkOwners` | reuse | Purdex 自己的切換用的同一個檢查與同一個 409 | `rg -n 'checkOwners\(' internal/module/nex` |
+| 包住 Nexen 的一條路由 | `internal/module/nex/module.go:433`（`GET …/v1/executions` 的包法） | reuse | 同一種包法 | 同左 |
+
+新增的只有：launch 的 handler、`conversation.backend` 的發送函式與它的流水號、建立請求前的那個檢查。
 
 ## PR P1 — `POST /api/sessions/launches`（daemon）
 
@@ -77,6 +80,15 @@ spec：`docs/specs/2026-12-28-aigora-connector-contract-spec.md`（r1）。行�
 - launch 開的 session 在主機的 session 清單裡認得出來：先看清單現在顯示什麼（`spa/src/components/hosts/SessionsSection.tsx`）。顯示的是 tmux 名而不是標題的話，這張把有標題的那一列改成顯示標題；改動超出一個元件就先回報。
 
 **PR 層**：`npx vitest related --run <改到的檔>`、十個 guard 測試、`tsc`（送 mserv）。
+
+## PR P4 — 外部建立請求的持有檢查（daemon）
+
+- `internal/module/nex/module.go`：`POST RoutePrefix+"/v1/executions"` 先經一個包裝，再交給原本的 handler（比照 `:433` 的 GET 包法）。
+- 包裝：讀 body（上限沿用 Nexen 建立請求的上限；超過就原樣交給 Nexen 去拒絕），只解 `resume_session_id` 一欄；空的就把 body 原樣還回去、往下交。有值就 `checkOwners(ctx, sid, "", "")`：回錯就用現有的 `handoffError` 寫法回應，不往下交；沒事就把 body 原樣還回去、往下交。
+- Purdex 自己的切換不走這條 HTTP 路由（它們直接呼叫 engine），所以不會被檢查兩次；動手前用 `rg -n 'Delegate\(' internal/module/nex` 確認。
+- 測試：spec §9 P4 的五條；另加「往下交的 body 與收到的逐位元組相同」「JSON 解不開 → 原樣往下交（讓 Nexen 回它自己的 400）」。
+- **PR 層**：`go-pkg ./internal/module/nex/`、`make lint`。mutation：拿掉檢查（終端機那條要紅）。
+- PR 說明列「既有條件 → 新條件」：外部帶 `resume_session_id` 建立，原本一律放行 → 對話被持有時 409。
 
 ## 真機驗收（P1、P2 合併後）
 
