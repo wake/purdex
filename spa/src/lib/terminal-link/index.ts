@@ -1,5 +1,6 @@
 export { terminalLinkRegistry, createRegistry } from './registry'
 export { createXtermLinkProvider } from './xterm-provider'
+export { newLinkOwner, dismissLink } from './link-hover'
 export { registerBuiltinTerminalLinks, __resetBuiltinTerminalLinks } from './register'
 export type { BuiltinTerminalLinksDeps } from './register'
 export type {

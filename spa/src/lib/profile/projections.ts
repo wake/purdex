@@ -56,7 +56,7 @@ export const PROJECTIONS: Record<SectionKind, readonly string[]> = {
     // them are listed EXCEPT `terminalSettingsVersion` (a reconnect bump counter).
     ...settingsPaths('purdex-ui-settings', [
       'terminalRevealDelay', 'terminalRenderer', 'keepAliveCount', 'keepAlivePinned',
-      'linkDetectAbsolute', 'linkDetectTilde', 'linkDetectRelativeSlash', 'linkDetectBareFilename',
+      'linkDetectAbsolute', 'linkDetectTilde', 'linkDetectRelativeSlash', 'linkDetectBareFilename', 'linkHoverPreview',
       'tabIndicatorStyle', 'ccIconVariant', 'codexIconVariant', 'dynamicTabName', 'tabNameTooltipMode',
       'showAgentTitleInStatusBar', 'stripAgentTitleMarker',
       'hostBadgeSidebarEnabled', 'hostBadgeSidebarLineColor', 'hostBadgeSidebarBox', 'hostBadgeSidebarInset',
