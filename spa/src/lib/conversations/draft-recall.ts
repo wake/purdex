@@ -27,9 +27,12 @@ export function recallHeld(key: string, queue: SendQueue, id?: string): boolean 
   const taken = id === undefined ? queue.takeAllHeld() : [queue.takeBack(id)].filter((x) => x !== undefined)
   if (taken.length === 0) return false
   for (const x of taken) for (const a of x.held?.chips ?? []) addAttachment(key, { ...a, hiddenSince: undefined })
-  prependToDraft(key, taken.map((x) => x.held?.draft ?? x.text).join('\n'))
+  prependToDraft(key, taken.map((x) => x.held?.draft ?? x.text).reduce(joinLines))
   return true
 }
+
+/** `a` then `b` on a new line; a that already ends with a line break (a path at the end of a draft, #4111) gets no second one. */
+const joinLines = (a: string, b: string): string => (a.endsWith('\n') ? a + b : `${a}\n${b}`)
 
 /**
  * Puts `text` in front of what is typed in the box of `key` (`text + '\n' + draft`, or `text` for an empty box) and tells the input to read the
@@ -37,7 +40,7 @@ export function recallHeld(key: string, queue: SendQueue, id?: string): boolean 
  */
 export function prependToDraft(key: string, text: string): void {
   const current = readDraft(key) ?? ''
-  const next = current ? `${text}\n${current}` : text
+  const next = current ? joinLines(text, current) : text
   writeDraft(key, next)
   reconcileAttachments(key, next) // a chip whose marker is not in the text hides
   discardCleared(key) // typing something new ends the Esc undo window

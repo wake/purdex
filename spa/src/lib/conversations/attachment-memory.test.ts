@@ -20,6 +20,12 @@ describe('attachment draft text', () => {
     expect(removeAttachmentText('/up/a.pdf', '/up/a.pdf')).toBe('')
     expect(removeAttachmentText('typed it away', '/up/a.pdf')).toBe('typed it away')
   })
+  it('a path that lands at the end of the draft has a line break behind it (#4111): removing it leaves what the old draft left', () => {
+    expect(removeAttachmentText('look at\n/up/a.pdf\n', '/up/a.pdf')).toBe('look at')
+    expect(removeAttachmentText('/up/a.pdf\n', '/up/a.pdf')).toBe('')
+    expect(removeAttachmentText('/up/a.pdf\n/up/b.pdf\n', '/up/b.pdf')).toBe('/up/a.pdf')
+    expect(removeAttachmentText('/up/a.pdf\n/up/b.pdf\n', '/up/a.pdf')).toBe('/up/b.pdf\n')
+  })
   it('knows an image by type or extension', () => {
     expect(isImageFile(new File([''], 'x.bin', { type: 'image/png' }))).toBe(true)
     expect(isImageFile(new File([''], 'x.JPG'))).toBe(true)

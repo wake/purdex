@@ -51,8 +51,8 @@ describe('SessionInput attachments', () => {
     expect(mocks.upload).toHaveBeenCalledTimes(1)
     const [hostId, file, code] = mocks.upload.mock.calls[0]
     expect([hostId, (file as File).name, code]).toEqual(['h', 'shot.png', 'dev001'])
-    expect(box().value).toBe('[Image #1]')
-    expect(readDraft(KEY)).toBe('[Image #1]')
+    expect(box().value).toBe('[Image #1] ')
+    expect(readDraft(KEY)).toBe('[Image #1] ')
     expect(within(screen.getByTestId('attachment-chip')).getByRole('img', { name: 'shot.png' })).toBeInTheDocument()
   })
 
@@ -75,7 +75,7 @@ describe('SessionInput attachments', () => {
     fireEvent.change(box(), { target: { value: 'see this' } })
     paste({ files: [pdf()] })
     await flush()
-    expect(box().value).toBe('see this\n/up/dev001/doc.pdf')
+    expect(box().value).toBe('see this\n/up/dev001/doc.pdf\n')
   })
 
   it('plain text paste is not intercepted', () => {
@@ -90,7 +90,7 @@ describe('SessionInput attachments', () => {
     expect(paste({ files: [png()], text: 'caption' })).toBe(true)
     await flush()
     expect(mocks.upload).toHaveBeenCalledTimes(1)
-    expect(box().value).toBe('[Image #1]')
+    expect(box().value).toBe('[Image #1] ')
   })
 
   it('a file paste is intercepted (the browser does not also paste it)', () => {
@@ -103,7 +103,7 @@ describe('SessionInput attachments', () => {
     fireEvent.drop(screen.getByTestId('session-input-drop'), { dataTransfer: { files: [png(), pdf()], types: ['Files'] } })
     await flush()
     expect(mocks.upload).toHaveBeenCalledTimes(2)
-    expect(box().value).toBe('[Image #1]\n/up/dev001/doc.pdf')
+    expect(box().value).toBe('[Image #1] \n/up/dev001/doc.pdf\n')
     expect(screen.getAllByTestId('attachment-chip')).toHaveLength(2)
   })
 
@@ -112,7 +112,7 @@ describe('SessionInput attachments', () => {
     const input = screen.getByTestId('attach-file-input') as HTMLInputElement
     fireEvent.change(input, { target: { files: [pdf()] } })
     await flush()
-    expect(box().value).toBe('/up/dev001/doc.pdf')
+    expect(box().value).toBe('/up/dev001/doc.pdf\n')
     expect(screen.getByRole('button', { name: 'Attach files' })).toBeInTheDocument()
   })
 
@@ -136,7 +136,7 @@ describe('SessionInput attachments', () => {
     up.resolve({ filename: 'shot.png', path: '/up/dev001/shot.png' })
     await flush()
     expect(screen.queryByTestId('attachment-uploading')).toBeNull()
-    expect(box().value).toBe('hello [Image #1]')
+    expect(box().value).toBe('hello [Image #1] ')
     fireEvent.keyDown(box(), { key: 'Enter' })
     expect(screen.getByTestId('queued-message')).toHaveTextContent('[Image: source: /up/dev001/shot.png]')
   })
@@ -149,7 +149,7 @@ describe('SessionInput attachments', () => {
     fireEvent.change(box(), { target: { value: 'typed meanwhile' } })
     up.resolve({ filename: 'shot.png', path: '/up/dev001/shot.png' })
     await flush()
-    expect(box().value).toBe('typed meanwhile [Image #1]')
+    expect(box().value).toBe('typed meanwhile [Image #1] ')
   })
 
   it.each([
@@ -199,10 +199,10 @@ describe('SessionInput attachments', () => {
     render(ui())
     paste({ files: [png()] }); paste({ files: [png()] })
     await flush()
-    expect(box().value).toBe('[Image #1] [Image #2]')
+    expect(box().value).toBe('[Image #1] [Image #2] ')
     expect(screen.getAllByTestId('attachment-chip')).toHaveLength(2)
     fireEvent.click(screen.getAllByRole('button', { name: /Remove attachment/ })[0])
-    expect(box().value).toBe('[Image #2]')
+    expect(box().value).toBe('[Image #2] ')
     expect(screen.getAllByTestId('attachment-chip')).toHaveLength(1)
   })
 
@@ -214,10 +214,10 @@ describe('SessionInput attachments', () => {
     view.unmount()
     up.resolve({ filename: 'shot.png', path: '/up/dev001/shot.png' })
     await flush()
-    expect(readDraft(KEY)).toBe('[Image #1]')
+    expect(readDraft(KEY)).toBe('[Image #1] ')
     expect(readAttachments(KEY)).toHaveLength(1)
     render(ui())
-    expect(box().value).toBe('[Image #1]')
+    expect(box().value).toBe('[Image #1] ')
     expect(screen.getByTestId('attachment-chip')).toBeInTheDocument()
   })
 
@@ -236,7 +236,7 @@ describe('SessionInput attachments', () => {
     up.resolve({ filename: 'shot.png', path: '/up/dev001/shot.png' })
     await flush()
     expect(screen.queryByTestId('attachment-uploading')).toBeNull()
-    expect(box().value).toBe('hi [Image #1]') // the live input picked the landing up
+    expect(box().value).toBe('hi [Image #1] ') // the live input picked the landing up
   })
 
   it('a failure while the input was away is shown when it comes back', async () => {
@@ -290,7 +290,7 @@ describe('SessionInput attachments', () => {
     await flush()
     first.unmount()
     render(ui())
-    expect(box().value).toBe('[Image #1]')
+    expect(box().value).toBe('[Image #1] ')
     expect(within(screen.getByTestId('attachment-chip')).getByRole('img', { name: 'shot.png' })).toBeInTheDocument()
     expect(readAttachments(KEY)).toHaveLength(1)
   })

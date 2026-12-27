@@ -46,7 +46,9 @@ function stripToken(line: string, token: string): string {
 export function removePlaceholderText(draft: string, token: string): string {
   if (!draft.includes(token)) return draft
   const kept: string[] = []
-  for (const line of draft.split('\n')) {
+  for (const raw of draft.split('\n')) {
+    // the space an upload at the end of a line put behind the token (#4111) is its separator: it goes with it, as when it was not there
+    const line = raw.endsWith(`${token} `) ? raw.slice(0, -1) : raw
     if (line === token) continue
     kept.push(stripToken(line, token))
   }

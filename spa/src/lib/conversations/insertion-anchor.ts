@@ -74,7 +74,8 @@ export function insertAt(draft: string, pos: number, text: string, mode: InsertM
   const after = draft.slice(at)
   const sep = mode === 'inline' ? ' ' : '\n'
   const pre = before !== '' && (mode === 'inline' ? !/\s$/.test(before) : !before.endsWith('\n')) ? sep : ''
-  const post = after !== '' && (mode === 'inline' ? !/^\s/.test(after) : !after.startsWith('\n')) ? sep : ''
+  // at the very end of the draft the separator is added too (#4111), so typing goes on behind it
+  const post = (mode === 'inline' ? !/^\s/.test(after) : !after.startsWith('\n')) ? sep : ''
   const put = `${pre}${text}${post}`
   // the separator behind it (a space, or the line break of a path on its own line) may be one that was already there
   return { draft: `${before}${put}${after}`, at, length: put.length, end: at + put.length + (post === '' && after.startsWith(sep) ? 1 : 0) }
