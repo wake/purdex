@@ -207,11 +207,18 @@ func TestBackendEvent_ManualResume(t *testing.T) {
 		frames, types = backendFrames(t, sub)
 		assert.Empty(t, frames, "%v", types)
 
-		// A new terminal run of S (another frame) is one.
-		env.terminals.live[tS][0].FrameID = "F2"
+		// A new terminal run of S is one, also while the older terminal still runs it (the lookup lists the older frame first).
+		env.terminals.live[tS] = append(env.terminals.live[tS], agent.TerminalSession{FrameID: "F2", PaneID: "%5", SessionID: tS, AgentType: "cc", Verified: true})
 		env.m.onSessionStart(ev("resume"))
 		frames, _ = backendFrames(t, sub)
 		assert.Len(t, frames, 1)
+
+		// Seen again, or the older terminal gone: nothing new.
+		env.m.onSessionStart(ev("resume"))
+		env.terminals.live[tS] = env.terminals.live[tS][1:]
+		env.m.onSessionStart(agent.SessionStartEvent{Overflow: true})
+		frames, types = backendFrames(t, sub)
+		assert.Empty(t, frames, "%v", types)
 	})
 	t.Run("an exit that failed for another reason is retried, not announced", func(t *testing.T) {
 		env, sub := setup(t, row("E1", "idle", false, tS, "", 1))
