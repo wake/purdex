@@ -264,3 +264,90 @@ describe('what lands at the very end of the draft has a separator behind it (#41
     expect(sent(readDraft(KEY)!)).toBe('x [Image: source: /up/dev001/a.png]\n/up/dev001/b.pdf')
   })
 })
+
+// #4188: a path of the same drop that lands before an image keeps its own line.
+describe('a path that lands before an image of the same drop keeps its line (#4188)', () => {
+  const sent = (draft: string) => {
+    const p = planSend(expandPlaceholders(draft, readAttachments(KEY)))
+    return p.ok ? p.text : null
+  }
+  const dropAt = async (draft: string, pos: number, files: File[], order: string[]) => {
+    writeDraft(KEY, draft)
+    const h = held(...files.map((f) => f.name))
+    startUploads(KEY, upload, files, pos)
+    for (const n of order) await h.land(n)
+    return h
+  }
+  it('image then path, the path first: empty draft, after a line break, and mid-line', async () => {
+    await dropAt('', 0, [png('a.png'), pdf('b.pdf')], ['b.pdf', 'a.png'])
+    expect(readDraft(KEY)).toBe(`[Image #${seqOf('a.png')}]\n/up/dev001/b.pdf\n`)
+    clearAllUploads(); clearAllAttachments(); clearAllDrafts(); clearAllAnchors()
+    await dropAt('x\n', 2, [png('c.png'), pdf('d.pdf')], ['d.pdf', 'c.png'])
+    expect(readDraft(KEY)).toBe(`x\n[Image #${seqOf('c.png')}]\n/up/dev001/d.pdf\n`)
+    clearAllUploads(); clearAllAttachments(); clearAllDrafts(); clearAllAnchors()
+    await dropAt('x', 1, [png('e.png'), pdf('f.pdf')], ['f.pdf', 'e.png'])
+    expect(readDraft(KEY)).toBe(`x [Image #${seqOf('e.png')}]\n/up/dev001/f.pdf\n`)
+  })
+  it('two images and a path: C, B, A and C, A, B give the same text', async () => {
+    for (const order of [['c.pdf', 'b.png', 'a.png'], ['c.pdf', 'a.png', 'b.png']]) {
+      clearAllUploads(); clearAllAttachments(); clearAllDrafts(); clearAllAnchors()
+      await dropAt('', 0, [png('a.png'), png('b.png'), pdf('c.pdf')], order)
+      expect(readDraft(KEY)).toBe(`[Image #${seqOf('a.png')}] [Image #${seqOf('b.png')}]\n/up/dev001/c.pdf\n`)
+    }
+  })
+  it('image, path, image: the path stays on its own line in every order', async () => {
+    for (const order of [['b.pdf', 'a.png', 'c.png'], ['b.pdf', 'c.png', 'a.png'], ['c.png', 'b.pdf', 'a.png']]) {
+      clearAllUploads(); clearAllAttachments(); clearAllDrafts(); clearAllAnchors()
+      await dropAt('', 0, [png('a.png'), pdf('b.pdf'), png('c.png')], order)
+      const draft = readDraft(KEY)!
+      expect(draft).toContain('\n/up/dev001/b.pdf\n')
+      expect(draft.indexOf('[Image #' + seqOf('a.png'))).toBeLessThan(draft.indexOf('/up/dev001/b.pdf'))
+      expect(draft.indexOf('/up/dev001/b.pdf')).toBeLessThan(draft.indexOf('[Image #' + seqOf('c.png')))
+      expect(draft.split('\n').filter((l) => l.includes('/up/dev001/b.pdf'))).toEqual(['/up/dev001/b.pdf'])
+    }
+  })
+  it('path then path, the second first', async () => {
+    await dropAt('', 0, [pdf('a.pdf'), pdf('b.pdf')], ['b.pdf', 'a.pdf'])
+    expect(readDraft(KEY)).toBe('/up/dev001/a.pdf\n/up/dev001/b.pdf\n')
+  })
+  it('typing at the point, or behind the path, between the landings keeps the path on its line', async () => {
+    const g = await dropAt('', 0, [png('c.png'), pdf('d.pdf')], ['d.pdf'])
+    writeDraft(KEY, '/up/dev001/d.pdf\nZ')
+    await g.land('c.png')
+    expect(readDraft(KEY)).toBe(`[Image #${seqOf('c.png')}]\n/up/dev001/d.pdf\nZ`)
+    clearAllUploads(); clearAllAttachments(); clearAllDrafts(); clearAllAnchors()
+    const k = await dropAt('', 0, [png('e.png'), pdf('f.pdf')], ['f.pdf'])
+    writeDraft(KEY, 'hi/up/dev001/f.pdf\n') // typed at the point: the point moves behind it
+    await k.land('e.png')
+    expect(readDraft(KEY)).toBe(`hi [Image #${seqOf('e.png')}]\n/up/dev001/f.pdf\n`)
+  })
+  it('the draft rewritten after the path landed: judged by the text then, not by the old landing', async () => {
+    const h = await dropAt('', 0, [png('a.png'), pdf('b.pdf')], ['b.pdf'])
+    writeDraft(KEY, 'other text')
+    await h.land('a.png')
+    expect(readDraft(KEY)).not.toContain('\n')
+    expect(readDraft(KEY)).toContain(`[Image #${seqOf('a.png')}] `)
+  })
+  it('a released pane forgets the landing of the drop', async () => {
+    const h = await dropAt('', 0, [png('a.png'), pdf('b.pdf')], ['b.pdf'])
+    releasePane('pane-c')
+    await h.land('a.png')
+    expect(readDraft(KEY) ?? '').not.toContain('[Image')
+  })
+  it('one file of the drop failing: the rest land in order, the path keeps its line', async () => {
+    writeDraft(KEY, '')
+    const settle = new Map<string, () => void>()
+    mocks.upload.mockImplementation((_h: string, f: File) => new Promise((res, rej) => {
+      settle.set(f.name, () => (f.name === 'a.png' ? rej(Object.assign(new Error('net'), { kind: 'network' })) : res({ filename: f.name, path: `/up/dev001/${f.name}` })))
+    }))
+    startUploads(KEY, upload, [png('a.png'), pdf('b.pdf'), png('c.png')], 0)
+    settle.get('b.pdf')!(); await flush()
+    settle.get('a.png')!(); await flush()
+    settle.get('c.png')!(); await flush()
+    expect(readDraft(KEY)).toBe(`/up/dev001/b.pdf\n[Image #${seqOf('c.png')}] `)
+  })
+  it('sent text: the path and the marker each on their own line', async () => {
+    await dropAt('', 0, [png('a.png'), pdf('b.pdf')], ['b.pdf', 'a.png'])
+    expect(sent(readDraft(KEY)!)).toBe('[Image: source: /up/dev001/a.png]\n/up/dev001/b.pdf')
+  })
+})
