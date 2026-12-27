@@ -907,7 +907,7 @@ function runQueuedTeam($) {
   if (!q) return
   s.teamQueued = undefined
   later($, 0, async () => {
-    // another relay (a reask, a member control, a /relay) may have taken the idle state between the return and this timer: keep the
+    // another relay (a member control, a /relay) may have taken the idle state between the return and this timer: keep the
     // command for that relay's own return to idle, unless a newer one has been queued since
     // a /clear (another conversation) between the typing and now drops it: it was the person's command for that conversation
     const here = await $.session.id().catch(() => undefined)
@@ -1159,7 +1159,7 @@ async function teamFacts($, p) {
 // again here, since the state may have moved since it was scheduled. A claim that fails does nothing: the
 // daemon's timeout reports it.
 async function claim($, gen) {
-  if (s.turnRunning || s.state !== 'idle' || s.gen !== gen) return // turn.complete, an idle return or the next control asks again
+  if (s.turnRunning || s.state !== 'idle' || s.gen !== gen) return // turn.complete, an idle return or the next control claims again
   const sid = await $.session.id()
   // Only ops the daemon accepted as `seen` are kept; more than one is a re-send or a newer op: tried oldest first.
   let body, op
@@ -1331,7 +1331,7 @@ async function submit($, text) {
 
 // giveUp ends a relay whose step, deferred to a timer, failed: when the
 // same request is still in the state the step was taken in, it reports and
-// goes back to idle (asked again at +10 points), rather than leaving the
+// goes back to idle, rather than leaving the
 // mod waiting for a turn or a /clear that will never come. False when the
 // relay had moved on meanwhile (nothing is reported then).
 function giveUp($, p, inState, state, error, why) {

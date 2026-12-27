@@ -582,7 +582,7 @@ const HANDOFF_OP = { ...OP, mode: 'handoff' }
 const handoffPdx = (reuse = false) => (argv: string[]): R | undefined => (argv[0] === 'relay' && argv[1] === 'claim' ? { exitCode: 0, stdout: JSON.stringify({ op: HANDOFF_OP, lead: LEAD, ...(reuse ? { reuse: true } : {}) }) } : undefined)
 
 // The claim writes the handoff and reports written; then the mod does none of the relay's follow-ups: no /clear, no seed, no half
-// (status, toast), no threshold check (a member asks its lead at the threshold: not now).
+// (status, toast), no ask to its lead.
 // Mutation gates: clear after a handoff → a /clear command (red); the half's status / toast → red; the member's ask after the file → red.
 test('RT-3c T39: a handoff claim writes the file, reports written, and does not clear, half, or ask', async ($, on) => {
   const f = memberWorld(on, 'member', handoffPdx())

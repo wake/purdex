@@ -720,8 +720,7 @@ test('tool.check allows nothing while no op is pending', async ($, on) => {
 })
 
 // The hello after /clear is P5b-1's (its own tests above); this one pins
-// that the user's own /clear also resets the relay guards: the +10 re-ask
-// of the old conversation no longer holds. Mutation gate: drop the reset → red.
+// that the user's own /clear also resets the relay guards of the old conversation. Mutation gate: drop the reset → red.
 for (const reporter of REPORTER) {
   test(withReporter('the user’s own /clear while idle says hello again', reporter), async ($, on) => {
     const f = relayWorld(on, { usage: AT72, reporter })
@@ -853,7 +852,7 @@ test('a begin whose session id changed under it (no /clear seen) is cancelled{ab
   expect(waits(f)).toEqual([])
   expect(f.statuses).toEqual([])
   f.usage = { tokens: 164000, window: 200000, percent: 82 }
-  await relayCmd($, ''); await f.clock.settle() // idle again: +10 points asks again
+  await relayCmd($, ''); await f.clock.settle() // idle again: /relay again
   expect(count(f, 'begin')).toBe(2)
 })
 
@@ -903,7 +902,7 @@ for (const how of ['reject', 'drop'] as const) {
     expect(reports(f)).toEqual(['relay report op-1 failed --error handoff_incomplete'])
     expect(await writeAllowed($, '/data/relay/op-1.md')).toBe(false)
     f.usage = AT82
-    await relayCmd($, ''); await f.clock.settle() // idle: +10 points asks again
+    await relayCmd($, ''); await f.clock.settle() // idle: /relay again
     expect(count(f, 'begin')).toBe(2)
   })
 }
@@ -953,7 +952,7 @@ test('a seed prompt the session refuses reports failed{handoff_incomplete}, toas
   expect(reports(f)).toEqual(['relay report op-1 writing', 'relay report op-1 written', 'relay report op-1 cleared --new-session sid-new', 'relay report op-1 failed --error handoff_incomplete'])
   expect(f.toasts).toContain('接力未完成：接力檔在 /data/relay/op-1.md，可手動貼給新 session')
   expect(await writeAllowed($, '/data/relay/op-1.md')).toBe(false)
-  await relayCmd($, ''); await f.clock.settle() // a cleared conversation: 72 % asks again (the old +10 guard was the old conversation's)
+  await relayCmd($, ''); await f.clock.settle() // a cleared conversation: /relay again
   expect(count(f, 'begin')).toBe(2)
 })
 
@@ -1185,7 +1184,7 @@ test('the report queue holds 50: a 51st report pushes out the oldest (logged), w
   for (let i = 2; i <= 51; i++) expect(sent.filter((c) => c === 'relay report op-' + i + ' cancelled --error abandoned').length).toBe(1)
 })
 
-// ---------- P5b-3: the hold, NOTE, denial, +10, compact, /relay ----------
+// ---------- P5b-3: the hold, NOTE, denial, compact, /relay ----------
 // The hold (spec §8.7 (b)): the prompt.submit hook waits for the request's
 // answer, which the timer's wait loop settles — the loop alone asks the
 // daemon and moves the state — racing it with a local `/bin/sleep 5` of the
@@ -1839,7 +1838,7 @@ const relayCmd = ($: any, args: string) => $.command.run({ command: 'relay', arg
 const EMPTY_GIT_BLOCK = ['```', '$ git status --short', '（無輸出）', '', '$ git diff --stat', '（無輸出）', '', '$ git log --oneline -10', '（無輸出）', '```'].join('\n')
 const GIT_BLOCK = EMPTY_GIT_BLOCK
 // Relay prompt why spec (2026-10-12): the default bodies name the cause through {{why}}; the constants keep their
-// names (the old text was pre-P9a). `why` is the clause whyOf gives: a threshold ask unless a test says otherwise.
+// names (the old text was pre-P9a). `why` is the clause whyOf gives: a person's ask unless a test says otherwise.
 const WHY_THRESHOLD = '使用者手動要求接力'
 const PRE_P9A_WRITE = (n: string, who = 'mlab/purdex-x [abc123]', why = WHY_THRESHOLD) => [
   '[pdx-relay op=op-1 n=' + n + '] 這個 session 要接力了：' + why + '。接力已核准（之後會 /clear）。',
@@ -2244,11 +2243,11 @@ for (const [name, answer] of [
 }
 
 
-// ---- /relay now, and bare /relay = now (lead-command spec §2b): the threshold's own begin, asked at once ----
+// ---- /relay now, and bare /relay = now (lead-command spec §2b): a begin, asked at once ----
 
 const NOW_BELOW = { tokens: 10000, window: 200000, percent: 5 }
 const LOW = (argv: string[]) => argv[1] === 'begin'
-// nowWorld: below the threshold, hello answered, `begin` answered by `begin`; everything else as pdxWith.
+// nowWorld: hello answered, `begin` answered by `begin`; everything else as pdxWith.
 function nowWorld(on: any, begin: (argv: string[]) => any, role = 'none', more: Partial<Fake> = {}) {
   const base = pdxWith([], role)
   const f = relayWorld(on, { usage: NOW_BELOW, pdx: (argv) => (LOW(argv) ? begin(argv) : base(argv)), ...more })
@@ -2271,8 +2270,8 @@ for (const args of ['', 'now', '  now ']) {
   })
 }
 
-// MR-1 (U-M1): a person's /relay is the daemon's `--manual` begin; the threshold's own begin never is.
-// Mutation gates: begin() always manual → the threshold half is red; never manual → the /relay half is red.
+// MR-1 (U-M1): a person's /relay is the daemon's `--manual` begin.
+// Mutation gate: never manual → red.
 test('/relay now sends --manual', async ($, on) => {
   const f = nowWorld(on, () => ({ exitCode: 0, stdout: BEGIN_OK }))
   await start($, f)
@@ -2284,8 +2283,7 @@ test('/relay now sends --manual', async ($, on) => {
   expect(f.persons).toEqual([['relay', 'person', '--session', 'sid-old', '--command', 'relay']])
 })
 
-// Answers, and starts nothing: the cases of §2b. The state returns to idle (a second /relay asks again),
-// and the +10 guard is not set (a 72 % turn still asks). Mutation gate: set lastAskPct in relayNow → red.
+// Answers, and starts nothing: the cases of §2b. The state returns to idle (a second /relay asks again).
 for (const [name, ans, text] of [
   ['a relay already open at the daemon', REFUSE('relay_open'), '接力進行中'],
   ['a member (the daemon says so)', REFUSE('member_relay_is_leads'), 'member 的接力由 lead 安排'],
@@ -2389,9 +2387,9 @@ test('/relay now with no context reading asks nothing', async ($, on) => {
   expect(count(f, 'begin')).toBe(0)
 })
 
-// codex attack on PR B: the idle guard and the state change are one step. Two /relay now, or a turn's
-// threshold check and a /relay now, with the engine slow to answer, open one request.
-// Mutation gate: take `beginning` after the awaits (or drop maybeBegin's second look) → two begins → red.
+// codex attack on PR B: the idle guard and the state change are one step. Two /relay now,
+// with the engine slow to answer, open one request.
+// Mutation gate: take `beginning` after the awaits (or drop relayNow's second look) → two begins → red.
 test('two /relay now at once, the engine slow: one begin, one answer opened and one busy', async ($, on) => {
   let open!: () => void
   const f = nowWorld(on, () => ({ exitCode: 0, stdout: BEGIN_OK }), 'none', { usageGate: new Promise<void>((r) => { open = r }) })
