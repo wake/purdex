@@ -44,8 +44,9 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 流程：
 
 1. **驗證**（任何一項不過回 400，不建任何東西）：`id` 是 UUIDv4；`cwd` 是存在的絕對目錄；`kind` 三選一；`session_id` 只在 `resume` 時帶，而且符合現有的 `resumeIDPattern`（`internal/module/session/launch.go:39`）；`model`／`effort` 用 `team.ValidModel`／`ValidEffort`；`title` 用 `ipeers.ValidateTitle`。provider 只有 Claude Code。
-2. **冪等**：tmux session 的名字由 `id` 導出（比照 `team.SpawnTmuxName`，前綴 `ag-`）。那個 session 已經存在就是重送：不再建、不再打字，直接到步驟 4，回應 `replayed: true`。請求參數的雜湊記在那個 tmux session 的使用者選項上；重送的參數不同回 409 `id_conflict`。狀態都在 tmux 上，daemon 重啟後照樣成立，不新增資料表。
-3. **建立並啟動**：用現有的 `CreateSessionContext` 建 session，在第一個視窗打一行由 daemon 自己組的指令。組法比照 team spawn 的 `launchLine`（`internal/module/team/launch.go:30`）：每個字單引號、帶 `--plugin-dir`（所以 mod 一定載入）、`--model`、`--effort`；`continue` 加 `--continue`，`resume` 加 `--resume <id>`。呼叫端給不了任何一段指令文字。
+2. **冪等**：tmux session 的名字由 `id` 導出（比照 `team.SpawnTmuxName`，前綴 `ag-`）。那個 session 已經存在就是重送：不再建、不再打字，直接到步驟 4，回應 `replayed: true`。請求參數的雜湊在建立時寫成那個 tmux session 的選項（現有的 `CreateSessionTagged`，`internal/module/session/create.go:188`）；重送的參數不同回 409 `id_conflict`。狀態都在 tmux 上，daemon 重啟後照樣成立，不新增資料表。
+3. **建立並啟動**：建好 session 後打一行由 daemon 自己組的指令，和 App 的啟動器打的是同一行（`fresh` 是 `claude`，`resume` 是主機的 resume 範本代入 id，`internal/module/session/launch.go:168`），`continue` 是 `claude --continue`；再接 `--model`、`--effort`，值一律單引號。呼叫端給不了任何一段指令文字。打字用現有的 `SendKeysIfInstanceAndShell`：pane 不在 shell 提示字元就不打。mod 的載入方式和使用者自己開的 session 相同（`pdx setup` 寫進 Claude Code 設定的 `CLAUDE_CODE_PLUGIN_DIRS`），所以主機要跑過 `pdx setup`。
+   - 捷徑：daemon 剛好在「建好」與「打字」之間當掉時，重送只會等到逾時（不會重打，所以不會打兩次）。那個 `id` 作廢，換一個重來。
 4. **等對話出現**：等這個 session 的 root `SessionStart`，最多 60 秒，取得對話的 session id。
 5. **標題**：有 `title` 就用 spawn 那個呼叫設上去（`titleSet.Claim`，`internal/module/team/spawn_register.go:261`）。設不上只記 log，不讓整個請求失敗。
 6. 回 200。
@@ -79,8 +80,15 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 | 手動 `claude --resume` 搶走 worker（`manual_resume.go`） | `terminal` | 被搶的那個 | 可能是空字串（現況就查不到） |
 
 - 只在**成功之後**發，一次切換一則。既有的 `nex-worker-exited` 不動（App 在用）。
-- 事件不補送。連接器重連後自己對帳：`GET /api/conversations/claude/{session_id}` 的 `header.backend`；是 `execution` 而手上沒有 execution id 時，用 `GET /api/nex/v1/executions?label.purdex.session_id=<session_id>` 找（Purdex 建的 execution 都帶這個 label，`internal/module/nex/owners.go:123`）。
-- App 與 iOS 對不認得的事件 type 要是「忽略」；plan 階段各用一個測試確認，不是就先修。
+- **只送給帶 `?nex=v1` 的訂閱者**，和 `nex.execution` 走同一條連線（`internal/core/events.go:26`：沒要求這個功能的訂閱者不會收到不認得的 type，iOS 就是這樣）。App 有帶 `nex=v1`，所以 plan 階段要用一個測試確認它對不認得的 type 是忽略，不是就先修。
+
+### 3.1 先後與交錯
+
+- **同一條連線上的順序就是發生的順序**，而且帶 `nex=v1` 的訂閱者不會無聲掉幀：緩衝滿了連線會被切斷，連接器重連後照下面「對帳」做。
+- **相對於 execution 的先後**：`backend: execution` 一定在新 execution 建立成功之後才發，收到時 `GET /api/nex/v1/executions/{execution_id}` 查得到；`backend: terminal` 一定在終端機那邊 resume 成功、並且已經叫 worker 退場之後才發。
+- **序號**：每則帶 `epoch`（這次 daemon 啟動的代號）與 `seq`（這種事件在這次啟動內的流水號，只增不減），放在幀上現成的兩個欄位（`HostEvent.Epoch`／`Seq`）。同一個 `epoch` 裡 `seq` 大的比較新；`epoch` 變了就是 daemon 重啟過，照「對帳」做。
+- **和連接器自己的請求交錯**：連接器剛對一個 execution 送出、Purdex 同時把它接手成終端機時，那次送出會被 Nexen 拒絕（execution 已結束，或 lease 已經不是它的）。這時以 `GET /api/conversations/claude/{session_id}` 的 `header.backend` 為準，**不要自己再建一個 execution 去接同一個 session id**：Nexen 不擋兩個 execution 接同一段對話。
+- **對帳**（重連、`epoch` 變了、或上一條發生時）：讀 `header.backend`；是 `execution` 而手上沒有 execution id，就用 `GET /api/nex/v1/executions?label.purdex.session_id=<session_id>` 找（Purdex 建的 execution 都帶這個 label，`internal/module/nex/owners.go:123`）。事件不補送。
 
 ## 4. deck 契約（不改程式）
 
