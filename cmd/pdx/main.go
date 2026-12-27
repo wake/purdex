@@ -441,7 +441,11 @@ func runServe(args []string) *reexecPlan {
 }
 
 func registerServeModules(c *core.Core, meta *store.MetaStore, agentEvents *store.AgentEventStore) error {
-	c.AddModule(session.NewSessionModule(meta))
+	sessionMod := session.NewSessionModule(meta)
+	if meta != nil { // a nil store (tests) must stay a nil interface: no title is set then
+		sessionMod.SetLaunchTitles(meta.PeerLabels())
+	}
+	c.AddModule(sessionMod)
 	// The mod event channel publishes its stream registry at Init, before
 	// the agent module, which will subscribe to it (interface U1-2).
 	c.AddModule(modeventsmod.New())

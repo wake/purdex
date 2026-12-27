@@ -172,6 +172,11 @@ func NewSessionModule(meta *store.MetaStore) *SessionModule {
 	}
 }
 
+// Status is what the daemon reports for the module (the sessions.launches.v1 capability follows `ready`).
+func (m *SessionModule) Status() map[string]any {
+	return map[string]any{"ready": m.core != nil}
+}
+
 func (m *SessionModule) Name() string           { return "session" }
 func (m *SessionModule) Dependencies() []string { return nil }
 
