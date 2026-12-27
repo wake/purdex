@@ -10,7 +10,7 @@ import { ApprovalApiError } from '../lib/team/approval-api'
 import { getUnattended } from '../lib/team/unattended-api'
 import { useUnattendedStore } from '../stores/useUnattendedStore'
 import { useTeamRosterStore } from '../stores/useTeamRosterStore'
-import { useRelayQuotaStore, quotaKey } from '../lib/team/relay-quota'
+import { useRelayQuotaStore } from '../lib/team/relay-quota'
 import { refetchHost, resetWriter } from '../lib/team/relay-quota-writer'
 import { readFirstPage, resetReader } from '../lib/team/unattended-reader'
 import type { Approval, SessionQuota, UnattendedView } from '../lib/team/types'
@@ -474,122 +474,14 @@ describe('UnattendedPanel', () => {
   })
 })
 
-// ---- relay quota (plan RQ-A Task 6) ----
-describe('UnattendedPanel relay quota', () => {
-  const quota = (id: string, over: Partial<SessionQuota> = {}): SessionQuota => ({
-    session_id: id, root_session_id: `root-${id}`, title: `T-${id}`, address: `mlab/${id}-xx`, is_lead: false,
-    self_left: 1, member_pool_left: 0, rev: 3, ...over,
-  })
-  const heldRow = (id: string, createdAt: number): Approval =>
-    approved(id, createdAt + 1_000, { state: 'open', created_at: createdAt, decided_by: undefined, decided_at: undefined })
-
+// ---- the reader shared with the team settings, and the connection generation ----
+describe('UnattendedPanel shared reader', () => {
   beforeEach(() => {
     useUnattendedStore.getState().reset()
     useTeamRosterStore.getState().reset()
     useRelayQuotaStore.getState().reset()
     resetWriter()
     resetReader()
-  })
-
-  it('no quota section for a host without the capability, even if its view happens to carry rows', async () => {
-    useUnattendedStore.getState().setQuotaSupport(A, 'no')
-    mockedGet.mockResolvedValue(page([], { quotas: [quota('p1')] }))
-    open([A])
-    await flush()
-    expect(screen.queryByTestId('quota-section')).toBeNull()
-    expect(useRelayQuotaStore.getState().confirmed).toEqual({})
-  })
-
-  it('with the capability: rows from the first page, the numbers seeded into the store by (host, root)', async () => {
-    useUnattendedStore.getState().setQuotaSupport(A, 'yes')
-    useTeamRosterStore.getState().apply(A, [])
-    mockedGet.mockResolvedValue(page([], { quotas: [quota('p1', { self_left: 4, rev: 9 })] }))
-    open([A])
-    expect(await screen.findByTestId('quota-row')).toHaveTextContent('T-p1')
-    expect(useRelayQuotaStore.getState().confirmed[quotaKey(A, 'root-p1')]).toEqual({ self_left: 4, member_pool_left: 0, rev: 9 })
-  })
-
-  it('events that arrive while the GET is out are applied after it, by the rev rule', async () => {
-    useUnattendedStore.getState().setQuotaSupport(A, 'yes')
-    useTeamRosterStore.getState().apply(A, [])
-    let release!: (v: UnattendedView) => void
-    mockedGet.mockReturnValue(new Promise<UnattendedView>((r) => { release = r }))
-    open([A])
-    act(() => { useRelayQuotaStore.getState().applyEvent(A, { op: 'changed', root_session_id: 'root-p1', self_left: 8, member_pool_left: 0, rev: 12 }) })
-    expect(useRelayQuotaStore.getState().confirmed).toEqual({}) // buffered
-    await act(async () => { release(page([], { quotas: [quota('p1', { self_left: 2, rev: 10 })] })) })
-    expect(useRelayQuotaStore.getState().confirmed[quotaKey(A, 'root-p1')]).toEqual({ self_left: 8, member_pool_left: 0, rev: 12 })
-    expect(await screen.findByTestId('quota-value')).toHaveTextContent('8')
-  })
-
-  it('a failed read still releases the buffered events', async () => {
-    useUnattendedStore.getState().setQuotaSupport(A, 'yes')
-    let fail!: (e: unknown) => void
-    mockedGet.mockReturnValue(new Promise<UnattendedView>((_, rej) => { fail = rej }))
-    open([A])
-    act(() => { useRelayQuotaStore.getState().applyEvent(A, { op: 'changed', root_session_id: 'r', self_left: 5, member_pool_left: 0, rev: 2 }) })
-    await act(async () => { fail(new ApprovalApiError(500, 'http_500')) })
-    expect(useRelayQuotaStore.getState().confirmed[quotaKey(A, 'r')]?.self_left).toBe(5)
-    expect(useRelayQuotaStore.getState().gets).toEqual({})
-  })
-
-  it('「讀不到額度」 when the daemon\'s quotas were null or malformed; 「沒有可設定的 session」 for []', async () => {
-    useUnattendedStore.getState().setQuotaSupport(A, 'yes')
-    useUnattendedStore.getState().setQuotaSupport(B, 'yes')
-    useTeamRosterStore.getState().apply(A, [])
-    useTeamRosterStore.getState().apply(B, [])
-    mockedGet.mockImplementation(async (hostId) => hostId === A ? page([], { quotasFailed: true }) : page([], { quotas: [] }))
-    open([A, B])
-    expect(await screen.findByTestId('quota-unreadable')).toHaveTextContent('mlab：讀不到額度')
-    expect(screen.getByTestId('quota-none')).toHaveTextContent('沒有可設定的 session')
-    expect(screen.getAllByTestId('quota-host-heading').map((h) => h.textContent)).toEqual(['mlab', 'air26'])
-  })
-
-  it('a host whose read failed or timed out still has its quota place: 「讀不到額度」 beside the named failure (#2891), the other host\'s rows stay', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
-    useUnattendedStore.getState().setQuotaSupport(A, 'yes')
-    useUnattendedStore.getState().setQuotaSupport(B, 'yes')
-    useTeamRosterStore.getState().apply(A, [])
-    useTeamRosterStore.getState().apply(B, [])
-    mockedGet.mockImplementation((hostId) => hostId === B ? new Promise<UnattendedView>(() => {}) : Promise.resolve(page([], { quotas: [] })))
-    open([A, B])
-    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
-    expect(screen.getByTestId('unattended-host-failed')).toHaveTextContent('air26：無法讀取（timeout）')
-    expect(screen.getByTestId('quota-unreadable')).toHaveTextContent('air26：讀不到額度')
-    expect(screen.getByTestId('quota-none')).toHaveTextContent('沒有可設定的 session')
-  })
-
-  it('the held section only when held is non-empty, newest first; the approved list below is unchanged', async () => {
-    useUnattendedStore.getState().setQuotaSupport(A, 'yes')
-    useTeamRosterStore.getState().apply(A, [])
-    mockedGet.mockResolvedValue(page([approved('a1', at(9, 30))], { quotas: [], held: [heldRow('h1', at(10, 0)), heldRow('h2', at(10, 30))] }))
-    open([A])
-    await waitFor(() => expect(screen.getAllByTestId('held-row')).toHaveLength(2))
-    expect(screen.getByTestId('held-title')).toHaveTextContent('額度用完，等你核准')
-    expect(screen.getAllByTestId('held-row').map((r) => r.textContent)).toEqual(['mlab：sess-h2 · 接力申請 · 10:30', 'mlab：sess-h1 · 接力申請 · 10:00'])
-    expect(rows()).toEqual(['mlab：sess-a1 · 納入申請 · 09:30'])
-  })
-
-  it('no held section when held is absent or empty', async () => {
-    useUnattendedStore.getState().setQuotaSupport(A, 'yes')
-    useTeamRosterStore.getState().apply(A, [])
-    mockedGet.mockResolvedValue(page([], { quotas: [], held: [] }))
-    open([A])
-    await flush()
-    expect(screen.queryByTestId('held-section')).toBeNull()
-  })
-
-  it('a re-read (after pending_lineage) replaces the host\'s rows, clears an old failure, and releases its events', async () => {
-    useUnattendedStore.getState().setQuotaSupport(A, 'yes')
-    useTeamRosterStore.getState().apply(A, [])
-    mockedGet.mockResolvedValueOnce(page([], { quotasFailed: true }))
-    open([A])
-    expect(await screen.findByTestId('quota-unreadable')).toBeInTheDocument()
-    mockedGet.mockResolvedValueOnce(page([], { quotas: [quota('p9', { root_session_id: 'real-root', self_left: 6 })] }))
-    await act(async () => { refetchHost(A) })
-    expect(await screen.findByTestId('quota-row')).toHaveTextContent('T-p9')
-    expect(screen.queryByTestId('quota-unreadable')).toBeNull()
-    expect(useRelayQuotaStore.getState().confirmed[quotaKey(A, 'real-root')]?.self_left).toBe(6)
   })
 
   // journal v5 §3.9: one reader shared with the team settings, single-flight per host.
@@ -602,29 +494,18 @@ describe('UnattendedPanel relay quota', () => {
     open([A])
     await flush()
     expect(mockedGet).toHaveBeenCalledTimes(1)
-    await act(async () => { release(page([approved('a1', at(9, 0))], { quotas: [quota('p1')] })) })
+    await act(async () => { release(page([approved('a1', at(9, 0))])) })
     await elsewhere
-    expect(await screen.findByTestId('quota-row')).toHaveTextContent('T-p1')
+    expect(await screen.findByTestId('unattended-row')).toBeInTheDocument()
     expect(rows()).toEqual(['mlab：sess-a1 · 納入申請 · 09:00'])
-  })
-
-  it('a re-read made for the team settings shows here too (the rows are the host\'s last read)', async () => {
-    useUnattendedStore.getState().setQuotaSupport(A, 'yes')
-    useTeamRosterStore.getState().apply(A, [])
-    mockedGet.mockResolvedValueOnce(page([], { quotas: [quota('p1')] }))
-    open([A])
-    expect(await screen.findByTestId('quota-row')).toHaveTextContent('T-p1')
-    mockedGet.mockResolvedValueOnce(page([], { quotas: [quota('p2')] }))
-    await act(async () => { await readFirstPage(A) })
-    expect(screen.getAllByTestId('quota-row').map((r) => r.getAttribute('data-session'))).toEqual(['p2'])
   })
 
   it('a new connection generation (a reconnect) reads the open panel\'s host again; a host known to be down is not asked', async () => {
     useUnattendedStore.getState().setQuotaSupport(A, 'yes')
     useTeamRosterStore.getState().apply(A, [])
-    mockedGet.mockResolvedValueOnce(page([], { quotas: [quota('p1')] }))
+    mockedGet.mockResolvedValueOnce(page([approved('a1', at(9, 0))]))
     open([A])
-    expect(await screen.findByTestId('quota-row')).toHaveTextContent('T-p1')
+    await waitFor(() => expect(rows()).toEqual(['mlab：sess-a1 · 納入申請 · 09:00']))
     const generation = (status: 'connected' | 'disconnected') => act(() => {
       useHostStore.setState((s) => ({ runtime: { ...s.runtime, [A]: { status } } }))
       useRelayQuotaStore.getState().fence(A) // what unattended-support.ts does on the same change
@@ -632,17 +513,17 @@ describe('UnattendedPanel relay quota', () => {
     generation('disconnected')
     await flush()
     expect(mockedGet).toHaveBeenCalledTimes(1)
-    mockedGet.mockResolvedValueOnce(page([], { quotas: [quota('p2')] }))
+    mockedGet.mockResolvedValueOnce(page([approved('a2', at(9, 30))]))
     generation('connected')
     await flush()
     expect(mockedGet).toHaveBeenCalledTimes(2)
-    expect(screen.getAllByTestId('quota-row').map((r) => r.getAttribute('data-session'))).toEqual(['p2'])
+    expect(rows()).toEqual(['mlab：sess-a2 · 納入申請 · 09:30'])
   })
 
   it('closing the panel unregisters the re-read', async () => {
     useUnattendedStore.getState().setQuotaSupport(A, 'yes')
     useTeamRosterStore.getState().apply(A, [])
-    mockedGet.mockResolvedValue(page([], { quotas: [] }))
+    mockedGet.mockResolvedValue(page([]))
     const view = open([A])
     await flush()
     view.unmount()
@@ -677,15 +558,17 @@ describe('UnattendedPanel layout', () => {
     expect(children[1]).toBe(screen.getByTestId('unattended-since'))
   })
 
-  it('the blocks come in order (quota, held, approved), separated by lines', async () => {
+  it('the only block is the approved list; it draws no quota or held section even when the daemon sends them', async () => {
     useUnattendedStore.getState().setQuotaSupport(A, 'yes')
     useTeamRosterStore.getState().apply(A, [])
     mockedGet.mockResolvedValue(page([approved('a1', at(9, 30))], { quotas: [quota('p1')], held: [approved('h1', at(10, 0), { state: 'open', decided_by: undefined, decided_at: undefined })] }))
     open([A])
-    await waitFor(() => expect(screen.getByTestId('held-section')).toBeInTheDocument())
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    expect(screen.queryByTestId('quota-section')).toBeNull()
+    expect(screen.queryByTestId('held-section')).toBeNull()
     const blocks = Array.from(screen.getByTestId('unattended-panel').querySelector('[aria-busy]')!.children).map((c) => c.getAttribute('data-testid'))
-    expect(blocks).toEqual(['quota-section', 'held-section', 'unattended-approved-section'])
-    expect(screen.getByTestId('quota-section').parentElement!.className).toContain('divide-y')
+    expect(blocks).toEqual(['unattended-approved-section'])
+    expect(screen.getByTestId('unattended-approved-section').parentElement!.className).toContain('divide-y')
   })
 
   it('draws no paused section', async () => {
@@ -708,11 +591,8 @@ describe('UnattendedPanel layout', () => {
 })
 
 // codex attack: the panel's GET is bound to the daemon it was asked of. A host re-pointed while it is out (same id, another
-// endpoint) must not show the old daemon's sessions, quotas or held requests, and its late end must not eat the new GET's.
+// endpoint) must not show the old daemon's sessions, and its late end must not eat the new GET's.
 describe('UnattendedPanel and a re-pointed host', () => {
-  const quota = (id: string, over: Partial<SessionQuota> = {}): SessionQuota => ({
-    session_id: id, root_session_id: `root-${id}`, title: `T-${id}`, address: `mlab/${id}-xx`, is_lead: false, self_left: 1, member_pool_left: 0, rev: 3, ...over,
-  })
   beforeEach(() => {
     useUnattendedStore.getState().reset()
     useTeamRosterStore.getState().reset()
@@ -726,13 +606,12 @@ describe('UnattendedPanel and a re-pointed host', () => {
   it('the old daemon\'s late answer is not shown; the new daemon\'s is, from a fresh read', async () => {
     let old!: (v: UnattendedView) => void
     mockedGet.mockReturnValueOnce(new Promise<UnattendedView>((r) => { old = r }))
-    mockedGet.mockResolvedValueOnce(page([], { quotas: [quota('new', { self_left: 5, rev: 1 })] }))
+    mockedGet.mockResolvedValueOnce(page([approved('new', at(9, 0))]))
     open([A])
     repoint()
-    expect(await screen.findByTestId('quota-row')).toHaveTextContent('T-new')
-    await act(async () => { old(page([], { quotas: [quota('old', { self_left: 9, rev: 99 })] })) }) // late
-    expect(screen.getAllByTestId('quota-row').map((r) => r.getAttribute('data-session'))).toEqual(['new'])
-    expect(useRelayQuotaStore.getState().confirmed[quotaKey(A, 'root-old')]).toBeUndefined()
+    await waitFor(() => expect(rows()).toEqual(['mlab：sess-new · 納入申請 · 09:00']))
+    await act(async () => { old(page([approved('old', at(9, 30))])) }) // late
+    expect(rows()).toEqual(['mlab：sess-new · 納入申請 · 09:00'])
     expect(useRelayQuotaStore.getState().gets).toEqual({})
   })
 
@@ -801,13 +680,13 @@ describe('UnattendedPanel and a re-pointed host', () => {
   })
 
   it('removed host: its rows go and nothing is read', async () => {
-    mockedGet.mockResolvedValue(page([], { quotas: [quota('p1')] }))
+    mockedGet.mockResolvedValue(page([approved('a1', at(9, 0))]))
     open([A])
-    expect(await screen.findByTestId('quota-row')).toBeInTheDocument()
+    await waitFor(() => expect(rows()).toHaveLength(1))
     mockedGet.mockClear()
     act(() => { useHostStore.setState((s) => ({ hosts: { ...s.hosts, [A]: undefined as never }, hostOrder: s.hostOrder.filter((h) => h !== A) })) })
     await flush()
-    expect(screen.queryByTestId('quota-row')).toBeNull()
+    expect(screen.queryByTestId('unattended-row')).toBeNull()
     expect(mockedGet).not.toHaveBeenCalled()
   })
 })
