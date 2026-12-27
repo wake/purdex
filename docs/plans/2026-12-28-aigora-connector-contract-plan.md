@@ -91,6 +91,12 @@ codex 審查 `task-my6a1pa3-cnb9f0` 的十條已併入，對照表在最後。
 
 **T3 能力**：`/api/info` 加 `conversation.backend.v1`，真模組註冊測試。
 
+**實作時定下、和上面寫的不同的地方**（spec §3 已照這裡改）
+- handoff：回 200 就發，不看 `result.State`（`failed`、`queued` 的 200 也發）；409 不發。依據是 `header.backend` 的算法（`internal/convfeed/resolve.go`、`conversation_owner.go` 的 `LiveWorker`）：那一筆沒歸檔、沒結束就算擁有。
+- take-to-terminal：發送點在 `if wasLive { … }` 外面，execution 早就結束的情況也發。
+- 手動 resume：`tmux_session` 不能直接用 hook 給的 tmux 名字（其他三條都是 code），用 `sessionCodeOf` 查成 code，查不到給空字串；除了成功退場，`held_by`（非 Purdex 的持有者握著，不重試）也發一則，因為這時 `header.backend` 已經是 `terminal`，而持有者正是需要知道的那一方。
+- 能力：條件是 `moduleReady("nex")`。core 的測試用假模組驗條件，另在 nex 套件用真的模組（`newMountFixture`）打 `/api/info`。
+
 **PR 層**：`go-pkg ./internal/module/nex/ ./internal/core/ ./cmd/pdx/`（nex 套件 `-race`）、`make lint`。mutation：把鎖拿掉（並行測試要紅）；把 takeback 的發送搬進退場成功的分支（「仍一則」要紅）。
 
 ## PR P3 — 確認（測試為主）

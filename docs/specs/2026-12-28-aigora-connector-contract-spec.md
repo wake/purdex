@@ -79,18 +79,24 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 
 | 發生什麼 | `backend` | `execution_id` | `tmux_session` |
 |---|---|---|---|
-| Hand to nex 成功（`handoff.go`） | `execution` | 新的那個 | 原本的 session |
+| Hand to nex 回 200（`handoff.go`） | `execution` | 新的那個 | 原本的 session |
 | 接回終端機成功（`takeback.go`） | `terminal` | 剛結束的那個 | 接手的 session |
-| take-to-terminal 成功（`take_to_terminal.go`） | `terminal` | 剛結束的那個 | 新開的 session |
-| 手動 `claude --resume` 搶走 worker（`manual_resume.go`） | `terminal` | 被搶的那個 | 可能是空字串（現況就查不到） |
+| take-to-terminal 成功（`take_to_terminal.go`） | `terminal` | 路徑上的那個 | 新開的 session |
+| 手動 `claude --resume` 接走有 worker 的對話（`manual_resume.go`） | `terminal` | 那個 worker | 終端機的 session；查不到時是空字串 |
 
-- 一次切換一則。Hand to nex：新 execution 建立成功之後發。回終端機的三種：終端機那邊 resume 成功之後就發，**不論 worker 退場有沒有成功**（現況這時也是回 200，`internal/module/nex/takeback.go:302`）；resume 之前就失敗的不發。既有的 `nex-worker-exited` 不動（App 在用）。
+`tmux_session` 一律是 session 的 code（`/api/sessions` 用的那個），不是 tmux 的名字。
+
+- 一次切換一則，講的是「這段對話現在歸哪一邊」，和 `GET /api/conversations/claude/{session_id}` 的 `header.backend` 同一個答案（那裡有終端機在跑就是 `terminal`，否則有一筆沒歸檔、沒結束的 execution 擁有它就是 `execution`）。事件不帶 execution 的狀態，要知道就用 `execution_id` 去查。
+- **Hand to nex**：請求回 200 就發，不論新 execution 的狀態是 `running`、`idle`、`queued` 還是 `failed`（這四種那一筆都已經擁有這段對話）；回 409（被引擎拒絕或建立出錯）不發，不論終端機有沒有還原成功。
+- **接回終端機、take-to-terminal**：終端機那邊 resume 成功之後就發，**不論 worker 退場有沒有成功**（現況這時也是回 200，`internal/module/nex/takeback.go`）；take-to-terminal 連那個 execution 早就結束的情況也發。resume 之前就失敗的不發。
+- **手動 resume**：Purdex 看到終端機確實在跑這段對話、並且對它的每個 worker 有了結果時各發一則：worker 成功退場，或 worker 被不是 Purdex 的持有者握著、Purdex 不會去動它（`held_by`）。後一種 worker 還活著，收到的人如果就是持有者，應該停止送出並自己結束它，否則終端機和 worker 會同時寫同一段對話。其他失敗（暫時性的）會重試，重試有結果才發；重試用完仍失敗就不發，這時以 `header.backend` 為準。daemon 來不及處理、改用整批對帳補做的那條路查不到是哪個終端機，`tmux_session` 是空字串。
+- 既有的 `nex-worker-exited` 不動（App 在用）。
 - **只送給帶 `?nex=v1` 的訂閱者**，和 `nex.execution` 走同一條連線（`internal/core/events.go:26`：沒要求這個功能的訂閱者不會收到不認得的 type，iOS 就是這樣）。App 有帶 `nex=v1`，所以 plan 階段要用一個測試確認它對不認得的 type 是忽略，不是就先修。
 
 ### 3.1 先後與交錯
 
 - **`conversation.backend` 彼此之間**在同一條連線上依 `seq` 的順序送達：發送時用一把鎖把「取號」與「送出」包在一起（`BroadcastStrictTo` 自己不保證並行呼叫的順序，`internal/core/events.go:427`）。它和 `nex.execution` 幀之間**沒有**先後保證。帶 `nex=v1` 的訂閱者不會無聲掉幀：緩衝滿了連線會被切斷，連接器重連後照下面「對帳」做。
-- **相對於 execution 的先後**：`backend: execution` 一定在新 execution 建立成功之後才發，收到時 `GET /api/nex/v1/executions/{execution_id}` 查得到；`backend: terminal` 一定在終端機那邊 resume 成功、並且已經叫 worker 退場之後才發。
+- **相對於 execution 的先後**：`backend: execution` 一定在新 execution 建立成功之後才發，收到時 `GET /api/nex/v1/executions/{execution_id}` 查得到；`backend: terminal` 一定在終端機那邊 resume 成功、並且已經叫 worker 退場之後才發（退場不一定成功，見上）。
 - **序號**：每則帶 `epoch`（這次 daemon 啟動的代號）與 `seq`（這種事件在這次啟動內的流水號，只增不減），放在幀上現成的兩個欄位（`HostEvent.Epoch`／`Seq`）。同一個 `epoch` 裡 `seq` 大的比較新；`epoch` 變了就是 daemon 重啟過，照「對帳」做。
 - **和連接器自己的請求交錯**：連接器剛對一個 execution 送出、Purdex 同時把它接手成終端機時，那次送出會被 Nexen 拒絕（execution 已結束，或 lease 已經不是它的）。這時以 `GET /api/conversations/claude/{session_id}` 的 `header.backend` 為準，**不要自己再建一個 execution 去接同一個 session id**：Nexen 不擋兩個 execution 接同一段對話。
 - **對帳**（重連、`epoch` 變了、或上一條發生時）：讀 `header.backend`；是 `execution` 而手上沒有 execution id，就用 `GET /api/nex/v1/executions?session_id=<session_id>` 找還活著的那一筆（Purdex 自己找「這段對話的 worker」就是用這個過濾，`internal/module/nex/owners.go:24`）。事件不補送。
