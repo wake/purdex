@@ -34,7 +34,8 @@ func otherWrites(t *testing.T, s *Store, stop <-chan struct{}) *sync.WaitGroup {
 				if err := s.RecordStartAt(time.Now().Add(time.Duration(w*1000000+i)*time.Millisecond), "v", ""); err != nil {
 					// #4170: the test's own loop takes the write lock again the moment it lets go, so these writers wait in SQLite's busy
 					// handler for as long as the loop runs (measured: not one write of theirs lands before it ends), and a loop of slow
-					// commits outlasts the busy timeout. That is their wait, not a failure of what is tested: they try again.
+					// commits outlasts the busy timeout. That is their wait, not a failure of what is tested: they try again, and at
+					// once, since a writer that only waited held nothing that it could keep from the others.
 					if strings.Contains(err.Error(), "SQLITE_BUSY") {
 						continue
 					}
@@ -44,9 +45,9 @@ func otherWrites(t *testing.T, s *Store, stop <-chan struct{}) *sync.WaitGroup {
 				// Not a loop that never lets go: SQLite's busy handler polls and is not fair, so a writer that comes back at once keeps
 				// the others from the lock. A fixed pause is not enough: it is a share of the cycle that shrinks as the commits get slow,
 				// and on a loaded host (#4170: fsync at 27 ms, not 1.3 ms) 200 microseconds left the lock free under 1% of the time, which
-				// kept RaiseAlert itself waiting past the busy timeout. Resting three times as long as the write took, the three of them
-				// together ask for the lock at most three quarters of the time whatever the disk does, and their writes still come close
-				// enough together to cross a read and a write.
+				// kept RaiseAlert itself waiting past the busy timeout. Resting three times as long as the write took (its wait for the
+				// lock included), each of them holds the lock a quarter of the time at most and the three together three quarters, whatever
+				// the disk does, and their writes still come close enough together to cross a read and a write.
 				select {
 				case <-stop:
 					return
