@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { LinkHoverCard } from './LinkHoverCard'
 import { ConfirmDialog } from './ConfirmDialog'
+import { useUISettingsStore } from '../stores/useUISettingsStore'
 import { hoverLink, leaveLink, getLinkHover, resetLinkHover } from '../lib/terminal-link/link-hover'
 
 const url = 'https://example.com/a/very/long/path?q=1'
@@ -92,6 +93,22 @@ describe('LinkHoverCard', () => {
     expect(screen.queryByTestId('link-hover-card')).not.toBeNull()
     act(() => { fireEvent.mouseLeave(card); vi.advanceTimersByTime(120) })
     expect(screen.queryByTestId('link-hover-card')).toBeNull()
+  })
+
+  // The toggle can go off with the pointer still on a link: another window's sync or a profile pull writes the store.
+  it('turning the preview off cancels a pending card and closes a shown one', () => {
+    useUISettingsStore.setState({ linkHoverPreview: true })
+    render(<LinkHoverCard />)
+    act(() => { hoverLink('o', url, { left: 100, top: 300, bottom: 320 }); vi.advanceTimersByTime(200) })
+    act(() => { useUISettingsStore.setState({ linkHoverPreview: false }); vi.advanceTimersByTime(1000) })
+    expect(screen.queryByTestId('link-hover-card')).toBeNull()
+    act(() => { useUISettingsStore.setState({ linkHoverPreview: true }) })
+    show()
+    expect(screen.queryByTestId('link-hover-card')).not.toBeNull()
+    act(() => { useUISettingsStore.setState({ linkHoverPreview: false }) })
+    expect(getLinkHover()).toBeNull()
+    expect(screen.queryByTestId('link-hover-card')).toBeNull()
+    useUISettingsStore.setState({ linkHoverPreview: true })
   })
 
   it('closes on window blur', () => {
