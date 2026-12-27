@@ -1,5 +1,6 @@
 // spa/src/lib/nex/worker-draft-prune.ts — drops the reply-box draft of a worker its host's list says has ended (#4143), even when no pane held it.
 import { useExecutionListStore } from '../../stores/useExecutionListStore'
+import { executionKey, useExecutionStore } from '../../stores/useExecutionStore'
 import { forgetWorkerDraft, workerDraftKey, workerDraftKeys } from './worker-draft-memory'
 import { workerEndedKind } from './worker-ended'
 
@@ -13,7 +14,11 @@ export function startWorkerDraftPrune(): () => void {
       for (const row of cache.items) {
         const key = workerDraftKey(hostId, row.id)
         // shortcut: a row missing from the list is not dropped (a just-created worker may not be listed yet); archived ones' drafts wait for the 30-day sweep.
-        if (workerEndedKind(row) && held.has(key)) forgetWorkerDraft(key)
+        if (!workerEndedKind(row) || !held.has(key)) continue
+        // A pane's live summary that still says running outranks a list snapshot: that pane drops the draft itself once it sees the end.
+        const live = useExecutionStore.getState().executions[executionKey(hostId, row.id)]?.summary
+        if (live && !workerEndedKind(live)) continue
+        forgetWorkerDraft(key)
       }
     }
   }

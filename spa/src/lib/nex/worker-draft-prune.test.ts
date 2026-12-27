@@ -6,6 +6,8 @@ import { clearAllWorkerDrafts, readWorkerDraft, workerDraftKey, writeWorkerDraft
 import { emptyListCache, type HostListPhase } from './execution-list-effects'
 import type { ExecutionSummary } from './types'
 import { useExecutionListStore } from '../../stores/useExecutionListStore'
+import { executionKey, useExecutionStore } from '../../stores/useExecutionStore'
+import { defaultExecutionState } from './event-reducer'
 
 const row = (id: string, over: Partial<ExecutionSummary> = {}): ExecutionSummary =>
   ({ id, state: 'running', provider: 'claude', principal_id: 'p', cwd: '/w', mount_kind: 'dev', brief: '',
@@ -20,7 +22,7 @@ const seed = (h: string, e: string) => writeWorkerDraft(workerDraftKey(h, e), 't
 let stop: (() => void) | null = null
 const start = () => { stop = startWorkerDraftPrune() }
 
-beforeEach(() => { clearAllWorkerDrafts(); useExecutionListStore.setState({ byHost: {} }) })
+beforeEach(() => { clearAllWorkerDrafts(); useExecutionListStore.setState({ byHost: {} }); useExecutionStore.setState({ executions: {} }) })
 afterEach(() => { stop?.(); stop = null })
 
 describe('startWorkerDraftPrune', () => {
@@ -88,5 +90,15 @@ describe('startWorkerDraftPrune', () => {
     seed('h1', 'a'); start()
     setList('h1', [row('a', { state: 'terminated' })], 'error')
     expect(draft('h1', 'a')).toBe('text')
+  })
+
+  it('11: a pane whose live summary still says running keeps the draft; once it ends too, the list drops it', () => {
+    seed('h1', 'a'); start()
+    useExecutionStore.setState({ executions: { [executionKey('h1', 'a')]: { ...defaultExecutionState(), summary: row('a') } } })
+    setList('h1', [row('a', { state: 'terminated' })])
+    expect(draft('h1', 'a')).toBe('text')
+    useExecutionStore.setState({ executions: { [executionKey('h1', 'a')]: { ...defaultExecutionState(), summary: row('a', { state: 'terminated' }) } } })
+    setList('h1', [row('a', { state: 'terminated', updated_at: 6 })])
+    expect(draft('h1', 'a')).toBeUndefined()
   })
 })
