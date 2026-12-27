@@ -17,7 +17,8 @@
 
 | PR | 範圍 | 內容 |
 |---|---|---|
-| PR1 | `spa/` | xterm `ILink` 補 `hover`／`leave`，經 registry 轉給停留處理（`lib/terminal-link/link-hover.ts`）。新增卡片元件，這一張只顯示完整網址。加設定開關。處理 xterm 殘留 hover 的邊角情況：捲動、resize、分頁切走、那一行被重畫、視窗失焦。 |
+| PR1 | `spa/` | xterm `ILink` 補 `hover`／`leave`，經 registry 轉給停留處理（`lib/terminal-link/link-hover.ts`）。新增卡片元件，這一張只顯示完整網址。開關不在這一張（見 PR1b），預覽一律開著。處理 xterm 殘留 hover 的邊角情況：捲動、resize、分頁切走、那一行被重畫、視窗失焦。 |
+| PR1b | `spa/` | 設定開關：`useUISettingsStore.linkHoverPreview`（預設 true）。照 `lib/profile/projections.ts:27` 的規則列進 profile 同步並把 settings 的 ordinal 往上加，連帶改 snapshot 與守門測試。在 `LinkDetectionSection` 加開關，語系檔加 en 與 zh-TW。registry 在開關關閉時不轉。一定要在 PR3 之前合併，而且跟 PR1 同一版出版。 |
 | PR2 | `electron/` 主行程、preload、`spa/src/types/electron.d.ts` | `link-preview` 抓取，以及它的 IPC。安全條件見 brief，逐條對到 file:line。沒有 UI。 |
 | PR3 | `spa/`，加上 PR2 的 IPC 擴充 | 卡片顯示標題、描述、站名、縮圖、favicon。`RoomProse` 的 `<a>`（`RoomProse.tsx:23-29`，已經走 `openLinkByClick`）共用同一張卡片。縮圖與 favicon 由主行程經同一套防護抓取，轉成 data URL 給 renderer。若超過尺寸，就拆出第四張。 |
 

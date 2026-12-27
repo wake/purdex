@@ -114,3 +114,7 @@ spec：`docs/specs/2026-12-27-link-hover-preview-spec.md`。只動 `spa/`。
   - 同一個 url 重新計時，tmux 那條會紅；
   - row 不減 `viewportY`，anchor 那條會紅；
   - 拿掉 `buttons` 判斷，拖曳那條會紅。
+
+## 實作時的變更
+
+設定開關、`useUISettingsStore`、profile 同步、語系檔都移到 PR1b（`502ee1053`）。理由是開關要照同區的連結偵測開關一起同步，會連帶改到 ordinal、snapshot 和守門測試，PR1 會超過 20 檔。所以 PR1 不動語系檔，PR 層跑 spa-related，不必跑 spa-full。
