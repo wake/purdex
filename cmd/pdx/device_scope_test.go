@@ -71,7 +71,6 @@ func TestDeviceAllowed_ExactSet(t *testing.T) {
 		"GET /api/sessions/{code}/launch-plan", "POST /api/sessions/{code}/launch", // the no-agent launch panel
 		"GET /api/conversations/{provider}/{session_id}", "GET /api/conversations/{provider}/{session_id}/subagents/{agent_id}",
 		"GET /api/team/approvals/{id}", "GET /api/team/adoptions/{id}", "POST /api/team/approvals/{id}/decide", "GET /api/team/approvals/{id}/lead-names", "GET /api/team/unattended", "PUT /api/team/unattended", "PUT /api/team/relay-quota", "PUT /api/team/max-members", "POST /api/relay/self",
-		"GET /api/team/paused", "POST /api/team/paused/{session_id}/release", // the unattended quota pause: the 被擋下 list and 解除
 		"GET /api/nex/v1/executions", "/api/nex/",
 		"POST /api/push/devices", "GET /api/push/devices", "DELETE /api/push/devices/{device_id}",
 		"GET /api/profiles", "GET /api/profiles/{id}", "GET /api/profiles/{id}/sections/{section}", "PUT /api/profiles/{id}/sections/{section}",
@@ -128,6 +127,7 @@ func TestDeviceScope_RealDaemonRoutes(t *testing.T) {
 		{"POST", "/api/team/relay-quota"}, {"POST", "/api/team/max-members"}, {"GET", "/api/team/relay-quota"},
 		{"PUT", "/api/push/presence"},
 		{"GET", "/api/team/paused/x/release"}, {"DELETE", "/api/team/paused/x"}, {"POST", "/api/team/paused"},
+		{"GET", "/api/team/paused"}, {"POST", "/api/team/paused/x/release"}, // the unattended quota pause is gone: no phone route for it
 		{"POST", "/api/devices"}, {"GET", "/api/devices"}, {"DELETE", "/api/devices/d_aaaaaaaaaaaa"},
 		{"PUT", "/api/notify/group-labels"}, // the groups the App writes back are written with the admin token (notify.group_labels.v1), never a phone's
 		{"GET", "/api/fs/read"}, {"POST", "/api/fs/watch"}, {"POST", "/api/fs/tree/list"}, {"POST", "/api/fs/tree/create"}, {"POST", "/api/fs/tree/rename"}, {"POST", "/api/fs/tree/delete"}, {"POST", "/api/host-transfer/redeem"}, {"GET", "/api/nothing-here"},
@@ -153,7 +153,6 @@ func TestDeviceScope_RealDaemonRoutes(t *testing.T) {
 		{"GET", "/api/push/devices"}, {"GET", "/api/profiles"}, {"GET", "/api/profiles/p_0123456789ab"}, {"PUT", "/api/devices/self"},
 		{"GET", "/api/conversations/claude/sid"}, {"POST", "/api/ws-ticket"},
 		{"POST", "/api/agent/upload"},
-		{"GET", "/api/team/paused"}, {"POST", "/api/team/paused/x/release"},
 		{"GET", "/api/dialogue/x/recaps"}, {"GET", "/api/dialogue/x/turn-summaries"}, {"POST", "/api/dialogue/x/recap"},
 	} {
 		assert.False(t, forbidden(callWith(t, c, r.method, r.path, tok, nil)), "%s %s", r.method, r.path)

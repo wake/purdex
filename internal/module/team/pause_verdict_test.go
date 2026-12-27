@@ -8,7 +8,6 @@ import (
 	"sync"
 	"testing"
 
-	peersmod "github.com/wake/purdex/internal/module/peers"
 	"github.com/wake/purdex/internal/team"
 )
 
@@ -218,31 +217,6 @@ func TestPauseVerdict_NeverLeavesAnOrphanBounce(t *testing.T) {
 		if orphans != 0 {
 			t.Fatalf("round %d: %d bounce rows with no pause row", r, orphans)
 		}
-	}
-}
-
-// The module registers itself as peers' gate: what peers asks through the registry reaches the store.
-func TestPauseGate_IsRegisteredForPeers(t *testing.T) {
-	f := newFixture(t)
-	svc, ok := f.core.Registry.Get(peersmod.PauseGateKey)
-	if !ok {
-		t.Fatal("the team module did not register the pause gate")
-	}
-	gate, ok := svc.(peersmod.PauseGate)
-	if !ok {
-		t.Fatalf("the registered service is %T, not a PauseGate", svc)
-	}
-	if paused, _, err := gate.PauseVerdict("sid-1", "air/foo", "hi", 1); err != nil || paused {
-		t.Fatalf("not paused: %v %v", paused, err)
-	}
-	if _, err := f.m.store.AddPause(pauseRow("sid-1", team.PauseCauseQuota, team.PauseRoleSolo, 10)); err != nil {
-		t.Fatal(err)
-	}
-	if paused, _, err := gate.PauseVerdict("sid-1", "air/foo", "hi", 2); err != nil || !paused {
-		t.Fatalf("paused: %v %v", paused, err)
-	}
-	if rows := bounceRows(t, f.m.store, "sid-1"); len(rows) != 1 {
-		t.Fatalf("bounce rows = %+v", rows)
 	}
 }
 
