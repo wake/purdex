@@ -1,7 +1,8 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { Terminal } from '@xterm/xterm'
 import { createRegistry } from './registry'
 import { createXtermLinkProvider } from './xterm-provider'
+import { getLinkHover, resetLinkHover } from './link-hover'
 
 function makeTerm(
   lineText: string,
@@ -125,5 +126,96 @@ describe('createXtermLinkProvider', () => {
       start: { x: 7, y: 1 },
       end:   { x: 15, y: 1 },
     })
+  })
+})
+
+describe('createXtermLinkProvider hover', () => {
+  const rect = (o: Partial<DOMRect> = {}) => ({ left: 100, top: 50, width: 800, height: 480, ...o }) as DOMRect
+
+  function setup(opts: { type?: string; viewportY?: number; rect?: DOMRect | null; startY?: number; owner?: string } = {}) {
+    const registry = createRegistry()
+    registry.registerMatcher({
+      id: 'm', type: opts.type ?? 'url',
+      provide: () => [{ text: 'https://e.com', range: { startCol: 4, endCol: 17 } }],
+    })
+    const base = makeTerm('    https://e.com')
+    const term = Object.assign(base, {
+      cols: 80, rows: 24,
+      element: { querySelector: () => (opts.rect === null ? null : { getBoundingClientRect: () => opts.rect ?? rect() }) },
+    })
+    ;(term.buffer.active as unknown as { viewportY: number }).viewportY = opts.viewportY ?? 0
+    const line = term.buffer.active.getLine(0)
+    term.buffer.active.getLine = () => line
+    const provider = createXtermLinkProvider(registry, () => ({}), term, opts.owner ? { owner: opts.owner } : undefined)
+    const cb = vi.fn()
+    provider.provideLinks(opts.startY ?? 1, cb)
+    return { link: cb.mock.calls[0][0][0] as import('@xterm/xterm').ILink, registry }
+  }
+  const ev = (buttons = 0) => ({ buttons }) as MouseEvent
+
+  beforeEach(() => { vi.useFakeTimers(); resetLinkHover() })
+  afterEach(() => { resetLinkHover(); vi.useRealTimers() })
+
+  it('hover shows the card at 500ms with the computed anchor; leave closes it', () => {
+    const { link } = setup()
+    link.hover?.(ev(), 'https://e.com')
+    vi.advanceTimersByTime(500)
+    // cellW = 800/80 = 10, cellH = 480/24 = 20; x=5 -> left 100+4*10, row 0
+    expect(getLinkHover()).toEqual({ url: 'https://e.com', anchor: { left: 140, top: 50, bottom: 70 } })
+    link.leave?.(ev(), 'https://e.com')
+    vi.advanceTimersByTime(120)
+    expect(getLinkHover()).toBeNull()
+  })
+
+  it('does not forward non-url tokens', () => {
+    setup({ type: 'file-path' }).link.hover?.(ev(), 'x')
+    vi.advanceTimersByTime(1000)
+    expect(getLinkHover()).toBeNull()
+  })
+
+  it('ignores hover while a mouse button is held (dragging)', () => {
+    setup().link.hover?.(ev(1), 'x')
+    vi.advanceTimersByTime(1000)
+    expect(getLinkHover()).toBeNull()
+  })
+
+  it('uses viewportY to find the row', () => {
+    const { link } = setup({ viewportY: 10, startY: 13 })
+    link.hover?.(ev(), 'x')
+    vi.advanceTimersByTime(500)
+    // row = 13 - 10 - 1 = 2
+    expect(getLinkHover()?.anchor).toEqual({ left: 140, top: 90, bottom: 110 })
+  })
+
+  it('handles fractional cell sizes', () => {
+    const { link } = setup({ rect: rect({ width: 805, height: 485 }) })
+    link.hover?.(ev(), 'x')
+    vi.advanceTimersByTime(500)
+    expect(getLinkHover()?.anchor.left).toBeCloseTo(100 + 4 * (805 / 80))
+    expect(getLinkHover()?.anchor.bottom).toBeCloseTo(50 + 485 / 24)
+  })
+
+  it('ignores a link scrolled out of the viewport', () => {
+    setup({ viewportY: 5, startY: 3 }).link.hover?.(ev(), 'x')
+    setup({ viewportY: 0, startY: 25 }).link.hover?.(ev(), 'x')
+    vi.advanceTimersByTime(1000)
+    expect(getLinkHover()).toBeNull()
+  })
+
+  it('ignores hover when the screen is missing or zero-sized', () => {
+    setup({ rect: null }).link.hover?.(ev(), 'x')
+    setup({ rect: rect({ width: 0, height: 0 }) }).link.hover?.(ev(), 'x')
+    vi.advanceTimersByTime(1000)
+    expect(getLinkHover()).toBeNull()
+  })
+
+  it('two terminals have separate owners: B leave does not close A', () => {
+    const a = setup({ owner: 'A' })
+    const b = setup({ owner: 'B' })
+    a.link.hover?.(ev(), 'x')
+    vi.advanceTimersByTime(500)
+    b.link.leave?.(ev(), 'x')
+    vi.advanceTimersByTime(1000)
+    expect(getLinkHover()).not.toBeNull()
   })
 })

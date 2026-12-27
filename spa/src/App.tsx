@@ -50,6 +50,7 @@ import { ThemeInjector } from './components/ThemeInjector'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import type { Tab } from './types/tab'
 import { GlobalUndoToast } from './components/GlobalUndoToast'
+import { LinkHoverCard } from './components/LinkHoverCard'
 
 // Prefetch default icon weight so WorkspaceIcon renders instantly
 prefetchWeight('bold').catch(() => {})
@@ -320,6 +321,7 @@ export default function App() {
         </div>
       </div>
       <GlobalUndoToast />
+      <LinkHoverCard />
       </TeamDisplayProvider>
     </Router>
     </ErrorBoundary>

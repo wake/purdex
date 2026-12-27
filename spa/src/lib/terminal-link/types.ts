@@ -1,3 +1,5 @@
+import type { LinkAnchor } from './link-hover'
+
 /**
  * Link range within a terminal buffer line.
  *
@@ -63,5 +65,8 @@ export interface TerminalLinkRegistry {
   registerOpener(o: LinkOpener): () => void
   getMatchers(): readonly LinkMatcher[]
   dispatch(token: LinkToken, ctx: LinkContext, event: MouseEvent): boolean
+  /** Hover preview: only `url` tokens, and only while the setting is on. `owner` is the terminal that reports it. */
+  hover(owner: string, token: LinkToken, anchor: LinkAnchor): void
+  leave(owner: string): void
   clear(): void
 }
