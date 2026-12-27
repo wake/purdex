@@ -72,6 +72,7 @@ export function sniffImage(bytes: Uint8Array): SniffedImage | null {
   return { mime, width, height }
 }
 
-export function toDataUrl(bytes: Uint8Array, mime: string): string {
+/** `mime` is what sniffImage read from the bytes, never a response's Content-Type. */
+export function toDataUrl(bytes: Uint8Array, mime: ImageMime): string {
   return `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`
 }

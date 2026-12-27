@@ -9,6 +9,8 @@ interface ElectronLinkPreview {
   title?: string
   description?: string
   siteName?: string
+  image?: string // data: URL (png/jpeg/gif/webp); the SPA cache drops anything else
+  favicon?: string
 }
 
 interface ElectronBounds {

@@ -162,6 +162,55 @@ describe('preview-cache', () => {
     expect(await p1).toEqual({ title: 'new' })
     expect(peekLinkPreview(u(1))).toEqual({ title: 'new' })
   })
+  describe('image and favicon data URLs', () => {
+    const b64 = (n: number) => 'A'.repeat(n)
+    const png = (n = 8) => `data:image/png;base64,${b64(n)}`
+    const load = async (raw: unknown) => { bridge.mockResolvedValueOnce(raw); return loadLinkPreview(u(Math.random() * 1e9 | 0)) }
+    it('keeps a valid image and favicon', async () => {
+      const r = await load({ title: 't', image: png(), favicon: 'data:image/gif;base64,AAA=' })
+      expect(r).toEqual({ title: 't', image: png(), favicon: 'data:image/gif;base64,AAA=' })
+    })
+    it.each([
+      ['remote url', 'https://evil.com/a.png'],
+      ['svg', 'data:image/svg+xml;base64,AAAA'],
+      ['too much padding', 'data:image/png;base64,A==='],
+      ['length not multiple of 4', 'data:image/png;base64,AAAAA'],
+      ['empty base64', 'data:image/png;base64,'],
+      ['not a string', 5],
+    ])('drops only the field: %s', async (_n, bad) => {
+      expect(await load({ title: 't', image: bad, favicon: bad })).toEqual({ title: 't' })
+    })
+    it('enforces the length caps per field', async () => {
+      expect((await load({ title: 't', image: png(699_976) }))?.image).toBeDefined()
+      expect((await load({ title: 't', image: png(700_000) }))?.image).toBeUndefined()
+      expect((await load({ title: 't', favicon: png(43_976) }))?.favicon).toBeDefined()
+      expect((await load({ title: 't', favicon: png(44_000) }))?.favicon).toBeUndefined()
+    })
+    it('evicts the oldest past 16 MB', async () => {
+      const big = png(696_000) // ~0.7 MB each, 25 of them > 16 MB
+      for (let n = 1; n <= 25; n++) { bridge.mockResolvedValueOnce({ title: 't', image: big }); await loadLinkPreview(u(n)) }
+      expect(peekLinkPreview(u(1))).toBeUndefined()
+      expect(peekLinkPreview(u(25))).toBeDefined()
+      expect(peekLinkPreview(u(2))).toBeDefined() // only as many as needed are evicted
+    })
+    it('keeps the total right after overwrite, expiry and reset', async () => {
+      const big = png(696_000)
+      const fill = async (from: number, to: number) => { for (let n = from; n <= to; n++) { bridge.mockResolvedValueOnce({ title: 't', image: big }); await loadLinkPreview(u(n)) } }
+      await fill(1, 20) // ~14 MB
+      vi.setSystemTime(1_000_000 + 10 * MIN)
+      for (let n = 1; n <= 20; n++) peekLinkPreview(u(n)) // expiry drops each
+      await fill(101, 120) // if expiry leaked, these would evict early ones
+      expect(peekLinkPreview(u(101))).toBeDefined()
+      await fill(101, 120) // overwrite same keys needs a miss: expire first
+      vi.setSystemTime(1_000_000 + 25 * MIN)
+      await fill(101, 120)
+      await fill(101, 120)
+      expect(peekLinkPreview(u(101))).toBeDefined()
+      resetLinkPreviewCache()
+      await fill(201, 220)
+      expect(peekLinkPreview(u(201))).toBeDefined()
+    })
+  })
   it('does not touch localStorage', async () => {
     const spy = vi.spyOn(Storage.prototype, 'setItem')
     await loadLinkPreview(u(1))
