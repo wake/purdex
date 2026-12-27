@@ -145,20 +145,15 @@ func TestRelayCmd_RefusalsExit13CodeLast(t *testing.T) {
 	}
 }
 
-// The lead's relay of a member the pool could not pay for while unattended (UP-2b): exit 13, the code is the last stderr token,
-// stdout has no op, and --wait does not poll. Mutation gate: leave member_paused_no_quota out of relayRefusalCodes → exit 1 (red).
-func TestRelayCmd_MemberPausedNoQuotaExit13NoOpNoPoll(t *testing.T) {
-	for _, args := range [][]string{{"_mem001"}, {"_mem001", "--wait", "1m"}} {
+// The two pause codes are gone from the refusal table: the daemon no longer answers them, so a 409 that still carried one would be
+// an unknown error (exit 1), not a refusal (exit 13). Written before the rows were deleted: red first.
+func TestRelayCmd_RetiredPauseCodesAreNotRefusals(t *testing.T) {
+	for _, code := range []string{"paused_no_quota", "member_paused_no_quota"} {
 		d := &fakeMemberRelayDaemon{create: func(int) (int, any) {
-			return 409, team.APIError{Error: team.ErrMemberPausedNoQuota, Detail: "worker（_mem001）接力額度用完，已暫停"}
-		}, polls: []team.RelayOp{{ID: "op-x", State: team.RelayRequested}}}
-		c, out, errs := driveMemberRelay(t, d, "/tmp/x.sock", args...)
-		toks := strings.Fields(errs)
-		if c != ExitRefused || len(toks) == 0 || toks[len(toks)-1] != team.ErrMemberPausedNoQuota {
-			t.Errorf("%v: exit %d err=%q", args, c, errs)
-		}
-		if out != "" || d.pollN != 0 {
-			t.Errorf("%v: stdout %q, %d polls, want none", args, out, d.pollN)
+			return 409, team.APIError{Error: code, Detail: "d"}
+		}}
+		if c, _, errs := driveMemberRelay(t, d, "/tmp/x.sock", "_mem001"); c == ExitRefused {
+			t.Errorf("%s: exit %d err=%q, want not a refusal", code, c, errs)
 		}
 	}
 }

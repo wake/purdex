@@ -542,7 +542,7 @@ func (m *Module) handleSend(w http.ResponseWriter, r *http.Request) {
 	// line earlier turns a not_deliverable refusal into a nil dereference.
 	// origin.Agent needs no such guard — findOrigin only ever returns a row
 	// whose Agent is non-nil and of type "cc" (send.go, findOrigin).
-	if isLocal && !isFlow(r.Context()) && !isSelfNotice(r.Context()) && // the pause's flow notices are sent from the session's own inbox: the daemon has no other
+	if isLocal && !isSelfNotice(r.Context()) &&
 		origin.Agent.SessionID == target.Agent.SessionID &&
 		origin.Agent.PID == target.Agent.PID &&
 		origin.Agent.ProcStart == target.Agent.ProcStart {
@@ -606,23 +606,6 @@ func (m *Module) handleSend(w http.ResponseWriter, r *http.Request) {
 	// object here on purpose — two concrete transports read more plainly than
 	// one interface with two implementations.
 	if isLocal {
-		// A paused session takes no message (unattended quota pause spec §3.2): the verdict is asked once, here, before the
-		// frame; the refusal is recorded on the audit row like any other. SendFlow alone skips it (the context key is
-		// unexported, an HTTP request cannot carry it).
-		if !isFlow(r.Context()) {
-			paused, detail, perr := m.paused(to.AgentSessionID, origin.Address, req.Text)
-			switch {
-			case perr != nil:
-				m.setResult(id, "", ipeers.ErrNotReady, pauseUnavailableDetail)
-				writeWireError(w, http.StatusServiceUnavailable, ipeers.APIError{Error: ipeers.ErrNotReady, Detail: pauseUnavailableDetail})
-				return
-			case paused:
-				m.setResult(id, "", ipeers.ErrSessionPaused, detail)
-				m.logf("peers: send %s to %q refused (%s)", msgID, targetAlias, ipeers.ErrSessionPaused)
-				writeWireError(w, http.StatusConflict, ipeers.APIError{Error: ipeers.ErrSessionPaused, Detail: detail})
-				return
-			}
-		}
 		replyInbox, fromName := req.OriginInbox, origin.Address
 		if isSelfNotice(r.Context()) {
 			// a notice the daemon speaks in the session's own voice must not offer a way to answer it: a native reply goes to the frame's

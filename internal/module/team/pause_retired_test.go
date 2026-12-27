@@ -32,7 +32,7 @@ func TestPauseRetired_TheRoutesAreGone(t *testing.T) {
 // The module no longer registers a gate for peers, so a leftover pause row cannot hold a message (peers answers "not paused" with no gate).
 func TestPauseRetired_NoGateIsRegisteredForPeers(t *testing.T) {
 	f := newFixture(t)
-	if svc, ok := f.core.Registry.Get(peersmod.PauseGateKey); ok {
+	if svc, ok := f.core.Registry.Get("peers.pause-gate"); ok { // the key the peers module no longer defines
 		t.Fatalf("the team module registered a pause gate: %T", svc)
 	}
 }
