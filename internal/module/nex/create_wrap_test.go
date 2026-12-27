@@ -18,10 +18,11 @@ type createProbe struct {
 	called bool
 	body   []byte
 	cl     int64
+	path   string
 }
 
 func (p *createProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	p.called, p.cl = true, r.ContentLength
+	p.called, p.cl, p.path = true, r.ContentLength, r.URL.Path
 	p.body, _ = io.ReadAll(r.Body)
 	w.WriteHeader(http.StatusAccepted)
 }
@@ -245,4 +246,26 @@ func TestCreateWrap_ReadsTheBodyAsTheEngineDoes(t *testing.T) {
 			t.Fatalf("called=%v len=%d lookups=%d", probe.called, len(probe.body), env.terminals.Calls())
 		}
 	})
+}
+
+// The guard only counts where RegisterRoutes mounts it: in front of the engine's own POST, prefix stripped.
+func TestCreateWrap_IsMountedInFrontOfTheEngine(t *testing.T) {
+	env := newTakebackEnv(t)
+	probe := &createProbe{}
+	env.m.sys.handler = probe
+	mux := http.NewServeMux()
+	env.m.RegisterRoutes(mux)
+	post := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, RoutePrefix+"/v1/executions", bytes.NewReader(createBody(tS))))
+		return rec
+	}
+	if rec := post(); rec.Code != http.StatusAccepted || probe.path != "/v1/executions" {
+		t.Fatalf("free session: code=%d engine saw path %q", rec.Code, probe.path)
+	}
+	probe.called = false
+	terminalOwns(env)
+	if rec := post(); rec.Code != http.StatusConflict || probe.called {
+		t.Fatalf("owned session: code=%d engine called=%v", rec.Code, probe.called)
+	}
 }
