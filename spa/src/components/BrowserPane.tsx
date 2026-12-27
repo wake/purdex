@@ -6,6 +6,7 @@ import { useBrowserViewResize } from '../hooks/useBrowserViewResize'
 import { useI18nStore } from '../stores/useI18nStore'
 import { useTabStore } from '../stores/useTabStore'
 import { findPane } from '../lib/pane-tree'
+import { appLinkDeps } from '../lib/link-open'
 
 interface BrowserPaneProps {
   paneId: string
@@ -53,7 +54,7 @@ export function BrowserPane({ paneId, url }: BrowserPaneProps) {
     (newUrl: string) => window.electronAPI?.navigateBrowserView?.(paneId, newUrl),
     [paneId],
   )
-  const handleOpenExternal = useCallback(() => window.open(currentUrl, '_blank'), [currentUrl])
+  const handleOpenExternal = useCallback(() => appLinkDeps.openExternal(currentUrl), [currentUrl])
   const handleCopyUrl = useCallback(() => { navigator.clipboard.writeText(currentUrl) }, [currentUrl])
   const handlePopOut = useCallback(
     () => window.electronAPI?.browserViewOpenMiniWindow?.(currentUrl),

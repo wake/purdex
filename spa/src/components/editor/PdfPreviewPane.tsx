@@ -12,9 +12,12 @@ export function PdfPreviewPane({ pane }: PaneRendererProps) {
 }
 
 function PdfPreviewPaneInner({ source, filePath }: { source: FileSource; filePath: string }) {
-  const [objectUrl, setObjectUrl] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const backend = getFsBackend(source)
+  // Keyed by the file and backend it was read from, so while another one loads the old PDF (or its error) is not shown under the new name.
+  const [loaded, setLoaded] = useState<{ backend: unknown; filePath: string; url?: string; error?: string } | null>(null)
+  const current = loaded?.filePath === filePath && loaded.backend === backend ? loaded : null
+  const objectUrl = current?.url ?? null
+  const error = current?.error ?? null
 
   useEffect(() => {
     if (!backend) return
@@ -26,13 +29,14 @@ function PdfPreviewPaneInner({ source, filePath }: { source: FileSource; filePat
       .then((data) => {
         if (stale) return
         url = URL.createObjectURL(new Blob([new Uint8Array(data)], { type: 'application/pdf' }))
-        setObjectUrl(url)
+        setLoaded({ backend, filePath, url })
       })
       .catch((err: Error) => {
-        if (!stale) setError(err.message)
+        if (!stale) setLoaded({ backend, filePath, error: err.message })
       })
 
-    return () => { stale = true; if (url) URL.revokeObjectURL(url) }
+    // Clearing on cleanup too: switching away and straight back must not reuse the URL just revoked (or an old error).
+    return () => { stale = true; if (url) URL.revokeObjectURL(url); setLoaded(null) }
   }, [backend, filePath])
 
   if (!backend) return <div className="flex-1 flex items-center justify-center text-red-400 text-xs">No FS backend</div>
@@ -48,7 +52,7 @@ function PdfPreviewPaneInner({ source, filePath }: { source: FileSource; filePat
         {fileName}
       </div>
       <div className="flex-1 min-h-0 bg-surface-primary">
-        <iframe src={objectUrl} title={fileName} sandbox="" className="w-full h-full border-0" />
+        <embed type="application/pdf" src={objectUrl} title={fileName} className="w-full h-full border-0" />
       </div>
     </div>
   )
