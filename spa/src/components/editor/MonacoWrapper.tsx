@@ -110,6 +110,15 @@ export function MonacoWrapper({ content, language, modelId, isActive, isFocusTar
     if (monacoRef.current) syncModelAt(monacoRef.current, path, contentRef.current)
   }, [path])
 
+  // The wrapper swaps text in with executeEdits, which keeps the model's EOL; only setValue re-detects it. Content that arrives from outside
+  // (reload, draft restore) with another EOL would leave the model on the old one and the next keystroke would write it back. Layout effect: runs
+  // before the wrapper's passive value effect, which then finds nothing to replace. Costs the undo history, only when the EOL kind changed.
+  useLayoutEffect(() => {
+    if (mixedEol || !content.includes('\n')) return
+    const model = loadedMonaco?.editor.getModel(loadedMonaco.Uri.parse(path))
+    if (model && model.getEOL() !== (content.includes('\r\n') ? '\r\n' : '\n')) model.setValue(content)
+  }, [content, path, mixedEol])
+
   const handleBeforeMount: BeforeMount = useCallback((monaco) => {
     monacoRef.current = monaco
     loadedMonaco = monaco
