@@ -94,7 +94,6 @@ func TestPersonRelay_AnOpenCardIsApprovedByThePerson(t *testing.T) {
 
 // Mutation gate: send a person begin through the unattended branch → quota is spent / the session is paused (red).
 func TestPersonRelay_UnattendedWithNoQuotaStillApprovedAndSpendsNothing(t *testing.T) {
-	enablePauseEntry(t)
 	f := newFixture(t)
 	f.quotaWorld()
 	f.setQuota("sid-1", 0)

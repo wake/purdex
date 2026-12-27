@@ -43,9 +43,6 @@ type Store struct {
 	handoffClaims sync.Map
 	// localHostID is this daemon's host id (set at Init): the sweepers look at the rows that live on it.
 	localHostID string
-	// afterPauseLock, when set, runs in CreateSelfRelayOrPause right after the writer lock is taken (test seam: a quota PUT
-	// started there must wait for the begin). nil in production.
-	afterPauseLock func()
 	// leadNotice queues team.lead_paused / team.lead_resumed for a lead's remote members in the pause / resume transaction (set by the
 	// module at Init); nil in a bare store. afterLeadNotice, when set, fails right after (test seam: the one-transaction rule).
 	leadNotice      LeadNoticer

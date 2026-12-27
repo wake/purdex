@@ -35,6 +35,17 @@ func (f *fixture) outbox() []outboxRow {
 	return out
 }
 
+func (f *fixture) outboxOf(sid string) []outboxRow {
+	f.t.Helper()
+	var out []outboxRow
+	for _, r := range f.outbox() {
+		if r.Session == sid {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // pausesBySession lists the pause rows, one entry per (session, cause).
 func (f *fixture) pauses() map[string]PauseRow {
 	f.t.Helper()
@@ -49,19 +60,9 @@ func (f *fixture) pauses() map[string]PauseRow {
 	return out
 }
 
-// enablePauseEntry opens the release gate (pauseEntryEnabled) for one test.
-func enablePauseEntry(t *testing.T) {
-	t.Helper()
-	pauseEntryOn = true
-	t.Cleanup(func() { pauseEntryOn = pauseEntryEnabled })
-}
-
-// disablePauseEntry closes the release gate (pauseEntryEnabled) for one test: the behaviour before the pause was released.
-func disablePauseEntry(t *testing.T) {
-	t.Helper()
-	pauseEntryOn = false
-	t.Cleanup(func() { pauseEntryOn = pauseEntryEnabled })
-}
+// disablePauseEntry does nothing now: the pause is gone, so there is no gate to close. The four quota test files still call it; it goes
+// with them in phase 7.
+func disablePauseEntry(t *testing.T) { t.Helper() }
 
 // quotaWorld: the host is unattended, the relay-quota rule is on.
 func (f *fixture) quotaWorld() {
@@ -135,13 +136,6 @@ func (f *fixture) tokens() []string {
 		out = append(out, s)
 	}
 	return out
-}
-
-func (f *fixture) beginWith(sid, token string) (int, []byte) {
-	f.t.Helper()
-	r := beginReq(sid)
-	r.ReaskID = token
-	return f.do(http.MethodPost, "/api/relay/begin", r)
 }
 
 // finalCard opens a self-relay card of sid at pct (from the old unanswered-pause tests; boot_retired_test and relay_half_test still use it).
