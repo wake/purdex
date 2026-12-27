@@ -1,7 +1,7 @@
 // spa/src/components/team/TeamSettingsBlock.cap.test.tsx — 「成員上限」 in the team settings block (journal v5 §3.9, name pool v2 §9.5): the cap stepper
 // moved here from the unattended panel (`PUT /api/team/max-members`) with its rules and texts unchanged — − stops at the
 // members in use (and never below 1), + at 8 (9 against a host with team.max_members.v2), one request per team at a time, no optimistic number. These are the
-// unattended panel's cap tests (UnattendedQuotaSection.test.tsx / .input.test.tsx), moved with it. Real stores; only the
+// unattended panel's cap tests (since removed), moved with it. Real stores; only the
 // write is mocked.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
