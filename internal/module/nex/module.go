@@ -431,6 +431,7 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	// wins for the list while GET /v1/executions/{id}, the delegate POST
 	// and every other route still reach the engine directly.
 	mux.Handle("GET "+RoutePrefix+"/v1/executions", m.handleListExecutions(m.sys.handler))
+	mux.Handle("POST "+RoutePrefix+"/v1/executions", http.StripPrefix(RoutePrefix, m.handleCreateExecution(recoverer(m.logf, m.sys.handler))))
 }
 
 // unavailableHandler answers every request under RoutePrefix with the same

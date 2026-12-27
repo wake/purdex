@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.0.0-alpha.818] - 2026-12-28
+
+### Fixed
+
+- **外部建立 worker 時補上「對話持有」檢查**（#4229）：`POST /api/nex/v1/executions` 帶 `resume_session_id` 時，那段對話若正開在終端機或已有活著的 worker，現在回 409 `session_owned`（內容與 Hand to nex、接回終端機相同），不再讓兩邊同時寫同一份對話紀錄；對話正在切換中回 409 `transfer_in_progress`；檢查本身失敗回 503 `owner_check_failed`。
+  - 判讀方式跟 worker engine 自己讀請求的方式一致：只看第一個 JSON 值、id 不分大小寫；不帶 `resume_session_id`、id 不是 UUID、內容解不開或超過上限的請求照舊原樣交給 engine。
+  - 超過 1 MiB 或長度未知的建立請求，讀進記憶體前先排名額（全行程 4 個），不會比原本多占記憶體。
+  - Purdex 自己的切換（Hand to nex、重建 worker）不走這條路由，不受影響。
+
+### Changed
+
+- **自動接力退場，第 7 期第三張**（#4228）：member 接力的核准流程整段移除。只會在還原舊備份時遇到的變化——開機時停在「等核准」的 member 接力一律取消（不論那張卡當時核准與否）；點舊的 member 接力卡的「核准」會把卡和那筆接力一起取消，回 409 `unsupported_kind`。lead 用 `pdx relay` 命令 member 接力、開機重送控制訊息照舊。
+
 ## [1.0.0-alpha.817] - 2026-12-28
 
 > **這一版有一個看得到的變化。** 連結停留預覽的卡片多了縮圖與網站小圖示（網頁有提供時才有）。另外是自動接力退場第 7 期的第二張：lead 命令 member 接力不再受額度限制、不再跳核准卡；iOS App 的接力額度區塊從這一版的 daemon 起不再顯示。
