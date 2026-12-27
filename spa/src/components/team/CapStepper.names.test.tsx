@@ -1,4 +1,4 @@
-// spa/src/components/team/CapStepper.names.test.tsx — #3611: the − / + of a CapStepper (the team's member cap) are told apart by name, as #3607 did for the QuotaStepper. Two teams on one screen used to have
+// spa/src/components/team/CapStepper.names.test.tsx — #3611: the − / + of a CapStepper (the team's member cap) are told apart by name. Two teams on one screen used to have
 // two buttons both called 「調低上限」 / 「調高上限」, which a screen reader or voice control cannot tell apart. The names say the action, the field and which team it is (and the host, when there is more than one);
 // the number box has the same name minus the action. The assertions are on accessible names (getByRole), several steppers mounted at once.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'

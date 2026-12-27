@@ -1,6 +1,5 @@
 // Regression (CLAUDE.md tab-hosted rule, NA-4b): the team settings block is part of a tab-hosted panel. Real TabContent (the pane really unmounts: keepAliveCount 0):
-// what the block shows lives in the stores, so it is the same on return — the cap, the relay quotas the host last answered, and a cap the roster moved while the reader was
-// away. The read the block starts is held to its end: a switch away does not cancel what fills the store.
+// what the block shows lives in the stores, so it is the same on return — the cap, and a cap the roster moved while the reader was away or after it came back.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { act, cleanup, render, screen, within } from '@testing-library/react'
 import { TabContent } from '../TabContent'
@@ -28,7 +27,7 @@ const A = 'host-a'
 const T = 't-L'
 const sess = (id: string): RosterSession => ({ session_id: id, ref: `_${id}`, address: `mlab/${id}-xx`, live: true })
 const team = (over: Partial<TeamRoster> = {}): TeamRoster => ({ id: T, host_id: 'd', created_at: 1, team_name: 'Payments', team_label: '', lead: sess('L'), members: [], max_members: 3, in_use: 1, ...over })
-const page = (): UnattendedView => ({ on: true, since: 1, changed_at: 1, approved: [], truncated: false, quotas: [{ session_id: 'L', root_session_id: 'root-L', title: 'T', address: 'mlab/L-xx', is_lead: true, self_left: 4, member_pool_left: 2, rev: 3 }] })
+const page = (): UnattendedView => ({ on: true, since: 1, changed_at: 1, approved: [], truncated: false })
 
 const Block = () => <TeamSettingsBlock hostId={A} teamId={T} name="Payments" />
 const Other = () => <div data-testid="other-tab" />
@@ -60,11 +59,10 @@ beforeEach(() => {
 afterEach(() => { resetReader(); resetWriter(); cleanup() })
 
 describe('the settings block across a tab switch', () => {
-  it('shows the same on return, and follows a cap the roster moved while the reader was away', async () => {
+  it('shows the same cap on return, and follows a cap the roster moved while the reader was away and after it came back', async () => {
     const r = render(<TabContent activeTab={blockTab} allTabs={all} />)
     await flush()
     expect(within(screen.getByTestId('team-settings-block')).getByTestId('cap-value')).toHaveTextContent('3')
-    expect(within(screen.getByTestId('team-settings-quota')).getAllByTestId('quota-value').map((v) => v.textContent)).toEqual(['4', '2'])
 
     r.rerender(<TabContent activeTab={otherTab} allTabs={all} />)
     expect(screen.queryByTestId('team-settings-block')).toBeNull() // really unmounted
@@ -73,19 +71,7 @@ describe('the settings block across a tab switch', () => {
     r.rerender(<TabContent activeTab={blockTab} allTabs={all} />)
     await flush()
     expect(within(screen.getByTestId('team-settings-block')).getByTestId('cap-value')).toHaveTextContent('6')
-    expect(within(screen.getByTestId('team-settings-quota')).getAllByTestId('quota-value').map((v) => v.textContent)).toEqual(['4', '2'])
-  })
-
-  it('a read still out when the reader leaves fills the store: the block has the rows on return, without a second request', async () => {
-    let resolve!: (v: UnattendedView) => void
-    mockedGet.mockImplementation(() => new Promise<UnattendedView>((res) => { resolve = res }))
-    const r = render(<TabContent activeTab={blockTab} allTabs={all} />)
-    expect(screen.getByTestId('team-settings-quota-loading')).toBeInTheDocument()
-    r.rerender(<TabContent activeTab={otherTab} allTabs={all} />)
-    await act(async () => { resolve(page()) })
-    r.rerender(<TabContent activeTab={blockTab} allTabs={all} />)
-    await flush()
-    expect(within(screen.getByTestId('team-settings-quota')).getAllByTestId('quota-value').map((v) => v.textContent)).toEqual(['4', '2'])
-    expect(mockedGet.mock.calls.length).toBeLessThanOrEqual(2)
+    act(() => { useTeamRosterStore.getState().apply(A, [team({ max_members: 7 })]) })
+    expect(within(screen.getByTestId('team-settings-block')).getByTestId('cap-value')).toHaveTextContent('7')
   })
 })

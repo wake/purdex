@@ -319,27 +319,27 @@ describe('UnattendedButton tooltip: the v2 rule and the legacy-daemon sentence',
   it('off, every shown host has team.person.v1: the v2 sentence, no legacy sentence', () => {
     setup([A, B], { [A]: up, [B]: up }, { [A]: withPerson(OFF, 'yes'), [B]: withPerson(OFF, 'yes') })
     render(<UnattendedButton />)
-    expect(toggle().title).toBe('無人值守模式已關閉。開啟後，所有顯示中主機的接力申請會自動核准（有設額度時照額度，額度用完的 session 會暫停）；『成為 lead』與納入申請一律拒絕，目前開著的也會被拒絕。工具權限與 agent 提問仍會等你')
+    expect(toggle().title).toBe('無人值守模式已關閉。開啟後，『成為 lead』與納入申請一律拒絕，目前開著的也會被拒絕。工具權限與 agent 提問仍會等你')
     expect(toggle().title).not.toContain(LEGACY)
   })
 
   it('on, every shown host has it: the v2 sentence, no legacy sentence', () => {
     setup([A, B], { [A]: up, [B]: up }, { [A]: withPerson(ON, 'yes'), [B]: withPerson(ON, 'yes') })
     render(<UnattendedButton />)
-    expect(toggle().title).toBe('無人值守中：接力申請自動核准（照額度），『成為 lead』與納入申請一律拒絕；工具權限與 agent 提問仍會等你。按下關閉')
+    expect(toggle().title).toBe('無人值守中：『成為 lead』與納入申請一律拒絕；工具權限與 agent 提問仍會等你。按下關閉')
   })
 
   it('off, one shown host lacks it: the v2 sentence plus the legacy one', () => {
     setup([A, B], { [A]: up, [B]: up }, { [A]: withPerson(OFF, 'yes'), [B]: withPerson(OFF, 'no') })
     render(<UnattendedButton />)
-    expect(toggle().title).toContain('接力申請會自動核准')
+    expect(toggle().title).toBe('無人值守模式已關閉。開啟後，『成為 lead』與納入申請一律拒絕，目前開著的也會被拒絕。工具權限與 agent 提問仍會等你' + LEGACY)
     expect(toggle().title.endsWith(LEGACY)).toBe(true)
   })
 
   it('on, one shown host lacks it: the v2 sentence plus the legacy one', () => {
     setup([A, B], { [A]: up, [B]: up }, { [A]: withPerson(ON, 'no'), [B]: withPerson(ON, 'yes') })
     render(<UnattendedButton />)
-    expect(toggle().title).toContain('接力申請自動核准')
+    expect(toggle().title).toBe('無人值守中：『成為 lead』與納入申請一律拒絕；工具權限與 agent 提問仍會等你。按下關閉' + LEGACY)
     expect(toggle().title.endsWith(LEGACY)).toBe(true)
   })
 

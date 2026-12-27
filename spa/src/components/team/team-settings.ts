@@ -21,16 +21,13 @@ export interface TeamSettingsOffer {
   cap: boolean
   /** 「資料夾」: the roster carries the roots. */
   folders: boolean
-  /** 「接力額度」: the host lists `team.relay_quota.v1`. */
-  quota: boolean
 }
 
 export function useTeamSettingsOffer(hostId: string, teamId: string): TeamSettingsOffer {
   const team = useTeamRosterStore((s) => s.byHost[hostId]?.find((r) => r.id === teamId))
   const capOn = useUnattendedStore((s) => s.byHost[hostId]?.maxMembersSupport === 'yes')
-  const quota = useUnattendedStore((s) => s.byHost[hostId]?.quotaSupport === 'yes')
-  return { team, cap: team !== undefined && capOn && hasCap(team), folders: team !== undefined && hasRoots(team), quota: team !== undefined && quota }
+  return { team, cap: team !== undefined && capOn && hasCap(team), folders: team !== undefined && hasRoots(team) }
 }
 
 /** Something to set: the gear shows only then. */
-export const offersAny = (o: TeamSettingsOffer): boolean => o.cap || o.folders || o.quota
+export const offersAny = (o: TeamSettingsOffer): boolean => o.cap || o.folders
