@@ -28,6 +28,18 @@ const redirect = (loc?: string, status = 302) => res({ status, headers: loc ? { 
 
 afterEach(() => { vi.useRealTimers() })
 
+// Codex R2 A1: the first hop is judged by the same URL rule as a redirect; Node would turn user:pass@ into Authorization.
+describe('the first URL', () => {
+  it.each([
+    'http://user:pass@a.test/', 'http://user@a.test/', 'ftp://a.test/', 'file:///etc/passwd', `http://a.test/${'x'.repeat(2048)}`,
+  ])('refuses %s without resolving or requesting', async (s) => {
+    const d = deps([res()])
+    expect(await fetchPreviewHtml(u(s), d)).toBeNull()
+    expect(d.resolve).not.toHaveBeenCalled()
+    expect(d.request).not.toHaveBeenCalled()
+  })
+})
+
 describe('addresses', () => {
   it('rejects when any resolved address is private, without requesting', async () => {
     const d = deps([res()], [PUB, { address: '10.0.0.1', family: 4 }])

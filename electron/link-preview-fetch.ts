@@ -61,7 +61,10 @@ export async function fetchPreviewHtml(url: URL, deps: PreviewFetchDeps): Promis
   let iterator: AsyncIterator<Uint8Array> | null = null
   let ok = false
   try {
-    let current = url
+    // The first hop meets the same URL rule as every redirect (protocol, length, no credentials).
+    const first = parsePreviewUrl(url.href)
+    if (!first) return null
+    let current = first
     for (let hop = 0; ; hop++) {
       let pinned: ResolvedAddress
       const literal = hostIsIpLiteral(current.hostname)
