@@ -757,7 +757,7 @@ test('after the user’s own /clear drops an open request, the next request wait
   await relayCmd($, '')
   await f.clock.advance(50) // begin op-2, its wait (approved)
   await f.clock.advance(50) // the write prompt
-  expect(f.argvs.map(sub).filter((c) => c.startsWith('relay wait'))).toEqual(['relay wait req-1 --return-unanswered', 'relay wait req-2 --return-unanswered'])
+  expect(f.argvs.map(sub).filter((c) => c.startsWith('relay wait'))).toEqual(['relay wait req-1', 'relay wait req-2'])
   expect(f.submits.length).toBe(1)
   expect(f.submits[0].text.startsWith('[pdx-relay op=op-2 n=')).toBe(true)
 })
@@ -828,7 +828,7 @@ test('a begin that answers after the user’s /clear and a newer begin is cancel
   expect(waits(f)).toEqual([])
   newer.release()
   await f.clock.advance(50)
-  expect(waits(f)).toEqual(['relay wait req-2 --return-unanswered'])
+  expect(waits(f)).toEqual(['relay wait req-2'])
   expect(await writeAllowed($, '/data/relay/op-2.md')).toBe(true)
   expect(await writeAllowed($, '/data/relay/op-1.md')).toBe(false)
   expect(reports(f)).toEqual(['relay report op-1 cancelled --error abandoned'])
@@ -1047,7 +1047,7 @@ for (const reporter of REPORTER) {
     await start($, f)
     await relayCmd($, '')
     await f.clock.advance(50) // the wait (never answers)
-    expect(waits(f)).toEqual(['relay wait req-1 --return-unanswered'])
+    expect(waits(f)).toEqual(['relay wait req-1'])
     f.switchTo = 'sid-2'
     await $.classic.SessionStart({ source: 'clear' })
     await f.clock.settle()
@@ -1269,7 +1269,7 @@ test('a prompt that arrives while a request is open waits; on approval it runs i
   await clock.advance(50)
   expect(f.submits.length).toBe(2)
   expect(f.submits[1].text.startsWith('[pdx-relay op=op-1 n=')).toBe(true)
-  expect(loopWaits(f)).toEqual(['relay wait req-1 --return-unanswered']) // one loop for the request
+  expect(loopWaits(f)).toEqual(['relay wait req-1']) // one loop for the request
   expect(holdWaits(f)).toEqual([]) // the held prompt asked the daemon nothing
   expect(f.sleeps).toEqual([SLEEP]) // it slept locally
 })
@@ -1383,7 +1383,7 @@ test('the hold sleeps locally (/bin/sleep 5, 10 s bound), again and again while 
   expect(f.submits.length).toBe(0)
   expect(f.sleeps.length).toBeGreaterThanOrEqual(26) // one every 5 s
   expect(f.sleeps.every((x) => JSON.stringify(x) === JSON.stringify(SLEEP))).toBe(true)
-  expect(waits(f)).toEqual(['relay wait req-1 --return-unanswered']) // the loop's one call is all the daemon was asked
+  expect(waits(f)).toEqual(['relay wait req-1']) // the loop's one call is all the daemon was asked
   row.decide('approved')
   await p
   expect(f.submits[0].context).toEqual([NOTE])
@@ -1597,7 +1597,7 @@ test('a prompt that arrives after begin answered but before the wait loop starte
   expect(done).toBe(false) // the daemon has approved, but no loop has asked it yet
   expect(f.statuses).toEqual(['接力等待核准中'])
   await f.clock.advance(50) // the loop: approved at once; the state moves, then the held prompt goes on
-  expect(loopWaits(f)).toEqual(['relay wait req-1 --return-unanswered'])
+  expect(loopWaits(f)).toEqual(['relay wait req-1'])
   await p
   expect(f.submits[0].context).toEqual(['c', NOTE])
   expect(f.statuses).toEqual(['接力等待核准中', undefined])
@@ -1751,7 +1751,7 @@ for (const how of ['manual /compact', 'auto-compact', 'the user’s /clear'] as 
     expect(f.submits.length).toBe(1)
     expect(f.submits[0].context).toEqual(['c']) // no NOTE
     expect(reports(f)).toEqual([how === 'the user’s /clear' ? 'relay report op-1 cancelled --error abandoned' : 'relay report op-1 cancelled --error compacted'])
-    expect(loopWaits(f)).toEqual(['relay wait req-1 --return-unanswered']) // still out: the row never closed
+    expect(loopWaits(f)).toEqual(['relay wait req-1']) // still out: the row never closed
   })
 }
 
@@ -3330,34 +3330,6 @@ test('{{why}}: a body without it composes as before — the clause appears nowhe
   expect(write + seed).not.toContain('使用者手動要求接力')
 })
 
-// ---------- RT-2c: the ask ladder (T25, T26) and the unanswered final card (T27) ----------
-
-const STATUS_UNANSWERED = '接力申請沒有回應，已暫停作業；在 App 核准後接力'
-const AT90 = { tokens: 180000, window: 200000, percent: 90 }
-const AT91 = { tokens: 182000, window: 200000, percent: 91 }
-const AT100 = { tokens: 200000, window: 200000, percent: 100 }
-const AT73 = { tokens: 146000, window: 200000, percent: 73 }
-
-// A begin whose answer the test scripts: the nth call (1-based) answers answers[n-1], the last one repeats.
-function scriptedBegin(answers: PdxAnswer[]) {
-  let n = 0
-  return () => answers[Math.min(n++, answers.length - 1)]
-}
-
-// T27. The daemon says the final card went unanswered: the mod tells the person, lets the held prompt go on unchanged, holds no more
-// prompts, and the card stays open: an approval later still starts the write.
-const UNANSWERED_ROW = JSON.stringify({ id: 'req-1', kind: 'self_relay', state: 'open', unanswered_at: 5, deadline_at: 253402300799000 })
-function unansweredDaemon(f: Fake) {
-  const waitArgvs: string[][] = []
-  const row = rowDaemon(f, {
-    wait: (argv) => {
-      waitArgvs.push(argv)
-      return argv.includes('--return-unanswered') ? { exitCode: 0, stdout: UNANSWERED_ROW } : undefined
-    },
-  })
-  return { row, waitArgvs }
-}
-
 const HALF_PATH = '/data/relay/half-1.md'
 const FULL_OP = { ...OP, id: 'op-9', handoff_path: '/data/relay/op-9.md' }
 const staleCalls = (f: Fake) => f.argvs.map(sub).filter((c) => c.startsWith('relay fresh'))
@@ -3615,5 +3587,16 @@ test('phase 3: turn ends at 72, 85 and 95 % begin nothing and ask nothing (solo)
   expect(count(f, 'begin')).toBe(0)
   expect(count(f, 'ask')).toBe(0)
   expect(f.persons).toEqual([])
+  expect(f.statuses).toEqual([])
+})
+
+// N6b. hello's `waiting` (a card an older daemon left unanswered) is ignored: no awaiting state, no status line, no wait poll.
+// Mutation gate (M12): hello adopts `waiting` as an awaiting request and starts the wait loop → red.
+test('phase 3: hello’s waiting is ignored: no awaiting, no status, no wait poll', async ($, on) => {
+  const f = relayWorld(on, { usage: AT72 })
+  f.pdx = (argv) => (argv[1] === 'hello' ? { exitCode: 0, stdout: HELLO('none', { waiting: { request_id: 'req-1', op: { ...OP, kind: 'self', state: 'awaiting_approval' } } }) } : { exitCode: 0, stdout: '{}' })
+  await start($, f)
+  await f.clock.advance(1000)
+  expect(count(f, 'wait')).toBe(0)
   expect(f.statuses).toEqual([])
 })

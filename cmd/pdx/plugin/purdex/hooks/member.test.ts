@@ -2,7 +2,7 @@
 // A small engine fake beneath the mod (a copy of relay.test.ts's, kept apart so the two files stay independent):
 // a fake pdx behind $.process.run, $.session.*, $.fs.read, $.ui.*, and the bottom of every event a test raises.
 import { test, expect, mock } from 'claude-code/testing'
-import { controlOp, controlReask, parseTeamArgs } from './member.js'
+import { CONSUMED_REASK, controlOp, controlReask, parseTeamArgs } from './member.js'
 
 const OPID = '3f2b8c1e-9a4d-4e6b-8c7a-1d2e3f4a5b6c'
 const CONTROL = '[pdx-relay:control] op=' + OPID
@@ -414,64 +414,18 @@ test('a compaction skipped beneath the mod is not reported', async ($, on) => {
 })
 
 
-// ---------- unattended quota pause (UP-4): the paused latch and the reask control ----------
-// The daemon answers a begin with 409 paused_no_quota when the host is unattended and the relay quota is spent: the session is
-// paused, no op exists. The mod goes idle, holds nothing, and asks no more (a latch — the +10 % gate alone would ask again at the
-// next 10 points) until the daemon sends `reask` (the person came back / released it) or the session starts over.
+// ---------- the reask control: an older daemon's message is recognised and consumed (nothing else is done with it) ----------
 
 const REASK_ID = '7c1e2a4b-0d3f-4a58-9b6e-2f1d3c4b5a69'
 const REASK = '[pdx-relay:control] reask id=' + REASK_ID
-const PAUSED: R = { exitCode: 13, stderr: 'pdx relay: 接力額度用完，先暫停 paused_no_quota\n' }
 const begins = (f: World) => calls(f, 'begin')
-// A solo session whose begin is answered by `answer` (default: paused); every other call as memberWorld.
-const soloWorld = (on: any, answer: (argv: string[]) => R = () => PAUSED) =>
-  memberWorld(on, 'none', (argv) => (argv[0] === 'relay' && argv[1] === 'begin' ? answer(argv) : undefined))
+// A solo session: the daemon answers hello with role none and every other call with {}.
+const soloWorld = (on: any) => memberWorld(on, 'none', () => undefined)
 const turn = async ($: any, f: World, id: string) => {
   await $.turn.start({ text: 'work', turnId: id })
   await complete($, id)
   await f.clock.settle()
 }
-
-// Mutation gate: no seen set → the same id begins twice (red).
-test('a reask delivered twice (same id) begins once', async ($, on) => {
-  const f = soloWorld(on)
-  await start($, f)
-  await turn($, f, 't1')
-  await receive($, ENVELOPE(REASK))
-  await f.clock.advance(100)
-  await receive($, ENVELOPE(REASK))
-  await f.clock.advance(100)
-  expect(begins(f).filter((c) => c.includes('--reask')).length).toBe(1)
-})
-
-test('the seen set is bounded: an old id is forgotten, the newest are not repeated', async ($, on) => {
-  const f = soloWorld(on)
-  await start($, f)
-  const ids = Array.from({ length: 40 }, (_, i) => '7c1e2a4b-0d3f-4a58-9b6e-' + String(i).padStart(12, '0'))
-  for (const id of ids) {
-    await receive($, ENVELOPE('[pdx-relay:control] reask id=' + id))
-    await f.clock.advance(100)
-  }
-  const reasks = () => begins(f).filter((c) => c.includes('--reask')).length
-  const n = reasks()
-  await receive($, ENVELOPE('[pdx-relay:control] reask id=' + ids[39])) // the newest: still remembered
-  await f.clock.advance(100)
-  expect(reasks()).toBe(n)
-})
-
-// A reask that arrives while a turn runs waits for that turn to end (as a member's claim does): the begin is a turn-boundary act.
-test('a reask during a turn is consumed at once and begins at that turn’s end', async ($, on) => {
-  const f = soloWorld(on)
-  await start($, f)
-  await turn($, f, 't1')
-  await $.turn.start({ text: 'work', turnId: 't2' })
-  expect(await receive($, ENVELOPE(REASK))).toEqual({ consumed: expect.any(String) })
-  await f.clock.advance(1000)
-  expect(begins(f).filter((c) => c.includes('--reask')).length).toBe(0)
-  await complete($, 't2')
-  await f.clock.settle()
-  expect(begins(f).filter((c) => c.includes('--reask')).length).toBe(1)
-})
 
 // Only a peer's text counts, as for the member-relay control.
 test('the reask text from the user or any other origin is ordinary text', async ($, on) => {
@@ -503,44 +457,27 @@ test('a reask marker inside a sentence, a quote or a very long message is ordina
   expect(await receive($, ENVELOPE('release\n' + REASK + '\n'))).toEqual({ consumed: expect.any(String) })
 })
 
-// A reask that arrives before hello has answered is kept and begun when it does (not lost, not marked done).
-// Mutation gate: drop it when hello is not answered (return without keeping) → no reask begin (red).
-test('a reask before hello answers is begun when hello answers, once', async ($, on) => {
-  let release!: (r: R) => void
-  const gate = new Promise<R>((r) => { release = r })
-  const f = soloWorld(on)
-  const own = f.pdx
-  f.pdx = (argv) => (argv[0] === 'relay' && argv[1] === 'hello' ? gate : own(argv))
-  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
-  await f.clock.advance(10)
-  expect(await receive($, ENVELOPE(REASK))).toEqual({ consumed: expect.any(String) })
-  await f.clock.advance(100)
-  expect(begins(f)).toEqual([]) // hello has not answered: nothing is begun yet
-  release({ exitCode: 0, stdout: HELLO('none') })
-  await f.clock.settle()
-  expect(begins(f).filter((c) => c.includes('--reask')).length).toBe(1)
-  await receive($, ENVELOPE(REASK)) // the same id again
-  await f.clock.settle()
-  expect(begins(f).filter((c) => c.includes('--reask')).length).toBe(1)
-})
-
-// The same reask delivered twice back to back: the twin finds the session busy with the first one's relay, is kept, and when that
-// relay ends it must NOT begin again — the token was spent.
-// Mutation gate: no seen re-check where the call starts and after its awaits → the twin begins a second time (red).
-test('two deliveries of one reask that arrive back to back begin once, even after the first relay ends', async ($, on) => {
-  let deny!: () => void
-  const f = soloWorld(on, (argv) => (argv.includes('--reask') ? { exitCode: 0, stdout: JSON.stringify({ op: { ...OP, kind: 'self', state: 'awaiting_approval' }, request_id: 'req-9' }) } : PAUSED))
-  const own = f.pdx
-  f.pdx = (argv) => (argv[0] === 'relay' && argv[1] === 'wait' ? new Promise<R>((resolve) => { deny = () => resolve({ exitCode: 10 }) }) : own(argv))
+// N4. An older daemon's reask is consumed (the model never sees it) and starts nothing: not at once, not at a turn's end, not after a /clear
+// and a hello. Mutation gates (M3): the message passed on to the model → red; (M4): a relay started on it → red.
+test('phase 3: an older daemon’s reask is consumed, never reaches the model, and starts nothing', async ($, on) => {
+  // a person token is answered, so a relay started on the reask would reach `relay begin`
+  const f = memberWorld(on, 'none', (argv) => (argv[1] === 'person' ? { exitCode: 0, stdout: JSON.stringify({ token: 'a1'.repeat(16), expires_at: 1 }) } : undefined))
   await start($, f)
-  await turn($, f, 't1')
-  await receive($, ENVELOPE(REASK))
-  await receive($, ENVELOPE(REASK)) // before any timer ran
-  await f.clock.advance(1000) // the first reask begins and its wait starts
-  expect(begins(f).filter((c) => c.includes('--reask')).length).toBe(1)
-  deny() // the card was denied: back to idle
+  expect(await receive($, ENVELOPE(REASK))).toEqual({ consumed: CONSUMED_REASK })
   await f.clock.advance(1000)
-  expect(begins(f).filter((c) => c.includes('--reask')).length).toBe(1)
+  await turn($, f, 't1')
+  await $.turn.start({ text: 'work', turnId: 't2' })
+  expect(await receive($, ENVELOPE(REASK))).toEqual({ consumed: CONSUMED_REASK })
+  await complete($, 't2')
+  await f.clock.settle()
+  f.sessionId = 'sid-new'
+  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+  await f.clock.settle()
+  await f.clock.advance(1000)
+  for (const what of ['begin', 'seen', 'claim']) expect(calls(f, what)).toEqual([])
+  expect(f.statuses).toEqual([])
+  await $.prompt.submit({ text: 'next', wait: false, origin: { kind: 'composer' } })
+  expect(f.submits.map((x: any) => x.context)).toEqual([undefined])
 })
 
 // The two parsers do not mistake each other's message.

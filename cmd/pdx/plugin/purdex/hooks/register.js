@@ -52,7 +52,6 @@ import { CONSUMED, CONSUMED_REASK, claimOp, controlOp, controlReask, leadLine, p
 import { DEFAULT_BODIES, FIXED } from './prompts.js'
 
 const VERSION = '9' // the mod ↔ daemon protocol version `pdx relay hello --version` reports (5: the paused latch and the reask control; 6: person tokens, /team and the direct /relay; 7: the ask ladder - only an answered ask counted, no ask past 90 %, an unanswered final card; 8: the idle half - an idle card's timeout writes the handoff file without clearing, and a later relay reuses it; 9: a member's idle compaction is intercepted and its lead told)
-const UNANSWERED_RETRY_MS = 30_000 // an unanswered card whose poll failed is polled again after this
 const MAX_FIX_ROUNDS = 2
 const WAIT_TIMEOUT_MS = 590_000 // $.process.run caps at 10 min (M24); pdx relay wait bounds itself to 9
 const CALL_TIMEOUT_MS = 35_000 // one daemonclient grace (30 s) plus slack
@@ -67,12 +66,10 @@ const BEGIN_HOLD_MS = 40_000 // … and for begin's answer at most 40 s: begin's
 const RELAY_MOD_RELOADED = 'mod_reloaded' // the failed reason of an op that was claimed / writing when the mod reloaded (#2441)
 const STEP_MS = 50 // the timer a step that starts a turn or a command waits for (F3)
 const MAX_RESENDS = 20 // a report that keeps failing with 20 / 21 is re-sent at most this often, then dropped
-const MAX_REASKS_SEEN = 32 // reask ids remembered to drop a duplicate delivery; the oldest are forgotten
 const MAX_CONTROLS = 8 // verified (seen) control ops kept at once; a forged marker is refused by `seen` and never kept
 const MAX_OUTBOX = 50 // reports queued at once; one more pushes out the oldest
 const REQUIRED = ['## 1.', '## 2.', '## 3.', '## 4.', '## 5.', '## 6.', '## 7.', '## 8.']
 const STATUS_WAITING = '接力等待核准中'
-const STATUS_UNANSWERED = '接力申請沒有回應，已暫停作業；在 App 核准後接力'
 const TOAST_WAITING = '接力等待核准：請在 Purdex App 按核准或拒絕'
 const NOTE = '接力已核准，這一輪只做簡短回應；如果這是一件新工作，不要開始做，把它寫進接力檔「下一步」的第一項，由接手後的新對話處理。'
 const SKIP_COMPACT = '接力已核准，略過壓縮，改為寫接力檔'
@@ -82,9 +79,6 @@ const RELAY_NO_TOKEN = '無法確認是使用者下的指令（daemon 沒有回�
 const RELAY_CARD_APPROVED = '已核准這張接力申請，開始接力'
 const RELAY_CARD_GONE = '這張接力申請剛好結束了，沒有接力；請再打一次 /relay'
 const RELAY_BUSY = '接力進行中'
-const RELAY_HOST_OFF = '主機的自我接力開關是關的，不接力'
-const RELAY_QUOTA_PAUSED = '接力額度用完，這個 session 已暫停，等使用者回來（或在 App 解除）後會自動重新申請'
-const RELAY_PAUSED = '這個 session 已用 /relay off 暫停自我接力；要立刻接力請先 /relay on 再 /relay'
 const RELAY_NO_USAGE = '目前讀不到 context 用量，稍後再試'
 const RELAY_NOT_STARTED = '接力沒有開始（這個 session 剛換過或被清除）'
 const RELAY_MEMBER = 'member 的接力由 lead 安排'
@@ -109,14 +103,10 @@ const fresh = () => ({
   control: [], // op ids of member-relay control messages not yet claimed, oldest first (MAX_CONTROLS)
   writeDeferred: undefined, // a claimed request whose write prompt waits for the running turn to end
   pending: undefined, // { op, requestId, path, oldSession, oldRef, before, nonce, nonceState, who, wait, answer }
-  latchEpoch: 0, // bumped by everything that clears the latch (a reask, a /clear, a session reset): a begin answers 'paused' only for the epoch it was sent in
   compactFloor: undefined, // tokens read right after the last compaction: the mod compacts again only at floor + COMPACT_FLOOR_GROWTH (undefined after a reload)
   compactFloorPending: false, // a compaction ran: the next turn end's tokens become the floor
   compactEpoch: 0, // bumped when a compaction starts and at a /clear: a scheduled auto compaction aborts if it moved
   compactBusy: false, // an auto-compaction call is out (or scheduled)
-  pausedLatch: false, // the daemon paused this session (409 paused_no_quota): no self ask until a reask control or the next session.start
-  reaskSeen: [], // the ids of reask controls already taken, oldest first (MAX_REASKS_SEEN)
-  reaskPending: '', // a reask that arrived while a turn ran or a relay was in progress: begun at the next turn end
   half: undefined, // { op, path, at, sid }: the fresh half this session wrote (idle half, RT-3b): the next relay may reuse its file until the conversation moves
   mainTurns: 0, // main-conversation turn.starts so far: a hello answer older than a turn restores no half
   teamQueued: undefined, // { parsed, viaLead }: a /team (become lead) or /team spawn typed while a relay ran: run at the next return to idle (newest wins)
@@ -144,7 +134,7 @@ let holding = 0
 function resetState() {
   letGo()
   waitingRecovery = undefined // a recovery waiting for the old conversation to be free is that conversation's
-  Object.assign(s, fresh(), { gen: s.gen + 1, helloSeq: s.helloSeq, latchEpoch: s.latchEpoch + 1 })
+  Object.assign(s, fresh(), { gen: s.gen + 1, helloSeq: s.helloSeq })
 }
 
 // letGo releases the prompts held on the request the mod is leaving, at
@@ -225,8 +215,6 @@ async function hello($, seq) {
       else { s.half = back; dropHalf($, true) } // a turn began while hello was out: the half is already stale, and the daemon is told
     }
     if (h.active_relay && typeof h.active_relay === 'object') recoverLater($, h.active_relay, sid)
-    if (h.waiting && typeof h.waiting === 'object') adoptWaitingLater($, h.waiting, sid)
-    drainReask($) // a reask that came before hello answered
   } finally {
     if (seq === s.helloSeq) s.helloBusy = false
   }
@@ -563,7 +551,6 @@ function toIdle($) {
   letGo()
   Object.assign(s, { gen: s.gen + 1, state: 'idle', pending: undefined, begun: undefined, fixRounds: 0, writeTurnId: undefined, seedTurnId: undefined })
   if (s.control.length > 0) claimLater($) // a control that came while a relay ran (claim checks the turn) is not left waiting for a later turn
-  drainReask($) // a reask that came while a relay ran: begun now, not at some later turn (a running turn drains it at its end)
   runQueuedTeam($) // a /team that waited for this relay
 }
 
@@ -578,16 +565,12 @@ function toIdle($) {
 // It answers a typed outcome, which `/relay now`
 // maps to a message: { kind: 'opened' } | { kind: 'abandoned' } | { kind: 'unreachable' } |
 // { kind: 'refused', code } (a 409 with the daemon's code: member_relay_is_leads,
-// self_relay_off, self_relay_paused, relay_open, …) | { kind: 'failed', detail }.
+// relay_open, …) | { kind: 'failed', detail }.
 //
-// `manual` is a person's /relay (MR-1, U-M1): `--manual` lifts a member's refusals at the daemon, which still opens a
-// card a person must approve.
-async function begin($, sid, gen, u, adopted, manual = false, reaskId = '', personToken = '', noReuse = false) {
+// Every begin is a person's /relay (MR-1, U-M1, RT-1a): `--manual --person <token>`.
+async function begin($, sid, gen, u, adopted, personToken, noReuse = false) {
   const argv = ['relay', 'begin', '--self', '--session', sid, '--used', String(u.percent), '--window', String(u.window)]
-  if (manual) argv.push('--manual')
-  if (manual && personToken) argv.push('--person', personToken) // a person's own /relay (RT-1a): the daemon relays at once, no card, no quota
-  if (reaskId) argv.push('--reask', reaskId) // the release token of a re-ask after a pause
-  const latchEpoch = s.latchEpoch // a reask that arrives while this begin is out clears the latch for good: this answer must not set it again
+  argv.push('--manual', '--person', personToken) // a person's own /relay (RT-1a): the daemon relays at once, no card, no quota
   // Every begin offers the fresh half's file for reuse while it still checks out (RT-3b T36); the daemon says
   // reuse_invalid when it is no longer the session's fresh half.
   let reuse = ''
@@ -610,21 +593,20 @@ async function begin($, sid, gen, u, adopted, manual = false, reaskId = '', pers
   if (!opened && reuse && mine && now === sid && r.exitCode === 13 && stderrCode(r) === 'reuse_invalid') {
     // the half is no longer this session's fresh half (the daemon's row is gone): drop it and ask again without it
     if (s.half && s.half.op === reuse) s.half = undefined
-    return begin($, sid, gen, u, adopted, manual, reaskId, personToken, true)
+    return begin($, sid, gen, u, adopted, personToken, true)
   }
   if (!opened) {
     const code = r.exitCode === 13 ? stderrCode(r) : ''
     if (code === 'member_relay_is_leads') s.role = 'member'
     toIdle($)
-    if (code === 'paused_no_quota' && s.latchEpoch === latchEpoch) s.pausedLatch = true // set after toIdle: nothing resets it before the daemon's reask or a session.start
-    // 13 self_relay_off | self_relay_paused | relay_open, 20, 21, 1: `/relay now` says why.
+    // 13 member_relay_is_leads | relay_open, 20, 21, 1: `/relay now` says why.
     if (r.exitCode === 13) return { kind: 'refused', code }
     if (r.exitCode === 20 || r.exitCode === 21) return { kind: 'unreachable' }
     return { kind: 'failed', detail: (r.stderr || '').trim() }
   }
   s.pending = {
     reused: reusePath !== '' && body.op.handoff_path === reusePath, // the op carries the fresh half's file: no write turn
-    cause: manual ? 'manual' : 'threshold', // {{why}} (whyOf)
+    cause: 'manual', // {{why}} (whyOf)
     op: body.op,
     requestId: body.request_id,
     path: body.op.handoff_path,
@@ -652,51 +634,9 @@ async function begin($, sid, gen, u, adopted, manual = false, reaskId = '', pers
   return { kind: 'opened' }
 }
 
-// reaskBegin is the re-ask the daemon invited with a reask control (the person is back, or released the session): the same
-// self-relay begin, with the current usage and the release token — the daemon opens a card for a person whatever the quota says. From a timer; state idle is taken before anything is
-// awaited. Nothing to begin (a relay already runs, no usage, a /clear meanwhile) only drops it: the latch is already clear.
-async function reaskBegin($, id) {
-  // A reask that cannot be begun yet (hello not answered, a relay or a turn in the way, no usage) is kept, not lost: it is tried again
-  // when hello answers, a turn ends or the session returns to idle. Only a session reset or a /clear meanwhile drops it.
-  const keep = () => { if (!s.reaskPending) s.reaskPending = id }
-  if (s.reaskSeen.includes(id)) return // the same token was begun already (a duplicate delivery, scheduled twice, or one that waited)
-  if (!s.helloOK || s.role === 'member' || s.state !== 'idle' || s.turnRunning || !hasCSPRNG()) return keep()
-  const gen = s.gen
-  const u = (await $.session.usage().catch(() => undefined))?.context
-  const sid = await $.session.id().catch(() => undefined)
-  if (s.gen !== gen) return // the conversation this reask was for is gone
-  if (!u || u.percent === undefined || !sid || s.state !== 'idle' || s.turnRunning) return keep()
-  if (s.reaskSeen.includes(id)) return // a twin of this call got here first while the engine was read
-  s.reaskSeen = [...s.reaskSeen, id].slice(-MAX_REASKS_SEEN) // done only once it is really begun: a duplicate after this is dropped
-  s.state = 'beginning'
-  const begun = deferred()
-  s.begun = begun
-  await begin($, sid, s.gen, u, begun.resolve, false, id).finally(() => begun.resolve(undefined))
-}
-
-// takeReask is a reask control (consumed by the caller): the latch is cleared at once and, once per id, the re-ask is begun — now
-// if the session is idle between turns, else at the end of the turn / relay that is running.
-function takeReask($, id) {
-  if (s.reaskSeen.includes(id) || s.reaskPending === id) return // a duplicate of a token already taken: nothing more happens, the latch and its epoch included
-  s.pausedLatch = false
-  s.latchEpoch++
-  if (!s.turnRunning && s.state === 'idle') later($, 0, () => reaskBegin($, id))
-  else s.reaskPending = id
-}
-
-// drainReask begins the reask that waited, as soon as the session is idle between turns: from the return to idle, a turn's end and
-// hello's answer.
-function drainReask($) {
-  if (!s.reaskPending || s.turnRunning || s.state !== 'idle') return
-  const id = s.reaskPending
-  s.reaskPending = ''
-  later($, 0, () => reaskBegin($, id))
-}
-
 // relayNow is `/relay` (and `/relay now`): the self relay at once, whatever the context use — the same
 // request, approval, handoff, /clear and seed. Not a second state
 // machine: it only moves to `beginning` and awaits begin's typed outcome. The
-// session's own pause is not overridden (the daemon answers self_relay_paused, spec U23 D-U23-4);
 // a member is told by the daemon's answer, not by the cached hello role.
 // ---- /lead (lead-command spec §2) ----
 
@@ -1025,7 +965,7 @@ async function relayNow($) {
     giveBack()
     return { text: RELAY_NO_TOKEN }
   }
-  const out = await begin($, sid, gen, u, begun.resolve, true, '', token).finally(() => begun.resolve(undefined))
+  const out = await begin($, sid, gen, u, begun.resolve, token).finally(() => begun.resolve(undefined))
   switch (out.kind) {
     case 'opened': return { text: '已送出接力申請（context ' + u.percent + '%），等待核准' }
     case 'unreachable': return { text: RELAY_UNREACHABLE }
@@ -1033,9 +973,6 @@ async function relayNow($) {
     case 'failed': return { text: 'pdx relay begin 失敗：' + (out.detail || '(無訊息)') }
     default:
       if (out.code === 'member_relay_is_leads') return { text: RELAY_MEMBER }
-      if (out.code === 'self_relay_off') return { text: RELAY_HOST_OFF }
-      if (out.code === 'self_relay_paused') return { text: RELAY_PAUSED }
-      if (out.code === 'paused_no_quota') return { text: RELAY_QUOTA_PAUSED }
       if (out.code === 'relay_open') return { text: RELAY_BUSY }
       return { text: 'pdx relay begin 被拒：' + (out.code || '(無代碼)') }
   }
@@ -1135,21 +1072,8 @@ function waitLoop($) {
   p.wait = (async () => {
     $.ui.toast(TOAST_WAITING) // once per request (one loop per request)
     for (;;) {
-      // Until the daemon says the card went unanswered the call carries --return-unanswered, which makes the CLI come back at the
-      // mark; after it, the loop goes on as before until the card closes (an approval, a denial, a compaction).
-      const argv = ['relay', 'wait', p.requestId]
-      if (!p.unanswered) argv.push('--return-unanswered')
-      const r = await pdx($, argv, WAIT_TIMEOUT_MS)
+      const r = await pdx($, ['relay', 'wait', p.requestId], WAIT_TIMEOUT_MS)
       const outcome = waitAnswer(r)
-      if (outcome === 'open' && !p.unanswered && unansweredRow(r)) markUnanswered($, p)
-      if (outcome === 'unavailable' && p.unanswered) {
-        // the card is still open at the daemon (a person can approve it any time): a failed poll is not its end. Keep it, try again later
-        // (codex attack); only an answer of the daemon's own leaves the card
-        if (s.pending !== p) return 'cancelled'
-        await new Promise((resolve) => $.clock.after(UNANSWERED_RETRY_MS, resolve))
-        if (s.pending !== p) return 'cancelled'
-        continue
-      }
       if (outcome !== 'open') return outcome
     }
   })().catch(() => 'unavailable').then((outcome) => {
@@ -1158,23 +1082,6 @@ function waitLoop($) {
     return outcome
   })
   return p.wait
-}
-
-// unansweredRow says whether a `pdx relay wait` answer is an open card that the daemon left unanswered (RT-2a1).
-function unansweredRow(r) {
-  if (r.exitCode !== 0) return false
-  const a = parseJSON(r.stdout)
-  return !!a && a.state === 'open' && typeof a.unanswered_at === 'number' && a.unanswered_at > 0
-}
-
-// markUnanswered is the mod's side of a final card nobody answered: the session is paused by the daemon, so the prompts held on
-// the card go on at once and unchanged (the hold's answer is 'unanswered', not 'approved'), later prompts are not held, and the
-// status line says what the person has to do. The card stays open; an approval later runs the ordinary settle.
-function markUnanswered($, p) {
-  p.unanswered = true
-  if (s.pending !== p || s.state !== 'awaiting') return
-  $.ui.status(STATUS_UNANSWERED)
-  p.answer.resolve('unanswered')
 }
 
 function settle($, p, outcome) {
@@ -1317,7 +1224,7 @@ const COMPACT_FLOOR_GROWTH = 20_000
 // maybeAutoCompact runs at the end of a main turn, after the relay steps. It reads usage once; the compaction itself is called from a timer.
 async function maybeAutoCompact($, e) {
   const p = compactionPolicy()
-  const live = () => !!p && p.managed && p.auto && e.reason === 'answer' && s.state === 'idle' && s.control.length === 0 && !s.pausedLatch && !s.compactBusy
+  const live = () => !!p && p.managed && p.auto && e.reason === 'answer' && s.state === 'idle' && s.control.length === 0 && !s.compactBusy
   if (!live() && !s.compactFloorPending) return
   const u = (await $.session.usage()).context
   if (s.compactFloorPending && u.tokens !== undefined) { s.compactFloor = u.tokens; s.compactFloorPending = false }
@@ -1453,33 +1360,6 @@ function startClear($, p) {
     } catch (err) {
       giveUp($, p, 'clearing', 'cancelled', 'abandoned', '/clear: ' + String(err)) // written → cancelled
     }
-  })
-}
-
-// ---- a final card the daemon left unanswered, picked up again by a mod that reloaded (RT-2a1 T17, RT-2c T27) ----
-// hello's `waiting` names the session's open card whose deadline passed unanswered. A mod that holds no request has lost it with
-// its memory: it takes the card as its own again - awaiting, unanswered, the wait loop running - so an approval in the App still
-// starts the write, and a compaction still cancels it.
-function adoptWaitingLater($, w, sid) {
-  if (!w.request_id || !w.op || typeof w.op !== 'object' || typeof w.op.id !== 'string' || w.op.id === '') return
-  const gen = s.gen
-  later($, 0, async () => {
-    if (s.pending || s.state !== 'idle' || s.gen !== gen) return
-    const u = (await $.session.usage().catch(() => undefined))?.context
-    const now = await $.session.id().catch(() => undefined)
-    if (s.pending || s.state !== 'idle' || s.gen !== gen || now !== sid) return // the conversation moved on while the engine was read
-    const answer = deferred()
-    answer.resolve('unanswered')
-    const p = {
-      cause: 'threshold',
-      op: w.op, requestId: w.request_id, path: w.op.handoff_path, oldSession: sid, oldRef: w.op.ref, before: u ? usageLine(u) : '',
-      nonce: undefined, nonceState: undefined, who: '', answer, unanswered: true,
-    }
-    s.pending = p
-    s.state = 'awaiting'
-    s.fixRounds = 0
-    $.ui.status(STATUS_UNANSWERED)
-    await waitLoop($)
   })
 }
 
@@ -1631,11 +1511,7 @@ export function register(on) {
   // sees it. The daemon is told the mod has it now (Q2 branch A); the claim waits for the running turn.
   on('session.receive', async ($, e, next) => {
     if (!s.interactive) return next(e)
-    const reaskId = controlReask(e)
-    if (reaskId) {
-      takeReask($, reaskId)
-      return { consumed: CONSUMED_REASK }
-    }
+    if (controlReask(e)) return { consumed: CONSUMED_REASK } // an older daemon's reask is consumed and starts nothing
     const opId = controlOp(e)
     if (!opId) return next(e)
     if (!(s.pending && s.pending.op.id === opId)) {
@@ -1717,7 +1593,6 @@ export function register(on) {
       if (s.pending && s.writeTurnId !== undefined && e.turnId === s.writeTurnId) await onWriteTurnDone($)
       else if (s.pending && s.seedTurnId !== undefined && e.turnId === s.seedTurnId) onSeedTurnDone($)
       else if (resumeRecovery($)) { /* the relay a reload left is finished first */ }
-      else if (s.state === 'idle' && s.reaskPending) drainReask($) // a reask that waited for this turn to end (UP-4)
       await maybeAutoCompact($, e)
     } catch (err) {
       log($, 'turn.complete failed: ' + String(err))
@@ -1775,9 +1650,6 @@ export function register(on) {
     if (p && (was === 'awaiting' || was === 'approved')) report($, p.op.id, 'cancelled', ['--error', 'abandoned'])
     else if (p && was === 'seeding') report($, p.op.id, 'failed', ['--error', 'handoff_incomplete'])
     if (was === 'awaiting') $.ui.status(undefined)
-    s.latchEpoch++
-    s.pausedLatch = false // a /clear is a new session id, which the daemon never paused: the old conversation's latch and waiting reask are not its
-    s.reaskPending = ''
     waitingRecovery = undefined // see resetState
     helloLater($)
     return r
@@ -1815,7 +1687,6 @@ export function register(on) {
     const open = s.state === 'awaiting' ? s.pending : undefined
     const begun = s.state === 'beginning' ? s.begun : undefined
     if (!open && !begun) return next(e)
-    if (open && open.unanswered) return next(e) // the daemon paused the session over this card: nothing is held on it (RT-2c T27)
     let approved = false
     holding += 1
     try {
