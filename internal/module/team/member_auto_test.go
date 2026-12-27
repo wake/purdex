@@ -74,3 +74,17 @@ func TestMemberAuto_LeadCanStillRelayAMember(t *testing.T) {
 		t.Fatalf("lead relay while off: %d %+v", code, ae)
 	}
 }
+
+// A member that is idle at 80 % tells its lead nothing on a tick, however long it has been idle: the 70 % and idle notices are gone.
+func TestMemberAuto_TickSendsNoUsageOrIdleNotice(t *testing.T) {
+	f := noticeFixture(t) // fakeAllOn: member_auto is on
+	f.usage.setPct("sid-ma", 80)
+	f.usage.setStatus("tm-op-a", "idle")
+	f.livenessTick()
+	f.advance(int64(team.RelayIdleMinutes+1) * 60_000)
+	f.livenessTick()
+	f.livenessTick()
+	if n := len(f.sender.calls()); n != 0 {
+		t.Fatalf("%d notices on a tick, want 0: %+v", n, f.sender.calls())
+	}
+}
