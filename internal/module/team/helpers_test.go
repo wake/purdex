@@ -10,56 +10,6 @@ import (
 	"github.com/wake/purdex/internal/team"
 )
 
-type outboxRow struct {
-	Seq           int64
-	Session, Kind string
-	Text, ReaskID string
-	Attempts      int
-}
-
-func (f *fixture) outbox() []outboxRow {
-	f.t.Helper()
-	rows, err := f.m.store.db.Query(`SELECT seq, session_id, kind, text, reask_id, attempts FROM pause_outbox ORDER BY seq`)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	defer rows.Close()
-	var out []outboxRow
-	for rows.Next() {
-		var r outboxRow
-		if err := rows.Scan(&r.Seq, &r.Session, &r.Kind, &r.Text, &r.ReaskID, &r.Attempts); err != nil {
-			f.t.Fatal(err)
-		}
-		out = append(out, r)
-	}
-	return out
-}
-
-func (f *fixture) outboxOf(sid string) []outboxRow {
-	f.t.Helper()
-	var out []outboxRow
-	for _, r := range f.outbox() {
-		if r.Session == sid {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
-// pausesBySession lists the pause rows, one entry per (session, cause).
-func (f *fixture) pauses() map[string]PauseRow {
-	f.t.Helper()
-	rows, err := f.m.store.Pauses()
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	out := map[string]PauseRow{}
-	for _, r := range rows {
-		out[r.SessionID+"/"+r.Cause] = r
-	}
-	return out
-}
-
 // disablePauseEntry does nothing now: the pause is gone, so there is no gate to close. The four quota test files still call it; it goes
 // with them in phase 7.
 func disablePauseEntry(t *testing.T) { t.Helper() }

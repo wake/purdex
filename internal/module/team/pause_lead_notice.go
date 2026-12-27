@@ -8,7 +8,6 @@ package teammod
 import (
 	"database/sql"
 	"errors"
-	"fmt"
 
 	"github.com/wake/purdex/internal/team"
 )
@@ -16,20 +15,6 @@ import (
 // LeadNoticer queues kind (CmdLeadPaused / CmdLeadResumed) for the member hosts of team teamID, on tx. Set by the module at Init;
 // nil in a bare store, where a lead's pause tells nobody.
 type LeadNoticer func(tx *sql.Tx, teamID, kind string, at int64) error
-
-// noticeRemoteMembersIn queues the team-level command for the team's remote members on tx, in the pause / resume transaction.
-func (s *Store) noticeRemoteMembersIn(tx *sql.Tx, teamID, kind string, at int64) error {
-	if s.leadNotice == nil || teamID == "" {
-		return nil
-	}
-	if err := s.leadNotice(tx, teamID, kind, at); err != nil {
-		return fmt.Errorf("tell the remote members of team %s (%s): %w", teamID, kind, err)
-	}
-	if s.afterLeadNotice != nil { // test seam: a failure after the commands were queued, before the commit
-		return s.afterLeadNotice()
-	}
-	return nil
-}
 
 // activeRemoteHostsIn are the member hosts with an ACTIVE remote member of the live team teamID: not joining, releasing, killing
 // or gone ones (they are leaving or not yet there), and not this host.

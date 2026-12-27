@@ -157,18 +157,11 @@ type Module struct {
 	rootsLimit *peersmod.HostLimiter
 	// rootsPrecheckHook, when set, runs at the start of a removal's in-use pre-check (test seam: proves it runs outside the config lock).
 	rootsPrecheckHook func()
-	// pauseKick wakes the pause outbox loop (buffered 1); pauseOutboxCrash is a test seam: true aborts a pass after a row was sent and before it was deleted.
-	pauseKick chan struct{}
 	// roots is the reconciler of this lead host's root changes (XR-2a); rootsSig wakes its coordinator (buffered 1).
 	roots    rootsState
 	rootsSig chan struct{}
 	// rootsAfterDrainEmpty, when set, runs in a host worker between its last empty look and giving the host back (test seam).
 	rootsAfterDrainEmpty func()
-	pauseOutboxCrash     func(seq int64) bool
-	// pauseRetryGap is how long a failed row waits before it is tried again; pauseRetryAt is when each failed row may next be tried (in memory: a restart tries at once).
-	pauseRetryGap time.Duration
-	pauseRetryMu  sync.Mutex
-	pauseRetryAt  map[int64]time.Time
 	// afterTargetResolved, when set, runs in the commands route between the target's resolution and the apply (test
 	// seam for a consent revoked meanwhile). nil in production.
 	afterTargetResolved func()
@@ -472,9 +465,7 @@ func (m *Module) Init(c *core.Core) error {
 	m.factLimit = newCommandLimiter()
 	m.proxyLimit = newCommandLimiter()
 	m.rootsLimit = newCommandLimiter()
-	m.pauseKick = make(chan struct{}, 1)
 	m.rootsSig = make(chan struct{}, 1)
-	m.pauseRetryGap = pauseOutboxEvery
 	svc, ok := c.Registry.Get(peersmod.OriginResolverKey)
 	if !ok {
 		return fmt.Errorf("team: service %q not registered", peersmod.OriginResolverKey)
@@ -680,9 +671,8 @@ func (m *Module) Start(context.Context) error {
 	m.core.Events.OnSubscribe(m.sendUnattendedSnapshot)
 	m.core.Events.OnSubscribe(m.sendRosterSnapshot)
 	m.core.Events.OnSubscribe(m.sendFreshSnapshot)
-	m.sweepWG.Add(5)
-	go m.runNotices()     // first: a notice owed across the restart goes out before the sweeper's first tick
-	go m.runPauseOutbox() // what a pause owes, written before a restart, is sent now
+	m.sweepWG.Add(4)
+	go m.runNotices() // first: a notice owed across the restart goes out before the sweeper's first tick
 	go m.runSweeper()
 	go m.runRetention()
 	go m.runRoster() // after the boot's own writes signalled: it publishes what they left
