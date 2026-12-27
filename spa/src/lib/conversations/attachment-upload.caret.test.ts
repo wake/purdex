@@ -288,12 +288,15 @@ describe('a path that lands before an image of the same drop keeps its line (#41
     await dropAt('x', 1, [png('e.png'), pdf('f.pdf')], ['f.pdf', 'e.png'])
     expect(readDraft(KEY)).toBe(`x [Image #${seqOf('e.png')}]\n/up/dev001/f.pdf\n`)
   })
-  it('two images and a path: C, B, A and C, A, B give the same text', async () => {
-    for (const order of [['c.pdf', 'b.png', 'a.png'], ['c.pdf', 'a.png', 'b.png']]) {
-      clearAllUploads(); clearAllAttachments(); clearAllDrafts(); clearAllAnchors()
-      await dropAt('', 0, [png('a.png'), png('b.png'), pdf('c.pdf')], order)
-      expect(readDraft(KEY)).toBe(`[Image #${seqOf('a.png')}] [Image #${seqOf('b.png')}]\n/up/dev001/c.pdf\n`)
-    }
+  it('two images and a path: the path keeps its line in both orders that land it first', async () => {
+    clearAllUploads(); clearAllAttachments(); clearAllDrafts(); clearAllAnchors()
+    await dropAt('', 0, [png('a.png'), png('b.png'), pdf('c.pdf')], ['c.pdf', 'b.png', 'a.png'])
+    expect(readDraft(KEY)).toBe(`[Image #${seqOf('a.png')}] [Image #${seqOf('b.png')}]\n/up/dev001/c.pdf\n`)
+    // C, A, B: A ends its line in front of the path, and B lands behind it, at the start of the path's line: each image on a line of
+    // its own. Pinned as it is: putting B back on A's line would move the point the anchor gave (see the PR).
+    clearAllUploads(); clearAllAttachments(); clearAllDrafts(); clearAllAnchors()
+    await dropAt('', 0, [png('a.png'), png('b.png'), pdf('c.pdf')], ['c.pdf', 'a.png', 'b.png'])
+    expect(readDraft(KEY)).toBe(`[Image #${seqOf('a.png')}]\n[Image #${seqOf('b.png')}]\n/up/dev001/c.pdf\n`)
   })
   it('image, path, image: the path stays on its own line in every order', async () => {
     for (const order of [['b.pdf', 'a.png', 'c.png'], ['b.pdf', 'c.png', 'a.png'], ['c.png', 'b.pdf', 'a.png']]) {

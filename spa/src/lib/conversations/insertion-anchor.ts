@@ -12,9 +12,7 @@ export interface Landing { at: number; length: number; end: number }
 const anchors = new Map<string, Anchor[]>()
 /** The paths of a drop that landed on a line of their own, per drop group (#4188): an image that lands in front of one ends its line. */
 const landedLines = new Map<string, string[]>()
-/** The inline texts of a drop that ended their line that way: the next image of the drop goes in front of that line break, not behind it. */
-const lineEnders = new Map<string, string[]>()
-const forgetGroup = (group: string): void => { landedLines.delete(group); lineEnders.delete(group) }
+const forgetGroup = (group: string): void => { landedLines.delete(group) }
 let seq = 0
 /** Set while `landAnchor` writes its own insertion: the anchors have been moved by hand then. */
 let landing = false
@@ -101,15 +99,13 @@ export const caretAfter = (pos: number, l: Landing): number => (pos === l.at ? l
 export function landAnchor(key: string, id: string, draft: string, text: string, mode: InsertMode, write: (next: string) => void): Landing {
   const list = anchors.get(key) ?? []
   const me = list.find((a) => a.id === id)
-  let pos = me ? me.pos : draft.length
-  let after = draft.slice(Math.max(0, Math.min(pos, draft.length)))
-  const ended = me && mode === 'inline' ? (lineEnders.get(me.group) ?? []).find((t) => draft.slice(0, pos).endsWith(`${t}\n`)) : undefined
-  if (ended !== undefined) { pos -= 1; after = draft.slice(pos) }
+  const pos = me ? me.pos : draft.length
+  const after = draft.slice(Math.max(0, Math.min(pos, draft.length)))
+  // judged by the text at the point now, not by where the path once landed: a rewritten draft has nothing to match
   const lineFollows = mode === 'inline' && !!me && (landedLines.get(me.group) ?? []).some((t) => after === t || after.startsWith(`${t}\n`))
   const placed = insertAt(draft, pos, text, mode, lineFollows)
   if (me) {
     if (mode === 'line') landedLines.set(me.group, [...(landedLines.get(me.group) ?? []), text])
-    else if (lineFollows) lineEnders.set(me.group, [...(lineEnders.get(me.group) ?? []), text])
     for (const a of list) {
       if (a === me) continue
       const before = a.group === me.group && a.order < me.order && a.pos <= placed.at
@@ -131,4 +127,4 @@ export function forgetAnchorsWhere(match: (key: string) => boolean): void {
 }
 
 /** Tests only: module state outlives a test. */
-export function clearAllAnchors(): void { anchors.clear(); landedLines.clear(); lineEnders.clear() }
+export function clearAllAnchors(): void { anchors.clear(); landedLines.clear() }
