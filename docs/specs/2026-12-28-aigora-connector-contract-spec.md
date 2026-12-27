@@ -135,6 +135,7 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 - **檢查前先拿這段對話的切換鎖**（和 Hand to nex、接回終端機、重建 worker 同一把），握到 Nexen 回應為止，所以檢查通過之後、execution 建好之前，別的切換插不進來。拿不到鎖回 409 `transfer_in_progress`（`{session_id}`），和現有切換路由的回應相同。
 - 對話被持有時先回 409，請求其他欄位有沒有錯不看。
 - 往下交給 Nexen 的請求內容逐位元組相同，`Content-Length` 不變。
+- **不放大記憶體用量**：檢查要先把 body 讀進來，所以比照 Nexen 自己的上限——`Content-Length` 超過 1 MiB 或長度未知的請求，讀之前先拿一個名額（全行程 4 個，握到 Nexen 回應為止），拿不到就排隊；宣告的長度已超過上限的請求一個位元組都不讀，直接交給 Nexen。連接器端沒有新的回應碼，只是大請求在忙的時候會等。
 
 連接器收到 409 `session_owned`：`owner: worker` 就改用回應裡的 `execution_id`；`owner: terminal` 就把那個討論串當成「在終端機」（值守用 §4 的 deck，其他標成已在 Purdex 接手）。收到 409 `transfer_in_progress`：這段對話正在切換（通常幾秒內結束），稍後重試同一個請求；重試多半會得到 `session_owned`。
 
@@ -171,5 +172,5 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 - P1：每一種 400；`fresh`／`continue`／`resume` 各自打出來的那一行（逐字比對，含引號）；同 `id` 重送不建第二個 session；agent 在跑或 claim 還在時不再打字，pane 回到 shell 且 claim 過期時再打一次；同 `id` 不同參數 409；60 秒逾時留著 session；建到一半失敗會清掉、清不掉會說；標題設上去；裝置權杖 403。
 - P2：四個發送點各一個「成功 → 一則、欄位正確」；「resume 之前失敗 → 不發」；「resume 成功而 worker 退場失敗 → 仍發一則」；並行發送依 `seq` 順序送達；`nex-worker-exited` 照舊。
 - P3：見 §6；另加 §4 的確認：不是 team 成員的 session，mod 開的提問卡開得出來、`decide` 答得了。
-- P4：帶 `resume_session_id` 而對話開在終端機 → 409 且沒有轉給 Nexen；有活著的 worker → 409 帶 `execution_id`；沒人持有 → 原樣轉給 Nexen（請求內容逐位元組相同、`Content-Length` 不變）；不帶 `resume_session_id` → 不檢查；檢查本身失敗 → 503 `owner_check_failed`、不轉；第一個 JSON 值解不開、沒有 `resume_session_id`、id 不是 UUID、或 body 超過 Nexen 的上限 → 不檢查、原樣轉給 Nexen，讓它回自己的錯；物件後面有多餘的字、或值讀完後讀取出錯，而對話被持有 → 409（Nexen 會照建，所以要擋）；大寫的 id → 照樣查得到；切換鎖被別人握著 → 409 `transfer_in_progress`、不轉；轉給 Nexen 期間鎖握著、結束後放開；經路由表打進來的請求真的先過檢查（拿掉路由那一行要紅）。
+- P4：帶 `resume_session_id` 而對話開在終端機 → 409 且沒有轉給 Nexen；有活著的 worker → 409 帶 `execution_id`；沒人持有 → 原樣轉給 Nexen（請求內容逐位元組相同、`Content-Length` 不變）；不帶 `resume_session_id` → 不檢查；檢查本身失敗 → 503 `owner_check_failed`、不轉；第一個 JSON 值解不開、沒有 `resume_session_id`、id 不是 UUID、或 body 超過 Nexen 的上限 → 不檢查、原樣轉給 Nexen，讓它回自己的錯；物件後面有多餘的字、或值讀完後讀取出錯，而對話被持有 → 409（Nexen 會照建，所以要擋）；大寫的 id → 照樣查得到；切換鎖被別人握著 → 409 `transfer_in_progress`、不轉；轉給 Nexen 期間鎖握著、結束後放開；經路由表打進來的請求真的先過檢查（拿掉路由那一行要紅）；名額滿時大請求或長度未知的請求在拿到名額前不讀 body、等待中取消就結束、小請求不等、宣告超限的請求不讀也不等、結束後名額放回。
 - 真機驗收（P1、P2 合併後，我自己的埠與暫存資料目錄）：launch 一個 `fresh` → 用 §4 送出一則並看到回合結束 → Hand to nex 看到事件與新的 execution id → take-to-terminal 看到事件。會用到額度的步驟先問使用者。

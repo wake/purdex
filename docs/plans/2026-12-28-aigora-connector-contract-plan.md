@@ -113,6 +113,7 @@ codex 審查 `task-my6a1pa3-cnb9f0` 的十條已併入，對照表在最後。
   4. 有合格的 id → `m.locks.TryLock(sidLockKey(sid))`，拿不到回 409 `transfer_in_progress`（照 `handoff.go` 的寫法）；拿到就握到 `next` 返回 → `checkOwners(ctx, sid, "", "")`：回錯照現有 `handoffError` 回應，不往下交；沒事往下交。
 - 測試：spec §9 P4 全部；往下交時 Nexen 那邊讀到的 body 與 `Content-Length` 和原請求相同（合法、超限、解不開、物件後接多餘的字、不是物件、空 body、空欄位各一）。
 - **PR 層**：`go-pkg ./internal/module/nex/`、同一個套件的 `go-race`（動到鎖）、`make lint`。mutation：拿掉檢查；拿掉 `TryLock`；`Decode` 換回整段 `json.Unmarshal`；拿掉路由那一行——各自對應的測試要紅。
+- 讀 body 之前（codex R1 與攻擊方的同一條，`review-my6dcerk-3cxno4`／`review-my6ddj5d-d34ylt`）：`r.ContentLength > createBodyMax` → 不讀、直接往下交；`ContentLength < 0` 或超過 `createEarlyThreshold = 1 << 20` → 先拿 `createLargeSlots`（容量 4，握到 `next` 返回；等待中 context 結束就返回）。兩個數字比照 Nexen `attachments.go` 的 `earlyAcquireThreshold` 與 `maxConcurrentAttachmentRequests`，否則包裝會在 Nexen 的上限之前就把每個大請求整個讀進記憶體。mutation：拿掉拿名額那段，「名額滿時不讀」要紅。
 - 與第一版 plan 不同的三處（實作時對照 Nexen 程式碼才看到）：整段 `Unmarshal` 改成解第一個值（否則物件後面接字就繞過）；讀取錯誤不再當成「不檢查」（否則值送完再斷線就繞過）；加上切換鎖與 id 轉小寫。
 - PR 說明列「既有條件 → 新條件」：外部帶 `resume_session_id` 建立，原本一律放行 → 對話被持有時 409。
 
