@@ -85,19 +85,6 @@ type RelayCreateResponse struct {
 // it takes the member's address and bare ref. The 15 and the 45 are RelayStallTimeoutS and RelayBusyCapS minus it.
 const RelayBusyNoticeFmt = "[pdx team] member %s [%s] 這一輪已跑 15 分鐘，接力會在它的回合結束時進行（最多再等 45 分鐘）"
 
-// MemberRelayPayload is Approval.Payload for KindMemberRelay: the text of the card that asks a person to approve a
-// member's relay when the lead's pool is spent out. Nothing in it is trusted at approve.
-type MemberRelayPayload struct {
-	OpID            string   `json:"op_id"`
-	TeamID          string   `json:"team_id"`
-	LeadRef         string   `json:"lead_ref"`
-	LeadTitle       string   `json:"lead_title,omitempty"`
-	MemberSessionID string   `json:"member_session_id"`
-	MemberRef       string   `json:"member_ref"`
-	MemberTitle     string   `json:"member_title,omitempty"`
-	UsedPercentage  *float64 `json:"used_percentage,omitempty"`
-}
-
 // ---- Member relay ask (spec 2026-10-10-member-relay-ask-spec-plan §3.5) ----
 
 // Member-relay-ask constants. The hold window is the user's decision D4: five minutes from the request.
@@ -113,21 +100,6 @@ const MinManualRelayModVersion = 4
 // RelayManualNoticeFmt is the lead's notice that a person relayed one of its members by hand (MR-1, D3): the old and
 // the new ref.
 const RelayManualNoticeFmt = "[pdx team] member 由使用者手動接力：%s → %s"
-
-// RelayAskNoticeFmt takes the member's address, its bare 6-character ref, its title, the integer percentage, the minutes
-// left (rounded up) and the ref twice (approve, deny).
-const RelayAskNoticeFmt = "[pdx team] member %s [%s]「%s」已用 %d%%，申請接力。\n%d 分鐘內請回覆：同意 pdx relay _%s；不同意 pdx relay _%s --deny"
-
-// RelayAskRemoteNoticeFmt is the notice of a member on another host: the same words as before RT-2b (a remote ask expires as it
-// always did and cannot be denied yet, S-8); the last argument is the whole ref the lead types — <alias>/_<ref>.
-const RelayAskRemoteNoticeFmt = "[pdx team] member %s [%s]「%s」已用 %d%%，申請接力。\n%d 分鐘內同意請執行：pdx relay %s（不同意不用回覆，過期即作罷）"
-
-// RelayAskFinalSuffix is appended to a notice of an ask at RelayLastAskPct or more: the member's last one (RT-2b T23).
-const RelayAskFinalSuffix = "\n這是最後一次申請；沒有回覆的話這個 member 會暫停作業。"
-
-// UnattendedAskAcceptedFmt is the lead's notice that the daemon accepted a member's ask while the host is unattended (RT-2b T22,
-// S-4): the member's address, its title, the integer percentage and the member pool left.
-const UnattendedAskAcceptedFmt = "[pdx team] 無人值守：member %s「%s」已用 %d%%，已自動接力（member 額度剩 %d）"
 
 // Relay ask states (relay_asks.state) and the reasons of a withdrawal.
 const (

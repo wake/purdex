@@ -100,16 +100,6 @@ func (m *Module) leadTupleIn(tx dbtx, t team.Team) team.TeamLead {
 	return lead
 }
 
-// forwardEnqueuerFor is relayEnqueuer for an op that already exists (the approve's, the boot's): only the member's row is looked
-// up, before the transaction.
-func (m *Module) forwardEnqueuerFor(op team.RelayOp) (func(tx *sql.Tx, op team.RelayOp, at int64) error, error) {
-	var spawnOp string
-	if err := m.store.db.QueryRow(`SELECT spawn_op FROM team_members WHERE session_id = ? AND team_id = ? AND host_id = ?`, op.SessionID, op.TeamID, op.HostID).Scan(&spawnOp); err != nil {
-		return nil, fmt.Errorf("forward op %s: its member row: %w", op.ID, err)
-	}
-	return m.relayEnqueuer(op.HostID, spawnOp), nil
-}
-
 // endForwardedOpIn ends the forwarded op opID — of THIS host's member — as a compare-and-set from `forwarded`. The op is bound
 // to the member by the `relay` command this host queued for it (host, team, mk and the op id in its body), never by the session
 // the row has now: a person's own /relay may have moved the row between the command's send and the op's answer. ended says

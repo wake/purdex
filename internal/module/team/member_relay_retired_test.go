@@ -56,13 +56,12 @@ func TestMemberRelayBoot_ARemoteAwaitingOpOfAnApprovedCardIsNotForwarded(t *test
 func TestMemberRelayCard_AnApproveClickDoesNotRequestTheOp(t *testing.T) {
 	f := newFixture(t)
 	op, row := f.awaitingMemberRelay(rid(310), rid(311))
-	code, body := f.decide(row.ID, "approve")
-	t.Logf("approve: %d %s", code, body)
-	if code == http.StatusOK {
-		t.Fatalf("approve answered 200: %s", body)
+	// the close of a member_relay row refuses an approve; the click is a storage error, the card and the op stay as they were
+	if code, body := f.decide(row.ID, "approve"); code != http.StatusInternalServerError {
+		t.Fatalf("approve: %d %s, want 500", code, body)
 	}
-	if cur := f.op(op.ID); cur.State == team.RelayRequested {
-		t.Fatalf("op = %+v: the click started the relay", cur)
+	if cur := f.op(op.ID); cur.State != team.RelayAwaitingApproval || f.rowState(row.ID) != team.StateOpen {
+		t.Fatalf("op = %+v, row %s: the click moved something", cur, f.rowState(row.ID))
 	}
 	time.Sleep(60 * time.Millisecond)
 	if n := len(f.sender.calls()); n != 0 {
