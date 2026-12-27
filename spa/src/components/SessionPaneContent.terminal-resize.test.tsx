@@ -56,7 +56,7 @@ vi.mock('@xterm/addon-fit', () => ({
   FitAddon: vi.fn(function (this: { term?: { resize: (c: number, r: number) => void } }) {
     Object.assign(this, {
       dispose: vi.fn(),
-      fit() {
+      fit(this: { term?: { resize: (c: number, r: number) => void } }) {
         rig.fits++
         const docked = document.querySelector('[data-testid="session-split"][data-mode="docked"]') && document.querySelector('[data-testid="session-right-panel"]')
         this.term?.resize(Math.floor((rig.width - (docked ? panelWidth(rig.width, 'files') : 0)) / 10), 24)

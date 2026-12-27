@@ -27,7 +27,7 @@ vi.mock('../hooks/useConversationOfPane', () => ({ useConversationOfPane: () => 
 vi.mock('../hooks/useConversationViewGate', () => ({ useConversationViewGate: () => ({ ok: true, reason: null }) }))
 // The real TerminalView takes focus when `refocus` changes while visible (TerminalView.test.tsx); here a textarea stands in.
 vi.mock('./TerminalView', () => ({
-  default: ({ refocus = 0, visible }: { refocus?: number; visible?: boolean }) => {
+  default: function FakeTerminalView({ refocus = 0, visible }: { refocus?: number; visible?: boolean }) {
     const ref = useRef<HTMLTextAreaElement>(null)
     const first = useRef(true)
     useEffect(() => { term.mounts++ }, [])
