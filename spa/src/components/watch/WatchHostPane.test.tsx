@@ -10,7 +10,8 @@ const settingsProps = vi.fn()
 vi.mock('./host/ProcTab', () => ({ ProcTab: () => <div data-testid="mock-procs" /> }))
 vi.mock('./host/SettingsTab', () => ({ SettingsTab: (p: unknown) => { settingsProps(p); return <div data-testid="mock-settings" /> } }))
 const fetchPoolHosts = vi.fn()
-vi.mock('../../lib/pool/api', async (orig) => ({ ...(await orig<typeof import('../../lib/pool/api')>()), fetchPoolHosts: (...a: unknown[]) => fetchPoolHosts(...a) }))
+vi.mock('../../lib/pool/api', async (orig) => ({ ...(await orig<typeof import('../../lib/pool/api')>()), fetchPoolHosts: (...a: unknown[]) => fetchPoolHosts(...a), fetchFactsHistory: () => Promise.reject(new Error('no network')) }))
+vi.mock('../../lib/pool/alerts-api', async (orig) => ({ ...(await orig<typeof import('../../lib/pool/alerts-api')>()), fetchHostAlerts: () => Promise.reject(new Error('no network')) }))
 
 import { WatchHostPane } from './WatchHostPane'
 import { poolHostOf, seedPool, SEED_HOST_ID } from './host-pane-seed'

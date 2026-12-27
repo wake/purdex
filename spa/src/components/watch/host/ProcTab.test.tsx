@@ -4,7 +4,7 @@ import { render, screen, within, cleanup, fireEvent, act } from '@testing-librar
 
 const fetchFactsHistory = vi.fn()
 const fetchUndeclared = vi.fn()
-vi.mock('../../../lib/pool/observations-api', async (orig) => ({ ...(await orig<typeof import('../../../lib/pool/observations-api')>()), fetchUndeclared: (...a: unknown[]) => fetchUndeclared(...a) }))
+vi.mock('../../../lib/pool/observations-api', async (orig) => ({ ...(await orig<typeof import('../../../lib/pool/observations-api')>()), fetchUndeclared: (...a: unknown[]) => fetchUndeclared(...a), fetchObservations: () => Promise.reject(new Error('no network')) }))
 vi.mock('../../../lib/pool/api', async (orig) => ({ ...(await orig<typeof import('../../../lib/pool/api')>()), fetchFactsHistory: (...a: unknown[]) => fetchFactsHistory(...a) }))
 import { ProcTab } from './ProcTab'
 import { clearProcHistory } from '../../../lib/pool/proc-history'
