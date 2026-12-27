@@ -68,7 +68,7 @@ vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: vi.fn(function () { return { 
 vi.mock('@xterm/addon-unicode11', () => ({ Unicode11Addon: vi.fn(function () { return { dispose: vi.fn() } }) }))
 vi.mock('../lib/ws', () => ({ connectTerminal: vi.fn(() => ({ send: vi.fn(), resize: rig.resize, close: vi.fn() })) }))
 vi.mock('./file-tree/FileTreePane', () => ({ FileTreePane: () => <div /> }))
-vi.mock('../lib/host-api', async (orig) => ({ ...(await orig<typeof import('../lib/host-api')>()), fetchWsTicket: vi.fn(async () => 't') }))
+vi.mock('../lib/host-api', async (orig) => ({ ...(await orig<typeof import('../lib/host-api')>()), fetchWsTicket: vi.fn(async () => 't'), fetchInfo: () => Promise.reject(new Error('no network')) }))
 vi.mock('../lib/rebuild/cwd-probe', () => ({ probeSessionCwd: vi.fn() }))
 vi.mock('../lib/rebuild/provenance-probe', () => ({ probeSessionProvenance: vi.fn() }))
 vi.mock('./deck/SessionInput', () => ({ SessionInput: () => <div /> }))
