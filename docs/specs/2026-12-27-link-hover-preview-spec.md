@@ -29,7 +29,19 @@
   - PR2：`LinkPreview = { title?: string; description?: string; siteName?: string }`，每個欄位各自截斷。
   - PR3 在同一個型別裡加 `image?: string` 與 `favicon?: string`，兩者都只會是 `data:image/(png|jpeg|gif|webp);base64,…`。renderer 永遠拿不到遠端圖片的網址。
 - **失敗**：一律回 `null`，包括參數不合法、被位址防護擋下、逾時、不是 HTML、sender 不對。不回錯誤細節。
-- **sender**：只回應主視窗 renderer 的主框架。`electron/` 現在沒有現成的 sender 驗證範例，PR2 自己設計，以 `event.senderFrame` 與主視窗的 `webContents` 比對。
+- **sender**（codex 7）：兩個條件都要成立。
+  - 送出的是主框架：`event.senderFrame === event.sender.mainFrame`。
+  - 視窗是 `WindowManager` 管理的 SPA 視窗：`BrowserWindow.fromWebContents(event.sender)` 要在 WindowManager 的清單裡。App 允許開多個 SPA 視窗，所以不綁單一個全域主視窗。mini window 這類其他視窗一律拒絕。
+- **欄位上限**（codex 8）：
+  - 文字欄位：title 200 字元、description 300 字元、siteName 100 字元，超過就截斷，不整筆丟棄。
+  - 圖片（PR3）：image 解碼後最多 256 KB，favicon 最多 32 KB。類型只收 png、jpeg、gif、webp，超過或類型不對就只丟那一欄。
+- **快取**：成功的結果與 `null` 都快取。成功保留 10 分鐘，`null` 保留 1 分鐘，免得暫時性的失敗一直被當成沒有資料。總筆數上限 200，超過時先丟最舊的。
+- **PR2／PR3 的驗收測試**（codex 11）：
+  - sender：子框架被拒、非 WindowManager 的視窗被拒、每個合法 SPA 視窗的主框架都接受、sender 已銷毀時被拒；
+  - 重新導向：每一跳都重做位址檢查；
+  - 欄位與 data URL 超過上限時的處理；
+  - 同一個網址同時發出的請求合併成一個；
+  - 10 分鐘與 1 分鐘的快取到期。
 - **renderer 端**：PR3 加一層快取，同一個網址只問一次；主行程自己也有 10 分鐘的快取，而且同一個網址同時只會有一個請求在飛。
 
 ## 要決定的事

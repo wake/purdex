@@ -65,3 +65,52 @@ spec：`docs/specs/2026-12-27-link-hover-preview-spec.md`。只動 `spa/`。
 ## 截圖
 
 做完後，subagent 用隱藏視窗 Electron 取一張卡片的實際畫面，貼在 PR 說明，不 commit。條件照 brief：`show:false`、`dock.hide()`、獨立 userData、90 秒內結束、只 kill 自己的 pid、假資料。
+
+## codex 審閱（task-my5zwypx-zubva5）之後的修訂：以本節為準，取代上面設計的第 1、3、4 點
+
+**擁有者**（codex 4，critical）
+- 每個 provider 建立時拿一個唯一的 `owner` id；同一個 terminal 對應一個 id。
+- 狀態是 `{ owner, url, anchor }`。`leaveLink(owner)` 與 `dismissLink(owner)` 只在 owner 和目前狀態相同時才有作用，不論是等待出現中，還是已經顯示。
+- 另一個 owner 的 `hoverLink` 會取代目前的狀態，舊卡片立刻關閉，重新計時 500 ms。
+
+**跟著 xterm 自己的 leave／hover 走，不另外監聽重畫**（codex 1、3）
+- xterm 的 `Linkifier` 在離開連結、resize、那一列重畫時會呼叫 `leave`；重畫之後，會用最後一個滑鼠事件重新查一次，命中就再呼叫 `hover`。
+- 所以拿掉原本的 `onScroll`、`onResize`、`onRender` 監聽，改成以下規則：
+  - 同一個 owner、同一個 url 的 `hoverLink`：卡片已經顯示時，取消關閉計時、更新 anchor；還在等待出現時，沿用原本的 500 ms 計時，不重新開始。
+  - 連結被重畫時，xterm 會依序呼叫 `leave`、`hover`；`leave` 後的 120 ms 寬限期足以吸收這一來一回，卡片不會閃，tmux 持續重畫時卡片也照樣出得來。
+  - 捲動之後，滑鼠底下已經不是那個連結：xterm 只呼叫 `leave`，120 ms 後卡片關閉。
+
+**外部生命週期**（xterm 不管的部分，用 `dismissLink(owner)` 處理）
+- terminal dispose；
+- pane 不再 active（分頁切走）；
+- terminal 元素上的 `mousedown`（codex 2：開始選取或拖曳時）；
+- `window` 的 `blur`：關閉任何 owner 的卡片，用 `dismissAllLinks()`；
+- `hover` 事件的 `event.buttons !== 0`（按鍵還壓著，正在拖曳）：不開始計時。
+
+**anchor**（codex 5、6）
+- `row = range.start.y - buffer.active.viewportY - 1`。`row` 不在 `[0, term.rows)` 時不建立 anchor，這次 hover 就忽略。
+- `left = screenRect.left + (range.start.x - 1) * cellW`，`top = screenRect.top + row * cellH`，`bottom = top + cellH`。
+- `cellW = screenRect.width / term.cols`，`cellH = screenRect.height / term.rows`。
+- 找不到 `.xterm-screen` 或矩形是 0 時，不建立 anchor（被 keep-alive 隱藏的 pane）。
+- 連結跨行時，只取起點那一列。
+
+**測試補充**（codex 9、10）
+- 多個 owner：
+  - A 顯示中，B 的 `leave`／`dismiss` 不影響 A；
+  - A 延遲送來的 `leave` 不會關掉後來的 B；
+  - B 的 hover 會取代 A。
+- 同一個 owner、同一個 url：
+  - `leave` 後 50 ms 再 `hover`，卡片不關也不閃；
+  - 等待出現時再 `hover`，計時不重新開始；
+  - 模擬 tmux 每 30 ms 一次 `leave`＋`hover`，持續 1 秒，卡片仍在 500 ms 時出現。
+- anchor：
+  - `viewportY` 不為 0 時算出正確的列；
+  - 非整數的 cell 尺寸；
+  - 連結已經捲出 viewport 時忽略；
+  - screen 尺寸為 0 時忽略。
+- `mousedown` 與 `buttons !== 0` 都不會出現卡片。
+- 突變補充：
+  - 拿掉 owner 比對，多個 owner 的測試會紅；
+  - 同一個 url 重新計時，tmux 那條會紅；
+  - row 不減 `viewportY`，anchor 那條會紅；
+  - 拿掉 `buttons` 判斷，拖曳那條會紅。
