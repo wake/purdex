@@ -58,9 +58,9 @@ describe('EditorStatusBar', () => {
       <EditorStatusBar source={{ type: 'inapp' }} line={1} column={1} language="plaintext" eol="crlf" sourceMixedEol="lf" encoding="utf8" isMarkdown={false} editorMode="raw" />,
     )
     expect(screen.queryByText('CRLF')).toBeNull()
-    expect(screen.getByText('Mixed')).toHaveAttribute('title', 'Line endings are unified to LF on save')
+    expect(screen.getByText('Mixed')).toHaveAttribute('title', 'Mixed CRLF and LF: each line keeps its own ending on save')
     rerender(<EditorStatusBar source={{ type: 'inapp' }} line={1} column={1} language="plaintext" eol="crlf" sourceMixedEol="crlf" encoding="utf8" isMarkdown={false} editorMode="raw" />)
-    expect(screen.getByText('Mixed')).toHaveAttribute('title', 'Line endings are unified to CRLF on save')
+    expect(screen.getByText('Mixed')).toHaveAttribute('title', 'Mixed CRLF and LF: each line keeps its own ending on save')
     rerender(<EditorStatusBar source={{ type: 'inapp' }} line={1} column={1} language="plaintext" eol="crlf" sourceMixedEol={null} encoding="utf8" isMarkdown={false} editorMode="raw" />)
     expect(screen.queryByText('Mixed')).toBeNull()
     expect(screen.getByText('CRLF')).toBeInTheDocument()

@@ -97,7 +97,7 @@ export function EditorStatusBar({ source, line, column, language, eol, sourceMix
       <div className="ml-auto flex items-center gap-3">
         <span className="text-text-secondary select-none">Ln {line}, Col {column}</span>
         {sourceMixedEol
-          ? <span className="text-text-secondary select-none" title={t('editor.status.mixed_eol_title', { eol: sourceMixedEol.toUpperCase() })}>{t('editor.status.mixed_eol')}</span>
+          ? <span className="text-text-secondary select-none" title={t('editor.status.mixed_eol_title')}>{t('editor.status.mixed_eol')}</span>
           : <span className="text-text-secondary select-none">{eol.toUpperCase()}</span>}
         <span className="text-text-secondary select-none">{encoding.toUpperCase().replace('UTF8', 'UTF-8').replace('-BOM', ' BOM')}</span>
         {readOnly && <span className="text-text-secondary select-none">{t('editor.status.read_only')}</span>}
