@@ -123,6 +123,18 @@ describe('PdfPreviewPane', () => {
       await waitFor(() => expect(screen.getByTitle('doc.pdf').getAttribute('src')).toBe('blob:mock-2'))
     })
 
+    it('a read that finishes after the pane moved on makes no object URL (nothing left unrevoked)', async () => {
+      let finishA!: (d: Uint8Array) => void
+      read.mockImplementationOnce(() => new Promise<Uint8Array>((r) => { finishA = r }))
+      const { rerender } = render(<PdfPreviewPane pane={makePane('/a.pdf')} isActive={true} />)
+      rerender(<PdfPreviewPane pane={makePane('/b.pdf')} isActive={true} />)
+      await screen.findByTitle('b.pdf')
+      finishA(new Uint8Array([9]))
+      await new Promise((r) => setTimeout(r, 0))
+      expect(URL.createObjectURL).toHaveBeenCalledTimes(1)
+      expect(screen.getByTitle('b.pdf').getAttribute('src')).toBe('blob:mock-1')
+    })
+
     it("a failed read of the old file does not stand in for the new one", async () => {
       read.mockRejectedValueOnce(new Error('boom'))
       const { rerender } = render(<PdfPreviewPane pane={makePane('/a.pdf')} isActive={true} />)
