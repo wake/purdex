@@ -5,6 +5,7 @@ const created: Array<{
   on: ReturnType<typeof vi.fn>
   loadURL: ReturnType<typeof vi.fn>
   nav: (e: { preventDefault: () => void }, url: string) => void
+  redirect: (e: { url: string; isMainFrame: boolean; preventDefault: () => void }) => void
 }> = []
 
 vi.mock('electron', () => {
@@ -18,8 +19,8 @@ vi.mock('electron', () => {
     show = vi.fn()
     focus = vi.fn()
     constructor() {
-      const entry = { setWindowOpenHandler: vi.fn(), on: vi.fn(), loadURL: this.loadURL, nav: (() => {}) as never }
-      const on = vi.fn((ev: string, h: never) => { if (ev === 'will-navigate') entry.nav = h })
+      const entry = { setWindowOpenHandler: vi.fn(), on: vi.fn(), loadURL: this.loadURL, nav: (() => {}) as never, redirect: (() => {}) as never }
+      const on = vi.fn((ev: string, h: never) => { if (ev === 'will-navigate') entry.nav = h; if (ev === 'will-redirect') entry.redirect = h })
       entry.on = on
       this.webContents = { setWindowOpenHandler: entry.setWindowOpenHandler, on, send: vi.fn() }
       created.push(entry)
@@ -57,6 +58,7 @@ describe('WindowManager guards every window', () => {
     for (const c of created) {
       expect(c.setWindowOpenHandler).toHaveBeenCalledTimes(1)
       expect(c.on.mock.calls.map((x) => x[0])).toContain('will-navigate')
+      expect(c.on.mock.calls.map((x) => x[0])).toContain('will-redirect')
     }
   })
 
@@ -74,5 +76,37 @@ describe('WindowManager guards every window', () => {
     await wm.forceLoadSPA(win.webContents, 'bundled')
     expect(blocked(c, PKG)).toBe(false)
     expect(blocked(c, DEV + '/')).toBe(true)
+  })
+
+  it('a dev load that fails leaves the trust on the page that is still showing', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200 })))
+    const wm = new WindowManager()
+    const win = wm.createWindow()
+    const c = created[0]
+    vi.mocked(BrowserWindow.fromWebContents).mockReturnValue(win)
+    vi.mocked(win.loadURL).mockRejectedValueOnce(new Error('ERR_CONNECTION_RESET'))
+    await expect(wm.forceLoadSPA(win.webContents, 'dev')).rejects.toThrow()
+    expect(blocked(c, PKG)).toBe(false)
+    expect(blocked(c, DEV + '/')).toBe(true)
+  })
+
+  it('while a load is in flight both the old and the new App URL are trusted; once it lands only the new one', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200 })))
+    const wm = new WindowManager()
+    const win = wm.createWindow()
+    const c = created[0]
+    vi.mocked(BrowserWindow.fromWebContents).mockReturnValue(win)
+    let land!: () => void
+    vi.mocked(win.loadURL).mockImplementationOnce(() => new Promise<void>((r) => { land = r }))
+    const loading = wm.forceLoadSPA(win.webContents, 'dev')
+    await vi.waitFor(() => expect(land).toBeTypeOf('function'))
+    expect(blocked(c, PKG)).toBe(false)
+    const e = { url: DEV + '/', isMainFrame: true, preventDefault: vi.fn() }
+    c.redirect(e)
+    expect(e.preventDefault).not.toHaveBeenCalled()
+    land()
+    await loading
+    expect(blocked(c, PKG)).toBe(true)
+    expect(blocked(c, DEV + '/')).toBe(false)
   })
 })

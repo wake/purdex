@@ -14,13 +14,21 @@ export function isOwnAppNavigation(target: string, appUrl: string): boolean {
   }
 }
 
-/** An App window never opens another Electron window and never leaves its own page; http(s) window.open goes to the OS browser. */
-export function guardAppWindow(wc: Pick<WebContents, 'setWindowOpenHandler' | 'on'>, appUrl: () => string): void {
+/**
+ * An App window never opens another Electron window and never leaves its own page; http(s) window.open goes to the OS browser.
+ * `appUrls`: what window-manager loaded, plus a load still in flight; empty trusts nothing.
+ */
+export function guardAppWindow(wc: Pick<WebContents, 'setWindowOpenHandler' | 'on'>, appUrls: () => string[]): void {
+  const own = (url: string) => appUrls().some((app) => isOwnAppNavigation(url, app))
   wc.setWindowOpenHandler(({ url }) => {
     if (isAllowedUrl(url)) void openAllowedExternalUrl(new URL(url).href)
     return { action: 'deny' }
   })
   wc.on('will-navigate', (event, url) => {
-    if (!isOwnAppNavigation(url, appUrl())) event.preventDefault()
+    if (!own(url)) event.preventDefault()
+  })
+  // A server redirect (302) does not raise will-navigate, a loadURL's least of all. Only the main frame carries the preload.
+  wc.on('will-redirect', (details) => {
+    if (details.isMainFrame && !own(details.url)) details.preventDefault()
   })
 }

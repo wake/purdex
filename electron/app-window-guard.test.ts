@@ -31,11 +31,12 @@ describe('isOwnAppNavigation', () => {
 function setup(appUrl = PKG) {
   let open: (d: { url: string }) => { action: string }
   let nav: (e: { preventDefault: () => void }, url: string) => void
+  let redirect: (e: { url: string; isMainFrame: boolean; preventDefault: () => void }) => void
   guardAppWindow({
     setWindowOpenHandler: (h: never) => { open = h },
-    on: (ev: string, h: never) => { if (ev === 'will-navigate') nav = h },
-  } as never, () => appUrl)
-  return { open: open!, nav: nav! }
+    on: (ev: string, h: never) => { if (ev === 'will-navigate') nav = h; if (ev === 'will-redirect') redirect = h },
+  } as never, () => [appUrl])
+  return { open: open!, nav: nav!, redirect: redirect! }
 }
 
 describe('guardAppWindow', () => {
@@ -67,5 +68,24 @@ describe('guardAppWindow', () => {
     nav(bad, 'https://evil.com/')
     expect(bad.preventDefault).toHaveBeenCalled()
     expect(openExternal).not.toHaveBeenCalled()
+  })
+  it('will-redirect: a server redirect of the App page to another origin is stopped; own and sub-frame ones pass', () => {
+    const { redirect } = setup(DEV)
+    const r = (url: string, isMainFrame = true) => { const e = { url, isMainFrame, preventDefault: vi.fn() }; redirect(e); return e.preventDefault.mock.calls.length > 0 }
+    expect(r('https://attacker.example/')).toBe(true)
+    expect(r('http://100.64.0.2:5175/')).toBe(true)
+    expect(r(`${DEV}/index.html`)).toBe(false)
+    expect(r('https://elsewhere.example/', false)).toBe(false)
+    expect(openExternal).not.toHaveBeenCalled()
+  })
+  it('an App URL list with a pending load trusts both; an empty one trusts nothing', () => {
+    let urls: string[] = [PKG, DEV]
+    let nav!: (e: { preventDefault: () => void }, url: string) => void
+    guardAppWindow({ setWindowOpenHandler: () => {}, on: (ev: string, h: never) => { if (ev === 'will-navigate') nav = h } } as never, () => urls)
+    const blocked = (u: string) => { const e = { preventDefault: vi.fn() }; nav(e, u); return e.preventDefault.mock.calls.length > 0 }
+    expect(blocked(PKG)).toBe(false)
+    expect(blocked(`${DEV}/x`)).toBe(false)
+    urls = []
+    expect(blocked(PKG)).toBe(true)
   })
 })

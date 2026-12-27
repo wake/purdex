@@ -11,8 +11,10 @@ interface WindowInfo {
 
 export class WindowManager {
   private windows = new Map<string, BrowserWindow>()
-  // The URL this manager last loaded into each window; the guard trusts this, never the live getURL().
+  // What this manager loaded into each window, and a load still in flight: the guard trusts these, never the live getURL().
+  // A load only becomes the trusted one once it lands, so a failed switch leaves the trust on the page still showing.
   private loadedUrls = new WeakMap<BrowserWindow, string>()
+  private pendingUrls = new WeakMap<BrowserWindow, string>()
   private onWindowClosed?: (win: BrowserWindow) => void
 
   setOnWindowClosed(cb: (win: BrowserWindow) => void): void {
@@ -34,7 +36,7 @@ export class WindowManager {
       },
     })
 
-    guardAppWindow(win.webContents, () => this.loadedUrls.get(win) ?? BUNDLED_URL)
+    guardAppWindow(win.webContents, () => [this.loadedUrls.get(win), this.pendingUrls.get(win)].filter((u): u is string => !!u))
 
     this.windows.set(id, win)
 
@@ -85,8 +87,17 @@ export class WindowManager {
   private static readonly DEV_SERVER = 'http://100.64.0.2:5174'
 
   loadSPA(win: BrowserWindow): void {
-    this.loadedUrls.set(win, BUNDLED_URL)
-    win.loadURL(BUNDLED_URL)
+    this.load(win, BUNDLED_URL)
+  }
+
+  private async load(win: BrowserWindow, url: string): Promise<void> {
+    this.pendingUrls.set(win, url)
+    try {
+      await win.loadURL(url)
+      this.loadedUrls.set(win, url)
+    } finally {
+      if (this.pendingUrls.get(win) === url) this.pendingUrls.delete(win)
+    }
   }
 
   reloadSPA(webContents: Electron.WebContents): void {
@@ -102,11 +113,9 @@ export class WindowManager {
       // immediately, so a failure would strand the user on an error page.
       const res = await fetch(WindowManager.DEV_SERVER, { signal: AbortSignal.timeout(2000) })
       if (!res.ok) throw new Error(`Dev server responded with ${res.status}`)
-      this.loadedUrls.set(win, WindowManager.DEV_SERVER)
-      await win.loadURL(WindowManager.DEV_SERVER)
+      await this.load(win, WindowManager.DEV_SERVER)
     } else if (mode === 'bundled') {
-      this.loadedUrls.set(win, BUNDLED_URL)
-      await win.loadURL(BUNDLED_URL)
+      await this.load(win, BUNDLED_URL)
     }
   }
 
