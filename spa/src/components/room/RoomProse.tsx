@@ -3,7 +3,7 @@
 // edge: no bubble, no percentage clamp, only a reading measure so a paragraph
 // does not run the width of a wide pane. Code blocks inside it still get the
 // measure; output, diffs and tables are other blocks and take the full width.
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
@@ -28,20 +28,35 @@ function ProseLink({ node: _node, href, ...props }: ComponentProps<'a'> & { node
   const open = (e: { shiftKey: boolean; metaKey: boolean }) => { dismissLink(owner); openLinkByClick(href ?? '', e, appLinkDeps) }
 
   return (
-    <a
-      {...props}
-      ref={ref}
-      href={href}
-      onMouseEnter={() => {
-        const el = ref.current!
-        const r = el.getBoundingClientRect()
-        hoverUrl(owner, href ?? '', { left: r.left, top: r.top, bottom: r.bottom }, el)
-      }}
-      onMouseLeave={() => leaveLink(owner)}
-      onClick={(e) => { e.preventDefault(); open(e) }}
-      onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); open(e) } }}
-    />
+    <InLink.Provider value>
+      <a
+        {...props}
+        ref={ref}
+        href={href}
+        onMouseEnter={() => {
+          const el = ref.current!
+          const r = el.getBoundingClientRect()
+          hoverUrl(owner, href ?? '', { left: r.left, top: r.top, bottom: r.bottom }, el)
+        }}
+        onMouseLeave={() => leaveLink(owner)}
+        onClick={(e) => { e.preventDefault(); open(e) }}
+        onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); open(e) } }}
+      />
+    </InLink.Provider>
   )
+}
+
+const InLink = createContext(false)
+
+/**
+ * A markdown image never becomes an <img> (#4216): the renderer would fetch it the moment it is drawn, past every address check
+ * the link card makes. It is drawn as a prose link instead, its text the alt or else the address (lib/nex/markdown-text.ts counts
+ * the same text); inside a link it is only that text, so there is never a link in a link.
+ */
+function ProseImage({ node: _node, src, alt, title }: ComponentProps<'img'> & { node?: unknown }) {
+  const text = alt || (typeof src === 'string' ? src : '')
+  if (useContext(InLink)) return <>{text}</>
+  return <ProseLink href={typeof src === 'string' ? src : undefined} title={title}>{text}</ProseLink>
 }
 
 // A table (GFM, spec §5.3) scrolls horizontally inside its own wrapper —
@@ -50,6 +65,7 @@ function ProseLink({ node: _node, href, ...props }: ComponentProps<'a'> & { node
 // A link never navigates the app window: every click is swallowed, and http(s) ones open like a terminal link (lib/link-open.ts).
 const COMPONENTS = {
   a: ProseLink,
+  img: ProseImage,
   table: ({ node: _node, ...props }: ComponentProps<'table'> & { node?: unknown }) => (
     <div className="overflow-x-auto">
       <table {...props} />
