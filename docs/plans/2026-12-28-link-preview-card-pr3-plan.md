@@ -41,7 +41,7 @@ export function resetLinkPreviewCache(): void  // 測試用
 ```
 
 - 只在記憶體（模組層 `Map`），**不寫 localStorage**、不進 profile 同步。
-- 成功保留 10 分鐘、`null` 保留 1 分鐘；最多 100 筆，滿了刪最舊的（同鍵重寫時先刪再放，移到最後）。
+- 成功保留 10 分鐘、`null` 保留 1 分鐘；最多 100 筆，滿了刪最舊的。「新舊」以**寫入快取的時間（請求完成時）**為準，同鍵重寫時先刪再放、移到最後；所以先發後到的慢請求算最新的。100 筆只算已完成的；進行中的另有上限 4 個（與主行程的並行上限相同），超過就回 `null`、不快取，實際上卡片一次只有一張、要停 500 ms 才問，碰不到。
 - 同一網址進行中時回同一個 promise。
 - `loadLinkPreview` 開頭先過 `shouldFetchLinkPreview`，不通過回 `null`、**不快取**（開關打開後應該能重新抓）。
 - bridge 不存在 → `null`，不快取（同上，理由一樣，而且成本為零）。
@@ -49,7 +49,8 @@ export function resetLinkPreviewCache(): void  // 測試用
 
 ### 3. 卡片：`components/LinkHoverCard.tsx`
 
-- 狀態變成非 null（＝已停留 500 ms）時：先 `peekLinkPreview(url)`，有結果就直接畫；沒有就畫網址，同時 `loadLinkPreview(url)`，回來時**網址還是同一個**才更新（換了就丟掉）。不在 hover 的當下就問。
+- 狀態變成非 null（＝已停留 500 ms）時才 `loadLinkPreview(url)`，不在 hover 的當下就問。
+- **要畫的預覽一律在 render 時用目前的網址從快取取**：`const preview = state ? peekLinkPreview(state.url) : undefined`。元件自己不存預覽內容，只存一個「有東西載完了」的計數器用來觸發重畫；所以從已載入的 A 換到還沒載入的 B，第一個 render 就只有 B 的網址，不會短暫顯示 A。load 回來時網址已經換了也沒關係：快取裡多一筆，畫面照目前的網址取。
 - 內容由上到下：標題（`font-medium`，最多兩行）、站名（`text-text-muted`，一行截斷）、描述（`text-text-secondary`，`line-clamp-2`）。不加任何標籤或說明文字。
 - 三個欄位都沒有（`null`、還沒回來、bridge 不存在、開關關掉）→ 只顯示網址，和 PR1 一樣。不顯示錯誤、不顯示載入中。
 - **一律當文字節點**：`{title}` 這種 JSX 插值，不用 `dangerouslySetInnerHTML`、不當 markdown 解析。測試斷言 `<b>` 這種字串原樣顯示成文字、DOM 裡沒有多出元素。
@@ -64,33 +65,43 @@ export function resetLinkPreviewCache(): void  // 測試用
   - `onClick`／`onAuxClick`：先 `dismissLink(owner)`，其餘照舊（`preventDefault`＋`openLinkByClick`）。
   - unmount（分頁切走、訊息重畫）時 `dismissLink(owner)`：只關自己開的卡片，不影響別的連結。
 - 進入條件與終端機一樣：只對 http(s) 網址、開關開著。把 `registry.ts:38` 那一行抽成 `link-hover.ts` 的 `hoverUrl(owner, url, anchor)`（內含「是 http(s)」與「開關開著」兩個判斷），registry 與 `ProseLink` 都呼叫它；registry 原本的 `token.type !== 'url'` 判斷留在 registry。
-- **捲動時關掉**：transcript 捲動後 anchor 就不對了。卡片元件在 `window` 上註冊 capture 階段的 `scroll` 監聽，事件目標不在卡片裡面時 `dismissAllLinks()`（卡片自己內部捲動長網址不算）。終端機的捲動 PR1 已經由 xterm 的 `onScroll` 處理，這條對它也無害。
+- **捲動時關掉，只限包著這個連結的捲動**：transcript 捲動後 anchor 就不對了，但側欄、別的 pane、modal 的捲動與它無關，不能關。
+  - 由 `ProseLink` 自己處理，不放在卡片元件：`onMouseEnter` 時在 `document` 上註冊 capture 階段的 `scroll` 監聽（已註冊就不重複）。
+  - 事件目標是 `document`、`window`，或是 `Node` 而且 `contains(這個 <a>)`：這次捲動會移動連結 → `dismissLink(owner)` 並移除監聽。`window` 不是 `Node`，先判斷它，不呼叫 `contains`。
+  - 其他目標（卡片自己、側欄、別的 pane）不理。
+  - 這個 owner 已經不是目前的卡片（`link-hover.ts` 新增 `isLinkOwnerActive(owner)`）時，監聽在下一次觸發時自行移除；unmount 時也移除。
+  - 終端機不經過這裡，PR1 的 xterm `onScroll` 照舊。
 - `RoomProse` 的搜尋文字（`markdown-text.ts` 的對等測試）：`ProseLink` 不加任何文字或元素，只加事件處理，對等不受影響；照跑 `markdown-text.test.tsx`。
 - `cachedMarkdown` 保留的 React 樹裡含 `ProseLink`：它是普通元件，hook 照常運作；owner 在 remount 時重新配，沒有要保留的狀態（「Tab-hosted 元件檢查清單」：這張沒有需要跨分頁存活的 state）。
+- streaming 時 react-markdown 每次重畫都回同一種元素樹，`ProseLink` 的 identity（與 `useState` 的 owner）在同一個位置上保留；streaming 結束時 `ProseBody` 是同一個元件（`RoomProse.tsx` 的註解與既有 DOM identity 測試），也保留。兩者都要有測試，見下。
 
-## 測試（TDD，一個檔一個 commit）
+## 測試（TDD，一個檔一個 commit，依這個順序）
 
-1. `lib/link-preview/should-fetch.test.ts`：開關 false／true／undefined（rehydrate 前）、http／https／大寫 HTTPS／javascript:／data:／file:。
-2. `lib/link-preview/preview-cache.test.ts`：
+1. `lib/terminal-link/link-hover.test.ts`（擴充）：`hoverUrl` 的兩個判斷（非 http(s)、開關關掉都不開卡片）；`isLinkOwnerActive`。registry 改接 `hoverUrl`，registry 的既有測試照跑。（RoomProse 要用到這兩個，所以排第一。）
+2. `lib/link-preview/should-fetch.test.ts`：開關 false／true／undefined（rehydrate 前）、http／https／大寫 HTTPS／javascript:／data:／file:。
+3. `lib/link-preview/preview-cache.test.ts`：
    - 成功 10 分鐘內不再問 bridge、過了再問；`null` 1 分鐘；第 101 筆擠掉第 1 筆。
-   - 同網址同時兩次只問一次。
+   - **反序完成**：先發 A、後發 B，B 先完成、A 後完成，填滿到 100 筆後再加一筆：被擠掉的是 B（A 算較新）。
+   - 同網址同時兩次只問一次；進行中已有 4 個不同網址時，第 5 個回 `null` 且不快取。
    - 開關關掉、非 http(s)、bridge 不存在：回 `null`、**沒有呼叫 bridge**、而且不快取（打開開關／裝上 bridge 後會去問）。
    - bridge 丟例外、回字串、回陣列、回 `{ title: 1 }`：`null`。多餘的鍵被丟掉。
    - 沒有寫 localStorage（`Storage.prototype.setItem` spy 沒被呼叫）。
-3. `components/LinkHoverCard.test.tsx`（擴充 PR1 的）：
+4. `components/LinkHoverCard.test.tsx`（擴充 PR1 的）：
    - 停留未滿 500 ms 不呼叫 bridge；滿了才呼叫一次。
    - 有資料時顯示標題、站名、描述，沒有網址；沒資料時只有網址。
    - 回來時已經換到另一個網址：不顯示舊的結果。
+   - **A 已載入並顯示 → 換到還沒載入的 B：換過去的第一個 render 就只有 B 的網址**（沒有 A 的標題）。
    - `title: '<b>x</b>'` 顯示成文字、卡片裡沒有 `b` 元素。
    - 開關關掉時 hover 不呼叫 bridge。
-   - capture 階段的 scroll（目標在卡片外）關掉卡片；卡片內部的 scroll 不關。
    - 有內容後高度改變會重新決定上下位置（沿用 PR1 的 scrollHeight 測法）。
-4. `components/room/RoomProse.test.tsx`（擴充）：
+5. `components/room/RoomProse.test.tsx`（擴充）：
    - 滑進 http(s) 連結 500 ms 後卡片出現、離開 120 ms 後消失；`mailto:` 與相對連結不出現。
    - 點擊後卡片關掉，而且 `openLinkByClick` 照舊被呼叫（單擊／Shift／⌘ 的分流已有測試，不重測）。
    - 開著卡片時 unmount `RoomProse`，卡片關掉。
    - 兩個連結：滑進 A 再滑進 B，卡片換成 B；unmount 一個不含 hover 中連結的 `RoomProse` 不關 B 的卡片。
-5. `lib/terminal-link/link-hover.test.ts`（擴充）：`hoverUrl` 的兩個判斷。registry 的既有測試照跑。
+   - **捲動**：包著連結的容器捲動 → 卡片關；`document` 捲動 → 關；`window` 為目標的 scroll → 關且不丟例外；旁邊另一個不含連結的捲動容器捲動 → 不關；卡片自己捲動 → 不關。
+   - **streaming**：hover 中的連結在 `streaming` 的 content 一路變長時，卡片照樣在 500 ms 出現、不重新計時；`streaming` 由 true 變 false 時卡片不關。
+   - **保留樹**：同一個 `cacheKey` 的 `RoomProse` unmount 再 mount（`cachedMarkdown` 重用），舊的 cleanup 不關掉另一個 `RoomProse` 裡 hover 中連結的卡片；重新 mount 的連結照樣能開卡片。
 
 所有 bridge 都是測試裡的 `vi.fn()`；**不對外連線**。
 
