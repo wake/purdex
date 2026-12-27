@@ -1,6 +1,6 @@
 // Purdex mod — self relay (spec §8.1–§8.3 steps 4–8, §8.7).
 //
-//   idle ──(turn.complete: used ≥ threshold, growth ≥ minGrowth, +10 since last ask)──▶ beginning
+//   idle ──(the person's /relay)──▶ beginning
 //   beginning: `pdx relay begin --self` runs from a timer ──▶ awaiting, or back to idle on a refusal
 //   awaiting: a timer loops `pdx relay wait` and alone asks the daemon and moves the state;
 //   every prompt.submit is held until that loop's answer (≤ 11 min), on local `/bin/sleep 5`
@@ -9,11 +9,10 @@
 //   awaiting ──approved──▶ approved: write prompt submitted (a fresh nonce), report writing
 //   approved ──(turn.complete of the write turn, file ok)──▶ clearing: report written, timer → /clear
 //   clearing ──(classic.SessionStart source=clear)──▶ seeding: report cleared --new-session, hello, seed prompt
-//   seeding ──(turn.complete of the seed turn)──▶ idle: report done, floor = tokens now
+//   seeding ──(turn.complete of the seed turn)──▶ idle: report done
 //
-// A member never begins: at the same gate it asks its lead (`pdx relay ask`, maybeAsk) and keeps working; the lead's
-// `pdx relay _<ref>` arrives as the control message of the member relay (protocol 3, member relay ask spec §4).
-//   awaiting ──denied / timeout / cancelled / unavailable──▶ idle (ask again at +10 points)
+// A member never begins: the lead's `pdx relay _<ref>` arrives as the control message of the member relay (protocol 3).
+//   awaiting ──denied / timeout / cancelled / unavailable──▶ idle
 //   a deferred step that fails (prompt refused, /clear refused) ──▶ idle: write / fix / seed report
 //   failed{handoff_incomplete}, /clear reports cancelled{abandoned}
 //   the user's own /clear ──▶ idle: awaiting / approved report cancelled{abandoned}, seeding
@@ -21,10 +20,6 @@
 //   a compaction ──▶ awaiting reports cancelled{compacted}, idle; approved skips an auto one
 //   every return to idle lets the request go first (letGo): its held prompts go on at once,
 //   unchanged, before any report; the loop's late answer for it is ignored
-//
-// Idle relay (docs/specs/2026-10-11-idle-relay-spec-plan.md §4): when hello advertised idle_minutes, an ordinary session
-// idle that long at ≥ idle_threshold % asks for a relay the same way (begin --reason idle). That ask never holds a
-// prompt (D6): one that arrives while it is open withdraws it (cancelled{resumed}) and goes on unchanged.
 //
 // Everything that starts a turn, runs a command or waits on the daemon goes
 // out from a $.clock.after timer, never inside a hook: $.command.run rejects
@@ -56,13 +51,8 @@ import { registerGate } from './gate.js'
 import { CONSUMED, CONSUMED_REASK, claimOp, controlOp, controlReask, leadLine, parseTeamArgs, parseTeamNames, rosterLines } from './member.js'
 import { DEFAULT_BODIES, FIXED } from './prompts.js'
 
-const VERSION = '9' // the mod ↔ daemon protocol version `pdx relay hello --version` reports (5: the paused latch and the reask control; 6: person tokens, /team and the direct /relay; 7: the ask ladder - lastAskPct only on an answer, no ask past 90 %, an unanswered final card; 8: the idle half - an idle card's timeout writes the handoff file without clearing, and a later relay reuses it; 9: a member's idle compaction is intercepted and its lead told)
-const DEFAULT_THRESHOLD = 70
-const DEFAULT_MIN_GROWTH = 20000
-const REASK_POINTS = 10
+const VERSION = '9' // the mod ↔ daemon protocol version `pdx relay hello --version` reports (5: the paused latch and the reask control; 6: person tokens, /team and the direct /relay; 7: the ask ladder - only an answered ask counted, no ask past 90 %, an unanswered final card; 8: the idle half - an idle card's timeout writes the handoff file without clearing, and a later relay reuses it; 9: a member's idle compaction is intercepted and its lead told)
 const UNANSWERED_RETRY_MS = 30_000 // an unanswered card whose poll failed is polled again after this
-const LAST_ASK_PCT = 90 // from here an ask is the last one (relay/team rules v2 §4.2): the daemon pauses the session when it goes unanswered, so nothing asks again past it
-const ROLE_RECHECK_MS = 60_000 // a cached `member` role is re-read (hello) at the threshold at most this often (U24 PL-1g)
 const MAX_FIX_ROUNDS = 2
 const WAIT_TIMEOUT_MS = 590_000 // $.process.run caps at 10 min (M24); pdx relay wait bounds itself to 9
 const CALL_TIMEOUT_MS = 35_000 // one daemonclient grace (30 s) plus slack
@@ -104,14 +94,10 @@ const toastSeedFailed = (path) => '接力未完成：接力檔在 ' + path + '�
 
 const fresh = () => ({
   interactive: false,
-  envThreshold: false,
   pdx: 'pdx',
   config: '', // the installing daemon's config file (pdx.json "config"); '' lets pdx use its default
-  threshold: DEFAULT_THRESHOLD,
-  minGrowth: DEFAULT_MIN_GROWTH,
   role: 'none',
-  roleCheckedAt: undefined, // { at, domain }: when a cached `member` role was last re-read at the threshold (PL-1g); cleared when that hello went unanswered
-  helloOK: false, // this session's hello answered (exit 0, JSON): only then is the threshold the daemon's
+  helloOK: false, // this session's hello answered (exit 0, JSON)
   helloSeq: 0, // the newest hello sent; an older one's answer is dropped
   helloBusy: false, // the newest hello has not answered yet
   helloRetryMs: 0, // the pause before the next timed hello retry (0 = none yet; doubles to five minutes; cleared by an answer)
@@ -123,7 +109,6 @@ const fresh = () => ({
   control: [], // op ids of member-relay control messages not yet claimed, oldest first (MAX_CONTROLS)
   writeDeferred: undefined, // a claimed request whose write prompt waits for the running turn to end
   pending: undefined, // { op, requestId, path, oldSession, oldRef, before, nonce, nonceState, who, wait, answer }
-  lastAskPct: undefined,
   latchEpoch: 0, // bumped by everything that clears the latch (a reask, a /clear, a session reset): a begin answers 'paused' only for the epoch it was sent in
   compactFloor: undefined, // tokens read right after the last compaction: the mod compacts again only at floor + COMPACT_FLOOR_GROWTH (undefined after a reload)
   compactFloorPending: false, // a compaction ran: the next turn end's tokens become the floor
@@ -132,13 +117,10 @@ const fresh = () => ({
   pausedLatch: false, // the daemon paused this session (409 paused_no_quota): no self ask until a reask control or the next session.start
   reaskSeen: [], // the ids of reask controls already taken, oldest first (MAX_REASKS_SEEN)
   reaskPending: '', // a reask that arrived while a turn ran or a relay was in progress: begun at the next turn end
-  askEpoch: 0, // bumped by everything that makes an ask in the air stale (a /clear, a session reset, a compaction); never reset, like gen
   half: undefined, // { op, path, at, sid }: the fresh half this session wrote (idle half, RT-3b): the next relay may reuse its file until the conversation moves
   mainTurns: 0, // main-conversation turn.starts so far: a hello answer older than a turn restores no half
-  askBusy: undefined, // a token while a member's `pdx relay ask` is out (member relay ask, D3: it changes no relay state)
   teamQueued: undefined, // { parsed, viaLead }: a /team (become lead) or /team spawn typed while a relay ran: run at the next return to idle (newest wins)
   leadAsk: undefined, // { gen, sid }: a /lead prompt is out until the agent's turn ends or the session moves on
-  floor: undefined,
   fixRounds: 0,
   writeTurnId: undefined,
   seedTurnId: undefined,
@@ -162,7 +144,7 @@ let holding = 0
 function resetState() {
   letGo()
   waitingRecovery = undefined // a recovery waiting for the old conversation to be free is that conversation's
-  Object.assign(s, fresh(), { gen: s.gen + 1, helloSeq: s.helloSeq, askEpoch: s.askEpoch + 1, latchEpoch: s.latchEpoch + 1 })
+  Object.assign(s, fresh(), { gen: s.gen + 1, helloSeq: s.helloSeq, latchEpoch: s.latchEpoch + 1 })
 }
 
 // letGo releases the prompts held on the request the mod is leaving, at
@@ -216,8 +198,7 @@ function stderrCode(r) {
   return (r.stderr || '').trim().split(/\s+/).pop() || ''
 }
 
-// hello tells the daemon the mod is here and takes its role, threshold and
-// minimum growth. Only the newest hello's answer counts (a /clear sends one
+// hello tells the daemon the mod is here and takes its role. Only the newest hello's answer counts (a /clear sends one
 // under the new session id while the old one may still be out), and only an
 // answer that is exit 0 and JSON sets helloOK: until then nothing is asked
 // (the defaults are not the daemon's), and the next turn.complete sends
@@ -231,20 +212,12 @@ async function hello($, seq) {
     if (seq !== s.helloSeq) return // a newer hello answers for the session now
     const h = r.exitCode === 0 ? parseJSON(r.stdout) : undefined
     if (!h || typeof h !== 'object') {
-      s.roleCheckedAt = undefined // an unanswered re-check is not a check: the next turn at the threshold may try again
       retryHelloLater($) // not answered: said again at the next turn end, and from a timer (an idle session has no turn end to wait for)
       return
     }
     s.helloOK = true
     s.helloRetryMs = 0
-    if (h.role) {
-      // A member that is none now (released, or its team ended) asks afresh: the +10 guard of an ask the daemon
-      // refused as member must not hold it back (a refusal at 95% would otherwise mean never again).
-      if (s.role === 'member' && h.role !== 'member') s.lastAskPct = undefined
-      s.role = h.role
-    }
-    if (!s.envThreshold && h.threshold > 0) s.threshold = h.threshold
-    if (h.min_growth > 0) s.minGrowth = h.min_growth
+    if (h.role) s.role = h.role
     const fh = h.fresh_half
     if (!s.half && fh && typeof fh === 'object' && typeof fh.op_id === 'string' && fh.op_id !== '' && typeof fh.path === 'string' && fh.path !== '') {
       const back = { op: fh.op_id, path: fh.path, at: Number(fh.written_at) || 0, sid }
@@ -351,7 +324,7 @@ function pump($) {
 // newNonce mints the tag of one prompt of the mod's: 20 hex characters from
 // The nonce comes from Web Crypto's getRandomValues (a CSPRNG) and nothing
 // else (critic on PR #1763): an environment without it never relays —
-// maybeBegin checks hasCSPRNG() and logs once. `claude plugin test` runs the
+// /relay checks hasCSPRNG(). `claude plugin test` runs the
 // module in the engine's own environment, so every begin test passing is the
 // proof the engine has it. The nonce is also one-shot and state-bound.
 function hasCSPRNG() {
@@ -404,7 +377,6 @@ function compose(kind, body, p, extra = {}) {
 export function whyOf(p) {
   switch (p && p.cause) {
     case 'manual': return '使用者手動要求接力'
-    case 'threshold': return 'context 已達接力門檻'
     case 'lead': return 'lead 安排接力'
     default: return 'mod 重新載入過，原因沒有保留'
   }
@@ -595,118 +567,6 @@ function toIdle($) {
   runQueuedTeam($) // a /team that waited for this relay
 }
 
-// recheckMember is U24 PL-1g: a cached `member` role is the daemon's answer of a moment ago, and a released
-// member (or the member of a team that ended) is an ordinary session again. At the threshold, at most once
-// ROLE_RECHECK_MS, hello is sent again from a timer; its answer sets the role, and a `none` lets the next
-// turn.complete ask. Below the threshold nothing is sent. It never takes s.state: /relay now takes that before
-// its first await, and a hello is not a relay step.
-async function recheckMember($) {
-  if (s.helloBusy) return
-  const u = (await $.session.usage()).context
-  if (u.percent === undefined || u.percent < s.threshold) return
-  // One time domain per throttle: the engine's clock, or the real one when the engine refuses. A reading from
-  // the other domain, or one that went backwards, is never "recent" (two domains must not block the check for good).
-  // The trade-off (ruled by the lead): when the clock source flips between two turns, the throttle is bypassed once —
-  // at worst one extra hello per flip, which is cheap, idempotent and side-effect free; remembering both clocks is not worth it.
-  let at = 0
-  let domain = 'engine'
-  try {
-    at = await $.clock.now()
-  } catch {
-    at = Date.now()
-    domain = 'real'
-  }
-  const prev = s.roleCheckedAt
-  if (prev !== undefined && prev.domain === domain && at >= prev.at && at - prev.at < ROLE_RECHECK_MS) return
-  // Both reads above are awaits: a /clear or a session start meanwhile may have sent its own hello (it owns
-  // helloSeq now) or answered the role. Look again, with nothing awaited between this and the send.
-  if (!s.helloOK || s.role !== 'member' || s.helloBusy) return
-  s.roleCheckedAt = { at, domain }
-  helloLater($)
-}
-
-// uuid4 is a request id for `pdx relay ask`, from the same CSPRNG as the nonce; '' when there is none (the CLI then
-// mints its own, and a replay is not recognised, which only costs a second ask the daemon answers as open).
-function uuid4() {
-  if (!hasCSPRNG()) return ''
-  const b = new Uint8Array(16)
-  globalThis.crypto.getRandomValues(b)
-  b[6] = (b[6] & 0x0f) | 0x40
-  b[8] = (b[8] & 0x3f) | 0x80
-  const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
-}
-
-// maybeAsk is a member's maybeBegin (member relay ask, spec §4): the same gate as an ordinary session's (threshold,
-// minGrowth, +REASK_POINTS, state idle), but it asks the member's lead instead of opening a relay of its own, and it
-// does not pause the member (D3): no state change, no held prompt, no waiting status, no polling. `pdx relay ask`
-// runs from a timer, never in the hook.
-async function maybeAsk($) {
-  const epoch = s.askEpoch // before any await: a /clear, a reset or a compaction while the engine is read makes everything below stale
-  const u = (await $.session.usage()).context
-  if (u.percent === undefined || u.percent < s.threshold) return
-  if (s.floor !== undefined && (u.tokens ?? 0) < s.floor + s.minGrowth) return
-  if (s.lastAskPct !== undefined && (s.lastAskPct >= LAST_ASK_PCT || u.percent < s.lastAskPct + REASK_POINTS)) return
-  const sid = await $.session.id()
-  // The engine was read twice: look again at everything the decision rests on.
-  if (s.askEpoch !== epoch || !s.helloOK || s.role !== 'member') return
-  if (s.state !== 'idle' || s.askBusy) return // a /relay now took the state while the engine was read, or an ask is out
-  const own = {} // only the ask that owns the token clears it
-  s.askBusy = own
-  later($, 0, () => ask($, sid, epoch, u).finally(() => { if (s.askBusy === own) s.askBusy = undefined }))
-}
-
-// ask sends the request. 200 (open or replay), 409 relay_open and 409 relay_unsupported close the question until
-// +REASK_POINTS; 409 not_member means the member was released: it re-reads its role (an ordinary session from then on).
-// Anything else (daemon down, a failure) changes nothing, and the next turn end tries again under the same gate. An
-// answer is taken only by the epoch (no /clear, reset or compaction since) and the session it was sent from.
-async function ask($, sid, epoch, u) {
-  const rid = uuid4()
-  const argv = ['relay', 'ask', '--session', sid, '--used', String(Math.floor(u.percent)), '--window', String(u.window), ...(rid ? ['--request-id', rid] : [])]
-  const r = await pdx($, argv, CALL_TIMEOUT_MS)
-  const now = await $.session.id().catch(() => undefined)
-  if (s.askEpoch !== epoch || now !== sid) return
-  if (r.exitCode === 0) {
-    s.lastAskPct = u.percent
-  } else if (r.exitCode === 13) {
-    const code = stderrCode(r)
-    if (code === 'relay_open' || code === 'relay_unsupported') s.lastAskPct = u.percent
-    else if (code === 'not_member') await recheckMember($)
-  }
-}
-
-// maybeBegin runs in turn.complete: it reads the engine, moves to beginning
-// and leaves `pdx relay begin` to a timer.
-async function maybeBegin($) {
-  if (!s.helloOK) return
-  if (s.role === 'member') {
-    await maybeAsk($)
-    return
-  }
-  if (s.pausedLatch) return // the daemon paused this session: the +10 % gate alone would ask again, the latch does not
-  // the policy can lag up to 15 s after self relay is switched on, so one compaction may still happen in that window; the next team read corrects it
-  if (compactionPolicy()?.managed) return // managed = self relay is not on: the daemon would only refuse the begin, and the turn end's auto compaction needs the state idle
-  if (!hasCSPRNG()) {
-    if (!s.noCSPRNGLogged) {
-      s.noCSPRNGLogged = true
-      log($, 'relay disabled: this environment has no crypto.getRandomValues for the turn nonce')
-    }
-    return
-  }
-  const u = (await $.session.usage()).context
-  if (u.percent === undefined || u.percent < s.threshold) return
-  if (s.floor !== undefined && (u.tokens ?? 0) < s.floor + s.minGrowth) return
-  if (s.lastAskPct !== undefined && (s.lastAskPct >= LAST_ASK_PCT || u.percent < s.lastAskPct + REASK_POINTS)) return
-  const sid = await $.session.id()
-  if (s.state !== 'idle') return // a /relay now took the state while the engine was read
-  s.state = 'beginning'
-  // s.lastAskPct is set by begin, when the daemon ANSWERED (a request opened, or a refusal): a daemon that is down costs nothing
-  const gen = s.gen
-  const begun = deferred() // a prompt that arrives while begin is out waits on it (P5b-3)
-  s.begun = begun
-  later($, 0, () => begin($, sid, gen, u, begun.resolve).finally(() => begun.resolve(undefined)))
-}
-
 // begin opens the self-relay request (from a timer, state beginning). Its
 // answer is taken only by the generation and the session it was sent from:
 // a /clear, a session start or a return to idle meanwhile bumped s.gen, and
@@ -715,13 +575,13 @@ async function maybeBegin($) {
 // daemon closes its approval row and no dialog is left without a mod.
 // `adopted(p)` hands the request it opened to prompts held while beginning.
 //
-// It answers a typed outcome, which the threshold caller (maybeBegin) ignores and `/relay now`
+// It answers a typed outcome, which `/relay now`
 // maps to a message: { kind: 'opened' } | { kind: 'abandoned' } | { kind: 'unreachable' } |
 // { kind: 'refused', code } (a 409 with the daemon's code: member_relay_is_leads,
 // self_relay_off, self_relay_paused, relay_open, …) | { kind: 'failed', detail }.
 //
 // `manual` is a person's /relay (MR-1, U-M1): `--manual` lifts a member's refusals at the daemon, which still opens a
-// card a person must approve. The threshold path (maybeBegin) never passes it.
+// card a person must approve.
 async function begin($, sid, gen, u, adopted, manual = false, reaskId = '', personToken = '', noReuse = false) {
   const argv = ['relay', 'begin', '--self', '--session', sid, '--used', String(u.percent), '--window', String(u.window)]
   if (manual) argv.push('--manual')
@@ -752,22 +612,16 @@ async function begin($, sid, gen, u, adopted, manual = false, reaskId = '', pers
     if (s.half && s.half.op === reuse) s.half = undefined
     return begin($, sid, gen, u, adopted, manual, reaskId, personToken, true)
   }
-  const threshold = !manual // the threshold's ask and a reask: the only ones the +10 and 90 % guards count
   if (!opened) {
     const code = r.exitCode === 13 ? stderrCode(r) : ''
     if (code === 'member_relay_is_leads') s.role = 'member'
-    // the daemon refused it, whatever the code: that is an answer - except member_relay_is_leads, which only says the role cache was stale
-    // (this session is a member and asks its lead): it must not use up the member's ask ladder (codex attack)
-    if (threshold && r.exitCode === 13 && code !== 'member_relay_is_leads') s.lastAskPct = u.percent
     toIdle($)
     if (code === 'paused_no_quota' && s.latchEpoch === latchEpoch) s.pausedLatch = true // set after toIdle: nothing resets it before the daemon's reask or a session.start
-    // 13 self_relay_off | self_relay_paused | relay_open, 20, 21, 1: the threshold caller does nothing
-    // (§8.1, §8.7 (d)) and asks again at +10; `/relay now` says why.
+    // 13 self_relay_off | self_relay_paused | relay_open, 20, 21, 1: `/relay now` says why.
     if (r.exitCode === 13) return { kind: 'refused', code }
     if (r.exitCode === 20 || r.exitCode === 21) return { kind: 'unreachable' }
     return { kind: 'failed', detail: (r.stderr || '').trim() }
   }
-  if (threshold) s.lastAskPct = u.percent // the daemon opened the request: answered
   s.pending = {
     reused: reusePath !== '' && body.op.handoff_path === reusePath, // the op carries the fresh half's file: no write turn
     cause: manual ? 'manual' : 'threshold', // {{why}} (whyOf)
@@ -799,8 +653,7 @@ async function begin($, sid, gen, u, adopted, manual = false, reaskId = '', pers
 }
 
 // reaskBegin is the re-ask the daemon invited with a reask control (the person is back, or released the session): the same
-// self-relay begin as the threshold's, with the current usage, the release token, and neither the threshold nor the +10 % gate
-// asked — the daemon opens a card for a person whatever the quota says. From a timer; state idle is taken before anything is
+// self-relay begin, with the current usage and the release token — the daemon opens a card for a person whatever the quota says. From a timer; state idle is taken before anything is
 // awaited. Nothing to begin (a relay already runs, no usage, a /clear meanwhile) only drops it: the latch is already clear.
 async function reaskBegin($, id) {
   // A reask that cannot be begun yet (hello not answered, a relay or a turn in the way, no usage) is kept, not lost: it is tried again
@@ -840,10 +693,9 @@ function drainReask($) {
   later($, 0, () => reaskBegin($, id))
 }
 
-// relayNow is `/relay` (and `/relay now`): the self relay at once, whatever the context use, by the
-// threshold's own begin — the same request, approval, handoff, /clear and seed — with the threshold,
-// the growth floor and the +10 re-ask not asked, and s.lastAskPct left alone. Not a second state
-// machine: it only moves to `beginning` as maybeBegin does and awaits begin's typed outcome. The
+// relayNow is `/relay` (and `/relay now`): the self relay at once, whatever the context use — the same
+// request, approval, handoff, /clear and seed. Not a second state
+// machine: it only moves to `beginning` and awaits begin's typed outcome. The
 // session's own pause is not overridden (the daemon answers self_relay_paused, spec U23 D-U23-4);
 // a member is told by the daemon's answer, not by the cached hello role.
 // ---- /lead (lead-command spec §2) ----
@@ -1140,7 +992,7 @@ async function relayNow($) {
   if (s.state === 'awaiting' && s.pending) return approveOpenCard($) // a card is open: the person's /relay answers it (RT-1c)
   if (s.state !== 'idle') return { text: RELAY_BUSY }
   if (!hasCSPRNG()) return { text: 'Purdex 接力無法啟動：這個環境沒有 crypto.getRandomValues' }
-  // Taken before any await, so a second /relay or a turn's threshold check meanwhile sees
+  // Taken before any await, so a second /relay meanwhile sees
   // `beginning`; a preflight that fails gives it back, if it is still this attempt's.
   s.state = 'beginning'
   const gen = s.gen
@@ -1189,7 +1041,7 @@ async function relayNow($) {
   }
 }
 
-// approveOpenCard is the person's /relay while a relay card of this session is open (a threshold, idle or re-ask card): their
+// approveOpenCard is the person's /relay while a relay card of this session is open (a card an older mod or daemon left open): their
 // own command is the answer. The daemon approves the card (the same request, answered `approved`) and the wait loop already
 // running takes it from there; the mod only asks. A card that closed in the meantime would make the daemon open a relay of its
 // own that this mod does not hold: that one is cancelled at once and the person is told to type /relay again.
@@ -1499,9 +1351,6 @@ const selfCompactHooks = {
     if (!s.interactive) return null // the hook does nothing for a headless session either
     s.compactEpoch++
     s.half = undefined
-    s.lastAskPct = undefined
-    s.askEpoch++
-    s.askBusy = undefined
     s.compactFloorPending = true
     return { report: [s.pdx, 'relay', 'compacted', '--trigger', 'manual', ...(s.config ? ['--config', s.config] : [])] }
   },
@@ -1629,7 +1478,6 @@ function adoptWaitingLater($, w, sid) {
     s.pending = p
     s.state = 'awaiting'
     s.fixRounds = 0
-    s.lastAskPct = Math.max(s.lastAskPct ?? 0, LAST_ASK_PCT) // a final card is by definition the last ask: the reload must not forget it (codex)
     $.ui.status(STATUS_UNANSWERED)
     await waitLoop($)
   })
@@ -1765,14 +1613,10 @@ async function onWriteTurnDone($) {
   $.ui.toast(TOAST_GAVE_UP)
 }
 
-async function onSeedTurnDone($) {
+function onSeedTurnDone($) {
   const p = s.pending
-  const u = (await $.session.usage()).context
-  if (s.pending !== p) return
   report($, p.op.id, 'done')
   toIdle($)
-  s.floor = u.tokens // the loop guard: the next ask needs minGrowth more (§8.1)
-  s.lastAskPct = undefined
 }
 
 export function register(on) {
@@ -1816,8 +1660,6 @@ export function register(on) {
     resetState()
     s.interactive = !!e.isInteractive
     if (!s.interactive) return next(e) // a Nexen worker's `claude -p`: the mod does nothing (spec §5)
-    const t = Number(await $.env.get('PDX_RELAY_THRESHOLD').catch(() => undefined))
-    if (t > 0 && t <= 100) { s.threshold = t; s.envThreshold = true }
     const cfg = parseJSON(await $.fs.read($.plugin.root + '/pdx.json').catch(() => ''))
     if (cfg && cfg.pdx) s.pdx = cfg.pdx // written beside VERSION by the extractor; absent in `claude plugin test`
     s.config = cfg && typeof cfg.config === 'string' ? cfg.config : ''
@@ -1873,10 +1715,9 @@ export function register(on) {
       if (!s.helloOK && !s.helloBusy) helloLater($) // the last hello failed (daemon down): say it again
       if (s.outbox.length) { s.held.clear(); pump($) } // re-send what did not land (§8.3)
       if (s.pending && s.writeTurnId !== undefined && e.turnId === s.writeTurnId) await onWriteTurnDone($)
-      else if (s.pending && s.seedTurnId !== undefined && e.turnId === s.seedTurnId) await onSeedTurnDone($)
-      else if (resumeRecovery($)) { /* the relay a reload left is finished first: no new ask this turn */ }
+      else if (s.pending && s.seedTurnId !== undefined && e.turnId === s.seedTurnId) onSeedTurnDone($)
+      else if (resumeRecovery($)) { /* the relay a reload left is finished first */ }
       else if (s.state === 'idle' && s.reaskPending) drainReask($) // a reask that waited for this turn to end (UP-4)
-      else if (s.state === 'idle') await maybeBegin($)
       await maybeAutoCompact($, e)
     } catch (err) {
       log($, 'turn.complete failed: ' + String(err))
@@ -1917,15 +1758,12 @@ export function register(on) {
         } catch (err) {
           if (!giveUp($, p, 'seeding', 'failed', 'handoff_incomplete', 'seed prompt: ' + String(err))) return
           // the /clear did happen: this is a new conversation, asked afresh
-          s.floor = undefined
-          s.lastAskPct = undefined
           $.ui.toast(toastSeedFailed(p.path))
         }
       })
       return r
     }
-    // The user's own /clear: start over (the floor and the +10 re-ask were the
-    // old conversation's). A relay in flight is ended at the daemon first, so
+    // The user's own /clear: start over. A relay in flight is ended at the daemon first, so
     // no dialog or op waits on a mod that moved on: awaiting / approved →
     // cancelled{abandoned} (the daemon closes the approval row), seeding →
     // failed{handoff_incomplete}; beginning needs nothing here — the
@@ -1937,13 +1775,9 @@ export function register(on) {
     if (p && (was === 'awaiting' || was === 'approved')) report($, p.op.id, 'cancelled', ['--error', 'abandoned'])
     else if (p && was === 'seeding') report($, p.op.id, 'failed', ['--error', 'handoff_incomplete'])
     if (was === 'awaiting') $.ui.status(undefined)
-    s.floor = undefined
-    s.lastAskPct = undefined
     s.latchEpoch++
     s.pausedLatch = false // a /clear is a new session id, which the daemon never paused: the old conversation's latch and waiting reask are not its
     s.reaskPending = ''
-    s.askBusy = undefined // an ask still out was the old conversation's: its answer is dropped (epoch), and it holds nothing here
-    s.askEpoch++
     waitingRecovery = undefined // see resetState
     helloLater($)
     return r
@@ -2025,9 +1859,6 @@ export function register(on) {
       toIdle($) // the begin still out answers for a gone generation: its op is cancelled{abandoned}
     }
     dropHalf($, false) // the daemon deletes the half's row at a compaction (RT-3b T36)
-    s.lastAskPct = undefined // after a compaction the next ask needs ≥ threshold again
-    s.askEpoch++ // an ask in the air answers for the context that is gone: it must not put its lastAskPct back
-    s.askBusy = undefined
     return compactedAfter($, e, await next(e))
   })
 
@@ -2048,9 +1879,8 @@ export function register(on) {
     if (r.exitCode !== 0) return { text: 'pdx relay self ' + action + ' 失敗：' + (r.stderr || '').trim() }
     const b = parseJSON(r.stdout) || {}
     if (b.member) return { text: RELAY_MEMBER } // status in a member answers 200
-    if (action === 'on') s.lastAskPct = undefined // asked again at once (still only after hello answered)
     const host = b.host_switch === false ? '主機開關 關' : '主機開關 開'
     const label = { on: '開啟', off: '關閉', paused: '本 session 暫停' }[b.self_relay] || String(b.self_relay)
-    return { text: '自我接力：' + label + '（' + host + '；門檻 ' + s.threshold + '%）' }
+    return { text: '自我接力：' + label + '（' + host + '）' }
   })
 }

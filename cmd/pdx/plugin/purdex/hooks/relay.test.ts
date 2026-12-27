@@ -338,310 +338,15 @@ test('headless does nothing, ever: no hello, no begin at 90 %, prompts and compa
   expect(f.submits.length).toBe(1)
 })
 
-test('begin at used ≥ 70: pdx relay begin --self with usage and window; status line set; wait loop starts from a timer', async ($, on) => {
-  const f = relayWorld(on, { pdx: pdxWith([]), usage: AT72 })
-  await start($, f)
-  await turnAndSettle($, f, 't1')
-  expect(f.argvs.map(sub).slice(1)).toEqual(['relay begin --self --session sid-old --used 72 --window 200000'])
-  expect(f.statuses).toEqual(['接力等待核准中'])
-  await f.clock.advance(50)
-  expect(f.argvs.map(sub).at(-1)).toBe('relay wait req-1 --return-unanswered')
-  expect(f.toasts).toEqual(['接力等待核准：請在 Purdex App 按核准或拒絕'])
-})
-
-test('below the threshold nothing is asked', async ($, on) => {
-  const f = relayWorld(on, { pdx: pdxWith([]), usage: { tokens: 100000, window: 200000, percent: 50 } })
-  await start($, f)
-  await turnAndSettle($, f, 't1')
-  expect(f.argvs.length).toBe(1) // hello only
-})
-
-test('PDX_RELAY_THRESHOLD lowers the threshold for an acceptance run', async ($, on) => {
-  const f = relayWorld(on, { pdx: pdxWith([]), usage: { tokens: 12000, window: 200000, percent: 6 } }, { PDX_RELAY_THRESHOLD: '5' })
-  await start($, f)
-  await turnAndSettle($, f, 't1')
-  expect(count(f, 'begin')).toBe(1)
-})
-
-// ---------- member relay ask (spec 2026-10-10-member-relay-ask-spec-plan.md §4, §9) ----------
-
 const helloCount = (f: Fake) => f.argvs.filter((a) => a[1] === 'relay' && a[2] === 'hello').length
-const MEMBER_AT_90 = { tokens: 180000, window: 200000, percent: 90 }
-const ASK_OK = JSON.stringify({ id: 'ask-1', state: 'open', expires_at: 1 })
-// A fake pdx for a member: hello says `role()`, ask answers `ask(argv)`, everything else ok.
-function memberWorld(on: any, ask: (argv: string[]) => any, usage = MEMBER_AT_90, role: () => string = () => 'member') {
-  const f = relayWorld(on, { usage })
-  f.pdx = (argv) => argv[1] === 'hello' ? { exitCode: 0, stdout: HELLO(role()) }
-    : argv[1] === 'ask' ? ask(argv)
-    : argv[1] === 'begin' ? { exitCode: 0, stdout: BEGIN_OK }
-    : { exitCode: 0, stdout: '{}' }
-  return f
-}
 const refused = (code: string) => ({ exitCode: 13, stderr: 'pdx relay: ' + code })
-
-test('a member never begins a relay of its own', async ($, on) => {
-  const f = memberWorld(on, () => ({ exitCode: 0, stdout: ASK_OK }))
-  await start($, f)
-  for (const id of ['t1', 't2', 't3']) await turnAndSettle($, f, id)
-  expect(count(f, 'begin')).toBe(0)
-})
-
-// D2, D3: at the threshold, at a turn boundary, one ask from a timer; the member is not paused.
-test('a member at the threshold asks its lead once: pdx relay ask with usage, a request id and the config; nothing is held', async ($, on) => {
-  const f = memberWorld(on, () => ({ exitCode: 0, stdout: ASK_OK }))
-  await start($, f)
-  await turn($, 't1')
-  expect(count(f, 'ask')).toBe(0) // the hook itself sends nothing: the ask goes out from a timer
-  await f.clock.settle()
-  expect(count(f, 'ask')).toBe(1)
-  const ask = f.argvs.find((a) => a[2] === 'ask')!
-  expect(ask.slice(1, 9)).toEqual(['relay', 'ask', '--session', 'sid-old', '--used', '90', '--window', '200000'])
-  expect(ask[9]).toBe('--request-id')
-  expect(ask[10]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
-  // D3: the relay state stays idle, no waiting status, no wait loop, and a prompt goes straight through.
-  expect(f.statuses).toEqual([])
-  expect(count(f, 'wait')).toBe(0)
-  const sent = f.submits.length
-  await $.prompt.submit({ text: 'keep going', wait: false, origin: { kind: 'composer' } })
-  expect(f.submits.length).toBe(sent + 1)
-})
-
-// The engine's percent is fractional (72.5); the ask goes out as whole points. Mutation gate: String(u.percent) → '72.5' → red.
-test('a fractional usage goes out as whole percent points: --used 72 for 72.5', async ($, on) => {
-  const f = memberWorld(on, () => ({ exitCode: 0, stdout: ASK_OK }), { tokens: 145000, window: 200000, percent: 72.5 })
-  await start($, f)
-  await turnAndSettle($, f, 't1')
-  const ask = f.argvs.find((a) => a[2] === 'ask')!
-  expect(ask[ask.indexOf('--used') + 1]).toBe('72')
-})
-
-test('a member below the threshold asks nothing and sends no hello', async ($, on) => {
-  const f = memberWorld(on, () => ({ exitCode: 0, stdout: ASK_OK }), { tokens: 20000, window: 200000, percent: 10 })
-  await start($, f)
-  await turnAndSettle($, f, 't1')
-  await turnAndSettle($, f, 't2')
-  expect(f.argvs.length).toBe(1) // hello only
-})
-
-// D8: +10 points before the next ask. Mutation gate: no lastAskPct on a 200 → an ask at every turn end → red.
-test('after an ask (open or replay) the member asks again only at +10 points', async ($, on) => {
-  const f = memberWorld(on, () => ({ exitCode: 0, stdout: ASK_OK }), { tokens: 140000, window: 200000, percent: 70 })
-  await start($, f)
-  await turnAndSettle($, f, 't1')
-  expect(count(f, 'ask')).toBe(1)
-  f.usage = { tokens: 170000, window: 200000, percent: 79 }
-  await turnAndSettle($, f, 't2')
-  expect(count(f, 'ask')).toBe(1)
-  f.usage = { tokens: 176000, window: 200000, percent: 80 }
-  await turnAndSettle($, f, 't3')
-  expect(count(f, 'ask')).toBe(2)
-})
-
-for (const code of ['relay_open', 'relay_unsupported']) {
-  test(`a 409 ${code} also waits for +10 points`, async ($, on) => {
-    const f = memberWorld(on, () => refused(code), { tokens: 140000, window: 200000, percent: 70 })
-    await start($, f)
-    await turnAndSettle($, f, 't1')
-    await turnAndSettle($, f, 't2')
-    expect(count(f, 'ask')).toBe(1)
-    expect(helloCount(f)).toBe(1)
-    f.usage = { tokens: 176000, window: 200000, percent: 80 }
-    await turnAndSettle($, f, 't3')
-    expect(count(f, 'ask')).toBe(2)
-  })
-}
-
-// Any other failure changes nothing: the next turn end asks again under the same gate.
-for (const [name, r] of [['the daemon unreachable (20)', { exitCode: 20, stderr: 'daemon unavailable' }], ['an unknown refusal', refused('bad_request')], ['a failure (1)', { exitCode: 1, stderr: 'boom' }]] as const) {
-  test(`${name}: nothing happens and the next turn end asks again`, async ($, on) => {
-    const f = memberWorld(on, () => r)
-    await start($, f)
-    await turnAndSettle($, f, 't1')
-    await turnAndSettle($, f, 't2')
-    expect(count(f, 'ask')).toBe(2)
-    expect(helloCount(f)).toBe(1)
-    expect(f.statuses).toEqual([])
-  })
-}
-
-// not_member: the member was released, so it is an ordinary session again. Mutation gate: no recheckMember → red.
-test('a 409 not_member re-reads the role (hello), and a released member asks no more: it begins at the next turn end', async ($, on) => {
-  let role = 'member'
-  const f = memberWorld(on, () => refused('not_member'), MEMBER_AT_90, () => role)
-  await start($, f)
-  role = 'none' // released since
-  await turnAndSettle($, f, 't1') // the ask is refused not_member; the re-check says hello
-  expect(count(f, 'ask')).toBe(1)
-  expect(helloCount(f)).toBe(2)
-  expect(count(f, 'begin')).toBe(0)
-  await turnAndSettle($, f, 't2')
-  expect(count(f, 'ask')).toBe(1)
-  expect(count(f, 'begin')).toBe(1)
-})
-
-// The re-check is rate-limited as before (PL-1g): not_member twice inside a minute sends one extra hello.
-test('not_member twice inside a minute re-reads the role once', async ($, on) => {
-  const f = memberWorld(on, () => refused('not_member'))
-  await start($, f)
-  await turnAndSettle($, f, 't1')
-  await turnAndSettle($, f, 't2')
-  expect(helloCount(f)).toBe(2)
-  await f.clock.advance(61_000)
-  await turnAndSettle($, f, 't3')
-  expect(helloCount(f)).toBe(3)
-})
-
-// One ask at a time: a second turn end while the first ask is out sends nothing.
-test('a turn end while an ask is out sends no second ask', async ($, on) => {
-  let release!: (r: any) => void
-  const f = memberWorld(on, () => new Promise((r) => { release = r }))
-  await start($, f)
-  await turn($, 't1')
-  await f.clock.advance(1)
-  await turn($, 't2')
-  await f.clock.advance(1)
-  expect(count(f, 'ask')).toBe(1)
-  release({ exitCode: 0, stdout: ASK_OK })
-  await f.clock.settle()
-})
-
-// The busy mark belongs to its ask: the old conversation's late answer must not free the new conversation's.
-// Mutation gate: `finally` clears askBusy unconditionally → a third ask while the second is out → red.
-test('an old conversation’s ask finishing late does not free the new conversation’s ask', async ($, on) => {
-  const releases: Array<(r: any) => void> = []
-  const f = memberWorld(on, () => new Promise((r) => { releases.push(r) }))
-  await start($, f)
-  await turn($, 't1')
-  await f.clock.advance(1) // ask #1 (sid-old) is out
-  f.switchTo = 'sid-new'
-  await $.classic.SessionStart({ source: 'clear' })
-  await f.clock.advance(10)
-  await turn($, 't2')
-  await f.clock.advance(1) // ask #2 (sid-new) is out
-  expect(count(f, 'ask')).toBe(2)
-  releases[0]({ exitCode: 0, stdout: ASK_OK }) // the old one answers late
-  await f.clock.settle()
-  await turn($, 't3')
-  await f.clock.advance(1)
-  expect(count(f, 'ask')).toBe(2) // the new one is still out
-  releases[1]({ exitCode: 0, stdout: ASK_OK })
-  await f.clock.settle()
-})
-
-// codex attacker #1: the engine is read twice before the ask is decided; a /clear in between makes the decision stale.
-// Mutation gate: no epoch re-check after the awaits → an ask for the new session from the old conversation's usage → red.
-test('a /clear while the turn end reads the engine: the old conversation sends no ask', async ($, on) => {
-  let open!: () => void
-  const f = relayWorld(on, { usage: MEMBER_AT_90, usageGate: new Promise<void>((r) => { open = r }) })
-  f.pdx = (argv) => argv[1] === 'hello' ? { exitCode: 0, stdout: HELLO('member') } : { exitCode: 0, stdout: ASK_OK }
-  await start($, f)
-  const t = turn($, 't1') // maybeAsk reads the usage and waits on the gate
-  f.switchTo = 'sid-new'
-  await $.classic.SessionStart({ source: 'clear' })
-  await f.clock.settle() // the new conversation's hello is answered: helloOK is true again, so only the epoch tells the old turn end apart
-  open()
-  await t
-  await f.clock.settle()
-  expect(count(f, 'ask')).toBe(0)
-})
-
-// codex attacker #2: a compaction resets the gate; a late answer of an ask sent before it must not put the old value back.
-// Mutation gate: no askEpoch++ at the compaction → lastAskPct comes back as 90 and the 72% turn asks nothing → red.
-test('an ask answered after an auto-compaction does not restore lastAskPct: the compacted context asks again at 70%', async ($, on) => {
-  let release!: (r: any) => void
-  const f = memberWorld(on, () => new Promise((r) => { release = r }))
-  await start($, f)
-  await turn($, 't1')
-  await f.clock.advance(1) // the ask is out
-  expect(count(f, 'ask')).toBe(1)
-  expect(await compact($, 'auto')).toEqual({ messages: MSGS })
-  release({ exitCode: 0, stdout: ASK_OK }) // the late 200
-  await f.clock.settle()
-  f.pdx = (argv) => argv[1] === 'hello' ? { exitCode: 0, stdout: HELLO('member') } : { exitCode: 0, stdout: ASK_OK }
-  f.usage = { tokens: 144000, window: 200000, percent: 72 }
-  await turnAndSettle($, f, 't2')
-  expect(count(f, 'ask')).toBe(2)
-})
-
-// An answer belongs to the session it was sent from: a /clear while the ask is out must not mark the new conversation.
-test('an ask answered after a /clear does not set lastAskPct for the new conversation', async ($, on) => {
-  let release!: (r: any) => void
-  const f = memberWorld(on, () => new Promise((r) => { release = r }))
-  await start($, f)
-  await turn($, 't1')
-  await f.clock.advance(1)
-  f.switchTo = 'sid-new'
-  await $.classic.SessionStart({ source: 'clear' })
-  release({ exitCode: 0, stdout: ASK_OK })
-  await f.clock.settle()
-  f.pdx = (argv) => argv[1] === 'hello' ? { exitCode: 0, stdout: HELLO('member') } : argv[1] === 'ask' ? { exitCode: 0, stdout: ASK_OK } : { exitCode: 0, stdout: '{}' }
-  await turnAndSettle($, f, 't2')
-  expect(f.argvs.filter((a) => a[2] === 'ask').map((a) => a[4])).toEqual(['sid-old', 'sid-new'])
-})
-
-test('self_relay_off / self_relay_paused (exit 13) are respected: no wait, idle, asks again only at +10', async ($, on) => {
-  const f = relayWorld(on, { usage: AT72 })
-  f.pdx = (argv) => argv[1] === 'begin' ? { exitCode: 13, stderr: 'pdx relay: self_relay_paused' } : { exitCode: 0, stdout: HELLO() }
-  await start($, f)
-  await turnAndSettle($, f, 't1')
-  expect(count(f, 'begin')).toBe(1)
-  expect(count(f, 'wait')).toBe(0)
-  expect(f.statuses).toEqual([])
-  f.usage = { tokens: 150000, window: 200000, percent: 79 }
-  await turnAndSettle($, f, 't2')
-  expect(count(f, 'begin')).toBe(1)
-  f.usage = { tokens: 164000, window: 200000, percent: 82 }
-  await turnAndSettle($, f, 't3')
-  expect(count(f, 'begin')).toBe(2)
-})
-
-test('member_relay_is_leads (exit 13) makes the mod a member: it never asks again', async ($, on) => {
-  const f = relayWorld(on, { usage: AT72 })
-  f.pdx = (argv) => argv[1] === 'begin' ? { exitCode: 13, stderr: 'pdx relay: 這個 session 是 member member_relay_is_leads' } : { exitCode: 0, stdout: HELLO() }
-  await start($, f)
-  await turnAndSettle($, f, 't1')
-  f.usage = { tokens: 190000, window: 200000, percent: 95 }
-  await turnAndSettle($, f, 't2')
-  expect(count(f, 'begin')).toBe(1)
-})
-
-test('daemon unreachable (exit 20) at begin: nothing, no wait, no status', async ($, on) => {
-  const f = relayWorld(on, { usage: AT72 })
-  f.pdx = (argv) => argv[1] === 'begin' ? { exitCode: 20, stderr: 'daemon unavailable' } : { exitCode: 0, stdout: HELLO() }
-  await start($, f)
-  await turnAndSettle($, f, 't1')
-  await f.clock.advance(1000)
-  expect(count(f, 'wait')).toBe(0)
-  expect(f.statuses).toEqual([])
-})
-
-// The P5b-1 contract for every daemon call: a daemon that is down answers
-// only after the client's 30 s grace, and no turn end may wait for that.
-// Mutation gate: await begin inside the turn.complete hook → `done` stays false.
-test('a begin that hangs never holds the turn end', async ($, on) => {
-  let release!: () => void
-  const gate = new Promise<void>((r) => { release = r })
-  const f = relayWorld(on, { usage: AT72 })
-  f.pdx = (argv) => argv[1] === 'begin' ? gate.then(() => ({ exitCode: 20 })) : { exitCode: 0, stdout: HELLO() }
-  await start($, f)
-  let done = false
-  const t = turn($, 't1').then(() => { done = true })
-  await f.clock.settle()
-  expect(done).toBe(true)
-  expect(count(f, 'begin')).toBe(1)
-  release()
-  await t
-  await f.clock.settle()
-})
-
-// ---------- P5b-2: wait → write → check → clear → seed → done ----------
 
 async function approvedRelay($: any, on: any, waits = [{ exitCode: 0, stdout: APPROVAL('approved') }], more: Partial<Fake> = {}) {
   const f = relayWorld(on, { pdx: pdxWith(waits), usage: AT72, ...more })
   const clock = f.clock
   await start($, f)
-  await turn($, 't1')
-  await clock.advance(50) // begin (a 0 ms timer), then the wait timer
+  await relayCmd($, '')
+  await clock.advance(50) // the wait timer
   await clock.advance(50) // the write-prompt timer after approval
   return { f, clock }
 }
@@ -722,7 +427,7 @@ test('a short file (≤ 200 chars) with all headings is incomplete too', async (
 })
 
 for (const reporter of REPORTER) {
-  test(withReporter('cleared: report cleared --new-session, hello again, seed prompt ↪ 接手自 <old ref>; the seed turn reports done and sets the floor', reporter), async ($, on) => {
+  test(withReporter('cleared: report cleared --new-session, hello again, seed prompt ↪ 接手自 <old ref>; the seed turn reports done', reporter), async ($, on) => {
     const { f, clock } = await approvedRelay($, on, undefined, { reporter })
     f.files['/data/relay/op-1.md'] = GOOD_FILE
     await $.turn.start({ text: f.submits[0].text, turnId: 'tw' })
@@ -744,13 +449,6 @@ for (const reporter of REPORTER) {
     await $.turn.start({ text: f.submits[1].text, turnId: 'ts' })
     await turnAndSettle($, f, 'ts')
     expect(reports(f)).toEqual(['relay report op-1 writing', 'relay report op-1 written', 'relay report op-1 cleared --new-session sid-new', 'relay report op-1 done'])
-    // the 20K loop guard: 75 % but only 10K over the floor → no new ask
-    f.usage = { tokens: 40000, window: 200000, percent: 75 }
-    await turnAndSettle($, f, 't9')
-    expect(count(f, 'begin')).toBe(1)
-    f.usage = { tokens: 50000, window: 200000, percent: 75 }
-    await turnAndSettle($, f, 't10')
-    expect(count(f, 'begin')).toBe(2)
     if (!reporter) return expect(f.posts).toEqual([])
     // the relay's own /clear: the switch carries the id `cleared --new-session` reported
     const sw = await switches(f)
@@ -878,7 +576,7 @@ test('a recovery waiting on a running turn is dropped by a /clear: the new conve
   f.switchTo = 'sid-new'
   await $.classic.SessionStart({ source: 'clear' })
   await f.clock.settle()
-  await turnAndSettle($, f, 'tn')
+  await relayCmd($, ''); await f.clock.settle()
   expect(f.commands).toEqual([])
   expect(count(f, 'begin')).toBe(1)
 })
@@ -1025,18 +723,13 @@ test('tool.check allows nothing while no op is pending', async ($, on) => {
 // that the user's own /clear also resets the relay guards: the +10 re-ask
 // of the old conversation no longer holds. Mutation gate: drop the reset → red.
 for (const reporter of REPORTER) {
-  test(withReporter('the user’s own /clear while idle resets the guards and says hello again', reporter), async ($, on) => {
+  test(withReporter('the user’s own /clear while idle says hello again', reporter), async ($, on) => {
     const f = relayWorld(on, { usage: AT72, reporter })
     f.pdx = (argv) => argv[1] === 'begin' ? { exitCode: 13, stderr: 'pdx relay: paused self_relay_paused' } : { exitCode: 0, stdout: HELLO() }
     await start($, f)
-    await turnAndSettle($, f, 't1')
-    await turnAndSettle($, f, 't2')
-    expect(count(f, 'begin')).toBe(1) // 72 again: not 10 points over the last ask
     f.switchTo = 'sid-2'
     await $.classic.SessionStart({ source: 'clear' })
     await f.clock.settle()
-    await turnAndSettle($, f, 't3')
-    expect(count(f, 'begin')).toBe(2)
     expect(f.argvs.map(sub).filter((c) => c.startsWith('relay hello'))).toEqual(['relay hello --session sid-old --version 9 --agent cc', 'relay hello --session sid-2 --version 9 --agent cc'])
     if (!reporter) return expect(f.posts).toEqual([])
     expect(await switches(f)).toEqual([['sid-2', { prev_sid: 'sid-old', source: 'clear' }]])
@@ -1056,12 +749,12 @@ test('after the user’s own /clear drops an open request, the next request wait
     return { exitCode: 0, stdout: '{}' }
   }
   await start($, f)
-  await turn($, 't1')
+  await relayCmd($, '')
   await f.clock.advance(50) // begin op-1, its wait (never answers)
   f.sessionId = 'sid-2'
   await $.classic.SessionStart({ source: 'clear' })
   await f.clock.settle()
-  await turn($, 't2')
+  await relayCmd($, '')
   await f.clock.advance(50) // begin op-2, its wait (approved)
   await f.clock.advance(50) // the write prompt
   expect(f.argvs.map(sub).filter((c) => c.startsWith('relay wait'))).toEqual(['relay wait req-1 --return-unanswered', 'relay wait req-2 --return-unanswered'])
@@ -1123,11 +816,11 @@ test('a begin that answers after the user’s /clear and a newer begin is cancel
     return { exitCode: 0, stdout: '{}' }
   }
   await start($, f)
-  await turnAndSettle($, f, 't1') // begin under sid-old: hangs
+  void relayCmd($, ''); await f.clock.settle() // begin under sid-old: hangs
   f.sessionId = 'sid-2'
   await $.classic.SessionStart({ source: 'clear' })
   await f.clock.settle() // hello under sid-2
-  await turnAndSettle($, f, 't2') // begin under sid-2: hangs too
+  void relayCmd($, ''); await f.clock.settle() // begin under sid-2: hangs too
   expect(count(f, 'begin')).toBe(2)
   older.release()
   await f.clock.advance(50)
@@ -1152,7 +845,7 @@ test('a begin whose session id changed under it (no /clear seen) is cancelled{ab
     return { exitCode: 0, stdout: '{}' }
   }
   await start($, f)
-  await turnAndSettle($, f, 't1')
+  void relayCmd($, ''); await f.clock.settle()
   f.sessionId = 'sid-x'
   g.release()
   await f.clock.advance(50)
@@ -1160,33 +853,8 @@ test('a begin whose session id changed under it (no /clear seen) is cancelled{ab
   expect(waits(f)).toEqual([])
   expect(f.statuses).toEqual([])
   f.usage = { tokens: 164000, window: 200000, percent: 82 }
-  await turnAndSettle($, f, 't2') // idle again: +10 points asks again
+  await relayCmd($, ''); await f.clock.settle() // idle again: +10 points asks again
   expect(count(f, 'begin')).toBe(2)
-})
-
-// Item 2 (R1 P2): the daemon's threshold is the one that counts, so nothing
-// is asked before hello has answered. Mutation gate: drop the helloOK check
-// in maybeBegin → t1 begins at 75 % on the default 70.
-test('no begin before hello answers: a 75 % turn ahead of the answer asks nothing, then the daemon’s threshold 90 holds', async ($, on) => {
-  const f = relayWorld(on, { usage: { tokens: 150000, window: 200000, percent: 75 } })
-  const g = gated()
-  f.pdx = async (argv) => {
-    if (argv[1] === 'hello') { await g.p; return { exitCode: 0, stdout: HELLO('none', { threshold: 90 }) } }
-    if (argv[1] === 'begin') return { exitCode: 0, stdout: BEGIN_OK }
-    if (argv[1] === 'wait') return new Promise<never>(() => {})
-    return { exitCode: 0, stdout: '{}' }
-  }
-  await start($, f) // hello hangs
-  await turnAndSettle($, f, 't1')
-  expect(count(f, 'begin')).toBe(0)
-  expect(count(f, 'hello')).toBe(1) // one hello in flight: the turn end does not send another
-  g.release()
-  await f.clock.settle()
-  await turnAndSettle($, f, 't2')
-  expect(count(f, 'begin')).toBe(0) // 75 < 90
-  f.usage = { tokens: 182000, window: 200000, percent: 91 }
-  await turnAndSettle($, f, 't3')
-  expect(count(f, 'begin')).toBe(1)
 })
 
 // Mutation gate: drop the re-send at turn.complete → one hello, never a begin.
@@ -1215,31 +883,9 @@ test('a failed hello is sent again from a timer at the next turn end (never awai
   g.release()
   await t
   await f.clock.settle()
-  await turnAndSettle($, f, 't2')
+  await relayCmd($, ''); await f.clock.settle()
   expect(count(f, 'begin')).toBe(1)
   expect(count(f, 'hello')).toBe(2) // answered: no more hellos
-})
-
-// Mutation gate: keep helloOK across /clear → t1 begins under sid-2 before its hello answered.
-test('after /clear nothing is asked until the new session’s hello answers', async ($, on) => {
-  const f = relayWorld(on, { usage: AT72 })
-  const g = gated()
-  f.pdx = async (argv) => {
-    if (argv[1] === 'hello') { if (argOf(argv, '--session') === 'sid-2') await g.p; return { exitCode: 0, stdout: HELLO() } }
-    if (argv[1] === 'begin') return { exitCode: 0, stdout: BEGIN_OK }
-    if (argv[1] === 'wait') return new Promise<never>(() => {})
-    return { exitCode: 0, stdout: '{}' }
-  }
-  await start($, f)
-  f.sessionId = 'sid-2'
-  await $.classic.SessionStart({ source: 'clear' })
-  await f.clock.settle()
-  await turnAndSettle($, f, 't1')
-  expect(count(f, 'begin')).toBe(0)
-  g.release()
-  await f.clock.settle()
-  await turnAndSettle($, f, 't2')
-  expect(count(f, 'begin')).toBe(1)
 })
 
 // Item 3 (attacker high): a step deferred to a timer that fails ends the
@@ -1257,7 +903,7 @@ for (const how of ['reject', 'drop'] as const) {
     expect(reports(f)).toEqual(['relay report op-1 failed --error handoff_incomplete'])
     expect(await writeAllowed($, '/data/relay/op-1.md')).toBe(false)
     f.usage = AT82
-    await turnAndSettle($, f, 't2') // idle: +10 points asks again
+    await relayCmd($, ''); await f.clock.settle() // idle: +10 points asks again
     expect(count(f, 'begin')).toBe(2)
   })
 }
@@ -1273,7 +919,7 @@ test('a fix prompt the session refuses reports failed{handoff_incomplete} and th
   expect(reports(f)).toEqual(['relay report op-1 writing', 'relay report op-1 failed --error handoff_incomplete'])
   expect(await writeAllowed($, '/data/relay/op-1.md')).toBe(false)
   f.usage = AT82
-  await turnAndSettle($, f, 't2')
+  await relayCmd($, ''); await f.clock.settle()
   expect(count(f, 'begin')).toBe(2)
 })
 
@@ -1288,7 +934,7 @@ test('a /clear the session refuses reports cancelled{abandoned} (written → can
   expect(reports(f)).toEqual(['relay report op-1 writing', 'relay report op-1 written', 'relay report op-1 cancelled --error abandoned'])
   expect(await writeAllowed($, '/data/relay/op-1.md')).toBe(false)
   f.usage = AT82
-  await turnAndSettle($, f, 't2')
+  await relayCmd($, ''); await f.clock.settle()
   expect(count(f, 'begin')).toBe(2)
 })
 
@@ -1307,7 +953,7 @@ test('a seed prompt the session refuses reports failed{handoff_incomplete}, toas
   expect(reports(f)).toEqual(['relay report op-1 writing', 'relay report op-1 written', 'relay report op-1 cleared --new-session sid-new', 'relay report op-1 failed --error handoff_incomplete'])
   expect(f.toasts).toContain('接力未完成：接力檔在 /data/relay/op-1.md，可手動貼給新 session')
   expect(await writeAllowed($, '/data/relay/op-1.md')).toBe(false)
-  await turnAndSettle($, f, 't2') // a cleared conversation: 72 % asks again (the old +10 guard was the old conversation's)
+  await relayCmd($, ''); await f.clock.settle() // a cleared conversation: 72 % asks again (the old +10 guard was the old conversation's)
   expect(count(f, 'begin')).toBe(2)
 })
 
@@ -1384,7 +1030,7 @@ test('the user’s /clear while beginning: the late op is cancelled{abandoned}, 
     return { exitCode: 0, stdout: '{}' }
   }
   await start($, f)
-  await turnAndSettle($, f, 't1')
+  void relayCmd($, ''); await f.clock.settle()
   f.sessionId = 'sid-2'
   await $.classic.SessionStart({ source: 'clear' })
   await f.clock.settle()
@@ -1399,8 +1045,8 @@ for (const reporter of REPORTER) {
   test(withReporter('the user’s /clear while awaiting reports cancelled{abandoned} (the daemon closes the dialog), clears the status and starts over', reporter), async ($, on) => {
     const f = relayWorld(on, { pdx: pdxWith([]), usage: AT72, reporter })
     await start($, f)
-    await turn($, 't1')
-    await f.clock.advance(50) // begin, then the wait (never answers)
+    await relayCmd($, '')
+    await f.clock.advance(50) // the wait (never answers)
     expect(waits(f)).toEqual(['relay wait req-1 --return-unanswered'])
     f.switchTo = 'sid-2'
     await $.classic.SessionStart({ source: 'clear' })
@@ -1408,7 +1054,7 @@ for (const reporter of REPORTER) {
     expect(reports(f)).toEqual(['relay report op-1 cancelled --error abandoned'])
     expect(f.statuses).toEqual(['接力等待核准中', undefined])
     expect(await writeAllowed($, '/data/relay/op-1.md')).toBe(false)
-    await turnAndSettle($, f, 't2') // the new conversation is asked afresh
+    await relayCmd($, ''); await f.clock.settle() // the new conversation is asked afresh
     expect(count(f, 'begin')).toBe(2)
     if (!reporter) return expect(f.posts).toEqual([])
     expect(await switches(f)).toEqual([['sid-2', { prev_sid: 'sid-old', source: 'clear' }]])
@@ -1522,7 +1168,7 @@ test('the report queue holds 50: a 51st report pushes out the oldest (logged), w
   }
   await start($, f)
   for (let i = 1; i <= 51; i++) {
-    await turn($, 't' + i)
+    await relayCmd($, '')
     await f.clock.advance(50) // begin op-i, its wait (never answers)
     f.sessionId = 'sid-' + i
     await $.classic.SessionStart({ source: 'clear' }) // awaiting → cancelled{abandoned} for op-i
@@ -1533,7 +1179,7 @@ test('the report queue holds 50: a 51st report pushes out the oldest (logged), w
   expect(f.logs.some((l) => l.includes('queue full') && l.includes('relay report op-1 cancelled'))).toBe(true)
   g.release() // op-1 answers 20: it was pushed out, so it is not held
   await f.clock.settle()
-  await turnAndSettle($, f, 'tz') // a held op-1 would be re-sent here
+  await relayCmd($, ''); await f.clock.settle() // a held op-1 would be re-sent here
   const sent = reports(f)
   expect(sent.filter((c) => c.startsWith('relay report op-1 ')).length).toBe(1)
   for (let i = 2; i <= 51; i++) expect(sent.filter((c) => c === 'relay report op-' + i + ' cancelled --error abandoned').length).toBe(1)
@@ -1610,7 +1256,7 @@ test('a prompt that arrives while a request is open waits; on approval it runs i
   const row = rowDaemon(f)
   const clock = f.clock
   await start($, f)
-  await turn($, 't1')
+  await relayCmd($, '')
   await clock.advance(50) // begin, then the wait loop from its timer
   const p = $.prompt.submit({ text: '請幫我看一下', context: ['prior'], wait: false, origin: { kind: 'composer' } })
   await clock.settle()
@@ -1628,11 +1274,11 @@ test('a prompt that arrives while a request is open waits; on approval it runs i
   expect(f.sleeps).toEqual([SLEEP]) // it slept locally
 })
 
-test('on denial the held prompt passes unchanged (no NOTE); the request is gone; asking again only at +10 points', async ($, on) => {
+test('on denial the held prompt passes unchanged (no NOTE); the request is gone', async ($, on) => {
   const f = relayWorld(on, { usage: AT72 })
   const row = rowDaemon(f)
   await start($, f)
-  await turn($, 't1')
+  await relayCmd($, '')
   const p = $.prompt.submit({ text: 'hi', wait: false, origin: { kind: 'peer' } })
   await f.clock.advance(50)
   expect(f.submits.length).toBe(0)
@@ -1642,12 +1288,6 @@ test('on denial the held prompt passes unchanged (no NOTE); the request is gone;
   expect(f.submits.length).toBe(1)
   expect(f.submits[0].context).toBeUndefined()
   expect(f.statuses).toEqual(['接力等待核准中', undefined])
-  f.usage = { tokens: 160000, window: 200000, percent: 80 }
-  await turnAndSettle($, f, 't2')
-  expect(count(f, 'begin')).toBe(1)
-  f.usage = AT82
-  await turnAndSettle($, f, 't3')
-  expect(count(f, 'begin')).toBe(2)
 })
 
 for (const [code, state] of [[11, 'timeout'], [20, '']] as const) {
@@ -1655,7 +1295,7 @@ for (const [code, state] of [[11, 'timeout'], [20, '']] as const) {
     const f = relayWorld(on, { usage: AT72 })
     const row = rowDaemon(f, { wait: () => (state ? undefined : { exitCode: code, stderr: 'daemon unavailable' }) })
     await start($, f)
-    await turn($, 't1')
+    await relayCmd($, '')
     const p = typed($, 'hi')
     await f.clock.advance(50)
     if (state) row.decide(state)
@@ -1682,7 +1322,7 @@ test('a prompt that arrives while begin is still out waits for it, then for the 
   const b = gated()
   const row = rowDaemon(f, { begin: async () => { await b.p; return { exitCode: 0, stdout: BEGIN_OK } } })
   await start($, f)
-  await turnAndSettle($, f, 't1') // begin is out and hangs
+  void relayCmd($, ''); await f.clock.settle() // begin is out and hangs
   const p = typed($, 'q')
   await f.clock.advance(1000)
   expect(f.submits.length).toBe(0) // held while begin is out
@@ -1711,7 +1351,7 @@ test('the hold outlives the 10 s hook budget on its local sleeps: held 11.5 s of
   const f = relayWorld(on, { usage: AT72, sleep: realSleep })
   const row = rowDaemon(f, { realOpenMs: 6_000 })
   await start($, f)
-  await turn($, 't1')
+  await relayCmd($, '')
   await f.clock.advance(50) // begin; the loop's first wait
   let done = false
   const p = typed($, 'q', { context: ['prior'] }).then((r: any) => { done = true; return r })
@@ -1734,7 +1374,7 @@ test('the hold sleeps locally (/bin/sleep 5, 10 s bound), again and again while 
   const f = relayWorld(on, { usage: AT72 })
   const row = rowDaemon(f)
   await start($, f)
-  await turn($, 't1')
+  await relayCmd($, '')
   await f.clock.advance(50) // begin; the loop's one 9 min wait
   const p = typed($, 'q')
   await f.clock.settle()
@@ -1756,7 +1396,7 @@ test('a request still open after 11 minutes lets the held prompt go on unchanged
   const f = relayWorld(on, { usage: AT72 })
   rowDaemon(f)
   await start($, f)
-  await turn($, 't1')
+  await relayCmd($, '')
   await f.clock.advance(50)
   let done = false
   const p = typed($, 'q', { context: ['c'] }).then(() => { done = true })
@@ -1786,7 +1426,7 @@ for (const how of ['awaiting', 'beginning'] as const) {
       if (how === 'beginning') rowDaemon(f, { begin: async () => { await b.p; return { exitCode: 0, stdout: BEGIN_OK } } })
       else rowDaemon(f)
       await start($, f)
-      await turn($, 't1')
+      void relayCmd($, '')
       await f.clock.advance(50)
       let done = false
       const p = typed($, 'q', { context: ['c'] }).then(() => { done = true })
@@ -1815,7 +1455,7 @@ test('a prompt held while begin is out stays held the whole 20 s begin takes, th
   const f = relayWorld(on, { usage: AT72 })
   const row = rowDaemon(f, { begin: async () => { await f.clock.sleep(20_000); return { exitCode: 0, stdout: BEGIN_OK } } })
   await start($, f)
-  await turnAndSettle($, f, 't1') // begin is out for 20 s
+  void relayCmd($, ''); await f.clock.settle() // begin is out for 20 s
   let done = false
   const p = typed($, 'q', { context: ['c'] }).then(() => { done = true })
   await f.clock.advance(8_000)
@@ -1840,7 +1480,7 @@ test('a begin that has not answered in 40 s lets the held prompt go on unchanged
   const f = relayWorld(on, { usage: AT72 })
   rowDaemon(f, { begin: async () => { await f.clock.sleep(60_000); return { exitCode: 0, stdout: BEGIN_OK } } })
   await start($, f)
-  await turnAndSettle($, f, 't1')
+  void relayCmd($, ''); await f.clock.settle()
   let done = false
   const p = typed($, 'q').then(() => { done = true })
   await f.clock.advance(39_999)
@@ -1865,7 +1505,7 @@ test('17 prompts at once: all 17 are held on their own sleeps; none runs before 
   const f = relayWorld(on, { usage: AT72 })
   const row = rowDaemon(f)
   await start($, f)
-  await turn($, 't1')
+  await relayCmd($, '')
   await f.clock.advance(50)
   const held = Array.from({ length: 17 }, (_, i) => typed($, 'q' + (i + 1)))
   await f.clock.settle()
@@ -1882,7 +1522,7 @@ test('17 prompts at once: all 17 are held on their own sleeps; none runs before 
   // every hold gave its place back: the next request holds a prompt again
   const row2 = rowDaemon(f)
   f.usage = AT82
-  await turnAndSettle($, f, 't2')
+  await relayCmd($, ''); await f.clock.settle()
   await f.clock.advance(50)
   const n = f.sleeps.length
   let done = false
@@ -1903,7 +1543,7 @@ test('a hold that throws still runs the prompt: its .catch answers next(e), neve
   const b = gated()
   rowDaemon(f, { begin: async () => { await b.p; return { exitCode: 0, stdout: BEGIN_OK } } })
   await start($, f)
-  await turnAndSettle($, f, 't1') // begin is out; the hold asks a refusing clock the time
+  void relayCmd($, ''); await f.clock.settle() // begin is out; the hold asks a refusing clock the time
   const r = await typed($, 'q', { context: ['c'] })
   expect(r.drop).toBeUndefined()
   expect(f.submits.length).toBe(1)
@@ -1921,7 +1561,7 @@ test('a prompt held while begin is out goes on unchanged when begin opens nothin
     return { exitCode: 0, stdout: '{}' }
   }
   await start($, f)
-  await turnAndSettle($, f, 't1')
+  void relayCmd($, ''); await f.clock.settle()
   const p = typed($, 'q')
   await f.clock.settle()
   expect(f.submits.length).toBe(0)
@@ -1944,7 +1584,7 @@ test('a prompt that arrives after begin answered but before the wait loop starte
   const f = relayWorld(on, { usage: AT72 })
   const row = rowDaemon(f)
   await start($, f)
-  await turnAndSettle($, f, 't1') // begin answered: awaiting, the loop's timer is due in 50 ms
+  await relayCmd($, ''); await f.clock.settle() // begin answered: awaiting, the loop's timer is due in 50 ms
   expect(f.statuses).toEqual(['接力等待核准中'])
   let done = false
   const p = typed($, 'q', { context: ['c'] }).then(() => { done = true })
@@ -1973,7 +1613,7 @@ test('a compaction before the wait loop started releases a held prompt; no loop 
   const f = relayWorld(on, { usage: AT72 })
   rowDaemon(f, { report: () => ({ exitCode: 0, stdout: '{}' }) }) // the row stays open: only the mod lets go
   await start($, f)
-  await turnAndSettle($, f, 't1') // awaiting; the loop's timer is due in 50 ms
+  await relayCmd($, ''); await f.clock.settle() // awaiting; the loop's timer is due in 50 ms
   const p = typed($, 'q')
   await f.clock.settle()
   expect(await compact($, 'auto')).toEqual({ messages: MSGS })
@@ -1989,12 +1629,12 @@ test('a compaction before the wait loop started releases a held prompt; no loop 
 // return to idle → the handoff path is still allowed and a new prompt is
 // held; skip compaction for an open request → red.
 for (const reporter of REPORTER) {
-  test(withReporter('auto-compact while a request is open: compaction runs, the request is reported cancelled{compacted} and a held prompt is released unchanged; the next ask needs ≥ threshold again', reporter), async ($, on) => {
+  test(withReporter('auto-compact while a request is open: compaction runs, the request is reported cancelled{compacted} and a held prompt is released unchanged', reporter), async ($, on) => {
     const f = relayWorld(on, { usage: AT72, reporter })
     rowDaemon(f)
     await start($, f)
-    await turn($, 't1')
-    await f.clock.advance(50) // begin; the wait loop (open until the daemon closes the row)
+    await relayCmd($, '')
+    await f.clock.advance(50) // the wait loop (open until the daemon closes the row)
     const p = typed($, 'q')
     await f.clock.settle()
     expect(f.submits.length).toBe(0)
@@ -2009,9 +1649,8 @@ for (const reporter of REPORTER) {
     await p
     expect(f.submits[0].context).toBeUndefined()
     expect(f.statuses.at(-1)).toBeUndefined()
-    f.usage = { tokens: 142000, window: 200000, percent: 71 }
-    await turnAndSettle($, f, 't2')
-    expect(count(f, 'begin')).toBe(2) // 71 ≥ 70 is enough after a compaction
+    await relayCmd($, ''); await f.clock.settle()
+    expect(count(f, 'begin')).toBe(2) // a /relay after a compaction begins again
     if (!reporter) return expect(f.posts).toEqual([])
     expect(await compactions(f)).toEqual([['compact.start', { trigger: 'auto' }], ['compact.end', { trigger: 'auto', ok: true }]])
   })
@@ -2021,7 +1660,7 @@ test('manual /compact while a request is open cancels it like an auto one', asyn
   const f = relayWorld(on, { usage: AT72 })
   rowDaemon(f)
   await start($, f)
-  await turn($, 't1')
+  await relayCmd($, '')
   await f.clock.advance(50)
   expect(await compact($, 'manual')).toEqual({ messages: MSGS })
   expect(f.statuses).toEqual(['接力等待核准中', undefined]) // cleared at once, as the user's /clear does
@@ -2035,7 +1674,7 @@ test('an approval that races a compaction is not acted on: the held prompt goes 
   const f = relayWorld(on, { usage: AT72 })
   const row = rowDaemon(f)
   await start($, f)
-  await turn($, 't1')
+  await relayCmd($, '')
   await f.clock.advance(50)
   const p = typed($, 'q')
   await compact($, 'auto')
@@ -2063,7 +1702,7 @@ for (const reporter of REPORTER) {
       return { exitCode: 0, stdout: '{}' }
     }
     await start($, f)
-    await turnAndSettle($, f, 't1')
+    void relayCmd($, ''); await f.clock.settle()
     let done = false
     const p = typed($, 'q').then(() => { done = true })
     await f.clock.settle()
@@ -2094,7 +1733,7 @@ for (const how of ['manual /compact', 'auto-compact', 'the user’s /clear'] as 
     const f = relayWorld(on, { usage: AT72 })
     rowDaemon(f, { report: () => ({ exitCode: 20, stderr: 'daemon unavailable' }) })
     await start($, f)
-    await turn($, 't1')
+    await relayCmd($, '')
     await f.clock.advance(50) // begin; the loop's wait (open)
     let done = false
     const p = typed($, 'q', { context: ['c'] }).then(() => { done = true })
@@ -2124,7 +1763,7 @@ test('a late approval for a request the mod already let go is ignored: no NOTE, 
   const f = relayWorld(on, { usage: AT72 })
   const row = rowDaemon(f, { report: () => ({ exitCode: 20, stderr: 'daemon unavailable' }) })
   await start($, f)
-  await turn($, 't1')
+  await relayCmd($, '')
   await f.clock.advance(50)
   const p = typed($, 'q')
   await f.clock.settle()
@@ -2164,7 +1803,6 @@ for (const reporter of REPORTER) {
 test('auto-compact passes through for a member', async ($, on) => {
   const f = relayWorld(on, { pdx: pdxWith([], 'member'), usage: { tokens: 180000, window: 200000, percent: 90 } })
   await start($, f)
-  await turnAndSettle($, f, 't1')
   expect(await compact($, 'auto')).toEqual({ messages: MSGS })
   await f.clock.settle()
   expect(reports(f)).toEqual([])
@@ -2192,7 +1830,7 @@ const PRES = { isFullscreen: false, columns: 100 }
 const relayCmd = ($: any, args: string) => $.command.run({ command: 'relay', args, origin: { kind: 'composer' }, presentation: PRES })
 
 // Mutation gate: a wrong member text → red.
-test('/relay status|off|on call pdx relay self; on resets the +10 guard; a member is refused', async ($, on) => {
+test('/relay status|off|on call pdx relay self; a member is refused', async ($, on) => {
   const f = relayWorld(on, { usage: AT72 })
   let selfBody = { self_relay: 'on', host_switch: true, member: false }
   f.pdx = (argv) => {
@@ -2202,16 +1840,12 @@ test('/relay status|off|on call pdx relay self; on resets the +10 guard; a membe
   }
   await start($, f)
   expect(f.registered.map((r) => [r.name, r.argumentHint])).toEqual([['relay', 'now|off|on|status（不帶＝now）'], ['team', '[名稱或說明] | spawn <任務> [--model m] [--effort e] | adopt <ref> | release <ref> | kill <ref>'], ['lead', '[名稱／短名等補充]']])
-  expect((await relayCmd($, 'status')).text).toBe('自我接力：開啟（主機開關 開；門檻 70%）')
+  expect((await relayCmd($, 'status')).text).toBe('自我接力：開啟（主機開關 開）')
   expect(f.argvs.map(sub)).toContain('relay self status --session sid-old')
   selfBody = { self_relay: 'paused', host_switch: true, member: false }
-  expect((await relayCmd($, 'off')).text).toBe('自我接力：本 session 暫停（主機開關 開；門檻 70%）')
-  await turnAndSettle($, f, 't1') // asks, refused 13 → lastAskPct = 72
-  expect(count(f, 'begin')).toBe(1)
+  expect((await relayCmd($, 'off')).text).toBe('自我接力：本 session 暫停（主機開關 開）')
   selfBody = { self_relay: 'on', host_switch: true, member: false }
   await relayCmd($, 'on')
-  await turnAndSettle($, f, 't2') // same 72 %, but /relay on cleared the guard
-  expect(count(f, 'begin')).toBe(2)
   selfBody = { self_relay: 'off', host_switch: true, member: true }
   expect((await relayCmd($, 'status')).text).toBe('member 的接力由 lead 安排') // status answers 200 with member
   expect((await relayCmd($, 'maybe')).text).toBe('/relay：立刻接力（不需核准、不扣額度）；/relay off｜on｜status')
@@ -2242,7 +1876,7 @@ test('/relay runs the installed pdx with --config and an 8 s bound; a timeout, 2
   let answer: () => any = () => ({ exitCode: 0, stdout: JSON.stringify({ self_relay: 'off', host_switch: false, member: false }) })
   f.pdx = (argv) => (argv[1] === 'self' ? answer() : { exitCode: 0, stdout: HELLO() })
   await start($, f)
-  expect((await relayCmd($, 'status')).text).toBe('自我接力：關閉（主機開關 關；門檻 70%）')
+  expect((await relayCmd($, 'status')).text).toBe('自我接力：關閉（主機開關 關）')
   const i = f.argvs.findIndex((a) => a[2] === 'self')
   expect(f.argvs[i]).toEqual(['/opt/pdx/bin/pdx', 'relay', 'self', 'status', '--session', 'sid-old', '--config', '/tmp/pdx b/config.toml'])
   expect(f.timeouts[i]).toBe(8000)
@@ -2263,7 +1897,7 @@ const EMPTY_GIT_BLOCK = ['```', '$ git status --short', '（無輸出）', '', '
 const GIT_BLOCK = EMPTY_GIT_BLOCK
 // Relay prompt why spec (2026-10-12): the default bodies name the cause through {{why}}; the constants keep their
 // names (the old text was pre-P9a). `why` is the clause whyOf gives: a threshold ask unless a test says otherwise.
-const WHY_THRESHOLD = 'context 已達接力門檻'
+const WHY_THRESHOLD = '使用者手動要求接力'
 const PRE_P9A_WRITE = (n: string, who = 'mlab/purdex-x [abc123]', why = WHY_THRESHOLD) => [
   '[pdx-relay op=op-1 n=' + n + '] 這個 session 要接力了：' + why + '。接力已核准（之後會 /clear）。',
   '請用你完整的工具撰寫接力檔：/data/relay/op-1.md（手邊有工作就先停下）',
@@ -2528,7 +2162,7 @@ test('a second relay uses the body the daemon answers then', async ($, on) => {
   expect(reports(f)).toEqual(DONE)
   write = 'TWO'
   f.usage = AT82 // 20K over the floor the seed turn set
-  await turn($, 't2')
+  await relayCmd($, '')
   await f.clock.advance(50) // begin, then the wait: approved
   await f.clock.advance(50) // the write step
   expect(count(f, 'begin')).toBe(2)
@@ -2595,7 +2229,7 @@ test('a pdx relay prompts that runs into its 8 s timeoutMs gives the built-in bo
     expect(f.submits.length).toBe(n)
   }
   await start($, f)
-  await turn($, 't1')
+  await relayCmd($, '')
   await f.clock.advance(50) // begin, then the wait: approved
   await step(1)
   expect(f.submits[0].text).toBe(PRE_P9A_WRITE(nonceOf(f.submits[0].text)))
@@ -2707,22 +2341,9 @@ test('/relay now sends --manual', async ($, on) => {
   expect(f.persons).toEqual([['relay', 'person', '--session', 'sid-old', '--command', 'relay']])
 })
 
-test('the threshold begin does not send --manual', async ($, on) => {
-  const g = relayWorld(on, { pdx: pdxWith([]), usage: AT72 })
-  await start($, g)
-  await turnAndSettle($, g, 't1')
-  const auto = g.argvs.filter((a) => a[1] === 'relay' && a[2] === 'begin')
-  expect(auto.length).toBe(1)
-  expect(auto[0]).not.toContain('--manual')
-  expect(auto[0]).not.toContain('--person')
-  expect(g.persons).toEqual([]) // the threshold's ask is not the person's command: no token is asked for
-})
-
 // Answers, and starts nothing: the cases of §2b. The state returns to idle (a second /relay asks again),
 // and the +10 guard is not set (a 72 % turn still asks). Mutation gate: set lastAskPct in relayNow → red.
 for (const [name, ans, text] of [
-  ['the session paused with /relay off (U23 D-U23-4: pause comes first)', REFUSE('self_relay_paused'), '這個 session 已用 /relay off 暫停自我接力；要立刻接力請先 /relay on 再 /relay'],
-  ['the host switch off', REFUSE('self_relay_off'), '主機的自我接力開關是關的，不接力'],
   ['a relay already open at the daemon', REFUSE('relay_open'), '接力進行中'],
   ['a member (the daemon says so)', REFUSE('member_relay_is_leads'), 'member 的接力由 lead 安排'],
   ['the daemon unreachable (20)', { exitCode: 20, stderr: 'unreachable' }, 'Purdex daemon 連不上，無法變更自我接力'],
@@ -2736,11 +2357,7 @@ for (const [name, ans, text] of [
     expect(f.statuses).not.toContain('接力等待核准中')
     expect(count(f, 'wait')).toBe(0)
     expect(f.argvs.some((a) => a[1] === 'relay' && a[2] === 'self')).toBe(false) // the pause is not touched
-    // the guard is not set and the state is idle: a turn at the threshold asks on its own
-    f.usage = AT72
-    await turnAndSettle($, f, 't1')
-    // a member is learned from the daemon's answer, so the threshold path leaves it alone from then on
-    expect(f.argvs.filter((a) => a[1] === 'relay' && a[2] === 'begin').length).toBe(text === 'member 的接力由 lead 安排' ? 1 : 2)
+    expect(f.argvs.filter((a) => a[1] === 'relay' && a[2] === 'begin').length).toBe(1)
   })
 }
 
@@ -2833,7 +2450,7 @@ test('/relay status|on|off are unchanged, and a word the mod does not know is th
   const f = nowWorld(on, () => ({ exitCode: 0, stdout: BEGIN_OK }))
   f.pdx = (argv) => (argv[1] === 'self' ? { exitCode: 0, stdout: JSON.stringify({ self_relay: 'on', host_switch: true, member: false }) } : { exitCode: 0, stdout: HELLO() })
   await start($, f)
-  expect((await relayCmd($, 'status')).text).toBe('自我接力：開啟（主機開關 開；門檻 70%）')
+  expect((await relayCmd($, 'status')).text).toBe('自我接力：開啟（主機開關 開）')
   expect((await relayCmd($, 'nowish')).text).toBe('/relay：立刻接力（不需核准、不扣額度）；/relay off｜on｜status')
   expect(count(f, 'begin')).toBe(0)
 })
@@ -2851,19 +2468,6 @@ test('two /relay now at once, the engine slow: one begin, one answer opened and 
   open()
   const texts = [(await a).text, (await b).text].sort()
   expect(texts).toEqual(['已送出接力申請（context 5%），等待核准', '接力進行中'].sort())
-  expect(f.argvs.filter((x) => x[1] === 'relay' && x[2] === 'begin').length).toBe(1)
-})
-
-test('a /relay now while the turn’s threshold check is reading the engine: one begin', async ($, on) => {
-  let open!: () => void
-  const f = nowWorld(on, () => ({ exitCode: 0, stdout: BEGIN_OK }), 'none', { usage: AT72, usageGate: new Promise<void>((r) => { open = r }) })
-  await start($, f)
-  const turnDone = turnAndSettle($, f, 't1') // maybeBegin reads usage, parked on the gate
-  const now = relayCmd($, 'now')
-  open()
-  await turnDone
-  await now
-  await f.clock.advance(50)
   expect(f.argvs.filter((x) => x[1] === 'relay' && x[2] === 'begin').length).toBe(1)
 })
 
@@ -3677,16 +3281,10 @@ const WHY_SEED = (why: string) => '前一段對話已接力並清空（' + why +
 // Mutation gate: swap two rows → red.
 test('whyOf: one clause per cause; a missing or unknown cause reads as a recovery; never throws', () => {
   expect(whyOf({ cause: 'manual' })).toBe('使用者手動要求接力')
-  expect(whyOf({ cause: 'threshold' })).toBe('context 已達接力門檻')
   expect(whyOf({ cause: 'lead' })).toBe('lead 安排接力')
   expect(whyOf({ cause: 'recovered' })).toBe('mod 重新載入過，原因沒有保留')
   const RECOVERED = 'mod 重新載入過，原因沒有保留'
   for (const p of [{}, undefined, null, { cause: 'bogus' }, { cause: 7 }]) expect(whyOf(p as any)).toBe(RECOVERED)
-})
-
-test('{{why}}: a threshold begin says the context reached the threshold', async ($, on) => {
-  const a = await approvedRelay($, on)
-  expect(a.f.submits[0].text).toContain(WHY_WRITE('context 已達接力門檻'))
 })
 
 test('{{why}}: /relay now says the person asked for it, in both prompts', async ($, on) => {
@@ -3718,9 +3316,9 @@ test('{{why}}: a body may use it, in write, fix and seed alike', async ($, on) =
   const { f } = await approvedRelay($, on, undefined, { prompts: answers({ write: 'W {{why}}', fix: 'F {{why}}', seed: 'S {{why}}' }) })
   await toDone($, f, 1)
   const [write, fix, seed] = f.submits.map((x) => x.text)
-  expect(write).toContain('] W context 已達接力門檻\n')
-  expect(fix).toContain('] F context 已達接力門檻\n')
-  expect(seed).toContain('] S context 已達接力門檻')
+  expect(write).toContain('] W 使用者手動要求接力\n')
+  expect(fix).toContain('] F 使用者手動要求接力\n')
+  expect(seed).toContain('] S 使用者手動要求接力')
 })
 
 test('{{why}}: a body without it composes as before — the clause appears nowhere', async ($, on) => {
@@ -3729,7 +3327,7 @@ test('{{why}}: a body without it composes as before — the clause appears nowhe
   const [write, seed] = f.submits.map((x) => x.text)
   expect(write).toBe('[pdx-relay op=op-1 n=' + nonceOf(write) + '] 接力\n' + WRITE_TAIL())
   expect(seed).toBe('↪ 接手自 _abc123\n[pdx-relay seed op=op-1 n=' + nonceOf(seed) + '] 補')
-  expect(write + seed).not.toContain('context 已達接力門檻')
+  expect(write + seed).not.toContain('使用者手動要求接力')
 })
 
 // ---------- RT-2c: the ask ladder (T25, T26) and the unanswered final card (T27) ----------
@@ -3746,58 +3344,6 @@ function scriptedBegin(answers: PdxAnswer[]) {
   return () => answers[Math.min(n++, answers.length - 1)]
 }
 
-// T25. The daemon was down: nothing answered, so nothing is remembered and the very next turn end asks again.
-// Mutation gate: set lastAskPct before the call (as before RT-2c) → the 73 % turn does not ask (red).
-test('RT-2c T25: a begin the daemon never answered (exit 20) does not move the +10 guard: the next turn asks again', async ($, on) => {
-  const f = relayWorld(on, { usage: AT72 })
-  rowDaemon(f, { begin: scriptedBegin([{ exitCode: 20, stderr: 'daemon_unavailable' }, { exitCode: 0, stdout: BEGIN_OK }]) })
-  await start($, f)
-  await turnAndSettle($, f, 't1')
-  expect(count(f, 'begin')).toBe(1)
-  f.usage = AT73
-  await turnAndSettle($, f, 't2')
-  expect(count(f, 'begin')).toBe(2)
-})
-
-// A refusal IS an answer (exit 13, any code): nothing is asked again until +10.
-test('RT-2c T25: a refused begin (exit 13) counts as an answer: nothing until +10 points', async ($, on) => {
-  const f = relayWorld(on, { usage: AT72 })
-  rowDaemon(f, { begin: () => ({ exitCode: 13, stderr: 'pdx relay: self_relay_off' }) })
-  await start($, f)
-  await turnAndSettle($, f, 't1')
-  f.usage = AT73
-  await turnAndSettle($, f, 't2')
-  expect(count(f, 'begin')).toBe(1)
-  f.usage = AT82
-  await turnAndSettle($, f, 't3')
-  expect(count(f, 'begin')).toBe(2)
-})
-
-// Past 90 % the ask is the last one: a denial there is final. Mutation gate: drop the LAST_ASK_PCT term → the 99 % turn asks (red).
-test('RT-2c T25: after an ask at ≥ 90 % nothing asks again, however much the context grows', async ($, on) => {
-  const f = relayWorld(on, { usage: AT90 })
-  const row = rowDaemon(f)
-  await start($, f)
-  await turnAndSettle($, f, 't1')
-  expect(count(f, 'begin')).toBe(1)
-  await f.clock.advance(50)
-  row.decide('denied')
-  await f.clock.advance(100)
-  f.usage = AT100 // 90 + 10: only the 90 % rule keeps the +10 guard from asking
-  await turnAndSettle($, f, 't2')
-  expect(count(f, 'begin')).toBe(1)
-})
-
-test('RT-2c T25: the member’s guard: an ask answered at ≥ 90 % is the last, even at 100 % (= 90 + 10)', async ($, on) => {
-  const f = memberWorld(on, () => ({ exitCode: 0, stdout: ASK_OK }), AT90)
-  await start($, f)
-  await turnAndSettle($, f, 't1')
-  expect(count(f, 'ask')).toBe(1)
-  f.usage = { tokens: 200000, window: 200000, percent: 100 }
-  await turnAndSettle($, f, 't2')
-  expect(count(f, 'ask')).toBe(1)
-})
-
 // T27. The daemon says the final card went unanswered: the mod tells the person, lets the held prompt go on unchanged, holds no more
 // prompts, and the card stays open: an approval later still starts the write.
 const UNANSWERED_ROW = JSON.stringify({ id: 'req-1', kind: 'self_relay', state: 'open', unanswered_at: 5, deadline_at: 253402300799000 })
@@ -3811,159 +3357,6 @@ function unansweredDaemon(f: Fake) {
   })
   return { row, waitArgvs }
 }
-
-// Mutation gates: never mark → the held prompt stays held (red); resolve the hold 'approved' → it carries NOTE (red); keep the flag
-// after the mark → the second wait call carries it (red); hold prompts on an unanswered card → the later prompt sleeps (red).
-test('RT-2c T27: an unanswered card lets the held prompt go on unchanged, holds no later prompt, and an approval still writes', async ($, on) => {
-  const f = relayWorld(on, { usage: AT91 })
-  const { row, waitArgvs } = unansweredDaemon(f)
-  await start($, f)
-  await turn($, 't1')
-  const p = typed($, '請幫我看一下', { context: ['prior'] })
-  await f.clock.advance(50) // begin, then the loop's first wait: unanswered at once
-  await p
-  expect(f.submits.length).toBe(1)
-  expect(f.submits[0].text).toBe('請幫我看一下')
-  expect(f.submits[0].context).toEqual(['prior']) // unchanged: no NOTE
-  expect(f.statuses).toEqual(['接力等待核准中', STATUS_UNANSWERED])
-  expect(waitArgvs[0]).toEqual(['relay', 'wait', 'req-1', '--return-unanswered'])
-  expect(waitArgvs[1]).toEqual(['relay', 'wait', 'req-1']) // the loop goes on without the flag
-  const slept = f.sleeps.length
-  await typed($, '再一個')
-  expect(f.submits.length).toBe(2)
-  expect(f.sleeps.length).toBe(slept) // not held
-  row.decide('approved')
-  await f.clock.advance(50)
-  expect(f.submits.length).toBe(3)
-  expect(f.submits[2].text.startsWith('[pdx-relay op=op-1 n=')).toBe(true) // the write prompt
-})
-
-test('RT-2c T27: a denial of the unanswered card clears the status and ends the request; nothing asks again', async ($, on) => {
-  const f = relayWorld(on, { usage: AT91 })
-  const { row } = unansweredDaemon(f)
-  await start($, f)
-  await turnAndSettle($, f, 't1')
-  await f.clock.advance(50)
-  expect(f.statuses).toEqual(['接力等待核准中', STATUS_UNANSWERED])
-  row.decide('denied')
-  await f.clock.advance(100)
-  expect(f.statuses).toEqual(['接力等待核准中', STATUS_UNANSWERED, undefined])
-  f.usage = AT100
-  await turnAndSettle($, f, 't2')
-  expect(count(f, 'begin')).toBe(1)
-})
-
-// A reloaded mod holds no request: hello's `waiting` names the card, the mod adopts it again (awaiting, unanswered, the loop running).
-// Mutation gate: ignore `waiting` → no wait loop, no status (red).
-test('RT-2c T27: hello’s waiting re-adopts an unanswered card after a reload: status, the loop without the flag, an approval writes', async ($, on) => {
-  const f = relayWorld(on)
-  const row = rowDaemon(f)
-  const base = f.pdx
-  f.pdx = (argv) => argv[1] === 'hello'
-    ? { exitCode: 0, stdout: HELLO('none', { waiting: { request_id: 'req-1', op: OP, unanswered_at: 5 } }) }
-    : base(argv)
-  await start($, f)
-  await f.clock.advance(50)
-  expect(f.statuses).toEqual([STATUS_UNANSWERED])
-  expect(waits(f)).toEqual(['relay wait req-1']) // already unanswered: no flag
-  row.decide('approved')
-  await f.clock.advance(50)
-  expect(f.submits.length).toBe(1)
-  expect(f.submits[0].text.startsWith('[pdx-relay op=op-1 n=')).toBe(true)
-})
-
-test('RT-2c T27: a hello that carries waiting while the mod already holds that request adopts nothing twice', async ($, on) => {
-  const f = relayWorld(on, { usage: AT91 })
-  unansweredDaemon(f)
-  const base = f.pdx
-  f.pdx = (argv) => argv[1] === 'hello'
-    ? { exitCode: 0, stdout: HELLO('none', { waiting: { request_id: 'req-1', op: OP, unanswered_at: 5 } }) }
-    : base(argv)
-  await start($, f)
-  await turnAndSettle($, f, 't1')
-  await f.clock.advance(50)
-  expect(loopWaits(f).filter((c) => c.startsWith('relay wait req-1')).length).toBeLessThanOrEqual(2) // one loop
-  expect(count(f, 'begin')).toBeLessThanOrEqual(1)
-})
-
-// S-18: a compaction ends the unanswered card (the ordinary awaiting path) and restarts the ladder.
-// Mutation gate: skip the reset → lastAskPct stays 91 and nothing asks at 72 (red).
-test('RT-2c T27: a compaction after an unanswered card cancels it and resets the ladder: a 72 % turn asks again', async ($, on) => {
-  const f = relayWorld(on, { usage: AT91 })
-  unansweredDaemon(f)
-  await start($, f)
-  await turnAndSettle($, f, 't1')
-  await f.clock.advance(50)
-  expect(f.statuses.at(-1)).toBe(STATUS_UNANSWERED)
-  await compact($, 'auto')
-  await f.clock.advance(100)
-  expect(reports(f)).toEqual(['relay report op-1 cancelled --error compacted'])
-  expect(f.statuses.at(-1)).toBeUndefined()
-  f.usage = AT72
-  await turnAndSettle($, f, 't2')
-  expect(count(f, 'begin')).toBe(2)
-})
-
-// codex attack: a begin refused member_relay_is_leads only says the role cache was stale; it must not spend the member's ask ladder.
-// Mutation gate: set lastAskPct on that code → the 91 % turn after never asks its lead (red).
-test('RT-2c: a begin refused member_relay_is_leads at ≥ 90 % still lets the member ask its lead', async ($, on) => {
-  const f = relayWorld(on, { usage: AT91 })
-  f.pdx = (argv) => argv[1] === 'hello' ? { exitCode: 0, stdout: HELLO('none') }
-    : argv[1] === 'begin' ? refused('member_relay_is_leads')
-    : argv[1] === 'ask' ? { exitCode: 0, stdout: ASK_OK }
-    : { exitCode: 0, stdout: '{}' }
-  await start($, f)
-  await turnAndSettle($, f, 't1') // begin, refused: now a member
-  expect(count(f, 'begin')).toBe(1)
-  await turnAndSettle($, f, 't2')
-  expect(count(f, 'ask')).toBe(1)
-})
-
-// codex attack: after the mark a failed poll must not end the card. Mutation gate: let 'unavailable' settle → idle, status cleared (red).
-test('RT-2c T27: a failed poll after the mark keeps the card; the daemon back, a later approval still writes', async ($, on) => {
-  const f = relayWorld(on, { usage: AT91 })
-  let down = false
-  const row = rowDaemon(f, {
-    wait: (argv) => {
-      if (argv.includes('--return-unanswered')) return { exitCode: 0, stdout: UNANSWERED_ROW }
-      if (down) return { exitCode: 20, stderr: 'daemon_unavailable' }
-      return undefined
-    },
-  })
-  await start($, f)
-  await turnAndSettle($, f, 't1')
-  await f.clock.advance(50) // marked
-  down = true
-  row.decide('open' as any)
-  await f.clock.advance(540_000) // the open poll's bound passes, the next one fails
-  down = true
-  await f.clock.advance(60_000)
-  expect(f.statuses.at(-1)).toBe(STATUS_UNANSWERED) // still waiting, not idle
-  down = false
-  row.decide('approved')
-  await f.clock.advance(60_000)
-  expect(f.submits.some((x: any) => String(x.text).startsWith('[pdx-relay op=op-1 n='))).toBe(true)
-})
-
-// codex R1 / attack: a reload forgot the ladder: a denied final card must not be asked again at 100 %.
-// Mutation gate: do not restore lastAskPct on adoption → a 100 % turn after the denial begins again (red).
-test('RT-2c T27: a re-adopted final card keeps the 90 % ladder: after its denial nothing asks again', async ($, on) => {
-  const f = relayWorld(on, { usage: AT100 })
-  const row = rowDaemon(f)
-  const base = f.pdx
-  f.pdx = (argv) => argv[1] === 'hello'
-    ? { exitCode: 0, stdout: HELLO('none', { waiting: { request_id: 'req-1', op: OP, unanswered_at: 5 } }) }
-    : base(argv)
-  await start($, f)
-  await f.clock.advance(50)
-  expect(f.statuses).toEqual([STATUS_UNANSWERED])
-  row.decide('denied')
-  await f.clock.advance(100)
-  await turnAndSettle($, f, 't1')
-  expect(count(f, 'begin')).toBe(0)
-})
-
-// ---------- RT-3b: the fresh half (a daemon-held handoff file) is reused by the next /relay (relay/team rules v2, T36) ----------
 
 const HALF_PATH = '/data/relay/half-1.md'
 const FULL_OP = { ...OP, id: 'op-9', handoff_path: '/data/relay/op-9.md' }
@@ -4205,4 +3598,22 @@ test('phase 3: an older daemon’s hello with every retired field still recovers
   await f.clock.advance(100)
   expect(f.commands).toEqual(['clear'])
   expect(count(f, 'begin')).toBe(0)
+})
+
+// N1. An older daemon's hello still says threshold 70: a turn end at 72, 85 and 95 % begins nothing and asks nothing.
+// Mutation gate (M1): relayNow called at an idle turn end → red.
+test('phase 3: turn ends at 72, 85 and 95 % begin nothing and ask nothing (solo)', async ($, on) => {
+  const f = relayWorld(on, { usage: AT72 })
+  f.pdx = (argv) => (argv[1] === 'hello' ? { exitCode: 0, stdout: HELLO('none', { threshold: 70 }) } : { exitCode: 0, stdout: '{}' })
+  await start($, f)
+  await turnAndSettle($, f, 't1')
+  f.usage = { tokens: 170000, window: 200000, percent: 85 }
+  await turnAndSettle($, f, 't2')
+  f.usage = { tokens: 190000, window: 200000, percent: 95 }
+  await turnAndSettle($, f, 't3')
+  await f.clock.advance(1000)
+  expect(count(f, 'begin')).toBe(0)
+  expect(count(f, 'ask')).toBe(0)
+  expect(f.persons).toEqual([])
+  expect(f.statuses).toEqual([])
 })

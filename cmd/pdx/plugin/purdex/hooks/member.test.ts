@@ -80,6 +80,7 @@ const start = async ($: any, f: World) => {
   await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
   await f.clock.settle()
 }
+const relayCmd = ($: any) => $.command.run({ command: 'relay', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } })
 const receive = ($: any, text: string, origin: any = PEER) => $.session.receive({ origin, text })
 const complete = ($: any, turnId: string) => $.turn.complete({ answer: 'ok', reason: 'answer', durationMs: 1, isAborted: false, turnId })
 const calls = (f: World, what: string) => f.argvs.map(sub).filter((c) => c.startsWith('relay ' + what))
@@ -286,13 +287,14 @@ test('a control that arrives while a self relay awaits approval is claimed when 
   let deny: (r: R) => void = () => {}
   const gate = new Promise<R>((r) => { deny = r })
   const f = memberWorld(on, 'none', (argv) => {
+    if (argv[1] === 'person') return { exitCode: 0, stdout: JSON.stringify({ token: 'a1'.repeat(16), expires_at: 1 }) }
     if (argv[1] === 'begin') return { exitCode: 0, stdout: JSON.stringify({ op: { ...OP, id: 'self-op', kind: 'self' }, request_id: 'req-1' }) }
     if (argv[1] === 'wait') return gate as any
     if (argv[1] === 'claim') return { exitCode: 0, stdout: CLAIM }
     return undefined
   })
   await start($, f)
-  await complete($, 't0') // 72 % → begin
+  await relayCmd($) // /relay → begin
   await f.clock.advance(100)
   expect(calls(f, 'begin').length).toBe(1)
   await receive($, ENVELOPE(CONTROL))
@@ -321,6 +323,7 @@ test('a seen answer that lands after the relay returned to idle is still kept', 
   let answer: (r: R) => void = () => {}
   const gate = new Promise<R>((r) => { answer = r })
   const f = memberWorld(on, 'none', (argv) => {
+    if (argv[1] === 'person') return { exitCode: 0, stdout: JSON.stringify({ token: 'a1'.repeat(16), expires_at: 1 }) }
     if (argv[1] === 'begin') return { exitCode: 0, stdout: JSON.stringify({ op: { ...OP, id: 'self-op', kind: 'self' }, request_id: 'req-1' }) }
     if (argv[1] === 'wait') return { exitCode: 10 }
     if (argv[1] === 'seen') return gate as any
@@ -328,7 +331,7 @@ test('a seen answer that lands after the relay returned to idle is still kept', 
     return undefined
   })
   await start($, f)
-  await complete($, 't0')
+  await relayCmd($)
   await f.clock.advance(10) // begin → awaiting
   await receive($, ENVELOPE(CONTROL))
   await f.clock.advance(300) // the wait answers denied: back to idle (gen moved) while seen is out
@@ -429,47 +432,6 @@ const turn = async ($: any, f: World, id: string) => {
   await f.clock.settle()
 }
 
-// Mutation gate: the latch does not stop the ask → the second turn (90 %, 18 points over the last ask) begins again (red).
-test('a 409 paused_no_quota sets the latch: no self ask on the turns after it, however much the context grows', async ($, on) => {
-  const f = soloWorld(on)
-  await start($, f)
-  await turn($, f, 't1')
-  expect(begins(f).length).toBe(1)
-  f.usage = { tokens: 180000, window: 200000, percent: 90 }
-  await turn($, f, 't2')
-  f.usage = { tokens: 198000, window: 200000, percent: 99 }
-  await turn($, f, 't3')
-  expect(begins(f).length).toBe(1)
-  expect(calls(f, 'wait')).toEqual([]) // nothing waits for an approval
-})
-
-// Mutation gate: a refusal other than paused_no_quota sets the latch → the second ask (at +10) never happens (red).
-test('any other refusal does not latch: the mod asks again at +10, as before', async ($, on) => {
-  const f = soloWorld(on, () => ({ exitCode: 13, stderr: 'pdx relay: self_relay_paused' }))
-  await start($, f)
-  await turn($, f, 't1')
-  f.usage = { tokens: 180000, window: 200000, percent: 90 }
-  await turn($, f, 't2')
-  expect(begins(f).length).toBe(2)
-})
-
-// Mutation gate: the reask is handed on to the model (return next(e)) → red.
-test('the reask control is consumed — the model never sees it — and sends pdx relay begin --reask once, with the current usage', async ($, on) => {
-  const f = soloWorld(on)
-  await start($, f)
-  await turn($, f, 't1')
-  f.usage = { tokens: 180000, window: 200000, percent: 90 }
-  const out = await receive($, ENVELOPE(REASK))
-  expect(out).toEqual({ consumed: expect.any(String) })
-  await f.clock.advance(100)
-  expect(begins(f)).toEqual([
-    'relay begin --self --session sid-old --used 72 --window 200000',
-    'relay begin --self --session sid-old --used 90 --window 200000 --reask ' + REASK_ID,
-  ])
-  expect(calls(f, 'seen')).toEqual([]) // it is not a member-relay control
-  expect(calls(f, 'claim')).toEqual([])
-})
-
 // Mutation gate: no seen set → the same id begins twice (red).
 test('a reask delivered twice (same id) begins once', async ($, on) => {
   const f = soloWorld(on)
@@ -497,32 +459,6 @@ test('the seen set is bounded: an old id is forgotten, the newest are not repeat
   expect(reasks()).toBe(n)
 })
 
-// Mutation gate: the reask does not clear the latch → the third turn never asks (red).
-test('a reask clears the latch: the mod may ask again at +10 afterwards', async ($, on) => {
-  let n = 0
-  const f = soloWorld(on, (argv) => (argv.includes('--reask') ? { exitCode: 20, stderr: 'daemon_unavailable' } : (n++, PAUSED)))
-  await start($, f)
-  await turn($, f, 't1') // paused: latched
-  await receive($, ENVELOPE(REASK))
-  await f.clock.advance(100) // the reask begin fails (daemon down): idle, latch cleared
-  f.usage = { tokens: 190000, window: 200000, percent: 95 }
-  await turn($, f, 't2')
-  expect(begins(f).length).toBe(3) // t1, the reask, and t2's own ask
-})
-
-// Mutation gate: session.start keeps the latch → red.
-test('session.start clears the latch', async ($, on) => {
-  const f = soloWorld(on)
-  await start($, f)
-  await turn($, f, 't1')
-  f.usage = { tokens: 180000, window: 200000, percent: 90 }
-  await turn($, f, 't2')
-  expect(begins(f).length).toBe(1) // latched
-  await start($, f) // a new session.start (a restart / resume)
-  await turn($, f, 't3')
-  expect(begins(f).length).toBe(2)
-})
-
 // A reask that arrives while a turn runs waits for that turn to end (as a member's claim does): the begin is a turn-boundary act.
 test('a reask during a turn is consumed at once and begins at that turn’s end', async ($, on) => {
   const f = soloWorld(on)
@@ -534,24 +470,6 @@ test('a reask during a turn is consumed at once and begins at that turn’s end'
   expect(begins(f).filter((c) => c.includes('--reask')).length).toBe(0)
   await complete($, 't2')
   await f.clock.settle()
-  expect(begins(f).filter((c) => c.includes('--reask')).length).toBe(1)
-})
-
-// A reask that arrives while a relay of the mod's own is out waits for it, and is begun as the relay ends — not at some later turn.
-// Mutation gate: drain only at turn.complete (not at the return to idle) → no reask begin here (red).
-test('a reask that arrives while a relay is out is begun when that relay ends', async ($, on) => {
-  const f = memberWorld(on, 'none', (argv) => {
-    if (argv[0] === 'relay' && argv[1] === 'begin') return argv.includes('--reask') ? PAUSED : { exitCode: 0, stdout: JSON.stringify({ op: { ...OP, kind: 'self', state: 'awaiting_approval' }, request_id: 'req-1' }) }
-    if (argv[0] === 'relay' && argv[1] === 'wait') return new Promise<R>((resolve) => { (f as any).deny = () => resolve({ exitCode: 10 }) })
-    return undefined
-  })
-  await start($, f)
-  await turn($, f, 't1') // begins: awaiting the approval
-  expect(await receive($, ENVELOPE(REASK))).toEqual({ consumed: expect.any(String) })
-  await f.clock.advance(1000)
-  expect(begins(f).filter((c) => c.includes('--reask')).length).toBe(0) // a relay is out
-  ;(f as any).deny() // the person denied it: back to idle
-  await f.clock.advance(1000)
   expect(begins(f).filter((c) => c.includes('--reask')).length).toBe(1)
 })
 
@@ -585,21 +503,6 @@ test('a reask marker inside a sentence, a quote or a very long message is ordina
   expect(await receive($, ENVELOPE('release\n' + REASK + '\n'))).toEqual({ consumed: expect.any(String) })
 })
 
-// A user's /clear is a new session id the daemon never paused: the old conversation's latch must not follow it.
-// Mutation gate: keep the latch across /clear → the new session never asks (red).
-test('a /clear clears the latch: the new session asks at the threshold', async ($, on) => {
-  const f = soloWorld(on)
-  await start($, f)
-  await turn($, f, 't1')
-  expect(begins(f).length).toBe(1)
-  f.switchTo = 'sid-new'
-  await $.classic.SessionStart({ source: 'clear' })
-  await f.clock.settle()
-  f.usage = { tokens: 150000, window: 200000, percent: 75 }
-  await turn($, f, 't2')
-  expect(begins(f).length).toBe(2)
-})
-
 // A reask that arrives before hello has answered is kept and begun when it does (not lost, not marked done).
 // Mutation gate: drop it when hello is not answered (return without keeping) → no reask begin (red).
 test('a reask before hello answers is begun when hello answers, once', async ($, on) => {
@@ -619,50 +522,6 @@ test('a reask before hello answers is begun when hello answers, once', async ($,
   await receive($, ENVELOPE(REASK)) // the same id again
   await f.clock.settle()
   expect(begins(f).filter((c) => c.includes('--reask')).length).toBe(1)
-})
-
-// A begin that is out when the reask arrives answers "paused" later: that must not latch the session again (the reask cleared it).
-// Mutation gate: drop the epoch check → the older begin's answer re-sets the latch and the next turn never asks (red).
-test('a paused answer to a begin that was out before the reask does not re-set the latch', async ($, on) => {
-  let n = 0
-  let answerFirst!: (r: R) => void
-  const first = new Promise<R>((r) => { answerFirst = r })
-  const f = soloWorld(on, (argv) => (argv.includes('--reask') ? { exitCode: 20, stderr: 'daemon_unavailable' } : (n++ === 0 ? (first as any) : PAUSED)))
-  await start($, f)
-  await $.turn.start({ text: 'work', turnId: 't1' })
-  await complete($, 't1') // begin goes out and is not answered yet
-  await f.clock.advance(100)
-  expect(begins(f).length).toBe(1)
-  await receive($, ENVELOPE(REASK)) // arrives while that begin is out
-  answerFirst(PAUSED) // the older begin now answers: paused
-  await f.clock.settle()
-  expect(begins(f).filter((c) => c.includes('--reask')).length).toBe(1) // the reask begin ran (and failed: daemon down)
-  f.usage = { tokens: 190000, window: 200000, percent: 95 }
-  await turn($, f, 't2')
-  expect(begins(f).length).toBe(3) // the latch is clear: t2 asks on its own
-})
-
-// A duplicate of a reask already taken is ignored whole: it must not move the latch epoch under an ordinary begin that is out.
-// Mutation gate: clear/advance before the duplicate check → that begin's paused answer is dropped and the session keeps asking (red).
-test('a duplicate reask does not disarm the latch of a begin that was sent after the first one', async ($, on) => {
-  let answerSecond!: (r: R) => void
-  const second = new Promise<R>((r) => { answerSecond = r })
-  let n = 0
-  const f = soloWorld(on, (argv) => (argv.includes('--reask') ? { exitCode: 20, stderr: 'daemon_unavailable' } : (n++ === 1 ? (second as any) : PAUSED)))
-  await start($, f)
-  await turn($, f, 't1') // paused: latched
-  await receive($, ENVELOPE(REASK))
-  await f.clock.advance(100) // the reask begin fails: idle, latch clear
-  f.usage = { tokens: 170000, window: 200000, percent: 85 }
-  await $.turn.start({ text: 'work', turnId: 't2' })
-  await complete($, 't2') // an ordinary begin goes out and waits
-  await f.clock.advance(100)
-  await receive($, ENVELOPE(REASK)) // the same reask again, while that begin is out
-  answerSecond(PAUSED)
-  await f.clock.settle()
-  f.usage = { tokens: 199000, window: 200000, percent: 99 }
-  await turn($, f, 't3')
-  expect(begins(f).filter((c) => !c.includes('--reask')).length).toBe(2) // t1 and t2 only: the latch from t2's answer stands
 })
 
 // The same reask delivered twice back to back: the twin finds the session busy with the first one's relay, is kept, and when that
@@ -709,16 +568,6 @@ test('hello reports protocol 9 (5 was the one the daemon sends reask to, 6 the p
   const f = soloWorld(on)
   await start($, f)
   expect(calls(f, 'hello')[0]).toContain('--version 9')
-})
-
-// An old daemon (no paused_no_quota anywhere) is unchanged: a begin that opens a request waits for it as always.
-test('a daemon without the pause behaves as before: begin opens the request and the mod waits', async ($, on) => {
-  const f = soloWorld(on, () => ({ exitCode: 0, stdout: JSON.stringify({ op: { ...OP, kind: 'self', state: 'awaiting_approval' }, request_id: 'req-1' }) }))
-  await start($, f)
-  await turn($, f, 't1')
-  await f.clock.advance(100)
-  expect(begins(f).length).toBe(1)
-  expect(calls(f, 'wait').length).toBeGreaterThan(0)
 })
 
 // ---- parseTeamArgs (RT-1c): what follows /team ----
@@ -949,4 +798,16 @@ test('phase 3: hello never carries --idle-intercept (retries included)', async (
   await f.clock.advance(300_000)
   expect(calls(f, 'hello').length).toBe(3)
   expect(calls(f, 'hello').every((c: string) => !c.includes('--idle-intercept'))).toBe(true)
+})
+
+// N2. A member at 72 and 95 % asks its lead nothing and begins nothing. Mutation gate (M1): relayNow at an idle turn end → red.
+test('phase 3: a member at 72 and 95 % asks its lead nothing and begins nothing', async ($, on) => {
+  const f = memberWorld(on, 'member', (argv) => (argv[1] === 'person' ? { exitCode: 0, stdout: JSON.stringify({ token: 'a1'.repeat(16), expires_at: 1 }) } : undefined))
+  await start($, f)
+  await turn($, f, 't1')
+  f.usage = { tokens: 190000, window: 200000, percent: 95 }
+  await turn($, f, 't2')
+  await f.clock.advance(1000)
+  expect(calls(f, 'ask')).toEqual([])
+  expect(calls(f, 'begin')).toEqual([])
 })
