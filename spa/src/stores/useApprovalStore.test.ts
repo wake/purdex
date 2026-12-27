@@ -188,7 +188,7 @@ describe('useApprovalStore', () => {
     it('setMinimized(false) restores; a new request (applyOpened) never does', () => {
       s().applyOpened('h1', approval({ id: 'a' }))
       minimize()
-      expect(s().applyOpened('h2', approval({ id: 'b', kind: 'self_relay', payload: { op_id: 'op-1', used_percentage: 72, window: 1_000_000 } }))).toBe(true)
+      expect(s().applyOpened('h2', approval({ id: 'b', kind: 'adopt', payload: { team_id: 'team-1', target_ref: '_t00001', target_session_id: 'TS', target_address: 'mlab/t', target_cwd: '/w', target_tmux: 't:@1.%1' } }))).toBe(true)
       expect(s().minimized).toBe(true)
       s().setMinimized(false)
       expect(s().minimized).toBe(false)
