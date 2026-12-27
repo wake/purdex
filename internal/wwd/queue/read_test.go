@@ -182,3 +182,35 @@ func TestNoReadCarriesTheClaimID(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(b), secret)
 }
+
+// Newest with a Limit is the newest Limit jobs, newest first; the other filters apply before the cut (#4026).
+func TestListNewestTakesTheLastJobsNewestFirst(t *testing.T) {
+	f := newFixture(t)
+	mk := func(session string, adhoc bool) string {
+		f.clk.Advance(time.Second)
+		return f.submit(t, func(s *wire.JobSubmission) { s.Submitter.Session, s.SupersedeKey, s.AdHoc = session, "", adhoc })
+	}
+	mk("s1", false)
+	mk("s2", false)
+	c := mk("s1", false)
+	d := mk("s2", true)
+	e := mk("s1", false)
+	f.seed(t, c, wire.StateRunning, "")
+	ctx := context.Background()
+
+	got, err := f.q.List(ctx, Filter{Newest: true, Limit: 2})
+	require.NoError(t, err)
+	assert.Equal(t, []string{e, d}, ids(got))
+
+	got, err = f.q.List(ctx, Filter{Newest: true, Limit: 2, SubmitterSession: "s1"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{e, c}, ids(got))
+
+	got, err = f.q.List(ctx, Filter{Newest: true, Limit: 2, States: []wire.JobState{wire.StateQueued}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{e, d}, ids(got))
+
+	got, err = f.q.List(ctx, Filter{Newest: true, Limit: 2, ForPeers: true})
+	require.NoError(t, err)
+	assert.Equal(t, []string{e, c}, ids(got), "the ad-hoc job is out before the cut")
+}

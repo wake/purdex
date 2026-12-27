@@ -363,6 +363,9 @@ func (r PoolHostsResponse) Validate() error {
 	return nil
 }
 
+// MaxJobsLimit bounds ?limit= and ?newest= of GET /v1/jobs: a list is read in pieces, not all at once.
+const MaxJobsLimit = 10000
+
 // JobsListResponse is the answer to GET /v1/jobs. Cursor is the origin's position after the last change the answer carries: sent back as
 // ?after=<cursor> it returns the jobs that changed since, each once, in the state it is in now. It is a decimal string made on the
 // origin (never a time of a worker's) that the client treats as opaque. It is empty only in an answer that is not a cursor read.
@@ -370,10 +373,13 @@ func (r PoolHostsResponse) Validate() error {
 // Epoch names the database the cursor belongs to: it is made when the queue's tables are created and never changes after, so a wwd.db
 // that was removed and made again has another one. A client keeps it with its cursor, and a cursor kept under a different epoch means
 // nothing here: it starts again from "0". It is empty only from a server that predates it.
+//
+// More is set in a ?newest= answer only: jobs that were asked for are not in it, left out to keep the answer small enough to read.
 type JobsListResponse struct {
 	Jobs   []Job  `json:"jobs"`
 	Cursor string `json:"cursor"`
 	Epoch  string `json:"epoch"`
+	More   bool   `json:"more,omitempty"`
 }
 
 var cursorRe = regexp.MustCompile(`^[0-9]{1,18}$`)

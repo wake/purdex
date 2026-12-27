@@ -1,7 +1,6 @@
 package teammod
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -59,13 +58,12 @@ func (m *Module) handleRelayReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(req.Error) == team.RelayReasonResumed {
-		// resumed withdraws an idle ask (idle relay D6): a cancelled reason only, and the op's own row says whether it is
-		// an idle ask; any other op stays as it is.
+		// resumed was the withdrawal of an idle ask, which no longer exists: no op takes it, a cancelled reason only.
 		if req.State != team.RelayCancelled {
 			m.writeErr(w, http.StatusBadRequest, team.ErrBadRequest, "resumed is only a reason for cancelled", nil)
 			return
 		}
-		if !m.refuseResumedUnlessIdle(w, id) {
+		if !m.refuseResumed(w, id) {
 			return
 		}
 	}
@@ -170,11 +168,9 @@ func (m *Module) handleRelayReport(w http.ResponseWriter, r *http.Request) {
 	m.writeJSON(w, http.StatusOK, op)
 }
 
-// refuseResumedUnlessIdle answers a `cancelled --error resumed` report for an op that is not an idle ask: 400
-// bad_transition carrying the op, nothing changed. It returns true when the report may go on — the op's approval row
-// says reason idle, or there is no such op (the store answers 404 below). An op or row that cannot be read is a 500, never
-// a licence to cancel.
-func (m *Module) refuseResumedUnlessIdle(w http.ResponseWriter, opID string) bool {
+// refuseResumed answers a `cancelled --error resumed` report: 400 bad_transition carrying the op, nothing changed. It returns
+// true when there is no such op (the store answers 404 below). An op that cannot be read is a 500.
+func (m *Module) refuseResumed(w http.ResponseWriter, opID string) bool {
 	op, ok, err := m.store.GetRelayOp(opID)
 	if err != nil {
 		m.logf("[team] relay report %s: read op: %v", opID, err)
@@ -183,18 +179,6 @@ func (m *Module) refuseResumedUnlessIdle(w http.ResponseWriter, opID string) boo
 	}
 	if !ok {
 		return true
-	}
-	if op.Kind == team.RelayKindSelf && op.RequestID != "" {
-		row, found, err := m.store.Get(op.RequestID)
-		if err != nil {
-			m.logf("[team] relay report %s: read request %s: %v", opID, op.RequestID, err)
-			m.writeErr(w, http.StatusInternalServerError, errStorage, "team.db failed; see the daemon log", nil)
-			return false
-		}
-		var sp team.SelfRelayPayload
-		if found && json.Unmarshal(row.Payload, &sp) == nil && sp.Reason == team.RelayBeginReasonIdle {
-			return true
-		}
 	}
 	m.writeJSON(w, http.StatusBadRequest, team.APIError{Error: team.ErrBadTransition, Detail: "resumed is only for an idle relay ask", Op: &op})
 	return false
@@ -298,9 +282,6 @@ func (m *Module) checkClearedTarget(opID, newSessionID string) (code int, detail
 // so the report's reason (compacted) stands and nothing is logged.
 func (m *Module) closeRequestOfReportedOp(op team.RelayOp) {
 	c := Close{State: team.StateCancelled, DecidedAt: m.now()}
-	if op.Reason == team.RelayReasonHalf {
-		c.Reason = team.RelayReasonHalf // the card shows why it was cancelled: the idle half was written (close_reason "half")
-	}
 	_, won, err := m.closeAs(op.RequestID, c)
 	if err != nil && !errors.Is(err, ErrNoSuchApproval) {
 		m.logf("[team] relay op %s %s: close request %s: %v", op.ID, op.State, op.RequestID, err)

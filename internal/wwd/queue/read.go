@@ -18,7 +18,8 @@ type Filter struct {
 	SubmitterSession string          // only this session's jobs
 	// ForPeers is a listing for another host: ad-hoc and fast-lane (local) jobs are left out whole (spec 4.4, 8.3, 11), not just their args.
 	ForPeers bool
-	Limit    int // the oldest Limit jobs; 0 = all
+	Limit    int  // the oldest Limit jobs (the newest Limit, newest first, with Newest); 0 = all
+	Newest   bool // newest first, so Limit keeps the newest jobs; a cursor read (after) ignores it
 }
 
 const jobColumns = `id, origin, repo_name, repo_root, repo_remote, snap_commit, snap_tree, snap_base, snap_rel_cwd,
@@ -98,6 +99,9 @@ func (q *Queue) list(ctx context.Context, f Filter, after *int64) ([]wire.Job, [
 	}
 	query := `SELECT ` + jobColumns
 	order := ` ORDER BY seq`
+	if f.Newest && after == nil {
+		order = ` ORDER BY seq DESC`
+	}
 	if after != nil {
 		query += `, rev`
 		order = ` ORDER BY rev`

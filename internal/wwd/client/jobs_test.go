@@ -98,8 +98,9 @@ func TestJobs_SendsTheFiltersAndDecodes(t *testing.T) {
 		q = r.URL.Query()
 		writeJSON(w, wire.JobsListResponse{Jobs: []wire.Job{jobIn(t, "j_a", wire.StateQueued)}})
 	})
-	jobs, err := New(fakeWWD(t, mux)).Jobs(context.Background(), JobsQuery{State: wire.StateQueued, Session: "s1"})
-	if err != nil || len(jobs) != 1 || jobs[0].ID != "j_a" {
+	got, err := New(fakeWWD(t, mux)).Jobs(context.Background(), JobsQuery{State: wire.StateQueued, Session: "s1"})
+	jobs := got.Jobs
+	if err != nil || len(jobs) != 1 || jobs[0].ID != "j_a" || got.More {
 		t.Fatalf("jobs %+v err %v", jobs, err)
 	}
 	if q["state"][0] != "queued" || q["submitter.session"][0] != "s1" {
@@ -236,6 +237,10 @@ func TestJobsPage_SendsEveryFilterAndReturnsTheWholeAnswer(t *testing.T) {
 		if len(q[k]) != 1 || q[k][0] != want {
 			t.Errorf("%s = %v, want %s", k, q[k], want)
 		}
+	}
+	// Newest is one of JobsQuery's filters: it is sent too, never dropped (wwd refuses it together with after or limit)
+	if _, err := New(fakeWWD(t, mux)).JobsPage(context.Background(), JobsPageQuery{JobsQuery: JobsQuery{Newest: 3}}); err != nil || len(q["newest"]) != 1 || q["newest"][0] != "3" {
+		t.Errorf("newest = %v err %v, want 3", q["newest"], err)
 	}
 	if _, err := New(fakeWWD(t, mux)).JobsPage(context.Background(), JobsPageQuery{After: "x"}); err == nil {
 		t.Error("a bad cursor was sent")
@@ -710,5 +715,23 @@ func TestWaitJob_CancelAndUnknownJobAndUnreachable(t *testing.T) {
 	defer func() { pollEvery = old }()
 	if _, err := New(filepath.Join(t.TempDir(), "none.sock")).WaitJob(context.Background(), "j_1", nil); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("an unreachable wwd must end the wait with ErrUnavailable: %v", err)
+	}
+}
+
+func TestJobs_SendsNewestOnlyWhenAsked(t *testing.T) {
+	var q map[string][]string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/jobs", func(w http.ResponseWriter, r *http.Request) {
+		q = r.URL.Query()
+		writeJSON(w, wire.JobsListResponse{Jobs: []wire.Job{jobIn(t, "j_a", wire.StateQueued)}, More: r.URL.Query().Has("newest")})
+	})
+	if got, err := New(fakeWWD(t, mux)).Jobs(context.Background(), JobsQuery{Newest: 21, Session: "s"}); err != nil || !got.More {
+		t.Fatalf("more %v err %v: wwd said jobs were left out", got.More, err)
+	}
+	if q["newest"][0] != "21" || q["submitter.session"][0] != "s" || len(q) != 2 {
+		t.Fatalf("query = %v", q)
+	}
+	if _, err := New(fakeWWD(t, mux)).Jobs(context.Background(), JobsQuery{Session: "s"}); err != nil || len(q["newest"]) != 0 {
+		t.Fatalf("a zero Newest must send none: %v %v", q, err)
 	}
 }

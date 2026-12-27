@@ -100,10 +100,11 @@ func (c *Client) Submit(ctx context.Context, body any) (wire.JobSubmissionRespon
 type JobsQuery struct {
 	State   wire.JobState
 	Session string // the submitter's session
+	Newest  int    // above 0: only the newest Newest jobs, newest first (?newest=); wwd refuses it with a cursor or a limit
 }
 
-// Jobs is GET /v1/jobs.
-func (c *Client) Jobs(ctx context.Context, f JobsQuery) ([]wire.Job, error) {
+// Jobs is GET /v1/jobs: the whole answer, since More of a Newest read is part of it.
+func (c *Client) Jobs(ctx context.Context, f JobsQuery) (wire.JobsListResponse, error) {
 	q := url.Values{}
 	if f.State != "" {
 		q.Set("state", string(f.State))
@@ -111,8 +112,10 @@ func (c *Client) Jobs(ctx context.Context, f JobsQuery) ([]wire.Job, error) {
 	if f.Session != "" {
 		q.Set("submitter.session", f.Session)
 	}
-	r, err := call[wire.JobsListResponse](ctx, c, http.MethodGet, "/v1/jobs", q, nil)
-	return r.Jobs, err
+	if f.Newest > 0 {
+		q.Set("newest", strconv.Itoa(f.Newest))
+	}
+	return call[wire.JobsListResponse](ctx, c, http.MethodGet, "/v1/jobs", q, nil)
 }
 
 // JobsAfter is GET /v1/jobs?after=<cursor>: the jobs that changed after the cursor (oldest change first, each once, in the state it is
@@ -220,6 +223,9 @@ func (c *Client) JobsPage(ctx context.Context, f JobsPageQuery) (wire.JobsListRe
 	}
 	if f.Host != "" {
 		q.Set("host", f.Host)
+	}
+	if f.Newest > 0 {
+		q.Set("newest", strconv.Itoa(f.Newest))
 	}
 	if f.After != "" {
 		if !wire.ValidCursor(f.After) {

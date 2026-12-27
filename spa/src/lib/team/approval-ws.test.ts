@@ -155,6 +155,34 @@ describe('approval-ws: an adopt row (U24)', () => {
   })
 })
 
+// A daemon that predates the relay retirement still sends relay cards: this build does not know the kind, so
+// `isUnknownKindRow` skips them (no store entry, no notification, no toast). Sent as raw wire objects, not `Approval`.
+describe('approval-ws: relay cards from an older daemon are ignored (8b)', () => {
+  const relayWire = (kind: 'self_relay' | 'member_relay', over: Record<string, unknown> = {}) => ({
+    ...approval(), id: `req-${kind}`, kind, payload: { used_percentage: 72, window: 200_000 }, ...over,
+  })
+
+  it.each(['self_relay', 'member_relay'] as const)('a snapshot mixing in a %s card keeps only the lead card', (kind) => {
+    handleApprovalEvent(H, JSON.stringify({ op: 'snapshot', approvals: [relayWire(kind), approval({ id: 'req-lead' })] }))
+    expect(Object.keys(useApprovalStore.getState().entries)).toEqual([approvalKey(H, 'req-lead')])
+  })
+
+  it.each(['self_relay', 'member_relay'] as const)('an opened %s card never reaches the store and raises no system notification', (kind) => {
+    const showNotification = vi.fn()
+    Object.defineProperty(window, 'electronAPI', { value: { showNotification }, writable: true, configurable: true })
+    handleApprovalEvent(H, JSON.stringify({ op: 'opened', approval: relayWire(kind) }))
+    expect(useApprovalStore.getState().entries).toEqual({})
+    expect(showNotification).not.toHaveBeenCalled()
+  })
+
+  it.each(['self_relay', 'member_relay'] as const)('a closed %s card (a manual /relay sends only this) toasts nothing', (kind) => {
+    handleApprovalEvent(H, JSON.stringify({ op: 'closed', approval: relayWire(kind, { state: 'approved', decided_by: { kind: 'app', label: 'Purdex.app @ air26' }, decided_at: 5 }) }))
+    expect(useApprovalStore.getState().entries).toEqual({})
+    expect(useUndoToast.getState().toast).toBeNull()
+    expect(useUndoToast.getState().notice).toBeNull()
+  })
+})
+
 describe('approval-ws: back to the requester (U22)', () => {
   const PAYLOADS = {
     lead: { reason: 'r', max_members: 3, roots: ['/w/purdex'] },
@@ -330,16 +358,6 @@ describe('approval-ws: a person\'s command and the unattended refusal', () => {
     handleApprovalEvent(H, closedEv({ state: 'cancelled', close_reason: 'unattended_refused' }))
     expect(useApprovalStore.getState().entries).toEqual({})
     expect(useUndoToast.getState().toast?.message).toBe('mlab：purdex-7c 的 lead 申請 已由無人值守模式拒絕')
-  })
-
-  it('a relay card that ended half (cancelled + half) closes the dialog and toasts the written handoff file, not a cancel', () => {
-    useApprovalStore.getState().applyOpened(H, approval({ kind: 'self_relay', payload: { used_percentage: 72, window: 200_000 } }))
-    handleApprovalEvent(H, closedEv({ kind: 'self_relay', state: 'cancelled', close_reason: 'half' }))
-    expect(useApprovalStore.getState().entries).toEqual({})
-    const text = useUndoToast.getState().toast?.message ?? ''
-    expect(text).toBe('mlab：purdex-7c：已寫好接力檔（未清空）')
-    expect(text).not.toContain('已取消')
-    expect(useUndoToast.getState().notice).toBeNull() // not a persistent failure notice
   })
 
   it('the frame is valid wire: a person decider and the cancelled close are not rejected', () => {

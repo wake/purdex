@@ -28,7 +28,7 @@ const decision = (id: string, when: number, state: 'approved' | 'denied' | 'time
 })
 const toggle = (when: number, on: boolean, kind: 'app' | 'person' = 'app'): UnattendedLogEntry => ({ type: 'toggle', at: when, on, by: { kind, label: kind === 'app' ? 'Purdex.app' : '終端機指令' } })
 const legacy = (id: string, decidedAt: number): Approval => ({
-  id, kind: 'self_relay', host_id: 'd1', origin: origin(id), payload: {}, state: 'approved', created_at: decidedAt - 1_000, deadline_at: decidedAt + 540_000, lease_until: decidedAt + 30_000,
+  id, kind: 'lead', host_id: 'd1', origin: origin(id), payload: {}, state: 'approved', created_at: decidedAt - 1_000, deadline_at: decidedAt + 540_000, lease_until: decidedAt + 30_000,
   decided_by: { kind: 'unattended', label: '無人值守模式' }, decided_at: decidedAt,
 })
 const page = (over: Partial<UnattendedView> = {}): UnattendedView => ({ on: true, since: at(8, 0), changed_at: at(8, 0), approved: [], truncated: false, ...over })
@@ -186,7 +186,7 @@ describe('the log in the unattended panel', () => {
       : page({ approved: [legacy('b1', at(9, 0))] }))
     open([A, B])
     await waitFor(() => expect(screen.getAllByTestId('unattended-row')).toHaveLength(1))
-    expect(screen.getAllByTestId('unattended-row')[0]).toHaveTextContent('air26：sess-b1 · 接力申請 · 09:00')
+    expect(screen.getAllByTestId('unattended-row')[0]).toHaveTextContent('air26：sess-b1 · lead 申請 · 09:00')
     expect(logRows()).toHaveLength(1)
     expect(screen.getByTestId('unattended-approved-title')).toBeInTheDocument()
   })

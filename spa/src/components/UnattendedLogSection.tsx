@@ -15,8 +15,11 @@ import type { ApprovalKind, Client, UnattendedLogDecision } from '../lib/team/ty
 
 type T = (key: string, params?: Record<string, string | number>) => string
 
-const KNOWN_KINDS: readonly string[] = ['lead', 'self_relay', 'member_relay', 'adopt']
+const KNOWN_KINDS: readonly string[] = ['lead', 'adopt']
 function kindText(t: T, kind: string): string {
+  // The log still lists relay cards (old records, a manual /relay), which the approval kinds no longer include.
+  if (kind === 'self_relay') return t('approval.kind.self_relay')
+  if (kind === 'member_relay') return t('approval.kind.member_relay')
   return KNOWN_KINDS.includes(kind) ? approvalKindLabel(t, kind as ApprovalKind) : kind === 'spawn_resources' ? t('approval.kind.spawn_resources') : kind
 }
 

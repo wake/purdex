@@ -22,8 +22,11 @@ import (
 const (
 	// maxBody bounds a submission (the biggest part is the argument list).
 	maxBody = 1 << 20
-	// maxLimit bounds ?limit=: a list is read in pieces, not all at once.
-	maxLimit = 10000
+	// maxLimit bounds ?limit= and ?newest=.
+	maxLimit = wire.MaxJobsLimit
+	// newestBudget bounds the jobs of a ?newest= answer, in encoded bytes. A count alone does not: one job can carry a submission and a
+	// result of maxBody each, and the client stops reading at 8 MiB (client.maxBody).
+	newestBudget = 6 << 20
 )
 
 // API serves one queue.
@@ -130,8 +133,29 @@ func (a *API) Submit() http.HandlerFunc {
 	}
 }
 
+// fitNewest keeps, in order, the jobs whose encoding fits budget together, and reports whether any were left out. A job over the budget
+// alone is left out and the ones after it still come: escaping can make one job several times its stored size ("<" is six bytes
+// encoded), and a job that big cannot be read from GET /v1/jobs/{id} either.
+func fitNewest(jobs []wire.Job, budget int) ([]wire.Job, bool) {
+	kept, size, more := make([]wire.Job, 0, len(jobs)), 0, false
+	for _, j := range jobs {
+		b, _ := json.Marshal(j) // as writeJSON encodes it
+		n := len(b) + 1
+		if n > budget {
+			more = true
+			continue
+		}
+		if size+n > budget {
+			return kept, true
+		}
+		kept, size = append(kept, j), size+n
+	}
+	return kept, more
+}
+
 // List is GET /v1/jobs with ?state=, ?submitter.session=, ?after=<cursor> and ?limit=. The answer always has the origin's cursor: the
-// number of the last change in it, or the one asked with when there is nothing new. Jobs come oldest change first, each once, in the
+// number of the last change in it, or the one asked with when there is nothing new. ?newest=<n> instead answers the newest n jobs, newest
+// first, with no cursor, and is refused together with after or limit. Jobs come oldest change first, each once, in the
 // state it is in now. For a peer the ad-hoc and fast-lane jobs are left out.
 func (a *API) List(peer bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -144,6 +168,33 @@ func (a *API) List(peer bool) http.HandlerFunc {
 				return
 			}
 			f.States = []wire.JobState{st}
+		}
+		if q.Has("newest") {
+			if q.Has("after") || q.Has("limit") {
+				badRequest(w, "newest cannot be combined with after or limit")
+				return
+			}
+			n, err := strconv.Atoi(q.Get("newest"))
+			if err != nil || n < 1 || n > maxLimit {
+				badRequest(w, fmt.Sprintf("newest must be between 1 and %d", maxLimit))
+				return
+			}
+			// A new parameter name, not limit plus an order: a wwd from before it ignores what it does not know and answers all the jobs
+			// (as today), never the oldest n.
+			f.Newest, f.Limit = true, n
+			jobs, err := a.q.List(r.Context(), f)
+			if err != nil {
+				fail(w, err)
+				return
+			}
+			epoch, err := a.q.Epoch(r.Context())
+			if err != nil {
+				fail(w, err)
+				return
+			}
+			jobs, more := fitNewest(jobs, newestBudget)
+			writeJSON(w, http.StatusOK, wire.JobsListResponse{Jobs: jobs, Epoch: epoch, More: more})
+			return
 		}
 		if s := q.Get("limit"); s != "" {
 			n, err := strconv.Atoi(s)
