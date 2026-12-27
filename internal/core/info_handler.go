@@ -140,6 +140,9 @@ func (c *Core) capabilityList() []string {
 		out = append(out, "sessions.send_now.v1")    // POST /api/sessions/{code}/send-now {client_msg_id, expected_tmux_instance}: Claude Code's send now (Ctrl+X Ctrl+S) for its queued messages; answers sent_now / refused + reason / unknown; conversation capabilities send_now: "keys"; only while the conversation module runs
 		out = append(out, "conversations.stages.v1") // conversation.stages WS frames and stages[] in conversation.snapshot: where each submitted client_msg_id is (received / filled / entered / queued / read / failed / unknown / recalled); only while the conversation module runs
 	}
+	if c.moduleReady("nex") {
+		out = append(out, "conversation.backend.v1") // the conversation.backend host event (?nex=v1 subscribers only): which side, terminal or a nex worker, now owns a conversation; only while the nex module runs
+	}
 	if c.moduleReady("devices") {
 		out = append(out, "devices.v1") // POST/GET/DELETE /api/devices, PUT /api/devices/self; device tokens (pdxd_) as bearers
 	}
