@@ -148,6 +148,18 @@ deps      = ["pnpm-lock.yaml"]
 cacheable = true
 timeout   = "30m"
 
+# electron/ main process and preload: nothing else type-checks them (electron-vite builds with esbuild). Run from spa/,
+# whose typescript is the one tsc-force uses; tsc's own labels, so it never lands on mlab.
+[tasks.tsc-electron]
+run       = "pnpm tsc -p ../electron/tsconfig.json --noEmit"
+cwd       = "spa"
+args      = "none"
+class     = "release"
+labels     = ["os:darwin", "repo:purdex", "task:purdex/tsc", "tool:node24", "tool:pnpm10"]
+deps      = ["pnpm-lock.yaml"]
+cacheable = true
+timeout   = "30m"
+
 # The wwd end-to-end tests start daemons: never answered from a stored result, never queued onto a host that has no Mac's Go.
 [tasks.e2e]
 run       = "go test -json -tags e2e -run TestE2E -count=1 -timeout 20m ./cmd/wwd/"
