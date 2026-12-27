@@ -3,6 +3,7 @@
 package teammod
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -358,5 +359,90 @@ func TestPauseRetired_TheRosterHasNoPausedKey(t *testing.T) {
 	}
 	if strings.Contains(string(raw), `"paused"`) {
 		t.Fatalf("the roster carries paused: %s", raw)
+	}
+}
+
+var retiredPauseTables = []string{"session_pauses", "pause_outbox", "pause_bounces", "pause_release_tokens"}
+
+// A new team.db has none of the four pause tables (D10): nothing creates them any more.
+func TestPauseRetired_ANewDatabaseHasNoPauseTables(t *testing.T) {
+	s, err := OpenStore(filepath.Join(t.TempDir(), "team.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, name := range retiredPauseTables {
+		var n int
+		if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name = ?`, name).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Errorf("table %s exists in a new database", name)
+		}
+	}
+}
+
+// A database written with the earliest version of the four tables opens, and nothing is migrated, rebuilt or dropped: the
+// rows and the column lists are as they were.
+func TestPauseRetired_AnOldDatabaseKeepsItsPauseTablesAsTheyWere(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "team.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE session_pauses (session_id TEXT NOT NULL, cause TEXT NOT NULL CHECK (cause IN ('quota', 'lead')), role TEXT NOT NULL CHECK (role IN ('solo', 'lead', 'member')),
+			team_id TEXT NOT NULL DEFAULT '', lead_session_id TEXT NOT NULL DEFAULT '', on_since INTEGER NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (session_id, cause))`,
+		`CREATE TABLE pause_outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', reask_id TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0)`,
+		`CREATE TABLE pause_bounces (session_id TEXT NOT NULL, from_addr TEXT NOT NULL, text_hash TEXT NOT NULL, at INTEGER NOT NULL, first_line TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (session_id, from_addr, text_hash))`,
+		`CREATE TABLE pause_release_tokens (token TEXT PRIMARY KEY, session_id TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+		`INSERT INTO session_pauses VALUES ('sid-1', 'quota', 'solo', '', '', 5, 6)`,
+		`INSERT INTO pause_outbox (session_id, kind, text, created_at, attempts) VALUES ('sid-1', 'flow', 'hi', 7, 2)`,
+		`INSERT INTO pause_bounces VALUES ('sid-1', 'h/x', 'hash', 8, 'line')`,
+		`INSERT INTO pause_release_tokens VALUES ('tok', 'sid-1', 9)`,
+	} {
+		if _, err := raw.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dump := func(db *sql.DB) string {
+		var out []string
+		for _, name := range retiredPauseTables {
+			var def string
+			if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE name = ?`, name).Scan(&def); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			rows, err := db.Query(`SELECT * FROM ` + name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cols, _ := rows.Columns()
+			out = append(out, def, strings.Join(cols, ","))
+			for rows.Next() {
+				vals := make([]any, len(cols))
+				ptrs := make([]any, len(cols))
+				for i := range vals {
+					ptrs[i] = &vals[i]
+				}
+				if err := rows.Scan(ptrs...); err != nil {
+					t.Fatal(err)
+				}
+				out = append(out, fmt.Sprint(vals...))
+			}
+			rows.Close()
+		}
+		return strings.Join(out, "\n")
+	}
+	before := dump(raw)
+	raw.Close()
+	s, err := OpenStore(path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer s.Close()
+	if after := dump(s.db); after != before {
+		t.Fatalf("pause tables changed on open:\nbefore:\n%s\nafter:\n%s", before, after)
 	}
 }
