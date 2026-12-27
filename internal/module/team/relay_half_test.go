@@ -296,17 +296,6 @@ func TestHello_CarriesTheFreshHalf(t *testing.T) {
 	}
 }
 
-// The unattended begin (approved at once) carries the reuse too. Mutation gate: build the unattended op without the path → red.
-func TestReuse_UnattendedBeginCarriesTheFile(t *testing.T) {
-	f := newFixture(t)
-	half := f.freshHalfWithFile("sid-1")
-	f.unatt.set(true)
-	code, resp, body := f.beginRaw2(reuseBeginReq("sid-1", half.ID))
-	if code != http.StatusCreated || resp.Op.State != team.RelayClaimed || resp.Op.HandoffPath != half.HandoffPath {
-		t.Fatalf("unattended reuse: %d %s", code, body)
-	}
-}
-
 // Only the CURRENT fresh half can be reused: an older half op of the session, though cancelled / half with its file on disk, is not.
 // Mutation gate: drop the `h.OpID != opID` check → the older op's file is reused (red).
 func TestReuse_AnOlderHalfIsNotTheFreshOne(t *testing.T) {
@@ -437,7 +426,7 @@ func TestBegin_AnOlderModsIdleAndHalfAreIgnored(t *testing.T) {
 		t.Fatal("a fresh half appeared")
 	}
 
-	// unattended on, a mod that speaks the half: still the ordinary auto approval, not a half
+	// unattended on, a mod that speaks the half: still the ordinary card (the daemon approves nothing), not a half
 	g := newFixture(t)
 	g.quotaWorld()
 	g.setQuota("sid-1", 2)
@@ -445,7 +434,7 @@ func TestBegin_AnOlderModsIdleAndHalfAreIgnored(t *testing.T) {
 	r2 := beginReq("sid-1")
 	r2.Reason, r2.IdleMinutes = team.RelayBeginReasonIdle, 40
 	code, resp2, body := g.beginRaw2(r2)
-	if code != http.StatusCreated || resp2.Op.State != team.RelayClaimed || resp2.Op.Mode != "" {
-		t.Fatalf("unattended begin: %d %s, want claimed with no mode", code, body)
+	if code != http.StatusCreated || resp2.Op.State != team.RelayAwaitingApproval || resp2.Op.Mode != "" {
+		t.Fatalf("unattended begin: %d %s, want awaiting_approval with no mode", code, body)
 	}
 }

@@ -112,8 +112,7 @@ func (m *Module) unattendedLog() ([]team.UnattendedLogEntry, error) {
 // turns the switch on or off (D-U23-1). The write, the switch-on sweep
 // (D-U23-3) and the changed event share one createMu section, so no create
 // commits open after the sweep and the events keep the writes' order. A
-// row the sweep could not approve is pending in the answer; the sweeper's
-// next tick approves it (decision 5). Off changes nothing else: open
+// row the sweep could not refuse is refused by the sweeper's next tick (decision 5). Off changes nothing else: open
 // requests stay open, the list stays until the next switch-on.
 func (m *Module) handleUnattendedPut(w http.ResponseWriter, r *http.Request) {
 	if m.stopping() {
@@ -143,10 +142,10 @@ func (m *Module) handleUnattendedPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st, changed, err := m.unattended.SetUnattended(*req.On, client, m.now())
-	var swept, pending, refused int
+	var refused int
 	if err == nil && changed {
 		if st.On {
-			swept, pending, refused = m.sweepUnattended("switch on")
+			refused = m.sweepUnattended("switch on")
 		}
 		m.broadcastUnattended("changed", st)
 	}
@@ -158,13 +157,13 @@ func (m *Module) handleUnattendedPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if changed {
-		m.logf("[team] unattended %s by app %q from %s (swept %d, pending %d)", onOff(st.On), client.Label, client.Addr, swept, pending)
+		m.logf("[team] unattended %s by app %q from %s (refused %d)", onOff(st.On), client.Label, client.Addr, refused)
 		m.wakeWatcher("unattended_changed", unattendedWakeDetail(st.On, client.Label))
 	}
 	// The write took effect: a list that cannot be read must not turn that
 	// into a 500 the App could not tell from a failed write. It answers
 	// 200 with approved [] and list_failed, and GETs the list.
-	v := team.UnattendedView{UnattendedState: st, Swept: swept, Pending: pending, Refused: refused}
+	v := team.UnattendedView{UnattendedState: st, Refused: refused}
 	if m.fillUnattendedPage(&v, 0, team.UnattendedPageDefault) != nil {
 		v.ListFailed = true
 	}
