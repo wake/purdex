@@ -140,7 +140,8 @@ func TestRetiredHostConfig_AnOlderModsIdleBeginIsRefused(t *testing.T) {
 }
 
 // A stored relay_quota rule (an older Mac App can still PUT it) is never read: with unattended on, a person's /relay and a begin
-// behave as with it off, and the quota row stays as it was. Mutation gate: read the stored rule again and branch on it -> red.
+// behave as with it off, and the quota row stays as it was. Nothing in the daemon reads the rule any more (7-2b-2), so this
+// guards against reading it again.
 func TestRetiredHostConfig_AStoredQuotaRuleChangesNothing(t *testing.T) {
 	f := newFixture(t)
 	retiredHostConfig(t, f)
