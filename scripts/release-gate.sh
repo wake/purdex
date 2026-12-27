@@ -10,7 +10,9 @@
 # A result that was filed for the very same tree (the key is the whole snapshot tree, the task, its definition and the host's toolchain) is
 # answered from the cache at once and marked "cache" in the table; --no-cache runs everything again.
 #
-#   --mod            also send mod-all (the mod suite; the lead sends it only when cmd/pdx/plugin changed)
+#   --mod            also send the mod's two suites (the lead sends them only when cmd/pdx/plugin changed): mod-all (go test of cmd/pdx) and
+#                    mod-hooks (the mod's own *.test.ts, `claude plugin test`, which go test does not run). mod-hooks has no summary: its
+#                    row says pass or FAIL, the pass and fail counts are at the end of its log (pdx jobs log <job>).
 #   --skip <task>    do not send this task (repeatable). It is written as 跳過 in the table, never counted as a pass, and the gate is then
 #                    INCOMPLETE (exit 3) however the others went. Without --skip a task that cannot run (exit 5: no host holds its labels) fails.
 #   --clone <dir>    the gate's clone (default ~/.local/share/purdex-gate/clone)
@@ -21,7 +23,7 @@
 set -u
 
 GATE_TASKS="go-all spa-full tsc-force e2e lint wwd-linux wwd-linux-vet wwd-scripts-mysql wwd-scripts-c2 wwd-scripts-c2-stub wwd-scripts-deploy wwd-scripts-gate"
-MOD_TASK="mod-all"
+MOD_TASKS="mod-all mod-hooks"
 
 usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { echo "release-gate: $1" >&2; exit 2; }
@@ -48,12 +50,12 @@ done
 command -v jq >/dev/null 2>&1 || die "jq is needed to read the reports"
 
 tasks=$GATE_TASKS
-[ "$with_mod" = 1 ] && tasks="$tasks $MOD_TASK"
+[ "$with_mod" = 1 ] && tasks="$tasks $MOD_TASKS"
 for s in $skips; do
 	# only a task that is part of this run can be skipped: one that is not would leave no row, and the gate would read as whole
 	case " $tasks " in
 	*" $s "*) ;;
-	*) if [ "$s" = "$MOD_TASK" ]; then die "--skip $MOD_TASK needs --mod (it is not part of this run)"; fi
+	*) case " $MOD_TASKS " in *" $s "*) die "--skip $s needs --mod (it is not part of this run)" ;; esac
 		die "--skip $s: not a task of the gate ($tasks)" ;;
 	esac
 done

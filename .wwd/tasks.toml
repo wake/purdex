@@ -62,12 +62,13 @@ summary   = "go-json"
 
 # The mod's own tests (hooks/*.test.ts), which `go test` does not run. The whole mod directory: they are few and fast.
 # Needs the claude CLI on the host (tool:claude): a host without it must not take the job (#3908). It runs with an empty HOME, no login and no network.
+# Not cacheable: the result depends on the Claude Code patch, and the cache key keeps only its major (the release gate sends it with --mod).
 [tasks.mod-hooks]
 run       = "claude plugin test cmd/pdx/plugin/purdex"
 args      = "none"
 class     = "merge"
 labels    = ["os:darwin", "repo:purdex", "tool:claude"]
-cacheable = true
+cacheable = false
 timeout   = "10m"
 
 # A change to a mod (hooks/*.js) runs all of cmd/pdx, plugin and daemonclient included: the plugin tests alone once let a red
