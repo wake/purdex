@@ -10,9 +10,10 @@ export type SendPlan = { ok: true; text: string } | { ok: false; refusal: PlanRe
 const utf8 = new TextEncoder()
 export const utf8Bytes = (s: string): number => utf8.encode(s).length
 
-// bidi embeddings / overrides / isolates, direction marks, zero-width space, word joiner, BOM (not ZWJ / ZWNJ: emoji need them).
-// Built from strings so the source holds no invisible characters.
-const HIDDEN = new RegExp('[\\u202A-\\u202E\\u2066-\\u2069\\u200E\\u200F\\u061C\\u200B\\u2060\\uFEFF]', 'g')
+// Every Unicode format character (Cf) except ZWJ / ZWNJ (emoji and several scripts need them) and the visible
+// Prepended_Concatenation_Marks. Same rule as the daemon's hidden(). Built from strings so the source holds no invisible characters.
+// eslint-disable-next-line no-misleading-character-class -- the joiner inside the lookahead class is the exception being listed
+const HIDDEN = new RegExp('(?![\\u200C\\u200D\\u0600-\\u0605\\u06DD\\u070F\\u0890\\u0891\\u08E2\\u{110BD}\\u{110CD}])\\p{Cf}', 'gu')
 const LINE_SEP = new RegExp('[\\u2028\\u2029]', 'g')
 // eslint-disable-next-line no-control-regex -- stripping control characters is the point
 const CONTROL =new RegExp('[\\u0000-\\u0009\\u000B-\\u001F\\u007F-\\u009F]', 'g')

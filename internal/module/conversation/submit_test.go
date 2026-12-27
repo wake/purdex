@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/wake/purdex/internal/promptq"
 )
@@ -119,10 +120,38 @@ func TestSanitizePrompt_InvisibleFormatCharacters(t *testing.T) {
 		{"nor the bang", r(0x200b) + "!ls", "", "needs_terminal"},
 		{"separators become line breaks", "one" + r(0x2028) + "two" + r(0x2029) + "three", "one\ntwo\nthree", ""},
 		{"the joiner of an emoji sequence stays", "👨" + zwj + "👩" + zwj + "👧", "👨" + zwj + "👩" + zwj + "👧", ""},
+		{"tag characters go", "a" + r(0xe0001, 0xe0041, 0xe007f) + "b", "ab", ""},
+		{"invisible operators, soft hyphen, mongolian vowel separator, interlinear annotation go", "a" + r(0x2061, 0x2062, 0x2063, 0x2064, 0xad, 0x180e, 0xfff9, 0xfffa, 0xfffb) + "b", "ab", ""},
+		{"a tag character cannot hide the slash", r(0xe0001) + "/clear", "", "needs_terminal"},
+		{"only new format characters is empty", r(0xe0001, 0x2061, 0xad), "", "empty_text"},
+		{"the non-joiner stays", "a" + r(0x200c) + "b", "a" + r(0x200c) + "b", ""},
+		{"variation selectors are not format characters", "a" + r(0xfe0f, 0xe0100) + "b", "a" + r(0xfe0f, 0xe0100) + "b", ""},
+		{"prepended concatenation marks stay", r(0x600) + "1" + r(0x6dd) + "2" + r(0x70f) + "3", r(0x600) + "1" + r(0x6dd) + "2" + r(0x70f) + "3", ""},
+		{"cleaned before the length is counted", strings.Repeat("a", 4000) + strings.Repeat(r(0xe0041), 50), strings.Repeat("a", 4000), ""},
 	} {
 		got, code := sanitizePrompt(c.in)
 		if got != c.want || code != c.code {
 			t.Errorf("%s: %q → %q %q, want %q %q", c.name, c.in, got, code, c.want, c.code)
+		}
+	}
+}
+
+func TestHidden_EveryFormatCharacter(t *testing.T) {
+	keep := map[rune]bool{0x200c: true, 0x200d: true, 0x6dd: true, 0x70f: true, 0x8e2: true, 0x110bd: true, 0x110cd: true, 0x890: true, 0x891: true}
+	for c := rune(0x600); c <= 0x605; c++ {
+		keep[c] = true
+	}
+	if len(keep) != 15 {
+		t.Fatalf("exception list has %d entries, want 15", len(keep))
+	}
+	for c := rune(0); c <= unicode.MaxRune; c++ {
+		if unicode.Is(unicode.Cf, c) && hidden(c) == keep[c] {
+			t.Errorf("U+%04X: hidden=%v, want %v", c, hidden(c), !keep[c])
+		}
+	}
+	for c := range keep {
+		if hidden(c) {
+			t.Errorf("U+%04X must stay", c)
 		}
 	}
 }
