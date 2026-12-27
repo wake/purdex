@@ -27,6 +27,11 @@ export function forgetWorkerDraft(key: string): void {
   drafts.delete(key)
 }
 
+/** Every key currently held, for sweeping drafts of workers that have ended (worker-draft-prune.ts). */
+export function workerDraftKeys(): string[] {
+  return drafts.keys()
+}
+
 /** Tests only: module state outlives a test, and a leaked draft seeds the next one's reply box. */
 export function clearAllWorkerDrafts(): void {
   drafts.clear()
