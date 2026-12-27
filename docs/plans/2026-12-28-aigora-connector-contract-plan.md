@@ -108,11 +108,12 @@ codex 審查 `task-my6a1pa3-cnb9f0` 的十條已併入，對照表在最後。
 - `internal/module/nex/module.go`：註冊 `POST RoutePrefix+"/v1/executions"`，先經包裝再交給原本的 handler。
 - 包裝：
   1. `io.ReadAll(io.LimitReader(r.Body, max+1))`，`max` 是模組裡的常數 `createBodyMax = 32 << 20`（engine 的建立請求上限只經 capabilities `send.max_request_bytes` 對外、沒有可 import 的符號），由一條經 fixture 打真 engine `GET /v1/capabilities` 的測試釘住兩者相等。
-  2. 讀到超過 `max`：`r.Body` 換成「已讀的＋還沒讀的」（`io.MultiReader`），其餘不動，往下交。
-  3. 否則 `r.Body` 換成讀到的那一段（位元組相同，`ContentLength` 不必改）。用 `json.Unmarshal` 解整段到只有 `resume_session_id` 一欄的結構：解不開（含物件後面有多餘的字、不是物件）→ 往下交；欄位是空的 → 往下交。
-  4. 有值 → `checkOwners(ctx, sid, "", "")`：回錯就照現有 `handoffError` 的寫法回應，不往下交；沒事往下交。
-- 測試：spec §9 P4 全部；往下交時 Nexen 那邊讀到的 body 與 `Content-Length` 和原請求相同（合法、超限、解不開、物件後接垃圾、空 body 各一）；對話被持有而 body 壞掉時仍由 Nexen 回 400（不是 409）。
-- **PR 層**：`go-pkg ./internal/module/nex/`、`make lint`。mutation：拿掉檢查（終端機那條要紅）；把「解不開就往下交」改成回錯（那條要紅）。
+  2. `r.Body` 一律換成「已讀的＋原本的 body」（`io.MultiReader`），`ContentLength` 不改：Nexen 讀到相同的位元組與相同的結尾（超限的後半段、或同一個讀取錯誤）。
+  3. 找 id 的方式跟 Nexen 的 `decodeCappedBody` 一樣：沒超過 `max` 時用 `json.NewDecoder(...).Decode` 解**第一個 JSON 值**到只有 `resume_session_id` 一欄的結構（後面多的字、之後的讀取錯誤都不看，因為 Nexen 也不看）；`store.NormalizeResumeSessionID` 轉小寫；解不開、空的、`store.ValidateResumeSessionID` 不過 → 往下交。
+  4. 有合格的 id → `m.locks.TryLock(sidLockKey(sid))`，拿不到回 409 `transfer_in_progress`（照 `handoff.go` 的寫法）；拿到就握到 `next` 返回 → `checkOwners(ctx, sid, "", "")`：回錯照現有 `handoffError` 回應，不往下交；沒事往下交。
+- 測試：spec §9 P4 全部；往下交時 Nexen 那邊讀到的 body 與 `Content-Length` 和原請求相同（合法、超限、解不開、物件後接多餘的字、不是物件、空 body、空欄位各一）。
+- **PR 層**：`go-pkg ./internal/module/nex/`、同一個套件的 `go-race`（動到鎖）、`make lint`。mutation：拿掉檢查；拿掉 `TryLock`；`Decode` 換回整段 `json.Unmarshal`；拿掉路由那一行——各自對應的測試要紅。
+- 與第一版 plan 不同的三處（實作時對照 Nexen 程式碼才看到）：整段 `Unmarshal` 改成解第一個值（否則物件後面接字就繞過）；讀取錯誤不再當成「不檢查」（否則值送完再斷線就繞過）；加上切換鎖與 id 轉小寫。
 - PR 說明列「既有條件 → 新條件」：外部帶 `resume_session_id` 建立，原本一律放行 → 對話被持有時 409。
 
 ## 真機驗收（P1、P2 合併後）
