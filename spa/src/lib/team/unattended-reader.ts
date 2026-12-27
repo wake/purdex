@@ -11,15 +11,10 @@
 // Who waits: each caller may pass a signal. Aborting it lets that caller go (its promise rejects `aborted`); the request
 // itself is aborted only when every caller has let go, and a given-up read is nobody's failure (nothing is kept). A caller
 // without a signal (the team settings: closing it does not cancel the read that fills the store) holds the read to its end.
-//
-// Re-reads: after a quota write lands on a provisional root (`pending_lineage`) the writer asks for the host again
-// (relay-quota-writer.ts `registerRefetch`). While any panel watches the host (`watchHost`), that re-read is a fresh read
-// here, whose answer reaches every panel through the store.
 import { ApprovalApiError } from './approval-api'
 import { getUnattended } from './unattended-api'
 import { hostIdentityNow } from './quota-host'
 import { useRelayQuotaStore } from './relay-quota'
-import { registerRefetch } from './relay-quota-writer'
 import { useUnattendedStore } from '../../stores/useUnattendedStore'
 import type { UnattendedView } from './types'
 
@@ -41,7 +36,6 @@ interface Flight {
 }
 
 const flights = new Map<string, Flight>()
-const watchers = new Map<string, { count: number; dispose: () => void }>()
 
 const codeOf = (e: unknown): string => (e instanceof ApprovalApiError ? e.code : 'error')
 const aborted = () => new ApprovalApiError(0, 'aborted')
@@ -148,26 +142,8 @@ export function refreshHost(hostId: string): Promise<UnattendedView> {
   return join(flight)
 }
 
-/** A panel shows this host's quotas: while any does, the writer's re-read of the host is a fresh read. Returns the disposer. */
-export function watchHost(hostId: string): () => void {
-  const w = watchers.get(hostId)
-  if (w !== undefined) w.count += 1
-  else watchers.set(hostId, { count: 1, dispose: registerRefetch(hostId, () => { refreshHost(hostId).catch(() => {}) }) })
-  let done = false
-  return () => {
-    if (done) return
-    done = true
-    const cur = watchers.get(hostId)
-    if (cur === undefined) return
-    cur.count -= 1
-    if (cur.count === 0) { cur.dispose(); watchers.delete(hostId) }
-  }
-}
-
-/** Test seam: give up every read and forget every watcher. */
+/** Test seam: give up every read. */
 export function resetReader(): void {
   for (const f of flights.values()) f.giveUp()
   flights.clear()
-  for (const w of watchers.values()) w.dispose()
-  watchers.clear()
 }

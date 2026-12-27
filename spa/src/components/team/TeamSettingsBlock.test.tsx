@@ -8,7 +8,6 @@ import { useI18nStore } from '../../stores/useI18nStore'
 import { useTeamRosterStore } from '../../stores/useTeamRosterStore'
 import { useUnattendedStore } from '../../stores/useUnattendedStore'
 import { useRelayQuotaStore } from '../../lib/team/relay-quota'
-import { resetWriter } from '../../lib/team/relay-quota-writer'
 import { resetReader } from '../../lib/team/unattended-reader'
 import { getUnattended, putRelayQuota } from '../../lib/team/unattended-api'
 import type { RosterSession, TeamRoster } from '../../lib/team/roster'
@@ -33,7 +32,6 @@ const settings = () => screen.getByTestId('team-settings-block')
 
 beforeEach(() => {
   resetReader()
-  resetWriter()
   mockedGet.mockReset()
   mockedPut.mockReset()
   mockedPut.mockReturnValue(new Promise(() => {})) // a write stays out: what shows is the desired value
@@ -45,7 +43,7 @@ beforeEach(() => {
   useUnattendedStore.getState().reset()
   useUnattendedStore.getState().setQuotaSupport(A, 'yes') // the capability is there; the block must not care
 })
-afterEach(() => { resetReader(); resetWriter(); useHostStore.getState().reset() })
+afterEach(() => { resetReader(); useHostStore.getState().reset() })
 
 describe('the block', () => {
   it('the cap is the only line, under a top border, though the host lists the relay quota: no quota line and nothing is read', async () => {

@@ -11,7 +11,6 @@ import { getUnattended } from '../lib/team/unattended-api'
 import { useUnattendedStore } from '../stores/useUnattendedStore'
 import { useTeamRosterStore } from '../stores/useTeamRosterStore'
 import { useRelayQuotaStore } from '../lib/team/relay-quota'
-import { refetchHost, resetWriter } from '../lib/team/relay-quota-writer'
 import { readFirstPage, resetReader } from '../lib/team/unattended-reader'
 import type { Approval, SessionQuota, UnattendedView } from '../lib/team/types'
 
@@ -480,7 +479,6 @@ describe('UnattendedPanel shared reader', () => {
     useUnattendedStore.getState().reset()
     useTeamRosterStore.getState().reset()
     useRelayQuotaStore.getState().reset()
-    resetWriter()
     resetReader()
   })
 
@@ -519,18 +517,6 @@ describe('UnattendedPanel shared reader', () => {
     expect(mockedGet).toHaveBeenCalledTimes(2)
     expect(rows()).toEqual(['mlab：sess-a2 · 納入申請 · 09:30'])
   })
-
-  it('closing the panel unregisters the re-read', async () => {
-    useUnattendedStore.getState().setQuotaSupport(A, 'yes')
-    useTeamRosterStore.getState().apply(A, [])
-    mockedGet.mockResolvedValue(page([]))
-    const view = open([A])
-    await flush()
-    view.unmount()
-    mockedGet.mockClear()
-    refetchHost(A)
-    expect(mockedGet).not.toHaveBeenCalled()
-  })
 })
 
 // 88's ruling (2026-10-09): the panel is 「無人值守」, three blocks with a line between those that are there, and the old list
@@ -540,7 +526,6 @@ describe('UnattendedPanel layout', () => {
     useUnattendedStore.getState().reset()
     useTeamRosterStore.getState().reset()
     useRelayQuotaStore.getState().reset()
-    resetWriter()
   })
 
   it('titled 「無人值守」; the approved list has its own title and the since line sits under it', async () => {
@@ -597,7 +582,6 @@ describe('UnattendedPanel and a re-pointed host', () => {
     useUnattendedStore.getState().reset()
     useTeamRosterStore.getState().reset()
     useRelayQuotaStore.getState().reset()
-    resetWriter()
     useUnattendedStore.getState().setQuotaSupport(A, 'yes')
     useTeamRosterStore.getState().apply(A, [])
   })
