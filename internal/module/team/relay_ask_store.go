@@ -66,17 +66,26 @@ func closeAsksIn(tx dbtxq, cond string, args []any, reason string, now int64, te
 // CloseAllRelayAsks withdraws every open ask, whoever it belongs to (auto relay retired: nothing answers them any more). A member
 // left paused by its unanswered ask is resumed with the "ended" text. n is how many asks closed.
 func (s *Store) CloseAllRelayAsks(now int64) (int64, error) {
+	return s.closeRelayAsks(`1 = 1`, nil, now)
+}
+
+// CloseRelayAskOf closes only sessionID's open asks, the same way (a person's release when the boot cleanup had failed).
+func (s *Store) CloseRelayAskOf(sessionID string, now int64) (int64, error) {
+	return s.closeRelayAsks(`session_id = ?`, []any{sessionID}, now)
+}
+
+func (s *Store) closeRelayAsks(cond string, args []any, now int64) (int64, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return 0, fmt.Errorf("close all relay asks: %w", err)
+		return 0, fmt.Errorf("close relay asks: %w", err)
 	}
 	defer tx.Rollback()
-	n, err := closeAsksIn(tx, `1 = 1`, nil, team.RelayAskWithdrawRetired, now, team.PauseResumedUnansweredEnded)
+	n, err := closeAsksIn(tx, cond, args, team.RelayAskWithdrawRetired, now, team.PauseResumedUnansweredEnded)
 	if err != nil {
-		return 0, fmt.Errorf("close all relay asks: %w", err)
+		return 0, fmt.Errorf("close relay asks: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("close all relay asks: %w", err)
+		return 0, fmt.Errorf("close relay asks: %w", err)
 	}
 	return n, nil
 }

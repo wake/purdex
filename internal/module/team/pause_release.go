@@ -60,7 +60,7 @@ func (m *Module) handlePausedRelease(w http.ResponseWriter, r *http.Request) {
 // releaseOne is a person's release of sid. A session that also stopped because its final relay card went unanswered (RT-2a2): the
 // person chose not to relay it, so the card closes denied by the request's client (which removes that pause row and, when it was
 // the only cause, resumes the session with the denial), and the other causes are released without a reask - asking again would
-// undo what the person just decided. Caller holds createMu.
+// undo what the person just decided. A leftover open ask is closed first (the way out when the boot cleanup failed). Caller holds createMu.
 func (m *Module) releaseOne(sid string, client team.Client) (int, error) {
 	id, err := m.store.OpenUnansweredCardOf(sid)
 	if err != nil {
@@ -69,7 +69,18 @@ func (m *Module) releaseOne(sid string, client team.Client) (int, error) {
 	if id != "" {
 		return m.releaseCard(sid, id, client)
 	}
-	return m.resumeOne(sid)
+	closed, err := m.store.CloseRelayAskOf(sid, m.now())
+	if err != nil {
+		return 0, err
+	}
+	if closed > 0 {
+		m.askAnswered()
+	}
+	n, err := m.resumeOne(sid)
+	if err == nil && n == 0 && closed > 0 {
+		n = 1
+	}
+	return n, err
 }
 
 // releaseCard denies the card id of sid for the person and releases the other causes in the SAME transaction (a failure rolls the
