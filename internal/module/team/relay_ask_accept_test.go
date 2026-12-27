@@ -13,22 +13,28 @@ import (
 // Accepting (spec 2026-10-10-member-relay-ask §3.2): the lead's `pdx relay _<ref>` marks the open ask accepted inside
 // CreateMemberRelayOp's transaction, after the op insert and before the commit.
 
-// openAsk stores an open ask for the fixture's member at the fixture clock.
-func (f *fixture) openAsk(id string) RelayAsk {
-	f.t.Helper()
-	now := f.clock.Load()
-	a, _, err := f.m.store.CreateRelayAsk(RelayAsk{ID: id, SessionID: "sid-m1", UsedPct: 72, Window: 1000000, CreatedAt: now, ExpiresAt: now + team.RelayAskHoldS*1000})
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	return a
+// relayAskRow is the part of a relay_asks row the accept tests read.
+type relayAskRow struct {
+	State    string
+	OpID     string
+	ClosedAt int64
 }
 
-func (f *fixture) ask(id string) RelayAsk {
+// openAsk stores an open ask for the fixture's member at the fixture clock (a row the old daemon wrote: nothing writes one now).
+func (f *fixture) openAsk(id string) {
 	f.t.Helper()
-	a, ok, err := f.m.store.GetRelayAsk(id)
-	if err != nil || !ok {
-		f.t.Fatalf("ask %s: ok=%v err=%v", id, ok, err)
+	now := f.clock.Load()
+	if _, err := f.m.store.db.Exec(`INSERT INTO relay_asks (id, team_id, spawn_op, session_id, used_pct, window, state, created_at, expires_at)
+		VALUES (?, '', '', 'sid-m1', 72, 1000000, 'open', ?, ?)`, id, now, now+team.RelayAskHoldS*1000); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *fixture) ask(id string) relayAskRow {
+	f.t.Helper()
+	var a relayAskRow
+	if err := f.m.store.db.QueryRow(`SELECT state, op_id, closed_at FROM relay_asks WHERE id = ?`, id).Scan(&a.State, &a.OpID, &a.ClosedAt); err != nil {
+		f.t.Fatalf("ask %s: %v", id, err)
 	}
 	return a
 }
