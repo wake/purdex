@@ -55,7 +55,8 @@ run() { # run <args...>: the gate with the stand-in; sets out and rc
 	rc=$?
 	set -e
 }
-ALL="go-all spa-full tsc-force e2e lint wwd-linux wwd-linux-vet wwd-scripts-mysql wwd-scripts-c2 wwd-scripts-c2-stub wwd-scripts-deploy wwd-scripts-gate"
+ALL="go-all spa-full tsc-force tsc-electron e2e lint wwd-linux wwd-linux-vet wwd-scripts-mysql wwd-scripts-c2 wwd-scripts-c2-stub wwd-scripts-deploy wwd-scripts-gate"
+NALL=$(set -- $ALL; echo $#)  # the gate's task count, so adding a task does not mean hunting the number down here
 
 # 1. all pass: exit 0, every task sent from the clone at the commit, one row each
 export FAKE_CACHE=lint
@@ -75,7 +76,7 @@ has "$out" "job-go-all" "the job id is in the table"
 has "$out" "air26" "the host is in the table"
 echo "$out" | grep "lint" | grep -q "cache" || fail "the cache hit of lint is not marked: $out"
 echo "$out" | grep "go-all" | grep -q "cache" && fail "go-all ran and must not be marked as cache: $out"
-has "$out" "12 passed" "the summary counts"
+has "$out" "$NALL passed" "the summary counts"
 has "$out" "1 from cache" "the summary counts the cache"
 unset FAKE_CACHE
 
@@ -100,7 +101,7 @@ run --skip wwd-linux --skip wwd-linux-vet "$c1"
 [ "$rc" = 3 ] || fail "skips: exit $rc, want 3 (incomplete): $out"
 grep -q "wwd-linux" "$tmp/log" && fail "a skipped task was sent: $(cat "$tmp/log")"
 echo "$out" | grep "wwd-linux-vet" | grep -q "跳過" || fail "a skipped task must say 跳過: $out"
-has "$out" "10 passed" "skipped tasks are not counted as passed"
+has "$out" "$((NALL - 2)) passed" "skipped tasks are not counted as passed"
 has "$out" "2 skipped" "skip count"
 has "$out" "INCOMPLETE" "the table says the gate is not whole"
 export FAKE_RC_lint=1
@@ -126,14 +127,14 @@ grep -q "mod-hooks" "$tmp/log" && fail "a skipped mod-hooks was sent: $(cat "$tm
 
 # 5. --no-cache goes to every pdx test; --mod adds the mod's two suites, mod-all (go test) and mod-hooks (its own *.test.ts), a row each
 run --no-cache "$c1"
-[ "$(grep -c -- "--no-cache" "$tmp/log")" = 12 ] || fail "--no-cache on each of the 12 tasks: $(cat "$tmp/log")"
+[ "$(grep -c -- "--no-cache" "$tmp/log")" = "$NALL" ] || fail "--no-cache on each of the $NALL tasks: $(cat "$tmp/log")"
 run --mod "$c1"
 [ "$rc" = 0 ] || fail "--mod all pass: exit $rc: $out"
 for t in mod-all mod-hooks; do
 	grep -q " test $t --json\$" "$tmp/log" || fail "--mod must send $t: $(cat "$tmp/log")"
 	echo "$out" | grep "^$t " | grep -q "pass" || fail "--mod: $t must have a pass row: $out"
 done
-has "$out" "14 passed" "--mod counts both mod tasks"
+has "$out" "$((NALL + 2)) passed" "--mod counts both mod tasks"
 export FAKE_RC_mod_hooks=1
 run --mod "$c1"
 unset FAKE_RC_mod_hooks
@@ -194,8 +195,8 @@ chmod +x "$tmp/pdx-slow"
 : > "$tmp/pids"
 FAKE_PIDS="$tmp/pids" sh "$gate" --pdx "$tmp/pdx-slow" --clone "$clone" --remote "$remote" "$c2" > "$tmp/slow.out" 2>&1 &
 gpid=$!
-n=0; while [ "$(wc -l < "$tmp/pids")" -lt 12 ] && [ $n -lt 100 ]; do sleep 0.2; n=$((n + 1)); done
-[ "$(wc -l < "$tmp/pids")" -ge 12 ] || fail "the 12 tasks were not all started: $(cat "$tmp/slow.out")"
+n=0; while [ "$(wc -l < "$tmp/pids")" -lt "$NALL" ] && [ $n -lt 100 ]; do sleep 0.2; n=$((n + 1)); done
+[ "$(wc -l < "$tmp/pids")" -ge "$NALL" ] || fail "the $NALL tasks were not all started: $(cat "$tmp/slow.out")"
 kill -TERM "$gpid"
 set +e; wait "$gpid"; grc=$?; set -e
 [ "$grc" = 130 ] || fail "a TERM: exit $grc, want 130: $(cat "$tmp/slow.out")"
@@ -215,8 +216,8 @@ chmod +x "$tmp/pdx-deaf"
 : > "$tmp/pids"
 RELEASE_GATE_TERM_GRACE=2 FAKE_PIDS="$tmp/pids" sh "$gate" --pdx "$tmp/pdx-deaf" --clone "$clone" --remote "$remote" "$c2" > "$tmp/deaf.out" 2>&1 &
 gpid=$!
-n=0; while [ "$(wc -l < "$tmp/pids")" -lt 12 ] && [ $n -lt 100 ]; do sleep 0.2; n=$((n + 1)); done
-[ "$(wc -l < "$tmp/pids")" -ge 12 ] || fail "the 12 deaf tasks were not all started: $(cat "$tmp/deaf.out")"
+n=0; while [ "$(wc -l < "$tmp/pids")" -lt "$NALL" ] && [ $n -lt 100 ]; do sleep 0.2; n=$((n + 1)); done
+[ "$(wc -l < "$tmp/pids")" -ge "$NALL" ] || fail "the $NALL deaf tasks were not all started: $(cat "$tmp/deaf.out")"
 kill -TERM "$gpid"
 set +e; wait "$gpid"; grc=$?; set -e
 [ "$grc" = 130 ] || fail "a TERM with pdx deaf: exit $grc, want 130: $(cat "$tmp/deaf.out")"
@@ -238,8 +239,8 @@ chmod +x "$tmp/pdx-mixed"
 : > "$tmp/pids"
 RELEASE_GATE_TERM_GRACE=2 FAKE_PIDS="$tmp/pids" sh "$gate" --pdx "$tmp/pdx-mixed" --clone "$clone" --remote "$remote" "$c2" > "$tmp/mixed.out" 2>&1 &
 gpid=$!
-n=0; while [ "$(wc -l < "$tmp/pids")" -lt 12 ] && [ $n -lt 100 ]; do sleep 0.2; n=$((n + 1)); done
-[ "$(wc -l < "$tmp/pids")" -ge 12 ] || fail "the 12 mixed tasks were not all started: $(cat "$tmp/mixed.out")"
+n=0; while [ "$(wc -l < "$tmp/pids")" -lt "$NALL" ] && [ $n -lt 100 ]; do sleep 0.2; n=$((n + 1)); done
+[ "$(wc -l < "$tmp/pids")" -ge "$NALL" ] || fail "the $NALL mixed tasks were not all started: $(cat "$tmp/mixed.out")"
 sleep 1
 logs=$(sed -n 's/.*logs \(.*\))$/\1/p' "$tmp/mixed.out" | head -n 1)
 [ -d "$logs" ] || fail "no run directory in: $(cat "$tmp/mixed.out")"
