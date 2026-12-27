@@ -100,6 +100,7 @@ func (c *Client) Submit(ctx context.Context, body any) (wire.JobSubmissionRespon
 type JobsQuery struct {
 	State   wire.JobState
 	Session string // the submitter's session
+	Newest  int    // above 0: only the newest Newest jobs, newest first (?newest=)
 }
 
 // Jobs is GET /v1/jobs.
@@ -110,6 +111,9 @@ func (c *Client) Jobs(ctx context.Context, f JobsQuery) ([]wire.Job, error) {
 	}
 	if f.Session != "" {
 		q.Set("submitter.session", f.Session)
+	}
+	if f.Newest > 0 {
+		q.Set("newest", strconv.Itoa(f.Newest))
 	}
 	r, err := call[wire.JobsListResponse](ctx, c, http.MethodGet, "/v1/jobs", q, nil)
 	return r.Jobs, err

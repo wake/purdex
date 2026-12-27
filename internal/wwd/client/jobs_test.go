@@ -712,3 +712,21 @@ func TestWaitJob_CancelAndUnknownJobAndUnreachable(t *testing.T) {
 		t.Fatalf("an unreachable wwd must end the wait with ErrUnavailable: %v", err)
 	}
 }
+
+func TestJobs_SendsNewestOnlyWhenAsked(t *testing.T) {
+	var q map[string][]string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/jobs", func(w http.ResponseWriter, r *http.Request) {
+		q = r.URL.Query()
+		writeJSON(w, wire.JobsListResponse{Jobs: []wire.Job{jobIn(t, "j_a", wire.StateQueued)}})
+	})
+	if _, err := New(fakeWWD(t, mux)).Jobs(context.Background(), JobsQuery{Newest: 21, Session: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	if q["newest"][0] != "21" || q["submitter.session"][0] != "s" || len(q) != 2 {
+		t.Fatalf("query = %v", q)
+	}
+	if _, err := New(fakeWWD(t, mux)).Jobs(context.Background(), JobsQuery{Session: "s"}); err != nil || len(q["newest"]) != 0 {
+		t.Fatalf("a zero Newest must send none: %v %v", q, err)
+	}
+}
