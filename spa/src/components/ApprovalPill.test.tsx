@@ -163,7 +163,13 @@ describe('ApprovalPill', () => {
 
 describe('ApprovalPill: cards that went unanswered', () => {
   const SENTINEL = Date.UTC(9999, 11, 31)
-  const unanswered = (id: string, created = 1_000): Approval => ({ ...adopt(id, SENTINEL, created), unanswered_at: created + 500 })
+  // Only relay cards go unanswered (relay.unanswered.v1); this block goes with that feature in 8a.
+  const relay = (id: string, deadline: number, created = 1_000): Approval => ({
+    ...lead(id, deadline, created),
+    kind: 'self_relay',
+    payload: { op_id: 'op-1', used_percentage: 72, window: 1_000_000 },
+  })
+  const unanswered = (id: string, created = 1_000): Approval => ({ ...relay(id, SENTINEL, created), unanswered_at: created + 500 })
 
   // Mutation gate: let the sentinel deadline count as the nearest -> the countdown is ~2.9e11 s -> red.
   it('the nearest deadline skips an unanswered card', () => {
@@ -186,7 +192,7 @@ describe('ApprovalPill: cards that went unanswered', () => {
 
   // Mutation gate: drop rule (b) from nearestDeadline -> the card past its deadline is still "nearest" -> red.
   it('a card held since opened that ran out, with its session paused for relay_unanswered: no countdown', () => {
-    useApprovalStore.getState().applyOpened('h1', adopt('a', 1_000 + 5_000))
+    useApprovalStore.getState().applyOpened('h1', relay('a', 1_000 + 5_000))
     render(<ApprovalPill />)
     expect(pill().textContent).toBe('待核准 1 · 0:05')
     act(() => { vi.advanceTimersByTime(6_000) })
