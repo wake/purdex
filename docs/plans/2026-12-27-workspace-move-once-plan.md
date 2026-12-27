@@ -20,3 +20,13 @@
 5. 不同的兩個 workspace 同時移動：各送一次，互不影響。
 
 每條新測試各做一次突變：拿掉 `moving` 的判斷；不在 `finally` 清除；`prepare` 改回讀閉包。
+
+## codex plan 審閱（task-my5xcoim-97h7j6）之後的補充
+
+- **外層 try/finally**（codex 3）：`moving.add(wsId)` 之後的所有程式都包在同一個外層 `try/finally` 裡，包括 `prepareWorkspacePayload`、`dirtyKeysLostBy`、`handOverEditorDrafts` 與兩條傳送路徑，同步拋錯時也會清掉標記。hook 卸載不清標記：卸載前送出的那次還沒結束，就仍然擋住別的實例重送。
+- **測試補充**：
+  6. 讀最新資料，不讀閉包（codex 5）：拿第一次 render 的 handler，之後直接改 store（把 workspace 移掉，或改它的 tabs），再呼叫那個舊 handler。workspace 已經不在時不送；tabs 改過時，送出的 payload 是新的內容。這條要在沒有 `moving` 介入的情況下驗證，也就是只呼叫一次。
+  7. 兩個同時掛載的 hook 實例，對同一個 workspace 各呼叫一次：只送一次（codex 6）。
+  8. 第一個 hook 在 IPC 還沒回來時卸載，重新掛載新的實例再呼叫：不重送；IPC 回來之後才能再送（codex 6）。
+  9. 有未存內容那條路的 IPC reject（或交出草稿失敗）之後重試：會再送一次，證明外層 `finally` 涵蓋草稿的例外路徑（codex 6）。
+- 突變：(a) 拿掉 `moving` 的判斷，測試 1、2、3、7、8 會紅；(b) 不在 `finally` 清除，測試 4、9 會紅；(c) `prepare` 改回讀閉包，測試 6 會紅。
