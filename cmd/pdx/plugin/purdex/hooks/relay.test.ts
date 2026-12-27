@@ -1829,63 +1829,6 @@ for (const reporter of REPORTER) {
 const PRES = { isFullscreen: false, columns: 100 }
 const relayCmd = ($: any, args: string) => $.command.run({ command: 'relay', args, origin: { kind: 'composer' }, presentation: PRES })
 
-// Mutation gate: a wrong member text → red.
-test('/relay status|off|on call pdx relay self; a member is refused', async ($, on) => {
-  const f = relayWorld(on, { usage: AT72 })
-  let selfBody = { self_relay: 'on', host_switch: true, member: false }
-  f.pdx = (argv) => {
-    if (argv[1] === 'self') return { exitCode: 0, stdout: JSON.stringify(selfBody) }
-    if (argv[1] === 'begin') return { exitCode: 13, stderr: 'pdx relay: self_relay_paused' }
-    return { exitCode: 0, stdout: HELLO() }
-  }
-  await start($, f)
-  expect(f.registered.map((r) => [r.name, r.argumentHint])).toEqual([['relay', 'now|off|on|status（不帶＝now）'], ['team', '[名稱或說明] | spawn <任務> [--model m] [--effort e] | adopt <ref> | release <ref> | kill <ref>'], ['lead', '[名稱／短名等補充]']])
-  expect((await relayCmd($, 'status')).text).toBe('自我接力：開啟（主機開關 開）')
-  expect(f.argvs.map(sub)).toContain('relay self status --session sid-old')
-  selfBody = { self_relay: 'paused', host_switch: true, member: false }
-  expect((await relayCmd($, 'off')).text).toBe('自我接力：本 session 暫停（主機開關 開）')
-  selfBody = { self_relay: 'on', host_switch: true, member: false }
-  await relayCmd($, 'on')
-  selfBody = { self_relay: 'off', host_switch: true, member: true }
-  expect((await relayCmd($, 'status')).text).toBe('member 的接力由 lead 安排') // status answers 200 with member
-  expect((await relayCmd($, 'maybe')).text).toBe('/relay：立刻接力（不需核准、不扣額度）；/relay off｜on｜status')
-})
-
-// P5b-3 review item 3 (R1 P2): the daemon refuses `self on|off` for a member
-// with 409 member_relay_is_leads, which the CLI prints as exit 13 with the
-// code as stderr's last token (relayReportErr); `status` answers 200 with
-// member. Any other 13 keeps the general text, stderr's detail included.
-// Mutation gate: drop the member branch → the generic failure text → red.
-test('/relay on|off in a member: exit 13 member_relay_is_leads answers member 的接力由 lead 安排; another 13 shows the detail', async ($, on) => {
-  const f = relayWorld(on)
-  let refusal = 'pdx relay: member 的接力由 lead 安排 member_relay_is_leads'
-  f.pdx = (argv) => (argv[1] === 'self' ? { exitCode: 13, stderr: refusal + '\n' } : { exitCode: 0, stdout: HELLO() })
-  await start($, f)
-  expect((await relayCmd($, 'on')).text).toBe('member 的接力由 lead 安排')
-  expect((await relayCmd($, 'off')).text).toBe('member 的接力由 lead 安排')
-  refusal = 'pdx relay: self relay is off on this host (host config relay) self_relay_off'
-  expect((await relayCmd($, 'on')).text).toBe('pdx relay self on 失敗：pdx relay: self relay is off on this host (host config relay) self_relay_off')
-})
-
-// Coordinator: /relay awaits `pdx relay self` in its hook (the person waits
-// for the answer) through pdx() — so it carries --config — bounded at 8 s;
-// a timeout, 20 or 21 reads as an unreachable daemon. Mutation gates: drop
-// --config or the 8 s bound → red.
-test('/relay runs the installed pdx with --config and an 8 s bound; a timeout, 20 or 21 reads as daemon unreachable', async ($, on) => {
-  const f = relayWorld(on, { pdxJSON: PDX_JSON })
-  let answer: () => any = () => ({ exitCode: 0, stdout: JSON.stringify({ self_relay: 'off', host_switch: false, member: false }) })
-  f.pdx = (argv) => (argv[1] === 'self' ? answer() : { exitCode: 0, stdout: HELLO() })
-  await start($, f)
-  expect((await relayCmd($, 'status')).text).toBe('自我接力：關閉（主機開關 關）')
-  const i = f.argvs.findIndex((a) => a[2] === 'self')
-  expect(f.argvs[i]).toEqual(['/opt/pdx/bin/pdx', 'relay', 'self', 'status', '--session', 'sid-old', '--config', '/tmp/pdx b/config.toml'])
-  expect(f.timeouts[i]).toBe(8000)
-  for (const a of [() => ({ exitCode: 20 }), () => ({ exitCode: 21 }), () => Promise.reject(new Error('timed out'))]) {
-    answer = a
-    expect((await relayCmd($, 'off')).text).toBe('Purdex daemon 連不上，無法變更自我接力')
-  }
-})
-
 // ---------- P9a-2: the prompts are read at use (U21, spec §8.8) ----------
 // Each write / fix / seed prompt is the mod's fixed head, the body `pdx relay
 // prompts` answers (or the built-in one) and the mod's fixed tail.
@@ -2445,16 +2388,6 @@ test('/relay now with no context reading asks nothing', async ($, on) => {
   expect((await relayCmd($, 'now')).text).toBe('目前讀不到 context 用量，稍後再試')
   expect(count(f, 'begin')).toBe(0)
 })
-
-test('/relay status|on|off are unchanged, and a word the mod does not know is the usage line, not a relay', async ($, on) => {
-  const f = nowWorld(on, () => ({ exitCode: 0, stdout: BEGIN_OK }))
-  f.pdx = (argv) => (argv[1] === 'self' ? { exitCode: 0, stdout: JSON.stringify({ self_relay: 'on', host_switch: true, member: false }) } : { exitCode: 0, stdout: HELLO() })
-  await start($, f)
-  expect((await relayCmd($, 'status')).text).toBe('自我接力：開啟（主機開關 開）')
-  expect((await relayCmd($, 'nowish')).text).toBe('/relay：立刻接力（不需核准、不扣額度）；/relay off｜on｜status')
-  expect(count(f, 'begin')).toBe(0)
-})
-
 
 // codex attack on PR B: the idle guard and the state change are one step. Two /relay now, or a turn's
 // threshold check and a /relay now, with the engine slow to answer, open one request.
@@ -3599,4 +3532,25 @@ test('phase 3: hello’s waiting is ignored: no awaiting, no status, no wait pol
   await f.clock.advance(1000)
   expect(count(f, 'wait')).toBe(0)
   expect(f.statuses).toEqual([])
+})
+
+// N5. /relay takes no off|on|status any more: each is the usage line and calls no pdx.
+// Mutation gate (M5): `off` calls `pdx relay self off` → red.
+test('phase 3: /relay off, on, status and an unknown word answer the usage line and call no pdx', async ($, on) => {
+  const f = relayWorld(on, { usage: AT72 })
+  await start($, f)
+  const argvs = f.argvs.length
+  const persons = f.persons.length
+  for (const w of ['off', 'on', 'status', 'maybe', 'nowish']) {
+    expect((await relayCmd($, w)).text).toBe('/relay：立刻接力（不需核准、不扣額度）')
+  }
+  expect(f.argvs.length).toBe(argvs)
+  expect(f.persons.length).toBe(persons)
+})
+
+// N10. /relay registers as now only.
+test('phase 3: /relay registers as now only', async ($, on) => {
+  const f = relayWorld(on, { usage: AT72 })
+  await start($, f)
+  expect(f.registered.map((r) => [r.name, r.argumentHint])).toEqual([['relay', 'now（不帶＝now）'], ['team', '[名稱或說明] | spawn <任務> [--model m] [--effort e] | adopt <ref> | release <ref> | kill <ref>'], ['lead', '[名稱／短名等補充]']])
 })
