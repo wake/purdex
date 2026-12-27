@@ -89,7 +89,7 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 - 一次切換一則，講的是「這段對話現在歸哪一邊」，和 `GET /api/conversations/claude/{session_id}` 的 `header.backend` 同一個答案（那裡有終端機在跑就是 `terminal`，否則有一筆沒歸檔、沒結束的 execution 擁有它就是 `execution`）。事件不帶 execution 的狀態，要知道就用 `execution_id` 去查。
 - **Hand to nex**：請求回 200 就發，不論新 execution 的狀態是 `running`、`idle`、`queued` 還是 `failed`（這四種那一筆都已經擁有這段對話）；回 409（被引擎拒絕或建立出錯）不發，不論終端機有沒有還原成功。
 - **接回終端機、take-to-terminal**：終端機那邊 resume 成功之後就發，**不論 worker 退場有沒有成功**（現況這時也是回 200，`internal/module/nex/takeback.go`）；take-to-terminal 連那個 execution 早就結束的情況也發。resume 之前就失敗的不發。
-- **手動 resume**：Purdex 看到終端機確實在跑這段對話、並且對它的每個 worker 有了結果時各發一則：worker 成功退場，或 worker 被不是 Purdex 的持有者握著、Purdex 不會去動它（`held_by`）。後一種 worker 還活著，收到的人如果就是持有者，應該停止送出並自己結束它，否則終端機和 worker 會同時寫同一段對話。其他失敗（暫時性的）會重試，重試有結果才發；重試用完仍失敗就不發，這時以 `header.backend` 為準。daemon 來不及處理、改用整批對帳補做的那條路查不到是哪個終端機，`tmux_session` 是空字串。
+- **手動 resume**：Purdex 看到終端機確實在跑這段對話、並且對它的每個 worker 有了結果時各發一則：worker 成功退場，或 worker 被不是 Purdex 的持有者握著、Purdex 不會去動它（`held_by`）。後一種 worker 還活著，收到的人如果就是持有者，應該停止送出並自己結束它，否則終端機和 worker 會同時寫同一段對話。這一種以「終端機的那一次啟動」為準只發一則：worker 還活著，之後的 hook 或整批對帳會再看到它，不重發；使用者重新開一個終端機接回才算新的一次。（記在記憶體裡，daemon 重啟後第一次看到會再發一則。）其他失敗（暫時性的）會重試，重試有結果才發；重試用完仍失敗就不發，這時以 `header.backend` 為準。daemon 來不及處理、改用整批對帳補做的那條路查不到是哪個終端機，`tmux_session` 是空字串。
 - 既有的 `nex-worker-exited` 不動（App 在用）。
 - **只送給帶 `?nex=v1` 的訂閱者**，和 `nex.execution` 走同一條連線（`internal/core/events.go:26`：沒要求這個功能的訂閱者不會收到不認得的 type，iOS 就是這樣）。App 有帶 `nex=v1`，所以 plan 階段要用一個測試確認它對不認得的 type 是忽略，不是就先修。
 
