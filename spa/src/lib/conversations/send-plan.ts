@@ -12,6 +12,7 @@ export const utf8Bytes = (s: string): number => utf8.encode(s).length
 
 // Every Unicode format character (Cf) except ZWJ / ZWNJ (emoji and several scripts need them) and the visible
 // Prepended_Concatenation_Marks. Same rule as the daemon's hidden(). Built from strings so the source holds no invisible characters.
+// eslint-disable-next-line no-misleading-character-class -- the joiner inside the lookahead class is the exception being listed
 const HIDDEN = new RegExp('(?![\\u200C\\u200D\\u0600-\\u0605\\u06DD\\u070F\\u0890\\u0891\\u08E2\\u{110BD}\\u{110CD}])\\p{Cf}', 'gu')
 const LINE_SEP = new RegExp('[\\u2028\\u2029]', 'g')
 // eslint-disable-next-line no-control-regex -- stripping control characters is the point
