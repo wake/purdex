@@ -390,7 +390,8 @@ func TestTextSearchHandler_TimeoutMsCutsOffTheSearch(t *testing.T) {
 	w := postSearch(t, m, map[string]any{"mode": "files", "roots": sessRoot(), "limits": map[string]any{"timeoutMs": 1000}})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), `"truncated":true`)
-	assert.Less(t, time.Since(start), textSearchTimeout, "cut off by limits.timeoutMs, not by the default")
+	// the second that was asked for and room for a loaded host: any longer and it is a deadline of the daemon's own choosing (the default is 10 s)
+	assert.Less(t, time.Since(start), 5*time.Second, "cut off by limits.timeoutMs, not by a deadline of the daemon's own")
 }
 
 func TestTextSearchHandler_DeadlineInSessionLookupKeepsTheErrorCode(t *testing.T) {
