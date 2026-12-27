@@ -19,7 +19,7 @@ const CONTROL_RE = new RegExp(CONTROL_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, '\\$
 
 export const CONSUMED = 'pdx relay control message' // the reason logged for a consumed delivery
 
-// The re-ask after a pause (the quota pause, UP-4): `[pdx-relay:control] reask id=<uuid>` (team.PauseReaskControlPrefix).
+// An older daemon's re-ask after a pause (consumed so the model never sees it): `[pdx-relay:control] reask id=<uuid>` (team.PauseReaskControlPrefix).
 // A different marker from the op control above, so neither parser can take the other's message.
 const REASK_PREFIX = '[pdx-relay:control] reask id='
 // The marker stands alone on its own line (the daemon sends the control line and nothing else) and the message is short: a quote, a

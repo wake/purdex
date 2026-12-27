@@ -1081,16 +1081,6 @@ test('a compaction skipped beneath appends nothing', async ($, on) => {
   expect(w.appends).toEqual([])
 })
 
-test('a member’s idle compaction stopped by the relay appends nothing', async ($, on) => {
-  const hello = JSON.stringify({ ok: true, role: 'member', self_relay: 'on', threshold: 70, min_growth: 20000, idle_intercept: 1 })
-  const w = evWorld(on, { compactContext: () => CTX_OK(), pdx: (argv) => (argv[0] === 'relay' && argv[1] === 'hello' ? { exitCode: 0, stdout: hello } : { exitCode: 0, stdout: '{}' }) })
-  await start($, w)
-  const r = await compactOf($, 'auto')
-  expect(r.skip).toBeDefined() // the relay stopped it: the engine never compacts
-  await w.clock.advance(5000)
-  expect(w.appends).toEqual([])
-})
-
 for (const [name, answer] of [
   ['204', { status: 204 }], ['an error status', { status: 500, text: '{}' }], ['broken JSON', { status: 200, text: '{' }],
   ['an empty text', { status: 200, text: '{"text":""}' }], ['a refused fetch', { deny: 'no' }],
@@ -1753,17 +1743,6 @@ test('a compaction skipped beneath lets a held prompt go at once', async ($, on)
   await w.clock.settle()
   expect(w.submitCalls.length).toBe(1)
   expect(w.appends).toEqual([])
-})
-
-test('a member’s idle compaction stopped by the relay holds nothing', async ($, on) => {
-  const hello = JSON.stringify({ ok: true, role: 'member', self_relay: 'on', threshold: 70, min_growth: 20000, idle_intercept: 1 })
-  const w = evWorld(on, { compactContext: () => CTX_OK(), pdx: (argv) => (argv[0] === 'relay' && argv[1] === 'hello' ? { exitCode: 0, stdout: hello } : { exitCode: 0, stdout: '{}' }) })
-  await start($, w)
-  expect((await compactOf($, 'auto')).skip).toBeDefined()
-  void typed($, 'q')
-  await w.clock.settle()
-  expect(w.submitCalls.length).toBe(1)
-  expect(w.sleeps).toEqual([])
 })
 
 test('an empty answer lets a held prompt go as soon as it is in', async ($, on) => {
@@ -2700,13 +2679,22 @@ test("a subagent's turn end does nothing", async ($, on) => {
   expect(w.compactCalls).toEqual([])
 })
 
+const RELAY_PRES = { isFullscreen: false, columns: 100 }
+const relayPdx = (argvs: string[][]) => (argv: string[]) => {
+  argvs.push(argv)
+  if (argv[0] === 'relay' && argv[1] === 'person') return { exitCode: 0, stdout: JSON.stringify({ token: 'a1'.repeat(16), expires_at: 1 }) }
+  if (argv[0] === 'relay' && argv[1] === 'begin') return { exitCode: 0, stdout: JSON.stringify({ op: { id: 'op-1', kind: 'self', host_id: 'h', session_id: SID1, ref: '_abc123', state: 'awaiting_approval', handoff_path: '/data/relay/op-1.md', created_at: 1, updated_at: 1 }, request_id: 'req-1' }) }
+  if (argv[0] === 'relay' && argv[1] === 'wait') return never() as any
+  return pdxHello()(argv)
+}
 test('a relay under way wins', async ($, on) => {
   const argvs: string[][] = []
-  const hello = pdxHello(JSON.stringify({ ok: true, role: 'none', self_relay: 'on', threshold: 70, min_growth: 20000 }))
-  const w = autoWorld(on, { team: () => teamAnswer('none', 0, '', POLICY({ managed: false })), pdx: (argv) => { argvs.push(argv); return hello(argv) } })
+  const w = autoWorld(on, { pdx: relayPdx(argvs) })
   await start($, w)
-  await endTurn($, w, 't1')
-  expect(argvs.some((a) => a[0] === 'relay' && a[1] === 'begin')).toBe(true)
+  await $.command.run({ command: 'relay', args: '', origin: { kind: 'composer' }, presentation: RELAY_PRES })
+  await w.clock.advance(100)
+  expect(argvs.some((a) => a[0] === 'relay' && a[1] === 'begin')).toBe(true) // awaiting
+  await endTurn($, w, 't1') // over the threshold
   expect(w.compactCalls).toEqual([])
 })
 
@@ -2818,11 +2806,11 @@ test('a manual compaction is never skipped', async ($, on) => {
   expect(w.compactCalls).toEqual(['manual'])
 })
 
-test('a member’s own intercept comes first', async ($, on) => {
+test('an older daemon’s idle_intercept 1: a member’s idle compaction is skipped by the setting, not by the relay', async ($, on) => {
   const w = idleWorld(on, POLICY({ idle: false }), { pdx: pdxHello(JSON.stringify({ ok: true, role: 'member', self_relay: 'on', threshold: 70, min_growth: 20000, idle_intercept: 1 })) })
   await start($, w)
   const r: any = await compactOf($, 'auto')
-  expect(r.skip).toBe('member 閒置：已通知 lead 決定')
+  expect(r.skip).toBe('設定已關閉閒置壓縮')
 })
 
 for (const [name, team] of [
@@ -3029,19 +3017,12 @@ test('a turn end that scheduled the tick, then a /clear before it fires, compact
 
 // A compaction at a turn end that also starts a relay would cancel the relay (the session.compact hook cancels an op that is
 // beginning or awaiting); the relay replaces the context anyway, so the compaction is dropped.
-test('a pending compact-now does not compact when a relay is starting at the same turn end', async ($, on) => {
+test('a pending compact-now does not compact when a relay is awaiting at the turn end', async ($, on) => {
   const g = gated(CJOB())
-  const pdx = (argv: string[]) => {
-    if (argv[0] === 'relay' && argv[1] === 'hello') return { exitCode: 0, stdout: HELLO }
-    if (argv[0] === 'relay' && argv[1] === 'begin') return { exitCode: 0, stdout: JSON.stringify({ op: { id: 'op-1', kind: 'self', host_id: 'h', session_id: SID1, ref: '_abc123', state: 'awaiting_approval', handoff_path: '/data/relay/op-1.md', created_at: 1, updated_at: 1 }, request_id: 'req-1' }) }
-    if (argv[0] === 'relay' && argv[1] === 'wait') return never() as any
-    return { exitCode: 0, stdout: '{}' }
-  }
-  const w = cWorld(on, g, { pdx, usage: () => USAGE_AT(144000, 72) })
   const argvs: string[][] = []
-  const inner = w.pdx
-  w.pdx = (argv: string[], ...rest: any[]) => { argvs.push(argv); return (inner as any)(argv, ...rest) }
+  const w = cWorld(on, g, { pdx: relayPdx(argvs), usage: () => USAGE_AT(144000, 72) })
   await start($, w)
+  await $.command.run({ command: 'relay', args: '', origin: { kind: 'composer' }, presentation: RELAY_PRES })
   await turnStart($, 't1')
   g.open()
   await w.clock.settle()
