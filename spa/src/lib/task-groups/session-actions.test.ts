@@ -3,7 +3,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const readFirstPage = vi.fn()
-vi.mock('../team/unattended-reader', () => ({ readFirstPage: (...a: unknown[]) => readFirstPage(...a), refreshHost: (...a: unknown[]) => readFirstPage(...a) }))
+vi.mock('../team/unattended-reader', () => ({ readFirstPage: (...a: unknown[]) => readFirstPage(...a) }))
 
 import { fileSession, sessionOfTab, startGroupWithSession, takeSessionOut, type SessionRef } from './session-actions'
 import { useRootCacheStore } from './root-cache'

@@ -3,7 +3,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const readFirstPage = vi.fn()
-vi.mock('../team/unattended-reader', () => ({ readFirstPage: (...a: unknown[]) => readFirstPage(...a), refreshHost: (...a: unknown[]) => readFirstPage(...a) }))
+vi.mock('../team/unattended-reader', () => ({ readFirstPage: (...a: unknown[]) => readFirstPage(...a) }))
 
 const settled = { value: true } // whether the three world stores agree (profile/master-world.ts `readMasterWorld`)
 vi.mock('../profile/master-world', () => ({ readMasterWorld: () => (settled.value ? { settled: true } : { settled: false, reason: 'epoch-mismatch' }) }))

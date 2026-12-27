@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const readFirstPage = vi.fn()
-vi.mock('../team/unattended-reader', () => ({ readFirstPage: (...a: unknown[]) => readFirstPage(...a), refreshHost: (...a: unknown[]) => readFirstPage(...a) }))
+vi.mock('../team/unattended-reader', () => ({ readFirstPage: (...a: unknown[]) => readFirstPage(...a) }))
 
 import { useRootCacheStore, addressOf, titleOf, rootOf, resolveRoot, rootsSupported } from './root-cache'
 import { useUnattendedStore } from '../../stores/useUnattendedStore'

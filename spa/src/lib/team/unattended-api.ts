@@ -9,8 +9,8 @@
 import { ApprovalApiError, send } from './approval-api'
 import { clientDescriptor } from './client-label'
 import { hostIdentityNow } from './quota-host'
-import { parseRelayQuotaView, parseSessionQuotas } from './relay-quota-wire'
-import { isApproval, isCapPair, isUnattendedState, isUnknownKindRow, type Approval, type Client, type LogDecisionState, type Origin, type UnattendedLogEntry, type MaxMembersView, type RelayQuotaField, type RelayQuotaView, type UnattendedState, type UnattendedView } from './types'
+import { parseSessionQuotas } from './relay-quota-wire'
+import { isApproval, isCapPair, isUnattendedState, isUnknownKindRow, type Approval, type Client, type LogDecisionState, type Origin, type UnattendedLogEntry, type MaxMembersView, type UnattendedState, type UnattendedView } from './types'
 
 export const UNATTENDED_PATH = '/api/team/unattended'
 
@@ -92,17 +92,6 @@ function viewOf(raw: unknown): UnattendedView {
     quotasFailed = quotas === undefined
   }
   const log = parseUnattendedLog(r.log)
-  let held: Approval[] | undefined
-  if (Array.isArray(r.held)) {
-    const rows: Approval[] = []
-    let ok = true
-    for (const a of r.held) {
-      if (isUnknownKindRow(a)) continue
-      if (!isApproval(a)) { ok = false; break }
-      rows.push(a)
-    }
-    if (ok) held = rows
-  }
   return {
     on: r.on,
     since: r.since,
@@ -117,7 +106,6 @@ function viewOf(raw: unknown): UnattendedView {
     ...(r.list_failed !== undefined ? { list_failed: r.list_failed as boolean } : {}),
     ...(quotas !== undefined ? { quotas } : {}),
     ...(quotasFailed ? { quotasFailed: true } : {}),
-    ...(held !== undefined ? { held } : {}),
     ...(log !== undefined ? { log } : {}),
   }
 }
@@ -210,23 +198,4 @@ export async function putRoots(hostId: string, teamId: string, roots: readonly s
     throw new ApprovalApiError(200, 'bad_response', 'the roots answer is not the wire shape')
   }
   return { team_id: r.team_id, roots: r.roots as string[], roots_rev: r.roots_rev as number }
-}
-
-export const RELAY_QUOTA_PATH = '/api/team/relay-quota'
-
-/**
- * `PUT /api/team/relay-quota`: set ONE field of the session's chain (the other is left out of the body, so it keeps
- * whatever the daemon has), signed with this app's client descriptor. The answer carries both numbers and the root's
- * `rev`; a body that is not the wire shape is `bad_response`, never a number to show.
- */
-export async function putRelayQuota(hostId: string, sessionId: string, field: RelayQuotaField, value: number): Promise<RelayQuotaView> {
-  const client = await descriptorFor(hostId)
-  const raw = await send<unknown>(hostId, RELAY_QUOTA_PATH, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ session_id: sessionId, [field]: value, client }),
-  })
-  const v = parseRelayQuotaView(raw)
-  if (v === null) throw new ApprovalApiError(200, 'bad_response', 'the relay-quota answer is not the wire shape')
-  return v
 }

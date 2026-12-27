@@ -1,9 +1,7 @@
-// spa/src/lib/team/relay-quota-wire.ts — the relay-quota wire shapes (spec docs/specs/2026-10-09-relay-quota-spec-plan.md §3;
-// plan RQ-A Task 1; daemon `internal/team/wire_quota.go`), checked at the trust boundary. A GET row, a PUT answer and a
-// host event each carry the pair and the root row's `rev` (daemon D2: +1 on every write; the App keeps the newest). An
-// array of rows is accepted whole or rejected whole (no silent partial list), and a value outside 0-99 is a broken
+// spa/src/lib/team/relay-quota-wire.ts — the relay-quota row of the unattended view (daemon `internal/team/wire_quota.go`),
+// checked at the trust boundary. An array of rows is accepted whole or rejected whole (no silent partial list), and a value outside 0-99 is a broken
 // frame, not a number to clamp.
-import type { RelayQuotaEvent, RelayQuotaView, SessionQuota } from './types'
+import type { SessionQuota } from './types'
 
 type Rec = Record<string, unknown>
 const isRecord = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -37,38 +35,4 @@ export function parseSessionQuotas(v: unknown): SessionQuota[] | null {
     out.push(q)
   }
   return out
-}
-
-/** The answer of `PUT /api/team/relay-quota`, or null when it is not the wire shape. */
-export function parseRelayQuotaView(v: unknown): RelayQuotaView | null {
-  if (!isRecord(v)) return null
-  if (!isNonEmpty(v.session_id) || !isNonEmpty(v.root_session_id)) return null
-  if (!isQuotaValue(v.self_left) || !isQuotaValue(v.member_pool_left) || !isRev(v.rev)) return null
-  if (v.pending_lineage !== undefined && typeof v.pending_lineage !== 'boolean') return null
-  if (typeof v.updated_at !== 'number' || !Number.isFinite(v.updated_at)) return null
-  if (v.updated_by !== undefined && !isStr(v.updated_by)) return null
-  return {
-    session_id: v.session_id, root_session_id: v.root_session_id, self_left: v.self_left, member_pool_left: v.member_pool_left, rev: v.rev,
-    ...(v.pending_lineage !== undefined ? { pending_lineage: v.pending_lineage } : {}),
-    updated_at: v.updated_at,
-    ...(v.updated_by !== undefined ? { updated_by: v.updated_by } : {}),
-  }
-}
-
-/** `HostEvent.value` of a `team.relay_quota` event: the event, or why it was rejected. */
-export function parseRelayQuotaEvent(value: unknown): RelayQuotaEvent | string {
-  let o: unknown = value
-  if (typeof value === 'string') {
-    try {
-      o = JSON.parse(value)
-    } catch {
-      return 'value is not JSON'
-    }
-  }
-  if (!isRecord(o)) return 'value is not an object'
-  if (o.op !== 'changed') return `unknown op ${JSON.stringify(o.op)}`
-  if (!isNonEmpty(o.root_session_id)) return 'root_session_id'
-  if (!isQuotaValue(o.self_left) || !isQuotaValue(o.member_pool_left)) return 'values'
-  if (!isRev(o.rev)) return 'rev'
-  return { op: 'changed', root_session_id: o.root_session_id, self_left: o.self_left, member_pool_left: o.member_pool_left, rev: o.rev }
 }

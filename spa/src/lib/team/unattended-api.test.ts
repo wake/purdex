@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { useHostStore } from '../../stores/useHostStore'
 import { ApprovalApiError } from './approval-api'
 import { __resetClientDescriptorForTests } from './client-label'
-import { getUnattended, putUnattended, putRelayQuota, putMaxMembers } from './unattended-api'
+import { getUnattended, putUnattended, putMaxMembers } from './unattended-api'
 import type { Approval } from './types'
 
 const testGlobal = globalThis as typeof globalThis & { fetch: ReturnType<typeof vi.fn> }
@@ -150,7 +150,7 @@ describe('unattended-api', () => {
       expect(v.next_before).toBeUndefined()
     })
 
-    describe('quotas and held (relay quota, daemon D1 / D3)', () => {
+    describe('quotas (relay quota, daemon D1 / D3)', () => {
       const q = (over: Record<string, unknown> = {}) => ({
         session_id: 's1', root_session_id: 'r1', title: 'Lead A', address: 'mlab/lead-a-xx', is_lead: true, self_left: 3, member_pool_left: 2, rev: 4, ...over,
       })
@@ -160,7 +160,6 @@ describe('unattended-api', () => {
         const v = await getUnattended(hostId)
         expect(v.quotas).toBeUndefined()
         expect(v.quotasFailed).toBeUndefined()
-        expect(v.held).toBeUndefined()
       })
 
       it('rows are read whole; [] is a successful read of no session', async () => {
@@ -187,22 +186,12 @@ describe('unattended-api', () => {
         expect(b.approved.map((x) => x.id)).toEqual(['a2', 'a1'])
       })
 
-      it('held rows go through the approval parser; a later daemon\'s kind is skipped; a malformed list is not shown', async () => {
-        testGlobal.fetch.mockResolvedValueOnce(json(view({ held: [{ ...row('h1', 5_000), kind: 'self_relay', state: 'open' }, { kind: 'something_new', id: 'x' }] })))
+      it('a daemon that still sends `held` is read: quotas still come out for the roots, and `held` is not part of the view', async () => {
+        testGlobal.fetch.mockResolvedValueOnce(json(view({ quotas: [q()], held: [{ ...row('h1', 5_000), state: 'open' }] })))
         const v = await getUnattended(hostId)
-        expect(v.held?.map((a) => a.id)).toEqual(['h1'])
-        // RQ-2: a member relay is a kind this build knows, and a well-formed row is kept beside the self relay ones
-        testGlobal.fetch.mockResolvedValueOnce(json(view({ held: [{ ...row('h1', 5_000), kind: 'self_relay', state: 'open' }, { ...row('h2', 6_000), kind: 'member_relay', state: 'open', payload: { op_id: 'o', team_id: 't', member_ref: '_b' } }] })))
-        expect((await getUnattended(hostId)).held?.map((a) => a.id)).toEqual(['h1', 'h2'])
-        // a malformed member_relay row is the whole list not shown, like any other malformed row
-        testGlobal.fetch.mockResolvedValueOnce(json(view({ held: [{ kind: 'member_relay', id: 'x' }] })))
-        expect((await getUnattended(hostId)).held).toBeUndefined()
-        testGlobal.fetch.mockResolvedValueOnce(json(view({ held: [{ id: 'bad' }] })))
-        expect((await getUnattended(hostId)).held).toBeUndefined()
-        testGlobal.fetch.mockResolvedValueOnce(json(view({ held: null })))
-        expect((await getUnattended(hostId)).held).toBeUndefined()
-        testGlobal.fetch.mockResolvedValueOnce(json(view({ held: [] })))
-        expect((await getUnattended(hostId)).held).toEqual([])
+        expect(v.quotas?.map((r) => r.root_session_id)).toEqual(['r1'])
+        expect(v.approved.map((x) => x.id)).toEqual(['a2', 'a1'])
+        expect(v).not.toHaveProperty('held')
       })
     })
 
@@ -267,43 +256,6 @@ describe('unattended-api', () => {
     })
   })
 
-  describe('putRelayQuota', () => {
-    const ans = (over: Record<string, unknown> = {}) => ({
-      session_id: 's1', root_session_id: 'r1', self_left: 5, member_pool_left: 2, rev: 9, updated_at: 123, updated_by: 'Purdex.app', ...over,
-    })
-
-    it('PUTs only the changed field with this app\'s client and returns the answer', async () => {
-      testGlobal.fetch.mockResolvedValueOnce(json(ans()))
-      const v = await putRelayQuota(hostId, 's1', 'self_left', 5)
-      const [url, init] = testGlobal.fetch.mock.calls[0]
-      expect(url).toBe('http://100.64.0.2:7860/api/team/relay-quota')
-      expect(init.method).toBe('PUT')
-      expect(JSON.parse(init.body)).toEqual({ session_id: 's1', self_left: 5, client: { kind: 'app', label: 'Purdex.app' } })
-      expect(v.rev).toBe(9)
-      testGlobal.fetch.mockResolvedValueOnce(json(ans({ member_pool_left: 0 })))
-      await putRelayQuota(hostId, 's1', 'member_pool_left', 0)
-      expect(JSON.parse(testGlobal.fetch.mock.calls[1][1].body)).toEqual({ session_id: 's1', member_pool_left: 0, client: { kind: 'app', label: 'Purdex.app' } })
-    })
-
-    it('an answer that is not the wire shape is bad_response, never a number', async () => {
-      testGlobal.fetch.mockResolvedValueOnce(json(ans({ rev: undefined })))
-      expect((await rejection(putRelayQuota(hostId, 's1', 'self_left', 5))).code).toBe('bad_response')
-    })
-
-    it('errors map like the other team routes (a code, a plain-text 404 = unsupported)', async () => {
-      testGlobal.fetch.mockResolvedValueOnce(json({ error: 'bad_request', detail: 'self_left must be 0-99' }, 400))
-      const a = await rejection(putRelayQuota(hostId, 's1', 'self_left', 5))
-      expect(a.code).toBe('bad_request')
-      testGlobal.fetch.mockResolvedValueOnce(new Response('404 page not found\n', { status: 404 }))
-      expect((await rejection(putRelayQuota(hostId, 's1', 'self_left', 5))).code).toBe('unsupported')
-    })
-
-    it('an unconfigured host is refused before any request', async () => {
-      expect((await rejection(putRelayQuota('no-such-host', 's1', 'self_left', 5))).code).toBe('host_removed')
-      expect(testGlobal.fetch).not.toHaveBeenCalled()
-    })
-  })
-
   describe('putMaxMembers', () => {
     it('PUTs the absolute cap with the team id and this app\'s client, and returns the answer', async () => {
       testGlobal.fetch.mockResolvedValueOnce(json({ team_id: 't1', max_members: 4, in_use: 2 }))
@@ -330,13 +282,8 @@ describe('unattended-api', () => {
       expect(testGlobal.fetch).not.toHaveBeenCalled()
     })
 
-    it('the same guard protects the relay quota and the unattended switch', async () => {
-      const h = useHostStore.getState().hosts[hostId]
+    it('the same guard protects the unattended switch', async () => {
       const repoint = () => useHostStore.setState({ hosts: { ...useHostStore.getState().hosts, [hostId]: { ...useHostStore.getState().hosts[hostId], ip: `100.64.0.${Math.floor(Math.random() * 200) + 20}` } } })
-      const q = putRelayQuota(hostId, 's1', 'self_left', 3)
-      repoint()
-      expect((await rejection(q)).code).toBe('host_changed')
-      useHostStore.setState({ hosts: { ...useHostStore.getState().hosts, [hostId]: h } })
       const u = putUnattended(hostId, true)
       repoint()
       expect((await rejection(u)).code).toBe('host_changed')

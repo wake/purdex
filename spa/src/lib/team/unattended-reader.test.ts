@@ -1,11 +1,11 @@
 // spa/src/lib/team/unattended-reader.test.ts — the one reader of a host's first unattended page, shared by the unattended
-// panel and the team settings (journal v5 spec §3.9): single-flight per host, the quota store bracketed around it, its
+// panel and the team settings (journal v5 spec §3.9): single-flight per host, its
 // answer kept as the host's last read, bounded by a timeout, and given up only when nobody waits for it any more.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ApprovalApiError } from './approval-api'
 import { getUnattended } from './unattended-api'
-import { useRelayQuotaStore, quotaKey } from './relay-quota'
-import { HOST_READ_TIMEOUT_MS, readFirstPage, refreshHost, resetReader } from './unattended-reader'
+import { useRelayQuotaStore } from './relay-quota'
+import { HOST_READ_TIMEOUT_MS, readFirstPage, resetReader } from './unattended-reader'
 import { startUnattendedSupport } from './unattended-support'
 import { useHostStore } from '../../stores/useHostStore'
 import { useUnattendedStore } from '../../stores/useUnattendedStore'
@@ -78,8 +78,6 @@ describe('single-flight', () => {
     calls[0].resolve(page({ quotas: [quota('old', { rev: 99 })] }))
     await old
     expect(st().reads[A]).toEqual({ ok: true, quotas: [quota('new', { rev: 1 })] })
-    expect(st().confirmed[quotaKey(A, 'root-old')]).toBeUndefined()
-    expect(st().gets).toEqual({})
   })
 
   // JV-5b review: endpoint and token alone do not name a connection. A disconnect and a reconnect to the same daemon is a new
@@ -100,11 +98,9 @@ describe('single-flight', () => {
       calls[0].resolve(page({ quotas: [quota('old', { rev: 99 })] }))
       await old
       expect(st().reads[A]).toBeUndefined()
-      expect(st().confirmed[quotaKey(A, 'root-old')]).toBeUndefined()
       calls[1].resolve(page({ quotas: [quota('new')] }))
       await fresh
       expect(st().reads[A]).toEqual({ ok: true, quotas: [quota('new')] })
-      expect(st().confirmed[quotaKey(A, 'root-new')]).toBeDefined()
     } finally { stop() }
   })
 
@@ -116,35 +112,21 @@ describe('single-flight', () => {
 })
 
 describe('the quota store', () => {
-  it('a quota host: the GET is bracketed by beginGet / endGet, its rows confirmed, its quota part kept as the host\'s read', async () => {
+  it('its quota part is kept as the host\'s read', async () => {
     const calls = controlled()
     const p = readFirstPage(A)
-    expect(st().gets[A]?.depth).toBe(1)
-    st().applyEvent(A, { op: 'changed', root_session_id: 'root-L', self_left: 7, member_pool_left: 1, rev: 9 }) // buffered meanwhile
-    calls[0].resolve(page({ quotas: [quota('L', { rev: 4 })], held: [], approved: [] }))
+    calls[0].resolve(page({ quotas: [quota('L', { rev: 4 })], approved: [] }))
     await p
-    expect(st().gets).toEqual({})
-    expect(st().confirmed[quotaKey(A, 'root-L')]).toEqual({ self_left: 7, member_pool_left: 1, rev: 9 })
-    expect(st().reads[A]).toEqual({ ok: true, quotas: [quota('L', { rev: 4 })], held: [] })
+    expect(st().reads[A]).toEqual({ ok: true, quotas: [quota('L', { rev: 4 })] })
   })
 
-  it('a host without the capability: no GET bracket, nothing confirmed, but its answer is still kept', async () => {
-    mockedGet.mockResolvedValue(page({ quotas: [quota('L')] }))
-    await readFirstPage(B)
-    expect(st().confirmed).toEqual({})
-    expect(st().reads[B]).toEqual({ ok: true, quotas: [quota('L')] })
-  })
-
-  it('a failed GET: every caller gets its code, the read is the failure, the buffered events are released', async () => {
+  it('a failed GET: every caller gets its code, the read is the failure', async () => {
     const calls = controlled()
     const one = codeOf(readFirstPage(A))
     const two = codeOf(readFirstPage(A))
-    st().applyEvent(A, { op: 'changed', root_session_id: 'r', self_left: 5, member_pool_left: 0, rev: 2 })
     calls[0].reject(new ApprovalApiError(503, 'not_ready'))
     expect([await one, await two]).toEqual(['not_ready', 'not_ready'])
     expect(st().reads[A]).toEqual({ ok: false, code: 'not_ready' })
-    expect(st().confirmed[quotaKey(A, 'r')]?.self_left).toBe(5)
-    expect(st().gets).toEqual({})
   })
 
   it('an answer flagged list_failed is a failed read', async () => {
@@ -192,7 +174,6 @@ describe('bounded, and given up only when nobody waits', () => {
     two.abort()
     expect(calls[0].signal!.aborted).toBe(true)
     expect(vi.getTimerCount()).toBe(0)
-    expect(st().gets).toEqual({}) // its GET bracket is closed
     expect(st().reads[A]).toBeUndefined() // letting go is not a failure of the host
     calls[0].resolve(page({ quotas: [quota('late')] })) // a late answer of the given-up request
     await flush()
@@ -222,11 +203,15 @@ describe('bounded, and given up only when nobody waits', () => {
   })
 })
 
-describe('re-reads', () => {
-  it('refreshHost asks again even while a read is out; later reads join the new one', async () => {
+describe('a replaced read', () => {
+  // A re-point replaces the read out (the old daemon's answer is not the new one's), even when the store was not fenced.
+  const repoint = () => useHostStore.setState((s) => ({ hosts: { ...s.hosts, [A]: { ...s.hosts[A], ip: '9.9.9.9' } } }))
+
+  it('answers last but never writes: the last read stays the newer read\'s', async () => {
     const calls = controlled()
     const first = readFirstPage(A)
-    const again = refreshHost(A)
+    repoint()
+    const again = readFirstPage(A)
     expect(calls).toHaveLength(2)
     const joined = readFirstPage(A)
     expect(calls).toHaveLength(2)
@@ -235,32 +220,18 @@ describe('re-reads', () => {
     expect((await joined).quotas?.[0].root_session_id).toBe('real-root')
     calls[0].resolve(page({ quotas: [quota('prov')] }))
     await first
-    // the replaced read answered last, but never writes: the last read and the numbers stay the re-read's (JV-5b review)
     expect(st().reads[A]).toEqual({ ok: true, quotas: [quota('real', { root_session_id: 'real-root' })] })
-    expect(st().confirmed[quotaKey(A, 'root-prov')]).toBeUndefined()
-    expect(st().confirmed[quotaKey(A, 'real-root')]).toBeDefined()
-    expect(st().gets).toEqual({})
   })
 
-  it('a replaced read that fails after the re-read does not write its failure either', async () => {
+  it('that fails after the newer read does not write its failure either', async () => {
     const calls = controlled()
     void codeOf(readFirstPage(A))
-    const again = refreshHost(A)
+    repoint()
+    const again = readFirstPage(A)
     calls[1].resolve(page({ quotas: [quota('real')] }))
     await again
     calls[0].reject(new ApprovalApiError(503, 'not_ready'))
     await flush()
     expect(st().reads[A]).toEqual({ ok: true, quotas: [quota('real')] })
-  })
-
-  it('a replaced read closes its GET bracket at once: 讀取中 lasts exactly as long as the read that counts', async () => {
-    const calls = controlled()
-    void codeOf(readFirstPage(A))
-    expect(st().gets[A]?.depth).toBe(1)
-    const again = refreshHost(A)
-    expect(st().gets[A]?.depth).toBe(1) // the replaced one no longer counts
-    calls[1].resolve(page({ quotas: [] }))
-    await again
-    expect(st().gets).toEqual({}) // not held open by the replaced read still on the wire
   })
 })

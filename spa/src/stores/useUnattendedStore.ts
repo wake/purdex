@@ -19,8 +19,6 @@ export interface UnattendedHostEntry {
   maxMembersSupport?: UnattendedSupport
   /** Whether the daemon lists `team.edit.v1` (name / label / colour edit): absent until the probe answered. */
   editSupport?: UnattendedSupport
-  /** Whether the daemon lists `team.pause.v1` (the 被擋下 light and release, UP-5b): absent until the probe answered. */
-  pauseSupport?: UnattendedSupport
   /** Whether the daemon lists `team.person.v1` (under 無人值守模式 it refuses lead / adopt cards itself; an older one approves them): absent until the probe answered. */
   personSupport?: UnattendedSupport
   /** The host lists `conversations.stages.v1`: its daemon reports where each sent message is (the Deck's send queue reads that, not the text). */
@@ -36,9 +34,9 @@ export interface UnattendedHostEntry {
 }
 
 /** The host's capability flags: all of them follow one rule (unknown on disconnect / before a probe / after a failed probe). */
-const SUPPORT_FLAGS = ['support', 'quotaSupport', 'maxMembersSupport', 'editSupport', 'pauseSupport', 'personSupport', 'stagesSupport', 'maxMembersV2Support', 'notifyGroupLabelsSupport', 'compactionSupport'] as const
+const SUPPORT_FLAGS = ['support', 'quotaSupport', 'maxMembersSupport', 'editSupport', 'personSupport', 'stagesSupport', 'maxMembersV2Support', 'notifyGroupLabelsSupport', 'compactionSupport'] as const
 /** Only the probe answers these; `support` is also proven by a `team.unattended` frame (unattended-ws.ts). */
-export const PROBE_ONLY_FLAGS = ['quotaSupport', 'maxMembersSupport', 'editSupport', 'pauseSupport', 'personSupport', 'stagesSupport', 'maxMembersV2Support', 'notifyGroupLabelsSupport', 'compactionSupport'] as const
+export const PROBE_ONLY_FLAGS = ['quotaSupport', 'maxMembersSupport', 'editSupport', 'personSupport', 'stagesSupport', 'maxMembersV2Support', 'notifyGroupLabelsSupport', 'compactionSupport'] as const
 export type SupportFlag = (typeof SUPPORT_FLAGS)[number]
 
 interface UnattendedStoreState {
@@ -47,7 +45,6 @@ interface UnattendedStoreState {
   setQuotaSupport: (hostId: string, support: UnattendedSupport) => void
   setMaxMembersSupport: (hostId: string, support: UnattendedSupport) => void
   setEditSupport: (hostId: string, support: UnattendedSupport) => void
-  setPauseSupport: (hostId: string, support: UnattendedSupport) => void
   setPersonSupport: (hostId: string, support: UnattendedSupport) => void
   setStagesSupport: (hostId: string, support: UnattendedSupport) => void
   setMaxMembersV2Support: (hostId: string, support: UnattendedSupport) => void
@@ -91,11 +88,6 @@ export const useUnattendedStore = create<UnattendedStoreState>()((set) => ({
     const cur = s.byHost[hostId]
     if (cur?.editSupport === editSupport) return s
     return { byHost: { ...s.byHost, [hostId]: { ...cur, support: cur?.support ?? 'unknown', editSupport } } }
-  }),
-  setPauseSupport: (hostId, pauseSupport) => set((s) => {
-    const cur = s.byHost[hostId]
-    if (cur?.pauseSupport === pauseSupport) return s
-    return { byHost: { ...s.byHost, [hostId]: { ...cur, support: cur?.support ?? 'unknown', pauseSupport } } }
   }),
   setMaxMembersV2Support: (hostId, maxMembersV2Support) => set((s) => {
     const cur = s.byHost[hostId]
