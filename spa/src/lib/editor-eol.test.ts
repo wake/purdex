@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { restoreLineEndings, toSingleEol } from './editor-eol'
 
+const EOL_RE = /\r\n|\r|\n/g
+
 const MIXED = 'a\r\nb\nc\rd\r\ne\n'
 
 describe('toSingleEol', () => {
@@ -53,5 +55,91 @@ describe('restoreLineEndings', () => {
   it('the untouched round trip returns the original', () => {
     expect(restoreLineEndings(MIXED, toSingleEol(MIXED, '\n'))).toBe(MIXED)
     expect(restoreLineEndings(MIXED, toSingleEol(MIXED, '\r\n'))).toBe(MIXED)
+  })
+})
+
+// Verbatim copy of the pre-optimisation implementation: the fuzz below proves the scanning version is equivalent.
+function refSplit(s: string): { texts: string[]; ends: string[] } {
+  const texts: string[] = []
+  const ends: string[] = []
+  let last = 0
+  for (const m of s.matchAll(EOL_RE)) {
+    texts.push(s.slice(last, m.index))
+    ends.push(m[0])
+    last = m.index + m[0].length
+  }
+  texts.push(s.slice(last))
+  return { texts, ends }
+}
+
+function referenceRestore(original: string, edited: string): string {
+  const o = refSplit(original)
+  const e = refSplit(edited)
+  const ol = o.texts.length
+  const el = e.texts.length
+  let p = 0
+  while (p < ol && p < el && o.texts[p] === e.texts[p]) p++
+  let s = 0
+  while (s < ol - p && s < el - p && o.texts[ol - 1 - s] === e.texts[el - 1 - s]) s++
+  const oc = ol - p - s
+  const ends: string[] = new Array(el).fill('')
+  for (let i = 0; i < p; i++) ends[i] = o.ends[i] ?? ''
+  for (let k = 0; k < s; k++) ends[el - 1 - k] = o.ends[ol - 1 - k] ?? ''
+  for (let i = p; i < el - s; i++) {
+    const k = i - p
+    ends[i] = (oc > 0 ? o.ends[p + Math.min(k, oc - 1)] : (p > 0 ? o.ends[p - 1] : o.ends[p])) ?? ''
+  }
+  let prev = o.ends[0] ?? '\n'
+  let out = ''
+  for (let i = 0; i < el; i++) {
+    let end = i === el - 1 ? '' : ends[i]
+    if (i < el - 1) { if (end === '') end = prev; prev = end }
+    out += e.texts[i] + end
+  }
+  return out
+}
+
+
+function mulberry32(seed: number) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+describe('restoreLineEndings equivalence with the reference implementation', () => {
+  for (const [name, words] of [['short', ['a', 'b', 'x', '']], ['long (exercises the native-compare runs)', ['a', 'b', '', 'L'.repeat(70) + 'p', 'M'.repeat(150), 'N'.repeat(300)]]] as const) it(`matches on 2000 seeded random cases: ${name}`, () => {
+    const rnd = mulberry32(20261227)
+    const pick = <T,>(xs: T[]): T => xs[Math.floor(rnd() * xs.length)]
+    const int = (n: number) => Math.floor(rnd() * n)
+    let cases = 0
+    for (let n = 0; n < 2000; n++) {
+      const count = int(9)
+      const texts: string[] = []
+      let original = ''
+      for (let i = 0; i < count; i++) {
+        const t = pick([...words])
+        texts.push(t)
+        original += t + (i === count - 1 && rnd() < 0.5 ? '' : pick(['\r\n', '\n', '\r']))
+      }
+      const lines = [...texts]
+      for (let k = int(4); k > 0; k--) {
+        const at = int(lines.length + 1)
+        switch (int(6)) {
+          case 0: lines.splice(at, 0, pick([...words])); break
+          case 1: lines.splice(at, 1); break
+          case 2: if (lines.length) lines[at % lines.length] = pick([...words, 'ab']); break
+          case 3: if (lines.length) { const i = at % lines.length; lines.splice(i, 1, lines[i], pick([words[0], ''])) } break
+          case 4: if (lines.length > 1) { const i = at % (lines.length - 1); lines.splice(i, 2, lines[i] + lines[i + 1]) } break
+          default: if (lines.length && lines[lines.length - 1] === '') lines.pop(); else lines.push('')
+        }
+      }
+      const edited = lines.join(rnd() < 0.2 ? '\r\n' : '\n')
+      expect(restoreLineEndings(original, edited), JSON.stringify([original, edited])).toBe(referenceRestore(original, edited))
+      cases++
+    }
+    expect(cases).toBe(2000)
   })
 })
