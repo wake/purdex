@@ -276,3 +276,18 @@ func TestApprovalContent_SelfRelayIdleNeedsSaneMinutes(t *testing.T) {
 		t.Fatalf("unknown locale falls back to zh-TW: %q", c.Title)
 	}
 }
+
+// The idle self_relay wording is gone (idle relay is retired): an old payload that still says reason=idle reads as an ordinary ask.
+func TestApprovalContent_AnIdleSelfRelayPayloadReadsAsAnOrdinaryAsk(t *testing.T) {
+	for _, half := range []bool{false, true} {
+		idle := approvalOpened("self_relay", map[string]any{"used_percentage": 55.4, "reason": "idle", "idle_minutes": 40, "half_on_timeout": half}, "", "worker-7")
+		c, ok := ApprovalContent(idle, "mlab", "zh-TW")
+		if !ok || c.Title != "mlab：worker-7 申請接力（已用 55%）" || strings.Contains(c.Title+c.Body, "閒置") || strings.Contains(c.Body, "趁快取") || !strings.Contains(c.Body, "接力檔") {
+			t.Fatalf("half=%v zh-TW = %+v", half, c)
+		}
+		c, _ = ApprovalContent(idle, "mlab", "en")
+		if c.Title != "mlab: worker-7 requests a relay (55% used)" || strings.Contains(c.Title+c.Body, "idle") || !strings.Contains(c.Body, "relay file") {
+			t.Fatalf("half=%v en = %+v", half, c)
+		}
+	}
+}
