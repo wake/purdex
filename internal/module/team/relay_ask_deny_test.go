@@ -64,7 +64,11 @@ func TestRelayDeny_NoOpenAskIs409(t *testing.T) {
 // S-8: a member of another host cannot be denied yet. Mutation gate: drop the remote check → the mirror is closed (red).
 func TestRelayDeny_ARemoteMemberIsRelayUnsupported(t *testing.T) {
 	f, _ := leadAskFixture(t)
-	f.postFact(leadPrincipal(), relayAskFact(factUUID1, "mk1", rid(620), 71, 300))
+	now := f.clock.Load()
+	if _, err := f.m.store.db.Exec(`INSERT INTO relay_asks (id, team_id, spawn_op, session_id, used_pct, window, state, created_at, expires_at)
+		VALUES (?, ?, 'abc12', 'sid-abc12', 71, 200000, 'open', ?, ?)`, rid(620), uid(1), now, now+300_000); err != nil {
+		t.Fatal(err)
+	}
 	if code, ae := f.deny("/tmp/10.sock", "_rabc12"); code != http.StatusConflict || ae.Error != team.ErrRelayUnsupported {
 		t.Fatalf("remote deny: %d %+v", code, ae)
 	}
