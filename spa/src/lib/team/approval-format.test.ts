@@ -1,10 +1,8 @@
 // spa/src/lib/team/approval-format.test.ts — the pdx address the dialog prints for the requesting session, including
 // an origin an unexpected daemon left incomplete: the formatter must not throw on a missing `ref` (F2).
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { approvalKindLabel, approvalSessionLabel, closedToastText, formatOriginAddress } from './approval-format'
 import type { Origin } from './types'
-import { usePersonaStore } from '../../stores/usePersonaStore'
-import { makeCollection, makePersona } from '../names/__fixtures__/personas'
 
 const origin = (over: Partial<Origin> = {}): Origin => ({
   session_id: 'S1', ref: '_40iueq', name: 'purdex-7c', pid: 1, proc_start: 'p', cwd: '/w/purdex', tmux: '',
