@@ -9,8 +9,7 @@ import (
 )
 
 // retiredResidue seeds what the retired auto relay can leave behind, with unattended ON and every pause of the CURRENT on-period
-// (so the later "pauses" boot step does not resolve them: only the "auto relay retired" step can): an open ask that has lapsed into
-// a relay_unanswered pause (seeded with SQL and AddPause), an open self_relay card and a member_relay card each with an op awaiting approval, a quota-paused solo
+// (so the later "pauses" boot step does not resolve them: only the "auto relay retired" step can): two open asks, an open self_relay card and a member_relay card each with an op awaiting approval, a quota-paused solo
 // session whose mod speaks reask, a member paused by its lead, and a bounced message.
 func retiredResidue(t *testing.T) *fixture {
 	t.Helper()
@@ -42,22 +41,13 @@ func retiredResidue(t *testing.T) *fixture {
 		t.Fatalf("hello: %d %s", code, body)
 	}
 
-	// sid-m1's final ask lapsed into the member's relay_unanswered pause; sid-m3's ask is an ordinary open one
+	// two members hold an open ask each
 	now0 := f.clock.Load()
-	for _, a := range []struct {
-		id, sid, spawn string
-		unanswered     int64
-	}{{rid(900), "sid-m1", "op-m1", now0 + 1}, {rid(901), "sid-m3", "op-m3", 0}} {
-		if _, err := f.m.store.db.Exec(`INSERT INTO relay_asks (id, team_id, spawn_op, session_id, used_pct, window, state, created_at, expires_at, unanswered_at)
-			VALUES (?, ?, ?, ?, 91, 1000000, 'open', ?, ?, ?)`, a.id, uid(1), a.spawn, a.sid, now0, now0+team.RelayAskHoldS*1000, a.unanswered); err != nil {
+	for _, a := range []struct{ id, sid, spawn string }{{rid(900), "sid-m1", "op-m1"}, {rid(901), "sid-m3", "op-m3"}} {
+		if _, err := f.m.store.db.Exec(`INSERT INTO relay_asks (id, team_id, spawn_op, session_id, used_pct, window, state, created_at, expires_at)
+			VALUES (?, ?, ?, ?, 91, 1000000, 'open', ?, ?)`, a.id, uid(1), a.spawn, a.sid, now0, now0+team.RelayAskHoldS*1000); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if _, err := f.m.store.AddPause(PauseRow{SessionID: "sid-m1", Cause: team.PauseCauseUnanswered, Role: team.PauseRoleMember, TeamID: uid(1), LeadSessionID: "sid-1", Ref: "_mem001", Since: now0}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.m.store.db.Exec(`INSERT INTO pause_outbox (session_id, kind, text, created_at) VALUES ('sid-m1', ?, ?, ?)`, team.PauseOutboxNotice, team.PauseNoticeUnansweredMember, now0); err != nil {
-		t.Fatal(err)
 	}
 
 	f.finalCard("sid-1", 75) // an open self_relay card with its op awaiting approval (made before unattended is on, which approves at once)
@@ -256,24 +246,5 @@ func TestBootRetired_LeavesOtherCardKindsAlone(t *testing.T) {
 	}
 	if f.drainAll() != 0 {
 		t.Fatal("an event was broadcast")
-	}
-}
-
-// The column on an old relay_asks table. Mutation gate: skip the ensureColumn -> opening a pre-RT-2b database fails (red).
-func TestRelayAsks_UnansweredAtColumnOnAnOldTable(t *testing.T) {
-	s := openTestStore(t)
-	if _, err := s.db.Exec(`ALTER TABLE relay_asks DROP COLUMN unanswered_at`); err != nil {
-		t.Fatalf("drop: %v", err)
-	}
-	if _, err := s.db.Exec(`INSERT INTO relay_asks (id, team_id, spawn_op, session_id, used_pct, window, state, created_at, expires_at) VALUES ('a-1', 't', 'op', 's', 90, 1, 'open', 1, 2)`); err != nil {
-		t.Fatal(err)
-	}
-	if err := ensureColumn(s.db, "relay_asks", "unanswered_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		t.Fatal(err)
-	}
-	var pct int
-	var unanswered int64
-	if err := s.db.QueryRow(`SELECT used_pct, unanswered_at FROM relay_asks WHERE id = 'a-1'`).Scan(&pct, &unanswered); err != nil || unanswered != 0 || pct != 90 {
-		t.Fatalf("old row = %d %d err=%v", pct, unanswered, err)
 	}
 }

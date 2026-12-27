@@ -113,7 +113,6 @@ func (m *Module) retireAutoRelay() {
 		m.logf("[team] auto relay retired: close asks: %v", err)
 	}
 	if closed > 0 {
-		m.askAnswered()
 		m.logf("[team] auto relay retired: %d relay ask(s) withdrawn", closed)
 	}
 

@@ -3,6 +3,7 @@
 package teammod
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -141,4 +142,29 @@ func (f *fixture) beginWith(sid, token string) (int, []byte) {
 	r := beginReq(sid)
 	r.ReaskID = token
 	return f.do(http.MethodPost, "/api/relay/begin", r)
+}
+
+// finalCard opens a self-relay card of sid at pct (from the old unanswered-pause tests; boot_retired_test and relay_half_test still use it).
+func (f *fixture) finalCard(sid string, pct float64) team.RelayBeginResponse {
+	f.t.Helper()
+	r := beginReq(sid)
+	r.UsedPercentage = pct
+	code, body := f.do(http.MethodPost, "/api/relay/begin", r)
+	if code != http.StatusCreated {
+		f.t.Fatalf("begin %s at %.0f%%: %d %s", sid, pct, code, body)
+	}
+	var out team.RelayBeginResponse
+	if err := json.Unmarshal(body, &out); err != nil {
+		f.t.Fatal(err)
+	}
+	return out
+}
+
+func (f *fixture) row(id string) team.Approval {
+	f.t.Helper()
+	a, ok, err := f.m.store.Get(id)
+	if err != nil || !ok {
+		f.t.Fatalf("row %s: ok=%v err=%v", id, ok, err)
+	}
+	return a
 }
