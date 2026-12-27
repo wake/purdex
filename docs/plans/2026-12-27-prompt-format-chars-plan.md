@@ -50,10 +50,10 @@
 
 ## codex plan 審閱（task-my5wf59n-he0bi5）之後的修正
 
-1. **規則加一個例外：Cf 裡看得見的那 10 個字元留下**（codex 2、7）。
-   - 這 10 個是 Unicode 的 Prepended_Concatenation_Mark：U+0600–0605、U+06DD、U+070F、U+0890–0891、U+08E2、U+110BD、U+110CD。它們是阿拉伯文、敘利亞文、凱提文的數字前置符號，畫面上看得見，拿掉會改掉正常文字。
+1. **規則加一個例外：Cf 裡看得見的那 13 個字元留下**（codex 2、7）。
+   - 這 13 個是 Unicode 的 Prepended_Concatenation_Mark：U+0600–0605、U+06DD、U+070F、U+0890–0891、U+08E2、U+110BD、U+110CD。它們是阿拉伯文、敘利亞文、凱提文的數字前置符號，畫面上看得見，拿掉會改掉正常文字。
    - 這張的規則是拿掉**看不見的**字元，所以它們留下。兩邊都用明列的清單：JS 的 regex 不支援這個屬性。
-   - 規則變成：Cf 減兩個 joiner，再減這 10 個字元。
+   - 規則變成：Cf 減兩個 joiner，再減這 13 個字元。
    - `git/clean.go` 不動，它仍拿掉全部 Cf。它清的是 gh 回來的外部文字，預覽就是實際送出的內容，多拿掉幾個也不會讓兩邊不一致。PR 說明會寫明這個差異。
    - soft hyphen（U+00AD）只在斷行時才看得見，照樣拿掉，並用測試釘住。
 2. **`normalizePrompt` 的其他使用者**（codex 1）：
@@ -69,7 +69,7 @@
 ## 測試補充（codex 3、8、9）
 
 - **ZWNJ**：直接用 U+200C 夾在兩個字中間，確認留下；**ZWJ**：用 emoji 序列確認留下。
-- **全 Cf 列舉**：確認兩個 joiner 與 10 個前置符號留下，其他全部拿掉。
+- **全 Cf 列舉**：確認兩個 joiner 與 13 個前置符號留下，其他全部拿掉。
 - **variation selector**：U+FE0F 與 U+E0100 不在 Cf，確認留下。
 - **前置符號**：U+0600、U+06DD、U+070F 留下；soft hyphen U+00AD 拿掉。
 - **只有新加入的 Cf 字元**：Go 得到 `empty_text`，TS 得到 `empty`。
