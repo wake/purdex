@@ -54,8 +54,14 @@ func (m *Module) handleRelayClaim(w http.ResponseWriter, r *http.Request) {
 	if !m.decodeBody(w, r, &req) {
 		return
 	}
-	_, ok := m.memberOpOf(w, id, req.SessionID)
+	cur, ok := m.memberOpOf(w, id, req.SessionID)
 	if !ok {
+		return
+	}
+	if cur.State == team.RelayAwaitingApproval {
+		// A member op awaiting approval is a restored old backup's: nobody approves it any more, so it is never claimed;
+		// only its card's close or the boot ends it (cancelled).
+		m.writeJSON(w, http.StatusConflict, team.APIError{Error: team.ErrBadTransition, Detail: "the op awaits approval; it cannot be claimed yet", Op: &cur})
 		return
 	}
 	op, res, err := m.store.ReportRelay(id, RelayReport{State: team.RelayClaimed, At: m.now()})

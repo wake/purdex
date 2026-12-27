@@ -81,6 +81,11 @@ func (m *Module) handleRelayReport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if cur, ok, err := m.store.GetRelayOp(id); err == nil && ok && cur.Kind == team.RelayKindMember && cur.State == team.RelayAwaitingApproval {
+		// A member op awaiting approval is a restored old backup's: only its card's close or the boot moves it (to cancelled).
+		m.writeJSON(w, http.StatusConflict, team.APIError{Error: team.ErrBadTransition, Detail: "the op awaits approval; only its approval row moves it", Op: &cur})
+		return
+	}
 	if rep.State.Terminal() {
 		// A terminal report on an op still awaiting approval closes the
 		// approval row FIRST, through the same CAS an approve uses, and the

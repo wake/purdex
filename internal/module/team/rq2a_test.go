@@ -54,8 +54,8 @@ func (f *fixture) poolLeft(sid string) int {
 	return q.MemberPoolLeft
 }
 
-// Both kinds share the table: awaiting_approval leads to claimed or cancelled only. Mutation gate: let a member op
-// awaiting → requested → red.
+// awaiting_approval leads to claimed or cancelled for a self op, to cancelled only for a member op. Mutation gate: let a
+// member op awaiting → claimed → red.
 func TestRelayTransitionOK_PerKindMatrix(t *testing.T) {
 	states := []team.RelayState{team.RelayAwaitingApproval, team.RelayRequested, team.RelayClaimed, team.RelayWriting, team.RelayWritten,
 		team.RelayCleared, team.RelayDone, team.RelayFailed, team.RelayCancelled}
@@ -64,7 +64,7 @@ func TestRelayTransitionOK_PerKindMatrix(t *testing.T) {
 			for _, to := range states {
 				want := relayTransitions[from][to]
 				if from == team.RelayAwaitingApproval {
-					want = to == team.RelayCancelled || to == team.RelayClaimed
+					want = to == team.RelayCancelled || (kind == team.RelayKindSelf && to == team.RelayClaimed)
 				}
 				if got := relayTransitionOK(kind, from, to); got != want {
 					t.Errorf("%s %s → %s = %v, want %v", kind, from, to, got, want)
