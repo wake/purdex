@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.0.0-alpha.812] - 2026-12-27
+
+> **修掉 `pdx jobs` 列表因工作累積而失敗的問題；deck 上傳的檔案落在草稿最後面時也補上分隔字元，接著打的字不再黏在標記上。自動接力退場：App 拿掉接力核准卡（第 8 期最後一張），daemon 拿掉暫停的對外介面（第 6 期第一張）。** daemon 與 SPA 改了：部署新 binary、重啟兩台，打包 Mac App（SPA 有改）。mod 沒改，**不必跑 `pdx setup`**。wwd 有改：mlab 與 air26 的 wwd 從 775 升到這一版（另一個步驟；mserv 與 air19 留在 775，彼此相容）。
+
+### Fixed
+
+- **`pdx jobs` 列表不再因工作累積而失敗（#4192，#4026）**：`pdx jobs`、`pdx jobs ls`（含 `--all`、`--limit 5`）原本會回 `the answer is over 8388608 bytes`。原因是 `--limit` 只在指令端截斷，wwd 每次都把整張工作表連同結果回傳。
+  - 現在指令只向 wwd 要「最新的 N 筆」（`GET /v1/jobs?newest=<n>`），回應不再隨歷史變大。
+  - 回應另外有大小上限（工作內容 6 MiB）：放不下時回放得下的最新幾筆，結尾印 `… and more (too big for one answer: narrow with --state, or pdx jobs show <id>)`；`--json` 時這句印在 stderr。
+  - `--limit` 只接受 1～9999。超過 limit 時結尾印 `… and more (--limit)`，不再印還有幾筆。
+  - 要 wwd 換成這一版之後才生效。
+
+- **deck：上傳的檔案落在草稿最後面時，後面也補上分隔字元（#4194，#4111）**：圖片標記後面補一個空白，檔案路徑後面補換行；游標停在分隔字元後面，接著打的字不會黏在標記上，也不會打進路徑裡。
+  - 送出的文字跟以前一樣，尾端不會多出空白或換行。
+  - 移除附件時連它的分隔字元一起拿掉；從佇列取回多則訊息、或取回放到現有草稿前面時，不會多出一個空行。
+
+### Removed
+
+- **App 拿掉接力核准卡（#4187，自動接力退場第 8 期最後一張）**：用量到門檻時 daemon 已經不會開核准卡（808 起），這一版把 App 上那張卡的畫面、樣式與測試拿掉；使用者看不到變化。App 這一側的七張到此做完。
+- **daemon 拿掉暫停的對外介面（#4193，自動接力退場第 6 期第一張）**：
+  - `GET /api/team/paused` 與 `POST /api/team/paused/{id}/release` 兩條路由拿掉（回 404；裝置權杖回 403）。
+  - `/api/info` 不再列 `team.pause.v1`、`relay.unanswered.v1`。
+  - team 模組不再替 peers 註冊暫停關卡：舊資料裡殘留的暫停列不再擋訊息。
+
+### Internal
+
+- 自動接力退場第 6 期（daemon 刪掉暫停）的計畫與規格更新（#4191）：拆成七張 PR。
+
 ## [1.0.0-alpha.811] - 2026-12-27
 
 > **自動接力退場第 5 期（daemon）與第 9 期四張（App）：daemon 刪掉「閒置接力」與「半接力」，App 拿掉暫停與接力額度的畫面、寫入與即時更新。編輯器線：終端機 view 可以開「變更」與「檔案」面板，⌘P 的內容搜尋多一個「區分大小寫」快捷鍵，修掉重新載入後行尾被改回去的問題。** daemon 與 SPA 改了：部署新 binary、重啟兩台，打包 Mac App（SPA 有改）。mod 沒改，**不必跑 `pdx setup`**。Electron 主行程、wwd、依賴都沒變。沒有 schema 變動。
