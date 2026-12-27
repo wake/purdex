@@ -86,6 +86,40 @@ describe('planSend', () => {
   })
 })
 
+describe('planSend — every format character but the joiners and the prepended marks', () => {
+  const c = (...cp: number[]) => String.fromCodePoint(...cp)
+  const KEEP = new Set([0x200c, 0x200d, 0x600, 0x601, 0x602, 0x603, 0x604, 0x605, 0x6dd, 0x70f, 0x890, 0x891, 0x8e2, 0x110bd, 0x110cd])
+  it('drops tag characters, invisible operators, soft hyphen, U+180E and annotation marks', () => {
+    expect(normalizePrompt('a' + c(0xe0001, 0xe0041, 0xe007f) + 'b')).toBe('ab')
+    expect(normalizePrompt('a' + c(0x2061, 0x2062, 0x2063, 0x2064, 0xad, 0x180e, 0xfff9, 0xfffa, 0xfffb) + 'b')).toBe('ab')
+  })
+  it('keeps the joiners, variation selectors and prepended concatenation marks', () => {
+    expect(normalizePrompt('a' + c(0x200c) + 'b')).toBe('a' + c(0x200c) + 'b')
+    const family = '👨' + c(0x200d) + '👩' + c(0x200d) + '👧'
+    expect(normalizePrompt(family)).toBe(family)
+    expect(normalizePrompt('a' + c(0xfe0f, 0xe0100) + 'b')).toBe('a' + c(0xfe0f, 0xe0100) + 'b')
+    const marks = c(0x600) + '1' + c(0x6dd) + '2' + c(0x70f) + '3'
+    expect(normalizePrompt(marks)).toBe(marks)
+  })
+  it('a tag character cannot hide the slash; only new format characters is empty', () => {
+    expect(planSend(c(0xe0001) + '/clear')).toEqual({ ok: false, refusal: 'needs_terminal' })
+    expect(planSend(c(0xe0001, 0x2061, 0xad))).toEqual({ ok: false, refusal: 'empty' })
+  })
+  it('cleans before it counts bytes', () => {
+    expect(planSend('a'.repeat(4000) + c(0xe0041).repeat(50))).toEqual({ ok: true, text: 'a'.repeat(4000) })
+  })
+  it('over all of Unicode, exactly the Cf characters outside the exceptions go', () => {
+    expect(KEEP.size).toBe(15)
+    for (let cp = 0; cp <= 0x10ffff; cp++) {
+      if (cp >= 0xd800 && cp <= 0xdfff) continue
+      const ch = String.fromCodePoint(cp)
+      if (!/^\p{Cf}$/u.test(ch)) continue
+      const kept = normalizePrompt('x' + ch + 'y') === 'x' + ch + 'y'
+      if (kept !== KEEP.has(cp)) throw new Error('U+' + cp.toString(16) + ' kept=' + kept)
+    }
+  })
+})
+
 describe('isDestructive', () => {
   it.each(['rm -rf /tmp/x', 'sudo rm -fr .', 'git push --force origin main', 'git push -f', 'git push origin +main', 'git reset --hard HEAD~3', 'please DROP TABLE users', 'mkfs.ext4 /dev/sda', 'dd if=/dev/zero of=/dev/disk2'])('%s', (t) => {
     expect(isDestructive(t)).toBe(true)
