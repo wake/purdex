@@ -1,0 +1,144 @@
+# 給 Aigora 連接器的契約 — spec
+
+> 狀態：r1（2026-12-28），等使用者決定 U1、U2；plan 還沒寫。
+> 來源：Aigora v2 的 `docket/ideas/agent-modes-and-environments.md`「要 Purdex 配合的事」八項。
+> 行號以 Purdex `5cb18c4f4`（alpha.816）、Nexen `8ff60f6`（v0.23.0）為準。現況事實的完整出處在 mlab 的 `~/.local/share/purdex-lead/aigora-asks/facts.md`。
+
+## 0. 目標與範圍
+
+Aigora 的「值守」要能用終端機型的對話：由連接器在 Purdex 開一個終端機 session、經 deck 介面讀寫，而且對話在終端機與 worker 之間切換時連接器跟得上。
+
+八項的結論：
+
+| # | 項目 | 結論 | 在哪 |
+|---|---|---|---|
+| 1 | 開終端機型對話 | **新做**一條路由 | §2（P1） |
+| 2 | 終端機 ↔ worker 切換的通知 | **新做**一個主機事件 | §3（P2） |
+| 3 | deck 介面 | 已有，這份文件就是契約 | §4 |
+| 4 | 交回 worker 後接續 | 已有：用對話的 session id 接，不帶 labels | §5 |
+| 5 | 歸到 Workspace | 已有；補一個拖曳測試 | §6（P3） |
+| 6 | 名稱 | 終端機的標題併進 §2；其餘是回答 | §7 |
+| 7、8、worker 標題 | Nexen 的事 | 另開規格 | §8 |
+
+**不做**：給連接器的窄權杖（U1）、外部發起的對話自動長成分頁（U2）、launch 帶開場文字、handoff 複製 labels、從 Purdex 把既有終端機接回 Aigora（Aigora 那邊已定暫不做）。
+
+## 1. 身分（U1，等使用者決定）
+
+Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管理權杖（`internal/middleware/middleware.go:89-111`），裝置權杖是手機用的白名單。
+
+**建議：連接器繼續用管理權杖，不另做身分。** 理由：連接器本來就能經 Nexen 以 `trusted` 等級起 agent，等於能以這個 OS 使用者執行任何指令；再做一個只開幾條路由的權杖擋不住什麼，卻多一套發放、撤銷與白名單要維護。連接器與 daemon 不在同一台、或連接器換成別人營運時再做。
+
+本 spec 新增的路由與事件都照「只收管理權杖」設計；U1 若改成要窄權杖，是另一期，不影響 §2、§3 的形狀。
+
+## 2. P1 — 開一個終端機型對話
+
+`POST /api/sessions/launches`，只收管理權杖，不加進 `deviceAllowed`。
+
+```json
+{ "id": "<UUIDv4>", "cwd": "/abs/dir", "kind": "fresh|continue|resume",
+  "session_id": "<kind=resume 才帶>", "model": "", "effort": "", "title": "mei · 頻道名" }
+```
+
+回 200：`{ "code": "<tmux code>", "tmux_instance": "…", "session_id": "<對話的 id>", "replayed": false }`
+
+流程：
+
+1. **驗證**（任何一項不過回 400，不建任何東西）：`id` 是 UUIDv4；`cwd` 是存在的絕對目錄；`kind` 三選一；`session_id` 只在 `resume` 時帶，而且符合現有的 `resumeIDPattern`（`internal/module/session/launch.go:39`）；`model`／`effort` 用 `team.ValidModel`／`ValidEffort`；`title` 用 `ipeers.ValidateTitle`。provider 只有 Claude Code。
+2. **冪等**：tmux session 的名字由 `id` 導出（比照 `team.SpawnTmuxName`，前綴 `ag-`）。那個 session 已經存在就是重送：不再建、不再打字，直接到步驟 4，回應 `replayed: true`。請求參數的雜湊記在那個 tmux session 的使用者選項上；重送的參數不同回 409 `id_conflict`。狀態都在 tmux 上，daemon 重啟後照樣成立，不新增資料表。
+3. **建立並啟動**：用現有的 `CreateSessionContext` 建 session，在第一個視窗打一行由 daemon 自己組的指令。組法比照 team spawn 的 `launchLine`（`internal/module/team/launch.go:30`）：每個字單引號、帶 `--plugin-dir`（所以 mod 一定載入）、`--model`、`--effort`；`continue` 加 `--continue`，`resume` 加 `--resume <id>`。呼叫端給不了任何一段指令文字。
+4. **等對話出現**：等這個 session 的 root `SessionStart`，最多 60 秒，取得對話的 session id。
+5. **標題**：有 `title` 就用 spawn 那個呼叫設上去（`titleSet.Claim`，`internal/module/team/spawn_register.go:261`）。設不上只記 log，不讓整個請求失敗。
+6. 回 200。
+
+錯誤：
+
+| 情況 | 回應 | 之後 |
+|---|---|---|
+| 60 秒沒等到 | 504 `start_timeout`，帶 `code` | tmux session 留著（人可以進去看）；同一個 `id` 重送會接著等 |
+| 同 `id` 不同參數 | 409 `id_conflict` | 換新的 `id` |
+| 建 session 或打字失敗 | 500，帶原因 | 沒建成的不留東西；同一個 `id` 可重送 |
+
+**開場文字不在這條路由。** 連接器拿到 `session_id` 之後用 §4 的送出路由送第一則，用自己的 `client_msg_id`。mod 的串流可能比 `SessionStart` 晚一點接上，這時送出會回 409 `no_mod`：連接器用**同一個** `client_msg_id` 每秒重試，最多 30 秒。（捷徑：launch 不等 mod。實測若常態要等好幾秒，再讓 launch 多等到 mod 接上才回。）
+
+**`resume` 一個正由 worker 持有的對話**：照現有的「手動 resume」處理，worker 會退場（`internal/module/nex/manual_resume.go`），並發 §3 的事件。不另外擋。對一個已經開在別的終端機的對話再 `resume` 是呼叫端的錯，這裡不偵測。
+
+## 3. P2 — 對話狀態變化事件
+
+`/ws/host-events` 新增一種事件，type `conversation.backend`：
+
+```json
+{ "provider": "claude", "session_id": "…", "backend": "execution|terminal",
+  "execution_id": "…", "tmux_session": "<code>", "cause": "handoff|takeback|take_to_terminal|manual_resume" }
+```
+
+| 發生什麼 | `backend` | `execution_id` | `tmux_session` |
+|---|---|---|---|
+| Hand to nex 成功（`handoff.go`） | `execution` | 新的那個 | 原本的 session |
+| 接回終端機成功（`takeback.go`） | `terminal` | 剛結束的那個 | 接手的 session |
+| take-to-terminal 成功（`take_to_terminal.go`） | `terminal` | 剛結束的那個 | 新開的 session |
+| 手動 `claude --resume` 搶走 worker（`manual_resume.go`） | `terminal` | 被搶的那個 | 可能是空字串（現況就查不到） |
+
+- 只在**成功之後**發，一次切換一則。既有的 `nex-worker-exited` 不動（App 在用）。
+- 事件不補送。連接器重連後自己對帳：`GET /api/conversations/claude/{session_id}` 的 `header.backend`；是 `execution` 而手上沒有 execution id 時，用 `GET /api/nex/v1/executions?label.purdex.session_id=<session_id>` 找（Purdex 建的 execution 都帶這個 label，`internal/module/nex/owners.go:123`）。
+- App 與 iOS 對不認得的事件 type 要是「忽略」；plan 階段各用一個測試確認，不是就先修。
+
+## 4. deck 契約（不改程式）
+
+| 要做的事 | 路由 | 鍵 | 備註 |
+|---|---|---|---|
+| 讀快照 | `GET /api/conversations/claude/{session_id}` | 對話 id | `header.backend`、`header.status`、`capabilities` |
+| 讀串流 | `GET /ws/conversations/claude/{session_id}` | 對話 id | 幀 `{type, seq, value}` |
+| 送出 | `POST /api/conversations/claude/{session_id}/submit` `{text, client_msg_id}` | 對話 id | 經 mod；沒有 mod 回 409 `no_mod` |
+| 中斷 | `POST /api/conversations/claude/{session_id}/interrupt` | 對話 id | 只有這條有中斷 |
+
+- **連接器走這四條**（mod 那條），不走 `/api/sessions/{code}/submit`（打字那條以 tmux code 為鍵、沒有中斷，是給 App 與手機的）。
+- **冪等**：同一個 `client_msg_id`、同一段文字重送不會送兩次；同 id 不同內容回 `dropped`／`client_msg_id_reused`；`busy` 可以重送。
+- **狀態**：`header.status` 是 `idle`、`running`、`waiting`、`pending`、`ended`、`unknown`。回合結束＝轉成 `idle`；等待核准或被對話框擋住＝`waiting`。
+- **權限與提問的回答**不在這四條，走 approvals：串流裡的 `approval` 幀，加 `POST /api/team/approvals/{id}/decide`。mod 開這種卡不看對話是不是 team 的成員（`cmd/pdx/plugin/purdex/hooks/ask.js` 沒有成員判斷）；plan 階段用一個非成員 session 的測試確認。
+- **對話變成 worker 之後**（`header.backend` 是 `execution`）這四條不適用，改用 Nexen 自己的 `/api/nex/v1/executions/{id}/messages` 與 `/interrupt`，和連接器現在的做法相同。
+
+## 5. 交回 worker 後的接續（不改程式）
+
+**用對話的 session id 接，不把 Aigora 的 labels 與來源網址帶到新的 execution。** 連接器為了用 deck 本來就要記每個討論串對應的 session id；§3 的事件直接給新的 execution id，重連時用 `label.purdex.session_id` 找得到。
+
+不帶的理由：
+
+- `origin` 不能換。接回終端機的檢查與 App 的「這個 worker 來自哪個 session」都讀它（`internal/module/nex/takeback.go:51`、`spa/src/components/executions/ExecutionRowCompact.tsx:78`）。
+- 由 launch 開始的對話沒有「上一個 execution」可以抄，得另外找地方存 Aigora 的 labels；用 session id 接則兩種起點一樣處理。
+- labels 建立後不能改，抄過去的 `attempt` 會和已封存的那一個相同。
+
+後果：連接器用 `label.source=aigora` 列不到交回來的 execution，要改成「依 session id 認」。使用者在終端機裡 `/clear` 之後是一段新的對話（新的 session id），不沿用原來的討論串。
+
+## 6. Workspace 與入口（U2，等使用者決定）
+
+現況：每個分頁一定屬於一個 workspace（無主的歸到 Unsorted），分頁可以拖到別的 workspace。外部發起的對話不會自己變成分頁，但都列得出來：launch 開的是一般的 tmux session，出現在主機的 session 清單；worker 出現在 Workers 清單。點開就是分頁。
+
+**建議：不新增入口，也不自動開分頁。** P3 只補測試：execution 分頁跨 workspace 拖曳；launch 開的 session 出現在清單、用標題認得出來（清單現在顯示什麼由 plan 階段確認，認不出來就在 P3 修）。
+
+## 7. 名稱（回答）
+
+- **終端機型對話的標題**：§2 的 `title`。
+- **worker 會不會配到姓名池的人名**：會（`internal/module/peers/vnames.go:244`）。那一列目前送不到（`mailbox_not_wired`）。
+- **那個名字會不會進到 agent 自己的上下文**：不會主動給。worker 不載入 Purdex 的 mod，nex 模組也不加任何提示文字。終端機型對話的 mod 只在接力時把位址寫進接力提示；另外 agent 自己執行 `pdx msg whoami`、或收到別的對話傳來的訊息（上面有寄件者的名字）時會看到名字。
+- **名冊的「停用」能不能保留名字**：可以當保留用。停用的名字不會再配給新對話（`internal/module/peers/personas_pool.go:22-39`）；已經拿到的對話會留著，所以停用之前先確認沒有活著的持有者。配出來的位址是「目錄名-代碼-人名」，目錄剛好同字也不會和人名相撞。
+
+## 8. Nexen 的三項（另開規格，排在原生收訊那條線之後）
+
+- **回合中插話**（第 7 項）：現在一則一輪、一律排隊，只能中斷整輪。
+- **多目錄掛載**（第 8 項）：現在只收一個 `cwd`；不是 git repo 的上層目錄只要在允許的 roots 底下，現在就能當工作目錄。Nexen 沒有鎖也沒有快照，同一個目錄可以同時有多個 execution。
+- **worker 的標題**：Nexen 沒有讓外部設標題的路由（標題是自動產生的）。Aigora 要讓它發起的 worker 顯示自己的身分，得在建立請求加一個欄位。
+
+## 9. 分期與測試
+
+| 期 | 內容 | 範圍 |
+|---|---|---|
+| P1 | §2 的路由 | daemon（session 模組） |
+| P2 | §3 的事件，四個發送點 | daemon（nex 模組） |
+| P3 | §6 的測試 | SPA |
+
+每張 ≤ 800 行或 ≤ 20 檔。
+
+- P1：每一種 400；`fresh`／`continue`／`resume` 各自打出來的那一行（逐字比對，含引號）；同 `id` 重送不建第二個 session、不再打字；同 `id` 不同參數 409；60 秒逾時留著 session 且重送接著等；標題設上去；裝置權杖 403。
+- P2：四個發送點各一個測試，斷言欄位與「失敗時不發」；`nex-worker-exited` 照舊。
+- P3：見 §6。
+- 真機驗收（P1、P2 合併後，我自己的埠與暫存資料目錄）：launch 一個 `fresh` → 用 §4 送出一則並看到回合結束 → Hand to nex 看到事件與新的 execution id → take-to-terminal 看到事件。會用到額度的步驟先問使用者。
