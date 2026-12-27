@@ -1,6 +1,9 @@
 import { BrowserWindow } from 'electron'
 import { join } from 'node:path'
 import type { BrowserViewManager } from './browser-view-manager'
+import { guardAppWindow } from './app-window-guard'
+
+const MINI_URL = 'app://./mini-browser.html'
 
 interface MiniWindowEntry {
   window: BrowserWindow
@@ -31,6 +34,8 @@ export class MiniWindowManager {
         preload: join(__dirname, '../preload/index.js'),
       },
     })
+    // Same preload as the main window: it never opens a window and never leaves its own page.
+    guardAppWindow(win.webContents, () => [MINI_URL])
 
     this.entries.set(paneId, { window: win, paneId, parentWindow })
 
@@ -39,7 +44,7 @@ export class MiniWindowManager {
 
     // Load mini browser SPA entry (runs in parallel with URL load above)
     const query = `?paneId=${encodeURIComponent(paneId)}`
-    if (!win.isDestroyed()) win.loadURL(`app://./mini-browser.html${query}`)
+    if (!win.isDestroyed()) win.loadURL(`${MINI_URL}${query}`)
 
     // Cleanup on window close
     win.on('closed', () => {
