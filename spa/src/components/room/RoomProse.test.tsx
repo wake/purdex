@@ -221,6 +221,36 @@ describe('RoomProse links', () => {
 })
 
 // PR3 §4: the prose's links share the one hover card with the terminal.
+describe('RoomProse images (#4216)', () => {
+  it('draws no img: a markdown image is a plain link, so showing it sends no request', () => {
+    render(<RoomProse content="see ![a chart](https://example.com/a.png) here" />)
+    expect(document.querySelector('img')).toBeNull()
+    const a = screen.getByRole('link', { name: 'a chart' })
+    expect(a.getAttribute('href')).toBe('https://example.com/a.png')
+  })
+
+  it('an image with no alt shows its address as the link text', () => {
+    render(<RoomProse content="![](https://example.com/b.png)" />)
+    expect(document.querySelector('img')).toBeNull()
+    expect(screen.getByRole('link', { name: 'https://example.com/b.png' })).toBeInTheDocument()
+  })
+
+  it('clicking the image link opens it like any prose link', () => {
+    render(<RoomProse content="![pic](https://example.com/c.png)" />)
+    fireEvent.click(screen.getByRole('link', { name: 'pic' }))
+    expect(deps.openBrowserTab).toHaveBeenCalledWith('https://example.com/c.png')
+  })
+
+  it('an image inside a link is text inside that one link, not a link in a link', () => {
+    render(<RoomProse content="[![badge](https://example.com/d.svg)](https://example.com/repo)" />)
+    expect(document.querySelector('img')).toBeNull()
+    const links = document.querySelectorAll('a')
+    expect(links).toHaveLength(1)
+    expect(links[0].getAttribute('href')).toBe('https://example.com/repo')
+    expect(links[0].textContent).toBe('badge')
+  })
+})
+
 describe('RoomProse link hover card', () => {
   const A = 'https://a.example/x'
   const B = 'https://b.example/y'
