@@ -69,6 +69,12 @@ describe('removing a placeholder', () => {
     expect(removePlaceholderText('[Image #1]\nthen', '[Image #1]')).toBe('then')
     expect(removePlaceholderText('a [Image #1] b', '[Image #1]')).toBe('a b')
     expect(removePlaceholderText('[Image #1] [Image #2]', '[Image #1]')).toBe('[Image #2]')
+    // #4111: an upload at the end of a line leaves a space behind the token; removing it leaves what the draft without that space left
+    expect(removePlaceholderText('keep me [Image #1] ', '[Image #1]')).toBe('keep me')
+    expect(removePlaceholderText('[Image #1] ', '[Image #1]')).toBe('')
+    expect(removePlaceholderText('look\n[Image #1] ', '[Image #1]')).toBe('look')
+    expect(removePlaceholderText('[Image #1] [Image #2] ', '[Image #2]')).toBe('[Image #1]')
+    expect(removePlaceholderText('[Image #1] [Image #2] ', '[Image #1]')).toBe('[Image #2] ')
     expect(removePlaceholderText('[Image #1] [Image #2]', '[Image #2]')).toBe('[Image #1]')
     expect(removePlaceholderText('[Image #1] x [Image #1]', '[Image #1]')).toBe('x')
     expect(removePlaceholderText('a[Image #1]b', '[Image #1]')).toBe('ab')

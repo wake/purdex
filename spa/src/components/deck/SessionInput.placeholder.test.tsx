@@ -39,8 +39,8 @@ describe('placeholders in the draft', () => {
   it('an image leaves [Image #1], not the whole marker; the chip is there', async () => {
     render(ui())
     await attach(png('a.png'))
-    expect(box().value).toBe('[Image #1]')
-    expect(readDraft(KEY)).toBe('[Image #1]')
+    expect(box().value).toBe('[Image #1] ')
+    expect(readDraft(KEY)).toBe('[Image #1] ')
     expect(readAttachments(KEY)[0]).toMatchObject({ path: '/up/dev001/a.png', text: '[Image #1]', seq: 1 })
     expect(screen.getAllByTestId('attachment-chip')).toHaveLength(1)
   })
@@ -49,23 +49,23 @@ describe('placeholders in the draft', () => {
     render(ui())
     type('look')
     await attach(png('a.png'), png('b.png'))
-    expect(box().value).toBe('look [Image #1] [Image #2]')
+    expect(box().value).toBe('look [Image #1] [Image #2] ')
     await attach(pdf())
-    expect(box().value).toBe('look [Image #1] [Image #2]\n/up/dev001/doc.pdf')
+    expect(box().value).toBe('look [Image #1] [Image #2] \n/up/dev001/doc.pdf\n')
   })
 
   it('removing one does not renumber the others, and a new image never takes a number that was used', async () => {
     render(ui())
     await attach(png('a.png'), png('b.png'))
     fireEvent.click(screen.getAllByRole('button', { name: /Remove attachment/ })[0])
-    expect(box().value).toBe('[Image #2]')
+    expect(box().value).toBe('[Image #2] ')
     expect(readAttachments(KEY).map((a) => a.seq)).toEqual([2])
     await attach(png('c.png'))
-    expect(box().value).toBe('[Image #2] [Image #3]')
+    expect(box().value).toBe('[Image #2] [Image #3] ')
     // the newest goes too: its number is still not handed out again
     fireEvent.click(screen.getAllByRole('button', { name: /Remove attachment/ })[1])
     await attach(png('d.png'))
-    expect(box().value).toBe('[Image #2] [Image #4]')
+    expect(box().value).toBe('[Image #2] [Image #4] ')
   })
 
   it('a send does not start the numbers over', async () => {
@@ -73,7 +73,7 @@ describe('placeholders in the draft', () => {
     await attach(png('a.png'))
     enter()
     await attach(png('b.png'))
-    expect(box().value).toBe('[Image #2]')
+    expect(box().value).toBe('[Image #2] ')
   })
 })
 
@@ -137,10 +137,10 @@ describe('sending expands the placeholders', () => {
     await attach(png('b.png'))
     enter()
     expect(screen.queryByTestId('queued-message')).toBeNull()
-    expect(box().value).toBe('[Image #1]')
+    expect(box().value).toBe('[Image #1] ')
     resolve({ filename: 'b.png', path: '/up/dev001/b.png' })
     await flush()
-    expect(box().value).toBe('[Image #1] [Image #2]')
+    expect(box().value).toBe('[Image #1] [Image #2] ')
   })
 
   it('what the agent reads is what it always was: the same text a long marker in the draft sent', async () => {
@@ -192,7 +192,7 @@ describe('undo brings the attachment back', () => {
   it('delete the placeholder: the chip hides and is not sent; undo the text: the chip is back (same picture) and is expanded again', async () => {
     render(ui())
     await attach(png('a.png'), png('b.png'))
-    const before = '[Image #1] [Image #2]'
+    const before = '[Image #1] [Image #2] '
     expect(box().value).toBe(before)
     const src = screen.getAllByRole('img', { name: 'a.png' })[0].getAttribute('src')
 
@@ -297,7 +297,7 @@ describe('two panes never share a number', () => {
     render(other())
     await attach(png('b.png'))
     expect(readAttachments(KEY)[0].seq).not.toBe(readAttachments(KEY2)[0].seq)
-    expect(box().value).toBe(`[Image #${readAttachments(KEY2)[0].seq}]`)
+    expect(box().value).toBe(`[Image #${readAttachments(KEY2)[0].seq}] `)
   })
 
   it('a placeholder pasted from another pane stays as typed: it names no picture here', async () => {

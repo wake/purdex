@@ -57,11 +57,11 @@ describe('session input attachments across tab switches', () => {
 
     rerender(<TabContent activeTab={dashTab} allTabs={all} />)
     expect(screen.queryByTestId('session-input')).toBeNull() // really unmounted
-    expect(readDraft(key)).toBe('look [Image #1]')
+    expect(readDraft(key)).toBe('look [Image #1] ')
     expect(readAttachments(key)).toHaveLength(1)
 
     rerender(<TabContent activeTab={sessionTab} allTabs={all} />)
-    expect(box().value).toBe('look [Image #1]')
+    expect(box().value).toBe('look [Image #1] ')
     expect(within(screen.getByTestId('attachment-chip')).getByRole('img', { name: 'shot.png' })).toBeInTheDocument()
   })
 
@@ -127,9 +127,9 @@ describe('session input attachments across tab switches', () => {
     expect(screen.queryByTestId('session-input')).toBeNull()
     up.resolve('/up/dev001/shot.png')
     await flush()
-    expect(readDraft(key)).toBe('[Image #1]')
+    expect(readDraft(key)).toBe('[Image #1] ')
     rerender(<TabContent activeTab={sessionTab} allTabs={all} />)
-    expect(box().value).toBe('[Image #1]')
+    expect(box().value).toBe('[Image #1] ')
     expect(within(screen.getByTestId('attachment-chip')).getByRole('img', { name: 'shot.png' })).toBeInTheDocument()
   })
 
@@ -149,7 +149,7 @@ describe('session input attachments across tab switches', () => {
     up.resolve('/up/dev001/shot.png')
     await flush()
     expect(screen.queryByTestId('attachment-uploading')).toBeNull()
-    expect(box().value).toBe('hello [Image #1]')
+    expect(box().value).toBe('hello [Image #1] ')
   })
 
   it('releasing the pane while the tab is away aborts the upload and writes nothing back', async () => {

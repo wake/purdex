@@ -92,13 +92,13 @@ describe('the worker deck across an App restart', () => {
     fireEvent.change(box(), { target: { value: 'half a thought' } })
     fireEvent.paste(box(), { clipboardData: { files: [new File(['x'], 'shot.png', { type: 'image/png' })], getData: () => '', types: ['Files'] } })
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
-    expect(box().value).toBe('half a thought [Image #1]')
+    expect(box().value).toBe('half a thought [Image #1] ')
     unmount()
 
     restart()
-    expect(readWorkerDraft(`${H}:${E}`)).toBe('half a thought [Image #1]')
+    expect(readWorkerDraft(`${H}:${E}`)).toBe('half a thought [Image #1] ')
     render(<TabContent activeTab={execTab} allTabs={all} />)
-    expect(box().value).toBe('half a thought [Image #1]')
+    expect(box().value).toBe('half a thought [Image #1] ')
     const paneId = (execTab.layout as { pane: { id: string } }).pane.id
     expect(readAttachments(draftKey(paneId, H, SID))).toHaveLength(1)
     expect(within(screen.getByTestId('attachment-chip')).getByRole('img', { name: 'shot.png' })).toBeInTheDocument()
