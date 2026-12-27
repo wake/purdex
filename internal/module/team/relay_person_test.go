@@ -102,9 +102,6 @@ func TestPersonRelay_UnattendedWithNoQuotaStillApprovedAndSpendsNothing(t *testi
 	if got := f.selfLeft("sid-1"); got != 0 {
 		t.Fatalf("self_left = %d, want 0 unchanged", got)
 	}
-	if p := f.pauses(); len(p) != 0 {
-		t.Fatalf("pause rows %+v, want none", p)
-	}
 	// and with quota left, none is spent
 	g := newFixture(t)
 	g.quotaWorld()
@@ -143,26 +140,6 @@ func TestPersonRelay_AMemberIsApproved_AndOneBeingKilledIsRefused(t *testing.T) 
 	code, body := g.beginPerson("sid-1", tok.Token)
 	if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrRelayUnsupported {
 		t.Fatalf("a member being killed: %d %s, want 409 %s", code, body, team.ErrRelayUnsupported)
-	}
-}
-
-// Mutation gate: keep the reask control on the person's release → a reask token is written (red).
-func TestPersonRelay_ReleasesThePauseWithoutAReask(t *testing.T) {
-	f := newFixture(t)
-	f.modHello("sid-1", "5")
-	f.seedPause("sid-1", team.PauseCauseQuota, team.PauseRoleSolo, "_aaaaaa", "t", 1)
-	out := f.personOpened("sid-1")
-	f.approvedByPerson(out)
-	if p := f.pauses(); len(p) != 0 {
-		t.Fatalf("pause rows %+v, want none", p)
-	}
-	for _, o := range f.outbox() {
-		if o.Kind == team.PauseOutboxReask {
-			t.Fatalf("a reask control was written: %+v", o)
-		}
-	}
-	if toks := f.tokens(); len(toks) != 0 {
-		t.Fatalf("release tokens %v, want none", toks)
 	}
 }
 
@@ -225,39 +202,6 @@ func TestPersonRelay_AReplayWithoutThePersonIsAConflict(t *testing.T) {
 	}
 }
 
-// The pauses end BEFORE the relay is written (codex R1): when they cannot, nothing is relayed, so no session is left relayed and
-// paused for good. Mutation gate: release after the relay → the op exists after the 500 (red).
-func TestPersonRelay_APauseThatCannotEndWritesNoRelay(t *testing.T) {
-	f := newFixture(t)
-	if _, err := f.m.store.db.Exec(`DROP TABLE pause_bounces`); err != nil { // ResumePauses' first statement now fails
-		t.Fatal(err)
-	}
-	tok := f.mintPerson("sid-1", team.PersonCmdRelay)
-	code, body := f.beginPerson("sid-1", tok.Token)
-	if code != http.StatusInternalServerError {
-		t.Fatalf("person begin with a pause that cannot end: %d %s, want 500", code, body)
-	}
-	if n := f.opCount(); n != 0 {
-		t.Fatalf("%d op(s) written, want none", n)
-	}
-	// the open-card path too
-	g := newFixture(t)
-	if code, body := g.beginRaw("sid-1"); code != http.StatusCreated {
-		t.Fatalf("card: %d %s", code, body)
-	}
-	if _, err := g.m.store.db.Exec(`DROP TABLE pause_bounces`); err != nil {
-		t.Fatal(err)
-	}
-	tok = g.mintPerson("sid-1", team.PersonCmdRelay)
-	if code, body := g.beginPerson("sid-1", tok.Token); code != http.StatusInternalServerError {
-		t.Fatalf("person begin over a card with a pause that cannot end: %d %s, want 500", code, body)
-	}
-	var open int
-	if err := g.m.store.db.QueryRow(`SELECT COUNT(*) FROM approval_requests WHERE state = 'open'`).Scan(&open); err != nil || open != 1 {
-		t.Fatalf("open rows = %d (%v), want the card still open", open, err)
-	}
-}
-
 // The person's token is spent only when the relay is committed (codex attack): a refusal or a storage failure costs nothing.
 // Mutation gate: spend at the check (consume up front) → the token is dead after the failure (red).
 func TestPersonRelay_ATokenSurvivesARefusalAndAStorageFailure(t *testing.T) {
@@ -275,7 +219,7 @@ func TestPersonRelay_ATokenSurvivesARefusalAndAStorageFailure(t *testing.T) {
 	}
 
 	g := newFixture(t)
-	if _, err := g.m.store.db.Exec(`DROP TABLE pause_bounces`); err != nil {
+	if _, err := g.m.store.db.Exec(`DROP TABLE relay_ops`); err != nil {
 		t.Fatal(err)
 	}
 	tok = g.mintPerson("sid-1", team.PersonCmdRelay)
@@ -287,34 +231,10 @@ func TestPersonRelay_ATokenSurvivesARefusalAndAStorageFailure(t *testing.T) {
 	}
 }
 
-// The pauses end in the relay's transaction (codex R1 + attack): when the relay cannot be written the pauses stay, and when it
-// is written they are gone. Mutation gate: end them in a transaction of their own, first → the pause row is gone after the
-// refused begin (red).
-func TestPersonRelay_ThePausesAndTheRelayAreOneTransaction(t *testing.T) {
-	f := newFixture(t)
-	f.makeMember("sid-1")
-	if _, err := f.m.store.db.Exec(`UPDATE team_members SET state = 'killing' WHERE session_id = 'sid-1'`); err != nil {
-		t.Fatal(err)
-	}
-	f.seedPause("sid-1", team.PauseCauseQuota, team.PauseRoleSolo, "_aaaaaa", "t", 1)
-	tok := f.mintPerson("sid-1", team.PersonCmdRelay)
-	if code, _ := f.beginPerson("sid-1", tok.Token); code != http.StatusConflict {
-		t.Fatalf("a member being killed: %d, want 409", code)
-	}
-	if _, ok := f.pauses()["sid-1/quota"]; !ok {
-		t.Fatal("the pause ended although the relay was refused")
-	}
-	if n := f.opCount(); n != 0 {
-		t.Fatalf("%d op(s) after the refusal", n)
-	}
-}
-
 // A card another request decides between the read and the CAS is not the person's to approve (codex attack): the answer says what
-// it became (never an empty 200), the pauses stay and the token is unspent. Mutation gate: ignore the lost CAS and answer 201 /
-// resume anyway → red.
+// it became (never an empty 200) and the token is unspent. Mutation gate: ignore the lost CAS and answer 201 → red.
 func TestPersonRelay_ACardDeniedAtTheSameMomentIsNotApproved(t *testing.T) {
 	f := newFixture(t)
-	f.seedPause("sid-1", team.PauseCauseQuota, team.PauseRoleSolo, "_aaaaaa", "t", 1)
 	card := f.manualOpened("sid-1")
 	f.m.afterPersonCardRead = func() {
 		f.m.afterPersonCardRead = nil
@@ -327,11 +247,32 @@ func TestPersonRelay_ACardDeniedAtTheSameMomentIsNotApproved(t *testing.T) {
 	if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrRelayOpen || e.Op == nil || e.Op.State != team.RelayCancelled {
 		t.Fatalf("a card denied at the same moment: %d %s, want 409 relay_open with the cancelled op", code, body)
 	}
-	if _, ok := f.pauses()["sid-1/quota"]; !ok {
-		t.Fatal("the pause ended although the card was not approved")
-	}
 	if !f.m.validPerson("sid-1", team.PersonCmdRelay, tok.Token) {
 		t.Fatal("the token was spent although nothing was approved")
+	}
+}
+
+// Over an open card the approval and the op's claim are ONE transaction (codex critic): an op that cannot be claimed rolls the
+// whole approve back. Mutation gate: claim the op after the commit (as the generic close does) → the card is approved although
+// the op was not claimed (red).
+func TestPersonRelay_OverACardTheOpClaimIsInTheSameTransaction(t *testing.T) {
+	f := newFixture(t)
+	card := f.manualOpened("sid-1")
+	f.m.afterPersonCardRead = func() { // the op ends some other way between the read and the approve
+		f.m.afterPersonCardRead = nil
+		if _, err := f.m.store.db.Exec(`UPDATE relay_ops SET state = 'cancelled' WHERE id = ?`, card.Op.ID); err != nil {
+			t.Error(err)
+		}
+	}
+	tok := f.mintPerson("sid-1", team.PersonCmdRelay)
+	if code, body := f.beginPerson("sid-1", tok.Token); code != http.StatusInternalServerError {
+		t.Fatalf("an op that cannot be claimed: %d %s, want 500", code, body)
+	}
+	if st := f.rowState(card.RequestID); st != team.StateOpen {
+		t.Fatalf("the card is %s, want open (rolled back)", st)
+	}
+	if !f.m.validPerson("sid-1", team.PersonCmdRelay, tok.Token) {
+		t.Fatal("the token was spent by a rolled-back approve")
 	}
 }
 
@@ -359,50 +300,5 @@ func TestPerson_TheTableForgetsSpentAndExpiredTokens(t *testing.T) {
 	f.m.persons.mu.Unlock()
 	if n != 0 {
 		t.Fatalf("%d tokens after the last was spent, want 0", n)
-	}
-}
-
-// Over an open card the approval, the op's claim and the end of the pauses are ONE transaction (codex critic): an op that cannot be
-// claimed rolls the whole approve back. Mutation gate: claim the op after the commit (as the generic close does) → the card is
-// approved and the pause gone although the op was not claimed (red).
-func TestPersonRelay_OverACardTheOpClaimIsInTheSameTransaction(t *testing.T) {
-	f := newFixture(t)
-	f.seedPause("sid-1", team.PauseCauseQuota, team.PauseRoleSolo, "_aaaaaa", "t", 1)
-	card := f.manualOpened("sid-1")
-	f.m.afterPersonCardRead = func() { // the op ends some other way between the read and the approve
-		f.m.afterPersonCardRead = nil
-		if _, err := f.m.store.db.Exec(`UPDATE relay_ops SET state = 'cancelled' WHERE id = ?`, card.Op.ID); err != nil {
-			t.Error(err)
-		}
-	}
-	tok := f.mintPerson("sid-1", team.PersonCmdRelay)
-	if code, body := f.beginPerson("sid-1", tok.Token); code != http.StatusInternalServerError {
-		t.Fatalf("an op that cannot be claimed: %d %s, want 500", code, body)
-	}
-	if st := f.rowState(card.RequestID); st != team.StateOpen {
-		t.Fatalf("the card is %s, want open (rolled back)", st)
-	}
-	if _, ok := f.pauses()["sid-1/quota"]; !ok {
-		t.Fatal("the pause ended although the approve rolled back")
-	}
-	if !f.m.validPerson("sid-1", team.PersonCmdRelay, tok.Token) {
-		t.Fatal("the token was spent by a rolled-back approve")
-	}
-}
-
-func TestPersonRelay_OverACardThePausesEndAndNoReaskIsSent(t *testing.T) {
-	f := newFixture(t)
-	f.modHello("sid-1", "5")
-	f.seedPause("sid-1", team.PauseCauseQuota, team.PauseRoleSolo, "_aaaaaa", "t", 1)
-	f.manualOpened("sid-1")
-	out := f.personOpened("sid-1")
-	f.approvedByPerson(out)
-	if p := f.pauses(); len(p) != 0 {
-		t.Fatalf("pause rows %+v, want none", p)
-	}
-	for _, o := range f.outbox() {
-		if o.Kind == team.PauseOutboxReask {
-			t.Fatalf("a reask control was written: %+v", o)
-		}
 	}
 }

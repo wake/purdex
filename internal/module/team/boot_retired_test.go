@@ -8,14 +8,12 @@ import (
 	"github.com/wake/purdex/internal/team"
 )
 
-// retiredResidue seeds what the retired auto relay can leave behind, with unattended ON and every pause of the CURRENT on-period
-// (so the later "pauses" boot step does not resolve them: only the "auto relay retired" step can): two open asks, an open self_relay card and a member_relay card each with an op awaiting approval, a quota-paused solo
-// session whose mod speaks reask, a member paused by its lead, and a bounced message.
+// retiredResidue seeds what the retired auto relay can leave behind, with unattended ON: two open asks and an open self_relay card
+// and a member_relay card, each with an op awaiting approval.
 func retiredResidue(t *testing.T) *fixture {
 	t.Helper()
 	f := newFixture(t)
 	f.memberTeam("5")
-	f.m.modSeen["sid-solo"] = helloInfo{ModVersion: "5", Agent: "claude", At: f.clock.Load()}
 
 	// a second member: a member's own relay withdraws its ask, so the member_relay card is for another one
 	m2 := newMember("op-m2", uid(1), "sid-m2", "_mem002", f.clock.Load())
@@ -49,35 +47,16 @@ func retiredResidue(t *testing.T) *fixture {
 			t.Fatal(err)
 		}
 	}
-	// a notice still owed to sid-m1, which has no inbox: it heads the outbox and holds the line (head-of-line blocking), so the rows
-	// the step writes for sid-solo stay in the table for the assertions instead of racing the loop's first pass
-	if _, err := f.m.store.db.Exec(`INSERT INTO pause_outbox (session_id, kind, text, created_at) VALUES ('sid-m1', ?, 'an older notice', ?)`, team.PauseOutboxNotice, now0); err != nil {
-		t.Fatal(err)
-	}
 
 	f.finalCard("sid-1", 75) // an open self_relay card with its op awaiting approval (made before unattended is on, which approves at once)
 	f.setPool("sid-1", 0)
 	f.setQuota("sid-1", 5)
 	f.unatt.set(true)
 	f.qrule.set(true, nil)
-	disablePauseEntry(t) // today's held card, not the quota pause that replaces it
 	if code, _, ae := f.createRelay(rid(401), "/tmp/10.sock", "_mem002"); code != 201 {
 		t.Fatalf("member relay: %d %+v", code, ae)
 	}
 
-	st, _ := f.unatt.Unattended()
-	now := f.clock.Load()
-	for _, p := range []PauseRow{
-		{SessionID: "sid-solo", Cause: team.PauseCauseQuota, Role: team.PauseRoleSolo, OnSince: st.Since, Since: now},
-		{SessionID: "sid-m1", Cause: team.PauseCauseLead, Role: team.PauseRoleMember, TeamID: uid(1), LeadSessionID: "sid-1", Ref: "_mem001", OnSince: st.Since, Since: now},
-	} {
-		if _, err := f.m.store.AddPause(p); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := f.m.store.db.Exec(`INSERT INTO pause_bounces (session_id, from_addr, text_hash, at, first_line) VALUES ('sid-solo', 'a/b', 'h', 1, 'hi')`); err != nil {
-		t.Fatal(err)
-	}
 	return f
 }
 
@@ -107,41 +86,15 @@ func (f *fixture) count(q string) int {
 	return n
 }
 
-// anyPausedInRoster reports whether the roster built now shows any lead or member as paused.
-func (f *fixture) anyPausedInRoster() bool {
-	f.t.Helper()
-	r, err := f.m.buildRoster()
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	for _, tr := range r.Teams {
-		if tr.Lead.Paused != nil {
-			return true
-		}
-		for _, mem := range tr.Members {
-			if mem.Paused != nil {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// The step cancels the open cards (not approves: it runs before "unattended"), withdraws the asks, ends every pause with its
-// "resumed" notice and reask, and the roster stops showing a pause. Mutation gates: move the step after "unattended" → the cards
-// are approved (red); drop any of its three parts → that part's assertion is red.
+// The step cancels the open cards (not approves: it runs before "unattended"), and withdraws the asks. Mutation gates: move the step after
+// "unattended" → the cards are approved (red); drop any of its parts → that part's assertion is red.
 func TestBootRetired_ClearsTheResidueEvenWithUnattendedOn(t *testing.T) {
 	f := retiredResidue(t)
-	if !f.anyPausedInRoster() {
-		t.Fatal("fixture: the roster shows no pause before the boot")
-	}
 	if f.count(`SELECT COUNT(*) FROM relay_asks WHERE state = 'open'`) != 2 || f.rowCount("self_relay") != 1 || f.rowCount("member_relay") != 1 {
 		t.Fatalf("fixture: open asks %d, self_relay cards %d, member_relay cards %d, want 2, 1, 1",
 			f.count(`SELECT COUNT(*) FROM relay_asks WHERE state = 'open'`), f.rowCount("self_relay"), f.rowCount("member_relay"))
 	}
 	f.m.rosterFlush()
-	w := f.watchRoster()
-
 	if err := f.m.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -163,33 +116,6 @@ func TestBootRetired_ClearsTheResidueEvenWithUnattendedOn(t *testing.T) {
 	}
 	if n := f.count(`SELECT COUNT(*) FROM relay_ops WHERE state = 'awaiting_approval'`); n != 0 {
 		t.Fatalf("%d ops still awaiting approval", n)
-	}
-	if f.count(`SELECT COUNT(*) FROM session_pauses`) != 0 || f.count(`SELECT COUNT(*) FROM pause_bounces`) != 0 {
-		t.Fatalf("pauses left: %+v", f.pauses())
-	}
-	var resumed, reask bool
-	for _, o := range f.outbox() {
-		if o.Session == "sid-solo" && o.Kind == team.PauseOutboxReask {
-			reask = true
-		}
-		if o.Session == "sid-solo" && o.Kind == team.PauseOutboxNotice {
-			resumed = true
-		}
-	}
-	if !resumed || !reask {
-		t.Fatalf("outbox for the solo session: resumed notice %v, reask %v; outbox = %+v", resumed, reask, f.outbox())
-	}
-	if f.anyPausedInRoster() {
-		t.Fatal("the roster still shows a pause")
-	}
-	changed := 0
-	for _, ev := range w.drain() {
-		if ev.Op == "changed" {
-			changed++
-		}
-	}
-	if changed == 0 {
-		t.Fatal("no roster `changed` was published for the cleared pauses")
 	}
 }
 

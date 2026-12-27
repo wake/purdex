@@ -27,16 +27,6 @@ var ErrMemberRelayIsLeads = errors.New("the session is an active member of a liv
 // the begin's check); any other failure, or a close that is no approval,
 // writes nothing either. It returns the row and the op as committed.
 func (s *Store) CreateSelfRelayApproved(op team.RelayOp, a team.Approval, hash string, c Close) (team.Approval, team.RelayOp, error) {
-	return s.createSelfRelay(op, a, hash, c, nil)
-}
-
-// CreateSelfRelayApprovedThen is CreateSelfRelayApproved with one more statement set run on the same transaction after the op is
-// claimed and before it commits (a person's own /relay ends the session's pauses there, RT-1a): if then fails nothing is written.
-func (s *Store) CreateSelfRelayApprovedThen(op team.RelayOp, a team.Approval, hash string, c Close, then func(tx *sql.Tx) error) (team.Approval, team.RelayOp, error) {
-	return s.createSelfRelay(op, a, hash, c, then)
-}
-
-func (s *Store) createSelfRelay(op team.RelayOp, a team.Approval, hash string, c Close, then func(tx *sql.Tx) error) (team.Approval, team.RelayOp, error) {
 	fail := func(err error) (team.Approval, team.RelayOp, error) {
 		return team.Approval{}, team.RelayOp{}, fmt.Errorf("create approved self relay %s: %w", a.ID, err)
 	}
@@ -73,11 +63,6 @@ func (s *Store) createSelfRelay(op team.RelayOp, a team.Approval, hash string, c
 	}
 	if res != ReportApplied {
 		return fail(fmt.Errorf("op %s is %s; the approve could not claim it", op.ID, claimed.State))
-	}
-	if then != nil {
-		if err := then(tx); err != nil {
-			return fail(err)
-		}
 	}
 	if err := tx.Commit(); err != nil {
 		return fail(fmt.Errorf("commit: %w", err))
