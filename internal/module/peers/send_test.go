@@ -2393,3 +2393,33 @@ func TestSend_OriginResolverAddressResolves(t *testing.T) {
 	p.recvLine()
 	p.assertNoLine()
 }
+
+// With no pause-gate service registered (the state of every daemon since the pause was retired), a message reaches its session on
+// all three delivery points: the local arm of /send, the outbound arm to another host, and the receiving /deliver. A guard that
+// stays green when the gate code is deleted, not one that was red first.
+func TestSend_NoGateServiceDeliversEverywhere(t *testing.T) {
+	s := newSendEnv(t, envOpts{})
+	if _, ok := s.m.core.Registry.Get("peers.pause-gate"); ok {
+		t.Fatal("a pause gate is registered")
+	}
+	p := s.addLocalPeer(localPeerName, localPeerSessionID, localPeerPID)
+	if resp := s.sendOK(s.localSendReq()); resp.Result != ipeers.ResultDelivered {
+		t.Fatalf("local send: %+v", resp)
+	}
+	p.recvLine()
+
+	r := newSendEnv(t, envOpts{})
+	r.set(func(s *sendEnv) {
+		s.postResp = ipeers.DeliverResponse{Result: ipeers.ResultDelivered, EffectiveMode: ipeers.ModePrompting}
+	})
+	if resp := r.sendOK(r.sendReq()); resp.Result != ipeers.ResultDelivered {
+		t.Fatalf("remote send: %+v", resp)
+	}
+	r.onlyPost()
+
+	e := newDeliverEnv(t, envOpts{})
+	if resp := e.deliverOK(e.request()); resp.Result != ipeers.ResultDelivered {
+		t.Fatalf("deliver: %+v", resp)
+	}
+	e.recvLine()
+}
