@@ -142,6 +142,30 @@ func TestFacts_AnUnsupportedKindIsNotStoredSoAResendAfterTheUpgradeCompletes(t *
 	}
 }
 
+// A `relay_ask` fact is no longer applied: unsupported_kind, nothing stored, no message, and its id is not burned (an `ended`
+// under the same id still completes). Mutation gate: put relay_ask back in factKindApplied only -> 200 and a mirror row (red).
+func TestFacts_ARelayAskFactIsRefusedAsAnUnsupportedKind(t *testing.T) {
+	f := factFixture(t)
+	f.remoteRow("abc12", "lead:1", "mk1", rowActive)
+	code, body := f.postFact(leadPrincipal(), relayAskFact(factUUID1, "mk1", rid(800), 71, 300))
+	if code != 400 || errCode(t, body) != "unsupported_kind" {
+		t.Fatalf("relay_ask = %d %s, want 400 unsupported_kind", code, body)
+	}
+	if n := factLogCount(t, f); n != 0 {
+		t.Fatalf("%d logged, want 0", n)
+	}
+	var asks int
+	if err := f.m.store.db.QueryRow(`SELECT COUNT(*) FROM relay_asks`).Scan(&asks); err != nil || asks != 0 {
+		t.Fatalf("relay_asks rows = %d (%v), want 0", asks, err)
+	}
+	if c := f.sender.calls(); len(c) != 0 {
+		t.Fatalf("messages sent: %+v", c)
+	}
+	if code, body := f.postFact(leadPrincipal(), endedFact(factUUID1, "mk1")); code != 200 {
+		t.Fatalf("ended under the same id = %d %s", code, body)
+	}
+}
+
 // Rule 3: wrong_host is stored with the fact's hash: a replay answers it, another body under the id is id_conflict.
 func TestFacts_AWrongHostRefusalIsStored(t *testing.T) {
 	f := factFixture(t)
