@@ -35,7 +35,8 @@ function PdfPreviewPaneInner({ source, filePath }: { source: FileSource; filePat
         if (!stale) setLoaded({ backend, filePath, error: err.message })
       })
 
-    return () => { stale = true; if (url) URL.revokeObjectURL(url) }
+    // Clearing on cleanup too: switching away and straight back must not reuse the URL just revoked (or an old error).
+    return () => { stale = true; if (url) URL.revokeObjectURL(url); setLoaded(null) }
   }, [backend, filePath])
 
   if (!backend) return <div className="flex-1 flex items-center justify-center text-red-400 text-xs">No FS backend</div>
