@@ -26,7 +26,13 @@ export function createLinkPreviewService(deps: LinkPreviewServiceDeps) {
     try {
       const got = await fetchPreviewHtml(url, deps)
       const p = got === null ? null : extractPreview(got.html)
-      return p && (p.title || p.description || p.siteName) ? p : null
+      if (!p || !(p.title || p.description || p.siteName)) return null
+      // only the text goes back: the page's image and icon addresses stay in the main process
+      const out: LinkPreview = {}
+      if (p.title) out.title = p.title
+      if (p.description) out.description = p.description
+      if (p.siteName) out.siteName = p.siteName
+      return out
     } catch {
       return null
     }

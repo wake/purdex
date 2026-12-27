@@ -3,8 +3,10 @@
 // is a single linear scan with indexOf and a small character state machine: no regex that can backtrack, no regex for
 // attributes. The result is plain text only (entities decoded, control and bidi characters replaced, whitespace folded,
 // each field cut by code point); the caller shows it as text, never as HTML. Nothing is logged.
-/** `imageUrl` / `iconUrl` are raw (maybe relative) URLs from the page; the caller resolves and judges them. */
-export interface LinkPreview { title?: string; description?: string; siteName?: string; imageUrl?: string; iconUrl?: string }
+/** What goes back to the renderer; `image` / `favicon` are data URLs made by the service, never remote addresses. */
+export interface LinkPreview { title?: string; description?: string; siteName?: string; image?: string; favicon?: string }
+/** What the HTML says; `imageUrl` / `iconUrl` are raw (maybe relative) URLs the service still has to resolve and judge. */
+export interface ExtractedPreview { title?: string; description?: string; siteName?: string; imageUrl?: string; iconUrl?: string }
 
 export const MAX_TITLE = 200
 export const MAX_DESCRIPTION = 300
@@ -132,7 +134,7 @@ function urlField(raw: string | undefined): string | undefined {
 
 const SKIP_ICON_TYPES = new Set(['image/svg+xml', 'image/x-icon', 'image/vnd.microsoft.icon'])
 
-export function extractPreview(html: string): LinkPreview {
+export function extractPreview(html: string): ExtractedPreview {
   // Comments, scripts and styles go first, so a `</head` inside one of them does not end the head. With no `</head`,
   // the limit is the first 256 KB of the raw HTML, not of what is left after stripping.
   const skip = (t: string) => strip(strip(strip(t, '<!--', '-->', false), '<script', '</script', true), '<style', '</style', true)
@@ -175,7 +177,7 @@ export function extractPreview(html: string): LinkPreview {
     }
   }
 
-  const out: LinkPreview = {}
+  const out: ExtractedPreview = {}
   const title = clean(found['og:title'], MAX_TITLE) ?? clean(found['title'], MAX_TITLE)
   const description = clean(found['og:description'], MAX_DESCRIPTION) ?? clean(found['description'], MAX_DESCRIPTION)
   const siteName = clean(found['og:site_name'], MAX_SITE_NAME)

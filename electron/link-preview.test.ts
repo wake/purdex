@@ -58,6 +58,15 @@ describe('cache', () => {
   })
 })
 
+describe('what goes back to the renderer', () => {
+  it('is only title, description and site name: a page naming a thumbnail and an icon adds no key and no request', async () => {
+    const { request, svc } = setup('<head><title>T</title><meta name="description" content="D"><meta property="og:site_name" content="S">'
+      + '<meta property="og:image" content="https://a.test/i.png"><link rel="icon" href="/f.png"></head>')
+    expect(await svc.get('https://a.test/')).toEqual({ title: 'T', description: 'D', siteName: 'S' })
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('in flight', () => {
   function blocked() {
     const gates: Array<() => void> = []
