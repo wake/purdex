@@ -47,3 +47,30 @@
 
 - Go：改到的套件 `./internal/module/conversation/`，加上 `pdx test lint`。
 - SPA：spa-related、tsc-force、十個守門測試。
+
+## codex plan 審閱（task-my5wf59n-he0bi5）之後的修正
+
+1. **規則加一個例外：Cf 裡看得見的那 10 個字元留下**（codex 2、7）。
+   - 這 10 個是 Unicode 的 Prepended_Concatenation_Mark：U+0600–0605、U+06DD、U+070F、U+0890–0891、U+08E2、U+110BD、U+110CD。它們是阿拉伯文、敘利亞文、凱提文的數字前置符號，畫面上看得見，拿掉會改掉正常文字。
+   - 這張的規則是拿掉**看不見的**字元，所以它們留下。兩邊都用明列的清單：JS 的 regex 不支援這個屬性。
+   - 規則變成：Cf 減兩個 joiner，再減這 10 個字元。
+   - `git/clean.go` 不動，它仍拿掉全部 Cf。它清的是 gh 回來的外部文字，預覽就是實際送出的內容，多拿掉幾個也不會讓兩邊不一致。PR 說明會寫明這個差異。
+   - soft hyphen（U+00AD）只在斷行時才看得見，照樣拿掉，並用測試釘住。
+2. **`normalizePrompt` 的其他使用者**（codex 1）：
+   - `useReviewCommentsStore.ts:79`、`CommentCard.tsx:36`、`feedback-message.ts:19`：review 留言與 feedback 訊息，也會跟著多拿掉一些看不見的字元，這正是這張要的效果；
+   - `send-queue.ts:394`：回音比對兩邊都過 `normalizePrompt`，規則一起變，比對結果一致。
+   - PR 層的 spa-related 會涵蓋這些檔的測試。
+3. **送出路徑**（codex 4、5）：
+   - 已經涵蓋：一般輸入、quick reply、worker 輸入都走 `planSend`；daemon 的兩個 submit route（`submit.go`、`typed_submit.go`）都走 `sanitizePrompt`。
+   - 刻意不涵蓋：peer 訊息、agent 回覆不是「人送出的草稿」，維持現有的契約。
+   - repo 裡沒有 iOS 的程式碼。
+4. **孤立的 surrogate**（codex 6）：JS 不會把它當成 Cf；經 JSON 送到 Go 之後，會變成 U+FFFD。這是現有的行為，不在這張處理，PR 說明註明。
+
+## 測試補充（codex 3、8、9）
+
+- **ZWNJ**：直接用 U+200C 夾在兩個字中間，確認留下；**ZWJ**：用 emoji 序列確認留下。
+- **全 Cf 列舉**：確認兩個 joiner 與 10 個前置符號留下，其他全部拿掉。
+- **variation selector**：U+FE0F 與 U+E0100 不在 Cf，確認留下。
+- **前置符號**：U+0600、U+06DD、U+070F 留下；soft hyphen U+00AD 拿掉。
+- **只有新加入的 Cf 字元**：Go 得到 `empty_text`，TS 得到 `empty`。
+- **超過 4000 bytes、清掉之後回到上限內**：會接受，確認是先清理、再算長度。
