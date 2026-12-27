@@ -12,10 +12,10 @@ spec：`docs/specs/2026-12-27-auto-relay-retirement-spec.md`（§2.2 的 A5、§
 | # | 決定 | 理由 |
 |---|---|---|
 | D1 | **拆七張**（spec 原本寫兩張）：6a-1～6a-5、6b-1、6b-2。每張 ≤ 20 檔（整檔刪除也算一檔），下面每張的估計都留了至少兩檔的餘裕 | 暫停專屬的正式檔 17 個、測試 14 個，加上要改的留下來的檔，共約 60 檔 |
-| D2 | **第一張就讓殘留的暫停列失效**：6a-1 拿掉 team 模組對 peers 關卡的註冊（`module.go:480`）。之後 `session_pauses` 裡不管有什麼列，訊息都照送 | 暫停列唯一會影響行為的讀者是這道關卡。先拔掉它，後面幾張刪「解除」的程式時，就不會出現「解除不掉、又還在擋訊息」的中間狀態（codex F2）。正式環境進不了暫停，所以拿掉註冊沒有行為差別；沒有人註冊時 `peers.paused()` 回 false（`internal/module/peers/pause_gate.go:44-48`） |
+| D2 | **第一張就讓殘留的暫停列不再擋訊息**：6a-1 拿掉 team 模組對 peers 關卡的註冊（`module.go:480`）。之後 `session_pauses` 裡不管有什麼列，訊息都照送 | 殘留資料會讓一個對話「比今天更糟」的只有這道關卡。先拔掉它，後面幾張刪「解除」的程式時，就不會出現「解除不掉、又還在擋訊息」的中間狀態（codex F2）。殘留資料其餘還會做的事列在 §4.1，都是今天就有的行為。正式環境進不了暫停，所以拿掉註冊沒有行為差別；沒有人註冊時 `peers.paused()` 回 false（`internal/module/peers/pause_gate.go:44-48`） |
 | D3 | **刪除方向固定**：team 模組裡的呼叫端 → team 模組的核心檔 → peers 關卡、推播、共用型別。不能反過來 | team 模組 import `peersmod.PauseGateKey`、`FlowSender`、`team.PauseNotifier`；peers 與 push 不 import team 模組 |
 | D4 | **兩個能力名都在 6a-1 拿掉**：`team.pause.v1`、`relay.unanswered.v1` | ≤810 的 App 與 iOS 0.6.99 都是「主機列出能力才讀、才顯示」（App：`git show 9a7add014:spa/src/lib/team/paused-refresh.ts:11-13,25-28`；iOS：`App/Sources/Approvals/Pause.swift:5-6`）。能力名先消失，它們就不打那兩條路由 |
-| D5 | **開機的解除步驟跟著它呼叫的程式一起消失**，不另外補 `DELETE`：「申請沒回」的在 6a-2、其餘在 6a-4 | 有 D2 之後，還原舊備份帶回來的暫停列沒有作用。spec §3.2 說「不能直接把表清空」是為了叫醒 mod 的 `pausedLatch`，810 的 mod 已經沒有它 |
+| D5 | **開機的解除步驟跟著它呼叫的程式一起消失**，不另外補 `DELETE`：「申請沒回」的在 6a-2、其餘在 6a-4 | 有 D2 之後，還原舊備份帶回來的暫停列不擋訊息，其餘的作用見 §4.1。spec §3.2 說「不能直接把表清空」是為了叫醒 mod 的 `pausedLatch`，810 的 mod 已經沒有它 |
 | D6 | **手動 `/relay` 在 6a-4 改**：拿掉 `personResume`、`afterPersonResume`（`relay_person.go:24-41`）。`beginPerson` 改呼叫 `CreateSelfRelayApproved`，`CreateSelfRelayApprovedThen` 沒人用就刪。**`closeSelfRelayApprovedThen` 與它的 `then` 參數要留**：`personApproveOpen` 用它在同一個交易裡寫 `reportRelayIn`（`relay_person.go:86-99`）。除了「順手結束暫停」之外，回應、寫入的列、公告的事件都不變 | spec §2.1「手動 `/relay` 行為不變」。整期風險最高的一處 |
 | D7 | **跨主機的 `team.lead_paused`／`team.lead_resumed` 在 6b-1 兩邊同時拿掉**：接收端的接受清單（`commands_handler.go:91`）與對外公告的清單（`internal/module/peers/team_caps.go:18`）同一張 PR | 舊的發送端送之前會看對方公告，沒公告就丟掉（`outbox_commands.go:73-79`）。自己佇列裡殘留的這兩種命令，拿掉 `leadNoticeKind` 後會被當一般命令送出，對方回 400，pump 把它結案、不會卡住後面的命令（`outbox_pump.go:309`）；6b-1 用測試釘住 |
 | D8 | **這兩個欄位的型別留到第 10 期**（daemon 這期起不讀不寫）：`team.Approval.UnansweredAt`（CLI `cmd/pdx/relay.go:555` 的 `--return-unanswered` 還在讀）、`RelayBeginRequest.ReaskID`（CLI 的 `--reask`） | 第 5 期 L4 的同一個做法 |
@@ -43,7 +43,7 @@ spec：`docs/specs/2026-12-27-auto-relay-retirement-spec.md`（§2.2 的 A5、§
 
 - 刪：`team/pause_unanswered.go`、`pause_unanswered_store.go`、`relay_ask_unanswered.go`。
 - 改：`store.go`（`:751` 的 `leaveUnansweredIn`；`:411,428` 的 SELECT 與 Scan 拿掉 `unanswered_at`，Go 欄位留著，D8；`:230-232,386-388` 兩個 `ensureColumn`，D10）、`sweeper.go:105-112,175`、`relay_handler.go:164-172`（hello 不再填 `waiting`；型別欄位 6b-2 才刪）、`relay_ask_store.go:31-64,83`、`relay_member_store.go:98-115`（留 `UPDATE relay_asks SET state='accepted'`）、`relay_member.go:200`、`boot.go:116`、`module.go:792-794`。
-- 測試：`pause_unanswered_test.go`（只留 `TestMigratePauseCauses_RebuildsAnOldTableKeepsRows`、`TestOpenStore_TheEarliestPauseSchemaOpensAndKeepsItsRows` 兩條，遷移還在；其餘刪）、`boot_retired_test.go`（含 `TestRelayAsks_UnansweredAtColumnOnAnOldTable`）、`relay_ask_accept_test.go`、`relay_handler_test.go`、`relay_person_test.go`（只動到「經沒回應的卡」的斷言）、`helpers_test.go`、`pause_retired_test.go`。
+- 測試：`pause_unanswered_test.go`（只留 `TestMigratePauseCauses_RebuildsAnOldTableKeepsRows`、`TestOpenStore_TheEarliestPauseSchemaOpensAndKeepsItsRows` 兩條，遷移還在；其餘刪）、`boot_retired_test.go`（含 `TestRelayAsks_UnansweredAtColumnOnAnOldTable`）、`relay_ask_accept_test.go`（這個檔裡跟暫停有關的前置與斷言在這張清完，後面不再碰）、`relay_handler_test.go`、`relay_person_test.go`（只動到「經沒回應的卡」的斷言）、`helpers_test.go`、`pause_retired_test.go`。
 - 新測試（先紅）：
   1. 假開關全開、一張 90% 以上的 `self_relay` 卡過了期限：sweeper 當一般逾時處理（卡 `timeout`、op `cancelled{timeout}`），`session_pauses` 沒有新列。
   2. hello 的原始回應沒有 `waiting`。
@@ -59,19 +59,19 @@ spec：`docs/specs/2026-12-27-auto-relay-retirement-spec.md`（§2.2 的 A5、§
   1. 假開關全開、無人值守、額度規則開、額度用完的 `begin`，**不呼叫** `disablePauseEntry`：開出等人核准的卡，不回 409 `paused_no_quota`，`session_pauses` 沒有新列。lead 命令 member 接力、池額度 0，同樣走舊路。
   2. 假開關全開、帶 `reask_id`（合法 UUID）又沒有 person token 的 `begin`：開出一張普通的卡，payload 沒有 `reask`、`reask_id`；用真的 hostconfig 時回 409 `self_relay_off`。
 
-### 6a-4 最後的呼叫端：手動 `/relay`、開機、開關、sweeper（約 14 檔）
+### 6a-4 最後的呼叫端：手動 `/relay`、開機、開關、sweeper、roster（約 17 檔）
 
-- 改：`relay_person.go`（D6）、`store_unattended.go`（`CreateSelfRelayApprovedThen`）、`boot.go:19-20,82-84,140`（`"pauses"` 步驟與 `retireAutoRelay` 的第 3 步）、`unattended_handler.go:151`、`sweeper.go:57`；`pause_resume.go` 裡因此沒人呼叫、被 lint 擋的函式一起刪。
-- 測試：`relay_person_test.go`、`boot_test.go`（開機順序）、`boot_retired_test.go`、`relay_retired_hostconfig_test.go`、`relay_ask_accept_test.go`（這四個檔把 `seedPause`、`f.pauses()` 的前置與斷言都拿掉，6a-5 就不用再碰）、`pause_resume_test.go`（經 sweeper、開機、開關進來的刪掉；直接呼叫 store 的留到 6a-5）、`helpers_test.go`、`pause_retired_test.go`。
+- 改：`relay_person.go`（D6）、`store_unattended.go`（`CreateSelfRelayApprovedThen`）、`boot.go:19-20,82-84,140`（`"pauses"` 步驟與 `retireAutoRelay` 的第 3 步）、`unattended_handler.go:151`、`sweeper.go:57`、`roster.go:108-110,137,154,185-190`、`internal/team/wire_roster.go:39-41`（`RosterSession.Paused`）；`pause_resume.go` 裡因此沒人呼叫、被 lint 擋的函式一起刪。
+- 測試：`relay_person_test.go`、`boot_test.go`（開機順序）、`boot_retired_test.go`（含 `:123,127` 讀 roster `Paused` 的斷言；這兩個檔把 `seedPause`、`f.pauses()` 的前置與斷言都拿掉，6a-5 就不用再碰）、`pause_resume_test.go`（經 sweeper、開機、開關進來的刪掉；直接呼叫 store 的留到 6a-5）、`internal/team/wire_roster_test.go`、`internal/team/wire_pause_test.go:25-28`（兩個帶 `Paused` 的 roster 案例）、`helpers_test.go`、`pause_retired_test.go`。
 - `relay_person_test.go`：16 條裡 5 條是暫停專屬，刪（`TestPersonRelay_ReleasesThePauseWithoutAReask`、`_APauseThatCannotEndWritesNoRelay`、`_ThePausesAndTheRelayAreOneTransaction`、`_OverACardThePausesEndAndNoReaskIsSent`、`TestPerson_TheTableForgetsSpentAndExpiredTokens`）；其餘只拿掉暫停的前置與斷言，**每一條原本驗的手動 `/relay` 行為都要留著**。PR 說明逐條列出改了什麼。
-- 新測試（先紅）：DB 裡有一筆殘留的 `session_pauses` 列（D13 的做法）：手動 `/relay` 照常 201、op `claimed`、公告 closed，那一列原封不動；開著一張卡時的手動 `/relay`（`personApproveOpen`）同樣；開機成功、那一列還在。
+- 新測試（先紅）：DB 裡有一筆殘留的 `session_pauses` 列（D13 的做法）：手動 `/relay` 照常 201、op `claimed`、公告 closed，那一列原封不動；開著一張卡時的手動 `/relay`（`personApproveOpen`）同樣；開機成功、那一列還在；roster 的原始 JSON 沒有 `paused`。
 
-### 6a-5 核心檔：恢復、outbox、退回暫存、store、roster（約 17 檔）
+### 6a-5 核心檔：恢復、outbox、退回暫存、store（約 15 檔）
 
 - 刪：`team/pause_resume.go`、`pause_resume_store.go`、`pause_store.go`（含建表與兩個遷移，D10）、`pause_outbox.go`；測試 `pause_outbox_test.go`、`pause_resume_test.go`、`pause_store_test.go`、`pause_verdict_test.go`、`pause_unanswered_test.go`。
-- 改：`module.go`（`:125-126,162-173` 的欄位、`:477-479` 的初始化、`:690` 的 goroutine）、`store.go`（`:46-52` 的測試縫、`:370-384` 呼叫建表與遷移的地方）、`roster.go:108-110,137,154,185-190`、`internal/team/wire_roster.go:39-41`（`RosterSession.Paused`）。
-- 測試：`wire_roster_test.go`、`pause_remote_notice_test.go`（lead 主機「恢復時發通知」的測試刪掉）、`helpers_test.go`、`pause_retired_test.go`。
-- 新測試（先紅）：roster 的原始 JSON 沒有 `paused`；新建的 team.db 沒有那四張表；帶著最早版本那四張表與資料的舊 DB 開得起來、資料原封不動。
+- 改：`module.go`（`:125-126,162-173` 的欄位、`:477-479` 的初始化、`:690` 的 goroutine）、`store.go`（`:46-52` 的測試縫、`:370-384` 呼叫建表與遷移的地方）。
+- 測試：`relay_retired_hostconfig_test.go`（`f.pauses()` 的「沒有暫停」斷言拿掉）、`pause_remote_notice_test.go`（lead 主機「恢復時發通知」的測試刪掉）、`helpers_test.go`、`pause_retired_test.go`。
+- 新測試（先紅）：新建的 team.db 沒有那四張表；帶著最早版本那四張表與資料的舊 DB 開得起來、資料原封不動。
 - 這張拿掉一個 goroutine（`runPauseOutbox`）與 module 的鎖欄位：PR 層加跑 `go-race ./internal/module/team/`。
 - 這張之後，`pause_lead_notice.go`、peers 關卡、push 的 `NotifyPause`、`wire_pause.go` 都沒有呼叫端，但還在。
 
@@ -109,6 +109,17 @@ spec：`docs/specs/2026-12-27-auto-relay-retirement-spec.md`（§2.2 的 A5、§
 | 兩台 daemon 版本不同的那幾分鐘（mlab 先升、air26 後升） | 舊的一方不會送 `team.lead_paused`（它進不了暫停）；真的送了，新的一方沒公告，舊發送端會丟掉（D7） |
 | 還原一份帶著暫停列的舊備份 | 6a-1 起那些列不再擋訊息（D2）。開機的解除在它呼叫的程式刪掉前照舊做（D5）；之後那些列留在 DB、沒有人讀 |
 
+### 4.1 殘留資料還會做什麼
+
+只在「還原一份舊備份」時才會有殘留資料（兩台現在都是 0 列，§5）。下面每一項都是今天（811）就有的行為，不是拆順序造成的；刪掉對應程式的那一張之後就沒有了。
+
+| 殘留資料 | 6a-1 之後還會做什麼 | 到哪一張為止 |
+|---|---|---|
+| `session_pauses` | roster 帶 `paused`：811 的 App 不讀；≤810 的 App 與 iOS 可能顯示「被擋下」，解除按鈕會得到 404。6a-2 起「申請沒回」的那種開機不再解除，所以 6a-2 到 6a-4 之間這個顯示會一直留著（只影響舊版畫面） | 6a-4 |
+| `pause_outbox` | outbox 迴圈把還沒送的通知、推播、reask 控制訊息送出去，每筆最多試 30 次。810 的 mod 會吞掉 reask、不做事 | 6a-5 |
+| `pause_release_tokens` | 還沒過期的權杖（壽命 24 小時）可以讓帶 `reask_id` 的 `begin` 不看開關、開出一張要人核准的卡（`relay_begin.go:175-238`）。那張卡過期後：6a-2 之前會讓對話進「申請沒回」的暫停，6a-2 起是一般逾時 | 6a-3 |
+| `pause_bounces` | 只在解除暫停時被讀出來當退回清單 | 6a-5 |
+
 ## 5 資料現況與未核對
 
 12-27 傍晚（兩台都是 811）唯讀查過：mlab 與 air26 的 `session_pauses`、`pause_outbox`、`pause_bounces`、`pause_release_tokens` 都是 0 列；沒有帶 `unanswered_at` 的開著的卡或申請；兩台的 `team_commands` 裡沒有任何一筆 `team.lead_paused`／`team.lead_resumed`（不論狀態）。
@@ -130,3 +141,10 @@ spec：`docs/specs/2026-12-27-auto-relay-retirement-spec.md`（§2.2 的 A5、§
 | F3 important 0.99 | 6a-2 實算 21 檔 | 重問移到 6a-3、能力名移到 6a-1、型別清理移到 6b-2（D11） |
 | F4 important 0.96 | 6a-4 照 D6 做完至少 21 檔；`closeSelfRelayApprovedThen` 的 `then` 不能刪 | 拆成 6a-4（呼叫端）與 6a-5（核心檔）；D6 寫明要留的那個 |
 | F5 important 0.94 | 6b-1 沒有測自己佇列裡殘留的 `team.lead_paused`，而且會刪掉唯一相近的測試 | 6b-1 新測試第 2 條 |
+
+第二輪（增量，`task-my5s81ac-pmwrit`）：七張的檔數都沒有超過 20；D10 的 SQL 清除順序、6a-2 與 6a-3 的符號引用核對無問題；兩條 finding 採納。之後沒有再送第三輪：改動是把一句話收窄、把 roster 從 6a-5 搬到 6a-4，引用關係我自己用 `rg` 核過（讀 roster `Paused` 的只有 `roster.go:137,154`、`wire_pause_test.go:25-28`、`boot_retired_test.go:123,127` 與 6a-1 就刪掉的 `pause_handler_test.go`）。
+
+| # | 內容 | 處理 |
+|---|---|---|
+| G1 critical 0.99 | D2 說「殘留列沒有作用」說得太滿：有效的解除權杖仍能讓 `begin` 開卡、`pause_outbox` 的迴圈仍會送出殘留的通知、roster 仍帶 `paused` | D2 改成只主張「不再擋訊息」；其餘列在 §4.1，都是今天就有的行為。roster 的 `paused` 提前到 6a-4（跟開機的解除同一張拿掉） |
+| G2 critical 1.00 | 6a-5 拿掉 `RosterSession.Paused` 後，留到 6b-2 的 `internal/team/wire_pause_test.go:25-28` 編譯不過 | 那兩個案例跟著 roster 在 6a-4 拿掉 |

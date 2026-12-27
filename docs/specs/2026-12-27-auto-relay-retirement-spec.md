@@ -137,7 +137,7 @@ daemon 啟動時做一次，冪等，之後每次啟動都是空操作。放在�
 | 3 | **mod**：刪門檻觸發、member 申請、閒置計時、半接力、重問、閒置攔截、`/relay off｜on｜status`；`pdx-team` 技能文件改成只講手動 `/relay` 與 lead 命令 | 1 之後 |
 | 4 | **daemon 刪 A2、A3**：member 申請、四種通知與攔截、`--deny`、`pdx team` 的倒數 | 1 之後 |
 | 5 | **daemon 刪 A1 的閒置與半接力**（`--handoff` 共用的部分留）。`reask_id` 的重問與 hello 的 `waiting` 屬於暫停，在 6a 刪；推播的閒置文案跟 6b 的推播一起刪 | 4 之後 |
-| 6a-1～6a-5、6b-1、6b-2 | **daemon 刪 A5 暫停**。盤點後約 60 檔，拆七張：6a-1 兩條路由、`team.pause.v1` 與 `relay.unanswered.v1`、team 模組對訊息投遞關卡的註冊（從這張起，殘留的暫停列不再擋訊息）；6a-2「申請沒回」的暫停（含 hello 的 `waiting`）；6a-3「額度用完」的暫停入口與重問；6a-4 最後的呼叫端（手動 `/relay` 裡順手結束暫停的那段、開機的解除步驟、開關與 sweeper）；6a-5 核心檔（恢復、outbox、退回暫存、store、roster 的 `paused`、建表）；6b-1 跨主機的 `team.lead_paused`／`team.lead_resumed` 與閒置推播文案；6b-2 peers 的投遞關卡、推播、共用型別、CLI 退出碼。team 模組的核心一定先於 peers 關卡與推播刪（反過來編譯不過）。細節見 `docs/plans/2026-12-27-auto-relay-retirement-phase6-plan.md` | 4、5 之後 |
+| 6a-1～6a-5、6b-1、6b-2 | **daemon 刪 A5 暫停**。盤點後約 60 檔，拆七張：6a-1 兩條路由、`team.pause.v1` 與 `relay.unanswered.v1`、team 模組對訊息投遞關卡的註冊（從這張起，殘留的暫停列不再擋訊息）；6a-2「申請沒回」的暫停（含 hello 的 `waiting`）；6a-3「額度用完」的暫停入口與重問；6a-4 最後的呼叫端（手動 `/relay` 裡順手結束暫停的那段、開機的解除步驟、開關與 sweeper、roster 的 `paused`）；6a-5 核心檔（恢復、outbox、退回暫存、store、建表）；6b-1 跨主機的 `team.lead_paused`／`team.lead_resumed` 與閒置推播文案；6b-2 peers 的投遞關卡、推播、共用型別、CLI 退出碼。team 模組的核心一定先於 peers 關卡與推播刪（反過來編譯不過）。細節見 `docs/plans/2026-12-27-auto-relay-retirement-phase6-plan.md` | 4、5 之後 |
 | 7 | **daemon 刪 A4**：額度、池額度、`member_relay`、無人值守的接力自動核准；root 的計算留著 | 6b 之後 |
 | 7b | **daemon 刪 A1 的門檻卡**：`begin` 沒有 person token 時開 `self_relay` 卡的那一段與等核准的後續、hello 的門檻數字。排在 6、7 之後，因為暫停與額度的測試都拿這條 `begin` 當入口（35 個測試檔），先刪入口等於先改寫一批馬上要刪的測試 | 7 之後 |
 | 8 | **App 刪核准卡**：`self_relay`／`member_relay`／沒回的分支 | 1 之後 |
