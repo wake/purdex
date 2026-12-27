@@ -152,8 +152,7 @@ func pausesWritten(t *testing.T, f *fixture) int {
 	return n
 }
 
-// An exhausted relay quota while unattended is the card that waits for a person, not a pause: no 409, no session_pauses row. A lead's
-// relay of a member with the pool at 0 is the same. (No disablePauseEntry: nothing is left to close.)
+// An exhausted relay quota while unattended is the card that waits for a person, not a pause: no 409, no session_pauses row. (No disablePauseEntry: nothing is left to close.)
 // Mutation gate: approve the card at once instead of opening it → red.
 func TestPauseRetired_AnExhaustedQuotaOpensACardNotAPause(t *testing.T) {
 	t.Run("self relay", func(t *testing.T) {
@@ -170,20 +169,6 @@ func TestPauseRetired_AnExhaustedQuotaOpensACardNotAPause(t *testing.T) {
 		}
 		if a := f.row(resp.RequestID); a.State != team.StateOpen || f.op(resp.Op.ID).State != team.RelayAwaitingApproval {
 			t.Fatalf("card %s, op %s, want a card open for a person", a.State, f.op(resp.Op.ID).State)
-		}
-		if n := pausesWritten(t, f); n != 0 {
-			t.Fatalf("session_pauses has %d rows, want none", n)
-		}
-	})
-	t.Run("a lead's relay of a member, pool 0", func(t *testing.T) {
-		f := gateFixture(t, true, true, 0)
-		f.streamOf()
-		code, op, ae := f.createRelay(rid(500), "/tmp/10.sock", "_mem001")
-		if code != http.StatusCreated || op.State != team.RelayAwaitingApproval || ae.Error != "" {
-			t.Fatalf("relay: %d %+v %+v, want the card that waits", code, op, ae)
-		}
-		if f.rowCount("member_relay") != 1 || f.poolLeft("sid-1") != 0 {
-			t.Fatalf("cards %d, pool %d, want 1 card and the pool untouched", f.rowCount("member_relay"), f.poolLeft("sid-1"))
 		}
 		if n := pausesWritten(t, f); n != 0 {
 			t.Fatalf("session_pauses has %d rows, want none", n)

@@ -43,14 +43,7 @@ func TestSweep_UnseenRequested60sFails(t *testing.T) {
 func TestSweep_AnOpApprovedNineMinutesLateGetsItsOwnSixtySeconds(t *testing.T) {
 	disablePauseEntry(t) // this tests the held card (the legacy path); the pause that replaces it with the gate open has its own tests
 	f := newFixture(t)
-	f.memberTeam("2")
-	f.setPool("sid-1", 0)
-	f.unatt.set(true)
-	f.qrule.set(true, nil)
-	_, op, _ := f.createRelay(rid(501), "/tmp/10.sock", "_mem001")
-	if op.State != team.RelayAwaitingApproval {
-		t.Fatalf("op = %+v", op)
-	}
+	op, _ := f.awaitingMemberRelay(rid(501), rid(502)) // an older daemon's card
 	f.clock.Add(9 * minute)
 	f.sweepTimeouts()
 	if f.op(op.ID).State != team.RelayAwaitingApproval {

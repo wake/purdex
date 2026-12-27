@@ -88,11 +88,8 @@ func TestForwarded_CreateRecordsTheOpAndTheCommandTogether(t *testing.T) {
 
 // Fault injection between the op's insert and the command's enqueue: neither exists. Mutation: enqueue after the commit → the
 // op survives (red).
-func TestForwarded_AFailureBetweenTheOpAndTheCommandLeavesNeitherNorASpentPool(t *testing.T) {
+func TestForwarded_AFailureBetweenTheOpAndTheCommandLeavesNeither(t *testing.T) {
 	f, _ := fwdRelayFixture(t)
-	f.unatt.set(true)
-	f.qrule.set(true, nil)
-	f.setPool("sid-1", 2)
 	f.m.store.afterRelayCommandEnqueue = func() error { return errInjected }
 	code, _, _ := f.createRelay(fwdOp, "/tmp/10.sock", "air26/"+remoteRef)
 	if code != http.StatusInternalServerError {
@@ -104,14 +101,10 @@ func TestForwarded_AFailureBetweenTheOpAndTheCommandLeavesNeitherNorASpentPool(t
 	if n := len(f.relayCommands()); n != 0 {
 		t.Fatalf("%d commands left", n)
 	}
-	if left := f.poolLeft("sid-1"); left != 2 {
-		t.Fatalf("pool = %d, want 2 (a spend must roll back with the rest)", left)
-	}
 }
 
-// M that does not announce `relay` (or one that has not allowed this host, or cannot be reached) is told before the gate:
-// nothing is spent, nothing is written.
-func TestForwarded_RefusedBeforeTheGateWhenTheHostCannotApplyIt(t *testing.T) {
+// M that does not announce `relay` (or one that has not allowed this host, or cannot be reached) is told before anything is written.
+func TestForwarded_RefusedWhenTheHostCannotApplyIt(t *testing.T) {
 	cases := []struct {
 		name   string
 		caps   ipeers.TeamCaps
@@ -125,29 +118,14 @@ func TestForwarded_RefusedBeforeTheGateWhenTheHostCannotApplyIt(t *testing.T) {
 	}
 	for _, tc := range cases {
 		f, fc := fwdRelayFixture(t)
-		f.unatt.set(true)
-		f.qrule.set(true, nil)
-		f.setPool("sid-1", 2)
 		fc.caps["hostM"], fc.capsErr = tc.caps, tc.err
 		code, _, ae := f.createRelay(fwdOp, "/tmp/10.sock", "air26/"+remoteRef)
 		if code != tc.status || ae.Error != tc.code {
 			t.Errorf("%s: %d %s, want %d %s", tc.name, code, ae.Error, tc.status, tc.code)
 		}
-		if _, ok, _ := f.m.store.GetRelayOp(fwdOp); ok || len(f.relayCommands()) != 0 || f.poolLeft("sid-1") != 2 {
-			t.Errorf("%s: something was written or spent", tc.name)
+		if _, ok, _ := f.m.store.GetRelayOp(fwdOp); ok || len(f.relayCommands()) != 0 {
+			t.Errorf("%s: something was written", tc.name)
 		}
-	}
-}
-
-// With the pool on, one unit is spent in the create's transaction and the command is queued.
-func TestForwarded_TheGateSpendsOneUnitInTheSameTransaction(t *testing.T) {
-	f, _ := fwdRelayFixture(t)
-	f.unatt.set(true)
-	f.qrule.set(true, nil)
-	f.setPool("sid-1", 2)
-	f.relayForwarded(fwdOp)
-	if left := f.poolLeft("sid-1"); left != 1 {
-		t.Fatalf("pool = %d, want 1", left)
 	}
 }
 

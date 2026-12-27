@@ -16,10 +16,17 @@ import (
 func (f *fixture) awaitingMemberRelay(opID, rowID string) (team.RelayOp, team.Approval) {
 	f.t.Helper()
 	mr := f.memberTeam("2")
+	return f.insertAwaitingMemberRelay(opID, rowID, team.RelayOp{HostID: "h:1", SessionID: mr.SessionID, Ref: mr.Ref, PID: mr.PID, PaneID: "%2", ProcStart: memStart,
+		HandoffPath: "/p/" + opID + ".md"})
+}
+
+// insertAwaitingMemberRelay writes what an older daemon's gate left: base as an awaiting_approval member op of team uid(1) with its open
+// member_relay row (the lead's pool is spent out). Nothing opens one now; the approve, recheck and boot paths still read them.
+func (f *fixture) insertAwaitingMemberRelay(opID, rowID string, base team.RelayOp) (team.RelayOp, team.Approval) {
+	f.t.Helper()
 	now := f.clock.Load()
-	op := team.RelayOp{ID: opID, Kind: team.RelayKindMember, HostID: "h:1", SessionID: mr.SessionID, Ref: mr.Ref, TeamID: uid(1),
-		RequestID: rowID, State: team.RelayAwaitingApproval, HandoffPath: "/p/" + opID + ".md", PID: mr.PID, PaneID: "%2", ProcStart: memStart,
-		CreatedAt: now, UpdatedAt: now}
+	op := base
+	op.ID, op.Kind, op.TeamID, op.RequestID, op.State, op.CreatedAt, op.UpdatedAt = opID, team.RelayKindMember, uid(1), rowID, team.RelayAwaitingApproval, now, now
 	row := team.Approval{ID: rowID, Kind: team.KindMemberRelay, HostID: "h:1", Origin: team.Origin{SessionID: "sid-1", Ref: "_abc123", PID: 10},
 		Payload: []byte(`{"op_id":"` + opID + `"}`), State: team.StateOpen, CreatedAt: now, DeadlineAt: now + team.SelfRelayDeadlineS*1000, LeaseUntil: now + team.SelfRelayDeadlineS*1000}
 	if err := f.m.store.CreateRelayOp(op); err != nil {
