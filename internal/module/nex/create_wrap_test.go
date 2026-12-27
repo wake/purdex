@@ -130,3 +130,86 @@ func TestCreateBodyMaxMatchesEngineCapabilities(t *testing.T) {
 		t.Fatalf("engine max_request_bytes = %d, createBodyMax = %d", caps.Send.MaxRequestBytes, createBodyMax)
 	}
 }
+
+func TestCreateWrap_SessionIDIsNormalizedBeforeTheCheck(t *testing.T) {
+	t.Run("upper-case id of an owned conversation → 409", func(t *testing.T) {
+		env := newTakebackEnv(t)
+		terminalOwns(env)
+		probe := &createProbe{}
+		rec := postCreate(t, env, probe, createBody(strings.ToUpper(tS)))
+		if probe.called || rec.Code != 409 {
+			t.Fatalf("called=%v code=%d", probe.called, rec.Code)
+		}
+	})
+	t.Run("not a UUID → no check, handed down", func(t *testing.T) {
+		env := newTakebackEnv(t)
+		probe := &createProbe{}
+		postCreate(t, env, probe, createBody("not-a-uuid"))
+		if !probe.called || env.terminals.Calls() != 0 {
+			t.Fatalf("called=%v lookups=%d", probe.called, env.terminals.Calls())
+		}
+	})
+}
+
+func TestCreateWrap_HoldsTheSessionLock(t *testing.T) {
+	t.Run("lock held elsewhere → 409 transfer_in_progress", func(t *testing.T) {
+		env := newTakebackEnv(t)
+		if !env.m.locks.TryLock(sidLockKey(tS)) {
+			t.Fatal("setup")
+		}
+		defer env.m.locks.Unlock(sidLockKey(tS))
+		probe := &createProbe{}
+		rec := postCreate(t, env, probe, createBody(strings.ToUpper(tS)))
+		if probe.called || rec.Code != 409 || !strings.Contains(rec.Body.String(), "transfer_in_progress") || env.terminals.Calls() != 0 {
+			t.Fatalf("called=%v code=%d body=%s", probe.called, rec.Code, rec.Body)
+		}
+	})
+	t.Run("held while next runs, released after", func(t *testing.T) {
+		env := newTakebackEnv(t)
+		heldInside := false
+		next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if env.m.locks.TryLock(sidLockKey(tS)) {
+				env.m.locks.Unlock(sidLockKey(tS))
+			} else {
+				heldInside = true
+			}
+		})
+		postCreate(t, env, next, createBody(tS))
+		if !heldInside {
+			t.Fatal("lock not held while next ran")
+		}
+		if !env.m.locks.TryLock(sidLockKey(tS)) {
+			t.Fatal("lock not released")
+		}
+		env.m.locks.Unlock(sidLockKey(tS))
+	})
+}
+
+type failingBody struct {
+	head []byte
+	read bool
+}
+
+var errMidRead = errors.New("mid-read failure")
+
+func (b *failingBody) Read(p []byte) (int, error) {
+	if b.read {
+		return 0, errMidRead
+	}
+	b.read = true
+	return copy(p, b.head), nil
+}
+
+func TestCreateWrap_ReadErrorIsHandedDownAsIs(t *testing.T) {
+	env := newTakebackEnv(t)
+	head := createBody(tS)
+	var got []byte
+	var gotErr error
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got, gotErr = io.ReadAll(r.Body) })
+	req := httptest.NewRequest(http.MethodPost, "/v1/executions", nil)
+	req.Body = io.NopCloser(&failingBody{head: head})
+	env.m.handleCreateExecution(next).ServeHTTP(httptest.NewRecorder(), req)
+	if !bytes.Equal(got, head) || !errors.Is(gotErr, errMidRead) || env.terminals.Calls() != 0 {
+		t.Fatalf("got %q err=%v lookups=%d", got, gotErr, env.terminals.Calls())
+	}
+}

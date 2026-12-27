@@ -16,8 +16,9 @@ const createBodyMax = 32 << 20
 // with its body byte for byte as sent, so the engine keeps answering its own errors.
 func (m *Module) handleCreateExecution(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		head, _ := io.ReadAll(io.LimitReader(r.Body, createBodyMax+1))
-		if len(head) > createBodyMax {
+		head, err := io.ReadAll(io.LimitReader(r.Body, createBodyMax+1))
+		if err != nil || len(head) > createBodyMax {
+			// Too big, or the read failed: the engine reads the same bytes and meets the same end.
 			r.Body = struct {
 				io.Reader
 				io.Closer
@@ -29,11 +30,18 @@ func (m *Module) handleCreateExecution(next http.Handler) http.Handler {
 		var req struct {
 			ResumeSessionID string `json:"resume_session_id"`
 		}
-		if json.Unmarshal(head, &req) == nil && req.ResumeSessionID != "" {
-			if herr := m.checkOwners(r.Context(), req.ResumeSessionID, "", ""); herr != nil {
-				writeHandoffError(w, herr.status, herr.code, herr.msg, herr.detail)
-				return
-			}
+		// The engine stores the id lower-cased; the owner lookups compare it as given.
+		sid := ""
+		if json.Unmarshal(head, &req) == nil {
+			sid = req.ResumeSessionID
+		}
+		if sid == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if herr := m.checkOwners(r.Context(), sid, "", ""); herr != nil {
+			herr.write(w)
+			return
 		}
 		next.ServeHTTP(w, r)
 	})
