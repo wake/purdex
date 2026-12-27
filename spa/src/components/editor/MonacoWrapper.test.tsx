@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactElement } from 'react'
 import type { editor } from 'monaco-editor'
 import { MonacoWrapper } from './MonacoWrapper'
+import { FakeModel } from './__tests__/fake-monaco-model'
 import { useThemeStore } from '../../stores/useThemeStore'
 import {
   DEFAULT_EDITOR_SETTINGS,
@@ -26,18 +27,22 @@ const editorMock = vi.hoisted(() => ({
 const mountControl = vi.hoisted(() => ({ defer: false, pending: null as null | (() => void) }))
 
 // Models Monaco already holds, by URI path: the real wrapper reuses one found at `path` as is.
-const models = vi.hoisted(() => new Map<string, { getValue: () => string; setValue: (v: string) => void }>())
+const models = vi.hoisted(() => new Map<string, unknown>())
+// Off by default: with it on, the mock creates a FakeModel at the path (like the real wrapper) and wires onChange / the value effect.
+const modelControl = vi.hoisted(() => ({ create: false }))
 const fakeMonaco = vi.hoisted(() => ({
   KeyMod: { CtrlCmd: 1 }, KeyCode: { KeyS: 2 },
   Uri: { parse: (p: string) => ({ path: p }) },
-  editor: { defineTheme: () => {}, getModel: (uri: { path: string }) => models.get(uri.path) ?? null },
+  editor: { defineTheme: () => {}, getModel: (uri: { path: string }) => (models.get(uri.path) ?? null) as never },
 }))
 
 vi.mock('./monaco-lazy', async () => {
   const { useEffect } = await import('react')
+  const { useFakeMonacoEditor } = await import('./__tests__/fake-monaco-model')
   return {
     Editor: function MonacoEditorMock(props: Record<string, unknown>) {
       editorPropsSpy(props)
+      useFakeMonacoEditor(props, models, modelControl.create)
       const onMount = props.onMount as ((editor: typeof editorMock, monaco: typeof fakeMonaco) => void) | undefined
       useEffect(() => {
         ;(props.beforeMount as ((monaco: typeof fakeMonaco) => void) | undefined)?.(fakeMonaco)
@@ -72,6 +77,8 @@ describe('MonacoWrapper', () => {
     vi.clearAllMocks()
     mountControl.defer = false
     mountControl.pending = null
+    modelControl.create = false
+    models.clear()
     // merge-mode reset so zustand actions stay on the store.
     useEditorSettingsStore.setState({ ...DEFAULT_EDITOR_SETTINGS })
   })
@@ -445,5 +452,54 @@ describe('MonacoWrapper', () => {
     expect(editorPropsSpy.mock.calls[0]![0].value).toBe('a\r\nb\r\n')
     expect(kept.setValue).not.toHaveBeenCalled()
     models.clear()
+  })
+
+  // @monaco-editor/react replaces the text with executeEdits, which keeps the model's EOL; only setValue re-detects it.
+  describe('a content whose line endings differ from the model', () => {
+    const el = (content: string, onChange: (v: string) => void, mixedEol: 'crlf' | 'lf' | null = null) => (
+      <MonacoWrapper content={content} language="plaintext" modelId="m-reol" isActive={true} mixedEol={mixedEol}
+        initialViewState={null} onChange={onChange} onCursorChange={() => {}} onViewStateChange={() => {}} onSave={() => {}} />
+    )
+    const open = (content: string, onChange = vi.fn()) => {
+      modelControl.create = true
+      const r = render(el(content, onChange))
+      return { ...r, model: models.get('m-reol') as FakeModel, onChange }
+    }
+
+    it.each([
+      ['CRLF to LF', 'a\r\nb\r\n', 'x\ny\n', '\n'],
+      ['LF to CRLF', 'a\nb\n', 'x\r\ny\r\n', '\r\n'],
+    ])('%s: setValue brings the model along, once, and the value effect has nothing left to replace', (_n, from, to, eol) => {
+      const { model, rerender, onChange } = open(from)
+      rerender(el(to, onChange))
+      expect(model.getEOL()).toBe(eol)
+      expect(model.getValue()).toBe(to)
+      expect(model.setValue).toHaveBeenCalledTimes(1)
+      expect(model.executeEdits).not.toHaveBeenCalled()
+      expect(onChange).toHaveBeenCalledTimes(1)
+      expect(onChange).toHaveBeenCalledWith(to)
+    })
+
+    it('leaves the model alone (undo kept) when the EOL is the same', () => {
+      const { model, rerender, onChange } = open('a\r\nb\r\n')
+      rerender(el('c\r\nd\r\n', onChange))
+      expect(model.setValue).not.toHaveBeenCalled()
+      expect(model.getValue()).toBe('c\r\nd\r\n')
+    })
+
+    it('leaves a mixed-eol buffer to the modelValue path', () => {
+      modelControl.create = true
+      const onChange = vi.fn()
+      const { rerender } = render(el('a\r\nb\nc\n', onChange, 'lf'))
+      const model = models.get('m-reol') as FakeModel
+      rerender(el('a\r\nb\nd\n', onChange, 'lf')) // disk form holds a CRLF, the model is LF
+      expect(model.setValue).not.toHaveBeenCalled()
+    })
+
+    it('does nothing for a content with no line break', () => {
+      const { model, rerender, onChange } = open('a\r\nb\r\n')
+      rerender(el('abc', onChange))
+      expect(model.setValue).not.toHaveBeenCalled()
+    })
   })
 })

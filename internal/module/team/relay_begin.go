@@ -35,35 +35,6 @@ func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
 		m.writeErr(w, http.StatusBadRequest, team.ErrBadRequest, "session_id is required; used_percentage must be 0–100 and window non-negative", nil)
 		return
 	}
-	// An idle ask (idle relay spec §2) names its minutes (1–59); the threshold ask has neither. A /relay is a person's
-	// word, never an idle ask.
-	switch req.Reason {
-	case "":
-		if req.IdleMinutes != 0 {
-			m.writeErr(w, http.StatusBadRequest, team.ErrBadRequest, "idle_minutes is only for reason idle", nil)
-			return
-		}
-	case team.RelayBeginReasonIdle:
-		if req.IdleMinutes < 1 || req.IdleMinutes > 59 || req.Manual {
-			m.writeErr(w, http.StatusBadRequest, team.ErrBadRequest, "an idle begin needs idle_minutes 1–59 and cannot be manual", nil)
-			return
-		}
-	default:
-		m.writeErr(w, http.StatusBadRequest, team.ErrBadRequest, "unknown reason", nil)
-		return
-	}
-	if req.Half && req.ReaskID != "" {
-		m.writeErr(w, http.StatusBadRequest, team.ErrBadRequest, "a half is never a card: it takes no reask_id", nil)
-		return
-	}
-	if req.Half && req.ReuseOp != "" {
-		m.writeErr(w, http.StatusBadRequest, team.ErrBadRequest, "a half writes its own file: it reuses nothing", nil)
-		return
-	}
-	if req.Half && req.Reason != team.RelayBeginReasonIdle {
-		m.writeErr(w, http.StatusBadRequest, team.ErrBadRequest, "half is only for reason idle", nil)
-		return
-	}
 	if req.ReaskID != "" {
 		if u, err := uuid.Parse(req.ReaskID); err != nil || u.String() != strings.ToLower(req.ReaskID) {
 			m.writeErr(w, http.StatusBadRequest, team.ErrBadRequest, "reask_id must be a UUID", nil)
@@ -128,9 +99,7 @@ func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
 	// model_id / effort are the daemon's to fill (spec U18 (b), M21): the
 	// session's last statusline reading, kept by the agent module. The mod
 	// sends neither; a session without a reading shows neither.
-	sp := team.SelfRelayPayload{UsedPercentage: req.UsedPercentage, Window: req.Window, Manual: req.Manual, Reason: req.Reason, IdleMinutes: req.IdleMinutes, Person: person,
-		Half: req.Half, ReuseOp: req.ReuseOp,
-		HalfOnTimeout: req.Reason == team.RelayBeginReasonIdle && m.modProtocolAtLeast(req.SessionID, team.MinHalfModVersion)}
+	sp := team.SelfRelayPayload{UsedPercentage: req.UsedPercentage, Window: req.Window, Manual: req.Manual, Person: person, ReuseOp: req.ReuseOp}
 	if m.usage != nil {
 		if u, ok := m.usage.ContextUsage(req.SessionID); ok {
 			sp.ModelID, sp.Effort = u.ModelID, u.Effort
@@ -249,9 +218,6 @@ func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
 	sp.OpID = opID
 	payload, _ = json.Marshal(sp) // encoded above already; now with its op id
 	deadlineS := int64(team.SelfRelayDeadlineS)
-	if req.Reason == team.RelayBeginReasonIdle {
-		deadlineS = team.SelfRelayIdleDeadlineS // an idle card is five minutes, not ten (RT-3a1 T29)
-	}
 	row := team.Approval{
 		ID: reqID, Kind: team.KindSelfRelay, HostID: m.hostID(), Origin: origin, Payload: payload, State: team.StateOpen,
 		CreatedAt: now, DeadlineAt: now + deadlineS*1000, LeaseUntil: now + team.LeaseS*1000,
@@ -275,13 +241,6 @@ func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
 	}
 	if person {
 		m.beginPerson(w, op, row, hash, req.PersonToken)
-		return
-	}
-	// The idle half (RT-3a1 T29): asked for by the mod, or - the switch on and a mod that speaks it - decided here for an idle begin. An older
-	// mod keeps today's auto-approve below, never a half.
-	if req.Half || (req.Reason == team.RelayBeginReasonIdle && m.unattendedOn() && m.modProtocolAtLeast(req.SessionID, team.MinHalfModVersion)) {
-		op.Mode = team.RelayModeHalf
-		m.beginHalf(w, op, row, hash)
 		return
 	}
 	exhausted := false // the chain has no quota left: the request opens for a person below and is listed as held at once
@@ -343,7 +302,7 @@ func (m *Module) replayOfBegin(w http.ResponseWriter, req team.RelayBeginRequest
 		return true
 	}
 	if !sameBeginPayload(m, op, req) {
-		m.writeErr(w, http.StatusConflict, team.ErrBadRequest, "request_id reused with a different used_percentage, window, manual, reason or idle_minutes", nil)
+		m.writeErr(w, http.StatusConflict, team.ErrBadRequest, "request_id reused with a different used_percentage, window or manual", nil)
 		return true
 	}
 	m.writeJSON(w, http.StatusCreated, team.RelayBeginResponse{Op: op, RequestID: op.RequestID})
@@ -402,8 +361,8 @@ func sameBeginPayload(m *Module, op team.RelayOp, req team.RelayBeginRequest) bo
 			return false
 		}
 	}
-	return sp.Window == req.Window && sp.Manual == req.Manual && sp.Reason == req.Reason && sp.IdleMinutes == req.IdleMinutes &&
-		sp.Person == (req.Manual && req.PersonToken != "") && sp.Half == req.Half && sp.ReuseOp == req.ReuseOp
+	return sp.Window == req.Window && sp.Manual == req.Manual &&
+		sp.Person == (req.Manual && req.PersonToken != "") && sp.ReuseOp == req.ReuseOp
 }
 
 // paneOf is the "%N" pane id at the end of an Origin.Tmux ("<session>:@<win>.%<pane>"), "" when there is none.
