@@ -18,7 +18,6 @@ export interface HostEvent {
     | 'session.reads'
     | 'session.read'
     | 'team.unattended'
-    | 'team.relay_quota'
     | 'team.roster'
     | 'relay.fresh'
     | 'jobs.changed'

@@ -13,7 +13,6 @@ import { useTeamRosterStore } from '../../stores/useTeamRosterStore'
 import { useUnattendedStore } from '../../stores/useUnattendedStore'
 import { useRelayQuotaStore } from '../../lib/team/relay-quota'
 import { resetReader } from '../../lib/team/unattended-reader'
-import { resetWriter } from '../../lib/team/relay-quota-writer'
 import { getUnattended } from '../../lib/team/unattended-api'
 import { createTab } from '../../types/tab'
 import type { Tab } from '../../types/tab'
@@ -39,7 +38,6 @@ const flush = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.
 beforeEach(() => {
   cleanup()
   resetReader()
-  resetWriter()
   mockedGet.mockReset()
   mockedGet.mockResolvedValue(page())
   clearModuleRegistry()
@@ -56,7 +54,7 @@ beforeEach(() => {
   useUnattendedStore.getState().setQuotaSupport(A, 'yes')
   useUnattendedStore.getState().setMaxMembersSupport(A, 'yes')
 })
-afterEach(() => { resetReader(); resetWriter(); cleanup() })
+afterEach(() => { resetReader(); cleanup() })
 
 describe('the settings block across a tab switch', () => {
   it('shows the same cap on return, and follows a cap the roster moved while the reader was away and after it came back', async () => {
