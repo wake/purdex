@@ -318,9 +318,9 @@ describe('useEditorStore', () => {
     useEditorStore.getState().openBuffer('m', 'a\r\nb\nc\n', { language: 'plaintext' })
     useEditorStore.getState().updateContent('m', 'a\nb\nc\n')
     expect(useEditorStore.getState().buffers['m']!.sourceMixedEol).toBe('lf')
-    useEditorStore.getState().reloadBuffer('m', 'a\r\nb\r\nc\r\n', null)
+    useEditorStore.getState().reloadBuffer('m', 'a\r\nb\r\nc\r\n')
     expect(useEditorStore.getState().buffers['m']!.sourceMixedEol).toBeNull()
-    useEditorStore.getState().reloadBuffer('m', 'a\r\nb\r\nc\r\nd\n', null)
+    useEditorStore.getState().reloadBuffer('m', 'a\r\nb\r\nc\r\nd\n')
     expect(useEditorStore.getState().buffers['m']!.sourceMixedEol).toBe('crlf')
   })
 
