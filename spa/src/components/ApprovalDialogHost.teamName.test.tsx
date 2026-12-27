@@ -27,8 +27,8 @@ const lead = (payload: Record<string, unknown> = {}): Approval => ({
   payload: { reason: 'r', max_members: 3, roots: ['/w/purdex'], ...payload },
   state: 'open', created_at: 1_000, deadline_at: 1_000 + 125_000, lease_until: 31_000,
 })
-const selfRelay = (): Approval => ({
-  ...lead(), kind: 'self_relay', payload: { op_id: 'op-1', used_percentage: 72, window: 1_000_000, team_name: 'x' },
+const adopt = (): Approval => ({
+  ...lead(), kind: 'adopt', payload: { team_id: 'team-1', target_ref: '_t00001', target_session_id: 'TS', target_address: 'mlab/t', target_cwd: '/w', target_tmux: 't:@1.%1', team_name: 'x' },
 })
 const open = (a: Approval) => act(() => { useApprovalStore.getState().applyOpened(H, a) })
 const field = () => screen.getByTestId('approval-team-name') as HTMLInputElement
@@ -230,17 +230,17 @@ describe('ApprovalDialogHost team name (D-N10)', () => {
     expect(field().value).toBe('renamed')
   })
 
-  it('a self relay shows no name field even when its payload carries a team_name', () => {
+  it('an adopt card shows no name field even when its payload carries a team_name', () => {
     render(<ApprovalDialogHost />)
-    open(selfRelay())
-    expect(screen.getByTestId('approval-dialog').dataset.kind).toBe('self_relay')
+    open(adopt())
+    expect(screen.getByTestId('approval-dialog').dataset.kind).toBe('adopt')
     expect(queryField()).toBeNull()
   })
 
-  it('a self relay approves with no grant at all', async () => {
-    mockedDecide.mockResolvedValueOnce({ ...selfRelay(), state: 'approved' })
+  it('an adopt card approves with no grant at all', async () => {
+    mockedDecide.mockResolvedValueOnce({ ...adopt(), state: 'approved' })
     render(<ApprovalDialogHost />)
-    open(selfRelay())
+    open(adopt())
     await approve()
     expect(sentGrant()).toBeUndefined()
   })

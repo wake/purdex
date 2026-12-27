@@ -31,7 +31,7 @@ const view = (on: boolean): UnattendedView => ({ on, since: 1, changed_at: 1, ap
 const toggle = () => screen.getByTestId('unattended-toggle')
 const list = () => screen.getByTestId('unattended-list')
 const approved = (id: string, decidedAt: number): Approval => ({
-  id, kind: 'self_relay', host_id: 'd1',
+  id, kind: 'lead', host_id: 'd1',
   origin: { session_id: `S-${id}`, ref: `_${id}`, name: `sess-${id}`, pid: 1, proc_start: 'x', cwd: '/w', tmux: 'p:@1.%1' },
   payload: {}, state: 'approved', created_at: decidedAt - 1_000, deadline_at: decidedAt + 540_000, lease_until: decidedAt + 30_000,
   decided_by: { kind: 'unattended', label: '無人值守模式' }, decided_at: decidedAt,
@@ -211,7 +211,7 @@ describe('UnattendedButton', () => {
       expect(mockedGet).not.toHaveBeenCalled()
       fireEvent.click(list())
       expect(await screen.findByTestId('unattended-panel')).toBeInTheDocument()
-      await waitFor(() => expect(rowTexts()).toEqual(['mlab：sess-a1 · 接力申請 · 09:05']))
+      await waitFor(() => expect(rowTexts()).toEqual(['mlab：sess-a1 · lead 申請 · 09:05']))
       expect(mockedGet.mock.calls.map(([h]) => [h])).toEqual([[A], [B]])
       expect(mockedPut).not.toHaveBeenCalled()
     })
@@ -285,13 +285,13 @@ describe('UnattendedButton', () => {
       mockedGet.mockResolvedValueOnce({ ...view(true), approved: [approved('a1', new Date(2026, 9, 8, 9, 0).getTime())] })
       render(<UnattendedButton />)
       fireEvent.click(list())
-      await waitFor(() => expect(rowTexts()).toEqual(['mlab：sess-a1 · 接力申請 · 09:00']))
+      await waitFor(() => expect(rowTexts()).toEqual(['mlab：sess-a1 · lead 申請 · 09:00']))
       fireEvent.mouseDown(list())
       fireEvent.click(list())
       expect(screen.queryByTestId('unattended-panel')).toBeNull()
       mockedGet.mockResolvedValueOnce({ ...view(true), approved: [approved('a2', new Date(2026, 9, 8, 10, 0).getTime()), approved('a1', new Date(2026, 9, 8, 9, 0).getTime())] })
       fireEvent.click(list())
-      await waitFor(() => expect(rowTexts()).toEqual(['mlab：sess-a2 · 接力申請 · 10:00', 'mlab：sess-a1 · 接力申請 · 09:00']))
+      await waitFor(() => expect(rowTexts()).toEqual(['mlab：sess-a2 · lead 申請 · 10:00', 'mlab：sess-a1 · lead 申請 · 09:00']))
       expect(mockedGet).toHaveBeenCalledTimes(2)
     })
 
