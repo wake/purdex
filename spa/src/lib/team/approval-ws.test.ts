@@ -158,9 +158,9 @@ describe('approval-ws: an adopt row (U24)', () => {
 describe('approval-ws: back to the requester (U22)', () => {
   const PAYLOADS = {
     lead: { reason: 'r', max_members: 3, roots: ['/w/purdex'] },
-    self_relay: { op_id: 'op-1', used_percentage: 71, window: 200_000 },
+    adopt: { team_id: 'team-1', target_ref: '_t00001', target_session_id: 'TS', target_address: 'mlab/t', target_cwd: '/w', target_tmux: 't:@1.%1' },
   }
-  const requester = (kind: 'lead' | 'self_relay' = 'lead') =>
+  const requester = (kind: 'lead' | 'adopt' = 'lead') =>
     approval({ kind, payload: PAYLOADS[kind], origin: { ...approval().origin, tmux: 'purdex:@1.%2' } })
   const pane = (id: string, content: PaneContent): PaneLayout => ({ type: 'leaf', pane: { id, content } })
   const tab = (id: string, layout: PaneLayout): Tab => ({ id, pinned: false, locked: false, createdAt: 0, layout })
@@ -177,7 +177,7 @@ describe('approval-ws: back to the requester (U22)', () => {
     useTabStore.setState({ tabs: { tS, tO }, tabOrder: ['tS', 'tO'], activeTabId: 'tO', visitHistory: [] })
   })
 
-  it.each(['lead', 'self_relay'] as const)('a queued decision resent on the reconnect snapshot is sent but switches nothing (%s)', async (kind) => {
+  it.each(['lead', 'adopt'] as const)('a queued decision resent on the reconnect snapshot is sent but switches nothing (%s)', async (kind) => {
     const a = requester(kind)
     useApprovalStore.getState().applyOpened(H, a)
     useApprovalStore.getState().queueDecision(H, a, 'approve')

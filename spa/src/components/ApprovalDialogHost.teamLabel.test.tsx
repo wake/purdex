@@ -28,8 +28,8 @@ const lead = (payload: Record<string, unknown> = {}): Approval => ({
   payload: { reason: 'r', max_members: 3, roots: ['/w/purdex'], ...payload },
   state: 'open', created_at: 1_000, deadline_at: 1_000 + 125_000, lease_until: 31_000,
 })
-const selfRelay = (): Approval => ({
-  ...lead(), kind: 'self_relay', payload: { op_id: 'op-1', used_percentage: 72, window: 1_000_000, team_label: 'x' },
+const adopt = (): Approval => ({
+  ...lead(), kind: 'adopt', payload: { team_id: 'team-1', target_ref: '_t00001', target_session_id: 'TS', target_address: 'mlab/t', target_cwd: '/w', target_tmux: 't:@1.%1', team_label: 'x' },
 })
 const open = (a: Approval) => act(() => { useApprovalStore.getState().applyOpened(H, a) })
 const label = () => screen.getByTestId('approval-team-label') as HTMLInputElement
@@ -68,9 +68,9 @@ describe('ApprovalDialogHost team label (D-L10)', () => {
     expect(Object.hasOwn(sentGrant()!, 'team_label')).toBe(false)
   })
 
-  it('a self relay never shows the field', () => {
+  it('an adopt card never shows the field', () => {
     render(<ApprovalDialogHost />)
-    open(selfRelay())
+    open(adopt())
     expect(queryLabel()).toBeNull()
   })
 

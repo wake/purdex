@@ -178,9 +178,9 @@ describe('gotoRequester', () => {
     expect(useTabStore.getState().activeTabId).toBe('tO')
   })
 
-  it('a self_relay request goes to its requester the same way', () => {
+  it('an adopt request goes to its requester the same way', () => {
     onOtherTab([tab('tS', leaf('pS', tmuxPane(H, 'c01')))])
-    const relay = approval('purdex:@1.%2', { kind: 'self_relay', payload: { op_id: 'op-1', used_percentage: 71, window: 200_000 } })
+    const relay = approval('purdex:@1.%2', { kind: 'adopt', payload: { team_id: 'team-1', target_ref: '_t00001', target_session_id: 'TS', target_address: 'mlab/t', target_cwd: '/w', target_tmux: 't:@1.%1' } })
     expect(gotoRequester(H, relay)).toBe('activated')
     expect(useTabStore.getState().activeTabId).toBe('tS')
   })

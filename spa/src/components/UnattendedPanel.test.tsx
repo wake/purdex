@@ -24,7 +24,7 @@ const C = 'host-c'
 const at = (h: number, m: number) => new Date(2026, 9, 8, h, m).getTime()
 
 const approved = (id: string, decidedAt: number, over: Partial<Approval> = {}): Approval => ({
-  id, kind: 'self_relay', host_id: 'd1',
+  id, kind: 'adopt', host_id: 'd1',
   origin: { session_id: `S-${id}`, ref: `_${id}`, name: `sess-${id}`, pid: 1, proc_start: 'x', cwd: '/w', tmux: 'p:@1.%1' },
   payload: {}, state: 'approved', created_at: decidedAt - 1_000, deadline_at: decidedAt + 540_000, lease_until: decidedAt + 30_000,
   decided_by: { kind: 'unattended', label: '無人值守模式' }, decided_at: decidedAt,
@@ -69,9 +69,9 @@ describe('UnattendedPanel', () => {
     open([A, B])
     await waitFor(() => expect(rows()).toHaveLength(3))
     expect(rows()).toEqual([
-      'mlab：sess-a2 · 接力申請 · 09:30',
-      'air26：sess-b1 · 接力申請 · 08:45',
-      'mlab：sess-a1 · 接力申請 · 07:05',
+      'mlab：sess-a2 · 納入申請 · 09:30',
+      'air26：sess-b1 · 納入申請 · 08:45',
+      'mlab：sess-a1 · 納入申請 · 07:05',
     ])
     expect(askedOf()).toEqual([[A], [B]])
   })
@@ -169,14 +169,14 @@ describe('UnattendedPanel', () => {
     expect(screen.queryByTestId('unattended-host-unreachable')).toBeNull()
   })
 
-  it('kind labels for lead and self_relay', async () => {
+  it('kind labels for lead and adopt', async () => {
     mockedGet.mockResolvedValue(page([
       approved('l1', at(9, 0), { kind: 'lead' }),
-      approved('r1', at(8, 0), { kind: 'self_relay' }),
+      approved('r1', at(8, 0), { kind: 'adopt' }),
     ]))
     open([A])
     await waitFor(() => expect(rows()).toHaveLength(2))
-    expect(rows()).toEqual(['mlab：sess-l1 · lead 申請 · 09:00', 'mlab：sess-r1 · 接力申請 · 08:00'])
+    expect(rows()).toEqual(['mlab：sess-l1 · lead 申請 · 09:00', 'mlab：sess-r1 · 納入申請 · 08:00'])
   })
 
   it('a row from another day carries its date, so yesterday and today at the same time can be told apart', async () => {
@@ -185,8 +185,8 @@ describe('UnattendedPanel', () => {
     open([A])
     await waitFor(() => expect(rows()).toHaveLength(2))
     expect(rows()).toEqual([
-      'mlab：sess-t1 · 接力申請 · 09:30',
-      'mlab：sess-y1 · 接力申請 · 10/7 09:30',
+      'mlab：sess-t1 · 納入申請 · 09:30',
+      'mlab：sess-y1 · 納入申請 · 10/7 09:30',
     ])
   })
 
@@ -195,7 +195,7 @@ describe('UnattendedPanel', () => {
     delete r.decided_at
     mockedGet.mockResolvedValue(page([r]))
     open([A])
-    await waitFor(() => expect(rows()).toEqual(['mlab：sess-c1 · 接力申請 · 10/6 22:05']))
+    await waitFor(() => expect(rows()).toEqual(['mlab：sess-c1 · 納入申請 · 10/6 22:05']))
   })
 
   it('names the session by its title when it has one', async () => {
@@ -203,7 +203,7 @@ describe('UnattendedPanel', () => {
     r.origin = { ...r.origin, title: '重構小隊' }
     mockedGet.mockResolvedValue(page([r]))
     open([A])
-    await waitFor(() => expect(rows()).toEqual(['mlab：重構小隊 · 接力申請 · 09:00']))
+    await waitFor(() => expect(rows()).toEqual(['mlab：重構小隊 · 納入申請 · 09:00']))
   })
 
   it('shows when the switch was last turned on, from the earliest answering host', async () => {
@@ -244,10 +244,10 @@ describe('UnattendedPanel', () => {
       fireEvent.click(screen.getByTestId('unattended-more'))
       await waitFor(() => expect(rows()).toHaveLength(4))
       expect(rows()).toEqual([
-        'mlab：sess-a3 · 接力申請 · 09:00',
-        'mlab：sess-a2 · 接力申請 · 08:00',
-        'air26：sess-b1 · 接力申請 · 07:00',
-        'mlab：sess-a1 · 接力申請 · 06:00',
+        'mlab：sess-a3 · 納入申請 · 09:00',
+        'mlab：sess-a2 · 納入申請 · 08:00',
+        'air26：sess-b1 · 納入申請 · 07:00',
+        'mlab：sess-a1 · 納入申請 · 06:00',
       ])
       expect(mockedGet).toHaveBeenCalledTimes(3)
       expect(mockedGet).toHaveBeenLastCalledWith(A, { before: at(8, 0) }, expect.any(AbortSignal))
@@ -317,7 +317,7 @@ describe('UnattendedPanel', () => {
         : Promise.resolve(page([approved('a1', at(9, 0))])))
       open([A, B])
       await settle(0)
-      expect(rows()).toEqual(['mlab：sess-a1 · 接力申請 · 09:00'])
+      expect(rows()).toEqual(['mlab：sess-a1 · 納入申請 · 09:00'])
       expect(busy()).toBe('false')
       // B has not answered: the list is not "empty", and B is not (yet) named as failed.
       expect(screen.queryByTestId('unattended-empty')).toBeNull()
@@ -421,9 +421,9 @@ describe('UnattendedPanel', () => {
       expect(calls[0].signal!.aborted).toBe(true)
       expect(calls[1].signal!.aborted).toBe(false)
       await act(async () => { calls[1].release(page([approved('new', at(9, 0))])) })
-      expect(rows()).toEqual(['mlab：sess-new · 接力申請 · 09:00'])
+      expect(rows()).toEqual(['mlab：sess-new · 納入申請 · 09:00'])
       await act(async () => { calls[0].release(page([approved('old', at(7, 0))])) }) // the cancelled one arrives late
-      expect(rows()).toEqual(['mlab：sess-new · 接力申請 · 09:00'])
+      expect(rows()).toEqual(['mlab：sess-new · 納入申請 · 09:00'])
     })
 
     it('StrictMode: a late old answer does not commit even before the newer one has arrived', async () => {
@@ -567,7 +567,7 @@ describe('UnattendedPanel relay quota', () => {
     await waitFor(() => expect(screen.getAllByTestId('held-row')).toHaveLength(2))
     expect(screen.getByTestId('held-title')).toHaveTextContent('額度用完，等你核准')
     expect(screen.getAllByTestId('held-row').map((r) => r.textContent)).toEqual(['mlab：sess-h2 · 接力申請 · 10:30', 'mlab：sess-h1 · 接力申請 · 10:00'])
-    expect(rows()).toEqual(['mlab：sess-a1 · 接力申請 · 09:30'])
+    expect(rows()).toEqual(['mlab：sess-a1 · 納入申請 · 09:30'])
   })
 
   it('no held section when held is absent or empty', async () => {
@@ -605,7 +605,7 @@ describe('UnattendedPanel relay quota', () => {
     await act(async () => { release(page([approved('a1', at(9, 0))], { quotas: [quota('p1')] })) })
     await elsewhere
     expect(await screen.findByTestId('quota-row')).toHaveTextContent('T-p1')
-    expect(rows()).toEqual(['mlab：sess-a1 · 接力申請 · 09:00'])
+    expect(rows()).toEqual(['mlab：sess-a1 · 納入申請 · 09:00'])
   })
 
   it('a re-read made for the team settings shows here too (the rows are the host\'s last read)', async () => {

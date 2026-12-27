@@ -29,10 +29,10 @@ const mockedGoto = vi.mocked(gotoRequester)
 
 const H = 'h1'
 /** The two kinds the Mac App draws a dialog for (spec U22 (c)); hook kinds never reach the store. */
-type DialogKind = Extract<ApprovalKind, 'lead' | 'self_relay'>
+type DialogKind = Extract<ApprovalKind, 'lead' | 'adopt'>
 const PAYLOADS: Record<DialogKind, unknown> = {
   lead: { reason: 'r', max_members: 3, roots: ['/w/purdex'] },
-  self_relay: { op_id: 'op-1', used_percentage: 71, window: 200_000 },
+  adopt: { team_id: 'team-1', target_ref: '_t00001', target_session_id: 'TS', target_address: 'mlab/t', target_cwd: '/w', target_tmux: 't:@1.%1' },
 }
 const approval = (kind: DialogKind = 'lead', over: Partial<Approval> = {}): Approval => ({
   id: 'req-1', kind, host_id: 'd1',
@@ -62,7 +62,7 @@ beforeEach(() => {
 afterEach(() => useHostStore.getState().reset())
 
 describe('submitDecision → gotoRequester (U22 (a))', () => {
-  it.each<DialogKind>(['lead', 'self_relay'])('approve with reveal switches once, with the closed approval (%s)', async (kind) => {
+  it.each<DialogKind>(['lead', 'adopt'])('approve with reveal switches once, with the closed approval (%s)', async (kind) => {
     const a = approval(kind)
     useApprovalStore.getState().applyOpened(H, a)
     const closed = approval(kind, { state: 'approved', decided_by: { kind: 'app', label: 'Purdex.app' }, decided_at: 5 })
@@ -83,9 +83,9 @@ describe('submitDecision → gotoRequester (U22 (a))', () => {
 
   it.each<[DialogKind, Decision, { reveal?: boolean; fromQueue?: boolean }]>([
     ['lead', 'approve', {}],
-    ['self_relay', 'approve', {}],
+    ['adopt', 'approve', {}],
     ['lead', 'deny', {}],
-    ['self_relay', 'deny', {}],
+    ['adopt', 'deny', {}],
     ['lead', 'deny', { reveal: true }],
     ['lead', 'approve', { fromQueue: true }],
     ['lead', 'approve', { fromQueue: true, reveal: true }],
@@ -102,14 +102,14 @@ describe('submitDecision → gotoRequester (U22 (a))', () => {
   it.each<[string, () => void, ApprovalApiError, string]>([
     ['409 already_decided', () => {}, new ApprovalApiError(409, 'already_decided', '', approval('lead', { state: 'approved', decided_by: air26 })), 'decided_elsewhere'],
     ['409 member_relay_is_leads (no approval in the body, as the daemon sends it)', () => {}, new ApprovalApiError(409, 'member_relay_is_leads', 'member 的接力由 lead 安排; the request is cancelled'), 'failed'],
-    ['409 member_relay_is_leads (with the cancelled approval)', () => {}, new ApprovalApiError(409, 'member_relay_is_leads', '', approval('self_relay', { state: 'cancelled' })), 'decided_elsewhere'],
+    ['409 member_relay_is_leads (with the cancelled approval)', () => {}, new ApprovalApiError(409, 'member_relay_is_leads', '', approval('lead', { state: 'cancelled' })), 'decided_elsewhere'],
     ['404', () => {}, new ApprovalApiError(404, 'not_found', ''), 'failed'],
     ['host_removed', () => {}, new ApprovalApiError(0, 'host_removed', ''), 'failed'],
     ['network (queued)', () => useHostStore.getState().setRuntime(H, { status: 'reconnecting' }), new ApprovalApiError(0, 'network', 'ECONNREFUSED'), 'queued'],
     ['network (failed)', () => {}, new ApprovalApiError(0, 'network', 'Failed to fetch'), 'failed'],
   ])('%s switches nothing', async (_label, arrange, err, outcome) => {
     arrange()
-    const a = approval(err.code === 'member_relay_is_leads' ? 'self_relay' : 'lead')
+    const a = approval('lead')
     useApprovalStore.getState().applyOpened(H, a)
     mockedDecide.mockRejectedValueOnce(err)
 
