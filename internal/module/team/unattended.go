@@ -252,7 +252,9 @@ func personLeadCard(a team.Approval) bool {
 }
 
 // unattendedRefusableRow is an open request the switch-on sweep may refuse: a lead or adopt request, or an agent's spawn card.
-func unattendedRefusableRow(a team.Approval) bool { return team.UnattendedRefusable(a.Kind) || agentSpawnCard(a) }
+func unattendedRefusableRow(a team.Approval) bool {
+	return team.UnattendedRefusable(a.Kind) || agentSpawnCard(a)
+}
 
 // agentSpawnCard is an open spawn_resources card of an agent's spawn: the switch-on sweep refuses it like a lead or adopt request
 // (RT-5a). A card of the person's own /team spawn is left for the person.
