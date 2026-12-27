@@ -1013,7 +1013,7 @@
   "editor.load_error.no_backend": "No FS backend is available for this file.",
   "editor.status.read_only": "Read-only",
   "editor.status.mixed_eol": "Mixed",
-  "editor.status.mixed_eol_title": "Line endings are unified to {{eol}} on save",
+  "editor.status.mixed_eol_title": "Mixed CRLF and LF: each line keeps its own ending on save",
   "editor.unsupported.open_read_only": "Open as read-only text",
   "editor.unsupported.download": "Download",
   "editor.load_error.chunk": "The editor failed to load.",
