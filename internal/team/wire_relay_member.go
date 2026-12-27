@@ -125,10 +125,6 @@ const RelayAskRemoteNoticeFmt = "[pdx team] member %s [%s]「%s」已用 %d%%，
 // RelayAskFinalSuffix is appended to a notice of an ask at RelayLastAskPct or more: the member's last one (RT-2b T23).
 const RelayAskFinalSuffix = "\n這是最後一次申請；沒有回覆的話這個 member 會暫停作業。"
 
-// RelayAskUnansweredLeadFmt is the lead's notice that a member's final ask went unanswered and the member is paused: the member's
-// address, ref, title, and the bare ref twice.
-const RelayAskUnansweredLeadFmt = "[pdx team] member %s [%s]「%s」接力申請 5 分鐘沒有回應，已暫停作業。請執行 pdx relay _%s（接力）或 pdx relay _%s --deny（不接力，恢復作業）。"
-
 // UnattendedAskAcceptedFmt is the lead's notice that the daemon accepted a member's ask while the host is unattended (RT-2b T22,
 // S-4): the member's address, its title, the integer percentage and the member pool left.
 const UnattendedAskAcceptedFmt = "[pdx team] 無人值守：member %s「%s」已用 %d%%，已自動接力（member 額度剩 %d）"
@@ -141,7 +137,6 @@ const (
 	RelayAskWithdrawn = "withdrawn"
 
 	RelayAskWithdrawDenied     = "denied" // the lead declined it (pdx relay _ref --deny)
-	RelayAskWithdrawPaused     = "paused" // unattended accepted it and the lead's pool was empty: the member was paused instead
 	RelayAskWithdrawCompacted  = "compacted"
 	RelayAskWithdrawMemberLeft = "member_left"
 	RelayAskWithdrawRetired    = "retired" // auto relay retired: the daemon closes every still-open ask at boot

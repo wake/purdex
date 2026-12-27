@@ -39,40 +39,53 @@ func (e *SendError) Error() string {
 var (
 	_ Sender           = moduleSender{}
 	_ Sender           = sendOnly{}
-	_ FlowSender       = moduleSender{}
 	_ SelfNoticeSender = moduleSender{}
-	_ FlowSender       = flowOnly{}
 	_ SelfNoticeSender = selfNoticeOnly{}
 )
 
-// registerSenders publishes the two in-process senders: the shared one (Send only, what every module holds) and the pause
-// outbox's flow sender (UP-2a), under separate keys.
+// registerSenders publishes the two in-process senders: the shared one (Send only, what every module holds) and the team module's
+// self-notice sender, under separate keys.
 func (m *Module) registerSenders(reg *core.ServiceRegistry) {
 	reg.Register(SenderKey, sendOnly{moduleSender{m: m}})
-	reg.Register(FlowSenderKey, flowOnly{moduleSender{m: m}})
 	reg.Register(SelfNoticeSenderKey, selfNoticeOnly{moduleSender{m: m}})
 }
 
 // sendOnly is the Sender the shared registry hands out: moduleSender with only Send visible, so a module that type-asserts the
-// shared service to FlowSender gets nothing.
+// shared service to SelfNoticeSender gets nothing.
 type sendOnly struct{ s moduleSender }
 
 func (o sendOnly) Send(ctx context.Context, req ipeers.SendRequest) (ipeers.SendResponse, error) {
 	return o.s.Send(ctx, req)
 }
 
-// flowOnly and selfNoticeOnly are the services the two privileged keys hand out: each shows ONE privileged method, so a module that
-// holds one of them cannot type-assert its way to the other's exemption (codex).
-type flowOnly struct{ s moduleSender }
-
-func (o flowOnly) SendFlow(ctx context.Context, req ipeers.SendRequest) (ipeers.SendResponse, error) {
-	return o.s.SendFlow(ctx, req)
-}
-
+// selfNoticeOnly is the service the privileged key hands out: it shows ONE privileged method.
 type selfNoticeOnly struct{ s moduleSender }
 
 func (o selfNoticeOnly) SendSelfNotice(ctx context.Context, req ipeers.SendRequest) (ipeers.SendResponse, error) {
 	return o.s.SendSelfNotice(ctx, req)
+}
+
+// selfNoticeKey marks a context as a daemon notice spoken in the session's OWN voice (SendSelfNotice): the origin is the target's own inbox.
+// It is an unexported type, so only an in-process Go call can set it; a context built from an HTTP request never carries it.
+type selfNoticeKey struct{}
+
+func isSelfNotice(ctx context.Context) bool {
+	v, _ := ctx.Value(selfNoticeKey{}).(bool)
+	return v
+}
+
+// systemNoticeName is the from-name of a self-notice frame, which carries NO reply address (the frame's from and the wrapper's from are
+// empty): it says who spoke and offers nothing to answer.
+const systemNoticeName = "pdx daemon"
+
+// SelfNoticeSenderKey is the registry key of the team module's notice sender: a notice to a team lead about a member the lead's host does not
+// run (a member on another host), which has no inbox here to speak from. The daemon has no identity of its own, so the notice is sent from
+// the lead's own inbox to the lead - the one thing SendSelfNotice allows over Send is that self-addressed shape (self_target).
+const SelfNoticeSenderKey = "peers.self-notice-sender"
+
+// SelfNoticeSender sends a notice from a session's own inbox to that session.
+type SelfNoticeSender interface {
+	SendSelfNotice(ctx context.Context, req ipeers.SendRequest) (ipeers.SendResponse, error)
 }
 
 // moduleSender runs handleSend in process under the admin principal.
@@ -100,15 +113,8 @@ func (s moduleSender) Send(ctx context.Context, req ipeers.SendRequest) (ipeers.
 	return s.send(ctx, req)
 }
 
-// SendFlow is Send for the pause's own flow messages (resume notices, bounce lists, reask controls): it alone skips the pause
-// check. It is an in-process Go call that nothing over HTTP can reach, so no message text can claim the exemption; and it is
-// on FlowSender, registered under FlowSenderKey, not on the Sender the other modules share.
-func (s moduleSender) SendFlow(ctx context.Context, req ipeers.SendRequest) (ipeers.SendResponse, error) {
-	return s.send(context.WithValue(ctx, flowKey{}, true), req)
-}
-
 // SendSelfNotice is Send for a daemon notice to a team lead about a member of another host, sent from the lead's own inbox (see
-// SelfNoticeSenderKey): it alone skips the self_target refusal. The pause check still applies. An in-process Go call, on its own key.
+// SelfNoticeSenderKey): it alone skips the self_target refusal. An in-process Go call, on its own key.
 func (s moduleSender) SendSelfNotice(ctx context.Context, req ipeers.SendRequest) (ipeers.SendResponse, error) {
 	return s.send(context.WithValue(ctx, selfNoticeKey{}, true), req)
 }
