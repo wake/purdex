@@ -37,8 +37,8 @@ func TestRegisterServeModules_ConversationAnnouncesStages(t *testing.T) {
 	assert.Contains(t, caps(), "sessions.send_now.v1")
 }
 
-// P7-0: with the real modules registered, /api/info announces both the roots name and the older quota name (a client built on either keeps working).
-func TestRegisterServeModules_AnnouncesSessionRootsAndRelayQuota(t *testing.T) {
+// P7-1a: with the real modules registered, /api/info announces the roots name and no longer the quota name (iOS shows its quota block only on that one).
+func TestRegisterServeModules_AnnouncesSessionRootsNotRelayQuota(t *testing.T) {
 	c := core.New(core.CoreDeps{Config: &config.Config{DataDir: t.TempDir(), Token: "t"}})
 	require.NoError(t, registerServeModules(c, nil, nil))
 	require.NoError(t, c.InitModules())
@@ -47,5 +47,5 @@ func TestRegisterServeModules_AnnouncesSessionRootsAndRelayQuota(t *testing.T) {
 	var body struct{ Capabilities []string }
 	require.NoError(t, json.Unmarshal(info.Body.Bytes(), &body))
 	assert.Contains(t, body.Capabilities, "team.session_roots.v1")
-	assert.Contains(t, body.Capabilities, "team.relay_quota.v1")
+	assert.NotContains(t, body.Capabilities, "team.relay_quota.v1")
 }

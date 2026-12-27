@@ -77,22 +77,20 @@ func TestRelayCreate_DoesNotAcceptAnAskPastItsWindow(t *testing.T) {
 	}
 }
 
-// Fault injection: the ask update fails → no op, no pool spend, the ask still open. Mutation gate: do the update
+// Fault injection: the ask update fails → no op, the ask still open. Mutation gate: do the update
 // outside the op transaction (or after the commit) → the op survives or the ask is accepted without an op (red).
 func TestRelayCreate_AFailureAtTheAcceptRollsEverythingBack(t *testing.T) {
-	disablePauseEntry(t) // this tests the held card (the legacy path); the pause that replaces it with the gate open has its own tests
 	boom := errors.New("boom")
-	for _, pool := range []int{2, 0} {
-		f := gateFixture(t, true, true, pool)
-		f.openAsk(rid(530))
-		f.m.store.afterAskAccept = func(*sql.Tx) error { return boom }
-		code, _, _ := f.createRelay(rid(531), "/tmp/10.sock", "_mem001")
-		if code != 500 || countRelayOps(t, f) != 0 || f.rowCount("member_relay") != 0 || f.poolLeft("sid-1") != pool {
-			t.Errorf("pool %d: %d, ops %d, rows %d, pool %d", pool, code, countRelayOps(t, f), f.rowCount("member_relay"), f.poolLeft("sid-1"))
-		}
-		if a := f.ask(rid(530)); a.State != team.RelayAskOpen || a.OpID != "" {
-			t.Errorf("pool %d: ask %+v", pool, a)
-		}
+	f := newFixture(t)
+	f.memberTeam("2")
+	f.openAsk(rid(530))
+	f.m.store.afterAskAccept = func(*sql.Tx) error { return boom }
+	code, _, _ := f.createRelay(rid(531), "/tmp/10.sock", "_mem001")
+	if code != 500 || countRelayOps(t, f) != 0 {
+		t.Errorf("%d, ops %d", code, countRelayOps(t, f))
+	}
+	if a := f.ask(rid(530)); a.State != team.RelayAskOpen || a.OpID != "" {
+		t.Errorf("ask %+v", a)
 	}
 }
 
@@ -111,19 +109,5 @@ func TestRelayCreate_AcceptIsInsideTheTransaction(t *testing.T) {
 	}
 	if a := f.ask(rid(540)); a.State != team.RelayAskOpen {
 		t.Fatalf("rolled back: %+v", a)
-	}
-}
-
-// Pool 0 under unattended mode: the op is awaiting_approval with its own RQ2 row, and the ask is still accepted.
-func TestRelayCreate_AcceptsTheAskWhenTheOpAwaitsApproval(t *testing.T) {
-	disablePauseEntry(t) // this tests the held card (the legacy path); the pause that replaces it with the gate open has its own tests
-	f := gateFixture(t, true, true, 0)
-	f.openAsk(rid(550))
-	code, op, _ := f.createRelay(rid(551), "/tmp/10.sock", "_mem001")
-	if code != 201 || op.State != team.RelayAwaitingApproval {
-		t.Fatalf("create: %d %+v", code, op)
-	}
-	if a := f.ask(rid(550)); a.State != team.RelayAskAccepted || a.OpID != op.ID {
-		t.Fatalf("ask: %+v", a)
 	}
 }

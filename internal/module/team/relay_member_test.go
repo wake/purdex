@@ -1,7 +1,6 @@
 package teammod
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -261,32 +260,60 @@ func TestRelayCreate_RacesReleaseOneWins(t *testing.T) {
 	}
 }
 
-// Fault injection: a failure inside the transaction (the gate's own write, then its error) leaves no op and nothing the
-// gate wrote. Mutation gate: run the gate's write outside the transaction → the row survives (red).
+// Fault injection: a failure after the op's insert (the store's seam) leaves no op. A create that succeeds is committed.
+// Mutation gate: insert outside the transaction → the op survives the failure (red).
 func TestCreateMemberRelayOp_AFailureRollsEverythingBack(t *testing.T) {
 	f := newFixture(t)
 	mr := f.memberTeam("2")
 	op := team.RelayOp{ID: rid(60), Kind: team.RelayKindMember, HostID: "h:1", SessionID: mr.SessionID, Ref: mr.Ref, TeamID: uid(1),
 		State: team.RelayRequested, HandoffPath: "/p", CreatedAt: 1, UpdatedAt: 1}
 	boom := errors.New("boom")
-	_, _, err := f.m.store.CreateMemberRelayOp(op, func(tx *sql.Tx, _ *team.RelayOp) (bool, error) {
-		if _, err := tx.Exec(`INSERT INTO session_prefs (session_id, self_relay_paused, updated_at) VALUES ('gate-wrote', 1, 1)`); err != nil {
-			t.Fatal(err)
-		}
-		return false, boom
-	})
+	f.m.store.afterMemberOpInsert = func() error { return boom }
+	_, err := f.m.store.CreateMemberRelayOp(op)
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v", err)
 	}
-	var n int
-	f.m.store.db.QueryRow(`SELECT (SELECT COUNT(*) FROM relay_ops) + (SELECT COUNT(*) FROM session_prefs WHERE session_id = 'gate-wrote')`).Scan(&n)
-	if n != 0 {
-		t.Fatalf("a failed create left %d rows", n)
+	if n := countRelayOps(t, f); n != 0 {
+		t.Fatalf("a failed create left %d ops", n)
 	}
-	// a gate that succeeds is committed with the op, and may change what is inserted
-	got, _, err := f.m.store.CreateMemberRelayOp(op, func(_ *sql.Tx, o *team.RelayOp) (bool, error) { o.Reason = "gate"; return false, nil })
-	if err != nil || got.Reason != "gate" || f.op(op.ID).Reason != "gate" {
-		t.Fatalf("with a gate: %+v err=%v", got, err)
+	f.m.store.afterMemberOpInsert = nil
+	got, err := f.m.store.CreateMemberRelayOp(op)
+	if err != nil || got.ID != op.ID || f.op(op.ID).State != team.RelayRequested {
+		t.Fatalf("without the failure: %+v err=%v", got, err)
+	}
+}
+
+// gateFixture: a member team (sid-m1) with the pool at pool, unattended and the quota rule as given. Nothing reads the pool or the
+// rule any more on a member relay; the fixture stays for the tests that prove it.
+func gateFixture(t *testing.T, unattended, rule bool, pool int) *fixture {
+	t.Helper()
+	f := newFixture(t)
+	f.memberTeam("2")
+	f.setPool("sid-1", pool)
+	f.setQuota("sid-1", 5)
+	f.unatt.set(unattended)
+	f.qrule.set(rule, nil)
+	return f
+}
+
+func (f *fixture) rowCount(kind string) int {
+	f.t.Helper()
+	var n int
+	f.m.store.db.QueryRow(`SELECT COUNT(*) FROM approval_requests WHERE kind = ?`, kind).Scan(&n)
+	return n
+}
+
+// Replay of the same id and member is 200 with the same op; another member is id_conflict. The replay opens nothing new.
+func TestRelayCreate_ReplayInEveryState(t *testing.T) {
+	f := newFixture(t)
+	f.memberTeam("2")
+	_, op, _ := f.createRelay(rid(320), "/tmp/10.sock", "_mem001")
+	code, again, _ := f.createRelay(rid(320), "/tmp/10.sock", "_mem001")
+	if code != 200 || again.ID != op.ID || again.State != op.State || countRelayOps(t, f) != 1 {
+		t.Fatalf("replay: %d %+v, %d ops", code, again, countRelayOps(t, f))
+	}
+	if code, _, ae := f.createRelay(rid(320), "/tmp/10.sock", "_ffffff"); code != 409 || ae.Error != team.ErrIDConflict {
+		t.Fatalf("other member: %d %+v", code, ae)
 	}
 }
 
