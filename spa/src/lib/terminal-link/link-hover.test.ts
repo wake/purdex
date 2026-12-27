@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   hoverLink, leaveLink, enterCard, leaveCard, dismissLink, dismissAllLinks,
-  getLinkHover, subscribeLinkHover, resetLinkHover,
+  getLinkHover, subscribeLinkHover, resetLinkHover, hoverUrl, isLinkOwnerActive,
 } from './link-hover'
+import { useUISettingsStore } from '../../stores/useUISettingsStore'
 
 const A = 'a'
 const B = 'b'
@@ -123,5 +124,42 @@ describe('link-hover', () => {
     vi.advanceTimersByTime(500)
     dismissAllLinks()
     expect(getLinkHover()).toBeNull()
+  })
+})
+
+describe('hoverUrl / isLinkOwnerActive', () => {
+  beforeEach(() => { vi.useFakeTimers(); resetLinkHover(); useUISettingsStore.setState({ linkHoverPreview: true }) })
+  afterEach(() => { resetLinkHover(); vi.useRealTimers(); useUISettingsStore.setState({ linkHoverPreview: true }) })
+
+  it('opens a card for http(s) urls, any case', () => {
+    hoverUrl(A, 'HTTPS://e.com', anchor)
+    vi.advanceTimersByTime(500)
+    expect(getLinkHover()?.url).toBe('HTTPS://e.com')
+  })
+
+  it.each(['mailto:a@b.c', '/relative', 'javascript:alert(1)'])('ignores %s', (u) => {
+    hoverUrl(A, u, anchor)
+    vi.advanceTimersByTime(500)
+    expect(getLinkHover()).toBeNull()
+    expect(isLinkOwnerActive(A)).toBe(false)
+  })
+
+  it('ignores everything when the switch is off', () => {
+    useUISettingsStore.setState({ linkHoverPreview: false })
+    hoverUrl(A, url, anchor)
+    vi.advanceTimersByTime(500)
+    expect(getLinkHover()).toBeNull()
+    expect(isLinkOwnerActive(A)).toBe(false)
+  })
+
+  it('isLinkOwnerActive is true while pending and shown, only for the owner, false after close', () => {
+    expect(isLinkOwnerActive(A)).toBe(false)
+    hoverLink(A, url, anchor)
+    expect(isLinkOwnerActive(A)).toBe(true)
+    expect(isLinkOwnerActive(B)).toBe(false)
+    vi.advanceTimersByTime(500)
+    expect(isLinkOwnerActive(A)).toBe(true)
+    dismissLink(A)
+    expect(isLinkOwnerActive(A)).toBe(false)
   })
 })

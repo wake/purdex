@@ -1,3 +1,5 @@
+import { useUISettingsStore } from '../../stores/useUISettingsStore'
+
 // Module-level hover state for terminal URL links. One card at a time, owned by the terminal that opened it.
 export interface LinkAnchor { left: number; top: number; bottom: number }
 export interface LinkHoverState { url: string; anchor: LinkAnchor }
@@ -56,6 +58,17 @@ export function hoverLink(owner: string, url: string, anchor: LinkAnchor): void 
     snapshot = { url: current.url, anchor: current.anchor }
     notify()
   }, SHOW_DELAY_MS)
+}
+
+/** hoverLink for a URL: only http(s), and only while the hover-preview switch is on. */
+export function hoverUrl(owner: string, url: string, anchor: LinkAnchor): void {
+  if (!/^https?:\/\//i.test(url) || useUISettingsStore.getState().linkHoverPreview === false) return
+  hoverLink(owner, url, anchor)
+}
+
+/** True while the current hover (pending or shown) belongs to this owner. */
+export function isLinkOwnerActive(owner: string): boolean {
+  return current?.owner === owner
 }
 
 export function leaveLink(owner: string): void {
