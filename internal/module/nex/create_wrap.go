@@ -41,6 +41,14 @@ func (m *Module) handleCreateExecution(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		// Same lock as handoff and the other transfers, held until the engine has answered.
+		key := sidLockKey(sid)
+		if !m.locks.TryLock(key) {
+			writeHandoffError(w, http.StatusConflict, "transfer_in_progress", "this conversation is being moved already",
+				map[string]any{"session_id": sid})
+			return
+		}
+		defer m.locks.Unlock(key)
 		if herr := m.checkOwners(r.Context(), sid, "", ""); herr != nil {
 			herr.write(w)
 			return
