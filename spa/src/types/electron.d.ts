@@ -5,6 +5,12 @@ interface ElectronWindowInfo {
   title: string
 }
 
+interface ElectronLinkPreview {
+  title?: string
+  description?: string
+  siteName?: string
+}
+
 interface ElectronBounds {
   x: number
   y: number
@@ -145,6 +151,10 @@ interface Window {
     // rejects with an Error whose message starts `avatar-fetch:<code>`. Optional: an app build older than the SPA has no
     // bridge, and the persona page then asks for an uploaded file instead.
     fetchAvatar?: (url: string) => Promise<string>
+
+    // Link hover card: the page's title / description / site name, plain text (show it as text, never as HTML), or null
+    // for anything the main process will not or could not read. Optional: an app build older than the SPA has no bridge.
+    fetchLinkPreview?: (url: string) => Promise<ElectronLinkPreview | null>
 
     // Deeplink (purdex://execution/<id>[?host=<hint>]) — consumed by the P.12 resolver
     onDeeplinkNavigate: (callback: (payload: { executionId: string; host?: string }) => void) => () => void

@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { LinkPreview } from './link-preview-meta'
 
 const BADGE_DOC_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`
 
@@ -124,6 +125,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Persona photo (name pool v2 plan P2): the main process fetches a PlaceCats/PlaceDog URL, which send no CORS headers,
   // and answers a data URL. It refuses anything off its allowlist; the page calls it only after its own check.
   fetchAvatar: (url: string): Promise<string> => ipcRenderer.invoke('avatar:fetch', url),
+
+  // Link hover card: the main process fetches the page's head and answers its title / description / site name as plain
+  // text, or null for anything it will not or could not read.
+  fetchLinkPreview: (url: string): Promise<LinkPreview | null> =>
+    ipcRenderer.invoke('link-preview:fetch', url),
 
   // Deeplink (purdex://execution/<id>[?host=<hint>]) — main parses the OS
   // protocol URL and broadcasts here; the SPA resolver (P.12) navigates.

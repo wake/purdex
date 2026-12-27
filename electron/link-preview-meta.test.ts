@@ -1,0 +1,133 @@
+import { describe, it, expect } from 'vitest'
+import { extractPreview, MAX_TITLE, MAX_DESCRIPTION, MAX_SITE_NAME } from './link-preview-meta'
+
+// control, format (bidi, zero-width, BOM, soft hyphen, tags), line / paragraph separators, every default-ignorable
+const BAD = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u
+const page = (head: string) => `<html><head>${head}</head><body></body></html>`
+
+describe('extractPreview fields', () => {
+  it('prefers og over <title> / name=description', () => {
+    const r = extractPreview(page(`<title>T</title><meta name="description" content="D"><meta property="og:title" content="OT"><meta property="og:description" content="OD"><meta property="og:site_name" content="S">`))
+    expect(r).toEqual({ title: 'OT', description: 'OD', siteName: 'S' })
+  })
+  it('falls back to <title> and name=description', () => {
+    expect(extractPreview(page(`<title> Hello \n world </title><meta name="description" content="D">`))).toEqual({ title: 'Hello world', description: 'D' })
+  })
+  it('handles single quotes, unquoted, reversed order, upper case', () => {
+    expect(extractPreview(page(`<meta content='A' property='og:title'>`)).title).toBe('A')
+    expect(extractPreview(page(`<meta property=og:title content=B>`)).title).toBe('B')
+    expect(extractPreview(page(`<META CONTENT="C" PROPERTY="OG:TITLE"/>`)).title).toBe('C')
+    expect(extractPreview(page(`<TITLE>U</TITLE>`)).title).toBe('U')
+  })
+  it('takes the first of a repeated key and omits empty fields', () => {
+    expect(extractPreview(page(`<meta property="og:title" content="1"><meta property="og:title" content="2"><meta property="og:site_name" content="  ">`))).toEqual({ title: '1' })
+    expect(extractPreview('')).toEqual({})
+  })
+  it('decodes entities, keeps unknown ones', () => {
+    const r = extractPreview(page(`<meta property="og:title" content="a &amp; b &LT;c&gt; &quot;d&quot; &#39;e&#39; &apos;f&apos; &#x41;&#66; &foo; &amp">`))
+    expect(r.title).toBe(`a & b <c> "d" 'e' 'f' AB &foo; &amp`)
+    expect(extractPreview(page(`<meta property="og:title" content="x&nbsp;y">`)).title).toBe('x y')
+  })
+  it('turns out-of-range and surrogate numeric entities into U+FFFD', () => {
+    expect(extractPreview(page(`<meta property="og:title" content="&#x110000;&#xD800;">`)).title).toBe('\uFFFD\uFFFD')
+  })
+  it('does not parse values as HTML', () => {
+    const r = extractPreview(page(`<meta property="og:title" content="<b>x</b>">`))
+    expect(typeof r.title).toBe('string')
+    expect(r.title).toBe('<b>x</b>')
+  })
+})
+
+describe('truncation', () => {
+  const m = (k: string, v: string) => page(`<meta property="${k}" content="${v}">`)
+  it('cuts by code point', () => {
+    expect(Array.from(extractPreview(m('og:title', 'a'.repeat(300))).title!).length).toBe(MAX_TITLE)
+    expect(Array.from(extractPreview(m('og:description', 'a'.repeat(400))).description!).length).toBe(MAX_DESCRIPTION)
+    expect(Array.from(extractPreview(m('og:site_name', 'a'.repeat(400))).siteName!).length).toBe(MAX_SITE_NAME)
+  })
+  it('does not split an emoji', () => {
+    const t = extractPreview(m('og:title', 'a'.repeat(199) + '😀')).title!
+    expect(Array.from(t).length).toBe(200)
+    expect(t.endsWith('😀')).toBe(true)
+    const t2 = extractPreview(m('og:title', 'a'.repeat(199) + '😀😀')).title!
+    expect(Array.from(t2).length).toBe(200)
+    expect(t2.endsWith('😀')).toBe(true)
+  })
+})
+
+describe('scope', () => {
+  it('ignores meta after </head>', () => {
+    expect(extractPreview(`<head></HEAD><meta property="og:title" content="x">`)).toEqual({})
+  })
+  it('ignores fake meta inside script, style, comments', () => {
+    const fake = `<meta property="og:title" content="fake">`
+    expect(extractPreview(page(`<script>var a='${fake}'</script>`))).toEqual({})
+    expect(extractPreview(page(`<STYLE>${fake}</STYLE>`))).toEqual({})
+    expect(extractPreview(page(`<!-- ${fake} -->`))).toEqual({})
+    expect(extractPreview(page(`<script>${fake}`))).toEqual({})
+    expect(extractPreview(page(`<script>x</script>${fake.replace('fake', 'real')}`)).title).toBe('real')
+  })
+  it('a </head inside script, style or a comment does not end the head', () => {
+    const real = `<meta property="og:title" content="T">`
+    expect(extractPreview(`<head><script>var x = '</head>'</script>${real}</head>`).title).toBe('T')
+    expect(extractPreview(`<head><style>/* </head> */</style>${real}</head>`).title).toBe('T')
+    expect(extractPreview(`<head><!-- </head> -->${real}</head>`).title).toBe('T')
+  })
+  it('without </head>, only the first 256 KB of the raw HTML count, even after a long script', () => {
+    const late = `<meta property="og:title" content="late">`
+    expect(extractPreview(`<html><head><script>${'x'.repeat(300 * 1024)}</script>${late}`)).toEqual({})
+    expect(extractPreview(`<html><head><script>x</script>${late}`).title).toBe('late')
+  })
+  it('a value is cut at 8 KB before cleaning, and a pair split by the cut leaves no lone surrogate', () => {
+    const long = ' '.repeat(8 * 1024 - 1) + '\u{1F600}tail'
+    expect(extractPreview(page(`<meta property="og:title" content="${long}">`))).toEqual({})
+    expect(extractPreview(page(`<meta property="og:title" content="${'a'.repeat(10_000)}">`)).title).toBe('a'.repeat(200))
+  })
+  it('title without end is no title', () => {
+    expect(extractPreview(`<head><title>abc`)).toEqual({})
+  })
+})
+
+describe('control characters', () => {
+  it('removes raw and entity-encoded ones', () => {
+    const raw = 'a\u0000b\u001bc\u202Ed'
+    const r1 = extractPreview(page(`<meta property="og:title" content="${raw}"><meta name="description" content="x&#0;y&#27;z&#x202E;w&#x85;">`))
+    expect(r1.title).toBe('a b cd')
+    expect(r1.description).toBe('x y zw')
+    expect(BAD.test(r1.title!)).toBe(false)
+    expect(BAD.test(r1.description!)).toBe(false)
+    expect(BAD.test(extractPreview(page(`<title>a\u2028b\u2066c\u061cd</title>`)).title!)).toBe(false)
+  })
+  it('removes invisible format characters, raw and entity-encoded', () => {
+    const raw = 'pay\u200bpa\u200cl\u200d.\u2060c\ufeffo\u00adm\u3164\u034f\u180b\ufe0f\u{e0041}'
+    const r = extractPreview(page(`<meta property="og:title" content="${raw}"><meta name="description" content="p&#x200B;a&#xFEFF;y&#x2060;p&#xAD;a&#x3164;l&#x34F;.&#x180B;c&#xFE0F;o">`))
+    // removed, not turned into spaces: what is shown is then exactly what the text is
+    expect(r.title).toBe('paypal.com')
+    expect(r.description).toBe('paypal.co')
+    expect(BAD.test(r.title!)).toBe(false)
+  })
+})
+
+describe('pathological input stays linear', () => {
+  // A backtracking or quadratic scan of these takes minutes; a linear one takes milliseconds. The bound is loose because
+  // the test hosts are shared (255 ms was seen once under load against an earlier 200 ms bound).
+  const MB = 1024 * 1024
+  const cases: Array<[string, string]> = [
+    ['unclosed <script', '<head><script' + 'x'.repeat(MB)],
+    ['unclosed <!--', '<head><!--' + 'x'.repeat(MB)],
+    ['unclosed quote', '<head><meta content="' + 'x'.repeat(MB)],
+    ['1M "<"', '<'.repeat(1_000_000)],
+    ['1 MB attribute value', '<head><meta property="og:title" content="' + 'x'.repeat(MB) + '">'],
+    ['1M "<meta "', '<meta '.repeat(1_000_000)],
+    ['1M "<title"', '<title'.repeat(1_000_000)],
+  ]
+  for (const [name, html] of cases) {
+    it(name, () => {
+      const t0 = performance.now()
+      const r = extractPreview(html)
+      const dt = performance.now() - t0
+      expect(dt).toBeLessThan(1000)
+      expect(typeof r).toBe('object')
+    })
+  }
+})
