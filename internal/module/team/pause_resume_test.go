@@ -4,7 +4,6 @@
 package teammod
 
 import (
-	"net/http"
 	"strings"
 	"testing"
 
@@ -12,59 +11,6 @@ import (
 
 	"github.com/wake/purdex/internal/team"
 )
-
-func (f *fixture) seedPause(sid, cause, role, ref, title string, onSince int64) {
-	f.t.Helper()
-	p := PauseRow{SessionID: sid, Cause: cause, Role: role, Ref: ref, Title: title, OnSince: onSince, Since: f.clock.Load()}
-	if role == team.PauseRoleMember {
-		p.TeamID, p.LeadSessionID = uid(1), "sid-1"
-	} else if role == team.PauseRoleLead {
-		p.TeamID, p.LeadSessionID = uid(1), "sid-1"
-	}
-	if _, err := f.m.store.AddPause(p); err != nil {
-		f.t.Fatal(err)
-	}
-	f.clock.Add(10)
-}
-
-// modHello makes sid's mod say hello at ver (the session must be in the registry).
-func (f *fixture) modHello(sid, ver string) {
-	f.t.Helper()
-	if code, body := f.do(http.MethodPost, "/api/relay/hello", team.RelayHelloRequest{SessionID: sid, ModVersion: ver, Agent: "cc"}); code != http.StatusOK {
-		f.t.Fatalf("hello %s: %d %s", sid, code, body)
-	}
-}
-
-func (f *fixture) switchOff() {
-	f.t.Helper()
-	off := false
-	if code, _, raw := f.putUnattended(team.UnattendedPutRequest{On: &off, Client: team.Client{Kind: "app", Label: "t"}}); code != http.StatusOK {
-		f.t.Fatalf("switch off: %d %s", code, raw)
-	}
-}
-
-func (f *fixture) reconcile() {
-	f.t.Helper()
-	f.m.reconcilePauses(true)
-}
-
-func (f *fixture) tokens() []string {
-	f.t.Helper()
-	rows, err := f.m.store.db.Query(`SELECT token FROM pause_release_tokens ORDER BY token`)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var s string
-		if err := rows.Scan(&s); err != nil {
-			f.t.Fatal(err)
-		}
-		out = append(out, s)
-	}
-	return out
-}
 
 // leadWorld: sid-1 leads a team with the live member sid-m1, unattended on (Since 1), both mods new (protocol 5).
 func leadWorld(t *testing.T) *fixture {

@@ -62,10 +62,8 @@ var capabilities = []string{
 	"conversations.submit.v1", // POST /api/conversations/{provider}/{session_id}/submit and /interrupt through the session's mod (needs a prompt.v1 stream: else 409 no_mod); not a device route
 	"session.launch.v1",       // GET /api/sessions/{code}/launch-plan, POST /api/sessions/{code}/launch: the no-agent launch panel (resume the last conversation / start a new one)
 	"team.ask_chat.v1",        // decide a hook_ask with decision deny + hook.message (the reply instead of answers); its wait is answered_remote with hook.message
-	"team.pause.v1",           // an unattended session with no relay quota left is paused, not held for a card: GET /api/team/paused, POST /api/team/paused/{session_id}/release, roster paused, 409 paused_no_quota / member_paused_no_quota, begin reask_id (UP-4)
 	"session.read_sync.v1",    // read sync (badge spec §7): POST /api/sessions/{code}/read, /ws/host-events?reads=v1 (session.reads / session.read), prefs.read_sync, purdex.reads / purdex.event_cursor on pushes, kind "reads" flush
 	"team.person.v1",          // person-typed commands: person tokens, direct /relay, decided_by.kind person, unattended_refused, PUT unattended refused (RT-1)
-	"relay.unanswered.v1",     // pause cause relay_unanswered, approval unanswered_at, a person's release = deny, the bounce text by cause (RT-2a)
 	"relay.half.v1",           // reuse of a written handoff file: relay_ops.mode, begin --reuse, POST / GET /api/relay/fresh, relay.fresh events, fresh_handoff on RosterSession, fresh_half on hello (RT-3a)
 	"team.decision_log.v1",    // GET / PUT /api/team/unattended carry `log`: the latest team decisions and the switch's on/off records, newest first (NP-6b)
 	"team.max_members.v2",     // the member cap's ceiling is 9, not 8: PUT /api/team/max-members, max_members on a lead request, pdx lead request --max-members (NP-4a)

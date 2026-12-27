@@ -166,33 +166,3 @@ func TestRelayCreate_AcceptingAnUnansweredAskResumesTheMember(t *testing.T) {
 		t.Fatalf("ask = %s op %q closed %d, want accepted by %s", state, opID, closed, op.ID)
 	}
 }
-
-// 4c review A1: when the boot cleanup failed, a leftover open ask holds relay_unanswered; a person's release must close it, not
-// answer 200 with released=0. Mutation gate: drop the CloseRelayAskOf call in releaseOne → released 0, the ask stays open (red).
-func TestRelease_OfAMemberALeftoverUnansweredAskPausedClosesTheAsk(t *testing.T) {
-	f := newFixture(t)
-	f.memberTeam("3")
-	now := f.clock.Load()
-	if _, err := f.m.store.db.Exec(`INSERT INTO relay_asks (id, team_id, spawn_op, session_id, used_pct, window, state, created_at, expires_at, unanswered_at)
-		VALUES (?, ?, 'op-m1', 'sid-m1', 92, 1000000, 'open', ?, ?, ?)`, rid(930), uid(1), now, team.UnansweredDeadlineMs, now+1); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.m.store.AddPause(PauseRow{SessionID: "sid-m1", Cause: team.PauseCauseUnanswered, Role: team.PauseRoleMember, TeamID: uid(1), LeadSessionID: "sid-1", Ref: "_mem001", Since: now}); err != nil {
-		t.Fatal(err)
-	}
-	code, raw := f.releasePaused("sid-m1", appRelease())
-	if code != http.StatusOK || !strings.Contains(string(raw), `"released":1`) {
-		t.Fatalf("release: %d %s, want 200 released 1", code, raw)
-	}
-	var state string
-	var closed int64
-	if err := f.m.store.db.QueryRow(`SELECT state, closed_at FROM relay_asks WHERE id = ?`, rid(930)).Scan(&state, &closed); err != nil {
-		t.Fatal(err)
-	}
-	if state != "withdrawn" || closed == 0 {
-		t.Fatalf("ask = %s closed %d, want withdrawn", state, closed)
-	}
-	if len(f.pauses()) != 0 {
-		t.Fatalf("pauses = %+v, want none", f.pauses())
-	}
-}

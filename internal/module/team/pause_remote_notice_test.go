@@ -160,15 +160,10 @@ func TestLeadNotice_TheHeldCardSweepQueuesItToo(t *testing.T) {
 	}
 }
 
-// The resume group writes team.lead_resumed for the same hosts: the switch off, and a person's release.
+// The resume group writes team.lead_resumed for the same hosts: the switch off.
 func TestLeadNotice_TheResumeGroupQueuesLeadResumed(t *testing.T) {
 	for name, resume := range map[string]func(*fixture){
 		"switch off": func(f *fixture) { f.switchOff() },
-		"release": func(f *fixture) {
-			if code, raw := f.releasePaused("sid-1", appRelease()); code != http.StatusOK {
-				f.t.Fatalf("release: %d %s", code, raw)
-			}
-		},
 	} {
 		f, _ := remoteLeadWorld(t)
 		if code, body := f.beginRaw("sid-1"); code != http.StatusConflict {
