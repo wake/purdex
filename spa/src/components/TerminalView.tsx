@@ -32,7 +32,7 @@ export default function TerminalView({ wsUrl, visible = true, isFocusTarget = fa
   }, [hostId, sessionCode, setOscTitle])
 
   const linkContext = useMemo(() => ({ hostId, sessionCode, workspaceId }), [hostId, sessionCode, workspaceId])
-  const { termRef, fitAddonRef, containerRef } = useTerminal({ linkContext, onTitle: handleTitle })
+  const { termRef, fitAddonRef, containerRef } = useTerminal({ linkContext, onTitle: handleTitle, active: visible })
   const [ready, setReady] = useState(false)
   const [disconnected, setDisconnected] = useState(false)
   const prevVisible = useRef(visible)

@@ -1,9 +1,9 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
-import { createXtermLinkProvider, terminalLinkRegistry } from '../lib/terminal-link'
+import { createXtermLinkProvider, terminalLinkRegistry, newLinkOwner, dismissLink } from '../lib/terminal-link'
 import type { LinkContext } from '../lib/terminal-link'
 import { useUISettingsStore } from '../stores/useUISettingsStore'
 import { useThemeStore } from '../stores/useThemeStore'
@@ -31,6 +31,8 @@ function getTerminalTheme() {
 export interface UseTerminalOptions {
   linkContext?: LinkContext
   onTitle?: (title: string) => void
+  /** False while the pane is hidden (tab switched away); closes its link hover card. Default true. */
+  active?: boolean
 }
 
 export function useTerminal(options: UseTerminalOptions = {}): UseTerminalResult {
@@ -43,6 +45,9 @@ export function useTerminal(options: UseTerminalOptions = {}): UseTerminalResult
   const onTitleRef = useRef(options.onTitle)
   // eslint-disable-next-line react-hooks/refs -- latest-value pattern for mount-only effect closure
   onTitleRef.current = options.onTitle
+
+  // One owner id per terminal: its link hover card is only ever closed by its own events.
+  const [linkOwner] = useState(newLinkOwner)
 
   // Keep latest linkContext in a ref so the provider closure always reads
   // the current hostId/sessionCode without re-binding the terminal lifecycle.
@@ -93,7 +98,7 @@ export function useTerminal(options: UseTerminalOptions = {}): UseTerminalResult
     let linkProviderDisp: { dispose: () => void } | undefined
     try {
       linkProviderDisp = term.registerLinkProvider(
-        createXtermLinkProvider(terminalLinkRegistry, () => linkCtxRef.current, term),
+        createXtermLinkProvider(terminalLinkRegistry, () => linkCtxRef.current, term, { owner: linkOwner }),
       )
     } catch { /* non-critical */ }
 
@@ -116,18 +121,28 @@ export function useTerminal(options: UseTerminalOptions = {}): UseTerminalResult
 
     const handleContextMenu = (e: MouseEvent) => e.preventDefault()
     container.addEventListener('contextmenu', handleContextMenu)
+    // Starting a selection or drag: xterm does not report that as a link leave.
+    const handleMouseDown = () => dismissLink(linkOwner)
+    container.addEventListener('mousedown', handleMouseDown)
 
     return () => {
       cancelAnimationFrame(rafId)
       observer.disconnect()
       container.removeEventListener('contextmenu', handleContextMenu)
+      container.removeEventListener('mousedown', handleMouseDown)
+      dismissLink(linkOwner)
       linkProviderDisp?.dispose()
       titleDisposable.dispose()
       term.dispose()
       fitAddonRef.current = null
       termRef.current = null
     }
-  }, [])
+  }, [linkOwner])
+
+  const active = options.active ?? true
+  useEffect(() => {
+    if (!active) dismissLink(linkOwner)
+  }, [active, linkOwner])
 
   useEffect(() => {
     let prevThemeId = useThemeStore.getState().activeThemeId
