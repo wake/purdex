@@ -26,12 +26,6 @@ func askedFixture(t *testing.T) (*fixture, RelayAsk) {
 	return f, f.ask(rid(800))
 }
 
-func (f *fixture) forgetSent() {
-	f.sender.mu.Lock()
-	f.sender.sent = nil
-	f.sender.mu.Unlock()
-}
-
 func TestRelayAsk_ExpiresAfterFiveMinutesAndTellsNobody(t *testing.T) {
 	f, a := askedFixture(t)
 	f.clock.Store(a.CreatedAt + 299_999)

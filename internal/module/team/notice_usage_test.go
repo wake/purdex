@@ -12,17 +12,6 @@ import (
 // The 70% idle notice (plan v3 P7-1; spec §8.5): a member that reaches the threshold while IDLE tells its lead once;
 // the daemon decides nothing. Remote members are the X series' (X2a), not here.
 
-// noticeFixture is an approved lead team (lead sid-1) with one active member op-a (sid-ma, tmux tm-op-a).
-func noticeFixture(t *testing.T) *fixture {
-	t.Helper()
-	f := newFixture(t)
-	f.approveLead(uid(1))
-	seedMember(t, f.m.store, "op-a", uid(1), "sid-ma", f.clock.Load())
-	f.liveMember("sid-ma", "_memop-a", "worker", "h/_memop-a", "tm-op-a") // a live local session: the registry has an inbox to speak as
-	f.origins.setInbox("sid-ma", "/tmp/ma-notice.sock")
-	return f
-}
-
 // liveness runs one liveness tick's notice check and waits for the goroutines it started.
 func (f *fixture) usageCheck() {
 	f.t.Helper()

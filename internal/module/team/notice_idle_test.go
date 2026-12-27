@@ -34,8 +34,6 @@ func (f *fixture) idleCheck() {
 	f.m.sweepWG.Wait() // the notices the check started (goTracked) have been sent
 }
 
-func (f *fixture) advance(ms int64) { f.clock.Add(ms) }
-
 func TestIdleNotice_FormatIsPinned(t *testing.T) {
 	got := fmt.Sprintf(UsageIdleNoticeFmt, "mlab/work-1", "abc123", "A 線", 40, 55, "abc123")
 	want := "[pdx team] member mlab/work-1 [abc123]「A 線」閒置 40 分鐘、已用 55%，快取快過期。要趁現在接力請執行：pdx relay _abc123（不接力的話，Claude Code 稍後會自行壓縮）"
