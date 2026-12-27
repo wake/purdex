@@ -3,10 +3,13 @@
 package teammod
 
 import (
+	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"testing"
 
 	peersmod "github.com/wake/purdex/internal/module/peers"
+	"github.com/wake/purdex/internal/team"
 )
 
 // The two routes are gone: a mux with no such pattern answers 404, whatever the session id.
@@ -27,5 +30,109 @@ func TestPauseRetired_NoGateIsRegisteredForPeers(t *testing.T) {
 	f := newFixture(t)
 	if svc, ok := f.core.Registry.Get(peersmod.PauseGateKey); ok {
 		t.Fatalf("the team module registered a pause gate: %T", svc)
+	}
+}
+
+// retiredPauseTable makes sure session_pauses exists (a database that came from an old backup has it; a new one will not), so the
+// assertion below is the same before and after the table's own code is gone.
+func retiredPauseTable(t *testing.T, s *Store) {
+	t.Helper()
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS session_pauses (
+		session_id TEXT NOT NULL, cause TEXT NOT NULL, role TEXT NOT NULL, team_id TEXT NOT NULL DEFAULT '', lead_session_id TEXT NOT NULL DEFAULT '',
+		ref TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '', on_since INTEGER NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (session_id, cause))`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// retiredFinalCard opens a self_relay card at 91 % and runs the clock past its deadline with one sweep.
+func (f *fixture) retiredFinalCard(sid string) team.RelayBeginResponse {
+	f.t.Helper()
+	r := beginReq(sid)
+	r.UsedPercentage = 91
+	code, body := f.do(http.MethodPost, "/api/relay/begin", r)
+	if code != http.StatusCreated {
+		f.t.Fatalf("begin %s: %d %s", sid, code, body)
+	}
+	var out team.RelayBeginResponse
+	if err := json.Unmarshal(body, &out); err != nil {
+		f.t.Fatal(err)
+	}
+	f.events()
+	f.clock.Add(team.SelfRelayDeadlineS*1000 + 1)
+	f.m.tick()
+	return out
+}
+
+// A last-ask card at its deadline is an ordinary timeout: no session is stopped for it.
+func TestPauseRetired_AFinalCardPastItsDeadlineJustTimesOut(t *testing.T) {
+	f := newFixture(t)
+	retiredPauseTable(t, f.m.store)
+	card := f.retiredFinalCard("sid-1")
+	if a, ok, err := f.m.store.Get(card.RequestID); err != nil || !ok || a.State != team.StateTimeout {
+		t.Fatalf("card = %+v ok=%v err=%v, want timeout", a, ok, err)
+	}
+	if op := f.op(card.Op.ID); op.State != team.RelayCancelled || op.Reason != "timeout" {
+		t.Fatalf("op = %s %q, want cancelled timeout", op.State, op.Reason)
+	}
+	var n int
+	if err := f.m.store.db.QueryRow(`SELECT COUNT(*) FROM session_pauses`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("session_pauses has %d rows, err=%v, want none", n, err)
+	}
+}
+
+// The hello answer has no `waiting` key at all (read from the raw bytes, not through the type).
+func TestPauseRetired_HelloHasNoWaitingKey(t *testing.T) {
+	f := newFixture(t)
+	f.retiredFinalCard("sid-1")
+	code, body := f.do(http.MethodPost, "/api/relay/hello", team.RelayHelloRequest{SessionID: "sid-1", ModVersion: "1", Agent: "cc"})
+	if code != http.StatusOK {
+		t.Fatalf("hello: %d %s", code, body)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(body, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := raw["waiting"]; ok {
+		t.Fatalf("hello carries waiting: %s", v)
+	}
+}
+
+// A database from before the unanswered pause went away still has the unanswered_at columns, one open card and one open ask with them
+// set: it opens, the rows read as they are and close.
+func TestPauseRetired_AnOldDatabaseWithUnansweredAtOpensAndTheRowsClose(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "team.db")
+	s, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tbl := range []string{"approval_requests", "relay_asks"} {
+		// the column exists already while the store still adds it; the error then is the duplicate and is fine
+		_, _ = s.db.Exec(`ALTER TABLE ` + tbl + ` ADD COLUMN unanswered_at INTEGER NOT NULL DEFAULT 0`)
+	}
+	a := team.Approval{ID: "a-1", Kind: team.KindSelfRelay, HostID: "h", Origin: team.Origin{SessionID: "sid-1"}, Payload: []byte(`{}`), State: team.StateOpen, CreatedAt: 1, DeadlineAt: 2, LeaseUntil: 3}
+	if _, _, _, err := s.Create(a, "hash"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE approval_requests SET unanswered_at = 7, deadline_at = 9 WHERE id = 'a-1'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO relay_asks (id, team_id, spawn_op, session_id, used_pct, window, state, created_at, expires_at, unanswered_at)
+		VALUES ('k-1', 't', 'op', 'sid-m', 91, 1, 'open', 1, 2, 7)`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s, err = OpenStore(path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer s.Close()
+	if got, ok, err := s.Get("a-1"); err != nil || !ok || got.State != team.StateOpen || got.DeadlineAt != 9 {
+		t.Fatalf("card = %+v ok=%v err=%v, want it read as it is", got, ok, err)
+	}
+	if got, won, err := s.CloseIfOpen("a-1", Close{State: team.StateTimeout, DecidedAt: 100}); err != nil || !won || got.State != team.StateTimeout {
+		t.Fatalf("close: %+v won=%v err=%v", got, won, err)
+	}
+	if n, err := s.CloseAllRelayAsks(100); err != nil || n != 1 {
+		t.Fatalf("close asks: n=%d err=%v", n, err)
 	}
 }
