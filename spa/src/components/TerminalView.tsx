@@ -16,6 +16,8 @@ interface Props {
   visible?: boolean
   /** The pane is its tab's focus target (`PaneRendererProps.isFocusTarget`); absent reads as false. */
   isFocusTarget?: boolean
+  /** Bumped by the host when the keyboard should come back to the terminal (a side panel closed); applies only while `visible`. */
+  refocus?: number
   connectingMessage?: string
   hostId?: string
   sessionCode?: string
@@ -23,7 +25,7 @@ interface Props {
   getTicket?: () => Promise<string>
 }
 
-export default function TerminalView({ wsUrl, visible = true, isFocusTarget = false, connectingMessage, hostId, sessionCode, workspaceId, getTicket }: Props) {
+export default function TerminalView({ wsUrl, visible = true, isFocusTarget = false, refocus = 0, connectingMessage, hostId, sessionCode, workspaceId, getTicket }: Props) {
   const setOscTitle = useAgentStore((s) => s.setOscTitle)
   const handleTitle = useCallback((title: string) => {
     if (hostId && sessionCode) setOscTitle(hostId, sessionCode, title)
@@ -153,6 +155,12 @@ export default function TerminalView({ wsUrl, visible = true, isFocusTarget = fa
   // frame runs after the fit. reveal() in useTerminalWs is the other
   // first-mount path, under the same gate; a second focus() is harmless.
   useActivationFocus(visible, isFocusTarget, () => termRef.current?.focus(), { raf: true })
+
+  const lastRefocus = useRef(refocus)
+  useEffect(() => {
+    if (refocus !== lastRefocus.current && visible) termRef.current?.focus()
+    lastRefocus.current = refocus
+  }, [refocus, visible, termRef])
 
   const showOverlay = !ready || disconnected
 

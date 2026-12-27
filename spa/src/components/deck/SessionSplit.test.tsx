@@ -41,6 +41,20 @@ describe('panelDocks for the changes view (60 %, never under 320, no upper limit
 })
 
 describe('SessionSplit', () => {
+  it('opening goes closed → docked (or overlay) with no measuring step, and the chat box keeps its classes (one layout change)', () => {
+    for (const [w, mode] of [[1000, 'docked'], [500, 'overlay']] as const) {
+      const modes: string[] = []
+      const { rerender } = render(<SessionSplit panel={panel} open={false} onClose={vi.fn()} widthOverride={w}><div>chat</div></SessionSplit>)
+      const cls = screen.getByTestId('split-chat').className
+      modes.push(screen.getByTestId('session-split').dataset.mode!)
+      rerender(<SessionSplit panel={panel} open onClose={vi.fn()} widthOverride={w}><div>chat</div></SessionSplit>)
+      modes.push(screen.getByTestId('session-split').dataset.mode!)
+      expect(modes).toEqual(['closed', mode])
+      expect(screen.getByTestId('split-chat').className).toBe(cls)
+      cleanup()
+    }
+  })
+
   it('wide container: the panel sits beside the chat, no overlay', () => {
     r(700)
     expect(screen.getByTestId('session-split').dataset.mode).toBe('docked')
