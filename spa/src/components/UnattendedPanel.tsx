@@ -18,14 +18,13 @@ import { FloatingPanel } from './FloatingPanel'
 import { UnattendedLogSection } from './UnattendedLogSection'
 import { mergeLogs } from '../lib/team/unattended-log'
 import { useI18nStore } from '../stores/useI18nStore'
-import { useUnattendedStore } from '../stores/useUnattendedStore'
 import { hostLabel, hostLookOf } from '../lib/host-look'
 import { ApprovalApiError } from '../lib/team/approval-api'
 import { usePersonaRevision } from '../lib/names/seat'
 import { approvalKindLabel, approvalSessionLabel } from '../lib/team/approval-format'
 import { getUnattended } from '../lib/team/unattended-api'
 import { useRelayQuotaStore } from '../lib/team/relay-quota'
-import { HOST_READ_TIMEOUT_MS, readFirstPage, watchHost } from '../lib/team/unattended-reader'
+import { HOST_READ_TIMEOUT_MS, readFirstPage } from '../lib/team/unattended-reader'
 import { hostIdentityNow } from '../lib/team/quota-host'
 import { useHostStore } from '../stores/useHostStore'
 import { sinceText } from '../lib/team/time-text'
@@ -112,7 +111,6 @@ function firstPage(v: UnattendedView): HostPages {
   return { rows: v.approved, ...(v.truncated ? { nextBefore: v.next_before } : {}), since: v.since, ...(v.log !== undefined ? { log: v.log } : {}) }
 }
 
-const quotaHostOf = (hostId: string): boolean => useUnattendedStore.getState().byHost[hostId]?.quotaSupport === 'yes'
 
 export interface UnattendedPanelProps {
   /** The hosts to read, fixed at open. */
@@ -186,9 +184,6 @@ export function UnattendedPanel({ hostIds, unreachableIds = [], anchorRef, onClo
         const status = useHostStore.getState().runtime[hostId]?.status
         if (status === undefined || status === 'connected') load()
       }))
-      // After a write that went to a provisional root (`pending_lineage`) the writer asks for this host's view again: a fresh
-      // read through the reader, whose answer reaches this panel (and the team settings) through the store's `reads`.
-      if (quotaHostOf(hostId)) disposers.push(watchHost(hostId))
     }
     return () => { life.cancel(); for (const d of disposers) d(); if (lifeRef.current === life) lifeRef.current = null }
   }, [hosts])

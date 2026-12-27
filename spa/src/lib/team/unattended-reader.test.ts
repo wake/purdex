@@ -5,8 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ApprovalApiError } from './approval-api'
 import { getUnattended } from './unattended-api'
 import { useRelayQuotaStore, quotaKey } from './relay-quota'
-import { refetchHost, resetWriter } from './relay-quota-writer'
-import { HOST_READ_TIMEOUT_MS, readFirstPage, refreshHost, resetReader, watchHost } from './unattended-reader'
+import { HOST_READ_TIMEOUT_MS, readFirstPage, refreshHost, resetReader } from './unattended-reader'
 import { startUnattendedSupport } from './unattended-support'
 import { useHostStore } from '../../stores/useHostStore'
 import { useUnattendedStore } from '../../stores/useUnattendedStore'
@@ -37,7 +36,6 @@ const codeOf = (p: Promise<unknown>) => p.then(() => 'resolved', (e: unknown) =>
 
 beforeEach(() => {
   resetReader()
-  resetWriter()
   mockedGet.mockReset()
   st().reset()
   useUnattendedStore.getState().reset()
@@ -224,7 +222,7 @@ describe('bounded, and given up only when nobody waits', () => {
   })
 })
 
-describe('re-reads (after pending_lineage)', () => {
+describe('re-reads', () => {
   it('refreshHost asks again even while a read is out; later reads join the new one', async () => {
     const calls = controlled()
     const first = readFirstPage(A)
@@ -264,24 +262,5 @@ describe('re-reads (after pending_lineage)', () => {
     calls[1].resolve(page({ quotas: [] }))
     await again
     expect(st().gets).toEqual({}) // not held open by the replaced read still on the wire
-  })
-
-  it('while a host is watched the writer\'s re-read asks it again; two watchers, one re-read; none left, none', async () => {
-    mockedGet.mockResolvedValue(page({ quotas: [] }))
-    refetchHost(A)
-    expect(mockedGet).not.toHaveBeenCalled()
-    const one = watchHost(A)
-    const two = watchHost(A)
-    refetchHost(A)
-    expect(mockedGet).toHaveBeenCalledTimes(1)
-    one()
-    one() // a second call of the same disposer is a no-op
-    await flush()
-    refetchHost(A)
-    expect(mockedGet).toHaveBeenCalledTimes(2)
-    two()
-    await flush()
-    refetchHost(A)
-    expect(mockedGet).toHaveBeenCalledTimes(2)
   })
 })
