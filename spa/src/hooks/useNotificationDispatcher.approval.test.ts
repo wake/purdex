@@ -60,9 +60,9 @@ describe('useNotificationDispatcher open-approval', () => {
   // the id was carried names none and reads as ended.
   describe('restoring a minimized dialog', () => {
     const request = (id: string): Approval => ({
-      id, kind: 'self_relay', host_id: 'd1',
+      id, kind: 'lead', host_id: 'd1',
       origin: { session_id: `S-${id}`, ref: '_40iueq', name: 'purdex-7c', pid: 1, proc_start: 'p', cwd: '/w', tmux: '' },
-      payload: { op_id: `op-${id}`, used_percentage: 72, window: 1_000_000 },
+      payload: { reason: 'r', max_members: 3, roots: ['/w'] },
       state: 'open', created_at: 1_000, deadline_at: 601_000, lease_until: 31_000,
     })
     const click = (action: ClickPayload['action']) => {

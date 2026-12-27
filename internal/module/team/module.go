@@ -185,8 +185,7 @@ type Module struct {
 	// noticeMu orders a late sweepWG.Add (handoverNoticeAsync) against Stop's cancel: the Add happens only while it is
 	// held and stopping() is false, and Stop passes through it right after the cancel (a barrier), so no Add can follow the Wait.
 	noticeMu sync.Mutex
-	// askMu serialises the lead's relay-ask notices (member relay ask §3.1) and the withdrawal a compaction makes (§3.3):
-	// the first send and the sweeper's retry never both tell the lead, and no ask notice follows a withdrawal.
+	// askMu is held by the boot step that closes the open relay asks (boot.go).
 	askMu sync.Mutex
 	// busyMu guards the member-relay wait marks of relay_timeouts.go (#2439): the ops whose lead got the long-turn notice,
 	// and when each op's member was first seen idle.
@@ -620,7 +619,6 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+RosterRoute, m.handleRosterGet)  // PL-1f′: every live team (D-U24-5)
 	mux.HandleFunc("POST /api/team/kill", m.handleKill)
 	mux.HandleFunc("POST /api/team/relays", m.handleRelayCreate)
-	mux.HandleFunc("POST /api/team/relays/deny", m.handleRelayDeny) // the lead declines a member's ask (RT-2b)
 	mux.HandleFunc("POST /api/team/release", m.handleRelease)
 	// T-1b1: tasks (plan "Routes"); a lead sees its team's, a member its own.
 	mux.HandleFunc("POST /api/team/tasks", m.handleTaskCreate)
@@ -649,7 +647,7 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/relay/hello", m.handleRelayHello)
 	mux.HandleFunc("POST /api/relay/begin", m.handleRelayBegin)
 	mux.HandleFunc("POST "+team.PersonRoute, m.handlePerson) // a person-typed command: a one-use token (RT-1a)
-	mux.HandleFunc("POST /api/relay/ask", m.handleRelayAsk)  // a member's mod asks its lead to relay it (member relay ask §3.1)
+	mux.HandleFunc("POST /api/relay/ask", m.handleRelayAsk)  // a fixed answer (relay_ask.go); the route goes in phase 10
 	mux.HandleFunc("GET /api/relay/wait/{id}", m.handleRelayWait)
 	mux.HandleFunc("POST /api/relay/self", m.handleRelaySelf)
 	mux.HandleFunc("POST /api/relay/fresh", m.handleRelayFresh) // the mod reports a fresh half stale (RT-3a1)

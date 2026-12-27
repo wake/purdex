@@ -62,13 +62,8 @@ func (m *Module) handleTeam(w http.ResponseWriter, r *http.Request) {
 	} else {
 		v.LeadRelayQuota = &lq
 	}
-	askUntil, err := m.store.OpenAskDeadlines(t.ID, m.now())
-	if err != nil {
-		m.logf("[team] team %s relay asks: %v", t.ID, err) // omitted: the column shows no ask
-	}
 	for _, mr := range rows {
 		mv := m.memberView(mr)
-		mv.RelayAskUntil = askUntil[mr.SessionID]
 		if mr.State == team.MemberActive && !m.isRemoteRow(mr) {
 			if cv, err := m.compactionView(mr.SessionID); err == nil {
 				mv.Compaction = &cv.Effective

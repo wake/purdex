@@ -103,26 +103,17 @@ func TestRelayCmd_AskGrammar(t *testing.T) {
 	}
 }
 
-// `pdx team` shows an open ask in the TASK column with the minutes left.
-func TestTeamCmd_TaskColumnShowsAnOpenRelayAsk(t *testing.T) {
+// An older daemon still sends relay_ask_until: `pdx team` does not show it in the TASK column any more.
+func TestTeamCmd_TaskColumnIgnoresRelayAskUntil(t *testing.T) {
 	now := time.UnixMilli(1_000_000)
 	old := taskNow
 	taskNow = func() time.Time { return now }
 	t.Cleanup(func() { taskNow = old })
-
 	v := fakeView()
-	v.Members[0].RelayAskUntil = now.Add(150 * time.Second).UnixMilli() // 2m30s left → 3
+	v.Members[0].RelayAskUntil = now.Add(150 * time.Second).UnixMilli()
 	d := &fakeTeamCmdDaemon{view: answer{body: v}}
 	code, stdout, stderr := driveTeamCmd(t, runTeamCmd, d)
-	if code != ExitOK || !strings.Contains(stdout, "接力申請 (剩 3 分)") {
+	if code != ExitOK || strings.Contains(stdout, "接力申請") {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
-	}
-	if lines := strings.Split(stdout, "\n"); strings.Contains(lines[2], "接力申請") {
-		t.Fatalf("the other member shows an ask: %q", lines[2])
-	}
-	v.Members[0].RelayAskUntil = now.Add(-time.Second).UnixMilli() // a window that passed is not shown
-	d = &fakeTeamCmdDaemon{view: answer{body: v}}
-	if _, stdout, _ := driveTeamCmd(t, runTeamCmd, d); strings.Contains(stdout, "接力申請") {
-		t.Fatalf("an expired ask is shown: %q", stdout)
 	}
 }

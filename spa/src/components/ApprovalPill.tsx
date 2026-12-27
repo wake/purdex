@@ -11,7 +11,6 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Circle } from '@phosphor-icons/react'
 import { useI18nStore } from '../stores/useI18nStore'
 import { selectOpenCount, useApprovalStore, type ApprovalEntry } from '../stores/useApprovalStore'
-import { nearestDeadline, usePauseSources } from '../lib/team/approval-unanswered'
 import { formatCountdown } from '../lib/team/approval-format'
 
 const FLASH_MS = 600
@@ -67,7 +66,6 @@ export function ApprovalPill() {
   const t = useI18nStore((s) => s.t)
   const count = useApprovalStore(selectOpenCount)
   const entries = useApprovalStore((s) => s.entries)
-  const sources = usePauseSources()
   const [now, setNow] = useState(() => Date.now())
   const ref = useRef<HTMLButtonElement>(null)
   // What was open when the pill first rendered is not new.
@@ -84,10 +82,8 @@ export function ApprovalPill() {
   }, [flashes])
 
   if (count === 0) return null
-  // Unanswered cards (a sentinel deadline, or past it with the session paused for relay_unanswered) are skipped: when only those
-  // are open there is no countdown to show.
-  const nearest = nearestDeadline(entries, now, sources)
-  const label = nearest === null ? t('approval.pill.label_unanswered', { count }) : t('approval.pill.label', { count, countdown: formatCountdown(nearest - now) })
+  const nearest = Math.min(...Object.values(entries).map((e) => e.approval.deadline_at))
+  const label = t('approval.pill.label', { count, countdown: formatCountdown(nearest - now) })
   return (
     <>
       <button

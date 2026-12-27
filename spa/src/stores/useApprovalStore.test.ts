@@ -48,22 +48,16 @@ describe('useApprovalStore', () => {
       expect(ids()).toEqual(['h1:a'])
     })
 
-    // A card held since `opened` ran out while the socket was down: the daemon sends no event op for that, so the reconnect
-    // snapshot is the only place its `unanswered_at` (and the sentinel deadline) arrives (relay v2 App contract 3).
-    // Mutation gate: keep the held object as before → the held card still has the old deadline and no unanswered_at → red.
-    it('a request still open takes unanswered_at and the sentinel deadline from the snapshot, and keeps its key', () => {
-      const SENTINEL = Date.UTC(9999, 11, 31)
-      s().applyOpened('h1', approval({ id: 'a' }))
-      const before = s().entries[approvalKey('h1', 'a')]
-      s().applySnapshot('h1', [approval({ id: 'a', unanswered_at: 600_000, deadline_at: SENTINEL })])
-      const held = s().entries[approvalKey('h1', 'a')]
-      expect(held.approval.unanswered_at).toBe(600_000)
-      expect(held.approval.deadline_at).toBe(SENTINEL)
-      expect(held.approval.created_at).toBe(before.approval.created_at)
-      expect(ids()).toEqual(['h1:a'])
+    // Compat (plan 4.1): an older daemon may still send unanswered_at on a lead card; it is just an extra field.
+    it('a lead card carrying unanswered_at enters the store through a snapshot and through opened', () => {
+      // The field is no longer in the type: added the way it arrives off the wire, past the excess-property check.
+      const withField = (id: string) => Object.assign(approval({ id }), { unanswered_at: 600_000 })
+      s().applySnapshot('h1', [withField('a')])
+      expect(s().applyOpened('h1', withField('b'))).toBe(true)
+      expect(ids()).toEqual(['h1:a', 'h1:b'])
     })
 
-    it('a snapshot without unanswered_at leaves the held request as it was', () => {
+    it('a snapshot keeps the held object for a request still open', () => {
       s().applyOpened('h1', approval({ id: 'a', deadline_at: 123_000 }))
       const before = s().entries[approvalKey('h1', 'a')]
       s().applySnapshot('h1', [approval({ id: 'a', deadline_at: 999_000 })])
@@ -188,7 +182,7 @@ describe('useApprovalStore', () => {
     it('setMinimized(false) restores; a new request (applyOpened) never does', () => {
       s().applyOpened('h1', approval({ id: 'a' }))
       minimize()
-      expect(s().applyOpened('h2', approval({ id: 'b', kind: 'self_relay', payload: { op_id: 'op-1', used_percentage: 72, window: 1_000_000 } }))).toBe(true)
+      expect(s().applyOpened('h2', approval({ id: 'b', kind: 'adopt', payload: { team_id: 'team-1', target_ref: '_t00001', target_session_id: 'TS', target_address: 'mlab/t', target_cwd: '/w', target_tmux: 't:@1.%1' } }))).toBe(true)
       expect(s().minimized).toBe(true)
       s().setMinimized(false)
       expect(s().minimized).toBe(false)
@@ -231,25 +225,6 @@ describe('useApprovalStore', () => {
       minimize()
       expect(s().applyClosed('h1', approval({ id: 'zz', state: 'denied' }))).toBe('absent')
       expect(s().minimized).toBe(true)
-    })
-  })
-
-  describe('applyUnanswered', () => {
-    const SENTINEL = Date.UTC(9999, 11, 31)
-    it('takes unanswered_at and the sentinel deadline from a fresh open read, and nothing else', () => {
-      s().applyOpened('h1', approval({ id: 'a', lease_until: 31_000 }))
-      s().applyUnanswered('h1', approval({ id: 'a', unanswered_at: 600_000, deadline_at: SENTINEL, lease_until: 99_000 }))
-      const held = s().entries[approvalKey('h1', 'a')].approval
-      expect([held.unanswered_at, held.deadline_at, held.lease_until]).toEqual([600_000, SENTINEL, 31_000])
-    })
-    it('ignores a read that is closed, not unanswered, for another host, or for a request not held', () => {
-      s().applyOpened('h1', approval({ id: 'a' }))
-      const before = s().entries
-      s().applyUnanswered('h1', approval({ id: 'a', state: 'approved', unanswered_at: 600_000 }))
-      s().applyUnanswered('h1', approval({ id: 'a' }))
-      s().applyUnanswered('h2', approval({ id: 'a', unanswered_at: 600_000 }))
-      s().applyUnanswered('h1', approval({ id: 'zz', unanswered_at: 600_000 }))
-      expect(s().entries).toBe(before)
     })
   })
 
