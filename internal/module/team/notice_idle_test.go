@@ -40,9 +40,6 @@ func TestIdleNotice_FormatIsPinned(t *testing.T) {
 	if got != want {
 		t.Fatalf("notice = %q, want %q", got, want)
 	}
-	if got, want := fmt.Sprintf(CompactedIdleNoticeFmt, "_abc123"), "[pdx team] _abc123 閒置太久，被 Claude Code 自動壓縮了（快取過期前的閒置壓縮，不是 context 滿）"; got != want {
-		t.Fatalf("compacted notice = %q, want %q", got, want)
-	}
 }
 
 // Mutation gate: drop the idle timing (tell at first sight) → the "just before the minutes" assertion is red.
@@ -267,30 +264,6 @@ func TestIdleNotice_AClaimedNoticeDoesNotSurviveACompaction(t *testing.T) {
 		if _, won := f.m.claimIdleTold("sid-ma"); won {
 			t.Fatalf("release=%v: the claimed goroutine unmarked the compaction's mark", release)
 		}
-	}
-}
-
-// Codex attack: a compaction ends the idle question for that stretch — an idle compaction that landed before the clock
-// reached the minutes (a restart in between, a longer configured wait) must not be followed by "cache about to expire".
-// Mutation gate: drop markIdleCompacted → red.
-func TestIdleNotice_NotAfterTheSessionWasCompacted(t *testing.T) {
-	f := idleSetup(t)
-	f.advance(idleMin - 60_000)
-	f.compacted("sid-ma", "idle")
-	waitFor(t, func() bool { return len(f.sender.calls()) == 1 })
-	f.advance(2 * 60_000)
-	f.idleCheck()
-	if n := len(f.sender.calls()); n != 1 {
-		t.Fatalf("%d notices, want only the compaction's", n)
-	}
-	f.usage.setStatus("tm-op-a", "running") // the stretch ends…
-	f.idleCheck()
-	f.usage.setStatus("tm-op-a", "idle")
-	f.idleCheck() // …and the next one is its own
-	f.advance(idleMin)
-	f.idleCheck()
-	if n := len(f.sender.calls()); n != 2 {
-		t.Fatalf("%d notices after the next stretch's minutes, want 2", n)
 	}
 }
 

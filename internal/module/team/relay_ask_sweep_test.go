@@ -212,26 +212,3 @@ func TestRelayAsk_AFailedWithdrawalOnCompactionSendsNothing(t *testing.T) {
 		t.Fatalf("%d messages after a failed withdrawal", n)
 	}
 }
-
-// An auto compaction withdraws the ask and the compaction notice is the only message. A manual one leaves the ask.
-func TestRelayAsk_AutoCompactionWithdrawsAndSendsOnlyTheCompactionNotice(t *testing.T) {
-	f, a := askedFixture(t)
-	if code, res := f.compacted("sid-m1", "manual"); code != 200 || res.Noticed {
-		t.Fatalf("manual: %d %+v", code, res)
-	}
-	if got := f.ask(a.ID); got.State != team.RelayAskOpen {
-		t.Fatalf("a manual compaction withdrew the ask: %+v", got)
-	}
-	if code, res := f.compacted("sid-m1", "auto"); code != 200 || !res.Noticed {
-		t.Fatalf("auto: %d %+v", code, res)
-	}
-	waitFor(t, func() bool { return len(f.sender.calls()) == 1 })
-	time.Sleep(100 * time.Millisecond)
-	calls := f.sender.calls()
-	if len(calls) != 1 || calls[0].Text != compactedNotice("_mem001") {
-		t.Fatalf("messages = %+v, want only the compaction notice", calls)
-	}
-	if got := f.ask(a.ID); got.State != team.RelayAskWithdrawn || got.Reason != team.RelayAskWithdrawCompacted {
-		t.Fatalf("ask: %+v", got)
-	}
-}

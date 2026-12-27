@@ -152,9 +152,6 @@ func (m *Module) handleRelayHello(w http.ResponseWriter, r *http.Request) {
 		Threshold: team.RelayThresholdPct, MinGrowth: team.RelayMinGrowth,
 		IdleMinutes: team.RelayIdleMinutes, IdleThreshold: team.RelayIdleThresholdPct,
 	}
-	if m.memberAutoOn() {
-		resp.IdleIntercept = team.IdleInterceptMembers
-	}
 	if h, ok, err := m.store.FreshHalfOf(req.SessionID); err != nil {
 		m.logf("[team] relay hello %s: fresh half: %v", req.SessionID, err)
 	} else if ok {
