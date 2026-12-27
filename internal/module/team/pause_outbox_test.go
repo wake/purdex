@@ -216,19 +216,18 @@ func TestPauseOutbox_NoFlowSenderKeepsTheRows(t *testing.T) {
 	}
 }
 
-// End to end through the module: a begin that pauses wakes the loop, and the notice and the push go out.
-func TestPauseOutbox_ABeginThatPausesIsSentByTheRunningLoop(t *testing.T) {
-	enablePauseEntry(t)
+// End to end through the module: rows left in the outbox (seeded; no begin writes them now) are sent by the running loop when it is
+// kicked: the notice and the push go out and the table empties.
+func TestPauseOutbox_SeededRowsAreSentByTheRunningLoop(t *testing.T) {
 	f := newFixture(t)
 	flow, push := f.outboxWorld()
-	f.quotaWorld()
 	f.origins.show(team.Origin{SessionID: "sid-1", Ref: "_abc123", Title: "boss", Address: "h/boss", PID: 10})
 	if err := f.m.Start(context.Background()); err != nil {
 		t.Skipf("Start needs the full module set: %v", err)
 	}
-	if code, _ := f.beginRaw("sid-1"); code != http.StatusConflict {
-		t.Fatal(code)
-	}
+	f.queue("sid-1", team.PauseOutboxNotice, team.PauseNoticeSelf, 500)
+	f.queue("sid-1", team.PauseOutboxPush, "boss 已暫停", 501)
+	f.m.kickPauseOutbox()
 	waitFor(t, func() bool { return len(flow.sentTexts()) == 1 && push.count() == 1 && len(f.outbox()) == 0 })
 }
 
