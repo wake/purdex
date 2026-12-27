@@ -429,6 +429,14 @@ describe('startUnattendedSupport', () => {
       expect(useRelayQuotaStore.getState().reads).toEqual({})
     })
 
+    it('a host removed while its first read is still out (no read held yet) is fenced: the late answer is ignored', async () => {
+      stop = startUnattendedSupport()
+      expect(useRelayQuotaStore.getState().reads.h2).toBeUndefined() // the first read is out: nothing held for h2
+      useHostStore.setState({ hosts: { h1: host('h1') }, hostOrder: ['h1'] }) // h2 removed
+      useRelayQuotaStore.getState().setRead('h2', { ok: true, quotas: [] }, 0) // that read's late answer, begun in epoch 0
+      expect(useRelayQuotaStore.getState().reads).toEqual({})
+    })
+
     it('a re-point forgets it with the rest of the entry', async () => {
       fetchHostInfo.mockResolvedValue(info(['relay.unattended.v1', 'team.relay_quota.v1']))
       stop = startUnattendedSupport()

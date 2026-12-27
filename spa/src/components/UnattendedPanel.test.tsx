@@ -546,7 +546,7 @@ describe('UnattendedPanel layout', () => {
   it('the only block is the approved list; it draws no quota or held section even when the daemon sends them', async () => {
     useUnattendedStore.getState().setQuotaSupport(A, 'yes')
     useTeamRosterStore.getState().apply(A, [])
-    mockedGet.mockResolvedValue(page([approved('a1', at(9, 30))], { quotas: [quota('p1')], held: [approved('h1', at(10, 0), { state: 'open', decided_by: undefined, decided_at: undefined })] }))
+    mockedGet.mockResolvedValue(page([approved('a1', at(9, 30))], Object.assign({ quotas: [quota('p1')] }, { held: [approved('h1', at(10, 0), { state: 'open', decided_by: undefined, decided_at: undefined })] })))
     open([A])
     await waitFor(() => expect(rows()).toHaveLength(1))
     expect(screen.queryByTestId('quota-section')).toBeNull()

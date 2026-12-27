@@ -2,8 +2,7 @@
 // zustand store, never persisted.
 //
 // Reads: per host, the quota part of its last first unattended page, read through the one shared reader (unattended-reader.ts).
-// The unattended panel, the team settings and the task groups' roots all take their rows from here, so a re-read made for any
-// of them shows in all.
+// The task groups' roots take their rows from here; the unattended panel's reads land here too.
 import { create } from 'zustand'
 import type { SessionQuota } from './types'
 

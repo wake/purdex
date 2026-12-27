@@ -75,7 +75,8 @@ export function startUnattendedSupport(): () => void {
     for (const hostId of Object.keys(store.byHost)) {
       if (!next.hosts[hostId]) store.forgetHost(hostId)
     }
-    for (const hostId of quotaHostIds(useRelayQuotaStore.getState())) {
+    // Every removed host, not only those with a read held: a first read still out has none yet, and must be fenced too.
+    for (const hostId of new Set([...quotaHostIds(useRelayQuotaStore.getState()), ...Object.keys(prev.hosts)])) {
       if (!next.hosts[hostId]) useRelayQuotaStore.getState().forgetHost(hostId) // a removed host's numbers go with it
     }
     for (const hostId of Object.keys(prev.hosts)) {
