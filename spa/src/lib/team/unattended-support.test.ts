@@ -147,7 +147,7 @@ describe('startUnattendedSupport', () => {
     ['editSupport', 'team.edit.v1'],
     ['personSupport', 'team.person.v1'],
   ] as const)('the %s flag follows the connection', (flag, cap) => {
-    const ALL = ['relay.unattended.v1', 'team.relay_quota.v1', 'team.max_members.v1', 'team.edit.v1', 'relay.unanswered.v1', 'team.person.v1']
+    const ALL = ['relay.unattended.v1', 'team.relay_quota.v1', 'team.max_members.v1', 'team.edit.v1', 'team.pause.v1', 'relay.unanswered.v1', 'team.person.v1']
     const FULL = info(ALL)
     const WITHOUT_IT = info(ALL.filter((c) => c !== cap))
     const read = () => useUnattendedStore.getState().byHost.h1?.[flag]
@@ -409,26 +409,24 @@ describe('startUnattendedSupport', () => {
       expect(quotaSupport('h1')).toBeUndefined()
     })
 
-    it('the quota numbers a host confirmed are forgotten when the host is removed or re-pointed', async () => {
+    it('the last read of a host is forgotten when the host is removed or re-pointed', async () => {
       stop = startUnattendedSupport()
-      useRelayQuotaStore.getState().applyAnswer('h1', 'r1', { self_left: 2, member_pool_left: 1 }, 3)
-      useRelayQuotaStore.getState().applyAnswer('h2', 'r1', { self_left: 5, member_pool_left: 0 }, 1)
+      useRelayQuotaStore.getState().setRead('h1', { ok: true, quotas: [] }, 0)
+      useRelayQuotaStore.getState().setRead('h2', { ok: true, quotas: [] }, 0)
       useHostStore.setState({ hosts: { ...useHostStore.getState().hosts, h1: host('h1', '100.64.0.9') } }) // re-point h1
-      expect(Object.keys(useRelayQuotaStore.getState().confirmed).some((k) => k.startsWith('h1'))).toBe(false)
-      expect(Object.keys(useRelayQuotaStore.getState().confirmed).some((k) => k.startsWith('h2'))).toBe(true)
+      expect(useRelayQuotaStore.getState().reads.h1).toBeUndefined()
+      expect(useRelayQuotaStore.getState().reads.h2).toBeDefined()
       useHostStore.setState({ hosts: { h1: host('h1', '100.64.0.9') }, hostOrder: ['h1'] }) // remove h2
-      expect(useRelayQuotaStore.getState().confirmed).toEqual({})
+      expect(useRelayQuotaStore.getState().reads).toEqual({})
     })
 
-    it('a removed host with only a GET in flight (nothing confirmed yet) is forgotten too, and its late answer is ignored', async () => {
+    it('a removed host is forgotten too, and the late answer of a read begun before is ignored', async () => {
       stop = startUnattendedSupport()
-      useRelayQuotaStore.getState().beginGet('h2') // the panel's first read, still out
-      useRelayQuotaStore.getState().setWrite('h2', 'r1', 'self_left', { desired: 4 })
+      useRelayQuotaStore.getState().setRead('h2', { ok: true, quotas: [] }, 0)
       useHostStore.setState({ hosts: { h1: host('h1') }, hostOrder: ['h1'] }) // h2 removed
-      expect(useRelayQuotaStore.getState().gets).toEqual({})
-      expect(useRelayQuotaStore.getState().writes).toEqual({})
-      useRelayQuotaStore.getState().endGet('h2', [{ session_id: 's', root_session_id: 'r1', address: 'x/y', is_lead: false, self_left: 9, member_pool_left: 0, rev: 1 }], 0)
-      expect(useRelayQuotaStore.getState().confirmed).toEqual({})
+      expect(useRelayQuotaStore.getState().reads).toEqual({})
+      useRelayQuotaStore.getState().setRead('h2', { ok: true, quotas: [] }, 0) // begun in the epoch before the removal
+      expect(useRelayQuotaStore.getState().reads).toEqual({})
     })
 
     it('a re-point forgets it with the rest of the entry', async () => {

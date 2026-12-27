@@ -20,7 +20,7 @@ import { useDialogueStore } from '../../stores/useDialogueStore'
 import { DIALOGUE_CAPABILITY } from '../dialogue/types'
 import { NOTIFY_GROUP_LABELS_CAPABILITY } from '../notify/types'
 import { STAGES_CAPABILITY } from '../conversations/types'
-import { COMPACTION_CAPABILITY, TEAM_MAX_MEMBERS_V2_CAPABILITY, PERSON_CAPABILITY, RELAY_QUOTA_CAPABILITY, TEAM_EDIT_CAPABILITY, TEAM_MAX_MEMBERS_CAPABILITY, TEAM_PAUSE_CAPABILITY, UNATTENDED_CAPABILITY } from './types'
+import { COMPACTION_CAPABILITY, TEAM_MAX_MEMBERS_V2_CAPABILITY, PERSON_CAPABILITY, RELAY_QUOTA_CAPABILITY, TEAM_EDIT_CAPABILITY, TEAM_MAX_MEMBERS_CAPABILITY, UNATTENDED_CAPABILITY } from './types'
 
 const identity = (h: HostConfig): string => `${hostEndpoint(h)}:${h.token ?? ''}`
 
@@ -46,7 +46,6 @@ export function startUnattendedSupport(): () => void {
         useUnattendedStore.getState().setQuotaSupport(hostId, listed.includes(RELAY_QUOTA_CAPABILITY) ? 'yes' : 'no')
         useUnattendedStore.getState().setMaxMembersSupport(hostId, listed.includes(TEAM_MAX_MEMBERS_CAPABILITY) ? 'yes' : 'no')
         useUnattendedStore.getState().setEditSupport(hostId, listed.includes(TEAM_EDIT_CAPABILITY) ? 'yes' : 'no')
-        useUnattendedStore.getState().setPauseSupport(hostId, listed.includes(TEAM_PAUSE_CAPABILITY) ? 'yes' : 'no')
         useUnattendedStore.getState().setPersonSupport(hostId, listed.includes(PERSON_CAPABILITY) ? 'yes' : 'no')
         useUnattendedStore.getState().setStagesSupport(hostId, listed.includes(STAGES_CAPABILITY) ? 'yes' : 'no')
         useUnattendedStore.getState().setMaxMembersV2Support(hostId, listed.includes(TEAM_MAX_MEMBERS_V2_CAPABILITY) ? 'yes' : 'no')
@@ -88,7 +87,7 @@ export function startUnattendedSupport(): () => void {
       if (repointed) {
         current.delete(hostId) // an answer still on its way is the old daemon's
         store.forgetHost(hostId)
-        useRelayQuotaStore.getState().forgetHost(hostId) // and so are the quota numbers it confirmed
+        useRelayQuotaStore.getState().forgetHost(hostId) // and so is its last read
         useMaxMembersStore.getState().forgetHost(hostId) // and a cap request still out to it
         useRootsStore.getState().forgetHost(hostId)
         useDialogueStore.getState().forgetHost(hostId) // and its recaps and support

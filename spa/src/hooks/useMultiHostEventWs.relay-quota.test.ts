@@ -52,13 +52,12 @@ afterEach(() => {
 })
 
 describe('useMultiHostEventWs team.relay_quota', () => {
-  it('is ignored: no throw, the quota store is untouched', async () => {
+  it('is ignored: no throw, the last reads are untouched', async () => {
     const reads = useRelayQuotaStore.getState().reads
     const view = renderHook(() => useMultiHostEventWs())
     await waitFor(() => expect(sockets).toHaveLength(1))
     expect(() => act(() => { sockets[0].emit(frame(ev())) })).not.toThrow()
     expect(useRelayQuotaStore.getState().reads).toBe(reads)
-    expect(useRelayQuotaStore.getState().confirmed).toEqual({})
     view.unmount()
   })
 })

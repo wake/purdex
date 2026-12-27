@@ -9,12 +9,11 @@ import { useTeamRosterStore } from '../../stores/useTeamRosterStore'
 import { useUnattendedStore } from '../../stores/useUnattendedStore'
 import { useRelayQuotaStore } from '../../lib/team/relay-quota'
 import { resetReader } from '../../lib/team/unattended-reader'
-import { getUnattended, putRelayQuota } from '../../lib/team/unattended-api'
+import { getUnattended } from '../../lib/team/unattended-api'
 import type { RosterSession, TeamRoster } from '../../lib/team/roster'
 
-vi.mock('../../lib/team/unattended-api', () => ({ getUnattended: vi.fn(), putRelayQuota: vi.fn() }))
+vi.mock('../../lib/team/unattended-api', () => ({ getUnattended: vi.fn() }))
 const mockedGet = vi.mocked(getUnattended)
-const mockedPut = vi.mocked(putRelayQuota)
 
 const A = 'host-a'
 const T = 't-L'
@@ -33,8 +32,6 @@ const settings = () => screen.getByTestId('team-settings-block')
 beforeEach(() => {
   resetReader()
   mockedGet.mockReset()
-  mockedPut.mockReset()
-  mockedPut.mockReturnValue(new Promise(() => {})) // a write stays out: what shows is the desired value
   useI18nStore.getState().setLocale('zh-TW')
   useHostStore.setState({ hosts: { [A]: { id: A, name: 'mlab', ip: '1', port: 1, token: 't', order: 0 } }, hostOrder: [A], activeHostId: A, runtime: {} })
   useTeamRosterStore.getState().reset()

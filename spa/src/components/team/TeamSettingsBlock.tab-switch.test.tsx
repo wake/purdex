@@ -19,7 +19,7 @@ import type { Tab } from '../../types/tab'
 import type { RosterSession, TeamRoster } from '../../lib/team/roster'
 import type { UnattendedView } from '../../lib/team/types'
 
-vi.mock('../../lib/team/unattended-api', () => ({ getUnattended: vi.fn(), putRelayQuota: vi.fn() }))
+vi.mock('../../lib/team/unattended-api', () => ({ getUnattended: vi.fn() }))
 const mockedGet = vi.mocked(getUnattended)
 
 const A = 'host-a'

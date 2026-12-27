@@ -596,7 +596,6 @@ describe('UnattendedPanel and a re-pointed host', () => {
     await waitFor(() => expect(rows()).toEqual(['mlab：sess-new · 納入申請 · 09:00']))
     await act(async () => { old(page([approved('old', at(9, 30))])) }) // late
     expect(rows()).toEqual(['mlab：sess-new · 納入申請 · 09:00'])
-    expect(useRelayQuotaStore.getState().gets).toEqual({})
   })
 
   it('a next page of the old daemon that arrives after a re-point is not appended', async () => {

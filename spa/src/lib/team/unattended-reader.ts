@@ -3,9 +3,8 @@
 // of that daemon is out, another one JOINS it instead of asking again (single-flight per host), so two quick opens, or the
 // two panels opened together, make one request.
 //
-// A read: when the host lists `team.relay_quota.v1` the quota store is told a GET is out (beginGet) and gets the rows at
-// the end (endGet), so `team.relay_quota` events that arrive meanwhile apply after them; either way the page's quota part
-// (or the failure) becomes the host's last read in the same store (`reads`), which both panels draw their rows from.
+// A read: the page's quota part (or the failure) becomes the host's last read in the quota store (`reads`), which both
+// panels draw their rows from.
 // It is bounded: a host that has not answered in HOST_READ_TIMEOUT_MS fails as `timeout` and its request is aborted.
 //
 // Who waits: each caller may pass a signal. Aborting it lets that caller go (its promise rejects `aborted`); the request
@@ -15,7 +14,6 @@ import { ApprovalApiError } from './approval-api'
 import { getUnattended } from './unattended-api'
 import { hostIdentityNow } from './quota-host'
 import { useRelayQuotaStore } from './relay-quota'
-import { useUnattendedStore } from '../../stores/useUnattendedStore'
 import type { UnattendedView } from './types'
 
 /** How long one host may take to answer before it is named as failed (`timeout`) instead of holding a panel. */
@@ -31,7 +29,7 @@ interface Flight {
   holders: number
   settled: boolean
   giveUp: () => void
-  /** A newer read of the host took its place: its GET bracket closes now, and whenever it answers it writes nothing. */
+  /** A newer read of the host took its place: whenever it answers it writes nothing. */
   replaced: () => void
 }
 
@@ -41,20 +39,12 @@ const codeOf = (e: unknown): string => (e instanceof ApprovalApiError ? e.code :
 const aborted = () => new ApprovalApiError(0, 'aborted')
 
 function start(hostId: string, identity: string): Flight {
-  const store = useRelayQuotaStore.getState()
-  const quotas = useUnattendedStore.getState().byHost[hostId]?.quotaSupport === 'yes'
-  const epoch = quotas ? store.beginGet(hostId) : (store.epochs[hostId] ?? 0)
+  const epoch = useRelayQuotaStore.getState().epochs[hostId] ?? 0
   const ctl = new AbortController()
-  // Only the host's newest read writes (the last read and the rows it confirms): a read that was replaced while out
-  // (refreshHost) may still answer after its replacement, and must never overwrite it, success or failure.
+  // Only the host's newest read writes its last read: a read that was replaced while out may still answer after its
+  // replacement, and must never overwrite it, success or failure.
   let counts = true
-  let bracket = quotas
-  const closeBracket = (rows: UnattendedView['quotas'] | null) => {
-    if (!bracket) return
-    bracket = false
-    useRelayQuotaStore.getState().endGet(hostId, rows ?? null, epoch)
-  }
-  const flight = { identity, epoch, holders: 0, settled: false, giveUp: () => {}, replaced: () => { counts = false; closeBracket(null) } } as Flight
+  const flight = { identity, epoch, holders: 0, settled: false, giveUp: () => {}, replaced: () => { counts = false } } as Flight
   flight.promise = new Promise<UnattendedView>((resolve, reject) => {
     const timer = setTimeout(() => { finish(null, new ApprovalApiError(0, 'timeout'), true); ctl.abort() }, HOST_READ_TIMEOUT_MS)
     /** The one end of the read; `keep` = a real outcome of the host (not a given-up read) that becomes its last read. */
@@ -64,7 +54,6 @@ function start(hostId: string, identity: string): Flight {
       clearTimeout(timer)
       if (flights.get(hostId) === flight) flights.delete(hostId)
       if (keep && counts) useRelayQuotaStore.getState().setRead(hostId, v !== null ? { ok: true, ...quotaPart(v) } : { ok: false, code: codeOf(e) }, epoch)
-      closeBracket(counts ? (v?.quotas ?? null) : null)
       if (v !== null) resolve(v)
       else reject(e)
     }
@@ -76,7 +65,7 @@ function start(hostId: string, identity: string): Flight {
         (e: unknown) => finish(null, e, true),
       )
     } catch (e) {
-      finish(null, e, true) // a transport that throws before it returns a promise still ends the read (and its GET bracket)
+      finish(null, e, true) // a transport that throws before it returns a promise still ends the read
     }
   })
   flight.promise.catch(() => {}) // a read whose callers all let go (or a re-read nobody awaits) is not an unhandled rejection
@@ -87,23 +76,22 @@ function quotaPart(v: UnattendedView) {
   return {
     ...(v.quotas !== undefined ? { quotas: v.quotas } : {}),
     ...(v.quotasFailed ? { quotasFailed: true } : {}),
-    ...(v.held !== undefined ? { held: v.held } : {}),
   }
 }
 
 /**
  * The host's read now: the one out to the same daemon over the same connection, else a new one. Null when the host is not
- * configured. A new read REPLACES the one out (a re-point, a new connection generation, or `fresh`): the old one goes on
+ * configured. A new read REPLACES the one out (a re-point or a new connection generation): the old one goes on
  * for its own callers, but nobody joins it any more and it writes nothing (the spec's single-flight, with the 10-17
  * ruling: a forced re-read may replace a read in flight, the replaced one never writes). Endpoint and token alone do not
  * name a connection: a reconnect to the same daemon moves the store's epoch (unattended-support.ts `fence`).
  */
-function current(hostId: string, fresh: boolean): Flight | null {
+function current(hostId: string): Flight | null {
   const identity = hostIdentityNow(hostId)
   if (identity === null) return null
   const cur = flights.get(hostId)
   const epoch = useRelayQuotaStore.getState().epochs[hostId] ?? 0
-  if (!fresh && cur !== undefined && !cur.settled && cur.identity === identity && cur.epoch === epoch) return cur
+  if (cur !== undefined && !cur.settled && cur.identity === identity && cur.epoch === epoch) return cur
   cur?.replaced()
   const next = start(hostId, identity)
   flights.set(hostId, next)
@@ -130,16 +118,9 @@ function join(flight: Flight, signal?: AbortSignal): Promise<UnattendedView> {
 /** The host's first unattended page: joins the read already out to this daemon, else starts one. */
 export function readFirstPage(hostId: string, signal?: AbortSignal): Promise<UnattendedView> {
   if (signal?.aborted) return Promise.reject(aborted())
-  const flight = current(hostId, false)
+  const flight = current(hostId)
   if (flight === null) return Promise.reject(new ApprovalApiError(0, 'no_host'))
   return join(flight, signal)
-}
-
-/** A fresh read even while one is out (the writer's re-read): later reads join it. Held to its end. */
-export function refreshHost(hostId: string): Promise<UnattendedView> {
-  const flight = current(hostId, true)
-  if (flight === null) return Promise.reject(new ApprovalApiError(0, 'no_host'))
-  return join(flight)
 }
 
 /** Test seam: give up every read. */
