@@ -40,3 +40,16 @@ describe('insertAt at the end of the draft (#4111)', () => {
     expect(r.end).toBe(8)
   })
 })
+
+describe('insertAt with lineFollows (#4188)', () => {
+  it('inline puts a line break behind the text and end is behind it', () => {
+    const r = insertAt('/p\n', 0, 'X', 'inline', true)
+    expect(r.draft).toBe('X\n/p\n')
+    expect(r.end).toBe(2)
+  })
+  it('a line break that is already behind it is not added twice', () => {
+    const r = insertAt('\n/p', 0, 'X', 'inline', true)
+    expect(r.draft).toBe('X\n/p')
+    expect(r.end).toBe(2)
+  })
+})
