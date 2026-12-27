@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wake/purdex/internal/module/hostconfig"
 	"github.com/wake/purdex/internal/team"
@@ -152,4 +153,25 @@ func TestMemberAuto_AskOfARemoteMemberIsRefusedWithoutReadingTheLeadHost(t *test
 		t.Fatalf("%d capability reads, want 0", fc.capsAsked())
 	}
 	f.wantNothingWrittenOrSent("remote ask")
+}
+
+// An ask left open by an older daemon is nobody's to retry, notify or accept any more: a tick sends nothing and opens no op.
+func TestMemberAuto_TickLeavesAnOldOpenAskAlone(t *testing.T) {
+	f := newFixture(t)
+	f.memberTeam("3")
+	f.unatt.set(true)
+	now := f.clock.Load()
+	if _, err := f.m.store.db.Exec(`INSERT INTO relay_asks (id, team_id, spawn_op, session_id, used_pct, window, state, created_at, expires_at)
+		VALUES (?, ?, 'op-m1', 'sid-m1', 72, 1000000, 'open', ?, ?)`, rid(1102), uid(1), now, now+team.RelayAskHoldS*1000); err != nil {
+		t.Fatal(err)
+	}
+	f.livenessTick()
+	f.livenessTick()
+	time.Sleep(100 * time.Millisecond)
+	if c := f.sender.calls(); len(c) != 0 {
+		t.Fatalf("messages sent: %+v", c)
+	}
+	if n := countRelayOps(t, f); n != 0 {
+		t.Fatalf("%d relay ops", n)
+	}
 }

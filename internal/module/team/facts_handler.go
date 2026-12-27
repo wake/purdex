@@ -111,11 +111,6 @@ func (m *Module) handleTeamFact(w http.ResponseWriter, r *http.Request) {
 				m.noticeForwardedOpEnded(fact.OpID)
 			}
 		}
-		if fact.Kind == team.FactRelayAsk && bodyHasState(res.Body, team.FactApplied) {
-			if a, ok, err := m.store.GetRelayAsk(fact.AskID); err == nil && ok {
-				m.notifyAskAsync(a) // after the commit; a send that fails is the sweeper's to retry
-			}
-		}
 		m.rosterChanged() // a seat may have been freed
 		if fact.Kind == team.FactRegistered || fact.Kind == team.FactSpawnFailed {
 			if fact.Kind == team.FactRegistered {

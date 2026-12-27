@@ -4,10 +4,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	ipeers "github.com/wake/purdex/internal/peers"
-	"github.com/wake/purdex/internal/team"
 )
 
 // A notice to the lead about a member of ANOTHER host (its session is not in this registry): until now it fell back to the lead's own
@@ -74,22 +72,6 @@ func TestNoticeToLead_RemoteMemberGoesFromTheLeadsInboxBySelfNotice_LocalFromThe
 	}
 }
 
-// The mirror ask of a remote member reaches the lead and is marked notified (it used to be refused and retried until it expired).
-// Mutation gate: send it by the plain send → notified_at stays 0 (red).
-func TestRelayAskFact_TheLeadIsToldBySelfNoticeAndTheAskIsMarkedNotified(t *testing.T) {
-	f, _ := leadAskFixture(t)
-	f.refuseSelfTarget()
-	if code, body := f.postFact(leadPrincipal(), relayAskFact(factUUID1, "mk1", rid(820), 71, 300)); code != http.StatusOK {
-		t.Fatalf("fact: %d %s", code, body)
-	}
-	waitFor(t, func() bool { return len(f.selfNotices()) >= 1 })
-	self := f.selfNotices()
-	if len(self) != 1 || !strings.Contains(self[0].Text, "pdx relay lead/_rabc12") || self[0].OriginInbox != leadInbox {
-		t.Fatalf("self notices = %+v", self)
-	}
-	waitFor(t, func() bool { return f.ask(rid(820)).NotifiedAt != 0 })
-}
-
 // The moved notice names the member on ITS host (the remote alias), and goes.
 func TestMovedFact_TheLeadIsToldBySelfNotice(t *testing.T) {
 	f, fc := factsFixture(t)
@@ -107,27 +89,6 @@ func TestMovedFact_TheLeadIsToldBySelfNotice(t *testing.T) {
 	want := "[pdx team] member 由使用者手動接力：lead/_rabc12 → lead/_nnn222"
 	if len(self) != 1 || self[0].Text != want {
 		t.Fatalf("self notices = %+v, want %q (the member host's alias, not the lead host's)", self, want)
-	}
-}
-
-// The unattended accept of a remote member's mirror ask tells the lead too.
-func TestRelayAskFact_UnattendedAcceptTellsTheLeadBySelfNotice(t *testing.T) {
-	f, fc := leadAskFixture(t)
-	fc.caps["lead:1"] = ipeers.TeamCaps{Kinds: append(append([]string{}, allKinds...), CmdRelay), AllowTeam: true, FactKinds: []string{team.FactRelayAsk}}
-	f.refuseSelfTarget()
-	f.setPool("sid-1", 2)
-	f.setQuota("sid-1", 5)
-	f.unatt.set(true)
-	f.qrule.set(true, nil)
-	f.postFact(leadPrincipal(), relayAskFact(factUUID1, "mk1", rid(821), 71, 300))
-	f.livenessTick()
-	time.Sleep(100 * time.Millisecond)
-	var told bool
-	for _, n := range f.selfNotices() {
-		told = told || strings.HasPrefix(n.Text, "[pdx team] 無人值守：member ")
-	}
-	if !told {
-		t.Fatalf("self notices = %+v, want the unattended-accept notice", f.selfNotices())
 	}
 }
 
