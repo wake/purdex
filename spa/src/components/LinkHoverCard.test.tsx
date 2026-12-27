@@ -111,6 +111,16 @@ describe('LinkHoverCard', () => {
     useUISettingsStore.setState({ linkHoverPreview: true })
   })
 
+  // An ordinal-14 profile pull clears the field to undefined before the rehydrate puts it back on: not an off.
+  it('a cleared (undefined) preview setting does not close the card', () => {
+    useUISettingsStore.setState({ linkHoverPreview: true })
+    render(<LinkHoverCard />)
+    show()
+    act(() => { useUISettingsStore.setState({ linkHoverPreview: undefined as unknown as boolean }) })
+    expect(screen.queryByTestId('link-hover-card')).not.toBeNull()
+    useUISettingsStore.setState({ linkHoverPreview: true })
+  })
+
   it('closes on window blur', () => {
     render(<LinkHoverCard />)
     show()

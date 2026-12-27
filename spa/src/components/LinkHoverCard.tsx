@@ -17,7 +17,7 @@ export function LinkHoverCard() {
   useEffect(() => {
     window.addEventListener('blur', dismissAllLinks)
     // the toggle can go off with the pointer on a link (another window's sync, a profile pull): drop a pending or shown card
-    const unsub = useUISettingsStore.subscribe((s, prev) => { if (prev.linkHoverPreview && !s.linkHoverPreview) dismissAllLinks() })
+    const unsub = useUISettingsStore.subscribe((s, prev) => { if (prev.linkHoverPreview !== false && s.linkHoverPreview === false) dismissAllLinks() })
     return () => { window.removeEventListener('blur', dismissAllLinks); unsub() }
   }, [])
 
