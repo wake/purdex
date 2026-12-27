@@ -24,10 +24,15 @@ import (
 
 func postSearch(t *testing.T, m *FsModule, body map[string]any) *httptest.ResponseRecorder {
 	t.Helper()
+	return postSearchCtx(t, context.Background(), m, body)
+}
+
+func postSearchCtx(t *testing.T, ctx context.Context, m *FsModule, body map[string]any) *httptest.ResponseRecorder {
+	t.Helper()
 	b, err := json.Marshal(body)
 	require.NoError(t, err)
 	w := httptest.NewRecorder()
-	m.handleSearch(w, httptest.NewRequest("POST", "/api/fs/search", bytes.NewReader(b)))
+	m.handleSearch(w, httptest.NewRequest("POST", "/api/fs/search", bytes.NewReader(b)).WithContext(ctx))
 	return w
 }
 
@@ -306,22 +311,65 @@ func TestSearch_GoEngineCancelledContextIsTruncated(t *testing.T) {
 	assert.True(t, trunc)
 }
 
+// hangingRg is a fake rg that prints one path and then hangs, and a context whose deadline arrives once that path is printed.
+// #4176: a deadline on the clock also has to cover the start of the fake rg's shell, and on a loaded host that took longer than the
+// 300 ms these tests gave it, so the deadline came first and there was nothing to keep. The fake rg leaves a mark after its printf:
+// by then the path is in the pipe, where the kill cannot lose it.
+func hangingRg(t *testing.T) (func() (string, error), context.Context) {
+	t.Helper()
+	mark := filepath.Join(t.TempDir(), "printed")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			if _, err := os.Stat(mark); err == nil {
+				return
+			}
+			select {
+			case <-t.Context().Done():
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+	}()
+	return fakeRg(t, `printf 'first.txt\000'; : > '`+mark+`'; exec sleep 30`), deadlineOnCue{t.Context(), done}
+}
+
+// deadlineOnCue ends the way a context ends at its deadline, when done is closed.
+type deadlineOnCue struct {
+	context.Context
+	done <-chan struct{}
+}
+
+func (c deadlineOnCue) Done() <-chan struct{} { return c.done }
+
+func (c deadlineOnCue) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
 func TestSearch_RgEngineDeadlineKeepsWhatItHad(t *testing.T) {
 	m := New()
-	m.rgPath = fakeRg(t, `printf 'first.txt\000'; exec sleep 30`)
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
-	defer cancel()
+	var ctx context.Context
+	m.rgPath, ctx = hangingRg(t)
 	start := time.Now()
 	got, trunc := m.searchFiles(ctx, textSearch{root: t.TempDir(), max: 10})
 	assert.Equal(t, []string{"first.txt"}, got)
 	assert.True(t, trunc)
-	assert.Less(t, time.Since(start), 5*time.Second, "the slow rg must be killed, not waited for")
+	// 20 s is a slow start of the fake rg at its worst, and still not the 30 s that it sleeps
+	assert.Less(t, time.Since(start), 20*time.Second, "the slow rg must be killed, not waited for")
 }
 
+// That limits.timeoutMs is the deadline of this context is TestTextSearchHandler_DeadlineInSessionLookupKeepsTheErrorCode's to show.
 func TestTextSearchHandler_DeadlineAnswers200Truncated(t *testing.T) {
 	m, _ := setupSearchHandlerTest(t, t.TempDir())
-	m.rgPath = fakeRg(t, `printf 'first.txt\000'; exec sleep 30`)
-	w := postSearch(t, m, map[string]any{"mode": "files", "roots": sessRoot(), "limits": map[string]any{"timeoutMs": 300}})
+	var ctx context.Context
+	m.rgPath, ctx = hangingRg(t)
+	w := postSearchCtx(t, ctx, m, map[string]any{"mode": "files", "roots": sessRoot()})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), `"truncated":true`)
 	assert.Contains(t, w.Body.String(), `first.txt`)
