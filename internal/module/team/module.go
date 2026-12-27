@@ -477,7 +477,6 @@ func (m *Module) Init(c *core.Core) error {
 	m.pauseKick = make(chan struct{}, 1)
 	m.rootsSig = make(chan struct{}, 1)
 	m.pauseRetryGap = pauseOutboxEvery
-	c.Registry.Register(peersmod.PauseGateKey, pauseGate{m}) // peers asks it before a message reaches a session (UP-1b)
 	svc, ok := c.Registry.Get(peersmod.OriginResolverKey)
 	if !ok {
 		return fmt.Errorf("team: service %q not registered", peersmod.OriginResolverKey)
@@ -600,8 +599,6 @@ func (m *Module) Init(c *core.Core) error {
 func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+FactsRoute, m.handleTeamFact)                     // cross-host team facts (X3b-2); a host principal's, not the admin's
 	mux.HandleFunc("POST "+team.ProxyRoute, m.handleTeamProxy)               // a remote member's report / task calls, owner-scoped (X6)
-	mux.HandleFunc("POST "+team.PausedReleaseRoute, m.handlePausedRelease)   // a person releases one paused session (UP-3b)
-	mux.HandleFunc("GET "+team.PausedRoute, m.handlePausedGet)               // the sessions paused because an unattended session had no relay quota (UP-1a)
 	mux.HandleFunc("POST "+team.RootsChangeRoute, m.handleRootsChange)       // a lead host adds / removes / reads its roots (cross-host roots spec, XR-1); a host principal's
 	mux.HandleFunc("POST "+CommandsRoute, m.handleTeamCommand)               // cross-host team commands (X2b); a host principal's, not the admin's
 	mux.HandleFunc("GET "+team.RemoteMembersRoute, m.handleRemoteMembersGet) // the admin's view of remote members (X2c)

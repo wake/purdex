@@ -364,10 +364,3 @@ func firstLineOf(text string, max int) string {
 	}
 	return ""
 }
-
-// pauseGate is the team module as peers' PauseGate (registered under peersmod.PauseGateKey in Init).
-type pauseGate struct{ m *Module }
-
-func (g pauseGate) PauseVerdict(sessionID, from, text string, at int64) (bool, string, error) {
-	return g.m.store.PauseVerdict(sessionID, from, text, at)
-}
