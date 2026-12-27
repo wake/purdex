@@ -580,7 +580,7 @@ async function pqRead($) {
 // The relay state machine and the auto compaction decision live in register.js (which imports this file): it hands over its hooks once, at
 // register time, closures that take no `$` (M-U1-2). gate answers '' to go ahead or why compact-now must yield (a relay in progress, an
 // auto compaction in flight); takeAuto returns (and clears) the turn-end auto compaction decision; autoLive says whether it still holds;
-// autoDone settles it; selfCompacted does register's per-compaction bookkeeping and returns { clearStatus, report: argv } or null (argv is the
+// autoDone settles it; selfCompacted does register's per-compaction bookkeeping and returns { report: argv } or null (argv is the
 // whole `pdx relay compacted …` process argv without --session, which is added here).
 const NO_SELF_HOOKS = { gate: () => '', takeAuto: () => null, autoLive: () => false, autoDone: () => {}, selfCompacted: () => null }
 let selfHooks = NO_SELF_HOOKS
@@ -594,7 +594,6 @@ async function selfCompact($) {
   if (r && r.skip !== undefined) return r
   const done = selfHooks.selfCompacted()
   if (done) {
-    if (done.clearStatus) $.ui.status(undefined)
     const sid = ev.sid || String(await $.session.id())
     $.clock.after(0, () => { void selfReport($, done.report, sid).catch((err) => log($, 'relay compacted failed: ' + String(err))) })
   }
@@ -986,14 +985,6 @@ function measured($, e) {
   enqueue($, 'usage', data)
 }
 
-// backgroundBusy: the last classic.Stop listed a background task that is still running, or a session cron (a /clear would
-// orphan them; idle relay D8). null (no Stop seen yet) is not busy. It reads what stopped() keeps whether or not the
-// reporter is on.
-export function backgroundBusy() {
-  const b = ev.background
-  return !!b && (b.crons > 0 || b.tasks.some((t) => t.status === 'running'))
-}
-
 function stopped($, e) {
   // a copy: the engine's objects are never touched. A task the Monitor tool started is named "monitor".
   const listed = Array.isArray(e.background_tasks) ? e.background_tasks : []
@@ -1024,7 +1015,7 @@ function compactEnded($, e, ok) {
 
 async function onSessionStart($, e, next) {
   const r = await next(e)
-  ev.background = null // a session's own: forgotten even when the reporter is off (idle relay D8 reads it)
+  ev.background = null // a session's own: forgotten even when the reporter is off
   await startReporter($, e)
   return r
 }
