@@ -11,11 +11,9 @@ import {
 import { Broom, DownloadSimple, FilePlus, FolderPlus, PencilSimple, Stack, Trash, FolderOpen, UploadSimple } from '@phosphor-icons/react'
 import type { PaneRendererProps } from '../../../lib/module-registry'
 import { useI18nStore } from '../../../stores/useI18nStore'
-import { useTabStore } from '../../../stores/useTabStore'
 import { useUndoToast } from '../../../stores/useUndoToast'
-import { useWorkspaceStore } from '../../../features/workspace/store'
 import { useStorageTree } from '../../../hooks/useStorageTree'
-import { findPane } from '../../../lib/pane-tree'
+import { resolveWorkspaceId } from '../../../lib/resolve-pane-workspace'
 import { openInAppFile } from '../../../lib/open-in-app-file'
 import { isPathUnder } from '../../../lib/path-remap'
 import { STORAGE_ROOT, basename, join, parentOf } from '../../../lib/storage-paths'
@@ -39,26 +37,6 @@ import {
   type DeleteStorageOptions,
 } from './storage-actions'
 import { computeMoveFromDragEnd } from './storage-dnd'
-
-/**
- * Resolve the workspace that hosts this Storage pane, so opened files land in
- * the right workspace (`openInAppFile` → `computeClusterInsertTarget` /
- * `insertTab` are workspace-scoped). We walk the tab layouts to find which tab
- * owns `paneId` (same inline scan as `EditorPane.findTabIdForPane`), then map
- * tab → workspace. Returns `null` when the pane has no owning workspace — we do
- * NOT guess the active workspace (R2-2): `openInAppFile` refuses a null id
- * rather than land the tab in the wrong place.
- */
-function resolveWorkspaceId(paneId: string): string | null {
-  const wsState = useWorkspaceStore.getState()
-  const { tabs } = useTabStore.getState()
-  for (const [tabId, tab] of Object.entries(tabs)) {
-    if (findPane(tab.layout, paneId)) {
-      return wsState.findWorkspaceByTab(tabId)?.id ?? null
-    }
-  }
-  return null
-}
 
 /**
  * The scrollable tree region, made a single `useDroppable` drop target keyed by
