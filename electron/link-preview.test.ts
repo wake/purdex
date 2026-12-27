@@ -1,0 +1,139 @@
+import { describe, it, expect, vi } from 'vitest'
+import { createLinkPreviewService, isSpaMainFrame, PREVIEW_TTL_MS, EMPTY_TTL_MS, MAX_CACHE, MAX_IN_FLIGHT } from './link-preview'
+import type { PreviewResponse, ResolvedAddress } from './link-preview-fetch'
+
+const PUB: ResolvedAddress = { address: '93.184.216.34', family: 4 }
+const enc = (s: string) => new TextEncoder().encode(s)
+
+function res(html: string): PreviewResponse {
+  async function* body() { yield enc(html) }
+  return { status: 200, headers: { 'content-type': 'text/html' }, body: body(), destroy: vi.fn() }
+}
+
+function setup(html = '<head><title>T</title></head>') {
+  const clock = { t: 1_000_000 }
+  const resolve = vi.fn(async () => [PUB])
+  const request = vi.fn(async (_u: URL, _p: ResolvedAddress, _s: AbortSignal) => res(html))
+  const svc = createLinkPreviewService({ resolve, request, now: () => clock.t })
+  return { clock, resolve, request, svc }
+}
+
+describe('cache', () => {
+  it('keeps a result for 10 minutes then refetches', async () => {
+    const { clock, request, svc } = setup()
+    expect(await svc.get('https://a.test/')).toEqual({ title: 'T' })
+    clock.t += PREVIEW_TTL_MS - 1
+    await svc.get('https://a.test/')
+    expect(request).toHaveBeenCalledTimes(1)
+    clock.t += 1
+    await svc.get('https://a.test/')
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+  it('keeps a null for 1 minute then refetches', async () => {
+    const { clock, request, svc } = setup('<head></head>')
+    expect(await svc.get('https://a.test/')).toBeNull()
+    clock.t += EMPTY_TTL_MS - 1
+    await svc.get('https://a.test/')
+    expect(request).toHaveBeenCalledTimes(1)
+    clock.t += 1
+    await svc.get('https://a.test/')
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+  it('evicts the oldest entry past the cap', async () => {
+    const { request, svc } = setup()
+    for (let i = 1; i <= MAX_CACHE + 1; i++) await svc.get(`https://a.test/${i}`)
+    expect(request).toHaveBeenCalledTimes(MAX_CACHE + 1)
+    await svc.get('https://a.test/2')
+    expect(request).toHaveBeenCalledTimes(MAX_CACHE + 1)
+    await svc.get('https://a.test/1')
+    expect(request).toHaveBeenCalledTimes(MAX_CACHE + 2)
+  })
+  it('normalises the key but keeps the query', async () => {
+    const { request, svc } = setup()
+    await svc.get('https://A.test/x')
+    await svc.get('https://a.test/x')
+    expect(request).toHaveBeenCalledTimes(1)
+    await svc.get('https://a.test/x?q=1')
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('in flight', () => {
+  function blocked() {
+    const gates: Array<() => void> = []
+    const resolve = vi.fn(async () => [PUB])
+    const request = vi.fn((_u: URL, _p: ResolvedAddress, _s: AbortSignal) =>
+      new Promise<PreviewResponse>((ok) => { gates.push(() => ok(res('<head><title>T</title></head>'))) }))
+    const svc = createLinkPreviewService({ resolve, request, now: () => 0 })
+    return { gates, request, svc }
+  }
+  it('shares one request per URL', async () => {
+    const { gates, request, svc } = blocked()
+    const a = svc.get('https://a.test/')
+    const b = svc.get('https://a.test/')
+    const c = svc.get('https://b.test/')
+    await vi.waitFor(() => expect(gates.length).toBe(2))
+    gates.forEach((g) => g())
+    expect(await a).toEqual(await b)
+    expect(await c).toEqual({ title: 'T' })
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+  it('returns null over the cap without caching, but joins an existing request', async () => {
+    const { gates, request, svc } = blocked()
+    const first = Array.from({ length: MAX_IN_FLIGHT }, (_, i) => svc.get(`https://h${i}.test/`))
+    await vi.waitFor(() => expect(gates.length).toBe(MAX_IN_FLIGHT))
+    expect(await svc.get('https://over.test/')).toBeNull()
+    const again = svc.get('https://h0.test/')
+    expect(request).toHaveBeenCalledTimes(MAX_IN_FLIGHT)
+    gates.forEach((g) => g())
+    expect(await again).toEqual({ title: 'T' })
+    await Promise.all(first)
+    const retry = svc.get('https://over.test/')
+    await vi.waitFor(() => expect(gates.length).toBe(MAX_IN_FLIGHT + 1))
+    gates[MAX_IN_FLIGHT]()
+    expect(await retry).toEqual({ title: 'T' })
+    expect(request).toHaveBeenCalledTimes(MAX_IN_FLIGHT + 1)
+  })
+})
+
+describe('failures', () => {
+  it('returns null when resolve throws', async () => {
+    const resolve = vi.fn(async () => { throw new Error('x') })
+    const request = vi.fn()
+    const svc = createLinkPreviewService({ resolve, request, now: () => 0 })
+    expect(await svc.get('https://a.test/')).toBeNull()
+  })
+  it.each([42, null, undefined, 'http://u:p@a.test/', 'ftp://a.test/'])('rejects %s without resolving', async (raw) => {
+    const { resolve, svc } = setup()
+    expect(await svc.get(raw)).toBeNull()
+    expect(resolve).not.toHaveBeenCalled()
+  })
+})
+
+describe('isSpaMainFrame', () => {
+  const main = { id: 'main' }
+  const win = { id: 'win' }
+  const mk = (over: Record<string, unknown> = {}) => ({
+    sender: { isDestroyed: () => false, mainFrame: main, ...over },
+    senderFrame: main as unknown,
+  })
+  const of = (w: unknown) => () => w
+  it('accepts the main frame of a listed window', () => {
+    expect(isSpaMainFrame(mk(), [win], of(win))).toBe(true)
+  })
+  it('accepts either of two windows', () => {
+    const w2 = { id: 'w2' }, m2 = { id: 'm2' }
+    const e2 = { sender: { isDestroyed: () => false, mainFrame: m2 }, senderFrame: m2 }
+    const windowOf = (wc: unknown) => (wc === e2.sender ? w2 : win)
+    expect(isSpaMainFrame(mk(), [win, w2], windowOf)).toBe(true)
+    expect(isSpaMainFrame(e2, [win, w2], windowOf)).toBe(true)
+  })
+  it('rejects a subframe, a null frame, an unlisted or null window, a destroyed or throwing sender', () => {
+    expect(isSpaMainFrame({ ...mk(), senderFrame: {} }, [win], of(win))).toBe(false)
+    expect(isSpaMainFrame({ ...mk(), senderFrame: null }, [win], of(win))).toBe(false)
+    expect(isSpaMainFrame(mk(), [win], of({}))).toBe(false)
+    expect(isSpaMainFrame(mk(), [win], of(null))).toBe(false)
+    expect(isSpaMainFrame(mk({ isDestroyed: () => true }), [win], of(win))).toBe(false)
+    expect(isSpaMainFrame(mk({ isDestroyed: () => { throw new Error('x') } }), [win], of(win))).toBe(false)
+  })
+})
