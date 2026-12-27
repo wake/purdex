@@ -4,8 +4,10 @@ package teammod
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	peersmod "github.com/wake/purdex/internal/module/peers"
@@ -257,5 +259,104 @@ func TestPauseRetired_ALeftoverReaskCardIsNeverAutoApproved(t *testing.T) {
 				t.Fatalf("card after the unattended sweep = %s, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+// seedRetiredPause writes one leftover session_pauses row by SQL (a database from an old backup has them) and returns a dump of the
+// table, so a test can see that nothing touched it.
+func seedRetiredPause(t *testing.T, f *fixture, sid string) func() string {
+	t.Helper()
+	retiredPauseTable(t, f.m.store)
+	if _, err := f.m.store.db.Exec(`INSERT INTO session_pauses (session_id, cause, role, on_since, since) VALUES (?, 'quota', 'solo', 0, 1)`, sid); err != nil {
+		t.Fatal(err)
+	}
+	return func() string {
+		t.Helper()
+		rows, err := f.m.store.db.Query(`SELECT session_id, cause, role, team_id, lead_session_id, ref, title, on_since, since FROM session_pauses ORDER BY session_id, cause`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var a, b, c, d, e, g, h string
+			var i, j int64
+			if err := rows.Scan(&a, &b, &c, &d, &e, &g, &h, &i, &j); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, fmt.Sprint(a, b, c, d, e, g, h, i, j))
+		}
+		return strings.Join(out, "|")
+	}
+}
+
+// A person's own /relay no longer ends pauses: it answers as before (201, op claimed, announced closed only) and the leftover row stays.
+// Mutation gate: make beginPerson skip announceClosed -> the closed count is 0 (red).
+func TestPauseRetired_APersonRelayLeavesALeftoverPauseAlone(t *testing.T) {
+	f := newFixture(t)
+	dump := seedRetiredPause(t, f, "sid-1")
+	before := dump()
+	f.events()
+	out := f.personOpened("sid-1")
+	f.approvedByPerson(out)
+	if got := f.countOps("closed"); got != 1 {
+		t.Fatalf("%d closed broadcast(s), want 1", got)
+	}
+	if after := dump(); after != before {
+		t.Fatalf("the pause row changed: %q -> %q", before, after)
+	}
+}
+
+// Over an open card the person's /relay approves it as before, and the leftover row stays.
+func TestPauseRetired_APersonRelayOverACardLeavesALeftoverPauseAlone(t *testing.T) {
+	f := newFixture(t)
+	dump := seedRetiredPause(t, f, "sid-1")
+	before := dump()
+	card := f.manualOpened("sid-1")
+	f.events()
+	out := f.personOpened("sid-1")
+	if out.RequestID != card.RequestID {
+		t.Fatalf("a second request was opened: %+v vs %+v", out, card)
+	}
+	f.approvedByPerson(out)
+	if got := f.countOps("closed"); got != 1 {
+		t.Fatalf("%d closed broadcast(s), want 1", got)
+	}
+	if after := dump(); after != before {
+		t.Fatalf("the pause row changed: %q -> %q", before, after)
+	}
+}
+
+// The boot's steps no longer end pauses: it succeeds and the leftover row is still there.
+func TestPauseRetired_TheBootLeavesALeftoverPauseAlone(t *testing.T) {
+	f := newFixture(t)
+	dump := seedRetiredPause(t, f, "sid-1")
+	before := dump()
+	if err := f.m.bootReconcile(); err != nil {
+		t.Fatal(err)
+	}
+	if after := dump(); after != before {
+		t.Fatalf("the pause row changed: %q -> %q", before, after)
+	}
+}
+
+// The roster has no `paused` key (read from the raw bytes, not through the type), even with a leftover row.
+func TestPauseRetired_TheRosterHasNoPausedKey(t *testing.T) {
+	f := newFixture(t)
+	f.memberTeam("5")
+	seedRetiredPause(t, f, "sid-m1")
+	r, err := f.m.buildRoster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"sid-m1"`) {
+		t.Fatalf("fixture: the roster has no member: %s", raw)
+	}
+	if strings.Contains(string(raw), `"paused"`) {
+		t.Fatalf("the roster carries paused: %s", raw)
 	}
 }

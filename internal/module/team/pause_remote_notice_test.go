@@ -54,21 +54,6 @@ func equalStrings(a, b []string) bool {
 
 // ---- the lead host ----
 
-// The resume group writes team.lead_resumed for the same hosts: the switch off.
-func TestLeadNotice_TheResumeGroupQueuesLeadResumed(t *testing.T) {
-	for name, resume := range map[string]func(*fixture){
-		"switch off": func(f *fixture) { f.switchOff() },
-	} {
-		f, _ := remoteLeadWorld(t)
-		st, _ := f.unatt.Unattended() // the pause is seeded: no begin writes one now
-		f.seedPause("sid-1", team.PauseCauseQuota, team.PauseRoleLead, "_abc123", "boss", st.Since)
-		resume(f)
-		if got := f.cmdHosts(CmdLeadResumed); !equalStrings(got, []string{"hostM", "hostN"}) {
-			t.Fatalf("%s: lead_resumed hosts = %v", name, got)
-		}
-	}
-}
-
 // A member host that does not announce the kind (an older daemon): the entry is DROPPED, not held — the command behind it is still
 // sent. An announcing host gets it.
 // Mutation gate: hold it instead (no kindDropper) → the next command waits behind it (red).

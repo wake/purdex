@@ -36,9 +36,6 @@ type RosterSession struct {
 	Context *MemberContext `json:"context,omitempty"`
 	// RelayQuota is the numbers of the session's relay chain (#2062); always present.
 	RelayQuota RelayQuota `json:"relay_quota"`
-	// Paused is the session's pause (unattended quota pause spec §3.1): its causes and since when; null when it is not paused.
-	// Always present, so a client tells "not paused" from a daemon that predates the field only by the capability.
-	Paused *RosterPause `json:"paused"`
 	// FreshHandoff is the handoff file an idle half wrote for the session and a full relay may reuse (RT-3a2 T32); absent when it has none.
 	FreshHandoff *RelayFreshHalf `json:"fresh_handoff,omitempty"`
 	// HostID and HostAlias name the host a remote member runs on (cross-host team spec §8); both absent for a session on
