@@ -23,7 +23,8 @@ spec：`docs/specs/2026-12-27-auto-relay-retirement-spec.md`（§2.2 A4、A5，�
 | 8a | 核准卡的「沒人回」列與膠囊的「無人回應」字樣（只有接力卡會出現） | lead／adopt 卡、膠囊倒數、縮小與還原 |
 | 9a | 無人值守面板的「暫停中」區塊；▾ 按鈕旁的暫停黃點；團隊面板成員列的「被擋下：…」與「解除」 | 無人值守開關、面板的決定紀錄、團隊面板其餘部分 |
 | 9b1 | 面板的「接力額度」步進器與「額度用完，等你核准」；團隊設定塊的額度那一行；無人值守 tooltip 裡講接力自動核准與額度的半句（D3） | 團隊設定塊的人數上限與資料夾、task groups |
-| 9b2 | 沒有（拿掉額度的寫入、事件與 store 欄位） | task groups 的 root |
+| 9b2 | 沒有（拿掉額度的寫入與 `team.relay_quota` 事件） | task groups 的 root |
+| 9b3 | 沒有（拿掉額度的 wire、api 與 store 欄位） | task groups 的 root |
 | 8b | 接力卡本身（標題、用量、閒置註記、重新申請標記、recap 摘要、說明句）與它的系統通知 | lead／adopt 卡、決定紀錄裡舊的接力紀錄照舊顯示「接力申請」「member 接力申請」 |
 
 刪完之後的版面：
@@ -33,7 +34,7 @@ spec：`docs/specs/2026-12-27-auto-relay-retirement-spec.md`（§2.2 A4、A5，�
 
 ## 1 拆張（D1）
 
-spec 原本是三張（8、9a、9b），量過之後每一張都超過 20 檔，所以拆成六張，依序合併：
+spec 原本是三張（8、9a、9b），量過之後每一張都超過 20 檔，所以拆成七張，依序合併：
 
 | 序 | 張 | 內容 | 檔數 | 為什麼排在這裡 |
 |---|---|---|---|---|
@@ -41,8 +42,9 @@ spec 原本是三張（8、9a、9b），量過之後每一張都超過 20 檔，
 | 2 | 8a | 「沒人回」整套 | 18 | 它讀 `usePausedStore`。先拿掉，9a 刪暫停時就不必碰核准卡的檔 |
 | 3 | 9a | 暫停的畫面與資料 | 17 | 獨立 |
 | 4 | 9b1 | 額度的畫面（含 held 清單） | 18～20 | held 清單會比對 `member_relay`，8b 之前要先消失 |
-| 5 | 9b2 | 額度的寫入、事件、wire、store 欄位 | 19 | 9b1 之後才沒有人呼叫 writer |
-| 6 | 8b | 接力卡與它的通知、payload 型別 | 19 | 最後：接力卡種從型別拿掉後，編譯器替我們找出所有殘留的分支 |
+| 5 | 9b2 | 額度的寫入與事件 | 13 | 9b1 之後才沒有人呼叫 writer |
+| 6 | 9b3 | 額度的 wire、api 與 store 欄位，加上 9a 留下的暫停 flag | 13 | 9b2 之後 store 的寫入函式沒有呼叫者 |
+| 7 | 8b | 接力卡與它的通知、payload 型別 | 19 | 最後：接力卡種從型別拿掉後，編譯器替我們找出所有殘留的分支 |
 
 檔數把刪掉的檔與兩份語系檔都算進去。
 
@@ -66,7 +68,7 @@ spec 原本是三張（8、9a、9b），量過之後每一張都超過 20 檔，
 | `components/ApprovalPill.test.tsx` | `:21,69` | `adopt` |
 | `stores/useApprovalStore.test.ts` | `:191` | `adopt` |
 | `hooks/useNotificationDispatcher.approval.test.ts` | `:63` | `lead` |
-| `lib/team/unattended-api.test.ts` | `:131`（approved 列） | `lead`；`:191-198` 是 held，9b2 隨功能刪 |
+| `lib/team/unattended-api.test.ts` | `:131`（approved 列） | `lead`；`:191-198` 是 held，9b3 隨功能刪 |
 | `components/UnattendedPanel.test.tsx` | `:27,172-175`（approved 清單的類別標籤） | `adopt`／`lead`；測試名改成「kind labels for lead and adopt」 |
 | `components/UnattendedButton.test.tsx` | `:34` | `lead` |
 
@@ -117,12 +119,12 @@ spec 原本是三張（8、9a、9b），量過之後每一張都超過 20 檔，
 | `main.tsx` | 改 | 刪 `:20,69-70` |
 | `locales/en.json`、`zh-TW.json` | 改 | 刪 `unattended.paused.row`、`unattended.paused.title`，以及 `paused.*` 的 11 個 key：`dot`、`light.bounced`、`light.lead`、`light.quota`、`light.unanswered`、`light.unanswered_member`、`release`、`release.confirm.body`、`release.confirm.title`、`release.failed`、`release.lead_hint` |
 
-留給 9b2，不在這張的：
+留給 9b3，不在這張的：
 - `useUnattendedStore.pauseSupport`；
 - `unattended-support.ts:49` 的探測；
 - `types.ts:463` 的 `TEAM_PAUSE_CAPABILITY`。
 
-這張刪掉 `paused-refresh.ts` 之後，這三樣就沒有讀者了。但它們跟 9b2 要改的是同三個檔，放在一起做，9a 才能壓在 17 檔。中間只隔一張 PR，沒有讀者的 flag 不影響行為。
+這張刪掉 `paused-refresh.ts` 之後，這三樣就沒有讀者了。但它們跟 9b3 要改的是同三個檔，放在一起做，9a 才能壓在 20 檔以內。中間只隔一張 PR，沒有讀者的 flag 不影響行為。
 
 留到第 11 期（D4）：`lib/team/roster.ts` 的 `paused` 欄位、`PauseCause`、`PAUSE_CAUSES` 的解析。daemon 的第 6b 期之前還會送這些欄位，解析器留著，送來的資料就照樣通過驗證。
 
@@ -139,38 +141,51 @@ spec 原本是三張（8、9a、9b），量過之後每一張都超過 20 檔，
 | `components/team/TeamSettingsBlock.test.tsx` | 改 | 刪額度那一行的案例。人數上限與資料夾的案例留，`quotaSupport` 的 setup 照需要改 |
 | `components/team/TeamSettingsBlock.tab-switch.test.tsx` | 改 | 原本斷言「切走再切回額度數字還在」，改成斷言人數上限還在。tab-hosted 的回歸測試要保留，不能刪 |
 | `components/team/TeamPanel.settingsBlock.test.tsx` | 改 | `:91-99` 改成「只有額度能力、沒有 cap 與 roots → 不畫」 |
-| `components/UnattendedPanel.tsx` | 改 | 刪 `:25,27` import、`quotaHostOf`（`:125`）、`reads`／`readOf`／`quotaHosts`／`held`（`:254-265`）、兩個區塊（`:271-273`）與檔頭 `:13-17` 的說明。`watchHost`（`:201`）與 epoch 的重讀（`:188-197`）留給 9b2 |
-| `components/UnattendedPanel.test.tsx` | 改 | 刪 `describe('UnattendedPanel relay quota')`（`:478-655`）裡測額度與 held 的案例。`:622` 的重連重讀是 epoch 的事，留到 9b2 改寫。`:680` 的排列順序案例改成只剩 approved |
+| `components/UnattendedPanel.tsx` | 改 | 刪 `:25,27` import、`quotaHostOf`（`:125`）、`reads`／`readOf`／`quotaHosts`／`held`（`:254-265`）、兩個區塊（`:271-273`）與檔頭 `:13-17` 的說明。`watchHost`（`:201`）留給 9b2，epoch 的重讀（`:188-197`）留給 9b3 |
+| `components/UnattendedPanel.test.tsx` | 改 | 刪 `describe('UnattendedPanel relay quota')`（`:478-655`）裡測額度與 held 的案例。`:622` 的重連重讀改寫成只斷言 epoch 圍欄（不再經過額度）。`:680` 的排列順序案例改成只剩 approved |
 | `locales/unattended-tooltips.test.ts` | 改 | 跟 D3 的新文案 |
 | `locales/en.json`、`zh-TW.json` | 改 | 刪 `unattended.quota.*` 14 個、`unattended.held.*` 3 個、`team.settings.quota_failed`／`quota_missing`／`quota_unreadable`、`team.settings.loading`（只有 `QuotaLine` 用）。改 `unattended.tooltip.on`／`off`（D3） |
 | 可能要動：`TeamSettingsBlock.acceptance.test.tsx`、`.cap.test.tsx`、`.folders.test.tsx` | 改 | 只要裡面斷言額度那一行存在或不存在就要改；只做 `reset()` 的不動。實作時以 tsc 與 related 測試為準，三個都要動時共 20 檔 |
 
 `unattended.quota.save_failed`、`pending_lineage` 是 writer（`relay-quota-writer.ts:148,165`）用的。writer 要到 9b2 才刪，所以這兩個 key 跟 writer 一起刪，**不在 9b1**。
 
-### 2.5 9b2：額度的寫入、事件、wire、store 欄位
+### 2.5 9b2：額度的寫入與事件；9b3：wire、api 與 store 欄位
+
+codex plan review 量出原本的 9b2 是 23 檔（§13 的 #1），所以拆成兩張。
+
+**9b2：寫入與事件（13 檔）**
 
 | 檔 | 處理 | 內容 |
 |---|---|---|
 | `lib/team/relay-quota-writer.ts`＋`.test.ts` | 刪 | 9b1 之後沒有呼叫者；`registerRefetch` 的唯一讀者是 `unattended-reader.ts:22,155` |
 | `lib/team/relay-quota-ws.ts` | 刪 | |
-| `hooks/useMultiHostEventWs.relay-quota.test.ts` | 刪 | `useMultiHostEventWs.quota.test.ts` 測的是方案用量，**不碰** |
+| `hooks/useMultiHostEventWs.relay-quota.test.ts` | 改 | 整檔改寫成一條相容案例：送 `team.relay_quota`，不丟例外、`useRelayQuotaStore.reads` 不變（§4.1）。檔名留著，相容案例才有固定的位置。`useMultiHostEventWs.quota.test.ts` 測的是方案用量，**不碰** |
 | `hooks/useMultiHostEventWs.ts` | 改 | 刪 `:28` import、`:317-326` 分支。沒有分支接的事件類型會被忽略（if 鏈沒有 else） |
 | `lib/host-events.ts` | 改 | 刪 `:21` 的 `'team.relay_quota'` 字面與 `RELAY_QUOTA_EVENT_TYPE` |
-| `lib/team/relay-quota-wire.ts`＋`.test.ts` | 改 | 刪 `parseRelayQuotaView`、`parseRelayQuotaEvent`；**留** `parseSessionQuotas`（root 讀取，`unattended-api.ts:91`）與它用的 `isQuotaValue` |
-| `lib/team/relay-quota.ts`＋`.test.ts` | 改 | 留 store 名 `useRelayQuotaStore` 與 `reads`、`setRead`、`epochs`、`fence`、`forgetHost`。刪 `confirmed`、`writes`、`gets`、`applyEvent`、`applyAnswer`、`setWrite`、`clearWrite`、`shownValue`、`hasWrite`、`quotaKey`、`fieldKey`。`beginGet`／`endGet` 只剩 epoch 圍欄的那一半：reader 直接讀 `epochs[hostId]` |
-| `lib/team/unattended-reader.ts`＋`.test.ts` | 改 | 刪 `watchHost`、`registerRefetch` 的接線；`beginGet`／`endGet` 照上一列改；single-flight 與 10 秒逾時留 |
-| `lib/team/unattended-api.ts`＋`.test.ts` | 改 | 刪 `putRelayQuota`（`:222` 起）、`held` 的解析（`:95-105,120`）。留 `quotas` 的解析（`:90-93`）。測試刪 held 與 PUT 的案例（`:191-198,279,333`），加相容案例（§4） |
-| `lib/team/unattended-support.ts`＋`.test.ts` | 改 | `quotaHostIds` 改成只看 `reads`；刪 `:49` 的 `team.pause.v1` 探測（9a 留下的）。`:394` 起的區段刪 `confirmed`／`writes`／`gets` 的斷言（`:422-441`），flag 的部分留 |
-| `lib/team/types.ts` | 改 | 刪 `RelayQuotaPair`、`RelayQuotaView`、`RelayQuotaEvent`、`RelayQuotaField`、`UnattendedView.held`、`TEAM_PAUSE_CAPABILITY`。**留** `SessionQuota`、`RELAY_QUOTA_CAPABILITY`、`UnattendedView.quotas`／`quotasFailed` |
-| `stores/useUnattendedStore.ts` | 改 | 刪 `pauseSupport`、`setPauseSupport`（`:22-23,52,98-102`）與兩份 flag 清單裡的名字。**留** `quotaSupport`（`root-cache.ts:135` 的 `rootsSupported` 要用） |
-| `components/UnattendedPanel.tsx` | 改 | 刪 `watchHost`（`:201`）；`:188-197` 的重連重讀照留，改讀 `epochs` |
+| `lib/team/unattended-reader.ts`＋`.test.ts` | 改 | 刪 `watchHost`、`registerRefetch` 的接線；single-flight 與 10 秒逾時留 |
+| `components/UnattendedPanel.tsx` | 改 | 刪 `watchHost`（`:201`） |
 | `components/team/TeamSettingsBlock.tsx` | 改 | 刪 `watchHost`（`:60`） |
 | `components/team/TeamSettingsBlock.tab-switch.test.tsx` | 改 | 刪 `resetWriter` 的 import 與呼叫 |
 | `locales/en.json`、`zh-TW.json` | 改 | 刪 `unattended.quota.save_failed`、`unattended.quota.pending_lineage` |
 
-本表是 20 檔。`UnattendedPanel.test.tsx` 的 `:622`（重連重讀）改寫放在 9b1：9b1 本來就在改這個檔，epoch 圍欄的行為在兩張之間不變。`TeamSettingsBlock.tab-switch.test.tsx` 兩張都要碰：9b1 改斷言，9b2 刪 `resetWriter`（writer 刪掉後這行會讓 tsc 變紅）。
+**9b3：wire、api 與 store 欄位（13 檔）**
 
-`TeamRootsEditor*.test.tsx`、`lib/task-groups/*.test.ts`、`TaskGroupView.test.tsx`、`useSessionRoots.test.ts` 只碰 `reads` 與 `quotaSupport`，兩者都留，**不改**。tsc 變紅的話，就在這張補上，並在 PR 說明裡列出來。
+| 檔 | 處理 | 內容 |
+|---|---|---|
+| `lib/team/relay-quota-wire.ts`＋`.test.ts` | 改 | 刪 `parseRelayQuotaView`、`parseRelayQuotaEvent`；**留** `parseSessionQuotas`（root 讀取，`unattended-api.ts:91`）與它用的 `isQuotaValue` |
+| `lib/team/relay-quota.ts`＋`.test.ts` | 改 | 留 store 名 `useRelayQuotaStore` 與 `reads`、`setRead`、`epochs`、`fence`、`forgetHost`。刪 `confirmed`、`writes`、`gets`、`applyEvent`、`applyAnswer`、`setWrite`、`clearWrite`、`shownValue`、`hasWrite`、`quotaKey`、`fieldKey`。`beginGet`／`endGet` 只剩 epoch 圍欄的那一半 |
+| `lib/team/unattended-reader.ts`＋`.test.ts` | 改 | reader 直接讀 `epochs[hostId]`，不再經 `beginGet`／`endGet` 的事件暫存 |
+| `lib/team/unattended-api.ts`＋`.test.ts` | 改 | 刪 `putRelayQuota`（`:222` 起）、`held` 的解析（`:95-105,120`）。留 `quotas` 的解析（`:90-93`）。測試刪 held 與 PUT 的案例（`:191-198,279,333`），加相容案例（§4） |
+| `lib/team/unattended-support.ts`＋`.test.ts` | 改 | `quotaHostIds` 改成只看 `reads`；刪 `:49` 的 `team.pause.v1` 探測（9a 留下的）。`:394` 起的區段刪 `confirmed`／`writes`／`gets` 的斷言（`:422-441`），flag 的部分留 |
+| `lib/team/types.ts` | 改 | 刪 `RelayQuotaPair`、`RelayQuotaView`、`RelayQuotaEvent`、`RelayQuotaField`、`UnattendedView.held`、`TEAM_PAUSE_CAPABILITY`。**留** `SessionQuota`、`RELAY_QUOTA_CAPABILITY`、`UnattendedView.quotas`／`quotasFailed` |
+| `stores/useUnattendedStore.ts` | 改 | 刪 `pauseSupport`、`setPauseSupport`（`:22-23,52,98-102`）與兩份 flag 清單裡的名字。**留** `quotaSupport`（`root-cache.ts:135` 的 `rootsSupported` 要用） |
+| `components/UnattendedPanel.tsx` | 改 | `:188-197` 的重連重讀照留，改讀 `epochs` |
+
+兩張的先後：9b2 先刪 writer 與事件，store 的 `setWrite`、`applyEvent` 這些就沒有呼叫者了，9b3 再把它們刪掉。中間那一版只是多了沒人叫的函式，編譯照樣過、行為不變。
+
+`UnattendedPanel.test.tsx` 的 `:622`（重連重讀）改寫放在 9b1：9b1 本來就在改這個檔，epoch 圍欄的行為在這三張之間不變。`TeamSettingsBlock.tab-switch.test.tsx` 會碰兩次：9b1 改斷言，9b2 刪 `resetWriter`（writer 刪掉後這行會讓 tsc 變紅）。
+
+`TeamRootsEditor*.test.tsx`、`lib/task-groups/*.test.ts`、`TaskGroupView.test.tsx`、`useSessionRoots.test.ts` 只碰 `reads` 與 `quotaSupport`，兩者都留，**不改**。tsc 變紅的話，就在 9b3 補上，並在 PR 說明裡列出來（9b3 有 7 檔的餘裕）。
 
 ### 2.6 8b：接力卡
 
@@ -214,15 +229,15 @@ spec 原本是三張（8、9a、9b），量過之後每一張都超過 20 檔，
 | `approval.request` 的 snapshot／opened／closed 帶 `self_relay`／`member_relay` | 走既有的 `isUnknownKindRow`：snapshot 跳過那一列，其餘照套；opened 與 closed 整則忽略，不通知、不 toast。手動 `/relay` 時 daemon 只送 closed（`relay_person.go` 的 `announceClosed`），一樣忽略 | `approval-ws.test.ts`：混著接力卡的 snapshot 只留 lead；opened 接力卡不進 store、`showNotification` 沒被呼叫；closed 接力卡不 toast（8b） |
 | `GET /api/team/approvals/{id}` 回接力卡 | 8a 之後 App 不再呼叫這支 API（reread 刪了） | — |
 | 卡片帶 `unanswered_at` | 型別沒有這個欄位，`isApproval` 不看，照樣接受 | `useApprovalStore.test.ts`：帶 `unanswered_at` 的 lead 卡 snapshot 照常進 store（8a） |
-| `GET /api/team/unattended` 帶 `held`、`approved` 裡有接力卡 | `held` 不再解析；`approved` 裡的接力卡在 8b 後是未知種類，跳過 | `unattended-api.test.ts`：帶 `held` 的回應照樣解析、`quotas` 照樣出 root（9b2）；approved 裡有 `self_relay` 時只少那一列（8b 不加檔：在 9b2 寫的案例裡用 `lead`，8b 合併後由既有的 `isUnknownKindRow` 案例涵蓋） |
-| `team.relay_quota` WS 事件 | 沒有分支接，忽略 | `useMultiHostEventWs` 現有的事件測試裡加一條：送 `team.relay_quota`，`useRelayQuotaStore.reads` 不變、不丟例外（9b2；放哪支測試檔見 §12） |
+| `GET /api/team/unattended` 帶 `held`、`approved` 裡有接力卡 | `held` 不再解析；`approved` 裡的接力卡在 8b 後是未知種類，跳過 | `unattended-api.test.ts`：帶 `held` 的回應照樣解析、`quotas` 照樣出 root（9b3）；approved 裡有 `self_relay` 時只少那一列（8b 不加檔：在 9b3 寫的案例裡用 `lead`，8b 合併後由既有的 `isUnknownKindRow` 案例涵蓋） |
+| `team.relay_quota` WS 事件 | 沒有分支接，忽略 | `hooks/useMultiHostEventWs.relay-quota.test.ts` 整檔改寫成這一條：送 `team.relay_quota`，`useRelayQuotaStore.reads` 不變、不丟例外（9b2） |
 | 名冊帶 `paused` | `roster.ts` 照解析（D4），沒有畫面讀它 | 現有的 `roster` 測試不改（9a） |
-| `/api/info` 列 `team.pause.v1`、`relay.unanswered.v1` | 不再探測，列了也沒差 | `unattended-support.test.ts` 的 ALL 清單照列這兩個，斷言其餘 flag 照常（8a、9b2） |
+| `/api/info` 列 `team.pause.v1`、`relay.unanswered.v1` | 不再探測，列了也沒差 | `unattended-support.test.ts` 的 ALL 清單照列這兩個，斷言其餘 flag 照常（8a、9b3） |
 | `GET /api/team/paused`、`PUT /api/team/relay-quota` | App 不再呼叫 | §7 的 rg 檢查 |
 
 ### 4.2 舊 App 配新 daemon
 
-不在這六張的範圍。daemon 在第 11 期之前會繼續輸出舊欄位（spec §4.3）。
+不在這七張的範圍。daemon 在第 11 期之前會繼續輸出舊欄位（spec §4.3）。
 
 ### 4.3 拆張之間
 
@@ -231,7 +246,8 @@ spec 原本是三張（8、9a、9b），量過之後每一張都超過 20 檔，
 - 8a 之後接力卡還畫，但沒有「沒人回」；兩台主機上本來就沒有接力卡。
 - 9a 之後暫停相關的 flag 還探測，但沒有讀者。
 - 9b1 之後 writer 沒有呼叫者，但還編譯得過。
-- 9b2 之後額度的寫入整條消失。
+- 9b2 之後額度的寫入與事件消失，store 留著沒人叫的寫入函式。
+- 9b3 之後 store 只剩 root 讀取需要的欄位。
 - 8b 之後型別裡沒有接力卡。
 
 ## 5 孤兒掛載檢查
@@ -245,8 +261,8 @@ rg -n "<被刪元件名>" spa/src      # 刪之前：列出所有外殼；刪之
 | 張 | 被刪的元件 | 外殼 | 外殼測試（前後都要過） |
 |---|---|---|---|
 | 8a | （無元件，刪的是 hook 與 effect） | `ApprovalDialogHost`、`ApprovalPill` | `ApprovalDialogHost.test.tsx`、`ApprovalDialogHost.minimize.test.tsx`、`ApprovalPill.test.tsx` |
-| 9a | `UnattendedPausedSection`、`PauseReleaseButton` | `UnattendedPanel`、`TeamPanelRow` | `UnattendedPanel.test.tsx`、`UnattendedPanel.log.test.tsx`；`TeamPanelRow` 沒有專屬測試，由 `TeamPanel.*.test.tsx`（`TeamPanel.paused.test.tsx` 刪掉後剩下的）涵蓋，實作時列出是哪幾支、確認至少一支會畫出成員列 |
-| 9a | 黃點 | `UnattendedButton` ← `TitleBar.tsx:205` | `UnattendedButton.test.tsx`；`TitleBar` 沒有專屬測試，掛載點不改，以 `rg -n "UnattendedButton" spa/src/components/TitleBar.tsx` 前後各一次證明 |
+| 9a | `UnattendedPausedSection`、`PauseReleaseButton` | `UnattendedPanel`、`TeamPanelRow` | `UnattendedPanel.test.tsx`、`UnattendedPanel.log.test.tsx`；`TeamPanelRow` 沒有同名測試；外殼測試用 `TeamPanel.rowV2.test.tsx`（`:24` 以 `team-panel-row` 找成員列）、`TeamPanel.remote.test.tsx`、`TeamPanel.fresh.test.tsx` |
+| 9a | 黃點 | `UnattendedButton` ← `TitleBar.tsx:205` | `UnattendedButton.test.tsx`、`TitleBar.test.tsx`（`:103` 斷言 `unattended-buttons` 的位置，`:713` 的 `describe('TitleBar unattended button')` 斷言按鈕畫出來並跨 remount 保持狀態） |
 | 9b1 | `UnattendedQuotaSection`、`UnattendedHeldSection`、`QuotaStepper`、`QuotaLine` | `UnattendedPanel`、`TeamSettingsBlock` ← `TeamPanel.tsx:137` | `UnattendedPanel.test.tsx`、`TeamPanel.settingsBlock.test.tsx`、`TeamSettingsBlock.test.tsx`、`TeamSettingsBlock.tab-switch.test.tsx` |
 | 8b | `RelayTitle`、`RelayRecap` | `ApprovalDialogHost` ← `App.tsx:316` | 留下的 `ApprovalDialogHost.*.test.tsx` 全部 |
 
@@ -265,7 +281,8 @@ rg -n "<被刪元件名>" spa/src      # 刪之前：列出所有外殼；刪之
 - 8a：`startUnansweredReread|useCardUnanswered|nearestDeadline|usePauseSources|UNANSWERED_CAPABILITY|unansweredSupport|withUnanswered|isUnanswered|applyUnanswered|relay\.unanswered\.v1`
 - 9a：`usePausedStore|PauseReleaseButton|UnattendedPausedSection|pausedLightText|startPausedRefresh|fetchPaused|postPauseRelease|/api/team/paused`
 - 9b1：`UnattendedQuotaSection|UnattendedHeldSection|QuotaStepper|QuotaLine`
-- 9b2：`relay-quota-writer|relay-quota-ws|setQuota\b|putRelayQuota|parseRelayQuotaView|parseRelayQuotaEvent|RELAY_QUOTA_EVENT_TYPE|team\.relay_quota['"]|pauseSupport|TEAM_PAUSE_CAPABILITY|team\.pause\.v1|/api/team/relay-quota`
+- 9b2：`relay-quota-writer|relay-quota-ws|setQuota\b|registerRefetch|watchHost|RELAY_QUOTA_EVENT_TYPE|team\.relay_quota['"]|resetWriter`
+- 9b3：`putRelayQuota|parseRelayQuotaView|parseRelayQuotaEvent|applyEvent|shownValue|hasWrite|fieldKey|quotaKey|pauseSupport|TEAM_PAUSE_CAPABILITY|team\.pause\.v1|/api/team/relay-quota`
 - 8b：`RelayBrief|RelayTitle|RelayRecap|selfRelayPayloadOf|memberRelayPayloadOf|memberRelayNames|SelfRelayPayload|MemberRelayPayload|RELAY_HALF|isSelfRelay|isMemberRelay`
 
 `self_relay|member_relay` 在 8b 之後只准出現在三處：
@@ -302,10 +319,10 @@ rg -n "<被刪元件名>" spa/src      # 刪之前：列出所有外殼；刪之
 | 9a | `UnattendedPanel` 把一個區塊的條件改成恆假 | `UnattendedPanel.test.tsx` 的區塊順序 |
 | 9b1 | `offersAny` 加回 `o.quota`（以布林常數 true 模擬） | `TeamPanel.settingsBlock.test.tsx` 改寫的那條 |
 | 9b1 | `tab-switch` 測的人數上限改成元件內 `useState` | `TeamSettingsBlock.tab-switch.test.tsx` |
-| 9b2 | reader 不再寫 `reads` | root 的相容案例（`unattended-api`／`unattended-reader`） |
-| 9b2 | `useMultiHostEventWs` 對 `team.relay_quota` 丟例外 | 新加的忽略案例 |
+| 9b3 | reader 不再寫 `reads` | root 的相容案例（`unattended-api`／`unattended-reader`） |
+| 9b2 | `useMultiHostEventWs` 對 `team.relay_quota` 丟例外 | 改寫後的 `useMultiHostEventWs.relay-quota.test.ts` |
 | 8b | `APPROVAL_KINDS` 加回 `self_relay` | `approval-ws.test.ts` 的三條相容案例 |
-| 8b | `kindText` 拿掉 `self_relay` 的對應 | `UnattendedPanel.log.test.tsx` 的類別標籤（若沒有這條，就在 8b 補一條，計入檔數；見 §10） |
+| 8b | `kindText` 拿掉 `self_relay` 的對應 | `UnattendedPanel.log.test.tsx:85`（`接力申請`），以及 `:116-117`、`:189` 的 `self_relay` 決定紀錄案例 |
 
 ### 9.3 PR 層指令（每張 merge 前，由我跑）
 
@@ -324,6 +341,15 @@ npx eslint <改到的 .ts/.tsx>                                              # �
 - 被刪的檔沒辦法拿去餵 `vitest related`。所以刪除之前，先用 `rg -l` 把它的 import 者列出來，放進清單。
 - 9a、9b2 會改到 `main.tsx`、`useMultiHostEventWs.ts`、`host-events.ts`，它們被很多地方 import。`vitest related` 跑得完就用它；逾時（124）就先跟 lead 說，改跑 `spa-full`。
 
+**每一張都要跑的保留表面測試**（spec §7 的「留下來的路」在 App 端的部分；它們不在各張的 diff 裡，`vitest related` 不一定跟得到，所以固定指名跑）：
+
+- `--handoff`／fresh half：`components/relay/HalfHandoffMark.test.tsx`、`hooks/useFreshHandoff.test.tsx`、`components/SortableTab.fresh.test.tsx`、`features/workspace/components/InlineTabList.fresh.test.tsx`、`components/team/TeamPanel.fresh.test.tsx`、`lib/team/roster.fresh.test.ts`、`lib/relay/fresh.test.ts`、`lib/relay/fresh-sync.test.ts`、`hooks/useMultiHostEventWs.relay-fresh.test.ts`、`lib/task-groups/fresh-tab.test.ts`；
+- 決定紀錄：`components/UnattendedPanel.log.test.tsx`；
+- 無人值守開關的外殼：`components/TitleBar.test.tsx`；
+- lead／adopt 卡：`components/ApprovalDialogHost.test.tsx`、`.adopt.test.tsx`、`.memberLimit.test.tsx`。
+
+用 `pdx test spa-file --json -- <檔>` 一次一支，或把它們併進 `spa-related` 的清單一起送。手動 `/relay`、lead 命令 member 接力這兩條路在 App 端沒有畫面；它們的端到端測試在 daemon，這七張不碰 daemon，所以不跑。
+
 ### 9.4 規模
 
 | 張 | 檔 | 預估 diff（刪／加） |
@@ -332,7 +358,8 @@ npx eslint <改到的 .ts/.tsx>                                              # �
 | 8a | 18 | 約 −900／+40 |
 | 9a | 17 | 約 −1,000／+20 |
 | 9b1 | 18～20 | 約 −1,300／+60 |
-| 9b2 | 20 | 約 −1,200／+60 |
+| 9b2 | 13 | 約 −700／+30 |
+| 9b3 | 13 | 約 −600／+40 |
 | 8b | 19 | 約 −1,200／+60 |
 
 ## 10 Task 切分
@@ -365,10 +392,13 @@ npx eslint <改到的 .ts/.tsx>                                              # �
 - T4：tooltip 與語系。
 
 **9b2**
-- T1：WS 事件的忽略案例，然後刪 `relay-quota-ws`、事件分支與 `host-events`。
-- T2：先寫 root 的相容案例，再改 wire、api。
-- T3：store 瘦身與 reader。
-- T4：writer 與它的呼叫點，以及 support、types、`useUnattendedStore`、語系。
+- T1：改寫 `useMultiHostEventWs.relay-quota.test.ts` 成忽略案例，然後刪 `relay-quota-ws`、事件分支與 `host-events`。
+- T2：writer 與它的呼叫點（`watchHost`、`registerRefetch`、`resetWriter`），以及語系。
+
+**9b3**
+- T1：先寫 root 的相容案例（帶 `held` 的回應、`quotas` 照出 root），再改 wire、api。
+- T2：store 瘦身與 reader 改讀 `epochs`，`UnattendedPanel` 的重連重讀。
+- T3：support、types、`useUnattendedStore`（暫停 flag）。
 
 **8b**
 - T1：`approval-ws` 的三條相容案例，然後改 `types` 的 kind 清單。
@@ -381,7 +411,7 @@ npx eslint <改到的 .ts/.tsx>                                              # �
 
 | # | 事項 | 我的建議 | 理由 |
 |---|---|---|---|
-| D1 | 三張拆成六張：P8-0 → 8a → 9a → 9b1 → 9b2 → 8b（§1） | 照這個拆 | 量過之後，三張都超過 20 檔（8：約 28 檔，9a：約 21 檔，9b：約 34 檔）。順序是由相依決定的：8a 解開核准卡對暫停 store 的依賴；held 清單要在接力卡種拿掉之前消失 |
+| D1 | 三張拆成七張：P8-0 → 8a → 9a → 9b1 → 9b2 → 9b3 → 8b（§1） | 照這個拆 | 量過之後，三張都超過 20 檔（8：約 28 檔，9a：約 21 檔，9b：約 37 檔）。順序是由相依決定的：8a 解開核准卡對暫停 store 的依賴；held 清單要在接力卡種拿掉之前消失 |
 | D2 | P8-0 是純測試、不改行為的 PR，review 只跑 R1 | 只跑 R1，加上「前後同一組測試都綠」的證據 | 它比照純搬移：沒有產品程式的改動，攻擊方沒有東西可以攻擊 |
 | D3 | 無人值守 tooltip 拿掉接力那半句。zh-TW off：「無人值守模式已關閉。開啟後，『成為 lead』與納入申請一律拒絕，目前開著的也會被拒絕。工具權限與 agent 提問仍會等你」；on：「無人值守中：『成為 lead』與納入申請一律拒絕；工具權限與 agent 提問仍會等你。按下關閉」。en 照同樣的方式刪。`locales/unattended-tooltips.test.ts:23-24,32` 跟著改 | 照這樣改，放在 9b1 | 釘死之後，開關已經不會自動核准接力、也不看額度；文案跟行為不合。這是刪字，不是補說明 |
 | D4 | 名冊的 `paused` 欄位、`PauseCause` 的解析留到第 11 期 | 留 | daemon 在第 6b 期之前還會送。只拿掉畫面就夠了；解析器要動，又會多碰 `roster.ts` 與它的測試 |
@@ -390,10 +420,16 @@ npx eslint <改到的 .ts/.tsx>                                              # �
 
 ## 12 沒核對到的與已知限制
 
-- `TeamPanelRow` 沒有專屬測試。拿掉 `TeamPanel.paused.test.tsx` 之後，是哪幾支 `TeamPanel.*.test.tsx` 會畫出成員列，要在 9a 實作時列出來；一支都沒有的話，在 9a 補一條，計入檔數。
-- `TitleBar` 沒有專屬測試。9a 只改 `UnattendedButton` 內部，不改它的掛載，所以只用 rg 證明掛載行沒變，不補 TitleBar 的測試。
-- `UnattendedPanel.log.test.tsx` 有沒有斷言 `self_relay` 顯示成「接力申請」，還沒逐條看。沒有的話，8b 補一條（變 20 檔）。
-- 9b2 的 `team.relay_quota` 忽略案例要放在哪支測試檔，要看 `useMultiHostEventWs` 現有的測試結構；實作時決定，檔數照算。
 - `TeamSettingsBlock.acceptance`、`.cap`、`.folders` 這三支測試，要改的範圍以 tsc 與 related 的結果為準。
 - 新 App 配還沒釘死的舊 daemon（開關開著）：接力卡不畫，會等到逾時被拒。兩台主機都已釘死，App 與 daemon 也是同一版一起部署，所以不處理。
 - `retired-wire.guard.test.ts` 是監控分頁專用的守門。這次不把接力的檔加進去，參照檢查靠 §7 每張的 rg。
+
+## 13 codex plan review（`task-my5b8itp-7uoydq`，gpt-5.6-sol，一輪）
+
+| # | finding | severity／confidence | 處理 |
+|---|---|---|---|
+| 1 | 原本的 9b2 實際是 23 檔，超過 20 檔 | critical／1.00 | 同意。拆成 9b2（寫入與事件，13 檔）與 9b3（wire、api、store 欄位，13 檔），§1、§2.5。WS 的相容案例改成改寫 `useMultiHostEventWs.relay-quota.test.ts`，不另外挑檔 |
+| 2 | 9a 只用 rg 證明 `TitleBar` 掛載，與 spec §7「外殼要有測試」不合 | important／0.98 | 同意，但外殼測試其實已經在：`TitleBar.test.tsx:103,713`（盤點寫「未見」是錯的）。§5 改成跑它；`TeamPanelRow` 的外殼測試也點名為 `TeamPanel.rowV2.test.tsx` 等 |
+| 3 | 每張的驗證沒有點名 `--handoff`／fresh half 的測試，8b 刪 `relay.half.toast` 時可能誤傷 | important／0.96 | 同意。§9.3 加一份每張都跑的保留表面清單（fresh half 10 支、決定紀錄、TitleBar、lead／adopt 卡） |
+| 4 | `UnattendedPanel.log.test.tsx:85` 已經斷言舊的 `self_relay` 顯示成「接力申請」，plan 卻寫「沒核對」 | minor／0.99 | 同意。§9.2 的 8b mutation 改指這幾條，§12 刪掉那一項 |
+
