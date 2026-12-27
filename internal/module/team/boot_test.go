@@ -4,8 +4,6 @@ import (
 	"context"
 	"reflect"
 	"testing"
-
-	"github.com/wake/purdex/internal/team"
 )
 
 // #1968: the boot's reconciliation is one phase whose order and failure policy are written in boot.go.
@@ -27,23 +25,6 @@ func TestBoot_TheStepsRunInTheStatedOrder(t *testing.T) {
 	}
 	if !reflect.DeepEqual(order, wantBootOrder) {
 		t.Fatalf("boot order = %v, want %v", order, wantBootOrder)
-	}
-	_ = f.m.Stop(context.Background())
-}
-
-// The lease grace comes before the unattended sweep: a row whose lease ran out while the daemon was down is not overdue at the
-// sweep, so it is approved (PU-1b3). Mutation gate: run "unattended" before "leases" → the row stays open (red).
-func TestBoot_AnExpiredLeaseIsExtendedBeforeTheUnattendedSweepLooksAtIt(t *testing.T) {
-	f := newFixture(t)
-	f.skipRetiredStep()
-	relay := f.begin("sid-1") // lease 1_030_000
-	f.unatt.set(true)
-	f.clock.Add(35_000) // down for longer than the lease
-	if _, err := f.startTraced(); err != nil {
-		t.Fatal(err)
-	}
-	if a, _, _ := f.m.store.Get(relay.RequestID); a.State != team.StateApproved {
-		t.Fatalf("row = %s, want approved by the boot sweep after the lease grace", a.State)
 	}
 	_ = f.m.Stop(context.Background())
 }

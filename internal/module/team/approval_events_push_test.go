@@ -41,22 +41,18 @@ func TestPushTriggers_ALeadRequestWithUnattendedOffIsPushed(t *testing.T) {
 	}
 }
 
-// Unattended mode approves a request at creation: the row is born approved and only a `closed` is published, so nothing
-// is pushed - for a lead request and for a self relay alike.
-func TestPushTriggers_UnattendedAutoApprovalsPushNothing(t *testing.T) {
+// A person's lead request is approved at creation: the row is born approved and only a `closed` is published, so nothing is pushed.
+func TestPushTriggers_APersonsLeadApprovedAtCreatePushesNothing(t *testing.T) {
 	f := newFixture(t)
-	f.realUnattended()
-	f.switchTo(true)
 	c := &collector{}
 	_, unsub := f.m.SubscribeApprovals(c.fn)
 	defer unsub()
 	f.personLead()
 	f.createReqEdit = chain(f.createReqEdit, func(r *team.CreateApprovalRequest) { r.OriginInbox = "/tmp/10.sock" })
 	f.create(uid(1)) // createApprovedLead (the person's /team)
-	f.begin("sid-2") // beginApproved
 	settle()
 	if len(c.got()) == 0 {
-		t.Fatal("expected the closed ops of the auto-approved rows")
+		t.Fatal("expected the closed op of the approved row")
 	}
 	if got := pushKinds(c.got()); len(got) != 0 {
 		t.Fatalf("pushed = %v, want nothing (ops %+v)", got, c.got())

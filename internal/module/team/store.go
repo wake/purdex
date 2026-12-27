@@ -564,22 +564,15 @@ type Close struct {
 	Hook      *team.HookDecision // hook kinds: stored in grant_json in Grant's place
 	// UnexpiredAt, when non-zero, makes the CAS also require that the row is
 	// not overdue at it (deadline_at and lease_until both after it): the
-	// daemon's own approve (U23 autoApprove) leaves an overdue row to the
+	// daemon's own close would leave an overdue row to the
 	// sweeper's timeout or abandonment, in the same statement. A click
 	// leaves it 0 and runs today's SQL.
 	UnexpiredAt int64
 	// Reason is the code a request cancelled with a reason carries (close_reason): an adopt request cancelled at approve (ErrAdopt*);
 	// empty for every other close.
 	Reason string
-	// Auto marks a close the DAEMON makes itself (U23: autoApprove, beginApproved, the create-time approves). It is an
-	// internal flag, set only by daemonClose — nothing an HTTP body carries can produce it — and it is the truth of
-	// "automatic": the stored decided_by of an Auto close is always UnattendedClient, and a close that is not Auto
-	// is refused if it names that kind (RQ-0, #2062 plan review: a decide request posing as `unattended` must
-	// neither pass for the daemon in the audit nor, later, spend a quota).
-	Auto bool
-	// SpendQuota asks an Auto close of a self_relay row to spend one of the chain's self_left in the same transaction
-	// (the relay-quota rule, #2062; set by the module only while the hostconfig switch relay_quota is on). Never honoured
-	// for a close that is not Auto: a person's click spends nothing.
+	// SpendQuota asks a close of a self_relay row to spend one of the chain's self_left in the same transaction
+	// (the relay-quota rule, #2062). Nothing sets it any more; it goes with the quota code (7-2b).
 	SpendQuota bool
 	// SpentOut, when non-nil, is set true by the store when the close won AND spent a unit in its transaction: the
 	// module publishes the new numbers only for a close that really spent, not by re-reading a switch that may have
@@ -587,17 +580,14 @@ type Close struct {
 	SpentOut *bool
 }
 
-// ErrReservedDecider is a non-Auto close that names the daemon's own decider kind.
+// ErrReservedDecider is a close that names the daemon's own decider kind (it is kept for old rows and forged decided_by).
 var ErrReservedDecider = errors.New("decided_by kind \"unattended\" is reserved for the daemon's own approvals")
 
-// decidedByOf is the decided_by_json of c (nil: NULL). The Auto flag decides: an Auto close is recorded as the
-// unattended decider whatever DecidedBy says; any other close naming that kind is refused.
+// decidedByOf is the decided_by_json of c (nil: NULL). A close naming the daemon's own decider kind is refused: the daemon no
+// longer approves anything itself, so only an old row can carry it.
 func decidedByOf(c Close) (any, error) {
 	by := c.DecidedBy
-	if c.Auto {
-		u := team.UnattendedClient()
-		by = &u
-	} else if by != nil && strings.EqualFold(strings.TrimSpace(by.Kind), team.ClientKindUnattended) {
+	if by != nil && strings.EqualFold(strings.TrimSpace(by.Kind), team.ClientKindUnattended) {
 		return nil, ErrReservedDecider
 	}
 	if by == nil {
