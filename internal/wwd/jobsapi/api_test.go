@@ -428,3 +428,21 @@ func TestPeerMuxHasNoSubmit(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, js)
 }
+
+// ?newest=<n> is the newest n jobs, newest first, with no cursor; it cannot be combined with after or limit (#4026).
+func TestListNewest(t *testing.T) {
+	r := newRig(t)
+	var made []string
+	for i := 0; i < 4; i++ {
+		made = append(made, r.submit(t, func(s *wire.JobSubmission) { s.SupersedeKey = "" }))
+	}
+	w := call(r.local, "GET", "/v1/jobs?newest=2", nil)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	got := decode[wire.JobsListResponse](t, w)
+	assert.Equal(t, []string{made[3], made[2]}, jobIDs(got.Jobs))
+	assert.Empty(t, got.Cursor, "newest is not a sync position")
+
+	for _, q := range []string{"newest=0", "newest=abc", "newest=10001", "newest=2&after=0", "newest=2&limit=5"} {
+		assert.Equal(t, 400, call(r.local, "GET", "/v1/jobs?"+q, nil).Code, q)
+	}
+}
