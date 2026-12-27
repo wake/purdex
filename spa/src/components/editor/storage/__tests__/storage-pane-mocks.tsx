@@ -25,6 +25,18 @@ import type { Tab } from '../../../../types/tab'
  */
 export const eventLog: string[] = []
 
+// --- backup history --------------------------------------------------------
+
+/**
+ * The pane's backup sidebar lists a store's history from the daemon (#4038): no test here has one, so the list fails as it
+ * would with no server instead of reaching the network. The module's other exports stay real.
+ */
+export async function backupApiMock(
+  importOriginal: () => Promise<typeof import('../../../../lib/storage-backup/backup-api')>,
+) {
+  return { ...(await importOriginal()), getHistory: () => Promise.reject(new Error('no network')) }
+}
+
 // --- dnd-kit ---------------------------------------------------------------
 
 /**
