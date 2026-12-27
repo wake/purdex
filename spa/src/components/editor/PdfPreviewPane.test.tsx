@@ -96,6 +96,31 @@ describe('PdfPreviewPane', () => {
       expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-1')
       expect(URL.revokeObjectURL).not.toHaveBeenCalledWith('blob:mock-2')
     })
+
+    it('does not show the old PDF under the new name while the new one is still loading', async () => {
+      const { rerender } = render(<PdfPreviewPane pane={makePane('/a.pdf')} isActive={true} />)
+      await screen.findByTitle('a.pdf')
+      let finish!: (d: Uint8Array) => void
+      read.mockImplementationOnce(() => new Promise<Uint8Array>((r) => { finish = r }))
+      rerender(<PdfPreviewPane pane={makePane('/b.pdf')} isActive={true} />)
+      expect(screen.queryByTitle('b.pdf')).toBeNull()
+      expect(screen.queryByTitle('a.pdf')).toBeNull()
+      expect(screen.getByText('Loading...')).toBeTruthy()
+      finish(new Uint8Array([4]))
+      await waitFor(() => expect(screen.getByTitle('b.pdf').getAttribute('src')).toBe('blob:mock-2'))
+    })
+
+    it("a failed read of the old file does not stand in for the new one", async () => {
+      read.mockRejectedValueOnce(new Error('boom'))
+      const { rerender } = render(<PdfPreviewPane pane={makePane('/a.pdf')} isActive={true} />)
+      await screen.findByText('boom')
+      let finish!: (d: Uint8Array) => void
+      read.mockImplementationOnce(() => new Promise<Uint8Array>((r) => { finish = r }))
+      rerender(<PdfPreviewPane pane={makePane('/b.pdf')} isActive={true} />)
+      expect(screen.queryByText('boom')).toBeNull()
+      finish(new Uint8Array([4]))
+      await screen.findByTitle('b.pdf')
+    })
   })
 
   // Real-consumer coverage for host-bound resolution (T1.1). The read effect is

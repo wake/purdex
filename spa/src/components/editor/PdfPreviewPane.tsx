@@ -12,8 +12,10 @@ export function PdfPreviewPane({ pane }: PaneRendererProps) {
 }
 
 function PdfPreviewPaneInner({ source, filePath }: { source: FileSource; filePath: string }) {
-  const [objectUrl, setObjectUrl] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  // Keyed by the file it was read for, so while another file loads the old PDF (or its error) is not shown under the new name.
+  const [loaded, setLoaded] = useState<{ filePath: string; url?: string; error?: string } | null>(null)
+  const objectUrl = loaded?.filePath === filePath ? loaded.url ?? null : null
+  const error = loaded?.filePath === filePath ? loaded.error ?? null : null
   const backend = getFsBackend(source)
 
   useEffect(() => {
@@ -26,10 +28,10 @@ function PdfPreviewPaneInner({ source, filePath }: { source: FileSource; filePat
       .then((data) => {
         if (stale) return
         url = URL.createObjectURL(new Blob([new Uint8Array(data)], { type: 'application/pdf' }))
-        setObjectUrl(url)
+        setLoaded({ filePath, url })
       })
       .catch((err: Error) => {
-        if (!stale) setError(err.message)
+        if (!stale) setLoaded({ filePath, error: err.message })
       })
 
     return () => { stale = true; if (url) URL.revokeObjectURL(url) }
