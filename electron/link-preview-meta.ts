@@ -3,11 +3,13 @@
 // is a single linear scan with indexOf and a small character state machine: no regex that can backtrack, no regex for
 // attributes. The result is plain text only (entities decoded, control and bidi characters replaced, whitespace folded,
 // each field cut by code point); the caller shows it as text, never as HTML. Nothing is logged.
-export interface LinkPreview { title?: string; description?: string; siteName?: string }
+/** `imageUrl` / `iconUrl` are raw (maybe relative) URLs from the page; the caller resolves and judges them. */
+export interface LinkPreview { title?: string; description?: string; siteName?: string; imageUrl?: string; iconUrl?: string }
 
 export const MAX_TITLE = 200
 export const MAX_DESCRIPTION = 300
 export const MAX_SITE_NAME = 100
+export const MAX_IMAGE_URL = 2048
 const NO_HEAD_END_LIMIT = 256 * 1024
 
 /** Lower-cases A-Z only, so the length (and every index) is the same as the original. */
@@ -122,6 +124,14 @@ function clean(raw: string | undefined, max: number): string | undefined {
   return t === '' ? undefined : t
 }
 
+function urlField(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined
+  const t = decodeEntities(raw.slice(0, RAW_FIELD_LIMIT)).trim()
+  return t === '' || t.length > MAX_IMAGE_URL || /^data:/i.test(t) ? undefined : t
+}
+
+const SKIP_ICON_TYPES = new Set(['image/svg+xml', 'image/x-icon', 'image/vnd.microsoft.icon'])
+
 export function extractPreview(html: string): LinkPreview {
   // Comments, scripts and styles go first, so a `</head` inside one of them does not end the head. With no `</head`,
   // the limit is the first 256 KB of the raw HTML, not of what is left after stripping.
@@ -134,6 +144,7 @@ export function extractPreview(html: string): LinkPreview {
   const found: Record<string, string> = {}
   const keep = (k: string, v: string | undefined) => { if (v !== undefined && !(k in found)) found[k] = v }
   let titleGone = false
+  let icon: string | undefined
   let pos = 0
   for (;;) {
     const lt = s.indexOf('<', pos)
@@ -145,7 +156,15 @@ export function extractPreview(html: string): LinkPreview {
       pos = end
       const key = asciiLower((attrs.get('property') ?? attrs.get('name') ?? '').trim())
       const content = attrs.get('content')
-      if (content !== undefined && (key === 'og:title' || key === 'og:description' || key === 'description' || key === 'og:site_name')) keep(key, content)
+      if (content !== undefined && (key === 'og:title' || key === 'og:description' || key === 'description' || key === 'og:site_name'
+        || key === 'og:image' || key === 'og:image:url' || key === 'twitter:image')) keep(key, content)
+    } else if (icon === undefined && lower.startsWith('<link', lt) && (next === undefined || isSpace(next) || next === '/' || next === '>')) {
+      const { attrs, end } = parseAttrs(s, lt + 5)
+      pos = end
+      const rels = asciiLower(attrs.get('rel') ?? '').split(/\s+/)
+      const href = attrs.get('href')
+      if ((rels.includes('icon') || rels.includes('apple-touch-icon')) && href !== undefined
+        && !SKIP_ICON_TYPES.has(asciiLower((attrs.get('type') ?? '').trim()))) icon = urlField(href)
     } else if (!titleGone && lower.startsWith('<title', lt) && (s[lt + 6] === undefined || isSpace(s[lt + 6]) || s[lt + 6] === '>' || s[lt + 6] === '/')) {
       const gt = s.indexOf('>', lt + 6)
       const close = gt < 0 ? -1 : lower.indexOf('</title', gt + 1)
@@ -163,5 +182,8 @@ export function extractPreview(html: string): LinkPreview {
   if (title) out.title = title
   if (description) out.description = description
   if (siteName) out.siteName = siteName
+  const imageUrl = urlField(found['og:image']) ?? urlField(found['og:image:url']) ?? urlField(found['twitter:image'])
+  if (imageUrl) out.imageUrl = imageUrl
+  if (icon) out.iconUrl = icon
   return out
 }

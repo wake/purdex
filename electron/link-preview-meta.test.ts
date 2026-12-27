@@ -131,3 +131,43 @@ describe('pathological input stays linear', () => {
     })
   }
 })
+
+describe('image and icon urls', () => {
+  const m = (k: string, v: string, attr = 'property') => `<meta ${attr}="${k}" content="${v}">`
+  it('og:image beats og:image:url beats twitter:image, whatever the order', () => {
+    expect(extractPreview(page(m('twitter:image', 't', 'name') + m('og:image:url', 'u') + m('og:image', 'o'))).imageUrl).toBe('o')
+    expect(extractPreview(page(m('twitter:image', 't', 'name') + m('og:image:url', 'u'))).imageUrl).toBe('u')
+    expect(extractPreview(page(m('twitter:image', 't', 'name'))).imageUrl).toBe('t')
+    expect(extractPreview(page(m('og:image', 'o', 'name'))).imageUrl).toBe('o')
+    expect(extractPreview(page('<title>x</title>')).imageUrl).toBeUndefined()
+  })
+  it('decodes entities, trims, and keeps relative values as written', () => {
+    expect(extractPreview(page(m('og:image', '  /a.png?x=1&amp;y=2 '))).imageUrl).toBe('/a.png?x=1&y=2')
+    expect(extractPreview(page('<link rel="icon" href="/i.png?a=1&amp;b=2">')).iconUrl).toBe('/i.png?a=1&b=2')
+  })
+  it('limits length to 2048 and drops empty and data: values', () => {
+    expect(extractPreview(page(m('og:image', 'a'.repeat(2048)))).imageUrl).toHaveLength(2048)
+    expect(extractPreview(page(m('og:image', 'a'.repeat(2049)))).imageUrl).toBeUndefined()
+    expect(extractPreview(page(m('og:image', '   '))).imageUrl).toBeUndefined()
+    expect(extractPreview(page(m('og:image', 'data:image/png;base64,AAAA'))).imageUrl).toBeUndefined()
+    expect(extractPreview(page(m('og:image', ' DATA:image/png;base64,AAAA'))).imageUrl).toBeUndefined()
+    expect(extractPreview(page('<link rel="icon" href="data:image/png;base64,AAAA">')).iconUrl).toBeUndefined()
+  })
+  it.each([
+    ['icon'], ['shortcut icon'], ['SHORTCUT   ICON'], ['apple-touch-icon'], ['alternate icon'],
+  ])('takes <link rel="%s">', (rel) => {
+    expect(extractPreview(page(`<link rel="${rel}" href="/i.png">`)).iconUrl).toBe('/i.png')
+  })
+  it('ignores other rels and links without href', () => {
+    expect(extractPreview(page('<link rel="stylesheet" href="/s.css"><link rel="preload" href="/p.png"><link rel="icon">')).iconUrl).toBeUndefined()
+    expect(extractPreview(page('<linkx rel="icon" href="/i.png">')).iconUrl).toBeUndefined()
+  })
+  it('skips svg and ico types and takes the first usable one', () => {
+    const head = '<link rel="icon" type="image/svg+xml" href="/a.svg"><link rel="icon" type="image/x-icon" href="/b.ico"><link rel="icon" type="image/vnd.microsoft.icon" href="/c.ico"><link rel="icon" type="image/png" href="/d.png"><link rel="icon" href="/e.png">'
+    expect(extractPreview(page(head)).iconUrl).toBe('/d.png')
+    expect(extractPreview(page('<link rel="icon" type="image/svg+xml" href="/a.svg">')).iconUrl).toBeUndefined()
+  })
+  it('does not disturb the text fields', () => {
+    expect(extractPreview(page('<title>T</title><link rel="icon" href="/i.png">' + m('og:image', '/o.png')))).toEqual({ title: 'T', imageUrl: '/o.png', iconUrl: '/i.png' })
+  })
+})
