@@ -4,6 +4,7 @@ package teammod
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -313,5 +314,21 @@ func TestRemoteNotices_LocalEndKicksThePump(t *testing.T) {
 	}
 	if len(f.m.remoteNoticeSig) != 1 {
 		t.Fatal("the local end did not kick the notice pump")
+	}
+}
+
+// A notice of a kind this version does not know is dropped (superseded) and the notices behind it still go out: the pump does not
+// stall. (Moved from the retired lead-notice tests; a lead_paused row left by an older daemon is now such a kind.)
+func TestRemoteNotices_AnUnknownKindIsDroppedAndTheOthersGoOn(t *testing.T) {
+	f, d := remoteNoticeFixture(t, "from_the_future")
+	owe(t, f, "mk-1", noticeAdopted, "cause-2")
+	f.m.drainRemoteNotices()
+	got := d.calls()
+	if len(got) != 1 || !strings.Contains(got[0].Text, "lead/x [lead01]") {
+		t.Fatalf("calls = %+v, want only the known notice", got)
+	}
+	rows, _ := f.m.store.RemoteNotices("mk-1")
+	if len(rows) != 2 || rows[0].State != noticeSuperseded || rows[1].State != noticeSent {
+		t.Fatalf("rows = %+v", rows)
 	}
 }

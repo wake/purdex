@@ -43,9 +43,6 @@ type Store struct {
 	handoffClaims sync.Map
 	// localHostID is this daemon's host id (set at Init): the sweepers look at the rows that live on it.
 	localHostID string
-	// leadNotice queued team.lead_paused / team.lead_resumed for a lead's remote members in the pause / resume transaction (set by the
-	// module at Init); nothing calls it now, and it goes with the cross-host notice in 6b-1.
-	leadNotice LeadNoticer
 	// failBeforeRootsCache, when set, fails SettleRootChangeDone after its row update and before the cache write (test seam: the two
 	// are one transaction). nil in production.
 	failBeforeRootsCache func() error
