@@ -40,8 +40,7 @@ func retiredHostConfig(t *testing.T, f *fixture) {
 	}
 }
 
-// A session's own begin is refused, a person's still goes through, hello says off with no intercept flag but keeps the idle numbers
-// (spec §4.1), and the compaction view is managed.
+// A session's own begin is refused, a person's still goes through, hello says off with no intercept flag, and the compaction view is managed.
 func TestRetiredHostConfig_SoloBeginHelloAndCompaction(t *testing.T) {
 	f := newFixture(t)
 	retiredHostConfig(t, f)
@@ -59,9 +58,6 @@ func TestRetiredHostConfig_SoloBeginHelloAndCompaction(t *testing.T) {
 	code, h, body := f.hello("sid-2")
 	if code != http.StatusOK || h.SelfRelay != "off" || h.IdleIntercept != 0 || strings.Contains(string(body), "idle_intercept") {
 		t.Fatalf("hello: %d %s, want self_relay off and no idle_intercept", code, body)
-	}
-	if h.IdleMinutes != team.RelayIdleMinutes || h.IdleThreshold != team.RelayIdleThresholdPct {
-		t.Fatalf("hello idle numbers = %d / %d, want %d / %d (kept until the mod stops asking)", h.IdleMinutes, h.IdleThreshold, team.RelayIdleMinutes, team.RelayIdleThresholdPct)
 	}
 
 	v, err := f.m.compactionView("sid-2")

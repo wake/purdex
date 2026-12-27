@@ -52,7 +52,7 @@ func (f *fakeRelayDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/api/health":
 		_ = json.NewEncoder(w).Encode(map[string]string{"boot_id": "b1"})
 	case r.URL.Path == "/api/relay/hello":
-		_ = json.NewEncoder(w).Encode(team.RelayHelloResponse{OK: true, Role: "none", SelfRelay: "on", Threshold: 70, MinGrowth: 20000, IdleMinutes: 40, IdleThreshold: 40})
+		_ = json.NewEncoder(w).Encode(team.RelayHelloResponse{OK: true, Role: "none", SelfRelay: "on", Threshold: 70, MinGrowth: 20000})
 	case r.URL.Path == "/api/relay/begin":
 		if f.beginStatus == 0 {
 			f.beginStatus = http.StatusCreated
@@ -540,14 +540,6 @@ func TestRelayCmd_BeginManualFlagReachesTheRequest(t *testing.T) {
 		if sent.Manual != tc.want {
 			t.Fatalf("%v: sent manual = %v, want %v", args, sent.Manual, tc.want)
 		}
-	}
-}
-
-// IR-1a: `relay hello` prints the daemon's idle numbers (the mod's capability check, idle relay D9).
-func TestRelayCmd_HelloPrintsIdleNumbers(t *testing.T) {
-	code, stdout, stderr := driveRelay(t, context.Background(), &fakeRelayDaemon{}, "hello", "--session", "sid-1", "--version", "1")
-	if code != ExitOK || !strings.Contains(stdout, `"idle_minutes":40`) || !strings.Contains(stdout, `"idle_threshold":40`) {
-		t.Fatalf("hello: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
 

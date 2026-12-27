@@ -31,7 +31,7 @@ func TestMemberAuto_HelloNeverAdvertisesIdleIntercept(t *testing.T) {
 	if strings.Contains(string(body), "idle_intercept") {
 		t.Fatalf("on: the field is on the wire: %s", body)
 	}
-	if h.Threshold != team.RelayThresholdPct || h.MinGrowth != team.RelayMinGrowth || h.IdleMinutes != team.RelayIdleMinutes || h.IdleThreshold != team.RelayIdleThresholdPct {
+	if h.Threshold != team.RelayThresholdPct || h.MinGrowth != team.RelayMinGrowth {
 		t.Fatalf("hello numbers = %+v", h)
 	}
 }
@@ -83,7 +83,7 @@ func TestMemberAuto_TickSendsNoUsageOrIdleNotice(t *testing.T) {
 	f.usage.setPct("sid-ma", 80)
 	f.usage.setStatus("tm-op-a", "idle")
 	f.livenessTick()
-	f.advance(int64(team.RelayIdleMinutes+1) * 60_000)
+	f.advance(int64(41) * 60_000)
 	f.livenessTick()
 	f.livenessTick()
 	if n := len(f.sender.calls()); n != 0 {
