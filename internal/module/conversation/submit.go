@@ -106,20 +106,20 @@ func sanitizePrompt(s string) (text, code string) {
 	return text, ""
 }
 
-// hidden: format characters that change how text is shown without being visible - the bidi overrides, embeddings and
-// isolates, and the zero-width space, word joiner and byte-order mark. They would let the person's screen and the model's
-// input disagree (and hide a leading "/" or "!"). The zero-width joiner and non-joiner stay: emoji sequences and several
-// scripts need them.
+// hidden: every Unicode format character (Cf) is dropped: the bidi controls, zero-width space, word joiner, BOM, tag
+// characters, invisible operators, soft hyphen and so on. They would let the person's screen and the model's input
+// disagree (and hide a leading "/" or "!"). Kept: the zero-width joiner and non-joiner (emoji sequences and several scripts
+// need them) and the visible Prepended_Concatenation_Marks (U+0600-0605, U+06DD, U+070F, U+0890-0891, U+08E2, U+110BD,
+// U+110CD: number signs in Arabic, Syriac and Kaithi). internal/module/git/clean.go uses the same rule for text from gh,
+// but drops those marks too.
 func hidden(r rune) bool {
 	switch {
-	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069: // bidi embeddings, overrides, isolates
-		return true
-	case r == 0x200E || r == 0x200F || r == 0x061C: // implicit direction marks
-		return true
-	case r == 0x200B || r == 0x2060 || r == 0xFEFF: // zero-width space, word joiner, BOM
-		return true
+	case r == 0x200C || r == 0x200D:
+		return false
+	case r >= 0x600 && r <= 0x605, r == 0x6DD, r == 0x70F, r == 0x890, r == 0x891, r == 0x8E2, r == 0x110BD, r == 0x110CD:
+		return false
 	}
-	return false
+	return unicode.Is(unicode.Cf, r)
 }
 
 func (m *Module) promptSender() PromptSender {
