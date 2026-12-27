@@ -133,7 +133,7 @@ function OpenDialog({ target }: { target: QuickOpenTarget }) {
               type="button"
               tabIndex={-1}
               aria-label={t('quick_open.match_case')}
-              title={t('quick_open.match_case')}
+              title={t('quick_open.match_case_title')}
               aria-pressed={caseSensitive}
               aria-keyshortcuts="Alt+Meta+C"
               onClick={() => { setCaseSensitive((v) => !v); inputRef.current?.focus() }}

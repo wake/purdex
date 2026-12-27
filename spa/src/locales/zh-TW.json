@@ -3572,6 +3572,7 @@
   "quick_open.mode_files": "檔案",
   "quick_open.mode_content": "內容",
   "quick_open.match_case": "區分大小寫",
+  "quick_open.match_case_title": "區分大小寫 (⌥⌘C)",
   "quick_open.search_failed": "搜尋失敗。",
   "quick_open.content_placeholder": "搜尋檔案內容",
   "quick_open.search_content": "搜尋檔案內容"

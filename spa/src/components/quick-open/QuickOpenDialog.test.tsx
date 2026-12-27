@@ -299,6 +299,7 @@ describe('QuickOpenDialog content mode', () => {
   it('announces its shortcuts', () => {
     openContent()
     expect(screen.getByRole('button', { name: 'Match case' }).getAttribute('aria-keyshortcuts')).toBe('Alt+Meta+C')
+    expect(screen.getByRole('button', { name: 'Match case' }).getAttribute('title')).toBe('Match case (⌥⌘C)')
     // Tab switches to the other mode: only the tab it would select carries it
     const shortcut = (name: string) => screen.getByRole('tab', { name }).getAttribute('aria-keyshortcuts')
     expect(shortcut('Files')).toBe('Tab')
