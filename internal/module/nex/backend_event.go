@@ -12,6 +12,24 @@ import (
 type backendEvents struct {
 	mu  sync.Mutex
 	seq uint64
+	// held: execution id → the terminal frame its held_by was announced for (manual resume).
+	// shortcut: entries are never removed (one per held worker per daemon run); prune if that ever grows.
+	held map[string]string
+}
+
+// firstHeld records that execID's held_by is announced for terminal frame, and says whether it had not been yet: a new
+// terminal run (another frame) is a new switch and is announced again.
+func (b *backendEvents) firstHeld(execID, frame string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if prev, ok := b.held[execID]; ok && prev == frame {
+		return false
+	}
+	if b.held == nil {
+		b.held = map[string]string{}
+	}
+	b.held[execID] = frame
+	return true
 }
 
 // broadcastBackend tells the nex=v1 subscribers which side now owns conversation sid (spec 2026-12-28 §3). tmuxSession is a

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/wake/purdex/internal/core"
+	"github.com/wake/purdex/internal/module/agent"
 	"github.com/wake/purdex/internal/module/session"
 
 	"lab.protype.tw/wake/nexen/execution"
@@ -199,6 +200,18 @@ func TestBackendEvent_ManualResume(t *testing.T) {
 		assert.NotContains(t, types, "nex-worker-exited")
 		_, v, _ := decodeBackend(t, frames[0])
 		assert.Equal(t, backendValue{"claude", tS, "terminal", "E1", "", "manual_resume"}, v)
+
+		// The worker stays live: the same terminal run seen again (another hook, an overflow reconcile) is not a new switch.
+		env.m.onSessionStart(ev("resume"))
+		env.m.onSessionStart(agent.SessionStartEvent{Overflow: true})
+		frames, types = backendFrames(t, sub)
+		assert.Empty(t, frames, "%v", types)
+
+		// A new terminal run of S (another frame) is one.
+		env.terminals.live[tS][0].FrameID = "F2"
+		env.m.onSessionStart(ev("resume"))
+		frames, _ = backendFrames(t, sub)
+		assert.Len(t, frames, 1)
 	})
 	t.Run("an exit that failed for another reason is retried, not announced", func(t *testing.T) {
 		env, sub := setup(t, row("E1", "idle", false, tS, "", 1))

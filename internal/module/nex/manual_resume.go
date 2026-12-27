@@ -241,9 +241,11 @@ func (m *Module) resolveManualResume(parent context.Context, sid, tmuxSession st
 		m.logf("nex: manual resume %s: terminal lookup: %v", sid, err)
 		return nil, "the terminal lookup failed"
 	}
-	verified := false
+	frame, verified := "", false
 	for _, t := range terms {
-		verified = verified || t.Verified
+		if t.Verified && !verified {
+			frame, verified = t.FrameID, true
+		}
 	}
 	if !verified {
 		return nil, ""
@@ -254,7 +256,7 @@ func (m *Module) resolveManualResume(parent context.Context, sid, tmuxSession st
 		if m.q1Halted(parent) {
 			break // after the scan, and between candidates
 		}
-		ok, why := m.exitManualResumeWorker(parent, sid, tmuxSession, w.ID, principal)
+		ok, why := m.exitManualResumeWorker(parent, sid, tmuxSession, frame, w.ID, principal)
 		if ok {
 			exited = append(exited, w.ID)
 		} else if why != "" {
@@ -267,7 +269,7 @@ func (m *Module) resolveManualResume(parent context.Context, sid, tmuxSession st
 // exitManualResumeWorker exits one candidate under its exec:<id> lock, after
 // re-reading it. ok when it exited; otherwise retry says why S should be
 // re-checked ("" when a re-check cannot help).
-func (m *Module) exitManualResumeWorker(parent context.Context, sid, tmuxSession, execID, principal string) (ok bool, retry string) {
+func (m *Module) exitManualResumeWorker(parent context.Context, sid, tmuxSession, frame, execID, principal string) (ok bool, retry string) {
 	lk := takeToTerminalLockKey(execID)
 	if !m.locks.TryLock(lk) {
 		m.logf("nex: manual resume %s: %s is busy", sid, execID)
@@ -296,7 +298,10 @@ func (m *Module) exitManualResumeWorker(parent context.Context, sid, tmuxSession
 		if herr != nil && herr.code == "held_by" {
 			// D4: a non-pdx holder keeps refusing; retrying cannot help. The terminal runs S all the same (header.backend says
 			// terminal), so the holder is told: it is the one that can still write to S, and the one that can end its worker.
-			m.broadcastBackend(sid, "terminal", execID, m.sessionCodeOf(tmuxSession), "manual_resume")
+			// Once per terminal run (frame): the worker stays live, so a later hook or an overflow reconcile finds it again.
+			if m.backendEv.firstHeld(execID, frame) {
+				m.broadcastBackend(sid, "terminal", execID, m.sessionCodeOf(tmuxSession), "manual_resume")
+			}
 			return false, ""
 		}
 		return false, "exiting " + execID + " failed"
