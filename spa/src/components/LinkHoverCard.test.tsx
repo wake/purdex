@@ -214,6 +214,53 @@ describe('LinkHoverCard preview content', () => {
     expect(card.querySelector('b')).toBeNull()
   })
 
+  const IMG = 'data:image/png;base64,AAAA'
+  const ICO = 'data:image/gif;base64,AAA='
+
+  it('puts the thumbnail on top and the favicon before the site name', async () => {
+    fetchLinkPreview.mockResolvedValue({ title: 'Title', siteName: 'Site', description: 'Desc', image: IMG, favicon: ICO })
+    render(<LinkHoverCard />)
+    showUrl(url)
+    await flush()
+    const card = screen.getByTestId('link-hover-card')
+    const imgs = card.querySelectorAll('img')
+    expect(imgs).toHaveLength(2)
+    const [thumb, fav] = Array.from(imgs)
+    expect(thumb.getAttribute('src')).toBe(IMG)
+    expect(thumb.className).toMatch(/max-h-40/)
+    expect(thumb.className).toMatch(/object-cover/)
+    expect(thumb.getAttribute('alt')).toBe('')
+    expect(thumb.getAttribute('draggable')).toBe('false')
+    expect(card.firstElementChild).toBe(thumb)
+    expect(fav.getAttribute('src')).toBe(ICO)
+    expect(fav.className).toMatch(/w-4/)
+    expect(fav.nextElementSibling?.textContent).toBe('Site') // same line, before the site name
+    expect(card.textContent).toBe('TitleSiteDesc')
+  })
+
+  it('hides an image that fails to load', async () => {
+    fetchLinkPreview.mockResolvedValue({ title: 'Title', siteName: 'Site', image: IMG, favicon: ICO })
+    render(<LinkHoverCard />)
+    showUrl(url)
+    await flush()
+    const card = screen.getByTestId('link-hover-card')
+    act(() => { fireEvent.error(card.querySelectorAll('img')[0]) })
+    expect(card.querySelectorAll('img')).toHaveLength(1)
+    act(() => { fireEvent.error(card.querySelectorAll('img')[0]) })
+    expect(card.querySelectorAll('img')).toHaveLength(0)
+    expect(card.textContent).toBe('TitleSite')
+  })
+
+  it('never renders a non-data value into any src', async () => {
+    fetchLinkPreview.mockResolvedValue({ title: 'Title', image: 'https://evil.com/a.png', favicon: 'http://evil.com/f.ico' })
+    render(<LinkHoverCard />)
+    showUrl(url)
+    await flush()
+    const card = screen.getByTestId('link-hover-card')
+    expect(card.querySelectorAll('img')).toHaveLength(0)
+    expect(card.innerHTML).not.toMatch(/evil\.com/)
+  })
+
   it('does not call the bridge when the switch is off', async () => {
     useUISettingsStore.setState({ linkHoverPreview: false })
     render(<LinkHoverCard />)
@@ -232,6 +279,20 @@ describe('LinkHoverCard preview content', () => {
     h.mockReturnValue(500) // taller than the 88px above, more room below
     await flush()
     const card = screen.getByTestId('link-hover-card')
+    expect(card.style.top).toBe('124px')
+    expect(card.style.transform).not.toContain('-100%')
+  })
+
+  it('re-decides above or below when a thumbnail finishes loading', async () => {
+    fetchLinkPreview.mockResolvedValue({ title: 'T', image: IMG })
+    const h = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60)
+    render(<LinkHoverCard />)
+    act(() => { hoverLink('o', url, { left: 100, top: 100, bottom: 120 }); vi.advanceTimersByTime(500) })
+    await flush()
+    const card = screen.getByTestId('link-hover-card')
+    expect(card.style.transform).toContain('-100%') // drawn, the image not decoded yet
+    h.mockReturnValue(500) // the decoded thumbnail makes it taller than the 88px above
+    act(() => { fireEvent.load(card.querySelector('img')!) })
     expect(card.style.top).toBe('124px')
     expect(card.style.transform).not.toContain('-100%')
   })
