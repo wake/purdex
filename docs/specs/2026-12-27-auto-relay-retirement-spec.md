@@ -123,6 +123,7 @@ daemon 啟動時做一次，冪等，之後每次啟動都是空操作。放在�
 | `approval_requests` 裡舊的 `self_relay`／`member_relay` 列 | 留；決定紀錄還會列出來，kind 常數要留。`self_relay` 這個 kind 手動 `/relay` 還在寫（直接寫成已核准） |
 | host config 的 `relay` 列 | 舊列帶著三個 key：讀的時候忽略其值，寫的時候存成 false；最後一期才從形狀裡拿掉，那時讀取要容忍舊列還帶著它們 |
 | host config 的 `relay_quota` 列 | 留在 DB，不再讀 |
+| 跨主機的 `team.lead_paused`／`team.lead_resumed` 命令 | 跟下一列的 `relay_ask` 同一個道理：接收端的接受清單與對外公告的清單要在同一張 PR 一起拿掉。舊的發送端看到對方沒公告就把它丟掉；只拿掉接受清單會讓命令被 400 擋住、佇列卡住 |
 | 跨主機排隊中的 `relay_ask` 事實 | 現在的行為：接收端對不認得的種類回 400 `unsupported_kind` 而且不存；送出端發現對方不再公告 `relay_ask` 就把它丟掉（其他種類是退避後重試）。所以刪 A2 時，`relay_ask` 要**同時**從接收端認得的清單（`factKindApplied`）與對外公告的清單（`teamFactKinds`）拿掉；只拿掉一邊會變成無限重試或 500 |
 
 ## 6 分期
@@ -136,12 +137,12 @@ daemon 啟動時做一次，冪等，之後每次啟動都是空操作。放在�
 | 3 | **mod**：刪門檻觸發、member 申請、閒置計時、半接力、重問、閒置攔截、`/relay off｜on｜status`；`pdx-team` 技能文件改成只講手動 `/relay` 與 lead 命令 | 1 之後 |
 | 4 | **daemon 刪 A2、A3**：member 申請、四種通知與攔截、`--deny`、`pdx team` 的倒數 | 1 之後 |
 | 5 | **daemon 刪 A1 的閒置與半接力**（`--handoff` 共用的部分留）。`reask_id` 的重問與 hello 的 `waiting` 屬於暫停，在 6a 刪；推播的閒置文案跟 6b 的推播一起刪 | 4 之後 |
-| 6a、6b | **daemon 刪 A5 暫停**（檔案多，拆兩張：先核心與 store，再暫存、通知、推播與訊息投遞的那道關卡） | 4、5 之後 |
+| 6a-1～6a-4、6b-1、6b-2 | **daemon 刪 A5 暫停**。盤點後約 60 檔，拆六張，順序是葉子 → 核心 → 外層：6a-1 兩條路由與 `team.pause.v1`；6a-2「申請沒回」的暫停與重問（含 hello 的 `waiting`、`relay.unanswered.v1`）；6a-3「額度用完」的暫停入口；6a-4 恢復、outbox、退回暫存、store、roster 的 `paused`、開機的解除步驟、手動 `/relay` 裡順手結束暫停的那段；6b-1 跨主機的 `team.lead_paused`／`team.lead_resumed`；6b-2 訊息投遞的關卡、推播、閒置文案、共用型別與建表。outbox 與退回暫存跟核心同一張刪（它們互相呼叫）；team 模組的核心一定先於 peers 關卡與推播刪（反過來編譯不過）。細節見 `docs/plans/2026-12-27-auto-relay-retirement-phase6-plan.md` | 4、5 之後 |
 | 7 | **daemon 刪 A4**：額度、池額度、`member_relay`、無人值守的接力自動核准；root 的計算留著 | 6b 之後 |
 | 7b | **daemon 刪 A1 的門檻卡**：`begin` 沒有 person token 時開 `self_relay` 卡的那一段與等核准的後續、hello 的門檻數字。排在 6、7 之後，因為暫停與額度的測試都拿這條 `begin` 當入口（35 個測試檔），先刪入口等於先改寫一批馬上要刪的測試 | 7 之後 |
 | 8 | **App 刪核准卡**：`self_relay`／`member_relay`／沒回的分支 | 1 之後 |
 | 9a、9b | **App 刪額度與暫停畫面**；`useUnattendedStore` 只瘦身不刪（它還放了別的能力旗標） | 1 之後 |
-| 10 | **CLI 收尾**：`pdx relay ask`／`self`、沒有用的旗標、`device_scope.go` 的兩條 | 3、4 之後一版 |
+| 10 | **CLI 收尾**：`pdx relay ask`／`self`、沒有用的旗標、`device_scope.go` 的兩條。A6 的 daemon 側也在這期（`POST` 逐 session 開關的 handler、`session_prefs.self_relay_paused` 的讀寫、hello 的 `self_relay: "paused"`、`begin` 對它回的 409）：它跟 `pdx relay self` 是同一條路，第 6 期不動它 | 3、4 之後一版 |
 | 11 | **設定形狀與文字**：host config 的三個 key 從形狀拿掉（容忍舊列）、`Managed` 的判斷簡化、語系檔掃一次剩下沒人用的 key、專案文件 | 最後 |
 
 語系 key 跟著最後一個用它的畫面，在同一張 PR 刪（兩份語系檔一起）；第 11 期只掃漏掉的。
