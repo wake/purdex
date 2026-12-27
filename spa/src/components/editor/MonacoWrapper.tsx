@@ -1,11 +1,12 @@
 import type { BeforeMount, OnMount } from '@monaco-editor/react'
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type { editor } from 'monaco-editor'
 import { useThemeStore } from '../../stores/useThemeStore'
 import { monacoThemeId } from '../../lib/monaco-theme'
 import { useEditorSettingsStore } from '../../stores/useEditorSettingsStore'
 import { useActivationFocus } from '../../hooks/useActivationFocus'
 import { monacoLanguageId, monacoModelPath } from '../../lib/editor-language'
+import { toSingleEol } from '../../lib/editor-eol'
 import { Editor } from './monaco-lazy'
 import type { RevealPos } from '../../lib/editor-reveal'
 
@@ -27,6 +28,8 @@ interface Props {
   /** This pane is its tab's focus target (`PaneRendererProps.isFocusTarget`); gates every programmatic focus. */
   isFocusTarget?: boolean
   readOnly?: boolean
+  /** The file on disk mixes line endings: `content` is in disk form, Monaco gets it in its model's one EOL. */
+  mixedEol?: 'crlf' | 'lf' | null
   initialViewState: editor.ICodeEditorViewState | null
   onChange: (value: string) => void
   onCursorChange: (line: number, column: number) => void
@@ -37,7 +40,7 @@ interface Props {
   onRevealed?: () => void
 }
 
-export function MonacoWrapper({ content, language, modelId, isActive, isFocusTarget = false, readOnly = false, initialViewState, onChange, onCursorChange, onViewStateChange, onSave, reveal, onRevealed }: Props) {
+export function MonacoWrapper({ content, language, modelId, isActive, isFocusTarget = false, readOnly = false, mixedEol = null, initialViewState, onChange, onCursorChange, onViewStateChange, onSave, reveal, onRevealed }: Props) {
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null)
   const onSaveRef = useRef(onSave)
   const onViewStateChangeRef = useRef(onViewStateChange)
@@ -87,8 +90,15 @@ export function MonacoWrapper({ content, language, modelId, isActive, isFocusTar
   const path = monacoModelPath(modelId, language)
   const monacoRef = useRef<Monaco | null>(null)
   const pathRef = useRef(path)
-  const contentRef = useRef(content)
-  useLayoutEffect(() => { contentRef.current = content }, [content])
+  // @monaco-editor/react replaces the whole model whenever `value !== editor.getValue()`, so the value must be in the model's own EOL.
+  const modelValue = useMemo(() => {
+    if (!mixedEol) return content
+    const model = monacoRef.current?.editor.getModel(monacoRef.current.Uri.parse(path))
+    const eol = model ? model.getEOL() : mixedEol === 'crlf' ? '\r\n' : '\n'
+    return toSingleEol(content, eol as '\r\n' | '\n')
+  }, [content, path, mixedEol])
+  const contentRef = useRef(modelValue)
+  useLayoutEffect(() => { contentRef.current = modelValue }, [modelValue])
   // A layout effect runs before the wrapper's own (passive) path effect, which is where it would pick the model up.
   useLayoutEffect(() => {
     if (pathRef.current === path) return
@@ -137,7 +147,7 @@ export function MonacoWrapper({ content, language, modelId, isActive, isFocusTar
   return (
     <Editor
       path={path}
-      value={content}
+      value={modelValue}
       language={monacoLanguageId(language)}
       theme={monacoThemeId(activeThemeId)}
       beforeMount={handleBeforeMount}

@@ -416,4 +416,19 @@ describe('MonacoWrapper', () => {
     expect(same.setValue).not.toHaveBeenCalled() // already current: undo history is kept
     models.clear()
   })
+
+  it('gives Monaco the content in one EOL only for a mixed-eol buffer (else value would never equal the model)', () => {
+    const el = (mixedEol?: 'crlf' | 'lf' | null) => (
+      <MonacoWrapper content={'a\r\nb\nc\r'} language="plaintext" modelId="m-eol" isActive={true} mixedEol={mixedEol}
+        initialViewState={null} onChange={() => {}} onCursorChange={() => {}} onViewStateChange={() => {}} onSave={() => {}} />
+    )
+    const { rerender } = render(el('lf'))
+    expect(editorPropsSpy.mock.calls.at(-1)![0].value).toBe('a\nb\nc\n')
+    rerender(el('crlf'))
+    expect(editorPropsSpy.mock.calls.at(-1)![0].value).toBe('a\r\nb\r\nc\r\n')
+    rerender(el(undefined))
+    expect(editorPropsSpy.mock.calls.at(-1)![0].value).toBe('a\r\nb\nc\r')
+    rerender(el(null))
+    expect(editorPropsSpy.mock.calls.at(-1)![0].value).toBe('a\r\nb\nc\r')
+  })
 })
