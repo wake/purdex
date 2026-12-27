@@ -42,7 +42,8 @@ export function SessionStatusRow({ sessionCode, cwd, ctx }: Props) {
       usage={<CcUsageSegments hostId={ctx.hostId} sessionCode={sessionCode} keep />}
       actions={<>
         <FilesButton paneKey={ctx.paneKey} hostId={ctx.hostId} sessionId={ctx.sessionId} sessionCode={sessionCode} />
-        <ChangesButton paneKey={ctx.paneKey} hostId={ctx.hostId} sessionId={ctx.sessionId} />
+        {/* no conversation (a bare shell): the git API is keyed by the session id and cannot be asked */}
+        {ctx.sessionId !== '' && <ChangesButton paneKey={ctx.paneKey} hostId={ctx.hostId} sessionId={ctx.sessionId} />}
       </>}
     />
   )

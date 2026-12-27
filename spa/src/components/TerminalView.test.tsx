@@ -107,6 +107,20 @@ describe('TerminalView', () => {
     expect(opts.rightClickSelectsWord).toBe(true)
   })
 
+  it('refocus takes the terminal focus when it changes while visible, and not when hidden or unchanged', () => {
+    TerminalSpy.mockClear()
+    const url = 'ws://localhost:7860/ws/terminal/test'
+    const { rerender } = render(<TerminalView wsUrl={url} refocus={0} visible />)
+    const focus = TerminalSpy.mock.results[0].value.focus as ReturnType<typeof vi.fn>
+    focus.mockClear()
+    rerender(<TerminalView wsUrl={url} refocus={0} visible />)
+    expect(focus).not.toHaveBeenCalled()
+    rerender(<TerminalView wsUrl={url} refocus={1} visible />)
+    expect(focus).toHaveBeenCalledTimes(1)
+    rerender(<TerminalView wsUrl={url} refocus={2} visible={false} />)
+    expect(focus).toHaveBeenCalledTimes(1)
+  })
+
   it('suppresses overlay when visible changes from false to true', () => {
     const { container, rerender } = render(
       <TerminalView wsUrl="ws://localhost:7860/ws/terminal/test" visible={false} />
