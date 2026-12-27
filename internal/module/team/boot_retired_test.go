@@ -49,6 +49,11 @@ func retiredResidue(t *testing.T) *fixture {
 			t.Fatal(err)
 		}
 	}
+	// a notice still owed to sid-m1, which has no inbox: it heads the outbox and holds the line (head-of-line blocking), so the rows
+	// the step writes for sid-solo stay in the table for the assertions instead of racing the loop's first pass
+	if _, err := f.m.store.db.Exec(`INSERT INTO pause_outbox (session_id, kind, text, created_at) VALUES ('sid-m1', ?, 'an older notice', ?)`, team.PauseOutboxNotice, now0); err != nil {
+		t.Fatal(err)
+	}
 
 	f.finalCard("sid-1", 75) // an open self_relay card with its op awaiting approval (made before unattended is on, which approves at once)
 	f.setPool("sid-1", 0)
