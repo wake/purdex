@@ -162,6 +162,8 @@ export function removeAttachmentText(draft: string, text: string): string {
   const lines = draft.split('\n')
   const at = lines.indexOf(text)
   if (at < 0) return draft
-  lines.splice(at, 1)
+  // the path was the last line and only the line break behind it (#4111) is left: that one goes too, so the result is what a draft without it left
+  if (at > 0 && at === lines.length - 2 && lines[at + 1] === '') lines.splice(at, 2)
+  else lines.splice(at, 1)
   return lines.join('\n')
 }

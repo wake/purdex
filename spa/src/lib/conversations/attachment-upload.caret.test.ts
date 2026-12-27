@@ -3,6 +3,8 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { draftKey, readDraft, writeDraft, clearAllDrafts } from './draft-memory'
 import { clearAllAttachments, readAttachments } from './attachment-memory'
+import { expandPlaceholders } from './image-placeholder'
+import { planSend } from './send-plan'
 import { clearAllUploads, startUploads } from './attachment-upload'
 import { clearAllAnchors } from './insertion-anchor'
 import { releasePane } from './pane-release'
@@ -43,7 +45,7 @@ describe('the placeholder lands at the caret', () => {
     expect(readDraft(KEY)).toBe(`[Image #${seqOf('a.png')}] tail`)
     startUploads(KEY, upload, [png('b.png')], readDraft(KEY)!.length)
     await h.land('b.png')
-    expect(readDraft(KEY)).toBe(`[Image #${seqOf('a.png')}] tail [Image #${seqOf('b.png')}]`)
+    expect(readDraft(KEY)).toBe(`[Image #${seqOf('a.png')}] tail [Image #${seqOf('b.png')}] `)
   })
   it('no space is added where whitespace already is', async () => {
     writeDraft(KEY, 'a b')
@@ -57,7 +59,7 @@ describe('the placeholder lands at the caret', () => {
     const h = held('a.png')
     startUploads(KEY, upload, [png('a.png')])
     await h.land('a.png')
-    expect(readDraft(KEY)).toBe(`one two [Image #${seqOf('a.png')}]`)
+    expect(readDraft(KEY)).toBe(`one two [Image #${seqOf('a.png')}] `)
   })
   it('a caret past the end of the (shortened) draft falls back to the end', async () => {
     writeDraft(KEY, 'a long draft here')
@@ -65,7 +67,7 @@ describe('the placeholder lands at the caret', () => {
     startUploads(KEY, upload, [png('a.png')], 12)
     writeDraft(KEY, 'short')
     await h.land('a.png')
-    expect(readDraft(KEY)).toBe(`short [Image #${seqOf('a.png')}]`)
+    expect(readDraft(KEY)).toBe(`short [Image #${seqOf('a.png')}] `)
   })
 })
 
@@ -100,7 +102,7 @@ describe('the insertion point moves with the edits made while the upload runs', 
     startUploads(KEY, upload, [png('a.png')], 5)
     writeDraft(KEY, 'hello there')
     await h.land('a.png')
-    expect(readDraft(KEY)).toBe(`hello there [Image #${seqOf('a.png')}]`)
+    expect(readDraft(KEY)).toBe(`hello there [Image #${seqOf('a.png')}] `)
   })
   it('the text around the point is replaced: the point goes to the end of what replaced it', async () => {
     writeDraft(KEY, 'one two three')
@@ -151,7 +153,7 @@ describe('the point is kept outside the input, per key', () => {
     const h = held('a.png')
     startUploads(KEY, upload, [png('a.png')], 11)
     await h.land('a.png')
-    expect(readDraft(KEY)).toBe(`hello world [Image #${seqOf('a.png')}]`)
+    expect(readDraft(KEY)).toBe(`hello world [Image #${seqOf('a.png')}] `)
   })
   it('a released pane writes nothing', async () => {
     writeDraft(KEY, 'hello world')
@@ -195,5 +197,70 @@ describe('an edit that repeats the text next to it (the real caret of the edit s
     writeDraft(KEY, 'XYZ hello world', 2)
     await h.land('a.png')
     expect(readDraft(KEY)).toBe(`XYZ hello [Image #${seqOf('a.png')}] world`)
+  })
+})
+
+describe('what lands at the very end of the draft has a separator behind it (#4111)', () => {
+  const sent = (draft: string) => {
+    const p = planSend(expandPlaceholders(draft, readAttachments(KEY)))
+    return p.ok ? p.text : null
+  }
+  it('one image at the end: the draft ends with a space, the sent text has none', async () => {
+    writeDraft(KEY, 'look')
+    const h = held('a.png')
+    startUploads(KEY, upload, [png('a.png')], 4)
+    await h.land('a.png')
+    expect(readDraft(KEY)).toBe(`look [Image #${seqOf('a.png')}] `)
+    expect(sent(readDraft(KEY)!)).toBe('look [Image: source: /up/dev001/a.png]')
+  })
+  it('one path at the end: the draft ends with a line break, the sent text has none', async () => {
+    writeDraft(KEY, 'look')
+    const h = held('doc.pdf')
+    startUploads(KEY, upload, [pdf('doc.pdf')], 4)
+    await h.land('doc.pdf')
+    expect(readDraft(KEY)).toBe('look\n/up/dev001/doc.pdf\n')
+    expect(sent(readDraft(KEY)!)).toBe('look\n/up/dev001/doc.pdf')
+  })
+  it('image after image: one space between and one at the end, never two', async () => {
+    writeDraft(KEY, 'x')
+    const h = held('a.png', 'b.png')
+    startUploads(KEY, upload, [png('a.png')], 1)
+    await h.land('a.png')
+    startUploads(KEY, upload, [png('b.png')], readDraft(KEY)!.length)
+    await h.land('b.png')
+    expect(readDraft(KEY)).toBe(`x [Image #${seqOf('a.png')}] [Image #${seqOf('b.png')}] `)
+  })
+  it('path after path: a line each, the last one ends with a line break, no blank line', async () => {
+    writeDraft(KEY, 'x')
+    const h = held('a.pdf', 'b.pdf')
+    startUploads(KEY, upload, [pdf('a.pdf')], 1)
+    await h.land('a.pdf')
+    startUploads(KEY, upload, [pdf('b.pdf')], readDraft(KEY)!.length)
+    await h.land('b.pdf')
+    expect(readDraft(KEY)).toBe('x\n/up/dev001/a.pdf\n/up/dev001/b.pdf\n')
+  })
+  it('image then path, and path then image', async () => {
+    writeDraft(KEY, 'x')
+    const h = held('a.png', 'b.pdf', 'c.pdf', 'd.png')
+    startUploads(KEY, upload, [png('a.png')], 1)
+    await h.land('a.png')
+    startUploads(KEY, upload, [pdf('b.pdf')], readDraft(KEY)!.length)
+    await h.land('b.pdf')
+    expect(readDraft(KEY)).toBe(`x [Image #${seqOf('a.png')}] \n/up/dev001/b.pdf\n`)
+    writeDraft(KEY, 'x')
+    startUploads(KEY, upload, [pdf('c.pdf')], 1)
+    await h.land('c.pdf')
+    startUploads(KEY, upload, [png('d.png')], readDraft(KEY)!.length)
+    await h.land('d.png')
+    expect(readDraft(KEY)).toBe(`x\n/up/dev001/c.pdf\n[Image #${seqOf('d.png')}] `)
+  })
+  it('one drop of an image and a path at the end, the image landing first: the invisible trailing space is kept in the draft, and not in the sent text', async () => {
+    writeDraft(KEY, 'x')
+    const h = held('a.png', 'b.pdf')
+    startUploads(KEY, upload, [png('a.png'), pdf('b.pdf')], 1)
+    await h.land('a.png')
+    await h.land('b.pdf')
+    expect(readDraft(KEY)).toBe(`x [Image #${seqOf('a.png')}] \n/up/dev001/b.pdf\n`)
+    expect(sent(readDraft(KEY)!)).toBe('x [Image: source: /up/dev001/a.png]\n/up/dev001/b.pdf')
   })
 })
