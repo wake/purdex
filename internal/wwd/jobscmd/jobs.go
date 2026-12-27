@@ -34,7 +34,7 @@ const (
 type API interface {
 	Info(ctx context.Context) (wire.Info, error)
 	Pool(ctx context.Context) (wire.Pool, error)
-	Jobs(ctx context.Context, f client.JobsQuery) ([]wire.Job, error)
+	Jobs(ctx context.Context, f client.JobsQuery) (wire.JobsListResponse, error)
 	Job(ctx context.Context, id string) (wire.Job, error)
 	Log(ctx context.Context, id string) ([]byte, error)
 	Cancel(ctx context.Context, id string) error
@@ -228,8 +228,9 @@ func jobsLs(ctx context.Context, args []string, env Env) int {
 	}
 	limit := defaultLimit
 	if err == nil && flags["limit"] != "" {
-		if _, e := fmt.Sscanf(flags["limit"], "%d", &limit); e != nil || limit < 1 {
-			err = fmt.Errorf("--limit must be a positive number")
+		// ls asks wwd for one more than the limit, and wwd takes at most wire.MaxJobsLimit
+		if _, e := fmt.Sscanf(flags["limit"], "%d", &limit); e != nil || limit < 1 || limit >= wire.MaxJobsLimit {
+			err = fmt.Errorf("--limit must be a number from 1 to %d", wire.MaxJobsLimit-1)
 		}
 	}
 	q := client.JobsQuery{}
@@ -245,20 +246,29 @@ func jobsLs(ctx context.Context, args []string, env Env) int {
 	if flags["all"] == "" {
 		q.Session = env.Session
 	}
-	jobs, err := env.API.Jobs(ctx, q)
+	// One more than the limit, so "and more" is known. A wwd from before ?newest= ignores it and answers every job, as it always did:
+	// the cut below still gives the right list, unless that answer is over the client's cap (#4026, which only the new wwd fixes).
+	q.Newest = limit + 1
+	r, err := env.API.Jobs(ctx, q)
 	if err != nil {
 		return fail(env, "jobs", err)
 	}
+	jobs := r.Jobs
 	sort.SliceStable(jobs, func(i, j int) bool { return jobs[i].CreatedAt.After(jobs[j].CreatedAt) })
-	more := 0
-	if len(jobs) > limit {
-		more, jobs = len(jobs)-limit, jobs[:limit]
+	more := len(jobs) > limit
+	if more {
+		jobs = jobs[:limit]
 	}
+	// wwd left jobs out to keep its answer readable: a higher --limit would not bring them
+	const cut = "too big for one answer: narrow with --state, or pdx jobs show <id>"
 	if flags["json"] != "" {
 		writeJSON(env.Stdout, jobs)
+		if r.More && !more {
+			fmt.Fprintf(env.Stderr, "pdx jobs: there are more (%s)\n", cut)
+		}
 		return ExitOK
 	}
-	if len(jobs) == 0 {
+	if len(jobs) == 0 && !r.More {
 		fmt.Fprintln(env.Stdout, "no jobs")
 		return ExitOK
 	}
@@ -268,8 +278,10 @@ func jobsLs(ctx context.Context, args []string, env Env) int {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", testcmd.CleanLine(j.ID), testcmd.CleanLine(j.Task), j.State, j.Class, testcmd.CleanLine(hostOf(j)), age(env.now(), j.CreatedAt))
 	}
 	tw.Flush()
-	if more > 0 {
-		fmt.Fprintf(env.Stdout, "… and %d more (--limit)\n", more)
+	if more {
+		fmt.Fprintln(env.Stdout, "… and more (--limit)")
+	} else if r.More {
+		fmt.Fprintf(env.Stdout, "… and more (%s)\n", cut)
 	}
 	return ExitOK
 }

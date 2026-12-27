@@ -23,7 +23,8 @@ func TestJobReadsTakeARecordThatHasStartedAt(t *testing.T) {
 	mux.HandleFunc("GET /v1/jobs/j_run", func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(j) })
 	c := New(fakeWWD(t, mux))
 
-	jobs, err := c.Jobs(context.Background(), JobsQuery{})
+	got, err := c.Jobs(context.Background(), JobsQuery{})
+	jobs := got.Jobs
 	if err != nil || len(jobs) != 1 || jobs[0].StartedAt == nil || !jobs[0].StartedAt.Equal(at) {
 		t.Fatalf("Jobs: %+v %v", jobs, err)
 	}
