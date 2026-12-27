@@ -490,9 +490,9 @@ describe('MonacoWrapper', () => {
     it('leaves a mixed-eol buffer to the modelValue path', () => {
       modelControl.create = true
       const onChange = vi.fn()
-      const { rerender } = render(el('a\r\nb\n', onChange, 'crlf'))
+      const { rerender } = render(el('a\r\nb\nc\n', onChange, 'lf'))
       const model = models.get('m-reol') as FakeModel
-      rerender(el('a\nb\r\nc\n', onChange, 'lf'))
+      rerender(el('a\r\nb\nd\n', onChange, 'lf')) // disk form holds a CRLF, the model is LF
       expect(model.setValue).not.toHaveBeenCalled()
     })
 
