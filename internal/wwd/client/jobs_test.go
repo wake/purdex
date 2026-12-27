@@ -238,6 +238,10 @@ func TestJobsPage_SendsEveryFilterAndReturnsTheWholeAnswer(t *testing.T) {
 			t.Errorf("%s = %v, want %s", k, q[k], want)
 		}
 	}
+	// Newest is one of JobsQuery's filters: it is sent too, never dropped (wwd refuses it together with after or limit)
+	if _, err := New(fakeWWD(t, mux)).JobsPage(context.Background(), JobsPageQuery{JobsQuery: JobsQuery{Newest: 3}}); err != nil || len(q["newest"]) != 1 || q["newest"][0] != "3" {
+		t.Errorf("newest = %v err %v, want 3", q["newest"], err)
+	}
 	if _, err := New(fakeWWD(t, mux)).JobsPage(context.Background(), JobsPageQuery{After: "x"}); err == nil {
 		t.Error("a bad cursor was sent")
 	}

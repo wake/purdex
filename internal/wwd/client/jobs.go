@@ -100,7 +100,7 @@ func (c *Client) Submit(ctx context.Context, body any) (wire.JobSubmissionRespon
 type JobsQuery struct {
 	State   wire.JobState
 	Session string // the submitter's session
-	Newest  int    // above 0: only the newest Newest jobs, newest first (?newest=). Jobs only: JobsPage reads by cursor and does not send it
+	Newest  int    // above 0: only the newest Newest jobs, newest first (?newest=); wwd refuses it with a cursor or a limit
 }
 
 // Jobs is GET /v1/jobs: the whole answer, since More of a Newest read is part of it.
@@ -223,6 +223,9 @@ func (c *Client) JobsPage(ctx context.Context, f JobsPageQuery) (wire.JobsListRe
 	}
 	if f.Host != "" {
 		q.Set("host", f.Host)
+	}
+	if f.Newest > 0 {
+		q.Set("newest", strconv.Itoa(f.Newest))
 	}
 	if f.After != "" {
 		if !wire.ValidCursor(f.After) {
