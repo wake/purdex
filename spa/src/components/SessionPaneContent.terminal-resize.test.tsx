@@ -163,3 +163,20 @@ describe('the panel changes the tmux size once', () => {
     expect(rig.resize).not.toHaveBeenCalled()
   })
 })
+
+describe('switching away and back (the real TabContent unmounts the pane)', () => {
+  it('the files panel is still open, and the remounted terminal refits to the docked width and tells tmux', () => {
+    const view = render(<TabContent activeTab={sessionTab} allTabs={all} />)
+    frame()
+    openFiles()
+    view.rerender(<TabContent activeTab={dashTab} allTabs={all} />)
+    expect(screen.queryByTestId('session-terminal-layer')).toBeNull()
+    rig.fits = 0
+    rig.resize.mockClear()
+    view.rerender(<TabContent activeTab={sessionTab} allTabs={all} />)
+    frame()
+    expect(screen.getByTestId('session-right-panel')).toBeInTheDocument()
+    expect(rig.fits).toBeGreaterThanOrEqual(1)
+    expect(rig.resize).toHaveBeenLastCalledWith(Math.floor((1000 - panelWidth(1000, 'files')) / 10), 24)
+  })
+})
