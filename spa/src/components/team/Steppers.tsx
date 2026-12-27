@@ -1,8 +1,4 @@
-// spa/src/components/team/Steppers.tsx — the − N + steppers of the unattended panel and the team settings (journal v5 §3.9).
-//
-// QuotaStepper: one relay quota field of a chain (`self_left`, or a lead's `member_pool_left`). It shows the quota store's
-// value for (host, root, field) and writes through the one writer (relay-quota.ts / relay-quota-writer.ts), so every
-// stepper of one root — in either panel — shows the same number and a click on any of them writes the same thing.
+// spa/src/components/team/Steppers.tsx — the − N + steppers of the team settings (journal v5 §3.9).
 //
 // CapStepper: the team's member cap (`PUT /api/team/max-members`, moved from the unattended panel to the team settings).
 // − stops at max(1, members in use), + at 8 (9 against a host with team.max_members.v2); one request per team at a time (the buttons are disabled meanwhile); no
@@ -10,15 +6,11 @@
 import { useI18nStore } from '../../stores/useI18nStore'
 import { useHostStore } from '../../stores/useHostStore'
 import { useHostLookResolver } from '../../lib/host-look'
-import { shownValue, useRelayQuotaStore } from '../../lib/team/relay-quota'
-import { setQuota } from '../../lib/team/relay-quota-writer'
 import { setMaxMembers, teamKey, useMaxMembersStore } from '../../lib/team/max-members'
-import { maxMembersMax, MAX_MEMBERS_MIN, type RelayQuotaField, type SessionQuota } from '../../lib/team/types'
+import { maxMembersMax, MAX_MEMBERS_MIN } from '../../lib/team/types'
 import { useUnattendedStore } from '../../stores/useUnattendedStore'
 import type { TeamRoster } from '../../lib/team/roster'
 import { NumberField } from './NumberField'
-
-const QUOTA_MAX = 99
 
 const STEP_BTN = 'w-5 h-5 inline-flex items-center justify-center rounded text-text-secondary hover:text-text-primary hover:bg-surface-hover cursor-pointer disabled:opacity-30 disabled:pointer-events-none'
 
@@ -32,34 +24,8 @@ export function StepButton({ sign, label, disabled, reason, onClick, testId }: {
 }
 
 /**
- * `name` is the row's name (the writer's toasts, and the buttons' and the box's accessible names, with the host's after it when there is more than one host); `label` the text before the number. The two buttons read "Increase <label> quota (<name>)": two steppers of
- * one screen (the auto relay and the member pool, and every row or team beside them) must not both be called just 「增加」 to a screen reader or to voice control.
- */
-export function QuotaStepper({ hostId, row, name, field, label, labelClass = 'text-text-muted' }: { hostId: string; row: SessionQuota; name: string; field: RelayQuotaField; label: string; labelClass?: string }) {
-  const t = useI18nStore((s) => s.t)
-  // With more than one host the same row name can be on two of them, and the host heading above the rows is no part of a button's name: the subject says the host too.
-  const lookOf = useHostLookResolver()
-  const manyHosts = useHostStore((s) => s.hostOrder.length > 1)
-  const subject = manyHosts ? `${name} · ${lookOf(hostId).name || hostId}` : name
-  const value = useRelayQuotaStore((s) => shownValue(s, hostId, row.root_session_id, field, row[field]))
-  const write = (next: number) => setQuota({ hostId, sessionId: row.session_id, root: row.root_session_id, label: name }, field, next)
-  return (
-    <span className="inline-flex items-center gap-1" data-testid="quota-stepper" data-field={field}>
-      <span className={labelClass}>{label}</span>
-      <StepButton sign="−" label={t('unattended.quota.step_minus', { field: label, name: subject })} disabled={value <= 0} reason={t('unattended.quota.at_zero')} onClick={() => write(value - 1)} />
-      <NumberField
-        testId="quota-value" ariaLabel={t('unattended.quota.value_name', { field: label, name: subject })} value={value}
-        validate={(n) => (n > QUOTA_MAX ? t('unattended.field.range', { min: '0', max: String(QUOTA_MAX) }) : null)}
-        onCommit={write}
-      />
-      <StepButton sign="+" label={t('unattended.quota.step_plus', { field: label, name: subject })} disabled={value >= QUOTA_MAX} reason={t('unattended.quota.at_max', { n: String(QUOTA_MAX) })} onClick={() => write(value + 1)} />
-    </span>
-  )
-}
-
-/**
  * `team` must carry its cap and its usage (`hasCap`, team-settings.ts); `label` names the team (the toasts', and the buttons' and the box's accessible names, with the host's after it when there is more than one host); `labelText` is the text before the number (default 「上限」).
- * The buttons read "Decrease <labelText> (<label>)": two teams on one screen must not both have a 「調低上限」 for a screen reader or voice control (#3611, as #3607 did for QuotaStepper).
+ * The buttons read "Decrease <labelText> (<label>)": two teams on one screen must not both have a 「調低上限」 for a screen reader or voice control (#3611).
  */
 export function CapStepper({ hostId, team, label, labelText, labelClass = 'text-text-muted' }: { hostId: string; team: TeamRoster; label: string; labelText?: string; labelClass?: string }) {
   const t = useI18nStore((s) => s.t)

@@ -88,13 +88,13 @@ describe('the settings block on the panel', () => {
     expect(block()).toBeNull()
   })
 
-  it('none while the lead\'s host offers nothing to set (no cap capability, no relay quota)', () => {
+  it('none while the lead\'s host offers nothing to set (no cap capability, no roots); the relay quota alone is not something to set', () => {
     scene()
     mount()
     expect(screen.getByTestId('team-panel')).toBeInTheDocument()
     expect(block()).toBeNull()
-    act(() => useUnattendedStore.getState().setQuotaSupport(HOST, 'yes')) // the relay quota alone is something to set
-    expect(block()).not.toBeNull()
+    act(() => useUnattendedStore.getState().setQuotaSupport(HOST, 'yes'))
+    expect(block()).toBeNull()
   })
 
   it('moving from the lead\'s tab to a member\'s takes the block away, and back brings it', () => {

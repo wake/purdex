@@ -10,20 +10,11 @@
 // A host whose daemon sends `log` (`team.decision_log.v1`, name pool v2 spec §8) is shown by it instead (UnattendedLogSection: the latest 30 decisions of the team approvals and the
 // switch's own records, newest first across hosts); the list above stays for the hosts that do not, and names the hosts that could not be read or reached either way.
 //
-// Above that list (relay quota spec §3.5, plan RQ-A): 「接力額度」 (UnattendedQuotaSection: a stepper per session, for hosts
-// whose daemon lists `team.relay_quota.v1`) and 「額度用完，等你核准」 (UnattendedHeldSection, only when the daemon sent held
-// requests). The first page is read through the shared reader (unattended-reader.ts, journal v5 §3.9): it joins a read the
-// team settings already has out, seeds the quota store between its beginGet / endGet (events that arrive while the GET is
-// out are applied after it), and keeps the page's quota part as the host's last read, which these two sections draw from
-// (so a re-read made for either panel shows in both).
-//
 // Not tab-hosted: opened by a click of UnattendedButton's ▾ and gone when closed. The loaded pages are this
 // component's own state — closing drops them and every open fetches afresh (a stale list would hide what the daemon
 // approved in between). Which hosts to read is fixed at open (`hostIds`).
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { FloatingPanel } from './FloatingPanel'
-import { UnattendedQuotaSection, type QuotaHostData } from './UnattendedQuotaSection'
-import { UnattendedHeldSection, type HeldRow } from './UnattendedHeldSection'
 import { UnattendedLogSection } from './UnattendedLogSection'
 import { mergeLogs } from '../lib/team/unattended-log'
 import { useI18nStore } from '../stores/useI18nStore'
@@ -249,26 +240,10 @@ export function UnattendedPanel({ hostIds, unreachableIds = [], anchorRef, onClo
   // answered yet it is today's empty panel.
   const showList = logHosts.length === 0 || listHosts.length > 0
   const showNotes = showList || failed.length > 0 || unreachable.length > 0
-  const supportOf = useUnattendedStore((s) => s.byHost)
-  // The quota part is the host's LAST read (the store's), shown once this panel's own first read of it came back.
-  const reads = useRelayQuotaStore((s) => s.reads)
-  const readOf = (h: string) => (pages[h].failed === undefined ? reads[h] : undefined)
-  const quotaHosts: QuotaHostData[] = answered.filter((h) => supportOf[h]?.quotaSupport === 'yes')
-    .flatMap((hostId): QuotaHostData[] => {
-      // A host whose page read failed (or timed out) keeps its place in the quota part: its own last read, else 「讀不到額度」,
-      // never a silent gap (#2891).
-      const r = readOf(hostId) ?? (pages[hostId].failed !== undefined ? reads[hostId] ?? { ok: false as const, code: pages[hostId].failed! } : undefined)
-      if (r === undefined) return []
-      return !r.ok || r.quotasFailed ? [{ hostId, failed: true }] : r.quotas !== undefined ? [{ hostId, rows: r.quotas }] : []
-    })
-  const held: HeldRow[] = answered.flatMap((hostId) => { const r = readOf(hostId); return r?.ok ? (r.held ?? []).map((a) => ({ hostId, a })) : [] })
 
   return (
     <FloatingPanel title={t('unattended.panel.title')} anchorRef={anchorRef} onClose={onClose} width={PANEL_WIDTH} placement="below" testId="unattended-panel">
-      {/* Three blocks, a line between those that are there: 接力額度, 額度用完，等你核准, and the automatically approved list. */}
       <div aria-busy={busy} className="flex flex-col text-xs divide-y divide-border-subtle [&>*]:py-2 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">
-        <UnattendedQuotaSection hosts={quotaHosts} headings={quotaHosts.length > 1} />
-        <UnattendedHeldSection rows={held} />
         {logHosts.length > 0 && <UnattendedLogSection rows={logRows} multiHost={hosts.length + unreachable.length > 1} />}
         {showNotes && <section data-testid="unattended-approved-section" className="flex flex-col gap-2">
           {showList && <div data-testid="unattended-approved-title" className="font-medium text-text-primary">{t('unattended.approved.title')}</div>}
