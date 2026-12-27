@@ -12,11 +12,14 @@ import (
 	"github.com/wake/purdex/internal/team"
 )
 
-// unattendedClose is the Close of the daemon's own approve (U23): decided
-// by {kind unattended, label 無人值守模式}, no addr.
+// testApprover is who decides the closes below: the daemon no longer approves anything itself, so no close may name the
+// reserved unattended kind.
+var testApprover = team.Client{Kind: "app", Label: "Purdex.app"}
+
+// unattendedClose is a create-time approve with a Grant (once the daemon's own, U23); now an ordinary close by testApprover.
 func unattendedClose(at int64, g *team.Grant) Close {
-	by := team.UnattendedClient()
-	return Close{State: team.StateApproved, DecidedAt: at, DecidedBy: &by, Grant: g, Auto: true}
+	by := testApprover
+	return Close{State: team.StateApproved, DecidedAt: at, DecidedBy: &by, Grant: g}
 }
 
 // leadApproveIn is the create-time approve of lead request id from sid:
@@ -67,11 +70,11 @@ func assertInvisible(t *testing.T, s *Store, id, sid, opID string) {
 	}
 }
 
-// assertDecidedByUnattended fails unless a is approved at at by the daemon.
+// assertDecidedByUnattended fails unless a is approved at at by unattendedClose's decider.
 func assertDecidedByUnattended(t *testing.T, a team.Approval, at int64) {
 	t.Helper()
-	if a.State != team.StateApproved || a.DecidedAt != at || a.DecidedBy == nil || *a.DecidedBy != team.UnattendedClient() {
-		t.Fatalf("row = %s at %d by %+v, want approved at %d by %+v (no addr)", a.State, a.DecidedAt, a.DecidedBy, at, team.UnattendedClient())
+	if a.State != team.StateApproved || a.DecidedAt != at || a.DecidedBy == nil || *a.DecidedBy != testApprover {
+		t.Fatalf("row = %s at %d by %+v, want approved at %d by %+v", a.State, a.DecidedAt, a.DecidedBy, at, testApprover)
 	}
 }
 
@@ -362,7 +365,17 @@ func closedAt(t *testing.T, s *Store, id string, at int64, by team.Client, state
 	if _, _, _, err := s.Create(openApproval(id, "sid-"+id, at-100), "h-"+id); err != nil {
 		t.Fatal(err)
 	}
-	if _, won, err := s.CloseIfOpen(id, Close{State: state, DecidedAt: at, DecidedBy: &by, Auto: by.Kind == team.ClientKindUnattended}); err != nil || !won { // a test close naming the daemon stands for the daemon (RQ-0)
+	if by.Kind == team.ClientKindUnattended { // a row an older daemon wrote: the store no longer writes it, so plant it
+		b, err := json.Marshal(by)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec(`UPDATE approval_requests SET state = ?, decided_at = ?, decided_by_json = ? WHERE id = ?`, string(state), at, string(b), id); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if _, won, err := s.CloseIfOpen(id, Close{State: state, DecidedAt: at, DecidedBy: &by}); err != nil || !won {
 		t.Fatalf("close %s: won=%v err=%v", id, won, err)
 	}
 }
