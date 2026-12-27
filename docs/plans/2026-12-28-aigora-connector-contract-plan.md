@@ -107,7 +107,7 @@ codex 審查 `task-my6a1pa3-cnb9f0` 的十條已併入，對照表在最後。
 - 動手前：`rg -n 'resume_session_id' <nexen>/api` 確認只有建立請求收這個欄位（現況只有 `api/handlers.go:50`）；`rg -n 'Delegate\(' internal/module/nex` 確認 Purdex 自己的切換不走這條 HTTP 路由，不會被檢查兩次。
 - `internal/module/nex/module.go`：註冊 `POST RoutePrefix+"/v1/executions"`，先經包裝再交給原本的 handler。
 - 包裝：
-  1. `io.ReadAll(io.LimitReader(r.Body, max+1))`，`max` 是 Nexen 建立請求的上限（從 engine 的 capabilities 取 `max_request_bytes`，取不到就不檢查、原樣往下交）。
+  1. `io.ReadAll(io.LimitReader(r.Body, max+1))`，`max` 是模組裡的常數 `createBodyMax = 32 << 20`（engine 的建立請求上限只經 capabilities `send.max_request_bytes` 對外、沒有可 import 的符號），由一條經 fixture 打真 engine `GET /v1/capabilities` 的測試釘住兩者相等。
   2. 讀到超過 `max`：`r.Body` 換成「已讀的＋還沒讀的」（`io.MultiReader`），其餘不動，往下交。
   3. 否則 `r.Body` 換成讀到的那一段（位元組相同，`ContentLength` 不必改）。用 `json.Unmarshal` 解整段到只有 `resume_session_id` 一欄的結構：解不開（含物件後面有多餘的字、不是物件）→ 往下交；欄位是空的 → 往下交。
   4. 有值 → `checkOwners(ctx, sid, "", "")`：回錯就照現有 `handoffError` 的寫法回應，不往下交；沒事往下交。
