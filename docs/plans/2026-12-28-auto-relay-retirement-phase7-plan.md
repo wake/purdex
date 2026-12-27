@@ -21,7 +21,7 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 
 | # | 決定 | 理由 |
 |---|---|---|
-| D1 | **拆 11 張**：7-0、7-1a、7-1b、7-2a、7-2b、7-3a、7-3b、7b-0a、7b-0b、7b-1a、7b-1b。每張 ≤ 20 檔，整檔刪除也算一檔，估計都留了至少兩檔的餘裕 | 盤點：第 7 期正式檔約 25 個、測試檔約 35 個；7b 正式檔約 10 個、以「沒有 token 的 `begin`」為入口的測試檔約 30 個 |
+| D1 | **拆 12 張**（原本 11 張；7-2b 實數 28 檔，12-28 拆成 7-2b-1、7-2b-2）：7-0、7-1a、7-1b、7-2a、7-2b-1、7-2b-2、7-3a、7-3b、7b-0a、7b-0b、7b-1a、7b-1b。每張 ≤ 20 檔，整檔刪除也算一檔，估計都留了至少兩檔的餘裕 | 盤點：第 7 期正式檔約 25 個、測試檔約 35 個；7b 正式檔約 10 個、以「沒有 token 的 `begin`」為入口的測試檔約 30 個 |
 | D2 | **能力名一分為二**。7-0 新增 `team.session_roots.v1`，只表示「`GET /api/team/unattended` 會列出每個 session 的 root」；SPA 把能力轉成旗標的那一處（`unattended-support.ts:46`，`quotaSupport`；`root-cache.ts:135` 的 `rootsSupported()` 只讀這個旗標）改成新舊名任一個有就算支援。7-1a 拿掉 `team.relay_quota.v1` 的宣告。**7-0 要先單獨出一版（排進 816），7-1a 至少晚一版才能出** | `team.relay_quota.v1` 現在同時管 iOS 的額度區塊（`QuotaCenter.swift:53,129,159`）與 SPA task groups 的 root（`root-cache.ts:132`、`session-roots-lifecycle.ts`、`useUnattendedStore.ts:16`）。直接拿掉，SPA 的 root 會消失；不拿掉，iOS 會一直顯示一個改了沒作用、之後還會打到 404 的區塊。舊 App 的 SPA 只認舊名字，所以兩步之間要隔一版。spec §2.3、§4.3 原本寫「能力名不改」，這是 layla 12-28 的裁定，**spec 在這份 plan 的同一個 PR 改寫**（§2.3、§4.3），改成本條的兩步做法 |
 | D3 | `TeamView.lead_relay_quota`、`Member.relay_quota`、`RosterSession.relay_quota` 三個欄位全刪，`pdx team` 表頭那一行也拿掉 | SPA 與 mod 的正式碼不讀這三個欄位；iOS 不讀 `lead_relay_quota`，roster 的 `relay_quota` 用 `decodeIfPresent`（`Quota.swift:162`），少了不會壞 |
 | D4 | `cmd/pdx/relay_member_cmd.go` 的 `awaitingApprovalLine`（`:85`）、`--wait` 逾時時仍在等待核准的 exit 11 分支（`:121-123`）、`relayStateNote` 的等待核准（`:195`）都拿掉。`pdx-team` 技能文件（`cmd/pdx/plugin/purdex/skills/pdx-team/SKILL.md:42`）的「10 denied, 11 timed out」跟著改 | 7-1a 之後 member 的 op 不會停在 `awaiting_approval`；舊 DB 留下的，開機清理會取消（D9）。技能文件屬於 mod，集中在 7-3b 這一張改，那一版部署要跑 `pdx setup` |
@@ -49,7 +49,8 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 | 7-1a | 刪 member 池的 gate；拿掉 `team.relay_quota.v1` 的宣告 | 5 | 10 | ≈15 | −450 | 否 | 7-0 出版後的下一版 |
 | 7-1b | 刪 `member_relay` 的核准、重查、sweeper 與守門；搬 `requested` 重送 | 9 | 6 | ≈15 | −700 | 否 | 7-1a 之後 |
 | 7-2a | 刪無人值守對接力的自動核准 | 7 | 11 | 19 | −900 | 否 | 7-1b 之後 |
-| 7-2b | 刪自己額度的扣減、held、規則讀取；刪 `disablePauseEntry`、`quotaWorld`；刪 `Close.Auto`、`daemonClose`（從 7-2a 搬來） | 6 | 12 | ≈19 | −700 | 否 | 7-2a 之後 |
+| 7-2b-1 | 刪自己額度的扣減與 held；刪 `Close.Auto`、`daemonClose`（從 7-2a 搬來） | 8 | 7 | 15 | −300 | 否 | 7-2a 之後 |
+| 7-2b-2 | 刪額度規則的讀取；刪 `disablePauseEntry`、`quotaWorld`、`rq1b_test.go` | 3 | 12 | ≈15 | −400 | 否 | 7-2b-1 之後 |
 | 7-3a | 刪額度的 PUT、事件、儲存與三個數字欄位；root 只讀 `session_lineage`；刪 `relay_quotas` 建表與遷移 | 9 | 6 | ≈15 | −600 | 否 | 7-2b 之後 |
 | 7-3b | 刪 hostconfig `relay_quota`、CLI 的額度與等待核准文字、手機白名單；改技能文件 | 8 | 8 | ≈16 | −400 | **是**（`SKILL.md`） | 7-3a 之後 |
 | 7b-0a | 測試入口換成 person 路徑（前半） | 0 | ≤18 | ≤18 | ±600 | 否 | 7-3b 之後 |
@@ -134,7 +135,15 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 - **新測試（先紅）**：無人值守開著、DB 存的規則開著時，一張 open 的 `self_relay` 卡（含帶重問標記的）經過開機、tick、切換開關，三條路都沒被核准。原本以為基底上不會紅；實際上基底會核准它（自動核准不看額度規則），所以是真的先紅。
 - **實作時多做的**（7-2a 實作）：`rq1b_test.go` 只刪依賴自動核准的測試，整檔刪仍在 7-2b；另外刪 `TestBoot_AnExpiredLeaseIsExtendedBeforeTheUnattendedSweepLooksAtIt`（它守的是租約寬限排在自動核准之前）、`TestReuse_UnattendedBeginCarriesTheFile`、`TestManualUnattended_ASoloSessionIsStillApprovedAtBegin`；`approval_events_push_test.go` 那條不刪，改名成 `…APersonsLeadApprovedAtCreatePushesNothing`，因為它也守著 person 的 lead 在建立時直接核准不推播。
 
-### 7-2b 刪自己額度的扣減、held 與規則讀取
+### 7-2b 刪自己額度的扣減、held 與規則讀取（拆成 7-2b-1、7-2b-2）
+
+7-2b 照下列清單加上所有引用者實數是 28 檔，拆成兩張，各自都能編譯。唯一的相依是 `withQuotaRule` 會呼叫 `quotaRuleOn`，所以 `withQuotaRule` 在第一張刪。
+
+- **7-2b-1（扣減與 held）**：`Close.Auto`、`SpendQuota`、`SpentOut`、`decidedByOf` 的 `Auto` 分支、`daemonClose`、`withQuotaRule`、`spendSelfQuotaIn`、`team_store.go` 的扣減與 `ErrManualMemberNeedsPerson`、`markSpent`、`takeSpent`、`announceSpend`、`spent`；`holdForQuota`、`unhold`、`fillHeld`、`heldMu`、`heldQuota`、wire 的 `Held`、`relay_begin.go` 的 `exhausted`。`rq1b_test.go` 只刪驗扣減與 held 的測試。新測試放在 `relay_person_test.go`。
+- **7-2b-2（規則讀取）**：`quotaRuleOn`、`quotaRule`、`quotaRuleErr`、`qrule`、`ErrQuotaExhausted`、`module.go` 對 `hostconfig.RelayQuotaKey` 的讀取、`quotaWorld`、`disablePauseEntry`，`rq1b_test.go` 整檔刪（`fakeQuotaRule`、`setQuota`、`selfLeft` 先搬走；`rowState` 在 `remote_kill_test.go`，不必搬）。
+- 下面點名的 `relay_timeouts_test.go`、`relay_ask_accept_test.go`、`remote_members_test.go` 實際沒有引用被刪的符號，兩張都不改。
+
+下面是原本的整張清單，保留給兩張對照：
 
 - **正式碼**：
   - `quota.go`：刪 `ErrQuotaExhausted`、`spendSelfQuotaIn`、`quotaRuleOn`、`withQuotaRule`、`holdForQuota`、`unhold`、`fillHeld`、`markSpent`、`takeSpent`、`announceSpend`。

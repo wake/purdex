@@ -80,10 +80,6 @@ type UnattendedView struct {
 	// null when the quotas could not be read (the page above stays valid); [] when they were read and the host has no
 	// live session; never absent. A client keeps what it had on null and replaces it on [].
 	Quotas []SessionQuota `json:"quotas"`
-	// Held is the open self_relay requests the daemon could not approve because their chain's quota is 0 (the rule is on):
-	// they wait for a person, or for the quota to be raised (approved within one tick). Independent of the approved page
-	// above. null when it could not be read, [] when read and none; never absent.
-	Held []Approval `json:"held"`
 	// Log is the latest 30 decisions and switch changes, newest first (decision_log.go); never null (MarshalJSON). The old
 	// Approved page above stays for an App that does not know team.decision_log.v1.
 	Log []UnattendedLogEntry `json:"log"`

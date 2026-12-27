@@ -57,7 +57,7 @@ func TestWireUnattended_JSONShapes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(zero) != `{"on":false,"since":0,"changed_at":0,"approved":[],"truncated":false,"quotas":null,"held":null,"log":[]}` {
+	if string(zero) != `{"on":false,"since":0,"changed_at":0,"approved":[],"truncated":false,"quotas":null,"log":[]}` {
 		t.Fatalf("zero view = %s", zero)
 	}
 	if empty, _ := json.Marshal(UnattendedView{Approved: []Approval{}}); string(empty) != string(zero) {
@@ -75,7 +75,7 @@ func TestWireUnattended_JSONShapes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"approved", "changed_at", "changed_by", "held", "list_failed", "log", "next_before", "on", "quotas", "refused", "since", "truncated"}
+	want := []string{"approved", "changed_at", "changed_by", "list_failed", "log", "next_before", "on", "quotas", "refused", "since", "truncated"}
 	if got := jsonKeys(t, raw); !reflect.DeepEqual(got, want) {
 		t.Fatalf("keys = %v, want %v (state flattened)", got, want)
 	}

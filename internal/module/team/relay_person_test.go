@@ -112,6 +112,26 @@ func TestPersonRelay_UnattendedWithNoQuotaStillApprovedAndSpendsNothing(t *testi
 	}
 }
 
+// Mutation gate: make closeSelfRelayApprovedIn spend a unit of relay_quotas unconditionally -> the 0 row refuses the approve (red).
+// The stored row is a leftover of the retired quota rule (SQL, not a helper): a manual /relay neither reads nor writes it.
+func TestPersonRelay_AStoredZeroQuotaRowIsUntouchedByAManualRelay(t *testing.T) {
+	f := newFixture(t)
+	f.unatt.set(true)
+	if _, err := f.m.store.db.Exec(`INSERT INTO relay_quotas (root_session_id, self_left, member_pool_left, updated_at, updated_by, rev)
+		VALUES ('sid-1', 0, 0, 7, 'app', 3)`); err != nil {
+		t.Fatal(err)
+	}
+	f.approvedByPerson(f.personOpened("sid-1")) // personOpened insists on 201
+	var left, pool int
+	var at, rev int64
+	if err := f.m.store.db.QueryRow(`SELECT self_left, member_pool_left, updated_at, rev FROM relay_quotas WHERE root_session_id = 'sid-1'`).Scan(&left, &pool, &at, &rev); err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 || pool != 0 || at != 7 || rev != 3 {
+		t.Fatalf("row = %d %d %d %d, want 0 0 7 3 untouched", left, pool, at, rev)
+	}
+}
+
 // Mutation gate: apply the switch refusals to a person begin → 409 self_relay_off / self_relay_paused (red).
 func TestPersonRelay_TheSwitchesDoNotApply(t *testing.T) {
 	for _, sw := range everySwitch {

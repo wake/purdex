@@ -37,9 +37,6 @@ func (m *Module) approve(a team.Approval, c Close) (after team.Approval, won, me
 	case team.KindSelfRelay:
 		after, won, err = m.closeWith(a.ID, func() (row team.Approval, won bool, err error) {
 			row, won, memberCancelled, err = m.store.CloseSelfRelayApproved(a.ID, c, a.Origin.SessionID)
-			if err == nil && won && c.SpentOut != nil && *c.SpentOut {
-				m.markSpent(a.ID) // before closeWith announces the close
-			}
 			return row, won, err
 		})
 	case team.KindMemberRelay:
@@ -108,9 +105,6 @@ func teamNote(a team.Approval) string {
 // which rosterChanged's hash gate makes free.
 func (m *Module) afterApproved(a team.Approval) {
 	m.rosterChanged()
-	if a.Kind == team.KindSelfRelay && m.takeSpent(a.ID) {
-		m.announceSpend(a.Origin.SessionID) // the approval's own transaction spent a unit: announce the chain's new numbers
-	}
 	if a.Kind == team.KindAdopt {
 		m.kickNotices() // the adopted member is owed its notice
 		if m.noticeKick != nil {
@@ -134,13 +128,6 @@ func (m *Module) unattendedOn() bool {
 	}
 	m.unattendedErr = ""
 	return st.On
-}
-
-// daemonClose is the Close of an approval the daemon makes itself (U23):
-// decided by {kind unattended, label 無人值守模式}, no addr. Only tests use it now; 7-2b deletes it together with Close.Auto.
-func daemonClose(at int64, g *team.Grant) Close {
-	by := team.UnattendedClient()
-	return Close{State: team.StateApproved, DecidedAt: at, DecidedBy: &by, Grant: g, Auto: true}
 }
 
 // createApprovedLead is handleCreate's write while the switch is on (PU-1b2

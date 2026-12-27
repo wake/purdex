@@ -203,7 +203,6 @@ func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
 		m.beginPerson(w, op, row, hash, req.PersonToken)
 		return
 	}
-	exhausted := false // the chain has no quota left: the request opens for a person below and is listed as held at once
 	if err := m.store.CreateRelayOp(op); err != nil {
 		// The table's one-open-op index caught a creator the check above
 		// did not see (PR P5a-1a codex R1): the same 409, not a 500.
@@ -224,9 +223,6 @@ func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
 		m.logf("[team] relay begin %s: approval row: inserted=%v err=%v", req.SessionID, inserted, err)
 		m.writeErr(w, http.StatusInternalServerError, errStorage, "team.db failed; see the daemon log", nil)
 		return
-	}
-	if exhausted {
-		m.holdForQuota(stored.ID) // only now that the row exists; the sweeps keep it quiet and approve it once the quota is raised
 	}
 	m.logf("[team] relay op %s opened: self, origin=%s (%s) used=%.0f%% request=%s", opID, origin.Ref, origin.SessionID, req.UsedPercentage, reqID)
 	m.broadcast("opened", &stored)

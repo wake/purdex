@@ -299,26 +299,15 @@ func (s *Store) closeSelfRelayApprovedIn(tx *sql.Tx, id string, c Close, session
 	if err == nil {
 		err = reuseStillFreshIn(tx, id, sessionID) // a reuse card whose fresh half went stale is not approved (RT-3a1)
 	}
-	var member, cancel bool
+	var cancel bool
 	if err == nil {
-		member, cancel, err = selfRelayMemberIn(tx, id, sessionID)
-	}
-	if err == nil && member && !cancel && c.Auto {
-		// A person's manual relay of a member (MR-1, D2): the daemon never approves it, whatever the unattended mode.
-		err = ErrManualMemberNeedsPerson
+		_, cancel, err = selfRelayMemberIn(tx, id, sessionID)
 	}
 	if cancel {
 		c = Close{State: team.StateCancelled, DecidedAt: c.DecidedAt, UnexpiredAt: c.UnexpiredAt}
 	}
 	if err == nil {
 		n, err = closeRowIn(tx, id, c, "", 0)
-	}
-	// The relay-quota rule (#2062): only a close the daemon makes itself (Auto), of a row that is really approved
-	// (not the member's cancel above), and only when the module asked for it, spends — in this transaction.
-	if err == nil && !member && n == 1 && c.Auto && c.SpendQuota {
-		if err = spendSelfQuotaIn(tx, sessionID, c.DecidedAt); err == nil && c.SpentOut != nil {
-			*c.SpentOut = true
-		}
 	}
 	if err == nil && cancel && n == 1 && s.beforeMemberCancelOp != nil {
 		err = s.beforeMemberCancelOp()
@@ -362,10 +351,6 @@ func reuseStillFreshIn(tx *sql.Tx, rowID, sessionID string) error {
 		return err
 	}
 }
-
-// ErrManualMemberNeedsPerson is returned when the daemon itself (unattended mode) would approve a member's manual
-// self relay: that one always waits for a person's click (MR-1, D2), so nothing was written.
-var ErrManualMemberNeedsPerson = errors.New("a member's manual relay is approved by a person, never automatically")
 
 // selfRelayMemberIn says whether sessionID is a live member and whether the row's approve cancels for that (U13). A
 // member is cancelled unless the ROW's payload says manual (read from the row, never from a caller): a person's relay of
