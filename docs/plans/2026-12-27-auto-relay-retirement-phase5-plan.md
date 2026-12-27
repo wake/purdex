@@ -22,7 +22,7 @@ spec：`docs/specs/2026-12-27-auto-relay-retirement-spec.md`
 
 1. `begin` 不再認得閒置與半接力：請求裡的 `reason`、`idle_minutes`、`half` 不讀、不驗、不存；沒有 5 分鐘的卡；沒有「daemon 自己核准的半接力」。
 2. `hello` 的回應拿掉 `idle_minutes`、`idle_threshold`（spec §4.1 指定在本期拿掉）。
-3. `report` 拿掉 `resumed` 的特例（閒置的申請被新 prompt 打斷時用的）。
+3. `report` 的 `resumed`（閒置的申請被新 prompt 打斷時用的）不再有任何 op 收：「這是閒置的申請就放行」那一段刪掉，拒絕的部分原樣留著（L8）。
 4. 「半接力寫完時把還開著的閒置卡關成 `close_reason: half`」的三行。
 5. 無人值守巡檢裡「閒置卡不核准、讓它逾時」的分支。
 6. 對應的常數、payload 欄位與測試。
@@ -37,6 +37,7 @@ spec：`docs/specs/2026-12-27-auto-relay-retirement-spec.md`
 | L4 | 請求型別 `RelayBeginRequest` 的 `Reason`／`IdleMinutes`／`Half` 三個欄位、CLI 的 `--reason`／`--idle-minutes`／`--half`、常數 `RelayBeginReasonIdle`／`RelayReasonResumed` | 10（CLI 收尾） | 跑很久的對話還在用舊 mod，它呼叫的是新的 `pdx`；旗標不認得會變成舊 mod 沒看過的錯誤（spec §4.1）。daemon 這一側本期就不再讀它們 |
 | L5 | payload 的 `SelfRelayPayload.Reason` 欄位 | 6a | `pause_unanswered.go:22`（`isFinalCard`）還在讀舊列的這個欄位。本期起不再寫入 |
 | L6 | 推播的閒置文案（`internal/push/content.go:146-159,207-221`） | 6b | 它自己解 JSON、不引用本期刪的符號；6b 本來就要動推播 |
+| L8 | `report cancelled --error resumed` 對現有 op 的拒絕（400 `bad_transition`，帶著 op）與「`resumed` 只能配 `cancelled`」的 400 | 10（跟 CLI 的 `resumed` 一起） | codex 審 plan 時指出：整段刪掉的話，手動 `/relay` 與 lead 命令的 op 收到 `resumed` 會從「拒絕」變成「取消」，違反 spec §2.1「行為不變」。所以只刪放行閒置申請的那一支 |
 | L7 | `RelayModeHalf` 常數、`ReportRelay(written)` 對 `mode = half` 的收尾（`relay_store_report.go:319`）、`reusableHalf` 認 `half`（`relay_fresh.go:112`）、`isReuseOf`（`retention.go:238`） | 不刪 | 舊資料要讀得出來（spec §5）。兩台主機 12-27 查過：mlab 有 20 筆 `mode = half`、全是 `cancelled`；air26 0 筆；兩台 `relay_fresh_half` 都是 0 列、開著的 `self_relay`／`member_relay` 卡都是 0 |
 
 ## 2 逐項刪除清單
@@ -51,19 +52,19 @@ spec：`docs/specs/2026-12-27-auto-relay-retirement-spec.md`
 | | `:280-286` | 刪半接力分支與上方註解 |
 | | `:405-406` | `sameBeginPayload` 拿掉 `sp.Reason == req.Reason`、`sp.IdleMinutes == req.IdleMinutes`、`sp.Half == req.Half` |
 | `internal/module/team/relay_handler.go` | `:151` | 刪 `IdleMinutes: …, IdleThreshold: …` 那一行 |
-| `internal/module/team/relay_report.go` | `:61-71` | 刪 `resumed` 區塊 |
-| | `:172-203` | 刪 `refuseResumedUnlessIdle` 與它的註解；`encoding/json` 的 import 跟著拿掉（只剩這裡在用） |
+| `internal/module/team/relay_report.go` | `:61-71` | 區塊留著，註解改成現況；呼叫改成 `m.refuseResumed(w, id)` |
+| | `:172-203` | `refuseResumedUnlessIdle` 改名 `refuseResumed`，拿掉「讀核准列、`sp.Reason` 是 idle 就放行」那一段（`:187-198`）：op 讀不到回 500、沒有這個 op 回 true（store 會答 404）、其餘一律回原本那個 400 `bad_transition`。`encoding/json` 的 import 跟著拿掉（只剩這裡在用） |
 | | `:299-301` | 刪 `if op.Reason == team.RelayReasonHalf { c.Reason = … }` 三行 |
 | `internal/module/team/unattended.go` | `:400-409` | 刪 `isIdleCard(a) && …` 分支 |
 | `internal/team/wire_relay.go` | `:76-77`、`:80-81`、`:323-324` | 刪常數 `RelayIdleMinutes`、`RelayIdleThresholdPct`、`SelfRelayIdleDeadlineS`、`MinHalfModVersion` 與它們的註解 |
 | | `:121-123`、`:133-137` | `SelfRelayPayload`：刪 `IdleMinutes`、`Half`、`HalfOnTimeout`；`Reason` 留著，註解改成「只有舊列有；`isFinalCard` 讀到暫停刪掉為止」；`ReuseOp` 的註解跟著改 |
 | | `:187-190` | `RelayHelloResponse`：刪 `IdleMinutes`、`IdleThreshold` 與註解 |
 | | `:224-226` 與 `Half` 欄位 | `RelayBeginRequest`：欄位不動，註解改成「舊 mod 會送，daemon 不讀；旗標在 CLI 收尾時拿掉」 |
-| | `:55-56` | `RelayBeginReasonIdle`、`RelayReasonResumed` 留著，註解改成「只剩 CLI 與舊列在用」 |
+| | `:55-56` | `RelayBeginReasonIdle`、`RelayReasonResumed` 留著，註解改成現況（前者只剩 CLI 與舊列；後者沒有 op 會收，daemon 一律拒絕） |
 | `internal/module/team/store.go` | `:600-602` | `Close.Reason` 的註解拿掉 `half` 那半句（只改註解）。`:107` 的註解若指向已不存在的函式，順手更正 |
 | `internal/core/info_handler.go` | `:69` | `relay.half.v1` 的註解改成現況：交接檔的重用（`relay_ops.mode`、`begin --reuse`、`POST`／`GET /api/relay/fresh`、`relay.fresh` 事件、roster 的 `fresh_handoff`、hello 的 `fresh_half`）；能力名不動 |
 
-不加任何新邏輯。`resumed` 之後就是 `cancelled` 的一個普通原因字串（`cancelled` 本來就接受任意原因，所以沒有放寬任何東西）。
+不加任何新邏輯。`resumed` 對保留下來的 op 回應不變（L8）。
 
 ## 3 留下且不得改到
 
@@ -80,7 +81,7 @@ spec：`docs/specs/2026-12-27-auto-relay-retirement-spec.md`
 |---|---|---|
 | 舊 mod 重新 hello | 回應沒有 `idle_minutes`，舊 mod 不啟動閒置計時器（`git show 9531394ab:cmd/pdx/plugin/purdex/hooks/register.js` 的 `:273-278`、`:1597`） | §5.3 N1 |
 | 舊 mod 沒有重新 hello、計時器到期，送 `begin --reason idle --idle-minutes 40`（或加 `--half`） | 409 `self_relay_off`，跟今天一樣（今天是驗證通過後才回 409；之後是不驗證直接回 409） | §5.3 N1 |
-| 舊 mod 送 `report cancelled --error resumed` | 只有它手上有一張閒置的申請時才會送，而那張申請開不出來。真的送來就是一次普通的取消 | 不另外測 |
+| 舊 mod 送 `report cancelled --error resumed` | 只有它手上有一張閒置的申請時才會送，而那張申請開不出來。真的送來，跟今天對非閒置 op 的回應一樣：400 `bad_transition`，op 不動 | §5.3 N3 |
 | 新 mod | 不讀 `hello` 的這兩個欄位（`register.js:210-217`） | 不必測 |
 | App | 沒有讀到本期拿掉的任何回應欄位。舊卡的 payload 是原樣的 JSON（`internal/team/wire.go:184` 的 `json.RawMessage`），`reason`、`idle_minutes`、`half_on_timeout` 照舊送到 App，由第 8 期處理 | 不必測 |
 | 部署當下有進行中的半接力 | 不會有：部署閘門要求 `relays_active = 0`，而且兩台都沒有未結束的 `mode = half`（L7） | 部署閘門 |
@@ -120,6 +121,7 @@ spec：`docs/specs/2026-12-27-auto-relay-retirement-spec.md`
 | # | 檔 | 內容 | 在現在的程式上 |
 |---|---|---|---|
 | N1 | `relay_retired_hostconfig_test.go`（真的 hostconfig 接上 team 模組） | (a) hello 的原始回應裡沒有 `idle_minutes`、`idle_threshold` 這兩個 key；`threshold`、`min_growth` 還在。(b) 沒有 person token 的 begin 帶 `reason: idle, idle_minutes: 40`，以及再加 `half: true`，都回 409 `self_relay_off` | (a) 紅；(b) 綠（前後都要過） |
+| N3 | `relay_report_test.go` | `TestRelayReport_ResumedIsRefusedForEveryOp`（取代被刪的 `TestRelayReport_ResumedOnlyForIdleOps` 與 `TestRelayReport_ResumedIsOnlyACancelledReason` 裡跟保留路徑有關的斷言）：(a) 手動 `/relay` 開出的 `claimed` op 收到 `cancelled --error resumed` → 400 `bad_transition`、回應帶著 op、op 仍是 `claimed`；(b) lead 命令開出的 member op 同樣；(c) 不存在的 op → 404；(d) `failed --error resumed` → 400 | 全綠（前後都要過） |
 | N2 | `relay_half_test.go`（假的開關，全開） | `TestBegin_AnOlderModsIdleAndHalfAreIgnored`：begin 帶 `reason: idle, idle_minutes: 40, half: true` → 201，op 是 `awaiting_approval`、`mode` 空、列是開著的卡、期限是 600 秒，列的原始 payload 裡沒有 `"reason"`、`"idle_minutes"`、`"half"`、`"half_on_timeout"`，`relay_fresh_half` 沒有列。第二段：無人值守開著、mod 協定 8、begin 帶 `reason: idle` → 走普通的自動核准，`mode` 空 | 紅（今天是 `claimed`、`mode = half`） |
 
 ### 5.4 前後都要過的測試（不改）
@@ -157,12 +159,13 @@ rg -n 'RelayBeginReasonIdle|RelayReasonResumed|\.IdleMinutes|\.Half\b' internal/
 
 ## 8 Mutation
 
-N1(a) 與 N2 先在現在的程式上紅過，就是「把舊程式放回去會被抓到」的證據，不另外做。另外兩條針對改寫過的 `halfOp`，證明新的種法真的走到 `mode = half` 的程式：
+N1(a) 與 N2 先在現在的程式上紅過，就是「把舊程式放回去會被抓到」的證據，不另外做。M1、M2 針對改寫過的 `halfOp`，證明新的種法真的走到 `mode = half` 的程式；M3 針對 N3（它在刪除前後都是綠的，要靠 mutation 證明它有在驗）：
 
 | # | 改壞的地方 | 應該變紅 |
 |---|---|---|
 | M1 | `relay_store_report.go:319` 的收尾條件拿掉 `RelayModeHalf` | `TestWritten_ClosesAHalfAndKeepsItsFile` |
 | M2 | `relay_fresh.go:112` 的 `reusableHalf` 不認 `RelayModeHalf` | `TestReuse_ValidCarriesTheFileAndTheRowGoesAtTheClaim` |
+| M3 | `refuseResumed` 一律回 true | N3 的 (a)、(b) |
 
 一次一條、做完還原、前後 `git status --short` 都是空的；每條只跑 `pdx test go-pkg --json -- ./internal/module/team/`。
 
@@ -173,7 +176,7 @@ N1(a) 與 N2 先在現在的程式上紅過，就是「把舊程式放回去會�
 - `pdx test lint --json`（`go vet ./...` 會把整個 repo 編譯一次）
 - 不跑 `-race`：沒有動到鎖或 goroutine。不跑 `go test ./...`。
 
-一張 PR，18 檔：程式 8（刪 1、改 7）、測試 8（刪 2、改 6）、文件 2（本計畫、spec §6 的兩列）。程式約刪 175 行；測試約刪 640 行、加 80 行。超過 800 行，按 spec §6 以 ≤20 檔成立。實作中若發現還有檔要動而會超過 20 檔，先停下來回報 lead，不要自己擴大。
+一張 PR，19 檔：程式 8（刪 1、改 7）、測試 9（刪 2、改 7，多了 `relay_report_test.go`）、文件 2（本計畫、spec §6 的兩列）。程式約刪 175 行；測試約刪 640 行、加 80 行。超過 800 行，按 spec §6 以 ≤20 檔成立。實作中若發現還有檔要動而會超過 20 檔，先停下來回報 lead，不要自己擴大。
 
 ## 10 Task 切分
 
@@ -183,11 +186,15 @@ N1(a) 與 N2 先在現在的程式上紅過，就是「把舊程式放回去會�
 |---|---|
 | T0 | 文件：本計畫、spec §6 改第 5 期那一列並加 7b（lead 已寫好，照 commit） |
 | T1 | 改寫 `halfOp`（5.2.1）。程式不動。套件全綠 |
-| T2 | 加 N1、N2。確認 N1(a) 與 N2 紅、N1(b) 綠，把紅的輸出留在 commit 訊息或回報裡 |
+| T2 | 加 N1、N2、N3。確認 N1(a) 與 N2 紅、N1(b) 與 N3 綠，把紅的輸出留在回報裡 |
 | T3 | 照 §2 刪程式，照 §5.1、§5.2 刪與改測試。N1、N2 轉綠，§5.4 全綠，§7 三條 grep 符合 |
-| T4 | §8 的 M1、M2（不留 commit）；跑 §9 三條指令，回報 job id 與 tree |
+| T4 | §8 的 M1、M2、M3（不留 commit）；跑 §9 三條指令，回報 job id 與 tree |
 
-## 11 未核對與已知限制
+## 11 codex 審閱（`task-my5lqomk-9hgnbu`，帶 spec）
+
+八個檢查點七個無問題：刪除清單與檔數完整、舊 mod 的閒置 begin 在釘死的環境確實仍回 409、`close_reason: half` 那三行在保留路徑上不可達、`halfOp` 的新種法不會讓保留的測試失效、分期切法不會讓留下的程式讀到已刪的欄位、N2 的斷言成立、SPA／mod／CLI 沒有漏掉的讀者。一條 important（信心 0.99）：`resumed` 整段刪掉會放寬保留路徑 → 已改成 L8、N3、M3。
+
+## 12 未核對與已知限制
 
 - `internal/team/relay_prompts.go:30` 的註解提到 why 有 `idle`、`threshold`；交接 prompt 的範本與編輯器 spec 說要留，文字留到第 11 期一起掃。
 - `relay_fresh.go`、`relay_store_report.go` 幾處註解還寫著「idle half」。行為沒有錯（舊列就是這樣來的），本期不改，以免多動檔案。
