@@ -163,4 +163,10 @@ describe('the changes button', () => {
     render(<SessionStatusRow sessionCode={CODE} ctx={ctx()} />)
     expect(button()).toBeNull()
   })
+
+  it('is absent when there is no conversation (an empty session id), even on a host that serves it', () => {
+    useNexHostStore.setState({ byHost: { [H]: { daemonCapabilities: ['git.file.v1'] } } } as never)
+    render(<SessionStatusRow sessionCode={CODE} ctx={{ ...ctx(), sessionId: '' }} />)
+    expect(button()).toBeNull()
+  })
 })

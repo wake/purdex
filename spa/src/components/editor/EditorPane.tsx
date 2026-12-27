@@ -4,7 +4,6 @@ import type { PaneRendererProps } from '../../lib/module-registry'
 import { useEditorStore } from '../../stores/useEditorStore'
 import { useEditorSettingsStore } from '../../stores/useEditorSettingsStore'
 import { useTabStore } from '../../stores/useTabStore'
-import { useWorkspaceStore } from '../../features/workspace/store'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { usePlaceholderFilesStore } from '../../stores/usePlaceholderFilesStore'
 import { openInAppFile } from '../../lib/open-in-app-file'
@@ -16,6 +15,7 @@ import { UnsupportedFileView } from './UnsupportedFileView'
 import { EditorStatusBar } from './EditorStatusBar'
 import { RenamePopover } from '../RenamePopover'
 import { findPane } from '../../lib/pane-tree'
+import { resolveWorkspaceId } from '../../lib/resolve-pane-workspace'
 import { takeReveal, usePendingReveal } from '../../lib/editor-reveal'
 import { bufferKey } from '../../lib/editor-buffer-key'
 import { reconcileWithDisk } from '../../lib/editor-reconcile'
@@ -50,24 +50,6 @@ function findTabIdForPane(paneId: string): string | undefined {
     if (findPane(tab.layout, paneId)) return tabId
   }
   return undefined
-}
-
-/**
- * Resolve the workspace that hosts this pane, so a buffer-switch opens the
- * file into the right workspace (`openInAppFile` → `computeClusterInsertTarget`
- * / `insertTab` are workspace-scoped). Mirrors `StoragePane.resolveWorkspaceId`
- * (built here on the existing `findTabIdForPane`): map the owning tab → its
- * workspace, falling back to the active workspace when the pane isn't found in
- * any layout. Returns `null` when the pane has no owning workspace — we do NOT
- * guess the active workspace (R2-2); `openInAppFile` refuses a null id.
- */
-function resolveWorkspaceId(paneId: string): string | null {
-  const wsState = useWorkspaceStore.getState()
-  const tabId = findTabIdForPane(paneId)
-  if (tabId) {
-    return wsState.findWorkspaceByTab(tabId)?.id ?? null
-  }
-  return null
 }
 
 // Outer component does kind guard to avoid hooks-after-early-return

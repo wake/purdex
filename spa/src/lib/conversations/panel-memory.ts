@@ -79,6 +79,18 @@ export function closePanel(paneId: string): void {
   if (states.delete(paneId)) emit(paneId)
 }
 
+/**
+ * The pane's conversation changed (/clear, relay, rebuild). The file tree is opened by host + session code, not by the
+ * conversation, so it stays (its `back` may point into the old conversation: cleared); everything else is closed.
+ */
+export function rebindPanel(paneId: string, binding: string): void {
+  const prev = states.get(paneId)
+  if (!prev || prev.binding === binding) return
+  if (prev.content.kind !== 'files') return closePanel(paneId)
+  states.set(paneId, { binding, content: prev.content, scrollTop: prev.scrollTop })
+  emit(paneId)
+}
+
 /** ‹ in the header: back to the content the current one was opened from. */
 export function panelBack(paneId: string): void {
   const prev = states.get(paneId)

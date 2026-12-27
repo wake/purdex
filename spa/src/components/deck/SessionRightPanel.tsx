@@ -4,7 +4,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { ArrowLeft, X } from '@phosphor-icons/react'
 import { useI18nStore } from '../../stores/useI18nStore'
-import { closePanel, openPanel, panelBack, panelWidthStyle, readPanel, setPanelScroll, usePanel } from '../../lib/conversations/panel-memory'
+import { closePanel, openPanel, panelBack, panelWidthStyle, readPanel, rebindPanel, setPanelScroll, usePanel } from '../../lib/conversations/panel-memory'
 import { panelTitle, resolvePanel, type PanelTurn } from '../../lib/conversations/panel-resolve'
 import { FileTreePane } from '../file-tree/FileTreePane'
 import { ChangesPanel } from '../git-review/ChangesPanel'
@@ -44,7 +44,7 @@ export function SessionRightPanel({ paneKey, binding, turns, active, visible, st
   // A panel left over from another conversation (the session changed: /clear, relay, rebuild) is not shown and is dropped.
   useEffect(() => {
     const raw = readPanel(paneKey)
-    if (raw && raw.binding !== binding) closePanel(paneKey)
+    if (raw && raw.binding !== binding) rebindPanel(paneKey, binding)
   }, [paneKey, binding])
 
   // Steps opened from inside the panel belong to the turn the panel is on.

@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import TerminalView from './TerminalView'
 import { TerminatedPane } from './TerminatedPane'
 import { MissingHostPane } from './MissingHostPane'
@@ -32,6 +32,8 @@ import { useSessionStore } from '../stores/useSessionStore'
 import { QuickReplies } from './deck/QuickReplies'
 import { SessionInput } from './deck/SessionInput'
 import { SessionStatusRow } from './deck/SessionStatusRow'
+import { SessionPanelSplit } from './deck/SessionPanelSplit'
+import { conversationBinding, usePanel } from '../lib/conversations/panel-memory'
 import type { DeckFooterContext } from './deck/footer-context'
 import { retireStaleSessions } from '../lib/conversations/pane-release'
 import { findPane } from '../lib/pane-tree'
@@ -154,6 +156,22 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
   useSendQueueDriver(pane.id, hostId, readSession, readyItems, shownHeaderQueue(readyDoc?.header?.queued, readyDoc?.header?.status), readyDoc?.stages)
   const switchToTerminal = () => useSessionViewStore.getState().setView(tabId, pane.id, sessionBinding(hostId, sessionCode), 'terminal')
 
+  // The terminal layer's own panel (#4118). When it closes, the keyboard goes back to the terminal: if focus is nowhere (the ✕ it
+  // sat on is gone) or still inside this pane (the overlay hands it back to the button that opened it).
+  const showTerminal = view === 'terminal'
+  const terminalBinding = conversationBinding(hostId, readSession)
+  const panelOpen = usePanel(pane.id, terminalBinding) !== undefined && showTerminal
+  const rootRef = useRef<HTMLDivElement>(null)
+  const wasOpen = useRef(false)
+  const [refocus, setRefocus] = useState(0)
+  useEffect(() => {
+    if (wasOpen.current && !panelOpen) {
+      const at = document.activeElement
+      if (!at || at === document.body || rootRef.current?.contains(at)) setRefocus((n) => n + 1) // eslint-disable-line react-hooks/set-state-in-effect -- a signal to the terminal after the DOM settled
+    }
+    wasOpen.current = panelOpen
+  }, [panelOpen])
+
   // The footer of the deck AND the chat, top to bottom: [dock cards (U3-4 stacks them here)] → quick replies → input → status row.
   const footer = (ctx: DeckFooterContext) => (
     <div data-testid="session-footer">
@@ -177,27 +195,45 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
   // the deck or the chat. Hidden with `visibility` (not `display:none`: the fit observer skips zero-size boxes) and
   // `inert` (no focus, no clicks, not read out). `visible` goes false with it, so the view stops asking to be refit or
   // focused; coming back flips it to true and the terminal refits and takes focus as on any activation.
-  const showTerminal = view === 'terminal'
   return (
-    <div className="relative h-full w-full">
+    <div ref={rootRef} className="relative h-full w-full">
       <div
         data-testid="session-terminal-layer"
         className="absolute inset-0"
         style={showTerminal ? undefined : { visibility: 'hidden' }}
         inert={!showTerminal}
       >
-        <AskStrip open={showTerminal && readyDoc !== undefined && openAsks(readyDoc.approvals).length > 0} />
-        <TerminalView
-          key={pane.id}
-          wsUrl={`${wsBase}/ws/terminal/${encodeURIComponent(sessionCode)}`}
+        <SessionPanelSplit
+          paneKey={pane.id}
+          binding={terminalBinding}
+          turns={readyDoc?.turns ?? []}
+          active={isActive && isFocusTarget && showTerminal}
           visible={isActive && showTerminal}
-          isFocusTarget={isFocusTarget && showTerminal}
-          hostId={hostId}
-          sessionCode={sessionCode}
-          workspaceId={workspaceId}
-          getTicket={() => fetchWsTicket(hostId)}
-          connectingMessage={attachStalled ? t('session.attach_stalled') : undefined}
-        />
+          shown={showTerminal}
+          status={readyDoc?.header?.status ?? 'unknown'}
+          capabilities={readyDoc?.capabilities ?? undefined}
+        >
+          <div className="relative min-h-0 flex-1">
+            <AskStrip open={showTerminal && readyDoc !== undefined && openAsks(readyDoc.approvals).length > 0} />
+            <TerminalView
+              key={pane.id}
+              wsUrl={`${wsBase}/ws/terminal/${encodeURIComponent(sessionCode)}`}
+              visible={isActive && showTerminal}
+              isFocusTarget={isFocusTarget && showTerminal}
+              refocus={refocus}
+              hostId={hostId}
+              sessionCode={sessionCode}
+              workspaceId={workspaceId}
+              getTicket={() => fetchWsTicket(hostId)}
+              connectingMessage={attachStalled ? t('session.attach_stalled') : undefined}
+            />
+          </div>
+          <SessionStatusRow
+            sessionCode={sessionCode}
+            cwd={content.rebuild?.cwd}
+            ctx={{ paneKey: pane.id, hostId, sessionId: readSession, usage: readyDoc?.header?.usage }}
+          />
+        </SessionPanelSplit>
       </div>
       {showLaunchView && (
         <div data-testid="session-view-launch" className="absolute inset-0 bg-surface-primary">
