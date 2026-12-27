@@ -75,7 +75,7 @@ func TestWireUnattended_JSONShapes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"approved", "changed_at", "changed_by", "held", "list_failed", "log", "next_before", "on", "pending", "quotas", "since", "swept", "truncated"}
+	want := []string{"approved", "changed_at", "changed_by", "held", "list_failed", "log", "next_before", "on", "quotas", "refused", "since", "truncated"}
 	if got := jsonKeys(t, raw); !reflect.DeepEqual(got, want) {
 		t.Fatalf("keys = %v, want %v (state flattened)", got, want)
 	}
