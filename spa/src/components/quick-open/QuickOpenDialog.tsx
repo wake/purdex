@@ -91,6 +91,7 @@ function OpenDialog({ target }: { target: QuickOpenTarget }) {
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') { e.preventDefault(); close() }
+    else if (mode === 'content' && e.metaKey && e.altKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyC') { e.preventDefault(); if (!e.repeat) setCaseSensitive((v) => !v) } // held down: one toggle
     else if (e.key === 'Tab') { e.preventDefault(); switchMode(); inputRef.current?.focus() }
     else if (e.key === 'ArrowDown') { e.preventDefault(); setSel(Math.max(0, Math.min(cur + 1, count - 1))) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setSel(Math.max(cur - 1, 0)) }
@@ -119,6 +120,7 @@ function OpenDialog({ target }: { target: QuickOpenTarget }) {
               aria-controls="quick-open-panel"
               tabIndex={mode === m ? 0 : -1}
               aria-selected={mode === m}
+              aria-keyshortcuts={mode === m ? undefined : 'Tab'}
               onKeyDown={onTabKey}
               onClick={() => { if (mode !== m) switchMode(); inputRef.current?.focus() }}
               className={`px-2 py-0.5 rounded text-xs ${mode === m ? 'bg-surface-hover text-text-primary' : 'text-text-muted'}`}
@@ -131,8 +133,9 @@ function OpenDialog({ target }: { target: QuickOpenTarget }) {
               type="button"
               tabIndex={-1}
               aria-label={t('quick_open.match_case')}
-              title={t('quick_open.match_case')}
+              title={t('quick_open.match_case_title')}
               aria-pressed={caseSensitive}
+              aria-keyshortcuts="Alt+Meta+C"
               onClick={() => { setCaseSensitive((v) => !v); inputRef.current?.focus() }}
               className={`ml-auto px-1.5 py-0.5 rounded text-xs ${caseSensitive ? 'bg-surface-hover text-text-primary' : 'text-text-muted'}`}
             >

@@ -1009,7 +1009,7 @@
   "editor.load_error.no_backend": "找不到可用的檔案系統後端。",
   "editor.status.read_only": "唯讀",
   "editor.status.mixed_eol": "混合",
-  "editor.status.mixed_eol_title": "存檔時會統一成 {{eol}}",
+  "editor.status.mixed_eol_title": "CRLF 與 LF 混用：存檔時每一行保留原本的行尾",
   "editor.unsupported.open_read_only": "以唯讀文字開啟",
   "editor.unsupported.download": "下載",
   "editor.load_error.chunk": "編輯器載入失敗。",
@@ -3540,6 +3540,7 @@
   "quick_open.mode_files": "檔案",
   "quick_open.mode_content": "內容",
   "quick_open.match_case": "區分大小寫",
+  "quick_open.match_case_title": "區分大小寫 (⌥⌘C)",
   "quick_open.search_failed": "搜尋失敗。",
   "quick_open.content_placeholder": "搜尋檔案內容",
   "quick_open.search_content": "搜尋檔案內容"

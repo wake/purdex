@@ -1009,7 +1009,7 @@
   "editor.load_error.no_backend": "No FS backend is available for this file.",
   "editor.status.read_only": "Read-only",
   "editor.status.mixed_eol": "Mixed",
-  "editor.status.mixed_eol_title": "Line endings are unified to {{eol}} on save",
+  "editor.status.mixed_eol_title": "Mixed CRLF and LF: each line keeps its own ending on save",
   "editor.unsupported.open_read_only": "Open as read-only text",
   "editor.unsupported.download": "Download",
   "editor.load_error.chunk": "The editor failed to load.",
@@ -3540,6 +3540,7 @@
   "quick_open.mode_files": "Files",
   "quick_open.mode_content": "Content",
   "quick_open.match_case": "Match case",
+  "quick_open.match_case_title": "Match case (⌥⌘C)",
   "quick_open.search_failed": "Couldn't search.",
   "quick_open.content_placeholder": "Search file contents",
   "quick_open.search_content": "Search file contents"

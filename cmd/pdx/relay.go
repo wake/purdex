@@ -38,7 +38,7 @@ const relayUsage = "usage: pdx relay hello --session <sid> [--version <v>] [--id
 	"       pdx relay claim|seen <op> --session <sid> [--config <path>]\n" +
 	"       pdx relay compacted --session <sid> --trigger auto|manual|idle [--intercepted [--period <ms>]] [--config <path>]\n" +
 	"       pdx relay fresh --session <sid> --op <id> --stale [--config <path>]\n" +
-	"       pdx relay <ref|address> [--wait <dur> | --deny] [--config <path>]"
+	"       pdx relay <ref|address> [--wait <dur>] [--config <path>]"
 
 const (
 	// relayAttemptTimeout bounds one long-poll (team.MaxPollWaitS plus room), as lead's does.
@@ -68,7 +68,6 @@ var relayRefusalCodes = map[string]bool{
 	team.ErrRelayUnsupported:    true,
 	team.ErrReuseInvalid:        true, // RT-3a1: the begin's --reuse is not this session's fresh half; the mod then begins without it
 	team.ErrNotYourOp:           true,
-	team.ErrNoOpenAsk:           true, // RT-2b: --deny of a member that has no open ask
 	team.ErrNotMember:           true, // a member's ask from a session that is no member
 }
 
