@@ -21,8 +21,8 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 
 | # | 決定 | 理由 |
 |---|---|---|
-| D1 | **拆 10 張**：7-0、7-1a、7-1b、7-2a、7-2b、7-3a、7-3b、7b-0a、7b-0b、7b-1。每張 ≤ 20 檔，整檔刪除也算一檔，估計都留了至少兩檔的餘裕 | 盤點：第 7 期正式檔約 25 個、測試檔約 35 個；7b 正式檔約 10 個、以「沒有 token 的 `begin`」為入口的測試檔約 30 個 |
-| D2 | **能力名一分為二**。7-0 新增 `team.session_roots.v1`，只表示「`GET /api/team/unattended` 會列出每個 session 的 root」；SPA 讀 root 的三處改成新舊名任一個有就算支援。7-1a 拿掉 `team.relay_quota.v1` 的宣告。**7-0 要先單獨出一版（排進 816），7-1a 至少晚一版才能出** | `team.relay_quota.v1` 現在同時管 iOS 的額度區塊（`QuotaCenter.swift:53,129,159`）與 SPA task groups 的 root（`root-cache.ts:132`、`session-roots-lifecycle.ts`、`useUnattendedStore.ts:16`）。直接拿掉，SPA 的 root 會消失；不拿掉，iOS 會一直顯示一個改了沒作用、之後還會打到 404 的區塊。舊 App 的 SPA 只認舊名字，所以兩步之間要隔一版。spec §2.3「能力名不改」的用意是保住 root，這個做法保住了它 |
+| D1 | **拆 11 張**：7-0、7-1a、7-1b、7-2a、7-2b、7-3a、7-3b、7b-0a、7b-0b、7b-1a、7b-1b。每張 ≤ 20 檔，整檔刪除也算一檔，估計都留了至少兩檔的餘裕 | 盤點：第 7 期正式檔約 25 個、測試檔約 35 個；7b 正式檔約 10 個、以「沒有 token 的 `begin`」為入口的測試檔約 30 個 |
+| D2 | **能力名一分為二**。7-0 新增 `team.session_roots.v1`，只表示「`GET /api/team/unattended` 會列出每個 session 的 root」；SPA 把能力轉成旗標的那一處（`unattended-support.ts:46`，`quotaSupport`；`root-cache.ts:135` 的 `rootsSupported()` 只讀這個旗標）改成新舊名任一個有就算支援。7-1a 拿掉 `team.relay_quota.v1` 的宣告。**7-0 要先單獨出一版（排進 816），7-1a 至少晚一版才能出** | `team.relay_quota.v1` 現在同時管 iOS 的額度區塊（`QuotaCenter.swift:53,129,159`）與 SPA task groups 的 root（`root-cache.ts:132`、`session-roots-lifecycle.ts`、`useUnattendedStore.ts:16`）。直接拿掉，SPA 的 root 會消失；不拿掉，iOS 會一直顯示一個改了沒作用、之後還會打到 404 的區塊。舊 App 的 SPA 只認舊名字，所以兩步之間要隔一版。spec §2.3、§4.3 原本寫「能力名不改」，這是 layla 12-28 的裁定，**spec 在這份 plan 的同一個 PR 改寫**（§2.3、§4.3），改成本條的兩步做法 |
 | D3 | `TeamView.lead_relay_quota`、`Member.relay_quota`、`RosterSession.relay_quota` 三個欄位全刪，`pdx team` 表頭那一行也拿掉 | SPA 與 mod 的正式碼不讀這三個欄位；iOS 不讀 `lead_relay_quota`，roster 的 `relay_quota` 用 `decodeIfPresent`（`Quota.swift:162`），少了不會壞 |
 | D4 | `cmd/pdx/relay_member_cmd.go` 的 `awaitingApprovalLine`（`:85`）、`--wait` 逾時時仍在等待核准的 exit 11 分支（`:121-123`）、`relayStateNote` 的等待核准（`:195`）都拿掉。`pdx-team` 技能文件（`cmd/pdx/plugin/purdex/skills/pdx-team/SKILL.md:42`）的「10 denied, 11 timed out」跟著改 | 7-1a 之後 member 的 op 不會停在 `awaiting_approval`；舊 DB 留下的，開機清理會取消（D9）。技能文件屬於 mod，集中在 7-3b 這一張改，那一版部署要跑 `pdx setup` |
 | D5 | `UnattendedView` 留 `quotas`，形狀不變，每列的 `self_left`、`member_pool_left`、`rev` 固定輸出 0；拿掉 `held`、`swept`、`pending`；留 `approved` 與 `since`（`ListAutoApproved`），到第 11 期再處理 | SPA 的 `parseSessionQuotas` 少一個欄位就整批丟掉（`relay-quota-wire.ts:20`），root 也就沒了。SPA 不讀 `held`；iOS 遇到 `held` 不存在時當成沒有這個區塊（`Quota.swift:76-80`）；`swept`、`pending` 對 SPA 是可選的（`unattended-api.ts:76-78`）。`approved` 有 SPA 在讀（`UnattendedPanel.tsx:111`），兩台合計還有 34 筆歷史列 |
@@ -33,8 +33,8 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 | D10 | `member_relay.go:139-141`（開機時對 `requested` 的 member op 重送控制訊息）屬於「lead 命令 member 接力」，要留。7-1b 整檔刪之前先搬進 `relay_report.go` 的 `reconcileRelays`，並補一條獨立的守護測試 | 目前只有 `rq2a_test.go:356` 的第 4 段在守它，而那個檔在 7-1b 會被刪掉或縮小 |
 | D11 | 無人值守的每秒重試（`sweeper.go` 的 `unattendedRetry`）在 7-2a 只拿掉自動核准那一半，拒絕 lead／adopt／agent spawn 卡的那一半照舊；`openAutoApprovable` 的判斷式改成只看 `UnattendedRefusable` | spec §2.1：無人值守開關本體與它三個非接力用途要留，守門員巡檢的時序不能變 |
 | D12 | **沒有跨主機專屬的種類要收**。`team_caps` 的兩張清單與 `factKindApplied` 裡都沒有額度、池或卡片的種類，所以不用比照第 6 期 D7 同一張拿掉兩邊。唯一碰到跨主機的是遠端 member 的 op：原本被池的 gate 留在 `awaiting_approval`、核准後才排 `relay` 命令；7-1a 之後一律是 `forwarded`，而且立刻排命令。命令格式不變，新舊 lead 主機與 member 主機怎麼搭都相容 | `internal/module/peers/team_caps.go:16-25`、`team/facts_handler.go:126`、`relay_member_store.go:72-74,153-167` |
-| D13 | **舊 mod**：沒有 token 的 `begin` 照舊回 409 `self_relay_off`；手動的 member 也回 409 `self_relay_off`，非手動的 member 回 409 `member_relay_is_leads`。7b 只拿掉 hello 的 `threshold`、`min_growth`。`selfRelayState`、`RelaySwitches()` 的檢查與 hello 的 `self_relay` 是 A6，第 10 期才動，7b-1 簡化 `relay_begin.go:56-92` 時不能拿掉 | spec §4.1、§6。舊 mod 讀這兩個數字時有 `> 0` 才用的守門（`431709a10:cmd/pdx/plugin/purdex/hooks/register.js:270-271`），沒有就用自己的預設（`:60-61`） |
-| D14 | **7b 先改測試，再刪程式**。7b-0a、7b-0b 只動測試：把「沒有 token 的 `begin`」入口換成 person 路徑（`personOpened`、`beginPerson`），拿掉緊接著的 `decide` 步驟。這兩張改完，在現有 daemon 上就要綠。7b-1 才刪正式碼，並刪只測卡片本身的測試（盤點 §2.3 的 (b) 類） | spec §6 7b 的理由：約 30 個測試檔拿這條 `begin` 當入口。先刪入口，等於要在同一張裡改寫一批測試，那一張會超過 20 檔，也看不出哪些測試是改寫、哪些是刪除 |
+| D13 | **舊 mod**：沒有 token 的 `begin` 照舊回 409 `self_relay_off`；手動的 member 也回 409 `self_relay_off`，非手動的 member 回 409 `member_relay_is_leads`。7b 只拿掉 hello 的 `threshold`、`min_growth`。`selfRelayState`、`RelaySwitches()` 的檢查與 hello 的 `self_relay` 是 A6，第 10 期才動，7b-1b 簡化 `relay_begin.go:56-92` 時不能拿掉 | spec §4.1、§6。舊 mod 讀這兩個數字時有 `> 0` 才用的守門（`431709a10:cmd/pdx/plugin/purdex/hooks/register.js:270-271`），沒有就用自己的預設（`:60-61`） |
+| D14 | **7b 先改測試，再刪程式**。7b-0a、7b-0b 只動測試：把「沒有 token 的 `begin`」入口換成 person 路徑（`personOpened`、`beginPerson`），拿掉緊接著的 `decide` 步驟。這兩張改完，在現有 daemon 上就要綠。7b-1a、7b-1b 才刪正式碼，並刪只測卡片本身的測試（盤點 §2.3 的 (b) 類） | spec §6 7b 的理由：約 30 個測試檔拿這條 `begin` 當入口。先刪入口，等於要在同一張裡改寫一批測試，那一張會超過 20 檔，也看不出哪些測試是改寫、哪些是刪除 |
 | D15 | 第 6 期留給這一期的兩樣：`helpers_test.go` 的 `disablePauseEntry` 在 7-2b 刪，那時它的六個呼叫檔都已經改完；`autoApprovableRow`（含第 6 期依 A-1 保留的重問排除）在 7-2a 跟自動核准一起刪，因為沒有自動核准就沒有需要排除的對象 | 第 6 期 D12；6a-3 A-1 與 6b-2 的保留理由，都建立在「自動核准還在」 |
 | D16 | 第 6 期留下的註解在 7-3a 順手改：`internal/team/wire.go:196-198` 的 `DeadlineAt = UnansweredDeadlineMs`、「the session is paused (cause relay_unanswered)」 | layla 12-28：下一張動到那個檔時改 |
 | D17 | `make lint` 只有 gofmt 與 go vet（`Makefile:31-36`），沒有 unused。沒有呼叫者的未匯出函式照樣同一張刪，靠 `git grep` 列在 PR 說明裡，不能靠 lint 擋 | 第 6 期的 brief 誤以為 lint 會擋 unused |
@@ -45,7 +45,7 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 
 | 張 | 內容 | 正式檔 | 測試檔 | 合計（估） | 行數（估） | 動到 mod | 先後 |
 |---|---|---|---|---|---|---|---|
-| 7-0 | 新能力名 `team.session_roots.v1`；SPA 三處改成認新舊任一個 | 3–4（含 SPA） | 3–4 | ≈8 | +80／−10 | 否 | 最先，單獨進 816 |
+| 7-0 | 新能力名 `team.session_roots.v1`；SPA 的能力探測認新舊任一個 | 4（含 SPA 2） | 3 | ≈7 | +80／−10 | 否 | 最先，單獨進 816 |
 | 7-1a | 刪 member 池的 gate；拿掉 `team.relay_quota.v1` 的宣告 | 5 | 10 | ≈15 | −450 | 否 | 7-0 出版後的下一版 |
 | 7-1b | 刪 `member_relay` 的核准、重查、sweeper 與守門；搬 `requested` 重送 | 9 | 6 | ≈15 | −700 | 否 | 7-1a 之後 |
 | 7-2a | 刪無人值守對接力的自動核准 | 7 | 9 | ≈16 | −900 | 否 | 7-1b 之後 |
@@ -54,7 +54,8 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 | 7-3b | 刪 hostconfig `relay_quota`、CLI 的額度與等待核准文字、手機白名單；改技能文件 | 8 | 8 | ≈16 | −400 | **是**（`SKILL.md`） | 7-3a 之後 |
 | 7b-0a | 測試入口換成 person 路徑（前半） | 0 | ≤18 | ≤18 | ±600 | 否 | 7-3b 之後 |
 | 7b-0b | 測試入口換成 person 路徑（後半） | 0 | ≤18 | ≤18 | ±600 | 否 | 7b-0a 之後 |
-| 7b-1 | 刪 `begin` 的非 person 路徑、`personApproveOpen`、hello 的門檻數字，以及卡片專屬的測試 | 10 | 9 | ≈19 | −900 | 否 | 7b-0b 之後 |
+| 7b-1a | 刪 hello 的門檻數字 | 2 | 6 | ≈8 | −60 | 否 | 7b-0b 之後（與 7b-1b 互相獨立） |
+| 7b-1b | 刪 `begin` 的非 person 路徑、`personApproveOpen`，以及卡片專屬的測試 | 9 | 9–10 | ≈19 | −900 | 否 | 7b-1a 之後 |
 
 行數超過 800 的幾張，都是以刪除為主，依 spec §6「刪除的 PR 靠檔數成立」。
 
@@ -62,15 +63,17 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 
 - **daemon**：在 `internal/core/info_handler.go` 新增 `team.session_roots.v1`，掛在 `team.relay_quota.v1` 的旁邊，兩個並存。它宣告的是「`GET /api/team/unattended` 的 `quotas` 列帶著每個 live session 的 root」。`team.relay_quota.v1` 在這一張不動。
 - **SPA**：
-  - `spa/src/lib/team/types.ts:367` 旁邊加一個新常數；
-  - `root-cache.ts:132` 的支援判斷、`session-roots-lifecycle.ts` 讀能力的地方、`useUnattendedStore.ts:16` 的旗標，都改成「新的或舊的任一個有就算支援」。
-  - 注意：只改 root 的讀取。`useUnattendedStore` 若還有其他地方靠這個旗標，要查清楚再改，不可擴大。
+  - `spa/src/lib/team/types.ts:367` 旁邊加常數 `SESSION_ROOTS_CAPABILITY`。
+  - **`spa/src/lib/team/unattended-support.ts:46`**：`setQuotaSupport` 改成 `listed.includes(SESSION_ROOTS_CAPABILITY) || listed.includes(RELAY_QUOTA_CAPABILITY)`。這是把 `/api/info` 轉成旗標的唯一一處；`root-cache.ts:135` 的 `rootsSupported()`、`session-roots-lifecycle.ts` 都只讀 `quotaSupport` 這個旗標（基準上 `git grep quotaSupport -- spa/src ':!*.test.*'` 只有 `root-cache.ts:135` 一個讀者），所以不用改。
+  - 旗標名 `quotaSupport` 與 App 裡 `relay-quota` 的名字不改（spec §2.3：改名另開 issue）；`root-cache.ts:2,132`、`session-roots-lifecycle.ts:2`、`useUnattendedStore.ts:16` 的註解補上新名字。
 - **測試**：
   - `info_handler_test.go:420` 的整份清單加上新名字。
   - 加一條真模組註冊 → `GET /api/info` 的測試：新名字出現、舊名字也還在。
-  - SPA 三處各加兩條：只有新名字時算支援；只有舊名字時也算支援（舊主機）。
+  - `unattended-support.test.ts`：`:145` 的對照表旁加兩條——只有 `team.session_roots.v1` 時 `quotaSupport` 是 `yes`；只有 `team.relay_quota.v1`（舊主機）時也是 `yes`；兩個都沒有時是 `no`。
+  - `root-cache.test.ts` 加一條端到端：探測只回新名字時 `rootsSupported()` 為 true。
+- **spec**：§2.3、§4.3 的「能力名不改」已在 plan PR 改寫成 D2（這一張不再動 spec）。
 - **PR 層**：
-  - SPA：`npx vitest related --run <改到的檔>`＋`tsc -b`。若 `types.ts` 被大量引用，改跑 spa-full。
+  - SPA：`npx vitest related --run <改到的檔>`＋`tsc -b`（在 mserv）。
   - Go：`./internal/core/` 的 go-pkg＋lint。
 
 ### 7-1a 刪 member 池的 gate；拿掉 `team.relay_quota.v1`
@@ -114,7 +117,7 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 ### 7-2a 刪無人值守對接力的自動核准
 
 - **正式碼**：
-  - `unattended.go`：刪 `daemonClose`、`unattendedGrant`、`beginApproved`、`autoApprove`、`rememberRefusal`、`forgetRefusal`、`forgetClosedRefusals`、`autoApprovableRow`；`approve` 的 self_relay 分支在 7b-1 才刪（D14）。`sweepUnattended` 只留拒絕的那一半（`:370-379`），刪 `:380-387` 與 `approved`／`pending` 的回傳。`reconcileUnattended` 改成只看 `UnattendedRefusable`。
+  - `unattended.go`：刪 `daemonClose`、`unattendedGrant`、`beginApproved`、`autoApprove`、`rememberRefusal`、`forgetRefusal`、`forgetClosedRefusals`、`autoApprovableRow`；`approve` 的 self_relay 分支在 7b-1b 才刪（D14）。`sweepUnattended` 只留拒絕的那一半（`:370-379`），刪 `:380-387` 與 `approved`／`pending` 的回傳。`reconcileUnattended` 改成只看 `UnattendedRefusable`。
   - `relay_begin.go`：只改 `:206-212`，拿掉 `beginApproved` 的呼叫；`exhausted` 到 7-2b 才拿掉。
   - `sweeper.go`：刪 `:147` 的 `notAutoApprovedN`，`:161` 的 `openAutoApprovable` 判斷式改成只看拒絕（D11）。
   - `module.go`：刪 `openAutoApprovable`、`notAutoApproved`、`notAutoApprovedN`、`beforeAutoApprove`（`:118-124,214,375-377`）。
@@ -193,11 +196,19 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 
 - **範圍**：盤點 §2.3 的 (a) 類，也就是只是需要一個 self op 當前置的測試。入口換成 `personOpened`／`beginPerson`，拿掉緊接著的 `f.decide(id,"approve")`。這類測試的 op 會直接是 `claimed`、卡直接是 approved，斷言要照實改，不能放寬。
 - **分張**：照檔名字母順序切成兩張，每張 ≤ 18 檔。
-- **不動 (b) 類**：只測卡片本身的測試，例如 `awaiting_approval`、deny／timeout 後 op 跟著取消、人點核准後 claim、reuse 卡，這兩張都不動，留給 7b-1 刪。
+- **不動 (b) 類**：只測卡片本身的測試，例如 `awaiting_approval`、deny／timeout 後 op 跟著取消、人點核准後 claim、reuse 卡，這兩張都不動，留給 7b-1b 刪。
 - **每張的 PR 層**：改到的測試在基底上都綠；正式碼零改動，`git diff --stat` 只有 `_test.go`。
 - **守護**：`relay_retired_hostconfig_test.go:44,129` 的「沒有 token 的 `begin` 回 409 `self_relay_off`」不能被改成 person 路徑，D13 要靠它。
 
-### 7b-1 刪 `begin` 的非 person 路徑與 hello 的門檻數字
+### 7b-1a 刪 hello 的門檻數字
+
+- **正式碼**：
+  - `relay_handler.go:148-151`：刪 `Threshold`、`MinGrowth`；`SelfRelay` 留著（D13）。
+  - `internal/team/wire_relay.go`：刪 `RelayThresholdPct`、`RelayMinGrowth`（`:74-75`），hello 的 `Threshold`、`MinGrowth`（`:157-158`），以及 `RelayLastAskPct`（`:123-125`）。
+- **測試**：改掉釘著 hello 門檻數字的測試：`relay_retired_hostconfig_test.go:121-125`、`member_auto_test.go:34`、`relay_handler_test.go:201`、`cmd/pdx/relay_test.go:55`、`wire_relay_contract_test.go:120-121`、`wire_relay_test.go`（若有）。
+- **新測試（先紅）**：hello 的原始 JSON 沒有 `threshold`、`min_growth`，但仍有 `self_relay`。
+
+### 7b-1b 刪 `begin` 的非 person 路徑
 
 - **正式碼**：
   - `relay_begin.go`：
@@ -210,17 +221,13 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
   - `relay_fresh.go`：刪 `reuseCardWaiting`（`:174-190`）與它在 `:139` 的呼叫。
   - `handler_decide.go:154`：刪 `ErrReuseStale` 的分支。
   - `module.go`：刪 `afterOpenCheck`、`afterPersonCardRead`。
-  - `relay_handler.go:148-151`：刪 `Threshold`、`MinGrowth`；`SelfRelay` 留著。
-  - `internal/team/wire_relay.go`：刪 `RelayThresholdPct`、`RelayMinGrowth`（`:74-75`），hello 的 `Threshold`、`MinGrowth`（`:157-158`），以及 `RelayLastAskPct`（`:123-125`）。
   - D9 列的「卡關閉 → op」那一套都留著。
 - **測試**：
-  - 刪盤點 §2.3 的 (b) 類，逐條列在 PR 說明。
-  - `relay_person_test.go` 的 `_AnOpenCardIsApprovedByThePerson`、`_ACardDeniedAtTheSameMomentIsNotApproved`、`_OverACardTheOpClaimIsInTheSameTransaction` 隨 `personApproveOpen` 刪掉。
-  - 改掉釘著 hello 門檻數字的測試：`relay_retired_hostconfig_test.go:121-125`、`member_auto_test.go:34`、`relay_handler_test.go:201`、`cmd/pdx/relay_test.go:55`、`wire_relay_contract_test.go:120-121`。
+  - 刪盤點 §2.3 的 (b) 類，逐條列在 PR 說明。涉及 `relay_handler_test.go`、`relay_report_test.go`、`relay_role_test.go`、`manual_member_relay_test.go`、`relay_half_test.go`、`relay_person_test.go`（`_AnOpenCardIsApprovedByThePerson`、`_ACardDeniedAtTheSameMomentIsNotApproved`、`_OverACardTheOpClaimIsInTheSameTransaction` 隨 `personApproveOpen` 刪）、`relay_claim_test.go`、`session_presence_callers_test.go`，再加上新測試的檔，共 9–10 檔。
+  - **動工前先數檔**：(b) 類若因 7b-0 的改寫而散到更多檔，合計超過 20 就再拆成「刪卡片測試」與「刪正式碼」兩張，前一張在現有 daemon 上要綠。
 - **新測試（先紅）**：
-  1. hello 的原始 JSON 沒有 `threshold`、`min_growth`。
-  2. 開機時，DB 裡一筆舊的 open `self_relay` 卡與停在 `awaiting_approval` 的 op 照舊被取消（D9 的守護）。
-  3. 有一張舊的 open `self_relay` 卡時，人打 `/relay` 回 409 `relay_open`，不再代為核准。照實斷言 7b-1 之後的行為；若它跟現在 `personApproveOpen` 的結果不同，就是使用者看得到的變化，PR 說明要寫，並請 lead 確認。
+  1. 開機時，DB 裡一筆舊的 open `self_relay` 卡與停在 `awaiting_approval` 的 op 照舊被取消（D9 的守護）。
+  2. 有一張舊的 open `self_relay` 卡時，人打 `/relay` 回 409 `relay_open`，不再代為核准。照實斷言 7b-1b 之後的行為；若它跟現在 `personApproveOpen` 的結果不同，就是使用者看得到的變化，PR 說明要寫，並請 lead 確認。
 
 ## 3 每一張都要做的（spec §7）
 
@@ -263,4 +270,10 @@ layla 12-28 在兩台正式 team.db 上唯讀查詢，815 部署前：
 
 ## 6 codex review
 
-（plan review 回來後補上）
+plan review：`task-my66qi1c-8hb3lk`（gpt-5.6-sol，帶 spec，基準 `3c91380c1`）。
+
+| # | finding | severity／confidence | 處理 |
+|---|---|---|---|
+| 1 | 7-0 漏了把 `/api/info` 轉成 `quotaSupport` 的 `unattended-support.ts:46`，只改 root-cache 等三處的話，7-1a 拿掉舊名字後 root 照樣消失 | critical／0.99 | 同意。7-0 改成只動 `unattended-support.ts:46` 這一處（`rootsSupported()` 只讀這個旗標），並加探測層與 root-cache 的測試（§2 7-0、D2） |
+| 2 | 能力名分家與 spec §2.3、§4.3「能力名不改」衝突，plan 沒先改 spec | important／1.00 | 同意。spec 在這份 plan 的同一個 PR 改寫 §2.3、§4.3（layla 12-28 的裁定） |
+| 3 | 7b-1 估 19 檔，實際至少 22 檔 | important／0.98 | 同意。拆成 7b-1a（hello 門檻數字，≈8 檔）與 7b-1b（`begin` 非 person 路徑，≈19 檔），7b-1b 動工前再數一次 |
