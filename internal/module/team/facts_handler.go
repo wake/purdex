@@ -125,7 +125,7 @@ func (m *Module) handleTeamFact(w http.ResponseWriter, r *http.Request) {
 // factKindApplied: the fact kinds this version applies (the same list the inventory announces as fact_kinds).
 func factKindApplied(kind string) bool {
 	switch kind {
-	case team.FactEnded, team.FactRegistered, team.FactSpawnFailed, team.FactMoved, team.FactRelayFailed, team.FactRelayAsk:
+	case team.FactEnded, team.FactRegistered, team.FactSpawnFailed, team.FactMoved, team.FactRelayFailed:
 		return true
 	}
 	return false
@@ -145,7 +145,7 @@ func validateFact(f team.TeamFact) string {
 		}
 	}
 	switch f.Kind {
-	case team.FactEnded, team.FactRegistered, team.FactSpawnFailed, team.FactMoved, team.FactRelayFailed, team.FactRelayAsk:
+	case team.FactEnded, team.FactRegistered, team.FactSpawnFailed, team.FactMoved, team.FactRelayFailed:
 		if f.MK == "" {
 			return f.Kind + ": mk is required"
 		}
@@ -166,13 +166,6 @@ func validateFact(f team.TeamFact) string {
 	case team.FactSpawnFailed:
 		if !spawnReasons[f.Reason] {
 			return "spawn_failed: reason is not a known spawn reason"
-		}
-	case team.FactRelayAsk:
-		switch {
-		case f.MK == "" || !uuidV4.MatchString(f.AskID):
-			return "relay_ask: mk and ask_id (a UUID v4) are required"
-		case f.UsedPct < 0 || f.UsedPct > 100 || f.Window < 0 || f.ExpiresInS <= 0:
-			return "relay_ask: used_pct is 0-100, window non-negative and expires_in_s positive"
 		}
 	}
 	return ""
