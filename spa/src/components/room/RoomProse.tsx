@@ -15,30 +15,16 @@ import { cachedMarkdown } from '../../lib/conversations/markdown-cache'
 import { rehypeCjk } from '../../lib/conversations/cjk'
 import { CjkText } from '../deck/CjkText'
 import { openLinkByClick, appLinkDeps } from '../../lib/link-open'
-import { newLinkOwner, hoverUrl, leaveLink, dismissLink, isLinkOwnerActive } from '../../lib/terminal-link/link-hover'
+import { newLinkOwner, hoverUrl, leaveLink, dismissLink } from '../../lib/terminal-link/link-hover'
 
 /**
- * A prose link: opens like a terminal link on click and shares the one hover card (lib/terminal-link/link-hover.ts). It adds
- * no text or element, so markdown-text.ts's parity holds. A scroll of anything around the link moves it away from the card's
- * anchor, so the card closes; the listener sits on `window` (capture) because a scroll aimed at `window` never passes through
- * `document`, while one aimed at `document` or any element does reach `window` in the capture phase.
+ * A prose link: opens like a terminal link on click and shares the one hover card (lib/terminal-link/link-hover.ts, which
+ * also closes it when something around the link scrolls). It adds no text or element, so markdown-text.ts's parity holds.
  */
 function ProseLink({ node: _node, href, ...props }: ComponentProps<'a'> & { node?: unknown }) {
   const [owner] = useState(newLinkOwner)
   const ref = useRef<HTMLAnchorElement>(null)
-  const off = useRef<(() => void) | null>(null)
-  useEffect(() => () => { off.current?.(); dismissLink(owner) }, [owner])
-
-  const watchScroll = () => {
-    if (off.current) return
-    const h = (e: Event) => {
-      const t = e.target // the one scroll target that is not a Node is the window: treat it as the page scrolling
-      if (!isLinkOwnerActive(owner)) { off.current?.(); return }
-      if (!(t instanceof Node) || t === document || (!!ref.current && t.contains(ref.current))) { dismissLink(owner); off.current?.() }
-    }
-    window.addEventListener('scroll', h, true)
-    off.current = () => { window.removeEventListener('scroll', h, true); off.current = null }
-  }
+  useEffect(() => () => dismissLink(owner), [owner])
   const open = (e: { shiftKey: boolean; metaKey: boolean }) => { dismissLink(owner); openLinkByClick(href ?? '', e, appLinkDeps) }
 
   return (
@@ -47,9 +33,9 @@ function ProseLink({ node: _node, href, ...props }: ComponentProps<'a'> & { node
       ref={ref}
       href={href}
       onMouseEnter={() => {
-        const r = ref.current!.getBoundingClientRect()
-        hoverUrl(owner, href ?? '', { left: r.left, top: r.top, bottom: r.bottom })
-        watchScroll()
+        const el = ref.current!
+        const r = el.getBoundingClientRect()
+        hoverUrl(owner, href ?? '', { left: r.left, top: r.top, bottom: r.bottom }, el)
       }}
       onMouseLeave={() => leaveLink(owner)}
       onClick={(e) => { e.preventDefault(); open(e) }}

@@ -138,6 +138,30 @@ describe('preview-cache', () => {
     expect(await loadLinkPreview(u(1))).toEqual({ title: 'a', description: 'b', siteName: 'c' })
   })
 
+  it('cuts each field by code point to the main process limits', async () => {
+    bridge.mockResolvedValue({ title: '😀'.repeat(500), description: 'd'.repeat(5000), siteName: 's'.repeat(101) })
+    const r = (await loadLinkPreview(u(1)))!
+    expect(Array.from(r.title!)).toHaveLength(200)
+    expect(r.title!.endsWith('😀')).toBe(true)
+    expect(r.description).toHaveLength(300)
+    expect(r.siteName).toHaveLength(100)
+  })
+  it('a reset drops the answers of requests already running, and does not lift the cap for them', async () => {
+    const old = [1, 2, 3, 4].map(() => deferred())
+    bridge.mockImplementation(() => old.shift()!.promise)
+    const first = [1, 2, 3, 4].map((n) => { const d = deferred(); bridge.mockImplementationOnce(() => d.promise); return { d, p: loadLinkPreview(u(n)) } })
+    resetLinkPreviewCache()
+    const again = deferred()
+    bridge.mockImplementationOnce(() => again.promise)
+    const p1 = loadLinkPreview(u(1)) // after the reset: a request of its own
+    first.forEach(({ d }) => d.resolve({ title: 'old' }))
+    await Promise.all(first.map(({ p }) => p))
+    expect(peekLinkPreview(u(2))).toBeUndefined() // the old answer is not stored
+    expect(loadLinkPreview(u(1))).toBe(p1) // the old finally did not drop the new in-flight entry
+    again.resolve({ title: 'new' })
+    expect(await p1).toEqual({ title: 'new' })
+    expect(peekLinkPreview(u(1))).toEqual({ title: 'new' })
+  })
   it('does not touch localStorage', async () => {
     const spy = vi.spyOn(Storage.prototype, 'setItem')
     await loadLinkPreview(u(1))

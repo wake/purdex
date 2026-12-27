@@ -7,6 +7,9 @@ const OK_TTL_MS = 10 * 60_000
 const NULL_TTL_MS = 60_000
 const MAX_ENTRIES = 100
 const MAX_IN_FLIGHT = 4 // same as the main process's concurrency cap
+// the main process cuts each field to these (electron/link-preview-meta.ts); an older or broken bridge is cut here again
+const MAX_LEN = { title: 200, description: 300, siteName: 100 } as const
+let generation = 0 // a reset makes the requests already running drop their answer
 
 // Map order is write order: a rewrite deletes first, so the first key is the oldest write.
 const cache = new Map<string, { value: Preview | null; expires: number }>()
@@ -31,7 +34,9 @@ function clean(raw: unknown): Preview | null {
   const r = raw as Record<string, unknown>
   const out: Preview = {}
   for (const k of ['title', 'description', 'siteName'] as const) {
-    if (typeof r[k] === 'string' && r[k]) out[k] = r[k] as string
+    const v = r[k]
+    if (typeof v !== 'string' || !v) continue
+    out[k] = v.length > MAX_LEN[k] ? Array.from(v.slice(0, MAX_LEN[k] * 2)).slice(0, MAX_LEN[k]).join('') : v
   }
   return Object.keys(out).length ? out : null
 }
@@ -45,17 +50,19 @@ export function loadLinkPreview(url: string): Promise<Preview | null> {
   const pending = inFlight.get(url)
   if (pending) return pending
   if (inFlight.size >= MAX_IN_FLIGHT) return Promise.resolve(null)
-  const p = (async () => {
+  const gen = generation
+  const p: Promise<Preview | null> = (async () => {
     let value: Preview | null = null
     try { value = clean(await bridge(url)) } catch { value = null }
-    store(url, value)
+    if (gen === generation) store(url, value)
     return value
-  })().finally(() => { inFlight.delete(url) })
+  })().finally(() => { if (inFlight.get(url) === p) inFlight.delete(url) })
   inFlight.set(url, p)
   return p
 }
 
 export function resetLinkPreviewCache(): void {
+  generation++
   cache.clear()
   inFlight.clear()
 }

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   hoverLink, leaveLink, enterCard, leaveCard, dismissLink, dismissAllLinks,
-  getLinkHover, subscribeLinkHover, resetLinkHover, hoverUrl, isLinkOwnerActive,
+  getLinkHover, subscribeLinkHover, resetLinkHover, hoverUrl,
 } from './link-hover'
 import { useUISettingsStore } from '../../stores/useUISettingsStore'
 
@@ -127,7 +127,7 @@ describe('link-hover', () => {
   })
 })
 
-describe('hoverUrl / isLinkOwnerActive', () => {
+describe('hoverUrl', () => {
   beforeEach(() => { vi.useFakeTimers(); resetLinkHover(); useUISettingsStore.setState({ linkHoverPreview: true }) })
   afterEach(() => { resetLinkHover(); vi.useRealTimers(); useUISettingsStore.setState({ linkHoverPreview: true }) })
 
@@ -141,7 +141,6 @@ describe('hoverUrl / isLinkOwnerActive', () => {
     hoverUrl(A, u, anchor)
     vi.advanceTimersByTime(500)
     expect(getLinkHover()).toBeNull()
-    expect(isLinkOwnerActive(A)).toBe(false)
   })
 
   it('ignores everything when the switch is off', () => {
@@ -149,17 +148,56 @@ describe('hoverUrl / isLinkOwnerActive', () => {
     hoverUrl(A, url, anchor)
     vi.advanceTimersByTime(500)
     expect(getLinkHover()).toBeNull()
-    expect(isLinkOwnerActive(A)).toBe(false)
   })
+})
 
-  it('isLinkOwnerActive is true while pending and shown, only for the owner, false after close', () => {
-    expect(isLinkOwnerActive(A)).toBe(false)
+describe('scroll watch for a link in the page', () => {
+  // count the capture scroll listeners link-hover holds on window
+  let live: Set<EventListenerOrEventListenerObject>
+  beforeEach(() => {
+    vi.useFakeTimers(); resetLinkHover(); useUISettingsStore.setState({ linkHoverPreview: true })
+    live = new Set()
+    const add = window.addEventListener.bind(window), remove = window.removeEventListener.bind(window)
+    vi.spyOn(window, 'addEventListener').mockImplementation((t, h, o) => { if (t === 'scroll') live.add(h); add(t, h, o) })
+    vi.spyOn(window, 'removeEventListener').mockImplementation((t, h, o) => { if (t === 'scroll') live.delete(h); remove(t, h, o) })
+  })
+  afterEach(() => { resetLinkHover(); vi.restoreAllMocks(); vi.useRealTimers() })
+  const el = () => document.body.appendChild(document.createElement('a'))
+
+  it('holds one listener at most, however many links are hovered without a scroll', () => {
+    for (let i = 0; i < 50; i++) { hoverUrl(`o${i}`, `https://e.com/${i}`, anchor, el()); leaveLink(`o${i}`) }
+    expect(live.size).toBe(1)
+    vi.advanceTimersByTime(120)
+    expect(live.size).toBe(0)
+  })
+  it('removes it when the card closes, is replaced, or is dismissed', () => {
+    hoverUrl(A, url, anchor, el())
+    hoverUrl(B, 'https://f.com', anchor, el())
+    expect(live.size).toBe(1)
+    dismissLink(B)
+    expect(live.size).toBe(0)
+  })
+  it('adds none for a terminal link (no element) or a url hoverUrl turns away', () => {
     hoverLink(A, url, anchor)
-    expect(isLinkOwnerActive(A)).toBe(true)
-    expect(isLinkOwnerActive(B)).toBe(false)
+    hoverUrl(B, 'mailto:a@b.c', anchor, el())
+    expect(live.size).toBe(0)
+  })
+  it('closes on a scroll of something holding the link, not of something beside it', () => {
+    const box = document.body.appendChild(document.createElement('div'))
+    const link = box.appendChild(document.createElement('a'))
+    const side = document.body.appendChild(document.createElement('div'))
+    hoverUrl(A, url, anchor, link)
     vi.advanceTimersByTime(500)
-    expect(isLinkOwnerActive(A)).toBe(true)
-    dismissLink(A)
-    expect(isLinkOwnerActive(A)).toBe(false)
+    side.dispatchEvent(new Event('scroll'))
+    expect(getLinkHover()).not.toBeNull()
+    box.dispatchEvent(new Event('scroll'))
+    expect(getLinkHover()).toBeNull()
+    expect(live.size).toBe(0)
+  })
+  it('closes a pending card too, so it never appears at a stale place', () => {
+    hoverUrl(A, url, anchor, el())
+    document.dispatchEvent(new Event('scroll'))
+    vi.advanceTimersByTime(500)
+    expect(getLinkHover()).toBeNull()
   })
 })
