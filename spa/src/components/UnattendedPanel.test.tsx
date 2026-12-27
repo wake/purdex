@@ -688,6 +688,13 @@ describe('UnattendedPanel layout', () => {
     expect(screen.getByTestId('quota-section').parentElement!.className).toContain('divide-y')
   })
 
+  it('draws no paused section', async () => {
+    mockedGet.mockResolvedValue(page([approved('a1', at(9, 30))]))
+    open([A])
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    expect(screen.queryByTestId('paused-section')).toBeNull()
+  })
+
   it('is 480 px wide, whether or not a team cap is shown', async () => {
     mockedGet.mockResolvedValue(page([]))
     open([A])

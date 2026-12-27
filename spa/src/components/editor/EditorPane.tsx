@@ -316,6 +316,7 @@ function EditorPaneInner({ paneId, source, filePath, untitled, isActive, isFocus
           <MonacoWrapper
             key={buffer.modelId}
             content={buffer.content}
+            mixedEol={buffer.sourceMixedEol}
             language={buffer.language}
             modelId={buffer.modelId}
             isActive={isActive}
