@@ -2,6 +2,7 @@ package teammod
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -101,5 +102,43 @@ func TestRetiredHostConfig_LeadRelayOfARemoteMemberIsNotGated(t *testing.T) {
 	}
 	if f.rowCount("member_relay") != 0 || len(f.pauses()) != 0 || f.poolLeft("sid-1") != 0 {
 		t.Fatalf("cards %d, pauses %d, pool %d: want 0, 0, 0", f.rowCount("member_relay"), len(f.pauses()), f.poolLeft("sid-1"))
+	}
+}
+
+// Phase 5 N1(a): hello carries no idle numbers any more; the threshold and the growth stay. Red while the daemon still sends them.
+func TestRetiredHostConfig_HelloHasNoIdleNumbers(t *testing.T) {
+	f := newFixture(t)
+	retiredHostConfig(t, f)
+	code, _, body := f.hello("sid-2")
+	if code != http.StatusOK {
+		t.Fatalf("hello: %d %s", code, body)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(body, &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"idle_minutes", "idle_threshold"} {
+		if _, ok := raw[k]; ok {
+			t.Fatalf("hello still carries %q: %s", k, body)
+		}
+	}
+	for _, k := range []string{"threshold", "min_growth"} {
+		if _, ok := raw[k]; !ok {
+			t.Fatalf("hello lost %q: %s", k, body)
+		}
+	}
+}
+
+// Phase 5 N1(b): an older mod's idle (and half) begin without a person token is 409 self_relay_off on a pinned host, before and after.
+func TestRetiredHostConfig_AnOlderModsIdleBeginIsRefused(t *testing.T) {
+	for _, half := range []bool{false, true} {
+		f := newFixture(t)
+		retiredHostConfig(t, f)
+		r := beginReq("sid-1")
+		r.Reason, r.IdleMinutes, r.Half = team.RelayBeginReasonIdle, 40, half
+		code, body := f.do(http.MethodPost, "/api/relay/begin", r)
+		if code != http.StatusConflict || decodeErr(t, body).Error != team.ErrSelfRelayOff {
+			t.Fatalf("idle begin (half=%v): %d %s, want 409 %s", half, code, body, team.ErrSelfRelayOff)
+		}
 	}
 }

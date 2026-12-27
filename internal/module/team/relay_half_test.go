@@ -549,3 +549,42 @@ func TestReuseCard_ApproveRefusesWhenTheFreshHalfIsGone(t *testing.T) {
 		t.Fatalf("an ordinary approve: %d", c)
 	}
 }
+
+// Phase 5 N2: an older mod's idle and half flags are ignored: an ordinary ten-minute card, nothing of them stored, no fresh half.
+func TestBegin_AnOlderModsIdleAndHalfAreIgnored(t *testing.T) {
+	f := newFixture(t)
+	r := beginReq("sid-1")
+	r.Reason, r.IdleMinutes, r.Half = team.RelayBeginReasonIdle, 40, true
+	code, resp, body := f.beginRaw2(r)
+	if code != http.StatusCreated || resp.Op.State != team.RelayAwaitingApproval || resp.Op.Mode != "" {
+		t.Fatalf("begin: %d %s, want 201 awaiting_approval with no mode", code, body)
+	}
+	row := f.row(resp.RequestID)
+	if row.State != team.StateOpen || row.DeadlineAt-row.CreatedAt != team.SelfRelayDeadlineS*1000 {
+		t.Fatalf("row = %s life %d ms, want an open card of %d s", row.State, row.DeadlineAt-row.CreatedAt, team.SelfRelayDeadlineS)
+	}
+	var payload string
+	if err := f.m.store.db.QueryRow(`SELECT payload_json FROM approval_requests WHERE id = ?`, resp.RequestID).Scan(&payload); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{`"reason"`, `"idle_minutes"`, `"half"`, `"half_on_timeout"`} {
+		if strings.Contains(payload, k) {
+			t.Fatalf("payload keeps %s: %s", k, payload)
+		}
+	}
+	if _, _, ok := f.freshHalf("sid-1"); ok {
+		t.Fatal("a fresh half appeared")
+	}
+
+	// unattended on, a mod that speaks the half: still the ordinary auto approval, not a half
+	g := newFixture(t)
+	g.quotaWorld()
+	g.setQuota("sid-1", 2)
+	g.modHello("sid-1", "8")
+	r2 := beginReq("sid-1")
+	r2.Reason, r2.IdleMinutes = team.RelayBeginReasonIdle, 40
+	code, resp2, body := g.beginRaw2(r2)
+	if code != http.StatusCreated || resp2.Op.State != team.RelayClaimed || resp2.Op.Mode != "" {
+		t.Fatalf("unattended begin: %d %s, want claimed with no mode", code, body)
+	}
+}
