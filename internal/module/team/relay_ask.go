@@ -1,7 +1,6 @@
 package teammod
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -10,11 +9,11 @@ import (
 	"github.com/wake/purdex/internal/team"
 )
 
-// A member asks its lead to relay it (spec 2026-10-10-member-relay-ask §3.1). The member's mod calls POST
-// /api/relay/ask at a turn boundary once its usage is over the threshold; the daemon records the ask, tells the lead
-// (`pdx relay _<ref>` approves), and closes it after five minutes. The member is not paused; the daemon decides nothing.
+// POST /api/relay/ask is a fixed refusal: the member's own 70% ask is retired (spec 2026-12-27-auto-relay-retirement §2.2), and
+// an older mod only reads the error code. The route and this answer go with `pdx relay ask` in a later phase.
 
-// handleRelayAsk is POST /api/relay/ask.
+// handleRelayAsk is POST /api/relay/ask. A member of this host (local, or remote to its lead) is told relay_unsupported, any
+// other session (a lead included) not_member. Nothing is written, so it takes no createMu.
 func (m *Module) handleRelayAsk(w http.ResponseWriter, r *http.Request) {
 	if m.stopping() {
 		m.writeErr(w, http.StatusServiceUnavailable, team.ErrNotReady, "daemon is stopping", nil)
@@ -32,80 +31,25 @@ func (m *Module) handleRelayAsk(w http.ResponseWriter, r *http.Request) {
 		m.writeErr(w, http.StatusBadRequest, team.ErrBadRequest, "session_id is required; used_pct must be 0–100 and window non-negative", nil)
 		return
 	}
-	// A member whose lead is on another host asks through the lead host's capabilities first (MR-4, D8).
-	if row, ok, err := m.store.ActiveRemoteMemberBySession(req.SessionID); err != nil {
+	if _, ok, err := m.store.ActiveRemoteMemberBySession(req.SessionID); err != nil {
 		m.logf("[team] relay ask %s: %v", req.RequestID, err)
 		m.writeErr(w, http.StatusInternalServerError, errStorage, "team.db failed; see the daemon log", nil)
 		return
 	} else if ok {
-		if !m.memberAutoOn() {
-			m.writeMemberAutoOff(w)
-			return
-		}
-		m.askRemote(w, req, row)
+		m.writeMemberAutoOff(w)
 		return
 	}
-	// The same mutex as the lead's relay create: an ask and a `pdx relay` for the same member are strictly ordered
-	// (ask first → the relay accepts it; relay first → the ask is refused relay_open).
-	m.createMu.Lock()
-	// member_auto is read again under createMu (an adopt takes the same lock, so this read and the member's state are ordered):
-	// off, an active member of a live team is refused; anything else keeps the answer it always had (not_member).
-	if !m.memberAutoOn() {
-		_, _, isMember, merr := m.store.ActiveMemberInLiveTeam(req.SessionID)
-		if merr != nil || isMember {
-			m.createMu.Unlock()
-			if merr != nil {
-				m.logf("[team] relay ask %s: %v", req.RequestID, merr)
-				m.writeErr(w, http.StatusInternalServerError, errStorage, "team.db failed; see the daemon log", nil)
-				return
-			}
-			m.writeMemberAutoOff(w)
-			return
-		}
-	}
-	now := m.now()
-	ask, replay, err := m.store.CreateRelayAsk(RelayAsk{ID: req.RequestID, SessionID: req.SessionID, UsedPct: req.UsedPct, Window: req.Window,
-		CreatedAt: now, ExpiresAt: now + team.RelayAskHoldS*1000})
-	// Unattended, the daemon answers a new ask itself (RT-2b T22), still under createMu so no `pdx relay` slips between.
-	if err == nil && !replay && m.unattendedOn() && m.acceptAskUnattended(ask) {
-		if cur, ok, gerr := m.store.GetRelayAsk(ask.ID); gerr == nil && ok {
-			ask = cur
-		}
-		m.createMu.Unlock()
-		m.writeJSON(w, http.StatusOK, team.RelayAskResponse{ID: ask.ID, State: ask.State, ExpiresAt: ask.ExpiresAt})
-		return
-	}
-	if err == nil && !replay { // an ask that was paused or withdrawn above is not the lead's to answer: re-read for the response and the notice
-		if cur, ok, gerr := m.store.GetRelayAsk(ask.ID); gerr == nil && ok {
-			ask = cur
-		}
-	}
-	m.createMu.Unlock()
-	switch {
-	case errors.Is(err, ErrAskNotMember):
-		m.writeErr(w, http.StatusConflict, team.ErrNotMember, "the session is not an active member of a live team", nil)
-		return
-	case errors.Is(err, ErrAskRemote):
-		m.writeErr(w, http.StatusConflict, team.ErrRelayUnsupported, "the member lives on another host; a cross-host member relay is not supported", nil)
-		return
-	case errors.Is(err, ErrAskRelayOpen):
-		if !m.writeRelayOpen(w, req.SessionID) {
-			m.writeErr(w, http.StatusConflict, team.ErrRelayOpen, "this session already has a relay in progress", nil)
-		}
-		return
-	case err != nil:
+	_, _, isMember, err := m.store.ActiveMemberInLiveTeam(req.SessionID)
+	if err != nil {
 		m.logf("[team] relay ask %s: %v", req.RequestID, err)
 		m.writeErr(w, http.StatusInternalServerError, errStorage, "team.db failed; see the daemon log", nil)
 		return
 	}
-	if ask.SessionID != req.SessionID { // the id belongs to another session's ask
-		m.writeErr(w, http.StatusConflict, team.ErrBadRequest, "request_id belongs to another session's ask", nil)
+	if isMember {
+		m.writeMemberAutoOff(w)
 		return
 	}
-	if !replay && ask.State == team.RelayAskOpen {
-		m.notifyAskAsync(ask)
-	}
-	m.writeJSON(w, http.StatusOK, team.RelayAskResponse{ID: ask.ID, State: ask.State, ExpiresAt: ask.ExpiresAt, Replay: replay})
+	m.writeErr(w, http.StatusConflict, team.ErrNotMember, "the session is not an active member of a live team", nil)
 }
 
 // writeMemberAutoOff is the answer to an ask while relay.member_auto is off. relay_unsupported is the code the mod already

@@ -1,6 +1,7 @@
 package teammod
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -87,4 +88,68 @@ func TestMemberAuto_TickSendsNoUsageOrIdleNotice(t *testing.T) {
 	if n := len(f.sender.calls()); n != 0 {
 		t.Fatalf("%d notices on a tick, want 0: %+v", n, f.sender.calls())
 	}
+}
+
+// POST /api/relay/ask is a fixed refusal now: a member of this host (local or remote) is told relay_unsupported, anyone else
+// not_member, a bad request_id is 400, and nothing is written or sent.
+func (f *fixture) postAsk(reqID, sid string, pct int) (int, team.RelayAskResponse, team.APIError) {
+	f.t.Helper()
+	code, body := f.do(http.MethodPost, "/api/relay/ask", team.RelayAskRequest{RequestID: reqID, SessionID: sid, UsedPct: pct, Window: 1000000})
+	var resp team.RelayAskResponse
+	var ae team.APIError
+	if code == http.StatusOK {
+		if err := json.Unmarshal(body, &resp); err != nil {
+			f.t.Fatal(err)
+		}
+	} else {
+		ae = decodeErr(f.t, body)
+	}
+	return code, resp, ae
+}
+
+func (f *fixture) wantNothingWrittenOrSent(what string) {
+	f.t.Helper()
+	for _, tbl := range []string{"relay_asks", "team_facts", "relay_ops"} {
+		if n := f.count(`SELECT COUNT(*) FROM ` + tbl); n != 0 {
+			f.t.Fatalf("%s: %d rows in %s", what, n, tbl)
+		}
+	}
+	if c := f.sender.calls(); len(c) != 0 {
+		f.t.Fatalf("%s: messages sent: %+v", what, c)
+	}
+}
+
+func TestMemberAuto_AskIsAFixedRefusal(t *testing.T) {
+	f := gateFixture(t, true, true, 0) // unattended on, member_auto on (fakeAllOn)
+	for _, tc := range []struct {
+		name, sid string
+		want      int
+		wantErr   string
+	}{
+		{"a local member", "sid-m1", http.StatusConflict, team.ErrRelayUnsupported},
+		{"nobody", "sid-nobody", http.StatusConflict, team.ErrNotMember},
+		{"the lead", "sid-1", http.StatusConflict, team.ErrNotMember},
+	} {
+		code, _, ae := f.postAsk(rid(1100), tc.sid, 71)
+		if code != tc.want || ae.Error != tc.wantErr {
+			t.Fatalf("%s: %d %+v, want %d %s", tc.name, code, ae, tc.want, tc.wantErr)
+		}
+	}
+	if code, _, ae := f.postAsk("not-a-uuid", "sid-m1", 71); code != http.StatusBadRequest || ae.Error != team.ErrBadRequest {
+		t.Fatalf("bad request_id: %d %+v", code, ae)
+	}
+	f.wantNothingWrittenOrSent("local asks")
+}
+
+func TestMemberAuto_AskOfARemoteMemberIsRefusedWithoutReadingTheLeadHost(t *testing.T) {
+	f, fc := remoteAskFixture(t)
+	f.unatt.set(true)
+	code, _, ae := f.postAsk(rid(1101), "sid-1", 71)
+	if code != http.StatusConflict || ae.Error != team.ErrRelayUnsupported {
+		t.Fatalf("remote ask: %d %+v", code, ae)
+	}
+	if fc.capsAsked() != 0 {
+		t.Fatalf("%d capability reads, want 0", fc.capsAsked())
+	}
+	f.wantNothingWrittenOrSent("remote ask")
 }

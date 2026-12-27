@@ -3,6 +3,8 @@ package teammod
 import (
 	"database/sql"
 	"errors"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/wake/purdex/internal/team"
@@ -119,5 +121,42 @@ func TestRelayCreate_AcceptsTheAskWhenTheOpAwaitsApproval(t *testing.T) {
 	}
 	if a := f.ask(rid(550)); a.State != team.RelayAskAccepted || a.OpID != op.ID {
 		t.Fatalf("ask: %+v", a)
+	}
+}
+
+// The lead accepting a final ask nobody answered resumes the member: the relay_unanswered pause goes, the member is told it was
+// accepted, then the messages bounced meanwhile are listed. Mutation gate: skip leaveAskAcceptedIn in the accept -> the pause stays (red).
+func TestRelayCreate_AcceptingAnUnansweredAskResumesTheMember(t *testing.T) {
+	f := newFixture(t)
+	f.memberTeam("3")
+	now := f.clock.Load()
+	if _, err := f.m.store.db.Exec(`INSERT INTO relay_asks (id, team_id, spawn_op, session_id, used_pct, window, state, created_at, expires_at, unanswered_at)
+		VALUES (?, ?, 'op-m1', 'sid-m1', 92, 1000000, 'open', ?, ?, ?)`, rid(920), uid(1), now, team.UnansweredDeadlineMs, now+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.store.AddPause(PauseRow{SessionID: "sid-m1", Cause: team.PauseCauseUnanswered, Role: team.PauseRoleMember, TeamID: uid(1), LeadSessionID: "sid-1", Ref: "_mem001", Since: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.store.db.Exec(`INSERT INTO pause_bounces (session_id, from_addr, text_hash, at, first_line) VALUES ('sid-m1', 'a', 'h1', 1, 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	code, op, ae := f.createRelay(rid(921), "/tmp/10.sock", "_mem001")
+	if code != http.StatusCreated {
+		t.Fatalf("relay: %d %+v", code, ae)
+	}
+	if _, ok := f.pauses()["sid-m1/relay_unanswered"]; ok {
+		t.Fatal("the pause row is still there")
+	}
+	n := f.noticesOf("sid-m1")
+	if len(n) < 2 || n[len(n)-2] != team.PauseResumedMemberAccepted || !strings.HasPrefix(n[len(n)-1], "[pdx team] 暫停期間有 1 則訊息被退回") {
+		t.Fatalf("notices = %q, want the accepted text then the bounce list", n)
+	}
+	var state, opID string
+	var closed int64
+	if err := f.m.store.db.QueryRow(`SELECT state, op_id, closed_at FROM relay_asks WHERE id = ?`, rid(920)).Scan(&state, &opID, &closed); err != nil {
+		t.Fatal(err)
+	}
+	if state != team.RelayAskAccepted || opID != op.ID || closed == 0 {
+		t.Fatalf("ask = %s op %q closed %d, want accepted by %s", state, opID, closed, op.ID)
 	}
 }
