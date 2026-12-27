@@ -1,0 +1,80 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+type Handlers = Record<string, (...a: never[]) => void>
+const wins: Array<{ wc: { setWindowOpenHandler: ReturnType<typeof vi.fn>; on: ReturnType<typeof vi.fn>; send: ReturnType<typeof vi.fn> }; h: Handlers; winH: Handlers; open?: (d: { url: string }) => { action: string }; loadURL: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }> = []
+
+vi.mock('electron', () => {
+  class BrowserWindow {
+    webContents: unknown
+    loadURL = vi.fn()
+    close = vi.fn()
+    isDestroyed = () => false
+    on: ReturnType<typeof vi.fn>
+    constructor() {
+      const entry = { h: {} as Handlers, winH: {} as Handlers, loadURL: this.loadURL, close: this.close } as (typeof wins)[number]
+      entry.wc = {
+        setWindowOpenHandler: vi.fn((f) => { entry.open = f }),
+        on: vi.fn((ev: string, f: never) => { entry.h[ev] = f }),
+        send: vi.fn(),
+      }
+      this.webContents = entry.wc
+      this.on = vi.fn((ev: string, f: never) => { entry.winH[ev] = f })
+      wins.push(entry)
+    }
+  }
+  return { BrowserWindow, WebContentsView: class {}, app: {} }
+})
+const openExternal = vi.fn()
+vi.mock('./browser-view-ipc', () => ({ openAllowedExternalUrl: (u: string) => openExternal(u) }))
+
+import { BrowserWindow } from 'electron'
+import { MiniWindowManager } from './mini-browser-window'
+
+const views = () => ({ open: vi.fn(), destroy: vi.fn(), getCurrentState: vi.fn(() => ({ url: 'https://example.com/a' })) })
+const parent = () => new BrowserWindow() as unknown as BrowserWindow
+
+describe('MiniWindowManager guards its window', () => {
+  beforeEach(() => { wins.length = 0; openExternal.mockClear() })
+
+  it('the mini window registers the window open handler, will-navigate and will-redirect', () => {
+    new MiniWindowManager(views() as never).open(parent(), 'https://example.com/')
+    const mini = wins[1]
+    expect(mini.wc.setWindowOpenHandler).toHaveBeenCalledTimes(1)
+    expect(Object.keys(mini.h)).toEqual(expect.arrayContaining(['will-navigate', 'will-redirect']))
+  })
+
+  it('trusts only its own mini-browser.html: the main SPA page and outside URLs are blocked', () => {
+    new MiniWindowManager(views() as never).open(parent(), 'https://example.com/')
+    const mini = wins[1]
+    const nav = (url: string) => { const e = { preventDefault: vi.fn() }; (mini.h['will-navigate'] as never as (e: unknown, u: string) => void)(e, url); return e.preventDefault.mock.calls.length > 0 }
+    const redir = (url: string) => { const e = { url, isMainFrame: true, preventDefault: vi.fn() }; (mini.h['will-redirect'] as never as (e: unknown) => void)(e); return e.preventDefault.mock.calls.length > 0 }
+    expect(nav('app://./mini-browser.html?paneId=mini-9')).toBe(false)
+    expect(nav('app://./index.html')).toBe(true)
+    expect(nav('https://example.com/')).toBe(true)
+    expect(nav('file:///etc/passwd')).toBe(true)
+    expect(redir('https://example.com/')).toBe(true)
+    expect(openExternal).not.toHaveBeenCalled()
+  })
+
+  it('its "open in external browser" window.open goes to the OS browser and opens no window', () => {
+    new MiniWindowManager(views() as never).open(parent(), 'https://example.com/')
+    expect(wins[1].open!({ url: 'https://example.com/a' })).toEqual({ action: 'deny' })
+    expect(openExternal).toHaveBeenCalledWith('https://example.com/a')
+    expect(wins).toHaveLength(2)
+  })
+
+  it('still loads its page, moves to a tab and cleans up on close', () => {
+    const v = views()
+    const p = parent()
+    const m = new MiniWindowManager(v as never)
+    m.open(p, 'https://example.com/')
+    const mini = wins[1]
+    expect(v.open).toHaveBeenCalledWith(expect.anything(), 'https://example.com/', 'mini-1')
+    expect(mini.loadURL).toHaveBeenCalledWith('app://./mini-browser.html?paneId=mini-1')
+    m.moveToTab('mini-1')
+    expect(wins[0].wc.send).toHaveBeenCalledWith('browser-view:open-in-tab', 'https://example.com/a')
+    expect(mini.close).toHaveBeenCalled()
+    mini.winH['closed']()
+    expect(v.destroy).toHaveBeenCalledWith('mini-1')
+  })
+})
