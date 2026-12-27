@@ -250,7 +250,6 @@
   "settings.terminal.link_detect.title": "Terminal link detection",
   "settings.terminal.link_detect.desc": "Which kinds of file paths in terminal output become clickable links",
   "settings.terminal.link_detect.bare.label": "Bare filenames",
-  "settings.terminal.link_detect.hover.label": "Link preview on hover",
   "settings.terminal.link_detect.bare.desc": "e.g. package.json — high false-positive rate; off by default",
   "settings.editor.link_detect.title": "File path link detection",
   "settings.editor.link_detect.desc": "Which kinds of file paths become clickable links (in terminals and other surfaces)",

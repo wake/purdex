@@ -156,8 +156,6 @@ interface UISettings {
   setLinkDetectRelativeSlash: (v: boolean) => void
   linkDetectBareFilename: boolean
   setLinkDetectBareFilename: (v: boolean) => void
-  linkHoverPreview: boolean
-  setLinkHoverPreview: (v: boolean) => void
 
   tabIndicatorStyle: TabIndicatorStyle
   setTabIndicatorStyle: (style: TabIndicatorStyle) => void
@@ -229,8 +227,6 @@ export const useUISettingsStore = create<UISettings>()(
         setLinkDetectRelativeSlash: (v) => set({ linkDetectRelativeSlash: v }),
         linkDetectBareFilename: false,
         setLinkDetectBareFilename: (v) => set({ linkDetectBareFilename: v }),
-        linkHoverPreview: true,
-        setLinkHoverPreview: (v) => set({ linkHoverPreview: v }),
 
         tabIndicatorStyle: 'badge' as TabIndicatorStyle,
         setTabIndicatorStyle: (style) => set({ tabIndicatorStyle: style }),

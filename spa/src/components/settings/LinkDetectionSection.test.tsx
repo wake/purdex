@@ -19,15 +19,6 @@ describe('LinkDetectionSection', () => {
     expect(useUISettingsStore.getState().linkDetectBareFilename).toBe(true)
   })
 
-  it('renders the hover-preview toggle, on by default, bound to store', () => {
-    useUISettingsStore.setState({ linkHoverPreview: true })
-    render(<LinkDetectionSection />)
-    const toggle = screen.getByLabelText(/Link preview on hover|停留預覽連結/)
-    expect(toggle.getAttribute('aria-checked')).toBe('true')
-    fireEvent.click(toggle)
-    expect(useUISettingsStore.getState().linkHoverPreview).toBe(false)
-  })
-
   it('does not render the file-path toggles (those moved to Editor settings)', () => {
     render(<LinkDetectionSection />)
     expect(screen.queryByLabelText(/Absolute paths|絕對路徑/)).toBeNull()

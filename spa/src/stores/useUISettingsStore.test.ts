@@ -517,13 +517,6 @@ describe('link detection settings', () => {
     expect(s.linkDetectBareFilename).toBe(false)
   })
 
-  it('linkHoverPreview defaults to true and its setter writes it', () => {
-    expect(useUISettingsStore.getInitialState().linkHoverPreview).toBe(true)
-    useUISettingsStore.getState().setLinkHoverPreview(false)
-    expect(useUISettingsStore.getState().linkHoverPreview).toBe(false)
-    useUISettingsStore.getState().setLinkHoverPreview(true)
-  })
-
   it('setters toggle the flags in both directions', () => {
     const store = useUISettingsStore.getState()
     store.setLinkDetectAbsolute(false)
