@@ -11,8 +11,7 @@
 //
 // Writes: per (host, root, field) a *desired* value (clicked, not yet sent) and an *in-flight* one (sent, not answered).
 // A stepper shows the desired value while there is one, else the in-flight one, else the confirmed one - so an answer or
-// an event about the other field (both carry the whole pair) never changes what this stepper shows. The writer
-// (relay-quota-writer.ts) drives these; this module only holds and merges.
+// an event about the other field (both carry the whole pair) never changes what this stepper shows.
 //
 // Reads (journal v5 §3.9): per host, the quota part of its last first unattended page, read through the one shared reader
 // (unattended-reader.ts). The unattended panel and the team settings both take their rows from here, so a re-read made
