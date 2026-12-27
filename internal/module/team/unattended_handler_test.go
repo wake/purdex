@@ -95,25 +95,26 @@ func (f *fixture) streamOf() (ops []string, states []team.UnattendedState) {
 	}
 }
 
-// D-U23-3 / rule 1 (RT-1b): switching on approves the open self_relay request by unattended and refuses the open lead request
-// (cancelled, unattended_refused; a closed event each), then broadcasts changed. Mutation gate: drop the sweep → red; approve the
-// lead request again → red.
-func TestUnattendedPut_OnSweepsOpenRequestsAndBroadcastsChanged(t *testing.T) {
+// D-U23-3 / rule 1 (RT-1b): switching on refuses the open lead request (cancelled, unattended_refused; a closed event), leaves the
+// open self_relay card open (the daemon approves no relay), then broadcasts changed. Mutation gate: drop the sweep → red; approve
+// the lead request again → red.
+func TestUnattendedPut_OnRefusesOpenAgentRequestsAndBroadcastsChanged(t *testing.T) {
 	f := newFixture(t)
 	f.realUnattended()
 	lead, relay := f.create(uid(1)), f.begin("sid-2")
 	f.streamOf()
 	v := f.switchTo(true)
-	if !v.On || v.Since != f.clock.Load() || v.Swept != 1 || v.Pending != 0 || v.Refused != 1 || len(v.Approved) != 1 {
-		t.Fatalf("view = %+v, want on since now, swept 1, refused 1, pending 0, the relay listed", v)
+	if !v.On || v.Since != f.clock.Load() || v.Refused != 1 || len(v.Approved) != 0 {
+		t.Fatalf("view = %+v, want on since now, refused 1, nothing listed", v)
 	}
-	a, _, _ := f.m.store.Get(relay.RequestID)
-	assertDecidedByUnattended(t, a, f.clock.Load())
+	if a, _, _ := f.m.store.Get(relay.RequestID); a.State != team.StateOpen {
+		t.Fatalf("relay card = %s, want open", a.State)
+	}
 	if l, _, _ := f.m.store.Get(lead.ID); l.State != team.StateCancelled || l.CloseReason != team.ErrUnattendedRefused {
 		t.Fatalf("lead row = %s (%s), want cancelled / %s", l.State, l.CloseReason, team.ErrUnattendedRefused)
 	}
 	ops, states := f.streamOf()
-	if want := []string{"approval.request closed", "approval.request closed", "team.unattended changed"}; !reflect.DeepEqual(ops, want) {
+	if want := []string{"approval.request closed", "team.unattended changed"}; !reflect.DeepEqual(ops, want) {
 		t.Fatalf("events = %v, want %v", ops, want)
 	}
 	if !states[0].On || states[0].ChangedBy == nil || states[0].ChangedBy.Label != appDesk.Label {
@@ -121,65 +122,40 @@ func TestUnattendedPut_OnSweepsOpenRequestsAndBroadcastsChanged(t *testing.T) {
 	}
 }
 
-// Decision 5 / rule 1: a row the switch-on sweep could not approve is
-// reported as pending, the PUT still answers 200, and the next tick
-// approves it. Mutation gate: fail the PUT when pending > 0 → red.
-func TestUnattendedPut_PendingIsReportedAndTheTickFinishesIt(t *testing.T) {
-	f := newFixture(t)
-	f.realUnattended()
-	relay := f.begin("sid-2")
-	failed := false
-	f.m.beforeAutoApprove = func(a team.Approval) error {
-		if a.ID == relay.RequestID && !failed {
-			failed = true
-			return errors.New("database is locked")
-		}
-		return nil
-	}
-	if v := f.switchTo(true); v.Swept != 0 || v.Pending != 1 {
-		t.Fatalf("view = swept %d pending %d, want 0, 1", v.Swept, v.Pending)
-	}
-	f.m.tick()
-	a, _, _ := f.m.store.Get(relay.RequestID)
-	assertDecidedByUnattended(t, a, f.clock.Load())
-}
-
 // SetUnattended is idempotent: a second on keeps since, sweeps nothing and
-// broadcasts nothing. The open row (refused by a rule: its origin became a
-// member) would be counted pending by a sweep.
+// broadcasts nothing.
 func TestUnattendedPut_OnTwiceKeepsSinceAndSweepsNothing(t *testing.T) {
 	f := newFixture(t)
 	f.realUnattended()
-	f.makeMember("sid-1")
-	f.manualOpened("sid-1") // a member's manual relay: a person's to approve, the daemon leaves it open
-	if v := f.switchTo(true); v.Pending != 1 {
-		t.Fatalf("first on: pending %d, want 1", v.Pending)
+	f.create(uid(1)) // an agent's lead request: the first on refuses it
+	if v := f.switchTo(true); v.Refused != 1 {
+		t.Fatalf("first on: refused %d, want 1", v.Refused)
 	}
 	since := f.clock.Load()
 	f.clock.Add(5_000)
 	f.streamOf()
 	v := f.switchTo(true)
-	if !v.On || v.Since != since || v.Swept != 0 || v.Pending != 0 {
-		t.Fatalf("second on = %+v, want on since %d, nothing swept or pending", v, since)
+	if !v.On || v.Since != since || v.Refused != 0 {
+		t.Fatalf("second on = %+v, want on since %d, nothing refused", v, since)
 	}
 	if ops, _ := f.streamOf(); len(ops) != 0 {
 		t.Fatalf("events = %v, want none", ops)
 	}
 }
 
-// Rule 3 (D-U23-6): off approves nothing more, leaves open requests open
-// and keeps the list of what was auto-approved.
+// Rule 3 (D-U23-6): off refuses nothing more, leaves open requests open
+// and keeps the list of what the daemon approved before (an old row).
 func TestUnattendedPut_OffKeepsTheListAndOpenRequests(t *testing.T) {
 	f := newFixture(t)
 	f.realUnattended()
 	f.makeMember("sid-1")
-	card := f.manualOpened("sid-1") // the card stays open: a rule leaves it to a person
+	card := f.manualOpened("sid-1") // the card stays open: it is a person's
 	f.switchTo(true)
-	relay := f.begin("sid-2") // approved at begin
+	closedAt(t, f.m.store, "old-relay", f.clock.Load(), team.UnattendedClient(), team.StateApproved) // a row an older daemon approved
 	f.clock.Add(1_000)
 	v := f.switchTo(false)
-	if v.On || v.Since != f.clock.Load()-1_000 || len(v.Approved) != 1 || v.Approved[0].ID != relay.RequestID {
-		t.Fatalf("off view = %+v, want off, since kept, the self relay listed", v)
+	if v.On || v.Since != f.clock.Load()-1_000 || len(v.Approved) != 1 || v.Approved[0].ID != "old-relay" {
+		t.Fatalf("off view = %+v, want off, since kept, the old row listed", v)
 	}
 	if a, _, _ := f.m.store.Get(card.RequestID); a.State != team.StateOpen {
 		t.Fatalf("card %s, want still open", a.State)
@@ -190,8 +166,7 @@ func TestUnattendedPut_OffKeepsTheListAndOpenRequests(t *testing.T) {
 	}
 }
 
-// D-U23-6: the list is what the daemon approved since the last switch-on;
-// switching on again starts it over.
+// D-U23-6: the list is what the daemon approved (an old row) since the last switch-on; switching on again starts it over.
 func TestUnattendedGet_ListsAutoApprovalsSinceTheLastOn(t *testing.T) {
 	f := newFixture(t)
 	f.realUnattended()
@@ -200,11 +175,11 @@ func TestUnattendedGet_ListsAutoApprovalsSinceTheLastOn(t *testing.T) {
 	}
 	f.switchTo(true)
 	f.personLead()
-	f.create(uid(1)) // a person's lead: approved by the person, so not in the daemon's list
-	relay := f.begin("sid-2")
+	f.create(uid(1))                                                                                 // a person's lead: approved by the person, so not in the daemon's list
+	closedAt(t, f.m.store, "old-relay", f.clock.Load(), team.UnattendedClient(), team.StateApproved) // a row an older daemon approved
 	f.switchTo(false)
 	code, v, raw := f.getUnattended("")
-	if code != http.StatusOK || v.On || !reflect.DeepEqual(ids(v.Approved), []string{relay.RequestID}) {
+	if code != http.StatusOK || v.On || !reflect.DeepEqual(ids(v.Approved), []string{"old-relay"}) {
 		t.Fatalf("GET after off: %d %s", code, raw)
 	}
 	f.clock.Add(1_000)
@@ -286,7 +261,7 @@ func TestUnattendedPut_AuditLineAndChangedBy(t *testing.T) {
 	f.switchTo(true)
 	f.switchTo(false)
 	lines := logs()
-	if n := countLines(lines, `[team] unattended on by app "Purdex.app @ air26" from 100.64.0.4:51234 (swept 0, pending 0)`); n != 1 {
+	if n := countLines(lines, `[team] unattended on by app "Purdex.app @ air26" from 100.64.0.4:51234 (refused 0)`); n != 1 {
 		t.Fatalf("on lines %d in %q, want 1", n, lines)
 	}
 	if n := countLines(lines, `[team] unattended off by app "Purdex.app @ air26" from 100.64.0.4:51234`); n != 1 {
@@ -328,12 +303,12 @@ func TestUnattendedPut_ListFailureAfterTheWriteIs200(t *testing.T) {
 	f := newFixture(t)
 	hc := f.realUnattended()
 	logs := f.logs()
-	f.begin("sid-2")
+	f.create(uid(1)) // an agent's lead request: the switch-on refuses it
 	f.streamOf()
 	f.m.store.beforeListAutoApproved = func() error { return errors.New("disk I/O error") }
 	v := f.switchTo(true)
-	if !v.On || v.Since != f.clock.Load() || v.Swept != 1 || v.Pending != 0 || !v.ListFailed || v.Approved == nil || len(v.Approved) != 0 || v.Truncated {
-		t.Fatalf("view = %+v, want on, swept 1, approved [], list_failed", v)
+	if !v.On || v.Since != f.clock.Load() || v.Refused != 1 || !v.ListFailed || v.Approved == nil || len(v.Approved) != 0 || v.Truncated {
+		t.Fatalf("view = %+v, want on, refused 1, approved [], list_failed", v)
 	}
 	if st, err := hc.Unattended(); err != nil || !st.On {
 		t.Fatalf("stored = %+v (%v), want on", st, err)
@@ -345,8 +320,8 @@ func TestUnattendedPut_ListFailureAfterTheWriteIs200(t *testing.T) {
 		t.Fatalf("list failure lines = %d in %q, want 1", n, logs())
 	}
 
-	if again := f.switchTo(true); !again.On || again.Swept != 0 || !again.ListFailed {
-		t.Fatalf("same PUT again = %+v, want on, nothing swept, list_failed", again)
+	if again := f.switchTo(true); !again.On || again.Refused != 0 || !again.ListFailed {
+		t.Fatalf("same PUT again = %+v, want on, nothing refused, list_failed", again)
 	}
 	if ops, _ := f.streamOf(); len(ops) != 0 {
 		t.Fatalf("events after an unchanged PUT = %v, want none", ops)
@@ -425,7 +400,7 @@ func TestUnattended_SurvivesARestart(t *testing.T) {
 	f := newFixture(t)
 	hc := f.realUnattended()
 	f.switchTo(true)
-	relay := f.begin("sid-2")
+	closedAt(t, f.m.store, "old-relay", f.clock.Load(), team.UnattendedClient(), team.StateApproved) // a row an older daemon approved
 	_ = f.m.Stop(context.Background())
 	_ = f.m.Close()
 	_ = hc.Stop(context.Background())
@@ -442,7 +417,7 @@ func TestUnattended_SurvivesARestart(t *testing.T) {
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, UnattendedRoute, nil))
 	var v team.UnattendedView
-	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil || rec.Code != http.StatusOK || !v.On || len(v.Approved) != 1 || v.Approved[0].ID != relay.RequestID {
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil || rec.Code != http.StatusOK || !v.On || len(v.Approved) != 1 || v.Approved[0].ID != "old-relay" {
 		t.Fatalf("after restart: %d %s", rec.Code, rec.Body)
 	}
 }

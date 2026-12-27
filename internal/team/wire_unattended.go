@@ -5,9 +5,8 @@ import "encoding/json"
 // ---- U23: unattended mode (unattended spec D-U23-1…7) ----
 //
 // One switch per host, stored in the daemon's host config and set only by
-// the team module's route (the App's). While it is on, the daemon approves
-// the AutoApprovable kinds itself, through the same statements a click runs,
-// recorded with the decider UnattendedClient().
+// the team module's route (the App's). While it is on, the daemon refuses
+// an agent's lead, adopt and spawn requests; it approves nothing itself (UnattendedClient() only labels old rows).
 
 const (
 	CapabilityUnattended = "relay.unattended.v1" // /api/info capabilities (D-U23-5)
@@ -18,23 +17,12 @@ const (
 	UnattendedPageDefault = 50  // GET /api/team/unattended's page size when limit is absent
 	UnattendedPageMax     = 200 // and its cap
 
-	// UnattendedLeadMaxMembers caps the grant of a lead request the daemon
-	// approves itself: min(requested, 3) members (U25 / D-U24-7). A click's
-	// grant is the person's and is not capped.
-	UnattendedLeadMaxMembers = 3
 )
 
 // UnattendedClient is decided_by of an auto-approval. It has no Addr: no
 // client decided.
 func UnattendedClient() Client {
 	return Client{Kind: ClientKindUnattended, Label: UnattendedLabel}
-}
-
-// AutoApprovable reports whether the switch approves requests of kind k:
-// lead and self_relay (U23) and adopt (U24 PL-1c). The hook kinds are never
-// approved by the daemon (U23 "不在範圍內").
-func AutoApprovable(k Kind) bool {
-	return k == KindSelfRelay || k == KindMemberRelay
 }
 
 // Lead and adopt requests are no longer approved by the daemon (relay/team rules v2, RT-1b): an agent's own request is refused
@@ -87,8 +75,6 @@ type UnattendedView struct {
 	Approved   []Approval `json:"approved"`              // never null (MarshalJSON)
 	Truncated  bool       `json:"truncated"`             // more rows exist before NextBefore
 	NextBefore int64      `json:"next_before,omitempty"` // the next page's cursor: a decided_at
-	Swept      int        `json:"swept,omitempty"`       // PUT only: open requests the switch-on approved
-	Pending    int        `json:"pending,omitempty"`     // PUT only: auto-approvable requests still open after the sweep
 	Refused    int        `json:"refused,omitempty"`     // PUT only: open lead / adopt requests the switch-on refused (cancelled, unattended_refused)
 	// Quotas is every live session of the host with its relay chain's numbers (#2062), for the panel's steppers.
 	// null when the quotas could not be read (the page above stays valid); [] when they were read and the host has no

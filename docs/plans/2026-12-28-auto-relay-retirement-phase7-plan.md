@@ -31,7 +31,7 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 | D8 | **資料**：`relay_quotas` 表與欄位留在既有 DB，不遷移、不 DROP。root 的計算改成只讀 `session_lineage`。建表與 `migrateRelayQuotaRev`（`relay_store.go:63-70`、`migrate.go:279-290`、`store.go:276-279`）跟最後一個讀它的程式同一張刪（7-3a），之後新建的 DB 不會有這張表。hostconfig 的 `relay_quota` 列留在 DB，不再讀。`approval_requests` 裡舊的 `self_relay`、`member_relay` 列留著，決定紀錄與 kind 常數也留著 | spec §5；第 6 期 D10 的做法。刪的那一張要確認：非測試程式已經沒有任何一句 SQL 提到 `relay_quotas` |
 | D9 | **「卡關閉 → op 跟著取消」這一整套這一期都留著，到第 11 期**。範圍是 `closeMemberRelay`（`member_relay_store.go:76-111`）、`kindOf`、`lockApproval`、`opOfRowIn`、`moveOpWithRowIn`、`closeWhere` 的 member_relay 分支（`store.go:644-650`）、`afterClose`（`relay_close.go:23-54`）、`closedRowReport`、`reconcileAwaitingOp`、`relay_report.go:104-132,356-370`。第 7 期與 7b 只刪「開卡、核准、扣額度」 | spec §3.2 的開機清理 `retireAutoRelay`（`boot.go:109-135`）每次開機都跑而且冪等，它就靠這一套取消舊卡與連帶的 op。刪掉的話，還原一份舊備份時，op 會永遠停在 `awaiting_approval` 並算進 `relays_active`，擋住 `pdx setup`，這正是 §3.2 要防的。`boot_retired_test.go`、`pause_retired_test.go` 守著它 |
 | D10 | `member_relay.go:139-141`（開機時對 `requested` 的 member op 重送控制訊息）屬於「lead 命令 member 接力」，要留。7-1b 整檔刪之前先搬進 `relay_report.go` 的 `reconcileRelays`，並補一條獨立的守護測試 | 目前只有 `rq2a_test.go:356` 的第 4 段在守它，而那個檔在 7-1b 會被刪掉或縮小 |
-| D11 | 無人值守的每秒重試（`sweeper.go` 的 `unattendedRetry`）在 7-2a 只拿掉自動核准那一半，拒絕 lead／adopt／agent spawn 卡的那一半照舊；`openAutoApprovable` 的判斷式改成只看 `UnattendedRefusable` | spec §2.1：無人值守開關本體與它三個非接力用途要留，守門員巡檢的時序不能變 |
+| D11 | 無人值守的每秒重試（`sweeper.go` 的 `unattendedRetry`）在 7-2a 只拿掉自動核准那一半，拒絕 lead／adopt／agent spawn 卡的那一半照舊；`openAutoApprovable` 的判斷式改成 `unattendedRefusableRow`（lead／adopt，或 agent 的 spawn 卡；7-2a R1：只看 `UnattendedRefusable` 會漏掉 spawn 卡） | spec §2.1：無人值守開關本體與它三個非接力用途要留，守門員巡檢的時序不能變 |
 | D12 | **沒有跨主機專屬的種類要收**。`team_caps` 的兩張清單與 `factKindApplied` 裡都沒有額度、池或卡片的種類，所以不用比照第 6 期 D7 同一張拿掉兩邊。唯一碰到跨主機的是遠端 member 的 op：原本被池的 gate 留在 `awaiting_approval`、核准後才排 `relay` 命令；7-1a 之後一律是 `forwarded`，而且立刻排命令。命令格式不變，新舊 lead 主機與 member 主機怎麼搭都相容 | `internal/module/peers/team_caps.go:16-25`、`team/facts_handler.go:126`、`relay_member_store.go:72-74,153-167` |
 | D13 | **舊 mod**：沒有 token 的 `begin` 照舊回 409 `self_relay_off`；手動的 member 也回 409 `self_relay_off`，非手動的 member 回 409 `member_relay_is_leads`。7b 只拿掉 hello 的 `threshold`、`min_growth`。`selfRelayState`、`RelaySwitches()` 的檢查與 hello 的 `self_relay` 是 A6，第 10 期才動，7b-1b 簡化 `relay_begin.go:56-92` 時不能拿掉 | spec §4.1、§6。舊 mod 讀這兩個數字時有 `> 0` 才用的守門（`431709a10:cmd/pdx/plugin/purdex/hooks/register.js:270-271`），沒有就用自己的預設（`:60-61`） |
 | D14 | **7b 先改測試，再刪程式**。7b-0a、7b-0b 只動測試：把「沒有 token 的 `begin`」入口換成 person 路徑（`personOpened`、`beginPerson`），拿掉緊接著的 `decide` 步驟。這兩張改完，在現有 daemon 上就要綠。7b-1a、7b-1b 才刪正式碼，並刪只測卡片本身的測試（盤點 §2.3 的 (b) 類） | spec §6 7b 的理由：約 30 個測試檔拿這條 `begin` 當入口。先刪入口，等於要在同一張裡改寫一批測試，那一張會超過 20 檔，也看不出哪些測試是改寫、哪些是刪除 |
@@ -48,8 +48,8 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 | 7-0 | 新能力名 `team.session_roots.v1`；SPA 的能力探測認新舊任一個 | 4（含 SPA 2） | 3 | ≈7 | +80／−10 | 否 | 最先，單獨進 816 |
 | 7-1a | 刪 member 池的 gate；拿掉 `team.relay_quota.v1` 的宣告 | 5 | 10 | ≈15 | −450 | 否 | 7-0 出版後的下一版 |
 | 7-1b | 刪 `member_relay` 的核准、重查、sweeper 與守門；搬 `requested` 重送 | 9 | 6 | ≈15 | −700 | 否 | 7-1a 之後 |
-| 7-2a | 刪無人值守對接力的自動核准 | 7 | 9 | ≈16 | −900 | 否 | 7-1b 之後 |
-| 7-2b | 刪自己額度的扣減、held、規則讀取；刪 `disablePauseEntry`、`quotaWorld` | 6 | 10 | ≈16 | −700 | 否 | 7-2a 之後 |
+| 7-2a | 刪無人值守對接力的自動核准 | 7 | 11 | 19 | −900 | 否 | 7-1b 之後 |
+| 7-2b | 刪自己額度的扣減、held、規則讀取；刪 `disablePauseEntry`、`quotaWorld`；刪 `Close.Auto`、`daemonClose`（從 7-2a 搬來） | 6 | 12 | ≈19 | −700 | 否 | 7-2a 之後 |
 | 7-3a | 刪額度的 PUT、事件、儲存與三個數字欄位；root 只讀 `session_lineage`；刪 `relay_quotas` 建表與遷移 | 9 | 6 | ≈15 | −600 | 否 | 7-2b 之後 |
 | 7-3b | 刪 hostconfig `relay_quota`、CLI 的額度與等待核准文字、手機白名單；改技能文件 | 8 | 8 | ≈16 | −400 | **是**（`SKILL.md`） | 7-3a 之後 |
 | 7b-0a | 測試入口換成 person 路徑（前半） | 0 | ≤18 | ≤18 | ±600 | 否 | 7-3b 之後 |
@@ -99,17 +99,16 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 
 - **正式碼**：
   - 先把 `member_relay.go:139-141` 搬進 `relay_report.go:376` 附近的 `reconcileRelays`（D10），然後整檔刪 `member_relay.go`。
+  - `reconcileRelays` 的另一個 member arm（12-28 lead 同意）：停在 `awaiting_approval` 的 member op 一律回報 `cancelled{abandoned}`，**不讀它的卡**，卡被核准過也一樣，不再轉 `requested` 或 forward。`retireAutoRelay` 先跑，已在同一個交易裡取消 open 的卡與 op；這裡剩下的只會來自還原的舊備份。不讀卡，就不會因為一次讀取失敗而讓 op 留下來算進 `relays_active`（7-1b 的 review）；若那張卡因 retire 失敗還開著，它之後關閉時 `moveOpWithRowIn` 不動已不在 awaiting 的 op。
   - `member_relay_store.go`：刪 `recheckMemberRelayIn`、`CloseMemberRelayApproved`、`spendPoolIn`、`CancelMemberRelayIfGone`，以及 recheck 用的兩個常數。D9 列的那些留著。
   - `relay_member_store.go`：刪 `forwardAwaitingOpIn`、`ForwardAwaitingOp`；同一張刪 `relay_forwarded.go` 的 `forwardEnqueuerFor`。
   - `store.go`：刪 `Close.Forward`（`:574`）。
-  - `unattended.go`：刪 `approve` 的 `case team.KindMemberRelay`（`:45-46`）與 `afterApproved` 的 `:107-112`。
+  - `unattended.go`：`approve` 的 `case team.KindMemberRelay`（`:45-46`）改成取消那張卡（op 由 `closeMemberRelay` 在同一個交易裡跟著取消），回 409 `unsupported_kind`；`afterApproved` 的 `:107-112` 刪掉。人點舊卡的「核准」原本會走到 `closeMemberRelay` 的拒絕而回 500。
   - `sweeper.go`：刪 `:108-118`。
-  - `relay_report.go`：刪 `:84-90`。
-  - `relay_claim.go`：刪 `:61-67`。
-  - `relay_store_report.go`：刪 `relayTransitionOK` 的 member 分支（`:30-34`）。
+  - `relay_report.go:84-90`、`relay_claim.go:61-67` 的 awaiting 守門**留著**；`relay_store_report.go` 的 `relayTransitionOK` member 分支改成 awaiting 只能轉 `cancelled`。原本寫「刪」，7-1b 的 R1 指出刪了之後，還原舊備份留下的 awaiting member op 可以被直接 claim（`TestClaim_IsIdempotentAndCarriesTheLead` 釘著）。
   - `internal/team/wire_relay_member.go`：刪 `MemberRelayPayload`（`:88-98`），並順手刪第 4 期留下、沒有呼叫者的死常數 `UnattendedAskAcceptedFmt` 等（`:117-131`），刪前先 `git grep`。
 - **測試**：
-  - `rq2a_test.go`：刪盤點 §2.1 列的那些；`TestRelayTransitionOK_PerKindMatrix` 改成只驗 self；`TestMemberRelay_ClosesMoveTheOpInTheSameTransaction`（`:237`）留著（D9）；`TestMemberRelay_BootRepairsAndResendsControl`（`:356`）的第 4 段搬出來，成為新的獨立守護測試。
+  - `rq2a_test.go`：刪盤點 §2.1 列的那些；`TestRelayTransitionOK_PerKindMatrix` 改成 member 的 awaiting 只能轉 cancelled；`TestMemberRelay_ClosesMoveTheOpInTheSameTransaction`（`:237`）留著（D9）；`TestMemberRelay_BootRepairsAndResendsControl`（`:356`）的第 4 段搬出來，成為新的獨立守護測試。
   - `relay_forwarded_card_test.go` 刪。其中 `TestForwardedUnpair_ALateMovedDoesNotReviveTheOp`（`:284`）若測的是 forwarded op 與 unpair，就搬進 `relay_forwarded_test.go`。
   - 跟著改：`outbox_kick_test.go:125`、`wire_relay_contract_test.go`、`boot_retired_test.go`（只動引用被刪符號的地方，取消舊卡的斷言要留）。
 - **新守護測試**：開機時 `requested` 的 member op 重送控制訊息（D10）。基底上綠，搬移之後也要綠。
@@ -117,23 +116,23 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 ### 7-2a 刪無人值守對接力的自動核准
 
 - **正式碼**：
-  - `unattended.go`：刪 `daemonClose`、`unattendedGrant`、`beginApproved`、`autoApprove`、`rememberRefusal`、`forgetRefusal`、`forgetClosedRefusals`、`autoApprovableRow`；`approve` 的 self_relay 分支在 7b-1b 才刪（D14）。`sweepUnattended` 只留拒絕的那一半（`:370-379`），刪 `:380-387` 與 `approved`／`pending` 的回傳。`reconcileUnattended` 改成只看 `UnattendedRefusable`。
+  - `unattended.go`：刪 `unattendedGrant`、`beginApproved`、`autoApprove`、`rememberRefusal`、`forgetRefusal`、`forgetClosedRefusals`、`autoApprovableRow`；`approve` 的 self_relay 分支在 7b-1b 才刪（D14）。`sweepUnattended` 只留拒絕的那一半（`:370-379`），刪 `:380-387` 與 `approved`／`pending` 的回傳。`reconcileUnattended` 改成只看 `unattendedRefusableRow`（D11）。
   - `relay_begin.go`：只改 `:206-212`，拿掉 `beginApproved` 的呼叫；`exhausted` 到 7-2b 才拿掉。
   - `sweeper.go`：刪 `:147` 的 `notAutoApprovedN`，`:161` 的 `openAutoApprovable` 判斷式改成只看拒絕（D11）。
-  - `module.go`：刪 `openAutoApprovable`、`notAutoApproved`、`notAutoApprovedN`、`beforeAutoApprove`（`:118-124,214,375-377`）。
-  - `store.go`：刪 `Close.Auto`（`:581`），連帶 `decidedByOf` 的 `Auto` 分支。`ErrReservedDecider`（`:593`）與 `handler_decide.go:36` 要留，用來拒絕偽造的 `kind=unattended`。
+  - `module.go`：刪 `notAutoApproved`、`notAutoApprovedN`、`beforeAutoApprove`（`:118-124,214,375-377`）；`openAutoApprovable` 改名 `openRefusable`，只看 `unattendedRefusableRow`（D11）。
+  - `daemonClose`、`Close.Auto` 這張留著（只剩測試在用），7-2b 一起刪；原本列在這張，搬過去是因為 7-2a 改完是 24 檔。
   - `unattended_handler.go`：刪 `Swept`、`Pending` 的計數。
   - `internal/team/wire_unattended.go`：刪 `AutoApprovable`、`Swept`、`Pending`；`UnattendedLeadMaxMembers` 若只剩測試在用，也一起刪。
 - **測試**：
   - `unattended_test.go`：刪盤點 §2.2 列的自動核准專屬測試；`TestSweepUnattended_ApprovesOpenSelfRelayRefusesLeadLeavesHookKinds` 拆開，保留「拒絕 lead」與「不碰 hook」兩段。三個非接力用途的 8 條要留，逐條列在 PR 說明。
   - `unattended_handler_test.go`：用 `f.begin` 造自動核准列的那幾條，改成直接用 SQL 寫一筆 `decided_by.kind=unattended` 的舊列，驗證 `approved` 照舊列出（D5）。開關本體的那些要留。
-  - `reserved_decider_test.go`：`TestDaemonClose_IsAuto`、`TestStoreClose_AutoIsRecordedAsUnattended…` 刪；其他三條要留，改成直接塞舊列。
   - `approval_events_push_test.go:46` 刪。
   - `sweeper_cadence_test.go:70-74` 改成用 lead 卡當觸發條件。
   - `pause_retired_test.go` 的 `TestPauseRetired_ALeftoverReaskCardIsNeverAutoApproved` 刪：沒有自動核准了。改成一條新的守護測試：無人值守開著時，舊的 `self_relay` 卡（含帶重問標記的那種）照舊 open，不會被核准。
   - `wire_unattended_test.go:114-124` 改成只驗 `UnattendedRefusable`。
   - `store_unattended_test.go` 的 `TestListAutoApproved_*` 留（D5）。
-- **新測試（先紅）**：無人值守開著、DB 存的規則開著時，一張 open 的 `self_relay` 卡經過開機、tick、切換開關，三條路都沒被核准。基底上不會紅，因為規則已經釘死；先紅改用 mutation 取代：在基底把 `RelayQuotaRule` 與開關改回讀存的值，這條會紅，記下 job。
+- **新測試（先紅）**：無人值守開著、DB 存的規則開著時，一張 open 的 `self_relay` 卡（含帶重問標記的）經過開機、tick、切換開關，三條路都沒被核准。原本以為基底上不會紅；實際上基底會核准它（自動核准不看額度規則），所以是真的先紅。
+- **實作時多做的**（7-2a 實作）：`rq1b_test.go` 只刪依賴自動核准的測試，整檔刪仍在 7-2b；另外刪 `TestBoot_AnExpiredLeaseIsExtendedBeforeTheUnattendedSweepLooksAtIt`（它守的是租約寬限排在自動核准之前）、`TestReuse_UnattendedBeginCarriesTheFile`、`TestManualUnattended_ASoloSessionIsStillApprovedAtBegin`；`approval_events_push_test.go` 那條不刪，改名成 `…APersonsLeadApprovedAtCreatePushesNothing`，因為它也守著 person 的 lead 在建立時直接核准不推播。
 
 ### 7-2b 刪自己額度的扣減、held 與規則讀取
 
@@ -145,9 +144,11 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
   - `module.go`：刪 `quotaRuleErr`、`quotaRule`、`heldMu`、`heldQuota`、`spent`，以及 `:508-512` 對 `hostconfig.RelayQuotaKey` 的讀取；`announceClosed:778` 的 `m.unhold` 也刪。
   - `unattended_handler.go`：刪 `fillHeld` 的兩處呼叫。
   - `internal/team/wire_unattended.go`：刪 `Held`。
-  - `store.go`：刪 `Close.SpendQuota`、`SpentOut`。
+  - `store.go`：刪 `Close.SpendQuota`、`SpentOut`；從 7-2a 搬來：刪 `Close.Auto`，連帶 `decidedByOf` 的 `Auto` 分支。`ErrReservedDecider` 與 `handler_decide.go:36` 要留，用來拒絕偽造的 `kind=unattended`。
+  - `unattended.go`：從 7-2a 搬來，刪 `daemonClose`。`team_store.go` 的 `ErrManualMemberNeedsPerson` 那段只對 `Auto` 生效，一起刪。
 - **測試**：
-  - `rq1b_test.go` 整檔刪。
+  - `rq1b_test.go` 整檔刪（它的 `fakeQuotaRule`、`setQuota`、`rowState`、`selfLeft` 有別的測試檔在用，先搬走）。
+  - 從 7-2a 搬來：`reserved_decider_test.go` 的 `TestDaemonClose_IsAuto`、`TestStoreClose_AutoIsRecordedAsUnattended…` 刪，其他三條改成直接塞舊列；`store_unattended_test.go`、`remote_members_test.go` 裡用 `Auto` 造舊列的地方改成 SQL。
   - `helpers_test.go`：刪 `disablePauseEntry`、`quotaWorld`（D15）。
   - `handler_test.go:409,521,530`：刪 `qrule` 欄位與註冊。
   - 跟著改：`manual_member_relay_test.go:227`、`relay_report_test.go:279`、`boot_retired_test.go:55`、`relay_half_test.go`、`relay_timeouts_test.go:43`（這條刪）、`relay_ask_accept_test.go`、`pause_retired_test.go:158` 剩下的 `self_relay` 子案例。

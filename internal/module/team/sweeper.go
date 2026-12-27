@@ -89,7 +89,7 @@ func (m *Module) tick() {
 		return
 	}
 	if len(open) == 0 {
-		m.reconcileUnattended(open) // forgets refusals of rows closed since
+		m.reconcileUnattended(open)
 		return
 	}
 	if m.afterListOpen != nil {
@@ -105,16 +105,6 @@ func (m *Module) tick() {
 			after, won, err = m.closeExpired(a.ID, now, team.StateTimeout)
 		case a.LeaseUntil <= now:
 			after, won, err = m.closeExpired(a.ID, now, team.StateAbandoned)
-		case a.Kind == team.KindMemberRelay:
-			// Liveness is the TEAM's (RQ-2 §4.2): the origin is the lead at create, which the lead's own relay ends while
-			// the row is rightly still open. A gone member is the approve's re-check, not the sweeper's.
-			if live, err := m.memberRelayTeamLive(a); err != nil || live {
-				if err != nil {
-					m.logf("[team] sweep %s: %v", a.ID, err)
-				}
-				continue
-			}
-			after, won, err = m.closeAs(a.ID, Close{State: team.StateAbandoned, DecidedAt: now})
 		case checkLive && m.sessionGone("approval "+a.ID, a.Origin.SessionID):
 			after, won, err = m.closeAs(a.ID, Close{State: team.StateAbandoned, DecidedAt: now})
 		default:
@@ -144,7 +134,7 @@ func (m *Module) openForTick(checkLive bool) ([]team.Approval, bool) {
 	// stands in for it, with one more read after it moves (openSettle).
 	dv, dvOk := m.store.DataVersion()
 	same := gen == m.openGen && dvOk == m.openDVOk && dv == m.openDV
-	if m.openRead && !checkLive && !m.openSettle && !m.unattendedRetry() && m.notAutoApprovedN.Load() == 0 && same && now < m.openNext && now-m.openAt < sweepReadMax.Milliseconds() {
+	if m.openRead && !checkLive && !m.openSettle && !m.unattendedRetry() && same && now < m.openNext && now-m.openAt < sweepReadMax.Milliseconds() {
 		return nil, false
 	}
 	open, err := m.store.ListOpen()
@@ -158,7 +148,7 @@ func (m *Module) openForTick(checkLive bool) ([]team.Approval, bool) {
 	// usually committed (a transaction that outlasts a tick is found by the periodic read).
 	m.openSettle = !dvOk && gen != m.openGen
 	m.openRead, m.openGen, m.openAt, m.openDV, m.openDVOk = true, gen, now, dv, dvOk
-	m.openAutoApprovable = slices.ContainsFunc(open, func(a team.Approval) bool { return autoApprovableRow(a) || team.UnattendedRefusable(a.Kind) })
+	m.openRefusable = slices.ContainsFunc(open, unattendedRefusableRow)
 	// the next moment a request falls due: only deadlines and leases still ahead count; one already past that stays open is looked
 	// at again by the periodic read, not on every tick
 	m.openNext = int64(math.MaxInt64)
@@ -173,12 +163,12 @@ func (m *Module) openForTick(checkLive bool) ([]team.Approval, bool) {
 	return open, true
 }
 
-// unattendedRetry is whether the unattended switch is on and the last read held a request it may approve: such a request is
+// unattendedRetry is whether the unattended switch is on and the last read held a request it refuses: such a request is
 // retried on every tick while it stays open (a transient store error must not wait for sweepReadMax), so those ticks read.
 // The switch is read without createMu: a stale answer costs one tick of lateness, not a wrong approval (the sweep itself
 // re-reads it under the lock).
 func (m *Module) unattendedRetry() bool {
-	if !m.openAutoApprovable || m.unattended == nil {
+	if !m.openRefusable || m.unattended == nil {
 		return false
 	}
 	st, err := m.unattended.Unattended()

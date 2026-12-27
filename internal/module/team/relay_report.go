@@ -82,7 +82,7 @@ func (m *Module) handleRelayReport(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if cur, ok, err := m.store.GetRelayOp(id); err == nil && ok && cur.Kind == team.RelayKindMember && cur.State == team.RelayAwaitingApproval {
-		// Only its member_relay row moves an awaiting member op (RQ-2 §3): a report would step past the person.
+		// A member op awaiting approval is a restored old backup's: only its card's close or the boot moves it (to cancelled).
 		m.writeJSON(w, http.StatusConflict, team.APIError{Error: team.ErrBadTransition, Detail: "the op awaits approval; only its approval row moves it", Op: &cur})
 		return
 	}
@@ -322,6 +322,12 @@ func (m *Module) moveTitle(op team.RelayOp) {
 // P6's. Nothing here waits for a hook. It holds createMu, as every caller
 // of reconcileAwaitingOp does, so a begin that races the boot sees the
 // reconciled op.
+//
+// retireAutoRelay runs before this, so no member_relay card is open here.
+// Two member arms stay: a `requested` op is sent its control message again
+// (a lead's relay of a member; idempotent), and an op left awaiting approval
+// (a restored old backup) is cancelled{abandoned} whatever its card says:
+// nobody approves a member relay any more, not even for an approved card.
 func (m *Module) reconcileRelays() {
 	ops, err := m.store.ListActiveRelayOps()
 	if err != nil {
@@ -373,7 +379,22 @@ func (m *Module) reconcileRelays() {
 			m.moveTitle(op)
 		}
 	}
-	m.reconcileMemberRelays(ops)
+	for _, op := range ops {
+		if op.Kind != team.RelayKindMember {
+			continue
+		}
+		switch op.State {
+		case team.RelayRequested:
+			m.sendMemberControlAsync(op)
+		case team.RelayAwaitingApproval:
+			// Whatever its card says (retireAutoRelay closed every open one above, and a card that is still open, because that
+			// step failed, closes later without touching an op that no longer awaits): no read, so no read can leave it here.
+			rep := RelayReport{State: team.RelayCancelled, Reason: team.RelayReasonAbandoned, At: now}
+			if _, _, err := m.store.ReportRelay(op.ID, rep); err != nil && !errors.Is(err, ErrNoSuchRelayOp) {
+				m.logf("[team] boot: member relay op %s: %v", op.ID, err)
+			}
+		}
+	}
 	m.reconcileOpsFromFrames(ops) // past claimed: the pane's frame says whether it cleared or died (#1735)
 }
 
