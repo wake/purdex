@@ -32,6 +32,11 @@ type backendValue struct {
 func nextBackend(t *testing.T, sub *core.EventSubscriber) (core.HostEvent, backendValue, map[string]any) {
 	t.Helper()
 	ev, _ := nextFrame(t, sub)
+	return decodeBackend(t, ev)
+}
+
+func decodeBackend(t *testing.T, ev core.HostEvent) (core.HostEvent, backendValue, map[string]any) {
+	t.Helper()
 	require.Equal(t, "conversation.backend", ev.Type)
 	var v backendValue
 	require.NoError(t, json.Unmarshal([]byte(ev.Value), &v))

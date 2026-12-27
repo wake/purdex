@@ -300,6 +300,7 @@ func (m *Module) exitManualResumeWorker(parent context.Context, sid, tmuxSession
 	}
 	m.logf("nex: manual resume %s in %s -> worker %s exited", sid, tmuxSession, execID)
 	m.broadcastWorkerExited(execID, sid, tmuxSession)
+	m.broadcastBackend(sid, "terminal", execID, tmuxSession, "manual_resume")
 	return true, ""
 }
 

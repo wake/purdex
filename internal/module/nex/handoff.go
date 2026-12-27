@@ -417,6 +417,8 @@ func (m *Module) handleNexHandoff(w http.ResponseWriter, r *http.Request) {
 	}
 
 	m.logf("nex: handoff %s → execution %s (%s, profile=%s, session_kept=%v)", code, result.ID, result.State, result.EffectiveProfile, kept)
+	// A 200 means the row exists and owns the conversation, whatever its state: the same answer header.backend gives.
+	m.broadcastBackend(owner.SessionID, "execution", result.ID, code, "handoff")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"execution_id":      result.ID,
 		"state":             string(result.State),
