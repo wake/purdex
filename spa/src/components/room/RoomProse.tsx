@@ -32,7 +32,7 @@ function ProseLink({ node: _node, href, ...props }: ComponentProps<'a'> & { node
   const watchScroll = () => {
     if (off.current) return
     const h = (e: Event) => {
-      const t = e.target // a scroll target is a Node or the window (not a Node; its identity differs across realms, so test Node-ness)
+      const t = e.target // the one scroll target that is not a Node is the window: treat it as the page scrolling
       if (!isLinkOwnerActive(owner)) { off.current?.(); return }
       if (!(t instanceof Node) || t === document || (!!ref.current && t.contains(ref.current))) { dismissLink(owner); off.current?.() }
     }
