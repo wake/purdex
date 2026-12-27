@@ -5,6 +5,9 @@ import { useNexHostStore } from '../../stores/useNexHostStore'
 import { usePoolStore } from './store'
 import { liveTopology, watchJobs, startJobsCatchUp, jobsDriver, resetLastOwnDaemons } from './jobs-driver-live'
 
+// No test here has a daemon (#4038): these reads fail as they would with none, instead of reaching the network.
+vi.mock('./jobs-api', async (orig) => ({ ...(await orig<typeof import('./jobs-api')>()), fetchJobsPage: () => Promise.reject(new Error('no network')) }))
+
 const A = 'app-a'
 const B = 'app-b'
 const WWD_A = '82b11c521df16c12'
