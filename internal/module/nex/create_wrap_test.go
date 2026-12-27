@@ -98,15 +98,6 @@ func TestCreateWrap_OwnedConversationIsRefused(t *testing.T) {
 			t.Fatalf("called=%v code=%d body=%s", probe.called, rec.Code, rec.Body)
 		}
 	})
-	t.Run("owned but body is broken → engine answers 400, not 409", func(t *testing.T) {
-		env := newTakebackEnv(t)
-		terminalOwns(env)
-		bad := append(createBody(tS), []byte(`junk`)...)
-		next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadRequest) })
-		if rec := postCreate(t, env, next, bad); rec.Code != 400 {
-			t.Fatalf("code = %d, want 400", rec.Code)
-		}
-	})
 	t.Run("no resume_session_id → no check", func(t *testing.T) {
 		env := newTakebackEnv(t)
 		probe := &createProbe{}
@@ -200,16 +191,58 @@ func (b *failingBody) Read(p []byte) (int, error) {
 	return copy(p, b.head), nil
 }
 
-func TestCreateWrap_ReadErrorIsHandedDownAsIs(t *testing.T) {
-	env := newTakebackEnv(t)
-	head := createBody(tS)
-	var got []byte
-	var gotErr error
+// serve runs the wrapper over a body that yields head and then errMidRead.
+func serveFailing(env *takebackEnv, head []byte) (got []byte, gotErr error, rec *httptest.ResponseRecorder) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got, gotErr = io.ReadAll(r.Body) })
 	req := httptest.NewRequest(http.MethodPost, "/v1/executions", nil)
 	req.Body = io.NopCloser(&failingBody{head: head})
-	env.m.handleCreateExecution(next).ServeHTTP(httptest.NewRecorder(), req)
-	if !bytes.Equal(got, head) || !errors.Is(gotErr, errMidRead) || env.terminals.Calls() != 0 {
-		t.Fatalf("got %q err=%v lookups=%d", got, gotErr, env.terminals.Calls())
-	}
+	rec = httptest.NewRecorder()
+	env.m.handleCreateExecution(next).ServeHTTP(rec, req)
+	return
+}
+
+func TestCreateWrap_ReadsTheBodyAsTheEngineDoes(t *testing.T) {
+	t.Run("garbage after the object, owned → 409", func(t *testing.T) {
+		env := newTakebackEnv(t)
+		terminalOwns(env)
+		probe := &createProbe{}
+		rec := postCreate(t, env, probe, append(createBody(tS), []byte(` xx`)...))
+		if probe.called || rec.Code != 409 {
+			t.Fatalf("called=%v code=%d", probe.called, rec.Code)
+		}
+	})
+	t.Run("whole value then a read error, owned → 409", func(t *testing.T) {
+		env := newTakebackEnv(t)
+		terminalOwns(env)
+		got, _, rec := serveFailing(env, createBody(tS))
+		if got != nil || rec.Code != 409 {
+			t.Fatalf("handed down (%q) or code=%d", got, rec.Code)
+		}
+	})
+	t.Run("whole value then a read error, free → handed down with the same error", func(t *testing.T) {
+		env := newTakebackEnv(t)
+		head := createBody(tS)
+		got, err, _ := serveFailing(env, head)
+		if !bytes.Equal(got, head) || !errors.Is(err, errMidRead) {
+			t.Fatalf("got %q err=%v", got, err)
+		}
+	})
+	t.Run("half a value then a read error → handed down, no check", func(t *testing.T) {
+		env := newTakebackEnv(t)
+		head := []byte(`{"resume_session_id":"` + tS)
+		got, err, _ := serveFailing(env, head)
+		if !bytes.Equal(got, head) || !errors.Is(err, errMidRead) || env.terminals.Calls() != 0 {
+			t.Fatalf("got %q err=%v lookups=%d", got, err, env.terminals.Calls())
+		}
+	})
+	t.Run("over the cap with an owned id → handed down, no check", func(t *testing.T) {
+		env := newTakebackEnv(t)
+		terminalOwns(env)
+		body := append([]byte(`{"resume_session_id":"`+tS+`","brief":"`), bytes.Repeat([]byte("a"), createBodyMax)...)
+		probe := &createProbe{}
+		postCreate(t, env, probe, body)
+		if !probe.called || len(probe.body) != len(body) || env.terminals.Calls() != 0 {
+			t.Fatalf("called=%v len=%d lookups=%d", probe.called, len(probe.body), env.terminals.Calls())
+		}
+	})
 }
