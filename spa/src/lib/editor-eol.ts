@@ -1,177 +1,110 @@
 const EOL_RE = /\r\n|\r|\n/g
+const CHUNK = 1 << 16
 
-// Two plain patterns: the alternation \r\n|\r is ~3x slower on a big chunk.
-const normalizeChunk = (c: string) => {
-  if (c.indexOf('\r') < 0) return c
-  const n = c.replace(/\r\n/g, '\n')
-  return n.indexOf('\r') < 0 ? n : n.replace(/\r/g, '\n')
+interface Analysis {
+  original: string
+  norm: string // `original` with every ending as '\n'
+  starts: number[] // offset in `original` where each segment starts (+ a sentinel: its length)
+  normStarts: number[] // the same offsets in `norm`
+  ends: string[] // each segment's ending; the last is ''
 }
 
-function split(s: string): { texts: string[]; ends: string[] } {
-  const texts: string[] = []
+// shortcut: one entry, a switch between two mixed buffers re-analyses (~100 ms on 7 MB); upgrade to a small LRU if that shows.
+let cache: Analysis | null = null
+
+function analyse(original: string): Analysis {
+  const starts = [0]
+  const normStarts = [0]
   const ends: string[] = []
-  let last = 0
-  for (const m of s.matchAll(EOL_RE)) {
-    texts.push(s.slice(last, m.index))
+  let extra = 0
+  for (const m of original.matchAll(EOL_RE)) {
+    const next = m.index + m[0].length
+    extra += m[0].length - 1
     ends.push(m[0])
-    last = m.index + m[0].length
+    starts.push(next)
+    normStarts.push(next - extra)
   }
-  texts.push(s.slice(last))
-  return { texts, ends }
+  ends.push('')
+  starts.push(original.length) // sentinels: "no suffix" is index n
+  const norm = toSingleEol(original, '\n')
+  normStarts.push(norm.length)
+  return { original, norm, starts, normStarts, ends }
+}
+
+// Equal chars from the front (or back, `back`), at most `limit`: 64 KiB chunks by native compare, then char by char in the first differing one.
+function common(a: string, b: string, limit: number, back: boolean): number {
+  const at = (s: string, i: number) => s.charCodeAt(back ? s.length - 1 - i : i)
+  const part = (s: string, i: number) => (back ? s.slice(s.length - i - CHUNK, s.length - i) : s.slice(i, i + CHUNK))
+  let i = 0
+  while (i + CHUNK <= limit && part(a, i) === part(b, i)) i += CHUNK
+  while (i < limit && at(a, i) === at(b, i)) i++
+  return i
+}
+
+/** First index in `xs` (sorted) with xs[i] >= x. */
+function lowerBound(xs: number[], x: number): number {
+  let lo = 0
+  let hi = xs.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (xs[mid] < x) lo = mid + 1
+    else hi = mid
+  }
+  return lo
 }
 
 /**
  * Give `edited` (text in any single EOL; its own endings are ignored) the per-line endings of `original`. O(n), no diff.
- * - Common prefix / suffix lines (by text) keep the ending of their original line; they are found by a char scan and
- *   copied from `original` verbatim, so only the changed middle is split.
+ * - Common prefix / suffix lines (by text) keep the ending of their original line.
  * - In the changed region, line k takes the ending of original region line k; extra lines take the region's last ending;
  *   a pure insertion takes the ending of the line before it (at the file start: the line after).
  * - The last line has no ending, so a final newline follows `edited`.
  * - A non-last line left without an ending takes the nearest one before it, else the first of `original`, else "\n".
  * - A whole replacement (no common lines) therefore maps endings by position: it cannot be restored line by line.
+ * The original's lines are analysed once and cached (it is the same string on every keystroke); a call then costs the compare
+ * of the two texts in chunks plus the changed middle.
  */
 export function restoreLineEndings(original: string, edited: string): string {
-  const ol = original.length
-  const el = edited.length
-  const isEol = (c: number) => c === 10 || c === 13
-  // Equal stretches without a CR in `original` are skipped with native compares (halved on a miss, so a difference is found by
-  // char steps within MIN_RUN); per-char reads are an order of magnitude slower than memcmp on a 7 MB file.
-  const CHUNK = 1 << 16
-  const editedCr = edited.indexOf('\r') >= 0
-  const MIN_RUN = 64
-  // Common lines from the front; po/pe sit at a line start in each string.
-  let po = 0
-  let pe = 0
-  let nextCr = -1
-  for (let i = 0, j = 0; ;) {
-    if (!editedCr) {
-      // Editor text is one EOL (here LF): normalize a chunk of `original` natively and compare it whole.
-      let end = Math.min(i + CHUNK, ol)
-      let norm = ''
-      let ok = false
-      while (end - i >= MIN_RUN) {
-        if (original.charCodeAt(end - 1) === 13 && original.charCodeAt(end) === 10) end-- // never end inside a CRLF
-        const chunk = original.slice(i, end)
-        norm = normalizeChunk(chunk)
-        if (edited.slice(j, j + norm.length) === norm) { ok = true; break }
-        end = i + ((end - i) >> 1)
-      }
-      if (ok) {
-        const k = Math.max(original.lastIndexOf('\n', end - 1), original.lastIndexOf('\r', end - 1))
-        if (k >= i) { po = k + 1; pe = j + norm.lastIndexOf('\n') + 1 }
-        i = end
-        j += norm.length
-        continue
-      }
-    } else if (nextCr < i) { nextCr = original.indexOf('\r', i); if (nextCr < 0) nextCr = ol }
-    let run = editedCr ? Math.min(nextCr - i, el - j, CHUNK) : 0
-    while (run >= MIN_RUN && !original.startsWith(edited.slice(j, j + run), i)) run >>= 1
-    if (run >= MIN_RUN) {
-      const k = original.lastIndexOf('\n', i + run - 1)
-      if (k >= i) { po = k + 1; pe = j + (k + 1 - i) }
-      i += run
-      j += run
-      continue
-    }
-    while (i < ol && j < el) {
-      const a = original.charCodeAt(i)
-      if (a !== edited.charCodeAt(j) || isEol(a)) break
-      i++
-      j++
-    }
-    if (i >= ol && j >= el) return original // every line matched
-    if (i >= ol || j >= el || !isEol(original.charCodeAt(i)) || !isEol(edited.charCodeAt(j))) break
-    i += original.charCodeAt(i) === 13 && original.charCodeAt(i + 1) === 10 ? 2 : 1
-    j += edited.charCodeAt(j) === 13 && edited.charCodeAt(j + 1) === 10 ? 2 : 1
-    po = i
-    pe = j
+  if (cache?.original !== original) cache = analyse(original)
+  const { norm, starts, normStarts, ends } = cache
+  const n = ends.length
+  const e = edited.indexOf('\r') < 0 ? edited : toSingleEol(edited, '\n')
+  if (e === norm) return original
+  const cp = common(norm, e, Math.min(norm.length, e.length), false)
+  const p = Math.min(lowerBound(normStarts, cp + 1) - 1, n - 1) // segments 0..p-1 end (with their '\n') inside the common prefix
+  const pe = normStarts[p]
+  // Suffix lines: start inside the common suffix, after the prefix lines, and begin a line in `e` too.
+  const cs = common(norm, e, Math.min(norm.length, e.length) - pe, true)
+  const shift = e.length - norm.length
+  let k = Math.min(lowerBound(normStarts, Math.max(norm.length - cs, pe - shift)), n)
+  if (k < n) {
+    const at = normStarts[k] + shift
+    if (at !== pe && at !== 0 && e.charCodeAt(at - 1) !== 10) k++ // starts mid-line in `e`: the next segment is safely inside
   }
-  // Common lines from the back, never crossing the prefix; so/se sit at a line start.
-  let so = ol
-  let se = el
-  let suffix = false
-  let lastCr = ol
-  for (let i = ol, j = el; ;) {
-    if ((i <= po || isEol(original.charCodeAt(i - 1))) && (j <= pe || isEol(edited.charCodeAt(j - 1)))) {
-      so = i
-      se = j
-      suffix = true
-      if (i <= po || j <= pe) break
-      i -= original.charCodeAt(i - 1) === 10 && i - 2 >= po && original.charCodeAt(i - 2) === 13 ? 2 : 1
-      j -= edited.charCodeAt(j - 1) === 10 && j - 2 >= pe && edited.charCodeAt(j - 2) === 13 ? 2 : 1
-      continue
-    }
-    if (i <= po || j <= pe) break
-    if (!editedCr) {
-      let start = Math.max(i - CHUNK, po)
-      let norm = ''
-      let ok = false
-      while (i - start >= MIN_RUN) {
-        if (original.charCodeAt(start) === 10 && original.charCodeAt(start - 1) === 13) start++ // never start inside a CRLF
-        const chunk = original.slice(start, i)
-        norm = normalizeChunk(chunk)
-        if (j - norm.length >= pe && edited.slice(j - norm.length, j) === norm) { ok = true; break }
-        start = i - ((i - start) >> 1)
-      }
-      if (ok) {
-        const a = original.indexOf('\n', start)
-        const b = original.indexOf('\r', start)
-        const k = a < 0 || (b >= 0 && b < a) ? b : a
-        if (k >= 0 && k < i) {
-          so = k + (original.charCodeAt(k) === 13 && original.charCodeAt(k + 1) === 10 ? 2 : 1)
-          se = j - norm.length + norm.indexOf('\n') + 1
-          suffix = true
-        }
-        i = start
-        j -= norm.length
-        continue
-      }
-    } else if (lastCr >= i) lastCr = original.lastIndexOf('\r', i - 1)
-    let run = editedCr ? Math.min(i - po, j - pe, i - 1 - lastCr, CHUNK) : 0
-    let ok = false
-    while (run >= MIN_RUN) {
-      while (run >= MIN_RUN && original.charCodeAt(i - run) === 10 && (original.charCodeAt(i - run - 1) === 13 || edited.charCodeAt(j - run - 1) === 13)) run-- // never start inside a CRLF
-      if (run >= MIN_RUN && original.startsWith(edited.slice(j - run, j), i - run)) { ok = true; break }
-      run >>= 1
-    }
-    if (ok) {
-      const k = original.indexOf('\n', i - run)
-      if (k >= 0 && k < i) { so = k + 1; se = j - (i - so); suffix = true }
-      i -= run
-      j -= run
-      continue
-    }
-    const i0 = i
-    while (i > po && j > pe) {
-      const a = original.charCodeAt(i - 1)
-      if (a !== edited.charCodeAt(j - 1) || isEol(a)) break
-      i--
-      j--
-    }
-    if (i === i0) break
-  }
-  const o = split(original.slice(po, so))
-  const e = split(edited.slice(pe, se))
-  if (suffix) { o.texts.pop(); e.texts.pop() } // the slice ends at a line start: the empty tail is no line
-  const first = original.match(/\r\n|\r|\n/)?.[0]
-  const before = po > 0 ? (original.charCodeAt(po - 1) === 10 && original.charCodeAt(po - 2) === 13 ? '\r\n' : original[po - 1]) : undefined
-  const oc = o.texts.length
-  // Pure insertion: the line before; at the file start, the line after (the suffix's first ending).
-  const insertEnd = before ?? (suffix ? original.slice(so).match(/^(?:\r\n|\r|\n)/)?.[0] : undefined) ?? first ?? ''
-  let prev = before ?? first ?? '\n'
+  const suffix = k < n
+  const es = suffix ? normStarts[k] + shift : e.length
+  const o = ends.slice(p, k)
+  const texts = e.slice(pe, es).split('\n')
+  if (suffix) texts.pop() // the slice ends at a line start: the empty tail is no line
+  const oc = o.length
+  // Pure insertion: the line before; at the file start, the line after.
+  const insertEnd = p > 0 ? ends[p - 1] : ends[k] ?? ''
+  let prev = p > 0 ? ends[p - 1] : n > 1 ? ends[0] : '\n'
   let mid = ''
-  for (let k = 0; k < e.texts.length; k++) {
+  for (let i = 0; i < texts.length; i++) {
     let end = ''
-    if (suffix || k < e.texts.length - 1) {
-      end = (oc > 0 ? o.ends[Math.min(k, oc - 1)] : po > 0 ? before : insertEnd) ?? ''
+    if (suffix || i < texts.length - 1) {
+      end = (oc > 0 ? o[Math.min(i, oc - 1)] : insertEnd) ?? ''
       if (end === '') end = prev
       prev = end
     }
-    mid += e.texts[k] + end
+    mid += texts[i] + end
   }
-  return original.slice(0, po) + mid + original.slice(so)
+  return original.slice(0, starts[p]) + mid + original.slice(starts[k])
 }
 
 export function toSingleEol(text: string, eol: '\r\n' | '\n'): string {
-  return text.replace(EOL_RE, eol)
+  if (eol === '\r\n') return text.replace(EOL_RE, eol)
+  const lf = text.replace(/\r\n/g, '\n') // two plain patterns: the alternation is ~3x slower on a big text
+  return lf.indexOf('\r') < 0 ? lf : lf.replace(/\r/g, '\n')
 }
