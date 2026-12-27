@@ -333,8 +333,20 @@ func (m *Module) forgetClosedRefusals(open []team.Approval) {
 	}
 }
 
-// autoApprovableRow is whether the daemon may approve a for the person: its kind is AutoApprovable.
-func autoApprovableRow(a team.Approval) bool { return team.AutoApprovable(a.Kind) }
+// autoApprovableRow is whether the daemon may approve a for the person: its kind is AutoApprovable and it is not a re-ask card
+// (a self_relay row opened with a release token, payload reask — a person's alone, UP-3b). No re-ask card is opened any more
+// (6a-3), but one left over in an old database stays a person's when the boot's cleanup could not cancel it (codex 6a-3 A-1); this
+// goes with SelfRelayPayload.Reask (6b-2).
+func autoApprovableRow(a team.Approval) bool {
+	if !team.AutoApprovable(a.Kind) {
+		return false
+	}
+	if a.Kind != team.KindSelfRelay {
+		return true
+	}
+	var p team.SelfRelayPayload
+	return json.Unmarshal(a.Payload, &p) != nil || !p.Reask
+}
 
 // sweepTick is sweepUnattended's why for the tick's reconciliation, whose
 // summary line is logged only when it approved something (a row a rule
