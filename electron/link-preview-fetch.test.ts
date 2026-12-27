@@ -67,7 +67,7 @@ describe('addresses', () => {
     const resolve = vi.fn()
       .mockResolvedValueOnce([PUB])
       .mockResolvedValue([{ address: '127.0.0.1', family: 4 }])
-    const request = vi.fn(async () => res())
+    const request = vi.fn(async (_u: URL, _p: ResolvedAddress, _s: AbortSignal) => res())
     expect(await fetchPreviewHtml(u('https://a.test/'), { resolve, request })).toBe('<html>ok</html>')
     expect(resolve).toHaveBeenCalledTimes(1)
     expect(request.mock.calls[0][1]).toBe(PUB)
