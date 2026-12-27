@@ -69,11 +69,6 @@ func (s *Store) CloseAllRelayAsks(now int64) (int64, error) {
 	return s.closeRelayAsks(`1 = 1`, nil, now)
 }
 
-// CloseRelayAskOf closes only sessionID's open asks, the same way (a person's release when the boot cleanup had failed).
-func (s *Store) CloseRelayAskOf(sessionID string, now int64) (int64, error) {
-	return s.closeRelayAsks(`session_id = ?`, []any{sessionID}, now)
-}
-
 func (s *Store) closeRelayAsks(cond string, args []any, now int64) (int64, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
