@@ -115,14 +115,7 @@ type Module struct {
 	unattended    hostconfig.UnattendedStore
 	unattendedErr string
 	quotaRuleErr  string // under createMu like unattendedErr: the last unreadable-switch error logged
-	// notAutoApproved (under createMu) is, per open row the daemon could
-	// not approve, the reason last logged (autoApprove): a refusal retried
-	// every tick logs once. A sweep, and every tick while it is not empty,
-	// forgets the rows no longer open. notAutoApprovedN is its size, which
-	// the tick reads without createMu (rememberRefusal / forgetRefusal).
-	notAutoApproved  map[string]string
-	notAutoApprovedN atomic.Int64
-	titles           TitleMover
+	titles        TitleMover
 	// usage is the agent module's per-session statusline reading; begin
 	// copies model_id / effort from it into the self_relay payload (the mod
 	// sends neither). Nil when the agent module is absent: both stay "".
@@ -206,13 +199,13 @@ type Module struct {
 	tickN        int          // sweeper ticks so far; only the sweeper goroutine (or a test) touches it
 	// the sweeper's last read of the open requests (openForTick): whether there is one, the store's write count and the time (ms)
 	// it was taken at, and when the next one of them falls due. Only the sweeper goroutine (or a test) touches them.
-	openRead           bool
-	openDV             int64 // the store's data_version at the last read, and whether it had one
-	openDVOk           bool
-	openAutoApprovable bool // the last read held a request the unattended sweep works on (approve or refuse)
-	openSettle         bool // the store's write count moved since the read before: read once more on the next tick
-	openGen            uint64
-	openAt, openNext   int64
+	openRead         bool
+	openDV           int64 // the store's data_version at the last read, and whether it had one
+	openDVOk         bool
+	openRefusable    bool // the last read held a request the unattended sweep refuses
+	openSettle       bool // the store's write count moved since the read before: read once more on the next tick
+	openGen          uint64
+	openAt, openNext int64
 	// bootAt is when Start ran (unix ms): no team ends before bootAt +
 	// BootGraceS, the grace open requests get (spec §9.2). 0 for a module
 	// that never started (most tests): no grace.
@@ -370,9 +363,6 @@ type Module struct {
 	// createMu; tests turn the unattended switch on there and prove the
 	// create reads it under the lock. nil in production.
 	beforeCreateLock func()
-	// beforeAutoApprove, when set, runs in autoApprove before the approve;
-	// an error fails that approve there (tests). nil in production.
-	beforeAutoApprove func(a team.Approval) error
 	// noticeKick is a test seam called after kickNotices when an adopt approval won; afterApproved is its
 	// only caller. nil until then (tests count it).
 	noticeKick func()

@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/wake/purdex/internal/module/hostconfig"
 	"github.com/wake/purdex/internal/team"
 )
 
@@ -251,23 +250,6 @@ func TestManualUnattended_AMembersManualRelayAlwaysWaitsForAPerson(t *testing.T)
 	if n := f.selfLeft("sid-1"); n != 2 {
 		t.Fatalf("self_left = %d after the person's approve, want 2 (a member has no quota of its own)", n)
 	}
-}
-
-// An unattended LEAD or solo session is unchanged: the same switch settings still approve it at begin.
-func TestManualUnattended_ASoloSessionIsStillApprovedAtBegin(t *testing.T) {
-	f := newFixture(t)
-	f.unatt.set(true)
-	r := manualReq("sid-1") // manual from a session with no role is just a begin
-	code, body := f.do(http.MethodPost, "/api/relay/begin", r)
-	if code != http.StatusCreated {
-		t.Fatalf("begin: %d %s", code, body)
-	}
-	var out team.RelayBeginResponse
-	_ = json.Unmarshal(body, &out)
-	if st := f.rowState(out.RequestID); st != team.StateApproved {
-		t.Fatalf("row = %s, want approved", st)
-	}
-	_ = hostconfig.DefaultRelaySwitches
 }
 
 // D3: the cleared that moves a member row stamps that row's team on the self op, in the same transaction. A lead's
