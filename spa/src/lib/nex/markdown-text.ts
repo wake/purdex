@@ -1,7 +1,7 @@
 // spa/src/lib/nex/markdown-text.ts — the text RoomProse puts on screen for a
 // markdown source (R3 PR #1492 finding R1-F2). Search indexes agent prose by
 // this, not by the source: a link's URL, a code fence's language tag and an
-// image's alt are in the source but not on screen, and `nee**dle**` is one
+// image's markup are in the source but not on screen, and `nee**dle**` is one
 // word on screen but not in the source. search-highlight locates a match by
 // its ordinal among the occurrences in the unit element's `textContent`, so
 // the index and the DOM must count occurrences the same way.
@@ -16,16 +16,19 @@
 // — it draws `<b>x</b>` as those characters — so a raw node counts as its
 // value. Everything else is the DOM's `textContent`: every text node's value
 // in document order, the `\n` text nodes remark-rehype puts between blocks
-// included, element properties (href, src, alt) excluded. A GFM table's
+// included, element properties (href, src, alt) excluded — except an image:
+// RoomProse draws it as a link whose text is its alt, or else its address as
+// react-markdown's default urlTransform leaves it (#4216). A GFM table's
 // `TABLE_ELEMENTS` whitespace-only text nodes are now reachable (RoomProse
 // wraps the `<table>` in a plain `<div>`, which adds no text).
 //
-// Not mdast-util-to-string: it glues paragraphs with no separator and counts
-// an image's alt — both differ from the DOM.
+// Not mdast-util-to-string: it glues paragraphs with no separator and drops an
+// alt-less image's address — both differ from the DOM.
 import { unified } from 'unified'
 import remarkParse from 'remark-parse'
 import remarkGfm from 'remark-gfm'
 import remarkRehype from 'remark-rehype'
+import { defaultUrlTransform } from 'react-markdown'
 
 const processor = unified().use(remarkParse).use(remarkGfm).use(remarkRehype, { allowDangerousHtml: true })
 
@@ -34,6 +37,7 @@ interface HastNode {
   type: string
   value?: string
   tagName?: string
+  properties?: { src?: unknown; alt?: unknown }
   children?: HastNode[]
 }
 
@@ -50,6 +54,11 @@ function collect(node: HastNode, out: string[]): void {
     return
   }
   if (node.type !== 'root' && node.type !== 'element') return
+  if (node.tagName === 'img') {
+    const alt = String(node.properties?.alt ?? '')
+    out.push(alt || defaultUrlTransform(String(node.properties?.src ?? '')))
+    return
+  }
   const dropWhitespace = node.type === 'element' && TABLE_ELEMENTS.has(node.tagName ?? '')
   for (const child of node.children ?? []) {
     if (dropWhitespace && child.type === 'text' && !(child.value ?? '').trim()) continue
