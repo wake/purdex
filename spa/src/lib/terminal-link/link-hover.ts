@@ -1,6 +1,6 @@
 import { useUISettingsStore } from '../../stores/useUISettingsStore'
 
-// Module-level hover state for terminal URL links. One card at a time, owned by the terminal that opened it.
+// Module-level hover state for URL links, shared by the terminal and RoomProse links. One card at a time, owned by whoever opened it.
 export interface LinkAnchor { left: number; top: number; bottom: number }
 export interface LinkHoverState { url: string; anchor: LinkAnchor }
 

@@ -1,8 +1,10 @@
 // spa/src/components/room/RoomProse.test.tsx — the agent's prose in the room
 // (spec §4.1): markdown at the pane's one left edge, capped by a reading
 // measure only. Carried over from MessageBubble's assistant arm (T4.3).
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { render, screen, cleanup, fireEvent, act } from '@testing-library/react'
+import { getLinkHover, resetLinkHover } from '../../lib/terminal-link/link-hover'
+import { useUISettingsStore } from '../../stores/useUISettingsStore'
 
 const { deps } = vi.hoisted(() => ({ deps: { openBrowserTab: vi.fn(), openExternal: vi.fn() } }))
 vi.mock('../../lib/link-open', async (orig) => ({ ...(await orig<typeof import('../../lib/link-open')>()), appLinkDeps: deps }))
@@ -215,5 +217,134 @@ describe('RoomProse links', () => {
     expect(fire(a, 'auxclick', { button: 1 })).toBe(true)
     expect(deps.openBrowserTab).not.toHaveBeenCalled()
     expect(deps.openExternal).not.toHaveBeenCalled()
+  })
+})
+
+// PR3 §4: the prose's links share the one hover card with the terminal.
+describe('RoomProse link hover card', () => {
+  const A = 'https://a.example/x'
+  const B = 'https://b.example/y'
+  const md = `see [a](${A}) and [b](${B}) and [m](mailto:x@y.z) and [r](/rel)`
+  const link = (name: string) => screen.getByRole('link', { name })
+  const hover = (name: string, ms = 500) => act(() => { fireEvent.mouseEnter(link(name)); vi.advanceTimersByTime(ms) })
+
+  beforeEach(() => {
+    vi.useFakeTimers(); resetLinkHover()
+    useUISettingsStore.setState({ linkHoverPreview: true })
+  })
+  afterEach(() => { cleanup(); resetLinkHover(); vi.useRealTimers() })
+
+  it('shows after 500ms on an http(s) link and closes 120ms after leaving', () => {
+    render(<RoomProse content={md} />)
+    hover('a', 499)
+    expect(getLinkHover()).toBeNull()
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(getLinkHover()?.url).toBe(A)
+    act(() => { fireEvent.mouseLeave(link('a')); vi.advanceTimersByTime(120) })
+    expect(getLinkHover()).toBeNull()
+  })
+
+  it('mailto and relative links never open a card', () => {
+    render(<RoomProse content={md} />)
+    hover('m', 1000)
+    hover('r', 1000)
+    expect(getLinkHover()).toBeNull()
+  })
+
+  it('a click closes the card and still opens the link', () => {
+    render(<RoomProse content={md} />)
+    hover('a')
+    expect(getLinkHover()).not.toBeNull()
+    fireEvent.click(link('a'))
+    expect(getLinkHover()).toBeNull()
+    expect(deps.openBrowserTab).toHaveBeenCalledWith(A)
+  })
+
+  it('a middle click closes the card too', () => {
+    render(<RoomProse content={md} />)
+    hover('a')
+    fireEvent(link('a'), new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }))
+    expect(getLinkHover()).toBeNull()
+    expect(deps.openBrowserTab).toHaveBeenCalledWith(A)
+  })
+
+  it('unmounting closes its own card', () => {
+    const { unmount } = render(<RoomProse content={md} />)
+    hover('a')
+    unmount()
+    expect(getLinkHover()).toBeNull()
+  })
+
+  it('moving from link A to link B swaps the card; unmounting another prose keeps it', () => {
+    const other = render(<RoomProse content="[o](https://o.example)" />)
+    render(<RoomProse content={md} />)
+    act(() => { fireEvent.mouseEnter(link('a')); vi.advanceTimersByTime(500) })
+    act(() => { fireEvent.mouseLeave(link('a')); fireEvent.mouseEnter(link('b')); vi.advanceTimersByTime(500) })
+    expect(getLinkHover()?.url).toBe(B)
+    other.unmount()
+    expect(getLinkHover()?.url).toBe(B)
+  })
+
+  describe('scrolling', () => {
+    const open = () => {
+      render(<div data-testid="scroller"><RoomProse content={md} /></div>)
+      hover('a')
+      expect(getLinkHover()).not.toBeNull()
+    }
+    it('closes when a container around the link scrolls', () => {
+      open()
+      act(() => { fireEvent.scroll(screen.getByTestId('scroller')) })
+      expect(getLinkHover()).toBeNull()
+    })
+    it('closes when the document scrolls', () => {
+      open()
+      act(() => { fireEvent.scroll(document) })
+      expect(getLinkHover()).toBeNull()
+    })
+    it('closes when the window is the scroll target, without throwing', () => {
+      open()
+      expect(() => act(() => { fireEvent.scroll(window) })).not.toThrow()
+      expect(getLinkHover()).toBeNull()
+    })
+    it('ignores a scroller that does not contain the link', () => {
+      const side = document.createElement('div'); document.body.appendChild(side)
+      open()
+      act(() => { fireEvent.scroll(side) })
+      expect(getLinkHover()).not.toBeNull()
+      side.remove()
+    })
+    it('ignores the card itself scrolling', () => {
+      const card = document.createElement('div'); document.body.appendChild(card)
+      open()
+      act(() => { fireEvent.scroll(card) })
+      expect(getLinkHover()).not.toBeNull()
+      card.remove()
+    })
+  })
+
+  it('a streaming text growing under the pointer does not restart the timer, and ending the stream keeps the card', () => {
+    const text = (n: number) => `see [a](${A}) ${'more '.repeat(n)}`
+    const { rerender } = render(<RoomProse content={text(1)} streaming />)
+    act(() => { fireEvent.mouseEnter(link('a')); vi.advanceTimersByTime(200) })
+    rerender(<RoomProse content={text(5)} streaming />)
+    act(() => { vi.advanceTimersByTime(150) })
+    rerender(<RoomProse content={text(9)} streaming />)
+    act(() => { vi.advanceTimersByTime(150) })
+    expect(getLinkHover()?.url).toBe(A)
+    rerender(<RoomProse content={text(9)} />)
+    expect(getLinkHover()?.url).toBe(A)
+  })
+
+  it('a kept tree (same cacheKey) remounts without one prose closing another card', () => {
+    const first = render(<RoomProse content={`[k](${A})`} cacheKey="k" />)
+    const second = render(<RoomProse content={`[z](${B})`} cacheKey="z" />)
+    hover('z')
+    first.unmount()
+    expect(getLinkHover()?.url).toBe(B)
+    second.unmount()
+    resetLinkHover()
+    render(<RoomProse content={`[k](${A})`} cacheKey="k" />)
+    hover('k')
+    expect(getLinkHover()?.url).toBe(A)
   })
 })
