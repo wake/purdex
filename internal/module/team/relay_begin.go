@@ -14,7 +14,8 @@ import (
 // handleRelayBegin is POST /api/relay/begin (spec §8.1): only a person's own
 // /relay (a person token) begins a self relay. Without one the answer is a 409
 // of spec §14 — member_relay_is_leads, self_relay_paused, else self_relay_off
-// — and nothing is written, whether or not a relay is in progress. A person's
+// — and nothing is written, whether or not a relay is in progress; a repeated
+// request_id reads back the op it opened (replayOfBegin). A person's
 // begin writes, under createMu, one claimed op and its approved self_relay row
 // (beginPerson). Only self: a member relay is the lead's POST /api/team/relays.
 func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
