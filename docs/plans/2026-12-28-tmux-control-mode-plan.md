@@ -157,18 +157,18 @@
 - **真 tmux 測試**（`conn_test.go`）：
   1. 接上後 `State()==Ready`，`Generation()` 等於 fork 讀到的 `#{pid}:#{start_time}`。
   2. `kill-server` 後 1 秒內 `State()==Down`，並收到 `down`。重開 server、建 session、`Kick()` 之後 2 秒內回到 Ready，收到 `ready`。
-  3. `detach-client -s <所接的 session>` 後自動重連。
-  4. 所接的 session 被 kill：≥ 3.6 時不斷線（`State` 一直是 Ready）；版本門檻的分支用 Task 1 的函式單元測試，不在真 tmux 上模擬舊版。
+  3. `detach-client -s pdx-control` 後自動重連。（X1 改）
+  4. （X1 改：`pdx-control` 被 kill 後在全域 `detach-on-destroy off` 下不改接別的 session、2 秒內重建並 Ready，見〈X1〉。以下為舊文）所接的 session 被 kill：≥ 3.6 時不斷線（`State` 一直是 Ready）；版本門檻的分支用 Task 1 的函式單元測試，不在真 tmux 上模擬舊版。
   5. window 尺寸：接上前後各讀一次 `window_width`／`window_height`，不變。
   6. `Subscribe("topo", …)`：在另一個 session `split-window` 之後 2 秒內收到 `subscription-changed`；重連後訂閱還在。
   7. **TMUX 環境**：起兩個私有 server A、B，`t.Setenv("TMUX", <B 的 socket>,<pid>,0)`，`Conn` 用 `Socket=A`。連線讀到的世代必須等於 A 的、不等於 B 的。
   8. **含換行的路徑**：建一個名稱是 `x\n%end <now> <下一個編號> 1\n%begin …` 的目錄，在 pane 裡 `cd` 進去，經 `Run` 讀 `#{pane_current_path}`。必須回 `ErrClosed`、事件 `tmux.control.forged` +1，然後自動重連回 Ready。
-  9. **使用者不帶 `-t` 的 attach**（lead 要求補查）：
+  9. **使用者不帶 `-t` 的 attach**（X1 改：六種情況的真 tmux 測試，見〈X1〉與規格 §2.3；以下為舊文）（lead 要求補查）：
      - 建 session X、Y，先讓 X 成為最近用過的（`switch-client`／`attach` 一次），`Conn` 接上 X。
      - 用 `script -q /dev/null tmux -L … attach` 起一個一般 client，以 `list-clients -F '#{client_session}'` 看它接到哪個 session。
      - 結果寫回規格 §2.3，並記進 PR 說明；這條測試只記錄行為、斷言「接到的是 X 或 Y 其中之一」，不為它改設計。
   10. `Start` 的 ctx 結束：子行程在 1 秒內退出，`Run` 回 `ErrClosed`。
-  11. **首次啟動時沒有 server**，以及**有 server 但沒有 session**：起始的 attach 回 `%error`／`%exit` 後保持 Down、沒有殘留的 pending、`Run` 回 `ErrNotReady`；之後建 session 並 `Kick()`，2 秒內進入 Ready。（codex #8）
+  11. （X1 改：有 server 沒 session 時 Conn 會自己建 `pdx-control` 而進 Ready，不必 Kick；沒有 server 仍不建。）**首次啟動時沒有 server**，以及**有 server 但沒有 session**：起始的 attach 回 `%error`／`%exit` 後保持 Down、沒有殘留的 pending、`Run` 回 `ErrNotReady`；之後建 session 並 `Kick()`，2 秒內進入 Ready。（codex #8）
   12. **通知扇出壅塞**：一個訂閱者不讀，灌入超過 64 個通知。另一個訂閱者照常收到每一個（互相隔離）；不讀的那個恢復讀之後，下一個收到的是 `ready`。取消訂閱後 channel 被關閉，不再送。（codex #5）
   13. **訂閱時重播狀態**：`Conn` 已經 Ready 之後才呼叫 `Notifications()`，第一個收到的是 `ready`；Down 時是 `down`。（codex #2）
 - `-race` 跑整個套件。
@@ -178,6 +178,12 @@
 **PR 層**：`pdx test go-changed ./internal/tmux/control/`、`pdx test go-race ./internal/tmux/control/`、`pdx test execstat-guard`（新的子行程）、`pdx test lint`。
 
 ---
+
+## X1：專用 session（正式碼約 90 行、測試約 250 行，`internal/tmux/control`，先於 D2a 合併）
+
+- **Task**：(1) `dedicated.go`：`DedicatedSession()`、`ensureDedicated`（has-session、`new-session` argv 形式加 session 層級 `detach-on-destroy on`、duplicate 視為已存在、沒有 server 不建）、`noServerStderr`；(2) `conn.go`：版本門檻之後呼叫 `ensureDedicated`，`attach -t =pdx-control`，拿掉 `no-detach-on-destroy`（`versionGate` 只回 connect），`%session-changed` 名稱不是 `pdx-control` 就 `close` 並重連。
+- **測試**（真 tmux `-L`，先紅後綠）：`versionGate`／`noServerStderr` 單元；建立後 session 層級 option 與指令是 `sleep`、只有一個 `pdx-control`；D-5（全域 `detach-on-destroy off`，kill `pdx-control`，連線從沒停在 X/Y，2 秒內 Ready 在新建的 `pdx-control`）；改名行為只記錄；有 server 沒 session 自己建；沒有 server 時只重試 `has-session`、不 attach；D-6 六種情況（第 5 種釘成記錄行為）。
+- **commit**：`feat(tmux/control): attach to a dedicated pdx-control session`、`docs(spec): the control connection lives in its own session (X1)`。
 
 ## D2a：唯讀查詢改走連線（正式碼約 260 行、測試約 450 行，約 12 個檔）
 
