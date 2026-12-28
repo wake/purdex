@@ -287,11 +287,16 @@ func (m *SessionModule) launchType(w http.ResponseWriter, facts LaunchAgentFacts
 	if !ok {
 		return true
 	}
-	tpl := ""
-	if pair, have, err := m.resumeTemplate("cc"); err == nil && have {
-		tpl = pair.Exact
+	// The host's template as the launcher reads it: a failed read is not "no template", and an emptied one is the owner's
+	// (resumeFor does not backfill it either).
+	pair, have, err := m.resumeTemplate("cc")
+	if err == nil && have && req.Kind == "resume" && strings.TrimSpace(pair.Exact) == "" {
+		err = errors.New("launch: empty resume command")
 	}
-	line, err := launchLineFor(req.Kind, req.SessionID, req.Model, req.Effort, tpl)
+	var line string
+	if err == nil {
+		line, err = launchLineFor(req.Kind, req.SessionID, req.Model, req.Effort, pair.Exact)
+	}
 	if err != nil {
 		m.claims.release(key, nonce)
 		log.Printf("[session] launches %s: %v", name, err)

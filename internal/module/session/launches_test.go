@@ -257,6 +257,32 @@ func TestLaunches_ResumeTypesTheHostTemplateLine(t *testing.T) {
 	assert.Equal(t, []string{"claude --resume abc-1" + tmux.KeyEnter}, r.typed())
 }
 
+type failingTemplates struct{}
+
+func (failingTemplates) ResumeTemplates() (map[string]hostconfig.ResumeTemplatePair, error) {
+	return nil, errors.New("unreadable")
+}
+
+// The host's resume template is the owner's: a failed read or an emptied line types nothing (no default in its place), and the
+// claim is free again for the resend once the template is back.
+func TestLaunches_UnusableResumeTemplateTypesNothing(t *testing.T) {
+	for name, tpl := range map[string]any{"read fails": failingTemplates{}, "emptied": fakeTemplates{"cc": {Exact: ""}}} {
+		t.Run(name, func(t *testing.T) {
+			r := newLcRig(t)
+			r.mod.core.Registry.Register(hostconfig.ResumeTemplatesKey, tpl)
+			body := r.req(map[string]any{"kind": "resume", "session_id": "abc-1"})
+			w := r.post(t, body)
+			assert.Equal(t, http.StatusInternalServerError, w.Code, w.Body.String())
+			assert.Equal(t, "internal", lcBody(t, w)["error"])
+			assert.Empty(t, r.typed())
+
+			r.mod.core.Registry.Register(hostconfig.ResumeTemplatesKey, fakeTemplates(hostconfig.DefaultResumeTemplates))
+			require.Equal(t, http.StatusOK, r.post(t, body).Code)
+			assert.Len(t, r.typed(), 1)
+		})
+	}
+}
+
 func TestLaunches_TitleFailureAndNoStoreDoNotFailTheRequest(t *testing.T) {
 	r := newLcRig(t)
 	r.titles.err = errors.New("boom")
