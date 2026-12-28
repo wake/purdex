@@ -12,7 +12,7 @@ import { noteDeckPane, usePaneFoldStore } from '../../lib/conversations/fold-mem
 import { isRevealed, markRevealed } from '../../lib/conversations/deck-reveal-memory'
 import { SCROLL_ANCHOR_CLASS } from '../../lib/nex/transcript-scroll-memory'
 import type { HeaderBackground, Turn } from '../../lib/conversations/types'
-import { useConversationStore, type ConversationEntry } from '../../stores/useConversationStore'
+import { firstPagePending, useConversationStore, type ConversationEntry } from '../../stores/useConversationStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { StatusOverlay } from './StatusOverlay'
 import { ToBottomButton } from './ToBottomButton'
@@ -189,7 +189,7 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
             {empty ? (
               // a first message the App still holds is something to read: no "nothing here" block beside it
               pending.some((e) => e.state !== 'superseded') || headerQueued.length > 0 ? null : <div data-testid="deck-empty" className="flex h-full items-center justify-center deck-t-up text-text-muted">
-                {entry.status === 'loading' ? t('deck.loading') : t('deck.empty')}
+                {firstPagePending(entry) ? t('deck.loading') : t('deck.empty')}
               </div>
             ) : (
               doc.turns.map((turn, i) => <TurnView key={turn.id} turn={turn} eager={i >= doc.turns.length - EAGER_TURNS} onOpenPanel={onOpenPanel} agentModel={doc.header?.usage?.model} subagents={entry.subagents} loadSubagent={loadSubagent} background={i === doc.turns.length - 1 ? background : undefined} seat={seat} />)

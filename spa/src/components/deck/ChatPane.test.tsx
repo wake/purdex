@@ -77,6 +77,11 @@ describe('ChatPane', () => {
     expect(screen.getByTestId('chat-loading')).toBeInTheDocument()
   })
 
+  it('reconnecting with the first page never read still reads as loading', () => {
+    render(<ChatPane {...base} conversation={ready(entry([], { status: 'reconnecting' }))} />)
+    expect(screen.getByTestId('chat-loading')).toBeInTheDocument()
+  })
+
   it('an errored conversation with nothing held is offline; with turns held it keeps showing them', () => {
     const { rerender } = render(<ChatPane {...base} conversation={ready(entry([], { status: 'error' }))} />)
     expect(screen.getByTestId('unreadable')).toHaveAttribute('data-reason', 'offline')

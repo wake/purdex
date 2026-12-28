@@ -50,6 +50,10 @@ export const READ_TIMEOUT_MS = 15_000
 export const PAGE_TURNS = 20
 export const WINDOW_TURNS = 20
 
+/** No first page has been read yet: a read that timed out leaves `reconnecting` over an empty doc, which is not an empty conversation. */
+export const firstPagePending = ({ doc, status }: ConversationEntry): boolean =>
+  doc.turns.length === 0 && (status === 'loading' || (status === 'reconnecting' && !doc.cursor))
+
 export const conversationKey = (hostId: string, sessionId: string): string => `${hostId}\0${sessionId}`
 
 interface Runtime {

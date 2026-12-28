@@ -9,7 +9,7 @@ import { isFindShortcut } from '../../lib/find-shortcut'
 import { findKey, requestFind } from '../../lib/conversations/find-memory'
 import { useActivationFocus } from '../../hooks/useActivationFocus'
 import type { PaneConversation, PaneConversationUnreadable } from '../../hooks/useConversationOfPane'
-import { useConversationStore } from '../../stores/useConversationStore'
+import { firstPagePending, useConversationStore } from '../../stores/useConversationStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { ChatHeader } from './ChatHeader'
 import { ChatView } from './ChatView'
@@ -86,7 +86,7 @@ export function ChatPane({ paneId, conversation, title, isActive, isFocusTarget,
     body = <ChatView paneKey={paneId} hostId="" sessionId={null} title={title} status="unknown" turns={[]} onSwitchToTerminal={onSwitchToTerminal} active={false} visible={false} />
   } else if (conversation.state === 'unreadable') {
     body = frame(REASON[conversation.reason], conversation.retry)
-  } else if (!ready || !ready.entry || ready.entry.status === 'unreadable' || (ready.entry.status === 'loading' && ready.entry.doc.turns.length === 0)) {
+  } else if (!ready || !ready.entry || ready.entry.status === 'unreadable' || firstPagePending(ready.entry)) {
     body = <div data-testid="chat-loading" className="flex h-full items-center justify-center text-sm text-text-muted">{t('deck.loading')}</div>
   } else if (ready.entry.status === 'error' && ready.entry.doc.turns.length === 0) {
     body = frame('offline')
