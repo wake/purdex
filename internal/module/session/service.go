@@ -114,6 +114,7 @@ func (m *SessionModule) listSessions(ctx context.Context) ([]SessionInfo, error)
 			Exists:       true,
 			Mode:         "terminal", // default
 			Cwd:          s.Cwd,
+			Control:      s.Control,
 			TmuxInstance: instance,
 			Branch:       m.branches.get(s.Cwd),
 		}

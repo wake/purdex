@@ -37,6 +37,7 @@ type SessionInfo struct {
 	CurrentCommand string `json:"current_command,omitempty"`
 	PaneTitle      string `json:"pane_title,omitempty"`
 	WindowName     string `json:"window_name,omitempty"`
+	Control        bool   `json:"control,omitempty"` // the daemon's control session; the App hides it from pickers
 
 	// TmuxInstance is the tmux server identity ("<pid>:<start_time>") the
 	// session belongs to. It changes on every tmux server restart, which is
