@@ -191,6 +191,17 @@ session 名、window 名、pane 標題、前景指令、路徑這幾個使用者
 - pane 裡的程式不可能事先知道 nonce：format 在命令執行的當下求值，而 nonce 只在 daemon 的 stdin 上出現。所以偽造的 `%end`／`%error` 一定會讓「下一個區塊」對不上 nonce。對不上就丟掉這次結果、整條連線收掉重連，這次查詢退回 fork（§4.4）。
 - 成本：每個命令多一個很小的區塊，仍然只有一次往返。
 
+**實作必須守住的三件事**（lead 12-28 確認，D1a 的測試逐條釘住）：
+
+1. **命令與它的 nonce 行在同一把鎖內一次寫出**：同一個 `Write` 呼叫寫出 `<cmd>\n display -p <nonce>\n`，並在同一把鎖內排進 FIFO，中間不可能插進別的命令。用 `-race` 跑並行 `Run` 的測試驗證。
+2. **nonce 每個命令重新產生**：`crypto/rand` 取 8 bytes，編成 16 個小寫十六進位字元，不含 `#`、引號與空白，所以不用加引號，也不會被當成 format。用過即丟；不進 log，不進錯誤訊息，也不進 execstat。
+3. **偽造時的行為**：輸出裡夾著「換行＋`%end`＋下一個編號的 `%begin`…`%end` 區塊」時：
+   - 那個命令的結果不交給呼叫端，回 `ErrClosed`，呼叫端退回 fork。
+   - 連線重置。
+   - 排在它後面、已經送出的命令全部回 `ErrClosed`，不會拿到偽造的內容。
+
+**allowlist 之外的命令一律 fork**（§4.4），也有測試釘住。
+
 ### 2.8 `wait-for` 的殘留訊號
 
 `wait-for -S` 在沒有人等的時候，會把頻道標成「已觸發」，下一次 `wait-for` 立刻返回（實測 0.01 s），再下一次才會阻塞。所以 D2b 期間 hook 繼續留著，代價只是退回 fork 模式時多一次重列。
@@ -424,7 +435,10 @@ type Notification struct {
 - **對外行為**：無，沒有呼叫者。
 - **測試**：
   - 用 pipe 餵錄下來的真實輸出：§2 實驗的片段，包括中文、TAB、`%error`、連續命令、區塊之間夾通知。
-  - **偽造測試**：body 裡夾一行偽造的 `%end`（編號正確）、偽造的 `%error`、偽造的下一個區塊；三種都必須回 `ErrClosed`，而且不把任何結果交給呼叫端。
+  - **偽造測試**：body 裡夾一行偽造的 `%end`（編號正確）、偽造的 `%error`、「換行＋`%end`＋下一個編號的 `%begin`…`%end`」。三種都必須做到：該命令回 `ErrClosed`、連線重置、排在後面的命令也回 `ErrClosed`，偽造的內容不交給任何呼叫端。
+  - **原子寫入**：`-race` 下 50 個 goroutine 並行 `Run`，假的 tmux 端驗證每個命令後面緊接的就是它自己的 nonce 行。
+  - **nonce**：連續 1,000 次互不相同、符合 `^[0-9a-f]{16}$`；錯誤訊息與 log 輸出裡找不到 nonce。
+  - **allowlist**：清單外的子命令（`capture-pane`、`show-buffer`、`save-buffer`、`send-keys`、`info`）回 `ErrNotAllowed`，而且沒有任何東西寫到 stdin。
   - 加引號的表格測試。
   - fuzz 一個 parser 入口（`go test -fuzz` 只在本地跑，不進 CI）。
 - **大小**：正式碼約 340 行，測試約 440 行，4 個檔。
@@ -542,7 +556,7 @@ lead 另外要求的三項修改：
 
 - **A**：輸出會帶 pane 內容的命令一律 fork（§1、§4.4 的 allowlist）。D2a 的測試釘住「Ready 時 `Capture*` 仍然 fork」。
   - 含換行的欄位已實測（§2.7a）：只有路徑會原樣換行。
-  - **與 lead 原文不同的地方，要 lead 確認**：lead 原本的指示是「在風險表寫明，不必另外設計」。查下去發現路徑跟 capture 一樣能被刻意偽造，所以加了 trailer nonce（§2.7a），D1a 多約 40 行正式碼。
+  - **與 lead 原文不同的地方（lead 12-28 已同意）**：lead 原本的指示是「在風險表寫明，不必另外設計」。查下去發現路徑跟 capture 一樣能被刻意偽造，所以加了 trailer nonce（§2.7a），D1a 多約 40 行正式碼。
 - **B**：子行程的 `TMUX` 環境（§4.2）。
-  - **與 lead 原文不同的地方**：lead 要的是「$TMUX 有值時取它的 socket，用 `-S` 帶上」。但 daemon 啟動時，`tmuxenv.Prepare` 已經清掉 `TMUX`，fork 一律走預設 socket；加 `-S` 反而會跟 fork 連到不同的 server。所以只做「子行程環境拿掉 `TMUX`／`TMUX_PANE`」，不加 `-S`。D1b 的測試照 lead 要的方向寫：連線與 fork 讀到同一個世代。
+  - **與 lead 原文不同的地方（lead 12-28 已同意）**：lead 要的是「$TMUX 有值時取它的 socket，用 `-S` 帶上」。但 daemon 啟動時，`tmuxenv.Prepare` 已經清掉 `TMUX`，fork 一律走預設 socket；加 `-S` 反而會跟 fork 連到不同的 server。所以只做「子行程環境拿掉 `TMUX`／`TMUX_PANE`」，不加 `-S`。D1b 的測試照 lead 要的方向寫：連線與 fork 讀到同一個世代。
 - **C**：規格與 plan 先開一張純文件 PR 合進 main（plan 帶 spec 給 codex 審一輪，這張 PR 不再另外審）。D1a 起每期一張實作 PR。
