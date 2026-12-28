@@ -15,6 +15,7 @@ import type { HeaderBackground, Turn } from '../../lib/conversations/types'
 import { useConversationStore, type ConversationEntry } from '../../stores/useConversationStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { StatusOverlay } from './StatusOverlay'
+import { ToBottomButton } from './ToBottomButton'
 import { DeckItem } from './DeckItem'
 import { FindBar } from './FindBar'
 import { focusSessionInput } from './focus-input'
@@ -135,6 +136,15 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
   const headerQueued = shownHeaderQueue(doc.header?.queued, doc.header?.status)
   const queuedSig = queuedSignature(headerQueued)
   useEffect(() => { if (!empty) follow() }, [follow, doc.turns, empty, liveOn, pending, queuedSig])
+  // A press while detached asks for the live window first; the end is only there once it has landed.
+  const wantBottom = useRef(false)
+  const { toBottom: scrollToBottom } = scroll
+  useEffect(() => {
+    if (wantBottom.current && !doc.detached) { wantBottom.current = false; scrollToBottom() }
+  }, [doc.detached, doc.generation, scrollToBottom])
+  const toBottom = useCallback(() => {
+    if (doc.detached) { wantBottom.current = true; void useConversationStore.getState().returnToLive(hostId, sessionId) } else scrollToBottom()
+  }, [doc.detached, hostId, sessionId, scrollToBottom])
 
   // Older pages (see useOlderTurns): asked for at the top, again when a page landed and the reader is still there, with a back-off
   // when one fails; the place kept across the page landing above.
@@ -161,13 +171,8 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
   return (
     <div className="flex h-full flex-col">
       {entry.status === 'reconnecting' && <div data-testid="deck-reconnecting" className="px-4 py-1 deck-t-down text-text-muted">{t('deck.reconnecting')}</div>}
-      {doc.detached && (
-        <button type="button" data-testid="deck-back-live" onClick={() => void useConversationStore.getState().returnToLive(hostId, sessionId)}
-          className="cursor-pointer bg-surface-secondary px-4 py-1 text-left deck-t-down text-text-secondary hover:text-text-primary">
-          {t('deck.back_live')}
-        </button>
-      )}
       {find.open && !empty && <FindBar memoryKey={findMemory} owner={paneId} container={boxEl} units={findUnits} fold={foldStore} onClose={closeBar} onJump={scroll.release} />}
+      <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={setBox} onScroll={onScroll} data-testid="deck-scroll" style={{ overflowAnchor: 'none' }} className="flex-1 space-y-3 overflow-y-auto p-4">
         <ConversationHostContext.Provider value={hostId}>
         <FoldContext.Provider value={foldStore}>
@@ -191,6 +196,8 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
           </DeckRevealContext.Provider>
         </FoldContext.Provider>
         </ConversationHostContext.Provider>
+      </div>
+      {scroll.placed && !empty && (!scroll.atBottom || doc.detached) && <ToBottomButton testId="deck-to-bottom" onClick={toBottom} />}
       </div>
       {footer?.(footerContext(paneId, hostId, sessionId, doc, items, onSwitchToTerminal))}
     </div>

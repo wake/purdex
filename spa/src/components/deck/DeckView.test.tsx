@@ -172,13 +172,56 @@ describe('DeckView', () => {
     expect(loadBefore).not.toHaveBeenCalled()
   })
 
-  it('offers the way back to the live end while detached, and says when it is reconnecting', () => {
-    const returnToLive = vi.fn(async () => {})
-    useConversationStore.setState({ returnToLive })
+  it('says when it is reconnecting, and no longer draws the text row for a detached window', () => {
     render(<DeckView {...props} entry={entry([turn(0, [userItem('a', 0)])], { status: 'reconnecting' }, { detached: true })} />)
     expect(screen.getByTestId('deck-reconnecting')).toBeInTheDocument()
-    fireEvent.click(screen.getByTestId('deck-back-live'))
-    expect(returnToLive).toHaveBeenCalledWith('h', 's')
+    expect(screen.queryByTestId('deck-back-live')).toBeNull()
+  })
+
+  describe('jump to latest button', () => {
+    // Gives the box a real geometry (2000 tall content in a 500 box) and lets a test put the reader anywhere.
+    const geometry = (box: HTMLElement) => {
+      const s = { top: 1500 }
+      Object.defineProperty(box, 'scrollHeight', { configurable: true, get: () => 2000 })
+      Object.defineProperty(box, 'clientHeight', { configurable: true, get: () => 500 })
+      Object.defineProperty(box, 'scrollTop', { configurable: true, get: () => s.top, set: (v: number) => { s.top = v } })
+      const scrollTo = vi.fn((o: ScrollToOptions) => { s.top = Math.min(o.top ?? 0, 1500) })
+      box.scrollTo = scrollTo as never
+      return { scrollTo, at: (top: number) => { s.top = top; fireEvent.scroll(box) } }
+    }
+    const one = (over: object = {}) => entry([turn(0, [userItem('a', 0)])], {}, over)
+
+    it('is not there at the bottom, appears when the reader scrolls up, and a press goes to the end', () => {
+      render(<DeckView {...props} entry={one()} />)
+      const box = screen.getByTestId('deck-scroll')
+      const g = geometry(box)
+      expect(screen.queryByTestId('deck-to-bottom')).toBeNull()
+      act(() => g.at(300))
+      fireEvent.click(screen.getByTestId('deck-to-bottom'))
+      expect(g.scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 2000 }))
+      expect(screen.queryByTestId('deck-to-bottom')).toBeNull()
+    })
+
+    it('stays while detached, even at the bottom: a press returns to live first, then goes to the end once the live window is in', () => {
+      const returnToLive = vi.fn(async () => {})
+      useConversationStore.setState({ returnToLive })
+      const { rerender } = render(<DeckView {...props} entry={one({ detached: true })} />)
+      const box = screen.getByTestId('deck-scroll')
+      const g = geometry(box)
+      act(() => g.at(1500))
+      fireEvent.click(screen.getByTestId('deck-to-bottom'))
+      expect(returnToLive).toHaveBeenCalledWith('h', 's')
+      expect(g.scrollTo).not.toHaveBeenCalled()
+      rerender(<DeckView {...props} entry={one({ detached: false, generation: 1 })} />)
+      expect(g.scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 2000 }))
+      expect(screen.queryByTestId('deck-to-bottom')).toBeNull()
+    })
+
+    it('is not drawn for an empty conversation', () => {
+      render(<DeckView {...props} entry={entry([turn(0, [])], {}, { detached: true })} />)
+      expect(screen.getByTestId('deck-empty')).toBeInTheDocument()
+      expect(screen.queryByTestId('deck-to-bottom')).toBeNull()
+    })
   })
 
   it('hands the footer what an input needs', () => {
