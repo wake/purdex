@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { isHiddenSession } from './hidden-session'
 import { useControlSessionPrefsStore } from '../stores/useControlSessionPrefsStore'
 import { STORAGE_KEYS } from './storage'
+import { sessionForFile } from './quick-open/quick-open-shortcuts'
 import type { Session } from './host-api'
 
 const session = (over: Partial<Session> = {}): Session => ({ code: 'c', name: 'pdx-control', cwd: '/', mode: 'terminal', ...over })
@@ -35,5 +36,15 @@ describe('isHiddenSession', () => {
     useControlSessionPrefsStore.getState().setShown('h1', true)
     const raw = localStorage.getItem(STORAGE_KEYS.CONTROL_SESSION_PREFS)
     expect(raw && JSON.parse(raw).state).toEqual({ shownByHost: { h1: true } })
+  })
+})
+
+describe('sessionForFile (quick open from an editor tab)', () => {
+  it('never picks the control row, whose cwd is the whole home directory, even when it is switched on', () => {
+    useControlSessionPrefsStore.getState().setShown('h1', true)
+    const control = session({ control: true, cwd: '/Users/me' })
+    const work = session({ code: 'w', name: 'work', cwd: '/Users/me/repo' })
+    expect(sessionForFile([control, work], '/Users/me/notes.md')).toBeUndefined()
+    expect(sessionForFile([control, work], '/Users/me/repo/a.ts')).toBe(work)
   })
 })
