@@ -110,6 +110,7 @@ func writeFakeTmux(t *testing.T, body string) {
 	t.Helper()
 	dir := t.TempDir()
 	script := `#!/bin/sh
+[ "$1" = -u ] && shift
 if [ $# -ne 4 ] || [ "$1" != list-panes ] || [ "$2" != -a ] || [ "$3" != -F ] || [ "$4" != '#{pane_id} #{session_id} #{pane_pid}' ]; then
   echo "unexpected args: $*" >&2
   exit 2

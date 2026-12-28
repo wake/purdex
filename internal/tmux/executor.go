@@ -306,6 +306,10 @@ func (r *RealExecutor) read(ctx context.Context, detail string, args ...string) 
 		}
 		execstat.Event("tmux.ctl.fallback")
 	}
+	// -u: without a UTF-8 locale (a daemon started from Finder) tmux turns TAB and CJK into "_", unlike the -u control connection.
+	if len(args) == 0 || args[0] != "-u" {
+		args = append([]string{"-u"}, args...)
+	}
 	return boundedRead(ctx, detail, args...).Output()
 }
 

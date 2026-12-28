@@ -89,7 +89,7 @@ func installHelperTmux(t *testing.T, values map[string]string, fail bool) string
 	t.Setenv(helperNoSubstEnv, "")
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "calls.log")
-	script := fmt.Sprintf("#!/bin/sh\nexec %q -test.run='^TestHelperProcessTmux$' -- \"$@\"\n", os.Args[0])
+	script := fmt.Sprintf("#!/bin/sh\n[ \"$1\" = -u ] && shift\nexec %q -test.run='^TestHelperProcessTmux$' -- \"$@\"\n", os.Args[0])
 	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -624,7 +624,7 @@ func TestRealExecutorActivePaneMetadata_ShortAnswerFallsBackToPerField(t *testin
 	logPath := filepath.Join(dir, "calls.log")
 	// The combined format is the only argument containing a TAB: answer it
 	// short, and fail every per-field query.
-	script := fmt.Sprintf("#!/bin/sh\necho \"$*\" >> %q\ncase \"$5\" in\n*\"$(printf '\\t')\"*) printf '$1\\tdev\\t@1\\n' ;;\n*) echo \"can't find pane\" >&2; exit 1 ;;\nesac\n", logPath)
+	script := fmt.Sprintf("#!/bin/sh\n[ \"$1\" = -u ] && shift\necho \"$*\" >> %q\ncase \"$5\" in\n*\"$(printf '\\t')\"*) printf '$1\\tdev\\t@1\\n' ;;\n*) echo \"can't find pane\" >&2; exit 1 ;;\nesac\n", logPath)
 	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

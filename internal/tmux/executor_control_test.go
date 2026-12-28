@@ -381,3 +381,21 @@ func TestStuckConnectionLeavesHalfTheBudgetForTheFork(t *testing.T) {
 		}
 	})
 }
+
+// Without a UTF-8 locale a forked tmux without -u turns TAB and CJK into "_"; the fork path must agree with the control connection.
+func TestForkReadWithoutLocaleKeepsTabsAndCJK(t *testing.T) {
+	newControlRig(t) // only for the private tmux server and its session
+	for _, k := range []string{"LANG", "LC_ALL", "LC_CTYPE"} {
+		t.Setenv(k, "")
+	}
+	ss, err := NewRealExecutor().ListSessions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range ss {
+		if s.Name == "工作" {
+			return
+		}
+	}
+	t.Fatalf("sessions = %v", ss)
+}
