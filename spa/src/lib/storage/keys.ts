@@ -58,6 +58,8 @@ export const STORAGE_KEYS = {
   GROUP_VIEW: 'purdex-group-view',
   /** The file tree's toolbar switches (useFileTreePrefsStore): `{ showHidden }`, shared by every tree. Device-local, not synced, not in Profile; no syncManager. */
   FILE_TREE_PREFS: 'purdex-file-tree-prefs',
+  /** Per host: show the tmux control-mode session in session lists (useControlSessionPrefsStore): `{ shownByHost }`. Device-local, not in Profile; registered with syncManager only so this device's windows read each other. */
+  CONTROL_SESSION_PREFS: 'purdex-control-session-prefs',
   SYNC_STATE: 'purdex-sync-state',
   PATH_CACHE_V1: 'purdex-path-cache-v1',
   RECENT_FILES: 'purdex-recent-files',

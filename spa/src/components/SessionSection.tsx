@@ -9,6 +9,7 @@ import type { NewTabProviderProps } from '../lib/new-tab-registry'
 import { isHostLive } from '../lib/host-live'
 import { useHostLook } from '../lib/host-look'
 import type { Session } from '../lib/host-api'
+import { useIsHiddenSession } from '../lib/hidden-session'
 import { useNexHostStore, selectReady } from '../stores/useNexHostStore'
 import { useTabList } from '../hooks/useTabList'
 import { HostWorkerRows } from './HostWorkerRows'
@@ -80,7 +81,9 @@ export function HostSessionSection({ hostId, onSelect }: HostSessionSectionProps
   const host = useHostStore((s) => s.hosts[hostId])
   const look = useHostLook(hostId)
   const hostRuntime = useHostStore((s) => s.runtime[hostId])
-  const sessions = useSessionStore((s) => s.sessions[hostId]) ?? EMPTY_SESSIONS
+  const allSessions = useSessionStore((s) => s.sessions[hostId]) ?? EMPTY_SESSIONS
+  const isHidden = useIsHiddenSession()
+  const sessions = allSessions.filter((s) => !isHidden(hostId, s))
   const t = useI18nStore((s) => s.t)
   const [isExpanded, setExpanded] = useState(true)
   const [creating, setCreating] = useState(false)

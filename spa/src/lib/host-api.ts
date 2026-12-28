@@ -19,6 +19,8 @@ export interface Session {
   // restart; "" means unknown (probe failure/timeout, or an older daemon) and
   // never counts as a match. Optional so older daemons stay consumable.
   tmux_instance?: string
+  // The daemon's dedicated tmux control-mode session; absent on an older daemon.
+  control?: boolean
 }
 
 export interface NexSandboxConfig {

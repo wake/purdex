@@ -17,6 +17,7 @@ import hostsJson from '../../../lib/pool/__fixtures__/pool_hosts_response.json'
 import { useHostStore } from '../../../stores/useHostStore'
 import { useNexHostStore } from '../../../stores/useNexHostStore'
 import { useI18nStore } from '../../../stores/useI18nStore'
+import { useSessionStore } from '../../../stores/useSessionStore'
 
 const t = (k: string, p?: Record<string, string | number>) => useI18nStore.getState().t(k, p)
 
@@ -164,4 +165,19 @@ describe('the worker settings inside the tab (M46, M47)', () => {
     act(() => { vi.advanceTimersByTime(PENDING_NOTICE_MS) })
     expect(screen.getByTestId('pool-worker-late')).toHaveTextContent(t('pool.worker.late'))
   })
+})
+
+describe('the tmux control-connection section', () => {
+  it('sits between 側欄顯示 and the guardian on a host whose daemon lists a control row; a host without a daemon has none', async () => {
+    useSessionStore.setState({ sessions: { [CFG]: [{ code: 'ctl001', name: 'pdx-control', cwd: '/', mode: 'terminal', control: true }] } })
+    setPool([poolHost('mlab')])
+    await mount(monitorHost('mlab', CFG))
+    const section = screen.getByText(t('watch.control.title'))
+    expect(before(screen.getByTestId('look-settings'), section)).toBe(true)
+    expect(before(section, screen.getByRole('button', { name: t('watch.set.guardian') }))).toBe(true)
+    cleanup()
+    await mount(monitorHost('mlab', null))
+    expect(screen.queryByText(t('watch.control.title'))).toBeNull()
+    useSessionStore.setState({ sessions: {} })
+  }, 30_000)
 })
