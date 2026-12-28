@@ -779,6 +779,34 @@ func TestConnNameTakenStaysDownAndUntouched(t *testing.T) {
 	}
 }
 
+// The session can be swapped between the ensure check and the attach: the marker is read again over the connection.
+func TestConnOwnerRecheckedAfterAttach(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock, "-s", "keep", "sh", "-c", "exec sleep 600") // keeps the server alive across the swap
+	before := eventCount("tmux.control.name_taken")
+	c := New(Options{Socket: sock})
+	swapped := false
+	c.afterEnsure = func() {
+		if swapped {
+			return
+		}
+		swapped = true
+		tmuxOut(t, sock, "kill-session", "-t", "=pdx-control")
+		newSession(t, sock, "-s", "pdx-control", "sh", "-c", "exec sleep 600")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	c.Start(ctx)
+	waitFor(t, 3*time.Second, "name_taken event", func() bool { return eventCount("tmux.control.name_taken") > before })
+	time.Sleep(300 * time.Millisecond)
+	if c.State() == Ready {
+		t.Fatal("stayed attached to a session swapped in after the check")
+	}
+	if got := tmuxOut(t, sock, "show-options", "-t", "=pdx-control:"); got != "" {
+		t.Fatalf("foreign session options changed: %q", got)
+	}
+}
+
 // A marked session whose detach-on-destroy was never set (partial create) gets it filled in.
 func TestConnMarkedSessionGetsDetachOnDestroy(t *testing.T) {
 	sock := newSock(t)

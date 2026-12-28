@@ -41,9 +41,10 @@ type Conn struct {
 	opts Options
 	kick chan struct{}
 
-	idleWait  time.Duration // wait after an attempt that never reached Ready; tests shorten it
-	verKnown  bool          // supervisor goroutine only
-	beforeSub func()        // test seam: runs after the generation read, before subscriptions are sent
+	idleWait    time.Duration // wait after an attempt that never reached Ready; tests shorten it
+	verKnown    bool          // supervisor goroutine only
+	beforeSub   func()        // test seam: runs after the generation read, before subscriptions are sent
+	afterEnsure func()        // test seam: runs after ensureDedicated succeeds, before the attach
 
 	mu      sync.Mutex
 	subs    map[*subscriber]struct{}
@@ -324,6 +325,9 @@ func (c *Conn) connectOnce(ctx context.Context) (res connResult) {
 	case dedDown:
 		return
 	}
+	if c.afterEnsure != nil {
+		c.afterEnsure()
+	}
 	// The child outlives ctx on purpose: shutdown is graceful (close stdin) and kills only after 1s.
 	cmd := execstat.CommandContext(context.Background(), "tmux.control", c.opts.Bin, c.tmuxArgs("-u", "-C", "attach", "-t", "="+dedicatedSession, "-f", "ignore-size,no-output,read-only")...)
 	cmd.Env = cleanEnv()
@@ -387,8 +391,18 @@ func (c *Conn) connectOnce(ctx context.Context) (res connResult) {
 
 	gctx, cancel := context.WithTimeout(ctx, c.opts.Timeout)
 	gen, err := s.run(gctx, []string{"display-message", "-p", "#{pid}:#{start_time}"})
+	var owner string
+	if err == nil {
+		// the session may have been swapped since ensureDedicated: check the marker of the one actually attached
+		owner, err = s.run(gctx, []string{"display-message", "-p", "#{" + ownerOption + "}"})
+	}
 	cancel()
 	if err != nil {
+		return
+	}
+	if strings.TrimSpace(owner) != ownerValue {
+		nameTaken()
+		downGauge = "name_taken"
 		return
 	}
 	if c.beforeSub != nil {
