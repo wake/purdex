@@ -225,7 +225,7 @@
     - `peer` 顯示對方名字；
     - `task`／`scheduled` 顯示 `deck.user.background`／`deck.user.schedule`；
     - agent 顯示 `AgentHeader` 那個模型圖示；
-    - 分類用既有的 `userCaption`（`lib/conversations/deck-format.ts:29-39`）；
+    - 分類用既有的 `userCaption`（`lib/conversations/deck-format.ts:29-39`），只取它的 `kind` 與 `name`；它回傳的 `time` 只到 `HH:mm`，這裡不用；
   - 命中片段：daemon 給一段純文字，SPA 用同一個 `searchPattern(query)` 在片段裡找出每一處，用 `<mark>` 標亮。
 - **順序與分批**：新的在前，每批最多 30 則，清單捲到底才拿下一批（規則同 §4.3）。
   - daemon 每批另有時間上限（§6）。時間到了沒找到也會回游標，SPA 就接著要下一批，直到清單填滿畫面或 daemon 不再回游標。

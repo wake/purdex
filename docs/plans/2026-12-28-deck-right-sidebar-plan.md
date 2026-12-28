@@ -55,7 +55,7 @@
 | 搜尋結果跳到那一處並標成目前位置 | `spa/src/components/deck/FindBar.tsx:103-111`（reveal → highlight → onJump） | 加一個 `seek` 計數讓 FindBar 自己捲 | 展開、捲到那一處、標亮、release 全部現成 | `find-memory.ts:16-17`（`focus` 是同一種計數） |
 | 跳轉目標與要展開的東西 | `spa/src/lib/conversations/find-units.ts` `userUnitId`／`agentUnitId`／`deckUnits`／`chatUnits`（`:109`、`:119`） | 直接用 | 已經算好 `reveal` | `:61-63` |
 | 時間格式 | `spa/src/lib/relay/handoff-time.ts:7` `formatHandoffTime` | 直接用 | 今天顯示 `HH:mm`，其他天加日期 | 同左 |
-| 說話者 | `spa/src/lib/conversations/deck-format.ts:29` `userCaption` | 直接用 | | 同左 |
+| 說話者 | `spa/src/lib/conversations/deck-format.ts:29` `userCaption` | 直接用，但只取回傳值的 `kind` 與 `name`；時間另外用 `formatHandoffTime` | `userCaption` 回傳的 `time` 只到 `HH:mm`，跨日的清單不能用（codex plan review 第 3 條）；`userTone` 分不出背景工作與排程、也沒有對方名字，所以不用它 | `deck-format.ts:17-22`、`:29-39` |
 | 發言文字（把圖片參照換掉） | `find-units.ts:42` `userText` | 直接用 | | 同左 |
 | 清單末端的狀態文字 | `deck.paging`、`deck.history_start`、`room.search.none`、`panel.gone` | 直接用 | 不加新字串 | `spa/src/locales/zh-TW.json:2864-2865` |
 | 捲到邊緣就載入下一批 | `spa/src/hooks/useOlderTurns.ts:19` `TOP_REACH = 120`、自動補頁 | **不直接用**；門檻照它，另寫一個小 hook | 它綁著輪的分頁與 `shiftBy`，方向也相反 | `useOlderTurns.ts:51` |
@@ -78,8 +78,8 @@
     2. 往上捲超過 24 px，再觸發 `onScroll`，變成 `false`；
     3. 捲回離底部 24 px 以內，變回 `true`；
     4. `release()` 之後是 `false`；
-    5. `toBottom()` 之後 `scrollTop` 到底、`atBottom === true`，而且下一次內容變長再 `follow()` 會跟著捲；
-    6. 值沒有翻轉時不 setState（計 render 次數，連續兩次「離底部 30 px」的 onScroll 只 render 一次）。
+    5. `toBottom()` 之後 `scrollTop` 到底、`atBottom === true`，而且下一次內容變長再 `follow()` 會跟著捲。
+  - 不寫「值沒變就不 setState」的測試：React 對相同的 primitive 本來就不重畫，render 次數驗不出來（codex plan review 第 1 條）。`mark` 仍先比 ref 再 setState，只是為了不在每個捲動事件排一次更新。
 - **實作**：`spa/src/hooks/useTranscriptScroll.ts`（約 +25 行）。
   - 加 `const [bottom, setBottom] = useState(true)` 與 `mark(v)`，`mark` 同時寫 ref 並在值不同時 setState。原本寫 `atBottom.current = …` 的七處（`:256`、`:298`、`:305`、`:340`、`:399`、`:414`、`:438`）都改成呼叫 `mark`。
   - `toBottom = useCallback(() => { released.current = null; resume.current = true; follow() }, [follow])`。
@@ -112,6 +112,10 @@
     - 捲動區一樣包一層 `relative` 外框，其餘同 T1.2。
   - `spa/src/components/deck/ChatPane.tsx`（約 +3 行）：傳入 `conversation.entry.doc.detached`，以及 `() => useConversationStore.getState().returnToLive(hostId, sessionId)`。
 
+### T1.3b worker 也有按鈕
+
+- `spa/src/components/execution/WorkerDeckPane.test.tsx`（約 +20 行）：worker 的 deck 與 chat 往上捲之後各自出現 `deck-to-bottom`／`chat-to-bottom`。worker 今天共用 `DeckPane`／`ChatPane`（`WorkerDeckPane.tsx:214`），這條是防它之後改走別的組合時漏掉。不用改正式程式。
+
 ### T1.4 i18n
 
 - `spa/src/locales/en.json`、`zh-TW.json`（各 +4／-1 行）：
@@ -127,7 +131,7 @@
 ### P1 改壞法（每一條都要讓測試變紅）
 
 1. `toBottom` 裡拿掉 `resume.current = true`：T1.1 的第 5 條紅。
-2. `mark` 在值沒變時也 setState：T1.1 的第 6 條紅。
+2. `mark` 只寫 ref、不 setState：T1.1 的第 2 條紅。
 3. 顯示條件拿掉 `|| doc.detached`：T1.2 的第 3 條紅。
 4. onClick 在 detached 時不呼叫 `returnToLive`：T1.2 的第 3 條紅。
 5. `wantBottom` 的 effect 不檢查 `!doc.detached`：T1.2 的第 3 條紅（會在舊窗口就捲到底，換成 live 之後沒有再捲）。
@@ -196,6 +200,7 @@
   - `spa/src/lib/conversations/pane-release.test.ts`（約 +8 行）：`releasePane` 之後，`readSidebar(pane)` 是預設值。
   - `spa/src/components/deck/DeckView.test.tsx` 或 `DeckPane` 的既有測試（約 +15 行）：deck 有 `session-sidebar-frame`，而且 `SessionPanelSplit` 在它裡面。
   - `ChatView.test.tsx`（約 +10 行）：同上。
+  - `spa/src/components/execution/WorkerDeckPane.test.tsx`（約 +15 行）：worker 的 deck 與 chat 也有 `session-sidebar-frame`，狀態列有側欄開關。
 - **實作**：
   - `spa/src/lib/conversations/pane-release.ts`（+2 行）：import 並呼叫 `forgetSidebar(paneId)`，位置在 `forgetPanel`（`:72`）旁邊。
   - `spa/src/components/deck/DeckPane.tsx:85`（約 +3 行）：用 `<SessionSidebar paneKey={paneId} binding={binding} hostId={hostId} sessionId={sessionId}>` 包住 `SessionPanelSplit`。
@@ -260,7 +265,8 @@
   3. 每一種錯誤碼：`provider_unsupported`、`bad_session_id`、`bad_limit`（0、201、abc）、`bad_cursor`；
   4. **驗證不碰快取**：參數錯誤時，transcript 檔一次都沒被開（用 env 的 fake resolver 計次，或斷言快取裡沒有 entry）；
   5. epoch 不符回 409 `cursor_stale`（拿一個合法格式但 epoch 不同的游標）；
-  6. 找不到 transcript 回 404 `not_found`，跟 snapshot 一樣。
+  6. 找不到 transcript 回 404 `not_found`，跟 snapshot 一樣；
+  7. **真的重建之後舊游標失效**：拿到第一批的游標後，把 transcript 檔改寫成較短的內容（照 `internal/convfeed/entry_test.go:213` 起的寫法，另外各跑一次整檔換掉與同 inode 改寫），再帶舊游標要下一批：回 409 `cursor_stale`，不是把舊位置套到新內容上。
 - **實作**：
   - 新檔 `internal/module/conversation/prompts.go`（約 70 行）：`handlePrompts`，順序照 `handleSnapshot`，錯誤走 `writeRefreshError`。
   - `internal/module/conversation/module.go:215-224`（+1 行）：`mux.HandleFunc("GET /api/conversations/{provider}/{session_id}/prompts", m.handlePrompts)`。
@@ -281,7 +287,7 @@
 1. `OwnPrompt` 也收 `SourcePeer`：T3a.1 的第 6 條與 T3a.3 的第 1 條紅。
 2. `Messages` 回傳由新到舊：T3a.1 的第 2 條紅。
 3. `older` 的 `<` 改成 `<=`：T3a.2 的第 3 條與 T3a.3 的第 2 條（重複）紅。
-4. 拿掉 epoch 比對：T3a.3 的第 5 條紅。
+4. 拿掉 epoch 比對：T3a.3 的第 5、7 條紅。
 5. 把 `Acquire` 移到驗證之前：T3a.3 的第 4 條紅。
 6. `limit` 上限檢查拿掉：T3a.3 的第 3 條（201）紅。
 7. 路由加進 `deviceAllowed`：`TestDeviceAllowed_ExactSet` 與新加的禁止清單紅。
@@ -435,7 +441,7 @@
   3. **時間上限**：handler 讀的時鐘是可注入的（`m.now`，預設 `time.Now`）。測試讓時鐘每次呼叫就前進 100 ms，上限 250 ms：
      - 第一批在掃到第 3 則時就停了，回目前找到的加上游標；
      - 一則都沒找到也要回空陣列加游標；
-  4. 每一種錯誤碼：`bad_json`、`too_large`、`query_too_short`、`query_too_long`、`bad_limit`、`bad_cursor`、`cursor_stale`；
+  4. 每一種錯誤碼：`bad_json`、`too_large`、`query_too_short`、`query_too_long`、`bad_limit`、`bad_cursor`、`cursor_stale`；`cursor_stale` 另外用「拿到游標後把 transcript 檔改寫」的真實重建再驗一次（同 T3a.3 第 7 條）；
   5. 用 `t.Cleanup` 把 `log.SetOutput` 導到 buffer。跑完所有錯誤情況後，buffer 與每一個錯誤回應的 body 裡**都沒有**搜尋字（用一個特殊字串當 q，例如 `zq9-secret-term`）；
   6. 先把 semaphore 的兩格占滿，第三個請求立刻回 503 `busy`；
   7. 請求的 context 一開始就取消：handler 不寫任何 body，而且掃描沒有跑完（計數器斷言）。
@@ -504,7 +510,7 @@
   1. 搜尋字由 `find-memory` 的 `query` 來；停止輸入 250 ms 後才送請求，送的是 `normalizeQuery` 的結果；
   2. 字太短時不送，清單清空；
   3. 換字時 abort 舊請求。舊的回應晚到也不會出現在新清單裡（用一個延後 resolve 的 mock）；
-  4. 每列有時間、說話者（`userCaption`；agent 用模型圖示），片段裡命中的部分包在 `<mark>` 裡，大小寫不同也標得到；
+  4. 每列有時間（`formatHandoffTime`，跨日帶日期）、說話者（`userCaption` 的 `kind`／`name`，不用它的 `time`；agent 用模型圖示），片段裡命中的部分包在 `<mark>` 裡，大小寫不同也標得到；
   5. 末端狀態有三種：還在找是 `deck.paging`；找完有結果是 `deck.history_start`；找完沒結果是 `room.search.none`；
   6. 空批加游標時會自動接著要下一批；
   7. 點一則，畫面上那一則的文字也找得到搜尋字：呼叫 `seekFind`，**不**呼叫 `requestJump`；
