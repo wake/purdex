@@ -547,6 +547,25 @@ describe('paging and jumping', () => {
     expect(await jump).toBe('ok')
   })
 
+  // the reconnect can go out on a good cursor and come back bad_cursor after the jump was asked: the retry would land over the jump
+  it('a jump that comes back while the newest window is being read again answers not_ready and applies nothing', async () => {
+    await live()
+    const gate = deferred<Snapshot>()
+    api.snapshot.mockImplementationOnce(() => gate.promise)
+    const jump = useConversationStore.getState().jumpTo(H, S, 'u1')
+    api.increment.mockRejectedValueOnce(new ConversationApiError(400, 'bad_cursor'))
+    lastSock().opts.onClose({ gap: false, failed: false })
+    await vi.advanceTimersByTimeAsync(BACKOFF_START_MS + 1)
+    expect(entry()?.doc.cursor).toBe('')
+    gate.resolve(snap([turn(1, [user('u1', 0)])], { hasMore: true, total: 7 }))
+    expect(await jump).toBe('not_ready')
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([5, 6])
+    api.snapshot.mockImplementationOnce(async () => snap([turn(9, [user('u9', 0)])], { hasMore: true, total: 10, cursor: 'e:20' }))
+    await vi.advanceTimersByTimeAsync(BACKOFF_START_MS * 2 + 1)
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([9])
+    expect(entry()?.doc.detached).toBe(false)
+  })
+
   it('nothing is done for a conversation nobody holds', async () => {
     await useConversationStore.getState().loadBefore(H, S)
     await useConversationStore.getState().returnToLive(H, S)

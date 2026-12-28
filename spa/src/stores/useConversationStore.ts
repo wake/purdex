@@ -301,9 +301,14 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       try {
         const snap = await fetchConversationSnapshot(hostId, sessionId, { turns: WINDOW_TURNS, around: itemId, signal: ac.signal })
         if (ac.signal.aborted) return 'superseded'
-        let applied = false
-        patchDoc(key, (d) => { const next = applyAround(d, snap, generation); applied = next !== d; return next })
-        return applied ? 'ok' : 'superseded'
+        let outcome = 'superseded'
+        patchDoc(key, (d) => {
+          if (d.cursor === '') { outcome = 'not_ready'; return d } // the newest window is being read again: it would land over this one
+          const next = applyAround(d, snap, generation)
+          if (next !== d) outcome = 'ok'
+          return next
+        })
+        return outcome
       } catch (err) {
         if (ac.signal.aborted) return 'superseded' // a real fetch rejects with AbortError when the next navigation aborts it
         return err instanceof ConversationApiError ? err.code || `http_${err.status}` : 'network'
