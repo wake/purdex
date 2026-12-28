@@ -98,6 +98,25 @@ describe('useConversationOfPane', () => {
     expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-1' })
   })
 
+  it('a new run of the same session reads the provenance again without letting the shown conversation go', async () => {
+    const run = (frameId: string): Partial<TmuxSessionContent> =>
+      ({ rebuild: { agent: { type: 'cc', sessionId: 'sid-1', frameId } } } as unknown as Partial<TmuxSessionContent>)
+    let answerLater!: (a: unknown) => void
+    const { result, rerender } = renderHook(({ c }) => useConversationOfPane(c, true), { initialProps: { c: pane(run('f-old')) } })
+    await settle()
+    expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-1' })
+    prov.fetch.mockImplementation(() => new Promise((resolve) => { answerLater = resolve }))
+    rerender({ c: pane(run('f-new')) })
+    await settle()
+    // the question is out and not answered yet: the pane still shows the conversation it had
+    expect(prov.fetch).toHaveBeenCalledTimes(2)
+    expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-1' })
+    expect(releases[0]).not.toHaveBeenCalled()
+    await act(async () => { answerLater(answer()) })
+    expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-1' })
+    expect(acquire).toHaveBeenCalledTimes(1)
+  })
+
   it('an answer that arrives after the question changed is ignored', async () => {
     let first!: (v: unknown) => void
     prov.fetch.mockImplementationOnce(() => new Promise((r) => { first = r }))

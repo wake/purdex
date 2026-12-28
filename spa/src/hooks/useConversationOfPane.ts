@@ -34,13 +34,15 @@ export function useConversationOfPane(content: PaneContent | null | undefined, e
   // The pane's own record of which session its agent runs: it changes when the agent reports a new one, which is the cue
   // to read the provenance again.
   const reportedId = tmux?.rebuild?.agent?.sessionId ?? ''
-  // ...and which run of it: a resume keeps the session id, so only the frame id moves when the resumed agent reports in. Without
-  // it, a "no session" answer read while Claude Code was still starting would stand until the pane is mounted again.
+  // ...and which run of it: a resume keeps the session id, so only the frame id moves when the resumed agent reports in. The
+  // provenance is read again then (a "no session" answer read while Claude Code was still starting would otherwise stand
+  // until the pane is mounted again), and the earlier answer is kept until the new one arrives: a conversation that is
+  // already shown is not let go for the time of the request.
   const reportedRun = tmux?.rebuild?.agent?.frameId ?? ''
   const [tick, setTick] = useState(0)
   const retry = useCallback(() => setTick((n) => n + 1), [])
   const [resolved, setResolved] = useState<{ for: string; value: Resolved } | null>(null)
-  const askKey = `${hostId}\0${code}\0${reportedId}\0${reportedRun}\0${tick}`
+  const askKey = `${hostId}\0${code}\0${reportedId}\0${tick}`
 
   useEffect(() => {
     if (!active) return
@@ -50,7 +52,7 @@ export function useConversationOfPane(content: PaneContent | null | undefined, e
       .catch((): Resolved => ({ none: 'unreachable' }))
       .then((value) => { if (!ac.signal.aborted) setResolved({ for: askKey, value }) })
     return () => ac.abort()
-  }, [active, hostId, code, askKey])
+  }, [active, hostId, code, askKey, reportedRun])
 
   // Only an answer to THIS question counts: after a session change the old id is not held while the new one is asked for.
   const answer = active && resolved?.for === askKey ? resolved.value : null
