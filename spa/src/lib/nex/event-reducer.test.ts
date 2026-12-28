@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest'
 import { applyDurableEvent, applyTasksSnapshot, applyTransientFrame, defaultExecutionState, frameToEvent, hasOpenTurn, isLifecycleKind, isTaskEventKind, lastEndedOutcome, type ExecutionState } from './event-reducer'
 import { isPermissionEventKind, selectPendingPermission } from './permissions'
 import { parseTask } from './tasks'
+import { groupTurns } from './turns'
 import type { NexEvent, ExecutionSummary } from './types'
 
 const ev = (seq: number, kind: string, payload: Record<string, unknown> = {}): NexEvent =>
@@ -1361,5 +1362,86 @@ describe('refetch-failure regression: an ended worker never reads as waiting', (
     s = applyDurableEvent(s, ev(1, 'execution.terminated', { principal_id: 'p' }))
     expect(s.summaryStale).toBe(true)
     expect(isAwaitingApproval(s.summary)).toBe(false)
+  })
+})
+
+// ---- Nexen v0.26.0: a message steered into a running turn ------------------
+
+describe('applyDurableEvent: execution.message_steered', () => {
+  const at = (seq: number, kind: string, payload: Record<string, unknown> = {}): NexEvent =>
+    ({ seq, execution_id: 'exc_1', kind, payload, created_at: seq * 1000 })
+  const accept = (seq: number, turn_id: string) => at(seq, 'execution.message_accepted', { turn_id, text: turn_id })
+  const steered = (seq: number, turn_id: string) =>
+    at(seq, 'execution.message_steered', { turn_id, into_turn_id: 'A', mode: 'steer' })
+  const result = (seq: number, duration_ms: number) =>
+    at(seq, 'result', { type: 'result', subtype: 'success', is_error: false, parent_tool_use_id: null, duration_ms })
+  const terminal = (seq: number, turn_id: string) =>
+    at(seq, 'execution.terminal', { turn_id, reason: 'final_response', state: 'idle' })
+  const run = (events: NexEvent[], from = defaultExecutionState()) => events.reduce(applyDurableEvent, from)
+  const ids = (s: ExecutionState) => s.turnEnds.map((e) => e.turnId)
+  const texts = (s: ExecutionState) =>
+    (s.messages as { type?: string; message?: { content?: { text?: string }[] } }[])
+      .filter((m) => m.type === 'user')
+      .map((m) => m.message?.content?.[0]?.text)
+
+  it('the steered message is not a turn: its bubble stays and A\'s end leaves nothing open', () => {
+    let s = run([accept(1, 'A'), accept(2, 'B'), steered(3, 'B')])
+    expect(ids(s)).toEqual(['A'])
+    expect(s.turnStarts).toHaveLength(1)
+    expect(s.turnMeta).toHaveLength(1)
+    expect(texts(s)).toEqual(['A', 'B'])
+    expect(s.summaryStale).toBe(true)
+    s = run([terminal(4, 'A')], s)
+    expect(hasOpenTurn(s)).toBe(false)
+  })
+
+  it('the next message\'s result lands on its own turn', () => {
+    const a = run([accept(1, 'A'), accept(2, 'B'), steered(3, 'B'), result(4, 100), terminal(5, 'A')])
+    const s = run([accept(6, 'C'), at(7, 'execution.running'), result(8, 200), terminal(9, 'C')], a)
+    expect(ids(s)).toEqual(['A', 'C'])
+    expect(s.turnMeta[0]).toEqual(a.turnMeta[0])
+    expect(s.turnMeta[1]).toMatchObject({ outcome: 'ok', durationMs: 200 })
+    expect(hasOpenTurn(s)).toBe(false)
+  })
+
+  it('with C already queued, B\'s bubble falls in C\'s range and A and C end on their own', () => {
+    let s = run([accept(1, 'A'), accept(2, 'C'), accept(3, 'B'), steered(4, 'B')])
+    expect(ids(s)).toEqual(['A', 'C'])
+    const ranges = groupTurns(s.messages, s.turnStarts)
+    expect(ranges.map((r) => [r.start, r.end])).toEqual([[0, 1], [1, 3]])
+    s = run([result(5, 100), terminal(6, 'A'), result(7, 200), terminal(8, 'C')], s)
+    expect(s.turnMeta.map((m) => [m.outcome, m.durationMs])).toEqual([['ok', 100], ['ok', 200]])
+    expect(hasOpenTurn(s)).toBe(false)
+  })
+
+  it('drops the steered turn by id, not the latest one', () => {
+    const s = run([accept(1, 'A'), accept(2, 'B'), accept(3, 'D'), steered(4, 'B')])
+    expect(ids(s)).toEqual(['A', 'D'])
+    expect(s.turnStarts).toEqual([0, 2])
+    expect(s.turnMeta.map((m) => m.startAt)).toEqual([1000, 3000])
+  })
+
+  it('a turn_id this window never saw changes nothing', () => {
+    const before = run([accept(1, 'A')])
+    const s = run([steered(2, 'B')], before)
+    expect(s.turnStarts).toBe(before.turnStarts)
+    expect(s.turnMeta).toBe(before.turnMeta)
+    expect(s.turnEnds).toBe(before.turnEnds)
+    expect(s.messages).toBe(before.messages)
+  })
+
+  it('a second result of the same turn after a steer stays on A', () => {
+    const s = run([accept(1, 'A'), accept(2, 'B'), steered(3, 'B'), result(4, 100), result(5, 200), terminal(6, 'A')])
+    expect(ids(s)).toEqual(['A'])
+    expect(s.turnMeta[0].outcome).toBe('ok')
+    expect(hasOpenTurn(s)).toBe(false)
+  })
+
+  it('steer_settled leaves the turns alone', () => {
+    const before = run([accept(1, 'A'), accept(2, 'B'), steered(3, 'B')])
+    const s = run([at(4, 'execution.steer_settled', { turn_id: 'B', into_turn_id: 'A', outcome: 'read' })], before)
+    expect(s.turnStarts).toBe(before.turnStarts)
+    expect(s.turnMeta).toBe(before.turnMeta)
+    expect(s.turnEnds).toBe(before.turnEnds)
   })
 })
