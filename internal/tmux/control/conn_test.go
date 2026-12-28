@@ -554,3 +554,36 @@ func TestConnStalledServerGoesDown(t *testing.T) {
 		}
 	}
 }
+
+// tmux 3.6a never answers `refresh-client -B` with %error (tried a::#{, a::#{s/a:x}, a:%99:x, a:bogus:x, a), so these
+// defensive paths are tested against a fake session instead of a real server.
+func TestSendSubRefusedIsAnError(t *testing.T) {
+	x := newH(t)
+	c := New(Options{})
+	before := eventCount("tmux.control.subscribe_refused")
+	done := make(chan error, 1)
+	go func() { done <- c.sendSub(context.Background(), x.s, "refresh-client -B a::x") }()
+	_, n := x.next(t)
+	x.reply(10, n, "error", "bad subscription")
+	var ce *CommandError
+	select {
+	case err := <-done:
+		if !errors.As(err, &ce) {
+			t.Fatalf("sendSub = %v, want *CommandError", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("sendSub did not return")
+	}
+	if got := eventCount("tmux.control.subscribe_refused"); got != before+1 {
+		t.Fatalf("subscribe_refused events = %d, want %d", got, before+1)
+	}
+}
+
+func TestLateSubscribeRefusedClosesSession(t *testing.T) {
+	x := newH(t)
+	c := New(Options{})
+	go c.lateSubscribe(x.s, "refresh-client -B a::x")
+	_, n := x.next(t)
+	x.reply(10, n, "error", "bad subscription")
+	waitFor(t, 3*time.Second, "session closed", func() bool { return x.closeCount() == 1 })
+}

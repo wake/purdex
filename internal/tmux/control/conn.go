@@ -154,7 +154,15 @@ func (c *Conn) Subscribe(name, format string) {
 	c.mu.Unlock()
 	if ready {
 		// Background on purpose: Start's ctx is not available here; a closing connection fails this with ErrClosed at once.
-		go c.sendSub(context.Background(), s, line)
+		go c.lateSubscribe(s, line)
+	}
+}
+
+// lateSubscribe sends a subscription on an already-Ready session; a failure closes it so the reconnect re-sends and
+// stays out of Ready if the subscription is refused again.
+func (c *Conn) lateSubscribe(s *session, line string) {
+	if err := c.sendSub(context.Background(), s, line); err != nil {
+		s.close(err)
 	}
 }
 
@@ -165,7 +173,7 @@ func (c *Conn) sendSub(ctx context.Context, s *session, line string) error {
 	var ce *CommandError
 	if errors.As(err, &ce) {
 		log.Printf("tmux control: subscription refused: %v", err)
-		return nil
+		execstat.Event("tmux.control.subscribe_refused")
 	}
 	return err
 }
