@@ -1,5 +1,61 @@
 # Changelog
 
+## [1.0.0-alpha.822] - 2026-12-29
+
+> **這一版畫面上看得到的變化有四件**：deck／chat 右下角多了「跳到最新」的箭頭按鈕；終端機檢視底下不再多畫一排狀態列；用 resume 重啟的對話切到 deck／chat 不再卡在錯誤畫面；daemon 與 tmux 之間改走一條常駐連線（`tmux ls` 會多一列 `pdx-control`，App 的 session 清單預設不顯示它，主機頁「設定」分頁有入口）。另外內嵌的 Nexen 升到 v0.26.0、自動接力退場再往前一段、右側欄先放進外殼與第一支 API（還沒有分頁，畫面上看不到）。**mod 有改（pdx-team 技能文件）：部署新 build 之後要跑 `pdx setup`。**
+
+### Added
+
+- **deck／chat 的「跳到最新」按鈕（#4272）**：
+  - 往上捲離開最底時，對話區右下角出現圓形箭頭按鈕，按下回到最底並恢復跟隨。
+  - 正在看跳轉過去的較早內容時，按鈕一律顯示（即使已在那一段的最底）：按下先取回最新的內容，取回成功才捲到底；取回失敗就不捲，按鈕還在，可以再按。原本對話區上方那一列「正在看較早的內容，回到最新」拿掉。
+  - worker 的 deck／chat 用同一組元件，行為相同。
+- **tmux control mode 上線（#4265、#4268、#4270、#4276、#4288）**：
+  - **daemon**：啟動後對 tmux 開一條常駐的 control 連線，接在 daemon 自己開的專用 session `pdx-control` 上，不掛在使用者的 session。`tmux ls` 會多一列 `pdx-control … (attached)`；tmux server 不會再隨最後一個使用者 session 結束。這個 session 不見了，連線會重連並重建它。
+  - **讀取**：唯讀查詢先走這條連線，連線不可用時照舊另起 tmux 行程。session 清單改由連線的通知觸發重讀；連線可用時不再跑 `wait-for` 迴圈，對帳間隔從 5 秒改成 30 秒。
+  - **順帶修好**：從 Finder 啟動的 daemon，含中文或 TAB 的 tmux 名稱與路徑以前會讀成底線，現在讀到原文。
+  - **App**：session 清單（側欄、選單、主機頁表格）預設不列出 `pdx-control`，⌘P 開檔也不會挑到它。主機頁「設定」分頁多一段「tmux 控制連線」：可以開啟這個 session，也可以打開「顯示在 session 清單」。開關每台主機各一個，存在這台裝置，同一台裝置的視窗彼此同步，不進 Profile。
+  - **已知限制**：使用者的 session 全都有人接著、daemon 剛（重新）連上、之後還沒在任何使用者 session 按過鍵時，不帶 `-t` 的 `tmux attach` 會接到 `pdx-control`（畫面上有一行說明，`Ctrl-b s` 切走）。兩個視窗在同步送達前各改一台主機的顯示開關，後寫的會蓋掉先寫的（#4293）。
+  - **關掉的方法**：daemon 的環境變數 `PDX_TMUX_CONTROL=off`，不建連線，讀取與通知回到 821 的做法。
+- **`GET /api/conversations/{provider}/{session_id}/prompts`（#4277）**：分批列出一段對話裡使用者自己打的訊息（新的在前，每則帶位置、時間、來源與前 200 個字）。只給管理權杖，裝置權杖回 403；對話文字不進 log 與錯誤訊息。capability `conversations.prompts.v1`。App 還沒有呼叫端。
+- **右側欄的外殼（#4274）**：deck／chat 窗格右側的圖示列與內容區、每個窗格的側欄狀態（切走分頁再切回不會歸零）、「一律隱藏」開關。**這一版還沒有任何分頁，圖示列與開關都不會出現。**
+
+### Changed
+
+- **內嵌的 Nexen 升到 v0.26.0（#4282）**：
+  - App 的事件流認得「插話」（一則排隊中的訊息被寫進正在跑的那一輪）：`execution.message_steered`、`execution.steer_settled`。
+  - 修掉一個顯示問題：worker 清單被截斷、清單裡又沒有這個 worker 的列時，被插話之後那一輪結束了仍顯示執行中，要到下一輪結束才更正。
+  - `/api/nex/v1/capabilities` 多 `send.steer`、`send.steer_now`；送出的回應 `delivery` 多一個值 `steered`，另有 `into_turn_id`、`steer_outcome`。
+- **`POST /api/relay/hello` 的回應不再帶 `threshold`、`min_growth`（#4278）**：821 的 mod 已經不讀這兩個鍵，更舊的 mod 有「大於 0 才用」的守門，行為不變。
+
+### Removed
+
+- **主機設定的 `relay_quota` 與 CLI 的等待核准文字（#4266）**：
+  - `GET /api/hostconfig` 不再帶 `relayQuota`；`PUT /api/hostconfig/relay_quota` 不存在了。舊資料庫裡的那一列留著，不再被讀。
+  - `pdx relay <ref> --wait` 不再印「等待核准」。等到上限時 op 若還停在舊的 `awaiting_approval`，改成 exit 1 並說明原因（只有開機清理寫入失敗時才會遇到）。
+  - pdx-team 技能文件的退出碼說明照實改寫（mod 的改動就是這一處）。
+
+### Fixed
+
+- **終端機檢視底下不再多畫一排狀態列（#4287）**：12-27 為了讓終端機檢視也能開檔案／變更面板，把 deck／chat 的狀態列也掛到終端機底下，結果工作目錄、模型、花費、用量在同一個畫面出現三次。現在拿掉；deck／chat 開出來的右側面板，切到終端機檢視照樣畫。**「檔案」「變更」兩顆按鈕因此只剩 deck／chat 有**，沒有對話的分頁（純 shell 等）目前沒有打開檔案面板的入口（#4285）。
+- **用 resume 重啟的對話，deck／chat 不再卡在「找不到這個分頁的 Claude Code 對話」（#4287）**：
+  - 原因：resume 保留同一個 session id。分頁一接上就問 daemon「這個分頁跑哪個對話」，那時 Claude Code 還沒起來，得到「沒有」；之後 session id 沒變就不再問，要切走分頁再切回來才會好。
+  - 現在新的一輪回報時會再問一次。第二次的答案只有在指名這個分頁自己回報的對話時才採用（同一個 tmux session 裡有第二個 Claude 時不會換到別人的對話）；回「沒有」或連線失敗不會把已經顯示的對話換掉。
+- **舊 tmux session 留下的檔案面板，改由分頁本身關（#4287）**：原本由「檔案」按鈕負責，終端機檢視不再有按鈕之後搬到分頁，每個檢視都會做。換 tmux session 時舊的檔案樹仍會先掛載一次才被關掉（#4290）。
+
+### Docs
+
+- **右側欄與「跳到最新」按鈕的規格與計畫（#4267）**。
+- **codex 審查改用 `gpt-6.2-sol`（#4291）**：`gpt-5.6-sol` 已從 ChatGPT 登入的 Codex 退役；需要 codex CLI 0.166 以上。
+
+### Tests
+
+- **自動接力退場的測試整理（#4269、#4271、#4275、#4286）**：只需要一個自己的 op 的接力測試改從「人打 `/relay`」的入口開；刪掉卡片專屬的測試、換掉沒有 token 的入口，讓下一張的 diff 只剩正式碼。#4269 修好 #4266 合併後紅掉的一條（退場測試還在打已刪除的路由）。正式碼沒有改動。
+
+### Internal
+
+- **`focusOrOpenSession` 從核准對話框抽成共用函式（#4283）**：行為不變，主機頁的「開啟」用同一個。
+
 ## [1.0.0-alpha.821] - 2026-12-28
 
 > **App 的畫面沒有看得到的變化。** 這一版是自動接力退場的下一段（團隊名單與 `pdx team` 不再帶接力額度、設定額度的路由與資料表程式碼移除），以及 tmux control mode 的前三張（還沒有任何地方啟動它，行為不變）。只改了 daemon 與 `pdx` CLI：部署新 build 即可，不需要 `pdx setup`。
