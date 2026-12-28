@@ -219,18 +219,6 @@ func TestRelayCmd_WaitMapping(t *testing.T) {
 	}
 }
 
-func TestRelayCmd_WaitPrintsTheApprovalLineAndTheBoundWhileAwaitingIs11(t *testing.T) {
-	awaiting := team.RelayOp{ID: "op-1", Kind: team.RelayKindMember, State: team.RelayAwaitingApproval}
-	d := &fakeMemberRelayDaemon{
-		create: func(int) (int, any) { return 201, team.RelayCreateResponse{Op: awaiting} },
-		polls:  []team.RelayOp{awaiting},
-	}
-	code, out, errs := driveMemberRelay(t, d, "/tmp/x.sock", "_mem001", "--wait", "1s")
-	if code != ExitTimeout || !strings.Contains(errs, "等待核准：member 額度用完（無人值守）") || !strings.Contains(out, `"state":"awaiting_approval"`) {
-		t.Fatalf("code=%d out=%q err=%q", code, out, errs)
-	}
-}
-
 // The bound reached while the member is simply working: the op on stdout, exit 0 (mirrors `pdx relay wait`).
 func TestRelayCmd_WaitBoundWhileRunningIsExit0WithTheOp(t *testing.T) {
 	d := &fakeMemberRelayDaemon{polls: []team.RelayOp{opIn(team.RelayWriting, "")}}

@@ -87,8 +87,6 @@ func emptyFor(key string) string {
 		return wwdAlertsDefaultJSON
 	case KeyWatch:
 		return watchDefaultJSON
-	case KeyRelayQuota:
-		return relayQuotaJSON
 	case KeyCompaction:
 		return compactionJSON
 	case KeyFleet:
@@ -108,7 +106,6 @@ func (m *Module) handleGet(w http.ResponseWriter, _ *http.Request) {
 		"relay":           KeyRelay,
 		"team":            KeyTeam,
 		"resources":       KeyResources,
-		"relayQuota":      KeyRelayQuota,
 		"compaction":      KeyCompaction,
 		"workbook":        KeyWorkbook,
 		"wwdAlerts":       KeyWwdAlerts,
