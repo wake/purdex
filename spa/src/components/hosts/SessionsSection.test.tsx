@@ -4,6 +4,7 @@ import { useI18nStore } from '../../stores/useI18nStore'
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react'
 import { SessionsSection } from './SessionsSection'
 import { useSessionStore } from '../../stores/useSessionStore'
+import { useControlSessionPrefsStore } from '../../stores/useControlSessionPrefsStore'
 import { useHostStore } from '../../stores/useHostStore'
 import { useAgentStore } from '../../stores/useAgentStore'
 import { useShownHostsStore } from '../../stores/useShownHostsStore'
@@ -320,5 +321,25 @@ describe('SessionsSection — a host hidden in this workbench (H2d-2)', () => {
     expect(screen.queryByTestId('sessions-open-hint')).toBeNull()
     fireEvent.click(screen.getByTitle('Open'))
     expect(mockOpenSingletonTab).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('SessionsSection — the tmux control-mode session', () => {
+  beforeEach(() => {
+    useControlSessionPrefsStore.setState({ shownByHost: {} })
+    useSessionStore.setState({ sessions: { [HOST_ID]: [{ code: 'ctl001', name: 'pdx-control', cwd: '/tmp', mode: 'terminal', control: true }] } })
+  })
+
+  it('switch off: not listed, and the empty hint shows instead of a table', () => {
+    render(<SessionsSection hostId={HOST_ID} />)
+    expect(screen.queryByText('pdx-control')).not.toBeInTheDocument()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    expect(screen.getByText(useI18nStore.getState().t('hosts.no_sessions'))).toBeInTheDocument()
+  })
+
+  it('switch on: listed', () => {
+    useControlSessionPrefsStore.getState().setShown(HOST_ID, true)
+    render(<SessionsSection hostId={HOST_ID} />)
+    expect(screen.getByText('pdx-control')).toBeInTheDocument()
   })
 })

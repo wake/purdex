@@ -4,10 +4,11 @@ import { useQuickOpenStore } from './quick-open-store'
 import { useSessionStore } from '../../stores/useSessionStore'
 import type { Session } from '../host-api'
 
-/** The session whose cwd is the nearest ancestor of `filePath` (longest wins). */
+/** The session whose cwd is the nearest ancestor of `filePath` (longest wins); never the control-mode one (its cwd is the home directory). */
 export function sessionForFile(sessions: Session[] | undefined, filePath: string): Session | undefined {
   let best: Session | undefined
   for (const s of sessions ?? []) {
+    if (s.control) continue
     const cwd = s.cwd.replace(/\/+$/, '')
     if (cwd && filePath.startsWith(`${cwd}/`) && (!best || cwd.length > best.cwd.replace(/\/+$/, '').length)) best = s
   }
