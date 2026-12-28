@@ -230,8 +230,7 @@ func TestReconcile_NeedsAStartTimeToWriteACleared(t *testing.T) {
 	}
 	// an old self op: pid and pane from its approval row, start time too
 	g := newFixture(t)
-	out := g.begin("sid-1") // pid 10, tmux mt0:@1.%1
-	g.decide(out.RequestID, "approve")
+	out := g.personOpened("sid-1") // pid 10, tmux mt0:@1.%1
 	g.m.store.db.Exec(`UPDATE relay_ops SET pid = 0, pane_id = '', proc_start = '' WHERE id = ?`, out.Op.ID)
 	g.origins.cleared = map[string]int{"sid-1b": 10}
 	g.setFrames(frameOf("sid-1b", "%1", true))

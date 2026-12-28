@@ -48,7 +48,9 @@ func retiredResidue(t *testing.T) *fixture {
 		}
 	}
 
-	f.finalCard("sid-1", 75) // an open self_relay card with its op awaiting approval (made before unattended is on, which approves at once)
+	card := beginReq("sid-1")
+	card.UsedPercentage = 75
+	f.seedSelfCard(card) // an open self_relay card with its op awaiting approval, as an older daemon left it
 	f.setPool("sid-1", 0)
 	f.setQuota("sid-1", 5)
 	f.unatt.set(true)
