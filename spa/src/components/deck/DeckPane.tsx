@@ -13,6 +13,7 @@ import { conversationBinding, openPanel, type PanelContent } from '../../lib/con
 import { DeckUnreadable } from './DeckUnreadable'
 import { DeckView, type DeckViewProps } from './DeckView'
 import { SessionPanelSplit } from './SessionPanelSplit'
+import { SessionSidebar } from './SessionSidebar'
 import { usePaneFileDrop } from '../../hooks/usePaneFileDrop'
 import { useDeckTypeStyle } from '../../lib/conversations/deck-type'
 
@@ -82,10 +83,12 @@ export function DeckPane({ paneId, conversation, isActive, isFocusTarget, onSwit
   } else {
     const { hostId, sessionId, entry } = conversation
     body = (
+      <SessionSidebar paneKey={paneId} binding={binding} hostId={hostId} sessionId={sessionId}>
       <SessionPanelSplit paneKey={paneId} binding={binding} turns={entry.doc.turns} active={isActive && isFocusTarget} visible={isActive} status={entry.doc.header?.status ?? 'unknown'} capabilities={entry.doc.capabilities ?? undefined}>
         <DeckView key={sessionId} paneId={paneId} hostId={hostId} sessionId={sessionId} entry={entry}
           onSwitchToTerminal={onSwitchToTerminal} footer={footer} onOpenPanel={onOpenPanel} live={live} tail={tail} seat={seat} />
       </SessionPanelSplit>
+      </SessionSidebar>
     )
   }
   return (
