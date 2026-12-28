@@ -116,6 +116,7 @@
 
 - **D1b-1**：子行程與重連。包含 Task 1，以及 Task 2 的第一個 commit。測試是下面的 1–5、7–11。估計正式碼約 220 行、測試約 360 行。
 - **D1b-2**：訂閱與通知扇出。包含 Task 2 的第二個 commit。測試是 6、12、13，外加 PR 說明裡的 CPU 量測。估計正式碼約 70 行、測試約 160 行。依賴 D1b-1。
+  - 另外帶入 D1a 的 Task 4（`FuzzFeed`，約 30 行）：D1a 修完 review 後到 819 行，依行數規則移來（#4257）。
 
 | 檔案 | 內容 |
 |---|---|
@@ -263,6 +264,7 @@
   - `down`：`ctlReady = false`，`applyWaitForGate()`，ticker `Reset(5s)`。
   - `sessions-changed`、`session-renamed`、`unlinked-window-add|close|renamed`、`session-window-changed`、`subscription-changed`（name 為 `topo`）：`broadcastSessions()`。
   - 其他通知忽略。
+  - **通知只當「有東西變了，去重讀」的訊號，不得把通知的 `Args`／`Value` 當資料用**（例如不能拿 `%session-renamed` 帶的名字直接更新清單）。理由：pane 裡的程式偽造的 `%end` 之後、真的 `%end` 到達之前，以 `%` 開頭的 body 行會先被當成通知分派，連線才關閉（lead 12-28，#4257 放行時提出）。
 - **gate 只由一個函式決定**（codex #7）：新增 `applyWaitForGate()`，在一把鎖內依 `tmuxAlive && !ctlReady` 算出目標值再 `notifyWaitFor(<目標值>)`。原本直接呼叫 `notifyWaitFor(true|false)` 的地方（`markServerUp` `:228-250`、`tickTmuxDown` `:206-213`、watcher 其他呼叫點）全部改呼叫它，不再各自決定，所以誰晚到都不會蓋掉另一方。
 - **停掉正在阻塞中的 wait-for**（codex #3）：goroutine A 每次呼叫 `waitForFn` 時，用 `context.WithCancel` 開一個子 ctx，cancel 函式存在 watcher 上（同一把鎖）。`applyWaitForGate()` 算出 `false` 時呼叫它，正在跑的 `tmux wait-for` 子行程會被 `CommandContext` 收掉。被取消而返回的那一次不算錯誤，不走 1 秒重試，也不觸發廣播。
 - **`Kick()` 接上恢復路徑**（codex #1）：`markServerUp`（`:228`）與 session 建立成功之後（`create.go:283` 附近，建立後確認的地方）各呼叫一次 `m.ctl.Kick()`（`m.ctl` 非 nil 時）。
@@ -270,6 +272,7 @@
 - ticker 要能被 goroutine C 重設，所以從 goroutine B 的區域變數提成 `watcher` 結構的欄位，或用一個 `chan time.Duration` 傳給 goroutine B。實作時取比較小的那一個。
 - **先寫的測試**（假 `controlEvents`、假 Executor）：
   1. 每一種通知都觸發一次廣播；500 ms debounce 照舊。
+  1b. **通知內容不當資料**：送一個 `Args` 帶假名字的 `session-renamed`（以及 `Value` 帶假內容的 `subscription-changed topo`），廣播出去的 sessions 只來自假 Executor 的重讀結果，假名字與假內容都不出現。
   2. `ready` 之後 wait-for gate 關閉，`waitForFn` 不再被呼叫（沿用 #4246 的 `waitForFn` 接縫計數）。
   2a. **Ready 時正在阻塞的 wait-for 被取消**：假的 `waitForFn` 阻塞在 ctx 上，送 `ready` 之後 1 秒內它的 ctx 被取消並返回；沒有觸發 1 秒重試，也沒有多一次廣播。
   3. `down` 之後 gate 打開，`waitForFn` 又被呼叫。
