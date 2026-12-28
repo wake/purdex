@@ -584,12 +584,12 @@ func (m *SessionModule) watchControl(ctx context.Context) {
 func (m *SessionModule) onControlNotification(n control.Notification) {
 	switch n.Name {
 	case "ready":
-		// Only a Ready connection pauses wait-for: a "ready" can be a lost-notification stand-in seen while Connecting.
-		if m.ctl.State() == control.Ready {
-			m.wstate.setCtlReady(true)
-			m.applyWaitForGate()
-			m.resetTicker(m.pollInterval(true))
-		}
+		// Only a Ready connection pauses wait-for. A "ready" can also stand in for lost notifications, a lost "down"
+		// among them, so one seen while not Ready reopens the gate rather than leaving it as it was.
+		ready := m.ctl.State() == control.Ready
+		m.wstate.setCtlReady(ready)
+		m.applyWaitForGate()
+		m.resetTicker(m.pollInterval(ready))
 		m.broadcastSessions()
 	case "down":
 		m.wstate.setCtlReady(false)

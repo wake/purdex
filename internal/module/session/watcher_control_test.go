@@ -177,6 +177,21 @@ func TestControl_ReadyParksWaitForAndDownResumes(t *testing.T) {
 	mod.wstate.mu.RUnlock()
 }
 
+// A subscriber that lost notifications gets "ready" in place of the next one, so a lost "down" arrives as a "ready"
+// while the connection is not Ready: that must reopen the gate, not leave wait-for parked on a dead connection.
+func TestControl_ReadyStandInForLostDownReopensGate(t *testing.T) {
+	mod, ctl, w, _ := startCtlWatcher(t, control.Ready, nil)
+	ctl.send("ready")
+	require.Eventually(t, func() bool { return w.cancelled.Load() == 1 }, time.Second, 10*time.Millisecond, "parked by ready")
+
+	ctl.setState(control.Connecting)
+	ctl.send("ready")
+	w.called(t, 2*time.Second, "the stand-in ready reopens the gate")
+	mod.wstate.mu.RLock()
+	assert.False(t, mod.wstate.ctlReady)
+	mod.wstate.mu.RUnlock()
+}
+
 // Interleaved gate writers: the last gate value always equals tmuxAlive && !ctlReady.
 func TestControl_GateInterleaveEndsConsistent(t *testing.T) {
 	mod, _, _ := newWatcherTestModule(t)
