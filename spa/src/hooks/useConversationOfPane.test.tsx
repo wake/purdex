@@ -83,6 +83,129 @@ describe('useConversationOfPane', () => {
     expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-2' })
   })
 
+  it('asks again when a resumed run reports in: a resume keeps the session id, so only the run id moves', async () => {
+    const run = (frameId: string): Partial<TmuxSessionContent> =>
+      ({ rebuild: { agent: { type: 'cc', sessionId: 'sid-1', frameId } } } as unknown as Partial<TmuxSessionContent>)
+    // asked while the resume command is still starting Claude Code: the daemon has no run for the pane yet
+    prov.fetch.mockImplementation(async () => ({ found: false, agentType: '', sessionId: '' }))
+    const { result, rerender } = renderHook(({ c }) => useConversationOfPane(c, true), { initialProps: { c: pane(run('f-old')) } })
+    await settle()
+    expect(result.current).toMatchObject({ state: 'unreadable', reason: 'no_session' })
+    prov.fetch.mockImplementation(async () => answer())
+    rerender({ c: pane(run('f-new')) })
+    await settle()
+    expect(prov.fetch).toHaveBeenCalledTimes(2)
+    expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-1' })
+  })
+
+  it('a new run of the same session reads the provenance again without letting the shown conversation go', async () => {
+    const run = (frameId: string): Partial<TmuxSessionContent> =>
+      ({ rebuild: { agent: { type: 'cc', sessionId: 'sid-1', frameId } } } as unknown as Partial<TmuxSessionContent>)
+    let answerLater!: (a: unknown) => void
+    const { result, rerender } = renderHook(({ c }) => useConversationOfPane(c, true), { initialProps: { c: pane(run('f-old')) } })
+    await settle()
+    expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-1' })
+    prov.fetch.mockImplementation(() => new Promise((resolve) => { answerLater = resolve }))
+    rerender({ c: pane(run('f-new')) })
+    await settle()
+    // the question is out and not answered yet: the pane still shows the conversation it had
+    expect(prov.fetch).toHaveBeenCalledTimes(2)
+    expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-1' })
+    expect(releases[0]).not.toHaveBeenCalled()
+    await act(async () => { answerLater(answer()) })
+    expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-1' })
+    expect(acquire).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['says there is none (the daemon timed out, or Claude Code is not up yet)', () => Promise.resolve({ found: false })],
+    ['fails', () => Promise.reject(new Error('down'))],
+  ])('a shown conversation stays when the read for a new run %s', async (_name, reply) => {
+    const run = (frameId: string): Partial<TmuxSessionContent> =>
+      ({ rebuild: { agent: { type: 'cc', sessionId: 'sid-1', frameId } } } as unknown as Partial<TmuxSessionContent>)
+    const { result, rerender } = renderHook(({ c }) => useConversationOfPane(c, true), { initialProps: { c: pane(run('f-old')) } })
+    await settle()
+    expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-1' })
+    prov.fetch.mockImplementation(reply)
+    rerender({ c: pane(run('f-new')) })
+    await settle()
+    expect(prov.fetch).toHaveBeenCalledTimes(2)
+    expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-1' })
+    expect(releases[0]).not.toHaveBeenCalled()
+  })
+
+  it('the read for a new run does not move the pane to another conversation: a second Claude in the tmux session may be the one answered', async () => {
+    const run = (frameId: string): Partial<TmuxSessionContent> =>
+      ({ rebuild: { agent: { type: 'cc', sessionId: 'sid-1', frameId } } } as unknown as Partial<TmuxSessionContent>)
+    const { result, rerender } = renderHook(({ c }) => useConversationOfPane(c, true), { initialProps: { c: pane(run('f-old')) } })
+    await settle()
+    expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-1' })
+    prov.fetch.mockImplementation(async () => answer({ sessionId: 'sid-sibling' }))
+    rerender({ c: pane(run('f-new')) })
+    await settle()
+    expect(prov.fetch).toHaveBeenCalledTimes(2)
+    expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-1' })
+    expect(releases[0]).not.toHaveBeenCalled()
+    expect(acquire).toHaveBeenCalledTimes(1)
+  })
+
+  it('a pane switched off and on again takes the new answer, "none" included: only a read within one run of the pane keeps the old one', async () => {
+    const { result, rerender } = renderHook(({ on }) => useConversationOfPane(pane(withSession('sid-1')), on), { initialProps: { on: true } })
+    await settle()
+    expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-1' })
+    rerender({ on: false })
+    await settle()
+    prov.fetch.mockImplementation(async () => ({ found: false, agentType: '', sessionId: '' }))
+    rerender({ on: true })
+    await settle()
+    expect(result.current).toMatchObject({ state: 'unreadable', reason: 'no_session' })
+  })
+
+  it('the read for a new run corrects a conversation that is not the one the pane reports', async () => {
+    const run = (frameId: string): Partial<TmuxSessionContent> =>
+      ({ rebuild: { agent: { type: 'cc', sessionId: 'sid-1', frameId } } } as unknown as Partial<TmuxSessionContent>)
+    prov.fetch.mockImplementation(async () => answer({ sessionId: 'sid-sibling' }))
+    const { result, rerender } = renderHook(({ c }) => useConversationOfPane(c, true), { initialProps: { c: pane(run('f-old')) } })
+    await settle()
+    expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-sibling' })
+    prov.fetch.mockImplementation(async () => answer({ sessionId: 'sid-1' }))
+    rerender({ c: pane(run('f-new')) })
+    await settle()
+    expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-1' })
+  })
+
+  it('switched off and on, a run that moves before the first answer still takes the new answer', async () => {
+    const run = (frameId: string): Partial<TmuxSessionContent> =>
+      ({ rebuild: { agent: { type: 'cc', sessionId: 'sid-1', frameId } } } as unknown as Partial<TmuxSessionContent>)
+    const { result, rerender } = renderHook(({ c, on }) => useConversationOfPane(c, on), { initialProps: { c: pane(run('f-old')), on: true } })
+    await settle()
+    expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-1' })
+    rerender({ c: pane(run('f-old')), on: false })
+    await settle()
+    prov.fetch.mockImplementation(() => new Promise(() => {}))
+    rerender({ c: pane(run('f-old')), on: true })
+    await settle()
+    prov.fetch.mockImplementation(async () => ({ found: false, agentType: '', sessionId: '' }))
+    rerender({ c: pane(run('f-new')), on: true })
+    await settle()
+    expect(result.current).toMatchObject({ state: 'unreadable', reason: 'no_session' })
+  })
+
+  it('the read for a new run does not attach another Claude of the tmux session to a pane that has no conversation yet', async () => {
+    const run = (frameId: string): Partial<TmuxSessionContent> =>
+      ({ rebuild: { agent: { type: 'cc', sessionId: 'sid-1', frameId } } } as unknown as Partial<TmuxSessionContent>)
+    prov.fetch.mockImplementation(async () => ({ found: false, agentType: '', sessionId: '' }))
+    const { result, rerender } = renderHook(({ c }) => useConversationOfPane(c, true), { initialProps: { c: pane(run('f-old')) } })
+    await settle()
+    expect(result.current).toMatchObject({ state: 'unreadable', reason: 'no_session' })
+    prov.fetch.mockImplementation(async () => answer({ sessionId: 'sid-sibling' }))
+    rerender({ c: pane(run('f-new')) })
+    await settle()
+    expect(prov.fetch).toHaveBeenCalledTimes(2)
+    expect(result.current).toMatchObject({ state: 'unreadable', reason: 'no_session' })
+    expect(acquire).not.toHaveBeenCalled()
+  })
+
   it('an answer that arrives after the question changed is ignored', async () => {
     let first!: (v: unknown) => void
     prov.fetch.mockImplementationOnce(() => new Promise((r) => { first = r }))
