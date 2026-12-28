@@ -360,7 +360,7 @@ func TestStart_MakesTheRelayDir(t *testing.T) {
 	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
 	}
-	out := f.begin("sid-1")
+	out := f.personOpened("sid-1")
 	if _, err := os.Stat(dir); err != nil || filepath.Dir(out.Op.HandoffPath) != dir {
 		t.Fatalf("begin must re-create the dir: err=%v path=%s", err, out.Op.HandoffPath)
 	}
