@@ -153,6 +153,23 @@ func TestGetSessionByCode(t *testing.T) {
 	assert.Equal(t, code, info.Code)
 }
 
+// The by-code read carries the control flag too, so it never disagrees with the list.
+func TestGetSessionByCodeCarriesControl(t *testing.T) {
+	mod, _, fake := newTestModule(t)
+	fake.AddSession("pdx-control", "/")
+	fake.AddSession("work", "/w")
+	fake.SetSessionControl("pdx-control", true)
+
+	sessions, err := mod.ListSessions()
+	require.NoError(t, err)
+	for _, s := range sessions {
+		info, err := mod.GetSession(s.Code)
+		require.NoError(t, err)
+		require.NotNil(t, info)
+		assert.Equal(t, s.Name == "pdx-control", info.Control, s.Name)
+	}
+}
+
 func TestGetSessionNotFound(t *testing.T) {
 	mod, _, _ := newTestModule(t)
 
