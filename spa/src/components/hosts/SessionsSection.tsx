@@ -9,6 +9,7 @@ import { compositeKey } from '../../lib/composite-key'
 import { connectionErrorMessage } from '../../lib/host-utils'
 import { useIsRefShown } from '../../lib/shown-hosts'
 import { openSessionTab } from '../../lib/open-session-tab'
+import { useIsHiddenSession } from '../../lib/hidden-session'
 import { SessionLauncher } from '../session-launcher/SessionLauncher'
 import type { Session } from '../../lib/host-api'
 
@@ -64,7 +65,9 @@ function InlineRename({ hostId, session, onDone }: { hostId: string; session: Se
 
 export function SessionsSection({ hostId }: Props) {
   const t = useI18nStore((s) => s.t)
-  const sessions = useSessionStore((s) => s.sessions[hostId] ?? EMPTY_SESSIONS)
+  const allSessions = useSessionStore((s) => s.sessions[hostId] ?? EMPTY_SESSIONS)
+  const isHidden = useIsHiddenSession()
+  const sessions = allSessions.filter((s) => !isHidden(hostId, s))
   const runtime = useHostStore((s) => s.runtime[hostId])
   const isOffline = !runtime || runtime.status !== 'connected' || runtime.tmuxState === 'unavailable'
   const [showNew, setShowNew] = useState(false)

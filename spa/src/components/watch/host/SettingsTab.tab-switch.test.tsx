@@ -12,6 +12,7 @@ import { useHostStore } from '../../../stores/useHostStore'
 import { useNexHostStore } from '../../../stores/useNexHostStore'
 import { fingerprintOf } from '../../../lib/nex/nex-host-effects'
 import { useUISettingsStore } from '../../../stores/useUISettingsStore'
+import { useSessionStore } from '../../../stores/useSessionStore'
 import { createTab } from '../../../types/tab'
 import type { Tab } from '../../../types/tab'
 import { poolHostOf, seedPool, SEED_HOST_ID } from '../host-pane-seed'
@@ -101,6 +102,19 @@ describe('設定 tab across tab switches', () => {
 
     rerender(<TabContent activeTab={mservTab} allTabs={all} />)
     await waitFor(() => expect(within(screen.getByTestId('look-settings')).getByRole('button', { name: t('hosts.color.mode.console') })).toHaveAttribute('aria-pressed', 'true'))
+  }, 30_000)
+
+  it('the control-connection switch is still on after switching away and back', async () => {
+    useSessionStore.setState({ sessions: { 'cfg-a': [{ code: 'ctl001', name: 'pdx-control', cwd: '/', mode: 'terminal', control: true }] } })
+    const { rerender } = render(<TabContent activeTab={mlabTab} allTabs={all} />)
+    openSettings()
+    const toggle = () => screen.findByRole('switch', { name: t('watch.control.show') })
+    fireEvent.click(await toggle())
+    rerender(<TabContent activeTab={dashTab} allTabs={all} />)
+    expect(screen.queryByRole('switch', { name: t('watch.control.show') })).toBeNull()
+    rerender(<TabContent activeTab={mlabTab} allTabs={all} />)
+    expect(await toggle()).toHaveAttribute('aria-checked', 'true')
+    useSessionStore.setState({ sessions: {} })
   }, 30_000)
 
   it('mlab (a daemon): a half-typed guardian path is still there after switching away and back', async () => {

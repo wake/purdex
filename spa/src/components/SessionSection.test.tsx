@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react'
 import { HostSessionSection } from './SessionSection'
 import { useSessionStore } from '../stores/useSessionStore'
+import { useControlSessionPrefsStore } from '../stores/useControlSessionPrefsStore'
 import { useHostStore } from '../stores/useHostStore'
 import { useUISettingsStore } from '../stores/useUISettingsStore'
 import { useAgentStore } from '../stores/useAgentStore'
@@ -660,5 +661,24 @@ describe('HostSessionSection Sessions / Workers switch', () => {
     useNexHostStore.setState({ byHost: { [HOST_ID]: disabledEntry }, ensure: vi.fn().mockResolvedValue(undefined) })
     render(<HostSessionSection hostId={HOST_ID} onSelect={mockOnSelect} />)
     expect(screen.queryByTestId(`host-view-workers-${HOST_ID}`)).toBeNull()
+  })
+})
+
+describe('SessionSection — the tmux control-mode session', () => {
+  beforeEach(() => {
+    useControlSessionPrefsStore.setState({ shownByHost: {} })
+    useSessionStore.setState({ sessions: { [HOST_ID]: [{ code: 'ctl001', name: 'pdx-control', cwd: '/tmp', mode: 'terminal', control: true }] } })
+    useHostStore.setState({ runtime: { [HOST_ID]: { status: 'connected', tmuxState: 'ok' } } })
+  })
+
+  it('switch off: the row is not listed', () => {
+    render(<Blocks />)
+    expect(screen.queryByText('pdx-control')).not.toBeInTheDocument()
+  })
+
+  it('switch on: the row is listed', () => {
+    useControlSessionPrefsStore.getState().setShown(HOST_ID, true)
+    render(<Blocks />)
+    expect(screen.getByText('pdx-control')).toBeInTheDocument()
   })
 })
