@@ -28,7 +28,7 @@ const conv = vi.hoisted(() => ({ value: { state: 'off' } as unknown }))
 vi.mock('../hooks/useConversationOfPane', () => ({ useConversationOfPane: () => conv.value }))
 vi.mock('../hooks/useConversationViewGate', () => ({ useConversationViewGate: () => ({ ok: true, reason: null }) }))
 vi.mock('./TerminalView', () => ({ default: () => <div data-testid="terminal-view" /> }))
-vi.mock('../lib/host-api', async (orig) => ({ ...(await orig<typeof import('../lib/host-api')>()), fetchWsTicket: vi.fn(async () => 't'), pinnedHostFetch: fetchMock }))
+vi.mock('../lib/host-api', async (orig) => ({ ...(await orig<typeof import('../lib/host-api')>()), fetchWsTicket: vi.fn(async () => 't'), fetchInfo: () => Promise.reject(new Error('no network')), pinnedHostFetch: fetchMock }))
 vi.mock('../lib/rebuild/cwd-probe', () => ({ probeSessionCwd: vi.fn() }))
 vi.mock('../lib/rebuild/provenance-probe', () => ({ probeSessionProvenance: vi.fn() }))
 

@@ -1,5 +1,61 @@
 # Changelog
 
+## [1.0.0-alpha.820] - 2026-12-28
+
+> **App 的畫面沒有看得到的變化。** 這一版是外部連接器契約的收尾（重送不蓋名字、三項確認的測試）、內嵌的 Nexen 升到 v0.25.0（還在啟動的那一輪現在停得下來），以及讓測試不再碰主機 tmux 的修正。只改了 daemon：部署新 build 即可，不需要 `pdx setup`。
+
+### Changed
+
+- **內嵌的 Nexen 升到 v0.25.0（#4248）**：
+  - **還在啟動的一輪現在可以中斷與終止**：之前在握手完成前按停一定回 409 `execution_orphaned`、那一輪照跑；現在會真的停下來（200），確認不了才回 504 `interrupt_unconfirmed`。
+  - 這樣停下來的一輪可以沒有 `execution.running` 事件、沒有 pid；回 200 也不保證那一輪已經有對話 id。App 既有的讀法（停完重讀執行狀態）不必改。
+  - Schema 不變；worker 之間訊息的「原生收訊」仍預設關閉。
+
+### Fixed
+
+- **重送同一個 launch 不會把改過的名字蓋回去（#4247）**：`POST /api/sessions/launches` 同一個 `id` 重送時，只在那段對話還沒有名字時才設 `title`；中間有人改過名字（或清掉過）就保留現狀。
+- **會啟動 watcher 的測試不再對主機的 tmux 下 `wait-for`（#4246，關 #4239）**：session 模組的 `tmux wait-for` 改經過一個模組欄位，測試換成假的；正式行為不變。
+
+### Docs
+
+- **連接器契約：`GET /api/sessions/{code}/provenance` 正式列入（#4247）**：連接器用它查一個 tmux session 現在是哪一段對話。
+- **連接器契約的確認結果（#4251）**：三項只加測試就證實做得到（見下）。第四項「外部開的 session 在主機頁的清單認得出來」確認做不到、這一版沒有修：清單仍只顯示 tmux 名，改由 daemon 列清單時帶出標題的做法記在 #4254。
+- **tmux 改用 control mode 的規格與計畫（#4255）**：daemon 與 tmux 之間改成一條常駐連線，分期實作；這一版只有文件，行為沒有改。
+
+### Tests
+
+- **連接器契約的三項確認（#4251）**：App 收到不認得的主機事件類型會忽略、前後的事件照常處理；execution 分頁可以搬到另一個 workspace，內容不變；不屬於任何 team 的 session 也能開提問卡並拿到答案。
+- **三條測試不再碰主機的 tmux（#4250）**：statusline 代理的一條改成問測試自己放在 PATH 上的假 tmux，watch 模組的兩條改用假的 pane 來源。
+
+## [1.0.0-alpha.819] - 2026-12-28
+
+> **App 的畫面沒有看得到的變化。** 這一版是替外部連接器準備的兩條新介面（開一個終端機型的對話、對話現在歸誰的事件）、內嵌的 Nexen 升到 v0.24.0，以及自動接力退場第 7 期接下來的三張。只改了 daemon：部署新 build 即可，不需要 `pdx setup`。
+
+### Added
+
+- **`POST /api/sessions/launches`：用一個可重送的 id 開一個終端機型的 Claude Code 對話（#4240、#4241）**：給外部連接器用，只收管理權杖。daemon 建一個 tmux session、打一行自己組的啟動指令（呼叫端給不了任何指令文字）、等對話出現後回它的 session id；最久等 60 秒。能力名稱 `sessions.launches.v1`。
+  - 同一個 `id` 重送不會開第二個：已有對話在跑就直接回它；還在啟動就接著等；上次沒打成才再打一次。同 `id` 不同參數回 409 `id_conflict`。重送時那個 tmux session 一律沿用、不刪。
+  - 錯誤一律是 JSON（`error`、有的話帶 `code` 與 `session`）：`busy`（pane 不在 shell）、`start_timeout`（504，session 留著）、`canceled`（呼叫端斷線）、`internal` 等；等待結束時連對話狀態都查不到會回 `internal` 而不是逾時。主機的 resume 範本讀不到、被清空或沒有 `{id}` 時不會改打別的指令。
+  - App 自己的啟動鈕不走這條路由，行為不變。
+- **新主機事件 `conversation.backend`：一段對話現在由終端機還是 worker 持有（#4233）**：Hand to nex、接回終端機、重建 worker、手動 resume 讓 worker 退場時各發一則，帶流水號，只送給帶 `nex=v1` 的訂閱者。App 目前不讀它。
+
+### Changed
+
+- **內嵌的 Nexen 升到 v0.24.0（#4243）**：
+  - **Hand to nex 這類不注入憑證的輪會帶上 daemon 的 `USER`**：claude 2.1.358 沒有它會回「Not logged in」，這類切換在這之前很可能是壞的。
+  - 接手的對話在第一輪還在排隊時遇到 daemon 重啟，下一輪不會再默默開成新對話：會接回交接來的那段，接不回去就整個執行失敗。
+  - 任何一輪記錄「已開始」失敗時會重試（最久約 0.5 秒）。
+  - worker 之間的訊息多了一種「原生收訊」的投遞方式，**預設關閉**，這一版沒有打開；`execution.running` 與 capabilities 多了對應的選填欄位。
+- **自動接力退場，第 7 期第四到六張（#4231、#4232、#4235）**：
+  - 無人值守開著時，daemon 不再自動核准任何接力卡：卡維持開著等人點或逾時；`/relay` 在這時會開一張卡給人決定。無人值守照舊拒絕 agent 自己的 lead 申請、adopt 與 spawn 資源卡，而且之前沒拒絕成功的 spawn 資源卡現在會在下一輪重試。
+  - `/api/team/unattended` 的回應不再帶 `swept`、`pending`、`held`。
+  - daemon 不再讀接力額度規則（設定鍵先留著，較舊的 App 仍可寫入，只是沒有作用）。
+
+### Tests
+
+- **測試不再連網（#4225、#4226、#4234、#4236、#4237、#4238，關 #4038）**：SPA 測試裡沒有 mock 到的 `fetch` 現在會讓那條測試直接失敗並印出它送的請求；順手補齊了 58 個測試檔缺的 mock。
+- **session 套件的測試不再執行主機的 tmux（#4242，關 #4239）**：有一條並行測試會真的執行上千次 `tmux display-message`，在 `-race` 下卡住過一次；另有一條測試沒停掉自己啟動的 watcher。
+
 ## [1.0.0-alpha.818] - 2026-12-28
 
 ### Fixed

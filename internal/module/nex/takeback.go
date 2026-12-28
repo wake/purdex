@@ -305,6 +305,8 @@ func (m *Module) handleNexTakeback(w http.ResponseWriter, r *http.Request) {
 		resp["exit_error"] = herr.code
 	}
 	m.logf("nex: takeback %s ← execution %s (session %s, exited=%v)", code, execID, sid, out.Exited())
+	// The terminal owns S once the resume succeeded, whether or not the worker could exit (the answer is 200 either way).
+	m.broadcastBackend(sid, "terminal", execID, code, "takeback")
 	writeJSON(w, http.StatusOK, resp)
 }
 

@@ -2,12 +2,14 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/wake/purdex/internal/store"
+	"github.com/wake/purdex/internal/tmux"
 )
 
 // postAs sends one hook from the fixture's agent process (pid 100) under the given tmux session name.
@@ -251,4 +253,36 @@ func TestPredecessor_ConsecutiveClearsNeverShareAPredecessor(t *testing.T) {
 	postAs(t, m, "work", "PdxSessionStart", startRaw("B", "clear"))
 	wantPred(t, m, "C", "B")
 	wantPred(t, m, "B", "")
+}
+
+// After a /clear the tmux session is the same and the pane's frame carries the new conversation: the provenance route answers
+// B, with the pane and the generation unchanged, and A has no live owner left (the connector spec's §5.0).
+func TestPredecessor_ClearMovesProvenanceToTheNewConversation(t *testing.T) {
+	m := newSessionStartTestModule(t)
+	fake := tmux.NewFakeExecutor()
+	fake.AddSession("work", "/w")
+	attachPane(fake, "%5", "$0", "200")
+	m.tmux = fake
+	withProcessTree(t, map[int]int{100: 200, 200: 1})
+	withLivePids(t, map[int]string{100: "t100"})
+	code := codeOf(t, "$0")
+
+	postAs(t, m, "work", "PdxSessionStart", startRaw("A", "startup"))
+	_, before, _ := getProvenance(t, m, code)
+	if !before.Found || before.SessionID != "A" {
+		t.Fatalf("before the clear = %+v, want found with A", before)
+	}
+	postAs(t, m, "work", "PdxSessionStart", startRaw("B", "clear"))
+
+	status, after, _ := getProvenance(t, m, code)
+	if status != 200 || !after.Found || after.SessionID != "B" {
+		t.Fatalf("after the clear = %d %+v, want found with B", status, after)
+	}
+	if after.TmuxPaneID != before.TmuxPaneID || after.TmuxInstance != before.TmuxInstance {
+		t.Fatalf("pane/instance moved: before %+v, after %+v", before, after)
+	}
+	owners, err := m.LiveBySessionID(context.Background(), "cc", "A")
+	if err != nil || len(owners) != 0 {
+		t.Fatalf("A's live owners = %+v (err %v), want none", owners, err)
+	}
 }

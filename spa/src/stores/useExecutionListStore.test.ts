@@ -21,6 +21,8 @@ import sitewidePeerSse from '../lib/nex/__fixtures__/peer-mailbox/event-peer-mes
 
 vi.mock('../lib/nex/nex-api', () => ({ listExecutions: vi.fn() }))
 vi.mock('../lib/nex/nex-sse', () => ({ openNexSse: vi.fn() }))
+// The nex host effects read the daemon's /api/info (#4038); no test here has a daemon, so it fails as it would with none.
+vi.mock('../lib/host-api', async (orig) => ({ ...(await orig<typeof import('../lib/host-api')>()), fetchInfo: () => Promise.reject(new Error('no network')) }))
 
 const A = 'host-a'
 const B = 'host-b'

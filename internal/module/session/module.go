@@ -37,6 +37,8 @@ type SessionModule struct {
 	shellHomeReader func(pid string) (string, error)
 	// tmuxInstanceFn reads the tmux server identity; swapped in tests.
 	tmuxInstanceFn func(context.Context) string
+	// waitForFn blocks until a tmux hook signals waitForChannel or ctx ends (tmuxWaitFor); swapped in tests.
+	waitForFn func(context.Context) error
 	// branches caches cwd -> git branch; resolved in the background only.
 	branches *branchCache
 	// shellProbe runs the command-word probe (spec §4.4). A field, not a
@@ -126,6 +128,12 @@ type SessionModule struct {
 
 	// claims is the launch panel's one-launch-at-a-time table (launch_claim.go).
 	claims *launchClaims
+
+	// POST /api/sessions/launches: a lock per id, the wait's poll interval and limit (0 = the defaults), the title store (nil = none).
+	launchLocks  keyedMutex
+	launchPoll   time.Duration
+	launchWait   time.Duration
+	launchTitles LaunchTitleSetter
 }
 
 // defaultSnapshotRetryDelays is the wait before each subscribe-snapshot
@@ -156,6 +164,7 @@ func NewSessionModule(meta *store.MetaStore) *SessionModule {
 		meta:            meta,
 		shellHomeReader: readShellHomeFromProc,
 		tmuxInstanceFn:  config.GetTmuxInstanceContext,
+		waitForFn:       tmuxWaitFor,
 		branches:        newGitBranchCache(),
 		shellProbe:      runShellProbe,
 		passwdShell:     passwdShellForCurrentUser,
@@ -164,6 +173,11 @@ func NewSessionModule(meta *store.MetaStore) *SessionModule {
 		listCacheSlot:   newSlot(),
 		claims:          newLaunchClaims(),
 	}
+}
+
+// Status is what the daemon reports for the module (the sessions.launches.v1 capability follows `ready`).
+func (m *SessionModule) Status() map[string]any {
+	return map[string]any{"ready": m.core != nil}
 }
 
 func (m *SessionModule) Name() string           { return "session" }
@@ -190,6 +204,7 @@ func (m *SessionModule) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/sessions/{code}/send-keys", m.handleSendKeys)
 	mux.HandleFunc("GET /api/sessions/{code}/launch-plan", m.handleLaunchPlan)
 	mux.HandleFunc("POST /api/sessions/{code}/launch", m.handleLaunch)
+	mux.HandleFunc("POST /api/sessions/launches", m.handleLaunches)
 	mux.HandleFunc("/ws/terminal/{code}", m.handleTerminalWS)
 	mux.HandleFunc("POST /api/shell/resolve-command", m.handleShellResolveCommand)
 	mux.HandleFunc("GET /api/hooks/tmux/status", m.handleTmuxHookStatus)

@@ -7,6 +7,9 @@ import { useLayoutStore, WORKER_LIST_DEFAULT } from '../../../stores/useLayoutSt
 import type { Workspace } from '../../../types/tab'
 import { usePoolStore } from '../../../lib/pool/store'
 
+// No test here has a daemon (#4038): these reads fail as they would with none, instead of reaching the network.
+vi.mock('../../../lib/pool/alerts-api', async (orig) => ({ ...(await orig<typeof import('../../../lib/pool/alerts-api')>()), fetchHostAlerts: () => Promise.reject(new Error('no network')) }))
+
 // The real DndContext still renders (so useSortable / useDroppable stay wired); the wrapper only records the props the
 // bar hands it, so the tests can fire its drag-end handler and run its modifiers the way dnd-kit would.
 const dnd = vi.hoisted(() => ({ props: null as null | ComponentProps<typeof RealDndContext> }))

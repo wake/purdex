@@ -22,6 +22,8 @@ func newTestModule(t testing.TB) (*SessionModule, *store.MetaStore, *tmux.FakeEx
 
 	fake := tmux.NewFakeExecutor()
 	mod := NewSessionModule(meta)
+	// The fake's server identity, not `tmux display-message` on the host (#4239).
+	mod.tmuxInstanceFn = instanceOf(fake.Instance)
 
 	c := core.New(core.CoreDeps{
 		Tmux:     fake,
@@ -81,6 +83,8 @@ func TestSessionModuleStartResetsStaleModes(t *testing.T) {
 
 	fake := tmux.NewFakeExecutor()
 	mod := NewSessionModule(meta)
+	mod.tmuxInstanceFn = instanceOf(fake.Instance)
+	mod.waitForFn = blockUntilDone
 
 	c := core.New(core.CoreDeps{
 		Tmux:     fake,
@@ -91,6 +95,8 @@ func TestSessionModuleStartResetsStaleModes(t *testing.T) {
 	// Start should reset stale modes
 	err = mod.Start(context.Background())
 	require.NoError(t, err)
+	// Start runs the watcher; left running, it read the host's tmux every 5 s for the rest of the package (#4239).
+	defer func() { _ = mod.Stop(context.Background()) }()
 
 	m0, _ := meta.GetMeta("$0")
 	m1, _ := meta.GetMeta("$1")

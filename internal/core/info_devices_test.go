@@ -36,3 +36,15 @@ func TestHandleInfo_DevicesCapabilityFollowsReadiness(t *testing.T) {
 	broken := &devicesStub{stubModule{name: "devices"}, map[string]any{"ready": false, "init_error": "open devices db: cannot create the file"}}
 	assert.NotContains(t, infoOf(t, devicesCore(broken))["capabilities"], "devices.v1")
 }
+
+// conversation.backend.v1 is announced only while the nex module is mounted AND ready: the event is the nex module's, so a
+// module that soft-failed sends none.
+func TestHandleInfo_ConversationBackendCapabilityFollowsNexReadiness(t *testing.T) {
+	assert.NotContains(t, infoOf(t, devicesCore(nil))["capabilities"], "conversation.backend.v1")
+
+	ready := &devicesStub{stubModule{name: "nex"}, map[string]any{"ready": true, "init_error": ""}}
+	assert.Contains(t, infoOf(t, devicesCore(ready))["capabilities"], "conversation.backend.v1")
+
+	broken := &devicesStub{stubModule{name: "nex"}, map[string]any{"ready": false, "init_error": "x"}}
+	assert.NotContains(t, infoOf(t, devicesCore(broken))["capabilities"], "conversation.backend.v1")
+}

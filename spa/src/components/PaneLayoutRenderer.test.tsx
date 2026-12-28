@@ -49,6 +49,9 @@ vi.mock('./TerminatedPane', () => ({
 vi.mock('../lib/host-api', async (orig) => ({
   ...(await orig<typeof import('../lib/host-api')>()),
   fetchWsTicket: vi.fn(async () => 'ticket'),
+  // the pane's cwd and provenance probes read the daemon (#4038); no test here has one
+  fetchSessionCwd: () => Promise.reject(new Error('no network')),
+  fetchSessionProvenance: () => Promise.reject(new Error('no network')),
 }))
 vi.mock('../lib/nex/nex-api', async (orig) => ({
   ...(await orig<typeof import('../lib/nex/nex-api')>()),

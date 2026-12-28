@@ -26,6 +26,9 @@ func newWatcherTestModule(t *testing.T) (*SessionModule, *tmux.FakeExecutor, *co
 
 	fake := tmux.NewFakeExecutor()
 	mod := NewSessionModule(meta)
+	// The fake's server identity, not `tmux display-message` on the host (#4239).
+	mod.tmuxInstanceFn = instanceOf(fake.Instance)
+	mod.waitForFn = blockUntilDone
 	c := core.New(core.CoreDeps{
 		Tmux:     fake,
 		Registry: core.NewServiceRegistry(),
@@ -604,6 +607,13 @@ func newHookTestModule(t *testing.T, alive bool) (*SessionModule, *tmux.FakeExec
 	mod.wstate.setTmuxAlive(alive)
 	fake.SetAlive(alive)
 	return mod, fake, events
+}
+
+// blockUntilDone stands in for `tmux wait-for` on a channel nobody signals, so a test that starts the watcher does not
+// reach the host's tmux server (#4239).
+func blockUntilDone(ctx context.Context) error {
+	<-ctx.Done()
+	return ctx.Err()
 }
 
 func setInstance(mod *SessionModule, v string) {

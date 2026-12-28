@@ -26,6 +26,7 @@ vi.mock('../../../../features/workspace/store', async () => (await import('./sto
 vi.mock('../../../../stores/useI18nStore', async () => (await import('./storage-pane-mocks')).i18nStoreMock())
 vi.mock('../../../../stores/useTabStore', async () => (await import('./storage-pane-mocks')).tabStoreMock())
 vi.mock('../../../RenamePopover', async () => (await import('./storage-pane-mocks')).renamePopoverMock())
+vi.mock('../../../../lib/storage-backup/backup-api', async (orig) => (await import('./storage-pane-mocks')).backupApiMock(orig))
 
 beforeEach(resetStoragePaneMocks)
 afterEach(restoreStoragePaneGlobals)

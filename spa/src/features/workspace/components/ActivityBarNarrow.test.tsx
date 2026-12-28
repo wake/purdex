@@ -7,6 +7,9 @@ import { useLayoutStore } from '../../../stores/useLayoutStore'
 import { usePoolStore } from '../../../lib/pool/store'
 import { __resetProfileSwitcherForTest } from '../../../stores/useProfileSwitcherStore'
 
+// No test here has a daemon (#4038): these reads fail as they would with none, instead of reaching the network.
+vi.mock('../../../lib/pool/alerts-api', async (orig) => ({ ...(await orig<typeof import('../../../lib/pool/alerts-api')>()), fetchHostAlerts: () => Promise.reject(new Error('no network')) }))
+
 // The list itself is WorkerList's business (its own tests); here it only has to be there or not.
 vi.mock('../../../components/executions/WorkerList', () => ({
   WorkerList: () => <div data-testid="worker-list" />,

@@ -18,7 +18,7 @@ codex 審查 `task-my6a1pa3-cnb9f0` 的十條已併入，對照表在最後。
 | 值的引號 | session 模組的 `shellQuote`（`launch.go:297` 在用） | reuse | — | `rg -n 'func shellQuote' internal/module/session` |
 | model／effort 檢查 | `internal/team` `ValidModel`、`ValidEffort` | reuse | `internal/team` 只 import `internal/peers` 與 `textwidth`，不會成環 | `go list -f '{{.Imports}}' ./internal/team` |
 | 標題檢查與寫入 | `internal/peers` `ValidateTitle`；`store.PeerLabelStore.Claim`（`internal/module/team/spawn_register.go:26`） | reuse | spawn 設標題的同一個呼叫；store 在 `cmd/pdx/main.go:457` 取得 | 同左 |
-| tmux session 現在跑的是哪段對話 | `internal/module/agent/provenance_handler.go` `resolveSessionOwner` | extend | 經 `session.LaunchAgentFacts`（`launch.go:25`）多開一個方法 | `rg -n 'resolveSessionOwner' internal/module/agent` |
+| tmux session 現在跑的是哪段對話 | `internal/module/agent/owner_pass.go` `ownerPass.ConfirmedOwners`（`confirmed_owners.go` 已這樣用） | extend | 經 `session.LaunchAgentFacts`（`launch.go:25`）多開一個方法。原本寫用 `resolveSessionOwner`，審查後改掉：它只回整個 session 的單一 owner，別的 pane 有較新的別種 agent 時會看不到還在跑的 Claude Code | `rg -n 'ConfirmedOwners' internal/module/agent` |
 | 只送給 `nex=v1` 訂閱者 | `internal/core/events.go:432` `BroadcastStrictTo`（`internal/module/nex/projector.go:445` 的用法） | reuse | `nex.execution` 就是這樣送。**並行呼叫的順序它不保證**，呼叫端要自己排（P2 T1） | `rg -n 'BroadcastStrictTo' internal` |
 | 事件的代號 | `core.BootID`（`internal/core/core.go:90`）、`HostEvent.Epoch`／`Seq` | reuse | 幀上現成的兩個欄位 | `internal/core/events.go:16` |
 | 「這段對話有沒有人持有」 | `internal/module/nex/owners.go:135` `checkOwners` | reuse | Purdex 自己的切換用的同一個檢查與同一個 409 | `rg -n 'checkOwners\(' internal/module/nex` |
@@ -27,6 +27,8 @@ codex 審查 `task-my6a1pa3-cnb9f0` 的十條已併入，對照表在最後。
 新增的：launch 的 handler、`conversation.backend` 的發送函式（含鎖與流水號）、建立請求前的檢查與它的 body 原樣轉交（repo 裡沒有現成的：`rg -n 'MaxBytesReader|LimitReader|GetBody' internal/module/nex` 無結果）。
 
 ## PR P1 — `POST /api/sessions/launches`（daemon）
+
+> 實作時拆成兩張 PR（合計超過 800 行）：P1a＝T1＋T2（純函式與 `RootSession`，還沒有呼叫端），P1b＝T3＋T4（handler、接線、能力），P1b 疊在 P1a 上。
 
 **T1 名字與啟動行（純函式）**
 - `internal/team`：把 `SpawnTmuxName` 的導出抽成 `tmuxNameFor(prefix, id)`，新增 `LaunchTmuxName(id)`（前綴 `ag-`）。測試：`SpawnTmuxName` 既有測試不改且照過；新函式對非 UUIDv4 回錯。
@@ -37,10 +39,10 @@ codex 審查 `task-my6a1pa3-cnb9f0` 的十條已併入，對照表在最後。
 - `launchParamsHash(req)`：`cwd`、`kind`、`session_id`、`model`、`effort`、`title` 的雜湊（不含 `id`）。測試：任一欄不同雜湊就不同。
 
 **T2 問 agent 模組「這個 session 現在是哪段對話」**
-- `session.LaunchAgentFacts` 加 `RootSession(ctx, code) (sessionID string, found bool, err error)`；agent 模組用 `resolveSessionOwner` 實作，只認 `AgentType == "cc"`。
+- `session.LaunchAgentFacts` 加 `RootSession(ctx, code) (sessionID string, found bool, err error)`；agent 模組跑一次 `OwnerPass`，從 `ConfirmedOwners(code)` 裡挑 `AgentType == "cc"` 的（多個時用 `betterOwner`）。
 - 測試：有 root frame 回它的 session id；沒有回 `found=false`；codex 的 frame 不算。
 
-**T3 handler**（每個 `id` 一把行程內的鎖，同一個 `id` 的並行請求排隊）
+**T3 handler**（每個 `id` 一把行程內的鎖，同一個 `id` 的並行請求排隊；排隊中的請求在自己的 context 結束時離開）
 
 1. 解碼與驗證（spec §2 步驟 1）。
 2. 名字 `LaunchTmuxName(id)`，tag 選項 `@pdx_launch`，值 `<id>:<hash>`。
@@ -48,13 +50,13 @@ codex 審查 `task-my6a1pa3-cnb9f0` 的十條已併入，對照表在最後。
    - 不存在 → `CreateSessionTagged`。回錯時再看一次 `PaneIdentity`：存在而且 tag 是這個 `id` 的 → `KillSessionIfInstance(id.SessionID, id.Instance)`；刪掉了回 500，刪不掉回 500 並在訊息帶 session 名。
    - 存在、tag 的 `<id>` 不是這個 → 500（名字被別的東西占了），不碰它。
    - 存在、`<hash>` 不同 → 409 `id_conflict`。
-   - 存在、相同 → 重送（`replayed: true`）。session 模組查不到它的資料（上一次建到一半）→ 照「回錯」那條清掉後重建一次。
+   - 存在、相同 → 重送（`replayed: true`）。session 模組查不到它的資料（上一次建到一半）→ 照樣沿用、不刪（審查後改：原本寫「清掉後重建一次」，但那時裡面可能已經有人在用；那一列只記模式，沒有也照常列出）。
 4. 決定要不要打字（spec §2「什麼時候打字」）：
    - `RootSession` 找到 → 不打，直接到 6。
    - 取 launch claim（`launchClaimKey(code, instance)`）。取不到 → 不打，到 5。
    - 取到 → `launchLineFor` → `SendKeysIfInstanceAndShell`。`ErrPaneBusy` → 放掉 claim，回 409 `busy` 帶 `code`；其他錯誤 → 放掉 claim，回 500 帶 `code`；成功 → claim 留著（root `SessionStart` 或 TTL 會放）。**都不刪 session。**
 5. 等：每 250 ms 問一次 `RootSession`，最多 60 秒；請求的 context 結束就停。逾時回 504 `start_timeout` 帶 `code`。
-6. 有 `title` → `titles.Claim(sessionID, title, now)`，錯誤只記 log。回 200。
+6. 有 `title` → `titles.Claim(sessionID, title, now)`，錯誤只記 log。回 200。（出版後改）重送只在對話從來沒有過名字時才設（`ClaimIfAbsent`）。
 
 測試（模組現有的 fake tmux、fake facts）：
 - 每一種 400，都不建 session。
@@ -91,13 +93,19 @@ codex 審查 `task-my6a1pa3-cnb9f0` 的十條已併入，對照表在最後。
 
 **T3 能力**：`/api/info` 加 `conversation.backend.v1`，真模組註冊測試。
 
+**實作時定下、和上面寫的不同的地方**（spec §3 已照這裡改）
+- handoff：回 200 就發，不看 `result.State`（`failed`、`queued` 的 200 也發）；409 不發。依據是 `header.backend` 的算法（`internal/convfeed/resolve.go`、`conversation_owner.go` 的 `LiveWorker`）：那一筆沒歸檔、沒結束就算擁有。
+- take-to-terminal：發送點在 `if wasLive { … }` 外面，execution 早就結束的情況也發。
+- 手動 resume：`tmux_session` 不能直接用 hook 給的 tmux 名字（其他三條都是 code），用 `sessionCodeOf` 查成 code，查不到給空字串；除了成功退場，`held_by`（非 Purdex 的持有者握著，不重試）也發一則，因為這時 `header.backend` 已經是 `terminal`，而持有者正是需要知道的那一方。`held_by` 那一則以終端機的 frame 去重，逐個 frame 記錄（`backendEvents.firstHeld`；codex 攻擊方指出不去重會在每次 hook 與整批對帳重發，critic 指出只記一個 frame 時，舊終端機還開著就看不到新開的那個）。
+- 能力：條件是 `moduleReady("nex")`。core 的測試用假模組驗條件，另在 nex 套件用真的模組（`newMountFixture`）打 `/api/info`。
+
 **PR 層**：`go-pkg ./internal/module/nex/ ./internal/core/ ./cmd/pdx/`（nex 套件 `-race`）、`make lint`。mutation：把鎖拿掉（並行測試要紅）；把 takeback 的發送搬進退場成功的分支（「仍一則」要紅）。
 
 ## PR P3 — 確認（測試為主）
 
 - App 的 host-events 對不認得的 type 是忽略：`spa/src/lib/host-events.ts` 加一個測試送 `conversation.backend`，斷言不丟例外、其他幀照常處理。不是就修。
 - execution 分頁可以拖到另一個 workspace：在現有的跨 workspace 拖曳測試旁加一個 `kind: 'execution'` 的案例（`spa/src/features/workspace/`）。
-- launch 開的 session 在主機的 session 清單裡認得出來：先看清單現在顯示什麼（`spa/src/components/hosts/SessionsSection.tsx`）。顯示的是 tmux 名而不是標題的話，把有標題的那一列改成顯示標題；改動超出一個元件就先回報。
+- launch 開的 session 在主機的 session 清單裡認得出來：先看清單現在顯示什麼（`spa/src/components/hosts/SessionsSection.tsx`）。顯示的是 tmux 名而不是標題的話，把有標題的那一列改成顯示標題；改動超出一個元件就先回報。（結果：清單顯示的是 tmux 名，認不出來。這一項從 P3 拆出去，見 #4254：App 端拿快取的 peer 資料來貼標題，換了對話後會顯示上一段的標題，兩份審查都判定不能出；改由 daemon 在列清單時帶出標題，等「外部發起的對話怎麼出現」定案後一起做。）
 - spec §4 的確認（daemon 測試，`internal/module/team/`）：一個不是任何 team 成員的 session，`ask begin`（`hook_ask`）開得出卡、`POST /api/team/approvals/{id}/decide` 答得了、答案回得到那個 session。現況做不到就不在這張修，回報後另開。
 
 **PR 層**：`npx vitest related --run <改到的檔>`、十個 guard 測試、`tsc`（送 mserv）；Go 那一條跑 `go-pkg ./internal/module/team/` 指名測試。

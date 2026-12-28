@@ -208,6 +208,7 @@ func TestWatchEvents_OncePerOperation(t *testing.T) {
 // The real module registered in a real core, asked through GET /api/info: watch.v1 is announced (the lesson of fleet.v1, alpha.743).
 func TestInfo_AnnouncesWatchV1ForTheRealModule(t *testing.T) {
 	r := newRig(t)
+	r.m.panes = &fakePanes{} // not the host's tmux (#4249)
 	r.m.core.AddModule(r.m)
 	mux := http.NewServeMux()
 	r.m.core.RegisterCoreRoutes(mux)
@@ -280,6 +281,7 @@ func TestWatchEvents_ACountThatFailedIsSentAgainWhenItCanBeRead(t *testing.T) {
 	}
 	r := newEventsRig(t)
 	r.m.evRetryAfter = 10 * time.Millisecond
+	r.m.panes = &fakePanes{} // not the host's tmux (#4249)
 	require.NoError(t, r.m.Start(context.Background()))
 	t.Cleanup(func() { _ = r.m.Stop(context.Background()) })
 	dir := r.m.dlv.logDir

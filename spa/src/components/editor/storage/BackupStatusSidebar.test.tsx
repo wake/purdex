@@ -1,10 +1,17 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { BackupStatusSidebar } from './BackupStatusSidebar'
 import { useHostStore } from '../../../stores/useHostStore'
 import { useBackupStore } from '../../../stores/useBackupStore'
 import { registerBuiltinLocales } from '../../../lib/register-locales'
 import type { HostBackupState } from '../../../stores/useBackupStore'
+
+// The sidebar's history list asks the daemon for a store's snapshots (#4038); no test here has a daemon, so it fails as it
+// would with no server instead of reaching the network.
+vi.mock('../../../lib/storage-backup/backup-api', async (orig) => ({
+  ...(await orig<typeof import('../../../lib/storage-backup/backup-api')>()),
+  getHistory: () => Promise.reject(new Error('no network')),
+}))
 
 registerBuiltinLocales()
 

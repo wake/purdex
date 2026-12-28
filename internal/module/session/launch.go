@@ -27,6 +27,9 @@ type LaunchAgentFacts interface {
 	AgentRunning(ctx context.Context, code string) (bool, error)
 	// LastRun is the last root run recorded for the session code, or nil.
 	LastRun(code string) (*store.LastRun, error)
+	// RootSession is the session id of the Claude Code conversation the tmux session runs now (its live cc root frame); found=false
+	// when there is none. Other agent types do not count. An error means the answer could not be established.
+	RootSession(ctx context.Context, code string) (sessionID string, found bool, err error)
 }
 
 // LaunchClaimReleaser is what the agent module calls on a root SessionStart: the launch that was waiting for it is done.

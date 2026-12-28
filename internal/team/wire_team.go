@@ -132,12 +132,18 @@ func ValidEffort(s string) bool {
 // restart finds the session this op created. The id must be a canonical
 // UUID v4 (isCanonicalUUIDv4), in either case; anything else is an error,
 // because the name is a tmux target and must hold only hex digits.
-func SpawnTmuxName(opID string) (string, error) {
-	if !isCanonicalUUIDv4(opID) {
-		return "", fmt.Errorf("spawn op id %q is not a canonical UUID v4", opID)
+func SpawnTmuxName(opID string) (string, error) { return tmuxNameFor("tm-", opID) }
+
+// LaunchTmuxName is the tmux session name of an external launch (POST /api/sessions/launches): the same rule as
+// SpawnTmuxName under the prefix "ag-", so a retry of the same id finds the session it made.
+func LaunchTmuxName(id string) (string, error) { return tmuxNameFor("ag-", id) }
+
+func tmuxNameFor(prefix, id string) (string, error) {
+	if !isCanonicalUUIDv4(id) {
+		return "", fmt.Errorf("spawn op id %q is not a canonical UUID v4", id)
 	}
-	digits := strings.ReplaceAll(strings.ToLower(opID), "-", "")
-	return "tm-" + digits[:10], nil
+	digits := strings.ReplaceAll(strings.ToLower(id), "-", "")
+	return prefix + digits[:10], nil
 }
 
 // isCanonicalUUIDv4 is the approvals handler's id rule (version 4 of the
