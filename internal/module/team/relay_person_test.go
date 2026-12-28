@@ -321,3 +321,64 @@ func TestCreateSelfRelayApproved_AMemberKilledInsideTheTransactionRollsBack(t *t
 		}
 	}
 }
+
+// A card an older daemon left open is not the person's /relay: the begin says a relay is open and changes nothing.
+// Mutation gate: let a person begin approve the open card again -> 201, the card approved (red).
+func TestPersonRelay_AnOldOpenCardIsRelayOpen(t *testing.T) {
+	f := newFixture(t)
+	card := f.seedSelfCard(beginReq("sid-1"))
+	tok := f.mintPerson("sid-1", team.PersonCmdRelay)
+	code, body := f.beginPerson("sid-1", tok.Token)
+	if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrRelayOpen || e.Op == nil || e.Op.ID != card.Op.ID {
+		t.Fatalf("person begin = %d %s, want 409 %s with op %s", code, body, team.ErrRelayOpen, card.Op.ID)
+	}
+	if a, op := f.row(card.RequestID), f.op(card.Op.ID); a.State != team.StateOpen || op.State != team.RelayAwaitingApproval {
+		t.Fatalf("card = %s, op = %s, want open / awaiting_approval", a.State, op.State)
+	}
+	if n := f.opCount(); n != 1 {
+		t.Fatalf("%d ops, want the old one only", n)
+	}
+	if !f.m.validPerson("sid-1", team.PersonCmdRelay, tok.Token) {
+		t.Fatal("the token was spent by a refused request")
+	}
+}
+
+// Without a person token a begin writes nothing, whatever the switches say: with or without an op in progress, manual or not,
+// a member's manual one included. Mutation gate: drop the "no person" refusal from handleRelayBegin's switch -> relay_open
+// with an op in progress, a written relay without one (red).
+func TestRelayBegin_WithoutAPersonTokenIsSelfRelayOffAndWritesNothing(t *testing.T) {
+	for name, c := range map[string]struct {
+		setup  func(*fixture)
+		manual bool
+		ops    int
+	}{
+		"no op in progress":      {func(*fixture) {}, false, 0},
+		"an op in progress":      {func(f *fixture) { f.personOpened("sid-1") }, false, 1},
+		"manual without a token": {func(*fixture) {}, true, 0},
+		"a member's manual one":  {func(f *fixture) { f.makeMember("sid-1") }, true, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t) // every switch is on
+			c.setup(f)
+			r := beginReq("sid-1")
+			r.Manual = c.manual
+			rows := func() (n int) {
+				if err := f.m.store.db.QueryRow(`SELECT COUNT(*) FROM approval_requests`).Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+				return n
+			}
+			before := rows()
+			code, body := f.do(http.MethodPost, "/api/relay/begin", r)
+			if code != http.StatusConflict || decodeErr(t, body).Error != team.ErrSelfRelayOff {
+				t.Fatalf("begin = %d %s, want 409 %s", code, body, team.ErrSelfRelayOff)
+			}
+			if n := f.opCount(); n != c.ops {
+				t.Fatalf("%d ops, want %d", n, c.ops)
+			}
+			if n := rows(); n != before {
+				t.Fatalf("approval rows %d -> %d", before, n)
+			}
+		})
+	}
+}

@@ -1,6 +1,7 @@
 package teammod
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/wake/purdex/internal/team"
@@ -47,6 +48,33 @@ func TestUnattendedRetired_AnOpenSelfRelayCardIsNeverAutoApproved(t *testing.T) 
 			f.unatt.set(false)
 			f.switchTo(true)
 			stillOpen("switching the switch on")
+		})
+	}
+}
+
+// Approving a self_relay card an older daemon left open cancels it (the kind is retired, D9: its op follows), and the person's
+// next /relay goes through. "Deny" on such a card is guarded by TestRelayBegin_ApprovalCloseMovesTheOp.
+// Mutation gate: give self_relay its old approve again -> 200, approved and claimed (red).
+func TestUnattendedRetired_ApprovingAnOldSelfRelayCardCancelsIt(t *testing.T) {
+	for name, manual := range map[string]bool{"an automatic card": false, "a manual card": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			r := beginReq("sid-1")
+			r.Manual = manual
+			card := f.seedSelfCard(r)
+			code, body := f.decide(card.RequestID, "approve")
+			if code != http.StatusConflict || decodeErr(t, body).Error != team.ErrUnsupportedKind {
+				t.Fatalf("approve = %d %s, want 409 %s", code, body, team.ErrUnsupportedKind)
+			}
+			if a, op := f.row(card.RequestID), f.op(card.Op.ID); a.State != team.StateCancelled || op.State != team.RelayCancelled {
+				t.Fatalf("card = %s, op = %s, want both cancelled", a.State, op.State)
+			}
+			if n := f.countOps("closed"); n != 1 {
+				t.Fatalf("closed events = %d, want 1", n)
+			}
+			if out := f.personOpened("sid-1"); f.op(out.Op.ID).State != team.RelayClaimed {
+				t.Fatalf("the next /relay: op %s, want claimed", f.op(out.Op.ID).State)
+			}
 		})
 	}
 }
