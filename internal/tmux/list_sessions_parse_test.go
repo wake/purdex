@@ -5,6 +5,11 @@ import (
 	"log"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/wake/purdex/internal/tmux/control"
 )
 
 // captureLog redirects the standard logger into a buffer for the test.
@@ -25,7 +30,7 @@ func captureLog(t *testing.T) *bytes.Buffer {
 func TestParseListSessionsOutput(t *testing.T) {
 	t.Run("two good lines, spaces preserved", func(t *testing.T) {
 		buf := captureLog(t)
-		got := parseListSessionsOutput("$1\tfoo\t1700000001\t/Users/wake\n$2\tbar baz\t1700000002\t/tmp/x y\n")
+		got := parseListSessionsOutput("$1\tfoo\t1700000001\t0\t/Users/wake\n$2\tbar baz\t1700000002\t0\t/tmp/x y\n")
 		want := []TmuxSession{
 			{ID: "$1", Name: "foo", Created: 1700000001, Cwd: "/Users/wake"},
 			{ID: "$2", Name: "bar baz", Created: 1700000002, Cwd: "/tmp/x y"},
@@ -74,7 +79,7 @@ func TestParseListSessionsOutput(t *testing.T) {
 
 	t.Run("blank lines are ignored", func(t *testing.T) {
 		buf := captureLog(t)
-		got := parseListSessionsOutput("\n\n$4\tq\t5\t/\n\n")
+		got := parseListSessionsOutput("\n\n$4\tq\t5\t0\t/\n\n")
 		if len(got) != 1 {
 			t.Fatalf("got %d sessions %+v, want 1", len(got), got)
 		}
@@ -88,7 +93,7 @@ func TestParseListSessionsOutput(t *testing.T) {
 
 	t.Run("mixed input logs once with the count", func(t *testing.T) {
 		buf := captureLog(t)
-		got := parseListSessionsOutput("$0_a_/x\n$1_b_/y\n$2\tc\t9\t/z\n")
+		got := parseListSessionsOutput("$0_a_/x\n$1_b_/y\n$2\tc\t9\t0\t/z\n")
 		if len(got) != 1 {
 			t.Fatalf("got %d sessions %+v, want 1", len(got), got)
 		}
@@ -120,7 +125,7 @@ func TestParseListSessionsOutput(t *testing.T) {
 
 func TestParseListSessionsOutput_Created(t *testing.T) {
 	t.Run("a path holding a TAB stays in the last field", func(t *testing.T) {
-		got := parseListSessionsOutput("$1\tfoo\t42\t/tmp/a\tb\n")
+		got := parseListSessionsOutput("$1\tfoo\t42\t0\t/tmp/a\tb\n")
 		if len(got) != 1 || got[0].Created != 42 || got[0].Cwd != "/tmp/a\tb" {
 			t.Fatalf("got %+v", got)
 		}
@@ -137,15 +142,37 @@ func TestParseListSessionsOutput_Created(t *testing.T) {
 		}
 	})
 	t.Run("a session name with underscores and spaces is kept whole", func(t *testing.T) {
-		got := parseListSessionsOutput("$5\tmy_sess name\t9\t/p\n")
+		got := parseListSessionsOutput("$5\tmy_sess name\t9\t0\t/p\n")
 		if len(got) != 1 || got[0].Name != "my_sess name" || got[0].Created != 9 || got[0].Cwd != "/p" {
 			t.Fatalf("got %+v", got)
 		}
 	})
 	t.Run("an unreadable creation time is 0 (unknown), the session is kept", func(t *testing.T) {
-		got := parseListSessionsOutput("$1\tfoo\tx\t/p\n")
+		got := parseListSessionsOutput("$1\tfoo\tx\t0\t/p\n")
 		if len(got) != 1 || got[0].Created != 0 || got[0].Name != "foo" {
 			t.Fatalf("got %+v", got)
 		}
 	})
+}
+
+func TestParseListSessionsOutput_ControlFlag(t *testing.T) {
+	name := control.DedicatedSession()
+	got := parseListSessionsOutput(
+		"$1\t" + name + "\t1\t1\t/a\n" + // flag set, name matches
+			"$2\tother\t1\t1\t/b\n" + // flag set, other name
+			"$3\t" + name + "\t1\t0\t/c\n" + // same name, no flag
+			"$4\t" + name + "\t1\t\t/d\n" + // empty flag: kept
+			"$5\t" + name + "\t1\t#{==:#{@pdx-owner},purdex}\t/e\n" + // an old tmux echoes the conditional back: kept
+			"$6\tx\t1\t0\t/with\ttab\n")
+	want := []bool{true, false, false, false, false, false}
+	require.Len(t, got, len(want))
+	for i, w := range want {
+		assert.Equal(t, w, got[i].Control, got[i].ID)
+	}
+	assert.Equal(t, "/with\ttab", got[5].Cwd)
+}
+
+func TestParseListSessionsOutput_FourFieldLineIsMalformed(t *testing.T) {
+	captureLog(t)
+	assert.Empty(t, parseListSessionsOutput("$1\tfoo\t1\t/p\n"))
 }
