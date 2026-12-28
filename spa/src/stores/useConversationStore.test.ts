@@ -534,6 +534,19 @@ describe('paging and jumping', () => {
     expect(await useConversationStore.getState().returnToLive(H, S)).toBe(false)
   })
 
+  it('a page asked for while a jump is out does not abort the jump', async () => {
+    await live()
+    const gate = deferred<Snapshot>()
+    api.snapshot.mockImplementationOnce(() => gate.promise)
+    const jump = useConversationStore.getState().jumpTo(H, S, 'u1')
+    await useConversationStore.getState().loadBefore(H, S)
+    expect((api.snapshot.mock.calls[1][2] as { signal: AbortSignal }).signal.aborted).toBe(false)
+    expect(api.snapshot).toHaveBeenCalledTimes(2) // the first read and the jump: no page
+    expect(entry()?.paging).toBe(false)
+    gate.resolve(snap([turn(1, [user('u1', 0)])], { hasMore: true, total: 7 }))
+    expect(await jump).toBe('ok')
+  })
+
   it('nothing is done for a conversation nobody holds', async () => {
     await useConversationStore.getState().loadBefore(H, S)
     await useConversationStore.getState().returnToLive(H, S)

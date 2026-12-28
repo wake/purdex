@@ -8,7 +8,7 @@
 // The loop for one conversation: a REST read first (the snapshot, or the increment from the held cursor — it is also what
 // tells "the transcript is not there" apart from "the host is down", which a browser WebSocket cannot), then the stream
 // from that cursor. A close, a `seq` gap or a failed read reconnects with backoff; every connect is a fresh ticket.
-// Paging (`loadBefore`) and jumps (`jumpTo`) are one-at-a-time navigations: a new one aborts the earlier, and the model's
+// Paging (`loadBefore`) and jumps (`jumpTo`) are one-at-a-time navigations: a jump aborts the earlier one (a page never aborts a jump), and the model's
 // generation fence drops an answer that a snapshot or a jump has outdated.
 import { create } from 'zustand'
 import {
@@ -262,7 +262,8 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       if (!rt || !cur || cur.paging || !cur.doc.hasMoreBefore) return
       const before = firstIndex(cur.doc)
       if (before === null) return
-      rt.nav?.abort()
+      // paging is guarded above, so a navigation in flight here is a jump: the explicit one wins (it replaces the window anyway)
+      if (rt.nav) return
       const ac = new AbortController()
       rt.nav = ac
       const generation = cur.doc.generation
