@@ -15,15 +15,14 @@ import (
 // lead's, so nothing was written.
 var ErrMemberRelayIsLeads = errors.New("the session is an active member of a live team: its relay is the lead's")
 
-// CreateSelfRelayApproved is the begin of a self relay the daemon approves
-// itself (U23 unattended), CreateApproved's counterpart for the op and its
-// row: in one write transaction it inserts op (awaiting_approval) and a
-// (open), runs the click's approve statements (closeSelfRelayApprovedIn)
-// and moves the op to what the approved row implies (claimed), so neither
-// the op nor the row is ever committed open. op must be a's — one relay,
-// as sameSelfRelay checks — and awaiting approval. A session that became an active member of a
-// live team rolls everything back with ErrMemberRelayIsLeads (U13); a
-// session with an open op, with ErrRelayOpOpen (the table's floor beneath
+// CreateSelfRelayApproved is the person's begin of a self relay (beginPerson),
+// CreateApproved's counterpart for the op and its row: in one write transaction
+// it inserts op (awaiting_approval) and a (open), approves the row
+// (closeSelfRelayApprovedIn) and moves the op to what the approved row implies
+// (claimed), so neither the op nor the row is ever committed open. op must be
+// a's — one relay, as sameSelfRelay checks — and awaiting approval. A member
+// the row may not relay rolls everything back with ErrMemberRelayIsLeads (U13);
+// a session with an open op, with ErrRelayOpOpen (the table's floor beneath
 // the begin's check); any other failure, or a close that is no approval,
 // writes nothing either. It returns the row and the op as committed.
 func (s *Store) CreateSelfRelayApproved(op team.RelayOp, a team.Approval, hash string, c Close) (team.Approval, team.RelayOp, error) {
@@ -71,8 +70,8 @@ func (s *Store) CreateSelfRelayApproved(op team.RelayOp, a team.Approval, hash s
 	return after, claimed, nil
 }
 
-// sameSelfRelay is nil when op and a are one self relay, as the click's
-// begin builds them (relay_handler.go): a self_relay row and an awaiting
+// sameSelfRelay is nil when op and a are one self relay, as
+// handleRelayBegin builds them: a self_relay row and an awaiting
 // self op of the same host, session and ref, the op's RequestID the row's
 // id and the row's payload op_id the op's id. The member re-check reads
 // a.Origin.SessionID, so an op of another session would be claimed
