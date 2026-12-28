@@ -83,6 +83,21 @@ describe('useConversationOfPane', () => {
     expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-2' })
   })
 
+  it('asks again when a resumed run reports in: a resume keeps the session id, so only the run id moves', async () => {
+    const run = (frameId: string): Partial<TmuxSessionContent> =>
+      ({ rebuild: { agent: { type: 'cc', sessionId: 'sid-1', frameId } } } as unknown as Partial<TmuxSessionContent>)
+    // asked while the resume command is still starting Claude Code: the daemon has no run for the pane yet
+    prov.fetch.mockImplementation(async () => ({ found: false, agentType: '', sessionId: '' }))
+    const { result, rerender } = renderHook(({ c }) => useConversationOfPane(c, true), { initialProps: { c: pane(run('f-old')) } })
+    await settle()
+    expect(result.current).toMatchObject({ state: 'unreadable', reason: 'no_session' })
+    prov.fetch.mockImplementation(async () => answer())
+    rerender({ c: pane(run('f-new')) })
+    await settle()
+    expect(prov.fetch).toHaveBeenCalledTimes(2)
+    expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-1' })
+  })
+
   it('an answer that arrives after the question changed is ignored', async () => {
     let first!: (v: unknown) => void
     prov.fetch.mockImplementationOnce(() => new Promise((r) => { first = r }))

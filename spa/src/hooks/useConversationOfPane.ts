@@ -34,10 +34,13 @@ export function useConversationOfPane(content: PaneContent | null | undefined, e
   // The pane's own record of which session its agent runs: it changes when the agent reports a new one, which is the cue
   // to read the provenance again.
   const reportedId = tmux?.rebuild?.agent?.sessionId ?? ''
+  // ...and which run of it: a resume keeps the session id, so only the frame id moves when the resumed agent reports in. Without
+  // it, a "no session" answer read while Claude Code was still starting would stand until the pane is mounted again.
+  const reportedRun = tmux?.rebuild?.agent?.frameId ?? ''
   const [tick, setTick] = useState(0)
   const retry = useCallback(() => setTick((n) => n + 1), [])
   const [resolved, setResolved] = useState<{ for: string; value: Resolved } | null>(null)
-  const askKey = `${hostId}\0${code}\0${reportedId}\0${tick}`
+  const askKey = `${hostId}\0${code}\0${reportedId}\0${reportedRun}\0${tick}`
 
   useEffect(() => {
     if (!active) return
