@@ -89,7 +89,7 @@ func (c *Conn) ensureDedicated(ctx context.Context) dedState {
 		return ensureFail("read-owner", se, err)
 	}
 	if strings.TrimSpace(val) != ownerValue {
-		log.Printf("tmux control: session name %q is taken by a session that is not ours; not attaching", dedicatedSession)
+		log.Printf("tmux control: session %q has no Purdex owner marker (a session of that name not made by Purdex, or the marker was not set when it was made); not attaching. Close that session and the next reconnect recreates it", dedicatedSession)
 		execstat.Event("tmux.control.name_taken")
 		return dedTaken
 	}
