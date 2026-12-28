@@ -3,6 +3,7 @@ import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { SessionPickerList } from './SessionPickerList'
 import { useHostStore } from '../stores/useHostStore'
 import { useSessionStore } from '../stores/useSessionStore'
+import { useControlSessionPrefsStore } from '../stores/useControlSessionPrefsStore'
 import { useShownHostsStore } from '../stores/useShownHostsStore'
 import { syncIdOfSync } from '../lib/profile/host-identity'
 
@@ -231,5 +232,30 @@ describe('SessionPickerList — hidden hosts (H2d-3)', () => {
     render(<SessionPickerList onSelect={vi.fn()} />)
     expect(screen.getByText('No available connections')).toBeInTheDocument()
     expect(screen.queryByText('dev-session')).not.toBeInTheDocument()
+  })
+})
+
+describe('SessionPickerList — the tmux control-mode session', () => {
+  beforeEach(() => {
+    useControlSessionPrefsStore.setState({ shownByHost: {} })
+    useHostStore.setState({
+      hosts: { [HOST_A]: { id: HOST_A, name: 'Host A', ip: '1.2.3.4', port: 7860, order: 0 } },
+      hostOrder: [HOST_A],
+      runtime: { [HOST_A]: { status: 'connected' } },
+    })
+    useSessionStore.setState({ sessions: { [HOST_A]: [{ code: 'ctl001', name: 'pdx-control', cwd: '/tmp', mode: 'terminal', control: true }] } })
+  })
+
+  it('switch off: not offered, and with nothing else to offer the empty message shows', () => {
+    render(<SessionPickerList onSelect={vi.fn()} />)
+    expect(screen.queryByText('pdx-control')).not.toBeInTheDocument()
+    expect(screen.queryByText('Host A')).not.toBeInTheDocument()
+    expect(screen.getByText('No available connections')).toBeInTheDocument()
+  })
+
+  it('switch on: offered', () => {
+    useControlSessionPrefsStore.getState().setShown(HOST_A, true)
+    render(<SessionPickerList onSelect={vi.fn()} />)
+    expect(screen.getByText('pdx-control')).toBeInTheDocument()
   })
 })
