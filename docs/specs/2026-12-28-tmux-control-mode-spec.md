@@ -110,16 +110,26 @@ refresh-client -B 'topo::#{S:#{session_id}=#{session_attached}[#{W:#{window_id}(
 | 使用者 `attach -d`／`detach-client` | 一樣會把它踢掉（`%exit`），要重連 | 同左 |
 | `client-attached` hook | 每次連線觸發一次 | 同左 |
 
-兩種做法都會讓 control client 被算進 `#{session_attached}`，也會觸發使用者的 `client-attached` hook，這是實測結果。不過 repo 的非測試程式裡沒有任何地方讀 `session_attached`、`list-clients`、`client-attached`（用 `rg` 查過），所以 Purdex 自己不受影響。**建議 (b)**，見決定 1。
+兩種做法都會讓 control client 被算進 `#{session_attached}`，也會觸發使用者的 `client-attached` hook，這是實測結果。不過 repo 的非測試程式裡沒有任何地方讀 `session_attached`、`list-clients`、`client-attached`（用 `rg` 查過），所以 Purdex 自己不受影響。**使用者 12-28 定案 (a)**，見下與決定 1。
 
-**使用者不帶 `-t` 的 `tmux attach` 接到哪**（D1b 補查，tmux 3.6a，`conn_test.go` 測試 9 與對照組）：依序建 session X、Y，兩者都沒被 attach 過，一般 client 用 `script` 開 pty、不帶 `-t` attach，用 `list-clients -F '#{client_session}'` 看接到哪。各連跑三次，結果都相同：
+**使用者 12-28 定案 (a)**：control client 接在 daemon 自己開的專用 session `pdx-control`。表中 (a) 欄「Purdex 清單要過濾掉」改成「App 側依設定隱藏，daemon 照常回報」（X2）。原本的建議 (b) 作廢。
 
-| 情況 | 一般 client 接到 |
+**使用者不帶 `-t` 的 `tmux attach` 接到哪**（專用 session 版，tmux 3.6a，私有 `-L` server，`conn_test.go` `TestConnPlainAttachLandsOnUserSession`；各 session 跑 `tail -f /dev/null`，一般 client 用 `script` 開 pty）：
+
+| 情況 | 不帶 `-t` 的 attach 接到 |
 |---|---|
-| 沒有 control client（現在的行為） | **Y**（最近建立的那個） |
-| control client 已經接在 Y（它不帶 `-t`，也接到 Y） | **X** |
+| (1) X、Y 都沒人接，沒有 control client（對照組） | Y（最近建立的） |
+| (2) 只剩一個使用者 session 沒人接 | 那一個 |
+| (3) X、Y 都有人接，`pdx-control` 不是最近活動的 | 最近活動的使用者 session |
+| (4) X、Y 沒人接，control client 最晚接上 | 仍是使用者 session（`pdx-control` 算有人接） |
+| (5) **X、Y 都有人接，而且 control client 是最晚接上的** | **`pdx-control`** |
+| (6) 只剩 `pdx-control` | `pdx-control`（沒得選） |
 
-tmux 的 attach 不帶 `-t` 時優先挑沒有人接的 session，control client 佔了 Y，一般 client 就改接 X。**所以這是使用者看得到的行為改變**：開了 control 連線之後，使用者不帶 `-t` 的 `tmux attach` 會接到和以前不同的 session；另外被 control client 接著的 session 在 `tmux ls` 會顯示 `(attached)`（上表已列）。測試只記錄行為，不為它改設計。**lead 決定接受這個改變、已告知使用者**（12-28）：App 的終端機分頁本來就各自 attach 在 session 上，使用者不帶 `-t` 的 attach 挑到哪本來就受這些 client 影響；另開專用 session 反而要在 `tmux ls` 與清單裡過濾，沒有 server 時還得決定要不要替使用者起一個。使用者反對的話，在 D2a 接上正式碼之前改。
+第 (5) 種的條件：daemon 剛（重新）連上、使用者的 session **每一個**都有 client 接著、之後還沒在任何使用者 session 裡按過鍵。control 連線上的查詢不會更新活動時間，只有 attach 那一刻會；使用者一按鍵，最近活動的就又是他的 session。
+
+**lead 裁定（12-28）：接受，列為已知限制。** 理由：tmux 沒有選項能關掉 attach 的活動時間，也不能把某個 session 排除在不帶 `-t` 的 attach 之外；要避開只能去動使用者的 session 或加 hook 轉接，代價比這個窄的情況大。所以 `pdx-control` 裡跑的那一行說明要講怎麼切走（tmux 的切換 session，預設 `Ctrl-b s`）。測試把 (5) 釘成「記錄行為」，不為它改設計。
+
+另一個已知限制：使用者把 `pdx-control` 改名後，daemon 下次重連會再建一個新的 `pdx-control`，舊的變成普通 session（若 tmux 在改名後送 `%session-changed` 帶新名字，第二道防線會讓連線提早重連，結果相同）。
 
 ### 2.4 window 尺寸
 
@@ -386,8 +396,15 @@ type Notification struct {
 
 ### 4.2 連線的生命週期
 
-1. **連線前**：`tmux -V` 查版本（tag `tmux.control`）。**每個 `Conn` 只在第一次成功時查一次並記住**，之後的重連不再 fork；查失敗（例如找不到執行檔）下次嘗試再查。版本 < 3.2 或解析不出就停在 Down，不再嘗試。沒有 server 的主機上，每 30 秒只多一個 attach fork，每小時最多 120 個（lead 12-28：原本每 5 秒兩個 fork，每小時約 1,440 個）。
-2. **連線**：`tmux -u -C attach -f <旗標>`，**不帶 `-t`**，讓 tmux 接最近用過的 session，免得多一次 `list-sessions` fork。
+1. **連線前**：`tmux -V` 查版本（tag `tmux.control`）。**每個 `Conn` 只在第一次成功時查一次並記住**，之後的重連不再 fork；查失敗（例如找不到執行檔）下次嘗試再查。版本 < 3.2 或解析不出就停在 Down，不再嘗試。沒有 server 的主機上，每 30 秒只多一個 `has-session` fork，每小時最多 120 個（lead 12-28：原本每 5 秒兩個 fork，每小時約 1,440 個）。
+2. **建立專用 session 並連線**（X1，使用者 12-28 裁定；`internal/tmux/control/dedicated.go`）：
+   - `has-session -t =pdx-control`（fork，tag `tmux.control`）。存在就直接 attach。
+   - 回「找不到 session」（或 server 活著但沒有任何 session 的 `no current target`）：`new-session -d -s pdx-control -c <家目錄> -- /bin/sh -c '<印一行說明>; exec sleep 2147483647' \; set-option -t =pdx-control: detach-on-destroy on`。argv 形式不經使用者的 default-shell，所以不讀 rc；說明一行是 ASCII（避開 locale），講三件事：這是 Purdex 與 tmux 的常駐連線、關掉它 daemon 會重建、`Ctrl-b s` 切走。`new-session` 回 `duplicate session`（另一個 daemon 同時建了）當作已存在。
+   - 回「沒有 server」：**不建、不 attach**，走第 4 點「沒到過 Ready」的節奏。daemon 不為了這條連線自己啟動 tmux server。判斷靠 stderr 文字（`no server running`、`error connecting to … (No such file or directory)`），`control` 不能 import `internal/tmux`，所以在套件內有一份小判斷函式。
+   - 連線：`tmux -u -C attach -t =pdx-control -f ignore-size,no-output,read-only`。**不加 `no-detach-on-destroy`**，版本門檻仍是 >= 3.2。名稱用 `control.DedicatedSession()` 取得（X2 的 `/api/info` 用）。
+   - **專用 session 不見了**（被 kill、server 重啟）：client 結束，走既有重連，回到上面重建。**不得改接到別的 session。**
+   - **裁定以外新增（12-28，理由：使用者全域 `detach-on-destroy off` 時，拿掉 `no-detach-on-destroy` 會讓 control client 改接到別的 session）**：(i) 建 `pdx-control` 時在它自己身上設 session 層級 `detach-on-destroy on`，蓋掉使用者的全域值；(ii) 第二道防線：收到 `%session-changed` 且名稱不是 `pdx-control`，立刻關掉這條連線（只 kill 自己的子行程）並重連。測試在全域 `set -g detach-on-destroy off` 的私有 server 上 kill `pdx-control`，驗證連線從沒停在別的 session，並在 2 秒內 Ready 在新建的 `pdx-control`。
+   - 緊急開關 `PDX_TMUX_CONTROL=off` 在 `cmd/pdx`（D2a），`Conn` 沒建立就不會建 session；先前留下的 `pdx-control` 不刪。
    - **環境**：子行程的環境拿掉 `TMUX` 與 `TMUX_PANE`，**不加 `-S`**。理由是 daemon 啟動時，`tmuxenv.Prepare`（`internal/tmuxenv/tmuxenv.go:107-113`，呼叫在 `cmd/pdx/main.go:194` 附近）就已經清掉這兩個變數，而且是刻意的：`main.go` 的註解寫「must not inherit the socket of whatever pane it was started from」。所以現有的 fork 一律走預設 socket（受 `TMUX_TMPDIR` 影響），control 子行程也要走同一個。從 `$TMUX` 取 socket 加 `-S`，反而會連到和 fork 不同的 server。`Conn` 自己再濾一次，當作第二道保險：`Start` 早於 `Prepare`，或者測試直接 new 一個 `Conn` 時，也不會被帶走。
    - `Start` 必須在 `tmuxenv.Prepare` 與 `locale.EnsureUTF8` 之後呼叫，跟其他 tmux exec 的限制相同。
    - 子行程經 `execstat.CommandContext(ctx, "tmux.control", …)` 起，守門測試 `execstat-guard` 會跑到它。
@@ -436,6 +453,15 @@ type Notification struct {
 
 - 一律 `-L <每個測試自己的 label>`，指令前 `unset TMUX`（`t.Setenv("TMUX", "")`），`t.Cleanup` 時 `kill-server`。
 - 照 `feedback_tmux_test_isolation`，絕不碰預設 socket。
+
+### X1：專用 session（本張，先於 D2a 合併）
+
+- **範圍**：`internal/tmux/control`：建立 `pdx-control`、`attach -t`、拿掉 `no-detach-on-destroy`、`%session-changed` 防線、`DedicatedSession()`。
+- **對外行為**：無（main 上還沒有正式碼啟動 `Conn`）。
+
+### X2：App 側隱藏與入口（D2a 合併後、出版前）
+
+- `/api/info` 加一個欄位（值是專用 session 的名稱；`PDX_TMUX_CONTROL=off` 或舊 daemon 沒有）。SPA 一個共用過濾函式依設定隱藏（預設隱藏，整個 App 一個設定）；守門員專區每台主機一個入口，可開成一般終端機分頁、設定開關也放那裡。細節與設計見 lead 的裁定檔，設計由 lead 給。X2 合併前 lead 不出版。
 
 ### D1a：協定解析與命令配對（不起行程）
 
@@ -558,7 +584,7 @@ type Notification struct {
 
 ## 7. 已定案（lead layla，2026-12-28）
 
-1. **control client 接在使用者既有的 session 上**，旗標 `ignore-size,no-output,read-only`，≥ 3.6 加 `no-detach-on-destroy`。`tmux ls` 多一個 `(attached)`，由 lead 告訴使用者。不帶 `-t` 的 `tmux attach` 會接到哪，在 D1b 查清楚並寫回 §2，不為它改設計（§5 D1b）。
+1. **control client 接在 daemon 自己開的專用 session `pdx-control` 上**（`attach -t =pdx-control`），旗標 `ignore-size,no-output,read-only`，**不加** `no-detach-on-destroy`。daemon 不過濾這個 session；隱藏由 App 做（使用者 12-28 裁定，原為「接在使用者既有的 session 上」）。`tmux ls` 多一列 `pdx-control … (attached)`。不帶 `-t` 的 `tmux attach` 會接到哪，見 §2.3。
 2. **hook 與 ticker**：Ready 時暫停 wait-for，ticker 改成 30 秒對帳並永久保留；hook 照舊安裝。拔 hook 由 #4252 追蹤（refactor、daemon），不在這條線的五期內。
 3. **D2c 的延遲可以接受**（1 到 1.5 秒），但 D2c 排最後：D2b 出版後看一週的 execstat，有量才做，沒有就關成「不做」並在本規格註記。plan 不涵蓋 D2c。
 4. **`/api/info` 的 `tmux -V` 快取在 D2a 一起做。**
