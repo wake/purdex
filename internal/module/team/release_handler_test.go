@@ -90,6 +90,7 @@ func TestRelease_HelloAndBeginMatrix(t *testing.T) {
 			if code != c.wantBeginCode || (c.wantBeginRefusal != "" && decodeErr(t, body).Error != c.wantBeginRefusal) {
 				t.Fatalf("begin = %d %s, want %d %s", code, body, c.wantBeginCode, c.wantBeginRefusal)
 			}
+			f.approvedByPerson(f.personOpened("sid-2")) // the person's own /relay goes through whatever the switches say
 		})
 	}
 }

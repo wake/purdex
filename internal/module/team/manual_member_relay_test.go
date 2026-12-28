@@ -83,22 +83,29 @@ func TestManualBegin_ARemoteMemberIsLetThrough(t *testing.T) {
 	}
 }
 
-// manual is part of the begin's replay identity. Mutation gate: leave it out of the comparator → the second begin
-// answers 201 with the first op (red).
-func TestManualBegin_ReplayWithAnotherManualIsAConflict(t *testing.T) {
-	f := newFixture(t)
-	f.makeMember("sid-1")
-	first := manualReq("sid-1")
-	first.RequestID = uid(5)
-	f.seedSelfCard(first) // no person token on either side, so manual is the only thing that differs below
-	same := first
-	if code, body := f.do(http.MethodPost, "/api/relay/begin", same); code != http.StatusCreated {
-		t.Fatalf("an identical replay: %d %s, want 201", code, body)
-	}
-	other := first
-	other.Manual = false
-	if code, body := f.do(http.MethodPost, "/api/relay/begin", other); code != http.StatusConflict {
-		t.Fatalf("the same request_id without manual: %d %s, want 409", code, body)
+// A begin without a person token is not a replay either: the request_id of a relay an older daemon opened answers the same 409
+// as any other, and the old card stays as it was. Mutation gate: let replayOfBegin answer without a token -> 201 (red);
+// drop sp.Person from sameBeginPayload -> the person's begin answers 201 with the old op (red).
+func TestBeginReplay_WithoutAPersonTokenIsSelfRelayOff(t *testing.T) {
+	for name, manual := range map[string]bool{"an automatic one": false, "a manual one": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			r := beginReq("sid-1")
+			r.Manual, r.RequestID = manual, uid(5)
+			card := f.seedSelfCard(r)
+			code, body := f.do(http.MethodPost, "/api/relay/begin", r)
+			if code != http.StatusConflict || decodeErr(t, body).Error != team.ErrSelfRelayOff {
+				t.Fatalf("replay = %d %s, want 409 %s", code, body, team.ErrSelfRelayOff)
+			}
+			if a, op := f.row(card.RequestID), f.op(card.Op.ID); a.State != team.StateOpen || op.State != team.RelayAwaitingApproval {
+				t.Fatalf("card = %s, op = %s, want open / awaiting_approval", a.State, op.State)
+			}
+			// Nor is it the person's to replay: the same id with a token is another request.
+			r.Manual, r.PersonToken = true, f.mintPerson("sid-1", team.PersonCmdRelay).Token
+			if code, body := f.do(http.MethodPost, "/api/relay/begin", r); code != http.StatusConflict || decodeErr(t, body).Error != team.ErrBadRequest {
+				t.Fatalf("the person's begin with that id = %d %s, want 409 %s", code, body, team.ErrBadRequest)
+			}
+		})
 	}
 }
 

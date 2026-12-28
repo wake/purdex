@@ -173,9 +173,9 @@ func TestPersonRelay_AReplayAfterTheTokenIsSpentReturnsTheSameOp(t *testing.T) {
 	}
 }
 
-// A begin replayed with the same request id but without the person's token is another request, not a retry. Mutation gate:
-// leave Person out of the comparator → the second begin answers 201 with the person's op (red).
-func TestPersonRelay_AReplayWithoutThePersonIsAConflict(t *testing.T) {
+// A begin replayed with the same request id but without the person's token is no retry: it is refused like any begin without one.
+// Mutation gate: let replayOfBegin answer without a token → 409 bad_request, or the op itself (red).
+func TestPersonRelay_AReplayWithoutThePersonIsSelfRelayOff(t *testing.T) {
 	f := newFixture(t)
 	tok := f.mintPerson("sid-1", team.PersonCmdRelay)
 	r := manualReq("sid-1")
@@ -186,8 +186,8 @@ func TestPersonRelay_AReplayWithoutThePersonIsAConflict(t *testing.T) {
 	}
 	r.PersonToken = ""
 	code, body := f.do(http.MethodPost, "/api/relay/begin", r)
-	if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrBadRequest {
-		t.Fatalf("replay without the token: %d %s, want 409 %s", code, body, team.ErrBadRequest)
+	if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrSelfRelayOff {
+		t.Fatalf("replay without the token: %d %s, want 409 %s", code, body, team.ErrSelfRelayOff)
 	}
 }
 

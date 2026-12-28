@@ -14,8 +14,7 @@ import (
 // handleRelayBegin is POST /api/relay/begin (spec §8.1): only a person's own
 // /relay (a person token) begins a self relay. Without one the answer is a 409
 // of spec §14 — member_relay_is_leads, self_relay_paused, else self_relay_off
-// — and nothing is written, whether or not a relay is in progress; a repeated
-// request_id reads back the op it opened (replayOfBegin). A person's
+// — and nothing is written, whether or not a relay is in progress. A person's
 // begin writes, under createMu, one claimed op and its approved self_relay row
 // (beginPerson). Only self: a member relay is the lead's POST /api/team/relays.
 func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
@@ -35,12 +34,13 @@ func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
 		m.writeErr(w, http.StatusBadRequest, team.ErrBadRequest, "session_id is required; used_percentage must be 0–100 and window non-negative", nil)
 		return
 	}
+	person := req.Manual && req.PersonToken != "" // a person's own /relay (RT-1a): the token is checked under createMu
 	if req.RequestID != "" {
 		if u, err := uuid.Parse(req.RequestID); err != nil || u.Version() != 4 || u.Variant() != uuid.RFC4122 {
 			m.writeErr(w, http.StatusBadRequest, team.ErrBadRequest, "request_id must be a UUID v4", nil)
 			return
 		}
-		if m.replayOfBegin(w, req) {
+		if person && m.replayOfBegin(w, req) {
 			return
 		}
 	}
@@ -76,7 +76,6 @@ func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
 			state = "off"
 		}
 	}
-	person := req.Manual && req.PersonToken != "" // a person's own /relay (RT-1a): the token is checked under createMu
 	switch {
 	case person:
 		// the switches, /relay off and the pause do not apply to what the person typed
@@ -190,7 +189,7 @@ func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
 	m.beginPerson(w, op, row, hash, req.PersonToken)
 }
 
-// replayOfBegin answers a begin whose request_id already opened an op (the CLI's retry after a lost response, PR #1726 A-1) with that
+// replayOfBegin answers a person's begin whose request_id already opened an op (the CLI's retry after a lost response, PR #1726 A-1) with that
 // op, in whatever state it is now, never a second one; true when it answered (a replay or an error). It runs before createMu and again
 // under it: two identical begins that arrive together must both get the op the first one opened (codex, UP-3b).
 func (m *Module) replayOfBegin(w http.ResponseWriter, req team.RelayBeginRequest) bool {
@@ -213,7 +212,7 @@ func (m *Module) replayOfBegin(w http.ResponseWriter, req team.RelayBeginRequest
 		return true
 	}
 	if !sameBeginPayload(m, op, req) {
-		m.writeErr(w, http.StatusConflict, team.ErrBadRequest, "request_id reused with a different used_percentage, window or manual", nil)
+		m.writeErr(w, http.StatusConflict, team.ErrBadRequest, "request_id reused with a different used_percentage, window or reuse_op", nil)
 		return true
 	}
 	m.writeJSON(w, http.StatusCreated, team.RelayBeginResponse{Op: op, RequestID: op.RequestID})
@@ -248,7 +247,7 @@ func (m *Module) manualMemberAllowed(w http.ResponseWriter, sessionID string) bo
 
 // sameBeginPayload reports whether a replayed begin carries the payload the
 // op was opened with: the op's used_percentage and the approval row's
-// window and manual flag (SelfRelayPayload). A row that cannot be read or
+// window, reuse_op and person flag (req is always a person's). A row that cannot be read or
 // decoded is "not the same" — a replay is proven, never assumed.
 func sameBeginPayload(m *Module, op team.RelayOp, req team.RelayBeginRequest) bool {
 	if op.UsedPercentage == nil || *op.UsedPercentage != req.UsedPercentage {
@@ -262,8 +261,7 @@ func sameBeginPayload(m *Module, op team.RelayOp, req team.RelayBeginRequest) bo
 	if err := json.Unmarshal(row.Payload, &sp); err != nil {
 		return false
 	}
-	return sp.Window == req.Window && sp.Manual == req.Manual &&
-		sp.Person == (req.Manual && req.PersonToken != "") && sp.ReuseOp == req.ReuseOp
+	return sp.Window == req.Window && sp.Person && sp.ReuseOp == req.ReuseOp
 }
 
 // paneOf is the "%N" pane id at the end of an Origin.Tmux ("<session>:@<win>.%<pane>"), "" when there is none.
