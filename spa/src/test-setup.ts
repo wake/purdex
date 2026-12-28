@@ -1,11 +1,12 @@
 import '@testing-library/jest-dom/vitest'
 import 'fake-indexeddb/auto'
-import { afterEach, beforeAll, beforeEach, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, vi } from 'vitest'
 import { cleanup } from '@testing-library/react'
 import { registerBuiltinLocales } from './lib/register-locales'
 import { clearLocaleRegistry } from './lib/locale-registry'
 import { keyboardGuard } from './components/approval-dialog-helpers'
 import { clearAllWorkerDrafts } from './lib/nex/worker-draft-memory'
+import { checkNoRealFetch, guardFetch } from './test-fetch-guard'
 
 // The workspace icon set is fetched from /icons/<weight>.json at run time; no test reaches that file (#4038). The prefetch is
 // a no-op everywhere, so icons draw their fallback; icon-path-cache.test.ts unmocks the module to test the real fetch.
@@ -23,8 +24,14 @@ beforeAll(() => {
 // jsdom's fireEvent.click has detail 0, which the approval dialog reads as the keyboard: no guard unless a test asks for it
 beforeEach(() => { keyboardGuard.ms = 0 })
 
-// Auto-cleanup after each test (required because vitest doesn't expose afterEach globally)
-afterEach(() => { cleanup(); clearAllWorkerDrafts() })
+// Auto-cleanup after each test (required because vitest doesn't expose afterEach globally). The fetch check comes last, so a
+// test it fails has still been cleaned up and the next one does not see its DOM.
+afterEach(() => { cleanup(); clearAllWorkerDrafts(); checkNoRealFetch() })
+
+// No test reaches the network (#4038): an unmocked fetch fails like an unreachable host, and the check above turns it red.
+// A request sent after a file's last test is caught here.
+globalThis.fetch = guardFetch as typeof fetch
+afterAll(checkNoRealFetch)
 
 // jsdom does not implement ResizeObserver
 globalThis.ResizeObserver = class ResizeObserver {
