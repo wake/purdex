@@ -50,7 +50,12 @@ export function useConversationOfPane(content: PaneContent | null | undefined, e
     fetchSessionProvenance(hostId, code, ac.signal)
       .then((p): Resolved => (p.found && p.agentType === 'cc' && p.sessionId ? { sessionId: p.sessionId } : { none: 'no_session' }))
       .catch((): Resolved => ({ none: 'unreachable' }))
-      .then((value) => { if (!ac.signal.aborted) setResolved({ for: askKey, value }) })
+      .then((value) => {
+        if (ac.signal.aborted) return
+        // A conversation already read for this question is not replaced by "none": the daemon answers a walk that timed out the
+        // same way, and a real change of conversation changes the question.
+        setResolved((prev) => (prev?.for === askKey && 'sessionId' in prev.value && 'none' in value ? prev : { for: askKey, value }))
+      })
     return () => ac.abort()
   }, [active, hostId, code, askKey, reportedRun])
 

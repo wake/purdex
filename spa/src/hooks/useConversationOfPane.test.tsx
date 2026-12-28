@@ -117,6 +117,23 @@ describe('useConversationOfPane', () => {
     expect(acquire).toHaveBeenCalledTimes(1)
   })
 
+  it.each([
+    ['says there is none (the daemon timed out, or Claude Code is not up yet)', () => Promise.resolve({ found: false })],
+    ['fails', () => Promise.reject(new Error('down'))],
+  ])('a shown conversation stays when the read for a new run %s', async (_name, reply) => {
+    const run = (frameId: string): Partial<TmuxSessionContent> =>
+      ({ rebuild: { agent: { type: 'cc', sessionId: 'sid-1', frameId } } } as unknown as Partial<TmuxSessionContent>)
+    const { result, rerender } = renderHook(({ c }) => useConversationOfPane(c, true), { initialProps: { c: pane(run('f-old')) } })
+    await settle()
+    expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-1' })
+    prov.fetch.mockImplementation(reply)
+    rerender({ c: pane(run('f-new')) })
+    await settle()
+    expect(prov.fetch).toHaveBeenCalledTimes(2)
+    expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-1' })
+    expect(releases[0]).not.toHaveBeenCalled()
+  })
+
   it('an answer that arrives after the question changed is ignored', async () => {
     let first!: (v: unknown) => void
     prov.fetch.mockImplementationOnce(() => new Promise((r) => { first = r }))
