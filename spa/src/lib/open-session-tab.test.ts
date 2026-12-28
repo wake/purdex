@@ -2,7 +2,7 @@
 // switch (U22, lead-team plan v3 P9b-1) share: open a tab on a tmux session the way Hosts › Sessions does, and activate
 // a pane that already shows it the way the notification click does. Real stores throughout.
 import { describe, it, expect, beforeEach } from 'vitest'
-import { activateTab, activateTabPane, openSessionTab } from './open-session-tab'
+import { activateTab, activateTabPane, focusOrOpenSession, openSessionTab } from './open-session-tab'
 import { useTabStore } from '../stores/useTabStore'
 import { useWorkspaceStore } from '../stores/useWorkspaceStore'
 import { useShownHostsStore } from '../stores/useShownHostsStore'
@@ -132,5 +132,24 @@ describe('activateTab (the shortcuts\' tab switch, moved from useShortcuts #1042
     openTabs([blankTab('t1')], null)
     activateTab('t1')
     expect(useTabStore.getState().activeTabId).toBe('t1')
+  })
+})
+
+describe('focusOrOpenSession', () => {
+  it('opens one tab when none shows the session, then switches to it instead of adding another', () => {
+    expect(focusOrOpenSession(HOST, session())).toBe('opened')
+    const [tabId] = useTabStore.getState().tabOrder
+    openTabs([...Object.values(useTabStore.getState().tabs), blankTab('tO')], 'tO')
+
+    expect(focusOrOpenSession(HOST, session())).toBe('activated')
+
+    expect(useTabStore.getState().tabOrder).toEqual([tabId, 'tO'])
+    expect(useTabStore.getState().activeTabId).toBe(tabId)
+  })
+
+  it('a hidden host with no tab for it: none', () => {
+    useShownHostsStore.setState({ ids: [] })
+    expect(focusOrOpenSession(HOST, session())).toBe('none')
+    expect(useTabStore.getState().tabOrder).toEqual([])
   })
 })

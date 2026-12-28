@@ -3407,6 +3407,8 @@
   "watch.look.item.slots": "名額",
   "watch.look.apply_all": "形狀與資料套用到全部 {{n}} 台",
   "watch.look.reset": "回到預設",
+  "watch.control.title": "tmux 控制連線",
+  "watch.control.show": "顯示在 session 清單",
   "watch.push.title": "推播",
   "watch.push.switch": "推播到手機",
   "watch.push.desc": "打開時告警才會推到手機，而且只由負責投遞的那台送；關著時事件照樣記在事件頁。",
