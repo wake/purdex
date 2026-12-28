@@ -28,6 +28,8 @@ codex 審查 `task-my6a1pa3-cnb9f0` 的十條已併入，對照表在最後。
 
 ## PR P1 — `POST /api/sessions/launches`（daemon）
 
+> 實作時拆成兩張 PR（合計超過 800 行）：P1a＝T1＋T2（純函式與 `RootSession`，還沒有呼叫端），P1b＝T3＋T4（handler、接線、能力），P1b 疊在 P1a 上。
+
 **T1 名字與啟動行（純函式）**
 - `internal/team`：把 `SpawnTmuxName` 的導出抽成 `tmuxNameFor(prefix, id)`，新增 `LaunchTmuxName(id)`（前綴 `ag-`）。測試：`SpawnTmuxName` 既有測試不改且照過；新函式對非 UUIDv4 回錯。
 - `internal/module/session/launches.go`：`launchLineFor(kind, sessionID, model, effort, resumeTemplate) (string, error)`。
@@ -40,7 +42,7 @@ codex 審查 `task-my6a1pa3-cnb9f0` 的十條已併入，對照表在最後。
 - `session.LaunchAgentFacts` 加 `RootSession(ctx, code) (sessionID string, found bool, err error)`；agent 模組跑一次 `OwnerPass`，從 `ConfirmedOwners(code)` 裡挑 `AgentType == "cc"` 的（多個時用 `betterOwner`）。
 - 測試：有 root frame 回它的 session id；沒有回 `found=false`；codex 的 frame 不算。
 
-**T3 handler**（每個 `id` 一把行程內的鎖，同一個 `id` 的並行請求排隊）
+**T3 handler**（每個 `id` 一把行程內的鎖，同一個 `id` 的並行請求排隊；排隊中的請求在自己的 context 結束時離開）
 
 1. 解碼與驗證（spec §2 步驟 1）。
 2. 名字 `LaunchTmuxName(id)`，tag 選項 `@pdx_launch`，值 `<id>:<hash>`。
@@ -48,7 +50,7 @@ codex 審查 `task-my6a1pa3-cnb9f0` 的十條已併入，對照表在最後。
    - 不存在 → `CreateSessionTagged`。回錯時再看一次 `PaneIdentity`：存在而且 tag 是這個 `id` 的 → `KillSessionIfInstance(id.SessionID, id.Instance)`；刪掉了回 500，刪不掉回 500 並在訊息帶 session 名。
    - 存在、tag 的 `<id>` 不是這個 → 500（名字被別的東西占了），不碰它。
    - 存在、`<hash>` 不同 → 409 `id_conflict`。
-   - 存在、相同 → 重送（`replayed: true`）。session 模組查不到它的資料（上一次建到一半）→ 照「回錯」那條清掉後重建一次。
+   - 存在、相同 → 重送（`replayed: true`）。session 模組查不到它的資料（上一次建到一半）→ 照樣沿用、不刪（審查後改：原本寫「清掉後重建一次」，但那時裡面可能已經有人在用；那一列只記模式，沒有也照常列出）。
 4. 決定要不要打字（spec §2「什麼時候打字」）：
    - `RootSession` 找到 → 不打，直接到 6。
    - 取 launch claim（`launchClaimKey(code, instance)`）。取不到 → 不打，到 5。
