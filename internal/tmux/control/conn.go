@@ -45,6 +45,7 @@ type Conn struct {
 	gen     string
 	sess    *session
 	stopped bool
+	started bool
 }
 
 func New(opts Options) *Conn {
@@ -57,8 +58,16 @@ func New(opts Options) *Conn {
 	return &Conn{opts: opts, kick: make(chan struct{}, 1)}
 }
 
-// Start runs the supervisor until ctx ends; it returns at once.
-func (c *Conn) Start(ctx context.Context) { go c.supervise(ctx) }
+// Start runs the supervisor until ctx ends; it returns at once. Only the first call has effect.
+func (c *Conn) Start(ctx context.Context) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.started {
+		return
+	}
+	c.started = true
+	go c.supervise(ctx)
+}
 
 // Kick says a server/session may exist now: retry immediately.
 func (c *Conn) Kick() {

@@ -302,3 +302,25 @@ func TestConnWedgedConnectionIsReplaced(t *testing.T) {
 		return eventCount("tmux.control.reconnect") > before && c.State() == Ready
 	})
 }
+
+func TestConnStartOnlyOnce(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock)
+	c, _ := startConn(t, sock)
+	ctxB, cancelB := context.WithCancel(context.Background())
+	t.Cleanup(cancelB)
+	c.Start(ctxB) // ignored: only the first Start is effective
+	waitReady(t, c, 2*time.Second)
+	time.Sleep(300 * time.Millisecond) // let a stray second supervisor attach if it exists
+	if n := len(strings.Fields(tmuxOut(t, sock, "list-clients", "-F", "#{client_pid}"))); n != 1 {
+		t.Fatalf("control clients = %d, want 1", n)
+	}
+	cancelB()
+	time.Sleep(300 * time.Millisecond)
+	if st := c.State(); st != Ready {
+		t.Fatalf("State after cancelling second ctx = %v, want Ready", st)
+	}
+	if _, err := c.Run(context.Background(), "display-message", "-p", "x"); err != nil {
+		t.Fatalf("Run = %v", err)
+	}
+}
