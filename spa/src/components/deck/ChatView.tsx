@@ -23,6 +23,7 @@ import { chatUnits } from '../../lib/conversations/find-units'
 import type { SearchUnit } from '../../lib/nex/transcript-search'
 import { ChatWorkRow, FileChip } from './ChatWorkRow'
 import { SessionPanelSplit } from './SessionPanelSplit'
+import { SessionSidebar } from './SessionSidebar'
 import { SystemRow } from './ThinkingSystem'
 import { StatusOverlay } from './StatusOverlay'
 import { ToBottomButton } from './ToBottomButton'
@@ -166,6 +167,7 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
             {input}
           </div>
         ) : (
+          <SessionSidebar paneKey={paneKey} binding={binding} hostId={hostId} sessionId={sessionId ?? ''}>
           <SessionPanelSplit paneKey={paneKey} binding={binding} turns={turns} active={active} visible={visible} status={status} capabilities={capabilities}>
             <ChatHeader title={title} status={status} latest={latest} />
             {find.open && <FindBar memoryKey={findMemory} owner={paneKey} container={boxEl} units={findUnits} fold={fold} onClose={closeBar} onJump={scroll.release} />}
@@ -189,6 +191,7 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
             </div>
             {input}
           </SessionPanelSplit>
+          </SessionSidebar>
         )}
       </div>
     </FoldContext.Provider>

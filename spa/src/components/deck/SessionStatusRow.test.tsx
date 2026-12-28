@@ -1,5 +1,5 @@
 // The status row under the input: `repo [worktree] [model · effort]` on the left, the cost on the right; no state cell, no rings.
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { useAgentStore } from '../../stores/useAgentStore'
 import { useHostStore } from '../../stores/useHostStore'
@@ -8,6 +8,10 @@ import { SessionStatusRow } from './SessionStatusRow'
 import { useNexHostStore } from '../../stores/useNexHostStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { hostTintBackground } from '../../lib/host-tint'
+import { useLayoutStore } from '../../stores/useLayoutStore'
+import { useSidebarTabIds } from '../../lib/conversations/sidebar-tabs'
+
+vi.mock('../../lib/conversations/sidebar-tabs', () => ({ useSidebarTabIds: vi.fn(() => []) }))
 
 const H = 'host-1'
 const CODE = 'dev001'
@@ -168,5 +172,32 @@ describe('the changes button', () => {
     useNexHostStore.setState({ byHost: { [H]: { daemonCapabilities: ['git.file.v1'] } } } as never)
     render(<SessionStatusRow sessionCode={CODE} ctx={{ ...ctx(), sessionId: '' }} />)
     expect(button()).toBeNull()
+  })
+})
+
+describe('the sidebar toggle', () => {
+  const toggle = () => screen.queryByTestId('sidebar-toggle')
+  beforeEach(() => { useLayoutStore.setState({ sessionSidebarHidden: false }); vi.mocked(useSidebarTabIds).mockReturnValue(['prompts']) })
+
+  it('is drawn only when asked for (the terminal row does not ask)', () => {
+    render(<SessionStatusRow sessionCode={CODE} ctx={ctx()} />)
+    expect(toggle()).toBeNull()
+    cleanup()
+    render(<SessionStatusRow sessionCode={CODE} ctx={ctx()} sidebarToggle />)
+    expect(toggle()).not.toBeNull()
+  })
+
+  it('flips the store value and aria-pressed follows (pressed = the sidebar is shown)', () => {
+    render(<SessionStatusRow sessionCode={CODE} ctx={ctx()} sidebarToggle />)
+    expect(toggle()!.getAttribute('aria-pressed')).toBe('true')
+    act(() => { toggle()!.click() })
+    expect(useLayoutStore.getState().sessionSidebarHidden).toBe(true)
+    expect(toggle()!.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('is not drawn when the host offers no sidebar tab', () => {
+    vi.mocked(useSidebarTabIds).mockReturnValue([])
+    render(<SessionStatusRow sessionCode={CODE} ctx={ctx()} sidebarToggle />)
+    expect(toggle()).toBeNull()
   })
 })
