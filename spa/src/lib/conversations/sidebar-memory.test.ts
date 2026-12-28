@@ -33,7 +33,7 @@ describe('sidebar-memory', () => {
   it('rebind keeps the tab, drops scroll and lists', () => {
     openSidebarTab(P, B1, 'search')
     setSidebarScroll(P, 'search', 50)
-    setSidebarList(P, 'search', { cursor: 'x' })
+    setSidebarList(P, B1, 'search', { cursor: 'x' })
     rebindSidebar(P, B2)
     const s = readSidebar(P, B2)
     expect(s.tab).toBe('search')
@@ -63,6 +63,30 @@ describe('sidebar-memory', () => {
     expect(readSidebar(P, B1).tab).toBe('prompts')
     restoreSidebarTab(P, B1) // nothing remembered any more: unchanged
     expect(readSidebar(P, B1).tab).toBe('prompts')
+  })
+
+  it('a late list for the old conversation is dropped after rebind', () => {
+    openSidebarTab(P, B1, 'prompts')
+    rebindSidebar(P, B2)
+    setSidebarList(P, B1, 'prompts', ['old'])
+    expect(readSidebar(P, B2).lists.prompts).toBeUndefined()
+  })
+
+  it('a list written after forget does not create a state', () => {
+    openSidebarTab(P, B1, 'prompts')
+    forgetSidebar(P)
+    setSidebarList(P, B1, 'prompts', ['late'])
+    expect(readSidebar(P, B1).tab).toBeNull()
+    expect(readSidebar(P, B1).lists).toEqual({})
+  })
+
+  it('a written list reaches a mounted useSidebar as a new snapshot', () => {
+    openSidebarTab(P, B1, 'prompts')
+    const { result } = renderHook(() => useSidebar(P, B1))
+    const before = result.current
+    act(() => setSidebarList(P, B1, 'prompts', ['new']))
+    expect(result.current).not.toBe(before)
+    expect(result.current.lists.prompts).toEqual(['new'])
   })
 
   it('collapse sets tab to null', () => {

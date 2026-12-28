@@ -73,9 +73,12 @@ export function setSidebarScroll(paneId: string, tab: SidebarTab, scrollTop: num
   if (s) s.scroll[tab] = scrollTop
 }
 
-export function setSidebarList(paneId: string, tab: SidebarTab, list: unknown): void {
+/** `binding` is the conversation the list was loaded for: a response that lands after /clear, relay or release must not write into the new one. */
+export function setSidebarList(paneId: string, binding: string, tab: SidebarTab, list: unknown): void {
   const s = states.get(paneId)
-  if (s) s.lists[tab] = list
+  if (!s || s.binding !== binding) return
+  states.set(paneId, { ...s, lists: { ...s.lists, [tab]: list } })
+  emit(paneId)
 }
 
 export function forgetSidebar(paneId: string): void {
