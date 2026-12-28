@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.0.0-alpha.821] - 2026-12-28
+
+> **App 的畫面沒有看得到的變化。** 這一版是自動接力退場的下一段（團隊名單與 `pdx team` 不再帶接力額度、設定額度的路由與資料表程式碼移除），以及 tmux control mode 的前三張（還沒有任何地方啟動它，行為不變）。只改了 daemon 與 `pdx` CLI：部署新 build 即可，不需要 `pdx setup`。
+
+### Removed
+
+- **團隊名單、`GET /api/team` 與 `pdx team` 不再帶接力額度（#4261）**：
+  - `GET /api/team/roster` 與 `team.roster` 事件的 lead、成員不再有 `relay_quota`；`GET /api/team` 不再有 `lead_relay_quota` 與成員的 `relay_quota`；`pdx team` 的標頭不再印額度那一行。
+  - 改額度之後 roster 不再為它發一次變更事件（roster 裡已經沒有額度，內容沒變）。App、iOS 與 mod 都沒有靠這個事件刷新畫面。
+- **設定接力額度的路由、事件與資料表程式碼移除（#4263）**：
+  - `PUT /api/team/relay-quota` 不存在了（管理權杖 404、裝置權杖 403）；`team.relay_quota` 事件不再發。
+  - `GET /api/team/unattended` 的 `quotas` 形狀不變、每列的對話鏈根照算，三個數字固定是 0。
+  - **資料庫**：全新的資料庫不再建 `relay_quotas` 表；已經有這張表的資料庫開得起來，表與資料原封不動（不刪、不遷移）。
+
+### Added
+
+- **tmux control mode 的前三張（#4257、#4260、#4262）**：daemon 與 tmux 之間那條常駐連線的協定解析與命令配對、子行程的啟動監管與重連、訂閱與通知分發，都在 `internal/tmux/control`。**這一版還沒有任何正式碼啟動它**，查詢與通知照舊走原本的做法。
+
+### Docs
+
+- **tmux control mode 規格補上兩件實測（#4260、#4262）**：使用者不帶 `-t` 的 `tmux attach` 在常駐連線接上之後會接到和以前不同的 session（常駐連線佔住的那個會被排到後面），決定接受；沒有 tmux server 時的重試改成只等喚醒或 30 秒。
+
+### Tests
+
+- **主機記憶體統計的一條偶發失敗修好（#4259，關 #4256）**：比對 Mach 與 `vm_stat` 的換出頁數時，先等過系統統計的快取視窗，不一致時重試；820 的出版檢查曾因它紅過一次。
+
 ## [1.0.0-alpha.820] - 2026-12-28
 
 > **App 的畫面沒有看得到的變化。** 這一版是外部連接器契約的收尾（重送不蓋名字、三項確認的測試）、內嵌的 Nexen 升到 v0.25.0（還在啟動的那一輪現在停得下來），以及讓測試不再碰主機 tmux 的修正。只改了 daemon：部署新 build 即可，不需要 `pdx setup`。
