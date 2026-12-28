@@ -57,11 +57,6 @@ func (m *Module) handleTeam(w http.ResponseWriter, r *http.Request) {
 	} else {
 		v.InUse = &n
 	}
-	if lq, _, err := m.store.RelayQuotaOf(t.LeadSessionID); err != nil {
-		m.logf("[team] relay quota of lead %s: %v", t.LeadSessionID, err) // omitted, not a trusted 0 / 0
-	} else {
-		v.LeadRelayQuota = &lq
-	}
 	for _, mr := range rows {
 		mv := m.memberView(mr)
 		if mr.State == team.MemberActive && !m.isRemoteRow(mr) {
@@ -156,7 +151,6 @@ func (m *Module) memberView(mr memberRow) team.Member {
 		}
 	}
 	v.Context = m.sessionContext(mr.SessionID, mr.Usage)
-	v.RelayQuota = m.relayQuotaOf(mr.SessionID)
 	return v
 }
 

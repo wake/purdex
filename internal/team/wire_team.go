@@ -204,9 +204,6 @@ type Member struct {
 	AdoptRequest       string         `json:"adopt_request,omitempty"` // adopted only: the approval that took it in
 	CreatedAt          int64          `json:"created_at"`              // unix ms
 	EndedAt            int64          `json:"ended_at,omitempty"`      // unix ms; 0 while the member is active
-	// RelayQuota is the numbers of the member's relay chain (#2062); a member relays only through its lead, so its own
-	// self_left matters again only after a release. Always present.
-	RelayQuota RelayQuota `json:"relay_quota"`
 
 	// Task and LastAt are GET /api/team's per-member display columns (T-1d1).
 	// Both are optional: a daemon that predates them omits them and a CLI that
@@ -297,9 +294,6 @@ type TeamView struct {
 	// InUse is the places the limit counts: active members plus spawns still starting (the count spawn and adopt check);
 	// nil from a daemon that predates it, and then a reader counts the active members itself.
 	InUse *int `json:"in_use,omitempty"`
-	// LeadRelayQuota is the lead's own relay chain's numbers (#2062; the lead's self_left and the member pool);
-	// nil from a daemon that predates it. Members have none of their own to show.
-	LeadRelayQuota *RelayQuota `json:"lead_relay_quota,omitempty"`
 }
 
 // MarshalJSON keeps the struct tags' shape and makes "no members" an

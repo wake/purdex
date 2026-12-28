@@ -193,9 +193,8 @@ type Approval struct {
 
 	CloseReason string `json:"close_reason,omitempty"` // cancelled by a re-check: the code (adopt: ErrAdopt*; an idle half that was written: "half")
 
-	// UnansweredAt (unix ms) is when a FINAL self-relay card (used ≥ RelayLastAskPct) passed its deadline unanswered (RT-2a1): the card
-	// stays open with no deadline (DeadlineAt = UnansweredDeadlineMs) and the session is paused (cause relay_unanswered) until it is
-	// answered. 0 for every other row.
+	// UnansweredAt (unix ms) is when a FINAL self-relay card (used ≥ RelayLastAskPct) passed its deadline unanswered (RT-2a1). The
+	// pause that used to wait on it is gone (phase 6): only rows written before that carry it. 0 for every other row.
 	UnansweredAt int64 `json:"unanswered_at,omitempty"`
 }
 
