@@ -169,7 +169,7 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 
 12-28 拆成兩張，原因是原清單加上漏列的四個檔會超過 20 檔：
 - **7-3a-1（三個數字欄位與讀它們的一方，12 檔）**：`Member.relay_quota`、`RosterSession.relay_quota`、`lead_relay_quota` 與讀它們的地方，以及 `pdx team` 表頭那一行（D3、D16）。檔：`internal/team/wire_roster.go`、`wire_team.go`、`wire.go`、`internal/module/team/roster.go`、`team_handler.go`、`cmd/pdx/team_show_cmd.go`；測試 `wire_roster_test.go`、`wire_team_test.go`、`wire_adopt_test.go`、`wire_quota_test.go`、`internal/module/team/quota_test.go`、`cmd/pdx/adopt_cmd_test.go`。`quotaLine` 與 `adopt_cmd_test.go:220-235` 因此在這張刪掉，7-3b 不用再刪。
-- **7-3a-2（PUT、事件、`relay_quotas` 的讀寫、建表與遷移，約 13 檔）**：`quota.go`、`quota_handler.go`、`module.go`、`relay_store.go`、`migrate.go`、`store.go`、`wire_quota.go`；測試 `quota_test.go`、`helpers_test.go`、`relay_person_test.go`、`rq2a_test.go`、`wire_quota_test.go`、`cmd/pdx/relay_quota_guard_test.go`（只拿掉路由引用）、`cmd/pdx/device_scope_test.go`（`TestDeviceScope_RealDaemonRoutes` 的可到達清單拿掉 `PUT /api/team/relay-quota`；`device_scope.go:59` 與該測試其餘字樣留給 7-3b）。實數 14 檔。
+- **7-3a-2（PUT、事件、`relay_quotas` 的讀寫、建表與遷移，約 13 檔）**：`quota.go`、`quota_handler.go`、`module.go`、`relay_store.go`、`migrate.go`、`store.go`、`wire_quota.go`；測試 `quota_test.go`、`helpers_test.go`、`relay_person_test.go`、`rq2a_test.go`、`wire_quota_test.go`、`cmd/pdx/relay_quota_guard_test.go`（只拿掉路由引用）、`cmd/pdx/device_scope_test.go`（`TestDeviceScope_RealDaemonRoutes` 的可到達清單與 `TestDeviceAllowed_ExactSet` 拿掉 `PUT /api/team/relay-quota`），以及 `cmd/pdx/device_scope.go:59` 的白名單項（路由刪了，`TestDeviceAllowed_EveryEntryIsARegisteredPattern` 會紅，所以從 7-3b 提前到這張）。實數 16 檔（含 plan）。
 - **7-3a-2 的 PR 說明要寫清楚**：已經有 `relay_quotas` 表的資料庫開起來，表與資料都不動、root 照算；全新的資料庫不再建這張表。並附用舊資料庫開起來的測試（下方新測試第 2 條）。
 - 補列原本漏掉的四個檔：`cmd/pdx/team_show_cmd.go`、`internal/team/wire_adopt_test.go`（都在 7-3a-1）、`internal/module/team/rq2a_test.go`（7-3a-2）、`cmd/pdx/adopt_cmd_test.go`（7-3a-1）。
 
@@ -197,7 +197,7 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 
 - **正式碼**：
   - `internal/module/hostconfig/relay_quota.go` 整檔刪；`handler.go:90-91,111`、`module.go:60-61,92`、`read.go:108` 同步改。
-  - `cmd/pdx/device_scope.go:59` 刪。
+  - （`cmd/pdx/device_scope.go:59` 的 `PUT /api/team/relay-quota` 已在 7-3a-2 刪掉；這張若白名單還有 hostconfig `relay_quota` 的項目再刪。）
   - （`team_show_cmd.go` 的 `quotaLine` 已在 7-3a-1 刪掉。）
   - `cmd/pdx/relay_member_cmd.go:43,85,97-99,120-123,194-195`（D4）。
 - **mod**：`cmd/pdx/plugin/purdex/skills/pdx-team/SKILL.md:42` 把「10 denied, 11 timed out」改成這一期之後實際會有的退出碼。改之前先讀 `relay_member_cmd.go` 刪完之後的 `--wait` 對應表，照實寫；`cmd/pdx/plugin` 的 `embed_test.go` 若釘著技能文件的內容，同步改。**PR 說明第一行寫「這張動到 mod，出版要跑 `pdx setup`」。**
@@ -206,7 +206,7 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
   - `hostconfig/relay_quota_test.go` 刪；`relay_pin_test.go:75-107` 刪那一條。
   - 跟著改：`handler_test.go`、`handler_read_test.go`。
   - `cmd/pdx/relay_quota_guard_test.go` 整檔刪。
-  - 跟著改：`device_scope_test.go:73,127`、`relay_member_cmd_test.go:222`（`adopt_cmd_test.go` 已在 7-3a-1 改掉）。
+  - 跟著改：`device_scope_test.go:127`（:73 已在 7-3a-2 改掉）、`relay_member_cmd_test.go:222`（`adopt_cmd_test.go` 已在 7-3a-1 改掉）。
 - **新測試（先紅）**：`pdx team` 的輸出沒有「relay quota」這一行；`pdx relay <ref> --wait` 遇到 `awaiting_approval` 的 op 不印等待核准的那行字。後者要先查清楚：刪掉之後，這個狀態改走哪一條路，照實斷言。
 
 ### 7b-0a、7b-0b 測試入口換成 person 路徑（只動測試）
