@@ -105,7 +105,7 @@ codex 審查 `task-my6a1pa3-cnb9f0` 的十條已併入，對照表在最後。
 
 - App 的 host-events 對不認得的 type 是忽略：`spa/src/lib/host-events.ts` 加一個測試送 `conversation.backend`，斷言不丟例外、其他幀照常處理。不是就修。
 - execution 分頁可以拖到另一個 workspace：在現有的跨 workspace 拖曳測試旁加一個 `kind: 'execution'` 的案例（`spa/src/features/workspace/`）。
-- launch 開的 session 在主機的 session 清單裡認得出來：先看清單現在顯示什麼（`spa/src/components/hosts/SessionsSection.tsx`）。顯示的是 tmux 名而不是標題的話，把有標題的那一列改成顯示標題；改動超出一個元件就先回報。
+- launch 開的 session 在主機的 session 清單裡認得出來：先看清單現在顯示什麼（`spa/src/components/hosts/SessionsSection.tsx`）。顯示的是 tmux 名而不是標題的話，把有標題的那一列改成顯示標題；改動超出一個元件就先回報。（結果：清單顯示的是 tmux 名，認不出來。這一項從 P3 拆出去，見 #4254：App 端拿快取的 peer 資料來貼標題，換了對話後會顯示上一段的標題，兩份審查都判定不能出；改由 daemon 在列清單時帶出標題，等「外部發起的對話怎麼出現」定案後一起做。）
 - spec §4 的確認（daemon 測試，`internal/module/team/`）：一個不是任何 team 成員的 session，`ask begin`（`hook_ask`）開得出卡、`POST /api/team/approvals/{id}/decide` 答得了、答案回得到那個 session。現況做不到就不在這張修，回報後另開。
 
 **PR 層**：`npx vitest related --run <改到的檔>`、十個 guard 測試、`tsc`（送 mserv）；Go 那一條跑 `go-pkg ./internal/module/team/` 指名測試。

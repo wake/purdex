@@ -80,4 +80,20 @@ describe('connectHostEvents', () => {
     await new Promise((r) => setTimeout(r, 150))
     expect(wsInstances).toHaveLength(1) // the hand-over opened exactly one
   })
+  it('passes an unknown type through untouched and keeps delivering the frames around it', () => {
+    const onEvent = vi.fn()
+    connectHostEvents('ws://test/ws/host-events', onEvent)
+    return vi.waitFor(() => expect(wsInstances).toHaveLength(1)).then(() => {
+      const ws = wsInstances[0]
+      const backend = { type: 'conversation.backend', session: '', value: JSON.stringify({
+        provider: 'claude', session_id: 's1', backend: 'execution', execution_id: 'e1', tmux_session: 'abc', cause: 'handoff',
+      }) }
+      const before = { type: 'sessions', session: '', value: '[]' }
+      const after = { type: 'tmux', session: 'x', value: 'y' }
+      expect(() => {
+        for (const f of [before, backend, after]) ws.onmessage?.({ data: JSON.stringify(f) })
+      }).not.toThrow()
+      expect(onEvent.mock.calls.map((c) => c[0].type)).toEqual(['sessions', 'conversation.backend', 'tmux'])
+    })
+  })
 })
