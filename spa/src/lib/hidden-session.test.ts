@@ -37,6 +37,21 @@ describe('isHiddenSession', () => {
     const raw = localStorage.getItem(STORAGE_KEYS.CONTROL_SESSION_PREFS)
     expect(raw && JSON.parse(raw).state).toEqual({ shownByHost: { h1: true } })
   })
+
+  it.each([null, 'false', { h1: 'yes', h2: true }])('stored junk %j: only boolean switches survive, nothing throws', async (shownByHost) => {
+    localStorage.setItem(STORAGE_KEYS.CONTROL_SESSION_PREFS, JSON.stringify({ state: { shownByHost }, version: 1 }))
+    await useControlSessionPrefsStore.persist.rehydrate()
+    expect(isHiddenSession('h1', session({ control: true }))).toBe(true)
+    expect(isHiddenSession('h2', session({ control: true }))).toBe(shownByHost === null || typeof shownByHost === 'string')
+  })
+
+  it('a switch another window wrote is kept when this window writes its own', () => {
+    const newValue = JSON.stringify({ state: { shownByHost: { h1: true } }, version: 1 })
+    localStorage.setItem(STORAGE_KEYS.CONTROL_SESSION_PREFS, newValue)
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEYS.CONTROL_SESSION_PREFS, newValue, storageArea: localStorage }))
+    useControlSessionPrefsStore.getState().setShown('h2', true)
+    expect(useControlSessionPrefsStore.getState().shownByHost).toEqual({ h1: true, h2: true })
+  })
 })
 
 describe('sessionForFile (quick open from an editor tab)', () => {

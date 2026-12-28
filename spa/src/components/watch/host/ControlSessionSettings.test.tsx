@@ -65,6 +65,12 @@ describe('ControlSessionSettings', () => {
     expect(openButton()).toBeDisabled()
   })
 
+  it('open is disabled while the daemon is connected but tmux is unavailable', () => {
+    useHostStore.setState({ runtime: { [H]: { status: 'connected', tmuxState: 'unavailable' } } })
+    render(<ControlSessionSettings hostId={H} />)
+    expect(openButton()).toBeDisabled()
+  })
+
   it('open is disabled for a host hidden in this workbench', () => {
     useShownHostsStore.setState({ ids: [] })
     render(<ControlSessionSettings hostId={H} />)

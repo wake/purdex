@@ -13,7 +13,7 @@ import { ToggleSwitch } from '../../settings/ToggleSwitch'
 export function ControlSessionSettings({ hostId }: { hostId: string }) {
   const t = useI18nStore((s) => s.t)
   const session = useSessionStore((s) => s.sessions[hostId]?.find((x) => x.control === true))
-  const offline = useHostStore((s) => s.runtime[hostId]?.status !== 'connected')
+  const offline = useHostStore((s) => s.runtime[hostId]?.status !== 'connected' || s.runtime[hostId]?.tmuxState === 'unavailable')
   const hostShown = useIsRefShown(hostId)
   const listed = useControlSessionPrefsStore((s) => s.shownByHost[hostId] ?? false)
   const setShown = useControlSessionPrefsStore((s) => s.setShown)
