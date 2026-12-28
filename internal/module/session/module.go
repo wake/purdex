@@ -37,6 +37,8 @@ type SessionModule struct {
 	shellHomeReader func(pid string) (string, error)
 	// tmuxInstanceFn reads the tmux server identity; swapped in tests.
 	tmuxInstanceFn func(context.Context) string
+	// waitForFn blocks until a tmux hook signals waitForChannel or ctx ends (tmuxWaitFor); swapped in tests.
+	waitForFn func(context.Context) error
 	// branches caches cwd -> git branch; resolved in the background only.
 	branches *branchCache
 	// shellProbe runs the command-word probe (spec §4.4). A field, not a
@@ -162,6 +164,7 @@ func NewSessionModule(meta *store.MetaStore) *SessionModule {
 		meta:            meta,
 		shellHomeReader: readShellHomeFromProc,
 		tmuxInstanceFn:  config.GetTmuxInstanceContext,
+		waitForFn:       tmuxWaitFor,
 		branches:        newGitBranchCache(),
 		shellProbe:      runShellProbe,
 		passwdShell:     passwdShellForCurrentUser,
