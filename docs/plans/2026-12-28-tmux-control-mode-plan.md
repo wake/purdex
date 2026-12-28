@@ -117,6 +117,10 @@
 - **D1b-1**：子行程與重連。包含 Task 1，以及 Task 2 的第一個 commit。測試是下面的 1–5、7–11。估計正式碼約 220 行、測試約 360 行。
 - **D1b-2**：訂閱與通知扇出。包含 Task 2 的第二個 commit。測試是 6、12、13，外加 PR 說明裡的 CPU 量測。估計正式碼約 70 行、測試約 160 行。依賴 D1b-1。
   - 另外帶入 D1a 的 Task 4（`FuzzFeed`，約 30 行）：D1a 修完 review 後到 819 行，依行數規則移來（#4257）。
+  - lead 在 #4260 放行時加的三件：
+    - 第一個 commit：規格 §2.3 改正（實測：沒有 control client 時不帶 `-t` 的 attach 接到 Y，有了改接 X），並加對照組測試。
+    - `tmux -V` 每個 `Conn` 只查一次；沒到過 Ready 時只等 `Kick` 或 30 秒（規格 §4.2）。測試：沒有 server 時，一段時間內 `tmux -V` 只 fork 一次、attach 的間隔不短於 30 秒（間隔可注入）。
+    - reader 單行長度上限 1 MiB，超過比照偽造關閉連線（`tmux.control.forged` 不加，另記 `tmux.control.overlong`），並有一條測試。
 
 | 檔案 | 內容 |
 |---|---|
@@ -140,7 +144,7 @@
   - `cmd.Env` 由 `os.Environ()` 濾掉 `TMUX=`、`TMUX_PANE=`。
   - stdin 是 pipe、stdout 由 reader goroutine 讀，stderr 收進 64 KiB 的緩衝，只在 log 印長度與第一行。
 - **supervisor 迴圈**：
-  1. 讀版本：每次嘗試連線都 fork 一次 `tmux -V`，tag `tmux.control`，只在重連時發生，量很小。
+  1. 讀版本：`tmux -V`，tag `tmux.control`；每個 `Conn` 第一次成功後記住，之後不再 fork（D1b-2 起，規格 §4.2）。
   2. 起子行程，等起始區塊。
   3. `Run(display -p '#{pid}:#{start_time}')` 記下世代。
   4. 重送訂閱。
@@ -265,6 +269,7 @@
   - `sessions-changed`、`session-renamed`、`unlinked-window-add|close|renamed`、`session-window-changed`、`subscription-changed`（name 為 `topo`）：`broadcastSessions()`。
   - 其他通知忽略。
   - **通知只當「有東西變了，去重讀」的訊號，不得把通知的 `Args`／`Value` 當資料用**（例如不能拿 `%session-renamed` 帶的名字直接更新清單）。理由：pane 裡的程式偽造的 `%end` 之後、真的 `%end` 到達之前，以 `%` 開頭的 body 行會先被當成通知分派，連線才關閉（lead 12-28，#4257 放行時提出）。
+  - **不要把「Ready＋世代沒變」當成連線還活著**：連線已關、收尾還沒跑完的那一秒內（最多等子行程 1 秒），`State()` 仍是 Ready、`Generation()` 仍回舊值。判斷 server 換了沒只看 `ready` 通知帶來的新世代，連線死活以 `down` 通知與 `Run` 的 `ErrClosed` 為準（lead 12-28，#4260 放行時提出）。
 - **gate 只由一個函式決定**（codex #7）：新增 `applyWaitForGate()`，在一把鎖內依 `tmuxAlive && !ctlReady` 算出目標值再 `notifyWaitFor(<目標值>)`。原本直接呼叫 `notifyWaitFor(true|false)` 的地方（`markServerUp` `:228-250`、`tickTmuxDown` `:206-213`、watcher 其他呼叫點）全部改呼叫它，不再各自決定，所以誰晚到都不會蓋掉另一方。
 - **停掉正在阻塞中的 wait-for**（codex #3）：goroutine A 每次呼叫 `waitForFn` 時，用 `context.WithCancel` 開一個子 ctx，cancel 函式存在 watcher 上（同一把鎖）。`applyWaitForGate()` 算出 `false` 時呼叫它，正在跑的 `tmux wait-for` 子行程會被 `CommandContext` 收掉。被取消而返回的那一次不算錯誤，不走 1 秒重試，也不觸發廣播。
 - **`Kick()` 接上恢復路徑**（codex #1）：`markServerUp`（`:228`）與 session 建立成功之後（`create.go:283` 附近，建立後確認的地方）各呼叫一次 `m.ctl.Kick()`（`m.ctl` 非 nil 時）。
