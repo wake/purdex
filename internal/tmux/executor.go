@@ -14,6 +14,7 @@ import (
 
 	"github.com/wake/purdex/internal/claudeenv"
 	"github.com/wake/purdex/internal/execstat"
+	"github.com/wake/purdex/internal/tmux/control"
 )
 
 var ErrNoSession = errors.New("no such session")
@@ -254,9 +255,61 @@ func (c *observedCmd) noteDetail() {
 	}
 }
 
-type RealExecutor struct{}
+// RealExecutor forks tmux. With a control connection (WithControl) its read-only queries ask that connection first and fork only when it
+// cannot answer (read).
+type RealExecutor struct{ ctl *control.Conn }
 
-func NewRealExecutor() *RealExecutor { return &RealExecutor{} }
+type ExecutorOption func(*RealExecutor)
+
+// WithControl lets the executor's reads go over c.
+func WithControl(c *control.Conn) ExecutorOption { return func(r *RealExecutor) { r.ctl = c } }
+
+func NewRealExecutor(opts ...ExecutorOption) *RealExecutor {
+	r := &RealExecutor{}
+	for _, o := range opts {
+		o(r)
+	}
+	return r
+}
+
+// Control is the connection given to WithControl, nil without one. It is not part of Executor: the session module reaches it by type assertion.
+func (r *RealExecutor) Control() *control.Conn { return r.ctl }
+
+// read is boundedRead(...).Output() that asks the control connection first. A tmux answer over the connection (success or a
+// *control.CommandError, i.e. tmux's own %error) is final and forks nothing; a ctx that ended is returned as is; anything else (not ready,
+// closed, an argument or command the connection refuses) is a fallback to the fork, so a connection that is down costs nothing but the fork.
+func (r *RealExecutor) read(ctx context.Context, detail string, args ...string) ([]byte, error) {
+	if r.ctl != nil {
+		body, err := r.ctl.Run(ctx, args...)
+		var ce *control.CommandError
+		if err == nil || errors.As(err, &ce) {
+			execstat.Event("tmux.ctl." + strings.TrimPrefix(detail, "tmux."))
+			if err != nil {
+				return nil, err
+			}
+			return []byte(body + "\n"), nil
+		}
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		execstat.Event("tmux.ctl.fallback")
+	}
+	return boundedRead(ctx, detail, args...).Output()
+}
+
+// tmuxStderr is what tmux said about a failed read, whichever way it was asked: the stderr of a forked client or the text of a
+// control-mode %error. ok is false for any other error.
+func tmuxStderr(err error) (string, bool) {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return string(ee.Stderr), true
+	}
+	var ce *control.CommandError
+	if errors.As(err, &ce) {
+		return ce.Msg, true
+	}
+	return "", false
+}
 
 // readWaitDelay bounds how long a bounded read waits for the child's pipes
 // after its context ended and the child was killed. A tmux read is a single
