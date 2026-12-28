@@ -393,8 +393,9 @@ func (c *Conn) connectOnce(ctx context.Context) (res connResult) {
 	gen, err := s.run(gctx, []string{"display-message", "-p", "#{pid}:#{start_time}"})
 	var owner string
 	if err == nil {
-		// the session may have been swapped since ensureDedicated: check the marker of the one actually attached
-		owner, err = s.run(gctx, []string{"display-message", "-p", "#{" + ownerOption + "}"})
+		// the session may have been swapped since ensureDedicated: check the marker of the one actually attached.
+		// show-options reads the session scope only; a #{@...} format would also take a pane or window option.
+		owner, err = s.run(gctx, []string{"show-options", "-v", "-q", ownerOption})
 	}
 	cancel()
 	if err != nil {

@@ -793,6 +793,9 @@ func TestConnOwnerRecheckedAfterAttach(t *testing.T) {
 		swapped = true
 		tmuxOut(t, sock, "kill-session", "-t", "=pdx-control")
 		newSession(t, sock, "-s", "pdx-control", "sh", "-c", "exec sleep 600")
+		// a pane-level marker must not pass for the session's own
+		tmuxOut(t, sock, "set-option", "-p", "-t", "=pdx-control:", ownerOption, ownerValue)
+		tmuxOut(t, sock, "set-option", "-w", "-t", "=pdx-control:", ownerOption, ownerValue)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
