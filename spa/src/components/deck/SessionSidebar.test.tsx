@@ -1,0 +1,139 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, cleanup, fireEvent, act } from '@testing-library/react'
+import { SessionSidebar } from './SessionSidebar'
+import { useI18nStore } from '../../stores/useI18nStore'
+import { useLayoutStore } from '../../stores/useLayoutStore'
+import { clearAllPanels, closePanel, openPanel, readPanel } from '../../lib/conversations/panel-memory'
+import { forgetSidebar, readSidebar, openSidebarTab, setSidebarScroll } from '../../lib/conversations/sidebar-memory'
+import type { SidebarTab } from '../../lib/conversations/sidebar-memory'
+import type { SidebarContentProps } from '../../lib/conversations/sidebar-tabs'
+
+const ids = vi.hoisted(() => ({ value: ['prompts', 'search'] as SidebarTab[] }))
+vi.mock('../../lib/conversations/sidebar-tabs', () => ({
+  useSidebarTabIds: () => ids.value,
+  SIDEBAR_CONTENT: {
+    prompts: (p: SidebarContentProps) => <div data-testid="content-prompts" data-narrow={String(p.narrow)}><input data-testid="field" /></div>,
+    search: () => <div data-testid="content-search" />,
+  },
+}))
+
+const P = 'pane-x'
+const B1 = 'h\0s1'
+const B2 = 'h\0s2'
+const el = <div data-testid="chat">chat</div>
+const mount = (width = 1000, binding = B1) => (
+  <SessionSidebar paneKey={P} binding={binding} hostId="h" sessionId="s1" widthOverride={width}>{el}</SessionSidebar>
+)
+const icon = (name: string) => screen.getByRole('button', { name })
+const PROMPTS = useI18nStore.getState().t('sidebar.prompts')
+const rail = () => screen.queryByRole('navigation')
+const aside = () => screen.queryByTestId('session-sidebar-content')
+
+beforeEach(() => {
+  ids.value = ['prompts', 'search']
+  useLayoutStore.setState({ sessionSidebarHidden: false })
+  clearAllPanels(); forgetSidebar(P)
+})
+afterEach(cleanup)
+
+describe('SessionSidebar', () => {
+  it('no tabs, or hidden: no rail and no content, and the chat node is the SAME element as when shown', () => {
+    openSidebarTab(P, B1, 'prompts')
+    const { rerender } = render(mount())
+    const chat = screen.getByTestId('chat')
+    expect(rail()).not.toBeNull()
+    expect(aside()).not.toBeNull()
+    act(() => useLayoutStore.setState({ sessionSidebarHidden: true }))
+    expect(rail()).toBeNull(); expect(aside()).toBeNull()
+    expect(screen.getByTestId('chat')).toBe(chat)
+    act(() => useLayoutStore.setState({ sessionSidebarHidden: false }))
+    ids.value = []
+    rerender(mount())
+    expect(rail()).toBeNull(); expect(aside()).toBeNull()
+    expect(screen.getByTestId('chat')).toBe(chat)
+  })
+
+  it('a click opens a tab (aria-pressed), the same click collapses it, the rail stays', () => {
+    render(mount())
+    expect(aside()).toBeNull()
+    fireEvent.click(icon(PROMPTS))
+    expect(icon(PROMPTS).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('content-prompts')).toBeTruthy()
+    fireEvent.click(icon(PROMPTS))
+    expect(aside()).toBeNull()
+    expect(icon(PROMPTS).getAttribute('aria-pressed')).toBe('false')
+    expect(rail()).not.toBeNull()
+  })
+
+  it('docks at 668 and 667 alike: a sibling of the chat column, no scrim, chat not inert; narrow flips at 668', () => {
+    for (const [w, narrow] of [[668, 'false'], [667, 'true']] as const) {
+      openSidebarTab(P, B1, 'prompts')
+      render(mount(w))
+      const content = aside()!
+      const chatCol = screen.getByTestId('chat').parentElement!
+      expect(content.parentElement).toBe(chatCol.parentElement)
+      expect(chatCol.hasAttribute('inert')).toBe(false)
+      expect(screen.queryByTestId('split-scrim')).toBeNull()
+      expect(screen.getByTestId('content-prompts').dataset.narrow).toBe(narrow)
+      cleanup()
+    }
+  })
+
+  it('while the existing panel is open: no content, no lit icon; closing it brings the same tab back', () => {
+    openSidebarTab(P, B1, 'prompts')
+    render(mount())
+    expect(aside()).not.toBeNull()
+    act(() => openPanel(P, B1, { kind: 'changes' }))
+    expect(aside()).toBeNull()
+    expect(icon(PROMPTS).getAttribute('aria-pressed')).toBe('false')
+    act(() => closePanel(P))
+    expect(screen.getByTestId('content-prompts')).toBeTruthy()
+  })
+
+  it('a rail click with the existing panel open closes it and shows that tab', () => {
+    openSidebarTab(P, B1, 'prompts')
+    render(mount())
+    act(() => openPanel(P, B1, { kind: 'changes' }))
+    fireEvent.click(icon(PROMPTS))
+    expect(readPanel(P)).toBeUndefined()
+    expect(screen.getByTestId('content-prompts')).toBeTruthy()
+    expect(readSidebar(P, B1).tab).toBe('prompts')
+  })
+
+  it('Esc in the content collapses; not from a text field; not when already defaultPrevented', () => {
+    openSidebarTab(P, B1, 'prompts')
+    render(mount())
+    fireEvent.keyDown(screen.getByTestId('field'), { key: 'Escape' })
+    expect(readSidebar(P, B1).tab).toBe('prompts')
+    const stop = (e: KeyboardEvent) => e.preventDefault()
+    const c = screen.getByTestId('content-prompts')
+    c.addEventListener('keydown', stop)
+    fireEvent.keyDown(c, { key: 'Escape' })
+    c.removeEventListener('keydown', stop)
+    expect(readSidebar(P, B1).tab).toBe('prompts')
+    fireEvent.keyDown(c, { key: 'Escape' })
+    expect(readSidebar(P, B1).tab).toBeNull()
+  })
+
+  it('a new binding keeps the tab and zeroes the scroll', () => {
+    openSidebarTab(P, B1, 'prompts')
+    const { rerender } = render(mount())
+    setSidebarScroll(P, 'prompts', 90)
+    rerender(mount(1000, B2))
+    expect(readSidebar(P, B2).tab).toBe('prompts')
+    expect(readSidebar(P, B2).scroll).toEqual({})
+    expect(screen.getByTestId('session-sidebar-scroll').scrollTop).toBe(0)
+  })
+
+  it('unmount and mount again: the tab and the scroll are back', () => {
+    render(mount())
+    fireEvent.click(icon(PROMPTS))
+    const box = screen.getByTestId('session-sidebar-scroll')
+    box.scrollTop = 120
+    fireEvent.scroll(box)
+    cleanup()
+    render(mount())
+    expect(screen.getByTestId('content-prompts')).toBeTruthy()
+    expect(screen.getByTestId('session-sidebar-scroll').scrollTop).toBe(120)
+  })
+})

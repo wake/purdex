@@ -15,7 +15,7 @@ function focusables(root: HTMLElement): HTMLElement[] {
 const validWidth = (w: number | null | undefined): number | null => (typeof w === 'number' && Number.isFinite(w) && w > 0 ? w : null)
 
 /** The container's width: read synchronously when the element attaches (so the FIRST paint is already right), then followed by a ResizeObserver. */
-function useWidth(override?: number): [number | null, (el: HTMLDivElement | null) => void, React.RefObject<HTMLDivElement | null>] {
+export function useWidth(override?: number): [number | null, (el: HTMLDivElement | null) => void, React.RefObject<HTMLDivElement | null>] {
   const [w, setW] = useState<number | null>(null)
   const node = useRef<HTMLDivElement | null>(null)
   const attach = useCallback((el: HTMLDivElement | null) => {
