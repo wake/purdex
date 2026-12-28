@@ -102,6 +102,11 @@ func buildLine(args []string) (string, error) {
 	if (args[0] == "display-message" || args[0] == "display") && !slices.Contains(args[1:], "-p") {
 		return "", ErrNotAllowed // without -p the output goes to a client, not the reply
 	}
+	return quoteArgs(args)
+}
+
+// quoteArgs single-quotes every argument; an argument with a newline is refused.
+func quoteArgs(args []string) (string, error) {
 	q := make([]string, len(args))
 	for i, a := range args {
 		if strings.Contains(a, "\n") {
@@ -110,4 +115,13 @@ func buildLine(args []string) (string, error) {
 		q[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
 	}
 	return strings.Join(q, " "), nil
+}
+
+// buildSubscribe is the only way refresh-client reaches the wire, and it can only make `-B name::format`
+// (never -C, which would resize windows). It is deliberately not part of readAllowed.
+func buildSubscribe(name, format string) (string, error) {
+	if name == "" || strings.Contains(name, ":") {
+		return "", ErrUnsafeArg
+	}
+	return quoteArgs([]string{"refresh-client", "-B", name + "::" + format})
 }

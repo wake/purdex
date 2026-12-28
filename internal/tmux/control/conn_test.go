@@ -199,13 +199,9 @@ func TestConnForgedPathReconnects(t *testing.T) {
 	waitReady(t, c, 3*time.Second)
 }
 
-// Records which session a plain `tmux attach` (no -t) picks while the control client is attached.
-func TestConnPlainAttachWithControlClient(t *testing.T) {
-	sock := newSock(t)
-	newSession(t, sock, "-s", "X")
-	newSession(t, sock, "-s", "Y")
-	c, _ := startConn(t, sock)
-	waitReady(t, c, 2*time.Second)
+// plainAttachLands runs a plain `tmux attach` (no -t) on a pty, reports which session it landed on, then stops it.
+func plainAttachLands(t *testing.T, sock string) string {
+	t.Helper()
 	scr := exec.Command("script", "-q", "/dev/null", "tmux", "-L", sock, "attach")
 	scr.Env = append(os.Environ(), "TERM=xterm-256color") // the job runner may not set one
 	in, err := scr.StdinPipe()
@@ -215,20 +211,36 @@ func TestConnPlainAttachWithControlClient(t *testing.T) {
 	if err := scr.Start(); err != nil {
 		t.Skipf("script: %v", err)
 	}
-	t.Cleanup(func() { in.Close(); scr.Process.Kill(); scr.Wait() })
-	var got string
-	waitFor(t, 3*time.Second, "plain client", func() bool {
+	plain := func() (string, bool) {
 		for _, l := range strings.Split(tmuxOut(t, sock, "list-clients", "-F", "#{client_control_mode} #{client_session}"), "\n") {
 			if s, ok := strings.CutPrefix(l, "0 "); ok {
-				got = s
-				return true
+				return s, true
 			}
 		}
-		return false
-	})
-	t.Logf("control client on %q; plain attach (no -t) landed on %q", tmuxOut(t, sock, "list-clients", "-F", "#{client_control_mode} #{client_session}"), got)
-	if got != "X" && got != "Y" {
-		t.Fatalf("plain client on %q", got)
+		return "", false
+	}
+	var got string
+	waitFor(t, 3*time.Second, "plain client", func() bool { var ok bool; got, ok = plain(); return ok })
+	in.Close()
+	scr.Process.Kill()
+	scr.Wait()
+	waitFor(t, 3*time.Second, "plain client gone", func() bool { _, ok := plain(); return !ok })
+	return got
+}
+
+// tmux 3.6a behaviour, written into spec 2.3: a bare attach lands on the most recent session (Y) when there is no
+// control client, but on X once a control client sits on Y. If these values change, update the spec.
+func TestConnPlainAttachWithAndWithoutControlClient(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock, "-s", "X")
+	newSession(t, sock, "-s", "Y")
+	if got := plainAttachLands(t, sock); got != "Y" {
+		t.Fatalf("without a control client: landed on %q, want Y", got)
+	}
+	c, _ := startConn(t, sock)
+	waitReady(t, c, 2*time.Second)
+	if got := plainAttachLands(t, sock); got != "X" {
+		t.Fatalf("with a control client: landed on %q, want X", got)
 	}
 }
 
@@ -323,4 +335,255 @@ func TestConnStartOnlyOnce(t *testing.T) {
 	if _, err := c.Run(context.Background(), "display-message", "-p", "x"); err != nil {
 		t.Fatalf("Run = %v", err)
 	}
+}
+
+// No server: `tmux -V` is forked once per Conn, and attach attempts are spaced by idleWait (30s in production).
+func TestConnNoServerProbesOnceAndBacksOff(t *testing.T) {
+	sock := newSock(t)
+	real, _ := exec.LookPath("tmux")
+	logf := filepath.Join(t.TempDir(), "calls")
+	wrap := filepath.Join(t.TempDir(), "tmux")
+	script := "#!/bin/sh\necho \"$@\" >> " + logf + "\nexec " + real + " \"$@\"\n"
+	if err := os.WriteFile(wrap, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := New(Options{Bin: wrap, Socket: sock})
+	c.idleWait = 250 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	c.Start(ctx)
+	t.Cleanup(cancel)
+	time.Sleep(1300 * time.Millisecond)
+	data, _ := os.ReadFile(logf)
+	calls := strings.Split(strings.TrimSpace(string(data)), "\n")
+	var vers, attaches int
+	for _, l := range calls {
+		switch {
+		case strings.HasSuffix(l, " -V"):
+			vers++
+		case strings.Contains(l, " attach "):
+			attaches++
+		}
+	}
+	// 1.3s / 250ms: at most 6 attempts if spaced by idleWait; at least 3 proves it kept retrying.
+	if vers != 1 || attaches < 3 || attaches > 6 {
+		t.Fatalf("tmux -V x%d, attach x%d; calls:\n%s", vers, attaches, data)
+	}
+	newSession(t, sock)
+	c.Kick()
+	waitReady(t, c, 2*time.Second)
+}
+
+const topoFormat = `#{S:#{session_id}=#{session_attached}[#{W:#{window_id}(#{P:#{pane_id}})}]}`
+
+// waitTopo reads until a "topo" subscription-changed reports wantPanes panes.
+func waitTopo(t *testing.T, ch <-chan Notification, wantPanes int) {
+	t.Helper()
+	end := time.After(2 * time.Second)
+	for {
+		select {
+		case n, ok := <-ch:
+			if ok && n.Name == "subscription-changed" && len(n.Args) > 0 && n.Args[0] == "topo" && strings.Count(n.Value, "%") == wantPanes {
+				return
+			}
+		case <-end:
+			t.Fatalf("no topo change with %d panes within 2s", wantPanes)
+		}
+	}
+}
+
+func panes(t *testing.T, sock string) int {
+	return len(strings.Fields(tmuxOut(t, sock, "list-panes", "-a", "-F", "#{pane_id}")))
+}
+
+func TestConnSubscriptionSurvivesReconnect(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock, "-s", "a")
+	newSession(t, sock, "-s", "b")
+	c := New(Options{Socket: sock})
+	c.Subscribe("topo", topoFormat)
+	ch, cancelN := c.Notifications()
+	defer cancelN()
+	ctx, cancel := context.WithCancel(context.Background())
+	c.Start(ctx)
+	t.Cleanup(cancel)
+	waitReady(t, c, 2*time.Second)
+	tmuxOut(t, sock, "split-window", "-d", "-t", "a")
+	waitTopo(t, ch, 3)
+
+	tmuxOut(t, sock, "kill-server")
+	waitFor(t, time.Second, "Down", func() bool { return c.State() == Down })
+	newSession(t, sock, "-s", "a")
+	c.Kick()
+	waitReady(t, c, 2*time.Second)
+	tmuxOut(t, sock, "split-window", "-d", "-t", "a")
+	waitTopo(t, ch, 2)
+}
+
+func TestConnNotificationsReplayState(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock)
+	c := New(Options{Socket: sock})
+	if n := <-firstOf(c); n.Name != "down" {
+		t.Fatalf("before start: %q, want down", n.Name)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c.Start(ctx)
+	t.Cleanup(cancel)
+	waitReady(t, c, 2*time.Second)
+	if n := <-firstOf(c); n.Name != "ready" {
+		t.Fatalf("when ready: %q, want ready", n.Name)
+	}
+}
+
+// firstOf returns the first notification a fresh subscriber sees, or "" after 1s.
+func firstOf(c *Conn) <-chan Notification {
+	ch, _ := c.Notifications()
+	out := make(chan Notification, 1)
+	go func() {
+		select {
+		case n := <-ch:
+			out <- n
+		case <-time.After(time.Second):
+			out <- Notification{}
+		}
+	}()
+	return out
+}
+
+func recv(t *testing.T, ch <-chan Notification) Notification {
+	t.Helper()
+	select {
+	case n := <-ch:
+		return n
+	case <-time.After(2 * time.Second):
+		t.Fatal("no notification within 2s")
+		return Notification{}
+	}
+}
+
+func TestNotificationFanOutIsolatesSlowSubscriber(t *testing.T) {
+	c := New(Options{})
+	slow, cancelSlow := c.Notifications()
+	fast, cancelFast := c.Notifications()
+	defer cancelFast()
+	recv(t, fast) // initial "down"
+	for i := 0; i < 100; i++ {
+		c.emit(Notification{Name: "sessions-changed"})
+		if n := recv(t, fast); n.Name != "sessions-changed" {
+			t.Fatalf("fast subscriber got %q at %d", n.Name, i)
+		}
+	}
+	for i := 0; i < 64; i++ { // the slow one drains what fit
+		recv(t, slow)
+	}
+	c.emit(Notification{Name: "sessions-changed"})
+	if n := recv(t, slow); n.Name != "ready" {
+		t.Fatalf("after loss the slow subscriber got %q, want ready", n.Name)
+	}
+	cancelSlow()
+	cancelSlow() // idempotent
+	if _, ok := <-slow; ok {
+		t.Fatal("channel still open after cancel")
+	}
+	c.emit(Notification{Name: "sessions-changed"}) // must not panic on the closed channel
+}
+
+// Cancelling Start's ctx while subscriptions are being sent must not wait out Timeout, nor wait on a stalled server.
+func TestConnCancelDuringSubscribeSend(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock)
+	spid, err := strconv.Atoi(tmuxOut(t, sock, "display-message", "-p", "#{pid}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(spid, syscall.SIGCONT) }) // runs before newSock's kill-server
+	c := New(Options{Socket: sock, Timeout: 10 * time.Second})
+	c.Subscribe("a", "#{session_name}")
+	reached := make(chan struct{})
+	c.beforeSub = func() {
+		syscall.Kill(spid, syscall.SIGSTOP) // this test's private server: the subscription goes unanswered
+		close(reached)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	c.Start(ctx)
+	select {
+	case <-reached:
+	case <-time.After(3 * time.Second):
+		t.Fatal("never reached the subscription step")
+	}
+	time.Sleep(100 * time.Millisecond) // let the subscription write go out unanswered
+	cancel()
+	waitFor(t, 3*time.Second, "ErrClosed", func() bool {
+		_, err := c.Run(context.Background(), "display-message", "-p", "x")
+		return errors.Is(err, ErrClosed) && c.State() == Down
+	})
+}
+
+// A server that stops answering after Ready is declared wedged and the connection torn down, even though the
+// stalled server keeps the client's pipes open.
+func TestConnStalledServerGoesDown(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock)
+	c := New(Options{Socket: sock, Timeout: time.Second})
+	ctx, cancel := context.WithCancel(context.Background())
+	c.Start(ctx)
+	t.Cleanup(cancel)
+	waitReady(t, c, 2*time.Second)
+	ch, cancelN := c.Notifications()
+	defer cancelN()
+	spid, err := strconv.Atoi(tmuxOut(t, sock, "display-message", "-p", "#{pid}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(spid, syscall.SIGCONT) })
+	syscall.Kill(spid, syscall.SIGSTOP) // this test's private server
+	go c.Run(context.Background(), "display-message", "-p", "x")
+	deadline := time.After(3 * time.Second) // Timeout + 2s
+	for {
+		select {
+		case n := <-ch:
+			if n.Name == "down" {
+				if c.State() == Ready {
+					t.Fatal("down delivered while State is still Ready")
+				}
+				return
+			}
+		case <-deadline:
+			t.Fatalf("no down within Timeout+2s; State = %v", c.State())
+		}
+	}
+}
+
+// tmux 3.6a never answers `refresh-client -B` with %error (tried a::#{, a::#{s/a:x}, a:%99:x, a:bogus:x, a), so these
+// defensive paths are tested against a fake session instead of a real server.
+func TestSendSubRefusedIsAnError(t *testing.T) {
+	x := newH(t)
+	c := New(Options{})
+	before := eventCount("tmux.control.subscribe_refused")
+	done := make(chan error, 1)
+	go func() { done <- c.sendSub(context.Background(), x.s, "refresh-client -B a::x") }()
+	_, n := x.next(t)
+	x.reply(10, n, "error", "bad subscription")
+	var ce *CommandError
+	select {
+	case err := <-done:
+		if !errors.As(err, &ce) {
+			t.Fatalf("sendSub = %v, want *CommandError", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("sendSub did not return")
+	}
+	if got := eventCount("tmux.control.subscribe_refused"); got != before+1 {
+		t.Fatalf("subscribe_refused events = %d, want %d", got, before+1)
+	}
+}
+
+func TestLateSubscribeRefusedClosesSession(t *testing.T) {
+	x := newH(t)
+	c := New(Options{})
+	go c.lateSubscribe(x.s, "refresh-client -B a::x")
+	_, n := x.next(t)
+	x.reply(10, n, "error", "bad subscription")
+	waitFor(t, 3*time.Second, "session closed", func() bool { return x.closeCount() == 1 })
 }

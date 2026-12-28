@@ -112,7 +112,14 @@ refresh-client -B 'topo::#{S:#{session_id}=#{session_attached}[#{W:#{window_id}(
 
 兩種做法都會讓 control client 被算進 `#{session_attached}`，也會觸發使用者的 `client-attached` hook，這是實測結果。不過 repo 的非測試程式裡沒有任何地方讀 `session_attached`、`list-clients`、`client-attached`（用 `rg` 查過），所以 Purdex 自己不受影響。**建議 (b)**，見決定 1。
 
-**使用者不帶 `-t` 的 `tmux attach` 接到哪**（D1b-1 補查，tmux 3.6a，`conn_test.go` 測試 9）：依序建 session X、Y，兩者都沒被 attach 過；control client（不帶 `-t`）接上後在 **Y**，接著一般 client（用 `script` 開 pty）不帶 `-t` attach，接到的是 **X**。`list-clients -F '#{client_session}'` 的結果是 control client 在 Y、一般 client 在 X，連跑三次都相同。也就是說，control client 不會把使用者「不帶 `-t` 的 attach」導到它所在的那個 session；使用者看到的差異只是自己沒接的那個 session 在 `tmux ls` 多了 `(attached)`（上表已列）。測試只記錄行為、斷言接到的是 X 或 Y 其中之一，不為它改設計。
+**使用者不帶 `-t` 的 `tmux attach` 接到哪**（D1b 補查，tmux 3.6a，`conn_test.go` 測試 9 與對照組）：依序建 session X、Y，兩者都沒被 attach 過，一般 client 用 `script` 開 pty、不帶 `-t` attach，用 `list-clients -F '#{client_session}'` 看接到哪。各連跑三次，結果都相同：
+
+| 情況 | 一般 client 接到 |
+|---|---|
+| 沒有 control client（現在的行為） | **Y**（最近建立的那個） |
+| control client 已經接在 Y（它不帶 `-t`，也接到 Y） | **X** |
+
+tmux 的 attach 不帶 `-t` 時優先挑沒有人接的 session，control client 佔了 Y，一般 client 就改接 X。**所以這是使用者看得到的行為改變**：開了 control 連線之後，使用者不帶 `-t` 的 `tmux attach` 會接到和以前不同的 session；另外被 control client 接著的 session 在 `tmux ls` 會顯示 `(attached)`（上表已列）。測試只記錄行為，不為它改設計。**lead 決定接受這個改變、已告知使用者**（12-28）：App 的終端機分頁本來就各自 attach 在 session 上，使用者不帶 `-t` 的 attach 挑到哪本來就受這些 client 影響；另開專用 session 反而要在 `tmux ls` 與清單裡過濾，沒有 server 時還得決定要不要替使用者起一個。使用者反對的話，在 D2a 接上正式碼之前改。
 
 ### 2.4 window 尺寸
 
@@ -155,7 +162,7 @@ refresh-client -B 'topo::#{S:#{session_id}=#{session_attached}[#{W:#{window_id}(
 
 - `kill-server`：control client 先收到幾個 `%sessions-changed`，接著 `%exit`，然後 stdout EOF，行程結束碼 0。三步都在同一刻發生，daemon 可以**立即**知道。
 - server 被 kill -9 之類的情況沒有測，推論是 pipe 直接 EOF，一樣能立即知道。D1b 要用真 tmux 測。
-- 重連：EOF 之後先查一次 server。還活著（例如被 `detach-client` 踢掉）就馬上重連，退避依序是 0、250 ms、1 s、上限 5 s；沒有 server 或沒有 session，就等 watcher 現有的 5 秒探測（`tickTmuxDown`／`markServerUp`）喚醒。
+- 重連：EOF 之後先查一次 server。還活著（例如被 `detach-client` 踢掉）就馬上重連，退避依序是 0、250 ms、1 s、上限 5 s；沒有 server 或沒有 session，就等 `Kick`（watcher 的 `markServerUp`、session 建立成功）或 30 秒後再試（§4.2）。
 - 重連期間的查詢直接退回 fork，不等待（§4.4）。
 
 ### 2.7 命令通道的行為
@@ -379,7 +386,7 @@ type Notification struct {
 
 ### 4.2 連線的生命週期
 
-1. **連線前**：每次嘗試連線都 fork 一次 `tmux -V` 查版本（tag `tmux.control`，只在重連時發生）。版本 < 3.2 就停在 Down，不再嘗試。
+1. **連線前**：`tmux -V` 查版本（tag `tmux.control`）。**每個 `Conn` 只在第一次成功時查一次並記住**，之後的重連不再 fork；查失敗（例如找不到執行檔）下次嘗試再查。版本 < 3.2 或解析不出就停在 Down，不再嘗試。沒有 server 的主機上，每 30 秒只多一個 attach fork，每小時最多 120 個（lead 12-28：原本每 5 秒兩個 fork，每小時約 1,440 個）。
 2. **連線**：`tmux -u -C attach -f <旗標>`，**不帶 `-t`**，讓 tmux 接最近用過的 session，免得多一次 `list-sessions` fork。
    - **環境**：子行程的環境拿掉 `TMUX` 與 `TMUX_PANE`，**不加 `-S`**。理由是 daemon 啟動時，`tmuxenv.Prepare`（`internal/tmuxenv/tmuxenv.go:107-113`，呼叫在 `cmd/pdx/main.go:194` 附近）就已經清掉這兩個變數，而且是刻意的：`main.go` 的註解寫「must not inherit the socket of whatever pane it was started from」。所以現有的 fork 一律走預設 socket（受 `TMUX_TMPDIR` 影響），control 子行程也要走同一個。從 `$TMUX` 取 socket 加 `-S`，反而會連到和 fork 不同的 server。`Conn` 自己再濾一次，當作第二道保險：`Start` 早於 `Prepare`，或者測試直接 new 一個 `Conn` 時，也不會被帶走。
    - `Start` 必須在 `tmuxenv.Prepare` 與 `locale.EnsureUTF8` 之後呼叫，跟其他 tmux exec 的限制相同。
@@ -387,7 +394,8 @@ type Notification struct {
 3. **Ready 之前**：讀到起始區塊（旗標 0）結束，再送 `display -p '#{pid}:#{start_time}'` 記下世代，然後重送所有訂閱。都完成才進入 Ready，並對所有訂閱者送一個 `ready`。
 4. **斷線**：EOF、`%exit`、或某個命令超過 `Timeout`，就收掉子行程（只 kill 自己的 pid）。
    - 所有等待中的 `Run` 回 `ErrClosed`，狀態變成 Down。
-   - server 還在就依 0／250 ms／1 s／5 s 退避重連。`no sessions`／沒有 server 時，等 `Kick` 或 5 s 後再試。
+   - 這條連線到過 Ready（例如被 `detach-client` 踢掉），就依 0／250 ms／1 s／5 s 退避重連；Ready 維持 5 秒以上才把退避歸零。
+   - 沒到過 Ready（沒有 server、`no sessions`、attach 失敗）：只等 `Kick` 或 **30 秒**（和對帳 ticker 同間隔）後再試。不完全靠 `Kick`：D2a 接上 `Conn` 時，`Kick` 要到 D2b 才接到 `markServerUp`，中間 daemon 先起、server 後起的情況會永遠連不上（lead 12-28）。
 5. **世代改變**：重連後世代和上次不同（server 換了），一樣送 `ready`，讓上層把 hook 安裝等狀態重新對一次。
 6. **結束**：`ctx` 結束時關掉 stdin，等子行程退出，最多等 1 秒，超過就 kill。
 

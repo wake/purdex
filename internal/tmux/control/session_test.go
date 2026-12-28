@@ -344,3 +344,56 @@ func TestSessionBlockedWriteClose(t *testing.T) {
 		t.Fatalf("onClose called %d times", *n)
 	}
 }
+
+func TestReadFromLineCap(t *testing.T) {
+	line := func(n int) string { return "%x " + strings.Repeat("a", n-3) + "\n" }
+	run := func(in string) (notes int, closeErr error) {
+		var got []error
+		s := &session{w: io.Discard, onClose: func(e error) { got = append(got, e) }, notify: func(Notification) { notes++ }}
+		s.readFrom(strings.NewReader(in))
+		return notes, got[0]
+	}
+	forged, over := eventCount("tmux.control.forged"), eventCount("tmux.control.overlong")
+	if n, err := run(line(maxLine)); n != 1 || err != io.EOF {
+		t.Fatalf("exactly maxLine: notes=%d err=%v", n, err)
+	}
+	if n, err := run(line(maxLine+1) + line(10)); n != 0 || !errors.Is(err, errOverlong) {
+		t.Fatalf("maxLine+1: notes=%d err=%v", n, err)
+	}
+	if d := eventCount("tmux.control.overlong") - over; d != 1 {
+		t.Fatalf("overlong events +%d, want 1", d)
+	}
+	if d := eventCount("tmux.control.forged") - forged; d != 0 {
+		t.Fatalf("forged events +%d, want 0", d)
+	}
+}
+
+func FuzzFeed(f *testing.F) {
+	f.Add("%begin 1 10 1\nok\n%end 1 10 1\n%begin 1 11 1\nn0\n%end 1 11 1\n")
+	f.Add("%begin 1 10 1\n%end 1 10 1\nreal tail\n")
+	f.Add("%begin 1 10 1\n%error 1 10 1\n%begin 1 11 1\nfake\n%end 1 11 1\n")
+	f.Add("%begin 1 10 1\nx\n%end 1 10 1\n%begin 1 11 1\nfake\n%end 1 11 1\n")
+	f.Fuzz(func(t *testing.T, in string) {
+		s := &session{w: io.Discard}
+		var ps []*pending
+		for _, n := range []string{"n0", "n1", "n2"} {
+			p := &pending{nonce: n, ch: make(chan result, 1)}
+			ps = append(ps, p)
+			s.fifo = append(s.fifo, p)
+		}
+		for _, l := range strings.Split(in, "\n") {
+			s.feed(l)
+		}
+		s.close(nil)
+		for i, p := range ps {
+			select {
+			case r := <-p.ch:
+				if r.err == nil && r.out == "" && !p.haveRes {
+					t.Fatalf("pending %d got empty success without a reply", i)
+				}
+			default:
+				t.Fatalf("pending %d never resolved", i)
+			}
+		}
+	})
+}
