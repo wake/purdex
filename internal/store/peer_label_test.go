@@ -82,3 +82,38 @@ func TestPeerLabels_RevSurvivesReopen(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), row.Rev)
 }
+
+func TestPeerLabels_ClaimIfAbsent(t *testing.T) {
+	ms, err := OpenMeta(":memory:")
+	require.NoError(t, err)
+	defer ms.Close()
+	ls := ms.PeerLabels()
+	t0, t1 := time.UnixMilli(1000), time.UnixMilli(2000)
+
+	got, ok, err := ls.ClaimIfAbsent("sid-a", "first", t0)
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, "first", got.Label)
+	assert.Equal(t, int64(1), got.Rev)
+
+	// A held name stays: label, rev and set_at are untouched, and the sequence did not move.
+	_, ok, err = ls.ClaimIfAbsent("sid-a", "second", t1)
+	require.NoError(t, err)
+	assert.False(t, ok)
+	rows, _ := ls.Snapshot()
+	require.Len(t, rows, 1)
+	assert.Equal(t, PeerLabel{SessionID: "sid-a", Label: "first", Rev: 1, SetAt: t0}, rows[0])
+	next, err := ls.Claim("sid-b", "x", t1)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), next.Rev, "the refused claim did not advance the sequence")
+
+	// A released name was a name once: the row is still there, so nothing is set.
+	_, _, err = ls.Release("sid-b", t1)
+	require.NoError(t, err)
+	_, ok, err = ls.ClaimIfAbsent("sid-b", "again", t1)
+	require.NoError(t, err)
+	assert.False(t, ok)
+	rows, _ = ls.Snapshot()
+	require.Len(t, rows, 2)
+	assert.Equal(t, "", rows[1].Label)
+}

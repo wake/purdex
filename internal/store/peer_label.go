@@ -82,6 +82,35 @@ func (s *PeerLabelStore) Claim(sessionID, label string, now time.Time) (PeerLabe
 	return PeerLabel{SessionID: sessionID, Label: label, Rev: rev, SetAt: now}, nil
 }
 
+// ClaimIfAbsent is Claim for a session that has no peer_labels row yet (a released
+// name still has its row, so it is not "absent"). ok is false and nothing changes,
+// the revision included, when a row exists.
+func (s *PeerLabelStore) ClaimIfAbsent(sessionID, label string, now time.Time) (PeerLabel, bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return PeerLabel{}, false, err
+	}
+	defer tx.Rollback()
+	rev, err := nextRev(tx) // first, like Claim: takes the write lock at once; the rollback below undoes it
+	if err != nil {
+		return PeerLabel{}, false, err
+	}
+	res, err := tx.Exec(`
+		INSERT INTO peer_labels (session_id, label, rev, set_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT(session_id) DO NOTHING
+	`, sessionID, label, rev, now.UnixMilli())
+	if err != nil {
+		return PeerLabel{}, false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return PeerLabel{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return PeerLabel{}, false, err
+	}
+	return PeerLabel{SessionID: sessionID, Label: label, Rev: rev, SetAt: now}, true, nil
+}
+
 // Release clears sessionID's label (row kept, rev bumped). ok is false
 // when no row existed; nothing is written then.
 //

@@ -53,7 +53,7 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
    - 所以重送時：agent 已經在跑，直接回它的 session id；上一次打的字還在啟動中，只等不打；上一次根本沒打成，或 `claude` 起來又退出了，再打一次。和人按 App 的啟動鈕是同一套規則。
    - daemon 在打字後、`SessionStart` 前重啟時 claim 會不見；那段時間的重送由「pane 不在 shell 提示字元就不打」擋住。
 4. **等對話出現**：等這個 session 的 root `SessionStart`，最多 60 秒，取得對話的 session id。
-5. **標題**：有 `title` 就用 spawn 那個呼叫設上去（`titleSet.Claim`，`internal/module/team/spawn_register.go:261`）。設不上只記 log，不讓整個請求失敗。重送時會再設一次（同一個 `id` 的 `title` 一定相同）：對話在這之間被改過名字的話，重送會把它設回來。
+5. **標題**：有 `title` 就用 spawn 那個呼叫設上去（`titleSet.Claim`，`internal/module/team/spawn_register.go:261`）。設不上只記 log，不讓整個請求失敗。只有建立 tmux session 的那一次請求直接設；之後同 `id` 的重送只在那段對話從來沒有過名字（`peer_labels` 沒有它的列；名字被清掉的列還在，算有過）時才設（`PeerLabelStore.ClaimIfAbsent`），所以使用者改過的名字不會被設回來；第一次請求逾時沒走到這一步時，重送會補設。已知而且接受的邊角：`resume` 一段本來就有名字的對話、而第一次請求沒走到設標題，重送不會改它的名字。
 6. 回 200。
 
 錯誤：
@@ -179,7 +179,7 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 
 每張 ≤ 800 行或 ≤ 20 檔。
 
-- P1：每一種 400；`fresh`／`continue`／`resume` 各自打出來的那一行（逐字比對，含引號）；同 `id` 重送不建第二個 session；agent 在跑或 claim 還在時不再打字，pane 回到 shell 且 claim 過期時再打一次；同 `id` 不同參數 409；60 秒逾時留著 session；建到一半失敗會清掉、清不掉會說；標題設上去；裝置權杖 403。
+- P1：每一種 400；`fresh`／`continue`／`resume` 各自打出來的那一行（逐字比對，含引號）；同 `id` 重送不建第二個 session；agent 在跑或 claim 還在時不再打字，pane 回到 shell 且 claim 過期時再打一次；同 `id` 不同參數 409；60 秒逾時留著 session；建到一半失敗會清掉、清不掉會說；標題設上去、重送不蓋已有的名字（對話從來沒有名字時才補設）；裝置權杖 403。
 - P2：四個發送點各一個「成功 → 一則、欄位正確」；「resume 之前失敗 → 不發」；「resume 成功而 worker 退場失敗 → 仍發一則」；並行發送依 `seq` 順序送達；`nex-worker-exited` 照舊。
 - P3：見 §6；另加 §4 的確認：不是 team 成員的 session，mod 開的提問卡開得出來、`decide` 答得了。
 - P4：帶 `resume_session_id` 而對話開在終端機 → 409 且沒有轉給 Nexen；有活著的 worker → 409 帶 `execution_id`；沒人持有 → 原樣轉給 Nexen（請求內容逐位元組相同、`Content-Length` 不變）；不帶 `resume_session_id` → 不檢查；檢查本身失敗 → 503 `owner_check_failed`、不轉；第一個 JSON 值解不開、沒有 `resume_session_id`、id 不是 UUID、或 body 超過 Nexen 的上限 → 不檢查、原樣轉給 Nexen，讓它回自己的錯；物件後面有多餘的字、或值讀完後讀取出錯，而對話被持有 → 409（Nexen 會照建，所以要擋）；大寫的 id → 照樣查得到；切換鎖被別人握著 → 409 `transfer_in_progress`、不轉；轉給 Nexen 期間鎖握著、結束後放開；經路由表打進來的請求真的先過檢查（拿掉路由那一行要紅）；名額滿時大請求或長度未知的請求在拿到名額前不讀 body、等待中取消就結束、小請求不等、宣告超限的請求不讀也不等、結束後名額放回。
