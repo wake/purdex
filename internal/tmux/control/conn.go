@@ -40,9 +40,10 @@ type Conn struct {
 	opts Options
 	kick chan struct{}
 
-	idleWait time.Duration // wait after an attempt that never reached Ready; tests shorten it
-	verKnown bool          // supervisor goroutine only
-	noDetach bool
+	idleWait  time.Duration // wait after an attempt that never reached Ready; tests shorten it
+	verKnown  bool          // supervisor goroutine only
+	noDetach  bool
+	beforeSub func() // test seam: runs after the generation read, before subscriptions are sent
 
 	mu      sync.Mutex
 	subs    map[*subscriber]struct{}
@@ -152,12 +153,13 @@ func (c *Conn) Subscribe(name, format string) {
 	s, ready := c.sess, c.state == Ready
 	c.mu.Unlock()
 	if ready {
-		go c.sendSub(s, line)
+		// Background on purpose: Start's ctx is not available here; a closing connection fails this with ErrClosed at once.
+		go c.sendSub(context.Background(), s, line)
 	}
 }
 
-func (c *Conn) sendSub(s *session, line string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), c.opts.Timeout)
+func (c *Conn) sendSub(ctx context.Context, s *session, line string) error {
+	ctx, cancel := context.WithTimeout(ctx, c.opts.Timeout)
 	defer cancel()
 	_, err := s.runLine(ctx, line)
 	var ce *CommandError
@@ -367,6 +369,9 @@ func (c *Conn) connectOnce(ctx context.Context) (res connResult) {
 	if err != nil {
 		return
 	}
+	if c.beforeSub != nil {
+		c.beforeSub()
+	}
 	// Send every subscription, then flip to Ready in the same critical section that finds nothing left to send.
 	for sent := 0; ; {
 		c.mu.Lock()
@@ -380,7 +385,7 @@ func (c *Conn) connectOnce(ctx context.Context) (res connResult) {
 		c.mu.Unlock()
 		for _, w := range todo {
 			line, _ := buildSubscribe(w.name, w.format) // validated by Subscribe
-			if err := c.sendSub(s, line); err != nil {
+			if err := c.sendSub(ctx, s, line); err != nil {
 				return
 			}
 		}

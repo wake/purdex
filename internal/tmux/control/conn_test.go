@@ -487,3 +487,38 @@ func TestNotificationFanOutIsolatesSlowSubscriber(t *testing.T) {
 	}
 	c.emit(Notification{Name: "sessions-changed"}) // must not panic on the closed channel
 }
+
+// Cancelling Start's ctx while subscriptions are being sent must not wait out Timeout: the child is shut down at
+// once. (A stalled server keeps the pipes open, so the observable is the client process dying, not Run's ErrClosed.)
+func TestConnCancelDuringSubscribeSend(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock)
+	spid, err := strconv.Atoi(tmuxOut(t, sock, "display-message", "-p", "#{pid}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(spid, syscall.SIGCONT) }) // runs before newSock's kill-server
+	c := New(Options{Socket: sock, Timeout: 10 * time.Second})
+	c.Subscribe("a", "#{session_name}")
+	clientPID := make(chan string, 1)
+	c.beforeSub = func() {
+		clientPID <- strings.TrimSpace(tmuxOut(t, sock, "list-clients", "-F", "#{client_pid}"))
+		syscall.Kill(spid, syscall.SIGSTOP) // this test's private server: the subscription goes unanswered
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	c.Start(ctx)
+	var cpid string
+	select {
+	case cpid = <-clientPID:
+	case <-time.After(3 * time.Second):
+		t.Fatal("never reached the subscription step")
+	}
+	time.Sleep(100 * time.Millisecond) // let the subscription write go out unanswered
+	cancel()
+	waitFor(t, 3*time.Second, "client process killed", func() bool {
+		out, _ := exec.Command("ps", "-o", "stat=", "-p", cpid).Output()
+		st := strings.TrimSpace(string(out))
+		return st == "" || strings.HasPrefix(st, "Z")
+	})
+}
