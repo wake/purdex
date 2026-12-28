@@ -247,6 +247,7 @@ func TestRealExecutorShowWindowOptionUsesWindowShowOptions(t *testing.T) {
 	dir := t.TempDir()
 	script := filepath.Join(dir, "tmux")
 	if err := os.WriteFile(script, []byte(`#!/bin/sh
+[ "$1" = -u ] && shift
 if [ "$1" != "show-options" ] || [ "$2" != "-w" ] || [ "$3" != "-g" ] || [ "$4" != "-q" ] || [ "$5" != "-v" ] || [ "$6" != "allow-set-title" ] || [ -n "$7" ]; then
   printf 'unexpected args: %s\n' "$*" >&2
   exit 2
@@ -273,6 +274,7 @@ func TestRealExecutorShowGlobalOptionUsesServerShowOptions(t *testing.T) {
 	dir := t.TempDir()
 	script := filepath.Join(dir, "tmux")
 	if err := os.WriteFile(script, []byte(`#!/bin/sh
+[ "$1" = -u ] && shift
 if [ "$1" != "show-options" ] || [ "$2" != "-g" ] || [ "$3" != "-q" ] || [ "$4" != "-v" ] || [ "$5" != "default-shell" ] || [ -n "$6" ]; then
   printf 'unexpected args: %s\n' "$*" >&2
   exit 2
@@ -469,6 +471,7 @@ func TestHasPane_PaneExists_ReturnsTrue(t *testing.T) {
 	script := filepath.Join(dir, "tmux")
 	// Mimic `tmux list-panes -a -F '#{pane_id}'` returning two panes.
 	if err := os.WriteFile(script, []byte(`#!/bin/sh
+[ "$1" = -u ] && shift
 if [ "$1" != "list-panes" ] || [ "$2" != "-a" ] || [ "$3" != "-F" ] || [ "$4" != "#{pane_id}" ]; then
   printf 'unexpected args: %s\n' "$*" >&2
   exit 2
@@ -494,6 +497,7 @@ func TestHasPane_PaneNotInList_ReturnsFalse(t *testing.T) {
 	dir := t.TempDir()
 	script := filepath.Join(dir, "tmux")
 	if err := os.WriteFile(script, []byte(`#!/bin/sh
+[ "$1" = -u ] && shift
 if [ "$1" != "list-panes" ] || [ "$2" != "-a" ] || [ "$3" != "-F" ] || [ "$4" != "#{pane_id}" ]; then
   printf 'unexpected args: %s\n' "$*" >&2
   exit 2

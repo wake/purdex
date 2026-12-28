@@ -107,12 +107,20 @@ func TestEveryReadSiteNamesItselfWithAUniqueLiteral(t *testing.T) {
 			if !ok {
 				return true
 			}
-			id, ok := call.Fun.(*ast.Ident)
-			if !ok || (id.Name != "boundedRead" && id.Name != "tmuxCmdContext") {
+			var id *ast.Ident
+			switch fn := call.Fun.(type) {
+			case *ast.Ident:
+				id = fn
+			case *ast.SelectorExpr: // r.read(ctx, detail, ...): the seam over the control connection
+				if x, ok := fn.X.(*ast.Ident); ok && x.Name == "r" && fn.Sel.Name == "read" {
+					id = fn.Sel
+				}
+			}
+			if id == nil || (id.Name != "boundedRead" && id.Name != "tmuxCmdContext" && id.Name != "read") {
 				return true
 			}
-			if fd := enclosingFunc(file, call); fd == "boundedRead" {
-				return true // the helper passes its own parameter on
+			if fd := enclosingFunc(file, call); fd == "boundedRead" || fd == "read" {
+				return true // the helpers pass their own parameter on
 			}
 			sites++
 			pos := fset.Position(call.Pos()).String()

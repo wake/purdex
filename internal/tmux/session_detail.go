@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -48,16 +47,13 @@ var tmuxInstanceRe = regexp.MustCompile(`^[0-9]+:[0-9]+$`)
 // no UTF-8 locale it rewrites every non-ASCII character of a name, title or path to "_" (a session called 工作 would be listed as "__"
 // and could no longer be addressed). -u makes tmux write UTF-8 whatever the locale, and the printable separator survives either way.
 func (r *RealExecutor) ListSessionsDetailed(ctx context.Context) ([]SessionDetail, bool, error) {
-	out, err := boundedRead(ctx, "tmux.read.ListSessionsDetailed", "-u", "list-sessions", "-F", detailFormat).Output()
+	out, err := r.read(ctx, "tmux.read.ListSessionsDetailed", "-u", "list-sessions", "-F", detailFormat)
 	if err != nil {
 		if cerr := readCtxErr(ctx, "tmux list-sessions", err); cerr != nil {
 			return nil, false, cerr
 		}
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			stderr := string(exitErr.Stderr)
-			if IsNoServer(stderr) || strings.Contains(stderr, "no sessions") {
-				return nil, true, nil
-			}
+		if stderr, ok := tmuxStderr(err); ok && (IsNoServer(stderr) || strings.Contains(stderr, "no sessions")) {
+			return nil, true, nil
 		}
 		return nil, false, fmt.Errorf("tmux list-sessions: %w", err)
 	}

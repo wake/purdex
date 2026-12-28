@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/wake/purdex/internal/buildinfo"
 	"github.com/wake/purdex/internal/config"
+	"github.com/wake/purdex/internal/execstat"
 	"github.com/wake/purdex/internal/team"
 	"github.com/wake/purdex/internal/tmux"
 )
@@ -443,4 +444,59 @@ func TestHandleInfo_LastShutdown(t *testing.T) {
 	assert.Equal(t, c.BootID, ls["boot_id"])
 	assert.Equal(t, []any{"close modules: x"}, ls["errors"])
 	assert.Equal(t, "2026-10-06T12:00:00Z", ls["at"])
+}
+
+func tmuxVersionForks() int64 {
+	for _, s := range execstat.Tags() {
+		if s.Name == "core.tmux-version" {
+			return s.Total
+		}
+	}
+	return 0
+}
+
+func TestGetTmuxVersion_CachedPerInstance(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/tmux", []byte("#!/bin/sh\necho 'tmux 9.9'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	tmuxVersionCache.mu.Lock()
+	tmuxVersionCache.instance = ""
+	tmuxVersionCache.mu.Unlock()
+
+	base := tmuxVersionForks()
+	for i := 0; i < 3; i++ {
+		assert.Equal(t, "tmux 9.9", getTmuxVersion("i1"))
+	}
+	assert.Equal(t, base+1, tmuxVersionForks(), "same instance reads once")
+	getTmuxVersion("i2")
+	assert.Equal(t, base+2, tmuxVersionForks(), "a new instance re-reads")
+	getTmuxVersion("")
+	getTmuxVersion("")
+	assert.Equal(t, base+4, tmuxVersionForks(), "an empty instance is never cached")
+}
+
+func TestInfoEndpoint_TmuxVersionCachedAcrossRequests(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/tmux", []byte("#!/bin/sh\necho 'tmux 9.9'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	config.SetTmuxInstanceSource(func() string { return "inst-info" })
+	t.Cleanup(func() { config.SetTmuxInstanceSource(nil) })
+
+	c := New(CoreDeps{Config: &config.Config{HostID: "h:1"}, Tmux: tmux.NewFakeExecutor()})
+	mux := http.NewServeMux()
+	c.RegisterCoreRoutes(mux)
+	get := func() {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/info", nil))
+		require.Equal(t, 200, rec.Code)
+	}
+	get() // may be the first read for this instance
+	base := tmuxVersionForks()
+	get()
+	get()
+	assert.Equal(t, base, tmuxVersionForks())
 }
