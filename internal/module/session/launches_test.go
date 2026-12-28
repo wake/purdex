@@ -105,12 +105,19 @@ type lcFacts struct {
 	always bool
 	need   int // found once this many lines were typed (0 = 1)
 	sid    string
+	errs   int // once a line was typed, this many asks fail first (-1 = every one)
 }
 
 func (f *lcFacts) RootSession(context.Context, string) (string, bool, error) {
 	n := f.need
 	if n == 0 {
 		n = 1
+	}
+	if f.errs != 0 && len(f.fake.RawKeysSent()) >= n {
+		if f.errs > 0 {
+			f.errs--
+		}
+		return "", false, errors.New("frames unreadable")
 	}
 	if f.always || len(f.fake.RawKeysSent()) >= n {
 		return f.sid, true, nil
@@ -475,6 +482,24 @@ func TestLaunches_TimeoutIs504WithCodeAndSessionStays(t *testing.T) {
 	assert.Equal(t, "start_timeout", b["error"])
 	assert.NotEmpty(t, b["code"])
 	assert.True(t, r.fake.HasSession(lcName))
+}
+
+// A wait that ends without having been able to ask is not "the conversation did not start": 500 internal, not a timeout. An
+// ask that fails a few times and then answers is still a launch that worked.
+func TestLaunches_WaitThatCannotAskIs500NotATimeout(t *testing.T) {
+	r := newLcRig(t)
+	r.facts.errs = -1
+	w := r.post(t, r.req(nil))
+	assert.Equal(t, http.StatusInternalServerError, w.Code, w.Body.String())
+	b := lcBody(t, w)
+	assert.Equal(t, "internal", b["error"])
+	assert.NotEmpty(t, b["code"])
+	assert.True(t, r.fake.HasSession(lcName))
+
+	r = newLcRig(t)
+	r.facts.errs = 3
+	w = r.post(t, r.req(nil))
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 }
 
 func TestLaunches_ClientGoneStopsTheWait(t *testing.T) {

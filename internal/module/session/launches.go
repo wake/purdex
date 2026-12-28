@@ -205,12 +205,15 @@ func (m *SessionModule) handleLaunches(w http.ResponseWriter, r *http.Request) {
 		if !m.launchType(w, facts, req, ident, code, name) {
 			return
 		}
-		if sid, found = m.launchWaitRoot(ctx, facts, code, name); !found {
-			if ctx.Err() != nil { // the request ended (the client is gone): the session stays, as after a timeout
+		if sid, found, err = m.launchWaitRoot(ctx, facts, code, name); !found {
+			switch { // the session stays in all three
+			case ctx.Err() != nil: // the request ended (the client is gone)
 				writeLaunchesErr(w, http.StatusInternalServerError, launchesErrCanceled, code, name)
-				return
+			case err != nil: // the wait ended on an ask that failed: unknown, which is not "it did not start"
+				writeLaunchesErr(w, http.StatusInternalServerError, "internal", code, name)
+			default:
+				writeLaunchesErr(w, http.StatusGatewayTimeout, "start_timeout", code, name)
 			}
-			writeLaunchesErr(w, http.StatusGatewayTimeout, "start_timeout", code, name)
 			return
 		}
 	}
@@ -318,8 +321,9 @@ func (m *SessionModule) launchType(w http.ResponseWriter, facts LaunchAgentFacts
 	return false
 }
 
-// launchWaitRoot polls for the conversation until the limit, or until the request is gone.
-func (m *SessionModule) launchWaitRoot(ctx context.Context, facts LaunchAgentFacts, code, name string) (string, bool) {
+// launchWaitRoot polls for the conversation until the limit, or until the request is gone. An ask that fails is asked again;
+// err is the last ask's, so a wait that ends on one reports it.
+func (m *SessionModule) launchWaitRoot(ctx context.Context, facts LaunchAgentFacts, code, name string) (sid string, found bool, err error) {
 	poll, wait := m.launchTimings()
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
@@ -328,17 +332,14 @@ func (m *SessionModule) launchWaitRoot(ctx context.Context, facts LaunchAgentFac
 	for {
 		select {
 		case <-ctx.Done():
-			return "", false
+			return "", false, err
 		case <-deadline.C:
-			return "", false
+			return "", false, err
 		case <-tick.C:
-			sid, found, err := facts.RootSession(ctx, code)
-			if err != nil {
+			if sid, found, err = facts.RootSession(ctx, code); err != nil {
 				log.Printf("[session] launches %s: root session: %v", name, err)
-				continue
-			}
-			if found {
-				return sid, true
+			} else if found {
+				return sid, true, nil
 			}
 		}
 	}
