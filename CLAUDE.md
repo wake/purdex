@@ -125,14 +125,14 @@ mlab 是多條線、多個 session 共用的主機：一個 `go test ./...` 或 
 
 ### PR Review 兩輪制 (委派 Codex 進行)
 
-模型一律 `--model gpt-5.6-sol`、effort 維持 config 的 `low`（不要拉高，Pro 週配額燒很快）。
+模型一律 `--model gpt-6.2-sol`（2026-12-29 改：`gpt-5.6-sol` 已從 ChatGPT 登入的 Codex 退役；需要 codex CLI 0.166 以上，升級後舊的 `app-server-broker.mjs` 要重啟才認得新模型）、effort 維持 config 的 `low`（不要拉高，Pro 週配額燒很快）。
 
 **第一輪 R1：標準 code review**（`/codex:review --base <ref>`，內建 reviewer，跨模型差異化檢查）
 
 **第二輪 R2：「攻擊 → critic 反駁」串行兩次**（不再三平行；依據 ICML 2026 Adversarial Review：agent 數不是變因，「必須引用證據才能反對」才是）
 1. **攻擊方** `/codex:adversarial-review`：找 bug / 安全漏洞 / race / 邊界條件；focus 末段附一句「另外列出過大檔案 / SRP 違反（低優先，獨立一節）」，原本的「檔案體質」視角併進來
 2. **critic 反駁方** `/codex:adversarial-review`：focus 內嵌 R1 ＋ 攻擊方的 findings 清單與 spec 路徑，要求**逐條**判定「同意／有證據反對（必引 file:line）／疑慮」，**禁止新增沒有證據的 finding**。critic 同時是 spec drift 防線（原「防守方」的職責）
-3. 攻擊方與 critic 對**同一個 critical** 互不同意時，才派一次仲裁：`task --model gpt-5.6-sol --effort high`（仲裁是 effort 不維持 low 的唯一例外）。**永遠不用 `gpt-6-astra`**（2026-10-10 使用者定案）
+3. 攻擊方與 critic 對**同一個 critical** 互不同意時，才派一次仲裁：`task --model gpt-6.2-sol --effort high`（仲裁是 effort 不維持 low 的唯一例外）。**永遠不用 `gpt-6-astra`**（2026-10-10 使用者定案）
 
 兩段 focus 模板在 `~/.claude/skills/codex-dispatch/SKILL.md`。輪詢 `/codex:status` → `/codex:result <job-id>` 讀回 3 份輸出。Focus text 越具體越好（指定檔案 / 具體風險點 / 設計疑問）。
 
