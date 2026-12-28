@@ -29,6 +29,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -331,6 +332,23 @@ func TestMountRouting(t *testing.T) {
 	}
 	if status, _ := f.do(t, http.MethodGet, "/api/nexus/v1/capabilities", nil); status != http.StatusNotFound {
 		t.Errorf("GET /api/nexus/v1/capabilities = %d, want 404", status)
+	}
+}
+
+// TestMountCapabilitiesSteer: the mounted engine takes mid-turn input (Nexen v0.26.0).
+func TestMountCapabilitiesSteer(t *testing.T) {
+	f := newMountFixture(t)
+	var caps struct {
+		Send struct {
+			Steer    []string `json:"steer"`
+			SteerNow []string `json:"steer_now"`
+		} `json:"send"`
+	}
+	f.doJSON(t, http.MethodGet, "/api/nex/v1/capabilities", nil, &caps)
+	for _, profile := range []string{"readonly", "standard", "trusted"} {
+		if !slices.Contains(caps.Send.Steer, profile) || !slices.Contains(caps.Send.SteerNow, profile) {
+			t.Errorf("send.steer = %v, send.steer_now = %v, want %q in both", caps.Send.Steer, caps.Send.SteerNow, profile)
+		}
 	}
 }
 
