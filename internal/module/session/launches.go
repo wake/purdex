@@ -41,10 +41,13 @@ func launchLineFor(kind, sessionID, model, effort, resumeTemplate string) (strin
 		if !resumeIDPattern.MatchString(sessionID) {
 			return "", fmt.Errorf("launch: invalid session_id")
 		}
-		if resumeTemplate == "" {
+		switch {
+		case resumeTemplate == "":
 			line = defaultFreshLine + " --resume " + shellQuote(sessionID)
-		} else if line = strings.TrimSpace(strings.ReplaceAll(resumeTemplate, "{id}", sessionID)); line == "" {
-			return "", fmt.Errorf("launch: empty resume command")
+		case !strings.Contains(resumeTemplate, "{id}"): // it would start a conversation nobody asked for
+			return "", fmt.Errorf("launch: the host's resume template has no {id}")
+		default:
+			line = strings.TrimSpace(strings.ReplaceAll(resumeTemplate, "{id}", sessionID))
 		}
 	default:
 		return "", fmt.Errorf("launch: invalid kind")
