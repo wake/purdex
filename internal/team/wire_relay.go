@@ -71,8 +71,6 @@ const (
 
 // Relay limits (spec §8.1, §8.7).
 const (
-	RelayThresholdPct  = 70      // U1: used ≥ 70 % triggers the ask
-	RelayMinGrowth     = 20000   // §8.1 loop guard: tokens a seeded conversation must grow before asking again
 	SelfRelayDeadlineS = 600     // §8.7: 10 minutes, absolute
 	RelayDir           = "relay" // <data_dir>/relay/<op id>.md
 )
@@ -120,10 +118,6 @@ type SelfRelayPayload struct {
 	ReuseOp string `json:"reuse_op,omitempty"`
 }
 
-// RelayLastAskPct is the context use at which a self-relay ask is the LAST one (relay/team rules v2, §4.2): from here an ask that
-// nobody answers pauses the session instead of timing out, whatever PDX_RELAY_THRESHOLD says.
-const RelayLastAskPct = 90
-
 // RelayFreshHalf is a session's fresh half: the handoff file an idle half wrote, and when.
 type RelayFreshHalf struct {
 	OpID      string `json:"op_id"`
@@ -154,8 +148,6 @@ type RelayHelloResponse struct {
 	OK        bool   `json:"ok"`
 	Role      string `json:"role"`       // "none" | "lead" | "member"
 	SelfRelay string `json:"self_relay"` // "on" | "off" | "paused"
-	Threshold int    `json:"threshold"`  // RelayThresholdPct
-	MinGrowth int    `json:"min_growth"` // RelayMinGrowth
 	// ActiveRelay is the relay the session was in the middle of when its mod (re)loaded (#2441): its open op in
 	// claimed / writing / written, and the lead of a member op. A mod that holds no state of its own for that op
 	// picks it up (written: /clear and seed; claimed / writing: failed, mod_reloaded). Absent for every other
