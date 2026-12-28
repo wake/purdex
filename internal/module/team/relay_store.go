@@ -93,6 +93,7 @@ func scanRelayOp(r rowScanner) (team.RelayOp, error) {
 
 // CreateRelayOp inserts op as given (the caller sets State and times). A
 // duplicate id is an error: op ids are daemon-minted UUIDs, never retried.
+// Only tests call it now: production inserts inside a transaction (insertRelayOpIn).
 func (s *Store) CreateRelayOp(op team.RelayOp) error { return insertRelayOpIn(s.db, op) }
 
 // insertRelayOpIn is CreateRelayOp on ex (the database, or a transaction:

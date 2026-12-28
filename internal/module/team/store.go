@@ -100,10 +100,6 @@ type Store struct {
 	// beforeMemberOpMove, when set, runs in a member_relay row's transaction after the row's close and before its op's
 	// move; an error fails (and rolls back) the whole close (tests: fault injection). nil in production.
 	beforeMemberOpMove func() error
-	// beforeMemberCancelOp, when set, runs in CloseSelfRelayApproved's
-	// transaction after the row's cancel and before the op's; an error
-	// fails the call there (tests). nil in production.
-	beforeMemberCancelOp func() error
 	// afterApprovedInsert, when set, runs in CreateApproved's and
 	// CreateSelfRelayApproved's transaction after the inserts and before
 	// the approve, on that transaction; an error fails the create there

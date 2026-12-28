@@ -47,7 +47,7 @@ func (s *Store) CreateSelfRelayApproved(op team.RelayOp, a team.Approval, hash s
 	if err := s.atApprovedInsert(tx); err != nil {
 		return fail(err)
 	}
-	if _, member, err := s.closeSelfRelayApprovedIn(tx, a.ID, c, a.Origin.SessionID); err != nil {
+	if member, err := s.closeSelfRelayApprovedIn(tx, a.ID, c, a.Origin.SessionID); err != nil {
 		return fail(err)
 	} else if member {
 		return fail(ErrMemberRelayIsLeads)
