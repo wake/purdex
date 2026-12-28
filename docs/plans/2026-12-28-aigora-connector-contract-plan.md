@@ -56,7 +56,7 @@ codex 審查 `task-my6a1pa3-cnb9f0` 的十條已併入，對照表在最後。
    - 取 launch claim（`launchClaimKey(code, instance)`）。取不到 → 不打，到 5。
    - 取到 → `launchLineFor` → `SendKeysIfInstanceAndShell`。`ErrPaneBusy` → 放掉 claim，回 409 `busy` 帶 `code`；其他錯誤 → 放掉 claim，回 500 帶 `code`；成功 → claim 留著（root `SessionStart` 或 TTL 會放）。**都不刪 session。**
 5. 等：每 250 ms 問一次 `RootSession`，最多 60 秒；請求的 context 結束就停。逾時回 504 `start_timeout` 帶 `code`。
-6. 有 `title` → `titles.Claim(sessionID, title, now)`，錯誤只記 log。回 200。
+6. 有 `title` → `titles.Claim(sessionID, title, now)`，錯誤只記 log。回 200。（出版後改）重送只在對話從來沒有過名字時才設（`ClaimIfAbsent`）。
 
 測試（模組現有的 fake tmux、fake facts）：
 - 每一種 400，都不建 session。
