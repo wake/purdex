@@ -362,7 +362,8 @@ type CommandError struct{ Msg string } // body of the %error block, same text th
 // Subscribe registers a format subscription (refresh-client -B name::format), re-sent after every reconnect.
 func (c *Conn) Subscribe(name, format string)
 
-// Notifications fans out to each caller; buffered 64. A full buffer drops and later delivers Resync instead.
+// Notifications fans out to each caller; buffered 64. The current state ("ready" or "down") is queued first, so a late
+// subscriber never misses it. A full buffer drops and later delivers "ready" (resync everything) instead.
 func (c *Conn) Notifications() (<-chan Notification, func())
 
 type Notification struct {
@@ -496,7 +497,8 @@ type Notification struct {
     - 沿用現有的 500 ms debounce，以及 name cache、list cache 的清除。
   - 訂閱 `topo`。格式要涵蓋 `ListSessionsDetailed` 的每一欄：`session_id`、`session_name`、`session_created`、`session_path`、世代、active window／pane 的 id、`pane_title`、`window_name`、`pane_current_command`。少一欄，清單就會漏更新，所以測試要釘住這份對應。
   - 連線 Ready 時：
-    - 用 `waitForGate` 暫停 wait-for 迴圈。
+    - 用 `waitForGate` 暫停 wait-for 迴圈，並取消正在阻塞中的那一次 `wait-for`（子 ctx）。gate 只由一個函式依 `tmuxAlive && !ctlReady` 決定，所有原本直接設 gate 的地方都改呼叫它。
+    - `markServerUp` 與 session 建立成功之後呼叫 `Conn.Kick()`。
     - ticker 從 5 s 改成 30 s 當對帳用（決定 2）。
   - 連線 Down 時：恢復 wait-for 迴圈與 5 s ticker，也就是現在的行為。
   - **hook 照舊安裝**，不拔：同一個 server 上可能還有舊版 daemon 在靠它（決定 2）。拔除由 #4252 追蹤，不在這條線的五期內。

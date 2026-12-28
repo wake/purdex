@@ -3,6 +3,7 @@
 - 規格：`docs/specs/2026-12-28-tmux-control-mode-spec.md`（以下稱「規格」）。本計畫只寫怎麼做；為什麼這樣做，以規格為準。
 - 基準：main@`d262410a7`。行號是當時的值，動手前再核對一次。
 - D2c 不在本計畫（規格 §7 決定 3）。
+- 2026-12-28 codex plan review（job `task-my6rults-hkkptx`，spec 一起審）的 8 條 findings 已全部併入，條文旁標 `codex #n`。
 - 每期一張 PR，照專案 `CLAUDE.md` 的完整流程：subagent TDD、R1＋攻擊方＋critic、lead 放行才合併。每個 task 一個 commit。
 
 ## 共同規則（每期都適用）
@@ -85,6 +86,7 @@
   6. ctx 放棄：呼叫端的 ctx 先結束時，`run` 回 `ctx.Err()`；回覆晚到時照樣被消化，下一個命令的結果不錯位。
   7. 編號錯位，例如 `%end` 的編號不是 FIFO 頭的：關閉。
   8. 關閉之後 `run` 立刻回 `ErrClosed`，不寫 stdin。
+  9. **兩個區塊之間夾通知**：`%end`／`%error` → 一或多個通知 → nonce 區塊。通知照常分派，pending 維持在「等 nonce」，結果照常交出；同一情境下 pending 已被 ctx 放棄時，也照樣消化，不錯位。（codex plan review #4）
 - **實作要點**：
   - `run`：
     1. `buildLine`。
@@ -93,7 +95,7 @@
     4. `select` 等 `ch` 或 `ctx.Done()`。
   - `feed` 的狀態機：
     - 收到命令區塊的 `%end`／`%error` 時暫存結果，進入「等 nonce」。
-    - 下一個區塊的 body 必須剛好一行、等於 nonce，而且這個區塊以 `%end` 結束，才把暫存的結果送進 `ch`，然後移出 FIFO 頭。
+    - 「下一個區塊」指下一個 `%begin`；區塊外的通知行照常分派，不影響「等 nonce」的狀態。下一個區塊的 body 必須剛好一行、等於 nonce，而且這個區塊以 `%end` 結束，才把暫存的結果送進 `ch`，然後移出 FIFO 頭。
     - 其他任何情況都 `close(ErrForged)`。對外一律回 `ErrClosed`；`ErrForged` 只給 `onClose`，讓 D1b 計數。
   - nonce 不放進任何 `error` 的訊息字串。
 - **commit**：`feat(tmux/control): command/response pairing with trailer nonce`
@@ -125,7 +127,7 @@
 
 ### Task 2：Conn 的生命週期
 
-- **介面**照規格 §4.1：`New`、`Start`、`Kick`、`State`、`Generation`、`Run`、`Subscribe`、`Notifications`。
+- **介面**照規格 §4.1：`New`、`Start`、`Kick`、`State`、`Generation`、`Run`、`Subscribe`、`Notifications`。`Notifications()` 在登記訂閱者的同一把鎖內，先把目前狀態（`ready` 或 `down`）放進它的 channel，所以晚訂閱的人不會漏掉狀態。
   - `Notification.Name` 另外加兩個合成值：`ready`（每次進入 Ready 時送；規格的 `resync` 就是它）與 `down`。D2b 用它們切換 wait-for 與 ticker。規格 §4.1 一起改。
 - **子行程**：
   - `execstat.CommandContext(ctx, "tmux.control", bin, "-u", ["-L", socket,] "-C", "attach", "-f", flags)`。
@@ -156,6 +158,9 @@
      - 用 `script -q /dev/null tmux -L … attach` 起一個一般 client，以 `list-clients -F '#{client_session}'` 看它接到哪個 session。
      - 結果寫回規格 §2.3，並記進 PR 說明；這條測試只記錄行為、斷言「接到的是 X 或 Y 其中之一」，不為它改設計。
   10. `Start` 的 ctx 結束：子行程在 1 秒內退出，`Run` 回 `ErrClosed`。
+  11. **首次啟動時沒有 server**，以及**有 server 但沒有 session**：起始的 attach 回 `%error`／`%exit` 後保持 Down、沒有殘留的 pending、`Run` 回 `ErrNotReady`；之後建 session 並 `Kick()`，2 秒內進入 Ready。（codex #8）
+  12. **通知扇出壅塞**：一個訂閱者不讀，灌入超過 64 個通知。另一個訂閱者照常收到每一個（互相隔離）；不讀的那個恢復讀之後，下一個收到的是 `ready`。取消訂閱後 channel 被關閉，不再送。（codex #5）
+  13. **訂閱時重播狀態**：`Conn` 已經 Ready 之後才呼叫 `Notifications()`，第一個收到的是 `ready`；Down 時是 `down`。（codex #2）
 - `-race` 跑整個套件。
 - **量測**：在 PR 說明記一筆數字：30 個 session 時，`topo` 加 `act` 兩個訂閱的 tmux server CPU（`ps -o time=`，20 秒）。
 - **commit**：Task 2 拆成兩個 commit：`feat(tmux/control): Conn supervisor and reconnect`、`feat(tmux/control): subscriptions and notification fan-out`。
@@ -179,7 +184,7 @@
     - ctx 錯誤：原樣回傳。
     - 其他錯誤（`ErrNotReady`、`ErrClosed`、`ErrUnsafeArg`、`ErrNotAllowed`）：記 event `tmux.ctl.fallback`，往下 fork。
   - fork：`boundedRead(ctx, detail, args...).Output()`，跟現在一樣。
-- 新增 `func tmuxStderr(err error) (string, bool)`：認得 `*exec.ExitError`（取 `Stderr`）與 `*control.CommandError`（取 `Msg`）。
+- 新增 `func tmuxStderr(err error) (string, bool)`：用 `errors.As` 認得 `*exec.ExitError`（取 `Stderr`）與 `*control.CommandError`（取 `Msg`），包過一層的錯誤也認得。
 - **先寫的測試**：用 `TMUX_TMPDIR` 隔離的真 tmux。同一個 server 上，`ctl` 為 nil 與 Ready 各呼叫一次 `read`，輸出位元組完全相同（`list-sessions -F` 帶 TAB 的格式、`display -p` 帶中文 session 名）。`*CommandError` 不 fork（`tmux.read` tag 計數不變）。連線關閉時退回 fork（計數 +1）。
 - **commit**：`feat(tmux): read seam over the control connection`
 
@@ -194,10 +199,18 @@
   - `ServerState`（`:1047`）：要繞過連線直接問。
 - 原本用 `tmuxCmd` 的唯讀方法（`HasSession :586`、`HasPane :610`、`PaneCurrentPath :666`、`PanePID :767`、`PaneSize :877`、`ShowWindowOption :960`、`ShowHooksGlobal :996`）改走 `r.read`，用 `context.WithTimeout(context.Background(), 5*time.Second)`。
   - `HasPane` 原本另外收 stderr，改用 `tmuxStderr`。
-- 所有 `err.(*exec.ExitError)` 加 `IsNoServer`／`"no sessions"`／`"can't find"`／`"no hooks"` 的判斷（`executor.go:297`、`session_detail.go:56`、`pane_identity.go:130`、`:625`、`:963`、`:977`、`:1000`）改用 `tmuxStderr`。
+- 所有 stderr 文字判斷改用 `tmuxStderr`：`executor.go:297`、`session_detail.go:56` 的 `err.(*exec.ExitError)`，`pane_identity.go:130` 的 `errors.As`，`HasPane` 的獨立 stderr 緩衝（`:614-625`），`ShowWindowOption` `:963`、`ShowGlobalOption` `:977`、`ShowHooksGlobal` `:1000`。`ServerState`（`:1056`）不搬，不改。
 - **`CapturePaneContent`、`CapturePaneRange`、`CapturePaneTopLines` 不動。**
 - **先寫的測試**（`executor_control_test.go`）：
-  - 每個搬過來的方法，「`ctl` nil」與「`ctl` Ready」對同一個 server 的結果 `reflect.DeepEqual`，錯誤分類也相同（找不到的 session、沒有 server）。
+  - 每個搬過來的方法，「`ctl` nil」與「`ctl` Ready」對同一個 server 的結果 `reflect.DeepEqual`。
+  - **錯誤分類逐方法測**（codex #6），兩條路徑結果必須相同：
+    - `ListSessions`、`ListSessionsDetailed`：沒有 session 時回 `nil, nil`。
+    - `PaneIdentity`：`can't find session`、`can't find pane` 的分類。
+    - `HasPane`：pane 不存在時回 `false, nil`。
+    - `ShowWindowOption`、`ShowGlobalOption`：選項未設時的回傳。
+    - `ShowHooksGlobal`：`no hooks` 時回 `"", nil`。
+    - `HasSession`、`HasSessionContext`：不存在的 session。
+  - 「沒有 server」只出現在 fork 路徑（連線那時一定已經不在 Ready），用 `tmuxStderr` 的單元測試，分別餵 `*exec.ExitError` 與 `*control.CommandError` 帶 no-server 文字，各自涵蓋。
   - **Ready 時 `CapturePaneTopLines` 仍然 fork**：每呼叫一次，`tmux.cmd` tag +1，`tmux.ctl.read.*` 不變。
 - **commit**：拆成兩個：`refactor(tmux): route bounded reads through the read seam`、`refactor(tmux): route untimed reads through the read seam`。
 
@@ -208,7 +221,7 @@
   - 規格 §5 D2a 寫的是「與 `Conn` 共用一份快取」，改成「各自讀」：`Conn` 只在重連時讀一次，共用的收益太小。規格一起改。
 - `cmd/pdx/main.go`：
   - `:313` 讀 `os.Getenv("PDX_TMUX_CONTROL")`。是 `off` 時不建 `Conn`，`SetGaugeText("tmux-control", "disabled:env")`；否則 `ctl := control.New(control.Options{Bin: "tmux"})`，`tx := tmux.NewRealExecutor(tmux.WithControl(ctl))`，`config.SetTmuxInstanceSource(ctl.Generation)`。
-  - `:375` 之後 `ctl.Start(ctx)`。
+  - `ctl.Start(ctx)` 放在 `c.StartModules(ctx)`（`:378`）**之後**。session watcher 在 `Start` 時才訂閱；就算順序反了，也有 D1b 的「訂閱時重播狀態」補上，兩道都要有。（codex #2）
   - 測試：抽成 `func newTmuxExecutor(getenv func(string) string) (*tmux.RealExecutor, *control.Conn)`，表格測試 `off`、空字串、其他值。
 - **commit**：`feat(pdx): wire the tmux control connection with PDX_TMUX_CONTROL=off`
 
@@ -228,6 +241,7 @@
         State() control.State
         Notifications() (<-chan control.Notification, func())
         Subscribe(name, format string)
+        Kick()
     }
     ```
 
@@ -240,16 +254,22 @@
 - `internal/module/session/watcher.go` 的 `watchSessions` 加 goroutine C：
   - `m.ctl == nil` 時不啟動，行為完全等於現在。
   - 啟動時呼叫 `Subscribe("topo", topoFormat)`。`topoFormat` 定義在 `session` 套件，欄位涵蓋 `ListSessionsDetailed` 的每一欄（規格 §5 D2b）。
-  - `ready`：`notifyWaitFor(false)` 暫停 wait-for，ticker `Reset(30s)`，`broadcastSessions()`。
-  - `down`：在 `tmuxAlive` 為真時 `notifyWaitFor(true)`，ticker `Reset(5s)`。
+  - `ready`：記下 `ctlReady = true`，`applyWaitForGate()`，ticker `Reset(30s)`，`broadcastSessions()`。
+  - `down`：`ctlReady = false`，`applyWaitForGate()`，ticker `Reset(5s)`。
   - `sessions-changed`、`session-renamed`、`unlinked-window-add|close|renamed`、`session-window-changed`、`subscription-changed`（name 為 `topo`）：`broadcastSessions()`。
   - 其他通知忽略。
-- `markServerUp`（`:228`）原本會 `notifyWaitFor(true)`，改成連線 Ready 時不開 gate。hook 的安裝**不動**。
+- **gate 只由一個函式決定**（codex #7）：新增 `applyWaitForGate()`，在一把鎖內依 `tmuxAlive && !ctlReady` 算出目標值再 `notifyWaitFor(<目標值>)`。原本直接呼叫 `notifyWaitFor(true|false)` 的地方（`markServerUp` `:228-250`、`tickTmuxDown` `:206-213`、watcher 其他呼叫點）全部改呼叫它，不再各自決定，所以誰晚到都不會蓋掉另一方。
+- **停掉正在阻塞中的 wait-for**（codex #3）：goroutine A 每次呼叫 `waitForFn` 時，用 `context.WithCancel` 開一個子 ctx，cancel 函式存在 watcher 上（同一把鎖）。`applyWaitForGate()` 算出 `false` 時呼叫它，正在跑的 `tmux wait-for` 子行程會被 `CommandContext` 收掉。被取消而返回的那一次不算錯誤，不走 1 秒重試，也不觸發廣播。
+- **`Kick()` 接上恢復路徑**（codex #1）：`markServerUp`（`:228`）與 session 建立成功之後（`create.go:283` 附近，建立後確認的地方）各呼叫一次 `m.ctl.Kick()`（`m.ctl` 非 nil 時）。
+- hook 的安裝**不動**。
 - ticker 要能被 goroutine C 重設，所以從 goroutine B 的區域變數提成 `watcher` 結構的欄位，或用一個 `chan time.Duration` 傳給 goroutine B。實作時取比較小的那一個。
 - **先寫的測試**（假 `controlEvents`、假 Executor）：
   1. 每一種通知都觸發一次廣播；500 ms debounce 照舊。
   2. `ready` 之後 wait-for gate 關閉，`waitForFn` 不再被呼叫（沿用 #4246 的 `waitForFn` 接縫計數）。
+  2a. **Ready 時正在阻塞的 wait-for 被取消**：假的 `waitForFn` 阻塞在 ctx 上，送 `ready` 之後 1 秒內它的 ctx 被取消並返回；沒有觸發 1 秒重試，也沒有多一次廣播。
   3. `down` 之後 gate 打開，`waitForFn` 又被呼叫。
+  3a. **併發交錯**：`-race` 下，`ready`／`down` 通知與 `markServerUp`、`tickTmuxDown` 各自從不同 goroutine 交錯呼叫數百次。結束後 gate 的狀態必須等於 `tmuxAlive && !ctlReady`。
+  3b. **`Kick`**：`markServerUp` 與 session 建立成功後，假 `controlEvents` 的 `Kick` 各被呼叫一次。
   4. Ready 時 5 秒內 ticker 不觸發讀清單；30 秒的觸發用可注入的 interval 測。
   5. `ctl == nil` 時行為與現在相同：現有測試全綠，不改。
   6. **topo 對應釘住**：`topoFormat` 包含 `ListSessionsDetailed` 用到的每一個 format 變數。用字串比對兩邊的 `#{…}` 集合，`session_detail.go` 新增欄位而 `topoFormat` 沒跟上時，這個測試會紅。
