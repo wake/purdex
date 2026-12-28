@@ -78,8 +78,8 @@ func TestRelayContract_Literals(t *testing.T) {
 	if MinMemberRelayModVersion != 2 || RelayClaimTimeoutS != 60 || RelayStallTimeoutS != 900 || RelayBusyCapS != 3600 || RelayIdleGraceS != 120 {
 		t.Errorf("member relay limits = %d / %d / %d, want 2 / 60 / 900", MinMemberRelayModVersion, RelayClaimTimeoutS, RelayStallTimeoutS)
 	}
-	if RelayThresholdPct != 70 || RelayMinGrowth != 20000 || SelfRelayDeadlineS != 600 {
-		t.Errorf("limits = %d / %d / %d, want 70 / 20000 / 600", RelayThresholdPct, RelayMinGrowth, SelfRelayDeadlineS)
+	if SelfRelayDeadlineS != 600 {
+		t.Errorf("limit = %d, want 600", SelfRelayDeadlineS)
 	}
 }
 
@@ -113,8 +113,8 @@ func TestRelayContract_DTOJSON(t *testing.T) {
 		{"RelayHelloRequest full", RelayHelloRequest{SessionID: "s", ModVersion: "1", Agent: "cc"},
 			`{"session_id":"s","mod_version":"1","agent":"cc"}`},
 		{"RelayHelloRequest minimal", RelayHelloRequest{SessionID: "s"}, `{"session_id":"s"}`},
-		{"RelayHelloResponse", RelayHelloResponse{OK: true, Role: "none", SelfRelay: "on", Threshold: RelayThresholdPct, MinGrowth: RelayMinGrowth},
-			`{"ok":true,"role":"none","self_relay":"on","threshold":70,"min_growth":20000}`},
+		{"RelayHelloResponse", RelayHelloResponse{OK: true, Role: "none", SelfRelay: "on"},
+			`{"ok":true,"role":"none","self_relay":"on"}`},
 		{"RelayBeginRequest", RelayBeginRequest{SessionID: "s", Self: true, UsedPercentage: 72.4, Window: 200000},
 			`{"session_id":"s","self":true,"used_percentage":72.4,"window":200000}`},
 		{"RelayBeginRequest with request_id", RelayBeginRequest{SessionID: "s", Self: true, UsedPercentage: 72.4, Window: 200000, RequestID: "r"},
