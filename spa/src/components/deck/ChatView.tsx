@@ -148,11 +148,12 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
     void onReturnToLive?.().then((ok) => { if (ok) { armed.current = at; setLanded((n) => n + 1) } })
   }, [detached, onReturnToLive, findMemory, scrollToBottom])
   const [boxEl, setBoxEl] = useState<HTMLDivElement | null>(null)
-  useJumpTarget({ key: findMemory, box: boxEl, units: () => chatUnits(turns), fold, release: scroll.release, generation: generation ?? 0 })
   const setBox = useCallback((node: HTMLDivElement | null) => { setBoxEl(node); attach(node) }, [attach])
   // Older pages as the reader goes up (the deck's rule, useOlderTurns); the place is kept when one lands above.
   const load = useCallback(() => onLoadOlder?.(), [onLoadOlder])
   const older = useOlderTurns({ box: boxEl, hasMore: !!hasMoreBefore && !!onLoadOlder, paging: !!paging, firstTurn: turns[0]?.index ?? null, generation: generation ?? 0, placed: scroll.placed, load, shiftBy })
+  // After the older-turns hook: its place-keeping must not undo a jump made in the commit that brought the page.
+  useJumpTarget({ key: findMemory, box: boxEl, units: () => chatUnits(turns), fold, release: scroll.release, generation: generation ?? 0 })
   const onScroll = (e: UIEvent<HTMLDivElement>) => { onBoxScroll(e); older.onScroll() }
   // The search index exists only while the bar is open (#2665).
   const findUnits = useMemo<SearchUnit[]>(() => (find.open ? chatUnits(turns) : NO_UNITS), [find.open, turns])

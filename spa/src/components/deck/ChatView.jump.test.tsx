@@ -1,7 +1,8 @@
 // A jump request brings one bubble or peer line of the chat into view (see DeckView.jump.test.tsx for the deck).
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { ChatView, type ChatViewProps } from './ChatView'
+import { installFakeLayout, layout, turnTop, uninstallFakeLayout } from './older-turns-layout'
 import { chatScrollKey, clearAllPanels, conversationBinding } from '../../lib/conversations/panel-memory'
 import { forgetFolds } from '../../lib/conversations/fold-memory'
 import { forgetScrollMemo } from '../../lib/nex/transcript-scroll-memory'
@@ -60,6 +61,26 @@ describe('a jump request in the chat', { timeout: 30_000 }, () => {
     const s = geometry(screen.getByTestId('chat-scroll'))
     act(() => { requestJump(KEY, { unitId: userUnitId('p0'), turnIndex: 0 }) })
     expect(s.top).toBe(1500 + CENTRE)
+    expect(readJump(KEY)).toBeNull()
+  })
+})
+
+describe('a jump request in the chat, with an older page landing in the same commit', { timeout: 30_000 }, () => {
+  beforeEach(() => { installFakeLayout() })
+  afterEach(() => { uninstallFakeLayout() })
+
+  const from = (first: number): PanelTurn[] =>
+    Array.from({ length: 15 - first }, (_, i) => ({ id: `t${first + i}`, index: first + i, items: [user(`u${first + i}`, 0)] }))
+
+  it('the place kept for the older page does not undo the jump', () => {
+    const view = render(<ChatView {...props({ turns: from(10), hasMoreBefore: true, onLoadOlder: vi.fn() })} />)
+    const box = screen.getByTestId('chat-scroll')
+    act(() => { box.scrollTop = 300; fireEvent.scroll(box) })
+    act(() => {
+      requestJump(KEY, { unitId: 'peer:none', turnIndex: 12 })
+      view.rerender(<ChatView {...props({ turns: from(8), hasMoreBefore: true, onLoadOlder: vi.fn() })} />)
+    })
+    expect(turnTop(box, 12)).toBe((layout.client - layout.turnH) / 2)
     expect(readJump(KEY)).toBeNull()
   })
 })
