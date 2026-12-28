@@ -340,11 +340,10 @@ func TestCleared_MemberOpBindsToItsProcStart(t *testing.T) {
 
 func TestRelayBegin_RecordsProcStartAndTheApprovalFallbackBindsIt(t *testing.T) {
 	f := newFixture(t)
-	out := f.begin("sid-1")
+	out := f.personOpened("sid-1")
 	if out.Op.ProcStart != memStart {
 		t.Fatalf("begin op proc_start = %q", out.Op.ProcStart)
 	}
-	f.decide(out.RequestID, "approve")
 	// an op from before pid/proc_start: bound through its approval row's origin, whose start differs from the target's
 	f.m.store.db.Exec(`UPDATE relay_ops SET pid = 0, proc_start = '' WHERE id = ?`, out.Op.ID)
 	row, _, _ := f.m.store.Get(out.RequestID)
@@ -385,8 +384,7 @@ func TestRelayCreate_ReplayIsTheSameRowIncarnation(t *testing.T) {
 // An op written before proc_start (pid set, start empty) is bound through its approval row's origin.
 func TestCleared_OpWithAPIDButNoStartTakesItFromTheApprovalRow(t *testing.T) {
 	f := newFixture(t)
-	out := f.begin("sid-1") // pid 10
-	f.decide(out.RequestID, "approve")
+	out := f.personOpened("sid-1") // pid 10
 	f.m.store.db.Exec(`UPDATE relay_ops SET proc_start = '' WHERE id = ?`, out.Op.ID)
 	row, _, _ := f.m.store.Get(out.RequestID)
 	row.Origin.ProcStart = "Mon Jan  1 00:00:00 2001"

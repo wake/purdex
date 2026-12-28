@@ -121,10 +121,7 @@ func TestWritten_ClosesAHandoffToo(t *testing.T) {
 // A full relay's `written` is as ever. Mutation gate: close every written → the full op is cancelled (red).
 func TestWritten_OnAFullOpStaysWritten(t *testing.T) {
 	f := newFixture(t)
-	resp := f.begin("sid-1")
-	if c, _ := f.decide(resp.RequestID, "approve"); c != http.StatusOK {
-		t.Fatalf("approve: %d", c)
-	}
+	resp := f.personOpened("sid-1")
 	if c, _, ae := f.report(resp.Op.ID, team.RelayReportRequest{State: team.RelayWriting}); c != http.StatusOK {
 		t.Fatalf("writing: %d %+v", c, ae)
 	}
@@ -254,10 +251,7 @@ func TestFresh_EveryStalenessPathDeletesTheRow(t *testing.T) {
 		"a manual compaction too":  func(f *fixture, h team.RelayOp) { f.compacted("sid-1", "manual") },
 		"the session is gone":      func(f *fixture, h team.RelayOp) { f.origins.markDead("sid-1"); f.livenessTick() },
 		"a relay claims without it": func(f *fixture, h team.RelayOp) {
-			r := f.begin("sid-1")
-			if c, _ := f.decide(r.RequestID, "approve"); c != http.StatusOK {
-				t.Fatalf("approve: %d", c)
-			}
+			f.personOpened("sid-1")
 		},
 	}
 	for name, stale := range cases {
