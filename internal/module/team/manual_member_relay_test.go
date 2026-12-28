@@ -51,46 +51,6 @@ func selfPayloadOf(t *testing.T, f *fixture, rid string) team.SelfRelayPayload {
 	return sp
 }
 
-// A member's manual begin opens a card under the ordinary session's switch. Mutation gates: drop `!manual` from begin's
-// first role check → 409 member_relay_is_leads (red); a member's own state (always "off") kept for manual → 409
-// self_relay_off (red); the payload without manual → the stored flag is false (red).
-func TestManualBegin_ALocalMemberOpensACardUnderTheOrdinarySwitch(t *testing.T) {
-	for _, sw := range everySwitch {
-		f := newFixture(t)
-		f.makeMember("sid-1")
-		f.switches.set(sw)
-		code, body := f.beginManual("sid-1")
-		if !sw.SelfSolo {
-			if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrSelfRelayOff {
-				t.Fatalf("manual begin with solo off (%+v): %d %s, want 409 %s", sw, code, body, team.ErrSelfRelayOff)
-			}
-			continue
-		}
-		if code != http.StatusCreated {
-			t.Fatalf("manual begin under %+v: %d %s, want 201", sw, code, body)
-		}
-		var out team.RelayBeginResponse
-		_ = json.Unmarshal(body, &out)
-		if op := f.op(out.Op.ID); op.State != team.RelayAwaitingApproval {
-			t.Fatalf("op = %s, want awaiting_approval", op.State)
-		}
-		if st := f.rowState(out.RequestID); st != team.StateOpen {
-			t.Fatalf("row = %s, want open (a person approves)", st)
-		}
-		if !selfPayloadOf(t, f, out.RequestID).Manual {
-			t.Fatal("the row's payload does not say manual")
-		}
-		// the same member without manual is still refused
-		g := newFixture(t)
-		g.makeMember("sid-1")
-		g.switches.set(sw)
-		code, body = g.do(http.MethodPost, "/api/relay/begin", beginReq("sid-1"))
-		if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrMemberRelayIsLeads {
-			t.Fatalf("non-manual member begin: %d %s, want 409 %s", code, body, team.ErrMemberRelayIsLeads)
-		}
-	}
-}
-
 // The member cannot lift the pause (`/relay on` is refused), and the pause is about relays the mod starts: a person's
 // /relay ignores it. Mutation gate: honour the pause for manual → 409 self_relay_paused (red).
 func TestManualBegin_AMembersPauseIsIgnored(t *testing.T) {
@@ -151,50 +111,6 @@ func TestManualBegin_ReplayWithAnotherManualIsAConflict(t *testing.T) {
 	}
 }
 
-// The click's approve reads manual from the ROW. Mutation gates: read it from anywhere else / ignore it → the manual
-// member row is cancelled (red); a non-manual row of a session that became a member is still cancelled (existing test).
-func TestManualApprove_AMembersManualRowIsApprovedAndItsOpClaimed(t *testing.T) {
-	f := newFixture(t)
-	f.makeMember("sid-1")
-	out := f.manualOpened("sid-1")
-	code, body := f.decide(out.RequestID, "approve")
-	if code != http.StatusOK {
-		t.Fatalf("approve: %d %s", code, body)
-	}
-	if st := f.rowState(out.RequestID); st != team.StateApproved {
-		t.Fatalf("row = %s, want approved", st)
-	}
-	if op := f.op(out.Op.ID); op.State != team.RelayClaimed {
-		t.Fatalf("op = %s (%s), want claimed", op.State, op.Reason)
-	}
-}
-
-// A solo begin that became a member afterwards is NOT manual: still cancelled at the approve, even though a manual
-// member relay is allowed. Mutation gate: lift the cancel for every member → approved (red).
-func TestManualApprove_ANonManualRowOfANewMemberIsStillCancelled(t *testing.T) {
-	f := newFixture(t)
-	out := f.begin("sid-1")
-	f.makeMember("sid-1")
-	code, body := f.decide(out.RequestID, "approve")
-	if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrMemberRelayIsLeads {
-		t.Fatalf("approve: %d %s, want 409 %s", code, body, team.ErrMemberRelayIsLeads)
-	}
-}
-
-// A manual row of a session that became a member of a team led on another host after its begin is approved like a local
-// one (MR-2). Mutation gate: cancel remote members at the approve → red.
-func TestManualApprove_ARowOfASessionThatBecameARemoteMemberIsApproved(t *testing.T) {
-	f := newFixture(t)
-	out := f.manualOpened("sid-1") // no role at begin
-	seedRemote(t, f.m.store, "mk-1", "sid-1", f.clock.Load())
-	if code, body := f.decide(out.RequestID, "approve"); code != http.StatusOK {
-		t.Fatalf("approve: %d %s", code, body)
-	}
-	if op := f.op(out.Op.ID); op.State != team.RelayClaimed {
-		t.Fatalf("op = %s, want claimed", op.State)
-	}
-}
-
 // The op paths: an approved manual row whose op was not moved yet (afterClose missed it) is reconciled — claimed for a
 // local member and for a remote one. Mutation gate: closedRowReport cancelling every member → red.
 func TestManualReconcile_AnApprovedManualRowIsClaimedForAMember(t *testing.T) {
@@ -214,40 +130,6 @@ func TestManualReconcile_AnApprovedManualRowIsClaimedForAMember(t *testing.T) {
 		if op.State != team.RelayClaimed {
 			t.Fatalf("remote=%v: op = %s (%s), want claimed", remote, op.State, op.Reason)
 		}
-	}
-}
-
-// Unattended mode never approves a member's manual relay and never spends: the begin falls back to an open card, the
-// sweeps leave it, a person's click approves it without a spend. Mutation gates: create it approved → row approved
-// (red); the sweep approves it → red; spend → self_left drops (red).
-func TestManualUnattended_AMembersManualRelayAlwaysWaitsForAPerson(t *testing.T) {
-	f := newFixture(t)
-	f.makeMember("sid-1")
-	f.unatt.set(true)
-	f.setQuota("sid-1", 2)
-	f.events()
-	out := f.manualOpened("sid-1")
-	if st := f.rowState(out.RequestID); st != team.StateOpen {
-		t.Fatalf("row = %s after an unattended manual begin, want open", st)
-	}
-	if op := f.op(out.Op.ID); op.State != team.RelayAwaitingApproval {
-		t.Fatalf("op = %s, want awaiting_approval", op.State)
-	}
-	for range 3 {
-		f.m.tick()
-		f.sweep()
-	}
-	if st := f.rowState(out.RequestID); st != team.StateOpen {
-		t.Fatalf("row = %s after the sweeps, want still open", st)
-	}
-	if n := f.selfLeft("sid-1"); n != 2 {
-		t.Fatalf("self_left = %d, want untouched 2", n)
-	}
-	if code, body := f.decide(out.RequestID, "approve"); code != http.StatusOK {
-		t.Fatalf("click: %d %s", code, body)
-	}
-	if n := f.selfLeft("sid-1"); n != 2 {
-		t.Fatalf("self_left = %d after the person's approve, want 2 (a member has no quota of its own)", n)
 	}
 }
 

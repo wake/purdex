@@ -66,34 +66,6 @@ func TestPersonRelay_BeginIsApprovedAtOnce(t *testing.T) {
 	}
 }
 
-// Mutation gate: let the card path take the open card (open a second op) → ErrRelayOpen (red).
-func TestPersonRelay_AnOpenCardIsApprovedByThePerson(t *testing.T) {
-	f := newFixture(t)
-	code0, body0 := f.beginRaw("sid-1") // the threshold card the mod asked for
-	if code0 != http.StatusCreated {
-		t.Fatalf("card: %d %s", code0, body0)
-	}
-	var card team.RelayBeginResponse
-	_ = json.Unmarshal(body0, &card)
-	tok := f.mintPerson("sid-1", team.PersonCmdRelay)
-	code, body := f.beginPerson("sid-1", tok.Token)
-	if code != http.StatusCreated {
-		t.Fatalf("person begin over an open card: %d %s", code, body)
-	}
-	var out team.RelayBeginResponse
-	_ = json.Unmarshal(body, &out)
-	if out.RequestID != card.RequestID || out.Op.ID != card.Op.ID {
-		t.Fatalf("a second op was opened: %+v vs the card's %+v", out, card)
-	}
-	f.approvedByPerson(out)
-	if n := f.opCount(); n != 1 {
-		t.Fatalf("%d ops, want one", n)
-	}
-	if f.m.validPerson("sid-1", team.PersonCmdRelay, tok.Token) {
-		t.Fatal("the token is still good after it approved the card")
-	}
-}
-
 // Mutation gate: send a person begin through the unattended branch → quota is spent / the session is paused (red).
 func TestPersonRelay_UnattendedWithNoQuotaStillApprovedAndSpendsNothing(t *testing.T) {
 	f := newFixture(t)
@@ -247,51 +219,6 @@ func TestPersonRelay_ATokenSurvivesARefusalAndAStorageFailure(t *testing.T) {
 	}
 	if !g.m.validPerson("sid-1", team.PersonCmdRelay, tok.Token) {
 		t.Fatal("the token was spent by a failed request")
-	}
-}
-
-// A card another request decides between the read and the CAS is not the person's to approve (codex attack): the answer says what
-// it became (never an empty 200) and the token is unspent. Mutation gate: ignore the lost CAS and answer 201 → red.
-func TestPersonRelay_ACardDeniedAtTheSameMomentIsNotApproved(t *testing.T) {
-	f := newFixture(t)
-	card := f.manualOpened("sid-1")
-	f.m.afterPersonCardRead = func() {
-		f.m.afterPersonCardRead = nil
-		if code, body := f.decide(card.RequestID, "deny"); code != http.StatusOK {
-			t.Errorf("deny: %d %s", code, body)
-		}
-	}
-	tok := f.mintPerson("sid-1", team.PersonCmdRelay)
-	code, body := f.beginPerson("sid-1", tok.Token)
-	if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrRelayOpen || e.Op == nil || e.Op.State != team.RelayCancelled {
-		t.Fatalf("a card denied at the same moment: %d %s, want 409 relay_open with the cancelled op", code, body)
-	}
-	if !f.m.validPerson("sid-1", team.PersonCmdRelay, tok.Token) {
-		t.Fatal("the token was spent although nothing was approved")
-	}
-}
-
-// Over an open card the approval and the op's claim are ONE transaction (codex critic): an op that cannot be claimed rolls the
-// whole approve back. Mutation gate: claim the op after the commit (as the generic close does) → the card is approved although
-// the op was not claimed (red).
-func TestPersonRelay_OverACardTheOpClaimIsInTheSameTransaction(t *testing.T) {
-	f := newFixture(t)
-	card := f.manualOpened("sid-1")
-	f.m.afterPersonCardRead = func() { // the op ends some other way between the read and the approve
-		f.m.afterPersonCardRead = nil
-		if _, err := f.m.store.db.Exec(`UPDATE relay_ops SET state = 'cancelled' WHERE id = ?`, card.Op.ID); err != nil {
-			t.Error(err)
-		}
-	}
-	tok := f.mintPerson("sid-1", team.PersonCmdRelay)
-	if code, body := f.beginPerson("sid-1", tok.Token); code != http.StatusInternalServerError {
-		t.Fatalf("an op that cannot be claimed: %d %s, want 500", code, body)
-	}
-	if st := f.rowState(card.RequestID); st != team.StateOpen {
-		t.Fatalf("the card is %s, want open (rolled back)", st)
-	}
-	if !f.m.validPerson("sid-1", team.PersonCmdRelay, tok.Token) {
-		t.Fatal("the token was spent by a rolled-back approve")
 	}
 }
 

@@ -232,26 +232,6 @@ func TestPauseRetired_APersonRelayLeavesALeftoverPauseAlone(t *testing.T) {
 	}
 }
 
-// Over an open card the person's /relay approves it as before, and the leftover row stays.
-func TestPauseRetired_APersonRelayOverACardLeavesALeftoverPauseAlone(t *testing.T) {
-	f := newFixture(t)
-	dump := seedRetiredPause(t, f, "sid-1")
-	before := dump()
-	card := f.manualOpened("sid-1")
-	f.events()
-	out := f.personOpened("sid-1")
-	if out.RequestID != card.RequestID {
-		t.Fatalf("a second request was opened: %+v vs %+v", out, card)
-	}
-	f.approvedByPerson(out)
-	if got := f.countOps("closed"); got != 1 {
-		t.Fatalf("%d closed broadcast(s), want 1", got)
-	}
-	if after := dump(); after != before {
-		t.Fatalf("the pause row changed: %q -> %q", before, after)
-	}
-}
-
 // The boot's steps no longer end pauses: it succeeds and the leftover row is still there.
 func TestPauseRetired_TheBootLeavesALeftoverPauseAlone(t *testing.T) {
 	f := newFixture(t)

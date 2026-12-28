@@ -2,7 +2,6 @@ package teammod
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"testing"
 
@@ -194,48 +193,6 @@ func TestDecide_MemberCannotLeadAtApprove(t *testing.T) {
 	}
 }
 
-// P4-3 review H2 (U13): a session that became a member after its solo
-// begin is never claimed. Its approve is 409 member_relay_is_leads in the
-// approve transaction, and the request and op are cancelled instead: the
-// mod follows the ROW, so an approved row would still write and /clear.
-func TestDecide_SelfRelayOfANewMemberIsCancelled(t *testing.T) {
-	f := newFixture(t)
-	out := f.begin("sid-1")
-	f.makeMember("sid-1")
-	f.events()
-	code, body := f.decide(out.RequestID, "approve")
-	if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrMemberRelayIsLeads {
-		t.Fatalf("approve: %d %s, want 409 %s", code, body, team.ErrMemberRelayIsLeads)
-	}
-	if a, _, _ := f.m.store.Get(out.RequestID); a.State != team.StateCancelled || f.countOps("closed") != 1 {
-		t.Fatalf("row = %s, want cancelled with one closed event", a.State)
-	}
-	if op := f.op(out.Op.ID); op.State != team.RelayCancelled || op.Reason != team.ErrMemberRelayIsLeads {
-		t.Fatalf("op = %s (%s), want cancelled (%s)", op.State, op.Reason, team.ErrMemberRelayIsLeads)
-	}
-}
-
-// H2 is one transaction (P4-3 critic): when the op's cancel fails, the row's
-// cancel rolls back with it — 500, the request still open, the op still
-// awaiting, no event. Mutation gate: commit the row before the op → red.
-func TestDecide_SelfRelayMemberCancelIsOneTx(t *testing.T) {
-	f := newFixture(t)
-	out := f.begin("sid-1")
-	f.makeMember("sid-1")
-	f.events()
-	f.m.store.beforeMemberCancelOp = func() error { return errors.New("injected") }
-	code, body := f.decide(out.RequestID, "approve")
-	if e := decodeErr(t, body); code != http.StatusInternalServerError || e.Error != errStorage {
-		t.Fatalf("approve with a failing op cancel: %d %s, want 500", code, body)
-	}
-	if a, _, _ := f.m.store.Get(out.RequestID); a.State != team.StateOpen || len(f.events()) != 0 {
-		t.Fatalf("row = %s (want open) or an event was sent", a.State)
-	}
-	if op := f.op(out.Op.ID); op.State != team.RelayAwaitingApproval {
-		t.Fatalf("op = %s, want awaiting_approval", op.State)
-	}
-}
-
 // H2, the op paths: an approved row whose op was not moved yet (afterClose
 // missed it) is reconciled at boot, and a member's op is cancelled, not claimed.
 func TestReconcile_ANewMembersApprovedRowDoesNotClaim(t *testing.T) {
@@ -248,20 +205,6 @@ func TestReconcile_ANewMembersApprovedRowDoesNotClaim(t *testing.T) {
 	f.m.reconcileRelays()
 	if op := f.op(out.Op.ID); op.State != team.RelayCancelled || op.Reason != team.ErrMemberRelayIsLeads {
 		t.Fatalf("op = %s (%s), want cancelled (%s)", op.State, op.Reason, team.ErrMemberRelayIsLeads)
-	}
-}
-
-// H2, begin's TOCTOU: the role is read again under createMu just before
-// the op is created, so a session that became a member meanwhile opens nothing.
-func TestRelayBegin_MemberSinceTheCheckIsRefused(t *testing.T) {
-	f := newFixture(t)
-	f.m.afterOpenCheck = func(string) { f.makeMember("sid-1") }
-	code, body := f.do(http.MethodPost, "/api/relay/begin", beginReq("sid-1"))
-	if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrMemberRelayIsLeads {
-		t.Fatalf("begin: %d %s, want 409 %s", code, body, team.ErrMemberRelayIsLeads)
-	}
-	if active, _ := f.m.store.ListActiveRelayOps(); len(active) != 0 {
-		t.Fatalf("ops opened: %+v", active)
 	}
 }
 

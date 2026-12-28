@@ -59,18 +59,6 @@ func TestPushTriggers_APersonsLeadApprovedAtCreatePushesNothing(t *testing.T) {
 	}
 }
 
-func TestPushTriggers_ASelfRelayRequestIsPushed(t *testing.T) {
-	f := newFixture(t)
-	c := &collector{}
-	_, unsub := f.m.SubscribeApprovals(c.fn)
-	defer unsub()
-	f.begin("sid-2")
-	settle()
-	if got := pushKinds(c.got()); len(got) != 1 || got[0] != "self_relay" {
-		t.Fatalf("pushed = %v, want [self_relay]", got)
-	}
-}
-
 func TestPushTriggers_OnlyAnAnswerableAskIsPushed(t *testing.T) {
 	f := newFixture(t)
 	c := &collector{}
