@@ -340,6 +340,12 @@ func (m *SessionModule) broadcastSessions() {
 	m.core.Events.BroadcastEvent(v.hostEvent())
 }
 
+// tmuxWaitFor is `tmux wait-for` on the channel the session hooks signal; Run returns after the child is reaped, also
+// when the cancel killed it (#2137).
+func tmuxWaitFor(ctx context.Context) error {
+	return execstat.CommandContext(ctx, "session.wait-for", "tmux", "wait-for", waitForChannel).Run()
+}
+
 func (m *SessionModule) watchSessions(ctx context.Context) {
 	m.waitForGate = make(chan bool, 1)
 
@@ -358,8 +364,7 @@ func (m *SessionModule) watchSessions(ctx context.Context) {
 				}
 			}
 
-			cmd := execstat.CommandContext(ctx, "session.wait-for", "tmux", "wait-for", waitForChannel)
-			err := cmd.Run()
+			err := m.waitForFn(ctx)
 			if m.afterWaitForRun != nil {
 				m.afterWaitForRun()
 			}

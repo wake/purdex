@@ -84,6 +84,7 @@ func TestSessionModuleStartResetsStaleModes(t *testing.T) {
 	fake := tmux.NewFakeExecutor()
 	mod := NewSessionModule(meta)
 	mod.tmuxInstanceFn = instanceOf(fake.Instance)
+	mod.waitForFn = blockUntilDone
 
 	c := core.New(core.CoreDeps{
 		Tmux:     fake,
