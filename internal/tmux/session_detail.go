@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/wake/purdex/internal/tmux/control"
 )
 
 // SessionDetail is one session as a single list-sessions answer gives it (#3316): the session, the fields of its active pane that a
@@ -34,12 +36,12 @@ type DetailLister interface {
 const detailSep = "|~|"
 
 // detailFormat: session_id, session_created, instance, window_id, pane_id, session_name, pane_title, window_name,
-// pane_current_command, and last session_path (a raw path: the last field absorbs the rest of the line, as in ListSessions).
+// pane_current_command, the owner flag (control.OwnerFlagFormat), and last session_path (a raw path: the last field absorbs the rest of the line, as in ListSessions).
 const detailFormat = "#{session_id}" + detailSep + "#{session_created}" + detailSep + "#{pid}:#{start_time}" + detailSep +
 	"#{window_id}" + detailSep + "#{pane_id}" + detailSep + "#{session_name}" + detailSep + "#{pane_title}" + detailSep +
-	"#{window_name}" + detailSep + "#{pane_current_command}" + detailSep + "#{session_path}"
+	"#{window_name}" + detailSep + "#{pane_current_command}" + detailSep + control.OwnerFlagFormat + detailSep + "#{session_path}"
 
-const detailFieldCount = 10
+const detailFieldCount = 11
 
 var tmuxInstanceRe = regexp.MustCompile(`^[0-9]+:[0-9]+$`)
 
@@ -78,6 +80,7 @@ func parseSessionDetails(out string) ([]SessionDetail, bool) {
 			!tmuxInstanceRe.MatchString(parts[2]) ||
 			!tmuxWindowIDRe.MatchString(parts[3]) ||
 			!tmuxPaneIDRe.MatchString(parts[4]) ||
+			(parts[9] != "0" && parts[9] != "1") ||
 			seen[parts[0]] {
 			log.Printf("tmux list-sessions: the detailed answer cannot be trusted (e.g. %q); reading the sessions one by one", truncate(line, 120))
 			return nil, false
@@ -85,7 +88,7 @@ func parseSessionDetails(out string) ([]SessionDetail, bool) {
 		seen[parts[0]] = true
 		created, _ := strconv.ParseInt(parts[1], 10, 64) // unreadable = 0 = unknown
 		details = append(details, SessionDetail{
-			TmuxSession: TmuxSession{ID: parts[0], Name: parts[5], Created: created, Cwd: parts[9]},
+			TmuxSession: TmuxSession{ID: parts[0], Name: parts[5], Created: created, Cwd: parts[10], Control: parts[9] == "1" && parts[5] == control.DedicatedSession()},
 			Pane: TmuxPaneMetadata{
 				SessionID:          parts[0],
 				SessionName:        parts[5],

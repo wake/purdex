@@ -450,6 +450,8 @@ func (m *SessionModule) createSession(ctx context.Context, name, cwd string, tag
 			Exists: true,
 			Mode:   "terminal",
 			Cwd:    s.Cwd,
+			// A fresh session never carries the owner marker; copied so every SessionInfo agrees with the list.
+			Control: s.Control,
 			// Built by hand rather than via ListSessions, so it needs its
 			// own stamp. The rebuild engine re-points a pane using the
 			// generation carried here (spec §4.8 step 4); leaving it empty
