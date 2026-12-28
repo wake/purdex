@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -323,4 +324,53 @@ func FuzzFeed(f *testing.F) {
 			}
 		}
 	})
+}
+
+// blockedSession's Write blocks until the pipe's read end is closed.
+func blockedSession(t *testing.T) (*session, *io.PipeReader, *int32) {
+	t.Helper()
+	pr, pw := io.Pipe()
+	var n int32
+	s := &session{w: pw, onClose: func(error) { atomic.AddInt32(&n, 1) }}
+	t.Cleanup(func() { pr.Close() })
+	return s, pr, &n
+}
+
+func TestSessionBlockedWriteCtxCancel(t *testing.T) {
+	s, _, _ := blockedSession(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { _, e := s.run(ctx, []string{"list-sessions"}); done <- e }()
+	time.Sleep(50 * time.Millisecond) // let Write block
+	cancel()
+	select {
+	case e := <-done:
+		if !errors.Is(e, context.Canceled) {
+			t.Fatalf("got %v", e)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("run stuck behind a blocked Write")
+	}
+}
+
+func TestSessionBlockedWriteClose(t *testing.T) {
+	s, pr, n := blockedSession(t)
+	done := make(chan error, 1)
+	go func() { _, e := s.run(context.Background(), []string{"list-sessions"}); done <- e }()
+	time.Sleep(50 * time.Millisecond)
+	closed := make(chan struct{})
+	go func() { s.close(errors.New("x")); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(time.Second):
+		t.Fatal("close stuck behind a blocked Write")
+	}
+	if e := <-done; !errors.Is(e, ErrClosed) {
+		t.Fatalf("got %v", e)
+	}
+	pr.Close() // unblock the Write: it fails, calls close again, must be a no-op
+	time.Sleep(50 * time.Millisecond)
+	if atomic.LoadInt32(n) != 1 {
+		t.Fatalf("onClose called %d times", *n)
+	}
 }

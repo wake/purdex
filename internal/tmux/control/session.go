@@ -36,6 +36,7 @@ type pending struct {
 }
 
 type session struct {
+	wmu     sync.Mutex // command+nonce write order; never held by close
 	mu      sync.Mutex
 	w       io.Writer
 	fifo    []*pending
@@ -67,21 +68,24 @@ func (s *session) run(ctx context.Context, args []string) (string, error) {
 		return "", ErrClosed
 	}
 	p := &pending{nonce: hex.EncodeToString(b[:]), ch: make(chan result, 1)}
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return "", ErrClosed
-	}
-	// One Write under the lock: no other command can slip between cmd and nonce.
-	_, werr := s.w.Write([]byte(line + "\ndisplay -p " + p.nonce + "\n"))
-	if werr == nil {
+	// wmu orders FIFO append + Write together, so FIFO order is write order and
+	// a reply can never precede its pending. The Write runs off this goroutine
+	// so a stuck pipe cannot hold up ctx or close.
+	go func() {
+		s.wmu.Lock()
+		defer s.wmu.Unlock()
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			p.ch <- result{err: ErrClosed}
+			return
+		}
 		s.fifo = append(s.fifo, p)
-	}
-	s.mu.Unlock()
-	if werr != nil {
-		s.close(werr)
-		return "", ErrClosed
-	}
+		s.mu.Unlock()
+		if _, err := s.w.Write([]byte(line + "\ndisplay -p " + p.nonce + "\n")); err != nil {
+			s.close(err)
+		}
+	}()
 	select {
 	case r := <-p.ch:
 		return r.out, r.err
@@ -167,6 +171,7 @@ func (s *session) step(line string) (note *Notification, forged bool) {
 	return
 }
 
+// close must not wait behind a blocked Write; the supervisor (D1b) kills the child to unblock it.
 func (s *session) close(err error) {
 	s.mu.Lock()
 	if s.closed {
