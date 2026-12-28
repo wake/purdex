@@ -158,3 +158,39 @@ func TestPrompts_RebuildInvalidatesOldCursor(t *testing.T) {
 		})
 	}
 }
+
+// originRow is a user row that did not come from the person: its origin kind says who sent it.
+func originRow(uuid string, sec float64, kind, text string) string {
+	o := common("user", uuid, sec)
+	o["message"] = obj{"role": "user", "content": text}
+	o["origin"] = obj{"kind": kind, "name": "kenji"}
+	return row(o)
+}
+
+func TestPrompts_LeavesOutPeerTaskAndAgentMessages(t *testing.T) {
+	e := newEnv(t)
+	e.transcript(userRow("u0", 0, "mine 0") + "\n" +
+		originRow("p0", 1, "peer", "hello from a peer") + "\n" +
+		assistantRow("a0", 2, obj{"type": "text", "text": "agent reply"}) + "\n" +
+		originRow("t0", 3, "task-notification", "<task-notification>done</task-notification>") + "\n" +
+		userRow("u1", 4, "mine 1") + "\n" +
+		originRow("p1", 5, "peer", "another peer message") + "\n" +
+		assistantRow("a1", 6, obj{"type": "text", "text": "agent reply 2"}) + "\n")
+	// the fixture really produces the other sources, or the assertion below proves nothing
+	var snap snapshot = decode(t, e.get("/api/conversations/claude/"+sid))
+	raw := ""
+	for _, tr := range snap.Conversation.Turns {
+		for _, it := range tr.Items {
+			raw += string(it)
+		}
+	}
+	for _, want := range []string{`"source":"peer"`, `"source":"task"`, `"agent_text"`} {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("fixture lacks %s: %s", want, raw)
+		}
+	}
+	r := getPrompts(t, e, "")
+	if ids(r) != "u1,u0" {
+		t.Fatalf("prompts %s, want only the person's own, newest first", ids(r))
+	}
+}
