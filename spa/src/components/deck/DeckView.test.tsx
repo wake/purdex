@@ -208,11 +208,15 @@ describe('DeckView', () => {
       const { rerender } = render(<DeckView {...props} entry={one({ detached: true })} />)
       const box = screen.getByTestId('deck-scroll')
       const g = geometry(box)
-      act(() => g.at(1500))
+      expect(screen.getByTestId('deck-to-bottom')).toBeInTheDocument() // detached: shown even at the bottom
+      act(() => g.at(300))
       fireEvent.click(screen.getByTestId('deck-to-bottom'))
       expect(returnToLive).toHaveBeenCalledWith('h', 's')
       expect(g.scrollTo).not.toHaveBeenCalled()
-      rerender(<DeckView {...props} entry={one({ detached: false, generation: 1 })} />)
+      // another detached window lands first (a generation bump): still not the end
+      rerender(<DeckView {...props} entry={one({ detached: true, generation: 1 })} />)
+      expect(g.scrollTo).not.toHaveBeenCalled()
+      rerender(<DeckView {...props} entry={one({ detached: false, generation: 2 })} />)
       expect(g.scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 2000 }))
       expect(screen.queryByTestId('deck-to-bottom')).toBeNull()
     })
