@@ -600,6 +600,31 @@ describe('paging and jumping', () => {
     expect(pages()).toBe(0)
   })
 
+  const aborted = () => new DOMException('aborted', 'AbortError')
+
+  it('a page kept out by a jump that returnToLive cancelled is not asked for', async () => {
+    const { around, jump, pages } = await blockedPage()
+    api.snapshot.mockImplementationOnce(async () => snap([turn(9, [user('u9', 0)])], { hasMore: true, total: 10, cursor: 'e:20' }))
+    const back = useConversationStore.getState().returnToLive(H, S)
+    around.reject(aborted())
+    expect(await jump).toBe('superseded')
+    await back
+    await flush()
+    expect(pages()).toBe(0)
+  })
+
+  it('a page kept out by a jump of a closed conversation is not asked for by the reopened one', async () => {
+    const { around, jump, pages } = await blockedPage()
+    resetConversationStore()
+    api.snapshot.mockImplementationOnce(async () => snap([turn(9, [user('u9', 0)])], { hasMore: true, total: 10 }))
+    useConversationStore.getState().acquire(H, S)
+    await flush()
+    around.reject(aborted())
+    await jump
+    await flush()
+    expect(pages()).toBe(0)
+  })
+
   it('nothing is done for a conversation nobody holds', async () => {
     await useConversationStore.getState().loadBefore(H, S)
     await useConversationStore.getState().returnToLive(H, S)

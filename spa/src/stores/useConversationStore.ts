@@ -63,7 +63,7 @@ interface Runtime {
   connectAbort: AbortController | null
   /** The one navigation (page or jump) in flight. */
   nav: AbortController | null
-  /** A page was kept out by a jump in flight: a jump that does not replace the window asks for it again. */
+  /** A page was kept out by a jump in flight: a jump that fails on its own asks for it again. */
   pageWanted: boolean
   /** Bumped by every jumpTo and returnToLive: the later navigation wins (#4273). */
   navId: number
@@ -301,6 +301,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       rt.nav = ac
       const generation = cur.doc.generation
       let outcome = 'superseded'
+      let failed = false
       try {
         const snap = await fetchConversationSnapshot(hostId, sessionId, { turns: WINDOW_TURNS, around: itemId, signal: ac.signal })
         if (ac.signal.aborted) return outcome
@@ -313,6 +314,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
         return outcome
       } catch (err) {
         if (ac.signal.aborted) return outcome // a real fetch rejects with AbortError when the next navigation aborts it
+        failed = true
         outcome = err instanceof ConversationApiError ? err.code || `http_${err.status}` : 'network'
         return outcome
       } finally {
@@ -320,7 +322,8 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
         // a newer jump holds `nav` again: the flag is left for its own end
         if (rt.pageWanted && rt.nav === null) {
           rt.pageWanted = false
-          if (outcome !== 'ok') void get().loadBefore(hostId, sessionId)
+          // only a jump that failed on its own left the window as it was: a cancelled or outdated one is being replaced
+          if (failed && runtimes.get(key) === rt) void get().loadBefore(hostId, sessionId)
         }
       }
     },
