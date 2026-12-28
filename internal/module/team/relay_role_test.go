@@ -150,7 +150,7 @@ func TestRelayRole_MemberOfAnEndedTeamIsNone(t *testing.T) {
 	if code, h, body := f.hello("sid-2"); code != http.StatusOK || h.Role != "none" {
 		t.Fatalf("lead of an ended team: %d %s, want role none", code, body)
 	}
-	if out := f.begin("sid-1"); out.Op.SessionID != "sid-1" {
+	if out := f.personOpened("sid-1"); out.Op.SessionID != "sid-1" {
 		t.Fatalf("begin = %+v", out)
 	}
 }

@@ -130,10 +130,7 @@ func TestRoster_TickBroadcastsOnlyWhenItChanged(t *testing.T) {
 func TestRoster_ClearedMovesTheLeadsSession(t *testing.T) {
 	f := newFixture(t)
 	f.approveLead(uid(1))
-	out := f.begin("sid-1")
-	if code, body := f.decide(out.RequestID, "approve"); code != 200 {
-		t.Fatalf("approve relay: %d %s", code, body)
-	}
+	out := f.personOpened("sid-1")
 	for _, st := range []team.RelayState{team.RelayWriting, team.RelayWritten} {
 		if code, _, ae := f.report(out.Op.ID, team.RelayReportRequest{State: st}); code != 200 {
 			t.Fatalf("report %s: %d %+v", st, code, ae)
