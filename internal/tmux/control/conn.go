@@ -293,11 +293,12 @@ func cleanEnv() []string {
 
 func (c *Conn) connectOnce(ctx context.Context) (res connResult) {
 	c.set(Connecting, "", nil, "")
+	downGauge := "down"
 	defer func() {
 		if res.disabled {
 			c.set(Down, "", nil, "")
 		} else {
-			c.set(Down, "", nil, "down")
+			c.set(Down, "", nil, downGauge)
 		}
 	}()
 
@@ -316,7 +317,11 @@ func (c *Conn) connectOnce(ctx context.Context) (res connResult) {
 		}
 		c.verKnown = true
 	}
-	if !c.ensureDedicated(ctx) {
+	switch c.ensureDedicated(ctx) {
+	case dedTaken:
+		downGauge = "name_taken"
+		return
+	case dedDown:
 		return
 	}
 	// The child outlives ctx on purpose: shutdown is graceful (close stdin) and kills only after 1s.

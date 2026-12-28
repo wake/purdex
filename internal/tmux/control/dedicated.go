@@ -3,6 +3,7 @@ package control
 import (
 	"bytes"
 	"context"
+	"log"
 	"os"
 	"strings"
 
@@ -33,27 +34,76 @@ func noServerStderr(s string) bool {
 	return false
 }
 
-// ensureDedicated makes sure pdx-control exists. false = do not attach (no server, or an unexpected failure).
-func (c *Conn) ensureDedicated(ctx context.Context) bool {
-	has, ok := c.tmuxRun(ctx, "has-session", "-t", "="+dedicatedSession)
-	if ok {
-		return true
+// ownerOption marks the session the daemon created; a pdx-control without it is somebody else's and is never touched.
+const (
+	ownerOption = "@pdx-owner"
+	ownerValue  = "purdex"
+)
+
+type dedState int
+
+const (
+	dedDown  dedState = iota // no server or an unexpected failure: do not attach
+	dedOK                    // ours and verified: attach
+	dedTaken                 // a pdx-control without our marker exists: do not attach, do not touch
+)
+
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
 	}
-	if noServerStderr(has) || !(strings.Contains(has, "can't find session") || strings.Contains(has, "no current target")) { // the latter: a live server with zero sessions
-		return false
+	if len(s) > 200 {
+		s = s[:200]
 	}
-	home, _ := os.UserHomeDir()
-	out, ok := c.tmuxRun(ctx, "new-session", "-d", "-s", dedicatedSession, "-c", home, "--",
-		"/bin/sh", "-c", "printf '%s\\n' '"+dedicatedNote+"'; exec sleep 2147483647",
-		";", "set-option", "-t", "="+dedicatedSession+":", "detach-on-destroy", "on")
-	return ok || strings.Contains(out, "duplicate session")
+	return s
 }
 
-func (c *Conn) tmuxRun(ctx context.Context, args ...string) (stderr string, ok bool) {
+func ensureFail(stage, stderr string, err error) dedState {
+	log.Printf("tmux control: ensure %s failed: %v: %q", stage, err, firstLine(stderr))
+	return dedDown
+}
+
+// ensureDedicated makes sure pdx-control exists and is ours (carries the owner marker) before anyone attaches.
+func (c *Conn) ensureDedicated(ctx context.Context) dedState {
+	target := "=" + dedicatedSession + ":"
+	_, has, err := c.tmuxRun(ctx, "has-session", "-t", "="+dedicatedSession)
+	if err != nil {
+		if noServerStderr(has) {
+			return dedDown
+		}
+		if !(strings.Contains(has, "can't find session") || strings.Contains(has, "no current target")) { // the latter: a live server with zero sessions
+			return ensureFail("has-session", has, err)
+		}
+		home, _ := os.UserHomeDir()
+		_, out, err := c.tmuxRun(ctx, "new-session", "-d", "-s", dedicatedSession, "-c", home, "--",
+			"/bin/sh", "-c", "printf '%s\\n' '"+dedicatedNote+"'; exec sleep 2147483647",
+			";", "set-option", "-t", target, ownerOption, ownerValue,
+			";", "set-option", "-t", target, "detach-on-destroy", "on")
+		if err != nil && !strings.Contains(out, "duplicate session") {
+			return ensureFail("new-session", out, err)
+		}
+	}
+	val, se, err := c.tmuxRun(ctx, "show-options", "-t", target, "-v", "-q", ownerOption)
+	if err != nil {
+		return ensureFail("read-owner", se, err)
+	}
+	if strings.TrimSpace(val) != ownerValue {
+		log.Printf("tmux control: session name %q is taken by a session that is not ours; not attaching", dedicatedSession)
+		execstat.Event("tmux.control.name_taken")
+		return dedTaken
+	}
+	if _, se, err := c.tmuxRun(ctx, "set-option", "-t", target, "detach-on-destroy", "on"); err != nil {
+		return ensureFail("set-detach-on-destroy", se, err)
+	}
+	return dedOK
+}
+
+func (c *Conn) tmuxRun(ctx context.Context, args ...string) (stdout, stderr string, err error) {
 	cmd := execstat.CommandContext(ctx, "tmux.control", c.opts.Bin, c.tmuxArgs(args...)...)
 	cmd.Env = cleanEnv()
-	var eb bytes.Buffer
-	cmd.Stderr = &eb
-	err := cmd.Run()
-	return eb.String(), err == nil
+	var ob, eb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &ob, &eb
+	err = cmd.Run()
+	return ob.String(), eb.String(), err
 }

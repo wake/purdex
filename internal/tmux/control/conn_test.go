@@ -138,7 +138,8 @@ func TestConnSessionChangedGuardAlone(t *testing.T) {
 	sock := newSock(t)
 	newSession(t, sock, "-s", "a", "tail", "-f", "/dev/null")
 	newSession(t, sock, "-s", "b", "tail", "-f", "/dev/null")
-	newSession(t, sock, "-s", "pdx-control", "tail", "-f", "/dev/null")
+	newSession(t, sock, "-s", "pdx-control", "sh", "-c", "exec sleep 600")
+	tmuxOut(t, sock, "set-option", "-t", "=pdx-control:", ownerOption, ownerValue) // marked, but no session-level detach-on-destroy
 	tmuxOut(t, sock, "set", "-g", "detach-on-destroy", "off")
 	c, _ := startConn(t, sock)
 	waitReady(t, c, 2*time.Second)
@@ -749,4 +750,43 @@ func TestLateSubscribeRefusedClosesSession(t *testing.T) {
 	_, n := x.next(t)
 	x.reply(10, n, "error", "bad subscription")
 	waitFor(t, 3*time.Second, "session closed", func() bool { return x.closeCount() == 1 })
+}
+
+// An unmarked pdx-control is somebody else's: stay Down, change nothing, report name_taken; once it is gone, create our own.
+func TestConnNameTakenStaysDownAndUntouched(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock, "-s", "pdx-control", "sh", "-c", "exec sleep 600")
+	tmuxOut(t, sock, "set-option", "-t", "=pdx-control:", "@mine", "x")
+	before := eventCount("tmux.control.name_taken")
+	c, _ := startConn(t, sock)
+	waitFor(t, 2*time.Second, "name_taken event", func() bool { return eventCount("tmux.control.name_taken") > before })
+	time.Sleep(300 * time.Millisecond)
+	if c.State() == Ready {
+		t.Fatal("attached to a session that is not ours")
+	}
+	if got := tmuxOut(t, sock, "show-options", "-t", "=pdx-control:"); got != "@mine x" {
+		t.Fatalf("foreign session options changed: %q", got)
+	}
+	if n := tmuxOut(t, sock, "list-windows", "-t", "=pdx-control:", "-F", "x"); n != "x" {
+		t.Fatalf("windows changed: %q", n)
+	}
+	tmuxOut(t, sock, "new-session", "-d", "-s", "keep", "sh", "-c", "exec sleep 600") // keep the server alive
+	tmuxOut(t, sock, "kill-session", "-t", "=pdx-control")
+	c.Kick()
+	waitReady(t, c, 3*time.Second)
+	if got := tmuxOut(t, sock, "show-options", "-t", "=pdx-control:", "-v", ownerOption); got != ownerValue {
+		t.Fatalf("recreated session owner = %q", got)
+	}
+}
+
+// A marked session whose detach-on-destroy was never set (partial create) gets it filled in.
+func TestConnMarkedSessionGetsDetachOnDestroy(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock, "-s", "pdx-control", "sh", "-c", "exec sleep 600")
+	tmuxOut(t, sock, "set-option", "-t", "=pdx-control:", ownerOption, ownerValue)
+	c, _ := startConn(t, sock)
+	waitReady(t, c, 2*time.Second)
+	if got := tmuxOut(t, sock, "show-options", "-t", "=pdx-control:", "-v", "detach-on-destroy"); got != "on" {
+		t.Fatalf("detach-on-destroy = %q, want on", got)
+	}
 }
