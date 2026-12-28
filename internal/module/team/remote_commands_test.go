@@ -276,10 +276,7 @@ func TestRemoteLeadMoved_NotForATeamTheClearedDidNotMove(t *testing.T) {
 	f, _ := remoteFixture(t)
 	f.remoteRow("abc12", "hostM", "mk1", rowActive)
 	// an ordinary session's relay whose new session id happens to be the lead's: the old session leads nothing
-	out := f.begin("sid-2")
-	if code, body := f.decide(out.RequestID, "approve"); code != 200 {
-		t.Fatalf("approve: %d %s", code, body)
-	}
+	out := f.personOpened("sid-2")
 	for _, st := range []team.RelayState{team.RelayWriting, team.RelayWritten} {
 		f.report(out.Op.ID, team.RelayReportRequest{State: st})
 	}
