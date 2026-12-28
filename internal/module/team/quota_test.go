@@ -583,3 +583,106 @@ func TestTeamAndRoster_CarryNoRelayQuotaKeys(t *testing.T) {
 		}
 	}
 }
+
+// ---- Phase 7 (7-3a-2): the relay_quotas table is retired. A new database has none; an old one keeps it untouched. ----
+
+// legacyQuotaSchema is the relay_quotas statement of the daemon before phase 7 (copied from origin/main's relaySchema).
+const legacyQuotaSchema = `CREATE TABLE IF NOT EXISTS relay_quotas (
+	root_session_id  TEXT PRIMARY KEY,
+	self_left        INTEGER NOT NULL DEFAULT 0,
+	member_pool_left INTEGER NOT NULL DEFAULT 0,
+	updated_at       INTEGER NOT NULL,
+	updated_by       TEXT    NOT NULL DEFAULT '',
+	rev              INTEGER NOT NULL DEFAULT 0
+)`
+
+func hasTable(t *testing.T, s *Store, name string) bool {
+	t.Helper()
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, name).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n == 1
+}
+
+// Mutation gate: put the CREATE TABLE back into relaySchema → red.
+func TestOpenStore_ANewDatabaseHasNoRelayQuotasTable(t *testing.T) {
+	s, err := OpenStore(t.TempDir() + "/team.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if hasTable(t, s, "relay_quotas") {
+		t.Fatal("a new team.db has a relay_quotas table")
+	}
+}
+
+// An old database's table and rows are left exactly as they are: no DROP, and no lifting of rev 0 to 1 (the retired
+// migration). Its roots are still read from the lineage. Mutation gate: bring migrateRelayQuotaRev back → red.
+func TestOpenStore_AnOldRelayQuotasTableAndItsRowsAreLeftUntouched(t *testing.T) {
+	path := t.TempDir() + "/team.db"
+	s, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{legacyQuotaSchema,
+		`INSERT OR REPLACE INTO relay_quotas VALUES ('a', 3, 1, 5, 'app', 0)`, // rev 0: what an older daemon inserts after a rollback
+		`INSERT OR REPLACE INTO relay_quotas VALUES ('z', 0, 2, 9, 'app', 5)`} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lineage(t, s, "b", "a")
+	_ = s.Close()
+	if s, err = OpenStore(path); err != nil {
+		t.Fatalf("an old database does not open: %v", err)
+	}
+	defer s.Close()
+	got := map[string][5]int64{}
+	rows, err := s.db.Query(`SELECT root_session_id, self_left, member_pool_left, updated_at, rev FROM relay_quotas`)
+	if err != nil {
+		t.Fatalf("the old table is gone: %v", err)
+	}
+	for rows.Next() {
+		var r string
+		var v [5]int64
+		if err := rows.Scan(&r, &v[0], &v[1], &v[2], &v[3]); err != nil {
+			t.Fatal(err)
+		}
+		got[r] = v
+	}
+	rows.Close()
+	if len(got) != 2 || got["a"] != [5]int64{3, 1, 5, 0, 0} || got["z"] != [5]int64{0, 2, 9, 5, 0} {
+		t.Fatalf("rows = %v, want both exactly as written (a rev 0, z rev 5)", got)
+	}
+	_, roots, err := s.RelayQuotasOf([]string{"b", "a", "lone"})
+	if err != nil || roots["b"] != "a" || roots["a"] != "a" || roots["lone"] != "lone" {
+		t.Fatalf("roots = %v (%v), want b→a, a→a, lone→lone", roots, err)
+	}
+}
+
+// With stored non-zero numbers, every row of GET /api/team/unattended still shows 0/0/0 and the right root.
+// Mutation gate: read relay_quotas again → red.
+func TestUnattendedView_QuotasAreZeroEvenWithStoredNumbers(t *testing.T) {
+	f := newFixture(t)
+	f.approveLead(uid(1))
+	lineage(t, f.m.store, "sid-2", "sid-9")
+	for _, q := range []string{legacyQuotaSchema, `INSERT OR REPLACE INTO relay_quotas VALUES ('sid-9', 4, 2, 1, 'app', 3)`,
+		`INSERT OR REPLACE INTO relay_quotas VALUES ('sid-1', 6, 6, 1, 'app', 1)`} {
+		if _, err := f.m.store.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, v, raw := f.getUnattended("")
+	if len(v.Quotas) != 2 {
+		t.Fatalf("quotas = %s, want the two live fixture sessions", raw)
+	}
+	for _, q := range v.Quotas {
+		if q.SelfLeft != 0 || q.MemberPoolLeft != 0 || q.Rev != 0 {
+			t.Errorf("%s shows %d/%d/%d, want 0/0/0", q.SessionID, q.SelfLeft, q.MemberPoolLeft, q.Rev)
+		}
+		if want := map[string]string{"sid-1": "sid-1", "sid-2": "sid-9"}[q.SessionID]; q.RootSessionID != want {
+			t.Errorf("%s root = %s, want %s", q.SessionID, q.RootSessionID, want)
+		}
+	}
+}
