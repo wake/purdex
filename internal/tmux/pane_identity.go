@@ -11,9 +11,7 @@ package tmux
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os/exec"
 	"regexp"
 	"strings"
 )
@@ -111,7 +109,7 @@ func (r *RealExecutor) PaneIdentity(ctx context.Context, target, option string) 
 	if err != nil {
 		return PaneIdentity{}, err
 	}
-	out, err := boundedRead(ctx, "tmux.read.PaneIdentity", args...).Output()
+	out, err := r.read(ctx, "tmux.read.PaneIdentity", args...)
 	if err != nil {
 		if cerr := readCtxErr(ctx, "tmux display-message", err); cerr != nil {
 			return PaneIdentity{}, cerr
@@ -127,9 +125,8 @@ func (r *RealExecutor) PaneIdentity(ctx context.Context, target, option string) 
 // error (lead-team P4-6 review: a kill must not take a passing tmux failure
 // for a session that is gone).
 func identityReadErr(err error) error {
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		stderr := strings.TrimSpace(string(exitErr.Stderr))
+	if stderr, ok := tmuxStderr(err); ok {
+		stderr = strings.TrimSpace(stderr)
 		if IsNoServer(stderr) || strings.Contains(stderr, "can't find session") || strings.Contains(stderr, "can't find pane") {
 			return fmt.Errorf("tmux display-message: %w: %s", ErrNoSession, stderr)
 		}

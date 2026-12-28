@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -17,6 +18,18 @@ import (
 // tmuxExecTimeout bounds lightweight tmux metadata queries (display-message, -V).
 // Shorter than TmuxAlive's 5s because these are read-only, single-process commands.
 const tmuxExecTimeout = 3 * time.Second
+
+var tmuxInstanceSource atomic.Pointer[func() string]
+
+// SetTmuxInstanceSource lets the control connection answer the instance probe without a fork;
+// an empty answer (not connected) falls back to the fork. nil removes the source.
+func SetTmuxInstanceSource(f func() string) {
+	if f == nil {
+		tmuxInstanceSource.Store(nil)
+		return
+	}
+	tmuxInstanceSource.Store(&f)
+}
 
 // GetTmuxInstance returns the tmux server's "pid:startTime" identifier.
 // Returns empty string if tmux is not running or the command times out.
@@ -28,6 +41,11 @@ func GetTmuxInstance() string {
 // tmuxExecTimeout), so the probe on the session-list path (#1293) runs
 // inside that read's budget.
 func GetTmuxInstanceContext(parent context.Context) string {
+	if f := tmuxInstanceSource.Load(); f != nil {
+		if v := (*f)(); v != "" {
+			return v
+		}
+	}
 	ctx, cancel := context.WithTimeout(parent, tmuxExecTimeout)
 	defer cancel()
 	cmd := execstat.CommandContext(ctx, "config.tmux-instance", "tmux", "display-message", "-p", "#{pid}:#{start_time}")

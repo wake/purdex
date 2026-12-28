@@ -13,7 +13,16 @@ import (
 	"github.com/wake/purdex/internal/core"
 	"github.com/wake/purdex/internal/store"
 	"github.com/wake/purdex/internal/tmux"
+	"github.com/wake/purdex/internal/tmux/control"
 )
+
+// controlEvents is the part of *control.Conn the watcher uses; nil when the executor has no control connection.
+type controlEvents interface {
+	State() control.State
+	Notifications() (<-chan control.Notification, func())
+	Subscribe(name, format string)
+	Kick()
+}
 
 const listCacheTTL = time.Second
 
@@ -57,6 +66,11 @@ type SessionModule struct {
 	afterWaitForRun func()
 	wstate          watcherState
 	waitForGate     chan bool
+	// ctl is the control connection's event source (nil = the pre-control watcher, unchanged).
+	ctl controlEvents
+	// pollFast and pollSlow are the reconcile ticker intervals (0 = 5s and 30s); the slow one applies while the control connection is Ready.
+	pollFast, pollSlow time.Duration
+	tickReset          chan time.Duration
 
 	// hooksMu serialises every tmux hook mutation — the watcher's
 	// ensureHooks, Stop's remove and the manual setup API — with the
@@ -186,6 +200,12 @@ func (m *SessionModule) Dependencies() []string { return nil }
 func (m *SessionModule) Init(c *core.Core) error {
 	m.core = c
 	m.tmux = c.Tmux
+	// A nil *Conn must not become a non-nil interface.
+	if s, ok := c.Tmux.(interface{ Control() *control.Conn }); ok {
+		if conn := s.Control(); conn != nil {
+			m.ctl = conn
+		}
+	}
 	c.Registry.Register(RegistryKey, SessionProvider(m))
 	// One handoff lock instance for the daemon (HandoffLocksKey): the nex
 	// module depends on "session", so it exists before its Init reads it.
