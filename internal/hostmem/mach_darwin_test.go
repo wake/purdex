@@ -13,7 +13,7 @@ import (
 )
 
 // The Mach readings are the same numbers vm_stat prints (it reads the same counters): the page counts within what moves in the
-// instant between the two reads, the pageouts never behind vm_stat's. The counters move while vm_stat starts (a process spawn),
+// instant between the two reads, the pageouts between the two Mach reads. The counters move while vm_stat starts (a process spawn),
 // so on a busy host one try can be far off (#3168): vm_stat's figure may lie anywhere in the range the Mach counters moved through
 // between the Mach read before and the one after, and 20000 pages outside it, and the test passes when any of a few tries agrees.
 // A host where no try agrees is one where the two readers really differ.
@@ -21,6 +21,7 @@ func TestMach_VMAgreesWithVMStat(t *testing.T) {
 	m, err := NewMach()
 	require.NoError(t, err)
 	bad := vmAgreeWithin(5, func() (VMCounters, VMCounters, VMStat) {
+		time.Sleep(statsCacheWindow) // else the read after can be a cached copy of the read before, behind vm_stat's (#4256)
 		before, err := m.VM()
 		require.NoError(t, err)
 		out, err := Run(context.Background())
@@ -29,10 +30,6 @@ func TestMach_VMAgreesWithVMStat(t *testing.T) {
 		require.NoError(t, err)
 		after, err := m.VM()
 		require.NoError(t, err)
-
-		// not a matter of timing: the counter only grows, and vm_stat read it between the two Mach reads
-		require.GreaterOrEqual(t, vs.Pageouts, before.Pageouts, "vm_stat's pageouts are read after the first Mach read")
-		require.LessOrEqual(t, vs.Pageouts, after.Pageouts)
 		return before, after, vs
 	})
 	for _, msg := range bad {
@@ -154,6 +151,10 @@ func vmDisagreements(before, after VMCounters, vs VMStat) []string {
 		if out > 20000 {
 			bad = append(bad, fmt.Sprintf("%s pages: vm_stat %d is %d outside mach's %d..%d", name, c.vm, out, lo, hi))
 		}
+	}
+	// the pageouts only grow and vm_stat read them between the two Mach reads: no allowance
+	if vs.Pageouts < before.Pageouts || vs.Pageouts > after.Pageouts {
+		bad = append(bad, fmt.Sprintf("pageouts: vm_stat %d is outside mach's %d..%d", vs.Pageouts, before.Pageouts, after.Pageouts))
 	}
 	return bad
 }
