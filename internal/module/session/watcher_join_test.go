@@ -35,11 +35,11 @@ func TestStop_JoinsTheWaitForGoroutine(t *testing.T) {
 	require.NoError(t, mod.Start(context.Background()))
 	// The module's default waitForFn is the real `tmux wait-for` (tests elsewhere swap it out, #4239); the child has
 	// started before the cancel below.
-	require.Eventually(t, func() bool { _, err := os.Stat(args); return err == nil }, 5*time.Second, 10*time.Millisecond,
-		"the watcher never ran tmux")
-	got, err := os.ReadFile(args)
-	require.NoError(t, err)
-	require.Equal(t, "wait-for "+waitForChannel+"\n", string(got))
+	// The whole line, not just the file: `echo > file` creates it before writing.
+	require.Eventually(t, func() bool {
+		got, _ := os.ReadFile(args)
+		return string(got) == "wait-for "+waitForChannel+"\n"
+	}, 5*time.Second, 10*time.Millisecond, "the watcher never ran tmux wait-for "+waitForChannel)
 
 	stopped := make(chan struct{})
 	go func() {
