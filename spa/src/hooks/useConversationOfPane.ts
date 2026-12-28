@@ -3,7 +3,7 @@
 // (`found`, `session_id`, `agent_type === 'cc'`) and is read again when the pane's agent reports a different session
 // (`/clear`, a relay: the rebuild record's session id moves). The conversation is then held in `useConversationStore`
 // for as long as the pane is mounted, so every view of the pane (terminal, deck, chat) shares one stream.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useRef } from 'react'
 import { fetchSessionProvenance } from '../lib/host-api'
 import type { ConversationEntry } from '../stores/useConversationStore'
 import { useHeldConversation } from './useHeldConversation'
@@ -35,26 +35,31 @@ export function useConversationOfPane(content: PaneContent | null | undefined, e
   // to read the provenance again.
   const reportedId = tmux?.rebuild?.agent?.sessionId ?? ''
   // ...and which run of it: a resume keeps the session id, so only the frame id moves when the resumed agent reports in. The
-  // provenance is read again then (a "no session" answer read while Claude Code was still starting would otherwise stand
-  // until the pane is mounted again), and the earlier answer is kept until the new one arrives: a conversation that is
-  // already shown is not let go for the time of the request.
+  // provenance is read again then: a "no session" answer read while Claude Code was still starting would otherwise stand
+  // until the pane is mounted again. That second read only fills in a "none" (see `reread` below).
   const reportedRun = tmux?.rebuild?.agent?.frameId ?? ''
   const [tick, setTick] = useState(0)
   const retry = useCallback(() => setTick((n) => n + 1), [])
   const [resolved, setResolved] = useState<{ for: string; value: Resolved } | null>(null)
   const askKey = `${hostId}\0${code}\0${reportedId}\0${tick}`
 
+  // The question the pane last asked while it stayed active: '' once it is switched off.
+  const asked = useRef('')
   useEffect(() => {
-    if (!active) return
+    if (!active) { asked.current = ''; return }
+    // A second read of the same question in one stretch of `active`: the agent's run id moved. A conversation it already
+    // shows is kept whatever this read says: "not found" also covers a walk that timed out, and another session id can be a
+    // second Claude in the same tmux session (its drafts and queue would be dropped with the switch). A real change of
+    // conversation changes the question; a pane switched off and on asks afresh.
+    const reread = asked.current === askKey
+    asked.current = askKey
     const ac = new AbortController()
     fetchSessionProvenance(hostId, code, ac.signal)
       .then((p): Resolved => (p.found && p.agentType === 'cc' && p.sessionId ? { sessionId: p.sessionId } : { none: 'no_session' }))
       .catch((): Resolved => ({ none: 'unreachable' }))
       .then((value) => {
         if (ac.signal.aborted) return
-        // A conversation already read for this question is not replaced by "none": the daemon answers a walk that timed out the
-        // same way, and a real change of conversation changes the question.
-        setResolved((prev) => (prev?.for === askKey && 'sessionId' in prev.value && 'none' in value ? prev : { for: askKey, value }))
+        setResolved((prev) => (reread && prev?.for === askKey && 'sessionId' in prev.value ? prev : { for: askKey, value }))
       })
     return () => ac.abort()
   }, [active, hostId, code, askKey, reportedRun])
