@@ -29,11 +29,16 @@ beforeEach(() => { keyboardGuard.ms = 0 })
 afterEach(() => { cleanup(); clearAllWorkerDrafts(); checkNoRealFetch() })
 
 // No test reaches the network (#4038): an unmocked fetch fails like an unreachable host, and the check above turns it red.
-// Put back before every test, since a plain `globalThis.fetch = …` in one test is undone by neither restoreAllMocks nor
-// unstubAllGlobals; a file's own beforeEach runs after this one and still overrides it. A request sent after a file's last
-// test is caught by the afterAll.
+// A plain `globalThis.fetch = …` in one test is undone by neither restoreAllMocks nor unstubAllGlobals, so before every test
+// fetch is put back to what it was when the file's first test started: the guard, or a mock the file set up while loading
+// or in its beforeAll. A file's own beforeEach runs after this one and still overrides it. A request sent after a file's
+// last test is caught by the afterAll.
 globalThis.fetch = guardFetch as typeof fetch
-beforeEach(() => { globalThis.fetch = guardFetch as typeof fetch })
+let fileFetch: typeof fetch | null = null
+beforeEach(() => {
+  if (fileFetch === null) fileFetch = globalThis.fetch
+  else globalThis.fetch = fileFetch
+})
 afterAll(checkNoRealFetch)
 
 // jsdom does not implement ResizeObserver
