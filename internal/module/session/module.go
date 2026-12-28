@@ -68,6 +68,9 @@ type SessionModule struct {
 	waitForGate     chan bool
 	// ctl is the control connection's event source (nil = the pre-control watcher, unchanged).
 	ctl controlEvents
+	// pollFast and pollSlow are the reconcile ticker intervals (0 = 5s and 30s); the slow one applies while the control connection is Ready.
+	pollFast, pollSlow time.Duration
+	tickReset          chan time.Duration
 
 	// hooksMu serialises every tmux hook mutation — the watcher's
 	// ensureHooks, Stop's remove and the manual setup API — with the

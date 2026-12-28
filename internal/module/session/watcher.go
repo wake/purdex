@@ -12,6 +12,7 @@ import (
 	"github.com/wake/purdex/internal/core"
 	"github.com/wake/purdex/internal/execstat"
 	"github.com/wake/purdex/internal/tmux"
+	"github.com/wake/purdex/internal/tmux/control"
 )
 
 // watcherState tracks the NORMAL / TMUX_DOWN state machine.
@@ -34,6 +35,9 @@ type watcherState struct {
 	hooksFailing  bool
 	hooksLastErr  string
 	hooksDisabled bool
+
+	ctlReady   bool
+	waitCancel context.CancelFunc
 
 	// broken is the last probe's "tmux cannot be used" (ServerBroken), the
 	// only state reported as `tmux: unavailable`; a missing server is
@@ -177,7 +181,7 @@ func (m *SessionModule) tickNormal() {
 			// reported (spec D2).
 			m.wstate.clearHooksOK()
 			m.wstate.setTmuxAlive(false)
-			m.notifyWaitFor(false)
+			m.applyWaitForGate()
 			return
 		}
 	}
@@ -246,7 +250,8 @@ func (m *SessionModule) markServerUp() {
 	if m.stopping() {
 		return
 	}
-	m.notifyWaitFor(true)
+	m.kickCtl()
+	m.applyWaitForGate()
 	m.broadcastSessions()
 }
 
@@ -348,12 +353,17 @@ func tmuxWaitFor(ctx context.Context) error {
 
 func (m *SessionModule) watchSessions(ctx context.Context) {
 	m.waitForGate = make(chan bool, 1)
+	m.tickReset = make(chan time.Duration, 1)
 
 	// Goroutine A: tmux wait-for loop with pause/resume gate
 	m.watchWG.Add(2)
+	if m.ctl != nil {
+		m.watchWG.Add(1)
+		go m.watchControl(ctx)
+	}
 	go func() {
 		defer m.watchWG.Done()
-		active := m.wstate.getTmuxAlive()
+		active := m.wstate.gateOpen()
 		for {
 			if !active {
 				select {
@@ -364,13 +374,30 @@ func (m *SessionModule) watchSessions(ctx context.Context) {
 				}
 			}
 
-			err := m.waitForFn(ctx)
+			// A child ctx so Ready can stop a wait-for that is already blocking.
+			callCtx, cancelCall := context.WithCancel(ctx)
+			var err error
+			if m.wstate.setWaitCancel(cancelCall) {
+				err = m.waitForFn(callCtx)
+			}
+			byGate := callCtx.Err() != nil
+			m.wstate.clearWaitCancel()
+			cancelCall()
 			if m.afterWaitForRun != nil {
 				m.afterWaitForRun()
 			}
 
 			if ctx.Err() != nil {
 				return
+			}
+			if byGate {
+				// Cancelled by the gate (or never started): not an error, no retry, no broadcast.
+				select {
+				case <-m.waitForGate:
+				default:
+				}
+				active = m.wstate.gateOpen()
+				continue
 			}
 
 			if err != nil {
@@ -398,13 +425,15 @@ func (m *SessionModule) watchSessions(ctx context.Context) {
 	// Goroutine B: polling fallback with 5s ticker
 	go func() {
 		defer m.watchWG.Done()
-		ticker := time.NewTicker(5 * time.Second)
+		ticker := time.NewTicker(m.pollInterval(false))
 		defer ticker.Stop()
 
 		for {
 			select {
 			case <-ctx.Done():
 				return
+			case d := <-m.tickReset:
+				ticker.Reset(d)
 			case <-ticker.C:
 				m.checkAndBroadcast()
 			}
@@ -457,4 +486,121 @@ func mustMarshal(v any) string {
 		return "{}"
 	}
 	return string(data)
+}
+
+func (ws *watcherState) setCtlReady(v bool) { ws.mu.Lock(); ws.ctlReady = v; ws.mu.Unlock() }
+
+// gateOpen is whether the `tmux wait-for` loop should run: tmux is up and the control connection is not covering for it.
+func (ws *watcherState) gateOpen() bool {
+	ws.mu.RLock()
+	defer ws.mu.RUnlock()
+	return ws.tmuxAlive && !ws.ctlReady
+}
+
+// setWaitCancel records the cancel of the wait-for call about to block; false means the gate is already shut for
+// Ready, so the caller must not block at all.
+func (ws *watcherState) setWaitCancel(c context.CancelFunc) bool {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	ws.waitCancel = c
+	return !ws.ctlReady
+}
+
+func (ws *watcherState) clearWaitCancel() {
+	ws.mu.Lock()
+	ws.waitCancel = nil
+	ws.mu.Unlock()
+}
+
+// applyWaitForGate is the only place that decides the wait-for gate: open iff tmuxAlive && !ctlReady, computed and sent
+// under one lock so a late caller can never overwrite a newer decision. Ready also kills a wait-for already blocking.
+func (m *SessionModule) applyWaitForGate() {
+	ws := &m.wstate
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	open := ws.tmuxAlive && !ws.ctlReady
+	if ws.ctlReady && ws.waitCancel != nil {
+		ws.waitCancel()
+	}
+	m.notifyWaitFor(open)
+}
+
+// kickCtl asks the control connection to reconnect now (a server just appeared or was created).
+func (m *SessionModule) kickCtl() {
+	if m.ctl != nil {
+		m.ctl.Kick()
+	}
+}
+
+func (m *SessionModule) pollInterval(ready bool) time.Duration {
+	switch {
+	case ready && m.pollSlow > 0:
+		return m.pollSlow
+	case ready:
+		return 30 * time.Second
+	case m.pollFast > 0:
+		return m.pollFast
+	}
+	return 5 * time.Second
+}
+
+// resetTicker tells goroutine B to switch interval; the latest request wins.
+func (m *SessionModule) resetTicker(d time.Duration) {
+	select {
+	case <-m.tickReset:
+	default:
+	}
+	select {
+	case m.tickReset <- d:
+	default:
+	}
+}
+
+// topoFormat is the `topo` subscription: it names every variable ListSessionsDetailed reads (TestTopoFormatCoversDetailFormat),
+// so a change to any of them makes tmux push %subscription-changed.
+const topoFormat = "#{S:#{session_id}:#{session_name}:#{session_created}:#{session_path}:#{pid}:#{start_time}" +
+	"[#{W:#{window_id}:#{window_name}(#{P:#{pane_id}:#{pane_title}:#{pane_current_command}})}]}"
+
+// watchControl is goroutine C. Notifications are only a "something changed, re-read" signal: nothing they carry
+// (Args, Value) is ever used as data, since a pane can print lines that look like notifications.
+func (m *SessionModule) watchControl(ctx context.Context) {
+	defer m.watchWG.Done()
+	ch, cancel := m.ctl.Notifications()
+	defer cancel()
+	m.ctl.Subscribe("topo", topoFormat)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case n, ok := <-ch:
+			if !ok {
+				return
+			}
+			m.onControlNotification(n)
+		}
+	}
+}
+
+func (m *SessionModule) onControlNotification(n control.Notification) {
+	switch n.Name {
+	case "ready":
+		// Only a Ready connection pauses wait-for: a "ready" can be a lost-notification stand-in seen while Connecting.
+		if m.ctl.State() == control.Ready {
+			m.wstate.setCtlReady(true)
+			m.applyWaitForGate()
+			m.resetTicker(m.pollInterval(true))
+		}
+		m.broadcastSessions()
+	case "down":
+		m.wstate.setCtlReady(false)
+		m.applyWaitForGate()
+		m.resetTicker(m.pollInterval(false))
+	case "sessions-changed", "session-renamed", "unlinked-window-add", "unlinked-window-close",
+		"unlinked-window-renamed", "session-window-changed":
+		m.broadcastSessions()
+	case "subscription-changed":
+		if len(n.Args) > 0 && n.Args[0] == "topo" {
+			m.broadcastSessions()
+		}
+	}
 }
