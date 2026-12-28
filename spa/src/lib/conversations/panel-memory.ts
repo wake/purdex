@@ -2,7 +2,7 @@
 // and how far it was scrolled. A tab-hosted view unmounts when the tab is switched away (CLAUDE.md), so this lives here,
 // keyed by pane, and the panel reads it back on mount. Content is held by REFERENCE (turn / step ids), never a copy of the
 // items: the conversation keeps changing under an open panel and the panel shows the current steps. Memory only.
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 
 export type PanelContent =
   /** One chain (run) of a turn: the chat work-row click. `firstStepId` names the run, `turnId` its turn. */
@@ -131,4 +131,16 @@ export function usePanel(paneId: string, binding: string): PanelState | undefine
     const s = states.get(paneId)
     return s && s.binding === binding ? s : undefined
   })
+}
+
+/**
+ * The conversation can outlive its tmux session (a rebuild): an open tree of the old one is closed, as the changes panel
+ * is when its conversation changes. The button runs it, and so does the pane: the terminal view draws the panel without the button.
+ */
+export function useCloseStaleFilesPanel(paneKey: string, binding: string, hostId: string, sessionCode: string): void {
+  const content = usePanel(paneKey, binding)?.content
+  const stale = content?.kind === 'files' && (content.hostId !== hostId || content.sessionCode !== sessionCode)
+  useEffect(() => {
+    if (stale) closePanel(paneKey)
+  }, [stale, paneKey])
 }

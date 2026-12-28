@@ -138,6 +138,13 @@ describe('the panel and the view swap', () => {
     expect(readPanel(PANE)).toBeUndefined()
   })
 
+  it('a files panel left open for another tmux session (a rebuild) is shut in the terminal view too', () => {
+    act(() => openPanel(PANE, conversationBinding(H, 's1'), { kind: 'files', hostId: H, sessionCode: 'old001' }, { keepBack: true }))
+    mount()
+    expect(readPanel(PANE)).toBeUndefined()
+    expect(screen.queryByTestId('session-right-panel')).toBeNull()
+  })
+
   it('a files panel opened in a bare shell is still there when the conversation appears', () => {
     conv.value = { state: 'off' }
     const view = mount()
