@@ -201,6 +201,17 @@ func TestVMDisagreements_RangeOfWhatMachMovedPlus20000(t *testing.T) {
 	if got := vmDisagreements(still, wrong, vsAt(250000, 200000, 50000)); assert.Len(t, got, 1, "the read after is the wrong one") {
 		assert.Contains(t, got[0], "less than its speculative part")
 	}
+
+	// pageouts only grow, so vm_stat's figure has no allowance outside the two Mach reads (#4256)
+	out0, out9 := still, still
+	out0.Pageouts, out9.Pageouts = 100, 109
+	pageouts := func(n uint64) VMStat { return VMStat{Free: 250000, Inactive: 200000, Speculative: 50000, Pageouts: n} }
+	assert.Empty(t, vmDisagreements(out0, out9, pageouts(100)), "at the read before")
+	assert.Empty(t, vmDisagreements(out0, out9, pageouts(109)), "at the read after")
+	if got := vmDisagreements(out0, out9, pageouts(110)); assert.Len(t, got, 1, "one past the read after") {
+		assert.Contains(t, got[0], "pageouts")
+	}
+	assert.Len(t, vmDisagreements(out0, out9, pageouts(99)), 1, "one behind the read before")
 }
 
 // One try that disagrees does not fail the test when a later one agrees; five that disagree do. Mutation gate: one try → the second
