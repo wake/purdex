@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"strings"
 
 	"github.com/wake/purdex/internal/team"
@@ -34,20 +35,43 @@ func (f *fixture) modHello(sid, ver string) {
 	}
 }
 
-// finalCard opens a self-relay card of sid at pct (from the old unanswered-pause tests; boot_retired_test and relay_half_test still use it).
-func (f *fixture) finalCard(sid string, pct float64) team.RelayBeginResponse {
+// seedSelfCard stores what an older daemon's begin without a person token left (that card path is retired): the op awaiting approval
+// and its open self_relay card, with the fields handleRelayBegin wrote. r gives the request: session, usage, request_id, manual.
+func (f *fixture) seedSelfCard(r team.RelayBeginRequest) team.RelayBeginResponse {
 	f.t.Helper()
-	r := beginReq(sid)
-	r.UsedPercentage = pct
-	code, body := f.do(http.MethodPost, "/api/relay/begin", r)
-	if code != http.StatusCreated {
-		f.t.Fatalf("begin %s at %.0f%%: %d %s", sid, pct, code, body)
+	origin, ok, err := f.m.origins.ResolveOriginBySession(r.SessionID)
+	if err != nil || !ok {
+		f.t.Fatalf("origin %s: ok=%v err=%v", r.SessionID, ok, err)
 	}
-	var out team.RelayBeginResponse
-	if err := json.Unmarshal(body, &out); err != nil {
+	opID, reqID := f.m.newID(), r.RequestID
+	if reqID == "" {
+		reqID = f.m.newID()
+	}
+	sp := team.SelfRelayPayload{OpID: opID, UsedPercentage: r.UsedPercentage, Window: r.Window, Manual: r.Manual}
+	if u, ok := f.m.usage.ContextUsage(r.SessionID); ok {
+		sp.ModelID, sp.Effort = u.ModelID, u.Effort
+	}
+	payload, err := json.Marshal(sp)
+	if err != nil {
 		f.t.Fatal(err)
 	}
-	return out
+	now, pct, deadlineS := f.m.now(), r.UsedPercentage, int64(team.SelfRelayDeadlineS)
+	op := team.RelayOp{
+		ID: opID, Kind: team.RelayKindSelf, HostID: f.m.hostID(), SessionID: origin.SessionID, Ref: origin.Ref,
+		RequestID: reqID, State: team.RelayAwaitingApproval, HandoffPath: filepath.Join(f.m.relayDir, opID+".md"),
+		UsedPercentage: &pct, CreatedAt: now, UpdatedAt: now, PID: origin.PID, PaneID: paneOf(origin.Tmux), ProcStart: origin.ProcStart,
+	}
+	row := team.Approval{
+		ID: reqID, Kind: team.KindSelfRelay, HostID: f.m.hostID(), Origin: origin, Payload: payload, State: team.StateOpen,
+		CreatedAt: now, DeadlineAt: now + deadlineS*1000, LeaseUntil: now + team.LeaseS*1000,
+	}
+	if err := f.m.store.CreateRelayOp(op); err != nil {
+		f.t.Fatal(err)
+	}
+	if _, _, inserted, err := f.m.store.Create(row, requestHash(team.KindSelfRelay, origin.SessionID, int(deadlineS), payload)); err != nil || !inserted {
+		f.t.Fatalf("seed card %s: inserted=%v err=%v", reqID, inserted, err)
+	}
+	return team.RelayBeginResponse{Op: op, RequestID: reqID}
 }
 
 func (f *fixture) row(id string) team.Approval {

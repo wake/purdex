@@ -226,6 +226,9 @@ export function isTaskEventKind(kind: string): boolean {
  */
 export const PEER_MESSAGE_KIND = 'peer_message'
 
+/** A queued message was written into the running turn (Nexen v0.26.0): it gets no run and no end of its own. */
+const MESSAGE_STEERED_KIND = 'execution.message_steered'
+
 /**
  * Merge a `GET /v1/executions/{id}/tasks` snapshot into the task table (the
  * #83 correction after every SSE (re)open). Not an event: `lastSeq` and
@@ -316,6 +319,12 @@ function markTurnStart(s: ExecutionState, createdAt: number, turnId: string | nu
     turnMeta: [...s.turnMeta, { startAt: createdAt, endAt: null, outcome: null, durationMs: null }],
     turnEnds: [...s.turnEnds, { turnId, state: null, bySource: false, resulted: false, peer }],
   }
+}
+
+/** Take turn `i` out of the three aligned arrays; `messages` stays as it is. */
+function dropTurn(s: ExecutionState, i: number): ExecutionState {
+  const drop = <T,>(a: T[]) => a.filter((_, j) => j !== i)
+  return { ...s, turnStarts: drop(s.turnStarts), turnMeta: drop(s.turnMeta), turnEnds: drop(s.turnEnds) }
 }
 
 /**
@@ -652,6 +661,12 @@ export function applyDurableEvent(s: ExecutionState, ev: NexEvent): ExecutionSta
       const bubble = turnBubble(text, p.attachments)
       if (bubble) next = { ...next, messages: [...next.messages, bubble] }
       return next
+    }
+    case MESSAGE_STEERED_KIND: {
+      // By id, not the latest: another message can be accepted between the two.
+      const id = str(p, 'turn_id')
+      const i = id ? next.turnEnds.findIndex((e) => e.turnId === id) : -1
+      return { ...(i >= 0 ? dropTurn(next, i) : next), summaryStale: true }
     }
     case 'execution.running':
       return patchSummary(next, { state: 'running' })

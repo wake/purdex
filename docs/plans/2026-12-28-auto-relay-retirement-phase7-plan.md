@@ -21,7 +21,7 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 
 | # | 決定 | 理由 |
 |---|---|---|
-| D1 | **拆 13 張**（原本 11 張；7-2b 實數 28 檔，12-28 拆成 7-2b-1、7-2b-2；7-3a 再拆成 7-3a-1、7-3a-2）：7-0、7-1a、7-1b、7-2a、7-2b-1、7-2b-2、7-3a-1、7-3a-2、7-3b、7b-0a、7b-0b、7b-1a、7b-1b。每張 ≤ 20 檔，整檔刪除也算一檔，估計都留了至少兩檔的餘裕 | 盤點：第 7 期正式檔約 25 個、測試檔約 35 個；7b 正式檔約 10 個、以「沒有 token 的 `begin`」為入口的測試檔約 30 個 |
+| D1 | **拆 14 張**（原本 11 張；7b-1b 在 12-28 再拆成 7b-1b-1、7b-1b-2；7-2b 實數 28 檔，12-28 拆成 7-2b-1、7-2b-2；7-3a 再拆成 7-3a-1、7-3a-2）：7-0、7-1a、7-1b、7-2a、7-2b-1、7-2b-2、7-3a-1、7-3a-2、7-3b、7b-0a、7b-0b、7b-1a、7b-1b-1、7b-1b-2。每張 ≤ 20 檔，整檔刪除也算一檔，估計都留了至少兩檔的餘裕 | 盤點：第 7 期正式檔約 25 個、測試檔約 35 個；7b 正式檔約 10 個、以「沒有 token 的 `begin`」為入口的測試檔約 30 個 |
 | D2 | **能力名一分為二**。7-0 新增 `team.session_roots.v1`，只表示「`GET /api/team/unattended` 會列出每個 session 的 root」；SPA 把能力轉成旗標的那一處（`unattended-support.ts:46`，`quotaSupport`；`root-cache.ts:135` 的 `rootsSupported()` 只讀這個旗標）改成新舊名任一個有就算支援。7-1a 拿掉 `team.relay_quota.v1` 的宣告。**7-0 要先單獨出一版（排進 816），7-1a 至少晚一版才能出** | `team.relay_quota.v1` 現在同時管 iOS 的額度區塊（`QuotaCenter.swift:53,129,159`）與 SPA task groups 的 root（`root-cache.ts:132`、`session-roots-lifecycle.ts`、`useUnattendedStore.ts:16`）。直接拿掉，SPA 的 root 會消失；不拿掉，iOS 會一直顯示一個改了沒作用、之後還會打到 404 的區塊。舊 App 的 SPA 只認舊名字，所以兩步之間要隔一版。spec §2.3、§4.3 原本寫「能力名不改」，這是 layla 12-28 的裁定，**spec 在這份 plan 的同一個 PR 改寫**（§2.3、§4.3），改成本條的兩步做法 |
 | D3 | `TeamView.lead_relay_quota`、`Member.relay_quota`、`RosterSession.relay_quota` 三個欄位全刪，`pdx team` 表頭那一行也拿掉 | SPA 與 mod 的正式碼不讀這三個欄位；iOS 不讀 `lead_relay_quota`，roster 的 `relay_quota` 用 `decodeIfPresent`（`Quota.swift:162`），少了不會壞 |
 | D4 | `cmd/pdx/relay_member_cmd.go` 的 `awaitingApprovalLine`（`:85`）、`--wait` 逾時時仍在等待核准的 exit 11 分支（`:121-123`）、`relayStateNote` 的等待核准（`:195`）都拿掉。`pdx-team` 技能文件（`cmd/pdx/plugin/purdex/skills/pdx-team/SKILL.md:42`）的「10 denied, 11 timed out」跟著改 | 7-1a 之後 member 的 op 不會停在 `awaiting_approval`；舊 DB 留下的，開機清理會取消（D9）。技能文件屬於 mod，集中在 7-3b 這一張改，那一版部署要跑 `pdx setup` |
@@ -56,7 +56,8 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 | 7b-0a | 測試入口換成 person 路徑（前半） | 0 | ≤18 | ≤18 | ±600 | 否 | 7-3b 之後 |
 | 7b-0b | 測試入口換成 person 路徑（後半） | 0 | ≤18 | ≤18 | ±600 | 否 | 7b-0a 之後 |
 | 7b-1a | 刪 hello 的門檻數字 | 2 | 6 | ≈8 | −60 | 否 | 7b-0b 之後（與 7b-1b 互相獨立） |
-| 7b-1b | 刪 `begin` 的非 person 路徑、`personApproveOpen`，以及卡片專屬的測試 | 9 | 9–10 | ≈19 | −900 | 否 | 7b-1a 之後 |
+| 7b-1b-1 | 刪卡片專屬的測試，其餘改走 person 路徑或直接塞舊卡；補兩條守護（只動測試） | 0 | ≈18 | ≈19（含這份 plan） | +200／−600 | 否 | 7b-1a 之後 |
+| 7b-1b-2 | 刪 `begin` 的非 person 路徑、`personApproveOpen`；舊卡的核准改成取消 | 9 | ≈3 | ≈12 | −250 | 否 | 7b-1b-1 之後 |
 
 行數超過 800 的幾張，都是以刪除為主，依 spec §6「刪除的 PR 靠檔數成立」。
 
@@ -225,26 +226,35 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 - **測試**：改掉釘著 hello 門檻數字的測試：`relay_retired_hostconfig_test.go:121-125`、`member_auto_test.go:34`、`relay_handler_test.go:201`、`cmd/pdx/relay_test.go:55`、`wire_relay_contract_test.go:120-121`、`wire_relay_test.go`（若有）。
 - **新測試（先紅）**：hello 的原始 JSON 沒有 `threshold`、`min_growth`，但仍有 `self_relay`。
 
-### 7b-1b 刪 `begin` 的非 person 路徑
+### 7b-1b 刪 `begin` 的非 person 路徑（12-28 盤點後改寫，拆成 7b-1b-1、7b-1b-2）
 
-- **正式碼**：
-  - `relay_begin.go`：
-    - 沒有 person token 時，`:127-144` 簡化成「有進行中的 op → 409 `relay_open`」。
-    - 刪 `:206-239`。
-    - `:30-92` 留著，含三個 409（D13）。`:93-101` 的 `ContextUsage`、model、effort 也留著，因為 person 路徑的 payload 還在寫。
-  - `relay_person.go`：刪 `personApproveOpen`（`:42-95`）。
-  - `team_store.go`：刪 `CloseSelfRelayApproved`、`closeSelfRelayApprovedThen`、`reuseStillFreshIn`、`ErrReuseStale`、`selfRelayMemberIn`、`ErrManualMemberNeedsPerson`。`closeSelfRelayApprovedIn` 留著，`CreateSelfRelayApproved` 要用。
-  - `unattended.go`：刪 `approve` 的 self_relay 分支（`:37-44`）。
-  - `relay_fresh.go`：刪 `reuseCardWaiting`（`:174-190`）與它在 `:139` 的呼叫。
-  - `handler_decide.go:154`：刪 `ErrReuseStale` 的分支。
-  - `module.go`：刪 `afterOpenCheck`、`afterPersonCardRead`。
-  - D9 列的「卡關閉 → op」那一套都留著。
-- **測試**：
-  - 刪盤點 §2.3 的 (b) 類，逐條列在 PR 說明。涉及 `relay_handler_test.go`、`relay_report_test.go`、`relay_role_test.go`、`manual_member_relay_test.go`、`relay_half_test.go`、`relay_person_test.go`（`_AnOpenCardIsApprovedByThePerson`、`_ACardDeniedAtTheSameMomentIsNotApproved`、`_OverACardTheOpClaimIsInTheSameTransaction` 隨 `personApproveOpen` 刪）、`relay_claim_test.go`、`session_presence_callers_test.go`，再加上新測試的檔，共 9–10 檔。
-  - **動工前先數檔**：(b) 類若因 7b-0 的改寫而散到更多檔，合計超過 20 就再拆成「刪卡片測試」與「刪正式碼」兩張，前一張在現有 daemon 上要綠。
-- **新測試（先紅）**：
-  1. 開機時，DB 裡一筆舊的 open `self_relay` 卡與停在 `awaiting_approval` 的 op 照舊被取消（D9 的守護）。
-  2. 有一張舊的 open `self_relay` 卡時，人打 `/relay` 回 409 `relay_open`，不再代為核准。照實斷言 7b-1b 之後的行為；若它跟現在 `personApproveOpen` 的結果不同，就是使用者看得到的變化，PR 說明要寫，並請 lead 確認。
+**盤點（基準 main `32de0e9c4`）推翻原文的地方**，lead 已核對並裁定：
+
+1. `reuseStillFreshIn`、`selfRelayMemberIn`、`ErrReuseStale` **不能刪**。`closeSelfRelayApprovedIn`（`team_store.go:300,304`）在用，人打 `/relay` 的 `CreateSelfRelayApproved`（`store_unattended.go:51`）靠它，在交易內擋下「member 正在被關閉」與「reuse 的交接檔剛過期」。
+2. 只刪 `approve` 的 self_relay 分支，舊卡會掉到 `default: closeAs`，照樣核准，還少了上面兩道檢查。改成比照 member_relay：取消卡片，op 照 D9 跟著取消，回 409 `unsupported_kind`。
+3. 原文沒寫「沒有 token、也沒有進行中 op」的 `begin` 要回什麼。改成：三個 409（D13）之後，其餘沒有 token 的一律在同一個 switch 回 409 `self_relay_off`，有進行中的 op 時也一樣。正式環境的開關讀出來固定是關，本來就在前一格回這個碼，mod 看到的不變。
+4. `ErrManualMemberNeedsPerson` 在 main 上已經不存在。
+5. 新測試 1（開機取消舊卡與 op）不會先紅：`boot_retired_test.go` 的測試已經守著它，當守護留下。
+6. `afterOpenCheck` 留著：person 路徑的 `ErrRelayOpOpen` 分支與 createMu 內的重查，靠這個接縫測。
+7. 檔數約 28，超過上限，拆成兩張，先測試、後正式碼。
+
+**7b-1b-1（只動 `_test.go` 與這份 plan，約 18 個測試檔）**：在現有 daemon 上要綠。
+
+- 刪只測卡片本身的測試（盤點 §2.3 的 (b) 類），逐條列在 PR 說明，寫明各自測的是哪一條已退場的路。
+- D9 的守護改成直接在 store 塞一張舊版留下的 open 卡與 awaiting op；其餘以沒有 token 的 `begin` 當入口的，改走 person 路徑。
+- 補兩條純 store 的守護：person＋reuse 在交易內過期、person＋member 在交易內變成 killing。兩者都要失敗，而且什麼都沒寫。
+- `release_handler_test.go` 裡斷言 201 的那一列依賴新行為，留給 7b-1b-2。
+
+**7b-1b-2（正式碼約 9 檔＋測試約 3 檔）**：
+
+- `relay_begin.go`：switch 加第 3 點的那一格；刪 `personApproveOpen` 的呼叫與沒有 token 的開卡段。D13 的三個 409、`ContextUsage`／model／effort、`reconcileAwaitingOp` 都留著。
+- `relay_person.go`：刪 `personApproveOpen`。
+- `team_store.go`、`store.go`：刪 `CloseSelfRelayApproved`、`closeSelfRelayApprovedThen`；簡化 `closeSelfRelayApprovedIn` 的 member 取消寫入，連同 `beforeMemberCancelOp`（唯一的呼叫端遇到 member 一律 rollback）。7b-1b-1 補的兩條守護在簡化前後都要綠。
+- `unattended.go`、`handler_decide.go`、`person_requests.go`：第 2 點，`approve` 的 `memberCancelled` 回傳值與 `ErrReuseStale` 的分支跟著刪。
+- `relay_fresh.go`：刪 `reuseCardWaiting` 與它的呼叫。
+- `module.go`：刪 `afterPersonCardRead`。
+- D9 列的「卡關閉 → op」那一套都留著。
+- 新測試（先紅）：有一張舊的 open `self_relay` 卡時，人打 `/relay` 回 409 `relay_open`，不再代為核准（使用者看得到的變化，lead 已確認）；按舊卡的「核准」會取消卡片與 op，回 409 `unsupported_kind`；開關開著、沒有 token 的 `begin` 回 409 `self_relay_off`，不開卡。
 
 ## 3 每一張都要做的（spec §7）
 

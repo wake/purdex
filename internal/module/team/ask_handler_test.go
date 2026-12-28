@@ -481,7 +481,7 @@ func TestAskBegin_ConcurrentBeginsForOneToolUseOpenOne(t *testing.T) {
 // wait, in pollRow ⇒ red on every route.
 func TestPollRoutes_RenewLeaseLongPollAnd404(t *testing.T) {
 	f := newFixture(t)
-	lead, relay, ask := f.create(uid(1)).ID, f.begin("sid-2").RequestID, f.askBegin("toolu_poll")
+	lead, relay, ask := f.create(uid(1)).ID, f.seedSelfCard(beginReq("sid-2")).RequestID, f.askBegin("toolu_poll")
 	for _, c := range []struct{ path, id string }{{"/api/team/approvals/", lead}, {"/api/relay/wait/", relay}, {"/api/ask/wait/", ask}} {
 		f.clock.Add(10_000)
 		if code, body := f.do(http.MethodGet, c.path+c.id+"?wait=0", nil); code != 200 {

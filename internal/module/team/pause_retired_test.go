@@ -48,20 +48,12 @@ func retiredPauseTable(t *testing.T, s *Store) {
 	}
 }
 
-// retiredFinalCard opens a self_relay card at 91 % and runs the clock past its deadline with one sweep.
+// retiredFinalCard seeds a self_relay card at 91 % an older daemon left and runs the clock past its deadline with one sweep.
 func (f *fixture) retiredFinalCard(sid string) team.RelayBeginResponse {
 	f.t.Helper()
 	r := beginReq(sid)
 	r.UsedPercentage = 91
-	code, body := f.do(http.MethodPost, "/api/relay/begin", r)
-	if code != http.StatusCreated {
-		f.t.Fatalf("begin %s: %d %s", sid, code, body)
-	}
-	var out team.RelayBeginResponse
-	if err := json.Unmarshal(body, &out); err != nil {
-		f.t.Fatal(err)
-	}
-	f.events()
+	out := f.seedSelfCard(r)
 	f.clock.Add(team.SelfRelayDeadlineS*1000 + 1)
 	f.m.tick()
 	return out
@@ -153,8 +145,9 @@ func TestPauseRetired_AReaskIdIsIgnored(t *testing.T) {
 	if _, err := f.m.store.db.Exec(`INSERT INTO pause_release_tokens (token, session_id, created_at) VALUES (?, 'sid-1', ?)`, token, f.clock.Load()); err != nil {
 		t.Fatal(err)
 	}
-	r := beginReq("sid-1")
+	r := manualReq("sid-1")
 	r.ReaskID = token
+	r.PersonToken = f.mintPerson("sid-1", team.PersonCmdRelay).Token
 	code, body := f.do(http.MethodPost, "/api/relay/begin", r)
 	if code != http.StatusCreated {
 		t.Fatalf("begin: %d %s", code, body)
@@ -223,26 +216,6 @@ func TestPauseRetired_APersonRelayLeavesALeftoverPauseAlone(t *testing.T) {
 	before := dump()
 	f.events()
 	out := f.personOpened("sid-1")
-	f.approvedByPerson(out)
-	if got := f.countOps("closed"); got != 1 {
-		t.Fatalf("%d closed broadcast(s), want 1", got)
-	}
-	if after := dump(); after != before {
-		t.Fatalf("the pause row changed: %q -> %q", before, after)
-	}
-}
-
-// Over an open card the person's /relay approves it as before, and the leftover row stays.
-func TestPauseRetired_APersonRelayOverACardLeavesALeftoverPauseAlone(t *testing.T) {
-	f := newFixture(t)
-	dump := seedRetiredPause(t, f, "sid-1")
-	before := dump()
-	card := f.manualOpened("sid-1")
-	f.events()
-	out := f.personOpened("sid-1")
-	if out.RequestID != card.RequestID {
-		t.Fatalf("a second request was opened: %+v vs %+v", out, card)
-	}
 	f.approvedByPerson(out)
 	if got := f.countOps("closed"); got != 1 {
 		t.Fatalf("%d closed broadcast(s), want 1", got)

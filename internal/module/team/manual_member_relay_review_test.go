@@ -38,25 +38,6 @@ func TestManualBegin_AKillingMemberIsRefused(t *testing.T) {
 	}
 }
 
-// codex critic: a member can enter killing AFTER the card opened (ClaimMemberKilling does not wait for an awaiting
-// approval); the approve and the reconcile must then cancel, or the seat is stranded on the old session.
-// Mutation gates: drop the killing check at the approve → approved (red); at closedRowReport → claimed (red).
-func TestManualApprove_ARowOfAMemberThatStartedBeingKilledIsCancelled(t *testing.T) {
-	f := newFixture(t)
-	f.makeMember("sid-1")
-	out := f.manualOpened("sid-1")
-	if err := f.m.store.SetMemberState("op-1", team.MemberKilling, f.clock.Load()); err != nil {
-		t.Fatal(err)
-	}
-	code, body := f.decide(out.RequestID, "approve")
-	if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrMemberRelayIsLeads {
-		t.Fatalf("approve: %d %s, want 409 %s", code, body, team.ErrMemberRelayIsLeads)
-	}
-	if op := f.op(out.Op.ID); op.State != team.RelayCancelled {
-		t.Fatalf("op = %s, want cancelled", op.State)
-	}
-}
-
 // codex incremental: the killing check and the claim must be one transaction (ClaimMemberKilling may land between a
 // handler-level check and the claim). So the store itself turns a claim of a killing member's self op into a cancel.
 // Mutation gate: drop the check in reportRelayIn → the op is claimed (red).
@@ -80,7 +61,7 @@ func TestRelayStore_AClaimOfAKillingMembersSelfOpIsACancel(t *testing.T) {
 func TestManualReconcile_AnApprovedRowOfAKillingMemberIsCancelled(t *testing.T) {
 	f := newFixture(t)
 	f.makeMember("sid-1")
-	out := f.manualOpened("sid-1")
+	out := f.seedSelfCard(manualReq("sid-1"))
 	if _, won, err := f.m.store.CloseIfOpen(out.RequestID, Close{State: team.StateApproved, DecidedAt: 1}); err != nil || !won {
 		t.Fatalf("approve in the store: won=%v err=%v", won, err)
 	}

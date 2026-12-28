@@ -2,7 +2,9 @@
 package teammod
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -43,6 +45,9 @@ func (f *fixture) approvedByPerson(out team.RelayBeginResponse) {
 	if a.State != team.StateApproved || a.DecidedBy == nil || a.DecidedBy.Kind != team.ClientKindPerson || a.DecidedBy.Label != team.PersonLabel {
 		f.t.Fatalf("row = %s by %+v, want approved by the person", a.State, a.DecidedBy)
 	}
+	if a.Grant != nil { // a grant belongs to a lead row
+		f.t.Fatalf("the self_relay row carries a grant: %+v", a.Grant)
+	}
 }
 
 // Mutation gate: route a person begin to the card path (ignore the token) → the row is open (red).
@@ -61,34 +66,6 @@ func TestPersonRelay_BeginIsApprovedAtOnce(t *testing.T) {
 	}
 	if got := f.countOps("opened"); got != 0 {
 		t.Fatalf("%d opened broadcast(s): a person's relay is announced closed only", got)
-	}
-}
-
-// Mutation gate: let the card path take the open card (open a second op) → ErrRelayOpen (red).
-func TestPersonRelay_AnOpenCardIsApprovedByThePerson(t *testing.T) {
-	f := newFixture(t)
-	code0, body0 := f.beginRaw("sid-1") // the threshold card the mod asked for
-	if code0 != http.StatusCreated {
-		t.Fatalf("card: %d %s", code0, body0)
-	}
-	var card team.RelayBeginResponse
-	_ = json.Unmarshal(body0, &card)
-	tok := f.mintPerson("sid-1", team.PersonCmdRelay)
-	code, body := f.beginPerson("sid-1", tok.Token)
-	if code != http.StatusCreated {
-		t.Fatalf("person begin over an open card: %d %s", code, body)
-	}
-	var out team.RelayBeginResponse
-	_ = json.Unmarshal(body, &out)
-	if out.RequestID != card.RequestID || out.Op.ID != card.Op.ID {
-		t.Fatalf("a second op was opened: %+v vs the card's %+v", out, card)
-	}
-	f.approvedByPerson(out)
-	if n := f.opCount(); n != 1 {
-		t.Fatalf("%d ops, want one", n)
-	}
-	if f.m.validPerson("sid-1", team.PersonCmdRelay, tok.Token) {
-		t.Fatal("the token is still good after it approved the card")
 	}
 }
 
@@ -160,7 +137,7 @@ func TestPersonRelay_AMemberIsApproved_AndOneBeingKilledIsRefused(t *testing.T) 
 	}
 }
 
-func TestPersonRelay_ABadTokenWritesNothing_AndNoTokenIsACard(t *testing.T) {
+func TestPersonRelay_ABadTokenWritesNothing(t *testing.T) {
 	f := newFixture(t)
 	code, body := f.beginPerson("sid-1", "deadbeef")
 	if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrPersonTokenInvalid {
@@ -173,11 +150,6 @@ func TestPersonRelay_ABadTokenWritesNothing_AndNoTokenIsACard(t *testing.T) {
 	tok := f.mintPerson("sid-1", team.PersonCmdLead)
 	if code, body := f.beginPerson("sid-1", tok.Token); code != http.StatusConflict {
 		t.Fatalf("a lead token on /relay: %d %s", code, body)
-	}
-	// manual without a token: a card, as before
-	out := f.manualOpened("sid-1")
-	if st := f.rowState(out.RequestID); st != team.StateOpen {
-		t.Fatalf("manual without a token: row %s, want open", st)
 	}
 }
 
@@ -248,51 +220,6 @@ func TestPersonRelay_ATokenSurvivesARefusalAndAStorageFailure(t *testing.T) {
 	}
 }
 
-// A card another request decides between the read and the CAS is not the person's to approve (codex attack): the answer says what
-// it became (never an empty 200) and the token is unspent. Mutation gate: ignore the lost CAS and answer 201 → red.
-func TestPersonRelay_ACardDeniedAtTheSameMomentIsNotApproved(t *testing.T) {
-	f := newFixture(t)
-	card := f.manualOpened("sid-1")
-	f.m.afterPersonCardRead = func() {
-		f.m.afterPersonCardRead = nil
-		if code, body := f.decide(card.RequestID, "deny"); code != http.StatusOK {
-			t.Errorf("deny: %d %s", code, body)
-		}
-	}
-	tok := f.mintPerson("sid-1", team.PersonCmdRelay)
-	code, body := f.beginPerson("sid-1", tok.Token)
-	if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrRelayOpen || e.Op == nil || e.Op.State != team.RelayCancelled {
-		t.Fatalf("a card denied at the same moment: %d %s, want 409 relay_open with the cancelled op", code, body)
-	}
-	if !f.m.validPerson("sid-1", team.PersonCmdRelay, tok.Token) {
-		t.Fatal("the token was spent although nothing was approved")
-	}
-}
-
-// Over an open card the approval and the op's claim are ONE transaction (codex critic): an op that cannot be claimed rolls the
-// whole approve back. Mutation gate: claim the op after the commit (as the generic close does) → the card is approved although
-// the op was not claimed (red).
-func TestPersonRelay_OverACardTheOpClaimIsInTheSameTransaction(t *testing.T) {
-	f := newFixture(t)
-	card := f.manualOpened("sid-1")
-	f.m.afterPersonCardRead = func() { // the op ends some other way between the read and the approve
-		f.m.afterPersonCardRead = nil
-		if _, err := f.m.store.db.Exec(`UPDATE relay_ops SET state = 'cancelled' WHERE id = ?`, card.Op.ID); err != nil {
-			t.Error(err)
-		}
-	}
-	tok := f.mintPerson("sid-1", team.PersonCmdRelay)
-	if code, body := f.beginPerson("sid-1", tok.Token); code != http.StatusInternalServerError {
-		t.Fatalf("an op that cannot be claimed: %d %s, want 500", code, body)
-	}
-	if st := f.rowState(card.RequestID); st != team.StateOpen {
-		t.Fatalf("the card is %s, want open (rolled back)", st)
-	}
-	if !f.m.validPerson("sid-1", team.PersonCmdRelay, tok.Token) {
-		t.Fatal("the token was spent by a rolled-back approve")
-	}
-}
-
 // The table does not keep dead tokens (codex attack): spent ones go at once, expired ones at the next touch. Mutation gate: keep
 // consumed tokens in the table → the length stays above 1 (red).
 func TestPerson_TheTableForgetsSpentAndExpiredTokens(t *testing.T) {
@@ -317,5 +244,80 @@ func TestPerson_TheTableForgetsSpentAndExpiredTokens(t *testing.T) {
 	f.m.persons.mu.Unlock()
 	if n != 0 {
 		t.Fatalf("%d tokens after the last was spent, want 0", n)
+	}
+}
+
+// createPersonSelfRelay runs the store's person path (CreateSelfRelayApproved) for sid-1 with a payload edited by edit, seam running
+// inside the transaction between the inserts and the approve.
+func createPersonSelfRelay(t *testing.T, s *Store, edit func(*team.SelfRelayPayload), seam func(*sql.Tx) error) (team.RelayOp, team.RelayOp, team.Approval, error) {
+	t.Helper()
+	op := selfOp("op-1", "sid-1", "_abc123", 1000)
+	a := selfRelayRow(op)
+	p := team.SelfRelayPayload{OpID: op.ID, UsedPercentage: 72.4, Window: 200_000, Manual: true, Person: true}
+	edit(&p)
+	a.Payload, _ = json.Marshal(p)
+	s.afterApprovedInsert = seam
+	_, claimed, err := s.CreateSelfRelayApproved(op, a, "h1", unattendedClose(2000, nil))
+	return op, claimed, a, err
+}
+
+// The reused fresh half is checked again inside the approve's transaction (a compaction or a sweep takes no createMu).
+func TestCreateSelfRelayApproved_AReusedHalfGoneInsideTheTransactionIsStale(t *testing.T) {
+	for _, gone := range []bool{false, true} {
+		s := openTestStore(t)
+		if _, err := s.db.Exec(`INSERT INTO relay_fresh_half (session_id, op_id, path, written_at) VALUES ('sid-1', 'op-old', '/p', 1)`); err != nil {
+			t.Fatal(err)
+		}
+		op, claimed, a, err := createPersonSelfRelay(t, s, func(p *team.SelfRelayPayload) { p.ReuseOp = "op-old" }, func(tx *sql.Tx) error {
+			if !gone {
+				return nil
+			}
+			_, err := tx.Exec(`DELETE FROM relay_fresh_half WHERE session_id = 'sid-1'`)
+			return err
+		})
+		if !gone {
+			if err != nil || claimed.State != team.RelayClaimed {
+				t.Fatalf("half still there: op %s err=%v, want claimed", claimed.State, err)
+			}
+			continue
+		}
+		if !errors.Is(err, ErrReuseStale) {
+			t.Fatalf("err = %v, want ErrReuseStale", err)
+		}
+		assertNothingWritten(t, s, a.ID, op.ID)
+		var n int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM relay_fresh_half WHERE session_id = 'sid-1' AND op_id = 'op-old'`).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("fresh rows = %d err=%v, want the delete rolled back", n, err)
+		}
+	}
+}
+
+// A member whose kill starts inside the approve's transaction is not relayed, not even by its person.
+func TestCreateSelfRelayApproved_AMemberKilledInsideTheTransactionRollsBack(t *testing.T) {
+	for _, killed := range []bool{false, true} {
+		s := openTestStore(t)
+		seedTeam(t, s, "team-1", "L1", 500)
+		seedMember(t, s, "sp-1", "team-1", "sid-1", 600)
+		op, claimed, a, err := createPersonSelfRelay(t, s, func(*team.SelfRelayPayload) {}, func(tx *sql.Tx) error {
+			if !killed {
+				return nil
+			}
+			_, err := tx.Exec(`UPDATE team_members SET state = 'killing' WHERE session_id = 'sid-1'`)
+			return err
+		})
+		if !killed {
+			if err != nil || claimed.State != team.RelayClaimed {
+				t.Fatalf("active member: op %s err=%v, want claimed", claimed.State, err)
+			}
+			continue
+		}
+		if !errors.Is(err, ErrMemberRelayIsLeads) {
+			t.Fatalf("err = %v, want ErrMemberRelayIsLeads", err)
+		}
+		assertNothingWritten(t, s, a.ID, op.ID)
+		var state string
+		if err := s.db.QueryRow(`SELECT state FROM team_members WHERE session_id = 'sid-1'`).Scan(&state); err != nil || state != "active" {
+			t.Fatalf("member = %q err=%v, want active (rolled back)", state, err)
+		}
 	}
 }

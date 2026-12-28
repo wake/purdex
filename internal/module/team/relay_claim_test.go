@@ -105,14 +105,14 @@ func TestClaim_IsIdempotentAndCarriesTheLead(t *testing.T) {
 
 func TestClaim_SelfOpIsBadTransition(t *testing.T) {
 	f := newFixture(t)
-	out := f.begin("sid-1")
+	out := f.personOpened("sid-1")
 	if code, _, ae := f.claim(out.Op.ID, "sid-1"); code != 409 || ae.Error != team.ErrBadTransition {
 		t.Fatalf("claim of a self op: %d %+v", code, ae)
 	}
 	if code, _, ae := f.seen(out.Op.ID, "sid-1"); code != 409 || ae.Error != team.ErrBadTransition {
 		t.Fatalf("seen of a self op: %d %+v", code, ae)
 	}
-	if got := f.op(out.Op.ID); got.State != team.RelayAwaitingApproval {
+	if got := f.op(out.Op.ID); got.State != team.RelayClaimed {
 		t.Fatalf("self op moved: %+v", got)
 	}
 }
@@ -199,21 +199,20 @@ func TestRelayOp_LongPollWakesOnEveryCommittedChange(t *testing.T) {
 	}
 }
 
-// An approval's close moves a self op (claimed) with no report route: its waiters wake too (the unattended and the click
-// paths end in the store's transaction).
+// An approval's close moves a self op (cancelled) with no report route: its waiters wake too (a card an older daemon left).
 func TestRelayOp_LongPollWakesOnAnApprovalClose(t *testing.T) {
 	f := newFixture(t)
-	out := f.begin("sid-1")
+	out := f.seedSelfCard(beginReq("sid-1"))
 	got := f.poll(out.Op.ID, 5)
 	waitFor(t, func() bool { return f.waitersOn(out.Op.ID) == 1 })
-	f.decide(out.RequestID, "approve")
+	f.decide(out.RequestID, "deny")
 	select {
 	case op := <-got:
-		if op.State != team.RelayClaimed {
+		if op.State != team.RelayCancelled || op.Reason != team.RelayReasonDenied {
 			t.Fatalf("answered %+v", op)
 		}
 	case <-time.After(4 * time.Second):
-		t.Fatal("the approve did not wake the op's long-poll")
+		t.Fatal("the deny did not wake the op's long-poll")
 	}
 }
 

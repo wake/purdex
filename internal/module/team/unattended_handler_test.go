@@ -101,7 +101,7 @@ func (f *fixture) streamOf() (ops []string, states []team.UnattendedState) {
 func TestUnattendedPut_OnRefusesOpenAgentRequestsAndBroadcastsChanged(t *testing.T) {
 	f := newFixture(t)
 	f.realUnattended()
-	lead, relay := f.create(uid(1)), f.begin("sid-2")
+	lead, relay := f.create(uid(1)), f.seedSelfCard(beginReq("sid-2"))
 	f.streamOf()
 	v := f.switchTo(true)
 	if !v.On || v.Since != f.clock.Load() || v.Refused != 1 || len(v.Approved) != 0 {
@@ -149,7 +149,7 @@ func TestUnattendedPut_OffKeepsTheListAndOpenRequests(t *testing.T) {
 	f := newFixture(t)
 	f.realUnattended()
 	f.makeMember("sid-1")
-	card := f.manualOpened("sid-1") // the card stays open: it is a person's
+	card := f.seedSelfCard(manualReq("sid-1")) // the card stays open: it is a person's
 	f.switchTo(true)
 	closedAt(t, f.m.store, "old-relay", f.clock.Load(), team.UnattendedClient(), team.StateApproved) // a row an older daemon approved
 	f.clock.Add(1_000)
