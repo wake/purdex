@@ -149,7 +149,7 @@ func TestDeviceScope_RealDaemonRoutes(t *testing.T) {
 	}
 	// Reachable: the scope lets these through to their own handlers (whatever those answer, not device_forbidden).
 	for _, r := range []struct{ method, path string }{
-		{"GET", "/api/info"}, {"GET", "/api/hostconfig"}, {"GET", "/api/fleet"}, {"GET", "/api/watch/wake-settings"}, {"GET", "/api/pool/jobs"}, {"GET", "/api/pool/jobs/j_abc"}, {"GET", "/api/pool/jobs/j_abc/log"}, {"GET", "/api/pool/facts/history"}, {"GET", "/api/pool/facts/series"}, {"GET", "/api/sessions/x/launch-plan"}, {"POST", "/api/sessions/x/launch"}, {"POST", "/api/sessions/x/read"}, {"PUT", "/api/team/relay-quota"}, {"PUT", "/api/team/max-members"}, {"GET", "/api/sessions/x/provenance"}, {"GET", "/api/team/unattended"},
+		{"GET", "/api/info"}, {"GET", "/api/hostconfig"}, {"GET", "/api/fleet"}, {"GET", "/api/watch/wake-settings"}, {"GET", "/api/pool/jobs"}, {"GET", "/api/pool/jobs/j_abc"}, {"GET", "/api/pool/jobs/j_abc/log"}, {"GET", "/api/pool/facts/history"}, {"GET", "/api/pool/facts/series"}, {"GET", "/api/sessions/x/launch-plan"}, {"POST", "/api/sessions/x/launch"}, {"POST", "/api/sessions/x/read"}, {"PUT", "/api/team/max-members"}, {"GET", "/api/sessions/x/provenance"}, {"GET", "/api/team/unattended"},
 		{"GET", "/api/push/devices"}, {"GET", "/api/profiles"}, {"GET", "/api/profiles/p_0123456789ab"}, {"PUT", "/api/devices/self"},
 		{"GET", "/api/conversations/claude/sid"}, {"POST", "/api/ws-ticket"},
 		{"POST", "/api/agent/upload"},

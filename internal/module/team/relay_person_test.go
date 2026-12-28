@@ -96,10 +96,7 @@ func TestPersonRelay_AnOpenCardIsApprovedByThePerson(t *testing.T) {
 func TestPersonRelay_UnattendedWithNoQuotaStillApprovedAndSpendsNothing(t *testing.T) {
 	f := newFixture(t)
 	f.unatt.set(true)
-	if _, err := f.m.store.db.Exec(`INSERT INTO relay_quotas (root_session_id, self_left, member_pool_left, updated_at, updated_by, rev)
-		VALUES ('sid-1', 0, 0, 7, 'app', 3)`); err != nil {
-		t.Fatal(err)
-	}
+	f.legacyQuotaRow() // a database upgraded from before phase 7 still holds the row
 	out := f.personOpened("sid-1")
 	f.approvedByPerson(out)
 	if got := f.selfLeft("sid-1"); got != 0 {
@@ -120,10 +117,7 @@ func TestPersonRelay_UnattendedWithNoQuotaStillApprovedAndSpendsNothing(t *testi
 func TestPersonRelay_AStoredZeroQuotaRowIsUntouchedByAManualRelay(t *testing.T) {
 	f := newFixture(t)
 	f.unatt.set(true)
-	if _, err := f.m.store.db.Exec(`INSERT INTO relay_quotas (root_session_id, self_left, member_pool_left, updated_at, updated_by, rev)
-		VALUES ('sid-1', 0, 0, 7, 'app', 3)`); err != nil {
-		t.Fatal(err)
-	}
+	f.legacyQuotaRow()                          // a database upgraded from before phase 7 still holds the row
 	f.approvedByPerson(f.personOpened("sid-1")) // personOpened insists on 201
 	var left, pool int
 	var at, rev int64
