@@ -17,6 +17,7 @@ import { useI18nStore } from '../../stores/useI18nStore'
 import { StatusOverlay } from './StatusOverlay'
 import { ToBottomButton } from './ToBottomButton'
 import { DeckItem } from './DeckItem'
+import { useJumpTarget } from './useJumpTarget'
 import { FindBar } from './FindBar'
 import { focusSessionInput } from './focus-input'
 import { closeFind, findKey, useFindState } from '../../lib/conversations/find-memory'
@@ -157,6 +158,8 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
   const older = useOlderTurns({ box: boxEl, hasMore: doc.hasMoreBefore, paging: entry.paging, firstTurn, generation: doc.generation, placed: scroll.placed, load, shiftBy: scroll.shiftBy })
 
   useKeepPlaceOnTypeChange(boxEl, scroll.shiftBy)
+  // After the follow effect above: a turn landing in the same commit must not win over the jump.
+  useJumpTarget({ key: findMemory, box: boxEl, units: () => deckUnits(doc.turns, EAGER_TURNS, entry.subagents), fold: foldStore, release: scroll.release, generation: doc.generation })
 
   const onScroll = (e: UIEvent<HTMLDivElement>) => {
     onBoxScroll(e)

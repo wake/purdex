@@ -16,6 +16,7 @@ import { AgentBubble, UserBubble } from './ChatBubbles'
 import { ConversationHostContext } from './conversation-host'
 import { PeerLine } from './ChatPeerLine'
 import { ChatHeader } from './ChatHeader'
+import { useJumpTarget } from './useJumpTarget'
 import { FindBar } from './FindBar'
 import { focusSessionInput } from './focus-input'
 import { closeFind, findKey, useFindState } from '../../lib/conversations/find-memory'
@@ -143,6 +144,7 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
     void onReturnToLive?.().then(() => { armed.current = true; setLanded((n) => n + 1) })
   }, [detached, onReturnToLive, scrollToBottom])
   const [boxEl, setBoxEl] = useState<HTMLDivElement | null>(null)
+  useJumpTarget({ key: findMemory, box: boxEl, units: () => chatUnits(turns), fold, release: scroll.release, generation: generation ?? 0 })
   const setBox = useCallback((node: HTMLDivElement | null) => { setBoxEl(node); attach(node) }, [attach])
   // Older pages as the reader goes up (the deck's rule, useOlderTurns); the place is kept when one lands above.
   const load = useCallback(() => onLoadOlder?.(), [onLoadOlder])
