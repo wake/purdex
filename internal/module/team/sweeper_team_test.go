@@ -147,7 +147,7 @@ func TestTick_ALeadRelayKeepsItsTeam(t *testing.T) {
 	if code, body := f.do(http.MethodPost, "/api/team/approvals/"+uid(1)+"/decide", appApprove(nil)); code != 200 {
 		t.Fatalf("approve lead: %d %s", code, body)
 	}
-	out := f.personOpened("sid-1") // the lead self-relays (relay.self_lead on)
+	out := f.personOpened("sid-1") // the person relays the lead (the switches do not apply)
 	report := func(req team.RelayReportRequest) {
 		t.Helper()
 		if code, body := f.do(http.MethodPost, "/api/relay/ops/"+out.Op.ID+"/report", req); code != 200 {
