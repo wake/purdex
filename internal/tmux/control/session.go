@@ -1,10 +1,12 @@
 package control
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"github.com/wake/purdex/internal/execstat"
 	"io"
 	"strings"
 	"sync"
@@ -200,5 +202,40 @@ func (s *session) close(err error) {
 	}
 	if s.onClose != nil {
 		s.onClose(err)
+	}
+}
+
+// maxLine caps one reply line; tmux never sends anything close (a pane path or title is a few hundred bytes).
+const maxLine = 1 << 20
+
+var errOverlong = errors.New("control: reply line too long")
+
+// readFrom feeds r line by line until EOF or a line past maxLine, then closes the session.
+// It never holds more than maxLine plus one buffer of a line.
+func (s *session) readFrom(r io.Reader) {
+	br := bufio.NewReaderSize(r, 64<<10)
+	var buf []byte
+	for {
+		frag, err := br.ReadSlice('\n')
+		buf = append(buf, frag...)
+		n := len(buf)
+		if n > 0 && buf[n-1] == '\n' {
+			n--
+		}
+		if n > maxLine {
+			execstat.Event("tmux.control.overlong")
+			s.close(errOverlong)
+			io.Copy(io.Discard, br) // keep the child from blocking on a full pipe until it is killed
+			return
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil {
+			s.close(io.EOF)
+			return
+		}
+		s.feed(string(buf[:n]))
+		buf = buf[:0]
 	}
 }

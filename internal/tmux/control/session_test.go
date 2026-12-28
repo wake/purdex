@@ -344,3 +344,26 @@ func TestSessionBlockedWriteClose(t *testing.T) {
 		t.Fatalf("onClose called %d times", *n)
 	}
 }
+
+func TestReadFromLineCap(t *testing.T) {
+	line := func(n int) string { return "%x " + strings.Repeat("a", n-3) + "\n" }
+	run := func(in string) (notes int, closeErr error) {
+		var got []error
+		s := &session{w: io.Discard, onClose: func(e error) { got = append(got, e) }, notify: func(Notification) { notes++ }}
+		s.readFrom(strings.NewReader(in))
+		return notes, got[0]
+	}
+	forged, over := eventCount("tmux.control.forged"), eventCount("tmux.control.overlong")
+	if n, err := run(line(maxLine)); n != 1 || err != io.EOF {
+		t.Fatalf("exactly maxLine: notes=%d err=%v", n, err)
+	}
+	if n, err := run(line(maxLine+1) + line(10)); n != 0 || !errors.Is(err, errOverlong) {
+		t.Fatalf("maxLine+1: notes=%d err=%v", n, err)
+	}
+	if d := eventCount("tmux.control.overlong") - over; d != 1 {
+		t.Fatalf("overlong events +%d, want 1", d)
+	}
+	if d := eventCount("tmux.control.forged") - forged; d != 0 {
+		t.Fatalf("forged events +%d, want 0", d)
+	}
+}

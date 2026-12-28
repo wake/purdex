@@ -1,7 +1,6 @@
 package control
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -239,15 +238,7 @@ func (c *Conn) connectOnce(ctx context.Context) (res connResult) {
 	readerDone := make(chan struct{})
 	go func() {
 		defer close(readerDone)
-		r := bufio.NewReader(stdout)
-		for {
-			line, err := r.ReadString('\n')
-			if err != nil {
-				s.close(io.EOF)
-				return
-			}
-			s.feed(strings.TrimSuffix(line, "\n"))
-		}
+		s.readFrom(stdout)
 	}()
 
 	defer func() {
