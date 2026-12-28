@@ -53,7 +53,7 @@ func TestUnattendedRetired_AnOpenSelfRelayCardIsNeverAutoApproved(t *testing.T) 
 }
 
 // Approving a self_relay card an older daemon left open cancels it (the kind is retired, D9: its op follows), and the person's
-// next /relay goes through. "Deny" on such a card is guarded by TestRelayBegin_ApprovalCloseMovesTheOp.
+// next /relay goes through. "Deny" on such a card is guarded by TestRelayApprovalCloseMovesTheOp.
 // Mutation gate: give self_relay its old approve again -> 200, approved and claimed (red).
 func TestUnattendedRetired_ApprovingAnOldSelfRelayCardCancelsIt(t *testing.T) {
 	for name, manual := range map[string]bool{"an automatic card": false, "a manual card": true} {
