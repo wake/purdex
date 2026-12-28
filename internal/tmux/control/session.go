@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 var (
@@ -33,6 +34,7 @@ type pending struct {
 	abandoned bool
 	res       result
 	haveRes   bool // command block done, waiting for the nonce block
+	sent      time.Time
 }
 
 type session struct {
@@ -80,6 +82,7 @@ func (s *session) run(ctx context.Context, args []string) (string, error) {
 			p.ch <- result{err: ErrClosed}
 			return
 		}
+		p.sent = time.Now()
 		s.fifo = append(s.fifo, p)
 		s.mu.Unlock()
 		if _, err := s.w.Write([]byte(line + "\ndisplay -p " + p.nonce + "\n")); err != nil {
@@ -95,6 +98,16 @@ func (s *session) run(ctx context.Context, args []string) (string, error) {
 		s.mu.Unlock()
 		return "", ctx.Err()
 	}
+}
+
+// headWait is how long the oldest unanswered command has waited (0 when none).
+func (s *session) headWait() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.fifo) == 0 {
+		return 0
+	}
+	return time.Since(s.fifo[0].sent)
 }
 
 func (s *session) feed(line string) {

@@ -1,0 +1,304 @@
+package control
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/wake/purdex/internal/execstat"
+)
+
+var sockSeq atomic.Int64
+
+// newSock returns a private tmux -L label and kills that server on cleanup. It never touches the default server.
+func newSock(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not found")
+	}
+	t.Setenv("TMUX", "")
+	sock := fmt.Sprintf("ctl-%d-%d", os.Getpid(), sockSeq.Add(1))
+	t.Cleanup(func() { exec.Command("tmux", "-L", sock, "kill-server").Run() })
+	return sock
+}
+
+func tmuxOut(t *testing.T, sock string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("tmux", append([]string{"-L", sock}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("tmux %v: %v: %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func newSession(t *testing.T, sock string, args ...string) {
+	t.Helper()
+	tmuxOut(t, sock, append([]string{"-f", "/dev/null", "new-session", "-d"}, args...)...)
+}
+
+func waitFor(t *testing.T, d time.Duration, what string, cond func() bool) {
+	t.Helper()
+	end := time.Now().Add(d)
+	for !cond() {
+		if time.Now().After(end) {
+			t.Fatalf("timeout after %v waiting for %s", d, what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func eventCount(name string) int64 {
+	for _, s := range execstat.Events() {
+		if s.Name == name {
+			return s.Total
+		}
+	}
+	return 0
+}
+
+func startConn(t *testing.T, sock string) (*Conn, context.CancelFunc) {
+	t.Helper()
+	c := New(Options{Socket: sock})
+	ctx, cancel := context.WithCancel(context.Background())
+	c.Start(ctx)
+	t.Cleanup(cancel)
+	return c, cancel
+}
+
+func waitReady(t *testing.T, c *Conn, d time.Duration) {
+	t.Helper()
+	waitFor(t, d, "Ready", func() bool { return c.State() == Ready })
+}
+
+func TestConnReadyAndGeneration(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock)
+	c, _ := startConn(t, sock)
+	waitReady(t, c, 2*time.Second)
+	want := tmuxOut(t, sock, "display-message", "-p", "#{pid}:#{start_time}")
+	if got := c.Generation(); got != want {
+		t.Fatalf("Generation = %q, want %q", got, want)
+	}
+}
+
+func TestConnKillServerThenKick(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock)
+	c, _ := startConn(t, sock)
+	waitReady(t, c, 2*time.Second)
+	tmuxOut(t, sock, "kill-server")
+	waitFor(t, time.Second, "Down", func() bool { return c.State() == Down })
+	if g := c.Generation(); g != "" {
+		t.Fatalf("Generation while down = %q", g)
+	}
+	newSession(t, sock)
+	c.Kick()
+	waitReady(t, c, 2*time.Second)
+}
+
+func TestConnDetachReconnects(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock)
+	c, _ := startConn(t, sock)
+	waitReady(t, c, 2*time.Second)
+	before := eventCount("tmux.control.reconnect")
+	tmuxOut(t, sock, "detach-client", "-s", tmuxOut(t, sock, "list-clients", "-F", "#{client_session}"))
+	waitFor(t, 3*time.Second, "reconnect", func() bool {
+		return eventCount("tmux.control.reconnect") > before && c.State() == Ready
+	})
+	if _, err := c.Run(context.Background(), "display-message", "-p", "ok"); err != nil {
+		t.Fatalf("Run after reconnect: %v", err)
+	}
+}
+
+func TestConnAttachedSessionKilledStaysReady(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock, "-s", "a")
+	newSession(t, sock, "-s", "b")
+	c, _ := startConn(t, sock)
+	waitReady(t, c, 2*time.Second)
+	before := eventCount("tmux.control.reconnect")
+	tmuxOut(t, sock, "kill-session", "-t", tmuxOut(t, sock, "list-clients", "-F", "#{client_session}"))
+	end := time.Now().Add(700 * time.Millisecond)
+	for time.Now().Before(end) {
+		if c.State() != Ready {
+			t.Fatal("connection dropped when the attached session was killed")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if eventCount("tmux.control.reconnect") != before {
+		t.Fatal("reconnected")
+	}
+	if _, err := c.Run(context.Background(), "display-message", "-p", "ok"); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+}
+
+func TestConnDoesNotResizeWindow(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock, "-x", "120", "-y", "40")
+	size := func() string { return tmuxOut(t, sock, "display-message", "-p", "#{window_width}x#{window_height}") }
+	before := size()
+	c, _ := startConn(t, sock)
+	waitReady(t, c, 2*time.Second)
+	if after := size(); after != before {
+		t.Fatalf("window size %s -> %s", before, after)
+	}
+}
+
+// Production has no -L, so $TMUX is what would redirect the child; A is the default socket under a private TMUX_TMPDIR.
+func TestConnIgnoresTMUXEnv(t *testing.T) {
+	tmp, err := os.MkdirTemp("/tmp", "pdxc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(tmp) })
+	b := newSock(t)
+	newSession(t, b)
+	tmuxEnv := tmuxOut(t, b, "display-message", "-p", "#{socket_path},#{pid},0")
+	t.Setenv("TMUX_TMPDIR", tmp)
+	a := "default"
+	t.Cleanup(func() { exec.Command("tmux", "-L", a, "kill-server").Run() })
+	newSession(t, a)
+	t.Setenv("TMUX", tmuxEnv)
+	c, _ := startConn(t, "")
+	waitReady(t, c, 2*time.Second)
+	wantA := tmuxOut(t, a, "display-message", "-p", "#{pid}:#{start_time}")
+	if g := c.Generation(); g != wantA {
+		t.Fatalf("Generation = %q, want A = %q (B is %s)", g, wantA, tmuxEnv)
+	}
+}
+
+func TestConnForgedPathReconnects(t *testing.T) {
+	sock := newSock(t)
+	dir := filepath.Join(t.TempDir(), "x\n%end 0 0 1\ny")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	newSession(t, sock, "-c", dir)
+	waitFor(t, 2*time.Second, "pane cwd", func() bool {
+		return strings.Contains(tmuxOut(t, sock, "display-message", "-p", "#{pane_current_path}"), "%end")
+	})
+	c, _ := startConn(t, sock)
+	waitReady(t, c, 2*time.Second)
+	before := eventCount("tmux.control.forged")
+	_, err := c.Run(context.Background(), "display-message", "-p", "#{pane_current_path}")
+	if !errors.Is(err, ErrClosed) {
+		t.Fatalf("err = %v, want ErrClosed", err)
+	}
+	waitFor(t, time.Second, "forged event", func() bool { return eventCount("tmux.control.forged") == before+1 })
+	waitReady(t, c, 3*time.Second)
+}
+
+// Records which session a plain `tmux attach` (no -t) picks while the control client is attached.
+func TestConnPlainAttachWithControlClient(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock, "-s", "X")
+	newSession(t, sock, "-s", "Y")
+	c, _ := startConn(t, sock)
+	waitReady(t, c, 2*time.Second)
+	scr := exec.Command("script", "-q", "/dev/null", "tmux", "-L", sock, "attach")
+	scr.Env = append(os.Environ(), "TERM=xterm-256color") // the job runner may not set one
+	in, err := scr.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := scr.Start(); err != nil {
+		t.Skipf("script: %v", err)
+	}
+	t.Cleanup(func() { in.Close(); scr.Process.Kill(); scr.Wait() })
+	var got string
+	waitFor(t, 3*time.Second, "plain client", func() bool {
+		for _, l := range strings.Split(tmuxOut(t, sock, "list-clients", "-F", "#{client_control_mode} #{client_session}"), "\n") {
+			if s, ok := strings.CutPrefix(l, "0 "); ok {
+				got = s
+				return true
+			}
+		}
+		return false
+	})
+	t.Logf("control client on %q; plain attach (no -t) landed on %q", tmuxOut(t, sock, "list-clients", "-F", "#{client_control_mode} #{client_session}"), got)
+	if got != "X" && got != "Y" {
+		t.Fatalf("plain client on %q", got)
+	}
+}
+
+func TestConnCtxEndStopsChild(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock)
+	c, cancel := startConn(t, sock)
+	waitReady(t, c, 2*time.Second)
+	cancel()
+	waitFor(t, time.Second, "no clients left", func() bool {
+		return tmuxOut(t, sock, "list-clients", "-F", "#{client_session}") == ""
+	})
+	if _, err := c.Run(context.Background(), "display-message", "-p", "x"); !errors.Is(err, ErrClosed) {
+		t.Fatalf("Run after ctx end = %v, want ErrClosed", err)
+	}
+}
+
+func TestConnNoServerNoSession(t *testing.T) {
+	sock := newSock(t)
+	c, _ := startConn(t, sock)
+	time.Sleep(300 * time.Millisecond)
+	if c.State() != Down {
+		t.Fatalf("state with no server = %v", c.State())
+	}
+	if _, err := c.Run(context.Background(), "display-message", "-p", "x"); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("Run = %v, want ErrNotReady", err)
+	}
+	// a server that keeps running with zero sessions
+	tmuxOut(t, sock, "-f", "/dev/null", "start-server", ";", "set", "-s", "exit-empty", "off")
+	c.Kick()
+	time.Sleep(300 * time.Millisecond)
+	if c.State() != Down {
+		t.Fatalf("state with no session = %v", c.State())
+	}
+	if _, err := c.Run(context.Background(), "display-message", "-p", "x"); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("Run = %v, want ErrNotReady", err)
+	}
+	tmuxOut(t, sock, "new-session", "-d")
+	c.Kick()
+	waitReady(t, c, 2*time.Second)
+}
+
+func TestConnWedgedConnectionIsReplaced(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock)
+	c := New(Options{Socket: sock, Timeout: 300 * time.Millisecond})
+	ctx, cancel := context.WithCancel(context.Background())
+	c.Start(ctx)
+	t.Cleanup(cancel)
+	waitReady(t, c, 2*time.Second)
+	// control mode hands the client's stdio to the server, so it is the server that has to stall
+	pid, err := strconv.Atoi(tmuxOut(t, sock, "display-message", "-p", "#{pid}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(pid, syscall.SIGCONT) }) // runs before newSock's kill-server
+	before := eventCount("tmux.control.reconnect")
+	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil { // this test's private server
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	start := time.Now()
+	rctx, rcancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer rcancel()
+	_, err = c.Run(rctx, "display-message", "-p", "x")
+	if !errors.Is(err, ErrClosed) || time.Since(start) > 3*time.Second {
+		t.Fatalf("Run = %v after %v, want ErrClosed within 3s", err, time.Since(start))
+	}
+	syscall.Kill(pid, syscall.SIGCONT)
+	waitFor(t, 3*time.Second, "replacement", func() bool {
+		return eventCount("tmux.control.reconnect") > before && c.State() == Ready
+	})
+}
