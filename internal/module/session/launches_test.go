@@ -55,6 +55,7 @@ func TestLaunchLineFor_RejectsUnvalidatedValues(t *testing.T) {
 		{"resume without id", "resume", "", "", "", ""},
 		{"unknown kind", "bogus", "", "", "", ""},
 		{"empty template line", "resume", "s1", "", "", "   "},
+		{"template without the id", "resume", "s1", "", "", "claude --continue"}, // it would start a conversation nobody asked for
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

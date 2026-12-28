@@ -6,6 +6,9 @@ import { useSessionStore } from '../stores/useSessionStore'
 import { useShownHostsStore } from '../stores/useShownHostsStore'
 import { syncIdOfSync } from '../lib/profile/host-identity'
 
+// No test here has a daemon (#4038): these reads fail as they would with none, instead of reaching the network.
+vi.mock('../lib/host-api', async (orig) => ({ ...(await orig<typeof import('../lib/host-api')>()), listSessions: () => Promise.reject(new Error('no network')) }))
+
 const HOST_A = 'host-a'
 const HOST_B = 'host-b'
 

@@ -15,6 +15,13 @@ import { ApprovalApiError } from '../../lib/team/approval-api'
 import { configureRoots, resetRoots, useRootsStore } from '../../lib/team/roots'
 import type { TeamRoster } from '../../lib/team/roster'
 
+// No test here has a daemon (#4038): these reads fail as they would with none, instead of reaching the network.
+vi.mock('../../lib/team/approval-api', async (orig) => {
+  const o = await orig<typeof import('../../lib/team/approval-api')>()
+  // what send throws when the transport fails
+  return { ...o, send: () => Promise.reject(new o.ApprovalApiError(0, 'network', 'no network')) }
+})
+
 const H = 'host-a'
 const T = 't-L'
 const lead = { session_id: 'L', ref: '_lead00', address: 'mlab/lead-xx', live: true }

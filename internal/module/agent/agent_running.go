@@ -58,10 +58,25 @@ func (m *Module) AgentRunning(ctx context.Context, code string) (bool, error) {
 }
 
 // RootSession implements session.LaunchAgentFacts: the conversation (session id) of the session's live Claude Code root frame.
+// Every confirmed root frame of the session is looked at, not only its session-wide owner (resolveSessionOwnerErr's answer): a
+// newer frame of another agent in a sibling pane does not hide it. Several Claude Code frames: the owner tie-break.
 func (m *Module) RootSession(ctx context.Context, code string) (string, bool, error) {
-	owner, found, err := m.resolveSessionOwnerErr(ctx, code)
-	if err != nil || !found || owner.AgentType != "cc" || owner.SessionID == "" {
-		return "", false, err
+	if m.frames == nil || m.tmux == nil || code == "" {
+		return "", false, nil
 	}
-	return owner.SessionID, true, nil
+	ctx, cancel := context.WithTimeout(ctx, provenanceTimeout)
+	defer cancel()
+	pass := m.NewOwnerPass(nil).(*ownerPass)
+	pass.Resolve(ctx, code)
+	if res := pass.Confirm(ctx)[code]; res.Err != nil {
+		return "", false, res.Err
+	}
+	var best PaneOwner
+	found := false
+	for _, o := range pass.ConfirmedOwners(code) {
+		if o.AgentType == "cc" && (!found || betterOwner(o, best)) {
+			best, found = o, true
+		}
+	}
+	return best.SessionID, found, nil
 }
