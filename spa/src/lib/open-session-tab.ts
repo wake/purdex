@@ -98,10 +98,11 @@ export function activateTabPane(tabId: string, paneId: string): void {
 export type FocusOutcome = 'activated' | 'opened' | 'none'
 
 /**
- * Activate the tab already showing `session`, else open one and show its workspace; `'none'` when `openSessionTab`
- * opens nothing. The activate path has no hidden-host gate: a caller checks that itself.
+ * Activate the tab already showing `session`, else open one and show its workspace; `'none'` when the host is hidden in
+ * this workbench (even with a tab still open on it) or `openSessionTab` opens nothing.
  */
 export function focusOrOpenSession(hostId: string, session: Session, opts?: { quiet?: boolean }): FocusOutcome {
+  if (!isRefShownNow(hostId)) return 'none'
   // Live panes only (an ended pane's code may be a new session's after a tmux restart), a primary pane preferred.
   const hit = findTabAndPaneBySessionCode(useTabStore.getState().tabs, hostId, session.code)
   if (hit) {

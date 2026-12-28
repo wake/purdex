@@ -152,4 +152,14 @@ describe('focusOrOpenSession', () => {
     expect(focusOrOpenSession(HOST, session())).toBe('none')
     expect(useTabStore.getState().tabOrder).toEqual([])
   })
+
+  it('a hidden host whose tab is still open: none, and the tab on screen stays', () => {
+    focusOrOpenSession(HOST, session())
+    openTabs([...Object.values(useTabStore.getState().tabs), blankTab('tO')], 'tO')
+    useShownHostsStore.setState({ ids: [] })
+
+    expect(focusOrOpenSession(HOST, session())).toBe('none')
+
+    expect(useTabStore.getState().activeTabId).toBe('tO')
+  })
 })
