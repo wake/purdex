@@ -119,7 +119,7 @@ refresh-client -B 'topo::#{S:#{session_id}=#{session_attached}[#{W:#{window_id}(
 | 沒有 control client（現在的行為） | **Y**（最近建立的那個） |
 | control client 已經接在 Y（它不帶 `-t`，也接到 Y） | **X** |
 
-tmux 的 attach 不帶 `-t` 時優先挑沒有人接的 session，control client 佔了 Y，一般 client 就改接 X。**所以這是使用者看得到的行為改變**：開了 control 連線之後，使用者不帶 `-t` 的 `tmux attach` 會接到和以前不同的 session；另外被 control client 接著的 session 在 `tmux ls` 會顯示 `(attached)`（上表已列）。測試只記錄行為，不為它改設計；是否要處理由 lead 與使用者決定。
+tmux 的 attach 不帶 `-t` 時優先挑沒有人接的 session，control client 佔了 Y，一般 client 就改接 X。**所以這是使用者看得到的行為改變**：開了 control 連線之後，使用者不帶 `-t` 的 `tmux attach` 會接到和以前不同的 session；另外被 control client 接著的 session 在 `tmux ls` 會顯示 `(attached)`（上表已列）。測試只記錄行為，不為它改設計。**lead 決定接受這個改變、已告知使用者**（12-28）：App 的終端機分頁本來就各自 attach 在 session 上，使用者不帶 `-t` 的 attach 挑到哪本來就受這些 client 影響；另開專用 session 反而要在 `tmux ls` 與清單裡過濾，沒有 server 時還得決定要不要替使用者起一個。使用者反對的話，在 D2a 接上正式碼之前改。
 
 ### 2.4 window 尺寸
 
