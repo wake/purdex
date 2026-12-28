@@ -56,7 +56,6 @@ var deviceAllowed = map[string]bool{
 	"GET /api/team/approvals/{id}/lead-names": true, // the names a lead request could take now (name pool v2 §5.3): the phone's card too
 	"GET /api/team/unattended":                true,
 	"PUT /api/team/unattended":                true,
-	"PUT /api/team/relay-quota":               true, // the user's call (2026-10-09 20:2x): the phone may set the relay quota ...
 	"PUT /api/team/max-members":               true, // ... and the team size cap
 	"POST /api/relay/self":                    true,
 	// nex: the executions list; the engine mount is narrowed by deviceNexAllowed

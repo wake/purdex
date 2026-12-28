@@ -40,18 +40,12 @@ func (f *fixture) insertAwaitingMemberRelay(opID, rowID string, base team.RelayO
 
 func (f *fixture) setPool(sid string, pool int) {
 	f.t.Helper()
-	if _, _, err := f.m.store.SetRelayQuota(sid, nil, &pool, f.clock.Load(), "app"); err != nil {
-		f.t.Fatal(err)
-	}
+	f.legacyQuota(sid, "member_pool_left", pool)
 }
 
 func (f *fixture) poolLeft(sid string) int {
 	f.t.Helper()
-	q, _, err := f.m.store.RelayQuotaOf(sid)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	return q.MemberPoolLeft
+	return f.legacyQuotaOf(sid, "member_pool_left")
 }
 
 // awaiting_approval leads to claimed or cancelled for a self op, to cancelled only for a member op. Mutation gate: let a
