@@ -15,22 +15,18 @@ const mockOpenSingletonTab = vi.fn(() => 'tab-1')
 const mockSetActiveTab = vi.fn()
 const mockInsertTab = vi.fn()
 
-vi.mock('../../stores/useTabStore', () => {
-  const stateOf = () => ({
-    openSingletonTab: mockOpenSingletonTab,
-    setActiveTab: mockSetActiveTab,
-    tabs: {},
-    // The master's world, settled (the shown-hosts reader reads the tag: per-workbench shown hosts A2).
-    worldId: 'master',
-    worldEpoch: 0,
-  })
-  // Callable too: usePeerInfo (borrowed for the host-level peer fetch rule) reads the tab store through a selector.
-  const useTabStore = Object.assign((selector: (s: ReturnType<typeof stateOf>) => unknown) => selector(stateOf()), {
-    getState: stateOf,
+vi.mock('../../stores/useTabStore', () => ({
+  useTabStore: {
+    getState: () => ({
+      openSingletonTab: mockOpenSingletonTab,
+      setActiveTab: mockSetActiveTab,
+      // The master's world, settled (the shown-hosts reader reads the tag: per-workbench shown hosts A2).
+      worldId: 'master',
+      worldEpoch: 0,
+    }),
     subscribe: () => () => {},
-  })
-  return { useTabStore }
-})
+  },
+}))
 
 vi.mock('../../stores/useWorkspaceStore', () => {
   const store = Object.assign(

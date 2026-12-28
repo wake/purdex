@@ -4,8 +4,6 @@ import { useSessionStore } from '../../stores/useSessionStore'
 import { useHostStore } from '../../stores/useHostStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { useAgentStore, type AgentStatus } from '../../stores/useAgentStore'
-import { usePeerStore } from '../../stores/usePeerStore'
-import { sameGeneration, usePeerInfo } from '../../hooks/usePeerInfo'
 import { hostFetch, renameSession } from '../../lib/host-api'
 import { compositeKey } from '../../lib/composite-key'
 import { connectionErrorMessage } from '../../lib/host-utils'
@@ -73,10 +71,6 @@ export function SessionsSection({ hostId }: Props) {
   const [renamingCode, setRenamingCode] = useState<string | null>(null)
   const [deletingCode, setDeletingCode] = useState<string | null>(null)
   const agentStatuses = useAgentStore((s) => s.statuses)
-  const peerRows = usePeerStore((s) => (Object.hasOwn(s.byHost, hostId) ? s.byHost[hostId] : undefined)?.rows)
-  // The host-level fetch rule (fetch once when online and never fetched, re-read past PEER_STALE_AFTER_MS) lives in
-  // this hook; the section borrows it and looks at no single session.
-  usePeerInfo(hostId, null, null)
   // A host hidden in this workbench stays listed and manageable; only "open" (it creates a tab) is not offered
   // (plan H2d-2, §0.21 user rules 1 / 5). "New session" creates no tab and stays (§0.29).
   const shown = useIsRefShown(hostId)
@@ -157,15 +151,7 @@ export function SessionsSection({ hostId }: Props) {
                       {renamingCode === session.code ? (
                         <InlineRename hostId={hostId} session={session} onDone={() => setRenamingCode(null)} />
                       ) : (
-                        <>
-                          <span className="text-text-primary">{session.name}</span>
-                          {(() => {
-                            const row = peerRows && Object.hasOwn(peerRows, session.code) ? peerRows[session.code] : undefined
-                            return row && row.title !== '' && sameGeneration(session.tmux_instance ?? '', row.tmuxInstance) && (
-                              <span data-testid={`session-title-${session.code}`} className="ml-2 inline-block max-w-[16rem] truncate align-bottom text-text-muted">{row.title}</span>
-                            )
-                          })()}
-                        </>
+                        <span className="text-text-primary">{session.name}</span>
                       )}
                     </td>
                     <td className="px-3 py-2">
