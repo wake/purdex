@@ -26,6 +26,8 @@ func newWatcherTestModule(t *testing.T) (*SessionModule, *tmux.FakeExecutor, *co
 
 	fake := tmux.NewFakeExecutor()
 	mod := NewSessionModule(meta)
+	// The fake's server identity, not `tmux display-message` on the host (#4239).
+	mod.tmuxInstanceFn = instanceOf(fake.Instance)
 	c := core.New(core.CoreDeps{
 		Tmux:     fake,
 		Registry: core.NewServiceRegistry(),
