@@ -63,6 +63,8 @@ interface Runtime {
   connectAbort: AbortController | null
   /** The one navigation (page or jump) in flight. */
   nav: AbortController | null
+  /** A page was kept out by a jump in flight: a jump that does not replace the window asks for it again. */
+  pageWanted: boolean
   /** Bumped by every jumpTo and returnToLive: the later navigation wins (#4273). */
   navId: number
   /** The returnToLive read that is out: a jump waits for it, so that its window lands after the newest one. */
@@ -235,7 +237,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       let rt = runtimes.get(key)
       if (!rt) {
         rt = {
-          hostId, sessionId, refs: 0, closeTimer: null, retryTimer: null, socket: null, connectAbort: null, nav: null, navId: 0, returning: null,
+          hostId, sessionId, refs: 0, closeTimer: null, retryTimer: null, socket: null, connectAbort: null, nav: null, pageWanted: false, navId: 0, returning: null,
           backoff: BACKOFF_START_MS, stopped: false, attempt: 0,
         }
         runtimes.set(key, rt)
@@ -263,7 +265,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       const before = firstIndex(cur.doc)
       if (before === null) return
       // paging is guarded above, so a navigation in flight here is a jump: the explicit one wins (it replaces the window anyway)
-      if (rt.nav) return
+      if (rt.nav) { rt.pageWanted = true; return }
       const ac = new AbortController()
       rt.nav = ac
       const generation = cur.doc.generation
@@ -298,10 +300,10 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       const ac = new AbortController()
       rt.nav = ac
       const generation = cur.doc.generation
+      let outcome = 'superseded'
       try {
         const snap = await fetchConversationSnapshot(hostId, sessionId, { turns: WINDOW_TURNS, around: itemId, signal: ac.signal })
-        if (ac.signal.aborted) return 'superseded'
-        let outcome = 'superseded'
+        if (ac.signal.aborted) return outcome
         patchDoc(key, (d) => {
           if (d.cursor === '') { outcome = 'not_ready'; return d } // the newest window is being read again: it would land over this one
           const next = applyAround(d, snap, generation)
@@ -310,10 +312,16 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
         })
         return outcome
       } catch (err) {
-        if (ac.signal.aborted) return 'superseded' // a real fetch rejects with AbortError when the next navigation aborts it
-        return err instanceof ConversationApiError ? err.code || `http_${err.status}` : 'network'
+        if (ac.signal.aborted) return outcome // a real fetch rejects with AbortError when the next navigation aborts it
+        outcome = err instanceof ConversationApiError ? err.code || `http_${err.status}` : 'network'
+        return outcome
       } finally {
         if (rt.nav === ac) rt.nav = null
+        // a newer jump holds `nav` again: the flag is left for its own end
+        if (rt.pageWanted && rt.nav === null) {
+          rt.pageWanted = false
+          if (outcome !== 'ok') void get().loadBefore(hostId, sessionId)
+        }
       }
     },
 

@@ -566,6 +566,40 @@ describe('paging and jumping', () => {
     expect(entry()?.doc.detached).toBe(false)
   })
 
+  // the page a jump kept out: a jump that did not replace the window leaves the reader at the top with nothing to ask again
+  const blockedPage = async () => {
+    await live()
+    const around = deferred<Snapshot>()
+    api.snapshot.mockImplementationOnce(() => around.promise)
+    const jump = useConversationStore.getState().jumpTo(H, S, 'u1')
+    await useConversationStore.getState().loadBefore(H, S)
+    const pages = () => api.snapshot.mock.calls.filter((c) => (c[2] as { before?: number }).before !== undefined).length
+    expect(pages()).toBe(0)
+    return { around, jump, pages }
+  }
+
+  it('a page kept out by a jump that failed is asked for again', async () => {
+    const { around, jump, pages } = await blockedPage()
+    const page = deferred<Snapshot>()
+    api.snapshot.mockImplementationOnce(() => page.promise)
+    around.reject(new ConversationApiError(404, 'item_not_found'))
+    expect(await jump).toBe('item_not_found')
+    expect(pages()).toBe(1)
+    expect(entry()?.paging).toBe(true)
+    page.resolve(snap([turn(4, [user('u4', 0)])], { hasMore: false, total: 7 }))
+    await flush()
+    expect(entry()?.paging).toBe(false)
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([4, 5, 6])
+  })
+
+  it('a page kept out by a jump that landed is not asked for: the window is another one', async () => {
+    const { around, jump, pages } = await blockedPage()
+    around.resolve(snap([turn(1, [user('u1', 0)])], { hasMore: true, total: 7 }))
+    expect(await jump).toBe('ok')
+    await flush()
+    expect(pages()).toBe(0)
+  })
+
   it('nothing is done for a conversation nobody holds', async () => {
     await useConversationStore.getState().loadBefore(H, S)
     await useConversationStore.getState().returnToLive(H, S)
