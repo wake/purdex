@@ -18,6 +18,7 @@ import { StatusOverlay } from './StatusOverlay'
 import { ToBottomButton } from './ToBottomButton'
 import { DeckItem } from './DeckItem'
 import { useJumpTarget } from './useJumpTarget'
+import { lastJumpSeq } from '../../lib/conversations/jump-memory'
 import { FindBar } from './FindBar'
 import { focusSessionInput } from './focus-input'
 import { closeFind, findKey, useFindState } from '../../lib/conversations/find-memory'
@@ -137,19 +138,22 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
   const headerQueued = shownHeaderQueue(doc.header?.queued, doc.header?.status)
   const queuedSig = queuedSignature(headerQueued)
   useEffect(() => { if (!empty) follow() }, [follow, doc.turns, empty, liveOn, pending, queuedSig])
-  // The intent to reach the end lives only until the returnToLive call it was made for is over: a window that lands earlier, or a failed call, leaves nothing armed.
-  const armed = useRef(false)
+  // The intent to reach the end: armed only when its own returnToLive call says it landed on the live window, and void once a jump was
+  // requested after the press (#4273). `armed` holds the jump seq of the press.
+  const armed = useRef<number | null>(null)
   const [landed, setLanded] = useState(0)
   const { toBottom: scrollToBottom } = scroll
   useEffect(() => {
-    if (!armed.current) return
-    armed.current = false
-    if (!doc.detached) scrollToBottom()
-  }, [landed, doc.detached, scrollToBottom])
+    const at = armed.current
+    if (at === null) return
+    armed.current = null
+    if (lastJumpSeq(findMemory) === at) scrollToBottom()
+  }, [landed, findMemory, scrollToBottom])
   const toBottom = useCallback(() => {
     if (!doc.detached) { scrollToBottom(); return }
-    void useConversationStore.getState().returnToLive(hostId, sessionId).then(() => { armed.current = true; setLanded((n) => n + 1) })
-  }, [doc.detached, hostId, sessionId, scrollToBottom])
+    const at = lastJumpSeq(findMemory)
+    void useConversationStore.getState().returnToLive(hostId, sessionId).then((ok) => { if (ok) { armed.current = at; setLanded((n) => n + 1) } })
+  }, [doc.detached, hostId, sessionId, findMemory, scrollToBottom])
 
   // Older pages (see useOlderTurns): asked for at the top, again when a page landed and the reader is still there, with a back-off
   // when one fails; the place kept across the page landing above.

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
-import { requestJump, readJump, clearJump, forgetJumpsOfPane, useJumpState } from './jump-memory'
+import { requestJump, readJump, clearJump, forgetJumpsOfPane, lastJumpSeq, useJumpState } from './jump-memory'
 
 const A = 'p1\0s1'
 const B = 'p1\0s2'
@@ -23,6 +23,15 @@ describe('jump-memory', () => {
     expect(readJump(A)?.seq).toBe(next)
     clearJump(A, next)
     expect(readJump(A)).toBeNull()
+  })
+
+  it('lastJumpSeq stays after the request is done, so a later reader can tell one was made', () => {
+    expect(lastJumpSeq(A)).toBe(0)
+    const s = requestJump(A, { unitId: 'u:1', turnIndex: 1 })
+    clearJump(A, s)
+    expect(lastJumpSeq(A)).toBe(s)
+    forgetJumpsOfPane('p1')
+    expect(lastJumpSeq(A)).toBe(0)
   })
 
   it('keys do not affect each other', () => {

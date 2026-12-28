@@ -14,15 +14,20 @@ export interface JumpRequest extends JumpTarget { seq: number }
 const requests = new Map<string, JumpRequest>()
 const listeners = new Map<string, Set<() => void>>()
 let lastSeq = 0
+/** The seq of each key's last request, kept after it is done: how a pending intent learns that a jump came after it. */
+const lastOfKey = new Map<string, number>()
 
 const notify = (key: string) => listeners.get(key)?.forEach((fn) => fn())
 
 export function requestJump(key: string, target: JumpTarget): number {
   const seq = ++lastSeq
   requests.set(key, { seq, ...target })
+  lastOfKey.set(key, seq)
   notify(key)
   return seq
 }
+
+export const lastJumpSeq = (key: string): number => lastOfKey.get(key) ?? 0
 
 export const readJump = (key: string): JumpRequest | null => requests.get(key) ?? null
 
@@ -35,10 +40,10 @@ export function clearJump(key: string, seq: number): void {
 
 /** Every request of a pane, whatever session it was on. `keep` spares the keys it returns true for. */
 export function forgetJumpsOfPane(paneId: string, keep?: (key: string) => boolean): void {
-  for (const key of [...requests.keys()]) {
+  for (const key of [...lastOfKey.keys()]) {
     if (!key.startsWith(`${paneId}\0`) || keep?.(key)) continue
-    requests.delete(key)
-    notify(key)
+    lastOfKey.delete(key)
+    if (requests.delete(key)) notify(key)
   }
 }
 
