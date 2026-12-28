@@ -362,7 +362,7 @@ func TestStart_UnattendedOffLeavesRowsOpen(t *testing.T) {
 func TestSweepUnattended_RefusesLeadLeavesHookKindsAndRelayCardsOpen(t *testing.T) {
 	f := newFixture(t)
 	lead := f.create(uid(1))
-	relay := f.begin("sid-2")
+	relay := f.seedSelfCard(beginReq("sid-2"))
 	ask, perm := f.askBegin("tu-1"), f.askBeginPermission("tu-2")
 	f.unatt.set(true)
 	if refused := f.sweep(); refused != 1 {

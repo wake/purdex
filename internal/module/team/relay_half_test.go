@@ -47,10 +47,12 @@ func TestRelayFreshHalf_TableExists(t *testing.T) {
 	}
 }
 
-// ---- T29: begin half, idle in unattended, the idle card's life, the switch-on split ----
+// ---- T29: the begin helper ----
 
+// beginRaw2 sends r as the person's own /relay (manual, with a freshly minted token) and decodes a 201.
 func (f *fixture) beginRaw2(r team.RelayBeginRequest) (int, team.RelayBeginResponse, []byte) {
 	f.t.Helper()
+	r.Manual, r.PersonToken = true, f.mintPerson(r.SessionID, team.PersonCmdRelay).Token
 	code, body := f.do(http.MethodPost, "/api/relay/begin", r)
 	var out team.RelayBeginResponse
 	if code == http.StatusCreated {
@@ -178,8 +180,8 @@ func reuseBeginReq(sid, op string) team.RelayBeginRequest {
 	return r
 }
 
-// A valid reuse opens the card with the half's file and keeps the fresh row until that op claims. Mutation gates: ignore ReuseOp → the new
-// op has its own path (red); delete the row at begin → it is gone before the claim (red); never delete at claim → it stays (red).
+// A valid reuse claims a new op with the half's file, and the fresh row goes with that claim. Mutation gates: ignore ReuseOp → the new
+// op has its own path (red); never delete at claim → it stays (red).
 func TestReuse_ValidCarriesTheFileAndTheRowGoesAtTheClaim(t *testing.T) {
 	f := newFixture(t)
 	half := f.freshHalfWithFile("sid-1")
@@ -187,11 +189,8 @@ func TestReuse_ValidCarriesTheFileAndTheRowGoesAtTheClaim(t *testing.T) {
 	if code != http.StatusCreated || resp.Op.HandoffPath != half.HandoffPath || resp.Op.ID == half.ID {
 		t.Fatalf("reuse begin: %d %s, want a new op with path %s", code, body, half.HandoffPath)
 	}
-	if _, _, ok := f.freshHalf("sid-1"); !ok {
-		t.Fatal("the fresh row went at begin, before the op claimed")
-	}
-	if c, _ := f.decide(resp.RequestID, "approve"); c != http.StatusOK {
-		t.Fatalf("approve: %d", c)
+	if op := f.op(resp.Op.ID); op.State != team.RelayClaimed {
+		t.Fatalf("op = %s, want claimed", op.State)
 	}
 	if _, _, ok := f.freshHalf("sid-1"); ok {
 		t.Fatal("the fresh row is still there after the reusing op claimed")
@@ -232,9 +231,15 @@ func TestReuse_InvalidIs409(t *testing.T) {
 	}
 	// a non-half op and no fresh row
 	f3 := newFixture(t)
-	full := f3.begin("sid-1")
-	if code, _, body := f3.beginRaw2(reuseBeginReq("sid-1", full.Op.ID)); code != http.StatusConflict {
-		t.Fatalf("a full op (and a relay already open): %d %s", code, body)
+	full := f3.personOpened("sid-1")
+	if code, _, ae := f3.report(full.Op.ID, team.RelayReportRequest{State: team.RelayFailed, Error: team.RelayReasonHandoffIncomplete}); code != http.StatusOK { // ended, or the begin stops at relay_open
+		t.Fatalf("end the full op: %d %+v", code, ae)
+	}
+	if code, _, body := f3.beginRaw2(reuseBeginReq("sid-1", full.Op.ID)); code != http.StatusConflict || !strings.Contains(string(body), team.ErrReuseInvalid) {
+		t.Fatalf("a full op: %d %s, want 409 reuse_invalid", code, body)
+	}
+	if n := countRelayOps(t, f3); n != 1 {
+		t.Fatalf("%d relay ops, want only the full one", n)
 	}
 }
 
@@ -332,103 +337,5 @@ func TestBeginReplay_ReuseIsTheRequestsIdentity(t *testing.T) {
 	other.RequestID = rid2
 	if code, _, body := f2.beginRaw2(other); code != http.StatusConflict {
 		t.Fatalf("a reuse replayed with another op: %d %s, want 409", code, body)
-	}
-}
-
-// codex critic: a stale report while a reuse card waits cancels that card, so approving it cannot claim an op that carries the stale file.
-// Mutation gate: only delete the row → the card is still open and the approve claims the op (red).
-func TestFresh_AStaleReportCancelsTheWaitingReuseCard(t *testing.T) {
-	f := newFixture(t)
-	half := f.freshHalfWithFile("sid-1")
-	code, resp, body := f.beginRaw2(reuseBeginReq("sid-1", half.ID))
-	if code != http.StatusCreated {
-		t.Fatalf("reuse begin: %d %s", code, body)
-	}
-	if c, b := f.do(http.MethodPost, "/api/relay/fresh", team.RelayFreshRequest{SessionID: "sid-1", OpID: half.ID, Stale: true}); c != http.StatusOK {
-		t.Fatalf("fresh: %d %s", c, b)
-	}
-	if st := f.rowState(resp.RequestID); st != team.StateCancelled {
-		t.Fatalf("the reuse card is %s after the stale report, want cancelled", st)
-	}
-	if c, _ := f.decide(resp.RequestID, "approve"); c == http.StatusOK {
-		t.Fatal("a cancelled reuse card was approved")
-	}
-	if op, _, _ := f.m.store.GetRelayOp(resp.Op.ID); op.State == team.RelayClaimed {
-		t.Fatalf("the reuse op was claimed: %+v", op)
-	}
-	// a stale report naming another op leaves a reuse card alone
-	f2 := newFixture(t)
-	h2 := f2.freshHalfWithFile("sid-1")
-	_, r2, _ := f2.beginRaw2(reuseBeginReq("sid-1", h2.ID))
-	f2.do(http.MethodPost, "/api/relay/fresh", team.RelayFreshRequest{SessionID: "sid-1", OpID: "another", Stale: true})
-	if st := f2.rowState(r2.RequestID); st != team.StateOpen {
-		t.Fatalf("a stale report for another op closed the card: %s", st)
-	}
-}
-
-// codex critic: the stale report and an approval race (approve takes no createMu). With the fresh row already gone, the approve's own
-// transaction refuses: the op is never claimed with the stale file, whatever the order of the stale handler's card cancel.
-// Mutation gate: drop the in-transaction check → the approve claims the op (red).
-func TestReuseCard_ApproveRefusesWhenTheFreshHalfIsGone(t *testing.T) {
-	f := newFixture(t)
-	half := f.freshHalfWithFile("sid-1")
-	_, resp, _ := f.beginRaw2(reuseBeginReq("sid-1", half.ID))
-	if err := f.m.store.DeleteFreshHalf("sid-1", half.ID, f.m.now()); err != nil { // the stale report's first half; its card cancel has not run yet
-		t.Fatal(err)
-	}
-	code, body := f.decide(resp.RequestID, "approve")
-	if code != http.StatusConflict || !strings.Contains(string(body), team.ErrReuseInvalid) {
-		t.Fatalf("approve: %d %s, want 409 reuse_invalid", code, body)
-	}
-	if st := f.rowState(resp.RequestID); st != team.StateOpen {
-		t.Fatalf("the refused approve left the card %s, want open (the stale handler cancels it)", st)
-	}
-	if op, _, _ := f.m.store.GetRelayOp(resp.Op.ID); op.State == team.RelayClaimed {
-		t.Fatalf("the op was claimed with a stale file: %+v", op)
-	}
-	// an ordinary card is unaffected
-	f2 := newFixture(t)
-	plain := f2.begin("sid-1")
-	if c, _ := f2.decide(plain.RequestID, "approve"); c != http.StatusOK {
-		t.Fatalf("an ordinary approve: %d", c)
-	}
-}
-
-// Phase 5 N2: an older mod's idle and half flags are ignored: an ordinary ten-minute card, nothing of them stored, no fresh half.
-func TestBegin_AnOlderModsIdleAndHalfAreIgnored(t *testing.T) {
-	f := newFixture(t)
-	r := beginReq("sid-1")
-	r.Reason, r.IdleMinutes, r.Half = team.RelayBeginReasonIdle, 40, true
-	code, resp, body := f.beginRaw2(r)
-	if code != http.StatusCreated || resp.Op.State != team.RelayAwaitingApproval || resp.Op.Mode != "" {
-		t.Fatalf("begin: %d %s, want 201 awaiting_approval with no mode", code, body)
-	}
-	row := f.row(resp.RequestID)
-	if row.State != team.StateOpen || row.DeadlineAt-row.CreatedAt != team.SelfRelayDeadlineS*1000 {
-		t.Fatalf("row = %s life %d ms, want an open card of %d s", row.State, row.DeadlineAt-row.CreatedAt, team.SelfRelayDeadlineS)
-	}
-	var payload string
-	if err := f.m.store.db.QueryRow(`SELECT payload_json FROM approval_requests WHERE id = ?`, resp.RequestID).Scan(&payload); err != nil {
-		t.Fatal(err)
-	}
-	for _, k := range []string{`"reason"`, `"idle_minutes"`, `"half"`, `"half_on_timeout"`} {
-		if strings.Contains(payload, k) {
-			t.Fatalf("payload keeps %s: %s", k, payload)
-		}
-	}
-	if _, _, ok := f.freshHalf("sid-1"); ok {
-		t.Fatal("a fresh half appeared")
-	}
-
-	// unattended on, a mod that speaks the half: still the ordinary card (the daemon approves nothing), not a half
-	g := newFixture(t)
-	g.unatt.set(true)
-	g.setQuota("sid-1", 2)
-	g.modHello("sid-1", "8")
-	r2 := beginReq("sid-1")
-	r2.Reason, r2.IdleMinutes = team.RelayBeginReasonIdle, 40
-	code, resp2, body := g.beginRaw2(r2)
-	if code != http.StatusCreated || resp2.Op.State != team.RelayAwaitingApproval || resp2.Op.Mode != "" {
-		t.Fatalf("unattended begin: %d %s, want awaiting_approval with no mode", code, body)
 	}
 }
