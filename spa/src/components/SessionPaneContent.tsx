@@ -178,7 +178,7 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
       <QuestionDock ctx={ctx} />
       <QuickReplies paneKey={ctx.paneKey} hostId={ctx.hostId} sessionId={ctx.sessionId} capabilities={ctx.capabilities} asking={ctx.asking} />
       <SessionInput {...ctx} onSwitchToTerminal={switchToTerminal} sessionCode={sessionCode} pendingInStream />
-      <SessionStatusRow sessionCode={sessionCode} cwd={content.kind === 'tmux-session' ? content.rebuild?.cwd : undefined} ctx={ctx} sidebarToggle />
+      <SessionStatusRow sessionCode={sessionCode} cwd={content.kind === 'tmux-session' ? content.rebuild?.cwd : undefined} ctx={ctx} />
     </div>
   )
 
@@ -228,11 +228,6 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
               connectingMessage={attachStalled ? t('session.attach_stalled') : undefined}
             />
           </div>
-          <SessionStatusRow
-            sessionCode={sessionCode}
-            cwd={content.rebuild?.cwd}
-            ctx={{ paneKey: pane.id, hostId, sessionId: readSession, usage: readyDoc?.header?.usage }}
-          />
         </SessionPanelSplit>
       </div>
       {showLaunchView && (

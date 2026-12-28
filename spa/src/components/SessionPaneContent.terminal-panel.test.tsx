@@ -1,4 +1,5 @@
-// #4118: the terminal view carries the status row (files / changes buttons) and the right panel, as the deck and the chat do.
+// The terminal view draws the right panel a deck or chat button opened, and no status row of its own (the terminal already shows
+// Claude Code's status line, and the App's bar the usage).
 // The terminal layer stays mounted under every view (D2), so its panel must be shut while another view is shown, and closing a
 // panel hands the keyboard back to the terminal.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
@@ -9,7 +10,7 @@ import { SessionPaneContent } from './SessionPaneContent'
 import { registerModule, clearModuleRegistry } from '../lib/module-registry'
 import { clearAllDrafts } from '../lib/conversations/draft-memory'
 import { clearAllSendQueues } from '../lib/conversations/send-queue'
-import { clearAllPanels, conversationBinding, readPanel } from '../lib/conversations/panel-memory'
+import { clearAllPanels, conversationBinding, openPanel, readPanel } from '../lib/conversations/panel-memory'
 import { emptyDoc } from '../lib/conversations/model'
 import { useHostStore } from '../stores/useHostStore'
 import { useTabStore } from '../stores/useTabStore'
@@ -68,7 +69,8 @@ const setView = (v: 'terminal' | 'deck' | 'chat') =>
   act(() => useSessionViewStore.getState().setView(sessionTab.id, PANE, sessionBinding(H, CODE), v))
 const mount = () => render(<TabContent activeTab={sessionTab} allTabs={all} />)
 const layer = () => screen.getByTestId('session-terminal-layer')
-const openFiles = () => fireEvent.click(screen.getByTestId('files-button'))
+// what the deck's files button does: the terminal view has no button of its own
+const openFiles = (sessionId = 's1') => act(() => openPanel(PANE, conversationBinding(H, sessionId), { kind: 'files', hostId: H, sessionCode: CODE }, { keepBack: true }))
 
 afterEach(() => { vi.restoreAllMocks() })
 beforeEach(() => {
@@ -95,33 +97,15 @@ beforeEach(() => {
   useSessionViewStore.setState({ byPane: {} })
 })
 
-describe('the terminal view status row', () => {
-  it('draws the row with both buttons when there is a conversation', () => {
-    mount()
-    expect(within(layer()).getByTestId('status-row')).toBeInTheDocument()
-    expect(screen.getByTestId('files-button')).toBeInTheDocument()
-    expect(screen.getByTestId('changes-button')).toBeInTheDocument()
-  })
-
-  it('the terminal row carries no sidebar toggle, even when the host offers sidebar tabs', () => {
-    vi.mocked(useSidebarTabIds).mockReturnValue(['prompts'])
-    mount()
-    expect(within(layer()).getByTestId('status-row')).toBeInTheDocument()
-    expect(screen.queryByTestId('sidebar-toggle')).toBeNull()
-  })
-
-  it('without a conversation only the files button is drawn', () => {
-    conv.value = { state: 'off' }
-    mount()
-    expect(screen.getByTestId('files-button')).toBeInTheDocument()
-    expect(screen.queryByTestId('changes-button')).toBeNull()
-  })
-
-  it('the row sits outside the terminal box, which takes the rest of the height', () => {
-    mount()
-    const box = screen.getByTestId('terminal-view').parentElement!
-    expect(box).toHaveClass('min-h-0', 'flex-1')
-    expect(box).not.toContainElement(screen.getByTestId('status-row'))
+describe('the terminal view', () => {
+  it('draws no status row, with or without a conversation', () => {
+    for (const value of [ready, { state: 'off' }]) {
+      conv.value = value
+      mount()
+      expect(within(layer()).queryByTestId('status-row')).toBeNull()
+      expect(within(layer()).queryByTestId('files-button')).toBeNull()
+      cleanup()
+    }
   })
 
   it('the terminal stays mounted once when the panel opens and the view swaps', () => {
@@ -154,24 +138,22 @@ describe('the panel and the view swap', () => {
     expect(readPanel(PANE)).toBeUndefined()
   })
 
-  it('a files panel opened in a bare shell is still there when the conversation appears, now with the changes button', () => {
+  it('a files panel opened in a bare shell is still there when the conversation appears', () => {
     conv.value = { state: 'off' }
     const view = mount()
-    openFiles()
+    openFiles('')
     conv.value = ready
     view.rerender(<TabContent activeTab={sessionTab} allTabs={all} />)
     expect(readPanel(PANE)?.binding).toBe(conversationBinding(H, 's1'))
     expect(screen.getByTestId('session-right-panel')).toBeInTheDocument()
-    expect(screen.getByTestId('changes-button')).toBeInTheDocument()
   })
 })
 
 describe('focus returns to the terminal when the panel closes', () => {
-  it('docked: the ✕, the files button and Esc each ask the terminal for focus once', () => {
+  it('docked: the ✕ and Esc each ask the terminal for focus once', () => {
     mount()
     for (const close of [
       () => fireEvent.click(screen.getByTestId('panel-close')),
-      () => fireEvent.click(screen.getByTestId('files-button')),
       () => fireEvent.keyDown(document, { key: 'Escape' }),
     ]) {
       openFiles()
@@ -200,8 +182,7 @@ describe('focus returns to the terminal when the panel closes', () => {
     mount()
     setView('deck')
     term.focus.mockClear()
-    // the hidden terminal layer keeps its own (inert) button; the deck's is the one outside it
-    fireEvent.click(screen.getAllByTestId('files-button').find((b) => !layer().contains(b))!)
+    fireEvent.click(screen.getByTestId('files-button'))
     fireEvent.click(screen.getByTestId('panel-close'))
     expect(term.focus).not.toHaveBeenCalled()
   })
