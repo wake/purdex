@@ -77,7 +77,8 @@ interface ConversationState {
   byKey: Record<string, ConversationEntry>
   acquire: (hostId: string, sessionId: string) => () => void
   loadBefore: (hostId: string, sessionId: string) => Promise<void>
-  /** Resolves 'ok', or the API's error code (`item_not_found`, `item_not_shown`, …) when the jump could not be made. */
+  /** Resolves 'ok' when the window was applied; 'superseded' when a later navigation or a replacing snapshot came first; 'not_ready' while the
+   *  newest window has not landed yet; else the API's error code (`item_not_found`, `item_not_shown`, …). */
   jumpTo: (hostId: string, sessionId: string, itemId: string) => Promise<string>
   /** Leaves a jump: the newest window again. True when THIS call ended on it and no navigation came after. */
   returnToLive: (hostId: string, sessionId: string) => Promise<boolean>
@@ -290,6 +291,8 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       }
       const cur = get().byKey[key]
       if (runtimes.get(key) !== rt || !cur) return 'not_open'
+      // The newest window has not landed (a failed read is being retried): the reconnect loop would put it over any jump.
+      if (cur.doc.cursor === '') return 'not_ready'
       rt.nav?.abort()
       const ac = new AbortController()
       rt.nav = ac
@@ -297,8 +300,9 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       try {
         const snap = await fetchConversationSnapshot(hostId, sessionId, { turns: WINDOW_TURNS, around: itemId, signal: ac.signal })
         if (ac.signal.aborted) return 'superseded'
-        patchDoc(key, (d) => applyAround(d, snap, generation))
-        return 'ok'
+        let applied = false
+        patchDoc(key, (d) => { const next = applyAround(d, snap, generation); applied = next !== d; return next })
+        return applied ? 'ok' : 'superseded'
       } catch (err) {
         if (ac.signal.aborted) return 'superseded' // a real fetch rejects with AbortError when the next navigation aborts it
         return err instanceof ConversationApiError ? err.code || `http_${err.status}` : 'network'

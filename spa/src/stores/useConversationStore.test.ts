@@ -502,6 +502,32 @@ describe('paging and jumping', () => {
     expect(await useConversationStore.getState().returnToLive(H, S)).toBe(true)
   })
 
+  // a failed returnToLive leaves an empty cursor: the retry reads the newest window and would put it over any jump
+  it('a jump made while the newest window has not landed answers not_ready and asks for nothing', async () => {
+    await live({ total: 10 })
+    api.snapshot.mockImplementationOnce(async () => snap([turn(2, [user('u2', 0)])], { hasMore: true, total: 10 }))
+    await useConversationStore.getState().jumpTo(H, S, 'u2')
+    api.snapshot.mockRejectedValueOnce(new ConversationApiError(503, 'busy'))
+    await useConversationStore.getState().returnToLive(H, S)
+    expect(await useConversationStore.getState().jumpTo(H, S, 'u5')).toBe('not_ready')
+    expect(api.snapshot.mock.calls.some((c) => (c[2] as { around?: string }).around === 'u5')).toBe(false)
+    api.snapshot.mockImplementationOnce(async () => snap([turn(9, [user('u9', 0)])], { hasMore: true, total: 10, cursor: 'e:20' }))
+    await vi.advanceTimersByTimeAsync(BACKOFF_START_MS + 1)
+    expect(entry()?.doc.detached).toBe(false)
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([9])
+  })
+
+  it('a jump whose window was replaced while it was out answers superseded and changes nothing', async () => {
+    await live()
+    const gate = deferred<Snapshot>()
+    api.snapshot.mockImplementationOnce(() => gate.promise)
+    const jump = useConversationStore.getState().jumpTo(H, S, 'u1')
+    lastSock().opts.onFrame(f(1, 'conversation.snapshot', snap([turn(9, [user('u9', 0)])], { reset: true, cursor: 'f:1', total: 10 })))
+    gate.resolve(snap([turn(1, [user('u1', 0)])], { hasMore: true, total: 10 }))
+    expect(await jump).toBe('superseded')
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([9])
+  })
+
   it('nothing is done for a conversation nobody holds', async () => {
     await useConversationStore.getState().loadBefore(H, S)
     await useConversationStore.getState().returnToLive(H, S)
