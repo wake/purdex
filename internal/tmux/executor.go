@@ -257,12 +257,17 @@ func (c *observedCmd) noteDetail() {
 
 // RealExecutor forks tmux. With a control connection (WithControl) its read-only queries ask that connection first and fork only when it
 // cannot answer (read).
-type RealExecutor struct{ ctl *control.Conn }
+type RealExecutor struct {
+	ctl *control.Conn
+	run func(ctx context.Context, args ...string) (string, error) // ctl.Run; a field so a test can stand in for a stuck connection
+}
 
 type ExecutorOption func(*RealExecutor)
 
 // WithControl lets the executor's reads go over c.
-func WithControl(c *control.Conn) ExecutorOption { return func(r *RealExecutor) { r.ctl = c } }
+func WithControl(c *control.Conn) ExecutorOption {
+	return func(r *RealExecutor) { r.ctl, r.run = c, c.Run }
+}
 
 func NewRealExecutor(opts ...ExecutorOption) *RealExecutor {
 	r := &RealExecutor{}
@@ -279,8 +284,15 @@ func (r *RealExecutor) Control() *control.Conn { return r.ctl }
 // *control.CommandError, i.e. tmux's own %error) is final and forks nothing; a ctx that ended is returned as is; anything else (not ready,
 // closed, an argument or command the connection refuses) is a fallback to the fork, so a connection that is down costs nothing but the fork.
 func (r *RealExecutor) read(ctx context.Context, detail string, args ...string) ([]byte, error) {
-	if r.ctl != nil {
-		body, err := r.ctl.Run(ctx, args...)
+	if r.run != nil {
+		// A connection that is Ready but silent would otherwise eat the caller's whole deadline: give it half, keep half for the fork.
+		cctx := ctx
+		if dl, ok := ctx.Deadline(); ok {
+			var cancel context.CancelFunc
+			cctx, cancel = context.WithTimeout(ctx, time.Until(dl)/2)
+			defer cancel()
+		}
+		body, err := r.run(cctx, args...)
 		var ce *control.CommandError
 		if err == nil || errors.As(err, &ce) {
 			execstat.Event("tmux.ctl." + strings.TrimPrefix(detail, "tmux."))

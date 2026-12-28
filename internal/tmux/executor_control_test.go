@@ -324,3 +324,60 @@ func ctlReadTotal() (n int64) {
 	}
 	return n
 }
+
+// stuckRun is a connection that is Ready but never answers: it blocks until the ctx it was given ends.
+func stuckRun(ctx context.Context, _ ...string) (string, error) {
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+func TestStuckConnectionLeavesHalfTheBudgetForTheFork(t *testing.T) {
+	newControlRig(t) // only for the private tmux server and its session
+	r := &RealExecutor{run: stuckRun}
+
+	t.Run("HasSession", func(t *testing.T) {
+		before := eventTotal("tmux.ctl.fallback")
+		t0 := time.Now()
+		if !r.HasSession("工作") {
+			t.Fatal("HasSession = false for an existing session")
+		}
+		if d := time.Since(t0); d > 4*time.Second {
+			t.Fatalf("took %v", d)
+		}
+		if got := eventTotal("tmux.ctl.fallback") - before; got != 1 {
+			t.Fatalf("fallback events = %d, want 1", got)
+		}
+	})
+
+	t.Run("ListSessions", func(t *testing.T) {
+		before := eventTotal("tmux.ctl.fallback")
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		ss, err := r.ListSessions(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, s := range ss {
+			found = found || s.Name == "工作"
+		}
+		if !found {
+			t.Fatalf("sessions = %v", ss)
+		}
+		if got := eventTotal("tmux.ctl.fallback") - before; got != 1 {
+			t.Fatalf("fallback events = %d, want 1", got)
+		}
+	})
+
+	t.Run("caller ctx already ended", func(t *testing.T) {
+		forks, fb := tagTotal("tmux.read"), eventTotal("tmux.ctl.fallback")
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := r.read(ctx, "tmux.read.X", "list-sessions"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		if tagTotal("tmux.read") != forks || eventTotal("tmux.ctl.fallback") != fb {
+			t.Fatal("a cancelled caller forked")
+		}
+	})
+}
