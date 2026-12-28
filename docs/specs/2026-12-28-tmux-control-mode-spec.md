@@ -112,6 +112,8 @@ refresh-client -B 'topo::#{S:#{session_id}=#{session_attached}[#{W:#{window_id}(
 
 兩種做法都會讓 control client 被算進 `#{session_attached}`，也會觸發使用者的 `client-attached` hook，這是實測結果。不過 repo 的非測試程式裡沒有任何地方讀 `session_attached`、`list-clients`、`client-attached`（用 `rg` 查過），所以 Purdex 自己不受影響。**建議 (b)**，見決定 1。
 
+**使用者不帶 `-t` 的 `tmux attach` 接到哪**（D1b-1 補查，tmux 3.6a，`conn_test.go` 測試 9）：依序建 session X、Y，兩者都沒被 attach 過；control client（不帶 `-t`）接上後在 **Y**，接著一般 client（用 `script` 開 pty）不帶 `-t` attach，接到的是 **X**。`list-clients -F '#{client_session}'` 的結果是 control client 在 Y、一般 client 在 X，連跑三次都相同。也就是說，control client 不會把使用者「不帶 `-t` 的 attach」導到它所在的那個 session；使用者看到的差異只是自己沒接的那個 session 在 `tmux ls` 多了 `(attached)`（上表已列）。測試只記錄行為、斷言接到的是 X 或 Y 其中之一，不為它改設計。
+
 ### 2.4 window 尺寸
 
 - control client **沒有設尺寸時，不影響 window 尺寸**：200x50 的 window，接上之後仍然是 200x50。
