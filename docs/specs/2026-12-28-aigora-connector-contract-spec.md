@@ -130,7 +130,15 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 - 由 launch 開始的對話沒有「上一個 execution」可以抄，得另外找地方存 Aigora 的 labels；用 session id 接則兩種起點一樣處理。
 - labels 建立後不能改，抄過去的 `attempt` 會和已封存的那一個相同。
 
-後果：連接器用 `label.source=aigora` 列不到交回來的 execution，要改成「依 session id 認」。使用者在終端機裡 `/clear` 之後是一段新的對話（新的 session id），不沿用原來的討論串。
+後果：連接器用 `label.source=aigora` 列不到交回來的 execution，要改成「依 session id 認」。使用者在終端機裡 `/clear` 之後是一段新的對話（新的 session id），找法見 §5.0。
+
+### 5.0 `/clear` 之後找到新的對話
+
+- `/clear` 之後是一段新的對話（新的 session id），同一個 tmux session。舊的 session id 沒有任何 pane 在跑、也沒有活著的 execution 持有它時，`GET /api/conversations/claude/{session_id}` 的 `header.status` 是 `ended`、`live` 是 false（`internal/convfeed/resolve.go` 的 `Resolve`）。
+- 由 launch 回的 `code` 查「這個 tmux session 現在跑哪段對話」：`GET /api/sessions/{code}/provenance`。回應欄位（`internal/module/agent/provenance_handler.go` 的 `provenanceResponse`）：`found`、`agent_type`、`session_id`、`cwd`、`transcript_path`、`tmux_pane_id`、`tmux_instance`、`last_seen_at`、`started_at`（另有 `frame_id`）。沒有 agent 在跑、或查不出來時是 200 `found:false`，不是 404。
+- `tmux_instance` 要和 launch 回的那個相同才是同一個 tmux server 上的同一個 session；不同或是空字串就當成不知道。
+- 存取：admin token 與配對的裝置（device）token 都能呼叫，路由在裝置白名單內（`cmd/pdx/device_scope.go:47`，白名單預設拒絕）。
+- 討論串要不要沿用新的對話，是連接器自己的決定，Purdex 不規定。
 
 ### 5.1 P4 — 外部不能建一個 execution 去接已被持有的對話
 
@@ -179,7 +187,7 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 
 每張 ≤ 800 行或 ≤ 20 檔。
 
-- P1：每一種 400；`fresh`／`continue`／`resume` 各自打出來的那一行（逐字比對，含引號）；同 `id` 重送不建第二個 session；agent 在跑或 claim 還在時不再打字，pane 回到 shell 且 claim 過期時再打一次；同 `id` 不同參數 409；60 秒逾時留著 session；建到一半失敗會清掉、清不掉會說；標題設上去、重送不蓋已有的名字（對話從來沒有名字時才補設）；裝置權杖 403。
+- P1：每一種 400；`fresh`／`continue`／`resume` 各自打出來的那一行（逐字比對，含引號）；同 `id` 重送不建第二個 session；agent 在跑或 claim 還在時不再打字，pane 回到 shell 且 claim 過期時再打一次；同 `id` 不同參數 409；60 秒逾時留著 session；建到一半失敗會清掉、清不掉會說；`/clear` 之後 provenance 回新的對話（`predecessor_test.go`）；標題設上去、重送不蓋已有的名字（對話從來沒有名字時才補設）；裝置權杖 403。
 - P2：四個發送點各一個「成功 → 一則、欄位正確」；「resume 之前失敗 → 不發」；「resume 成功而 worker 退場失敗 → 仍發一則」；並行發送依 `seq` 順序送達；`nex-worker-exited` 照舊。
 - P3：見 §6；另加 §4 的確認：不是 team 成員的 session，mod 開的提問卡開得出來、`decide` 答得了。
 - P4：帶 `resume_session_id` 而對話開在終端機 → 409 且沒有轉給 Nexen；有活著的 worker → 409 帶 `execution_id`；沒人持有 → 原樣轉給 Nexen（請求內容逐位元組相同、`Content-Length` 不變）；不帶 `resume_session_id` → 不檢查；檢查本身失敗 → 503 `owner_check_failed`、不轉；第一個 JSON 值解不開、沒有 `resume_session_id`、id 不是 UUID、或 body 超過 Nexen 的上限 → 不檢查、原樣轉給 Nexen，讓它回自己的錯；物件後面有多餘的字、或值讀完後讀取出錯，而對話被持有 → 409（Nexen 會照建，所以要擋）；大寫的 id → 照樣查得到；切換鎖被別人握著 → 409 `transfer_in_progress`、不轉；轉給 Nexen 期間鎖握著、結束後放開；經路由表打進來的請求真的先過檢查（拿掉路由那一行要紅）；名額滿時大請求或長度未知的請求在拿到名額前不讀 body、等待中取消就結束、小請求不等、宣告超限的請求不讀也不等、結束後名額放回。
