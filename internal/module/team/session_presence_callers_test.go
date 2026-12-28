@@ -107,7 +107,7 @@ func TestPresence_SweeperStillAbandonsWhenTheSessionIsGone(t *testing.T) {
 
 func TestPresence_ReconcileLeavesAnAwaitingSelfOpWhoseSessionIsUnknown(t *testing.T) {
 	f := newFixture(t)
-	out := f.begin("sid-1")
+	out := f.seedSelfCard(beginReq("sid-1"))
 	f.markUnknown("sid-1")
 	f.m.reconcileRelays()
 	if f.op(out.Op.ID).State != team.RelayAwaitingApproval || f.rowState(out.RequestID) != team.StateOpen {
@@ -117,7 +117,7 @@ func TestPresence_ReconcileLeavesAnAwaitingSelfOpWhoseSessionIsUnknown(t *testin
 
 func TestPresence_ReconcileStillAbandonsAnAwaitingSelfOpWhoseSessionIsGone(t *testing.T) {
 	f := newFixture(t)
-	out := f.begin("sid-1")
+	out := f.seedSelfCard(beginReq("sid-1"))
 	f.origins.markDead("sid-1")
 	f.m.reconcileRelays()
 	if f.rowState(out.RequestID) != team.StateAbandoned {

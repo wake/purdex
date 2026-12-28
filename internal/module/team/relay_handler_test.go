@@ -18,19 +18,6 @@ func beginReq(sid string) team.RelayBeginRequest {
 	return team.RelayBeginRequest{SessionID: sid, Self: true, UsedPercentage: 72.4, Window: 1_000_000}
 }
 
-func (f *fixture) begin(sid string) team.RelayBeginResponse {
-	f.t.Helper()
-	code, body := f.do(http.MethodPost, "/api/relay/begin", beginReq(sid))
-	if code != http.StatusCreated {
-		f.t.Fatalf("begin %s: %d %s", sid, code, body)
-	}
-	var out team.RelayBeginResponse
-	if err := json.Unmarshal(body, &out); err != nil {
-		f.t.Fatal(err)
-	}
-	return out
-}
-
 func (f *fixture) op(id string) team.RelayOp {
 	f.t.Helper()
 	op, ok, err := f.m.store.GetRelayOp(id)
@@ -45,9 +32,9 @@ func (f *fixture) decide(id, decision string) (int, []byte) {
 		team.DecideRequest{Decision: decision, Client: team.Client{Kind: "app", Label: "Purdex.app @ air26"}})
 }
 
-// Spec §8.7 (b): begin opens one op in awaiting_approval and one self_relay
-// row together (10 min deadline, 30 s lease, payload with op_id and the
-// usage), broadcasts opened, and makes the handoff directory. The payload's
+// Spec §8.7 (b): a person's begin writes one op (claimed) and one self_relay
+// row (approved by the person) together (10 min deadline, 30 s lease, payload with op_id and the
+// usage), broadcasts closed only, and makes the handoff directory. The payload's
 // model_id / effort come from the DAEMON's statusline reading for the
 // session (agent.ContextUsageReader), not from the request — the request
 // has no such fields. Mutation gate: drop the m.usage lookup in
@@ -55,11 +42,12 @@ func (f *fixture) decide(id, decision string) (int, []byte) {
 func TestRelayBegin_OpensOpAndApprovalTogether(t *testing.T) {
 	f := newFixture(t)
 	f.usage.set("sid-1", "claude-opus-5-5", "high")
-	out := f.begin("sid-1")
+	out := f.personOpened("sid-1")
+	f.approvedByPerson(out)
 	if out.Op.ID != rid(1) || out.RequestID != rid(2) || out.Op.RequestID != rid(2) {
 		t.Fatalf("ids: %+v", out)
 	}
-	if out.Op.State != team.RelayAwaitingApproval || out.Op.Kind != team.RelayKindSelf || out.Op.SessionID != "sid-1" || out.Op.Ref != "_abc123" ||
+	if out.Op.State != team.RelayClaimed || out.Op.Kind != team.RelayKindSelf || out.Op.SessionID != "sid-1" || out.Op.Ref != "_abc123" ||
 		out.Op.UsedPercentage == nil || *out.Op.UsedPercentage != 72.4 || out.Op.HostID != "h:1" {
 		t.Fatalf("op = %+v", out.Op)
 	}
@@ -70,7 +58,7 @@ func TestRelayBegin_OpensOpAndApprovalTogether(t *testing.T) {
 		t.Fatalf("relay dir: %v", err)
 	}
 	a, ok, err := f.m.store.Get(rid(2))
-	if err != nil || !ok || a.Kind != team.KindSelfRelay || a.State != team.StateOpen || a.Origin.SessionID != "sid-1" ||
+	if err != nil || !ok || a.Kind != team.KindSelfRelay || a.State != team.StateApproved || a.Origin.SessionID != "sid-1" ||
 		a.DeadlineAt != 1_000_000+600_000 || a.LeaseUntil != 1_000_000+30_000 {
 		t.Fatalf("approval = %+v ok=%v err=%v", a, ok, err)
 	}
@@ -79,11 +67,11 @@ func TestRelayBegin_OpensOpAndApprovalTogether(t *testing.T) {
 		t.Fatalf("payload = %+v err=%v", p, err)
 	}
 	evs := f.events()
-	if len(evs) != 1 || evs[0].Op != "opened" || evs[0].Approval.ID != rid(2) || evs[0].Approval.Kind != team.KindSelfRelay {
+	if len(evs) != 1 || evs[0].Op != "closed" || evs[0].Approval.ID != rid(2) || evs[0].Approval.Kind != team.KindSelfRelay {
 		t.Fatalf("events = %+v", evs)
 	}
 	// A second begin while the first is open: 409 relay_open carrying the op.
-	code, body := f.do(http.MethodPost, "/api/relay/begin", beginReq("sid-1"))
+	code, body := f.beginPerson("sid-1", f.mintPerson("sid-1", team.PersonCmdRelay).Token)
 	ae := decodeErr(t, body)
 	if code != http.StatusConflict || ae.Error != team.ErrRelayOpen || ae.Op == nil || ae.Op.ID != rid(1) {
 		t.Fatalf("second begin: %d %+v", code, ae)
@@ -97,7 +85,7 @@ func TestRelayBegin_OpensOpAndApprovalTogether(t *testing.T) {
 	if _, res, err := f.m.store.ReportRelay(rid(1), RelayReport{State: team.RelayCancelled, Reason: team.RelayReasonAbandoned, At: f.clock.Load()}); err != nil || res != ReportApplied {
 		t.Fatalf("end op: res=%v err=%v", res, err)
 	}
-	if again := f.begin("sid-1"); again.Op.ID != rid(3) || again.RequestID != rid(4) {
+	if again := f.personOpened("sid-1"); again.Op.ID != rid(3) || again.RequestID != rid(4) {
 		t.Fatalf("a refused begin must mint no ids: next begin = %+v, want op %s request %s", again, rid(3), rid(4))
 	}
 	// The generic create route still refuses the kind: begin is the one door.
@@ -112,14 +100,14 @@ func TestRelayBegin_OpensOpAndApprovalTogether(t *testing.T) {
 // omits both (omitempty) and the dialog shows neither; nothing fails.
 func TestRelayBegin_NoStatuslineReadingLeavesModelAndEffortEmpty(t *testing.T) {
 	f := newFixture(t) // f.usage holds no reading for sid-2
-	out := f.begin("sid-2")
+	out := f.personOpened("sid-2")
 	a, _, _ := f.m.store.Get(out.RequestID)
 	if strings.Contains(string(a.Payload), "model_id") || strings.Contains(string(a.Payload), "effort") {
 		t.Fatalf("payload must omit model_id/effort without a reading: %s", a.Payload)
 	}
 	g := newFixture(t)
 	g.m.usage = nil // a daemon whose agent module is absent
-	if out := g.begin("sid-1"); out.Op.SessionID != "sid-1" {
+	if out := g.personOpened("sid-1"); out.Op.SessionID != "sid-1" {
 		t.Fatalf("begin without a usage reader: %+v", out)
 	}
 }
@@ -157,7 +145,7 @@ func TestRelayBegin_Refusals(t *testing.T) {
 // PR P5a-1a codex R1: the table holds "one open op per session" too
 // (relay_ops_one_open). A creator that slips past the check-then-create —
 // here, an op inserted in the window between OpenRelayOpBySession and
-// CreateRelayOp — makes CreateRelayOp return ErrRelayOpOpen, and begin
+// CreateSelfRelayApproved — makes it return ErrRelayOpOpen, and begin
 // answers it as the same 409 relay_open carrying the op that is open, not
 // a 500. Mutation gate: map ErrRelayOpOpen to 500 → red.
 func TestRelayBegin_TableConflictIsRelayOpenToo(t *testing.T) {
@@ -174,7 +162,7 @@ func TestRelayBegin_TableConflictIsRelayOpenToo(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	code, body := f.do(http.MethodPost, "/api/relay/begin", beginReq("sid-1"))
+	code, body := f.beginPerson("sid-1", f.mintPerson("sid-1", team.PersonCmdRelay).Token)
 	ae := decodeErr(t, body)
 	if code != http.StatusConflict || ae.Error != team.ErrRelayOpen || ae.Op == nil || ae.Op.ID != uid(7) {
 		t.Fatalf("begin over a table conflict: %d %s", code, body)
@@ -271,40 +259,14 @@ func TestRelayHello_ModSeenIsCappedOldestFirst(t *testing.T) {
 	}
 }
 
-// Spec §8.7 (b): approved → the op is claimed; denied → cancelled{denied};
+// Spec §8.7 (b), a card an older daemon left: denied → cancelled{denied};
 // the sweeper's timeout → cancelled{timeout}; a vanished origin →
 // cancelled{abandoned}. Every path goes through the same CAS and one
 // closed broadcast, and /api/relay/wait is the row's long-poll.
 func TestRelayApprovalCloseMovesTheOp(t *testing.T) {
 	f := newFixture(t)
-	// approve
-	out := f.begin("sid-1")
-	code, body := f.decide(out.RequestID, "approve")
-	if code != http.StatusOK {
-		t.Fatalf("approve: %d %s", code, body)
-	}
-	// A self_relay approval carries no grant: handleDecide skips the lead
-	// grant branch for it (a SelfRelayPayload decodes into a LeadPayload as
-	// all zeroes, so without the guard the row would carry grant
-	// {max_members:0, roots:null} — a lead-shaped field on a relay row).
-	if a := decodeApproval(t, body); a.State != team.StateApproved || a.Grant != nil {
-		t.Fatalf("approved self_relay row = %+v (grant %+v), want approved with no grant", a, a.Grant)
-	}
-	if op := f.op(out.Op.ID); op.State != team.RelayClaimed {
-		t.Fatalf("after approve: %+v", op)
-	}
-	f.events()
-	// A claimed op is still "open" for the session: a new begin is relay_open until it ends.
-	if code, _ := f.do(http.MethodPost, "/api/relay/begin", beginReq("sid-1")); code != http.StatusConflict {
-		t.Fatalf("begin while claimed: %d", code)
-	}
-	// End it through the store (the report route is P5a-2b).
-	if _, res, err := f.m.store.ReportRelay(out.Op.ID, RelayReport{State: team.RelayFailed, Reason: team.RelayReasonHandoffIncomplete, At: f.clock.Load()}); err != nil || res != ReportApplied {
-		t.Fatalf("end op: res=%v err=%v", res, err)
-	}
-
 	// deny
-	out = f.begin("sid-1")
+	out := f.seedSelfCard(beginReq("sid-1"))
 	if code, _ := f.decide(out.RequestID, "deny"); code != http.StatusOK {
 		t.Fatalf("deny: %d", code)
 	}
@@ -313,8 +275,8 @@ func TestRelayApprovalCloseMovesTheOp(t *testing.T) {
 	}
 
 	// timeout (sweeper): the wait route renews the lease first, as the mod does.
-	out = f.begin("sid-1")
-	code, body = f.do(http.MethodGet, "/api/relay/wait/"+out.RequestID+"?wait=0", nil)
+	out = f.seedSelfCard(beginReq("sid-1"))
+	code, body := f.do(http.MethodGet, "/api/relay/wait/"+out.RequestID+"?wait=0", nil)
 	if code != http.StatusOK || decodeApproval(t, body).ID != out.RequestID {
 		t.Fatalf("wait: %d %s", code, body)
 	}
@@ -328,14 +290,14 @@ func TestRelayApprovalCloseMovesTheOp(t *testing.T) {
 	}
 
 	// abandoned: the origin session is gone (10th tick liveness check).
-	out = f.begin("sid-2")
+	out = f.seedSelfCard(beginReq("sid-2"))
 	f.origins.markDead("sid-2")
 	f.m.tickN = livenessEvery - 1
 	f.m.tick()
 	if op := f.op(out.Op.ID); op.State != team.RelayCancelled || op.Reason != team.RelayReasonAbandoned {
 		t.Fatalf("after origin gone: %+v", op)
 	}
-	if n := f.countOps("closed"); n != 3 { // deny + timeout + abandoned since the drain after approve
+	if n := f.countOps("closed"); n != 3 { // deny + timeout + abandoned
 		t.Fatalf("closed events = %d, want 3 (one per close, whoever closed)", n)
 	}
 }
@@ -382,29 +344,26 @@ func TestRelayBegin_ReconcilesAnAwaitingOpWhoseRowIsGoneOrClosed(t *testing.T) {
 	if err := f.m.store.CreateRelayOp(orphan); err != nil {
 		t.Fatal(err)
 	}
-	out := f.begin("sid-1") // 201, not 409
+	out := f.personOpened("sid-1") // 201, not 409
 	if got := f.op(uid(7)); got.State != team.RelayCancelled || got.Reason != team.RelayReasonAbandoned {
 		t.Fatalf("orphan op after begin = %s (%s), want cancelled (abandoned)", got.State, got.Reason)
 	}
-	if f.op(out.Op.ID).State != team.RelayAwaitingApproval {
+	if f.op(out.Op.ID).State != team.RelayClaimed {
 		t.Fatalf("the new op is not open: %+v", f.op(out.Op.ID))
 	}
 
-	// (2) Row closed but the op never moved (afterClose failed): approve
-	// through the API, then force the op back to awaiting_approval as a
+	// (2) Row closed but the op never moved (afterClose failed): the person's
+	// relay left the row approved; force the op back to awaiting_approval as a
 	// failed second write would have left it.
-	if code, body := f.decide(out.RequestID, "approve"); code != http.StatusOK {
-		t.Fatalf("approve: %d %s", code, body)
-	}
 	if f.op(out.Op.ID).State != team.RelayClaimed {
-		t.Fatalf("sanity: approve moved the op to %s", f.op(out.Op.ID).State)
+		t.Fatalf("sanity: the op is %s", f.op(out.Op.ID).State)
 	}
 	if _, err := f.m.store.db.Exec(`UPDATE relay_ops SET state = ? WHERE id = ?`, string(team.RelayAwaitingApproval), out.Op.ID); err != nil {
 		t.Fatal(err)
 	}
 	// The row says approved, so the op must become claimed — and claimed IS
 	// an open op: this begin is 409 relay_open carrying the reconciled op.
-	code, body := f.do(http.MethodPost, "/api/relay/begin", beginReq("sid-1"))
+	code, body := f.beginPerson("sid-1", f.mintPerson("sid-1", team.PersonCmdRelay).Token)
 	ae := decodeErr(t, body)
 	if code != http.StatusConflict || ae.Error != team.ErrRelayOpen || ae.Op == nil || ae.Op.ID != out.Op.ID {
 		t.Fatalf("begin over a claimed op: %d %s", code, body)
@@ -427,7 +386,7 @@ func TestRelayBegin_ReconcilesAnAwaitingOpWhoseRowIsGoneOrClosed(t *testing.T) {
 	if _, err := f.m.store.db.Exec(`UPDATE approval_requests SET state = ? WHERE id = ?`, string(team.StateDenied), out.RequestID); err != nil {
 		t.Fatal(err)
 	}
-	third := f.begin("sid-1")
+	third := f.personOpened("sid-1")
 	if got := f.op(out.Op.ID); got.State != team.RelayCancelled || got.Reason != team.RelayReasonDenied {
 		t.Fatalf("op after a denied row = %s (%s), want cancelled (denied)", got.State, got.Reason)
 	}
@@ -438,12 +397,13 @@ func TestRelayBegin_ReconcilesAnAwaitingOpWhoseRowIsGoneOrClosed(t *testing.T) {
 
 // PR #1726 attacker A-1: a begin that carries the CLI's request_id is
 // replayable — the same id answers with the op it opened, in whatever
-// state it is now (here: already denied), never with a second op; an id
+// state it is now (here: already failed), never with a second op; an id
 // of another session's op is refused; a malformed id is 400.
 func TestRelayBegin_ReplayByRequestIDReturnsTheSameOp(t *testing.T) {
 	f := newFixture(t)
-	req := beginReq("sid-1")
+	req := manualReq("sid-1")
 	req.RequestID = uid(42)
+	req.PersonToken = f.mintPerson("sid-1", team.PersonCmdRelay).Token
 	code, body := f.do(http.MethodPost, "/api/relay/begin", req)
 	if code != http.StatusCreated {
 		t.Fatalf("begin: %d %s", code, body)
@@ -453,36 +413,37 @@ func TestRelayBegin_ReplayByRequestIDReturnsTheSameOp(t *testing.T) {
 	if first.RequestID != uid(42) || first.Op.RequestID != uid(42) {
 		t.Fatalf("the daemon must use the client's request id: %+v", first)
 	}
-	// The person denies before the (lost-response) replay arrives.
-	f.decide(uid(42), "deny")
+	// The op ends before the (lost-response) replay arrives.
+	if code, _, ae := f.report(first.Op.ID, team.RelayReportRequest{State: team.RelayFailed, Error: team.RelayReasonHandoffIncomplete}); code != http.StatusOK {
+		t.Fatalf("report failed: %d %+v", code, ae)
+	}
 	code, body = f.do(http.MethodPost, "/api/relay/begin", req)
 	if code != http.StatusCreated {
 		t.Fatalf("replay: %d %s", code, body)
 	}
 	var again team.RelayBeginResponse
 	_ = json.Unmarshal(body, &again)
-	if again.Op.ID != first.Op.ID || again.Op.State != team.RelayCancelled || again.Op.Reason != team.RelayReasonDenied {
-		t.Fatalf("replay must return the same, now denied, op: %+v", again.Op)
+	if again.Op.ID != first.Op.ID || again.Op.State != team.RelayFailed || again.Op.Reason != team.RelayReasonHandoffIncomplete {
+		t.Fatalf("replay must return the same, now failed, op: %+v", again.Op)
 	}
 	if active, _ := f.m.store.ListActiveRelayOps(); len(active) != 0 {
 		t.Fatalf("a second op was opened: %+v", active)
 	}
 	// The same id with a different payload is a conflicting reuse, not a replay.
-	changed := beginReq("sid-1")
-	changed.RequestID = uid(42)
+	changed := req
 	changed.UsedPercentage = 90
 	if code, body := f.do(http.MethodPost, "/api/relay/begin", changed); code != http.StatusConflict {
 		t.Fatalf("same request_id, different used_percentage: %d %s", code, body)
 	}
-	changed = beginReq("sid-1")
-	changed.RequestID = uid(42)
+	changed = req
 	changed.Window = 1
 	if code, body := f.do(http.MethodPost, "/api/relay/begin", changed); code != http.StatusConflict {
 		t.Fatalf("same request_id, different window: %d %s", code, body)
 	}
 	// Another session replaying someone else's id is refused.
-	other := beginReq("sid-2")
+	other := manualReq("sid-2")
 	other.RequestID = uid(42)
+	other.PersonToken = f.mintPerson("sid-2", team.PersonCmdRelay).Token
 	if code, _ := f.do(http.MethodPost, "/api/relay/begin", other); code != http.StatusConflict {
 		t.Fatalf("foreign request_id: %d", code)
 	}
