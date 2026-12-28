@@ -47,10 +47,12 @@ func TestRelayFreshHalf_TableExists(t *testing.T) {
 	}
 }
 
-// ---- T29: begin half, idle in unattended, the idle card's life, the switch-on split ----
+// ---- T29: the begin helper ----
 
+// beginRaw2 sends r as the person's own /relay (manual, with a freshly minted token) and decodes a 201.
 func (f *fixture) beginRaw2(r team.RelayBeginRequest) (int, team.RelayBeginResponse, []byte) {
 	f.t.Helper()
+	r.Manual, r.PersonToken = true, f.mintPerson(r.SessionID, team.PersonCmdRelay).Token
 	code, body := f.do(http.MethodPost, "/api/relay/begin", r)
 	var out team.RelayBeginResponse
 	if code == http.StatusCreated {
@@ -178,8 +180,8 @@ func reuseBeginReq(sid, op string) team.RelayBeginRequest {
 	return r
 }
 
-// A valid reuse opens the card with the half's file and keeps the fresh row until that op claims. Mutation gates: ignore ReuseOp → the new
-// op has its own path (red); delete the row at begin → it is gone before the claim (red); never delete at claim → it stays (red).
+// A valid reuse claims a new op with the half's file, and the fresh row goes with that claim. Mutation gates: ignore ReuseOp → the new
+// op has its own path (red); never delete at claim → it stays (red).
 func TestReuse_ValidCarriesTheFileAndTheRowGoesAtTheClaim(t *testing.T) {
 	f := newFixture(t)
 	half := f.freshHalfWithFile("sid-1")
@@ -187,11 +189,8 @@ func TestReuse_ValidCarriesTheFileAndTheRowGoesAtTheClaim(t *testing.T) {
 	if code != http.StatusCreated || resp.Op.HandoffPath != half.HandoffPath || resp.Op.ID == half.ID {
 		t.Fatalf("reuse begin: %d %s, want a new op with path %s", code, body, half.HandoffPath)
 	}
-	if _, _, ok := f.freshHalf("sid-1"); !ok {
-		t.Fatal("the fresh row went at begin, before the op claimed")
-	}
-	if c, _ := f.decide(resp.RequestID, "approve"); c != http.StatusOK {
-		t.Fatalf("approve: %d", c)
+	if op := f.op(resp.Op.ID); op.State != team.RelayClaimed {
+		t.Fatalf("op = %s, want claimed", op.State)
 	}
 	if _, _, ok := f.freshHalf("sid-1"); ok {
 		t.Fatal("the fresh row is still there after the reusing op claimed")
@@ -232,7 +231,7 @@ func TestReuse_InvalidIs409(t *testing.T) {
 	}
 	// a non-half op and no fresh row
 	f3 := newFixture(t)
-	full := f3.begin("sid-1")
+	full := f3.personOpened("sid-1")
 	if code, _, body := f3.beginRaw2(reuseBeginReq("sid-1", full.Op.ID)); code != http.StatusConflict {
 		t.Fatalf("a full op (and a relay already open): %d %s", code, body)
 	}

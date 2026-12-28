@@ -48,20 +48,12 @@ func retiredPauseTable(t *testing.T, s *Store) {
 	}
 }
 
-// retiredFinalCard opens a self_relay card at 91 % and runs the clock past its deadline with one sweep.
+// retiredFinalCard seeds a self_relay card at 91 % an older daemon left and runs the clock past its deadline with one sweep.
 func (f *fixture) retiredFinalCard(sid string) team.RelayBeginResponse {
 	f.t.Helper()
 	r := beginReq(sid)
 	r.UsedPercentage = 91
-	code, body := f.do(http.MethodPost, "/api/relay/begin", r)
-	if code != http.StatusCreated {
-		f.t.Fatalf("begin %s: %d %s", sid, code, body)
-	}
-	var out team.RelayBeginResponse
-	if err := json.Unmarshal(body, &out); err != nil {
-		f.t.Fatal(err)
-	}
-	f.events()
+	out := f.seedSelfCard(r)
 	f.clock.Add(team.SelfRelayDeadlineS*1000 + 1)
 	f.m.tick()
 	return out
@@ -153,8 +145,9 @@ func TestPauseRetired_AReaskIdIsIgnored(t *testing.T) {
 	if _, err := f.m.store.db.Exec(`INSERT INTO pause_release_tokens (token, session_id, created_at) VALUES (?, 'sid-1', ?)`, token, f.clock.Load()); err != nil {
 		t.Fatal(err)
 	}
-	r := beginReq("sid-1")
+	r := manualReq("sid-1")
 	r.ReaskID = token
+	r.PersonToken = f.mintPerson("sid-1", team.PersonCmdRelay).Token
 	code, body := f.do(http.MethodPost, "/api/relay/begin", r)
 	if code != http.StatusCreated {
 		t.Fatalf("begin: %d %s", code, body)

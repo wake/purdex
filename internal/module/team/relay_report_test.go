@@ -180,7 +180,7 @@ func TestRelayReport_ClearedIntoALiveRoleIs500(t *testing.T) {
 // row is already closed closes nothing more.
 func TestRelayReport_CancelledClosesTheOpenApprovalOnce(t *testing.T) {
 	f := newFixture(t)
-	out := f.begin("sid-1")
+	out := f.seedSelfCard(beginReq("sid-1"))
 	f.events()
 	code, op, _ := f.report(out.Op.ID, team.RelayReportRequest{State: team.RelayCancelled, Error: team.RelayReasonCompacted})
 	if code != http.StatusOK || op.State != team.RelayCancelled || op.Reason != team.RelayReasonCompacted {
@@ -211,9 +211,8 @@ func TestRelayReport_CancelledClosesTheOpenApprovalOnce(t *testing.T) {
 	if evs := f.events(); len(evs) != 0 {
 		t.Fatalf("re-send must broadcast nothing, got %+v", evs)
 	}
-	// failed on a claimed op (approval already closed by the approve): the op moves, no second close.
-	o2 := f.begin("sid-2")
-	f.decide(o2.RequestID, "approve")
+	// failed on a claimed op (approval already closed by the person's begin): the op moves, no second close.
+	o2 := f.personOpened("sid-2")
 	f.events()
 	if code, op, _ := f.report(o2.Op.ID, team.RelayReportRequest{State: team.RelayFailed, Error: team.RelayReasonHandoffIncomplete}); code != http.StatusOK || op.State != team.RelayFailed {
 		t.Fatalf("failed: %d %+v", code, op)
@@ -231,12 +230,12 @@ func TestStart_ReconcilesSelfRelayOps(t *testing.T) {
 	f := newFixture(t)
 	f.skipRetiredStep() // the boot's own step for these ops, not the one that cancels the open cards
 	// (1) approved while the daemon was down: close the row directly, bypassing afterClose.
-	o1 := f.begin("sid-1")
+	o1 := f.seedSelfCard(beginReq("sid-1"))
 	if _, won, err := f.m.store.CloseIfOpen(o1.RequestID, Close{State: team.StateApproved, DecidedAt: f.clock.Load()}); err != nil || !won {
 		t.Fatal(err)
 	}
 	// (2) still open, but its session is gone.
-	o2 := f.begin("sid-2")
+	o2 := f.seedSelfCard(beginReq("sid-2"))
 	f.origins.markDead("sid-2")
 	f.events()
 
@@ -374,7 +373,7 @@ func TestRelayReport_ClearedAcrossRestartIsIdempotentEndToEnd(t *testing.T) {
 // with its row open.
 func TestRelayReport_ClaimedIsNotReportable(t *testing.T) {
 	f := newFixture(t)
-	out := f.begin("sid-1")
+	out := f.seedSelfCard(beginReq("sid-1"))
 	code, _, ae := f.report(out.Op.ID, team.RelayReportRequest{State: team.RelayClaimed})
 	if code != http.StatusBadRequest || ae.Error != team.ErrBadRequest {
 		t.Fatalf("report claimed: %d %+v", code, ae)
@@ -385,11 +384,6 @@ func TestRelayReport_ClaimedIsNotReportable(t *testing.T) {
 	row, ok, _ := f.m.store.Get(out.RequestID)
 	if !ok || row.State != team.StateOpen {
 		t.Fatalf("approval row = %+v ok=%v, want still open", row, ok)
-	}
-	// The approval still claims it the legitimate way.
-	f.decide(out.RequestID, "approve")
-	if got := f.op(out.Op.ID); got.State != team.RelayClaimed {
-		t.Fatalf("op after approve = %s, want claimed", got.State)
 	}
 }
 
@@ -444,7 +438,7 @@ func TestRelayReport_ClearedRefusesAnotherLiveConversation(t *testing.T) {
 // goes claimed → cancelled{compacted} — approved first, given up after.
 func TestRelayReport_TerminalReportClosesTheRowFirst(t *testing.T) {
 	f := newFixture(t)
-	out := f.begin("sid-1")
+	out := f.seedSelfCard(beginReq("sid-1"))
 	_ = f.events()
 	code, op, _ := f.report(out.Op.ID, team.RelayReportRequest{State: team.RelayCancelled, Error: team.RelayReasonCompacted})
 	if code != http.StatusOK || op.State != team.RelayCancelled || op.Reason != team.RelayReasonCompacted {
@@ -467,7 +461,7 @@ func TestRelayReport_TerminalReportClosesTheRowFirst(t *testing.T) {
 	// run yet (the seam does the raw CAS only). The report must bring the
 	// op up to the approve (claimed) and then cancel it: row approved, op
 	// cancelled{compacted}.
-	out2 := f.begin("sid-1")
+	out2 := f.seedSelfCard(beginReq("sid-1"))
 	f.m.beforeTerminalClose = func(id string) {
 		if id != out2.Op.ID {
 			t.Fatalf("seam for %s", id)
@@ -496,7 +490,7 @@ func TestRelayReport_TerminalReportClosesTheRowFirst(t *testing.T) {
 	// not yet run. The op must take the row's verdict — cancelled{denied}
 	// — and the report's cancelled{compacted} is then the idempotent no-op:
 	// the person's decision stands, the report never overwrites it.
-	out3 := f.begin("sid-1")
+	out3 := f.seedSelfCard(beginReq("sid-1"))
 	f.m.beforeTerminalClose = func(string) {
 		if _, won, err := f.m.store.CloseIfOpen(out3.RequestID, Close{State: team.StateDenied, DecidedAt: f.clock.Load()}); err != nil || !won {
 			t.Fatalf("racing deny CAS: won=%v err=%v", won, err)
@@ -517,8 +511,7 @@ func TestRelayReport_TerminalReportClosesTheRowFirst(t *testing.T) {
 func TestRelayReport_FollowUpsAreRetriedOnResendAndAtBoot(t *testing.T) {
 	f := newFixture(t)
 	f.skipRetiredStep()
-	out := f.begin("sid-1")
-	f.decide(out.RequestID, "approve")
+	out := f.personOpened("sid-1")
 
 	// (1) The title move fails on the first cleared; the re-send retries it.
 	f.titles.fail = true
@@ -547,14 +540,14 @@ func TestRelayReport_FollowUpsAreRetriedOnResendAndAtBoot(t *testing.T) {
 	// (3) A fresh op: its row is left open although the op is terminal
 	// (model: the close after the op's commit failed) — the re-send of the
 	// terminal state closes it, and so does the boot reconciliation.
-	out2 := f.begin("sid-2")
+	out2 := f.seedSelfCard(beginReq("sid-2"))
 	if _, err := f.m.store.db.Exec(`UPDATE relay_ops SET state = ?, reason = ? WHERE id = ?`, string(team.RelayCancelled), team.RelayReasonCompacted, out2.Op.ID); err != nil {
 		t.Fatal(err)
 	}
 	if row, _, _ := f.m.store.Get(out2.RequestID); row.State != team.StateOpen {
 		t.Fatalf("sanity: row = %s", row.State)
 	}
-	_ = f.events() // drain what begin broadcast
+	_ = f.events() // drain what the earlier steps broadcast
 	if code, _, _ := f.report(out2.Op.ID, team.RelayReportRequest{State: team.RelayCancelled, Error: team.RelayReasonCompacted}); code != http.StatusOK {
 		t.Fatalf("cancelled re-send: %d", code)
 	}
@@ -571,7 +564,7 @@ func TestRelayReport_FollowUpsAreRetriedOnResendAndAtBoot(t *testing.T) {
 		t.Fatalf("closed events on the re-send = %d, want 1", closed)
 	}
 
-	out3 := f.begin("sid-2") // sid-2's op is terminal now, so a new one may open
+	out3 := f.seedSelfCard(beginReq("sid-2")) // sid-2's op is terminal now, so a new one may open
 	if _, err := f.m.store.db.Exec(`UPDATE relay_ops SET state = ?, reason = ? WHERE id = ?`, string(team.RelayFailed), team.RelayReasonHandoffIncomplete, out3.Op.ID); err != nil {
 		t.Fatal(err)
 	}

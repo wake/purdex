@@ -17,8 +17,10 @@ func TestUnattendedRetired_AnOpenSelfRelayCardIsNeverAutoApproved(t *testing.T) 
 		}
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
-			card := f.finalCard("sid-1", 75) // unattended off: the card opens for a person
-			retiredHostConfig(t, f)          // from here the real hostconfig is behind the readers, its stored rule on
+			r := beginReq("sid-1")
+			r.UsedPercentage = 75
+			card := f.seedSelfCard(r) // a card an older daemon left open for a person
+			retiredHostConfig(t, f)   // from here the real hostconfig is behind the readers, its stored rule on
 			if reask {
 				if _, err := f.m.store.db.Exec(`UPDATE approval_requests SET payload_json = json_set(payload_json, '$.reask', json('true'), '$.reask_id', '0b6f0c1e-8d3a-4c3e-9f1a-6b2d7e4a5c90') WHERE id = ?`, card.RequestID); err != nil {
 					t.Fatal(err)

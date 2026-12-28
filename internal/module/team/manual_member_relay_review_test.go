@@ -61,7 +61,7 @@ func TestRelayStore_AClaimOfAKillingMembersSelfOpIsACancel(t *testing.T) {
 func TestManualReconcile_AnApprovedRowOfAKillingMemberIsCancelled(t *testing.T) {
 	f := newFixture(t)
 	f.makeMember("sid-1")
-	out := f.manualOpened("sid-1")
+	out := f.seedSelfCard(manualReq("sid-1"))
 	if _, won, err := f.m.store.CloseIfOpen(out.RequestID, Close{State: team.StateApproved, DecidedAt: 1}); err != nil || !won {
 		t.Fatalf("approve in the store: won=%v err=%v", won, err)
 	}

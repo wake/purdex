@@ -134,7 +134,7 @@ func TestPersonRelay_AMemberIsApproved_AndOneBeingKilledIsRefused(t *testing.T) 
 	}
 }
 
-func TestPersonRelay_ABadTokenWritesNothing_AndNoTokenIsACard(t *testing.T) {
+func TestPersonRelay_ABadTokenWritesNothing(t *testing.T) {
 	f := newFixture(t)
 	code, body := f.beginPerson("sid-1", "deadbeef")
 	if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrPersonTokenInvalid {
@@ -147,11 +147,6 @@ func TestPersonRelay_ABadTokenWritesNothing_AndNoTokenIsACard(t *testing.T) {
 	tok := f.mintPerson("sid-1", team.PersonCmdLead)
 	if code, body := f.beginPerson("sid-1", tok.Token); code != http.StatusConflict {
 		t.Fatalf("a lead token on /relay: %d %s", code, body)
-	}
-	// manual without a token: a card, as before
-	out := f.manualOpened("sid-1")
-	if st := f.rowState(out.RequestID); st != team.StateOpen {
-		t.Fatalf("manual without a token: row %s, want open", st)
 	}
 }
 

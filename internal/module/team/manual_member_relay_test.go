@@ -25,19 +25,6 @@ func (f *fixture) beginManual(sid string) (int, []byte) {
 	return f.do(http.MethodPost, "/api/relay/begin", manualReq(sid))
 }
 
-func (f *fixture) manualOpened(sid string) team.RelayBeginResponse {
-	f.t.Helper()
-	code, body := f.beginManual(sid)
-	if code != http.StatusCreated {
-		f.t.Fatalf("manual begin %s: %d %s", sid, code, body)
-	}
-	var out team.RelayBeginResponse
-	if err := json.Unmarshal(body, &out); err != nil {
-		f.t.Fatal(err)
-	}
-	return out
-}
-
 func selfPayloadOf(t *testing.T, f *fixture, rid string) team.SelfRelayPayload {
 	t.Helper()
 	a, ok, err := f.m.store.Get(rid)
@@ -59,21 +46,30 @@ func TestManualBegin_AMembersPauseIsIgnored(t *testing.T) {
 	if err := f.m.store.SetSelfRelayPaused("sid-1", true, f.clock.Load()); err != nil {
 		t.Fatal(err)
 	}
-	f.manualOpened("sid-1")
+	f.approvedByPerson(f.personOpened("sid-1"))
 }
 
-// Begin's re-check under createMu: a session that became a member since the first check is let through when manual and
-// refused when not. Mutation gate: drop `!manual` from the re-check → the manual one is refused (red).
+// Begin's re-check under createMu: a session that became a member since the first check is let through, and one that is by then
+// being killed is refused. Mutation gates: refuse every member at the re-check → the first is refused (red); drop
+// manualMemberAllowed from it → the second answers member_relay_is_leads from the store (red).
 func TestManualBegin_TheRecheckUnderCreateMuLetsAManualOneThrough(t *testing.T) {
 	f := newFixture(t)
 	f.m.afterOpenCheck = func(string) { f.makeMember("sid-1") }
-	f.manualOpened("sid-1")
+	f.approvedByPerson(f.personOpened("sid-1"))
 
 	g := newFixture(t)
-	g.m.afterOpenCheck = func(string) { g.makeMember("sid-1") }
-	code, body := g.do(http.MethodPost, "/api/relay/begin", beginReq("sid-1"))
-	if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrMemberRelayIsLeads {
-		t.Fatalf("non-manual: %d %s, want 409 %s", code, body, team.ErrMemberRelayIsLeads)
+	g.m.afterOpenCheck = func(string) {
+		g.makeMember("sid-1")
+		if err := g.m.store.SetMemberState("op-1", team.MemberKilling, g.clock.Load()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, body := g.beginPerson("sid-1", g.mintPerson("sid-1", team.PersonCmdRelay).Token)
+	if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrRelayUnsupported {
+		t.Fatalf("killing since the check: %d %s, want 409 %s", code, body, team.ErrRelayUnsupported)
+	}
+	if n := g.opCount(); n != 0 {
+		t.Fatalf("%d op(s) opened", n)
 	}
 }
 
@@ -81,10 +77,7 @@ func TestManualBegin_TheRecheckUnderCreateMuLetsAManualOneThrough(t *testing.T) 
 func TestManualBegin_ARemoteMemberIsLetThrough(t *testing.T) {
 	f := newFixture(t)
 	seedRemote(t, f.m.store, "mk-1", "sid-1", f.clock.Load())
-	code, body := f.beginManual("sid-1")
-	if code != http.StatusCreated {
-		t.Fatalf("remote member manual begin: %d %s, want 201", code, body)
-	}
+	f.approvedByPerson(f.personOpened("sid-1"))
 	if active, _ := f.m.store.ListActiveRelayOps(); len(active) != 1 {
 		t.Fatalf("ops = %+v, want one", active)
 	}
@@ -97,9 +90,7 @@ func TestManualBegin_ReplayWithAnotherManualIsAConflict(t *testing.T) {
 	f.makeMember("sid-1")
 	first := manualReq("sid-1")
 	first.RequestID = uid(5)
-	if code, body := f.do(http.MethodPost, "/api/relay/begin", first); code != http.StatusCreated {
-		t.Fatalf("first: %d %s", code, body)
-	}
+	f.seedSelfCard(first) // no person token on either side, so manual is the only thing that differs below
 	same := first
 	if code, body := f.do(http.MethodPost, "/api/relay/begin", same); code != http.StatusCreated {
 		t.Fatalf("an identical replay: %d %s, want 201", code, body)
@@ -116,7 +107,7 @@ func TestManualBegin_ReplayWithAnotherManualIsAConflict(t *testing.T) {
 func TestManualReconcile_AnApprovedManualRowIsClaimedForAMember(t *testing.T) {
 	for _, remote := range []bool{false, true} {
 		f := newFixture(t)
-		out := f.manualOpened("sid-1")
+		out := f.seedSelfCard(manualReq("sid-1"))
 		if _, won, err := f.m.store.CloseIfOpen(out.RequestID, Close{State: team.StateApproved, DecidedAt: 1}); err != nil || !won {
 			t.Fatalf("approve in the store: won=%v err=%v", won, err)
 		}

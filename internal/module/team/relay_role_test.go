@@ -83,7 +83,7 @@ func TestRelayBegin_MemberIsRefused(t *testing.T) {
 	// The team's lead may still self-relay (self_lead on): its op gets the
 	// first ids, so the refusals minted none.
 	f.switches.set(fakeAllOn)
-	if out := f.begin("sid-2"); out.Op.ID != rid(1) || out.RequestID != rid(2) {
+	if out := f.personOpened("sid-2"); out.Op.ID != rid(1) || out.RequestID != rid(2) {
 		t.Fatalf("lead begin = %+v, want op %s request %s", out, rid(1), rid(2))
 	}
 }
@@ -136,7 +136,7 @@ func TestRelayHello_LeadReadsTheLeadSwitch(t *testing.T) {
 }
 
 // D4: when its team ends, a member (and its lead) is an ordinary session
-// again — role none, the solo switch, and begin opens.
+// again — role none and the solo switch.
 func TestRelayRole_MemberOfAnEndedTeamIsNone(t *testing.T) {
 	f := newFixture(t)
 	f.makeMember("sid-1")
@@ -148,9 +148,6 @@ func TestRelayRole_MemberOfAnEndedTeamIsNone(t *testing.T) {
 	}
 	if code, h, body := f.hello("sid-2"); code != http.StatusOK || h.Role != "none" {
 		t.Fatalf("lead of an ended team: %d %s, want role none", code, body)
-	}
-	if out := f.begin("sid-1"); out.Op.SessionID != "sid-1" {
-		t.Fatalf("begin = %+v", out)
 	}
 }
 
@@ -197,7 +194,7 @@ func TestDecide_MemberCannotLeadAtApprove(t *testing.T) {
 // missed it) is reconciled at boot, and a member's op is cancelled, not claimed.
 func TestReconcile_ANewMembersApprovedRowDoesNotClaim(t *testing.T) {
 	f := newFixture(t)
-	out := f.begin("sid-1")
+	out := f.seedSelfCard(beginReq("sid-1"))
 	if _, won, err := f.m.store.CloseIfOpen(out.RequestID, Close{State: team.StateApproved, DecidedAt: 1}); err != nil || !won {
 		t.Fatalf("approve in the store: won=%v err=%v", won, err)
 	}
