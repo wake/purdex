@@ -518,3 +518,81 @@ describe('chat across tab switches', () => {
     expect(readScrollMemo(chatScrollKey(paneIdOf, BIND))).toMatchObject({ scrollTop: 300, atBottom: false })
   })
 })
+
+describe('jump to latest button', () => {
+  // jsdom has no scrollTo; without one the first placement never happens.
+  beforeEach(() => { Element.prototype.scrollTo = (() => {}) as never })
+  afterEach(() => { delete (Element.prototype as { scrollTo?: unknown }).scrollTo })
+  // Gives the box a real geometry (2000 tall content in a 500 box) and lets a test put the reader anywhere.
+  const geometry = (box: HTMLElement) => {
+    const s = { top: 1500 }
+    Object.defineProperty(box, 'scrollHeight', { configurable: true, get: () => 2000 })
+    Object.defineProperty(box, 'clientHeight', { configurable: true, get: () => 500 })
+    Object.defineProperty(box, 'scrollTop', { configurable: true, get: () => s.top, set: (v: number) => { s.top = v } })
+    const scrollTo = vi.fn((o: ScrollToOptions) => { s.top = Math.min(o.top ?? 0, 1500) })
+    box.scrollTo = scrollTo as never
+    return { scrollTo, at: (top: number) => { s.top = top; fireEvent.scroll(box) } }
+  }
+
+  it('is not there at the bottom, appears when the reader scrolls up, and a press goes to the end', () => {
+    mount()
+    const g = geometry(screen.getByTestId('chat-scroll'))
+    expect(screen.queryByTestId('chat-to-bottom')).toBeNull()
+    act(() => g.at(300))
+    fireEvent.click(screen.getByTestId('chat-to-bottom'))
+    expect(g.scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 2000 }))
+    expect(screen.queryByTestId('chat-to-bottom')).toBeNull()
+  })
+
+  // returnToLive as a promise the test settles itself.
+  const detachedSetup = () => {
+    let resolve!: () => void
+    const promise = new Promise<void>((r) => { resolve = r })
+    const onReturnToLive = vi.fn(() => promise)
+    const view = mount({ detached: true, onReturnToLive, generation: 0 })
+    const g = geometry(screen.getByTestId('chat-scroll'))
+    expect(screen.getByTestId('chat-to-bottom')).toBeInTheDocument() // detached: shown even at the bottom
+    act(() => g.at(300))
+    fireEvent.click(screen.getByTestId('chat-to-bottom'))
+    const show = (over: Partial<ChatViewProps>) => view.rerender(<ChatView {...props({ onReturnToLive, ...over })} />)
+    return { resolve, onReturnToLive, g, show }
+  }
+
+  it('a press while detached asks for live and does not scroll before the call is over', () => {
+    const { onReturnToLive, g } = detachedSetup()
+    expect(onReturnToLive).toHaveBeenCalledTimes(1)
+    expect(g.scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('a live window that lands before the call is over does not take the reader to the end, nor does another detached one', () => {
+    const { g, show } = detachedSetup()
+    act(() => show({ detached: true, generation: 1 }))
+    expect(g.scrollTo).not.toHaveBeenCalled()
+    act(() => show({ detached: false, generation: 2 }))
+    expect(g.scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('when the call ends with the live window in, it goes to the end once', async () => {
+    const { resolve, g, show } = detachedSetup()
+    act(() => show({ detached: false, generation: 1 }))
+    await act(async () => { resolve() })
+    expect(g.scrollTo.mock.calls.filter(([o]) => (o as ScrollToOptions).top === 2000)).toHaveLength(1)
+    expect(screen.queryByTestId('chat-to-bottom')).toBeNull()
+  })
+
+  it('when the call ends and the document is still detached (it failed), the intent is void: a live window later does not take the reader to the end', async () => {
+    const { resolve, g, show } = detachedSetup()
+    await act(async () => { resolve() })
+    expect(g.scrollTo).not.toHaveBeenCalled()
+    act(() => show({ detached: false, generation: 3 }))
+    expect(g.scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('when not detached, a press goes to the end at once', () => {
+    mount()
+    const g = geometry(screen.getByTestId('chat-scroll'))
+    act(() => g.at(300))
+    fireEvent.click(screen.getByTestId('chat-to-bottom'))
+    expect(g.scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 2000 }))
+  })
+})

@@ -14,8 +14,7 @@ import (
 func claimedRelay(t *testing.T) (*fixture, team.RelayOp, string) {
 	t.Helper()
 	f := newFixture(t)
-	out := f.begin("sid-1")
-	f.decide(out.RequestID, "approve")
+	out := f.personOpened("sid-1")
 	op := f.op(out.Op.ID)
 	if op.State != team.RelayClaimed {
 		t.Fatalf("op = %+v", op)
