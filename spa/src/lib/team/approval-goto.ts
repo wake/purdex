@@ -7,12 +7,9 @@
 // the rest of the app already uses (lib/open-session-tab.ts): a tab whose live pane shows that session is activated as
 // a notification click activates it; with none, one is opened as Hosts › Sessions opens one. The pane id is not used:
 // a tab attaches to the whole tmux session, and moving tmux to `@win` is not part of U22.
-import { useTabStore } from '../../stores/useTabStore'
-import { useWorkspaceStore } from '../../stores/useWorkspaceStore'
 import { useSessionStore } from '../../stores/useSessionStore'
-import { findTabAndPaneBySessionCode } from '../pane-tree'
 import { isRefShownNow } from '../shown-hosts'
-import { activateTabPane, openSessionTab } from '../open-session-tab'
+import { focusOrOpenSession, type FocusOutcome } from '../open-session-tab'
 import type { Approval } from './types'
 
 /**
@@ -27,7 +24,7 @@ export function parseOriginTmux(tmux: string): { session: string; pane: string }
   return { session: tmux.slice(0, colon), pane: dot > colon ? tmux.slice(dot + 1) : '' }
 }
 
-export type GotoOutcome = 'activated' | 'opened' | 'none'
+export type GotoOutcome = FocusOutcome
 
 /**
  * Show the requester's tmux session in this window: `'activated'` an existing tab, `'opened'` a new one, `'none'` when
@@ -41,16 +38,5 @@ export function gotoRequester(hostId: string, approval: Approval): GotoOutcome {
   if (!isRefShownNow(hostId)) return 'none'
   const session = useSessionStore.getState().sessions[hostId]?.find((s) => s.name === parsed.session)
   if (!session) return 'none'
-  // Live panes only (an ended pane's code may be a new session's after a tmux restart), a primary pane preferred.
-  const hit = findTabAndPaneBySessionCode(useTabStore.getState().tabs, hostId, session.code)
-  if (hit) {
-    activateTabPane(hit.tabId, hit.paneId)
-    return 'activated'
-  }
-  const tabId = openSessionTab(hostId, session, { quiet: true }) // a decision is not a request to navigate: no toast (decision 2)
-  if (tabId === null) return 'none'
-  // As the notification's new-tab branch: `insertTab` with no target always finds or makes a workspace.
-  const ws = useWorkspaceStore.getState().findWorkspaceByTab(tabId)
-  if (ws) useWorkspaceStore.getState().setActiveWorkspace(ws.id)
-  return 'opened'
+  return focusOrOpenSession(hostId, session, { quiet: true }) // a decision is not a request to navigate: no toast (decision 2)
 }
