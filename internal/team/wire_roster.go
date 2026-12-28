@@ -34,8 +34,6 @@ type RosterSession struct {
 	Model   string         `json:"model,omitempty"`
 	Effort  string         `json:"effort,omitempty"`
 	Context *MemberContext `json:"context,omitempty"`
-	// RelayQuota is the numbers of the session's relay chain (#2062); always present.
-	RelayQuota RelayQuota `json:"relay_quota"`
 	// FreshHandoff is the handoff file an idle half wrote for the session and a full relay may reuse (RT-3a2 T32); absent when it has none.
 	FreshHandoff *RelayFreshHalf `json:"fresh_handoff,omitempty"`
 	// HostID and HostAlias name the host a remote member runs on (cross-host team spec §8); both absent for a session on

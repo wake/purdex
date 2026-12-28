@@ -100,11 +100,6 @@ func (m *Module) buildRoster() (team.Roster, error) {
 	if err != nil {
 		return team.Roster{}, err
 	}
-	// One read transaction for the numbers of every session on the roster (#2062).
-	quotas, _, qerr := m.store.RelayQuotasOf(ids)
-	if qerr != nil {
-		m.logf("[team] roster relay quotas: %v", qerr)
-	}
 	fresh, _, ferr := m.store.FreshHalves()
 	if ferr != nil {
 		m.logf("[team] roster fresh halves: %v", ferr) // a roster without the fresh light is still a roster
@@ -129,7 +124,6 @@ func (m *Module) buildRoster() (team.Roster, error) {
 		if c, ok := colors[t.ID]; ok {
 			tr.TeamColor = &c
 		}
-		tr.Lead.RelayQuota = quotas[t.LeadSessionID]
 		tr.Lead.FreshHandoff = freshOf(fresh, t.LeadSessionID)
 		for _, mr := range active[i] {
 			if m.isRemoteRow(mr) {
@@ -145,7 +139,6 @@ func (m *Module) buildRoster() (team.Roster, error) {
 			}
 			s.Model, s.Effort = mr.Model, mr.Effort // what it was spawned with
 			s.Context = m.sessionContext(mr.SessionID, mr.Usage)
-			s.RelayQuota = quotas[mr.SessionID]
 			s.FreshHandoff = freshOf(fresh, mr.SessionID)
 			rm := team.RosterMember{RosterSession: s, State: mr.State, Origin: rosterOriginOf(mr), JoinedAt: mr.CreatedAt}
 			if mr.SpawnOp != "" { // every row has a key (an adopted member's is the adoption's request id), so adopted members have tasks too
