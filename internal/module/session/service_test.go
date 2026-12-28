@@ -53,6 +53,9 @@ func TestHandleTerminalWS_NoConfigRace(t *testing.T) {
 	fake.AddSession("test-session", "/tmp") // auto-assigns $0
 
 	mod := NewSessionModule(meta)
+	// 50 goroutines × 20 calls ran a real `tmux display-message` each, and one hung in fork under -race (#4239);
+	// the race this test is about is on Cfg.Terminal.SizingMode, not the server identity.
+	mod.tmuxInstanceFn = instanceOf(fake.Instance)
 	c := core.New(core.CoreDeps{
 		Config: &config.Config{
 			Terminal: config.TerminalConfig{SizingMode: "auto"},
