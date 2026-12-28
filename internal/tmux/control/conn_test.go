@@ -199,13 +199,9 @@ func TestConnForgedPathReconnects(t *testing.T) {
 	waitReady(t, c, 3*time.Second)
 }
 
-// Records which session a plain `tmux attach` (no -t) picks while the control client is attached.
-func TestConnPlainAttachWithControlClient(t *testing.T) {
-	sock := newSock(t)
-	newSession(t, sock, "-s", "X")
-	newSession(t, sock, "-s", "Y")
-	c, _ := startConn(t, sock)
-	waitReady(t, c, 2*time.Second)
+// plainAttachLands runs a plain `tmux attach` (no -t) on a pty, reports which session it landed on, then stops it.
+func plainAttachLands(t *testing.T, sock string) string {
+	t.Helper()
 	scr := exec.Command("script", "-q", "/dev/null", "tmux", "-L", sock, "attach")
 	scr.Env = append(os.Environ(), "TERM=xterm-256color") // the job runner may not set one
 	in, err := scr.StdinPipe()
@@ -215,20 +211,36 @@ func TestConnPlainAttachWithControlClient(t *testing.T) {
 	if err := scr.Start(); err != nil {
 		t.Skipf("script: %v", err)
 	}
-	t.Cleanup(func() { in.Close(); scr.Process.Kill(); scr.Wait() })
-	var got string
-	waitFor(t, 3*time.Second, "plain client", func() bool {
+	plain := func() (string, bool) {
 		for _, l := range strings.Split(tmuxOut(t, sock, "list-clients", "-F", "#{client_control_mode} #{client_session}"), "\n") {
 			if s, ok := strings.CutPrefix(l, "0 "); ok {
-				got = s
-				return true
+				return s, true
 			}
 		}
-		return false
-	})
-	t.Logf("control client on %q; plain attach (no -t) landed on %q", tmuxOut(t, sock, "list-clients", "-F", "#{client_control_mode} #{client_session}"), got)
-	if got != "X" && got != "Y" {
-		t.Fatalf("plain client on %q", got)
+		return "", false
+	}
+	var got string
+	waitFor(t, 3*time.Second, "plain client", func() bool { var ok bool; got, ok = plain(); return ok })
+	in.Close()
+	scr.Process.Kill()
+	scr.Wait()
+	waitFor(t, 3*time.Second, "plain client gone", func() bool { _, ok := plain(); return !ok })
+	return got
+}
+
+// tmux 3.6a behaviour, written into spec 2.3: a bare attach lands on the most recent session (Y) when there is no
+// control client, but on X once a control client sits on Y. If these values change, update the spec.
+func TestConnPlainAttachWithAndWithoutControlClient(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock, "-s", "X")
+	newSession(t, sock, "-s", "Y")
+	if got := plainAttachLands(t, sock); got != "Y" {
+		t.Fatalf("without a control client: landed on %q, want Y", got)
+	}
+	c, _ := startConn(t, sock)
+	waitReady(t, c, 2*time.Second)
+	if got := plainAttachLands(t, sock); got != "X" {
+		t.Fatalf("with a control client: landed on %q, want X", got)
 	}
 }
 
