@@ -67,6 +67,17 @@ func (s *session) run(ctx context.Context, args []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return s.runLine(ctx, line)
+}
+
+// runLine sends one already-quoted command line with its trailer nonce.
+func (s *session) runLine(ctx context.Context, line string) (string, error) {
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		return "", ErrClosed
+	}
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", ErrClosed

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +45,8 @@ type Conn struct {
 	noDetach bool
 
 	mu      sync.Mutex
+	subs    map[*subscriber]struct{}
+	wanted  []subscription // refresh-client -B, re-sent on every connect
 	state   State
 	gen     string
 	sess    *session
@@ -58,7 +61,7 @@ func New(opts Options) *Conn {
 	if opts.Timeout <= 0 {
 		opts.Timeout = 5 * time.Second
 	}
-	return &Conn{opts: opts, kick: make(chan struct{}, 1), idleWait: 30 * time.Second}
+	return &Conn{opts: opts, subs: map[*subscriber]struct{}{}, kick: make(chan struct{}, 1), idleWait: 30 * time.Second}
 }
 
 // Start runs the supervisor until ctx ends; it returns at once. Only the first call has effect.
@@ -112,10 +115,102 @@ func (c *Conn) Run(ctx context.Context, args ...string) (string, error) {
 
 func (c *Conn) set(st State, gen string, s *session, gauge string) {
 	c.mu.Lock()
-	c.state, c.gen, c.sess = st, gen, s
+	c.setLocked(st, gen, s)
 	c.mu.Unlock()
 	if gauge != "" {
 		execstat.SetGaugeText("tmux-control", gauge)
+	}
+}
+
+// setLocked also announces entering ("ready") and leaving ("down") Ready, in the same critical section as the state.
+func (c *Conn) setLocked(st State, gen string, s *session) {
+	prev := c.state
+	c.state, c.gen, c.sess = st, gen, s
+	if st == Ready && prev != Ready {
+		c.emitLocked(Notification{Name: "ready"})
+	} else if st != Ready && prev == Ready {
+		c.emitLocked(Notification{Name: "down"})
+	}
+}
+
+type subscription struct{ name, format string }
+
+type subscriber struct {
+	ch   chan Notification
+	lost bool // a notification was dropped: the next delivery becomes "ready" (resync everything)
+}
+
+// Subscribe registers refresh-client -B name::format; it is sent now if Ready and again after every reconnect.
+func (c *Conn) Subscribe(name, format string) {
+	line, err := buildSubscribe(name, format)
+	if err != nil {
+		log.Printf("tmux control: subscribe %q refused: %v", name, err)
+		return
+	}
+	c.mu.Lock()
+	c.wanted = append(c.wanted, subscription{name, format})
+	s, ready := c.sess, c.state == Ready
+	c.mu.Unlock()
+	if ready {
+		go c.sendSub(s, line)
+	}
+}
+
+func (c *Conn) sendSub(s *session, line string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), c.opts.Timeout)
+	defer cancel()
+	_, err := s.runLine(ctx, line)
+	var ce *CommandError
+	if errors.As(err, &ce) {
+		log.Printf("tmux control: subscription refused: %v", err)
+		return nil
+	}
+	return err
+}
+
+// Notifications fans out to each caller (buffer 64). The current state is queued first, under the same lock that
+// registers the subscriber, so it cannot miss a transition. The cancel func is idempotent and closes the channel.
+func (c *Conn) Notifications() (<-chan Notification, func()) {
+	sub := &subscriber{ch: make(chan Notification, 64)}
+	c.mu.Lock()
+	cur := "down"
+	if c.state == Ready {
+		cur = "ready"
+	}
+	sub.ch <- Notification{Name: cur}
+	c.subs[sub] = struct{}{}
+	c.mu.Unlock()
+	return sub.ch, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if _, ok := c.subs[sub]; ok {
+			delete(c.subs, sub)
+			close(sub.ch)
+		}
+	}
+}
+
+func (c *Conn) emit(n Notification) {
+	c.mu.Lock()
+	c.emitLocked(n)
+	c.mu.Unlock()
+}
+
+// emitLocked never blocks: a full subscriber loses the notification and gets "ready" in its place next time.
+func (c *Conn) emitLocked(n Notification) {
+	for sub := range c.subs {
+		out := n
+		if sub.lost && n.Name != "down" {
+			out = Notification{Name: "ready"}
+		}
+		select {
+		case sub.ch <- out:
+			if out.Name == "ready" {
+				sub.lost = false
+			}
+		default:
+			sub.lost = true
+		}
 	}
 }
 
@@ -132,7 +227,8 @@ var backoff = []time.Duration{0, 250 * time.Millisecond, time.Second, 5 * time.S
 func (c *Conn) supervise(ctx context.Context) {
 	defer func() {
 		c.mu.Lock()
-		c.stopped, c.state, c.gen, c.sess = true, Down, "", nil
+		c.stopped = true
+		c.setLocked(Down, "", nil)
 		c.mu.Unlock()
 	}()
 	idx := 0
@@ -234,7 +330,7 @@ func (c *Conn) connectOnce(ctx context.Context) (res connResult) {
 
 	closed := make(chan struct{})
 	var closeErr error
-	s := &session{w: stdin, onClose: func(err error) { closeErr = err; close(closed) }}
+	s := &session{w: stdin, notify: c.emit, onClose: func(err error) { closeErr = err; close(closed) }}
 	readerDone := make(chan struct{})
 	go func() {
 		defer close(readerDone)
@@ -271,7 +367,26 @@ func (c *Conn) connectOnce(ctx context.Context) (res connResult) {
 	if err != nil {
 		return
 	}
-	c.set(Ready, gen, s, "ready")
+	// Send every subscription, then flip to Ready in the same critical section that finds nothing left to send.
+	for sent := 0; ; {
+		c.mu.Lock()
+		todo := c.wanted[sent:]
+		if len(todo) == 0 {
+			c.setLocked(Ready, gen, s)
+			c.mu.Unlock()
+			break
+		}
+		todo = slices.Clone(todo)
+		c.mu.Unlock()
+		for _, w := range todo {
+			line, _ := buildSubscribe(w.name, w.format) // validated by Subscribe
+			if err := c.sendSub(s, line); err != nil {
+				return
+			}
+		}
+		sent += len(todo)
+	}
+	execstat.SetGaugeText("tmux-control", "ready")
 	res.ready = true
 	readyAt := time.Now()
 	defer func() { res.stable = time.Since(readyAt) >= stableAfter }()

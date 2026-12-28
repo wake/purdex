@@ -372,3 +372,118 @@ func TestConnNoServerProbesOnceAndBacksOff(t *testing.T) {
 	c.Kick()
 	waitReady(t, c, 2*time.Second)
 }
+
+const topoFormat = `#{S:#{session_id}=#{session_attached}[#{W:#{window_id}(#{P:#{pane_id}})}]}`
+
+// waitTopo reads until a "topo" subscription-changed reports wantPanes panes.
+func waitTopo(t *testing.T, ch <-chan Notification, wantPanes int) {
+	t.Helper()
+	end := time.After(2 * time.Second)
+	for {
+		select {
+		case n, ok := <-ch:
+			if ok && n.Name == "subscription-changed" && len(n.Args) > 0 && n.Args[0] == "topo" && strings.Count(n.Value, "%") == wantPanes {
+				return
+			}
+		case <-end:
+			t.Fatalf("no topo change with %d panes within 2s", wantPanes)
+		}
+	}
+}
+
+func panes(t *testing.T, sock string) int {
+	return len(strings.Fields(tmuxOut(t, sock, "list-panes", "-a", "-F", "#{pane_id}")))
+}
+
+func TestConnSubscriptionSurvivesReconnect(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock, "-s", "a")
+	newSession(t, sock, "-s", "b")
+	c := New(Options{Socket: sock})
+	c.Subscribe("topo", topoFormat)
+	ch, cancelN := c.Notifications()
+	defer cancelN()
+	ctx, cancel := context.WithCancel(context.Background())
+	c.Start(ctx)
+	t.Cleanup(cancel)
+	waitReady(t, c, 2*time.Second)
+	tmuxOut(t, sock, "split-window", "-d", "-t", "a")
+	waitTopo(t, ch, 3)
+
+	tmuxOut(t, sock, "kill-server")
+	waitFor(t, time.Second, "Down", func() bool { return c.State() == Down })
+	newSession(t, sock, "-s", "a")
+	c.Kick()
+	waitReady(t, c, 2*time.Second)
+	tmuxOut(t, sock, "split-window", "-d", "-t", "a")
+	waitTopo(t, ch, 2)
+}
+
+func TestConnNotificationsReplayState(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock)
+	c := New(Options{Socket: sock})
+	if n := <-firstOf(c); n.Name != "down" {
+		t.Fatalf("before start: %q, want down", n.Name)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c.Start(ctx)
+	t.Cleanup(cancel)
+	waitReady(t, c, 2*time.Second)
+	if n := <-firstOf(c); n.Name != "ready" {
+		t.Fatalf("when ready: %q, want ready", n.Name)
+	}
+}
+
+// firstOf returns the first notification a fresh subscriber sees, or "" after 1s.
+func firstOf(c *Conn) <-chan Notification {
+	ch, _ := c.Notifications()
+	out := make(chan Notification, 1)
+	go func() {
+		select {
+		case n := <-ch:
+			out <- n
+		case <-time.After(time.Second):
+			out <- Notification{}
+		}
+	}()
+	return out
+}
+
+func recv(t *testing.T, ch <-chan Notification) Notification {
+	t.Helper()
+	select {
+	case n := <-ch:
+		return n
+	case <-time.After(2 * time.Second):
+		t.Fatal("no notification within 2s")
+		return Notification{}
+	}
+}
+
+func TestNotificationFanOutIsolatesSlowSubscriber(t *testing.T) {
+	c := New(Options{})
+	slow, cancelSlow := c.Notifications()
+	fast, cancelFast := c.Notifications()
+	defer cancelFast()
+	recv(t, fast) // initial "down"
+	for i := 0; i < 100; i++ {
+		c.emit(Notification{Name: "sessions-changed"})
+		if n := recv(t, fast); n.Name != "sessions-changed" {
+			t.Fatalf("fast subscriber got %q at %d", n.Name, i)
+		}
+	}
+	for i := 0; i < 64; i++ { // the slow one drains what fit
+		recv(t, slow)
+	}
+	c.emit(Notification{Name: "sessions-changed"})
+	if n := recv(t, slow); n.Name != "ready" {
+		t.Fatalf("after loss the slow subscriber got %q, want ready", n.Name)
+	}
+	cancelSlow()
+	cancelSlow() // idempotent
+	if _, ok := <-slow; ok {
+		t.Fatal("channel still open after cancel")
+	}
+	c.emit(Notification{Name: "sessions-changed"}) // must not panic on the closed channel
+}
