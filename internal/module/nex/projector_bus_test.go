@@ -38,8 +38,16 @@ var specTriggers = []string{
 
 // notRowChanges are the durable kinds Nexen declares (execution.EventKinds)
 // that deliberately do not mark their execution, each with the reason it
-// never changes a list row. Empty: every kind Nexen declares today can.
-var notRowChanges = map[string]string{}
+// never changes a list row. event_count does grow with them, as it does with
+// the raw provider frames; no consumer renders it.
+var notRowChanges = map[string]string{
+	// store/turn_steer.go SteerTurn: the pending turn becomes 'steered' and a
+	// turn_steer row is added. turn_count counts every turn whatever its state,
+	// live_turn only a running one; no executions column is written.
+	"execution.message_steered": "moves a pending turn to steered, which no row field reads",
+	// store/turn_steer.go settleSteers: writes turn_steer.outcome/settled_at only.
+	"execution.steer_settled": "writes only the turn_steer row",
+}
 
 // undeclaredTriggers are the triggers Nexen does not declare in
 // execution.EventKinds, each with the reason.
