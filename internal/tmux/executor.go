@@ -339,7 +339,7 @@ func readCtxErr(ctx context.Context, op string, err error) error {
 }
 
 func (r *RealExecutor) ListSessions(ctx context.Context) ([]TmuxSession, error) {
-	out, err := boundedRead(ctx, "tmux.read.ListSessions", "list-sessions", "-F", "#{session_id}\t#{session_name}\t#{session_created}\t#{session_path}").Output()
+	out, err := r.read(ctx, "tmux.read.ListSessions", "list-sessions", "-F", "#{session_id}\t#{session_name}\t#{session_created}\t#{session_path}")
 	if err != nil {
 		if cerr := readCtxErr(ctx, "tmux list-sessions", err); cerr != nil {
 			return nil, cerr
@@ -347,11 +347,8 @@ func (r *RealExecutor) ListSessions(ctx context.Context) ([]TmuxSession, error) 
 		// No server (stale or absent socket, #1473) or "no sessions" is an
 		// empty list, not a failure. Only stderr can carry either phrase:
 		// Output() captures it into ExitError.Stderr.
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			stderr := string(exitErr.Stderr)
-			if IsNoServer(stderr) || strings.Contains(stderr, "no sessions") {
-				return nil, nil
-			}
+		if stderr, ok := tmuxStderr(err); ok && (IsNoServer(stderr) || strings.Contains(stderr, "no sessions")) {
+			return nil, nil
 		}
 		return nil, fmt.Errorf("tmux list-sessions: %w", err)
 	}
@@ -398,7 +395,7 @@ func parseListSessionsOutput(out string) []TmuxSession {
 }
 
 func (r *RealExecutor) ActivePaneMetadata(ctx context.Context, sessionName string) (TmuxPaneMetadata, error) {
-	out, err := boundedRead(ctx, "tmux.read.ActivePaneMetadata", "display-message", "-p", "-t", activePaneTarget(sessionName), activePaneMetadataFormat).Output()
+	out, err := r.read(ctx, "tmux.read.ActivePaneMetadata", "display-message", "-p", "-t", activePaneTarget(sessionName), activePaneMetadataFormat)
 	if err != nil {
 		if cerr := readCtxErr(ctx, "tmux display-message", err); cerr != nil {
 			return TmuxPaneMetadata{}, cerr
@@ -487,7 +484,7 @@ func parseActivePaneMetadata(out string) (md TmuxPaneMetadata, ok bool) {
 func (r *RealExecutor) activePaneMetadataPerField(ctx context.Context, sessionName string) (TmuxPaneMetadata, error) {
 	target := activePaneTarget(sessionName)
 	query := func(format string) (string, error) {
-		out, err := boundedRead(ctx, "tmux.read.ActivePaneMetadataPerField", "display-message", "-p", "-t", target, format).Output()
+		out, err := r.read(ctx, "tmux.read.ActivePaneMetadataPerField", "display-message", "-p", "-t", target, format)
 		if err != nil {
 			if cerr := readCtxErr(ctx, "tmux display-message "+format, err); cerr != nil {
 				return "", cerr
@@ -643,7 +640,7 @@ func (r *RealExecutor) HasSession(name string) bool {
 }
 
 func (r *RealExecutor) HasSessionContext(ctx context.Context, name string) (bool, error) {
-	err := boundedRead(ctx, "tmux.read.HasSessionContext", "has-session", "-t", "="+name).Run()
+	_, err := r.read(ctx, "tmux.read.HasSessionContext", "has-session", "-t", "="+name)
 	if err == nil {
 		return true, nil
 	}
@@ -729,7 +726,7 @@ func (r *RealExecutor) PaneSessionName(target string) (string, error) {
 }
 
 func (r *RealExecutor) PaneSessionNameCtx(ctx context.Context, target string) (string, error) {
-	out, err := boundedRead(ctx, "tmux.read.PaneSessionNameCtx", "display-message", "-p", "-t", target, "#{session_name}").Output()
+	out, err := r.read(ctx, "tmux.read.PaneSessionNameCtx", "display-message", "-p", "-t", target, "#{session_name}")
 	if err != nil {
 		if cerr := readCtxErr(ctx, "tmux display-message session_name", err); cerr != nil {
 			return "", cerr
@@ -740,7 +737,7 @@ func (r *RealExecutor) PaneSessionNameCtx(ctx context.Context, target string) (s
 }
 
 func (r *RealExecutor) PaneSessionID(ctx context.Context, target string) (string, error) {
-	out, err := tmuxCmdContext(ctx, "tmux.read.PaneSessionID", "display-message", "-p", "-t", target, "#{session_id}").Output()
+	out, err := r.read(ctx, "tmux.read.PaneSessionID", "display-message", "-p", "-t", target, "#{session_id}")
 	if err != nil {
 		return "", fmt.Errorf("tmux display-message session_id: %w", err)
 	}
@@ -754,7 +751,7 @@ func (r *RealExecutor) PaneSessionID(ctx context.Context, target string) (string
 const listAllPanesFormat = "#{pane_id} #{session_id} #{pane_pid}"
 
 func (r *RealExecutor) ListAllPanes(ctx context.Context) ([]PaneLocation, error) {
-	out, err := boundedRead(ctx, "tmux.read.ListAllPanes", "list-panes", "-a", "-F", listAllPanesFormat).Output()
+	out, err := r.read(ctx, "tmux.read.ListAllPanes", "list-panes", "-a", "-F", listAllPanesFormat)
 	if err != nil {
 		if cerr := readCtxErr(ctx, "tmux list-panes -a", err); cerr != nil {
 			return nil, cerr
@@ -769,7 +766,7 @@ func (r *RealExecutor) ListAllPanes(ctx context.Context) ([]PaneLocation, error)
 }
 
 func (r *RealExecutor) ListPanePlacements(ctx context.Context) (map[string]PanePlacement, error) {
-	out, err := boundedRead(ctx, "tmux.read.ListPanePlacements", "list-panes", "-a", "-F", listPanePlacementsFormat).Output()
+	out, err := r.read(ctx, "tmux.read.ListPanePlacements", "list-panes", "-a", "-F", listPanePlacementsFormat)
 	if err != nil {
 		if cerr := readCtxErr(ctx, "tmux list-panes -a", err); cerr != nil {
 			return nil, cerr
@@ -835,7 +832,7 @@ func (r *RealExecutor) ActivePanePID(target string) (string, error) {
 }
 
 func (r *RealExecutor) ActivePanePIDCtx(ctx context.Context, target string) (string, error) {
-	out, err := boundedRead(ctx, "tmux.read.ActivePanePIDCtx", "display-message", "-p", "-t", target, "#{pane_pid}").Output()
+	out, err := r.read(ctx, "tmux.read.ActivePanePIDCtx", "display-message", "-p", "-t", target, "#{pane_pid}")
 	if err != nil {
 		if cerr := readCtxErr(ctx, "tmux display-message pane_pid", err); cerr != nil {
 			return "", cerr
@@ -950,8 +947,8 @@ func (r *RealExecutor) ResizeWindowAuto(target string) error {
 }
 
 func (r *RealExecutor) WindowSize(ctx context.Context, target string) (uint16, uint16, error) {
-	out, err := boundedRead(ctx, "tmux.read.WindowSize", "display-message", "-p", "-t", target,
-		"#{window_width} #{window_height}").Output()
+	out, err := r.read(ctx, "tmux.read.WindowSize", "display-message", "-p", "-t", target,
+		"#{window_width} #{window_height}")
 	if err != nil {
 		if cerr := readCtxErr(ctx, "display-message window size", err); cerr != nil {
 			return 0, 0, cerr
@@ -962,7 +959,7 @@ func (r *RealExecutor) WindowSize(ctx context.Context, target string) (uint16, u
 }
 
 func (r *RealExecutor) StatusRows(ctx context.Context, target string) (uint16, error) {
-	out, err := boundedRead(ctx, "tmux.read.StatusRows", "display-message", "-p", "-t", target, "#{status}").Output()
+	out, err := r.read(ctx, "tmux.read.StatusRows", "display-message", "-p", "-t", target, "#{status}")
 	if err != nil {
 		if cerr := readCtxErr(ctx, "display-message status rows", err); cerr != nil {
 			return 0, cerr
@@ -1025,13 +1022,10 @@ func (r *RealExecutor) ShowWindowOption(option string) (string, error) {
 }
 
 func (r *RealExecutor) ShowGlobalOption(ctx context.Context, option string) (string, error) {
-	out, err := tmuxCmdContext(ctx, "tmux.read.ShowGlobalOption", "show-options", "-g", "-q", "-v", option).Output()
+	out, err := r.read(ctx, "tmux.read.ShowGlobalOption", "show-options", "-g", "-q", "-v", option)
 	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			stderr := string(exitErr.Stderr)
-			if IsNoServer(stderr) {
-				return "", nil
-			}
+		if stderr, ok := tmuxStderr(err); ok && IsNoServer(stderr) {
+			return "", nil
 		}
 		return "", fmt.Errorf("tmux show-options -g %s: %w", option, err)
 	}

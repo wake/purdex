@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"reflect"
 	"strconv"
 	"testing"
 	"time"
@@ -39,6 +40,11 @@ func newControlRig(t *testing.T) *controlRig {
 	t.Cleanup(func() { _ = exec.Command("tmux", "kill-server").Run() })
 	if out, err := exec.Command("tmux", "-f", "/dev/null", "new-session", "-d", "-s", "工作", "-x", "80", "-y", "24", "/bin/sh").CombinedOutput(); err != nil {
 		t.Skipf("cannot start a tmux session: %v %s", err, out)
+	}
+	for _, args := range [][]string{{"new-session", "-d", "-s", "side", "/bin/sh"}, {"set-option", "-s", "exit-empty", "off"}} {
+		if out, err := exec.Command("tmux", args...).CombinedOutput(); err != nil {
+			t.Skipf("tmux %v: %v %s", args, err, out)
+		}
 	}
 	conn := control.New(control.Options{})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -130,7 +136,7 @@ func TestReadSeamFallsBackWhenClosed(t *testing.T) {
 	}
 	before, fb := tagTotal("tmux.read"), eventTotal("tmux.ctl.fallback")
 	out, err := rig.ctl.read(context.Background(), "tmux.read.Seam", "list-sessions", "-F", "#{session_name}")
-	if err != nil || string(out) != "工作\n" {
+	if err != nil || string(out) != "side\n工作\n" {
 		t.Fatalf("out %q err %v", out, err)
 	}
 	if got := tagTotal("tmux.read"); got != before+1 {
@@ -162,5 +168,85 @@ func TestTmuxStderr(t *testing.T) {
 	}
 	if !IsNoServer(func() string { s, _ := tmuxStderr(ee); return s }()) {
 		t.Error("an ExitError's stderr must reach IsNoServer")
+	}
+}
+
+// sameBothWays runs one read through an executor with no connection and one with a Ready connection, against the same server, and
+// requires the same value, the same nil-ness of the error and the same classification of it.
+func sameBothWays(t *testing.T, rig *controlRig, name string, call func(*RealExecutor) (any, error)) {
+	t.Helper()
+	want, werr := call(rig.plain)
+	got, gerr := call(rig.ctl)
+	if (werr == nil) != (gerr == nil) || errors.Is(werr, ErrNoSession) != errors.Is(gerr, ErrNoSession) {
+		t.Errorf("%s: fork err %v, control err %v", name, werr, gerr)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%s: fork %#v, control %#v", name, want, got)
+	}
+}
+
+func TestBoundedReadsSameOverControl(t *testing.T) {
+	rig := newControlRig(t)
+	ctx := context.Background()
+	reads := boundedReadCalls(ctx)
+	fb := eventTotal("tmux.ctl.fallback")
+	for name, call := range reads {
+		before := tagTotal("tmux.read")
+		_, _ = call(rig.ctl)
+		if got := tagTotal("tmux.read"); got != before {
+			t.Errorf("%s: forked tmux with a Ready connection", name)
+		}
+		sameBothWays(t, rig, name, call)
+	}
+	if n := eventTotal("tmux.ctl.fallback") - fb; n != 0 {
+		t.Errorf("tmux.ctl.fallback = %d: some read was not answered over the connection", n)
+	}
+}
+
+func boundedReadCalls(ctx context.Context) map[string]func(*RealExecutor) (any, error) {
+	return map[string]func(*RealExecutor) (any, error){
+		"ListSessions": func(r *RealExecutor) (any, error) { return r.ListSessions(ctx) },
+		"ListSessionsDetailed": func(r *RealExecutor) (any, error) {
+			d, ok, err := r.ListSessionsDetailed(ctx)
+			return []any{d, ok}, err
+		},
+		"ActivePaneMetadata":         func(r *RealExecutor) (any, error) { return r.ActivePaneMetadata(ctx, "工作") },
+		"ActivePaneMetadata missing": func(r *RealExecutor) (any, error) { return r.ActivePaneMetadata(ctx, "nosuch") },
+		"PaneIdentity":               func(r *RealExecutor) (any, error) { return r.PaneIdentity(ctx, "=工作:", "@tag") },
+		"PaneIdentity no session":    func(r *RealExecutor) (any, error) { return r.PaneIdentity(ctx, "=nosuch:", "@tag") },
+		"PaneIdentity no pane":       func(r *RealExecutor) (any, error) { return r.PaneIdentity(ctx, "%999", "@tag") },
+		"HasSessionContext":          func(r *RealExecutor) (any, error) { return r.HasSessionContext(ctx, "工作") },
+		"HasSessionContext missing":  func(r *RealExecutor) (any, error) { return r.HasSessionContext(ctx, "nosuch") },
+		"PaneSessionNameCtx":         func(r *RealExecutor) (any, error) { return r.PaneSessionNameCtx(ctx, "=工作:") },
+		"PaneSessionID":              func(r *RealExecutor) (any, error) { return r.PaneSessionID(ctx, "=工作:") },
+		"PaneSessionID missing":      func(r *RealExecutor) (any, error) { return r.PaneSessionID(ctx, "=nosuch:") },
+		"ListAllPanes":               func(r *RealExecutor) (any, error) { return r.ListAllPanes(ctx) },
+		"ListPanePlacements":         func(r *RealExecutor) (any, error) { return r.ListPanePlacements(ctx) },
+		"ActivePanePIDCtx":           func(r *RealExecutor) (any, error) { return r.ActivePanePIDCtx(ctx, "=工作:") },
+		"WindowSize": func(r *RealExecutor) (any, error) {
+			w, h, err := r.WindowSize(ctx, "=工作:")
+			return []any{w, h}, err
+		},
+		"StatusRows":             func(r *RealExecutor) (any, error) { return r.StatusRows(ctx, "=工作:") },
+		"ShowGlobalOption":       func(r *RealExecutor) (any, error) { return r.ShowGlobalOption(ctx, "status") },
+		"ShowGlobalOption unset": func(r *RealExecutor) (any, error) { return r.ShowGlobalOption(ctx, "@nothing") },
+	}
+}
+
+func TestListSessionsWithNoSessionsIsEmptyBothWays(t *testing.T) {
+	rig := newControlRig(t)
+	for _, n := range []string{"工作", "side"} {
+		if out, err := exec.Command("tmux", "kill-session", "-t", "="+n).CombinedOutput(); err != nil {
+			t.Fatalf("kill-session %s: %v %s", n, err, out)
+		}
+	}
+	ctx := context.Background()
+	sameBothWays(t, rig, "ListSessions", func(r *RealExecutor) (any, error) { return r.ListSessions(ctx) })
+	sameBothWays(t, rig, "ListSessionsDetailed", func(r *RealExecutor) (any, error) {
+		d, ok, err := r.ListSessionsDetailed(ctx)
+		return []any{d, ok}, err
+	})
+	if s, err := rig.ctl.ListSessions(ctx); s != nil || err != nil {
+		t.Fatalf("ListSessions = %v, %v; want nil, nil", s, err)
 	}
 }
