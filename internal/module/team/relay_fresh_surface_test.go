@@ -236,10 +236,7 @@ func TestRetention_AClaimStartsTheThreeDaysToo(t *testing.T) {
 	half := f.freshHalfWithFile("sid-1")
 	f.clock.Store(10 * day)
 	f.m.sweepRetention()
-	r := f.begin("sid-1")
-	if c, _ := f.decide(r.RequestID, "approve"); c != http.StatusOK {
-		t.Fatalf("approve: %d", c)
-	}
+	f.personOpened("sid-1")
 	if got := f.op(half.ID); got.UpdatedAt != 10*day {
 		t.Fatalf("half op updated_at = %d, want the claim's time %d", got.UpdatedAt, 10*day)
 	}
@@ -334,11 +331,7 @@ func TestFreshSurface_WrittenAndClaimSignalOnTheirOwn(t *testing.T) {
 	if len(evs) != 1 || evs[0].Op != "changed" || len(evs[0].Sessions) != 1 || evs[0].Sessions[0].OpID != op.ID {
 		t.Fatalf("after written: %+v, want one changed with the half", evs)
 	}
-	r := f.begin("sid-1")
-	w.drain()
-	if c, _ := f.decide(r.RequestID, "approve"); c != http.StatusOK {
-		t.Fatalf("approve: %d", c)
-	}
+	f.personOpened("sid-1")
 	evs = w.drain()
 	if len(evs) != 1 || evs[0].Op != "changed" || len(evs[0].Sessions) != 0 {
 		t.Fatalf("after the claim: %+v, want one changed with no sessions", evs)

@@ -15,8 +15,8 @@ import (
 	"github.com/wake/purdex/internal/team"
 )
 
-// retiredHostConfig puts the REAL hostconfig module behind the fixture's three readers (the switches, the prompts and the quota rule)
-// and PUTs every auto relay switch and the quota rule ON, the way an older Mac App still can. Every other team test reads a faked
+// retiredHostConfig puts the REAL hostconfig module behind the fixture's two readers (the switches and the prompts)
+// and PUTs every auto relay switch ON, the way an older Mac App still can. Every other team test reads a faked
 // reader, so none of them can tell whether the pin in hostconfig reaches the team module.
 func retiredHostConfig(t *testing.T, f *fixture) {
 	t.Helper()
@@ -29,8 +29,7 @@ func retiredHostConfig(t *testing.T, f *fixture) {
 	mux := http.NewServeMux()
 	hc.RegisterRoutes(mux)
 	for path, items := range map[string]string{
-		"/api/hostconfig/relay":       `{"self_solo":true,"self_lead":true,"member_auto":true}`,
-		"/api/hostconfig/relay_quota": `{"rule":true}`,
+		"/api/hostconfig/relay": `{"self_solo":true,"self_lead":true,"member_auto":true}`,
 	} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, path, strings.NewReader(`{"items":`+items+`,"baseRevision":0}`)))
@@ -136,27 +135,5 @@ func TestRetiredHostConfig_AnOlderModsIdleBeginIsRefused(t *testing.T) {
 		if code != http.StatusConflict || decodeErr(t, body).Error != team.ErrSelfRelayOff {
 			t.Fatalf("idle begin (half=%v): %d %s, want 409 %s", half, code, body, team.ErrSelfRelayOff)
 		}
-	}
-}
-
-// A stored relay_quota rule (an older Mac App can still PUT it) is never read: with unattended on, a person's /relay and a begin
-// behave as with it off, and the quota row stays as it was. Nothing in the daemon reads the rule any more (7-2b-2), so this
-// guards against reading it again.
-func TestRetiredHostConfig_AStoredQuotaRuleChangesNothing(t *testing.T) {
-	f := newFixture(t)
-	retiredHostConfig(t, f)
-	f.unatt.set(true)
-	f.setQuota("sid-1", 0)
-
-	code, body := f.beginRaw("sid-1")
-	if code != http.StatusConflict || decodeErr(t, body).Error != team.ErrSelfRelayOff {
-		t.Fatalf("begin: %d %s, want 409 %s as with the rule off", code, body, team.ErrSelfRelayOff)
-	}
-	tok := f.mintPerson("sid-1", team.PersonCmdRelay)
-	if code, body := f.beginPerson("sid-1", tok.Token); code != http.StatusCreated {
-		t.Fatalf("person begin: %d %s, want 201", code, body)
-	}
-	if n := f.selfLeft("sid-1"); n != 0 {
-		t.Fatalf("self_left %d, want 0 untouched", n)
 	}
 }

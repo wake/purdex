@@ -2,7 +2,7 @@
 // detail. Bubbles, ONE row per chain of work (click → the right panel shows that chain), a file chip, peer messages as one
 // line, a header whose second line is what the agent is doing now. Everything arrives as props; nothing here finds the deck,
 // reads a store or switches to the terminal by itself. Open panel and scroll live in modules keyed by the pane (tab-hosted).
-import { useCallback, useEffect, useMemo, useState, type ReactNode, type UIEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from 'react'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { buildChat, type ChatEntry } from '../../lib/conversations/chat-model'
 import { usePaneFoldStore } from '../../lib/conversations/fold-memory'
@@ -25,6 +25,7 @@ import { ChatWorkRow, FileChip } from './ChatWorkRow'
 import { SessionPanelSplit } from './SessionPanelSplit'
 import { SystemRow } from './ThinkingSystem'
 import { StatusOverlay } from './StatusOverlay'
+import { ToBottomButton } from './ToBottomButton'
 import { DoneTurnLine, LiveTurnLine } from './TurnLines'
 import { liveLine } from '../../lib/conversations/turn-line'
 import { PendingTail } from './PendingTail'
@@ -59,6 +60,10 @@ export interface ChatViewProps {
   onLoadOlder?: () => void
   /** Changes when `turns` is another window of the conversation (a jump, a replacing snapshot), not older turns added. */
   generation?: number
+  /** The turns are a window the conversation was jumped to, not its live end: the jump-to-latest button shows even at the bottom. */
+  detached?: boolean
+  /** Fetch the live window again (the caller owns the store); the button asks for it while detached. */
+  onReturnToLive?: () => Promise<void>
   /** The input below the stream (SessionInput), supplied by the caller. */
   input?: ReactNode
   /** False for a pane that is not in front (REQUIRED: Esc closes only the focused pane's panel). */
@@ -103,7 +108,7 @@ export function ChatView(props: ChatViewProps) {
 
 const NO_UNITS: SearchUnit[] = []
 
-function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queued, background, turns, unreadable, onRetry, onSwitchToTerminal, input, active, visible, capabilities, hasMoreBefore, paging, onLoadOlder, generation }: ChatViewProps & { binding: string }) {
+function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queued, background, turns, unreadable, onRetry, onSwitchToTerminal, input, active, visible, capabilities, hasMoreBefore, paging, onLoadOlder, generation, detached, onReturnToLive }: ChatViewProps & { binding: string }) {
   const t = useI18nStore((s) => s.t)
   const fold = usePaneFoldStore(`${paneKey}\0${binding}`)
   const entries = useMemo(() => buildChat(turns), [turns])
@@ -123,6 +128,19 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
   const headerQueued = shownHeaderQueue(queued, status)
   const queuedSig = queuedSignature(headerQueued)
   useEffect(() => { follow() }, [follow, entries, liveOn, pending, queuedSig])
+  // The intent to reach the end lives only until the returnToLive call it was made for is over: a window that lands earlier, or a failed call, leaves nothing armed.
+  const armed = useRef(false)
+  const [landed, setLanded] = useState(0)
+  const { toBottom: scrollToBottom } = scroll
+  useEffect(() => {
+    if (!armed.current) return
+    armed.current = false
+    if (!detached) scrollToBottom()
+  }, [landed, detached, scrollToBottom])
+  const toBottom = useCallback(() => {
+    if (!detached) { scrollToBottom(); return }
+    void onReturnToLive?.().then(() => { armed.current = true; setLanded((n) => n + 1) })
+  }, [detached, onReturnToLive, scrollToBottom])
   const [boxEl, setBoxEl] = useState<HTMLDivElement | null>(null)
   const setBox = useCallback((node: HTMLDivElement | null) => { setBoxEl(node); attach(node) }, [attach])
   // Older pages as the reader goes up (the deck's rule, useOlderTurns); the place is kept when one lands above.
@@ -151,6 +169,7 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
           <SessionPanelSplit paneKey={paneKey} binding={binding} turns={turns} active={active} visible={visible} status={status} capabilities={capabilities}>
             <ChatHeader title={title} status={status} latest={latest} />
             {find.open && <FindBar memoryKey={findMemory} owner={paneKey} container={boxEl} units={findUnits} fold={fold} onClose={closeBar} onJump={scroll.release} />}
+            <div className="relative flex min-h-0 flex-1 flex-col">
             <div ref={setBox} onScroll={onScroll} data-testid="chat-scroll" aria-label={t('chat.transcript')} style={{ overflowAnchor: 'none' }} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
               <StatusOverlay>
                 {paging && <div data-testid="chat-paging">{t('deck.paging')}</div>}
@@ -165,6 +184,8 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
               ))}
               <LiveTurnLine turns={turns} status={status} background={background} />
               <PendingTail layout="chat" paneKey={paneKey} hostId={hostId} sessionId={sessionId ?? ''} entries={pending} queued={headerQueued} />
+            </div>
+            {scroll.placed && (!scroll.atBottom || detached) && <ToBottomButton testId="chat-to-bottom" onClick={toBottom} />}
             </div>
             {input}
           </SessionPanelSplit>

@@ -98,6 +98,10 @@ export interface TranscriptScroll {
   release: () => void
   /** Content above the reader changed height by `delta` (older turns paged in, a type-size change): keep what is on screen where it is. */
   shiftBy: (delta: number) => void
+  /** The reader is within reach of the end (state: the jump-to-latest button re-renders on it). */
+  atBottom: boolean
+  /** Back to the end and following again, whatever was released. */
+  toBottom: () => void
   /** The first placement has happened (state: callers that wait for it re-render when it does). */
   placed: boolean
 }
@@ -189,6 +193,13 @@ export function useTranscriptScroll(
   // The box's anchors, live (spec §5.4): taken when the box attaches.
   const anchors = useRef<AnchorList | null>(null)
   const atBottom = useRef(true)
+  const [bottom, setBottom] = useState(true)
+  // The ref stays the source for the scroll handlers; the state only follows it, set when the value flips.
+  const mark = useCallback((v: boolean) => {
+    if (atBottom.current === v) return
+    atBottom.current = v
+    setBottom(v)
+  }, [])
   const lastTop = useRef(0)
   const scrolled = useRef(false)
   const [placed, setPlaced] = useState(false)
@@ -253,10 +264,10 @@ export function useTranscriptScroll(
     if (!atBottom.current && smoothTarget.current === null) return
     el.scrollTop = el.scrollHeight - h
     smoothTarget.current = null
-    atBottom.current = true
+    mark(true)
     lastTop.current = el.scrollTop
     remember(el)
-  }, [remember])
+  }, [remember, mark])
 
   const attach = useCallback((node: HTMLDivElement | null) => {
     const prev = box.current
@@ -295,18 +306,18 @@ export function useTranscriptScroll(
     }
     released.current = null
     if (el.scrollHeight - top - el.clientHeight <= NEAR_BOTTOM) {
-      atBottom.current = true
+      mark(true)
       smoothTarget.current = null
     } else if (top !== lastTop.current) {
       if (top < lastTop.current) {
         smoothTarget.current = null
         resume.current = false
       }
-      if (smoothTarget.current === null) atBottom.current = false
+      if (smoothTarget.current === null) mark(false)
     }
     lastTop.current = top
     remember(el)
-  }, [remember])
+  }, [remember, mark])
 
   /** The first call's restore from memory; false when there is none to do (no memo, or at the bottom). */
   const restore = useCallback((el: HTMLDivElement): boolean => {
@@ -337,10 +348,10 @@ export function useTranscriptScroll(
     // one keeps the memo's "not at the bottom" (a released jump into the
     // last screen stays released).
     const landed = el.scrollTop
-    atBottom.current = landed !== top && el.scrollHeight - landed - el.clientHeight <= NEAR_BOTTOM
+    mark(landed !== top && el.scrollHeight - landed - el.clientHeight <= NEAR_BOTTOM)
     lastTop.current = landed
     return true
-  }, [])
+  }, [mark])
 
   useEffect(() => () => { if (waitTimer.current) clearTimeout(waitTimer.current) }, [])
 
@@ -396,7 +407,7 @@ export function useTranscriptScroll(
     smoothTarget.current = glide ? el.scrollHeight : null
     // An instant jump reports itself later as a scroll event; until it does, `lastTop` must already be where it landed.
     if (!glide) lastTop.current = el.scrollTop
-    atBottom.current = true
+    mark(true)
     released.current = null
     resume.current = false
     // The jump itself must be remembered too (fix round 1, finding 3):
@@ -405,19 +416,25 @@ export function useTranscriptScroll(
     // immediate unmount right after a follow()-driven jump would leave the
     // memo at whatever stale, off-bottom position the reader had before.
     remember(el)
-  }, [observe, restore, remember, awaitsAnchor])
+  }, [observe, restore, remember, awaitsAnchor, mark])
   useLayoutEffect(() => { followRef.current = follow }, [follow])
 
   const release = useCallback(() => {
     const el = box.current
     if (!el) return
-    atBottom.current = false
+    mark(false)
     smoothTarget.current = null
     resume.current = false
     released.current = el.scrollTop
     lastTop.current = el.scrollTop
     remember(el)
-  }, [remember])
+  }, [remember, mark])
+
+  const toBottom = useCallback(() => {
+    released.current = null
+    resume.current = true
+    follow()
+  }, [follow])
 
   /**
    * Content above the reader changed height by `delta` (older turns paged in, a type-size change; spec §5.4). A reader scrolled up gets `scrollTop += delta`, so what is on
@@ -435,14 +452,14 @@ export function useTranscriptScroll(
     if (atBottom.current || smoothTarget.current !== null) {
       el.scrollTop = el.scrollHeight
       smoothTarget.current = null
-      atBottom.current = true
+      mark(true)
     } else {
       el.scrollTop += delta
     }
     lastTop.current = el.scrollTop
     if (released.current !== null) released.current = el.scrollTop
     remember(el)
-  }, [remember])
+  }, [remember, mark])
 
-  return useMemo(() => ({ attach, onScroll: observe, follow, release, shiftBy, placed }), [attach, observe, follow, release, shiftBy, placed])
+  return useMemo(() => ({ attach, onScroll: observe, follow, release, shiftBy, placed, atBottom: bottom, toBottom }), [attach, observe, follow, release, shiftBy, placed, bottom, toBottom])
 }
