@@ -266,6 +266,19 @@ describe('useLayoutStore', () => {
       })
     })
 
+    it('toggleSessionSidebar flips sessionSidebarHidden, persisted, and an old blob without it reads false', async () => {
+      expect(useLayoutStore.getState().sessionSidebarHidden).toBe(false)
+      useLayoutStore.getState().toggleSessionSidebar()
+      expect(useLayoutStore.getState().sessionSidebarHidden).toBe(true)
+      const partialize = useLayoutStore.persist.getOptions().partialize!
+      expect(partialize(useLayoutStore.getState())).toMatchObject({ sessionSidebarHidden: true })
+      useLayoutStore.getState().toggleSessionSidebar()
+      expect(useLayoutStore.getState().sessionSidebarHidden).toBe(false)
+      localStorage.setItem(STORAGE_KEYS.LAYOUT, JSON.stringify({ state: { activityBarWidth: 'narrow', tabPosition: 'top' }, version: 1 }))
+      await useLayoutStore.persist.rehydrate()
+      expect(useLayoutStore.getState().sessionSidebarHidden).toBe(false)
+    })
+
     it('Profile Sync still projects only tabPosition from the layout store', () => {
       // The new fields are device-local: they must not join PROJECTIONS (spec §4.1).
       const prefix = `${STORAGE_KEYS.LAYOUT}.`
