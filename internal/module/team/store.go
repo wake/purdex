@@ -273,10 +273,6 @@ func OpenStore(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate team db (notice armed): %w", err)
 	}
-	if err := migrateRelayQuotaRev(db); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("migrate team db (relay quota rev): %w", err)
-	}
 	if err := migrateSpawnRemote(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate team db (spawn remote): %w", err)

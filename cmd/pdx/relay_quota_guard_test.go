@@ -10,8 +10,10 @@ import (
 	"testing"
 
 	"github.com/wake/purdex/internal/config"
-	"github.com/wake/purdex/internal/team"
 )
+
+// The route is gone from the daemon (phase 7); the guards keep naming it so nothing grows it back.
+const relayQuotaRoute = "/api/team/relay-quota"
 
 // #2062 R1: no pdx command and no mod call writes a relay quota. Not a security boundary (the App and pdx share one
 // host token, as for the unattended switch) but an agent gets no tool for it. Mutation gate: name the route in a pdx
@@ -31,7 +33,7 @@ func TestPdx_NothingWritesARelayQuota(t *testing.T) {
 		case path == "device_scope.go":
 			// The phone allow-list names the route it lets the App use; that is a permission, not a caller.
 		case strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go"):
-			if strings.Contains(s, team.RelayQuotaRoute) || strings.Contains(s, "RelayQuotaRoute") || strings.Contains(s, "RelayQuotaPutRequest") ||
+			if strings.Contains(s, relayQuotaRoute) || strings.Contains(s, "RelayQuotaRoute") || strings.Contains(s, "RelayQuotaPutRequest") ||
 				strings.Contains(s, "/api/hostconfig/relay_quota") {
 				t.Errorf("%s names the relay quota route: no pdx code may write a quota", path)
 			}
@@ -40,7 +42,7 @@ func TestPdx_NothingWritesARelayQuota(t *testing.T) {
 				t.Errorf("%s mentions the relay quota: the mod never writes it", path)
 			}
 		case slash == "plugin/purdex/skills/pdx-team/SKILL.md":
-			if strings.Contains(s, team.RelayQuotaRoute) || strings.Contains(s, "hostconfig/relay_quota") {
+			if strings.Contains(s, relayQuotaRoute) || strings.Contains(s, "hostconfig/relay_quota") {
 				t.Errorf("%s teaches a relay quota route", path)
 			}
 		}
@@ -59,14 +61,14 @@ func TestNewOuterHandler_RelayQuotaIsAdminOnly(t *testing.T) {
 	ran := 0
 	stub := func(w http.ResponseWriter, _ *http.Request) { ran++; w.WriteHeader(http.StatusOK) }
 	mux := http.NewServeMux()
-	mux.HandleFunc("PUT "+team.RelayQuotaRoute, stub)
+	mux.HandleFunc("PUT "+relayQuotaRoute, stub)
 	outer := newOuterHandler(c, mux, mux, nil)
 	for _, tc := range []struct {
 		bearer string
 		want   int
 	}{{"host-a-token", 401}, {"wrong-token", 401}, {"", 401}, {"admin-secret", 200}} {
 		before := ran
-		req := httptest.NewRequest(http.MethodPut, team.RelayQuotaRoute, strings.NewReader(`{}`))
+		req := httptest.NewRequest(http.MethodPut, relayQuotaRoute, strings.NewReader(`{}`))
 		if tc.bearer != "" {
 			req.Header.Set("Authorization", "Bearer "+tc.bearer)
 		}
