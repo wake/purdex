@@ -40,6 +40,10 @@ type Conn struct {
 	opts Options
 	kick chan struct{}
 
+	idleWait time.Duration // wait after an attempt that never reached Ready; tests shorten it
+	verKnown bool          // supervisor goroutine only
+	noDetach bool
+
 	mu      sync.Mutex
 	state   State
 	gen     string
@@ -55,7 +59,7 @@ func New(opts Options) *Conn {
 	if opts.Timeout <= 0 {
 		opts.Timeout = 5 * time.Second
 	}
-	return &Conn{opts: opts, kick: make(chan struct{}, 1)}
+	return &Conn{opts: opts, kick: make(chan struct{}, 1), idleWait: 30 * time.Second}
 }
 
 // Start runs the supervisor until ctx ends; it returns at once. Only the first call has effect.
@@ -140,7 +144,7 @@ func (c *Conn) supervise(ctx context.Context) {
 			<-ctx.Done()
 			return
 		}
-		wait := 5 * time.Second
+		wait := c.idleWait
 		if res.ready {
 			if res.stable {
 				idx = 0
@@ -192,18 +196,22 @@ func (c *Conn) connectOnce(ctx context.Context) (res connResult) {
 		}
 	}()
 
-	vc := execstat.CommandContext(ctx, "tmux.control", c.opts.Bin, c.tmuxArgs("-V")...)
-	vc.Env = cleanEnv()
-	out, err := vc.Output()
-	if err != nil {
-		return
+	if !c.verKnown {
+		vc := execstat.CommandContext(ctx, "tmux.control", c.opts.Bin, c.tmuxArgs("-V")...)
+		vc.Env = cleanEnv()
+		out, err := vc.Output()
+		if err != nil {
+			return // not remembered: the next attempt probes again
+		}
+		connect, noDetach := versionGate(string(out))
+		if !connect {
+			res.disabled = true
+			c.set(Down, "", nil, "disabled:version")
+			return
+		}
+		c.verKnown, c.noDetach = true, noDetach
 	}
-	connect, noDetach := versionGate(string(out))
-	if !connect {
-		res.disabled = true
-		c.set(Down, "", nil, "disabled:version")
-		return
-	}
+	noDetach := c.noDetach
 	flags := "ignore-size,no-output,read-only"
 	if noDetach {
 		flags += ",no-detach-on-destroy"

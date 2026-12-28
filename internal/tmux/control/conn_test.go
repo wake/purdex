@@ -336,3 +336,39 @@ func TestConnStartOnlyOnce(t *testing.T) {
 		t.Fatalf("Run = %v", err)
 	}
 }
+
+// No server: `tmux -V` is forked once per Conn, and attach attempts are spaced by idleWait (30s in production).
+func TestConnNoServerProbesOnceAndBacksOff(t *testing.T) {
+	sock := newSock(t)
+	real, _ := exec.LookPath("tmux")
+	logf := filepath.Join(t.TempDir(), "calls")
+	wrap := filepath.Join(t.TempDir(), "tmux")
+	script := "#!/bin/sh\necho \"$@\" >> " + logf + "\nexec " + real + " \"$@\"\n"
+	if err := os.WriteFile(wrap, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := New(Options{Bin: wrap, Socket: sock})
+	c.idleWait = 250 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	c.Start(ctx)
+	t.Cleanup(cancel)
+	time.Sleep(1300 * time.Millisecond)
+	data, _ := os.ReadFile(logf)
+	calls := strings.Split(strings.TrimSpace(string(data)), "\n")
+	var vers, attaches int
+	for _, l := range calls {
+		switch {
+		case strings.HasSuffix(l, " -V"):
+			vers++
+		case strings.Contains(l, " attach "):
+			attaches++
+		}
+	}
+	// 1.3s / 250ms: at most 6 attempts if spaced by idleWait; at least 3 proves it kept retrying.
+	if vers != 1 || attaches < 3 || attaches > 6 {
+		t.Fatalf("tmux -V x%d, attach x%d; calls:\n%s", vers, attaches, data)
+	}
+	newSession(t, sock)
+	c.Kick()
+	waitReady(t, c, 2*time.Second)
+}
