@@ -2,7 +2,9 @@
 package teammod
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -317,5 +319,80 @@ func TestPerson_TheTableForgetsSpentAndExpiredTokens(t *testing.T) {
 	f.m.persons.mu.Unlock()
 	if n != 0 {
 		t.Fatalf("%d tokens after the last was spent, want 0", n)
+	}
+}
+
+// createPersonSelfRelay runs the store's person path (CreateSelfRelayApproved) for sid-1 with a payload edited by edit, seam running
+// inside the transaction between the inserts and the approve.
+func createPersonSelfRelay(t *testing.T, s *Store, edit func(*team.SelfRelayPayload), seam func(*sql.Tx) error) (team.RelayOp, team.RelayOp, team.Approval, error) {
+	t.Helper()
+	op := selfOp("op-1", "sid-1", "_abc123", 1000)
+	a := selfRelayRow(op)
+	p := team.SelfRelayPayload{OpID: op.ID, UsedPercentage: 72.4, Window: 200_000, Manual: true, Person: true}
+	edit(&p)
+	a.Payload, _ = json.Marshal(p)
+	s.afterApprovedInsert = seam
+	_, claimed, err := s.CreateSelfRelayApproved(op, a, "h1", unattendedClose(2000, nil))
+	return op, claimed, a, err
+}
+
+// The reused fresh half is checked again inside the approve's transaction (a compaction or a sweep takes no createMu).
+func TestCreateSelfRelayApproved_AReusedHalfGoneInsideTheTransactionIsStale(t *testing.T) {
+	for _, gone := range []bool{false, true} {
+		s := openTestStore(t)
+		if _, err := s.db.Exec(`INSERT INTO relay_fresh_half (session_id, op_id, path, written_at) VALUES ('sid-1', 'op-old', '/p', 1)`); err != nil {
+			t.Fatal(err)
+		}
+		op, claimed, a, err := createPersonSelfRelay(t, s, func(p *team.SelfRelayPayload) { p.ReuseOp = "op-old" }, func(tx *sql.Tx) error {
+			if !gone {
+				return nil
+			}
+			_, err := tx.Exec(`DELETE FROM relay_fresh_half WHERE session_id = 'sid-1'`)
+			return err
+		})
+		if !gone {
+			if err != nil || claimed.State != team.RelayClaimed {
+				t.Fatalf("half still there: op %s err=%v, want claimed", claimed.State, err)
+			}
+			continue
+		}
+		if !errors.Is(err, ErrReuseStale) {
+			t.Fatalf("err = %v, want ErrReuseStale", err)
+		}
+		assertNothingWritten(t, s, a.ID, op.ID)
+		var n int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM relay_fresh_half WHERE session_id = 'sid-1' AND op_id = 'op-old'`).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("fresh rows = %d err=%v, want the delete rolled back", n, err)
+		}
+	}
+}
+
+// A member whose kill starts inside the approve's transaction is not relayed, not even by its person.
+func TestCreateSelfRelayApproved_AMemberKilledInsideTheTransactionRollsBack(t *testing.T) {
+	for _, killed := range []bool{false, true} {
+		s := openTestStore(t)
+		seedTeam(t, s, "team-1", "L1", 500)
+		seedMember(t, s, "sp-1", "team-1", "sid-1", 600)
+		op, claimed, a, err := createPersonSelfRelay(t, s, func(*team.SelfRelayPayload) {}, func(tx *sql.Tx) error {
+			if !killed {
+				return nil
+			}
+			_, err := tx.Exec(`UPDATE team_members SET state = 'killing' WHERE session_id = 'sid-1'`)
+			return err
+		})
+		if !killed {
+			if err != nil || claimed.State != team.RelayClaimed {
+				t.Fatalf("active member: op %s err=%v, want claimed", claimed.State, err)
+			}
+			continue
+		}
+		if !errors.Is(err, ErrMemberRelayIsLeads) {
+			t.Fatalf("err = %v, want ErrMemberRelayIsLeads", err)
+		}
+		assertNothingWritten(t, s, a.ID, op.ID)
+		var state string
+		if err := s.db.QueryRow(`SELECT state FROM team_members WHERE session_id = 'sid-1'`).Scan(&state); err != nil || state != "active" {
+			t.Fatalf("member = %q err=%v, want active (rolled back)", state, err)
+		}
 	}
 }
