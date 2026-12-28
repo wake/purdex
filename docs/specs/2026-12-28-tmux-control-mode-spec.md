@@ -442,7 +442,7 @@ type Notification struct {
   - **allowlist**：清單外的子命令（`capture-pane`、`show-buffer`、`save-buffer`、`send-keys`、`info`）回 `ErrNotAllowed`，而且沒有任何東西寫到 stdin。
   - 加引號的表格測試。
   - fuzz 一個 parser 入口（`go test -fuzz` 只在本地跑，不進 CI）。
-- **大小**：正式碼約 340 行，測試約 440 行，4 個檔。
+- **大小**：正式碼約 340 行，測試約 470 行，4 個檔。合計接近 800 行；超過時，把 fuzz 移到 D1b-2。
 
 ### D1b：子行程、重連、訂閱
 
