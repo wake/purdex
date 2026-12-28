@@ -87,5 +87,11 @@ describe('useCrossWorkspaceDragOver', () => {
     expect(wsById.get('w2')!.tabs).toContain(tab.id)
     expect(wsById.get('w1')!.tabs).not.toContain(tab.id)
     expect(useTabStore.getState().tabs[tab.id].layout).toMatchObject({ pane: { content } })
+    expect((ev.active.data.current as { sourceWsId: string }).sourceWsId).toBe('w2')
+    expect(wsById.get('w2')!.tabs.filter((id) => id === tab.id)).toHaveLength(1)
+    // The same hover again inserts nothing more.
+    const before = [...wsById.get('w2')!.tabs]
+    act(() => result.current(ev))
+    expect(useWorkspaceStore.getState().workspaces.find((w) => w.id === 'w2')!.tabs).toEqual(before)
   })
 })
