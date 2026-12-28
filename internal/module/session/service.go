@@ -114,6 +114,7 @@ func (m *SessionModule) listSessions(ctx context.Context) ([]SessionInfo, error)
 			Exists:       true,
 			Mode:         "terminal", // default
 			Cwd:          s.Cwd,
+			Control:      s.Control,
 			TmuxInstance: instance,
 			Branch:       m.branches.get(s.Cwd),
 		}
@@ -182,6 +183,7 @@ func (m *SessionModule) getSession(ctx context.Context, code string) (*SessionIn
 				Exists:       true,
 				Mode:         "terminal",
 				Cwd:          s.Cwd,
+				Control:      s.Control,
 				TmuxInstance: read.instanceOf(ctx, m),
 				Branch:       m.branches.get(s.Cwd), // cache read only; the list refreshes it
 			}

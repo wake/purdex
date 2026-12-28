@@ -171,6 +171,16 @@ func (f *FakeExecutor) SetSessionCreated(name string, unix int64) {
 	}
 }
 
+// SetSessionControl marks a session as the daemon's control session (TmuxSession.Control) for tests.
+func (f *FakeExecutor) SetSessionControl(name string, control bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if s, ok := f.sessions[name]; ok {
+		s.Control = control
+		f.sessions[name] = s
+	}
+}
+
 // AddSessionWithID adds a session with an explicit ID (for test control).
 func (f *FakeExecutor) AddSessionWithID(id, name, cwd string) {
 	f.mu.Lock()

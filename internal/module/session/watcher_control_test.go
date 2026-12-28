@@ -379,3 +379,63 @@ func TestControl_RealTmuxChangesBroadcast(t *testing.T) {
 		drainSessionFrames(t, sub)
 	}
 }
+
+func TestTopoAndDetailFormatsCarryOwnerFlag(t *testing.T) {
+	assert.Contains(t, topoFormat, control.OwnerFlagFormat, "a change of @pdx-owner must push a subscription notification")
+	assert.Contains(t, tmux.DetailFormat, control.OwnerFlagFormat)
+}
+
+// Real tmux: clearing and restoring the owner marker on the dedicated session alone (no other change) pushes a sessions frame
+// each time, and the list says control only while it is set.
+func TestControl_RealTmuxOwnerFlagChangesBroadcast(t *testing.T) {
+	bin, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux not installed")
+	}
+	dir, err := os.MkdirTemp("/tmp", "x2a")
+	require.NoError(t, err)
+	t.Setenv("TMUX_TMPDIR", dir)
+	t.Setenv("TMUX", "")
+	t.Cleanup(func() { _ = exec.Command(bin, "kill-server").Run(); os.RemoveAll(dir) })
+	require.NoError(t, exec.Command(bin, "new-session", "-d", "-s", "base", "-c", dir, "--", "sh", "-c", "exec sleep 300").Run())
+
+	conn := control.New(control.Options{})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	conn.Start(ctx)
+
+	meta, err := store.OpenMeta(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { meta.Close() })
+	mod := NewSessionModule(meta)
+	mod.waitForFn = blockUntilDone
+	mod.pollFast, mod.pollSlow = time.Hour, time.Hour
+	c := core.New(core.CoreDeps{Tmux: tmux.NewRealExecutor(tmux.WithControl(conn)), Registry: core.NewServiceRegistry()})
+	require.NoError(t, mod.Init(c))
+	sub := c.Events.AddTestSubscriber()
+	t.Cleanup(func() { c.Events.RemoveTestSubscriber(sub) })
+	require.NoError(t, mod.Start(ctx))
+	t.Cleanup(func() { _ = mod.Stop(context.Background()) })
+	require.Eventually(t, func() bool { return conn.State() == control.Ready }, 5*time.Second, 50*time.Millisecond)
+	time.Sleep(700 * time.Millisecond)
+	drainSessionFrames(t, sub)
+
+	target := "=" + control.DedicatedSession() + ":"
+	for _, args := range [][]string{
+		{"set-option", "-u", "-t", target, "@pdx-owner"},
+		{"set-option", "-t", target, "@pdx-owner", "purdex"},
+	} {
+		expireDebounce(mod)
+		require.NoError(t, exec.Command(bin, args...).Run(), args)
+		require.Eventually(t, func() bool {
+			select {
+			case <-sub.SendCh():
+				return true
+			default:
+				return false
+			}
+		}, 2*time.Second, 20*time.Millisecond, "no sessions frame after %v", args)
+		time.Sleep(600 * time.Millisecond)
+		drainSessionFrames(t, sub)
+	}
+}

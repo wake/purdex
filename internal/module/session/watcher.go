@@ -574,7 +574,7 @@ func (m *SessionModule) resetTicker(d time.Duration) {
 
 // topoFormat is the `topo` subscription: it names every variable ListSessionsDetailed reads (TestTopoFormatCoversDetailFormat),
 // so a change to any of them makes tmux push %subscription-changed.
-const topoFormat = "#{S:#{session_id}:#{session_name}:#{session_created}:#{session_path}:#{pid}:#{start_time}" +
+const topoFormat = "#{S:#{session_id}:#{session_name}:#{session_created}:#{session_path}:" + control.OwnerFlagFormat + ":#{pid}:#{start_time}" +
 	"[#{W:#{window_id}:#{window_name}(#{P:#{pane_id}:#{pane_title}:#{pane_current_command}})}]}"
 
 // watchControl is goroutine C. Notifications are only a "something changed, re-read" signal: nothing they carry

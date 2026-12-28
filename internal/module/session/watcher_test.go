@@ -780,3 +780,9 @@ func TestStart_HookInstallSeedsWatcher(t *testing.T) {
 		assert.Equal(t, allHookEvents, fake.HookSets())
 	})
 }
+
+func TestHashSessions_ControlFlagChangesHash(t *testing.T) {
+	a := []SessionInfo{{Code: "a", Name: "pdx-control"}}
+	b := []SessionInfo{{Code: "a", Name: "pdx-control", Control: true}}
+	assert.NotEqual(t, hashSessions("i", a), hashSessions("i", b))
+}
