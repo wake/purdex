@@ -27,7 +27,7 @@ func newH(t *testing.T) *h {
 	t.Helper()
 	pr, pw := io.Pipe()
 	x := &h{lines: make(chan string, 4096)}
-	x.s = &session{w: pw, onClose: func(e error) { x.mu.Lock(); x.closes = append(x.closes, e); x.mu.Unlock() }}
+	x.s = &session{w: slowW{pw}, onClose: func(e error) { x.mu.Lock(); x.closes = append(x.closes, e); x.mu.Unlock() }}
 	go func() {
 		sc := bufio.NewScanner(pr)
 		for sc.Scan() {
@@ -39,6 +39,14 @@ func newH(t *testing.T) *h {
 }
 
 func (x *h) closeCount() int { x.mu.Lock(); defer x.mu.Unlock(); return len(x.closes) }
+
+// slowW widens any window between two Writes so a split command/nonce write gets interleaved.
+type slowW struct{ io.Writer }
+
+func (w slowW) Write(p []byte) (int, error) {
+	time.Sleep(200 * time.Microsecond)
+	return w.Writer.Write(p)
+}
 
 type res struct {
 	out string
