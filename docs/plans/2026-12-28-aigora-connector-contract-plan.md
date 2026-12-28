@@ -18,7 +18,7 @@ codex 審查 `task-my6a1pa3-cnb9f0` 的十條已併入，對照表在最後。
 | 值的引號 | session 模組的 `shellQuote`（`launch.go:297` 在用） | reuse | — | `rg -n 'func shellQuote' internal/module/session` |
 | model／effort 檢查 | `internal/team` `ValidModel`、`ValidEffort` | reuse | `internal/team` 只 import `internal/peers` 與 `textwidth`，不會成環 | `go list -f '{{.Imports}}' ./internal/team` |
 | 標題檢查與寫入 | `internal/peers` `ValidateTitle`；`store.PeerLabelStore.Claim`（`internal/module/team/spawn_register.go:26`） | reuse | spawn 設標題的同一個呼叫；store 在 `cmd/pdx/main.go:457` 取得 | 同左 |
-| tmux session 現在跑的是哪段對話 | `internal/module/agent/provenance_handler.go` `resolveSessionOwner` | extend | 經 `session.LaunchAgentFacts`（`launch.go:25`）多開一個方法 | `rg -n 'resolveSessionOwner' internal/module/agent` |
+| tmux session 現在跑的是哪段對話 | `internal/module/agent/owner_pass.go` `ownerPass.ConfirmedOwners`（`confirmed_owners.go` 已這樣用） | extend | 經 `session.LaunchAgentFacts`（`launch.go:25`）多開一個方法。原本寫用 `resolveSessionOwner`，審查後改掉：它只回整個 session 的單一 owner，別的 pane 有較新的別種 agent 時會看不到還在跑的 Claude Code | `rg -n 'ConfirmedOwners' internal/module/agent` |
 | 只送給 `nex=v1` 訂閱者 | `internal/core/events.go:432` `BroadcastStrictTo`（`internal/module/nex/projector.go:445` 的用法） | reuse | `nex.execution` 就是這樣送。**並行呼叫的順序它不保證**，呼叫端要自己排（P2 T1） | `rg -n 'BroadcastStrictTo' internal` |
 | 事件的代號 | `core.BootID`（`internal/core/core.go:90`）、`HostEvent.Epoch`／`Seq` | reuse | 幀上現成的兩個欄位 | `internal/core/events.go:16` |
 | 「這段對話有沒有人持有」 | `internal/module/nex/owners.go:135` `checkOwners` | reuse | Purdex 自己的切換用的同一個檢查與同一個 409 | `rg -n 'checkOwners\(' internal/module/nex` |
@@ -37,7 +37,7 @@ codex 審查 `task-my6a1pa3-cnb9f0` 的十條已併入，對照表在最後。
 - `launchParamsHash(req)`：`cwd`、`kind`、`session_id`、`model`、`effort`、`title` 的雜湊（不含 `id`）。測試：任一欄不同雜湊就不同。
 
 **T2 問 agent 模組「這個 session 現在是哪段對話」**
-- `session.LaunchAgentFacts` 加 `RootSession(ctx, code) (sessionID string, found bool, err error)`；agent 模組用 `resolveSessionOwner` 實作，只認 `AgentType == "cc"`。
+- `session.LaunchAgentFacts` 加 `RootSession(ctx, code) (sessionID string, found bool, err error)`；agent 模組跑一次 `OwnerPass`，從 `ConfirmedOwners(code)` 裡挑 `AgentType == "cc"` 的（多個時用 `betterOwner`）。
 - 測試：有 root frame 回它的 session id；沒有回 `found=false`；codex 的 frame 不算。
 
 **T3 handler**（每個 `id` 一把行程內的鎖，同一個 `id` 的並行請求排隊）

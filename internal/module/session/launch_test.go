@@ -26,10 +26,15 @@ type fakeFacts struct {
 	running bool
 	last    *store.LastRun
 	err     error
+	rootSID string // RootSession answers this ("" = none)
+	rootErr error
 }
 
 func (f *fakeFacts) AgentRunning(context.Context, string) (bool, error) { return f.running, f.err }
 func (f *fakeFacts) LastRun(string) (*store.LastRun, error)             { return f.last, f.err }
+func (f *fakeFacts) RootSession(context.Context, string) (string, bool, error) {
+	return f.rootSID, f.rootSID != "", f.rootErr
+}
 
 type fakeTemplates map[string]hostconfig.ResumeTemplatePair
 
