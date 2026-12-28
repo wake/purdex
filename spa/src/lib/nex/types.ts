@@ -239,6 +239,9 @@ export interface NexCapabilities {
   }
   send: {
     delivery: string[]
+    /** The profiles that take `mode: 'steer'` / `'steer_now'` (Nexen v0.26.0); absent on an older engine. */
+    steer?: string[]
+    steer_now?: string[]
     max_text_bytes: number
     /**
      * The whole request body cap (bytes) shared by `send` and `delegate`
@@ -372,7 +375,10 @@ export interface AttachControlResponse {
 
 export interface SendResponse {
   turn_id: string
-  delivery: 'delivered' | 'queued'
+  delivery: 'delivered' | 'queued' | 'steered'
+  /** With `steered`: the running turn that took the message, and what became of it. */
+  into_turn_id?: string
+  steer_outcome?: string
 }
 
 export interface InterruptResponse {

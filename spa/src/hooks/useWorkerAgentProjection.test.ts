@@ -420,6 +420,22 @@ describe('useWorkerAgentProjection', () => {
       stop()
     })
 
+    it('a message steered into the turn is not a queued one: the turn ending leaves the worker idle', () => {
+      seq = 0
+      const stop = startWorkerAgentProjection()
+      listWithoutRow(true)
+      setLive({ summary: summary({ state: 'running' }), sse: 'open' })
+      useTabStore.setState({ tabs: { 't-exec': execTab() }, tabOrder: ['t-exec'] })
+      apply(ev('execution.message_accepted', { text: 'a', turn_id: 'tA' }), ev('execution.running', { turn_id: 'tA' }))
+      apply(ev('execution.message_accepted', { text: 'b', turn_id: 'tB' }))
+      apply(ev('execution.message_steered', { turn_id: 'tB', into_turn_id: 'tA', mode: 'steer' }))
+      apply(ev('execution.steer_settled', { turn_id: 'tB', into_turn_id: 'tA', outcome: 'read' }))
+      apply(ev('execution.terminal', { turn_id: 'tA', reason: 'final_response' }))
+      setLive({ summary: summary({ state: 'idle' }) })
+      expect(useAgentStore.getState().statuses[KEY]).toBe('idle')
+      stop()
+    })
+
     it('keeps the live turn stamps', () => {
       const stop = startWorkerAgentProjection()
       listWithoutRow(true)
