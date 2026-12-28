@@ -161,6 +161,36 @@ describe('useConversationOfPane', () => {
     expect(result.current).toMatchObject({ state: 'unreadable', reason: 'no_session' })
   })
 
+  it('the read for a new run corrects a conversation that is not the one the pane reports', async () => {
+    const run = (frameId: string): Partial<TmuxSessionContent> =>
+      ({ rebuild: { agent: { type: 'cc', sessionId: 'sid-1', frameId } } } as unknown as Partial<TmuxSessionContent>)
+    prov.fetch.mockImplementation(async () => answer({ sessionId: 'sid-sibling' }))
+    const { result, rerender } = renderHook(({ c }) => useConversationOfPane(c, true), { initialProps: { c: pane(run('f-old')) } })
+    await settle()
+    expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-sibling' })
+    prov.fetch.mockImplementation(async () => answer({ sessionId: 'sid-1' }))
+    rerender({ c: pane(run('f-new')) })
+    await settle()
+    expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-1' })
+  })
+
+  it('switched off and on, a run that moves before the first answer still takes the new answer', async () => {
+    const run = (frameId: string): Partial<TmuxSessionContent> =>
+      ({ rebuild: { agent: { type: 'cc', sessionId: 'sid-1', frameId } } } as unknown as Partial<TmuxSessionContent>)
+    const { result, rerender } = renderHook(({ c, on }) => useConversationOfPane(c, on), { initialProps: { c: pane(run('f-old')), on: true } })
+    await settle()
+    expect(result.current).toMatchObject({ state: 'ready', sessionId: 'sid-1' })
+    rerender({ c: pane(run('f-old')), on: false })
+    await settle()
+    prov.fetch.mockImplementation(() => new Promise(() => {}))
+    rerender({ c: pane(run('f-old')), on: true })
+    await settle()
+    prov.fetch.mockImplementation(async () => ({ found: false, agentType: '', sessionId: '' }))
+    rerender({ c: pane(run('f-new')), on: true })
+    await settle()
+    expect(result.current).toMatchObject({ state: 'unreadable', reason: 'no_session' })
+  })
+
   it('an answer that arrives after the question changed is ignored', async () => {
     let first!: (v: unknown) => void
     prov.fetch.mockImplementationOnce(() => new Promise((r) => { first = r }))
