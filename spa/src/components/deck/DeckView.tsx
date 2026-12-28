@@ -162,7 +162,7 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
   const older = useOlderTurns({ box: boxEl, hasMore: doc.hasMoreBefore, paging: entry.paging, firstTurn, generation: doc.generation, placed: scroll.placed, load, shiftBy: scroll.shiftBy })
 
   useKeepPlaceOnTypeChange(boxEl, scroll.shiftBy)
-  // After the follow effect above: a turn landing in the same commit must not win over the jump.
+  // After useOlderTurns: its place-keeping is a layout effect too and must not undo the jump. (The follow effect runs later; `release()` stops it.)
   useJumpTarget({ key: findMemory, box: boxEl, units: () => deckUnits(doc.turns, EAGER_TURNS, entry.subagents), fold: foldStore, release: scroll.release, generation: doc.generation })
 
   const onScroll = (e: UIEvent<HTMLDivElement>) => {

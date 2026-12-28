@@ -1,7 +1,8 @@
 // spa/src/components/deck/useJumpTarget.ts — fulfils a pane's jump request (lib/conversations/jump-memory): open what hides the item,
 // centre it in the box, stop the follow from pulling the reader back to the end, and clear the request. The item is looked for by its
-// `data-search-unit`, else by the turn that holds it. Called AFTER the view's follow effect, so a turn landing in the same commit does
-// not win over the jump.
+// `data-search-unit`, else by the turn that holds it. It is a layout effect, so it runs before the view's follow effect,
+// and `release()` keeps the follow from pulling the reader back to the end. Call it AFTER useOlderTurns: that hook's place-keeping is a
+// layout effect too, and must not undo the jump.
 import { useLayoutEffect, useRef } from 'react'
 import { clearJump, useJumpState, type JumpRequest } from '../../lib/conversations/jump-memory'
 import type { SearchUnit } from '../../lib/nex/transcript-search'
