@@ -55,6 +55,7 @@ import (
 	"github.com/wake/purdex/internal/quota"
 	"github.com/wake/purdex/internal/store"
 	"github.com/wake/purdex/internal/tmux"
+	"github.com/wake/purdex/internal/tmux/control"
 	"github.com/wake/purdex/internal/tmuxenv"
 	"lab.protype.tw/wake/nexen/hostcred"
 )
@@ -310,7 +311,7 @@ func runServe(args []string) *reexecPlan {
 	defer agentEvents.Close()
 
 	// 3. Create tmux executor
-	tx := tmux.NewRealExecutor()
+	tx, ctl := newTmuxExecutor(os.Getenv)
 
 	// 4. Create Core with config + tmux
 	c := core.New(core.CoreDeps{
@@ -381,6 +382,9 @@ func runServe(args []string) *reexecPlan {
 		log.Fatalf("core start: %v", err)
 	}
 	startDur := time.Since(startStart)
+	if ctl != nil {
+		ctl.Start(ctx) // after StartModules so the session watcher's subscription is in place
+	}
 
 	// 9. Apply middleware chain and start HTTP server
 	// Health endpoint bypasses auth (used for connection testing).
@@ -573,4 +577,15 @@ func registerServeModules(c *core.Core, meta *store.MetaStore, agentEvents *stor
 	c.AddModule(readsmod.New())
 
 	return nil
+}
+
+// newTmuxExecutor builds the executor; PDX_TMUX_CONTROL=off keeps every read on fork.
+func newTmuxExecutor(getenv func(string) string) (*tmux.RealExecutor, *control.Conn) {
+	if getenv("PDX_TMUX_CONTROL") == "off" {
+		execstat.SetGaugeText("tmux-control", "disabled:env")
+		return tmux.NewRealExecutor(), nil
+	}
+	ctl := control.New(control.Options{Bin: "tmux"})
+	config.SetTmuxInstanceSource(ctl.Generation)
+	return tmux.NewRealExecutor(tmux.WithControl(ctl)), ctl
 }

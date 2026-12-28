@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wake/purdex/internal/buildinfo"
@@ -250,11 +251,12 @@ func (c *Core) handleInfo(w http.ResponseWriter, r *http.Request) {
 		caps = append(caps, "pool.identity.v1") // /api/info's wwd {host_id, alias}: who the local wwd is (its own host_id, not this daemon's), read by the pool module's watch; only while that is known
 	}
 
+	tmuxInstance := config.GetTmuxInstance()
 	info := map[string]any{
 		"host_id":        hostID,
-		"tmux_instance":  config.GetTmuxInstance(),
+		"tmux_instance":  tmuxInstance,
 		"purdex_version": buildinfo.Version,
-		"tmux_version":   getTmuxVersion(),
+		"tmux_version":   getTmuxVersion(tmuxInstance),
 		"os":             runtime.GOOS,
 		"arch":           runtime.GOARCH,
 		"nex":            nex,
@@ -281,14 +283,30 @@ func (c *Core) handleInfo(w http.ResponseWriter, r *http.Request) {
 // Shorter than TmuxAlive's 5s because these are read-only, single-process commands.
 const tmuxExecTimeout = 3 * time.Second
 
-// getTmuxVersion runs `tmux -V` and returns the version string (e.g. "tmux 3.6a").
-// Returns "unknown" if tmux is not found, the command fails, or it times out.
-func getTmuxVersion() string {
+var tmuxVersionCache struct {
+	mu            sync.Mutex
+	instance, ver string
+}
+
+// getTmuxVersion returns `tmux -V` (e.g. "tmux 3.6a"), or "unknown" on failure. The result is cached per
+// tmux instance: a new server (new instance) re-reads. An empty instance (no server) is never cached.
+func getTmuxVersion(instance string) string {
+	if instance != "" {
+		tmuxVersionCache.mu.Lock()
+		defer tmuxVersionCache.mu.Unlock()
+		if tmuxVersionCache.instance == instance {
+			return tmuxVersionCache.ver
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), tmuxExecTimeout)
 	defer cancel()
 	out, err := execstat.CommandContext(ctx, "core.tmux-version", "tmux", "-V").Output()
 	if err != nil {
-		return "unknown"
+		return "unknown" // not cached: the next request retries
 	}
-	return strings.TrimSpace(string(out))
+	ver := strings.TrimSpace(string(out))
+	if instance != "" {
+		tmuxVersionCache.instance, tmuxVersionCache.ver = instance, ver
+	}
+	return ver
 }
