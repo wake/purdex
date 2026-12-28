@@ -219,18 +219,6 @@ func TestRelayCmd_WaitMapping(t *testing.T) {
 	}
 }
 
-func TestRelayCmd_WaitPrintsTheApprovalLineAndTheBoundWhileAwaitingIs11(t *testing.T) {
-	awaiting := team.RelayOp{ID: "op-1", Kind: team.RelayKindMember, State: team.RelayAwaitingApproval}
-	d := &fakeMemberRelayDaemon{
-		create: func(int) (int, any) { return 201, team.RelayCreateResponse{Op: awaiting} },
-		polls:  []team.RelayOp{awaiting},
-	}
-	code, out, errs := driveMemberRelay(t, d, "/tmp/x.sock", "_mem001", "--wait", "1s")
-	if code != ExitTimeout || !strings.Contains(errs, "等待核准：member 額度用完（無人值守）") || !strings.Contains(out, `"state":"awaiting_approval"`) {
-		t.Fatalf("code=%d out=%q err=%q", code, out, errs)
-	}
-}
-
 // The bound reached while the member is simply working: the op on stdout, exit 0 (mirrors `pdx relay wait`).
 func TestRelayCmd_WaitBoundWhileRunningIsExit0WithTheOp(t *testing.T) {
 	d := &fakeMemberRelayDaemon{polls: []team.RelayOp{opIn(team.RelayWriting, "")}}
@@ -340,5 +328,22 @@ func TestRelayCmd_DenyFlagIsUnknown(t *testing.T) {
 		if code != ExitUsage || !strings.Contains(errs, "flag provided but not defined: -deny") || len(d.creates) != 0 {
 			t.Errorf("%v: exit %d err=%q creates=%d", args, code, errs, len(d.creates))
 		}
+	}
+}
+
+// Phase 7 D4: a leftover awaiting_approval op is no longer special: no approval line, and the bound reads like any
+// other op still in progress (the op on stdout, exit 0).
+// An awaiting_approval op can only be one the boot cleanup failed to cancel (phase 7 D4/D9): it never moves, so --wait
+// running out on it is not "still in progress" (exit 0) but an error that names it, without the retired approval line.
+func TestRelayCmd_WaitOnAStaleAwaitingOpIsAnErrorNotInProgress(t *testing.T) {
+	awaiting := team.RelayOp{ID: "op-1", Kind: team.RelayKindMember, State: team.RelayAwaitingApproval}
+	d := &fakeMemberRelayDaemon{
+		create: func(int) (int, any) { return 201, team.RelayCreateResponse{Op: awaiting} },
+		polls:  []team.RelayOp{awaiting},
+	}
+	code, out, errs := driveMemberRelay(t, d, "/tmp/x.sock", "_mem001", "--wait", "1s")
+	if code != ExitError || strings.Contains(errs, "等待核准") || strings.Contains(errs, "接力仍在進行") ||
+		!strings.Contains(errs, "awaiting_approval") || !strings.Contains(out, `"state":"awaiting_approval"`) {
+		t.Fatalf("code=%d out=%q err=%q", code, out, errs)
 	}
 }

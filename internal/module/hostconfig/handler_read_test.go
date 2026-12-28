@@ -45,7 +45,6 @@ func TestHandlerGet_UnreadableValueIsInvalidOthersIntact(t *testing.T) {
 		"relay":{"items":{"self_solo":false,"self_lead":false,"member_auto":false},"revision":1,"invalid":true},
 		"team":{"items":{},"revision":1,"invalid":true},
 		"resources":{"items":{"mode":"lease","kinds":{"build":35,"lint-full":10,"test-full":35,"test-pkg":15},"deadline_s":540,"warmup_s":20,"floor_pct":50,"max_hold_s":3600,"ewma_half_life_s":15,"heavy_min_weight":30,"mem_warn_pct":80,"mem_danger_pct":90,"gap_s":30,"trend_window_s":120,"trend_mem_dppm":20,"trend_cpu_dppm":0,"park_s":900,"alert_danger_s":180,"alert_stuck_s":600,"alert_lease_mem_pct":20,"alert_push":0,"load_cap_pct":100},"revision":0},
-		"relayQuota":{"items":{"rule":false},"revision":0},
 		"compaction":{"items":{"solo":{"auto":true,"threshold":70,"idle":true},"team":{"auto":true,"threshold":70,"idle":true}},"revision":0},
 		"probeHosts":{"items":[],"revision":0},
 		"fleet":{"items":{"order":["air26","mlab"],"peer_ssh_alias":"","enabled":true},"revision":0},
@@ -131,4 +130,13 @@ func TestWriteJSON_MarshalFailureIs500(t *testing.T) {
 	writeJSON(rr, http.StatusOK, map[string]any{"x": make(chan int)})
 	assert.Equal(t, http.StatusInternalServerError, rr.Code)
 	assert.Equal(t, "internal error\n", rr.Body.String())
+}
+
+// Phase 7 D6: the relay-quota switch is gone; the GET has no such key and the PUT route no longer exists.
+func TestHandlerGet_HasNoRelayQuotaKey(t *testing.T) {
+	m := newTestModule(t)
+	rr := serve(m, http.MethodGet, "/api/hostconfig", "")
+	require.Equal(t, http.StatusOK, rr.Code)
+	assert.NotContains(t, rr.Body.String(), "relayQuota")
+	assert.Equal(t, http.StatusNotFound, serve(m, http.MethodPut, "/api/hostconfig/relay_quota", `{"items":{"rule":true},"baseRevision":0}`).Code)
 }

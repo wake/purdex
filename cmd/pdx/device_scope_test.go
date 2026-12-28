@@ -124,7 +124,7 @@ func TestDeviceScope_RealDaemonRoutes(t *testing.T) {
 		{"PUT", "/api/profiles/p_0123456789ab/attachment"},
 		{"GET", "/api/team/approvals"}, {"POST", "/api/team/approvals"}, {"DELETE", "/api/team/approvals/x"},
 		{"GET", "/api/team/roster"}, {"PUT", "/api/team/appearance"}, // TR-1: the panel edit is the Mac App's (admin), not a phone's
-		{"POST", "/api/team/relay-quota"}, {"POST", "/api/team/max-members"}, {"GET", "/api/team/relay-quota"},
+		{"POST", "/api/team/max-members"},
 		{"PUT", "/api/push/presence"},
 		{"GET", "/api/team/paused/x/release"}, {"DELETE", "/api/team/paused/x"}, {"POST", "/api/team/paused"},
 		{"GET", "/api/team/paused"}, {"POST", "/api/team/paused/x/release"}, // the unattended quota pause is gone: no phone route for it
