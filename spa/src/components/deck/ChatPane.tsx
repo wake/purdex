@@ -62,6 +62,7 @@ export function ChatPane({ paneId, conversation, title, isActive, isFocusTarget,
 
   const hostId = ready?.hostId
   const sessionId = ready?.sessionId
+  const onReturnToLive = useCallback(() => (hostId && sessionId ? useConversationStore.getState().returnToLive(hostId, sessionId) : Promise.resolve()), [hostId, sessionId])
   const onLoadOlder = useCallback(() => { if (hostId && sessionId) void useConversationStore.getState().loadBefore(hostId, sessionId) }, [hostId, sessionId])
 
   // ⌘F searches this conversation — only while the focus is in this pane (the terminal's and the editor's ⌘F are not ours).
@@ -93,7 +94,7 @@ export function ChatPane({ paneId, conversation, title, isActive, isFocusTarget,
     const { entry } = ready
     body = (
       <ChatView paneKey={paneId} hostId={ready.hostId} sessionId={ready.sessionId} title={entry.doc.header?.title || title}
-        status={entry.doc.header?.status ?? 'unknown'} queued={entry.doc.header?.queued} background={entry.doc.header?.background} turns={entry.doc.turns} hasMoreBefore={entry.doc.hasMoreBefore} paging={entry.paging} generation={entry.doc.generation} onLoadOlder={onLoadOlder} onSwitchToTerminal={onSwitchToTerminal}
+        status={entry.doc.header?.status ?? 'unknown'} queued={entry.doc.header?.queued} background={entry.doc.header?.background} turns={entry.doc.turns} hasMoreBefore={entry.doc.hasMoreBefore} paging={entry.paging} generation={entry.doc.generation} detached={entry.doc.detached} onReturnToLive={onReturnToLive} onLoadOlder={onLoadOlder} onSwitchToTerminal={onSwitchToTerminal}
         input={footer?.(footerContext(paneId, ready.hostId, ready.sessionId, entry.doc, items, onSwitchToTerminal))}
         active={isActive && isFocusTarget} visible={isActive} capabilities={entry.doc.capabilities ?? undefined} />
     )
