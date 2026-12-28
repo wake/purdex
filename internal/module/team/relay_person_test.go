@@ -344,8 +344,8 @@ func TestPersonRelay_AnOldOpenCardIsRelayOpen(t *testing.T) {
 }
 
 // Without a person token a begin writes nothing, whatever the switches say: with or without an op in progress, manual or not,
-// a member's manual one included. Mutation gate: drop the "no person" refusal from handleRelayBegin's switch -> relay_open
-// with an op in progress, a written relay without one (red).
+// a member's manual one included. Mutation gate: let handleRelayBegin's default case refuse only "off" -> the token
+// check under createMu answers person_token_invalid instead (red).
 func TestRelayBegin_WithoutAPersonTokenIsSelfRelayOffAndWritesNothing(t *testing.T) {
 	for name, c := range map[string]struct {
 		setup  func(*fixture)
