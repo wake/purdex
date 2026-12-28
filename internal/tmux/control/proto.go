@@ -2,6 +2,8 @@
 package control
 
 import (
+	"errors"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -70,4 +72,42 @@ func parseNotification(line string) Notification {
 // isOutput reports %output / %extended-output, which are counted, not surfaced.
 func isOutput(line string) bool {
 	return strings.HasPrefix(line, "%output ") || strings.HasPrefix(line, "%extended-output ")
+}
+
+var (
+	ErrUnsafeArg  = errors.New("control: argument contains newline")
+	ErrNotAllowed = errors.New("control: command not on read allowlist")
+)
+
+// Allowlist, not denylist: a new read method goes through fork until someone adds it here.
+var readAllowed = map[string]bool{
+	"list-sessions": true, "ls": true,
+	"list-windows": true, "lsw": true,
+	"list-panes": true, "lsp": true,
+	"display-message": true, "display": true,
+	"has-session": true, "has": true,
+	"show-options": true, "show": true,
+	"show-window-options": true, "showw": true,
+	"show-hooks": true,
+}
+
+// buildLine quotes every argument so the control-mode parser sees them verbatim.
+func buildLine(args []string) (string, error) {
+	if len(args) > 0 && args[0] == "-u" {
+		args = args[1:] // the connection is already -u
+	}
+	if len(args) == 0 || !readAllowed[args[0]] {
+		return "", ErrNotAllowed
+	}
+	if (args[0] == "display-message" || args[0] == "display") && !slices.Contains(args[1:], "-p") {
+		return "", ErrNotAllowed // without -p the output goes to a client, not the reply
+	}
+	q := make([]string, len(args))
+	for i, a := range args {
+		if strings.Contains(a, "\n") {
+			return "", ErrUnsafeArg
+		}
+		q[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+	}
+	return strings.Join(q, " "), nil
 }

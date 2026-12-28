@@ -81,3 +81,59 @@ func TestIsOutput(t *testing.T) {
 		}
 	}
 }
+func TestBuildLineQuoting(t *testing.T) {
+	cases := []struct{ arg, want string }{
+		{"a\tb", "'a\tb'"},
+		{"it's", `'it'\''s'`},
+		{"x; kill-server", "'x; kill-server'"},
+		{"$HOME", "'$HOME'"},
+		{"~/x", "'~/x'"},
+		{"{brace}", "'{brace}'"},
+		{`#{s/\t/ /:session_name}`, `'#{s/\t/ /:session_name}'`},
+		{`a\b`, `'a\b'`},
+		{`say "hi"`, `'say "hi"'`},
+		{"中文 session", "'中文 session'"},
+	}
+	for _, c := range cases {
+		got, err := buildLine([]string{"display-message", "-p", c.arg})
+		if err != nil {
+			t.Fatalf("%q: %v", c.arg, err)
+		}
+		if want := "'display-message' '-p' " + c.want; got != want {
+			t.Errorf("%q: got %s want %s", c.arg, got, want)
+		}
+	}
+}
+
+func TestBuildLineErrors(t *testing.T) {
+	if _, err := buildLine([]string{"list-sessions", "-F", "a\nb"}); err != ErrUnsafeArg {
+		t.Errorf("newline: %v", err)
+	}
+	for _, args := range [][]string{
+		nil, {}, {"capture-pane", "-p"}, {"show-buffer"}, {"save-buffer", "x"}, {"send-keys", "a"}, {"info"},
+		{"display-message", "x"}, {"display", "-d", "0", "x"}, {"-L", "x", "list-sessions"},
+		{"-S", "x", "list-sessions"}, {"-f", "x", "list-sessions"}, {"-u"}, {"-u", "-L", "x", "ls"},
+	} {
+		if _, err := buildLine(args); err != ErrNotAllowed {
+			t.Errorf("%v: err=%v, want ErrNotAllowed", args, err)
+		}
+	}
+}
+
+func TestBuildLineAllowed(t *testing.T) {
+	for _, sub := range []string{"list-sessions", "ls", "list-windows", "lsw", "list-panes", "lsp",
+		"has-session", "has", "show-options", "show", "show-window-options", "showw", "show-hooks"} {
+		if _, err := buildLine([]string{sub}); err != nil {
+			t.Errorf("%s: %v", sub, err)
+		}
+	}
+	for _, sub := range []string{"display-message", "display"} {
+		if _, err := buildLine([]string{sub, "-p", "x"}); err != nil {
+			t.Errorf("%s -p: %v", sub, err)
+		}
+	}
+	got, err := buildLine([]string{"-u", "list-sessions"})
+	if err != nil || got != "'list-sessions'" {
+		t.Errorf("-u strip: %q %v", got, err)
+	}
+}
