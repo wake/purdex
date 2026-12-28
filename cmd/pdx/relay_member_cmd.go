@@ -82,8 +82,6 @@ func runRelayMember(ctx context.Context, target string, args []string, stdout, s
 	return followRelayOp(ctx, client, res.Op, *wait, stdout, stderr, func(op team.RelayOp) int { return finishRelayOp(op, stdout, stderr) })
 }
 
-const awaitingApprovalLine = "等待核准：member 額度用完（無人值守）"
-
 // followRelayOp long-polls the op until it is terminal or the bound passes (the --wait bound is a cancellation, not a
 // context deadline: see runRelayWait).
 func followRelayOp(ctx context.Context, client *daemonclient.Client, op team.RelayOp, wait time.Duration, stdout, stderr io.Writer, finish func(team.RelayOp) int) int {
@@ -91,13 +89,9 @@ func followRelayOp(ctx context.Context, client *daemonclient.Client, op team.Rel
 	defer cancel()
 	bound := time.AfterFunc(wait, cancel)
 	defer bound.Stop()
-	hung, told := 0, false
+	hung := 0
 	progress := newRelayProgress(stderr, op)
 	for {
-		if op.State == team.RelayAwaitingApproval && !told {
-			fmt.Fprintln(stderr, awaitingApprovalLine)
-			told = true
-		}
 		if op.State.Terminal() {
 			return finish(op)
 		}
@@ -119,9 +113,10 @@ func followRelayOp(ctx context.Context, client *daemonclient.Client, op team.Rel
 				}
 			}
 			if op.State == team.RelayAwaitingApproval {
-				fmt.Fprintln(stderr, "pdx relay: --wait 已到，接力仍在等待核准（留著；核准後 member 仍會接力）")
+				// Only an op the boot cleanup failed to cancel can be here (phase 7 D4/D9): it never moves, so not "in progress".
+				fmt.Fprintln(stderr, "pdx relay: --wait 已到，這個 op 停在舊的 awaiting_approval（開機清理沒取消它，它不會再前進）；重啟 daemon 會再清一次")
 				relayPrintJSON(stdout, stderr, op)
-				return ExitTimeout
+				return ExitError
 			}
 			fmt.Fprintln(stderr, "pdx relay: --wait 已到，接力仍在進行")
 			return relayPrintJSON(stdout, stderr, op)
@@ -191,8 +186,6 @@ func (p *relayProgress) report(op team.RelayOp) {
 // relayStateNote says what a state means to the lead.
 func relayStateNote(s team.RelayState) string {
 	switch s {
-	case team.RelayAwaitingApproval:
-		return "等待核准"
 	case team.RelayRequested:
 		return "已送出，等 member 接手"
 	case team.RelayClaimed:
