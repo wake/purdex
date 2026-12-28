@@ -129,6 +129,25 @@ func TestControl_EachNotificationBroadcastsOnce(t *testing.T) {
 	assert.Len(t, frames(), 1)
 }
 
+// A change that lands inside the 500ms debounce window is re-read when the window ends: while the connection is
+// Ready there is no wait-for and the ticker is 30s, so a dropped last change would otherwise wait that long.
+func TestControl_DebouncedChangeIsReadWhenTheWindowEnds(t *testing.T) {
+	mod, ctl, _, frames := startCtlWatcher(t, control.Ready, nil)
+	expireDebounce(mod)
+	ctl.send("sessions-changed")
+	require.Len(t, frames(), 1)
+
+	mod.tmux.(*tmux.FakeExecutor).AddSession("late", "/tmp")
+	ctl.send("subscription-changed", "topo")
+	var got []sessionsFrame
+	require.Eventually(t, func() bool {
+		got = append(got, frames()...)
+		return len(got) > 0
+	}, 2*time.Second, 10*time.Millisecond, "a trailing re-read after the window")
+	assert.Len(t, got, 1, "one trailing re-read, not one per dropped notification")
+	assert.Contains(t, got[len(got)-1].Value, "late")
+}
+
 // The notification is only a "re-read" signal: nothing it carries reaches the broadcast.
 func TestControl_NotificationContentIsNotData(t *testing.T) {
 	mod, ctl, _, frames := startCtlWatcher(t, control.Connecting, nil)

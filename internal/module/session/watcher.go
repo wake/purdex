@@ -21,6 +21,7 @@ type watcherState struct {
 	tmuxAlive     bool
 	lastHash      string
 	lastBroadcast time.Time // debounce: tracks last broadcastSessions call time
+	trailing      bool      // a re-read is scheduled for the end of the debounce window (control connection only)
 
 	// Global tmux hooks live in the server's memory, so a daemon that
 	// started without a server never had them and a new server drops them
@@ -328,7 +329,13 @@ func (m *SessionModule) broadcastSessions() {
 	// broadcasts when goroutine A (wait-for) and goroutine B (5s ticker) fire
 	// nearly simultaneously.
 	m.wstate.mu.Lock()
-	if time.Since(m.wstate.lastBroadcast) < 500*time.Millisecond {
+	if since := time.Since(m.wstate.lastBroadcast); since < 500*time.Millisecond {
+		// With a control connection there may be no wait-for and a 30s ticker behind this: re-read once when the
+		// window ends so a change dropped here is not left for the reconcile. Without one, behaviour is unchanged.
+		if m.ctl != nil && !m.wstate.trailing {
+			m.wstate.trailing = true
+			time.AfterFunc(500*time.Millisecond-since, m.trailingBroadcast)
+		}
 		m.wstate.mu.Unlock()
 		return
 	}
@@ -343,6 +350,15 @@ func (m *SessionModule) broadcastSessions() {
 		return
 	}
 	m.core.Events.BroadcastEvent(v.hostEvent())
+}
+
+func (m *SessionModule) trailingBroadcast() {
+	m.wstate.mu.Lock()
+	m.wstate.trailing = false
+	m.wstate.mu.Unlock()
+	if !m.stopping() {
+		m.broadcastSessions()
+	}
 }
 
 // tmuxWaitFor is `tmux wait-for` on the channel the session hooks signal; Run returns after the child is reaped, also
