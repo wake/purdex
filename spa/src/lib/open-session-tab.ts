@@ -3,11 +3,13 @@
 //   openSessionTab  — Hosts › Sessions "open" (moved from SessionsSection's `handleOpen`): a NEW tab on the session;
 //   activateTabPane — the notification click's existing-tab block (moved from useNotificationDispatcher): show a tab
 //                     that already holds the session and move the keyboard to its pane.
-// The approval dialog's switch to the requester (U22, lib/team/approval-goto.ts) uses both.
+//   focusOrOpenSession — the two combined: activate the tab showing the session, else open one.
+// The approval dialog's switch to the requester (U22, lib/team/approval-goto.ts) uses the combined one.
 import { useTabStore } from '../stores/useTabStore'
 import { useWorkspaceStore } from '../stores/useWorkspaceStore'
 import { usePaneFocusStore } from '../stores/usePaneFocusStore'
 import { isRefShownNow } from './shown-hosts'
+import { findTabAndPaneBySessionCode } from './pane-tree'
 import { currentTeamState } from './team/team-state'
 import { openTeamSeat } from './team/team-actions'
 import type { Session } from './host-api'
@@ -91,4 +93,25 @@ export function activateTabPane(tabId: string, paneId: string): void {
     useWorkspaceStore.getState().setActiveWorkspace(ws.id)
     useWorkspaceStore.getState().setWorkspaceActiveTab(ws.id, tabId)
   }
+}
+
+export type FocusOutcome = 'activated' | 'opened' | 'none'
+
+/**
+ * Activate the tab already showing `session`, else open one and show its workspace; `'none'` when `openSessionTab`
+ * opens nothing. The activate path has no hidden-host gate: a caller checks that itself.
+ */
+export function focusOrOpenSession(hostId: string, session: Session, opts?: { quiet?: boolean }): FocusOutcome {
+  // Live panes only (an ended pane's code may be a new session's after a tmux restart), a primary pane preferred.
+  const hit = findTabAndPaneBySessionCode(useTabStore.getState().tabs, hostId, session.code)
+  if (hit) {
+    activateTabPane(hit.tabId, hit.paneId)
+    return 'activated'
+  }
+  const tabId = openSessionTab(hostId, session, opts)
+  if (tabId === null) return 'none'
+  // As the notification's new-tab branch: `insertTab` with no target always finds or makes a workspace.
+  const ws = useWorkspaceStore.getState().findWorkspaceByTab(tabId)
+  if (ws) useWorkspaceStore.getState().setActiveWorkspace(ws.id)
+  return 'opened'
 }
