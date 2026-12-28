@@ -1,6 +1,6 @@
 // #4118 (lead point 1): opening or closing the panel changes the tmux size ONCE. Real TerminalView + useTerminal + useTerminalWs;
 // xterm, its fit addon, the WebSocket, ResizeObserver and rAF are stand-ins the test drives, so `conn.resize` can be counted.
-// (kept from the sibling test:) the terminal view carries the status row (files / changes buttons) and the right panel, as the deck and the chat do.
+// (kept from the sibling test:) the terminal view draws the right panel a deck or chat button opened.
 // The terminal layer stays mounted under every view (D2), so its panel must be shut while another view is shown, and closing a
 // panel hands the keyboard back to the terminal.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
@@ -10,7 +10,7 @@ import { SessionPaneContent } from './SessionPaneContent'
 import { registerModule, clearModuleRegistry } from '../lib/module-registry'
 import { clearAllDrafts } from '../lib/conversations/draft-memory'
 import { clearAllSendQueues } from '../lib/conversations/send-queue'
-import { clearAllPanels, panelWidth } from '../lib/conversations/panel-memory'
+import { clearAllPanels, conversationBinding, openPanel, panelWidth } from '../lib/conversations/panel-memory'
 import { emptyDoc } from '../lib/conversations/model'
 import { useHostStore } from '../stores/useHostStore'
 import { useTabStore } from '../stores/useTabStore'
@@ -81,6 +81,7 @@ const sessionTab: Tab = {
 }
 const dashTab: Tab = { ...createTab({ kind: 'dashboard' }), id: 't-dash' }
 const all = [sessionTab, dashTab]
+const PANE = (sessionTab.layout as { pane: { id: string } }).pane.id
 
 const ready: PaneConversation = {
   state: 'ready', hostId: H, sessionId: 's1',
@@ -100,7 +101,8 @@ const frame = () => act(() => {
 const fireObservers = () => act(() => {
   for (let i = 0; i < 3; i++) rig.ros.forEach((cb) => cb([{ contentRect: { width: rig.width, height: 600 } }]))
 })
-const openFiles = () => fireEvent.click(screen.getByTestId('files-button'))
+// what the deck's files button does: the terminal view has no button of its own
+const openFiles = () => act(() => openPanel(PANE, conversationBinding(H, 's1'), { kind: 'files', hostId: H, sessionCode: CODE }, { keepBack: true }))
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 beforeEach(() => {
