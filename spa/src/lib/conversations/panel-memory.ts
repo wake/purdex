@@ -135,7 +135,7 @@ export function usePanel(paneId: string, binding: string): PanelState | undefine
 
 /**
  * The conversation can outlive its tmux session (a rebuild): an open tree of the old one is closed, as the changes panel
- * is when its conversation changes. The button runs it, and so does the pane: the terminal view draws the panel without the button.
+ * is when its conversation changes. The pane runs it, under every view: the terminal view draws the panel without the button.
  */
 export function useCloseStaleFilesPanel(paneKey: string, binding: string, hostId: string, sessionCode: string): void {
   const content = usePanel(paneKey, binding)?.content

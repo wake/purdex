@@ -138,7 +138,9 @@ describe('the panel and the view swap', () => {
     expect(readPanel(PANE)).toBeUndefined()
   })
 
-  it('a files panel left open for another tmux session (a rebuild) is shut in the terminal view too', () => {
+  // the pane closes it, in every view: the deck's files button only opens and closes its own
+  it.each(['terminal', 'deck'] as const)('a files panel left open for another tmux session (a rebuild) is shut in the %s view', (v) => {
+    setView(v)
     act(() => openPanel(PANE, conversationBinding(H, 's1'), { kind: 'files', hostId: H, sessionCode: 'old001' }, { keepBack: true }))
     mount()
     expect(readPanel(PANE)).toBeUndefined()
