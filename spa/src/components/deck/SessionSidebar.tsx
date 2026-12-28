@@ -12,7 +12,7 @@ import {
 } from '../../lib/conversations/sidebar-memory'
 import { SIDEBAR_CONTENT, useSidebarTabIds } from '../../lib/conversations/sidebar-tabs'
 import { CHAT_MIN_W } from './split-layout'
-import { useWidth } from './SessionSplit'
+import { useWidth } from './use-width'
 
 const RAIL_W = 28
 const CONTENT_W = 280
