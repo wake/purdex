@@ -31,8 +31,8 @@ func TestMemberAuto_HelloNeverAdvertisesIdleIntercept(t *testing.T) {
 	if strings.Contains(string(body), "idle_intercept") {
 		t.Fatalf("on: the field is on the wire: %s", body)
 	}
-	if h.Threshold != team.RelayThresholdPct || h.MinGrowth != team.RelayMinGrowth {
-		t.Fatalf("hello numbers = %+v", h)
+	if h.SelfRelay == "" {
+		t.Fatalf("hello lost self_relay: %s", body)
 	}
 }
 

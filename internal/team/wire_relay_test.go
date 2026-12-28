@@ -46,7 +46,7 @@ func TestAPIError_CarriesOp(t *testing.T) {
 	if b, _ := json.Marshal(APIError{Error: ErrBadRequest}); string(b) != `{"error":"bad_request"}` {
 		t.Fatalf("op must be omitted when nil: %s", b)
 	}
-	if SelfRelayDeadlineS != 600 || RelayThresholdPct != 70 || RelayMinGrowth != 20000 || RelayDir != "relay" {
+	if SelfRelayDeadlineS != 600 || RelayDir != "relay" {
 		t.Fatal("limits moved")
 	}
 }
