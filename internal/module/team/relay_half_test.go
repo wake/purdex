@@ -232,8 +232,14 @@ func TestReuse_InvalidIs409(t *testing.T) {
 	// a non-half op and no fresh row
 	f3 := newFixture(t)
 	full := f3.personOpened("sid-1")
-	if code, _, body := f3.beginRaw2(reuseBeginReq("sid-1", full.Op.ID)); code != http.StatusConflict {
-		t.Fatalf("a full op (and a relay already open): %d %s", code, body)
+	if code, _, ae := f3.report(full.Op.ID, team.RelayReportRequest{State: team.RelayFailed, Error: team.RelayReasonHandoffIncomplete}); code != http.StatusOK { // ended, or the begin stops at relay_open
+		t.Fatalf("end the full op: %d %+v", code, ae)
+	}
+	if code, _, body := f3.beginRaw2(reuseBeginReq("sid-1", full.Op.ID)); code != http.StatusConflict || !strings.Contains(string(body), team.ErrReuseInvalid) {
+		t.Fatalf("a full op: %d %s, want 409 reuse_invalid", code, body)
+	}
+	if n := countRelayOps(t, f3); n != 1 {
+		t.Fatalf("%d relay ops, want only the full one", n)
 	}
 }
 
