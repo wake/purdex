@@ -45,6 +45,9 @@ func (f *fixture) approvedByPerson(out team.RelayBeginResponse) {
 	if a.State != team.StateApproved || a.DecidedBy == nil || a.DecidedBy.Kind != team.ClientKindPerson || a.DecidedBy.Label != team.PersonLabel {
 		f.t.Fatalf("row = %s by %+v, want approved by the person", a.State, a.DecidedBy)
 	}
+	if a.Grant != nil { // a grant belongs to a lead row
+		f.t.Fatalf("the self_relay row carries a grant: %+v", a.Grant)
+	}
 }
 
 // Mutation gate: route a person begin to the card path (ignore the token) → the row is open (red).

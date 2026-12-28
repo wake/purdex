@@ -36,7 +36,7 @@ func (f *fixture) modHello(sid, ver string) {
 }
 
 // seedSelfCard stores what an older daemon's begin without a person token left (that card path is retired): the op awaiting approval
-// and its open self_relay card, with the fields handleRelayBegin wrote. r gives the request: session, usage, request_id, manual, reuse_op.
+// and its open self_relay card, with the fields handleRelayBegin wrote. r gives the request: session, usage, request_id, manual.
 func (f *fixture) seedSelfCard(r team.RelayBeginRequest) team.RelayBeginResponse {
 	f.t.Helper()
 	origin, ok, err := f.m.origins.ResolveOriginBySession(r.SessionID)
@@ -47,7 +47,7 @@ func (f *fixture) seedSelfCard(r team.RelayBeginRequest) team.RelayBeginResponse
 	if reqID == "" {
 		reqID = f.m.newID()
 	}
-	sp := team.SelfRelayPayload{OpID: opID, UsedPercentage: r.UsedPercentage, Window: r.Window, Manual: r.Manual, ReuseOp: r.ReuseOp}
+	sp := team.SelfRelayPayload{OpID: opID, UsedPercentage: r.UsedPercentage, Window: r.Window, Manual: r.Manual}
 	if u, ok := f.m.usage.ContextUsage(r.SessionID); ok {
 		sp.ModelID, sp.Effort = u.ModelID, u.Effort
 	}
