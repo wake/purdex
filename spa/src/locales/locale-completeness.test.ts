@@ -13,6 +13,15 @@ describe('locale completeness', () => {
     expect(extraInZh, 'Keys in zh-TW.json but not in en.json').toEqual([])
   })
 
+  it('the deck right sidebar keys exist in both, and the retired back-to-live row is gone', () => {
+    for (const k of ['deck.to_bottom', 'sidebar.rail', 'sidebar.toggle', 'sidebar.prompts']) {
+      expect(en, k).toHaveProperty(k)
+      expect(zhTW, k).toHaveProperty(k)
+    }
+    expect(en).not.toHaveProperty('deck.back_live')
+    expect(zhTW).not.toHaveProperty('deck.back_live')
+  })
+
   it('no empty translation values in en.json', () => {
     const empty = Object.entries(en).filter(([, v]) => !v.trim())
     expect(empty.map(([k]) => k), 'Empty values in en.json').toEqual([])
