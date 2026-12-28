@@ -129,7 +129,7 @@ refresh-client -B 'topo::#{S:#{session_id}=#{session_attached}[#{W:#{window_id}(
 
 **lead 裁定（12-28）：接受，列為已知限制。** 理由：tmux 沒有選項能關掉 attach 的活動時間，也不能把某個 session 排除在不帶 `-t` 的 attach 之外；要避開只能去動使用者的 session 或加 hook 轉接，代價比這個窄的情況大。所以 `pdx-control` 裡跑的那一行說明要講怎麼切走（tmux 的切換 session，預設 `Ctrl-b s`）。測試把 (5) 釘成「記錄行為」，不為它改設計。
 
-另一個已知限制：使用者把 `pdx-control` 改名後，daemon 下次重連會再建一個新的 `pdx-control`，舊的變成普通 session（若 tmux 在改名後送 `%session-changed` 帶新名字，第二道防線會讓連線提早重連，結果相同）。
+另一個已知限制：使用者把 `pdx-control` 改名後，daemon 下次重連會再建一個新的 `pdx-control`，舊的變成普通 session（實測：改名後 tmux 不送 `%session-changed`，連線不斷、仍是 Ready，control client 繼續接在被改名的那個 session 上，直到下次重連才建新的）。
 
 ### 2.4 window 尺寸
 
