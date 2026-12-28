@@ -362,6 +362,8 @@ func (m *SessionModule) createSession(ctx context.Context, name, cwd string, tag
 		log.Printf("session: tmux new-session %q timed out but the session exists; finishing the create", name)
 	}
 
+	m.kickCtl() // the server may have just been started by this create
+
 	// Find the newly created session to get its tmux ID.
 	sessions, err := m.tmux.ListSessions(postCtx)
 	if err != nil {
