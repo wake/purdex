@@ -2,7 +2,7 @@
 
 - 日期：2026-12-28；基準：main@`d262410a7`
 - 來源：`docs/research/2026-12-21-orca-study/10-terminal-daemon-vs-tmux.md` §6.5（方案 D）、§7.2。使用者已定案：tmux 不換，改用 control mode。
-- 狀態：查證與規格完成，**等 lead 回覆再寫 plan**。
+- 狀態：查證與規格完成；lead（layla）12-28 已回覆五項決定與三項修改（§7），本版已併入。plan：`docs/plans/2026-12-28-tmux-control-mode-plan.md`（涵蓋 D1a、D1b、D2a、D2b）。
 
 ## 1. 目標與不做的事
 
@@ -10,7 +10,7 @@
 
 1. 唯讀查詢不再 fork 一個 tmux client。
 2. 用 control mode 的通知取代「全域 hook＋`wait-for`＋5 秒 ticker」。
-3. codex pane 改成畫面有輸出才 capture，不再每 500 ms 讀一次。
+3. codex pane 改成畫面有輸出才 capture，不再每 500 ms 讀一次（D2c，**有條件**：見 §7 決定 3）。
 
 **對外行為不變**：API、SSE 事件內容、SPA、iOS、store 都不動。使用者可以看到的差異只有兩項：
 
@@ -24,6 +24,7 @@
 - P1 到 P3 的原型。
 - SPA 與 iOS 的任何改動。
 - 寫入類命令改走 control：`send-keys`、`if-shell` 條件送字、`kill-*`、`new-session`、`set-hook` 照舊 fork，原子性不變。
+- **輸出會帶 pane 內容的命令走 control**：`capture-pane`、`show-buffer`、`save-buffer -` 這類一律 fork（§4.4）。pane 的內容是任何程式都能寫的位元組，可以偽造 `%end` 與後面的區塊。
 - hook CLI 行程裡的 tmux fork（`cmd/pdx/hook.go:312/325`）。它跑在 pane 裡的另一個行程，接不上 daemon 的連線。
 - 改 `tmux attach` 的終端機 relay（`terminal/relay.go:86`）。
 
@@ -166,6 +167,29 @@ refresh-client -B 'topo::#{S:#{session_id}=#{session_attached}[#{W:#{window_id}(
 | 引號 | 參數一律用單引號包起來，內部的 `'` 寫成 `'\''`。TAB、`'`、`x; kill-server`、`$HOME`、`~/x`、`{brace}`、`#{…}` 含 `s/\t/ /`、反斜線、雙引號都測過，**結果與 fork 逐字相同**。唯一的差異是結尾帶 `;` 的參數：fork 會被 tmux 當成命令分隔符吃掉，control 則原樣保留；我們的格式沒有這種參數 |
 | 換行 | 參數不能含換行，因為命令以換行結尾。含換行的參數一律退回 fork |
 | UTF-8 | 帶 UTF-8 locale 起的 control client，`client_flags` 含 `UTF-8`；中文 session 名與 TAB 都原樣輸出 |
+
+### 2.7a 含換行的欄位，與用 nonce 驗證回覆（12-28 lead 要求補查）
+
+session 名、window 名、pane 標題、前景指令、路徑這幾個使用者改得到的欄位含換行時，tmux 怎麼輸出，實測（fork 與 control 結果相同）如下：
+
+| 欄位 | 含換行時的輸出 |
+|---|---|
+| `session_name`、`window_name` | tmux 存成字面上的 `\n`（兩個字元），輸出也是。**安全** |
+| `pane_title`（用 OSC 2 設） | tmux 直接把換行丟掉（`t1\nt2` → `t1t2`）。**安全** |
+| `pane_current_command` | 是程式名稱，實務上不會含換行 |
+| `pane_current_path`、`session_path` | **原樣換行**，fork 與 control 都一樣 |
+
+路徑是 pane 裡任何程式都能決定的：建一個名稱含「換行＋`%end <時間> <編號> 1`＋…」的目錄，再 `cd` 進去就行，而命令編號是連號、猜得到。所以帶路徑的讀取（`ListSessions`、`ListSessionsDetailed`、`ListAllPanes`、`PaneCurrentPath` 等）和 capture 是同一類風險，不只是解析壞掉的問題。
+
+想在 format 裡把控制字元換掉，沒有辦法：`#{s/[[:cntrl:]]/?/:…}` 的冒號會跟修飾符的分隔符衝突，結果是空字串；`#:`、`\:` 跳脫也都不行；`#{q:…}` 不處理換行。
+
+**可行的做法是 trailer nonce**，已實測：
+
+- 每個命令送出時，**另起一行**接一個 `display -p <nonce>`。nonce 是 16 個隨機 hex 字元，每個命令重新產生。
+- 一定要分成兩行：同一行用 `;` 串起來時，前一個命令 `%error`，tmux 會中止同一行後面的命令；分開的兩行則各自執行。
+- 回覆依序必須是：命令本身的區塊（`%end` 或 `%error`），緊接著內容剛好是 nonce 的區塊。**兩個都收到之後**，才把結果交給呼叫端。
+- pane 裡的程式不可能事先知道 nonce：format 在命令執行的當下求值，而 nonce 只在 daemon 的 stdin 上出現。所以偽造的 `%end`／`%error` 一定會讓「下一個區塊」對不上 nonce。對不上就丟掉這次結果、整條連線收掉重連，這次查詢退回 fork（§4.4）。
+- 成本：每個命令多一個很小的區塊，仍然只有一次往返。
 
 ### 2.8 `wait-for` 的殘留訊號
 
@@ -315,8 +339,10 @@ func (c *Conn) Kick()                           // "a server/session may exist n
 func (c *Conn) State() State
 func (c *Conn) Generation() string              // "#{pid}:#{start_time}" read right after each connect; "" unless Ready
 
-// Run sends one command and returns its %begin..%end body (lines joined with "\n").
+// Run sends one command, then a trailer `display -p <nonce>` on its own line, and returns the command's %begin..%end body
+// (lines joined with "\n") only after the nonce block has arrived intact (§2.7a). A mismatch closes the connection: ErrClosed.
 // Errors: ErrNotReady / ErrClosed (caller falls back to fork), ErrUnsafeArg (argument has '\n'; fall back),
+// ErrNotAllowed (subcommand is not on the read allowlist, §4.4; fall back),
 // *CommandError (tmux answered %error: a real answer, do NOT fall back), ctx.Err() (caller's deadline; do not fall back).
 func (c *Conn) Run(ctx context.Context, args ...string) (string, error)
 
@@ -341,6 +367,8 @@ type Notification struct {
 
 1. **連線前**：先查版本，用 `tmux -V` 的結果，並在 D2a 跟 `core.tmux-version` 共用快取。版本 < 3.2 就停在 Down，不再嘗試。
 2. **連線**：`tmux -u -C attach -f <旗標>`，**不帶 `-t`**，讓 tmux 接最近用過的 session，免得多一次 `list-sessions` fork。
+   - **環境**：子行程的環境拿掉 `TMUX` 與 `TMUX_PANE`，**不加 `-S`**。理由是 daemon 啟動時，`tmuxenv.Prepare`（`internal/tmuxenv/tmuxenv.go:107-113`，呼叫在 `cmd/pdx/main.go:194` 附近）就已經清掉這兩個變數，而且是刻意的：`main.go` 的註解寫「must not inherit the socket of whatever pane it was started from」。所以現有的 fork 一律走預設 socket（受 `TMUX_TMPDIR` 影響），control 子行程也要走同一個。從 `$TMUX` 取 socket 加 `-S`，反而會連到和 fork 不同的 server。`Conn` 自己再濾一次，當作第二道保險：`Start` 早於 `Prepare`，或者測試直接 new 一個 `Conn` 時，也不會被帶走。
+   - `Start` 必須在 `tmuxenv.Prepare` 與 `locale.EnsureUTF8` 之後呼叫，跟其他 tmux exec 的限制相同。
    - 子行程經 `execstat.CommandContext(ctx, "tmux.control", …)` 起，守門測試 `execstat-guard` 會跑到它。
 3. **Ready 之前**：讀到起始區塊（旗標 0）結束，再送 `display -p '#{pid}:#{start_time}'` 記下世代，然後重送所有訂閱。都完成才進入 Ready，並對所有訂閱者送一個 `resync`。
 4. **斷線**：EOF、`%exit`、或某個命令超過 `Timeout`，就收掉子行程（只 kill 自己的 pid）。
@@ -370,6 +398,14 @@ type Notification struct {
 | `*CommandError` | 當成 tmux 的錯誤回覆，**不 fork**。原本檢查 `*exec.ExitError` 的 stderr 文字（`IsNoServer`、`no sessions`、`can't find`）改用共用的 `tmuxStderr(err)`，兩種錯誤型別都認得 | event `tmux.ctl.read.<方法>` |
 | ctx 錯誤 | 原樣回傳，照現在的 `readCtxErr` 語意 | — |
 
+**哪些命令可以走連線（allowlist，`Run` 自己檢查）**：`list-sessions`、`list-windows`、`list-panes`、`display-message -p`、`has-session`、`show-options`、`show-window-options`、`show-hooks`。這些命令的輸出都由 format 或 tmux 自己的狀態決定，不帶 pane 的畫面內容。不在清單上的一律回 `ErrNotAllowed`，由呼叫端 fork：
+
+- `capture-pane`、`show-buffer`、`save-buffer`：輸出帶 pane 內容或剪貼簿內容，可以偽造區塊。
+- 所有寫入命令。
+- `info`：用來回答 server 在不在，要繞過連線直接問。
+
+用 allowlist 而不是 denylist，是為了讓將來新增的讀取方法預設走 fork，要有人明確加進清單才會上連線。
+
 **原則**：`tmux.read` tag 只計真正的 fork。控制連線上的讀取記成 event，`sum` 不會重複計數。gauge `tmux-control` 用文字顯示狀態（`ready`／`down`／`disabled:<原因>`）。
 
 ## 5. 分期
@@ -384,12 +420,14 @@ type Notification struct {
 - **範圍**：
   - 用 `io.Reader`／`io.Writer` 實作 `%begin`／`%end`／`%error` 區塊、旗標 0／1、FIFO 配對、通知切分（含 `%subscription-changed` 的 ` : ` 分隔）。
   - 參數加引號與換行檢查、ctx 放棄、編號錯位時收掉。
+  - trailer nonce（§2.7a）與 allowlist（§4.4）。
 - **對外行為**：無，沒有呼叫者。
 - **測試**：
   - 用 pipe 餵錄下來的真實輸出：§2 實驗的片段，包括中文、TAB、`%error`、連續命令、區塊之間夾通知。
+  - **偽造測試**：body 裡夾一行偽造的 `%end`（編號正確）、偽造的 `%error`、偽造的下一個區塊；三種都必須回 `ErrClosed`，而且不把任何結果交給呼叫端。
   - 加引號的表格測試。
   - fuzz 一個 parser 入口（`go test -fuzz` 只在本地跑，不進 CI）。
-- **大小**：正式碼約 300 行，測試約 380 行，4 個檔。
+- **大小**：正式碼約 340 行，測試約 440 行，4 個檔。
 
 ### D1b：子行程、重連、訂閱
 
@@ -404,16 +442,22 @@ type Notification struct {
   - window 尺寸不變（接上前後讀 `window_width`）。
   - 訂閱跨 session 的變化。
   - 重連後收到 `resync`。
+  - **TMUX 環境**：測試行程的環境設 `TMUX` 指向另一個 `-L` 私有 server（B），`Conn` 用 `Socket` 指向 A。驗證連線讀到的世代等於直接 fork `tmux -L A` 讀到的，且不等於 B。
+  - **含換行的路徑**：真的建一個名稱含換行與偽造 `%end` 的目錄，在 pane 裡 `cd` 進去，再透過連線讀 `pane_current_path`。必須回 `ErrClosed` 並重連，不能交出偽造的結果。
+  - **使用者不帶 `-t` 的 `tmux attach` 會接到哪**（lead 要求補查）：control client 接在 session X、X 也是最近用過的那個時，另一個（用 `script` 開 pty 的）一般 client 不帶 `-t` attach，看它接到哪個 session。結果寫回本規格 §2；若和沒有 control client 時不同，PR 說明的「使用者看得到的差異」要列出來。不為它改設計。
   - 量測 §2.2 訂閱格式在 30 個 session 時的 server CPU，記進 PR。
   - `-race` 跑這個套件。
-- **大小**：正式碼約 260 行，測試約 360 行，4 個檔。
+- **大小**：正式碼約 270 行，測試約 440 行，4 個檔。
 
 ### D2a：唯讀查詢改走連線
 
 - **範圍**：
   - `RealExecutor` 加一個欄位 `ctl *control.Conn`，nil 表示全部 fork。`main.go:313` 起 `Conn` 並注入。
   - `boundedRead` 這一層改成：先試 `ctl.Run`，再依 §4.4 退回。參數開頭的 `-u` 拿掉，因為連線本身已經是 `-u`。
-  - §3.1 列為 `tmux.cmd` 的唯讀方法（`HasPane`、`Capture*`、`PanePID`、`PaneSize`、`PaneCurrentPath`、`ShowWindowOption`、`ShowHooksGlobal`、`HasSession`）一起改走同一層，並補上預設 5 s 的 ctx。
+  - §3.1 列為 `tmux.cmd` 的唯讀方法（`HasPane`、`PanePID`、`PaneSize`、`PaneCurrentPath`、`ShowWindowOption`、`ShowHooksGlobal`、`HasSession`）一起改走同一層，並補上預設 5 s 的 ctx。
+  - **`CapturePaneContent`／`CapturePaneRange`／`CapturePaneTopLines` 不動，永遠 fork**（§4.4）。
+  - **`tmux -V` 快取**（決定 4）：`core.tmux-version`（`info_handler.go:289`）與 `Conn` 的版本門檻共用一份快取，以 server 世代為鍵，世代變了才重讀。
+  - **緊急開關**（決定 5）：`main.go` 啟動時讀一次 `PDX_TMUX_CONTROL`，值是 `off` 就不建 `Conn`（`ctl` 留 nil），gauge 顯示 `disabled:env`。不進設定、不上 UI。拿掉的時程由 #4253 追蹤。
   - `ServerState`（`tmux info`）**不搬**：它要回答的就是「server 在不在」，要繞過連線直接問。
   - `config.GetTmuxInstanceContext`（`hostid.go:30`）：連線 Ready 時直接回 `Generation()`，否則照舊 fork。
   - 寫入方法完全不動。
@@ -421,11 +465,14 @@ type Notification struct {
 - **測試**：
   - 每個搬過來的方法，各跑一組「連線 Ready」與「連線 nil」，對同一個 `-L` server 比對結果完全相同。
   - `*CommandError` 不 fork（用 execstat 的 tag 計數驗證）。
+  - **Ready 時 `Capture*` 仍然 fork**：用 `tmux.cmd` tag 的計數驗證，每呼叫一次 +1。
+  - `PDX_TMUX_CONTROL=off` 時完全不起子行程（`tmux.control` tag 為 0）。
+  - `/api/info` 連續呼叫兩次，`core.tmux-version` 只 fork 一次。
   - 連線斷掉時退回 fork。
   - 含換行的參數會退回。
   - execstat 的 event 名稱正確。
   - 新增 `exec.Command` 的話要加跑 `execstat-guard`。
-- **大小**：正式碼約 230 行，測試約 400 行，約 10 個檔。
+- **大小**：正式碼約 260 行，測試約 450 行，約 12 個檔。
 
 ### D2b：通知取代 hook＋wait-for＋5 秒 ticker
 
@@ -438,7 +485,7 @@ type Notification struct {
     - 用 `waitForGate` 暫停 wait-for 迴圈。
     - ticker 從 5 s 改成 30 s 當對帳用（決定 2）。
   - 連線 Down 時：恢復 wait-for 迴圈與 5 s ticker，也就是現在的行為。
-  - **hook 照舊安裝**，不拔：同一個 server 上可能還有舊版 daemon 在靠它（決定 2）。
+  - **hook 照舊安裝**，不拔：同一個 server 上可能還有舊版 daemon 在靠它（決定 2）。拔除由 #4252 追蹤，不在這條線的五期內。
 - **對外行為**：清單欄位的更新變快，從最多 5 s 變成約 1 到 1.5 s；其餘不變。
 - **測試**（真 tmux `-L`，watcher 接真 `Conn`）：
   - 建、關、改名 session，new-window、split-window 改變 pane 數、前景指令改變，都在 2 s 內收到廣播。
@@ -447,7 +494,9 @@ type Notification struct {
   - `-race` 跑 `internal/module/session`。
 - **大小**：正式碼約 160 行，測試約 320 行，約 6 個檔。
 
-### D2c：有輸出才 capture
+### D2c：有輸出才 capture（有條件，plan 不涵蓋）
+
+**先決條件**（決定 3）：D2b 出版後，看一週的 `GET /api/debug/execstat`。被盯的 codex pane 讓 `tmux.cmd` 的 capture 與 `HasPane` 有明顯的量，才做這一期；沒有的話，就把本節標成「不做」，並寫下當時的數字。下面的範圍是要做時的設計。
 
 - **範圍**：
   - `probe.Watch` 新增觸發來源：`act` 訂閱（`#{S:#{W:#{window_id}=#{window_activity} }}`）。
@@ -462,9 +511,9 @@ type Notification struct {
   - 連線斷掉時退回輪詢。
 - **大小**：正式碼約 180 行，測試約 320 行，約 6 個檔。
 
-**合計**：正式碼約 1,130 行，測試約 1,780 行。每一期都在 800 行或 20 個檔之內。
+**合計**（D1a～D2b，plan 涵蓋的四期）：正式碼約 1,030 行，測試約 1,650 行；D2c 另計正式碼約 180 行、測試約 320 行。每一期都在 800 行或 20 個檔之內。實作時以「測試是正式碼的 1.5～3 倍」當警戒線，快超過 800 行就先停下來告訴 lead。
 
-**順序**：D1a → D1b → D2a → D2b → D2c。D2b、D2c 都只依賴 D1b，D2a 可以和它們並行，但照「重工作一次一件」的規矩，還是依序做。
+**順序**：文件 PR（規格＋plan）→ D1a → D1b → D2a → D2b →（一週數字）→ D2c 或不做。D2b 只依賴 D1b，D2a 本來可以並行，但照「重工作一次一件」的規矩依序做。
 
 ## 6. 風險與補救
 
@@ -472,30 +521,28 @@ type Notification struct {
 |---|---|
 | 解析錯誤（區塊錯位、編號對不上） | 不猜，整條連線收掉重連，期間退回 fork。D1a 用錄下的真實輸出加 fuzz 測。**拿到錯的資料比沒拿到更糟**，所以讀取結果與 fork 逐字相同，是 D2a 測試的主軸 |
 | 通知漏掉（buffer 滿、重連的空窗、tmux 不送的事件） | 有三道防線：(1) 重連與 buffer 滿都送 `resync`，觸發完整重列；(2) `topo` 訂閱補上沒有通知的 pane 與欄位變化；(3) 保留 30 s 的對帳 ticker。**對帳 ticker 建議永久保留**：成本是每分鐘 2 次連線上的讀取，約 2 ms |
-| 命令內容出現和 `%end <時間> <編號> <旗標>` 一模一樣的行 | `capture-pane` 的內容理論上可能出現。tmux 不跳脫命令輸出，所以只能靠時間與編號都相符來降低機率。實際上需要 pane 剛好印出這個數字，視為可接受，在程式註解裡寫明 |
-| 多個 tmux server | daemon 本來就只用預設 socket（§3.1），連線也一樣，範圍不變。同一個 server 上的多個 daemon（例如 dev 與正式）各自連一條，彼此不影響；將來拔 hook 時，也不再有 #1109 的共用問題 |
+| 命令輸出被 pane 裡的程式偽造（假的 `%end`／`%error`，後面接假的區塊） | tmux 不跳脫命令輸出，命令編號又猜得到，所以這是**能被刻意利用**的問題，不只是機率。兩道防線：(1) 帶 pane 內容的命令（`capture-pane` 等）不在 allowlist 上，永遠 fork；(2) 其餘可能帶使用者字串的欄位（實測只有路徑會原樣換行，§2.7a）靠 trailer nonce 偵測，對不上就丟掉結果、重連、退回 fork。fork 路徑遇到含換行的路徑時，現在就已經會解析錯位，那是既有的問題，不在這條線處理 |
+| 多個 tmux server／daemon 從 pane 裡啟動 | daemon 啟動時已經清掉 `TMUX`（§4.2），fork 與連線都走預設 socket，連到同一個 server。`Conn` 再濾一次 `TMUX`／`TMUX_PANE`，D1b 有測試釘住。同一個 server 上的多個 daemon（例如 dev 與正式）各自連一條，彼此不影響；將來拔 hook 時，也不再有 #1109 的共用問題 |
 | `send-keys` 的原子性 | 寫入不走連線，`if-shell -F` 條件送字照舊 fork，原子性不變 |
 | 使用者自己的 `client-attached` hook 與 `(attached)` 標記 | 每次重連會觸發一次使用者的 hook。正常情況下只在 daemon 啟動與 server 重啟時重連。決定 1 |
 | 使用者 `tmux attach -d` 把連線踢掉 | 立即重連，退避上限 5 s；空窗期間退回 fork |
 | 連線卡住，tmux 不回 | `Timeout`（5 s）判定卡住，收掉重連。呼叫端的 ctx 比較短時，照呼叫端的時間返回 |
 | 舊版 tmux（< 3.2） | 不連線，整條走 fork，也就是現在的行為 |
-| 新路徑本身有問題，要緊急關掉 | 決定 5 |
+| 新路徑本身有問題，要緊急關掉 | `PDX_TMUX_CONTROL=off`（決定 5，#4253） |
 
-## 7. 要 lead 決定的事
+## 7. 已定案（lead layla，2026-12-28）
 
-1. **control client 接在哪個 session？**
-   - **建議 (b)：接在使用者既有的 session 上**，帶 `ignore-size,no-output,read-only`，≥ 3.6 再加 `no-detach-on-destroy`。
-   - 理由：server 的生命週期與 `$N` 配號都不變，Purdex 的清單不必過濾，Purdex 也不讀 `session_attached`。代價是某一個 session 在 `tmux ls` 顯示 `(attached)`。
-   - (a) 隱藏 session 會讓 server 在最後一個使用者 session 關掉後繼續活著，這是使用者感覺得到的改變。
-2. **hook 與 ticker 的去留。**
-   - **建議**：D2b 連線 Ready 時暫停 wait-for、ticker 改成 30 s 對帳並永久保留；hook 照舊安裝，先不拔。
-   - 等兩台主機都跑上 D2b 的版本、再過一版之後，另開一張小 PR 拔掉安裝程式與 wait-for 迴圈，並在 `markServerUp` 拔除殘留的 hook。理由是同一個 server 上可能有舊版 daemon，現在拔會讓它們失去更新。
-3. **D2c 的延遲換省量能不能接受？**
-   - codex 畫面變化的偵測，從最多 500 ms 變成最多約 1 到 1.5 s，換來閒置 pane 不再每 500 ms fork 一次。
-   - **建議接受**：codex 的「穩定」判定本來就要 1.5 s。
-   - 不能接受的話，可以改成「有 activity 之後照 500 ms 輪詢，閒置才停」，只有開頭那一下會慢 1 s。
-4. **`/api/info` 每次 fork 一次 `tmux -V`（每小時 127 次）要不要順便快取？**
-   - **建議在 D2a 一起做**：版本號在連線前本來就要讀，以 server 世代為鍵共用一份快取，世代變了才重讀。約 20 行。
-5. **要不要緊急開關？**
-   - **建議**：只加一個啟動時讀一次的環境變數 `PDX_TMUX_CONTROL=off`，不進設定、也不上 UI。保留到 D2c 出版後兩版就拿掉。
-   - 理由：自動退回只能接住「連線失敗」，接不住「解析出錯的資料」。真的出事時，這比回退整個版本快。不要的話，就把這一條從 D2a 拿掉。
+1. **control client 接在使用者既有的 session 上**，旗標 `ignore-size,no-output,read-only`，≥ 3.6 加 `no-detach-on-destroy`。`tmux ls` 多一個 `(attached)`，由 lead 告訴使用者。不帶 `-t` 的 `tmux attach` 會接到哪，在 D1b 查清楚並寫回 §2，不為它改設計（§5 D1b）。
+2. **hook 與 ticker**：Ready 時暫停 wait-for，ticker 改成 30 秒對帳並永久保留；hook 照舊安裝。拔 hook 由 #4252 追蹤（refactor、daemon），不在這條線的五期內。
+3. **D2c 的延遲可以接受**（1 到 1.5 秒），但 D2c 排最後：D2b 出版後看一週的 execstat，有量才做，沒有就關成「不做」並在本規格註記。plan 不涵蓋 D2c。
+4. **`/api/info` 的 `tmux -V` 快取在 D2a 一起做。**
+5. **緊急開關要**：啟動時讀一次 `PDX_TMUX_CONTROL=off`，不進設定、不上 UI。拿掉的時程由 #4253 追蹤（D2b 出版後兩版）。
+
+lead 另外要求的三項修改：
+
+- **A**：輸出會帶 pane 內容的命令一律 fork（§1、§4.4 的 allowlist）。D2a 的測試釘住「Ready 時 `Capture*` 仍然 fork」。
+  - 含換行的欄位已實測（§2.7a）：只有路徑會原樣換行。
+  - **與 lead 原文不同的地方，要 lead 確認**：lead 原本的指示是「在風險表寫明，不必另外設計」。查下去發現路徑跟 capture 一樣能被刻意偽造，所以加了 trailer nonce（§2.7a），D1a 多約 40 行正式碼。
+- **B**：子行程的 `TMUX` 環境（§4.2）。
+  - **與 lead 原文不同的地方**：lead 要的是「$TMUX 有值時取它的 socket，用 `-S` 帶上」。但 daemon 啟動時，`tmuxenv.Prepare` 已經清掉 `TMUX`，fork 一律走預設 socket；加 `-S` 反而會跟 fork 連到不同的 server。所以只做「子行程環境拿掉 `TMUX`／`TMUX_PANE`」，不加 `-S`。D1b 的測試照 lead 要的方向寫：連線與 fork 讀到同一個世代。
+- **C**：規格與 plan 先開一張純文件 PR 合進 main（plan 帶 spec 給 codex 審一輪，這張 PR 不再另外審）。D1a 起每期一張實作 PR。
