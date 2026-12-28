@@ -465,6 +465,43 @@ describe('paging and jumping', () => {
     expect(lastSock().opts.cursor).toBe('e:20')
   })
 
+  // #4273: the later navigation wins, whichever answer comes first
+  const jumpedOver = async (order: 'newest first' | 'jump first') => {
+    await live({ total: 10 })
+    api.snapshot.mockImplementationOnce(async () => snap([turn(2, [user('u2', 0)])], { hasMore: true, total: 10 }))
+    await useConversationStore.getState().jumpTo(H, S, 'u2')
+    const newest = deferred<Snapshot>()
+    const around = deferred<Snapshot>()
+    api.snapshot.mockImplementation((_h: string, _s: string, o: { around?: string }) => (o.around ? around.promise : newest.promise))
+    const back = useConversationStore.getState().returnToLive(H, S)
+    const jump = useConversationStore.getState().jumpTo(H, S, 'u5')
+    const answers = [
+      () => newest.resolve(snap([turn(9, [user('u9', 0)])], { total: 10, cursor: 'e:20' })),
+      () => around.resolve(snap([turn(5, [user('u5', 0)])], { hasMore: true, total: 10 })),
+    ]
+    if (order === 'jump first') answers.reverse()
+    for (const answer of answers) { answer(); await flush() }
+    expect(await back).toBe(false)
+    expect(await jump).toBe('ok')
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([5])
+    expect(entry()?.doc.detached).toBe(true)
+  }
+
+  it('a jump made while returnToLive is out wins: the newest window answers first', () => jumpedOver('newest first'))
+
+  it('a jump made while returnToLive is out wins: the jump answers first', () => jumpedOver('jump first'))
+
+  it('returnToLive says true when this call ended on the newest window, false when it failed', async () => {
+    await live({ total: 10 })
+    api.snapshot.mockImplementationOnce(async () => snap([turn(2, [user('u2', 0)])], { hasMore: true, total: 10 }))
+    await useConversationStore.getState().jumpTo(H, S, 'u2')
+    api.snapshot.mockRejectedValueOnce(new ConversationApiError(503, 'busy'))
+    expect(await useConversationStore.getState().returnToLive(H, S)).toBe(false)
+    expect(entry()?.doc.detached).toBe(true)
+    api.snapshot.mockImplementationOnce(async () => snap([turn(9, [user('u9', 0)])], { hasMore: true, total: 10, cursor: 'e:20' }))
+    expect(await useConversationStore.getState().returnToLive(H, S)).toBe(true)
+  })
+
   it('nothing is done for a conversation nobody holds', async () => {
     await useConversationStore.getState().loadBefore(H, S)
     await useConversationStore.getState().returnToLive(H, S)
