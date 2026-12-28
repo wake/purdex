@@ -198,7 +198,7 @@ func TestRelayHelloAndSelf(t *testing.T) {
 	f := newFixture(t)
 	code, body := f.do(http.MethodPost, "/api/relay/hello", team.RelayHelloRequest{SessionID: "sid-1", ModVersion: "1", Agent: "cc"})
 	var h team.RelayHelloResponse
-	if err := json.Unmarshal(body, &h); code != http.StatusOK || err != nil || !h.OK || h.Role != "none" || h.SelfRelay != "on" || h.Threshold != 70 || h.MinGrowth != 20000 {
+	if err := json.Unmarshal(body, &h); code != http.StatusOK || err != nil || !h.OK || h.Role != "none" || h.SelfRelay != "on" {
 		t.Fatalf("hello: %d %s", code, body)
 	}
 	self := func(action string) team.RelaySelfResponse {

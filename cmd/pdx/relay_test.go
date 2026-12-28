@@ -52,7 +52,7 @@ func (f *fakeRelayDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/api/health":
 		_ = json.NewEncoder(w).Encode(map[string]string{"boot_id": "b1"})
 	case r.URL.Path == "/api/relay/hello":
-		_ = json.NewEncoder(w).Encode(team.RelayHelloResponse{OK: true, Role: "none", SelfRelay: "on", Threshold: 70, MinGrowth: 20000})
+		_ = json.NewEncoder(w).Encode(team.RelayHelloResponse{OK: true, Role: "none", SelfRelay: "on"})
 	case r.URL.Path == "/api/relay/begin":
 		if f.beginStatus == 0 {
 			f.beginStatus = http.StatusCreated
