@@ -179,16 +179,8 @@ describe('the sidebar toggle', () => {
   const toggle = () => screen.queryByTestId('sidebar-toggle')
   beforeEach(() => { useLayoutStore.setState({ sessionSidebarHidden: false }); vi.mocked(useSidebarTabIds).mockReturnValue(['prompts']) })
 
-  it('is drawn only when asked for (the terminal row does not ask)', () => {
-    render(<SessionStatusRow sessionCode={CODE} ctx={ctx()} />)
-    expect(toggle()).toBeNull()
-    cleanup()
-    render(<SessionStatusRow sessionCode={CODE} ctx={ctx()} sidebarToggle />)
-    expect(toggle()).not.toBeNull()
-  })
-
   it('flips the store value and aria-pressed follows (pressed = the sidebar is shown)', () => {
-    render(<SessionStatusRow sessionCode={CODE} ctx={ctx()} sidebarToggle />)
+    render(<SessionStatusRow sessionCode={CODE} ctx={ctx()} />)
     expect(toggle()!.getAttribute('aria-pressed')).toBe('true')
     act(() => { toggle()!.click() })
     expect(useLayoutStore.getState().sessionSidebarHidden).toBe(true)
@@ -197,7 +189,7 @@ describe('the sidebar toggle', () => {
 
   it('is not drawn when the host offers no sidebar tab', () => {
     vi.mocked(useSidebarTabIds).mockReturnValue([])
-    render(<SessionStatusRow sessionCode={CODE} ctx={ctx()} sidebarToggle />)
+    render(<SessionStatusRow sessionCode={CODE} ctx={ctx()} />)
     expect(toggle()).toBeNull()
   })
 })

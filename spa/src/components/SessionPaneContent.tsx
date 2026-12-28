@@ -33,7 +33,7 @@ import { QuickReplies } from './deck/QuickReplies'
 import { SessionInput } from './deck/SessionInput'
 import { SessionStatusRow } from './deck/SessionStatusRow'
 import { SessionPanelSplit } from './deck/SessionPanelSplit'
-import { conversationBinding, usePanel } from '../lib/conversations/panel-memory'
+import { conversationBinding, useCloseStaleFilesPanel, usePanel } from '../lib/conversations/panel-memory'
 import type { DeckFooterContext } from './deck/footer-context'
 import { retireStaleSessions } from '../lib/conversations/pane-release'
 import { findPane } from '../lib/pane-tree'
@@ -161,6 +161,7 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
   const showTerminal = view === 'terminal'
   const terminalBinding = conversationBinding(hostId, readSession)
   const panelOpen = usePanel(pane.id, terminalBinding) !== undefined && showTerminal
+  useCloseStaleFilesPanel(pane.id, terminalBinding, hostId, sessionCode)
   const rootRef = useRef<HTMLDivElement>(null)
   const wasOpen = useRef(false)
   const [refocus, setRefocus] = useState(0)
@@ -178,7 +179,7 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
       <QuestionDock ctx={ctx} />
       <QuickReplies paneKey={ctx.paneKey} hostId={ctx.hostId} sessionId={ctx.sessionId} capabilities={ctx.capabilities} asking={ctx.asking} />
       <SessionInput {...ctx} onSwitchToTerminal={switchToTerminal} sessionCode={sessionCode} pendingInStream />
-      <SessionStatusRow sessionCode={sessionCode} cwd={content.kind === 'tmux-session' ? content.rebuild?.cwd : undefined} ctx={ctx} sidebarToggle />
+      <SessionStatusRow sessionCode={sessionCode} cwd={content.kind === 'tmux-session' ? content.rebuild?.cwd : undefined} ctx={ctx} />
     </div>
   )
 
@@ -228,11 +229,6 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
               connectingMessage={attachStalled ? t('session.attach_stalled') : undefined}
             />
           </div>
-          <SessionStatusRow
-            sessionCode={sessionCode}
-            cwd={content.rebuild?.cwd}
-            ctx={{ paneKey: pane.id, hostId, sessionId: readSession, usage: readyDoc?.header?.usage }}
-          />
         </SessionPanelSplit>
       </div>
       {showLaunchView && (
