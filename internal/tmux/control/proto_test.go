@@ -1,6 +1,7 @@
 package control
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 )
@@ -135,5 +136,20 @@ func TestBuildLineAllowed(t *testing.T) {
 	got, err := buildLine([]string{"-u", "list-sessions"})
 	if err != nil || got != "'list-sessions'" {
 		t.Errorf("-u strip: %q %v", got, err)
+	}
+}
+
+func TestRefreshClientNotOnReadAllowlist(t *testing.T) {
+	if _, err := buildLine([]string{"refresh-client", "-C", "10x10"}); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("buildLine refresh-client = %v, want ErrNotAllowed", err)
+	}
+	line, err := buildSubscribe("topo", "#{x}")
+	if err != nil || line != `'refresh-client' '-B' 'topo::#{x}'` {
+		t.Fatalf("buildSubscribe = %q, %v", line, err)
+	}
+	for _, bad := range [][2]string{{"a:b", "x"}, {"", "x"}, {"a", "x\ny"}} {
+		if _, err := buildSubscribe(bad[0], bad[1]); err == nil {
+			t.Fatalf("buildSubscribe(%q) accepted", bad)
+		}
 	}
 }
