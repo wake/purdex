@@ -12,16 +12,18 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/wake/purdex/internal/tmux/control"
 )
 
 func detailLine(f ...string) string { return strings.Join(f, detailSep) }
 
 func goodDetailLine(id string) string {
-	return detailLine(id, "1792321847", "78306:1792321847", "@1", "%1", "work", "Mini-Lab.local", "zsh", "vim", "/Users/wake/x y")
+	return detailLine(id, "1792321847", "78306:1792321847", "@1", "%1", "work", "Mini-Lab.local", "zsh", "vim", "0", "/Users/wake/x y")
 }
 
 func TestParseSessionDetails_Good(t *testing.T) {
-	out := goodDetailLine("$0") + "\n" + detailLine("$1", "5", "78306:1792321847", "@2", "%7", "other", "a\tb", "win", "node", "/p/with\ttab") + "\n"
+	out := goodDetailLine("$0") + "\n" + detailLine("$1", "5", "78306:1792321847", "@2", "%7", "other", "a\tb", "win", "node", "0", "/p/with\ttab") + "\n"
 	got, ok := parseSessionDetails(out)
 	require.True(t, ok)
 	require.Len(t, got, 2)
@@ -47,12 +49,12 @@ func TestParseSessionDetails_Untrusted(t *testing.T) {
 		"a locale that turned the separators into underscores": strings.ReplaceAll(good, detailSep, "_"),
 		"too few fields":                       detailLine("$0", "1", "1:1", "@1", "%1", "work"),
 		"one field short (no path)":            detailLine("$0", "1", "1:1", "@1", "%1", "work", "t", "zsh", "vim"),
-		"a free-text field held the separator": detailLine("$0", "1", "1:1", "@1", "%1", "work", "x"+detailSep+"y", "zsh", "vim", "/p"),
-		"the id is not an id":                  detailLine("x0", "1", "1:1", "@1", "%1", "work", "t", "zsh", "vim", "/p"),
-		"the instance is not an instance":      detailLine("$0", "1", "oops", "@1", "%1", "work", "t", "zsh", "vim", "/p"),
-		"the window id is not an id":           detailLine("$0", "1", "1:1", "w1", "%1", "work", "t", "zsh", "vim", "/p"),
-		"the pane id is not an id":             detailLine("$0", "1", "1:1", "@1", "p1", "work", "t", "zsh", "vim", "/p"),
-		"a title with a newline":               detailLine("$0", "1", "1:1", "@1", "%1", "work", "t\nu", "zsh", "vim", "/p"),
+		"a free-text field held the separator": detailLine("$0", "1", "1:1", "@1", "%1", "work", "x"+detailSep+"y", "zsh", "vim", "0", "/p"),
+		"the id is not an id":                  detailLine("x0", "1", "1:1", "@1", "%1", "work", "t", "zsh", "vim", "0", "/p"),
+		"the instance is not an instance":      detailLine("$0", "1", "oops", "@1", "%1", "work", "t", "zsh", "vim", "0", "/p"),
+		"the window id is not an id":           detailLine("$0", "1", "1:1", "w1", "%1", "work", "t", "zsh", "vim", "0", "/p"),
+		"the pane id is not an id":             detailLine("$0", "1", "1:1", "@1", "p1", "work", "t", "zsh", "vim", "0", "/p"),
+		"a title with a newline":               detailLine("$0", "1", "1:1", "@1", "%1", "work", "t\nu", "zsh", "vim", "0", "/p"),
 		"one good line and one bad":            good + "\n" + "garbage",
 		"the same session twice":               good + "\n" + good,
 	} {
@@ -170,4 +172,78 @@ func TestListSessionsDetailed_NoServer(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Empty(t, details)
+}
+
+func TestParseSessionDetails_ControlFlag(t *testing.T) {
+	name := control.DedicatedSession()
+	line := func(id, sess, flag string) string {
+		return detailLine(id, "1", "1:1", "@1", "%1", sess, "t", "w", "c", flag, "/p")
+	}
+	got, ok := parseSessionDetails(line("$0", name, "1") + "\n" + line("$1", "other", "1") + "\n" + line("$2", name, "0") + "\n")
+	require.True(t, ok)
+	require.Len(t, got, 3)
+	assert.True(t, got[0].Control)
+	assert.False(t, got[1].Control, "flag set but the name differs")
+	assert.False(t, got[2].Control)
+	assert.Equal(t, "/p", got[0].Cwd)
+	for _, flag := range []string{"", "2", "#{==:#{@pdx-owner},purdex}"} {
+		got, ok := parseSessionDetails(line("$0", name, flag))
+		assert.False(t, ok, flag)
+		assert.Nil(t, got, flag)
+	}
+}
+
+func TestParseSessionDetails_PathWithTabKeepsFlag(t *testing.T) {
+	got, ok := parseSessionDetails(detailLine("$0", "1", "1:1", "@1", "%1", control.DedicatedSession(), "t", "w", "c", "1", "/a\tb"))
+	require.True(t, ok)
+	assert.True(t, got[0].Control)
+	assert.Equal(t, "/a\tb", got[0].Cwd)
+}
+
+// Real tmux: the conditional prints 0/1, and only a marked session of the dedicated name is Control, through both list methods.
+func TestControlFlag_RealTmux(t *testing.T) {
+	tm := privateTmux(t)
+	ctx := context.Background()
+	name := control.DedicatedSession()
+	tm("new-session", "-d", "-s", name, "--", "sh", "-c", "exec sleep 600") // same name, no marker
+	tm("new-session", "-d", "-s", "marked-other", "--", "sh", "-c", "exec sleep 600")
+	tm("set-option", "-t", "=marked-other:", "@pdx-owner", "purdex")
+	r := NewRealExecutor()
+	check := func(want map[string]bool) {
+		t.Helper()
+		plain, err := r.ListSessions(ctx)
+		require.NoError(t, err)
+		details, ok, err := r.ListSessionsDetailed(ctx)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Len(t, plain, len(want))
+		require.Len(t, details, len(want))
+		for i := range plain {
+			assert.Equal(t, want[plain[i].Name], plain[i].Control, "ListSessions %s", plain[i].Name)
+			assert.Equal(t, want[details[i].Name], details[i].Control, "ListSessionsDetailed %s", details[i].Name)
+		}
+	}
+	check(map[string]bool{name: false, "marked-other": false})
+	tm("set-option", "-t", "="+name+":", "@pdx-owner", "purdex")
+	check(map[string]bool{name: true, "marked-other": false})
+	assert.Equal(t, "1", tm("display-message", "-p", "-t", "="+name+":", control.OwnerFlagFormat))
+}
+
+// Over a Ready connection the dedicated session carries the marker and is Control, whichever way the list is read.
+func TestControlFlag_OverConnection(t *testing.T) {
+	rig := newControlRig(t)
+	ctx := context.Background()
+	for label, ex := range map[string]*RealExecutor{"fork": rig.plain, "control": rig.ctl} {
+		plain, err := ex.ListSessions(ctx)
+		require.NoError(t, err, label)
+		details, ok, err := ex.ListSessionsDetailed(ctx)
+		require.NoError(t, err, label)
+		require.True(t, ok, label)
+		for _, s := range plain {
+			assert.Equal(t, s.Name == control.DedicatedSession(), s.Control, "%s ListSessions %s", label, s.Name)
+		}
+		for _, d := range details {
+			assert.Equal(t, d.Name == control.DedicatedSession(), d.Control, "%s detailed %s", label, d.Name)
+		}
+	}
 }

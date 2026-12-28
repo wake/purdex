@@ -24,6 +24,7 @@ type TmuxSession struct {
 	Name    string
 	Created int64 // #{session_created}, unix seconds; 0 = unknown
 	Cwd     string
+	Control bool // the daemon's dedicated control session (marker set and name equal); a display hint only, see control.OwnerFlagFormat
 }
 
 // PaneLocation is one pane as ListAllPanes reports it, every value as tmux
@@ -361,7 +362,7 @@ func readCtxErr(ctx context.Context, op string, err error) error {
 }
 
 func (r *RealExecutor) ListSessions(ctx context.Context) ([]TmuxSession, error) {
-	out, err := r.read(ctx, "tmux.read.ListSessions", "list-sessions", "-F", "#{session_id}\t#{session_name}\t#{session_created}\t#{session_path}")
+	out, err := r.read(ctx, "tmux.read.ListSessions", "list-sessions", "-F", "#{session_id}\t#{session_name}\t#{session_created}\t"+control.OwnerFlagFormat+"\t#{session_path}")
 	if err != nil {
 		if cerr := readCtxErr(ctx, "tmux list-sessions", err); cerr != nil {
 			return nil, cerr
@@ -378,9 +379,10 @@ func (r *RealExecutor) ListSessions(ctx context.Context) ([]TmuxSession, error) 
 }
 
 // parseListSessionsOutput parses the TAB-separated
-// "#{session_id}\t#{session_name}\t#{session_created}\t#{session_path}" lines from list-sessions.
+// "#{session_id}\t#{session_name}\t#{session_created}\t<owner flag>\t#{session_path}" lines from list-sessions.
+// The flag is never a reason to drop a line: anything but "1" is Control=false (an old tmux may not know the conditional).
 //
-// A line with fewer than 4 fields is malformed and skipped — never filled
+// A line with fewer than 5 fields is malformed and skipped — never filled
 // with empty Name/Cwd — so a bad line cannot take down the sessions API nor
 // hand a bogus ID to orphan cleanup. The usual cause is a non-UTF-8 client
 // locale, under which tmux sanitises the TAB separators to "_". Malformed
@@ -393,14 +395,14 @@ func parseListSessionsOutput(out string) []TmuxSession {
 		if line == "" {
 			continue
 		}
-		// SplitN(…, 4) on purpose: session_id, session_name and
+		// SplitN(…, 5) on purpose: session_id, session_name and
 		// session_created can never contain a TAB (tmux's session_check_name
 		// vis-encodes it), but session_path is a raw filesystem path and may
 		// — so the last field must absorb the rest of the line; that is also
 		// why the path comes last. Do not "fix" this into
 		// Split + len != 3.
-		parts := strings.SplitN(line, "\t", 4)
-		if len(parts) < 4 {
+		parts := strings.SplitN(line, "\t", 5)
+		if len(parts) < 5 {
 			if malformed == 0 {
 				firstBad = line
 			}
@@ -408,10 +410,10 @@ func parseListSessionsOutput(out string) []TmuxSession {
 			continue
 		}
 		created, _ := strconv.ParseInt(parts[2], 10, 64) // unreadable = 0 = unknown
-		sessions = append(sessions, TmuxSession{ID: parts[0], Name: parts[1], Created: created, Cwd: parts[3]})
+		sessions = append(sessions, TmuxSession{ID: parts[0], Name: parts[1], Created: created, Cwd: parts[4], Control: parts[3] == "1" && parts[1] == control.DedicatedSession()})
 	}
 	if malformed > 0 {
-		log.Printf("tmux list-sessions: %d malformed line(s), e.g. %q (expected 4 tab-separated fields; is a UTF-8 locale exported?)", malformed, firstBad)
+		log.Printf("tmux list-sessions: %d malformed line(s), e.g. %q (expected 5 tab-separated fields; is a UTF-8 locale exported?)", malformed, firstBad)
 	}
 	return sessions
 }

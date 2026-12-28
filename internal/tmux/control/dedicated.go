@@ -40,6 +40,11 @@ const (
 	ownerValue  = "purdex"
 )
 
+// OwnerFlagFormat is a tmux format that prints 1 when the session carries the owner marker, else 0. List readers ask for it so the
+// App can hide the control session. `#{@...}` also resolves a same-named pane or window option, so the flag is only a display hint
+// (together with the name check): the daemon never attaches, sets options or closes sessions because of it; attach decisions use show-options.
+const OwnerFlagFormat = "#{==:#{" + ownerOption + "}," + ownerValue + "}"
+
 type dedState int
 
 const (

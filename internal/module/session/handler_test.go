@@ -153,6 +153,23 @@ func TestGetSessionByCode(t *testing.T) {
 	assert.Equal(t, code, info.Code)
 }
 
+// The by-code read carries the control flag too, so it never disagrees with the list.
+func TestGetSessionByCodeCarriesControl(t *testing.T) {
+	mod, _, fake := newTestModule(t)
+	fake.AddSession("pdx-control", "/")
+	fake.AddSession("work", "/w")
+	fake.SetSessionControl("pdx-control", true)
+
+	sessions, err := mod.ListSessions()
+	require.NoError(t, err)
+	for _, s := range sessions {
+		info, err := mod.GetSession(s.Code)
+		require.NoError(t, err)
+		require.NotNil(t, info)
+		assert.Equal(t, s.Name == "pdx-control", info.Control, s.Name)
+	}
+}
+
 func TestGetSessionNotFound(t *testing.T) {
 	mod, _, _ := newTestModule(t)
 
@@ -1523,4 +1540,20 @@ func TestFreshList_ReadYourWrites(t *testing.T) {
 		h.delete("doomed")
 		assert.Equal(t, []string{"alpha"}, h.freshNames())
 	})
+}
+
+// Only the control row carries "control":true; every other row has no control key at all.
+func TestHandlerListSessions_ControlFlagJSON(t *testing.T) {
+	mod, _, fake := newTestModule(t)
+	mux := http.NewServeMux()
+	mod.RegisterRoutes(mux)
+	fake.AddSession("alpha", "/tmp/alpha")
+	fake.AddSession("pdx-control", "/tmp")
+	fake.SetSessionControl("pdx-control", true)
+
+	var raw []map[string]any
+	require.NoError(t, json.Unmarshal(getList(t, mux, "/api/sessions").Body.Bytes(), &raw))
+	require.Len(t, raw, 2)
+	assert.NotContains(t, raw[0], "control")
+	assert.Equal(t, true, raw[1]["control"])
 }
