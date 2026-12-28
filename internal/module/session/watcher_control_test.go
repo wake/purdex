@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -276,7 +277,7 @@ func TestControl_RealTmuxChangesBroadcast(t *testing.T) {
 	t.Setenv("TMUX_TMPDIR", dir)
 	t.Setenv("TMUX", "")
 	t.Cleanup(func() { _ = exec.Command(bin, "kill-server").Run(); os.RemoveAll(dir) })
-	require.NoError(t, exec.Command(bin, "new-session", "-d", "-s", "base", "-c", dir, "sh").Run())
+	require.NoError(t, exec.Command(bin, "new-session", "-d", "-s", "base", "-c", dir, "--", "sh", "-c", "exec sleep 300").Run())
 
 	conn := control.New(control.Options{})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -300,13 +301,21 @@ func TestControl_RealTmuxChangesBroadcast(t *testing.T) {
 	drainSessionFrames(t, sub)
 
 	// The user's tmux.conf (base-index and the like) applies here too: address the pane by id, never by index.
-	out, err := exec.Command(bin, "display", "-p", "-t", "=base", "#{pane_id}").Output()
-	require.NoError(t, err)
+	var stderr bytes.Buffer
+	q := exec.Command(bin, "list-panes", "-s", "-t", "base", "-F", "#{pane_id}")
+	q.Stderr = &stderr
+	out, err := q.Output()
 	pane := strings.TrimSpace(string(out))
+	if err != nil || pane == "" {
+		dump, _ := exec.Command(bin, "list-panes", "-a").CombinedOutput()
+		sess, _ := exec.Command(bin, "list-sessions").CombinedOutput()
+		t.Fatalf("no pane id for base: err=%v stderr=%q sessions=%q panes=%q", err, stderr.String(), sess, dump)
+	}
 	for _, args := range [][]string{
 		{"split-window", "-d", "-t", pane},
 		{"rename-window", "-t", pane, "renamed"},
-		{"send-keys", "-t", pane, "exec sleep 30", "Enter"},
+		// sleep -> cat: the foreground command changes without a shell involved.
+		{"respawn-pane", "-k", "-t", pane, "--", "sh", "-c", "exec cat"},
 	} {
 		expireDebounce(mod)
 		require.NoError(t, exec.Command(bin, args...).Run(), args)
