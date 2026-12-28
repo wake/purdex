@@ -128,14 +128,18 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
   const headerQueued = shownHeaderQueue(queued, status)
   const queuedSig = queuedSignature(headerQueued)
   useEffect(() => { follow() }, [follow, entries, liveOn, pending, queuedSig])
-  // A press while detached asks for the live window first; the end is only there once it has landed.
-  const wantBottom = useRef(false)
+  // The intent to reach the end lives only until the returnToLive call it was made for is over: a window that lands earlier, or a failed call, leaves nothing armed.
+  const armed = useRef(false)
+  const [landed, setLanded] = useState(0)
   const { toBottom: scrollToBottom } = scroll
   useEffect(() => {
-    if (wantBottom.current && !detached) { wantBottom.current = false; scrollToBottom() }
-  }, [detached, generation, scrollToBottom])
+    if (!armed.current) return
+    armed.current = false
+    if (!detached) scrollToBottom()
+  }, [landed, detached, scrollToBottom])
   const toBottom = useCallback(() => {
-    if (detached) { wantBottom.current = true; void onReturnToLive?.() } else scrollToBottom()
+    if (!detached) { scrollToBottom(); return }
+    void onReturnToLive?.().then(() => { armed.current = true; setLanded((n) => n + 1) })
   }, [detached, onReturnToLive, scrollToBottom])
   const [boxEl, setBoxEl] = useState<HTMLDivElement | null>(null)
   const setBox = useCallback((node: HTMLDivElement | null) => { setBoxEl(node); attach(node) }, [attach])

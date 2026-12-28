@@ -202,23 +202,61 @@ describe('DeckView', () => {
       expect(screen.queryByTestId('deck-to-bottom')).toBeNull()
     })
 
-    it('stays while detached, even at the bottom: a press returns to live first, then goes to the end once the live window is in', () => {
-      const returnToLive = vi.fn(async () => {})
+    // returnToLive as a promise the test settles itself.
+    const deferred = () => {
+      let resolve!: () => void
+      const promise = new Promise<void>((r) => { resolve = r })
+      return { promise, resolve }
+    }
+    const detachedSetup = () => {
+      const d = deferred()
+      const returnToLive = vi.fn(() => d.promise)
       useConversationStore.setState({ returnToLive })
-      const { rerender } = render(<DeckView {...props} entry={one({ detached: true })} />)
-      const box = screen.getByTestId('deck-scroll')
-      const g = geometry(box)
+      const view = render(<DeckView {...props} entry={one({ detached: true })} />)
+      const g = geometry(screen.getByTestId('deck-scroll'))
       expect(screen.getByTestId('deck-to-bottom')).toBeInTheDocument() // detached: shown even at the bottom
       act(() => g.at(300))
       fireEvent.click(screen.getByTestId('deck-to-bottom'))
+      const show = (over: object) => view.rerender(<DeckView {...props} entry={one(over)} />)
+      return { d, returnToLive, g, show }
+    }
+
+    it('a press while detached asks for live and does not scroll before the call is over', () => {
+      const { returnToLive, g } = detachedSetup()
       expect(returnToLive).toHaveBeenCalledWith('h', 's')
       expect(g.scrollTo).not.toHaveBeenCalled()
-      // another detached window lands first (a generation bump): still not the end
-      rerender(<DeckView {...props} entry={one({ detached: true, generation: 1 })} />)
+    })
+
+    it('a live window that lands before the call is over does not take the reader to the end, nor does another detached one', () => {
+      const { g, show } = detachedSetup()
+      act(() => show({ detached: true, generation: 1 }))
       expect(g.scrollTo).not.toHaveBeenCalled()
-      rerender(<DeckView {...props} entry={one({ detached: false, generation: 2 })} />)
-      expect(g.scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 2000 }))
+      act(() => show({ detached: false, generation: 2 }))
+      expect(g.scrollTo).not.toHaveBeenCalled()
+    })
+
+    it('when the call ends with the live window in, it goes to the end once', async () => {
+      const { d, g, show } = detachedSetup()
+      act(() => show({ detached: false, generation: 1 }))
+      await act(async () => { d.resolve() })
+      expect(g.scrollTo.mock.calls.filter(([o]) => (o as ScrollToOptions).top === 2000)).toHaveLength(1)
       expect(screen.queryByTestId('deck-to-bottom')).toBeNull()
+    })
+
+    it('when the call ends and the document is still detached (it failed), the intent is void: a live window later does not take the reader to the end', async () => {
+      const { d, g, show } = detachedSetup()
+      await act(async () => { d.resolve() })
+      expect(g.scrollTo).not.toHaveBeenCalled()
+      act(() => show({ detached: false, generation: 3 }))
+      expect(g.scrollTo).not.toHaveBeenCalled()
+    })
+
+    it('when not detached, a press goes to the end at once', () => {
+      render(<DeckView {...props} entry={one()} />)
+      const g = geometry(screen.getByTestId('deck-scroll'))
+      act(() => g.at(300))
+      fireEvent.click(screen.getByTestId('deck-to-bottom'))
+      expect(g.scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 2000 }))
     })
 
     it('is not drawn for an empty conversation', () => {

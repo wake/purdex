@@ -136,14 +136,18 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
   const headerQueued = shownHeaderQueue(doc.header?.queued, doc.header?.status)
   const queuedSig = queuedSignature(headerQueued)
   useEffect(() => { if (!empty) follow() }, [follow, doc.turns, empty, liveOn, pending, queuedSig])
-  // A press while detached asks for the live window first; the end is only there once it has landed.
-  const wantBottom = useRef(false)
+  // The intent to reach the end lives only until the returnToLive call it was made for is over: a window that lands earlier, or a failed call, leaves nothing armed.
+  const armed = useRef(false)
+  const [landed, setLanded] = useState(0)
   const { toBottom: scrollToBottom } = scroll
   useEffect(() => {
-    if (wantBottom.current && !doc.detached) { wantBottom.current = false; scrollToBottom() }
-  }, [doc.detached, doc.generation, scrollToBottom])
+    if (!armed.current) return
+    armed.current = false
+    if (!doc.detached) scrollToBottom()
+  }, [landed, doc.detached, scrollToBottom])
   const toBottom = useCallback(() => {
-    if (doc.detached) { wantBottom.current = true; void useConversationStore.getState().returnToLive(hostId, sessionId) } else scrollToBottom()
+    if (!doc.detached) { scrollToBottom(); return }
+    void useConversationStore.getState().returnToLive(hostId, sessionId).then(() => { armed.current = true; setLanded((n) => n + 1) })
   }, [doc.detached, hostId, sessionId, scrollToBottom])
 
   // Older pages (see useOlderTurns): asked for at the top, again when a page landed and the reader is still there, with a back-off

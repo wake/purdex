@@ -544,19 +544,55 @@ describe('jump to latest button', () => {
     expect(screen.queryByTestId('chat-to-bottom')).toBeNull()
   })
 
-  it('stays while detached, even at the bottom: a press returns to live first, then goes to the end once the live window is in', () => {
-    const onReturnToLive = vi.fn(async () => {})
-    const { rerender } = mount({ detached: true, onReturnToLive, generation: 0 })
+  // returnToLive as a promise the test settles itself.
+  const detachedSetup = () => {
+    let resolve!: () => void
+    const promise = new Promise<void>((r) => { resolve = r })
+    const onReturnToLive = vi.fn(() => promise)
+    const view = mount({ detached: true, onReturnToLive, generation: 0 })
     const g = geometry(screen.getByTestId('chat-scroll'))
     expect(screen.getByTestId('chat-to-bottom')).toBeInTheDocument() // detached: shown even at the bottom
     act(() => g.at(300))
     fireEvent.click(screen.getByTestId('chat-to-bottom'))
+    const show = (over: Partial<ChatViewProps>) => view.rerender(<ChatView {...props({ onReturnToLive, ...over })} />)
+    return { resolve, onReturnToLive, g, show }
+  }
+
+  it('a press while detached asks for live and does not scroll before the call is over', () => {
+    const { onReturnToLive, g } = detachedSetup()
     expect(onReturnToLive).toHaveBeenCalledTimes(1)
     expect(g.scrollTo).not.toHaveBeenCalled()
-    rerender(<ChatView {...props({ detached: true, onReturnToLive, generation: 1 })} />)
+  })
+
+  it('a live window that lands before the call is over does not take the reader to the end, nor does another detached one', () => {
+    const { g, show } = detachedSetup()
+    act(() => show({ detached: true, generation: 1 }))
     expect(g.scrollTo).not.toHaveBeenCalled()
-    rerender(<ChatView {...props({ detached: false, onReturnToLive, generation: 2 })} />)
-    expect(g.scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 2000 }))
+    act(() => show({ detached: false, generation: 2 }))
+    expect(g.scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('when the call ends with the live window in, it goes to the end once', async () => {
+    const { resolve, g, show } = detachedSetup()
+    act(() => show({ detached: false, generation: 1 }))
+    await act(async () => { resolve() })
+    expect(g.scrollTo.mock.calls.filter(([o]) => (o as ScrollToOptions).top === 2000)).toHaveLength(1)
     expect(screen.queryByTestId('chat-to-bottom')).toBeNull()
+  })
+
+  it('when the call ends and the document is still detached (it failed), the intent is void: a live window later does not take the reader to the end', async () => {
+    const { resolve, g, show } = detachedSetup()
+    await act(async () => { resolve() })
+    expect(g.scrollTo).not.toHaveBeenCalled()
+    act(() => show({ detached: false, generation: 3 }))
+    expect(g.scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('when not detached, a press goes to the end at once', () => {
+    mount()
+    const g = geometry(screen.getByTestId('chat-scroll'))
+    act(() => g.at(300))
+    fireEvent.click(screen.getByTestId('chat-to-bottom'))
+    expect(g.scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 2000 }))
   })
 })
