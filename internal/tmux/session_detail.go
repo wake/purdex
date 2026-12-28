@@ -107,3 +107,6 @@ func truncate(s string, n int) string {
 	}
 	return s[:n] + "…"
 }
+
+// DetailFormat is detailFormat for the session watcher's topology-subscription coverage test.
+const DetailFormat = detailFormat
