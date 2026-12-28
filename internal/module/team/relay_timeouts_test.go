@@ -90,8 +90,7 @@ func TestSweep_StallConsultsTheFrameBeforeFailing(t *testing.T) {
 
 func TestSweep_SelfOpStalledFailsHandoffIncomplete(t *testing.T) {
 	f := newFixture(t)
-	out := f.begin("sid-1")
-	f.decide(out.RequestID, "approve")
+	out := f.personOpened("sid-1")
 	f.setFrames(frameOf("sid-1", "%1", true))
 	f.clock.Add(15 * minute)
 	f.sweepTimeouts()

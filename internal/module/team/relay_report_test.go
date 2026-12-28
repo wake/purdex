@@ -43,8 +43,7 @@ func decodeRelayOp(t *testing.T, body []byte) team.RelayOp {
 // and relays_active in inflight.
 func TestRelayReport_ForwardPathLineageAndTitle(t *testing.T) {
 	f := newFixture(t)
-	out := f.begin("sid-1")
-	f.decide(out.RequestID, "approve")
+	out := f.personOpened("sid-1")
 	id := out.Op.ID
 	inflight := func() team.InflightResponse {
 		t.Helper()
@@ -119,8 +118,7 @@ func TestRelayReport_ForwardPathLineageAndTitle(t *testing.T) {
 // ErrBadRelayReport to 500 → red.
 func TestRelayReport_CorruptLineageIs400NotStorageError(t *testing.T) {
 	f := newFixture(t)
-	out := f.begin("sid-1")
-	f.decide(out.RequestID, "approve")
+	out := f.personOpened("sid-1")
 	code, _, ae := f.report(out.Op.ID, team.RelayReportRequest{State: team.RelayCleared, NewSessionID: "sid-1"})
 	if code != http.StatusBadRequest || ae.Error != team.ErrBadRequest || !strings.Contains(ae.Detail, "new session equals the old one") {
 		t.Fatalf("cleared into itself: %d %+v, want 400 bad_request with the store's reason", code, ae)
@@ -137,8 +135,7 @@ func TestRelayReport_CorruptLineageIs400NotStorageError(t *testing.T) {
 	if code, _, _ := f.report(out.Op.ID, team.RelayReportRequest{State: team.RelayCleared, NewSessionID: "sid-1c"}); code != http.StatusOK {
 		t.Fatalf("cleared #1: %d", code)
 	}
-	o2 := f.begin("sid-1b") // another live session of pid 10
-	f.decide(o2.RequestID, "approve")
+	o2 := f.personOpened("sid-1b") // another live session of pid 10
 	code, _, ae = f.report(o2.Op.ID, team.RelayReportRequest{State: team.RelayCleared, NewSessionID: "sid-1c"})
 	if code != http.StatusBadRequest || ae.Error != team.ErrBadRequest || !strings.Contains(ae.Detail, "already heads the lineage") {
 		t.Fatalf("cleared into a taken head: %d %+v", code, ae)
@@ -156,8 +153,7 @@ func TestRelayReport_ClearedIntoALiveRoleIs500(t *testing.T) {
 	seedTeam(t, f.m.store, uid(8), "sid-1", f.clock.Load()) // sid-1 leads uid(8)
 	seedTeam(t, f.m.store, uid(9), "sid-2", f.clock.Load())
 	seedMember(t, f.m.store, "op-9", uid(9), "sid-1b", f.clock.Load()) // sid-1b: a live member
-	out := f.begin("sid-1")
-	f.decide(out.RequestID, "approve")
+	out := f.personOpened("sid-1")
 	for _, st := range []team.RelayState{team.RelayWriting, team.RelayWritten} {
 		if code, _, ae := f.report(out.Op.ID, team.RelayReportRequest{State: st}); code != http.StatusOK {
 			t.Fatalf("report %s: %d %+v", st, code, ae)
@@ -324,8 +320,7 @@ func TestRelayReport_ClearedAcrossRestartIsIdempotentEndToEnd(t *testing.T) {
 
 	f := newFixture(t)
 	f.m.titles = labels // the real mover for this test, over the fake-titles default
-	out := f.begin("sid-1")
-	f.decide(out.RequestID, "approve")
+	out := f.personOpened("sid-1")
 	id := out.Op.ID
 	for _, st := range []team.RelayState{team.RelayWriting, team.RelayWritten} {
 		f.report(id, team.RelayReportRequest{State: st})
@@ -404,9 +399,8 @@ func TestRelayReport_ClaimedIsNotReportable(t *testing.T) {
 // know yet (the normal case at SessionStart) is still accepted.
 func TestRelayReport_ClearedRefusesAnotherLiveConversation(t *testing.T) {
 	f := newFixture(t)
-	out := f.begin("sid-1") // origin pid 10
-	f.decide(out.RequestID, "approve")
-	f.titles.has["sid-2"] = true // sid-2 is live under pid 20 and has a title
+	out := f.personOpened("sid-1") // origin pid 10
+	f.titles.has["sid-2"] = true   // sid-2 is live under pid 20 and has a title
 	code, _, ae := f.report(out.Op.ID, team.RelayReportRequest{State: team.RelayCleared, NewSessionID: "sid-2"})
 	if code != http.StatusBadRequest || ae.Error != team.ErrBadRequest || !strings.Contains(ae.Detail, "another process") {
 		t.Fatalf("cleared into another live conversation: %d %+v", code, ae)
