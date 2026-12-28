@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -179,8 +181,14 @@ func TestResolveTmuxSessionHonorsTestEnvOverride(t *testing.T) {
 
 func TestResolveTmuxSessionFallsBackWhenEnvEmpty(t *testing.T) {
 	t.Setenv("PDX_STATUSLINE_TEST_SESSION", "")
-	got := resolveProxyTmuxSession()
-	if got == "__pdx_test_deadbeef" {
-		t.Fatalf("override leaked into fallback path")
+	// A tmux of the test's own on PATH: the fallback asks it, not the host's server (#4249).
+	dir := t.TempDir()
+	script := "#!/bin/sh\n[ \"$*\" = 'display-message -p #{session_name}' ] && echo fallback-session\n"
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":/bin:/usr/bin")
+	if got := resolveProxyTmuxSession(); got != "fallback-session" {
+		t.Fatalf("want the session tmux reports, got %q", got)
 	}
 }
