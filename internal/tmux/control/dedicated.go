@@ -19,7 +19,7 @@ func DedicatedSession() string { return dedicatedSession }
 const dedicatedNote = "Purdex keeps its tmux control connection here; if you close this session the daemon recreates it. Switch away with Ctrl-b s (tmux choose-tree)."
 
 // noServerStderr is a copy of internal/tmux.IsNoServer's text rules (this package cannot import it).
-// shortcut: no os.Stat fallback for a localised ENOENT reason; a non-English tmux then just never connects, add it if seen.
+// shortcut: an unrecognised localised ENOENT is treated as an unknown error (no session is created, retried on the usual backoff), same outcome; only the log class differs.
 func noServerStderr(s string) bool {
 	if strings.Contains(s, "no server running") {
 		return true

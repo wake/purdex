@@ -120,6 +120,54 @@ func TestConnDetachReconnects(t *testing.T) {
 	}
 }
 
+// Guard 1 alone: the session the Conn creates carries its own session-level detach-on-destroy on.
+func TestConnDedicatedSessionHasOwnDetachOnDestroy(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock, "-s", "a")
+	tmuxOut(t, sock, "set", "-g", "detach-on-destroy", "off")
+	c, _ := startConn(t, sock)
+	waitReady(t, c, 2*time.Second)
+	if got := tmuxOut(t, sock, "show-options", "-t", "=pdx-control:", "-v", "detach-on-destroy"); got != "on" {
+		t.Fatalf("session-level detach-on-destroy = %q, want on", got)
+	}
+}
+
+// Guard 2 alone: pdx-control made elsewhere (no session-level option) under a global detach-on-destroy off. tmux then
+// moves the control client to a/b when pdx-control dies; the %session-changed check must drop it and reconnect.
+func TestConnSessionChangedGuardAlone(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock, "-s", "a", "tail", "-f", "/dev/null")
+	newSession(t, sock, "-s", "b", "tail", "-f", "/dev/null")
+	newSession(t, sock, "-s", "pdx-control", "tail", "-f", "/dev/null")
+	tmuxOut(t, sock, "set", "-g", "detach-on-destroy", "off")
+	c, _ := startConn(t, sock)
+	waitReady(t, c, 2*time.Second)
+	ctl := func() string {
+		for _, l := range strings.Split(tmuxOut(t, sock, "list-clients", "-F", "#{client_control_mode} #{client_session}"), "\n") {
+			if s, ok := strings.CutPrefix(l, "1 "); ok {
+				return s
+			}
+		}
+		return ""
+	}
+	old := tmuxOut(t, sock, "display-message", "-p", "-t", "=pdx-control:", "#{session_id}")
+	tmuxOut(t, sock, "kill-session", "-t", "=pdx-control")
+	end := time.Now().Add(2 * time.Second)
+	for {
+		if s := ctl(); s == "a" || s == "b" {
+			t.Fatalf("control client stayed on %q", s)
+		}
+		if c.State() == Ready && ctl() == "pdx-control" &&
+			tmuxOut(t, sock, "display-message", "-p", "-t", "=pdx-control:", "#{session_id}") != old {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatalf("not Ready on a new pdx-control within 2s (state %v, on %q)", c.State(), ctl())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // D-5: with the user's global detach-on-destroy off, killing pdx-control must not move the control client onto
 // a or b; it reconnects and is Ready again on a freshly created pdx-control within 2s.
 func TestConnDedicatedSessionKilledRecreates(t *testing.T) {
