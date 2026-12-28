@@ -326,6 +326,7 @@ func (c *Conn) connectOnce(ctx context.Context) (res connResult) {
 	}
 	var stderr limitedBuf
 	cmd.Stderr = &stderr
+	cmd.WaitDelay = time.Second // bounds the stderr copy if a stalled server holds it open
 	if err := cmd.Start(); err != nil {
 		return
 	}
@@ -350,6 +351,7 @@ func (c *Conn) connectOnce(ctx context.Context) (res connResult) {
 		} else {
 			cmd.Process.Kill()
 		}
+		stdout.Close() // a stalled server keeps the pipe's write end open, so EOF never comes
 		<-readerDone
 		cmd.Wait()
 		s.close(io.EOF)

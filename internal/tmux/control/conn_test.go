@@ -488,8 +488,7 @@ func TestNotificationFanOutIsolatesSlowSubscriber(t *testing.T) {
 	c.emit(Notification{Name: "sessions-changed"}) // must not panic on the closed channel
 }
 
-// Cancelling Start's ctx while subscriptions are being sent must not wait out Timeout: the child is shut down at
-// once. (A stalled server keeps the pipes open, so the observable is the client process dying, not Run's ErrClosed.)
+// Cancelling Start's ctx while subscriptions are being sent must not wait out Timeout, nor wait on a stalled server.
 func TestConnCancelDuringSubscribeSend(t *testing.T) {
 	sock := newSock(t)
 	newSession(t, sock)
@@ -500,25 +499,58 @@ func TestConnCancelDuringSubscribeSend(t *testing.T) {
 	t.Cleanup(func() { syscall.Kill(spid, syscall.SIGCONT) }) // runs before newSock's kill-server
 	c := New(Options{Socket: sock, Timeout: 10 * time.Second})
 	c.Subscribe("a", "#{session_name}")
-	clientPID := make(chan string, 1)
+	reached := make(chan struct{})
 	c.beforeSub = func() {
-		clientPID <- strings.TrimSpace(tmuxOut(t, sock, "list-clients", "-F", "#{client_pid}"))
 		syscall.Kill(spid, syscall.SIGSTOP) // this test's private server: the subscription goes unanswered
+		close(reached)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	c.Start(ctx)
-	var cpid string
 	select {
-	case cpid = <-clientPID:
+	case <-reached:
 	case <-time.After(3 * time.Second):
 		t.Fatal("never reached the subscription step")
 	}
 	time.Sleep(100 * time.Millisecond) // let the subscription write go out unanswered
 	cancel()
-	waitFor(t, 3*time.Second, "client process killed", func() bool {
-		out, _ := exec.Command("ps", "-o", "stat=", "-p", cpid).Output()
-		st := strings.TrimSpace(string(out))
-		return st == "" || strings.HasPrefix(st, "Z")
+	waitFor(t, 3*time.Second, "ErrClosed", func() bool {
+		_, err := c.Run(context.Background(), "display-message", "-p", "x")
+		return errors.Is(err, ErrClosed) && c.State() == Down
 	})
+}
+
+// A server that stops answering after Ready is declared wedged and the connection torn down, even though the
+// stalled server keeps the client's pipes open.
+func TestConnStalledServerGoesDown(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock)
+	c := New(Options{Socket: sock, Timeout: time.Second})
+	ctx, cancel := context.WithCancel(context.Background())
+	c.Start(ctx)
+	t.Cleanup(cancel)
+	waitReady(t, c, 2*time.Second)
+	ch, cancelN := c.Notifications()
+	defer cancelN()
+	spid, err := strconv.Atoi(tmuxOut(t, sock, "display-message", "-p", "#{pid}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(spid, syscall.SIGCONT) })
+	syscall.Kill(spid, syscall.SIGSTOP) // this test's private server
+	go c.Run(context.Background(), "display-message", "-p", "x")
+	deadline := time.After(3 * time.Second) // Timeout + 2s
+	for {
+		select {
+		case n := <-ch:
+			if n.Name == "down" {
+				if c.State() == Ready {
+					t.Fatal("down delivered while State is still Ready")
+				}
+				return
+			}
+		case <-deadline:
+			t.Fatalf("no down within Timeout+2s; State = %v", c.State())
+		}
+	}
 }
