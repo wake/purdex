@@ -161,7 +161,7 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 
 現況：每個分頁一定屬於一個 workspace（無主的歸到 Unsorted），分頁可以拖到別的 workspace。外部發起的對話不會自己變成分頁，但都列得出來：launch 開的是一般的 tmux session，出現在主機的 session 清單；worker 出現在 Workers 清單。點開就是分頁。
 
-**建議：不新增入口，也不自動開分頁。** P3 只補測試：execution 分頁跨 workspace 拖曳；launch 開的 session 出現在清單、用標題認得出來（清單現在顯示什麼由 plan 階段確認，認不出來就在 P3 修）。
+**建議：不新增入口，也不自動開分頁。** P3 只補測試：execution 分頁跨 workspace 拖曳；launch 開的 session 出現在清單、用標題認得出來（清單現在顯示什麼由 plan 階段確認，認不出來就在 P3 修）。**結果：清單顯示的是 tmux 名，認不出來，而且 P3 沒有修**——在 App 端拿快取的 peer 資料貼標題，換了對話後會顯示上一段的標題，審查沒過；這一項拆到 #4254，改由 daemon 列清單時帶出標題。在那之前，launch 開的 session 在主機頁只看得到 `ag-…` 的 tmux 名，標題要到分頁標題或 `pdx peers` 才看得到。
 
 ## 7. 名稱（回答）
 
