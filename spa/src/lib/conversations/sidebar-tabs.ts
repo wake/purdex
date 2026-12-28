@@ -1,0 +1,23 @@
+// spa/src/lib/conversations/sidebar-tabs.ts — which sidebar tabs a host can show, and what each one draws. A tab needs its daemon
+// capability (an old daemon does not declare it, so the icon is not drawn). P2 has no tab yet: P3c (prompts) and P4b (search) each
+// add a capability line to `useSidebarTabIds` and an entry to `SIDEBAR_CONTENT`.
+import type { ComponentType } from 'react'
+import type { SidebarTab } from './sidebar-memory'
+
+const NONE: SidebarTab[] = []
+
+export function useSidebarTabIds(hostId: string): SidebarTab[] {
+  void hostId
+  return NONE
+}
+
+export interface SidebarContentProps {
+  paneKey: string
+  binding: string
+  hostId: string
+  sessionId: string
+  /** The chat column is under CHAT_MIN_W beside the content: a tab collapses the sidebar after a jump so the reader sees the chat. */
+  narrow: boolean
+}
+
+export const SIDEBAR_CONTENT: Partial<Record<SidebarTab, ComponentType<SidebarContentProps>>> = {}

@@ -108,6 +108,16 @@ describe('a different session in the same pane', () => {
   })
 })
 
+describe('the sidebar frame', () => {
+  it('the readable chat is inside it, around the panel split; an unreadable one has none', () => {
+    mount()
+    expect(screen.getByTestId('session-sidebar-frame')).toContainElement(screen.getByTestId('session-split'))
+    cleanup()
+    mount({ sessionId: null })
+    expect(screen.queryByTestId('session-sidebar-frame')).toBeNull()
+  })
+})
+
 describe('no session id (plan D3)', () => {
   for (const missing of [null, ''] as const) {
     it(`sessionId ${JSON.stringify(missing)} with old turns still in hand is 「no_session」: no transcript, no panel, no memory`, () => {

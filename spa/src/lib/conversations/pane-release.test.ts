@@ -8,6 +8,7 @@ import { draftKey, readDraft, writeDraft, clearAllDrafts } from './draft-memory'
 import { addAttachment, clearAllAttachments, readAttachments } from './attachment-memory'
 import { deckPanes, isFolded, noteDeckPane, setOpen } from './fold-memory'
 import { chatScrollKey, clearAllPanels, conversationBinding, openPanel, readPanel } from './panel-memory'
+import { openSidebarTab, readSidebar } from './sidebar-memory'
 import { commitTabWorld } from '../profile/master-world'
 import { useHistoryStore } from '../../stores/useHistoryStore'
 import { useWorkspaceStore } from '../../features/workspace/store'
@@ -86,6 +87,15 @@ describe('releasePane', () => {
     expect(has(A, 's1')).toEqual(NONE)
     expect(has(B, 's1')).toEqual(ALL)
     expect(sendQueueCount()).toBe(1)
+  })
+
+  it('frees the pane\'s sidebar memory and leaves another pane\'s alone', () => {
+    const bind = conversationBinding(H, 's1')
+    openSidebarTab(A, bind, 'prompts'); openSidebarTab(B, bind, 'search')
+    releasePane(A)
+    expect(readSidebar(A, bind).tab).toBeNull()
+    expect(readSidebar(B, bind).tab).toBe('search')
+    releasePane(B)
   })
 
   it('frees the pane\'s file tree memory (keyed by the pane) and leaves another pane\'s alone', () => {

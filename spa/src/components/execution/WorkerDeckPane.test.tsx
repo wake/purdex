@@ -23,6 +23,7 @@ import { useHostStore } from '../../stores/useHostStore'
 import { useNexHostStore } from '../../stores/useNexHostStore'
 import { useWorkerSettingsStore } from '../../stores/useWorkerSettingsStore'
 import { useHostConfigStore } from '../../stores/useHostConfigStore'
+import { useSidebarTabIds } from '../../lib/conversations/sidebar-tabs'
 import * as api from '../../lib/nex/nex-api'
 import { clearHostQuotaState } from '../../hooks/useHostQuota'
 import * as hostApi from '../../lib/host-api'
@@ -34,6 +35,7 @@ import { getTakeToTerminal } from '../../lib/nex/take-to-terminal-registry'
 import { getNexClientId } from '../../lib/nex/client-id'
 import { closeTab } from '../../lib/tab-lifecycle'
 
+vi.mock('../../lib/conversations/sidebar-tabs', () => ({ useSidebarTabIds: vi.fn(() => []), SIDEBAR_CONTENT: {} }))
 vi.mock('../../lib/nex/nex-api', () => ({ sendMessage: vi.fn(), interruptExecution: vi.fn(), terminateExecution: vi.fn(), releaseLease: vi.fn(), uploadWorkerFile: vi.fn(), fetchExecutionPrelude: vi.fn(), listExecutions: vi.fn(), answerPermission: vi.fn() }))
 vi.mock('../../lib/host-api', async (orig) => ({ ...(await orig<typeof import('../../lib/host-api')>()), hostFetch: vi.fn() }))
 vi.mock('../../hooks/useExecutionSubscription', () => ({ useExecutionSubscription: vi.fn(() => ({ problem: null, paused: false })) }))
@@ -79,6 +81,7 @@ beforeEach(() => {
   vi.mocked(api.interruptExecution).mockReset().mockResolvedValue({} as never)
   vi.mocked(api.uploadWorkerFile).mockReset().mockImplementation(async (_h, _e, f) => ({ path: `/w/purdex/${f.name}`, name: f.name, size: 1 }) as never)
   acquire.mockClear()
+  vi.mocked(useSidebarTabIds).mockReturnValue([])
   useConversationStore.setState({ byKey: { [`${H}\0${SID}`]: entry() }, acquire } as never)
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); useNexHostStore.setState({ byHost: {}, ensure: realEnsure }) })
@@ -108,6 +111,18 @@ describe('WorkerDeckPane', () => {
     act(() => { useExecutionStore.getState().setSummary(H, E, summary() as never) })
     expect(screen.queryByTestId('worker-deck-placeholder')).toBeNull()
     expect(screen.getByTestId('deck-scroll')).toBeInTheDocument()
+  })
+
+  it('the deck and the chat both sit in the sidebar frame, and the status row has the sidebar switch', () => {
+    vi.mocked(useSidebarTabIds).mockReturnValue(['prompts'])
+    seed(summary())
+    render(ui())
+    expect(screen.getByTestId('session-sidebar-frame')).toBeInTheDocument()
+    expect(screen.getByTestId('sidebar-toggle')).toBeInTheDocument()
+    cleanup()
+    render(ui({ view: 'chat' }))
+    expect(screen.getByTestId('session-sidebar-frame')).toBeInTheDocument()
+    expect(screen.getByTestId('sidebar-toggle')).toBeInTheDocument()
   })
 
   it('a worker has no terminal view: nothing offers 「切到終端機」', () => {

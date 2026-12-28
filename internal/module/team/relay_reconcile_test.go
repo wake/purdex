@@ -173,8 +173,7 @@ func TestNotice_DoneAndFailureOncePerTransition(t *testing.T) {
 // A self op's end is nobody's to tell the lead.
 func TestNotice_SelfOpsAreNotAnnouncedToALead(t *testing.T) {
 	f := newFixture(t)
-	out := f.begin("sid-1")
-	f.decide(out.RequestID, "approve")
+	out := f.personOpened("sid-1")
 	f.report(out.Op.ID, team.RelayReportRequest{State: team.RelayFailed, Error: team.RelayReasonHandoffIncomplete})
 	time.Sleep(150 * time.Millisecond)
 	if n := f.leadNotices(); len(n) != 0 {
