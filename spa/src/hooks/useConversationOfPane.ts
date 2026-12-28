@@ -36,7 +36,7 @@ export function useConversationOfPane(content: PaneContent | null | undefined, e
   const reportedId = tmux?.rebuild?.agent?.sessionId ?? ''
   // ...and which run of it: a resume keeps the session id, so only the frame id moves when the resumed agent reports in. The
   // provenance is read again then: a "no session" answer read while Claude Code was still starting would otherwise stand
-  // until the pane is mounted again. That second read only fills in a "none" or corrects to the reported session (below).
+  // until the pane is mounted again. That second read only brings in the session the pane reports (below).
   const reportedRun = tmux?.rebuild?.agent?.frameId ?? ''
   const [tick, setTick] = useState(0)
   const retry = useCallback(() => setTick((n) => n + 1), [])
@@ -53,14 +53,15 @@ export function useConversationOfPane(content: PaneContent | null | undefined, e
       .catch((): Resolved => ({ none: 'unreachable' }))
       .then((value) => {
         if (ac.signal.aborted) return
-        // A second answer to the same question in one stretch of `active`: the agent's run id moved. A conversation it already
-        // shows is kept: "not found" also covers a walk that timed out, and another session id can be a second Claude in the
-        // same tmux session (its drafts and queue would be dropped with the switch). Only the session the pane's own agent
-        // reports replaces it. A real change of conversation changes the question; a pane switched off and on asks afresh.
+        // A second answer to the same question in one stretch of `active`: the agent's run id moved. It is taken when it names
+        // the session the pane's own agent reports (a resume: the first read came before Claude Code was up). Any other session
+        // can be a second Claude in the same tmux session: not this pane's conversation, and a switch to it would drop the
+        // drafts and the queue of the one shown. "Not found" also covers a walk that timed out, so it takes no conversation
+        // away. A real change of conversation changes the question; a pane switched off and on asks afresh.
         const again = answered.current === askKey
         answered.current = askKey
         const own = 'sessionId' in value && value.sessionId === reportedId
-        setResolved((prev) => (again && !own && prev?.for === askKey && 'sessionId' in prev.value ? prev : { for: askKey, value }))
+        setResolved((prev) => (again && !own && prev?.for === askKey && ('sessionId' in prev.value || 'sessionId' in value) ? prev : { for: askKey, value }))
       })
     return () => ac.abort()
   }, [active, hostId, code, askKey, reportedId, reportedRun])
