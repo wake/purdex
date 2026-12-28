@@ -132,3 +132,12 @@ func TestWriteJSON_MarshalFailureIs500(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, rr.Code)
 	assert.Equal(t, "internal error\n", rr.Body.String())
 }
+
+// Phase 7 D6: the relay-quota switch is gone; the GET has no such key and the PUT route no longer exists.
+func TestHandlerGet_HasNoRelayQuotaKey(t *testing.T) {
+	m := newTestModule(t)
+	rr := serve(m, http.MethodGet, "/api/hostconfig", "")
+	require.Equal(t, http.StatusOK, rr.Code)
+	assert.NotContains(t, rr.Body.String(), "relayQuota")
+	assert.Equal(t, http.StatusNotFound, serve(m, http.MethodPut, "/api/hostconfig/relay_quota", `{"items":{"rule":true},"baseRevision":0}`).Code)
+}

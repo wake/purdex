@@ -342,3 +342,17 @@ func TestRelayCmd_DenyFlagIsUnknown(t *testing.T) {
 		}
 	}
 }
+
+// Phase 7 D4: a leftover awaiting_approval op is no longer special: no approval line, and the bound reads like any
+// other op still in progress (the op on stdout, exit 0).
+func TestRelayCmd_WaitWhileAwaitingApprovalIsPlainInProgress(t *testing.T) {
+	awaiting := team.RelayOp{ID: "op-1", Kind: team.RelayKindMember, State: team.RelayAwaitingApproval}
+	d := &fakeMemberRelayDaemon{
+		create: func(int) (int, any) { return 201, team.RelayCreateResponse{Op: awaiting} },
+		polls:  []team.RelayOp{awaiting},
+	}
+	code, out, errs := driveMemberRelay(t, d, "/tmp/x.sock", "_mem001", "--wait", "1s")
+	if code != ExitOK || strings.Contains(errs, "等待核准") || !strings.Contains(out, `"state":"awaiting_approval"`) {
+		t.Fatalf("code=%d out=%q err=%q", code, out, errs)
+	}
+}
