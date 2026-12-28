@@ -10,6 +10,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/wake/purdex/internal/config"
+	"github.com/wake/purdex/internal/execstat"
 )
 
 func TestWriteFilePermissions(t *testing.T) {
@@ -151,5 +152,40 @@ func TestGetTmuxInstanceContext_ReadsInstance(t *testing.T) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if got := config.GetTmuxInstanceContext(context.Background()); got != "4471:1788740000" {
 		t.Fatalf("GetTmuxInstanceContext() = %q", got)
+	}
+}
+
+func tagTotal(name string) int64 {
+	for _, s := range execstat.Tags() {
+		if s.Name == name {
+			return s.Total
+		}
+	}
+	return 0
+}
+
+func TestGetTmuxInstanceContext_SourceAvoidsFork(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte("#!/bin/sh\nprintf 'forked\\n'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Cleanup(func() { config.SetTmuxInstanceSource(nil) })
+
+	src := "1:2"
+	config.SetTmuxInstanceSource(func() string { return src })
+	before := tagTotal("config.tmux-instance")
+	if got := config.GetTmuxInstanceContext(context.Background()); got != "1:2" {
+		t.Fatalf("got %q", got)
+	}
+	if tagTotal("config.tmux-instance") != before {
+		t.Fatal("a non-empty source must not fork")
+	}
+	src = ""
+	if got := config.GetTmuxInstanceContext(context.Background()); got != "forked" {
+		t.Fatalf("empty source must fall back to the fork, got %q", got)
+	}
+	if tagTotal("config.tmux-instance") != before+1 {
+		t.Fatal("fallback must fork once")
 	}
 }

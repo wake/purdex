@@ -14,6 +14,7 @@ import (
 
 	"github.com/wake/purdex/internal/claudeenv"
 	"github.com/wake/purdex/internal/execstat"
+	"github.com/wake/purdex/internal/tmux/control"
 )
 
 var ErrNoSession = errors.New("no such session")
@@ -254,9 +255,83 @@ func (c *observedCmd) noteDetail() {
 	}
 }
 
-type RealExecutor struct{}
+// RealExecutor forks tmux. With a control connection (WithControl) its read-only queries ask that connection first and fork only when it
+// cannot answer (read).
+type RealExecutor struct {
+	ctl *control.Conn
+	run func(ctx context.Context, args ...string) (string, error) // ctl.Run; a field so a test can stand in for a stuck connection
+}
 
-func NewRealExecutor() *RealExecutor { return &RealExecutor{} }
+type ExecutorOption func(*RealExecutor)
+
+// WithControl lets the executor's reads go over c.
+func WithControl(c *control.Conn) ExecutorOption {
+	return func(r *RealExecutor) { r.ctl, r.run = c, c.Run }
+}
+
+func NewRealExecutor(opts ...ExecutorOption) *RealExecutor {
+	r := &RealExecutor{}
+	for _, o := range opts {
+		o(r)
+	}
+	return r
+}
+
+// Control is the connection given to WithControl, nil without one. It is not part of Executor: the session module reaches it by type assertion.
+func (r *RealExecutor) Control() *control.Conn { return r.ctl }
+
+// read is boundedRead(...).Output() that asks the control connection first. A tmux answer over the connection (success or a
+// *control.CommandError, i.e. tmux's own %error) is final and forks nothing; a ctx that ended is returned as is; anything else (not ready,
+// closed, an argument or command the connection refuses) is a fallback to the fork, so a connection that is down costs nothing but the fork.
+func (r *RealExecutor) read(ctx context.Context, detail string, args ...string) ([]byte, error) {
+	if r.run != nil {
+		// A connection that is Ready but silent would otherwise eat the caller's whole deadline: give it half, keep half for the fork.
+		cctx := ctx
+		if dl, ok := ctx.Deadline(); ok {
+			var cancel context.CancelFunc
+			cctx, cancel = context.WithTimeout(ctx, time.Until(dl)/2)
+			defer cancel()
+		}
+		body, err := r.run(cctx, args...)
+		var ce *control.CommandError
+		if err == nil || errors.As(err, &ce) {
+			execstat.Event("tmux.ctl." + strings.TrimPrefix(detail, "tmux."))
+			if err != nil {
+				return nil, err
+			}
+			return []byte(body + "\n"), nil
+		}
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		execstat.Event("tmux.ctl.fallback")
+	}
+	// -u: without a UTF-8 locale (a daemon started from Finder) tmux turns TAB and CJK into "_", unlike the -u control connection.
+	if len(args) == 0 || args[0] != "-u" {
+		args = append([]string{"-u"}, args...)
+	}
+	return boundedRead(ctx, detail, args...).Output()
+}
+
+// readTimeout is the context of a read whose caller has none: the reads that used to be unbounded forks now ask over a shared connection,
+// and a tmux that has stopped answering must not hold a caller there forever.
+func readTimeout() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 5*time.Second)
+}
+
+// tmuxStderr is what tmux said about a failed read, whichever way it was asked: the stderr of a forked client or the text of a
+// control-mode %error. ok is false for any other error.
+func tmuxStderr(err error) (string, bool) {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return string(ee.Stderr), true
+	}
+	var ce *control.CommandError
+	if errors.As(err, &ce) {
+		return ce.Msg, true
+	}
+	return "", false
+}
 
 // readWaitDelay bounds how long a bounded read waits for the child's pipes
 // after its context ended and the child was killed. A tmux read is a single
@@ -286,7 +361,7 @@ func readCtxErr(ctx context.Context, op string, err error) error {
 }
 
 func (r *RealExecutor) ListSessions(ctx context.Context) ([]TmuxSession, error) {
-	out, err := boundedRead(ctx, "tmux.read.ListSessions", "list-sessions", "-F", "#{session_id}\t#{session_name}\t#{session_created}\t#{session_path}").Output()
+	out, err := r.read(ctx, "tmux.read.ListSessions", "list-sessions", "-F", "#{session_id}\t#{session_name}\t#{session_created}\t#{session_path}")
 	if err != nil {
 		if cerr := readCtxErr(ctx, "tmux list-sessions", err); cerr != nil {
 			return nil, cerr
@@ -294,11 +369,8 @@ func (r *RealExecutor) ListSessions(ctx context.Context) ([]TmuxSession, error) 
 		// No server (stale or absent socket, #1473) or "no sessions" is an
 		// empty list, not a failure. Only stderr can carry either phrase:
 		// Output() captures it into ExitError.Stderr.
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			stderr := string(exitErr.Stderr)
-			if IsNoServer(stderr) || strings.Contains(stderr, "no sessions") {
-				return nil, nil
-			}
+		if stderr, ok := tmuxStderr(err); ok && (IsNoServer(stderr) || strings.Contains(stderr, "no sessions")) {
+			return nil, nil
 		}
 		return nil, fmt.Errorf("tmux list-sessions: %w", err)
 	}
@@ -345,7 +417,7 @@ func parseListSessionsOutput(out string) []TmuxSession {
 }
 
 func (r *RealExecutor) ActivePaneMetadata(ctx context.Context, sessionName string) (TmuxPaneMetadata, error) {
-	out, err := boundedRead(ctx, "tmux.read.ActivePaneMetadata", "display-message", "-p", "-t", activePaneTarget(sessionName), activePaneMetadataFormat).Output()
+	out, err := r.read(ctx, "tmux.read.ActivePaneMetadata", "display-message", "-p", "-t", activePaneTarget(sessionName), activePaneMetadataFormat)
 	if err != nil {
 		if cerr := readCtxErr(ctx, "tmux display-message", err); cerr != nil {
 			return TmuxPaneMetadata{}, cerr
@@ -434,7 +506,7 @@ func parseActivePaneMetadata(out string) (md TmuxPaneMetadata, ok bool) {
 func (r *RealExecutor) activePaneMetadataPerField(ctx context.Context, sessionName string) (TmuxPaneMetadata, error) {
 	target := activePaneTarget(sessionName)
 	query := func(format string) (string, error) {
-		out, err := boundedRead(ctx, "tmux.read.ActivePaneMetadataPerField", "display-message", "-p", "-t", target, format).Output()
+		out, err := r.read(ctx, "tmux.read.ActivePaneMetadataPerField", "display-message", "-p", "-t", target, format)
 		if err != nil {
 			if cerr := readCtxErr(ctx, "tmux display-message "+format, err); cerr != nil {
 				return "", cerr
@@ -586,11 +658,14 @@ func (r *RealExecutor) RenameSession(oldName, newName string) error {
 func (r *RealExecutor) HasSession(name string) bool {
 	// Use "=" prefix for exact name matching (tmux 3.2+).
 	// Without it, "has-session -t foo" matches "foobar" via prefix.
-	return tmuxCmd("has-session", "-t", "="+name).Run() == nil
+	ctx, cancel := readTimeout()
+	defer cancel()
+	_, err := r.read(ctx, "tmux.read.HasSession", "has-session", "-t", "="+name)
+	return err == nil
 }
 
 func (r *RealExecutor) HasSessionContext(ctx context.Context, name string) (bool, error) {
-	err := boundedRead(ctx, "tmux.read.HasSessionContext", "has-session", "-t", "="+name).Run()
+	_, err := r.read(ctx, "tmux.read.HasSessionContext", "has-session", "-t", "="+name)
 	if err == nil {
 		return true, nil
 	}
@@ -611,10 +686,9 @@ func (r *RealExecutor) HasPane(paneID string) (bool, error) {
 	if paneID == "" {
 		return false, nil
 	}
-	cmd := tmuxCmd("list-panes", "-a", "-F", "#{pane_id}")
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	ctx, cancel := readTimeout()
+	defer cancel()
+	out, err := r.read(ctx, "tmux.read.HasPane", "list-panes", "-a", "-F", "#{pane_id}")
 	if err != nil {
 		// Round-5 audit F10: classify "no server running" as confirmed
 		// global absence (false, nil) rather than a transient query
@@ -622,7 +696,7 @@ func (r *RealExecutor) HasPane(paneID string) (bool, error) {
 		// when the user tears down the last tmux session — codex pane
 		// is definitively gone but the lights stay armed. IsNoServer also
 		// covers the absent-socket form after a reboot (#1473).
-		if IsNoServer(stderr.String()) {
+		if stderr, ok := tmuxStderr(err); ok && IsNoServer(stderr) {
 			return false, nil
 		}
 		return false, err
@@ -664,7 +738,9 @@ func (r *RealExecutor) PasteText(target, text string) error {
 }
 
 func (r *RealExecutor) PaneCurrentPath(target string) (string, error) {
-	out, err := tmuxCmd("display-message", "-p", "-t", target, "#{pane_current_path}").Output()
+	ctx, cancel := readTimeout()
+	defer cancel()
+	out, err := r.read(ctx, "tmux.read.PaneCurrentPath", "display-message", "-p", "-t", target, "#{pane_current_path}")
 	if err != nil {
 		return "", fmt.Errorf("tmux display-message pane_current_path: %w", err)
 	}
@@ -676,7 +752,7 @@ func (r *RealExecutor) PaneSessionName(target string) (string, error) {
 }
 
 func (r *RealExecutor) PaneSessionNameCtx(ctx context.Context, target string) (string, error) {
-	out, err := boundedRead(ctx, "tmux.read.PaneSessionNameCtx", "display-message", "-p", "-t", target, "#{session_name}").Output()
+	out, err := r.read(ctx, "tmux.read.PaneSessionNameCtx", "display-message", "-p", "-t", target, "#{session_name}")
 	if err != nil {
 		if cerr := readCtxErr(ctx, "tmux display-message session_name", err); cerr != nil {
 			return "", cerr
@@ -687,7 +763,7 @@ func (r *RealExecutor) PaneSessionNameCtx(ctx context.Context, target string) (s
 }
 
 func (r *RealExecutor) PaneSessionID(ctx context.Context, target string) (string, error) {
-	out, err := tmuxCmdContext(ctx, "tmux.read.PaneSessionID", "display-message", "-p", "-t", target, "#{session_id}").Output()
+	out, err := r.read(ctx, "tmux.read.PaneSessionID", "display-message", "-p", "-t", target, "#{session_id}")
 	if err != nil {
 		return "", fmt.Errorf("tmux display-message session_id: %w", err)
 	}
@@ -701,7 +777,7 @@ func (r *RealExecutor) PaneSessionID(ctx context.Context, target string) (string
 const listAllPanesFormat = "#{pane_id} #{session_id} #{pane_pid}"
 
 func (r *RealExecutor) ListAllPanes(ctx context.Context) ([]PaneLocation, error) {
-	out, err := boundedRead(ctx, "tmux.read.ListAllPanes", "list-panes", "-a", "-F", listAllPanesFormat).Output()
+	out, err := r.read(ctx, "tmux.read.ListAllPanes", "list-panes", "-a", "-F", listAllPanesFormat)
 	if err != nil {
 		if cerr := readCtxErr(ctx, "tmux list-panes -a", err); cerr != nil {
 			return nil, cerr
@@ -716,7 +792,7 @@ func (r *RealExecutor) ListAllPanes(ctx context.Context) ([]PaneLocation, error)
 }
 
 func (r *RealExecutor) ListPanePlacements(ctx context.Context) (map[string]PanePlacement, error) {
-	out, err := boundedRead(ctx, "tmux.read.ListPanePlacements", "list-panes", "-a", "-F", listPanePlacementsFormat).Output()
+	out, err := r.read(ctx, "tmux.read.ListPanePlacements", "list-panes", "-a", "-F", listPanePlacementsFormat)
 	if err != nil {
 		if cerr := readCtxErr(ctx, "tmux list-panes -a", err); cerr != nil {
 			return nil, cerr
@@ -765,7 +841,9 @@ func quoteRow(line string) string {
 }
 
 func (r *RealExecutor) PanePID(target string) (string, error) {
-	out, err := tmuxCmd("list-panes", "-t", target, "-F", "#{pane_pid}").Output()
+	ctx, cancel := readTimeout()
+	defer cancel()
+	out, err := r.read(ctx, "tmux.read.PanePID", "list-panes", "-t", target, "-F", "#{pane_pid}")
 	if err != nil {
 		return "", fmt.Errorf("tmux list-panes pid: %w", err)
 	}
@@ -782,7 +860,7 @@ func (r *RealExecutor) ActivePanePID(target string) (string, error) {
 }
 
 func (r *RealExecutor) ActivePanePIDCtx(ctx context.Context, target string) (string, error) {
-	out, err := boundedRead(ctx, "tmux.read.ActivePanePIDCtx", "display-message", "-p", "-t", target, "#{pane_pid}").Output()
+	out, err := r.read(ctx, "tmux.read.ActivePanePIDCtx", "display-message", "-p", "-t", target, "#{pane_pid}")
 	if err != nil {
 		if cerr := readCtxErr(ctx, "tmux display-message pane_pid", err); cerr != nil {
 			return "", cerr
@@ -875,7 +953,9 @@ func (r *RealExecutor) CapturePaneTopLines(target string, n int) (string, error)
 }
 
 func (r *RealExecutor) PaneSize(target string) (cols, rows int, err error) {
-	out, err := tmuxCmd("list-panes", "-t", target, "-F", "#{pane_width} #{pane_height}").Output()
+	ctx, cancel := readTimeout()
+	defer cancel()
+	out, err := r.read(ctx, "tmux.read.PaneSize", "list-panes", "-t", target, "-F", "#{pane_width} #{pane_height}")
 	if err != nil {
 		return 0, 0, fmt.Errorf("tmux list-panes size: %w", err)
 	}
@@ -897,8 +977,8 @@ func (r *RealExecutor) ResizeWindowAuto(target string) error {
 }
 
 func (r *RealExecutor) WindowSize(ctx context.Context, target string) (uint16, uint16, error) {
-	out, err := boundedRead(ctx, "tmux.read.WindowSize", "display-message", "-p", "-t", target,
-		"#{window_width} #{window_height}").Output()
+	out, err := r.read(ctx, "tmux.read.WindowSize", "display-message", "-p", "-t", target,
+		"#{window_width} #{window_height}")
 	if err != nil {
 		if cerr := readCtxErr(ctx, "display-message window size", err); cerr != nil {
 			return 0, 0, cerr
@@ -909,7 +989,7 @@ func (r *RealExecutor) WindowSize(ctx context.Context, target string) (uint16, u
 }
 
 func (r *RealExecutor) StatusRows(ctx context.Context, target string) (uint16, error) {
-	out, err := boundedRead(ctx, "tmux.read.StatusRows", "display-message", "-p", "-t", target, "#{status}").Output()
+	out, err := r.read(ctx, "tmux.read.StatusRows", "display-message", "-p", "-t", target, "#{status}")
 	if err != nil {
 		if cerr := readCtxErr(ctx, "display-message status rows", err); cerr != nil {
 			return 0, cerr
@@ -958,13 +1038,12 @@ func (r *RealExecutor) SetWindowOptionGlobal(option, value string) error {
 }
 
 func (r *RealExecutor) ShowWindowOption(option string) (string, error) {
-	out, err := tmuxCmd("show-options", "-w", "-g", "-q", "-v", option).Output()
+	ctx, cancel := readTimeout()
+	defer cancel()
+	out, err := r.read(ctx, "tmux.read.ShowWindowOption", "show-options", "-w", "-g", "-q", "-v", option)
 	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			stderr := string(exitErr.Stderr)
-			if IsNoServer(stderr) {
-				return "", nil
-			}
+		if stderr, ok := tmuxStderr(err); ok && IsNoServer(stderr) {
+			return "", nil
 		}
 		return "", fmt.Errorf("tmux show-options -w %s: %w", option, err)
 	}
@@ -972,13 +1051,10 @@ func (r *RealExecutor) ShowWindowOption(option string) (string, error) {
 }
 
 func (r *RealExecutor) ShowGlobalOption(ctx context.Context, option string) (string, error) {
-	out, err := tmuxCmdContext(ctx, "tmux.read.ShowGlobalOption", "show-options", "-g", "-q", "-v", option).Output()
+	out, err := r.read(ctx, "tmux.read.ShowGlobalOption", "show-options", "-g", "-q", "-v", option)
 	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			stderr := string(exitErr.Stderr)
-			if IsNoServer(stderr) {
-				return "", nil
-			}
+		if stderr, ok := tmuxStderr(err); ok && IsNoServer(stderr) {
+			return "", nil
 		}
 		return "", fmt.Errorf("tmux show-options -g %s: %w", option, err)
 	}
@@ -994,14 +1070,13 @@ func (r *RealExecutor) RemoveHookGlobal(event string) error {
 }
 
 func (r *RealExecutor) ShowHooksGlobal() (string, error) {
-	out, err := tmuxCmd("show-hooks", "-g").Output()
+	ctx, cancel := readTimeout()
+	defer cancel()
+	out, err := r.read(ctx, "tmux.read.ShowHooksGlobal", "show-hooks", "-g")
 	if err != nil {
 		// "no hooks" is a normal condition — return empty string
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			stderr := string(exitErr.Stderr)
-			if strings.Contains(stderr, "no hooks") || IsNoServer(stderr) {
-				return "", nil
-			}
+		if stderr, ok := tmuxStderr(err); ok && (strings.Contains(stderr, "no hooks") || IsNoServer(stderr)) {
+			return "", nil
 		}
 		return "", fmt.Errorf("tmux show-hooks: %w", err)
 	}

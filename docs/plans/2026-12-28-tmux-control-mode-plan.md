@@ -270,7 +270,7 @@
 - `internal/module/session/watcher.go` 的 `watchSessions` 加 goroutine C：
   - `m.ctl == nil` 時不啟動，行為完全等於現在。
   - 啟動時呼叫 `Subscribe("topo", topoFormat)`。`topoFormat` 定義在 `session` 套件，欄位涵蓋 `ListSessionsDetailed` 的每一欄（規格 §5 D2b）。
-  - `ready`：記下 `ctlReady = true`，`applyWaitForGate()`，ticker `Reset(30s)`，`broadcastSessions()`。
+  - `ready`：先確認 `m.ctl.State() == control.Ready`（不是的話只當重讀訊號，照下面「其他通知」廣播一次），才記下 `ctlReady = true`，`applyWaitForGate()`，ticker `Reset(30s)`，`broadcastSessions()`。
   - `down`：`ctlReady = false`，`applyWaitForGate()`，ticker `Reset(5s)`。
   - `sessions-changed`、`session-renamed`、`unlinked-window-add|close|renamed`、`session-window-changed`、`subscription-changed`（name 為 `topo`）：`broadcastSessions()`。
   - 其他通知忽略。
@@ -284,6 +284,7 @@
 - **先寫的測試**（假 `controlEvents`、假 Executor）：
   1. 每一種通知都觸發一次廣播；500 ms debounce 照舊。
   1b. **通知內容不當資料**：送一個 `Args` 帶假名字的 `session-renamed`（以及 `Value` 帶假內容的 `subscription-changed topo`），廣播出去的 sessions 只來自假 Executor 的重讀結果，假名字與假內容都不出現。
+  1c. **收到 `ready` 也只當「去重讀」，不代表現在連得上**：訂閱者在 Connecting 期間就可能收到通知，掉過通知的訂閱者下一則也會被換成 `ready`。假 `controlEvents` 在 `State()` 不是 Ready 時送 `ready`：watcher 照常廣播一次，重讀走 Executor 的 `read`，`Run` 回 `ErrNotReady` 而退回 fork，廣播內容來自 fork 的結果；`ctlReady` 只有在 `State()` 確實是 Ready 時才設為 true（lead 12-28，#4262 放行時提出）。
   2. `ready` 之後 wait-for gate 關閉，`waitForFn` 不再被呼叫（沿用 #4246 的 `waitForFn` 接縫計數）。
   2a. **Ready 時正在阻塞的 wait-for 被取消**：假的 `waitForFn` 阻塞在 ctx 上，送 `ready` 之後 1 秒內它的 ctx 被取消並返回；沒有觸發 1 秒重試，也沒有多一次廣播。
   3. `down` 之後 gate 打開，`waitForFn` 又被呼叫。
