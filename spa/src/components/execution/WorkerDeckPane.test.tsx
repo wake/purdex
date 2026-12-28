@@ -307,6 +307,23 @@ describe('WorkerDeckPane', () => {
     expect(screen.getByTestId('view-mode-chat')).toHaveAttribute('aria-checked', 'true')
   })
 
+  it.each([['deck', 'deck-scroll', 'deck-to-bottom'], ['chat', 'chat-scroll', 'chat-to-bottom']] as const)('the %s view of a worker has the jump-to-latest button once the reader scrolls up', (view, box, button) => {
+    // jsdom has no scrollTo (without one the first placement never happens) and lays nothing out.
+    Element.prototype.scrollTo = (() => {}) as never
+    try {
+      seed(summary())
+      render(ui({ view }))
+      const el = screen.getByTestId(box)
+      let top = 1500
+      Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => 2000 })
+      Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => 500 })
+      Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => { top = v } })
+      expect(screen.queryByTestId(button)).toBeNull()
+      act(() => { top = 300; fireEvent.scroll(el) })
+      expect(screen.getByTestId(button)).toBeInTheDocument()
+    } finally { delete (Element.prototype as { scrollTo?: unknown }).scrollTo }
+  })
+
   it('a send from the chat goes through Nexen under the lease, like the deck\'s', async () => {
     vi.useFakeTimers()
     seed(summary())
