@@ -8,6 +8,7 @@ import type { ConversationItem, Turn } from '../../lib/conversations/types'
 import type { ConversationEntry } from '../../stores/useConversationStore'
 import type { PaneConversation } from '../../hooks/useConversationOfPane'
 import { ChatPane } from './ChatPane'
+import { useConversationStore } from '../../stores/useConversationStore'
 
 const userItem = (id: string, index: number, text = id): ConversationItem => ({ type: 'user', id, at: 1, index, text, source: 'user' })
 const turn = (index: number, items: ConversationItem[]): Turn => ({ id: `t${index}`, index, started_at: index, outcome: 'done', items })
@@ -27,6 +28,16 @@ describe('ChatPane', () => {
     expect(screen.getByTestId('chat-user')).toBeInTheDocument()
     expect(screen.getByTestId('chat-header-title')).toHaveTextContent('conv title')
     expect(screen.getByTestId('chat-header-status')).toHaveAttribute('data-status', 'running')
+  })
+
+  it('hands the chat the detached state and the way back to live: the jump-to-latest button shows and asks for the live window', () => {
+    Element.prototype.scrollTo = (() => {}) as never
+    const returnToLive = vi.fn(async () => {})
+    useConversationStore.setState({ returnToLive })
+    render(<ChatPane {...base} conversation={ready(entry([turn(0, [userItem('a', 0)])], {}, { detached: true }))} />)
+    fireEvent.click(screen.getByTestId('chat-to-bottom'))
+    expect(returnToLive).toHaveBeenCalledWith('h', 's')
+    delete (Element.prototype as { scrollTo?: unknown }).scrollTo
   })
 
   it('falls back to the tab name until the conversation has a header', () => {
