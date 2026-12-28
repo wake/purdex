@@ -366,7 +366,7 @@ func (c *Conn) Subscribe(name, format string)
 func (c *Conn) Notifications() (<-chan Notification, func())
 
 type Notification struct {
-	Name string   // "sessions-changed", "session-renamed", "subscription-changed", "unlinked-window-add", ..., or "resync"
+	Name string   // "sessions-changed", "session-renamed", "subscription-changed", "unlinked-window-add", ..., or the synthetic "ready" (entered Ready: resync everything) / "down"
 	Args []string // space-split fields before " : "; for subscription-changed, Value holds what follows " : "
 	Value string
 }
@@ -376,16 +376,16 @@ type Notification struct {
 
 ### 4.2 連線的生命週期
 
-1. **連線前**：先查版本，用 `tmux -V` 的結果，並在 D2a 跟 `core.tmux-version` 共用快取。版本 < 3.2 就停在 Down，不再嘗試。
+1. **連線前**：每次嘗試連線都 fork 一次 `tmux -V` 查版本（tag `tmux.control`，只在重連時發生）。版本 < 3.2 就停在 Down，不再嘗試。
 2. **連線**：`tmux -u -C attach -f <旗標>`，**不帶 `-t`**，讓 tmux 接最近用過的 session，免得多一次 `list-sessions` fork。
    - **環境**：子行程的環境拿掉 `TMUX` 與 `TMUX_PANE`，**不加 `-S`**。理由是 daemon 啟動時，`tmuxenv.Prepare`（`internal/tmuxenv/tmuxenv.go:107-113`，呼叫在 `cmd/pdx/main.go:194` 附近）就已經清掉這兩個變數，而且是刻意的：`main.go` 的註解寫「must not inherit the socket of whatever pane it was started from」。所以現有的 fork 一律走預設 socket（受 `TMUX_TMPDIR` 影響），control 子行程也要走同一個。從 `$TMUX` 取 socket 加 `-S`，反而會連到和 fork 不同的 server。`Conn` 自己再濾一次，當作第二道保險：`Start` 早於 `Prepare`，或者測試直接 new 一個 `Conn` 時，也不會被帶走。
    - `Start` 必須在 `tmuxenv.Prepare` 與 `locale.EnsureUTF8` 之後呼叫，跟其他 tmux exec 的限制相同。
    - 子行程經 `execstat.CommandContext(ctx, "tmux.control", …)` 起，守門測試 `execstat-guard` 會跑到它。
-3. **Ready 之前**：讀到起始區塊（旗標 0）結束，再送 `display -p '#{pid}:#{start_time}'` 記下世代，然後重送所有訂閱。都完成才進入 Ready，並對所有訂閱者送一個 `resync`。
+3. **Ready 之前**：讀到起始區塊（旗標 0）結束，再送 `display -p '#{pid}:#{start_time}'` 記下世代，然後重送所有訂閱。都完成才進入 Ready，並對所有訂閱者送一個 `ready`。
 4. **斷線**：EOF、`%exit`、或某個命令超過 `Timeout`，就收掉子行程（只 kill 自己的 pid）。
    - 所有等待中的 `Run` 回 `ErrClosed`，狀態變成 Down。
    - server 還在就依 0／250 ms／1 s／5 s 退避重連。`no sessions`／沒有 server 時，等 `Kick` 或 5 s 後再試。
-5. **世代改變**：重連後世代和上次不同（server 換了），一樣送 `resync`，讓上層把 hook 安裝等狀態重新對一次。
+5. **世代改變**：重連後世代和上次不同（server 換了），一樣送 `ready`，讓上層把 hook 安裝等狀態重新對一次。
 6. **結束**：`ctx` 結束時關掉 stdin，等子行程退出，最多等 1 秒，超過就 kill。
 
 ### 4.3 並行模型
@@ -398,7 +398,7 @@ type Notification struct {
 | 編號 | 用 `%begin` 的編號和旗標 1 對齊 FIFO。編號對不上時，表示狀態錯了，整條連線收掉重連，不猜 |
 | ctx 取消 | 呼叫端的 ctx 結束時，`Run` 立刻回 ctx.Err()。`pending` 留在 FIFO 裡標記為已放棄，回覆到了照樣消化，才不會錯位 |
 | 卡住 | supervisor 每 1 s 看一次 FIFO 頭的等待時間，超過 `Timeout` 就當連線卡住處理 |
-| 通知分派 | 非阻塞送進每個訂閱者的 channel。滿了就丟，並標記該訂閱者 `lost`，下一次能送時改送 `resync` |
+| 通知分派 | 非阻塞送進每個訂閱者的 channel。滿了就丟，並標記該訂閱者 `lost`，下一次能送時改送 `ready` |
 
 ### 4.4 退回 fork 的規則（D2a 套用）
 
@@ -446,7 +446,7 @@ type Notification struct {
 ### D1b：子行程、重連、訂閱
 
 - **範圍**：
-  - `Conn` 的 supervisor、版本門檻、旗標組合、世代、`Kick`、退避、`Subscribe` 重送、`Notifications` 扇出與 `resync`、`Timeout` 判定卡住。
+  - `Conn` 的 supervisor、版本門檻、旗標組合、世代、`Kick`、退避、`Subscribe` 重送、`Notifications` 扇出與 `ready`／`down`、`Timeout` 判定卡住。
 - **對外行為**：無，還沒有接上 daemon。
 - **測試**（真 tmux `-L`）：
   - 接上與 Ready。
@@ -455,7 +455,7 @@ type Notification struct {
   - 所接的 session 被 kill（≥ 3.6 不斷線，< 3.6 重連）。
   - window 尺寸不變（接上前後讀 `window_width`）。
   - 訂閱跨 session 的變化。
-  - 重連後收到 `resync`。
+  - 重連後收到 `ready`。
   - **TMUX 環境**：測試行程的環境設 `TMUX` 指向另一個 `-L` 私有 server（B），`Conn` 用 `Socket` 指向 A。驗證連線讀到的世代等於直接 fork `tmux -L A` 讀到的，且不等於 B。
   - **含換行的路徑**：真的建一個名稱含換行與偽造 `%end` 的目錄，在 pane 裡 `cd` 進去，再透過連線讀 `pane_current_path`。必須回 `ErrClosed` 並重連，不能交出偽造的結果。
   - **使用者不帶 `-t` 的 `tmux attach` 會接到哪**（lead 要求補查）：control client 接在 session X、X 也是最近用過的那個時，另一個（用 `script` 開 pty 的）一般 client 不帶 `-t` attach，看它接到哪個 session。結果寫回本規格 §2；若和沒有 control client 時不同，PR 說明的「使用者看得到的差異」要列出來。不為它改設計。
@@ -470,7 +470,7 @@ type Notification struct {
   - `boundedRead` 這一層改成：先試 `ctl.Run`，再依 §4.4 退回。參數開頭的 `-u` 拿掉，因為連線本身已經是 `-u`。
   - §3.1 列為 `tmux.cmd` 的唯讀方法（`HasPane`、`PanePID`、`PaneSize`、`PaneCurrentPath`、`ShowWindowOption`、`ShowHooksGlobal`、`HasSession`）一起改走同一層，並補上預設 5 s 的 ctx。
   - **`CapturePaneContent`／`CapturePaneRange`／`CapturePaneTopLines` 不動，永遠 fork**（§4.4）。
-  - **`tmux -V` 快取**（決定 4）：`core.tmux-version`（`info_handler.go:289`）與 `Conn` 的版本門檻共用一份快取，以 server 世代為鍵，世代變了才重讀。
+  - **`tmux -V` 快取**（決定 4）：`core.tmux-version`（`info_handler.go:289`）以同一次請求讀到的 server 世代為鍵快取，世代變了才重讀。`Conn` 的版本門檻自己讀，因為只在重連時讀一次，共用的收益太小。
   - **緊急開關**（決定 5）：`main.go` 啟動時讀一次 `PDX_TMUX_CONTROL`，值是 `off` 就不建 `Conn`（`ctl` 留 nil），gauge 顯示 `disabled:env`。不進設定、不上 UI。拿掉的時程由 #4253 追蹤。
   - `ServerState`（`tmux info`）**不搬**：它要回答的就是「server 在不在」，要繞過連線直接問。
   - `config.GetTmuxInstanceContext`（`hostid.go:30`）：連線 Ready 時直接回 `Generation()`，否則照舊 fork。
@@ -492,7 +492,7 @@ type Notification struct {
 
 - **範圍**：
   - watcher 新增一個 goroutine 讀 `Notifications()`。
-    - 收到 `sessions-changed`、`session-renamed`、`unlinked-window-*`、`session-window-changed`、`subscription-changed topo`、`resync`，就呼叫 `broadcastSessions()`。
+    - 收到 `sessions-changed`、`session-renamed`、`unlinked-window-*`、`session-window-changed`、`subscription-changed topo`、`ready`，就呼叫 `broadcastSessions()`。
     - 沿用現有的 500 ms debounce，以及 name cache、list cache 的清除。
   - 訂閱 `topo`。格式要涵蓋 `ListSessionsDetailed` 的每一欄：`session_id`、`session_name`、`session_created`、`session_path`、世代、active window／pane 的 id、`pane_title`、`window_name`、`pane_current_command`。少一欄，清單就會漏更新，所以測試要釘住這份對應。
   - 連線 Ready 時：
@@ -534,7 +534,7 @@ type Notification struct {
 | 風險 | 補救 |
 |---|---|
 | 解析錯誤（區塊錯位、編號對不上） | 不猜，整條連線收掉重連，期間退回 fork。D1a 用錄下的真實輸出加 fuzz 測。**拿到錯的資料比沒拿到更糟**，所以讀取結果與 fork 逐字相同，是 D2a 測試的主軸 |
-| 通知漏掉（buffer 滿、重連的空窗、tmux 不送的事件） | 有三道防線：(1) 重連與 buffer 滿都送 `resync`，觸發完整重列；(2) `topo` 訂閱補上沒有通知的 pane 與欄位變化；(3) 保留 30 s 的對帳 ticker。**對帳 ticker 建議永久保留**：成本是每分鐘 2 次連線上的讀取，約 2 ms |
+| 通知漏掉（buffer 滿、重連的空窗、tmux 不送的事件） | 有三道防線：(1) 重連與 buffer 滿都送 `ready`，觸發完整重列；(2) `topo` 訂閱補上沒有通知的 pane 與欄位變化；(3) 保留 30 s 的對帳 ticker。**對帳 ticker 建議永久保留**：成本是每分鐘 2 次連線上的讀取，約 2 ms |
 | 命令輸出被 pane 裡的程式偽造（假的 `%end`／`%error`，後面接假的區塊） | tmux 不跳脫命令輸出，命令編號又猜得到，所以這是**能被刻意利用**的問題，不只是機率。兩道防線：(1) 帶 pane 內容的命令（`capture-pane` 等）不在 allowlist 上，永遠 fork；(2) 其餘可能帶使用者字串的欄位（實測只有路徑會原樣換行，§2.7a）靠 trailer nonce 偵測，對不上就丟掉結果、重連、退回 fork。fork 路徑遇到含換行的路徑時，現在就已經會解析錯位，那是既有的問題，不在這條線處理 |
 | 多個 tmux server／daemon 從 pane 裡啟動 | daemon 啟動時已經清掉 `TMUX`（§4.2），fork 與連線都走預設 socket，連到同一個 server。`Conn` 再濾一次 `TMUX`／`TMUX_PANE`，D1b 有測試釘住。同一個 server 上的多個 daemon（例如 dev 與正式）各自連一條，彼此不影響；將來拔 hook 時，也不再有 #1109 的共用問題 |
 | `send-keys` 的原子性 | 寫入不走連線，`if-shell -F` 條件送字照舊 fork，原子性不變 |
