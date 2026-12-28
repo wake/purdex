@@ -86,6 +86,7 @@ const launchTagOption = "@pdx_launch"
 // LaunchTitleSetter sets a conversation's title (*store.PeerLabelStore).
 type LaunchTitleSetter interface {
 	Claim(sessionID, label string, now time.Time) (store.PeerLabel, error)
+	ClaimIfAbsent(sessionID, label string, now time.Time) (store.PeerLabel, bool, error)
 }
 
 func (m *SessionModule) SetLaunchTitles(t LaunchTitleSetter) { m.launchTitles = t }
@@ -219,7 +220,13 @@ func (m *SessionModule) handleLaunches(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Title != "" && m.launchTitles != nil {
-		if _, err := m.launchTitles.Claim(sid, req.Title, time.Now()); err != nil {
+		var err error
+		if replayed { // a resend must not undo a rename; it only fills in a name the first request never got to set
+			_, _, err = m.launchTitles.ClaimIfAbsent(sid, req.Title, time.Now())
+		} else {
+			_, err = m.launchTitles.Claim(sid, req.Title, time.Now())
+		}
+		if err != nil {
 			log.Printf("[session] launches %s: title not set: %v", name, err)
 		}
 	}

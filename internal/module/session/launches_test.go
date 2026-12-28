@@ -128,6 +128,7 @@ func (f *lcFacts) RootSession(context.Context, string) (string, bool, error) {
 type lcTitles struct {
 	mu    sync.Mutex
 	calls [][2]string
+	names map[string]string // the name each conversation holds now
 	err   error
 }
 
@@ -135,7 +136,22 @@ func (t *lcTitles) Claim(sid, label string, _ time.Time) (store.PeerLabel, error
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.calls = append(t.calls, [2]string{sid, label})
+	if t.names == nil {
+		t.names = map[string]string{}
+	}
+	t.names[sid] = label
 	return store.PeerLabel{}, t.err
+}
+
+func (t *lcTitles) ClaimIfAbsent(sid, label string, now time.Time) (store.PeerLabel, bool, error) {
+	t.mu.Lock()
+	_, held := t.names[sid]
+	t.mu.Unlock()
+	if held {
+		return store.PeerLabel{}, false, t.err
+	}
+	p, err := t.Claim(sid, label, now)
+	return p, err == nil, err
 }
 
 type lcRig struct {
@@ -538,3 +554,33 @@ func TestLaunches_QueuedRequestLeavesWithItsClient(t *testing.T) {
 }
 
 func mustJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+func TestLaunches_ResendKeepsTheNameTheConversationHasNow(t *testing.T) {
+	r := newLcRig(t)
+	body := r.req(map[string]any{"title": "first"})
+	require.Equal(t, http.StatusOK, r.post(t, body).Code)
+	r.titles.mu.Lock()
+	r.titles.names["conv-1"] = "renamed by the user"
+	r.titles.mu.Unlock()
+	r.facts.always = true
+	w := r.post(t, body)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, true, lcBody(t, w)["replayed"])
+	r.titles.mu.Lock()
+	defer r.titles.mu.Unlock()
+	assert.Equal(t, "renamed by the user", r.titles.names["conv-1"])
+}
+
+func TestLaunches_ResendNamesAConversationThatNeverHadAName(t *testing.T) {
+	r := newLcRig(t)
+	body := r.req(map[string]any{"title": "late"})
+	require.Equal(t, http.StatusOK, r.post(t, body).Code)
+	r.titles.mu.Lock()
+	r.titles.names = nil // the first request never reached the title step
+	r.titles.mu.Unlock()
+	r.facts.always = true
+	require.Equal(t, http.StatusOK, r.post(t, body).Code)
+	r.titles.mu.Lock()
+	defer r.titles.mu.Unlock()
+	assert.Equal(t, "late", r.titles.names["conv-1"])
+}
