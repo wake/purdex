@@ -28,6 +28,8 @@ codex 審查 `task-my6a1pa3-cnb9f0` 的十條已併入，對照表在最後。
 
 ## PR P1 — `POST /api/sessions/launches`（daemon）
 
+> 實作時拆成兩張 PR（合計超過 800 行）：P1a＝T1＋T2（純函式與 `RootSession`，還沒有呼叫端），P1b＝T3＋T4（handler、接線、能力），P1b 疊在 P1a 上。
+
 **T1 名字與啟動行（純函式）**
 - `internal/team`：把 `SpawnTmuxName` 的導出抽成 `tmuxNameFor(prefix, id)`，新增 `LaunchTmuxName(id)`（前綴 `ag-`）。測試：`SpawnTmuxName` 既有測試不改且照過；新函式對非 UUIDv4 回錯。
 - `internal/module/session/launches.go`：`launchLineFor(kind, sessionID, model, effort, resumeTemplate) (string, error)`。

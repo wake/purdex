@@ -51,7 +51,7 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
    - 所以重送時：agent 已經在跑，直接回它的 session id；上一次打的字還在啟動中，只等不打；上一次根本沒打成，或 `claude` 起來又退出了，再打一次。和人按 App 的啟動鈕是同一套規則。
    - daemon 在打字後、`SessionStart` 前重啟時 claim 會不見；那段時間的重送由「pane 不在 shell 提示字元就不打」擋住。
 4. **等對話出現**：等這個 session 的 root `SessionStart`，最多 60 秒，取得對話的 session id。
-5. **標題**：有 `title` 就用 spawn 那個呼叫設上去（`titleSet.Claim`，`internal/module/team/spawn_register.go:261`）。設不上只記 log，不讓整個請求失敗。
+5. **標題**：有 `title` 就用 spawn 那個呼叫設上去（`titleSet.Claim`，`internal/module/team/spawn_register.go:261`）。設不上只記 log，不讓整個請求失敗。重送時會再設一次（同一個 `id` 的 `title` 一定相同）：對話在這之間被改過名字的話，重送會把它設回來。
 6. 回 200。
 
 錯誤：
@@ -63,6 +63,8 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 | pane 不在 shell 提示字元、也還沒有 agent | 409 `busy`，帶 `code` | 稍後用同一個 `id` 重送 |
 | 打字失敗 | 500，帶 `code` | session 留著；同一個 `id` 重送會再試 |
 | 建 session 失敗 | 500 | 建到一半的（名字與選項都是這個 `id` 的）用認得世代的刪法清掉（`KillSessionIfInstance`）；清不掉就在回應寫出 session 名。同一個 `id` 可重送 |
+
+錯誤回應的格式：`{ "error": "<代碼>", "code": "<tmux code，有才帶>", "session": "<tmux session 的名字，有才帶>" }`；400 另帶 `field`（哪一欄沒過，只寫欄名，不回呼叫端送來的內容）。代碼：`bad_request`（400）、`id_conflict`（409）、`busy`（409）、`start_timeout`（504）、`send_failed`（500，打字失敗）、`create_failed`（500）、`cleanup_failed`（500，清不掉，帶 `session`）、`name_taken`（500，那個名字的 tmux session 不是這個 `id` 建的，帶 `session`）、`internal`（500，其他；主機的 resume 範本讀不到或被清空也是這個，不改打預設指令，和 App 的啟動器一致）。
 
 **開場文字不在這條路由。** 連接器拿到 `session_id` 之後用 §4 的送出路由送第一則，用自己的 `client_msg_id`。mod 的串流可能比 `SessionStart` 晚一點接上，這時送出會回 409 `no_mod`：連接器用**同一個** `client_msg_id` 每秒重試，最多 30 秒。（捷徑：launch 不等 mod。實測若常態要等好幾秒，再讓 launch 多等到 mod 接上才回。）
 
