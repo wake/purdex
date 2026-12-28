@@ -424,16 +424,30 @@ func TestLaunches_CleanupRefusedOrFailedIs500WithTheSessionName(t *testing.T) {
 	assert.Equal(t, lcName, lcBody(t, w)["session"])
 }
 
-func TestLaunches_SessionWithoutItsDataIsRemovedAndRebuilt(t *testing.T) {
+// A session of this id whose data row was never written (the daemon died half way through the create) is the id's session all
+// the same: it is kept, never removed (someone may be working in it by now), and the launch goes on in it.
+func TestLaunches_SessionWithoutItsDataRowIsKeptAndTheLaunchGoesOn(t *testing.T) {
 	r := newLcRig(t)
 	hash := launchParamsHash(launchesRequest{Cwd: r.dir, Kind: "fresh"})
 	r.fake.AddSession(lcName, r.dir)
-	r.fake.SetSessionTag(lcName, launchTagOption, lcID+":"+hash) // made by a launch that died before the session had its meta row
+	r.fake.SetSessionTag(lcName, launchTagOption, lcID+":"+hash)
 	w := r.post(t, r.req(nil))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.Len(t, r.fake.KillIfInstanceCalls(), 1)
+	assert.Equal(t, true, lcBody(t, w)["replayed"])
+	assert.Empty(t, r.fake.KillIfInstanceCalls())
 	assert.Equal(t, 1, r.sessions())
 	assert.Len(t, r.typed(), 1)
+}
+
+// One JSON value is the whole body: anything after it is a malformed request, and nothing is made for it.
+func TestLaunches_TrailingContentIs400AndCreatesNothing(t *testing.T) {
+	r := newLcRig(t)
+	for _, tail := range []string{"{}", " x", "}"} {
+		w := r.postRaw(mustJSON(r.req(nil))+tail, context.Background())
+		assert.Equal(t, http.StatusBadRequest, w.Code, tail)
+		assert.Equal(t, "bad_request", lcBody(t, w)["error"], tail)
+	}
+	assert.Zero(t, r.sessions())
 }
 
 func TestLaunches_SendFailureIs500WithCodeSessionStaysClaimReleasedResendTypes(t *testing.T) {
@@ -473,7 +487,29 @@ func TestLaunches_ClientGoneStopsTheWait(t *testing.T) {
 	w := r.postRaw(mustJSON(r.req(nil)), ctx)
 	assert.Less(t, time.Since(start), 5*time.Second)
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	body := lcBody(t, w) // the route's own error format, like every other error of it
+	assert.Equal(t, "canceled", body["error"])
+	assert.NotEmpty(t, body["code"])
 	assert.True(t, r.fake.HasSession(lcName))
+}
+
+// A request queued behind another of the same id leaves when its client does: it holds nothing, makes nothing, and the lock's
+// entry goes with the last one out.
+func TestLaunches_QueuedRequestLeavesWithItsClient(t *testing.T) {
+	r := newLcRig(t)
+	unlock, ok := r.mod.launchLocks.lock(context.Background(), lcID) // an earlier request of this id, still at work
+	require.True(t, ok)
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(20*time.Millisecond, cancel)
+	start := time.Now()
+	w := r.postRaw(mustJSON(r.req(nil)), ctx)
+	assert.Less(t, time.Since(start), 2*time.Second)
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.Equal(t, "canceled", lcBody(t, w)["error"])
+	assert.Zero(t, r.sessions())
+	assert.Len(t, r.mod.launchLocks.locks, 1, "only the holder's entry")
+	unlock()
+	assert.Empty(t, r.mod.launchLocks.locks)
 }
 
 func mustJSON(v any) string { b, _ := json.Marshal(v); return string(b) }

@@ -44,8 +44,10 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 
 流程：
 
-1. **驗證**（任何一項不過回 400，不建任何東西）：`id` 是 UUIDv4；`cwd` 是存在的絕對目錄；`kind` 三選一；`session_id` 只在 `resume` 時帶，而且符合現有的 `resumeIDPattern`（`internal/module/session/launch.go:39`）；`model`／`effort` 用 `team.ValidModel`／`ValidEffort`；`title` 用 `ipeers.ValidateTitle`。provider 只有 Claude Code。
+1. **驗證**（任何一項不過回 400，不建任何東西）：`id` 是 UUIDv4；`cwd` 是存在的絕對目錄；`kind` 三選一；`session_id` 只在 `resume` 時帶，而且符合現有的 `resumeIDPattern`（`internal/module/session/launch.go:39`）；`model`／`effort` 用 `team.ValidModel`／`ValidEffort`；`title` 用 `ipeers.ValidateTitle`。body 是恰好一個 JSON 物件，後面接別的內容也是 400。provider 只有 Claude Code。
 2. **冪等**：tmux session 的名字由 `id` 導出（比照 `team.SpawnTmuxName`，前綴 `ag-`）。請求參數的雜湊在建立時寫成那個 tmux session 的選項（現有的 `CreateSessionTagged`，`internal/module/session/create.go:188`）。那個 session 已經存在而且選項是這個 `id` 的，就是重送（回應 `replayed: true`），不再建；參數不同回 409 `id_conflict`。狀態在 tmux 上，不新增資料表。
+   - 重送時那個 session **一律沿用、不刪**，即使 session 模組沒有它的資料列（上一次建到一半 daemon 就停了）：那一列只記模式，沒有它的 session 和使用者自己用 tmux 開的一樣照常列出；而且這時裡面可能已經有人在用。
+   - 同一個 `id` 的並行請求排隊，一次處理一個；排隊中的請求在自己的連線結束時離開，不建任何東西。
 3. **啟動**：打一行由 daemon 自己組的指令，和 App 的啟動器打的是同一行（`fresh` 是 `claude`，`resume` 是主機的 resume 範本代入 id，`internal/module/session/launch.go:168`），`continue` 是 `claude --continue`；再接 `--model`、`--effort`，值一律單引號。呼叫端給不了任何一段指令文字。mod 的載入方式和使用者自己開的 session 相同（`pdx setup` 寫進 Claude Code 設定的 `CLAUDE_CODE_PLUGIN_DIRS`），所以主機要跑過 `pdx setup`。
    - **什麼時候打字**：三個條件都成立才打：那個 session 裡沒有 agent 在跑；pane 停在 shell 提示字元（現有的 `SendKeysIfInstanceAndShell`）；沒有還沒到期的 launch claim（現有的 `launchClaims`：打字前取得，root `SessionStart` 或 15 秒後釋放，`internal/module/session/launch_claim.go`）。
    - 所以重送時：agent 已經在跑，直接回它的 session id；上一次打的字還在啟動中，只等不打；上一次根本沒打成，或 `claude` 起來又退出了，再打一次。和人按 App 的啟動鈕是同一套規則。
@@ -64,7 +66,7 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 | 打字失敗 | 500，帶 `code` | session 留著；同一個 `id` 重送會再試 |
 | 建 session 失敗 | 500 | 建到一半的（名字與選項都是這個 `id` 的）用認得世代的刪法清掉（`KillSessionIfInstance`）；清不掉就在回應寫出 session 名。同一個 `id` 可重送 |
 
-錯誤回應的格式：`{ "error": "<代碼>", "code": "<tmux code，有才帶>", "session": "<tmux session 的名字，有才帶>" }`；400 另帶 `field`（哪一欄沒過，只寫欄名，不回呼叫端送來的內容）。代碼：`bad_request`（400）、`id_conflict`（409）、`busy`（409）、`start_timeout`（504）、`send_failed`（500，打字失敗）、`create_failed`（500）、`cleanup_failed`（500，清不掉，帶 `session`）、`name_taken`（500，那個名字的 tmux session 不是這個 `id` 建的，帶 `session`）、`internal`（500，其他；主機的 resume 範本讀不到、被清空或沒有 `{id}` 也是這個：不改打預設指令，也不打一行和指定的對話無關的指令）。
+錯誤回應的格式：`{ "error": "<代碼>", "code": "<tmux code，有才帶>", "session": "<tmux session 的名字，有才帶>" }`；400 另帶 `field`（哪一欄沒過，只寫欄名，不回呼叫端送來的內容）。代碼：`bad_request`（400）、`id_conflict`（409）、`busy`（409）、`start_timeout`（504）、`send_failed`（500，打字失敗）、`create_failed`（500）、`cleanup_failed`（500，清不掉，帶 `session`）、`name_taken`（500，那個名字的 tmux session 不是這個 `id` 建的，帶 `session`）、`canceled`（500，請求在排隊或等待中結束，例如呼叫端斷線；等待中結束的帶 `code`，session 留著，同一個 `id` 可重送）、`internal`（500，其他；主機的 resume 範本讀不到、被清空或沒有 `{id}` 也是這個：不改打預設指令，也不打一行和指定的對話無關的指令）。
 
 **開場文字不在這條路由。** 連接器拿到 `session_id` 之後用 §4 的送出路由送第一則，用自己的 `client_msg_id`。mod 的串流可能比 `SessionStart` 晚一點接上，這時送出會回 409 `no_mod`：連接器用**同一個** `client_msg_id` 每秒重試，最多 30 秒。（捷徑：launch 不等 mod。實測若常態要等好幾秒，再讓 launch 多等到 mod 接上才回。）
 

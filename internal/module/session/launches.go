@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"path/filepath"
@@ -95,6 +96,7 @@ const (
 	defaultLaunchWait   = 60 * time.Second
 	launchesErrBadReq   = "bad_request"
 	launchesErrConflict = "id_conflict"
+	launchesErrCanceled = "canceled"
 )
 
 // writeLaunchesErr answers {"error": <stable code>} plus the tmux code and/or the session name when there is one (the caller
@@ -156,7 +158,8 @@ func (m *SessionModule) validateLaunches(req launchesRequest) error {
 func (m *SessionModule) handleLaunches(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, launchesMaxBody)
 	var req launchesRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(r.Body)
+	if err := dec.Decode(&req); err != nil || dec.Decode(&struct{}{}) != io.EOF { // one JSON value, and nothing after it
 		writeLaunchesErr(w, http.StatusBadRequest, launchesErrBadReq, "", "")
 		return
 	}
@@ -166,9 +169,14 @@ func (m *SessionModule) handleLaunches(w http.ResponseWriter, r *http.Request) {
 	}
 	name, _ := team.LaunchTmuxName(req.ID) // validated above
 	id := strings.ToLower(req.ID)
-	defer m.launchLocks.lock(id)()
-
 	ctx := r.Context()
+	unlock, ok := m.launchLocks.lock(ctx, id)
+	if !ok { // the client left while an earlier request of this id was still at work
+		writeLaunchesErr(w, http.StatusInternalServerError, launchesErrCanceled, "", "")
+		return
+	}
+	defer unlock()
+
 	hash := launchParamsHash(req)
 	ident, replayed, ok := m.launchSession(ctx, w, name, id, hash, req)
 	if !ok {
@@ -198,8 +206,8 @@ func (m *SessionModule) handleLaunches(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if sid, found = m.launchWaitRoot(ctx, facts, code, name); !found {
-			if ctx.Err() != nil {
-				http.Error(w, "request canceled", http.StatusInternalServerError) // the client is gone: the create handler's own answer to a ended context
+			if ctx.Err() != nil { // the request ended (the client is gone): the session stays, as after a timeout
+				writeLaunchesErr(w, http.StatusInternalServerError, launchesErrCanceled, code, name)
 				return
 			}
 			writeLaunchesErr(w, http.StatusGatewayTimeout, "start_timeout", code, name)
@@ -229,13 +237,11 @@ func (m *SessionModule) launchSession(ctx context.Context, w http.ResponseWriter
 		case tagHash != hash:
 			writeLaunchesErr(w, http.StatusConflict, launchesErrConflict, "", "")
 			return ident, false, false
-		case m.launchHasMeta(ctx, ident.SessionID):
-			return ident, true, true
 		}
-		// made by a launch that died before the session had its data: remove it and make it again
-		if !m.launchRemove(w, ident, name) {
-			return ident, false, false
-		}
+		// This id's session. Its data row may be missing (a daemon that died half way through the create): that row only
+		// carries the mode, a session without one lists like any tmux session, so it is kept as it is. It is never removed
+		// here: by now someone may be working in it.
+		return ident, true, true
 	case !errors.Is(err, tmux.ErrNoSession):
 		log.Printf("[session] launches %s: identity: %v", name, err)
 		writeLaunchesErr(w, http.StatusInternalServerError, "internal", "", name)
@@ -259,14 +265,6 @@ func (m *SessionModule) launchSession(ctx context.Context, w http.ResponseWriter
 		return ident, false, false
 	}
 	return tmux.PaneIdentity{Instance: info.TmuxInstance, SessionID: info.TmuxID}, false, true
-}
-
-func (m *SessionModule) launchHasMeta(ctx context.Context, tmuxID string) bool {
-	if m.meta == nil {
-		return true
-	}
-	meta, err := m.meta.GetMetaContext(ctx, tmuxID)
-	return err != nil || meta != nil // a failed read is not evidence that it is missing
 }
 
 // launchRemove kills the id's session by id and generation. false: it stayed, and the 500 naming it is written.
