@@ -297,6 +297,12 @@ func (r *RealExecutor) read(ctx context.Context, detail string, args ...string) 
 	return boundedRead(ctx, detail, args...).Output()
 }
 
+// readTimeout is the context of a read whose caller has none: the reads that used to be unbounded forks now ask over a shared connection,
+// and a tmux that has stopped answering must not hold a caller there forever.
+func readTimeout() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 5*time.Second)
+}
+
 // tmuxStderr is what tmux said about a failed read, whichever way it was asked: the stderr of a forked client or the text of a
 // control-mode %error. ok is false for any other error.
 func tmuxStderr(err error) (string, bool) {
@@ -636,7 +642,10 @@ func (r *RealExecutor) RenameSession(oldName, newName string) error {
 func (r *RealExecutor) HasSession(name string) bool {
 	// Use "=" prefix for exact name matching (tmux 3.2+).
 	// Without it, "has-session -t foo" matches "foobar" via prefix.
-	return tmuxCmd("has-session", "-t", "="+name).Run() == nil
+	ctx, cancel := readTimeout()
+	defer cancel()
+	_, err := r.read(ctx, "tmux.read.HasSession", "has-session", "-t", "="+name)
+	return err == nil
 }
 
 func (r *RealExecutor) HasSessionContext(ctx context.Context, name string) (bool, error) {
@@ -661,10 +670,9 @@ func (r *RealExecutor) HasPane(paneID string) (bool, error) {
 	if paneID == "" {
 		return false, nil
 	}
-	cmd := tmuxCmd("list-panes", "-a", "-F", "#{pane_id}")
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	ctx, cancel := readTimeout()
+	defer cancel()
+	out, err := r.read(ctx, "tmux.read.HasPane", "list-panes", "-a", "-F", "#{pane_id}")
 	if err != nil {
 		// Round-5 audit F10: classify "no server running" as confirmed
 		// global absence (false, nil) rather than a transient query
@@ -672,7 +680,7 @@ func (r *RealExecutor) HasPane(paneID string) (bool, error) {
 		// when the user tears down the last tmux session — codex pane
 		// is definitively gone but the lights stay armed. IsNoServer also
 		// covers the absent-socket form after a reboot (#1473).
-		if IsNoServer(stderr.String()) {
+		if stderr, ok := tmuxStderr(err); ok && IsNoServer(stderr) {
 			return false, nil
 		}
 		return false, err
@@ -714,7 +722,9 @@ func (r *RealExecutor) PasteText(target, text string) error {
 }
 
 func (r *RealExecutor) PaneCurrentPath(target string) (string, error) {
-	out, err := tmuxCmd("display-message", "-p", "-t", target, "#{pane_current_path}").Output()
+	ctx, cancel := readTimeout()
+	defer cancel()
+	out, err := r.read(ctx, "tmux.read.PaneCurrentPath", "display-message", "-p", "-t", target, "#{pane_current_path}")
 	if err != nil {
 		return "", fmt.Errorf("tmux display-message pane_current_path: %w", err)
 	}
@@ -815,7 +825,9 @@ func quoteRow(line string) string {
 }
 
 func (r *RealExecutor) PanePID(target string) (string, error) {
-	out, err := tmuxCmd("list-panes", "-t", target, "-F", "#{pane_pid}").Output()
+	ctx, cancel := readTimeout()
+	defer cancel()
+	out, err := r.read(ctx, "tmux.read.PanePID", "list-panes", "-t", target, "-F", "#{pane_pid}")
 	if err != nil {
 		return "", fmt.Errorf("tmux list-panes pid: %w", err)
 	}
@@ -925,7 +937,9 @@ func (r *RealExecutor) CapturePaneTopLines(target string, n int) (string, error)
 }
 
 func (r *RealExecutor) PaneSize(target string) (cols, rows int, err error) {
-	out, err := tmuxCmd("list-panes", "-t", target, "-F", "#{pane_width} #{pane_height}").Output()
+	ctx, cancel := readTimeout()
+	defer cancel()
+	out, err := r.read(ctx, "tmux.read.PaneSize", "list-panes", "-t", target, "-F", "#{pane_width} #{pane_height}")
 	if err != nil {
 		return 0, 0, fmt.Errorf("tmux list-panes size: %w", err)
 	}
@@ -1008,13 +1022,12 @@ func (r *RealExecutor) SetWindowOptionGlobal(option, value string) error {
 }
 
 func (r *RealExecutor) ShowWindowOption(option string) (string, error) {
-	out, err := tmuxCmd("show-options", "-w", "-g", "-q", "-v", option).Output()
+	ctx, cancel := readTimeout()
+	defer cancel()
+	out, err := r.read(ctx, "tmux.read.ShowWindowOption", "show-options", "-w", "-g", "-q", "-v", option)
 	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			stderr := string(exitErr.Stderr)
-			if IsNoServer(stderr) {
-				return "", nil
-			}
+		if stderr, ok := tmuxStderr(err); ok && IsNoServer(stderr) {
+			return "", nil
 		}
 		return "", fmt.Errorf("tmux show-options -w %s: %w", option, err)
 	}
@@ -1041,14 +1054,13 @@ func (r *RealExecutor) RemoveHookGlobal(event string) error {
 }
 
 func (r *RealExecutor) ShowHooksGlobal() (string, error) {
-	out, err := tmuxCmd("show-hooks", "-g").Output()
+	ctx, cancel := readTimeout()
+	defer cancel()
+	out, err := r.read(ctx, "tmux.read.ShowHooksGlobal", "show-hooks", "-g")
 	if err != nil {
 		// "no hooks" is a normal condition — return empty string
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			stderr := string(exitErr.Stderr)
-			if strings.Contains(stderr, "no hooks") || IsNoServer(stderr) {
-				return "", nil
-			}
+		if stderr, ok := tmuxStderr(err); ok && (strings.Contains(stderr, "no hooks") || IsNoServer(stderr)) {
+			return "", nil
 		}
 		return "", fmt.Errorf("tmux show-hooks: %w", err)
 	}

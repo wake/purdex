@@ -250,3 +250,77 @@ func TestListSessionsWithNoSessionsIsEmptyBothWays(t *testing.T) {
 		t.Fatalf("ListSessions = %v, %v; want nil, nil", s, err)
 	}
 }
+
+func untimedReadCalls(paneID string) map[string]func(*RealExecutor) (any, error) {
+	return map[string]func(*RealExecutor) (any, error){
+		"HasSession":         func(r *RealExecutor) (any, error) { return r.HasSession("工作"), nil },
+		"HasSession missing": func(r *RealExecutor) (any, error) { return r.HasSession("nosuch"), nil },
+		"HasPane":            func(r *RealExecutor) (any, error) { return r.HasPane(paneID) },
+		"HasPane missing":    func(r *RealExecutor) (any, error) { return r.HasPane("%999") },
+		"PaneCurrentPath":    func(r *RealExecutor) (any, error) { return r.PaneCurrentPath("=工作:") },
+		"PanePID":            func(r *RealExecutor) (any, error) { return r.PanePID("=工作:") },
+		"PanePID missing":    func(r *RealExecutor) (any, error) { return r.PanePID("=nosuch:") },
+		"PaneSize": func(r *RealExecutor) (any, error) {
+			c, rows, err := r.PaneSize("=工作:")
+			return []any{c, rows}, err
+		},
+		"ShowWindowOption":       func(r *RealExecutor) (any, error) { return r.ShowWindowOption("automatic-rename") },
+		"ShowWindowOption unset": func(r *RealExecutor) (any, error) { return r.ShowWindowOption("@nothing") },
+		"ShowHooksGlobal":        func(r *RealExecutor) (any, error) { return r.ShowHooksGlobal() },
+	}
+}
+
+func TestUntimedReadsSameOverControl(t *testing.T) {
+	rig := newControlRig(t)
+	out, err := exec.Command("tmux", "list-panes", "-t", "=工作:", "-F", "#{pane_id}").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fb := eventTotal("tmux.ctl.fallback")
+	for name, call := range untimedReadCalls(string(bytes.TrimSpace(out))) {
+		before := tagTotal("tmux.read") + tagTotal("tmux.cmd")
+		_, _ = call(rig.ctl)
+		if got := tagTotal("tmux.read") + tagTotal("tmux.cmd"); got != before {
+			t.Errorf("%s: forked tmux with a Ready connection", name)
+		}
+		sameBothWays(t, rig, name, call)
+	}
+	if n := eventTotal("tmux.ctl.fallback") - fb; n != 0 {
+		t.Errorf("tmux.ctl.fallback = %d: some read was not answered over the connection", n)
+	}
+}
+
+// Each read the connection must not take still forks: the captures (a whole screen of text, through the one shared connection, would
+// stall every other read behind it) and the writes. A Ready connection does not change them.
+func TestReadsThatStayForkedStillFork(t *testing.T) {
+	rig := newControlRig(t)
+	calls := map[string]func() error{
+		"CapturePaneContent":  func() error { _, err := rig.ctl.CapturePaneContent("=工作:", 5); return err },
+		"CapturePaneRange":    func() error { _, err := rig.ctl.CapturePaneRange("=工作:", 0, 3); return err },
+		"CapturePaneTopLines": func() error { _, err := rig.ctl.CapturePaneTopLines("=工作:", 3); return err },
+	}
+	for name, call := range calls {
+		cmd, ctlRead := tagTotal("tmux.cmd"), ctlReadTotal()
+		if err := call(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := tagTotal("tmux.cmd"); got != cmd+1 {
+			t.Errorf("%s: tmux.cmd %d -> %d, want +1 (it must fork)", name, cmd, got)
+		}
+		if got := ctlReadTotal(); got != ctlRead {
+			t.Errorf("%s: a tmux.ctl.read.* event moved: it went over the connection", name)
+		}
+	}
+	if st := rig.ctl.ServerState(); st != ServerUp {
+		t.Errorf("ServerState = %v, want ServerUp", st)
+	}
+}
+
+func ctlReadTotal() (n int64) {
+	for _, s := range execstat.Events() {
+		if len(s.Name) > len("tmux.ctl.read.") && s.Name[:len("tmux.ctl.read.")] == "tmux.ctl.read." {
+			n += s.Total
+		}
+	}
+	return n
+}
