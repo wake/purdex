@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Plus, Play, Trash, PencilSimple, Check, X } from '@phosphor-icons/react'
 import { useSessionStore } from '../../stores/useSessionStore'
 import { useHostStore } from '../../stores/useHostStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { useAgentStore, type AgentStatus } from '../../stores/useAgentStore'
+import { usePeerStore } from '../../stores/usePeerStore'
+import { sameGeneration } from '../../hooks/usePeerInfo'
 import { hostFetch, renameSession } from '../../lib/host-api'
 import { compositeKey } from '../../lib/composite-key'
 import { connectionErrorMessage } from '../../lib/host-utils'
@@ -71,6 +73,11 @@ export function SessionsSection({ hostId }: Props) {
   const [renamingCode, setRenamingCode] = useState<string | null>(null)
   const [deletingCode, setDeletingCode] = useState<string | null>(null)
   const agentStatuses = useAgentStore((s) => s.statuses)
+  const peerRows = usePeerStore((s) => (Object.hasOwn(s.byHost, hostId) ? s.byHost[hostId] : undefined)?.rows)
+  // The peer rows carry each conversation's title; the store merges a request already in flight.
+  useEffect(() => {
+    if (!isOffline) void usePeerStore.getState().refresh(hostId)
+  }, [hostId, isOffline, sessions.length])
   // A host hidden in this workbench stays listed and manageable; only "open" (it creates a tab) is not offered
   // (plan H2d-2, §0.21 user rules 1 / 5). "New session" creates no tab and stays (§0.29).
   const shown = useIsRefShown(hostId)
@@ -151,7 +158,15 @@ export function SessionsSection({ hostId }: Props) {
                       {renamingCode === session.code ? (
                         <InlineRename hostId={hostId} session={session} onDone={() => setRenamingCode(null)} />
                       ) : (
-                        <span className="text-text-primary">{session.name}</span>
+                        <>
+                          <span className="text-text-primary">{session.name}</span>
+                          {(() => {
+                            const row = peerRows && Object.hasOwn(peerRows, session.code) ? peerRows[session.code] : undefined
+                            return row && row.title !== '' && sameGeneration(session.tmux_instance ?? '', row.tmuxInstance) && (
+                              <span data-testid={`session-title-${session.code}`} className="ml-2 text-text-muted">{row.title}</span>
+                            )
+                          })()}
+                        </>
                       )}
                     </td>
                     <td className="px-3 py-2">
