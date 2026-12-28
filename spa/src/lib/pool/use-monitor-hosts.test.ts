@@ -13,6 +13,9 @@ import { useJobsStore } from './jobs-store'
 import type { PoolHost } from './types'
 import type { PoolJob } from './jobs-types'
 
+// No test here has a daemon (#4038): these reads fail as they would with none, instead of reaching the network.
+vi.mock('./alerts-api', async (orig) => ({ ...(await orig<typeof import('./alerts-api')>()), fetchHostAlerts: () => Promise.reject(new Error('no network')) }))
+
 const A = '82b11c521df16c12'
 const B = '0123456789abcdef'
 const C = 'aaaaaaaaaaaaaaaa'

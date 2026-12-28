@@ -1,6 +1,6 @@
 // spa/src/components/team/TeamSettingsBlock.folders.test.tsx — 「資料夾」 in the team settings block (name pool v2 spec §9.5, NA-0 design): the team's roots as truncated
 // chips and a dashed +; the + opens the roots editor under them (the unattended panel's editor, same store and writer), and shows only for a roster that carries `roots`.
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { TeamSettingsBlock } from './TeamSettingsBlock'
 import { useHostStore } from '../../stores/useHostStore'
@@ -9,6 +9,15 @@ import { useTeamRosterStore } from '../../stores/useTeamRosterStore'
 import { useUnattendedStore } from '../../stores/useUnattendedStore'
 import { useRelayQuotaStore } from '../../lib/team/relay-quota'
 import type { RosterSession, TeamRoster } from '../../lib/team/roster'
+
+// No test here has a daemon (#4038): these reads fail as they would with none, instead of reaching the network.
+vi.mock('../../lib/pool/alerts-api', async (orig) => ({ ...(await orig<typeof import('../../lib/pool/alerts-api')>()), fetchHostAlerts: () => Promise.reject(new Error('no network')) }))
+vi.mock('../../lib/pool/jobs-api', async (orig) => ({ ...(await orig<typeof import('../../lib/pool/jobs-api')>()), fetchJobsPage: () => Promise.reject(new Error('no network')) }))
+vi.mock('../../lib/team/approval-api', async (orig) => {
+  const o = await orig<typeof import('../../lib/team/approval-api')>()
+  // what send throws when the transport fails
+  return { ...o, send: () => Promise.reject(new o.ApprovalApiError(0, 'network', 'no network')) }
+})
 
 const A = 'host-a'
 const sess = (id: string): RosterSession => ({ session_id: id, ref: `_${id}`, address: `mlab/${id}-xx`, live: true })

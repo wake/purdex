@@ -13,6 +13,14 @@ import darwinJson from '../../lib/pool/__fixtures__/facts_darwin.json'
 import hostsJson from '../../lib/pool/__fixtures__/pool_hosts_response.json'
 import type { PoolHost } from '../../lib/pool/types'
 
+// No test here has a daemon (#4038): these reads fail as they would with none, instead of reaching the network.
+vi.mock('../../lib/pool/alerts-api', async (orig) => ({ ...(await orig<typeof import('../../lib/pool/alerts-api')>()), fetchHostAlerts: () => Promise.reject(new Error('no network')) }))
+vi.mock('../../lib/team/approval-api', async (orig) => {
+  const o = await orig<typeof import('../../lib/team/approval-api')>()
+  // what send throws when the transport fails
+  return { ...o, send: () => Promise.reject(new o.ApprovalApiError(0, 'network', 'no network')) }
+})
+
 vi.mock('../../features/workspace/lib/open-watch-area', () => ({ openWatchArea: vi.fn() }))
 const release = vi.fn()
 vi.mock('../../lib/pool/jobs-driver-live', () => ({ watchJobs: vi.fn(() => release) }))
