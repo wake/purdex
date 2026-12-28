@@ -24,7 +24,7 @@ var (
 type Options struct {
 	Bin     string        // "tmux"
 	Socket  string        // "" in production
-	Timeout time.Duration // per-command hard cap; a command past it marks the connection wedged (default 5s)
+	Timeout time.Duration // a command waiting past it marks the connection wedged; checked once a second, so the close lands within Timeout+1s (default 5s)
 }
 
 type State int
