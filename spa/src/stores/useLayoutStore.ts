@@ -44,6 +44,8 @@ interface LayoutState {
   workerListOpen: boolean
   workerListHeight: number
   bottomNavCompact: boolean
+  /** The deck / chat right sidebar (rail + content) is not drawn. Device-local, one value for every pane. */
+  sessionSidebarHidden: boolean
   queueStripSegments: QueueStripSegments
 
   setActivityBarWidth: (width: ActivityBarWidth) => void
@@ -57,6 +59,7 @@ interface LayoutState {
   setWorkerListHeight: (height: number) => void
   setBottomNavCompact: (compact: boolean) => void
   toggleBottomNavCompact: () => void
+  toggleSessionSidebar: () => void
   setQueueStripSegments: (n: QueueStripSegments) => void
 }
 
@@ -78,6 +81,7 @@ export const useLayoutStore = create<LayoutState>()(
       workerListOpen: false,
       workerListHeight: WORKER_LIST_DEFAULT,
       bottomNavCompact: false,
+      sessionSidebarHidden: false,
       queueStripSegments: QUEUE_STRIP_SEGMENTS_DEFAULT,
 
       setActivityBarWidth: (width) =>
@@ -139,6 +143,8 @@ export const useLayoutStore = create<LayoutState>()(
       toggleBottomNavCompact: () =>
         set((state) => ({ bottomNavCompact: !state.bottomNavCompact })),
 
+      toggleSessionSidebar: () => set((state) => ({ sessionSidebarHidden: !state.sessionSidebarHidden })),
+
       setQueueStripSegments: (n) => set((state) => (isQueueStripSegments(n) ? { queueStripSegments: n } : state)),
     }),
     {
@@ -154,6 +160,7 @@ export const useLayoutStore = create<LayoutState>()(
         workerListOpen: state.workerListOpen,
         workerListHeight: state.workerListHeight,
         bottomNavCompact: state.bottomNavCompact,
+        sessionSidebarHidden: state.sessionSidebarHidden,
         queueStripSegments: state.queueStripSegments,
       }),
       onRehydrateStorage: () => (state) => {

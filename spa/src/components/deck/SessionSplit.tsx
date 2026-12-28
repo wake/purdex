@@ -2,34 +2,15 @@
 // (SessionRightPanel, D10) on the right. When the pane is too narrow to keep the chat at CHAT_MIN_W next to the panel, the panel
 // becomes an OVERLAY on the right edge (scrim behind it; scrim click, the panel's ✕ or Esc closes it). Pure layout: the caller
 // hands the chat as `children`, the panel as `panel`, and whether it is open.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { useI18nStore } from '../../stores/useI18nStore'
 import type { PanelKind } from '../../lib/conversations/panel-memory'
 import { panelDocks } from './split-layout'
+import { useWidth } from './use-width'
 
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])'
 function focusables(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => !el.closest('[inert]'))
-}
-
-const validWidth = (w: number | null | undefined): number | null => (typeof w === 'number' && Number.isFinite(w) && w > 0 ? w : null)
-
-/** The container's width: read synchronously when the element attaches (so the FIRST paint is already right), then followed by a ResizeObserver. */
-function useWidth(override?: number): [number | null, (el: HTMLDivElement | null) => void, React.RefObject<HTMLDivElement | null>] {
-  const [w, setW] = useState<number | null>(null)
-  const node = useRef<HTMLDivElement | null>(null)
-  const attach = useCallback((el: HTMLDivElement | null) => {
-    node.current = el
-    if (el) setW(validWidth(el.getBoundingClientRect().width))
-  }, [])
-  useLayoutEffect(() => {
-    const el = node.current
-    if (override !== undefined || !el || typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver((entries) => setW(validWidth(entries[entries.length - 1]?.contentRect.width)))
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [override])
-  return [override !== undefined ? validWidth(override) : w, attach, node]
 }
 
 interface Props {

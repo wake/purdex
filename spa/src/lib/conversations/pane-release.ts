@@ -41,6 +41,7 @@ import { forgetTreeMemory } from '../file-tree-memory'
 import { forgetReveal } from '../editor-reveal'
 import { forgetReviewOfPane } from '../git-review/review-memory'
 import { chatScrollKey, conversationBinding, forgetPanel } from './panel-memory'
+import { forgetSidebar } from './sidebar-memory'
 import { forgetInputHistoryWhere } from './input-history'
 import { forgetTakeBackWhere } from './take-back'
 import { releaseSendQueues, retireSendQueues } from './send-queue'
@@ -70,6 +71,7 @@ export function releasePane(paneId: string): void {
   forgetUploadsWhere(mine)
   forgetClearedWhere(mine)
   forgetPanel(paneId)
+  forgetSidebar(paneId)
   forgetChangesOfPane(paneId)
   forgetReviewOfPane(paneId)
   forgetTreeMemory(paneId)

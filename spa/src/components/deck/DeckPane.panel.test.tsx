@@ -112,7 +112,19 @@ describe('the deck opens the right panel', () => {
   })
 })
 
+describe('the sidebar frame', () => {
+  it('the deck wraps the panel split in the sidebar frame', () => {
+    render(<DeckPane {...base} conversation={conv([turn(0, [exec])])} />)
+    expect(screen.getByTestId('session-sidebar-frame')).toContainElement(screen.getByTestId('session-split'))
+  })
+})
+
 describe('the chat opens the right panel through the same split', () => {
+  it('the chat wraps the panel split in the sidebar frame', () => {
+    render(<ChatPane {...base} title="t" conversation={conv([turn(0, [exec, task])])} />)
+    expect(screen.getByTestId('session-sidebar-frame')).toContainElement(screen.getByTestId('session-split'))
+  })
+
   it('a work row opens its chain; narrow panes overlay it; Esc of the focused pane closes it', () => {
     render(<ChatPane {...base} title="t" conversation={conv([turn(0, [exec, task])])} />)
     fireEvent.click(screen.getAllByTestId('chat-work')[0])

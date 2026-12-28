@@ -17,11 +17,13 @@ import { useUISettingsStore } from '../stores/useUISettingsStore'
 import { useSessionViewStore, sessionBinding } from '../stores/useSessionViewStore'
 import { useShownHostsStore } from '../stores/useShownHostsStore'
 import { useNexHostStore } from '../stores/useNexHostStore'
+import { useSidebarTabIds } from '../lib/conversations/sidebar-tabs'
 import { createTab } from '../types/tab'
 import type { Tab } from '../types/tab'
 import type { PaneConversation } from '../hooks/useConversationOfPane'
 
 const conv = vi.hoisted(() => ({ value: { state: 'off' } as unknown }))
+vi.mock('../lib/conversations/sidebar-tabs', () => ({ useSidebarTabIds: vi.fn(() => []) }))
 const term = vi.hoisted(() => ({ mounts: 0, focus: vi.fn() }))
 vi.mock('../hooks/useConversationOfPane', () => ({ useConversationOfPane: () => conv.value }))
 vi.mock('../hooks/useConversationViewGate', () => ({ useConversationViewGate: () => ({ ok: true, reason: null }) }))
@@ -70,6 +72,7 @@ const openFiles = () => fireEvent.click(screen.getByTestId('files-button'))
 
 afterEach(() => { vi.restoreAllMocks() })
 beforeEach(() => {
+  vi.mocked(useSidebarTabIds).mockReturnValue([])
   width = 1000
   term.mounts = 0
   term.focus.mockClear()
@@ -98,6 +101,13 @@ describe('the terminal view status row', () => {
     expect(within(layer()).getByTestId('status-row')).toBeInTheDocument()
     expect(screen.getByTestId('files-button')).toBeInTheDocument()
     expect(screen.getByTestId('changes-button')).toBeInTheDocument()
+  })
+
+  it('the terminal row carries no sidebar toggle, even when the host offers sidebar tabs', () => {
+    vi.mocked(useSidebarTabIds).mockReturnValue(['prompts'])
+    mount()
+    expect(within(layer()).getByTestId('status-row')).toBeInTheDocument()
+    expect(screen.queryByTestId('sidebar-toggle')).toBeNull()
   })
 
   it('without a conversation only the files button is drawn', () => {
