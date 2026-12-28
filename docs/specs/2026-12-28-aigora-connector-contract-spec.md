@@ -64,7 +64,7 @@ Purdex 沒有給外部連接器的窄權杖：非 `/api/nex` 的路由只認管�
 | 打字失敗 | 500，帶 `code` | session 留著；同一個 `id` 重送會再試 |
 | 建 session 失敗 | 500 | 建到一半的（名字與選項都是這個 `id` 的）用認得世代的刪法清掉（`KillSessionIfInstance`）；清不掉就在回應寫出 session 名。同一個 `id` 可重送 |
 
-錯誤回應的格式：`{ "error": "<代碼>", "code": "<tmux code，有才帶>", "session": "<tmux session 的名字，有才帶>" }`；400 另帶 `field`（哪一欄沒過，只寫欄名，不回呼叫端送來的內容）。代碼：`bad_request`（400）、`id_conflict`（409）、`busy`（409）、`start_timeout`（504）、`send_failed`（500，打字失敗）、`create_failed`（500）、`cleanup_failed`（500，清不掉，帶 `session`）、`name_taken`（500，那個名字的 tmux session 不是這個 `id` 建的，帶 `session`）、`internal`（500，其他；主機的 resume 範本讀不到或被清空也是這個，不改打預設指令，和 App 的啟動器一致）。
+錯誤回應的格式：`{ "error": "<代碼>", "code": "<tmux code，有才帶>", "session": "<tmux session 的名字，有才帶>" }`；400 另帶 `field`（哪一欄沒過，只寫欄名，不回呼叫端送來的內容）。代碼：`bad_request`（400）、`id_conflict`（409）、`busy`（409）、`start_timeout`（504）、`send_failed`（500，打字失敗）、`create_failed`（500）、`cleanup_failed`（500，清不掉，帶 `session`）、`name_taken`（500，那個名字的 tmux session 不是這個 `id` 建的，帶 `session`）、`internal`（500，其他；主機的 resume 範本讀不到、被清空或沒有 `{id}` 也是這個：不改打預設指令，也不打一行和指定的對話無關的指令）。
 
 **開場文字不在這條路由。** 連接器拿到 `session_id` 之後用 §4 的送出路由送第一則，用自己的 `client_msg_id`。mod 的串流可能比 `SessionStart` 晚一點接上，這時送出會回 409 `no_mod`：連接器用**同一個** `client_msg_id` 每秒重試，最多 30 秒。（捷徑：launch 不等 mod。實測若常態要等好幾秒，再讓 launch 多等到 mod 接上才回。）
 
