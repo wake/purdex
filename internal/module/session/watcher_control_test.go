@@ -134,6 +134,9 @@ func TestControl_EachNotificationBroadcastsOnce(t *testing.T) {
 func TestControl_DebouncedChangeIsReadWhenTheWindowEnds(t *testing.T) {
 	mod, ctl, _, frames := startCtlWatcher(t, control.Ready, nil)
 	expireDebounce(mod)
+	ctl.send("ready")
+	require.Len(t, frames(), 1)
+	expireDebounce(mod)
 	ctl.send("sessions-changed")
 	require.Len(t, frames(), 1)
 
@@ -146,6 +149,17 @@ func TestControl_DebouncedChangeIsReadWhenTheWindowEnds(t *testing.T) {
 	}, 2*time.Second, 10*time.Millisecond, "a trailing re-read after the window")
 	assert.Len(t, got, 1, "one trailing re-read, not one per dropped notification")
 	assert.Contains(t, got[len(got)-1].Value, "late")
+}
+
+// Before the connection is Ready, wait-for and the fast ticker still run, so the debounce drops duplicates as before.
+func TestControl_DebounceDropsWithoutRereadWhileNotReady(t *testing.T) {
+	mod, ctl, _, frames := startCtlWatcher(t, control.Connecting, nil)
+	expireDebounce(mod)
+	ctl.send("sessions-changed")
+	require.Len(t, frames(), 1)
+	ctl.send("session-renamed")
+	time.Sleep(800 * time.Millisecond)
+	assert.Empty(t, frames(), "no trailing re-read while wait-for still runs")
 }
 
 // The notification is only a "re-read" signal: nothing it carries reaches the broadcast.

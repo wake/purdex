@@ -330,9 +330,9 @@ func (m *SessionModule) broadcastSessions() {
 	// nearly simultaneously.
 	m.wstate.mu.Lock()
 	if since := time.Since(m.wstate.lastBroadcast); since < 500*time.Millisecond {
-		// With a control connection there may be no wait-for and a 30s ticker behind this: re-read once when the
-		// window ends so a change dropped here is not left for the reconcile. Without one, behaviour is unchanged.
-		if m.ctl != nil && !m.wstate.trailing {
+		// While the control connection is Ready there is no wait-for and the ticker is 30s: re-read once when the
+		// window ends so a change dropped here is not left for the reconcile. Otherwise, behaviour is unchanged.
+		if m.wstate.ctlReady && !m.wstate.trailing {
 			m.wstate.trailing = true
 			time.AfterFunc(500*time.Millisecond-since, m.trailingBroadcast)
 		}
