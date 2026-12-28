@@ -528,6 +528,12 @@ describe('paging and jumping', () => {
     expect(entry()?.doc.turns.map((t) => t.index)).toEqual([9])
   })
 
+  it('returnToLive says false when its read failed, also for a document that was already on the newest window', async () => {
+    await live()
+    api.snapshot.mockRejectedValueOnce(new ConversationApiError(503, 'busy'))
+    expect(await useConversationStore.getState().returnToLive(H, S)).toBe(false)
+  })
+
   it('nothing is done for a conversation nobody holds', async () => {
     await useConversationStore.getState().loadBefore(H, S)
     await useConversationStore.getState().returnToLive(H, S)

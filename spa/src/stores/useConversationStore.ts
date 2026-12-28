@@ -327,7 +327,9 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       rt.returning = run
       await run // never rejects: connect handles its own failures
       if (rt.returning === run) rt.returning = null
-      return runtimes.get(key) === rt && rt.navId === id && get().byKey[key]?.doc.detached === false
+      const doc = get().byKey[key]?.doc
+      // the cursor was emptied above: only a window that landed gives it one again, so an empty one means this read failed
+      return runtimes.get(key) === rt && rt.navId === id && doc?.detached === false && doc.cursor !== ''
     },
 
     loadSubagent: async (hostId, sessionId, agentId) => {
