@@ -100,7 +100,7 @@ func TestRetiredHostConfig_LeadRelayOfARemoteMemberIsNotGated(t *testing.T) {
 	}
 }
 
-// Phase 5 N1(a): hello carries no idle numbers any more; the threshold and the growth stay. Red while the daemon still sends them.
+// Phase 5 N1(a): hello carries no idle numbers any more, and (7b-1a) no threshold or growth either.
 func TestRetiredHostConfig_HelloHasNoIdleNumbers(t *testing.T) {
 	f := newFixture(t)
 	retiredHostConfig(t, f)
@@ -118,8 +118,8 @@ func TestRetiredHostConfig_HelloHasNoIdleNumbers(t *testing.T) {
 		}
 	}
 	for _, k := range []string{"threshold", "min_growth"} {
-		if _, ok := raw[k]; !ok {
-			t.Fatalf("hello lost %q: %s", k, body)
+		if _, ok := raw[k]; ok {
+			t.Fatalf("hello still carries %q: %s", k, body)
 		}
 	}
 }
