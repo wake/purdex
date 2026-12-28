@@ -492,3 +492,21 @@ func TestRelayBegin_ReplayByRequestIDReturnsTheSameOp(t *testing.T) {
 		t.Fatalf("malformed request_id: %d", code)
 	}
 }
+
+// Phase 7b-1a: hello no longer carries the threshold numbers; self_relay stays.
+func TestRelayHello_HasNoThresholdNumbers(t *testing.T) {
+	f := newFixture(t)
+	code, body := f.do(http.MethodPost, "/api/relay/hello", team.RelayHelloRequest{SessionID: "sid-1", ModVersion: "1", Agent: "cc"})
+	var raw map[string]any
+	if err := json.Unmarshal(body, &raw); code != http.StatusOK || err != nil {
+		t.Fatalf("hello: %d %s", code, body)
+	}
+	for _, k := range []string{"threshold", "min_growth"} {
+		if _, ok := raw[k]; ok {
+			t.Fatalf("hello still carries %q: %s", k, body)
+		}
+	}
+	if _, ok := raw["self_relay"]; !ok {
+		t.Fatalf("hello lost self_relay: %s", body)
+	}
+}
