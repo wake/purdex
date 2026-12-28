@@ -16,8 +16,9 @@ import (
 )
 
 var (
-	ErrNotReady = errors.New("control: not connected")
-	errWedged   = errors.New("control: command wedged")
+	ErrNotReady     = errors.New("control: not connected")
+	errWedged       = errors.New("control: command wedged")
+	errWrongSession = errors.New("control: client left the dedicated session")
 )
 
 // Options: Socket is for tests only (tmux -L); production leaves it empty and uses the default socket like every other fork.
@@ -35,15 +36,15 @@ const (
 	Ready
 )
 
-// Conn owns one `tmux -u -C attach -f ignore-size,no-output,read-only[,no-detach-on-destroy]` child and reconnects it.
+// Conn owns one `tmux -u -C attach -t =pdx-control -f ignore-size,no-output,read-only` child and reconnects it.
 type Conn struct {
 	opts Options
 	kick chan struct{}
 
-	idleWait  time.Duration // wait after an attempt that never reached Ready; tests shorten it
-	verKnown  bool          // supervisor goroutine only
-	noDetach  bool
-	beforeSub func() // test seam: runs after the generation read, before subscriptions are sent
+	idleWait    time.Duration // wait after an attempt that never reached Ready; tests shorten it
+	verKnown    bool          // supervisor goroutine only
+	beforeSub   func()        // test seam: runs after the generation read, before subscriptions are sent
+	afterEnsure func()        // test seam: runs after ensureDedicated succeeds, before the attach
 
 	mu      sync.Mutex
 	subs    map[*subscriber]struct{}
@@ -293,11 +294,12 @@ func cleanEnv() []string {
 
 func (c *Conn) connectOnce(ctx context.Context) (res connResult) {
 	c.set(Connecting, "", nil, "")
+	downGauge := "down"
 	defer func() {
 		if res.disabled {
 			c.set(Down, "", nil, "")
 		} else {
-			c.set(Down, "", nil, "down")
+			c.set(Down, "", nil, downGauge)
 		}
 	}()
 
@@ -308,21 +310,26 @@ func (c *Conn) connectOnce(ctx context.Context) (res connResult) {
 		if err != nil {
 			return // not remembered: the next attempt probes again
 		}
-		connect, noDetach := versionGate(string(out))
+		connect := versionGate(string(out))
 		if !connect {
 			res.disabled = true
 			c.set(Down, "", nil, "disabled:version")
 			return
 		}
-		c.verKnown, c.noDetach = true, noDetach
+		c.verKnown = true
 	}
-	noDetach := c.noDetach
-	flags := "ignore-size,no-output,read-only"
-	if noDetach {
-		flags += ",no-detach-on-destroy"
+	switch c.ensureDedicated(ctx) {
+	case dedTaken:
+		downGauge = "name_taken"
+		return
+	case dedDown:
+		return
+	}
+	if c.afterEnsure != nil {
+		c.afterEnsure()
 	}
 	// The child outlives ctx on purpose: shutdown is graceful (close stdin) and kills only after 1s.
-	cmd := execstat.CommandContext(context.Background(), "tmux.control", c.opts.Bin, c.tmuxArgs("-u", "-C", "attach", "-f", flags)...)
+	cmd := execstat.CommandContext(context.Background(), "tmux.control", c.opts.Bin, c.tmuxArgs("-u", "-C", "attach", "-t", "="+dedicatedSession, "-f", "ignore-size,no-output,read-only")...)
 	cmd.Env = cleanEnv()
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -341,7 +348,16 @@ func (c *Conn) connectOnce(ctx context.Context) (res connResult) {
 
 	closed := make(chan struct{})
 	var closeErr error
-	s := &session{w: stdin, notify: c.emit, onClose: func(err error) { closeErr = err; close(closed) }}
+	var s *session
+	notify := func(n Notification) {
+		// second line of defence behind detach-on-destroy: never stay attached to a session that is not ours
+		if n.Name == "session-changed" && len(n.Args) > 1 && strings.Join(n.Args[1:], " ") != dedicatedSession {
+			s.close(errWrongSession)
+			return
+		}
+		c.emit(n)
+	}
+	s = &session{w: stdin, notify: notify, onClose: func(err error) { closeErr = err; close(closed) }}
 	readerDone := make(chan struct{})
 	go func() {
 		defer close(readerDone)
@@ -375,8 +391,19 @@ func (c *Conn) connectOnce(ctx context.Context) (res connResult) {
 
 	gctx, cancel := context.WithTimeout(ctx, c.opts.Timeout)
 	gen, err := s.run(gctx, []string{"display-message", "-p", "#{pid}:#{start_time}"})
+	var owner string
+	if err == nil {
+		// the session may have been swapped since ensureDedicated: check the marker of the one actually attached.
+		// show-options reads the session scope only; a #{@...} format would also take a pane or window option.
+		owner, err = s.run(gctx, []string{"show-options", "-v", "-q", ownerOption})
+	}
 	cancel()
 	if err != nil {
+		return
+	}
+	if strings.TrimSpace(owner) != ownerValue {
+		nameTaken()
+		downGauge = "name_taken"
 		return
 	}
 	if c.beforeSub != nil {

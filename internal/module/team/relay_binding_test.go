@@ -13,7 +13,7 @@ import (
 // Mutation gate: leave PID/PaneID out of the begin's op → red.
 func TestRelayBegin_FillsPIDAndPane(t *testing.T) {
 	f := newFixture(t)
-	out := f.begin("sid-1") // fixture origin: pid 10, tmux "mt0:@1.%1"
+	out := f.personOpened("sid-1") // fixture origin: pid 10, tmux "mt0:@1.%1"
 	if out.Op.PID != 10 || out.Op.PaneID != "%1" {
 		t.Fatalf("begin op = pid %d pane %q, want 10 / %%1", out.Op.PID, out.Op.PaneID)
 	}
@@ -51,7 +51,7 @@ func TestCleared_MemberOpBindsToItsPID(t *testing.T) {
 		t.Fatalf("same pid: %d %+v", code, ae)
 	}
 	// pid 0 with a request id that names a live approval row (origin pid 10): a member op must NOT fall back to it.
-	row := f.begin("sid-1")
+	row := f.personOpened("sid-1")
 	mk("op-z", "sid-mz", 0)
 	if _, err := f.m.store.db.Exec(`UPDATE relay_ops SET request_id = ? WHERE id = 'op-z'`, row.RequestID); err != nil {
 		t.Fatal(err)
@@ -68,8 +68,7 @@ func TestCleared_MemberOpBindsToItsPID(t *testing.T) {
 // A self op written before the column existed (pid 0) still binds through its approval row's origin pid.
 func TestCleared_SelfOpFromBeforeP62aFallsBackToTheApprovalRow(t *testing.T) {
 	f := newFixture(t)
-	out := f.begin("sid-1") // origin pid 10
-	f.decide(out.RequestID, "approve")
+	out := f.personOpened("sid-1") // origin pid 10
 	if _, err := f.m.store.db.Exec(`UPDATE relay_ops SET pid = 0, pane_id = '' WHERE id = ?`, out.Op.ID); err != nil {
 		t.Fatal(err)
 	}

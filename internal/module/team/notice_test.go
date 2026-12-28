@@ -13,10 +13,7 @@ import (
 // relayLeadTo drives a lead's self relay of sid-1 to cleared, moving it to newSID; it returns the op id.
 func (f *fixture) relayLeadTo(newSID string) string {
 	f.t.Helper()
-	out := f.begin("sid-1")
-	if code, body := f.decide(out.RequestID, "approve"); code != 200 {
-		f.t.Fatalf("approve relay: %d %s", code, body)
-	}
+	out := f.personOpened("sid-1")
 	for _, st := range []team.RelayState{team.RelayWriting, team.RelayWritten} {
 		if code, _, ae := f.report(out.Op.ID, team.RelayReportRequest{State: st}); code != 200 {
 			f.t.Fatalf("report %s: %d %+v", st, code, ae)

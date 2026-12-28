@@ -111,7 +111,7 @@ func TestConnDetachReconnects(t *testing.T) {
 	c, _ := startConn(t, sock)
 	waitReady(t, c, 2*time.Second)
 	before := eventCount("tmux.control.reconnect")
-	tmuxOut(t, sock, "detach-client", "-s", tmuxOut(t, sock, "list-clients", "-F", "#{client_session}"))
+	tmuxOut(t, sock, "detach-client", "-s", "pdx-control")
 	waitFor(t, 3*time.Second, "reconnect", func() bool {
 		return eventCount("tmux.control.reconnect") > before && c.State() == Ready
 	})
@@ -120,33 +120,129 @@ func TestConnDetachReconnects(t *testing.T) {
 	}
 }
 
-func TestConnAttachedSessionKilledStaysReady(t *testing.T) {
+// Guard 1 alone: the session the Conn creates carries its own session-level detach-on-destroy on.
+func TestConnDedicatedSessionHasOwnDetachOnDestroy(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock, "-s", "a")
+	tmuxOut(t, sock, "set", "-g", "detach-on-destroy", "off")
+	c, _ := startConn(t, sock)
+	waitReady(t, c, 2*time.Second)
+	if got := tmuxOut(t, sock, "show-options", "-t", "=pdx-control:", "-v", "detach-on-destroy"); got != "on" {
+		t.Fatalf("session-level detach-on-destroy = %q, want on", got)
+	}
+}
+
+// Guard 2 alone: pdx-control made elsewhere (no session-level option) under a global detach-on-destroy off. tmux then
+// moves the control client to a/b when pdx-control dies; the %session-changed check must drop it and reconnect.
+func TestConnSessionChangedGuardAlone(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock, "-s", "a", "tail", "-f", "/dev/null")
+	newSession(t, sock, "-s", "b", "tail", "-f", "/dev/null")
+	newSession(t, sock, "-s", "pdx-control", "sh", "-c", "exec sleep 600")
+	tmuxOut(t, sock, "set-option", "-t", "=pdx-control:", ownerOption, ownerValue) // marked, but no session-level detach-on-destroy
+	tmuxOut(t, sock, "set", "-g", "detach-on-destroy", "off")
+	c, _ := startConn(t, sock)
+	waitReady(t, c, 2*time.Second)
+	ctl := func() string {
+		for _, l := range strings.Split(tmuxOut(t, sock, "list-clients", "-F", "#{client_control_mode} #{client_session}"), "\n") {
+			if s, ok := strings.CutPrefix(l, "1 "); ok {
+				return s
+			}
+		}
+		return ""
+	}
+	old := tmuxOut(t, sock, "display-message", "-p", "-t", "=pdx-control:", "#{session_id}")
+	tmuxOut(t, sock, "kill-session", "-t", "=pdx-control")
+	end := time.Now().Add(2 * time.Second)
+	for {
+		if s := ctl(); s == "a" || s == "b" {
+			t.Fatalf("control client stayed on %q", s)
+		}
+		if c.State() == Ready && ctl() == "pdx-control" &&
+			tmuxOut(t, sock, "display-message", "-p", "-t", "=pdx-control:", "#{session_id}") != old {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatalf("not Ready on a new pdx-control within 2s (state %v, on %q)", c.State(), ctl())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// D-5: with the user's global detach-on-destroy off, killing pdx-control must not move the control client onto
+// a or b; it reconnects and is Ready again on a freshly created pdx-control within 2s.
+func TestConnDedicatedSessionKilledRecreates(t *testing.T) {
 	sock := newSock(t)
 	newSession(t, sock, "-s", "a")
 	newSession(t, sock, "-s", "b")
+	tmuxOut(t, sock, "set", "-g", "detach-on-destroy", "off")
 	c, _ := startConn(t, sock)
 	waitReady(t, c, 2*time.Second)
-	before := eventCount("tmux.control.reconnect")
-	tmuxOut(t, sock, "kill-session", "-t", tmuxOut(t, sock, "list-clients", "-F", "#{client_session}"))
-	end := time.Now().Add(700 * time.Millisecond)
-	for time.Now().Before(end) {
-		if c.State() != Ready {
-			t.Fatal("connection dropped when the attached session was killed")
+	ctlSession := func() string {
+		for _, l := range strings.Split(tmuxOut(t, sock, "list-clients", "-F", "#{client_control_mode} #{client_session}"), "\n") {
+			if s, ok := strings.CutPrefix(l, "1 "); ok {
+				return s
+			}
 		}
-		time.Sleep(20 * time.Millisecond)
+		return ""
 	}
-	if eventCount("tmux.control.reconnect") != before {
-		t.Fatal("reconnected")
+	if got := ctlSession(); got != "pdx-control" {
+		t.Fatalf("control client on %q, want pdx-control", got)
 	}
-	if _, err := c.Run(context.Background(), "display-message", "-p", "ok"); err != nil {
-		t.Fatalf("Run: %v", err)
+	oldID := tmuxOut(t, sock, "display-message", "-p", "-t", "=pdx-control:", "#{session_id}")
+	tmuxOut(t, sock, "kill-session", "-t", "=pdx-control")
+	end := time.Now().Add(2 * time.Second)
+	for {
+		if s := ctlSession(); s == "a" || s == "b" {
+			t.Fatalf("control client moved onto %q", s)
+		}
+		if c.State() == Ready && ctlSession() == "pdx-control" &&
+			tmuxOut(t, sock, "display-message", "-p", "-t", "=pdx-control:", "#{session_id}") != oldID {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("not Ready on a new pdx-control within 2s (state %v, on %q)", c.State(), ctlSession())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Renaming pdx-control is a known limitation: record what tmux and the Conn actually do.
+func TestConnRenamedDedicatedSessionBehaviour(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock, "-s", "a")
+	c, _ := startConn(t, sock)
+	waitReady(t, c, 2*time.Second)
+	tmuxOut(t, sock, "rename-session", "-t", "=pdx-control", "old-control")
+	time.Sleep(1500 * time.Millisecond)
+	t.Logf("after rename: state=%v sessions=%q clients=%q", c.State(),
+		tmuxOut(t, sock, "list-sessions", "-F", "#{session_name}"),
+		tmuxOut(t, sock, "list-clients", "-F", "#{client_control_mode} #{client_session}"))
+}
+
+// the new session runs no shell and carries a session-level detach-on-destroy on
+func TestConnCreatesDedicatedSession(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock, "-s", "a")
+	c, _ := startConn(t, sock)
+	waitReady(t, c, 2*time.Second)
+	if got := tmuxOut(t, sock, "show-options", "-t", "=pdx-control:", "detach-on-destroy"); got != "detach-on-destroy on" {
+		t.Fatalf("session option = %q", got)
+	}
+	if got := tmuxOut(t, sock, "display-message", "-p", "-t", "=pdx-control:", "#{pane_current_command}"); got != "sleep" {
+		t.Fatalf("pane command = %q", got)
+	}
+	if n := strings.Count(tmuxOut(t, sock, "list-sessions", "-F", "#{session_name}"), "pdx-control"); n != 1 {
+		t.Fatalf("pdx-control sessions = %d", n)
 	}
 }
 
 func TestConnDoesNotResizeWindow(t *testing.T) {
 	sock := newSock(t)
-	newSession(t, sock, "-x", "120", "-y", "40")
-	size := func() string { return tmuxOut(t, sock, "display-message", "-p", "#{window_width}x#{window_height}") }
+	newSession(t, sock, "-s", "w", "-x", "120", "-y", "40")
+	size := func() string {
+		return tmuxOut(t, sock, "display-message", "-p", "-t", "=w:", "#{window_width}x#{window_height}")
+	}
 	before := size()
 	c, _ := startConn(t, sock)
 	waitReady(t, c, 2*time.Second)
@@ -184,14 +280,14 @@ func TestConnForgedPathReconnects(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	newSession(t, sock, "-c", dir)
+	newSession(t, sock, "-s", "forge", "-c", dir)
 	waitFor(t, 2*time.Second, "pane cwd", func() bool {
-		return strings.Contains(tmuxOut(t, sock, "display-message", "-p", "#{pane_current_path}"), "%end")
+		return strings.Contains(tmuxOut(t, sock, "display-message", "-p", "-t", "=forge:", "#{pane_current_path}"), "%end")
 	})
 	c, _ := startConn(t, sock)
 	waitReady(t, c, 2*time.Second)
 	before := eventCount("tmux.control.forged")
-	_, err := c.Run(context.Background(), "display-message", "-p", "#{pane_current_path}")
+	_, err := c.Run(context.Background(), "display-message", "-p", "-t", "=forge:", "#{pane_current_path}")
 	if !errors.Is(err, ErrClosed) {
 		t.Fatalf("err = %v, want ErrClosed", err)
 	}
@@ -199,11 +295,15 @@ func TestConnForgedPathReconnects(t *testing.T) {
 	waitReady(t, c, 3*time.Second)
 }
 
-// plainAttachLands runs a plain `tmux attach` (no -t) on a pty, reports which session it landed on, then stops it.
-func plainAttachLands(t *testing.T, sock string) string {
+// plainClient starts a plain `tmux attach` (no -t) on a pty and returns the session it landed on; stop kills it.
+func plainClient(t *testing.T, sock, target string) (landed string, stop func()) {
 	t.Helper()
-	scr := exec.Command("script", "-q", "/dev/null", "tmux", "-L", sock, "attach")
-	scr.Env = append(os.Environ(), "TERM=xterm-256color") // the job runner may not set one
+	args := []string{"-q", "/dev/null", "tmux", "-L", sock, "attach"}
+	if target != "" {
+		args = append(args, "-t", target)
+	}
+	scr := exec.Command("script", args...)
+	scr.Env = append(os.Environ(), "TERM=xterm-256color")
 	in, err := scr.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -211,36 +311,104 @@ func plainAttachLands(t *testing.T, sock string) string {
 	if err := scr.Start(); err != nil {
 		t.Skipf("script: %v", err)
 	}
-	plain := func() (string, bool) {
-		for _, l := range strings.Split(tmuxOut(t, sock, "list-clients", "-F", "#{client_control_mode} #{client_session}"), "\n") {
-			if s, ok := strings.CutPrefix(l, "0 "); ok {
-				return s, true
+	plain := func() map[string]string { // client pid -> session, plain clients only
+		m := map[string]string{}
+		for _, l := range strings.Split(tmuxOut(t, sock, "list-clients", "-F", "#{client_control_mode} #{client_pid} #{client_session}"), "\n") {
+			if f := strings.Fields(l); len(f) == 3 && f[0] == "0" {
+				m[f[1]] = f[2]
 			}
 		}
-		return "", false
+		return m
 	}
-	var got string
-	waitFor(t, 3*time.Second, "plain client", func() bool { var ok bool; got, ok = plain(); return ok })
-	in.Close()
-	scr.Process.Kill()
-	scr.Wait()
-	waitFor(t, 3*time.Second, "plain client gone", func() bool { _, ok := plain(); return !ok })
+	before := plain()
+	var pid string
+	waitFor(t, 3*time.Second, "plain client", func() bool {
+		for p, s := range plain() {
+			if _, old := before[p]; !old {
+				pid, landed = p, s
+				return true
+			}
+		}
+		return false
+	})
+	return landed, func() {
+		in.Close()
+		scr.Process.Kill()
+		scr.Wait()
+		waitFor(t, 3*time.Second, "plain client gone", func() bool { _, ok := plain()[pid]; return !ok })
+	}
+}
+
+func plainAttachLands(t *testing.T, sock string) string {
+	got, stop := plainClient(t, sock, "")
+	stop()
 	return got
 }
 
-// tmux 3.6a behaviour, written into spec 2.3: a bare attach lands on the most recent session (Y) when there is no
-// control client, but on X once a control client sits on Y. If these values change, update the spec.
-func TestConnPlainAttachWithAndWithoutControlClient(t *testing.T) {
-	sock := newSock(t)
-	newSession(t, sock, "-s", "X")
-	newSession(t, sock, "-s", "Y")
-	if got := plainAttachLands(t, sock); got != "Y" {
-		t.Fatalf("without a control client: landed on %q, want Y", got)
+// D-6 (tmux 3.6a, spec 2.3): where a bare `tmux attach` lands with and without the control client.
+// Case 5 is a recorded limitation (control client attached last, every user session already has a client).
+func TestConnPlainAttachLandsOnUserSession(t *testing.T) {
+	type tc struct {
+		name string
+		run  func(t *testing.T, sock string) string
+		want string
 	}
-	c, _ := startConn(t, sock)
-	waitReady(t, c, 2*time.Second)
-	if got := plainAttachLands(t, sock); got != "X" {
-		t.Fatalf("with a control client: landed on %q, want X", got)
+	start := func(t *testing.T, sock string) *Conn {
+		c, _ := startConn(t, sock)
+		waitReady(t, c, 2*time.Second)
+		return c
+	}
+	for _, c := range []tc{
+		{"1 X and Y unattached, no control client (baseline)", func(t *testing.T, sock string) string {
+			newSession(t, sock, "-s", "X", "tail", "-f", "/dev/null")
+			newSession(t, sock, "-s", "Y", "tail", "-f", "/dev/null")
+			return plainAttachLands(t, sock)
+		}, "Y"},
+		{"2 one unattached user session", func(t *testing.T, sock string) string {
+			newSession(t, sock, "-s", "X", "tail", "-f", "/dev/null")
+			start(t, sock)
+			return plainAttachLands(t, sock)
+		}, "X"},
+		{"3 X and Y attached, pdx-control not most recent", func(t *testing.T, sock string) string {
+			newSession(t, sock, "-s", "X", "tail", "-f", "/dev/null")
+			newSession(t, sock, "-s", "Y", "tail", "-f", "/dev/null")
+			start(t, sock)
+			_, s1 := plainClient(t, sock, "=X")
+			defer s1()
+			_, s2 := plainClient(t, sock, "=Y")
+			defer s2()
+			return plainAttachLands(t, sock)
+		}, "Y"},
+		{"4 X and Y unattached, control attached last", func(t *testing.T, sock string) string {
+			newSession(t, sock, "-s", "X", "tail", "-f", "/dev/null")
+			newSession(t, sock, "-s", "Y", "tail", "-f", "/dev/null")
+			start(t, sock)
+			return plainAttachLands(t, sock)
+		}, "Y"},
+		{"5 X and Y attached, control attached last (recorded)", func(t *testing.T, sock string) string {
+			newSession(t, sock, "-s", "X", "tail", "-f", "/dev/null")
+			newSession(t, sock, "-s", "Y", "tail", "-f", "/dev/null")
+			_, s1 := plainClient(t, sock, "=X")
+			defer s1()
+			_, s2 := plainClient(t, sock, "=Y")
+			defer s2()
+			start(t, sock)
+			return plainAttachLands(t, sock)
+		}, "pdx-control"},
+		{"6 only pdx-control", func(t *testing.T, sock string) string {
+			newSession(t, sock, "-s", "X", "tail", "-f", "/dev/null")
+			c := start(t, sock)
+			tmuxOut(t, sock, "kill-session", "-t", "=X")
+			waitReady(t, c, 2*time.Second)
+			return plainAttachLands(t, sock)
+		}, "pdx-control"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			sock := newSock(t)
+			if got := c.run(t, sock); got != c.want {
+				t.Fatalf("landed on %q, want %q", got, c.want)
+			}
+		})
 	}
 }
 
@@ -268,19 +436,13 @@ func TestConnNoServerNoSession(t *testing.T) {
 	if _, err := c.Run(context.Background(), "display-message", "-p", "x"); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("Run = %v, want ErrNotReady", err)
 	}
-	// a server that keeps running with zero sessions
+	// a server that keeps running with zero sessions: the Conn makes its own session (it never starts a server itself)
 	tmuxOut(t, sock, "-f", "/dev/null", "start-server", ";", "set", "-s", "exit-empty", "off")
-	c.Kick()
-	time.Sleep(300 * time.Millisecond)
-	if c.State() != Down {
-		t.Fatalf("state with no session = %v", c.State())
-	}
-	if _, err := c.Run(context.Background(), "display-message", "-p", "x"); !errors.Is(err, ErrNotReady) {
-		t.Fatalf("Run = %v, want ErrNotReady", err)
-	}
-	tmuxOut(t, sock, "new-session", "-d")
-	c.Kick()
+	c.Kick() // a live server with no session: pdx-control is created, no Kick needed after this
 	waitReady(t, c, 2*time.Second)
+	if got := tmuxOut(t, sock, "list-sessions", "-F", "#{session_name}"); got != "pdx-control" {
+		t.Fatalf("sessions = %q", got)
+	}
 }
 
 func TestConnWedgedConnectionIsReplaced(t *testing.T) {
@@ -355,18 +517,20 @@ func TestConnNoServerProbesOnceAndBacksOff(t *testing.T) {
 	time.Sleep(1300 * time.Millisecond)
 	data, _ := os.ReadFile(logf)
 	calls := strings.Split(strings.TrimSpace(string(data)), "\n")
-	var vers, attaches int
+	var vers, attaches, has int
 	for _, l := range calls {
 		switch {
 		case strings.HasSuffix(l, " -V"):
 			vers++
-		case strings.Contains(l, " attach "):
+		case strings.Contains(l, " has-session "):
+			has++
+		case strings.Contains(l, " attach "), strings.Contains(l, "new-session"):
 			attaches++
 		}
 	}
 	// 1.3s / 250ms: at most 6 attempts if spaced by idleWait; at least 3 proves it kept retrying.
-	if vers != 1 || attaches < 3 || attaches > 6 {
-		t.Fatalf("tmux -V x%d, attach x%d; calls:\n%s", vers, attaches, data)
+	if vers != 1 || attaches != 0 || has < 3 || has > 6 {
+		t.Fatalf("tmux -V x%d, has-session x%d, attach/new-session x%d; calls:\n%s", vers, has, attaches, data)
 	}
 	newSession(t, sock)
 	c.Kick()
@@ -408,7 +572,7 @@ func TestConnSubscriptionSurvivesReconnect(t *testing.T) {
 	t.Cleanup(cancel)
 	waitReady(t, c, 2*time.Second)
 	tmuxOut(t, sock, "split-window", "-d", "-t", "a")
-	waitTopo(t, ch, 3)
+	waitTopo(t, ch, 4)
 
 	tmuxOut(t, sock, "kill-server")
 	waitFor(t, time.Second, "Down", func() bool { return c.State() == Down })
@@ -416,7 +580,7 @@ func TestConnSubscriptionSurvivesReconnect(t *testing.T) {
 	c.Kick()
 	waitReady(t, c, 2*time.Second)
 	tmuxOut(t, sock, "split-window", "-d", "-t", "a")
-	waitTopo(t, ch, 2)
+	waitTopo(t, ch, 3)
 }
 
 func TestConnNotificationsReplayState(t *testing.T) {
@@ -586,4 +750,74 @@ func TestLateSubscribeRefusedClosesSession(t *testing.T) {
 	_, n := x.next(t)
 	x.reply(10, n, "error", "bad subscription")
 	waitFor(t, 3*time.Second, "session closed", func() bool { return x.closeCount() == 1 })
+}
+
+// An unmarked pdx-control is somebody else's: stay Down, change nothing, report name_taken; once it is gone, create our own.
+func TestConnNameTakenStaysDownAndUntouched(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock, "-s", "pdx-control", "sh", "-c", "exec sleep 600")
+	tmuxOut(t, sock, "set-option", "-t", "=pdx-control:", "@mine", "x")
+	before := eventCount("tmux.control.name_taken")
+	c, _ := startConn(t, sock)
+	waitFor(t, 2*time.Second, "name_taken event", func() bool { return eventCount("tmux.control.name_taken") > before })
+	time.Sleep(300 * time.Millisecond)
+	if c.State() == Ready {
+		t.Fatal("attached to a session that is not ours")
+	}
+	if got := tmuxOut(t, sock, "show-options", "-t", "=pdx-control:"); got != "@mine x" {
+		t.Fatalf("foreign session options changed: %q", got)
+	}
+	if n := tmuxOut(t, sock, "list-windows", "-t", "=pdx-control:", "-F", "x"); n != "x" {
+		t.Fatalf("windows changed: %q", n)
+	}
+	tmuxOut(t, sock, "new-session", "-d", "-s", "keep", "sh", "-c", "exec sleep 600") // keep the server alive
+	tmuxOut(t, sock, "kill-session", "-t", "=pdx-control")
+	c.Kick()
+	waitReady(t, c, 3*time.Second)
+	if got := tmuxOut(t, sock, "show-options", "-t", "=pdx-control:", "-v", ownerOption); got != ownerValue {
+		t.Fatalf("recreated session owner = %q", got)
+	}
+}
+
+// The session can be swapped between the ensure check and the attach: the marker is read again over the connection.
+func TestConnOwnerRecheckedAfterAttach(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock, "-s", "keep", "sh", "-c", "exec sleep 600") // keeps the server alive across the swap
+	before := eventCount("tmux.control.name_taken")
+	c := New(Options{Socket: sock})
+	swapped := false
+	c.afterEnsure = func() {
+		if swapped {
+			return
+		}
+		swapped = true
+		tmuxOut(t, sock, "kill-session", "-t", "=pdx-control")
+		newSession(t, sock, "-s", "pdx-control", "sh", "-c", "exec sleep 600")
+		// a pane-level marker must not pass for the session's own
+		tmuxOut(t, sock, "set-option", "-p", "-t", "=pdx-control:", ownerOption, ownerValue)
+		tmuxOut(t, sock, "set-option", "-w", "-t", "=pdx-control:", ownerOption, ownerValue)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	c.Start(ctx)
+	waitFor(t, 3*time.Second, "name_taken event", func() bool { return eventCount("tmux.control.name_taken") > before })
+	time.Sleep(300 * time.Millisecond)
+	if c.State() == Ready {
+		t.Fatal("stayed attached to a session swapped in after the check")
+	}
+	if got := tmuxOut(t, sock, "show-options", "-t", "=pdx-control:"); got != "" {
+		t.Fatalf("foreign session options changed: %q", got)
+	}
+}
+
+// A marked session whose detach-on-destroy was never set (partial create) gets it filled in.
+func TestConnMarkedSessionGetsDetachOnDestroy(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock, "-s", "pdx-control", "sh", "-c", "exec sleep 600")
+	tmuxOut(t, sock, "set-option", "-t", "=pdx-control:", ownerOption, ownerValue)
+	c, _ := startConn(t, sock)
+	waitReady(t, c, 2*time.Second)
+	if got := tmuxOut(t, sock, "show-options", "-t", "=pdx-control:", "-v", "detach-on-destroy"); got != "on" {
+		t.Fatalf("detach-on-destroy = %q, want on", got)
+	}
 }

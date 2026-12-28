@@ -136,7 +136,7 @@ func TestReadSeamFallsBackWhenClosed(t *testing.T) {
 	}
 	before, fb := tagTotal("tmux.read"), eventTotal("tmux.ctl.fallback")
 	out, err := rig.ctl.read(context.Background(), "tmux.read.Seam", "list-sessions", "-F", "#{session_name}")
-	if err != nil || string(out) != "side\n工作\n" {
+	if err != nil || string(out) != control.DedicatedSession()+"\nside\n工作\n" { // the connection's own session stays after it closes
 		t.Fatalf("out %q err %v", out, err)
 	}
 	if got := tagTotal("tmux.read"); got != before+1 {
@@ -233,7 +233,8 @@ func boundedReadCalls(ctx context.Context) map[string]func(*RealExecutor) (any, 
 	}
 }
 
-func TestListSessionsWithNoSessionsIsEmptyBothWays(t *testing.T) {
+// With the connection up the server always holds its dedicated session, so "no user sessions" lists just that one.
+func TestListSessionsWithNoUserSessionsIsTheSameBothWays(t *testing.T) {
 	rig := newControlRig(t)
 	for _, n := range []string{"工作", "side"} {
 		if out, err := exec.Command("tmux", "kill-session", "-t", "="+n).CombinedOutput(); err != nil {
@@ -246,8 +247,8 @@ func TestListSessionsWithNoSessionsIsEmptyBothWays(t *testing.T) {
 		d, ok, err := r.ListSessionsDetailed(ctx)
 		return []any{d, ok}, err
 	})
-	if s, err := rig.ctl.ListSessions(ctx); s != nil || err != nil {
-		t.Fatalf("ListSessions = %v, %v; want nil, nil", s, err)
+	if s, err := rig.ctl.ListSessions(ctx); err != nil || len(s) != 1 || s[0].Name != control.DedicatedSession() {
+		t.Fatalf("ListSessions = %v, %v; want only %s", s, err, control.DedicatedSession())
 	}
 }
 
