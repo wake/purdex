@@ -19,7 +19,8 @@ import (
 // Mutation gate: drop joinWatchers from Stop → Stop returns while the goroutine is held → red.
 func TestStop_JoinsTheWaitForGoroutine(t *testing.T) {
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "tmux"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755))
+	args := filepath.Join(dir, "args")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tmux"), []byte("#!/bin/sh\necho \"$@\" > '"+args+"'\nexec sleep 30\n"), 0o755))
 	t.Setenv("PATH", dir+":/bin:/usr/bin")
 
 	mod, _, _ := newTestModule(t)
@@ -32,6 +33,13 @@ func TestStop_JoinsTheWaitForGoroutine(t *testing.T) {
 		<-release
 	}
 	require.NoError(t, mod.Start(context.Background()))
+	// The module's default waitForFn is the real `tmux wait-for` (tests elsewhere swap it out, #4239); the child has
+	// started before the cancel below.
+	require.Eventually(t, func() bool { _, err := os.Stat(args); return err == nil }, 5*time.Second, 10*time.Millisecond,
+		"the watcher never ran tmux")
+	got, err := os.ReadFile(args)
+	require.NoError(t, err)
+	require.Equal(t, "wait-for "+waitForChannel+"\n", string(got))
 
 	stopped := make(chan struct{})
 	go func() {
