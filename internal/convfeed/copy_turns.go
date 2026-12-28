@@ -89,7 +89,7 @@ func (e *Entry) UserItems(minAt int64) []UserItem {
 	var out []UserItem
 	for _, t := range e.conv().Turns {
 		for _, it := range t.Items {
-			if it.User != nil && it.User.At >= minAt && (it.User.Source == convmodel.SourceUser || it.User.Source == convmodel.SourceQueued) {
+			if it.User != nil && it.User.At >= minAt && OwnPrompt(it.User.Source) {
 				out = append(out, UserItem{ID: it.User.ID, Text: it.User.Text, Source: string(it.User.Source), At: it.User.At})
 			}
 		}
