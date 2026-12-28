@@ -169,13 +169,13 @@ layla 在 12-28 看過 D 項並裁定。iOS 的查證是她在 air26 的 purdex-
 
 12-28 拆成兩張，原因是原清單加上漏列的四個檔會超過 20 檔：
 - **7-3a-1（三個數字欄位與讀它們的一方，12 檔）**：`Member.relay_quota`、`RosterSession.relay_quota`、`lead_relay_quota` 與讀它們的地方，以及 `pdx team` 表頭那一行（D3、D16）。檔：`internal/team/wire_roster.go`、`wire_team.go`、`wire.go`、`internal/module/team/roster.go`、`team_handler.go`、`cmd/pdx/team_show_cmd.go`；測試 `wire_roster_test.go`、`wire_team_test.go`、`wire_adopt_test.go`、`wire_quota_test.go`、`internal/module/team/quota_test.go`、`cmd/pdx/adopt_cmd_test.go`。`quotaLine` 與 `adopt_cmd_test.go:220-235` 因此在這張刪掉，7-3b 不用再刪。
-- **7-3a-2（PUT、事件、`relay_quotas` 的讀寫、建表與遷移，約 13 檔）**：`quota.go`、`quota_handler.go`、`module.go`、`relay_store.go`、`migrate.go`、`store.go`、`wire_quota.go`；測試 `quota_test.go`、`helpers_test.go`、`relay_person_test.go`、`rq2a_test.go`、`wire_quota_test.go`、`cmd/pdx/relay_quota_guard_test.go`（只拿掉路由引用）。
+- **7-3a-2（PUT、事件、`relay_quotas` 的讀寫、建表與遷移，約 13 檔）**：`quota.go`、`quota_handler.go`、`module.go`、`relay_store.go`、`migrate.go`、`store.go`、`wire_quota.go`；測試 `quota_test.go`、`helpers_test.go`、`relay_person_test.go`、`rq2a_test.go`、`wire_quota_test.go`、`cmd/pdx/relay_quota_guard_test.go`（只拿掉路由引用）、`cmd/pdx/device_scope_test.go`（`TestDeviceScope_RealDaemonRoutes` 的可到達清單拿掉 `PUT /api/team/relay-quota`；`device_scope.go:59` 與該測試其餘字樣留給 7-3b）。實數 14 檔。
 - **7-3a-2 的 PR 說明要寫清楚**：已經有 `relay_quotas` 表的資料庫開起來，表與資料都不動、root 照算；全新的資料庫不再建這張表。並附用舊資料庫開起來的測試（下方新測試第 2 條）。
 - 補列原本漏掉的四個檔：`cmd/pdx/team_show_cmd.go`、`internal/team/wire_adopt_test.go`（都在 7-3a-1）、`internal/module/team/rq2a_test.go`（7-3a-2）、`cmd/pdx/adopt_cmd_test.go`（7-3a-1）。
 
 - **正式碼**：
   - `quota_handler.go`：刪 `handleRelayQuotaPut`、`quotaInRange`、`pendingLineage`、`broadcastRelayQuota`、`relayQuotaOf`。`fillQuotas` 留著，`RelayQuota` 填零值。
-  - `quota.go`：刪 `quotaRow`、`quotaOfRootIn`、`RelayQuotaOf`、`SetRelayQuota`、`KnownSession`、`ProcessOfSession`。`RelayQuotasOf` 改成只讀 `session_lineage` 算 root，不再讀 `relay_quotas`。`chainRootIn` 若只剩 `TestChainRootIn_*` 在用，就連同那三條測試一起刪。
+  - `quota.go`：刪 `quotaRow`、`quotaOfRootIn`、`RelayQuotaOf`、`SetRelayQuota`、`KnownSession`、`ProcessOfSession`。`RelayQuotasOf` 改成只讀 `session_lineage` 算 root，不再讀 `relay_quotas`（實作時改名為 `RootsOf(sids)`，只回 root，不回數字）。`chainRootIn` 若只剩 `TestChainRootIn_*` 在用，就連同那三條測試一起刪。
   - `module.go`：刪路由 `:623`、`quotaMu`、`afterQuotaSet`。
   - `roster.go`：刪 `:104-107,132,148`。
   - `team_handler.go`：刪 `:60-64,159`。
