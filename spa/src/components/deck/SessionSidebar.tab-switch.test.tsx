@@ -5,7 +5,9 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { TabContent } from '../TabContent'
 import { DeckPane } from './DeckPane'
 import { registerModule, clearModuleRegistry, type PaneRendererProps } from '../../lib/module-registry'
+import { getPrimaryPane } from '../../lib/pane-tree'
 import { emptyDoc } from '../../lib/conversations/model'
+import { readSidebar } from '../../lib/conversations/sidebar-memory'
 import type { ConversationItem, Turn } from '../../lib/conversations/types'
 import { useConversationStore, type ConversationEntry } from '../../stores/useConversationStore'
 import { useI18nStore } from '../../stores/useI18nStore'
@@ -56,15 +58,20 @@ const flush = () => act(async () => { await Promise.resolve(); await Promise.res
 const sidebar = () => screen.getByTestId('session-sidebar-scroll')
 const scrollTo = async (top: number) => { sidebar().scrollTop = top; fireEvent.scroll(sidebar()); await flush() }
 const texts = () => screen.getAllByTestId('prompt-row').map((r) => r.textContent?.replace(/^[\d: -]+/, ''))
+const cursors = () => fetchPrompts.mock.calls.map((c) => c[2].cursor)
+const list = () => readSidebar(getPrimaryPane(execTab.layout).id, `${H}\0${SID}`).lists.prompts
 
 describe('the my-messages tab across tab switches', { timeout: 30_000 }, () => {
-  it('stays open with both batches (not asked again) and its scroll position', async () => {
+  it('stays open with both batches (only a reconcile is asked) and its scroll position', async () => {
     const { rerender } = render(<TabContent activeTab={execTab} allTabs={all} />)
     fireEvent.click(screen.getByRole('button', { name: useI18nStore.getState().t('sidebar.prompts') }))
     await flush()
     await scrollTo(700)
     expect(texts()).toEqual(['first batch', 'second batch'])
     await scrollTo(400)
+    expect(cursors()).toEqual([undefined, 'c1'])
+    const before = list()
+    expect(before).toMatchObject({ cursor: 'c2', done: false })
 
     rerender(<TabContent activeTab={dashTab} allTabs={all} />)
     expect(screen.queryByTestId('session-sidebar-content')).toBeNull() // really unmounted
@@ -72,7 +79,10 @@ describe('the my-messages tab across tab switches', { timeout: 30_000 }, () => {
     await flush()
 
     expect(texts()).toEqual(['first batch', 'second batch'])
-    expect(fetchPrompts).toHaveBeenCalledTimes(2)
+    // Coming back asks once, without a cursor: the check against the daemon's newest (spec §4.3). No batch is asked again, and with
+    // nothing new the list is not written.
+    expect(cursors().slice(2)).toEqual([undefined])
+    expect(list()).toBe(before)
     expect(sidebar().scrollTop).toBe(400)
   })
 })
