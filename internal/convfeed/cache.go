@@ -21,8 +21,10 @@ var ErrBusy = errors.New("convfeed: every cache entry is in use")
 type CacheOptions struct {
 	Max  int
 	Idle time.Duration
-	Now  func() time.Time                  // tests inject a fake clock
-	New  func(sessionID string) Normalizer // nil: Claude Code's (ccnorm)
+	Now  func() time.Time // tests inject a fake clock
+	// New makes an empty normalizer for a session; nil: Claude Code's (ccnorm). It runs under the cache's or an entry's
+	// lock, for several sessions at once: it only constructs, and must not block or call back into the cache.
+	New func(sessionID string) Normalizer
 }
 
 // Cache holds one Entry per conversation. Its lock covers only the map and the pin counts: an entry's own mutex is
