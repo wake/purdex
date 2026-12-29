@@ -73,6 +73,18 @@ describe('the collapsed team\'s fold dots', () => {
     expect(dotTitles()).toEqual(['Kenji', 'ghosted'])
   })
 
+  it('follow stale_ms alone: a running member nothing is heard from is a dashed circle', () => {
+    const send = (over: object) => act(() => useAgentStore.getState().applyHookEvent('h1', 's1', { agent_type: 'cc', status: 'running', raw_event_name: 'mod', broadcast_ts: 1, ...over }))
+    const style = () => screen.getByTestId('team-fold-dot').style
+    folded([seat({ sessionId: 'a', role: 'member' })])
+    send({})
+    expect(style().border).toBe('')
+    send({ stale_ms: 1 })
+    expect([style().border, style().background]).toEqual(['1px dashed rgb(250, 204, 21)', 'transparent'])
+    send({})
+    expect(style().border).toBe('')
+  })
+
   it('redraw when the persona collection arrives later', () => {
     folded([seat({ sessionId: 'a', role: 'member' })])
     expect(dotTitles()).toEqual(['deploy'])

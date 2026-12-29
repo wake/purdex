@@ -6,6 +6,7 @@ import { useUISettingsStore } from '../stores/useUISettingsStore'
 import { compositeKey } from '../lib/composite-key'
 import { getAgentIcon } from '../lib/agent-icons'
 import { useActiveMemberKeys } from './useActiveMemberKeys'
+import { lightNoteOf, type LightNote } from '../lib/agent-lights/light-note'
 
 export type TabIconComponent = ComponentType<{ size: number; className?: string }>
 
@@ -17,6 +18,7 @@ export interface SessionAgentIndicator {
   subagentRefs: SubagentRef[]
   isUnread: boolean
   tabIndicatorStyle: TabIndicatorStyle
+  lightNote: LightNote | undefined
 }
 
 /**
@@ -38,6 +40,7 @@ export function useSessionAgentIndicator(
   const isUnread = useAgentStore((s) => (ck ? !!s.unread[ck] && !members.has(ck) : false))
   const subagentRefs = useAgentStore((s) => (ck ? (s.subagents[ck] ?? EMPTY_SUBAGENT_REFS) : EMPTY_SUBAGENT_REFS))
   const agentType = useAgentStore((s) => (ck ? s.agentTypes[ck] : undefined))
+  const lastEvent = useAgentStore((s) => (ck ? s.lastEvents[ck] : undefined))
   const tabIndicatorStyle = useUISettingsStore((s) => s.tabIndicatorStyle)
   const ccIconVariant = useUISettingsStore((s) => s.ccIconVariant)
   const codexIconVariant = useUISettingsStore((s) => s.codexIconVariant)
@@ -46,5 +49,5 @@ export function useSessionAgentIndicator(
     ? (getAgentIcon(agentType, { ccVariant: ccIconVariant, codexVariant: codexIconVariant }) as TabIconComponent | undefined)
     : undefined
 
-  return { agentIcon, agentStatus, subagentRefs, isUnread, tabIndicatorStyle }
+  return { agentIcon, agentStatus, subagentRefs, isUnread, tabIndicatorStyle, lightNote: lightNoteOf(agentStatus, lastEvent) }
 }

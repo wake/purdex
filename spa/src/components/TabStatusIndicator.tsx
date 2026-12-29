@@ -4,6 +4,8 @@ import type { AgentStatus } from '../stores/useAgentStore'
 import { STATUS_COLORS } from './status-colors'
 import { OVERLAY_DOT, OVERLAY_ERROR, OVERLAY_RING } from './overlay-dot'
 import { useI18nStore } from '../stores/useI18nStore'
+import { lightNoteTitle, staleLightProps, type LightNote } from '../lib/agent-lights/light-note'
+import { TitledLight } from './TitledLight'
 
 /** Render mode — orthogonal to the tab-level indicator style. */
 export type IndicatorRenderMode = 'overlay' | 'replace'
@@ -22,6 +24,8 @@ interface Props {
    * only running / idle); replace shows the caller's separate pip. The hand itself stays the warning colour.
    */
   awaitingApproval?: boolean
+  /** What the light says beyond its status: a square for an interrupted turn, a dashed circle for a stale run, the reason on the failure diamond. */
+  note?: LightNote
 }
 
 const UNREAD_COLOR = '#ef4444'
@@ -32,7 +36,7 @@ const OVERLAY_HAND_RIGHT = OVERLAY_DOT.right + OVERLAY_DOT.size + 1
 /** The replace-mode slot (the dot itself, or the hand drawn in its place). */
 const REPLACE_SLOT = 8
 
-export function TabStatusIndicator({ status, mode, isActive, isUnread = false, awaitingApproval = false }: Props) {
+export function TabStatusIndicator({ status, mode, isActive, isUnread = false, awaitingApproval = false, note }: Props) {
   const t = useI18nStore((s) => s.t)
   const shown: AgentStatus | undefined = awaitingApproval ? 'waiting' : status
   if (shown === undefined) return null
@@ -40,6 +44,21 @@ export function TabStatusIndicator({ status, mode, isActive, isUnread = false, a
   const isRunning = shown === 'running'
   const isError = shown === 'error'
   const awaitingLabel = awaitingApproval ? t('executions.activity.awaiting_approval') : ''
+  // A note that does not match the status is ignored, so a stale one from a caller never draws.
+  const isInterrupted = shown === 'idle' && note?.kind === 'interrupted'
+  const interruptedLabel = isInterrupted ? lightNoteTitle(note, t) : undefined
+  const failedLabel = isError && note?.kind === 'failed' ? lightNoteTitle(note, t) : undefined
+  const isStale = isRunning && note?.kind === 'stale'
+  // The square is the dot without its rounding.
+  const dotTestId = isInterrupted ? 'tab-status-interrupted' : isStale ? 'tab-status-stale' : 'tab-status-indicator'
+  // A new report is a new span: the pointer's minutes are written past React (staleLightProps) and must not outlive it.
+  const dotKey = isStale ? note.receivedAt : undefined
+  const dotShape = isInterrupted ? '' : 'rounded-full'
+  const labelProps = isInterrupted ? { role: 'img', 'aria-label': interruptedLabel, title: interruptedLabel }
+    : isStale ? staleLightProps(note, t) : {}
+  const fill = (color: string) => isStale
+    ? { border: `1px dashed ${color}`, backgroundColor: 'transparent' }
+    : { backgroundColor: color }
 
   if (mode === 'overlay') {
     const ringColor = isActive
@@ -48,36 +67,41 @@ export function TabStatusIndicator({ status, mode, isActive, isUnread = false, a
 
     if (isError) {
       return (
-        <WarningDiamond
-          data-testid="tab-status-error"
-          size={OVERLAY_ERROR.size}
-          weight="fill"
-          color={STATUS_COLORS.error}
-          style={{
-            position: 'absolute',
-            top: OVERLAY_ERROR.top,
-            right: OVERLAY_ERROR.right,
-            filter: `drop-shadow(0 0 1px ${ringColor})`,
-          }}
-        />
+        <TitledLight title={failedLabel}>
+          <WarningDiamond
+            data-testid="tab-status-error"
+            size={OVERLAY_ERROR.size}
+            weight="fill"
+            color={STATUS_COLORS.error}
+            style={{
+              position: 'absolute',
+              top: OVERLAY_ERROR.top,
+              right: OVERLAY_ERROR.right,
+              filter: `drop-shadow(0 0 1px ${ringColor})`,
+            }}
+          />
+        </TitledLight>
       )
     }
 
     // Unread never overrides ask: a waiting dot stays yellow; unread tints only running / idle.
     const tintUnread = isUnread && shown !== 'waiting'
-    const color = tintUnread ? UNREAD_COLOR : STATUS_COLORS[shown]
+    const color = tintUnread ? UNREAD_COLOR : STATUS_COLORS[isStale ? 'waiting' : shown]
     const dot = (
       <span
-        data-testid="tab-status-indicator"
-        className={`rounded-full flex-shrink-0 ${isRunning && !tintUnread ? 'animate-breathe' : ''}`}
+        key={dotKey}
+        data-testid={dotTestId}
+        {...labelProps}
+        className={`${dotShape} flex-shrink-0 ${isRunning && !isStale && !tintUnread ? 'animate-breathe' : ''}`}
         style={{
           width: `${OVERLAY_DOT.size}px`,
           height: `${OVERLAY_DOT.size}px`,
           position: 'absolute',
           top: OVERLAY_DOT.top,
           right: OVERLAY_DOT.right,
-          backgroundColor: color,
+          ...fill(color),
           boxShadow: `0 0 0 ${OVERLAY_RING}px ${ringColor}`,
+          borderRadius: isInterrupted ? 1 : undefined,
         }}
       />
     )
@@ -135,24 +159,29 @@ export function TabStatusIndicator({ status, mode, isActive, isUnread = false, a
 
   if (isError) {
     return (
-      <WarningDiamond
-        data-testid="tab-status-error"
-        size={14}
-        weight="fill"
-        color={STATUS_COLORS.error}
-        className="flex-shrink-0"
-      />
+      <TitledLight title={failedLabel}>
+        <WarningDiamond
+          data-testid="tab-status-error"
+          size={14}
+          weight="fill"
+          color={STATUS_COLORS.error}
+          className="flex-shrink-0"
+        />
+      </TitledLight>
     )
   }
 
   return (
     <span
-      data-testid="tab-status-indicator"
-      className={`rounded-full flex-shrink-0 ${isRunning ? 'animate-breathe' : ''}`}
+      key={dotKey}
+      data-testid={dotTestId}
+      {...labelProps}
+      className={`${dotShape} flex-shrink-0 ${isRunning && !isStale ? 'animate-breathe' : ''}`}
       style={{
         width: `${REPLACE_SLOT}px`,
         height: `${REPLACE_SLOT}px`,
-        backgroundColor: STATUS_COLORS[shown],
+        ...fill(STATUS_COLORS[isStale ? 'waiting' : shown]),
+        borderRadius: isInterrupted ? 1 : undefined,
       }}
     />
   )

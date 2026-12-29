@@ -3529,5 +3529,14 @@
   "quick_open.match_case_title": "區分大小寫 (⌥⌘C)",
   "quick_open.search_failed": "搜尋失敗。",
   "quick_open.content_placeholder": "搜尋檔案內容",
-  "quick_open.search_content": "搜尋檔案內容"
+  "quick_open.search_content": "搜尋檔案內容",
+  "agent.light.stale": "{{n}} 分鐘沒有更新",
+  "agent.light.interrupted": "已中斷",
+  "agent.light.failed.rate_limit": "額度用完",
+  "agent.light.failed.authentication_failed": "登入失效",
+  "agent.light.failed.billing_error": "帳務問題",
+  "agent.light.failed.server_error": "服務端錯誤",
+  "agent.light.failed.max_output_tokens": "輸出超過上限",
+  "agent.light.failed.invalid_request": "請求無效",
+  "agent.light.failed_with_message": "{{reason}}：{{message}}"
 }

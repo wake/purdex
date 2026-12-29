@@ -1504,7 +1504,7 @@ func buildProjectionNormalized(projection *SessionProjection, fallbackAgentType,
 		normalized.Source = projection.Source
 	}
 	normalized.Background = projection.Background
-	normalized.Outcome, normalized.Failure = projection.Outcome, projection.Failure
+	normalized.Outcome, normalized.Failure, normalized.StaleMs = projection.Outcome, projection.Failure, projection.StaleMs
 	return normalized
 }
 

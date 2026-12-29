@@ -91,3 +91,18 @@ describe('aggregateTabAgents', () => {
     expect(aggregateTabAgents(panes('h1:a'), data({ statuses: { 'h1:a': 'idle' as AgentStatus } })).status).toBe('idle')
   })
 })
+
+describe('stale panes rank between running and idle', () => {
+  const stale = { ...ev('running'), stale_ms: 1 }
+
+  it('a fresh running pane represents the tab over an earlier stale one', () => {
+    const d = data({ statuses: { 'h1:a': 'running', 'h1:b': 'running' }, lastEvents: { 'h1:a': stale, 'h1:b': ev('running') } })
+    expect(aggregateTabAgents(panes('h1:a', 'h1:b'), d).repKey).toBe('h1:b')
+  })
+
+  it('a stale pane still wins over idle, and loses to waiting', () => {
+    const d = data({ statuses: { 'h1:a': 'idle', 'h1:b': 'running', 'h1:c': 'waiting' }, lastEvents: { 'h1:b': stale } })
+    expect(aggregateTabAgents(panes('h1:a', 'h1:b'), d).repKey).toBe('h1:b')
+    expect(aggregateTabAgents(panes('h1:b', 'h1:c'), d).repKey).toBe('h1:c')
+  })
+})

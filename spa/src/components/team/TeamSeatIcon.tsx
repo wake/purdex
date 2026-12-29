@@ -35,7 +35,7 @@ function DefaultBot({ size, className }: { size: number; className?: string }) {
 }
 
 export function TeamSeatIcon({ hostId, sessionCode, isActive = false, size = 14, subagents = false, light = true, avatar }: IconProps) {
-  const { agentIcon, agentStatus, isUnread, tabIndicatorStyle, subagentRefs } = useSessionAgentIndicator(hostId, sessionCode)
+  const { agentIcon, agentStatus, isUnread, tabIndicatorStyle, subagentRefs, lightNote } = useSessionAgentIndicator(hostId, sessionCode)
   if (avatar) {
     return renderInlineTabIcon({
       IconComponent: undefined,
@@ -44,6 +44,7 @@ export function TeamSeatIcon({ hostId, sessionCode, isActive = false, size = 14,
       isActive,
       subagentRefs: subagents && light ? subagentRefs : [],
       isUnread: light && isUnread,
+      lightNote: light ? lightNote : undefined,
       avatar,
     })
   }
@@ -66,6 +67,7 @@ export function TeamSeatIcon({ hostId, sessionCode, isActive = false, size = 14,
       iconSize={size}
       subagentRefs={subagents ? subagentRefs : []}
       isUnread={isUnread}
+      lightNote={lightNote}
     />
   )
 }

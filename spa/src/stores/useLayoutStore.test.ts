@@ -5,6 +5,9 @@ import {
   WORKER_LIST_MIN,
   WORKER_LIST_MAX,
   WORKER_LIST_DEFAULT,
+  SESSION_SIDEBAR_DEFAULT,
+  MIN_WIDTH,
+  MAX_WIDTH,
 } from './useLayoutStore'
 import { STORAGE_KEYS } from '../lib/storage'
 import { PROJECTIONS } from '../lib/profile/projections'
@@ -328,6 +331,42 @@ describe('useLayoutStore', () => {
       const written = JSON.parse(localStorage.getItem(KEY)!)
       expect(written.state).not.toHaveProperty('regions')
       expect(written.state.activityBarWideSize).toBe(310)
+    })
+  })
+
+  describe('sessionSidebarWidth', () => {
+    const stored = () => JSON.parse(localStorage.getItem(STORAGE_KEYS.LAYOUT)!).state.sessionSidebarWidth
+    const reload = async (state: object) => {
+      localStorage.setItem(STORAGE_KEYS.LAYOUT, JSON.stringify({ state, version: 1 }))
+      await useLayoutStore.persist.rehydrate()
+      return useLayoutStore.getState().sessionSidebarWidth
+    }
+
+    it('defaults to 280 and clamps to MIN_WIDTH..MAX_WIDTH', () => {
+      expect(useLayoutStore.getState().sessionSidebarWidth).toBe(SESSION_SIDEBAR_DEFAULT)
+      expect(SESSION_SIDEBAR_DEFAULT).toBe(280)
+      const set = useLayoutStore.getState().setSessionSidebarWidth
+      set(10)
+      expect(useLayoutStore.getState().sessionSidebarWidth).toBe(MIN_WIDTH)
+      set(9999)
+      expect(useLayoutStore.getState().sessionSidebarWidth).toBe(MAX_WIDTH)
+    })
+
+    it('is stored on this device and comes back after a reload', async () => {
+      useLayoutStore.getState().setSessionSidebarWidth(420)
+      expect(stored()).toBe(420)
+      expect(await reload({ sessionSidebarWidth: 420 })).toBe(420)
+    })
+
+    it.each([[null], ['300'], [{}]])('a stored %j reads back as 280', async (bad) => {
+      expect(await reload({ sessionSidebarWidth: bad })).toBe(280)
+    })
+
+    it('a stored value out of range is clamped, and an old blob without the field reads 280', async () => {
+      expect(await reload({ sessionSidebarWidth: 5 })).toBe(MIN_WIDTH)
+      expect(await reload({ sessionSidebarWidth: 5000 })).toBe(MAX_WIDTH)
+      useLayoutStore.setState(useLayoutStore.getInitialState())
+      expect(await reload({ tabPosition: 'top' })).toBe(280)
     })
   })
 

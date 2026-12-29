@@ -76,6 +76,14 @@ export interface NormalizedEvent {
   /** A Stop / StopFailure of a proxy subagent (a codex run by the pane's main agent as a tool): ends a tool, not the
    *  main agent's turn, so it raises no desktop notification and no unread. Only present when true (daemon). */
   from_proxy?: boolean
+  /** How the turn ended: 'interrupted' (with idle) or 'failed' (with error); absent = unknown. Unknown strings are ignored. */
+  outcome?: string
+  /** Only with `outcome: 'failed'`: the raw failure code and its message. */
+  failure?: { kind: string; message: string }
+  /** On a running session with no evidence of life for too long: ms without an update when the daemon sent it. Absent = there is evidence. */
+  stale_ms?: number
+  /** Local only, set with `stale_ms`: this client's Date.now() at receipt (the two hosts' clocks are never compared). */
+  received_at?: number
   /** What the daemon worked out for the notification title (notify-title spec §3.4); absent for a worker, an older daemon, or a session not labelled yet: the title is then the session's name, as before. */
   notify_label?: { name?: string; group?: string; tmux?: string }
 }
@@ -327,7 +335,8 @@ function eventPatch(
   const key = compositeKey(hostId, sessionCode)
   if (event.status === 'clear') return withoutKey(s, key)
 
-  const patch: Partial<AgentState> = { lastEvents: { ...s.lastEvents, [key]: event } }
+  const stored = event.stale_ms === undefined ? event : { ...event, received_at: Date.now() }
+  const patch: Partial<AgentState> = { lastEvents: { ...s.lastEvents, [key]: stored } }
   if (event.agent_type) patch.agentTypes = { ...s.agentTypes, [key]: event.agent_type }
   // model persists across events
   if (event.model) patch.models = { ...s.models, [key]: event.model }
@@ -368,11 +377,12 @@ function eventPatch(
   // Mark unread unless some pane of the active tab shows the agent (#1853 — the notification dispatcher's rule).
   // Notification raises status=idle but shouldn't surface as actionable: cc emits PdxNotification post-W2,
   // codex/opencode pre-migration still emit "Notification". Recognise both literals during the transition.
+  // An interrupted turn was stopped on purpose, so its idle is not news either.
   const rawName = event.raw_event_name
   const isNotification = rawName === 'Notification' || rawName === 'PdxNotification'
   const notificationSilent = event.detail?.notification_silent === true
   const isActionable = status === 'waiting' || status === 'error' ||
-    (status === 'idle' && !isNotification && !notificationSilent)
+    (status === 'idle' && !isNotification && !notificationSilent && event.outcome !== 'interrupted')
   if (isActionable && !isProxyStop(event)) {
     if (!isAgentVisibleInActiveTab(hostId, sessionCode)) {
       patch.unread = { ...s.unread, [key]: true }
