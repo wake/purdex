@@ -4,7 +4,7 @@
 // queue key, built from the store when its task RUNS: two quick saves serialize instead of racing on the revision.
 import { useCallback, useEffect, useState } from 'react'
 import type { RelaySwitches } from '../../lib/host-config-api'
-import { hostConfigQueueKey, queueHostConfigSave } from '../../lib/host-config-queue'
+import { queueHostConfigSave } from '../../lib/host-config-queue'
 import { fetchRelayPrompts, RELAY_PROMPT_KINDS, type RelayPromptKind, type RelayPrompts } from '../../lib/relay-prompts-api'
 import { beginHostRequest, hostEndpointKey, hostRequestStillCurrent, useHostConfigStore } from '../../stores/useHostConfigStore'
 import { useHostStore } from '../../stores/useHostStore'
@@ -68,7 +68,7 @@ export function RelaySection({ hostId }: { hostId: string }) {
   // A body save keeps `spawn_resource_check` and the other two bodies: the whole stored row, one field replaced. It rejects
   // on failure, so the editor keeps the draft and shows why (a 409 included).
   const savePrompt = useCallback((kind: RelayPromptKind, value: string) =>
-    queueHostConfigSave(hostConfigQueueKey(hostId, 'relay'), async () => {
+    queueHostConfigSave(hostId, 'relay', async () => {
       const current = useHostConfigStore.getState().byHost[hostId]?.relay
       if (!current) throw new Error(`host config for ${hostId} is not loaded`)
       await useHostConfigStore.getState().saveRelay(hostId, { ...current, [PROMPT_FIELD[kind]]: value })
