@@ -269,15 +269,35 @@ func TestSearch_ValidationNeverTouchesTheCache(t *testing.T) {
 }
 
 func TestSearch_RebuildInvalidatesOldCursor(t *testing.T) {
-	e := searchEnv(t)
-	p := e.transcript(idleTurns(4))
-	a := search(t, e, obj{"q": "question", "limit": 2})
-	if err := os.WriteFile(p, []byte(idleTurns(1)), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	b, _ := json.Marshal(obj{"q": "question", "cursor": a.Cursor})
-	if got := errCode(t, e.post(searchPath, string(b)), 409); got != "cursor_stale" {
-		t.Fatalf("code %q", got)
+	for name, rewrite := range map[string]func(t *testing.T, p string){
+		"same inode": func(t *testing.T, p string) {
+			if err := os.WriteFile(p, []byte(idleTurns(1)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"replaced file": func(t *testing.T, p string) {
+			tmp := p + ".new"
+			if err := os.WriteFile(tmp, []byte(idleTurns(1)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(tmp, p); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := searchEnv(t)
+			p := e.transcript(idleTurns(4))
+			a := search(t, e, obj{"q": "question", "limit": 2})
+			rewrite(t, p)
+			b, _ := json.Marshal(obj{"q": "question", "cursor": a.Cursor})
+			if got := errCode(t, e.post(searchPath, string(b)), 409); got != "cursor_stale" {
+				t.Fatalf("code %q", got)
+			}
+			if fresh := found(search(t, e, obj{"q": "question"})); fresh != "u0" {
+				t.Fatalf("fresh search after the rebuild: %s", fresh)
+			}
+		})
 	}
 }
 
