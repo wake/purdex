@@ -55,7 +55,6 @@ const (
 var relayRefusalCodes = map[string]bool{
 	team.ErrMemberRelayIsLeads: true,
 	team.ErrSelfRelayOff:       true,
-	team.ErrSelfRelayPaused:    true,
 	team.ErrRelayOpen:          true,
 	team.ErrPersonTokenInvalid: true, // RT-1a: the token of a person's own command is unknown, spent or expired
 	team.ErrBadTransition:      true,

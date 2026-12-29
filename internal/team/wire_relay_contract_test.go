@@ -40,7 +40,6 @@ func TestRelayContract_Literals(t *testing.T) {
 
 		"ErrMemberRelayIsLeads": ErrMemberRelayIsLeads,
 		"ErrSelfRelayOff":       ErrSelfRelayOff,
-		"ErrSelfRelayPaused":    ErrSelfRelayPaused,
 		"ErrRelayOpen":          ErrRelayOpen,
 		"ErrUnknownSession":     ErrUnknownSession,
 		"ErrBadTransition":      ErrBadTransition,
@@ -65,7 +64,7 @@ func TestRelayContract_Literals(t *testing.T) {
 			"RelayReasonResumed": "resumed", "RelayBeginReasonIdle": "idle",
 			"RelayReasonAbandoned":  "abandoned",
 			"ErrMemberRelayIsLeads": "member_relay_is_leads", "ErrSelfRelayOff": "self_relay_off",
-			"ErrSelfRelayPaused": "self_relay_paused", "ErrRelayOpen": "relay_open",
+			"ErrRelayOpen":      "relay_open",
 			"ErrUnknownSession": "unknown_session", "ErrBadTransition": "bad_transition",
 			"ErrRelayUnsupported": "relay_unsupported", "ErrNotYourOp": "not_your_op", "RelayControlPrefix": "[pdx-relay:control] op=", "KindMemberRelay": "member_relay",
 			"LineageReaderKey": "team.lineage", "ApprovalFeedKey": "team.approval-feed", "RelayDir": "relay",

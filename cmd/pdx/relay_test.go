@@ -211,7 +211,7 @@ func TestRelayCmd_BeginPrintsOpAndRequestOrRefuses(t *testing.T) {
 	for _, c := range []struct {
 		code   string
 		wantOp bool
-	}{{team.ErrSelfRelayOff, false}, {team.ErrSelfRelayPaused, false}, {team.ErrMemberRelayIsLeads, false}, {team.ErrRelayOpen, true}} {
+	}{{team.ErrSelfRelayOff, false}, {team.ErrMemberRelayIsLeads, false}, {team.ErrRelayOpen, true}} {
 		body := team.APIError{Error: c.code, Detail: "d"}
 		if c.wantOp {
 			body.Op = &team.RelayOp{ID: "op-open", State: team.RelayClaimed}

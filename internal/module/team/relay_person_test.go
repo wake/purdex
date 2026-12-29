@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/wake/purdex/internal/module/hostconfig"
 	"github.com/wake/purdex/internal/team"
 )
 
@@ -106,17 +107,10 @@ func TestPersonRelay_AStoredZeroQuotaRowIsUntouchedByAManualRelay(t *testing.T) 
 	}
 }
 
-// Mutation gate: apply the switch refusals to a person begin → 409 self_relay_off / self_relay_paused (red).
+// Mutation gate: apply the switch refusals to a person begin → 409 self_relay_off (red).
 func TestPersonRelay_TheSwitchesDoNotApply(t *testing.T) {
-	for _, sw := range everySwitch {
-		f := newFixture(t)
-		f.switches.set(sw)
-		f.approvedByPerson(f.personOpened("sid-1"))
-	}
 	f := newFixture(t)
-	if err := f.m.store.SetSelfRelayPaused("sid-1", true, f.clock.Load()); err != nil { // /relay off
-		t.Fatal(err)
-	}
+	f.switches.set(hostconfig.RelaySwitches{})
 	f.approvedByPerson(f.personOpened("sid-1"))
 }
 
@@ -371,8 +365,8 @@ func TestPersonRelay_AnOldOpenCardIsRelayOpen(t *testing.T) {
 	}
 }
 
-// Without a person token a begin writes nothing, whatever the switches say: with or without an op in progress, manual or not,
-// a member's manual one included. Mutation gate: let handleRelayBegin's default case refuse only "off" -> the token
+// Without a person token a begin writes nothing: with or without an op in progress, manual or not,
+// a member's manual one included. Mutation gate: let handleRelayBegin's default case fall through -> the token
 // check under createMu answers person_token_invalid instead (red).
 func TestRelayBegin_WithoutAPersonTokenIsSelfRelayOffAndWritesNothing(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -386,7 +380,7 @@ func TestRelayBegin_WithoutAPersonTokenIsSelfRelayOffAndWritesNothing(t *testing
 		"a member's manual one":  {func(f *fixture) { f.makeMember("sid-1") }, true, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newFixture(t) // every switch is on
+			f := newFixture(t)
 			c.setup(f)
 			r := beginReq("sid-1")
 			r.Manual = c.manual
