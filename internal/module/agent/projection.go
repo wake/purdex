@@ -23,6 +23,9 @@ type SessionProjection struct {
 	// applyModOverlay when it fits Status (turnoutcome.go).
 	Outcome string
 	Failure *agentpkg.TurnFailure
+	// StaleMs is how long a running light has had no evidence (stale.go); 0
+	// when it has some.
+	StaleMs int64
 }
 
 // The values of SessionProjection.Source and NormalizedEvent.Source.
@@ -201,15 +204,19 @@ func buildPaneProjection(paneID string, frames []store.Frame) SessionProjection 
 }
 
 // projectionRank orders a pane's effective light for the session's
-// representative pane (spec 7): error > waiting > running > idle > clear.
+// representative pane (spec 7): error > waiting > running >
+// running without evidence > idle > clear.
 func projectionRank(p SessionProjection) int {
 	switch p.EffectiveStatus() {
 	case agentpkg.StatusError:
-		return 4
+		return 5
 	case agentpkg.StatusWaiting:
-		return 3
+		return 4
 	case agentpkg.StatusRunning:
-		return 2
+		if p.StaleMs > 0 {
+			return 2
+		}
+		return 3
 	case agentpkg.StatusIdle:
 		return 1
 	}

@@ -35,6 +35,7 @@ type lightsDigest struct {
 	agentType  string
 	outcome    string
 	failure    string // kind and message
+	stale      bool   // not the milliseconds, or every round would re-send
 }
 
 func lightsDigestOf(p *SessionProjection, n agentpkg.NormalizedEvent) lightsDigest {
@@ -44,6 +45,7 @@ func lightsDigestOf(p *SessionProjection, n agentpkg.NormalizedEvent) lightsDige
 		source:     n.Source,
 		agentType:  n.AgentType,
 		outcome:    n.Outcome,
+		stale:      n.StaleMs > 0,
 	}
 	if n.Failure != nil {
 		d.failure = n.Failure.Kind + "\x00" + n.Failure.Message
@@ -216,6 +218,11 @@ func (m *Module) emitSessionState(sessionName, rawEvent string, detail map[strin
 	if code == "" {
 		return false
 	}
+	return m.emitCodeState(code, sessionName, rawEvent, detail)
+}
+
+// emitCodeState is emitSessionState with the session code in hand.
+func (m *Module) emitCodeState(code, sessionName, rawEvent string, detail map[string]any) (retry bool) {
 	m.emitSessionWith(kindWorker, code, sessionName, func(p *SessionProjection, readErr error) (agentpkg.NormalizedEvent, bool) {
 		if readErr != nil {
 			log.Printf("[agent] emit slot: projection of %q: %v", sessionName, readErr)

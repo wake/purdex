@@ -47,6 +47,7 @@ func (m *Module) sweepOnce() error {
 	if m.frames == nil {
 		return nil
 	}
+	listedAt := m.modClock()
 	frames, err := m.frames.ListAll()
 	if err != nil {
 		return err
@@ -76,6 +77,7 @@ func (m *Module) sweepOnce() error {
 			// read error) and consistent with pruneDeadProxyRefs's own
 			// fail-safe, which only detaches refs on CONFIRMED dead /
 			// reused source.
+			frame.Verified = false // on this copy only: judgeStale leaves it alone
 			survivors = append(survivors, frame)
 			continue
 		}
@@ -108,6 +110,7 @@ func (m *Module) sweepOnce() error {
 		m.canonicalizePane(paneID, broadcastTs, procs)
 		m.pruneDeadProxyRefs(paneID, broadcastTs, procs)
 	}
+	m.announceStale(survivors, listedAt)
 	return nil
 }
 
