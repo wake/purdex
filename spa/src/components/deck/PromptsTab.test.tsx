@@ -7,7 +7,7 @@ import { ConversationApiError, type PromptEntry, type PromptsPage } from '../../
 import { findKey } from '../../lib/conversations/find-memory'
 import { userUnitId } from '../../lib/conversations/find-units'
 import { forgetJumpsOfPane, readJump } from '../../lib/conversations/jump-memory'
-import { forgetSidebar, openSidebarTab, readSidebar } from '../../lib/conversations/sidebar-memory'
+import { forgetSidebar, openSidebarTab, readSidebar, rebindSidebar, setSidebarList } from '../../lib/conversations/sidebar-memory'
 import type { ConversationItem, Snapshot, Turn } from '../../lib/conversations/types'
 import { formatHandoffTime } from '../../lib/relay/handoff-time'
 import { resetConversationStore, useConversationStore, type ConversationEntry } from '../../stores/useConversationStore'
@@ -66,18 +66,18 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); useNexHostStore.setState({ byHost: {} }) })
 
 describe('PromptsTab', () => {
-  it('draws each prompt as its time and the start of its text, newest first', async () => {
+  it('draws each prompt as its time and the start of its text, newest at the bottom', async () => {
     await mount()
     expect(fetchPrompts).toHaveBeenCalledTimes(1)
     expect(fetchPrompts.mock.calls[0].slice(0, 2)).toEqual(['h', 's1'])
     expect(fetchPrompts.mock.calls[0][2]).toMatchObject({ limit: 100 })
     expect(rows().map((r) => r.textContent)).toEqual([
-      `${formatHandoffTime(NOW, Date.now())}newest words`,
       `${formatHandoffTime(OLD, Date.now())}old words`,
+      `${formatHandoffTime(NOW, Date.now())}newest words`,
     ])
   })
 
-  it('the end says it is loading while there is a cursor, and the start of the conversation when there is none', async () => {
+  it('the top says it is loading while there is a cursor, and the start of the conversation when there is none', async () => {
     fetchPrompts.mockResolvedValueOnce({ ...PAGE, cursor: 'c1' }).mockReturnValue(new Promise(() => {}))
     await mount()
     expect(screen.getByText(t('deck.paging'))).toBeTruthy()
@@ -88,14 +88,14 @@ describe('PromptsTab', () => {
     expect(screen.queryByText(t('deck.paging'))).toBeNull()
   })
 
-  it('a newer message of the loaded conversation appears on top, once, without asking the daemon', async () => {
+  it('a newer message of the loaded conversation appears at the bottom, once, without asking the daemon', async () => {
     await mount()
     setTurns([
       turn(0, user('u0', 0, 'older than the list')),
       turn(9, user('u9', 0, 'newest words')),
       turn(10, user('u10', 0, 'just sent', 'queued'), user('p', 1, 'from a peer', 'peer')),
     ])
-    expect(rows().map((r) => r.textContent?.replace(/^[\d: -]+/, ''))).toEqual(['just sent', 'newest words', 'old words'])
+    expect(rows().map((r) => r.textContent?.replace(/^[\d: -]+/, ''))).toEqual(['old words', 'newest words', 'just sent'])
     setTurns([turn(10, user('u10', 0, 'just sent', 'queued'))])
     expect(rows()).toHaveLength(3)
     expect(fetchPrompts).toHaveBeenCalledTimes(1)
@@ -124,8 +124,8 @@ describe('PromptsTab', () => {
     await mount()
     await click('old words')
     expect(readJump(KEY)).toBeNull()
-    expect(rows()[1].textContent).toContain(t('panel.gone'))
-    expect(rows()[0].textContent).not.toContain(t('panel.gone'))
+    expect(rows()[0].textContent).toContain(t('panel.gone'))
+    expect(rows()[1].textContent).not.toContain(t('panel.gone'))
   })
 
   it.each(['superseded', 'not_ready', 'network', 'not_open'])('%s jumps nowhere and shows nothing', async (code) => {
@@ -209,7 +209,108 @@ describe('PromptsTab', () => {
     expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('u1'), turnIndex: 1 })
   })
 
+  const marked = () => rows().filter((r) => r.querySelector('[aria-current]')).map((r) => r.getAttribute('data-row-id'))
+  /** A jump the test answers itself. */
+  const pending = () => {
+    let done!: (r: string) => void
+    jumpTo.mockReturnValue(new Promise((r) => { done = r }))
+    return (r: string) => act(async () => { done(r) })
+  }
+
+  it('the hint stands above the list', async () => {
+    await mount()
+    expect(screen.getByText(t('deck.history_start')).compareDocumentPosition(rows()[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('rows wear the colours of the person\'s block: a purple line between them, its tint on hover and focus, its frame on the one last jumped to', async () => {
+    await mount()
+    expect(rows()[0].parentElement!.className).toContain('divide-purple-500/30')
+    const [old, newest] = rows().map((r) => r.querySelector('button')!)
+    expect(old).toHaveClass('hover:bg-[#8b5cf6]/20', 'focus-visible:bg-[#8b5cf6]/20')
+    expect(old.className).not.toContain('ring-purple-500')
+    expect(old.firstElementChild!.className).toContain('var(--color-purple-500)')
+    expect(old.firstElementChild).toHaveClass('group-hover:text-text-primary', 'group-focus-visible:text-text-primary')
+    await click('newest words')
+    expect(newest).toHaveClass('bg-[#8b5cf6]/20', 'ring-1', 'ring-purple-500', 'ring-inset')
+    expect(newest.getAttribute('aria-current')).toBe('true')
+    expect(newest.firstElementChild).toHaveClass('text-text-primary')
+    expect(newest.firstElementChild!.className).not.toContain('color-mix')
+    expect(old.getAttribute('aria-current')).toBeNull()
+  })
+
+  it('the last one jumped to is still marked after the tab is opened again, and not in another conversation', async () => {
+    await mount()
+    await click('old words')
+    await click('newest words')
+    cleanup()
+    await mount()
+    expect(marked()).toEqual(['u9'])
+    act(() => rebindSidebar(P, 'h\0s2'))
+    expect(readSidebar(P, 'h\0s2').marked).toBeUndefined()
+  })
+
+  it.each(['item_not_found', 'superseded'])('a jump answered %s marks nothing', async (code) => {
+    jumpTo.mockResolvedValue(code)
+    await mount()
+    await click('old words')
+    expect(marked()).toEqual([])
+  })
+
+  it('a jump that answers after the conversation changed writes nothing into the new one', async () => {
+    const done = pending()
+    await mount()
+    await click('old words')
+    act(() => { rebindSidebar(P, 'h\0s2') })
+    const now = readSidebar(P, 'h\0s2')
+    await done('ok')
+    expect(readSidebar(P, 'h\0s2')).toBe(now)
+  })
+
+  it('nor when the pane is back on the same conversation: its mark was cleared in between', async () => {
+    const done = pending()
+    await mount()
+    await click('old words')
+    act(() => { rebindSidebar(P, 'h\0s2'); rebindSidebar(P, B); openSidebarTab(P, B, 'prompts') })
+    await flush()
+    expect(rows()).toHaveLength(2)
+    await done('ok')
+    expect(readSidebar(P, B).marked).toBeUndefined()
+  })
+
+  it('the list of the same conversation read again meanwhile does not lose the mark', async () => {
+    const done = pending()
+    await mount()
+    await click('old words')
+    act(() => setSidebarList(P, B, 'prompts', undefined))
+    await flush()
+    expect(rows()).toHaveLength(2)
+    await done('ok')
+    expect(readSidebar(P, B).marked).toBe('u1')
+  })
+
+  it('a jump that answers after another tab was opened still marks its row', async () => {
+    const done = pending()
+    await mount()
+    await click('old words')
+    act(() => openSidebarTab(P, B, 'search'))
+    await done('ok')
+    expect(readSidebar(P, B)).toMatchObject({ tab: 'search', marked: 'u1' })
+  })
+
+  it.each([[1000, 600, null], [600, 1000, 'prompts']])('the pane went from %i to %i wide while the jump was out: the width now decides', async (from, to, tab) => {
+    const done = pending()
+    const at = (width: number) => <SessionSidebar paneKey={P} binding={B} hostId="h" sessionId="s1" visible widthOverride={width}><div /></SessionSidebar>
+    const { rerender } = render(at(from))
+    await flush()
+    await click('old words')
+    rerender(at(to))
+    await done('ok')
+    expect(readSidebar(P, B).tab).toBe(tab)
+  })
+
   it('the list scroll is remembered and restored', async () => {
+    // taller than the box, or 40 would be "at the bottom"
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(900)
     await mount()
     const box = screen.getByTestId('session-sidebar-scroll')
     box.scrollTop = 40
@@ -219,6 +320,7 @@ describe('PromptsTab', () => {
     expect(screen.getByTestId('session-sidebar-scroll').scrollTop).toBe(40)
     expect(rows()).toHaveLength(2)
     expect(fetchPrompts).toHaveBeenCalledTimes(2) // the first batch, and the check against the daemon's newest on the second mount
+    vi.restoreAllMocks()
   })
 })
 

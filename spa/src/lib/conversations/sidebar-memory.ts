@@ -1,4 +1,5 @@
-// spa/src/lib/conversations/sidebar-memory.ts — the pane's right SIDEBAR (rail + content): which tab is open, how far each tab is scrolled,
+// spa/src/lib/conversations/sidebar-memory.ts — the pane's right SIDEBAR (rail + content): which tab is open, how far each tab is scrolled
+// (`scroll.prompts` absent = at the bottom, where the newest is),
 // and (P3c / P4b) the lists it has loaded. A tab-hosted view unmounts on a tab switch (CLAUDE.md), so this lives here, keyed by pane.
 // Not `panel-memory`: that holds ONE content at a time. Memory only.
 import { useSyncExternalStore } from 'react'
@@ -14,6 +15,8 @@ export interface SidebarState {
   scroll: Partial<Record<SidebarTab, number>>
   /** The loaded batches / cursors of each tab; typed by P3c. */
   lists: Partial<Record<SidebarTab, unknown>>
+  /** The "my messages" row last jumped to (its item id). */
+  marked?: string
 }
 
 const states = new Map<string, SidebarState>()
@@ -67,10 +70,12 @@ export function rebindSidebar(paneId: string, binding: string): void {
   emit(paneId)
 }
 
-/** Scrolling does not notify: nothing draws from it, the next mount reads it. */
-export function setSidebarScroll(paneId: string, tab: SidebarTab, scrollTop: number): void {
+/** Scrolling does not notify: nothing draws from it, the next mount reads it. No value = the tab's own starting end. */
+export function setSidebarScroll(paneId: string, tab: SidebarTab, scrollTop: number | undefined): void {
   const s = states.get(paneId)
-  if (s) s.scroll[tab] = scrollTop
+  if (!s) return
+  if (scrollTop === undefined) delete s.scroll[tab]
+  else s.scroll[tab] = scrollTop
 }
 
 /** `binding` is the conversation the list was loaded for: a response that lands after /clear, relay or release must not write into the new one. */
@@ -78,6 +83,15 @@ export function setSidebarList(paneId: string, binding: string, tab: SidebarTab,
   const s = states.get(paneId)
   if (!s || s.binding !== binding) return
   states.set(paneId, { ...s, lists: { ...s.lists, [tab]: list } })
+  emit(paneId)
+}
+
+/** `since` is the state's `scroll` when the jump was asked: that object is replaced only by a rebind or a release, so a jump that answers after
+ *  the conversation changed writes nothing, not even when the pane is back on the same one (its mark was cleared in between). */
+export function setSidebarMarked(paneId: string, since: SidebarState['scroll'], id: string): void {
+  const s = states.get(paneId)
+  if (!s || s.scroll !== since) return
+  states.set(paneId, { ...s, marked: id })
   emit(paneId)
 }
 
