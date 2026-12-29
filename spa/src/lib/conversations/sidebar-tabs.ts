@@ -2,6 +2,7 @@
 // capability (an old daemon does not declare it, so the icon is not drawn).
 import type { ComponentType } from 'react'
 import { PromptsTab } from '../../components/deck/PromptsTab'
+import { SearchTab } from '../../components/deck/SearchTab'
 import { selectPromptsV1, selectSearchV1, useNexHostStore } from '../../stores/useNexHostStore'
 import type { SidebarTab } from './sidebar-memory'
 
@@ -25,4 +26,4 @@ export interface SidebarContentProps {
   narrow: boolean
 }
 
-export const SIDEBAR_CONTENT: Partial<Record<SidebarTab, ComponentType<SidebarContentProps>>> = { prompts: PromptsTab }
+export const SIDEBAR_CONTENT: Partial<Record<SidebarTab, ComponentType<SidebarContentProps>>> = { prompts: PromptsTab, search: SearchTab }

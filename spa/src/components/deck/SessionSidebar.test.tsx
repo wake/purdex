@@ -3,6 +3,7 @@ import { render, screen, cleanup, fireEvent, act } from '@testing-library/react'
 import { SessionSidebar } from './SessionSidebar'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { useLayoutStore } from '../../stores/useLayoutStore'
+import { clearAllFinds, closeFind, findKey, readFind, requestFind } from '../../lib/conversations/find-memory'
 import { useNexHostStore } from '../../stores/useNexHostStore'
 import { clearAllPanels, closePanel, openPanel, readPanel } from '../../lib/conversations/panel-memory'
 import { forgetSidebar, readSidebar, openSidebarTab, setSidebarScroll } from '../../lib/conversations/sidebar-memory'
@@ -37,7 +38,7 @@ const aside = () => screen.queryByTestId('session-sidebar-content')
 beforeEach(() => {
   ids.value = ['prompts', 'search']
   useLayoutStore.setState({ sessionSidebarHidden: false })
-  clearAllPanels(); forgetSidebar(P)
+  clearAllPanels(); forgetSidebar(P); clearAllFinds()
 })
 afterEach(cleanup)
 
@@ -150,5 +151,89 @@ describe('SessionSidebar', () => {
     render(mount())
     expect(screen.getByTestId('content-prompts')).toBeTruthy()
     expect(screen.getByTestId('session-sidebar-scroll').scrollTop).toBe(120)
+  })
+})
+
+// Spec §4.4: the search tab and the ⌘F bar open and close together.
+describe('SessionSidebar and the ⌘F bar', () => {
+  const F = findKey(P, 's1')
+  const SEARCH = useI18nStore.getState().t('room.search.placeholder')
+  const tab = () => readSidebar(P, B1).tab
+  const cmdF = () => act(() => requestFind(F))
+  const closeBar = () => act(() => closeFind(F))
+
+  it('the search icon opens the tab and the bar, and asks the bar for the focus', () => {
+    render(mount())
+    fireEvent.click(icon(SEARCH))
+    expect(tab()).toBe('search')
+    expect(screen.getByTestId('content-search')).toBeTruthy()
+    expect(readFind(F)).toMatchObject({ open: true, focus: 1 })
+    fireEvent.click(icon(SEARCH))
+    expect(tab()).toBeNull()
+    expect(readFind(F)).toMatchObject({ open: true, focus: 1 })
+  })
+
+  it('the search icon with the existing panel open closes it, opens the tab and the bar', () => {
+    render(mount())
+    act(() => openPanel(P, B1, { kind: 'changes' }))
+    fireEvent.click(icon(SEARCH))
+    expect(readPanel(P)).toBeUndefined()
+    expect(tab()).toBe('search')
+    expect(readFind(F).open).toBe(true)
+  })
+
+  it('the bar opening (⌘F) opens the search tab', () => {
+    render(mount())
+    cmdF()
+    expect(tab()).toBe('search')
+  })
+
+  it.each([
+    ['a narrow pane', () => mount(667)],
+    ['a hidden sidebar', () => { useLayoutStore.setState({ sessionSidebarHidden: true }); return mount() }],
+    ['a host without the search capability', () => { ids.value = ['prompts']; return mount() }],
+  ])('⌘F leaves the sidebar alone in %s', (_n, make) => {
+    render(make())
+    cmdF()
+    expect(tab()).toBeNull()
+  })
+
+  it('closing the bar goes back to my messages when they were open', () => {
+    openSidebarTab(P, B1, 'prompts')
+    render(mount())
+    cmdF()
+    expect(tab()).toBe('search')
+    closeBar()
+    expect(tab()).toBe('prompts')
+  })
+
+  it('closing the bar collapses the search tab when nothing was open before it', () => {
+    render(mount())
+    cmdF()
+    closeBar()
+    expect(tab()).toBeNull()
+  })
+
+  it('opened by its icon, the tab still goes back to what was open before', () => {
+    openSidebarTab(P, B1, 'prompts')
+    render(mount())
+    fireEvent.click(icon(SEARCH))
+    closeBar()
+    expect(tab()).toBe('prompts')
+  })
+
+  it('closing the bar leaves another tab the reader went to', () => {
+    render(mount())
+    cmdF()
+    fireEvent.click(icon(PROMPTS))
+    closeBar()
+    expect(tab()).toBe('prompts')
+  })
+
+  it('a bar that was already open when the sidebar mounts opens nothing', () => {
+    requestFind(F)
+    openSidebarTab(P, B1, 'prompts')
+    render(mount())
+    expect(tab()).toBe('prompts')
   })
 })
