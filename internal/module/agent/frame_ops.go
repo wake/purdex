@@ -1062,7 +1062,7 @@ func (m *Module) applyFrameEvent(req EventRequest, result agentpkg.DeriveResult,
 			// column update (#632 R8 — don't round-trip subagents).
 			reloaded, stale, werr := m.writeHookPath(req, *frame, info.PPID, parentFrameID, result.Status, broadcastTs)
 			if werr != nil || reloaded == nil {
-				return nil, FrameTraceMeta{}, werr
+				return nil, FrameTraceMeta{StaleHook: stale}, werr
 			}
 			stored, staleHook = *reloaded, stale
 		}

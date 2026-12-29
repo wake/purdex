@@ -18,10 +18,9 @@
 - 開機時計數器從 `identity_seq` 與 `status_seq` 兩欄的最大值接續。
 - **分界：發生過的事（回合結束、回合結論）照送；現況（狀態、燈號、未讀、通知）只收到達序號最新的。**
   - 照送：遲到的 Stop 仍結束了它那一回合，丟掉會遺失回覆文字；OpenCode 的 abort 可能比 Stop 晚到，結論由 `noteHookTurn` 依自帶的序號記錄。
-  - 不收：記憶體狀態、probe 寬限、activity watch 都不動，事件的狀態、detail、事件名不廣播、不進通知，只記一行 log（frame、pane、事件名、序號）。
+  - 不收：記憶體狀態、背景工作符號、hook edge、subagent 等待紀錄、probe 寬限、activity watch 都不動，事件的狀態、detail、事件名不廣播、不進通知，只記一行 log（frame、pane、事件名、序號）。
   - 結論若改變了燈號，補送一次目前的現況（`emitCodeState`，session 代碼照一般 hook 用 tmux session id 解析）；燈號與線上最後一次相同就不送。
-- subagent 等待紀錄（`subWaits`）帶序號，較舊的 hook 不得清掉、蓋掉或用掉較新的紀錄；被擋下的事件收回自己留下的紀錄。
-- hook edge 照舊：它只在資料列目前的狀態與該 hook 相同時才成立，不會與現況矛盾。
+- subagent 等待紀錄（`subWaits`）帶序號，較舊的 hook 不得清掉、蓋掉或用掉較新的紀錄；frame 收下這個狀態之後才登記（`settleWait`），還在處理或被擋下的事件不留紀錄。
 - `last_seen_at` 仍直接寫入、不取 `MAX`：其他寫入者靠它改變來發現衝突，不動它會讓它們用舊狀態蓋回來。
 
 ## 會更新 `last_seen_at` 的路徑

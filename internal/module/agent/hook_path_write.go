@@ -10,6 +10,10 @@ import (
 	"github.com/wake/purdex/internal/store"
 )
 
+// afterHookPathFn runs between the write and the re-read: a seam so a test can
+// end the frame there. Production never reassigns it.
+var afterHookPathFn = func(*Module, string) {}
+
 // writeHookPath writes a general hook onto the sender's existing frame and
 // returns the row as it is afterwards (nil when it is gone). An empty status
 // keeps the stored one. stale reports that a hook which arrived later had
@@ -27,6 +31,7 @@ func (m *Module) writeHookPath(req EventRequest, frame store.Frame, ppid int, pa
 	} else if err != nil {
 		return nil, false, err
 	}
+	afterHookPathFn(m, frame.FrameID)
 	row, err = m.frames.GetByIdentity(req.TmuxPaneID, req.SenderPID, req.SenderStartTime)
 	return row, stale, err
 }
@@ -37,7 +42,6 @@ func (m *Module) writeHookPath(req EventRequest, frame store.Frame, ppid int, pa
 // (the turn's conclusion, see noteHookTurn) may have changed the light, so the
 // current one is sent if it is not the one already on the wire.
 func (m *Module) finishStaleHook(w http.ResponseWriter, req EventRequest, trace *hookTraceCollector) {
-	m.forgetWait(req)
 	if m.core != nil {
 		// The hook's own tmux session id names the code, as for any other hook frame: a name may have moved on.
 		if code, _ := m.resolveSessionCodeFromHook(req); code != "" {

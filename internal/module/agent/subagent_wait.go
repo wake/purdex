@@ -37,8 +37,21 @@ func waitKey(req EventRequest) string {
 	return "sid:" + req.SessionID
 }
 
+// settleWait is noteWaiting or dropWait for a main light that a cc event just
+// set to status. Call it only after the frame took the status: a record of an
+// event still in flight, or refused, would let its subagent clear a waiting
+// somebody else caused.
+func (m *Module) settleWait(req EventRequest, status, prior agentpkg.Status) {
+	if status == agentpkg.StatusWaiting {
+		m.noteWaiting(req, prior)
+	} else {
+		m.dropWait(req) // anything else the main light does ends a recorded wait
+	}
+}
+
 // noteWaiting records who caused a cc waiting event: the subagent named by
-// agent_id, or nobody (a main-conversation waiting drops any record). prior is
+// agent_id, or the main conversation (an empty agentID, which nobody clears but
+// which keeps its place against an older event noted later). prior is
 // the light before this waiting; a waiting on top of a recorded waiting keeps
 // the older prior.
 func (m *Module) noteWaiting(req EventRequest, prior agentpkg.Status) {
@@ -47,10 +60,6 @@ func (m *Module) noteWaiting(req EventRequest, prior agentpkg.Status) {
 	m.subWaits.mu.Lock()
 	defer m.subWaits.mu.Unlock()
 	if m.subWaits.by[key].seq > req.identitySeq {
-		return
-	}
-	if id == "" {
-		delete(m.subWaits.by, key)
 		return
 	}
 	if m.subWaits.by == nil {
@@ -71,16 +80,6 @@ func (m *Module) dropWait(req EventRequest) {
 		delete(m.subWaits.by, key)
 	}
 	m.subWaits.mu.Unlock()
-}
-
-// forgetWait takes back the record req itself left: noteWaiting runs before the
-// frame write, which may then refuse the event (#4359).
-func (m *Module) forgetWait(req EventRequest) {
-	m.subWaits.mu.Lock()
-	defer m.subWaits.mu.Unlock()
-	if key := waitKey(req); m.subWaits.by[key].seq == req.identitySeq {
-		delete(m.subWaits.by, key)
-	}
 }
 
 // takeSubagentWait reports the status a subagent's PostToolUse restores: only

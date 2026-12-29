@@ -241,7 +241,6 @@ func TestLateHook_DoesNotDropANewerSubagentWait(t *testing.T) {
 	if _, ok := m.takeSubagentWait(older, true); ok {
 		t.Fatal("an older hook of the same agent took the newer wait")
 	}
-	m.forgetWait(older)
 	if _, ok := m.takeSubagentWait(ask, false); !ok {
 		t.Fatal("an older hook dropped the newer wait")
 	}
@@ -251,16 +250,96 @@ func TestLateHook_DoesNotDropANewerSubagentWait(t *testing.T) {
 	}
 }
 
-// A refused subagent ask must not leave a record: its next tool call would
-// clear a waiting that is the main conversation's.
-func TestLateHook_RefusedAskLeavesNoWait(t *testing.T) {
+// Two permission asks at once: until the subagent's own is written, and when it
+// is refused, its tool call must not clear the waiting the main conversation
+// caused.
+func TestLateHook_AskNotWrittenGivesNoSayOverTheWait(t *testing.T) {
+	m := idleMainWithSubagent(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	origInfo := readProcessInfoFn
+	var once sync.Once
+	readProcessInfoFn = func(pid int) (agentpkg.ProcessInfo, error) {
+		first := false
+		once.Do(func() { first = true })
+		if first {
+			close(entered)
+			<-release
+		}
+		return agentpkg.ProcessInfo{PID: pid, PPID: 1}, nil
+	}
+	t.Cleanup(func() { readProcessInfoFn = origInfo })
+	stillWaiting := func(when string) {
+		t.Helper()
+		sendBody(t, m, subagentTool("agent-X"))
+		if got := findCCFrameRow(t, m).Status; got != agentpkg.StatusWaiting {
+			t.Fatalf("%s: status = %q, want the main waiting kept", when, got)
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sendBody(t, m, permissionBy("agent-X"))
+	}()
+	<-entered
+	sendBody(t, m, permissionBy(""))
+	stillWaiting("the subagent's ask in flight")
+	close(release)
+	<-done
+	stillWaiting("the subagent's ask refused")
+}
+
+// A Stop of the old conversation, slow in verification, must not put its
+// background work on the one a /clear started.
+func TestLateHook_RefusedStopLeavesNoBackground(t *testing.T) {
+	m := turnRig(t)
+	sendBody(t, m, hookBgSessionStart("startup"))
+	entered, release := make(chan struct{}), make(chan struct{})
+	orig := verifyEventFn
+	verifyEventFn = func(_ *Module, req EventRequest) verifyDecision {
+		if strings.Contains(string(req.RawEvent), "monitor") {
+			close(entered)
+			<-release
+		}
+		return verifyDecision{Accepted: true}
+	}
+	t.Cleanup(func() { verifyEventFn = orig })
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sendBody(t, m, hookBgStop([]map[string]any{{"id": "x", "type": "monitor", "status": "running"}}, 0))
+	}()
+	<-entered
+	sendBody(t, m, hookBgSessionStart("clear"))
+	sendBody(t, m, hookBgStop(nil, 0))
+	close(release)
+	<-done
+	m.modMu.Lock()
+	defer m.modMu.Unlock()
+	if len(m.hookBackground) != 0 || len(m.hookBgCount) != 0 {
+		t.Fatalf("background = %v %v, want none", m.hookBackground, m.hookBgCount)
+	}
+}
+
+// A frame that ends right after the refusal does not turn the event back into
+// an ordinary one.
+func TestLateHook_RefusalSurvivesTheFrameEnding(t *testing.T) {
 	m := newLateHookModule(t)
-	req := EventRequest{TmuxSession: "work", TmuxPaneID: "%5", RawEvent: json.RawMessage(`{"agent_id":"a1"}`), identitySeq: 1}
-	m.noteWaiting(req, agentpkg.StatusRunning)
-	m.finishStaleHook(httptest.NewRecorder(), req, beginHookTrace(m.traceSink, req))
-	req.identitySeq = 3
-	if _, ok := m.takeSubagentWait(req, false); ok {
-		t.Fatal("the refused ask left its record")
+	f := loadFrame(t, m, "%5", 100, "t100")
+	f.StatusSeq = 9
+	if _, _, err := m.frames.UpsertIfUnchanged(f, f.LastSeenAt); err != nil {
+		t.Fatal(err)
+	}
+	orig := afterHookPathFn
+	afterHookPathFn = func(m *Module, frameID string) { _, _ = m.frames.DeleteIfUnchanged(frameID, f.LastSeenAt) }
+	t.Cleanup(func() { afterHookPathFn = orig })
+	origInfo := readProcessInfoFn
+	readProcessInfoFn = func(pid int) (agentpkg.ProcessInfo, error) { return agentpkg.ProcessInfo{PID: pid, PPID: 1}, nil }
+	t.Cleanup(func() { readProcessInfoFn = origInfo })
+	_, meta, err := m.applyFrameEvent(EventRequest{TmuxSession: "work", TmuxPaneID: "%5", SenderPID: 100, SenderStartTime: "t100",
+		AgentType: "cc", PurdexName: "PdxPostToolUse", RawEvent: json.RawMessage(`{}`), identitySeq: 1},
+		agentpkg.DeriveResult{Valid: true, Status: agentpkg.StatusRunning}, time.Now().UnixNano())
+	if err != nil || !meta.StaleHook {
+		t.Fatalf("meta = %+v (%v), want StaleHook", meta, err)
 	}
 }
 

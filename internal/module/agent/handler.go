@@ -434,6 +434,7 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 	// move the main conversation's light or turn boundary (#2873). It goes
 	// through the status-less detail-only branch below.
 	subagentToolUse := isSubagentToolUse(req, result)
+	tracksWait, priorStatus := false, agentpkg.Status("")
 	if subagentToolUse {
 		result.Status = ""
 		// The one exception: the agent that caused the pane's current waiting
@@ -449,11 +450,7 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else if req.AgentType == "cc" && result.Valid && result.Status != "" {
-		if result.Status == agentpkg.StatusWaiting {
-			m.noteWaiting(req, m.framePriorStatus(req))
-		} else {
-			m.dropWait(req) // anything else the main light does ends a recorded wait
-		}
+		tracksWait, priorStatus = true, m.framePriorStatus(req) // settled once the frame took this status
 	}
 
 	// Error guard: when the SENDER'S frame is in error, only whitelisted events
@@ -566,6 +563,7 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if interrupted {
+			m.dropWait(req)
 			// The status changed, so the in-memory view and the activity
 			// watcher follow it exactly as for any other status-bearing hook.
 			m.mu.Lock()
@@ -621,8 +619,14 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 	trace.Frame(req, frameMeta)
 	// Keep the hook-sourced background symbol in step before the projection
 	// this event emits is built (a Stop sets it, a SessionStart clears it).
-	m.noteHookTurn(req, lifecycle, result, broadcastTs, recv)
-	m.noteHookEdge(req, lifecycle, result, frameMeta, recv)
+	m.noteHookTurn(req, lifecycle, result, recv)
+	if !frameMeta.StaleHook { // the rest is the light as it is now: a refused hook has no say in it (#4359)
+		if tracksWait {
+			m.settleWait(req, result.Status, priorStatus)
+		}
+		m.noteHookBackground(req, lifecycle, broadcastTs)
+		m.noteHookEdge(req, lifecycle, result, frameMeta, recv)
+	}
 	if isDevMode() {
 		log.Printf("[handler] frame_apply session=%s frame_id=%s lifecycle=%s decision=%s chain_id=%s",
 			req.TmuxSession, frameMeta.FrameID, req.PurdexName, frameMeta.Decision, trace.ChainID())
