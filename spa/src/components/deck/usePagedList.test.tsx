@@ -35,7 +35,7 @@ describe('usePagedList', () => {
     await flush()
     expect(fetchPage).toHaveBeenCalledTimes(1)
     expect(fetchPage.mock.calls[0][0]).toBeUndefined()
-    expect(result.current).toEqual({ key: '', items: [1, 2], cursor: 'c1', done: false })
+    expect(result.current).toEqual({ key: '', items: [1, 2], cursor: 'c1', done: false, first: 1, rev: expect.any(Number) })
   })
 
   it('asks for the next batch only within 120 px of the bottom', async () => {
@@ -95,6 +95,27 @@ describe('usePagedList', () => {
     expect(result.current?.items).toEqual([9])
   })
 
+  it('the first batch sets `first` and a new `rev`, later batches keep both, and a list read again has another `rev`', async () => {
+    const b = makeBox(1000)
+    let stale = true
+    const fetchPage: Fetch = async (c) => {
+      if (c === 'c2' && stale) { stale = false; throw new ConversationApiError(409, 'cursor_stale') }
+      if (c === 'c1' && stale) b.g.height = 2000 // the second batch leaves the bottom far away: nothing more is asked by itself
+      return c === 'c1' ? { items: [3], cursor: 'c2' } : c ? { items: [4] } : { items: [1, 2], cursor: 'c1' }
+    }
+    const { result } = mount(fetchPage, b.box)
+    await flush()
+    const { rev } = result.current!
+    expect(result.current).toMatchObject({ items: [1, 2], first: 1, rev: expect.any(Number) })
+    scrollTo(b, 800)
+    await flush()
+    expect(result.current).toMatchObject({ items: [1, 2, 3], first: 1, rev })
+    scrollTo(b, 1800)
+    for (let i = 0; i < 6; i++) await flush()
+    expect(result.current).toMatchObject({ items: [1, 2, 3, 4], first: 1, done: true })
+    expect(result.current!.rev).not.toBe(rev)
+  })
+
   it('unmount aborts; mounting again goes on from the remembered cursor without asking the loaded rows again', async () => {
     const b = makeBox(1000)
     const signals: AbortSignal[] = []
@@ -132,7 +153,7 @@ describe('usePagedList', () => {
     await flush()
     expect(signals[0].aborted).toBe(true)
     await act(async () => { release({ items: [1] }) })
-    expect(stored()).toEqual({ key: 'b', items: [7], cursor: null, done: true })
+    expect(stored()).toEqual({ key: 'b', items: [7], cursor: null, done: true, first: 7, rev: expect.any(Number) })
     expect(view.result.current?.items).toEqual([7])
   })
 
@@ -142,7 +163,7 @@ describe('usePagedList', () => {
     const fetchPage = vi.fn<Fetch>(() => (++calls === 2 ? new Promise(() => {}) : Promise.resolve({ items: [calls] })))
     const view = mount(fetchPage, b.box, 'a')
     await flush()
-    expect(stored()).toEqual({ key: 'a', items: [1], cursor: null, done: true })
+    expect(stored()).toEqual({ key: 'a', items: [1], cursor: null, done: true, first: 1, rev: expect.any(Number) })
     view.rerender({ listKey: 'b' })
     await flush()
     view.rerender({ listKey: 'a' })

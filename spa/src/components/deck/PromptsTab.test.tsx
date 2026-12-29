@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { SessionSidebar } from './SessionSidebar'
 import { emptyDoc } from '../../lib/conversations/model'
-import type { PromptEntry, PromptsPage } from '../../lib/conversations/api'
+import { ConversationApiError, type PromptEntry, type PromptsPage } from '../../lib/conversations/api'
 import { findKey } from '../../lib/conversations/find-memory'
 import { userUnitId } from '../../lib/conversations/find-units'
 import { forgetJumpsOfPane, readJump } from '../../lib/conversations/jump-memory'
@@ -63,7 +63,7 @@ beforeEach(() => {
   setTurns([turn(9, user('u9', 0, 'newest words'))])
   openSidebarTab(P, B, 'prompts')
 })
-afterEach(() => { cleanup(); useNexHostStore.setState({ byHost: {} }) })
+afterEach(() => { cleanup(); vi.useRealTimers(); useNexHostStore.setState({ byHost: {} }) })
 
 describe('PromptsTab', () => {
   it('draws each prompt as its time and the start of its text, newest first', async () => {
@@ -199,10 +199,11 @@ describe('PromptsTab', () => {
 })
 
 // The list against the daemon's newest batch (spec §4.3). A request without a cursor waits in `asks` until the test answers it; one with a
-// cursor (the next older batch) never answers.
+// cursor (the next older batch) never answers, unless the test refuses it (`refuse`).
 describe('PromptsTab, kept in step with the daemon', () => {
   interface Ask { signal: AbortSignal; resolve: (p: PromptsPage) => void; reject: (e: unknown) => void }
   let asks: Ask[]
+  let refuse: (e: unknown) => void
   const d = (id: string, turn_index: number) => prompt(id, turn_index, id)
   const own = (id: string, index: number, source = 'user') => turn(index, user(id, 0, id, source))
   const CACHED = [d('d1', 1), d('d0', 0)]
@@ -250,7 +251,7 @@ describe('PromptsTab, kept in step with the daemon', () => {
   beforeEach(() => {
     asks = []
     fetchPrompts.mockImplementation((_h: string, _s: string, o: { cursor?: string; signal: AbortSignal }) =>
-      o.cursor ? new Promise(() => {}) : new Promise<PromptsPage>((resolve, reject) => { asks.push({ signal: o.signal, resolve, reject }) }))
+      o.cursor ? new Promise((_, reject) => { refuse = reject }) : new Promise<PromptsPage>((resolve, reject) => { asks.push({ signal: o.signal, resolve, reject }) }))
   })
 
   it('what the daemon has between the window and the cached rows is put in, each row once', async () => {
@@ -343,5 +344,64 @@ describe('PromptsTab, kept in step with the daemon', () => {
     await land(1, [])
     expect(stored()).toBe(before)
     expect(asks).toHaveLength(2)
+  })
+
+  /** The first batch was empty; the tab is closed and opened again, and the check (asks[1]) is out. */
+  const emptied = async () => {
+    setTurns([])
+    await mount()
+    await land(0, [])
+    expect(stored()).toMatchObject({ items: [], done: true })
+    cleanup()
+    await mount()
+    expect(asks).toHaveLength(2)
+  }
+
+  it('a list whose first batch was empty is read again once the daemon has messages', async () => {
+    await emptied()
+    await land(1, FAR)
+    expect(asks).toHaveLength(3)
+    await land(2, FAR, 'c5')
+    expect(stored()).toMatchObject({ items: FAR, first: FAR[0], cursor: 'c5', done: false })
+  })
+
+  it('a list whose first batch was empty is left alone while the daemon has none', async () => {
+    await emptied()
+    const before = stored()
+    await land(1, [])
+    expect(stored()).toBe(before)
+    expect(asks).toHaveLength(2)
+  })
+
+  it('a first batch that answers after its deadline, once the retry is in, changes neither the list nor what the check matches', async () => {
+    vi.useFakeTimers()
+    setTurns([])
+    await mount()
+    await act(async () => { await vi.advanceTimersByTimeAsync(16_000) })
+    expect(asks).toHaveLength(2)
+    await land(1, CACHED)
+    const b = stored()
+    expect(b).toMatchObject({ items: CACHED, first: CACHED[0] })
+    await land(0, FAR)
+    expect(stored()).toBe(b)
+    await regen()
+    expect(asks).toHaveLength(3)
+    await land(2, CACHED)
+    expect(stored()).toBe(b)
+  })
+
+  it('a check that answers after the list was emptied (cursor_stale) and read again is dropped: the list is read again once', async () => {
+    await cached(...W)
+    const { rev } = stored()!
+    refuse(new ConversationApiError(409, 'cursor_stale'))
+    await settle()
+    expect(asks).toHaveLength(3)
+    await land(2, CACHED, 'c1')
+    const again = stored()
+    expect(again).toMatchObject({ first: CACHED[0], cursor: 'c1' })
+    expect(again!.rev).not.toBe(rev)
+    await land(1, FAR)
+    expect(stored()).toBe(again)
+    expect(asks).toHaveLength(3)
   })
 })

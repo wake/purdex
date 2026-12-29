@@ -9,7 +9,10 @@ import { ConversationApiError } from '../../lib/conversations/api'
 import { readSidebar, setSidebarList, useSidebar, type SidebarTab } from '../../lib/conversations/sidebar-memory'
 
 export interface PagedPage<T> { items: T[]; cursor?: string }
-export interface PagedList<T> { key: string; items: T[]; cursor: string | null; done: boolean }
+/** `first` is the first item of the first batch (none when that batch was empty) and `rev` a number no other first batch has: both are
+ *  written with the first batch, so an answer that is not taken (aborted, late, another key) changes neither. */
+export interface PagedList<T> { key: string; items: T[]; cursor: string | null; done: boolean; first?: T; rev: number }
+let revs = 0
 
 /** As `TOP_REACH` of `hooks/useOlderTurns.ts`, at the other end. */
 export const NEAR_END = 120
@@ -59,11 +62,16 @@ export function usePagedList<T>({ paneKey, binding, tab, listKey, box, fetchPage
       const cancel = () => { clearTimeout(timer); req.abort() }
       ac.signal.addEventListener('abort', cancel)
       try {
-        const page = await Promise.race([fetchRef.current(read()?.cursor ?? undefined, req.signal), expired])
+        const cursor = read()?.cursor ?? undefined
+        const page = await Promise.race([fetchRef.current(cursor, req.signal), expired])
         if (ac.signal.aborted) return
         inflight.current = null
         // Read again: rows may have been added on top while the request was out.
-        setSidebarList(paneKey, binding, tab, { key: listKey, items: [...(read()?.items ?? []), ...page.items], cursor: page.cursor ?? null, done: !page.cursor })
+        const old = read()
+        setSidebarList(paneKey, binding, tab, {
+          ...(old && cursor !== undefined ? old : { key: listKey, first: page.items[0], rev: ++revs }),
+          items: [...(old?.items ?? []), ...page.items], cursor: page.cursor ?? null, done: !page.cursor,
+        })
       } catch (err) {
         if (ac.signal.aborted) return
         const code = err instanceof ConversationApiError ? err.code : ''
