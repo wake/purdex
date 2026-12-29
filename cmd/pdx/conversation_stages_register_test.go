@@ -29,6 +29,7 @@ func TestRegisterServeModules_ConversationAnnouncesStages(t *testing.T) {
 	assert.NotContains(t, caps(), "conversations.stages.v1", "not announced before the module has initialised")
 	assert.NotContains(t, caps(), "sessions.send_now.v1")
 	assert.NotContains(t, caps(), "conversations.prompts.v1")
+	assert.NotContains(t, caps(), "conversations.search.v1")
 
 	require.NoError(t, c.InitModules())
 	st, ok := c.ModuleStatus("conversation")
@@ -37,6 +38,7 @@ func TestRegisterServeModules_ConversationAnnouncesStages(t *testing.T) {
 	assert.Contains(t, caps(), "conversations.stages.v1")
 	assert.Contains(t, caps(), "sessions.send_now.v1")
 	assert.Contains(t, caps(), "conversations.prompts.v1")
+	assert.Contains(t, caps(), "conversations.search.v1")
 }
 
 // P7-1a: with the real modules registered, /api/info announces the roots name and no longer the quota name (iOS shows its quota block only on that one).
