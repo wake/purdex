@@ -32,6 +32,7 @@ import { useTabAgentAggregate } from './useTabAgentAggregate'
 import { useTabQueued } from './useTabQueued'
 import type { QueuedItem } from '../lib/watch/queued-sessions'
 import { tabAgentPanes } from '../lib/agent-lights/tab-aggregate'
+import { lightNoteOf, type LightNote } from '../lib/agent-lights/light-note'
 import type { TabIconComponent } from './useSessionAgentIndicator'
 
 const EMPTY_SESSIONS: Session[] = []
@@ -44,6 +45,8 @@ export interface TabDisplayData {
   IconComponent: TabIconComponent | undefined
   agentStatus: AgentStatus | undefined
   isUnread: boolean
+  /** What the light says beyond its status, from the representative pane. */
+  lightNote: LightNote | undefined
   subagentCount: number
   subagentRefs: SubagentRef[]
   tabIndicatorStyle: TabIndicatorStyle
@@ -96,6 +99,7 @@ export function useTabDisplay(tab: Tab): TabDisplayData {
   // the dots come from the representative pane
   const subagentRefs = useAgentStore((s) => (agg.repKey ? (s.subagents[agg.repKey] ?? EMPTY_REFS) : EMPTY_REFS))
   const subagentCount = subagentRefs.length
+  const repEvent = useAgentStore((s) => (agg.repKey ? s.lastEvents[agg.repKey] : undefined))
   const agentType = useAgentStore((s) => (ck ? s.agentTypes[ck] : undefined))
   const dynamicTabName = useUISettingsStore((s) => s.dynamicTabName)
   const stripMarker = useUISettingsStore((s) => s.stripAgentTitleMarker)
@@ -161,6 +165,7 @@ export function useTabDisplay(tab: Tab): TabDisplayData {
     IconComponent,
     agentStatus,
     isUnread,
+    lightNote: lightNoteOf(agentStatus, repEvent),
     subagentCount,
     subagentRefs,
     tabIndicatorStyle,
