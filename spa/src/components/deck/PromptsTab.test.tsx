@@ -196,6 +196,19 @@ describe('PromptsTab', () => {
     expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('u1'), turnIndex: 1 })
   })
 
+  it('a narrow pane is not collapsed by the jump of an instance that is gone, after my messages was opened again', async () => {
+    let done!: (r: string) => void
+    jumpTo.mockReturnValue(new Promise((r) => { done = r }))
+    await mount(600)
+    await click('old words')
+    cleanup()
+    act(() => openSidebarTab(P, B, 'prompts'))
+    await mount(600)
+    await act(async () => { done('ok') })
+    expect(readSidebar(P, B).tab).toBe('prompts')
+    expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('u1'), turnIndex: 1 })
+  })
+
   it('the list scroll is remembered and restored', async () => {
     await mount()
     const box = screen.getByTestId('session-sidebar-scroll')

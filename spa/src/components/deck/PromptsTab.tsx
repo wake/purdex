@@ -2,7 +2,7 @@
 // batches from the daemon; newer ones of the loaded conversation are added on top without asking, and the list is checked against the
 // daemon's newest batch on mount and on every new window. A click brings the message into view through the store's `jumpTo`, which reads
 // its window first when it is not loaded.
-import { useCallback, useEffect, useLayoutEffect, useReducer, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import { useCoarseNow } from '../../hooks/useCoarseNow'
 import { fetchPrompts, type PromptEntry } from '../../lib/conversations/api'
 import { findKey } from '../../lib/conversations/find-memory'
@@ -93,13 +93,16 @@ export function PromptsTab({ paneKey, binding, hostId, sessionId, narrow }: Side
     return () => ac.abort()
   }, [generation, detached, hostId, sessionId, paneKey, binding, k, listKey])
 
+  // Set in the effect too: StrictMode runs the cleanup once before the instance is really up.
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const open = async (p: PromptEntry) => {
     setGone(null)
     const result = await useConversationStore.getState().jumpTo(hostId, sessionId, p.id)
     if (result === 'ok') {
       requestJump(findKey(paneKey, sessionId), { unitId: userUnitId(p.id), turnIndex: p.turn_index })
-      // Only while this tab is still the open one: the reader may have opened another while the jump was out.
-      if (narrow && readSidebar(paneKey, binding).tab === 'prompts') collapseSidebar(paneKey, binding)
+      // Only while the tab that asked is still the open one: the reader may have opened another, or this one again, while the jump was out.
+      if (narrow && mounted.current && readSidebar(paneKey, binding).tab === 'prompts') collapseSidebar(paneKey, binding)
     } else if (result === 'item_not_found' || result === 'item_not_shown') setGone(p.id)
   }
 
