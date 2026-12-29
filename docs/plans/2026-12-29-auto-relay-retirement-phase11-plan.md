@@ -204,14 +204,17 @@ MIN=823
 for h in air19 air26; do
   ssh -o ConnectTimeout=8 $h 'f=/Applications/Purdex.app/Contents/Resources/app/out/main/index.mjs
     echo "$(hostname -s) 裝的是 $(grep -ohE "1\.0\.0-alpha\.[0-9]+" $f | sort -u | tr "\n" " ")，裝上去的時間 $(stat -f %Sc $f)"
-    ps -axo lstart=,command= | grep -E "/Purdex[^/]*\.app/Contents/MacOS/Purdex" | grep -vE "grep|Purdex Helper" | cut -c1-140 | sed "s/^/  App 啟動於 /"' || echo "$h 連不上，沒通過"
+    p=$(ps -axo lstart=,command=) || { echo "  ps 失敗，沒通過"; exit 0; }
+    printf "%s\n" "$p" | grep -E "\.app/Contents/MacOS/Purdex( |\$)" | grep -v "Purdex Helper" | cut -c1-140 | sed "s/^/  App 啟動於 /"' || echo "$h 連不上"
 done
-echo "兩台都要 ≥ 1.0.0-alpha.$MIN，而且 App 啟動時間晚於裝上去的時間；行程路徑不是 /Applications/Purdex.app 的，或主機連不上，都算沒通過"
 ```
 
 - **看 `out/main/index.mjs`，不要看 App 的「版本」資訊。** App 內更新只換 `app/` 裡的檔，`CFBundleShortVersionString` 不會變：12-29 兩台實際都是 822，那個欄位卻是 353（air19）與 337（air26）。已開 #4313。
 - **時間要用 `%Sc`，不能用 `%Sm`。** 更新包解開後保留打包時的修改時間：12-29 兩台的 `%Sm` 都是 08:37（打包），`%Sc` 是 08:46 與 08:45（裝上去）。用 `%Sm` 的話，在這段空檔啟動的舊版會被當成新版。
-- 主機連得上、而且沒有「App 啟動於」那一行，代表 App 沒開著，下次開就是新版，算通過。啟動時間早於裝上去的時間，代表還在跑舊版，請使用者重開。
+- **通過的條件**：兩台裝的都要 ≥ 1.0.0-alpha.$MIN；有在跑的 App，路徑要是 `/Applications/Purdex.app`，而且啟動時間晚於裝上去的時間。啟動時間早於裝上去的時間，代表還在跑舊版，請使用者重開。
+- **App 沒開著**（沒有「App 啟動於」那一行）而裝上去的版本 ≥ MIN，算通過。
+- **機器連不上**時沿用更新當時的紀錄（lead 12-29 裁定：睡著的機器不會自己換回舊版）。沒有更新紀錄就不算通過。
+- **`ps` 失敗不等於 App 沒開**，算沒通過。
 - **iOS 不用檢查版本**：沒有任何一版讀這三個 key（§4）。
 
 ## 3 每一張都要做的
