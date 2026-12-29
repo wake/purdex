@@ -1,0 +1,10 @@
+internal/module/fleet/helpers.go	1
+internal/module/peers/helpers.go	1
+internal/peers/proxyhelper/helper.go	1
+spa/src/components/approval-dialog-helpers.ts	1
+spa/src/components/tab-icon-helpers.ts	1
+spa/src/lib/host-utils.ts	1
+spa/src/lib/pane-utils.ts	1
+spa/src/lib/route-utils.ts	1
+spa/src/lib/url-utils.ts	1
+spa/src/stores/path-cache/path-utils.ts	1
