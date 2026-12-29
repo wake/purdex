@@ -9,10 +9,11 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { ConversationApiError } from '../../lib/conversations/api'
 import { readSidebar, setSidebarList, useSidebar, type SidebarTab } from '../../lib/conversations/sidebar-memory'
 
-export interface PagedPage<T> { items: T[]; cursor?: string }
+/** `note` is the fetcher's own word about a batch; it is kept with the list. */
+export interface PagedPage<T> { items: T[]; cursor?: string; note?: string }
 /** `first` is the first item of the first batch (none when that batch was empty) and `rev` a number no other first batch has: both are
  *  written with the first batch, so an answer that is not taken (aborted, late, another key) changes neither. */
-export interface PagedList<T> { key: string; items: T[]; cursor: string | null; done: boolean; first?: T; rev: number }
+export interface PagedList<T> { key: string; items: T[]; cursor: string | null; done: boolean; first?: T; rev: number; note?: string }
 let revs = 0
 
 /** As `TOP_REACH` of `hooks/useOlderTurns.ts`, at the other end. */
@@ -75,6 +76,7 @@ export function usePagedList<T>({ paneKey, binding, tab, listKey, box, fetchPage
         setSidebarList(paneKey, binding, tab, {
           ...(old && cursor !== undefined ? old : { key: listKey, first: page.items[0], rev: ++revs }),
           items: [...(old?.items ?? []), ...page.items], cursor: page.cursor ?? null, done: !page.cursor,
+          ...(page.note ? { note: page.note } : {}),
         })
       } catch (err) {
         if (ac.signal.aborted) return

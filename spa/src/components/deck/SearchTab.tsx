@@ -23,8 +23,8 @@ const BATCH = 30
 const DEBOUNCE_MS = 250
 /** The daemon's limit, in code points. */
 const MAX_CHARS = 256
-/** Words the daemon answered 400 too short / too long for (a rule this side does not share): not asked again, shown as a too-short one. */
-const refused = new Set<string>()
+/** 4xx codes that another try (from the start) does mend; `usePagedList` handles them. */
+const CURSOR_CODES = ['cursor_stale', 'bad_cursor']
 
 /** The word as it is sent, or null when it does not search. */
 function searchable(query: string): string | null {
@@ -46,9 +46,9 @@ function marked(text: string, q: string): ReactNode[] {
 export function SearchTab(props: SidebarContentProps) {
   const { paneKey, binding, sessionId } = props
   const q = searchable(useFindState(findKey(paneKey, sessionId)).query)
-  // The word that is searched: it follows the typing after a pause, and a word that does not search at once. A mount takes it as it
-  // is, so coming back to the tab finds its own list and asks nothing.
-  const [applied, setApplied] = useState(q)
+  // The word that is searched: it follows the typing after a pause, and a word that does not search at once. A mount takes it at once
+  // only when its list is already there (coming back to the tab asks nothing); any other word waits the pause like a typed one.
+  const [applied, setApplied] = useState(() => ((readSidebar(paneKey, binding).lists.search as { key?: string } | undefined)?.key === q ? q : null))
   useEffect(() => {
     const id = setTimeout(() => setApplied(q), q === null ? 0 : DEBOUNCE_MS)
     return () => clearTimeout(id)
@@ -71,9 +71,9 @@ function Results({ paneKey, binding, hostId, sessionId, narrow, q }: SidebarCont
     fetchPage: (cursor, signal) => searchConversation(hostId, sessionId, { q, cursor, limit: BATCH, signal }).then(
       (p) => ({ items: p.results, cursor: p.cursor }),
       (err) => {
-        if (!(err instanceof ConversationApiError) || (err.code !== 'query_too_short' && err.code !== 'query_too_long')) throw err
-        refused.add(q)
-        return { items: [] }
+        // Any other 4xx says the same however often it is asked: the list ends here, and its end says nothing.
+        if (!(err instanceof ConversationApiError) || err.status < 400 || err.status >= 500 || CURSOR_CODES.includes(err.code)) throw err
+        return { items: [], note: 'refused' }
       },
     ),
   })
@@ -85,21 +85,24 @@ function Results({ paneKey, binding, hostId, sessionId, narrow, q }: SidebarCont
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const open = async (r: SearchHit) => {
     setGone(null)
-    // Read now: the root is gone if the tab is left while the jump is out.
-    const chat = root.current?.closest('[data-testid="session-view-chat"]') != null
     const result = await useConversationStore.getState().jumpTo(hostId, sessionId, r.item_id)
     if (result === 'item_not_found' || result === 'item_not_shown') setGone(r.item_id)
     if (result !== 'ok') return
     const key = findKey(paneKey, sessionId)
+    const ids = r.kind === 'agent' ? [agentUnitId(r.item_id)] : [userUnitId(r.item_id), outputUnitId(r.item_id)]
+    // The tab that asked and its word may both be gone by now (another tab, the bar closed, more typing).
+    const current = mounted.current && searchable(readFind(key).query) === q
+    // `jumpTo` may already have moved the window to the item's part, so the click's scroll still has to happen.
+    if (!current) { requestJump(key, { unitId: ids[0], turnIndex: r.turn_index }); return }
+    const chat = root.current?.closest('[data-testid="session-view-chat"]') != null
     const entry = useConversationStore.getState().byKey[conv]
     const turns = entry?.doc.turns ?? []
     const units = chat ? chatUnits(turns) : deckUnits(turns, EAGER_TURNS, entry?.subagents)
-    const ids = r.kind === 'agent' ? [agentUnitId(r.item_id)] : [userUnitId(r.item_id), outputUnitId(r.item_id)]
     const unit = units.find((u) => ids.includes(u.id))
-    if (unit && searchPattern(readFind(key).query)?.test(unit.text)) seekFind(key, { unitId: unit.id, ordinal: 0, unitPos: -1 })
+    if (unit && searchPattern(q)!.test(unit.text)) seekFind(key, { unitId: unit.id, ordinal: 0, unitPos: -1 })
     else requestJump(key, { unitId: unit?.id ?? ids[0], turnIndex: r.turn_index })
     // Only while the tab that asked is still the open one: the reader may have opened another, or this one again, while the jump was out.
-    if (narrow && mounted.current && readSidebar(paneKey, binding).tab === 'search') collapseSidebar(paneKey, binding)
+    if (narrow && readSidebar(paneKey, binding).tab === 'search') collapseSidebar(paneKey, binding)
   }
 
   const who = (r: SearchHit): ReactNode => {
@@ -114,26 +117,24 @@ function Results({ paneKey, binding, hostId, sessionId, narrow, q }: SidebarCont
 
   return (
     <div ref={attach}>
-      {refused.has(q) ? null : (
-        <>
-          <ul>
-            {list?.items.map((r) => (
-              <li key={r.item_id} data-testid="search-row">
-                <button type="button" onClick={() => void open(r)} className="block w-full cursor-pointer px-3 py-2 text-left hover:bg-surface-hover">
-                  <span className="flex items-center gap-1.5 deck-t-down text-text-muted">
-                    <span>{formatHandoffTime(r.at, now)}</span>
-                    <span data-testid="search-who" className="flex min-w-0 items-center truncate">{who(r)}</span>
-                  </span>
-                  <span className="line-clamp-3 break-words deck-t-base text-text-primary">{marked(r.snippet, q)}</span>
-                </button>
-                {gone === r.item_id && <p className="px-3 pb-2 deck-t-down text-text-muted">{t('panel.gone')}</p>}
-              </li>
-            ))}
-          </ul>
-          <p className="px-3 py-2 text-center deck-t-down text-text-muted">
-            {t(!list?.done ? 'deck.paging' : list.items.length ? 'deck.history_start' : 'room.search.none')}
-          </p>
-        </>
+      <ul>
+        {list?.items.map((r) => (
+          <li key={r.item_id} data-testid="search-row">
+            <button type="button" onClick={() => void open(r)} className="block w-full cursor-pointer px-3 py-2 text-left hover:bg-surface-hover">
+              <span className="flex items-center gap-1.5 deck-t-down text-text-muted">
+                <span>{formatHandoffTime(r.at, now)}</span>
+                <span data-testid="search-who" className="flex min-w-0 items-center truncate">{who(r)}</span>
+              </span>
+              <span className="line-clamp-3 break-words deck-t-base text-text-primary">{marked(r.snippet, q)}</span>
+            </button>
+            {gone === r.item_id && <p className="px-3 pb-2 deck-t-down text-text-muted">{t('panel.gone')}</p>}
+          </li>
+        ))}
+      </ul>
+      {list?.note !== 'refused' && (
+        <p className="px-3 py-2 text-center deck-t-down text-text-muted">
+          {t(!list?.done ? 'deck.paging' : list.items.length ? 'deck.history_start' : 'room.search.none')}
+        </p>
       )}
     </div>
   )
