@@ -54,7 +54,7 @@ func (r *workerRig) runningFrame(t *testing.T, pid int, start string, verified b
 	f, err := r.m.frames.Upsert(store.Frame{
 		PaneID: "%5", AgentType: "cc", PID: pid, PPID: 1, ProcessStartTime: start,
 		Status: agentpkg.StatusRunning, Verified: verified,
-		StartedAt: 1, LastSeenAt: r.clock.Now().Add(-ago).UnixNano(), SessionID: modSID1,
+		StartedAt: 50, LastSeenAt: r.clock.Now().Add(-ago).UnixNano(), SessionID: modSID1,
 	})
 	if err != nil {
 		t.Fatal(err)

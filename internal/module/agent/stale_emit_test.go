@@ -181,6 +181,7 @@ func TestStaleEmit_NewerEvidenceBeforeTheNextSweep(t *testing.T) {
 	silentFrame(t, r)
 	r.announce(t)
 	r.ccHook(t, "PdxPreToolUse", map[string]any{"tool_name": "Bash"})
+	r.advance(time.Second)
 	p, err := r.m.projectionForSession("work")
 	if err != nil || p == nil || p.StaleMs != 0 {
 		t.Fatalf("projection = %+v, %v", p, err)
@@ -190,11 +191,11 @@ func TestStaleEmit_NewerEvidenceBeforeTheNextSweep(t *testing.T) {
 func TestStaleEmit_Representative(t *testing.T) {
 	r := staleRig(t)
 	stale := silentFrame(t, r)
-	other := func(status agentpkg.Status) store.Frame {
+	other := func(status agentpkg.Status, startedAt int64) store.Frame {
 		f, err := r.m.frames.Upsert(store.Frame{
 			PaneID: "%7", AgentType: "cc", PID: 300, PPID: 1, ProcessStartTime: "s7",
 			Status: status, Verified: true,
-			StartedAt: 100, LastSeenAt: r.clock.Now().UnixNano(), SessionID: "sid7",
+			StartedAt: startedAt, LastSeenAt: r.clock.Now().UnixNano(), SessionID: "sid7",
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -208,12 +209,16 @@ func TestStaleEmit_Representative(t *testing.T) {
 			t.Fatalf("%s: representative = %+v, %v; want %s stale=%v", what, p, err, pane, marked)
 		}
 	}
-	other(agentpkg.StatusIdle)
+	// Equal ranks go to the newer start: so the idle one is newer than the stale one, the running one older.
+	idle := other(agentpkg.StatusIdle, 100)
 	r.announce(t)
 	wantStale(t, "over idle", r.drain(t), "running+stale")
 	rep("over idle", stale.PaneID, true)
 
-	f := other(agentpkg.StatusRunning)
+	if _, err := r.m.frames.DeleteIfUnchanged(idle.FrameID, idle.LastSeenAt); err != nil {
+		t.Fatal(err)
+	}
+	f := other(agentpkg.StatusRunning, 10)
 	rep("under running", "%7", false)
 
 	if _, err := r.m.frames.DeleteIfUnchanged(f.FrameID, f.LastSeenAt); err != nil {
