@@ -5,6 +5,7 @@ import { TabStatusIndicator } from './TabStatusIndicator'
 import { SubagentDots } from './SubagentDots'
 import type { QueuedItem } from '../lib/watch/queued-sessions'
 import { BackgroundSymbol } from './BackgroundSymbol'
+import type { LightNote } from '../lib/agent-lights/light-note'
 
 function UnreadPip({ size = 5 }: { size?: number }) {
   return (
@@ -35,6 +36,8 @@ interface Props {
    * before `agentStatus` is known.
    */
   awaitingApproval?: boolean
+  /** Handed to TabStatusIndicator as is. */
+  lightNote?: LightNote
   /** The tab's highest background-work kind (N6): a small symbol at the top-left of the agent icon (of the dot in `dot`). */
   background?: BackgroundKind
   /** The waiters behind the queue hourglass (its tooltip). */
@@ -50,6 +53,7 @@ export function TabIcon({
   subagentRefs,
   isUnread,
   awaitingApproval = false,
+  lightNote,
   background,
   backgroundWaiters,
 }: Props) {
@@ -76,7 +80,7 @@ export function TabIcon({
   if (tabIndicatorStyle === 'dot') {
     return (
       <span className="relative inline-flex items-center justify-center w-4 h-4 flex-shrink-0 ml-[1.5px] lowdpi:ml-px">
-        <TabStatusIndicator status={status} mode="replace" isActive={isActive} awaitingApproval={awaitingApproval} />
+        <TabStatusIndicator status={status} mode="replace" isActive={isActive} awaitingApproval={awaitingApproval} note={lightNote} />
         {showDotUnreadPip && <UnreadPip />}
         {subagentRefs.length > 0 && <SubagentDots refs={subagentRefs} />}
         {background && <BackgroundSymbol kind={background} waiters={backgroundWaiters} top={0} left={0} />}
@@ -88,7 +92,7 @@ export function TabIcon({
     return (
       <span className="relative inline-flex items-center flex-shrink-0 ml-[1.5px] lowdpi:ml-px">
         <span className="relative inline-flex items-center justify-center w-4 h-4 flex-shrink-0">
-          <TabStatusIndicator status={status} mode="replace" isActive={isActive} awaitingApproval={awaitingApproval} />
+          <TabStatusIndicator status={status} mode="replace" isActive={isActive} awaitingApproval={awaitingApproval} note={lightNote} />
           {showDotUnreadPip && <UnreadPip />}
           {subagentRefs.length > 0 && <SubagentDots refs={subagentRefs} />}
         </span>
@@ -120,6 +124,7 @@ export function TabIcon({
         isActive={isActive}
         isUnread={isUnread && !isActive && !lightsOff}
         awaitingApproval={awaitingApproval}
+        note={lightNote}
       />
       {!lightsOff && subagentRefs.length > 0 && <SubagentDots refs={subagentRefs} left={-4} />}
       {!lightsOff && background && <BackgroundSymbol kind={background} waiters={backgroundWaiters} />}

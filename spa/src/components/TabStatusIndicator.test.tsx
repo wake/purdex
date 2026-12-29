@@ -1,5 +1,5 @@
 // spa/src/components/TabStatusIndicator.test.tsx
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, act } from '@testing-library/react'
 import { HandPalm } from '@phosphor-icons/react'
 import { TabStatusIndicator } from './TabStatusIndicator'
@@ -278,5 +278,61 @@ describe('TabStatusIndicator', () => {
     )
     expect(screen.queryByTestId('tab-status-indicator')).toBeNull()
     expect(screen.getByTestId('tab-status-error')).toBeTruthy()
+  })
+})
+
+describe('TabStatusIndicator — light note', () => {
+  const interrupted = { kind: 'interrupted' } as const
+  const failed = { kind: 'failed', reason: 'rate_limit', message: '' } as const
+  beforeEach(() => { act(() => { useI18nStore.getState().setLocale('zh-TW') }) })
+  afterEach(() => { cleanup(); act(() => { useI18nStore.getState().setLocale('en') }) })
+
+  it.each(['overlay', 'replace'] as const)('%s: interrupted is a square in the idle dot\'s geometry and colour', (mode) => {
+    const { unmount } = render(<TabStatusIndicator status="idle" mode={mode} isActive={false} />)
+    const dot = screen.getByTestId('tab-status-indicator')
+    const dotStyle = dot.getAttribute('style')!
+    expect(dot).not.toHaveAttribute('title')
+    expect(dot).not.toHaveAttribute('role')
+    expect(dot).not.toHaveAttribute('aria-label')
+    unmount()
+    render(<TabStatusIndicator status="idle" mode={mode} isActive={false} note={interrupted} />)
+    const square = screen.getByTestId('tab-status-interrupted')
+    expect(square.className).not.toContain('rounded-full')
+    expect(square.style.borderRadius).toBe('1px')
+    expect(square.getAttribute('style')!.replace(' border-radius: 1px;', '')).toBe(dotStyle)
+    expect(square).toHaveAttribute('role', 'img')
+    expect(square).toHaveAttribute('title', '已中斷')
+    expect(square).toHaveAttribute('aria-label', '已中斷')
+    expect(screen.queryByTestId('tab-status-indicator')).toBeNull()
+  })
+
+  it('an earlier unread still tints the square red', () => {
+    render(<TabStatusIndicator status="idle" mode="overlay" isActive={false} isUnread note={interrupted} />)
+    const square = screen.getByTestId('tab-status-interrupted')
+    expect(square.style.backgroundColor).toBe('rgb(239, 68, 68)')
+    expect(square.style.borderRadius).toBe('1px')
+  })
+
+  it('awaiting approval wins over the note, and a note that does not match the status is ignored', () => {
+    const { unmount } = render(<TabStatusIndicator status="idle" mode="overlay" isActive={false} awaitingApproval note={interrupted} />)
+    expect(screen.queryByTestId('tab-status-interrupted')).toBeNull()
+    expect(screen.getByTestId('tab-status-awaiting')).toBeTruthy()
+    unmount()
+    render(<TabStatusIndicator status="running" mode="overlay" isActive={false} note={interrupted} />)
+    expect(screen.queryByTestId('tab-status-interrupted')).toBeNull()
+  })
+
+  it.each(['overlay', 'replace'] as const)('%s: a failed light says why on the diamond', (mode) => {
+    render(<TabStatusIndicator status="error" mode={mode} isActive={false} note={failed} />)
+    const wrapper = screen.getByRole('img', { name: '額度用完' })
+    expect(wrapper).toHaveAttribute('title', '額度用完')
+    expect(wrapper.style.display).toBe('contents')
+    expect(wrapper).toContainElement(screen.getByTestId('tab-status-error'))
+  })
+
+  it('a failure with nothing to say leaves the diamond bare', () => {
+    const { container } = render(<TabStatusIndicator status="error" mode="overlay" isActive={false} note={{ kind: 'failed', reason: 'x', message: '' }} />)
+    expect(container.querySelector('[title]')).toBeNull()
+    expect(container.firstElementChild).toBe(screen.getByTestId('tab-status-error'))
   })
 })

@@ -3529,5 +3529,13 @@
   "quick_open.match_case_title": "Match case (⌥⌘C)",
   "quick_open.search_failed": "Couldn't search.",
   "quick_open.content_placeholder": "Search file contents",
-  "quick_open.search_content": "Search file contents"
+  "quick_open.search_content": "Search file contents",
+  "agent.light.interrupted": "Interrupted",
+  "agent.light.failed.rate_limit": "Rate limit reached",
+  "agent.light.failed.authentication_failed": "Authentication failed",
+  "agent.light.failed.billing_error": "Billing error",
+  "agent.light.failed.server_error": "Server error",
+  "agent.light.failed.max_output_tokens": "Output limit reached",
+  "agent.light.failed.invalid_request": "Invalid request",
+  "agent.light.failed_with_message": "{{reason}}: {{message}}"
 }
