@@ -339,16 +339,17 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
         const ac = new AbortController()
         rt.nav = ac
         const generation = cur.doc.generation
+        const sent = cur.doc.cursor
         let outcome = 'superseded'
         let failed = false
         try {
           const snap = await fetchConversationSnapshot(hostId, sessionId, { turns: WINDOW_TURNS, around: itemId, signal: ac.signal })
           if (ac.signal.aborted) return outcome
           const held = get().byKey[key]?.doc
-          // A window that reaches the newest turn is not applied: a change received while it was out may be newer than it, and the
-          // stream does not send it twice (#4310). The newest window is read again instead.
+          // A window that reaches the newest turn is not applied when the cursor moved while it was out: what was received may be
+          // newer than it, and the stream does not send it twice (#4310). The newest window is read again instead.
           const atEnd = snap.window.last_index >= snap.window.total_turns - 1
-          if (!atEnd || held?.generation !== generation || held.cursor === '') {
+          if (!atEnd || held?.generation !== generation || held.cursor === '' || held.cursor === sent) {
             patchDoc(key, (d) => {
               if (d.cursor === '') { outcome = 'not_ready'; return d } // the newest window is being read again: it would land over this one
               const next = applyAround(d, snap, generation)

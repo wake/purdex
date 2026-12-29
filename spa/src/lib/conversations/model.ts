@@ -84,7 +84,7 @@ export function applyOlderPage(doc: ConversationDoc, snap: Snapshot, generation:
 /**
  * A jump (`around=`): the window around an item replaces the turns, but is NOT the live position — the cursor stays, and
  * while the window does not reach the newest turn live changes are not merged (`detached`) until a snapshot returns. The store
- * does not apply an answer that does reach it (it may be older than a change already received, #4310).
+ * does not apply an answer that does reach it when the cursor moved while it was out (it may be older than that change, #4310).
  */
 export function applyAround(doc: ConversationDoc, snap: Snapshot, generation: number): ConversationDoc {
   if (generation !== doc.generation) return doc

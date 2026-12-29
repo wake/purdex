@@ -755,12 +755,25 @@ describe('paging and jumping', () => {
     expect(lastSock().opts.cursor).toBe('e:2')
   })
 
+  it('an around read to the newest turn with nothing received meanwhile is applied as it is', async () => {
+    await live({ total: 7 })
+    const sock = lastSock()
+    api.snapshot.mockImplementationOnce(async () => toTheEnd())
+    expect(await useConversationStore.getState().jumpTo(H, S, 'u1')).toBe('ok')
+    expect(api.snapshot).toHaveBeenCalledTimes(2)
+    expect(sock.closed).toBe(false)
+    expect(socks.list).toHaveLength(1)
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(entry()?.doc.detached).toBe(false)
+  })
+
   // the around read reaches the newest turn; the read of the newest window that follows is held by the test
   const rereading = async () => {
     await live({ total: 7 })
     const newest = deferred<Snapshot>()
     api.snapshot.mockImplementationOnce(async () => toTheEnd()).mockImplementationOnce(() => newest.promise)
     const jump = useConversationStore.getState().jumpTo(H, S, 'u1')
+    lastSock().opts.onFrame(f(1, 'conversation.changes', mid)) // the cursor moves while the around read is out
     await flush()
     expect(api.snapshot).toHaveBeenCalledTimes(3)
     return { jump, newest }
@@ -781,7 +794,7 @@ describe('paging and jumping', () => {
     // nothing is left in flight: a page goes out, and a later jump does not wait
     api.snapshot.mockImplementationOnce(async () => snap(range(4, 4), { hasMore: true, total: 7 }))
     await useConversationStore.getState().loadBefore(H, S)
-    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([4, 5, 6])
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([4, 5, 6, 7])
     expect(await useConversationStore.getState().jumpTo(H, S, 'u1')).toBe('not_ready')
   })
 
@@ -797,7 +810,7 @@ describe('paging and jumping', () => {
   it('a second around read that reaches the newest turn too is given up, not read again and again', async () => {
     const { jump, newest } = await rereading()
     // bounded, so that a missing limit fails here instead of looping
-    api.snapshot.mockImplementationOnce(async () => toTheEnd())
+    api.snapshot.mockImplementationOnce(async () => { lastSock().opts.onFrame(f(1, 'conversation.changes', mid)); return toTheEnd() })
       .mockImplementationOnce(async () => snap(range(10, 29), { total: 30 }))
       .mockImplementationOnce(async () => snap(range(1, 3), { total: 30 }))
     newest.resolve(snap(range(10, 29), { hasMore: true, total: 30 }))
