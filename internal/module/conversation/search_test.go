@@ -332,3 +332,26 @@ func TestSearch_CancelledRequestWritesNothing(t *testing.T) {
 		})
 	}
 }
+
+// BenchmarkSearchScan scans 20 MB of mixed Chinese and English for a word that is nowhere (spec §6: below 20 MB/s the
+// batch budget goes up to 400 ms).
+func BenchmarkSearchScan(b *testing.B) {
+	msg := strings.Repeat("先把 tmux 視窗的大小固定下來, then re-read the transcript 再比對。\n", 64)
+	msgs := make([]string, 20<<20/len(msg))
+	for i := range msgs {
+		msgs[i] = msg
+	}
+	for name, q := range map[string]string{"latin": "zyzzyva", "cjk": "饕餮"} {
+		b.Run(name, func(b *testing.B) {
+			re := matcher(q)
+			b.SetBytes(int64(len(msg) * len(msgs)))
+			for b.Loop() {
+				for _, s := range msgs {
+					if re.FindStringIndex(s) != nil {
+						b.Fatal("found")
+					}
+				}
+			}
+		})
+	}
+}
