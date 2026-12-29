@@ -1295,7 +1295,7 @@ func (m *Module) fetchHostResult(ctx context.Context, h config.PeerHost) ipeers.
 	if encoded, err := json.Marshal(peers); err == nil && len(encoded) > maxRemoteRowsBytes {
 		return ipeers.HostResult{
 			Alias:                h.Alias,
-			HostID:               resultHostID,
+			HostID:               bound(resultHostID),
 			OK:                   false,
 			Error:                fmt.Sprintf("peer inventory too large (%d bytes)", len(encoded)),
 			Peers:                []ipeers.PeerRecord{},

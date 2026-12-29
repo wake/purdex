@@ -1343,6 +1343,20 @@ func TestHandlePeers_ScopeAll_LearnedHostIDRedacted(t *testing.T) {
 	}
 }
 
+// The row that replaces an oversized inventory carries the learned host_id too (#4363).
+func TestFetchHostResult_OversizedInventoryRedactsLearnedHostID(t *testing.T) {
+	h := config.PeerHost{Alias: "host-a", URL: "http://peer.invalid", Token: fakeOutboundToken}
+	c := newTestCoreWithHosts(t, "mlab:abc123", "mlab", []config.PeerHost{h})
+	m := newTestModule(t, c, &fakeSessions{}, &fakeOwners{owners: map[string]agent.PaneOwner{}}, "", ipeers.DefaultLiveness(), &fakeClock{times: []time.Time{time.Unix(0, 0)}}, 2*time.Second)
+	m.fetch = func(context.Context, *http.Client, string, string) (ipeers.Envelope, error) {
+		return ipeers.Envelope{HostID: "id-" + fakeOutboundToken, OK: true, Peers: []ipeers.PeerRecord{{Cwd: strings.Repeat("a", maxRemoteRowsBytes)}}}, nil
+	}
+	got := m.fetchHostResult(context.Background(), h)
+	if got.OK || !strings.Contains(got.Error, "too large") || got.HostID != "id-[redacted]" {
+		t.Fatalf("ok=%v error=%q host_id=%q, want the oversized row with a redacted host_id", got.OK, got.Error, got.HostID)
+	}
+}
+
 // TestHandlePeers_ScopeAll_RemoteNotOKWithoutText pins spec §4.1: a peer
 // that answers ok=false with NO error text must still produce a row whose
 // Error names the cause. Before this, the row copied env.Error verbatim and
