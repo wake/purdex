@@ -180,8 +180,10 @@ func TestScanDirs_BoundsAtTheEnds(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(e.root, "plain"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	r := &Resolver{Home: e.home, LookupTime: time.Nanosecond}
-	if _, err := r.scanDirs(context.Background(), e.root, past); !errors.Is(err, errLookupBound) {
+	ended, end := context.WithCancel(context.Background())
+	end()
+	r := &Resolver{Home: e.home}
+	if _, err := r.scanDirs(ended, e.root, past); !errors.Is(err, context.Canceled) {
 		t.Errorf("only plain files: err = %v", err)
 	}
 	e.put("-only", "x")
@@ -253,7 +255,7 @@ func TestEarlier_BoundsAndCancel(t *testing.T) {
 	before := openFiles(t)
 	for name, r := range map[string]*Resolver{
 		"directories": {Home: e.home, MaxLookupDirs: 5},
-		"time":        {Home: e.home, LookupTime: time.Nanosecond},
+		"time":        {Home: e.home, LookupTime: time.Millisecond, onDir: func() { time.Sleep(20 * time.Millisecond) }},
 		"entries":     {Home: e.home, maxEntries: 5},
 	} {
 		out.Reset()

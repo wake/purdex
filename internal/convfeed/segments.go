@@ -98,9 +98,6 @@ func (r *Resolver) scanDirs(ctx context.Context, root string, visit func(ctx con
 	}
 	defer d.Close()
 	for {
-		if tctx.Err() != nil { // also when no entry of a batch is a directory
-			return visited, stopped()
-		}
 		entries, rerr := d.ReadDir(256)
 		for _, de := range entries {
 			if !de.IsDir() {
@@ -123,7 +120,7 @@ func (r *Resolver) scanDirs(ctx context.Context, root string, visit func(ctx con
 				return visited, err
 			}
 		}
-		if tctx.Err() != nil { // the last visit may have run past the bound
+		if tctx.Err() != nil { // the last visit may have run past the bound; also when no entry was a directory
 			return visited, stopped()
 		}
 		if rerr != nil { // io.EOF, or an unreadable directory: nothing more to visit
