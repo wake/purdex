@@ -4,7 +4,7 @@ import { Eye, EyeSlash, FilePlus, FolderPlus, MagnifyingGlass } from '@phosphor-
 import { treeList, treeCreate, treeRename, treeDelete, TreeUnsupportedError } from '../../lib/fs-tree-api'
 import { sortEntries } from '../../lib/file-tree-sort'
 import {
-  treeBinding, forgetTreeMemory, getTreeMemory, treeMemoryBelongs, expandLevel, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, renamePathUnder, removePathUnder, registerTreeReloader, type TreeLevel, type TreeMemory,
+  treeBinding, settleTreeMemory, getTreeMemory, treeMemoryBelongs, expandLevel, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, renamePathUnder, removePathUnder, registerTreeReloader, type TreeLevel, type TreeMemory,
 } from '../../lib/file-tree-memory'
 import { openFileAsBufferDirect } from '../../lib/register-modules/file-open-bootstrap'
 import { bufferKey } from '../../lib/editor-buffer-key'
@@ -40,23 +40,24 @@ interface Props {
   paneId: string
   hostId: string
   sessionCode: string
+  tmuxInstance: string
 }
 
-export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: Props) {
+export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmuxInstance }: Props) {
   const t = useI18nStore((s) => s.t)
   const showHidden = useFileTreePrefsStore((s) => s.showHidden)
   useSyncExternalStore(subscribeTreeMemory, getTreeMemoryVersion, getTreeMemoryVersion)
-  const binding = treeBinding(hostId, sessionCode)
+  const binding = treeBinding(hostId, sessionCode, tmuxInstance)
   // Memory of another binding is not drawn: between this render and the effect that resets it, its rows must not be
   // clickable (they would open the old root's paths on the new host).
   const raw = getTreeMemory(treeId)
-  const mem = treeMemoryBelongs(raw, hostId, sessionCode) ? raw : undefined
+  const mem = treeMemoryBelongs(raw, hostId, sessionCode, tmuxInstance) ? raw : undefined
   const scrollRef = useRef<HTMLDivElement>(null)
 
   const load = useCallback(async (path: string) => {
     const hidden = useFileTreePrefsStore.getState().showHidden
     const req = ++loadSeq
-    updateTreeMemory(treeId, (m) => { m.binding = binding; m.loads.set(path, req) }, false)
+    updateTreeMemory(treeId, (m) => { if (!m.binding) m.binding = binding; m.loads.set(path, req) }, false)
     let level: TreeLevel
     let rootAbs: string | undefined
     try {
@@ -79,11 +80,8 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
   // Mount: list the root unless it is remembered. Levels listed with the other hidden-files setting (switched here, or in
   // another tree while this one was unmounted) are all listed again.
   useEffect(() => {
-    let m = getTreeMemory(treeId)
-    if (m && !treeMemoryBelongs(m, hostId, sessionCode)) {
-      forgetTreeMemory(treeId)
-      m = undefined
-    }
+    settleTreeMemory(treeId, binding)
+    const m = getTreeMemory(treeId)
     if (m && m.children.size > 0 && m.listedHidden !== showHidden) {
       const open = ['', ...m.expanded]
       updateTreeMemory(treeId, (mm) => mm.children.clear())
@@ -92,7 +90,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
       // the root unless remembered, and open levels forgotten while unmounted (changed on disk meanwhile)
       for (const p of ['', ...(m?.expanded ?? [])]) if (!m?.children.has(p)) void load(p)
     }
-  }, [treeId, hostId, sessionCode, showHidden, load])
+  }, [treeId, binding, showHidden, load])
 
   // A folder the daemon reports changed is listed again; while one listing runs, more events add at most one more.
   useEffect(() => {
@@ -100,10 +98,12 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
     const run = (path: string) => {
       if (state.has(path)) { state.set(path, true); return }
       state.set(path, false)
+      const mine = getTreeMemory(treeId)
       void load(path).finally(() => {
         const again = state.get(path)
         state.delete(path)
-        if (again) run(path)
+        // the memory was dropped meanwhile (another session or generation): the listing was for a tree that is gone
+        if (again && getTreeMemory(treeId) === mine) run(path)
       })
     }
     return registerTreeReloader(treeId, run)

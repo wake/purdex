@@ -17,12 +17,14 @@ import { readWhere } from './session-line'
 interface Props {
   /** The pane's tmux session code: the statusLine snapshot is keyed by host + code, not by Claude Code's session id. */
   sessionCode: string
+  /** The tmux generation the code belongs to: the files panel is opened for both. */
+  tmuxInstance: string
   /** The pane's recorded cwd (rebuild record): used when the snapshot has none. */
   cwd?: string
   ctx: Pick<DeckFooterContext, 'paneKey' | 'hostId' | 'sessionId' | 'usage'>
 }
 
-export function SessionStatusRow({ sessionCode, cwd, ctx }: Props) {
+export function SessionStatusRow({ sessionCode, tmuxInstance, cwd, ctx }: Props) {
   const entry = useAgentStore((s) => s.ccStatus[compositeKey(ctx.hostId, sessionCode)])
   const agentType = useAgentStore((s) => s.agentTypes[compositeKey(ctx.hostId, sessionCode)])
   // the same colour set the tab badge reads: an agent session's terminal colours, a plain terminal's console colours
@@ -42,7 +44,7 @@ export function SessionStatusRow({ sessionCode, cwd, ctx }: Props) {
       tint={tint}
       usage={<CcUsageSegments hostId={ctx.hostId} sessionCode={sessionCode} keep />}
       actions={<>
-        <FilesButton paneKey={ctx.paneKey} hostId={ctx.hostId} sessionId={ctx.sessionId} sessionCode={sessionCode} />
+        <FilesButton paneKey={ctx.paneKey} hostId={ctx.hostId} sessionId={ctx.sessionId} sessionCode={sessionCode} tmuxInstance={tmuxInstance} />
         {/* no conversation (a bare shell): the git API is keyed by the session id and cannot be asked */}
         {ctx.sessionId !== '' && <ChangesButton paneKey={ctx.paneKey} hostId={ctx.hostId} sessionId={ctx.sessionId} />}
         <SidebarToggle hostId={ctx.hostId} />
