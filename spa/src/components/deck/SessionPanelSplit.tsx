@@ -1,8 +1,8 @@
 // spa/src/components/deck/SessionPanelSplit.tsx — a session view (deck or chat) with the pane's right panel (U3 plan D10): the
 // view on the left, the panel docked beside it or, in a narrow pane, laid over it (SessionSplit). The ONE place the two are put
 // together, so the deck and the chat cannot grow two layouts. Whether the panel is open lives in `panel-memory`.
-import { useCallback, useLayoutEffect, type ReactNode } from 'react'
-import { closePanel, readPanel, rebindPanel, usePanel } from '../../lib/conversations/panel-memory'
+import { useCallback, useContext, useLayoutEffect, type ReactNode } from 'react'
+import { closePanel, readPanel, rebindPanel, StaleFilesPanel, usePanel } from '../../lib/conversations/panel-memory'
 import type { PanelTurn } from '../../lib/conversations/panel-resolve'
 import type { Capabilities } from '../../lib/conversations/types'
 import { SessionRightPanel } from './SessionRightPanel'
@@ -30,6 +30,7 @@ interface Props {
 
 export function SessionPanelSplit({ paneKey, binding, turns, active, visible, status, capabilities, shown = true, children, widthOverride }: Props) {
   const state = usePanel(paneKey, binding)
+  const stale = useContext(StaleFilesPanel)
   // A panel left over from another conversation (/clear, relay, rebuild) is never shown; it is dropped (the files panel rebound) here, where it is seen
   // whether or not a panel is mounted (SessionSplit mounts it only while open).
   useLayoutEffect(() => {
@@ -38,7 +39,7 @@ export function SessionPanelSplit({ paneKey, binding, turns, active, visible, st
   }, [paneKey, binding])
   const onClose = useCallback(() => closePanel(paneKey), [paneKey])
   return (
-    <SessionSplit open={state !== undefined && shown} panelKind={state?.content.kind} onClose={onClose} escActive={active} widthOverride={widthOverride}
+    <SessionSplit open={state !== undefined && shown && !stale} panelKind={state?.content.kind} onClose={onClose} escActive={active} widthOverride={widthOverride}
       panel={<SessionRightPanel paneKey={paneKey} binding={binding} turns={turns} active={active} visible={visible} status={status} capabilities={capabilities} />}>
       {children}
     </SessionSplit>

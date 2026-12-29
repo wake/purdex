@@ -4,7 +4,7 @@ import { useI18nStore } from '../../stores/useI18nStore'
 import { selectFsTreeV1, useNexHostStore } from '../../stores/useNexHostStore'
 import { closePanel, conversationBinding, openPanel, usePanel } from '../../lib/conversations/panel-memory'
 
-export function FilesButton({ paneKey, hostId, sessionId, sessionCode }: { paneKey: string; hostId: string; sessionId: string; sessionCode: string }) {
+export function FilesButton({ paneKey, hostId, sessionId, sessionCode, tmuxInstance }: { paneKey: string; hostId: string; sessionId: string; sessionCode: string; tmuxInstance: string }) {
   const t = useI18nStore((s) => s.t)
   const capable = useNexHostStore(selectFsTreeV1(hostId))
   const binding = conversationBinding(hostId, sessionId)
@@ -12,7 +12,7 @@ export function FilesButton({ paneKey, hostId, sessionId, sessionCode }: { paneK
   if (!capable) return null
   return (
     <button type="button" data-testid="files-button" aria-label={t('file_tree.panel_title')} aria-pressed={pressed}
-      onClick={() => (pressed ? closePanel(paneKey) : openPanel(paneKey, binding, { kind: 'files', hostId, sessionCode }, { keepBack: true }))}
+      onClick={() => (pressed ? closePanel(paneKey) : openPanel(paneKey, binding, { kind: 'files', hostId, sessionCode, tmuxInstance }, { keepBack: true }))}
       className={`flex shrink-0 cursor-pointer items-center ${pressed ? 'text-accent' : 'text-text-muted hover:text-text-primary'}`}>
       <FolderOpen size={14} />
     </button>

@@ -7,7 +7,7 @@ import { FilesButton } from './FilesButton'
 
 const caps = (daemonCapabilities: string[]) => useNexHostStore.setState({ byHost: { h: { daemonCapabilities } } } as never)
 const label = () => useI18nStore.getState().t('file_tree.panel_title')
-const mount = () => render(<FilesButton paneKey="p" hostId="h" sessionId="sid" sessionCode="code" />)
+const mount = () => render(<FilesButton paneKey="p" hostId="h" sessionId="sid" sessionCode="code" tmuxInstance="i" />)
 
 beforeEach(() => { cleanup(); clearAllPanels(); caps(['fs.tree.v1']) })
 
@@ -23,7 +23,7 @@ describe('FilesButton', () => {
     const btn = screen.getByRole('button', { name: label() })
     expect(btn).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(btn)
-    expect(readPanel('p')).toMatchObject({ binding: conversationBinding('h', 'sid'), content: { kind: 'files', hostId: 'h', sessionCode: 'code' } })
+    expect(readPanel('p')).toMatchObject({ binding: conversationBinding('h', 'sid'), content: { kind: 'files', hostId: 'h', sessionCode: 'code', tmuxInstance: 'i' } })
     expect(btn).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(btn)
     expect(readPanel('p')).toBeUndefined()
