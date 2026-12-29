@@ -61,3 +61,26 @@ describe('an interrupted turn: no desktop notification, no unread', () => {
     expect(useAgentStore.getState().statuses[CK]).toBe('idle')
   })
 })
+
+describe('a stale running event (stale_ms)', () => {
+  it('notifies nobody, marks nothing unread, keeps the local receive time, and the next event drops it', () => {
+    localStorage.setItem(STORAGE_KEYS.NOTIFICATION_SEEN, JSON.stringify({ [CK]: 1 }))
+    useTabStore.setState({ tabs: {}, tabOrder: [], activeTabId: null, visitHistory: [] })
+    useAgentStore.setState({ lastEvents: {}, statuses: { [CK]: 'running' }, unread: {} })
+    const showNotification = vi.fn()
+    Object.defineProperty(window, 'electronAPI', { value: { showNotification }, writable: true, configurable: true })
+    vi.useFakeTimers({ now: 5000 })
+    const { unmount } = renderHook(() => useNotificationDispatcher())
+    const apply = useAgentStore.getState().applyAgentSnapshot
+    apply(H, [{ session: CODE, event: ev({ status: 'running', raw_event_name: 'stale', stale_ms: 7 }) }])
+    expect(useAgentStore.getState().lastEvents[CK].received_at).toBe(5000)
+    expect(showNotification).not.toHaveBeenCalled()
+    expect(useAgentStore.getState().unread[CK]).toBeUndefined()
+    const fresh = ev({ status: 'running', raw_event_name: 'PdxPreToolUse', broadcast_ts: 3 })
+    useAgentStore.getState().applyHookEvent(H, CODE, fresh)
+    expect(useAgentStore.getState().lastEvents[CK]).toBe(fresh)
+    unmount()
+    vi.useRealTimers()
+    Object.defineProperty(window, 'electronAPI', { value: undefined, writable: true, configurable: true })
+  })
+})

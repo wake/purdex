@@ -1,6 +1,6 @@
 // spa/src/components/TabStatusIndicator.test.tsx
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, act } from '@testing-library/react'
+import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { fireEvent, render, screen, cleanup, act } from '@testing-library/react'
 import { HandPalm } from '@phosphor-icons/react'
 import { TabStatusIndicator } from './TabStatusIndicator'
 import { useI18nStore } from '../stores/useI18nStore'
@@ -334,5 +334,34 @@ describe('TabStatusIndicator — light note', () => {
     const { container } = render(<TabStatusIndicator status="error" mode="overlay" isActive={false} note={{ kind: 'failed', reason: 'x', message: '' }} />)
     expect(container.querySelector('[title]')).toBeNull()
     expect(container.firstElementChild).toBe(screen.getByTestId('tab-status-error'))
+  })
+})
+
+describe('TabStatusIndicator — stale', () => {
+  beforeEach(() => { act(() => { useI18nStore.getState().setLocale('zh-TW') }); vi.useFakeTimers({ now: 1000 }) })
+  afterEach(() => { cleanup(); vi.useRealTimers(); act(() => { useI18nStore.getState().setLocale('en') }) })
+  const note = { kind: 'stale', staleMs: 42 * 60_000, receivedAt: 1000 } as const
+
+  it.each(['overlay', 'replace'] as const)('%s: a hollow dashed amber circle, the dot\'s size, not breathing', (mode) => {
+    const { unmount } = render(<TabStatusIndicator status="running" mode={mode} isActive={false} />)
+    const size = screen.getByTestId('tab-status-indicator').style.width
+    unmount()
+    render(<TabStatusIndicator status="running" mode={mode} isActive={false} note={note} />)
+    const dot = screen.getByTestId('tab-status-stale')
+    expect(dot.style.border).toBe('1px dashed rgb(250, 204, 21)')
+    expect(dot.style.backgroundColor).toBe('transparent')
+    expect(dot.className).toContain('rounded-full')
+    expect(dot.className).not.toContain('animate-breathe')
+    expect([dot.style.width, dot.style.height]).toEqual([size, size])
+    expect(dot).toHaveAttribute('title', '42 分鐘沒有更新')
+    vi.setSystemTime(1000 + 3 * 60_000)
+    fireEvent.mouseEnter(dot)
+    expect(dot).toHaveAttribute('title', '45 分鐘沒有更新')
+    expect(dot).toHaveAttribute('aria-label', '45 分鐘沒有更新')
+  })
+
+  it('is ignored when the status is not running', () => {
+    render(<TabStatusIndicator status="idle" mode="overlay" isActive={false} note={note} />)
+    expect(screen.queryByTestId('tab-status-stale')).toBeNull()
   })
 })

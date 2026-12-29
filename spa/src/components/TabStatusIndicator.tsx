@@ -4,7 +4,7 @@ import type { AgentStatus } from '../stores/useAgentStore'
 import { STATUS_COLORS } from './status-colors'
 import { OVERLAY_DOT, OVERLAY_ERROR, OVERLAY_RING } from './overlay-dot'
 import { useI18nStore } from '../stores/useI18nStore'
-import { lightNoteTitle, type LightNote } from '../lib/agent-lights/light-note'
+import { lightNoteTitle, staleLightProps, type LightNote } from '../lib/agent-lights/light-note'
 import { TitledLight } from './TitledLight'
 
 /** Render mode — orthogonal to the tab-level indicator style. */
@@ -24,7 +24,7 @@ interface Props {
    * only running / idle); replace shows the caller's separate pip. The hand itself stays the warning colour.
    */
   awaitingApproval?: boolean
-  /** What the light says beyond its status: a square for an interrupted turn, the reason on the failure diamond. */
+  /** What the light says beyond its status: a square for an interrupted turn, a dashed circle for a stale run, the reason on the failure diamond. */
   note?: LightNote
 }
 
@@ -48,10 +48,15 @@ export function TabStatusIndicator({ status, mode, isActive, isUnread = false, a
   const isInterrupted = shown === 'idle' && note?.kind === 'interrupted'
   const interruptedLabel = isInterrupted ? lightNoteTitle(note, t) : undefined
   const failedLabel = isError && note?.kind === 'failed' ? lightNoteTitle(note, t) : undefined
+  const isStale = isRunning && note?.kind === 'stale'
   // The square is the dot without its rounding.
-  const dotTestId = isInterrupted ? 'tab-status-interrupted' : 'tab-status-indicator'
+  const dotTestId = isInterrupted ? 'tab-status-interrupted' : isStale ? 'tab-status-stale' : 'tab-status-indicator'
   const dotShape = isInterrupted ? '' : 'rounded-full'
-  const squareProps = isInterrupted ? { role: 'img', 'aria-label': interruptedLabel, title: interruptedLabel } : {}
+  const labelProps = isInterrupted ? { role: 'img', 'aria-label': interruptedLabel, title: interruptedLabel }
+    : isStale ? staleLightProps(note, t) : {}
+  const fill = (color: string) => isStale
+    ? { border: `1px dashed ${color}`, backgroundColor: 'transparent' }
+    : { backgroundColor: color }
 
   if (mode === 'overlay') {
     const ringColor = isActive
@@ -79,19 +84,19 @@ export function TabStatusIndicator({ status, mode, isActive, isUnread = false, a
 
     // Unread never overrides ask: a waiting dot stays yellow; unread tints only running / idle.
     const tintUnread = isUnread && shown !== 'waiting'
-    const color = tintUnread ? UNREAD_COLOR : STATUS_COLORS[shown]
+    const color = tintUnread ? UNREAD_COLOR : STATUS_COLORS[isStale ? 'waiting' : shown]
     const dot = (
       <span
         data-testid={dotTestId}
-        {...squareProps}
-        className={`${dotShape} flex-shrink-0 ${isRunning && !tintUnread ? 'animate-breathe' : ''}`}
+        {...labelProps}
+        className={`${dotShape} flex-shrink-0 ${isRunning && !isStale && !tintUnread ? 'animate-breathe' : ''}`}
         style={{
           width: `${OVERLAY_DOT.size}px`,
           height: `${OVERLAY_DOT.size}px`,
           position: 'absolute',
           top: OVERLAY_DOT.top,
           right: OVERLAY_DOT.right,
-          backgroundColor: color,
+          ...fill(color),
           boxShadow: `0 0 0 ${OVERLAY_RING}px ${ringColor}`,
           borderRadius: isInterrupted ? 1 : undefined,
         }}
@@ -166,12 +171,12 @@ export function TabStatusIndicator({ status, mode, isActive, isUnread = false, a
   return (
     <span
       data-testid={dotTestId}
-      {...squareProps}
-      className={`${dotShape} flex-shrink-0 ${isRunning ? 'animate-breathe' : ''}`}
+      {...labelProps}
+      className={`${dotShape} flex-shrink-0 ${isRunning && !isStale ? 'animate-breathe' : ''}`}
       style={{
         width: `${REPLACE_SLOT}px`,
         height: `${REPLACE_SLOT}px`,
-        backgroundColor: STATUS_COLORS[shown],
+        ...fill(STATUS_COLORS[isStale ? 'waiting' : shown]),
         borderRadius: isInterrupted ? 1 : undefined,
       }}
     />

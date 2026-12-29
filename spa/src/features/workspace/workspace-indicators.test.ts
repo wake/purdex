@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import type { AgentStatus } from '../../stores/useAgentStore'
 import type { Tab } from '../../types/tab'
 import { getWorkspaceTabKeys, aggregateStatus } from './workspace-indicators'
 
@@ -57,32 +58,41 @@ describe('getWorkspaceTabKeys', () => {
   })
 })
 
+const of = (status: AgentStatus | undefined) => ({ status, stale: false })
+
 describe('aggregateStatus', () => {
   it('returns undefined for empty array', () => {
     expect(aggregateStatus([])).toBeUndefined()
   })
 
   it('returns undefined for all idle', () => {
-    expect(aggregateStatus(['idle', 'idle'])).toBeUndefined()
+    expect(aggregateStatus(['idle', 'idle'].map(of))).toBeUndefined()
   })
 
   it('returns undefined for all undefined', () => {
-    expect(aggregateStatus([undefined, undefined])).toBeUndefined()
+    expect(aggregateStatus([undefined, undefined].map(of))).toBeUndefined()
   })
 
   it('returns running when highest is running', () => {
-    expect(aggregateStatus(['running', 'idle'])).toBe('running')
+    expect(aggregateStatus(['running', 'idle'].map(of))).toBe('running')
   })
 
   it('returns waiting over running', () => {
-    expect(aggregateStatus(['running', 'waiting'])).toBe('waiting')
+    expect(aggregateStatus(['running', 'waiting'].map(of))).toBe('waiting')
   })
 
   it('returns error over everything', () => {
-    expect(aggregateStatus(['running', 'waiting', 'error'])).toBe('error')
+    expect(aggregateStatus(['running', 'waiting', 'error'].map(of))).toBe('error')
   })
 
   it('returns running when mixed with undefined', () => {
-    expect(aggregateStatus([undefined, 'running', undefined])).toBe('running')
+    expect(aggregateStatus([undefined, 'running', undefined].map(of))).toBe('running')
+  })
+
+  it('ranks a stale running between running and idle', () => {
+    const stale = { status: 'running' as const, stale: true }
+    expect(aggregateStatus([of('idle'), stale])).toBe('stale')
+    expect(aggregateStatus([stale, of('running')])).toBe('running')
+    expect(aggregateStatus([stale, of('waiting')])).toBe('waiting')
   })
 })

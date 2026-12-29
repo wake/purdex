@@ -1,6 +1,6 @@
 // The seat light sits on a 16 px agent icon, so it is drawn like the tab rows' overlay dot on the same icon (TabStatusIndicator): the same size, ring width and place. Compared against the exported constants, not numbers.
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, cleanup, act } from '@testing-library/react'
+import { render, screen, cleanup, act, fireEvent } from '@testing-library/react'
 import { OVERLAY_DOT, OVERLAY_ERROR, OVERLAY_RING, SEAT_LIGHT_POSITION } from '../overlay-dot'
 import { TeamSeatLight } from './TeamSeatLight'
 import { useI18nStore } from '../../stores/useI18nStore'
@@ -99,5 +99,25 @@ describe('TeamSeatLight — light note', () => {
     const wrapper = screen.getByRole('img', { name: 'Server error: boom' })
     expect(wrapper).toHaveAttribute('title', 'Server error: boom')
     expect(wrapper).toContainElement(screen.getByTestId('team-panel-light-error'))
+  })
+})
+
+describe('TeamSeatLight — stale', () => {
+  it('a hollow dashed amber circle with the minutes, recomputed on hover', () => {
+    vi.useFakeTimers({ now: 1000 })
+    act(() => { useI18nStore.getState().setLocale('zh-TW') })
+    indicator.value = { agentStatus: 'running', isUnread: false, tabIndicatorStyle: 'overlay', lightNote: { kind: 'stale', staleMs: 42 * 60_000, receivedAt: 1000 } }
+    render(<TeamSeatLight hostId="h" sessionCode="s" />)
+    const dot = screen.getByTestId('team-panel-light-stale')
+    expect(dot.style.border).toBe('1px dashed rgb(250, 204, 21)')
+    expect(dot.style.backgroundColor).toBe('transparent')
+    expect(dot.className).not.toContain('animate-breathe')
+    expect(dot.style.width).toBe(`${OVERLAY_DOT.size}px`)
+    vi.setSystemTime(1000 + 3 * 60_000)
+    fireEvent.mouseEnter(dot)
+    expect(dot).toHaveAttribute('title', '45 分鐘沒有更新')
+    vi.useRealTimers()
+    act(() => { useI18nStore.getState().setLocale('en') })
+    indicator.value = { agentStatus: 'idle', isUnread: false, tabIndicatorStyle: 'overlay' }
   })
 })

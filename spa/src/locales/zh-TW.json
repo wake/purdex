@@ -3530,6 +3530,7 @@
   "quick_open.search_failed": "搜尋失敗。",
   "quick_open.content_placeholder": "搜尋檔案內容",
   "quick_open.search_content": "搜尋檔案內容",
+  "agent.light.stale": "{{n}} 分鐘沒有更新",
   "agent.light.interrupted": "已中斷",
   "agent.light.failed.rate_limit": "額度用完",
   "agent.light.failed.authentication_failed": "登入失效",

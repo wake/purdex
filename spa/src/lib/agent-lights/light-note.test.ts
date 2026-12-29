@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { lightNoteOf, lightNoteTitle } from './light-note'
 import { useI18nStore } from '../../stores/useI18nStore'
 import type { NormalizedEvent } from '../../stores/useAgentStore'
@@ -56,5 +56,24 @@ describe('lightNoteTitle', () => {
 
   it('no note, no title', () => {
     expect(lightNoteTitle(undefined, t())).toBeUndefined()
+  })
+})
+
+describe('stale (stale_ms)', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('only on running, with the local receive time', () => {
+    const e = ev({ status: 'running', stale_ms: 42 * 60_000, received_at: 1000 })
+    expect(lightNoteOf('running', e)).toEqual({ kind: 'stale', staleMs: 42 * 60_000, receivedAt: 1000 })
+    expect(lightNoteOf('waiting', e)).toBeUndefined()
+    expect(lightNoteOf('running', ev({ status: 'running' }))).toBeUndefined()
+  })
+
+  it('the title adds the time since receipt, rounded down, at the moment it is asked for', () => {
+    vi.useFakeTimers({ now: 1000 })
+    const note = { kind: 'stale' as const, staleMs: 42 * 60_000, receivedAt: 1000 }
+    expect(lightNoteTitle(note, t())).toBe('42 分鐘沒有更新')
+    vi.setSystemTime(1000 + 3 * 60_000 + 59_000)
+    expect(lightNoteTitle(note, t())).toBe('45 分鐘沒有更新')
   })
 })

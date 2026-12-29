@@ -79,6 +79,17 @@ describe('useWorkspaceIndicators', () => {
     expect(result.current.aggregatedStatus).toBeUndefined()
   })
 
+  it('follows stale_ms alone: same status, only lastEvents changes', () => {
+    useTabStore.setState({ tabs: { t1: mockSessionTab('t1', 'h1', 's1') } })
+    useAgentStore.setState({ statuses: { 'h1:s1': 'running' }, lastEvents: {} })
+    const { result } = renderHook(() => useWorkspaceIndicators(['t1']))
+    expect(result.current.aggregatedStatus).toBe('running')
+    act(() => {
+      useAgentStore.setState({ lastEvents: { 'h1:s1': { agent_type: 'cc', status: 'running', raw_event_name: 'stale', broadcast_ts: 2, stale_ms: 1 } } })
+    })
+    expect(result.current.aggregatedStatus).toBe('stale')
+  })
+
   describe('every pane of a tab (U1-3c)', () => {
     const splitTab = (id: string, codes: string[]): Tab => ({
       id, pinned: false, locked: false, createdAt: 0,
