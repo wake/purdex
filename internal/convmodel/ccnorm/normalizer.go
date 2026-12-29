@@ -3,7 +3,6 @@ package ccnorm
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -15,11 +14,7 @@ type Options struct {
 	SessionID string // fills key.session_id
 }
 
-// Change reports one turn or item that a feed (or SetLive) created or changed.
-type Change struct {
-	TurnID, ItemID string // ItemID "" = the turn itself (opened, outcome / ended_at changed)
-	Offset         int64  // byte offset of the row that caused it; -1 for a SetLive change
-}
+type Change = convmodel.Change
 
 // Position is where in the file a turn or item was created and last changed:
 // the byte offsets of the rows. Updated >= Created.
@@ -39,8 +34,7 @@ const (
 	maxLineBytes    = 8 << 20 // a longer line is not parsed (the transcript API's per-line cap)
 )
 
-// ErrGap is returned by Feed for a line beyond the next expected offset.
-var ErrGap = errors.New("ccnorm: offset beyond the next expected line")
+var ErrGap = convmodel.ErrGap
 
 // Normalizer builds a convmodel.Conversation from one transcript file, fed
 // line by line from offset 0.
