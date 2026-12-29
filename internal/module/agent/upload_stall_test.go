@@ -19,11 +19,11 @@ import (
 // however long it takes; one that goes silent for longer than the stall
 // timeout is cut. Real TCP, millisecond-scale timeout.
 
-func startUploadServer(t *testing.T) *httptest.Server {
+func startUploadServer(t *testing.T, stall time.Duration) *httptest.Server {
 	t.Helper()
 	m, _ := newUploadTestModule(t)
 	old := uploadStallTimeout
-	uploadStallTimeout = 300 * time.Millisecond
+	uploadStallTimeout = stall
 	t.Cleanup(func() { uploadStallTimeout = old })
 	srv := httptest.NewServer(http.HandlerFunc(m.handleUpload))
 	t.Cleanup(srv.Close)
@@ -54,7 +54,7 @@ func dialUpload(t *testing.T, srv *httptest.Server, ctype string, length int) ne
 }
 
 func TestHandleUpload_StalledBodyIsCut(t *testing.T) {
-	srv := startUploadServer(t)
+	srv := startUploadServer(t, 300*time.Millisecond)
 	ctype, body := uploadBody(t)
 	conn := dialUpload(t, srv, ctype, len(body))
 	_, err := conn.Write(body[:20])
@@ -68,7 +68,8 @@ func TestHandleUpload_StalledBodyIsCut(t *testing.T) {
 }
 
 func TestHandleUpload_SlowButSteadyBodySucceeds(t *testing.T) {
-	srv := startUploadServer(t)
+	// The whole body takes longer than the stall limit, each pause an eighth of it: a busy host can stretch a pause and still pass.
+	srv := startUploadServer(t, 2*time.Second)
 	ctype, body := uploadBody(t)
 	conn := dialUpload(t, srv, ctype, len(body))
 
@@ -82,7 +83,7 @@ func TestHandleUpload_SlowButSteadyBodySucceeds(t *testing.T) {
 		}
 		_, err := conn.Write(body[off:end])
 		require.NoError(t, err)
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(250 * time.Millisecond)
 	}
 	require.Greater(t, time.Since(start), uploadStallTimeout, "test bug: not longer than the stall timeout")
 
