@@ -1,0 +1,81 @@
+// Regression (CLAUDE.md tab-hosted checklist): the sidebar's "my messages" tab — open, two batches loaded, scrolled — survives switching
+// to another tab and back. The pane really unmounts (keepAliveCount 0), so this mounts the real TabContent.
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { TabContent } from '../TabContent'
+import { DeckPane } from './DeckPane'
+import { registerModule, clearModuleRegistry, type PaneRendererProps } from '../../lib/module-registry'
+import { emptyDoc } from '../../lib/conversations/model'
+import { forgetSidebar } from '../../lib/conversations/sidebar-memory'
+import type { ConversationItem, Turn } from '../../lib/conversations/types'
+import { useConversationStore, type ConversationEntry } from '../../stores/useConversationStore'
+import { useI18nStore } from '../../stores/useI18nStore'
+import { useLayoutStore } from '../../stores/useLayoutStore'
+import { useNexHostStore } from '../../stores/useNexHostStore'
+import { useShownHostsStore } from '../../stores/useShownHostsStore'
+import { useUISettingsStore } from '../../stores/useUISettingsStore'
+import { createTab } from '../../types/tab'
+import type { Tab } from '../../types/tab'
+
+const fetchPrompts = vi.hoisted(() => vi.fn())
+vi.mock('../../lib/conversations/api', async (orig) => ({ ...(await orig<typeof import('../../lib/conversations/api')>()), fetchPrompts }))
+
+const H = 'h', SID = 's1', PANE_TAB = 't-exec'
+const turn: Turn = { id: 't0', index: 9, started_at: 1, outcome: 'done', items: [{ type: 'user', id: 'u9', at: 1, index: 0, text: 'first batch', source: 'user' } as ConversationItem] }
+const entry: ConversationEntry = { doc: { ...emptyDoc(), turns: [turn] }, status: 'live', reason: '', paging: false, subagents: {} }
+const row = (id: string, turn_index: number, text: string) => ({ id, turn_index, item_index: 0, at: 1, source: 'user', text })
+
+let paneId = ''
+function DeckRenderer({ pane, isActive, isFocusTarget = false }: PaneRendererProps) {
+  paneId = pane.id
+  return <DeckPane paneId={pane.id} conversation={{ state: 'ready', hostId: H, sessionId: SID, entry } as never} isActive={isActive} isFocusTarget={isFocusTarget} />
+}
+const Other = () => <div data-testid="other-tab" />
+const execTab: Tab = { ...createTab({ kind: 'execution', executionId: 'e', host: H, mode: 'deck' }), id: PANE_TAB }
+const dashTab: Tab = { ...createTab({ kind: 'dashboard' }), id: 't-dash' }
+const all = [execTab, dashTab]
+
+beforeEach(() => {
+  clearModuleRegistry()
+  registerModule({ id: 'nex', name: 'Nex', panes: [{ kind: 'execution', component: DeckRenderer }] })
+  registerModule({ id: 'dashboard', name: 'Dashboard', panes: [{ kind: 'dashboard', component: Other }] })
+  useUISettingsStore.setState({ keepAliveCount: 0 })
+  useShownHostsStore.setState({ ids: [H] })
+  useLayoutStore.setState({ sessionSidebarHidden: false })
+  useNexHostStore.setState({ byHost: { [H]: { daemonCapabilities: ['conversations.prompts.v1'] } } } as never)
+  useConversationStore.setState({ byKey: { [`${H}\0${SID}`]: entry }, loadBefore: vi.fn(async () => {}) })
+  fetchPrompts.mockReset().mockImplementation(async (_h: string, _s: string, o: { cursor?: string }) =>
+    o.cursor ? { prompts: [row('u1', 1, 'second batch')], cursor: 'c2' } : { prompts: [row('u9', 9, 'first batch')], cursor: 'c1' })
+  // a list taller than its box, so that only the reader's scrolling asks for more
+  // (the height grows with the rows, or a list at its bottom would ask forever)
+  const isList = (el: Element) => el.getAttribute('data-testid') === 'session-sidebar-scroll'
+  vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) { return isList(this) ? 500 * (1 + this.querySelectorAll('li').length) : 0 })
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) { return isList(this) ? 200 : 0 })
+  HTMLElement.prototype.scrollTo = function () {} as never
+})
+afterEach(() => { cleanup(); forgetSidebar(paneId); useNexHostStore.setState({ byHost: {} }); vi.restoreAllMocks() })
+
+const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve() })
+const sidebar = () => screen.getByTestId('session-sidebar-scroll')
+const scrollTo = async (top: number) => { sidebar().scrollTop = top; fireEvent.scroll(sidebar()); await flush() }
+const texts = () => screen.getAllByTestId('prompt-row').map((r) => r.textContent?.replace(/^[\d: -]+/, ''))
+
+describe('the my-messages tab across tab switches', { timeout: 30_000 }, () => {
+  it('stays open with both batches (not asked again) and its scroll position', async () => {
+    const { rerender } = render(<TabContent activeTab={execTab} allTabs={all} />)
+    fireEvent.click(screen.getByRole('button', { name: useI18nStore.getState().t('sidebar.prompts') }))
+    await flush()
+    await scrollTo(700)
+    expect(texts()).toEqual(['first batch', 'second batch'])
+    await scrollTo(400)
+
+    rerender(<TabContent activeTab={dashTab} allTabs={all} />)
+    expect(screen.queryByTestId('session-sidebar-content')).toBeNull() // really unmounted
+    rerender(<TabContent activeTab={execTab} allTabs={all} />)
+    await flush()
+
+    expect(texts()).toEqual(['first batch', 'second batch'])
+    expect(fetchPrompts).toHaveBeenCalledTimes(2)
+    expect(sidebar().scrollTop).toBe(400)
+  })
+})
