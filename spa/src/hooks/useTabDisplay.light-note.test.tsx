@@ -83,6 +83,13 @@ describe('useTabDisplay — light note', () => {
     expect(result.current.lightNote?.kind).toBe('interrupted')
   })
 
+  it('a secondary representative pane gives its own note, not the primary one\'s', () => {
+    seed({ a: { status: 'idle', interrupted: true }, b: { status: 'error' } })
+    useAgentStore.setState((s) => ({ lastEvents: { ...s.lastEvents, [ck('b')]: { ...event('error'), outcome: 'failed', failure: { kind: 'rate_limit', message: '' } } } }))
+    const { result } = renderHook(() => useTabDisplay(tab(split([tmux('p1', 'a'), tmux('p2', 'b')]))))
+    expect(result.current.lightNote).toEqual({ kind: 'failed', reason: 'rate_limit', message: '' })
+  })
+
   // A worker's event is written by the real projection: a truncated list without its row, so the live entry
   // (whose last turn was interrupted) is the source.
   function projectInterruptedWorker(layout: PaneLayout) {
