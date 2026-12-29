@@ -62,7 +62,7 @@
 
 | 路徑 | 釘死後 |
 |---|---|
-| `RelaySwitches()`（team 模組讀的） | `self_solo`、`self_lead`、`member_auto` 永遠是 false，不論存的值；`spawn_resource_check` 照舊讀存的值；存的值壞掉時照舊回錯誤 |
+| `RelaySwitches()`（team 模組讀的） | `self_solo`、`self_lead`、`member_auto` 永遠是 false，不論存的值；`spawn_resource_check` 照舊讀存的值；存的值壞掉時照舊回錯誤。第 10 期起這個函式不變，但 team 模組的 hello、`begin`（有沒有 person token 都一樣）、lead 與一般對話的壓縮設定不再讀它，設定列壞掉時這三樣照常；還在讀它的只剩 `member_auto`（member 的壓縮設定）與 `spawn_resource_check`，兩者讀不到時的行為照舊 |
 | `GET /api/hostconfig` 的 `relay`（`readRelay`，以及從沒寫過時的常數 `relaySwitchesJSON`） | 三個 key 都輸出，值都是 false。從沒寫過的主機也要輸出 `member_auto:false`：App 遇到缺少的 key 會當成「開」 |
 | `PUT /api/hostconfig/relay`（`normalizeRelay`） | 照舊接受這三個 key（舊 App 會送）與型別檢查，存成 false，回應也是 false；prompt 與 `spawn_resource_check` 照舊 |
 | `relay_quota` 的規則開關（`RelayQuotaRule()`、GET、PUT，都經過 `relayQuotaOf`） | 讀到的一律是 false；PUT 驗證照舊，存成 false |
