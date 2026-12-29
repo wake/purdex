@@ -211,13 +211,13 @@ func TestFeedback_ALogThatCannotBeHadDoesNotFailTheRest(t *testing.T) {
 func TestFeedback_TheLogsShareTwentySeconds(t *testing.T) {
 	m, _, _, _ := reviewModule(t, failPR(1, failRun("a", jobLink(1)), failRun("b", jobLink(2))), oneThread(),
 		step{raw: "exec /bin/sleep 5"}, logStep("b"))
-	started := countGH(m)
+	before := ghStarts()
 	m.gh.logBudget = 300 * time.Millisecond
 	f := decode(t, askFeedback(m, context.Background()))
 	assert.Equal(t, "", f.Checks[0].Log)
 	assert.Equal(t, "", f.Checks[1].Log, "the budget is gone: the second is not fetched")
 	assert.Len(t, f.Threads, 1)
-	assert.EqualValues(t, 3, started.Load(), "pr list, threads, the first log")
+	assert.EqualValues(t, 3, ghStarts()-before, "pr list, threads, the first log")
 }
 
 func TestFeedback_ARateLimitInALogFailsTheRequestAndStartsThePause(t *testing.T) {

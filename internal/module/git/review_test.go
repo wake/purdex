@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -18,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/wake/purdex/internal/devices"
+	"github.com/wake/purdex/internal/execstat"
 	"github.com/wake/purdex/internal/middleware"
 	"github.com/wake/purdex/internal/module/agent"
 )
@@ -66,15 +66,13 @@ func execs(t *testing.T, ghDir string) int {
 	return c
 }
 
-// countGH counts the gh processes m starts from our side: a fake gh that a short deadline kills early leaves no record for execs.
-func countGH(m *Module) *atomic.Int32 {
-	n, paused := new(atomic.Int32), m.gh.paused
-	m.gh.paused = func() bool {
-		if paused() {
-			return true
+// ghStarts is how many gh processes have started so far, counted on our side: a fake gh that a short deadline kills early leaves
+// no record for execs. Compare two readings.
+func ghStarts() (n int64) {
+	for _, s := range execstat.Tags() {
+		if strings.HasPrefix(s.Name, "gh.") {
+			n += s.Total
 		}
-		n.Add(1)
-		return false
 	}
 	return n
 }
@@ -116,7 +114,7 @@ func TestReview_ErrorsAreAnsweredAndCached(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			m, _, _, _ := reviewModule(t, c.s)
-			started := countGH(m)
+			before := ghStarts()
 			if c.code == "provider_timeout" {
 				m.gh.timeout = 300 * time.Millisecond
 			}
@@ -126,7 +124,7 @@ func TestReview_ErrorsAreAnsweredAndCached(t *testing.T) {
 				assert.Equal(t, c.code, errCode(t, rec))
 				assert.NotContains(t, rec.Body.String(), "FAKE-TOKEN")
 			}
-			assert.EqualValues(t, 1, started.Load(), "the failure is cached too")
+			assert.EqualValues(t, 1, ghStarts()-before, "the failure is cached too")
 		})
 	}
 	t.Run("missing", func(t *testing.T) {
