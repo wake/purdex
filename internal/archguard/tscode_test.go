@@ -97,6 +97,11 @@ func regexpLen(before, s []byte) int {
 		!slices.Contains(tsKeywords, lastWord(b)) {
 		return 0
 	}
+	// i++ and n! end a value, unlike the other operators.
+	if bytes.HasSuffix(b, []byte("++")) || bytes.HasSuffix(b, []byte("--")) ||
+		len(b) > 1 && b[len(b)-1] == '!' && (isWord(b[len(b)-2]) || strings.ContainsRune(`)]"`, rune(b[len(b)-2]))) {
+		return 0
+	}
 	class := false
 	for i := 1; i < len(s) && s[i] != '\n'; i++ {
 		switch c := s[i]; {
