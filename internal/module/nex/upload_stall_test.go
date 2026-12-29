@@ -18,11 +18,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func stallUploadSetup(t *testing.T) (net.Conn, []byte) {
+func stallUploadSetup(t *testing.T, stall time.Duration) (net.Conn, []byte) {
 	t.Helper()
 	env, _ := newUploadEnv(t)
 	old := uploadStallTimeout
-	uploadStallTimeout = 300 * time.Millisecond
+	uploadStallTimeout = stall
 	t.Cleanup(func() { uploadStallTimeout = old })
 
 	var buf bytes.Buffer
@@ -43,7 +43,7 @@ func stallUploadSetup(t *testing.T) (net.Conn, []byte) {
 }
 
 func TestUpload_StalledBodyIsCut(t *testing.T) {
-	conn, body := stallUploadSetup(t)
+	conn, body := stallUploadSetup(t, 300*time.Millisecond)
 	_, err := conn.Write(body[:20])
 	require.NoError(t, err)
 	// Go silent; the server must give up and answer on its own.
@@ -55,7 +55,8 @@ func TestUpload_StalledBodyIsCut(t *testing.T) {
 }
 
 func TestUpload_SlowButSteadyBodySucceeds(t *testing.T) {
-	conn, body := stallUploadSetup(t)
+	// The whole body takes longer than the stall limit, each pause an eighth of it: a busy host can stretch a pause and still pass.
+	conn, body := stallUploadSetup(t, 2*time.Second)
 
 	start := time.Now()
 	const slices = 10
@@ -67,7 +68,7 @@ func TestUpload_SlowButSteadyBodySucceeds(t *testing.T) {
 		}
 		_, err := conn.Write(body[off:end])
 		require.NoError(t, err)
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(250 * time.Millisecond)
 	}
 	require.Greater(t, time.Since(start), uploadStallTimeout, "test bug: not longer than the stall timeout")
 

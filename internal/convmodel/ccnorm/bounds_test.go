@@ -7,12 +7,24 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
 
 // Bounds: whatever a transcript line holds, the work and the memory the
 // normalizer spends on it stay bounded.
+
+// cpuTime is the CPU this process has used. The work bounds below are on it and not on the clock: on a busy host the clock also
+// counts the time spent waiting for a core. No test in this package is parallel, so what is measured is the caller's own work.
+func cpuTime(t *testing.T) time.Duration {
+	t.Helper()
+	var ru syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &ru); err != nil {
+		t.Fatal(err)
+	}
+	return time.Duration(ru.Utime.Nano() + ru.Stime.Nano())
+}
 
 // manyBlocksRow is one assistant row with n text blocks, built as a string
 // (marshalling 100,000 maps would dominate the test).
@@ -35,13 +47,13 @@ func TestFeed_ManyBlocksRowIsBounded(t *testing.T) {
 	n := New(Options{SessionID: sidA})
 	feed(t, n, userRow("u1", 1, "go"))
 
-	start := time.Now()
+	start := cpuTime(t)
 	ch, err := n.Feed(n.Next(), row)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Errorf("a 100000-block row took %v", d)
+	if d := cpuTime(t) - start; d > 5*time.Second {
+		t.Errorf("a 100000-block row took %v of CPU", d)
 	}
 	items := itemsOf(t, validated(t, n), 0)
 	if len(items) > 1+64 {
@@ -74,7 +86,7 @@ func TestFeed_ManyBlocksRowChangesDeduped(t *testing.T) {
 	// the pending set itself is O(1) per change: many distinct changes must
 	// not cost a quadratic scan, and repeats are still dropped
 	m := New(Options{})
-	start := time.Now()
+	start := cpuTime(t)
 	const distinct = 50000
 	for i := 0; i < distinct; i++ {
 		m.add(Change{"t", fmt.Sprintf("i%d", i), 0})
@@ -82,8 +94,8 @@ func TestFeed_ManyBlocksRowChangesDeduped(t *testing.T) {
 	for i := 0; i < distinct; i += 1000 {
 		m.add(Change{"t", fmt.Sprintf("i%d", i), 0})
 	}
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("%d pending changes took %v", distinct, d)
+	if d := cpuTime(t) - start; d > time.Second {
+		t.Errorf("%d pending changes took %v of CPU", distinct, d)
 	}
 	out := m.flush()
 	if len(out) != distinct {

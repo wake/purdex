@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -106,6 +107,11 @@ func TestSetToken_ACannotBeWrittenPathIsAnErrorThatNamesNoToken(t *testing.T) {
 // Many writers on one file: the file always reads back, holds one of the tokens, and no temp file is left. Mutation gate: the lock
 // removed or a shared temp name → a torn file or a lost rename (red, with enough rounds).
 func TestSetToken_ConcurrentWritersNeverTearTheFile(t *testing.T) {
+	// The lock is polled, not queued: on a busy host one of the 16 can lose every round for longer than the 5 s a real writer
+	// waits. Giving up is TestUpdate_GivesUpWhenTheLockIsHeld's business.
+	old := LockWait
+	LockWait = 2 * time.Minute
+	defer func() { LockWait = old }()
 	p := setup(t, "# keep me\nport = 7860\ntoken = \"\"\n\n[peers]\nx = 1\n")
 	var wg sync.WaitGroup
 	tokens := make([]string, 16)
