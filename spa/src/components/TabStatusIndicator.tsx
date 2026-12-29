@@ -84,8 +84,8 @@ export function TabStatusIndicator({ status, mode, isActive, isUnread = false, a
       )
     }
 
-    // Unread never overrides ask or a stale run: both stay yellow; unread tints only running / idle.
-    const tintUnread = isUnread && shown !== 'waiting' && !isStale
+    // Unread never overrides ask: a waiting dot stays yellow; unread tints only running / idle.
+    const tintUnread = isUnread && shown !== 'waiting'
     const color = tintUnread ? UNREAD_COLOR : STATUS_COLORS[isStale ? 'waiting' : shown]
     const dot = (
       <span

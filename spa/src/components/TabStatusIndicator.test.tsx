@@ -360,9 +360,10 @@ describe('TabStatusIndicator — stale', () => {
     expect(dot).toHaveAttribute('aria-label', '45 分鐘沒有更新')
   })
 
-  it('stays amber when another pane of the tab is unread', () => {
+  it('unread tints the outline red and keeps the shape', () => {
     render(<TabStatusIndicator status="running" mode="overlay" isActive={false} isUnread note={note} />)
-    expect(screen.getByTestId('tab-status-stale').style.border).toBe('1px dashed rgb(250, 204, 21)')
+    const { border, backgroundColor } = screen.getByTestId('tab-status-stale').style
+    expect([border, backgroundColor]).toEqual(['1px dashed rgb(239, 68, 68)', 'transparent'])
   })
 
   it('another agent\'s stale light does not keep the minutes the pointer left on this one', () => {

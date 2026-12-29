@@ -106,7 +106,7 @@ describe('TeamSeatLight — stale', () => {
   it('a hollow dashed amber circle with the minutes, recomputed on hover', () => {
     vi.useFakeTimers({ now: 1000 })
     act(() => { useI18nStore.getState().setLocale('zh-TW') })
-    indicator.value = { agentStatus: 'running', isUnread: true, tabIndicatorStyle: 'overlay', lightNote: { kind: 'stale', staleMs: 42 * 60_000, receivedAt: 1000 } }
+    indicator.value = { agentStatus: 'running', isUnread: false, tabIndicatorStyle: 'overlay', lightNote: { kind: 'stale', staleMs: 42 * 60_000, receivedAt: 1000 } }
     render(<TeamSeatLight hostId="h" sessionCode="s" />)
     const dot = screen.getByTestId('team-panel-light-stale')
     expect(dot.style.border).toBe('1px dashed rgb(250, 204, 21)')
@@ -116,6 +116,10 @@ describe('TeamSeatLight — stale', () => {
     vi.setSystemTime(1000 + 3 * 60_000)
     fireEvent.mouseEnter(dot)
     expect(dot).toHaveAttribute('title', '45 分鐘沒有更新')
+    cleanup()
+    indicator.value = { ...indicator.value, isUnread: true }
+    render(<TeamSeatLight hostId="h" sessionCode="s" />)
+    expect(screen.getByTestId('team-panel-light-stale').style.border).toBe('1px dashed rgb(239, 68, 68)') // unread tints, the shape stays
     vi.useRealTimers()
     act(() => { useI18nStore.getState().setLocale('en') })
     indicator.value = { agentStatus: 'idle', isUnread: false, tabIndicatorStyle: 'overlay' }
