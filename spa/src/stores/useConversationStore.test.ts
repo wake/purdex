@@ -672,6 +672,7 @@ describe('firstPagePending', () => {
 
   it('is true only while no first page has been read', () => {
     expect(of('loading')).toBe(true)
+    expect(of('loading', 'c1')).toBe(false)
     expect(of('reconnecting')).toBe(true)
     expect(of('reconnecting', 'c1')).toBe(false)
     expect(of('live')).toBe(false)

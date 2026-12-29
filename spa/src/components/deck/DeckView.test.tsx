@@ -73,6 +73,13 @@ describe('DeckView', () => {
     expect(screen.getByTestId('deck-empty')).toHaveTextContent('Loading')
   })
 
+  it('an empty conversation already read over HTTP says so before the first socket frame', () => {
+    const read = entry([], { status: 'loading' }, { cursor: 'c1' })
+    expect(read).toMatchObject({ status: 'loading', doc: { cursor: 'c1', turns: [] } })
+    render(<DeckView {...props} entry={read} />)
+    expect(screen.getByTestId('deck-empty')).toHaveTextContent('Nothing here yet')
+  })
+
   it('reconnecting with the first page never read says loading; a read, empty conversation still says so', () => {
     render(<DeckView {...props} entry={entry([], { status: 'reconnecting' })} />)
     expect(screen.getByTestId('deck-empty')).toHaveTextContent('Loading')

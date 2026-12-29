@@ -85,6 +85,12 @@ describe('ChatPane', () => {
     expect(screen.queryByTestId('unreadable')).toBeNull()
   })
 
+  it('reconnecting over a conversation that was read and is empty says it is empty, not loading', () => {
+    render(<ChatPane {...base} conversation={ready(entry([], { status: 'reconnecting' }, { cursor: 'c1' }))} />)
+    expect(screen.getByTestId('unreadable')).toHaveAttribute('data-reason', 'empty')
+    expect(screen.queryByTestId('chat-loading')).toBeNull()
+  })
+
   it('an errored conversation with nothing held is offline; with turns held it keeps showing them', () => {
     const { rerender } = render(<ChatPane {...base} conversation={ready(entry([], { status: 'error' }))} />)
     expect(screen.getByTestId('unreadable')).toHaveAttribute('data-reason', 'offline')
