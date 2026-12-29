@@ -20,6 +20,7 @@ Issue：#4363。前情：#1152（對端拿得到我們的 outbound token，可�
 2. 抹法和其他欄位相同：把 token 換成 `[redacted]`，其餘文字與元素個數不變。不改成「丟掉不像 ref 的值」：那是另一種規則，而且 model、effort 沒有固定形狀可驗。
 3. `redactRecord` 不改動呼叫端另外持有的 `Agent`、`Context` 與 `PreviousRefs` 底層資料（`Agent` 現在就是先複製再改）。
 4. `PeerRecord` 之後加字串欄位（包含巢狀 struct、指標、slice）而沒有抹，測試要紅。加了測試不認得的種類（例如 map、interface），測試也要紅，不可默默略過。
+5. `normalizeRemoteRows` 組完 `Address` 之後要再抹一次。兩段各自乾淨的字（`tmux:` 與 session 名）接起來可能剛好是自訂的 token。`handleSend` 組地址前那一次保留：名字含 token 的列抹完不合地址規則，會被丟掉而不是顯示出來。`fetchHostResult` 本來就在之後抹；`PeerRecords` 不組地址，抹一次就夠。
 
 ## 3. 範圍外
 
