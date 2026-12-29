@@ -13,6 +13,7 @@ import (
 type subagentWait struct {
 	agentID string
 	prior   agentpkg.Status
+	seq     int64 // identitySeq of the waiting event, see dropWait
 }
 
 type subagentWaits struct {
@@ -58,12 +59,16 @@ func (m *Module) noteWaiting(req EventRequest, prior agentpkg.Status) {
 	if prior == "" || prior == agentpkg.StatusWaiting {
 		prior = agentpkg.StatusRunning
 	}
-	m.subWaits.by[key] = subagentWait{agentID: id, prior: prior}
+	m.subWaits.by[key] = subagentWait{agentID: id, prior: prior, seq: req.identitySeq}
 }
 
+// dropWait ends a recorded wait, unless the hook arrived before it: that hook's
+// status is refused (#4359), and a waiting without its record is never cleared.
 func (m *Module) dropWait(req EventRequest) {
 	m.subWaits.mu.Lock()
-	delete(m.subWaits.by, waitKey(req))
+	if key := waitKey(req); m.subWaits.by[key].seq <= req.identitySeq {
+		delete(m.subWaits.by, key)
+	}
 	m.subWaits.mu.Unlock()
 }
 

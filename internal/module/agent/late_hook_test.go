@@ -232,6 +232,34 @@ func TestLateHook_RefusedAbortStillConcludesTheTurn(t *testing.T) {
 	expectNoBroadcast(t, sub, 100*time.Millisecond)
 }
 
+// A main-conversation hook that arrived before a subagent's permission ask is
+// refused, so it must not take the ask's record with it: the approved tool
+// could then never clear the waiting.
+func TestLateHook_KeepsTheRecordOfANewerSubagentWait(t *testing.T) {
+	m := idleMainWithSubagent(t)
+	entered, release := holdInVerification(t, "late-main")
+	overtake(entered, release, func() {
+		sendBody(t, m, ccBody("PdxPostToolUse", map[string]any{"tool_name": "late-main"}))
+	}, func() { sendBody(t, m, permissionBy("agent-X")) })
+	if got := findCCFrameRow(t, m).Status; got != agentpkg.StatusWaiting {
+		t.Fatalf("after the late hook: status = %q, want waiting", got)
+	}
+	sendBody(t, m, subagentTool("agent-X"))
+	if got := findCCFrameRow(t, m).Status; got != agentpkg.StatusIdle {
+		t.Fatalf("after the approved tool: status = %q, want idle, the light before the ask", got)
+	}
+}
+
+// A main-conversation hook that arrived after the ask still ends the wait.
+func TestLateHook_ALaterMainHookDropsTheSubagentWait(t *testing.T) {
+	m := idleMainWithSubagent(t)
+	sendBody(t, m, permissionBy("agent-X"))
+	sendBody(t, m, ccBody("PdxStop", map[string]any{"last_assistant_message": "done"}))
+	if _, ok := m.takeSubagentWait(EventRequest{TmuxPaneID: "%5", RawEvent: json.RawMessage(`{"agent_id":"agent-X"}`)}, false); ok {
+		t.Fatal("the record outlived a later Stop")
+	}
+}
+
 // A Stop of the old conversation, slow in verification, must not put its
 // background work on the one a /clear started.
 func TestLateHook_RefusedStopLeavesNoBackground(t *testing.T) {
