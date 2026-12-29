@@ -28,7 +28,7 @@
   - 欄 `minmax(0,1fr) auto`，列 `auto minmax(0,1fr)`；容器 `flex-1 min-h-0`。
   - 分頁列：第 1 欄第 1 列，外包 `min-w-0`。
   - 內容：跨兩欄、第 2 列，保留現在的 `flex overflow-hidden relative`，加 `min-w-0 min-h-0`。`TeamPanelArea` 照舊在裡面。
-  - 插槽：第 2 欄、跨兩列，`relative z-10 min-h-0 flex`，沒有內容時寬 0。
+  - 插槽：第 2 欄、跨兩列，`relative z-0 min-h-0 flex`（靠 DOM 順序蓋過內容，窗格裡 `z-10` 的浮層照樣在它上面），沒有內容時寬 0。
 - 插槽元素放進 `SidebarSlotContext`（預設 null），用 state 持有，掛上後會重畫一次。
 - **分頁列要不要出現的條件原樣留在 `App.tsx`**：`tabPosition !== 'left'` 或在 watch area，連同 `fixed`、`onLeave`。`TabArea` 不看 `tabPosition`。
 - `App.tsx` 只換這一段；`StatusBar` 位置不變。`ActivityBar`、狀態列、浮層都不動。
