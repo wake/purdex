@@ -1,13 +1,14 @@
 // spa/src/components/deck/PromptsTab.tsx — the sidebar's "my messages" (spec §4.3): the person's own messages, newest first, read in
-// batches from the daemon; newer ones of the loaded conversation are added on top without asking. A click brings the message into view,
-// asking for its window first when it is not loaded.
-import { useCallback, useLayoutEffect, useState } from 'react'
+// batches from the daemon; newer ones of the loaded conversation are added on top without asking, and the list is checked against the
+// daemon's newest batch on mount and on every new window. A click brings the message into view through the store's `jumpTo`, which reads
+// its window first when it is not loaded.
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import { useCoarseNow } from '../../hooks/useCoarseNow'
 import { fetchPrompts, type PromptEntry } from '../../lib/conversations/api'
 import { findKey } from '../../lib/conversations/find-memory'
 import { userText, userUnitId } from '../../lib/conversations/find-units'
 import { OWN_TEXT_SOURCES } from '../../lib/conversations/image-sniff'
-import { lastJumpSeq, requestJump } from '../../lib/conversations/jump-memory'
+import { requestJump } from '../../lib/conversations/jump-memory'
 import { collapseSidebar, readSidebar, setSidebarList } from '../../lib/conversations/sidebar-memory'
 import type { SidebarContentProps } from '../../lib/conversations/sidebar-tabs'
 import { isKnownItem, type Turn, type UserItem } from '../../lib/conversations/types'
@@ -17,6 +18,10 @@ import { useI18nStore } from '../../stores/useI18nStore'
 import { usePagedList, type PagedList } from './usePagedList'
 
 const BATCH = 100
+/** How many times the list was read again from the start, per pane and conversation (`paneKey + '\0' + binding`), outside the component
+ *  as the list is (it outlives the tab). It is the list's key: a new number drops the rows and the request.
+ *  shortcut: not emptied when the pane is released (one number per pane and conversation opened); move it into sidebar-memory if that matters. */
+const restarts = new Map<string, number>()
 
 /** The loaded turns' own messages that are newer than the list's first row and not in it, newest first. */
 function newerThan(rows: PromptEntry[], turns: readonly Turn[]): PromptEntry[] {
@@ -40,11 +45,17 @@ export function PromptsTab({ paneKey, binding, hostId, sessionId, narrow }: Side
   const [box, setBox] = useState<HTMLElement | null>(null)
   const attach = useCallback((node: HTMLElement | null) => setBox(node?.parentElement ?? null), [])
   const [gone, setGone] = useState<string | null>(null)
+  const k = paneKey + '\0' + binding
+  const [, redraw] = useReducer((n: number) => n + 1, 0)
+  const listKey = String(restarts.get(k) ?? 0)
   const list = usePagedList<PromptEntry>({
-    paneKey, binding, tab: 'prompts', listKey: '', box,
+    paneKey, binding, tab: 'prompts', listKey, box,
     fetchPage: (cursor, signal) => fetchPrompts(hostId, sessionId, { cursor, limit: BATCH, signal }).then((p) => ({ items: p.prompts, cursor: p.cursor })),
   })
-  const turns = useConversationStore((s) => s.byKey[conversationKey(hostId, sessionId)]?.doc.turns)
+  const conv = conversationKey(hostId, sessionId)
+  const turns = useConversationStore((s) => s.byKey[conv]?.doc.turns)
+  const generation = useConversationStore((s) => s.byKey[conv]?.doc.generation)
+  const detached = useConversationStore((s) => s.byKey[conv]?.doc.detached)
 
   const loaded = list !== undefined
   useLayoutEffect(() => {
@@ -54,20 +65,45 @@ export function PromptsTab({ paneKey, binding, hostId, sessionId, narrow }: Side
     if (fresh.length) setSidebarList(paneKey, binding, 'prompts', { ...cur, items: [...fresh, ...cur.items] })
   }, [turns, loaded, paneKey, binding])
 
+  // On mount and on every new window that reaches the newest turn (`generation`): what the daemon has that is newer than the list's
+  // `first` (the newest the daemon answered, not the rows `newerThan` put on top) goes in above that row, under the rows only the window
+  // has. The daemon's newest batch without that row, or a list without it (or with no `first`: its first batch was empty), is read again
+  // from the start. An answer for another `rev` (the list was read again meanwhile) is dropped. A failure shows nothing and is not
+  // retried: the next window checks again.
+  useEffect(() => {
+    const read = () => {
+      const l = readSidebar(paneKey, binding).lists.prompts as PagedList<PromptEntry> | undefined
+      return l?.key === listKey ? l : undefined
+    }
+    const rev = read()?.rev
+    if (detached || rev === undefined) return
+    const ac = new AbortController()
+    fetchPrompts(hostId, sessionId, { limit: BATCH, signal: ac.signal }).then(({ prompts }) => {
+      const cur = read()
+      if (ac.signal.aborted || cur?.rev !== rev || !prompts.length) return
+      const head = cur.first?.id
+      const at = prompts.findIndex((r) => r.id === head)
+      const p = cur.items.findIndex((r) => r.id === head)
+      if (at < 0 || p < 0) { restarts.set(k, (restarts.get(k) ?? 0) + 1); redraw(); return }
+      if (at === 0) return
+      const fresh = prompts.slice(0, at)
+      const ids = new Set(fresh.map((r) => r.id))
+      setSidebarList(paneKey, binding, 'prompts', { ...cur, first: fresh[0], items: [...cur.items.slice(0, p).filter((r) => !ids.has(r.id)), ...fresh, ...cur.items.slice(p)] })
+    }, () => {})
+    return () => ac.abort()
+  }, [generation, detached, hostId, sessionId, paneKey, binding, k, listKey])
+
+  // Set in the effect too: StrictMode runs the cleanup once before the instance is really up.
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const open = async (p: PromptEntry) => {
     setGone(null)
-    const key = findKey(paneKey, sessionId)
-    const go = () => {
-      requestJump(key, { unitId: userUnitId(p.id), turnIndex: p.turn_index })
-      if (narrow) collapseSidebar(paneKey, binding)
-    }
-    const store = useConversationStore.getState()
-    if (store.byKey[conversationKey(hostId, sessionId)]?.doc.turns.some((tn) => tn.items.some((i) => i.id === p.id))) { go(); return }
-    const before = lastJumpSeq(key)
-    const result = await store.jumpTo(hostId, sessionId, p.id)
-    // A loaded row clicked while this window was being read has already jumped: that later click wins.
-    if (result === 'ok' && lastJumpSeq(key) === before) go()
-    else if (result === 'item_not_found' || result === 'item_not_shown') setGone(p.id)
+    const result = await useConversationStore.getState().jumpTo(hostId, sessionId, p.id)
+    if (result === 'ok') {
+      requestJump(findKey(paneKey, sessionId), { unitId: userUnitId(p.id), turnIndex: p.turn_index })
+      // Only while the tab that asked is still the open one: the reader may have opened another, or this one again, while the jump was out.
+      if (narrow && mounted.current && readSidebar(paneKey, binding).tab === 'prompts') collapseSidebar(paneKey, binding)
+    } else if (result === 'item_not_found' || result === 'item_not_shown') setGone(p.id)
   }
 
   return (

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { ConversationApiError } from '../../lib/conversations/api'
-import { forgetSidebar, openSidebarTab, readSidebar } from '../../lib/conversations/sidebar-memory'
+import { forgetSidebar, openSidebarTab, readSidebar, rebindSidebar } from '../../lib/conversations/sidebar-memory'
 import { usePagedList, type PagedList, type PagedPage } from './usePagedList'
 
 const P = 'pane-paged'
@@ -22,7 +22,7 @@ const scrollTo = (b: ReturnType<typeof makeBox>, top: number) => { b.g.top = top
 const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve() })
 
 const mount = (fetchPage: Fetch, box: HTMLElement | null, listKey = '') =>
-  renderHook((p: { listKey: string }) => usePagedList<number>({ paneKey: P, binding: B, tab: 'prompts', listKey: p.listKey, box, fetchPage }), { initialProps: { listKey } })
+  renderHook((p: { listKey: string; binding?: string }) => usePagedList<number>({ paneKey: P, binding: p.binding ?? B, tab: 'prompts', listKey: p.listKey, box, fetchPage }), { initialProps: { listKey } as { listKey: string; binding?: string } })
 const stored = () => readSidebar(P, B).lists.prompts as PagedList<number> | undefined
 
 beforeEach(() => { forgetSidebar(P); openSidebarTab(P, B, 'prompts') })
@@ -35,7 +35,7 @@ describe('usePagedList', () => {
     await flush()
     expect(fetchPage).toHaveBeenCalledTimes(1)
     expect(fetchPage.mock.calls[0][0]).toBeUndefined()
-    expect(result.current).toEqual({ key: '', items: [1, 2], cursor: 'c1', done: false })
+    expect(result.current).toEqual({ key: '', items: [1, 2], cursor: 'c1', done: false, first: 1, rev: expect.any(Number) })
   })
 
   it('asks for the next batch only within 120 px of the bottom', async () => {
@@ -95,6 +95,27 @@ describe('usePagedList', () => {
     expect(result.current?.items).toEqual([9])
   })
 
+  it('the first batch sets `first` and a new `rev`, later batches keep both, and a list read again has another `rev`', async () => {
+    const b = makeBox(1000)
+    let stale = true
+    const fetchPage: Fetch = async (c) => {
+      if (c === 'c2' && stale) { stale = false; throw new ConversationApiError(409, 'cursor_stale') }
+      if (c === 'c1' && stale) b.g.height = 2000 // the second batch leaves the bottom far away: nothing more is asked by itself
+      return c === 'c1' ? { items: [3], cursor: 'c2' } : c ? { items: [4] } : { items: [1, 2], cursor: 'c1' }
+    }
+    const { result } = mount(fetchPage, b.box)
+    await flush()
+    const { rev } = result.current!
+    expect(result.current).toMatchObject({ items: [1, 2], first: 1, rev: expect.any(Number) })
+    scrollTo(b, 800)
+    await flush()
+    expect(result.current).toMatchObject({ items: [1, 2, 3], first: 1, rev })
+    scrollTo(b, 1800)
+    for (let i = 0; i < 6; i++) await flush()
+    expect(result.current).toMatchObject({ items: [1, 2, 3, 4], first: 1, done: true })
+    expect(result.current!.rev).not.toBe(rev)
+  })
+
   it('unmount aborts; mounting again goes on from the remembered cursor without asking the loaded rows again', async () => {
     const b = makeBox(1000)
     const signals: AbortSignal[] = []
@@ -132,8 +153,24 @@ describe('usePagedList', () => {
     await flush()
     expect(signals[0].aborted).toBe(true)
     await act(async () => { release({ items: [1] }) })
-    expect(stored()).toEqual({ key: 'b', items: [7], cursor: null, done: true })
+    expect(stored()).toEqual({ key: 'b', items: [7], cursor: null, done: true, first: 7, rev: expect.any(Number) })
     expect(view.result.current?.items).toEqual([7])
+  })
+
+  it('going back to an earlier listKey reads it again: the old rows were dropped on the change', async () => {
+    const b = makeBox(1000)
+    let calls = 0
+    const fetchPage = vi.fn<Fetch>(() => (++calls === 2 ? new Promise(() => {}) : Promise.resolve({ items: [calls] })))
+    const view = mount(fetchPage, b.box, 'a')
+    await flush()
+    expect(stored()).toEqual({ key: 'a', items: [1], cursor: null, done: true, first: 1, rev: expect.any(Number) })
+    view.rerender({ listKey: 'b' })
+    await flush()
+    view.rerender({ listKey: 'a' })
+    await flush()
+    expect(fetchPage).toHaveBeenCalledTimes(3)
+    expect(fetchPage.mock.calls[2][0]).toBeUndefined()
+    expect(view.result.current?.items).toEqual([3])
   })
 
   it('503 busy asks the same batch again on the same back-off', async () => {
@@ -185,6 +222,144 @@ describe('usePagedList', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(1) })
       expect(calls).toBe(n)
     }
+  })
+
+  it('400 bad_cursor empties the list and starts over, as cursor_stale does', async () => {
+    const b = makeBox(1000)
+    const calls: (string | undefined)[] = []
+    const fetchPage: Fetch = async (c) => {
+      calls.push(c)
+      if (c === 'old') throw new ConversationApiError(400, 'bad_cursor')
+      return calls.length === 1 ? { items: [1], cursor: 'old' } : { items: [9] }
+    }
+    const { result } = mount(fetchPage, b.box)
+    await flush()
+    scrollTo(b, 800)
+    for (let i = 0; i < 4; i++) await flush()
+    expect(calls).toEqual([undefined, 'old', undefined])
+    expect(result.current?.items).toEqual([9])
+  })
+
+  // a request that never answers, from a transport that ignores its signal
+  const hanging = () => {
+    const calls: { cursor: string | undefined; signal: AbortSignal; answer: (p: PagedPage<number>) => void }[] = []
+    const fetchPage: Fetch = (cursor, signal) => new Promise((answer) => { calls.push({ cursor, signal, answer }) })
+    return { calls, fetchPage }
+  }
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+
+  it('a request with no answer in 15 s is aborted and the same batch is asked again 1 s later', async () => {
+    vi.useFakeTimers()
+    const { calls, fetchPage } = hanging()
+    mount(fetchPage, makeBox().box)
+    await flush()
+    await advance(14_999)
+    expect(calls[0].signal.aborted).toBe(false)
+    await advance(1)
+    expect(calls[0].signal.aborted).toBe(true)
+    await advance(999)
+    expect(calls).toHaveLength(1)
+    await advance(1)
+    expect(calls.map((c) => c.cursor)).toEqual([undefined, undefined])
+    expect(calls[1].signal.aborted).toBe(false)
+  })
+
+  it('unmounting before the deadline: nothing more is asked and no timer is left', async () => {
+    vi.useFakeTimers()
+    const { calls, fetchPage } = hanging()
+    const view = mount(fetchPage, makeBox().box)
+    await flush()
+    await advance(10_000)
+    view.unmount()
+    expect(calls[0].signal.aborted).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+    await advance(60_000)
+    expect(calls).toHaveLength(1)
+  })
+
+  it('an answer that arrives after its deadline is not written', async () => {
+    vi.useFakeTimers()
+    const { calls, fetchPage } = hanging()
+    mount(fetchPage, makeBox().box)
+    await flush()
+    await advance(16_000)
+    expect(calls).toHaveLength(2)
+    await act(async () => { calls[0].answer({ items: [1] }) })
+    expect(stored()).toBeUndefined()
+    await act(async () => { calls[1].answer({ items: [2] }) })
+    expect(stored()?.items).toEqual([2])
+  })
+
+  it('an answered request leaves no deadline behind', async () => {
+    vi.useFakeTimers()
+    const fetchPage = vi.fn<Fetch>(async () => ({ items: [1], cursor: 'c1' }))
+    mount(fetchPage, makeBox().box)
+    await flush()
+    expect(vi.getTimerCount()).toBe(0)
+    await advance(20_000)
+    expect(fetchPage).toHaveBeenCalledTimes(1)
+  })
+
+  // The first batch always answers `c1`; a batch with a cursor is refused (409) unless `taken` says otherwise. Past 40 requests nothing
+  // answers, so that a list read again without a pause fails the count instead of hanging the test.
+  const refusing = (...taken: boolean[]) => {
+    const calls: (string | undefined)[] = []
+    const fetchPage: Fetch = async (c) => {
+      calls.push(c)
+      if (calls.length > 40) return new Promise(() => {})
+      if (c && !taken.shift()) throw new ConversationApiError(409, 'cursor_stale')
+      return { items: [calls.length], cursor: c ? 'c2' : 'c1' }
+    }
+    return { calls, fetchPage }
+  }
+  const settle = async () => { for (let i = 0; i < 8; i++) await flush() }
+
+  it('a cursor refused again and again is read again at once, then after 1 s, 2 s, 4 s and 8 s: 10 requests in the first 10 s', async () => {
+    vi.useFakeTimers()
+    const { calls, fetchPage } = refusing()
+    mount(fetchPage, makeBox(100).box)
+    await settle()
+    expect(calls).toEqual([undefined, 'c1', undefined, 'c1'])
+    for (const [ms, n] of [[999, 4], [1, 6], [2000, 8], [4000, 10], [3000, 10], [5000, 12]]) {
+      await advance(ms)
+      await settle()
+      expect(calls).toHaveLength(n)
+    }
+  })
+
+  it('a batch with a cursor that is taken ends the run: the next refusal is read again at once', async () => {
+    vi.useFakeTimers()
+    const { calls, fetchPage } = refusing(false, false, true)
+    mount(fetchPage, makeBox(100).box)
+    await settle()
+    await advance(1000)
+    await settle()
+    expect(calls).toEqual([undefined, 'c1', undefined, 'c1', undefined, 'c1', 'c2', undefined, 'c1'])
+  })
+
+  it('another conversation in the same instance starts the count again: its first refusal is read again at once', async () => {
+    vi.useFakeTimers()
+    const { calls, fetchPage } = refusing()
+    const view = mount(fetchPage, makeBox(100).box)
+    await settle()
+    expect(calls).toHaveLength(4) // refused twice: the second one is waiting
+    act(() => rebindSidebar(P, 'h\0s2'))
+    view.rerender({ listKey: '', binding: 'h\0s2' })
+    await settle()
+    expect(calls.slice(4)).toEqual([undefined, 'c1', undefined, 'c1'])
+  })
+
+  it('unmounting while a refused list waits: nothing is asked and the list is not emptied', async () => {
+    vi.useFakeTimers()
+    const { calls, fetchPage } = refusing()
+    const view = mount(fetchPage, makeBox(100).box)
+    await settle()
+    const before = stored()
+    expect(before?.items).toHaveLength(1)
+    view.unmount()
+    await advance(10_000)
+    expect(calls).toHaveLength(4)
+    expect(stored()).toBe(before)
   })
 
   it('unmounting while a retry waits: the timer asks nothing', async () => {
