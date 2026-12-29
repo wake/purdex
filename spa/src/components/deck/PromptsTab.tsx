@@ -2,6 +2,7 @@
 // batches from the daemon; newer ones of the loaded conversation are added on top without asking. A click brings the message into view,
 // asking for its window first when it is not loaded.
 import { useCallback, useLayoutEffect, useState } from 'react'
+import { useCoarseNow } from '../../hooks/useCoarseNow'
 import { fetchPrompts, type PromptEntry } from '../../lib/conversations/api'
 import { findKey } from '../../lib/conversations/find-memory'
 import { userText, userUnitId } from '../../lib/conversations/find-units'
@@ -32,10 +33,9 @@ function newerThan(rows: PromptEntry[], turns: readonly Turn[]): PromptEntry[] {
   return out.reverse()
 }
 
-const timeOf = (at: number): string => formatHandoffTime(at, Date.now())
-
 export function PromptsTab({ paneKey, binding, hostId, sessionId, narrow }: SidebarContentProps) {
   const t = useI18nStore((s) => s.t)
+  const now = useCoarseNow()
   // The sidebar's content area is what scrolls.
   const [box, setBox] = useState<HTMLElement | null>(null)
   const attach = useCallback((node: HTMLElement | null) => setBox(node?.parentElement ?? null), [])
@@ -76,7 +76,7 @@ export function PromptsTab({ paneKey, binding, hostId, sessionId, narrow }: Side
         {list?.items.map((p) => (
           <li key={p.id} data-testid="prompt-row">
             <button type="button" onClick={() => void open(p)} className="block w-full cursor-pointer px-3 py-2 text-left hover:bg-surface-hover">
-              <span className="block text-xs text-text-muted">{timeOf(p.at)}</span>
+              <span className="block text-xs text-text-muted">{formatHandoffTime(p.at, now)}</span>
               <span className="line-clamp-2 break-words text-sm text-text-primary">{userText({ source: p.source, text: p.text } as UserItem)}</span>
             </button>
             {gone === p.id && <p className="px-3 pb-2 text-xs text-text-muted">{t('panel.gone')}</p>}
