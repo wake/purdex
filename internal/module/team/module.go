@@ -48,10 +48,7 @@ type OriginResolver interface {
 	ResolveOriginByRef(ref string) (team.Origin, bool, error)
 	// InboxOf is the messaging socket of the session's live entry, for the notice outbox (PL-1d1).
 	InboxOf(sessionID string) (inbox string, ok bool, err error)
-	// LiveSession is the two-state check (a registry that cannot be read answers true). Only for a display flag with no side effect
-	// (pendingLineage). Everything that abandons, ends, fails or removes something uses SessionPresence.
-	LiveSession(sessionID string) bool
-	// SessionPresence is LiveSession in three states (#1857): act on Gone only; Unknown (an unreadable registry, or a live pid's
+	// SessionPresence says whether the session lives (#1857): act on Gone only; Unknown (an unreadable registry, or a live pid's
 	// file that could not be verified) leaves the decision for the next round.
 	SessionPresence(sessionID string) peersmod.Presence
 	// ListLiveOrigins is every live, non-proxy session of this host (one registry read), for the unattended panel's
@@ -284,13 +281,10 @@ type Module struct {
 	// production.
 	afterOpenByOrigin func()
 	// afterOpenCheck, when set, runs in handleRelayBegin between its
-	// OpenRelayOpBySession check and its CreateRelayOp; tests open an op
+	// OpenRelayOpBySession check and its insert of the op; tests open an op
 	// for the same session in that window and prove the table's conflict
 	// (ErrRelayOpOpen) is answered as 409 relay_open too. nil in production.
 	afterOpenCheck func(sessionID string)
-	// afterPersonCardRead, when set, runs in personApproveOpen between its read of the open card and the CAS that approves it (tests: another
-	// request decides the card there).
-	afterPersonCardRead func()
 	// afterOpenByToolUse, when set, runs in handleAskBegin between its
 	// OpenByToolUse and its insert; tests start a second begin for the same
 	// tool use in that window and prove it waits for createMu. nil in
@@ -603,9 +597,7 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/relay/hello", m.handleRelayHello)
 	mux.HandleFunc("POST /api/relay/begin", m.handleRelayBegin)
 	mux.HandleFunc("POST "+team.PersonRoute, m.handlePerson) // a person-typed command: a one-use token (RT-1a)
-	mux.HandleFunc("POST /api/relay/ask", m.handleRelayAsk)  // a fixed answer (relay_ask.go); the route goes in phase 10
 	mux.HandleFunc("GET /api/relay/wait/{id}", m.handleRelayWait)
-	mux.HandleFunc("POST /api/relay/self", m.handleRelaySelf)
 	mux.HandleFunc("POST /api/relay/fresh", m.handleRelayFresh) // the mod reports a fresh half stale (RT-3a1)
 	mux.HandleFunc("GET "+team.RelayFreshRoute, m.handleRelayFreshGet)
 	mux.HandleFunc("POST /api/relay/ops/{id}/report", m.handleRelayReport)

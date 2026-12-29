@@ -16,8 +16,8 @@ import (
 // reserved unattended kind.
 var testApprover = team.Client{Kind: "app", Label: "Purdex.app"}
 
-// unattendedClose is a create-time approve with a Grant (once the daemon's own, U23); now an ordinary close by testApprover.
-func unattendedClose(at int64, g *team.Grant) Close {
+// approvedClose is a create-time approve with a Grant (once the daemon's own, U23); now an ordinary close by testApprover.
+func approvedClose(at int64, g *team.Grant) Close {
 	by := testApprover
 	return Close{State: team.StateApproved, DecidedAt: at, DecidedBy: &by, Grant: g}
 }
@@ -70,8 +70,8 @@ func assertInvisible(t *testing.T, s *Store, id, sid, opID string) {
 	}
 }
 
-// assertDecidedByUnattended fails unless a is approved at at by unattendedClose's decider.
-func assertDecidedByUnattended(t *testing.T, a team.Approval, at int64) {
+// assertDecidedByTestApprover fails unless a is approved at at by approvedClose's decider.
+func assertDecidedByTestApprover(t *testing.T, a team.Approval, at int64) {
 	t.Helper()
 	if a.State != team.StateApproved || a.DecidedAt != at || a.DecidedBy == nil || *a.DecidedBy != testApprover {
 		t.Fatalf("row = %s at %d by %+v, want approved at %d by %+v", a.State, a.DecidedAt, a.DecidedBy, at, testApprover)
@@ -97,11 +97,11 @@ func TestCreateApproved_NeverVisibleOpen(t *testing.T) {
 		assertInvisible(t, s, "id-1", "sid-1", "")
 		return nil
 	}
-	got, err := s.CreateApproved(openApproval("id-1", "sid-1", 1000), "h1", leadApproveIn("id-1", "sid-1", unattendedClose(2000, &g)))
+	got, err := s.CreateApproved(openApproval("id-1", "sid-1", 1000), "h1", leadApproveIn("id-1", "sid-1", approvedClose(2000, &g)))
 	if err != nil || !ran {
 		t.Fatalf("CreateApproved: err=%v seam ran=%v", err, ran)
 	}
-	assertDecidedByUnattended(t, got, 2000)
+	assertDecidedByTestApprover(t, got, 2000)
 	if stored, hash, err := s.getRow("id-1"); err != nil || hash != "h1" || !reflect.DeepEqual(stored, got) {
 		t.Fatalf("stored = %+v hash %q err=%v, want the answered row with hash h1", stored, hash, err)
 	}
@@ -112,7 +112,7 @@ func TestCreateApproved_NeverVisibleOpen(t *testing.T) {
 func TestCreateApproved_LeadCreatesTheTeam(t *testing.T) {
 	s := openTestStore(t)
 	g := team.Grant{MaxMembers: 2, Roots: []string{"/w"}}
-	got, err := s.CreateApproved(openApproval("id-1", "sid-1", 1000), "h1", leadApproveIn("id-1", "sid-1", unattendedClose(2000, &g)))
+	got, err := s.CreateApproved(openApproval("id-1", "sid-1", 1000), "h1", leadApproveIn("id-1", "sid-1", approvedClose(2000, &g)))
 	if err != nil || !reflect.DeepEqual(got.Grant, &g) {
 		t.Fatalf("CreateApproved: grant %+v err=%v, want %+v", got.Grant, err, g)
 	}
@@ -139,7 +139,7 @@ func TestCreateApproved_RefusalWritesNothing(t *testing.T) {
 			s := openTestStore(t)
 			tc.setup(t, s)
 			g := team.Grant{MaxMembers: 3, Roots: []string{"/w"}}
-			if _, err := s.CreateApproved(openApproval("id-1", "sid-1", 1000), "h1", leadApproveIn("id-1", "sid-1", unattendedClose(2000, &g))); !errors.Is(err, tc.want) {
+			if _, err := s.CreateApproved(openApproval("id-1", "sid-1", 1000), "h1", leadApproveIn("id-1", "sid-1", approvedClose(2000, &g))); !errors.Is(err, tc.want) {
 				t.Fatalf("CreateApproved: err=%v, want %v", err, tc.want)
 			}
 			if _, ok, err := s.Get("id-1"); err != nil || ok {
@@ -177,7 +177,7 @@ func TestCreateApproved_MisuseWritesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := team.Grant{MaxMembers: 3, Roots: []string{"/w"}}
-	if _, err := s.CreateApproved(openApproval("id-1", "sid-1", 1000), "h1", leadApproveIn("id-1", "sid-1", unattendedClose(2000, &g))); err == nil {
+	if _, err := s.CreateApproved(openApproval("id-1", "sid-1", 1000), "h1", leadApproveIn("id-1", "sid-1", approvedClose(2000, &g))); err == nil {
 		t.Error("an id in use: no error")
 	}
 	if a, hash, err := s.getRow("id-1"); err != nil || a.State != team.StateOpen || hash != "h0" || countTeams(t, s) != 0 {
@@ -204,11 +204,11 @@ func TestCreateSelfRelayApproved_OpClaimedRowApprovedNeverOpen(t *testing.T) {
 		assertInvisible(t, s, a.ID, "sid-1", op.ID)
 		return nil
 	}
-	row, gotOp, err := s.CreateSelfRelayApproved(op, a, "h1", unattendedClose(2000, nil))
+	row, gotOp, err := s.CreateSelfRelayApproved(op, a, "h1", approvedClose(2000, nil))
 	if err != nil || !ran {
 		t.Fatalf("CreateSelfRelayApproved: err=%v seam ran=%v", err, ran)
 	}
-	assertDecidedByUnattended(t, row, 2000)
+	assertDecidedByTestApprover(t, row, 2000)
 	if row.Grant != nil || row.Kind != team.KindSelfRelay {
 		t.Fatalf("row = %s with grant %+v, want a self_relay row with no grant", row.Kind, row.Grant)
 	}
@@ -234,7 +234,7 @@ func TestCreateSelfRelayApproved_MemberRollsBack(t *testing.T) {
 	seedMember(t, s, "m-1", "team-x", "sid-1", 600)
 	op := selfOp("op-1", "sid-1", "_abc123", 1000)
 	a := selfRelayRow(op)
-	if _, _, err := s.CreateSelfRelayApproved(op, a, "h1", unattendedClose(2000, nil)); !errors.Is(err, ErrMemberRelayIsLeads) {
+	if _, _, err := s.CreateSelfRelayApproved(op, a, "h1", approvedClose(2000, nil)); !errors.Is(err, ErrMemberRelayIsLeads) {
 		t.Fatalf("CreateSelfRelayApproved: err=%v, want ErrMemberRelayIsLeads", err)
 	}
 	if _, ok, err := s.Get(a.ID); err != nil || ok {
@@ -258,10 +258,10 @@ func TestCreateSelfRelayApproved_MisuseWritesNothing(t *testing.T) {
 	}
 	same := func(op team.RelayOp) team.RelayOp { return op }
 	for name, tc := range map[string]tc{
-		"another request's op": {op: func(op team.RelayOp) team.RelayOp { op.RequestID = "req-x"; return op }, c: unattendedClose(2000, nil)},
-		"an op past approval":  {op: func(op team.RelayOp) team.RelayOp { op.State = team.RelayRequested; return op }, c: unattendedClose(2000, nil)},
+		"another request's op": {op: func(op team.RelayOp) team.RelayOp { op.RequestID = "req-x"; return op }, c: approvedClose(2000, nil)},
+		"an op past approval":  {op: func(op team.RelayOp) team.RelayOp { op.State = team.RelayRequested; return op }, c: approvedClose(2000, nil)},
 		"a deny":               {op: same, c: Close{State: team.StateDenied, DecidedAt: 2000}},
-		"an open op already": {op: same, c: unattendedClose(2000, nil), want: ErrRelayOpOpen, setup: func(t *testing.T, s *Store) {
+		"an open op already": {op: same, c: approvedClose(2000, nil), want: ErrRelayOpOpen, setup: func(t *testing.T, s *Store) {
 			if err := s.CreateRelayOp(selfOp("op-0", "sid-1", "_abc123", 900)); err != nil {
 				t.Fatal(err)
 			}
@@ -332,7 +332,7 @@ func TestCreateSelfRelayApproved_OpRowAndPayloadMustAgree(t *testing.T) {
 			s := openTestStore(t)
 			base := selfOp("op-1", "sid-1", "_abc123", 1000)
 			op, a := mutate(base, selfRelayRow(base))
-			if _, _, err := s.CreateSelfRelayApproved(op, a, "h1", unattendedClose(2000, nil)); err == nil {
+			if _, _, err := s.CreateSelfRelayApproved(op, a, "h1", approvedClose(2000, nil)); err == nil {
 				t.Fatal("no error")
 			}
 			assertNothingWritten(t, s, a.ID, op.ID)
@@ -350,7 +350,7 @@ func TestCreateSelfRelayApproved_MemberHiddenInAnotherSessionsOpIsRefused(t *tes
 	seedMember(t, s, "m-1", "team-x", "sid-m", 600)
 	a := selfRelayRow(selfOp("op-1", "sid-1", "_abc123", 1000))
 	op := selfOp("op-1", "sid-m", "_mmm111", 1000)
-	if _, _, err := s.CreateSelfRelayApproved(op, a, "h1", unattendedClose(2000, nil)); err == nil {
+	if _, _, err := s.CreateSelfRelayApproved(op, a, "h1", approvedClose(2000, nil)); err == nil {
 		t.Fatal("no error: the member's op was claimed")
 	}
 	assertNothingWritten(t, s, a.ID, op.ID)

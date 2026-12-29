@@ -38,7 +38,7 @@ func (f *fixture) ask(id string) relayAskRow {
 }
 
 func TestRelayCreate_AcceptsTheOpenAsk(t *testing.T) {
-	f := gateFixture(t, false, false, 0)
+	f := gateFixture(t, false, 0)
 	f.openAsk(rid(500))
 	code, op, _ := f.createRelay(rid(501), "/tmp/10.sock", "_mem001")
 	if code != 201 {
@@ -66,7 +66,7 @@ func TestRelayCreate_ARefusedCreateLeavesTheAskOpen(t *testing.T) {
 // A window that has passed is not accepted, even before the sweeper closes the row (D9: afterwards the relay is an
 // ordinary lead-initiated one).
 func TestRelayCreate_DoesNotAcceptAnAskPastItsWindow(t *testing.T) {
-	f := gateFixture(t, false, false, 0)
+	f := gateFixture(t, false, 0)
 	f.openAsk(rid(520))
 	f.clock.Add(team.RelayAskHoldS*1000 + 1)
 	if code, _, _ := f.createRelay(rid(521), "/tmp/10.sock", "_mem001"); code != 201 {
@@ -96,7 +96,7 @@ func TestRelayCreate_AFailureAtTheAcceptRollsEverythingBack(t *testing.T) {
 
 // The seam runs after the update, on a path where an ask was accepted: a failure there still rolls the update back.
 func TestRelayCreate_AcceptIsInsideTheTransaction(t *testing.T) {
-	f := gateFixture(t, false, false, 0)
+	f := gateFixture(t, false, 0)
 	f.openAsk(rid(540))
 	var seen string
 	f.m.store.afterAskAccept = func(tx *sql.Tx) error {

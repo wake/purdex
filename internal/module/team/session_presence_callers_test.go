@@ -11,7 +11,7 @@ import (
 	"github.com/wake/purdex/internal/team"
 )
 
-// #1857: the callers of LiveSession whose answer decides something the user sees or cannot undo take the three-state
+// #1857: the callers whose answer decides something the user sees or cannot undo take the three-state
 // SessionPresence: gone acts; unknown (a registry that cannot be read, or a live pid's file that cannot be verified, which might
 // be this very session) leaves it for the next round. Each caller: one test that unknown does nothing, one that gone still acts.
 // Mutation gate for all: treat unknown as gone → the unknown test of that caller is red.

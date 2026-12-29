@@ -66,7 +66,6 @@ func TestCompactionView_Table(t *testing.T) {
 				case "member":
 					f.makeMember(sid)
 				}
-				f.switches.set(hostconfig.RelaySwitches{}) // self relay off: managed
 				if err := f.m.store.SetCompactionOverride(sid, o, 1); err != nil {
 					t.Fatal(err)
 				}
@@ -93,24 +92,6 @@ func TestCompactionView_Table(t *testing.T) {
 	}
 }
 
-func TestCompactionView_SelfRelayOnIsNotManaged(t *testing.T) {
-	f := newFixture(t) // default switches: self relay on for a solo session
-	v := f.view("sid-x")
-	if v.Effective.Managed || v.Effective.Reason != team.CompactionReasonSelfRelay || v.Effective.Threshold != 70 || !v.Effective.Auto {
-		t.Fatalf("got %+v", v)
-	}
-}
-
-func TestCompactionView_SelfRelayPausedIsManaged(t *testing.T) {
-	f := newFixture(t)
-	if err := f.m.store.SetSelfRelayPaused("sid-x", true, 1); err != nil {
-		t.Fatal(err)
-	}
-	if v := f.view("sid-x"); !v.Effective.Managed {
-		t.Fatalf("got %+v", v)
-	}
-}
-
 func TestCompactionView_MemberAutoOnIsNotManaged(t *testing.T) {
 	f := newFixture(t)
 	f.makeMember("sid-m")
@@ -132,7 +113,6 @@ func TestCompactionView_MemberAutoOffUsesTheTeamSet(t *testing.T) {
 
 func TestCompactionView_HostConfigUnreadableUsesTheDefaults(t *testing.T) {
 	f := newFixture(t)
-	f.switches.set(hostconfig.RelaySwitches{})
 	f.compact.d = hostconfig.CompactionDefaults{}
 	f.compact.err = errors.New("row broken")
 	e := f.view("sid-x").Effective
@@ -141,11 +121,11 @@ func TestCompactionView_HostConfigUnreadableUsesTheDefaults(t *testing.T) {
 	}
 }
 
-func TestCompactionGet_RelayStateErrorIs500(t *testing.T) {
+func TestCompactionGet_RoleErrorIs500(t *testing.T) {
 	f := newFixture(t)
-	f.switches.mu.Lock()
-	f.switches.err = errors.New("store down")
-	f.switches.mu.Unlock()
+	if _, err := f.m.store.db.Exec(`DROP TABLE teams`); err != nil {
+		t.Fatal(err)
+	}
 	if code, _, raw := f.compactionGet("sid-x"); code != http.StatusInternalServerError {
 		t.Fatalf("%d %s", code, raw)
 	}

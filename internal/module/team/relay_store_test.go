@@ -3,6 +3,7 @@ package teammod
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"sync"
 	"testing"
@@ -184,22 +185,40 @@ func TestRelayStore_ConcurrentReportsOneWins(t *testing.T) {
 	}
 }
 
-func TestRelayStore_SelfRelayPause(t *testing.T) {
-	s := openTestStore(t)
-	if p, err := s.SelfRelayPaused("sid"); err != nil || p {
-		t.Fatalf("default paused=%v err=%v", p, err)
+// ---- Phase 10 (10-2): the session_prefs table is retired. A new database has none; an old one keeps it untouched. ----
+
+// legacyPrefsSchema is the session_prefs statement of the daemon before phase 10-2 (copied from its relaySchema).
+const legacyPrefsSchema = `CREATE TABLE IF NOT EXISTS session_prefs (
+	session_id        TEXT PRIMARY KEY,
+	self_relay_paused INTEGER NOT NULL DEFAULT 0,
+	updated_at        INTEGER NOT NULL
+)`
+
+// Mutation gate: put the CREATE TABLE back into relaySchema → red.
+func TestOpenStore_ANewDatabaseHasNoSessionPrefsTable(t *testing.T) {
+	if hasTable(t, openTestStore(t), "session_prefs") {
+		t.Fatal("a new team.db has a session_prefs table")
 	}
-	if err := s.SetSelfRelayPaused("sid", true, 10); err != nil {
-		t.Fatal(err)
+}
+
+// A session an older daemon paused (`/relay off`) relays by hand like any other, and its row is neither read, dropped nor changed.
+// Mutation gate: DROP TABLE session_prefs on open → red.
+func TestOpenStore_AnOldPausedSessionIsLeftUntouchedAndStillRelaysByHand(t *testing.T) {
+	f := newFixture(t)
+	for _, q := range []string{legacyPrefsSchema, `INSERT INTO session_prefs VALUES ('sid-1', 1, 7)`} {
+		if _, err := f.m.store.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if p, _ := s.SelfRelayPaused("sid"); !p {
-		t.Fatal("paused must read back true")
+	s, err := OpenStore(filepath.Join(f.core.Cfg.DataDir, "team.db"))
+	if err != nil {
+		t.Fatalf("an old database does not open: %v", err)
 	}
-	if err := s.SetSelfRelayPaused("sid", false, 20); err != nil {
-		t.Fatal(err)
-	}
-	if p, _ := s.SelfRelayPaused("sid"); p {
-		t.Fatal("on lifts the pause")
+	defer s.Close()
+	f.approvedByPerson(f.personOpened("sid-1"))
+	var paused, at int64
+	if err := s.db.QueryRow(`SELECT self_relay_paused, updated_at FROM session_prefs WHERE session_id = 'sid-1'`).Scan(&paused, &at); err != nil || paused != 1 || at != 7 {
+		t.Fatalf("row = %d %d (%v), want 1 7 untouched", paused, at, err)
 	}
 }
 

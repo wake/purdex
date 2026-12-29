@@ -9,7 +9,6 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/wake/purdex/internal/module/hostconfig"
 	"github.com/wake/purdex/internal/team"
 )
 
@@ -56,41 +55,21 @@ func TestRelease_ReleasesAndOwesTheNotice(t *testing.T) {
 	}
 }
 
-// After a release the session is `none` again: its self relay follows the host switch, then its own pause (decision 14).
-func TestRelease_HelloAndBeginMatrix(t *testing.T) {
-	for _, c := range []struct {
-		solo, paused     bool
-		wantHello        string
-		wantBeginCode    int
-		wantBeginRefusal string
-	}{
-		{true, false, "on", http.StatusCreated, ""},
-		{false, false, "off", http.StatusConflict, team.ErrSelfRelayOff},
-		{true, true, "paused", http.StatusConflict, team.ErrSelfRelayPaused},
-		{false, true, "off", http.StatusConflict, team.ErrSelfRelayOff},
-	} {
-		t.Run(fmt.Sprintf("solo=%v/paused=%v", c.solo, c.paused), func(t *testing.T) {
-			f := newFixture(t)
-			f.adoptedMember(t)
-			if code, _, _, body := f.release("_def456"); code != http.StatusOK {
-				t.Fatalf("release: %d %s", code, body)
-			}
-			f.switches.set(hostconfig.RelaySwitches{SelfSolo: true, SelfLead: true, MemberAuto: true})
-			if c.paused {
-				if code, _, body := f.self("sid-2", "off"); code != http.StatusOK {
-					t.Fatalf("pause: %d %s", code, body)
-				}
-			}
-			f.switches.set(hostconfig.RelaySwitches{SelfSolo: c.solo, SelfLead: true, MemberAuto: true})
-			if code, h, body := f.hello("sid-2"); code != http.StatusOK || h.Role != "none" || h.SelfRelay != c.wantHello {
-				t.Fatalf("hello = %d %s, want role none, self_relay %s", code, body, c.wantHello)
-			}
-			code, body := f.do(http.MethodPost, "/api/relay/begin", beginReq("sid-2"))
-			if code != c.wantBeginCode || (c.wantBeginRefusal != "" && decodeErr(t, body).Error != c.wantBeginRefusal) {
-				t.Fatalf("begin = %d %s, want %d %s", code, body, c.wantBeginCode, c.wantBeginRefusal)
-			}
-		})
+// After a release the session is `none` again: a begin without a person token answers self_relay_off where a session still a member
+// would get member_relay_is_leads, and the person's own /relay goes through.
+func TestRelease_HelloAndBegin(t *testing.T) {
+	f := newFixture(t)
+	f.adoptedMember(t)
+	if code, _, _, body := f.release("_def456"); code != http.StatusOK {
+		t.Fatalf("release: %d %s", code, body)
 	}
+	if code, h, body := f.hello("sid-2"); code != http.StatusOK || h.Role != "none" || h.SelfRelay != "off" {
+		t.Fatalf("hello = %d %s, want role none, self_relay off", code, body)
+	}
+	if code, body := f.do(http.MethodPost, "/api/relay/begin", beginReq("sid-2")); code != http.StatusConflict || decodeErr(t, body).Error != team.ErrSelfRelayOff {
+		t.Fatalf("begin = %d %s, want 409 %s", code, body, team.ErrSelfRelayOff)
+	}
+	f.approvedByPerson(f.personOpened("sid-2"))
 }
 
 func TestRelease_RelayOpenBlocks(t *testing.T) {

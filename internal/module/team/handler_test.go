@@ -26,7 +26,7 @@ import (
 
 // fakeOrigins is the OriginResolver of these tests: inbox "/tmp/10.sock" is
 // session sid-1 (cwd /w, in tmux), "/tmp/20.sock" is sid-2; dead marks a
-// session gone for LiveSession. readErr makes ResolveOrigin answer a
+// session gone. readErr makes ResolveOrigin answer a
 // registry read error; entered/block (set before the request is sent) make
 // it signal on entered and then wait on block, so a test can act while a
 // create is inside the resolver.
@@ -40,7 +40,7 @@ type fakeOrigins struct {
 	// the pid of the process that now carries it (ResolveOriginBySession).
 	cleared map[string]int
 	// unknown marks a session the registry cannot place (an unverifiable
-	// file of a live pid): LiveSession false, LeadPresence unknown.
+	// file of a live pid): SessionPresence and LeadPresence unknown.
 	unknown map[string]bool
 	// leadAsked is what LeadPresence was last asked per session: "pid procStart".
 	leadAsked map[string]string
@@ -195,7 +195,7 @@ func (f *fakeOrigins) ResolveOriginByRef(ref string) (team.Origin, bool, error) 
 	}
 	for _, sid := range sids {
 		// the registry lists only live sessions: dead and unknown ones are not found, hidden ones neither
-		if !f.LiveSession(sid) {
+		if !f.isLive(sid) {
 			continue
 		}
 		if o, ok, err := f.lookup(sid); ok || err != nil {
@@ -227,7 +227,7 @@ func (f *fakeOrigins) ListLiveOrigins() ([]team.Origin, error) {
 	var out []team.Origin
 	for _, inbox := range []string{"/tmp/10.sock", "/tmp/20.sock"} {
 		o := fixtureOrigins[inbox]
-		if !f.LiveSession(o.SessionID) {
+		if !f.isLive(o.SessionID) {
 			continue
 		}
 		if cur, ok, _ := f.lookup(o.SessionID); ok {
@@ -249,7 +249,7 @@ func (f *fakeOrigins) setRefAmbiguous(ref string) {
 
 // InboxOf is the fixture inbox of the session, if it is listed and live (as the registry's liveness filter says).
 func (f *fakeOrigins) InboxOf(sid string) (string, bool, error) {
-	if !f.LiveSession(sid) {
+	if !f.isLive(sid) {
 		return "", false, nil
 	}
 	if _, ok, err := f.lookup(sid); !ok || err != nil {
@@ -350,13 +350,14 @@ func (f *fakeSwitches) set(sw hostconfig.RelaySwitches) {
 	f.sw = sw
 }
 
-func (f *fakeOrigins) LiveSession(sid string) bool {
+// isLive is the registry's liveness filter for the fake's own lookups: neither dead nor unknown.
+func (f *fakeOrigins) isLive(sid string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return !f.dead[sid] && !f.unknown[sid]
 }
 
-// SessionPresence is LiveSession's three-state form: unknown for a session marked unknown, gone for a dead one.
+// SessionPresence is unknown for a session marked unknown, gone for a dead one.
 func (f *fakeOrigins) SessionPresence(sid string) peersmod.Presence {
 	f.mu.Lock()
 	defer f.mu.Unlock()

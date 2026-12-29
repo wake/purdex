@@ -98,8 +98,8 @@ func TestOriginResolver_DeadAndProxyEntriesDoNotResolve(t *testing.T) {
 	if _, ok, err := r.ResolveOrigin(dir + "/10.sock"); ok || err != nil {
 		t.Fatalf("a dead pid must not resolve: ok=%v err=%v", ok, err)
 	}
-	if !r.LiveSession("sid-2") || r.LiveSession("sid-1") || r.LiveSession("") {
-		t.Fatal("LiveSession must follow registry liveness")
+	if r.SessionPresence("sid-2") != PresenceLive || r.SessionPresence("sid-1") != PresenceGone {
+		t.Fatal("SessionPresence must follow registry liveness")
 	}
 
 	// A peer-proxy helper (D9 classification through Liveness.Info) is not a session.
@@ -115,7 +115,7 @@ func TestOriginResolver_DeadAndProxyEntriesDoNotResolve(t *testing.T) {
 	if _, ok, err := r2.ResolveOrigin(dir2 + "/20.sock"); ok || err != nil {
 		t.Fatalf("a proxy helper must not resolve as an origin: ok=%v err=%v", ok, err)
 	}
-	if r2.LiveSession("sid-2") || !r2.LiveSession("sid-1") {
+	if r2.SessionPresence("sid-2") != PresenceGone || r2.SessionPresence("sid-1") != PresenceLive {
 		t.Fatal("a proxy helper's session id must not count as live")
 	}
 }
@@ -129,7 +129,7 @@ func TestOriginResolver_RegistryReadErrorIsUnknownNotDead(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.m.registryDir = file
-	if !r.LiveSession("sid-1") {
+	if r.SessionPresence("sid-1") != PresenceUnknown {
 		t.Fatal("a registry read error must not report the session dead")
 	}
 	// ResolveOrigin surfaces the read error (the handler answers 503 and the

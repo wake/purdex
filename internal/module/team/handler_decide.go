@@ -113,11 +113,11 @@ func (m *Module) handleDecide(w http.ResponseWriter, r *http.Request) {
 	}
 	c := Close{State: state, DecidedAt: now, DecidedBy: &client, Grant: grant}
 	var after team.Approval
-	var won, memberCancelled bool
+	var won bool
 	if state == team.StateApproved {
 		// The approve the daemon's own approvals run too (U23): a lead's
 		// team is created in the same transaction (spec §6.2).
-		after, won, memberCancelled, err = m.approve(a, c)
+		after, won, err = m.approve(a, c)
 	} else {
 		after, won, err = m.closeAs(id, c)
 	}
@@ -151,10 +151,6 @@ func (m *Module) handleDecide(w http.ResponseWriter, r *http.Request) {
 		m.writeErr(w, http.StatusServiceUnavailable, team.ErrNotReady, "registry unavailable; retry", nil)
 		return
 	}
-	if errors.Is(err, ErrReuseStale) {
-		m.writeErr(w, http.StatusConflict, team.ErrReuseInvalid, "the handoff file this relay would reuse is no longer fresh; the request is being cancelled", nil)
-		return
-	}
 	if err != nil {
 		m.logf("[team] decide %s: %v", id, err)
 		m.writeErr(w, http.StatusInternalServerError, errStorage, "team.db failed; see the daemon log", nil)
@@ -162,13 +158,6 @@ func (m *Module) handleDecide(w http.ResponseWriter, r *http.Request) {
 	}
 	if !won {
 		m.writeErr(w, http.StatusConflict, team.ErrAlreadyDecided, "this request was closed first by someone else", &after)
-		return
-	}
-	if memberCancelled {
-		// U13 (P4-3 review H2): the approve's transaction cancelled the
-		// request and its op instead; committed and broadcast (mod: exit 12).
-		m.logf("[team] approval %s: approve by %s %q: origin %s is a member of a live team; request and relay op cancelled", id, client.Kind, client.Label, after.Origin.Ref)
-		m.writeErr(w, http.StatusConflict, team.ErrMemberRelayIsLeads, "member 的接力由 lead 安排; the request is cancelled", nil)
 		return
 	}
 	m.logf("[team] approval %s %s by %s %q from %s (origin %s)%s", id, after.State, client.Kind, client.Label, client.Addr, after.Origin.Ref, teamNote(after))

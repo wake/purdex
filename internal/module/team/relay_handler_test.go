@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/wake/purdex/internal/module/hostconfig"
 	"github.com/wake/purdex/internal/team"
 )
 
@@ -112,7 +111,7 @@ func TestRelayBegin_NoStatuslineReadingLeavesModelAndEffortEmpty(t *testing.T) {
 	}
 }
 
-// Spec §8.1: the three 409 refusals and the two 4xx shapes.
+// Spec §8.1: the 409 refusals and the two 4xx shapes.
 func TestRelayBegin_Refusals(t *testing.T) {
 	f := newFixture(t)
 	check := func(sid string, body any, wantCode int, wantErr string) {
@@ -126,13 +125,7 @@ func TestRelayBegin_Refusals(t *testing.T) {
 	notSelf := beginReq("sid-1")
 	notSelf.Self = false
 	check("not self", notSelf, http.StatusBadRequest, team.ErrBadRequest)
-	f.switches.set(hostconfig.RelaySwitches{SelfSolo: false, SelfLead: true, MemberAuto: true})
-	check("switch off", beginReq("sid-1"), http.StatusConflict, team.ErrSelfRelayOff)
-	f.switches.set(fakeAllOn)
-	if code, _ := f.do(http.MethodPost, "/api/relay/self", team.RelaySelfRequest{SessionID: "sid-1", Action: "off"}); code != http.StatusOK {
-		t.Fatalf("self off: %d", code)
-	}
-	check("paused", beginReq("sid-1"), http.StatusConflict, team.ErrSelfRelayPaused)
+	check("no person token", beginReq("sid-1"), http.StatusConflict, team.ErrSelfRelayOff)
 	// Nothing opened on any refusal.
 	if active, _ := f.m.store.ListActiveRelayOps(); len(active) != 0 {
 		t.Fatalf("active ops after refusals = %+v", active)
@@ -179,43 +172,13 @@ func TestRelayBegin_TableConflictIsRelayOpenToo(t *testing.T) {
 	}
 }
 
-// Spec §8.3 hello and §8.7 (a) the pause: hello reports role none (P4 fills
-// it), the thresholds and the effective state; self off/on/status narrows
-// the session only — never lifts a host switch that is off.
-func TestRelayHelloAndSelf(t *testing.T) {
+// Spec §8.3 hello: it reports role none and self_relay off; a hello without a session is 400.
+func TestRelayHello_ReportsRoleAndState(t *testing.T) {
 	f := newFixture(t)
 	code, body := f.do(http.MethodPost, "/api/relay/hello", team.RelayHelloRequest{SessionID: "sid-1", ModVersion: "1", Agent: "cc"})
 	var h team.RelayHelloResponse
-	if err := json.Unmarshal(body, &h); code != http.StatusOK || err != nil || !h.OK || h.Role != "none" || h.SelfRelay != "on" {
+	if err := json.Unmarshal(body, &h); code != http.StatusOK || err != nil || !h.OK || h.Role != "none" || h.SelfRelay != "off" {
 		t.Fatalf("hello: %d %s", code, body)
-	}
-	self := func(action string) team.RelaySelfResponse {
-		t.Helper()
-		code, body := f.do(http.MethodPost, "/api/relay/self", team.RelaySelfRequest{SessionID: "sid-1", Action: action})
-		var r team.RelaySelfResponse
-		if err := json.Unmarshal(body, &r); code != http.StatusOK || err != nil {
-			t.Fatalf("self %s: %d %s", action, code, body)
-		}
-		return r
-	}
-	if r := self("status"); r.SelfRelay != "on" || !r.HostSwitch || r.Member {
-		t.Fatalf("status = %+v", r)
-	}
-	if r := self("off"); r.SelfRelay != "paused" || !r.HostSwitch {
-		t.Fatalf("off = %+v", r)
-	}
-	f.switches.set(hostconfig.RelaySwitches{SelfSolo: false, SelfLead: true, MemberAuto: true})
-	if r := self("on"); r.SelfRelay != "off" || r.HostSwitch {
-		t.Fatalf("on under a host switch that is off = %+v (a session switch only narrows)", r)
-	}
-	f.switches.set(fakeAllOn)
-	if r := self("status"); r.SelfRelay != "on" {
-		t.Fatalf("after on + switch restored = %+v", r)
-	}
-	for _, bad := range []team.RelaySelfRequest{{SessionID: "", Action: "on"}, {SessionID: "sid-1", Action: "maybe"}} {
-		if code, _ := f.do(http.MethodPost, "/api/relay/self", bad); code != http.StatusBadRequest {
-			t.Fatalf("%+v: %d", bad, code)
-		}
 	}
 	if code, _ := f.do(http.MethodPost, "/api/relay/hello", team.RelayHelloRequest{}); code != http.StatusBadRequest {
 		t.Fatalf("hello without session_id: %d", code)

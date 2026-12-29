@@ -244,90 +244,30 @@ func (s *Store) ActiveMemberInLiveTeam(sessionID string) (memberRow, team.Team, 
 	return m, t, true, nil
 }
 
-// CloseSelfRelayApproved is the approve of a self_relay row (spec §8.7 (b))
-// in one write transaction (P4-3 review H2). Unless sessionID is an active
-// member of a live team it is CloseIfOpen(c). If it is (U13), the row
-// closes cancelled instead and its awaiting op becomes
-// cancelled{member_relay_is_leads}, both or neither; memberCancelled says
-// that committed. The row and won are as CloseIfOpen's.
-func (s *Store) CloseSelfRelayApproved(id string, c Close, sessionID string) (a team.Approval, won, memberCancelled bool, err error) {
-	return s.closeSelfRelayApprovedThen(id, c, sessionID, nil)
-}
-
-// closeSelfRelayApprovedThen is CloseSelfRelayApproved with then run on the same transaction when this close won as an approval
-// (not when it lost, and not when the member rule cancelled it): a person's own /relay of an open card ends the session's pauses in
-// the same transaction (RT-1a). If then fails the close is rolled back too.
-func (s *Store) closeSelfRelayApprovedThen(id string, c Close, sessionID string, then func(tx *sql.Tx) error) (a team.Approval, won, memberCancelled bool, err error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return team.Approval{}, false, false, fmt.Errorf("approve self relay %s: begin: %w", id, err)
-	}
-	defer tx.Rollback()
-	n, memberCancelled, err := s.closeSelfRelayApprovedIn(tx, id, c, sessionID)
-	if err == nil && n == 1 && !memberCancelled && then != nil {
-		err = then(tx)
-	}
-	if err == nil {
-		a, _, err = getRowIn(tx, id)
-	}
-	cancelledOp := ""
-	if err == nil && memberCancelled { // the awaiting op was cancelled in this transaction: its id is read here, not after the commit
-		if e := tx.QueryRow(`SELECT id FROM relay_ops WHERE request_id = ?`, id).Scan(&cancelledOp); e != nil && !errors.Is(e, sql.ErrNoRows) {
-			err = e
-		}
-	}
-	if err == nil {
-		err = tx.Commit()
-	}
-	if err != nil {
-		return team.Approval{}, false, false, fmt.Errorf("approve self relay %s: %w", id, err)
-	}
-	if cancelledOp != "" {
-		s.notifyOp(cancelledOp)
-	}
-	return a, n == 1, memberCancelled, nil
-}
-
-// closeSelfRelayApprovedIn is CloseSelfRelayApproved's statements on the
-// caller's transaction — the click's (through CloseSelfRelayApproved) and
-// the unattended create's (CreateSelfRelayApproved) — so both run the same
-// SQL. n is the CAS's RowsAffected (1: this close won); memberCancelled
-// says the row and its awaiting op were cancelled instead (U13).
-func (s *Store) closeSelfRelayApprovedIn(tx *sql.Tx, id string, c Close, sessionID string) (n int64, memberCancelled bool, err error) {
+// closeSelfRelayApprovedIn approves a self_relay row on the create's transaction (CreateSelfRelayApproved), behind two checks that
+// need the write lock: a reused fresh half is still fresh (ErrReuseStale), and the session is not a member this row may not relay
+// (U13, selfRelayMemberIn). member true closes nothing: the caller rolls the transaction back.
+func (s *Store) closeSelfRelayApprovedIn(tx *sql.Tx, id string, c Close, sessionID string) (member bool, err error) {
 	// A write first, so SQLite takes the write lock before the member read.
 	_, err = tx.Exec(`UPDATE approval_requests SET id = id WHERE id = ?`, id)
 	if err == nil {
-		err = reuseStillFreshIn(tx, id, sessionID) // a reuse card whose fresh half went stale is not approved (RT-3a1)
-	}
-	var cancel bool
-	if err == nil {
-		_, cancel, err = selfRelayMemberIn(tx, id, sessionID)
-	}
-	if cancel {
-		c = Close{State: team.StateCancelled, DecidedAt: c.DecidedAt}
+		err = reuseStillFreshIn(tx, id, sessionID) // a reuse row whose fresh half went stale is not approved (RT-3a1)
 	}
 	if err == nil {
-		n, err = closeRowIn(tx, id, c, "", 0)
+		_, member, err = selfRelayMemberIn(tx, id, sessionID)
 	}
-	if err == nil && cancel && n == 1 && s.beforeMemberCancelOp != nil {
-		err = s.beforeMemberCancelOp()
+	if err == nil && !member {
+		_, err = closeRowIn(tx, id, c, "", 0)
 	}
-	if err == nil && cancel && n == 1 {
-		_, err = tx.Exec(`UPDATE relay_ops SET state = ?, reason = ?, updated_at = ? WHERE request_id = ? AND state = ?`,
-			string(team.RelayCancelled), team.ErrMemberRelayIsLeads, c.DecidedAt, id, string(team.RelayAwaitingApproval))
-	}
-	if err != nil {
-		return 0, false, err
-	}
-	return n, cancel && n == 1, nil
+	return member, err
 }
 
-// ErrReuseStale: the card's op would reuse a fresh half's file that is no longer fresh (a stale report, a compaction, a claim); nothing
+// ErrReuseStale: the row's op would reuse a fresh half's file that is no longer fresh (a stale report, a compaction, a claim); nothing
 // was written and the approve is refused.
 var ErrReuseStale = errors.New("the fresh half this relay would reuse is no longer fresh")
 
-// reuseStillFreshIn refuses (ErrReuseStale) an approve of a card that asked to reuse a fresh half when the session's fresh row no longer
-// names that op. It runs under the approve's write lock, so a stale report either committed before (refused here) or after (the card was
+// reuseStillFreshIn refuses (ErrReuseStale) an approve of a row that asked to reuse a fresh half when the session's fresh row no longer
+// names that op. It runs under the approve's write lock, so a stale report either committed before (refused here) or after (the row was
 // approved first: the claim stands, as the stale report then meets an op already claimed - the mod that reported it does not reuse).
 func reuseStillFreshIn(tx *sql.Tx, rowID, sessionID string) error {
 	var raw string
@@ -352,8 +292,8 @@ func reuseStillFreshIn(tx *sql.Tx, rowID, sessionID string) error {
 	}
 }
 
-// selfRelayMemberIn says whether sessionID is a live member and whether the row's approve cancels for that (U13). A
-// member is cancelled unless the ROW's payload says manual (read from the row, never from a caller): a person's relay of
+// selfRelayMemberIn says whether sessionID is a live member and whether the row's approve is refused for that (U13). A
+// member is refused unless the ROW's payload says manual (read from the row, never from a caller): a person's relay of
 // a member, local or of a team led on another host (MR-2), goes on.
 func selfRelayMemberIn(tx *sql.Tx, rowID, sessionID string) (member, cancel bool, err error) {
 	role, err := memberRoleIn(tx, sessionID)
@@ -366,7 +306,7 @@ func selfRelayMemberIn(tx *sql.Tx, rowID, sessionID string) (member, cancel bool
 	}
 	var sp team.SelfRelayPayload
 	manual := json.Unmarshal([]byte(raw), &sp) == nil && sp.Manual
-	// A member whose kill started after the card opened is cancelled too: the cleared moves active rows only.
+	// A member whose kill started after the begin's check is refused too: the cleared moves active rows only.
 	var killing int
 	if err := tx.QueryRow(`SELECT 1 FROM team_members WHERE session_id = ? AND state = 'killing'`, sessionID).Scan(&killing); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return true, false, err

@@ -10,7 +10,7 @@ import (
 // P7-1a: a lead's relay of a member has no pool and no card. With unattended on, the stored quota rule on and the pool at 0 (the
 // state that used to open a member_relay card), the op is requested at once; the pool is not touched.
 func TestQuotaRetired_ALeadsRelayOfALocalMemberIsRequestedAtOnce(t *testing.T) {
-	f := gateFixture(t, true, true, 0)
+	f := gateFixture(t, true, 0)
 	f.streamOf()
 	code, op, ae := f.createRelay(rid(600), "/tmp/10.sock", "_mem001")
 	if code != http.StatusCreated || op.State != team.RelayRequested || op.RequestID != "" {

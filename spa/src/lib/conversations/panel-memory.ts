@@ -99,6 +99,13 @@ export function panelBack(paneId: string): void {
   emit(paneId)
 }
 
+function dropPanelBack(paneId: string): void {
+  const prev = states.get(paneId)
+  if (!prev?.back) return
+  states.set(paneId, { ...prev, back: undefined })
+  emit(paneId)
+}
+
 /** Scrolling does not notify: nothing draws from it, the next mount reads it. */
 export function setPanelScroll(paneId: string, scrollTop: number): void {
   const prev = states.get(paneId)
@@ -133,14 +140,21 @@ export function usePanel(paneId: string, binding: string): PanelState | undefine
   })
 }
 
+const isOtherTree = (c: PanelContent | undefined, hostId: string, sessionCode: string): boolean =>
+  c?.kind === 'files' && (c.hostId !== hostId || c.sessionCode !== sessionCode)
+
 /**
- * The conversation can outlive its tmux session (a rebuild): an open tree of the old one is closed, as the changes panel
- * is when its conversation changes. The pane runs it, under every view: the terminal view draws the panel without the button.
+ * The conversation can outlive its tmux session (a rebuild): an open tree of the old one is closed, and a way back to it is
+ * dropped. The pane runs it, under every view. Returns whether the panel shows such a tree now: the terminal view, where a
+ * pane that changes session always lands, must not draw it, because the close comes only after that render.
  */
-export function useCloseStaleFilesPanel(paneKey: string, binding: string, hostId: string, sessionCode: string): void {
-  const content = usePanel(paneKey, binding)?.content
-  const stale = content?.kind === 'files' && (content.hostId !== hostId || content.sessionCode !== sessionCode)
+export function useCloseStaleFilesPanel(paneKey: string, binding: string, hostId: string, sessionCode: string): boolean {
+  const state = usePanel(paneKey, binding)
   useEffect(() => {
-    if (stale) closePanel(paneKey)
-  }, [stale, paneKey])
+    // The raw state: a panel still bound to the old conversation is rebound, and drawn, by the split right after this.
+    const raw = readPanel(paneKey)
+    if (isOtherTree(raw?.content, hostId, sessionCode)) closePanel(paneKey)
+    else if (isOtherTree(raw?.back, hostId, sessionCode)) dropPanelBack(paneKey)
+  }, [state, paneKey, binding, hostId, sessionCode])
+  return isOtherTree(state?.content, hostId, sessionCode)
 }

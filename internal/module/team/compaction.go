@@ -34,8 +34,8 @@ func (m *Module) compactionDefaults() hostconfig.CompactionDefaults {
 	return hostconfig.DefaultCompaction
 }
 
-// compactionView is a session's override and the settings that apply: override ?? host default of its role. Self relay
-// on, or a member while member_auto is on, means relay owns compaction (managed false); the values are filled anyway.
+// compactionView is a session's override and the settings that apply: override ?? host default of its role. A
+// member while member_auto is on means relay owns compaction (managed false); the values are filled anyway.
 func (m *Module) compactionView(sessionID string) (team.CompactionView, error) {
 	return m.compactionViewWith(sessionID, false)
 }
@@ -43,7 +43,7 @@ func (m *Module) compactionView(sessionID string) (team.CompactionView, error) {
 // compactionViewWith reads each deciding setting once. strict (the mod's read) returns the error of an unreadable host
 // row or member_auto switch instead of falling back to the defaults / "off" (spec §3: no policy is better than a guess).
 func (m *Module) compactionViewWith(sessionID string, strict bool) (team.CompactionView, error) {
-	role, state, _, err := m.selfRelayState(sessionID)
+	role, err := m.relayRole(sessionID)
 	if err != nil {
 		return team.CompactionView{}, err
 	}
@@ -85,11 +85,8 @@ func (m *Module) compactionViewWith(sessionID string, strict bool) (team.Compact
 	if o.Idle != nil {
 		e.Idle = *o.Idle
 	}
-	switch {
-	case role == roleMember && memberAuto:
+	if role == roleMember && memberAuto {
 		e.Managed, e.Reason = false, team.CompactionReasonMemberAuto
-	case state == "on":
-		e.Managed, e.Reason = false, team.CompactionReasonSelfRelay
 	}
 	return team.CompactionView{Role: role, Override: o, Effective: e}, nil
 }
@@ -135,7 +132,7 @@ func (m *Module) writeCompactionView(w http.ResponseWriter, sid string) {
 	v, err := m.compactionView(sid)
 	if err != nil {
 		m.logf("[team] compaction %s: %v", sid, err)
-		m.writeErr(w, http.StatusInternalServerError, errStorage, "role, switches or team.db unreadable; see the daemon log", nil)
+		m.writeErr(w, http.StatusInternalServerError, errStorage, "role or team.db unreadable; see the daemon log", nil)
 		return
 	}
 	m.writeJSON(w, http.StatusOK, v)

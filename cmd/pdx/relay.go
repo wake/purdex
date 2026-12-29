@@ -28,9 +28,7 @@ import (
 const relayUsage = "usage: pdx relay hello --session <sid> [--version <v>] [--idle-intercept <n>] [--agent cc] [--config <path>]\n" +
 	"       pdx relay begin --self --session <sid> --used <pct> --window <n> [--manual] [--reason idle --idle-minutes <n>] [--reask <uuid>] [--person <token>] [--half | --reuse <op>] [--config <path>]\n" +
 	"       pdx relay person --session <sid> --command relay|adopt|lead|spawn [--config <path>]\n" +
-	"       pdx relay ask --session <sid> --used <pct> --window <n> [--request-id <uuid>] [--config <path>]\n" +
 	"       pdx relay wait <request_id> [--wait 9m] [--return-unanswered] [--config <path>]\n" +
-	"       pdx relay self off|on|status --session <sid> [--config <path>]\n" +
 	"       pdx relay report <op> <state> [--new-session <sid>] [--error <e>] [--config <path>]\n" +
 	"       pdx relay op <id> [--config <path>]\n" +
 	"       pdx relay prompts [--config <path>]\n" +
@@ -57,7 +55,6 @@ const (
 var relayRefusalCodes = map[string]bool{
 	team.ErrMemberRelayIsLeads: true,
 	team.ErrSelfRelayOff:       true,
-	team.ErrSelfRelayPaused:    true,
 	team.ErrRelayOpen:          true,
 	team.ErrPersonTokenInvalid: true, // RT-1a: the token of a person's own command is unknown, spent or expired
 	team.ErrBadTransition:      true,
@@ -66,7 +63,6 @@ var relayRefusalCodes = map[string]bool{
 	team.ErrRelayUnsupported:   true,
 	team.ErrReuseInvalid:       true, // RT-3a1: the begin's --reuse is not this session's fresh half; the mod then begins without it
 	team.ErrNotYourOp:          true,
-	team.ErrNotMember:          true, // a member's ask from a session that is no member
 }
 
 // runRelay is the `pdx relay` switch target. SIGINT/SIGTERM cancel ctx;
@@ -116,12 +112,8 @@ func runRelayCmd(ctx context.Context, args []string, stdout, stderr io.Writer, c
 		return runRelayBegin(ctx, args[1:], stdout, stderr, clientOpts)
 	case "person":
 		return runRelayPerson(ctx, args[1:], stdout, stderr, clientOpts)
-	case "ask":
-		return runRelayAsk(ctx, args[1:], stdout, stderr, clientOpts)
 	case "wait":
 		return runRelayWait(ctx, args[1:], stdout, stderr, clientOpts)
-	case "self":
-		return runRelaySelf(ctx, args[1:], stdout, stderr, clientOpts)
 	case "report":
 		return runRelayReport(ctx, args[1:], stdout, stderr, clientOpts)
 	case "op":
@@ -416,47 +408,6 @@ func runRelayPerson(ctx context.Context, args []string, stdout, stderr io.Writer
 	return relayPrintJSON(stdout, stderr, res)
 }
 
-// runRelayAsk is the member's mod asking its lead to relay it (member relay ask §5; mod-internal, listed with begin).
-// The request id is minted here when not given, so a retry of one call carries the same id and is the same ask. It
-// prints the daemon's answer as one JSON line; refusals (not_member, relay_open, relay_unsupported) are exit 13.
-func runRelayAsk(ctx context.Context, args []string, stdout, stderr io.Writer, clientOpts []daemonclient.Option) int {
-	fs := flag.NewFlagSet("pdx relay ask", flag.ContinueOnError)
-	var req team.RelayAskRequest
-	used := fs.Float64("used", -1, "") // a decimal, as begin takes it: the mod's percent is fractional
-	fs.StringVar(&req.SessionID, "session", "", "")
-	fs.IntVar(&req.Window, "window", -1, "") // -1: not given (the grammar requires it)
-	fs.StringVar(&req.RequestID, "request-id", "", "")
-	cfgPath, ok := relayFlags(fs, args, stderr)
-	if !ok {
-		return ExitUsage
-	}
-	switch {
-	case fs.NArg() != 0:
-		return relayUsageErr(stderr, fmt.Sprintf("unexpected argument %q", fs.Arg(0)))
-	case strings.TrimSpace(req.SessionID) == "":
-		return relayUsageErr(stderr, "--session 不能為空")
-	case math.IsNaN(*used) || math.IsInf(*used, 0) || *used < 0 || *used > 100:
-		return relayUsageErr(stderr, "--used 必須是 0 到 100 之間的數字")
-	case req.Window < 0:
-		return relayUsageErr(stderr, "--window <n> 是必要的，且不能是負數")
-	}
-	if req.RequestID == "" {
-		req.RequestID = relayNewID()
-	} else if u, err := uuid.Parse(req.RequestID); err != nil || u.Version() != 4 {
-		return relayUsageErr(stderr, "--request-id 必須是 UUID v4")
-	}
-	req.UsedPct = int(math.Floor(*used)) // the wire carries whole percent points
-	client, code := relayClient(cfgPath, stderr, daemonclient.DefaultAttemptTimeout, clientOpts)
-	if code != ExitOK {
-		return code
-	}
-	var res team.RelayAskResponse
-	if _, err := client.Do(ctx, http.MethodPost, "/api/relay/ask", req, &res, daemonclient.Idempotent()); err != nil {
-		return relayReportErr(err, stdout, stderr)
-	}
-	return relayPrintJSON(stdout, stderr, res)
-}
-
 // runRelayWait long-polls the self_relay approval row (spec §8.7 (b)):
 // each GET ?wait=25 renews the lease; the loop runs until the row closes
 // or --wait (default 9 min, cap 10 min) runs out. Exit: 0 approved with the
@@ -577,35 +528,6 @@ func relayFinish(ap team.Approval, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "pdx relay: 未知狀態 %q\n", sanitizeCell(string(ap.State)))
 		return ExitError
 	}
-}
-
-func runRelaySelf(ctx context.Context, args []string, stdout, stderr io.Writer, clientOpts []daemonclient.Option) int {
-	if len(args) == 0 {
-		return relayUsageErr(stderr, "需要 off、on 或 status")
-	}
-	action := args[0]
-	if action != "off" && action != "on" && action != "status" {
-		return relayUsageErr(stderr, fmt.Sprintf("unknown action %q", action))
-	}
-	fs := flag.NewFlagSet("pdx relay self", flag.ContinueOnError)
-	req := team.RelaySelfRequest{Action: action}
-	fs.StringVar(&req.SessionID, "session", "", "")
-	cfgPath, ok := relayFlags(fs, args[1:], stderr)
-	if !ok {
-		return ExitUsage
-	}
-	if fs.NArg() != 0 || strings.TrimSpace(req.SessionID) == "" {
-		return relayUsageErr(stderr, "--session 不能為空")
-	}
-	client, code := relayClient(cfgPath, stderr, daemonclient.DefaultAttemptTimeout, clientOpts)
-	if code != ExitOK {
-		return code
-	}
-	var res team.RelaySelfResponse
-	if _, err := client.Do(ctx, http.MethodPost, "/api/relay/self", req, &res, daemonclient.Idempotent()); err != nil {
-		return relayReportErr(err, stdout, stderr)
-	}
-	return relayPrintJSON(stdout, stderr, res)
 }
 
 func runRelayReport(ctx context.Context, args []string, stdout, stderr io.Writer, clientOpts []daemonclient.Option) int {

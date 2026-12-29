@@ -1,6 +1,8 @@
 package teammod
 
 import (
+	"errors"
+	"net/http"
 	"testing"
 
 	"github.com/wake/purdex/internal/team"
@@ -47,6 +49,43 @@ func TestUnattendedRetired_AnOpenSelfRelayCardIsNeverAutoApproved(t *testing.T) 
 			f.unatt.set(false)
 			f.switchTo(true)
 			stillOpen("switching the switch on")
+		})
+	}
+}
+
+// Approving a self_relay card an older daemon left open cancels it (the kind is retired, D9: its op follows), and the person's
+// next /relay goes through. "Deny" on such a card is guarded by TestRelayApprovalCloseMovesTheOp.
+// The card and the op are one transaction: when the op's write fails the card stays open and the click can be repeated.
+// Mutation gates: give self_relay its old approve again -> 200, approved and claimed; close the card on its own (closeAs) ->
+// 409 with the card already cancelled (red).
+func TestUnattendedRetired_ApprovingAnOldSelfRelayCardCancelsIt(t *testing.T) {
+	for name, manual := range map[string]bool{"an automatic card": false, "a manual card": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			r := beginReq("sid-1")
+			r.Manual = manual
+			card := f.seedSelfCard(r)
+			f.m.store.beforeMemberOpMove = func() error { return errors.New("boom") }
+			if code, body := f.decide(card.RequestID, "approve"); code != http.StatusInternalServerError {
+				t.Fatalf("approve with the op's write failing = %d %s, want 500", code, body)
+			}
+			if a, op := f.row(card.RequestID), f.op(card.Op.ID); a.State != team.StateOpen || op.State != team.RelayAwaitingApproval || f.countOps("closed") != 0 {
+				t.Fatalf("after the failure: card = %s, op = %s, closed events = %d, want open / awaiting_approval / 0", a.State, op.State, f.countOps("closed"))
+			}
+			f.m.store.beforeMemberOpMove = nil
+			code, body := f.decide(card.RequestID, "approve")
+			if code != http.StatusConflict || decodeErr(t, body).Error != team.ErrUnsupportedKind {
+				t.Fatalf("approve = %d %s, want 409 %s", code, body, team.ErrUnsupportedKind)
+			}
+			if a, op := f.row(card.RequestID), f.op(card.Op.ID); a.State != team.StateCancelled || op.State != team.RelayCancelled {
+				t.Fatalf("card = %s, op = %s, want both cancelled", a.State, op.State)
+			}
+			if n := f.countOps("closed"); n != 1 {
+				t.Fatalf("closed events = %d, want 1", n)
+			}
+			if out := f.personOpened("sid-1"); f.op(out.Op.ID).State != team.RelayClaimed {
+				t.Fatalf("the next /relay: op %s, want claimed", f.op(out.Op.ID).State)
+			}
 		})
 	}
 }

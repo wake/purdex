@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/wake/purdex/internal/module/hostconfig"
 	"github.com/wake/purdex/internal/team"
 )
 
@@ -106,17 +107,10 @@ func TestPersonRelay_AStoredZeroQuotaRowIsUntouchedByAManualRelay(t *testing.T) 
 	}
 }
 
-// Mutation gate: apply the switch refusals to a person begin → 409 self_relay_off / self_relay_paused (red).
+// Mutation gate: apply the switch refusals to a person begin → 409 self_relay_off (red).
 func TestPersonRelay_TheSwitchesDoNotApply(t *testing.T) {
-	for _, sw := range everySwitch {
-		f := newFixture(t)
-		f.switches.set(sw)
-		f.approvedByPerson(f.personOpened("sid-1"))
-	}
 	f := newFixture(t)
-	if err := f.m.store.SetSelfRelayPaused("sid-1", true, f.clock.Load()); err != nil { // /relay off
-		t.Fatal(err)
-	}
+	f.switches.set(hostconfig.RelaySwitches{})
 	f.approvedByPerson(f.personOpened("sid-1"))
 }
 
@@ -173,9 +167,9 @@ func TestPersonRelay_AReplayAfterTheTokenIsSpentReturnsTheSameOp(t *testing.T) {
 	}
 }
 
-// A begin replayed with the same request id but without the person's token is another request, not a retry. Mutation gate:
-// leave Person out of the comparator → the second begin answers 201 with the person's op (red).
-func TestPersonRelay_AReplayWithoutThePersonIsAConflict(t *testing.T) {
+// A begin replayed with the same request id but without the person's token is no retry: it is refused like any begin without one.
+// Mutation gate: let replayOfBegin answer without a token → 409 bad_request, or the op itself (red).
+func TestPersonRelay_AReplayWithoutThePersonIsSelfRelayOff(t *testing.T) {
 	f := newFixture(t)
 	tok := f.mintPerson("sid-1", team.PersonCmdRelay)
 	r := manualReq("sid-1")
@@ -186,8 +180,8 @@ func TestPersonRelay_AReplayWithoutThePersonIsAConflict(t *testing.T) {
 	}
 	r.PersonToken = ""
 	code, body := f.do(http.MethodPost, "/api/relay/begin", r)
-	if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrBadRequest {
-		t.Fatalf("replay without the token: %d %s, want 409 %s", code, body, team.ErrBadRequest)
+	if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrSelfRelayOff {
+		t.Fatalf("replay without the token: %d %s, want 409 %s", code, body, team.ErrSelfRelayOff)
 	}
 }
 
@@ -257,7 +251,7 @@ func createPersonSelfRelay(t *testing.T, s *Store, edit func(*team.SelfRelayPayl
 	edit(&p)
 	a.Payload, _ = json.Marshal(p)
 	s.afterApprovedInsert = seam
-	_, claimed, err := s.CreateSelfRelayApproved(op, a, "h1", unattendedClose(2000, nil))
+	_, claimed, err := s.CreateSelfRelayApproved(op, a, "h1", approvedClose(2000, nil))
 	return op, claimed, a, err
 }
 
@@ -292,6 +286,34 @@ func TestCreateSelfRelayApproved_AReusedHalfGoneInsideTheTransactionIsStale(t *t
 	}
 }
 
+// The same race through the route (#4279): the half passes the begin's own check and is gone inside the transaction. It is the 409 that
+// check answers, so the mod begins again without the half; nothing is written and the token is still good.
+// Mutation gate: drop beginPerson's ErrReuseStale case → 500 (red).
+func TestBeginPerson_AReusedHalfGoneInsideTheTransactionIsReuseInvalid(t *testing.T) {
+	f := newFixture(t)
+	half := f.freshHalfWithFile("sid-1")
+	ops, rows := countRelayOps(t, f), f.rowCount(string(team.KindSelfRelay))
+	reached := false
+	f.m.store.afterApprovedInsert = func(tx *sql.Tx) error {
+		reached = true
+		_, err := tx.Exec(`DELETE FROM relay_fresh_half WHERE session_id = 'sid-1'`)
+		return err
+	}
+	req := reuseBeginReq("sid-1", half.ID)
+	req.Manual, req.PersonToken = true, f.mintPerson("sid-1", team.PersonCmdRelay).Token
+	code, body := f.do(http.MethodPost, "/api/relay/begin", req)
+	var ae team.APIError
+	if err := json.Unmarshal(body, &ae); err != nil || !reached || code != http.StatusConflict || ae.Error != team.ErrReuseInvalid {
+		t.Fatalf("begin: %d %s (reached the transaction: %v), want 409 reuse_invalid", code, body, reached)
+	}
+	if o, r := countRelayOps(t, f), f.rowCount(string(team.KindSelfRelay)); o != ops || r != rows {
+		t.Fatalf("ops %d → %d, self_relay rows %d → %d, want nothing written", ops, o, rows, r)
+	}
+	if !f.m.validPerson("sid-1", team.PersonCmdRelay, req.PersonToken) {
+		t.Fatal("the refused begin spent the token")
+	}
+}
+
 // A member whose kill starts inside the approve's transaction is not relayed, not even by its person.
 func TestCreateSelfRelayApproved_AMemberKilledInsideTheTransactionRollsBack(t *testing.T) {
 	for _, killed := range []bool{false, true} {
@@ -319,5 +341,66 @@ func TestCreateSelfRelayApproved_AMemberKilledInsideTheTransactionRollsBack(t *t
 		if err := s.db.QueryRow(`SELECT state FROM team_members WHERE session_id = 'sid-1'`).Scan(&state); err != nil || state != "active" {
 			t.Fatalf("member = %q err=%v, want active (rolled back)", state, err)
 		}
+	}
+}
+
+// A card an older daemon left open is not the person's /relay: the begin says a relay is open and changes nothing.
+// Mutation gate: let a person begin approve the open card again -> 201, the card approved (red).
+func TestPersonRelay_AnOldOpenCardIsRelayOpen(t *testing.T) {
+	f := newFixture(t)
+	card := f.seedSelfCard(beginReq("sid-1"))
+	tok := f.mintPerson("sid-1", team.PersonCmdRelay)
+	code, body := f.beginPerson("sid-1", tok.Token)
+	if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrRelayOpen || e.Op == nil || e.Op.ID != card.Op.ID {
+		t.Fatalf("person begin = %d %s, want 409 %s with op %s", code, body, team.ErrRelayOpen, card.Op.ID)
+	}
+	if a, op := f.row(card.RequestID), f.op(card.Op.ID); a.State != team.StateOpen || op.State != team.RelayAwaitingApproval {
+		t.Fatalf("card = %s, op = %s, want open / awaiting_approval", a.State, op.State)
+	}
+	if n := f.opCount(); n != 1 {
+		t.Fatalf("%d ops, want the old one only", n)
+	}
+	if !f.m.validPerson("sid-1", team.PersonCmdRelay, tok.Token) {
+		t.Fatal("the token was spent by a refused request")
+	}
+}
+
+// Without a person token a begin writes nothing: with or without an op in progress, manual or not,
+// a member's manual one included. Mutation gate: let handleRelayBegin's default case fall through -> the token
+// check under createMu answers person_token_invalid instead (red).
+func TestRelayBegin_WithoutAPersonTokenIsSelfRelayOffAndWritesNothing(t *testing.T) {
+	for name, c := range map[string]struct {
+		setup  func(*fixture)
+		manual bool
+		ops    int
+	}{
+		"no op in progress":      {func(*fixture) {}, false, 0},
+		"an op in progress":      {func(f *fixture) { f.personOpened("sid-1") }, false, 1},
+		"manual without a token": {func(*fixture) {}, true, 0},
+		"a member's manual one":  {func(f *fixture) { f.makeMember("sid-1") }, true, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			c.setup(f)
+			r := beginReq("sid-1")
+			r.Manual = c.manual
+			rows := func() (n int) {
+				if err := f.m.store.db.QueryRow(`SELECT COUNT(*) FROM approval_requests`).Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+				return n
+			}
+			before := rows()
+			code, body := f.do(http.MethodPost, "/api/relay/begin", r)
+			if code != http.StatusConflict || decodeErr(t, body).Error != team.ErrSelfRelayOff {
+				t.Fatalf("begin = %d %s, want 409 %s", code, body, team.ErrSelfRelayOff)
+			}
+			if n := f.opCount(); n != c.ops {
+				t.Fatalf("%d ops, want %d", n, c.ops)
+			}
+			if n := rows(); n != before {
+				t.Fatalf("approval rows %d -> %d", before, n)
+			}
+		})
 	}
 }
