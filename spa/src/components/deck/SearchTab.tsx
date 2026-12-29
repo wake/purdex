@@ -85,21 +85,24 @@ function Results({ paneKey, binding, hostId, sessionId, narrow, q }: SidebarCont
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const open = async (r: SearchHit) => {
     setGone(null)
-    // Read now: the root is gone if the tab is left while the jump is out.
-    const chat = root.current?.closest('[data-testid="session-view-chat"]') != null
     const result = await useConversationStore.getState().jumpTo(hostId, sessionId, r.item_id)
     if (result === 'item_not_found' || result === 'item_not_shown') setGone(r.item_id)
     if (result !== 'ok') return
     const key = findKey(paneKey, sessionId)
+    const ids = r.kind === 'agent' ? [agentUnitId(r.item_id)] : [userUnitId(r.item_id), outputUnitId(r.item_id)]
+    // The tab that asked and its word may both be gone by now (another tab, the bar closed, more typing).
+    const current = mounted.current && searchable(readFind(key).query) === q
+    // `jumpTo` may already have moved the window to the item's part, so the click's scroll still has to happen.
+    if (!current) { requestJump(key, { unitId: ids[0], turnIndex: r.turn_index }); return }
+    const chat = root.current?.closest('[data-testid="session-view-chat"]') != null
     const entry = useConversationStore.getState().byKey[conv]
     const turns = entry?.doc.turns ?? []
     const units = chat ? chatUnits(turns) : deckUnits(turns, EAGER_TURNS, entry?.subagents)
-    const ids = r.kind === 'agent' ? [agentUnitId(r.item_id)] : [userUnitId(r.item_id), outputUnitId(r.item_id)]
     const unit = units.find((u) => ids.includes(u.id))
-    if (unit && searchPattern(readFind(key).query)?.test(unit.text)) seekFind(key, { unitId: unit.id, ordinal: 0, unitPos: -1 })
+    if (unit && searchPattern(q)!.test(unit.text)) seekFind(key, { unitId: unit.id, ordinal: 0, unitPos: -1 })
     else requestJump(key, { unitId: unit?.id ?? ids[0], turnIndex: r.turn_index })
     // Only while the tab that asked is still the open one: the reader may have opened another, or this one again, while the jump was out.
-    if (narrow && mounted.current && readSidebar(paneKey, binding).tab === 'search') collapseSidebar(paneKey, binding)
+    if (narrow && readSidebar(paneKey, binding).tab === 'search') collapseSidebar(paneKey, binding)
   }
 
   const who = (r: SearchHit): ReactNode => {

@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { SessionSidebar } from './SessionSidebar'
 import { emptyDoc } from '../../lib/conversations/model'
 import { ConversationApiError, type SearchHit, type SearchPage } from '../../lib/conversations/api'
-import { clearAllFinds, findKey, patchFind, readFind, requestFind } from '../../lib/conversations/find-memory'
+import { clearAllFinds, closeFind, findKey, patchFind, readFind, requestFind } from '../../lib/conversations/find-memory'
 import { agentUnitId, userUnitId } from '../../lib/conversations/find-units'
 import { forgetJumpsOfPane, readJump } from '../../lib/conversations/jump-memory'
 import { forgetSidebar, openSidebarTab, readSidebar } from '../../lib/conversations/sidebar-memory'
@@ -287,6 +287,35 @@ describe('SearchTab: a click', () => {
     act(() => openSidebarTab(P, B, 'prompts'))
     await act(async () => { done('ok') })
     expect(readSidebar(P, B).tab).toBe('prompts')
+    expect(readFind(KEY).seek).toBe(0)
+  })
+
+  it('the word changed while the jump was out: the bar stays, the jump is still asked, nothing collapses', async () => {
+    let done!: (r: string) => void
+    jumpTo.mockReturnValue(new Promise((r) => { done = r }))
+    await search([hit('u9')], 600)
+    await click()
+    await type('here')
+    await act(async () => { done('ok') })
+    expect(readFind(KEY)).toMatchObject({ seek: 0, sel: null })
+    expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('u9'), turnIndex: 9 })
+    expect(readSidebar(P, B).tab).toBe('search')
+  })
+
+  it.each([
+    ['the bar is closed', () => closeFind(KEY)],
+    ['the tab is left', () => openSidebarTab(P, B, 'prompts')],
+  ])('%s while the jump is out: no seek, the jump is still asked', async (_n, leave) => {
+    let done!: (r: string) => void
+    jumpTo.mockReturnValue(new Promise((r) => { done = r }))
+    await search([hit('u9')])
+    await click()
+    act(leave)
+    await tick()
+    expect(rows()).toHaveLength(0)
+    await act(async () => { done('ok') })
+    expect(readFind(KEY).seek).toBe(0)
+    expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('u9'), turnIndex: 9 })
   })
 
   it('a narrow pane is not collapsed by the jump of an instance that is gone', async () => {
@@ -298,5 +327,7 @@ describe('SearchTab: a click', () => {
     await mount(600)
     await act(async () => { done('ok') })
     expect(readSidebar(P, B).tab).toBe('search')
+    expect(readFind(KEY).seek).toBe(0)
+    expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('u9') })
   })
 })
