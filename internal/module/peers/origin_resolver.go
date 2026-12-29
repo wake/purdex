@@ -273,8 +273,8 @@ func (r *OriginResolver) titles() map[string]string {
 
 // Presence is what the registry and the process table say about a team's
 // lead, for a decision that cannot be undone (lead-team spec §7.1: a team
-// ends when its lead's conversation ends). Unlike LiveSession's bool it
-// keeps "could not tell" apart from "gone".
+// ends when its lead's conversation ends). It keeps "could not
+// tell" apart from "gone".
 type Presence int
 
 const (
@@ -390,29 +390,7 @@ func (r *OriginResolver) startTime(pid int) (time.Time, bool) {
 	return t, err == nil && !t.IsZero()
 }
 
-// LiveSession reports whether a live, non-proxy registry entry has this
-// CC session id. A registry read error answers true: "unknown" must never
-// abandon an open request (PD5), only a registry that was read and does
-// not list the session does.
-func (r *OriginResolver) LiveSession(sessionID string) bool {
-	if sessionID == "" {
-		return false
-	}
-	entries, _, err := ipeers.ReadRegistry(r.m.registryDir, r.m.liveness)
-	if err != nil {
-		r.m.logf("peers: origin resolver: read registry: %v", err)
-		return true
-	}
-	proxies := r.m.proxyPIDs()
-	for _, e := range entries {
-		if e.SessionID == sessionID && !e.IsProxy && !proxies[e.PID] {
-			return true
-		}
-	}
-	return false
-}
-
-// SessionPresence is LiveSession's three-state form, for a caller that knows only the session id (#1857). Live: a live,
+// SessionPresence is a session's presence, for a caller that knows only the session id (#1857). Live: a live,
 // non-proxy registry entry has it. Gone: the registry was read, no entry has it, and no live pid has a file that could not be
 // verified (such a file might be this very session). Unknown: the registry could not be read, or such a file exists. A caller
 // whose act cannot be undone, or that the user sees, acts on Gone only.

@@ -121,7 +121,7 @@ func (f *fixture) wantNothingWrittenOrSent(what string) {
 }
 
 func TestMemberAuto_AskIsAFixedRefusal(t *testing.T) {
-	f := gateFixture(t, true, true, 0) // unattended on, member_auto on (fakeAllOn)
+	f := gateFixture(t, true, 0) // unattended on, member_auto on (fakeAllOn)
 	for _, tc := range []struct {
 		name, sid string
 		want      int

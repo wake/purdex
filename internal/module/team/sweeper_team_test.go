@@ -248,8 +248,7 @@ func TestTick_TeamsSurviveARestartUntilTheBootGraceEnds(t *testing.T) {
 
 // Only a lead confirmed gone ends its team (P4-2 review): one the registry
 // cannot place — its pid alive but its own file truncated, or the registry
-// missing or empty (TestOriginResolver_LeadPresence), which LiveSession
-// reads as not live — keeps the team until it is confirmed.
+// missing or empty (TestOriginResolver_LeadPresence) — keeps the team until it is confirmed.
 func TestTick_ALeadTheRegistryCannotPlaceKeepsItsTeam(t *testing.T) {
 	f := newFixture(t)
 	seedTeam(t, f.m.store, uid(1), "sid-1", f.clock.Load())

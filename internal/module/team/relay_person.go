@@ -26,6 +26,9 @@ func (m *Module) beginPerson(w http.ResponseWriter, op team.RelayOp, row team.Ap
 		return
 	case errors.Is(err, ErrRelayOpOpen) && m.writeRelayOpen(w, op.SessionID):
 		return
+	case errors.Is(err, ErrReuseStale): // the half went stale after reusableHalf passed: the same answer, so the mod begins without it
+		m.writeErr(w, http.StatusConflict, team.ErrReuseInvalid, "reuse_op is not this session's fresh half, or its file is gone", nil)
+		return
 	case err != nil:
 		m.logf("[team] relay begin %s: %v", op.SessionID, err)
 		m.writeErr(w, http.StatusInternalServerError, errStorage, "team.db failed; see the daemon log", nil)
