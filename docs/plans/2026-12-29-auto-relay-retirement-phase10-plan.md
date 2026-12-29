@@ -21,7 +21,7 @@ layla 在 12-29 看過切張與 D 項，全部同意；D3、D7、D8 附帶的條
 | # | 決定 | 理由 |
 |---|---|---|
 | D1 | **拆三張**：10-1 兩個子指令與路由；10-2 A6 的狀態；10-3 舊旗標與欄位。三張依序做 | 三張都動 `cmd/pdx/relay.go`、`internal/team/wire_relay.go`，平行會衝突。合成兩張會超過 20 檔 |
-| D2 | **hello 的 `self_relay` 欄位留著，固定輸出 `"off"`**；沒有 person token 的 `begin` 只剩兩種 409：非手動的 member 是 `member_relay_is_leads`，其餘是 `self_relay_off` | spec §4.1 寫明這兩個回應「一直」保留。釘死後正式環境本來就只會得到這兩種 |
+| D2 | **hello 的 `self_relay` 欄位留著，固定輸出 `"off"`**；沒有 person token 的 `begin`，因為「不准自己接力」而拒絕的只剩兩種 409：非手動的 member 是 `member_relay_is_leads`，其餘是 `self_relay_off`。正在被移除的手動 member 在判斷 token 之前就回 409 `relay_unsupported`，這條不變 | spec §4.1 寫明這些回應「一直」保留（那一列原本只寫 `self_relay_off`，同一個 PR 補齊另外兩種）。釘死後正式環境本來就只會得到這兩種 |
 | D3 | **team 模組不再讀 `self_solo`、`self_lead`**，`selfRelayState` 整個刪，三個呼叫端（hello、`begin`、`compaction.go:46`）改用既有的 `relayRole` | 值已固定是 false，讀它只剩一個作用：設定列壞掉時讓三條路失敗。`relayRole` 讀不到時照舊回 500 |
 | D4 | `compaction.go:91-92` 的 `state == "on"` 分支隨 D3 刪掉；常數 `CompactionReasonSelfRelay`、`pdx compact` 的「接力」文字、SPA 的 `reason` 與語系 key **留給第 11 期** | 分支的輸入沒了，留著編譯不過。常數牽涉 CLI 與 SPA，跟 `Managed` 簡化一起做才完整 |
 | D5 | `session_prefs` 表留在既有 DB，不 DROP、不遷移；建表語句（`team/relay_store.go:69-73`）跟讀寫一起刪，新 DB 不會有這張表 | spec §5；第 7 期 D8 對 `relay_quotas` 的同一做法 |
@@ -62,8 +62,8 @@ layla 在 12-29 看過切張與 D 項，全部同意；D3、D7、D8 附帶的條
 
 測試檔：
 
-- 刪：`cmd/pdx/relay_ask_cmd_test.go`（整檔，含只測 `RelayAskUntil` 的那一條）；`team/member_auto_test.go` 的 `postAsk`、`wantNothingWrittenOrSent` 與兩條 ask 測試；`team/relay_ask_remote_test.go` 的 `remoteAskFixture`（唯一的呼叫端跟著刪了）；`team/relay_role_test.go` 的 `self` helper 與 `TestRelaySelf_OnOffInAMemberIsRefusedStatusSaysMember`。
-- 改：`cmd/pdx/relay_test.go`、`cmd/pdx/device_scope_test.go:73`、`internal/team/wire_relay_contract_test.go`、`team/relay_handler_test.go`、`team/release_handler_test.go`、`team/unattended_test.go`，只拿掉 `self` 的步驟與「暫停」的案例。
+- 刪：`cmd/pdx/relay_ask_cmd_test.go`（整檔，含只測 `RelayAskUntil` 的那一條）；`team/member_auto_test.go` 的 `postAsk`、`wantNothingWrittenOrSent` 與兩條 ask 測試；`team/relay_ask_remote_test.go` 的 `remoteAskFixture`（唯一的呼叫端跟著刪了）；`team/relay_role_test.go` 的 `self` helper 與 `TestRelaySelf_OnOffInAMemberIsRefusedStatusSaysMember`。同檔還有兩處呼叫 `f.self`，要一起拿掉才編譯得過：`TestRelayHello_LeadReadsTheLeadSwitch` 最後的 `off` 步驟（`:133`）、`TestRelayRole_StoreErrorIs500` 的 `self` 迴圈（`:228-231`）；後者的 hello 與 `begin` 兩個 500 斷言要留。
+- 改：`cmd/pdx/relay_test.go`、`cmd/pdx/device_scope_test.go:73`、`internal/team/wire_relay_contract_test.go`、`team/relay_handler_test.go`、`team/release_handler_test.go`、`team/unattended_test.go`，只拿掉 `self` 的步驟與「暫停」的案例。含 `cmd/pdx/relay_test.go:99-100` 假 daemon 的 `RelaySelfResponse`、`wire_relay_contract_test.go:126-127` 的兩列。
 - 新增（先紅後綠）：`cmd/pdx/relay_test.go` 的 usage 表加 `{"ask", …}`、`{"self", "off", "--session", "s"}`，要求結束碼 2、沒有送出任何請求。它同時守住「`ask`、`self` 不會被當成 `pdx relay <ref>` 的對象」。
 
 孤兒檢查：mod 的正式碼沒有任何地方呼叫 `relay ask`、`relay self` 或 `--deny`，只剩測試斷言它們不出現。指令與結果：
@@ -80,7 +80,7 @@ git grep -nE "'relay', *'(ask|self)'|relay (ask|self)|--deny" origin/main -- cmd
 正式檔：
 
 - `team/relay_handler.go`：刪 `selfRelayState`；hello 改讀 `relayRole`，`SelfRelay` 固定 `"off"`。
-- `team/relay_begin.go:56-91`：改讀 `relayRole`。順序不變：手動的 member 先過 `manualMemberAllowed`；有 person token 就往下走；非手動的 member 回 `member_relay_is_leads`；其餘回 `self_relay_off`。`:128` 在 `createMu` 內的第二次角色檢查不動。
+- `team/relay_begin.go:56-91`：改讀 `relayRole`；手動 member 那一支裡的第二次 `RelaySwitches()`（`:68-77`）一起刪。順序不變：手動的 member 先過 `manualMemberAllowed`；有 person token 就往下走；非手動的 member 回 `member_relay_is_leads`；其餘回 `self_relay_off`。`:128` 在 `createMu` 內的第二次角色檢查不動。
 - `team/compaction.go:46,91-92`：D3、D4。`member_auto` 那一支不動。
 - `team/relay_store_prefs.go`：整檔刪。`team/relay_store.go:69-73`：建表語句。
 - `internal/team/wire_relay.go`：`ErrSelfRelayPaused`；`SelfRelay` 欄位的註解改成「一直是 off」。
@@ -91,7 +91,12 @@ git grep -nE "'relay', *'(ask|self)'|relay (ask|self)|--deny" origin/main -- cmd
 - 開關開著時 hello 回 `on` 的斷言改成 `off`；`release_handler_test.go` 的四格矩陣縮成一格。
 - 刪：測暫停儲存、暫停時壓縮、member 暫停被忽略、lead 讀 `self_lead` 的那幾條，以及 `TestCompactionView_SelfRelayOnIsNotManaged`。
 - `TestModReader_CompactionErrorLeavesItNilAndTheRestIntact` 用「開關讀不到」當錯誤來源，lead 不再讀開關，所以刪掉。同樣的結果由隔壁兩條守著：主機的壓縮設定列讀不到、member 的開關讀不到。
-- 新增（先紅後綠，D3）：`TestRetiredHostConfig_ABrokenRelayRowStopsNothing`，放在 `relay_retired_hostconfig_test.go`，**接真的 hostconfig**，不用假讀取器。做法：開關、prompt、壓縮三個讀取器都換成同一個真的 hostconfig；用 SQL 直接把 `{"member_auto":"no"}` 寫進它的 `host_config.db`（`PUT` 會擋掉壞的值）；先斷言 `RelaySwitches()` 真的回錯誤，再斷言手動 `/relay` 回 201、hello 回 200 `off`、lead 的壓縮設定經 `ModTeamRead` 讀得到；最後斷言 member 的那一份照舊不給。
+- 新增（先紅後綠，D3）：`TestRetiredHostConfig_ABrokenRelayRowStopsNothing`，放在 `relay_retired_hostconfig_test.go`，**接真的 hostconfig**，不用假讀取器。做法：開關、prompt、壓縮三個讀取器都換成同一個真的 hostconfig；用 SQL 直接把 `{"member_auto":"no"}` 寫進它的 `host_config.db`（`PUT` 會擋掉壞的值）；先斷言 `RelaySwitches()` 真的回錯誤，再逐項斷言：
+  - 帶 token 的手動 `/relay` 回 201，一般對話與 member 各一次。
+  - 沒有 token 的 `begin`：一般對話、手動的 member 是 409 `self_relay_off`，非手動的 member 是 409 `member_relay_is_leads`，都不是 500。
+  - hello 回 200 `off`。
+  - lead 的壓縮設定經 `ModTeamRead` 讀得到；一般對話的 App `GET` 回 200。
+  - 照舊的部分：member 經 `ModTeamRead` 不給；member 的 App `GET` 回 200、`managed` 是 true。
 - **`begin` 的拒絕順序**，四個分支各有一條測試釘住「是這個分支，不是下一個」。四條都已存在，不必新增；10-2 只拿掉它們對開關的迴圈，斷言不動：
 
 | 分支 | 期望 | 測試 |
@@ -120,10 +125,14 @@ git grep -nE "'relay', *'(ask|self)'|relay (ask|self)|--deny" origin/main -- cmd
 
 測試檔：`cmd/pdx/relay_test.go`、`internal/team/wire_relay_contract_test.go`、`team/` 的 `compacted_test.go`、`pause_retired_test.go`、`relay_retired_hostconfig_test.go`、`member_auto_test.go`。
 
-- `TestRetiredHostConfig_AnOlderModsIdleBeginIsRefused` 改成直接送原始 JSON，帶著 `reason`、`idle_minutes`、`half`、`reask_id`，照舊要 409 `self_relay_off`。這條守住「請求帶著不認得的欄位不會變成 400」。`TestPauseRetired_AReaskIdIsIgnored` 由它取代。
+- `TestRetiredHostConfig_AnOlderModsIdleBeginIsRefused` 改成直接送原始 JSON，帶著 `reason`、`idle_minutes`、`half`、`reask_id`，照舊要 409 `self_relay_off`。這條守住「請求帶著不認得的欄位不會變成 400」。`TestPauseRetired_AReaskIdIsIgnored` 的後半（沒有 token）由它取代；**前半要留**，改成原始 JSON 送 `reask_id` 加有效的 person token，斷言不動（201、核准內容沒有重問標記、舊 token 那一列沒被用掉）。
 - `TestRelayCmd_BeginHalfAndReuseReachTheWire` 只拿掉 `--half`，`--reuse` 的部分要留。
 - `TestRelayCmd_WaitReturnUnanswered` 改成：帶著旗標也一路等到 `approved`，結束碼 0（D8）。
 - 新增（先紅後綠）：usage 表逐一加上這七個旗標，要求結束碼 2、沒有送出請求。
+- 新增 `TestRelayCmd_AnOlderModsManualRelayArgvIsAccepted`：把 `431709a10` 的 mod 在手動 `/relay` 與 lead 命令這兩條路會送的參數原樣列成表，逐一送進 CLI，都不能是結束碼 2。內容是 `begin --self … --manual --person`（有、沒有 `--reuse`）、`wait <id> --return-unanswered`、`seen`、`claim`、`lock`、`unlock`、`report`、`fresh --stale`、`compacted --trigger auto|manual|idle`。daemon 那一側由 `TestPersonRelay_*` 守著，不另外做整條路的混版測試。
+- `compacted --trigger idle` 的正向測試已經有獨立的一條（`cmd/pdx/relay_test.go:623`），不可跟著 `--intercepted` 的兩條刪掉。
+
+**合併前的檢查（10-3）**：兩台主機的對話行程都要在 810 部署之後才啟動。≤ 809 的 mod 若還留著先前快取的 `idle_intercept`，hello 會一直帶 `--idle-intercept`，得到結束碼 2 就清不掉快取，而且會繼續攔下 member 的閒置壓縮。指令：`ps -axo pid,lstart,command | grep -E '[/ ]claude( |$)' | grep -v chrome-native-host`。有更早的就先請 lead 處理那個對話，不合併。
 
 `mod_hello.idle_intercept` 欄位與它的遷移（`team/store.go:340`）照 spec §5 留著。
 
@@ -142,8 +151,8 @@ git grep -nE "'relay', *'(ask|self)'|relay (ask|self)|--deny" origin/main -- cmd
 | ≤ 809 的 mod 還活著 | 它在 context 到 70% 時會跑 `pdx relay ask`。10-1 之後得到結束碼 2，它不會記成「問過了」，所以之後每個回合結束都多跑一次 `pdx`，不寫資料、不擋對話。spec §4.1 要求「再留一版才拿掉」：ask 的固定回應在 810 出版，到 822 已隔多版。810 與 822 都改了 mod、部署都要跑 `pdx setup`，而 `pdx setup` 會重載每個對話的 mod |
 | 同一種舊 mod 的 `/relay off｜on｜status` | 顯示指令失敗。開關本來就沒有作用 |
 | ≤ 809 的 mod 跑手動 `/relay` | 照舊。begin 帶的是留著的旗標；接著的 `wait --return-unanswered` 也照收（D8） |
-| ≤ 809 的 mod 帶其他被刪的旗標 | 走不到。`--idle-intercept`、`--intercepted` 要 hello 先回 `idle_intercept`；`--reason idle`、`--half` 要 hello 先給閒置分鐘數；`--reask` 要 daemon 先送重問。這三樣 daemon 都已經不送 |
-| CLI 與 daemon 版本不同 | 同一台主機上是同一個執行檔，只有重啟那幾秒會不同。請求帶著不認得的欄位時 daemon 會忽略（`team/handler.go:34` 的 `decodeBody` 沒有開嚴格模式） |
+| ≤ 809 的 mod 帶其他被刪的旗標 | 要先收過 daemon 的值才會帶：`--idle-intercept`、`--intercepted` 要 hello 給過 `idle_intercept`；`--reason idle`、`--half` 要給過閒置分鐘數；`--reask` 要收過重問。daemon 都已經不送，但 mod 會把收過的值留在記憶體裡，所以還要確認沒有那麼舊的行程活著（10-3 合併前的檢查）。12-29 兩台都沒有 |
+| CLI 與 daemon 版本不同 | 同一台主機上是同一個執行檔，只有重啟那幾秒會不同。舊 CLI 的 `--intercepted` 在那幾秒送到新 daemon，會被當成真的壓縮而丟掉舊交接檔；前提同樣是舊 mod 還活著，由 10-3 合併前的檢查擋住。請求帶著不認得的欄位時 daemon 會忽略（`team/handler.go:34` 的 `decodeBody` 沒有開嚴格模式） |
 | iOS（`76b8d6b`） | 沒有呼叫 `relay/self`、`relay/ask`；`unansweredAt` 是可選的。12-29 在 air26 唯讀 grep |
 | SPA | 正式碼不讀 `relay_ask_until`、`unanswered_at` |
 | 跨主機 | 沒有種類變動。`relay_ask` 事實在第 4 期已經不收、不公告 |
@@ -157,7 +166,7 @@ git grep -nE "'relay', *'(ask|self)'|relay (ask|self)|--deny" origin/main -- cmd
 | `session_prefs` 裡 `self_relay_paused = 1` 的列 | 0 | 0 |
 | 最近一次 hello 的協定版本 | 9 | 9 |
 
-協定版本 9 在第 3 期前後沒有變，所以它證明不了對話用的是哪一份 mod。旁證是行程的啟動時間：同一時間用 `ps` 看到的 `claude` 行程，mlab 14 個全在 12-28 22:44 之後啟動；air26 兩個，其中一個是 12-26 20:14 啟動的，早於 810，靠之後的 `pdx setup` 重載。
+協定版本 9 在第 3 期前後沒有變，所以它證明不了對話用的是哪一份 mod。所以改看行程的啟動時間，mod 是行程啟動時載入的。12-29 用 `ps` 看到的對話行程，mlab 14 個全在 12-28 22:44 之後啟動，air26 一個在 12-29 01:09 啟動，都晚於 810（12-27 15:18 出版，部署在其後）。air26 另有一個 12-26 20:14 的 `claude --chrome-native-host`，它是瀏覽器擴充的橋接，不是對話。這份 plan 的前一版把它誤算成對話。
 
 兩台主機已安裝的 mod（`~/.config/pdx/cc-plugin/purdex`，12-29 08:14～08:15 安裝）：`register.js`、`member.js` 的 SHA-1 兩台都和 repo 相同（`d37992c2…`、`ad922d1c…`）。用 §2 10-1 的同一個樣式搜 `*.js` 與 `*.md`，兩台都只有 `register.js:59` 的註解。
 
@@ -170,11 +179,16 @@ git grep -nE "'relay', *'(ask|self)'|relay (ask|self)|--deny" origin/main -- cmd
 | `relay_asks` 的表與關閉 | `team/relay_ask_store.go:9-60`；開機步驟 `team/boot.go:19,100-111`；`askMu` 在 `team/module.go:171-172` |
 | 接力時把開著的申請標成 `accepted` | `team/commands_relay_store.go:84`、`team/relay_member_store.go:78` |
 | 申請的狀態常數與 `RelayAskHoldS` | `internal/team/wire_relay_member.go:92,104-114` |
-| `FactRelayAsk` 與丟棄規則 | `internal/team/wire_fact.go:16`、`team/facts_outbox.go:85`、`team/relay_moved.go:107-114` |
-| `resumed` 的拒絕 | `team/relay_report.go:60,171-173`、`cmd/pdx/relay.go:641`、`internal/team/wire_relay.go:56` |
-| `wait --return-unanswered`（D8） | `cmd/pdx/relay.go` 的 `runRelayWait` |
+| `FactRelayAsk` 與丟棄規則 | `internal/team/wire_fact.go:16`、`team/facts_outbox.go:85`、`team/relay_moved.go:107-114`；`TeamFact` 只給它用的四個欄位 `internal/team/wire_fact.go:50-54` |
+| `resumed` 的拒絕。**有前提**：沒有 ≤ 809 的 mod 活著才能拿掉，否則 `cancelled --error resumed` 會被當成一般理由收下 | `team/relay_report.go:60,171-173`、`cmd/pdx/relay.go:641`、`internal/team/wire_relay.go:56` |
+| `wait --return-unanswered`（D8）。**有前提**：同上，否則會重現 D8 說的卡 15 分鐘 | `cmd/pdx/relay.go` 的 `runRelayWait` |
 | `Managed` 與「接力」文字（D4） | `team/compaction.go:62-93`、`team/relay_handler.go:52-78`（`memberAutoOn`）、`internal/team/wire_compaction.go:13-14`、`cmd/pdx/compact_cmd.go:115-118,149`、`spa/src/lib/team/compaction-api.ts:6`、`spa/src/components/team/CompactionLine.tsx:63`、兩份語系檔的 `compaction.unmanaged.*`（`:1870-1871`） |
 | mod 的過期註解 | `cmd/pdx/plugin/purdex/hooks/register.js:59` |
+
+兩個順序上的限制，第 11 期的 plan 要寫進驗收：
+
+- **`FactRelayAsk` 的丟棄規則不能先拿掉。** 從舊備份還原的 DB 可能還排著一筆 `relay_ask`；沒有丟棄規則，它會卡在佇列最前面，後面的 `ended` 送不出去。`TestRemoteAskPump_ALeftoverRelayAskIsDroppedAndEndedStillGoes` 守著這件事。要拿掉，就得先決定舊佇列怎麼清。
+- **`relay_asks` 不再建表時，`retireAutoRelay` 只刪關閉申請那一半**，取消舊 `self_relay`／`member_relay` 卡的那一半（`team/boot.go:114-130`）要留。直接讀寫這張表的測試要一起改：`boot_retired_test.go`、`relay_ask_accept_test.go`、`pause_retired_test.go`、`commands_relay_test.go`。
 
 前幾期留給第 11 期的另見：第 7 期 plan 的 D5、D7、D9，第 8、9 期 plan 的 D4、D5。
 
@@ -183,6 +197,22 @@ git grep -nE "'relay', *'(ask|self)'|relay (ask|self)|--deny" origin/main -- cmd
 每張 PR 合併就更新一次。
 
 - 12-29：切張與 D 項 lead 已同意；三點裁定（D3、D7、D8）與兩項補充（10-1 孤兒檢查、10-2 拒絕順序）都已寫進本文（`35203d933`）。
-- 12-29：plan 已送 codex 審一輪，`task-my826ucy-y8911z`（`gpt-6.2-sol`，審 `35203d933`）。結果存到 `~/.local/share/purdex-lead/auto-relay-retirement/p10-files/plan-review.out`；那個檔是空的就用 `codex-companion.mjs result <job>` 重讀。
-- 下一步：結論與處置給 lead 看 → 開 plan 的文件 PR、報 head 等放行 → 才開 10-1。
+- 12-29：codex 審過一輪，`task-my82b4p4-uz8x5b`（`gpt-6.2-sol`，審 `c628eca7f`）；九條的處置在 §8。前一個 job `task-my826ucy-y8911z` 因接力中斷，沒有結論。
+- 下一步：處置給 lead 看 → 開 plan 的文件 PR、報 head 等放行 → 才開 10-1。
 - 10-1、10-2、10-3：未開始。
+
+## 8 codex plan review 的處置
+
+九條，沒有 critical，confidence 都在 0.96 以上。每條都對照過程式碼。codex 另外確認了三張的檔數（18、19、11）、四個拒絕分支的測試都釘住自己那一支、D8 對舊 mod 的手動 `/relay` 足夠。
+
+| # | 嚴重性 | 內容 | 判定 | 處置 |
+|---|---|---|---|---|
+| 1 | important | 10-1 漏寫 `relay_role_test.go` 另外兩處 `f.self`，照做編譯不過 | 成立 | §2 10-1 補上；檔案已在清單內，檔數不變 |
+| 2 | important | spec 第 10 期的順序欄沒寫第 5、6、7b 期是前提 | 成立 | spec §6 補上 |
+| 3 | important | D2 的「只剩兩種 409」漏了 `relay_unsupported`；spec §4.1 只寫 `self_relay_off` | 成立 | D2 改寫，spec §4.1 補齊。行為沒有變 |
+| 4 | important | 設定列壞掉的測試只驗了一部分 | 成立 | §2 10-2 補成逐項清單 |
+| 5 | important | 舊 mod 可能留著快取的 `idle_intercept`，10-3 之後清不掉 | 成立，但現在兩台都沒有這種行程 | §2 10-3 加合併前的檢查；§4、§5 改寫 |
+| 6 | important | 沒有舊 mod 配新 CLI 的測試；第 11 期拿掉旗標沒寫前提 | 部分成立 | 加一條舊參數表的 CLI 測試；§6 寫上前提。不做整條路的混版測試 |
+| 7 | important | 取代 `reask_id` 測試會丟掉成功路徑的驗證 | 成立 | §2 10-3 改成保留前半 |
+| 8 | minor | `--trigger idle` 沒有獨立的 CLI 正向測試 | 不成立，已有 `cmd/pdx/relay_test.go:623` | §2 10-3 註明那條不可刪 |
+| 9 | important | 第 11 期清單漏了依賴與前提 | 成立 | §6 補欄位、兩個前提、兩個順序限制 |

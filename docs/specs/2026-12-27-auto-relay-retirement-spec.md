@@ -97,7 +97,7 @@ daemon 啟動時做一次，冪等，之後每次啟動都是空操作。放在�
 | 舊 mod 的呼叫 | daemon 的回應 | 保留到 |
 |---|---|---|
 | `pdx relay hello` | 自動接力狀態 `off`、沒有攔截旗標（釘死後自動成立）。**閒置分鐘數與門檻第 1 期照舊給**，跟今天兩台主機一樣：舊 mod 的閒置計時器到期後問一次 `begin`，拿到 409 `self_relay_off`。第 5 期刪閒置半接力時才拿掉，那之後舊 mod 會把它當成不支援閒置接力的 daemon，計時器不再啟動 | 一直 |
-| `pdx relay begin`（沒有 person token） | 409 `self_relay_off` | 一直（這也是之後的正式行為） |
+| `pdx relay begin`（沒有 person token） | 409 `self_relay_off`；非手動的 member 是 409 `member_relay_is_leads`，正在被移除的手動 member 是 409 `relay_unsupported` | 一直（這也是之後的正式行為） |
 | `pdx relay ask` | 409 `relay_unsupported`（今天 `member_auto` 關時對 member 的回應；舊 mod 把它記成「問過了」，要再漲 10 個百分點才會再問）。不是 member 的照舊 409 `not_member` | 刪 A2 之後再留一版，然後拿掉子指令與路由 |
 | `pdx relay self`（`/relay off` 等） | 回固定的「off」 | 同上 |
 | `pdx relay compacted` | 照舊收下（壓縮後丟掉過期的交接檔那一小段要留） | 一直 |
@@ -143,7 +143,7 @@ daemon 啟動時做一次，冪等，之後每次啟動都是空操作。放在�
 | 7b | **daemon 刪 A1 的門檻卡**：`begin` 沒有 person token 時開 `self_relay` 卡的那一段與等核准的後續、hello 的門檻數字。排在 6、7 之後，因為暫停與額度的測試都拿這條 `begin` 當入口（35 個測試檔），先刪入口等於先改寫一批馬上要刪的測試 | 7 之後 |
 | 8 | **App 刪核准卡**：`self_relay`／`member_relay`／沒回的分支 | 1 之後 |
 | 9a、9b | **App 刪額度與暫停畫面**；`useUnattendedStore` 只瘦身不刪（它還放了別的能力旗標） | 1 之後 |
-| 10 | **CLI 收尾**：`pdx relay ask`／`self`、沒有用的旗標、`device_scope.go` 剩下的一條（額度那條第 7 期已拿掉）。拆三張，細節見 `docs/plans/2026-12-29-auto-relay-retirement-phase10-plan.md`。A6 的 daemon 側也在這期（`POST` 逐 session 開關的 handler、`session_prefs.self_relay_paused` 的讀寫、hello 的 `self_relay: "paused"`、`begin` 對它回的 409）：它跟 `pdx relay self` 是同一條路，第 6 期不動它 | 3、4 之後一版 |
+| 10 | **CLI 收尾**：`pdx relay ask`／`self`、沒有用的旗標、`device_scope.go` 剩下的一條（額度那條第 7 期已拿掉）。拆三張，細節見 `docs/plans/2026-12-29-auto-relay-retirement-phase10-plan.md`。A6 的 daemon 側也在這期（`POST` 逐 session 開關的 handler、`session_prefs.self_relay_paused` 的讀寫、hello 的 `self_relay: "paused"`、`begin` 對它回的 409）：它跟 `pdx relay self` 是同一條路，第 6 期不動它 | 3、4 之後一版，且在 5、6、7b 之後 |
 | 11 | **設定形狀與文字**：host config 的三個 key 從形狀拿掉（容忍舊列）、`Managed` 的判斷簡化、語系檔掃一次剩下沒人用的 key、專案文件 | 最後 |
 
 語系 key 跟著最後一個用它的畫面，在同一張 PR 刪（兩份語系檔一起）；第 11 期只掃漏掉的。
