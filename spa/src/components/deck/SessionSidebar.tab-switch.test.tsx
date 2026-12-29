@@ -1,4 +1,4 @@
-// Regression (CLAUDE.md tab-hosted checklist): the sidebar's "my messages" tab — open, two batches loaded, scrolled — survives switching
+// Regression (CLAUDE.md tab-hosted checklist): the sidebar's "my messages" and search tabs — open, loaded, scrolled — survive switching
 // to another tab and back. The pane really unmounts (keepAliveCount 0), so this mounts the real TabContent.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -8,6 +8,7 @@ import { registerModule, clearModuleRegistry, type PaneRendererProps } from '../
 import { getPrimaryPane } from '../../lib/pane-tree'
 import { emptyDoc } from '../../lib/conversations/model'
 import { readSidebar } from '../../lib/conversations/sidebar-memory'
+import { clearAllFinds, findKey, patchFind } from '../../lib/conversations/find-memory'
 import type { ConversationItem, Turn } from '../../lib/conversations/types'
 import { useConversationStore, type ConversationEntry } from '../../stores/useConversationStore'
 import { useI18nStore } from '../../stores/useI18nStore'
@@ -19,7 +20,8 @@ import { createTab } from '../../types/tab'
 import type { Tab } from '../../types/tab'
 
 const fetchPrompts = vi.hoisted(() => vi.fn())
-vi.mock('../../lib/conversations/api', async (orig) => ({ ...(await orig<typeof import('../../lib/conversations/api')>()), fetchPrompts }))
+const searchConversation = vi.hoisted(() => vi.fn())
+vi.mock('../../lib/conversations/api', async (orig) => ({ ...(await orig<typeof import('../../lib/conversations/api')>()), fetchPrompts, searchConversation }))
 
 const H = 'h', SID = 's1', PANE_TAB = 't-exec'
 const turn: Turn = { id: 't0', index: 9, started_at: 1, outcome: 'done', items: [{ type: 'user', id: 'u9', at: 1, index: 0, text: 'first batch', source: 'user' } as ConversationItem] }
@@ -41,7 +43,7 @@ beforeEach(() => {
   useUISettingsStore.setState({ keepAliveCount: 0 })
   useShownHostsStore.setState({ ids: [H] })
   useLayoutStore.setState({ sessionSidebarHidden: false })
-  useNexHostStore.setState({ byHost: { [H]: { daemonCapabilities: ['conversations.prompts.v1'] } } } as never)
+  useNexHostStore.setState({ byHost: { [H]: { daemonCapabilities: ['conversations.prompts.v1', 'conversations.search.v1'] } } } as never)
   useConversationStore.setState({ byKey: { [`${H}\0${SID}`]: entry }, loadBefore: vi.fn(async () => {}) })
   fetchPrompts.mockReset().mockImplementation(async (_h: string, _s: string, o: { cursor?: string }) =>
     o.cursor ? { prompts: [row('u1', 1, 'second batch')], cursor: 'c2' } : { prompts: [row('u9', 9, 'first batch')], cursor: 'c1' })
@@ -84,5 +86,27 @@ describe('the my-messages tab across tab switches', { timeout: 30_000 }, () => {
     expect(cursors().slice(2)).toEqual([undefined])
     expect(list()).toBe(before)
     expect(sidebar().scrollTop).toBe(400)
+  })
+})
+
+describe('the search tab across tab switches', { timeout: 30_000 }, () => {
+  it('stays open with its results, asks nothing again and keeps its scroll position', async () => {
+    clearAllFinds()
+    searchConversation.mockReset().mockResolvedValue({ results: [{ item_id: 'u9', turn_index: 9, item_index: 0, at: 1, kind: 'user', source: 'user', snippet: 'first batch' }] })
+    const { rerender } = render(<TabContent activeTab={execTab} allTabs={all} />)
+    fireEvent.click(screen.getByRole('button', { name: useI18nStore.getState().t('room.search.placeholder') }))
+    await flush()
+    act(() => patchFind(findKey(getPrimaryPane(execTab.layout).id, SID), { query: 'first' }))
+    await vi.waitFor(() => expect(screen.getAllByTestId('search-row')).toHaveLength(1))
+    await scrollTo(40)
+
+    rerender(<TabContent activeTab={dashTab} allTabs={all} />)
+    expect(screen.queryByTestId('session-sidebar-content')).toBeNull() // really unmounted
+    rerender(<TabContent activeTab={execTab} allTabs={all} />)
+    await act(() => new Promise<void>((r) => setTimeout(r, 300))) // past the typing pause
+
+    expect(screen.getAllByTestId('search-row')).toHaveLength(1)
+    expect(searchConversation).toHaveBeenCalledTimes(1)
+    expect(sidebar().scrollTop).toBe(40)
   })
 })

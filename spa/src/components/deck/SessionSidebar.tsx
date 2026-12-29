@@ -8,8 +8,9 @@ import { useI18nStore } from '../../stores/useI18nStore'
 import { useLayoutStore } from '../../stores/useLayoutStore'
 import { closePanel, usePanel } from '../../lib/conversations/panel-memory'
 import {
-  openSidebarTab, readSidebar, rebindSidebar, setSidebarScroll, toggleSidebarTab, collapseSidebar, useSidebar, type SidebarTab,
+  openSidebarTab, readSidebar, rebindSidebar, restoreSidebarTab, setSidebarScroll, toggleSidebarTab, collapseSidebar, useSidebar, type SidebarTab,
 } from '../../lib/conversations/sidebar-memory'
+import { findKey, requestFind, useFindState } from '../../lib/conversations/find-memory'
 import { SIDEBAR_CONTENT, useSidebarTabIds } from '../../lib/conversations/sidebar-tabs'
 import { CHAT_MIN_W } from './split-layout'
 import { useWidth } from './use-width'
@@ -49,7 +50,30 @@ export function SessionSidebar({ paneKey, binding, hostId, sessionId, children, 
     if (open && tab && scroller.current) scroller.current.scrollTop = readSidebar(paneKey, binding).scroll[tab] ?? 0
   }, [open, tab, paneKey, binding])
 
+  // The search tab goes with the ⌘F bar (spec §4.4): the bar opening opens it (not in a pane too narrow for both, nor hidden), the bar
+  // closing goes back to what was open before. Only a change counts, not a bar found open on mount.
+  const findMemory = findKey(paneKey, sessionId)
+  const findOpen = useFindState(findMemory).open
+  const wasFind = useRef({ key: findMemory, open: findOpen })
+  useLayoutEffect(() => {
+    const was = wasFind.current
+    wasFind.current = { key: findMemory, open: findOpen }
+    if (was.key !== findMemory || was.open === findOpen) return
+    const cur = readSidebar(paneKey, binding).tab
+    if (!findOpen) { if (cur === 'search') restoreSidebarTab(paneKey, binding) }
+    // Already on search: opened by its icon, which remembered what was there before.
+    else if (cur !== 'search' && !hidden && !narrow && tabs.includes('search')) openSidebarTab(paneKey, binding, 'search', { remember: true })
+  }, [findMemory, findOpen, paneKey, binding, hidden, narrow, tabs])
+
   const click = (id: SidebarTab) => {
+    const cur = readSidebar(paneKey, binding).tab
+    // Opening the search: the tab, and the bar that holds its word (with the focus).
+    if (id === 'search' && (panelOpen || cur !== id)) {
+      if (panelOpen) closePanel(paneKey)
+      if (cur !== id) openSidebarTab(paneKey, binding, id, { remember: true })
+      requestFind(findMemory)
+      return
+    }
     // The existing panel and the content area never share the pane: opening a tab shuts the panel first.
     if (panelOpen) { closePanel(paneKey); openSidebarTab(paneKey, binding, id) } else toggleSidebarTab(paneKey, binding, id)
   }

@@ -1,7 +1,7 @@
 // spa/src/lib/conversations/api.ts — the conversation REST calls (U1 spec §8.2; U3 plan D4). Pinned to the pane's host:
 // a host this device does not have is a rejection, never a request to another daemon (`pinnedHostFetch`).
 import { pinnedHostFetch } from '../host-api'
-import type { ConversationItem, DistributiveOmit, Increment, Snapshot } from './types'
+import type { ConversationItem, DistributiveOmit, Increment, Snapshot, UserItem, UserSource } from './types'
 
 /** An error answer of the conversation API: the HTTP status and the daemon's `{error}` code ('' when there is none). */
 export class ConversationApiError extends Error {
@@ -98,4 +98,29 @@ export function fetchPrompts(hostId: string, sessionId: string, opts: { cursor?:
   if (opts.limit !== undefined) q.set('limit', String(opts.limit))
   const qs = q.toString()
   return pinnedHostFetch(hostId, `${base(sessionId)}/prompts${qs ? `?${qs}` : ''}`, { signal: opts.signal }).then((r) => readJson<PromptsPage>(r))
+}
+
+export interface SearchHit {
+  item_id: string
+  turn_index: number
+  item_index: number
+  at: number
+  kind: 'user' | 'agent'
+  /** A user message only (as convmodel names them). */
+  source?: UserSource
+  from?: UserItem['from']
+  snippet: string
+}
+/** No `cursor`: the search is done. No results WITH a cursor: the daemon's time for this batch ran out, ask on. */
+export interface SearchPage {
+  results: SearchHit[]
+  cursor?: string
+}
+
+/** The query goes in the body, so it reaches no access log or proxy record. */
+export function searchConversation(hostId: string, sessionId: string, opts: { q: string; cursor?: string; limit?: number; signal?: AbortSignal }): Promise<SearchPage> {
+  const { signal, ...body } = opts
+  return pinnedHostFetch(hostId, `${base(sessionId)}/search`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
+  }).then((r) => readJson<SearchPage>(r))
 }

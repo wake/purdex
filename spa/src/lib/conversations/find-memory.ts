@@ -15,9 +15,11 @@ export interface FindState {
   win: UnitAnchor
   /** Bumped by every ⌘F: the bar takes the focus (and selects its text) again. */
   focus: number
+  /** Bumped by `seekFind`: the bar scrolls to `sel`, as after its own next / previous. */
+  seek: number
 }
 
-const CLOSED: FindState = { open: false, query: '', sel: null, win: ANCHOR_START, focus: 0 }
+const CLOSED: FindState = { open: false, query: '', sel: null, win: ANCHOR_START, focus: 0, seek: 0 }
 
 const states = new Map<string, FindState>()
 const listeners = new Map<string, Set<() => void>>()
@@ -41,6 +43,12 @@ export function patchFind(key: string, patch: Partial<FindState>): void {
 export function requestFind(key: string): void {
   const cur = readFind(key)
   write(key, { ...cur, open: true, focus: cur.focus + 1 })
+}
+
+/** Makes `sel` the current match (the window of kept matches centred on it) and asks the bar to scroll there. */
+export function seekFind(key: string, sel: MatchIdentity): void {
+  const cur = readFind(key)
+  write(key, { ...cur, sel, win: sel, seek: cur.seek + 1 })
 }
 
 /** Esc / the close button: the bar goes, and so does the search (a new ⌘F starts empty, as a browser's does). */

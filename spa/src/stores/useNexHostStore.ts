@@ -70,6 +70,11 @@ export function selectPromptsV1(hostId: string): (s: Pick<NexHostState, 'byHost'
   return (s) => s.byHost[hostId]?.daemonCapabilities?.includes('conversations.prompts.v1') === true
 }
 
+/** The daemon lists `conversations.search.v1`: `POST /api/conversations/{provider}/{session_id}/search` is served. */
+export function selectSearchV1(hostId: string): (s: Pick<NexHostState, 'byHost'>) => boolean {
+  return (s) => s.byHost[hostId]?.daemonCapabilities?.includes('conversations.search.v1') === true
+}
+
 /** The daemon lists `git.file.v1`: the git change review (`…/git/status`, `…/git/file`) is served. Key presence; false until the host's info has been fetched. */
 export function selectGitFileV1(hostId: string): (s: Pick<NexHostState, 'byHost'>) => boolean {
   return (s) => s.byHost[hostId]?.daemonCapabilities?.includes('git.file.v1') === true

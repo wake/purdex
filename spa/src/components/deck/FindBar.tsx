@@ -64,7 +64,7 @@ const BUTTON = 'p-1 rounded text-text-muted hover:text-text-primary hover:bg-sur
 
 export function FindBar({ memoryKey, owner, container, units, fold, onClose, onJump }: FindBarProps) {
   const t = useI18nStore((s) => s.t)
-  const { query, sel, win, focus } = useFindState(memoryKey)
+  const { query, sel, win, focus, seek } = useFindState(memoryKey)
   const inputRef = useRef<HTMLInputElement>(null)
   // Set by whatever moves to a match (typing, next, previous, coming back to the bar); the layout effect scrolls once and clears it.
   // A bar that mounts with a search already in it (a tab or view switch) takes the reader to the match again.
@@ -89,6 +89,9 @@ export function FindBar({ memoryKey, owner, container, units, fold, onClose, onJ
     inputRef.current?.select()
   }, [focus])
 
+  // `seekFind` from outside the bar (a sidebar result). Declared before the effect below, which does the scrolling.
+  useLayoutEffect(() => { if (seek) wantScroll.current = true }, [seek])
+
   // A mount with no current match takes the reader to the bottom, where a stream opens (it does not place itself while the bar holds it).
   const toBottom = useRef(true)
   useLayoutEffect(() => {
@@ -109,7 +112,7 @@ export function FindBar({ memoryKey, owner, container, units, fold, onClose, onJ
     highlightSearch(owner, container, query, matches, current, { scroll: wantScroll.current })
     wantScroll.current = false
     if (jump) onJump?.()
-  }, [owner, container, searching, query, matches, current, fold, units, onJump])
+  }, [owner, container, searching, query, matches, current, fold, units, onJump, seek])
 
   useLayoutEffect(() => () => clearSearchHighlights(owner), [owner])
 
