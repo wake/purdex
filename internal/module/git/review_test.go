@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -65,6 +66,19 @@ func execs(t *testing.T, ghDir string) int {
 	return c
 }
 
+// countGH counts the gh processes m starts from our side: a fake gh that a short deadline kills early leaves no record for execs.
+func countGH(m *Module) *atomic.Int32 {
+	n, paused := new(atomic.Int32), m.gh.paused
+	m.gh.paused = func() bool {
+		if paused() {
+			return true
+		}
+		n.Add(1)
+		return false
+	}
+	return n
+}
+
 func okPR(n int) step {
 	return step{out: prJSON(pr(n, "OPEN", run("a", "COMPLETED", "SUCCESS", "2026-01-01T00:00:00Z")))}
 }
@@ -101,7 +115,8 @@ func TestReview_ErrorsAreAnsweredAndCached(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			m, _, ghDir, _ := reviewModule(t, c.s)
+			m, _, _, _ := reviewModule(t, c.s)
+			started := countGH(m)
 			if c.code == "provider_timeout" {
 				m.gh.timeout = 300 * time.Millisecond
 			}
@@ -111,7 +126,7 @@ func TestReview_ErrorsAreAnsweredAndCached(t *testing.T) {
 				assert.Equal(t, c.code, errCode(t, rec))
 				assert.NotContains(t, rec.Body.String(), "FAKE-TOKEN")
 			}
-			assert.Equal(t, 1, execs(t, ghDir), "the failure is cached too")
+			assert.EqualValues(t, 1, started.Load(), "the failure is cached too")
 		})
 	}
 	t.Run("missing", func(t *testing.T) {
