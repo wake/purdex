@@ -1,8 +1,9 @@
 // spa/src/components/deck/usePagedList.ts — a list read batch by batch as the reader nears the bottom of `box`. The rows and the cursor live
 // in `sidebar-memory` (the tab unmounts on a tab switch); only the request in flight lives here, and it is aborted with the component.
 // A batch is asked for on mount (nothing loaded), when the box is within NEAR_END of the bottom (scroll, or after a batch landed — which also
-// covers a content too short to scroll). 409 `cursor_stale` empties the list and starts over; any other failure asks the same
-// batch again by itself (1 s, 2 s, 4 s, then every 8 s, as useOlderTurns backs off) for as long as the tab is open.
+// covers a content too short to scroll). 409 `cursor_stale` and 400 `bad_cursor` empty the list and start over; any other failure,
+// including no answer within REQUEST_MS, asks the same batch again by itself (1 s, 2 s, 4 s, then every 8 s, as useOlderTurns backs off)
+// for as long as the tab is open.
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { ConversationApiError } from '../../lib/conversations/api'
 import { readSidebar, setSidebarList, useSidebar, type SidebarTab } from '../../lib/conversations/sidebar-memory'
@@ -14,6 +15,7 @@ export interface PagedList<T> { key: string; items: T[]; cursor: string | null; 
 export const NEAR_END = 120
 const RETRY_MS = 1000
 const RETRY_MAX_MS = 8000
+const REQUEST_MS = 15_000
 
 interface Args<T> {
   paneKey: string
@@ -47,8 +49,15 @@ export function usePagedList<T>({ paneKey, binding, tab, listKey, box, fetchPage
     inflight.current = ac
     const run = async (retries: number) => {
       if (ac.signal.aborted) return
+      // This attempt's own controller: the deadline ends the request, `ac` ends the list's asking. The deadline is a race, not only
+      // an abort, so a transport that ignores its signal ends on time too (as `lib/host-transfer-api.ts`).
+      const req = new AbortController()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const expired = new Promise<never>((_, reject) => { timer = setTimeout(() => { reject(new Error('timeout')); req.abort() }, REQUEST_MS) })
+      const cancel = () => { clearTimeout(timer); req.abort() }
+      ac.signal.addEventListener('abort', cancel)
       try {
-        const page = await fetchRef.current(read()?.cursor ?? undefined, ac.signal)
+        const page = await Promise.race([fetchRef.current(read()?.cursor ?? undefined, req.signal), expired])
         if (ac.signal.aborted) return
         inflight.current = null
         // Read again: rows may have been added on top while the request was out.
@@ -56,9 +65,12 @@ export function usePagedList<T>({ paneKey, binding, tab, listKey, box, fetchPage
       } catch (err) {
         if (ac.signal.aborted) return
         const code = err instanceof ConversationApiError ? err.code : ''
-        if (code !== 'cursor_stale') { setTimeout(() => void run(retries + 1), Math.min(RETRY_MS * 2 ** retries, RETRY_MAX_MS)); return }
+        if (code !== 'cursor_stale' && code !== 'bad_cursor') { setTimeout(() => void run(retries + 1), Math.min(RETRY_MS * 2 ** retries, RETRY_MAX_MS)); return }
         inflight.current = null
         setSidebarList(paneKey, binding, tab, undefined)
+      } finally {
+        clearTimeout(timer)
+        ac.signal.removeEventListener('abort', cancel)
       }
     }
     void run(0)

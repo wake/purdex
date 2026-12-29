@@ -187,6 +187,82 @@ describe('usePagedList', () => {
     }
   })
 
+  it('400 bad_cursor empties the list and starts over, as cursor_stale does', async () => {
+    const b = makeBox(1000)
+    const calls: (string | undefined)[] = []
+    const fetchPage: Fetch = async (c) => {
+      calls.push(c)
+      if (c === 'old') throw new ConversationApiError(400, 'bad_cursor')
+      return calls.length === 1 ? { items: [1], cursor: 'old' } : { items: [9] }
+    }
+    const { result } = mount(fetchPage, b.box)
+    await flush()
+    scrollTo(b, 800)
+    for (let i = 0; i < 4; i++) await flush()
+    expect(calls).toEqual([undefined, 'old', undefined])
+    expect(result.current?.items).toEqual([9])
+  })
+
+  // a request that never answers, from a transport that ignores its signal
+  const hanging = () => {
+    const calls: { cursor: string | undefined; signal: AbortSignal; answer: (p: PagedPage<number>) => void }[] = []
+    const fetchPage: Fetch = (cursor, signal) => new Promise((answer) => { calls.push({ cursor, signal, answer }) })
+    return { calls, fetchPage }
+  }
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+
+  it('a request with no answer in 15 s is aborted and the same batch is asked again 1 s later', async () => {
+    vi.useFakeTimers()
+    const { calls, fetchPage } = hanging()
+    mount(fetchPage, makeBox().box)
+    await flush()
+    await advance(14_999)
+    expect(calls[0].signal.aborted).toBe(false)
+    await advance(1)
+    expect(calls[0].signal.aborted).toBe(true)
+    await advance(999)
+    expect(calls).toHaveLength(1)
+    await advance(1)
+    expect(calls.map((c) => c.cursor)).toEqual([undefined, undefined])
+    expect(calls[1].signal.aborted).toBe(false)
+  })
+
+  it('unmounting before the deadline: nothing more is asked and no timer is left', async () => {
+    vi.useFakeTimers()
+    const { calls, fetchPage } = hanging()
+    const view = mount(fetchPage, makeBox().box)
+    await flush()
+    await advance(10_000)
+    view.unmount()
+    expect(calls[0].signal.aborted).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+    await advance(60_000)
+    expect(calls).toHaveLength(1)
+  })
+
+  it('an answer that arrives after its deadline is not written', async () => {
+    vi.useFakeTimers()
+    const { calls, fetchPage } = hanging()
+    mount(fetchPage, makeBox().box)
+    await flush()
+    await advance(16_000)
+    expect(calls).toHaveLength(2)
+    await act(async () => { calls[0].answer({ items: [1] }) })
+    expect(stored()).toBeUndefined()
+    await act(async () => { calls[1].answer({ items: [2] }) })
+    expect(stored()?.items).toEqual([2])
+  })
+
+  it('an answered request leaves no deadline behind', async () => {
+    vi.useFakeTimers()
+    const fetchPage = vi.fn<Fetch>(async () => ({ items: [1], cursor: 'c1' }))
+    mount(fetchPage, makeBox().box)
+    await flush()
+    expect(vi.getTimerCount()).toBe(0)
+    await advance(20_000)
+    expect(fetchPage).toHaveBeenCalledTimes(1)
+  })
+
   it('unmounting while a retry waits: the timer asks nothing', async () => {
     vi.useFakeTimers()
     let calls = 0
