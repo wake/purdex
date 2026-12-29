@@ -19,6 +19,9 @@
 // instead of running it once that is no longer the host's. Callers report
 // failures from the returned promise, not inside the task: a dropped task
 // never starts.
+//
+// Each endpoint has its own chain: a daemon that never answers holds up only
+// the saves meant for it, not those for the daemon the host moved to (#4336).
 
 import { hostEndpointKey } from '../stores/useHostConfigStore'
 import { useHostStore } from '../stores/useHostStore'
@@ -28,18 +31,20 @@ const queues = new Map<string, Promise<unknown>>()
 
 const endpointOf = (hostId: string) => hostEndpointKey(useHostStore.getState().hosts[hostId])
 
+/** Why a write was dropped. The endpoint holds the token: it is compared, never put in the message. */
+export const hostMovedError = (hostId: string) => new Error(`host ${hostId} now points at another daemon`)
+
 /**
  * Run `task` after everything already queued for this host's `collection` (the
- * daemon's name for it), and resolve with its result. Rejects without running
+ * daemon's name for it) at its endpoint, and resolve with its result. Rejects without running
  * it when the host has moved to another endpoint since this call. A task that
  * throws still lets the next one run.
  */
 export function queueHostConfigSave<T>(hostId: string, collection: string, task: () => Promise<T>): Promise<T> {
-  const key = `${hostId}:${collection}`
   const queuedFor = endpointOf(hostId)
+  const key = `${hostId}:${collection}\n${queuedFor}`
   const run = async () => {
-    // The endpoint holds the token: it is compared, never put in the message.
-    if (endpointOf(hostId) !== queuedFor) throw new Error(`host ${hostId} now points at another daemon`)
+    if (endpointOf(hostId) !== queuedFor) throw hostMovedError(hostId)
     return task()
   }
   const chained = (queues.get(key) ?? Promise.resolve()).then(run, run)

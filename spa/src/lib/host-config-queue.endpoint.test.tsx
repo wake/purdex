@@ -138,3 +138,43 @@ describe('a save queued for one daemon never reaches the one the host moved to',
     expect(result.current.pending).toBe(false)
   })
 })
+
+describe('a daemon that never answers does not hold the one the host moved to (#4336)', () => {
+  it('a save made after the move reaches the new daemon and is done, while the old PUT is still in the air', async () => {
+    const { result } = renderHook(() => useHostConfigCollection(H, 'projects'))
+    act(() => { void result.current.move('p1', 1) })
+    await waitFor(() => expect(putsTo(A)).toHaveLength(1))
+    expect(result.current.pending).toBe(true)
+    await act(async () => { setHost(B) })
+    await waitFor(() => expect(projectsRevision()).toBe(40))
+    expect(result.current.pending).toBe(false)
+
+    act(() => { void result.current.remove('p2') })
+    await waitFor(() => expect(putsTo(B)).toHaveLength(1))
+    await waitFor(() => expect(result.current.pending).toBe(false))
+    expect(projectsRevision()).toBe(41)
+    expect(result.current.items.map((i) => i.id)).toEqual(['p1'])
+
+    // The old daemon's late answer changes nothing.
+    await act(async () => { owed.shift()?.() })
+    expect(projectsRevision()).toBe(41)
+    expect(result.current.pending).toBe(false)
+    expect(result.current.saveError).toBeNull()
+  })
+
+  it('two saves for one daemon still go one at a time', async () => {
+    const { result } = renderHook(() => useHostConfigCollection(H, 'projects'))
+    act(() => {
+      void result.current.move('p1', 1)
+      void result.current.remove('p2')
+    })
+    await waitFor(() => expect(putsTo(A)).toHaveLength(1))
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+    expect(putsTo(A)).toHaveLength(1)
+    await act(async () => { owed.shift()?.() })
+    await waitFor(() => expect(putsTo(A)).toHaveLength(2))
+    expect(result.current.pending).toBe(true)
+    await act(async () => { owed.shift()?.() })
+    await waitFor(() => expect(result.current.pending).toBe(false))
+  })
+})
