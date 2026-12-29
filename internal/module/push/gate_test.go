@@ -59,6 +59,7 @@ func TestGate_MacShouldNotifyCases(t *testing.T) {
 		{"idle PdxNotification suppressed like Notification (W2)", func(e *AgentEvent) { e.Status = "idle"; e.EventName = "PdxNotification" }, on, []string{"c1"}, false},
 		{"waiting PdxPermissionRequest like PermissionRequest (W2)", func(e *AgentEvent) { e.EventName = "PdxPermissionRequest" }, on, []string{"c1"}, true},
 		{"error PdxStopFailure like StopFailure (W2)", func(e *AgentEvent) { e.Status = "error"; e.EventName = "PdxStopFailure" }, on, []string{"c1"}, true},
+		{"an aborted OpenCode turn is a silent idle", func(e *AgentEvent) { e.Status = "idle"; e.EventName = "PdxStopFailure"; e.Silent = true }, on, []string{"c1"}, false},
 		{"a legacy events key disables the PdxXxx event (W2)", func(e *AgentEvent) { e.EventName = "PdxPermissionRequest" }, map[string]push.AgentPrefs{"cc": {Events: map[string]bool{"PermissionRequest": false}}}, []string{"c1"}, false},
 		{"an agent the phone never mentioned has the defaults", func(e *AgentEvent) { e.AgentType = "codex" }, on, []string{"c1"}, true},
 	}

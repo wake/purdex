@@ -75,3 +75,20 @@ func TestSnapshot_AnAbortOlderThanTheTurnLeavesItRunning(t *testing.T) {
 		t.Errorf("an abort from before the turn ended it: %s", body)
 	}
 }
+
+// An abort reaches a turn that already ended (spec §3.2): its outcome stays.
+func TestApplyAbort_AnEndedTurnIsLeftAlone(t *testing.T) {
+	e := newEnv(t)
+	done := common("system", "d0", 2)
+	done["subtype"] = "turn_duration" // the turn has ended, whatever the live status says
+	p := e.transcript(idleTurns(1) + row(done) + "\n")
+	e.owners.own = []convfeed.Owner{{TranscriptPath: p, Status: "running", SeenAt: 1, FrameID: "f1"}}
+	aborts := &fakeAborts{}
+	e.mod.aborts = aborts
+	before := e.get("/api/conversations/claude/" + sid).Body.String()
+	aborts.set(time.Now())
+	after := e.get("/api/conversations/claude/" + sid).Body.String()
+	if !strings.Contains(before, `"outcome":"done"`) || !strings.Contains(after, `"outcome":"done"`) {
+		t.Errorf("an ended turn changed by the abort:\nbefore %s\nafter %s", before, after)
+	}
+}

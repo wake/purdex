@@ -34,6 +34,7 @@
 //   (cmd/pdx/plugin/embed_test.go).
 
 import { CAPS, COMPACT_APPEND_DELAY_MS, COMPACT_HOLD_MAX_MS, COMPACT_CONTEXT_URL, COMPACT_CONTEXT_WAIT_MS, compactContextBody, parseCompaction, parseCompactContext, DEFAULT_TIMEOUT_MS, MAX_JOBS_PER_DRAIN, MODEL_SLACK_MS, NEXT_URL, PROMPT_BACKOFF_MS, PROMPT_IDLE_MS, PROMPT_NEXT_URL, PROMPT_RESULT_BUDGET_MS, PROMPT_RESULT_POST_MS, PROMPT_RESULT_RETRY_MS, PROMPT_RESULT_TRIES, PROMPT_RESULT_URL, PROMPT_WAIT_MS, parsePromptJob, promptNextBody, promptResultBody, fillRefusal, cutUtf8, MAX_TYPED_TEXT_BYTES, RESULT_URL, REQUEST_DEADLINE_MS, WAIT_MS, completeRequest, moreOf, nextBody, parseNext, refusedBody, resultBody, shouldAsk } from './workbook.js'
+import { createTurnRefusal } from './turn-refusal.js'
 
 const URL = 'http://pdx/mod/v1/events' // the host is not read; the socket is the address
 const FLUSH_MS = 150 // a flush goes out this long after the first event queued
@@ -69,6 +70,7 @@ const wb = { busy: false, again: false, scheduled: false, gen: 0, wait: 0 }
 const pq = { loop: 0 }
 
 let compactNowWanted = false // pdx compact --now asked for a compaction at the end of the running turn (dropped when the session changes id)
+const refusal = createTurnRefusal() // judges a turn stopped at a permission prompt
 // ev is the reporter's whole state; one per mod load. `stream` and `seq` live as long as the
 // load (a /clear or a resume goes on in the same stream), the queue holds every event not yet
 // acked, and droppedTotal counts the events this stream lost — never reset (spec §6.2).
@@ -278,9 +280,7 @@ async function finalFlush($) {
 
 // ---- the heartbeat ----
 
-function beatTick($) {
-  void beat($).catch((err) => log($, 'heartbeat failed: ' + String(err)))
-}
+function beatTick($) { void beat($).catch((err) => log($, 'heartbeat failed: ' + String(err))) }
 
 // beat reads the agents and queues one heartbeat — unless the heartbeat stopped or paused
 // while it waited on $.agent.list (a session.end, a new session.start): stopping cancels the
@@ -651,9 +651,7 @@ function compactNowAtTurnEnd($) {
   $.clock.after(0, () => compactNowTick($, gen))
 }
 
-function compactNowTick($, gen) {
-  void compactNow($, gen).catch((err) => log($, 'compact now failed: ' + String(err)))
-}
+function compactNowTick($, gen) { void compactNow($, gen).catch((err) => log($, 'compact now failed: ' + String(err))) }
 
 // A call the engine refuses while a turn runs (by this mod's own turn tracking) waits for the next turn end; any other failure is only logged.
 // A tick belongs to the session (wb.gen) it was scheduled for, and yields to a relay: the session.compact hook cancels an op that is
@@ -733,9 +731,7 @@ async function readTeam($) {
   if (teamLabel() !== before) $.ui.invalidate('ui.render')
 }
 
-function teamTick($) {
-  void readTeam($).catch((err) => log($, 'team read failed: ' + String(err)))
-}
+function teamTick($) { void readTeam($).catch((err) => log($, 'team read failed: ' + String(err))) }
 
 // forgetTeam drops what was read for the session that is gone; the label goes with it.
 function forgetTeam($) {
@@ -821,6 +817,7 @@ async function sessionSwitch($, source) {
     ev.compacting = false
     ev.lastError = false
     ev.monitors.clear()
+    refusal.reset()
     enqueue($, 'session.switch', { prev_sid: prev, source })
     forgetTeam($) // the lead of the old conversation says nothing about the new one
     teamTick($)
@@ -872,6 +869,7 @@ function turnStarted($, e) {
   if (!ev.on) return
   ev.turnId = e.turnId // turn.start has no agentId: it is always the main conversation's
   ev.lastError = false
+  refusal.turnStarted()
   enqueue($, 'turn.start', { turn_id: e.turnId })
 }
 
@@ -880,6 +878,7 @@ function turnCompleted($, e) {
   // A completion that names an earlier turn (the engine's own, arriving after the mod closed that turn itself and a new
   // one began) does not end the one now running.
   const late = !e.agentId && !!ev.turnId && !!e.turnId && e.turnId !== ev.turnId && ev.closed.includes(e.turnId)
+  const stoppedAsked = !e.agentId && !ev.closed.includes(e.turnId) && (!ev.turnId || e.turnId === ev.turnId) && refusal.turnCompleted(e) // read before rememberClosed
   if (!e.agentId && !late) {
     rememberClosed(e.turnId)
     ev.turnId = ''
@@ -888,7 +887,7 @@ function turnCompleted($, e) {
     compactNowAtTurnEnd($) // events.js wraps register.js's hook: its relay decision for this turn end has settled
   }
   if (shouldAsk(e)) wbAsk($, WAIT_MS) // the daemon's job for this turn appears after its Stop hook and the catch-up
-  enqueue($, 'turn.complete', { ...withAgent({ turn_id: e.turnId, reason: e.reason }, e.agentId), duration_ms: e.durationMs, aborted: !!e.isAborted })
+  enqueue($, 'turn.complete', { ...withAgent({ turn_id: e.turnId, reason: e.reason }, e.agentId), duration_ms: e.durationMs, aborted: !!e.isAborted || stoppedAsked, ...(stoppedAsked ? { inferred: true } : {}) })
 }
 
 // turnAborted closes the main turn this mod just cancelled with $.turn.abort. Claude Code ends such a turn without a
@@ -900,6 +899,7 @@ function turnCompleted($, e) {
 function turnAborted($, turnId) {
   if (!ev.on || !turnId || ev.turnId !== turnId) return
   rememberClosed(turnId)
+  refusal.reset()
   ev.turnId = ''
   ev.asks.clear()
   compactNowAtTurnEnd($)
@@ -946,9 +946,7 @@ function monitorStarted(e, r) {
   while (ev.monitors.size > MONITORS_MAX) ev.monitors.delete(ev.monitors.keys().next().value)
 }
 
-function isErrorResult(r) {
-  return !!r && (r.isError === true || r.deny !== undefined)
-}
+function isErrorResult(r) { return !!r && (r.isError === true || r.deny !== undefined) }
 
 function toolChecked($, e, r) {
   if (!ev.on) return
@@ -985,7 +983,7 @@ function measured($, e) {
   enqueue($, 'usage', data)
 }
 
-function stopped($, e) {
+function stopped($, e, turn) {
   // a copy: the engine's objects are never touched. A task the Monitor tool started is named "monitor".
   const listed = Array.isArray(e.background_tasks) ? e.background_tasks : []
   const tasks = listed.map((t) => ({ id: t.id, type: ev.monitors.has(t.id) ? 'monitor' : t.type, status: t.status }))
@@ -997,6 +995,8 @@ function stopped($, e) {
   }
   ev.background = { tasks, crons: Array.isArray(e.session_crons) ? e.session_crons.length : 0 }
   if (ev.on) enqueue($, 'background', ev.background)
+  const back = refusal.stopped(turn) // the turn judged interrupted did stop after all
+  if (back && ev.on) enqueue($, 'turn.complete', { turn_id: back, reason: 'answer', duration_ms: 0, aborted: false, retracted: true })
 }
 
 function compactStarted($, e) {
@@ -1120,9 +1120,7 @@ function compactInjectLater($, job) {
   }
 }
 
-function compactAppendTick($, job) {
-  void compactAppend($, job).catch((err) => log($, 'compact context append failed: ' + String(err))).finally(() => job.release())
-}
+function compactAppendTick($, job) { void compactAppend($, job).catch((err) => log($, 'compact context append failed: ' + String(err))).finally(() => job.release()) }
 
 async function compactAppend($, job) {
   const text = await job.text
@@ -1197,7 +1195,7 @@ async function onPromptHold($, e, next) {
 // settle, the main turn.complete still clears the open ask from the mirror.
 async function onToolCall($, e, next) {
   if (!ev.on) return next(e)
-  const t0 = await $.clock.now()
+  const turn = refusal.turn(), t0 = await $.clock.now()
   toolStarted($, e)
   let r
   try {
@@ -1208,6 +1206,7 @@ async function onToolCall($, e, next) {
   }
   toolEnded($, e, (await $.clock.now()) - t0, isErrorResult(r))
   monitorStarted(e, r)
+  refusal.toolReturned(turn, e, r)
   return r
 }
 
@@ -1244,8 +1243,8 @@ async function onMeasure($, e, next) {
 }
 
 async function onStop($, e, next) {
-  const r = await next(e)
-  stopped($, e)
+  const turn = refusal.turn(), r = await next(e)
+  stopped($, e, turn)
   return r
 }
 

@@ -190,6 +190,25 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The identity version is allocated HERE — before anything on this path
+	// that waits. Naming the pane and verification ask tmux and read the
+	// sender's process with `ps`, and nothing makes two
+	// hooks from one process clear it in the order they arrived (opencode
+	// switches session inside a single process without a SessionStart, spec
+	// §3.3). A version taken after verification would therefore order identity
+	// writes by which goroutine finished waiting first, and an event that
+	// arrived EARLIER but verified SLOWER would carry the higher version and
+	// overwrite the identity of the event that came after it —
+	// UpdateSessionIdentity's guard cannot see that, it can only compare the
+	// numbers it is handed.
+	//
+	// It is deliberately not broadcastTs, and not any other clock reading: see
+	// FramesStore.NextIdentitySeq. A rejected event simply burns its number,
+	// which costs nothing — the counter only has to increase.
+	if m.frames != nil {
+		req.identitySeq = m.frames.NextIdentitySeq()
+	}
+
 	// Normalize sender_start_time once at the boundary. verify.go:52 already
 	// TrimSpaces both sides of its compare, but downstream identity lookups
 	// (findProxyRefByBroker, removeProxyRefForSender, GetByIdentity) use
@@ -233,25 +252,6 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 	// The CLI's forks are counted at the same point as the event they belong to, before verification: the cost per event is
 	// hook-cli ÷ hook.<name>, and an event verification then refuses was still forked for by its CLI.
 	execstat.ObserveForks("hook-cli", req.Forks)
-
-	// The identity version is allocated HERE — before verification, which is
-	// the first thing on this path that waits. Verification reads the sender's
-	// process with `ps` and asks tmux about the pane, and nothing makes two
-	// hooks from one process clear it in the order they arrived (opencode
-	// switches session inside a single process without a SessionStart, spec
-	// §3.3). A version taken after verification would therefore order identity
-	// writes by which goroutine finished waiting first, and an event that
-	// arrived EARLIER but verified SLOWER would carry the higher version and
-	// overwrite the identity of the event that came after it —
-	// UpdateSessionIdentity's guard cannot see that, it can only compare the
-	// numbers it is handed.
-	//
-	// It is deliberately not broadcastTs, and not any other clock reading: see
-	// FramesStore.NextIdentitySeq. A rejected event simply burns its number,
-	// which costs nothing — the counter only has to increase.
-	if m.frames != nil {
-		req.identitySeq = m.frames.NextIdentitySeq()
-	}
 
 	trace := beginHookTrace(m.traceSink, req)
 	traceFinished := false
@@ -621,7 +621,7 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 	trace.Frame(req, frameMeta)
 	// Keep the hook-sourced background symbol in step before the projection
 	// this event emits is built (a Stop sets it, a SessionStart clears it).
-	m.noteHookBackground(req, lifecycle, broadcastTs)
+	m.noteHookTurn(req, lifecycle, result, broadcastTs, recv)
 	m.noteHookEdge(req, lifecycle, result, frameMeta, recv)
 	if isDevMode() {
 		log.Printf("[handler] frame_apply session=%s frame_id=%s lifecycle=%s decision=%s chain_id=%s",

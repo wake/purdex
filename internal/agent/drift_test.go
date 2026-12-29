@@ -87,6 +87,7 @@ var providerFixtures = map[string][]driftFixture{
 		{"PdxPermissionRequest", `{"request_type":"tool"}`, agent.StatusWaiting, true},
 		{"PdxStop", `{}`, agent.StatusIdle, true},
 		{"PdxStopFailure", `{"error":"x"}`, agent.StatusError, true},
+		{"PdxStopFailure", `{"error":"MessageAbortedError"}`, agent.StatusIdle, true},
 		{"PdxSessionEnd", `{}`, agent.StatusClear, true},
 		{"PdxSubagentStart", `{"agent_id":"a"}`, "", true},
 		{"PdxSubagentStop", `{"agent_id":"a"}`, "", true},
