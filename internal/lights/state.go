@@ -64,6 +64,10 @@ type StreamState struct {
 	// interrupt (`$.turn.abort` writes no interruption marker into the transcript, so this is the only record of it).
 	// Zero when none since the session (re)started.
 	AbortedAt time.Time
+	// interrupted: the last main turn was aborted and no newer one has begun; interruptedTurn is its id, so only a
+	// retraction naming it takes it back.
+	interrupted     bool
+	interruptedTurn string
 	// Closed holds the ids of the last few main turns whose turn.complete was seen, oldest first: positive evidence that a
 	// completion naming one of them (arriving after the next turn began) is late and ends nothing.
 	Closed []string
@@ -123,19 +127,31 @@ func (s *StreamState) Apply(ev modevents.Event, now time.Time) (changed bool) {
 	if s.StatusEventAt.After(now) {
 		s.StatusEventAt = time.Time{} // the wall clock went back
 	}
-	var abortedTurn struct {
-		TurnID  string `json:"turn_id"`
-		Aborted bool   `json:"aborted"`
-		AgentID string `json:"agent_id"`
+	var d struct {
+		TurnID    string `json:"turn_id"`
+		Aborted   bool   `json:"aborted"`
+		Retracted bool   `json:"retracted"`
+		AgentID   string `json:"agent_id"`
 	}
-	stale := ev.Type == modevents.TypeTurnComplete && decode(ev.Data, &abortedTurn) && abortedTurn.AgentID == "" && s.staleComplete(abortedTurn.TurnID)
+	mainDone := ev.Type == modevents.TypeTurnComplete && decode(ev.Data, &d) && d.AgentID == "" && !s.staleComplete(d.TurnID)
+	// Read before apply closes the turn: a completion naming an already closed turn that is not the last one is a late
+	// report of an older turn and changes neither the conclusion nor AbortedAt.
+	closedAt := slices.Index(s.Closed, d.TurnID)
+	older := closedAt >= 0 && closedAt < len(s.Closed)-1
 	touched := s.apply(ev)
-	if ev.Type == modevents.TypeTurnComplete && !stale {
-		d := abortedTurn
-		if d.Aborted && d.AgentID == "" {
+	if mainDone && !older {
+		switch {
+		case d.Aborted:
 			// The event's own time, as the mod stamped it when the abort returned (believed within atSkewWindow, else the
 			// receive time): a batch that arrives late must not date the abort after a turn that started in between.
 			s.AbortedAt, _ = eventTime(ev.At, now)
+			s.interrupted, s.interruptedTurn = true, d.TurnID
+		case d.Retracted:
+			if d.TurnID == s.interruptedTurn {
+				s.interrupted, s.AbortedAt = false, time.Time{}
+			}
+		case closedAt < 0: // a second, plain completion of a closed turn keeps the conclusion
+			s.interrupted = false
 		}
 	}
 	if ev.Type == modevents.TypeHeartbeat && s.Status() != status {
@@ -217,6 +233,7 @@ func (s *StreamState) apply(ev modevents.Event) (touched bool) {
 			clear(s.Asks)
 			s.Err = false
 			s.AbortedAt = time.Time{} // a new main turn: an earlier abort can no longer name the running one
+			s.interrupted = false
 			touched = true
 		}
 	case modevents.TypeTurnComplete:
@@ -330,6 +347,9 @@ func (s *StreamState) reconcile(ev modevents.Event) {
 		return
 	}
 	s.TurnID = d.TurnID
+	if d.TurnID != "" {
+		s.interrupted = false // a main turn runs: its turn.start was lost
+	}
 	if d.Asks != nil {
 		clear(s.Asks)
 		for _, id := range *d.Asks {
@@ -400,6 +420,7 @@ func (s *StreamState) reset() {
 	clear(s.Dots)
 	s.Background = ""
 	s.AbortedAt = time.Time{}
+	s.interrupted = false
 	s.Closed = nil
 }
 
@@ -412,6 +433,9 @@ func decode(raw json.RawMessage, v any) bool {
 	}
 	return json.Unmarshal(trimmed, v) == nil
 }
+
+// Interrupted reports whether the last main turn was interrupted and no newer one has begun.
+func (s *StreamState) Interrupted() bool { return s.interrupted }
 
 // Status is the light: clear when ended, then error, waiting, running,
 // idle.
