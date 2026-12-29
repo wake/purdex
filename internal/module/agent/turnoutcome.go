@@ -18,7 +18,17 @@ type hookTurnEnd struct {
 	failure *agentpkg.TurnFailure
 }
 
-const failureMessageMaxRunes = 200
+const (
+	failureKindMaxRunes    = 64
+	failureMessageMaxRunes = 200
+)
+
+func truncateRunes(s string, max int) string {
+	if r := []rune(s); len(r) > max {
+		return string(r[:max])
+	}
+	return s
+}
 
 // noteHookTurn is noteHookBackground plus the conclusion of a hook that was
 // just applied to the sender's frame. A PostToolUseFailure interrupt is noted
@@ -50,12 +60,11 @@ func (m *Module) noteHookTurn(req EventRequest, lifecycle agentpkg.LifecycleEven
 		req.AgentType == "opencode" && req.PurdexName == "PdxStopFailure" && result.Status == agentpkg.StatusIdle:
 		end.outcome = agentpkg.OutcomeInterrupted
 	case req.PurdexName == "PdxStopFailure" && result.Status == agentpkg.StatusError:
-		message := []rune(strFromDetail(result.Detail, "error_details"))
-		if len(message) > failureMessageMaxRunes {
-			message = message[:failureMessageMaxRunes]
-		}
 		end.outcome = agentpkg.OutcomeFailed
-		end.failure = &agentpkg.TurnFailure{Kind: strFromDetail(result.Detail, "error"), Message: string(message)}
+		end.failure = &agentpkg.TurnFailure{
+			Kind:    truncateRunes(strFromDetail(result.Detail, "error"), failureKindMaxRunes),
+			Message: truncateRunes(strFromDetail(result.Detail, "error_details"), failureMessageMaxRunes),
+		}
 	}
 	frame, err := m.frames.GetByIdentity(req.TmuxPaneID, req.SenderPID, req.SenderStartTime)
 	if err != nil || frame == nil || frame.ParentFrameID != "" {

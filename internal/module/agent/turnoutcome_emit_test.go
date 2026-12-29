@@ -132,6 +132,21 @@ func TestFailure_ReasonWithALiveMod(t *testing.T) {
 	}
 }
 
+func TestFailure_KindIsCapped(t *testing.T) {
+	r := outcomeRig(t)
+	r.modRunning()
+	r.modSeq(3, modevents.TypeTurnComplete, completeError)
+	r.round()
+	r.drain(t)
+
+	r.ccHook(t, "PdxStopFailure", map[string]any{"error": strings.Repeat("錯", 65)})
+	got := r.drain(t)
+	wantOutcomes(t, "hook", got, "error:failed")
+	if f := got[0].Ev.Failure; f == nil || f.Kind != strings.Repeat("錯", 64) {
+		t.Fatalf("failure = %+v, want a kind of 64 runes", f)
+	}
+}
+
 // The next turn fails too, its hooks lost: the reason on record is not its.
 func TestFailure_AnEarlierTurnsReasonIsNotReused(t *testing.T) {
 	r := outcomeRig(t)
