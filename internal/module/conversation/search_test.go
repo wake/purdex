@@ -355,3 +355,10 @@ func BenchmarkSearchScan(b *testing.B) {
 		})
 	}
 }
+
+// A body whose JSON value fits but whose tail passes the limit is too large, not malformed.
+func TestSearch_OversizedTailIsTooLarge(t *testing.T) {
+	e := searchEnv(t)
+	w := e.post(searchPath, `{"q":"ab"}`+strings.Repeat(" ", maxSubmitBody))
+	errOf(t, w, http.StatusRequestEntityTooLarge, "too_large")
+}
