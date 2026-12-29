@@ -755,6 +755,17 @@ func TestSubagent_CancelledWritesNothingAndReleasesItsSlot(t *testing.T) {
 	if len(e.mod.subSem) != 0 {
 		t.Fatal("the read slot was not released")
 	}
+	// also when every slot is taken
+	for i := 0; i < maxSubagentReads; i++ {
+		e.mod.subSem <- struct{}{}
+	}
+	ctx, cancel = context.WithCancel(context.Background())
+	e.owners.onCall = cancel
+	w = httptest.NewRecorder()
+	e.mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/conversations/claude/"+sid+"/subagents/"+childID, nil).WithContext(ctx))
+	if w.Body.Len() != 0 {
+		t.Fatalf("a cancelled request was answered while busy: %d %s", w.Code, w.Body.String())
+	}
 }
 
 // An owner (or index) answer that names another transcript file must not choose the subagents directory.

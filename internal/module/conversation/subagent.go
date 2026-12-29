@@ -61,7 +61,9 @@ func (m *Module) handleSubagent(w http.ResponseWriter, r *http.Request) {
 	case m.subSem <- struct{}{}:
 		defer func() { <-m.subSem }()
 	default:
-		writeError(w, http.StatusServiceUnavailable, "busy")
+		if r.Context().Err() == nil {
+			writeError(w, http.StatusServiceUnavailable, "busy")
+		}
 		return
 	}
 	f, err := m.resolver.OpenSubagent(r.Context(), src.Path, sid, agentID)
