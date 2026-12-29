@@ -406,3 +406,14 @@ func TestSearch_BodyMustBeOneObject(t *testing.T) {
 		}
 	}
 }
+
+func TestSearch_CursorBetweenTwoMessagesGoesOnWithTheOlderOne(t *testing.T) {
+	e := searchEnv(t)
+	e.transcript(idleTurns(4))
+	first := search(t, e, obj{"q": "answer", "limit": 1})
+	epoch := first.Cursor[:strings.IndexByte(first.Cursor, ':')]
+	// no message sits at (turn 1, position 5): it falls between a1 and u2
+	if got := found(search(t, e, obj{"q": "answer", "cursor": encodePage(epoch, 1, 5)})); got != "a1,a0" {
+		t.Fatalf("results %s, want a1,a0", got)
+	}
+}

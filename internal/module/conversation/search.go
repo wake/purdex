@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -158,11 +159,13 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}{Results: []searchHitJSON{}}
 	re := matcher(q)
 	deadline := m.now().Add(searchBatchBudget)
-	for i := len(msgs) - 1; i >= 0; i-- {
+	start := len(msgs) - 1
+	if req.Cursor != nil {
+		// Messages are strictly ascending by (turn, position): turns and their items are only ever appended.
+		start = sort.Search(len(msgs), func(i int) bool { return !older(msgs[i].Turn, msgs[i].Pos, curTurn, curPos) }) - 1
+	}
+	for i := start; i >= 0; i-- {
 		x := msgs[i]
-		if req.Cursor != nil && !older(x.Turn, x.Pos, curTurn, curPos) {
-			continue
-		}
 		if r.Context().Err() != nil { // the client went away (it typed on): nobody to answer
 			return
 		}
