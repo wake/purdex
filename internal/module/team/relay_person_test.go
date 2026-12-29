@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/wake/purdex/internal/module/hostconfig"
 	"github.com/wake/purdex/internal/team"
 )
 
@@ -105,13 +104,6 @@ func TestPersonRelay_AStoredZeroQuotaRowIsUntouchedByAManualRelay(t *testing.T) 
 	if left != 0 || pool != 0 || at != 7 || rev != 3 {
 		t.Fatalf("row = %d %d %d %d, want 0 0 7 3 untouched", left, pool, at, rev)
 	}
-}
-
-// Mutation gate: apply the switch refusals to a person begin → 409 self_relay_off (red).
-func TestPersonRelay_TheSwitchesDoNotApply(t *testing.T) {
-	f := newFixture(t)
-	f.switches.set(hostconfig.RelaySwitches{})
-	f.approvedByPerson(f.personOpened("sid-1"))
 }
 
 func TestPersonRelay_AMemberIsApproved_AndOneBeingKilledIsRefused(t *testing.T) {

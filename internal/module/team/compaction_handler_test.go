@@ -95,7 +95,6 @@ func TestCompactionView_MemberAutoOffUsesTheTeamSet(t *testing.T) {
 	f := newFixture(t)
 	f.compact.d.Team.Threshold = 42
 	f.makeMember("sid-m")
-	f.memberAuto(false)
 	if v := f.view("sid-m"); !v.Effective.Managed || v.Effective.Threshold != 42 {
 		t.Fatalf("got %+v", v)
 	}

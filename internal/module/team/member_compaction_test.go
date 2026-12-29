@@ -47,7 +47,6 @@ func TestMemberCompaction_Refusals(t *testing.T) {
 func TestMemberCompaction_ReadMergeReset(t *testing.T) {
 	f, root := newTeamFixture(t, 2)
 	m1 := f.member(1, root, "sid-m1", "w-one", nil)
-	f.memberAuto(false)
 	code, v, e := f.memberCompaction("/tmp/10.sock", m1.Ref, nil, false)
 	if code != 200 || v.Ref != m1.Ref || v.Address == "" || v.Role != "member" || v.Override != (team.CompactionOverride{}) {
 		t.Fatalf("read = %d %+v %+v", code, v, e)

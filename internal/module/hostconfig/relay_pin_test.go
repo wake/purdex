@@ -21,43 +21,55 @@ func relayItems(t *testing.T, m *Module) string {
 	return string(doc["relay"].Items)
 }
 
-// Auto relay is retired (spec 2026-12-27 §3): the three switches always read off, whatever is stored.
-func TestRelayPin_StoredTrueReadsOff(t *testing.T) {
+// Auto relay is retired (spec 2026-12-27 §3): the three switch keys are accepted and type-checked, and nothing answers or
+// stores them. oldRelayRow is a row written before that.
+const oldRelayRow = `{"self_solo":true,"self_lead":true,"member_auto":true,"spawn_resource_check":true,"prompt_write":"x"}`
+
+func TestRelayPin_AnOldRowReadsWithoutTheRetiredKeys(t *testing.T) {
 	m := newTestModule(t)
-	putRow(t, m, KeyRelay, `{"self_solo":true,"self_lead":true,"member_auto":true,"spawn_resource_check":true,"prompt_write":"x"}`)
+	putRow(t, m, KeyRelay, oldRelayRow)
 
 	sw, err := m.RelaySwitches()
 	require.NoError(t, err)
-	assert.False(t, sw.SelfSolo)
-	assert.False(t, sw.SelfLead)
-	assert.False(t, sw.MemberAuto)
 	assert.True(t, sw.SpawnResourceCheck, "spawn_resource_check is not retired")
 
-	assert.JSONEq(t, `{"self_solo":false,"self_lead":false,"member_auto":false,"spawn_resource_check":true,"prompt_write":"x"}`, relayItems(t, m))
+	assert.JSONEq(t, `{"spawn_resource_check":true,"prompt_write":"x"}`, relayItems(t, m))
 }
 
-func TestRelayPin_NeverWrittenIsAllOff(t *testing.T) {
+func TestRelayPin_NeverWrittenIsEmpty(t *testing.T) {
 	m := newTestModule(t)
-	assert.Equal(t, `{"self_solo":false,"self_lead":false,"member_auto":false}`, relayItems(t, m))
+	assert.Equal(t, `{}`, relayItems(t, m))
 	sw, err := m.RelaySwitches()
 	require.NoError(t, err)
-	assert.False(t, sw.SelfSolo || sw.SelfLead || sw.MemberAuto)
+	assert.Equal(t, RelaySwitches{}, sw)
 }
 
-func TestRelayPin_PutStoresOff(t *testing.T) {
+// An older App writes the three keys back: accepted, not stored.
+func TestRelayPin_PutDropsTheRetiredKeys(t *testing.T) {
 	m := newTestModule(t)
 	rr := serve(m, http.MethodPut, "/api/hostconfig/relay", `{"items":{"self_solo":true,"self_lead":true,"member_auto":true,"prompt_write":"hello"},"baseRevision":0}`)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	assert.JSONEq(t, `{"items":{"self_solo":false,"self_lead":false,"member_auto":false,"prompt_write":"hello"},"revision":1}`, rr.Body.String())
+	assert.JSONEq(t, `{"items":{"prompt_write":"hello"},"revision":1}`, rr.Body.String())
 
 	e, err := m.store.Get(KeyRelay)
 	require.NoError(t, err)
-	var stored map[string]any
-	require.NoError(t, json.Unmarshal(e.Value, &stored))
-	assert.Equal(t, false, stored["self_solo"])
-	assert.Equal(t, false, stored["self_lead"])
-	assert.Equal(t, false, stored["member_auto"])
-	assert.Equal(t, "hello", stored["prompt_write"])
+	assert.JSONEq(t, `{"prompt_write":"hello"}`, string(e.Value))
+}
+
+// The revision is checked before the content: a stale write that is also invalid is a 409 carrying the current copy,
+// and the stored row stays as it was.
+func TestRelayPin_AStaleInvalidPutIs409(t *testing.T) {
+	m := newTestModule(t)
+	putRow(t, m, KeyRelay, oldRelayRow)
+
+	rr := serve(m, http.MethodPut, "/api/hostconfig/relay", `{"items":{"self_solo":"yes","bogus":1},"baseRevision":0}`)
+	require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
+	assert.JSONEq(t, `{"items":{"spawn_resource_check":true,"prompt_write":"x"},"revision":1}`, rr.Body.String())
+
+	e, err := m.store.Get(KeyRelay)
+	require.NoError(t, err)
+	assert.Equal(t, oldRelayRow, string(e.Value))
+	assert.Equal(t, int64(1), e.Revision)
 }
 
 func TestRelayPin_PutValidationUnchanged(t *testing.T) {

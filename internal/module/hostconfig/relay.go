@@ -11,11 +11,11 @@ import (
 	"github.com/wake/purdex/internal/team"
 )
 
-// KeyRelay is the host_config row of the relay switches (lead-team-relay
-// spec §8.7 (a)): per host, read by the team module when a session asks to
-// self-relay. The three switches are retired (auto relay retirement, 2026-12-27):
-// they always read and store false. The same
-// row holds the three relay prompt bodies (spec §8.8, U21 (a)).
+// KeyRelay is the host_config row of the relay settings (lead-team-relay
+// spec §8.7 (a)), per host, read by the team module: the spawn resource check
+// and the three relay prompt bodies (spec §8.8, U21 (a)). The three auto relay
+// switches are retired (auto relay retirement, 2026-12-27): their keys are
+// still accepted and type-checked, and are neither stored nor answered.
 const KeyRelay = "relay"
 
 // RelaySwitchesKey is the service-registry key under which Init publishes
@@ -26,16 +26,9 @@ const RelaySwitchesKey = "hostconfig.relay-switches"
 // (GET /api/relay/prompts, spec §8.8).
 const RelayPromptsKey = "hostconfig.relay-prompts"
 
-// RelaySwitches is the stored shape and the GET field `relay.items`: the three retired
-// switches (always false), and the prompt bodies, where "" is unset (the built-in
-// default). The bodies are omitempty, so a row without them serializes as
-// it did before P9a.
+// RelaySwitches is the stored shape and the GET field `relay.items`: the spawn resource check, and the prompt bodies,
+// where "" is unset (the built-in default). Every field is omitempty.
 type RelaySwitches struct {
-	SelfSolo bool `json:"self_solo"` // a session that is neither lead nor member
-	SelfLead bool `json:"self_lead"` // a lead
-	// MemberAuto is retired and always false. MarshalJSON and the answer for a never-written row (relaySwitchesJSON) both
-	// spell out member_auto:false: an older Mac App still reads the key.
-	MemberAuto bool `json:"-"`
 	// SpawnResourceCheck: a spawn in the warning or danger zone opens a spawn_resources card (RT-5a). Off by default (and left
 	// out of the stored row while off): the Mac App has to show the card first; the lead turns it on.
 	SpawnResourceCheck bool   `json:"spawn_resource_check,omitempty"`
@@ -47,21 +40,9 @@ type RelaySwitches struct {
 // DefaultRelaySwitches is what a host that never wrote the row reads as.
 var DefaultRelaySwitches = RelaySwitches{}
 
-// MarshalJSON writes member_auto only while it is false; every other field serializes exactly as before.
-func (r RelaySwitches) MarshalJSON() ([]byte, error) {
-	type plain RelaySwitches
-	if r.MemberAuto {
-		return json.Marshal(plain(r))
-	}
-	return json.Marshal(struct {
-		plain
-		MemberAuto bool `json:"member_auto"`
-	}{plain(r), false})
-}
-
 // relaySwitchesJSON is DefaultRelaySwitches as the GET answers it for a
 // never-written key (emptyFor).
-const relaySwitchesJSON = `{"self_solo":false,"self_lead":false,"member_auto":false}`
+const relaySwitchesJSON = `{}`
 
 // RelaySwitchReader is what the team module type-asserts on the registry value.
 type RelaySwitchReader interface {
@@ -75,8 +56,9 @@ type RelayPromptReader interface {
 }
 
 // relayFields splits a relay object into its raw fields. Anything but an
-// object of the five known keys is an error: a misspelt switch must not
-// save as "left out = on" (fail-open).
+// object of the known keys is an error: a misspelt key must not save as
+// "left out". The three retired switches stay known: old rows and older Apps
+// still carry them.
 func relayFields(raw json.RawMessage) (map[string]json.RawMessage, error) {
 	var fields map[string]json.RawMessage
 	if firstByte(raw) != '{' || json.Unmarshal(raw, &fields) != nil {
@@ -93,9 +75,8 @@ func relayFields(raw json.RawMessage) (map[string]json.RawMessage, error) {
 }
 
 // relaySwitchesOf validates the switches and returns the stored shape. self_solo, self_lead and member_auto are
-// retired: their keys stay (an older App still sends and reads them) and are still type-checked, but the value is
-// always false. spawn_resource_check is live. Field by field so that an explicit null is seen: a *bool would read
-// `{"self_solo":null}` as "left out".
+// retired: an older App still sends them, so they are type-checked and the value is dropped. spawn_resource_check is
+// live. Field by field so that an explicit null is seen: a *bool would read `{"self_solo":null}` as "left out".
 func relaySwitchesOf(fields map[string]json.RawMessage) (RelaySwitches, error) {
 	out := DefaultRelaySwitches
 	for _, f := range []struct {
@@ -166,7 +147,7 @@ func relayPromptsOf(fields map[string]json.RawMessage) (team.RelayPromptBodies, 
 	return out, nil
 }
 
-// normalizeRelay validates a PUT body: a JSON object of the two switches and
+// normalizeRelay validates a PUT body: a JSON object of the switches and
 // the three prompt bodies, each optional. Anything else is a validation
 // error.
 func normalizeRelay(raw json.RawMessage) (RelaySwitches, error) {
@@ -186,10 +167,9 @@ func normalizeRelay(raw json.RawMessage) (RelaySwitches, error) {
 	return out, nil
 }
 
-// readRelay is normalizeRelay's lenient twin (the GET's view). The switches
-// fail closed, as RelaySwitches() reads them: a value whose fields or
-// switches do not read is invalid and answers both off — never the defaults,
-// since the team module refuses self relay on it. A body relayPromptOf
+// readRelay is normalizeRelay's lenient twin (the GET's view). A value whose
+// fields or switches do not read, as RelaySwitches() reads them, is invalid
+// and answers the zero value (the check off). A body relayPromptOf
 // refuses is dropped on its own (it reads as "", the default); the switches
 // and the other bodies are kept.
 func readRelay(raw json.RawMessage) readout {

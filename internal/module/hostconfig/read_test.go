@@ -239,8 +239,7 @@ func TestReadResumeTemplates_CapKeepsTheFirstValidAgentsInSortedOrder(t *testing
 }
 
 // The relay switches fail closed, as RelaySwitches() reads them: a value
-// whose fields or switches do not read is invalid and answers both off —
-// never the defaults (on).
+// whose fields or switches do not read is invalid and answers the zero value.
 func TestReadRelay_SwitchesFailClosed(t *testing.T) {
 	for _, raw := range []string{
 		`{"self_solo":true,"bogus":1}`, `{"self_leaad":false}`, `{"self_lead":null}`, `{"self_solo":"yes"}`,
@@ -249,7 +248,7 @@ func TestReadRelay_SwitchesFailClosed(t *testing.T) {
 		r := readRelay(json.RawMessage(raw))
 		assert.Error(t, r.invalid, raw)
 		assert.Nil(t, r.dropped, raw)
-		assert.JSONEq(t, `{"self_solo":false,"self_lead":false,"member_auto":false}`, jsonOf(t, r.items), raw)
+		assert.JSONEq(t, `{}`, jsonOf(t, r.items), raw)
 	}
 }
 
