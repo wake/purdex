@@ -38,23 +38,26 @@ func compatReport(files []sourceFile, today string) (list, red []string)
 
 規則：
 - 跳過路徑以 `internal/archguard/` 開頭的檔。
-- 逐行找完整單字 `COMPAT`（`\bCOMPAT\b`；底線也是單字的一部分）。每出現一次就要從那裡起符合 `COMPAT(<名字>) revisit:<日期> <條件>`，名字是 `[a-z0-9]+(-[a-z0-9]+)*`，日期用 `time.Parse(time.DateOnly, …)` 確認存在，條件去掉行尾的 `*/`、`*/}` 與空白後不能是空的。
+- 逐行找完整單字 `COMPAT`（`\bCOMPAT\b`；底線也是單字的一部分，緊貼著中文的仍算，中文註解常不加空格）。每出現一次就要從那裡起符合 `COMPAT(<名字>) revisit:<日期> <條件>`，名字是 `[a-z0-9]+(-[a-z0-9]+)*`，日期用 `time.Parse(time.DateOnly, …)` 確認存在，條件到同一行的下一個 `COMPAT`、第一個 `*/` 或行尾為止，去掉前後空白後不能是空的。
 - 列表一行是 `<日期>  <名字>  <路徑>:<行號>  <條件>`，日期早於 `today` 的前面加 `已過期 `。照日期、名字、路徑、行號排。`today` 是 `YYYY-MM-DD`，字串比較即可。
 - 紅的訊息：`COMPAT 標籤格式不對：<路徑>:<行號>`，第二行 `  寫成：COMPAT(<名字>) revisit:YYYY-MM-DD <什麼時候可以刪>`，第三行說明名字只能用小寫英文、數字與連字號，日期要存在，三項都不能省。
 
 - [ ] **Step 1: 寫失敗的測試**
 
-`TestCompatTags`，`today` 用 `2027-01-15`。完整比對列表與順序：
+`TestCompatTags`，`today` 用 `2027-01-15`。輸入的順序和預期相反（日期由新到舊，同名同日的檔案路徑倒著給）。完整比對列表的每一行與順序：
 - `// COMPAT(old-relay) revisit:2027-01-14 刪除條件`：已過期。
 - 日期剛好是 `2027-01-15`：沒有過期。
 - `/* COMPAT(b2) revisit:2027-02-01 when x is gone */` 與 `{/* COMPAT(b2) revisit:2027-02-01 when x is gone */}`：條件都是 `when x is gone`。
+- `/* COMPAT(b3) revisit:2027-02-01 when y is gone */ doWork()`：條件是 `when y is gone`。
+- 同一行兩個寫對的：各列一行，條件各自分開。
+- `這是COMPAT(b4) revisit:2027-02-01 緊貼中文`：要列。
 - 同名兩處、同一日期、不同檔：兩行都列，照路徑排。
 - 測試檔 `internal/a/x_test.go` 裡的也列。
 - 不列也不紅：`FOO_COMPAT`、`COMPAT_FOO`、`compat(x)`、`COMPATIBLE`，以及 `internal/archguard/x_test.go` 裡任何寫法。`internal/archguardx/a.go` 裡寫錯的要紅。
 
 `TestCompatMalformed`，每一列各得一條紅，訊息含路徑與正確行號，而且不在列表裡：
-`COMPAT: x`、`COMPAT(x)`、`COMPAT() revisit:2027-01-01 y`、`COMPAT(Old) revisit:2027-01-01 y`、`COMPAT(a-) revisit:2027-01-01 y`、`COMPAT(x) 2027-01-01 y`、`COMPAT(x) revisit:2027-1-1 y`、`COMPAT(x) revisit:2027-02-30 y`、`COMPAT(x) revisit:2027-01-01`、`/* COMPAT(x) revisit:2027-01-01 */`、`COMPAT (x) revisit:2027-01-01 y`。
-另外一條：同一行先一個寫對的、再一個寫錯的，得到一條列表與一條紅。
+`COMPAT: x`、`COMPAT(x)`、`COMPAT() revisit:2027-01-01 y`、`COMPAT(Old) revisit:2027-01-01 y`、`COMPAT(a-) revisit:2027-01-01 y`、`COMPAT(x) 2027-01-01 y`、`COMPAT(x) revisit:2027-1-1 y`、`COMPAT(x) revisit:2027-02-30 y`、`COMPAT(x) revisit:2027-01-01`、`/* COMPAT(x) revisit:2027-01-01 */`、`{/* COMPAT(x) revisit:2027-01-01 */ }`、`/* COMPAT(x) revisit:2027-01-01 */ doWork()`、條件寫在下一行的 `// COMPAT(x) revisit:2027-01-01⏎// y`（`⏎` 是換行）、`COMPAT (x) revisit:2027-01-01 y`。
+另外兩條，都得到一條列表與一條紅：同一行先寫對、再寫錯；同一行第一個缺條件、第二個寫對（`COMPAT(a) revisit:2027-01-01 COMPAT(b) revisit:2027-01-02 y`，列表只有 `b`）。
 
 - [ ] **Step 2:** `pdx test go-pkg -- ./internal/archguard/`，預期編譯失敗。
 - [ ] **Step 3: 實作** `compatReport`，以及 `TestCompatReport`：對真的 repo 跑 `scan` 與 `compatReport(files, time.Now().Format(time.DateOnly))`，列表用 `t.Log`，紅的每條各自一個子測試（寫法照 `TestArchGuard`）。列表是空的時印 `沒有 COMPAT 標籤`。
@@ -69,4 +72,4 @@ pdx test go-changed ./internal/archguard/
 pdx test lint
 ```
 
-改壞法：不檢查日期是否存在；空的條件放行；只認有括號的 `COMPAT(`；`internal/archguard/` 少了結尾的 `/`；過期用 `<=`；不去掉 `*/`；不排序。
+改壞法：條件取到行尾；不檢查日期是否存在；空的條件放行；只認有括號的 `COMPAT(`；`internal/archguard/` 少了結尾的 `/`；過期用 `<=`；不去掉 `*/`；不排序。
