@@ -26,7 +26,7 @@ beforeEach(() => {
 })
 
 describe('terminalAdapter.canSend', () => {
-  it.each([[{ send: 'prompt' }, true], [{ send: 'keys' }, true], [{ send: 'not_wired' }, false], [{ send: 'execution' }, false], [{}, false], [undefined, false]])('%j -> %s', (caps, want) => {
+  it.each([[{ send: 'prompt' }, true], [{ send: 'keys' }, true], [{ send: 'not_wired' }, false], [{ send: 'execution' }, false], [{}, false], [{ send: 'none' }, false], [undefined, true]])('%j -> %s', (caps, want) => {
     expect(terminalAdapter(H, 's1', 'dev001').canSend(caps as never)).toBe(want)
   })
 })

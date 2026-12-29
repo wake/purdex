@@ -209,7 +209,7 @@ describe('the adapter registry', () => {
     const t = terminalAdapter(H, 's1', 'dev001'), w = workerAdapter(H, E)
     expect(t.canSend({ send: 'prompt' } as never)).toBe(true)
     for (const send of ['execution', 'typed', 'none', undefined]) expect(t.canSend({ send } as never)).toBe(false)
-    expect(t.canSend(undefined)).toBe(false)
+    expect(t.canSend(undefined)).toBe(true) // not read yet: the daemon decides
     expect(w.canSend(undefined)).toBe(true)
     expect(w.canSend({ send: 'execution' } as never)).toBe(true)
     expect(t.recall).toBe(true)

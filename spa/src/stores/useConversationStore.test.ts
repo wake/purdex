@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   BACKOFF_MAX_MS, BACKOFF_START_MS, CLOSE_AFTER_MS, NOT_FOUND_RETRY_MS, READ_TIMEOUT_MS, conversationKey, resetConversationStore, selectConversation,
-  useConversationStore,
+  useConversationStore, firstPagePending, type ConversationEntry,
 } from './useConversationStore'
 import { ConversationApiError } from '../lib/conversations/api'
 import type { ConversationItem, Frame, Increment, Snapshot, Turn } from '../lib/conversations/types'
@@ -625,6 +625,74 @@ describe('paging and jumping', () => {
     expect(pages()).toBe(0)
   })
 
+  // P3c-2: an item already in the window needs no read, and the jump still out must not take the reader away from it
+  const still = () => { const d = entry()!.doc; return { generation: d.generation, detached: d.detached, turns: d.turns } }
+
+  it('a jump to an item already in the window reads nothing and leaves the window', async () => {
+    await live()
+    const before = still()
+    expect(await useConversationStore.getState().jumpTo(H, S, 'u5')).toBe('ok')
+    expect(api.snapshot).toHaveBeenCalledTimes(1)
+    expect(still()).toEqual(before)
+  })
+
+  it('a jump to a loaded item cancels the jump still out', async () => {
+    await live()
+    const before = still()
+    const gate = deferred<Snapshot>()
+    api.snapshot.mockImplementationOnce(() => gate.promise)
+    const old = useConversationStore.getState().jumpTo(H, S, 'u1')
+    expect(await useConversationStore.getState().jumpTo(H, S, 'u5')).toBe('ok')
+    gate.resolve(snap([turn(1, [user('u1', 0)])], { hasMore: true, total: 7 }))
+    expect(await old).toBe('superseded')
+    expect(still()).toEqual(before)
+  })
+
+  it('a jump to a loaded item leaves the page in flight alone: it still lands', async () => {
+    await live()
+    const gate = deferred<Snapshot>()
+    api.snapshot.mockImplementationOnce(() => gate.promise)
+    const page = useConversationStore.getState().loadBefore(H, S)
+    expect(await useConversationStore.getState().jumpTo(H, S, 'u5')).toBe('ok')
+    expect((api.snapshot.mock.calls[1][2] as { signal: AbortSignal }).signal.aborted).toBe(false)
+    gate.resolve(snap([turn(4, [user('u4', 0)])], { hasMore: true, total: 7 }))
+    await page
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([4, 5, 6])
+  })
+
+  // the page a jump aborted has not rejected yet: `paging` is still true while the navigation in flight is the jump
+  it('a jump to a loaded item cancels the jump that aborted a page, before that page has settled', async () => {
+    await live()
+    const before = still()
+    const page = deferred<Snapshot>()
+    const around = deferred<Snapshot>()
+    api.snapshot.mockImplementationOnce(() => page.promise).mockImplementationOnce(() => around.promise)
+    void useConversationStore.getState().loadBefore(H, S)
+    const old = useConversationStore.getState().jumpTo(H, S, 'u1')
+    expect(entry()?.paging).toBe(true)
+    expect(await useConversationStore.getState().jumpTo(H, S, 'u6')).toBe('ok')
+    around.resolve(snap([turn(1, [user('u1', 0)])], { hasMore: true, total: 7 }))
+    expect(await old).toBe('superseded')
+    expect(still()).toEqual(before)
+  })
+
+  it('a page kept out by a jump that a loaded item cancelled is asked for', async () => {
+    const { pages } = await blockedPage()
+    api.snapshot.mockImplementationOnce(async () => snap([turn(4, [user('u4', 0)])], { hasMore: false, total: 7 }))
+    expect(await useConversationStore.getState().jumpTo(H, S, 'u5')).toBe('ok')
+    await flush()
+    expect(pages()).toBe(1)
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([4, 5, 6])
+  })
+
+  it('a jump to a loaded item answers ok while the newest window is being read again', async () => {
+    await live()
+    api.snapshot.mockRejectedValueOnce(new ConversationApiError(503, 'busy'))
+    await useConversationStore.getState().returnToLive(H, S)
+    expect(entry()?.doc.cursor).toBe('')
+    expect(await useConversationStore.getState().jumpTo(H, S, 'u5')).toBe('ok')
+  })
+
   it('nothing is done for a conversation nobody holds', async () => {
     await useConversationStore.getState().loadBefore(H, S)
     await useConversationStore.getState().returnToLive(H, S)
@@ -663,5 +731,19 @@ describe('subagents on demand', () => {
     api.subagent.mockResolvedValueOnce({ items: [], partial: true })
     await useConversationStore.getState().loadSubagent(H, S, 'ag2')
     expect(entry()?.subagents.ag2).toMatchObject({ state: 'ready', answer: { partial: true } })
+  })
+})
+
+describe('firstPagePending', () => {
+  const of = (status: ConversationEntry['status'], cursor = '', turns: Turn[] = []) =>
+    firstPagePending({ doc: { turns, cursor }, status } as unknown as ConversationEntry)
+
+  it('is true only while no first page has been read', () => {
+    expect(of('loading')).toBe(true)
+    expect(of('loading', 'c1')).toBe(false)
+    expect(of('reconnecting')).toBe(true)
+    expect(of('reconnecting', 'c1')).toBe(false)
+    expect(of('live')).toBe(false)
+    expect(of('reconnecting', '', [turn(0, [])])).toBe(false)
   })
 })
