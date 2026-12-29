@@ -22,22 +22,23 @@
 - 不修任何既有的大檔，不改 `CLAUDE.md`、`VERSION`、`CHANGELOG.md`。
 - 測試分層：開發中 `pdx test go-pkg -- ./internal/archguard/`；不跑 `go test ./...`。
 
-## 對規格的補充
+## 規格定稿後補的規則
 
-規格沒寫到、在這裡定下來的：
+都已寫進規格 §3.3，這裡是實作要照的版本：
 
-1. **比「實際上限」，不比「有沒有那一行」。** 實際上限＝那一行的數字，沒有那一行就是門檻。所以多寫一行但沒有超過門檻，不算放寬。
-2. **沿用舊理由不算寫了理由。** 某行在 merge-base 上已有理由，之後把上限再調高但理由沒改，照樣紅；否則一次豁免等於永久豁免。
-3. **「可以收緊」和收緊用同一條公式。** 照收緊公式不會變的行就不提示，例如 700 行的 TS 檔上限 800。
-4. **git 的根目錄必須就是掃描的根目錄**，否則視同沒有 `.git`。工作區若剛好放在別的 git repo 底下，git 會往上找到那一個。
-5. **merge-base 上的 baseline 讀得到但格式錯誤時，跳過並印說明。** 紅的話，連修好它的那張 PR 都會被擋。
+1. **比「實際上限」。** 實際上限＝`max(那一行的數字, 門檻)`，沒有那一行就是門檻。所以低於門檻的行沒有作用，寫了或刪掉都不算放寬。
+2. **沿用舊理由不算寫了理由。** 某行在 merge-base 上已有理由，之後再調高但理由一字未改，照樣紅；補上這次的 PR 編號就過。否則一次豁免等於永久豁免。
+3. **「可以收緊」和收緊用同一條公式。** 收緊後不會變的行就不提示，例如 700 行的 TS 檔上限 800。
+4. **只有兩種情況跳過 merge-base 比對**：掃描根目錄沒有 `.git`（用 `os.Lstat` 看，不讓 git 往上找到別的 repo），或沒有 `origin/main`。其他 git 失敗一律紅，包括淺層 clone 找不到共同祖先。
+5. **merge-base 上的 baseline 格式有錯時，讀得懂的行照樣比**，並印說明。所以修格式的 PR 過得了，但不能順便調高。
 6. **`-update` 寫檔前，也拿要寫的內容和 merge-base 比。** 刪掉 baseline 重建來放寬，當場就紅，不會寫下去。
+7. **紅的訊息最多三行，每條各自一個子測試。** `pdx test` 對每個失敗的測試只顯示前三行；全部寫在同一個測試裡，第二條以後就看不到。提示（可以收緊、豁免、跳過的原因、秒數）只在完整 log 裡，豁免另外看得到 PR 的 diff。
 
 ## Review Focus
 
 - 路徑含空白：以 tab 分欄，鍵原樣保留（Task 1）。
 - baseline 被編輯器存成 CRLF、或最後一行沒有換行：前者紅並說明原因，後者照常接受（Task 1）。
-- worktree 沒有 `origin/main`、沒有 `.git`，或位在別的 repo 底下：跳過比對並說明，超過上限照樣紅（Task 2）。
+- worktree 沒有 `origin/main`、沒有 `.git`，或位在別的 repo 底下：跳過比對並說明，超過上限照樣紅；淺層 clone 之類的 git 錯誤則是紅（Task 2）。
 - 刪掉 baseline 再重建，想藉此放寬：紅，不寫檔（Task 2）。
 - 掃描目錄被改名或搬走：紅，不能把「沒掃到」當成「沒問題」（Task 2）。
 
@@ -74,7 +75,7 @@ type entry struct {
 	cap    int
 	reason string // "" when the line has none
 }
-func parseBaseline(data []byte) ([]entry, error) // the error names the line number
+func parseBaseline(data []byte) ([]entry, error) // the error names the first bad line; the entries it could read are returned with it (a duplicate keeps the lower cap)
 func formatBaseline(entries []entry) []byte      // sorts by key; every line ends in \n
 
 type rule struct {
@@ -100,7 +101,7 @@ func loosened(r rule, base, head []entry, counts map[string]int) (red, notes []s
 
 - `tighten`：實況 ≤ `limit(key)` 就刪行；否則上限改成 `min(舊上限, max(實況, floor))`。理由照留。
 - `generate`：每個實況 > `limit(key)` 的鍵，上限是 `max(實況, floor)`，沒有理由。
-- `loosened`：兩邊各取實際上限（補充 1）；head 較高時，理由是空的或和 base 那一行相同就紅，否則是 note。
+- `overCap` 與 `loosened` 都用實際上限（補充 1）。`loosened`比兩邊：head 較高時，理由是空的或和 base 那一行相同就紅，否則是 note。
 
 - [ ] **Step 1: 寫失敗的測試**（`ratchet_cases_test.go`，表格式）。測試用的規則：`limit` 是 `.go` 800、`.ts` 500，其他 0；`floor` 800。
 
@@ -117,6 +118,7 @@ func loosened(r rule, base, head []entry, counts map[string]int) (red, notes []s
 | 上限是 `x`、`-1`、`0`、`+5`、`007` | 錯誤，含行號 |
 | `b.go` 在 `a.go` 前 | 錯誤，訊息含 `排序` |
 | `a.go` 出現兩次 | 錯誤，訊息含 `重複` |
+| 三行，中間那行壞掉 | 錯誤，同時回傳另外兩筆 |
 
 `TestFormatBaselineRoundTrip`：未排序的三筆（一筆有理由）→ 輸出已排序；再解析得到相同的三筆；空的清單輸出 0 bytes。
 
@@ -127,6 +129,7 @@ func loosened(r rule, base, head []entry, counts map[string]int) (red, notes []s
 | `a.go 870` | 870 | 沒有紅 |
 | `a.go 870` | 878 | 1 條，同時含 `a.go`、`878`、`870`、`多 8 行` |
 | 無 | `new.ts` 500 | 沒有紅 |
+| `new.ts 450` | 490 | 沒有紅（門檻 500） |
 | 無 | `new.ts` 501 | 1 條，並含可以直接貼上的 `new.ts\t501\t` |
 | `gone.go 900` | 無 | 沒有紅 |
 
@@ -156,12 +159,15 @@ func loosened(r rule, base, head []entry, counts map[string]int) (red, notes []s
 | `a.go 870` | `a.go 878 #1 原因`，實況 878 | note |
 | 同上 | 同上，實況 860 | note，含 `高 18` |
 | `a.go 870 #1 原因` | `a.go 878 #1 原因` | 紅 |
+| `a.go 870 #1 原因` | `a.go 878 #1 原因；#2 再加` | note |
 | 無 | `n.ts 510` | 紅 |
+| `n.ts 450` | 刪行 | 沒有紅，也沒有 note |
+| `a.go 870 #1 原因` | 同一行，另加 `b.go 900 #2 原因` | 只有 `b.go` 的 note |
 | 無 | `n.ts 500` | 沒有紅，也沒有 note |
 | `a.go 870` | `a.go 850`，或刪行 | 沒有紅，也沒有 note |
 
 - [ ] **Step 2:** `pdx test go-pkg -- ./internal/archguard/`，預期編譯失敗（函式未定義）。
-- [ ] **Step 3: 實作。** 紅的訊息照規格 §3.3 的三件事：哪個鍵、上限與實況、怎麼辦。最後一行給可以直接貼進 baseline 的內容，理由的位置寫 `<PR 或 issue 編號與原因>`。
+- [ ] **Step 3: 實作。** 紅的訊息照規格 §3.3 的三件事：哪個鍵、上限與實況、怎麼辦。共三行，第三行是可以直接貼進 baseline 的內容，理由的位置寫 `<PR 或 issue 編號與原因>`。測試也驗行數 ≤ 3。
 - [ ] **Step 4:** 同一個指令，預期通過；`gofmt -l internal/archguard` 沒有輸出。
 - [ ] **Step 5:** Commit：`feat(archguard): baseline 讀寫與只准變好的判定`
 
@@ -207,19 +213,23 @@ func runGuard(root string, rules []rule, update bool) report // writes baselines
 | 名稱 | 情況 | 結果 |
 |---|---|---|
 | missing baseline | 沒有 baseline 檔 | 紅，含 `arch-guard-tighten` |
-| generate | 同上，`update` | 寫出 baseline，沒有紅；接著不帶 `update` 也沒有紅 |
+| generate | 有 git 與 `origin/main`，那裡沒有 baseline，有一個超過門檻的檔，`update` | 寫出 baseline，沒有紅；接著不帶 `update` 也沒有紅 |
 | over cap, no git | 沒有 `.git`，某檔超過上限 | 紅；note 說明跳過比對 |
 | no git, clean | 沒有 `.git`，都在上限內 | 沒有紅；note 說明跳過比對 |
 | no origin/main | 有 `.git`，沒有 `origin/main` | 同上一列 |
-| inside another repo | 假 repo 是外層 git repo 的子目錄 | 同上一列 |
+| inside another repo | 假 repo 是外層 git repo 的子目錄，外層有 `origin/main`，而且那裡同路徑的 baseline 上限較低 | 沒有紅；note 說明沒有 `.git` |
+| no common ancestor | `origin/main` 指向另一個沒有共同祖先的 commit | 紅，含 `merge-base` |
 | can tighten | 實況低於上限 | 沒有紅；note 含鍵與 `可以收緊`；baseline 檔的內容不變 |
 | tighten | 同上，`update` | 檔案已調低；再跑一次 `update`，位元組不變 |
 | update refuses | 兩條規則，一條可收緊、另一條超過上限，`update` | 紅；兩個 baseline 檔的位元組都不變 |
 | raised | merge-base 有 baseline，head 調高沒寫理由 | 紅 |
 | raised with reason | 同上，有寫理由 | 沒有紅；note 含理由 |
 | rebuilt | 檔變大、刪掉 baseline、`update` | 紅；沒有產生檔案 |
-| new rule | merge-base 沒有這個 baseline 檔 | 沒有紅 |
-| broken at base | merge-base 上的 baseline 格式錯誤，head 已修好 | 沒有紅；note 說明跳過 |
+| rebuilt, same | 刪掉 baseline、檔沒有變大、`update` | 沒有紅；內容與原本相同 |
+| renamed | 超過門檻的檔改名，沒加新的行 | 新鍵紅；補上有理由的行後沒有紅，舊鍵的 note 含 `可以收緊` |
+| main tightened | 分支把 850 行的檔加到 860（上限 870），綠；main 收緊到 850，分支併入 main | 併入前沒有紅，併入後紅 |
+| broken at base | merge-base 上的 baseline 沒有排序，head 已排好 | 沒有紅；note 說明 merge-base 的檔有錯 |
+| broken at base, raised | 同上，head 另外把一行調高，沒寫理由 | 紅 |
 | malformed | head 的 baseline 沒有排序 | 紅，含檔名與行號 |
 
 「update refuses」的第二條規則在測試裡自己定義（例如用檔案數當計數）。
@@ -230,10 +240,10 @@ func runGuard(root string, rules []rule, update bool) report // writes baselines
 - [ ] **Step 3: 實作。** 有順序或容易做錯的地方：
   - `runGuard`：掃描 → 讀全部 baseline → 判定全部規則 → 沒有紅而且是 `update` 才寫。掃描失敗就直接回報紅，不往下做。只寫內容有變的檔。
   - `update` 時拿「要寫的內容」和 merge-base 比；平常拿檔案現在的內容比。
-  - `mergeBaseLookup`：`git rev-parse --show-toplevel` 的結果與 `root` 都先 `filepath.EvalSymlinks` 再比（macOS 的 `/var` 是連結）；接著 `git merge-base HEAD origin/main`。這兩步失敗才是 `skip`。
+  - `mergeBaseLookup`：先 `os.Lstat(root/.git)`，不存在才是「沒有 `.git`」（worktree 的 `.git` 是檔案，不是目錄）；再 `git show-ref --verify --quiet refs/remotes/origin/main`，結束碼 1 才是「沒有 `origin/main`」；最後 `git merge-base HEAD origin/main`，失敗時每次 `lookup` 都回那個錯誤。訊息附 git 的 stderr。
   - `lookup`：先 `git ls-tree --name-only <sha> -- <path>` 看檔在不在，沒有輸出才是 `exists=false`；在的話用 `git show <sha>:<path>` 讀。git 指令失敗要回 `err`，並判為紅，不可以當成檔案不存在。
   - `isProduction` 的 Go 套件看所在目錄名是否以 `test` 結尾；`test-*.ts` 這一條只套用在 `spa/src` 底下。
-  - `TestArchGuard`：`root` 是 `../..` 的絕對路徑；`red` 每條一個 `t.Error`，`notes` 用 `t.Log`；最後印 `掃描 <N> 個檔，<秒> 秒`。旗標是 `flag.Bool("update", false, …)`。
+  - `TestArchGuard`：`root` 是 `../..` 的絕對路徑；`red` 每條一個子測試（`t.Run` 裡 `t.Error`），`notes` 用 `t.Log`；最後印 `掃描 <N> 個檔，<秒> 秒`。旗標是 `flag.Bool("update", false, …)`。
 - [ ] **Step 4:** 跑同一個指令，預期只有 `TestArchGuard` 紅，訊息說 baseline 不存在。
 - [ ] **Step 5: 產生 baseline。** `go test -count=1 ./internal/archguard/ -run '^TestArchGuard$' -update`，然後核對：
   - 筆數等於現在超過門檻的檔數。規格量到 Go 13、TS 21、TSX 14、JS 2，共 50；不同就先用 `wc -l` 查出是哪個檔，不要直接接受。
@@ -250,7 +260,7 @@ func runGuard(root string, rules []rule, update bool) report // writes baselines
 - [ ] **Step 1:** 加規格 §3 的 `[tasks.arch-guard]` 與 `[tasks.arch-guard-tighten]`，欄位照抄。前面各一行英文註解：前者說明 `-count=1` 是因為結果取決於整個 repo 的原始碼；後者說明只在出版的 bump PR 跑，會改寫呼叫端工作樹的 baseline。
 - [ ] **Step 2:** `pdx test arch-guard`，預期通過，工作樹沒有變動。記下秒數，PR 說明要寫。
 - [ ] **Step 3: 實測收緊會寫進工作樹。** 把 `baseline/file-lines.txt` 裡 `internal/module/agent/frame_ops.go` 的上限暫時加 10 並補上理由 `實測`，跑 `pdx test arch-guard-tighten`。預期上限回到原值，理由還在。用 `git checkout -- internal/archguard/baseline/file-lines.txt` 還原，再跑一次 `pdx test arch-guard-tighten`，預期 `git status --short` 只剩 `.wwd/tasks.toml`。
-- [ ] **Step 4: 實測會紅。** 在 `internal/module/agent/frame_ops.go` 檔尾加一行註解，跑 `pdx test arch-guard`，預期紅，而且終端看得到完整的訊息；用 `git checkout --` 還原。
+- [ ] **Step 4: 實測會紅。** 在 `internal/module/agent/frame_ops.go` 檔尾加一行註解，跑 `pdx test arch-guard`，預期紅，而且終端看得到那一條的三行訊息，不只在 log 裡；用 `git checkout --` 還原。
 - [ ] **Step 5:** Commit：`chore(wwd): arch-guard 與 arch-guard-tighten 兩個 task`
 
 ## PR 層
@@ -262,7 +272,7 @@ pdx test go-changed ./internal/archguard/ ./internal/wwd/... ./cmd/wwd/ ./cmd/pd
 pdx test lint
 ```
 
-改壞法只針對新測試，一次一條，前後 `git status --short` 為空：上限比較改成 `>=`；`tighten` 拿掉 `min`；`loosened` 不比對舊理由；`update` 有紅仍寫檔；git 讀取失敗當成檔不存在；拿掉「某類檔沒掃到」的檢查。每一條都要有測試變紅。
+改壞法只針對新測試，一次一條，前後 `git status --short` 為空：上限比較改成 `>=`；`tighten` 拿掉 `min`；`loosened` 不比對舊理由；`update` 有紅仍寫檔；git 讀取失敗當成檔不存在；拿掉「某類檔沒掃到」的檢查；拿掉 `.git` 的 `Lstat` 檢查。每一條都要有測試變紅。
 
 PR 說明寫三件事：要跑的指令（`pdx test arch-guard`）、大約幾秒、紅了怎麼辦（含豁免行的寫法）。
 
