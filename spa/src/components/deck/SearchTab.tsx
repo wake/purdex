@@ -71,7 +71,7 @@ function Results({ paneKey, binding, hostId, sessionId, narrow, q }: SidebarCont
     fetchPage: (cursor, signal) => searchConversation(hostId, sessionId, { q, cursor, limit: BATCH, signal }).then(
       (p) => ({ items: p.results, cursor: p.cursor }),
       (err) => {
-        // Any other 4xx says the same however often it is asked: the list ends here, and draws nothing.
+        // Any other 4xx says the same however often it is asked: the list ends here, and its end says nothing.
         if (!(err instanceof ConversationApiError) || err.status < 400 || err.status >= 500 || CURSOR_CODES.includes(err.code)) throw err
         return { items: [], note: 'refused' }
       },
@@ -117,26 +117,24 @@ function Results({ paneKey, binding, hostId, sessionId, narrow, q }: SidebarCont
 
   return (
     <div ref={attach}>
-      {list?.note === 'refused' ? null : (
-        <>
-          <ul>
-            {list?.items.map((r) => (
-              <li key={r.item_id} data-testid="search-row">
-                <button type="button" onClick={() => void open(r)} className="block w-full cursor-pointer px-3 py-2 text-left hover:bg-surface-hover">
-                  <span className="flex items-center gap-1.5 deck-t-down text-text-muted">
-                    <span>{formatHandoffTime(r.at, now)}</span>
-                    <span data-testid="search-who" className="flex min-w-0 items-center truncate">{who(r)}</span>
-                  </span>
-                  <span className="line-clamp-3 break-words deck-t-base text-text-primary">{marked(r.snippet, q)}</span>
-                </button>
-                {gone === r.item_id && <p className="px-3 pb-2 deck-t-down text-text-muted">{t('panel.gone')}</p>}
-              </li>
-            ))}
-          </ul>
-          <p className="px-3 py-2 text-center deck-t-down text-text-muted">
-            {t(!list?.done ? 'deck.paging' : list.items.length ? 'deck.history_start' : 'room.search.none')}
-          </p>
-        </>
+      <ul>
+        {list?.items.map((r) => (
+          <li key={r.item_id} data-testid="search-row">
+            <button type="button" onClick={() => void open(r)} className="block w-full cursor-pointer px-3 py-2 text-left hover:bg-surface-hover">
+              <span className="flex items-center gap-1.5 deck-t-down text-text-muted">
+                <span>{formatHandoffTime(r.at, now)}</span>
+                <span data-testid="search-who" className="flex min-w-0 items-center truncate">{who(r)}</span>
+              </span>
+              <span className="line-clamp-3 break-words deck-t-base text-text-primary">{marked(r.snippet, q)}</span>
+            </button>
+            {gone === r.item_id && <p className="px-3 pb-2 deck-t-down text-text-muted">{t('panel.gone')}</p>}
+          </li>
+        ))}
+      </ul>
+      {list?.note !== 'refused' && (
+        <p className="px-3 py-2 text-center deck-t-down text-text-muted">
+          {t(!list?.done ? 'deck.paging' : list.items.length ? 'deck.history_start' : 'room.search.none')}
+        </p>
       )}
     </div>
   )

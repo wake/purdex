@@ -174,6 +174,16 @@ describe('SearchTab: asking', () => {
     expect(content()).toBe('')
   })
 
+  it('a later batch refused: the rows stay, the end says nothing, and it is not asked again', async () => {
+    searchConversation.mockResolvedValueOnce(answer([hit('u9'), hit('a9')], 'c1')).mockRejectedValue(new ConversationApiError(403, 'forbidden'))
+    await mount()
+    await type('needle')
+    await tick(30_000)
+    expect(rows()).toHaveLength(2)
+    for (const key of ['deck.paging', 'deck.history_start', 'room.search.none']) expect(screen.queryByText(t(key))).toBeNull()
+    expect(searchConversation).toHaveBeenCalledTimes(2)
+  })
+
   it('a word refused by one host still searches on another', async () => {
     searchConversation.mockRejectedValueOnce(new ConversationApiError(404, 'not_found'))
     await mount()
