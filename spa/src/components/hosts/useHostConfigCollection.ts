@@ -220,7 +220,7 @@ export function useHostConfigCollection<T extends WithId>(
   const confirmDelete = useCallback((id: string) => {
     setDeleting(null)
     void remove(id)
-  }, [remove])
+  }, [remove, setDeleting])
 
   return {
     items,
@@ -237,7 +237,7 @@ export function useHostConfigCollection<T extends WithId>(
     submit,
     deleting,
     askDelete: setDeleting,
-    cancelDelete: useCallback(() => setDeleting(null), []),
+    cancelDelete: useCallback(() => setDeleting(null), [setDeleting]),
     confirmDelete,
     move,
     remove,
