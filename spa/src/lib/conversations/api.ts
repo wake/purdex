@@ -74,3 +74,28 @@ export function fetchConversationSubagent(hostId: string, sessionId: string, age
     .then((r) => readJson<{ items?: SubagentAnswer['items']; partial?: boolean }>(r))
     .then((b) => ({ items: b.items ?? [], partial: b.partial === true }))
 }
+
+export interface PromptEntry {
+  id: string
+  turn_index: number
+  item_index: number
+  at: number
+  source: 'user' | 'queued'
+  /** The first 200 characters of the message. */
+  text: string
+}
+
+export interface PromptsPage {
+  /** Newest first. */
+  prompts: PromptEntry[]
+  /** Absent: the oldest message has been seen. */
+  cursor?: string
+}
+
+export function fetchPrompts(hostId: string, sessionId: string, opts: { cursor?: string; limit?: number; signal?: AbortSignal } = {}): Promise<PromptsPage> {
+  const q = new URLSearchParams()
+  if (opts.cursor !== undefined) q.set('cursor', opts.cursor)
+  if (opts.limit !== undefined) q.set('limit', String(opts.limit))
+  const qs = q.toString()
+  return pinnedHostFetch(hostId, `${base(sessionId)}/prompts${qs ? `?${qs}` : ''}`, { signal: opts.signal }).then((r) => readJson<PromptsPage>(r))
+}

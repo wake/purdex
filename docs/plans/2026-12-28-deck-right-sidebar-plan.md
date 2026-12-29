@@ -363,7 +363,7 @@
   5. 409 `cursor_stale` 時清空並從頭拿；
   6. 拿的過程中卸載會 abort；掛回來時用記憶裡的游標接著拿，已載入的列不重拿；
   7. `key` 變了（P4b 的搜尋字）時丟掉舊結果、abort 進行中的請求。舊請求晚到的回應不會寫進新的清單；
-  8. 503 `busy`：1 s 後重試同一批，最多 3 次（fake timers）。
+  8. 拿批失敗（409 `cursor_stale` 以外，含 503 `busy`）：1 s、2 s、4 s 後重試同一批，之後每 8 s 一次，分頁開著就不放棄（fake timers）。
 - **實作**：新檔 `spa/src/components/deck/usePagedList.ts`（約 85 行）。
   - 清單狀態存在 `sidebar-memory` 的 `lists[tab]`，型別定為 `{ key: string; items: T[]; cursor: string | null; done: boolean }`。`loading` 與 AbortController 放元件內就好，卸載時本來就要 abort；
   - 門檻常數 `NEAR_END = 120`，註解指向 `useOlderTurns.ts:19`。
