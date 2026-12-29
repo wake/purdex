@@ -150,4 +150,57 @@ describe('usePagedList', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
     expect(calls).toEqual([undefined, undefined, undefined, undefined])
   })
+
+  it.each([
+    ['an API error', () => new ConversationApiError(500, 'read_failed')],
+    ['a plain Error', () => new TypeError('network')],
+  ])('%s asks the same batch again after 1 s and writes the answer', async (_name, fail) => {
+    vi.useFakeTimers()
+    const b = makeBox(1000)
+    const calls: (string | undefined)[] = []
+    const fetchPage: Fetch = async (c) => {
+      calls.push(c)
+      if (calls.length === 2) throw fail()
+      return c ? { items: [2] } : { items: [1], cursor: 'c1' }
+    }
+    const { result } = mount(fetchPage, b.box)
+    await flush()
+    scrollTo(b, 800)
+    await flush()
+    expect(calls).toEqual([undefined, 'c1'])
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(calls).toEqual([undefined, 'c1', 'c1'])
+    expect(result.current?.items).toEqual([1, 2])
+  })
+
+  it('keeps failing: waits 1 s, 2 s, 4 s, then stops until the reader scrolls to the bottom again', async () => {
+    vi.useFakeTimers()
+    const b = makeBox(1000)
+    let calls = 0
+    const fetchPage: Fetch = async () => { calls += 1; throw new Error('down') }
+    mount(fetchPage, b.box)
+    await flush()
+    for (const [wait, n] of [[1000, 2], [2000, 3], [4000, 4]]) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(wait - 1) })
+      expect(calls).toBe(n - 1)
+      await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+      expect(calls).toBe(n)
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+    expect(calls).toBe(4)
+    scrollTo(b, 800)
+    await flush()
+    expect(calls).toBe(5)
+  })
+
+  it('unmounting while a retry waits: the timer asks nothing', async () => {
+    vi.useFakeTimers()
+    let calls = 0
+    const fetchPage: Fetch = async () => { calls += 1; throw new Error('down') }
+    const view = mount(fetchPage, makeBox().box)
+    await flush()
+    view.unmount()
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(calls).toBe(1)
+  })
 })

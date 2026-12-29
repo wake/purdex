@@ -1,7 +1,8 @@
 // spa/src/components/deck/usePagedList.ts — a list read batch by batch as the reader nears the bottom of `box`. The rows and the cursor live
 // in `sidebar-memory` (the tab unmounts on a tab switch); only the request in flight lives here, and it is aborted with the component.
 // A batch is asked for on mount (nothing loaded), when the box is within NEAR_END of the bottom (scroll, or after a batch landed — which also
-// covers a content too short to scroll). 409 `cursor_stale` empties the list and starts over; 503 `busy` retries the same batch.
+// covers a content too short to scroll). 409 `cursor_stale` empties the list and starts over; any other failure asks the same
+// batch again by itself (1 s, 2 s, 4 s, as useOlderTurns backs off), then waits for the reader.
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { ConversationApiError } from '../../lib/conversations/api'
 import { readSidebar, setSidebarList, useSidebar, type SidebarTab } from '../../lib/conversations/sidebar-memory'
@@ -11,8 +12,8 @@ export interface PagedList<T> { key: string; items: T[]; cursor: string | null; 
 
 /** As `TOP_REACH` of `hooks/useOlderTurns.ts`, at the other end. */
 export const NEAR_END = 120
-const BUSY_RETRIES = 3
-const BUSY_RETRY_MS = 1000
+const AUTO_RETRIES = 3
+const RETRY_MS = 1000
 
 interface Args<T> {
   paneKey: string
@@ -55,8 +56,8 @@ export function usePagedList<T>({ paneKey, binding, tab, listKey, box, fetchPage
       } catch (err) {
         if (ac.signal.aborted) return
         const code = err instanceof ConversationApiError ? err.code : ''
-        if (code === 'busy' && retries < BUSY_RETRIES) { setTimeout(() => void run(retries + 1), BUSY_RETRY_MS); return }
-        inflight.current = null // any other failure: the reader's next scroll (or coming back to the tab) asks again
+        if (code !== 'cursor_stale' && retries < AUTO_RETRIES) { setTimeout(() => void run(retries + 1), RETRY_MS * 2 ** retries); return }
+        inflight.current = null // given up: the reader's next scroll (or coming back to the tab) asks again
         if (code === 'cursor_stale') setSidebarList(paneKey, binding, tab, undefined)
       }
     }
