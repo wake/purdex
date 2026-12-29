@@ -17,7 +17,7 @@ vi.mock('../../lib/conversations/sidebar-tabs', async (orig) => {
   return {
   useSidebarTabIds: (hostId: string) => ids.value ?? actual.useSidebarTabIds(hostId),
   SIDEBAR_CONTENT: {
-    prompts: (p: SidebarContentProps) => <div data-testid="content-prompts" data-narrow={String(p.narrow)}><input data-testid="field" /></div>,
+    prompts: (p: SidebarContentProps) => <div data-testid="content-prompts" data-narrow={String(p.narrow)}><input data-testid="field" /><button type="button" data-testid="row">row</button></div>,
     search: () => <div data-testid="content-search" />,
   },
   }
@@ -37,7 +37,7 @@ const aside = () => screen.queryByTestId('session-sidebar-content')
 
 beforeEach(() => {
   ids.value = ['prompts', 'search']
-  useLayoutStore.setState({ sessionSidebarHidden: false })
+  useLayoutStore.setState({ sessionSidebarHidden: false, sessionSidebarWidth: 280 })
   clearAllPanels(); forgetSidebar(P); clearAllFinds()
 })
 afterEach(cleanup)
@@ -151,6 +151,93 @@ describe('SessionSidebar', () => {
     render(mount())
     expect(screen.getByTestId('content-prompts')).toBeTruthy()
     expect(screen.getByTestId('session-sidebar-scroll').scrollTop).toBe(120)
+  })
+})
+
+describe('SessionSidebar width', () => {
+  const stored = () => useLayoutStore.getState().sessionSidebarWidth
+  const drawn = () => aside()!.style.width
+  const handle = () => screen.getByTestId('resize-hit')
+  // The handle is on the left edge: the pointer going left widens.
+  const down = () => fireEvent.mouseDown(handle(), { clientX: 500 })
+  const moveBy = (dx: number) => fireEvent.mouseMove(document, { clientX: 500 - dx })
+  const up = () => fireEvent.mouseUp(document)
+  const open = (width = 2000) => { openSidebarTab(P, B1, 'prompts'); return render(mount(width)) }
+
+  it('the drawn width follows the drag, the store only the release', () => {
+    open()
+    down(); moveBy(50)
+    expect(drawn()).toBe('330px')
+    expect(stored()).toBe(280)
+    up()
+    expect(stored()).toBe(330)
+    expect(drawn()).toBe('330px')
+  })
+
+  it.each([[1000, '600px', 600], [-1000, '120px', 120]])('a drag by %i stops at %s', (dx, css, saved) => {
+    open()
+    down(); moveBy(dx)
+    expect(drawn()).toBe(css)
+    up()
+    expect(stored()).toBe(saved)
+  })
+
+  it('unmounted mid-drag (the tab collapses): nothing is written, and it opens again at the stored width', () => {
+    open()
+    down(); moveBy(50)
+    act(() => openPanel(P, B1, { kind: 'changes' }))
+    up()
+    expect(stored()).toBe(280)
+    act(() => closePanel(P))
+    expect(drawn()).toBe('280px')
+  })
+
+  it('a narrow pane draws less than the stored width, and dragging outwards there writes nothing', () => {
+    useLayoutStore.setState({ sessionSidebarWidth: 600 })
+    open(668)
+    expect(drawn()).toBe('280px')
+    const write = vi.spyOn(useLayoutStore.getState(), 'setSessionSidebarWidth')
+    down(); moveBy(200); up()
+    expect(write).not.toHaveBeenCalled()
+    expect(stored()).toBe(600)
+  })
+
+  it('narrow is judged with the drawn width', () => {
+    useLayoutStore.setState({ sessionSidebarWidth: 120 })
+    open(508)
+    expect(screen.getByTestId('content-prompts').dataset.narrow).toBe('false')
+    cleanup()
+    open(507)
+    expect(screen.getByTestId('content-prompts').dataset.narrow).toBe('true')
+  })
+
+  it.each([[50, '330px', 330], [0, '500px', 500]])('another window writes mid-drag (moved %i): the draft is drawn, then %s', (dx, css, saved) => {
+    open()
+    down(); moveBy(dx)
+    act(() => useLayoutStore.setState({ sessionSidebarWidth: 500 }))
+    expect(drawn()).toBe(`${280 + dx}px`)
+    up()
+    expect(drawn()).toBe(css)
+    expect(stored()).toBe(saved)
+  })
+})
+
+describe('SessionSidebar Esc and the focus', () => {
+  it('Esc from inside the content moves the focus to that tab’s rail icon', () => {
+    openSidebarTab(P, B1, 'prompts')
+    render(mount())
+    screen.getByTestId('row').focus()
+    fireEvent.keyDown(screen.getByTestId('row'), { key: 'Escape' })
+    expect(aside()).toBeNull()
+    expect(document.activeElement).toBe(icon(PROMPTS))
+  })
+
+  it('does not take the focus when it is not in the content', () => {
+    openSidebarTab(P, B1, 'prompts')
+    render(<><button type="button">outside</button>{mount()}</>)
+    screen.getByRole('button', { name: 'outside' }).focus()
+    fireEvent.keyDown(screen.getByTestId('row'), { key: 'Escape' })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'outside' }))
   })
 })
 

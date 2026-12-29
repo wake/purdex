@@ -1,11 +1,11 @@
-// spa/src/components/deck/SessionSidebar.tsx — the right SIDEBAR of a deck / chat pane: a 28 px rail of tab icons and, beside it, a 280 px
-// content area for the open tab. Wraps `SessionPanelSplit` (the existing detail panel), which it does not change. The frame and the
+// spa/src/components/deck/SessionSidebar.tsx — the right SIDEBAR of a deck / chat pane: a 28 px rail of tab icons and, beside it, a
+// content area (280 px, draggable) for the open tab. Wraps `SessionPanelSplit` (the existing detail panel), which it does not change. The frame and the
 // chat column are always drawn, so showing / hiding the sidebar never remounts the chat. Narrow panes dock too (the chat just gets
 // narrower); `narrow` is only a flag for the tab's content. State lives in `sidebar-memory`.
-import { useCallback, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ChatText, MagnifyingGlass } from '@phosphor-icons/react'
 import { useI18nStore } from '../../stores/useI18nStore'
-import { useLayoutStore } from '../../stores/useLayoutStore'
+import { MAX_WIDTH, MIN_WIDTH, useLayoutStore } from '../../stores/useLayoutStore'
 import { closePanel, usePanel } from '../../lib/conversations/panel-memory'
 import {
   openSidebarTab, readSidebar, rebindSidebar, restoreSidebarTab, setSidebarList, setSidebarScroll, toggleSidebarTab, collapseSidebar, useSidebar, type SidebarTab,
@@ -13,11 +13,10 @@ import {
 import { findKey, requestFind, useFindState } from '../../lib/conversations/find-memory'
 import { normalizeQuery } from '../../lib/nex/transcript-search'
 import { SIDEBAR_CONTENT, useSidebarTabIds } from '../../lib/conversations/sidebar-tabs'
-import { CHAT_MIN_W } from './split-layout'
+import { CHAT_MIN_W, RAIL_W, sidebarWidth } from './split-layout'
+import { RegionResize } from '../RegionResize'
 import { useWidth } from './use-width'
 
-const RAIL_W = 28
-const CONTENT_W = 280
 const ICONS: Record<SidebarTab, typeof ChatText> = { prompts: ChatText, search: MagnifyingGlass }
 const LABEL_KEY: Record<SidebarTab, string> = { prompts: 'sidebar.prompts', search: 'room.search.placeholder' }
 
@@ -44,12 +43,9 @@ export function SessionSidebar({ paneKey, binding, hostId, sessionId, children, 
   const shown = !hidden && tabs.length > 0
   const tab = shown && state.tab && tabs.includes(state.tab) ? state.tab : null
   const open = tab !== null && !panelOpen
-  const narrow = width !== null && width - RAIL_W - CONTENT_W < CHAT_MIN_W
-
-  const scroller = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    if (open && tab && scroller.current) scroller.current.scrollTop = readSidebar(paneKey, binding).scroll[tab] ?? 0
-  }, [open, tab, paneKey, binding])
+  const drag = useSidebarDrag(width)
+  const narrow = width !== null && width - RAIL_W - drag.drawn < CHAT_MIN_W
+  const rail = useRef<HTMLElement>(null)
 
   // The search tab goes with the ⌘F bar (spec §4.4): the bar opening opens it (not in a pane too narrow for both, nor hidden, nor
   // under the existing panel), the bar
@@ -88,31 +84,31 @@ export function SessionSidebar({ paneKey, binding, hostId, sessionId, children, 
     // The existing panel and the content area never share the pane: opening a tab shuts the panel first.
     if (panelOpen) { closePanel(paneKey); openSidebarTab(paneKey, binding, id) } else toggleSidebarTab(paneKey, binding, id)
   }
-  const onKeyDown = useCallback((e: KeyboardEvent<HTMLElement>) => {
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (e.key !== 'Escape' || e.defaultPrevented) return
     const el = e.target as HTMLElement | null
     if (el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.isContentEditable)) return
+    // The content goes away with the focus in it: hand it to the tab's icon, not to the page.
+    if (e.currentTarget.contains(document.activeElement)) rail.current?.querySelector<HTMLElement>(`[data-tab="${tab}"]`)?.focus()
     collapseSidebar(paneKey, binding)
-  }, [paneKey, binding])
+  }
 
   const Content = tab ? SIDEBAR_CONTENT[tab] : undefined
   return (
     <div ref={attach} data-testid="session-sidebar-frame" className="relative flex h-full min-w-0">
       <div className="flex min-w-0 flex-1 flex-col">{children}</div>
       {open && tab && (
-        <aside data-testid="session-sidebar-content" onKeyDown={onKeyDown} style={{ width: CONTENT_W }} className="flex shrink-0 flex-col border-l border-border-subtle bg-surface-primary">
-          <div ref={scroller} data-testid="session-sidebar-scroll" key={tab} onScroll={(e) => setSidebarScroll(paneKey, tab, e.currentTarget.scrollTop)} className="min-h-0 flex-1 overflow-y-auto">
-            {Content && <Content paneKey={paneKey} binding={binding} hostId={hostId} sessionId={sessionId} narrow={narrow} />}
-          </div>
-        </aside>
+        <SidebarContentArea tab={tab} paneKey={paneKey} binding={binding} drag={drag} onKeyDown={onKeyDown}>
+          {Content && <Content paneKey={paneKey} binding={binding} hostId={hostId} sessionId={sessionId} narrow={narrow} />}
+        </SidebarContentArea>
       )}
       {shown && (
-        <nav aria-label={t('sidebar.rail')} style={{ width: RAIL_W }} className="flex shrink-0 flex-col items-center gap-1 border-l border-border-subtle py-2">
+        <nav ref={rail} aria-label={t('sidebar.rail')} style={{ width: RAIL_W }} className="flex shrink-0 flex-col items-center gap-1 border-l border-border-subtle py-2">
           {tabs.map((id) => {
             const Icon = ICONS[id]
             const lit = open && tab === id
             return (
-              <button key={id} type="button" aria-label={t(LABEL_KEY[id])} title={t(LABEL_KEY[id])} aria-pressed={lit} onClick={() => click(id)}
+              <button key={id} data-tab={id} type="button" aria-label={t(LABEL_KEY[id])} title={t(LABEL_KEY[id])} aria-pressed={lit} onClick={() => click(id)}
                 className={`flex size-6 cursor-pointer items-center justify-center rounded ${lit ? 'text-accent' : 'text-text-muted hover:text-text-primary'}`}>
                 <Icon size={16} />
               </button>
@@ -121,5 +117,63 @@ export function SessionSidebar({ paneKey, binding, hostId, sessionId, children, 
         </nav>
       )}
     </div>
+  )
+}
+
+/**
+ * The content width while it is dragged: a draft, written to the store when the gesture ends and only if it moved (a narrow pane draws
+ * less than the stored width, and that must not overwrite it).
+ */
+function useSidebarDrag(paneW: number | null) {
+  const saved = useLayoutStore((s) => s.sessionSidebarWidth)
+  const fit = sidebarWidth(saved, paneW)
+  const gesture = useRef<{ from: number; to: number } | null>(null)
+  const [draft, setDraft] = useState<number | null>(null)
+  return {
+    drawn: draft ?? fit,
+    onResize: (delta: number) => {
+      const g = gesture.current ?? { from: fit, to: fit }
+      const to = Math.max(MIN_WIDTH, Math.min(sidebarWidth(MAX_WIDTH, paneW), g.to + delta))
+      gesture.current = { from: g.from, to }
+      setDraft(to)
+    },
+    onResizeEnd: () => {
+      const g = gesture.current
+      gesture.current = null
+      setDraft(null)
+      if (g && g.to !== g.from) useLayoutStore.getState().setSessionSidebarWidth(g.to)
+    },
+    cancel: () => {
+      gesture.current = null
+      setDraft(null)
+    },
+  }
+}
+
+/** The open tab's box. Its own component, so every mount puts the reader's place back. */
+function SidebarContentArea({ tab, paneKey, binding, drag, onKeyDown, children }: {
+  tab: SidebarTab
+  paneKey: string
+  binding: string
+  drag: ReturnType<typeof useSidebarDrag>
+  onKeyDown: (e: KeyboardEvent<HTMLElement>) => void
+  children: ReactNode
+}) {
+  const scroller = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = readSidebar(paneKey, binding).scroll[tab] ?? 0
+  }, [tab, paneKey, binding])
+  // Gone mid-drag: RegionResize drops its listeners without ending the gesture, so the draft goes here.
+  const cancel = useRef(drag.cancel)
+  useEffect(() => () => cancel.current(), [])
+  return (
+    <aside data-testid="session-sidebar-content" onKeyDown={onKeyDown} style={{ width: drag.drawn }} className="flex shrink-0 bg-surface-primary">
+      <RegionResize resizeEdge="left" onResize={drag.onResize} onResizeEnd={drag.onResizeEnd} />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div ref={scroller} data-testid="session-sidebar-scroll" key={tab} onScroll={(e) => setSidebarScroll(paneKey, tab, e.currentTarget.scrollTop)} className="min-h-0 flex-1 overflow-y-auto">
+          {children}
+        </div>
+      </div>
+    </aside>
   )
 }
