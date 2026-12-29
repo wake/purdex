@@ -331,6 +331,8 @@ func (e *Entry) feedFrom(ctx context.Context, f File, size int64) error {
 // right at every point: a read cut short by cancellation or an error still leaves one for the offset reached,
 // built from the bytes the model was built from, not from whatever the file holds by then.
 func (e *Entry) rollFingerprint(off int64, line []byte) {
+	// only the line's tail can reach the fingerprint; copying all of it would keep the whole line in memory with the entry
+	line = line[max(0, len(line)-fingerprintBytes):]
 	end := e.norm.Next()
 	if e.fpEnd != off {
 		e.fp = nil // a skipped (oversize) line sits between: the bytes must be contiguous, so start again from this line
