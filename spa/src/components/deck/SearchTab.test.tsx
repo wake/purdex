@@ -78,6 +78,15 @@ describe('SearchTab: asking', () => {
     expect(searchConversation.mock.calls[0].slice(0, 2)).toEqual(['h', 's1'])
   })
 
+  it('a mount with a word that has no list waits the pause as typing does', async () => {
+    patchFind(KEY, { query: 'needle' })
+    await mount()
+    await tick(249)
+    expect(searchConversation).not.toHaveBeenCalled()
+    await tick(1)
+    expect(searchConversation).toHaveBeenCalledTimes(1)
+  })
+
   it('a word too short asks nothing and empties the list, and going back to the old word asks again', async () => {
     await mount()
     await type('needle')

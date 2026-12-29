@@ -46,9 +46,9 @@ function marked(text: string, q: string): ReactNode[] {
 export function SearchTab(props: SidebarContentProps) {
   const { paneKey, binding, sessionId } = props
   const q = searchable(useFindState(findKey(paneKey, sessionId)).query)
-  // The word that is searched: it follows the typing after a pause, and a word that does not search at once. A mount takes it as it
-  // is, so coming back to the tab finds its own list and asks nothing.
-  const [applied, setApplied] = useState(q)
+  // The word that is searched: it follows the typing after a pause, and a word that does not search at once. A mount takes it at once
+  // only when its list is already there (coming back to the tab asks nothing); any other word waits the pause like a typed one.
+  const [applied, setApplied] = useState(() => ((readSidebar(paneKey, binding).lists.search as { key?: string } | undefined)?.key === q ? q : null))
   useEffect(() => {
     const id = setTimeout(() => setApplied(q), q === null ? 0 : DEBOUNCE_MS)
     return () => clearTimeout(id)
