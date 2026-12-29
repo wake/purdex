@@ -155,6 +155,20 @@ func TestJoinedEntry_RestartsWhenTheCurrentFileIsNotWhatWasRead(t *testing.T) {
 	}
 }
 
+// The fingerprint never reaches back into the earlier file, however little the current one holds.
+func TestJoinedEntry_AShortCurrentFileIsNotReadAgain(t *testing.T) {
+	short := []byte(`{"timestamp":"2027-01-01T00:00:00Z"}`)
+	for name, cur := range map[string]*memFile{"one short row": newMem(short), "no complete row": {b: short}} {
+		s := &split{earlier: []*memFile{newMem(turns(0, 2)...)}, cur: cur, id: "cur"}
+		e := NewEntry(sidA)
+		refresh(t, e, s.source())
+		if r := refresh(t, e, s.source()); r.Reset || s.scans != 1 {
+			t.Errorf("%s: %+v, %d searches", name, r, s.scans)
+		}
+		wantModel(t, e, turns(0, 2)...)
+	}
+}
+
 // The session moves while it is followed: the file followed so far becomes the earlier one.
 func TestJoinedEntry_TheFollowedFileBecomesTheEarlierOne(t *testing.T) {
 	a, b := turns(0, 3), turns(3, 4)
