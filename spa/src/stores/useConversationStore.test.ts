@@ -767,6 +767,17 @@ describe('paging and jumping', () => {
     expect(entry()?.doc.detached).toBe(false)
   })
 
+  // a snapshot ahead of the stream: the frames between the two would land late and set a turn back
+  it('an around read to the newest turn whose cursor is ahead of the stream reads the newest window again', async () => {
+    await live({ total: 7 })
+    api.snapshot.mockImplementationOnce(async () => snap(range(1, 6), { hasMore: true, total: 7, cursor: 'e:3' }))
+      .mockImplementationOnce(async () => snap(range(1, 7), { hasMore: true, total: 8, cursor: 'e:3' }))
+    expect(await useConversationStore.getState().jumpTo(H, S, 'u1')).toBe('ok')
+    expect(api.snapshot).toHaveBeenCalledTimes(3)
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([1, 2, 3, 4, 5, 6, 7])
+    expect(lastSock().opts.cursor).toBe('e:3')
+  })
+
   // the around read reaches the newest turn; the read of the newest window that follows is held by the test
   const rereading = async () => {
     await live({ total: 7 })
