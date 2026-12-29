@@ -45,7 +45,7 @@ const tick = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms)
 const calls = () => searchConversation.mock.calls.map((c) => c[2] as { q: string; cursor?: string; limit?: number; signal: AbortSignal })
 const type = async (query: string, wait = 250) => { act(() => patchFind(KEY, { query })); await tick(wait) }
 const el = (width = 1000, view = 'session-view-deck') => (
-  <div data-testid={view}><SessionSidebar paneKey={P} binding={B} hostId="h" sessionId="s1" widthOverride={width}><div /></SessionSidebar></div>
+  <div data-testid={view}><SessionSidebar paneKey={P} binding={B} hostId="h" sessionId="s1" visible widthOverride={width}><div /></SessionSidebar></div>
 )
 const mount = async (width = 1000, view?: string) => { render(el(width, view)); await tick() }
 const answer = (results: SearchHit[], cursor?: string): SearchPage => ({ results, cursor })
@@ -192,7 +192,7 @@ describe('SearchTab: asking', () => {
     useNexHostStore.setState({ byHost: { h2: { daemonCapabilities: ['conversations.search.v1'] } } } as never)
     const other = 'h2\0s1'
     openSidebarTab(P, other, 'search')
-    render(<SessionSidebar paneKey={P} binding={other} hostId="h2" sessionId="s1" widthOverride={1000}><div /></SessionSidebar>)
+    render(<SessionSidebar paneKey={P} binding={other} hostId="h2" sessionId="s1" visible widthOverride={1000}><div /></SessionSidebar>)
     await tick(250)
     expect(rows()).toHaveLength(1)
   })

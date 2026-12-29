@@ -9,6 +9,11 @@ import { clearAllPanels, closePanel, openPanel, readPanel } from '../../lib/conv
 import { forgetSidebar, readSidebar, openSidebarTab, setSidebarList, setSidebarScroll } from '../../lib/conversations/sidebar-memory'
 import type { SidebarTab } from '../../lib/conversations/sidebar-memory'
 import type { SidebarContentProps } from '../../lib/conversations/sidebar-tabs'
+import { PaneIdentityContext } from '../../hooks/useActivationFocus'
+import { useDeckTypeStore } from '../../stores/useDeckTypeStore'
+import { useTabStore } from '../../stores/useTabStore'
+import { createTab } from '../../types/tab'
+import { SidebarSlotContext } from '../sidebar-slot'
 
 const ids = vi.hoisted(() => ({ value: ['prompts', 'search'] as SidebarTab[] | null }))
 // `ids.value = null` asks the real module, so the capability rule is checked through the sidebar.
@@ -27,8 +32,8 @@ const P = 'pane-x'
 const B1 = 'h\0s1'
 const B2 = 'h\0s2'
 const el = <div data-testid="chat">chat</div>
-const mount = (width = 1000, binding = B1) => (
-  <SessionSidebar paneKey={P} binding={binding} hostId="h" sessionId="s1" widthOverride={width}>{el}</SessionSidebar>
+const mount = (width = 1000, binding = B1, visible = true) => (
+  <SessionSidebar paneKey={P} binding={binding} hostId="h" sessionId="s1" visible={visible} widthOverride={width}>{el}</SessionSidebar>
 )
 const icon = (name: string) => screen.getByRole('button', { name })
 const PROMPTS = useI18nStore.getState().t('sidebar.prompts')
@@ -238,6 +243,91 @@ describe('SessionSidebar Esc and the focus', () => {
     screen.getByRole('button', { name: 'outside' }).focus()
     fireEvent.keyDown(screen.getByTestId('row'), { key: 'Escape' })
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'outside' }))
+  })
+})
+
+// Spec 2026-12-30 §3: a lone pane's sidebar draws into the slot beside the tab bar (TabArea provides it).
+describe('SessionSidebar in the slot', () => {
+  const lone = { ...createTab({ kind: 'dashboard' }), id: 'tab-1' }
+  const split = { ...lone, layout: { type: 'split' as const, id: 's', direction: 'h' as const, sizes: [50, 50], children: [lone.layout, lone.layout] } }
+  let slot: HTMLDivElement
+  const inSlot = (visible = true, tabId = 'tab-1') => (
+    <SidebarSlotContext.Provider value={slot}>
+      <PaneIdentityContext.Provider value={{ tabId, paneId: P }}>{mount(1000, B1, visible)}</PaneIdentityContext.Provider>
+    </SidebarSlotContext.Provider>
+  )
+  const gap = () => screen.queryByTestId('session-sidebar-gap')
+  beforeEach(() => {
+    slot = document.body.appendChild(document.createElement('div'))
+    useTabStore.setState({ tabs: { 'tab-1': lone } } as never)
+  })
+  afterEach(() => { cleanup(); slot.remove(); useDeckTypeStore.setState({ fontSize: null }) })
+
+  it('content and rail stand in the slot; the pane keeps a gap of the same width that cannot be focused', () => {
+    openSidebarTab(P, B1, 'prompts')
+    render(inSlot())
+    expect(slot.contains(aside())).toBe(true)
+    expect(slot.contains(rail())).toBe(true)
+    expect(gap()!.style.width).toBe('308px')
+    expect(gap()!.getAttribute('aria-hidden')).toBe('true')
+    expect(gap()!.tabIndex).toBe(-1)
+    act(() => useLayoutStore.setState({ sessionSidebarWidth: 400 }))
+    expect(gap()!.style.width).toBe('428px')
+    fireEvent.click(icon(PROMPTS))
+    expect(gap()!.style.width).toBe('28px')
+    act(() => useLayoutStore.setState({ sessionSidebarHidden: true }))
+    expect(gap()!.style.width).toBe('0px')
+    expect(slot.childElementCount).toBe(0)
+  })
+
+  it('behind the front it keeps the gap and draws nothing', () => {
+    openSidebarTab(P, B1, 'prompts')
+    render(inSlot(false))
+    expect(slot.childElementCount).toBe(0)
+    expect(aside()).toBeNull()
+    expect(gap()!.style.width).toBe('308px')
+  })
+
+  it.each([['a split tab', () => split], ['an unknown tab', () => undefined]])('%s keeps it in the pane', (_n, tab) => {
+    useTabStore.setState({ tabs: { 'tab-1': tab() } } as never)
+    openSidebarTab(P, B1, 'prompts')
+    render(inSlot())
+    expect(slot.childElementCount).toBe(0)
+    expect(gap()).toBeNull()
+    expect(screen.getByTestId('session-sidebar-frame').contains(aside())).toBe(true)
+  })
+
+  it('hidden and shown again (a kept-alive tab): the scroll place is put back', () => {
+    openSidebarTab(P, B1, 'prompts')
+    setSidebarScroll(P, 'prompts', 90)
+    const { rerender } = render(inSlot())
+    rerender(inSlot(false))
+    rerender(inSlot(true))
+    expect(screen.getByTestId('session-sidebar-scroll').scrollTop).toBe(90)
+  })
+
+  it('leaving the front it lets go of the focus and the selection in the slot, and of nothing outside', () => {
+    openSidebarTab(P, B1, 'prompts')
+    const { rerender } = render(inSlot())
+    screen.getByTestId('field').focus()
+    document.getSelection()!.selectAllChildren(screen.getByTestId('content-prompts'))
+    rerender(inSlot(false))
+    expect(document.activeElement).toBe(document.body)
+    expect(document.getSelection()!.rangeCount).toBe(0)
+    rerender(inSlot(true))
+    const outside = document.body.appendChild(document.createElement('div'))
+    outside.textContent = 'outside'
+    document.getSelection()!.selectAllChildren(outside)
+    rerender(inSlot(false))
+    expect(document.getSelection()!.rangeCount).toBe(1)
+    outside.remove()
+  })
+
+  it('the pane’s type size reaches into the slot', () => {
+    useDeckTypeStore.setState({ fontSize: 17 })
+    openSidebarTab(P, B1, 'prompts')
+    render(inSlot())
+    expect((slot.firstElementChild as HTMLElement).style.getPropertyValue('--deck-font-size')).toBe('17px')
   })
 })
 

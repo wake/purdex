@@ -2,7 +2,10 @@
 // content area (280 px, draggable) for the open tab. Wraps `SessionPanelSplit` (the existing detail panel), which it does not change. The frame and the
 // chat column are always drawn, so showing / hiding the sidebar never remounts the chat. Narrow panes dock too (the chat just gets
 // narrower); `narrow` is only a flag for the tab's content. State lives in `sidebar-memory`.
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+// In a tab of one pane, the content and the rail are portaled into the slot beside the tab bar (`TabArea`) and the pane keeps a gap of
+// their width. React events still bubble to the pane; what relied on the DOM position is done here (spec 2026-12-30 §3).
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { ChatText, MagnifyingGlass } from '@phosphor-icons/react'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { MAX_WIDTH, MIN_WIDTH, useLayoutStore } from '../../stores/useLayoutStore'
@@ -15,6 +18,11 @@ import { normalizeQuery } from '../../lib/nex/transcript-search'
 import { SIDEBAR_CONTENT, useSidebarTabIds } from '../../lib/conversations/sidebar-tabs'
 import { CHAT_MIN_W, RAIL_W, sidebarWidth } from './split-layout'
 import { RegionResize } from '../RegionResize'
+import { SidebarSlotContext } from '../sidebar-slot'
+import { PaneIdentityContext } from '../../hooks/useActivationFocus'
+import { useTabStore } from '../../stores/useTabStore'
+import { useDeckTypeStyle } from '../../lib/conversations/deck-type'
+import { letGoOfFocusWithin } from '../../lib/let-go-of-focus'
 import { useWidth } from './use-width'
 
 const ICONS: Record<SidebarTab, typeof ChatText> = { prompts: ChatText, search: MagnifyingGlass }
@@ -27,11 +35,13 @@ interface Props {
   hostId: string
   sessionId: string
   children: ReactNode
+  /** The pane is in front of its tab, focused or not: only then may it draw into the slot, which every tab shares. */
+  visible: boolean
   /** Test hook: the frame width instead of a measurement. */
   widthOverride?: number
 }
 
-export function SessionSidebar({ paneKey, binding, hostId, sessionId, children, widthOverride }: Props) {
+export function SessionSidebar({ paneKey, binding, hostId, sessionId, children, visible, widthOverride }: Props) {
   const t = useI18nStore((s) => s.t)
   const hidden = useLayoutStore((s) => s.sessionSidebarHidden)
   const tabs = useSidebarTabIds(hostId)
@@ -46,6 +56,12 @@ export function SessionSidebar({ paneKey, binding, hostId, sessionId, children, 
   const drag = useSidebarDrag(width)
   const narrow = width !== null && width - RAIL_W - drag.drawn < CHAT_MIN_W
   const rail = useRef<HTMLElement>(null)
+  // A split tab keeps its sidebars in their panes: each belongs to one of them, and there may be several.
+  const slot = useContext(SidebarSlotContext)
+  const tabId = useContext(PaneIdentityContext)?.tabId
+  const alone = useTabStore((s) => tabId !== undefined && s.tabs[tabId]?.layout.type === 'leaf')
+  const target = alone ? slot : null
+  const typeStyle = useDeckTypeStyle()
 
   // The search tab goes with the ⌘F bar (spec §4.4): the bar opening opens it (not in a pane too narrow for both, nor hidden, nor
   // under the existing panel), the bar
@@ -94,9 +110,8 @@ export function SessionSidebar({ paneKey, binding, hostId, sessionId, children, 
   }
 
   const Content = tab ? SIDEBAR_CONTENT[tab] : undefined
-  return (
-    <div ref={attach} data-testid="session-sidebar-frame" className="relative flex h-full min-w-0">
-      <div className="flex min-w-0 flex-1 flex-col">{children}</div>
+  const panels = (
+    <>
       {open && tab && (
         <SidebarContentArea tab={tab} paneKey={paneKey} binding={binding} drag={drag} onKeyDown={onKeyDown}>
           {Content && <Content paneKey={paneKey} binding={binding} hostId={hostId} sessionId={sessionId} narrow={narrow} />}
@@ -116,8 +131,29 @@ export function SessionSidebar({ paneKey, binding, hostId, sessionId, children, 
           })}
         </nav>
       )}
+    </>
+  )
+  return (
+    <div ref={attach} data-testid="session-sidebar-frame" className="relative flex h-full min-w-0">
+      <div className="flex min-w-0 flex-1 flex-col">{children}</div>
+      {target ? (
+        <>
+          <div aria-hidden data-testid="session-sidebar-gap" style={{ width: (open ? drag.drawn : 0) + (shown ? RAIL_W : 0) }} className="shrink-0" />
+          {visible && shown && createPortal(<SlotBox style={typeStyle}>{panels}</SlotBox>, target)}
+        </>
+      ) : panels}
     </div>
   )
+}
+
+/** What stands in the slot. Outside the pane's box, so it repeats its type size; leaving, it lets go of focus and selection as TabSlot does. */
+function SlotBox({ style, children }: { style: CSSProperties | undefined; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const box = ref.current!
+    return () => letGoOfFocusWithin(box) // still in the document here
+  }, [])
+  return <div ref={ref} style={style} className="flex h-full bg-surface-primary">{children}</div>
 }
 
 /**
