@@ -19,6 +19,7 @@
 
 ## 易踩坑
 
+- 改 `internal/module/agent`、`internal/module/team`、`internal/module/peers` 之前，先讀那個目錄的 `CLAUDE.md`：每條都是出過事的坑，附出處與測試。
 - SPA dev server 會把 `/api` 與 `/ws` proxy 到 `localhost:7860`；只跑前端時，daemon 也要在本機 `7860`。
 - `spa/scripts/generate-icon-data.mjs` 會重建 `spa/public/icons/*.json` 與 `spa/src/features/workspace/generated/icon-meta.json`；這些是產物，不要手改。
 - `out/` 與 `dist/` 都是建置輸出，不要手改。
