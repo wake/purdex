@@ -3530,6 +3530,7 @@
   "quick_open.search_failed": "Couldn't search.",
   "quick_open.content_placeholder": "Search file contents",
   "quick_open.search_content": "Search file contents",
+  "agent.light.stale": "No update for {{n}} min",
   "agent.light.interrupted": "Interrupted",
   "agent.light.failed.rate_limit": "Rate limit reached",
   "agent.light.failed.authentication_failed": "Authentication failed",

@@ -18,16 +18,16 @@ export function getWorkspaceTabKeys(tabIds: string[], tabs: Record<string, Tab>)
   return out
 }
 
-export type ActiveStatus = Exclude<AgentStatus, 'idle'>
+export type ActiveStatus = Exclude<AgentStatus, 'idle'> | 'stale'
 
 /** Returns highest-priority status across tabs, or undefined if all idle/absent. */
-export function aggregateStatus(statuses: (AgentStatus | undefined)[]): ActiveStatus | undefined {
-  let highest: AgentStatus | undefined
+export function aggregateStatus(panes: { status: AgentStatus | undefined; stale: boolean }[]): ActiveStatus | undefined {
+  let highest: ActiveStatus | 'idle' | undefined
   let highestRank = 0
-  for (const s of statuses) {
-    const r = statusRank(s)
+  for (const { status, stale } of panes) {
+    const r = statusRank(status, stale)
     if (r > highestRank) {
-      highest = s
+      highest = stale && status === 'running' ? 'stale' : status
       highestRank = r
     }
   }

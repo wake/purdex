@@ -80,6 +80,10 @@ export interface NormalizedEvent {
   outcome?: string
   /** Only with `outcome: 'failed'`: the raw failure code and its message. */
   failure?: { kind: string; message: string }
+  /** On a running session with no evidence of life for too long: ms without an update when the daemon sent it. Absent = there is evidence. */
+  stale_ms?: number
+  /** Local only, set with `stale_ms`: this client's Date.now() at receipt (the two hosts' clocks are never compared). */
+  received_at?: number
   /** What the daemon worked out for the notification title (notify-title spec §3.4); absent for a worker, an older daemon, or a session not labelled yet: the title is then the session's name, as before. */
   notify_label?: { name?: string; group?: string; tmux?: string }
 }
@@ -331,7 +335,8 @@ function eventPatch(
   const key = compositeKey(hostId, sessionCode)
   if (event.status === 'clear') return withoutKey(s, key)
 
-  const patch: Partial<AgentState> = { lastEvents: { ...s.lastEvents, [key]: event } }
+  const stored = event.stale_ms === undefined ? event : { ...event, received_at: Date.now() }
+  const patch: Partial<AgentState> = { lastEvents: { ...s.lastEvents, [key]: stored } }
   if (event.agent_type) patch.agentTypes = { ...s.agentTypes, [key]: event.agent_type }
   // model persists across events
   if (event.model) patch.models = { ...s.models, [key]: event.model }

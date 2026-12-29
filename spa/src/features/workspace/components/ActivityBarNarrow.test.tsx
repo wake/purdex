@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ComponentProps } from 'react'
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react'
 import { ActivityBarNarrow } from './ActivityBarNarrow'
+import { useAgentStore } from '../../../stores/useAgentStore'
+import { useTabStore } from '../../../stores/useTabStore'
 import { useLocalProfilesStore } from '../../../stores/useLocalProfilesStore'
 import { useLayoutStore } from '../../../stores/useLayoutStore'
 import { usePoolStore } from '../../../lib/pool/store'
@@ -286,5 +288,19 @@ describe('ActivityBarNarrow workspace button — dnd-kit attributes (#2531)', ()
     fireEvent.pointerUp(document)
     await new Promise((r) => setTimeout(r, 50))
     cleanup()
+  })
+})
+
+describe('ActivityBarNarrow — stale pill', () => {
+  it('draws a dashed hollow pill for a workspace whose only running agent is stale', () => {
+    useTabStore.setState({ tabs: { t1: { id: 't1', pinned: false, locked: false, createdAt: 0, layout: { type: 'leaf', pane: { id: 'p1', content: { kind: 'tmux-session', hostId: 'h1', sessionCode: 's1', mode: 'terminal', cachedName: '', tmuxInstance: '' } } } } } })
+    useAgentStore.setState({ unread: {}, statuses: { 'h1:s1': 'running' }, lastEvents: { 'h1:s1': { agent_type: 'cc', status: 'running', raw_event_name: 'stale', broadcast_ts: 1, stale_ms: 1 } } })
+    render(
+      <ActivityBarNarrow workspaces={[{ id: 'w1', name: 'Alpha', tabs: ['t1'], activeTabId: null }]} activeWorkspaceId={null} onSelectWorkspace={() => {}} onSelectHome={() => {}} onAddWorkspace={() => {}} onOpenHosts={() => {}} onOpenSettings={() => {}} />,
+    )
+    const pill = screen.getByRole('button', { name: /Alpha, stale/ }).previousElementSibling as HTMLElement
+    expect(pill.style.border).toBe('1px dashed rgb(250, 204, 21)')
+    expect(pill.style.backgroundColor).toBe('transparent')
+    expect(pill.className).not.toContain('animate-breathe')
   })
 })
