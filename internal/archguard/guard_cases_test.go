@@ -399,15 +399,14 @@ func TestRunGuardLookupError(t *testing.T) {
 	wantRed(t, runGuard(root, rules, false, true), "merge-base")
 }
 
-// A setting from the environment must not send the writes of these tests to another work tree.
+// The caller's git settings must not reach the writes of these tests: here, a hook that refuses every commit.
 func TestGitInitIgnoresInheritedConfig(t *testing.T) {
-	other := t.TempDir()
-	t.Setenv("GIT_CONFIG_COUNT", "1")
-	t.Setenv("GIT_CONFIG_KEY_0", "core.worktree")
-	t.Setenv("GIT_CONFIG_VALUE_0", other)
-	root := fakeRepo(t, nil)
-	gitInit(t, root)
-	if git(t, root, "ls-files", "cmd") != "cmd/x/main.go" {
-		t.Error("the commit is not of the fake repo")
+	hooks := t.TempDir()
+	if err := os.WriteFile(filepath.Join(hooks, "pre-commit"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
 	}
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "core.hooksPath")
+	t.Setenv("GIT_CONFIG_VALUE_0", hooks)
+	gitInit(t, fakeRepo(t, nil))
 }
