@@ -322,4 +322,5 @@ func TestFingerprint_KeepsNoCopyOfTheLine(t *testing.T) {
 		t.Fatalf("the entry keeps %d KiB after a %d KiB line: the line is still held", kept>>10, length>>10)
 	}
 	runtime.KeepAlive(m)
+	runtime.KeepAlive(e)
 }
