@@ -45,6 +45,9 @@ type modLights struct {
 	// hookBgCount is the background work the frame's last Stop listed, counted by kind (hookbackground.go): what the conversation header
 	// reports. Same keys, same clearing and the same stamp guard as hookBackground. Under modMu.
 	hookBgCount map[string]HookBackground
+	// hookTurnEnds is how each root frame's hooks say its last turn ended
+	// (turnoutcome.go). Under modMu.
+	hookTurnEnds map[string]hookTurnEnd
 	// hookEdge is each root cc frame's last turn-boundary hook by frame id
 	// (hookedge.go). Under modMu.
 	hookEdge map[string]hookEdge
@@ -98,6 +101,7 @@ func newModLights() modLights {
 		hookBackground:    make(map[string]lights.Background),
 		hookBgClearedAt:   make(map[string]int64),
 		hookBgCount:       make(map[string]HookBackground),
+		hookTurnEnds:      make(map[string]hookTurnEnd),
 		hookEdge:          make(map[string]hookEdge),
 		hookEdgeClearedAt: make(map[string]time.Time),
 	}
