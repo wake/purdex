@@ -218,6 +218,11 @@ func (m *Module) emitSessionState(sessionName, rawEvent string, detail map[strin
 	if code == "" {
 		return false
 	}
+	return m.emitCodeState(code, sessionName, rawEvent, detail)
+}
+
+// emitCodeState is emitSessionState with the session code in hand.
+func (m *Module) emitCodeState(code, sessionName, rawEvent string, detail map[string]any) (retry bool) {
 	m.emitSessionWith(kindWorker, code, sessionName, func(p *SessionProjection, readErr error) (agentpkg.NormalizedEvent, bool) {
 		if readErr != nil {
 			log.Printf("[agent] emit slot: projection of %q: %v", sessionName, readErr)

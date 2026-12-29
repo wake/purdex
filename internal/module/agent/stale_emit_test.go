@@ -147,6 +147,47 @@ func TestStaleEmit_RetriesUntilSent(t *testing.T) {
 	}
 }
 
+// The projection reads a cached pane listing: one older than the move must not settle the change.
+func TestStaleEmit_APaneThatJustMovedSession(t *testing.T) {
+	r := staleRig(t)
+	silentFrame(t, r)
+	if _, err := r.m.frames.Upsert(store.Frame{
+		PaneID: "%7", AgentType: "cc", PID: 300, PPID: 1, ProcessStartTime: "s7",
+		Status: agentpkg.StatusIdle, Verified: true, StartedAt: 1, LastSeenAt: r.clock.Now().UnixNano(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fake := r.m.tmux.(*tmux.FakeExecutor)
+	r.m.paneSnapTTL = time.Hour
+	fake.SetPaneSessionName("%5", "other")
+	r.m.emitSessionState("work", "mod", nil)
+	wantStale(t, "before the move", r.drain(t), "idle")
+	fake.SetPaneSessionName("%5", "work")
+	r.announce(t)
+	wantStale(t, "after the move", r.drain(t), "running+stale")
+}
+
+// everyOtherList resolves names on odd listings only.
+type everyOtherList struct {
+	*fakeSessionProvider
+	n int
+}
+
+func (s *everyOtherList) ListSessions() ([]session.SessionInfo, error) {
+	if s.n++; s.n%2 == 0 {
+		return []session.SessionInfo{}, nil
+	}
+	return s.fakeSessionProvider.ListSessions()
+}
+
+func TestStaleEmit_TheCodeIsResolvedOnce(t *testing.T) {
+	r := staleRig(t)
+	silentFrame(t, r)
+	r.m.sessions = &everyOtherList{fakeSessionProvider: r.m.sessions.(*fakeSessionProvider)}
+	r.announce(t)
+	wantStale(t, "crossing", r.drain(t), "running+stale")
+}
+
 func TestStaleEmit_AGoneFrameIsDropped(t *testing.T) {
 	r := staleRig(t)
 	silentFrame(t, r)

@@ -114,6 +114,21 @@ func TestStale_AModThatJustDropped(t *testing.T) {
 	}
 }
 
+// A /clear moves the stream to another sid; what it last said of the old one still counts.
+func TestStale_AStreamThatMovedToAnotherSID(t *testing.T) {
+	r := staleRig(t)
+	f := r.runningFrame(t, 200, hookBgStart, true, 40*time.Minute)
+	r.modRunning()
+	feedMod(r.m, modStrm, modEv(modSID2, modevents.TypeHeartbeat, `{}`))
+	if r.judge(t, f) {
+		t.Fatal("marked right after its mod reported")
+	}
+	r.advance(staleAfter + time.Second)
+	if !r.judge(t, f) {
+		t.Fatal("never marked after the move")
+	}
+}
+
 func TestStale_ALiveModKeepsItUnmarked(t *testing.T) {
 	r := staleRig(t)
 	f := r.runningFrame(t, 200, hookBgStart, true, 40*time.Minute)
@@ -239,5 +254,24 @@ func TestStale_AnUnverifiedFrameIsNeverJudged(t *testing.T) {
 	r.sweep(t)
 	if r.marked(f.FrameID) {
 		t.Fatal("an unverified frame is marked")
+	}
+}
+
+// The sweep keeps a frame whose start time cannot be read; that is no ground for a mark, nor for taking one off.
+func TestStale_AnUnreadableIdentityChangesNoMark(t *testing.T) {
+	r := staleRig(t)
+	stageSweep(t)
+	readable := processStartTimeFn
+	unreadable := func(int) (string, error) { return "", errors.New("ps") }
+	f := r.runningFrame(t, 1, "s", true, 40*time.Minute)
+	for i, step := range []struct {
+		read func(int) (string, error)
+		want bool
+	}{{unreadable, false}, {readable, true}, {unreadable, true}} {
+		processStartTimeFn = step.read
+		r.sweep(t)
+		if got := r.marked(f.FrameID); got != step.want {
+			t.Fatalf("step %d: marked = %v, want %v", i, got, step.want)
+		}
 	}
 }

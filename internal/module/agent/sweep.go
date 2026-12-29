@@ -77,6 +77,7 @@ func (m *Module) sweepOnce() error {
 			// read error) and consistent with pruneDeadProxyRefs's own
 			// fail-safe, which only detaches refs on CONFIRMED dead /
 			// reused source.
+			frame.Verified = false // on this copy only: judgeStale leaves it alone
 			survivors = append(survivors, frame)
 			continue
 		}

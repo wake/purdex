@@ -49,6 +49,14 @@ func (m *Module) noteVerifiedHook(req *EventRequest, info *agentpkg.ProcessInfo,
 	}
 }
 
+// noteModSeenLocked keeps when a stream that is leaving sid last reported it.
+// modMu must be held.
+func (m *Module) noteModSeenLocked(sid string, at time.Time) {
+	if at.After(m.modSeen[sid]) {
+		m.modSeen[sid] = at
+	}
+}
+
 // lastUpdateLocked is the latest time the daemon heard anything for f.
 // modMu must be held.
 func (m *Module) lastUpdateLocked(f *store.Frame) time.Time {
@@ -92,7 +100,8 @@ func (m *Module) announceStale(survivors []store.Frame, listedAt time.Time) {
 		return
 	}
 	// No lock from here on: the projection behind the emit takes modMu.
-	snap, err := m.takePaneSnapshot()
+	// Forced, so the projection's cached listing is at least as new as this one.
+	snap, _, err := m.cachedPaneSnapshot(true)
 	if err != nil {
 		return
 	}
@@ -105,8 +114,8 @@ func (m *Module) announceStale(survivors []store.Frame, listedAt time.Time) {
 		}
 		retry, tried := retries[name]
 		if !tried {
-			// emitSessionState drops an unresolved code without asking for a retry.
-			retry = m.resolveSessionCode(name) == "" || m.emitSessionState(name, "stale", nil)
+			code := m.resolveSessionCode(name)
+			retry = code == "" || m.emitCodeState(code, name, "stale", nil)
 			retries[name] = retry
 		}
 		if !retry {
@@ -131,10 +140,11 @@ func (m *Module) staleFor(f *store.Frame, now time.Time) time.Duration {
 	return now.Sub(last)
 }
 
-// judgeStale marks the root frames among survivors (the sweep's, so their
-// processes are verified) that lack evidence, and returns those whose mark
-// changed. listedAt is when the sweep listed the frames: evidence newer than
-// that may belong to a frame the list missed, so it is kept.
+// judgeStale marks the root frames among survivors (the sweep's) that lack
+// evidence, and returns those whose mark changed. One that is not Verified (the
+// sweep could not read its identity) keeps the mark it has. listedAt is when
+// the sweep listed the frames: evidence newer than that may belong to a frame
+// the list missed, so it is kept.
 func (m *Module) judgeStale(survivors []store.Frame, listedAt, now time.Time) (changed []store.Frame) {
 	m.modMu.Lock()
 	defer m.modMu.Unlock()
@@ -149,7 +159,7 @@ func (m *Module) judgeStale(survivors []store.Frame, listedAt, now time.Time) (c
 		frames[f.FrameID] = true
 		senders[hookSender{f.PaneID, f.PID, f.ProcessStartTime}] = true
 		sids[f.SessionID] = true
-		if f.ParentFrameID != "" {
+		if f.ParentFrameID != "" || !f.Verified {
 			continue
 		}
 		st := m.modStreams[m.modBySID[f.SessionID]]
