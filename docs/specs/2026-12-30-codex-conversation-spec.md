@@ -7,7 +7,7 @@
 
 在 Purdex 裡跑的 Codex session 可以切到 deck／chat 看對話：訊息、思考、工具步驟、改了哪些檔、用量。做法是 daemon 為 Codex 寫第二個正規化器，產出同一份 `convmodel`，SPA 與 iOS 只吃那份。
 
-**不做**：送訊、回答提問、中斷（也不預留機制）；OpenCode、ACP；搬 orca 的程式；點進 Codex subagent 看它的對話；Codex 的搜尋索引與工作簿；git 審查支援 Codex。
+**不做**：送訊、回答提問、中斷（也不預留機制）；OpenCode、ACP；搬 orca 的程式；點進 Codex subagent 看它的對話；工作簿；git 審查支援 Codex。
 
 ## 根據與把握程度
 
@@ -17,13 +17,14 @@
 | 落盤規則、列舉值 | openai/codex 原始碼 `rust-v0.180.0`，對照 `rust-v0.153.4` |
 | 互動 TUI 的檔與上面同格式 | **待驗證**：只由原始碼得知。本機的檔全部來自 app-server、exec 與 subagent，沒有 TUI 產生的 |
 
-TUI 取樣要等使用者同意。P1、P2 不受影響；P3b 合併前必須用至少一份真的 TUI 檔核對過。
+TUI 取樣要等使用者同意，要回答的三件事見文末「取樣後決定」。P1、P2 不受影響；P3b 合併前必須用至少一份真的 TUI 檔核對過。
 
 ## 支援範圍
 
-- 看檔案首列 `session_meta.history_mode`，不看版本號。`paginated` 支援；`legacy` 或沒有這個欄位時回 404 `not_found`。`legacy` 缺少大部分的 `item_completed`，硬讀會顯示半份對話。
+- 看檔案首列 `session_meta.history_mode`，不看版本號。`paginated` 支援；`legacy` 或沒有這個欄位時回 404 `provider_unsupported`。`legacy` 缺少大部分的 `item_completed`，硬讀會顯示半份對話。
 - 互動 TUI 在兩個版本開新對話都用 `paginated`；會遇到 `legacy` 的是 resume 很舊的對話。
-- 壓縮過的 `.jsonl.zst` 不支援，同樣回 404。這個功能預設關閉。
+- 只找得到壓縮過的 `.jsonl.zst` 時，同樣回 `provider_unsupported`。這個功能預設關閉。
+- 完全找不到檔才回 `not_found`。兩者要分開：SPA 對 `not_found` 顯示「對話紀錄還沒出現」並持續重試，用在永遠讀不了的檔會誤導人。
 
 ## 分期
 
@@ -82,7 +83,6 @@ type Normalizer interface {
 |---|---|---|
 | `step.diffs` | `[]Diff` | 一次改兩個以上的檔才有，此時沒有 `step.diff`。只改一個檔照舊用 `diff`。所有檔合計受 `MaxDiffLines` 限制，最多 50 檔 |
 | `step.omitted_diffs` | 整數 | 超過 50 檔時省略了幾個 |
-| `step.todo` | `[]{text, status}` | `status` 是 `pending`、`in_progress`、`completed`；最多 50 項，每項文字最多 4 KiB |
 | `subagent.state` | 字串 | `running`、`done`、`failed`、`interrupted` |
 | `conversation.settings`、`header.settings` | `{mode, approval, sandbox}` | 三個都是該 agent 自己的原始字串，客戶端不認得就不顯示 |
 | `header.usage` | 加 `context`、`rate_limits` | 沿用 `convmodel` 既有的 `Context`、`RateLimit` |
@@ -93,15 +93,13 @@ type Normalizer interface {
 - iOS 說明寫進 `testdata/conversation/v1/README.md` 的「Changes the Apps must re-pin for」，每個欄位附 JSON 範例與「沒有這個欄位時怎麼顯示」。
 - 黃金檔由 P3a 的 Codex 案例提供；P2 以 `convmodel` 的 JSON 與驗證測試涵蓋。
 
-**`step.todo` 要不要做，待裁定**，見文末。
-
 ## P3a：Codex 正規化器
 
 新套件 `internal/convmodel/cxnorm`，只依賴標準庫與 `convmodel`，實作 P1 的介面。
 
 ### 讀哪些列
 
-以 `event_msg/item_completed` 為主幹。`response_item` 是同一件事的另一份紀錄，不讀，以免重複；唯一例外是 `update_plan`。
+以 `event_msg/item_completed` 為主幹。`response_item` 是同一件事的另一份紀錄，不讀，以免重複。
 
 | 列 | 變成 |
 |---|---|
@@ -112,7 +110,6 @@ type Normalizer interface {
 | `event_msg/turn_aborted` | `interrupted`；`reason` 是 `budget_limited` 時為 `failed` |
 | `event_msg/token_count` | 回合的 `output_tokens`、`usage.context`、`usage.rate_limits` |
 | `event_msg/item_completed` | 見下表 |
-| `response_item/function_call`，名稱 `update_plan` | `step.todo` |
 
 | `item.type` | 變成 |
 |---|---|
@@ -138,9 +135,9 @@ type Normalizer interface {
 
 ### 看不到的東西
 
-這些是 Codex 不寫進檔案，不是漏做：
+依目前的樣本，這些是 Codex 不寫進檔案，不是漏做：
 
-- **執行中的指令**：開始事件不落盤，指令完成才出現。回合本身仍顯示進行中。檔裡的 `exec` 呼叫會先出現，但它的 id 對不上任何完成項目，先顯示就會留下多餘的一步，所以不顯示。
+- **執行中的指令**：開始事件不落盤，指令完成才出現。回合本身仍顯示進行中。檔裡的 `exec` 呼叫會先出現，但它的 id 對不上任何完成項目，先顯示就會留下多餘的一步，所以不顯示。直接呼叫工具時可能對得上，列入取樣。
 - **等待核准與提問**：請求不落盤，只有燈號看得出在等。
 - **思考內容**：4400 筆的文字全是空的，只有時長。
 
@@ -177,7 +174,7 @@ type Normalizer interface {
 
 `/api/sessions/{code}/submit` 已經擋掉不是 `cc` 的 pane，補一條測試守住。
 
-**對外**：`/api/info` 新增能力 `conversations.codex.v1`，SPA 與 iOS 看到它才對 Codex 開放。已配對的裝置原本就能讀對話的快照與 WebSocket 路由（`cmd/pdx/device_scope.go`，不分 provider），P3b 上線後也能讀 Codex 的對話，權限範圍與 Claude 相同。
+**對外**：`/api/info` 新增能力 `conversations.codex.v1`，SPA 與 iOS 看到它才對 Codex 開放。測試要用真的 `conversation` 模組走完註冊與 `Init`，再從 `/api/info` 讀到它；`Init` 失敗時不得出現。只在假模組上測不算。已配對的裝置原本就能讀對話的快照與 WebSocket 路由（`cmd/pdx/device_scope.go`，不分 provider），P3b 上線後也能讀 Codex 的對話，權限範圍與 Claude 相同。P3b 的 PR 說明與該版 CHANGELOG 各寫一句：手機從這一版起也讀得到 Codex 對話。
 
 ## P4：SPA
 
@@ -188,12 +185,22 @@ type Normalizer interface {
 - store、草稿、捲動的鍵不加 provider：兩家的 session id 都是 UUID，不會相撞，改鍵反而要遷移已存的草稿。
 - **輸入框**：現在能力表還沒載入時視為可送，而且一讀到 session id 就綁上會打字進 tmux 的 adapter。Codex 不綁這個 adapter，從第一個畫面起就是停用。停用時不顯示既有的「沒有 Purdex mod」文案，那句話對 Codex 不成立。
 
+- **右側欄**：「我的發言」與搜尋兩個分頁都開放。兩者讀的都是正規化後的對話，搜尋沒有另外的索引，所以 P1 改成查表後 Codex 就能用。P3b 以 Codex 案例各測一次這兩條路由。
+- **讀不到的對話**用既有的讀不到畫面：
+
+| 情況 | 既有狀態 | 重試 |
+|---|---|---|
+| 找不到檔 | `not_found` | 會，沿用現有間隔 |
+| `legacy`、只有 `.zst` | `provider_unsupported` | 不會 |
+| 還拿不到 session id | `no_session` | 沿用現有行為 |
+
+  `no_session` 的文案現在寫死「Claude Code 對話」，改成不指名 agent。前後截圖要有 `legacy` 這一張。
+
 **P4b 呈現**
 
 - 標頭既有位置換成 Codex 的圖示與名稱。
 - 多檔修改沿用步驟卡的 diff，逐檔列出。
 - 狀態列的模型、context 與額度改讀 `header.usage`；Claude 照舊讀自己的來源。
-- 有 `step.todo` 時，最新一份釘在輸入框上方，可摺疊。
 - 不加說明文字。前後截圖用隱藏視窗與假資料。
 
 ## 隱私
@@ -205,8 +212,14 @@ rollout 是真的對話內容：錯誤訊息、log、測試輸出都不得帶內
 - **格式會變**：Codex 沒有承諾 rollout 是穩定介面。未知的列與項目略過並計數，不讓整份對話失敗；升級 Codex 後重跑結構量測腳本。
 - **TUI 未核對**：見上，P3b 合併前補。
 
-## 待裁定
+## 取樣後決定
 
-**`step.todo` 要不要留在 P2。** Codex 更新計畫的事件不落盤。模型直接呼叫 `update_plan` 時可以從呼叫參數讀到；本機樣本用的是把工具包在一段程式裡的模式，那種情況只剩程式文字，讀不到。426 個檔裡沒有任何計畫。
+使用者同意後才實際跑 Codex TUI。取樣要回答三件事：
 
-建議：先從 P2 拿掉，等 TUI 取樣確認讀得到再加。讀不到的話，deck 就不顯示 Codex 的計畫。
+1. **TUI 的落盤格式**與 app-server、exec 的檔是否相同。不同就先改規格，再合併 P3b。
+2. **`update_plan` 讀不讀得到。** 更新計畫的事件不落盤；模型直接呼叫工具時，可以從 `response_item/function_call` 的參數讀到，把工具包在程式裡呼叫時讀不到。本機 426 個檔裡沒有任何計畫。
+   - 讀得到：另開一張小 PR，加 `step.todo`（`[]{text, status}`）、黃金檔，以及把最新一份計畫釘在輸入框上方。
+   - 讀不到：deck 不顯示 Codex 的計畫。
+3. **開始的那一列與完成項目的 id 對不對得上**（直接呼叫工具時）。既定要求是終端機看得到的 deck 都要顯示得出來，所以這不能只當成限制。
+   - 對得上：P3 補上執行中的步驟，完成時更新同一步。
+   - 對不上：維持完成才出現，由 lead 告訴使用者這是 Codex 不落盤造成的。
