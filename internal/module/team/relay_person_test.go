@@ -257,7 +257,7 @@ func createPersonSelfRelay(t *testing.T, s *Store, edit func(*team.SelfRelayPayl
 	edit(&p)
 	a.Payload, _ = json.Marshal(p)
 	s.afterApprovedInsert = seam
-	_, claimed, err := s.CreateSelfRelayApproved(op, a, "h1", unattendedClose(2000, nil))
+	_, claimed, err := s.CreateSelfRelayApproved(op, a, "h1", approvedClose(2000, nil))
 	return op, claimed, a, err
 }
 
