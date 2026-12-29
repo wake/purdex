@@ -73,6 +73,16 @@ func (m *Module) dropWait(req EventRequest) {
 	m.subWaits.mu.Unlock()
 }
 
+// forgetWait takes back the record req itself left: noteWaiting runs before the
+// frame write, which may then refuse the event (#4359).
+func (m *Module) forgetWait(req EventRequest) {
+	m.subWaits.mu.Lock()
+	defer m.subWaits.mu.Unlock()
+	if key := waitKey(req); m.subWaits.by[key].seq == req.identitySeq {
+		delete(m.subWaits.by, key)
+	}
+}
+
 // takeSubagentWait reports the status a subagent's PostToolUse restores: only
 // the agent that caused the recorded waiting clears it, once.
 // consume drops the record on a match; the tmux path keeps it (frame state
@@ -83,7 +93,7 @@ func (m *Module) takeSubagentWait(req EventRequest, consume bool) (agentpkg.Stat
 	m.subWaits.mu.Lock()
 	defer m.subWaits.mu.Unlock()
 	w, ok := m.subWaits.by[key]
-	if !ok || id == "" || w.agentID != id {
+	if !ok || id == "" || w.agentID != id || w.seq > req.identitySeq {
 		return "", false
 	}
 	if consume {

@@ -16,9 +16,13 @@
 - 不帶狀態的 hook 保留資料列目前的狀態，不受限，也不寫 `status_seq`。
 - 新建 frame、SessionStart、Esc 中斷寫入時以 `MAX` 記下序號，讓更早的一般 hook 蓋不過它們。
 - 開機時計數器從 `identity_seq` 與 `status_seq` 兩欄的最大值接續。
-- 被擋下的事件：記一行 log（frame、pane、事件名、序號）；不動記憶體狀態、probe 寬限、activity watch；自己的狀態、detail、事件名不廣播、不進通知。只在目前燈號與線上最後一次不同時補送現況（`emitSessionState`）。
-- 仍保留的兩件事：回合結束事件（遲到的 Stop 仍結束了它那一回合，丟掉會遺失回覆文字）；回合結論（`noteHookTurn` 自帶序號，OpenCode 的 abort 可能比 Stop 晚到）。
-- subagent 等待紀錄（`subWaits`）帶序號，較舊的 hook 不得清掉或蓋掉較新的紀錄。
+- **分界：發生過的事（回合結束、回合結論）照送；現況（狀態、燈號、未讀、通知）只收到達序號最新的。**
+  - 照送：遲到的 Stop 仍結束了它那一回合，丟掉會遺失回覆文字；OpenCode 的 abort 可能比 Stop 晚到，結論由 `noteHookTurn` 依自帶的序號記錄。
+  - 不收：記憶體狀態、probe 寬限、activity watch 都不動，事件的狀態、detail、事件名不廣播、不進通知，只記一行 log（frame、pane、事件名、序號）。
+  - 結論若改變了燈號，補送一次目前的現況（`emitCodeState`，session 代碼照一般 hook 用 tmux session id 解析）；燈號與線上最後一次相同就不送。
+- subagent 等待紀錄（`subWaits`）帶序號，較舊的 hook 不得清掉、蓋掉或用掉較新的紀錄；被擋下的事件收回自己留下的紀錄。
+- hook edge 照舊：它只在資料列目前的狀態與該 hook 相同時才成立，不會與現況矛盾。
+- `last_seen_at` 仍直接寫入、不取 `MAX`：其他寫入者靠它改變來發現衝突，不動它會讓它們用舊狀態蓋回來。
 
 ## 會更新 `last_seen_at` 的路徑
 
@@ -30,14 +34,24 @@
 | SessionStart `UpsertIfUnchanged` | 是 | 是 | 否：只擋更早到的 |
 | Esc 中斷 `idleInterruptedFrame` | 是 | 是 | 否：只擋更早到的 |
 | probe `UpdateStatusAndLastSeen`（兩處） | 是 | 否 | 否：hook 照樣寫入，與現在相同 |
-| proxy、subagent、delegating 增減（七處 `UpsertIfUnchanged`） | 否（寫回同一次讀到的值，受 CAS 保護） | 否 | 否 |
+| proxy、subagent、delegating 增減，含 sweep 把 proxy 掛到祖先（七處 `UpsertIfUnchanged`） | 否（寫回同一次讀到的值，受 CAS 保護） | 否 | 否 |
 
-sweep 只刪除或重掛 frame，不改 status。mod 的燈號疊在投影上，不寫這張表。
+probe 不是 hook，沒有到達序號；它不寫 `status_seq`、讓之後的 hook 一律寫得進去是刻意的。
+sweep 不改 status。`UpdateHookPathAndResetSubagents` 只剩測試在呼叫。mod 的燈號疊在投影上，不寫這張表。
+
+## 回合結束事件的消費者
+
+| 消費者 | 做什麼 | 被擋下的 Stop 送達時 |
+|---|---|---|
+| team `onTurnEnd` | 把回覆第一句寫成成員的「最後一回合」 | 與修正前相同；依 `(at, seq)` 只收較新的，不判斷閒置 |
+| dialogue `OnTurnEnd` | 記下該回合的對話，排摘要與 recap | 與修正前相同；依文字對應回合，不判斷閒置 |
+
+接力、壓縮、閒置通知與 team 的閒置提醒都不訂閱這個事件。
 
 ## 不處理
 
-- hook 送達 daemon 時順序就已顛倒：序號看不出來。
-- SessionStart、Esc 中斷自己遲到時仍以 `last_seen_at` 判斷；兩個 hook 同時搶著新建同一個 frame。都是既有行為，不在本 issue。
+- hook 送達 daemon 時順序就已顛倒：序號看不出來。序號在請求內容解碼後才取，解碼前的顛倒也算在內。
+- SessionStart、Esc 中斷自己遲到時仍以 `last_seen_at` 判斷；兩個 hook 同時搶著新建同一個 frame；SessionEnd 遲到時仍會刪掉 frame；寫入成功後、廣播前被超車時，記憶體狀態短暫是舊值（廣播時會重新同步）。都是既有行為，另開 issue 追蹤。
 - tmux 以外的 session 沒有 frame，也就沒有這道檢查。
 
 ## 退版

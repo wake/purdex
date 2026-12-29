@@ -137,7 +137,7 @@ func TestLateHook_PostToolUseAloneWritesRunning(t *testing.T) {
 	}
 }
 
-// A refused hook is silent: no frame on the wire, none on the notify feed.
+// A refused hook that changes nothing about the light sends no frame at all.
 func TestLateHook_RefusedHookSendsNothing(t *testing.T) {
 	m := newLateHookModule(t)
 	sub := wireBroadcastSubscriber(t, m)
@@ -149,14 +149,17 @@ func TestLateHook_RefusedHookSendsNothing(t *testing.T) {
 	expectNoBroadcast(t, sub, 100*time.Millisecond)
 }
 
-// A Stop overtaken by the next prompt still ended its turn: the light stays
-// running, but the turn-end event (and its text) is not lost.
+// A Stop overtaken by the next prompt still ended its turn: the turn-end event
+// goes out once, with its own text, while the status, the wire and the notify
+// feed only ever show the prompt.
 func TestLateHook_OvertakenStopStillPublishesTurnEnd(t *testing.T) {
 	m := newTurnEndModule(t)
 	startSession(t, m, "S1")
 	withProcessTree(t, map[int]int{100: 999})
-	got := make(chan TurnEndEvent, 4)
-	defer m.SubscribeTurnEnd(func(ev TurnEndEvent) { got <- ev })()
+	sub := wireBroadcastSubscriber(t, m)
+	ends, notes := make(chan TurnEndEvent, 4), make(chan NotifyEvent, 4)
+	defer m.SubscribeTurnEnd(func(ev TurnEndEvent) { ends <- ev })()
+	defer m.SubscribeNotify(func(ev NotifyEvent) { notes <- ev })()
 	entered, release := holdInVerification(t, "PdxStop")
 	done := make(chan struct{})
 	go func() {
@@ -172,13 +175,57 @@ func TestLateHook_OvertakenStopStillPublishesTurnEnd(t *testing.T) {
 		t.Fatalf("frames = %+v (%v), want one, running", frames, err)
 	}
 	select {
-	case ev := <-got:
-		if ev.Text != "done" {
+	case ev := <-ends:
+		if ev.Text != "done" || ev.SessionID != "S1" {
 			t.Fatalf("turn end = %+v", ev)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("the overtaken Stop published no turn end")
 	}
+	select {
+	case ev := <-notes:
+		if ev.Event.RawEventName != "PdxUserPromptSubmit" {
+			t.Fatalf("notify feed = %s, want the prompt", ev.Event.RawEventName)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the prompt reached no notify feed")
+	}
+	if n := readBroadcastNormalized(t, sub, 2*time.Second, "code-work"); n.RawEventName != "PdxUserPromptSubmit" {
+		t.Fatalf("first frame = %s, want the prompt", n.RawEventName)
+	}
+	expectNoBroadcast(t, sub, 100*time.Millisecond)
+	if len(ends) != 0 || len(notes) != 0 {
+		t.Fatalf("%d more turn ends, %d more notify events, want none", len(ends), len(notes))
+	}
+}
+
+// OpenCode sends a Stop next to an abort. When the abort arrived first and is
+// refused, its conclusion still counts, so the light did change: the current
+// one goes out, under no name or detail of the late event.
+func TestLateHook_RefusedAbortStillConcludesTheTurn(t *testing.T) {
+	m := turnRig(t)
+	sendTurn(t, m, "opencode", "PdxSessionStart", map[string]any{"source": "startup"})
+	sendTurn(t, m, "opencode", "PdxUserPromptSubmit", map[string]any{})
+	sub := wireBroadcastSubscriber(t, m)
+	entered, release := holdInVerification(t, "PdxStopFailure")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sendTurn(t, m, "opencode", "PdxStopFailure", abortedErr)
+	}()
+	<-entered
+	sendTurn(t, m, "opencode", "PdxStop", map[string]any{})
+	close(release)
+	<-done
+	wantTurnOutcome(t, m, agentpkg.OutcomeInterrupted)
+	if n := readBroadcastNormalized(t, sub, 2*time.Second, "code-work"); n.RawEventName != "PdxStop" || n.Outcome != "" {
+		t.Fatalf("first frame = %s %q, want the Stop with no conclusion", n.RawEventName, n.Outcome)
+	}
+	n := readBroadcastNormalized(t, sub, 2*time.Second, "code-work")
+	if n.RawEventName != "stale" || n.Status != "idle" || n.Outcome != agentpkg.OutcomeInterrupted || len(n.Detail) != 0 {
+		t.Fatalf("second frame = %+v, want the current light, interrupted", n)
+	}
+	expectNoBroadcast(t, sub, 100*time.Millisecond)
 }
 
 // A main-conversation hook that arrived before a subagent's permission ask must
@@ -189,11 +236,67 @@ func TestLateHook_DoesNotDropANewerSubagentWait(t *testing.T) {
 	m.noteWaiting(ask, agentpkg.StatusRunning)
 	m.dropWait(EventRequest{TmuxPaneID: "%5", identitySeq: 1})
 	m.noteWaiting(EventRequest{TmuxPaneID: "%5", RawEvent: json.RawMessage(`{}`), identitySeq: 1}, agentpkg.StatusIdle)
+	older := ask
+	older.identitySeq = 1
+	if _, ok := m.takeSubagentWait(older, true); ok {
+		t.Fatal("an older hook of the same agent took the newer wait")
+	}
+	m.forgetWait(older)
 	if _, ok := m.takeSubagentWait(ask, false); !ok {
 		t.Fatal("an older hook dropped the newer wait")
 	}
 	m.dropWait(EventRequest{TmuxPaneID: "%5", identitySeq: 3})
 	if _, ok := m.takeSubagentWait(ask, false); ok {
 		t.Fatal("a newer hook must drop the wait")
+	}
+}
+
+// A refused subagent ask must not leave a record: its next tool call would
+// clear a waiting that is the main conversation's.
+func TestLateHook_RefusedAskLeavesNoWait(t *testing.T) {
+	m := newLateHookModule(t)
+	req := EventRequest{TmuxSession: "work", TmuxPaneID: "%5", RawEvent: json.RawMessage(`{"agent_id":"a1"}`), identitySeq: 1}
+	m.noteWaiting(req, agentpkg.StatusRunning)
+	m.finishStaleHook(httptest.NewRecorder(), req, beginHookTrace(m.traceSink, req))
+	req.identitySeq = 3
+	if _, ok := m.takeSubagentWait(req, false); ok {
+		t.Fatal("the refused ask left its record")
+	}
+}
+
+// The other writers of a hook status leave their number too, so an older
+// general hook cannot cover them.
+func TestLateHook_EveryHookStatusWriterIsNumbered(t *testing.T) {
+	cases := []struct {
+		name, event, raw string
+		seeded           bool
+	}{
+		{"created frame", "PdxStop", `{"hook_event_name":"Stop","session_id":"S1","cwd":"/w"}`, false},
+		{"SessionStart", "PdxSessionStart", `{"hook_event_name":"SessionStart","session_id":"S1","cwd":"/w","source":"clear"}`, true},
+		{"Esc", "PdxPostToolUseFailure", `{"hook_event_name":"PostToolUseFailure","session_id":"S1","cwd":"/w","is_interrupt":true}`, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m := newTurnEndModule(t)
+			withProcessTree(t, map[int]int{100: 999})
+			if c.seeded {
+				startSession(t, m, "S1")
+				postHookEvent(t, m, "PdxUserPromptSubmit", 100, "t100", `{"hook_event_name":"UserPromptSubmit","session_id":"S1","cwd":"/w"}`)
+			}
+			entered, release := holdInVerification(t, "PdxPostToolUse")
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				postHookEvent(t, m, "PdxPostToolUse", 100, "t100", `{"hook_event_name":"PostToolUse","session_id":"S1","cwd":"/w","tool_name":"Read"}`)
+			}()
+			<-entered
+			postHookEvent(t, m, c.event, 100, "t100", c.raw)
+			close(release)
+			<-done
+			frames, err := m.frames.ListAll()
+			if err != nil || len(frames) != 1 || frames[0].Status != agentpkg.StatusIdle {
+				t.Fatalf("frames = %+v (%v), want one, idle", frames, err)
+			}
+		})
 	}
 }

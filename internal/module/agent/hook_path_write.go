@@ -37,7 +37,13 @@ func (m *Module) writeHookPath(req EventRequest, frame store.Frame, ppid int, pa
 // (the turn's conclusion, see noteHookTurn) may have changed the light, so the
 // current one is sent if it is not the one already on the wire.
 func (m *Module) finishStaleHook(w http.ResponseWriter, req EventRequest, trace *hookTraceCollector) {
-	m.emitSessionState(req.TmuxSession, "stale", nil)
+	m.forgetWait(req)
+	if m.core != nil {
+		// The hook's own tmux session id names the code, as for any other hook frame: a name may have moved on.
+		if code, _ := m.resolveSessionCodeFromHook(req); code != "" {
+			m.emitCodeState(code, req.TmuxSession, "stale", nil)
+		}
+	}
 	trace.Finish("completed", "stale_hook")
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
