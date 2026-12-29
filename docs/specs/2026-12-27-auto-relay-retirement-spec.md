@@ -62,7 +62,7 @@
 
 | 路徑 | 釘死後 |
 |---|---|
-| `RelaySwitches()`（team 模組讀的） | `self_solo`、`self_lead`、`member_auto` 永遠是 false，不論存的值；`spawn_resource_check` 照舊讀存的值；存的值壞掉時照舊回錯誤。第 10 期起這個函式不變，但 team 模組的 hello、`begin`（有沒有 person token 都一樣）、lead 與一般對話的壓縮設定不再讀它，設定列壞掉時這三樣照常；還在讀它的只剩 `member_auto`（member 的壓縮設定）與 `spawn_resource_check`，兩者讀不到時的行為照舊 |
+| `RelaySwitches()`（team 模組讀的） | `self_solo`、`self_lead`、`member_auto` 永遠是 false，不論存的值；`spawn_resource_check` 照舊讀存的值；存的值壞掉時照舊回錯誤。第 10 期起這個函式不變，但 team 模組的 hello、`begin`（有沒有 person token 都一樣）、lead 與一般對話的壓縮設定不再讀它，設定列壞掉時這三樣照常；還在讀它的只剩 `member_auto`（member 的壓縮設定）與 `spawn_resource_check`，兩者讀不到時的行為照舊。第 11 期起 member 的壓縮設定也不再讀 `member_auto`，讀它的只剩 `spawn_resource_check`；三個欄位在第 11 期的最後一張從這個函式的回傳型別拿掉 |
 | `GET /api/hostconfig` 的 `relay`（`readRelay`，以及從沒寫過時的常數 `relaySwitchesJSON`） | 三個 key 都輸出，值都是 false。從沒寫過的主機也要輸出 `member_auto:false`：App 遇到缺少的 key 會當成「開」 |
 | `PUT /api/hostconfig/relay`（`normalizeRelay`） | 照舊接受這三個 key（舊 App 會送）與型別檢查，存成 false，回應也是 false；prompt 與 `spawn_resource_check` 照舊 |
 | `relay_quota` 的規則開關（`RelayQuotaRule()`、GET、PUT，都經過 `relayQuotaOf`） | 讀到的一律是 false；PUT 驗證照舊，存成 false |
@@ -108,7 +108,7 @@ daemon 啟動時做一次，冪等，之後每次啟動都是空操作。放在�
 
 ### 4.3 App 與 daemon
 
-- **舊 App 配新 daemon**：`GET /api/hostconfig` 的 `relay` 繼續輸出三個 key（值是 false），因為 App 的解析是嚴格的，少了 key 會判成壞掉（#3970 的教訓）。等兩台 App 都不再讀它們之後，最後一期才從輸出拿掉。
+- **舊 App 配新 daemon**：`GET /api/hostconfig` 的 `relay` 繼續輸出三個 key（值是 false），因為 App 遇到缺少的 key 會當成「開」（§3.1）。（12-29 更正：原文寫「少了 key 會判成壞掉」，與程式不符；會判壞的是**多了**不認得的 key，即 #3970。）等兩台 App 都不再讀它們之後，最後一期才從輸出拿掉。
 - **root 的來源不變**：task groups 用的 session root 今天掛在額度資料上（`GET /api/team/unattended` 回應裡的 `quotas` 列，能力名 `team.relay_quota.v1`）。這次保留這個回應欄位與 root 的計算，只拿掉額度的寫入、扣減與規則；額度數字欄位輸出固定值。App 端只刪額度的畫面，不動 root 的讀取。
 - **能力名分家（12-28 追加，第 7 期 plan D2）**：`team.relay_quota.v1` 同時管 iOS 的額度區塊（主機沒宣告就整塊不顯示）與 SPA 的 root。第 7 期先新增只代表 root 的 `team.session_roots.v1`，App 的能力探測改成新舊任一個有就算支援，這一張單獨先出一版；之後在額度第一次失效的那一張拿掉 `team.relay_quota.v1`，至少晚一版出。
 - **能力名**：`team.pause.v1`、`relay.unanswered.v1` 在刪掉對應功能的那一期一起拿掉（App 看不到就不畫）；`relay.unattended.v1`、`relay.half.v1`、`team.decision_log.v1`、`team.person.v1` 留著。`internal/core/info_handler_test.go` 釘住整份清單，要同步改。
@@ -144,7 +144,7 @@ daemon 啟動時做一次，冪等，之後每次啟動都是空操作。放在�
 | 8 | **App 刪核准卡**：`self_relay`／`member_relay`／沒回的分支 | 1 之後 |
 | 9a、9b | **App 刪額度與暫停畫面**；`useUnattendedStore` 只瘦身不刪（它還放了別的能力旗標） | 1 之後 |
 | 10 | **CLI 收尾**：`pdx relay ask`／`self`、沒有用的旗標、`device_scope.go` 剩下的一條（額度那條第 7 期已拿掉）。拆三張，細節見 `docs/plans/2026-12-29-auto-relay-retirement-phase10-plan.md`。A6 的 daemon 側也在這期（`POST` 逐 session 開關的 handler、`session_prefs.self_relay_paused` 的讀寫、hello 的 `self_relay: "paused"`、`begin` 對它回的 409）：它跟 `pdx relay self` 是同一條路，第 6 期不動它 | 3、4 之後一版，且在 5、6、7b 之後 |
-| 11 | **設定形狀與文字**：host config 的三個 key 從形狀拿掉（容忍舊列）、`Managed` 的判斷簡化、語系檔掃一次剩下沒人用的 key、專案文件 | 最後 |
+| 11 | **設定形狀與文字**：host config 的三個 key 從形狀拿掉（容忍舊列）、`Managed` 的判斷簡化、語系檔掃一次剩下沒人用的 key、專案文件、`relay_asks` 的程式、舊 mod 相容的收尾。拆五張、分兩版，細節見 `docs/plans/2026-12-29-auto-relay-retirement-phase11-plan.md` | 最後 |
 
 語系 key 跟著最後一個用它的畫面，在同一張 PR 刪（兩份語系檔一起）；第 11 期只掃漏掉的。
 
