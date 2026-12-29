@@ -86,10 +86,11 @@ export function setSidebarList(paneId: string, binding: string, tab: SidebarTab,
   emit(paneId)
 }
 
-/** As `setSidebarList`: a jump that answers after the conversation changed writes nothing. */
-export function setSidebarMarked(paneId: string, binding: string, id: string): void {
+/** `since` is the state's `scroll` when the jump was asked: that object is replaced only by a rebind or a release, so a jump that answers after
+ *  the conversation changed writes nothing, not even when the pane is back on the same one (its mark was cleared in between). */
+export function setSidebarMarked(paneId: string, since: SidebarState['scroll'], id: string): void {
   const s = states.get(paneId)
-  if (!s || s.binding !== binding) return
+  if (!s || s.scroll !== since) return
   states.set(paneId, { ...s, marked: id })
   emit(paneId)
 }

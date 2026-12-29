@@ -205,6 +205,13 @@ describe('"my messages" newest last', () => {
     expect(box().scrollTop).toBe(atBottom())
   })
 
+  it('scrolling alone measures no row', async () => {
+    await opened()
+    const measured = vi.mocked(Element.prototype.getBoundingClientRect).mock.calls.length
+    await scrollTo(300)
+    expect(vi.mocked(Element.prototype.getBoundingClientRect).mock.calls).toHaveLength(measured)
+  })
+
   it('a scroll before the first list is drawn writes nothing', async () => {
     await mount()
     vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(900)

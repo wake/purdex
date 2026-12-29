@@ -15,11 +15,12 @@ const scrollBox = (box: HTMLElement, top: number) => { box.scrollTop = top; retu
 /** The place is kept here, not twice. */
 const noNativeAnchor = (box: HTMLElement) => { box.style.overflowAnchor = 'none' }
 
-/** Where the box stands: its scrollTop, how much is below, and the first row on screen with its distance from the box's top (as `useOlderTurns`). */
+const extent = (box: HTMLElement) => ({ top: box.scrollTop, below: box.scrollHeight - box.scrollTop - box.clientHeight })
+/** `extent`, and the first row on screen with its distance from the box's top (as `useOlderTurns`). Walks the rows: once per list change, not per scroll. */
 function standing(box: HTMLElement) {
   const top = box.getBoundingClientRect().top
   const row = rowsOf(box).find((el) => el.getBoundingClientRect().bottom > top)
-  return { top: box.scrollTop, below: box.scrollHeight - box.scrollTop - box.clientHeight, id: row?.dataset.rowId, offset: row ? row.getBoundingClientRect().top - top : 0 }
+  return { ...extent(box), id: row?.dataset.rowId, offset: row ? row.getBoundingClientRect().top - top : 0 }
 }
 
 export function useNewestLast(paneKey: string, binding: string, box: HTMLElement | null): void {
@@ -53,19 +54,19 @@ export function useNewestLast(paneKey: string, binding: string, box: HTMLElement
     if (at === undefined) { move(box, box.scrollHeight); return }
     const row = rowsOf(box).find((el) => el.dataset.rowId === before.id)
     move(box, first ? at : box.scrollTop + (row ? row.getBoundingClientRect().top - box.getBoundingClientRect().top - before.offset : 0))
-    remember(standing(box)) // a shorter list or a taller box may have cut it to the bottom
+    remember(extent(box)) // a shorter list or a taller box may have cut it to the bottom
   }, [box, list, rev, before, paneKey, binding, move, remember])
 
   useLayoutEffect(() => {
     if (!box) return
     noNativeAnchor(box)
-    const onScroll = () => { if (seen.current !== undefined && box.scrollTop !== known.current) remember(standing(box)) }
+    const onScroll = () => { if (seen.current !== undefined && box.scrollTop !== known.current) remember(extent(box)) }
     box.addEventListener('scroll', onScroll)
     // A re-wrap (the width dragged), a line added under a row, a taller window: no scroll event, and the bottom moves.
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
       if (seen.current === undefined) return
       if (readSidebar(paneKey, binding).scroll.prompts === undefined) move(box, box.scrollHeight)
-      else remember(standing(box))
+      else remember(extent(box))
     })
     ro?.observe(box)
     if (box.firstElementChild) ro?.observe(box.firstElementChild)

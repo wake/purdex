@@ -7,7 +7,7 @@ import { ConversationApiError, type PromptEntry, type PromptsPage } from '../../
 import { findKey } from '../../lib/conversations/find-memory'
 import { userUnitId } from '../../lib/conversations/find-units'
 import { forgetJumpsOfPane, readJump } from '../../lib/conversations/jump-memory'
-import { forgetSidebar, openSidebarTab, readSidebar, rebindSidebar } from '../../lib/conversations/sidebar-memory'
+import { forgetSidebar, openSidebarTab, readSidebar, rebindSidebar, setSidebarList } from '../../lib/conversations/sidebar-memory'
 import type { ConversationItem, Snapshot, Turn } from '../../lib/conversations/types'
 import { formatHandoffTime } from '../../lib/relay/handoff-time'
 import { resetConversationStore, useConversationStore, type ConversationEntry } from '../../stores/useConversationStore'
@@ -275,6 +275,17 @@ describe('PromptsTab', () => {
     expect(rows()).toHaveLength(2)
     await done('ok')
     expect(readSidebar(P, B).marked).toBeUndefined()
+  })
+
+  it('the list of the same conversation read again meanwhile does not lose the mark', async () => {
+    const done = pending()
+    await mount()
+    await click('old words')
+    act(() => setSidebarList(P, B, 'prompts', undefined))
+    await flush()
+    expect(rows()).toHaveLength(2)
+    await done('ok')
+    expect(readSidebar(P, B).marked).toBe('u1')
   })
 
   it('a jump that answers after another tab was opened still marks its row', async () => {
