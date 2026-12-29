@@ -1,8 +1,9 @@
 // The seat light sits on a 16 px agent icon, so it is drawn like the tab rows' overlay dot on the same icon (TabStatusIndicator): the same size, ring width and place. Compared against the exported constants, not numbers.
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, act } from '@testing-library/react'
 import { OVERLAY_DOT, OVERLAY_ERROR, OVERLAY_RING, SEAT_LIGHT_POSITION } from '../overlay-dot'
 import { TeamSeatLight } from './TeamSeatLight'
+import { useI18nStore } from '../../stores/useI18nStore'
 
 const indicator = vi.hoisted(() => ({ value: { agentStatus: 'idle', isUnread: false, tabIndicatorStyle: 'overlay' } as Record<string, unknown> }))
 vi.mock('../../hooks/useSessionAgentIndicator', () => ({ useSessionAgentIndicator: () => indicator.value }))
@@ -68,5 +69,35 @@ describe('TeamSeatLight', () => {
     render(<TeamSeatLight hostId="h" sessionCode="s" />)
     expect(screen.getByTestId('team-panel-light-dot').style.backgroundColor).not.toBe('rgb(239, 68, 68)')
     indicator.value = { agentStatus: 'idle', isUnread: false, tabIndicatorStyle: 'overlay' }
+  })
+})
+
+describe('TeamSeatLight — light note', () => {
+  afterEach(() => {
+    indicator.value = { agentStatus: 'idle', isUnread: false, tabIndicatorStyle: 'overlay' }
+    act(() => { useI18nStore.getState().setLocale('en') })
+  })
+
+  it('interrupted is a square with the same size, a title and an accessible name', () => {
+    act(() => { useI18nStore.getState().setLocale('zh-TW') })
+    indicator.value = { agentStatus: 'idle', isUnread: false, tabIndicatorStyle: 'overlay', lightNote: { kind: 'interrupted' } }
+    render(<TeamSeatLight hostId="h" sessionCode="s" />)
+    const square = screen.getByTestId('team-panel-light-interrupted')
+    expect(square.className).not.toContain('rounded-full')
+    expect(square.style.borderRadius).toBe('1px')
+    expect(square.style.width).toBe(`${OVERLAY_DOT.size}px`)
+    expect(square).toHaveAttribute('data-status', 'idle')
+    expect(square).toHaveAttribute('role', 'img')
+    expect(square).toHaveAttribute('title', '已中斷')
+    expect(square).toHaveAttribute('aria-label', '已中斷')
+    expect(screen.queryByTestId('team-panel-light-dot')).toBeNull()
+  })
+
+  it('a failed light says why on the diamond', () => {
+    indicator.value = { agentStatus: 'error', isUnread: false, tabIndicatorStyle: 'overlay', lightNote: { kind: 'failed', reason: 'server_error', message: 'boom' } }
+    render(<TeamSeatLight hostId="h" sessionCode="s" />)
+    const wrapper = screen.getByRole('img', { name: 'Server error: boom' })
+    expect(wrapper).toHaveAttribute('title', 'Server error: boom')
+    expect(wrapper).toContainElement(screen.getByTestId('team-panel-light-error'))
   })
 })
