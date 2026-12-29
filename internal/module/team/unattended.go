@@ -35,8 +35,10 @@ func (m *Module) approve(a team.Approval, c Close) (after team.Approval, won boo
 	case team.KindAdopt:
 		after, won, err = m.approveAdopt(a, c)
 	case team.KindMemberRelay, team.KindSelfRelay:
-		// Both cards are retired: nothing can approve one, so the click cancels it (its op follows, D9).
-		after, won, err = m.closeAs(a.ID, Close{State: team.StateCancelled, DecidedAt: c.DecidedAt, DecidedBy: c.DecidedBy})
+		// Both cards are retired: nothing can approve one, so the click cancels it and its op, in one transaction.
+		after, won, err = m.closeWith(a.ID, func() (team.Approval, bool, error) {
+			return m.store.closeRelayCard(a.ID, Close{State: team.StateCancelled, DecidedAt: c.DecidedAt, DecidedBy: c.DecidedBy}, "", 0)
+		})
 		if err == nil && won {
 			err = &adoptRefusedError{Code: team.ErrUnsupportedKind}
 		}
