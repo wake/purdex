@@ -59,6 +59,9 @@ type Resolver struct {
 	// ExecOwners is optional: without it only terminal panes own a session.
 	ExecOwners ExecLookup
 
+	// Lifetime gives the context that ends a read of several files when the daemon stops (Source.Lifetime); optional.
+	Lifetime func() context.Context
+
 	MaxLookupDirs int           // zero: DefaultLookupDirs
 	LookupTime    time.Duration // zero: DefaultLookupTime
 
@@ -120,6 +123,10 @@ func (r *Resolver) Resolve(ctx context.Context, sessionID string) (Source, error
 			return Source{}, ErrNotFound
 		}
 		s := Source{File: osFile{f}, Identity: identity, Closer: f, Status: status, StatusAt: readAt, Path: path}
+		s.Earlier = func(ctx context.Context) ([]Segment, error) { return r.Earlier(ctx, sessionID, s) }
+		if r.Lifetime != nil {
+			s.Lifetime = r.Lifetime()
+		}
 		if owner != nil {
 			s.Live, s.Backend, s.FrameID = true, "terminal", owner.FrameID
 			if owner.Backend != "" {
