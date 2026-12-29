@@ -47,7 +47,7 @@ layla 在 12-29 同意五張分兩版，也同意「不做」的四項。
 | 11-3 | App 不再讀寫三個開關，修 `spawn_resource_check`，刪名冊的 `paused` | 8 | 8 | 16 | 否 | 可與 11-1 平行 | 823 |
 | 11-2 | 簡化 `Managed` | 10 | 7 | 17 | 否 | 11-1、11-3 之後 | 824 |
 | 11-5 | 舊 mod 相容的收尾、過期的註解與文件 | 8 | 3 | 11 | **是** | 11-2 之後 | 824 |
-| 11-4 | daemon 拿掉三個開關的輸出與形狀 | 1 | 8 | 9 | 否 | 最後 | 824（檢查沒過就 825） |
+| 11-4 | daemon 拿掉三個開關的輸出與形狀 | 1 | 13 | 14 | 否 | 最後 | 824（檢查沒過就 825） |
 
 先後的理由：11-1 與 11-2 都動 `team/module.go` 與 `member_auto_test.go`；11-2 與 11-3 都動兩份語系檔；11-4 要等 11-2 把 `member_auto` 的最後兩個讀取端拿掉才編譯得過。11-5 的 `SKILL.md` 講的是 11-2 拿掉的「接力」字樣，所以排在它後面、同一版出。
 
@@ -187,7 +187,7 @@ spec §3.1 第一列要同步改（這個文件 PR 就改好，見 §7）。
 - 從沒寫過的主機，`GET` 的 `relay.items` 從三個 false 改成 `{}`：改常數 `relaySwitchesJSON`（`:62-64`），這條路走 `emptyFor`，不經過 `readRelay`。
 - `relayFields` 的名單不變；`relaySwitchesOf` 照舊驗三個 key 的型別，值丟掉（D6）。
 
-測試檔：`hostconfig/` 的 `relay_test.go`、`relay_member_auto_test.go`、`relay_pin_test.go`、`handler_test.go`、`handler_read_test.go`、`read_test.go`、`unattended_test.go`，以及 `team/handler_test.go` 的假物件。
+測試檔（13）：`hostconfig/` 的 `relay_test.go`、`relay_member_auto_test.go`、`relay_pin_test.go`、`handler_test.go`、`handler_read_test.go`、`read_test.go`、`unattended_test.go`；`team/` 的 `handler_test.go`（假物件）、`member_auto_test.go`、`compaction_handler_test.go`、`member_compaction_test.go`、`modread_compaction_test.go`、`relay_person_test.go`。
 
 要有的測試：
 
