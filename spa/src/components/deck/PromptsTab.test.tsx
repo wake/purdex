@@ -8,15 +8,20 @@ import { findKey } from '../../lib/conversations/find-memory'
 import { userUnitId } from '../../lib/conversations/find-units'
 import { forgetJumpsOfPane, readJump } from '../../lib/conversations/jump-memory'
 import { forgetSidebar, openSidebarTab, readSidebar } from '../../lib/conversations/sidebar-memory'
-import type { ConversationItem, Turn } from '../../lib/conversations/types'
+import type { ConversationItem, Snapshot, Turn } from '../../lib/conversations/types'
 import { formatHandoffTime } from '../../lib/relay/handoff-time'
-import { useConversationStore, type ConversationEntry } from '../../stores/useConversationStore'
+import { resetConversationStore, useConversationStore, type ConversationEntry } from '../../stores/useConversationStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { useLayoutStore } from '../../stores/useLayoutStore'
 import { useNexHostStore } from '../../stores/useNexHostStore'
 
 const fetchPrompts = vi.hoisted(() => vi.fn())
-vi.mock('../../lib/conversations/api', async (orig) => ({ ...(await orig<typeof import('../../lib/conversations/api')>()), fetchPrompts }))
+const fetchSnapshot = vi.hoisted(() => vi.fn())
+vi.mock('../../lib/conversations/api', async (orig) => ({
+  ...(await orig<typeof import('../../lib/conversations/api')>()), fetchPrompts, fetchConversationSnapshot: fetchSnapshot,
+}))
+vi.mock('../../lib/conversations/ws', () => ({ openConversationSocket: () => ({ close: () => {} }) }))
+const realJumpTo = useConversationStore.getState().jumpTo
 
 const P = 'pane-prompts'
 const B = 'h\0s1'
@@ -95,10 +100,10 @@ describe('PromptsTab', () => {
     expect(fetchPrompts).toHaveBeenCalledTimes(1)
   })
 
-  it('a row whose message is in a loaded turn jumps there without asking for another window', async () => {
+  it('a row whose message is in a loaded turn goes through jumpTo too, and jumps once that is ok', async () => {
     await mount()
     await click('newest words')
-    expect(jumpTo).not.toHaveBeenCalled()
+    expect(jumpTo).toHaveBeenCalledWith('h', 's1', 'u9')
     expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('u9'), turnIndex: 9 })
   })
 
@@ -130,14 +135,43 @@ describe('PromptsTab', () => {
     expect(screen.queryByText(t('panel.gone'))).toBeNull()
   })
 
-  it('a jump the reader asked for while the window was being read is not overridden by the older one', async () => {
+  it('an older jump that answers superseded does not override the later one', async () => {
     let done!: (r: string) => void
-    jumpTo.mockReturnValue(new Promise((r) => { done = r }))
+    jumpTo.mockReturnValueOnce(new Promise((r) => { done = r }))
     await mount()
     await click('old words')
     await click('newest words')
-    await act(async () => { done('ok') })
+    await act(async () => { done('superseded') })
     expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('u9') })
+  })
+
+  it('with the real store, a loaded row clicked while an older window is being read keeps the window and the jump', async () => {
+    const snap = (tn: Turn): Snapshot => ({
+      conversation: {
+        key: { host_id: 'h', provider: 'claude', session_id: 's1' }, backend: 'terminal', provider: 'claude', title: 'T', status: 'idle',
+        capabilities: { source: 'transcript' }, turns: [tn],
+      },
+      header: { title: 'T', status: 'idle', backend: 'terminal', live: true },
+      window: { first_index: tn.index, last_index: tn.index, total_turns: 10, has_more_before: true },
+      cursor: 'e:1',
+    })
+    let answer!: (s: Snapshot) => void
+    fetchSnapshot.mockReset().mockResolvedValueOnce(snap(turn(9, user('u9', 0, 'newest words'))))
+      .mockReturnValueOnce(new Promise<Snapshot>((r) => { answer = r }))
+    useConversationStore.setState({ byKey: {}, jumpTo: realJumpTo })
+    try {
+      await act(async () => { useConversationStore.getState().acquire('h', 's1') })
+      await mount()
+      await click('old words')
+      expect(fetchSnapshot).toHaveBeenCalledTimes(2)
+      await click('newest words')
+      await act(async () => { answer(snap(turn(1, user('u1', 0, 'old words')))) })
+      expect(useConversationStore.getState().byKey[B].doc.turns.map((tn) => tn.id)).toEqual(['t9'])
+      expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('u9'), turnIndex: 9 })
+    } finally {
+      cleanup()
+      act(() => resetConversationStore())
+    }
   })
 
   it('a narrow pane collapses the content after the jump; a wide one keeps it', async () => {

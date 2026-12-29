@@ -1,13 +1,13 @@
 // spa/src/components/deck/PromptsTab.tsx — the sidebar's "my messages" (spec §4.3): the person's own messages, newest first, read in
-// batches from the daemon; newer ones of the loaded conversation are added on top without asking. A click brings the message into view,
-// asking for its window first when it is not loaded.
+// batches from the daemon; newer ones of the loaded conversation are added on top without asking. A click brings the message into view
+// through the store's `jumpTo`, which reads its window first when it is not loaded.
 import { useCallback, useLayoutEffect, useState } from 'react'
 import { useCoarseNow } from '../../hooks/useCoarseNow'
 import { fetchPrompts, type PromptEntry } from '../../lib/conversations/api'
 import { findKey } from '../../lib/conversations/find-memory'
 import { userText, userUnitId } from '../../lib/conversations/find-units'
 import { OWN_TEXT_SOURCES } from '../../lib/conversations/image-sniff'
-import { lastJumpSeq, requestJump } from '../../lib/conversations/jump-memory'
+import { requestJump } from '../../lib/conversations/jump-memory'
 import { collapseSidebar, readSidebar, setSidebarList } from '../../lib/conversations/sidebar-memory'
 import type { SidebarContentProps } from '../../lib/conversations/sidebar-tabs'
 import { isKnownItem, type Turn, type UserItem } from '../../lib/conversations/types'
@@ -56,18 +56,11 @@ export function PromptsTab({ paneKey, binding, hostId, sessionId, narrow }: Side
 
   const open = async (p: PromptEntry) => {
     setGone(null)
-    const key = findKey(paneKey, sessionId)
-    const go = () => {
-      requestJump(key, { unitId: userUnitId(p.id), turnIndex: p.turn_index })
+    const result = await useConversationStore.getState().jumpTo(hostId, sessionId, p.id)
+    if (result === 'ok') {
+      requestJump(findKey(paneKey, sessionId), { unitId: userUnitId(p.id), turnIndex: p.turn_index })
       if (narrow) collapseSidebar(paneKey, binding)
-    }
-    const store = useConversationStore.getState()
-    if (store.byKey[conversationKey(hostId, sessionId)]?.doc.turns.some((tn) => tn.items.some((i) => i.id === p.id))) { go(); return }
-    const before = lastJumpSeq(key)
-    const result = await store.jumpTo(hostId, sessionId, p.id)
-    // A loaded row clicked while this window was being read has already jumped: that later click wins.
-    if (result === 'ok' && lastJumpSeq(key) === before) go()
-    else if (result === 'item_not_found' || result === 'item_not_shown') setGone(p.id)
+    } else if (result === 'item_not_found' || result === 'item_not_shown') setGone(p.id)
   }
 
   return (
