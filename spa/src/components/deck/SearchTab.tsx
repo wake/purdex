@@ -58,13 +58,12 @@ export function SearchTab(props: SidebarContentProps) {
   return shown === null ? null : <Results {...props} q={shown} />
 }
 
-function Results({ paneKey, binding, hostId, sessionId, narrow, q }: SidebarContentProps & { q: string }) {
+function Results({ paneKey, binding, hostId, sessionId, narrow, chat, q }: SidebarContentProps & { q: string }) {
   const t = useI18nStore((s) => s.t)
   const now = useCoarseNow()
   // The sidebar's content area is what scrolls.
-  const root = useRef<HTMLDivElement | null>(null)
   const [box, setBox] = useState<HTMLElement | null>(null)
-  const attach = useCallback((node: HTMLDivElement | null) => { root.current = node; setBox(node?.parentElement ?? null) }, [])
+  const attach = useCallback((node: HTMLDivElement | null) => setBox(node?.parentElement ?? null), [])
   const [gone, setGone] = useState<string | null>(null)
   const list = usePagedList<SearchHit>({
     paneKey, binding, tab: 'search', listKey: q, box,
@@ -94,7 +93,6 @@ function Results({ paneKey, binding, hostId, sessionId, narrow, q }: SidebarCont
     const current = mounted.current && searchable(readFind(key).query) === q
     // `jumpTo` may already have moved the window to the item's part, so the click's scroll still has to happen.
     if (!current) { requestJump(key, { unitId: ids[0], turnIndex: r.turn_index }); return }
-    const chat = root.current?.closest('[data-testid="session-view-chat"]') != null
     const entry = useConversationStore.getState().byKey[conv]
     const turns = entry?.doc.turns ?? []
     const units = chat ? chatUnits(turns) : deckUnits(turns, EAGER_TURNS, entry?.subagents)

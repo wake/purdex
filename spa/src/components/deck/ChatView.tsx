@@ -182,7 +182,7 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
             {input}
           </div>
         ) : (
-          <SessionSidebar paneKey={paneKey} binding={binding} hostId={hostId} sessionId={sessionId ?? ''} visible={visible}>
+          <SessionSidebar paneKey={paneKey} binding={binding} hostId={hostId} sessionId={sessionId ?? ''} visible={visible} chat>
           <SessionPanelSplit paneKey={paneKey} binding={binding} turns={turns} active={active} visible={visible} status={status} capabilities={capabilities}>
             <ChatHeader title={title} status={status} latest={latest} />
             {find.open && <FindBar memoryKey={findMemory} owner={paneKey} container={boxEl} units={findUnits} fold={fold} onClose={closeBar} onJump={scroll.release} />}

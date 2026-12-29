@@ -24,6 +24,8 @@ export interface SidebarContentProps {
   sessionId: string
   /** The chat column is under CHAT_MIN_W beside the content: a tab collapses the sidebar after a jump so the reader sees the chat. */
   narrow: boolean
+  /** Beside the chat, not the deck: the two draw different search units. Told, not looked up: the sidebar may stand outside its pane. */
+  chat: boolean
 }
 
 export const SIDEBAR_CONTENT: Partial<Record<SidebarTab, ComponentType<SidebarContentProps>>> = { prompts: PromptsTab, search: SearchTab }

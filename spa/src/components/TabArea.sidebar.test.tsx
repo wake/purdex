@@ -229,6 +229,23 @@ describe('the right sidebar in the shell', { timeout: 60_000 }, () => {
     expect(readSidebar(paneA, `${H}\0s1`).tab).toBeNull()
   })
 
+  it.each([['chat', 0], ['deck', 1]] as const)('a search hit on a peer message, opened from the slot of the %s: the units are that view\'s own', async (view, seeks) => {
+    useView.setState({ view })
+    const peer = { type: 'user', id: 'p', at: 1, index: 0, text: 'said by a peer', source: 'peer' } as ConversationItem
+    const jumpTo = useConversationStore.getState().jumpTo
+    useConversationStore.setState({ jumpTo: async () => 'ok', byKey: { [`${H}\0s1`]: { ...entries.s1, doc: { ...entries.s1.doc, turns: [{ ...turn('s1'), items: [peer] }] } } } })
+    searchConversation.mockImplementation(async () => ({ results: [{ item_id: 'p', turn_index: 9, item_index: 0, at: 1, kind: 'user', source: 'peer', snippet: 'said by a peer' }] }))
+    render(<Shell />)
+    await open('room.search.placeholder')
+    act(() => patchFind(findKey(paneA, 's1'), { query: 'said' }))
+    await vi.waitFor(() => expect(inSlot('search-row')).not.toBeNull())
+    fireEvent.click(within(inSlot('search-row')!).getByRole('button'))
+    await flush()
+    // the chat draws no unit for it, so the click jumps to the turn instead of moving the bar
+    expect(readFind(findKey(paneA, 's1')).seek).toBe(seeks)
+    useConversationStore.setState({ jumpTo })
+  })
+
   it('a press in the slot records this pane, and a right click there opens its menu', async () => {
     render(<Shell />)
     await open()

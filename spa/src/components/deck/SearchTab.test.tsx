@@ -44,10 +44,10 @@ const button = (i: number) => rows()[i].querySelector('button')!
 const tick = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 const calls = () => searchConversation.mock.calls.map((c) => c[2] as { q: string; cursor?: string; limit?: number; signal: AbortSignal })
 const type = async (query: string, wait = 250) => { act(() => patchFind(KEY, { query })); await tick(wait) }
-const el = (width = 1000, view = 'session-view-deck') => (
-  <div data-testid={view}><SessionSidebar paneKey={P} binding={B} hostId="h" sessionId="s1" visible widthOverride={width}><div /></SessionSidebar></div>
+const el = (width = 1000, chat = false) => (
+  <SessionSidebar paneKey={P} binding={B} hostId="h" sessionId="s1" visible chat={chat} widthOverride={width}><div /></SessionSidebar>
 )
-const mount = async (width = 1000, view?: string) => { render(el(width, view)); await tick() }
+const mount = async (width = 1000, chat?: boolean) => { render(el(width, chat)); await tick() }
 const answer = (results: SearchHit[], cursor?: string): SearchPage => ({ results, cursor })
 const click = async (i = 0) => { fireEvent.click(button(i)); await tick() }
 
@@ -253,9 +253,9 @@ describe('SearchTab: rows', () => {
 })
 
 describe('SearchTab: a click', () => {
-  const search = async (results: SearchHit[], width?: number, view?: string) => {
+  const search = async (results: SearchHit[], width?: number, chat?: boolean) => {
     searchConversation.mockResolvedValue(answer(results))
-    await mount(width, view)
+    await mount(width, chat)
     await type('needle')
   }
 
@@ -307,7 +307,7 @@ describe('SearchTab: a click', () => {
 
   it('in the chat a peer line has no unit: it jumps to the turn', async () => {
     setTurns([turn(9, user('p', 'needle from a peer', 'peer'))])
-    await search([hit('p', { source: 'peer' })], 1000, 'session-view-chat')
+    await search([hit('p', { source: 'peer' })], 1000, true)
     await click()
     expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('p'), turnIndex: 9 })
     expect(readFind(KEY).seek).toBe(0)

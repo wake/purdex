@@ -37,11 +37,13 @@ interface Props {
   children: ReactNode
   /** The pane is in front of its tab, focused or not: only then may it draw into the slot, which every tab shares. */
   visible: boolean
+  /** Beside the chat, not the deck. */
+  chat?: boolean
   /** Test hook: the frame width instead of a measurement. */
   widthOverride?: number
 }
 
-export function SessionSidebar({ paneKey, binding, hostId, sessionId, children, visible, widthOverride }: Props) {
+export function SessionSidebar({ paneKey, binding, hostId, sessionId, children, visible, chat = false, widthOverride }: Props) {
   const t = useI18nStore((s) => s.t)
   const hidden = useLayoutStore((s) => s.sessionSidebarHidden)
   const tabs = useSidebarTabIds(hostId)
@@ -114,7 +116,7 @@ export function SessionSidebar({ paneKey, binding, hostId, sessionId, children, 
     <>
       {open && tab && (
         <SidebarContentArea tab={tab} paneKey={paneKey} binding={binding} drag={drag} onKeyDown={onKeyDown}>
-          {Content && <Content paneKey={paneKey} binding={binding} hostId={hostId} sessionId={sessionId} narrow={narrow} />}
+          {Content && <Content paneKey={paneKey} binding={binding} hostId={hostId} sessionId={sessionId} narrow={narrow} chat={chat} />}
         </SidebarContentArea>
       )}
       {shown && (
@@ -163,13 +165,15 @@ function SlotBox({ style, children }: { style: CSSProperties | undefined; childr
 function useSidebarDrag(paneW: number | null) {
   const saved = useLayoutStore((s) => s.sessionSidebarWidth)
   const fit = sidebarWidth(saved, paneW)
+  const max = sidebarWidth(MAX_WIDTH, paneW)
   const gesture = useRef<{ from: number; to: number } | null>(null)
   const [draft, setDraft] = useState<number | null>(null)
   return {
-    drawn: draft ?? fit,
+    // the pane may shrink mid-drag
+    drawn: draft === null ? fit : Math.min(draft, max),
     onResize: (delta: number) => {
       const g = gesture.current ?? { from: fit, to: fit }
-      const to = Math.max(MIN_WIDTH, Math.min(sidebarWidth(MAX_WIDTH, paneW), g.to + delta))
+      const to = Math.max(MIN_WIDTH, Math.min(max, g.to + delta))
       gesture.current = { from: g.from, to }
       setDraft(to)
     },

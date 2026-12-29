@@ -207,6 +207,16 @@ describe('SessionSidebar width', () => {
     expect(stored()).toBe(600)
   })
 
+  it('the pane shrinks mid-drag: drawn within it at once, and the chosen width is what is remembered', () => {
+    const { rerender } = open(1000)
+    down(); moveBy(270)
+    expect(drawn()).toBe('550px')
+    rerender(mount(800))
+    expect(drawn()).toBe('412px')
+    up()
+    expect([drawn(), stored()]).toEqual(['412px', 550])
+  })
+
   it('narrow is judged with the drawn width', () => {
     useLayoutStore.setState({ sessionSidebarWidth: 120 })
     open(508)

@@ -25,7 +25,7 @@
 ### A3 外殼插槽（新檔 `components/TabArea.tsx`，`App.tsx` 改用它）
 
 - `<TabArea bar={分頁列或 null}>{內容}</TabArea>`，格線：
-  - 欄 `minmax(0,1fr) auto`，列 `auto minmax(0,1fr)`；容器 `flex-1 min-h-0`。
+  - 欄 `minmax(0,1fr) minmax(0,auto)`（視窗比側欄還窄時也不撐寬內容），列 `auto minmax(0,1fr)`；容器 `flex-1 min-h-0`。
   - 分頁列：第 1 欄第 1 列，外包 `min-w-0`。
   - 內容：跨兩欄、第 2 列，保留現在的 `flex overflow-hidden relative`，加 `min-w-0 min-h-0`。`TeamPanelArea` 照舊在裡面。
   - 插槽：第 2 欄、跨兩列，`relative z-0 min-h-0 flex`（靠 DOM 順序蓋過內容，窗格裡 `z-10` 的浮層照樣在它上面），沒有內容時寬 0。

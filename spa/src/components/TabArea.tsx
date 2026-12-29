@@ -8,11 +8,11 @@ export function TabArea({ bar, children }: { bar: ReactNode; children: ReactNode
   const [slot, setSlot] = useState<HTMLDivElement | null>(null)
   return (
     <SidebarSlotContext.Provider value={slot}>
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_minmax(0,1fr)]">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(0,auto)] grid-rows-[auto_minmax(0,1fr)]">
         {bar && <div className="col-start-1 row-start-1 min-w-0">{bar}</div>}
         <div className="relative col-span-2 col-start-1 row-start-2 flex min-h-0 min-w-0 overflow-hidden">{children}</div>
         {/* Over the pane's gap by DOM order alone: a pane's own overlays (the drop frame, z-10) and the team panel stay above. Empty: no width. */}
-        <div ref={setSlot} data-testid="sidebar-slot" className="relative z-0 col-start-2 row-span-2 row-start-1 flex min-h-0" />
+        <div ref={setSlot} data-testid="sidebar-slot" className="relative z-0 col-start-2 row-span-2 row-start-1 flex min-h-0 min-w-0" />
       </div>
     </SidebarSlotContext.Provider>
   )
