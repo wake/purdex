@@ -170,7 +170,9 @@ export function useHostConfigCollection<T extends WithId>(
       if (next !== current) await COLLECTIONS[kind].save(hostId, next.slice())
       return true
     }).catch((err: unknown) => {
-      setSaveError({ target, text: describe(err) })
+      // The dialog open now, if any, was opened for the daemon the host has moved to: not where this failure goes.
+      const moved = (hostEndpointKey(useHostStore.getState().hosts[hostId]) ?? '') !== sentTo
+      setSaveError({ target: moved ? 'list' : target, text: describe(err) })
       return false
     }).finally(() => count(-1))
   }, [describe, hostId, kind])
@@ -214,8 +216,9 @@ export function useHostConfigCollection<T extends WithId>(
   }, [clearSaveError])
 
   const submit = useCallback((item: T) => {
-    void upsert(item).then((saved) => { if (saved) setEditing(null) })
-  }, [upsert])
+    // Only the dialog that was submitted: a late answer must not close one opened since.
+    void upsert(item).then((saved) => { if (saved) setEditing((now) => (now === editing ? null : now)) })
+  }, [editing, upsert])
 
   const confirmDelete = useCallback((id: string) => {
     setDeleting(null)
