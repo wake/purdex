@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { ConversationApiError, fetchConversationIncrement, fetchConversationSnapshot, fetchConversationSubagent, fetchPrompts } from './api'
+import { ConversationApiError, fetchConversationIncrement, fetchConversationSnapshot, fetchConversationSubagent, fetchPrompts, searchConversation } from './api'
 
 const fetchMock = vi.hoisted(() => vi.fn())
 vi.mock('../host-api', () => ({ pinnedHostFetch: fetchMock }))
@@ -110,5 +110,25 @@ describe('fetchPrompts', () => {
     const err = await fetchPrompts('h1', SID, { cursor: 'x:1' }).catch((e) => e)
     expect(err).toBeInstanceOf(ConversationApiError)
     expect(err).toMatchObject({ status: 409, code: 'cursor_stale' })
+  })
+})
+
+describe('searchConversation', () => {
+  it('posts the query in the body, never in the URL, and passes the answer on', async () => {
+    const answer = { results: [{ item_id: 'a1', turn_index: 1, item_index: 0, at: 5, kind: 'agent', snippet: 'x' }], cursor: 'e:2' }
+    fetchMock.mockImplementation(() => json(200, answer))
+    const ac = new AbortController()
+    await expect(searchConversation('h1', SID, { q: 'zq9-secret', cursor: 'e:9', limit: 30, signal: ac.signal })).resolves.toEqual(answer)
+    const [host, path, init] = fetchMock.mock.calls[0]
+    expect(host).toBe('h1')
+    expect(path).toBe(`/api/conversations/claude/${SID}/search`)
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(init.body)).toEqual({ q: 'zq9-secret', cursor: 'e:9', limit: 30 })
+    expect(init.signal).toBe(ac.signal)
+  })
+
+  it('an error answer is a ConversationApiError with its code', async () => {
+    fetchMock.mockImplementation(() => json(503, { error: 'busy' }))
+    await expect(searchConversation('h1', SID, { q: 'ab' })).rejects.toMatchObject({ status: 503, code: 'busy' })
   })
 })

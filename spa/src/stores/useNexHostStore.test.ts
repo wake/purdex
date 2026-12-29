@@ -8,6 +8,7 @@ import {
   selectConversationsScope,
   selectReady,
   selectPromptsV1,
+  selectSearchV1,
   selectRollupCostShown,
   selectSessionTitleSupported,
   selectSessionFilter,
@@ -490,6 +491,14 @@ describe('selectors', () => {
     useNexHostStore.setState({ byHost: { [H]: { info: info(), capabilities: caps(), phase: 'ready', error: null, fetchedAt: T0, generation: 1, fingerprint: 'f', daemonCapabilities: ['conversations.v1'] } } })
     expect(on()).toBe(false)
     useNexHostStore.setState({ byHost: { [H]: { ...useNexHostStore.getState().byHost[H], daemonCapabilities: ['conversations.prompts.v1'] } } })
+    expect(on()).toBe(true)
+  })
+
+  it('selectSearchV1 goes by the daemon capability', () => {
+    const on = () => selectSearchV1(H)(useNexHostStore.getState())
+    useNexHostStore.setState({ byHost: { [H]: { info: info(), capabilities: caps(), phase: 'ready', error: null, fetchedAt: T0, generation: 1, fingerprint: 'f', daemonCapabilities: ['conversations.prompts.v1'] } } })
+    expect(on()).toBe(false)
+    useNexHostStore.setState({ byHost: { [H]: { ...useNexHostStore.getState().byHost[H], daemonCapabilities: ['conversations.search.v1'] } } })
     expect(on()).toBe(true)
   })
 
