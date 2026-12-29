@@ -61,7 +61,7 @@ describe('FileTreePane delete', () => {
     updateTreeMemory('t1', (m) => { m.selected = 'src' })
     pressDelete()
     fireEvent.click(await screen.findByTestId('file-tree-delete-confirm'))
-    await waitFor(() => expect(treeDelete).toHaveBeenCalledWith('h1', 's1', { path: 'src' }))
+    await waitFor(() => expect(treeDelete).toHaveBeenCalledWith('h1', 's1', { path: 'src', expectedRoot: '/proj' }))
     await waitFor(() => expect(treeList.mock.calls.filter((c) => c[2] === '').length).toBe(2))
     const m = getTreeMemory('t1')!
     expect(m.selected).toBeNull()

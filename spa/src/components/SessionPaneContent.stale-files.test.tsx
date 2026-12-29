@@ -24,7 +24,7 @@ import type { Session } from '../lib/host-api'
 import type { PaneConversation } from '../hooks/useConversationOfPane'
 
 const conv = vi.hoisted(() => ({ value: { state: 'off' } as unknown }))
-const seen = vi.hoisted(() => ({ mounted: [] as string[], asked: [] as string[], wrote: [] as string[], drawn: [] as string[] }))
+const seen = vi.hoisted(() => ({ mounted: [] as string[], asked: [] as string[], wrote: [] as string[], sentRoots: [] as string[], drawn: [] as string[] }))
 /** What the daemon lists: the session's directory now. */
 const disk = vi.hoisted(() => ({ root: '/r' }))
 /** Every render of the terminal view: for which session, and whether its layer was the one on show. */
@@ -49,9 +49,9 @@ vi.mock('./file-tree/FileTreePane', async (orig) => {
 vi.mock('../lib/fs-tree-api', async (orig) => ({
   ...(await orig<typeof import('../lib/fs-tree-api')>()),
   treeList: vi.fn(async (_host: string, code: string) => { seen.asked.push(code); return { entries: [{ name: 'a.ts', isDir: false, isSymlink: false, size: 1, mtime: 0 }], truncated: false, root: disk.root } }),
-  treeDelete: vi.fn(async () => { seen.wrote.push('delete') }),
-  treeRename: vi.fn(async () => { seen.wrote.push('rename') }),
-  treeCreate: vi.fn(async (_host: string, _code: string, req: { path: string }) => { seen.wrote.push('create'); return req.path }),
+  treeDelete: vi.fn(async (_host: string, _code: string, req: { expectedRoot: string }) => { seen.wrote.push('delete'); seen.sentRoots.push(req.expectedRoot) }),
+  treeRename: vi.fn(async (_host: string, _code: string, req: { expectedRoot: string }) => { seen.wrote.push('rename'); seen.sentRoots.push(req.expectedRoot) }),
+  treeCreate: vi.fn(async (_host: string, _code: string, req: { path: string; expectedRoot: string }) => { seen.wrote.push('create'); seen.sentRoots.push(req.expectedRoot); return req.path }),
 }))
 vi.mock('../lib/host-api', async (orig) => ({ ...(await orig<typeof import('../lib/host-api')>()), fetchWsTicket: vi.fn(async () => 't'), listSessions: async () => [], fetchInfo: () => Promise.reject(new Error('no network')) }))
 vi.mock('../lib/host-config-api', async (orig) => ({ ...(await orig<typeof import('../lib/host-config-api')>()), fetchHostConfig: () => Promise.reject(new Error('no network')) }))
@@ -109,6 +109,7 @@ beforeEach(() => {
   seen.mounted.length = 0
   seen.asked.length = 0
   seen.wrote.length = 0
+  seen.sentRoots.length = 0
   seen.drawn.length = 0
   disk.root = '/r'
 })
@@ -307,12 +308,28 @@ describe('tmux restarts and the session made again under the same name gets the 
     disk.root = '/old-root'
     useTabStore.setState({ tabs: { [TAB]: { ...first, id: TAB, layout: { type: 'leaf', pane: { id: PANE, content: { ...pane.content, tmuxInstance: '' } } } } as unknown as Tab } })
     setView('deck')
-    await act(async () => { render(<LiveTab />) })
+    let r!: ReturnType<typeof render>
+    await act(async () => { r = render(<LiveTab />) })
     openOldFiles('')
     await act(async () => {})
     expect(liveContent().tmuxInstance).toBe('')
     expect(roots('old-root')).toBe(1)
+    return r
   }
+
+  // The two generations cannot be told apart here (#4315's known limit), so the old tree is drawn again: what protects the new
+  // directory is that the write names the root on the screen, which the daemon refuses.
+  it.each(WRITES.map(([name, ask, go]) => ({ name, ask, go })))('$name in a tree opened before the generation was known, two generations later in a background tab: it is sent with the root on the screen', async ({ name, ask, go }) => {
+    const r = await unknownTreeOpen()
+    await act(async () => { r.rerender(<LiveTab away />) })
+    await listArrives('i')
+    await restartTmux('at once')
+    await act(async () => { r.rerender(<LiveTab />) })
+    expect(roots('old-root')).toBe(1)
+    const control = ask()
+    await act(async () => { go(control) })
+    expect([seen.wrote, seen.sentRoots]).toEqual([[name], ['/old-root']])
+  })
 
   it('opened before the pane knew its generation: the first one known is taken over, and the next one closes it', async () => {
     await unknownTreeOpen()
