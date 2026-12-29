@@ -245,7 +245,7 @@ func isolationEnv(t *testing.T) (*env, *fakeFeed, *fakeProvider, string) {
 	clr.set(sid, prevSID, 1000)
 	e.mod.clearPred = clr
 	aborts := &fakeAborts{}
-	aborts.set(time.Now())
+	aborts.set(now.Add(time.Second))
 	e.mod.aborts = aborts
 	bg := &fakeBackground{}
 	bg.set(bgShell, true)
