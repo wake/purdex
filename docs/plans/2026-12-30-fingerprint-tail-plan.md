@@ -15,7 +15,7 @@
    - 新 epoch：同一個 `Entry` 的檔案被改寫後重讀，核對 `Reset` 為真、epoch 不同、重讀前的指紋不是空的。
    - 讀到一半失敗：第一塊至少成功讀進一列，下一塊取消（context）與短讀（`ErrFileChanged`）各一例。核對錯誤、列數，以及返回時的 `fp`、`fpEnd`。
 4. 以上在改程式之前就要全過，因為比的是同一個算法。
-5. `TestFingerprint_KeepsNoCopyOfTheLine`：讀一列 1 MB、有結尾換行的資料，先核對 `fpEnd` 等於檔案大小，再核對 `cap(e.fp)` 不超過 `4*fingerprintBytes`。改之前要紅。
+5. `TestFingerprint_KeepsNoCopyOfTheLine`：讀一列 1 MB、有結尾換行的資料，先核對 `fpEnd` 等於檔案大小，再核對讀完並強制 GC 後，heap 比讀之前多的量不超過列長的一半。改之前要紅。（原本寫的是看 `cap(e.fp)`，實作時發現舊程式也會過，所以換掉。）
 
 ## Task 2：改 `rollFingerprint`
 
