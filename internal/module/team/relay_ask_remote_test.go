@@ -10,20 +10,6 @@ import (
 
 const askFactUUID = "a2222222-2222-4222-8222-222222222222"
 
-// remoteAskFixture is M's side: a remote member of host-L whose capabilities announce relay_ask, a facts pump nobody runs.
-func remoteAskFixture(t *testing.T, kinds ...string) (*fixture, *fakeHostCaller) {
-	t.Helper()
-	f := newFixture(t)
-	if len(kinds) == 0 {
-		kinds = []string{team.FactEnded, team.FactRelayAsk}
-	}
-	fc := &fakeHostCaller{caps: map[string]ipeers.TeamCaps{"host-L": {FactKinds: kinds}}, script: doneFor("host-L")}
-	f.m.cmdCaller = fc
-	f.m.factPump = newOutboxPump("facts", fc, f.m.newFactOutbox(), f.m.now, f.m.logf, f.m.stopCtx, &f.m.sweepWG)
-	seedRemote(t, f.m.store, "mk-1", "sid-1", f.clock.Load())
-	return f, fc
-}
-
 func relayAskFact(id, mk, ask string, pct, expiresInS int) team.TeamFact {
 	return team.TeamFact{ID: id, Kind: team.FactRelayAsk, ToHostID: "h:1", TeamID: uid(1), MK: mk, AskID: ask, UsedPct: pct, Window: 200000, ExpiresInS: expiresInS}
 }

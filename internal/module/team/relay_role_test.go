@@ -34,10 +34,6 @@ func (f *fixture) hello(sid string) (int, team.RelayHelloResponse, []byte) {
 	return postDecode[team.RelayHelloResponse](f, "/api/relay/hello", team.RelayHelloRequest{SessionID: sid, ModVersion: "1", Agent: "cc"})
 }
 
-func (f *fixture) self(sid, action string) (int, team.RelaySelfResponse, []byte) {
-	return postDecode[team.RelaySelfResponse](f, "/api/relay/self", team.RelaySelfRequest{SessionID: sid, Action: action})
-}
-
 // Spec U13 / §8.7: a member has no switch — its hello answers role member
 // and self_relay off whatever the host switches say (the binding d3 ask).
 // Mutation gate: relayRole back to "none" → red.
@@ -88,29 +84,8 @@ func TestRelayBegin_MemberIsRefused(t *testing.T) {
 	}
 }
 
-// Spec §8.7 (a): `/relay on` and `/relay off` in a member answer
-// member_relay_is_leads and store no pause; status is 200 with member true,
-// self_relay off and no host switch.
-func TestRelaySelf_OnOffInAMemberIsRefusedStatusSaysMember(t *testing.T) {
-	f := newFixture(t)
-	f.makeMember("sid-1")
-	for _, action := range []string{"on", "off"} {
-		code, _, body := f.self("sid-1", action)
-		if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrMemberRelayIsLeads {
-			t.Fatalf("member self %s: %d %s, want 409 %s", action, code, body, team.ErrMemberRelayIsLeads)
-		}
-	}
-	if paused, err := f.m.store.SelfRelayPaused("sid-1"); err != nil || paused {
-		t.Fatalf("a refused self off stored a pause: paused=%v err=%v", paused, err)
-	}
-	code, r, body := f.self("sid-1", "status")
-	if code != http.StatusOK || r.SelfRelay != "off" || r.HostSwitch || !r.Member {
-		t.Fatalf("member status: %d %s, want off, no host switch, member", code, body)
-	}
-}
-
 // Spec §8.7 (a): a lead reads relay.self_lead and an ordinary session
-// relay.self_solo; the pause narrows a lead too.
+// relay.self_solo.
 func TestRelayHello_LeadReadsTheLeadSwitch(t *testing.T) {
 	f := newFixture(t)
 	seedTeam(t, f.m.store, uid(9), "sid-1", f.clock.Load())
@@ -129,9 +104,6 @@ func TestRelayHello_LeadReadsTheLeadSwitch(t *testing.T) {
 	f.switches.set(hostconfig.RelaySwitches{SelfSolo: false, SelfLead: true, MemberAuto: true})
 	if code, h, body := f.hello("sid-1"); code != http.StatusOK || h.Role != "lead" || h.SelfRelay != "on" {
 		t.Fatalf("lead, self_lead on: %d %s", code, body)
-	}
-	if code, r, body := f.self("sid-1", "off"); code != http.StatusOK || r.SelfRelay != "paused" || !r.HostSwitch || r.Member {
-		t.Fatalf("lead self off: %d %s, want paused under self_lead", code, body)
 	}
 }
 
@@ -205,9 +177,9 @@ func TestReconcile_ANewMembersApprovedRowDoesNotClaim(t *testing.T) {
 	}
 }
 
-// Plan v3 deviation 12: a role that cannot be read is a 500 on hello, self
+// Plan v3 deviation 12: a role that cannot be read is a 500 on hello
 // and begin, never "none" (fail closed, spec §8.7 (d)). Both switches are
-// off, so the role read is the only store read on hello, status and begin:
+// off, so the role read is the only store read on hello and begin:
 // a role read that swallowed the error would answer 200 / 409 here.
 func TestRelayRole_StoreErrorIs500(t *testing.T) {
 	for _, table := range []string{"teams", "team_members"} {
@@ -225,15 +197,10 @@ func TestRelayRole_StoreErrorIs500(t *testing.T) {
 			}
 			code, _, body := f.hello("sid-1")
 			check("hello", code, body)
-			for _, action := range []string{"status", "on", "off"} {
-				code, _, body := f.self("sid-1", action)
-				check("self "+action, code, body)
-			}
 			code, body = f.do(http.MethodPost, "/api/relay/begin", beginReq("sid-1"))
 			check("begin", code, body)
-			paused, _ := f.m.store.SelfRelayPaused("sid-1")
-			if active, _ := f.m.store.ListActiveRelayOps(); paused || len(active) != 0 {
-				t.Fatalf("self off stored a pause (%v) or begin opened an op: %+v", paused, active)
+			if active, _ := f.m.store.ListActiveRelayOps(); len(active) != 0 {
+				t.Fatalf("begin opened an op: %+v", active)
 			}
 		})
 	}

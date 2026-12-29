@@ -597,9 +597,7 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/relay/hello", m.handleRelayHello)
 	mux.HandleFunc("POST /api/relay/begin", m.handleRelayBegin)
 	mux.HandleFunc("POST "+team.PersonRoute, m.handlePerson) // a person-typed command: a one-use token (RT-1a)
-	mux.HandleFunc("POST /api/relay/ask", m.handleRelayAsk)  // a fixed answer (relay_ask.go); the route goes in phase 10
 	mux.HandleFunc("GET /api/relay/wait/{id}", m.handleRelayWait)
-	mux.HandleFunc("POST /api/relay/self", m.handleRelaySelf)
 	mux.HandleFunc("POST /api/relay/fresh", m.handleRelayFresh) // the mod reports a fresh half stale (RT-3a1)
 	mux.HandleFunc("GET "+team.RelayFreshRoute, m.handleRelayFreshGet)
 	mux.HandleFunc("POST /api/relay/ops/{id}/report", m.handleRelayReport)

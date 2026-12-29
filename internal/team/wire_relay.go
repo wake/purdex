@@ -202,19 +202,6 @@ type RelayBeginResponse struct {
 	RequestID string  `json:"request_id"`
 }
 
-// RelaySelfRequest is POST /api/relay/self: the per-session pause.
-type RelaySelfRequest struct {
-	SessionID string `json:"session_id"`
-	Action    string `json:"action"` // "off" | "on" | "status"
-}
-
-// RelaySelfResponse answers self: the effective state and what makes it so.
-type RelaySelfResponse struct {
-	SelfRelay  string `json:"self_relay"`  // "on" | "off" | "paused"
-	HostSwitch bool   `json:"host_switch"` // the host switch that applies to this session's role
-	Member     bool   `json:"member"`      // an active member of a live team: it has no switch (U13)
-}
-
 // RelayReportRequest is POST /api/relay/ops/{id}/report.
 type RelayReportRequest struct {
 	State        RelayState `json:"state"`
