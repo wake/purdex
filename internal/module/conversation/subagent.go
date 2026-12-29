@@ -40,8 +40,7 @@ func (m *Module) handleSubagent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_agent_id")
 		return
 	}
-	f, err := m.resolver.OpenSubagent(r.Context(), sid, agentID)
-	if err != nil {
+	refuse := func(err error) {
 		switch {
 		case r.Context().Err() != nil:
 		case errors.Is(err, convfeed.ErrNotFound):
@@ -49,18 +48,30 @@ func (m *Module) handleSubagent(w http.ResponseWriter, r *http.Request) {
 		default:
 			writeError(w, http.StatusInternalServerError, "resolve_failed")
 		}
+	}
+	src, err := m.resolver.Resolve(r.Context(), sid)
+	if err != nil {
+		refuse(err)
 		return
 	}
-	defer f.Close()
-
-	// The slots bound the reads of opened files (up to 64 MiB each); a lookup that finds nothing never takes one.
+	src.Closer.Close() // only the path is wanted
+	// A session that is not there never takes a slot. The search for the agent's files does: it holds every part open,
+	// and then up to 64 MiB are read.
 	select {
 	case m.subSem <- struct{}{}:
 		defer func() { <-m.subSem }()
 	default:
-		writeError(w, http.StatusServiceUnavailable, "busy")
+		if r.Context().Err() == nil {
+			writeError(w, http.StatusServiceUnavailable, "busy")
+		}
 		return
 	}
+	f, err := m.resolver.OpenSubagent(r.Context(), src.Path, sid, agentID)
+	if err != nil {
+		refuse(err)
+		return
+	}
+	defer f.Close()
 
 	items, stats, readErr := ccnorm.NormalizeSubagent(ctxReader{ctx: r.Context(), r: f}, agentID)
 	if r.Context().Err() != nil { // the request ended during the read: nobody to answer
