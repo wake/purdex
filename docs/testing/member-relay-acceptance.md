@@ -2,13 +2,13 @@
 
 > Source: `docs/specs/2026-10-06-lead-team-relay-plan-v3.md`, PR P6-6 "Acceptance" (spec §15 real acceptance 2 and 3, §8.2 steps 3–8, M1, M28).
 > Not a CI gate. The unit tests are `claude plugin test cmd/pdx/plugin/purdex` (`hooks/member.test.ts`).
-> Same method as `self-relay-acceptance.md`: throwaway sessions, a **scratch copy** of the plugin loaded with `--plugin-dir`.
+> Method: throwaway sessions, a **scratch copy** of the plugin loaded with `--plugin-dir` (first written down in `self-relay-acceptance.md`, now historical).
 
 ## Ground rules
 
 - **Throwaway only.** The lead, the members, their tmux sessions and the team are made for this run and removed at the end. The target of `pdx relay` is only ever a throwaway member: never yourself, never a peer that is doing real work.
-- **Do not touch the live teams.** A second member needs the throwaway team's limit raised: use `PUT /api/team/max-members` for **that team's id only** (the token goes in a private header file, as in `self-relay-acceptance.md`; never in argv or the terminal). The limits and relay quotas of the live teams (A line `c933b0ee…`, 88 line) are left as they are.
-- **Approval is the user's.** If an op sits in `awaiting_approval` (unattended mode off or the pool is 0), stop and tell the lead; do not approve it, and never turn unattended mode on.
+- **Do not touch the live teams.** A second member needs the throwaway team's limit raised: use `PUT /api/team/max-members` for **that team's id only** (the token goes in a private header file, as in `self-relay-acceptance.md`; never in argv or the terminal). The limits of the live teams (A line `c933b0ee…`, 88 line) are left as they are.
+- **Approval is the user's.** The lead request of step 1 is approved by the user; do not approve it yourself, and never turn unattended mode on. A relay no longer waits for approval.
 - **Members run `--model sonnet`** (not Haiku).
 - **Do not restart the shared daemon** (step 7).
 - Needs a daemon with P6-5 (the relay route) and `pdx setup` already run for this build, or the member's mod is protocol 1 and the daemon answers `relay_unsupported`. Loaded with `--plugin-dir` from a scratch copy, the mod is protocol 2 whatever the host has.
@@ -49,7 +49,7 @@
   - `ls ~/.config/pdx/hooklocks/` lists no flag of any throwaway session (the daemon's safety net also removes it at `cleared`).
   - `pdx relay op <id>` for every op of the run is `done`, `failed` or `cancelled`; any other: `pdx relay report <op> cancelled --error abandoned` (13 means already closed).
   - `pdx kill <ref>` for each member (the lead is the throwaway's own; ask it, or `tmux -L member-acc kill-server`), `pdx peers` lists none of them, `tmux -L member-acc ls` fails (no server), `rm -rf "$SCRATCH" "$PLUG_TMP"; rm -f "$HDR"; trap - EXIT`.
-  - The live teams' member limits and relay quotas are as before (`pdx team` of their leads; read-only).
+  - The live teams' member limits are as before (`pdx team` of their leads; read-only).
 
 ## Relay-lock timing: does the real engine wait for `turn.start`'s await?
 
@@ -76,7 +76,7 @@ P6-3c raised the relay lock in the write turn's `turn.start` hook: `await pdx re
    printf '{"pdx":"%s"}\n' "$PLUG_TMP/pdx-shim" > "$PLUG_TMP/purdex/pdx.json"
    ```
    (`date +%3N` is GNU; on macOS use `python3 -c 'import datetime;print(datetime.datetime.utcnow().isoformat()+"Z")'` in the shim instead.) The `lock` call's own timeout is `LOCK_TIMEOUT_MS` = 8 s: **raise it to 30 s in the scratch copy** (`sed -i '' 's/LOCK_TIMEOUT_MS = 8_000/LOCK_TIMEOUT_MS = 30_000/' "$PLUG_TMP/purdex/hooks/register.js"`), or the mod gives up on the lock (fail-open) at 8 s and the test measures nothing.
-2. Launch the throwaway member (or a self relay: `PDX_RELAY_THRESHOLD=5`, as in `self-relay-acceptance.md`) with `--plugin-dir "$PLUG_TMP/purdex"`, run one relay (step 4 (a) is enough).
+2. Launch the throwaway member (or a self relay: type `/relay` in a throwaway session) with `--plugin-dir "$PLUG_TMP/purdex"`, run one relay (step 4 (a) is enough).
 3. Compare, for the **write turn** of that relay:
    - `$LOG`: `lock-start` and `lock-done` (about 20 s apart);
    - the daemon log `~/.config/pdx/logs/pdx.log`: the first `hook` line of that session for a **PreToolUse** decision ("hook allow/deny … relay op …", the `Write` of the handoff), by timestamp. Both are UTC; convert if the daemon log is local.
@@ -103,5 +103,5 @@ Before the fix, the same measurement needed this shim: a relay's write turn must
 
 ## Not verified on a real session
 
-- A lead's own relay carrying its roster in §8 (needs a lead self relay, another approval card); covered by `member.test.ts`.
+- A lead's own relay carrying its roster in §8 (needs a lead self relay, a `/relay` typed in its pane); covered by `member.test.ts`.
 - A daemon restart mid-relay (step 7; the lead's, on the shared daemon).

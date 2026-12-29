@@ -222,10 +222,10 @@ func readRelay(raw json.RawMessage) readout {
 
 // RelaySwitches reads the stored switches, defaults for a never-written
 // key; the prompt fields of its answer are always "". A stored value whose
-// switches no longer decode is an error, not a silent "on": the team module
-// then refuses self relay with 503 rather than relaying against a switch it
-// could not read. The bodies are not decoded here: a bad one must not turn
-// self relay into a 503 (RelayPrompts reports it).
+// switches no longer decode is an error, not a silent "on": the one reader,
+// the team module's spawn resource check (RT-5a), then reads it as off. The
+// bodies are not decoded here: a bad one must not fail this read
+// (RelayPrompts reports it).
 func (m *Module) RelaySwitches() (RelaySwitches, error) {
 	e, err := m.store.Get(KeyRelay)
 	if err != nil {
