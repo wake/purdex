@@ -148,9 +148,10 @@ describe('a file tree left open for another tmux session', () => {
     expect(await moveWithTreeOpen('terminal', 'ready', 'dropped', true)).toEqual(NOTHING)
   })
 
-  // SessionSplit draws the panel only once measured, so on a remount the close comes
-  // first. No `widthOverride` here: it would draw the panel in the first commit, which the App never does.
-  it.each(VIEWS)('the pane mounts again on the same conversation, %s view: the old tree is neither mounted nor asked for', async (v) => {
+  // SessionSplit draws the panel only once measured, so on a remount the close comes first: also
+  // when the split rebinds the panel to another conversation. No `widthOverride` here: it would draw the panel in the first commit, which the App never does.
+  it.each(VIEWS.flatMap((v) => (['s1', 's2'] as const).map((id) => [v, id] as const)))('the pane mounts again, %s view, on conversation %s (the panel is of s1): the old tree is neither mounted nor asked for', async (v, id) => {
+    conv.value = ready(id)
     setView(v, NEW)
     openOldFiles()
     await act(async () => { render(ui(NEW)) })

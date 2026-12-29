@@ -140,6 +140,9 @@ export function usePanel(paneId: string, binding: string): PanelState | undefine
   })
 }
 
+const isOtherTree = (c: PanelContent | undefined, hostId: string, sessionCode: string): boolean =>
+  c?.kind === 'files' && (c.hostId !== hostId || c.sessionCode !== sessionCode)
+
 /**
  * The conversation can outlive its tmux session (a rebuild): an open tree of the old one is closed, and a way back to it is
  * dropped. The pane runs it, under every view. Returns whether the panel shows such a tree now: the terminal view, where a
@@ -147,12 +150,11 @@ export function usePanel(paneId: string, binding: string): PanelState | undefine
  */
 export function useCloseStaleFilesPanel(paneKey: string, binding: string, hostId: string, sessionCode: string): boolean {
   const state = usePanel(paneKey, binding)
-  const isStale = (c: PanelContent | undefined) => c?.kind === 'files' && (c.hostId !== hostId || c.sessionCode !== sessionCode)
-  const stale = isStale(state?.content)
-  const staleBack = isStale(state?.back)
   useEffect(() => {
-    if (stale) closePanel(paneKey)
-    else if (staleBack) dropPanelBack(paneKey)
-  }, [stale, staleBack, paneKey])
-  return stale
+    // The raw state: a panel still bound to the old conversation is rebound, and drawn, by the split right after this.
+    const raw = readPanel(paneKey)
+    if (isOtherTree(raw?.content, hostId, sessionCode)) closePanel(paneKey)
+    else if (isOtherTree(raw?.back, hostId, sessionCode)) dropPanelBack(paneKey)
+  }, [state, paneKey, binding, hostId, sessionCode])
+  return isOtherTree(state?.content, hostId, sessionCode)
 }
