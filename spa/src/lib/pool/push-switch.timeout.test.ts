@@ -89,6 +89,23 @@ describe('a press while one host does not answer', () => {
     expect(held.map((h) => h.signal?.aborted)).toEqual([true])
   })
 
+  it('an answer whose body never ends is over at the limit too', async () => {
+    const realFetch = vi.mocked(fetch).getMockImplementation()!
+    let signal: AbortSignal | null | undefined
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (init?.method !== 'PUT' || new URL(String(input)).hostname !== SLOW) return realFetch(input, init)
+      puts.push(SLOW)
+      signal = init.signal
+      return new Response(new ReadableStream(), { status: 409 })
+    })
+    const done = vi.fn()
+    void writePushAll(true, [target('slow'), target('good')]).then(done)
+    await vi.advanceTimersByTimeAsync(PUSH_TIMEOUT_MS)
+    expect(done.mock.calls[0]?.[0].map((r: { ok: boolean }) => r.ok)).toEqual([false, true])
+    expect(signal?.aborted).toBe(true)
+    expect(puts).toEqual([SLOW, GOOD])
+  })
+
   it.each<Kind>(['info', 'read'])('a %s answer that comes after the limit writes nothing', async (kind) => {
     hangs = (k) => k === kind
     void writePushAll(true, [target('slow')])
