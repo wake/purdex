@@ -186,6 +186,19 @@ describe('a daemon that never answers does not hold the one the host moved to (#
     expect(result.current.saveError?.target).toBe(status === 200 ? undefined : 'list')
   })
 
+  it('a dialog closed while its save was out and opened again on the same row stays open', async () => {
+    const { result } = renderHook(() => useHostConfigCollection<HostProject>(H, 'projects'))
+    const [p1] = result.current.items
+    act(() => { result.current.openEditor(p1) })
+    act(() => { result.current.submit({ ...p1, name: 'Edited' }) })
+    await waitFor(() => expect(putsTo(A)).toHaveLength(1))
+    act(() => { result.current.closeEditor() })
+    act(() => { result.current.openEditor(p1) })
+    await act(async () => { owed.shift()?.() })
+    await waitFor(() => expect(result.current.pending).toBe(false))
+    expect(result.current.editing).toEqual(p1)
+  })
+
   it('two saves for one daemon still go one at a time', async () => {
     const { result } = renderHook(() => useHostConfigCollection(H, 'projects'))
     act(() => {

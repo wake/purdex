@@ -206,7 +206,8 @@ export function useHostConfigCollection<T extends WithId>(
 
   const openEditor = useCallback((item: T) => {
     clearSaveError()
-    setEditing(item)
+    // A copy, so each opening is its own object: `submit` closes the one it was called from.
+    setEditing({ ...item })
   }, [clearSaveError])
 
   const closeEditor = useCallback(() => {
