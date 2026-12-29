@@ -403,8 +403,6 @@ func runRelayWait(ctx context.Context, args []string, stdout, stderr io.Writer, 
 	id := args[0]
 	fs := flag.NewFlagSet("pdx relay wait", flag.ContinueOnError)
 	wait := fs.Duration("wait", time.Duration(team.DefaultWaitS)*time.Second, "")
-	// shortcut: ≤ 809 的 mod 手動 /relay 會帶，直接刪會讓 op 卡 15 分鐘；第 11 期拿掉
-	fs.Bool("return-unanswered", false, "")
 	cfgPath, ok := relayFlags(fs, args[1:], stderr)
 	if !ok {
 		return ExitUsage
@@ -533,9 +531,6 @@ func runRelayReport(ctx context.Context, args []string, stdout, stderr io.Writer
 	}
 	if (state == team.RelayFailed || state == team.RelayCancelled) && strings.TrimSpace(req.Error) == "" {
 		return relayUsageErr(stderr, "failed / cancelled 需要 --error")
-	}
-	if state != team.RelayCancelled && strings.TrimSpace(req.Error) == team.RelayReasonResumed {
-		return relayUsageErr(stderr, "--error resumed 只能搭配 cancelled")
 	}
 	client, code := relayClient(cfgPath, stderr, daemonclient.DefaultAttemptTimeout, clientOpts)
 	if code != ExitOK {

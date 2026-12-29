@@ -398,6 +398,82 @@ func TestTree_RootRemoved(t *testing.T) {
 	assert.Equal(t, "session_not_found", errCode(t, w))
 }
 
+// Each write, on names that would go through: a refusal can only come from the root.
+var treeWrites = []struct {
+	name string
+	h    func(*FsModule) http.HandlerFunc
+	body map[string]any
+	ok   int
+}{
+	{"create", func(m *FsModule) http.HandlerFunc { return m.handleTreeCreate }, map[string]any{"path": "n", "kind": "file"}, 201},
+	{"rename", func(m *FsModule) http.HandlerFunc { return m.handleTreeRename }, map[string]any{"from": "a", "to": "c"}, 204},
+	{"delete", func(m *FsModule) http.HandlerFunc { return m.handleTreeDelete }, map[string]any{"path": "a"}, 204},
+}
+
+func treeWriteBody(body map[string]any, expected string) map[string]any {
+	out := map[string]any{"expectedRoot": expected}
+	for k, v := range body {
+		out[k] = v
+	}
+	return out
+}
+
+func TestTreeWrite_ExpectedRootChanged(t *testing.T) {
+	for _, tc := range treeWrites {
+		t.Run(tc.name, func(t *testing.T) {
+			old, now := newTreeEnv(t), newTreeEnv(t)
+			old.put(t, "a", "OLD")
+			now.put(t, "a", "NOW")
+			w := now.call(tc.h(now.m), treeWriteBody(tc.body, old.root))
+			assert.Equal(t, 409, w.Code)
+			assert.Equal(t, "root_changed", errCode(t, w))
+			assert.NotContains(t, w.Body.String(), old.root)
+			assert.NotContains(t, w.Body.String(), now.root)
+			for e, content := range map[*treeEnv]string{old: "OLD", now: "NOW"} {
+				assert.Len(t, e.list(t, "", true).Entries, 1)
+				assert.Equal(t, content, e.read(t, "a"))
+			}
+		})
+	}
+}
+
+func TestTreeWrite_ExpectedRootSameOrEmpty(t *testing.T) {
+	for _, tc := range treeWrites {
+		for _, empty := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s empty=%v", tc.name, empty), func(t *testing.T) {
+				e := newTreeEnv(t)
+				e.put(t, "a", "A")
+				expected := e.root
+				if empty {
+					expected = ""
+				}
+				w := e.call(tc.h(e.m), treeWriteBody(tc.body, expected))
+				assert.Equal(t, tc.ok, w.Code, w.Body.String())
+			})
+		}
+	}
+}
+
+// The value to send is the root a list answered, also when the session's directory is a link.
+func TestTreeWrite_ExpectedRootThroughLink(t *testing.T) {
+	e := newTreeEnv(t)
+	require.NoError(t, os.Mkdir(filepath.Join(e.root, "one"), 0o755))
+	require.NoError(t, os.Mkdir(filepath.Join(e.root, "two"), 0o755))
+	e.link(t, "one", "cwd")
+	link := filepath.Join(e.root, "cwd")
+	e.m.sessions.(*fakeSessionProvider).setCwd("s1", link)
+	listed := e.list(t, "", false).Root
+	w := e.call(e.m.handleTreeCreate, map[string]any{"path": "x", "kind": "file", "expectedRoot": listed})
+	assert.Equal(t, 201, w.Code, w.Body.String())
+	require.NoError(t, os.Remove(link))
+	e.link(t, "two", "cwd")
+	w = e.call(e.m.handleTreeCreate, map[string]any{"path": "y", "kind": "file", "expectedRoot": listed})
+	assert.Equal(t, 409, w.Code)
+	assert.Equal(t, "root_changed", errCode(t, w))
+	assert.False(t, exists(filepath.Join(e.root, "one", "y")))
+	assert.False(t, exists(filepath.Join(e.root, "two", "y")))
+}
+
 func TestTree_DeviceForbidden(t *testing.T) {
 	e := newTreeEnv(t)
 	e.put(t, "a", "A")
@@ -412,6 +488,7 @@ func TestTree_DeviceForbidden(t *testing.T) {
 	for name, h := range handlers {
 		body := bodies[name]
 		body["root"] = map[string]any{"kind": "session-cwd", "sessionCode": "s1"}
+		body["expectedRoot"] = "/elsewhere" // the device check answers first
 		b, _ := json.Marshal(body)
 		req := httptest.NewRequest("POST", "/", bytes.NewReader(b)).WithContext(devices.WithPrincipal(context.Background(), devices.Principal{ID: "d1"}))
 		w := httptest.NewRecorder()

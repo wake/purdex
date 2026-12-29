@@ -16,6 +16,9 @@ beforeEach(() => {
   useHostStore.setState({ runtime: { h1: { status: 'connected' } } })
 })
 
+// While the status loads the Install button is already there, but disabled: a click does nothing and the mode is still 'none'.
+const installReady = () => waitFor(() => expect(screen.getByRole('button', { name: /install/i })).toBeEnabled())
+
 describe('AgentExtensionRow (statusline)', () => {
   it('shows Install button when mode=none', async () => {
     mockFetch.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ mode: 'none', installed: false, settingsPath: '/x' }) })
@@ -46,7 +49,7 @@ describe('AgentExtensionRow (statusline)', () => {
       .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ mode: 'none', installed: false, settingsPath: '/x' }) })
       .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ mode: 'pdx', installed: true, settingsPath: '/x' }) })
     render(<AgentExtensionRow hostId="h1" extensionId="statusline" />)
-    await waitFor(() => screen.getByRole('button', { name: /install/i }))
+    await installReady()
     fireEvent.click(screen.getByRole('button', { name: /install/i }))
     await waitFor(() => expect(screen.getByRole('button', { name: /remove/i })).toBeInTheDocument())
     const call = mockFetch.mock.calls[1]
@@ -56,7 +59,7 @@ describe('AgentExtensionRow (statusline)', () => {
   it('Install on mode=unmanaged shows conflict dialog', async () => {
     mockFetch.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ mode: 'unmanaged', installed: true, rawCommand: 'ccstatusline', settingsPath: '/x' }) })
     render(<AgentExtensionRow hostId="h1" extensionId="statusline" />)
-    await waitFor(() => screen.getByRole('button', { name: /install/i }))
+    await installReady()
     fireEvent.click(screen.getByRole('button', { name: /install/i }))
     expect(await screen.findByText('ccstatusline')).toBeInTheDocument() // dialog shows existingCommand (rawCommand ?? innerCommand)
   })
@@ -66,7 +69,7 @@ describe('AgentExtensionRow (statusline)', () => {
       .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ mode: 'unmanaged', installed: true, rawCommand: 'ccstatusline', settingsPath: '/x' }) })
       .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ mode: 'wrapped', installed: true, innerCommand: 'ccstatusline', settingsPath: '/x' }) })
     render(<AgentExtensionRow hostId="h1" extensionId="statusline" />)
-    await waitFor(() => screen.getByRole('button', { name: /install/i }))
+    await installReady()
     fireEvent.click(screen.getByRole('button', { name: /install/i }))
     // dialog appears; click Wrap button
     const wrapBtn = await screen.findByRole('button', { name: /wrap/i })
@@ -137,7 +140,7 @@ describe('AgentExtensionRow (statusline)', () => {
   it('renders yellow WarningCircle icon when mode=unmanaged', async () => {
     mockFetch.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ mode: 'unmanaged', installed: true, rawCommand: 'ccstatusline', settingsPath: '/x' }) })
     const { container } = render(<AgentExtensionRow hostId="h1" extensionId="statusline" />)
-    await waitFor(() => screen.getByRole('button', { name: /install/i }))
+    await installReady()
     const icon = container.querySelector('[data-testid="ext-status-icon"]')
     expect(icon).not.toBeNull()
     expect(icon?.getAttribute('data-icon')).toBe('warning')
@@ -148,7 +151,7 @@ describe('AgentExtensionRow (statusline)', () => {
   it('omits status icon when mode=none', async () => {
     mockFetch.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ mode: 'none', installed: false, settingsPath: '/x' }) })
     const { container } = render(<AgentExtensionRow hostId="h1" extensionId="statusline" />)
-    await waitFor(() => screen.getByRole('button', { name: /install/i }))
+    await installReady()
     expect(container.querySelector('[data-testid="ext-status-icon"]')).toBeNull()
   })
 
@@ -181,14 +184,14 @@ describe('AgentExtensionRow (statusline)', () => {
   it('does not render panel when mode=none', async () => {
     mockFetch.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ mode: 'none', installed: false, settingsPath: '/x' }) })
     render(<AgentExtensionRow hostId="h1" extensionId="statusline" />)
-    await waitFor(() => screen.getByRole('button', { name: /install/i }))
+    await installReady()
     expect(screen.queryByText(/pipeline test/i)).toBeNull()
   })
 
   it('does not render panel when mode=unmanaged', async () => {
     mockFetch.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ mode: 'unmanaged', installed: true, rawCommand: 'ccstatusline', settingsPath: '/x' }) })
     render(<AgentExtensionRow hostId="h1" extensionId="statusline" />)
-    await waitFor(() => screen.getByRole('button', { name: /install/i }))
+    await installReady()
     expect(screen.queryByText(/pipeline test/i)).toBeNull()
   })
 })
