@@ -33,6 +33,11 @@ func parseObject(raw json.RawMessage) (object, bool) {
 	if len(raw) == 0 || raw[0] != '{' {
 		return nil, false
 	}
+	if !stdJSONOnly {
+		if o, ok := splitObject(raw); ok {
+			return o, true
+		}
+	}
 	var o object
 	if err := json.Unmarshal(raw, &o); err != nil || o == nil {
 		return nil, false
@@ -49,8 +54,11 @@ func (o object) str(k string) string {
 }
 
 func jsonString(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 || raw[0] != '"' {
+	if len(raw) < 2 || raw[0] != '"' {
 		return "", false
+	}
+	if in := raw[1 : len(raw)-1]; !stdJSONOnly && bytes.IndexByte(in, '\\') < 0 && utf8.Valid(in) {
+		return string(in), true
 	}
 	var s string
 	if err := json.Unmarshal(raw, &s); err != nil {
@@ -134,13 +142,16 @@ type rawLine struct {
 	compactSummary  bool
 	apiError        bool
 	marker          bool // carries interruptedMessageId
+	unchecked       bool // unreadRow: not known to be valid JSON
 }
 
-// decodeLine reads line's top-level members by their exact keys. ok is false
-// when line is not a JSON object.
+// decodeLine reads a trimmed line's top-level members by their exact keys, as slices of
+// line. ok is false when line is not a JSON object; a row that is only counted
+// (unreadRow) is not checked for it.
 func decodeLine(line []byte) (rawLine, bool) {
-	o, ok := parseObject(bytes.TrimSpace(line))
-	if !ok {
+	o, ok := parseObject(line)
+	unread := ok && unreadRow(o)
+	if !ok || !unread && !json.Valid(line) {
 		return rawLine{}, false
 	}
 	l := rawLine{
@@ -174,6 +185,7 @@ func decodeLine(line []byte) (rawLine, bool) {
 		AgentID:            o["agentId"],
 		DurationMS:         o["durationMs"],
 		Level:              o["level"],
+		unchecked:          unread,
 	}
 	l.typ, _ = jsonString(l.Type)
 	l.subtype, _ = jsonString(l.Subtype)
@@ -210,9 +222,12 @@ func contentBlocks(content json.RawMessage) ([]block, bool) {
 	if len(content) == 0 || content[0] != '[' {
 		return nil, false
 	}
-	var elems []json.RawMessage
-	if err := json.Unmarshal(content, &elems); err != nil {
-		return nil, false
+	elems, ok := splitArray(content)
+	if !ok || stdJSONOnly {
+		elems = nil
+		if err := json.Unmarshal(content, &elems); err != nil {
+			return nil, false
+		}
 	}
 	blocks := make([]block, 0, len(elems))
 	for _, e := range elems {
