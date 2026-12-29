@@ -105,7 +105,7 @@ func TestSetToken_ACannotBeWrittenPathIsAnErrorThatNamesNoToken(t *testing.T) {
 }
 
 // Many writers on one file: the file always reads back, holds one of the tokens, and no temp file is left. Mutation gate: the lock
-// removed or a shared temp name → a torn file or a lost rename (red, with enough rounds).
+// removed and a shared temp name → a lost rename (red). The lock removed alone stays green: each write is atomic by itself.
 func TestSetToken_ConcurrentWritersNeverTearTheFile(t *testing.T) {
 	// The lock is polled, not queued: on a busy host one of the 16 can lose every round for longer than the 5 s a real writer
 	// waits. Giving up is TestUpdate_GivesUpWhenTheLockIsHeld's business.
