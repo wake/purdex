@@ -22,7 +22,7 @@ summary = "go-json"
 
 # -count=1: the result depends on the sources of the whole repo, which the test cache does not see.
 [tasks.arch-guard]
-run     = "go test -count=1 -json ./internal/archguard/"
+run     = "go test -count=1 -json ./internal/archguard/ -compare"
 args    = "none"
 local   = true
 summary = "go-json"

@@ -52,7 +52,7 @@ Go 約 17 組，SPA 約 10 支，都由各自的 test runner 跑：Go 隨套件�
 
 ```toml
 [tasks.arch-guard]
-run     = "go test -count=1 -json ./internal/archguard/"
+run     = "go test -count=1 -json ./internal/archguard/ -compare"
 args    = "none"
 local   = true
 summary = "go-json"
@@ -65,6 +65,8 @@ summary = "go-json"
 ```
 
 程式全部放在 `_test.go`：這個套件不會被任何執行檔編進去。
+
+**和 merge-base 的比對只在這兩個 task 做**（`-compare`；`-update` 也含它）。一般的 `go test`，包括 `go-changed` 與發版的 `go-all`，只計數、和 baseline 比，所以結果只取決於檔案內容。原因是 Go 的測試快取不追蹤 git 的 ref，送跑主機的 clone 也可能停在舊的 `origin/main`：在那裡比對，同一份 tree 會時紅時綠。放寬上限因此由 PR 層的 `arch-guard` 把關。
 
 `-count=1` 是必要的：結果取決於整個 repo 的原始碼，不能用測試快取。
 
@@ -97,8 +99,9 @@ spa/src/lib/host-api.ts	1005	#4139 路由重試要在這裡接，拆檔另開 is
 | 實況大於上限 | **紅** |
 | 收緊後會變的行（實況小於上限，或鍵已不存在） | 不紅，只印一行「可以收緊」 |
 | 實際上限比 merge-base 高（多一筆或調高），沒有寫理由，或理由和 merge-base 上的一字不差 | **紅** |
-| 同上，有寫理由 | 不紅，印出來讓放行的人看到；上限比實況高時一併印出差多少 |
-| baseline 檔不存在 | **紅**，提示跑 `arch-guard-tighten` 產生 |
+| 同上，有寫理由 | 不紅，印出鍵、上限、實況與理由；上限比實況高時一併印出差多少 |
+| baseline 檔不存在 | **紅**，提示用 git 還原；新規則才跑 `arch-guard-tighten` 產生 |
+| 檔名含 tab 或換行 | **紅**，baseline 的格式記不下 |
 | 四個掃描目錄少了任何一個，或某類檔一個都沒掃到 | **紅**，不能把「沒掃到」當成「沒問題」 |
 | 格式錯誤、沒有排序、鍵重複 | **紅** |
 
@@ -106,11 +109,11 @@ spa/src/lib/host-api.ts	1005	#4139 路由重試要在這裡接，拆檔另開 is
 已有理由的行再調高時，理由要更新（例如補上這次的 PR 編號），否則一次豁免等於永久豁免。
 
 merge-base 是 `git merge-base HEAD origin/main`。merge-base 上還沒有那個 baseline 檔時（規則剛加入），不做「調高」這項檢查。
-沒有 `.git` 或沒有 `origin/main` 時也跳過這項，印出說明；計數照做，該紅的照樣紅。發版的 `go-all` 可能在這種工作區跑，用一條測試固定這個行為。
+沒有 `.git` 或沒有 `origin/main` 時也跳過這項，印出說明；計數照做，該紅的照樣紅。用一條測試固定這個行為。
 其他 git 失敗（例如淺層 clone 找不到共同祖先）是**紅**。merge-base 上的 baseline 格式有錯時，讀得懂的行照樣比，並印出說明；這樣修格式的 PR 過得了，但不能順便調高。
 `-update` 寫檔前也做這項比對，所以刪掉 baseline 重建不能放寬上限。
 
-「上限比實況高」只提示不紅，因為發版主機的 clone 可能比較舊：早就合併的豁免會被看成新加的，而那個檔後來可能已經變小。
+「上限比實況高」只提示不紅，因為檔案變小的 PR 不改 baseline（§4），之後別張 PR 不該為此變紅；餘裕由 lead 在 bump 收緊時壓回。
 
 紅的訊息要說清楚三件事：哪個鍵、上限與實況、怎麼辦；最多三行，每條各自一個子測試，因為 `pdx test` 對每個失敗的測試只顯示前三行。不紅的提示只在完整 log 裡，豁免另外看得到 PR 的 diff。例如：
 

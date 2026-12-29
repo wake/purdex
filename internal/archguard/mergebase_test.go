@@ -12,12 +12,13 @@ import (
 	"strings"
 )
 
-// gitCmd runs git on the repository at root; the variables that would point it at another one are dropped.
+const mainRef = "refs/remotes/origin/main" // whole: a local branch or tag may be called origin/main
+
+// gitCmd runs git on the repository at root. Of the GIT_ variables only the configuration is kept: the others can point it at another one.
 func gitCmd(root string, args ...string) ([]byte, error) {
 	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		name, _, _ := strings.Cut(kv, "=")
-		return slices.Contains([]string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR"}, name)
+		return strings.HasPrefix(kv, "GIT_") && !strings.HasPrefix(kv, "GIT_CONFIG")
 	})
 	out, err := cmd.Output()
 	if err != nil {
@@ -45,13 +46,13 @@ func mergeBaseLookup(root string) (lookup baseLookup, skip string) {
 	} else if err != nil {
 		return failedLookup(err), ""
 	}
-	if _, err := gitCmd(root, "show-ref", "--verify", "--quiet", "refs/remotes/origin/main"); err != nil {
+	if _, err := gitCmd(root, "show-ref", "--verify", "--quiet", mainRef); err != nil {
 		if exit := (*exec.ExitError)(nil); errors.As(err, &exit) && exit.ExitCode() == 1 {
 			return nil, "沒有 origin/main"
 		}
 		return failedLookup(err), ""
 	}
-	out, err := gitCmd(root, "merge-base", "HEAD", "origin/main")
+	out, err := gitCmd(root, "merge-base", "HEAD", mainRef)
 	if err != nil {
 		return failedLookup(err), ""
 	}

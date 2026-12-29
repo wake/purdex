@@ -94,15 +94,15 @@ func loosened(r rule, base, head []entry, counts map[string]int) (red, notes []s
 			if reason != "" {
 				why = "理由和 merge-base 上的一字不差"
 			}
-			red = append(red, fmt.Sprintf("%s: %s 的上限從 %d 放寬到 %d，%s。\n  在 %s 那一行寫這次的理由，或把上限改回去（tab 分隔）：\n  %s\t%d\t<PR 或 issue 編號與原因>",
-				r.name, key, was, is, why, baselinePath(r.name), key, is))
+			red = append(red, fmt.Sprintf("%s: %s 的上限從 %d 放寬到 %d（實況 %d），%s。\n  在 %s 那一行寫這次的理由，或把上限改回去（tab 分隔）：\n  %s\t%d\t<PR 或 issue 編號與原因>",
+				r.name, key, was, is, counts[key], why, baselinePath(r.name), key, is))
 			continue
 		}
-		note := fmt.Sprintf("%s: 豁免 %s 的上限 %d → %d，理由：%s", r.name, key, was, is, reason)
+		note := fmt.Sprintf("%s: 豁免 %s：上限 %d（原本 %d），實況 %d", r.name, key, is, was, counts[key])
 		if n := counts[key]; is > n {
-			note += fmt.Sprintf("（上限比實況高 %d）", is-n)
+			note += fmt.Sprintf("，高 %d", is-n)
 		}
-		notes = append(notes, note)
+		notes = append(notes, note+"；理由："+reason)
 	}
 	return red, notes
 }

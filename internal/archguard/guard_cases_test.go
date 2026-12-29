@@ -79,6 +79,8 @@ func gitInit(t *testing.T, root string) {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+	t.Setenv("GIT_CONFIG_COUNT", "0")
+	t.Setenv("GIT_CONFIG_PARAMETERS", "")
 	git(t, root, "init", "-q", "-b", "main")
 	commit(t, root)
 	git(t, root, "update-ref", "refs/remotes/origin/main", "HEAD")
@@ -165,8 +167,16 @@ func TestScan(t *testing.T) {
 	if err := os.Chmod(filepath.Join(root, "spa/src/locked.ts"), 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := scan(root); err == nil || !strings.Contains(err.Error(), "locked.ts") {
-		t.Errorf("unreadable file: %v", err)
+	if _, err := os.ReadFile(filepath.Join(root, "spa/src/locked.ts")); err != nil { // root can read it all the same
+		if _, err := scan(root); err == nil || !strings.Contains(err.Error(), "locked.ts") {
+			t.Errorf("unreadable file: %v", err)
+		}
+	}
+	for _, name := range []string{"a\tb.ts", "a\nb.ts", "a\rb.ts"} { // the baseline cannot hold them
+		root := fakeRepo(t, map[string]int{"spa/src/" + name: 1})
+		if _, err := scan(root); err == nil || !strings.Contains(err.Error(), "控制字元") {
+			t.Errorf("%q: %v", name, err)
+		}
 	}
 	root = fakeRepo(t, nil)
 	remove(t, root, "cmd/x/main.go")
@@ -200,10 +210,10 @@ func bigRepo(t *testing.T, lines int, baseline string) string {
 }
 
 func TestRunGuard(t *testing.T) {
-	run := func(root string, update bool) report { return runGuard(root, rules, update) }
+	run := func(root string, update bool) report { return runGuard(root, rules, update, true) }
 
 	t.Run("missing baseline", func(t *testing.T) {
-		wantRed(t, run(fakeRepo(t, nil), false), "arch-guard-tighten")
+		wantRed(t, run(fakeRepo(t, nil), false), "git checkout", "arch-guard-tighten")
 	})
 	t.Run("generate", func(t *testing.T) {
 		root := fakeRepo(t, map[string]int{big: 900})
@@ -266,7 +276,7 @@ func TestRunGuard(t *testing.T) {
 			count: func(files []sourceFile) (map[string]int, error) { return map[string]int{"files": len(files)}, nil }}
 		root := bigRepo(t, 850, big+"\t870\n")
 		writeFile(t, root, baselinePath("file-count"), "files\t1\n")
-		wantRed(t, runGuard(root, []rule{fileLines, count}, true), "files")
+		wantRed(t, runGuard(root, []rule{fileLines, count}, true, true), "files")
 		if got := readFile(t, root, flPath); got != big+"\t870\n" {
 			t.Errorf("file-lines written: %q", got)
 		}
@@ -286,6 +296,35 @@ func TestRunGuard(t *testing.T) {
 	})
 	t.Run("raised with reason", func(t *testing.T) {
 		wantGreen(t, raised(t, big+"\t878\t#1 原因\n"), "#1 原因")
+	})
+	t.Run("count only", func(t *testing.T) { // go-changed and go-all: the result depends on the files alone
+		root := bigRepo(t, 870, big+"\t870\n")
+		gitInit(t, root)
+		writeLines(t, root, big, 878)
+		wantRed(t, runGuard(root, rules, false, false), big, "878")
+		writeFile(t, root, flPath, big+"\t878\n")
+		wantGreen(t, runGuard(root, rules, false, false), "pdx test arch-guard")
+	})
+	t.Run("misleading local ref", func(t *testing.T) {
+		root := bigRepo(t, 850, big+"\t900\n")
+		gitInit(t, root)
+		git(t, root, "branch", "origin/main") // git resolves the short name to this one first
+		writeFile(t, root, flPath, big+"\t850\n")
+		commit(t, root)
+		git(t, root, "update-ref", "refs/remotes/origin/main", "HEAD")
+		writeLines(t, root, big, 860)
+		writeFile(t, root, flPath, big+"\t860\n")
+		wantRed(t, run(root, false), big, "放寬")
+	})
+	t.Run("write fails", func(t *testing.T) {
+		root := bigRepo(t, 850, big+"\t870\n")
+		if err := os.Mkdir(filepath.Join(root, flPath+".tmp"), 0o755); err != nil { // in the way of the temporary file
+			t.Fatal(err)
+		}
+		wantRed(t, run(root, true), "寫不進")
+		if got := readFile(t, root, flPath); got != big+"\t870\n" {
+			t.Errorf("baseline = %q", got)
+		}
 	})
 	t.Run("rebuilt", func(t *testing.T) {
 		root := bigRepo(t, 870, big+"\t870\n")
@@ -357,5 +396,18 @@ func TestRunGuardLookupError(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, ".git/objects", blob[:2], blob[2:])); err != nil {
 		t.Fatal(err)
 	}
-	wantRed(t, runGuard(root, rules, false), "merge-base")
+	wantRed(t, runGuard(root, rules, false, true), "merge-base")
+}
+
+// A setting from the environment must not send the writes of these tests to another work tree.
+func TestGitInitIgnoresInheritedConfig(t *testing.T) {
+	other := t.TempDir()
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "core.worktree")
+	t.Setenv("GIT_CONFIG_VALUE_0", other)
+	root := fakeRepo(t, nil)
+	gitInit(t, root)
+	if git(t, root, "ls-files", "cmd") != "cmd/x/main.go" {
+		t.Error("the commit is not of the fake repo")
+	}
 }

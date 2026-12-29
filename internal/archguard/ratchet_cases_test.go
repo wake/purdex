@@ -82,9 +82,9 @@ func TestParseBaseline(t *testing.T) {
 	if err == nil || !reflect.DeepEqual(got, []entry{{"a.go", 900, ""}, {"c.go", 870, ""}}) {
 		t.Errorf("broken middle line: %v, %v", got, err)
 	}
-	got, _ = parseBaseline([]byte("a.go\t900\na.go\t850\n"))
-	if !reflect.DeepEqual(got, []entry{{"a.go", 850, ""}}) {
-		t.Errorf("duplicate keeps the lower cap: %v", got)
+	got, _ = parseBaseline([]byte("a.go\t900\t#1\na.go\t850\t#2\na.go\t870\t#3\n"))
+	if !reflect.DeepEqual(got, []entry{{"a.go", 850, "#2"}}) {
+		t.Errorf("duplicate keeps the lower cap with its own reason: %v", got)
 	}
 }
 
@@ -187,9 +187,9 @@ func TestLoosened(t *testing.T) {
 		red        []string // substrings, one per red message
 		notes      []string // substrings, one per note
 	}{
-		{"a.go\t870\n", "a.go\t878\n", map[string]int{"a.go": 878}, []string{"a.go"}, nil},
+		{"a.go\t870\n", "a.go\t878\n", map[string]int{"a.go": 878}, []string{"從 870 放寬到 878（實況 878）"}, nil},
 		{"a.go\t870\n", "a.go\t878\t#1 原因\n", map[string]int{"a.go": 878}, nil, []string{"#1 原因"}},
-		{"a.go\t870\n", "a.go\t878\t#1 原因\n", map[string]int{"a.go": 860}, nil, []string{"高 18"}},
+		{"a.go\t870\n", "a.go\t878\t#1 原因\n", map[string]int{"a.go": 860}, nil, []string{"a.go：上限 878（原本 870），實況 860，高 18；理由：#1 原因"}},
 		{"a.go\t870\t#1 原因\n", "a.go\t878\t#1 原因\n", map[string]int{"a.go": 878}, []string{"一字不差"}, nil},
 		{"a.go\t870\t#1 原因\n", "a.go\t878\t#1 原因；#2 再加\n", map[string]int{"a.go": 878}, nil, []string{"#2 再加"}},
 		{"", "n.ts\t510\n", map[string]int{"n.ts": 510}, []string{"n.ts"}, nil},

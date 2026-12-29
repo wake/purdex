@@ -34,6 +34,8 @@
 6. **`-update` 寫檔前，也拿要寫的內容和 merge-base 比。** 刪掉 baseline 重建來放寬，當場就紅，不會寫下去。
 7. **紅的訊息最多三行，每條各自一個子測試。** `pdx test` 對每個失敗的測試只顯示前三行；全部寫在同一個測試裡，第二條以後就看不到。提示（可以收緊、豁免、跳過的原因、秒數）只在完整 log 裡，豁免另外看得到 PR 的 diff。
 
+**PR review 之後的改動**（以規格為準）：merge-base 比對只在 `-compare`／`-update` 時做，`runGuard` 多一個 `compare` 參數；讀檔改成並行；baseline 先寫暫存檔再改名；檔名含控制字元判紅；baseline 目錄加 `.gitattributes`。
+
 ## Review Focus
 
 - 路徑含空白：以 tab 分欄，鍵原樣保留（Task 1）。

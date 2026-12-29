@@ -50,7 +50,9 @@ func parseBaseline(data []byte) ([]entry, error) {
 		}
 		if at, dup := seen[e.key]; dup {
 			fail("鍵重複：" + e.key)
-			entries[at].cap = min(entries[at].cap, e.cap)
+			if e.cap < entries[at].cap {
+				entries[at] = e
+			}
 			continue
 		}
 		if e.key < prev {

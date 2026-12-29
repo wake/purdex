@@ -48,6 +48,9 @@ func scan(root string) ([]sourceFile, error) {
 			if err != nil {
 				return err
 			}
+			if strings.ContainsAny(rel, "\t\n\r") {
+				return fmt.Errorf("檔名含控制字元，baseline 記不下：%q", rel)
+			}
 			seen[ext] = true
 			files = append(files, sourceFile{path: filepath.ToSlash(rel)})
 			return nil

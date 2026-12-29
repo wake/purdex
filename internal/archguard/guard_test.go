@@ -13,20 +13,29 @@ import (
 	"time"
 )
 
-var update = flag.Bool("update", false, "rewrite the baselines: tighten them, or generate a new rule's")
+var (
+	update  = flag.Bool("update", false, "rewrite the baselines: tighten them, or generate a new rule's")
+	compare = flag.Bool("compare", false, "also compare the baselines with the merge-base")
+)
 
 type report struct{ red, notes []string }
 
 // runGuard judges every rule; it writes baselines only when update is set and nothing is red.
-func runGuard(root string, rules []rule, update bool) report {
+// Without compare the result depends on the files alone: go's test cache and a wwd worker's clone may both know an older origin/main.
+func runGuard(root string, rules []rule, update, compare bool) report {
 	var rep report
 	start := time.Now()
 	files, err := scan(root)
+	rep.notes = append(rep.notes, fmt.Sprintf("掃描 %d 個檔，%.1f 秒", len(files), time.Since(start).Seconds()))
 	if err != nil {
 		rep.red = append(rep.red, err.Error())
 		return rep
 	}
-	lookup, skip := mergeBaseLookup(root)
+	var lookup baseLookup
+	skip := "這次只計數，比對由 pdx test arch-guard 做"
+	if compare {
+		lookup, skip = mergeBaseLookup(root)
+	}
 	if skip != "" {
 		rep.notes = append(rep.notes, "跳過和 merge-base 的比對："+skip)
 	}
@@ -49,7 +58,7 @@ func runGuard(root string, rules []rule, update bool) report {
 			head = generate(r, counts)
 			writes[path] = formatBaseline(head)
 		case missing:
-			fail("%s: 沒有 %s。\n  跑 pdx test arch-guard-tighten 產生。", r.name, path)
+			fail("%s: 沒有 %s。\n  檔案被刪掉就用 git checkout origin/main -- %s 還原；新規則才跑 pdx test arch-guard-tighten 產生。", r.name, path, path)
 			continue
 		case err != nil:
 			fail("%s: 讀不到 %s：%v", r.name, path, err)
@@ -103,14 +112,17 @@ func runGuard(root string, rules []rule, update bool) report {
 			full := filepath.Join(root, path)
 			err := os.MkdirAll(filepath.Dir(full), 0o755)
 			if err == nil {
-				err = os.WriteFile(full, data, 0o644)
+				err = os.WriteFile(full+".tmp", data, 0o644)
+			}
+			if err == nil {
+				err = os.Rename(full+".tmp", full)
 			}
 			if err != nil {
 				rep.red = append(rep.red, "寫不進 baseline："+err.Error())
+				break
 			}
 		}
 	}
-	rep.notes = append(rep.notes, fmt.Sprintf("掃描 %d 個檔，%.1f 秒", len(files), time.Since(start).Seconds()))
 	return rep
 }
 
@@ -120,7 +132,7 @@ func TestArchGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep := runGuard(root, rules, *update)
+	rep := runGuard(root, rules, *update, *update || *compare)
 	// One subtest per message: pdx test shows only the first three lines of a failed test.
 	for i, msg := range rep.red {
 		t.Run(strconv.Itoa(i+1), func(t *testing.T) { t.Error(msg) })
