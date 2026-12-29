@@ -148,6 +148,18 @@ test('Purdex\'s own interrupt is never taken back', async ($, on) => {
   expect(done.filter((d) => d.aborted)).toHaveLength(1)
 })
 
+test('a late completion of an earlier turn does not use up the refusal', async ($, on) => {
+  const w = world(on)
+  await start($, w)
+  await turnStart($, 't1')
+  await turnDone($, 't1')
+  await turnStart($, 't2')
+  await bash($)
+  await turnDone($, 't1') // the engine reports t1 once more
+  await turnDone($, 't2')
+  expect((await completes(w)).map((d) => [d.turn_id, d.aborted])).toEqual([['t1', false], ['t1', false], ['t2', true]])
+})
+
 test('a session switch forgets the refusal', async ($, on) => {
   const w = world(on)
   await start($, w)
