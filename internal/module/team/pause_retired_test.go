@@ -133,8 +133,8 @@ func TestPauseRetired_AnOldDatabaseWithUnansweredAtOpensAndTheRowsClose(t *testi
 	}
 }
 
-// A begin that names a reask_id is an ordinary begin: the id is not looked up, not spent, and the card does not carry it. With the real
-// hostconfig (the pin), a begin without a person token is refused self_relay_off, the id changes nothing.
+// A begin that names a reask_id is an ordinary begin: the id is not looked up, not spent, and the card does not carry it.
+// (Without a person token: TestRetiredHostConfig_AnOlderModsIdleBeginIsRefused.)
 // Mutation gate: honour a valid release token again → the payload has reask (red).
 func TestPauseRetired_AReaskIdIsIgnored(t *testing.T) {
 	const token = "7c1f0c52-6f35-4a39-9f39-0a5b3f6f2d11"
@@ -145,10 +145,8 @@ func TestPauseRetired_AReaskIdIsIgnored(t *testing.T) {
 	if _, err := f.m.store.db.Exec(`INSERT INTO pause_release_tokens (token, session_id, created_at) VALUES (?, 'sid-1', ?)`, token, f.clock.Load()); err != nil {
 		t.Fatal(err)
 	}
-	r := manualReq("sid-1")
-	r.ReaskID = token
-	r.PersonToken = f.mintPerson("sid-1", team.PersonCmdRelay).Token
-	code, body := f.do(http.MethodPost, "/api/relay/begin", r)
+	code, body := f.do(http.MethodPost, "/api/relay/begin", fmt.Sprintf(`{"session_id":"sid-1","self":true,"used_percentage":72.4,"window":200000,
+		"manual":true,"person_token":%q,"reask_id":%q}`, f.mintPerson("sid-1", team.PersonCmdRelay).Token, token))
 	if code != http.StatusCreated {
 		t.Fatalf("begin: %d %s", code, body)
 	}
@@ -168,15 +166,6 @@ func TestPauseRetired_AReaskIdIsIgnored(t *testing.T) {
 	var left int
 	if err := f.m.store.db.QueryRow(`SELECT COUNT(*) FROM pause_release_tokens`).Scan(&left); err != nil || left != 1 {
 		t.Fatalf("tokens left = %d err=%v, want the token untouched", left, err)
-	}
-
-	g := newFixture(t)
-	retiredHostConfig(t, g)
-	r = beginReq("sid-1")
-	r.ReaskID = token
-	code, body = g.do(http.MethodPost, "/api/relay/begin", r)
-	if code != http.StatusConflict || decodeErr(t, body).Error != team.ErrSelfRelayOff {
-		t.Fatalf("real hostconfig: %d %s, want 409 %s", code, body, team.ErrSelfRelayOff)
 	}
 }
 
