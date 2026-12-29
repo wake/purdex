@@ -2,6 +2,8 @@ package ccnorm
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -390,13 +392,14 @@ func TestConversationCopyIsDeepForTheNewMembers(t *testing.T) {
 	}
 }
 
-// The summary row must be the row right after its boundary: any other row in between ends the wait, so a later summary is
-// not glued to an old compaction. Mutation gate: keep the wait across rows → red.
-func TestCompactedSummary_OnlyTheNextRow(t *testing.T) {
+// A conversation row between a boundary and a summary ends the wait, so a later summary is not glued to an old compaction.
+// Mutation gate: keep the wait across every row → red.
+func TestCompactedSummary_AConversationRowEndsTheWait(t *testing.T) {
 	for name, rows := range map[string][][]byte{
 		"an assistant row between":      {userRow("u1", 1, "/compact"), compactBoundary("cb1", 2, "manual"), assistantText("a1", 2.05, "hm"), compactSummary("cs1", 2.1, "late")},
 		"a user turn between":           {userRow("u1", 1, "/compact"), compactBoundary("cb1", 2, "manual"), userRow("u2", 2.05, "next"), compactSummary("cs1", 2.1, "late")},
 		"a system row between":          {userRow("u1", 1, "/compact"), compactBoundary("cb1", 2, "manual"), turnDuration("d1", 2.05, 1), compactSummary("cs1", 2.1, "late")},
+		"a queued message between":      {userRow("u1", 1, "/compact"), compactBoundary("cb1", 2, "manual"), attachmentOf("q1", obj{"type": "queued_command", "prompt": "next"}), compactSummary("cs1", 2.1, "late")},
 		"a blank summary":               {userRow("u1", 1, "/compact"), compactBoundary("cb1", 2, "manual"), compactSummary("cs1", 2.1, "   ")},
 		"a summary before any boundary": {userRow("u1", 1, "go"), compactSummary("cs1", 2.1, "orphan")},
 	} {
@@ -441,8 +444,56 @@ func TestDiffCreated_OnlyWrite(t *testing.T) {
 	}
 }
 
-// Every line that is consumed after the boundary ends the wait for its summary - skipped, oversize, undecodable, sidechain,
-// unknown or uuid-less ones too - while a replayed line or a refused gap (nothing consumed) does not (codex critic).
+// attachmentOf is an attachment row holding a.
+func attachmentOf(uuid string, a obj) []byte {
+	return line(obj{"type": "attachment", "uuid": uuid, "timestamp": at(2.05), "isSidechain": false, "attachment": a})
+}
+
+// Claude Code 2.1.328+ writes metadata and context attachments between the boundary and its summary (#4338: up to 13 rows
+// in 500 measured compactions). Mutation gate: end the wait on any row → red.
+func TestCompactedSummary_MetadataRowsDoNotEndTheWait(t *testing.T) {
+	rows := [][]byte{userRow("u1", 1, "/compact"), compactBoundary("cb1", 2, "auto"), line(obj{"type": "data-flow-records"}), line(obj{"type": "data-flow-incomplete"})}
+	for i, typ := range []string{"session_context", "compact_file_reference", "compact_file_reference", "instructions", "date", "remote_session_change"} {
+		rows = append(rows, attachmentOf(fmt.Sprintf("at%d", i), obj{"type": typ}))
+	}
+	n := norm(t, append(rows, compactSummary("cs1", 2.1, "S"))...)
+	if d := compactedDetail(t, validated(t, n)); d["summary"] != "S" || d["trigger"] != "auto" {
+		t.Fatalf("detail = %v", d)
+	}
+	if n.Stats().Skipped["compact_summary"] != 0 {
+		t.Fatalf("skipped = %v", n.Stats().Skipped)
+	}
+}
+
+// Two compactions in a row, each with its own rows between: every summary goes to its own boundary, and the count starts
+// again at each. Mutation gate: do not reset the count at a boundary → red.
+func TestCompactedSummary_TheWaitIsBounded(t *testing.T) {
+	gap := func(k int) [][]byte { return slices.Repeat([][]byte{line(obj{"type": "data-flow-records"})}, k) }
+	summaries := func(k1, k2 int) (out []string) {
+		rows := append([][]byte{userRow("u1", 1, "/compact"), compactBoundary("cb1", 2, "auto")}, gap(k1)...)
+		rows = append(rows, compactSummary("cs1", 2.1, "one"), compactBoundary("cb2", 3, "auto"))
+		rows = append(append(rows, gap(k2)...), compactSummary("cs2", 3.1, "two"))
+		for _, it := range conv(t, rows...).Turns[0].Items {
+			if it.System != nil && it.System.Kind == convmodel.SystemCompacted {
+				var d struct{ Summary string }
+				if err := json.Unmarshal(it.System.Detail, &d); err != nil {
+					t.Fatal(err)
+				}
+				out = append(out, d.Summary)
+			}
+		}
+		return out
+	}
+	if got := summaries(maxCompactGap, maxCompactGap); !slices.Equal(got, []string{"one", "two"}) {
+		t.Errorf("at the bound: %q", got)
+	}
+	if got := summaries(maxCompactGap+1, 1); !slices.Equal(got, []string{"", "two"}) {
+		t.Errorf("past the bound: %q", got)
+	}
+}
+
+// Every conversation line that is consumed after the boundary ends the wait for its summary - skipped, oversize,
+// undecodable, sidechain or uuid-less ones too - while a replayed line or a refused gap (nothing consumed) does not (codex critic).
 // Mutation gate: clear only in the accepted-row path → red.
 func TestCompactedSummary_ConsumedLinesEndTheWait(t *testing.T) {
 	boundary := func() *Normalizer {
@@ -463,10 +514,9 @@ func TestCompactedSummary_ConsumedLinesEndTheWait(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
-		"bad json":     func(n *Normalizer) { feed(t, n, []byte(`{not json`)) },
-		"a sidechain":  func(n *Normalizer) { feed(t, n, userRow("sc1", 2.05, "side", sidechain())) },
-		"no uuid":      func(n *Normalizer) { feed(t, n, []byte(`{"type":"user","message":{"content":"x"}}`)) },
-		"unknown type": func(n *Normalizer) { feed(t, n, []byte(`{"type":"mystery","uuid":"m1"}`)) },
+		"bad json":    func(n *Normalizer) { feed(t, n, []byte(`{not json`)) },
+		"a sidechain": func(n *Normalizer) { feed(t, n, userRow("sc1", 2.05, "side", sidechain())) },
+		"no uuid":     func(n *Normalizer) { feed(t, n, []byte(`{"type":"user","message":{"content":"x"}}`)) },
 	} {
 		n := boundary()
 		between(n)

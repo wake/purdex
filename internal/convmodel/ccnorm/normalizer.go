@@ -33,6 +33,7 @@ type Stats struct {
 const (
 	maxBlocksPerRow = 64      // content blocks processed per row; the rest are skipped
 	maxSkipKeys     = 64      // distinct Stats.Skipped reasons; later new ones count as "other"
+	maxCompactGap   = 64      // rows between a compaction boundary and its summary (measured: up to 13)
 	maxLineBytes    = 8 << 20 // a longer line is not parsed (the transcript API's per-line cap)
 )
 
@@ -57,8 +58,9 @@ type Normalizer struct {
 
 	resulted map[string]struct{} // ids of the steps that have had their result
 
-	compactID    string // the compacted item whose summary row must be the very next row (U3-0)
-	compactCarry string // the same, while that next row is being applied
+	compactID    string // the compacted item still waiting for its summary row (U3-0)
+	compactGap   int    // rows passed over in that wait
+	compactCarry string // the item of a wait that the current row ends
 
 	pend    []Change               // changes of the current feed, in order
 	pendSet map[[2]string]struct{} // (turn id, item id) of pend, for O(1) dedupe
@@ -232,10 +234,16 @@ func (n *Normalizer) row(off int64, line []byte) {
 		}
 		return
 	}
-	// A compaction's summary is the row right after its boundary: any other row, accepted or skipped, ends the wait (the
-	// title rows above, which carry no conversation, do not).
-	n.compactCarry, n.compactID = n.compactID, ""
-	defer func() { n.compactCarry = "" }()
+	// A compaction's summary follows its boundary, with only metadata and context attachments between (#4338): the first
+	// conversation row, accepted or skipped, ends the wait, and so do too many rows.
+	if n.compactID != "" {
+		if !betweenCompaction(&l) {
+			n.compactCarry, n.compactID = n.compactID, ""
+			defer func() { n.compactCarry = "" }()
+		} else if n.compactGap++; n.compactGap > maxCompactGap {
+			n.compactID = ""
+		}
+	}
 	if l.sidechain && !n.sub {
 		n.skip("sidechain")
 		return
@@ -284,6 +292,19 @@ func (n *Normalizer) row(off int64, line []byte) {
 	if n.touched >= 0 {
 		n.refresh(n.touched, off)
 	}
+}
+
+// betweenCompaction reports whether a row may sit between a compaction boundary and its summary: metadata of any type, and
+// an attachment that is not a queued message.
+func betweenCompaction(l *rawLine) bool {
+	switch l.typ {
+	case "user", "assistant", "system":
+		return false
+	case "attachment":
+		a, _ := parseObject(l.Attachment)
+		return a.str("type") != "queued_command"
+	}
+	return true
 }
 
 // add records a change, once per (turn, item) within a feed.
