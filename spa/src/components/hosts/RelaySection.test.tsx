@@ -203,7 +203,7 @@ describe('RelaySection prompts', () => {
     click('relay-prompt-write-save')
     await waitFor(() => expect(saveRelay).toHaveBeenCalledWith(H,
       { prompt_fix: 'my fix', prompt_seed: 'my seed', prompt_write: 'my write' }))
-    expect(queueHostConfigSave).toHaveBeenCalledWith(`${H}:relay`, expect.any(Function))
+    expect(queueHostConfigSave).toHaveBeenCalledWith(H, 'relay', expect.any(Function))
     await waitFor(() => expect(readRelayPromptDraft(`${H}:write`)).toBeUndefined())
     expect(box('write').value).toBe('my write')
     expect(screen.getByTestId('relay-prompt-write-badge').textContent).toBe('自訂')
