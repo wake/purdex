@@ -788,9 +788,7 @@ func (m *Module) sendSnapshot(sub *core.EventSubscriber) {
 			return
 		}
 		sent := m.sendAgentSnapshot(sub, e.epoch, e.seq, items)
-		for _, it := range items {
-			m.syncSnapshotItem(it, sent)
-		}
+		m.syncWholeSnapshot(items, sent)
 		return
 	}
 	for _, it := range items {
