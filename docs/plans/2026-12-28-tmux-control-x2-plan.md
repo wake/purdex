@@ -48,7 +48,7 @@
 ## Task 2：SPA 型別、store 與過濾函式
 
 1. `Session` 型別加 `control?: boolean`。
-2. 新 store `spa/src/stores/useControlSessionPrefsStore.ts`：`shownByHost: Record<hostId, boolean>`，persist（`purdexStorage`＋新 key `STORAGE_KEYS.CONTROL_SESSION_PREFS`，key 上方註解「device-local, not synced」）；不註冊 syncManager、不列入 projections；`setShown(hostId, v)`；預設（沒有項目）＝ false ＝ 隱藏。
+2. 新 store `spa/src/stores/useControlSessionPrefsStore.ts`：`shownByHost: Record<hostId, boolean>`，persist（`purdexStorage`＋新 key `STORAGE_KEYS.CONTROL_SESSION_PREFS`，key 上方註解「device-local, not synced」）；註冊 syncManager（只讓同裝置的視窗互讀，不是 Profile Sync）、不列入 projections；`setShown(hostId, v)`；預設（沒有項目）＝ false ＝ 隱藏。
 3. `spa/src/lib/hidden-session.ts`：`isHiddenSession(hostId, session)`：`session.control === true && !shownByHost[hostId]`。hook 版 `useIsHiddenSession()`：訂閱 `shownByHost`，回穩定的判斷函式。
 4. 測試：控制列＋開關關 → true；開關開 → false；非控制列（含同名但 `control` 沒帶）→ false；別台主機的開關不影響這台；persist 的 key 與內容只有 `shownByHost`。
 
