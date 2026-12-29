@@ -36,7 +36,7 @@ type lightsDigest struct {
 	outcome    string
 	failure    string // kind and message
 	stale      bool   // not the milliseconds, or every round would re-send
-	resend     bool   // only ever set on a baseline, which then equals no fresh digest (seedBaselineLocked)
+	resendBy   int64  // unix nanos; only ever set on a baseline, which then equals no fresh digest (seedBaselineLocked)
 }
 
 func lightsDigestOf(p *SessionProjection, n agentpkg.NormalizedEvent) lightsDigest {
@@ -84,7 +84,7 @@ func (m *Module) recordEmittedLights(session string, p *SessionProjection, n age
 // and re-emit each affected tmux session. It holds no lock across the
 // emits. now is the round's clock.
 func (m *Module) runModRound(now time.Time) {
-	m.resendOwedLights()
+	m.resendOwedLights(now)
 	dirty := m.takeModDirty(now)
 	if len(dirty) == 0 || m.frames == nil {
 		return

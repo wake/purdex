@@ -1,6 +1,12 @@
 package agent
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"log"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,7 +106,7 @@ func TestSnapshotResend_UnsentSnapshotAsksForNothing(t *testing.T) {
 	gone := r.m.core.Events.AddTestSubscriber()
 	r.m.core.Events.RemoveTestSubscriber(gone)
 	r.m.sendSnapshot(gone)
-	if d, ok := lastEmittedDigest(r.m, "work"); !ok || d.resend {
+	if d, ok := lastEmittedDigest(r.m, "work"); !ok || d.resendBy != 0 {
 		t.Fatalf("baseline = %+v (%v), want it unmarked", d, ok)
 	}
 }
@@ -176,4 +182,120 @@ func TestSnapshotResend_SurvivesARename(t *testing.T) {
 	first.m.sessions = &fakeSessionProvider{sessions: []session.SessionInfo{{Code: "code-work", Name: "renamed"}}}
 	first.round()
 	wantOneEmit(t, "after the rename", second.drain(t), "code-work", "running", "mod")
+}
+
+// One session whose projection cannot be read does not hold up the others.
+func TestSnapshotResend_UnreadableSessionDoesNotStopTheOthers(t *testing.T) {
+	first, second := staleSnapshotRig(t)
+	first.modSeq(4, modevents.TypeTurnStart, `{"turn_id":"t2"}`)
+	first.m.takeModDirty(first.clock.Now()) // only the mark asks for "work"
+	first.m.mu.Lock()
+	first.m.lastEmittedLights["other"] = lightsDigest{resendBy: first.clock.Now().Add(resendFor).UnixNano()} // sorts before "work"
+	first.m.mu.Unlock()
+	orig := projectionForSessionFn
+	t.Cleanup(func() { projectionForSessionFn = orig })
+	projectionForSessionFn = func(m *Module, name string) (*SessionProjection, error) {
+		if name == "other" {
+			return nil, errors.New("boom")
+		}
+		return orig(m, name)
+	}
+	first.round()
+	wantOneEmit(t, "the readable session", second.drain(t), "code-work", "running", "mod")
+	if _, ok := lastEmittedDigest(first.m, "other"); !ok {
+		t.Fatal("the unreadable session is no longer owed its light")
+	}
+}
+
+// What cannot be sent (here a session with no code, as one that is gone) is
+// given up after resendFor, with one log line that names nothing.
+func TestSnapshotResend_GivesUpAfterALimit(t *testing.T) {
+	first, second := staleSnapshotRig(t)
+	first.m.sessions = &fakeSessionProvider{sessions: []session.SessionInfo{}}
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	first.advance(resendFor)
+	first.round()
+	if d, ok := lastEmittedDigest(first.m, "work"); !ok || d.resendBy == 0 {
+		t.Fatalf("baseline = %+v (%v), want it still owed at the limit", d, ok)
+	}
+	first.advance(time.Second)
+	first.round()
+	first.round()
+	if d, ok := lastEmittedDigest(first.m, "work"); ok {
+		t.Fatalf("baseline = %+v, want none", d)
+	}
+	if n := strings.Count(logged.String(), "gave up"); n != 1 || strings.Contains(logged.String(), "work") {
+		t.Fatalf("log = %q, want one line without the session", logged.String())
+	}
+	if got := second.drain(t); len(got) != 0 {
+		t.Fatalf("sent for a session that is gone: %+v", got)
+	}
+}
+
+// A stuck tmux is met outside the emit slot, and the slot is then not entered.
+func TestSnapshotResend_StuckTmuxDoesNotHoldTheSlot(t *testing.T) {
+	first, second := staleSnapshotRig(t)
+	first.round() // consume the dirty sid
+	second.drain(t)
+	first.m.mu.Lock()
+	d := first.m.lastEmittedLights["work"]
+	d.resendBy = first.clock.Now().Add(resendFor).UnixNano()
+	first.m.lastEmittedLights["work"] = d
+	first.m.mu.Unlock()
+
+	origTimeout := paneSnapshotTimeout
+	paneSnapshotTimeout = time.Millisecond
+	t.Cleanup(func() { paneSnapshotTimeout = origTimeout })
+	reads := 0
+	fake := first.m.tmux.(*tmux.FakeExecutor)
+	fake.SetReadHook(func(ctx context.Context, op tmux.ReadOp, _ string) error {
+		if op != tmux.ReadListPanePlacements {
+			return nil
+		}
+		reads++
+		if !first.m.emit.mu.TryLock() {
+			t.Error("panes listed while the emit slot is held")
+		} else {
+			first.m.emit.mu.Unlock()
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	first.round()
+	if reads != 1 {
+		t.Fatalf("pane listings = %d, want 1", reads)
+	}
+	fake.SetReadHook(nil)
+	paneSnapshotTimeout = origTimeout
+	first.round()
+	wantOneEmit(t, "once tmux answers", second.drain(t), "code-work", "idle", "mod")
+}
+
+// An agent.snapshot that missed a session leaves its subscriber without the
+// light, though the light never changed.
+func TestSnapshotResend_V2SnapshotThatMissedASession(t *testing.T) {
+	r, sub := v2Rig(t)
+	seedIdentityFrame(t, r.m, "%5", "cc", 501, "s501", 10, modSID1, "/w")
+	r.m.tmux.(*tmux.FakeExecutor).SetPanePID("%5", "100")
+	origAlive, origStart, origAncestor := isPidAliveFn, processStartTimeFn, pidAncestorIncludesFn
+	t.Cleanup(func() { isPidAliveFn, processStartTimeFn, pidAncestorIncludesFn = origAlive, origStart, origAncestor })
+	isPidAliveFn = func(int) bool { return true }
+	processStartTimeFn = func(int) (string, error) { return "s501", nil }
+	pidAncestorIncludesFn = func(int, int) bool { return true }
+	r.modRunning()
+	r.round()
+	wantOneEmit(t, "baseline", (&workerRig{m: r.m, clock: r.clock, sub: sub}).drain(t), "code-work", "running", "mod")
+
+	pidAncestorIncludesFn = func(int, int) bool { return false } // the parent pid could not be read
+	r.m.sendSnapshot(sub)
+	if snap, _ := oneSnapshot(t, sub); len(snap.Sessions) != 0 {
+		t.Fatalf("setup: snapshot = %+v, want no session", snap.Sessions)
+	}
+	r.round()
+	pidAncestorIncludesFn = func(int, int) bool { return true }
+	r.round()
+	got := (&workerRig{m: r.m, clock: r.clock, sub: sub}).drain(t)
+	wantOneEmit(t, "once the frame is readable", got, "code-work", "running", "mod")
 }
