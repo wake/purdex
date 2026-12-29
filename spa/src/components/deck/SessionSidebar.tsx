@@ -50,7 +50,8 @@ export function SessionSidebar({ paneKey, binding, hostId, sessionId, children, 
     if (open && tab && scroller.current) scroller.current.scrollTop = readSidebar(paneKey, binding).scroll[tab] ?? 0
   }, [open, tab, paneKey, binding])
 
-  // The search tab goes with the ⌘F bar (spec §4.4): the bar opening opens it (not in a pane too narrow for both, nor hidden), the bar
+  // The search tab goes with the ⌘F bar (spec §4.4): the bar opening opens it (not in a pane too narrow for both, nor hidden, nor
+  // under the existing panel), the bar
   // closing goes back to what was open before. Only a change counts, not a bar found open on mount.
   const findMemory = findKey(paneKey, sessionId)
   const { open: findOpen, query } = useFindState(findMemory)
@@ -62,8 +63,8 @@ export function SessionSidebar({ paneKey, binding, hostId, sessionId, children, 
     const cur = readSidebar(paneKey, binding).tab
     if (!findOpen) { if (cur === 'search') restoreSidebarTab(paneKey, binding) }
     // Already on search: opened by its icon, which remembered what was there before.
-    else if (cur !== 'search' && !hidden && !narrow && tabs.includes('search')) openSidebarTab(paneKey, binding, 'search', { remember: true })
-  }, [findMemory, findOpen, paneKey, binding, hidden, narrow, tabs])
+    else if (cur !== 'search' && !hidden && !panelOpen && !narrow && tabs.includes('search')) openSidebarTab(paneKey, binding, 'search', { remember: true })
+  }, [findMemory, findOpen, paneKey, binding, hidden, panelOpen, narrow, tabs])
 
   // The search list is of the bar's word. A drawn search tab drops it itself (dropping it here would make it ask with the old word);
   // otherwise nobody else does, and the same word typed again would show the old list.

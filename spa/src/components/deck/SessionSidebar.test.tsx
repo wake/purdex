@@ -198,6 +198,16 @@ describe('SessionSidebar and the ⌘F bar', () => {
     expect(tab()).toBeNull()
   })
 
+  it('⌘F with the existing panel open leaves the sidebar memory alone, and closing the panel shows my messages', () => {
+    openSidebarTab(P, B1, 'prompts')
+    render(mount())
+    act(() => openPanel(P, B1, { kind: 'changes' }))
+    cmdF()
+    expect(tab()).toBe('prompts')
+    act(() => closePanel(P))
+    expect(screen.getByTestId('content-prompts')).toBeTruthy()
+  })
+
   it('closing the bar goes back to my messages when they were open', () => {
     openSidebarTab(P, B1, 'prompts')
     render(mount())
