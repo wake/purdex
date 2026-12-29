@@ -289,14 +289,15 @@ func TestUnreadRow_BrokenInsideCountsAsItsType(t *testing.T) {
 	}
 }
 
-// Only the count differs: a broken row between a compaction and its summary ends the wait, whatever its type.
-func TestUnreadRow_BrokenEndsTheCompactionWait(t *testing.T) {
-	for _, broken := range []string{`{"type":"api-request","x":{"a" 1}}`, `{"type":"api-request","x":[}}`, "{\"type\":\"api-request\",\"\t\":1}"} {
-		lines := [][]byte{userRow("u1", 1, "go"), compactBoundary("cb", 2, "auto"), []byte(broken), compactSummaryRow("cs", 3)}
+// A broken row between a compaction and its summary ends the wait, whatever its type; a good one does not, also with the
+// Unicode white space around it that the normalizer trims.
+func TestUnreadRow_CompactionWaitAsEncodingJSON(t *testing.T) {
+	for _, row := range []string{`{"type":"api-request","x":{"a" 1}}`, `{"type":"api-request","x":[}}`, "{\"type\":\"api-request\",\"\t\":1}", "\u00a0{\"type\":\"api-request\"}\u00a0"} {
+		lines := [][]byte{userRow("u1", 1, "go"), compactBoundary("cb", 2, "auto"), []byte(row), compactSummaryRow("cs", 3)}
 		var want string
 		reference(func() { want = outcome(t, lines, 0, plainFeed(t)) })
 		if got := outcome(t, lines, 0, plainFeed(t)); got != want {
-			t.Errorf("%q: the outcome differs from encoding/json's\n got %s\nwant %s", broken, got, want)
+			t.Errorf("%q: the outcome differs from encoding/json's\n got %s\nwant %s", row, got, want)
 		}
 	}
 }

@@ -145,11 +145,10 @@ type rawLine struct {
 	unchecked       bool // unreadRow: not known to be valid JSON
 }
 
-// decodeLine reads line's top-level members by their exact keys, as slices of
+// decodeLine reads a trimmed line's top-level members by their exact keys, as slices of
 // line. ok is false when line is not a JSON object; a row that is only counted
 // (unreadRow) is not checked for it.
 func decodeLine(line []byte) (rawLine, bool) {
-	line = bytes.TrimSpace(line)
 	o, ok := parseObject(line)
 	unread := ok && unreadRow(o)
 	if !ok || !unread && !json.Valid(line) {
