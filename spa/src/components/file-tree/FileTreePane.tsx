@@ -40,23 +40,25 @@ interface Props {
   paneId: string
   hostId: string
   sessionCode: string
+  tmuxInstance: string
 }
 
-export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: Props) {
+export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmuxInstance }: Props) {
   const t = useI18nStore((s) => s.t)
   const showHidden = useFileTreePrefsStore((s) => s.showHidden)
   useSyncExternalStore(subscribeTreeMemory, getTreeMemoryVersion, getTreeMemoryVersion)
-  const binding = treeBinding(hostId, sessionCode)
+  const binding = treeBinding(hostId, sessionCode, tmuxInstance)
   // Memory of another binding is not drawn: between this render and the effect that resets it, its rows must not be
   // clickable (they would open the old root's paths on the new host).
   const raw = getTreeMemory(treeId)
-  const mem = treeMemoryBelongs(raw, hostId, sessionCode) ? raw : undefined
+  const mem = treeMemoryBelongs(raw, hostId, sessionCode, tmuxInstance) ? raw : undefined
   const scrollRef = useRef<HTMLDivElement>(null)
 
   const load = useCallback(async (path: string) => {
     const hidden = useFileTreePrefsStore.getState().showHidden
     const req = ++loadSeq
-    updateTreeMemory(treeId, (m) => { m.binding = binding; m.loads.set(path, req) }, false)
+    // a listing repeated from before the generation was known does not take a known one away
+    updateTreeMemory(treeId, (m) => { if (tmuxInstance || !m.binding) m.binding = binding; m.loads.set(path, req) }, false)
     let level: TreeLevel
     let rootAbs: string | undefined
     try {
@@ -74,16 +76,18 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
       m.listedHidden = hidden
       if (rootAbs) m.rootAbs = rootAbs
     })
-  }, [hostId, sessionCode, treeId, binding])
+  }, [hostId, sessionCode, tmuxInstance, treeId, binding])
 
   // Mount: list the root unless it is remembered. Levels listed with the other hidden-files setting (switched here, or in
   // another tree while this one was unmounted) are all listed again.
   useEffect(() => {
     let m = getTreeMemory(treeId)
-    if (m && !treeMemoryBelongs(m, hostId, sessionCode)) {
+    if (m && !treeMemoryBelongs(m, hostId, sessionCode, tmuxInstance)) {
       forgetTreeMemory(treeId)
       m = undefined
     }
+    // made before the generation was known: it takes this one, or it would match every later one too
+    if (m && m.binding !== binding) updateTreeMemory(treeId, (mm) => { mm.binding = binding }, false)
     if (m && m.children.size > 0 && m.listedHidden !== showHidden) {
       const open = ['', ...m.expanded]
       updateTreeMemory(treeId, (mm) => mm.children.clear())
@@ -92,7 +96,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode }: P
       // the root unless remembered, and open levels forgotten while unmounted (changed on disk meanwhile)
       for (const p of ['', ...(m?.expanded ?? [])]) if (!m?.children.has(p)) void load(p)
     }
-  }, [treeId, hostId, sessionCode, showHidden, load])
+  }, [treeId, hostId, sessionCode, tmuxInstance, binding, showHidden, load])
 
   // A folder the daemon reports changed is listed again; while one listing runs, more events add at most one more.
   useEffect(() => {

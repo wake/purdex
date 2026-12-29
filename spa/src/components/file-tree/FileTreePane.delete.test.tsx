@@ -15,7 +15,7 @@ import { makeEditorBuffer } from '../../stores/__tests__/editor-buffer-fixture'
 
 const e = (name: string, isDir = false): TreeEntry => ({ name, isDir, isSymlink: false, size: 3, mtime: 0 })
 const listing = (entries: TreeEntry[]): TreeListResult => ({ root: '/proj', entries, truncated: false })
-const base = { treeKey: 't1', paneId: 'p1', hostId: 'h1', sessionCode: 's1' }
+const base = { treeKey: 't1', paneId: 'p1', hostId: 'h1', sessionCode: 's1', tmuxInstance: 'i' }
 const names = () => screen.queryAllByTestId('file-tree-row').map((r) => r.getAttribute('data-path'))
 const row = (p: string) => screen.getAllByTestId('file-tree-row').find((r) => r.getAttribute('data-path') === p)!
 const dirty = (content = 'unsaved') => makeEditorBuffer({ content, savedContent: 'old', isDirty: true })
@@ -214,6 +214,24 @@ describe('FileTreePane watch reload', () => {
     release()
     await waitFor(() => expect(names()).toContain('src/new.ts'))
     expect(srcCalls()).toBe(before + 2)
+  })
+
+  it('a listing repeated after the generation became known does not take it away: the next generation still starts over', async () => {
+    const { notifyTreeDirsChanged, treeBinding } = await import('../../lib/file-tree-memory')
+    const view = render(<FileTreePane {...base} tmuxInstance="" />)
+    await waitFor(() => expect(names()).toContain('src'))
+    let release!: () => void
+    treeList.mockImplementation(() => new Promise((res) => { release = () => res(listing([e('src', true)])) }))
+    notifyTreeDirsChanged('h1', ['/proj'])
+    notifyTreeDirsChanged('h1', ['/proj'])
+    const n = treeList.mock.calls.length
+    view.rerender(<FileTreePane {...base} />)
+    expect(treeList.mock.calls.length).toBe(n) // remembered: not listed again
+    release()
+    await waitFor(() => expect(treeList.mock.calls.length).toBe(n + 1))
+    expect(getTreeMemory('t1')?.binding).toBe(treeBinding('h1', 's1', 'i'))
+    view.rerender(<FileTreePane {...base} tmuxInstance="j" />)
+    expect(names()).toEqual([])
   })
 
   it('an event for a folder that is not expanded lists nothing', async () => {

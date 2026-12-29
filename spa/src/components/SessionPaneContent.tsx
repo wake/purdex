@@ -160,7 +160,7 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
   // sat on is gone) or still inside this pane (the overlay hands it back to the button that opened it).
   const showTerminal = view === 'terminal'
   const terminalBinding = conversationBinding(hostId, readSession)
-  const stalePanel = useCloseStaleFilesPanel(pane.id, terminalBinding, hostId, sessionCode)
+  const stalePanel = useCloseStaleFilesPanel(pane.id, terminalBinding, hostId, sessionCode, tmuxInstance)
   const panelOpen = usePanel(pane.id, terminalBinding) !== undefined && showTerminal
   const rootRef = useRef<HTMLDivElement>(null)
   const wasOpen = useRef(false)
@@ -179,7 +179,7 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
       <QuestionDock ctx={ctx} />
       <QuickReplies paneKey={ctx.paneKey} hostId={ctx.hostId} sessionId={ctx.sessionId} capabilities={ctx.capabilities} asking={ctx.asking} />
       <SessionInput {...ctx} onSwitchToTerminal={switchToTerminal} sessionCode={sessionCode} pendingInStream />
-      <SessionStatusRow sessionCode={sessionCode} cwd={content.kind === 'tmux-session' ? content.rebuild?.cwd : undefined} ctx={ctx} />
+      <SessionStatusRow sessionCode={sessionCode} tmuxInstance={tmuxInstance} cwd={content.kind === 'tmux-session' ? content.rebuild?.cwd : undefined} ctx={ctx} />
     </div>
   )
 

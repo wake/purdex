@@ -17,7 +17,7 @@ import { useQuickOpenStore } from '../../lib/quick-open/quick-open-store'
 const e = (name: string, isDir = false): TreeEntry => ({ name, isDir, isSymlink: false, size: 3, mtime: 0 })
 const listing = (entries: TreeEntry[], truncated = false): TreeListResult => ({ root: '/proj', entries, truncated })
 
-const base = { treeKey: 't1', paneId: 'p1', hostId: 'h1', sessionCode: 's1' }
+const base = { treeKey: 't1', paneId: 'p1', hostId: 'h1', sessionCode: 's1', tmuxInstance: 'i' }
 const mount = () => render(<FileTreePane {...base} />)
 
 // jsdom has no layout: the virtualizer reads the scroll box's size from offsetHeight / offsetWidth.
@@ -140,7 +140,7 @@ describe('FileTreePane', () => {
 
   it('on mount, an expanded folder with nothing remembered (changed on disk meanwhile) is listed again', async () => {
     updateTreeMemory('t1', (m) => {
-      m.binding = treeBinding('h1', 's1')
+      m.binding = treeBinding('h1', 's1', 'i')
       m.rootAbs = '/proj'
       m.expanded.add('src')
       m.children.set('', { entries: [e('src', true)], truncated: false })
@@ -153,7 +153,7 @@ describe('FileTreePane', () => {
   it('does not draw a memory of another host even before the effect that resets it runs', () => {
     // renderToString runs no effects: what it returns is exactly the first render
     updateTreeMemory('t1', (m) => {
-      m.binding = treeBinding('h-old', 's1')
+      m.binding = treeBinding('h-old', 's1', 'i')
       m.rootAbs = '/old'
       m.children.set('', { entries: [e('stale.txt')], truncated: false })
     })

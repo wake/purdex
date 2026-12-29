@@ -18,7 +18,7 @@ describe('SessionPanelSplit rebind', () => {
 
   it('the files panel survives a conversation change, back is cleared', () => {
     openPanel(PANE, A, { kind: 'changes' })
-    openPanel(PANE, A, { kind: 'files', hostId: 'h', sessionCode: 's' }, { keepBack: true })
+    openPanel(PANE, A, { kind: 'files', hostId: 'h', sessionCode: 's', tmuxInstance: 'i' }, { keepBack: true })
     const { rerender } = render(mount(A))
     rerender(mount(B))
     expect(readPanel(PANE)).toMatchObject({ binding: B })

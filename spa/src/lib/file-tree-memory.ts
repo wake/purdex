@@ -3,6 +3,7 @@
 // (default keepAliveCount 0) and `detachPane` gives the moved pane a new pane id, so neither the component's state nor
 // the pane id can hold it; `treeId` rides along inside the content. Memory only: a reload starts at the root.
 import type { TreeEntry } from './fs-tree-api'
+import { bindingMatchesLegacy } from './rebuild/binding'
 import { isPathUnder, remapPathUnder } from './path-remap'
 import { join } from './storage-paths'
 
@@ -15,7 +16,7 @@ export interface TreeLevel {
 }
 
 export interface TreeMemory {
-  /** The host and session the remembered levels came from; a tree bound to another one starts over. */
+  /** The host, session and tmux generation the remembered levels came from; a tree bound to another one starts over. */
   binding: string
   /** Absolute path of the root, known after the first successful list. */
   rootAbs: string | null
@@ -37,13 +38,14 @@ export interface TreeMemory {
   draft: { parent: string; kind: 'file' | 'dir'; name: string; error?: string } | null
 }
 
-/** host + tmux session code, the same shape as `useSessionViewStore`'s `sessionBinding`; not imported from there because
- *  that module subscribes to the tab store as it loads. */
-export const treeBinding = (hostId: string, sessionCode: string): string => `${hostId}\0${sessionCode}`
+/** host + tmux session code + tmux generation: after a tmux restart the same code can name another session. */
+export const treeBinding = (hostId: string, sessionCode: string, tmuxInstance: string): string => `${hostId}\0${sessionCode}\0${tmuxInstance}`
 
-/** Does this memory belong to the tree's current host and session? A memory of another one (or none) must not be drawn. */
-export function treeMemoryBelongs(mem: TreeMemory | undefined, hostId: string, sessionCode: string): boolean {
-  return mem !== undefined && mem.binding === treeBinding(hostId, sessionCode)
+/** Does this memory belong to the tree's current session? A memory of another one (or none) must not be drawn. One made before the generation was known does. */
+export function treeMemoryBelongs(mem: TreeMemory | undefined, hostId: string, sessionCode: string, tmuxInstance: string): boolean {
+  if (!mem?.binding) return false
+  const [h, code, instance] = mem.binding.split('\0')
+  return bindingMatchesLegacy({ hostId: h, sessionCode: code, tmuxInstance: instance }, { hostId, sessionCode, tmuxInstance })
 }
 
 const memories = new Map<string, TreeMemory>()

@@ -52,7 +52,7 @@ vi.mock('../lib/fs-tree-api', async (orig) => ({
   treeRename: vi.fn(async () => { seen.wrote.push('rename') }),
   treeCreate: vi.fn(async (_host: string, _code: string, req: { path: string }) => { seen.wrote.push('create'); return req.path }),
 }))
-vi.mock('../lib/host-api', async (orig) => ({ ...(await orig<typeof import('../lib/host-api')>()), fetchWsTicket: vi.fn(async () => 't'), fetchInfo: () => Promise.reject(new Error('no network')) }))
+vi.mock('../lib/host-api', async (orig) => ({ ...(await orig<typeof import('../lib/host-api')>()), fetchWsTicket: vi.fn(async () => 't'), listSessions: async () => [], fetchInfo: () => Promise.reject(new Error('no network')) }))
 vi.mock('../lib/host-config-api', async (orig) => ({ ...(await orig<typeof import('../lib/host-config-api')>()), fetchHostConfig: () => Promise.reject(new Error('no network')) }))
 vi.mock('../lib/rebuild/cwd-probe', () => ({ probeSessionCwd: vi.fn(), probeMissingCwds: vi.fn() }))
 vi.mock('../lib/rebuild/provenance-probe', () => ({ probeSessionProvenance: vi.fn() }))
