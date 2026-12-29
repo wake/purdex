@@ -339,12 +339,6 @@ func (f *fakeSwitches) RelaySwitches() (hostconfig.RelaySwitches, error) {
 	return f.sw, f.err
 }
 
-func (f *fakeSwitches) set(sw hostconfig.RelaySwitches) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.sw = sw
-}
-
 // isLive is the registry's liveness filter for the fake's own lookups: neither dead nor unknown.
 func (f *fakeOrigins) isLive(sid string) bool {
 	f.mu.Lock()
