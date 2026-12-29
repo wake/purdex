@@ -60,6 +60,7 @@ vi.mock('./git-review/ChangesPanel', () => ({ ChangesPanel: () => <div /> }))
 vi.mock('./deck/SessionInput', () => ({ SessionInput: () => <div data-testid="input-footer" /> }))
 
 const H = 'host-1'
+const serveFiles = () => useNexHostStore.setState({ byHost: { [H]: { daemonCapabilities: ['fs.tree.v1', 'git.file.v1'] } } } as never)
 const OLD = 'old001'
 const NEW = 'new002'
 const TAB = 't-session'
@@ -97,7 +98,7 @@ beforeEach(() => {
   registerModule({ id: 'dashboard', name: 'Dashboard', panes: [{ kind: 'dashboard', component: () => <div data-testid="other-tab" /> }] })
   useUISettingsStore.setState({ keepAliveCount: 0 })
   useShownHostsStore.setState({ ids: [H] })
-  useNexHostStore.setState({ byHost: { [H]: { daemonCapabilities: ['fs.tree.v1', 'git.file.v1'] } } } as never)
+  serveFiles()
   useHostStore.setState({
     hosts: { [H]: { id: H, name: 'mlab', ip: '100.64.0.2', port: 7860, order: 0 } },
     hostOrder: [H], activeHostId: H, runtime: { [H]: { status: 'connected' as const, attachReady: true } },
@@ -300,6 +301,7 @@ describe('tmux restarts and the session made again under the same name gets the 
     await restartTmux('at once')
     expect(roots('old-root')).toBe(0)
     expect(readPanel(PANE)).toBeUndefined()
+    act(serveFiles) // the host info read fails here, which has emptied the list since
     fireEvent.click(screen.getByTestId('files-button')) // the real button: it opens the tree of the generation the pane has now
     expect(readPanel(PANE)?.content).toMatchObject({ kind: 'files', tmuxInstance: 'j' })
     await act(async () => {})
