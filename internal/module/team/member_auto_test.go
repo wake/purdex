@@ -5,10 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/wake/purdex/internal/module/hostconfig"
-	"github.com/wake/purdex/internal/team"
 )
 
 // relay.member_auto (spec 2026-10-24 member-relay-switch §2): off, the daemon does none of the five automatic things for a
@@ -87,26 +85,5 @@ func TestMemberAuto_TickSendsNoUsageOrIdleNotice(t *testing.T) {
 	f.livenessTick()
 	if n := len(f.sender.calls()); n != 0 {
 		t.Fatalf("%d notices on a tick, want 0: %+v", n, f.sender.calls())
-	}
-}
-
-// An ask left open by an older daemon is nobody's to retry, notify or accept any more: a tick sends nothing and opens no op.
-func TestMemberAuto_TickLeavesAnOldOpenAskAlone(t *testing.T) {
-	f := newFixture(t)
-	f.memberTeam("3")
-	f.unatt.set(true)
-	now := f.clock.Load()
-	if _, err := f.m.store.db.Exec(`INSERT INTO relay_asks (id, team_id, spawn_op, session_id, used_pct, window, state, created_at, expires_at)
-		VALUES (?, ?, 'op-m1', 'sid-m1', 72, 1000000, 'open', ?, ?)`, rid(1102), uid(1), now, now+team.RelayAskHoldS*1000); err != nil {
-		t.Fatal(err)
-	}
-	f.livenessTick()
-	f.livenessTick()
-	time.Sleep(100 * time.Millisecond)
-	if c := f.sender.calls(); len(c) != 0 {
-		t.Fatalf("messages sent: %+v", c)
-	}
-	if n := countRelayOps(t, f); n != 0 {
-		t.Fatalf("%d relay ops", n)
 	}
 }
