@@ -3,6 +3,7 @@
 import { fetchHostConfig, HostConfigConflictError, putHostConfig } from '../host-config-api'
 import { isValidDaemonId } from '../daemon-id'
 import { fetchHostInfo } from '../host-api'
+import { withTimeout } from '../with-timeout'
 import { hostMovedError } from '../host-config-queue'
 import { hostEndpointKey } from '../../stores/useHostConfigStore'
 import { selectDaemonIdMismatch, useHostStore } from '../../stores/useHostStore'
@@ -17,6 +18,14 @@ export interface PushHost extends PushTarget {
 }
 export interface PushResult { hostConfigId: string; ok: boolean; queued?: boolean; error?: string }
 export type PushState = 'on' | 'off' | 'partial' | 'unknown'
+
+/** How long one request to a host may take: well past a slow answer over the tailnet, short enough that the hosts after a silent one are still written while the reader looks at the switch. */
+export const PUSH_TIMEOUT_MS = 8_000
+
+// The only ways this file reaches a host. A request over the limit is aborted, its late answer is dropped, and it fails like any other.
+const askInfo = (id: string) => withTimeout(PUSH_TIMEOUT_MS, (signal) => fetchHostInfo(id, signal))
+const askConfig = (id: string) => withTimeout(PUSH_TIMEOUT_MS, (signal) => fetchHostConfig(id, signal))
+const put = (id: string, on: boolean, revision: number) => withTimeout(PUSH_TIMEOUT_MS, (signal) => putHostConfig(id, 'wwd_alerts', { push: on }, revision, signal))
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -46,7 +55,7 @@ export async function readPush(targets: readonly PushTarget[]): Promise<PushHost
   return Promise.all(targets.map(async (t): Promise<PushHost> => {
     if (!isConnected(t.hostConfigId)) return { ...t, connected: false, on: null, revision: null, error: null }
     try {
-      const body = await fetchHostConfig(t.hostConfigId)
+      const body = await askConfig(t.hostConfigId)
       const row = parseRow(isObj(body) ? body.wwdAlerts : null)
       return { ...t, connected: true, on: row?.push ?? null, revision: row?.revision ?? null, error: null }
     } catch (e) {
@@ -82,7 +91,7 @@ function wantNow(id: string, on: boolean): Want {
 async function stillMeant(id: string, want: Want): Promise<boolean> {
   const sameEndpoint = endpointOf(id) === want.endpoint
   if (want.daemonId === undefined) return sameEndpoint
-  const { host_id: answered } = await fetchHostInfo(id)
+  const { host_id: answered } = await askInfo(id)
   return isValidDaemonId(answered) ? answered === want.daemonId : sameEndpoint
 }
 
@@ -96,17 +105,17 @@ async function writeOne(id: string, want: Want): Promise<{ ok: boolean; error?: 
   const checkNotMoved = () => { if (endpointOf(id) !== at) throw hostMovedError(id) }
   try {
     if (!(await stillMeant(id, want))) return { ok: false, dropped: true, error: messageOf(hostMovedError(id)) }
-    const cur = parseRow((await fetchHostConfig(id) as Record<string, unknown> | null)?.wwdAlerts)
+    const cur = parseRow((await askConfig(id) as Record<string, unknown> | null)?.wwdAlerts)
     checkNotMoved()
     try {
-      await putHostConfig(id, 'wwd_alerts', { push: on }, cur?.revision ?? 0)
+      await put(id, on, cur?.revision ?? 0)
     } catch (e) {
       if (!(e instanceof HostConfigConflictError)) throw e
       const now = parseRow({ items: (e.current as { items?: unknown }).items, revision: e.current.revision })
       if (now === null) throw e
       if (now.push === on) return { ok: true }
       checkNotMoved()
-      await putHostConfig(id, 'wwd_alerts', { push: on }, now.revision)
+      await put(id, on, now.revision)
     }
     return { ok: true }
   } catch (e) {

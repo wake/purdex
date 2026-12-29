@@ -8,7 +8,7 @@ const putHostConfig = vi.fn()
 vi.mock('../host-config-api', async (orig) => ({
   ...(await orig<typeof import('../host-config-api')>()),
   fetchHostConfig: (...a: unknown[]) => fetchHostConfig(...a),
-  putHostConfig: (...a: unknown[]) => putHostConfig(...a),
+  putHostConfig: (...a: unknown[]) => putHostConfig(...a.slice(0, 4)), // without the signal
 }))
 
 const answer = (push: boolean, revision = 1) => ({ wwdAlerts: { items: { push }, revision } })

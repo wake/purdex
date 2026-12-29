@@ -280,8 +280,8 @@ export function fetchHealth(hostId: string) {
   return hostFetch(hostId, '/api/health')
 }
 
-export function fetchInfo(hostId: string) {
-  return hostFetch(hostId, '/api/info')
+export function fetchInfo(hostId: string, signal?: AbortSignal) {
+  return hostFetch(hostId, '/api/info', { signal })
 }
 
 export function fetchUploadStats(hostId: string) {
@@ -569,8 +569,8 @@ export function updatePeerSettings(
 }
 
 /** Typed `/api/info` (the untyped `fetchInfo` above stays for its existing callers). */
-export function fetchHostInfo(hostId: string): Promise<HostInfo> {
-  return fetchInfo(hostId).then(peerHostJson<HostInfo>)
+export function fetchHostInfo(hostId: string, signal?: AbortSignal): Promise<HostInfo> {
+  return fetchInfo(hostId, signal).then(peerHostJson<HostInfo>)
 }
 
 /**
