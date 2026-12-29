@@ -71,9 +71,8 @@ func (m *Module) handleRelayReport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if cur, ok, err := m.store.GetRelayOp(id); err == nil && ok && cur.State == team.RelayAwaitingApproval && (cur.Kind == team.RelayKindMember || req.State == team.RelayFailed) {
+	if cur, ok, err := m.store.GetRelayOp(id); err == nil && ok && cur.Kind == team.RelayKindMember && cur.State == team.RelayAwaitingApproval {
 		// A member op awaiting approval is a restored old backup's: only its card's close or the boot moves it (to cancelled).
-		// failed never follows awaiting_approval: refuse it here, before the terminal branch below closes the card.
 		m.writeJSON(w, http.StatusConflict, team.APIError{Error: team.ErrBadTransition, Detail: "the op awaits approval; only its approval row moves it", Op: &cur})
 		return
 	}
@@ -97,7 +96,12 @@ func (m *Module) handleRelayReport(w http.ResponseWriter, r *http.Request) {
 			if m.beforeTerminalClose != nil {
 				m.beforeTerminalClose(id) // test seam: the approve that races this report
 			}
-			_, won, err := m.closeAsWithOp(cur.RequestID, Close{State: team.StateCancelled, DecidedAt: m.now()}, rep)
+			// awaiting_approval does not lead to failed or done, so either leaves an open row alone and is refused below;
+			// over a row an approve already won a failed still applies, after the reconcile.
+			won := false
+			if req.State == team.RelayCancelled {
+				_, won, err = m.closeAsWithOp(cur.RequestID, Close{State: team.StateCancelled, DecidedAt: m.now()}, rep)
+			}
 			if err != nil && !errors.Is(err, ErrNoSuchApproval) {
 				m.logf("[team] relay report %s: close request %s: %v", id, cur.RequestID, err)
 				m.writeErr(w, http.StatusInternalServerError, errStorage, "team.db failed; see the daemon log", nil)
