@@ -94,6 +94,24 @@ describe('a press waiting for an offline host', () => {
     expect(puts).toEqual([])
   })
 
+  it('is dropped when another daemon answers at the same address', async () => {
+    setStatus('disconnected')
+    await press()
+    daemons[A] = { hostId: 'daemon-c', push: false, revision: 7 }
+    setStatus('connected')
+    await vi.waitFor(() => expect(pendingPush()).toEqual([]))
+    expect(puts).toEqual([])
+  })
+
+  it('is written at the same address when the daemon there reports no id', async () => {
+    setStatus('disconnected')
+    await press()
+    daemons[A].hostId = ''
+    setStatus('connected')
+    await vi.waitFor(() => expect(pendingPush()).toEqual([]))
+    expect(puts).toEqual([{ ip: A, push: true, baseRevision: 3 }])
+  })
+
   it('does not trust a stored daemon id this address was already seen to contradict', async () => {
     setHost(A, 'daemon-b')
     useHostStore.setState({ runtime: { [H]: { status: 'disconnected', daemonIdMismatch: { stored: 'daemon-b', observed: 'daemon-a', endpoint: `${A}:7860` } } } })
@@ -101,6 +119,37 @@ describe('a press waiting for an offline host', () => {
     moveAndConnect(B)
     await vi.waitFor(() => expect(pendingPush()).toEqual([]))
     expect(puts).toEqual([])
+  })
+})
+
+describe('one press, several hosts', () => {
+  it('a host that moves while the ones before it are written is not written at its new address', async () => {
+    const H2 = 'h2'
+    const A2 = '192.0.2.3'
+    daemons[A2] = { hostId: 'daemon-a2', push: false, revision: 5 }
+    useHostStore.setState((s) => ({
+      hosts: { ...s.hosts, [H2]: { id: H2, name: 'air26', ip: A2, port: 7860, order: 1, daemonId: 'daemon-a2' } },
+      hostOrder: [H, H2], runtime: { [H]: { status: 'connected' }, [H2]: { status: 'connected' } },
+    }))
+    before = (method, ip) => { if (method === 'PUT' && ip === A) useHostStore.getState().updateHost(H2, { ip: B }) }
+    const target = { connected: true, on: false, revision: null, error: null }
+    const results = await writePushAll(true, [{ ...target, hostConfigId: H, alias: 'mlab' }, { ...target, hostConfigId: H2, alias: 'air26' }])
+    expect(puts.map((p) => p.ip)).toEqual([A])
+    expect(results.map((r) => r.ok)).toEqual([true, false])
+  })
+
+  it('a write that fails does not take a later press for the same value with it', async () => {
+    const realFetch = vi.mocked(fetch).getMockImplementation()!
+    let second!: ReturnType<typeof press>
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (init?.method !== 'PUT' || second) return realFetch(input, init)
+      second = press() // while the first PUT is in the air
+      return json({ error: 'boom' }, 500)
+    })
+    const [first] = await press()
+    expect(first.ok).toBe(false)
+    expect((await second)[0].ok).toBe(true)
+    expect(puts).toEqual([{ ip: A, push: true, baseRevision: 3 }])
   })
 })
 
