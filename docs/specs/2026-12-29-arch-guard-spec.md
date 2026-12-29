@@ -269,6 +269,8 @@ JS 是另外加的：掛在 mod 的兩個檔也超過 800 行，沒有理由不�
 | 1d | `vague-names` | 約 100 行 |
 | 1e | `AGENTS.md`、三份「已付過代價的坑」；`CLAUDE.md` 的文字另外先送 lead | 文件 |
 
+1e 的一等公民清單裁定不做（lead，2026-12-30）：`CLAUDE.md` 每個 session 都會整份載入，不該再變長，而且它和守門無關。要做另開 issue。
+
 1a 會改 `.wwd/tasks.toml`，要加跑讀它的 Go 測試（`./internal/wwd/...`、`./cmd/wwd/`、`./cmd/pdx/`、`./cmd/pdx/plugin/`）。只加兩個 `local` task，不需要重裝 wwd。
 
 測試用臨時目錄裡的假 repo 驗每一種判定，另有一條對真 repo 跑，那一條就是守門本身。
