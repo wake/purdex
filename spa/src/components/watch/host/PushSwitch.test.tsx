@@ -135,6 +135,21 @@ describe('a host that is offline', () => {
     await vi.waitFor(() => expect(screen.queryByTestId('push-queued')).toBeNull())
   })
 
+  it('a host that connects as another daemon: the line goes away and the switch shows what that daemon has (#4340)', async () => {
+    setConnection('connected', 'disconnected')
+    await mount()
+    await press()
+    expect(screen.getByTestId('push-queued')).toBeInTheDocument()
+    await act(async () => {
+      useHostStore.getState().updateHost('cfg-b', { ip: '3' })
+      useHostStore.getState().setRuntime('cfg-b', { status: 'connected' })
+    })
+    expect(screen.queryByTestId('push-queued')).toBeNull()
+    expect(putHostConfig).not.toHaveBeenCalledWith('cfg-b', expect.anything(), expect.anything(), expect.anything())
+    expect(screen.getByTestId('push-partial')).toHaveTextContent(`air26：${t('watch.push.off')}`)
+    expect(screen.queryByTestId('push-error-cfg-b')).toBeNull()
+  })
+
   it('the line lists the alias of each waiting host', async () => {
     setConnection('disconnected', 'disconnected')
     await mount()

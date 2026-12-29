@@ -1,7 +1,10 @@
 // spa/src/lib/pool/push-switch.ts — the one 「推播」 switch on the 設定 tab (monitoring tabs spec M37, M50; plan MON-9a-2b). It is the `wwd_alerts.push` row of EVERY App host that fronts a pool host, not only the connected ones:
 // a connected host is read and written now; one that is offline is put in a queue and written when it connects again. The queue is memory only, so closing the App drops it (the next start shows "部分開啟" if the hosts disagree).
 import { fetchHostConfig, HostConfigConflictError, putHostConfig } from '../host-config-api'
-import { useHostStore } from '../../stores/useHostStore'
+import { fetchHostInfo } from '../host-api'
+import { hostMovedError } from '../host-config-queue'
+import { hostEndpointKey } from '../../stores/useHostConfigStore'
+import { selectDaemonIdMismatch, useHostStore } from '../../stores/useHostStore'
 
 export interface PushTarget { hostConfigId: string; alias: string }
 export interface PushHost extends PushTarget {
@@ -60,10 +63,35 @@ export function pushStateOf(hosts: readonly PushHost[]): PushState {
   return 'partial'
 }
 
-/** One host: read the revision, write; a 409 whose copy already has the value is done, any other 409 is sent once more on the revision it carries. */
-async function writeOne(id: string, on: boolean): Promise<{ ok: boolean; error?: string }> {
+const endpointOf = (id: string): string | null => hostEndpointKey(useHostStore.getState().hosts[id])
+
+/** What a press asked for, and of which daemon: a host id can point at another one by the time it is written (#4340). */
+interface Want { on: boolean; endpoint: string | null; daemonId: string | undefined }
+
+function wantNow(id: string, on: boolean): Want {
+  const s = useHostStore.getState()
+  // A stored id the address was seen to contradict does not name the daemon that was there.
+  return { on, endpoint: endpointOf(id), daemonId: selectDaemonIdMismatch(s, id) ? undefined : s.hosts[id]?.daemonId }
+}
+
+/** Is the host still the daemon `want` was meant for? At another endpoint only the daemon's own id can say so (the same machine at a new address); without one on both sides it is not. */
+async function stillMeant(id: string, want: Want): Promise<boolean> {
+  if (endpointOf(id) === want.endpoint) return true
+  return want.daemonId !== undefined && (await fetchHostInfo(id)).host_id === want.daemonId
+}
+
+/**
+ * One host: read the revision, write; a 409 whose copy already has the value is done, any other 409 is sent once more on the revision it carries.
+ * Every PUT goes to the endpoint the daemon was recognised at, or is not sent.
+ */
+async function writeOne(id: string, want: Want): Promise<{ ok: boolean; error?: string; dropped?: boolean }> {
+  const { on } = want
+  const at = endpointOf(id)
+  const checkNotMoved = () => { if (endpointOf(id) !== at) throw hostMovedError(id) }
   try {
+    if (!(await stillMeant(id, want))) return { ok: false, dropped: true, error: messageOf(hostMovedError(id)) }
     const cur = parseRow((await fetchHostConfig(id) as Record<string, unknown> | null)?.wwdAlerts)
+    checkNotMoved()
     try {
       await putHostConfig(id, 'wwd_alerts', { push: on }, cur?.revision ?? 0)
     } catch (e) {
@@ -71,6 +99,7 @@ async function writeOne(id: string, on: boolean): Promise<{ ok: boolean; error?:
       const now = parseRow({ items: (e.current as { items?: unknown }).items, revision: e.current.revision })
       if (now === null) throw e
       if (now.push === on) return { ok: true }
+      checkNotMoved()
       await putHostConfig(id, 'wwd_alerts', { push: on }, now.revision)
     }
     return { ok: true }
@@ -81,8 +110,8 @@ async function writeOne(id: string, on: boolean): Promise<{ ok: boolean; error?:
 
 // ── the queue of hosts that were offline when the switch was pressed ──
 // `queue` holds the value each host is to have (the last press wins). Every write to a host, from a press or from the queue, goes through `serial`, so two writes to one host never overlap and the older
-// never lands after the newer: a write always sends the value the queue holds when it STARTS.
-const queue = new Map<string, boolean>()
+// never lands after the newer: a write always sends the value the queue holds when it STARTS. A value whose host now points at another daemon is dropped, not written.
+const queue = new Map<string, Want>()
 const tails = new Map<string, Promise<unknown>>()
 let unsubscribe: (() => void) | null = null
 let snapshot: string[] = []
@@ -114,19 +143,28 @@ function serial<T>(id: string, fn: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Write the value the queue holds for `id` now. A write that succeeds clears the entry unless a newer press replaced the value meanwhile (that press has its own write behind this one).
+ * Write the value the queue holds for `id` now, or drop it when the host is no longer the daemon it was meant for. A write that succeeds clears the entry unless a newer press replaced the value meanwhile (that press has its own write behind this one).
  * One that fails because the host dropped goes back to waiting; one that fails while the host is still there is an error for a press, and stays queued for the queue's own retry (`byPress` false).
  */
 async function run(id: string, byPress: boolean): Promise<PushResult> {
   const want = queue.get(id)
   if (want === undefined) return { hostConfigId: id, ok: true } // already applied by a write that ran before this one
+  // The same value asked again of the same daemon is the same want.
+  const settled = () => {
+    const now = queue.get(id)
+    if (now?.on === want.on && now.endpoint === want.endpoint) { queue.delete(id); changed(); stopWhenEmpty() }
+  }
   const r = await writeOne(id, want)
   if (r.ok) {
-    if (queue.get(id) === want) { queue.delete(id); changed(); stopWhenEmpty() }
+    settled()
     return { hostConfigId: id, ok: true }
   }
+  if (r.dropped) {
+    settled()
+    return { hostConfigId: id, ok: false, error: r.error }
+  }
   if (!isConnected(id)) { changed(); keepWaiting(); return { hostConfigId: id, ok: false, queued: true } }
-  if (byPress && queue.get(id) === want) { queue.delete(id); changed(); stopWhenEmpty() }
+  if (byPress) settled()
   return { hostConfigId: id, ok: false, error: r.error }
 }
 /** Every waiting host that `connecting` names is written once. A write that fails waits for that host's next connection, it is not retried in a loop. */
@@ -139,7 +177,7 @@ export async function writePushAll(on: boolean, hosts: readonly PushHost[]): Pro
   const out: PushResult[] = []
   for (const h of hosts) {
     const id = h.hostConfigId
-    queue.set(id, on) // the press replaces whatever was waiting for this host
+    queue.set(id, wantNow(id, on)) // the press replaces whatever was waiting for this host
     // The connection as it is now, not as it was when the switch was read.
     if (!isConnected(id)) { changed(); keepWaiting(); out.push({ hostConfigId: id, ok: false, queued: true }); continue }
     out.push(await serial(id, () => run(id, true)))
