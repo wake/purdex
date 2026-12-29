@@ -4,7 +4,7 @@
 // serialize instead of racing on the revision.
 import { useCallback, useState } from 'react'
 import { HostConfigConflictError, type CompactionSet } from '../../lib/host-config-api'
-import { hostConfigQueueKey, queueHostConfigSave } from '../../lib/host-config-queue'
+import { queueHostConfigSave } from '../../lib/host-config-queue'
 import { useHostConfigStore } from '../../stores/useHostConfigStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { clampThreshold } from '../../lib/threshold'
@@ -23,17 +23,15 @@ export function CompactionSection({ hostId }: { hostId: string }) {
   const locked = !editable
 
   const change = useCallback((who: Who, patch: (s: CompactionSet) => CompactionSet) => {
-    void queueHostConfigSave(hostConfigQueueKey(hostId, 'compaction'), async () => {
-      try {
-        const current = useHostConfigStore.getState().byHost[hostId]?.compaction
-        if (!current) return
-        await useHostConfigStore.getState().saveCompaction(hostId, { ...current, [who]: patch(current[who]) })
-        setSaveError(null) // a later success clears an earlier failure's message
-      } catch (err) {
-        setSaveError(err instanceof HostConfigConflictError
-          ? t('host_config.conflict')
-          : t('host_config.save_failed', { reason: err instanceof Error ? err.message : String(err) }))
-      }
+    void queueHostConfigSave(hostId, 'compaction', async () => {
+      const current = useHostConfigStore.getState().byHost[hostId]?.compaction
+      if (!current) return
+      await useHostConfigStore.getState().saveCompaction(hostId, { ...current, [who]: patch(current[who]) })
+      setSaveError(null) // a later success clears an earlier failure's message
+    }).catch((err: unknown) => {
+      setSaveError(err instanceof HostConfigConflictError
+        ? t('host_config.conflict')
+        : t('host_config.save_failed', { reason: err instanceof Error ? err.message : String(err) }))
     })
   }, [hostId, t])
 

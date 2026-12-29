@@ -11,21 +11,38 @@
 //
 // The queue is not a lock the caller can forget to release: a task is enqueued
 // and runs when its turn comes, whether the one before it resolved or threw.
+//
+// A task reads the store when it RUNS, and a host id is not an endpoint: while
+// it waited, the host may have been pointed at another daemon whose copy and
+// revision the store now holds, so the PUT would be accepted there (#4316). The
+// queue therefore notes the endpoint a save was queued for and rejects the save
+// instead of running it once that is no longer the host's. Callers report
+// failures from the returned promise, not inside the task: a dropped task
+// never starts.
+
+import { hostEndpointKey } from '../stores/useHostConfigStore'
+import { useHostStore } from '../stores/useHostStore'
 
 /** Chain head per key; dropped once nothing is waiting on it. */
 const queues = new Map<string, Promise<unknown>>()
 
-/** A collection's queue key. `collection` is the daemon's name for it. */
-export function hostConfigQueueKey(hostId: string, collection: string): string {
-  return `${hostId}:${collection}`
-}
+const endpointOf = (hostId: string) => hostEndpointKey(useHostStore.getState().hosts[hostId])
 
 /**
- * Run `task` after everything already queued under `key`, and resolve with its
- * result. A task that throws still lets the next one run.
+ * Run `task` after everything already queued for this host's `collection` (the
+ * daemon's name for it), and resolve with its result. Rejects without running
+ * it when the host has moved to another endpoint since this call. A task that
+ * throws still lets the next one run.
  */
-export function queueHostConfigSave<T>(key: string, task: () => Promise<T>): Promise<T> {
-  const chained = (queues.get(key) ?? Promise.resolve()).then(task, task)
+export function queueHostConfigSave<T>(hostId: string, collection: string, task: () => Promise<T>): Promise<T> {
+  const key = `${hostId}:${collection}`
+  const queuedFor = endpointOf(hostId)
+  const run = async () => {
+    // The endpoint holds the token: it is compared, never put in the message.
+    if (endpointOf(hostId) !== queuedFor) throw new Error(`host ${hostId} now points at another daemon`)
+    return task()
+  }
+  const chained = (queues.get(key) ?? Promise.resolve()).then(run, run)
   queues.set(key, chained)
   void chained.catch(() => {}).then(() => { if (queues.get(key) === chained) queues.delete(key) })
   return chained

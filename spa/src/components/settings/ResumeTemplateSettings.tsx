@@ -49,7 +49,7 @@ import { AGENT_NAMES } from '../../lib/agent-metadata'
 import { resolveShellCommand, type ShellResolveVerdict } from '../../lib/host-api'
 import { commandWordOf } from '../../lib/command-word'
 import { HostConfigConflictError } from '../../lib/host-config-api'
-import { hostConfigQueueKey, queueHostConfigSave } from '../../lib/host-config-queue'
+import { queueHostConfigSave } from '../../lib/host-config-queue'
 import { lookupResumeTemplate, useResumeTemplateLookup, type ResumeTemplatePair } from '../../lib/resume-templates'
 import { useHostConfigStore } from '../../stores/useHostConfigStore'
 import { useI18nStore } from '../../stores/useI18nStore'
@@ -170,19 +170,17 @@ export function ResumeTemplateSettings({ hostId, busy = false }: { hostId: strin
     build: () => Record<string, ResumeTemplatePair>,
     onSaved: () => void = () => {},
     onConflict: () => void = () => {},
-  ) => queueHostConfigSave(hostConfigQueueKey(hostId, 'resume-templates'), async () => {
+  ) => queueHostConfigSave(hostId, 'resume-templates', async () => {
     setSaveError(null)
-    try {
-      await useHostConfigStore.getState().saveResumeTemplates(hostId, build())
-      onSaved()
-    } catch (err) {
-      if (err instanceof HostConfigConflictError) {
-        // The store already holds the daemon's copy and this edit lost to it.
-        onConflict()
-        setSaveError(t('host_config.conflict'))
-      } else {
-        setSaveError(t('host_config.save_failed', { reason: err instanceof Error ? err.message : String(err) }))
-      }
+    await useHostConfigStore.getState().saveResumeTemplates(hostId, build())
+    onSaved()
+  }).catch((err: unknown) => {
+    if (err instanceof HostConfigConflictError) {
+      // The store already holds the daemon's copy and this edit lost to it.
+      onConflict()
+      setSaveError(t('host_config.conflict'))
+    } else {
+      setSaveError(t('host_config.save_failed', { reason: err instanceof Error ? err.message : String(err) }))
     }
   })
 
