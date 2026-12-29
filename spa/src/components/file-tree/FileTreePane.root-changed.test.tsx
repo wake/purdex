@@ -97,7 +97,16 @@ describe('a listing answers with another root', () => {
     change((m) => { m.draft = { parent: '', kind: 'file', name: 'half' } })
     await act(async () => { late() })
     expect(memory()).toMatchObject({ rootAbs: '/old', draft: { name: 'half' } })
-    expect(names()).toContain('only-old')
+    expect(names()).toEqual(['src', 'src/a.ts', 'b.txt', 'only-old']) // the folder, whose only answer was not used, is listed again
+  })
+
+  it('a folder that keeps answering with another root than the root itself is not asked forever', async () => {
+    await openOldTree()
+    treeList.mockImplementation(async (_h, _s, path) => (path ? answer(path, '/new') : answer('')))
+    const top = listed('')
+    fireEvent.click(screen.getAllByTestId('file-tree-row')[0])
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+    expect([listed('') - top, listed('src')]).toEqual([2, 2])
   })
 
   it('another listing of the dropped tree that answers later changes nothing', async () => {
@@ -191,6 +200,24 @@ describe('the tree starts over while a write is on its way', () => {
     expect(names()).toContain('only-new')
     expect(screen.queryByRole('alert')).toBeNull()
   })
+})
+
+it('a delete of the old tree that fails late does not take the error of the new tree away', async () => {
+  const fails: (() => void)[] = []
+  treeDelete.mockImplementation(() => new Promise((_, j) => { const n = fails.length; fails.push(() => j(new Error(`boom ${n}`))) }))
+  const remove = () => {
+    change((m) => { m.selected = 'b.txt' })
+    fireEvent.keyDown(screen.getByRole('tree'), { key: 'Backspace' })
+    fireEvent.click(screen.getByTestId('file-tree-delete-confirm'))
+  }
+  await openOldTree()
+  remove()
+  root = '/new'
+  await changed('/old')
+  remove()
+  await act(async () => { fails[1]() })
+  await act(async () => { fails[0]() })
+  expect(screen.getByRole('alert').textContent).toBe('boom 1')
 })
 
 const refused = () => Object.assign(new Error('raw daemon text'), { status: 409, fsCode: 'root_changed' })

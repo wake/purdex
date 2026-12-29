@@ -56,7 +56,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
   const mem = treeMemoryBelongs(raw, hostId, sessionCode, tmuxInstance) ? raw : undefined
   const scrollRef = useRef<HTMLDivElement>(null)
 
-  const load = useCallback(async function list(path: string): Promise<void> {
+  const load = useCallback(async function list(path: string, again = false): Promise<void> {
     const hidden = useFileTreePrefsStore.getState().showHidden
     const req = ++loadSeq
     updateTreeMemory(treeId, (m) => { if (!m.binding) m.binding = binding; m.loads.set(path, req) }, false)
@@ -75,7 +75,12 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
     if (now?.loads.get(path) !== req) return // a newer listing of this level was started
     if (rootAbs && now.rootAbs && rootAbs !== now.rootAbs) {
       // A folder's answer may be older than what the root was last seen to be: the root's own listing decides (its newest wins).
-      if (path) return list('')
+      if (path) {
+        await list('')
+        // still the same tree: the folder has no usable answer yet, so it is asked once more
+        if (!again && getTreeMemory(treeId) === now && now.loads.get(path) === req) await list(path, true)
+        return
+      }
       // The session's directory is another one: what is remembered (a draft too) is of the old root, and with the new root
       // written over it the next write would pass the daemon's check. The binding is the one known now, not this request's.
       forgetTreeMemory(treeId)
@@ -287,7 +292,8 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
       await treeDelete(hostId, sessionCode, { path: p.path, expectedRoot: mine.rootAbs })
     } catch (e) {
       if (rootChanged(e, mine)) return
-      return setDeleteError({ text: fsErrorText(e, t), of: mine })
+      if (getTreeMemory(treeId) === mine) setDeleteError({ text: fsErrorText(e, t), of: mine })
+      return
     }
     // a tree reset meanwhile (another session) is not this one's any more
     if (getTreeMemory(treeId) !== mine) return
