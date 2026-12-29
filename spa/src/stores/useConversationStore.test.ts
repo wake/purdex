@@ -819,6 +819,25 @@ describe('paging and jumping', () => {
     expect(entry()?.doc.turns[0].index).toBe(10)
   })
 
+  // the old socket is closed by hand, so its onClose never runs: a failed read must drop its approvals itself
+  const asked = async () => {
+    await live()
+    lastSock().opts.onFrame(f(1, 'approvals.snapshot', { approvals: [{ id: 'a1' }] }))
+  }
+
+  it('a failed connect read drops the approvals of the connection it replaced', async () => {
+    await asked()
+    api.snapshot.mockRejectedValueOnce(new ConversationApiError(503, 'busy'))
+    await useConversationStore.getState().returnToLive(H, S)
+    expect(entry()?.doc.approvals).toEqual([])
+  })
+
+  it('a connect read that succeeds keeps the approvals until the new connection sends its own set', async () => {
+    await asked()
+    await useConversationStore.getState().returnToLive(H, S)
+    expect(entry()?.doc.approvals.map((a) => a.id)).toEqual(['a1'])
+  })
+
   // a half-open connection never answers and never fails: a navigation read has the connect read's deadline
   const hang = (_h: string, _s: string, o: { signal: AbortSignal }) => new Promise<Snapshot>((_r, rej) => o.signal.addEventListener('abort', () => rej(aborted())))
 

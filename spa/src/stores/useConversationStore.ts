@@ -226,6 +226,8 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
     } catch (err) {
       if (rt.stopped || attempt !== rt.attempt) return
       if (ac.signal.aborted && !timedOut) return // superseded by the next attempt or by stop
+      // the old socket was closed by hand (no onClose): its approvals are as unknown as after a dropped connection
+      patchDoc(key, (d) => (d.approvals.length ? applyApprovals(d, []) : d))
       if (err instanceof ConversationApiError && (UNREADABLE_CODES as readonly string[]).includes(err.code)) {
         patch(key, () => ({ status: 'unreadable', reason: err.code }))
         // a transcript that is not there may still appear; a provider this daemon does not read never will
