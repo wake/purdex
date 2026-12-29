@@ -93,6 +93,7 @@ func TestRetiredHostConfig_ABrokenRelayRowStopsNothing(t *testing.T) {
 		f := broken(t, false)
 		helloOff(t, f, "sid-1", "none")
 		managed(t, f, "sid-1")
+		modHasCompaction(t, f, "sid-1", true)
 		refused(t, f, beginReq("sid-1"), team.ErrSelfRelayOff)
 		f.approvedByPerson(f.personOpened("sid-1"))
 	})
