@@ -62,6 +62,27 @@ type RefreshResult struct {
 // ErrBadCursor is returned by ParseCursor for anything that is not "<epoch>:<revision>".
 var ErrBadCursor = errors.New("convfeed: bad cursor")
 
+// Normalizer builds one conversation from a transcript fed line by line; offsets, gaps and changes are as
+// documented on ccnorm.Normalizer. Header's queued messages are those waiting to be read.
+type Normalizer interface {
+	Feed(offset int64, line []byte) ([]convmodel.Change, error)
+	Skip(offset, length int64) error
+	Next() int64
+	Segment(more bool)
+	SetLive(live bool) []convmodel.Change
+	MarkInterrupted(atMs int64) []convmodel.Change
+	Header() (title string, usage *convmodel.Usage, queued []convmodel.Queued)
+	HiddenQueued() int
+	Conversation() convmodel.Conversation
+}
+
+var _ Normalizer = (*ccnorm.Normalizer)(nil)
+
+// newClaudeNormalizer is the factory used when none is given.
+func newClaudeNormalizer(sessionID string) Normalizer {
+	return ccnorm.New(ccnorm.Options{SessionID: sessionID})
+}
+
 // Entry is one conversation: a normalizer instance fed from its transcript,
 // with a revision per turn and item. mu is held for a refresh and for every
 // read of the model; the caller (the cache) never holds a lock of its own
@@ -73,16 +94,17 @@ type Entry struct {
 	gate chan struct{}
 
 	epoch    string
-	norm     *ccnorm.Normalizer
+	newNorm  func(sessionID string) Normalizer // makes norm, once per epoch
+	norm     Normalizer
 	identity string
 	rev      uint64
 	changed  map[string]uint64 // changeKey → the revision that last changed it
 	headRev  uint64            // the revision that last changed the header
 	title    string
 	usage    *convmodel.Usage
-	queued   []ccnorm.Queued // messages waiting in Claude Code's queue (user and peer)
-	hidden   int             // queued harness entries the header does not show (recall refuses while any)
-	bg       Background      // the background work Claude Code's last Stop listed (not in the transcript: set by SetBackground)
+	queued   []convmodel.Queued // messages waiting in Claude Code's queue (user and peer)
+	hidden   int                // queued harness entries the header does not show (recall refuses while any)
+	bg       Background         // the background work Claude Code's last Stop listed (not in the transcript: set by SetBackground)
 	live     bool
 	// status and backend are the resolver's answer as of the last Refresh (the pane's light or ended / unknown, and
 	// "terminal" while a pane runs the session). They live in the entry so that a header, a window and a cursor read
@@ -105,13 +127,15 @@ type Entry struct {
 	snapOK  bool
 
 	// feedHook, when set (tests only), stands in for the normalizer's Feed, to make it report a gap.
-	feedHook func(off int64, line []byte) ([]ccnorm.Change, error)
+	feedHook func(off int64, line []byte) ([]convmodel.Change, error)
 }
 
 // NewEntry returns an empty entry for the session; the first Refresh reads
-// the file from zero.
-func NewEntry(sessionID string) *Entry {
-	e := &Entry{sessionID: sessionID, gate: make(chan struct{}, 1)}
+// the file from zero. It reads a Claude Code transcript.
+func NewEntry(sessionID string) *Entry { return newEntry(sessionID, newClaudeNormalizer) }
+
+func newEntry(sessionID string, newNorm func(string) Normalizer) *Entry {
+	e := &Entry{sessionID: sessionID, newNorm: newNorm, gate: make(chan struct{}, 1)}
 	e.newEpoch()
 	return e
 }
@@ -140,7 +164,7 @@ func newEpochID() string {
 // newEpoch starts over: a fresh normalizer and epoch, revision 0.
 func (e *Entry) newEpoch() {
 	e.epoch = newEpochID()
-	e.norm = ccnorm.New(ccnorm.Options{SessionID: e.sessionID})
+	e.norm = e.newNorm(e.sessionID)
 	e.rev = 0
 	e.headRev = 0
 	e.changed = map[string]uint64{}
@@ -154,7 +178,7 @@ func turnKey(turnID string) string         { return "t\x00" + turnID }
 func itemKey(turnID, itemID string) string { return "i\x00" + turnID + "\x00" + itemID }
 
 // bump records a non-empty change list under a new revision.
-func (e *Entry) bump(changes []ccnorm.Change) {
+func (e *Entry) bump(changes []convmodel.Change) {
 	if len(changes) == 0 {
 		return
 	}
@@ -215,7 +239,7 @@ func (e *Entry) Refresh(ctx context.Context, src Source) (RefreshResult, error) 
 		} else {
 			err = e.feedFrom(ctx, src.File, size)
 		}
-		if !errors.Is(err, ccnorm.ErrGap) {
+		if !errors.Is(err, convmodel.ErrGap) {
 			break
 		}
 		if attempt > 0 || len(earlier) == 0 && e.segBase > 0 { // the earlier files are not open here: the next Refresh reads all
@@ -227,7 +251,7 @@ func (e *Entry) Refresh(ctx context.Context, src Source) (RefreshResult, error) 
 		startRev = 0
 	}
 	if err != nil {
-		if len(earlier) > 0 || errors.Is(err, ccnorm.ErrGap) { // nothing of a read that did not finish
+		if len(earlier) > 0 || errors.Is(err, convmodel.ErrGap) { // nothing of a read that did not finish
 			e.newEpoch()
 			e.identity, e.joined = "", false
 		}
@@ -360,7 +384,7 @@ func (e *Entry) refreshHeader() {
 	e.snapOK = false
 }
 
-func sameQueued(a, b []ccnorm.Queued) bool {
+func sameQueued(a, b []convmodel.Queued) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -419,7 +443,7 @@ func (e *Entry) SetBackground(b Background) bool {
 type Header struct {
 	Title  string
 	Usage  *convmodel.Usage
-	Queued []ccnorm.Queued // messages waiting in Claude Code's queue, oldest first
+	Queued []convmodel.Queued // messages waiting in Claude Code's queue, oldest first
 	// HiddenQueued counts queued harness (system) entries that Queued leaves out; not on the wire.
 	HiddenQueued int
 	Background   Background // background work still running (shell commands, subagents, other); zero when none or unknown
@@ -441,7 +465,7 @@ func (e *Entry) headerLocked() Header {
 		c := *e.usage
 		u = &c
 	}
-	return Header{Title: e.title, Usage: u, Queued: append([]ccnorm.Queued(nil), e.queued...), HiddenQueued: e.hidden, Background: e.bg, Live: e.live, Status: e.status, Backend: e.backend}
+	return Header{Title: e.title, Usage: u, Queued: append([]convmodel.Queued(nil), e.queued...), HiddenQueued: e.hidden, Background: e.bg, Live: e.live, Status: e.status, Backend: e.backend}
 }
 
 // Epoch is the random id of the current normalizer instance.
