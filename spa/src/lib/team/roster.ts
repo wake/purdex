@@ -42,10 +42,6 @@ export interface RosterSession {
   /** Set by parsing (never on the wire) when a non-empty `host_id` was sent but failed validation: the member lives on
    *  SOME other host that cannot be named, so it is never attributed to the lead's host. Absent otherwise. */
   host_untrusted?: boolean
-  /** UP-5b: why the daemon holds this session back (its quota ran out, its lead was paused, or its final relay card went
-   *  unanswered: `relay_unanswered`, relay v2 RT-2a2), and since when. Absent = not paused
-   *  (the wire's null, a missing field and a malformed value all read the same). */
-  paused?: RosterPause
   /** `relay.half.v1`: this session's handoff file is written and the session was not cleared (relay v2 contract 5). Absent = none
    *  (the wire omits it; a malformed value reads the same). */
   fresh_handoff?: FreshHandoff
@@ -64,27 +60,6 @@ export function parseFreshHandoff(v: unknown): FreshHandoff | null {
   if (typeof op_id !== 'string' || typeof path !== 'string' || path === '') return null
   if (typeof written_at !== 'number' || !Number.isFinite(written_at) || Math.abs(written_at) > MAX_DATE_MS) return null
   return { op_id, path, written_at }
-}
-
-export type PauseCause = 'quota' | 'lead' | 'relay_unanswered'
-export interface RosterPause { causes: PauseCause[]; since: number }
-
-export const PAUSE_CAUSES: readonly PauseCause[] = ['quota', 'lead', 'relay_unanswered']
-
-/** The known causes of a wire `causes` array (unknown strings dropped), or null when it is not an array / holds none we know. */
-export function parseCauses(v: unknown): PauseCause[] | null {
-  if (!Array.isArray(v)) return null
-  const known = [...new Set(v.filter((c): c is PauseCause => PAUSE_CAUSES.includes(c as PauseCause)))]
-  return known.length > 0 ? known : null
-}
-
-/** `{causes, since}` from the wire; anything malformed is null. */
-export function parsePausedField(v: unknown): RosterPause | null {
-  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null
-  const { causes, since } = v as Record<string, unknown>
-  const c = parseCauses(causes)
-  if (c === null || typeof since !== 'number' || !Number.isFinite(since)) return null
-  return { causes: c, since }
 }
 
 /** An active member: its session plus how it joined. `state` is `active`; a REMOTE member of a cross-host team can also be
@@ -167,13 +142,14 @@ const HOST_ID_MAX = 128
  *  and free of control / formatting characters (the alias also non-blank). Anything else is dropped (the field is absent),
  *  never a reason to drop the frame. */
 function cleanHost<T extends RosterSession>(s: T): T {
-  const { host_id, host_alias, host_untrusted: _wire, context_unavailable, paused: wirePaused, fresh_handoff: wireFresh, tmux_instance, ...rest } = s
+  // `paused`: retired, but an older daemon still sends it; named here so the spread drops it.
+  const { host_id, host_alias, host_untrusted: _wire, context_unavailable, paused: _paused, fresh_handoff: wireFresh, tmux_instance, ...rest } = s as T & { paused?: unknown }
   void _wire // computed here, never taken from the wire
+  void _paused
   const idOk = isStr(host_id) && host_id.length <= HOST_ID_MAX && !UNPRINTABLE.test(host_id)
   // A host_id that was sent (not absent, not "") but failed the check says "another host, whom we cannot name": dropping it
   // would read as the lead's own host, so the seat is marked instead.
   const untrusted = host_id !== undefined && host_id !== '' && !idOk
-  const paused = parsePausedField(wirePaused as unknown)
   const freshHandoff = parseFreshHandoff(wireFresh as unknown)
   const aliasOk = isStr(host_alias) && host_alias.length <= HOST_ALIAS_MAX && !UNPRINTABLE.test(host_alias) && host_alias.trim() !== ''
   return {
@@ -183,7 +159,6 @@ function cleanHost<T extends RosterSession>(s: T): T {
     ...(aliasOk ? { host_alias } : {}),
     ...(isStr(tmux_instance) && tmux_instance !== '' ? { tmux_instance } : {}), // a non-string reads as absent
     ...(context_unavailable === true ? { context_unavailable: true } : {}),
-    ...(paused !== null ? { paused } : {}),
     ...(freshHandoff !== null ? { fresh_handoff: freshHandoff } : {}),
   } as T
 }

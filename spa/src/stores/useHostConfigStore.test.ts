@@ -66,7 +66,7 @@ describe('load', () => {
     expect(e.resumeTemplates).toEqual(payload.resumeTemplates.items)
     expect(e.revisions).toEqual({ projects: 3, commands: 0, resumeTemplates: 1, quickReplies: 0, relay: 0, compaction: 0 })
     expect(e.relaySupported).toBe(false)
-    expect(e.relay).toEqual({ self_solo: true, self_lead: true, member_auto: true })
+    expect(e.relay).toEqual({})
     expect(e.problems).toEqual({})
   })
 
@@ -174,7 +174,7 @@ describe('malformed collections', () => {
     projects: { items: {}, revision: 3 },
     commands: { items: [C1, { id: 'c2', command: 'x' }], revision: 2 },
     quickReplies: { items: [{ id: 'q1', text: 42 }], revision: 5 },
-    relay: { items: { self_solo: null }, revision: 1 },
+    relay: { items: { spawn_resource_check: null }, revision: 1 },
   }
 
   beforeEach(() => { vi.spyOn(console, 'warn').mockImplementation(() => {}) })
@@ -188,8 +188,7 @@ describe('malformed collections', () => {
     expect(e.projects).toEqual([])
     expect(e.commands).toEqual([C1])
     expect(e.quickReplies).toEqual([])
-    // Fails closed like the daemon, which refuses self relay on a value it cannot read.
-    expect(e.relay).toEqual({ self_solo: false, self_lead: false, member_auto: false })
+    expect(e.relay).toEqual({})
     expect(e.resumeTemplates).toEqual(payload.resumeTemplates.items)
     expect(e.revisions).toEqual({ projects: 3, commands: 2, resumeTemplates: 1, quickReplies: 5, relay: 1, compaction: 0 })
     expect(e.problems).toEqual({

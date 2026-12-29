@@ -128,7 +128,7 @@ func TestRetiredHostConfig_SoloBeginHelloAndCompaction(t *testing.T) {
 	}
 
 	code, h, body := f.hello("sid-2")
-	if code != http.StatusOK || h.SelfRelay != "off" || h.IdleIntercept != 0 || strings.Contains(string(body), "idle_intercept") {
+	if code != http.StatusOK || h.SelfRelay != "off" || strings.Contains(string(body), "idle_intercept") {
 		t.Fatalf("hello: %d %s, want self_relay off and no idle_intercept", code, body)
 	}
 
@@ -197,16 +197,15 @@ func TestRetiredHostConfig_HelloHasNoIdleNumbers(t *testing.T) {
 	}
 }
 
-// Phase 5 N1(b): an older mod's idle (and half) begin without a person token is 409 self_relay_off on a pinned host, before and after.
+// Phase 5 N1(b): an older mod's idle (or half, or re-asked) begin without a person token is 409 self_relay_off. The body is raw JSON:
+// the fields are gone from the wire (phase 10-3) and one the daemon does not know is ignored, never a 400.
+// Mutation gate: DisallowUnknownFields in decodeBody → 400 (red).
 func TestRetiredHostConfig_AnOlderModsIdleBeginIsRefused(t *testing.T) {
-	for _, half := range []bool{false, true} {
-		f := newFixture(t)
-		retiredHostConfig(t, f)
-		r := beginReq("sid-1")
-		r.Reason, r.IdleMinutes, r.Half = team.RelayBeginReasonIdle, 40, half
-		code, body := f.do(http.MethodPost, "/api/relay/begin", r)
-		if code != http.StatusConflict || decodeErr(t, body).Error != team.ErrSelfRelayOff {
-			t.Fatalf("idle begin (half=%v): %d %s, want 409 %s", half, code, body, team.ErrSelfRelayOff)
-		}
+	f := newFixture(t)
+	retiredHostConfig(t, f)
+	code, body := f.do(http.MethodPost, "/api/relay/begin", `{"session_id":"sid-1","self":true,"used_percentage":72.4,"window":200000,
+		"reason":"idle","idle_minutes":40,"half":true,"reask_id":"7c1f0c52-6f35-4a39-9f39-0a5b3f6f2d11"}`)
+	if code != http.StatusConflict || decodeErr(t, body).Error != team.ErrSelfRelayOff {
+		t.Fatalf("idle begin: %d %s, want 409 %s", code, body, team.ErrSelfRelayOff)
 	}
 }

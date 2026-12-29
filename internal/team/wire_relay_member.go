@@ -20,27 +20,16 @@ type RelaySeenRequest struct {
 	SessionID string `json:"session_id"`
 }
 
-// RelayCompactedRequest is POST /api/relay/compacted (P7-2): a session's mod reports a compaction it did not intercept.
-// Trigger is "auto" or "manual"; the daemon decides whether anyone is told.
+// RelayCompactedRequest is POST /api/relay/compacted (P7-2): a session's mod reports a compaction.
+// Trigger is "auto", "manual" or "idle".
 type RelayCompactedRequest struct {
 	SessionID string `json:"session_id"`
 	Trigger   string `json:"trigger"`
-	// Intercepted: the member's mod answered {skip} to an idle compaction, so nothing was compacted (RT-4 T42). The daemon tells the lead
-	// to decide, once per idle period; none of a compaction's bookkeeping runs.
-	Intercepted bool `json:"intercepted,omitempty"`
-	// Period (with Intercepted): the idle period's identity, when the session's last main turn ended, unix ms by the mod's clock (0 =
-	// the mod cannot say: the daemon's own period stands in). One decision per value, so a short turn between two interceptions that the
-	// liveness tick never saw still opens a new one, and a retry 54 minutes later is the same period.
-	Period int64 `json:"period,omitempty"`
 }
 
-// RelayCompactedResponse says whether the lead was told.
+// RelayCompactedResponse: nobody is told of a compaction any more, so noticed is always false.
 type RelayCompactedResponse struct {
 	Noticed bool `json:"noticed"`
-	// Route (with Intercepted): what the daemon decided for the intercept, by the session's authoritative role. InterceptRouteMember: it is
-	// an active local member (the lead was told, now or earlier in this period, or the member is running). InterceptRouteSilent: it is
-	// not one (released, or the mod's role is stale): the mod drops its role and says hello again, so the next idle compaction runs.
-	Route string `json:"route,omitempty"`
 }
 
 // RelayClaimResponse answers claim: the op and who leads the member's team.
