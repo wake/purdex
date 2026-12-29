@@ -43,8 +43,8 @@ export function usePagedList<T>({ paneKey, binding, tab, listKey, box, fetchPage
   /** Cursors refused in a row: no batch asked with a cursor was taken in between. */
   const refused = useRef(0)
 
-  // Declared first: on a new key the old request is gone before the next effect asks.
-  useEffect(() => () => { inflight.current?.abort(); inflight.current = null }, [paneKey, binding, tab, listKey])
+  // Declared first: on a new key the old request is gone before the next effect asks. Another list starts its count of refusals again.
+  useEffect(() => () => { inflight.current?.abort(); inflight.current = null; refused.current = 0 }, [paneKey, binding, tab, listKey])
 
   const ask = useCallback(() => {
     if (inflight.current) return

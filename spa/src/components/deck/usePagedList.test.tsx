@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { ConversationApiError } from '../../lib/conversations/api'
-import { forgetSidebar, openSidebarTab, readSidebar } from '../../lib/conversations/sidebar-memory'
+import { forgetSidebar, openSidebarTab, readSidebar, rebindSidebar } from '../../lib/conversations/sidebar-memory'
 import { usePagedList, type PagedList, type PagedPage } from './usePagedList'
 
 const P = 'pane-paged'
@@ -22,7 +22,7 @@ const scrollTo = (b: ReturnType<typeof makeBox>, top: number) => { b.g.top = top
 const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve() })
 
 const mount = (fetchPage: Fetch, box: HTMLElement | null, listKey = '') =>
-  renderHook((p: { listKey: string }) => usePagedList<number>({ paneKey: P, binding: B, tab: 'prompts', listKey: p.listKey, box, fetchPage }), { initialProps: { listKey } })
+  renderHook((p: { listKey: string; binding?: string }) => usePagedList<number>({ paneKey: P, binding: p.binding ?? B, tab: 'prompts', listKey: p.listKey, box, fetchPage }), { initialProps: { listKey } })
 const stored = () => readSidebar(P, B).lists.prompts as PagedList<number> | undefined
 
 beforeEach(() => { forgetSidebar(P); openSidebarTab(P, B, 'prompts') })
@@ -335,6 +335,18 @@ describe('usePagedList', () => {
     await advance(1000)
     await settle()
     expect(calls).toEqual([undefined, 'c1', undefined, 'c1', undefined, 'c1', 'c2', undefined, 'c1'])
+  })
+
+  it('another conversation in the same instance starts the count again: its first refusal is read again at once', async () => {
+    vi.useFakeTimers()
+    const { calls, fetchPage } = refusing()
+    const view = mount(fetchPage, makeBox(100).box)
+    await settle()
+    expect(calls).toHaveLength(4) // refused twice: the second one is waiting
+    act(() => rebindSidebar(P, 'h\0s2'))
+    view.rerender({ listKey: '', binding: 'h\0s2' })
+    await settle()
+    expect(calls.slice(4)).toEqual([undefined, 'c1', undefined, 'c1'])
   })
 
   it('unmounting while a refused list waits: nothing is asked and the list is not emptied', async () => {
