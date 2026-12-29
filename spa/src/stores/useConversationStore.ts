@@ -186,6 +186,21 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
     if (rt.pageWanted) { rt.pageWanted = false; void get().loadBefore(rt.hostId, rt.sessionId) } // the window stays, so the page asked meanwhile is still wanted
   }
 
+  /**
+   * The newest window again, through the connect path: not a second snapshot applied beside the stream (it could overwrite a frame
+   * that arrived while it was out) but a read of the newest window and then the stream from its cursor, in that order. Jumps wait
+   * for it (`rt.returning`).
+   */
+  const rereadNewest = async (key: string, rt: Runtime) => {
+    clearTimers(rt)
+    rt.backoff = BACKOFF_START_MS
+    patchDoc(key, (d) => ({ ...d, cursor: '' }))
+    const run = connect(key, rt)
+    rt.returning = run
+    await run // never rejects: connect handles its own failures
+    if (rt.returning === run) rt.returning = null
+  }
+
   async function connect(key: string, rt: Runtime): Promise<void> {
     if (rt.stopped) return
     const attempt = ++rt.attempt
@@ -309,44 +324,57 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
         await rt.returning
         if (rt.navId !== id) return 'superseded'
       }
-      const cur = get().byKey[key]
-      if (runtimes.get(key) !== rt || !cur) return 'not_open'
-      // Already in the window: nothing to read and the window stays. A jump still out is cancelled, as by any later one.
-      if (cur.doc.turns.some((t) => t.items.some((i) => i.id === itemId))) {
-        cancelNavInFlight(rt)
-        return 'ok'
-      }
-      // The newest window has not landed (a failed read is being retried): the reconnect loop would put it over any jump.
-      if (cur.doc.cursor === '') return 'not_ready'
-      rt.nav?.abort()
-      const ac = new AbortController()
-      rt.nav = ac
-      const generation = cur.doc.generation
-      let outcome = 'superseded'
-      let failed = false
-      try {
-        const snap = await fetchConversationSnapshot(hostId, sessionId, { turns: WINDOW_TURNS, around: itemId, signal: ac.signal })
-        if (ac.signal.aborted) return outcome
-        patchDoc(key, (d) => {
-          if (d.cursor === '') { outcome = 'not_ready'; return d } // the newest window is being read again: it would land over this one
-          const next = applyAround(d, snap, generation)
-          if (next !== d) outcome = 'ok'
-          return next
-        })
-        return outcome
-      } catch (err) {
-        if (ac.signal.aborted) return outcome // a real fetch rejects with AbortError when the next navigation aborts it
-        failed = true
-        outcome = err instanceof ConversationApiError ? err.code || `http_${err.status}` : 'network'
-        return outcome
-      } finally {
-        if (rt.nav === ac) rt.nav = null
-        // a newer jump holds `nav` again: the flag is left for its own end
-        if (rt.pageWanted && rt.nav === null) {
-          rt.pageWanted = false
-          // only a jump that failed on its own left the window as it was: a cancelled or outdated one is being replaced
-          if (failed && runtimes.get(key) === rt) void get().loadBefore(hostId, sessionId)
+      // At most twice: once more when the re-read of the newest window (below) does not hold the item.
+      for (let reread = false; ; reread = true) {
+        const cur = get().byKey[key]
+        if (runtimes.get(key) !== rt || !cur) return 'not_open'
+        // Already in the window: nothing to read and the window stays. A jump still out is cancelled, as by any later one.
+        if (cur.doc.turns.some((t) => t.items.some((i) => i.id === itemId))) {
+          cancelNavInFlight(rt)
+          return 'ok'
         }
+        // The newest window has not landed (a failed read is being retried): the reconnect loop would put it over any jump.
+        if (cur.doc.cursor === '') return 'not_ready'
+        rt.nav?.abort()
+        const ac = new AbortController()
+        rt.nav = ac
+        const generation = cur.doc.generation
+        let outcome = 'superseded'
+        let failed = false
+        try {
+          const snap = await fetchConversationSnapshot(hostId, sessionId, { turns: WINDOW_TURNS, around: itemId, signal: ac.signal })
+          if (ac.signal.aborted) return outcome
+          const held = get().byKey[key]?.doc
+          // A window that reaches the newest turn is not applied: a change received while it was out may be newer than it, and the
+          // stream does not send it twice (#4310). The newest window is read again instead.
+          const atEnd = snap.window.last_index >= snap.window.total_turns - 1
+          if (!atEnd || held?.generation !== generation || held.cursor === '') {
+            patchDoc(key, (d) => {
+              if (d.cursor === '') { outcome = 'not_ready'; return d } // the newest window is being read again: it would land over this one
+              const next = applyAround(d, snap, generation)
+              if (next !== d) outcome = 'ok'
+              return next
+            })
+            return outcome
+          }
+        } catch (err) {
+          if (ac.signal.aborted) return outcome // a real fetch rejects with AbortError when the next navigation aborts it
+          failed = true
+          outcome = err instanceof ConversationApiError ? err.code || `http_${err.status}` : 'network'
+          return outcome
+        } finally {
+          if (rt.nav === ac) rt.nav = null
+          // a newer jump holds `nav` again: the flag is left for its own end
+          if (rt.pageWanted && rt.nav === null) {
+            rt.pageWanted = false
+            // only a jump that failed on its own left the window as it was: a cancelled or outdated one is being replaced
+            if (failed && runtimes.get(key) === rt) void get().loadBefore(hostId, sessionId)
+          }
+        }
+        // the newest window has moved past the item twice over: given up, as for any window that was replaced meanwhile
+        if (reread) return 'superseded'
+        await rereadNewest(key, rt)
+        if (rt.navId !== id) return 'superseded'
       }
     },
 
@@ -364,15 +392,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       const id = ++rt.navId
       rt.nav?.abort()
       rt.nav = null
-      // Not a second snapshot applied beside the stream (it could overwrite a frame that arrived while it was out): the
-      // connect path again, which reads the newest window and opens the stream from its cursor, in that order.
-      clearTimers(rt)
-      rt.backoff = BACKOFF_START_MS
-      patchDoc(key, (d) => ({ ...d, cursor: '' }))
-      const run = connect(key, rt)
-      rt.returning = run
-      await run // never rejects: connect handles its own failures
-      if (rt.returning === run) rt.returning = null
+      await rereadNewest(key, rt)
       const doc = get().byKey[key]?.doc
       // the cursor was emptied above: only a window that landed gives it one again, so an empty one means this read failed
       return runtimes.get(key) === rt && rt.navId === id && doc?.detached === false && doc.cursor !== ''

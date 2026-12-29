@@ -731,6 +731,81 @@ describe('paging and jumping', () => {
     expect(api.snapshot).toHaveBeenCalledTimes(2)
   })
 
+  // #4310: an around window that reaches the newest turn may be older than a live change already received
+  const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => turn(from + i, [user(`u${from + i}`, 0)]))
+  const mid: Increment = { ...incr('e:2'), changes: [{ turn: { id: 't7', index: 7, started_at: 7, outcome: 'running' }, items: [user('mid', 0)] }] }
+  const toTheEnd = () => snap(range(1, 6), { hasMore: true, total: 7 })
+
+  it.each(['on the newest window', 'detached'])('a change received while an around read to the newest turn is out is not lost (%s)', async (from) => {
+    await live({ total: 7 })
+    if (from === 'detached') {
+      api.snapshot.mockImplementationOnce(async () => snap(range(2, 2), { hasMore: true, total: 7 }))
+      await useConversationStore.getState().jumpTo(H, S, 'u2')
+      expect(entry()?.doc.detached).toBe(true)
+    }
+    const around = deferred<Snapshot>()
+    api.snapshot.mockImplementationOnce(() => around.promise)
+    const jump = useConversationStore.getState().jumpTo(H, S, 'u1')
+    lastSock().opts.onFrame(f(1, 'conversation.changes', mid))
+    api.snapshot.mockImplementationOnce(async () => snap([...range(1, 6), turn(7, [user('mid', 0)])], { hasMore: true, total: 8, cursor: 'e:2' }))
+    around.resolve(toTheEnd())
+    expect(await jump).toBe('ok')
+    expect(entry()?.doc.turns.flatMap((t) => t.items.map((i) => i.id))).toContain('mid')
+    expect(entry()?.doc.detached).toBe(false)
+    expect(lastSock().opts.cursor).toBe('e:2')
+  })
+
+  // the around read reaches the newest turn; the read of the newest window that follows is held by the test
+  const rereading = async () => {
+    await live({ total: 7 })
+    const newest = deferred<Snapshot>()
+    api.snapshot.mockImplementationOnce(async () => toTheEnd()).mockImplementationOnce(() => newest.promise)
+    const jump = useConversationStore.getState().jumpTo(H, S, 'u1')
+    await flush()
+    expect(api.snapshot).toHaveBeenCalledTimes(3)
+    return { jump, newest }
+  }
+
+  it('a later navigation during the re-read supersedes the jump', async () => {
+    const { jump, newest } = await rereading()
+    useConversationStore.getState().cancelJump(H, S)
+    newest.resolve(snap(range(1, 7), { hasMore: true, total: 8 }))
+    expect(await jump).toBe('superseded')
+  })
+
+  it('a re-read that fails does not answer ok and leaves nothing half done', async () => {
+    const { jump, newest } = await rereading()
+    newest.reject(new ConversationApiError(503, 'busy'))
+    expect(await jump).toBe('not_ready')
+    expect(entry()?.paging).toBe(false)
+    // nothing is left in flight: a page goes out, and a later jump does not wait
+    api.snapshot.mockImplementationOnce(async () => snap(range(4, 4), { hasMore: true, total: 7 }))
+    await useConversationStore.getState().loadBefore(H, S)
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([4, 5, 6])
+    expect(await useConversationStore.getState().jumpTo(H, S, 'u1')).toBe('not_ready')
+  })
+
+  it('a target the newest window has left behind is read around once more', async () => {
+    const { jump, newest } = await rereading()
+    api.snapshot.mockImplementationOnce(async () => snap(range(1, 3), { hasMore: true, total: 30 }))
+    newest.resolve(snap(range(10, 29), { hasMore: true, total: 30 }))
+    expect(await jump).toBe('ok')
+    expect(api.snapshot.mock.calls[3][2]).toMatchObject({ around: 'u1' })
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([1, 2, 3])
+  })
+
+  it('a second around read that reaches the newest turn too is given up, not read again and again', async () => {
+    const { jump, newest } = await rereading()
+    // bounded, so that a missing limit fails here instead of looping
+    api.snapshot.mockImplementationOnce(async () => toTheEnd())
+      .mockImplementationOnce(async () => snap(range(10, 29), { total: 30 }))
+      .mockImplementationOnce(async () => snap(range(1, 3), { total: 30 }))
+    newest.resolve(snap(range(10, 29), { hasMore: true, total: 30 }))
+    expect(await jump).toBe('superseded')
+    expect(api.snapshot).toHaveBeenCalledTimes(4)
+    expect(entry()?.doc.turns[0].index).toBe(10)
+  })
+
   it('nothing is done for a conversation nobody holds', async () => {
     await useConversationStore.getState().loadBefore(H, S)
     await useConversationStore.getState().returnToLive(H, S)
