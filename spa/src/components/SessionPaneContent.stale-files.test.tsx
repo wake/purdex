@@ -300,7 +300,8 @@ describe('tmux restarts and the session made again under the same name gets the 
     await restartTmux('at once')
     expect(roots('old-root')).toBe(0)
     expect(readPanel(PANE)).toBeUndefined()
-    act(() => openPanel(PANE, conversationBinding(H, 's1'), { kind: 'files', hostId: H, sessionCode: OLD, tmuxInstance: 'j' }))
+    fireEvent.click(screen.getByTestId('files-button')) // the real button: it opens the tree of the generation the pane has now
+    expect(readPanel(PANE)?.content).toMatchObject({ kind: 'files', tmuxInstance: 'j' })
     await act(async () => {})
     expect([roots('old-root'), roots('new-root')]).toEqual([0, 1])
   })
