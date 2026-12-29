@@ -98,7 +98,8 @@ export function PromptsTab({ paneKey, binding, hostId, sessionId, narrow }: Side
     const result = await useConversationStore.getState().jumpTo(hostId, sessionId, p.id)
     if (result === 'ok') {
       requestJump(findKey(paneKey, sessionId), { unitId: userUnitId(p.id), turnIndex: p.turn_index })
-      if (narrow) collapseSidebar(paneKey, binding)
+      // Only while this tab is still the open one: the reader may have opened another while the jump was out.
+      if (narrow && readSidebar(paneKey, binding).tab === 'prompts') collapseSidebar(paneKey, binding)
     } else if (result === 'item_not_found' || result === 'item_not_shown') setGone(p.id)
   }
 

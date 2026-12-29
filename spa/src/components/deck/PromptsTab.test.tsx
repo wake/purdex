@@ -185,6 +185,17 @@ describe('PromptsTab', () => {
     expect(readSidebar(P, B).tab).toBeNull()
   })
 
+  it('a narrow pane is not collapsed when another tab was opened while the jump was out', async () => {
+    let done!: (r: string) => void
+    jumpTo.mockReturnValue(new Promise((r) => { done = r }))
+    await mount(600)
+    await click('old words')
+    act(() => openSidebarTab(P, B, 'search'))
+    await act(async () => { done('ok') })
+    expect(readSidebar(P, B).tab).toBe('search')
+    expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('u1'), turnIndex: 1 })
+  })
+
   it('the list scroll is remembered and restored', async () => {
     await mount()
     const box = screen.getByTestId('session-sidebar-scroll')
