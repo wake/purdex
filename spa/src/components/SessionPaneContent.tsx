@@ -33,7 +33,7 @@ import { QuickReplies } from './deck/QuickReplies'
 import { SessionInput } from './deck/SessionInput'
 import { SessionStatusRow } from './deck/SessionStatusRow'
 import { SessionPanelSplit } from './deck/SessionPanelSplit'
-import { conversationBinding, useCloseStaleFilesPanel, usePanel } from '../lib/conversations/panel-memory'
+import { conversationBinding, StaleFilesPanel, useCloseStaleFilesPanel, usePanel } from '../lib/conversations/panel-memory'
 import type { DeckFooterContext } from './deck/footer-context'
 import { retireStaleSessions } from '../lib/conversations/pane-release'
 import { findPane } from '../lib/pane-tree'
@@ -197,6 +197,7 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
   // `inert` (no focus, no clicks, not read out). `visible` goes false with it, so the view stops asking to be refit or
   // focused; coming back flips it to true and the terminal refits and takes focus as on any activation.
   return (
+    <StaleFilesPanel.Provider value={stalePanel}>
     <div ref={rootRef} className="relative h-full w-full">
       <div
         data-testid="session-terminal-layer"
@@ -210,7 +211,7 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
           turns={readyDoc?.turns ?? []}
           active={isActive && isFocusTarget && showTerminal}
           visible={isActive && showTerminal}
-          shown={showTerminal && !stalePanel}
+          shown={showTerminal}
           status={readyDoc?.header?.status ?? 'unknown'}
           capabilities={readyDoc?.capabilities ?? undefined}
         >
@@ -271,5 +272,6 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
         />
       )}
     </div>
+    </StaleFilesPanel.Provider>
   )
 }

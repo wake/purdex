@@ -4,7 +4,7 @@ import { Eye, EyeSlash, FilePlus, FolderPlus, MagnifyingGlass } from '@phosphor-
 import { treeList, treeCreate, treeRename, treeDelete, TreeUnsupportedError } from '../../lib/fs-tree-api'
 import { sortEntries } from '../../lib/file-tree-sort'
 import {
-  treeBinding, forgetTreeMemory, getTreeMemory, treeMemoryBelongs, expandLevel, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, renamePathUnder, removePathUnder, registerTreeReloader, type TreeLevel, type TreeMemory,
+  treeBinding, sameTree, settleTreeMemory, getTreeMemory, treeMemoryBelongs, expandLevel, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, renamePathUnder, removePathUnder, registerTreeReloader, type TreeLevel, type TreeMemory,
 } from '../../lib/file-tree-memory'
 import { openFileAsBufferDirect } from '../../lib/register-modules/file-open-bootstrap'
 import { bufferKey } from '../../lib/editor-buffer-key'
@@ -55,10 +55,12 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
   const scrollRef = useRef<HTMLDivElement>(null)
 
   const load = useCallback(async (path: string) => {
+    // a listing queued by the tree of another session, or of an older generation, must not touch this one's memory
+    const now = getTreeMemory(treeId)?.binding
+    if (now && !sameTree(binding, now)) return
     const hidden = useFileTreePrefsStore.getState().showHidden
     const req = ++loadSeq
-    // a listing repeated from before the generation was known does not take a known one away
-    updateTreeMemory(treeId, (m) => { if (tmuxInstance || !m.binding) m.binding = binding; m.loads.set(path, req) }, false)
+    updateTreeMemory(treeId, (m) => { if (!m.binding) m.binding = binding; m.loads.set(path, req) }, false)
     let level: TreeLevel
     let rootAbs: string | undefined
     try {
@@ -76,18 +78,13 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
       m.listedHidden = hidden
       if (rootAbs) m.rootAbs = rootAbs
     })
-  }, [hostId, sessionCode, tmuxInstance, treeId, binding])
+  }, [hostId, sessionCode, treeId, binding])
 
   // Mount: list the root unless it is remembered. Levels listed with the other hidden-files setting (switched here, or in
   // another tree while this one was unmounted) are all listed again.
   useEffect(() => {
-    let m = getTreeMemory(treeId)
-    if (m && !treeMemoryBelongs(m, hostId, sessionCode, tmuxInstance)) {
-      forgetTreeMemory(treeId)
-      m = undefined
-    }
-    // made before the generation was known: it takes this one, or it would match every later one too
-    if (m && m.binding !== binding) updateTreeMemory(treeId, (mm) => { mm.binding = binding }, false)
+    settleTreeMemory(treeId, binding)
+    const m = getTreeMemory(treeId)
     if (m && m.children.size > 0 && m.listedHidden !== showHidden) {
       const open = ['', ...m.expanded]
       updateTreeMemory(treeId, (mm) => mm.children.clear())
@@ -96,7 +93,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
       // the root unless remembered, and open levels forgotten while unmounted (changed on disk meanwhile)
       for (const p of ['', ...(m?.expanded ?? [])]) if (!m?.children.has(p)) void load(p)
     }
-  }, [treeId, hostId, sessionCode, tmuxInstance, binding, showHidden, load])
+  }, [treeId, binding, showHidden, load])
 
   // A folder the daemon reports changed is listed again; while one listing runs, more events add at most one more.
   useEffect(() => {

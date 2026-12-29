@@ -234,6 +234,24 @@ describe('FileTreePane watch reload', () => {
     expect(names()).toEqual([])
   })
 
+  it('a listing queued by the tree of an older generation is not made once the new tree is there', async () => {
+    const { notifyTreeDirsChanged, treeBinding } = await import('../../lib/file-tree-memory')
+    const view = render(<FileTreePane {...base} />)
+    await waitFor(() => expect(names()).toContain('src'))
+    let release!: () => void
+    treeList.mockImplementationOnce(() => new Promise((res) => { release = () => res(listing([e('old')])) }))
+    notifyTreeDirsChanged('h1', ['/proj'])
+    notifyTreeDirsChanged('h1', ['/proj'])
+    treeList.mockResolvedValue(listing([e('new')]))
+    view.rerender(<FileTreePane {...base} tmuxInstance="j" />)
+    await waitFor(() => expect(names()).toEqual(['new']))
+    const n = treeList.mock.calls.length
+    await act(async () => { release() })
+    expect(treeList.mock.calls.length).toBe(n)
+    expect(names()).toEqual(['new'])
+    expect(getTreeMemory('t1')?.binding).toBe(treeBinding('h1', 's1', 'j'))
+  })
+
   it('an event for a folder that is not expanded lists nothing', async () => {
     const { notifyTreeDirsChanged } = await import('../../lib/file-tree-memory')
     render(<FileTreePane {...base} />)

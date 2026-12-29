@@ -8,7 +8,7 @@ import { SessionPaneContent } from './SessionPaneContent'
 import { registerModule, clearModuleRegistry } from '../lib/module-registry'
 import { clearAllDrafts } from '../lib/conversations/draft-memory'
 import { clearAllSendQueues } from '../lib/conversations/send-queue'
-import { clearAllPanels, conversationBinding, openPanel, readPanel } from '../lib/conversations/panel-memory'
+import { clearAllPanels, closePanel, conversationBinding, openPanel, readPanel } from '../lib/conversations/panel-memory'
 import { forgetTreeMemory, updateTreeMemory } from '../lib/file-tree-memory'
 import { emptyDoc } from '../lib/conversations/model'
 import { useHostStore } from '../stores/useHostStore'
@@ -24,7 +24,7 @@ import type { Session } from '../lib/host-api'
 import type { PaneConversation } from '../hooks/useConversationOfPane'
 
 const conv = vi.hoisted(() => ({ value: { state: 'off' } as unknown }))
-const seen = vi.hoisted(() => ({ mounted: [] as string[], asked: [] as string[], wrote: [] as string[] }))
+const seen = vi.hoisted(() => ({ mounted: [] as string[], asked: [] as string[], wrote: [] as string[], drawn: [] as string[] }))
 /** What the daemon lists: the session's directory now. */
 const disk = vi.hoisted(() => ({ root: '/r' }))
 /** Every render of the terminal view: for which session, and whether its layer was the one on show. */
@@ -41,6 +41,7 @@ vi.mock('./TerminalView', () => ({
 vi.mock('./file-tree/FileTreePane', async (orig) => {
   const real = await orig<typeof import('./file-tree/FileTreePane')>()
   return { ...real, FileTreePane: (p: React.ComponentProps<typeof real.FileTreePane>) => {
+    seen.drawn.push(p.tmuxInstance) // every render, also one that an effect takes back
     useEffect(() => { seen.mounted.push(p.sessionCode) }, [p.sessionCode])
     return <real.FileTreePane {...p} />
   } }
@@ -108,6 +109,7 @@ beforeEach(() => {
   seen.mounted.length = 0
   seen.asked.length = 0
   seen.wrote.length = 0
+  seen.drawn.length = 0
   disk.root = '/r'
 })
 
@@ -190,6 +192,7 @@ async function restartTmux(how: 'at once' | 'apart') {
   disk.root = '/new-root'
   seen.mounted.length = 0
   seen.asked.length = 0
+  seen.drawn.length = 0
   if (how === 'apart') {
     await listArrives('j', 'someone-else')
     expect(liveContent()).toMatchObject({ terminated: 'tmux-restarted', sessionCode: OLD, tmuxInstance: 'i' })
@@ -234,6 +237,7 @@ describe('tmux restarts and the session made again under the same name gets the 
       expect(viewOnShow()).toBe(v)
       expect(roots('old-root')).toBe(0)
       expect({ mounted: seen.mounted, asked: seen.asked, panel: readPanel(PANE) }).toEqual(NOTHING)
+      expect(seen.drawn).toEqual([]) // not even in the render before the panel is closed
 
       act(() => openPanel(PANE, conversationBinding(H, id), { kind: 'files', hostId: H, sessionCode: OLD, tmuxInstance: 'j' }))
       await act(async () => {})
@@ -275,13 +279,31 @@ describe('tmux restarts and the session made again under the same name gets the 
     if (restarted) await restartTmux('at once')
     seen.mounted.length = 0
     seen.asked.length = 0
+    seen.drawn.length = 0
     await act(async () => { r.rerender(<LiveTab />) })
     expect(viewOnShow()).toBe('deck')
     expect(roots('old-root')).toBe(restarted ? 0 : 1)
     expect({ mounted: seen.mounted, asked: seen.asked }).toEqual({ mounted: restarted ? [] : [OLD], asked: [] })
+    expect([...new Set(seen.drawn)]).toEqual(restarted ? [] : ['i'])
   })
 
-  it('opened before the pane knew its generation: the first one known is taken over, and the next one closes it', async () => {
+  it.each(['closed', 'under the changes view'] as const)('opened before the generation was known, then %s when it became known: after a restart the button opens the new tree, without the old draft', async (how) => {
+    await unknownTreeOpen()
+    act(() => { updateTreeMemory(PANE, (m) => { m.renaming = { path: 'a.ts', name: 'b.ts' } }) })
+    act(() => { if (how === 'closed') closePanel(PANE); else openPanel(PANE, conversationBinding(H, 's1'), { kind: 'changes' }, { keepBack: true }) })
+    expect(roots('old-root')).toBe(0)
+    await listArrives('i')
+    await restartTmux('at once')
+    act(serveFiles)
+    fireEvent.click(screen.getByTestId('files-button'))
+    await act(async () => {})
+    expect([roots('old-root'), roots('new-root')]).toEqual([0, 1])
+    expect(screen.queryByDisplayValue('b.ts')).toBeNull()
+    expect(seen.asked).toEqual([OLD])
+  })
+
+  /** The deck with a tree opened while the pane did not know its generation yet. */
+  async function unknownTreeOpen() {
     disk.root = '/old-root'
     useTabStore.setState({ tabs: { [TAB]: { ...first, id: TAB, layout: { type: 'leaf', pane: { id: PANE, content: { ...pane.content, tmuxInstance: '' } } } } as unknown as Tab } })
     setView('deck')
@@ -290,6 +312,10 @@ describe('tmux restarts and the session made again under the same name gets the 
     await act(async () => {})
     expect(liveContent().tmuxInstance).toBe('')
     expect(roots('old-root')).toBe(1)
+  }
+
+  it('opened before the pane knew its generation: the first one known is taken over, and the next one closes it', async () => {
+    await unknownTreeOpen()
     expect(seen.asked).toEqual([OLD])
 
     await listArrives('i')
