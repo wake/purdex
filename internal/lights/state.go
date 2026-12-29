@@ -105,7 +105,7 @@ var askTools = map[string]bool{"AskUserQuestion": true, "ExitPlanMode": true}
 var activeAgent = map[string]bool{"pending": true, "running": true, "waiting": true}
 
 // Apply applies one event received at now. It reports whether Status(),
-// DotList(), Background or SID changed; LastEvent always moves and is not
+// Interrupted(), DotList(), Background or SID changed; LastEvent always moves and is not
 // a change. StatusEventAt moves only with the events apply says touch the
 // light, and with a heartbeat that changed Status(); it takes the event's at,
 // or now when at is missing, later than now, or not believed (more than
@@ -118,7 +118,7 @@ var activeAgent = map[string]bool{"pending": true, "running": true, "waiting": t
 // Data that does not decode leaves everything but SID, LastEvent and Ended as it
 // was.
 func (s *StreamState) Apply(ev modevents.Event, now time.Time) (changed bool) {
-	status, bg, sid := s.Status(), s.Background, s.SID
+	status, bg, sid, interrupted := s.Status(), s.Background, s.SID, s.interrupted
 	dots := maps.Clone(s.Dots)
 
 	s.SID = ev.SID
@@ -170,7 +170,7 @@ func (s *StreamState) Apply(ev modevents.Event, now time.Time) (changed bool) {
 		}
 	}
 
-	return status != s.Status() || bg != s.Background || sid != s.SID || !maps.Equal(dots, s.Dots)
+	return status != s.Status() || interrupted != s.interrupted || bg != s.Background || sid != s.SID || !maps.Equal(dots, s.Dots)
 }
 
 // atSkewWindow is how far an event's at may be from the time the daemon received

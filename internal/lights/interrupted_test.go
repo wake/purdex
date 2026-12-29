@@ -104,3 +104,21 @@ func TestInterrupted_ASubagentNeverSetsIt(t *testing.T) {
 	sub := [2]string{modevents.TypeTurnComplete, `{"turn_id":"s1","aborted":true,"agent_id":"ag-1"}`}
 	wantInterrupted(t, turns(sub), false)
 }
+
+// The re-emit worker runs only for a change Apply reports: a retraction leaves the light idle, so the conclusion itself
+// must count.
+func TestInterrupted_AChangeOfTheConclusionAloneIsAChange(t *testing.T) {
+	s := NewStreamState("s")
+	apply := func(seq int64, data string) bool {
+		ev := e(modevents.TypeTurnComplete, data)
+		ev.Seq, ev.At = seq, t0.UnixMilli()
+		return s.Apply(ev, t0)
+	}
+	apply(1, `{"turn_id":"t1","reason":"answer","aborted":true}`)
+	if apply(2, `{"turn_id":"t1","reason":"answer","aborted":true}`) {
+		t.Error("the same conclusion again reads as a change")
+	}
+	if !apply(3, `{"turn_id":"t1","reason":"answer","aborted":false,"retracted":true}`) {
+		t.Error("a retraction is not reported as a change: the clients would keep the interrupted light")
+	}
+}
