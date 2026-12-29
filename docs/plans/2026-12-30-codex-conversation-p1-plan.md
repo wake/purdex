@@ -2,11 +2,13 @@
 
 - 規格：`docs/specs/2026-12-30-codex-conversation-spec.md` 的 P1 節
 - 性質：只動 daemon，Claude 的行為與輸出不變
-- 大小：約 17 個程式檔、600 行以內
+- 分兩張 PR，各自做位元組比對與 R1、R2；P1a 合併後，P1b 併入 main 再開：
+  - **P1a**：Task 1、2（共用型別、`Normalizer` 介面與工廠），約 8 個程式檔、200 行
+  - **P1b**：Task 3（`conversation` 查表、其他 provider 的唯讀隔離），約 10 個程式檔
 
 ## 不能變的事
 
-- 既有測試的斷言不改。只有 `refresh` 多一個參數，`ws_test.go` 與 `ws_stages_test.go` 的四個呼叫點跟著改。
+- 既有測試的斷言不改。只為了編譯跟著改的呼叫點：`refresh` 多一個參數（`ws_test.go`、`ws_stages_test.go` 共四處）；`Stats` 不在介面裡，`entry_test.go`、`fingerprint_test.go` 各一處先轉回 `*ccnorm.Normalizer`。
 - 檢查順序不變：provider → session id → 查詢參數 → 快取 → 找檔。被拒絕的請求不碰快取也不找檔。
 - 測試會在建立模組後換掉 `m.cache`、改 `m.resolver` 的欄位，所以 Claude 那一筆在每次查表時才讀這兩個欄位，不在建構時存下來。
 
@@ -22,9 +24,11 @@
 - WebSocket：第一個快照 frame、補上一列之後的增量 frame
 - `live` 為真與假各一次
 
-把 epoch 換成固定字串，寫到 scratchpad 的 `before/`。Task 3 之後在新的程式上再跑一次寫到 `after/`，`diff -r` 必須沒有差異，結果寫進 PR 說明。
+把 epoch 換成固定字串，寫到 scratchpad 的 `before/`。P1a 與 P1b 完成後各在新的程式上再跑一次寫到 `after/`，`diff -r` 必須沒有差異，結論寫進各自的 PR 說明。
 
 不提交的理由：逐位元組的快照會讓之後每次合理的模型改動都要重產，而既有的黃金檔與 HTTP 測試已經長期守著內容。
+
+# P1a
 
 ## Task 1：`convmodel` 收下共用型別
 
@@ -46,6 +50,8 @@
 - `entry.go`：定義 `Normalizer` 介面；`norm` 欄位改成介面；`Entry` 存工廠，`newEpoch` 用它建立。`NewEntry(sessionID)` 保留並固定用 `ccnorm`；新增未匯出的 `newEntry(sessionID, newNorm)`。
 - `cache.go`：`CacheOptions.New func(sessionID string) Normalizer`，零值是 `ccnorm`；`Acquire` 用 `newEntry`。
 - `var _ Normalizer = (*ccnorm.Normalizer)(nil)`。
+
+# P1b
 
 ## Task 3：`conversation` 查表
 
@@ -73,6 +79,8 @@
 - `module.go`：`Start` 為每個快取各跑一個清理迴圈，全部結束才算停止。迴圈都在現有那一個 goroutine 之內等待，`generation` 與 `running` 的語意不變。
 - `submit.go` 的 `capsForEntry` 改收 provider；`sendTarget` 的 `claude` 判斷與 `subagent.go` 都不改。
 
+# 驗證與提交
+
 ## 驗證
 
 | 階段 | 指令 |
@@ -81,7 +89,14 @@
 | PR 前，已併入最新 main | `go-pkg`：`convmodel/...`、`convfeed`、`conversation`、`dialogue`、`nex`、`git`；`go-race`：`convfeed`、`conversation`；`lint`；`arch-guard` |
 | 位元組比對 | Task 0 的 `before/` 與 `after/` |
 
-mutation，一次一條，前後 `git status --short` 為空：
+mutation，一次一條，前後 `git status --short` 為空。P1a：
+
+- 快取建立 `Entry` 時忽略 `New` → Task 2 的測試要紅。
+- `newEpoch` 沿用舊的正規化器 → Task 2 的測試 2、3 要紅。
+- `ErrGap` 不重讀 → Task 2 的測試 3 要紅。
+- `bump` 不記錄 item 的改動 → Task 2 的測試 4 要紅。
+
+P1b：
 
 - 兩家共用同一個快取 → 測試 1 或 2 要紅。
 - WebSocket 的能力表改回 `m.capabilitiesFor` → 測試 3 要紅。
