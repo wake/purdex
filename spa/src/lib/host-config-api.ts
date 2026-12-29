@@ -107,12 +107,14 @@ export async function putHostConfig<C extends HostConfigCollection>(
   collection: C,
   items: HostConfigCollectionItems[C],
   baseRevision: number,
+  signal?: AbortSignal,
 ): Promise<unknown> {
   assertKnownHost(hostId)
   const res = await hostFetch(hostId, `/api/hostconfig/${collection}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ items: wireItems(collection, items), baseRevision }),
+    signal,
   })
   if (res.status === 409) {
     throw new HostConfigConflictError((await res.json()) as Versioned<unknown>)
