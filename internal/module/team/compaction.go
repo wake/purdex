@@ -34,14 +34,13 @@ func (m *Module) compactionDefaults() hostconfig.CompactionDefaults {
 	return hostconfig.DefaultCompaction
 }
 
-// compactionView is a session's override and the settings that apply: override ?? host default of its role. A
-// member while member_auto is on means relay owns compaction (managed false); the values are filled anyway.
+// compactionView is a session's override and the settings that apply: override ?? host default of its role.
 func (m *Module) compactionView(sessionID string) (team.CompactionView, error) {
 	return m.compactionViewWith(sessionID, false)
 }
 
 // compactionViewWith reads each deciding setting once. strict (the mod's read) returns the error of an unreadable host
-// row or member_auto switch instead of falling back to the defaults / "off" (spec §3: no policy is better than a guess).
+// row instead of falling back to the defaults (spec §3: no policy is better than a guess).
 func (m *Module) compactionViewWith(sessionID string, strict bool) (team.CompactionView, error) {
 	role, err := m.relayRole(sessionID)
 	if err != nil {
@@ -59,18 +58,6 @@ func (m *Module) compactionViewWith(sessionID string, strict bool) (team.Compact
 	} else {
 		d = m.compactionDefaults()
 	}
-	memberAuto := false
-	if role == roleMember {
-		if strict && m.switches != nil {
-			sw, err := m.switches.RelaySwitches()
-			if err != nil {
-				return team.CompactionView{}, err
-			}
-			memberAuto = sw.MemberAuto
-		} else {
-			memberAuto = m.memberAutoOn()
-		}
-	}
 	set := d.Team
 	if role == roleNone {
 		set = d.Solo
@@ -84,9 +71,6 @@ func (m *Module) compactionViewWith(sessionID string, strict bool) (team.Compact
 	}
 	if o.Idle != nil {
 		e.Idle = *o.Idle
-	}
-	if role == roleMember && memberAuto {
-		e.Managed, e.Reason = false, team.CompactionReasonMemberAuto
 	}
 	return team.CompactionView{Role: role, Override: o, Effective: e}, nil
 }

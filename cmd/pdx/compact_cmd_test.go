@@ -87,10 +87,6 @@ func TestCompactCmd_Output(t *testing.T) {
 			"member mlab/purdex-m1 [_m1m1m1]\n生效  手動  閒置 關\n覆寫  無\n"},
 		{"all overrides", compactView(team.CompactionOverride{Auto: bp(false), Threshold: ip(50), Idle: bp(true)}, team.CompactionEffective{Managed: true, Idle: true}),
 			"member mlab/purdex-m1 [_m1m1m1]\n生效  手動  閒置 開\n覆寫  自動 關  門檻 50  閒置 開\n"},
-		{"self relay", compactView(team.CompactionOverride{}, team.CompactionEffective{Reason: "self_relay"}),
-			"member mlab/purdex-m1 [_m1m1m1]\n生效  不介入（自我接力）\n覆寫  無\n"},
-		{"member auto", compactView(team.CompactionOverride{}, team.CompactionEffective{Reason: "member_auto"}),
-			"member mlab/purdex-m1 [_m1m1m1]\n生效  不介入（member 由 lead 的接力設定處理）\n覆寫  無\n"},
 	} {
 		code, stdout, stderr := driveTeamCmd(t, runCompactCmd, &compactStub{reply: tc.view}, "_m1m1m1")
 		if code != ExitOK || stdout != tc.want {
@@ -145,7 +141,6 @@ func TestTeamCmd_CompactColumn(t *testing.T) {
 	view := team.TeamView{Team: team.Team{ID: fakeTeamID}, Members: []team.Member{
 		mk(&team.CompactionEffective{Managed: true, Auto: true, Threshold: 70}),
 		mk(&team.CompactionEffective{Managed: true}),
-		mk(&team.CompactionEffective{Reason: "self_relay"}),
 		mk(nil),
 	}}
 	_, stdout, _ := driveTeamCmd(t, runTeamCmd, &fakeTeamCmdDaemon{view: answer{body: view}})
@@ -159,10 +154,10 @@ func TestTeamCmd_CompactColumn(t *testing.T) {
 		}
 	}
 	hf := strings.Fields(header)
-	if len(hf) < 11 || hf[9] != "EFFORT" || hf[10] != "COMPACT" || len(rows) != 4 {
+	if len(hf) < 11 || hf[9] != "EFFORT" || hf[10] != "COMPACT" || len(rows) != 3 {
 		t.Fatalf("header=%q rows=%d\n%s", header, len(rows), stdout)
 	}
-	for i, want := range []string{"自動 70%", "手動", "接力", "-"} {
+	for i, want := range []string{"自動 70%", "手動", "-"} {
 		// Every cell before COMPACT is one word, and TASK after it is "-": the COMPACT cell is what follows the 10th field.
 		if rest := strings.Join(strings.Fields(rows[i])[10:], " "); !strings.HasPrefix(rest, want+" -") {
 			t.Errorf("row %d COMPACT cell is not %q: %s", i, want, rows[i])

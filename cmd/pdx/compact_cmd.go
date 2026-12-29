@@ -111,12 +111,6 @@ func onOffText(b bool) string {
 }
 
 func compactEffectiveText(e team.CompactionEffective) string {
-	if !e.Managed {
-		if e.Reason == team.CompactionReasonSelfRelay {
-			return "不介入（自我接力）"
-		}
-		return "不介入（member 由 lead 的接力設定處理）"
-	}
 	if e.Auto {
 		return fmt.Sprintf("自動 %d%%  閒置 %s", e.Threshold, onOffText(e.Idle))
 	}
@@ -145,8 +139,6 @@ func compactColumn(c *team.CompactionEffective) string {
 	switch {
 	case c == nil:
 		return "-"
-	case !c.Managed:
-		return "接力"
 	case c.Auto:
 		return fmt.Sprintf("自動 %d%%", c.Threshold)
 	}

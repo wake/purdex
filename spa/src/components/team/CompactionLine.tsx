@@ -59,9 +59,6 @@ export function CompactionLine({ hostId, sessionId }: { hostId: string; sessionI
   const view = shown?.key === key ? shown.view : null
   if (view === null) return null
   const { effective: eff, override: ov } = view
-  if (!eff.managed) {
-    return <p data-testid="compaction-unmanaged" className="px-2 text-[11px] text-text-muted">{t(`compaction.unmanaged.${eff.reason ?? 'self_relay'}`)}</p>
-  }
   const discuss = !eff.auto && !eff.idle
   const dev = eff.auto && eff.threshold === DEV_THRESHOLD && eff.idle
   const hasOverride = ov.auto !== null || ov.threshold !== null || ov.idle !== null
