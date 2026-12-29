@@ -4,7 +4,7 @@
 // narrower); `narrow` is only a flag for the tab's content. State lives in `sidebar-memory`.
 // In a tab of one pane, the content and the rail are portaled into the slot beside the tab bar (`TabArea`) and the pane keeps a gap of
 // their width. React events still bubble to the pane; what relied on the DOM position is done here (spec 2026-12-30 §3).
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type UIEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { ChatText, MagnifyingGlass } from '@phosphor-icons/react'
 import { useI18nStore } from '../../stores/useI18nStore'
@@ -173,7 +173,10 @@ function useSidebarDrag(paneW: number | null) {
     drawn: draft === null ? fit : Math.min(draft, max),
     onResize: (delta: number) => {
       const g = gesture.current ?? { from: fit, to: fit }
-      const to = Math.max(MIN_WIDTH, Math.min(max, g.to + delta))
+      const base = Math.min(g.to, max)
+      const to = Math.max(MIN_WIDTH, Math.min(max, base + delta))
+      // Pushed against the limit: only the pane moved it, which is not the person's width.
+      if (gesture.current && to === base) return
       gesture.current = { from: g.from, to }
       setDraft(to)
     },
@@ -200,9 +203,20 @@ function SidebarContentArea({ tab, paneKey, binding, drag, onKeyDown, children }
   children: ReactNode
 }) {
   const scroller = useRef<HTMLDivElement>(null)
+  // Where the restore landed: a shorter list clamps it, and its own scroll event must not overwrite the remembered place.
+  const restored = useRef<number | null>(null)
   useLayoutEffect(() => {
-    if (scroller.current) scroller.current.scrollTop = readSidebar(paneKey, binding).scroll[tab] ?? 0
+    const box = scroller.current
+    if (!box) return
+    box.scrollTop = readSidebar(paneKey, binding).scroll[tab] ?? 0
+    restored.current = box.scrollTop
   }, [tab, paneKey, binding])
+  const onScroll = (e: UIEvent<HTMLElement>) => {
+    const top = e.currentTarget.scrollTop
+    if (top === restored.current) return
+    restored.current = null
+    setSidebarScroll(paneKey, tab, top)
+  }
   // Gone mid-drag: RegionResize drops its listeners without ending the gesture, so the draft goes here.
   const cancel = useRef(drag.cancel)
   useEffect(() => () => cancel.current(), [])
@@ -210,7 +224,7 @@ function SidebarContentArea({ tab, paneKey, binding, drag, onKeyDown, children }
     <aside data-testid="session-sidebar-content" onKeyDown={onKeyDown} style={{ width: drag.drawn }} className="flex shrink-0 bg-surface-primary">
       <RegionResize resizeEdge="left" onResize={drag.onResize} onResizeEnd={drag.onResizeEnd} />
       <div className="flex min-w-0 flex-1 flex-col">
-        <div ref={scroller} data-testid="session-sidebar-scroll" key={tab} onScroll={(e) => setSidebarScroll(paneKey, tab, e.currentTarget.scrollTop)} className="min-h-0 flex-1 overflow-y-auto">
+        <div ref={scroller} data-testid="session-sidebar-scroll" key={tab} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto">
           {children}
         </div>
       </div>

@@ -217,6 +217,28 @@ describe('SessionSidebar width', () => {
     expect([drawn(), stored()]).toEqual(['412px', 550])
   })
 
+  it('the pane shrinks mid-drag and the pointer goes on outwards: nothing drawn moved, so nothing is written', () => {
+    useLayoutStore.setState({ sessionSidebarWidth: 600 })
+    const { rerender } = open(800)
+    down()
+    rerender(mount(668))
+    expect(drawn()).toBe('280px')
+    moveBy(1); up()
+    expect(stored()).toBe(600)
+    // inwards does move it, from what is drawn
+    down(); moveBy(-30); up()
+    expect(stored()).toBe(250)
+  })
+
+  it('an outward move already at the limit, then a shrink, then outwards again: still nothing is written', () => {
+    useLayoutStore.setState({ sessionSidebarWidth: 600 })
+    const { rerender } = open(800)
+    down(); moveBy(5)
+    rerender(mount(668))
+    moveBy(6); up()
+    expect(stored()).toBe(600)
+  })
+
   it('narrow is judged with the drawn width', () => {
     useLayoutStore.setState({ sessionSidebarWidth: 120 })
     open(508)
@@ -314,6 +336,25 @@ describe('SessionSidebar in the slot', () => {
     rerender(inSlot(false))
     rerender(inSlot(true))
     expect(screen.getByTestId('session-sidebar-scroll').scrollTop).toBe(90)
+  })
+
+  it('put back into a list that is shorter now: the browser clamps it, and the remembered place is not lost', () => {
+    openSidebarTab(P, B1, 'prompts')
+    setSidebarScroll(P, 'prompts', 90)
+    let top = 0
+    const spy = vi.spyOn(Element.prototype, 'scrollTop', 'set').mockImplementation((v: number) => { top = Math.min(v, 40) })
+    const get = vi.spyOn(Element.prototype, 'scrollTop', 'get').mockImplementation(() => top)
+    render(inSlot())
+    const box = screen.getByTestId('session-sidebar-scroll')
+    fireEvent.scroll(box) // the event of the clamped restore itself
+    expect(readSidebar(P, B1).scroll.prompts).toBe(90)
+    top = 30 // the reader
+    fireEvent.scroll(box)
+    expect(readSidebar(P, B1).scroll.prompts).toBe(30)
+    top = 40 // back to where the restore stood, by the reader
+    fireEvent.scroll(box)
+    expect(readSidebar(P, B1).scroll.prompts).toBe(40)
+    spy.mockRestore(); get.mockRestore()
   })
 
   it('leaving the front it lets go of the focus and the selection in the slot, and of nothing outside', () => {
