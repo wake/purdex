@@ -64,6 +64,7 @@ type Resolver struct {
 
 	// afterCheck runs between a candidate's containment check and its open (tests swap a directory there).
 	afterCheck func()
+	maxEntries int // directory entries a search for earlier files reads; zero: defaultMaxEntries (tests lower it)
 	// onDir runs before each directory the lookup opens (tests cancel the request mid-scan).
 	onDir func()
 }
@@ -181,73 +182,34 @@ func (r *Resolver) openCandidate(root, path, sessionID string) (*os.File, string
 	return f, resolved
 }
 
-// lookup searches <slug>/<session_id>.jsonl across the root's slug directories (depth 1 only), bounded by directory
-// count, time and the context; unreadable directories are skipped. Only directories count toward the bound (files and
-// sockets in the root cost nothing). It also returns how many directories it opened (tests check the bound; the
-// directory order is the file system's).
-func (r *Resolver) lookup(ctx context.Context, root, sessionID string) (*os.File, string, int) {
-	maxDirs, limit := r.MaxLookupDirs, r.LookupTime
-	if maxDirs <= 0 {
-		maxDirs = DefaultLookupDirs
-	}
-	if limit <= 0 {
-		limit = DefaultLookupTime
-	}
-	ctx, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
-	d, err := os.Open(root)
-	if err != nil {
-		return nil, "", 0
-	}
-	defer d.Close()
-	visited := 0
-	for {
-		entries, err := d.ReadDir(256)
-		for _, de := range entries {
-			if !de.IsDir() {
-				continue
-			}
-			if ctx.Err() != nil || visited >= maxDirs {
-				return nil, "", visited
-			}
-			visited++
-			if r.onDir != nil {
-				r.onDir()
-			}
-			if ctx.Err() != nil { // cancelled between the check above and the open
-				return nil, "", visited
-			}
-			p := filepath.Join(root, de.Name(), sessionID+".jsonl")
-			f, oerr := transcriptpath.Open(root, p)
-			if oerr == nil {
-				return f, p, visited
-			}
+// lookup searches <slug>/<session_id>.jsonl across the root's slug directories (scanDirs) and returns the one modified
+// last, as the conversation list does: a session that moved can leave an older file of the same name behind (#4329).
+// Stopped at a bound, it returns the newest found so far. It also returns how many directories it visited (tests check
+// the bound; the directory order is the file system's).
+func (r *Resolver) lookup(ctx context.Context, root, sessionID string) (best *os.File, path string, visited int) {
+	var newest time.Time
+	visited, _ = r.scanDirs(ctx, root, func(_ context.Context, slug string) error {
+		p := filepath.Join(root, slug, sessionID+".jsonl")
+		f, err := transcriptpath.Open(root, p)
+		if err != nil {
+			return nil
 		}
-		if err != nil { // io.EOF, or an unreadable directory: nothing more to visit
-			return nil, "", visited
+		fi, err := f.Stat()
+		if err != nil || best != nil && !fi.ModTime().After(newest) {
+			f.Close()
+			return nil
 		}
+		if best != nil {
+			best.Close()
+		}
+		best, path, newest = f, p, fi.ModTime()
+		return nil
+	})
+	if best != nil && ctx.Err() != nil { // the request ended mid-scan: half an answer may name the older file
+		best.Close()
+		return nil, "", visited
 	}
-}
-
-// OpenSubagent opens `<session_id>/subagents/agent-<agent_id>.jsonl` next to the session's transcript, by the same
-// descriptor-relative walk. agentID must already have passed ccnorm.ValidAgentID. Any failure to find or safely open
-// the file is ErrNotFound (never a path).
-func (r *Resolver) OpenSubagent(ctx context.Context, sessionID, agentID string) (*os.File, error) {
-	src, err := r.Resolve(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	src.Closer.Close() // only the path is wanted; the file is opened below by the same walk
-	root, err := transcriptpath.Root(r.Home)
-	if err != nil {
-		return nil, ErrNotFound
-	}
-	p := filepath.Join(filepath.Dir(src.Path), sessionID, "subagents", "agent-"+agentID+".jsonl")
-	f, err := transcriptpath.Open(root, p)
-	if err != nil {
-		return nil, ErrNotFound
-	}
-	return f, nil
+	return best, path, visited
 }
 
 // osFile adapts an *os.File to File.

@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react'
 import { PushSwitch } from './PushSwitch'
 import { usePoolStore } from '../../../lib/pool/store'
-import { clearPushQueue } from '../../../lib/pool/push-switch'
+import { clearPushQueue, PUSH_TIMEOUT_MS } from '../../../lib/pool/push-switch'
 import { parseFacts, parseHostsAnswer } from '../../../lib/pool/parse'
 import type { PoolHost } from '../../../lib/pool/types'
 import type { MonitorHost } from '../../../lib/pool/use-monitor-hosts'
@@ -21,7 +21,7 @@ const putHostConfig = vi.fn()
 vi.mock('../../../lib/host-config-api', async (orig) => ({
   ...(await orig<typeof import('../../../lib/host-config-api')>()),
   fetchHostConfig: (...a: unknown[]) => fetchHostConfig(...a),
-  putHostConfig: (...a: unknown[]) => putHostConfig(...a),
+  putHostConfig: (...a: unknown[]) => putHostConfig(...a.slice(0, 4)), // without the signal
 }))
 
 const facts = parseFacts(darwinJson)!
@@ -55,6 +55,24 @@ beforeEach(() => {
   } } as never)
 })
 afterEach(() => { cleanup(); clearPushQueue() })
+
+describe('a host that stops answering (#4344)', () => {
+  it('the press ends: the switch can be used again and the line says which host failed', async () => {
+    await mount()
+    vi.useFakeTimers()
+    try {
+      const answer = fetchHostConfig.getMockImplementation()!
+      fetchHostConfig.mockImplementation((id: string) => (id === 'cfg-a' ? new Promise(() => {}) : answer(id)))
+      await press()
+      expect(screen.getByTestId('push-toggle').closest('[inert]')).not.toBeNull()
+      // One limit for the write, one for reading the switch again.
+      await act(async () => { await vi.advanceTimersByTimeAsync(2 * PUSH_TIMEOUT_MS) })
+      expect(screen.getByTestId('push-toggle').closest('[inert]')).toBeNull()
+      expect(screen.getByTestId('push-error-cfg-a')).toBeInTheDocument()
+      expect(server['cfg-b'].push).toBe(true)
+    } finally { vi.useRealTimers() }
+  })
+})
 
 describe('the four states', () => {
   it('on', async () => {
