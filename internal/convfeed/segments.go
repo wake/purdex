@@ -70,12 +70,12 @@ func firstStamp(f File) int64 {
 	}
 }
 
-// errLookupBound: a search stopped at its directory, entry or time bound.
-var errLookupBound = errors.New("convfeed: the search stopped at its bound")
+// ErrLookupBound: a search stopped at its directory, entry or time bound.
+var ErrLookupBound = errors.New("convfeed: the search stopped at its bound")
 
 // scanDirs calls visit with the name of each slug directory of root (depth 1, no symlinks), bounded by directory count,
 // time and the context. Only directories count (files and sockets in the root cost nothing). It returns how many it
-// visited, and nil, the caller's context error, errLookupBound or visit's error.
+// visited, and nil, the caller's context error, ErrLookupBound or visit's error.
 func (r *Resolver) scanDirs(ctx context.Context, root string, visit func(ctx context.Context, slug string) error) (visited int, err error) {
 	maxDirs, limit := r.MaxLookupDirs, r.LookupTime
 	if maxDirs <= 0 {
@@ -90,7 +90,7 @@ func (r *Resolver) scanDirs(ctx context.Context, root string, visit func(ctx con
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return errLookupBound
+		return ErrLookupBound
 	}
 	d, err := os.Open(root)
 	if err != nil {
@@ -145,7 +145,7 @@ func (r *Resolver) openStems(ctx context.Context, root, base, rest string, take 
 		for {
 			names, rerr := d.Readdirnames(256)
 			if left -= len(names); left < 0 {
-				return errLookupBound
+				return ErrLookupBound
 			}
 			for _, name := range names {
 				if !hasStem(name, base) {
@@ -207,8 +207,8 @@ func (ps parts) close() {
 
 // Earlier finds the transcript files that hold the conversation before cur, oldest first: files of the same session
 // whose first row is older than cur's. The caller closes them. A file that started later (the session was resumed from
-// its old directory, and both files went on) is not part of the story. A search that stops at a bound finds nothing; only
-// the end of the caller's context is an error.
+// its old directory, and both files went on) is not part of the story. A search that stops at a bound is
+// ErrLookupBound and gives nothing, never half a history.
 func (r *Resolver) Earlier(ctx context.Context, sessionID string, cur Source) ([]Segment, error) {
 	root, err := transcriptpath.Root(r.Home)
 	if err != nil {
@@ -229,8 +229,8 @@ func (r *Resolver) Earlier(ctx context.Context, sessionID string, cur Source) ([
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		log.Printf("[convfeed] the search for earlier transcript files stopped before its end: none are used")
-		return nil, nil
+		log.Printf("[convfeed] the search for earlier transcript files stopped before its end")
+		return nil, ErrLookupBound
 	}
 	segs := make([]Segment, len(ps))
 	for i, p := range ps {
