@@ -161,6 +161,13 @@ func TestScan(t *testing.T) {
 			t.Errorf("without %s: error %v, want one naming %q", c.removed, err, c.want)
 		}
 	}
+	root = fakeRepo(t, map[string]int{"spa/src/locked.ts": 1})
+	if err := os.Chmod(filepath.Join(root, "spa/src/locked.ts"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scan(root); err == nil || !strings.Contains(err.Error(), "locked.ts") {
+		t.Errorf("unreadable file: %v", err)
+	}
 	root = fakeRepo(t, nil)
 	remove(t, root, "cmd/x/main.go")
 	remove(t, root, "internal/x/x.go")

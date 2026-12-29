@@ -1,6 +1,7 @@
 package archguard
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 )
 
 var (
@@ -42,16 +44,12 @@ func scan(root string) ([]sourceFile, error) {
 			if !d.Type().IsRegular() || !slices.Contains(scanExts, ext) {
 				return nil
 			}
-			data, err := os.ReadFile(p)
-			if err != nil {
-				return err
-			}
 			rel, err := filepath.Rel(root, p)
 			if err != nil {
 				return err
 			}
 			seen[ext] = true
-			files = append(files, sourceFile{path: filepath.ToSlash(rel), data: data})
+			files = append(files, sourceFile{path: filepath.ToSlash(rel)})
 			return nil
 		})
 		if err != nil {
@@ -62,6 +60,21 @@ func scan(root string) ([]sourceFile, error) {
 		if !seen[ext] {
 			return nil, fmt.Errorf("一個 %s 檔都沒掃到", ext)
 		}
+	}
+	// One reader takes several times as long when the files are not in the cache.
+	const readers = 8
+	errs := make([]error, len(files))
+	var wg sync.WaitGroup
+	for w := range readers {
+		wg.Go(func() {
+			for i := w; i < len(files); i += readers {
+				files[i].data, errs[i] = os.ReadFile(filepath.Join(root, files[i].path))
+			}
+		})
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return nil, fmt.Errorf("讀檔失敗：%w", err)
 	}
 	slices.SortFunc(files, func(a, b sourceFile) int { return strings.Compare(a.path, b.path) })
 	return files, nil
