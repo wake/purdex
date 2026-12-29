@@ -132,7 +132,19 @@ git grep -nE "'relay', *'(ask|self)'|relay (ask|self)|--deny" origin/main -- cmd
 - 新增 `TestRelayCmd_AnOlderModsManualRelayArgvIsAccepted`：把 `431709a10` 的 mod 在手動 `/relay` 與 lead 命令這兩條路會送的參數原樣列成表，逐一送進 CLI，都不能是結束碼 2。內容是 `begin --self … --manual --person`（有、沒有 `--reuse`）、`wait <id> --return-unanswered`、`seen`、`claim`、`lock`、`unlock`、`report`、`fresh --stale`、`compacted --trigger auto|manual|idle`。daemon 那一側由 `TestPersonRelay_*` 守著，不另外做整條路的混版測試。
 - `compacted --trigger idle` 的正向測試已經有獨立的一條（`cmd/pdx/relay_test.go:623`），不可跟著 `--intercepted` 的兩條刪掉。
 
-**合併前的檢查（10-3）**：兩台主機的對話行程都要在 810 部署之後才啟動。≤ 809 的 mod 若還留著先前快取的 `idle_intercept`，hello 會一直帶 `--idle-intercept`，得到結束碼 2 就清不掉快取，而且會繼續攔下 member 的閒置壓縮。指令：`ps -axo pid,lstart,command | grep -E '[/ ]claude( |$)' | grep -v chrome-native-host`。有更早的就先請 lead 處理那個對話，不合併。
+**舊行程檢查（10-3）**：兩台主機的對話行程都要在 810 部署之後才啟動。≤ 809 的 mod 若還留著先前快取的 `idle_intercept`，hello 會一直帶 `--idle-intercept`，得到結束碼 2 就清不掉快取，而且會繼續攔下 member 的閒置壓縮。查兩次：
+
+1. 合併前由做這張的 member 查，結果寫在 PR 說明。
+2. **部署時由 lead 在重啟 daemon 之前再查，這一次才算數**，因為 CLI 是部署時才換的。
+
+有「對話」早於 12-28 00:00（810 在 12-27 15:18 出版）就先不出 10-3，處理掉那個對話再說；「橋接」是瀏覽器擴充，不必管。兩條都是唯讀，只印啟動時間與種類，不印參數：
+
+```sh
+# mlab
+ps -axo lstart=,command= | awk '$6 ~ /(^|\/)claude$/ {print $1,$2,$3,$4,$5, (/--chrome-native-host/ ? "橋接" : "對話")}'
+# air26
+ssh air26 "ps -axo lstart=,command= | awk '\$6 ~ /(^|\\/)claude\$/ {print \$1,\$2,\$3,\$4,\$5, (/--chrome-native-host/ ? \"橋接\" : \"對話\")}'"
+```
 
 `mod_hello.idle_intercept` 欄位與它的遷移（`team/store.go:340`）照 spec §5 留著。
 
@@ -143,6 +155,7 @@ git grep -nE "'relay', *'(ask|self)'|relay (ask|self)|--deny" origin/main -- cmd
 - **PR 層**：`./internal/module/team/` 整包用 `pdx test --json --adhoc -- go test -json -timeout 30m`，其餘用 `pdx test go-pkg`：`./internal/team/ ./cmd/pdx/` 加上當時 `go list -test` 列出的反向相依。刪路由要連反向相依一起跑（#4266 的教訓）。另外 `pdx test lint`。SPA 沒有改，不跑。
 - **mutation**：10-1 把 `ask` 的 case 接回一個空函式，usage 測試要紅；10-2 讓 `begin` 在開關讀不到時回 500，新測試要紅；10-3 拿掉 `--return-unanswered` 的解析，D8 的測試要紅。一次一條，前後 `git status --short` 為空。
 - **review**：R1、攻擊方、critic，`gpt-6.2-sol`。10-2 的攻擊重點是 `relay_begin.go` 的拒絕順序。
+- **部署前（只有 10-3）**：重啟 daemon 之前再跑一次 §2 10-3 的舊行程檢查，查到就不出這張。
 
 ## 4 相容
 
@@ -151,8 +164,8 @@ git grep -nE "'relay', *'(ask|self)'|relay (ask|self)|--deny" origin/main -- cmd
 | ≤ 809 的 mod 還活著 | 它在 context 到 70% 時會跑 `pdx relay ask`。10-1 之後得到結束碼 2，它不會記成「問過了」，所以之後每個回合結束都多跑一次 `pdx`，不寫資料、不擋對話。spec §4.1 要求「再留一版才拿掉」：ask 的固定回應在 810 出版，到 822 已隔多版。810 與 822 都改了 mod、部署都要跑 `pdx setup`，而 `pdx setup` 會重載每個對話的 mod |
 | 同一種舊 mod 的 `/relay off｜on｜status` | 顯示指令失敗。開關本來就沒有作用 |
 | ≤ 809 的 mod 跑手動 `/relay` | 照舊。begin 帶的是留著的旗標；接著的 `wait --return-unanswered` 也照收（D8） |
-| ≤ 809 的 mod 帶其他被刪的旗標 | 要先收過 daemon 的值才會帶：`--idle-intercept`、`--intercepted` 要 hello 給過 `idle_intercept`；`--reason idle`、`--half` 要給過閒置分鐘數；`--reask` 要收過重問。daemon 都已經不送，但 mod 會把收過的值留在記憶體裡，所以還要確認沒有那麼舊的行程活著（10-3 合併前的檢查）。12-29 兩台都沒有 |
-| CLI 與 daemon 版本不同 | 同一台主機上是同一個執行檔，只有重啟那幾秒會不同。舊 CLI 的 `--intercepted` 在那幾秒送到新 daemon，會被當成真的壓縮而丟掉舊交接檔；前提同樣是舊 mod 還活著，由 10-3 合併前的檢查擋住。請求帶著不認得的欄位時 daemon 會忽略（`team/handler.go:34` 的 `decodeBody` 沒有開嚴格模式） |
+| ≤ 809 的 mod 帶其他被刪的旗標 | 要先收過 daemon 的值才會帶：`--idle-intercept`、`--intercepted` 要 hello 給過 `idle_intercept`；`--reason idle`、`--half` 要給過閒置分鐘數；`--reask` 要收過重問。daemon 都已經不送，但 mod 會把收過的值留在記憶體裡，所以還要確認沒有那麼舊的行程活著（§2 10-3 的舊行程檢查）。12-29 兩台都沒有 |
+| CLI 與 daemon 版本不同 | 同一台主機上是同一個執行檔，只有重啟那幾秒會不同。舊 CLI 的 `--intercepted` 在那幾秒送到新 daemon，會被當成真的壓縮而丟掉舊交接檔；前提同樣是舊 mod 還活著，由 §2 10-3 的舊行程檢查擋住。請求帶著不認得的欄位時 daemon 會忽略（`team/handler.go:34` 的 `decodeBody` 沒有開嚴格模式） |
 | iOS（`76b8d6b`） | 沒有呼叫 `relay/self`、`relay/ask`；`unansweredAt` 是可選的。12-29 在 air26 唯讀 grep |
 | SPA | 正式碼不讀 `relay_ask_until`、`unanswered_at` |
 | 跨主機 | 沒有種類變動。`relay_ask` 事實在第 4 期已經不收、不公告 |
@@ -198,7 +211,8 @@ git grep -nE "'relay', *'(ask|self)'|relay (ask|self)|--deny" origin/main -- cmd
 
 - 12-29：切張與 D 項 lead 已同意；三點裁定（D3、D7、D8）與兩項補充（10-1 孤兒檢查、10-2 拒絕順序）都已寫進本文（`35203d933`）。
 - 12-29：codex 審過一輪，`task-my82b4p4-uz8x5b`（`gpt-6.2-sol`，審 `c628eca7f`）；九條的處置在 §8。前一個 job `task-my826ucy-y8911z` 因接力中斷，沒有結論。
-- 下一步：處置給 lead 看 → 開 plan 的文件 PR、報 head 等放行 → 才開 10-1。
+- 12-29：處置 lead 已同意；依 lead 的補充，舊行程檢查改成合併前與部署前各查一次。
+- 下一步：plan 的文件 PR 等放行 → 合併後開 10-1。
 - 10-1、10-2、10-3：未開始。
 
 ## 8 codex plan review 的處置
@@ -211,7 +225,7 @@ git grep -nE "'relay', *'(ask|self)'|relay (ask|self)|--deny" origin/main -- cmd
 | 2 | important | spec 第 10 期的順序欄沒寫第 5、6、7b 期是前提 | 成立 | spec §6 補上 |
 | 3 | important | D2 的「只剩兩種 409」漏了 `relay_unsupported`；spec §4.1 只寫 `self_relay_off` | 成立 | D2 改寫，spec §4.1 補齊。行為沒有變 |
 | 4 | important | 設定列壞掉的測試只驗了一部分 | 成立 | §2 10-2 補成逐項清單 |
-| 5 | important | 舊 mod 可能留著快取的 `idle_intercept`，10-3 之後清不掉 | 成立，但現在兩台都沒有這種行程 | §2 10-3 加合併前的檢查；§4、§5 改寫 |
+| 5 | important | 舊 mod 可能留著快取的 `idle_intercept`，10-3 之後清不掉 | 成立，但現在兩台都沒有這種行程 | §2 10-3 加舊行程檢查，合併前與部署前各一次；§4、§5 改寫 |
 | 6 | important | 沒有舊 mod 配新 CLI 的測試；第 11 期拿掉旗標沒寫前提 | 部分成立 | 加一條舊參數表的 CLI 測試；§6 寫上前提。不做整條路的混版測試 |
 | 7 | important | 取代 `reask_id` 測試會丟掉成功路徑的驗證 | 成立 | §2 10-3 改成保留前半 |
 | 8 | minor | `--trigger idle` 沒有獨立的 CLI 正向測試 | 不成立，已有 `cmd/pdx/relay_test.go:623` | §2 10-3 註明那條不可刪 |
