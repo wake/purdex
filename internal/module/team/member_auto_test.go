@@ -1,16 +1,13 @@
 package teammod
 
 import (
-	"errors"
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/wake/purdex/internal/module/hostconfig"
 )
 
-// relay.member_auto (spec 2026-10-24 member-relay-switch §2): off, the daemon does none of the five automatic things for a
-// member of this host. Every test flips the switch through the fixture's fake reader, as the host config would.
+// relay.member_auto (spec 2026-10-24 member-relay-switch §2) is retired: these tests hold that, with the switch on in the
+// fixture's fake reader, the daemon still does nothing automatic for a member, and that a lead can relay one.
 
 func (f *fixture) memberAuto(on bool) {
 	sw := fakeAllOn
@@ -30,37 +27,6 @@ func TestMemberAuto_HelloNeverAdvertisesIdleIntercept(t *testing.T) {
 	}
 	if h.SelfRelay == "" {
 		t.Fatalf("hello lost self_relay: %s", body)
-	}
-}
-
-// An unreadable switch is off for the automatic help (fail closed), and it is logged once, not on every call.
-func TestMemberAuto_UnreadableSwitchIsLoggedOnce(t *testing.T) {
-	f := newFixture(t)
-	logs := f.logs()
-	f.switches.mu.Lock()
-	f.switches.sw, f.switches.err = hostconfig.RelaySwitches{}, errors.New("store down")
-	f.switches.mu.Unlock()
-	for i := 0; i < 3; i++ {
-		if f.m.memberAutoOn() {
-			t.Fatal("memberAutoOn with an unreadable switch = true")
-		}
-	}
-	n := 0
-	for _, l := range logs() {
-		if strings.Contains(l, "member_auto") {
-			n++
-		}
-	}
-	if n > 1 {
-		t.Fatalf("%d member_auto log lines for one unchanged error, want at most 1", n)
-	}
-}
-
-func TestMemberAuto_MemberAutoOnIsTrueWithNoReader(t *testing.T) {
-	f := newFixture(t)
-	f.m.switches = nil
-	if !f.m.memberAutoOn() {
-		t.Fatal("memberAutoOn with no reader = false, want true")
 	}
 }
 

@@ -3,7 +3,7 @@
 import { send } from './approval-api'
 
 export interface CompactionOverride { auto: boolean | null; threshold: number | null; idle: boolean | null }
-export interface CompactionEffective { managed: boolean; reason?: 'self_relay' | 'member_auto'; auto: boolean; threshold: number; idle: boolean }
+export interface CompactionEffective { managed: boolean; auto: boolean; threshold: number; idle: boolean }
 export interface CompactionView { role: string; override: CompactionOverride; effective: CompactionEffective }
 
 const path = (sessionId: string) => `/api/team/compaction/${encodeURIComponent(sessionId)}`

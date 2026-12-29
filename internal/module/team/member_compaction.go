@@ -61,7 +61,7 @@ func (m *Module) handleMemberCompaction(w http.ResponseWriter, r *http.Request) 
 	}
 	fail := func(err error) {
 		m.logf("[team] member compaction %s: %v", mr.SessionID, err)
-		m.writeErr(w, http.StatusInternalServerError, errStorage, "role, switches or team.db unreadable; see the daemon log", nil)
+		m.writeErr(w, http.StatusInternalServerError, errStorage, "role or team.db unreadable; see the daemon log", nil)
 	}
 	if req.Reset || req.Set != nil {
 		if req.Set != nil {
@@ -155,7 +155,7 @@ func (m *Module) compactNow(w http.ResponseWriter, r *http.Request, mr memberRow
 	v, err := m.compactionView(mr.SessionID)
 	if err != nil {
 		m.logf("[team] member compaction %s: %v", mr.SessionID, err)
-		m.writeErr(w, http.StatusInternalServerError, errStorage, "role, switches or team.db unreadable; see the daemon log", nil)
+		m.writeErr(w, http.StatusInternalServerError, errStorage, "role or team.db unreadable; see the daemon log", nil)
 		return
 	}
 	mv := m.memberView(mr)

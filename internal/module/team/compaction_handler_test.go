@@ -58,7 +58,6 @@ func TestCompactionView_Table(t *testing.T) {
 			t.Run(role+"/"+oname, func(t *testing.T) {
 				f := newFixture(t)
 				f.compact.d = custom
-				f.memberAuto(false) // a member is managed only while member_auto is off
 				sid := "sid-x"
 				switch role {
 				case "lead":
@@ -84,20 +83,11 @@ func TestCompactionView_Table(t *testing.T) {
 				}
 				v := f.view(sid)
 				e := v.Effective
-				if v.Role != role || !e.Managed || e.Reason != "" || e.Auto != want.Auto || e.Threshold != want.Threshold || e.Idle != want.Idle || !reflect.DeepEqual(v.Override, o) {
+				if v.Role != role || !e.Managed || e.Auto != want.Auto || e.Threshold != want.Threshold || e.Idle != want.Idle || !reflect.DeepEqual(v.Override, o) {
 					t.Fatalf("got %+v, want role %s set %+v override %+v", v, role, want, o)
 				}
 			})
 		}
-	}
-}
-
-func TestCompactionView_MemberAutoOnIsNotManaged(t *testing.T) {
-	f := newFixture(t)
-	f.makeMember("sid-m")
-	v := f.view("sid-m")
-	if v.Effective.Managed || v.Effective.Reason != team.CompactionReasonMemberAuto || v.Role != "member" {
-		t.Fatalf("got %+v", v)
 	}
 }
 
