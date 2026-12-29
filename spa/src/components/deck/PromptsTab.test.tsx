@@ -266,6 +266,17 @@ describe('PromptsTab', () => {
     expect(readSidebar(P, 'h\0s2')).toBe(now)
   })
 
+  it('nor when the pane is back on the same conversation: its mark was cleared in between', async () => {
+    const done = pending()
+    await mount()
+    await click('old words')
+    act(() => { rebindSidebar(P, 'h\0s2'); rebindSidebar(P, B); openSidebarTab(P, B, 'prompts') })
+    await flush()
+    expect(rows()).toHaveLength(2)
+    await done('ok')
+    expect(readSidebar(P, B).marked).toBeUndefined()
+  })
+
   it('a jump that answers after another tab was opened still marks its row', async () => {
     const done = pending()
     await mount()

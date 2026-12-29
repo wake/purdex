@@ -108,10 +108,13 @@ export function PromptsTab({ paneKey, binding, hostId, sessionId, narrow }: Side
   const marked = useSidebar(paneKey, binding).marked
   const open = async (p: PromptEntry) => {
     setGone(null)
+    // Another conversation in between drops the list, even if the pane is back on this one when the jump answers: the row is not its last one.
+    const rev = () => (readSidebar(paneKey, binding).lists.prompts as PagedList<PromptEntry> | undefined)?.rev
+    const asked = rev()
     const result = await useConversationStore.getState().jumpTo(hostId, sessionId, p.id)
     if (result === 'ok') {
       requestJump(findKey(paneKey, sessionId), { unitId: userUnitId(p.id), turnIndex: p.turn_index })
-      setSidebarMarked(paneKey, binding, p.id)
+      if (rev() === asked) setSidebarMarked(paneKey, binding, p.id)
       // Only while the tab that asked is still the open one: the reader may have opened another, or this one again, while the jump was out.
       if (narrowRef.current && mounted.current && readSidebar(paneKey, binding).tab === 'prompts') collapseSidebar(paneKey, binding)
     } else if (result === 'item_not_found' || result === 'item_not_shown') setGone(p.id)
