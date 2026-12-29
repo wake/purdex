@@ -7,7 +7,7 @@ import { ConversationApiError, type PromptEntry, type PromptsPage } from '../../
 import { findKey } from '../../lib/conversations/find-memory'
 import { userUnitId } from '../../lib/conversations/find-units'
 import { forgetJumpsOfPane, readJump } from '../../lib/conversations/jump-memory'
-import { forgetSidebar, openSidebarTab, readSidebar } from '../../lib/conversations/sidebar-memory'
+import { forgetSidebar, openSidebarTab, readSidebar, rebindSidebar } from '../../lib/conversations/sidebar-memory'
 import type { ConversationItem, Snapshot, Turn } from '../../lib/conversations/types'
 import { formatHandoffTime } from '../../lib/relay/handoff-time'
 import { resetConversationStore, useConversationStore, type ConversationEntry } from '../../stores/useConversationStore'
@@ -207,6 +207,83 @@ describe('PromptsTab', () => {
     await act(async () => { done('ok') })
     expect(readSidebar(P, B).tab).toBe('prompts')
     expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('u1'), turnIndex: 1 })
+  })
+
+  const marked = () => rows().filter((r) => r.querySelector('[aria-current]')).map((r) => r.getAttribute('data-row-id'))
+  /** A jump the test answers itself. */
+  const pending = () => {
+    let done!: (r: string) => void
+    jumpTo.mockReturnValue(new Promise((r) => { done = r }))
+    return (r: string) => act(async () => { done(r) })
+  }
+
+  it('the hint stands above the list', async () => {
+    await mount()
+    expect(screen.getByText(t('deck.history_start')).compareDocumentPosition(rows()[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('rows wear the colours of the person\'s block: a purple line between them, its tint on hover and focus, its frame on the one last jumped to', async () => {
+    await mount()
+    expect(rows()[0].parentElement!.className).toContain('divide-purple-500/30')
+    const [old, newest] = rows().map((r) => r.querySelector('button')!)
+    expect(old).toHaveClass('hover:bg-[#8b5cf6]/20', 'focus-visible:bg-[#8b5cf6]/20')
+    expect(old.className).not.toContain('ring-purple-500')
+    expect(old.firstElementChild!.className).toContain('var(--color-purple-500)')
+    expect(old.firstElementChild).toHaveClass('group-hover:text-text-primary', 'group-focus-visible:text-text-primary')
+    await click('newest words')
+    expect(newest).toHaveClass('bg-[#8b5cf6]/20', 'ring-1', 'ring-purple-500', 'ring-inset')
+    expect(newest.getAttribute('aria-current')).toBe('true')
+    expect(newest.firstElementChild).toHaveClass('text-text-primary')
+    expect(newest.firstElementChild!.className).not.toContain('color-mix')
+    expect(old.getAttribute('aria-current')).toBeNull()
+  })
+
+  it('the last one jumped to is still marked after the tab is opened again, and not in another conversation', async () => {
+    await mount()
+    await click('old words')
+    await click('newest words')
+    cleanup()
+    await mount()
+    expect(marked()).toEqual(['u9'])
+    act(() => rebindSidebar(P, 'h\0s2'))
+    expect(readSidebar(P, 'h\0s2').marked).toBeUndefined()
+  })
+
+  it.each(['item_not_found', 'superseded'])('a jump answered %s marks nothing', async (code) => {
+    jumpTo.mockResolvedValue(code)
+    await mount()
+    await click('old words')
+    expect(marked()).toEqual([])
+  })
+
+  it('a jump that answers after the conversation changed writes nothing into the new one', async () => {
+    const done = pending()
+    await mount()
+    await click('old words')
+    act(() => { rebindSidebar(P, 'h\0s2') })
+    const now = readSidebar(P, 'h\0s2')
+    await done('ok')
+    expect(readSidebar(P, 'h\0s2')).toBe(now)
+  })
+
+  it('a jump that answers after another tab was opened still marks its row', async () => {
+    const done = pending()
+    await mount()
+    await click('old words')
+    act(() => openSidebarTab(P, B, 'search'))
+    await done('ok')
+    expect(readSidebar(P, B)).toMatchObject({ tab: 'search', marked: 'u1' })
+  })
+
+  it.each([[1000, 600, null], [600, 1000, 'prompts']])('the pane went from %i to %i wide while the jump was out: the width now decides', async (from, to, tab) => {
+    const done = pending()
+    const at = (width: number) => <SessionSidebar paneKey={P} binding={B} hostId="h" sessionId="s1" visible widthOverride={width}><div /></SessionSidebar>
+    const { rerender } = render(at(from))
+    await flush()
+    await click('old words')
+    rerender(at(to))
+    await done('ok')
+    expect(readSidebar(P, B).tab).toBe(tab)
   })
 
   it('the list scroll is remembered and restored', async () => {

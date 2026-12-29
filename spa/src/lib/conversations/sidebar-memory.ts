@@ -15,6 +15,8 @@ export interface SidebarState {
   scroll: Partial<Record<SidebarTab, number>>
   /** The loaded batches / cursors of each tab; typed by P3c. */
   lists: Partial<Record<SidebarTab, unknown>>
+  /** The "my messages" row last jumped to (its item id). */
+  marked?: string
 }
 
 const states = new Map<string, SidebarState>()
@@ -81,6 +83,14 @@ export function setSidebarList(paneId: string, binding: string, tab: SidebarTab,
   const s = states.get(paneId)
   if (!s || s.binding !== binding) return
   states.set(paneId, { ...s, lists: { ...s.lists, [tab]: list } })
+  emit(paneId)
+}
+
+/** As `setSidebarList`: a jump that answers after the conversation changed writes nothing. */
+export function setSidebarMarked(paneId: string, binding: string, id: string): void {
+  const s = states.get(paneId)
+  if (!s || s.binding !== binding) return
+  states.set(paneId, { ...s, marked: id })
   emit(paneId)
 }
 

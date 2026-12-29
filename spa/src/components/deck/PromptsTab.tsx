@@ -10,7 +10,7 @@ import { findKey } from '../../lib/conversations/find-memory'
 import { userText, userUnitId } from '../../lib/conversations/find-units'
 import { OWN_TEXT_SOURCES } from '../../lib/conversations/image-sniff'
 import { requestJump } from '../../lib/conversations/jump-memory'
-import { collapseSidebar, readSidebar, setSidebarList } from '../../lib/conversations/sidebar-memory'
+import { collapseSidebar, readSidebar, setSidebarList, setSidebarMarked, useSidebar } from '../../lib/conversations/sidebar-memory'
 import type { SidebarContentProps } from '../../lib/conversations/sidebar-tabs'
 import { isKnownItem, type Turn, type UserItem } from '../../lib/conversations/types'
 import { formatHandoffTime } from '../../lib/relay/handoff-time'
@@ -18,8 +18,11 @@ import { conversationKey, useConversationStore } from '../../stores/useConversat
 import { useI18nStore } from '../../stores/useI18nStore'
 import { useNewestLast } from './use-newest-last'
 import { usePagedList, type PagedList } from './usePagedList'
+import { OWN_RING, OWN_TINT, OWN_TINT_HOVER } from './UserBlock'
 
 const BATCH = 100
+/** Secondary text half-way to the person's purple: 4.5:1 or better on every theme's background. */
+const TIME_TINT = 'text-[color:color-mix(in_srgb,var(--color-text-secondary)_50%,var(--color-purple-500))] group-hover:text-text-primary group-focus-visible:text-text-primary'
 /** How many times the list was read again from the start, per pane and conversation (`paneKey + '\0' + binding`), outside the component
  *  as the list is (it outlives the tab). It is the list's key: a new number drops the rows and the request.
  *  shortcut: not emptied when the pane is released (one number per pane and conversation opened); move it into sidebar-memory if that matters. */
@@ -99,24 +102,30 @@ export function PromptsTab({ paneKey, binding, hostId, sessionId, narrow }: Side
   // Set in the effect too: StrictMode runs the cleanup once before the instance is really up.
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  // Read when the jump answers: the width may be dragged while it is out.
+  const narrowRef = useRef(narrow)
+  useLayoutEffect(() => { narrowRef.current = narrow })
+  const marked = useSidebar(paneKey, binding).marked
   const open = async (p: PromptEntry) => {
     setGone(null)
     const result = await useConversationStore.getState().jumpTo(hostId, sessionId, p.id)
     if (result === 'ok') {
       requestJump(findKey(paneKey, sessionId), { unitId: userUnitId(p.id), turnIndex: p.turn_index })
+      setSidebarMarked(paneKey, binding, p.id)
       // Only while the tab that asked is still the open one: the reader may have opened another, or this one again, while the jump was out.
-      if (narrow && mounted.current && readSidebar(paneKey, binding).tab === 'prompts') collapseSidebar(paneKey, binding)
+      if (narrowRef.current && mounted.current && readSidebar(paneKey, binding).tab === 'prompts') collapseSidebar(paneKey, binding)
     } else if (result === 'item_not_found' || result === 'item_not_shown') setGone(p.id)
   }
 
   return (
     <div ref={attach}>
       <p className="px-3 py-2 text-center text-xs text-text-muted">{t(list?.done ? 'deck.history_start' : 'deck.paging')}</p>
-      <ul>
+      <ul className="divide-y divide-purple-500/30">
         {list && [...list.items].reverse().map((p) => (
           <li key={p.id} data-testid="prompt-row" data-row-id={p.id}>
-            <button type="button" onClick={() => void open(p)} className="block w-full cursor-pointer px-3 py-2 text-left hover:bg-surface-hover">
-              <span className="block text-xs text-text-muted">{formatHandoffTime(p.at, now)}</span>
+            <button type="button" onClick={() => void open(p)} aria-current={marked === p.id || undefined}
+              className={`group block w-full cursor-pointer rounded-md px-3 py-2 text-left ${marked === p.id ? `${OWN_TINT} ${OWN_RING} ring-inset` : OWN_TINT_HOVER}`}>
+              <span className={`block text-xs ${marked === p.id ? 'text-text-primary' : TIME_TINT}`}>{formatHandoffTime(p.at, now)}</span>
               <span className="line-clamp-2 break-words text-sm text-text-primary">{userText({ source: p.source, text: p.text } as UserItem)}</span>
             </button>
             {gone === p.id && <p className="px-3 pb-2 text-xs text-text-muted">{t('panel.gone')}</p>}
