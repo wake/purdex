@@ -9,35 +9,35 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// member_auto is retired (auto relay retirement, 2026-12-27): its key is still type-checked on a PUT, but it is always
-// stored and read as false, and the GET always carries it.
+// member_auto is retired (auto relay retirement, 2026-12-27): its key is still type-checked on a PUT, and it is neither
+// stored nor carried by the GET.
 func TestRelayMemberAuto_PutAndStore(t *testing.T) {
 	m := newTestModule(t)
 
-	// Left out: reads false, and the stored row now carries the key as false.
+	// Left out: the stored row has no such key.
 	rr := serve(m, http.MethodPut, "/api/hostconfig/relay", `{"items":{"self_solo":true},"baseRevision":0}`)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	assert.JSONEq(t, `{"items":{"self_solo":false,"self_lead":false,"member_auto":false},"revision":1}`, rr.Body.String())
+	assert.JSONEq(t, `{"items":{},"revision":1}`, rr.Body.String())
 	sw, err := m.RelaySwitches()
 	require.NoError(t, err)
-	assert.False(t, sw.MemberAuto)
+	assert.Equal(t, RelaySwitches{}, sw)
 	e, err := m.store.Get(KeyRelay)
 	require.NoError(t, err)
-	assert.Contains(t, string(e.Value), `"member_auto":false`)
+	assert.NotContains(t, string(e.Value), "member_auto")
 
-	// An explicit false and an explicit true both store false.
+	// An explicit false and an explicit true are both accepted and dropped.
 	for i, body := range []string{`{"items":{"member_auto":false},"baseRevision":1}`, `{"items":{"member_auto":true},"baseRevision":2}`} {
 		rr = serve(m, http.MethodPut, "/api/hostconfig/relay", body)
 		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-		assert.JSONEq(t, `{"items":{"self_solo":false,"self_lead":false,"member_auto":false},"revision":`+string(rune('2'+i))+`}`, rr.Body.String())
+		assert.JSONEq(t, `{"items":{},"revision":`+string(rune('2'+i))+`}`, rr.Body.String())
 		sw, err = m.RelaySwitches()
 		require.NoError(t, err)
-		assert.False(t, sw.MemberAuto)
+		assert.Equal(t, RelaySwitches{}, sw)
 	}
 
-	// GET carries false.
+	// GET does not carry it.
 	rr = serve(m, http.MethodGet, "/api/hostconfig", "")
-	assert.Contains(t, rr.Body.String(), `"relay":{"items":{"self_solo":false,"self_lead":false,"member_auto":false},"revision":3}`)
+	assert.Contains(t, rr.Body.String(), `"relay":{"items":{},"revision":3}`)
 
 	// null, a string and a misspelt key are 400.
 	for _, body := range []string{`{"items":{"member_auto":null},"baseRevision":3}`, `{"items":{"member_auto":"no"},"baseRevision":3}`,
@@ -49,12 +49,11 @@ func TestRelayMemberAuto_PutAndStore(t *testing.T) {
 func TestRelayMemberAuto_GetDefaultsAndBadRow(t *testing.T) {
 	m := newTestModule(t)
 	rr := serve(m, http.MethodGet, "/api/hostconfig", "")
-	assert.Contains(t, rr.Body.String(), `"relay":{"items":{"self_solo":false,"self_lead":false,"member_auto":false},"revision":0}`)
+	assert.Contains(t, rr.Body.String(), `"relay":{"items":{},"revision":0}`)
 
 	r := readRelay(json.RawMessage(`{"self_solo":true,"bogus":1}`))
 	assert.Error(t, r.invalid)
-	assert.False(t, r.items.(RelaySwitches).MemberAuto)
-	assert.JSONEq(t, `{"self_solo":false,"self_lead":false,"member_auto":false}`, jsonOf(t, r.items))
+	assert.JSONEq(t, `{}`, jsonOf(t, r.items))
 }
 
 // The formal gate reads RelaySwitches(), not the GET: a stored member_auto that is not a boolean is an error there.
@@ -77,5 +76,5 @@ func TestRelayMemberAuto_PromptsSurviveAFalsePut(t *testing.T) {
 	assert.Equal(t, "W {{path}}", p.Write)
 	sw, err := m.RelaySwitches()
 	require.NoError(t, err)
-	assert.False(t, sw.MemberAuto)
+	assert.Equal(t, RelaySwitches{}, sw)
 }

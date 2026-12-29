@@ -16,8 +16,8 @@ import (
 )
 
 // Lead-team-relay spec §8.7 (a): the relay switches are a host config
-// section; both default to true, a PUT may set either, the reader the team
-// module uses answers the stored value or the defaults.
+// section; the reader the team module uses answers the stored value or the
+// defaults, and a retired switch key is accepted and dropped.
 func TestRelaySwitches_DefaultsPutAndReader(t *testing.T) {
 	m := newTestModule(t)
 	sw, err := m.RelaySwitches()
@@ -26,19 +26,19 @@ func TestRelaySwitches_DefaultsPutAndReader(t *testing.T) {
 
 	rr := serve(m, http.MethodPut, "/api/hostconfig/relay", `{"items":{"self_solo":false},"baseRevision":0}`)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	assert.JSONEq(t, `{"items":{"self_solo":false,"self_lead":false,"member_auto":false},"revision":1}`, rr.Body.String())
+	assert.JSONEq(t, `{"items":{},"revision":1}`, rr.Body.String())
 	sw, err = m.RelaySwitches()
 	require.NoError(t, err)
 	assert.Equal(t, RelaySwitches{}, sw)
 
 	rr = serve(m, http.MethodGet, "/api/hostconfig", "")
 	require.Equal(t, http.StatusOK, rr.Code)
-	assert.Contains(t, rr.Body.String(), `"relay":{"items":{"self_solo":false,"self_lead":false,"member_auto":false},"revision":1}`)
+	assert.Contains(t, rr.Body.String(), `"relay":{"items":{},"revision":1}`)
 
 	// Stale revision: 409 with the server copy.
 	rr = serve(m, http.MethodPut, "/api/hostconfig/relay", `{"items":{"self_lead":false},"baseRevision":0}`)
 	require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
-	assert.JSONEq(t, `{"items":{"self_solo":false,"self_lead":false,"member_auto":false},"revision":1}`, rr.Body.String())
+	assert.JSONEq(t, `{"items":{},"revision":1}`, rr.Body.String())
 
 	// Not an object, or not booleans: 400, nothing stored.
 	for _, body := range []string{`{"items":[true],"baseRevision":1}`, `{"items":{"self_solo":"yes"},"baseRevision":1}`,
@@ -158,7 +158,7 @@ func TestRelayPrompts_DefaultsAndStored(t *testing.T) {
 
 	rr := serve(m, http.MethodPut, "/api/hostconfig/relay", `{"items":{"self_solo":false,"self_lead":true,"prompt_write":"W {{path}}","prompt_seed":"S"},"baseRevision":0}`)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	assert.JSONEq(t, `{"items":{"self_solo":false,"self_lead":false,"member_auto":false,"prompt_write":"W {{path}}","prompt_seed":"S"},"revision":1}`, rr.Body.String())
+	assert.JSONEq(t, `{"items":{"prompt_write":"W {{path}}","prompt_seed":"S"},"revision":1}`, rr.Body.String())
 	p, err = m.RelayPrompts()
 	require.NoError(t, err)
 	assert.Equal(t, team.RelayPromptBodies{Write: "W {{path}}", Seed: "S"}, p)
@@ -208,7 +208,7 @@ func TestRelaySwitches_SpawnResourceCheck(t *testing.T) {
 
 	rr := serve(m, http.MethodPut, "/api/hostconfig/relay", `{"items":{"spawn_resource_check":true},"baseRevision":0}`)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	assert.JSONEq(t, `{"items":{"self_solo":false,"self_lead":false,"member_auto":false,"spawn_resource_check":true},"revision":1}`, rr.Body.String())
+	assert.JSONEq(t, `{"items":{"spawn_resource_check":true},"revision":1}`, rr.Body.String())
 	sw, err = m.RelaySwitches()
 	require.NoError(t, err)
 	assert.True(t, sw.SpawnResourceCheck)
@@ -219,5 +219,5 @@ func TestRelaySwitches_SpawnResourceCheck(t *testing.T) {
 
 	rr = serve(m, http.MethodPut, "/api/hostconfig/relay", `{"items":{"self_solo":true},"baseRevision":1}`)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	assert.JSONEq(t, `{"items":{"self_solo":false,"self_lead":false,"member_auto":false},"revision":2}`, rr.Body.String(), "a PUT that leaves it out turns it off, as every switch left out")
+	assert.JSONEq(t, `{"items":{},"revision":2}`, rr.Body.String(), "a PUT that leaves it out turns it off, as every switch left out")
 }
