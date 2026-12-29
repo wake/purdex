@@ -234,22 +234,30 @@ describe('FileTreePane watch reload', () => {
     expect(names()).toEqual([])
   })
 
-  it('a listing queued by the tree of an older generation is not made once the new tree is there', async () => {
-    const { notifyTreeDirsChanged, treeBinding } = await import('../../lib/file-tree-memory')
-    const view = render(<FileTreePane {...base} />)
+  it.each([
+    ['of a known generation, the new tree open', 'i', true], ['of an unknown generation, the new tree open', '', true],
+    ['of a known generation, the new tree not opened yet', 'i', false],
+  ])('a listing queued by an older tree is not made: %s', async (_n, from, opened) => {
+    const { notifyTreeDirsChanged, treeBinding, settleTreeMemory } = await import('../../lib/file-tree-memory')
+    const first = render(<FileTreePane {...base} tmuxInstance={from} />)
     await waitFor(() => expect(names()).toContain('src'))
     let release!: () => void
     treeList.mockImplementationOnce(() => new Promise((res) => { release = () => res(listing([e('old')])) }))
     notifyTreeDirsChanged('h1', ['/proj'])
     notifyTreeDirsChanged('h1', ['/proj'])
     treeList.mockResolvedValue(listing([e('new')]))
-    view.rerender(<FileTreePane {...base} tmuxInstance="j" />)
-    await waitFor(() => expect(names()).toEqual(['new']))
+    // the restart: the pane closes the tree and drops what it remembers
+    first.unmount()
+    act(() => { settleTreeMemory('t1', treeBinding('h1', 's1', 'i')); settleTreeMemory('t1', treeBinding('h1', 's1', 'j')) })
+    if (opened) {
+      render(<FileTreePane {...base} tmuxInstance="j" />)
+      await waitFor(() => expect(names()).toEqual(['new']))
+    }
     const n = treeList.mock.calls.length
     await act(async () => { release() })
     expect(treeList.mock.calls.length).toBe(n)
-    expect(names()).toEqual(['new'])
-    expect(getTreeMemory('t1')?.binding).toBe(treeBinding('h1', 's1', 'j'))
+    expect(names()).toEqual(opened ? ['new'] : [])
+    expect(getTreeMemory('t1')?.binding).toBe(opened ? treeBinding('h1', 's1', 'j') : undefined)
   })
 
   it('an event for a folder that is not expanded lists nothing', async () => {

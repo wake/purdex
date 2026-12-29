@@ -46,7 +46,7 @@ const parseBinding = (binding: string): SessionBinding => {
   return { hostId, sessionCode, tmuxInstance }
 }
 /** Do two `treeBinding`s name the same session? An empty generation in `recorded` stands for any. */
-export const sameTree = (recorded: string, now: string): boolean => bindingMatchesLegacy(parseBinding(recorded), parseBinding(now))
+const sameTree = (recorded: string, now: string): boolean => bindingMatchesLegacy(parseBinding(recorded), parseBinding(now))
 
 /** Does this memory belong to the tree's current session? A memory of another one (or none) must not be drawn. One made before the generation was known does. */
 export function treeMemoryBelongs(mem: TreeMemory | undefined, hostId: string, sessionCode: string, tmuxInstance: string): boolean {

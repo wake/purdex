@@ -4,7 +4,7 @@ import { Eye, EyeSlash, FilePlus, FolderPlus, MagnifyingGlass } from '@phosphor-
 import { treeList, treeCreate, treeRename, treeDelete, TreeUnsupportedError } from '../../lib/fs-tree-api'
 import { sortEntries } from '../../lib/file-tree-sort'
 import {
-  treeBinding, sameTree, settleTreeMemory, getTreeMemory, treeMemoryBelongs, expandLevel, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, renamePathUnder, removePathUnder, registerTreeReloader, type TreeLevel, type TreeMemory,
+  treeBinding, settleTreeMemory, getTreeMemory, treeMemoryBelongs, expandLevel, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, renamePathUnder, removePathUnder, registerTreeReloader, type TreeLevel, type TreeMemory,
 } from '../../lib/file-tree-memory'
 import { openFileAsBufferDirect } from '../../lib/register-modules/file-open-bootstrap'
 import { bufferKey } from '../../lib/editor-buffer-key'
@@ -55,9 +55,6 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
   const scrollRef = useRef<HTMLDivElement>(null)
 
   const load = useCallback(async (path: string) => {
-    // a listing queued by the tree of another session, or of an older generation, must not touch this one's memory
-    const now = getTreeMemory(treeId)?.binding
-    if (now && !sameTree(binding, now)) return
     const hidden = useFileTreePrefsStore.getState().showHidden
     const req = ++loadSeq
     updateTreeMemory(treeId, (m) => { if (!m.binding) m.binding = binding; m.loads.set(path, req) }, false)
@@ -101,10 +98,12 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
     const run = (path: string) => {
       if (state.has(path)) { state.set(path, true); return }
       state.set(path, false)
+      const mine = getTreeMemory(treeId)
       void load(path).finally(() => {
         const again = state.get(path)
         state.delete(path)
-        if (again) run(path)
+        // the memory was dropped meanwhile (another session or generation): the listing was for a tree that is gone
+        if (again && getTreeMemory(treeId) === mine) run(path)
       })
     }
     return registerTreeReloader(treeId, run)
