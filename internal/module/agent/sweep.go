@@ -47,6 +47,7 @@ func (m *Module) sweepOnce() error {
 	if m.frames == nil {
 		return nil
 	}
+	listedAt := m.modClock()
 	frames, err := m.frames.ListAll()
 	if err != nil {
 		return err
@@ -108,6 +109,7 @@ func (m *Module) sweepOnce() error {
 		m.canonicalizePane(paneID, broadcastTs, procs)
 		m.pruneDeadProxyRefs(paneID, broadcastTs, procs)
 	}
+	m.judgeStale(survivors, listedAt, m.modClock())
 	return nil
 }
 

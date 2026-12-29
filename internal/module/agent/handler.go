@@ -278,7 +278,7 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 		writeVerifyRejected(w, req, decision.Reason)
 		return
 	}
-	req.verifiedInfo = decision.Info
+	m.noteVerifiedHook(&req, decision.Info, recv)
 	trace.Verify(req, "accepted", "verify_passed", map[string]any{"decision": "accepted"})
 
 	if nonTmux {

@@ -55,6 +55,15 @@ type modLights struct {
 	// SessionStart: a hook that arrived at or before it cannot set an edge.
 	hookEdgeClearedAt map[string]time.Time
 
+	// The "no evidence" judgement (stale.go), all under modMu. staleSince is
+	// the marked frames by frame id, with their last update when marked;
+	// hookSeen and modSeen (by sid, from dropped streams) are evidence the
+	// frame store does not hold.
+	staleSince   map[string]time.Time
+	hookSeen     map[hookSender]time.Time
+	modSeen      map[string]time.Time
+	firstSweepAt time.Time
+
 	// modOverlayOn is the overlay switch. It is on exactly while the re-emit
 	// worker runs (startModLights turns it on once the worker is in its loop,
 	// stopModLights turns it off first): without the worker a mod change
@@ -104,6 +113,10 @@ func newModLights() modLights {
 		hookTurnEnds:      make(map[string]hookTurnEnd),
 		hookEdge:          make(map[string]hookEdge),
 		hookEdgeClearedAt: make(map[string]time.Time),
+
+		staleSince: make(map[string]time.Time),
+		hookSeen:   make(map[hookSender]time.Time),
+		modSeen:    make(map[string]time.Time),
 	}
 }
 
@@ -299,6 +312,9 @@ func (m *Module) dropOldestModStreamLocked() bool {
 func (m *Module) dropModStreamLocked(id string) {
 	st := m.modStreams[id]
 	delete(m.modStreams, id)
+	if st != nil && st.SID != "" && st.LastEvent.After(m.modSeen[st.SID]) {
+		m.modSeen[st.SID] = st.LastEvent
+	}
 	if st != nil && st.SID != "" && m.modBySID[st.SID] == id {
 		m.repointSIDLocked(st.SID)
 		m.markDirtyLocked(st.SID, modEventEvict)
