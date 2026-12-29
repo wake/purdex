@@ -1,0 +1,13 @@
+spa/src/components/hosts/AddHostDialog.tsx	1
+spa/src/components/hosts/form-fields.tsx	1
+spa/src/components/settings/DevEnvironmentSection.tsx	2
+spa/src/components/settings/LocaleImportModal.tsx	1
+spa/src/components/settings/ThemeImportModal.tsx	1
+spa/src/features/workspace/lib/icon-path-cache.ts	1
+spa/src/lib/file-open/fs-search.ts	1
+spa/src/lib/fs-backend-daemon.ts	1
+spa/src/lib/host-api.ts	5
+spa/src/lib/host-connection.ts	2
+spa/src/lib/names/persona-draw.ts	1
+spa/src/lib/nex/nex-api.ts	1
+spa/src/lib/rebuild/transport.ts	2
