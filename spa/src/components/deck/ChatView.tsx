@@ -174,7 +174,7 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
             <ChatHeader title={title} status={status} latest={latest} />
             <div className="min-h-0 flex-1">
               {reason === 'empty' && firstPage
-                ? <div data-testid="chat-loading" className="flex h-full items-center justify-center text-sm text-text-muted">{t('deck.loading')}</div>
+                ? <div data-testid="chat-loading" className="flex h-full items-center justify-center deck-t-up text-text-muted">{t('deck.loading')}</div>
                 : <UnreadableState reason={reason} onRetry={onRetry} onSwitchToTerminal={onSwitchToTerminal} />}
             </div>
             {input}
