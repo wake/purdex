@@ -19,7 +19,7 @@
 
 ## 已驗證
 
-丟棄式原型（`~/.local/share/purdex-lead/arch-guard/proto-ts.go.txt`）和真的 TypeScript parser 比過 `spa/src` 全部 2,579 個檔（含測試檔），兩支規則的每檔數字都相同。實作可以照它的邏輯寫，但要整理過，並由下面的測試守住。
+丟棄式原型（`~/.local/share/purdex-lead/arch-guard/proto-ts.go.txt`）和真的 TypeScript parser 比過 `spa/src` 全部 2,579 個檔（含測試檔），兩支規則的每檔數字都相同。實作可以照它的邏輯寫，但要整理過；原型寫在計畫審查之前，和下面的規則不同時以下面為準。
 
 ## Review Focus
 
@@ -45,22 +45,23 @@ func codeOnly(src []byte) ([]byte, error)
 
 規則：
 
-- 註解、樣板的文字換成空白。字串與正規表示式也換成空白，但最後一個位元組留 `"`，後面的 `/` 才看得出前面是一個值。
-- 一般字串與正規表示式遇到換行就結束。反斜線跳過下一個字元，但不跨過換行。
+- 註解、樣板的文字換成空白。字串、正規表示式與整個樣板也換成空白，但最後一個位元組（樣板是收尾的反引號）留 `"`，後面的 `/` 才看得出前面是一個值。
+- 一般字串與正規表示式遇到換行就結束。反斜線跳過下一個位元組；在字串與樣板裡可以是換行（合法的續行），在正規表示式裡不行。
 - `${` 與對應的 `}` 之間是程式碼，用堆疊記每一層的大括號深度。
 - `/` 要當正規表示式，三項都要成立：前一個有意義的字元是 `( , = : [ ! & | ? { ; + - * % ~ ^` 之一、`=>`、檔頭，或前一個字是 `return`、`typeof`、`case`、`in`、`of`、`delete`、`void`、`throw`、`new`、`instanceof`、`do`、`else`、`yield`、`await`；後一個字元不是 `>`；同一行有收尾（`[...]` 裡的 `/` 不算收尾）。否則是除號。
 
-- [ ] **Step 1: 寫失敗的測試** `TestCodeOnly`。每一列的輸入都含 `HIT`（該留下）與 `MISS`（該消失），檢查輸出裡 `HIT` 的次數、沒有 `MISS`、長度與每個換行的位置都沒變：
+- [ ] **Step 1: 寫失敗的測試** `TestCodeOnly`。每一列的輸入用 `HIT` 標出該留下的、`MISS` 標出該消失的（有些列只有 `HIT`），檢查輸出裡 `HIT` 的次數和輸入相同、沒有 `MISS`、長度與每個換行的位置都沒變：
 
 | 案例 | 輸入（`⏎` 是換行） |
 |---|---|
 | 註解 | `a // MISS⏎HIT /* MISS⏎MISS */ HIT` |
 | 字串裡的註解符號 | `f("// MISS", '/* MISS', HIT)` |
 | 字串裡的跳脫引號 | `f('MISS\'MISS', "\\", HIT)` |
-| 正規表示式裡有引號、反引號 | ``s.replace(/['"`]MISS/g, HIT)`` |
+| 正規表示式裡有引號、反引號 | ``s.replace(/['"`]MISS/g, HIT)⏎HIT`` |
 | 正規表示式裡有 `//` | `x = /https?:\/\/[//]MISS/.test(HIT)` |
 | `return` 與 `=>` 後的正規表示式 | `return /'MISS/.test(HIT)`、`(s) => /'MISS/.test(HIT)` |
-| 除號 | `a / HIT / b`、`f(x) / HIT / 2`、`"MISS" / HIT / 2` |
+| 除號 | `a / HIT / b`、`f(x) / HIT / 2`、`x = "MISS" / HIT / 2`、``x = `MISS` / HIT / 2``、`x = /MISS/ / HIT / 2` |
+| 字串續行 | `'MISS\⏎MISS'; HIT` |
 | JSX 標籤 | `<b>x</b>; HIT; <br />; HIT; </i>` |
 | JSX 文字的撇號 | `<p>don't MISS</p>⏎HIT` |
 | 樣板 | `` `MISS ${HIT} MISS` HIT `` |
@@ -68,7 +69,7 @@ func codeOnly(src []byte) ([]byte, error)
 | 樣板裡的跳脫 | `` `MISS \` \${MISS}` HIT `` |
 | 檔尾沒有換行的註解 | `HIT // MISS` |
 
-`TestCodeOnlyUnterminated`：`` `abc ``、`` `${a ``、`/* abc` 都回錯誤。另加一條：`'abc\` 接換行再接 `HIT`，`HIT` 要留下；以及結尾剛好是反斜線的 `` `abc\ ``、`'abc\` 不 panic。
+`TestCodeOnlyUnterminated`：`` `abc ``、`` `${a ``、`/* abc` 都回錯誤。另加一條：輸入結尾剛好是反斜線的 `` `abc\ ``、`'abc\`、`x = /abc\` 不 panic，長度不變（樣板那個回錯誤）。
 
 - [ ] **Step 2:** `pdx test go-pkg -- ./internal/archguard/`，預期編譯失敗。
 - [ ] **Step 3: 實作。**
@@ -91,19 +92,22 @@ func codeOnly(src []byte) ([]byte, error)
 - [ ] **Step 1: 寫失敗的測試**，直接餵 `[]sourceFile` 給 `count`：
 
 `TestSpaBareFetch`，每一列一個檔：
-- 算 1：`await fetch(u)`、`fetch (u)`、`fetch⏎(u)`、`window.fetch(u)`、`globalThis.fetch(u)`、`self.fetch(u)`、`[...fetch(u)]`、`ok ? fetch(a) : b`、`ok ? await fetch(a) : b`、`{ a: fetch(u) }`、`` `${await fetch(u)}` ``、`if (await fetch(u)) {}`。
-- 算 0：`x.fetch(u)`、`x.window.fetch(u)`、`refetch(u)`、`$fetch(u)`、`fetchAll(u)`、`const f = fetch`、`typeof fetch`、`function fetch(u) {}`、`{ async fetch(id) {} }`、`{ fetch(id) {} }`、`{ fetch(id): Promise<void> {} }`、`interface A { fetch(id: string): void }`、前一行沒有分號的 `a: string⏎fetch(id: string): void`、註解與字串裡的。
-- 範圍：`spa/src/a.test.ts`、`spa/src/__tests__/a.ts`、`electron/a.ts`、`internal/a/a.go` 都不算。
+- 算 1：`await fetch(u)`、`fetch (u)`、`fetch⏎(u)`、`window.fetch(u)`、`globalThis.fetch(u)`、`self.fetch(u)`、`[...fetch(u)]`、`[...window.fetch(u)]`、`ok ? fetch(a) : b`、`ok ? await fetch(a) : b`、`ok ? window.fetch(a) : b`、`ok ? () => fetch(a) : b`、`fetch(u)⏎{ refresh() }`、`{ a: fetch(u) }`、`` `${await fetch(u)}` ``、`if (await fetch(u)) {}`。
+- 算 0：`x.fetch(u)`、`x.window.fetch(u)`、`refetch(u)`、`$fetch(u)`、`fetchAll(u)`、`const f = fetch`、`typeof fetch`、`function fetch(u) {}`、`const o = { async fetch(id) {} }`、`const o = { fetch(id) {} }`、`const o = { fetch(id): Promise<void> {} }`、`interface A { fetch(id: string): void }`、前一行沒有分號的 `interface A {⏎a: string⏎fetch(id: string): void⏎}`、同樣但前一行是 `a: Promise<void>`、註解與字串裡的。
+- 範圍：`spa/src/a.test.ts`、`spa/src/__tests__/a.ts`、`electron/a.ts`、`spa/src/a.go` 都不算。
 
 `TestSpaBareLocalStorage`：`localStorage.getItem(k)`、`window.localStorage`、`typeof localStorage` 各算 1，同一行兩次算 2；`sessionStorage`、`localStorageKey`、`myLocalStorage`、`_localStorage`、註解與字串裡的不算；`spa/src/lib/storage/a.ts` 不算，`spa/src/lib/storage-backup/a.ts` 要算。
 
 `TestSpaRulesUnreadable`：含關鍵字、樣板沒收尾的檔，兩支規則的 `count` 都回錯誤，訊息含檔案路徑。
 
+`TestSpaRulesRegistered`：從正式的 `rules` 挑出名稱以 `spa-` 開頭的（要正好兩支），假 repo 的兩支 baseline 都是空檔、各有一處違規 → `runGuard` 兩條紅，訊息各含規則名與檔案路徑。少註冊任何一支都要失敗。
+
 - [ ] **Step 2:** `pdx test go-pkg -- ./internal/archguard/`，預期編譯失敗。
 - [ ] **Step 3: 實作。** 先用 `bytes.Contains` 篩掉沒有關鍵字的檔再 `codeOnly`。`fetch` 要是完整的識別字（`$`、`_` 也是識別字的一部分），後面隔空白接 `(`。
-  - 前面是 `.`（不是 `...`）：再前面是 `window`、`globalThis`、`self`，而且它自己前面不是 `.`，才算。
+  - 前面是 `.`（不是 `...`）：再前面是 `window`、`globalThis`、`self`，而且它自己前面不是 `.`（`...` 可以），就直接算 1，不再做下面的定義判斷；否則不算。
   - 前面是 `function`：不算。
-  - 找到對應的右括號，後面接 `{`：是定義，不算。後面接 `:`：前一個有意義的字元是 `{ , ; } > ] )`（`=>` 除外），或前一個字不是 Task 1 那串關鍵字，才是定義；否則是三元運算子裡的呼叫，要算。
+  - 找到對應的右括號，同一行接著 `{`：是定義，不算（換行後才 `{` 的是另一個區塊，要算）。
+  - 後面接 `:`（可以隔換行）：看 `fetch` 前面。是一個字時，那個字不在 Task 1 的關鍵字裡才是定義；不是字時，那個字元是 `{ , ; } > ] ) "` 之一（`=>` 除外）才是定義。其他都是三元運算子裡的呼叫，要算。
 - [ ] **Step 4: 產生 baseline**：`pdx test arch-guard-tighten`。
   - 既有的 baseline 若跟著變動，用 `git checkout --` 還原：收緊是 lead 在 bump 做的事。若因別的規則紅而什麼都沒寫，停下來回報。
   - 和 `~/.local/share/purdex-lead/arch-guard/ts-truth-prod.txt`（欄位：路徑、fetch 數、localStorage 數）逐檔核對。預期 `spa-bare-fetch` 13 行共 20，`spa-bare-localstorage` 17 行共 46。後者的參考檔要先去掉 `spa/src/lib/storage/`。
@@ -118,6 +122,6 @@ pdx test go-changed ./internal/archguard/
 pdx test lint
 ```
 
-改壞法一次一條：正規表示式一律當除號；`${` 不推堆疊；字串可以跨行；不看 `window.` 前面的 `.`；三元運算子當成定義；`codeOnly` 的錯誤吞掉；`lib/storage/` 的排除少了結尾的 `/`。
+改壞法一次一條：正規表示式一律當除號；`${` 不推堆疊；字串可以跨行；不看 `window.` 前面的 `.`；三元運算子當成定義；`codeOnly` 的錯誤吞掉；`rules` 少註冊一支；`lib/storage/` 的排除少了結尾的 `/`。
 
 PR 開好後，主 session 用正式的程式再跟 TypeScript parser 比一次全部 `spa/src`（腳本不進 repo）。`[ready]` 附上這兩支規則會擋到哪些開著的 PR。
