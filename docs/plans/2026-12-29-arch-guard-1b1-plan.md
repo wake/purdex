@@ -77,19 +77,34 @@ func WriteError(w http.ResponseWriter, status int, code, detail string)
 - 沒有任何 `time.Sleep` 的套件不出現在結果裡。
 
 `TestGoResponseHelper`：
-- 五個名稱各一個函式 → 5；方法形式也算；`(w http.ResponseWriter, v any)` 這種參數較少的也算。
+- 五個名稱各一個函式 → 5；`import h "net/http"` 搭配 `h.ResponseWriter` 也算；方法形式也算；`(w http.ResponseWriter, v any)` 這種參數較少的也算。
 - 不算：`writeJSON(w io.Writer, v any)`、`WriteJSON(w http.ResponseWriter, …)`、`jsonError(w http.ResponseWriter, …)`、沒有參數的 `writeErr()`、`_test.go` 裡的定義、註解與字串裡的。
+
+`TestCountRuleLifecycle`（假 repo、`[]rule{goTestSleep}`）：一個套件有 2 處，依序 ①`update` 產生上限 2 → ②改成 1 處，不帶 `update`：沒有紅，提示可以收緊 → ③`update`：上限 1 → ④改成 0 處再 `update`：那一行刪掉，檔案是空的 → ⑤再加 1 處：紅，訊息含 `上限 0`。另外：某個檔語法錯誤時 `update` 是紅，baseline 的位元組不變。
 
 兩支規則各一條：含有關鍵字但語法錯誤的檔 → `count` 回錯誤，訊息含檔案路徑。
 
 `fakeRepo` 的既有案例用真的 `rules`，加了規則後會因缺 baseline 而紅。改成這些案例只傳 `[]rule{fileLines}`，不要替它們補 baseline；`TestArchGuard` 仍用 `rules`。
 
 - [ ] **Step 2:** `pdx test go-pkg -- ./internal/archguard/`，預期編譯失敗。
-- [ ] **Step 3: 實作。** 先用 `bytes.Contains` 篩掉沒有 `time.Sleep`／`http.ResponseWriter` 的檔，再 `parser.ParseFile`；全 repo 都解析會多花好幾秒。鍵用 `path.Dir`。
-- [ ] **Step 4: 產生 baseline**：`pdx test arch-guard-tighten`。核對總數：`time.Sleep` 規格量到 670 處、68 個目錄；回應函式用 `rg` 另外數一次。和規格不同時先查清楚是 main 變了還是數法不同。`file-lines.txt` 不該有變動。
+- [ ] **Step 3: 實作。** 先用 `bytes.Contains` 篩掉沒有 `Sleep`／`ResponseWriter` 這個字的檔（不要用帶點的寫法篩，點的前後可以有註解），再 `parser.ParseFile`；全 repo 都解析會多花好幾秒。鍵用 `path.Dir`。第一個參數的型別只看是不是 `<任何套件名>.ResponseWriter`，這樣 `net/http` 改名匯入也算。
+- [ ] **Step 4: 產生 baseline**：`pdx test arch-guard-tighten`。
+  - `file-lines.txt` 若跟著變動，用 `git checkout --` 還原它：收緊是 lead 在 bump 做的事。若因 `file-lines` 紅而什麼都沒寫，停下來回報。
+  - 逐目錄核對：用 `rg` 另外數一次（`time.Sleep` 在 `_test.go`、回應函式在非測試檔），和兩個 baseline 逐行比，每個差異都要說得出原因（註解、字串、排除的目錄）。參考值：`time.Sleep` 約 671 處、68 個目錄；回應函式 42 個、27 個目錄，其中 `internal/module/fleet` 是 3。
 - [ ] **Step 5:** `pdx test arch-guard`，預期通過；看掃描以外多花幾秒。
-- [ ] **Step 6: 規格 §4 第 2 點**加一項：收緊只由 lead 在 bump 的工作樹跑一次，不支援兩個程序同時對同一個工作樹收緊。
+- [ ] **Step 6: 規格 §4 第 2 點**加一項：收緊只由 lead 在 bump 的工作樹跑一次，不支援兩個程序同時對同一個工作樹收緊。§5.5 的表格下面加下節的內容。
 - [ ] **Step 7:** Commit：`feat(archguard): go-test-sleep 與 go-response-helper`
+
+### 規格 §5.5 要加的內容
+
+> 新程式直接用這兩個函式。回應要多帶欄位時，自己定 struct，再呼叫 `WriteJSON`。
+> 既有的不搬；之後要搬時，下面這些**不能直接替換**：
+> - `conversation.writeJSON` 收的是已經編碼好的 `[]byte`，直接換會變成 Base64 字串。
+> - `team.writeErr` 多帶 `approval` 欄位。
+> - `devices`、`notify` 的 `writeError` 在 `detail` 是空字串時仍會送出該欄位。
+> - `devices`、`notify`、`hosttransfer` 會設 `no-store`，要搬到呼叫端。
+> - `dialogue`、`internal/module/modevents`、`hostconfig` 編碼失敗時改送 500；`profiles`、`fleet`、`watch`、`team` 編碼失敗時會記 log。
+> - 用 `json.Marshal` 的那幾份，結尾沒有換行。
 
 ## PR 層
 
