@@ -331,6 +331,38 @@ func TestSearch_CancelledRequestWritesNothing(t *testing.T) {
 			}
 		})
 	}
+	// The last reads of a batch: nothing is written for a client that left by then.
+	for name, c := range map[string]struct {
+		cursorAtOldest bool
+		cancelOn       int // the clock read that cancels and ends the batch: 1 sets the deadline, 2 follows the first message
+	}{"nothing older than the cursor": {true, 1}, "after the last message of the batch": {false, 2}} {
+		t.Run(name, func(t *testing.T) {
+			e := searchEnv(t)
+			e.transcript(idleTurns(4))
+			body := obj{"q": "answer"}
+			if c.cursorAtOldest {
+				first := search(t, e, obj{"q": "question", "limit": 1})
+				body["cursor"] = first.Cursor[:strings.IndexByte(first.Cursor, ':')] + ":0"
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			reads := 0
+			e.mod.now = func() time.Time {
+				if reads++; reads < c.cancelOn {
+					return time.Unix(0, 0)
+				}
+				cancel()
+				return time.Unix(int64(reads), 0) // far past the deadline after the first read
+			}
+			b, _ := json.Marshal(body)
+			w := httptest.NewRecorder()
+			w.Code = 0
+			e.mux.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodPost, searchPath, bytes.NewReader(b)))
+			if w.Body.Len() != 0 || w.Code != 0 || reads != c.cancelOn {
+				t.Fatalf("status %d body %q clock reads %d", w.Code, w.Body.String(), reads)
+			}
+		})
+	}
 }
 
 // BenchmarkSearchScan scans 20 MB of mixed Chinese and English for a word that is nowhere (spec §6: below 20 MB/s the

@@ -181,6 +181,9 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	if r.Context().Err() != nil { // it may have gone during the last message, or with nothing left to scan
+		return
+	}
 	body, _ := json.Marshal(out)
 	writeJSON(w, http.StatusOK, body)
 }
