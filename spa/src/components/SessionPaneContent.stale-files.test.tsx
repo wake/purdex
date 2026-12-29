@@ -2,7 +2,7 @@
 // FileTreePane, with every mount's session code and every `treeList` request recorded.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { StrictMode, useEffect } from 'react'
-import { render, cleanup, act } from '@testing-library/react'
+import { render, screen, cleanup, act } from '@testing-library/react'
 import { TabContent } from './TabContent'
 import { SessionPaneContent } from './SessionPaneContent'
 import { registerModule, clearModuleRegistry } from '../lib/module-registry'
@@ -14,7 +14,7 @@ import { emptyDoc } from '../lib/conversations/model'
 import { useHostStore } from '../stores/useHostStore'
 import { useTabStore } from '../stores/useTabStore'
 import { useUISettingsStore } from '../stores/useUISettingsStore'
-import { useSessionViewStore, sessionBinding } from '../stores/useSessionViewStore'
+import { sessionBinding, useSessionViewStore } from '../stores/useSessionViewStore'
 import { useShownHostsStore } from '../stores/useShownHostsStore'
 import { useNexHostStore } from '../stores/useNexHostStore'
 import { createTab } from '../types/tab'
@@ -23,10 +23,17 @@ import type { PaneConversation } from '../hooks/useConversationOfPane'
 
 const conv = vi.hoisted(() => ({ value: { state: 'off' } as unknown }))
 const seen = vi.hoisted(() => ({ mounted: [] as string[], asked: [] as string[] }))
+/** Every render of the terminal view: for which session, and whether its layer was the one on show. */
+const terminal = vi.hoisted(() => ({ renders: [] as { code: string; shown: boolean }[] }))
 vi.mock('../lib/conversations/sidebar-tabs', () => ({ useSidebarTabIds: () => [] }))
 vi.mock('../hooks/useConversationOfPane', () => ({ useConversationOfPane: () => conv.value }))
 vi.mock('../hooks/useConversationViewGate', () => ({ useConversationViewGate: () => ({ ok: true, reason: null }) }))
-vi.mock('./TerminalView', () => ({ default: () => <div data-testid="terminal-view" /> }))
+vi.mock('./TerminalView', () => ({
+  default: ({ sessionCode, visible }: { sessionCode: string; visible: boolean }) => {
+    terminal.renders.push({ code: sessionCode, shown: visible })
+    return <div data-testid="terminal-view" />
+  },
+}))
 vi.mock('./file-tree/FileTreePane', async (orig) => {
   const real = await orig<typeof import('./file-tree/FileTreePane')>()
   return { ...real, FileTreePane: (p: React.ComponentProps<typeof real.FileTreePane>) => {
@@ -42,6 +49,7 @@ vi.mock('../lib/host-api', async (orig) => ({ ...(await orig<typeof import('../l
 vi.mock('../lib/host-config-api', async (orig) => ({ ...(await orig<typeof import('../lib/host-config-api')>()), fetchHostConfig: () => Promise.reject(new Error('no network')) }))
 vi.mock('../lib/rebuild/cwd-probe', () => ({ probeSessionCwd: vi.fn() }))
 vi.mock('../lib/rebuild/provenance-probe', () => ({ probeSessionProvenance: vi.fn() }))
+vi.mock('./git-review/ChangesPanel', () => ({ ChangesPanel: () => <div /> }))
 vi.mock('./deck/SessionInput', () => ({ SessionInput: () => <div data-testid="input-footer" /> }))
 
 const H = 'host-1'
@@ -53,9 +61,11 @@ const { pane } = first.layout as { pane: { id: string; content: object } }
 const PANE = pane.id
 const tabOn = (sessionCode: string) =>
   ({ ...first, id: TAB, layout: { type: 'leaf', pane: { id: PANE, content: { ...pane.content, sessionCode } } } }) as unknown as Tab
+// One message: the chat draws no panel beside an empty conversation.
+const doc = { ...emptyDoc(), turns: [{ id: 't0', index: 0, started_at: 1, outcome: 'done' as const, items: [{ type: 'user' as const, id: 'u', at: 1, index: 0, text: 'hi', source: 'human' as const }] }] }
 const ready = (sessionId: string): PaneConversation => ({
   state: 'ready', hostId: H, sessionId,
-  entry: { doc: { ...emptyDoc() }, status: 'live', reason: '', paging: false, subagents: {} },
+  entry: { doc, status: 'live', reason: '', paging: false, subagents: {} },
 })
 const openOldFiles = () => act(() => openPanel(PANE, conversationBinding(H, 's1'), { kind: 'files', hostId: H, sessionCode: OLD }, { keepBack: true }))
 const ui = (code: string, strict = false) => {
@@ -65,9 +75,9 @@ const ui = (code: string, strict = false) => {
 }
 
 const VIEWS = ['terminal', 'deck', 'chat'] as const
-const setView = (v: (typeof VIEWS)[number]) => act(() => {
-  for (const code of [OLD, NEW]) useSessionViewStore.getState().setView(TAB, PANE, sessionBinding(H, code), v)
-})
+const setView = (v: (typeof VIEWS)[number], code = OLD) => act(() => useSessionViewStore.getState().setView(TAB, PANE, sessionBinding(H, code), v))
+/** The view on the screen, read from the DOM and not from the store. */
+const viewOnShow = () => (screen.queryByTestId('session-view-deck') ? 'deck' : screen.queryByTestId('session-view-chat') ? 'chat' : 'terminal')
 
 afterEach(() => { vi.restoreAllMocks() })
 beforeEach(() => {
@@ -97,15 +107,21 @@ async function moveWithTreeOpen(view: (typeof VIEWS)[number], next: 'loading' | 
   await act(async () => { r = render(ui(OLD, strict)) })
   openOldFiles()
   await act(async () => {})
-  // The tree was really there: without this an always-empty panel would pass.
+  // The case starts where its name says, with the old tree mounted: one record per pane holds the view, so writing the new
+  // session's view up front would silently start every case in the terminal.
+  expect(viewOnShow()).toBe(view)
   expect(new Set(seen.mounted)).toEqual(new Set([OLD]))
   expect(new Set(seen.asked)).toEqual(new Set([OLD]))
   seen.mounted.length = 0
   seen.asked.length = 0
+  terminal.renders.length = 0
   // With its memory dropped, a mounted tree also asks the daemon.
   if (memory === 'dropped') act(() => forgetTreeMemory(PANE))
   conv.value = next === 'loading' ? { state: 'loading' } : ready(next === 'same' ? 's1' : 's2')
   await act(async () => { r.rerender(ui(NEW, strict)) })
+  // Red here means that guarding the terminal layer alone is not enough: the first render after the move was not the terminal's.
+  expect(terminal.renders.find((x) => x.code === NEW)).toEqual({ code: NEW, shown: true })
+  expect(viewOnShow()).toBe('terminal')
   return { ...seen, panel: readPanel(PANE) }
 }
 const NOTHING = { mounted: [], asked: [], panel: undefined }
@@ -116,16 +132,29 @@ describe('a file tree left open for another tmux session', () => {
       expect(await moveWithTreeOpen(v, next, memory)).toEqual(NOTHING)
     })
 
+  it('left behind the changes panel: moving the pane drops the way back to it', async () => {
+    setView('deck')
+    let r!: ReturnType<typeof render>
+    await act(async () => { r = render(ui(OLD)) })
+    expect(viewOnShow()).toBe('deck')
+    openOldFiles()
+    act(() => openPanel(PANE, conversationBinding(H, 's1'), { kind: 'changes' }, { keepBack: true }))
+    expect(readPanel(PANE)?.back).toMatchObject({ kind: 'files', sessionCode: OLD })
+    await act(async () => { r.rerender(ui(NEW)) })
+    expect(readPanel(PANE)).toMatchObject({ content: { kind: 'changes' }, back: undefined })
+  })
+
   it('the same under StrictMode', async () => {
     expect(await moveWithTreeOpen('terminal', 'ready', 'dropped', true)).toEqual(NOTHING)
   })
 
-  // Guards the premise the hook's comment names: SessionSplit draws the panel only once measured, so on a remount the close comes
+  // SessionSplit draws the panel only once measured, so on a remount the close comes
   // first. No `widthOverride` here: it would draw the panel in the first commit, which the App never does.
   it.each(VIEWS)('the pane mounts again on the same conversation, %s view: the old tree is neither mounted nor asked for', async (v) => {
-    setView(v)
+    setView(v, NEW)
     openOldFiles()
     await act(async () => { render(ui(NEW)) })
+    expect(viewOnShow()).toBe(v)
     expect({ ...seen, panel: readPanel(PANE) }).toEqual(NOTHING)
   })
 })
