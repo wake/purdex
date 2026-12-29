@@ -345,12 +345,8 @@ export interface UnattendedView extends UnattendedState {
   truncated: boolean
   /** The next page's `before` cursor (a `decided_at`); present only when truncated. */
   next_before?: number
-  /** PUT only: open requests the switch-on approved. */
-  swept?: number
   /** PUT only (`team.person.v1`): the lead / adopt cards the switch-on refused (they close `cancelled` / `unattended_refused`). */
   refused?: number
-  /** PUT only: auto-approvable requests still open after the sweep (the daemon's next tick approves them). */
-  pending?: number
   /** PUT only: the write took effect but the list could not be read — `approved` is `[]` and says nothing. */
   list_failed?: boolean
   /**

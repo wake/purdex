@@ -120,12 +120,8 @@ describe('unattended-api', () => {
       ['next_before is negative', view({ truncated: true, next_before: -5 })],
       ['next_before is a string', view({ truncated: true, next_before: '2000' })],
       ['next_before is 0 on a last page', view({ next_before: 0 })],
-      ['swept is negative', view({ swept: -1 })],
-      ['swept is a string', view({ swept: '2' })],
       ['refused is negative', view({ refused: -1 })],
       ['refused is a string', view({ refused: '2' })],
-      ['pending is negative', view({ pending: -1 })],
-      ['pending is null', view({ pending: null })],
       ['list_failed is a string', view({ list_failed: 'yes' })],
       ['a lead row is malformed', view({ approved: [row('a1', 2_000), { ...row('a0', 1_500), origin: null }] })],
       ['a lead row has a bad created_at', view({ approved: [{ ...row('a1', 2_000), kind: 'lead', created_at: 'x' }] })],
@@ -204,7 +200,7 @@ describe('unattended-api', () => {
 
   describe('putUnattended', () => {
     it('PUTs {on, client} with this app\'s client descriptor', async () => {
-      testGlobal.fetch.mockResolvedValueOnce(json(view({ swept: 2, pending: 0 })))
+      testGlobal.fetch.mockResolvedValueOnce(json(view()))
       const v = await putUnattended(hostId, true)
       const [url, init] = testGlobal.fetch.mock.calls[0]
       expect(url).toBe('http://100.64.0.2:7860/api/team/unattended')
@@ -212,15 +208,13 @@ describe('unattended-api', () => {
       expect(new Headers(init.headers).get('Content-Type')).toBe('application/json')
       expect(JSON.parse(init.body)).toEqual({ on: true, client: { kind: 'app', label: 'Purdex.app' } })
       expect(v.on).toBe(true)
-      expect(v.swept).toBe(2)
-      expect(v.pending).toBe(0)
     })
 
-    it('refused (relay v2): the lead / adopt cards unattended mode refused, read like swept', async () => {
-      testGlobal.fetch.mockResolvedValueOnce(json(view({ swept: 1, refused: 3 })))
+    it('refused (relay v2): the lead / adopt cards unattended mode refused', async () => {
+      testGlobal.fetch.mockResolvedValueOnce(json(view({ refused: 3 })))
       const v = await putUnattended(hostId, true)
       expect(v.refused).toBe(3)
-      testGlobal.fetch.mockResolvedValueOnce(json(view({ swept: 1 })))
+      testGlobal.fetch.mockResolvedValueOnce(json(view()))
       expect((await putUnattended(hostId, true)).refused).toBeUndefined() // an older daemon sends none
     })
 

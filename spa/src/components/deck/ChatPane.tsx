@@ -62,7 +62,7 @@ export function ChatPane({ paneId, conversation, title, isActive, isFocusTarget,
 
   const hostId = ready?.hostId
   const sessionId = ready?.sessionId
-  const onReturnToLive = useCallback(() => (hostId && sessionId ? useConversationStore.getState().returnToLive(hostId, sessionId) : Promise.resolve()), [hostId, sessionId])
+  const onReturnToLive = useCallback(() => (hostId && sessionId ? useConversationStore.getState().returnToLive(hostId, sessionId) : Promise.resolve(false)), [hostId, sessionId])
   const onLoadOlder = useCallback(() => { if (hostId && sessionId) void useConversationStore.getState().loadBefore(hostId, sessionId) }, [hostId, sessionId])
 
   // ⌘F searches this conversation — only while the focus is in this pane (the terminal's and the editor's ⌘F are not ours).

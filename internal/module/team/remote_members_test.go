@@ -230,7 +230,7 @@ func TestGates_RemoteMemberIsAMember(t *testing.T) {
 		seedRemote(t, s, "mk-1", "sid-1", 600)
 		op := selfOp("op-1", "sid-1", "_abc123", 1000)
 		a := selfRelayRow(op)
-		if _, _, err := s.CreateSelfRelayApproved(op, a, "h1", unattendedClose(2000, nil)); !errors.Is(err, ErrMemberRelayIsLeads) {
+		if _, _, err := s.CreateSelfRelayApproved(op, a, "h1", approvedClose(2000, nil)); !errors.Is(err, ErrMemberRelayIsLeads) {
 			t.Fatalf("err = %v, want ErrMemberRelayIsLeads", err)
 		}
 		if _, ok, _ := s.Get(a.ID); ok {

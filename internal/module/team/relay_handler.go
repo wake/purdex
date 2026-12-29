@@ -166,49 +166,6 @@ func (m *Module) handleRelayHello(w http.ResponseWriter, r *http.Request) {
 	m.writeJSON(w, http.StatusOK, resp)
 }
 
-// handleRelaySelf is POST /api/relay/self (spec §8.7): the per-session
-// pause. "on" lifts the session's own pause only — never a host switch
-// that is off; "status" reads. A member is told its relay is the lead's.
-func (m *Module) handleRelaySelf(w http.ResponseWriter, r *http.Request) {
-	var req team.RelaySelfRequest
-	if !m.decodeBody(w, r, &req) {
-		return
-	}
-	if strings.TrimSpace(req.SessionID) == "" {
-		m.writeErr(w, http.StatusBadRequest, team.ErrBadRequest, "session_id is required", nil)
-		return
-	}
-	switch req.Action {
-	case "on", "off":
-		role, err := m.relayRole(req.SessionID)
-		if err != nil {
-			m.logf("[team] relay self %s: %v", req.SessionID, err)
-			m.writeErr(w, http.StatusInternalServerError, errStorage, "role unreadable; see the daemon log", nil)
-			return
-		}
-		if role == roleMember {
-			m.writeErr(w, http.StatusConflict, team.ErrMemberRelayIsLeads, "member 的接力由 lead 安排", nil)
-			return
-		}
-		if err := m.store.SetSelfRelayPaused(req.SessionID, req.Action == "off", m.now()); err != nil {
-			m.logf("[team] relay self %s: %v", req.SessionID, err)
-			m.writeErr(w, http.StatusInternalServerError, errStorage, "team.db failed; see the daemon log", nil)
-			return
-		}
-	case "status":
-	default:
-		m.writeErr(w, http.StatusBadRequest, team.ErrBadRequest, `action must be "off", "on" or "status"`, nil)
-		return
-	}
-	role, state, hostSwitch, err := m.selfRelayState(req.SessionID)
-	if err != nil {
-		m.logf("[team] relay self %s: %v", req.SessionID, err)
-		m.writeErr(w, http.StatusInternalServerError, errStorage, "role or switches unreadable; see the daemon log", nil)
-		return
-	}
-	m.writeJSON(w, http.StatusOK, team.RelaySelfResponse{SelfRelay: state, HostSwitch: hostSwitch, Member: role == roleMember})
-}
-
 // handleRelayWait is GET /api/relay/wait/{id}?wait=N: the self_relay
 // approval row's long-poll, with the same lease renewal as a lead request
 // (spec §8.7 (b) "The lease is renewed by the mod's wait"). It is

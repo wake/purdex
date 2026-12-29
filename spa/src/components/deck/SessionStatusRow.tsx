@@ -20,11 +20,9 @@ interface Props {
   /** The pane's recorded cwd (rebuild record): used when the snapshot has none. */
   cwd?: string
   ctx: Pick<DeckFooterContext, 'paneKey' | 'hostId' | 'sessionId' | 'usage'>
-  /** The deck / chat footer asks for the sidebar switch; the terminal's row does not (it has no sidebar). */
-  sidebarToggle?: boolean
 }
 
-export function SessionStatusRow({ sessionCode, cwd, ctx, sidebarToggle }: Props) {
+export function SessionStatusRow({ sessionCode, cwd, ctx }: Props) {
   const entry = useAgentStore((s) => s.ccStatus[compositeKey(ctx.hostId, sessionCode)])
   const agentType = useAgentStore((s) => s.agentTypes[compositeKey(ctx.hostId, sessionCode)])
   // the same colour set the tab badge reads: an agent session's terminal colours, a plain terminal's console colours
@@ -47,7 +45,7 @@ export function SessionStatusRow({ sessionCode, cwd, ctx, sidebarToggle }: Props
         <FilesButton paneKey={ctx.paneKey} hostId={ctx.hostId} sessionId={ctx.sessionId} sessionCode={sessionCode} />
         {/* no conversation (a bare shell): the git API is keyed by the session id and cannot be asked */}
         {ctx.sessionId !== '' && <ChangesButton paneKey={ctx.paneKey} hostId={ctx.hostId} sessionId={ctx.sessionId} />}
-        {sidebarToggle && <SidebarToggle hostId={ctx.hostId} />}
+        <SidebarToggle hostId={ctx.hostId} />
       </>}
     />
   )

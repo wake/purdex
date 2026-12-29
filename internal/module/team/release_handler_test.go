@@ -56,30 +56,23 @@ func TestRelease_ReleasesAndOwesTheNotice(t *testing.T) {
 	}
 }
 
-// After a release the session is `none` again: its self relay follows the host switch, then its own pause (decision 14).
+// After a release the session is `none` again: hello follows the host switch, then its own pause (decision 14). A begin without a
+// person token answers self_relay_off where a session still a member would get member_relay_is_leads.
 func TestRelease_HelloAndBeginMatrix(t *testing.T) {
 	for _, c := range []struct {
-		solo, paused     bool
+		solo             bool
 		wantHello        string
 		wantBeginCode    int
 		wantBeginRefusal string
 	}{
-		{true, false, "on", http.StatusCreated, ""},
-		{false, false, "off", http.StatusConflict, team.ErrSelfRelayOff},
-		{true, true, "paused", http.StatusConflict, team.ErrSelfRelayPaused},
-		{false, true, "off", http.StatusConflict, team.ErrSelfRelayOff},
+		{true, "on", http.StatusConflict, team.ErrSelfRelayOff},
+		{false, "off", http.StatusConflict, team.ErrSelfRelayOff},
 	} {
-		t.Run(fmt.Sprintf("solo=%v/paused=%v", c.solo, c.paused), func(t *testing.T) {
+		t.Run(fmt.Sprintf("solo=%v", c.solo), func(t *testing.T) {
 			f := newFixture(t)
 			f.adoptedMember(t)
 			if code, _, _, body := f.release("_def456"); code != http.StatusOK {
 				t.Fatalf("release: %d %s", code, body)
-			}
-			f.switches.set(hostconfig.RelaySwitches{SelfSolo: true, SelfLead: true, MemberAuto: true})
-			if c.paused {
-				if code, _, body := f.self("sid-2", "off"); code != http.StatusOK {
-					t.Fatalf("pause: %d %s", code, body)
-				}
 			}
 			f.switches.set(hostconfig.RelaySwitches{SelfSolo: c.solo, SelfLead: true, MemberAuto: true})
 			if code, h, body := f.hello("sid-2"); code != http.StatusOK || h.Role != "none" || h.SelfRelay != c.wantHello {
@@ -89,6 +82,7 @@ func TestRelease_HelloAndBeginMatrix(t *testing.T) {
 			if code != c.wantBeginCode || (c.wantBeginRefusal != "" && decodeErr(t, body).Error != c.wantBeginRefusal) {
 				t.Fatalf("begin = %d %s, want %d %s", code, body, c.wantBeginCode, c.wantBeginRefusal)
 			}
+			f.approvedByPerson(f.personOpened("sid-2")) // the person's own /relay goes through whatever the switches say
 		})
 	}
 }

@@ -64,14 +64,14 @@ func (s *Store) moveOpWithRowIn(tx *sql.Tx, a team.Approval, at int64) (string, 
 	return op.ID, nil
 }
 
-// closeMemberRelay is closeWhere for a member_relay row: the CAS and the op's move in one transaction. An approve
-// is refused here: nobody approves a member relay any more.
-func (s *Store) closeMemberRelay(id string, c Close, guard string, guardArg int64) (team.Approval, bool, error) {
+// closeRelayCard closes a retired relay card (every close of a member_relay row, and the click that would approve a self_relay
+// one): the CAS and the op's move in one transaction. An approve is refused here: nobody approves such a card any more.
+func (s *Store) closeRelayCard(id string, c Close, guard string, guardArg int64) (team.Approval, bool, error) {
 	fail := func(err error) (team.Approval, bool, error) {
-		return team.Approval{}, false, fmt.Errorf("close member relay row %s: %w", id, err)
+		return team.Approval{}, false, fmt.Errorf("close relay card %s: %w", id, err)
 	}
 	if c.State == team.StateApproved {
-		return fail(errors.New("a member_relay row is not approved any more"))
+		return fail(errors.New("a relay card is not approved any more"))
 	}
 	tx, err := s.db.Begin()
 	if err != nil {

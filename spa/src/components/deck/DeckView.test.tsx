@@ -7,6 +7,8 @@ import type { ConversationItem, Turn } from '../../lib/conversations/types'
 import { useConversationStore, type ConversationEntry } from '../../stores/useConversationStore'
 import { DeckPane } from './DeckPane'
 import { DeckView } from './DeckView'
+import { findKey } from '../../lib/conversations/find-memory'
+import { requestJump } from '../../lib/conversations/jump-memory'
 
 const userItem = (id: string, index: number, text = id): ConversationItem => ({ type: 'user', id, at: 1, index, text, source: 'user' })
 const out = (n: number) => ({ text: Array.from({ length: n }, (_, i) => `r${i + 1}`).join('\n'), total_lines: n, total_bytes: 1, truncated: false })
@@ -212,8 +214,8 @@ describe('DeckView', () => {
 
     // returnToLive as a promise the test settles itself.
     const deferred = () => {
-      let resolve!: () => void
-      const promise = new Promise<void>((r) => { resolve = r })
+      let resolve!: (ok: boolean) => void
+      const promise = new Promise<boolean>((r) => { resolve = r })
       return { promise, resolve }
     }
     const detachedSetup = () => {
@@ -246,16 +248,30 @@ describe('DeckView', () => {
     it('when the call ends with the live window in, it goes to the end once', async () => {
       const { d, g, show } = detachedSetup()
       act(() => show({ detached: false, generation: 1 }))
-      await act(async () => { d.resolve() })
+      await act(async () => { d.resolve(true) })
       expect(g.scrollTo.mock.calls.filter(([o]) => (o as ScrollToOptions).top === 2000)).toHaveLength(1)
       expect(screen.queryByTestId('deck-to-bottom')).toBeNull()
     })
 
     it('when the call ends and the document is still detached (it failed), the intent is void: a live window later does not take the reader to the end', async () => {
       const { d, g, show } = detachedSetup()
-      await act(async () => { d.resolve() })
+      await act(async () => { d.resolve(false) })
       expect(g.scrollTo).not.toHaveBeenCalled()
       act(() => show({ detached: false, generation: 3 }))
+      expect(g.scrollTo).not.toHaveBeenCalled()
+    })
+
+    it('a jump request made before the call is over takes the place of the press: no scroll to the end', async () => {
+      const { d, g, show } = detachedSetup()
+      act(() => { requestJump(findKey('p-deck', 's'), { unitId: 'u:a', turnIndex: 0 }) })
+      act(() => show({ detached: false, generation: 1 }))
+      await act(async () => { d.resolve(true) })
+      expect(g.scrollTo).not.toHaveBeenCalled()
+    })
+
+    it('a call that answers false does not scroll, even when the live window lands in the same commit', async () => {
+      const { d, g, show } = detachedSetup()
+      await act(async () => { show({ detached: false, generation: 1 }); d.resolve(false) })
       expect(g.scrollTo).not.toHaveBeenCalled()
     })
 

@@ -32,7 +32,7 @@ describe('ChatPane', () => {
 
   it('hands the chat the detached state and the way back to live: the jump-to-latest button shows and asks for the live window', () => {
     Element.prototype.scrollTo = (() => {}) as never
-    const returnToLive = vi.fn(async () => {})
+    const returnToLive = vi.fn(async () => true)
     useConversationStore.setState({ returnToLive })
     render(<ChatPane {...base} conversation={ready(entry([turn(0, [userItem('a', 0)])], {}, { detached: true }))} />)
     fireEvent.click(screen.getByTestId('chat-to-bottom'))

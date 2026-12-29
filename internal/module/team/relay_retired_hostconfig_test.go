@@ -70,7 +70,7 @@ func TestRetiredHostConfig_SoloBeginHelloAndCompaction(t *testing.T) {
 func TestRetiredHostConfig_LeadRelayOfALocalMemberIsNotGated(t *testing.T) {
 	for _, pool := range []int{0, 2} {
 		t.Run(fmt.Sprintf("pool %d", pool), func(t *testing.T) {
-			f := gateFixture(t, true, true, pool)
+			f := gateFixture(t, true, pool)
 			retiredHostConfig(t, f)
 			f.streamOf()
 

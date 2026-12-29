@@ -3407,6 +3407,8 @@
   "watch.look.item.slots": "Slots",
   "watch.look.apply_all": "Shape and data to all {{n}}",
   "watch.look.reset": "Back to the default",
+  "watch.control.title": "tmux control connection",
+  "watch.control.show": "Show in session lists",
   "watch.push.title": "Push",
   "watch.push.switch": "Push to the phone",
   "watch.push.desc": "Alerts are pushed to the phone only while this is on, and only by the host that delivers them. While it is off they are still recorded on the 事件 tab.",

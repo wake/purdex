@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// #1857: SessionPresence is LiveSession's three-state form for a caller that knows only the session id. Gone only when the
+// #1857: SessionPresence is a session's presence for a caller that knows only the session id. Gone only when the
 // registry was read and nothing could still be the session: no listed entry has it AND no live pid has a file that could not be
 // verified (that file might be it). A registry that cannot be read, or such a file, is unknown. Mutation gates: unknown as gone
 // (each unknown row red); a bad file of a DEAD pid blocking (the dead-pid row red).
