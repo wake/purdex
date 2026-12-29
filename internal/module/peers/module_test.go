@@ -1281,7 +1281,9 @@ func TestHandlePeers_ScopeAll_PeerEchoesOurTokenIsRedacted(t *testing.T) {
 			UnknownRegistryFiles: []string{"/tmp/" + tok},
 			Peers: []ipeers.PeerRecord{{
 				RowKind: "session", SessionCode: "s1", SessionName: "sess-" + tok, Title: "t-" + tok, Cwd: "/w/" + tok, Name: "n-" + tok,
-				Agent: &ipeers.AgentInfo{Type: "cc", PeerName: "pn-" + tok, Version: "1"},
+				PreviousRefs: []string{"_q34psn", tok},
+				Agent: &ipeers.AgentInfo{Type: "cc", PeerName: "pn-" + tok, Version: "1",
+					Context: &ipeers.ContextInfo{ModelID: "m-" + tok, Effort: "e-" + tok}},
 			}},
 		})
 	}))
@@ -1299,6 +1301,20 @@ func TestHandlePeers_ScopeAll_PeerEchoesOurTokenIsRedacted(t *testing.T) {
 	}
 	if !strings.Contains(rr.Body.String(), "[redacted]") {
 		t.Fatalf("expected a [redacted] marker; body=%s", rr.Body.String())
+	}
+	var all ipeers.AllEnvelope
+	if err := json.Unmarshal(rr.Body.Bytes(), &all); err != nil {
+		t.Fatal(err)
+	}
+	if len(all.Hosts) != 2 || len(all.Hosts[1].Peers) != 1 || all.Hosts[1].Peers[0].Agent == nil || all.Hosts[1].Peers[0].Agent.Context == nil {
+		t.Fatalf("the peer's row or its context is gone: %s", rr.Body.String())
+	}
+	row := all.Hosts[1].Peers[0]
+	if want := []string{"_q34psn", "[redacted]"}; !slices.Equal(row.PreviousRefs, want) {
+		t.Errorf("previous_refs = %v, want %v", row.PreviousRefs, want)
+	}
+	if c := row.Agent.Context; c.ModelID != "m-[redacted]" || c.Effort != "e-[redacted]" {
+		t.Errorf("context = %+v, want only the token replaced", c)
 	}
 }
 
