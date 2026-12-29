@@ -138,7 +138,7 @@ func TestEarlier_WhatIsNotASegment(t *testing.T) {
 	}
 	e.putAs("-b", base+".superseded-3", userRow("B", 11, "started after the current one"))
 	e.putAs("-b", base+".superseded-4", userRow("B", 10, "started with the current one"))
-	e.putAs("-b", base+".superseded-5", []byte(`{"type":"mode"}`)) // no time at all
+	e.putAs("-b", base+".superseded-5", []byte(`{"type":"mode","uuid":"B"}`)) // no time at all
 	e.putAs("-b", base+".superseded-x", userRow("B", 1, "not a number"))
 	e.putAs("-b", sidA+".jsonl", userRow("B", 1, "another session"))
 	e.putAs("-b/deeper", base, userRow("B", 1, "depth 2"))
