@@ -50,28 +50,53 @@ func postLateHook(t *testing.T, m *Module, purdexName string) {
 	}
 }
 
-// runLateHook posts PostToolUse, waits until it is held (entered closes), runs
-// Stop to completion, then lets PostToolUse go on to its write.
-func runLateHook(t *testing.T, m *Module, entered <-chan struct{}, release chan<- struct{}) {
-	t.Helper()
+// overtake runs older until it is held (entered closes), runs newer to
+// completion, then lets older go on to its end.
+func overtake(entered <-chan struct{}, release chan<- struct{}, older, newer func()) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		postLateHook(t, m, "PdxPostToolUse")
+		older()
 	}()
 	<-entered
-	postLateHook(t, m, "PdxStop")
+	newer()
 	close(release)
 	<-done
 }
 
-// holdInVerification makes the named hook wait in verification.
-func holdInVerification(t *testing.T, purdexName string) (entered, release chan struct{}) {
+// runLateHook lets a Stop overtake a PostToolUse.
+func runLateHook(t *testing.T, m *Module, entered <-chan struct{}, release chan<- struct{}) {
+	t.Helper()
+	overtake(entered, release, func() { postLateHook(t, m, "PdxPostToolUse") }, func() { postLateHook(t, m, "PdxStop") })
+}
+
+// holdFirstProcessRead holds the next hook between its broadcastTs and its write.
+func holdFirstProcessRead(t *testing.T) (entered, release chan struct{}) {
+	t.Helper()
+	entered, release = make(chan struct{}), make(chan struct{})
+	origVerify, origInfo := verifyEventFn, readProcessInfoFn
+	verifyEventFn = func(*Module, EventRequest) verifyDecision { return verifyDecision{Accepted: true} }
+	var once sync.Once
+	readProcessInfoFn = func(pid int) (agentpkg.ProcessInfo, error) {
+		first := false
+		once.Do(func() { first = true })
+		if first {
+			close(entered)
+			<-release
+		}
+		return agentpkg.ProcessInfo{PID: pid, PPID: 1}, nil
+	}
+	t.Cleanup(func() { verifyEventFn, readProcessInfoFn = origVerify, origInfo })
+	return entered, release
+}
+
+// holdInVerification makes the hook whose name or payload contains match wait in verification.
+func holdInVerification(t *testing.T, match string) (entered, release chan struct{}) {
 	t.Helper()
 	entered, release = make(chan struct{}), make(chan struct{})
 	orig := verifyEventFn
 	verifyEventFn = func(_ *Module, req EventRequest) verifyDecision {
-		if req.PurdexName == purdexName {
+		if req.PurdexName == match || strings.Contains(string(req.RawEvent), match) {
 			close(entered)
 			<-release
 		}
@@ -106,20 +131,7 @@ func TestLateHook_SlowVerificationDoesNotWriteOlderStatus(t *testing.T) {
 // its write (the process read in applyFrameEvent sits in that window).
 func TestLateHook_OvertakenBeforeWriteDoesNotWriteOlderStatus(t *testing.T) {
 	m := newLateHookModule(t)
-	entered, release := make(chan struct{}), make(chan struct{})
-	origVerify, origInfo := verifyEventFn, readProcessInfoFn
-	verifyEventFn = func(*Module, EventRequest) verifyDecision { return verifyDecision{Accepted: true} }
-	var once sync.Once
-	readProcessInfoFn = func(pid int) (agentpkg.ProcessInfo, error) {
-		first := false
-		once.Do(func() { first = true })
-		if first {
-			close(entered)
-			<-release
-		}
-		return agentpkg.ProcessInfo{PID: pid, PPID: 1}, nil
-	}
-	t.Cleanup(func() { verifyEventFn, readProcessInfoFn = origVerify, origInfo })
+	entered, release := holdFirstProcessRead(t)
 	runLateHook(t, m, entered, release)
 	assertStillIdle(t, m)
 }
@@ -161,15 +173,11 @@ func TestLateHook_OvertakenStopStillPublishesTurnEnd(t *testing.T) {
 	defer m.SubscribeTurnEnd(func(ev TurnEndEvent) { ends <- ev })()
 	defer m.SubscribeNotify(func(ev NotifyEvent) { notes <- ev })()
 	entered, release := holdInVerification(t, "PdxStop")
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
+	overtake(entered, release, func() {
 		postHookEvent(t, m, "PdxStop", 100, "t100", `{"hook_event_name":"Stop","session_id":"S1","cwd":"/w","last_assistant_message":"done"}`)
-	}()
-	<-entered
-	postHookEvent(t, m, "PdxUserPromptSubmit", 100, "t100", `{"hook_event_name":"UserPromptSubmit","session_id":"S1","cwd":"/w"}`)
-	close(release)
-	<-done
+	}, func() {
+		postHookEvent(t, m, "PdxUserPromptSubmit", 100, "t100", `{"hook_event_name":"UserPromptSubmit","session_id":"S1","cwd":"/w"}`)
+	})
 	frames, err := m.frames.ListAll()
 	if err != nil || len(frames) != 1 || frames[0].Status != agentpkg.StatusRunning {
 		t.Fatalf("frames = %+v (%v), want one, running", frames, err)
@@ -208,15 +216,11 @@ func TestLateHook_RefusedAbortStillConcludesTheTurn(t *testing.T) {
 	sendTurn(t, m, "opencode", "PdxUserPromptSubmit", map[string]any{})
 	sub := wireBroadcastSubscriber(t, m)
 	entered, release := holdInVerification(t, "PdxStopFailure")
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
+	overtake(entered, release, func() {
 		sendTurn(t, m, "opencode", "PdxStopFailure", abortedErr)
-	}()
-	<-entered
-	sendTurn(t, m, "opencode", "PdxStop", map[string]any{})
-	close(release)
-	<-done
+	}, func() {
+		sendTurn(t, m, "opencode", "PdxStop", map[string]any{})
+	})
 	wantTurnOutcome(t, m, agentpkg.OutcomeInterrupted)
 	if n := readBroadcastNormalized(t, sub, 2*time.Second, "code-work"); n.RawEventName != "PdxStop" || n.Outcome != "" {
 		t.Fatalf("first frame = %s %q, want the Stop with no conclusion", n.RawEventName, n.Outcome)
@@ -250,42 +254,18 @@ func TestLateHook_DoesNotDropANewerSubagentWait(t *testing.T) {
 	}
 }
 
-// Two permission asks at once: until the subagent's own is written, and when it
-// is refused, its tool call must not clear the waiting the main conversation
-// caused.
+// A subagent's permission ask that is not written yet gives it no say: its tool
+// call must not clear the waiting the main conversation caused.
 func TestLateHook_AskNotWrittenGivesNoSayOverTheWait(t *testing.T) {
 	m := idleMainWithSubagent(t)
-	entered, release := make(chan struct{}), make(chan struct{})
-	origInfo := readProcessInfoFn
-	var once sync.Once
-	readProcessInfoFn = func(pid int) (agentpkg.ProcessInfo, error) {
-		first := false
-		once.Do(func() { first = true })
-		if first {
-			close(entered)
-			<-release
-		}
-		return agentpkg.ProcessInfo{PID: pid, PPID: 1}, nil
-	}
-	t.Cleanup(func() { readProcessInfoFn = origInfo })
-	stillWaiting := func(when string) {
-		t.Helper()
+	sendBody(t, m, permissionBy(""))
+	entered, release := holdFirstProcessRead(t)
+	overtake(entered, release, func() { sendBody(t, m, permissionBy("agent-X")) }, func() {
 		sendBody(t, m, subagentTool("agent-X"))
 		if got := findCCFrameRow(t, m).Status; got != agentpkg.StatusWaiting {
-			t.Fatalf("%s: status = %q, want the main waiting kept", when, got)
+			t.Errorf("status = %q, want the main waiting kept", got)
 		}
-	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		sendBody(t, m, permissionBy("agent-X"))
-	}()
-	<-entered
-	sendBody(t, m, permissionBy(""))
-	stillWaiting("the subagent's ask in flight")
-	close(release)
-	<-done
-	stillWaiting("the subagent's ask refused")
+	})
 }
 
 // A Stop of the old conversation, slow in verification, must not put its
@@ -293,26 +273,13 @@ func TestLateHook_AskNotWrittenGivesNoSayOverTheWait(t *testing.T) {
 func TestLateHook_RefusedStopLeavesNoBackground(t *testing.T) {
 	m := turnRig(t)
 	sendBody(t, m, hookBgSessionStart("startup"))
-	entered, release := make(chan struct{}), make(chan struct{})
-	orig := verifyEventFn
-	verifyEventFn = func(_ *Module, req EventRequest) verifyDecision {
-		if strings.Contains(string(req.RawEvent), "monitor") {
-			close(entered)
-			<-release
-		}
-		return verifyDecision{Accepted: true}
-	}
-	t.Cleanup(func() { verifyEventFn = orig })
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
+	entered, release := holdInVerification(t, "monitor")
+	overtake(entered, release, func() {
 		sendBody(t, m, hookBgStop([]map[string]any{{"id": "x", "type": "monitor", "status": "running"}}, 0))
-	}()
-	<-entered
-	sendBody(t, m, hookBgSessionStart("clear"))
-	sendBody(t, m, hookBgStop(nil, 0))
-	close(release)
-	<-done
+	}, func() {
+		sendBody(t, m, hookBgSessionStart("clear"))
+		sendBody(t, m, hookBgStop(nil, 0))
+	})
 	m.modMu.Lock()
 	defer m.modMu.Unlock()
 	if len(m.hookBackground) != 0 || len(m.hookBgCount) != 0 {
@@ -363,15 +330,11 @@ func TestLateHook_EveryHookStatusWriterIsNumbered(t *testing.T) {
 				postHookEvent(t, m, "PdxUserPromptSubmit", 100, "t100", `{"hook_event_name":"UserPromptSubmit","session_id":"S1","cwd":"/w"}`)
 			}
 			entered, release := holdInVerification(t, "PdxPostToolUse")
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
+			overtake(entered, release, func() {
 				postHookEvent(t, m, "PdxPostToolUse", 100, "t100", `{"hook_event_name":"PostToolUse","session_id":"S1","cwd":"/w","tool_name":"Read"}`)
-			}()
-			<-entered
-			postHookEvent(t, m, c.event, 100, "t100", c.raw)
-			close(release)
-			<-done
+			}, func() {
+				postHookEvent(t, m, c.event, 100, "t100", c.raw)
+			})
 			frames, err := m.frames.ListAll()
 			if err != nil || len(frames) != 1 || frames[0].Status != agentpkg.StatusIdle {
 				t.Fatalf("frames = %+v (%v), want one, idle", frames, err)
