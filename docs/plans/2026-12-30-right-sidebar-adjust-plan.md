@@ -86,16 +86,16 @@
 - 畫的時候反過來，存放順序不變；載入提示放在清單上面。
 - `UserBlock` 的 `TONE.you` 拆出 `OWN_TINT = 'bg-[#8b5cf6]/20'`、`OWN_RING = 'ring-1 ring-purple-500'` 共用，對話的樣子不變。
 - 分隔線 `border-purple-500/30`。滑過與鍵盤焦點：`OWN_TINT`；最後點過的：`OWN_TINT` 加 `OWN_RING`（`ring-inset`，不被捲動盒子切掉）與 `aria-current`。
-- 時間：次要文字色與 `purple-500` 各半，有底色的列改用 `text-text-primary`。對背景的對比（WCAG 相對亮度，混色在 sRGB 上算，`purple-500` 以 `#a855f7` 計）：
+- 時間：次要文字色與 `purple-500` 各半，有底色的列改用 `text-text-primary`。對背景的對比（WCAG 相對亮度，混色在 sRGB 上算；數字是隱藏視窗裡實際畫出來的顏色，Tailwind 4 的 `purple-500` 約 `#ad46ff`）：
 
 | 主題 | 背景 | 混色後對比 | 不混時 |
 |---|---|---|---|
-| dark | `#0a0a1a` | 5.94 | 7.72 |
-| light | `#f5f5f5` | 5.48 | 7.97 |
-| nord | `#2e3440` | 5.41 | 9.25 |
-| dracula | `#282a36` | 5.14 | 7.74 |
+| dark | `#0a0a1a` | 5.73 | 7.72 |
+| light | `#f5f5f5` | 5.67 | 7.97 |
+| nord | `#2e3440` | 5.20 | 9.25 |
+| dracula | `#282a36` | 4.97 | 7.74 |
 
-  60% 時 dracula 只剩 4.76、nord 4.84，離 4.5 太近，所以取一半。
+  紫再多一點，dracula 就離 4.5 太近，所以取一半。
 - 「最後點過」：`sidebar-memory` 加 `marked?: string`，`jumpTo` 回 `ok` 時寫入，`rebindSidebar` 清掉。寫入用 `setSidebarList` 那種「現存狀態的 binding 不符就不寫」的函式，不能用一般的 `put`（它會用舊的 binding 蓋掉現在的）。分頁已經切走但還是同一段對話時照寫，只是不收合。
 - 要不要收合改用當下的 `narrow`（ref），不用按下時的：跳轉期間寬度可能被拖過。
 - 測試：順序、提示在最上面、標記在切走再切回後還在、換對話清掉、跳轉失敗不標；跳轉期間換了對話不寫、也不影響新對話的狀態；跳轉期間窗格由寬變窄與由窄變寬。
