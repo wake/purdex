@@ -20,7 +20,7 @@ describe('TabArea', () => {
     expect([...bar.parentElement!.children]).toEqual([bar, content, slot])
     expect(bar).toHaveClass('col-start-1', 'row-start-1', 'min-w-0')
     expect(content).toHaveClass('col-span-2', 'row-start-2', 'min-w-0', 'min-h-0', 'relative', 'overflow-hidden')
-    expect(slot).toHaveClass('col-start-2', 'row-start-1', 'row-span-2', 'z-10')
+    expect(slot).toHaveClass('col-start-2', 'row-start-1', 'row-span-2', 'z-0')
     expect(slot.childElementCount).toBe(0)
   })
 
