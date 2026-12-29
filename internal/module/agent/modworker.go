@@ -33,6 +33,8 @@ type lightsDigest struct {
 	dots       string // the subagent refs' identities, in order
 	frameID    string // the representative pane's top frame
 	agentType  string
+	outcome    string
+	failure    string // kind and message
 }
 
 func lightsDigestOf(p *SessionProjection, n agentpkg.NormalizedEvent) lightsDigest {
@@ -41,6 +43,10 @@ func lightsDigestOf(p *SessionProjection, n agentpkg.NormalizedEvent) lightsDige
 		background: n.Background,
 		source:     n.Source,
 		agentType:  n.AgentType,
+		outcome:    n.Outcome,
+	}
+	if n.Failure != nil {
+		d.failure = n.Failure.Kind + "\x00" + n.Failure.Message
 	}
 	if p != nil && p.TopFrame != nil {
 		d.frameID = p.TopFrame.FrameID
