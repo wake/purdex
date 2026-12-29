@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { SessionSidebar } from './SessionSidebar'
 import { emptyDoc } from '../../lib/conversations/model'
 import { ConversationApiError, type SearchHit, type SearchPage } from '../../lib/conversations/api'
-import { clearAllFinds, findKey, patchFind, readFind, requestFind } from '../../lib/conversations/find-memory'
+import { clearAllFinds, closeFind, findKey, patchFind, readFind, requestFind } from '../../lib/conversations/find-memory'
 import { agentUnitId, userUnitId } from '../../lib/conversations/find-units'
 import { forgetJumpsOfPane, readJump } from '../../lib/conversations/jump-memory'
 import { forgetSidebar, openSidebarTab, readSidebar } from '../../lib/conversations/sidebar-memory'
@@ -78,6 +78,15 @@ describe('SearchTab: asking', () => {
     expect(searchConversation.mock.calls[0].slice(0, 2)).toEqual(['h', 's1'])
   })
 
+  it('a mount with a word that has no list waits the pause as typing does', async () => {
+    patchFind(KEY, { query: 'needle' })
+    await mount()
+    await tick(249)
+    expect(searchConversation).not.toHaveBeenCalled()
+    await tick(1)
+    expect(searchConversation).toHaveBeenCalledTimes(1)
+  })
+
   it('a word too short asks nothing and empties the list, and going back to the old word asks again', async () => {
     await mount()
     await type('needle')
@@ -125,8 +134,8 @@ describe('SearchTab: asking', () => {
     expect(rows()).toHaveLength(1)
   })
 
-  it('409 cursor_stale starts the search over', async () => {
-    searchConversation.mockResolvedValueOnce(answer([hit('u9')], 'c1')).mockRejectedValueOnce(new ConversationApiError(409, 'cursor_stale'))
+  it.each([[409, 'cursor_stale'], [400, 'bad_cursor']])('%s %s starts the search over', async (status, code) => {
+    searchConversation.mockResolvedValueOnce(answer([hit('u9')], 'c1')).mockRejectedValueOnce(new ConversationApiError(status, code))
     await mount()
     await type('needle')
     await tick()
@@ -143,18 +152,51 @@ describe('SearchTab: asking', () => {
     expect(rows()).toHaveLength(1)
   })
 
-  it.each(['query_too_short', 'query_too_long'])('400 %s is not asked again and shows as a too-short word does', async (code) => {
-    searchConversation.mockRejectedValue(new ConversationApiError(400, code))
+  const content = () => screen.getByTestId('session-sidebar-scroll').textContent
+
+  it.each([[400, 'query_too_short'], [400, 'query_too_long'], [403, 'forbidden'], [404, 'not_found']])('%s %s is asked once and draws nothing', async (status, code) => {
+    searchConversation.mockRejectedValue(new ConversationApiError(status, code))
     await mount()
-    await type(`refused ${code}`)
+    await type('needle')
     await tick(30_000)
     expect(searchConversation).toHaveBeenCalledTimes(1)
-    expect(screen.getByTestId('session-sidebar-scroll').textContent).toBe('')
-    cleanup()
-    await mount()
-    expect(screen.getByTestId('session-sidebar-scroll').textContent).toBe('')
-    expect(searchConversation).toHaveBeenCalledTimes(1)
+    expect(content()).toBe('')
   })
+
+  it('a refusal stays with its list: another rail tab and back asks nothing and draws nothing', async () => {
+    searchConversation.mockRejectedValue(new ConversationApiError(404, 'not_found'))
+    await mount()
+    await type('needle')
+    act(() => openSidebarTab(P, B, 'prompts'))
+    act(() => openSidebarTab(P, B, 'search'))
+    await tick(30_000)
+    expect(searchConversation).toHaveBeenCalledTimes(1)
+    expect(content()).toBe('')
+  })
+
+  it('a later batch refused: the rows stay, the end says nothing, and it is not asked again', async () => {
+    searchConversation.mockResolvedValueOnce(answer([hit('u9'), hit('a9')], 'c1')).mockRejectedValue(new ConversationApiError(403, 'forbidden'))
+    await mount()
+    await type('needle')
+    await tick(30_000)
+    expect(rows()).toHaveLength(2)
+    for (const key of ['deck.paging', 'deck.history_start', 'room.search.none']) expect(screen.queryByText(t(key))).toBeNull()
+    expect(searchConversation).toHaveBeenCalledTimes(2)
+  })
+
+  it('a word refused by one host still searches on another', async () => {
+    searchConversation.mockRejectedValueOnce(new ConversationApiError(404, 'not_found'))
+    await mount()
+    await type('needle')
+    cleanup()
+    useNexHostStore.setState({ byHost: { h2: { daemonCapabilities: ['conversations.search.v1'] } } } as never)
+    const other = 'h2\0s1'
+    openSidebarTab(P, other, 'search')
+    render(<SessionSidebar paneKey={P} binding={other} hostId="h2" sessionId="s1" widthOverride={1000}><div /></SessionSidebar>)
+    await tick(250)
+    expect(rows()).toHaveLength(1)
+  })
+
 })
 
 describe('SearchTab: rows', () => {
@@ -287,6 +329,35 @@ describe('SearchTab: a click', () => {
     act(() => openSidebarTab(P, B, 'prompts'))
     await act(async () => { done('ok') })
     expect(readSidebar(P, B).tab).toBe('prompts')
+    expect(readFind(KEY).seek).toBe(0)
+  })
+
+  it('the word changed while the jump was out: the bar stays, the jump is still asked, nothing collapses', async () => {
+    let done!: (r: string) => void
+    jumpTo.mockReturnValue(new Promise((r) => { done = r }))
+    await search([hit('u9')], 600)
+    await click()
+    await type('here')
+    await act(async () => { done('ok') })
+    expect(readFind(KEY)).toMatchObject({ seek: 0, sel: null })
+    expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('u9'), turnIndex: 9 })
+    expect(readSidebar(P, B).tab).toBe('search')
+  })
+
+  it.each([
+    ['the bar is closed', () => closeFind(KEY)],
+    ['the tab is left', () => openSidebarTab(P, B, 'prompts')],
+  ])('%s while the jump is out: no seek, the jump is still asked', async (_n, leave) => {
+    let done!: (r: string) => void
+    jumpTo.mockReturnValue(new Promise((r) => { done = r }))
+    await search([hit('u9')])
+    await click()
+    act(leave)
+    await tick()
+    expect(rows()).toHaveLength(0)
+    await act(async () => { done('ok') })
+    expect(readFind(KEY).seek).toBe(0)
+    expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('u9'), turnIndex: 9 })
   })
 
   it('a narrow pane is not collapsed by the jump of an instance that is gone', async () => {
@@ -298,5 +369,7 @@ describe('SearchTab: a click', () => {
     await mount(600)
     await act(async () => { done('ok') })
     expect(readSidebar(P, B).tab).toBe('search')
+    expect(readFind(KEY).seek).toBe(0)
+    expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('u9') })
   })
 })

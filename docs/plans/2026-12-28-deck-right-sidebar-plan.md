@@ -560,7 +560,7 @@
   - `SessionSidebar.tsx`（約 +12 行）：
     - 分頁定義表加上 `search`（圖示 `MagnifyingGlass`，`aria-label` 用 `room.search.placeholder`）；
     - 點搜尋圖示打開時，同時 `requestFind(findKey(paneKey, sessionId))`；
-    - **⌘F 也打開搜尋分頁**（§4.4）：搜尋列從關變開（`useFindState(...).open` 變成 true）時，若側欄沒有被一律隱藏、有搜尋的 capability、而且不是 `narrow`，就 `openSidebarTab(pane, binding, 'search')`（它會記下 `prevTab`）；
+    - **⌘F 也打開搜尋分頁**（§4.4）：搜尋列從關變開（`useFindState(...).open` 變成 true）時，若側欄沒有被一律隱藏、有搜尋的 capability、不是 `narrow`、而且既有的詳情面板沒有開著（§4.2：面板開著時側欄的記憶不動），就 `openSidebarTab(pane, binding, 'search')`（它會記下 `prevTab`）；
     - 搜尋列關掉（`open` 變成 false）而目前是搜尋分頁時，`restoreSidebarTab`：回到 `prevTab`（沒有就收合）。
 - `SessionSidebar.test.tsx`（約 +45 行）：點圖示同開；⌘F（搜尋列打開）會開搜尋分頁，`narrow`、一律隱藏、沒有 capability 三種情況各自不開；關搜尋列時原本開著「我的發言」就回到它、原本收合就收合。
 
