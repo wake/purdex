@@ -1,0 +1,17 @@
+spa/src/lib/conversations/attachment-memory.ts	3
+spa/src/lib/host-look-migration.ts	2
+spa/src/lib/host-reresolve.ts	1
+spa/src/lib/legacy-residue-cleanup.ts	1
+spa/src/lib/notification-dedup.ts	10
+spa/src/lib/persisted-memo.ts	6
+spa/src/lib/pool/pause.ts	2
+spa/src/lib/profile/leader.ts	4
+spa/src/lib/profile/section-store.ts	2
+spa/src/lib/profile/sync-status.ts	7
+spa/src/lib/shown-hosts.ts	1
+spa/src/lib/statusline-test-debug.ts	2
+spa/src/lib/team/adoption-wait.ts	1
+spa/src/stores/useLocalProfilesStore.ts	1
+spa/src/stores/useProfileStore.ts	1
+spa/src/stores/useShownHostsStore.ts	1
+spa/src/stores/useUISettingsStore.ts	1

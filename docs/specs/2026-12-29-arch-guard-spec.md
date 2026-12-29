@@ -22,8 +22,8 @@
 | TSX 非測試檔超過 400／800 行 | 14／1 個（共 417），最大 `spa/src/components/editor/storage/StoragePane.tsx` 848 |
 | JS 正式碼超過 800 行 | 2 個，在 `cmd/pdx/plugin/purdex/hooks/`：`register.js` 1,745、`events.js` 1,282 |
 | `writeJSON` | 26 個定義、354 個呼叫、25 個套件；沒有共用的版本 |
-| SPA 裸 `fetch` | 20 處、14 檔 |
-| SPA 裸 `localStorage`（`lib/storage/` 以外） | 44 行、17 檔 |
+| SPA 裸 `fetch` | 20 處、13 檔（`d7ee3db9a`，用 TypeScript parser 數） |
+| SPA 裸 `localStorage`（`lib/storage/` 以外） | 46 次、17 檔（同上） |
 | Go 測試的 `time.Sleep` | 670 處、68 個套件目錄 |
 | 檔名含 helper／util／misc 等 | 非測試 13 個程式檔，測試 25 個，目錄 0 個 |
 
@@ -183,8 +183,13 @@ JS 是另外加的：掛在 mod 的兩個檔也超過 800 行，沒有理由不�
 - 「裸」指 `spa/src` 的非測試檔直接呼叫全域的 `fetch(...)`，含 `window.`、`globalThis.`、`self.`。該用的是 `hostFetch`、`pinnedHostFetch`（`spa/src/lib/host-api.ts`）與 `nexFetch`（`spa/src/lib/nex/nex-api.ts`）。
 - 鍵是檔案，值是呼叫數。包裝自己也照列在 baseline 裡，不設特例。
 - 先去掉註解與字串，樣板字串裡 `${…}` 的程式碼保留，可以巢狀。正規表示式字面值也去掉。不算：`x.fetch(`、`refetch(` 這類較長的名稱、名為 `fetch` 的方法定義。
-- 已知漏網：把 `fetch` 當值傳出去，現在有一處（`spa/src/lib/nex/nex-sse.ts:68`）。
+- 已知漏網：把 `fetch` 當值傳出去，現在有一處（`spa/src/lib/nex/nex-sse.ts:68`）；`fetch?.(`、`(fetch)(`、`window?.fetch(`、`window['fetch'](` 這些寫法，現在都沒有。
+- `/` 是除號還是正規表示式，只看前面一個詞或符號，是近似的判斷。認錯時通常只影響那一行；正規表示式裡剛好有反引號時會影響到後面，多半以「樣板字串沒收尾」報紅。罕見的寫法（例如 `[...await /re/.exec(s)]`、沒有空白的 `a <!/re/`）會認錯，不再逐一處理。
+- 已知漏網，前處理的：`if (x) /re/` 這種右括號後面的正規表示式會被當成除號，JSX 屬性值裡的反斜線會被當成跳脫；裡面剛好有引號時，那一行後面的呼叫會漏算。識別字寫成 Unicode 跳脫、CRLF 檔裡用反斜線續行的字串，也會數錯。現在都沒有。
+- 已知漏網，三元運算子裡的：`ok ? <T>fetch(u) : b`，角括號的型別斷言會讓它看起來像方法簽章；用 `as` 沒有問題。
+- 已知誤算：區域變數或參數剛好叫 `fetch`；名為 `fetch` 的方法把 `{` 寫在下一行；名為 `fetch` 而且標了回傳型別的產生器。現在沒有；遇到就改變數名。
 - JSX 的文字內容不特別辨識。文字裡的撇號或 `//` 最多影響到那一行結束；文字裡真的寫出 `fetch(` 會被多算一筆。
+- 只處理含有 `fetch` 或 `localStorage` 字樣的檔。這些檔的樣板字串或區塊註解到檔尾都沒收尾，是**紅**並指出哪個檔，不當成 0。通常是 JSX 文字裡有落單的反引號，改寫成 `{'`'}` 即可。
 - `electron/` 不管：那裡沒有包裝可用。
 
 ### 5.4 `spa-bare-localstorage`（1b）
