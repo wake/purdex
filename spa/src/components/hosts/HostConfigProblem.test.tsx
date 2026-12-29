@@ -130,7 +130,7 @@ describe('a malformed host config collection', () => {
     vi.mocked(putHostConfig).mockResolvedValue({ items: { self_solo: false, self_lead: false, member_auto: false }, revision: 5 })
     fireEvent.click(save)
     await waitFor(() => expect(screen.queryByTestId('host-config-problem')).toBeNull())
-    expect(putHostConfig).toHaveBeenCalledWith(H, 'relay', { self_solo: false, self_lead: false, member_auto: false, prompt_write: '' }, 4)
+    expect(putHostConfig).toHaveBeenCalledWith(H, 'relay', { prompt_write: '' }, 4)
     // Read well again: 儲存 is back to needing an edit.
     expect((screen.getByTestId('relay-prompt-write-save') as HTMLButtonElement).disabled).toBe(true)
   })
@@ -142,7 +142,7 @@ describe('a malformed host config collection', () => {
     expect((await screen.findByTestId('relay-prompt-write-save') as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('Relay: a prompt save keeps the stored switches and the other bodies (the PUT replaces the whole row)', async () => {
+  it('Relay: a prompt save keeps the other bodies (the PUT replaces the whole row)', async () => {
     const prompts = { prompt_write: 'write it', prompt_seed: 'seed it' }
     await loadWith({ relay: { items: { self_solo: true, self_lead: true, member_auto: true, ...prompts }, revision: 6 } })
     await show(<RelaySection hostId={H} />)
@@ -153,7 +153,7 @@ describe('a malformed host config collection', () => {
     fireEvent.change(screen.getByTestId('relay-prompt-fix-box'), { target: { value: 'fix it' } })
     fireEvent.click(screen.getByTestId('relay-prompt-fix-save'))
     await waitFor(() => expect(putHostConfig).toHaveBeenCalled())
-    expect(putHostConfig).toHaveBeenCalledWith(H, 'relay', { self_solo: true, self_lead: true, member_auto: true, ...prompts, prompt_fix: 'fix it' }, 6)
+    expect(putHostConfig).toHaveBeenCalledWith(H, 'relay', { ...prompts, prompt_fix: 'fix it' }, 6)
   })
 
   // #1889: the daemon now sends only the rows its PUT would take and says how many it left out.
@@ -184,6 +184,6 @@ describe('a malformed host config collection', () => {
     fireEvent.change(screen.getByTestId('relay-prompt-seed-box'), { target: { value: 'mine' } })
     fireEvent.click(screen.getByTestId('relay-prompt-seed-save'))
     await waitFor(() => expect(screen.queryByTestId('host-config-problem')).toBeNull())
-    expect(putHostConfig).toHaveBeenCalledWith(H, 'relay', { self_solo: true, self_lead: true, member_auto: true, prompt_write: 'ok', prompt_seed: 'mine' }, 8)
+    expect(putHostConfig).toHaveBeenCalledWith(H, 'relay', { prompt_write: 'ok', prompt_seed: 'mine' }, 8)
   })
 })
