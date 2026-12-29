@@ -11,6 +11,7 @@ import {
   openSidebarTab, readSidebar, rebindSidebar, restoreSidebarTab, setSidebarList, setSidebarScroll, toggleSidebarTab, collapseSidebar, useSidebar, type SidebarTab,
 } from '../../lib/conversations/sidebar-memory'
 import { findKey, requestFind, useFindState } from '../../lib/conversations/find-memory'
+import { normalizeQuery } from '../../lib/nex/transcript-search'
 import { SIDEBAR_CONTENT, useSidebarTabIds } from '../../lib/conversations/sidebar-tabs'
 import { CHAT_MIN_W } from './split-layout'
 import { useWidth } from './use-width'
@@ -72,7 +73,7 @@ export function SessionSidebar({ paneKey, binding, hostId, sessionId, children, 
   useLayoutEffect(() => {
     const was = wasQuery.current
     wasQuery.current = { key: findMemory, query }
-    if (was.key === findMemory && was.query !== query && !(open && tab === 'search')) setSidebarList(paneKey, binding, 'search', undefined)
+    if (was.key === findMemory && normalizeQuery(was.query) !== normalizeQuery(query) && !(open && tab === 'search')) setSidebarList(paneKey, binding, 'search', undefined)
   }, [findMemory, query, open, tab, paneKey, binding])
 
   const click = (id: SidebarTab) => {

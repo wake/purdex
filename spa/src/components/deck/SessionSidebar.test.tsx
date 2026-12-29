@@ -241,11 +241,11 @@ describe('SessionSidebar and the ⌘F bar', () => {
   })
 
   // The search tab's list goes with its word, also while the tab is not drawn.
-  const LIST = { key: 'a' }
+  const LIST = { key: 'needle' }
   const searched = () => readSidebar(P, B1).lists.search
   const withList = (open: SidebarTab) => {
     requestFind(F)
-    patchFind(F, { query: 'a' })
+    patchFind(F, { query: 'needle' })
     openSidebarTab(P, B1, open)
     setSidebarList(P, B1, 'search', LIST)
     render(mount())
@@ -253,10 +253,18 @@ describe('SessionSidebar and the ⌘F bar', () => {
 
   it.each([
     ['the bar closes', () => closeFind(F)],
-    ['the word changes', () => patchFind(F, { query: 'b' })],
+    ['the word changes', () => patchFind(F, { query: 'other' })],
   ])('while the search tab is not drawn, its list is dropped when %s', (_n, change) => {
     withList('prompts')
     act(change)
+    expect(searched()).toBeUndefined()
+  })
+
+  it('while not drawn, a change the search does not see keeps the list', () => {
+    withList('prompts')
+    act(() => patchFind(F, { query: 'needle ' }))
+    expect(searched()).toBe(LIST)
+    act(() => patchFind(F, { query: 'other' }))
     expect(searched()).toBeUndefined()
   })
 
@@ -269,7 +277,7 @@ describe('SessionSidebar and the ⌘F bar', () => {
 
   it('while the search tab is drawn a new word is its own business', () => {
     withList('search')
-    act(() => patchFind(F, { query: 'b' }))
+    act(() => patchFind(F, { query: 'other' }))
     expect(searched()).toBe(LIST)
   })
 
