@@ -73,13 +73,6 @@ type RelayCreateResponse struct {
 // it takes the member's address and bare ref. The 15 and the 45 are RelayStallTimeoutS and RelayBusyCapS minus it.
 const RelayBusyNoticeFmt = "[pdx team] member %s [%s] 這一輪已跑 15 分鐘，接力會在它的回合結束時進行（最多再等 45 分鐘）"
 
-// ---- Member relay ask (spec 2026-10-10-member-relay-ask-spec-plan §3.5) ----
-
-// Member-relay-ask constants. The hold window is the user's decision D4: five minutes from the request.
-const (
-	RelayAskHoldS = 300 // an ask the lead does not accept within this many seconds is closed as expired
-)
-
 // MinManualRelayModVersion is the mod protocol that sends `begin --manual` for a person's /relay (MR-1); an older mod
 // answers a member's /relay with its own refusal.
 const MinManualRelayModVersion = 4
@@ -87,12 +80,3 @@ const MinManualRelayModVersion = 4
 // RelayManualNoticeFmt is the lead's notice that a person relayed one of its members by hand (MR-1, D3): the old and
 // the new ref.
 const RelayManualNoticeFmt = "[pdx team] member 由使用者手動接力：%s → %s"
-
-// Relay ask states (relay_asks.state) and the reasons of a withdrawal.
-const (
-	RelayAskOpen      = "open"
-	RelayAskAccepted  = "accepted"
-	RelayAskWithdrawn = "withdrawn"
-
-	RelayAskWithdrawRetired = "retired" // auto relay retired: the daemon closes every still-open ask at boot
-)

@@ -146,24 +146,6 @@ func TestRelayCmd_Refusals(t *testing.T) {
 	}
 }
 
-// The lead's relay is the answer to an open ask of that session, accepted in the op's transaction.
-func TestRelayCmd_AcceptsTheSessionsOpenAsk(t *testing.T) {
-	s := openTestStore(t)
-	seedLeadMember(t, s, "mk-1", "sid-1")
-	if _, err := s.db.Exec(`INSERT INTO relay_asks (id, team_id, spawn_op, session_id, used_pct, window, state, created_at, expires_at)
-		VALUES ('ask-1', 'team-L', 'mk-1', 'sid-1', 71, 200000, 'open', 900, 5000)`); err != nil {
-		t.Fatal(err)
-	}
-	mustApply(t, s, relayPlanFor(relayCmdFor(cmdUUID1, "mk-1", relayOpID)))
-	var state, opID string
-	if err := s.db.QueryRow(`SELECT state, op_id FROM relay_asks WHERE id = 'ask-1'`).Scan(&state, &opID); err != nil {
-		t.Fatal(err)
-	}
-	if state != "accepted" || opID != relayOpID {
-		t.Fatalf("ask = %s op %q, want accepted by %s", state, opID, relayOpID)
-	}
-}
-
 // A relay command that fails halfway leaves neither the op nor the command's records; the retry then applies.
 func TestRelayCmd_IsOneTransaction(t *testing.T) {
 	s := openTestStore(t)

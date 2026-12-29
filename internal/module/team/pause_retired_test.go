@@ -93,27 +93,21 @@ func TestPauseRetired_HelloHasNoWaitingKey(t *testing.T) {
 	}
 }
 
-// A database from before the unanswered pause went away still has the unanswered_at columns, one open card and one open ask with them
-// set: it opens, the rows read as they are and close.
+// A database from before the unanswered pause went away still has the unanswered_at column, one open card with it
+// set: it opens, the row reads as it is and closes.
 func TestPauseRetired_AnOldDatabaseWithUnansweredAtOpensAndTheRowsClose(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "team.db")
 	s, err := OpenStore(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tbl := range []string{"approval_requests", "relay_asks"} {
-		// the column exists already while the store still adds it; the error then is the duplicate and is fine
-		_, _ = s.db.Exec(`ALTER TABLE ` + tbl + ` ADD COLUMN unanswered_at INTEGER NOT NULL DEFAULT 0`)
-	}
+	// the column exists already while the store still adds it; the error then is the duplicate and is fine
+	_, _ = s.db.Exec(`ALTER TABLE approval_requests ADD COLUMN unanswered_at INTEGER NOT NULL DEFAULT 0`)
 	a := team.Approval{ID: "a-1", Kind: team.KindSelfRelay, HostID: "h", Origin: team.Origin{SessionID: "sid-1"}, Payload: []byte(`{}`), State: team.StateOpen, CreatedAt: 1, DeadlineAt: 2, LeaseUntil: 3}
 	if _, _, _, err := s.Create(a, "hash"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec(`UPDATE approval_requests SET unanswered_at = 7, deadline_at = 9 WHERE id = 'a-1'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`INSERT INTO relay_asks (id, team_id, spawn_op, session_id, used_pct, window, state, created_at, expires_at, unanswered_at)
-		VALUES ('k-1', 't', 'op', 'sid-m', 91, 1, 'open', 1, 2, 7)`); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
@@ -127,9 +121,6 @@ func TestPauseRetired_AnOldDatabaseWithUnansweredAtOpensAndTheRowsClose(t *testi
 	}
 	if got, won, err := s.CloseIfOpen("a-1", Close{State: team.StateTimeout, DecidedAt: 100}); err != nil || !won || got.State != team.StateTimeout {
 		t.Fatalf("close: %+v won=%v err=%v", got, won, err)
-	}
-	if n, err := s.CloseAllRelayAsks(100); err != nil || n != 1 {
-		t.Fatalf("close asks: n=%d err=%v", n, err)
 	}
 }
 
@@ -384,5 +375,79 @@ func TestPauseRetired_ALeftoverLeadNoticeIsSettledAndTheQueueGoesOn(t *testing.T
 	_ = json.Unmarshal(c1.Outcome, &o)
 	if c1.State != cmdDone || o["refused"] != team.ErrCommandUnsupportedKind {
 		t.Fatalf("the leftover is %s %s, want done with the refusal as its outcome", c1.State, c1.Outcome)
+	}
+}
+
+// A new team.db has no relay_asks (auto-relay retirement D2): nothing creates it any more.
+func TestPauseRetired_ANewDatabaseHasNoRelayAsks(t *testing.T) {
+	s := openTestStore(t)
+	var n int
+	if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name LIKE 'relay_asks%'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("relay_asks objects in a new database = %d (%v), want 0", n, err)
+	}
+}
+
+// A database that still has relay_asks opens, and neither the boot nor a lead's relay (local or cross-host) touches it: the
+// table and its three rows are as they were, the open one included.
+func TestPauseRetired_AnOldDatabaseKeepsItsRelayAsksAsTheyWere(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "team.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE relay_asks (id TEXT PRIMARY KEY, team_id TEXT NOT NULL, spawn_op TEXT NOT NULL, session_id TEXT NOT NULL, used_pct INTEGER NOT NULL,
+			window INTEGER NOT NULL, state TEXT NOT NULL CHECK (state IN ('open','accepted','expired','withdrawn')), reason TEXT NOT NULL DEFAULT '',
+			op_id TEXT NOT NULL DEFAULT '', notified_at INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+			closed_at INTEGER NOT NULL DEFAULT 0)`,
+		`CREATE UNIQUE INDEX relay_asks_one_open ON relay_asks (session_id) WHERE state = 'open'`,
+		// far in the future: an ask still inside its window is the one the old code would have accepted
+		`INSERT INTO relay_asks (id, team_id, spawn_op, session_id, used_pct, window, state, created_at, expires_at) VALUES
+			('k-open', 't', 'op', 'sid-m1', 91, 1, 'open', 1, 9000000000000000),
+			('k-acc', 't', 'op', 'sid-m1', 91, 1, 'accepted', 1, 2), ('k-with', 't', 'op', 'sid-m1', 91, 1, 'withdrawn', 1, 2)`,
+	} {
+		if _, err := raw.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw.Close()
+
+	f := newFixture(t)
+	// the module opens the data dir's team.db in Init, so the old file takes its place afterwards
+	f.m.store.Close()
+	if f.m.store, err = OpenStore(path); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	s := f.m.store
+	dump := func() string {
+		t.Helper()
+		var out string
+		if err := s.db.QueryRow(`SELECT (SELECT group_concat(sql, ';') FROM sqlite_master WHERE tbl_name = 'relay_asks') || char(10) ||
+			(SELECT group_concat(id || '|' || state || '|' || reason || '|' || op_id || '|' || closed_at, ';') FROM (SELECT * FROM relay_asks ORDER BY id))`).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	before := dump()
+	if err := f.m.bootReconcile(); err != nil {
+		t.Fatal(err)
+	}
+	if after := dump(); after != before {
+		t.Fatalf("boot changed relay_asks:\nbefore: %s\nafter:  %s", before, after)
+	}
+
+	f.memberTeam("5")
+	if code, _, ae := f.createRelay(rid(1500), "/tmp/10.sock", "_mem001"); code != http.StatusCreated {
+		t.Fatalf("local lead relay: %d %+v", code, ae)
+	}
+	if _, err := s.db.Exec(`UPDATE relay_ops SET state = 'cancelled' WHERE session_id = 'sid-m1'`); err != nil {
+		t.Fatal(err)
+	}
+	seedLeadMember(t, s, "mk-1", "sid-m1")
+	if res := mustApply(t, s, relayPlanFor(relayCmdFor(cmdUUID1, "mk-1", relayOpID))); res.Status != http.StatusOK {
+		t.Fatalf("cross-host lead relay: %d %s", res.Status, res.Body)
+	}
+	if after := dump(); after != before {
+		t.Fatalf("a relay changed relay_asks:\nbefore: %s\nafter:  %s", before, after)
 	}
 }

@@ -165,8 +165,6 @@ type Module struct {
 	// noticeMu orders a late sweepWG.Add (handoverNoticeAsync) against Stop's cancel: the Add happens only while it is
 	// held and stopping() is false, and Stop passes through it right after the cancel (a barrier), so no Add can follow the Wait.
 	noticeMu sync.Mutex
-	// askMu is held by the boot step that closes the open relay asks (boot.go).
-	askMu sync.Mutex
 	// busyMu guards the member-relay wait marks of relay_timeouts.go (#2439): the ops whose lead got the long-turn notice,
 	// and when each op's member was first seen idle.
 	busyMu sync.Mutex
