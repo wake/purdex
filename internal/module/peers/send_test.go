@@ -2212,6 +2212,31 @@ func TestSend_PeerEchoesOurTokenIsRedacted(t *testing.T) {
 	}
 }
 
+// The address normalizeRemoteRows builds can spell a token that no single field of the row holds, so the rows are redacted
+// once more after it (#4363). A token is whatever the user configured, "tmux:sample" included.
+func TestSend_TokenSpelledByTheBuiltAddressIsRedacted(t *testing.T) {
+	const tok = ipeers.LabelReservedTmux + ":sample"
+	s := newSendEnv(t, envOpts{hosts: []config.PeerHost{airHost(tok, false)}})
+	s.set(func(s *sendEnv) {
+		a, b := remoteRow("sample", "c1"), remoteRow("sample", "c2")
+		a.Agent, b.Agent = nil, nil
+		a.Ref, b.Ref = "", ""
+		s.env = remoteEnvelope(a, b)
+	})
+	req := s.sendReq()
+	req.To = remoteAlias + "/" + tok
+	rr := s.send(adminCtx(), req)
+	var got ipeers.APIError
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil || rr.Code != http.StatusConflict || len(got.Candidates) != 2 {
+		t.Fatalf("status = %d err=%v body=%s, want 409 with two candidates", rr.Code, err, rr.Body.String())
+	}
+	for _, c := range got.Candidates {
+		if c.Address != remoteAlias+"/[redacted]" {
+			t.Errorf("candidate address = %q, want the token redacted", c.Address)
+		}
+	}
+}
+
 // TestSend_NotReadyBeforeAudit: a daemon that starts stopping after the
 // remote resolve answers not_ready without an audit row or a post.
 func TestSend_NotReadyBeforeAudit(t *testing.T) {

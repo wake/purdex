@@ -8,8 +8,8 @@
    `9e73ef9c0`、`3e1911897`、`6bd897c0f`、`06497fe21`；`origin_resolver.go`。測試 `TestPresenceSnapshot_EachGoneIsConfirmedFromItsOwnRead`。
 3. **`/deliver` 送出後才逾時，回 `delivery_uncertain`，不可回失敗。** 各層逾時只從 `internal/peers/wire.go` 的推導鏈改，不可單獨寫死一層；外層曾比內層先逾時，已送達的訊息被當成失敗。
    `06661b1b2`、`56aac4523`、`16c7e1bfe`（#1009）；`postDeliver`。測試 `TestBudgetChain_*`。
-4. **對端回傳的字串，先抹掉我們給它的 outbound token，再截長度，才能進回應、audit 或 log。** `redactRecord` 是逐欄列舉，`PeerRecord` 加字串欄位時要一起加，漏了沒有測試會紅。
-   `c7ddf675b`、`6b8d110b9`、`26400e6ec`、`0e9493e71`（#1152）；`boundRemote`。測試 `TestSend_PeerEchoesOurTokenIsRedacted`。
+4. **對端回傳的字串，先抹掉我們給它的 outbound token，再截長度，才能進回應、audit 或 log。** `redactRecord` 是逐欄列舉，`PeerRecord` 加字串欄位時要一起加。新增取得對端資料列的路徑時也要呼叫它，而且在 `normalizeRemoteRows` 組完地址之後；漏了整條路徑沒有測試會紅。
+   `c7ddf675b`、`6b8d110b9`、`26400e6ec`、`0e9493e71`（#1152）；`boundRemote`。測試 `TestRedactRecord_EveryStringField`、`TestSend_PeerEchoesOurTokenIsRedacted`。
 5. **host 條目在鎖外驗證之後，寫入時要在 `UpdateConfig` 內重查同一筆。** 不可沿用鎖前的 index 或快照；同名條目曾在途中被刪掉重建，舊的 token 與 team 同意落到新條目上。
    `3e30c8497`、`d5d705e56`、`d81987605`、`d0c848eb8`、`cfc4a2cb5`；`handleAddHost`、`handlePutHost`。測試 `TestHandlePutHost_ConcurrentRecreateSameURL_409NothingRecreated`。
 6. **挑名字時，占用中與可用的名單要在同一次 `poolGen.RLock` 內讀。** 分兩次讀曾讓已占用的名字看起來是空的。已持鎖就用 `inputForLocked`，不可再 RLock：有 writer 在等會死鎖。

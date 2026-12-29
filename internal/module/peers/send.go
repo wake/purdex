@@ -433,11 +433,16 @@ func (m *Module) handleSend(w http.ResponseWriter, r *http.Request) {
 		// resolve arm echoes some of them back — an ambiguous refusal's
 		// candidates (address, cwd, agent name) and the name-mismatch
 		// detail (the ref's current name). Scrub the entry's token from
-		// them before anything reads them, as fetchHostResult does (#1152).
+		// them before anything reads them, as fetchHostResult does (#1152),
+		// and again once the addresses are built: "tmux:" and a session name
+		// can spell a token neither part holds (#4363).
 		for i := range env.Peers {
 			redactRecord(&env.Peers[i], entry.Token)
 		}
 		rows = normalizeRemoteRows(env.Peers, targetAlias, targetHostID, env.AddressVersion)
+		for i := range rows {
+			redactRecord(&rows[i], entry.Token)
+		}
 		rsnap = ipeers.ResolveSnapshot{
 			Partial:               env.Partial,
 			RegistryIncomplete:    len(env.UnknownRegistryFiles) > 0,
