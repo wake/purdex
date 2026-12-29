@@ -52,7 +52,6 @@ const (
 	RelayReasonTimeout           = "timeout"             // cancelled
 	RelayReasonCompacted         = "compacted"           // cancelled
 	RelayReasonHalf              = "half"                // cancelled: a half (or handoff) op whose file was written - its end, not a failure (RT-3a1, S-9)
-	RelayReasonResumed           = "resumed"             // cancelled: no op takes it now, the daemon answers 400 bad_transition
 	RelayReasonAbandoned         = "abandoned"           // cancelled
 	RelayReasonModReloaded       = "mod_reloaded"        // failed: the mod reloaded (pdx setup) while the write was under way (#2441)
 )

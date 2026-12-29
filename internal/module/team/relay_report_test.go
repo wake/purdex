@@ -574,38 +574,52 @@ func TestRelayReport_FollowUpsAreRetriedOnResendAndAtBoot(t *testing.T) {
 	}
 }
 
-// Phase 5 N3: resumed is refused for every op that exists (400 bad_transition, the op untouched); an unknown op is a 404.
-func TestRelayReport_ResumedIsRefusedForEveryOp(t *testing.T) {
+// `resumed` has no rule of its own (phase 11 D8): a running relay takes it as the reason of a `cancelled` or `failed`, like any other.
+// Mutation gate: refuse the word again -> 400, the op still claimed (red).
+func TestRelayReport_ResumedIsAnOrdinaryReason(t *testing.T) {
+	for _, st := range []team.RelayState{team.RelayCancelled, team.RelayFailed} {
+		f := newFixture(t)
+		id := f.personOpened("sid-1").Op.ID
+		code, op, ae := f.report(id, team.RelayReportRequest{State: st, Error: "resumed"})
+		if code != http.StatusOK || op.State != st || op.Reason != "resumed" {
+			t.Fatalf("%s{resumed}: %d %+v %+v, want 200 and %s", st, code, op, ae, st)
+		}
+		if got := f.op(id); got.State != st || got.Reason != "resumed" {
+			t.Fatalf("stored op = %+v, want %s{resumed}", got, st)
+		}
+	}
+}
+
+// awaiting_approval does not lead to failed: the 409 leaves the card open and the op waiting.
+// Mutation gate: close the card for a failed too -> the card is cancelled (red).
+func TestRelayReport_FailedOnAnAwaitingOpTouchesNothing(t *testing.T) {
 	f := newFixture(t)
-	person := f.personOpened("sid-1")
-	f.memberTeam("2")
-	member := team.RelayOp{ID: "op-m", Kind: team.RelayKindMember, HostID: f.m.hostID(), SessionID: "sid-m1", Ref: "_mem001", TeamID: uid(1), State: team.RelayClaimed,
-		HandoffPath: "/p", CreatedAt: 1, UpdatedAt: 1}
-	if err := f.m.store.CreateRelayOp(member); err != nil {
-		t.Fatal(err)
+	out := f.seedSelfCard(beginReq("sid-1"))
+	code, _, ae := f.report(out.Op.ID, team.RelayReportRequest{State: team.RelayFailed, Error: "resumed"})
+	if code != http.StatusConflict || ae.Error != team.ErrBadTransition {
+		t.Fatalf("failed on an awaiting op: %d %+v, want 409 %s", code, ae, team.ErrBadTransition)
 	}
-	for _, id := range []string{person.Op.ID, member.ID} {
-		code, body := f.do(http.MethodPost, "/api/relay/ops/"+id+"/report", team.RelayReportRequest{State: team.RelayCancelled, Error: team.RelayReasonResumed})
-		if code != http.StatusBadRequest {
-			t.Fatalf("cancelled{resumed} on %s: %d %s, want 400", id, code, body)
-		}
-		var env struct {
-			Error string        `json:"error"`
-			Op    *team.RelayOp `json:"op"`
-		}
-		if err := json.Unmarshal(body, &env); err != nil || env.Error != team.ErrBadTransition || env.Op == nil || env.Op.ID != id {
-			t.Fatalf("cancelled{resumed} on %s: %s, want bad_transition carrying the op", id, body)
-		}
-		if got := f.op(id); got.State != team.RelayClaimed {
-			t.Fatalf("op %s after the refusal = %s, want claimed", id, got.State)
-		}
+	if row, _, err := f.m.store.Get(out.RequestID); err != nil || row.State != team.StateOpen {
+		t.Fatalf("row = %s %v, want open", row.State, err)
 	}
-	if code, _, ae := f.report("no-such-op", team.RelayReportRequest{State: team.RelayCancelled, Error: team.RelayReasonResumed}); code != http.StatusNotFound {
-		t.Fatalf("unknown op: %d %+v, want 404", code, ae)
+	if got := f.op(out.Op.ID); got.State != team.RelayAwaitingApproval {
+		t.Fatalf("op = %+v, want awaiting_approval", got)
 	}
-	for _, st := range []team.RelayState{team.RelayWriting, team.RelayDone, team.RelayFailed} { // resumed pairs with cancelled only
-		if code, _, ae := f.report(person.Op.ID, team.RelayReportRequest{State: st, Error: team.RelayReasonResumed}); code != http.StatusBadRequest {
-			t.Fatalf("%s{resumed}: %d %+v, want 400", st, code, ae)
-		}
+}
+
+// An approve won the card and its afterClose has not run yet: the failed is applied on top of the approve.
+// Mutation gate: refuse every failed on an awaiting op -> 409 (red).
+func TestRelayReport_FailedOverAnApproveNotYetAppliedEndsTheOp(t *testing.T) {
+	f := newFixture(t)
+	out := f.seedSelfCard(beginReq("sid-1"))
+	if _, won, err := f.m.store.CloseIfOpen(out.RequestID, Close{State: team.StateApproved, DecidedAt: f.clock.Load()}); err != nil || !won {
+		t.Fatalf("approve CAS: won=%v err=%v", won, err)
+	}
+	code, op, ae := f.report(out.Op.ID, team.RelayReportRequest{State: team.RelayFailed, Error: team.RelayReasonHandoffIncomplete})
+	if code != http.StatusOK || op.State != team.RelayFailed || op.Reason != team.RelayReasonHandoffIncomplete {
+		t.Fatalf("failed over an approve: %d %+v %+v", code, op, ae)
+	}
+	if row, _, _ := f.m.store.Get(out.RequestID); row.State != team.StateApproved {
+		t.Fatalf("row = %s, want approved", row.State)
 	}
 }

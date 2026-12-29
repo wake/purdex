@@ -37,7 +37,6 @@ type fakeRelayDaemon struct {
 	polls        int
 	pollDelay    time.Duration // >0: every wait poll sleeps this long (or until the request is cancelled) before answering
 	onPoll       func(n int)   // runs on every wait poll (1-based) before any delay
-	unansweredAt int64         // what the open polls carry as unanswered_at, as a daemon before phase 6 could
 }
 
 func (f *fakeRelayDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -88,7 +87,7 @@ func (f *fakeRelayDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		id := strings.TrimPrefix(r.URL.Path, "/api/relay/wait/")
 		if n <= f.openUntil {
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "kind": team.KindSelfRelay, "state": team.StateOpen, "unanswered_at": f.unansweredAt})
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "kind": team.KindSelfRelay, "state": team.StateOpen})
 			return
 		}
 		ap := f.final
@@ -162,6 +161,7 @@ func TestRelayCmd_UsageErrorsExit2BeforeAnyRequest(t *testing.T) {
 		{"begin", "--self", "--session", "s", "--used", "70", "--window", "1", "--reask", "7c1f0c52-6f35-4a39-9f39-0a5b3f6f2d11"},
 		{"compacted", "--session", "s", "--trigger", "idle", "--intercepted"},
 		{"compacted", "--session", "s", "--trigger", "idle", "--period", "1"},
+		{"wait", "req-1", "--return-unanswered"},
 	} {
 		code, _, stderr := driveRelay(t, context.Background(), d, args...)
 		if code != ExitUsage || !strings.Contains(stderr, "usage: pdx relay") {
@@ -549,21 +549,6 @@ func TestRelayCmd_BeginManualFlagReachesTheRequest(t *testing.T) {
 	}
 }
 
-// IR-1a: `report <op> cancelled --error resumed` carries the reason.
-func TestRelayCmd_ReportResumedReachesTheWire(t *testing.T) {
-	d := &fakeRelayDaemon{reportStatus: http.StatusOK, reportBody: team.RelayOp{ID: "op-1", State: team.RelayCancelled, Reason: team.RelayReasonResumed}}
-	code, stdout, stderr := driveRelay(t, context.Background(), d, "report", "op-1", "cancelled", "--error", "resumed")
-	if code != ExitOK || !strings.Contains(stdout, `"reason":"resumed"`) {
-		t.Fatalf("report resumed: code=%d stdout=%q stderr=%q", code, stdout, stderr)
-	}
-	_, bodies := d.snapshot()
-	var sent team.RelayReportRequest
-	_ = json.Unmarshal([]byte(bodies[len(bodies)-1]), &sent)
-	if sent.State != team.RelayCancelled || sent.Error != team.RelayReasonResumed {
-		t.Fatalf("sent = %+v", sent)
-	}
-}
-
 // IR-1b: `--trigger idle` reaches the wire; a trigger the daemon does not know is still a usage error (exit 2).
 func TestRelayCmd_CompactedIdleReachesTheWire(t *testing.T) {
 	d := &fakeRelayDaemon{}
@@ -586,39 +571,34 @@ func TestRelayCmd_CompactedIdleReachesTheWire(t *testing.T) {
 	}
 }
 
-// Codex attack: `resumed` is a cancelled reason only; failed / writing carrying it is a usage error before any request.
-func TestRelayCmd_ResumedOnlyWithCancelled(t *testing.T) {
-	for _, st := range []string{"failed", "writing", "done"} {
-		d := &fakeRelayDaemon{}
-		if code, _, _ := driveRelay(t, context.Background(), d, "report", "op-1", st, "--error", "resumed"); code != ExitUsage {
-			t.Fatalf("%s --error resumed: code = %d, want %d", st, code, ExitUsage)
+// `resumed` has no rule of its own (phase 11 D8): the CLI sends it like any reason, and the daemon's state machine decides.
+// Mutation gate: refuse the word in the CLI again -> exit 2, nothing sent (red).
+func TestRelayCmd_ResumedIsAnOrdinaryReason(t *testing.T) {
+	for _, st := range []team.RelayState{team.RelayCancelled, team.RelayFailed} {
+		d := &fakeRelayDaemon{reportStatus: http.StatusOK, reportBody: team.RelayOp{ID: "op-1", State: st, Reason: "resumed"}}
+		code, stdout, stderr := driveRelay(t, context.Background(), d, "report", "op-1", string(st), "--error", "resumed")
+		if code != ExitOK || !strings.Contains(stdout, `"reason":"resumed"`) {
+			t.Fatalf("report %s resumed: code=%d stdout=%q stderr=%q", st, code, stdout, stderr)
 		}
-		if paths, _ := d.snapshot(); len(paths) != 0 {
-			t.Fatalf("%s --error resumed reached the daemon: %v", st, paths)
+		_, bodies := d.snapshot()
+		var sent team.RelayReportRequest
+		_ = json.Unmarshal([]byte(bodies[len(bodies)-1]), &sent)
+		if sent.State != st || sent.Error != "resumed" {
+			t.Fatalf("sent = %+v", sent)
 		}
 	}
 }
 
-// D8: `--return-unanswered` is taken and does nothing: a mod of 809 or older passes it on every person's /relay, and the wait must go
-// on to the approval. Mutation gates: do not parse the flag → exit 2 (red); act on unanswered_at again → one poll, the open row (red).
-func TestRelayCmd_WaitReturnUnansweredIsTakenAndIgnored(t *testing.T) {
-	d := &fakeRelayDaemon{openUntil: 3, unansweredAt: 1234, final: team.Approval{Kind: team.KindSelfRelay, State: team.StateApproved}}
-	code, out, stderr := driveRelay(t, context.Background(), d, "wait", "req-1", "--return-unanswered")
-	if code != ExitOK || !strings.Contains(out, `"state":"approved"`) || d.polls != 4 {
-		t.Fatalf("exit %d out=%q stderr=%q polls=%d, want the approval after 4 polls", code, out, stderr, d.polls)
-	}
-}
-
-// What the mod of 1.0.0-alpha.805 (431709a10) runs for a person's /relay and for a lead's relay of a member, word for word: none of it may
-// be a usage error, or that relay is stuck until the stall rule ends it. lock / unlock send nothing (the flag is a local file).
+// What the current mod runs for a person's /relay and for a lead's relay of a member: none of it may be a usage error, or that
+// relay is stuck until the stall rule ends it. lock / unlock send nothing (the flag is a local file).
 // Mutation gate: drop any flag below → exit 2 (red); send a call to another route → its path is missing (red).
-func TestRelayCmd_AnOlderModsManualRelayArgvIsAccepted(t *testing.T) {
+func TestRelayCmd_TheModsManualRelayArgvIsAccepted(t *testing.T) {
 	for _, c := range []struct{ line, req string }{
 		{"hello --session s --version 9 --agent cc", "POST /api/relay/hello"},
 		{"person --session s --command relay", "POST /api/relay/person"},
 		{"begin --self --session s --used 72.4 --window 200000 --manual --person tok", "POST /api/relay/begin"},
 		{"begin --self --session s --used 72.4 --window 200000 --manual --person tok --reuse op-9", "POST /api/relay/begin"},
-		{"wait req-1 --return-unanswered", "GET /api/relay/wait/req-1?"},
+		{"wait req-1", "GET /api/relay/wait/req-1?"},
 		{"seen op-1 --session s", "POST /api/relay/ops/op-1/seen"},
 		{"claim op-1 --session s", "POST /api/relay/ops/op-1/claim"},
 		{"prompts", "GET /api/relay/prompts"},
