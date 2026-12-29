@@ -1,7 +1,8 @@
 // spa/src/components/deck/PromptsTab.tsx — the sidebar's "my messages" (spec §4.3): the person's own messages, newest first, read in
-// batches from the daemon; newer ones of the loaded conversation are added on top without asking. A click brings the message into view
-// through the store's `jumpTo`, which reads its window first when it is not loaded.
-import { useCallback, useLayoutEffect, useState } from 'react'
+// batches from the daemon; newer ones of the loaded conversation are added on top without asking, and the list is checked against the
+// daemon's newest batch on mount and on every new window. A click brings the message into view through the store's `jumpTo`, which reads
+// its window first when it is not loaded.
+import { useCallback, useEffect, useLayoutEffect, useReducer, useState } from 'react'
 import { useCoarseNow } from '../../hooks/useCoarseNow'
 import { fetchPrompts, type PromptEntry } from '../../lib/conversations/api'
 import { findKey } from '../../lib/conversations/find-memory'
@@ -17,6 +18,12 @@ import { useI18nStore } from '../../stores/useI18nStore'
 import { usePagedList, type PagedList } from './usePagedList'
 
 const BATCH = 100
+// Both per pane and conversation (`paneKey + '\0' + binding`), outside the component as the list is (it outlives the tab).
+// shortcut: neither is emptied when the pane is released (one entry per pane and conversation opened); move them into sidebar-memory if that matters.
+/** The id of the newest message the DAEMON has answered: the rows `newerThan` puts on top do not count. */
+const heads = new Map<string, string>()
+/** How many times the list was read again from the start. It is the list's key: a new number drops the rows and the request. */
+const restarts = new Map<string, number>()
 
 /** The loaded turns' own messages that are newer than the list's first row and not in it, newest first. */
 function newerThan(rows: PromptEntry[], turns: readonly Turn[]): PromptEntry[] {
@@ -40,11 +47,20 @@ export function PromptsTab({ paneKey, binding, hostId, sessionId, narrow }: Side
   const [box, setBox] = useState<HTMLElement | null>(null)
   const attach = useCallback((node: HTMLElement | null) => setBox(node?.parentElement ?? null), [])
   const [gone, setGone] = useState<string | null>(null)
+  const k = paneKey + '\0' + binding
+  const [, redraw] = useReducer((n: number) => n + 1, 0)
+  const listKey = String(restarts.get(k) ?? 0)
   const list = usePagedList<PromptEntry>({
-    paneKey, binding, tab: 'prompts', listKey: '', box,
-    fetchPage: (cursor, signal) => fetchPrompts(hostId, sessionId, { cursor, limit: BATCH, signal }).then((p) => ({ items: p.prompts, cursor: p.cursor })),
+    paneKey, binding, tab: 'prompts', listKey, box,
+    fetchPage: (cursor, signal) => fetchPrompts(hostId, sessionId, { cursor, limit: BATCH, signal }).then((p) => {
+      if (cursor === undefined && p.prompts.length) heads.set(k, p.prompts[0].id)
+      return { items: p.prompts, cursor: p.cursor }
+    }),
   })
-  const turns = useConversationStore((s) => s.byKey[conversationKey(hostId, sessionId)]?.doc.turns)
+  const conv = conversationKey(hostId, sessionId)
+  const turns = useConversationStore((s) => s.byKey[conv]?.doc.turns)
+  const generation = useConversationStore((s) => s.byKey[conv]?.doc.generation)
+  const detached = useConversationStore((s) => s.byKey[conv]?.doc.detached)
 
   const loaded = list !== undefined
   useLayoutEffect(() => {
@@ -53,6 +69,32 @@ export function PromptsTab({ paneKey, binding, hostId, sessionId, narrow }: Side
     const fresh = newerThan(cur.items, turns)
     if (fresh.length) setSidebarList(paneKey, binding, 'prompts', { ...cur, items: [...fresh, ...cur.items] })
   }, [turns, loaded, paneKey, binding])
+
+  // On mount and on every new window that reaches the newest turn (`generation`): what the daemon has that is newer than the newest it
+  // answered before goes in above that row, under the rows only the window has. The daemon's newest batch without that row, or a list
+  // without it, is read again from the start. A failure shows nothing and is not retried: the next window checks again.
+  useEffect(() => {
+    const read = () => {
+      const l = readSidebar(paneKey, binding).lists.prompts as PagedList<PromptEntry> | undefined
+      return l?.key === listKey ? l : undefined
+    }
+    if (detached || !heads.has(k) || !read()) return
+    const ac = new AbortController()
+    fetchPrompts(hostId, sessionId, { limit: BATCH, signal: ac.signal }).then(({ prompts }) => {
+      const cur = read()
+      if (ac.signal.aborted || !cur || !prompts.length) return
+      const head = heads.get(k)
+      const at = prompts.findIndex((r) => r.id === head)
+      const p = cur.items.findIndex((r) => r.id === head)
+      if (at < 0 || p < 0) { restarts.set(k, (restarts.get(k) ?? 0) + 1); redraw(); return }
+      if (at === 0) return
+      const fresh = prompts.slice(0, at)
+      const ids = new Set(fresh.map((r) => r.id))
+      heads.set(k, fresh[0].id)
+      setSidebarList(paneKey, binding, 'prompts', { ...cur, items: [...cur.items.slice(0, p).filter((r) => !ids.has(r.id)), ...fresh, ...cur.items.slice(p)] })
+    }, () => {})
+    return () => ac.abort()
+  }, [generation, detached, hostId, sessionId, paneKey, binding, k, listKey])
 
   const open = async (p: PromptEntry) => {
     setGone(null)
