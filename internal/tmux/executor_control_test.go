@@ -177,6 +177,16 @@ func sameBothWays(t *testing.T, rig *controlRig, name string, call func(*RealExe
 	t.Helper()
 	want, werr := call(rig.plain)
 	got, gerr := call(rig.ctl)
+	// A server this new still changes by itself: tmux renames each window as its command starts (kernel_task, tmux, zsh → bash), so
+	// the two reads may see different states. They are comparable only when a second fork read says the same as the first. (#4076)
+	for range 20 {
+		again, aerr := call(rig.plain)
+		if reflect.DeepEqual(again, want) && (aerr == nil) == (werr == nil) {
+			break
+		}
+		want, werr = again, aerr
+		got, gerr = call(rig.ctl)
+	}
 	if (werr == nil) != (gerr == nil) || errors.Is(werr, ErrNoSession) != errors.Is(gerr, ErrNoSession) {
 		t.Errorf("%s: fork err %v, control err %v", name, werr, gerr)
 	}
