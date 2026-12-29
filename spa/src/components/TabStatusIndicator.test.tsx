@@ -360,6 +360,19 @@ describe('TabStatusIndicator — stale', () => {
     expect(dot).toHaveAttribute('aria-label', '45 分鐘沒有更新')
   })
 
+  it('stays amber when another pane of the tab is unread', () => {
+    render(<TabStatusIndicator status="running" mode="overlay" isActive={false} isUnread note={note} />)
+    expect(screen.getByTestId('tab-status-stale').style.border).toBe('1px dashed rgb(250, 204, 21)')
+  })
+
+  it('another agent\'s stale light does not keep the minutes the pointer left on this one', () => {
+    const { rerender } = render(<TabStatusIndicator status="running" mode="overlay" isActive={false} note={note} />)
+    vi.setSystemTime(1000 + 3 * 60_000)
+    fireEvent.mouseEnter(screen.getByTestId('tab-status-stale'))
+    rerender(<TabStatusIndicator status="running" mode="overlay" isActive={false} note={{ ...note, receivedAt: Date.now() }} />)
+    expect(screen.getByTestId('tab-status-stale')).toHaveAttribute('title', '42 分鐘沒有更新')
+  })
+
   it('is ignored when the status is not running', () => {
     render(<TabStatusIndicator status="idle" mode="overlay" isActive={false} note={note} />)
     expect(screen.queryByTestId('tab-status-stale')).toBeNull()

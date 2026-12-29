@@ -51,6 +51,8 @@ export function TabStatusIndicator({ status, mode, isActive, isUnread = false, a
   const isStale = isRunning && note?.kind === 'stale'
   // The square is the dot without its rounding.
   const dotTestId = isInterrupted ? 'tab-status-interrupted' : isStale ? 'tab-status-stale' : 'tab-status-indicator'
+  // A new report is a new span: the pointer's minutes are written past React (staleLightProps) and must not outlive it.
+  const dotKey = isStale ? note.receivedAt : undefined
   const dotShape = isInterrupted ? '' : 'rounded-full'
   const labelProps = isInterrupted ? { role: 'img', 'aria-label': interruptedLabel, title: interruptedLabel }
     : isStale ? staleLightProps(note, t) : {}
@@ -82,11 +84,12 @@ export function TabStatusIndicator({ status, mode, isActive, isUnread = false, a
       )
     }
 
-    // Unread never overrides ask: a waiting dot stays yellow; unread tints only running / idle.
-    const tintUnread = isUnread && shown !== 'waiting'
+    // Unread never overrides ask or a stale run: both stay yellow; unread tints only running / idle.
+    const tintUnread = isUnread && shown !== 'waiting' && !isStale
     const color = tintUnread ? UNREAD_COLOR : STATUS_COLORS[isStale ? 'waiting' : shown]
     const dot = (
       <span
+        key={dotKey}
         data-testid={dotTestId}
         {...labelProps}
         className={`${dotShape} flex-shrink-0 ${isRunning && !isStale && !tintUnread ? 'animate-breathe' : ''}`}
@@ -170,6 +173,7 @@ export function TabStatusIndicator({ status, mode, isActive, isUnread = false, a
 
   return (
     <span
+      key={dotKey}
       data-testid={dotTestId}
       {...labelProps}
       className={`${dotShape} flex-shrink-0 ${isRunning && !isStale ? 'animate-breathe' : ''}`}

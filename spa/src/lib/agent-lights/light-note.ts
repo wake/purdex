@@ -33,7 +33,7 @@ export function lightNoteTitle(note: LightNote | undefined, t: Translate): strin
   if (!note) return undefined
   if (note.kind === 'interrupted') return t('agent.light.interrupted')
   if (note.kind === 'stale') {
-    return t('agent.light.stale', { n: Math.floor((note.staleMs + Date.now() - note.receivedAt) / 60_000) })
+    return t('agent.light.stale', { n: Math.floor((note.staleMs + Math.max(0, Date.now() - note.receivedAt)) / 60_000) })
   }
   if (!KNOWN_REASONS.has(note.reason)) return note.message || undefined
   const reason = t(`agent.light.failed.${note.reason}`)

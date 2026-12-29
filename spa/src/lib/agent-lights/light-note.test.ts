@@ -75,5 +75,7 @@ describe('stale (stale_ms)', () => {
     expect(lightNoteTitle(note, t())).toBe('42 分鐘沒有更新')
     vi.setSystemTime(1000 + 3 * 60_000 + 59_000)
     expect(lightNoteTitle(note, t())).toBe('45 分鐘沒有更新')
+    vi.setSystemTime(1000 - 60 * 60_000) // the wall clock was set back
+    expect(lightNoteTitle(note, t())).toBe('42 分鐘沒有更新')
   })
 })

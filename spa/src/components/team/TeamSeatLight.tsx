@@ -16,7 +16,8 @@ export function TeamSeatLight({ hostId, sessionCode }: { hostId: string; session
   const { agentStatus, isUnread, tabIndicatorStyle, lightNote } = useSessionAgentIndicator(hostId, sessionCode)
   const t = useI18nStore((s) => s.t)
   if (agentStatus === undefined || tabIndicatorStyle === 'icon') return null // lights off: the icon-only setting
-  const tinted = isUnread && agentStatus !== 'waiting' && agentStatus !== 'error' // unread never overrides ask or error
+  const isStale = agentStatus === 'running' && lightNote?.kind === 'stale'
+  const tinted = isUnread && agentStatus !== 'waiting' && agentStatus !== 'error' && !isStale // unread never overrides ask, error or a stale run
   if (agentStatus === 'error') {
     // An error is the tab rows' warning diamond, not a dot. The box this sits in is already at the dot's place, so the diamond is offset by what separates the two places.
     return (
@@ -33,10 +34,10 @@ export function TeamSeatLight({ hostId, sessionCode }: { hostId: string; session
   }
   const isInterrupted = agentStatus === 'idle' && lightNote?.kind === 'interrupted'
   const label = isInterrupted ? lightNoteTitle(lightNote, t) : undefined
-  const isStale = agentStatus === 'running' && lightNote?.kind === 'stale'
   const color = tinted ? UNREAD_COLOR : STATUS_COLORS[isStale ? 'waiting' : agentStatus]
   return (
     <span
+      key={isStale ? lightNote.receivedAt : undefined} // as in TabStatusIndicator
       data-testid={isInterrupted ? 'team-panel-light-interrupted' : isStale ? 'team-panel-light-stale' : 'team-panel-light-dot'}
       data-status={agentStatus}
       {...(isInterrupted ? { role: 'img', 'aria-label': label, title: label } : isStale ? staleLightProps(lightNote, t) : {})}
