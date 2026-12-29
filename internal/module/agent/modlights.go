@@ -45,6 +45,9 @@ type modLights struct {
 	// hookBgCount is the background work the frame's last Stop listed, counted by kind (hookbackground.go): what the conversation header
 	// reports. Same keys, same clearing and the same stamp guard as hookBackground. Under modMu.
 	hookBgCount map[string]HookBackground
+	// hookTurnEnds is how each root frame's hooks say its last turn ended
+	// (turnoutcome.go). Under modMu.
+	hookTurnEnds map[string]hookTurnEnd
 	// hookEdge is each root cc frame's last turn-boundary hook by frame id
 	// (hookedge.go). Under modMu.
 	hookEdge map[string]hookEdge
@@ -98,6 +101,7 @@ func newModLights() modLights {
 		hookBackground:    make(map[string]lights.Background),
 		hookBgClearedAt:   make(map[string]int64),
 		hookBgCount:       make(map[string]HookBackground),
+		hookTurnEnds:      make(map[string]hookTurnEnd),
 		hookEdge:          make(map[string]hookEdge),
 		hookEdgeClearedAt: make(map[string]time.Time),
 	}
@@ -306,6 +310,8 @@ type modLight struct {
 	status        agentpkg.Status
 	background    lights.Background
 	dots          []lights.Dot
+	interrupted   bool      // the last main turn was interrupted
+	turnStartedAt time.Time // when the last main turn began
 	statusEventAt time.Time // when the event that last moved the stream's light happened, for the hook edge
 }
 
@@ -326,7 +332,8 @@ func (m *Module) applyModOverlay(projections []SessionProjection) {
 	lit := make(map[int]modLight)
 	hookBg := make(map[int]lights.Background)
 	edged := make(map[int]agentpkg.Status) // projections a hook turn edge decides
-	bySID := make(map[string]*modLight)    // each sid's state is copied once; nil: no live stream
+	ends := make(map[int]hookTurnEnd)
+	bySID := make(map[string]*modLight) // each sid's state is copied once; nil: no live stream
 	now := m.modClock()
 	m.modMu.Lock()
 	for i := range projections {
@@ -336,6 +343,9 @@ func (m *Module) applyModOverlay(projections []SessionProjection) {
 		}
 		if b := m.hookBackground[top.FrameID]; b != "" {
 			hookBg[i] = b
+		}
+		if e, ok := m.hookTurnEnds[top.FrameID]; ok {
+			ends[i] = e
 		}
 		if !overlayOn || top.SessionID == "" {
 			continue
@@ -347,7 +357,7 @@ func (m *Module) applyModOverlay(projections []SessionProjection) {
 			// frame, which the hook SessionEnd or the sweep removes; the
 			// overlay never invents a clear.
 			if st != nil && st.SID == top.SessionID && st.Live(now) {
-				l = &modLight{status: st.Status(), background: st.Background, dots: st.DotList(), statusEventAt: st.StatusEventAt}
+				l = &modLight{status: st.Status(), background: st.Background, dots: st.DotList(), interrupted: st.Interrupted(), turnStartedAt: st.TurnStartedAt, statusEventAt: st.StatusEventAt}
 			}
 			bySID[top.SessionID] = l
 		}
@@ -375,6 +385,15 @@ func (m *Module) applyModOverlay(projections []SessionProjection) {
 		}
 		p.Background = string(l.background)
 		p.Subagents = overlayDots(p.Subagents, l.dots, p.TopFrame.AgentType)
+	}
+	for i := range projections {
+		p := &projections[i]
+		var mod *modLight
+		if l, ok := lit[i]; ok {
+			mod = &l
+		}
+		_, edge := edged[i]
+		p.Outcome, p.Failure = turnOutcome(p.EffectiveStatus(), mod, edge, ends[i])
 	}
 }
 
