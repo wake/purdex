@@ -33,8 +33,8 @@ const relayCommandSchema = `
 const relayRemoteUnreachable = "remote_unreachable"
 
 // applyRelayIn is `relay`: one transaction (the caller holds createMu). Refusals in the spec's order — AllowTeam, the member row
-// (active, of that team, of that lead host), the mod, the one-open-op floor — then the op (requested), the session's open ask
-// accepted, the command remembered. The age refusal already ran in ApplyTeamCommand.
+// (active, of that team, of that lead host), the mod, the one-open-op floor — then the op (requested) and
+// the command remembered. The age refusal already ran in ApplyTeamCommand.
 func applyRelayIn(tx *sql.Tx, p CommandPlan) (CommandResult, error) {
 	c := p.cmd
 	if !p.Consent {
@@ -78,11 +78,6 @@ func applyRelayIn(tx *sql.Tx, p CommandPlan) (CommandResult, error) {
 		if errors.Is(err, ErrRelayOpOpen) {
 			return refusal(http.StatusConflict, team.ErrRelayOpen, "an op is already open for that member"), nil
 		}
-		return CommandResult{}, err
-	}
-	// The lead's relay is the answer to an open ask of that session (as CreateMemberRelayOp does), in this transaction.
-	if _, err := tx.Exec(`UPDATE relay_asks SET state = 'accepted', op_id = ?, closed_at = ? WHERE session_id = ? AND state = 'open' AND expires_at > ?`,
-		op.ID, p.Now, op.SessionID, p.Now); err != nil {
 		return CommandResult{}, err
 	}
 	if _, err := tx.Exec(`INSERT INTO team_relay_commands (lead_host_id, command_id, op_id, mk, team_id, at) VALUES (?, ?, ?, ?, ?, ?)`,

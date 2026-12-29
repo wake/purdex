@@ -482,7 +482,7 @@
   7. 請求的 context 一開始就取消：handler 不寫任何 body，而且掃描沒有跑完（計數器斷言）。
 - **實作**：
   - `search.go` 的後半（約 80 行）：`handleSearch`，順序是「解碼 → 驗證 → 搶 semaphore → Acquire → refresh → `Messages()` → 往舊的方向掃」。每看一則就檢查 `ctx.Err()` 與 deadline；
-  - `internal/module/conversation/module.go`（約 +4 行）：路由、`searchSem: make(chan struct{}, 2)`、`now` 欄位，以及 `searchBatchBudget = 250 * time.Millisecond`。
+  - `internal/module/conversation/module.go`（約 +4 行）：路由、`searchSem: make(chan struct{}, 2)`、`now` 欄位，以及 `searchBatchBudget = 250 * time.Millisecond`。（實作時依 benchmark 改為 400 ms，見規格 §6。）
 
 ### T4a.4 benchmark
 

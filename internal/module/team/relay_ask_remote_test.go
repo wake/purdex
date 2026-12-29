@@ -27,7 +27,7 @@ func queueLeftoverAsk(t *testing.T, f *fixture, announced bool, fc *fakeHostCall
 	fc.caps["host-L"] = ipeers.TeamCaps{FactKinds: kinds}
 	fc.script = doneFor("host-L")
 	seedRemote(t, f.m.store, "mk-1", "sid-1", f.clock.Load())
-	ask := team.TeamFact{ID: askFactUUID, Kind: team.FactRelayAsk, ToHostID: "host-L", TeamID: "team-L", MK: "mk-1", AskID: rid(700), UsedPct: 71, Window: 1000000, ExpiresInS: team.RelayAskHoldS}
+	ask := team.TeamFact{ID: askFactUUID, Kind: team.FactRelayAsk, ToHostID: "host-L", TeamID: "team-L", MK: "mk-1", AskID: rid(700), UsedPct: 71, Window: 1000000, ExpiresInS: 300}
 	if err := writeFactIn(f.m.store.db, ask, f.clock.Load()); err != nil {
 		t.Fatal(err)
 	}
@@ -59,11 +59,6 @@ func TestRemoteAskPump_ALeftoverRelayAskIsDroppedAndEndedStillGoes(t *testing.T)
 func TestRemoteAskPump_ADowngradedLeadHostNeverHoldsTheQueue(t *testing.T) {
 	f, fc := factsFixture(t)
 	queueLeftoverAsk(t, f, false, fc)
-	now := f.clock.Load()
-	if _, err := f.m.store.db.Exec(`INSERT INTO relay_asks (id, team_id, spawn_op, session_id, used_pct, window, state, created_at, expires_at)
-		VALUES (?, 'team-L', 'mk-1', 'sid-1', 71, 1000000, 'open', ?, ?)`, rid(700), now, now+team.RelayAskHoldS*1000); err != nil {
-		t.Fatal(err)
-	}
 	f.m.factPump.drain("host-L")
 	if st := f.factState(askFactUUID).State; st != factDropped {
 		t.Fatalf("relay_ask state = %s, want dropped", st)

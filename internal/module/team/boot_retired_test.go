@@ -8,14 +8,14 @@ import (
 	"github.com/wake/purdex/internal/team"
 )
 
-// retiredResidue seeds what the retired auto relay can leave behind, with unattended ON: two open asks and an open self_relay card
+// retiredResidue seeds what the retired auto relay can leave behind, with unattended ON: an open self_relay card
 // and a member_relay card, each with an op awaiting approval.
 func retiredResidue(t *testing.T) *fixture {
 	t.Helper()
 	f := newFixture(t)
 	f.memberTeam("5")
 
-	// a second member: a member's own relay withdraws its ask, so the member_relay card is for another one
+	// a second member: the member_relay card is for this one
 	m2 := newMember("op-m2", uid(1), "sid-m2", "_mem002", f.clock.Load())
 	m2.ProcStart, m2.PaneID = memStart, "%2"
 	if err := f.m.store.InsertMember(m2); err != nil {
@@ -25,27 +25,6 @@ func retiredResidue(t *testing.T) *fixture {
 	f.origins.setInbox("sid-m2", "/tmp/m2.sock")
 	if code, body := f.do(http.MethodPost, "/api/relay/hello", team.RelayHelloRequest{SessionID: "sid-m2", ModVersion: "5", Agent: "cc"}); code != http.StatusOK {
 		t.Fatalf("hello: %d %s", code, body)
-	}
-
-	// a third member holds an ordinary open ask (never lapsed into a pause)
-	m3 := newMember("op-m3", uid(1), "sid-m3", "_mem003", f.clock.Load())
-	m3.ProcStart, m3.PaneID = memStart, "%3"
-	if err := f.m.store.InsertMember(m3); err != nil {
-		t.Fatal(err)
-	}
-	f.liveMember("sid-m3", "_mem003", "three", "self/w-three", "tm-3")
-	f.origins.setInbox("sid-m3", "/tmp/m3.sock")
-	if code, body := f.do(http.MethodPost, "/api/relay/hello", team.RelayHelloRequest{SessionID: "sid-m3", ModVersion: "5", Agent: "cc"}); code != http.StatusOK {
-		t.Fatalf("hello: %d %s", code, body)
-	}
-
-	// two members hold an open ask each
-	now0 := f.clock.Load()
-	for _, a := range []struct{ id, sid, spawn string }{{rid(900), "sid-m1", "op-m1"}, {rid(901), "sid-m3", "op-m3"}} {
-		if _, err := f.m.store.db.Exec(`INSERT INTO relay_asks (id, team_id, spawn_op, session_id, used_pct, window, state, created_at, expires_at)
-			VALUES (?, ?, ?, ?, 91, 1000000, 'open', ?, ?)`, a.id, uid(1), a.spawn, a.sid, now0, now0+team.RelayAskHoldS*1000); err != nil {
-			t.Fatal(err)
-		}
 	}
 
 	card := beginReq("sid-1")
@@ -86,13 +65,12 @@ func (f *fixture) count(q string) int {
 	return n
 }
 
-// The step cancels the open cards (not approves: it runs before "unattended"), and withdraws the asks. Mutation gates: move the step after
+// The step cancels the open cards (not approves: it runs before "unattended"). Mutation gates: move the step after
 // "unattended" → the cards are approved (red); drop any of its parts → that part's assertion is red.
 func TestBootRetired_ClearsTheResidueEvenWithUnattendedOn(t *testing.T) {
 	f := retiredResidue(t)
-	if f.count(`SELECT COUNT(*) FROM relay_asks WHERE state = 'open'`) != 2 || f.rowCount("self_relay") != 1 || f.rowCount("member_relay") != 1 {
-		t.Fatalf("fixture: open asks %d, self_relay cards %d, member_relay cards %d, want 2, 1, 1",
-			f.count(`SELECT COUNT(*) FROM relay_asks WHERE state = 'open'`), f.rowCount("self_relay"), f.rowCount("member_relay"))
+	if f.rowCount("self_relay") != 1 || f.rowCount("member_relay") != 1 {
+		t.Fatalf("fixture: self_relay cards %d, member_relay cards %d, want 1, 1", f.rowCount("self_relay"), f.rowCount("member_relay"))
 	}
 	f.m.rosterFlush()
 	if err := f.m.Start(context.Background()); err != nil {
@@ -100,12 +78,6 @@ func TestBootRetired_ClearsTheResidueEvenWithUnattendedOn(t *testing.T) {
 	}
 	defer f.m.Stop(context.Background())
 
-	if n := f.count(`SELECT COUNT(*) FROM relay_asks WHERE state = 'open'`); n != 0 {
-		t.Fatalf("%d asks still open", n)
-	}
-	if n := f.count(`SELECT COUNT(*) FROM relay_asks WHERE state = 'withdrawn' AND reason = 'retired'`); n != 2 {
-		t.Fatalf("asks withdrawn as retired = %d, want 2", n)
-	}
 	for _, kind := range []string{"self_relay", "member_relay"} {
 		if n := f.count(`SELECT COUNT(*) FROM approval_requests WHERE kind = '` + kind + `' AND state = 'cancelled'`); n != 1 {
 			t.Fatalf("%s cards cancelled = %d, want 1 (approved would mean the unattended step ran first)", kind, n)
