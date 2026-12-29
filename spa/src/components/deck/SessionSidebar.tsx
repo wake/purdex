@@ -193,7 +193,7 @@ function useSidebarDrag(paneW: number | null) {
   }
 }
 
-/** The open tab's box. Its own component, so every mount puts the reader's place back. */
+/** The open tab's box. Its own component, so every mount puts the reader's place back (the search tab's; "my messages" places itself). */
 function SidebarContentArea({ tab, paneKey, binding, drag, onKeyDown, children }: {
   tab: SidebarTab
   paneKey: string
@@ -207,13 +207,13 @@ function SidebarContentArea({ tab, paneKey, binding, drag, onKeyDown, children }
   const restored = useRef<number | null>(null)
   useLayoutEffect(() => {
     const box = scroller.current
-    if (!box) return
+    if (!box || tab !== 'search') return
     box.scrollTop = readSidebar(paneKey, binding).scroll[tab] ?? 0
     restored.current = box.scrollTop
   }, [tab, paneKey, binding])
   const onScroll = (e: UIEvent<HTMLElement>) => {
     const top = e.currentTarget.scrollTop
-    if (top === restored.current) return
+    if (tab !== 'search' || top === restored.current) return
     restored.current = null
     setSidebarScroll(paneKey, tab, top)
   }

@@ -1,5 +1,6 @@
-// spa/src/components/deck/PromptsTab.tsx — the sidebar's "my messages" (spec §4.3): the person's own messages, newest first, read in
-// batches from the daemon; newer ones of the loaded conversation are added on top without asking, and the list is checked against the
+// spa/src/components/deck/PromptsTab.tsx — the sidebar's "my messages" (spec §4.3): the person's own messages, newest at the bottom (kept
+// newest first, drawn reversed; `use-newest-last` holds the place), read in batches from the daemon as the reader goes up; newer ones of the
+// loaded conversation are added without asking, and the list is checked against the
 // daemon's newest batch on mount and on every new window. A click brings the message into view through the store's `jumpTo`, which reads
 // its window first when it is not loaded.
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
@@ -15,6 +16,7 @@ import { isKnownItem, type Turn, type UserItem } from '../../lib/conversations/t
 import { formatHandoffTime } from '../../lib/relay/handoff-time'
 import { conversationKey, useConversationStore } from '../../stores/useConversationStore'
 import { useI18nStore } from '../../stores/useI18nStore'
+import { useNewestLast } from './use-newest-last'
 import { usePagedList, type PagedList } from './usePagedList'
 
 const BATCH = 100
@@ -48,8 +50,9 @@ export function PromptsTab({ paneKey, binding, hostId, sessionId, narrow }: Side
   const k = paneKey + '\0' + binding
   const [, redraw] = useReducer((n: number) => n + 1, 0)
   const listKey = String(restarts.get(k) ?? 0)
+  const placed = useNewestLast(paneKey, binding, box)
   const list = usePagedList<PromptEntry>({
-    paneKey, binding, tab: 'prompts', listKey, box,
+    paneKey, binding, tab: 'prompts', listKey, box, end: 'top', ready: placed,
     fetchPage: (cursor, signal) => fetchPrompts(hostId, sessionId, { cursor, limit: BATCH, signal }).then((p) => ({ items: p.prompts, cursor: p.cursor })),
   })
   const conv = conversationKey(hostId, sessionId)
@@ -108,9 +111,10 @@ export function PromptsTab({ paneKey, binding, hostId, sessionId, narrow }: Side
 
   return (
     <div ref={attach}>
+      <p className="px-3 py-2 text-center text-xs text-text-muted">{t(list?.done ? 'deck.history_start' : 'deck.paging')}</p>
       <ul>
-        {list?.items.map((p) => (
-          <li key={p.id} data-testid="prompt-row">
+        {list && [...list.items].reverse().map((p) => (
+          <li key={p.id} data-testid="prompt-row" data-row-id={p.id}>
             <button type="button" onClick={() => void open(p)} className="block w-full cursor-pointer px-3 py-2 text-left hover:bg-surface-hover">
               <span className="block text-xs text-text-muted">{formatHandoffTime(p.at, now)}</span>
               <span className="line-clamp-2 break-words text-sm text-text-primary">{userText({ source: p.source, text: p.text } as UserItem)}</span>
@@ -119,7 +123,6 @@ export function PromptsTab({ paneKey, binding, hostId, sessionId, narrow }: Side
           </li>
         ))}
       </ul>
-      <p className="px-3 py-2 text-center text-xs text-text-muted">{t(list?.done ? 'deck.history_start' : 'deck.paging')}</p>
     </div>
   )
 }

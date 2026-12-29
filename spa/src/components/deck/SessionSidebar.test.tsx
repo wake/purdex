@@ -37,6 +37,7 @@ const mount = (width = 1000, binding = B1, visible = true) => (
 )
 const icon = (name: string) => screen.getByRole('button', { name })
 const PROMPTS = useI18nStore.getState().t('sidebar.prompts')
+const SEARCH = useI18nStore.getState().t('room.search.placeholder')
 const rail = () => screen.queryByRole('navigation')
 const aside = () => screen.queryByTestId('session-sidebar-content')
 
@@ -137,24 +138,24 @@ describe('SessionSidebar', () => {
   })
 
   it('a new binding keeps the tab and zeroes the scroll', () => {
-    openSidebarTab(P, B1, 'prompts')
+    openSidebarTab(P, B1, 'search')
     const { rerender } = render(mount())
-    setSidebarScroll(P, 'prompts', 90)
+    setSidebarScroll(P, 'search', 90)
     rerender(mount(1000, B2))
-    expect(readSidebar(P, B2).tab).toBe('prompts')
+    expect(readSidebar(P, B2).tab).toBe('search')
     expect(readSidebar(P, B2).scroll).toEqual({})
     expect(screen.getByTestId('session-sidebar-scroll').scrollTop).toBe(0)
   })
 
   it('unmount and mount again: the tab and the scroll are back', () => {
     render(mount())
-    fireEvent.click(icon(PROMPTS))
+    fireEvent.click(icon(SEARCH))
     const box = screen.getByTestId('session-sidebar-scroll')
     box.scrollTop = 120
     fireEvent.scroll(box)
     cleanup()
     render(mount())
-    expect(screen.getByTestId('content-prompts')).toBeTruthy()
+    expect(screen.getByTestId('content-search')).toBeTruthy()
     expect(screen.getByTestId('session-sidebar-scroll').scrollTop).toBe(120)
   })
 })
@@ -330,8 +331,8 @@ describe('SessionSidebar in the slot', () => {
   })
 
   it('hidden and shown again (a kept-alive tab): the scroll place is put back', () => {
-    openSidebarTab(P, B1, 'prompts')
-    setSidebarScroll(P, 'prompts', 90)
+    openSidebarTab(P, B1, 'search')
+    setSidebarScroll(P, 'search', 90)
     const { rerender } = render(inSlot())
     rerender(inSlot(false))
     rerender(inSlot(true))
@@ -339,21 +340,21 @@ describe('SessionSidebar in the slot', () => {
   })
 
   it('put back into a list that is shorter now: the browser clamps it, and the remembered place is not lost', () => {
-    openSidebarTab(P, B1, 'prompts')
-    setSidebarScroll(P, 'prompts', 90)
+    openSidebarTab(P, B1, 'search')
+    setSidebarScroll(P, 'search', 90)
     let top = 0
     const spy = vi.spyOn(Element.prototype, 'scrollTop', 'set').mockImplementation((v: number) => { top = Math.min(v, 40) })
     const get = vi.spyOn(Element.prototype, 'scrollTop', 'get').mockImplementation(() => top)
     render(inSlot())
     const box = screen.getByTestId('session-sidebar-scroll')
     fireEvent.scroll(box) // the event of the clamped restore itself
-    expect(readSidebar(P, B1).scroll.prompts).toBe(90)
+    expect(readSidebar(P, B1).scroll.search).toBe(90)
     top = 30 // the reader
     fireEvent.scroll(box)
-    expect(readSidebar(P, B1).scroll.prompts).toBe(30)
+    expect(readSidebar(P, B1).scroll.search).toBe(30)
     top = 40 // back to where the restore stood, by the reader
     fireEvent.scroll(box)
-    expect(readSidebar(P, B1).scroll.prompts).toBe(40)
+    expect(readSidebar(P, B1).scroll.search).toBe(40)
     spy.mockRestore(); get.mockRestore()
   })
 

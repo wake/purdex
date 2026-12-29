@@ -1,4 +1,5 @@
-// spa/src/lib/conversations/sidebar-memory.ts — the pane's right SIDEBAR (rail + content): which tab is open, how far each tab is scrolled,
+// spa/src/lib/conversations/sidebar-memory.ts — the pane's right SIDEBAR (rail + content): which tab is open, how far each tab is scrolled
+// (`scroll.prompts` absent = at the bottom, where the newest is),
 // and (P3c / P4b) the lists it has loaded. A tab-hosted view unmounts on a tab switch (CLAUDE.md), so this lives here, keyed by pane.
 // Not `panel-memory`: that holds ONE content at a time. Memory only.
 import { useSyncExternalStore } from 'react'
@@ -67,10 +68,12 @@ export function rebindSidebar(paneId: string, binding: string): void {
   emit(paneId)
 }
 
-/** Scrolling does not notify: nothing draws from it, the next mount reads it. */
-export function setSidebarScroll(paneId: string, tab: SidebarTab, scrollTop: number): void {
+/** Scrolling does not notify: nothing draws from it, the next mount reads it. No value = the tab's own starting end. */
+export function setSidebarScroll(paneId: string, tab: SidebarTab, scrollTop: number | undefined): void {
   const s = states.get(paneId)
-  if (s) s.scroll[tab] = scrollTop
+  if (!s) return
+  if (scrollTop === undefined) delete s.scroll[tab]
+  else s.scroll[tab] = scrollTop
 }
 
 /** `binding` is the conversation the list was loaded for: a response that lands after /clear, relay or release must not write into the new one. */

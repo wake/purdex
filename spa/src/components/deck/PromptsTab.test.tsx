@@ -66,18 +66,18 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); useNexHostStore.setState({ byHost: {} }) })
 
 describe('PromptsTab', () => {
-  it('draws each prompt as its time and the start of its text, newest first', async () => {
+  it('draws each prompt as its time and the start of its text, newest at the bottom', async () => {
     await mount()
     expect(fetchPrompts).toHaveBeenCalledTimes(1)
     expect(fetchPrompts.mock.calls[0].slice(0, 2)).toEqual(['h', 's1'])
     expect(fetchPrompts.mock.calls[0][2]).toMatchObject({ limit: 100 })
     expect(rows().map((r) => r.textContent)).toEqual([
-      `${formatHandoffTime(NOW, Date.now())}newest words`,
       `${formatHandoffTime(OLD, Date.now())}old words`,
+      `${formatHandoffTime(NOW, Date.now())}newest words`,
     ])
   })
 
-  it('the end says it is loading while there is a cursor, and the start of the conversation when there is none', async () => {
+  it('the top says it is loading while there is a cursor, and the start of the conversation when there is none', async () => {
     fetchPrompts.mockResolvedValueOnce({ ...PAGE, cursor: 'c1' }).mockReturnValue(new Promise(() => {}))
     await mount()
     expect(screen.getByText(t('deck.paging'))).toBeTruthy()
@@ -88,14 +88,14 @@ describe('PromptsTab', () => {
     expect(screen.queryByText(t('deck.paging'))).toBeNull()
   })
 
-  it('a newer message of the loaded conversation appears on top, once, without asking the daemon', async () => {
+  it('a newer message of the loaded conversation appears at the bottom, once, without asking the daemon', async () => {
     await mount()
     setTurns([
       turn(0, user('u0', 0, 'older than the list')),
       turn(9, user('u9', 0, 'newest words')),
       turn(10, user('u10', 0, 'just sent', 'queued'), user('p', 1, 'from a peer', 'peer')),
     ])
-    expect(rows().map((r) => r.textContent?.replace(/^[\d: -]+/, ''))).toEqual(['just sent', 'newest words', 'old words'])
+    expect(rows().map((r) => r.textContent?.replace(/^[\d: -]+/, ''))).toEqual(['old words', 'newest words', 'just sent'])
     setTurns([turn(10, user('u10', 0, 'just sent', 'queued'))])
     expect(rows()).toHaveLength(3)
     expect(fetchPrompts).toHaveBeenCalledTimes(1)
@@ -124,8 +124,8 @@ describe('PromptsTab', () => {
     await mount()
     await click('old words')
     expect(readJump(KEY)).toBeNull()
-    expect(rows()[1].textContent).toContain(t('panel.gone'))
-    expect(rows()[0].textContent).not.toContain(t('panel.gone'))
+    expect(rows()[0].textContent).toContain(t('panel.gone'))
+    expect(rows()[1].textContent).not.toContain(t('panel.gone'))
   })
 
   it.each(['superseded', 'not_ready', 'network', 'not_open'])('%s jumps nowhere and shows nothing', async (code) => {
@@ -210,6 +210,8 @@ describe('PromptsTab', () => {
   })
 
   it('the list scroll is remembered and restored', async () => {
+    // taller than the box, or 40 would be "at the bottom"
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(900)
     await mount()
     const box = screen.getByTestId('session-sidebar-scroll')
     box.scrollTop = 40
@@ -219,6 +221,7 @@ describe('PromptsTab', () => {
     expect(screen.getByTestId('session-sidebar-scroll').scrollTop).toBe(40)
     expect(rows()).toHaveLength(2)
     expect(fetchPrompts).toHaveBeenCalledTimes(2) // the first batch, and the check against the daemon's newest on the second mount
+    vi.restoreAllMocks()
   })
 })
 
