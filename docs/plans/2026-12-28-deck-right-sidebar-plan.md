@@ -30,7 +30,7 @@
 | 對話身分（binding） | `panel-memory.ts:35` `conversationBinding` | 直接用 | 同一個鍵，換對話就作廢 | `SessionPanelSplit.tsx:35-38` |
 | 換對話的作廢規則 | `panel-memory.ts:86-92` `rebindPanel`（檔案樹不指向對話，保留） | 照同一條規則：分頁保留，清單資料與捲動清掉 | 不自創第二種規則 | 同左 |
 | 窗格釋放時清掉 | `spa/src/lib/conversations/pane-release.ts:61-80` `releasePane` | 加一行 `forgetSidebar` | 比照 `forgetPanel`（`:72`） | 同左 |
-| 量容器寬度 | `spa/src/components/deck/SessionSplit.tsx:17-33` `useWidth` | 加 `export` 後沿用 | 第一個 paint 就是對的寬度，另外有 ResizeObserver | 同左 |
+| 量容器寬度 | `spa/src/components/deck/use-width.ts:7` `useWidth`（`SessionSplit.tsx` 與 `SessionSidebar.tsx` 共用） | 直接用 | 第一個 paint 就是對的寬度，另外有 ResizeObserver | 同左 |
 | 對話最少要留多寬 | `spa/src/components/deck/split-layout.ts:5` `CHAT_MIN_W` | 直接用 | 同一條「對話至少 360」的規則 | 同左 |
 | Esc 的判斷 | `SessionRightPanel.tsx:56-67` | 判斷條件照抄，事件掛在側欄自己的根元素上 | 不跟既有面板的 document listener 搶 | 同左 |
 | 裝置本機的持久開關 | `spa/src/stores/useLayoutStore.ts:140`（`bottomNavCompact` 的 toggle）、`:148-158` partialize | 加一個欄位 `sessionSidebarHidden` | 這個 store 只投影 `tabPosition` 到 Profile Sync | `spa/src/lib/profile/projections.ts:74` |
@@ -405,6 +405,25 @@
 6. 即時新增不去重：T3c.3 的第 3 條紅。
 7. 目標已載入也呼叫 `jumpTo`：T3c.3 的第 4 條紅。
 8. `sidebar-tabs` 不看 capability：T3c.1 的 selector 測試，加上 `SessionSidebar.test.tsx` 補一條「沒有 capability 就沒有圖示」紅。
+
+---
+
+## P3c-2：審查後續（跳轉取消＋清單對齊）
+
+- **T1**：`jumpTo` 對已在視窗裡的項目不讀資料、回 `ok`，並取消還沒回來的上一次跳轉；分頁請求不取消（`Runtime.page` 用來分辨兩者）。
+- **T2**：`PromptsTab` 一律走 `jumpTo`。取代 T3c.3 第 4 條「已載入不呼叫 `jumpTo`」與 P3c 改壞法第 7 條。
+- **T3**（未做）：清單與對話視窗對齊。原做法以「清單現在的第一列」當比對點，但即時新增（`newerThan`）會先把視窗裡的新訊息接到最上面，比對一定命中第 0 個，缺口補不回來；要先改設計。
+- **T5**：`usePagedList` 對 400 `bad_cursor` 清空重來；一次請求 15 秒沒回應算失敗並 abort；換 key 時把舊清單從記憶裡丟掉（卸載時不丟）。
+
+### P3c-2 改壞法
+
+1. 拿掉 `jumpTo` 捷徑裡的 `rt.nav.abort()`。
+2. 捷徑改用 `!cur.paging` 判斷進行中的是不是跳轉。
+3. 拿掉捷徑裡補叫 `loadBefore`。
+4. `bad_cursor` 從清空重來的條件拿掉。
+5. 拿掉請求期限。
+6. 期限到了不 abort 那一次請求。
+7. 拿掉換 key 時的清除。
 
 ---
 
