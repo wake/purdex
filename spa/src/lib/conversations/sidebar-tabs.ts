@@ -2,6 +2,7 @@
 // capability (an old daemon does not declare it, so the icon is not drawn). P4b (search) will
 // add a capability line to `useSidebarTabIds` and an entry to `SIDEBAR_CONTENT`.
 import type { ComponentType } from 'react'
+import { PromptsTab } from '../../components/deck/PromptsTab'
 import { selectPromptsV1, useNexHostStore } from '../../stores/useNexHostStore'
 import type { SidebarTab } from './sidebar-memory'
 
@@ -21,4 +22,4 @@ export interface SidebarContentProps {
   narrow: boolean
 }
 
-export const SIDEBAR_CONTENT: Partial<Record<SidebarTab, ComponentType<SidebarContentProps>>> = {}
+export const SIDEBAR_CONTENT: Partial<Record<SidebarTab, ComponentType<SidebarContentProps>>> = { prompts: PromptsTab }
