@@ -86,7 +86,7 @@ export function ChatPane({ paneId, conversation, title, isActive, isFocusTarget,
     body = <ChatView paneKey={paneId} hostId="" sessionId={null} title={title} status="unknown" turns={[]} onSwitchToTerminal={onSwitchToTerminal} active={false} visible={false} />
   } else if (conversation.state === 'unreadable') {
     body = frame(REASON[conversation.reason], conversation.retry)
-  } else if (!ready || !ready.entry || ready.entry.status === 'unreadable' || firstPagePending(ready.entry)) {
+  } else if (!ready || !ready.entry || ready.entry.status === 'unreadable' || (ready.entry.status === 'loading' && ready.entry.doc.turns.length === 0)) {
     body = <div data-testid="chat-loading" className="flex h-full items-center justify-center text-sm text-text-muted">{t('deck.loading')}</div>
   } else if (ready.entry.status === 'error' && ready.entry.doc.turns.length === 0) {
     body = frame('offline')
@@ -94,7 +94,7 @@ export function ChatPane({ paneId, conversation, title, isActive, isFocusTarget,
     const { entry } = ready
     body = (
       <ChatView paneKey={paneId} hostId={ready.hostId} sessionId={ready.sessionId} title={entry.doc.header?.title || title}
-        status={entry.doc.header?.status ?? 'unknown'} queued={entry.doc.header?.queued} background={entry.doc.header?.background} turns={entry.doc.turns} hasMoreBefore={entry.doc.hasMoreBefore} paging={entry.paging} generation={entry.doc.generation} detached={entry.doc.detached} onReturnToLive={onReturnToLive} onLoadOlder={onLoadOlder} onSwitchToTerminal={onSwitchToTerminal}
+        status={entry.doc.header?.status ?? 'unknown'} pending={firstPagePending(entry)} queued={entry.doc.header?.queued} background={entry.doc.header?.background} turns={entry.doc.turns} hasMoreBefore={entry.doc.hasMoreBefore} paging={entry.paging} generation={entry.doc.generation} detached={entry.doc.detached} onReturnToLive={onReturnToLive} onLoadOlder={onLoadOlder} onSwitchToTerminal={onSwitchToTerminal}
         input={footer?.(footerContext(paneId, ready.hostId, ready.sessionId, entry.doc, items, onSwitchToTerminal))}
         active={isActive && isFocusTarget} visible={isActive} capabilities={entry.doc.capabilities ?? undefined} />
     )

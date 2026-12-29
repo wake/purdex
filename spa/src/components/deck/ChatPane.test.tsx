@@ -77,9 +77,12 @@ describe('ChatPane', () => {
     expect(screen.getByTestId('chat-loading')).toBeInTheDocument()
   })
 
-  it('reconnecting with the first page never read still reads as loading', () => {
-    render(<ChatPane {...base} conversation={ready(entry([], { status: 'reconnecting' }))} />)
+  it('reconnecting with the first page never read keeps the header and the input, and says loading', () => {
+    render(<ChatPane {...base} footer={() => <textarea data-testid="chat-input" />} conversation={ready(entry([], { status: 'reconnecting' }))} />)
+    expect(screen.getByTestId('chat-input')).toBeInTheDocument()
+    expect(screen.getByTestId('chat-header-title')).toHaveTextContent('my tab')
     expect(screen.getByTestId('chat-loading')).toBeInTheDocument()
+    expect(screen.queryByTestId('unreadable')).toBeNull()
   })
 
   it('an errored conversation with nothing held is offline; with turns held it keeps showing them', () => {

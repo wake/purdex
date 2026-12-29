@@ -52,6 +52,8 @@ export interface ChatViewProps {
   turns: PanelTurn[]
   /** Why the conversation cannot be read (D11); absent when it can. An empty conversation says 「還沒有內容」 by itself. */
   unreadable?: UnreadableReason
+  /** The first page has not been read yet: the empty body says loading, not 「還沒有內容」. */
+  pending?: boolean
   onRetry?: () => void
   /** Absent for a worker (no terminal view). */
   onSwitchToTerminal?: () => void
@@ -111,7 +113,7 @@ export function ChatView(props: ChatViewProps) {
 
 const NO_UNITS: SearchUnit[] = []
 
-function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queued, background, turns, unreadable, onRetry, onSwitchToTerminal, input, active, visible, capabilities, hasMoreBefore, paging, onLoadOlder, generation, detached, onReturnToLive }: ChatViewProps & { binding: string }) {
+function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queued, background, turns, unreadable, pending: firstPage, onRetry, onSwitchToTerminal, input, active, visible, capabilities, hasMoreBefore, paging, onLoadOlder, generation, detached, onReturnToLive }: ChatViewProps & { binding: string }) {
   const t = useI18nStore((s) => s.t)
   const fold = usePaneFoldStore(`${paneKey}\0${binding}`)
   const entries = useMemo(() => buildChat(turns), [turns])
@@ -170,7 +172,11 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
           // Nothing to read, so nothing a panel could show: no split, whatever the panel memory holds.
           <div className="flex h-full min-h-0 flex-col">
             <ChatHeader title={title} status={status} latest={latest} />
-            <div className="min-h-0 flex-1"><UnreadableState reason={reason} onRetry={onRetry} onSwitchToTerminal={onSwitchToTerminal} /></div>
+            <div className="min-h-0 flex-1">
+              {reason === 'empty' && firstPage
+                ? <div data-testid="chat-loading" className="flex h-full items-center justify-center text-sm text-text-muted">{t('deck.loading')}</div>
+                : <UnreadableState reason={reason} onRetry={onRetry} onSwitchToTerminal={onSwitchToTerminal} />}
+            </div>
             {input}
           </div>
         ) : (
