@@ -74,6 +74,9 @@ type FrameTraceMeta struct {
 	// different agent in the same pane (e.g. cc parent of a codex hook)".
 	MatchedAgentType string
 
+	// StaleHook: a later hook had already set the status, so this one's was refused (#4359).
+	StaleHook bool
+
 	// Provenance is non-nil only when this event was a SessionStart that
 	// ended up owning its own top-level frame — i.e. it survived both the
 	// pre-Upsert proxy fast-path and the post-Upsert reconcile. Every other
@@ -925,6 +928,7 @@ func (m *Module) applyFrameEvent(req EventRequest, result agentpkg.DeriveResult,
 	}
 
 	var stored store.Frame
+	staleHook := false
 	if frame != nil {
 		// Existing frame: narrow column update (#632 R8). Writing the full
 		// frame would round-trip a stale Subagents baseline and clobber
@@ -1013,7 +1017,7 @@ func (m *Module) applyFrameEvent(req EventRequest, result agentpkg.DeriveResult,
 				candidate.AgentType = req.AgentType
 				candidate.PPID = info.PPID
 				candidate.ParentFrameID = parentFrameID
-				candidate.Status = status
+				candidate.Status, candidate.StatusSeq = status, req.identitySeq
 				candidate.LastSeenAt = broadcastTs
 				candidate.Verified = true
 				candidate.Subagents = pruned
@@ -1056,24 +1060,11 @@ func (m *Module) applyFrameEvent(req EventRequest, result agentpkg.DeriveResult,
 		} else {
 			// Non-SessionStart existing-frame path: original narrow
 			// column update (#632 R8 — don't round-trip subagents).
-			updated := *frame
-			updated.AgentType = req.AgentType
-			updated.PPID = info.PPID
-			updated.ParentFrameID = parentFrameID
-			updated.Status = status
-			updated.LastSeenAt = broadcastTs
-			updated.Verified = true
-			if err := m.frames.UpdateHookPath(updated); err != nil {
-				return nil, FrameTraceMeta{}, err
+			reloaded, stale, werr := m.writeHookPath(req, *frame, info.PPID, parentFrameID, result.Status, broadcastTs)
+			if werr != nil || reloaded == nil {
+				return nil, FrameTraceMeta{}, werr
 			}
-			reloaded, rerr := m.frames.GetByIdentity(req.TmuxPaneID, req.SenderPID, req.SenderStartTime)
-			if rerr != nil {
-				return nil, FrameTraceMeta{}, rerr
-			}
-			if reloaded == nil {
-				return nil, FrameTraceMeta{}, nil
-			}
-			stored = *reloaded
+			stored, staleHook = *reloaded, stale
 		}
 
 		// Phase 3.5 §2.2.2 — descendant scan after successful filter-
@@ -1101,6 +1092,7 @@ func (m *Module) applyFrameEvent(req EventRequest, result agentpkg.DeriveResult,
 			ParentFrameID:    parentFrameID,
 			Subagents:        []agentpkg.SubagentRef{},
 			Status:           status,
+			StatusSeq:        req.identitySeq,
 			StartedAt:        startedAt,
 			LastSeenAt:       broadcastTs,
 			Verified:         true,
@@ -1207,6 +1199,7 @@ func (m *Module) applyFrameEvent(req EventRequest, result agentpkg.DeriveResult,
 		Before:           before,
 		After:            summarizeFrame(&stored),
 		MatchedAgentType: rebuiltAgentType,
+		StaleHook:        staleHook,
 		Provenance:       prov,
 		IdentityRecorded: identityRecorded,
 		PrevSessionID:    prevSessionID,

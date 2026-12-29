@@ -704,6 +704,11 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 	// The frame is written and the fallible steps are behind us (a 500 above makes the hook retry, and a
 	// retry must not publish twice): the turn end goes out here, before every emit, with no lock held.
 	m.publishTurnEnd(req, provider, lifecycle, frameMeta, stamp)
+	if frameMeta.StaleHook {
+		m.finishStaleHook(w, req, trace)
+		traceFinished = true
+		return
+	}
 
 	// Handle subagent events (transient — broadcast only, don't persist)
 	if lifecycle == agentpkg.LifecycleSubagentStart || lifecycle == agentpkg.LifecycleSubagentStop {
@@ -857,21 +862,6 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
-}
-
-// senderFrameInError reports whether the sender's own frame is in error. A
-// missing frame, a missing store or a failed read all say no: the guard only
-// ever holds a state it can see, and a hook must not be dropped on a guess.
-func (m *Module) senderFrameInError(req EventRequest) bool {
-	if m.frames == nil {
-		return false
-	}
-	frame, err := m.frames.GetByIdentity(req.TmuxPaneID, req.SenderPID, req.SenderStartTime)
-	if err != nil {
-		log.Printf("[handler] error guard frame lookup: %v", err)
-		return false
-	}
-	return frame != nil && frame.Status == agentpkg.StatusError
 }
 
 // hasSubscribers reports whether the events broadcaster has any connected

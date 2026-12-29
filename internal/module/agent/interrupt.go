@@ -51,7 +51,7 @@ func (m *Module) idleInterruptedFrame(req EventRequest, ts int64) (interruptOutc
 		}
 		interruptBeforeWriteFn(m)
 		next := *frame
-		next.Status = agentpkg.StatusIdle
+		next.Status, next.StatusSeq = agentpkg.StatusIdle, req.identitySeq
 		next.LastSeenAt = ts
 		ok, _, err := m.frames.UpsertIfUnchanged(next, frame.LastSeenAt)
 		if err != nil {

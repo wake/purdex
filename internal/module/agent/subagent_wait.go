@@ -13,6 +13,7 @@ import (
 type subagentWait struct {
 	agentID string
 	prior   agentpkg.Status
+	seq     int64 // identitySeq of the waiting event: a hook that arrived before it does not touch the record (#4359)
 }
 
 type subagentWaits struct {
@@ -45,6 +46,9 @@ func (m *Module) noteWaiting(req EventRequest, prior agentpkg.Status) {
 	key := waitKey(req)
 	m.subWaits.mu.Lock()
 	defer m.subWaits.mu.Unlock()
+	if m.subWaits.by[key].seq > req.identitySeq {
+		return
+	}
 	if id == "" {
 		delete(m.subWaits.by, key)
 		return
@@ -58,12 +62,14 @@ func (m *Module) noteWaiting(req EventRequest, prior agentpkg.Status) {
 	if prior == "" || prior == agentpkg.StatusWaiting {
 		prior = agentpkg.StatusRunning
 	}
-	m.subWaits.by[key] = subagentWait{agentID: id, prior: prior}
+	m.subWaits.by[key] = subagentWait{agentID: id, prior: prior, seq: req.identitySeq}
 }
 
 func (m *Module) dropWait(req EventRequest) {
 	m.subWaits.mu.Lock()
-	delete(m.subWaits.by, waitKey(req))
+	if key := waitKey(req); m.subWaits.by[key].seq <= req.identitySeq {
+		delete(m.subWaits.by, key)
+	}
 	m.subWaits.mu.Unlock()
 }
 

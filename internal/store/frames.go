@@ -37,6 +37,8 @@ type Frame struct {
 	// Written only by SetTranscriptPath, under the same identity_seq order as
 	// UpdateSessionIdentity.
 	TranscriptPath string
+	// StatusSeq is write-only: the arrival number of the hook that set Status, 0 when no hook did. See UpdateHookPath.
+	StatusSeq int64
 }
 
 type FramesStore struct {
@@ -92,6 +94,7 @@ func migrateFramesDB(db *sql.DB) error {
 			session_id          TEXT NOT NULL DEFAULT '',
 			cwd                 TEXT NOT NULL DEFAULT '',
 			identity_seq        INTEGER NOT NULL DEFAULT 0,
+			status_seq          INTEGER NOT NULL DEFAULT 0,
 			FOREIGN KEY (parent_frame_id) REFERENCES agent_frames(frame_id) ON DELETE SET NULL
 		)
 	`)
@@ -139,6 +142,7 @@ func addFrameIdentityColumns(db *sql.DB) error {
 		{"cwd", `TEXT NOT NULL DEFAULT ''`},
 		{"identity_seq", `INTEGER NOT NULL DEFAULT 0`},
 		{"transcript_path", `TEXT NOT NULL DEFAULT ''`},
+		{"status_seq", `INTEGER NOT NULL DEFAULT 0`},
 		// The session id this frame held before its current one (set in the same statement that replaces it).
 		{"prev_session_id", `TEXT NOT NULL DEFAULT ''`},
 	}
@@ -278,8 +282,8 @@ func (s *FramesStore) Upsert(frame Frame) (Frame, error) {
 		INSERT INTO agent_frames (
 			frame_id, pane_id, agent_type, pid, ppid, process_start_time,
 			parent_frame_id, subagents_json, status, started_at, last_seen_at, verified,
-			session_id, cwd, is_root
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			session_id, cwd, is_root, status_seq
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(pane_id, pid, process_start_time) DO UPDATE SET
 			agent_type = excluded.agent_type,
 			ppid = excluded.ppid,
@@ -289,10 +293,11 @@ func (s *FramesStore) Upsert(frame Frame) (Frame, error) {
 			status = excluded.status,
 			started_at = excluded.started_at,
 			last_seen_at = excluded.last_seen_at,
-			verified = excluded.verified
+			verified = excluded.verified,
+			status_seq = MAX(status_seq, excluded.status_seq)
 	`, frame.FrameID, frame.PaneID, frame.AgentType, frame.PID, frame.PPID, frame.ProcessStartTime,
 		nullString(frame.ParentFrameID), string(subagentsJSON), string(frame.Status), frame.StartedAt, frame.LastSeenAt, boolToInt(frame.Verified),
-		frame.SessionID, frame.Cwd, boolToInt(frame.ParentFrameID == ""))
+		frame.SessionID, frame.Cwd, boolToInt(frame.ParentFrameID == ""), frame.StatusSeq)
 	if err != nil {
 		return Frame{}, err
 	}
@@ -651,40 +656,6 @@ func (s *FramesStore) classifyIdentityMiss(frameID string) error {
 	return ErrIdentityOutOfOrder
 }
 
-// UpdateHookPath updates the columns that a general-hook status transition
-// (applyFrameEvent's frame != nil branch for non-SessionEnd/SubagentStart/
-// SubagentStop events) needs to touch on an existing frame — everything
-// except started_at and, crucially, subagents_json. Leaving subagents_json
-// out of the SQL prevents a hook handler's stale baseline from clobbering
-// concurrent proxy/native subagent mutations on the same row (#632 R8).
-// Returns sql.ErrNoRows if the frame does not exist.
-func (s *FramesStore) UpdateHookPath(frame Frame) error {
-	defer s.touch() // the cached roots read (ListRootsBySessionIDCached) must not outlive this write
-	res, err := s.db.Exec(`
-		UPDATE agent_frames SET
-			agent_type = ?,
-			ppid = ?,
-			parent_frame_id = ?,
-			is_root = CASE WHEN ? <> '' THEN 0 ELSE is_root END,
-			status = ?,
-			last_seen_at = ?,
-			verified = ?
-		WHERE frame_id = ?
-	`, frame.AgentType, frame.PPID, nullString(frame.ParentFrameID), frame.ParentFrameID,
-		string(frame.Status), frame.LastSeenAt, boolToInt(frame.Verified), frame.FrameID)
-	if err != nil {
-		return err
-	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected == 0 {
-		return sql.ErrNoRows
-	}
-	return nil
-}
-
 // UpdateHookPathAndResetSubagents is UpdateHookPath plus an explicit
 // subagents_json = '[]' write, used only by SessionStart on an existing
 // frame where the intent is to wipe the previous session's ref list.
@@ -751,11 +722,12 @@ func (s *FramesStore) UpsertIfUnchanged(frame Frame, expectedLastSeenAt int64) (
 			status = ?,
 			started_at = ?,
 			last_seen_at = ?,
-			verified = ?
+			verified = ?,
+			status_seq = MAX(status_seq, ?)
 		WHERE frame_id = ? AND last_seen_at = ?
 	`, frame.AgentType, frame.PPID, nullString(frame.ParentFrameID), frame.ParentFrameID,
 		string(subagentsJSON), string(frame.Status), frame.StartedAt, frame.LastSeenAt,
-		boolToInt(frame.Verified), frame.FrameID, expectedLastSeenAt)
+		boolToInt(frame.Verified), frame.StatusSeq, frame.FrameID, expectedLastSeenAt)
 	if err != nil {
 		return false, Frame{}, err
 	}
