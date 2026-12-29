@@ -59,7 +59,7 @@
 **T8 端點**（只有測試，不預期改正式碼）
 
 - `internal/module/conversation`：分段對話的第一頁 `total_turns`、`before=` 翻到最早、`around=` 跳到前段的項目、`…/prompts` 與 `…/search` 找得到前段的訊息；搬移後 WebSocket 收到 reset＋snapshot。交錯兩個請求（一個觸發讀取後取消），另一個只拿得到完整的模型。
-- `internal/module/dialogue`：搬移前寫過的對話檔，搬移後 `TurnsFrom` 找得到原本的游標 turn，項目數與最後項目 id 相符，不觸發重建。
+- 對話檔（`internal/module/dialogue`）靠 `TurnsFrom`：在 conversation 模組測搬移後找得到原本的游標 turn、內容不變。
 
 **T9 重量數字**：同一份內容比較「單一檔」與「分成兩檔」的首次讀取、常駐模型、快照複本與峰值，加上 S §2.4 的樣本，寫進 PR。
 
