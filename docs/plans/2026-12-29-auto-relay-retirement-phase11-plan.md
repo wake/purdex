@@ -21,11 +21,11 @@ layla 在 12-29 同意五張分兩版，也同意「不做」的四項。
 
 | # | 決定 | 理由 |
 |---|---|---|
-| D1 | **五張、兩版**：11-1、11-2、11-3、11-5 在第一版，11-4 在下一版 | 11-4 改的是 daemon 給 App 的資料形狀，讓 App 先更新（D5） |
+| D1 | **五張**：11-1、11-3 隨 823 出版；11-2、11-5、11-4 一起進 824。11-4 的條件是出版前的 App 檢查通過（兩台 App 都 ≥ 823、啟動時間晚於裝上去的時間），沒過就留到 825 | 11-4 改的是 daemon 給 App 的資料形狀，讓 App 先更新（D5） |
 | D2 | `relay_asks` 不 DROP、不遷移；只刪建表語句與讀寫。新資料庫不會有這張表。舊表裡若還有 `open` 的列，會一直停在 `open` | spec §5。做法同第 10 期 D5。刪完之後沒有任何程式讀它 |
 | D3 | **member 的壓縮設定也不再讀 `member_auto`**，`strict` 參數留著 | 值從第 1 期起固定是 false，讀它只剩一個作用：設定列壞掉時整份不給。第 10 期已經讓 lead 與一般對話照常，這一張讓 member 一致。改變的只有 mod 的讀取（`strict`）；App 與 CLI 的讀取本來就把讀不到當成關。**主機壓縮預設值是另一列設定，行為不變**：那一列壞掉時，mod 仍然拿不到、App 仍然拿到內建預設值（`team/compaction.go:54-60`） |
 | D4 | **11-3 一併修 `spawn_resource_check`**：App 認得它、原樣保留、寫回時帶著 | 修的是 `readRelay`（`host-config-parse.ts:263-288`）用的已知 key 清單 `RELAY_KEYS`（`:229-231`），裡面沒有它。現在主機一打開它，App 就把整列判成讀不到、丟掉自訂 prompt；這時存任何一段 prompt，都是拿這份空的結果整列寫回，**會洗掉其他 prompt 並關掉這個開關**。這是 #3970 列的第一個情況。11-3 出版前不要打開它（lead 會轉告使用者）。#3970 的另一半（遇到其他不認得的 key 仍整列判壞）不在這期，issue 不關 |
-| D5 | **11-4 晚一版是保守做法，不是必要條件** | 寫 plan 時查到 spec §4.3 的理由與現況不符：目前的 App 缺 key 時當成「開」，不會判壞（`host-config-parse.ts:267-271`）；畫面上已經沒有這三個開關，寫回去的 `true` daemon 只驗型別就丟掉。所以主機沒有打開 `spawn_resource_check` 時，822 的 App 配 11-4 的 daemon 可以正常用；打開的話會壞，但那是 D4 的既有缺陷，配現在的 daemon 也一樣。lead 12-29 決定維持兩版 |
+| D5 | **11-4 晚一版是保守做法，不是必要條件** | 寫 plan 時查到 spec §4.3 的理由與現況不符：目前的 App 缺 key 時當成「開」，不會判壞（`host-config-parse.ts:267-271`）；畫面上已經沒有這三個開關，寫回去的 `true` daemon 只驗型別就丟掉。所以主機沒有打開 `spawn_resource_check` 時，822 的 App 配 11-4 的 daemon 可以正常用；打開的話會壞，但那是 D4 的既有缺陷，配現在的 daemon 也一樣。lead 12-29 原本決定 11-4 晚一版，同日改裁定：11-4 跟 11-2、11-5 一起進 824，條件見 D1 |
 | D6 | **daemon 一直收下這三個 key**，照舊驗型別，值丟掉。11-4 只從輸出與 Go 的形狀拿掉 | 舊資料列還帶著它們，822 以前的 App 也會送。`relayFields` 拒絕不認得的 key（`hostconfig/relay.go:80-92`），所以名字要留在清單裡 |
 | D7 | 回應的 `managed` 欄位留著，固定 `true`；`Reason` 欄位刪掉 | 現在的 mod 要求 `managed` 是布林，缺了就把整份壓縮設定丟掉（`hooks/workbook.js:206-209`）。`reason` 是 `omitempty`，沒有人賦值之後本來就不會出現 |
 | D8 | `resumed` 不再有專屬規則：`cancelled --error resumed` 當成一般理由收下；`failed --error resumed` 也不再被 CLI 與 daemon 專門擋掉。兩者能不能成立，由 op 的狀態轉移決定，跟其他理由一樣 | 只有 809 以前的 mod 會送。前提由 11-5 的舊行程檢查保證 |
@@ -43,11 +43,11 @@ layla 在 12-29 同意五張分兩版，也同意「不做」的四項。
 
 | 張 | 內容 | 正式檔 | 測試檔 | 合計 | 動到 mod | 先後 | 版 |
 |---|---|---|---|---|---|---|---|
-| 11-1 | 刪 `relay_asks` 的程式 | 7 | 7 | 14 | 否 | 最先，可與 11-3 平行 | 第一版 |
-| 11-3 | App 不再讀寫三個開關，修 `spawn_resource_check`，刪名冊的 `paused` | 8 | 8 | 16 | 否 | 可與 11-1 平行 | 第一版 |
-| 11-2 | 簡化 `Managed` | 10 | 7 | 17 | 否 | 11-1、11-3 之後 | 第一版 |
-| 11-5 | 舊 mod 相容的收尾、過期的註解與文件 | 8 | 3 | 11 | **是** | 11-2 之後 | 第一版 |
-| 11-4 | daemon 拿掉三個開關的輸出與形狀 | 1 | 8 | 9 | 否 | 最後 | 第二版 |
+| 11-1 | 刪 `relay_asks` 的程式 | 7 | 7 | 14 | 否 | 最先，可與 11-3 平行 | 823 |
+| 11-3 | App 不再讀寫三個開關，修 `spawn_resource_check`，刪名冊的 `paused` | 8 | 8 | 16 | 否 | 可與 11-1 平行 | 823 |
+| 11-2 | 簡化 `Managed` | 10 | 7 | 17 | 否 | 11-1、11-3 之後 | 824 |
+| 11-5 | 舊 mod 相容的收尾、過期的註解與文件 | 8 | 3 | 11 | **是** | 11-2 之後 | 824 |
+| 11-4 | daemon 拿掉三個開關的輸出與形狀 | 1 | 13 | 14 | 否 | 最後 | 824（檢查沒過就 825） |
 
 先後的理由：11-1 與 11-2 都動 `team/module.go` 與 `member_auto_test.go`；11-2 與 11-3 都動兩份語系檔；11-4 要等 11-2 把 `member_auto` 的最後兩個讀取端拿掉才編譯得過。11-5 的 `SKILL.md` 講的是 11-2 拿掉的「接力」字樣，所以排在它後面、同一版出。
 
@@ -179,7 +179,7 @@ spec §3.1 第一列要同步改（這個文件 PR 就改好，見 §7）。
 
 跟 10-3 的檢查是同一條、同一個門檻。10-3 部署時通過的話，這次正常也會通過，但仍要重跑：有人可能 `--resume` 出一直沒關的舊行程。
 
-### 11-4 daemon 拿掉三個開關（第二版）
+### 11-4 daemon 拿掉三個開關（824，檢查沒過就 825）
 
 正式檔只有 `hostconfig/relay.go`：
 
@@ -187,7 +187,7 @@ spec §3.1 第一列要同步改（這個文件 PR 就改好，見 §7）。
 - 從沒寫過的主機，`GET` 的 `relay.items` 從三個 false 改成 `{}`：改常數 `relaySwitchesJSON`（`:62-64`），這條路走 `emptyFor`，不經過 `readRelay`。
 - `relayFields` 的名單不變；`relaySwitchesOf` 照舊驗三個 key 的型別，值丟掉（D6）。
 
-測試檔：`hostconfig/` 的 `relay_test.go`、`relay_member_auto_test.go`、`relay_pin_test.go`、`handler_test.go`、`handler_read_test.go`、`read_test.go`、`unattended_test.go`，以及 `team/handler_test.go` 的假物件。
+測試檔（13）：`hostconfig/` 的 `relay_test.go`、`relay_member_auto_test.go`、`relay_pin_test.go`、`handler_test.go`、`handler_read_test.go`、`read_test.go`、`unattended_test.go`；`team/` 的 `handler_test.go`（假物件）、`member_auto_test.go`、`compaction_handler_test.go`、`member_compaction_test.go`、`modread_compaction_test.go`、`relay_person_test.go`。
 
 要有的測試：
 
@@ -197,21 +197,24 @@ spec §3.1 第一列要同步改（這個文件 PR 就改好，見 §7）。
 - 不認得的 key：照舊 400。
 - **修訂號衝突先於內容檢查**：舊資料列帶著三個 key，用過期的修訂號送一份內容不合法的寫回，要回 409 而不是 400。409 附的現值不含三個 key，但有 prompt 與 `spawn_resource_check`；存的內容與修訂號都不變。
 
-**出這一版之前的檢查**（由 lead 做）。把第一行的版本換成 11-3 實際出版的那一版：
+**824 出版之前的檢查**（由 lead 做）。沒過就把 11-4 留到 825。第一行的版本是 11-3 實際出版的那一版：
 
 ```sh
-MIN=824
+MIN=823
 for h in air19 air26; do
-  ssh $h 'f=/Applications/Purdex.app/Contents/Resources/app/out/main/index.mjs
+  ssh -o ConnectTimeout=8 $h 'f=/Applications/Purdex.app/Contents/Resources/app/out/main/index.mjs
     echo "$(hostname -s) 裝的是 $(grep -ohE "1\.0\.0-alpha\.[0-9]+" $f | sort -u | tr "\n" " ")，裝上去的時間 $(stat -f %Sc $f)"
-    ps -axo lstart=,command= | grep "Purdex.app/Contents/MacOS/Purdex" | grep -v grep | cut -c1-24 | sed "s/^/  App 啟動於 /"'
+    p=$(ps -axo lstart=,command=) || { echo "  ps 失敗，沒通過"; exit 0; }
+    printf "%s\n" "$p" | grep -E "\.app/Contents/MacOS/Purdex( |\$)" | grep -v "Purdex Helper" | cut -c1-140 | sed "s/^/  App 啟動於 /"' || echo "$h 連不上"
 done
-echo "兩台都要 ≥ 1.0.0-alpha.$MIN，而且 App 啟動時間晚於裝上去的時間"
 ```
 
 - **看 `out/main/index.mjs`，不要看 App 的「版本」資訊。** App 內更新只換 `app/` 裡的檔，`CFBundleShortVersionString` 不會變：12-29 兩台實際都是 822，那個欄位卻是 353（air19）與 337（air26）。已開 #4313。
 - **時間要用 `%Sc`，不能用 `%Sm`。** 更新包解開後保留打包時的修改時間：12-29 兩台的 `%Sm` 都是 08:37（打包），`%Sc` 是 08:46 與 08:45（裝上去）。用 `%Sm` 的話，在這段空檔啟動的舊版會被當成新版。
-- 沒有「App 啟動於」那一行，代表 App 沒開著，下次開就是新版，算通過。啟動時間早於裝上去的時間，代表還在跑舊版，請使用者重開。
+- **通過的條件**：兩台裝的都要 ≥ 1.0.0-alpha.$MIN；有在跑的 App，路徑要是 `/Applications/Purdex.app`，而且啟動時間晚於裝上去的時間。啟動時間早於裝上去的時間，代表還在跑舊版，請使用者重開。
+- **App 沒開著**（沒有「App 啟動於」那一行）而裝上去的版本 ≥ MIN，算通過。
+- **機器連不上**時沿用更新當時的紀錄（lead 12-29 裁定：睡著的機器不會自己換回舊版）。沒有更新紀錄就不算通過。
+- **`ps` 失敗不等於 App 沒開**，算沒通過。
 - **iOS 不用檢查版本**：沒有任何一版讀這三個 key（§4）。
 
 ## 3 每一張都要做的
@@ -294,6 +297,7 @@ air26 這次沒查到（`sqlite3` 唯讀開不了那個檔），不影響做法�
 - 12-29：11-3 #4318 合併（main `9b879eb0c`）、11-1 #4321 合併（main `a612169bc`）。11-2 動工；測試檔實際動 6 個，`member_compaction_test.go` 沒有引用被刪的東西。
 - 12-29：11-1、11-3 隨 823 出版。11-2 開 PR #4327；11-5 動工，疊在 11-2 上。合併前的舊行程檢查通過：mlab 12 個、air26 1 個對話，沒有早於 2026-12-28 00:00 的。
 - 12-29：11-2 #4327 合併（main `5d7968145`）。11-5 依 critic 多修一處：卡還開著、op 還在等核准時收到 `failed`，照舊回 409，但不再先關掉那張卡（`team/relay_report.go`，任何理由都一樣）；卡已經核准、op 還沒跟上時，`failed` 照樣成立。`internal/team/wire_compaction.go` 的 `shortcut:` 註解改成英文。
+- 12-29：11-5 開 PR #4330。11-4 動工，疊在 11-5 上，是這一期的最後一張；合併前要先通過 §2 11-4 的 App 檢查。
 
 ## 8 codex plan review 的處置
 
