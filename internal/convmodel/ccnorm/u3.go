@@ -197,7 +197,7 @@ func (d compactDetail) json() json.RawMessage {
 	return marshalNoEscape(d)
 }
 
-// compactSummary gives the compaction the summary Claude Code wrote right after its boundary (the isCompactSummary row),
+// compactSummary gives the compaction the summary Claude Code wrote after its boundary (the isCompactSummary row),
 // capped like user text. A summary with no boundary before it, or a second one, stays skipped and counted.
 func (n *Normalizer) compactSummary(blocks []block, off int64) {
 	loc, ok := n.itemAt[n.compactCarry]

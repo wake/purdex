@@ -97,7 +97,7 @@ func (n *Normalizer) compactBoundary(l *rawLine, off int64) {
 	n.upsert(tr.t.ID, convmodel.Item{Type: convmodel.ItemSystem, System: &convmodel.System{
 		ID: l.uuid, At: l.at, Kind: convmodel.SystemCompacted, Detail: d.json(),
 	}}, off)
-	n.compactID = l.uuid // the isCompactSummary row that follows is its summary
+	n.compactID, n.compactGap = l.uuid, 0 // the isCompactSummary row that follows is its summary
 	n.attribute(ti, l.at)
 }
 
