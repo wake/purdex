@@ -156,8 +156,10 @@ describe('one press, several hosts', () => {
   it('a write that fails does not take a later press for the same value with it', async () => {
     const realFetch = vi.mocked(fetch).getMockImplementation()!
     let second!: ReturnType<typeof press>
+    let refused = false
     vi.mocked(fetch).mockImplementation(async (input, init) => {
-      if (init?.method !== 'PUT' || second) return realFetch(input, init)
+      if (init?.method !== 'PUT' || refused) return realFetch(input, init)
+      refused = true
       second = press() // while the first PUT is in the air
       return json({ error: 'boom' }, 500)
     })
