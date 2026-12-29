@@ -113,13 +113,13 @@ A 的秒數是 CPU 時間，B、C 是推估，行數也都是推估。
 ### 5.2 哪些列要讀
 
 - `readTypes` 明列正規化會處理的類型：`user`、`assistant`、`system`、`attachment`、`custom-title`、`ai-title`、`queue-operation`。清單以外的列只計數，不驗證內容。
-- `attachment` 裡只有 `queued_command` 會用到；其他種類同樣只計數。
+- `attachment` 不論種類都整列驗證：不顯示的種類仍會更新 `entrypoint`，分段時也會登記 uuid，後面的列會受影響。
 - 只認最上層的 `type`。沒有 `type`、不是字串、或同一列重複出現時，照要讀的列處理。
 - 新增一個會處理的類型卻沒加進清單，測試會紅：測試從原始碼取出正規化比對的類型，跟清單核對。
 
 ### 5.3 唯一的差別
 
-用不到的列，如果內層是壞的 JSON，現在算進它的類型（例如 `type:api-request`），以前算進 `BadJSON`。最外層就不完整的列照舊是 `BadJSON`。
+清單以外的列，如果某個字串、物件或陣列的裡面是壞的 JSON，現在算進它的類型（例如 `type:api-request`），以前算進 `BadJSON`。最外層的結構、數字或字面值壞掉的列照舊是 `BadJSON`。
 
 連帶影響：等壓縮摘要時，以前遇到這種壞列就不再等，現在當成一般用不到的列。用不到的列照舊各算一列，64 列的上限不變。
 

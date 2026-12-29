@@ -20,15 +20,11 @@ var readTypes = map[string]bool{
 // stdJSONOnly makes encoding/json do all the decoding: the reference of the tests, never set elsewhere.
 var stdJSONOnly bool
 
-// unreadRow reports that a split row is certainly of a type, or an attachment of a type, that is only counted.
+// unreadRow reports that a row is certainly of a type that is only counted. An attachment never is: whatever its kind,
+// its entrypoint and uuid count for later rows.
 func unreadRow(o object) bool {
 	typ := o.str("type")
-	if typ != "attachment" {
-		return typ != "" && !readTypes[typ]
-	}
-	a, ok := splitObject(o["attachment"])
-	typ = a.str("type")
-	return ok && typ != "" && typ != "queued_command"
+	return typ != "" && !readTypes[typ]
 }
 
 // splitObject is the members of the object that b is, by key, each value a slice of b. It declines a repeated key and a
@@ -109,7 +105,8 @@ func splitArray(b []byte) ([]json.RawMessage, bool) {
 	}
 }
 
-// valueEnd is the index after the value that starts at i, -1 when it does not end in b.
+// valueEnd is the index after the value that starts at i, -1 when it does not end in b. Of a value only a number or a
+// literal is checked.
 func valueEnd(b []byte, i int) int {
 	if i >= len(b) {
 		return -1
@@ -140,7 +137,7 @@ func valueEnd(b []byte, i int) int {
 	for i < len(b) && b[i] > ' ' && b[i] != ',' && b[i] != '}' && b[i] != ']' {
 		i++
 	}
-	if i == start {
+	if !json.Valid(b[start:i]) {
 		return -1
 	}
 	return i

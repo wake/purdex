@@ -230,16 +230,19 @@ func TestReadTypes_CoverWhatTheNormalizerHandles(t *testing.T) {
 	}
 }
 
-// The one difference from encoding/json: a broken row of a type nobody reads counts as its type, not as bad JSON.
+// The one difference from encoding/json: a row of a type nobody reads that is broken inside a value counts as its type,
+// not as bad JSON.
 func TestUnreadRow_BrokenInsideCountsAsItsType(t *testing.T) {
 	cases := []struct{ line, reason string }{
 		{`{"type":"api-request","x":{"a" 1}}`, "type:api-request"},
-		{`{"type":"attachment","uuid":"u","attachment":{"type":"hook_success","x":[1 2]}}`, "attachment:hook_success"},
-		// a row that is read, or whose type is in doubt, is still checked whole
+		{`{"type":"api-request","x":"\q"}`, "type:api-request"},
+		// the row's own level is checked
+		{`{"type":"api-request","x":tru}`, ""},
+		{`{"type":"api-request","x":01}`, ""},
+		// a row that is read, or whose type is in doubt, is checked whole
+		{`{"type":"attachment","uuid":"u","attachment":{"type":"hook_success","x":[1 2]}}`, ""},
 		{`{"type":"user","uuid":"u","x":{"a" 1}}`, ""},
 		{`{"type":"attachment","uuid":"u","attachment":{"type":"queued_command","x":[1 2]}}`, ""},
-		{`{"type":"attachment","uuid":"u","attachment":{"type":"hook_success","type":"queued_command","x":[1 2]}}`, ""},
-		{`{"type":"attachment","uuid":"u","x":[1 2]}`, ""},
 		{`{"type":"api-request","type":"user","x":{"a" 1}}`, ""},
 		{`{"type":7,"x":{"a" 1}}`, ""},
 		{`{"x":{"type":"api-request","a" 1}}`, ""},
@@ -259,6 +262,25 @@ func TestUnreadRow_BrokenInsideCountsAsItsType(t *testing.T) {
 				t.Errorf("%s is not broken", c.line)
 			}
 		})
+	}
+}
+
+// An attachment nobody shows still moves what later rows depend on (the entrypoint, the uuids of a segment), so a broken
+// one must stay without effect.
+func TestBrokenAttachment_MovesNothing(t *testing.T) {
+	broken := `{"type":"attachment","uuid":"5f0c1c6e-0000-4000-8000-000000000001","entrypoint":"sdk-cli","attachment":{"type":"hook_success","x":[1 2]}}`
+	reply := assistantText("5f0c1c6e-0000-4000-8000-000000000001", 3, "kept")
+	n := New(Options{})
+	n.Segment(true)
+	plainFeed(t)(n, userRow("u1", 1, "go"))
+	plainFeed(t)(n, []byte(broken))
+	if n.entry != "cli" {
+		t.Errorf("entrypoint = %q after a broken row", n.entry)
+	}
+	n.Segment(false)
+	plainFeed(t)(n, reply)
+	if n.Stats().Skipped["replayed_uuid"] != 0 {
+		t.Error("a broken row's uuid hid a good one")
 	}
 }
 
