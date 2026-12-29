@@ -348,7 +348,7 @@ func (n *Normalizer) upsert(turnID string, it convmodel.Item, off int64) bool {
 		tr.t.Items[loc.item] = it
 		tr.pos[loc.item].Updated = off
 		tr.updated = off
-		n.add(Change{tr.t.ID, id, off})
+		n.add(Change{TurnID: tr.t.ID, ItemID: id, Offset: off})
 		return true
 	}
 	tr := n.turns[ti]
@@ -357,7 +357,7 @@ func (n *Normalizer) upsert(turnID string, it convmodel.Item, off int64) bool {
 	tr.pos = append(tr.pos, Position{off, off})
 	n.itemAt[id] = itemLoc{ti, len(tr.t.Items) - 1}
 	tr.updated = off
-	n.add(Change{turnID, id, off})
+	n.add(Change{TurnID: turnID, ItemID: id, Offset: off})
 	return true
 }
 

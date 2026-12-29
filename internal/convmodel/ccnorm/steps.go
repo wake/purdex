@@ -92,7 +92,7 @@ func (n *Normalizer) repend(tr *turnRec, off int64) {
 		if off >= 0 {
 			tr.pos[loc.item].Updated = off
 		}
-		n.add(Change{tr.t.ID, id, off})
+		n.add(Change{TurnID: tr.t.ID, ItemID: id, Offset: off})
 	}
 	tr.pending = keep
 }

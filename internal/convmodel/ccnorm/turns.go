@@ -48,7 +48,7 @@ func (n *Normalizer) openTurn(id string, at, off int64) (int, bool) {
 	}
 	n.turns = append(n.turns, tr)
 	n.turnAt[id] = tr.t.Index
-	n.add(Change{id, "", off})
+	n.add(Change{TurnID: id, Offset: off})
 	n.refresh(tr.t.Index, off)
 	return tr.t.Index, true
 }
@@ -112,7 +112,7 @@ func (n *Normalizer) settle(ti int, last bool, off int64) {
 	if wasRunning != (outcome == convmodel.OutcomeRunning) {
 		n.repend(tr, off) // a step with no result follows its turn
 	}
-	n.add(Change{tr.t.ID, "", off})
+	n.add(Change{TurnID: tr.t.ID, Offset: off})
 }
 
 // outcomeOf is the outcome rule of spec §8.1: failed by an API error as the
