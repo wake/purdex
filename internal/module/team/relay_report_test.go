@@ -591,7 +591,7 @@ func TestRelayReport_ResumedIsAnOrdinaryReason(t *testing.T) {
 }
 
 // awaiting_approval does not lead to failed: the 409 leaves the card open and the op waiting.
-// Mutation gate: let the failed through to the terminal branch -> the card is cancelled (red).
+// Mutation gate: close the card for a failed too -> the card is cancelled (red).
 func TestRelayReport_FailedOnAnAwaitingOpTouchesNothing(t *testing.T) {
 	f := newFixture(t)
 	out := f.seedSelfCard(beginReq("sid-1"))
@@ -604,5 +604,22 @@ func TestRelayReport_FailedOnAnAwaitingOpTouchesNothing(t *testing.T) {
 	}
 	if got := f.op(out.Op.ID); got.State != team.RelayAwaitingApproval {
 		t.Fatalf("op = %+v, want awaiting_approval", got)
+	}
+}
+
+// An approve won the card and its afterClose has not run yet: the failed is applied on top of the approve.
+// Mutation gate: refuse every failed on an awaiting op -> 409 (red).
+func TestRelayReport_FailedOverAnApproveNotYetAppliedEndsTheOp(t *testing.T) {
+	f := newFixture(t)
+	out := f.seedSelfCard(beginReq("sid-1"))
+	if _, won, err := f.m.store.CloseIfOpen(out.RequestID, Close{State: team.StateApproved, DecidedAt: f.clock.Load()}); err != nil || !won {
+		t.Fatalf("approve CAS: won=%v err=%v", won, err)
+	}
+	code, op, ae := f.report(out.Op.ID, team.RelayReportRequest{State: team.RelayFailed, Error: team.RelayReasonHandoffIncomplete})
+	if code != http.StatusOK || op.State != team.RelayFailed || op.Reason != team.RelayReasonHandoffIncomplete {
+		t.Fatalf("failed over an approve: %d %+v %+v", code, op, ae)
+	}
+	if row, _, _ := f.m.store.Get(out.RequestID); row.State != team.StateApproved {
+		t.Fatalf("row = %s, want approved", row.State)
 	}
 }
