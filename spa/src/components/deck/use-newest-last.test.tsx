@@ -24,7 +24,9 @@ const VIEW = 200
 const isBox = (el: Element) => el.getAttribute('data-testid') === 'session-sidebar-scroll'
 const rowsIn = (el: Element) => [...el.querySelectorAll('[data-testid="prompt-row"]')]
 const hint = (el: Element) => (el.textContent!.includes(t('deck.paging')) ? 40 : 20)
-const height = (el: Element) => hint(el) + rowsIn(el).length * ROW
+/** What a re-wrap adds to the content. */
+let wrapped = 0
+const height = (el: Element) => hint(el) + rowsIn(el).length * ROW + wrapped
 let tops: WeakMap<Element, number>
 let resize: () => void
 
@@ -57,6 +59,7 @@ const opened = async (from = 9, to = 5) => { await mount(); await land(0, batch(
 
 beforeEach(() => {
   asks = []
+  wrapped = 0
   tops = new WeakMap()
   fetchPrompts.mockReset().mockImplementation((_h: string, _s: string, o: { cursor?: string }) =>
     new Promise<PromptsPage>((resolve, reject) => { asks.push({ cursor: o.cursor, resolve, reject }) }))
@@ -164,6 +167,15 @@ describe('"my messages" newest last', () => {
     await land(1, batch(4, 3), 'c2')
     fireEvent.scroll(box())
     expect(memory()).toBe(box().scrollTop)
+  })
+
+  it('the late scroll event of its own move to the bottom, after another re-wrap, does not lose the bottom', async () => {
+    await opened()
+    wrapped = 50
+    fireEvent.scroll(box())
+    expect(memory()).toBeUndefined()
+    act(() => resize())
+    expect(box().scrollTop).toBe(atBottom())
   })
 
   it('a scroll before the first list is drawn writes nothing', async () => {

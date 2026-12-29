@@ -53,9 +53,9 @@ export function PromptsTab({ paneKey, binding, hostId, sessionId, narrow }: Side
   const k = paneKey + '\0' + binding
   const [, redraw] = useReducer((n: number) => n + 1, 0)
   const listKey = String(restarts.get(k) ?? 0)
-  const placed = useNewestLast(paneKey, binding, box)
+  useNewestLast(paneKey, binding, box)
   const list = usePagedList<PromptEntry>({
-    paneKey, binding, tab: 'prompts', listKey, box, end: 'top', ready: placed,
+    paneKey, binding, tab: 'prompts', listKey, box, end: 'top',
     fetchPage: (cursor, signal) => fetchPrompts(hostId, sessionId, { cursor, limit: BATCH, signal }).then((p) => ({ items: p.prompts, cursor: p.cursor })),
   })
   const conv = conversationKey(hostId, sessionId)
