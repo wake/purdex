@@ -92,14 +92,8 @@ func stringLen(s []byte) int {
 
 // regexpLen is the length of the regular expression at the start of s, or 0 when that '/' is a division.
 func regexpLen(before, s []byte) int {
-	b := bytes.TrimSpace(before)
-	if len(b) > 0 && !bytes.HasSuffix(b, []byte("=>")) && !strings.ContainsRune("(,=:[!&|?{;+-*%~^", rune(b[len(b)-1])) &&
-		!slices.Contains(tsKeywords, lastWord(b)) {
-		return 0
-	}
-	// i++ and n! end a value, unlike the other operators.
-	if bytes.HasSuffix(b, []byte("++")) || bytes.HasSuffix(b, []byte("--")) ||
-		len(b) > 1 && b[len(b)-1] == '!' && (isWord(b[len(b)-2]) || strings.ContainsRune(`)]"`, rune(b[len(b)-2]))) {
+	// The marks of n! leave a value; the '!' of a && !/x/ has a space, an operator or a keyword before it.
+	if endsValue(bytes.TrimRight(bytes.TrimSpace(before), "!")) {
 		return 0
 	}
 	class := false
@@ -116,6 +110,18 @@ func regexpLen(before, s []byte) int {
 		}
 	}
 	return 0
+}
+
+// endsValue reports whether a '/' after b divides.
+func endsValue(b []byte) bool {
+	if word := lastWord(b); word != "" {
+		return !slices.Contains(tsKeywords, word) || bytes.HasSuffix(b[:len(b)-len(word)], []byte(".")) // obj.in
+	}
+	if len(b) == 0 || bytes.HasSuffix(b, []byte("=>")) {
+		return false
+	}
+	return bytes.HasSuffix(b, []byte("++")) || bytes.HasSuffix(b, []byte("--")) ||
+		!strings.ContainsRune("(,=:[!&|?{;+-*%~^ \t\r\n", rune(b[len(b)-1]))
 }
 
 // isWord counts every non-ASCII byte as part of an identifier.
