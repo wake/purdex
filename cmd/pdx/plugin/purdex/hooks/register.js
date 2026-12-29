@@ -56,7 +56,7 @@ const MAX_FIX_ROUNDS = 2
 const WAIT_TIMEOUT_MS = 590_000 // $.process.run caps at 10 min (M24); pdx relay wait bounds itself to 9
 const CALL_TIMEOUT_MS = 35_000 // one daemonclient grace (30 s) plus slack
 const LOCK_TIMEOUT_MS = 8_000 // `pdx relay lock|unlock` (local file operations; P6-3c)
-const SELF_TIMEOUT_MS = 8_000 // /relay waits in its hook for `pdx relay self`: the person waits for the answer
+const SELF_TIMEOUT_MS = 8_000 // /relay and /team call pdx from their hook (relay person, names, relay begin): the person waits for the answer
 const PROMPTS_TIMEOUT_MS = 8_000 // `pdx relay prompts` before each write / fix / seed prompt (spec §8.8); then the built-in body
 const MAX_BODY_BYTES = 16_384 // a body's limit in UTF-8 bytes, the daemon's (internal/team RelayPromptMaxBytes)
 const HOLD_SLEEP = ['/bin/sleep', '5'] // the prompt hold's own `$` call, again while it waits: local, it asks the daemon nothing
@@ -360,7 +360,7 @@ function compose(kind, body, p, extra = {}) {
 }
 
 // whyOf is {{why}}: the cause of this relay as a clause (no final 。), from the `p.cause` its constructor stamped (relay
-// prompt why spec §3.1). A missing or unknown cause reads as a recovery (the cause was not kept); an idle cause with
+// prompt why spec §3.1). Any other cause, a missing one or 'recovered' reads as a recovery (the cause was not kept).
 // Pure; never throws.
 export function whyOf(p) {
   switch (p && p.cause) {

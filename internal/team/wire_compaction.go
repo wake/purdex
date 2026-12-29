@@ -18,7 +18,7 @@ type CompactionOverride struct {
 }
 
 type CompactionEffective struct {
-	// shortcut: 固定 true，mod 與 App 都還要求或讀取它；兩者都不讀、而且那一版的 mod 已經是最舊的活行程之後才能拿掉
+	// shortcut: always true, because the mod and the App still require or read it; drop it once neither does and that mod is the oldest one still running
 	Managed   bool `json:"managed"`
 	Auto      bool `json:"auto"`
 	Threshold int  `json:"threshold"`

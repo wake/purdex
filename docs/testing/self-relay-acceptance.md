@@ -1,5 +1,7 @@
 # Self-relay acceptance at a test threshold
 
+> **歷史文件：這份驗收的功能已經退場，不要照著跑。** 依門檻自動接力與 `/relay off｜on｜status` 都已移除（`docs/specs/2026-12-27-auto-relay-retirement-spec.md`）；手動 `/relay` 與 lead 的 `pdx relay <ref>` 仍在。下文保留當時的原文。
+
 > Source: `docs/specs/2026-10-06-lead-team-relay-plan-v2.md`, PR P5b-3 "Acceptance recipe at a test threshold" (spec §15 "Real acceptance" 4, §8.7, U13, U16, U18 (a)).
 > Not a CI gate. Run on mlab first, then on air26. The unit tests are `claude plugin test cmd/pdx/plugin/purdex`.
 
