@@ -32,8 +32,8 @@ const (
 	roleMember = "member"
 )
 
-// relayRole is the session's role (spec §8.7), read live on every hello,
-// self and begin: lead of a live team, active member of one, else none
+// relayRole is the session's role (spec §8.7), read live on every hello
+// and begin: lead of a live team, active member of one, else none
 // (an ended team's lead or member, D4). A store error is an error, never
 // none (plan v3 deviation 12): the caller answers 500 (fail closed).
 func (m *Module) relayRole(sessionID string) (string, error) {
@@ -54,7 +54,7 @@ const memberAutoLogEvery = 10 * time.Minute
 
 // memberAutoOn says whether the automatic relay help for members is on for this host (relay.member_auto, spec
 // 2026-10-24 member-relay-switch). It reads the switch on every call. A switch that cannot be read counts as off (fail
-// closed, like the self switches): nothing is intercepted or told, compaction simply runs. No reader at all is on.
+// closed): nothing is intercepted or told, compaction simply runs. No reader at all is on.
 func (m *Module) memberAutoOn() bool {
 	if m.switches == nil {
 		return true
@@ -77,41 +77,9 @@ func (m *Module) memberAutoOn() bool {
 	return false
 }
 
-// selfRelayState is a session's role and effective self-relay state (spec
-// §8.7), from one role read: a member is off with no self switch (U13; its automatic help has relay.member_auto, see memberAutoOn);
-// otherwise the host switch for the role, then the session's pause.
-// hostSwitch is the switch that applied (false for a member, which has none).
-func (m *Module) selfRelayState(sessionID string) (role, state string, hostSwitch bool, err error) {
-	role, err = m.relayRole(sessionID)
-	if err != nil {
-		return "", "", false, err
-	}
-	if role == roleMember {
-		return role, "off", false, nil
-	}
-	sw, err := m.switches.RelaySwitches()
-	if err != nil {
-		return role, "", false, err
-	}
-	hostSwitch = sw.SelfSolo
-	if role == roleLead {
-		hostSwitch = sw.SelfLead
-	}
-	if !hostSwitch {
-		return role, "off", false, nil
-	}
-	paused, err := m.store.SelfRelayPaused(sessionID)
-	if err != nil {
-		return role, "", hostSwitch, err
-	}
-	if paused {
-		return role, "paused", hostSwitch, nil
-	}
-	return role, "on", hostSwitch, nil
-}
-
 // handleRelayHello is POST /api/relay/hello (spec §8.3): the mod says this
-// session can relay and learns its role, switch state and the thresholds.
+// session can relay and learns its role. self_relay is always off: only a
+// person's /relay begins one.
 func (m *Module) handleRelayHello(w http.ResponseWriter, r *http.Request) {
 	var req team.RelayHelloRequest
 	if !m.decodeBody(w, r, &req) {
@@ -121,10 +89,10 @@ func (m *Module) handleRelayHello(w http.ResponseWriter, r *http.Request) {
 		m.writeErr(w, http.StatusBadRequest, team.ErrBadRequest, "session_id is required", nil)
 		return
 	}
-	role, state, _, err := m.selfRelayState(req.SessionID)
+	role, err := m.relayRole(req.SessionID)
 	if err != nil {
 		m.logf("[team] relay hello %s: %v", req.SessionID, err)
-		m.writeErr(w, http.StatusInternalServerError, errStorage, "role or switches unreadable; see the daemon log", nil)
+		m.writeErr(w, http.StatusInternalServerError, errStorage, "role unreadable; see the daemon log", nil)
 		return
 	}
 	m.helloMu.Lock() // memory and the row are written in one order: the last hello to take the lock wins in both
@@ -146,7 +114,7 @@ func (m *Module) handleRelayHello(w http.ResponseWriter, r *http.Request) {
 	}
 	m.helloMu.Unlock()
 	resp := team.RelayHelloResponse{
-		OK: true, Role: role, SelfRelay: state,
+		OK: true, Role: role, SelfRelay: "off",
 	}
 	if h, ok, err := m.store.FreshHalfOf(req.SessionID); err != nil {
 		m.logf("[team] relay hello %s: fresh half: %v", req.SessionID, err)

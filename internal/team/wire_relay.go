@@ -61,8 +61,7 @@ const (
 // Relay error codes (APIError.Error on /api/relay/*); 409 unless noted.
 const (
 	ErrMemberRelayIsLeads = "member_relay_is_leads" // a member's relay is the lead's (U9)
-	ErrSelfRelayOff       = "self_relay_off"        // the host switch is off
-	ErrSelfRelayPaused    = "self_relay_paused"     // the session is paused
+	ErrSelfRelayOff       = "self_relay_off"        // no person token: only a person's /relay begins a self relay
 	ErrReuseInvalid       = "reuse_invalid"         // begin's reuse_op is not this session's fresh half (RT-3a1)
 	ErrRelayOpen          = "relay_open"            // an op is already open for this session; carries Op
 	ErrUnknownSession     = "unknown_session"       // 404: session_id is not a live CC session on this host
@@ -143,11 +142,11 @@ type RelayHelloRequest struct {
 	IdleIntercept int `json:"idle_intercept,omitempty"`
 }
 
-// RelayHelloResponse answers hello: the session's role and effective self-relay state.
+// RelayHelloResponse answers hello: the session's role.
 type RelayHelloResponse struct {
 	OK        bool   `json:"ok"`
 	Role      string `json:"role"`       // "none" | "lead" | "member"
-	SelfRelay string `json:"self_relay"` // "on" | "off" | "paused"
+	SelfRelay string `json:"self_relay"` // always "off"
 	// ActiveRelay is the relay the session was in the middle of when its mod (re)loaded (#2441): its open op in
 	// claimed / writing / written, and the lead of a member op. A mod that holds no state of its own for that op
 	// picks it up (written: /clear and seed; claimed / writing: failed, mod_reloaded). Absent for every other

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/wake/purdex/internal/module/hostconfig"
 	"github.com/wake/purdex/internal/team"
 )
 
@@ -126,8 +125,7 @@ func TestRelayBegin_Refusals(t *testing.T) {
 	notSelf := beginReq("sid-1")
 	notSelf.Self = false
 	check("not self", notSelf, http.StatusBadRequest, team.ErrBadRequest)
-	f.switches.set(hostconfig.RelaySwitches{SelfSolo: false, SelfLead: true, MemberAuto: true})
-	check("switch off", beginReq("sid-1"), http.StatusConflict, team.ErrSelfRelayOff)
+	check("no person token", beginReq("sid-1"), http.StatusConflict, team.ErrSelfRelayOff)
 	// Nothing opened on any refusal.
 	if active, _ := f.m.store.ListActiveRelayOps(); len(active) != 0 {
 		t.Fatalf("active ops after refusals = %+v", active)
@@ -174,12 +172,12 @@ func TestRelayBegin_TableConflictIsRelayOpenToo(t *testing.T) {
 	}
 }
 
-// Spec §8.3 hello: it reports role none and the effective state; a hello without a session is 400.
+// Spec §8.3 hello: it reports role none and self_relay off; a hello without a session is 400.
 func TestRelayHello_ReportsRoleAndState(t *testing.T) {
 	f := newFixture(t)
 	code, body := f.do(http.MethodPost, "/api/relay/hello", team.RelayHelloRequest{SessionID: "sid-1", ModVersion: "1", Agent: "cc"})
 	var h team.RelayHelloResponse
-	if err := json.Unmarshal(body, &h); code != http.StatusOK || err != nil || !h.OK || h.Role != "none" || h.SelfRelay != "on" {
+	if err := json.Unmarshal(body, &h); code != http.StatusOK || err != nil || !h.OK || h.Role != "none" || h.SelfRelay != "off" {
 		t.Fatalf("hello: %d %s", code, body)
 	}
 	if code, _ := f.do(http.MethodPost, "/api/relay/hello", team.RelayHelloRequest{}); code != http.StatusBadRequest {

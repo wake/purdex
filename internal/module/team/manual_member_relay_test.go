@@ -38,17 +38,6 @@ func selfPayloadOf(t *testing.T, f *fixture, rid string) team.SelfRelayPayload {
 	return sp
 }
 
-// The member cannot lift the pause (`/relay on` is refused), and the pause is about relays the mod starts: a person's
-// /relay ignores it. Mutation gate: honour the pause for manual → 409 self_relay_paused (red).
-func TestManualBegin_AMembersPauseIsIgnored(t *testing.T) {
-	f := newFixture(t)
-	f.makeMember("sid-1")
-	if err := f.m.store.SetSelfRelayPaused("sid-1", true, f.clock.Load()); err != nil {
-		t.Fatal(err)
-	}
-	f.approvedByPerson(f.personOpened("sid-1"))
-}
-
 // Begin's re-check under createMu: a session that became a member since the first check is let through, and one that is by then
 // being killed is refused. Mutation gates: refuse every member at the re-check → the first is refused (red); drop
 // manualMemberAllowed from it → the second answers member_relay_is_leads from the store (red).

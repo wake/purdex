@@ -65,11 +65,6 @@ const relaySchema = `
 		op_id      TEXT    NOT NULL,
 		path       TEXT    NOT NULL,
 		written_at INTEGER NOT NULL
-	);
-	CREATE TABLE IF NOT EXISTS session_prefs (
-		session_id        TEXT PRIMARY KEY,
-		self_relay_paused INTEGER NOT NULL DEFAULT 0,
-		updated_at        INTEGER NOT NULL
 	);`
 
 const relayCols = `id, kind, host_id, session_id, new_session_id, ref, new_ref, team_id, request_id,
