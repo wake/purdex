@@ -7,7 +7,6 @@ import (
 	"go/token"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -67,7 +66,7 @@ func refersTo(f *ast.File, expr ast.Expr, pkg, name string) bool {
 		if imp.Name != nil {
 			local = imp.Name.Name
 		}
-		return local == x.Name && imp.Path.Value == strconv.Quote(pkg)
+		return local == x.Name && strings.Trim(imp.Path.Value, "`\"") == pkg
 	})
 }
 

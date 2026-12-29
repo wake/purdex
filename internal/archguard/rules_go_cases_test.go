@@ -26,7 +26,7 @@ func TestGoTestSleep(t *testing.T) {
 		goFile("internal/a/x.go", sleep),
 		goFile("internal/b/x_test.go", "// time.Sleep(1)\nvar s = \"time.Sleep(1)\"\nfunc f() { clock.Sleep(1) }"),
 		goFile("internal/c/x_test.go", "func f() { (time.Sleep)(1) }"),
-		{"internal/d/x_test.go", []byte("package d\nimport clock \"time\"\nfunc f() { clock.Sleep(1) }\n")},
+		{"internal/d/x_test.go", []byte("package d\nimport clock `time`\nfunc f() { clock.Sleep(1) }\n")},
 		{"internal/e/x_test.go", []byte("package e\nfunc f() { time := fake{}; time.Sleep(1) }\n")}, // not the standard library's
 	}, map[string]int{"internal/a": 3, "internal/c": 1, "internal/d": 1})
 }
