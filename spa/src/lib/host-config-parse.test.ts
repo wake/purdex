@@ -208,51 +208,45 @@ describe('parseResumeTemplates', () => {
 // The daemon's READ path (`relay.go` RelaySwitches → normalizeRelay): a value it
 // cannot read is an error there, and the team module refuses self relay (503).
 describe('parseRelay', () => {
-  it('both switches stored → as stored', () => {
-    expect(parseRelay({ items: { self_solo: false, self_lead: true }, revision: 2 }, H))
-      .toEqual({ items: { self_solo: false, self_lead: true, member_auto: true }, revision: 2, problem: null })
+  it.each([[true], [false], ['true'], [null]])('the three retired switches (%j) are ignored: neither kept nor judged', (v) => {
+    const items = { self_solo: v, self_lead: v, member_auto: v, spawn_resource_check: true, prompt_fix: 'my fix' }
+    expect(parseRelay({ items, revision: 2 }, H))
+      .toEqual({ items: { spawn_resource_check: true, prompt_fix: 'my fix' }, revision: 2, problem: null })
+    expect(warn).not.toHaveBeenCalled()
   })
 
-  it('a missing switch defaults to on', () => {
-    expect(parseRelay({ items: { self_lead: false }, revision: 2 }, H).items).toEqual({ self_solo: true, self_lead: false, member_auto: true })
-    expect(parseRelay({ items: {}, revision: 2 }, H).items).toEqual({ self_solo: true, self_lead: true, member_auto: true })
-  })
-
-  it('member_auto: false is kept; a non-boolean member_auto is unreadable (fail closed, three off)', () => {
-    expect(parseRelay({ items: { member_auto: false }, revision: 2 }, H).items).toEqual({ self_solo: true, self_lead: true, member_auto: false })
-    for (const bad of [null, 'false', 0]) {
-      expect(parseRelay({ items: { member_auto: bad }, revision: 2 }, H))
-        .toEqual({ items: { self_solo: false, self_lead: false, member_auto: false }, revision: 2, problem: { kind: 'relay' } })
-    }
+  it('spawn_resource_check is kept as stored; an empty row reads empty', () => {
+    expect(parseRelay({ items: { spawn_resource_check: false }, revision: 2 }, H).items).toEqual({ spawn_resource_check: false })
+    expect(parseRelay({ items: {}, revision: 2 }, H)).toEqual({ items: {}, revision: 2, problem: null })
   })
 
   it.each([
     ['an unknown key', { self_solo: true, selfLead: true }],
-    ['a null switch', { self_solo: null }],
-    ['a non-boolean switch', { self_lead: 'true' }],
+    ['a null spawn_resource_check', { spawn_resource_check: null }],
+    ['a non-boolean spawn_resource_check', { spawn_resource_check: 'true' }],
     ['an array', [true, true]],
     ['null', null],
-  ])('%s fails closed: both off, with a relay problem', (_name, items) => {
+  ])('%s reads as empty, with a relay problem', (_name, items) => {
     expect(parseRelay({ items, revision: 2 }, H))
-      .toEqual({ items: { self_solo: false, self_lead: false, member_auto: false }, revision: 2, problem: { kind: 'relay' } })
+      .toEqual({ items: {}, revision: 2, problem: { kind: 'relay' } })
     expect(warn).toHaveBeenCalledTimes(1)
   })
 
-  it('a collection that is not an object fails closed too', () => {
-    expect(parseRelay(null, H)).toEqual({ items: { self_solo: false, self_lead: false, member_auto: false }, revision: 0, problem: { kind: 'relay' } })
+  it('a collection that is not an object reads as empty too', () => {
+    expect(parseRelay(null, H)).toEqual({ items: {}, revision: 0, problem: { kind: 'relay' } })
   })
 
-  // The row also holds the three relay prompt bodies (P9a-1, `relayFields`): known keys, kept as stored so a switch
-  // toggle (which PUTs the whole object) never wipes them.
+  // The three relay prompt bodies (P9a-1, `relayFields`): known keys, kept as stored so a save (which PUTs the whole
+  // object) never wipes them.
   it('the prompt bodies are known keys, kept as stored', () => {
-    const items = { self_solo: false, self_lead: true, member_auto: true, prompt_write: 'write it', prompt_fix: '', prompt_seed: '  seed  ' }
+    const items = { prompt_write: 'write it', prompt_fix: '', prompt_seed: '  seed  ' }
     expect(parseRelay({ items, revision: 2 }, H)).toEqual({ items, revision: 2, problem: null })
     expect(warn).not.toHaveBeenCalled()
   })
 
-  // RelaySwitches() decodes only the switches, so a bad stored body never turns self relay off: the switches read,
-  // the body is dropped from the SPA's copy and counted — a switch toggle PUTs the whole row, and the daemon's
-  // normalizeRelay would refuse a bad body (400), locking the switches; without it the write stores the default.
+  // A bad stored body does not make the row unreadable: it is dropped from the SPA's copy and counted — a save PUTs
+  // the whole row, and the daemon's normalizeRelay would refuse a bad body (400); without it the write stores the
+  // default.
   it.each([
     ['null', null],
     ['a number', 3],
@@ -264,9 +258,9 @@ describe('parseRelay', () => {
     ['holding the machine tag', 'see [pdx-relay write]'],
     // One check for both callers (#1913): the daemon would store U+FFFD for it, not the text the row holds.
     ['holding an unpaired surrogate', 'a\ud83db'],
-  ])('a prompt body that is %s is dropped and counted; the switches still read', (_name, body) => {
-    expect(parseRelay({ items: { self_solo: false, prompt_fix: body, prompt_seed: 'kept' }, revision: 2 }, H))
-      .toEqual({ items: { self_solo: false, self_lead: true, member_auto: true, prompt_seed: 'kept' }, revision: 2, problem: { kind: 'rows', count: 1 } })
+  ])('a prompt body that is %s is dropped and counted; the rest still reads', (_name, body) => {
+    expect(parseRelay({ items: { spawn_resource_check: true, prompt_fix: body, prompt_seed: 'kept' }, revision: 2 }, H))
+      .toEqual({ items: { spawn_resource_check: true, prompt_seed: 'kept' }, revision: 2, problem: { kind: 'rows', count: 1 } })
     expect(warn).toHaveBeenCalledTimes(1)
   })
 
@@ -279,7 +273,7 @@ describe('parseRelay', () => {
     ['an emoji (a surrogate pair)', 'go 😀'],
   ])('a prompt body with %s is kept', (_name, body) => {
     expect(parseRelay({ items: { prompt_write: body }, revision: 2 }, H))
-      .toEqual({ items: { self_solo: true, self_lead: true, member_auto: true, prompt_write: body }, revision: 2, problem: null })
+      .toEqual({ items: { prompt_write: body }, revision: 2, problem: null })
     expect(warn).not.toHaveBeenCalled()
   })
 
@@ -294,7 +288,7 @@ describe('parseRelay', () => {
 // #1889: the daemon's GET (and a PUT's answer, a 409's current) now sends only rows its PUT would take, and says
 // what it left out. The SPA shows its notice from those markers and keeps its own checks for an older daemon.
 describe("the daemon's markers", () => {
-  const off = { self_solo: false, self_lead: false, member_auto: false }
+  const off = {}
 
   it('`invalid: true` is a shape problem; the items are read as sent (the empty value)', () => {
     expect(parseProjects({ items: [], revision: 3, invalid: true }, H)).toEqual({ items: [], revision: 3, problem: { kind: 'shape' } })
@@ -303,7 +297,7 @@ describe("the daemon's markers", () => {
     expect(parseResumeTemplates({ items: {}, revision: 2, invalid: true }, H)).toEqual({ items: {}, revision: 2, problem: { kind: 'shape' } })
   })
 
-  it('relay `invalid: true` is a relay problem, with the switches as sent (both off)', () => {
+  it('relay `invalid: true` is a relay problem, with the items as sent', () => {
     expect(parseRelay({ items: off, revision: 4, invalid: true }, H)).toEqual({ items: off, revision: 4, problem: { kind: 'relay' } })
   })
 
@@ -312,7 +306,7 @@ describe("the daemon's markers", () => {
     expect(parseProjects({ items: [P1, P2], revision: 3, dropped }, H)).toEqual({ items: [P1, P2], revision: 3, problem: { kind: 'rows', count: 2 } })
     expect(parseResumeTemplates({ items: { cc: CC }, revision: 1, dropped: { count: 1, reasons: [] } }, H).problem).toEqual({ kind: 'rows', count: 1 })
     expect(parseRelay({ items: { self_solo: false }, revision: 2, dropped: { count: 1, reasons: [] } }, H))
-      .toEqual({ items: { self_solo: false, self_lead: true, member_auto: true }, revision: 2, problem: { kind: 'rows', count: 1 } })
+      .toEqual({ items: {}, revision: 2, problem: { kind: 'rows', count: 1 } })
     // One line naming the host, the collection, the count and the daemon's reasons.
     expect(String(warn.mock.calls[0][0])).toMatch(/h1.*projects.*2.*invalid slug "BAD"/)
   })
