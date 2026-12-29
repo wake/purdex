@@ -35,8 +35,8 @@ export function paneSendTarget(paneId: string, hostId: string, code: string): Su
 export function terminalAdapter(hostId: string, sessionId: string, sessionCode?: string, target: () => SubmitTarget | null = () => null): DeckAdapter {
   return {
     kind: 'terminal',
-    // a live mod owner says `prompt`; a live conversation with none says `keys` (the daemon decides per request); the live capability is the only authority
-    canSend: (capabilities) => capabilities?.send === 'prompt' || capabilities?.send === 'keys',
+    // a live mod owner says `prompt`; a live conversation with none says `keys` (the daemon decides per request); the live capability is the only authority; undefined = the first page is not read yet, so do not block (the daemon answers 409)
+    canSend: (capabilities) => capabilities === undefined || capabilities.send === 'prompt' || capabilities.send === 'keys',
     recall: true,
     takeBack: typedRecall(hostId, target),
     sendNow: typedSendNow(hostId, target),
