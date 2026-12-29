@@ -15,14 +15,11 @@ const scrollBox = (box: HTMLElement, top: number) => { box.scrollTop = top; retu
 /** The place is kept here, not twice. */
 const noNativeAnchor = (box: HTMLElement) => { box.style.overflowAnchor = 'none' }
 
-/** The first row on screen and its distance from the box's top (as `useOlderTurns`). */
-function firstVisible(box: HTMLElement): { id: string; offset: number } | null {
+/** Where the box stands: its scrollTop, how much is below, and the first row on screen with its distance from the box's top (as `useOlderTurns`). */
+function standing(box: HTMLElement) {
   const top = box.getBoundingClientRect().top
-  for (const el of rowsOf(box)) {
-    const r = el.getBoundingClientRect()
-    if (r.bottom > top) return { id: el.dataset.rowId!, offset: r.top - top }
-  }
-  return null
+  const row = rowsOf(box).find((el) => el.getBoundingClientRect().bottom > top)
+  return { top: box.scrollTop, below: box.scrollHeight - box.scrollTop - box.clientHeight, id: row?.dataset.rowId, offset: row ? row.getBoundingClientRect().top - top : 0 }
 }
 
 export function useNewestLast(paneKey: string, binding: string, box: HTMLElement | null): void {
@@ -30,12 +27,16 @@ export function useNewestLast(paneKey: string, binding: string, box: HTMLElement
   const rev = list?.rev
   /** The `rev` of the list the box was placed for. */
   const seen = useRef<number | undefined>(undefined)
-  /** Where this hook last put the box. Its scroll event comes a frame later, when a drag may have wrapped the text again: read then, the
-   *  distance to the bottom would look like the reader's own scroll. */
-  const own = useRef<number | null>(null)
-  const move = useCallback((el: HTMLElement, top: number) => { own.current = scrollBox(el, top) }, [])
+  /** The box's scrollTop the memory already knows of. Its own moves count: their scroll event comes a frame later, when a drag may have
+   *  wrapped the text again, and the distance to the bottom read then would look like the reader's. */
+  const known = useRef<number | null>(null)
+  const move = useCallback((el: HTMLElement, top: number) => { known.current = scrollBox(el, top) }, [])
+  const remember = useCallback((at: { top: number; below: number }) => {
+    known.current = at.top
+    setSidebarScroll(paneKey, 'prompts', at.below <= AT_BOTTOM ? undefined : at.top)
+  }, [paneKey])
   // While rendering, the DOM is still the one the reader sees.
-  const snap = useMemo(() => (box && list ? firstVisible(box) : null), [box, list])
+  const before = useMemo(() => (box && list ? standing(box) : null), [box, list])
 
   useLayoutEffect(() => {
     // No list, or one read again from the start: the old place means nothing.
@@ -43,38 +44,31 @@ export function useNewestLast(paneKey: string, binding: string, box: HTMLElement
       setSidebarScroll(paneKey, 'prompts', undefined)
       seen.current = undefined
     }
-    if (!box || rev === undefined) return
+    if (!box || !before || rev === undefined) return
+    const first = seen.current === undefined
+    seen.current = rev
+    // The reader scrolled and the event is still out: it would come after this change, too late to tell where they were.
+    if (!first && before.top !== known.current) remember(before)
     const at = readSidebar(paneKey, binding).scroll.prompts
-    if (seen.current === undefined) {
-      seen.current = rev
-      move(box, at ?? box.scrollHeight)
-    } else if (at === undefined) {
-      move(box, box.scrollHeight)
-    } else {
-      const row = snap && rowsOf(box).find((el) => el.dataset.rowId === snap.id)
-      const delta = row ? row.getBoundingClientRect().top - box.getBoundingClientRect().top - snap.offset : 0
-      if (!delta) return
-      move(box, box.scrollTop + delta)
-      setSidebarScroll(paneKey, 'prompts', box.scrollTop)
-    }
-  }, [box, list, rev, snap, paneKey, binding, move])
+    if (at === undefined) { move(box, box.scrollHeight); return }
+    const row = rowsOf(box).find((el) => el.dataset.rowId === before.id)
+    move(box, first ? at : box.scrollTop + (row ? row.getBoundingClientRect().top - box.getBoundingClientRect().top - before.offset : 0))
+    remember(standing(box)) // a shorter list or a taller box may have cut it to the bottom
+  }, [box, list, rev, before, paneKey, binding, move, remember])
 
   useLayoutEffect(() => {
     if (!box) return
     noNativeAnchor(box)
-    const onScroll = () => {
-      if (seen.current === undefined || box.scrollTop === own.current) return
-      own.current = null
-      const below = box.scrollHeight - box.scrollTop - box.clientHeight
-      setSidebarScroll(paneKey, 'prompts', below <= AT_BOTTOM ? undefined : box.scrollTop)
-    }
+    const onScroll = () => { if (seen.current !== undefined && box.scrollTop !== known.current) remember(standing(box)) }
     box.addEventListener('scroll', onScroll)
-    // A re-wrap (the width dragged) or a line added under a row: no scroll event, and the bottom moves away.
+    // A re-wrap (the width dragged), a line added under a row, a taller window: no scroll event, and the bottom moves.
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
-      if (seen.current !== undefined && readSidebar(paneKey, binding).scroll.prompts === undefined) move(box, box.scrollHeight)
+      if (seen.current === undefined) return
+      if (readSidebar(paneKey, binding).scroll.prompts === undefined) move(box, box.scrollHeight)
+      else remember(standing(box))
     })
     ro?.observe(box)
     if (box.firstElementChild) ro?.observe(box.firstElementChild)
     return () => { box.removeEventListener('scroll', onScroll); ro?.disconnect() }
-  }, [box, paneKey, binding, move])
+  }, [box, paneKey, binding, move, remember])
 }

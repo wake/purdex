@@ -20,7 +20,7 @@ const t = useI18nStore.getState().t
 
 // jsdom has no layout: the box is 200 px high, a row 100 px, the hint above the list 40 px while loading and 20 px at the start.
 const ROW = 100
-const VIEW = 200
+let view = 200
 const isBox = (el: Element) => el.getAttribute('data-testid') === 'session-sidebar-scroll'
 const rowsIn = (el: Element) => [...el.querySelectorAll('[data-testid="prompt-row"]')]
 const hint = (el: Element) => (el.textContent!.includes(t('deck.paging')) ? 40 : 20)
@@ -49,7 +49,7 @@ const mount = async () => {
   await settle()
 }
 const box = () => screen.getByTestId('session-sidebar-scroll')
-const atBottom = () => height(box()) - VIEW
+const atBottom = () => height(box()) - view
 const memory = () => readSidebar(P, B).scroll.prompts
 const scrollTo = async (top: number) => { box().scrollTop = top; fireEvent.scroll(box()); await settle() }
 /** Where the row stands on screen. */
@@ -60,14 +60,15 @@ const opened = async (from = 9, to = 5) => { await mount(); await land(0, batch(
 beforeEach(() => {
   asks = []
   wrapped = 0
+  view = 200
   tops = new WeakMap()
   fetchPrompts.mockReset().mockImplementation((_h: string, _s: string, o: { cursor?: string }) =>
     new Promise<PromptsPage>((resolve, reject) => { asks.push({ cursor: o.cursor, resolve, reject }) }))
   vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) { return isBox(this) ? height(this) : 0 })
-  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) { return isBox(this) ? VIEW : 0 })
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) { return isBox(this) ? view : 0 })
   vi.spyOn(Element.prototype, 'scrollTop', 'get').mockImplementation(function (this: Element) { return tops.get(this) ?? 0 })
   vi.spyOn(Element.prototype, 'scrollTop', 'set').mockImplementation(function (this: Element, v: number) {
-    tops.set(this, isBox(this) ? Math.max(0, Math.min(v, height(this) - VIEW)) : v)
+    tops.set(this, isBox(this) ? Math.max(0, Math.min(v, height(this) - view)) : v)
   })
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     const el = this.closest('[data-testid="session-sidebar-scroll"]')
@@ -175,6 +176,32 @@ describe('"my messages" newest last', () => {
     fireEvent.scroll(box())
     expect(memory()).toBeUndefined()
     act(() => resize())
+    expect(box().scrollTop).toBe(atBottom())
+  })
+
+  it('a scroll whose event is still out when a new message lands counts: up is not pulled back, down to the bottom is followed', async () => {
+    setTurns([turn(9)])
+    await opened()
+    box().scrollTop = 200
+    setTurns([turn(9), turn(10)])
+    fireEvent.scroll(box())
+    expect(box().scrollTop).toBe(200)
+    expect(memory()).toBe(200)
+    box().scrollTop = atBottom()
+    setTurns([turn(9), turn(10), turn(11)])
+    fireEvent.scroll(box())
+    expect(box().scrollTop).toBe(atBottom())
+    expect(memory()).toBeUndefined()
+  })
+
+  it.each(['mounted again', 'grown'])('the remembered place is past the end of a box %s taller: that is the bottom, and followed', async (how) => {
+    setTurns([turn(9)])
+    await opened()
+    await scrollTo(200)
+    view = 400
+    if (how === 'grown') act(() => resize())
+    else { cleanup(); await mount() }
+    setTurns([turn(9), turn(10)])
     expect(box().scrollTop).toBe(atBottom())
   })
 
