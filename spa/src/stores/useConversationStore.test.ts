@@ -819,6 +819,30 @@ describe('paging and jumping', () => {
     expect(entry()?.doc.turns[0].index).toBe(10)
   })
 
+  // a half-open connection never answers and never fails: a navigation read has the connect read's deadline
+  const hang = (_h: string, _s: string, o: { signal: AbortSignal }) => new Promise<Snapshot>((_r, rej) => o.signal.addEventListener('abort', () => rej(aborted())))
+
+  it('an around read that does not answer is given up as a network failure, and the page it kept out is asked for', async () => {
+    await live()
+    api.snapshot.mockImplementationOnce(hang).mockImplementationOnce(async () => snap([turn(4, [user('u4', 0)])], { hasMore: false, total: 7 }))
+    let outcome = ''
+    void useConversationStore.getState().jumpTo(H, S, 'u1').then((r) => { outcome = r })
+    await useConversationStore.getState().loadBefore(H, S)
+    await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS)
+    expect(outcome).toBe('network')
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([4, 5, 6])
+  })
+
+  it('a page read that does not answer is given up, and can be asked for again', async () => {
+    await live()
+    api.snapshot.mockImplementationOnce(hang).mockImplementationOnce(async () => snap([turn(4, [user('u4', 0)])], { hasMore: false, total: 7 }))
+    void useConversationStore.getState().loadBefore(H, S)
+    await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS)
+    expect(entry()?.paging).toBe(false)
+    await useConversationStore.getState().loadBefore(H, S)
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([4, 5, 6])
+  })
+
   it('nothing is done for a conversation nobody holds', async () => {
     await useConversationStore.getState().loadBefore(H, S)
     await useConversationStore.getState().returnToLive(H, S)

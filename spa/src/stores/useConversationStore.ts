@@ -302,6 +302,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       rt.page = ac
       const generation = cur.doc.generation
       patch(key, () => ({ paging: true }))
+      const deadline = setTimeout(() => ac.abort(), READ_TIMEOUT_MS)
       try {
         const snap = await fetchConversationSnapshot(hostId, sessionId, { turns: PAGE_TURNS, before, signal: ac.signal })
         if (ac.signal.aborted) return
@@ -309,6 +310,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       } catch {
         /* the page stays unloaded; the holder asks again when the reader reaches the top again */
       } finally {
+        clearTimeout(deadline)
         if (rt.nav === ac) rt.nav = null
         if (runtimes.get(key) === rt) patch(key, () => ({ paging: false })) // also when a jump aborted it: paging must not stay set
       }
@@ -342,6 +344,8 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
         const sent = cur.doc.cursor
         let outcome = 'superseded'
         let failed = false
+        let timedOut = false // as in connect: a half-open read is a failure of its own, not a supersede
+        const deadline = setTimeout(() => { timedOut = true; ac.abort() }, READ_TIMEOUT_MS)
         try {
           const snap = await fetchConversationSnapshot(hostId, sessionId, { turns: WINDOW_TURNS, around: itemId, signal: ac.signal })
           if (ac.signal.aborted) return outcome
@@ -359,11 +363,12 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
             return outcome
           }
         } catch (err) {
-          if (ac.signal.aborted) return outcome // a real fetch rejects with AbortError when the next navigation aborts it
+          if (ac.signal.aborted && !timedOut) return outcome // a real fetch rejects with AbortError when the next navigation aborts it
           failed = true
           outcome = err instanceof ConversationApiError ? err.code || `http_${err.status}` : 'network'
           return outcome
         } finally {
+          clearTimeout(deadline)
           if (rt.nav === ac) rt.nav = null
           // a newer jump holds `nav` again: the flag is left for its own end
           if (rt.pageWanted && rt.nav === null) {
