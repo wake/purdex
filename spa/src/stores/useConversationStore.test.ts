@@ -693,6 +693,186 @@ describe('paging and jumping', () => {
     expect(await useConversationStore.getState().jumpTo(H, S, 'u5')).toBe('ok')
   })
 
+  // #4320: 「跳到最底」 on the live window cancels the jump still out
+  it('cancelJump supersedes the jump still out, asks for the page it kept out, and leaves the window', async () => {
+    const { around, jump, pages } = await blockedPage()
+    const before = still()
+    api.snapshot.mockImplementationOnce(() => new Promise(() => {}))
+    useConversationStore.getState().cancelJump(H, S)
+    expect((api.snapshot.mock.calls[1][2] as { signal: AbortSignal }).signal.aborted).toBe(true)
+    expect(pages()).toBe(1)
+    around.resolve(snap([turn(1, [user('u1', 0)])], { hasMore: true, total: 7 }))
+    expect(await jump).toBe('superseded')
+    expect(still()).toEqual(before)
+  })
+
+  it('cancelJump with only a page out leaves it alone', async () => {
+    await live()
+    const gate = deferred<Snapshot>()
+    api.snapshot.mockImplementationOnce(() => gate.promise)
+    const page = useConversationStore.getState().loadBefore(H, S)
+    useConversationStore.getState().cancelJump(H, S)
+    expect((api.snapshot.mock.calls[1][2] as { signal: AbortSignal }).signal.aborted).toBe(false)
+    gate.resolve(snap([turn(4, [user('u4', 0)])], { hasMore: true, total: 7 }))
+    await page
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([4, 5, 6])
+  })
+
+  it('cancelJump supersedes a jump that is still waiting for returnToLive', async () => {
+    await live()
+    const gate = deferred<Snapshot>()
+    api.snapshot.mockImplementationOnce(() => gate.promise)
+    const back = useConversationStore.getState().returnToLive(H, S)
+    const jump = useConversationStore.getState().jumpTo(H, S, 'u1')
+    useConversationStore.getState().cancelJump(H, S)
+    gate.resolve(snap([turn(9, [user('u9', 0)])], { total: 10 }))
+    await back
+    expect(await jump).toBe('superseded')
+    expect(api.snapshot).toHaveBeenCalledTimes(2)
+  })
+
+  // #4310: an around window that reaches the newest turn may be older than a live change already received
+  const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => turn(from + i, [user(`u${from + i}`, 0)]))
+  const mid: Increment = { ...incr('e:2'), changes: [{ turn: { id: 't7', index: 7, started_at: 7, outcome: 'running' }, items: [user('mid', 0)] }] }
+  const toTheEnd = () => snap(range(1, 6), { hasMore: true, total: 7 })
+
+  it.each(['on the newest window', 'detached'])('a change received while an around read to the newest turn is out is not lost (%s)', async (from) => {
+    await live({ total: 7 })
+    if (from === 'detached') {
+      api.snapshot.mockImplementationOnce(async () => snap(range(2, 2), { hasMore: true, total: 7 }))
+      await useConversationStore.getState().jumpTo(H, S, 'u2')
+      expect(entry()?.doc.detached).toBe(true)
+    }
+    const around = deferred<Snapshot>()
+    api.snapshot.mockImplementationOnce(() => around.promise)
+    const jump = useConversationStore.getState().jumpTo(H, S, 'u1')
+    lastSock().opts.onFrame(f(1, 'conversation.changes', mid))
+    api.snapshot.mockImplementationOnce(async () => snap([...range(1, 6), turn(7, [user('mid', 0)])], { hasMore: true, total: 8, cursor: 'e:2' }))
+    around.resolve(toTheEnd())
+    expect(await jump).toBe('ok')
+    expect(entry()?.doc.turns.flatMap((t) => t.items.map((i) => i.id))).toContain('mid')
+    expect(entry()?.doc.detached).toBe(false)
+    expect(lastSock().opts.cursor).toBe('e:2')
+  })
+
+  it('an around read to the newest turn with nothing received meanwhile is applied as it is', async () => {
+    await live({ total: 7 })
+    const sock = lastSock()
+    api.snapshot.mockImplementationOnce(async () => toTheEnd())
+    expect(await useConversationStore.getState().jumpTo(H, S, 'u1')).toBe('ok')
+    expect(api.snapshot).toHaveBeenCalledTimes(2)
+    expect(sock.closed).toBe(false)
+    expect(socks.list).toHaveLength(1)
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(entry()?.doc.detached).toBe(false)
+  })
+
+  // a snapshot ahead of the stream: the frames between the two would land late and set a turn back
+  it('an around read to the newest turn whose cursor is ahead of the stream reads the newest window again', async () => {
+    await live({ total: 7 })
+    api.snapshot.mockImplementationOnce(async () => snap(range(1, 6), { hasMore: true, total: 7, cursor: 'e:3' }))
+      .mockImplementationOnce(async () => snap(range(1, 7), { hasMore: true, total: 8, cursor: 'e:3' }))
+    expect(await useConversationStore.getState().jumpTo(H, S, 'u1')).toBe('ok')
+    expect(api.snapshot).toHaveBeenCalledTimes(3)
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([1, 2, 3, 4, 5, 6, 7])
+    expect(lastSock().opts.cursor).toBe('e:3')
+  })
+
+  // the around read reaches the newest turn; the read of the newest window that follows is held by the test
+  const rereading = async () => {
+    await live({ total: 7 })
+    const newest = deferred<Snapshot>()
+    api.snapshot.mockImplementationOnce(async () => toTheEnd()).mockImplementationOnce(() => newest.promise)
+    const jump = useConversationStore.getState().jumpTo(H, S, 'u1')
+    lastSock().opts.onFrame(f(1, 'conversation.changes', mid)) // the cursor moves while the around read is out
+    await flush()
+    expect(api.snapshot).toHaveBeenCalledTimes(3)
+    return { jump, newest }
+  }
+
+  it('a later navigation during the re-read supersedes the jump', async () => {
+    const { jump, newest } = await rereading()
+    useConversationStore.getState().cancelJump(H, S)
+    newest.resolve(snap(range(1, 7), { hasMore: true, total: 8 }))
+    expect(await jump).toBe('superseded')
+  })
+
+  it('a re-read that fails does not answer ok and leaves nothing half done', async () => {
+    const { jump, newest } = await rereading()
+    newest.reject(new ConversationApiError(503, 'busy'))
+    expect(await jump).toBe('not_ready')
+    expect(entry()?.paging).toBe(false)
+    // nothing is left in flight: a page goes out, and a later jump does not wait
+    api.snapshot.mockImplementationOnce(async () => snap(range(4, 4), { hasMore: true, total: 7 }))
+    await useConversationStore.getState().loadBefore(H, S)
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([4, 5, 6, 7])
+    expect(await useConversationStore.getState().jumpTo(H, S, 'u1')).toBe('not_ready')
+  })
+
+  it('a target the newest window has left behind is read around once more', async () => {
+    const { jump, newest } = await rereading()
+    api.snapshot.mockImplementationOnce(async () => snap(range(1, 3), { hasMore: true, total: 30 }))
+    newest.resolve(snap(range(10, 29), { hasMore: true, total: 30 }))
+    expect(await jump).toBe('ok')
+    expect(api.snapshot.mock.calls[3][2]).toMatchObject({ around: 'u1' })
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([1, 2, 3])
+  })
+
+  it('a second around read that reaches the newest turn too is given up, not read again and again', async () => {
+    const { jump, newest } = await rereading()
+    // bounded, so that a missing limit fails here instead of looping
+    api.snapshot.mockImplementationOnce(async () => { lastSock().opts.onFrame(f(1, 'conversation.changes', mid)); return toTheEnd() })
+      .mockImplementationOnce(async () => snap(range(10, 29), { total: 30 }))
+      .mockImplementationOnce(async () => snap(range(1, 3), { total: 30 }))
+    newest.resolve(snap(range(10, 29), { hasMore: true, total: 30 }))
+    expect(await jump).toBe('superseded')
+    expect(api.snapshot).toHaveBeenCalledTimes(4)
+    expect(entry()?.doc.turns[0].index).toBe(10)
+  })
+
+  // the old socket is closed by hand, so its onClose never runs: a failed read must drop its approvals itself
+  const asked = async () => {
+    await live()
+    lastSock().opts.onFrame(f(1, 'approvals.snapshot', { approvals: [{ id: 'a1' }] }))
+  }
+
+  it('a failed connect read drops the approvals of the connection it replaced', async () => {
+    await asked()
+    api.snapshot.mockRejectedValueOnce(new ConversationApiError(503, 'busy'))
+    await useConversationStore.getState().returnToLive(H, S)
+    expect(entry()?.doc.approvals).toEqual([])
+  })
+
+  it('a connect read that succeeds keeps the approvals until the new connection sends its own set', async () => {
+    await asked()
+    await useConversationStore.getState().returnToLive(H, S)
+    expect(entry()?.doc.approvals.map((a) => a.id)).toEqual(['a1'])
+  })
+
+  // a half-open connection never answers and never fails: a navigation read has the connect read's deadline
+  const hang = (_h: string, _s: string, o: { signal: AbortSignal }) => new Promise<Snapshot>((_r, rej) => o.signal.addEventListener('abort', () => rej(aborted())))
+
+  it('an around read that does not answer is given up as a network failure, and the page it kept out is asked for', async () => {
+    await live()
+    api.snapshot.mockImplementationOnce(hang).mockImplementationOnce(async () => snap([turn(4, [user('u4', 0)])], { hasMore: false, total: 7 }))
+    let outcome = ''
+    void useConversationStore.getState().jumpTo(H, S, 'u1').then((r) => { outcome = r })
+    await useConversationStore.getState().loadBefore(H, S)
+    await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS)
+    expect(outcome).toBe('network')
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([4, 5, 6])
+  })
+
+  it('a page read that does not answer is given up, and can be asked for again', async () => {
+    await live()
+    api.snapshot.mockImplementationOnce(hang).mockImplementationOnce(async () => snap([turn(4, [user('u4', 0)])], { hasMore: false, total: 7 }))
+    void useConversationStore.getState().loadBefore(H, S)
+    await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS)
+    expect(entry()?.paging).toBe(false)
+    await useConversationStore.getState().loadBefore(H, S)
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([4, 5, 6])
+  })
+
   it('nothing is done for a conversation nobody holds', async () => {
     await useConversationStore.getState().loadBefore(H, S)
     await useConversationStore.getState().returnToLive(H, S)

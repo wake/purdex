@@ -214,7 +214,7 @@ func (m *Module) Init(c *core.Core) error {
 		m.clearPred, _ = asvc.(agent.PredecessorReader)
 	}
 	m.cache = convfeed.NewCache(convfeed.CacheOptions{})
-	m.resolver = &convfeed.Resolver{Home: home, Owners: ownerAdapter{owners}, Index: m.index, ExecOwners: execAdapter{m}}
+	m.resolver = &convfeed.Resolver{Home: home, Owners: ownerAdapter{owners}, Index: m.index, ExecOwners: execAdapter{m}, Lifetime: m.lifetime}
 	c.Registry.Register(convturns.Key, convturns.Reader(m)) // the session workbook reads a session's last turns
 	m.ready.Store(true)
 	return nil
@@ -254,6 +254,16 @@ func (m *Module) Start(ctx context.Context) error {
 	}()
 	log.Println("[conversation] endpoints enabled")
 	return nil
+}
+
+// lifetime is the context of the current lifetime, nil before the first Start.
+func (m *Module) lifetime() context.Context {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.cur == nil {
+		return nil
+	}
+	return m.cur.ctx
 }
 
 // Stop ends the current lifetime: its sweeper and its WebSockets, and waits for both (or for ctx). The module counts as

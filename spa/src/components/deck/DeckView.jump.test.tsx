@@ -1,6 +1,6 @@
 // A jump request (lib/conversations/jump-memory) brings one item of the deck into view; no UI asks for one yet, so the tests do.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { forgetFolds, isFolded } from '../../lib/conversations/fold-memory'
 import { forgetScrollMemosWithPrefix } from '../../lib/nex/transcript-scroll-memory'
 import { emptyDoc } from '../../lib/conversations/model'
@@ -9,8 +9,13 @@ import { findKey } from '../../lib/conversations/find-memory'
 import { agentUnitId, fullTurnKey, userUnitId } from '../../lib/conversations/find-units'
 import { forgetJumpsOfPane, readJump, requestJump } from '../../lib/conversations/jump-memory'
 import type { ConversationEntry } from '../../stores/useConversationStore'
-import { useConversationStore } from '../../stores/useConversationStore'
+import { resetConversationStore, selectConversation, useConversationStore } from '../../stores/useConversationStore'
+import type { Snapshot } from '../../lib/conversations/types'
 import { DeckView } from './DeckView'
+
+const api = vi.hoisted(() => ({ snapshot: vi.fn() }))
+vi.mock('../../lib/conversations/api', async (orig) => ({ ...(await orig<typeof import('../../lib/conversations/api')>()), fetchConversationSnapshot: api.snapshot }))
+vi.mock('../../lib/conversations/ws', () => ({ openConversationSocket: () => ({ close: () => {} }) }))
 
 const PANE = 'p-jump'
 const KEY = findKey(PANE, 's')
@@ -106,5 +111,42 @@ describe('a jump request in the deck', { timeout: 30_000 }, () => {
     act(() => show(30))
     expect(g.s.top).toBe(50)
     expect(readJump(KEY)).toBeNull()
+  })
+})
+
+// #4320: the reader presses 「跳到最底」 while a jump to an unloaded prompt is still being read: the later press wins.
+describe('jump to the end while a jump is out, in the deck', { timeout: 30_000 }, () => {
+  afterEach(() => { act(() => resetConversationStore()) })
+
+  const snapOf = (from: number, to: number): Snapshot => ({
+    conversation: { key: { host_id: 'h', provider: 'claude', session_id: 's' }, backend: 'terminal', provider: 'claude', title: 'T', status: 'idle', capabilities: { source: 'transcript' }, turns: Array.from({ length: to - from + 1 }, (_, i) => turn(from + i)) },
+    header: { title: 'T', status: 'idle', backend: 'terminal', live: true },
+    window: { first_index: from, last_index: to, total_turns: 30, has_more_before: from > 0 }, cursor: 'e:1',
+  })
+  const Held = () => {
+    const held = useConversationStore(selectConversation('h', 's'))
+    return held && held.doc.turns.length > 0 ? <DeckView {...props} entry={held} /> : null
+  }
+
+  it('the jump is dropped: the newest window stays and nothing scrolls to the old prompt', async () => {
+    let answer!: (s: Snapshot) => void
+    api.snapshot.mockReset().mockResolvedValueOnce(snapOf(10, 29)).mockReturnValueOnce(new Promise<Snapshot>((r) => { answer = r }))
+    await act(async () => { useConversationStore.getState().acquire('h', 's') })
+    render(<Held />)
+    const g = geometry(screen.getByTestId('deck-scroll'))
+    g.s.top = 50
+    act(() => { fireEvent.scroll(screen.getByTestId('deck-scroll')) })
+    let outcome = ''
+    // what the sidebar does with a clicked prompt
+    const jump = useConversationStore.getState().jumpTo('h', 's', 'u2').then((r) => {
+      outcome = r
+      if (r === 'ok') requestJump(KEY, { unitId: userUnitId('u2'), turnIndex: 2 })
+    })
+    act(() => { fireEvent.click(screen.getByTestId('deck-to-bottom')) })
+    await act(async () => { answer(snapOf(0, 5)); await jump })
+    expect(outcome).toBe('superseded')
+    const doc = useConversationStore.getState().byKey['h\0s'].doc
+    expect([doc.turns[0].index, doc.detached]).toEqual([10, false])
+    expect(g.s.top).toBe(1500)
   })
 })

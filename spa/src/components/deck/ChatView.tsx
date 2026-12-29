@@ -67,6 +67,8 @@ export interface ChatViewProps {
   generation?: number
   /** The turns are a window the conversation was jumped to, not its live end: the jump-to-latest button shows even at the bottom. */
   detached?: boolean
+  /** Drop a jump still being read; the button calls it when the window is the live one. */
+  onCancelJump?: () => void
   /** Fetch the live window again (the caller owns the store); the button asks for it while detached. */
   onReturnToLive?: () => Promise<boolean>
   /** The input below the stream (SessionInput), supplied by the caller. */
@@ -113,7 +115,7 @@ export function ChatView(props: ChatViewProps) {
 
 const NO_UNITS: SearchUnit[] = []
 
-function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queued, background, turns, unreadable, pending: firstPage, onRetry, onSwitchToTerminal, input, active, visible, capabilities, hasMoreBefore, paging, onLoadOlder, generation, detached, onReturnToLive }: ChatViewProps & { binding: string }) {
+function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queued, background, turns, unreadable, pending: firstPage, onRetry, onSwitchToTerminal, input, active, visible, capabilities, hasMoreBefore, paging, onLoadOlder, generation, detached, onReturnToLive, onCancelJump }: ChatViewProps & { binding: string }) {
   const t = useI18nStore((s) => s.t)
   const fold = usePaneFoldStore(`${paneKey}\0${binding}`)
   const entries = useMemo(() => buildChat(turns), [turns])
@@ -145,10 +147,10 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
     if (lastJumpSeq(findMemory) === at) scrollToBottom()
   }, [landed, findMemory, scrollToBottom])
   const toBottom = useCallback(() => {
-    if (!detached) { scrollToBottom(); return }
+    if (!detached) { onCancelJump?.(); scrollToBottom(); return }
     const at = lastJumpSeq(findMemory)
     void onReturnToLive?.().then((ok) => { if (ok) { armed.current = at; setLanded((n) => n + 1) } })
-  }, [detached, onReturnToLive, findMemory, scrollToBottom])
+  }, [detached, onReturnToLive, onCancelJump, findMemory, scrollToBottom])
   const [boxEl, setBoxEl] = useState<HTMLDivElement | null>(null)
   const setBox = useCallback((node: HTMLDivElement | null) => { setBoxEl(node); attach(node) }, [attach])
   // Older pages as the reader goes up (the deck's rule, useOlderTurns); the place is kept when one lands above.

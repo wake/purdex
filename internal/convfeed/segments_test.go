@@ -188,7 +188,7 @@ func TestScanDirs_BoundsAtTheEnds(t *testing.T) {
 	}
 	e.put("-only", "x")
 	r.LookupTime = 50 * time.Millisecond
-	if n, err := r.scanDirs(context.Background(), e.root, past); n != 1 || !errors.Is(err, errLookupBound) {
+	if n, err := r.scanDirs(context.Background(), e.root, past); n != 1 || !errors.Is(err, ErrLookupBound) {
 		t.Errorf("the last visit ran past the bound: visited %d, err = %v", n, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -260,8 +260,8 @@ func TestEarlier_BoundsAndCancel(t *testing.T) {
 	} {
 		out.Reset()
 		segs, err := r.Earlier(context.Background(), sidR, src)
-		if err != nil || len(segs) != 0 {
-			t.Errorf("%s: %d segments, err %v, want none", name, len(segs), err)
+		if !errors.Is(err, ErrLookupBound) || len(segs) != 0 {
+			t.Errorf("%s: %d segments, err %v, want none and the bound", name, len(segs), err)
 		}
 		if s := out.String(); !strings.Contains(s, "stopped") || strings.Contains(s, sidR) || strings.Contains(s, e.root) {
 			t.Errorf("%s: log %q", name, s)
