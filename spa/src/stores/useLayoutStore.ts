@@ -10,6 +10,9 @@ export const WORKER_LIST_MIN = 96
 export const WORKER_LIST_MAX = 800
 export const WORKER_LIST_DEFAULT = 240
 
+/** Width of the deck / chat right sidebar's content area, before the reader drags it. */
+export const SESSION_SIDEBAR_DEFAULT = 280
+
 export type ActivityBarWidth = 'narrow' | 'wide'
 export type TabPosition = 'top' | 'left' | 'both'
 
@@ -46,6 +49,8 @@ interface LayoutState {
   bottomNavCompact: boolean
   /** The deck / chat right sidebar (rail + content) is not drawn. Device-local, one value for every pane. */
   sessionSidebarHidden: boolean
+  /** The sidebar's content width as dragged (px, rail excluded). Device-local, one value for every pane. */
+  sessionSidebarWidth: number
   queueStripSegments: QueueStripSegments
 
   setActivityBarWidth: (width: ActivityBarWidth) => void
@@ -60,6 +65,7 @@ interface LayoutState {
   setBottomNavCompact: (compact: boolean) => void
   toggleBottomNavCompact: () => void
   toggleSessionSidebar: () => void
+  setSessionSidebarWidth: (width: number) => void
   setQueueStripSegments: (n: QueueStripSegments) => void
 }
 
@@ -82,6 +88,7 @@ export const useLayoutStore = create<LayoutState>()(
       workerListHeight: WORKER_LIST_DEFAULT,
       bottomNavCompact: false,
       sessionSidebarHidden: false,
+      sessionSidebarWidth: SESSION_SIDEBAR_DEFAULT,
       queueStripSegments: QUEUE_STRIP_SEGMENTS_DEFAULT,
 
       setActivityBarWidth: (width) =>
@@ -145,6 +152,8 @@ export const useLayoutStore = create<LayoutState>()(
 
       toggleSessionSidebar: () => set((state) => ({ sessionSidebarHidden: !state.sessionSidebarHidden })),
 
+      setSessionSidebarWidth: (width) => set(() => ({ sessionSidebarWidth: clampWidth(width) })),
+
       setQueueStripSegments: (n) => set((state) => (isQueueStripSegments(n) ? { queueStripSegments: n } : state)),
     }),
     {
@@ -161,11 +170,13 @@ export const useLayoutStore = create<LayoutState>()(
         workerListHeight: state.workerListHeight,
         bottomNavCompact: state.bottomNavCompact,
         sessionSidebarHidden: state.sessionSidebarHidden,
+        sessionSidebarWidth: state.sessionSidebarWidth,
         queueStripSegments: state.queueStripSegments,
       }),
       onRehydrateStorage: () => (state) => {
         if (!state) return
         healLayoutInvariant(state)
+        state.sessionSidebarWidth = Number.isFinite(state.sessionSidebarWidth) ? clampWidth(state.sessionSidebarWidth) : SESSION_SIDEBAR_DEFAULT
         if (!isQueueStripSegments(state.queueStripSegments)) state.queueStripSegments = QUEUE_STRIP_SEGMENTS_DEFAULT
       },
     },

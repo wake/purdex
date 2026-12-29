@@ -5,6 +5,7 @@ import { prefetchWeight } from './features/workspace/lib/icon-path-cache'
 import { ActivityBar } from './components/ActivityBar'
 import { TabBar } from './components/TabBar'
 import { TabContent } from './components/TabContent'
+import { TabArea } from './components/TabArea'
 import { StatusBar } from './components/StatusBar'
 import { TitleBar } from './components/TitleBar'
 import { useConfigStore } from './stores/useConfigStore'
@@ -243,25 +244,26 @@ export default function App() {
             onAddTabToWorkspace={handleAddTabToWorkspace}
           />
           <div className="flex-1 flex flex-col min-w-0">
-            {/* The watcher area is not in the sidebar, so its tabs always get the top row, whatever `tabPosition` says. */}
-            {(tabPosition !== 'left' || activeWorkspaceId === WATCH_WORKSPACE_ID) && (
-              <TabBar
-                fixed={activeWorkspaceId === WATCH_WORKSPACE_ID}
-                flat={groupRange !== null}
-                groupDrag={groupDrag}
-                onLeave={activeWorkspaceId === WATCH_WORKSPACE_ID ? leaveWatchArea : undefined}
-                tabs={displayTabs}
-                activeTabId={activeTabId}
-                onSelectTab={handleSelectTab}
-                onCloseTab={handleCloseTab}
-                onAddTab={handleAddTab}
-                onReorderTabs={handleReorderTabs}
-                onMiddleClick={handleMiddleClick}
-                onContextMenu={handleContextMenu}
-                onRenameTab={handleRenameTab}
-              />
-            )}
-            <div className="flex-1 flex overflow-hidden relative">
+            <TabArea
+              // The watcher area is not in the sidebar, so its tabs always get the top row, whatever `tabPosition` says.
+              bar={(tabPosition !== 'left' || activeWorkspaceId === WATCH_WORKSPACE_ID) && (
+                <TabBar
+                  fixed={activeWorkspaceId === WATCH_WORKSPACE_ID}
+                  flat={groupRange !== null}
+                  groupDrag={groupDrag}
+                  onLeave={activeWorkspaceId === WATCH_WORKSPACE_ID ? leaveWatchArea : undefined}
+                  tabs={displayTabs}
+                  activeTabId={activeTabId}
+                  onSelectTab={handleSelectTab}
+                  onCloseTab={handleCloseTab}
+                  onAddTab={handleAddTab}
+                  onReorderTabs={handleReorderTabs}
+                  onMiddleClick={handleMiddleClick}
+                  onContextMenu={handleContextMenu}
+                  onRenameTab={handleRenameTab}
+                />
+              )}
+            >
               {visibleTabIds.length === 0 && (activeWorkspaceId !== null || groupRange !== null) ? (
                 <WorkspaceEmptyState />
               ) : (
@@ -271,7 +273,7 @@ export default function App() {
                 />
               )}
               <TeamPanelArea />
-            </div>
+            </TabArea>
             <StatusBar
               activeTab={activeTab ?? null}
               onNavigateToHost={handleNavigateToHost}

@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 import { PaneLayoutRenderer } from './PaneLayoutRenderer'
 import { useTabAlivePool } from '../hooks/useTabAlivePool'
 import { isLightTab } from '../lib/pane-weight'
+import { letGoOfFocusWithin } from '../lib/let-go-of-focus'
 import { useI18nStore } from '../stores/useI18nStore'
 import type { Tab } from '../types/tab'
 
@@ -72,15 +73,4 @@ function TabSlot({ tab, isActive }: { tab: Tab; isActive: boolean }) {
       <PaneLayoutRenderer layout={tab.layout} tabId={tab.id} isActive={isActive} />
     </div>
   )
-}
-
-/** Blurs the focused element and clears the selection, each only if it is inside `container`. */
-function letGoOfFocusWithin(container: HTMLElement): void {
-  const focused = document.activeElement
-  // HTML or SVG: both have blur().
-  if (focused && container.contains(focused) && 'blur' in focused) (focused as HTMLElement).blur()
-  const sel = document.getSelection()
-  if (sel && sel.rangeCount > 0 && (container.contains(sel.anchorNode) || container.contains(sel.focusNode))) {
-    sel.removeAllRanges()
-  }
 }
