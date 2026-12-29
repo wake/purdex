@@ -1,14 +1,17 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	agentpkg "github.com/wake/purdex/internal/agent"
 	agentcodex "github.com/wake/purdex/internal/agent/codex"
 	agentopencode "github.com/wake/purdex/internal/agent/opencode"
+	"github.com/wake/purdex/internal/tmux"
 )
 
 // turnRig is a module with the three real providers.
@@ -250,4 +253,37 @@ func TestHookTurn_SlowVerificationDoesNotOvertakeTheNextPrompt(t *testing.T) {
 			wantTurnOutcome(t, m, "")
 		})
 	}
+}
+
+// slowPlacements holds its first ListPanePlacements until release.
+type slowPlacements struct {
+	*tmux.FakeExecutor
+	asked       atomic.Bool
+	in, release chan struct{}
+}
+
+func (s *slowPlacements) ListPanePlacements(ctx context.Context) (map[string]tmux.PanePlacement, error) {
+	if s.asked.CompareAndSwap(false, true) {
+		close(s.in)
+		<-s.release
+	}
+	return s.FakeExecutor.ListPanePlacements(ctx)
+}
+
+// The same for an interrupt whose session the daemon first had to look up.
+func TestHookTurn_SlowPaneNamingDoesNotOvertakeTheNextPrompt(t *testing.T) {
+	m := turnRig(t)
+	seedIdentityFrame(t, m, "%5", "codex", 200, hookBgStart, 1, "ses", "/w")
+	slow := &slowPlacements{FakeExecutor: m.tmux.(*tmux.FakeExecutor), in: make(chan struct{}), release: make(chan struct{})}
+	m.tmux = slow
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sendBody(t, m, strings.Replace(turnBody("codex", "PdxInterrupt", map[string]any{}), `"tmux_session":"work",`, "", 1))
+	}()
+	<-slow.in
+	sendTurn(t, m, "codex", "PdxUserPromptSubmit", map[string]any{})
+	close(slow.release)
+	<-done
+	wantTurnOutcome(t, m, "")
 }

@@ -129,6 +129,9 @@ func (s *StreamState) Apply(ev modevents.Event, now time.Time) (changed bool) {
 	if s.StatusEventAt.After(now) {
 		s.StatusEventAt = time.Time{} // the wall clock went back
 	}
+	if s.TurnStartedAt.After(now) {
+		s.TurnStartedAt = time.Time{} // else this turn's own hooks would read as older than it
+	}
 	var d struct {
 		TurnID    string `json:"turn_id"`
 		Aborted   bool   `json:"aborted"`
