@@ -156,7 +156,7 @@ func TestOutcome_SetLiveFalseClosesLastTurnAndReportsChanges(t *testing.T) {
 	n := norm(t, userRow("u1", 1, "go"), assistantText("a1", 2, "wr"))
 	before, _ := n.Position("u1", "")
 	ch := n.SetLive(false)
-	if want := []Change{{"u1", "", -1}}; !reflect.DeepEqual(ch, want) {
+	if want := []Change{{TurnID: "u1", Offset: -1}}; !reflect.DeepEqual(ch, want) {
 		t.Errorf("changes = %v, want %v", ch, want)
 	}
 	tr := validated(t, n).Turns[0]
@@ -175,7 +175,7 @@ func TestOutcome_SetLiveTrueReopensTurnWithoutEndMarker(t *testing.T) {
 	n := norm(t, userRow("u1", 1, "go"), assistantText("a1", 2, "wr"))
 	n.SetLive(false)
 	ch := n.SetLive(true)
-	if want := []Change{{"u1", "", -1}}; !reflect.DeepEqual(ch, want) {
+	if want := []Change{{TurnID: "u1", Offset: -1}}; !reflect.DeepEqual(ch, want) {
 		t.Errorf("changes = %v, want %v", ch, want)
 	}
 	if tr := validated(t, n).Turns[0]; tr.Outcome != convmodel.OutcomeRunning || tr.EndedAt != nil {

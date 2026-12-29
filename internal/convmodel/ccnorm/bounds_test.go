@@ -89,10 +89,10 @@ func TestFeed_ManyBlocksRowChangesDeduped(t *testing.T) {
 	start := cpuTime(t)
 	const distinct = 50000
 	for i := 0; i < distinct; i++ {
-		m.add(Change{"t", fmt.Sprintf("i%d", i), 0})
+		m.add(Change{TurnID: "t", ItemID: fmt.Sprintf("i%d", i), Offset: 0})
 	}
 	for i := 0; i < distinct; i += 1000 {
-		m.add(Change{"t", fmt.Sprintf("i%d", i), 0})
+		m.add(Change{TurnID: "t", ItemID: fmt.Sprintf("i%d", i), Offset: 0})
 	}
 	if d := cpuTime(t) - start; d > time.Second {
 		t.Errorf("%d pending changes took %v of CPU", distinct, d)
@@ -104,7 +104,7 @@ func TestFeed_ManyBlocksRowChangesDeduped(t *testing.T) {
 	if out[0].ItemID != "i0" || out[distinct-1].ItemID != fmt.Sprintf("i%d", distinct-1) {
 		t.Error("flush lost the insertion order")
 	}
-	m.add(Change{"t", "i0", 0})
+	m.add(Change{TurnID: "t", ItemID: "i0", Offset: 0})
 	if got := m.flush(); len(got) != 1 {
 		t.Errorf("after flush the same change must be reportable again, got %d", len(got))
 	}

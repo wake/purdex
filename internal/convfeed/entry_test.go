@@ -188,7 +188,7 @@ func TestEntry_OversizeLineSkippedWithoutBufferingIt(t *testing.T) {
 	if len(w.Turns) != 2 || w.Turns[1].Items[0].User == nil || w.Turns[1].Items[0].User.ID != "u1" {
 		t.Fatalf("turns after the oversize line = %+v, want both rows around it fed", w.Turns)
 	}
-	if got := e.norm.Stats().Skipped["line:oversize"]; got != 1 {
+	if got := e.norm.(*ccnorm.Normalizer).Stats().Skipped["line:oversize"]; got != 1 {
 		t.Errorf("Skipped[line:oversize] = %d, want 1", got)
 	}
 }

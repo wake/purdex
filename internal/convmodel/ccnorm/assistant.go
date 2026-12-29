@@ -135,7 +135,7 @@ func (n *Normalizer) countTokens(tr *turnRec, l *rawLine, msg object, off int64)
 	tr.msgTokens[id] = out
 	tr.t.OutputTokens += out - prev // a running total: a long turn is not re-summed on every row (prev is 0 for a new id)
 	tr.updated = off
-	n.add(Change{tr.t.ID, "", off})
+	n.add(Change{TurnID: tr.t.ID, Offset: off})
 }
 
 // apiError records the synthetic assistant row of an API error as the turn's

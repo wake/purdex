@@ -128,12 +128,12 @@ func TestFeed_ChangesReportNewAndChangedWithOffsets(t *testing.T) {
 	}
 
 	o1, ch := feedOne(userRow("u1", 1, "hi"))
-	want := []Change{{"u1", "", o1}, {"u1", "u1", o1}}
+	want := []Change{{TurnID: "u1", Offset: o1}, {TurnID: "u1", ItemID: "u1", Offset: o1}}
 	if !reflect.DeepEqual(ch, want) {
 		t.Errorf("prompt row: %v, want %v", ch, want)
 	}
 	o2, ch := feedOne(assistantText("a1", 2, "yo"))
-	if want := []Change{{"u1", "a1", o2}}; !reflect.DeepEqual(ch, want) {
+	if want := []Change{{TurnID: "u1", ItemID: "a1", Offset: o2}}; !reflect.DeepEqual(ch, want) {
 		t.Errorf("assistant row: %v, want %v", ch, want)
 	}
 	// a row that is skipped changes nothing
@@ -142,13 +142,13 @@ func TestFeed_ChangesReportNewAndChangedWithOffsets(t *testing.T) {
 	}
 	// turn_duration changes the turn (running → done, ended_at set)
 	o4, ch := feedOne(turnDuration("d1", 3, 2000))
-	if want := []Change{{"u1", "", o4}}; !reflect.DeepEqual(ch, want) {
+	if want := []Change{{TurnID: "u1", Offset: o4}}; !reflect.DeepEqual(ch, want) {
 		t.Errorf("turn_duration: %v, want %v", ch, want)
 	}
 	// the next prompt row opens a turn; the previous turn is already done, so
 	// it is not reported again
 	o5, ch := feedOne(userRow("u2", 4, "again"))
-	if want := []Change{{"u2", "", o5}, {"u2", "u2", o5}}; !reflect.DeepEqual(ch, want) {
+	if want := []Change{{TurnID: "u2", Offset: o5}, {TurnID: "u2", ItemID: "u2", Offset: o5}}; !reflect.DeepEqual(ch, want) {
 		t.Errorf("second prompt: %v, want %v", ch, want)
 	}
 }
@@ -164,7 +164,7 @@ func TestFeed_OpeningATurnClosesThePreviousOneAndReportsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Change{{"u1", "", o}, {"u2", "", o}, {"u2", "u2", o}}
+	want := []Change{{TurnID: "u1", Offset: o}, {TurnID: "u2", Offset: o}, {TurnID: "u2", ItemID: "u2", Offset: o}}
 	if !reflect.DeepEqual(ch, want) {
 		t.Errorf("changes = %v, want %v", ch, want)
 	}
@@ -233,7 +233,7 @@ func TestStore_UpsertSameIDUpdatesInPlace(t *testing.T) {
 	if got := items[1].AgentText.Markdown; got != "second" {
 		t.Errorf("markdown = %q, want the update", got)
 	}
-	if want := []Change{{"u1", "a1", off}}; !reflect.DeepEqual(n.flush(), want) {
+	if want := []Change{{TurnID: "u1", ItemID: "a1", Offset: off}}; !reflect.DeepEqual(n.flush(), want) {
 		t.Errorf("changes after update did not match")
 	}
 	// unknown turn: nothing happens

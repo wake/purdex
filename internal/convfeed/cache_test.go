@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/wake/purdex/internal/convmodel"
 )
 
 type fakeClock struct {
@@ -277,4 +280,102 @@ func TestCache_RunWithANonPositiveIntervalDoesNotPanic(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	c.Run(ctx, 0) // returns at once: the context is done
+}
+
+// fakeNorm is the smallest Normalizer: one turn with one item whose text is the last line fed.
+type fakeNorm struct {
+	sid     string
+	next    int64
+	offsets []int64
+	lines   []string
+	gapAt   int64 // a line at this offset is answered with ErrGap; 0 = never
+}
+
+func (f *fakeNorm) Feed(off int64, line []byte) ([]convmodel.Change, error) {
+	if f.gapAt > 0 && off == f.gapAt {
+		return nil, fmt.Errorf("fake: %w", convmodel.ErrGap)
+	}
+	f.next = off + int64(len(line)) + 1
+	f.offsets = append(f.offsets, off)
+	f.lines = append(f.lines, string(line))
+	return []convmodel.Change{{TurnID: "t1", ItemID: "m1", Offset: off}}, nil
+}
+func (f *fakeNorm) Skip(off, length int64) error                           { f.next = off + length + 1; return nil }
+func (f *fakeNorm) Next() int64                                            { return f.next }
+func (f *fakeNorm) Segment(bool)                                           {}
+func (f *fakeNorm) SetLive(bool) []convmodel.Change                        { return nil }
+func (f *fakeNorm) MarkInterrupted(int64) []convmodel.Change               { return nil }
+func (f *fakeNorm) Header() (string, *convmodel.Usage, []convmodel.Queued) { return "", nil, nil }
+func (f *fakeNorm) HiddenQueued() int                                      { return 0 }
+func (f *fakeNorm) Conversation() convmodel.Conversation {
+	it := convmodel.Item{AgentText: &convmodel.AgentText{ID: "m1"}}
+	if n := len(f.lines); n > 0 {
+		it.AgentText.Markdown = f.lines[n-1]
+	}
+	return convmodel.Conversation{Turns: []convmodel.Turn{{ID: "t1", Items: []convmodel.Item{it}}}}
+}
+
+// fakeEntry acquires an entry from a cache whose factory makes fakeNorms, and returns every one it made.
+func fakeEntry(t *testing.T) (*Entry, *[]*fakeNorm) {
+	t.Helper()
+	made := &[]*fakeNorm{}
+	c := NewCache(CacheOptions{New: func(sid string) Normalizer {
+		f := &fakeNorm{sid: sid}
+		*made = append(*made, f)
+		return f
+	}})
+	e, release := acquire(t, c, "s1")
+	t.Cleanup(release)
+	return e, made
+}
+
+func TestCache_NewMakesTheNormalizerThatIsFed(t *testing.T) {
+	e, made := fakeEntry(t)
+	refresh(t, e, src(newMem([]byte("one"), []byte("two")), "a", true))
+	if len(*made) != 1 || (*made)[0].sid != "s1" {
+		t.Fatalf("factory calls = %d, want one for s1", len(*made))
+	}
+	if got := (*made)[0].lines; !slices.Equal(got, []string{"one", "two"}) {
+		t.Fatalf("fed %q", got)
+	}
+}
+
+func TestCache_ReplacedFileMakesANewNormalizer(t *testing.T) {
+	e, made := fakeEntry(t)
+	refresh(t, e, src(newMem([]byte("one")), "a", true))
+	res := refresh(t, e, src(newMem([]byte("other")), "b", true))
+	if !res.Reset || len(*made) != 2 {
+		t.Fatalf("Reset = %v, factory calls = %d, want a second normalizer", res.Reset, len(*made))
+	}
+	if old, cur := (*made)[0], (*made)[1]; cur.sid != "s1" || !slices.Equal(old.lines, []string{"one"}) || !slices.Equal(cur.lines, []string{"other"}) {
+		t.Fatalf("old fed %q, new (%s) fed %q", old.lines, cur.sid, cur.lines)
+	}
+}
+
+func TestCache_GapFromTheNormalizerReadsAgainFromZero(t *testing.T) {
+	e, made := fakeEntry(t)
+	m := newMem([]byte("one"))
+	refresh(t, e, src(m, "a", true))
+	(*made)[0].gapAt = (*made)[0].next
+	m.Append([]byte("two"))
+	res := refresh(t, e, src(m, "a", true))
+	if !res.Reset || len(*made) != 2 {
+		t.Fatalf("Reset = %v, factory calls = %d, want one restart", res.Reset, len(*made))
+	}
+	if cur := (*made)[1]; !slices.Equal(cur.offsets, []int64{0, 4}) || !slices.Equal(cur.lines, []string{"one", "two"}) {
+		t.Fatalf("second read: offsets %v, lines %q", cur.offsets, cur.lines)
+	}
+}
+
+func TestCache_ChangeToAnExistingItemIsInTheIncrement(t *testing.T) {
+	e, _ := fakeEntry(t)
+	m := newMem([]byte("one"))
+	refresh(t, e, src(m, "a", true))
+	epoch, rev := e.Epoch(), e.Revision()
+	m.Append([]byte("two"))
+	refresh(t, e, src(m, "a", true))
+	inc := e.Increment(epoch, rev)
+	if inc.Stale || len(inc.Changes) != 1 || len(inc.Changes[0].Items) != 1 || inc.Changes[0].Items[0].AgentText.Markdown != "two" {
+		t.Fatalf("increment = %+v, want item m1 with its new text", inc)
+	}
 }

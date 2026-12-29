@@ -22,6 +22,9 @@ type CacheOptions struct {
 	Max  int
 	Idle time.Duration
 	Now  func() time.Time // tests inject a fake clock
+	// New makes an empty normalizer for a session; nil: Claude Code's (ccnorm). It runs under the cache's or an entry's
+	// lock, for several sessions at once: it only constructs, and must not block or call back into the cache.
+	New func(sessionID string) Normalizer
 }
 
 // Cache holds one Entry per conversation. Its lock covers only the map and the pin counts: an entry's own mutex is
@@ -33,6 +36,7 @@ type Cache struct {
 	max     int
 	idle    time.Duration
 	now     func() time.Time
+	newNorm func(sessionID string) Normalizer
 }
 
 type cached struct {
@@ -44,7 +48,7 @@ type cached struct {
 
 // NewCache returns an empty cache.
 func NewCache(o CacheOptions) *Cache {
-	c := &Cache{entries: map[string]*cached{}, max: o.Max, idle: o.Idle, now: o.Now}
+	c := &Cache{entries: map[string]*cached{}, max: o.Max, idle: o.Idle, now: o.Now, newNorm: o.New}
 	if c.max <= 0 {
 		c.max = DefaultMaxEntries
 	}
@@ -53,6 +57,9 @@ func NewCache(o CacheOptions) *Cache {
 	}
 	if c.now == nil {
 		c.now = time.Now
+	}
+	if c.newNorm == nil {
+		c.newNorm = newClaudeNormalizer
 	}
 	return c
 }
@@ -77,7 +84,7 @@ func (c *Cache) Acquire(ctx context.Context, sessionID string) (*Entry, func(), 
 		if len(c.entries) >= c.max && !c.evictOldestUnpinned() {
 			return nil, nil, ErrBusy
 		}
-		ce = &cached{entry: NewEntry(sessionID)}
+		ce = &cached{entry: newEntry(sessionID, c.newNorm)}
 		c.entries[sessionID] = ce
 	}
 	ce.pins++
