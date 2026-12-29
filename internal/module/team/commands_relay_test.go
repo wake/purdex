@@ -2,6 +2,7 @@ package teammod
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -160,6 +161,28 @@ func TestRelayCmd_AcceptsTheSessionsOpenAsk(t *testing.T) {
 	}
 	if state != "accepted" || opID != relayOpID {
 		t.Fatalf("ask = %s op %q, want accepted by %s", state, opID, relayOpID)
+	}
+}
+
+// A relay command that fails halfway leaves neither the op nor the command's records; the retry then applies.
+func TestRelayCmd_IsOneTransaction(t *testing.T) {
+	s := openTestStore(t)
+	seedLeadMember(t, s, "mk-1", "sid-1")
+	s.failBeforeCommandLog = func() error { return errors.New("injected crash") }
+	p := relayPlanFor(relayCmdFor(cmdUUID1, "mk-1", relayOpID))
+	if _, err := s.ApplyTeamCommand(p); err == nil {
+		t.Fatal("injected failure was swallowed")
+	}
+	if _, ok := opState(t, s, relayOpID); ok {
+		t.Fatal("the op survived a rolled-back apply")
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM team_relay_commands) + (SELECT COUNT(*) FROM team_command_log)`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("command records = %d (%v), want 0", n, err)
+	}
+	s.failBeforeCommandLog = nil
+	if res := mustApply(t, s, p); res.Replayed || res.Status != http.StatusOK {
+		t.Fatalf("retry = %+v", res)
 	}
 }
 
