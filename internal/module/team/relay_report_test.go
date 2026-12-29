@@ -589,3 +589,20 @@ func TestRelayReport_ResumedIsAnOrdinaryReason(t *testing.T) {
 		}
 	}
 }
+
+// awaiting_approval does not lead to failed: the 409 leaves the card open and the op waiting.
+// Mutation gate: let the failed through to the terminal branch -> the card is cancelled (red).
+func TestRelayReport_FailedOnAnAwaitingOpTouchesNothing(t *testing.T) {
+	f := newFixture(t)
+	out := f.seedSelfCard(beginReq("sid-1"))
+	code, _, ae := f.report(out.Op.ID, team.RelayReportRequest{State: team.RelayFailed, Error: "resumed"})
+	if code != http.StatusConflict || ae.Error != team.ErrBadTransition {
+		t.Fatalf("failed on an awaiting op: %d %+v, want 409 %s", code, ae, team.ErrBadTransition)
+	}
+	if row, _, err := f.m.store.Get(out.RequestID); err != nil || row.State != team.StateOpen {
+		t.Fatalf("row = %s %v, want open", row.State, err)
+	}
+	if got := f.op(out.Op.ID); got.State != team.RelayAwaitingApproval {
+		t.Fatalf("op = %+v, want awaiting_approval", got)
+	}
+}
