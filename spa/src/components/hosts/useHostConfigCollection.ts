@@ -23,7 +23,7 @@
 // makes that safe, and it is what keeps the second intent.
 import { useCallback, useRef, useState } from 'react'
 import { HostConfigConflictError, type HostCommand, type HostProject, type QuickReply } from '../../lib/host-config-api'
-import { hostConfigQueueKey, queueHostConfigSave } from '../../lib/host-config-queue'
+import { queueHostConfigSave } from '../../lib/host-config-queue'
 import { MAX_CONFIG_ITEMS } from '../../lib/host-config-validate'
 import { effectiveQuickReplies, MAX_QUICK_REPLIES } from '../../lib/quick-replies'
 import { useHostConfigStore, type HostConfigEntry, type HostConfigProblem } from '../../stores/useHostConfigStore'
@@ -158,24 +158,21 @@ export function useHostConfigCollection<T extends WithId>(
   ): Promise<boolean> => {
     depth.current += 1
     setPending(true)
-    const run = async (): Promise<boolean> => {
+    return queueHostConfigSave(hostId, kind, async () => {
       setSaveError(null)
-      try {
-        const current = readItems(hostId, kind)
-        const next = mutate(current)
-        // An action with nothing to do — a row already gone, an edge move —
-        // never spends a revision on the daemon.
-        if (next !== current) await COLLECTIONS[kind].save(hostId, next.slice())
-        return true
-      } catch (err) {
-        setSaveError({ target, text: describe(err) })
-        return false
-      } finally {
-        depth.current -= 1
-        if (depth.current === 0) setPending(false)
-      }
-    }
-    return queueHostConfigSave(hostConfigQueueKey(hostId, kind), run)
+      const current = readItems(hostId, kind)
+      const next = mutate(current)
+      // An action with nothing to do — a row already gone, an edge move —
+      // never spends a revision on the daemon.
+      if (next !== current) await COLLECTIONS[kind].save(hostId, next.slice())
+      return true
+    }).catch((err: unknown) => {
+      setSaveError({ target, text: describe(err) })
+      return false
+    }).finally(() => {
+      depth.current -= 1
+      if (depth.current === 0) setPending(false)
+    })
   }, [describe, hostId, kind])
 
   const clearSaveError = useCallback((target?: ErrorTarget) => {
