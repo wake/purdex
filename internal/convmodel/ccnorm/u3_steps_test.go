@@ -468,7 +468,9 @@ func TestCompactedSummary_MetadataRowsDoNotEndTheWait(t *testing.T) {
 // Two compactions in a row, each with its own rows between: every summary goes to its own boundary, and the count starts
 // again at each. Mutation gate: do not reset the count at a boundary → red.
 func TestCompactedSummary_TheWaitIsBounded(t *testing.T) {
-	gap := func(k int) [][]byte { return slices.Repeat([][]byte{line(obj{"type": "data-flow-records"})}, k) }
+	gap := func(k int) [][]byte { // metadata and title rows count alike
+		return slices.Repeat([][]byte{line(obj{"type": "data-flow-records"}), aiTitle("t")}, k)[:k]
+	}
 	summaries := func(k1, k2 int) (out []string) {
 		rows := append([][]byte{userRow("u1", 1, "/compact"), compactBoundary("cb1", 2, "auto")}, gap(k1)...)
 		rows = append(rows, compactSummary("cs1", 2.1, "one"), compactBoundary("cb2", 3, "auto"))

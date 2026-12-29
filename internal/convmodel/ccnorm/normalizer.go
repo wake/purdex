@@ -222,6 +222,16 @@ func (n *Normalizer) row(off int64, line []byte) {
 		return
 	}
 	n.touched = -1
+	// A compaction's summary follows its boundary, with only metadata and context attachments between (#4338): the first
+	// conversation row, accepted or skipped, ends the wait, and so do too many rows.
+	if n.compactID != "" {
+		if !betweenCompaction(&l) {
+			n.compactCarry, n.compactID = n.compactID, ""
+			defer func() { n.compactCarry = "" }()
+		} else if n.compactGap++; n.compactGap > maxCompactGap {
+			n.compactID = ""
+		}
+	}
 	switch l.typ {
 	case "custom-title":
 		if s := strings.TrimSpace(l.str(l.CustomTitle)); s != "" {
@@ -233,16 +243,6 @@ func (n *Normalizer) row(off int64, line []byte) {
 			n.aiTitle = s
 		}
 		return
-	}
-	// A compaction's summary follows its boundary, with only metadata and context attachments between (#4338): the first
-	// conversation row, accepted or skipped, ends the wait, and so do too many rows.
-	if n.compactID != "" {
-		if !betweenCompaction(&l) {
-			n.compactCarry, n.compactID = n.compactID, ""
-			defer func() { n.compactCarry = "" }()
-		} else if n.compactGap++; n.compactGap > maxCompactGap {
-			n.compactID = ""
-		}
 	}
 	if l.sidechain && !n.sub {
 		n.skip("sidechain")
