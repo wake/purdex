@@ -109,6 +109,9 @@ func turnOutcome(status agentpkg.Status, mod *modLight, edged bool, hook hookTur
 // clampTurnFields drops a conclusion that no longer fits the frame's status:
 // the handler's degraded path turns a built frame into a clear one.
 func clampTurnFields(n *agentpkg.NormalizedEvent) {
+	if n.Status != string(agentpkg.StatusRunning) {
+		n.StaleMs = 0
+	}
 	want := map[string]agentpkg.Status{agentpkg.OutcomeInterrupted: agentpkg.StatusIdle, agentpkg.OutcomeFailed: agentpkg.StatusError}
 	if n.Outcome != "" && n.Status != string(want[n.Outcome]) {
 		n.Outcome, n.Failure = "", nil

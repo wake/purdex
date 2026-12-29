@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"maps"
 	"time"
 
 	agentpkg "github.com/wake/purdex/internal/agent"
@@ -69,6 +70,65 @@ func (m *Module) lastUpdateLocked(f *store.Frame) time.Time {
 		}
 	}
 	return last
+}
+
+// announceStale judges the sweep's survivors and sends the light of every
+// session whose mark changed. A change that could not be sent stays in
+// stalePending for the next sweep. Only the sweep calls it.
+func (m *Module) announceStale(survivors []store.Frame, listedAt time.Time) {
+	changed := m.judgeStale(survivors, listedAt, m.modClock())
+	alive := make(map[string]bool, len(survivors))
+	for _, f := range survivors {
+		alive[f.FrameID] = true
+	}
+	m.modMu.Lock()
+	for _, f := range changed {
+		m.stalePending[f.FrameID] = f.PaneID
+	}
+	maps.DeleteFunc(m.stalePending, func(id, _ string) bool { return !alive[id] })
+	pending := maps.Clone(m.stalePending)
+	m.modMu.Unlock()
+	if len(pending) == 0 {
+		return
+	}
+	// No lock from here on: the projection behind the emit takes modMu.
+	snap, err := m.takePaneSnapshot()
+	if err != nil {
+		return
+	}
+	nameOf := m.paneNameFunc(snap)
+	retries := make(map[string]bool) // one emit per session
+	for id, paneID := range pending {
+		name := nameOf(paneID)
+		if name == "" {
+			continue
+		}
+		retry, tried := retries[name]
+		if !tried {
+			// emitSessionState drops an unresolved code without asking for a retry.
+			retry = m.resolveSessionCode(name) == "" || m.emitSessionState(name, "stale", nil)
+			retries[name] = retry
+		}
+		if !retry {
+			m.modMu.Lock()
+			delete(m.stalePending, id)
+			m.modMu.Unlock()
+		}
+	}
+}
+
+// staleFor is how long nothing has been heard for a marked frame; 0 when it
+// is not marked, or something arrived since it was judged. modMu must be held.
+func (m *Module) staleFor(f *store.Frame, now time.Time) time.Duration {
+	since, ok := m.staleSince[f.FrameID]
+	if !ok {
+		return 0
+	}
+	last := m.lastUpdateLocked(f)
+	if last.After(since) {
+		return 0
+	}
+	return now.Sub(last)
 }
 
 // judgeStale marks the root frames among survivors (the sweep's, so their

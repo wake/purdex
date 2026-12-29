@@ -60,6 +60,9 @@ type NormalizedEvent struct {
 	// only with OutcomeFailed. Both absent when not known.
 	Outcome string       `json:"outcome,omitempty"`
 	Failure *TurnFailure `json:"failure,omitempty"`
+	// StaleMs is how long a running light has had no evidence, as of the send
+	// (the module's stale.go); absent otherwise.
+	StaleMs int64 `json:"stale_ms,omitempty"`
 	// Epoch and Seq order the `hook` frames of one daemon process (plan
 	// U1-2b-2): Epoch is the daemon's boot id (suffixed "-n" after the n-th
 	// counter rotation), Seq counts every hook frame the daemon has

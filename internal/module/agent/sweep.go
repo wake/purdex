@@ -109,7 +109,7 @@ func (m *Module) sweepOnce() error {
 		m.canonicalizePane(paneID, broadcastTs, procs)
 		m.pruneDeadProxyRefs(paneID, broadcastTs, procs)
 	}
-	m.judgeStale(survivors, listedAt, m.modClock())
+	m.announceStale(survivors, listedAt)
 	return nil
 }
 

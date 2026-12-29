@@ -58,8 +58,10 @@ type modLights struct {
 	// The "no evidence" judgement (stale.go), all under modMu. staleSince is
 	// the marked frames by frame id, with their last update when marked;
 	// hookSeen and modSeen (by sid, from dropped streams) are evidence the
-	// frame store does not hold.
+	// frame store does not hold. stalePending (frame id -> pane id) is the mark
+	// changes not yet sent.
 	staleSince   map[string]time.Time
+	stalePending map[string]string
 	hookSeen     map[hookSender]time.Time
 	modSeen      map[string]time.Time
 	firstSweepAt time.Time
@@ -114,9 +116,10 @@ func newModLights() modLights {
 		hookEdge:          make(map[string]hookEdge),
 		hookEdgeClearedAt: make(map[string]time.Time),
 
-		staleSince: make(map[string]time.Time),
-		hookSeen:   make(map[hookSender]time.Time),
-		modSeen:    make(map[string]time.Time),
+		staleSince:   make(map[string]time.Time),
+		stalePending: make(map[string]string),
+		hookSeen:     make(map[hookSender]time.Time),
+		modSeen:      make(map[string]time.Time),
 	}
 }
 
@@ -350,6 +353,7 @@ func (m *Module) applyModOverlay(projections []SessionProjection) {
 	edged := make(map[int]agentpkg.Status) // projections a hook turn edge decides
 	ends := make(map[int]hookTurnEnd)
 	bySID := make(map[string]*modLight) // each sid's state is copied once; nil: no live stream
+	stale := make(map[int]time.Duration)
 	now := m.modClock()
 	m.modMu.Lock()
 	for i := range projections {
@@ -362,6 +366,10 @@ func (m *Module) applyModOverlay(projections []SessionProjection) {
 		}
 		if e, ok := m.hookTurnEnds[top.FrameID]; ok {
 			ends[i] = e
+		}
+		// Before the early outs: the marked agents are the ones with no mod.
+		if d := m.staleFor(top, now); d > 0 {
+			stale[i] = d
 		}
 		if !overlayOn || top.SessionID == "" {
 			continue
@@ -410,6 +418,9 @@ func (m *Module) applyModOverlay(projections []SessionProjection) {
 		}
 		_, edge := edged[i]
 		p.Outcome, p.Failure = turnOutcome(p.EffectiveStatus(), mod, edge, ends[i])
+		if mod == nil && p.EffectiveStatus() == agentpkg.StatusRunning {
+			p.StaleMs = stale[i].Milliseconds()
+		}
 	}
 }
 

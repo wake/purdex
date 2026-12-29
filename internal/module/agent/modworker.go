@@ -35,6 +35,7 @@ type lightsDigest struct {
 	agentType  string
 	outcome    string
 	failure    string // kind and message
+	stale      bool   // not the milliseconds, or every round would re-send
 }
 
 func lightsDigestOf(p *SessionProjection, n agentpkg.NormalizedEvent) lightsDigest {
@@ -44,6 +45,7 @@ func lightsDigestOf(p *SessionProjection, n agentpkg.NormalizedEvent) lightsDige
 		source:     n.Source,
 		agentType:  n.AgentType,
 		outcome:    n.Outcome,
+		stale:      n.StaleMs > 0,
 	}
 	if n.Failure != nil {
 		d.failure = n.Failure.Kind + "\x00" + n.Failure.Message
