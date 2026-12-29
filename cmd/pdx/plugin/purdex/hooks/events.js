@@ -878,7 +878,7 @@ function turnCompleted($, e) {
   // A completion that names an earlier turn (the engine's own, arriving after the mod closed that turn itself and a new
   // one began) does not end the one now running.
   const late = !e.agentId && !!ev.turnId && !!e.turnId && e.turnId !== ev.turnId && ev.closed.includes(e.turnId)
-  const stoppedAsked = !e.agentId && !ev.closed.includes(e.turnId) && refusal.turnCompleted(e) // read before rememberClosed
+  const stoppedAsked = !e.agentId && !ev.closed.includes(e.turnId) && (!ev.turnId || e.turnId === ev.turnId) && refusal.turnCompleted(e) // read before rememberClosed
   if (!e.agentId && !late) {
     rememberClosed(e.turnId)
     ev.turnId = ''
@@ -887,7 +887,7 @@ function turnCompleted($, e) {
     compactNowAtTurnEnd($) // events.js wraps register.js's hook: its relay decision for this turn end has settled
   }
   if (shouldAsk(e)) wbAsk($, WAIT_MS) // the daemon's job for this turn appears after its Stop hook and the catch-up
-  enqueue($, 'turn.complete', { ...withAgent({ turn_id: e.turnId, reason: e.reason }, e.agentId), duration_ms: e.durationMs, aborted: !!e.isAborted || stoppedAsked })
+  enqueue($, 'turn.complete', { ...withAgent({ turn_id: e.turnId, reason: e.reason }, e.agentId), duration_ms: e.durationMs, aborted: !!e.isAborted || stoppedAsked, ...(stoppedAsked ? { inferred: true } : {}) })
 }
 
 // turnAborted closes the main turn this mod just cancelled with $.turn.abort. Claude Code ends such a turn without a
@@ -983,7 +983,7 @@ function measured($, e) {
   enqueue($, 'usage', data)
 }
 
-function stopped($, e) {
+function stopped($, e, turn) {
   // a copy: the engine's objects are never touched. A task the Monitor tool started is named "monitor".
   const listed = Array.isArray(e.background_tasks) ? e.background_tasks : []
   const tasks = listed.map((t) => ({ id: t.id, type: ev.monitors.has(t.id) ? 'monitor' : t.type, status: t.status }))
@@ -995,7 +995,7 @@ function stopped($, e) {
   }
   ev.background = { tasks, crons: Array.isArray(e.session_crons) ? e.session_crons.length : 0 }
   if (ev.on) enqueue($, 'background', ev.background)
-  const back = refusal.stopped() // the turn judged interrupted did stop after all
+  const back = refusal.stopped(turn) // the turn judged interrupted did stop after all
   if (back && ev.on) enqueue($, 'turn.complete', { turn_id: back, reason: 'answer', duration_ms: 0, aborted: false, retracted: true })
 }
 
@@ -1195,7 +1195,7 @@ async function onPromptHold($, e, next) {
 // settle, the main turn.complete still clears the open ask from the mirror.
 async function onToolCall($, e, next) {
   if (!ev.on) return next(e)
-  const t0 = await $.clock.now()
+  const turn = refusal.turn(), t0 = await $.clock.now()
   toolStarted($, e)
   let r
   try {
@@ -1206,7 +1206,7 @@ async function onToolCall($, e, next) {
   }
   toolEnded($, e, (await $.clock.now()) - t0, isErrorResult(r))
   monitorStarted(e, r)
-  refusal.toolReturned(e, r)
+  refusal.toolReturned(turn, e, r)
   return r
 }
 
@@ -1243,8 +1243,8 @@ async function onMeasure($, e, next) {
 }
 
 async function onStop($, e, next) {
-  const r = await next(e)
-  stopped($, e)
+  const turn = refusal.turn(), r = await next(e)
+  stopped($, e, turn)
   return r
 }
 

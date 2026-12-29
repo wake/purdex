@@ -64,10 +64,10 @@ type StreamState struct {
 	// interrupt (`$.turn.abort` writes no interruption marker into the transcript, so this is the only record of it).
 	// Zero when none since the session (re)started.
 	AbortedAt time.Time
-	// interrupted: the last main turn was aborted and no newer one has begun; interruptedTurn is its id, so only a
-	// retraction naming it takes it back.
-	interrupted     bool
-	interruptedTurn string
+	// interrupted: the last main turn was aborted and no newer one has begun. inferredTurn is that turn's id when the mod
+	// only inferred the abort: the one kind a retraction naming it takes back.
+	interrupted  bool
+	inferredTurn string
 	// Closed holds the ids of the last few main turns whose turn.complete was seen, oldest first: positive evidence that a
 	// completion naming one of them (arriving after the next turn began) is late and ends nothing.
 	Closed []string
@@ -130,6 +130,7 @@ func (s *StreamState) Apply(ev modevents.Event, now time.Time) (changed bool) {
 	var d struct {
 		TurnID    string `json:"turn_id"`
 		Aborted   bool   `json:"aborted"`
+		Inferred  bool   `json:"inferred"`
 		Retracted bool   `json:"retracted"`
 		AgentID   string `json:"agent_id"`
 	}
@@ -138,18 +139,23 @@ func (s *StreamState) Apply(ev modevents.Event, now time.Time) (changed bool) {
 	// report of an older turn and changes neither the conclusion nor AbortedAt.
 	closedAt := slices.Index(s.Closed, d.TurnID)
 	older := closedAt >= 0 && closedAt < len(s.Closed)-1
-	touched := s.apply(ev)
+	// A retraction only takes a conclusion back. It ends no turn, so it never reaches apply, whatever turn runs by now.
+	retracted := ev.Type == modevents.TypeTurnComplete && d.Retracted
+	touched := !retracted && s.apply(ev)
 	if mainDone && !older {
 		switch {
+		case retracted:
+			if d.TurnID != "" && d.TurnID == s.inferredTurn {
+				s.interrupted, s.inferredTurn = false, ""
+			}
+		case d.Aborted && d.Inferred:
+			// Not in AbortedAt: the conversation cannot take an interrupt back, and the transcript marks this one itself.
+			s.interrupted, s.inferredTurn = true, d.TurnID
 		case d.Aborted:
 			// The event's own time, as the mod stamped it when the abort returned (believed within atSkewWindow, else the
 			// receive time): a batch that arrives late must not date the abort after a turn that started in between.
 			s.AbortedAt, _ = eventTime(ev.At, now)
-			s.interrupted, s.interruptedTurn = true, d.TurnID
-		case d.Retracted:
-			if d.TurnID == s.interruptedTurn {
-				s.interrupted, s.AbortedAt = false, time.Time{}
-			}
+			s.interrupted, s.inferredTurn = true, ""
 		case closedAt < 0: // a second, plain completion of a closed turn keeps the conclusion
 			s.interrupted = false
 		}

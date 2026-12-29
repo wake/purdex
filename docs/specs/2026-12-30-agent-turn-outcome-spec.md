@@ -59,11 +59,11 @@ Claude Code 2.1.358、haiku、隔離環境，2026-12-30。
 | 其他沒有 `agent_id` 的 `StopFailure`（三種 agent） | failed＋failure |
 | 心跳修掉的結束、行程死掉的 error | 不寫 |
 
-新判斷放在 mod：符合時照既有格式送 `aborted: true`，daemon 端不用分兩種。兩個條件都要成立：使用者拒絕並附上意見時，回合會繼續並以 `Stop` 收尾，不能算按停。認拒絕用工具結果的開頭文字「The user doesn't want to proceed with this tool use」；這句文字集中寫在一個地方並附測試；Claude Code 改了這句就退回「不知道」，不會誤報。
+新判斷放在 mod：符合時送 `aborted: true`，另帶 `inferred: true`，讓 daemon 分得出這是推斷。兩個條件都要成立：使用者拒絕並附上意見時，回合會繼續並以 `Stop` 收尾，不能算按停。認拒絕用工具結果的開頭文字「The user doesn't want to proceed with this tool use」；這句文字集中寫在一個地方並附測試；Claude Code 改了這句就退回「不知道」，不會誤報。
 
-`Stop` 晚到的防護：如果推斷出的 `aborted: true` 已經送出，下一輪開始前才收到 `Stop`，mod 就對同一個回合補送一則 `turn.complete`，帶 `aborted: false` 與 `retracted: true`，daemon 收到後撤掉 interrupted 與 `AbortedAt`。要有明確的 `retracted` 是因為 Purdex 自己中斷的回合，引擎可能再補一則普通的 `turn.complete`，那則不能撤掉中斷。只撤推斷出來的；引擎自己回報 `isAborted: true` 的不撤。
+`Stop` 晚到的防護：如果推斷出的 `aborted: true` 已經送出，下一輪開始前才收到 `Stop`，mod 就對同一個回合補送一則 `turn.complete`，帶 `aborted: false` 與 `retracted: true`，daemon 收到後撤掉 interrupted。撤回不結束任何回合，指名的回合對不上就忽略。要有明確的 `retracted` 是因為 Purdex 自己中斷的回合，引擎可能再補一則普通的 `turn.complete`，那則不能撤掉中斷。只撤推斷出來的；引擎自己回報 `isAborted: true` 的不撤。
 
-`aborted` 也會進對話模組的 `AbortedAt`。已經結束的回合應該不受影響（依 `ccnorm/turns.go` 的註解），P1 要用測試釘住。
+`inferred` 不寫對話模組用的 `AbortedAt`：對話把回合標成中斷後收不回來；而權限詢問與 `AskUserQuestion` 視窗的 Esc，實測每次對話紀錄裡都有中斷標記（權限詢問 4 次、詢問視窗 1 次），不需要 `AbortedAt` 補。其他 `aborted` 照舊寫入。已經結束的回合應該不受影響（依 `ccnorm/turns.go` 的註解），P1 要用測試釘住。
 
 ### 3.3 存放與清除
 

@@ -18,10 +18,12 @@ func turns(pairs ...[2]string) *StreamState {
 
 var (
 	abortT1   = [2]string{modevents.TypeTurnComplete, `{"turn_id":"t1","reason":"answer","aborted":true}`}
+	inferT1   = [2]string{modevents.TypeTurnComplete, `{"turn_id":"t1","reason":"answer","aborted":true,"inferred":true}`}
 	abortT2   = [2]string{modevents.TypeTurnComplete, `{"turn_id":"t2","reason":"answer","aborted":true}`}
 	answerT1  = [2]string{modevents.TypeTurnComplete, `{"turn_id":"t1","reason":"answer","aborted":false}`}
 	answerT2  = [2]string{modevents.TypeTurnComplete, `{"turn_id":"t2","reason":"answer","aborted":false}`}
 	retractT1 = [2]string{modevents.TypeTurnComplete, `{"turn_id":"t1","reason":"answer","aborted":false,"retracted":true}`}
+	inferT2   = [2]string{modevents.TypeTurnComplete, `{"turn_id":"t2","reason":"answer","aborted":true,"inferred":true}`}
 	startT2   = [2]string{modevents.TypeTurnStart, `{"turn_id":"t2"}`}
 )
 
@@ -37,19 +39,40 @@ func TestInterrupted_SetByAnAbortedTurn(t *testing.T) {
 	wantInterrupted(t, turns(abortT1), true)
 }
 
-func TestInterrupted_RetractedClearsItAndAbortedAt(t *testing.T) {
-	s := turns(abortT1, retractT1)
-	wantInterrupted(t, s, false)
+// An inferred interrupt can be taken back; the conversation's record of one
+// (AbortedAt) cannot, and the transcript has its own marker for this one.
+func TestInterrupted_AnInferredOneLeavesAbortedAtAlone(t *testing.T) {
+	s := turns(inferT1)
+	wantInterrupted(t, s, true)
 	if !s.AbortedAt.IsZero() {
 		t.Errorf("AbortedAt = %v, want zero", s.AbortedAt)
 	}
 }
 
+func TestInterrupted_RetractedClearsAnInferredOne(t *testing.T) {
+	wantInterrupted(t, turns(inferT1, retractT1), false)
+}
+
 func TestInterrupted_ARetractionNamingAnotherTurnChangesNothing(t *testing.T) {
-	s := turns(abortT1, [2]string{modevents.TypeTurnComplete, `{"turn_id":"t9","aborted":false,"retracted":true}`})
-	wantInterrupted(t, s, true)
-	if s.AbortedAt.IsZero() {
-		t.Error("AbortedAt was cleared")
+	wantInterrupted(t, turns(inferT1, [2]string{modevents.TypeTurnComplete, `{"turn_id":"t9","aborted":false,"retracted":true}`}), true)
+}
+
+func TestInterrupted_ARetractionNeverTakesBackAConfirmedAbort(t *testing.T) {
+	for _, s := range []*StreamState{turns(abortT1, retractT1), turns(inferT1, abortT1, retractT1)} {
+		wantInterrupted(t, s, true)
+		if s.AbortedAt.IsZero() {
+			t.Error("AbortedAt was cleared")
+		}
+	}
+}
+
+// The completion it takes back was lost: the running turn must not end for it.
+func TestInterrupted_ARetractionEndsNoTurn(t *testing.T) {
+	for _, data := range []string{retractT1[1], `{"reason":"answer","aborted":false,"retracted":true}`} {
+		s := turns(startT2, [2]string{modevents.TypeTurnComplete, data})
+		if s.TurnID != "t2" || s.Status() != "running" {
+			t.Errorf("after %s: turn %q, %s; want t2 running", data, s.TurnID, s.Status())
+		}
 	}
 }
 
@@ -58,13 +81,7 @@ func TestInterrupted_AnOrdinarySecondCompleteOfTheSameTurnKeepsIt(t *testing.T) 
 }
 
 func TestInterrupted_ALateRetractionOfAnOlderTurnChangesNothing(t *testing.T) {
-	s := turns(abortT1, startT2, abortT2)
-	at := s.AbortedAt
-	playAt(s, 4, retractT1[0], retractT1[1], t0.Add(3*time.Second))
-	wantInterrupted(t, s, true)
-	if !s.AbortedAt.Equal(at) {
-		t.Errorf("AbortedAt = %v, want %v", s.AbortedAt, at)
-	}
+	wantInterrupted(t, turns(inferT1, startT2, inferT2, retractT1), true)
 }
 
 func TestInterrupted_ALateAbortOfAnOlderTurnChangesNothing(t *testing.T) {
@@ -76,7 +93,7 @@ func TestInterrupted_ALateAbortOfAnOlderTurnChangesNothing(t *testing.T) {
 }
 
 func TestInterrupted_AHeartbeatThatNamedTheNextTurnThenALateRetraction(t *testing.T) {
-	s := turns(abortT1, [2]string{modevents.TypeHeartbeat, `{"turn_id":"t2"}`}, abortT2, retractT1)
+	s := turns(inferT1, [2]string{modevents.TypeHeartbeat, `{"turn_id":"t2"}`}, inferT2, retractT1)
 	wantInterrupted(t, s, true)
 }
 
@@ -114,8 +131,8 @@ func TestInterrupted_AChangeOfTheConclusionAloneIsAChange(t *testing.T) {
 		ev.Seq, ev.At = seq, t0.UnixMilli()
 		return s.Apply(ev, t0)
 	}
-	apply(1, `{"turn_id":"t1","reason":"answer","aborted":true}`)
-	if apply(2, `{"turn_id":"t1","reason":"answer","aborted":true}`) {
+	apply(1, `{"turn_id":"t1","reason":"answer","aborted":true,"inferred":true}`)
+	if apply(2, `{"turn_id":"t1","reason":"answer","aborted":true,"inferred":true}`) {
 		t.Error("the same conclusion again reads as a change")
 	}
 	if !apply(3, `{"turn_id":"t1","reason":"answer","aborted":false,"retracted":true}`) {

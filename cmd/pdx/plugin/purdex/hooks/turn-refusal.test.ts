@@ -13,7 +13,7 @@ const REFUSAL = { ref: 1, result: REFUSED + '. The tool use was rejected' }
 type Answer = { status: number; text?: string }
 const never = () => new Promise<never>(() => {})
 
-function world(on: any, opts: { bash?: any; promptNext?: (n: number) => Answer | Promise<Answer> } = {}) {
+function world(on: any, opts: { bash?: any; stop?: Promise<void>; promptNext?: (n: number) => Answer | Promise<Answer> } = {}) {
   const w = { posts: [] as any[], sid: SID1, bash: opts.bash ?? REFUSAL, clock: mock.clock(on) }
   let nexts = 0
   const value = (a: Answer) => ({ value: { status: a.status, ok: a.status < 300, headers: { 'content-type': 'application/json' }, text: a.text ?? '' } })
@@ -41,7 +41,7 @@ function world(on: any, opts: { bash?: any; promptNext?: (n: number) => Answer |
   on('turn.start', async (_$: any, e: any) => ({ turnId: e.turnId }))
   on('turn.complete', async (_$: any, e: any) => ({ text: e.answer }))
   on('classic.SessionStart', async () => ({}))
-  on('classic.Stop', async () => ({}))
+  on('classic.Stop', async () => { await opts.stop; return {} })
   on('tool.call', { tool: 'Bash' }, async () => w.bash)
   return w
 }
@@ -76,7 +76,7 @@ const RETRACTION = { turn_id: 't1', reason: 'answer', duration_ms: 0, aborted: f
 test('a refused tool with no Stop is an interrupted turn', async ($, on) => {
   const w = world(on)
   await refusedTurn($, w)
-  expect(await completes(w)).toEqual([{ turn_id: 't1', reason: 'answer', duration_ms: 12, aborted: true }])
+  expect(await completes(w)).toEqual([{ turn_id: 't1', reason: 'answer', duration_ms: 12, aborted: true, inferred: true }])
 })
 
 test('a refusal the turn went on from is not', async ($, on) => {
@@ -127,7 +127,7 @@ test('an engine abort is never taken back', async ($, on) => {
   await stop($)
   const done = await completes(w)
   expect(done).toHaveLength(1)
-  expect(done[0].aborted).toBe(true)
+  expect(done[0]).toEqual({ turn_id: 't1', reason: 'answer', duration_ms: 12, aborted: true })
 })
 
 test('Purdex\'s own interrupt is never taken back', async ($, on) => {
@@ -158,6 +158,49 @@ test('a late completion of an earlier turn does not use up the refusal', async (
   await turnDone($, 't1') // the engine reports t1 once more
   await turnDone($, 't2')
   expect((await completes(w)).map((d) => [d.turn_id, d.aborted])).toEqual([['t1', false], ['t1', false], ['t2', true]])
+})
+
+test('a refusal that comes back in the next turn is not that turn\'s', async ($, on) => {
+  let open: (r: any) => void = () => {}
+  const w = world(on, { bash: new Promise((r) => { open = r }) })
+  await start($, w)
+  await turnStart($, 't1')
+  const slow = bash($)
+  await turnDone($, 't1')
+  await turnStart($, 't2')
+  open(REFUSAL)
+  await slow
+  await turnDone($, 't2')
+  expect((await completes(w)).map((d) => [d.turn_id, d.aborted])).toEqual([['t1', false], ['t2', false]])
+})
+
+test('a Stop still running when the next turn begins does not touch that turn', async ($, on) => {
+  let open: () => void = () => {}
+  const w = world(on, { stop: new Promise<void>((r) => { open = r }) })
+  await start($, w)
+  await turnStart($, 't1')
+  const slow = stop($)
+  await turnDone($, 't1')
+  await turnStart($, 't2')
+  await bash($)
+  await turnDone($, 't2')
+  open()
+  await slow
+  expect((await completes(w)).map((d) => [d.turn_id, d.aborted])).toEqual([['t1', false], ['t2', true]])
+})
+
+test('a completion too old to be remembered does not use up the refusal', async ($, on) => {
+  const w = world(on)
+  await start($, w)
+  for (let i = 1; i <= 9; i++) {
+    await turnStart($, 't' + i)
+    await turnDone($, 't' + i)
+  }
+  await turnStart($, 't10')
+  await bash($)
+  await turnDone($, 't1')
+  await turnDone($, 't10')
+  expect((await completes(w)).slice(-2).map((d) => [d.turn_id, d.aborted])).toEqual([['t1', false], ['t10', true]])
 })
 
 test('a session switch forgets the refusal', async ($, on) => {

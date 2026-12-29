@@ -11,14 +11,17 @@ export function isRefusal(r) {
 export function createTurnRefusal() {
   let refused = false // a main-turn tool was refused and no Stop has run since
   let inferred = '' // the turn judged interrupted, which a late Stop takes back
-  const reset = () => { refused = false; inferred = '' }
+  let turn = 0 // which turn the two above are about; a hook that waited may come back in a later one
+  const reset = () => { refused = false; inferred = ''; turn++ }
   return {
     turnStarted: reset,
     reset,
-    toolReturned(e, r) {
-      if (!e.agentId && isRefusal(r)) refused = true
+    turn: () => turn,
+    toolReturned(at, e, r) {
+      if (at === turn && !e.agentId && isRefusal(r)) refused = true
     },
-    stopped() {
+    stopped(at) {
+      if (at !== turn) return ''
       const id = inferred
       refused = false
       inferred = ''
