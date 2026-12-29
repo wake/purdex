@@ -23,7 +23,7 @@
 - 只有註解或字串裡出現 `time.Sleep(`、`func writeJSON(`：不算（Task 2）。
 - 第一個參數不是 `http.ResponseWriter` 的同名函式，例如 `internal/wwd/jobscmd` 的 `writeJSON(w io.Writer, …)`：不算（Task 2）。
 - 方法形式的定義，例如 `func (m *Module) writeJSON(w http.ResponseWriter, …)`：要算（Task 2）。
-- 有語法錯誤的 Go 檔：紅，並指出是哪個檔，不能當成 0（Task 2）。
+- 有語法錯誤、而且含有關鍵字的 Go 檔：紅，並指出是哪個檔，不能當成 0（Task 2）。沒有關鍵字的檔不解析。
 - `WriteJSON` 收到無法編碼的值：狀態碼照送、不 panic（Task 1）。
 
 ---
@@ -87,7 +87,7 @@ func WriteError(w http.ResponseWriter, status int, code, detail string)
 `fakeRepo` 的既有案例用真的 `rules`，加了規則後會因缺 baseline 而紅。改成這些案例只傳 `[]rule{fileLines}`，不要替它們補 baseline；`TestArchGuard` 仍用 `rules`。
 
 - [ ] **Step 2:** `pdx test go-pkg -- ./internal/archguard/`，預期編譯失敗。
-- [ ] **Step 3: 實作。** 先用 `bytes.Contains` 篩掉沒有 `Sleep`／`ResponseWriter` 這個字的檔（不要用帶點的寫法篩，點的前後可以有註解），再 `parser.ParseFile`；全 repo 都解析會多花好幾秒。鍵用 `path.Dir`。第一個參數的型別只看是不是 `<任何套件名>.ResponseWriter`，這樣 `net/http` 改名匯入也算。
+- [ ] **Step 3: 實作。** 先用 `bytes.Contains` 篩掉沒有 `Sleep`／`ResponseWriter` 這個字的檔（不要用帶點的寫法篩，點的前後可以有註解），再 `parser.ParseFile`；全 repo 都解析會多花好幾秒。鍵用 `path.Dir`。`time` 與 `http` 都依檔案的 import 確認是標準庫，改名匯入也算（PR review 後改）。
 - [ ] **Step 4: 產生 baseline**：`pdx test arch-guard-tighten`。
   - `file-lines.txt` 若跟著變動，用 `git checkout --` 還原它：收緊是 lead 在 bump 做的事。若因 `file-lines` 紅而什麼都沒寫，停下來回報。
   - 逐目錄核對：用 `rg` 另外數一次（`time.Sleep` 在 `_test.go`、回應函式在非測試檔），和兩個 baseline 逐行比，每個差異都要說得出原因（註解、字串、排除的目錄）。參考值：`time.Sleep` 約 671 處、68 個目錄；回應函式 42 個、27 個目錄，其中 `internal/module/fleet` 是 3。

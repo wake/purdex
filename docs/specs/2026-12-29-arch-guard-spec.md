@@ -175,7 +175,8 @@ JS 是另外加的：掛在 mod 的兩個檔也超過 800 行，沒有理由不�
 
 - 鍵是套件目錄，值是 `_test.go` 裡 `time.Sleep(...)` 的呼叫數，用 `go/parser` 數。
 - 以套件為單位，是為了讓拆測試檔、在同套件內搬測試不受影響。
-- 已知漏網：把 `time` 改名匯入、用 `time.After` 等待。
+- 只算標準庫的 `time`，改名匯入也算。已知漏網：用 `time.After` 等待、點匯入（`import . "time"`）。
+- 已知誤算：檔案有匯入 `time`，同時有同名的區域變數，又呼叫它的 `Sleep`。現在沒有這種寫法；遇到就改變數名。
 
 ### 5.3 `spa-bare-fetch`：SPA 直接呼叫 `fetch`（1b）
 
@@ -212,7 +213,8 @@ JS 是另外加的：掛在 mod 的兩個檔也超過 800 行，沒有理由不�
 - `devices`、`notify` 的 `writeError` 在 `detail` 是空字串時仍會送出該欄位。
 - `devices`、`notify`、`hosttransfer` 會設 `no-store`，要搬到呼叫端。
 - `dialogue`、`internal/module/modevents`、`hostconfig` 編碼失敗時改送 500；`profiles`、`fleet`、`watch`、`team` 編碼失敗時會記 log。
-- 用 `json.Marshal` 的那幾份，結尾沒有換行。
+- `peers.writeJSONError` 本來不設 `Content-Type`，換了會多這個標頭。
+- 用 `json.Marshal` 的那幾份，結尾沒有換行（`hostconfig` 例外，它自己加了）。
 
 ### 5.6 `vague-names`：模糊命名（1d）
 

@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -19,12 +20,8 @@ var goTestSleep = rule{
 		isTest := func(p string) bool { return strings.HasSuffix(p, "_test.go") }
 		return countGo(files, "Sleep", isTest, func(f *ast.File) (n int) {
 			ast.Inspect(f, func(node ast.Node) bool {
-				if call, ok := node.(*ast.CallExpr); ok {
-					if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Sleep" {
-						if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "time" {
-							n++
-						}
-					}
+				if call, ok := node.(*ast.CallExpr); ok && refersTo(f, call.Fun, "time", "Sleep") {
+					n++
 				}
 				return true
 			})
@@ -48,14 +45,30 @@ var goResponseHelper = rule{
 				if !ok || !slices.Contains(responseHelpers, fn.Name.Name) || len(fn.Type.Params.List) == 0 {
 					continue
 				}
-				// Any package name, so a renamed net/http import still counts.
-				if sel, ok := fn.Type.Params.List[0].Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "ResponseWriter" {
+				if refersTo(f, fn.Type.Params.List[0].Type, "net/http", "ResponseWriter") {
 					n++
 				}
 			}
 			return n
 		})
 	},
+}
+
+// refersTo reports whether expr is name of the package pkg, under whatever name f imports it.
+// shortcut: a local variable that hides the package name still counts, go/types when a real one appears.
+func refersTo(f *ast.File, expr ast.Expr, pkg, name string) bool {
+	sel, ok := ast.Unparen(expr).(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != name {
+		return false
+	}
+	x, ok := sel.X.(*ast.Ident)
+	return ok && slices.ContainsFunc(f.Imports, func(imp *ast.ImportSpec) bool {
+		local := path.Base(pkg)
+		if imp.Name != nil {
+			local = imp.Name.Name
+		}
+		return local == x.Name && imp.Path.Value == strconv.Quote(pkg)
+	})
 }
 
 // countGo sums count over the picked Go files, keyed by package directory.

@@ -7,7 +7,7 @@ import (
 )
 
 func goFile(path, body string) sourceFile {
-	return sourceFile{path, []byte("package a\n\n" + body + "\n")}
+	return sourceFile{path, []byte("package a\n\nimport (\n\"net/http\"\n\"time\"\n)\n\n" + body + "\n")}
 }
 
 func wantCounts(t *testing.T, r rule, files []sourceFile, want map[string]int) {
@@ -25,7 +25,10 @@ func TestGoTestSleep(t *testing.T) {
 		goFile("internal/a/y_test.go", sleep),
 		goFile("internal/a/x.go", sleep),
 		goFile("internal/b/x_test.go", "// time.Sleep(1)\nvar s = \"time.Sleep(1)\"\nfunc f() { clock.Sleep(1) }"),
-	}, map[string]int{"internal/a": 3})
+		goFile("internal/c/x_test.go", "func f() { (time.Sleep)(1) }"),
+		{"internal/d/x_test.go", []byte("package d\nimport clock \"time\"\nfunc f() { clock.Sleep(1) }\n")},
+		{"internal/e/x_test.go", []byte("package e\nfunc f() { time := fake{}; time.Sleep(1) }\n")}, // not the standard library's
+	}, map[string]int{"internal/a": 3, "internal/c": 1, "internal/d": 1})
 }
 
 func TestGoResponseHelper(t *testing.T) {
@@ -39,6 +42,7 @@ func TestGoResponseHelper(t *testing.T) {
 			"\nfunc writeErr() {}\nfunc other(w http.ResponseWriter) {}\n// func writeError"+w+
 			"\nvar s = \"func writeJSON(w http.ResponseWriter)\""),
 		goFile("internal/c/x_test.go", "func writeJSON"+w),
+		goFile("internal/d/x.go", "import \"example.com/wire\"\nfunc writeError(w wire.ResponseWriter) {}"),
 	}, map[string]int{"internal/a": 5, "internal/b": 2})
 }
 
@@ -61,7 +65,7 @@ func TestCountRuleLifecycle(t *testing.T) {
 	root := fakeRepo(t, nil)
 	path := baselinePath(goTestSleep.name)
 	sleeps := func(n int) {
-		writeFile(t, root, file, "package x\n\nfunc f() {\n"+strings.Repeat("time.Sleep(1)\n", n)+"}\n")
+		writeFile(t, root, file, "package x\n\nimport \"time\"\n\nfunc f() {\n"+strings.Repeat("time.Sleep(1)\n", n)+"}\n")
 	}
 	run := func(update bool) report { return runGuard(root, []rule{goTestSleep}, update, false) }
 	baseline := func(want string) {
