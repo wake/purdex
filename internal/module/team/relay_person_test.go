@@ -292,6 +292,34 @@ func TestCreateSelfRelayApproved_AReusedHalfGoneInsideTheTransactionIsStale(t *t
 	}
 }
 
+// The same race through the route (#4279): the half passes the begin's own check and is gone inside the transaction. It is the 409 that
+// check answers, so the mod begins again without the half; nothing is written and the token is still good.
+// Mutation gate: drop beginPerson's ErrReuseStale case → 500 (red).
+func TestBeginPerson_AReusedHalfGoneInsideTheTransactionIsReuseInvalid(t *testing.T) {
+	f := newFixture(t)
+	half := f.freshHalfWithFile("sid-1")
+	ops, rows := countRelayOps(t, f), f.rowCount(string(team.KindSelfRelay))
+	reached := false
+	f.m.store.afterApprovedInsert = func(tx *sql.Tx) error {
+		reached = true
+		_, err := tx.Exec(`DELETE FROM relay_fresh_half WHERE session_id = 'sid-1'`)
+		return err
+	}
+	req := reuseBeginReq("sid-1", half.ID)
+	req.Manual, req.PersonToken = true, f.mintPerson("sid-1", team.PersonCmdRelay).Token
+	code, body := f.do(http.MethodPost, "/api/relay/begin", req)
+	var ae team.APIError
+	if err := json.Unmarshal(body, &ae); err != nil || !reached || code != http.StatusConflict || ae.Error != team.ErrReuseInvalid {
+		t.Fatalf("begin: %d %s (reached the transaction: %v), want 409 reuse_invalid", code, body, reached)
+	}
+	if o, r := countRelayOps(t, f), f.rowCount(string(team.KindSelfRelay)); o != ops || r != rows {
+		t.Fatalf("ops %d → %d, self_relay rows %d → %d, want nothing written", ops, o, rows, r)
+	}
+	if !f.m.validPerson("sid-1", team.PersonCmdRelay, req.PersonToken) {
+		t.Fatal("the refused begin spent the token")
+	}
+}
+
 // A member whose kill starts inside the approve's transaction is not relayed, not even by its person.
 func TestCreateSelfRelayApproved_AMemberKilledInsideTheTransactionRollsBack(t *testing.T) {
 	for _, killed := range []bool{false, true} {
