@@ -9,9 +9,6 @@ const (
 
 	ErrCompactUnsupported = "compact_unsupported" // the member's mod does not know the compact job
 	ErrCompactFailed      = "compact_failed"      // the compact job was dropped, or the member's mod did not answer
-
-	CompactionReasonSelfRelay  = "self_relay"
-	CompactionReasonMemberAuto = "member_auto"
 )
 
 type CompactionOverride struct {
@@ -21,11 +18,11 @@ type CompactionOverride struct {
 }
 
 type CompactionEffective struct {
-	Managed   bool   `json:"managed"`
-	Reason    string `json:"reason,omitempty"`
-	Auto      bool   `json:"auto"`
-	Threshold int    `json:"threshold"`
-	Idle      bool   `json:"idle"`
+	// shortcut: 固定 true，mod 與 App 都還要求或讀取它；兩者都不讀、而且那一版的 mod 已經是最舊的活行程之後才能拿掉
+	Managed   bool `json:"managed"`
+	Auto      bool `json:"auto"`
+	Threshold int  `json:"threshold"`
+	Idle      bool `json:"idle"`
 }
 
 type CompactionView struct {

@@ -44,8 +44,8 @@ func retiredHostConfig(t *testing.T, f *fixture) string {
 }
 
 // Phase 10 D3: a stored relay row that no longer decodes stops neither a person's /relay, nor hello, nor the compaction settings
-// of a lead or an ordinary session: the team module does not read the self switches. Only member_auto still reads the row.
-// Mutation gate: read RelaySwitches() in handleRelayBegin, handleRelayHello or for a non-member's compaction view -> red.
+// of anyone: the team module does not read the relay switches for them.
+// Mutation gate: read RelaySwitches() in handleRelayBegin, handleRelayHello or for a compaction view -> red.
 func TestRetiredHostConfig_ABrokenRelayRowStopsNothing(t *testing.T) {
 	broken := func(t *testing.T, member bool) *fixture {
 		f := newFixture(t)
@@ -83,17 +83,17 @@ func TestRetiredHostConfig_ABrokenRelayRowStopsNothing(t *testing.T) {
 			t.Errorf("the App's compaction GET of %s: %d %s, want 200 managed", sid, code, raw)
 		}
 	}
-	modHasCompaction := func(t *testing.T, f *fixture, sid string, want bool) {
+	modHasCompaction := func(t *testing.T, f *fixture, sid string) {
 		t.Helper()
-		if got, err := (modReader{m: f.m}).ModTeamRead(sid); err != nil || (got.Compaction != nil) != want {
-			t.Errorf("mod read of %s = %+v (%v), want compaction present = %v", sid, got, err, want)
+		if got, err := (modReader{m: f.m}).ModTeamRead(sid); err != nil || got.Compaction == nil {
+			t.Errorf("mod read of %s = %+v (%v), want compaction present", sid, got, err)
 		}
 	}
 	t.Run("an ordinary session", func(t *testing.T) {
 		f := broken(t, false)
 		helloOff(t, f, "sid-1", "none")
 		managed(t, f, "sid-1")
-		modHasCompaction(t, f, "sid-1", true)
+		modHasCompaction(t, f, "sid-1")
 		refused(t, f, beginReq("sid-1"), team.ErrSelfRelayOff)
 		f.approvedByPerson(f.personOpened("sid-1"))
 	})
@@ -102,9 +102,9 @@ func TestRetiredHostConfig_ABrokenRelayRowStopsNothing(t *testing.T) {
 		helloOff(t, f, "sid-1", "member")
 		helloOff(t, f, "sid-2", "lead")
 		managed(t, f, "sid-2")
-		modHasCompaction(t, f, "sid-2", true)
-		managed(t, f, "sid-1")                 // as before: the App reads member_auto as off
-		modHasCompaction(t, f, "sid-1", false) // as before: the mod keeps its last value
+		modHasCompaction(t, f, "sid-2")
+		managed(t, f, "sid-1")
+		modHasCompaction(t, f, "sid-1")
 		refused(t, f, beginReq("sid-1"), team.ErrMemberRelayIsLeads)
 		refused(t, f, manualReq("sid-1"), team.ErrSelfRelayOff)
 		refused(t, f, beginReq("sid-2"), team.ErrSelfRelayOff)

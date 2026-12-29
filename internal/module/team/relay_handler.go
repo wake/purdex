@@ -49,34 +49,6 @@ func (m *Module) relayRole(sessionID string) (string, error) {
 	return roleNone, nil
 }
 
-// memberAutoLogEvery is how often the same unreadable-switch error is logged again.
-const memberAutoLogEvery = 10 * time.Minute
-
-// memberAutoOn says whether the automatic relay help for members is on for this host (relay.member_auto, spec
-// 2026-10-24 member-relay-switch). It reads the switch on every call. A switch that cannot be read counts as off (fail
-// closed): nothing is intercepted or told, compaction simply runs. No reader at all is on.
-func (m *Module) memberAutoOn() bool {
-	if m.switches == nil {
-		return true
-	}
-	sw, err := m.switches.RelaySwitches()
-	if err == nil {
-		return sw.MemberAuto
-	}
-	msg := err.Error()
-	now := time.Now()
-	m.memberAutoLog.mu.Lock()
-	quiet := msg == m.memberAutoLog.msg && now.Sub(m.memberAutoLog.at) < memberAutoLogEvery
-	if !quiet {
-		m.memberAutoLog.msg, m.memberAutoLog.at = msg, now
-	}
-	m.memberAutoLog.mu.Unlock()
-	if !quiet {
-		m.logf("[team] member_auto unreadable, treated as off: %v", err)
-	}
-	return false
-}
-
 // handleRelayHello is POST /api/relay/hello (spec §8.3): the mod says this
 // session can relay and learns its role. self_relay is always off: only a
 // person's /relay begins one.
