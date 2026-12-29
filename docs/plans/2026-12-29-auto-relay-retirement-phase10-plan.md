@@ -177,3 +177,12 @@ git grep -nE "'relay', *'(ask|self)'|relay (ask|self)|--deny" origin/main -- cmd
 | mod 的過期註解 | `cmd/pdx/plugin/purdex/hooks/register.js:59` |
 
 前幾期留給第 11 期的另見：第 7 期 plan 的 D5、D7、D9，第 8、9 期 plan 的 D4、D5。
+
+## 7 進度
+
+每張 PR 合併就更新一次。
+
+- 12-29：切張與 D 項 lead 已同意；三點裁定（D3、D7、D8）與兩項補充（10-1 孤兒檢查、10-2 拒絕順序）都已寫進本文（`35203d933`）。
+- 12-29：plan 已送 codex 審一輪，`task-my826ucy-y8911z`（`gpt-6.2-sol`，審 `35203d933`）。結果存到 `~/.local/share/purdex-lead/auto-relay-retirement/p10-files/plan-review.out`；那個檔是空的就用 `codex-companion.mjs result <job>` 重讀。
+- 下一步：結論與處置給 lead 看 → 開 plan 的文件 PR、報 head 等放行 → 才開 10-1。
+- 10-1、10-2、10-3：未開始。
