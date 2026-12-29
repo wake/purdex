@@ -107,7 +107,7 @@ func TestModInterrupt_OneFrame(t *testing.T) {
 func TestModRetract_ResendsWithoutOutcome(t *testing.T) {
 	r := outcomeRig(t)
 	r.modRunning()
-	r.modSeq(3, modevents.TypeTurnComplete, completeAborted)
+	r.modSeq(3, modevents.TypeTurnComplete, `{"turn_id":"t1","reason":"answer","aborted":true,"inferred":true}`)
 	r.round()
 	wantOutcomes(t, "aborted", r.drain(t), "idle:interrupted")
 
