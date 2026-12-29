@@ -20,6 +20,8 @@ vi.mock('../../lib/host-config-queue', async (importOriginal) => {
 
 const H = 'h1'
 const saveRelay = vi.fn()
+// Captured before any `seed` replaces them.
+const { load: realLoad, saveRelay: realSaveRelay } = useHostConfigStore.getState()
 const PROMPTS: RelayPrompts = {
   write: 'default write', fix: 'default fix', seed: 'default seed',
   defaults: { write: 'default write', fix: 'default fix', seed: 'default seed' },
@@ -60,7 +62,7 @@ afterEach(() => clearAllRelayPromptDrafts())
 
 describe('RelaySection', () => {
   it('draws the relay section with the three prompt editors and no switches (retired, spec §4.3)', async () => {
-    seed(entry({ self_solo: true, self_lead: false, member_auto: true }))
+    seed(entry({}))
     render(<RelaySection hostId={H} />)
     expect(screen.getByText('接力')).toBeTruthy()
     expect(await screen.findByTestId('relay-prompt-write')).toBeTruthy()
@@ -72,7 +74,7 @@ describe('RelaySection', () => {
   })
 
   it('a save failure is shown by the editor, which keeps the draft', async () => {
-    seed(entry({ self_solo: true, self_lead: true, member_auto: true }))
+    seed(entry({}))
     saveRelay.mockRejectedValueOnce(new Error('boom'))
     render(<RelaySection hostId={H} />)
     await screen.findByTestId('relay-prompt-write')
@@ -83,20 +85,57 @@ describe('RelaySection', () => {
   })
 
   it('an older daemon (no relay field) shows the unsupported note and no editors', () => {
-    seed(entry({ self_solo: true, self_lead: true, member_auto: true }, false))
+    seed(entry({}, false))
     render(<RelaySection hostId={H} />)
     expect(screen.getByTestId('relay-unsupported').textContent).toContain('太舊')
     expect(screen.queryByTestId('relay-prompts')).toBeNull()
   })
 
   it('offline: the notice shows, the editors cannot save, and nothing is read', async () => {
-    seed(entry({ self_solo: true, self_lead: true, member_auto: true }))
+    seed(entry({}))
     useHostStore.setState((s) => ({ runtime: { ...s.runtime, [H]: { status: 'disconnected' } } }))
     render(<RelaySection hostId={H} />)
     expect(screen.getByTestId('host-config-notice').dataset.notice).toBe('host_config.offline')
     await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
     expect(saveRelay).not.toHaveBeenCalled()
     expect(fetchRelayPrompts).not.toHaveBeenCalled()
+  })
+})
+
+// #3970, first case: a host with spawn_resource_check on. The real store and API, only `fetch` is faked, so what is
+// asserted is the body that leaves the App.
+describe('RelaySection on a host with spawn_resource_check on (#3970)', () => {
+  const bodies = { prompt_write: 'my write', prompt_seed: 'my seed' }
+  const on = { spawn_resource_check: true, ...bodies }
+  const three = { self_solo: false, self_lead: false, member_auto: false }
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it.each([
+    ['spawn check on, a daemon that still sends the three retired switches', three, on],
+    ['spawn check on, a daemon that no longer sends them', {}, on],
+    ['spawn check off, a daemon that still sends the three retired switches', three, bodies],
+  ])('%s: a third prompt is saved with the row kept and no retired switch', async (_name, retired, stored) => {
+    const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
+    const puts: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        const sent = JSON.parse(String(init.body)) as { items: object }
+        puts.push(sent)
+        return json({ items: { ...retired, ...sent.items }, revision: 8 })
+      }
+      return json({
+        projects: { items: [], revision: 0 }, commands: { items: [], revision: 0 }, resumeTemplates: { items: {}, revision: 0 },
+        relay: { items: { ...retired, ...stored }, revision: 7 },
+      })
+    }))
+    useHostConfigStore.setState({ byHost: {}, load: realLoad, saveRelay: realSaveRelay })
+    await act(async () => { await useHostConfigStore.getState().load(H) })
+    render(<RelaySection hostId={H} />)
+    await screen.findByTestId('relay-prompt-fix')
+    expect(screen.queryByTestId('host-config-problem')).toBeNull()
+    fireEvent.change(screen.getByTestId('relay-prompt-fix-box'), { target: { value: 'my fix' } })
+    fireEvent.click(screen.getByTestId('relay-prompt-fix-save'))
+    await waitFor(() => expect(puts).toEqual([{ items: { ...stored, prompt_fix: 'my fix' }, baseRevision: 7 }]))
   })
 })
 
@@ -107,7 +146,7 @@ describe('RelaySection prompts', () => {
   const click = (testId: string) => fireEvent.click(screen.getByTestId(testId))
 
   it('three editors when the route exists, each with the stored body, else the default', async () => {
-    seed(entry({ self_solo: true, self_lead: true, member_auto: true, prompt_fix: 'my fix' }))
+    seed(entry({ prompt_fix: 'my fix' }))
     render(<RelaySection hostId={H} />)
     expect(await screen.findByTestId('relay-prompt-write')).toBeTruthy()
     expect(box('write').value).toBe('default write')
@@ -119,7 +158,7 @@ describe('RelaySection prompts', () => {
 
   it('an older daemon (plain 404): one line, no editors', async () => {
     vi.mocked(fetchRelayPrompts).mockResolvedValue('unsupported')
-    seed(entry({ self_solo: true, self_lead: true, member_auto: true }))
+    seed(entry({}))
     render(<RelaySection hostId={H} />)
     const line = (await screen.findByTestId('relay-prompts-unsupported')).textContent
     expect(line).toContain('太舊')
@@ -129,19 +168,19 @@ describe('RelaySection prompts', () => {
 
   it('a load failure is said', async () => {
     vi.mocked(fetchRelayPrompts).mockRejectedValue(new Error('storage_error'))
-    seed(entry({ self_solo: true, self_lead: true, member_auto: true }))
+    seed(entry({}))
     render(<RelaySection hostId={H} />)
     expect((await screen.findByTestId('relay-prompts-error')).textContent).toContain('storage_error')
   })
 
-  it('a save PUTs the whole relay object, both switches and the other bodies included, through the relay queue', async () => {
-    seed(entry({ self_solo: false, self_lead: true, member_auto: true, prompt_fix: 'my fix', prompt_seed: 'my seed' }))
+  it('a save PUTs the whole relay object, the other bodies included, through the relay queue', async () => {
+    seed(entry({ prompt_fix: 'my fix', prompt_seed: 'my seed' }))
     render(<RelaySection hostId={H} />)
     await screen.findByTestId('relay-prompt-write')
     type('write', 'my write')
     click('relay-prompt-write-save')
     await waitFor(() => expect(saveRelay).toHaveBeenCalledWith(H,
-      { self_solo: false, self_lead: true, member_auto: true, prompt_fix: 'my fix', prompt_seed: 'my seed', prompt_write: 'my write' }))
+      { prompt_fix: 'my fix', prompt_seed: 'my seed', prompt_write: 'my write' }))
     expect(queueHostConfigSave).toHaveBeenCalledWith(`${H}:relay`, expect.any(Function))
     await waitFor(() => expect(readRelayPromptDraft(`${H}:write`)).toBeUndefined())
     expect(box('write').value).toBe('my write')
@@ -152,19 +191,19 @@ describe('RelaySection prompts', () => {
 
 
   it('還原預設 PUTs "" for that body only', async () => {
-    seed(entry({ self_solo: true, self_lead: false, member_auto: true, prompt_write: 'my write', prompt_seed: 'my seed' }))
+    seed(entry({ prompt_write: 'my write', prompt_seed: 'my seed' }))
     render(<RelaySection hostId={H} />)
     await screen.findByTestId('relay-prompt-seed')
     click('relay-prompt-seed-restore')
     await waitFor(() => expect(saveRelay).toHaveBeenCalledWith(H,
-      { self_solo: true, self_lead: false, member_auto: true, prompt_write: 'my write', prompt_seed: '' }))
+      { prompt_write: 'my write', prompt_seed: '' }))
     await waitFor(() => expect(box('seed').value).toBe('default seed'))
     expect((screen.getByTestId('relay-prompt-seed-restore') as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('a 409 keeps the draft and shows the conflict', async () => {
-    seed(entry({ self_solo: true, self_lead: true, member_auto: true }))
-    saveRelay.mockRejectedValueOnce(new HostConfigConflictError({ items: { self_solo: true, self_lead: true, member_auto: true }, revision: 5 }))
+    seed(entry({}))
+    saveRelay.mockRejectedValueOnce(new HostConfigConflictError({ items: {}, revision: 5 }))
     render(<RelaySection hostId={H} />)
     await screen.findByTestId('relay-prompt-fix')
     type('fix', 'my fix')
@@ -175,7 +214,7 @@ describe('RelaySection prompts', () => {
   })
 
   it("a daemon 400's detail is shown", async () => {
-    seed(entry({ self_solo: true, self_lead: true, member_auto: true }))
+    seed(entry({}))
     saveRelay.mockRejectedValueOnce(new HostConfigApiError(400, 'prompt_write: a relay prompt may hold no control character but newline and tab (found U+200E)'))
     render(<RelaySection hostId={H} />)
     await screen.findByTestId('relay-prompt-write')
@@ -208,7 +247,7 @@ describe('RelaySection prompts across hosts and endpoints', () => {
       hostOrder: [H, H2], runtime: { ...s.runtime, [H2]: { status: 'connected' } },
     }))
     useHostConfigStore.setState({
-      byHost: { [H]: entry({ self_solo: true, self_lead: true, member_auto: true }), [H2]: entry({ self_solo: true, self_lead: true, member_auto: true }) },
+      byHost: { [H]: entry({}), [H2]: entry({}) },
       load: vi.fn(async () => {}), saveRelay,
     })
   })

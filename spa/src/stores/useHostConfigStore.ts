@@ -60,7 +60,7 @@ export interface HostConfigEntry {
   error?: string
 }
 
-export const DEFAULT_RELAY_SWITCHES: RelaySwitches = Object.freeze({ self_solo: true, self_lead: true, member_auto: true }) as RelaySwitches
+export const DEFAULT_RELAY_SWITCHES: RelaySwitches = Object.freeze({})
 
 export const DEFAULT_COMPACTION: CompactionDefaults = Object.freeze({
   solo: Object.freeze({ auto: true, threshold: 70, idle: true }),
