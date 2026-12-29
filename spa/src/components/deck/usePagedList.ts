@@ -2,7 +2,7 @@
 // in `sidebar-memory` (the tab unmounts on a tab switch); only the request in flight lives here, and it is aborted with the component.
 // A batch is asked for on mount (nothing loaded), when the box is within NEAR_END of the bottom (scroll, or after a batch landed — which also
 // covers a content too short to scroll). 409 `cursor_stale` empties the list and starts over; 503 `busy` retries the same batch.
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { ConversationApiError } from '../../lib/conversations/api'
 import { readSidebar, setSidebarList, useSidebar, type SidebarTab } from '../../lib/conversations/sidebar-memory'
 
@@ -29,7 +29,7 @@ export function usePagedList<T>({ paneKey, binding, tab, listKey, box, fetchPage
   const stored = useSidebar(paneKey, binding).lists[tab] as PagedList<T> | undefined
   const list = stored?.key === listKey ? stored : undefined
   const fetchRef = useRef(fetchPage)
-  fetchRef.current = fetchPage
+  useLayoutEffect(() => { fetchRef.current = fetchPage })
   const inflight = useRef<AbortController | null>(null)
 
   // Declared first: on a new key the old request is gone before the next effect asks.

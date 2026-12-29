@@ -6,7 +6,6 @@ import { TabContent } from '../TabContent'
 import { DeckPane } from './DeckPane'
 import { registerModule, clearModuleRegistry, type PaneRendererProps } from '../../lib/module-registry'
 import { emptyDoc } from '../../lib/conversations/model'
-import { forgetSidebar } from '../../lib/conversations/sidebar-memory'
 import type { ConversationItem, Turn } from '../../lib/conversations/types'
 import { useConversationStore, type ConversationEntry } from '../../stores/useConversationStore'
 import { useI18nStore } from '../../stores/useI18nStore'
@@ -25,9 +24,7 @@ const turn: Turn = { id: 't0', index: 9, started_at: 1, outcome: 'done', items: 
 const entry: ConversationEntry = { doc: { ...emptyDoc(), turns: [turn] }, status: 'live', reason: '', paging: false, subagents: {} }
 const row = (id: string, turn_index: number, text: string) => ({ id, turn_index, item_index: 0, at: 1, source: 'user', text })
 
-let paneId = ''
 function DeckRenderer({ pane, isActive, isFocusTarget = false }: PaneRendererProps) {
-  paneId = pane.id
   return <DeckPane paneId={pane.id} conversation={{ state: 'ready', hostId: H, sessionId: SID, entry } as never} isActive={isActive} isFocusTarget={isFocusTarget} />
 }
 const Other = () => <div data-testid="other-tab" />
@@ -53,7 +50,7 @@ beforeEach(() => {
   vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) { return isList(this) ? 200 : 0 })
   HTMLElement.prototype.scrollTo = function () {} as never
 })
-afterEach(() => { cleanup(); forgetSidebar(paneId); useNexHostStore.setState({ byHost: {} }); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); useNexHostStore.setState({ byHost: {} }); vi.restoreAllMocks() })
 
 const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve() })
 const sidebar = () => screen.getByTestId('session-sidebar-scroll')

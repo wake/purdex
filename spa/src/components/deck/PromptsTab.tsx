@@ -32,6 +32,8 @@ function newerThan(rows: PromptEntry[], turns: readonly Turn[]): PromptEntry[] {
   return out.reverse()
 }
 
+const timeOf = (at: number): string => formatHandoffTime(at, Date.now())
+
 export function PromptsTab({ paneKey, binding, hostId, sessionId, narrow }: SidebarContentProps) {
   const t = useI18nStore((s) => s.t)
   // The sidebar's content area is what scrolls.
@@ -68,14 +70,13 @@ export function PromptsTab({ paneKey, binding, hostId, sessionId, narrow }: Side
     else if (result === 'item_not_found' || result === 'item_not_shown') setGone(p.id)
   }
 
-  const now = Date.now()
   return (
     <div ref={attach}>
       <ul>
         {list?.items.map((p) => (
           <li key={p.id} data-testid="prompt-row">
             <button type="button" onClick={() => void open(p)} className="block w-full cursor-pointer px-3 py-2 text-left hover:bg-surface-hover">
-              <span className="block text-xs text-text-muted">{formatHandoffTime(p.at, now)}</span>
+              <span className="block text-xs text-text-muted">{timeOf(p.at)}</span>
               <span className="line-clamp-2 break-words text-sm text-text-primary">{userText({ source: p.source, text: p.text } as UserItem)}</span>
             </button>
             {gone === p.id && <p className="px-3 pb-2 text-xs text-text-muted">{t('panel.gone')}</p>}
