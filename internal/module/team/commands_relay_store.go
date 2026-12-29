@@ -33,7 +33,8 @@ const relayCommandSchema = `
 const relayRemoteUnreachable = "remote_unreachable"
 
 // applyRelayIn is `relay`: one transaction (the caller holds createMu). Refusals in the spec's order — AllowTeam, the member row
-// (active, of that team, of that lead host), the mod, the one-open-op floor — then the op (requested) and the command remembered. The age refusal already ran in ApplyTeamCommand.
+// (active, of that team, of that lead host), the mod, the one-open-op floor — then the op (requested) and
+// the command remembered. The age refusal already ran in ApplyTeamCommand.
 func applyRelayIn(tx *sql.Tx, p CommandPlan) (CommandResult, error) {
 	c := p.cmd
 	if !p.Consent {

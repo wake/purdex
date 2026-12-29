@@ -15,7 +15,7 @@ func retiredResidue(t *testing.T) *fixture {
 	f := newFixture(t)
 	f.memberTeam("5")
 
-	// a second member: the member_relay card is for a second one
+	// a second member: the member_relay card is for this one
 	m2 := newMember("op-m2", uid(1), "sid-m2", "_mem002", f.clock.Load())
 	m2.ProcStart, m2.PaneID = memStart, "%2"
 	if err := f.m.store.InsertMember(m2); err != nil {
