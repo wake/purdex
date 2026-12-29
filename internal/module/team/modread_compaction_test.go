@@ -1,13 +1,21 @@
 package teammod
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
+	"os"
 	"reflect"
 	"testing"
+	"time"
 
+	"github.com/wake/purdex/internal/config"
+	"github.com/wake/purdex/internal/core"
+	"github.com/wake/purdex/internal/modevents"
 	"github.com/wake/purdex/internal/module/hostconfig"
+	modeventsmod "github.com/wake/purdex/internal/module/modevents"
 	"github.com/wake/purdex/internal/team"
 )
 
@@ -83,15 +91,41 @@ func TestModReader_MemberCompactionIsManagedOnTheWire(t *testing.T) {
 	}
 	check("App GET", view.Effective)
 
-	got, err := modReader{m: f.m}.ModTeamRead(sid)
-	if err != nil || got.Compaction == nil {
-		t.Fatalf("mod read: %+v err %v", got, err)
-	}
-	raw, err := json.Marshal(got.Compaction)
+	// The mod's answer goes through the modevents module, which copies it into its own struct: read it off the real socket.
+	dir, err := os.MkdirTemp("/tmp", "pdxt-") // t.TempDir is too long for a unix socket path
 	if err != nil {
 		t.Fatal(err)
 	}
-	check("mod read", raw)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	c := core.New(core.CoreDeps{Config: &config.Config{DataDir: dir}})
+	svc, _ := f.core.Registry.Get(team.ModReadKey)
+	c.Registry.Register(team.ModReadKey, svc)
+	me := modeventsmod.New()
+	if err := me.Init(c); err != nil {
+		t.Fatal(err)
+	}
+	if err := me.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = me.Stop(context.Background()) })
+	path, _ := modevents.ResolveSocketPath(dir)
+	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "unix", path)
+	}}
+	defer tr.CloseIdleConnections()
+	res, err := (&http.Client{Transport: tr, Timeout: 5 * time.Second}).Get("http://pdx" + modevents.TeamPath + "?session_id=" + sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var got struct {
+		Role       string
+		Compaction json.RawMessage
+	}
+	if err := json.NewDecoder(res.Body).Decode(&got); res.StatusCode != http.StatusOK || err != nil || got.Role != team.SeatMember {
+		t.Fatalf("mod socket: %d %+v (%v)", res.StatusCode, got, err)
+	}
+	check("mod socket", got.Compaction)
 }
 
 func TestModReader_RoleChangedBetweenTheTwoReadsMeansNoCompaction(t *testing.T) {

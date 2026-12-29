@@ -250,7 +250,7 @@ echo "兩台都要 ≥ 1.0.0-alpha.$MIN，而且 App 啟動時間晚於裝上去
 | 新 App（11-3）配新 daemon（11-4） | 兩邊都沒有三個 key，讀寫都正常 |
 | 現在的 App（822）配現在的 daemon，主機打開了 `spawn_resource_check` | **壞的**，既有缺陷（D4）：整列判成讀不到，存 prompt 會洗掉其他設定。12-29 mlab 沒有打開 |
 | 現在的 App（822）配新 daemon（11-4） | `spawn_resource_check` 關著時正常，開著時同上一列。缺的 key 讀成「開」，但畫面上沒有這三個開關。存 prompt 時會送 `self_solo: true`、`self_lead: true`，daemon 驗完型別就丟掉 |
-| 新 App 配 809 以前的 daemon | 三個 key 缺席在那裡代表「開」，存 prompt 會把自動接力打開。兩台主機都在 822，沒有這種 daemon |
+| 新 App 或新 CLI 配 807 以前的 daemon（808 起三個開關固定為關） | 三個 key 缺席在那裡代表「開」，存 prompt 會把自動接力打開（#4323，Backlog）。11-2 之後，那裡的 member 若開著 `member_auto`，壓縮設定會照數值顯示，看不出「不介入」。兩台主機都在 822，沒有這種 daemon |
 | 現在的 mod 配新 daemon（11-2） | `managed` 固定是 `true`，形狀不變 |
 | 舊 mod（810 以後）配新 CLI（11-5） | 不會送 `--return-unanswered`，也不會送 `resumed` |
 | 809 以前的 mod 配新 CLI（11-5） | 手動 `/relay` 會失敗，op 卡 15 分鐘。由 11-5 的舊行程檢查擋住 |
