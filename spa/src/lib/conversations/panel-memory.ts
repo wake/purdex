@@ -138,9 +138,9 @@ export function usePanel(paneId: string, binding: string): PanelState | undefine
  * is when its conversation changes. The pane runs it, under every view: the terminal view draws the panel without the button.
  */
 export function useCloseStaleFilesPanel(paneKey: string, binding: string, hostId: string, sessionCode: string): void {
-  const content = usePanel(paneKey, binding)?.content
-  const stale = content?.kind === 'files' && (content.hostId !== hostId || content.sessionCode !== sessionCode)
+  // Reads the raw state, not `usePanel`'s: React runs this before the re-render the child's rebind asks for, so the old tree never mounts. On a remount that rests on SessionSplit drawing the panel only once measured (`open && measured`).
   useEffect(() => {
-    if (stale) closePanel(paneKey)
-  }, [stale, paneKey])
+    const content = readPanel(paneKey)?.content
+    if (content?.kind === 'files' && (content.hostId !== hostId || content.sessionCode !== sessionCode)) closePanel(paneKey)
+  }, [paneKey, binding, hostId, sessionCode])
 }
