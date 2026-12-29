@@ -39,7 +39,7 @@ func (m *Module) seedBaselineLocked(session string, p *SessionProjection, n agen
 	switch {
 	case !ok:
 		m.lastEmittedLights[session] = d
-	case prev != d:
+	case prev != d && prev.resendBy == 0: // a mark keeps its first limit
 		prev.resendBy = m.modClock().Add(resendFor).UnixNano()
 		m.lastEmittedLights[session] = prev
 	}
@@ -64,7 +64,7 @@ func (m *Module) syncWholeSnapshot(items []snapshotItem, sent bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for session, d := range m.lastEmittedLights {
-		if !listed[session] {
+		if !listed[session] && d.resendBy == 0 {
 			d.resendBy = until
 			m.lastEmittedLights[session] = d
 		}
@@ -97,7 +97,9 @@ func (m *Module) resendOwedLights(now time.Time) {
 	}
 	for _, session := range slices.Sorted(maps.Keys(owed)) {
 		if snap == nil || len(snap.sessionPaneCandidates(session)) > 0 {
-			m.emitSessionState(session, "mod", map[string]any{"mod_event": modEventSnapshot}) // one that fails stays owed; the others still go
+			if m.emitSessionState(session, "mod", map[string]any{"mod_event": modEventSnapshot}) {
+				delete(owed, session) // unreadable: stays marked and is not judged below; the others still go
+			}
 		}
 	}
 

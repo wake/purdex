@@ -11,6 +11,7 @@ import (
 	"time"
 
 	agentpkg "github.com/wake/purdex/internal/agent"
+	"github.com/wake/purdex/internal/core"
 	"github.com/wake/purdex/internal/modevents"
 	"github.com/wake/purdex/internal/module/session"
 	"github.com/wake/purdex/internal/tmux"
@@ -202,20 +203,29 @@ func TestSnapshotResend_UnreadableSessionDoesNotStopTheOthers(t *testing.T) {
 	}
 	first.round()
 	wantOneEmit(t, "the readable session", second.drain(t), "code-work", "running", "mod")
+	first.advance(resendFor + time.Second) // past the limit, but an unreadable session is not judged
+	first.round()
 	if _, ok := lastEmittedDigest(first.m, "other"); !ok {
 		t.Fatal("the unreadable session is no longer owed its light")
 	}
 }
 
 // What cannot be sent (here a session with no code, as one that is gone) is
-// given up after resendFor, with one log line that names nothing.
+// given up after resendFor, with one log line that names nothing. Later
+// snapshots do not move the limit.
 func TestSnapshotResend_GivesUpAfterALimit(t *testing.T) {
 	first, second := staleSnapshotRig(t)
+	first.advance(time.Minute)
+	first.subscribe(t)
 	first.m.sessions = &fakeSessionProvider{sessions: []session.SessionInfo{}}
+	v2 := first.m.core.Events.AddTestSubscriberWith(core.FeatureAgentV2)
+	t.Cleanup(func() { first.m.core.Events.RemoveTestSubscriber(v2) })
+	first.m.sendSnapshot(v2)
+	second.drain(t)
 	var logged bytes.Buffer
 	log.SetOutput(&logged)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-	first.advance(resendFor)
+	first.advance(resendFor - time.Minute)
 	first.round()
 	if d, ok := lastEmittedDigest(first.m, "work"); !ok || d.resendBy == 0 {
 		t.Fatalf("baseline = %+v (%v), want it still owed at the limit", d, ok)
