@@ -168,14 +168,14 @@ type RelayBeginRequest struct {
 	// one when it is empty (PR #1726 attacker A-1).
 	RequestID string `json:"request_id,omitempty"`
 	// Manual says the begin is a person's /relay (member relay MR-1, U-M1): a member's refusals are lifted for it. It
-	// grants nothing by itself: the request still opens a card a person must approve.
+	// grants nothing by itself: without a PersonToken the daemon answers 409 self_relay_off.
 	Manual bool `json:"manual,omitempty"`
 	// ReuseOp (RT-3a1 T31) names a fresh half's op whose handoff file this begin reuses instead of writing a new one. Valid: the session's own
 	// cancelled / half op, still the session's fresh half, its file there and not empty. Else 409 reuse_invalid and nothing is written.
 	ReuseOp string `json:"reuse_op,omitempty"`
 	// PersonToken (with Manual) says the begin is the person's own /relay: the one-use token the daemon minted for the mod
 	// (POST /api/relay/person). Valid, it makes the relay direct: no card, no quota, whatever the switches. Invalid → 409
-	// person_token_invalid and nothing is written. Without it a manual begin is a card, as before (an older mod).
+	// person_token_invalid and nothing is written. Without it a manual begin is 409 self_relay_off.
 	PersonToken string `json:"person_token,omitempty"`
 }
 

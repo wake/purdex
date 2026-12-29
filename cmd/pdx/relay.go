@@ -284,7 +284,7 @@ func runRelayBegin(ctx context.Context, args []string, stdout, stderr io.Writer,
 	var req team.RelayBeginRequest
 	used := fs.Float64("used", -1, "")
 	fs.BoolVar(&req.Self, "self", false, "")
-	fs.BoolVar(&req.Manual, "manual", false, "") // a person's /relay (MR-1): the mod sends it, the daemon still asks a person to approve
+	fs.BoolVar(&req.Manual, "manual", false, "") // a person's /relay (MR-1): the mod sends it, with --person
 	fs.StringVar(&req.SessionID, "session", "", "")
 	fs.IntVar(&req.Window, "window", -1, "")         // -1: not given (the grammar requires it)
 	fs.StringVar(&req.PersonToken, "person", "", "") // the token of the person's own /relay (RT-1a), minted by `pdx relay person`

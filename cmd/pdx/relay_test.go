@@ -95,7 +95,7 @@ func (f *fakeRelayDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ap.ID = id
 		_ = json.NewEncoder(w).Encode(ap)
 	case r.URL.Path == "/api/relay/compacted":
-		_ = json.NewEncoder(w).Encode(team.RelayCompactedResponse{Noticed: strings.Contains(b.String(), `"auto"`) || strings.Contains(b.String(), `"idle"`)})
+		_ = json.NewEncoder(w).Encode(team.RelayCompactedResponse{})
 	case strings.HasSuffix(r.URL.Path, "/report"):
 		if f.reportStatus == 0 {
 			f.reportStatus = http.StatusOK
@@ -106,6 +106,8 @@ func (f *fakeRelayDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(team.RelayOp{ID: strings.TrimPrefix(r.URL.Path, "/api/relay/ops/"), State: team.RelayClaimed})
 	case r.URL.Path == "/api/relay/prompts":
 		_ = json.NewEncoder(w).Encode(team.NewRelayPrompts(team.RelayPromptBodies{Write: "寫 {{path}}\n<&>"}))
+	case r.URL.Path == "/api/relay/person", r.URL.Path == "/api/relay/fresh":
+		_, _ = w.Write([]byte("{}"))
 	default:
 		http.NotFound(w, r)
 	}
@@ -506,7 +508,7 @@ func TestRelayCmd_WaitBoundReadsTheFinalState(t *testing.T) {
 func TestRelayCmd_Compacted(t *testing.T) {
 	d := &fakeRelayDaemon{}
 	code, stdout, stderr := driveRelay(t, context.Background(), d, "compacted", "--session", "sid-1", "--trigger", "auto")
-	if code != ExitOK || strings.TrimSpace(stdout) != `{"noticed":true}` {
+	if code != ExitOK || strings.TrimSpace(stdout) != `{"noticed":false}` {
 		t.Fatalf("auto: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 	code, stdout, _ = driveRelay(t, context.Background(), d, "compacted", "--session", "sid-1", "--trigger", "manual")
@@ -566,7 +568,7 @@ func TestRelayCmd_ReportResumedReachesTheWire(t *testing.T) {
 func TestRelayCmd_CompactedIdleReachesTheWire(t *testing.T) {
 	d := &fakeRelayDaemon{}
 	code, stdout, stderr := driveRelay(t, context.Background(), d, "compacted", "--session", "sid-1", "--trigger", "idle")
-	if code != ExitOK || strings.TrimSpace(stdout) != `{"noticed":true}` {
+	if code != ExitOK || strings.TrimSpace(stdout) != `{"noticed":false}` {
 		t.Fatalf("idle: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 	paths, bodies := d.snapshot()
@@ -608,33 +610,42 @@ func TestRelayCmd_WaitReturnUnansweredIsTakenAndIgnored(t *testing.T) {
 }
 
 // What the mod of 1.0.0-alpha.805 (431709a10) runs for a person's /relay and for a lead's relay of a member, word for word: none of it may
-// be a usage error, or that relay is stuck until the stall rule ends it. Mutation gate: drop any flag below → exit 2 (red).
+// be a usage error, or that relay is stuck until the stall rule ends it. lock / unlock send nothing (the flag is a local file).
+// Mutation gate: drop any flag below → exit 2 (red); send a call to another route → its path is missing (red).
 func TestRelayCmd_AnOlderModsManualRelayArgvIsAccepted(t *testing.T) {
-	for _, line := range []string{
-		"hello --session s --version 9 --agent cc",
-		"person --session s --command relay",
-		"begin --self --session s --used 72.4 --window 200000 --manual --person tok",
-		"begin --self --session s --used 72.4 --window 200000 --manual --person tok --reuse op-9",
-		"wait req-1 --return-unanswered",
-		"seen op-1 --session s",
-		"claim op-1 --session s",
-		"prompts",
-		"lock op-1 --session s",
-		"unlock op-1 --session s",
-		"report op-1 writing",
-		"report op-1 written",
-		"report op-1 cleared --new-session s2",
-		"report op-1 done",
-		"report op-1 failed --error handoff_incomplete",
-		"fresh --session s --op op-9 --stale",
-		"compacted --session s --trigger auto",
-		"compacted --session s --trigger manual",
-		"compacted --session s --trigger idle",
+	for _, c := range []struct{ line, req string }{
+		{"hello --session s --version 9 --agent cc", "POST /api/relay/hello"},
+		{"person --session s --command relay", "POST /api/relay/person"},
+		{"begin --self --session s --used 72.4 --window 200000 --manual --person tok", "POST /api/relay/begin"},
+		{"begin --self --session s --used 72.4 --window 200000 --manual --person tok --reuse op-9", "POST /api/relay/begin"},
+		{"wait req-1 --return-unanswered", "GET /api/relay/wait/req-1?"},
+		{"seen op-1 --session s", "POST /api/relay/ops/op-1/seen"},
+		{"claim op-1 --session s", "POST /api/relay/ops/op-1/claim"},
+		{"prompts", "GET /api/relay/prompts"},
+		{"lock op-1 --session s", ""},
+		{"unlock op-1 --session s", ""},
+		{"report op-1 writing", "POST /api/relay/ops/op-1/report"},
+		{"report op-1 written", "POST /api/relay/ops/op-1/report"},
+		{"report op-1 cleared --new-session s2", "POST /api/relay/ops/op-1/report"},
+		{"report op-1 done", "POST /api/relay/ops/op-1/report"},
+		{"report op-1 failed --error handoff_incomplete", "POST /api/relay/ops/op-1/report"},
+		{"report op-1 cancelled --error abandoned", "POST /api/relay/ops/op-1/report"},
+		{"fresh --session s --op op-9 --stale", "POST /api/relay/fresh"},
+		{"compacted --session s --trigger auto", "POST /api/relay/compacted"},
+		{"compacted --session s --trigger manual", "POST /api/relay/compacted"},
+		{"compacted --session s --trigger idle", "POST /api/relay/compacted"},
 	} {
+		if c.req == "" {
+			if code, out := driveRelayLock(t, t.TempDir(), strings.Fields(c.line)...); code != ExitOK {
+				t.Errorf("pdx relay %s: code=%d %q", c.line, code, out)
+			}
+			continue
+		}
 		d := &fakeRelayDaemon{final: team.Approval{Kind: team.KindSelfRelay, State: team.StateApproved}}
-		code, _, stderr := driveRelay(t, context.Background(), d, strings.Fields(line)...)
-		if code == ExitUsage {
-			t.Errorf("pdx relay %s: a usage error: %q", line, stderr)
+		code, _, stderr := driveRelay(t, context.Background(), d, strings.Fields(c.line)...)
+		paths, _ := d.snapshot()
+		if code != ExitOK || len(paths) == 0 || !strings.HasPrefix(paths[len(paths)-1], c.req) {
+			t.Errorf("pdx relay %s: code=%d paths=%v stderr=%q, want exit 0 after %s", c.line, code, paths, stderr, c.req)
 		}
 	}
 }
