@@ -197,7 +197,8 @@ func (e *Entry) Refresh(ctx context.Context, src Source) (RefreshResult, error) 
 			return res, err // the entry is as it was
 		}
 		defer closeSegments(earlier)
-		if joined = err == nil; !joined {
+		joined, e.searchAt = err == nil, time.Time{}
+		if !joined {
 			e.searchAt = time.Now().Add(searchRetry)
 		}
 	}

@@ -221,8 +221,10 @@ func TestJoinedEntry_WaitsForTheFirstTimestamp(t *testing.T) {
 
 // A gap in what is appended later: the earlier files are read again too, not lost.
 func TestJoinedEntry_AGapAfterTheJoinLosesNothing(t *testing.T) {
-	s := &split{earlier: []*memFile{newMem(turns(0, 2)...)}, cur: newMem(turns(2, 3)...), id: "cur"}
+	s := &split{earlier: []*memFile{newMem(turns(0, 2)...)}, cur: newMem(turns(2, 3)...), id: "before", err: ErrLookupBound}
 	e := NewEntry(sidA)
+	refresh(t, e, s.source())
+	s.id, s.err = "cur", nil // a search at its bound, then another file and a search that is not: no wait is left over
 	refresh(t, e, s.source())
 	s.cur.Append(turns(3, 4)...)
 	e.feedHook = func(int64, []byte) ([]ccnorm.Change, error) { return nil, ccnorm.ErrGap }
