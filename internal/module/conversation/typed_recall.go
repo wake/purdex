@@ -255,12 +255,13 @@ func (m *Module) queuedNow(ctx context.Context, sid string) ([]ccnorm.Queued, in
 	if m.cache == nil || m.resolver == nil {
 		return nil, 0, false
 	}
-	entry, release, err := m.cache.Acquire(ctx, sid)
+	p := m.claude()
+	entry, release, err := p.cache.Acquire(ctx, sid)
 	if err != nil {
 		return nil, 0, false
 	}
 	defer release()
-	if err := entry.Exclusive(ctx, func() error { return m.refresh(ctx, entry, sid) }); err != nil && !errors.Is(err, convfeed.ErrNotFound) {
+	if err := entry.Exclusive(ctx, func() error { return m.refresh(ctx, p, entry, sid) }); err != nil && !errors.Is(err, convfeed.ErrNotFound) {
 		return nil, 0, false
 	}
 	h := entry.Header()

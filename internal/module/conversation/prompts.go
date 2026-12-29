@@ -27,7 +27,8 @@ type promptJSON struct {
 // newest first, in batches. Every validation happens before the cache is touched. Message text never goes into a log or an
 // error.
 func (m *Module) handlePrompts(w http.ResponseWriter, r *http.Request) {
-	if r.PathValue("provider") != "claude" {
+	p, ok := m.provider(r.PathValue("provider"))
+	if !ok {
 		writeError(w, http.StatusNotFound, "provider_unsupported")
 		return
 	}
@@ -51,7 +52,7 @@ func (m *Module) handlePrompts(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	entry, release, err := m.cache.Acquire(r.Context(), sid)
+	entry, release, err := p.cache.Acquire(r.Context(), sid)
 	if err != nil {
 		if errors.Is(err, convfeed.ErrBusy) {
 			writeError(w, http.StatusServiceUnavailable, "busy")
@@ -59,7 +60,7 @@ func (m *Module) handlePrompts(w http.ResponseWriter, r *http.Request) {
 		return // a cancelled request has nobody to answer
 	}
 	defer release()
-	if err := entry.Exclusive(r.Context(), func() error { return m.refresh(r.Context(), entry, sid) }); err != nil {
+	if err := entry.Exclusive(r.Context(), func() error { return m.refresh(r.Context(), p, entry, sid) }); err != nil {
 		m.writeRefreshError(w, r, err)
 		return
 	}
