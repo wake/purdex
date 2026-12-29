@@ -192,10 +192,6 @@ type Approval struct {
 	Hook       *HookDecision   `json:"hook,omitempty"`       // hook kinds: the answer (approved / denied = remote, answered_local / terminal_override = terminal)
 
 	CloseReason string `json:"close_reason,omitempty"` // cancelled by a re-check: the code (adopt: ErrAdopt*; an idle half that was written: "half")
-
-	// UnansweredAt (unix ms) is when a FINAL self-relay card (used ≥ 90 %) passed its deadline unanswered (RT-2a1). The
-	// pause that used to wait on it is gone (phase 6): only rows written before that carry it. 0 for every other row.
-	UnansweredAt int64 `json:"unanswered_at,omitempty"`
 }
 
 // CreateApprovalRequest is POST /api/team/approvals.
