@@ -3,6 +3,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { ChatView, type ChatViewProps } from './ChatView'
+import { findKey } from '../../lib/conversations/find-memory'
+import { requestJump } from '../../lib/conversations/jump-memory'
 import { TabContent } from '../TabContent'
 import { registerModule, clearModuleRegistry, type PaneRendererProps } from '../../lib/module-registry'
 import { useUISettingsStore } from '../../stores/useUISettingsStore'
@@ -556,8 +558,8 @@ describe('jump to latest button', () => {
 
   // returnToLive as a promise the test settles itself.
   const detachedSetup = () => {
-    let resolve!: () => void
-    const promise = new Promise<void>((r) => { resolve = r })
+    let resolve!: (ok: boolean) => void
+    const promise = new Promise<boolean>((r) => { resolve = r })
     const onReturnToLive = vi.fn(() => promise)
     const view = mount({ detached: true, onReturnToLive, generation: 0 })
     const g = geometry(screen.getByTestId('chat-scroll'))
@@ -567,6 +569,20 @@ describe('jump to latest button', () => {
     const show = (over: Partial<ChatViewProps>) => view.rerender(<ChatView {...props({ onReturnToLive, ...over })} />)
     return { resolve, onReturnToLive, g, show }
   }
+
+  it('a jump request made before the call is over takes the place of the press: no scroll to the end', async () => {
+    const { resolve, g, show } = detachedSetup()
+    act(() => { requestJump(findKey(PANE, 'session-1'), { unitId: 'u:none', turnIndex: 0 }) })
+    act(() => show({ detached: false, generation: 1 }))
+    await act(async () => { resolve(true) })
+    expect(g.scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('a call that answers false does not scroll, even when the live window lands in the same commit', async () => {
+    const { resolve, g, show } = detachedSetup()
+    await act(async () => { show({ detached: false, generation: 1 }); resolve(false) })
+    expect(g.scrollTo).not.toHaveBeenCalled()
+  })
 
   it('a press while detached asks for live and does not scroll before the call is over', () => {
     const { onReturnToLive, g } = detachedSetup()
@@ -585,14 +601,14 @@ describe('jump to latest button', () => {
   it('when the call ends with the live window in, it goes to the end once', async () => {
     const { resolve, g, show } = detachedSetup()
     act(() => show({ detached: false, generation: 1 }))
-    await act(async () => { resolve() })
+    await act(async () => { resolve(true) })
     expect(g.scrollTo.mock.calls.filter(([o]) => (o as ScrollToOptions).top === 2000)).toHaveLength(1)
     expect(screen.queryByTestId('chat-to-bottom')).toBeNull()
   })
 
   it('when the call ends and the document is still detached (it failed), the intent is void: a live window later does not take the reader to the end', async () => {
     const { resolve, g, show } = detachedSetup()
-    await act(async () => { resolve() })
+    await act(async () => { resolve(false) })
     expect(g.scrollTo).not.toHaveBeenCalled()
     act(() => show({ detached: false, generation: 3 }))
     expect(g.scrollTo).not.toHaveBeenCalled()

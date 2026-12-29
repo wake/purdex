@@ -308,7 +308,7 @@
 
 - **先寫測試**：新檔 `spa/src/components/deck/DeckView.jump.test.tsx`（約 140 行），用真的 `DeckView`、假的 doc（30 輪，前 10 輪會是 light，因為 `EAGER_TURNS = 20`），並 mock `scrollTo`、`getBoundingClientRect`。
   1. 對一則畫面上有的 user 項目 `requestJump`：那個 `[data-search-unit]` 被捲到中間（斷言 `scrollTop` 的算法），然後呼叫 `release`。下一個 commit 再 append 一輪，`scrollTop` 不變；
-  2. **同一個 commit** 裡同時有新的一輪進來，讀者原本在最底部：最後停在跳轉目標，不是最底部（跳轉的 effect 排在 follow 之後）；
+  2. **同一個 commit** 裡同時有新的一輪進來，讀者原本在最底部：最後停在跳轉目標，不是最底部（跳轉捲完會 `release()`，follow 不會再拉到底）；
   3. 目標是 light 輪裡的 agent 文字：先 `fold.expand(unit.reveal)`，等它畫出來才捲；
   4. 目標的 `[data-search-unit]` 找不到（例如 chat 的 peer 行）：改捲到 `[data-turn-index]`；
   5. 一直找不到：rAF 重試 20 幀後放棄，清掉 jump；不會一直重試；
@@ -316,7 +316,7 @@
 - 新檔 `spa/src/components/deck/ChatView.jump.test.tsx`（約 50 行）：chat 的 user 泡泡與 peer 行，各跑一次上面的第 1 條與第 4 條。
 - **實作**：
   - 新檔 `spa/src/components/deck/useJumpTarget.ts`（約 70 行）：`useJumpTarget({ key, box, units: () => SearchUnit[], fold, release, generation })`。
-    - 用 `useLayoutEffect`，呼叫位置放在 follow effect **之後**；
+    - 用 `useLayoutEffect`（一定早於 follow 的 passive effect，靠 `release()` 保住位置），呼叫位置放在補舊頁的 hook（`useOlderTurns`）**之後**；
     - 找 unit，有沒展開的 `reveal` 就 expand 並 return；
     - 找 element，捲到中間（算法照 `search-highlight.ts` 的 `scrollRangeIntoView`），然後 `release()`、`clearJump`；
     - 找不到 element 就 rAF 重試。

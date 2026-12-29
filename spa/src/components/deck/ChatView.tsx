@@ -16,6 +16,8 @@ import { AgentBubble, UserBubble } from './ChatBubbles'
 import { ConversationHostContext } from './conversation-host'
 import { PeerLine } from './ChatPeerLine'
 import { ChatHeader } from './ChatHeader'
+import { useJumpTarget } from './useJumpTarget'
+import { lastJumpSeq } from '../../lib/conversations/jump-memory'
 import { FindBar } from './FindBar'
 import { focusSessionInput } from './focus-input'
 import { closeFind, findKey, useFindState } from '../../lib/conversations/find-memory'
@@ -64,7 +66,7 @@ export interface ChatViewProps {
   /** The turns are a window the conversation was jumped to, not its live end: the jump-to-latest button shows even at the bottom. */
   detached?: boolean
   /** Fetch the live window again (the caller owns the store); the button asks for it while detached. */
-  onReturnToLive?: () => Promise<void>
+  onReturnToLive?: () => Promise<boolean>
   /** The input below the stream (SessionInput), supplied by the caller. */
   input?: ReactNode
   /** False for a pane that is not in front (REQUIRED: Esc closes only the focused pane's panel). */
@@ -129,24 +131,29 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
   const headerQueued = shownHeaderQueue(queued, status)
   const queuedSig = queuedSignature(headerQueued)
   useEffect(() => { follow() }, [follow, entries, liveOn, pending, queuedSig])
-  // The intent to reach the end lives only until the returnToLive call it was made for is over: a window that lands earlier, or a failed call, leaves nothing armed.
-  const armed = useRef(false)
+  // The intent to reach the end: armed only when its own returnToLive call says it landed on the live window, and void once a jump was
+  // requested after the press (#4273). `armed` holds the jump seq of the press.
+  const armed = useRef<number | null>(null)
   const [landed, setLanded] = useState(0)
   const { toBottom: scrollToBottom } = scroll
   useEffect(() => {
-    if (!armed.current) return
-    armed.current = false
-    if (!detached) scrollToBottom()
-  }, [landed, detached, scrollToBottom])
+    const at = armed.current
+    if (at === null) return
+    armed.current = null
+    if (lastJumpSeq(findMemory) === at) scrollToBottom()
+  }, [landed, findMemory, scrollToBottom])
   const toBottom = useCallback(() => {
     if (!detached) { scrollToBottom(); return }
-    void onReturnToLive?.().then(() => { armed.current = true; setLanded((n) => n + 1) })
-  }, [detached, onReturnToLive, scrollToBottom])
+    const at = lastJumpSeq(findMemory)
+    void onReturnToLive?.().then((ok) => { if (ok) { armed.current = at; setLanded((n) => n + 1) } })
+  }, [detached, onReturnToLive, findMemory, scrollToBottom])
   const [boxEl, setBoxEl] = useState<HTMLDivElement | null>(null)
   const setBox = useCallback((node: HTMLDivElement | null) => { setBoxEl(node); attach(node) }, [attach])
   // Older pages as the reader goes up (the deck's rule, useOlderTurns); the place is kept when one lands above.
   const load = useCallback(() => onLoadOlder?.(), [onLoadOlder])
   const older = useOlderTurns({ box: boxEl, hasMore: !!hasMoreBefore && !!onLoadOlder, paging: !!paging, firstTurn: turns[0]?.index ?? null, generation: generation ?? 0, placed: scroll.placed, load, shiftBy })
+  // After the older-turns hook: its place-keeping must not undo a jump made in the commit that brought the page.
+  useJumpTarget({ key: findMemory, box: boxEl, units: () => chatUnits(turns), fold, release: scroll.release, generation: generation ?? 0 })
   const onScroll = (e: UIEvent<HTMLDivElement>) => { onBoxScroll(e); older.onScroll() }
   // The search index exists only while the bar is open (#2665).
   const findUnits = useMemo<SearchUnit[]>(() => (find.open ? chatUnits(turns) : NO_UNITS), [find.open, turns])
