@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"slices"
+
 	agentpkg "github.com/wake/purdex/internal/agent"
 )
 
@@ -17,32 +19,43 @@ const modEventSnapshot = "snapshot"
 // it. Without a seed the first mod worker round after a daemon restart would
 // send the light the subscriber was just told.
 //
-// A snapshot that differs from the baseline leaves the two connections on
+// A snapshot that differs from the baseline leaves the connections on
 // different lights, and going back to the baseline would look like nothing to
-// send (#4369). So the baseline is marked to equal no light until the next
-// frame replaces it, and the session's sid is marked dirty: a mod that comes
-// back with a heartbeat marks nothing itself. The caller holds emit.mu (the
-// snapshot's critical section) and m.mu; this takes modMu.
+// send (#4369): the baseline is marked, and resendOwedLights sends the light
+// of the moment. The caller holds emit.mu (the snapshot's critical section)
+// and m.mu; this takes neither.
 func (m *Module) seedBaselineLocked(session string, p *SessionProjection, n agentpkg.NormalizedEvent) {
 	if session == "" || p == nil || p.TopFrame == nil || n.Status == string(agentpkg.StatusClear) {
 		return
 	}
 	d := lightsDigestOf(p, n)
 	prev, ok := m.lastEmittedLights[session]
-	if !ok {
+	switch {
+	case !ok:
 		m.lastEmittedLights[session] = d
-		return
+	case prev != d:
+		prev.resend = true
+		m.lastEmittedLights[session] = prev
 	}
-	if prev == d {
-		return
-	}
-	prev.resend = true
-	m.lastEmittedLights[session] = prev
-	if sid := projectionSessionID(p); sid != "" {
-		m.modMu.Lock()
-		if _, ok := m.modDirty[sid]; !ok {
-			m.markDirtyLocked(sid, modEventSnapshot)
+}
+
+// resendOwedLights sends the current light of every session whose baseline is
+// marked. It does not go through the dirty sids: a mod that comes back with a
+// heartbeat marks none, and a frame may have no sid. The mark goes with the
+// baseline the next frame replaces, so what could not be sent stays owed.
+func (m *Module) resendOwedLights() {
+	m.mu.Lock()
+	var owed []string
+	for session, d := range m.lastEmittedLights {
+		if d.resend {
+			owed = append(owed, session)
 		}
-		m.modMu.Unlock()
+	}
+	m.mu.Unlock()
+	slices.Sort(owed)
+	for _, session := range owed {
+		if m.emitSessionState(session, "mod", map[string]any{"mod_event": modEventSnapshot}) {
+			return // the projections cannot be read now: every other one would wait for the same timeout
+		}
 	}
 }
