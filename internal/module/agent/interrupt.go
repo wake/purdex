@@ -59,7 +59,7 @@ func (m *Module) idleInterruptedFrame(req EventRequest, ts int64) (interruptOutc
 		}
 		if ok {
 			if frame.ParentFrameID == "" {
-				m.setHookTurnEnd(frame.FrameID, hookTurnEnd{ts: ts, outcome: agentpkg.OutcomeInterrupted})
+				m.setHookTurnEnd(frame.FrameID, hookTurnEnd{seq: req.identitySeq, outcome: agentpkg.OutcomeInterrupted})
 			}
 			return interruptWritten, nil
 		}

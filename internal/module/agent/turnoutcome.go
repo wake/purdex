@@ -1,15 +1,19 @@
 package agent
 
 import (
+	"time"
+
 	agentpkg "github.com/wake/purdex/internal/agent"
 )
 
 // What the hooks say about how each root frame's last turn ended, kept by
 // frame id under modMu (as hookbackground.go). An empty outcome still holds
-// its stamp, so a hook delivered late cannot overwrite a newer one.
+// its stamp, so a hook that verified slower cannot overwrite a newer one: seq is
+// taken as the event arrives (EventRequest.identitySeq), before verification.
 
 type hookTurnEnd struct {
-	ts      int64
+	seq     int64
+	at      time.Time // when the hook arrived, on the clock the mod's events are compared with
 	outcome string
 	failure *agentpkg.TurnFailure
 }
@@ -19,13 +23,14 @@ const failureMessageMaxRunes = 200
 // noteHookTurn is noteHookBackground plus the conclusion of a hook that was
 // just applied to the sender's frame. A PostToolUseFailure interrupt is noted
 // by idleInterruptedFrame instead (that path returns before this one).
-func (m *Module) noteHookTurn(req EventRequest, lifecycle agentpkg.LifecycleEventKind, result agentpkg.DeriveResult, ts int64) {
+func (m *Module) noteHookTurn(req EventRequest, lifecycle agentpkg.LifecycleEventKind, result agentpkg.DeriveResult, ts int64, recv time.Time) {
 	m.noteHookBackground(req, lifecycle, ts)
 	if m.frames == nil || !result.Valid || result.Status == "" || isSubagentStopFailure(lifecycle, result) {
 		return
 	}
-	// An idle_prompt follows an Esc by a minute and must not wipe it.
-	if req.PurdexName == "PdxNotification" || req.PurdexName == "Notification" {
+	// An idle_prompt follows an Esc by a minute and must not wipe it; one that
+	// waits on the person is a turn under way.
+	if result.Status == agentpkg.StatusIdle && (req.PurdexName == "PdxNotification" || req.PurdexName == "Notification") {
 		return
 	}
 	// OpenCode reports a second idle after an abort, and each hook is its own
@@ -39,7 +44,7 @@ func (m *Module) noteHookTurn(req EventRequest, lifecycle agentpkg.LifecycleEven
 	if result.Status == agentpkg.StatusClear {
 		return
 	}
-	end := hookTurnEnd{ts: ts}
+	end := hookTurnEnd{seq: req.identitySeq, at: recv}
 	switch {
 	case req.PurdexName == "PdxInterrupt",
 		req.AgentType == "opencode" && req.PurdexName == "PdxStopFailure" && result.Status == agentpkg.StatusIdle:
@@ -66,7 +71,7 @@ func (m *Module) setHookTurnEnd(frameID string, e hookTurnEnd) {
 	}
 	m.modMu.Lock()
 	defer m.modMu.Unlock()
-	if cur, ok := m.hookTurnEnds[frameID]; ok && e.ts <= cur.ts {
+	if cur, ok := m.hookTurnEnds[frameID]; ok && e.seq <= cur.seq {
 		return
 	}
 	if m.hookTurnEnds == nil {
@@ -76,12 +81,13 @@ func (m *Module) setHookTurnEnd(frameID string, e hookTurnEnd) {
 }
 
 // turnOutcome is the conclusion a pane showing status may carry. A failure's
-// reason only the hooks have, so it is theirs whether or not a mod is live.
+// reason only the hooks have, so it is theirs whether or not a mod is live,
+// unless the mod has seen a turn begin since that hook.
 // An interrupt is the live mod's to say (mod non-nil); under a hook edge the
 // mod's may be the previous turn's, so nothing is claimed.
 func turnOutcome(status agentpkg.Status, mod *modLight, edged bool, hook hookTurnEnd) (string, *agentpkg.TurnFailure) {
 	switch {
-	case status == agentpkg.StatusError && hook.outcome == agentpkg.OutcomeFailed:
+	case status == agentpkg.StatusError && hook.outcome == agentpkg.OutcomeFailed && (mod == nil || !hook.at.Before(mod.turnStartedAt)):
 		return hook.outcome, hook.failure
 	case status != agentpkg.StatusIdle || edged:
 		return "", nil

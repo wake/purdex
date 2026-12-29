@@ -311,6 +311,7 @@ type modLight struct {
 	background    lights.Background
 	dots          []lights.Dot
 	interrupted   bool      // the last main turn was interrupted
+	turnStartedAt time.Time // when the last main turn began
 	statusEventAt time.Time // when the event that last moved the stream's light happened, for the hook edge
 }
 
@@ -356,7 +357,7 @@ func (m *Module) applyModOverlay(projections []SessionProjection) {
 			// frame, which the hook SessionEnd or the sweep removes; the
 			// overlay never invents a clear.
 			if st != nil && st.SID == top.SessionID && st.Live(now) {
-				l = &modLight{status: st.Status(), background: st.Background, dots: st.DotList(), interrupted: st.Interrupted(), statusEventAt: st.StatusEventAt}
+				l = &modLight{status: st.Status(), background: st.Background, dots: st.DotList(), interrupted: st.Interrupted(), turnStartedAt: st.TurnStartedAt, statusEventAt: st.StatusEventAt}
 			}
 			bySID[top.SessionID] = l
 		}

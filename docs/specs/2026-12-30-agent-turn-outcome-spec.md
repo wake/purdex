@@ -68,7 +68,7 @@ Claude Code 2.1.358、haiku、隔離環境，2026-12-30。
 ### 3.3 存放與清除
 
 - mod 來源：放在 `lights.StreamState` 的新欄位。主回合的 `turn.complete` 設定；`turn.start`、換對話、心跳回報有回合在跑時清除。不直接用 `AbortedAt`：漏掉一則 `turn.start` 時它會留著，下一輪正常結束會被誤標。
-- hook 來源：依 frame id 放記憶體，做法照 `hookbackground.go`，用時間戳擋掉遲到的事件。running、waiting、`Stop`、`SessionStart` 清除（OpenCode 的 `Stop` 例外，見 §3.5），frame 刪除時一起刪；`idle_prompt` 通知不清。
+- hook 來源：依 frame id 放記憶體，做法照 `hookbackground.go`，用事件進 handler 時取的序號擋掉驗證較慢的舊事件（送達 daemon 時就已顛倒的擋不住）。失敗原因如果比 mod 看到的最近一次 `turn.start` 還早，就不附。running、waiting、`Stop`、`SessionStart` 清除（OpenCode 的 `Stop` 例外，見 §3.5），frame 刪除時一起刪；`idle_prompt` 通知不清。
 - 沒有 tmux 的 session 沒有 frame 可掛，不帶新欄位，維持現狀。
 - 代價：daemon 重啟後回到「不知道」。不加 DB 欄位，因為重啟後少一個方塊可以接受，不值得做遷移。
 

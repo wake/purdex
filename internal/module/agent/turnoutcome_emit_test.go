@@ -27,6 +27,7 @@ func TestTurnOutcome(t *testing.T) {
 	}{
 		{"error, hook failed", agentpkg.StatusError, nil, false, failed, fail},
 		{"error, hook failed, live mod", agentpkg.StatusError, modDone, false, failed, fail},
+		{"error, hook failed before the turn the mod is on", agentpkg.StatusError, &modLight{turnStartedAt: time.Unix(1, 0)}, false, failed, none},
 		{"error, hook silent", agentpkg.StatusError, modStopped, false, hookTurnEnd{}, none},
 		{"error, hook interrupted", agentpkg.StatusError, nil, false, stopped, none},
 		{"idle, mod interrupted", agentpkg.StatusIdle, modStopped, false, hookTurnEnd{}, intr},
@@ -129,6 +130,24 @@ func TestFailure_ReasonWithALiveMod(t *testing.T) {
 	if f := got[0].Ev.Failure; f == nil || *f != (agentpkg.TurnFailure{Kind: "rate_limit", Message: "429"}) {
 		t.Fatalf("failure = %+v", f)
 	}
+}
+
+// The next turn fails too, its hooks lost: the reason on record is not its.
+func TestFailure_AnEarlierTurnsReasonIsNotReused(t *testing.T) {
+	r := outcomeRig(t)
+	r.modRunning()
+	r.modSeq(3, modevents.TypeTurnComplete, completeError)
+	r.ccHook(t, "PdxStopFailure", map[string]any{"error": "rate_limit", "error_details": "429"})
+	r.round()
+	r.drain(t)
+
+	r.advance(10 * time.Second)
+	r.modSeq(4, modevents.TypeTurnStart, `{"turn_id":"t2"}`)
+	r.round()
+	wantOutcomes(t, "the next turn", r.drain(t), "running:")
+	r.modSeq(5, modevents.TypeTurnComplete, `{"turn_id":"t2","reason":"error"}`)
+	r.round()
+	wantOutcomes(t, "its failure", r.drain(t), "error:")
 }
 
 // The Stop edge says idle without a conclusion until the mod has spoken or

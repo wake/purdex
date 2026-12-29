@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	agentpkg "github.com/wake/purdex/internal/agent"
 	agentcodex "github.com/wake/purdex/internal/agent/codex"
@@ -100,6 +101,11 @@ func TestHookTurn_WhatDoesNotClearIt(t *testing.T) {
 		sendTurn(t, m, "codex", "PdxNotification", idlePrompt)
 		wantTurnOutcome(t, m, agentpkg.OutcomeInterrupted)
 	})
+	t.Run("but a permission prompt does", func(t *testing.T) {
+		m := interruptedRig(t)
+		sendTurn(t, m, "codex", "PdxNotification", map[string]any{"notification_type": "permission_prompt"})
+		wantTurnOutcome(t, m, "")
+	})
 	t.Run("an event without a status", func(t *testing.T) {
 		m := interruptedRig(t)
 		sendTurn(t, m, "codex", "PdxSubagentStart", map[string]any{"agent_id": "a1"})
@@ -143,13 +149,13 @@ func TestHookTurn_MessageIsCutAt200Runes(t *testing.T) {
 func noteTurn(m *Module, agentType, purdexName string, status agentpkg.Status, ts int64) {
 	req := EventRequest{
 		TmuxSession: "work", TmuxPaneID: "%5", SenderPID: 200, SenderStartTime: hookBgStart,
-		AgentType: agentType, PurdexName: purdexName, RawEvent: json.RawMessage(`{}`),
+		AgentType: agentType, PurdexName: purdexName, RawEvent: json.RawMessage(`{}`), identitySeq: ts,
 	}
 	lifecycle := agentpkg.LifecycleNone
 	if purdexName == "PdxStopFailure" {
 		lifecycle = agentpkg.LifecycleStopFailure
 	}
-	m.noteHookTurn(req, lifecycle, agentpkg.DeriveResult{Valid: true, Status: status}, ts)
+	m.noteHookTurn(req, lifecycle, agentpkg.DeriveResult{Valid: true, Status: status}, ts, time.Time{})
 }
 
 func TestHookTurn_Order(t *testing.T) {
@@ -202,9 +208,46 @@ func TestHookTurn_AChildFramesEscIsNotNoted(t *testing.T) {
 	if _, err := m.frames.Upsert(child); err != nil {
 		t.Fatal(err)
 	}
-	req := EventRequest{TmuxPaneID: "%5", SenderPID: 200, SenderStartTime: hookBgStart, AgentType: "cc"}
+	req := EventRequest{TmuxPaneID: "%5", SenderPID: 200, SenderStartTime: hookBgStart, AgentType: "cc", identitySeq: 10}
 	if out, err := m.idleInterruptedFrame(req, 10); err != nil || out != interruptWritten {
 		t.Fatalf("idleInterruptedFrame = %v, %v; want it written", out, err)
 	}
 	wantTurnOutcome(t, m, "")
+}
+
+// An interrupt that arrived first but verified slower than the next prompt
+// must not read as newer than it.
+func TestHookTurn_SlowVerificationDoesNotOvertakeTheNextPrompt(t *testing.T) {
+	for _, tc := range []struct {
+		agentType, name string
+		raw             map[string]any
+	}{
+		{"codex", "PdxInterrupt", map[string]any{"slow": true}},
+		{"cc", "PdxPostToolUseFailure", map[string]any{"slow": true, "is_interrupt": true}},
+	} {
+		t.Run(tc.agentType, func(t *testing.T) {
+			m := turnRig(t)
+			seedIdentityFrame(t, m, "%5", tc.agentType, 200, hookBgStart, 1, "ses", "/w")
+			inVerify, prompted := make(chan struct{}), make(chan struct{})
+			orig := verifyEventFn
+			verifyEventFn = func(_ *Module, req EventRequest) verifyDecision {
+				if strings.Contains(string(req.RawEvent), "slow") {
+					close(inVerify)
+					<-prompted
+				}
+				return verifyDecision{Accepted: true}
+			}
+			t.Cleanup(func() { verifyEventFn = orig })
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				sendTurn(t, m, tc.agentType, tc.name, tc.raw)
+			}()
+			<-inVerify
+			sendTurn(t, m, tc.agentType, "PdxUserPromptSubmit", map[string]any{})
+			close(prompted)
+			<-done
+			wantTurnOutcome(t, m, "")
+		})
+	}
 }

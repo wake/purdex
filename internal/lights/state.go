@@ -64,6 +64,8 @@ type StreamState struct {
 	// interrupt (`$.turn.abort` writes no interruption marker into the transcript, so this is the only record of it).
 	// Zero when none since the session (re)started.
 	AbortedAt time.Time
+	// TurnStartedAt is when the last main turn whose turn.start was seen began: an older hook is not about it.
+	TurnStartedAt time.Time
 	// interrupted: the last main turn was aborted and no newer one has begun. inferredTurn is that turn's id when the mod
 	// only inferred the abort: the one kind a retraction naming it takes back.
 	interrupted  bool
@@ -142,6 +144,9 @@ func (s *StreamState) Apply(ev modevents.Event, now time.Time) (changed bool) {
 	// A retraction only takes a conclusion back. It ends no turn, so it never reaches apply, whatever turn runs by now.
 	retracted := ev.Type == modevents.TypeTurnComplete && d.Retracted
 	touched := !retracted && s.apply(ev)
+	if ev.Type == modevents.TypeTurnStart && touched {
+		s.TurnStartedAt, _ = eventTime(ev.At, now)
+	}
 	if mainDone && !older {
 		switch {
 		case retracted:
