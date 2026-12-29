@@ -148,6 +148,7 @@ file-lines: internal/module/team/module.go 有 878 行，上限 870（多 8 行�
    - 只會調低或刪行，不會調高，也不會替既有的 baseline 新增行。baseline 檔不存在時（新規則）才整份產生。
    - 任何一支規則是紅的，就全部不寫，並印出紅在哪裡。
    - 重複執行，結果不變。
+   - 收緊只由 lead 在 bump 的工作樹跑一次，不支援兩個程序同時對同一個工作樹收緊。
    - 用 `local` task，不用 `--adhoc`：實測 `local` task 寫的檔留在呼叫端的工作樹（`j_01MB145ZCSKS3R44DF44NJGSA8`，13 秒）；`--adhoc` 要等重名額，等了兩分鐘還沒開始。
 3. **main 上的 baseline 比實況寬鬆，不算紅。** 忘了收緊不會擋任何人，代價是兩次出版之間，剛變小的檔可以長回原來的上限；不會比鎖住時更差。
 4. **兩張綠的 PR 不會合成紅的 main。** 現在放行就要求落後 main 0，而且合併後的 tree 等於 head 的 tree。後合併的那張併入 main 之後重跑就會看到紅，由它處理。
@@ -174,7 +175,8 @@ JS 是另外加的：掛在 mod 的兩個檔也超過 800 行，沒有理由不�
 
 - 鍵是套件目錄，值是 `_test.go` 裡 `time.Sleep(...)` 的呼叫數，用 `go/parser` 數。
 - 以套件為單位，是為了讓拆測試檔、在同套件內搬測試不受影響。
-- 已知漏網：把 `time` 改名匯入、用 `time.After` 等待。
+- 只算標準庫的 `time`，改名匯入也算。已知漏網：用 `time.After` 等待、點匯入（`import . "time"`）。
+- 已知誤算：檔案有匯入 `time`，同時有同名的區域變數，又呼叫它的 `Sleep`。現在沒有這種寫法；遇到就改變數名。
 
 ### 5.3 `spa-bare-fetch`：SPA 直接呼叫 `fetch`（1b）
 
@@ -203,6 +205,16 @@ JS 是另外加的：掛在 mod 的兩個檔也超過 800 行，沒有理由不�
 
   簽名與 JSON 形狀照現有最多數的寫法：`WriteJSON` 用 `json.NewEncoder(w).Encode(v)`，結尾有換行；`WriteError` 送 `{"error": code, "detail": detail}`，`detail` 是空字串時省略。要 `Cache-Control: no-store` 的，呼叫前自己設。
 - `jsonError` 不納入：全 repo 只有 `internal/module/fs` 一份，形狀是 `{"error": 訊息, "code": 代碼}`，共用版本涵蓋不到。
+
+新程式直接用這兩個函式。回應要多帶欄位時，自己定 struct，再呼叫 `WriteJSON`。
+既有的不搬；之後要搬時，下面這些**不能直接替換**：
+- `conversation.writeJSON` 收的是已經編碼好的 `[]byte`，直接換會變成 Base64 字串。
+- `team.writeErr` 多帶 `approval` 欄位。
+- `devices`、`notify` 的 `writeError` 在 `detail` 是空字串時仍會送出該欄位。
+- `devices`、`notify`、`hosttransfer` 會設 `no-store`，要搬到呼叫端。
+- `dialogue`、`internal/module/modevents`、`hostconfig` 編碼失敗時改送 500；`profiles`、`fleet`、`watch`、`team` 編碼失敗時會記 log。
+- `peers.writeJSONError` 本來不設 `Content-Type`，換了會多這個標頭。
+- 用 `json.Marshal` 的那幾份，結尾沒有換行（`hostconfig` 例外，它自己加了）。
 
 ### 5.6 `vague-names`：模糊命名（1d）
 

@@ -5,7 +5,7 @@ import (
 	"path"
 )
 
-var rules = []rule{fileLines}
+var rules = []rule{fileLines, goTestSleep, goResponseHelper}
 
 var fileLines = rule{
 	name:   "file-lines",

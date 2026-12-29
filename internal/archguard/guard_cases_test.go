@@ -210,7 +210,7 @@ func bigRepo(t *testing.T, lines int, baseline string) string {
 }
 
 func TestRunGuard(t *testing.T) {
-	run := func(root string, update bool) report { return runGuard(root, rules, update, true) }
+	run := func(root string, update bool) report { return runGuard(root, []rule{fileLines}, update, true) }
 
 	t.Run("missing baseline", func(t *testing.T) {
 		wantRed(t, run(fakeRepo(t, nil), false), "git checkout", "arch-guard-tighten")
@@ -301,9 +301,9 @@ func TestRunGuard(t *testing.T) {
 		root := bigRepo(t, 870, big+"\t870\n")
 		gitInit(t, root)
 		writeLines(t, root, big, 878)
-		wantRed(t, runGuard(root, rules, false, false), big, "878")
+		wantRed(t, runGuard(root, []rule{fileLines}, false, false), big, "878")
 		writeFile(t, root, flPath, big+"\t878\n")
-		wantGreen(t, runGuard(root, rules, false, false), "pdx test arch-guard")
+		wantGreen(t, runGuard(root, []rule{fileLines}, false, false), "pdx test arch-guard")
 	})
 	t.Run("misleading local ref", func(t *testing.T) {
 		root := bigRepo(t, 850, big+"\t900\n")
@@ -396,7 +396,7 @@ func TestRunGuardLookupError(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, ".git/objects", blob[:2], blob[2:])); err != nil {
 		t.Fatal(err)
 	}
-	wantRed(t, runGuard(root, rules, false, true), "merge-base")
+	wantRed(t, runGuard(root, []rule{fileLines}, false, true), "merge-base")
 }
 
 // The caller's git settings must not reach the writes of these tests: here, a hook that refuses every commit.
