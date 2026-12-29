@@ -74,11 +74,12 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
     const now = getTreeMemory(treeId)
     if (now?.loads.get(path) !== req) return // a newer listing of this level was started
     if (rootAbs && now.rootAbs && rootAbs !== now.rootAbs) {
+      // A folder's answer may be older than what the root was last seen to be: the root's own listing decides (its newest wins).
+      if (path) return list('')
       // The session's directory is another one: what is remembered (a draft too) is of the old root, and with the new root
       // written over it the next write would pass the daemon's check. The binding is the one known now, not this request's.
       forgetTreeMemory(treeId)
       updateTreeMemory(treeId, (m) => { m.binding = now.binding })
-      return list('')
     }
     updateTreeMemory(treeId, (m) => {
       m.children.set(path, level)
@@ -205,11 +206,12 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
       const msg = nameErrorText(e)
       return setDraft((x) => { if (x === d) x.error = msg })
     }
-    // a tree reset meanwhile (another session) is not this one's any more; a newer draft is left alone
-    if (getTreeMemory(treeId) !== mine) return
-    updateTreeMemory(treeId, (m) => { if (m.draft === d) { m.draft = null; m.selected = path } })
-    await load(d.parent)
-    // that listing may have started the tree over from another root: the file is in this one
+    const now = getTreeMemory(treeId)
+    if (now === mine) {
+      updateTreeMemory(treeId, (m) => { if (m.draft === d) { m.draft = null; m.selected = path } }) // a newer draft is left alone
+      await load(d.parent)
+    } else if (now?.binding !== mine.binding) return // the tree of another session is not this one's
+    // the tree may have started over from another root, before the answer or in that listing: the file is in this one
     if (d.kind === 'file') open({ name, path, size: 0 }, mine.rootAbs)
   }
 
@@ -255,7 +257,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
   const pending = pendingDelete && pendingDelete.of === mem ? pendingDelete : null
   // while the dialog is open its unsaved-files note follows the buffers
   useEditorStore((s) => (pending ? s.buffers : null))
-  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState<{ text: string; of: TreeMemory } | null>(null)
 
   // Unsaved buffers at or under the target (orphans without a tab included): the dialog names them, nothing here touches them.
   const dirtyUnder = (path: string): string[] => {
@@ -285,7 +287,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
       await treeDelete(hostId, sessionCode, { path: p.path, expectedRoot: mine.rootAbs })
     } catch (e) {
       if (rootChanged(e, mine)) return
-      return setDeleteError(fsErrorText(e, t))
+      return setDeleteError({ text: fsErrorText(e, t), of: mine })
     }
     // a tree reset meanwhile (another session) is not this one's any more
     if (getTreeMemory(treeId) !== mine) return
@@ -442,7 +444,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
           </div>
         </div>
       )}
-      {deleteError && <div role="alert" className="shrink-0 px-2 py-1 text-xs text-status-error">{deleteError}</div>}
+      {deleteError && deleteError.of === mem && <div role="alert" className="shrink-0 px-2 py-1 text-xs text-status-error">{deleteError.text}</div>}
       {pending && (
         <DeleteConfirmDialog
           testIdPrefix="file-tree-delete"

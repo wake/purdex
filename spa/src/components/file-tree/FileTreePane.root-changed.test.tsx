@@ -74,7 +74,7 @@ describe('a listing answers with another root', () => {
     expect(memory()).toMatchObject({ rootAbs: '/new', selected: null, draft: null, renaming: null, scrollTop: 0, binding: treeBinding('h1', 's1', 'i') })
     expect(memory().expanded.size).toBe(0)
     expect(box.scrollTop).toBe(0)
-    expect([listed('') - top, listed('src') - sub]).toEqual(level ? [1, 1] : [2, 0])
+    expect([listed('') - top, listed('src') - sub]).toEqual(level ? [1, 1] : [1, 0])
   })
 
   it('the same root keeps the draft and what is expanded', async () => {
@@ -85,6 +85,19 @@ describe('a listing answers with another root', () => {
     await changed('/old')
     expect(names()).toContain('src/a.ts')
     expect(screen.getByDisplayValue('half')).toBeTruthy()
+  })
+
+  it('a late listing of a folder does not take away a tree the root was seen to be right for since', async () => {
+    await openOldTree()
+    change((m) => { m.expanded.add('src') })
+    let late!: () => void
+    treeList.mockImplementationOnce(() => new Promise((r) => { late = () => r(answer('src', '/new')) }))
+    await changed('/old/src')
+    await changed('/old')
+    change((m) => { m.draft = { parent: '', kind: 'file', name: 'half' } })
+    await act(async () => { late() })
+    expect(memory()).toMatchObject({ rootAbs: '/old', draft: { name: 'half' } })
+    expect(names()).toContain('only-old')
   })
 
   it('another listing of the dropped tree that answers later changes nothing', async () => {
@@ -141,6 +154,42 @@ describe('a listing answers with another root', () => {
     expect(memory().rootAbs).toBe('/new')
     expect(openFile.mock.calls[0][0]).toMatchObject({ path: '/old/x.ts' })
     expect(openFile.mock.calls[0][2]).toMatchObject({ cwd: '/old' })
+  })
+})
+
+describe('the tree starts over while a write is on its way', () => {
+  it('a create that succeeded still opens the file it made, and leaves the new tree alone', async () => {
+    let made!: () => void
+    treeCreate.mockImplementation(() => new Promise((r) => { made = () => r('x.ts') }))
+    await openOldTree()
+    change((m) => { m.draft = { parent: '', kind: 'file', name: 'x.ts' } })
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })
+    root = '/new'
+    await changed('/old')
+    const calls = treeList.mock.calls.length
+    await act(async () => { made() })
+    expect(openFile).toHaveBeenCalledTimes(1)
+    expect(openFile.mock.calls[0][0]).toMatchObject({ path: '/old/x.ts' })
+    expect(memory().selected).toBeNull()
+    expect(treeList.mock.calls.length).toBe(calls)
+  })
+
+  it.each(['before', 'after'])('a delete that failed %s that: its error is not shown on the new tree', async (when) => {
+    let fail!: () => void
+    treeDelete.mockImplementation(() => new Promise((_, j) => { fail = () => j(new Error('boom')) }))
+    await openOldTree()
+    change((m) => { m.selected = 'b.txt' })
+    fireEvent.keyDown(screen.getByRole('tree'), { key: 'Backspace' })
+    fireEvent.click(screen.getByTestId('file-tree-delete-confirm'))
+    if (when === 'before') {
+      await act(async () => { fail() })
+      expect(screen.getByRole('alert').textContent).toBe('boom')
+    }
+    root = '/new'
+    await changed('/old')
+    if (when === 'after') await act(async () => { fail() })
+    expect(names()).toContain('only-new')
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })
 

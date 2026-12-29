@@ -28,18 +28,18 @@ Spec：`docs/specs/2026-12-21-editor-stop-bleeding-spec.md` §7.1.2。一張 PR�
 
 - `lib/fs-tree-api.ts`：三個寫入函式的 `req` 型別加必填 `expectedRoot: string`（既有的展開寫法會放進 body）。必填讓 tsc 抓漏帶的呼叫端。
 - `components/file-tree/FileTreePane.tsx`
-  - `load`：回來的 `root` 和 `m.rootAbs` 不同（`rootAbs` 非 null）→ `forgetTreeMemory`，用**回應時**舊記憶的 `binding` 建新記憶，再列根一次。沿用舊記憶的 `binding`，不用 closure 的：在途的請求可能是世代未知時發的。新記憶的 `rootAbs` 是 null，所以不會循環。被丟掉的樹其他在途請求由 `loads` 編號擋掉（既有）。
+  - `load`：回來的 `root` 和 `m.rootAbs` 不同（`rootAbs` 非 null）→ `forgetTreeMemory`，用**回應時**舊記憶的 `binding` 建新記憶；根層的回應直接用，子層的先重列根層、由它決定。沿用舊記憶的 `binding`，不用 closure 的：在途的請求可能是世代未知時發的。新記憶的 `rootAbs` 是 null，所以不會循環。被丟掉的樹其他在途請求由 `loads` 編號擋掉（既有）。
   - `submitDraft`、`submitRename`、`confirmDelete`：帶送出當下的 `rootAbs`；catch 先交給共用的 `rootChanged(e, mine)`：`fsCode === 'root_changed'` → 樹還是 `mine` 就 `forgetTreeMemory`，並在面板內容是 `files` 時 `closePanel`；一律跳 toast；回 true。
   - 「已經有這個名稱」的判斷從 `status === 409` 改成 `fsCode === 'exists'`。
   - `pendingDelete` 與 `menu` 記住打開時的 `TreeMemory` 物件，和現在的 `mem` 不是同一個就不畫（取代 `pendingDelete.binding`）。記憶的 `rootAbs` 設定後不再變，所以送出帶 `pendingDelete.mem.rootAbs` 就是開框當下的根；根換走再換回來時是新的物件，舊的框不會復活。
-  - `open` 多收 `rootAbs`；`submitDraft` 成功後用 `mine.rootAbs` 開檔（重列可能已經換了根）。
+  - `open` 多收 `rootAbs`；`submitDraft` 成功後用 `mine.rootAbs` 開檔（回應前或重列時可能已經換了根；換成別的 session 的不開）。`deleteError` 也記住所屬的 `TreeMemory`。
   - 還原捲動的 layout effect 依賴加上 `mem`：換樹時回到 0。
 - 語系 `file_tree.root_changed`（en、zh-TW）。
 
 測試：
 1. `fs-tree-api.test.ts`：三個寫入的 body 有 `expectedRoot`，URL 沒有。
 2. `FileTreePane.root-changed.test.tsx`（新檔，樹經真的 `SessionRightPanel` 掛載）：
-   - 重列得到不同的 `root`（根這層、子層各一）：舊的列、展開、選取、草稿、改名框都不在，畫出新根、捲動回到 0；多一次根的列目錄，沒有循環。
+   - 重列得到不同的 `root`（根這層、子層各一）：舊的列、展開、選取、草稿、改名框都不在，畫出新根、捲動回到 0；沒有循環。晚到的子層回應不丟掉根層已確認的樹。
    - 世代未知時發出的列目錄，等待期間補上 `i`，再回不同的根：新記憶是 `i`；換成 `j` 時丟掉。
    - 丟掉之後，舊樹另一個在途的列目錄回來，不改新樹。
    - 同一個 `root` 重列：草稿與展開都還在（對照）。
