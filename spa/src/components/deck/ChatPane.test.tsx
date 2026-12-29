@@ -68,13 +68,29 @@ describe('ChatPane', () => {
     expect(retry).toHaveBeenCalledTimes(1)
   })
 
-  it('resolving, no entry yet, and an entry still loading with nothing held all read as loading', () => {
-    const { rerender } = render(<ChatPane {...base} conversation={{ state: 'resolving' }} />)
+  it('resolving and no entry yet read as loading, with no input', () => {
+    const footer = () => <textarea data-testid="chat-input" />
+    const { rerender } = render(<ChatPane {...base} footer={footer} conversation={{ state: 'resolving' }} />)
     expect(screen.getByTestId('chat-loading')).toBeInTheDocument()
-    rerender(<ChatPane {...base} conversation={ready(undefined)} />)
+    expect(screen.queryByTestId('chat-input')).toBeNull()
+    rerender(<ChatPane {...base} footer={footer} conversation={ready(undefined)} />)
     expect(screen.getByTestId('chat-loading')).toBeInTheDocument()
-    rerender(<ChatPane {...base} conversation={ready(entry([], { status: 'loading' }))} />)
+    expect(screen.queryByTestId('chat-input')).toBeNull()
+  })
+
+  it('an entry still loading with nothing held keeps the header and the input, and says loading', () => {
+    render(<ChatPane {...base} footer={() => <textarea data-testid="chat-input" />} conversation={ready(entry([], { status: 'loading' }))} />)
+    expect(screen.getByTestId('chat-input')).toBeInTheDocument()
+    expect(screen.getByTestId('chat-header-title')).toHaveTextContent('my tab')
     expect(screen.getByTestId('chat-loading')).toBeInTheDocument()
+    expect(screen.queryByTestId('unreadable')).toBeNull()
+  })
+
+  it('loading over a conversation that was read and is empty says it is empty, not loading', () => {
+    render(<ChatPane {...base} footer={() => <textarea data-testid="chat-input" />} conversation={ready(entry([], { status: 'loading' }, { cursor: 'c1' }))} />)
+    expect(screen.getByTestId('chat-input')).toBeInTheDocument()
+    expect(screen.getByTestId('unreadable')).toHaveAttribute('data-reason', 'empty')
+    expect(screen.queryByTestId('chat-loading')).toBeNull()
   })
 
   it('reconnecting with the first page never read keeps the header and the input, and says loading', () => {
