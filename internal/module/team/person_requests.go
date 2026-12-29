@@ -68,7 +68,7 @@ func (m *Module) personApprove(w http.ResponseWriter, open team.Approval, c Clos
 		m.writeErr(w, http.StatusInternalServerError, errStorage, "team.db failed; see the daemon log", nil)
 		return
 	}
-	after, won, _, err := m.approve(open, c)
+	after, won, err := m.approve(open, c)
 	var refused *adoptRefusedError
 	switch {
 	case errors.Is(err, ErrLeadHasTeam):

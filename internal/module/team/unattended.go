@@ -15,40 +15,37 @@ import (
 // daemon's own run the same statements): the kind's store CAS through
 // closeWith, so the winner alone announces. A lead row's team is created
 // in the same transaction with c.Grant, nil → the payload's (leadGrantOf);
-// a self_relay row whose session became a member closes cancelled with its
-// op instead (memberCancelled, U13). c must be an approval; hook kinds
-// decide through decideHook and are refused here.
-func (m *Module) approve(a team.Approval, c Close) (after team.Approval, won, memberCancelled bool, err error) {
+// a member_relay or self_relay card is retired and closes cancelled with its
+// op instead. c must be an approval; hook kinds decide through decideHook
+// and are refused here.
+func (m *Module) approve(a team.Approval, c Close) (after team.Approval, won bool, err error) {
 	if c.State != team.StateApproved || team.IsHookKind(a.Kind) {
-		return team.Approval{}, false, false, fmt.Errorf("approve %s: a %s row is not approved here (close %s)", a.ID, a.Kind, c.State)
+		return team.Approval{}, false, fmt.Errorf("approve %s: a %s row is not approved here (close %s)", a.ID, a.Kind, c.State)
 	}
 	switch a.Kind {
 	case team.KindLead:
 		if c.Grant == nil {
 			g, err := leadGrantOf(a)
 			if err != nil {
-				return team.Approval{}, false, false, err
+				return team.Approval{}, false, err
 			}
 			c.Grant = &g
 		}
 		after, won, err = m.approveLead(a, c)
 	case team.KindAdopt:
 		after, won, err = m.approveAdopt(a, c)
-	case team.KindSelfRelay:
-		after, won, err = m.closeWith(a.ID, func() (row team.Approval, won bool, err error) {
-			row, won, memberCancelled, err = m.store.CloseSelfRelayApproved(a.ID, c, a.Origin.SessionID)
-			return row, won, err
+	case team.KindMemberRelay, team.KindSelfRelay:
+		// Both cards are retired: nothing can approve one, so the click cancels it and its op, in one transaction.
+		after, won, err = m.closeWith(a.ID, func() (team.Approval, bool, error) {
+			return m.store.closeRelayCard(a.ID, Close{State: team.StateCancelled, DecidedAt: c.DecidedAt, DecidedBy: c.DecidedBy}, "", 0)
 		})
-	case team.KindMemberRelay:
-		// member_relay is retired: nothing can approve it, so the click cancels the card (its op follows, D9).
-		after, won, err = m.closeAs(a.ID, Close{State: team.StateCancelled, DecidedAt: c.DecidedAt, DecidedBy: c.DecidedBy})
 		if err == nil && won {
 			err = &adoptRefusedError{Code: team.ErrUnsupportedKind}
 		}
 	default:
 		after, won, err = m.closeAs(a.ID, c)
 	}
-	return after, won, memberCancelled, err
+	return after, won, err
 }
 
 // leadGrantOf is a lead row's grant as requested: its payload's values.

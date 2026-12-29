@@ -173,9 +173,9 @@ func TestPersonRelay_AReplayAfterTheTokenIsSpentReturnsTheSameOp(t *testing.T) {
 	}
 }
 
-// A begin replayed with the same request id but without the person's token is another request, not a retry. Mutation gate:
-// leave Person out of the comparator → the second begin answers 201 with the person's op (red).
-func TestPersonRelay_AReplayWithoutThePersonIsAConflict(t *testing.T) {
+// A begin replayed with the same request id but without the person's token is no retry: it is refused like any begin without one.
+// Mutation gate: let replayOfBegin answer without a token → 409 bad_request, or the op itself (red).
+func TestPersonRelay_AReplayWithoutThePersonIsSelfRelayOff(t *testing.T) {
 	f := newFixture(t)
 	tok := f.mintPerson("sid-1", team.PersonCmdRelay)
 	r := manualReq("sid-1")
@@ -186,8 +186,8 @@ func TestPersonRelay_AReplayWithoutThePersonIsAConflict(t *testing.T) {
 	}
 	r.PersonToken = ""
 	code, body := f.do(http.MethodPost, "/api/relay/begin", r)
-	if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrBadRequest {
-		t.Fatalf("replay without the token: %d %s, want 409 %s", code, body, team.ErrBadRequest)
+	if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrSelfRelayOff {
+		t.Fatalf("replay without the token: %d %s, want 409 %s", code, body, team.ErrSelfRelayOff)
 	}
 }
 
@@ -319,5 +319,66 @@ func TestCreateSelfRelayApproved_AMemberKilledInsideTheTransactionRollsBack(t *t
 		if err := s.db.QueryRow(`SELECT state FROM team_members WHERE session_id = 'sid-1'`).Scan(&state); err != nil || state != "active" {
 			t.Fatalf("member = %q err=%v, want active (rolled back)", state, err)
 		}
+	}
+}
+
+// A card an older daemon left open is not the person's /relay: the begin says a relay is open and changes nothing.
+// Mutation gate: let a person begin approve the open card again -> 201, the card approved (red).
+func TestPersonRelay_AnOldOpenCardIsRelayOpen(t *testing.T) {
+	f := newFixture(t)
+	card := f.seedSelfCard(beginReq("sid-1"))
+	tok := f.mintPerson("sid-1", team.PersonCmdRelay)
+	code, body := f.beginPerson("sid-1", tok.Token)
+	if e := decodeErr(t, body); code != http.StatusConflict || e.Error != team.ErrRelayOpen || e.Op == nil || e.Op.ID != card.Op.ID {
+		t.Fatalf("person begin = %d %s, want 409 %s with op %s", code, body, team.ErrRelayOpen, card.Op.ID)
+	}
+	if a, op := f.row(card.RequestID), f.op(card.Op.ID); a.State != team.StateOpen || op.State != team.RelayAwaitingApproval {
+		t.Fatalf("card = %s, op = %s, want open / awaiting_approval", a.State, op.State)
+	}
+	if n := f.opCount(); n != 1 {
+		t.Fatalf("%d ops, want the old one only", n)
+	}
+	if !f.m.validPerson("sid-1", team.PersonCmdRelay, tok.Token) {
+		t.Fatal("the token was spent by a refused request")
+	}
+}
+
+// Without a person token a begin writes nothing, whatever the switches say: with or without an op in progress, manual or not,
+// a member's manual one included. Mutation gate: let handleRelayBegin's default case refuse only "off" -> the token
+// check under createMu answers person_token_invalid instead (red).
+func TestRelayBegin_WithoutAPersonTokenIsSelfRelayOffAndWritesNothing(t *testing.T) {
+	for name, c := range map[string]struct {
+		setup  func(*fixture)
+		manual bool
+		ops    int
+	}{
+		"no op in progress":      {func(*fixture) {}, false, 0},
+		"an op in progress":      {func(f *fixture) { f.personOpened("sid-1") }, false, 1},
+		"manual without a token": {func(*fixture) {}, true, 0},
+		"a member's manual one":  {func(f *fixture) { f.makeMember("sid-1") }, true, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t) // every switch is on
+			c.setup(f)
+			r := beginReq("sid-1")
+			r.Manual = c.manual
+			rows := func() (n int) {
+				if err := f.m.store.db.QueryRow(`SELECT COUNT(*) FROM approval_requests`).Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+				return n
+			}
+			before := rows()
+			code, body := f.do(http.MethodPost, "/api/relay/begin", r)
+			if code != http.StatusConflict || decodeErr(t, body).Error != team.ErrSelfRelayOff {
+				t.Fatalf("begin = %d %s, want 409 %s", code, body, team.ErrSelfRelayOff)
+			}
+			if n := f.opCount(); n != c.ops {
+				t.Fatalf("%d ops, want %d", n, c.ops)
+			}
+			if n := rows(); n != before {
+				t.Fatalf("approval rows %d -> %d", before, n)
+			}
+		})
 	}
 }
