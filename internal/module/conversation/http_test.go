@@ -621,6 +621,31 @@ func TestSubagent_ItemsOfTheChildFile(t *testing.T) {
 	}
 }
 
+// An agent that went on after its session moved has its file in two directories (#4329): the answer is the one the whole
+// file gives.
+func TestSubagent_PartsOfAMovedSession(t *testing.T) {
+	e := newEnv(t)
+	e.transcript(idleTurns(1))
+	url := "/api/conversations/claude/" + sid + "/subagents/" + childID
+	whole := childFixture(t)
+	p := e.subagentFile(childID, whole)
+	want := e.get(url)
+	lines := strings.SplitAfter(strings.TrimSuffix(whole, "\n"), "\n")
+	half := len(lines) / 2
+	old := filepath.Join(e.home, ".claude", "projects", "-work-before", sid+".superseded-12", "subagents", filepath.Base(p))
+	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// the older part lost its last newline
+	if err := os.WriteFile(old, []byte(strings.TrimSuffix(strings.Join(lines[:half], ""), "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.subagentFile(childID, strings.Join(lines[half:], ""))
+	if got := e.get(url); half == 0 || got.Code != 200 || got.Body.String() != want.Body.String() {
+		t.Fatalf("two parts: status %d, %d bytes, want %d bytes", got.Code, got.Body.Len(), want.Body.Len())
+	}
+}
+
 func TestSubagent_ValidationBeforeAnyAccessAndIdLengths(t *testing.T) {
 	e := newEnv(t)
 	e.transcript(idleTurns(1))
