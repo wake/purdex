@@ -93,9 +93,6 @@ func stringLen(s []byte) int {
 // regexpLen is the length of the regular expression at the start of s, or 0 when that '/' is a division.
 func regexpLen(before, s []byte) int {
 	b := bytes.TrimSpace(before)
-	if len(s) > 1 && s[1] == '>' { // <br />
-		return 0
-	}
 	if len(b) > 0 && !bytes.HasSuffix(b, []byte("=>")) && !strings.ContainsRune("(,=:[!&|?{;+-*%~^", rune(b[len(b)-1])) &&
 		!slices.Contains(tsKeywords, lastWord(b)) {
 		return 0

@@ -14,6 +14,7 @@ func TestCodeOnly(t *testing.T) {
 		"escaped quote":           {`f('MISS\'MISS', "\\", HIT)`},
 		"quotes in regexp":        {"s.replace(/['\"`]MISS/g, HIT)\nHIT"},
 		"slashes in regexp":       {`x = /https?:\/\/[//]MISS/.test(HIT)`},
+		"regexp starts with >":    {`s.replace(/>'MISS/g, HIT)`},
 		"regexp after word":       {`return /'MISS/.test(HIT)`, `(s) => /'MISS/.test(HIT)`},
 		"division": {`a / HIT / b`, `f(x) / HIT / 2`, `x = "MISS" / HIT / 2`,
 			"x = `MISS` / HIT / 2", `x = /MISS/ / HIT / 2`},

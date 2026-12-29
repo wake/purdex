@@ -48,7 +48,7 @@ func codeOnly(src []byte) ([]byte, error)
 - 註解、樣板的文字換成空白。字串、正規表示式與整個樣板也換成空白，但最後一個位元組（樣板是收尾的反引號）留 `"`，後面的 `/` 才看得出前面是一個值。
 - 一般字串與正規表示式遇到換行就結束。反斜線跳過下一個位元組；在字串與樣板裡可以是換行（合法的續行），在正規表示式裡不行。
 - `${` 與對應的 `}` 之間是程式碼，用堆疊記每一層的大括號深度。
-- `/` 要當正規表示式，三項都要成立：前一個有意義的字元是 `( , = : [ ! & | ? { ; + - * % ~ ^` 之一、`=>`、檔頭，或前一個字是 `return`、`typeof`、`case`、`in`、`of`、`delete`、`void`、`throw`、`new`、`instanceof`、`do`、`else`、`yield`、`await`；後一個字元不是 `>`；同一行有收尾（`[...]` 裡的 `/` 不算收尾）。否則是除號。
+- `/` 要當正規表示式，兩項都要成立：前一個有意義的字元是 `( , = : [ ! & | ? { ; + - * % ~ ^` 之一、`=>`、檔頭，或前一個字是 `return`、`typeof`、`case`、`in`、`of`、`delete`、`void`、`throw`、`new`、`instanceof`、`do`、`else`、`yield`、`await`；同一行有收尾（`[...]` 裡的 `/` 不算收尾）。否則是除號。
 
 - [ ] **Step 1: 寫失敗的測試** `TestCodeOnly`。每一列的輸入用 `HIT` 標出該留下的、`MISS` 標出該消失的（有些列只有 `HIT`），檢查輸出裡 `HIT` 的次數和輸入相同、沒有 `MISS`、長度與每個換行的位置都沒變：
 
@@ -59,6 +59,7 @@ func codeOnly(src []byte) ([]byte, error)
 | 字串裡的跳脫引號 | `f('MISS\'MISS', "\\", HIT)` |
 | 正規表示式裡有引號、反引號 | ``s.replace(/['"`]MISS/g, HIT)⏎HIT`` |
 | 正規表示式裡有 `//` | `x = /https?:\/\/[//]MISS/.test(HIT)` |
+| `>` 開頭的正規表示式 | `s.replace(/>'MISS/g, HIT)` |
 | `return` 與 `=>` 後的正規表示式 | `return /'MISS/.test(HIT)`、`(s) => /'MISS/.test(HIT)` |
 | 除號 | `a / HIT / b`、`f(x) / HIT / 2`、`x = "MISS" / HIT / 2`、``x = `MISS` / HIT / 2``、`x = /MISS/ / HIT / 2` |
 | 字串續行 | `'MISS\⏎MISS'; HIT` |
