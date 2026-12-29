@@ -50,6 +50,10 @@ export const READ_TIMEOUT_MS = 15_000
 export const PAGE_TURNS = 20
 export const WINDOW_TURNS = 20
 
+/** No first page has been read yet (no cursor): a read still loading, or timed out into `reconnecting`, is not an empty conversation. */
+export const firstPagePending = ({ doc, status }: ConversationEntry): boolean =>
+  doc.turns.length === 0 && !doc.cursor && (status === 'loading' || status === 'reconnecting')
+
 export const conversationKey = (hostId: string, sessionId: string): string => `${hostId}\0${sessionId}`
 
 interface Runtime {
@@ -63,6 +67,8 @@ interface Runtime {
   connectAbort: AbortController | null
   /** The one navigation (page or jump) in flight. */
   nav: AbortController | null
+  /** The navigation in flight when it is a page (a jump is cancelled by a later jump; a page is not). */
+  page: AbortController | null
   /** A page was kept out by a jump in flight: a jump that fails on its own asks for it again. */
   pageWanted: boolean
   /** Bumped by every jumpTo and returnToLive: the later navigation wins (#4273). */
@@ -237,7 +243,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       let rt = runtimes.get(key)
       if (!rt) {
         rt = {
-          hostId, sessionId, refs: 0, closeTimer: null, retryTimer: null, socket: null, connectAbort: null, nav: null, pageWanted: false, navId: 0, returning: null,
+          hostId, sessionId, refs: 0, closeTimer: null, retryTimer: null, socket: null, connectAbort: null, nav: null, page: null, pageWanted: false, navId: 0, returning: null,
           backoff: BACKOFF_START_MS, stopped: false, attempt: 0,
         }
         runtimes.set(key, rt)
@@ -268,6 +274,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       if (rt.nav) { rt.pageWanted = true; return }
       const ac = new AbortController()
       rt.nav = ac
+      rt.page = ac
       const generation = cur.doc.generation
       patch(key, () => ({ paging: true }))
       try {
@@ -294,6 +301,15 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       }
       const cur = get().byKey[key]
       if (runtimes.get(key) !== rt || !cur) return 'not_open'
+      // Already in the window: nothing to read and the window stays. A jump still out is cancelled, as by any later one.
+      if (cur.doc.turns.some((t) => t.items.some((i) => i.id === itemId))) {
+        if (rt.nav && rt.nav !== rt.page) { // a jump (a page in flight is left alone: the window it extends stays)
+          rt.nav.abort()
+          rt.nav = null
+          if (rt.pageWanted) { rt.pageWanted = false; void get().loadBefore(hostId, sessionId) } // the window stays, so the page asked meanwhile is still wanted
+        }
+        return 'ok'
+      }
       // The newest window has not landed (a failed read is being retried): the reconnect loop would put it over any jump.
       if (cur.doc.cursor === '') return 'not_ready'
       rt.nav?.abort()

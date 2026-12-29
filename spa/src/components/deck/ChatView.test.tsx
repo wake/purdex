@@ -441,6 +441,19 @@ describe('peer messages (iOS 0.6.44)', () => {
 })
 
 describe('unreadable (D11)', () => {
+  it('no turns while the first page is pending: loading in place of the empty text, the input stays', () => {
+    mount({ turns: [], pending: true, input: <textarea data-testid="chat-input" /> })
+    expect(screen.getByTestId('chat-loading')).toBeInTheDocument()
+    expect(screen.getByTestId('chat-input')).toBeInTheDocument()
+    expect(screen.queryByTestId('unreadable')).toBeNull()
+  })
+
+  it('no turns and nothing pending is still the empty conversation', () => {
+    mount({ turns: [] })
+    expect(screen.getByTestId('unreadable')).toHaveAttribute('data-reason', 'empty')
+    expect(screen.queryByTestId('chat-loading')).toBeNull()
+  })
+
   const cases: Array<[NonNullable<ChatViewProps['unreadable']>, string]> = [
     ['no_session', '找不到這個分頁的 Claude Code 對話'], ['not_found', '對話紀錄還沒出現'], ['unsupported', '這個 agent 不支援'],
     ['empty', '還沒有內容'], ['offline', '連不上主機'],

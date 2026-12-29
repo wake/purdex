@@ -30,7 +30,7 @@
 | 對話身分（binding） | `panel-memory.ts:35` `conversationBinding` | 直接用 | 同一個鍵，換對話就作廢 | `SessionPanelSplit.tsx:35-38` |
 | 換對話的作廢規則 | `panel-memory.ts:86-92` `rebindPanel`（檔案樹不指向對話，保留） | 照同一條規則：分頁保留，清單資料與捲動清掉 | 不自創第二種規則 | 同左 |
 | 窗格釋放時清掉 | `spa/src/lib/conversations/pane-release.ts:61-80` `releasePane` | 加一行 `forgetSidebar` | 比照 `forgetPanel`（`:72`） | 同左 |
-| 量容器寬度 | `spa/src/components/deck/SessionSplit.tsx:17-33` `useWidth` | 加 `export` 後沿用 | 第一個 paint 就是對的寬度，另外有 ResizeObserver | 同左 |
+| 量容器寬度 | `spa/src/components/deck/use-width.ts:7` `useWidth`（`SessionSplit.tsx` 與 `SessionSidebar.tsx` 共用） | 直接用 | 第一個 paint 就是對的寬度，另外有 ResizeObserver | 同左 |
 | 對話最少要留多寬 | `spa/src/components/deck/split-layout.ts:5` `CHAT_MIN_W` | 直接用 | 同一條「對話至少 360」的規則 | 同左 |
 | Esc 的判斷 | `SessionRightPanel.tsx:56-67` | 判斷條件照抄，事件掛在側欄自己的根元素上 | 不跟既有面板的 document listener 搶 | 同左 |
 | 裝置本機的持久開關 | `spa/src/stores/useLayoutStore.ts:140`（`bottomNavCompact` 的 toggle）、`:148-158` partialize | 加一個欄位 `sessionSidebarHidden` | 這個 store 只投影 `tabPosition` 到 Profile Sync | `spa/src/lib/profile/projections.ts:74` |
@@ -405,6 +405,45 @@
 6. 即時新增不去重：T3c.3 的第 3 條紅。
 7. 目標已載入也呼叫 `jumpTo`：T3c.3 的第 4 條紅。
 8. `sidebar-tabs` 不看 capability：T3c.1 的 selector 測試，加上 `SessionSidebar.test.tsx` 補一條「沒有 capability 就沒有圖示」紅。
+
+---
+
+## P3c-2：審查後續（跳轉取消＋清單對齊）
+
+- **T1**：`jumpTo` 對已在視窗裡的項目不讀資料、回 `ok`，並取消還沒回來的上一次跳轉；分頁請求不取消（`Runtime.page` 用來分辨兩者）。
+- **T2**：`PromptsTab` 一律走 `jumpTo`。取代 T3c.3 第 4 條「已載入不呼叫 `jumpTo`」與 P3c 改壞法第 7 條。
+- **T3**：清單與 daemon 對齊（規格 §4.3「與 daemon 對齊」）。`PromptsTab.tsx` 檔案層級一個 Map（key 是 `paneKey + '\0' + binding`）：`restarts` 是整份重讀的號碼（當 `usePagedList` 的 `listKey`，加一就丟掉舊列與進行中的請求）。掛上時與 `generation` 變了且不是 detached 時核對一次。不用「清單現在的第一列」當比對點：即時新增（`newerThan`）會先把視窗裡的新訊息接到最上面，那樣一定命中第 0 個，缺口補不回來。測試的 store 視窗裡要放比快取清單新的訊息。
+- **T5**：`usePagedList` 對 400 `bad_cursor` 清空重來；一次請求 15 秒沒回應算失敗並 abort；換 key 時把舊清單從記憶裡丟掉（卸載時不丟）。
+- **修 1～3**（codex 審查）：比對點與清單版本放進清單本身。`PagedList` 加 `first`（第一批的第 0 個，空批就沒有）與 `rev`（每次採用第一批取一個新號碼），由 `usePagedList` 在採用第一批時跟列一起寫；原本的 `heads` Map 刪掉。核對送出時記 `rev`，回來時 `rev` 不同就作廢；沒有 `first` 的清單也核對，daemon 有東西就整份重讀。
+- **修 4**：窄窗格點一則，`jumpTo` 回來時只有「我的發言」還是開著的分頁才收合。
+- **修 5**：游標連續被拒（中間沒有帶游標的一批被採用）時，第一次立刻清空重讀，之後等 1 s、2 s、4 s、8 s 才清空重讀；等的期間卸載或換 key 就不清。
+- **修 6**（增量審查）：換對話（或換 key）時，游標被拒的連續計數歸零，新清單第一次被拒立刻重讀。
+- **修 7**：收合再加一個條件——發起跳轉的那個 `PromptsTab` 實例還掛著；換走又重新打開「我的發言」後，舊的跳轉回來不收合新開的分頁。
+
+### P3c-2 改壞法
+
+1. 拿掉 `jumpTo` 捷徑裡的 `rt.nav.abort()`。
+2. 捷徑改用 `!cur.paging` 判斷進行中的是不是跳轉。
+3. 拿掉捷徑裡補叫 `loadBefore`。
+4. `bad_cursor` 從清空重來的條件拿掉。
+5. 拿掉請求期限。
+6. 期限到了不 abort 那一次請求。
+7. 拿掉換 key 時的清除。
+8. T3 比對點改用清單的第一列。
+9. T3 找不到比對點時全部接上去而不重讀。
+10. T3 拿掉 `detached` 的判斷。
+11. T3 拿掉「沒有清單／沒有比對點就不做事」。
+12. T3 補上之後不更新比對點。
+13. T3 補的時候不去重。
+14. 修 3：核對回來時不比 `rev`。
+15. 修 2：採用第一批時不寫 `first`。
+16. 修 1：沒有 `first` 的清單不核對。
+17. 修 4：拿掉「還是開著的分頁才收合」的條件。
+18. 修 5：連續被拒時不等，直接清空重讀。
+19. 修 6：拿掉換 key 時的 `refused.current = 0`。
+20. 修 7：收合條件拿掉 `mounted.current &&`。
+
+第 11 條在修 1 之後只剩「沒有清單就不做事」。
 
 ---
 

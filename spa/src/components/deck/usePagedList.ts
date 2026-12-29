@@ -1,19 +1,25 @@
 // spa/src/components/deck/usePagedList.ts — a list read batch by batch as the reader nears the bottom of `box`. The rows and the cursor live
 // in `sidebar-memory` (the tab unmounts on a tab switch); only the request in flight lives here, and it is aborted with the component.
 // A batch is asked for on mount (nothing loaded), when the box is within NEAR_END of the bottom (scroll, or after a batch landed — which also
-// covers a content too short to scroll). 409 `cursor_stale` empties the list and starts over; any other failure asks the same
-// batch again by itself (1 s, 2 s, 4 s, then every 8 s, as useOlderTurns backs off) for as long as the tab is open.
+// covers a content too short to scroll). 409 `cursor_stale` and 400 `bad_cursor` empty the list and start over (at once the first time,
+// after the back-off below when cursors are refused in a row); any other failure,
+// including no answer within REQUEST_MS, asks the same batch again by itself (1 s, 2 s, 4 s, then every 8 s, as useOlderTurns backs off)
+// for as long as the tab is open.
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { ConversationApiError } from '../../lib/conversations/api'
 import { readSidebar, setSidebarList, useSidebar, type SidebarTab } from '../../lib/conversations/sidebar-memory'
 
 export interface PagedPage<T> { items: T[]; cursor?: string }
-export interface PagedList<T> { key: string; items: T[]; cursor: string | null; done: boolean }
+/** `first` is the first item of the first batch (none when that batch was empty) and `rev` a number no other first batch has: both are
+ *  written with the first batch, so an answer that is not taken (aborted, late, another key) changes neither. */
+export interface PagedList<T> { key: string; items: T[]; cursor: string | null; done: boolean; first?: T; rev: number }
+let revs = 0
 
 /** As `TOP_REACH` of `hooks/useOlderTurns.ts`, at the other end. */
 export const NEAR_END = 120
 const RETRY_MS = 1000
 const RETRY_MAX_MS = 8000
+const REQUEST_MS = 15_000
 
 interface Args<T> {
   paneKey: string
@@ -29,12 +35,16 @@ interface Args<T> {
 export function usePagedList<T>({ paneKey, binding, tab, listKey, box, fetchPage }: Args<T>): PagedList<T> | undefined {
   const stored = useSidebar(paneKey, binding).lists[tab] as PagedList<T> | undefined
   const list = stored?.key === listKey ? stored : undefined
+  // A list of another key is dropped, not just hidden: going back to that key reads it again. Not on unmount: the list outlives the tab.
+  useEffect(() => { if (stored && stored.key !== listKey) setSidebarList(paneKey, binding, tab, undefined) }, [stored, listKey, paneKey, binding, tab])
   const fetchRef = useRef(fetchPage)
   useLayoutEffect(() => { fetchRef.current = fetchPage })
   const inflight = useRef<AbortController | null>(null)
+  /** Cursors refused in a row: no batch asked with a cursor was taken in between. */
+  const refused = useRef(0)
 
-  // Declared first: on a new key the old request is gone before the next effect asks.
-  useEffect(() => () => { inflight.current?.abort(); inflight.current = null }, [paneKey, binding, tab, listKey])
+  // Declared first: on a new key the old request is gone before the next effect asks. Another list starts its count of refusals again.
+  useEffect(() => () => { inflight.current?.abort(); inflight.current = null; refused.current = 0 }, [paneKey, binding, tab, listKey])
 
   const ask = useCallback(() => {
     if (inflight.current) return
@@ -47,18 +57,36 @@ export function usePagedList<T>({ paneKey, binding, tab, listKey, box, fetchPage
     inflight.current = ac
     const run = async (retries: number) => {
       if (ac.signal.aborted) return
+      // This attempt's own controller: the deadline ends the request, `ac` ends the list's asking. The deadline is a race, not only
+      // an abort, so a transport that ignores its signal ends on time too (as `lib/host-transfer-api.ts`).
+      const req = new AbortController()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const expired = new Promise<never>((_, reject) => { timer = setTimeout(() => { reject(new Error('timeout')); req.abort() }, REQUEST_MS) })
+      const cancel = () => { clearTimeout(timer); req.abort() }
+      ac.signal.addEventListener('abort', cancel)
       try {
-        const page = await fetchRef.current(read()?.cursor ?? undefined, ac.signal)
+        const cursor = read()?.cursor ?? undefined
+        const page = await Promise.race([fetchRef.current(cursor, req.signal), expired])
         if (ac.signal.aborted) return
         inflight.current = null
         // Read again: rows may have been added on top while the request was out.
-        setSidebarList(paneKey, binding, tab, { key: listKey, items: [...(read()?.items ?? []), ...page.items], cursor: page.cursor ?? null, done: !page.cursor })
+        const old = read()
+        if (cursor !== undefined) refused.current = 0
+        setSidebarList(paneKey, binding, tab, {
+          ...(old && cursor !== undefined ? old : { key: listKey, first: page.items[0], rev: ++revs }),
+          items: [...(old?.items ?? []), ...page.items], cursor: page.cursor ?? null, done: !page.cursor,
+        })
       } catch (err) {
         if (ac.signal.aborted) return
         const code = err instanceof ConversationApiError ? err.code : ''
-        if (code !== 'cursor_stale') { setTimeout(() => void run(retries + 1), Math.min(RETRY_MS * 2 ** retries, RETRY_MAX_MS)); return }
-        inflight.current = null
-        setSidebarList(paneKey, binding, tab, undefined)
+        if (code !== 'cursor_stale' && code !== 'bad_cursor') { setTimeout(() => void run(retries + 1), Math.min(RETRY_MS * 2 ** retries, RETRY_MAX_MS)); return }
+        const restart = () => { if (ac.signal.aborted) return; inflight.current = null; setSidebarList(paneKey, binding, tab, undefined) }
+        const again = refused.current++
+        if (!again) restart()
+        else setTimeout(restart, Math.min(RETRY_MS * 2 ** (again - 1), RETRY_MAX_MS))
+      } finally {
+        clearTimeout(timer)
+        ac.signal.removeEventListener('abort', cancel)
       }
     }
     void run(0)

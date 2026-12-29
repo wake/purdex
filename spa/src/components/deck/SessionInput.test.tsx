@@ -221,13 +221,20 @@ describe('SessionInput outcomes', () => {
 })
 
 describe('SessionInput capability', () => {
-  it.each([{ send: 'not_wired' }, {}, { send: 'keystrokes' }])('send=%j disables the input with the no-mod message and a terminal button', (caps) => {
+  it.each([{ send: 'not_wired' }, {}, { send: 'keystrokes' }, { send: 'none' }])('send=%j disables the input with the no-mod message and a terminal button', (caps) => {
     const onSwitch = vi.fn()
     render(ui({ capabilities: caps, onSwitchToTerminal: onSwitch }))
     expect(screen.queryByRole('textbox')).toBeNull()
     expect(screen.getByTestId('session-input-disabled')).toHaveTextContent('no Purdex mod')
     fireEvent.click(screen.getByText('Switch to terminal'))
     expect(onSwitch).toHaveBeenCalledTimes(1)
+  })
+
+  it('capabilities not read yet (undefined): no no-mod message, and the box takes typing', () => {
+    render(<SessionInput paneKey="p1" hostId="h" sessionId={SID} capabilities={undefined} onSwitchToTerminal={() => {}} />)
+    expect(screen.queryByTestId('session-input-disabled')).toBeNull()
+    type('early')
+    expect(box().value).toBe('early')
   })
 
   it('typing is remembered in the draft memory, per host and session', () => {
