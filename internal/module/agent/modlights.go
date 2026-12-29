@@ -55,6 +55,17 @@ type modLights struct {
 	// SessionStart: a hook that arrived at or before it cannot set an edge.
 	hookEdgeClearedAt map[string]time.Time
 
+	// The "no evidence" judgement (stale.go), all under modMu. staleSince is
+	// the marked frames by frame id, with their last update when marked;
+	// hookSeen and modSeen (by sid, from streams that left it) are evidence the
+	// frame store does not hold. stalePending (frame id -> pane id) is the mark
+	// changes not yet sent.
+	staleSince   map[string]time.Time
+	stalePending map[string]string
+	hookSeen     map[hookSender]time.Time
+	modSeen      map[string]time.Time
+	firstSweepAt time.Time
+
 	// modOverlayOn is the overlay switch. It is on exactly while the re-emit
 	// worker runs (startModLights turns it on once the worker is in its loop,
 	// stopModLights turns it off first): without the worker a mod change
@@ -104,6 +115,11 @@ func newModLights() modLights {
 		hookTurnEnds:      make(map[string]hookTurnEnd),
 		hookEdge:          make(map[string]hookEdge),
 		hookEdgeClearedAt: make(map[string]time.Time),
+
+		staleSince:   make(map[string]time.Time),
+		stalePending: make(map[string]string),
+		hookSeen:     make(map[hookSender]time.Time),
+		modSeen:      make(map[string]time.Time),
 	}
 }
 
@@ -197,13 +213,14 @@ func (m *Module) onModEvent(info modevents.StreamInfo, ev modevents.Event) {
 		st = lights.NewStreamState(info.Stream)
 		m.modStreams[info.Stream] = st
 	}
-	prevSID := st.SID
+	prevSID, prevHeard := st.SID, st.LastEvent
 	prevEventAt := st.StatusEventAt
 	changed := st.Apply(ev, now)
 	if prevSID != "" && prevSID != st.SID {
 		// A /clear or /resume moved the stream to a new conversation: the
 		// old sid's panes lose the overlay and the new sid's gain it, so
 		// both are re-emitted whether or not the light changed.
+		m.noteModSeenLocked(prevSID, prevHeard)
 		if m.modBySID[prevSID] == info.Stream {
 			m.repointSIDLocked(prevSID)
 		}
@@ -299,6 +316,9 @@ func (m *Module) dropOldestModStreamLocked() bool {
 func (m *Module) dropModStreamLocked(id string) {
 	st := m.modStreams[id]
 	delete(m.modStreams, id)
+	if st != nil && st.SID != "" {
+		m.noteModSeenLocked(st.SID, st.LastEvent)
+	}
 	if st != nil && st.SID != "" && m.modBySID[st.SID] == id {
 		m.repointSIDLocked(st.SID)
 		m.markDirtyLocked(st.SID, modEventEvict)
@@ -334,6 +354,7 @@ func (m *Module) applyModOverlay(projections []SessionProjection) {
 	edged := make(map[int]agentpkg.Status) // projections a hook turn edge decides
 	ends := make(map[int]hookTurnEnd)
 	bySID := make(map[string]*modLight) // each sid's state is copied once; nil: no live stream
+	stale := make(map[int]time.Duration)
 	now := m.modClock()
 	m.modMu.Lock()
 	for i := range projections {
@@ -346,6 +367,10 @@ func (m *Module) applyModOverlay(projections []SessionProjection) {
 		}
 		if e, ok := m.hookTurnEnds[top.FrameID]; ok {
 			ends[i] = e
+		}
+		// Before the early outs: the marked agents are the ones with no mod.
+		if d := m.staleFor(top, now); d > 0 {
+			stale[i] = d
 		}
 		if !overlayOn || top.SessionID == "" {
 			continue
@@ -394,6 +419,9 @@ func (m *Module) applyModOverlay(projections []SessionProjection) {
 		}
 		_, edge := edged[i]
 		p.Outcome, p.Failure = turnOutcome(p.EffectiveStatus(), mod, edge, ends[i])
+		if mod == nil && p.EffectiveStatus() == agentpkg.StatusRunning {
+			p.StaleMs = stale[i].Milliseconds()
+		}
 	}
 }
 
