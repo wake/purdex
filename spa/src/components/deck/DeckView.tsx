@@ -150,7 +150,7 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
     if (lastJumpSeq(findMemory) === at) scrollToBottom()
   }, [landed, findMemory, scrollToBottom])
   const toBottom = useCallback(() => {
-    if (!doc.detached) { scrollToBottom(); return }
+    if (!doc.detached) { useConversationStore.getState().cancelJump(hostId, sessionId); scrollToBottom(); return }
     const at = lastJumpSeq(findMemory)
     void useConversationStore.getState().returnToLive(hostId, sessionId).then((ok) => { if (ok) { armed.current = at; setLanded((n) => n + 1) } })
   }, [doc.detached, hostId, sessionId, findMemory, scrollToBottom])

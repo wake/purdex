@@ -296,6 +296,15 @@ describe('SearchTab: a click', () => {
     expect(readJump(KEY)).toBeNull()
   })
 
+  it.each(['superseded', 'not_ready'])('%s goes nowhere and shows nothing', async (code) => {
+    jumpTo.mockResolvedValue(code)
+    await search([hit('u9')])
+    await click()
+    expect(rows()[0].textContent).not.toContain(t('panel.gone'))
+    expect(readFind(KEY).seek).toBe(0)
+    expect(readJump(KEY)).toBeNull()
+  })
+
   it('in the chat a peer line has no unit: it jumps to the turn', async () => {
     setTurns([turn(9, user('p', 'needle from a peer', 'peer'))])
     await search([hit('p', { source: 'peer' })], 1000, 'session-view-chat')
