@@ -2,10 +2,13 @@
 // words, the agent's prose and the steps' lines, marks every match (the CSS Custom Highlight API, faked here) and the current one, steps with
 // Enter / Shift+Enter, opens a far-off turn that is drawn as plain text, and Esc takes it all away and gives the focus back to the input.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { useState } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { emptyDoc } from '../../lib/conversations/model'
 import { forgetFoldsOfPane } from '../../lib/conversations/fold-memory'
-import { clearAllFinds, findKey, readFind } from '../../lib/conversations/find-memory'
+import { clearAllFinds, findKey, patchFind, readFind, requestFind, seekFind } from '../../lib/conversations/find-memory'
+import { useFoldMemory } from '../room/fold-context'
+import { FindBar } from './FindBar'
 import type { ConversationItem, Turn } from '../../lib/conversations/types'
 import type { ConversationEntry } from '../../stores/useConversationStore'
 import type { PaneConversation } from '../../hooks/useConversationOfPane'
@@ -231,5 +234,62 @@ describe('Esc gives the focus back to the input', () => {
     await act(async () => {})
     fireEvent.keyDown(input(), { key: 'Escape' })
     expect(document.activeElement).toBe(screen.getByTestId('ta'))
+  })
+})
+
+// The sidebar's search result takes the bar to a match (spec §4.4): `seekFind` bumps `seek`, and the bar scrolls as its own moves do.
+describe('FindBar: seek', () => {
+  const units = [{ id: 'u:a', text: 'needle one', reveal: [] }, { id: 'u:b', text: 'needle two', reveal: ['far'] }]
+  const onJump = vi.fn()
+  const scrolled: (string | null)[] = []
+  const unit = (id: string) => screen.getByTestId('seek-box').querySelector<HTMLElement>(`[data-search-unit="${id}"]`)
+  function Harness() {
+    const fold = useFoldMemory()
+    const [box, setBox] = useState<HTMLDivElement | null>(null)
+    return (
+      <>
+        <FindBar memoryKey={KEY} owner="seek" container={box} units={units} fold={fold} onClose={() => {}} onJump={onJump} />
+        <div data-testid="seek-box" ref={setBox}>
+          {units.filter((u) => u.reveal.every((k) => fold.isExpanded(k))).map((u) => <div key={u.id} data-search-unit={u.id}>{u.text}</div>)}
+        </div>
+      </>
+    )
+  }
+  const mountBar = () => {
+    render(<Harness />)
+    act(() => patchFind(KEY, { query: 'needle', sel: { unitId: 'u:a', ordinal: 0, unitPos: 0 } }))
+    scrolled.length = 0
+    onJump.mockClear()
+  }
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.getAttribute('data-search-unit')) }
+    requestFind(KEY)
+  })
+  afterEach(() => { delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView })
+
+  it('opens what hides the unit, scrolls to it, makes it the current match and calls onJump', () => {
+    mountBar()
+    expect(unit('u:b')).toBeNull()
+    act(() => seekFind(KEY, { unitId: 'u:b', ordinal: 0, unitPos: -1 }))
+    expect(unit('u:b')).not.toBeNull()
+    expect(scrolled).toEqual(['u:b'])
+    expect(count()).toBe('2 / 2')
+    expect(marked('search-current')).toEqual(['needle'])
+    expect(highlights.get('search-current')!.ranges[0].startContainer.parentElement?.dataset.searchUnit).toBe('u:b')
+    expect(onJump).toHaveBeenCalledTimes(1)
+  })
+
+  it('a seek to the match already current scrolls to it again', () => {
+    mountBar()
+    act(() => seekFind(KEY, { unitId: 'u:a', ordinal: 0, unitPos: -1 }))
+    act(() => seekFind(KEY, { unitId: 'u:a', ordinal: 0, unitPos: -1 }))
+    expect(scrolled).toEqual(['u:a', 'u:a'])
+  })
+
+  it('a changed `sel` without a new seek scrolls nowhere', () => {
+    mountBar()
+    act(() => patchFind(KEY, { sel: { unitId: 'u:b', ordinal: 0, unitPos: 1 } }))
+    expect(scrolled).toEqual([])
+    expect(onJump).not.toHaveBeenCalled()
   })
 })
