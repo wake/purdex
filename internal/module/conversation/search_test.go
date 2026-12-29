@@ -179,8 +179,8 @@ func stepClock(step time.Duration) func() time.Time {
 
 func TestSearch_BatchStopsAtTheTimeBudget(t *testing.T) {
 	e := searchEnv(t)
-	e.transcript(idleTurns(4)) // newest first: a3 u3 a2 u2 …
-	e.mod.now = stepClock(100 * time.Millisecond)
+	e.transcript(idleTurns(4))                       // newest first: a3 u3 a2 u2 …
+	e.mod.now = stepClock(searchBatchBudget * 2 / 5) // the budget runs out on the third message
 	a := search(t, e, obj{"q": "question 3"})
 	if found(a) != "u3" || a.Cursor == "" {
 		t.Fatalf("first batch %s cursor %q", found(a), a.Cursor)

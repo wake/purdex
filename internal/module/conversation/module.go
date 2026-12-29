@@ -56,9 +56,10 @@ const (
 	maxBody = 4 << 20
 	// sweepEvery is how often the cache drops idle entries when no request comes.
 	sweepEvery = time.Minute
-	// maxSearches and searchBatchBudget bound what transcript search costs (spec §6).
+	// maxSearches and searchBatchBudget bound what transcript search costs (spec §6). The budget is 400 ms rather than 250:
+	// Latin text measured 11.85 MB/s on a busy host (2026-12-29), under the spec's 20 MB/s mark.
 	maxSearches       = 2
-	searchBatchBudget = 250 * time.Millisecond
+	searchBatchBudget = 400 * time.Millisecond
 	agentKey          = "agent.module"
 )
 
