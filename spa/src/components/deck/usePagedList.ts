@@ -31,6 +31,8 @@ interface Args<T> {
 export function usePagedList<T>({ paneKey, binding, tab, listKey, box, fetchPage }: Args<T>): PagedList<T> | undefined {
   const stored = useSidebar(paneKey, binding).lists[tab] as PagedList<T> | undefined
   const list = stored?.key === listKey ? stored : undefined
+  // A list of another key is dropped, not just hidden: going back to that key reads it again. Not on unmount: the list outlives the tab.
+  useEffect(() => { if (stored && stored.key !== listKey) setSidebarList(paneKey, binding, tab, undefined) }, [stored, listKey, paneKey, binding, tab])
   const fetchRef = useRef(fetchPage)
   useLayoutEffect(() => { fetchRef.current = fetchPage })
   const inflight = useRef<AbortController | null>(null)

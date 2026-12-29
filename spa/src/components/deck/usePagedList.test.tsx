@@ -136,6 +136,22 @@ describe('usePagedList', () => {
     expect(view.result.current?.items).toEqual([7])
   })
 
+  it('going back to an earlier listKey reads it again: the old rows were dropped on the change', async () => {
+    const b = makeBox(1000)
+    let calls = 0
+    const fetchPage = vi.fn<Fetch>(() => (++calls === 2 ? new Promise(() => {}) : Promise.resolve({ items: [calls] })))
+    const view = mount(fetchPage, b.box, 'a')
+    await flush()
+    expect(stored()).toEqual({ key: 'a', items: [1], cursor: null, done: true })
+    view.rerender({ listKey: 'b' })
+    await flush()
+    view.rerender({ listKey: 'a' })
+    await flush()
+    expect(fetchPage).toHaveBeenCalledTimes(3)
+    expect(fetchPage.mock.calls[2][0]).toBeUndefined()
+    expect(view.result.current?.items).toEqual([3])
+  })
+
   it('503 busy asks the same batch again on the same back-off', async () => {
     vi.useFakeTimers()
     const calls: (string | undefined)[] = []
