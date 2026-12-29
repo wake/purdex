@@ -1,6 +1,6 @@
 // spa/src/components/hosts/RelaySection.tsx — Hosts › 接力 (lead-team-relay spec §8.8): the three relay prompt
 // editors (U21). Same gate and queued CAS saves as the other host config sections. The bodies are one `relay` row
-// (the daemon still carries the retired switches in it), so every write is one PUT of the whole object on the one
+// (with `spawn_resource_check`), so every write is one PUT of the whole object on the one
 // queue key, built from the store when its task RUNS: two quick saves serialize instead of racing on the revision.
 import { useCallback, useEffect, useState } from 'react'
 import type { RelaySwitches } from '../../lib/host-config-api'
@@ -65,7 +65,7 @@ export function RelaySection({ hostId }: { hostId: string }) {
     return () => abort.abort()
   }, [hostId, promptsKey])
 
-  // A body save keeps the switches and the other two bodies: the whole stored row, one field replaced. It rejects
+  // A body save keeps `spawn_resource_check` and the other two bodies: the whole stored row, one field replaced. It rejects
   // on failure, so the editor keeps the draft and shows why (a 409 included).
   const savePrompt = useCallback((kind: RelayPromptKind, value: string) =>
     queueHostConfigSave(hostConfigQueueKey(hostId, 'relay'), async () => {
@@ -80,7 +80,7 @@ export function RelaySection({ hostId }: { hostId: string }) {
     <div className="max-w-3xl" data-testid="relay-section">
       <h2 className="text-lg font-semibold mb-4">{t('hosts.relay')}</h2>
       <HostConfigNotice notice={notice} />
-      {/* An unreadable value reads as the defaults; saving any prompt rewrites it (`rewrite` below). */}
+      {/* An unreadable value reads as empty (every body the default); saving any prompt rewrites it (`rewrite` below). */}
       <HostConfigProblemNotice problem={entry.problems.relay} title="hosts.relay" />
       {unsupported ? (
         <p data-testid="relay-unsupported" className="text-xs text-text-muted">{t('hosts.relay.unsupported')}</p>
