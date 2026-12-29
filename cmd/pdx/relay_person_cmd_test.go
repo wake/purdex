@@ -91,7 +91,7 @@ func TestRelayCmd_PersonGrammarAndErrors(t *testing.T) {
 		}
 	}
 	// a daemon without the route answers 404 → unsupported (the mod then tells the person to retry)
-	if code, _, _ := driveRelay(t, context.Background(), &fakeRelayDaemon{}, "person", "--session", "s", "--command", "relay"); code != ExitUnsupported && code != ExitError {
+	if code, _, _ := driveRelay(t, context.Background(), http.NotFoundHandler(), "person", "--session", "s", "--command", "relay"); code != ExitUnsupported && code != ExitError {
 		t.Fatalf("a daemon without the route: code=%d", code)
 	}
 }
