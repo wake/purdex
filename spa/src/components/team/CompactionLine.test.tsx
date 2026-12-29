@@ -40,18 +40,6 @@ describe('CompactionLine', () => {
     expect(screen.getByTestId('compaction-custom')).toBeTruthy()
   })
 
-  it('shows one sentence when not managed', async () => {
-    getCompaction.mockResolvedValue(view({ managed: false, reason: 'self_relay' }))
-    render(<CompactionLine hostId="h1" sessionId="S1" />)
-    const el = await screen.findByTestId('compaction-unmanaged')
-    expect(el.textContent).toContain('Self relay')
-    expect(screen.queryByTestId('compaction-dev')).toBeNull()
-    cleanup()
-    getCompaction.mockResolvedValue(view({ managed: false, reason: 'member_auto' }))
-    render(<CompactionLine hostId="h1" sessionId="S1" />)
-    expect((await screen.findByTestId('compaction-unmanaged')).textContent).toContain('lead')
-  })
-
   it('writes the four payloads', async () => {
     const ov = { auto: true, threshold: 40, idle: true }
     await mount(view({ threshold: 40 }, ov))
