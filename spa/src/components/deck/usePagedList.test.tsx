@@ -300,6 +300,56 @@ describe('usePagedList', () => {
     expect(fetchPage).toHaveBeenCalledTimes(1)
   })
 
+  // The first batch always answers `c1`; a batch with a cursor is refused (409) unless `taken` says otherwise. Past 40 requests nothing
+  // answers, so that a list read again without a pause fails the count instead of hanging the test.
+  const refusing = (...taken: boolean[]) => {
+    const calls: (string | undefined)[] = []
+    const fetchPage: Fetch = async (c) => {
+      calls.push(c)
+      if (calls.length > 40) return new Promise(() => {})
+      if (c && !taken.shift()) throw new ConversationApiError(409, 'cursor_stale')
+      return { items: [calls.length], cursor: c ? 'c2' : 'c1' }
+    }
+    return { calls, fetchPage }
+  }
+  const settle = async () => { for (let i = 0; i < 8; i++) await flush() }
+
+  it('a cursor refused again and again is read again at once, then after 1 s, 2 s, 4 s and 8 s: 10 requests in the first 10 s', async () => {
+    vi.useFakeTimers()
+    const { calls, fetchPage } = refusing()
+    mount(fetchPage, makeBox(100).box)
+    await settle()
+    expect(calls).toEqual([undefined, 'c1', undefined, 'c1'])
+    for (const [ms, n] of [[999, 4], [1, 6], [2000, 8], [4000, 10], [3000, 10], [5000, 12]]) {
+      await advance(ms)
+      await settle()
+      expect(calls).toHaveLength(n)
+    }
+  })
+
+  it('a batch with a cursor that is taken ends the run: the next refusal is read again at once', async () => {
+    vi.useFakeTimers()
+    const { calls, fetchPage } = refusing(false, false, true)
+    mount(fetchPage, makeBox(100).box)
+    await settle()
+    await advance(1000)
+    await settle()
+    expect(calls).toEqual([undefined, 'c1', undefined, 'c1', undefined, 'c1', 'c2', undefined, 'c1'])
+  })
+
+  it('unmounting while a refused list waits: nothing is asked and the list is not emptied', async () => {
+    vi.useFakeTimers()
+    const { calls, fetchPage } = refusing()
+    const view = mount(fetchPage, makeBox(100).box)
+    await settle()
+    const before = stored()
+    expect(before?.items).toHaveLength(1)
+    view.unmount()
+    await advance(10_000)
+    expect(calls).toHaveLength(4)
+    expect(stored()).toBe(before)
+  })
+
   it('unmounting while a retry waits: the timer asks nothing', async () => {
     vi.useFakeTimers()
     let calls = 0

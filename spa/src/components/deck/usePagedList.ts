@@ -1,7 +1,8 @@
 // spa/src/components/deck/usePagedList.ts — a list read batch by batch as the reader nears the bottom of `box`. The rows and the cursor live
 // in `sidebar-memory` (the tab unmounts on a tab switch); only the request in flight lives here, and it is aborted with the component.
 // A batch is asked for on mount (nothing loaded), when the box is within NEAR_END of the bottom (scroll, or after a batch landed — which also
-// covers a content too short to scroll). 409 `cursor_stale` and 400 `bad_cursor` empty the list and start over; any other failure,
+// covers a content too short to scroll). 409 `cursor_stale` and 400 `bad_cursor` empty the list and start over (at once the first time,
+// after the back-off below when cursors are refused in a row); any other failure,
 // including no answer within REQUEST_MS, asks the same batch again by itself (1 s, 2 s, 4 s, then every 8 s, as useOlderTurns backs off)
 // for as long as the tab is open.
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
@@ -39,6 +40,8 @@ export function usePagedList<T>({ paneKey, binding, tab, listKey, box, fetchPage
   const fetchRef = useRef(fetchPage)
   useLayoutEffect(() => { fetchRef.current = fetchPage })
   const inflight = useRef<AbortController | null>(null)
+  /** Cursors refused in a row: no batch asked with a cursor was taken in between. */
+  const refused = useRef(0)
 
   // Declared first: on a new key the old request is gone before the next effect asks.
   useEffect(() => () => { inflight.current?.abort(); inflight.current = null }, [paneKey, binding, tab, listKey])
@@ -68,6 +71,7 @@ export function usePagedList<T>({ paneKey, binding, tab, listKey, box, fetchPage
         inflight.current = null
         // Read again: rows may have been added on top while the request was out.
         const old = read()
+        if (cursor !== undefined) refused.current = 0
         setSidebarList(paneKey, binding, tab, {
           ...(old && cursor !== undefined ? old : { key: listKey, first: page.items[0], rev: ++revs }),
           items: [...(old?.items ?? []), ...page.items], cursor: page.cursor ?? null, done: !page.cursor,
@@ -76,8 +80,10 @@ export function usePagedList<T>({ paneKey, binding, tab, listKey, box, fetchPage
         if (ac.signal.aborted) return
         const code = err instanceof ConversationApiError ? err.code : ''
         if (code !== 'cursor_stale' && code !== 'bad_cursor') { setTimeout(() => void run(retries + 1), Math.min(RETRY_MS * 2 ** retries, RETRY_MAX_MS)); return }
-        inflight.current = null
-        setSidebarList(paneKey, binding, tab, undefined)
+        const restart = () => { if (ac.signal.aborted) return; inflight.current = null; setSidebarList(paneKey, binding, tab, undefined) }
+        const again = refused.current++
+        if (!again) restart()
+        else setTimeout(restart, Math.min(RETRY_MS * 2 ** (again - 1), RETRY_MAX_MS))
       } finally {
         clearTimeout(timer)
         ac.signal.removeEventListener('abort', cancel)
