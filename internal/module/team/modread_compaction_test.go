@@ -72,7 +72,7 @@ func TestModReader_MemberWithUnreadableSwitchesStillGetsCompaction(t *testing.T)
 func TestModReader_MemberCompactionIsManagedOnTheWire(t *testing.T) {
 	f := newFixture(t)
 	sid := "sid-member"
-	f.makeMember(sid) // fakeAllOn: member_auto is on
+	f.makeMember(sid)
 	check := func(who string, raw []byte) {
 		t.Helper()
 		var e map[string]any

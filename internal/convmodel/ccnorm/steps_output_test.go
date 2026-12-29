@@ -338,15 +338,15 @@ func TestOutput_ManyResultBlocksTotalsCoverWholeResult(t *testing.T) {
 
 	// 50,000 tiny blocks, every other one an image: bounded work and storage,
 	// exact totals (25,000 "x" + 25,000 "[image]" + 49,999 newlines)
-	start := time.Now()
+	start := cpuTime(t)
 	o = outputOfResult(t, "Read", resultBlocks(50000, func(i int) string {
 		if i%2 == 1 {
 			return tinyImage
 		}
 		return tinyText
 	}))
-	if d := time.Since(start); d > 10*time.Second {
-		t.Errorf("took %v", d)
+	if d := cpuTime(t) - start; d > 10*time.Second {
+		t.Errorf("took %v of CPU", d)
 	}
 	if o.TotalLines != 50000 || o.TotalBytes != 25000+25000*len(imagePlaceholder)+49999 {
 		t.Errorf("lines %d bytes %d", o.TotalLines, o.TotalBytes)
