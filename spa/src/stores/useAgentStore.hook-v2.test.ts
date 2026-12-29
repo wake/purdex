@@ -237,3 +237,39 @@ describe('backgroundOf', () => {
     expect(backgroundOf({ ...ev('idle'), background: 'teleport' as unknown as 'monitor' })).toBeUndefined()
   })
 })
+
+describe('an interrupted turn is not news (the person stopped it)', () => {
+  const stopped = ev('idle', { outcome: 'interrupted' })
+
+  it('running → idle interrupted, off screen: no unread', () => {
+    seed('dev', 'running')
+    hook('dev', stopped)
+    expect(st().unread[key('dev')]).toBeUndefined()
+  })
+
+  it('an unread waiting keeps its unread', () => {
+    seed('dev', 'running')
+    hook('dev', ev('waiting', { raw_event_name: 'PdxPermissionRequest' }))
+    hook('dev', stopped)
+    expect(st().unread[key('dev')]).toBe(true)
+  })
+
+  it('a snapshot resend of idle interrupted', () => {
+    seed('dev', 'running')
+    st().applyAgentSnapshot(H, [{ session: 'dev', event: { ...stopped, raw_event_name: 'replay', snapshot: true } }])
+    expect(st().unread[key('dev')]).toBeUndefined()
+  })
+
+  it('control: running → idle without outcome still marks unread', () => {
+    seed('dev', 'running')
+    hook('dev', ev('idle'))
+    expect(st().unread[key('dev')]).toBe(true)
+  })
+
+  it('idle interrupted → idle without outcome (withdrawn, or resent after a daemon restart): no unread', () => {
+    seed('dev', 'running')
+    hook('dev', stopped)
+    hook('dev', ev('idle'))
+    expect(st().unread[key('dev')]).toBeUndefined()
+  })
+})

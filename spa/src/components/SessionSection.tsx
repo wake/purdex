@@ -22,7 +22,7 @@ function SessionRow({ hostId, session, disabled, onSelect }: {
   disabled: boolean
   onSelect: NewTabProviderProps['onSelect']
 }) {
-  const { agentIcon, agentStatus, subagentRefs, isUnread, tabIndicatorStyle } =
+  const { agentIcon, agentStatus, subagentRefs, isUnread, tabIndicatorStyle, lightNote } =
     useSessionAgentIndicator(hostId, session.code)
   const IconComponent = agentIcon ?? TerminalWindow
   return (
@@ -55,7 +55,7 @@ function SessionRow({ hostId, session, disabled, onSelect }: {
       }}
     >
       <span className="relative inline-flex items-center justify-center w-4 h-4 flex-shrink-0">
-        <TabIcon IconComponent={IconComponent} agentStatus={agentStatus} tabIndicatorStyle={tabIndicatorStyle} isActive={false} iconSize={14} subagentRefs={subagentRefs} isUnread={isUnread} />
+        <TabIcon IconComponent={IconComponent} agentStatus={agentStatus} tabIndicatorStyle={tabIndicatorStyle} isActive={false} iconSize={14} subagentRefs={subagentRefs} isUnread={isUnread} lightNote={lightNote} />
       </span>
       {/* Cap the name at half-width ONLY when a pane title shares the row, so
           the title keeps room; with no title a long name uses the full width. */}
