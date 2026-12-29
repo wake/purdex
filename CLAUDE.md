@@ -119,7 +119,16 @@ mlab 是多條線、多個 session 共用的主機：一個 `go test ./...` 或 
 | 發版 | lead | go 全套（`-p 3`、`-timeout 30m`）、vitest 全套（`--maxWorkers=3`）＋`tsc -b --force`、mod 全部；沒改到的區塊沿用上一次的結果。紅了就找出是哪張 PR，往前修，不出版。bump PR 跑一次 `pdx test arch-guard-tighten` 收緊 baseline |
 
 - **tsc**：`spa/tsconfig*.json` 的 `tsBuildInfoFile` 還在 `node_modules/.tmp/` 時，worktree 把 `node_modules` symlink 到主 checkout 會共用增量快取、顯示假綠（#2796），PR 層要用 `tsc -b --force`；快取改成每個 worktree 一份之後，PR 層用 `tsc -b`（增量）即可，`--force` 只留在發版。
-- **架構守門（2026-12-30 起 PR 層必跑）**：`pdx test arch-guard`，平常約 15～30 秒（主機忙時量到過 43 秒），不占重名額。只管 `cmd`、`internal`、`spa/src`、`electron` 四個目錄，現在有三支規則。**行數**：不在 baseline 裡的檔，上限是 Go／JS 800 行、TS 500 行、TSX 400 行（原本在門檻以下的檔長過門檻、新檔一開始就超過，都算）；已經列在 `internal/archguard/baseline/file-lines.txt` 的檔，以那一行的上限為準。**測試裡的 `time.Sleep`**：按套件目錄計數，不准比 `baseline/go-test-sleep.txt` 多（沒列的目錄是 0），改成等條件成立（channel，或輪詢到逾時）。**自己寫的回應函式**（`writeJSON`、`writeError` 這類）：按套件目錄計數，不准比 `baseline/go-response-helper.txt` 多，新程式改用 `internal/httpx` 的 `WriteJSON`／`WriteError`。**要在已併入最新 main 的 head 上跑，不適用「沿用先前結果」**（main 收緊過 baseline 的話，舊的結果不算數）。只跑 `go-changed` 不夠：沒寫理由就放寬上限，只有這個 task 抓得到。紅了照訊息做：把新增的部分放到別的檔；真的要留在原處，就在 baseline 加一行或改那一行的上限（鍵、上限、理由以 tab 分隔，照路徑排序），理由寫 PR 或 issue 編號與原因；那一行原本就有理由時，再調高要換成這一次的理由。檔案變小不必改 baseline。規格：`docs/specs/2026-12-29-arch-guard-spec.md`。
+- **架構守門（PR 層必跑）**：`pdx test arch-guard`，約 15～45 秒，不占重名額。只管 `cmd`、`internal`、`spa/src`、`electron`；每支規則的現況記在 `internal/archguard/baseline/`，只准持平或變好：
+  - 檔案行數（非測試檔）：不在 baseline 的檔上限 Go／JS 800、TS 500、TSX 400，已列的照那一行；超過就把新增的部分放到別的檔。
+  - Go 測試的 `time.Sleep`：改成等條件成立（channel，或輪詢到逾時）。
+  - Go 自己寫的 `writeJSON`、`writeError` 這類函式：改用 `internal/httpx`。
+  - SPA 直接呼叫 `fetch`：改用 `hostFetch`、`pinnedHostFetch` 或 `nexFetch`。
+  - SPA 在 `lib/storage/` 以外用 `localStorage`：改用那裡的儲存層。
+  - 檔名或目錄名含 `helper(s)`、`util(s)`、`misc`：改成說得出內容的名字。
+  - 另外，相容程式碼要標 `COMPAT(<名字>) revisit:YYYY-MM-DD <什麼時候可以刪>`；格式錯會紅，過期只列出來。
+
+  **要在已併入最新 main 的 head 上跑，不沿用先前結果，也不能用 `go-changed` 代替。** 真的要放寬，就在 baseline 加或改那一行，理由寫這一次的 PR 或 issue 編號與原因；變好不必改 baseline。細節：`docs/specs/2026-12-29-arch-guard-spec.md`。
 - **重指令一律交給 wwd**（測試與建置用 `pdx test <task>`，沒有對應 task 就用 `pdx test --adhoc -- …`；mod 的 entry 開著時會把這類指令自動改成 `pdx test`，會排隊的前景呼叫自動轉背景）。舊的 `pdx gate`／shim 已移除（`pdx gate` 現在是 unknown command），別再包它；被 wwd 排隊時照提示等，不要自己加 `&`、改用真實執行檔路徑或其他方式繞過。
 - **codex review 的 prompt 一律附上**：「不要執行 go test ./... 或完整 vitest；要驗證最多只跑受影響的單一套件／測試檔」。
 - **派 subagent／member 的 brief 一律附上這三層**。
