@@ -1,7 +1,7 @@
 // spa/src/components/relay/HalfHandoffMark.tsx — 「已寫好接力檔」: a quiet mark on a session row whose relay wrote its handoff
 // file and did not clear the session (relay v2 contract 5). It sits beside the row's text and does not compete with the
 // status light: muted, small, no colour of its own (theme tokens only). The tooltip says where the file is and when it was
-// written. `chip` has the words (the team panel's row, with the host chip and the paused mark); `icon` is the icon alone, with
+// written. `chip` has the words (the team panel's row, with the host chip); `icon` is the icon alone, with
 // the words in its aria-label, for the places with no room (a tab, a lead row, a bead). Renders nothing without a handoff.
 import { NotePencil } from '@phosphor-icons/react'
 import { useCoarseNow } from '../../hooks/useCoarseNow'

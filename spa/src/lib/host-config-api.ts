@@ -15,15 +15,12 @@ export type ResumeTemplateOverrides = Record<string, { exact: string; fallback: 
 /** A quick reply: `title` is drawn on the button, `content` is what a tap sends (quick replies v2). */
 export interface QuickReply { id: string; title: string; content: string }
 /**
- * Host config `relay` (lead-team-relay spec §8.7 (a)): the two self-relay switches; a member has none (U13). The same
- * row holds the three relay prompt bodies (§8.8, P9a-1; absent = the built-in default) — carried along untouched, so
- * a switch toggle, which PUTs the whole row, never wipes them.
+ * Host config `relay` (lead-team-relay spec §8.7 (a)): the three relay prompt bodies (§8.8, P9a-1; absent = the
+ * built-in default) and `spawn_resource_check` (RT-5a). A save PUTs the whole row, so each is carried along.
  */
 export interface RelaySwitches {
-  self_solo: boolean
-  self_lead: boolean
-  /** Automatic relay reminders for members. Default on; on the wire only when false (see `wireItems`). */
-  member_auto: boolean
+  /** No screen edits it; carried so a prompt save does not turn it off. */
+  spawn_resource_check?: boolean
   prompt_write?: string
   prompt_fix?: string
   prompt_seed?: string
@@ -100,12 +97,6 @@ export async function fetchHostConfig(hostId: string, signal?: AbortSignal): Pro
 
 /** A daemon from before v2 reads only `text` and drops the rest, so a quick reply also goes out as `text: content`. */
 function wireItems(collection: HostConfigCollection, items: unknown): unknown {
-  if (collection === 'relay') {
-    // `member_auto` is on the wire only when false: an older daemon/App rejects the key it does not know, and a
-    // row that is on by default must stay readable to them.
-    const { member_auto, ...rest } = items as RelaySwitches
-    return member_auto === false ? { ...rest, member_auto } : rest
-  }
   if (collection !== 'quick-replies') return items
   return (items as QuickReply[]).map((r) => ({ id: r.id, title: r.title, content: r.content, text: r.content }))
 }

@@ -95,8 +95,6 @@ type Store struct {
 	afterMemberOpInsert func() error
 	// afterRelayCommandEnqueue, when set, fails a remote member relay right after its command was enqueued, before the commit (tests).
 	afterRelayCommandEnqueue func() error
-	// afterAskAccept, when set, fails CreateMemberRelayOp right after the open ask was marked accepted, before the commit (tests).
-	afterAskAccept func(tx *sql.Tx) error
 	// beforeMemberOpMove, when set, runs in a relay card's transaction (closeRelayCard) after the row's close and before its op's
 	// move; an error fails (and rolls back) the whole close (tests: fault injection). nil in production.
 	beforeMemberOpMove func() error
@@ -208,10 +206,6 @@ func OpenStore(path string) (*Store, error) {
 	if _, err := db.Exec(relaySchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate team db (relay): %w", err)
-	}
-	if _, err := db.Exec(relayAskSchema); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("migrate team db (relay asks): %w", err)
 	}
 	if _, err := db.Exec(teamSchema); err != nil {
 		db.Close()

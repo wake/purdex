@@ -145,21 +145,32 @@ func TestRelayCmd_Refusals(t *testing.T) {
 	}
 }
 
-// The lead's relay is the answer to an open ask of that session, accepted in the op's transaction.
-func TestRelayCmd_AcceptsTheSessionsOpenAsk(t *testing.T) {
+// A relay command whose last write (the command log) fails leaves neither the op nor the command's records; the retry then applies.
+func TestRelayCmd_IsOneTransaction(t *testing.T) {
 	s := openTestStore(t)
 	seedLeadMember(t, s, "mk-1", "sid-1")
-	if _, err := s.db.Exec(`INSERT INTO relay_asks (id, team_id, spawn_op, session_id, used_pct, window, state, created_at, expires_at)
-		VALUES ('ask-1', 'team-L', 'mk-1', 'sid-1', 71, 200000, 'open', 900, 5000)`); err != nil {
+	if _, err := s.db.Exec(`CREATE TRIGGER boom BEFORE INSERT ON team_command_log BEGIN SELECT RAISE(ABORT, 'boom'); END`); err != nil {
 		t.Fatal(err)
 	}
-	mustApply(t, s, relayPlanFor(relayCmdFor(cmdUUID1, "mk-1", relayOpID)))
-	var state, opID string
-	if err := s.db.QueryRow(`SELECT state, op_id FROM relay_asks WHERE id = 'ask-1'`).Scan(&state, &opID); err != nil {
+	p := relayPlanFor(relayCmdFor(cmdUUID1, "mk-1", relayOpID))
+	if _, err := s.ApplyTeamCommand(p); err == nil {
+		t.Fatal("injected failure was swallowed")
+	}
+	if _, ok := opState(t, s, relayOpID); ok {
+		t.Fatal("the op survived a rolled-back apply")
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM team_relay_commands) + (SELECT COUNT(*) FROM team_command_log)`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("command records = %d (%v), want 0", n, err)
+	}
+	if _, err := s.db.Exec(`DROP TRIGGER boom`); err != nil {
 		t.Fatal(err)
 	}
-	if state != "accepted" || opID != relayOpID {
-		t.Fatalf("ask = %s op %q, want accepted by %s", state, opID, relayOpID)
+	if res := mustApply(t, s, p); res.Replayed || res.Status != http.StatusOK {
+		t.Fatalf("retry = %+v", res)
+	}
+	if res := mustApply(t, s, p); !res.Replayed {
+		t.Fatalf("a second retry is not a replay: %+v", res)
 	}
 }
 

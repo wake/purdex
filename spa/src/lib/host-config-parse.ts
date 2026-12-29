@@ -23,7 +23,7 @@ export type HostConfigProblem =
   | { kind: 'shape' }
   /** `count` rows (resume templates: agents) are malformed and hidden. */
   | { kind: 'rows'; count: number }
-  /** The relay switches do not read: the daemon refuses self relay, so both show off. */
+  /** The relay row does not read: it shows as empty, and saving any prompt rewrites it. */
   | { kind: 'relay' }
 
 export interface ParsedCollection<T> { items: T; revision: number; problem: HostConfigProblem | null }
@@ -226,9 +226,10 @@ export function parseResumeTemplates(raw: unknown, hostId: string): ParsedCollec
   return { items, revision, problem: problemOf(raw, hostId, field, entries.length - kept.length) }
 }
 
-const RELAY_SWITCHES = ['self_solo', 'self_lead', 'member_auto'] as const
+/** Retired: the daemon still sends them (and older rows hold them), so they are known, but neither checked nor kept. */
+const RELAY_IGNORED = ['self_solo', 'self_lead', 'member_auto'] as const
 const RELAY_PROMPTS = ['prompt_write', 'prompt_fix', 'prompt_seed'] as const
-const RELAY_KEYS: readonly string[] = [...RELAY_SWITCHES, ...RELAY_PROMPTS]
+const RELAY_KEYS: readonly string[] = [...RELAY_IGNORED, 'spawn_resource_check', ...RELAY_PROMPTS]
 
 /** The warning for each of the shared check's answers (`relay-prompt-check`, the editor's rules too). */
 const RELAY_PROMPT_PROBLEM: Record<RelayPromptProblem, string> = {
@@ -240,9 +241,9 @@ const RELAY_PROMPT_PROBLEM: Record<RelayPromptProblem, string> = {
 
 /**
  * Why the daemon's PUT would refuse this stored body (`relayPromptsOf`: blank is
- * the default, else `ValidateRelayPromptBody`), or null. A toggle sends the row
- * back whole, so a body it refuses would lock the switches. An unpaired
- * surrogate the daemon would take, but as U+FFFD: dropped too, so a toggle
+ * the default, else `ValidateRelayPromptBody`), or null. A save sends the row
+ * back whole, so a body it refuses would lock every save. An unpaired
+ * surrogate the daemon would take, but as U+FFFD: dropped too, so a save
  * never rewrites a body into one nobody wrote.
  */
 function relayPromptProblem(v: unknown): string | null {
@@ -253,23 +254,22 @@ function relayPromptProblem(v: unknown): string | null {
 }
 
 /**
- * The daemon's READ path, exactly (`relay.go` RelaySwitches → relayFields +
- * relaySwitchesOf): an object of the six known keys; an unknown key, or a
- * present switch that is not a boolean (null included), makes the whole value
- * unreadable; a missing switch is on. The prompt bodies are not the switches'
- * business there either: one the daemon would take is kept as stored, any other
+ * The daemon's READ path (`relay.go` RelaySwitches → relayFields +
+ * relaySwitchesOf): an object of the seven known keys; an unknown key, or a
+ * `spawn_resource_check` that is not a boolean (null included), makes the whole
+ * value unreadable. The retired switches are ignored. The prompt bodies are not
+ * the switches' business there either: one the daemon would take is kept as stored, any other
  * is dropped (`dropped`) — the next write then stores the default.
  */
 function readRelay(items: unknown, dropped: string[]): RelaySwitches | string {
   if (!isObject(items)) return 'items is not an object'
   const unknown = Object.keys(items).find((k) => !RELAY_KEYS.includes(k))
   if (unknown !== undefined) return `unknown key ${unknown}`
-  const out: RelaySwitches = { self_solo: true, self_lead: true, member_auto: true }
-  for (const key of RELAY_SWITCHES) {
-    if (!Object.hasOwn(items, key)) continue
-    const v = items[key]
-    if (typeof v !== 'boolean') return `${key} is not a boolean`
-    out[key] = v
+  const out: RelaySwitches = {}
+  if (Object.hasOwn(items, 'spawn_resource_check')) {
+    const v = items.spawn_resource_check
+    if (typeof v !== 'boolean') return 'spawn_resource_check is not a boolean'
+    out.spawn_resource_check = v
   }
   for (const key of RELAY_PROMPTS) {
     if (!Object.hasOwn(items, key)) continue
@@ -281,14 +281,11 @@ function readRelay(items: unknown, dropped: string[]): RelaySwitches | string {
   return out
 }
 
-/**
- * An unreadable value fails CLOSED, as on the daemon, which then refuses self
- * relay (503): both switches show off — never the defaults (on).
- */
+/** An unreadable value reads as empty, with a `relay` problem. */
 export function parseRelay(raw: unknown, hostId: string): ParsedCollection<RelaySwitches> {
   const off = (revision: number, why: string): ParsedCollection<RelaySwitches> => {
-    warn(hostId, 'relay', `${why}; the daemon refuses self relay, showing the switches off`)
-    return { items: { self_solo: false, self_lead: false, member_auto: false }, revision, problem: { kind: 'relay' } }
+    warn(hostId, 'relay', `${why}; showing the relay settings as empty`)
+    return { items: {}, revision, problem: { kind: 'relay' } }
   }
   if (!isObject(raw)) return off(0, 'collection is not an object')
   const revision = revisionOf(raw, hostId, 'relay')
@@ -296,7 +293,7 @@ export function parseRelay(raw: unknown, hostId: string): ParsedCollection<Relay
   const read = readRelay(raw.items, dropped)
   if (typeof read === 'string') return off(revision, read)
   for (const why of dropped) warn(hostId, 'relay', why)
-  // The daemon marks an unreadable value `invalid` and already sends both switches off.
+  // The daemon marks an unreadable value `invalid` and already sends the empty one.
   return { items: read, revision, problem: problemOf(raw, hostId, 'relay', dropped.length, 'relay') }
 }
 
