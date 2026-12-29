@@ -223,7 +223,7 @@ JS 是另外加的：掛在 mod 的兩個檔也超過 800 行，沒有理由不�
 
 ### 5.6 `vague-names`：模糊命名（1d）
 
-- 檔名或目錄名照 `-`、`_`、`.` 與駝峰切詞，任一詞是 `helper`、`helpers`、`util`、`utils`、`misc` 就算一筆。`URLUtils` 切成 `URL`、`Utils`；全小寫連寫的（`proxyhelper`）與接著數字的（`utils2d`）切不開，不算。
+- 檔名或目錄名照 `-`、`_`、`.` 與駝峰切詞，任一詞是 `helper`、`helpers`、`util`、`utils`、`misc` 就算一筆。`URLUtils` 切成 `URL`、`Utils`；全小寫連寫的（`proxyhelper`）與接著數字的（`utils2d`）切不開，不算。駝峰只認英文字母。
 - 鍵是取了那個名字的檔案或目錄的路徑，值是 1。模糊的目錄只算目錄自己一筆，不連帶算裡面的檔。
 - 只管非測試檔。`helpers_test.go` 是 Go 測試常見的寫法，不擋。
 
