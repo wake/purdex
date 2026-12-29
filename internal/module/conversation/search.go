@@ -35,7 +35,8 @@ type searchHitJSON struct {
 // validQuery trims q and checks its length: at least 1 rune when it holds a CJK character, else 2 (the rule of
 // spa/src/lib/nex/transcript-search.ts). code is "" when q may be searched, else the error code.
 func validQuery(q string) (trimmed, code string) {
-	q = strings.TrimSpace(q)
+	// Cut what the JavaScript trim() of spa/src/lib/nex/transcript-search.ts cuts: U+FEFF too, but not U+0085.
+	q = strings.TrimFunc(q, func(r rune) bool { return r == '\uFEFF' || unicode.IsSpace(r) && r != '\u0085' })
 	minRunes := 2
 	// ー and ｰ are Script=Common, so they are named on their own.
 	if strings.IndexFunc(q, func(r rune) bool {

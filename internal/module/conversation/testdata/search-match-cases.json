@@ -23,6 +23,8 @@
   { "q": "ΣΣ", "text": "σς", "valid": true, "match": true },
   { "q": "5k", "text": "5\u212A", "valid": true, "match": true },
   { "q": "\u212A\u212A", "text": "kk", "valid": true, "match": true },
+  { "q": "ss", "text": "\u017F\u017F", "valid": true, "match": true },
+  { "q": "ii", "text": "\u0130\u0130", "valid": true, "match": false },
   { "q": "ＡＢ", "text": "ａｂ", "valid": true, "match": true },
   { "q": "ab", "text": "ａｂ", "valid": true, "match": false },
   { "q": "１２", "text": "12", "valid": true, "match": false },

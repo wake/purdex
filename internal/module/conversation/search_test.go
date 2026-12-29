@@ -48,6 +48,8 @@ func TestSearch_QueryLength(t *testing.T) {
 		strings.Repeat("字", 257):             "query_too_long",
 		strings.Repeat("a", 257):             "query_too_long",
 		"a":                                  "query_too_short",
+		"\u0085a":                            "",                // JS trim() keeps U+0085 …
+		"\uFEFFa":                            "query_too_short", // … and cuts U+FEFF
 	} {
 		if _, code := validQuery(q); code != want {
 			t.Errorf("%d runes: code %q, want %q", utf8.RuneCountInString(q), code, want)
