@@ -22,7 +22,7 @@ const scrollTo = (b: ReturnType<typeof makeBox>, top: number) => { b.g.top = top
 const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve() })
 
 const mount = (fetchPage: Fetch, box: HTMLElement | null, listKey = '') =>
-  renderHook((p: { listKey: string; binding?: string }) => usePagedList<number>({ paneKey: P, binding: p.binding ?? B, tab: 'prompts', listKey: p.listKey, box, fetchPage }), { initialProps: { listKey } })
+  renderHook((p: { listKey: string; binding?: string }) => usePagedList<number>({ paneKey: P, binding: p.binding ?? B, tab: 'prompts', listKey: p.listKey, box, fetchPage }), { initialProps: { listKey } as { listKey: string; binding?: string } })
 const stored = () => readSidebar(P, B).lists.prompts as PagedList<number> | undefined
 
 beforeEach(() => { forgetSidebar(P); openSidebarTab(P, B, 'prompts') })
