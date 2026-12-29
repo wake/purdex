@@ -110,22 +110,18 @@ describe('RelaySection on a host with spawn_resource_check on (#3970)', () => {
   const three = { self_solo: false, self_lead: false, member_auto: false }
   afterEach(() => { vi.unstubAllGlobals() })
 
-  it.each([
-    ['spawn check on, a daemon that still sends the three retired switches', three, on],
-    ['spawn check on, a daemon that no longer sends them', {}, on],
-    ['spawn check off, a daemon that still sends the three retired switches', three, bodies],
-  ])('%s: a third prompt is saved with the row kept and no retired switch', async (_name, retired, stored) => {
-    const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+  /** A daemon holding `stored` at revision 7; `put` answers each PUT. Returns the bodies it was sent, in order. */
+  const open = async (stored: object, put: (items: object, nth: number) => Response) => {
     const puts: unknown[] = []
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
       if (init?.method === 'PUT') {
         const sent = JSON.parse(String(init.body)) as { items: object }
-        puts.push(sent)
-        return json({ items: { ...retired, ...sent.items }, revision: 8 })
+        return put(sent.items, puts.push(sent))
       }
       return json({
         projects: { items: [], revision: 0 }, commands: { items: [], revision: 0 }, resumeTemplates: { items: {}, revision: 0 },
-        relay: { items: { ...retired, ...stored }, revision: 7 },
+        relay: { items: stored, revision: 7 },
       })
     }))
     useHostConfigStore.setState({ byHost: {}, load: realLoad, saveRelay: realSaveRelay })
@@ -133,9 +129,35 @@ describe('RelaySection on a host with spawn_resource_check on (#3970)', () => {
     render(<RelaySection hostId={H} />)
     await screen.findByTestId('relay-prompt-fix')
     expect(screen.queryByTestId('host-config-problem')).toBeNull()
+    return puts
+  }
+
+  it.each([
+    ['spawn check on, a daemon that still sends the three retired switches', three, on],
+    ['spawn check on, a daemon that no longer sends them', {}, on],
+    ['spawn check off, a daemon that still sends the three retired switches', three, bodies],
+  ])('%s: two saves in a row keep the row and send no retired switch', async (_name, retired, stored) => {
+    const puts = await open({ ...retired, ...stored }, (items, nth) => json({ items: { ...retired, ...items }, revision: 7 + nth }))
     fireEvent.change(screen.getByTestId('relay-prompt-fix-box'), { target: { value: 'my fix' } })
     fireEvent.click(screen.getByTestId('relay-prompt-fix-save'))
-    await waitFor(() => expect(puts).toEqual([{ items: { ...stored, prompt_fix: 'my fix' }, baseRevision: 7 }]))
+    const first = { items: { ...stored, prompt_fix: 'my fix' }, baseRevision: 7 }
+    await waitFor(() => expect(puts).toEqual([first]))
+    // The second one is built from the daemon's answer to the first.
+    await waitFor(() => expect(useHostConfigStore.getState().byHost[H].revisions.relay).toBe(8))
+    fireEvent.click(screen.getByTestId('relay-prompt-seed-restore'))
+    await waitFor(() => expect(puts).toEqual([first, { items: { ...first.items, prompt_seed: '' }, baseRevision: 8 }]))
+  })
+
+  it('a save after a 409 keeps the switch the 409 carried', async () => {
+    const current = { ...three, spawn_resource_check: true, prompt_write: 'theirs' }
+    const puts = await open({ ...three, ...bodies }, (items, nth) => nth === 1
+      ? json({ items: current, revision: 9 }, 409) : json({ items: { ...three, ...items }, revision: 10 }))
+    fireEvent.change(screen.getByTestId('relay-prompt-fix-box'), { target: { value: 'my fix' } })
+    fireEvent.click(screen.getByTestId('relay-prompt-fix-save'))
+    await waitFor(() => expect(useHostConfigStore.getState().byHost[H].revisions.relay).toBe(9))
+    await waitFor(() => expect((screen.getByTestId('relay-prompt-fix-save') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByTestId('relay-prompt-fix-save'))
+    await waitFor(() => expect(puts[1]).toEqual({ items: { spawn_resource_check: true, prompt_write: 'theirs', prompt_fix: 'my fix' }, baseRevision: 9 }))
   })
 })
 

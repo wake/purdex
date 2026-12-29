@@ -13,7 +13,6 @@ vi.mock('./TeamSeatIcon', () => ({
 import { TeamPanelArea } from './TeamPanelArea'
 import { TeamDisplayProvider } from './TeamDisplayProvider'
 import { HOST, resetTeamStores, seedScene } from '../../lib/team/__tests__/team-fixture'
-import { useTeamRosterStore } from '../../stores/useTeamRosterStore'
 import { useShownHostsStore } from '../../stores/useShownHostsStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { useAgentStore } from '../../stores/useAgentStore'
