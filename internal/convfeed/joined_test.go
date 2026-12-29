@@ -241,12 +241,14 @@ func TestJoinedEntry_AGapAfterTheJoinLosesNothing(t *testing.T) {
 	s.id, s.err = "cur", nil // a search at its bound, then another file and a search that is not: no wait is left over
 	refresh(t, e, s.source())
 	s.cur.Append(turns(3, 4)...)
-	e.feedHook = func(int64, []byte) ([]ccnorm.Change, error) { return nil, ccnorm.ErrGap }
+	e.feedHook = func(int64, []byte) ([]ccnorm.Change, error) { // once: a second try of the current file alone would succeed
+		e.feedHook = nil
+		return nil, ccnorm.ErrGap
+	}
 	if _, err := e.Refresh(context.Background(), s.source()); !errors.Is(err, ccnorm.ErrGap) {
 		t.Fatal(err)
 	}
 	wantEmpty(t, e)
-	e.feedHook = nil
 	refresh(t, e, s.source())
 	wantModel(t, e, turns(0, 4)...)
 }
