@@ -1,7 +1,7 @@
 // spa/src/components/deck/PromptsTab.tsx — the sidebar's "my messages" (spec §4.3): the person's own messages, newest first, read in
 // batches from the daemon; newer ones of the loaded conversation are added on top without asking. A click brings the message into view,
 // asking for its window first when it is not loaded.
-import { useLayoutEffect, useState } from 'react'
+import { useCallback, useLayoutEffect, useState } from 'react'
 import { fetchPrompts, type PromptEntry } from '../../lib/conversations/api'
 import { findKey } from '../../lib/conversations/find-memory'
 import { userText, userUnitId } from '../../lib/conversations/find-units'
@@ -36,6 +36,7 @@ export function PromptsTab({ paneKey, binding, hostId, sessionId, narrow }: Side
   const t = useI18nStore((s) => s.t)
   // The sidebar's content area is what scrolls.
   const [box, setBox] = useState<HTMLElement | null>(null)
+  const attach = useCallback((node: HTMLElement | null) => setBox(node?.parentElement ?? null), [])
   const [gone, setGone] = useState<string | null>(null)
   const list = usePagedList<PromptEntry>({
     paneKey, binding, tab: 'prompts', listKey: '', box,
@@ -69,7 +70,7 @@ export function PromptsTab({ paneKey, binding, hostId, sessionId, narrow }: Side
 
   const now = Date.now()
   return (
-    <div ref={(node) => setBox(node?.parentElement ?? null)}>
+    <div ref={attach}>
       <ul>
         {list?.items.map((p) => (
           <li key={p.id} data-testid="prompt-row">
