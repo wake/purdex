@@ -2,7 +2,9 @@
 // and how far it was scrolled. A tab-hosted view unmounts when the tab is switched away (CLAUDE.md), so this lives here,
 // keyed by pane, and the panel reads it back on mount. Content is held by REFERENCE (turn / step ids), never a copy of the
 // items: the conversation keeps changing under an open panel and the panel shows the current steps. Memory only.
-import { useEffect, useSyncExternalStore } from 'react'
+import { createContext, useEffect, useSyncExternalStore } from 'react'
+import { bindingMatchesLegacy, type SessionBinding } from '../rebuild/binding'
+import { settleTreeMemory, treeBinding } from '../file-tree-memory'
 
 export type PanelContent =
   /** One chain (run) of a turn: the chat work-row click. `firstStepId` names the run, `turnId` its turn. */
@@ -13,8 +15,8 @@ export type PanelContent =
   | { kind: 'subagent'; turnId: string; stepId: string }
   /** The git change review (`components/git-review`); not a reference into the conversation. */
   | { kind: 'changes' }
-  /** The session's file tree (`components/file-tree`); not a reference into the conversation. */
-  | { kind: 'files'; hostId: string; sessionCode: string }
+  /** The session's file tree (`components/file-tree`); not a reference into the conversation. `tmuxInstance`: a restarted tmux gives the same code out again. */
+  | ({ kind: 'files' } & SessionBinding)
 
 /** The contents that point into the conversation's turns. */
 export type StepPanelContent = Exclude<PanelContent, { kind: 'changes' | 'files' }>
@@ -99,13 +101,6 @@ export function panelBack(paneId: string): void {
   emit(paneId)
 }
 
-function dropPanelBack(paneId: string): void {
-  const prev = states.get(paneId)
-  if (!prev?.back) return
-  states.set(paneId, { ...prev, back: undefined })
-  emit(paneId)
-}
-
 /** Scrolling does not notify: nothing draws from it, the next mount reads it. */
 export function setPanelScroll(paneId: string, scrollTop: number): void {
   const prev = states.get(paneId)
@@ -140,21 +135,36 @@ export function usePanel(paneId: string, binding: string): PanelState | undefine
   })
 }
 
-const isOtherTree = (c: PanelContent | undefined, hostId: string, sessionCode: string): boolean =>
-  c?.kind === 'files' && (c.hostId !== hostId || c.sessionCode !== sessionCode)
+/** Around a pane's views: the panel holds the file tree of another tmux session, and is about to be closed. */
+export const StaleFilesPanel = createContext(false)
+
+const isOtherTree = (c: PanelContent | undefined, now: SessionBinding): boolean =>
+  c?.kind === 'files' && !bindingMatchesLegacy(c, now)
+
+/** A tree opened before the pane knew its tmux generation takes the first one known: left empty it would match every later one. */
+const withGeneration = <C extends PanelContent | undefined>(c: C, tmuxInstance: string): C =>
+  c?.kind === 'files' && c.tmuxInstance === '' && tmuxInstance !== '' ? { ...c, tmuxInstance } : c
 
 /**
- * The conversation can outlive its tmux session (a rebuild): an open tree of the old one is closed, and a way back to it is
- * dropped. The pane runs it, under every view. Returns whether the panel shows such a tree now: the terminal view, where a
- * pane that changes session always lands, must not draw it, because the close comes only after that render.
+ * The conversation can outlive its tmux session (a rebuild, a tmux restart): an open tree of the old one is closed, and a way back to it is
+ * dropped. The pane runs it, under every view. Returns whether the panel shows such a tree now: no view may draw it (they read
+ * `StaleFilesPanel`), because the close comes only after that render. What the tree remembers is settled here too: a closed
+ * tree is not mounted to do it.
  */
-export function useCloseStaleFilesPanel(paneKey: string, binding: string, hostId: string, sessionCode: string): boolean {
+export function useCloseStaleFilesPanel(paneKey: string, binding: string, hostId: string, sessionCode: string, tmuxInstance: string): boolean {
   const state = usePanel(paneKey, binding)
+  useEffect(() => { settleTreeMemory(paneKey, treeBinding(hostId, sessionCode, tmuxInstance)) }, [paneKey, hostId, sessionCode, tmuxInstance])
   useEffect(() => {
     // The raw state: a panel still bound to the old conversation is rebound, and drawn, by the split right after this.
     const raw = readPanel(paneKey)
-    if (isOtherTree(raw?.content, hostId, sessionCode)) closePanel(paneKey)
-    else if (isOtherTree(raw?.back, hostId, sessionCode)) dropPanelBack(paneKey)
-  }, [state, paneKey, binding, hostId, sessionCode])
-  return isOtherTree(state?.content, hostId, sessionCode)
+    if (!raw) return
+    const now = { hostId, sessionCode, tmuxInstance }
+    if (isOtherTree(raw.content, now)) return closePanel(paneKey)
+    const content = withGeneration(raw.content, tmuxInstance)
+    const back = isOtherTree(raw.back, now) ? undefined : withGeneration(raw.back, tmuxInstance)
+    if (content === raw.content && back === raw.back) return
+    states.set(paneKey, { ...raw, content, back })
+    emit(paneKey)
+  }, [state, paneKey, binding, hostId, sessionCode, tmuxInstance])
+  return isOtherTree(state?.content, { hostId, sessionCode, tmuxInstance })
 }

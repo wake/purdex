@@ -54,7 +54,7 @@ beforeEach(() => {
   useFileTreePrefsStore.setState({ showHidden: false })
   treeList.mockReset().mockImplementation(async (_h, _s, path) =>
     path === '' ? listing([e('src', true)]) : path === 'src' ? listing([e('lib', true)]) : listing([e('a.ts')]))
-  openPanel(paneId, BIND, { kind: 'files', hostId: H, sessionCode: CODE })
+  openPanel(paneId, BIND, { kind: 'files', hostId: H, sessionCode: CODE, tmuxInstance: 'i' })
 })
 
 describe('the files panel across tab switches', () => {

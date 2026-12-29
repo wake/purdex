@@ -102,7 +102,7 @@ const fireObservers = () => act(() => {
   for (let i = 0; i < 3; i++) rig.ros.forEach((cb) => cb([{ contentRect: { width: rig.width, height: 600 } }]))
 })
 // what the deck's files button does: the terminal view has no button of its own
-const openFiles = () => act(() => openPanel(PANE, conversationBinding(H, 's1'), { kind: 'files', hostId: H, sessionCode: CODE }, { keepBack: true }))
+const openFiles = () => act(() => openPanel(PANE, conversationBinding(H, 's1'), { kind: 'files', hostId: H, sessionCode: CODE, tmuxInstance: 'i' }, { keepBack: true }))
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 beforeEach(() => {

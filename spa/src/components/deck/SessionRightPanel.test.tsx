@@ -27,7 +27,7 @@ const gitStatus = vi.hoisted(() => vi.fn())
 vi.mock('../../lib/git-review/api', () => ({ fetchGitStatus: gitStatus }))
 
 vi.mock('../file-tree/FileTreePane', () => ({
-  FileTreePane: (p: { treeKey: string; paneId: string; hostId: string; sessionCode: string }) => <div data-testid="file-tree-stub">{`${p.treeKey}|${p.paneId}|${p.hostId}|${p.sessionCode}`}</div>,
+  FileTreePane: (p: { treeKey: string; paneId: string; hostId: string; sessionCode: string; tmuxInstance: string }) => <div data-testid="file-tree-stub">{`${p.treeKey}|${p.paneId}|${p.hostId}|${p.sessionCode}|${p.tmuxInstance}`}</div>,
 }))
 
 const PANE = 'panel-test'
@@ -329,9 +329,9 @@ describe('the changes content', () => {
 
 describe('files', () => {
   it('draws the file tree of the host and session in the panel content, titled Files', () => {
-    openPanel(PANE, BIND, { kind: 'files', hostId: 'h', sessionCode: 'code' })
+    openPanel(PANE, BIND, { kind: 'files', hostId: 'h', sessionCode: 'code', tmuxInstance: 'i' })
     mount([])
     expect(screen.getByTestId('panel-title')).toHaveTextContent(useI18nStore.getState().t('file_tree.panel_title'))
-    expect(screen.getByTestId('file-tree-stub')).toHaveTextContent(`${PANE}|${PANE}|h|code`)
+    expect(screen.getByTestId('file-tree-stub')).toHaveTextContent(`${PANE}|${PANE}|h|code|i`)
   })
 })

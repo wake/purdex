@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { clearAllPanels, conversationBinding, openPanel, readPanel, rebindPanel, setPanelScroll } from './panel-memory'
+import { renderHook } from '@testing-library/react'
+import { clearAllPanels, conversationBinding, openPanel, readPanel, rebindPanel, setPanelScroll, useCloseStaleFilesPanel } from './panel-memory'
 
 const PANE = 'pane-1'
 const A = conversationBinding('h', 'a')
 const B = conversationBinding('h', 'b')
-const files = { kind: 'files', hostId: 'h', sessionCode: 's' } as const
+const files = { kind: 'files', hostId: 'h', sessionCode: 's', tmuxInstance: 'i' } as const
 
 describe('rebindPanel', () => {
   beforeEach(() => clearAllPanels())
@@ -41,5 +42,21 @@ describe('rebindPanel', () => {
     openPanel(PANE, shell, files)
     rebindPanel(PANE, conversationBinding('h', 's'))
     expect(readPanel(PANE)?.content).toEqual(files)
+  })
+})
+
+describe('useCloseStaleFilesPanel: a tree to go back to', () => {
+  beforeEach(() => clearAllPanels())
+
+  it('takes the first generation known, and is dropped by the next one; the panel on top stays', () => {
+    openPanel(PANE, A, { ...files, tmuxInstance: '' })
+    openPanel(PANE, A, { kind: 'changes' }, { keepBack: true })
+    setPanelScroll(PANE, 40)
+    const { rerender } = renderHook(({ i }) => useCloseStaleFilesPanel(PANE, A, 'h', 's', i), { initialProps: { i: '' } })
+    expect(readPanel(PANE)?.back).toEqual({ ...files, tmuxInstance: '' })
+    rerender({ i: 'i' })
+    expect(readPanel(PANE)).toEqual({ binding: A, content: { kind: 'changes' }, back: files, scrollTop: 40 })
+    rerender({ i: 'j' })
+    expect(readPanel(PANE)).toEqual({ binding: A, content: { kind: 'changes' }, back: undefined, scrollTop: 40 })
   })
 })

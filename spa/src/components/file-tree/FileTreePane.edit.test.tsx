@@ -17,7 +17,7 @@ import { useFileTreePrefsStore } from '../../stores/useFileTreePrefsStore'
 
 const e = (name: string, isDir = false): TreeEntry => ({ name, isDir, isSymlink: false, size: 3, mtime: 0 })
 const listing = (entries: TreeEntry[]): TreeListResult => ({ root: '/proj', entries, truncated: false })
-const base = { treeKey: 't1', paneId: 'p1', hostId: 'h1', sessionCode: 's1' }
+const base = { treeKey: 't1', paneId: 'p1', hostId: 'h1', sessionCode: 's1', tmuxInstance: 'i' }
 const mount = () => render(<FileTreePane {...base} />)
 const names = () => screen.queryAllByTestId('file-tree-row').map((r) => r.getAttribute('data-path'))
 const input = () => screen.getByRole('textbox') as HTMLInputElement
