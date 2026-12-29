@@ -1,7 +1,7 @@
-// spa/src/components/deck/usePagedList.ts — a list read batch by batch as the reader nears the bottom of `box`. The rows and the cursor live
+// spa/src/components/deck/usePagedList.ts — a list read batch by batch as the reader nears one end (`end`) of `box`. The rows and the cursor live
 // in `sidebar-memory` (the tab unmounts on a tab switch); only the request in flight lives here, and it is aborted with the component.
-// A batch is asked for on mount (nothing loaded), when the box is within NEAR_END of the bottom (scroll, or after a batch landed — which also
-// covers a content too short to scroll). 409 `cursor_stale` and 400 `bad_cursor` empty the list and start over (at once the first time,
+// A batch is asked for on mount (nothing loaded), when the box is within NEAR_END of that end (scroll, or after a batch landed — which also
+// covers a content too short to scroll); the later batches only while `ready`. 409 `cursor_stale` and 400 `bad_cursor` empty the list and start over (at once the first time,
 // after the back-off below when cursors are refused in a row); any other failure,
 // including no answer within REQUEST_MS, asks the same batch again by itself (1 s, 2 s, 4 s, then every 8 s, as useOlderTurns backs off)
 // for as long as the tab is open.
@@ -16,7 +16,7 @@ export interface PagedPage<T> { items: T[]; cursor?: string; note?: string }
 export interface PagedList<T> { key: string; items: T[]; cursor: string | null; done: boolean; first?: T; rev: number; note?: string }
 let revs = 0
 
-/** As `TOP_REACH` of `hooks/useOlderTurns.ts`, at the other end. */
+/** As `TOP_REACH` of `hooks/useOlderTurns.ts`. */
 export const NEAR_END = 120
 const RETRY_MS = 1000
 const RETRY_MAX_MS = 8000
@@ -31,9 +31,12 @@ interface Args<T> {
   /** The scrolling element; null before it attaches. */
   box: HTMLElement | null
   fetchPage: (cursor: string | undefined, signal: AbortSignal) => Promise<PagedPage<T>>
+  end?: 'top' | 'bottom'
+  /** False while the box is not where the reader is yet (its scrollTop says nothing). */
+  ready?: boolean
 }
 
-export function usePagedList<T>({ paneKey, binding, tab, listKey, box, fetchPage }: Args<T>): PagedList<T> | undefined {
+export function usePagedList<T>({ paneKey, binding, tab, listKey, box, fetchPage, end = 'bottom', ready = true }: Args<T>): PagedList<T> | undefined {
   const stored = useSidebar(paneKey, binding).lists[tab] as PagedList<T> | undefined
   const list = stored?.key === listKey ? stored : undefined
   // A list of another key is dropped, not just hidden: going back to that key reads it again. Not on unmount: the list outlives the tab.
@@ -94,15 +97,18 @@ export function usePagedList<T>({ paneKey, binding, tab, listKey, box, fetchPage
     void run(0)
   }, [paneKey, binding, tab, listKey])
 
-  const nearEnd = useCallback(() => box !== null && box.scrollHeight - box.scrollTop - box.clientHeight <= NEAR_END, [box])
+  const nearEnd = useCallback(
+    () => box !== null && (end === 'top' ? box.scrollTop : box.scrollHeight - box.scrollTop - box.clientHeight) <= NEAR_END,
+    [box, end],
+  )
 
-  useEffect(() => { if (!list || nearEnd()) ask() }, [list, nearEnd, ask])
+  useEffect(() => { if (!list || (ready && nearEnd())) ask() }, [list, ready, nearEnd, ask])
   useEffect(() => {
     if (!box) return
-    const onScroll = () => { if (nearEnd()) ask() }
+    const onScroll = () => { if (ready && nearEnd()) ask() }
     box.addEventListener('scroll', onScroll)
     return () => box.removeEventListener('scroll', onScroll)
-  }, [box, nearEnd, ask])
+  }, [box, ready, nearEnd, ask])
 
   return list
 }

@@ -21,8 +21,8 @@ const makeBox = (height = 1000) => {
 const scrollTo = (b: ReturnType<typeof makeBox>, top: number) => { b.g.top = top; act(() => { b.box.dispatchEvent(new Event('scroll')) }) }
 const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve() })
 
-const mount = (fetchPage: Fetch, box: HTMLElement | null, listKey = '') =>
-  renderHook((p: { listKey: string; binding?: string }) => usePagedList<number>({ paneKey: P, binding: p.binding ?? B, tab: 'prompts', listKey: p.listKey, box, fetchPage }), { initialProps: { listKey } as { listKey: string; binding?: string } })
+const mount = (fetchPage: Fetch, box: HTMLElement | null, listKey = '', extra: { end?: 'top'; ready?: boolean } = {}) =>
+  renderHook((p: { listKey: string; binding?: string }) => usePagedList<number>({ paneKey: P, binding: p.binding ?? B, tab: 'prompts', listKey: p.listKey, box, fetchPage, ...extra }), { initialProps: { listKey } as { listKey: string; binding?: string } })
 const stored = () => readSidebar(P, B).lists.prompts as PagedList<number> | undefined
 
 beforeEach(() => { forgetSidebar(P); openSidebarTab(P, B, 'prompts') })
@@ -51,6 +51,39 @@ describe('usePagedList', () => {
     expect(fetchPage).toHaveBeenCalledTimes(2)
     expect(fetchPage.mock.calls[1][0]).toBe('c1')
     expect(result.current?.items).toEqual([1, 2])
+  })
+
+  it('end top: asks for the next batch only within 120 px of the top, whatever is below', async () => {
+    const b = makeBox(1000)
+    b.g.top = 800
+    const fetchPage = vi.fn<Fetch>(async (c) => ({ items: [c ? 2 : 1], cursor: c ? undefined : 'c1' }))
+    mount(fetchPage, b.box, '', { end: 'top' })
+    await flush()
+    scrollTo(b, 121)
+    await flush()
+    expect(fetchPage).toHaveBeenCalledTimes(1)
+    scrollTo(b, 120)
+    await flush()
+    expect(fetchPage).toHaveBeenCalledTimes(2)
+  })
+
+  it('end top: a content too short to scroll asks by itself', async () => {
+    let n = 0
+    const fetchPage = vi.fn<Fetch>(async () => ({ items: [++n], cursor: n < 3 ? `c${n}` : undefined }))
+    mount(fetchPage, makeBox(100).box, '', { end: 'top' })
+    for (let i = 0; i < 6; i++) await flush()
+    expect(fetchPage).toHaveBeenCalledTimes(3)
+  })
+
+  it('not ready: the first batch is asked, no later one by itself or by scrolling', async () => {
+    const b = makeBox(100)
+    let n = 0
+    const fetchPage = vi.fn<Fetch>(async () => ({ items: [1], cursor: ++n < 5 ? 'c1' : undefined }))
+    mount(fetchPage, b.box, '', { end: 'top', ready: false })
+    for (let i = 0; i < 4; i++) await flush()
+    scrollTo(b, 0)
+    await flush()
+    expect(fetchPage).toHaveBeenCalledTimes(1)
   })
 
   it('a content too short to scroll asks by itself until it is long enough or there is no cursor', async () => {
