@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { treeList, treeCreate, treeRename, TreeUnsupportedError } from './fs-tree-api'
+import { treeList, treeCreate, treeRename, treeDelete, TreeUnsupportedError } from './fs-tree-api'
 import { useHostStore } from '../stores/useHostStore'
 
 const fetchMock = vi.fn()
@@ -53,23 +53,31 @@ describe('treeList', () => {
 describe('treeCreate / treeRename', () => {
   it('posts create with kind and returns the path', async () => {
     fetchMock.mockResolvedValue({ ok: true, json: async () => ({ path: 'src/a.ts' }) })
-    await expect(treeCreate('h1', 's1', { path: 'src/a.ts', kind: 'file' })).resolves.toBe('src/a.ts')
+    await expect(treeCreate('h1', 's1', { path: 'src/a.ts', kind: 'file', expectedRoot: '/p' })).resolves.toBe('src/a.ts')
     const [url, init] = fetchMock.mock.calls[0]
     expect(url).toBe('http://10.0.0.1:7860/api/fs/tree/create')
-    expect(JSON.parse(init.body)).toEqual({ root: { kind: 'session-cwd', sessionCode: 's1' }, path: 'src/a.ts', kind: 'file' })
+    expect(JSON.parse(init.body)).toEqual({ root: { kind: 'session-cwd', sessionCode: 's1' }, path: 'src/a.ts', kind: 'file', expectedRoot: '/p' })
   })
 
   it('posts rename with from and to', async () => {
     fetchMock.mockResolvedValue({ ok: true, status: 204 })
-    await treeRename('h1', 's1', { from: 'a', to: 'b' })
+    await treeRename('h1', 's1', { from: 'a', to: 'b', expectedRoot: '/p' })
     const [url, init] = fetchMock.mock.calls[0]
     expect(url).toBe('http://10.0.0.1:7860/api/fs/tree/rename')
-    expect(JSON.parse(init.body)).toEqual({ root: { kind: 'session-cwd', sessionCode: 's1' }, from: 'a', to: 'b' })
+    expect(JSON.parse(init.body)).toEqual({ root: { kind: 'session-cwd', sessionCode: 's1' }, from: 'a', to: 'b', expectedRoot: '/p' })
+  })
+
+  it('posts delete with the path', async () => {
+    fetchMock.mockResolvedValue({ ok: true, status: 204 })
+    await treeDelete('h1', 's1', { path: 'a', expectedRoot: '/p' })
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('http://10.0.0.1:7860/api/fs/tree/delete')
+    expect(JSON.parse(init.body)).toEqual({ root: { kind: 'session-cwd', sessionCode: 's1' }, path: 'a', expectedRoot: '/p' })
   })
 
   it('carries 409 exists out as status and fsCode', async () => {
     fail(409, { error: 'exists', code: 'exists' })
-    await expect(treeCreate('h1', 's1', { path: 'a', kind: 'dir' })).rejects.toMatchObject({ status: 409, fsCode: 'exists' })
-    await expect(treeRename('h1', 's1', { from: 'a', to: 'b' })).rejects.toMatchObject({ status: 409, fsCode: 'exists' })
+    await expect(treeCreate('h1', 's1', { path: 'a', kind: 'dir', expectedRoot: '/p' })).rejects.toMatchObject({ status: 409, fsCode: 'exists' })
+    await expect(treeRename('h1', 's1', { from: 'a', to: 'b', expectedRoot: '/p' })).rejects.toMatchObject({ status: 409, fsCode: 'exists' })
   })
 })

@@ -4,6 +4,7 @@ import { applyDurableEvent, applyTasksSnapshot, applyTransientFrame, defaultExec
 import { isPermissionEventKind, selectPendingPermission } from './permissions'
 import { parseTask } from './tasks'
 import { groupTurns } from './turns'
+import { isAwaitingApproval } from './worker-summary'
 import type { NexEvent, ExecutionSummary } from './types'
 
 const ev = (seq: number, kind: string, payload: Record<string, unknown> = {}): NexEvent =>
@@ -1355,8 +1356,7 @@ describe('permission events (Nexen v0.19.0 permission.requested / permission.res
 })
 
 describe('refetch-failure regression: an ended worker never reads as waiting', () => {
-  it('after terminated the local summary is consistent even though summaryStale stays true', async () => {
-    const { isAwaitingApproval } = await import('./worker-summary')
+  it('after terminated the local summary is consistent even though summaryStale stays true', () => {
     const pend = { request_id: 'r1', tool_name: 'Bash', since: 1 }
     let s: ExecutionState = { ...defaultExecutionState(), summary: { ...summary(), state: 'running', pending_permission: pend } }
     s = applyDurableEvent(s, ev(1, 'execution.terminated', { principal_id: 'p' }))

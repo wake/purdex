@@ -38,6 +38,8 @@ type treeReq struct {
 	To         string      `json:"to"`
 	Kind       string      `json:"kind"`
 	ShowHidden bool        `json:"showHidden"`
+	// ExpectedRoot is the root the caller's tree was listed from (a list answer's `root`); "" means not checked.
+	ExpectedRoot string `json:"expectedRoot"`
 }
 
 type treeEntry struct {
@@ -67,6 +69,11 @@ func (m *FsModule) openTree(w http.ResponseWriter, r *http.Request) (req treeReq
 	abs, status, code, err := m.resolveSessionCwd(r.Context(), req.Root.SessionCode, nil)
 	if err != nil {
 		jsonError(w, err.Error(), status, code)
+		return
+	}
+	// A restarted tmux gives the same session code to another directory: the caller's paths are not of that one.
+	if req.ExpectedRoot != "" && req.ExpectedRoot != abs {
+		jsonError(w, "the session root is not the expected one", http.StatusConflict, "root_changed")
 		return
 	}
 	root, err = os.OpenRoot(abs)
