@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { ConversationApiError, fetchConversationIncrement, fetchConversationSnapshot, fetchConversationSubagent } from './api'
+import { ConversationApiError, fetchConversationIncrement, fetchConversationSnapshot, fetchConversationSubagent, fetchPrompts } from './api'
 
 const fetchMock = vi.hoisted(() => vi.fn())
 vi.mock('../host-api', () => ({ pinnedHostFetch: fetchMock }))
@@ -91,5 +91,24 @@ describe('fetchConversationSubagent', () => {
   it('404 not_found is an error with its code', async () => {
     fetchMock.mockImplementation(() => json(404, { error: 'not_found' }))
     await expect(fetchConversationSubagent('h1', SID, 'abc')).rejects.toMatchObject({ status: 404, code: 'not_found' })
+  })
+})
+
+describe('fetchPrompts', () => {
+  it('asks for one batch with the cursor and limit, and passes the answer on', async () => {
+    const answer = { prompts: [{ id: 'u1', turn_index: 1, item_index: 0, at: 5, source: 'user', text: 'hi' }], cursor: 'e:2' }
+    fetchMock.mockImplementation(() => json(200, answer))
+    const ac = new AbortController()
+    await expect(fetchPrompts('h1', SID, { cursor: 'e/p:1', limit: 100, signal: ac.signal })).resolves.toEqual(answer)
+    expect(fetchMock.mock.calls[0][0]).toBe('h1')
+    expect(fetchMock.mock.calls[0][1]).toBe(`/api/conversations/claude/${SID}/prompts?cursor=e%2Fp%3A1&limit=100`)
+    expect(fetchMock.mock.calls[0][2].signal).toBe(ac.signal)
+  })
+
+  it('a stale cursor is a ConversationApiError 409 cursor_stale', async () => {
+    fetchMock.mockImplementation(() => json(409, { error: 'cursor_stale' }))
+    const err = await fetchPrompts('h1', SID, { cursor: 'x:1' }).catch((e) => e)
+    expect(err).toBeInstanceOf(ConversationApiError)
+    expect(err).toMatchObject({ status: 409, code: 'cursor_stale' })
   })
 })

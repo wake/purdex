@@ -1,14 +1,16 @@
 // spa/src/lib/conversations/sidebar-tabs.ts — which sidebar tabs a host can show, and what each one draws. A tab needs its daemon
-// capability (an old daemon does not declare it, so the icon is not drawn). P2 has no tab yet: P3c (prompts) and P4b (search) each
+// capability (an old daemon does not declare it, so the icon is not drawn). P4b (search) will
 // add a capability line to `useSidebarTabIds` and an entry to `SIDEBAR_CONTENT`.
 import type { ComponentType } from 'react'
+import { PromptsTab } from '../../components/deck/PromptsTab'
+import { selectPromptsV1, useNexHostStore } from '../../stores/useNexHostStore'
 import type { SidebarTab } from './sidebar-memory'
 
 const NONE: SidebarTab[] = []
+const PROMPTS: SidebarTab[] = ['prompts']
 
 export function useSidebarTabIds(hostId: string): SidebarTab[] {
-  void hostId
-  return NONE
+  return useNexHostStore(selectPromptsV1(hostId)) ? PROMPTS : NONE
 }
 
 export interface SidebarContentProps {
@@ -20,4 +22,4 @@ export interface SidebarContentProps {
   narrow: boolean
 }
 
-export const SIDEBAR_CONTENT: Partial<Record<SidebarTab, ComponentType<SidebarContentProps>>> = {}
+export const SIDEBAR_CONTENT: Partial<Record<SidebarTab, ComponentType<SidebarContentProps>>> = { prompts: PromptsTab }

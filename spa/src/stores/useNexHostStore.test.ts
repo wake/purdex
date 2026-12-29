@@ -7,6 +7,7 @@ import {
   selectPermissionTimeoutMax,
   selectConversationsScope,
   selectReady,
+  selectPromptsV1,
   selectRollupCostShown,
   selectSessionTitleSupported,
   selectSessionFilter,
@@ -484,6 +485,14 @@ describe('startNexHostInvalidation', () => {
 })
 
 describe('selectors', () => {
+  it('selectPromptsV1 goes by the daemon capability', () => {
+    const on = () => selectPromptsV1(H)(useNexHostStore.getState())
+    useNexHostStore.setState({ byHost: { [H]: { info: info(), capabilities: caps(), phase: 'ready', error: null, fetchedAt: T0, generation: 1, fingerprint: 'f', daemonCapabilities: ['conversations.v1'] } } })
+    expect(on()).toBe(false)
+    useNexHostStore.setState({ byHost: { [H]: { ...useNexHostStore.getState().byHost[H], daemonCapabilities: ['conversations.prompts.v1'] } } })
+    expect(on()).toBe(true)
+  })
+
   const seed = (over: Partial<NexHostEntry>) =>
     useNexHostStore.setState({
       byHost: { [H]: { info: info(), capabilities: caps(), phase: 'ready', error: null, fetchedAt: T0, generation: 1, fingerprint: '1.2.3.4:7860:t', ...over } },
