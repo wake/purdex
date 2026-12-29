@@ -123,17 +123,32 @@ describe('a press waiting for an offline host', () => {
 })
 
 describe('one press, several hosts', () => {
-  it('a host that moves while the ones before it are written is not written at its new address', async () => {
-    const H2 = 'h2'
-    const A2 = '192.0.2.3'
+  const H2 = 'h2'
+  const A2 = '192.0.2.3'
+  const pressBoth = (second: 'connected' | 'disconnected') => {
     daemons[A2] = { hostId: 'daemon-a2', push: false, revision: 5 }
     useHostStore.setState((s) => ({
       hosts: { ...s.hosts, [H2]: { id: H2, name: 'air26', ip: A2, port: 7860, order: 1, daemonId: 'daemon-a2' } },
-      hostOrder: [H, H2], runtime: { [H]: { status: 'connected' }, [H2]: { status: 'connected' } },
+      hostOrder: [H, H2], runtime: { [H]: { status: 'connected' }, [H2]: { status: second } },
     }))
-    before = (method, ip) => { if (method === 'PUT' && ip === A) useHostStore.getState().updateHost(H2, { ip: B }) }
     const target = { connected: true, on: false, revision: null, error: null }
-    const results = await writePushAll(true, [{ ...target, hostConfigId: H, alias: 'mlab' }, { ...target, hostConfigId: H2, alias: 'air26' }])
+    return writePushAll(true, [{ ...target, hostConfigId: H, alias: 'mlab' }, { ...target, hostConfigId: H2, alias: 'air26' }])
+  }
+
+  it('a host that moves while the ones before it are written is not written at its new address', async () => {
+    before = (method, ip) => { if (method === 'PUT' && ip === A) useHostStore.getState().updateHost(H2, { ip: B }) }
+    const results = await pressBoth('connected')
+    expect(puts.map((p) => p.ip)).toEqual([A])
+    expect(results.map((r) => r.ok)).toEqual([true, false])
+  })
+
+  it('an offline host that connects as another daemon at the same address meanwhile is not written', async () => {
+    before = (method, ip) => {
+      if (method !== 'PUT' || ip !== A) return
+      daemons[A2].hostId = 'daemon-c'
+      useHostStore.getState().setRuntime(H2, { status: 'connected' })
+    }
+    const results = await pressBoth('disconnected')
     expect(puts.map((p) => p.ip)).toEqual([A])
     expect(results.map((r) => r.ok)).toEqual([true, false])
   })

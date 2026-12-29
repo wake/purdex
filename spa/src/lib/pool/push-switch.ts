@@ -77,11 +77,11 @@ function wantNow(id: string, on: boolean): Want {
 
 /**
  * Is the host still the daemon `want` was meant for? The daemon's own id says so: the same one at a new address is, another one at the old address is not. Without an id on both sides, only an
- * unchanged endpoint is. A press written at once (`waited` false) at the endpoint it was made for needs no asking.
+ * unchanged endpoint is.
  */
-async function stillMeant(id: string, want: Want, waited: boolean): Promise<boolean> {
+async function stillMeant(id: string, want: Want): Promise<boolean> {
   const sameEndpoint = endpointOf(id) === want.endpoint
-  if (want.daemonId === undefined || (sameEndpoint && !waited)) return sameEndpoint
+  if (want.daemonId === undefined) return sameEndpoint
   const { host_id: answered } = await fetchHostInfo(id)
   return isValidDaemonId(answered) ? answered === want.daemonId : sameEndpoint
 }
@@ -90,12 +90,12 @@ async function stillMeant(id: string, want: Want, waited: boolean): Promise<bool
  * One host: read the revision, write; a 409 whose copy already has the value is done, any other 409 is sent once more on the revision it carries.
  * Every PUT goes to the endpoint the daemon was recognised at, or is not sent.
  */
-async function writeOne(id: string, want: Want, waited: boolean): Promise<{ ok: boolean; error?: string; dropped?: boolean }> {
+async function writeOne(id: string, want: Want): Promise<{ ok: boolean; error?: string; dropped?: boolean }> {
   const { on } = want
   const at = endpointOf(id)
   const checkNotMoved = () => { if (endpointOf(id) !== at) throw hostMovedError(id) }
   try {
-    if (!(await stillMeant(id, want, waited))) return { ok: false, dropped: true, error: messageOf(hostMovedError(id)) }
+    if (!(await stillMeant(id, want))) return { ok: false, dropped: true, error: messageOf(hostMovedError(id)) }
     const cur = parseRow((await fetchHostConfig(id) as Record<string, unknown> | null)?.wwdAlerts)
     checkNotMoved()
     try {
@@ -156,7 +156,7 @@ async function run(id: string, byPress: boolean): Promise<PushResult> {
   const want = queue.get(id)
   if (want === undefined) return { hostConfigId: id, ok: true } // already applied by a write that ran before this one
   const clear = () => { queue.delete(id); changed(); stopWhenEmpty() }
-  const r = await writeOne(id, want, !byPress)
+  const r = await writeOne(id, want)
   const now = queue.get(id)
   if (r.ok) {
     // The same value asked again of the same daemon meanwhile is done too.
