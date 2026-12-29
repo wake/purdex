@@ -63,7 +63,6 @@ type RelayLead struct {
 const (
 	ErrRelayUnsupported = "relay_unsupported" // the member's mod is absent or older than MinMemberRelayModVersion
 	ErrNotYourOp        = "not_your_op"       // claim from a session other than the op's target
-	ErrNoOpenAsk        = "no_open_ask"       // --deny of a member that has no open ask (RT-2b)
 )
 
 // Member-relay constants.
@@ -89,8 +88,7 @@ const RelayBusyNoticeFmt = "[pdx team] member %s [%s] 這一輪已跑 15 分鐘�
 
 // Member-relay-ask constants. The hold window is the user's decision D4: five minutes from the request.
 const (
-	RelayAskHoldS          = 300 // an ask the lead does not accept within this many seconds is closed as expired
-	MinMemberAskModVersion = 3   // the mod protocol that asks for itself; older mods keep the 70%-and-idle notice
+	RelayAskHoldS = 300 // an ask the lead does not accept within this many seconds is closed as expired
 )
 
 // MinManualRelayModVersion is the mod protocol that sends `begin --manual` for a person's /relay (MR-1); an older mod
@@ -105,39 +103,7 @@ const RelayManualNoticeFmt = "[pdx team] member 由使用者手動接力：%s �
 const (
 	RelayAskOpen      = "open"
 	RelayAskAccepted  = "accepted"
-	RelayAskExpired   = "expired"
 	RelayAskWithdrawn = "withdrawn"
 
-	RelayAskWithdrawDenied     = "denied" // the lead declined it (pdx relay _ref --deny)
-	RelayAskWithdrawCompacted  = "compacted"
-	RelayAskWithdrawMemberLeft = "member_left"
-	RelayAskWithdrawRetired    = "retired" // auto relay retired: the daemon closes every still-open ask at boot
+	RelayAskWithdrawRetired = "retired" // auto relay retired: the daemon closes every still-open ask at boot
 )
-
-// RelayAskRequest is POST /api/relay/ask: a member's mod asks its lead to relay it. RequestID is the mod's UUID, so a
-// replay is the same ask.
-type RelayAskRequest struct {
-	RequestID string `json:"request_id"`
-	SessionID string `json:"session_id"`
-	UsedPct   int    `json:"used_pct"`
-	Window    int    `json:"window"`
-}
-
-// RelayAskResponse answers an ask: the ask's id and state, when it expires (unix ms), and whether this was a replay.
-type RelayAskResponse struct {
-	ID        string `json:"id"`
-	State     string `json:"state"`
-	ExpiresAt int64  `json:"expires_at"`
-	Replay    bool   `json:"replay,omitempty"`
-}
-
-// RelayDenyRequest is POST /api/team/relays/deny (RT-2b): the lead declines the open ask of one of its members.
-type RelayDenyRequest struct {
-	OriginInbox string `json:"origin_inbox"`
-	Target      string `json:"target"` // the member's ref or address
-}
-
-// RelayDenyResponse says which ask was closed.
-type RelayDenyResponse struct {
-	AskID string `json:"ask_id"`
-}

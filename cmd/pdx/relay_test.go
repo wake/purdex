@@ -96,8 +96,6 @@ func (f *fakeRelayDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(ap)
 	case r.URL.Path == "/api/relay/compacted":
 		_ = json.NewEncoder(w).Encode(team.RelayCompactedResponse{Noticed: strings.Contains(b.String(), `"auto"`) || strings.Contains(b.String(), `"idle"`)})
-	case r.URL.Path == "/api/relay/self":
-		_ = json.NewEncoder(w).Encode(team.RelaySelfResponse{SelfRelay: "paused", HostSwitch: true})
 	case strings.HasSuffix(r.URL.Path, "/report"):
 		if f.reportStatus == 0 {
 			f.reportStatus = http.StatusOK
@@ -143,7 +141,9 @@ func TestRelayCmd_UsageErrorsExit2BeforeAnyRequest(t *testing.T) {
 		{"begin", "--self", "--session", "s", "--used", "NaN", "--window", "1000"}, // PR #1726 R1: non-finite is a grammar error, not a JSON failure
 		{"begin", "--self", "--session", "s", "--used", "+Inf", "--window", "1000"},
 		{"begin", "--self", "--session", "s", "--used", "70"}, // PR #1726 R1: --window is required
-		{"wait"}, {"self", "maybe", "--session", "s"}, {"self", "on"}, {"report", "op"}, {"report", "op", "flying"},
+		{"wait"}, {"report", "op"}, {"report", "op", "flying"},
+		// retired subcommands: unknown now, and never read as a member's ref
+		{"ask", "--session", "s", "--used", "71", "--window", "1"}, {"self", "off", "--session", "s"},
 		{"report", "op", "cleared"}, {"report", "op", "failed"}, {"op"},
 		// claimed is not a reportable state (P5a-2b codex R1): a self op is
 		// claimed by its approval's close, a member op by P6's claim route.
@@ -175,7 +175,7 @@ func TestRelayCmd_UsageErrorsBeforeConfigLoad(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"hello", "--config", broken}, {"begin", "--session", "s", "--config", broken},
-		{"wait", "--config", broken}, {"self", "on", "--config", broken},
+		{"wait", "--config", broken},
 		{"report", "op", "claimed", "--config", broken}, {"op", "--config", broken},
 	} {
 		var stdout, stderr bytes.Buffer
@@ -336,15 +336,11 @@ func TestRelayCmd_WaitCancelledCtxExit12(t *testing.T) {
 	}
 }
 
-func TestRelayCmd_HelloSelfReportOp(t *testing.T) {
+func TestRelayCmd_HelloReportOp(t *testing.T) {
 	d := &fakeRelayDaemon{reportStatus: http.StatusOK, reportBody: team.RelayOp{ID: "op-1", State: team.RelayCleared, NewSessionID: "sid-new"}}
 	code, stdout, _ := driveRelay(t, context.Background(), d, "hello", "--session", "sid-1", "--version", "1")
 	if code != ExitOK || !strings.Contains(stdout, `"self_relay":"on"`) {
 		t.Fatalf("hello: code=%d stdout=%q", code, stdout)
-	}
-	code, stdout, _ = driveRelay(t, context.Background(), d, "self", "off", "--session", "sid-1")
-	if code != ExitOK || !strings.Contains(stdout, `"self_relay":"paused"`) {
-		t.Fatalf("self off: code=%d stdout=%q", code, stdout)
 	}
 	code, stdout, _ = driveRelay(t, context.Background(), d, "report", "op-1", "cleared", "--new-session", "sid-new")
 	if code != ExitOK || !strings.Contains(stdout, `"new_session_id":"sid-new"`) {
