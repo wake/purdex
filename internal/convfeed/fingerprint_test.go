@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -295,4 +296,30 @@ func TestFingerprint_MatchesWholeLine_ReadCutShort(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A fingerprint that is a slice of a buffer holding the whole line would keep the line alive with the entry. cap(fp)
+// cannot tell (slicing off the front shrinks it too), so this weighs what the heap holds after the read.
+func TestFingerprint_KeepsNoCopyOfTheLine(t *testing.T) {
+	const length = 1 << 20
+	m := newMem(bytes.Repeat([]byte{'x'}, length))
+	e := NewEntry(sidA)
+	heap := func() int64 {
+		var s runtime.MemStats
+		runtime.GC()
+		runtime.GC() // the second empties the pools
+		runtime.ReadMemStats(&s)
+		return int64(s.HeapAlloc)
+	}
+	before := heap()
+	refresh(t, e, src(m, "f1", false))
+	kept := heap() - before
+	if size, _ := m.Size(); e.fpEnd != size {
+		t.Fatalf("fpEnd %d, want the file size %d", e.fpEnd, size)
+	}
+	t.Logf("the entry keeps %d KiB", kept>>10)
+	if kept > length/2 {
+		t.Fatalf("the entry keeps %d KiB after a %d KiB line: the line is still held", kept>>10, length>>10)
+	}
+	runtime.KeepAlive(m)
 }
