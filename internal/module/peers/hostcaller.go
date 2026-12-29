@@ -258,6 +258,9 @@ func (c *HostCaller) PeerRecords(ctx context.Context, hostID string) ([]ipeers.P
 	if !env.OK {
 		return nil, fmt.Errorf("peer: %s", boundRemote(env.Error, entry.Token))
 	}
+	for i := range env.Peers {
+		redactRecord(&env.Peers[i], entry.Token)
+	}
 	return env.Peers, nil
 }
 

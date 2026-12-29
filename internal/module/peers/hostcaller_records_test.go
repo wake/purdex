@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"testing"
 
 	"github.com/wake/purdex/internal/config"
+	ipeers "github.com/wake/purdex/internal/peers"
 )
 
 // X5: a lead host reads a remote member's context and model from the member host's GET /api/peers.
@@ -39,5 +41,32 @@ func TestHostCaller_PeerRecords(t *testing.T) {
 	h.set(config.PeerHost{Alias: "b", URL: s.URL, HostID: "hostOther", Token: "tok1"})
 	if _, err := callerFor(h).PeerRecords(context.Background(), "hostOther"); err == nil {
 		t.Fatal("a host_id mismatch was accepted")
+	}
+}
+
+// The rows leave this package for the team views (title, model, effort), so they are redacted like every other remote row (#4363).
+func TestHostCaller_PeerRecordsRedactsToken(t *testing.T) {
+	const tok = fakeOutboundToken
+	s := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(ipeers.Envelope{HostID: "hostB", OK: true, Peers: []ipeers.PeerRecord{
+			{Title: "first"},
+			{Title: "t-" + tok, PreviousRefs: []string{"_q34psn", tok}, Agent: &ipeers.AgentInfo{Type: "cc", SessionID: "s1",
+				Context: &ipeers.ContextInfo{ModelID: "m-" + tok, Effort: "e-" + tok}}},
+		}})
+	})
+	h := newHolder(config.PeerHost{Alias: "b", URL: s.URL, HostID: "hostB", Token: tok})
+	rows, err := callerFor(h).PeerRecords(context.Background(), "hostB")
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("rows = %+v err=%v", rows, err)
+	}
+	want := []ipeers.PeerRecord{
+		{Title: "first"},
+		{Title: "t-[redacted]", PreviousRefs: []string{"_q34psn", "[redacted]"}, Agent: &ipeers.AgentInfo{Type: "cc", SessionID: "s1",
+			Context: &ipeers.ContextInfo{ModelID: "m-[redacted]", Effort: "e-[redacted]"}}},
+	}
+	if !reflect.DeepEqual(rows, want) {
+		got, _ := json.Marshal(rows)
+		t.Fatalf("rows = %s, want only the token replaced", got)
 	}
 }
