@@ -693,6 +693,44 @@ describe('paging and jumping', () => {
     expect(await useConversationStore.getState().jumpTo(H, S, 'u5')).toBe('ok')
   })
 
+  // #4320: 「跳到最底」 on the live window cancels the jump still out
+  it('cancelJump supersedes the jump still out, asks for the page it kept out, and leaves the window', async () => {
+    const { around, jump, pages } = await blockedPage()
+    const before = still()
+    api.snapshot.mockImplementationOnce(() => new Promise(() => {}))
+    useConversationStore.getState().cancelJump(H, S)
+    expect((api.snapshot.mock.calls[1][2] as { signal: AbortSignal }).signal.aborted).toBe(true)
+    expect(pages()).toBe(1)
+    around.resolve(snap([turn(1, [user('u1', 0)])], { hasMore: true, total: 7 }))
+    expect(await jump).toBe('superseded')
+    expect(still()).toEqual(before)
+  })
+
+  it('cancelJump with only a page out leaves it alone', async () => {
+    await live()
+    const gate = deferred<Snapshot>()
+    api.snapshot.mockImplementationOnce(() => gate.promise)
+    const page = useConversationStore.getState().loadBefore(H, S)
+    useConversationStore.getState().cancelJump(H, S)
+    expect((api.snapshot.mock.calls[1][2] as { signal: AbortSignal }).signal.aborted).toBe(false)
+    gate.resolve(snap([turn(4, [user('u4', 0)])], { hasMore: true, total: 7 }))
+    await page
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([4, 5, 6])
+  })
+
+  it('cancelJump supersedes a jump that is still waiting for returnToLive', async () => {
+    await live()
+    const gate = deferred<Snapshot>()
+    api.snapshot.mockImplementationOnce(() => gate.promise)
+    const back = useConversationStore.getState().returnToLive(H, S)
+    const jump = useConversationStore.getState().jumpTo(H, S, 'u1')
+    useConversationStore.getState().cancelJump(H, S)
+    gate.resolve(snap([turn(9, [user('u9', 0)])], { total: 10 }))
+    await back
+    expect(await jump).toBe('superseded')
+    expect(api.snapshot).toHaveBeenCalledTimes(2)
+  })
+
   it('nothing is done for a conversation nobody holds', async () => {
     await useConversationStore.getState().loadBefore(H, S)
     await useConversationStore.getState().returnToLive(H, S)

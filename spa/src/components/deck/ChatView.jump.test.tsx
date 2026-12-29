@@ -11,6 +11,13 @@ import { userUnitId } from '../../lib/conversations/find-units'
 import { forgetJumpsOfPane, readJump, requestJump } from '../../lib/conversations/jump-memory'
 import type { ConversationItem } from '../../lib/conversations/types'
 import type { PanelTurn } from '../../lib/conversations/panel-resolve'
+import type { Snapshot } from '../../lib/conversations/types'
+import { resetConversationStore, selectConversation, useConversationStore } from '../../stores/useConversationStore'
+import { ChatPane } from './ChatPane'
+
+const api = vi.hoisted(() => ({ snapshot: vi.fn() }))
+vi.mock('../../lib/conversations/api', async (orig) => ({ ...(await orig<typeof import('../../lib/conversations/api')>()), fetchConversationSnapshot: api.snapshot }))
+vi.mock('../../lib/conversations/ws', () => ({ openConversationSocket: () => ({ close: () => {} }) }))
 
 const PANE = 'chat-jump'
 const KEY = findKey(PANE, 'session-1')
@@ -82,5 +89,47 @@ describe('a jump request in the chat, with an older page landing in the same com
     })
     expect(turnTop(box, 12)).toBe((layout.client - layout.turnH) / 2)
     expect(readJump(KEY)).toBeNull()
+  })
+})
+
+// #4320, through the pane so that its wiring to the store is covered (see DeckView.jump.test.tsx).
+describe('jump to the end while a jump is out, in the chat', { timeout: 30_000 }, () => {
+  afterEach(() => { act(() => resetConversationStore()) })
+
+  const snapOf = (from: number, to: number): Snapshot => ({
+    conversation: {
+      key: { host_id: 'h', provider: 'claude', session_id: 's' }, backend: 'terminal', provider: 'claude', title: 'T', status: 'idle', capabilities: { source: 'transcript' },
+      turns: Array.from({ length: to - from + 1 }, (_, i) => ({ id: `t${from + i}`, index: from + i, started_at: 1, outcome: 'done' as const, items: [user(`u${from + i}`, 0)] })),
+    },
+    header: { title: 'T', status: 'idle', backend: 'terminal', live: true },
+    window: { first_index: from, last_index: to, total_turns: 30, has_more_before: from > 0 }, cursor: 'e:1',
+  })
+  const Held = () => {
+    const entry = useConversationStore(selectConversation('h', 's'))
+    return <ChatPane paneId={PANE} conversation={{ state: 'ready', hostId: 'h', sessionId: 's', entry }} title="t" isActive isFocusTarget={false} />
+  }
+
+  it('the jump is dropped: the newest window stays and nothing scrolls to the old message', async () => {
+    let answer!: (s: Snapshot) => void
+    api.snapshot.mockReset().mockResolvedValueOnce(snapOf(10, 29)).mockReturnValueOnce(new Promise<Snapshot>((r) => { answer = r }))
+    useConversationStore.setState({ loadBefore: vi.fn(async () => {}) })
+    await act(async () => { useConversationStore.getState().acquire('h', 's') })
+    HTMLElement.prototype.scrollTo = function () {} as never // the fake layout above takes it away on uninstall
+    render(<Held />)
+    const box = screen.getByTestId('chat-scroll')
+    const s = geometry(box)
+    s.top = 50
+    act(() => { fireEvent.scroll(box) })
+    let outcome = ''
+    const jump = useConversationStore.getState().jumpTo('h', 's', 'u2').then((r) => {
+      outcome = r
+      if (r === 'ok') requestJump(findKey(PANE, 's'), { unitId: userUnitId('u2'), turnIndex: 2 })
+    })
+    act(() => { fireEvent.click(screen.getByTestId('chat-to-bottom')) })
+    await act(async () => { answer(snapOf(0, 5)); await jump })
+    expect(outcome).toBe('superseded')
+    const doc = useConversationStore.getState().byKey['h\0s'].doc
+    expect([doc.turns[0].index, doc.detached]).toEqual([10, false])
+    expect(s.top).toBe(1500)
   })
 })

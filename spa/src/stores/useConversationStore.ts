@@ -88,6 +88,8 @@ interface ConversationState {
   /** Resolves 'ok' when the window was applied; 'superseded' when a later navigation or a replacing snapshot came first; 'not_ready' while the
    *  newest window has not landed yet; else the API's error code (`item_not_found`, `item_not_shown`, …). */
   jumpTo: (hostId: string, sessionId: string, itemId: string) => Promise<string>
+  /** The reader chose the end of the window it has: a jump still out answers 'superseded' (#4320). */
+  cancelJump: (hostId: string, sessionId: string) => void
   /** Leaves a jump: the newest window again. True when THIS call ended on it and no navigation came after. */
   returnToLive: (hostId: string, sessionId: string) => Promise<boolean>
   loadSubagent: (hostId: string, sessionId: string, agentId: string) => Promise<void>
@@ -174,6 +176,14 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
     }
     rt.backoff = BACKOFF_START_MS
     patch(key, (e) => (e.status === 'live' ? {} : { status: 'live', reason: '' }))
+  }
+
+  /** Cancels the jump in flight (a page in flight is left alone: the window it extends stays), and asks for the page it kept out. */
+  const cancelNavInFlight = (rt: Runtime) => {
+    if (!rt.nav || rt.nav === rt.page) return
+    rt.nav.abort()
+    rt.nav = null
+    if (rt.pageWanted) { rt.pageWanted = false; void get().loadBefore(rt.hostId, rt.sessionId) } // the window stays, so the page asked meanwhile is still wanted
   }
 
   async function connect(key: string, rt: Runtime): Promise<void> {
@@ -303,11 +313,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       if (runtimes.get(key) !== rt || !cur) return 'not_open'
       // Already in the window: nothing to read and the window stays. A jump still out is cancelled, as by any later one.
       if (cur.doc.turns.some((t) => t.items.some((i) => i.id === itemId))) {
-        if (rt.nav && rt.nav !== rt.page) { // a jump (a page in flight is left alone: the window it extends stays)
-          rt.nav.abort()
-          rt.nav = null
-          if (rt.pageWanted) { rt.pageWanted = false; void get().loadBefore(hostId, sessionId) } // the window stays, so the page asked meanwhile is still wanted
-        }
+        cancelNavInFlight(rt)
         return 'ok'
       }
       // The newest window has not landed (a failed read is being retried): the reconnect loop would put it over any jump.
@@ -342,6 +348,13 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
           if (failed && runtimes.get(key) === rt) void get().loadBefore(hostId, sessionId)
         }
       }
+    },
+
+    cancelJump: (hostId, sessionId) => {
+      const rt = runtimes.get(conversationKey(hostId, sessionId))
+      if (!rt) return
+      rt.navId += 1 // a jump still waiting for returnToLive
+      cancelNavInFlight(rt)
     },
 
     returnToLive: async (hostId, sessionId) => {
