@@ -1,6 +1,7 @@
 package ccnorm
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -221,7 +222,7 @@ func (n *Normalizer) skipDyn(reason string) {
 // row applies one decoded line.
 func (n *Normalizer) row(off int64, line []byte) {
 	l, ok := decodeLine(line)
-	if !ok {
+	if !ok || l.unchecked && n.compactID != "" && !json.Valid(line) { // the wait below counts good rows and ends at a bad one
 		n.compactID = ""
 		n.stats.BadJSON++
 		return

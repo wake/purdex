@@ -24,7 +24,7 @@ var stdJSONOnly bool
 // its entrypoint and uuid count for later rows.
 func unreadRow(o object) bool {
 	typ := o.str("type")
-	return typ != "" && !readTypes[typ]
+	return typ != "" && !readTypes[typ] && json.Valid(o["type"])
 }
 
 // splitObject is the members of the object that b is, by key, each value a slice of b. It declines a repeated key and a

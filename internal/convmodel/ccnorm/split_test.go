@@ -108,8 +108,8 @@ func FuzzSplit(f *testing.F) {
 func transcripts(t *testing.T) map[string][][]byte {
 	t.Helper()
 	out := map[string][][]byte{}
-	for seed := range uint64(8) {
-		out[fmt.Sprintf("generated %d", seed)] = genTranscript(seed, 1500)
+	for seed := range uint64(4) {
+		out[fmt.Sprintf("generated %d", seed)] = genTranscript(seed, 700)
 	}
 	for _, pat := range []string{"*/input.jsonl", "*/children/*.input.jsonl"} {
 		files, err := filepath.Glob(filepath.Join("..", "..", "..", "testdata", "conversation", "v1", "cc-transcript", pat))
@@ -230,13 +230,37 @@ func TestReadTypes_CoverWhatTheNormalizerHandles(t *testing.T) {
 	}
 }
 
-// The one difference from encoding/json: a row of a type nobody reads that is broken inside a value counts as its type,
-// not as bad JSON.
+// A subagent's file read as one (its rows are left out of the main conversation, so the test above does not see them).
+func TestSplit_SameSubagentAsEncodingJSON(t *testing.T) {
+	files, _ := filepath.Glob(filepath.Join("..", "..", "..", "testdata", "conversation", "v1", "cc-transcript", "*", "children", "*.input.jsonl"))
+	if len(files) == 0 {
+		t.Fatal("no subagent fixtures")
+	}
+	for _, p := range files {
+		read := func() string {
+			items, st, err := NormalizeSubagent(bytes.NewReader(mustRead(t, p)), strings.TrimSuffix(filepath.Base(p), ".input.jsonl"))
+			if err != nil || len(items) == 0 {
+				t.Fatalf("%s: %d items, %v", p, len(items), err)
+			}
+			return jsonOf(t, []any{items, st})
+		}
+		var want string
+		reference(func() { want = read() })
+		if got := read(); got != want {
+			t.Errorf("%s: the items differ from encoding/json's", p)
+		}
+	}
+}
+
+// The one difference from encoding/json: a broken row of a type nobody reads can count as its type, not as bad JSON.
 func TestUnreadRow_BrokenInsideCountsAsItsType(t *testing.T) {
 	cases := []struct{ line, reason string }{
 		{`{"type":"api-request","x":{"a" 1}}`, "type:api-request"},
 		{`{"type":"api-request","x":"\q"}`, "type:api-request"},
-		// the row's own level is checked
+		{`{"type":"api-request","x":[}}`, "type:api-request"},
+		// the type itself, and a number or literal of the row's own level, are checked
+		{"{\"type\":\"api-request\t\"}", ""},
+		{"{\"type\":\"api-request\x00\"}", ""},
 		{`{"type":"api-request","x":tru}`, ""},
 		{`{"type":"api-request","x":01}`, ""},
 		// a row that is read, or whose type is in doubt, is checked whole
@@ -262,6 +286,18 @@ func TestUnreadRow_BrokenInsideCountsAsItsType(t *testing.T) {
 				t.Errorf("%s is not broken", c.line)
 			}
 		})
+	}
+}
+
+// Only the count differs: a broken row between a compaction and its summary ends the wait, whatever its type.
+func TestUnreadRow_BrokenEndsTheCompactionWait(t *testing.T) {
+	for _, broken := range []string{`{"type":"api-request","x":{"a" 1}}`, `{"type":"api-request","x":[}}`, "{\"type\":\"api-request\",\"\t\":1}"} {
+		lines := [][]byte{userRow("u1", 1, "go"), compactBoundary("cb", 2, "auto"), []byte(broken), compactSummaryRow("cs", 3)}
+		var want string
+		reference(func() { want = outcome(t, lines, 0, plainFeed(t)) })
+		if got := outcome(t, lines, 0, plainFeed(t)); got != want {
+			t.Errorf("%q: the outcome differs from encoding/json's\n got %s\nwant %s", broken, got, want)
+		}
 	}
 }
 

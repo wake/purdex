@@ -142,15 +142,17 @@ type rawLine struct {
 	compactSummary  bool
 	apiError        bool
 	marker          bool // carries interruptedMessageId
+	unchecked       bool // unreadRow: not known to be valid JSON
 }
 
 // decodeLine reads line's top-level members by their exact keys, as slices of
-// line. ok is false when line is not a JSON object; inside a row that is only
-// counted (unreadRow) broken JSON goes unnoticed.
+// line. ok is false when line is not a JSON object; a row that is only counted
+// (unreadRow) is not checked for it.
 func decodeLine(line []byte) (rawLine, bool) {
 	line = bytes.TrimSpace(line)
 	o, ok := parseObject(line)
-	if !ok || !unreadRow(o) && !json.Valid(line) {
+	unread := ok && unreadRow(o)
+	if !ok || !unread && !json.Valid(line) {
 		return rawLine{}, false
 	}
 	l := rawLine{
@@ -184,6 +186,7 @@ func decodeLine(line []byte) (rawLine, bool) {
 		AgentID:            o["agentId"],
 		DurationMS:         o["durationMs"],
 		Level:              o["level"],
+		unchecked:          unread,
 	}
 	l.typ, _ = jsonString(l.Type)
 	l.subtype, _ = jsonString(l.Subtype)
