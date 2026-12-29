@@ -21,12 +21,13 @@
 //
 // The UI keeps its buttons live while a save is in flight; queueing is what
 // makes that safe, and it is what keeps the second intent.
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { HostConfigConflictError, type HostCommand, type HostProject, type QuickReply } from '../../lib/host-config-api'
 import { queueHostConfigSave } from '../../lib/host-config-queue'
 import { MAX_CONFIG_ITEMS } from '../../lib/host-config-validate'
 import { effectiveQuickReplies, MAX_QUICK_REPLIES } from '../../lib/quick-replies'
-import { useHostConfigStore, type HostConfigEntry, type HostConfigProblem } from '../../stores/useHostConfigStore'
+import { hostEndpointKey, useHostConfigStore, type HostConfigEntry, type HostConfigProblem } from '../../stores/useHostConfigStore'
+import { useHostStore } from '../../stores/useHostStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { useHostConfigGate, type GateNotice } from './HostConfigNotice'
 
@@ -138,12 +139,13 @@ export function useHostConfigCollection<T extends WithId>(
   // union, and this is the one place the two are tied together.
   const binding: CollectionBinding = COLLECTIONS[kind]
   const items = binding.read(entry) as unknown as T[]
-  const [pending, setPending] = useState(false)
+  // Unfinished saves per endpoint: one the old daemon never answers must not keep the dialog of the new one busy
+  // (#4336). Functional updates, so two actions in one tick both count.
+  const [unfinished, setUnfinished] = useState<Record<string, number>>({})
+  const endpoint = useHostStore((s) => hostEndpointKey(s.hosts[hostId])) ?? ''
   const [saveError, setSaveError] = useState<SaveError | null>(null)
   const [editing, setEditing] = useState<T | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
-  // Synchronous depth: React state lags a second action fired in the same tick.
-  const depth = useRef(0)
 
   const describe = useCallback((err: unknown): string => {
     if (err instanceof ItemLimitError) return t('host_config.limit', { max: err.max })
@@ -156,8 +158,9 @@ export function useHostConfigCollection<T extends WithId>(
     mutate: (current: readonly CollectionItem[]) => readonly CollectionItem[],
     target: ErrorTarget,
   ): Promise<boolean> => {
-    depth.current += 1
-    setPending(true)
+    const sentTo = hostEndpointKey(useHostStore.getState().hosts[hostId]) ?? ''
+    const count = (by: 1 | -1) => setUnfinished((n) => ({ ...n, [sentTo]: (n[sentTo] ?? 0) + by }))
+    count(1)
     return queueHostConfigSave(hostId, kind, async () => {
       setSaveError(null)
       const current = readItems(hostId, kind)
@@ -167,12 +170,11 @@ export function useHostConfigCollection<T extends WithId>(
       if (next !== current) await COLLECTIONS[kind].save(hostId, next.slice())
       return true
     }).catch((err: unknown) => {
-      setSaveError({ target, text: describe(err) })
+      // The dialog open now, if any, was opened for the daemon the host has moved to: not where this failure goes.
+      const moved = (hostEndpointKey(useHostStore.getState().hosts[hostId]) ?? '') !== sentTo
+      setSaveError({ target: moved ? 'list' : target, text: describe(err) })
       return false
-    }).finally(() => {
-      depth.current -= 1
-      if (depth.current === 0) setPending(false)
-    })
+    }).finally(() => count(-1))
   }, [describe, hostId, kind])
 
   const clearSaveError = useCallback((target?: ErrorTarget) => {
@@ -204,7 +206,8 @@ export function useHostConfigCollection<T extends WithId>(
 
   const openEditor = useCallback((item: T) => {
     clearSaveError()
-    setEditing(item)
+    // A copy, so each opening is its own object: `submit` closes the one it was called from.
+    setEditing({ ...item })
   }, [clearSaveError])
 
   const closeEditor = useCallback(() => {
@@ -214,8 +217,9 @@ export function useHostConfigCollection<T extends WithId>(
   }, [clearSaveError])
 
   const submit = useCallback((item: T) => {
-    void upsert(item).then((saved) => { if (saved) setEditing(null) })
-  }, [upsert])
+    // Only the dialog that was submitted: a late answer must not close one opened since.
+    void upsert(item).then((saved) => { if (saved) setEditing((now) => (now === editing ? null : now)) })
+  }, [editing, upsert])
 
   const confirmDelete = useCallback((id: string) => {
     setDeleting(null)
@@ -228,7 +232,7 @@ export function useHostConfigCollection<T extends WithId>(
     notice,
     problem: binding.problem(entry),
     atLimit: items.length >= binding.max,
-    pending,
+    pending: (unfinished[endpoint] ?? 0) > 0,
     saveError,
     editing,
     isNew: !!editing && !items.some((i) => i.id === editing.id),
