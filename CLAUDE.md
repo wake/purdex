@@ -115,10 +115,11 @@ mlab 是多條線、多個 session 共用的主機：一個 `go test ./...` 或 
 | 層 | 誰 | 跑什麼 |
 |---|---|---|
 | 開發中（TDD） | subagent／member | 只跑改到的測試檔或套件；`-race` 只在改到鎖／goroutine 時跑那個套件 |
-| PR merge 前 | member | SPA：`npx vitest related --run <改到的檔案>`＋`tsc`（見下）。Go：改到的套件（並行相關才 `-race`）＋`make lint`。mod：受影響的 mod 測試檔＋`go test ./cmd/pdx/plugin/`。mutation 只針對新增的測試。純搬移：逐宣告位元組比對＋編譯 |
-| 發版 | lead | go 全套（`-p 3`、`-timeout 30m`）、vitest 全套（`--maxWorkers=3`）＋`tsc -b --force`、mod 全部；沒改到的區塊沿用上一次的結果。紅了就找出是哪張 PR，往前修，不出版 |
+| PR merge 前 | member | SPA：`npx vitest related --run <改到的檔案>`＋`tsc`（見下）。Go：改到的套件（並行相關才 `-race`）＋`make lint`。mod：受影響的 mod 測試檔＋`go test ./cmd/pdx/plugin/`。mutation 只針對新增的測試。純搬移：逐宣告位元組比對＋編譯。每張 PR 另跑 `pdx test arch-guard`（架構守門，見下） |
+| 發版 | lead | go 全套（`-p 3`、`-timeout 30m`）、vitest 全套（`--maxWorkers=3`）＋`tsc -b --force`、mod 全部；沒改到的區塊沿用上一次的結果。紅了就找出是哪張 PR，往前修，不出版。bump PR 跑一次 `pdx test arch-guard-tighten` 收緊 baseline |
 
 - **tsc**：`spa/tsconfig*.json` 的 `tsBuildInfoFile` 還在 `node_modules/.tmp/` 時，worktree 把 `node_modules` symlink 到主 checkout 會共用增量快取、顯示假綠（#2796），PR 層要用 `tsc -b --force`；快取改成每個 worktree 一份之後，PR 層用 `tsc -b`（增量）即可，`--force` 只留在發版。
+- **架構守門（2026-12-30 起 PR 層必跑）**：`pdx test arch-guard`，平常約 15～30 秒（主機忙時量到過 43 秒），不占重名額。它擋的是「非測試檔超過行數上限」，只管 `cmd`、`internal`、`spa/src`、`electron` 四個目錄：不在 baseline 裡的檔，上限是 Go／JS 800 行、TS 500 行、TSX 400 行（原本在門檻以下的檔長過門檻、新檔一開始就超過，都算）；已經列在 `internal/archguard/baseline/file-lines.txt` 的檔，以那一行的上限為準。**要在已併入最新 main 的 head 上跑，不適用「沿用先前結果」**（main 收緊過 baseline 的話，舊的結果不算數）。只跑 `go-changed` 不夠：沒寫理由就放寬上限，只有這個 task 抓得到。紅了照訊息做：把新增的部分放到別的檔；真的要留在原處，就在 baseline 加一行或改那一行的上限（鍵、上限、理由以 tab 分隔，照路徑排序），理由寫 PR 或 issue 編號與原因；那一行原本就有理由時，再調高要換成這一次的理由。檔案變小不必改 baseline。規格：`docs/specs/2026-12-29-arch-guard-spec.md`。
 - **重指令一律交給 wwd**（測試與建置用 `pdx test <task>`，沒有對應 task 就用 `pdx test --adhoc -- …`；mod 的 entry 開著時會把這類指令自動改成 `pdx test`，會排隊的前景呼叫自動轉背景）。舊的 `pdx gate`／shim 已移除（`pdx gate` 現在是 unknown command），別再包它；被 wwd 排隊時照提示等，不要自己加 `&`、改用真實執行檔路徑或其他方式繞過。
 - **codex review 的 prompt 一律附上**：「不要執行 go test ./... 或完整 vitest；要驗證最多只跑受影響的單一套件／測試檔」。
 - **派 subagent／member 的 brief 一律附上這三層**。
