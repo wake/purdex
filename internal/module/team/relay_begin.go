@@ -13,9 +13,8 @@ import (
 
 // handleRelayBegin is POST /api/relay/begin (spec §8.1): only a person's own
 // /relay (a person token) begins a self relay. Without one the answer is a 409
-// of spec §14 — member_relay_is_leads, self_relay_paused, else self_relay_off
-// — and nothing is written, whether or not a relay is in progress. A person's
-// begin writes, under createMu, one claimed op and its approved self_relay row
+// of spec §14 — member_relay_is_leads, else self_relay_off — and nothing is
+// written, whether or not a relay is in progress. A person's begin writes, under createMu, one claimed op and its approved self_relay row
 // (beginPerson). Only self: a member relay is the lead's POST /api/team/relays.
 func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
 	if m.stopping() {
@@ -53,39 +52,22 @@ func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
 		m.writeErr(w, http.StatusNotFound, team.ErrUnknownSession, "session_id is not a live Claude Code session on this host", nil)
 		return
 	}
-	role, state, _, err := m.selfRelayState(req.SessionID)
+	role, err := m.relayRole(req.SessionID)
 	if err != nil {
 		m.logf("[team] relay begin %s: %v", req.SessionID, err)
-		m.writeErr(w, http.StatusInternalServerError, errStorage, "role or switches unreadable; see the daemon log", nil)
+		m.writeErr(w, http.StatusInternalServerError, errStorage, "role unreadable; see the daemon log", nil)
 		return
 	}
-	if role == roleMember && req.Manual {
-		// A person's /relay in a member's session (MR-1, U-M1): the member refusals are lifted. It is judged like a
-		// session with no role: the ordinary switch, and the pause (which a member cannot lift) is ignored.
-		if !m.manualMemberAllowed(w, req.SessionID) {
-			return
-		}
-		sw, err := m.switches.RelaySwitches()
-		if err != nil {
-			m.logf("[team] relay begin %s: %v", req.SessionID, err)
-			m.writeErr(w, http.StatusInternalServerError, errStorage, "role or switches unreadable; see the daemon log", nil)
-			return
-		}
-		role, state = roleNone, "on"
-		if !sw.SelfSolo {
-			state = "off"
-		}
+	// A person's /relay in a member's session (MR-1, U-M1): the member refusals are lifted, unless the member is being removed.
+	if role == roleMember && req.Manual && !m.manualMemberAllowed(w, req.SessionID) {
+		return
 	}
 	switch {
 	case person:
-		// the switches, /relay off and the pause do not apply to what the person typed
-	case role == roleMember:
+	case role == roleMember && !req.Manual:
 		m.writeErr(w, http.StatusConflict, team.ErrMemberRelayIsLeads, "member 的接力由 lead 安排", nil)
 		return
-	case state == "paused":
-		m.writeErr(w, http.StatusConflict, team.ErrSelfRelayPaused, "this session paused self relay (/relay on lifts it)", nil)
-		return
-	default: // off, or no person: only a person's own /relay begins one
+	default: // no person: only a person's own /relay begins one
 		m.writeErr(w, http.StatusConflict, team.ErrSelfRelayOff, "self relay is off on this host (host config relay)", nil)
 		return
 	}

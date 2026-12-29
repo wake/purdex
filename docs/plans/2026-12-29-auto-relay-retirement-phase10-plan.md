@@ -10,7 +10,7 @@ App、iOS、`/relay`、`pdx relay <ref>`、`pdx kill --handoff` 都沒有變化�
 | 在哪裡 | 變化 | 哪一張 |
 |---|---|---|
 | `pdx relay ask`、`pdx relay self` | 變成不認得的子指令，結束碼 2 | 10-1 |
-| `POST /api/relay/ask`、`POST /api/relay/self` | 路由拿掉，404 | 10-1 |
+| `POST /api/relay/ask`、`POST /api/relay/self` | 路由拿掉，404；手機的 token 會先被白名單擋下，回 403 | 10-1 |
 | 主機的接力設定列壞掉（JSON 格式不對）時 | 手動 `/relay`、hello、lead 與一般對話的壓縮設定照常運作。現在這三樣會因為讀不到開關而失敗（D3） | 10-2 |
 | `pdx relay hello／begin／compacted` 的七個舊旗標 | 變成不認得的旗標，結束碼 2（清單見 10-3） | 10-3 |
 
@@ -90,6 +90,7 @@ git grep -nE "'relay', *'(ask|self)'|relay (ask|self)|--deny" origin/main -- cmd
 
 - 開關開著時 hello 回 `on` 的斷言改成 `off`；`release_handler_test.go` 的四格矩陣縮成一格。
 - 刪：測暫停儲存、暫停時壓縮、member 暫停被忽略、lead 讀 `self_lead` 的那幾條，以及 `TestCompactionView_SelfRelayOnIsNotManaged`。
+- `TestCompactionGet_RelayStateErrorIs500` 也用「開關讀不到」當錯誤來源：改名 `TestCompactionGet_RoleErrorIs500`，改成角色讀不到，仍要 500。
 - `TestModReader_CompactionErrorLeavesItNilAndTheRestIntact` 用「開關讀不到」當錯誤來源，lead 不再讀開關，所以刪掉。同樣的結果由隔壁兩條守著：主機的壓縮設定列讀不到、member 的開關讀不到。
 - 新增（先紅後綠，D3）：`TestRetiredHostConfig_ABrokenRelayRowStopsNothing`，放在 `relay_retired_hostconfig_test.go`，**接真的 hostconfig**，不用假讀取器。做法：開關、prompt、壓縮三個讀取器都換成同一個真的 hostconfig；用 SQL 直接把 `{"member_auto":"no"}` 寫進它的 `host_config.db`（`PUT` 會擋掉壞的值）；先斷言 `RelaySwitches()` 真的回錯誤，再逐項斷言：
   - 帶 token 的手動 `/relay` 回 201，一般對話與 member 各一次。
@@ -152,7 +153,7 @@ ssh air26 "ps -axo lstart=,command= | awk '\$6 ~ /(^|\\/)claude\$/ {print \$1,\$
 
 照第 7 期 plan §3 的六條（孤兒檢查、三條路前後都綠、PR 層、mutation、review、測試檔自查）。這一期的差別：
 
-- **PR 層**：`./internal/module/team/` 整包用 `pdx test --json --adhoc -- go test -json -timeout 30m`，其餘用 `pdx test go-pkg`：`./internal/team/ ./cmd/pdx/` 加上當時 `go list -test` 列出的反向相依。刪路由要連反向相依一起跑（#4266 的教訓）。另外 `pdx test lint`。SPA 沒有改，不跑。
+- **PR 層**：`./internal/module/team/` 整包用 `pdx test --json --adhoc -- go test -json -timeout 30m`，其餘用 `pdx test go-pkg`，分兩個 job（10 分鐘上限），兩組就是 `team` 兩個套件的反向相依：A 組 `./internal/team/ ./cmd/pdx/ ./internal/core` 加 `./internal/module/` 下的 `peers fleet jobnotify resources watch hostconfig`；B 組 `./cmd/pdx/daemonclient ./cmd/pdx/plugin` 加 `./internal/module/` 下的 `agent conversation dialogue modevents nex push session`。動工前用 `go list` 重列一次直接引用者。刪路由要連反向相依一起跑（#4266 的教訓）。另外 `pdx test lint`。SPA 沒有改，不跑。
 - **mutation**：10-1 把 `ask` 的 case 接回一個空函式，usage 測試要紅；10-2 讓 `begin` 在開關讀不到時回 500，新測試要紅；10-3 拿掉 `--return-unanswered` 的解析，D8 的測試要紅。一次一條，前後 `git status --short` 為空。
 - **review**：R1、攻擊方、critic，`gpt-6.2-sol`。10-2 的攻擊重點是 `relay_begin.go` 的拒絕順序。
 - **部署前（只有 10-3）**：重啟 daemon 之前再跑一次 §2 10-3 的舊行程檢查，查到就不出這張。
@@ -196,6 +197,7 @@ ssh air26 "ps -axo lstart=,command= | awk '\$6 ~ /(^|\\/)claude\$/ {print \$1,\$
 | `resumed` 的拒絕。**有前提**：沒有 ≤ 809 的 mod 活著才能拿掉，否則 `cancelled --error resumed` 會被當成一般理由收下 | `team/relay_report.go:60,171-173`、`cmd/pdx/relay.go:641`、`internal/team/wire_relay.go:56` |
 | `wait --return-unanswered`（D8）。**有前提**：同上，否則會重現 D8 說的卡 15 分鐘 | `cmd/pdx/relay.go` 的 `runRelayWait` |
 | `Managed` 與「接力」文字（D4） | `team/compaction.go:62-93`、`team/relay_handler.go:52-78`（`memberAutoOn`）、`internal/team/wire_compaction.go:13-14`、`cmd/pdx/compact_cmd.go:115-118,149`、`spa/src/lib/team/compaction-api.ts:6`、`spa/src/components/team/CompactionLine.tsx:63`、兩份語系檔的 `compaction.unmanaged.*`（`:1870-1871`） |
+| hostconfig 的過期註解（還寫著 team 模組讀不到開關時會拒絕接力並回 503） | `internal/module/hostconfig/relay.go:223-228` |
 | mod 的過期註解 | `cmd/pdx/plugin/purdex/hooks/register.js:59` |
 
 兩個順序上的限制，第 11 期的 plan 要寫進驗收：
@@ -213,8 +215,9 @@ ssh air26 "ps -axo lstart=,command= | awk '\$6 ~ /(^|\\/)claude\$/ {print \$1,\$
 - 12-29：codex 審過一輪，`task-my82b4p4-uz8x5b`（`gpt-6.2-sol`，審 `c628eca7f`）；九條的處置在 §8。前一個 job `task-my826ucy-y8911z` 因接力中斷，沒有結論。
 - 12-29：處置 lead 已同意；依 lead 的補充，舊行程檢查改成合併前與部署前各查一次。
 - 12-29：plan 已合併（#4301，main `d277205b7`）。
-- 10-1：進行中，分支 `auto-relay-p10-1`；重數是 18 檔，與 §2 相同。
-- 10-2、10-3：未開始。
+- 10-1：已合併（#4303，main `48f5d8bb0`）；18 檔，與 §2 相同。
+- 10-2：已合併（#4305，main `6d59233e9`）；19 檔，與 §2 相同。
+- 10-3：進行中，分支 `auto-relay-p10-3`；重數是 11 檔，與 §2 相同。合併前的舊行程檢查（12-29）：mlab 13 個對話最早 12-28 22:44，air26 一個對話 12-29 01:09，都晚於界線；air26 另一個是瀏覽器橋接。
 
 ## 8 codex plan review 的處置
 

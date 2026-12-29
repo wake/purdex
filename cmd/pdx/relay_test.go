@@ -37,7 +37,7 @@ type fakeRelayDaemon struct {
 	polls        int
 	pollDelay    time.Duration // >0: every wait poll sleeps this long (or until the request is cancelled) before answering
 	onPoll       func(n int)   // runs on every wait poll (1-based) before any delay
-	unansweredAt int64         // >0: the open polls carry it (a final card that went unanswered, RT-2a1)
+	unansweredAt int64         // what the open polls carry as unanswered_at, as a daemon before phase 6 could
 }
 
 func (f *fakeRelayDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -88,14 +88,14 @@ func (f *fakeRelayDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		id := strings.TrimPrefix(r.URL.Path, "/api/relay/wait/")
 		if n <= f.openUntil {
-			_ = json.NewEncoder(w).Encode(team.Approval{ID: id, Kind: team.KindSelfRelay, State: team.StateOpen, UnansweredAt: f.unansweredAt})
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "kind": team.KindSelfRelay, "state": team.StateOpen, "unanswered_at": f.unansweredAt})
 			return
 		}
 		ap := f.final
 		ap.ID = id
 		_ = json.NewEncoder(w).Encode(ap)
 	case r.URL.Path == "/api/relay/compacted":
-		_ = json.NewEncoder(w).Encode(team.RelayCompactedResponse{Noticed: strings.Contains(b.String(), `"auto"`) || strings.Contains(b.String(), `"idle"`)})
+		_ = json.NewEncoder(w).Encode(team.RelayCompactedResponse{})
 	case strings.HasSuffix(r.URL.Path, "/report"):
 		if f.reportStatus == 0 {
 			f.reportStatus = http.StatusOK
@@ -106,6 +106,8 @@ func (f *fakeRelayDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(team.RelayOp{ID: strings.TrimPrefix(r.URL.Path, "/api/relay/ops/"), State: team.RelayClaimed})
 	case r.URL.Path == "/api/relay/prompts":
 		_ = json.NewEncoder(w).Encode(team.NewRelayPrompts(team.RelayPromptBodies{Write: "寫 {{path}}\n<&>"}))
+	case r.URL.Path == "/api/relay/person", r.URL.Path == "/api/relay/fresh":
+		_, _ = w.Write([]byte("{}"))
 	default:
 		http.NotFound(w, r)
 	}
@@ -151,10 +153,19 @@ func TestRelayCmd_UsageErrorsExit2BeforeAnyRequest(t *testing.T) {
 		// P7-2: compacted needs both flags and a known trigger
 		{"compacted"}, {"compacted", "--session", "s"}, {"compacted", "--trigger", "auto"}, {"compacted", "--session", "s", "--trigger", "sideways"},
 		{"compacted", "--session", "s", "--trigger", "auto", "extra"},
+		// retired flags (phase 10-3), each on a line that is valid without it
+		{"hello", "--session", "s", "--idle-intercept", "1"},
+		{"begin", "--self", "--session", "s", "--used", "70", "--window", "1", "--reason", "idle", "--idle-minutes", "40"},
+		{"begin", "--self", "--session", "s", "--used", "70", "--window", "1", "--reason", ""},
+		{"begin", "--self", "--session", "s", "--used", "70", "--window", "1", "--idle-minutes", "0"},
+		{"begin", "--self", "--session", "s", "--used", "70", "--window", "1", "--half=false"},
+		{"begin", "--self", "--session", "s", "--used", "70", "--window", "1", "--reask", "7c1f0c52-6f35-4a39-9f39-0a5b3f6f2d11"},
+		{"compacted", "--session", "s", "--trigger", "idle", "--intercepted"},
+		{"compacted", "--session", "s", "--trigger", "idle", "--period", "1"},
 	} {
 		code, _, stderr := driveRelay(t, context.Background(), d, args...)
 		if code != ExitUsage || !strings.Contains(stderr, "usage: pdx relay") {
-			t.Fatalf("%v: code=%d stderr=%q", args, code, stderr)
+			t.Errorf("%v: code=%d stderr=%q", args, code, stderr)
 		}
 	}
 	if paths, _ := d.snapshot(); len(paths) != 0 {
@@ -211,7 +222,7 @@ func TestRelayCmd_BeginPrintsOpAndRequestOrRefuses(t *testing.T) {
 	for _, c := range []struct {
 		code   string
 		wantOp bool
-	}{{team.ErrSelfRelayOff, false}, {team.ErrSelfRelayPaused, false}, {team.ErrMemberRelayIsLeads, false}, {team.ErrRelayOpen, true}} {
+	}{{team.ErrSelfRelayOff, false}, {team.ErrMemberRelayIsLeads, false}, {team.ErrRelayOpen, true}} {
 		body := team.APIError{Error: c.code, Detail: "d"}
 		if c.wantOp {
 			body.Op = &team.RelayOp{ID: "op-open", State: team.RelayClaimed}
@@ -497,7 +508,7 @@ func TestRelayCmd_WaitBoundReadsTheFinalState(t *testing.T) {
 func TestRelayCmd_Compacted(t *testing.T) {
 	d := &fakeRelayDaemon{}
 	code, stdout, stderr := driveRelay(t, context.Background(), d, "compacted", "--session", "sid-1", "--trigger", "auto")
-	if code != ExitOK || strings.TrimSpace(stdout) != `{"noticed":true}` {
+	if code != ExitOK || strings.TrimSpace(stdout) != `{"noticed":false}` {
 		t.Fatalf("auto: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 	code, stdout, _ = driveRelay(t, context.Background(), d, "compacted", "--session", "sid-1", "--trigger", "manual")
@@ -538,66 +549,6 @@ func TestRelayCmd_BeginManualFlagReachesTheRequest(t *testing.T) {
 	}
 }
 
-// IR-1a: `relay begin --reason idle --idle-minutes N` reaches the wire; a bad combination is a usage error (exit 2) before
-// any request. Mutation gate: drop the validation → the bad cases reach the daemon / exit 0 (red).
-// `--reask <uuid>` reaches the begin body as reask_id (UP-3b); a value that is not a UUID is a usage error that never reaches the daemon.
-// Mutation gate: do not copy the flag into the request → the daemon sees no reask_id (red).
-func TestRelayCmd_BeginReaskReachesTheWireAndMustBeAUUID(t *testing.T) {
-	pct := 55.0
-	base := []string{"begin", "--self", "--session", "sid-1", "--used", "55", "--window", "1000000"}
-	d := &fakeRelayDaemon{beginStatus: 201, beginBody: team.RelayBeginResponse{Op: team.RelayOp{ID: "op-1", State: team.RelayAwaitingApproval, UsedPercentage: &pct}, RequestID: "req-1"}}
-	id := uuid.NewString()
-	if code, _, stderr := driveRelay(t, context.Background(), d, append(append([]string{}, base...), "--reask", id)...); code != ExitOK {
-		t.Fatalf("reask begin: code=%d stderr=%q", code, stderr)
-	}
-	_, bodies := d.snapshot()
-	var sent team.RelayBeginRequest
-	_ = json.Unmarshal([]byte(bodies[len(bodies)-1]), &sent)
-	if sent.ReaskID != id {
-		t.Fatalf("sent = %+v, want reask_id %s", sent, id)
-	}
-	bad := &fakeRelayDaemon{}
-	if code, _, _ := driveRelay(t, context.Background(), bad, append(append([]string{}, base...), "--reask", "not-a-uuid")...); code != ExitUsage {
-		t.Fatalf("code = %d, want %d", code, ExitUsage)
-	}
-	if paths, _ := bad.snapshot(); len(paths) != 0 {
-		t.Fatalf("a bad --reask reached the daemon: %v", paths)
-	}
-}
-
-func TestRelayCmd_BeginIdleFlagsReachTheWireAndAreValidated(t *testing.T) {
-	pct := 55.0
-	base := []string{"begin", "--self", "--session", "sid-1", "--used", "55", "--window", "1000000"}
-	d := &fakeRelayDaemon{beginStatus: 201, beginBody: team.RelayBeginResponse{Op: team.RelayOp{ID: "op-1", State: team.RelayAwaitingApproval, UsedPercentage: &pct}, RequestID: "req-1"}}
-	args := append(append([]string{}, base...), "--reason", "idle", "--idle-minutes", "40")
-	if code, _, stderr := driveRelay(t, context.Background(), d, args...); code != ExitOK {
-		t.Fatalf("idle begin: code=%d stderr=%q", code, stderr)
-	}
-	_, bodies := d.snapshot()
-	var sent team.RelayBeginRequest
-	_ = json.Unmarshal([]byte(bodies[len(bodies)-1]), &sent)
-	if sent.Reason != "idle" || sent.IdleMinutes != 40 {
-		t.Fatalf("sent = %+v, want reason idle, 40 minutes", sent)
-	}
-	for _, extra := range [][]string{
-		{"--reason", "idle"},                                     // minutes missing
-		{"--reason", "idle", "--idle-minutes", "0"},              // below 1
-		{"--reason", "idle", "--idle-minutes", "60"},             // above 59
-		{"--reason", "lazy", "--idle-minutes", "40"},             // unknown reason
-		{"--idle-minutes", "40"},                                 // minutes without a reason
-		{"--reason", "idle", "--idle-minutes", "40", "--manual"}, // idle is never a /relay
-		{"--reason", "idle", "--idle-minutes", "x"},              // not a number
-	} {
-		bad := &fakeRelayDaemon{}
-		if code, _, _ := driveRelay(t, context.Background(), bad, append(append([]string{}, base...), extra...)...); code != ExitUsage {
-			t.Fatalf("%v: code = %d, want %d", extra, code, ExitUsage)
-		}
-		if paths, _ := bad.snapshot(); len(paths) != 0 {
-			t.Fatalf("%v reached the daemon: %v", extra, paths)
-		}
-	}
-}
-
 // IR-1a: `report <op> cancelled --error resumed` carries the reason.
 func TestRelayCmd_ReportResumedReachesTheWire(t *testing.T) {
 	d := &fakeRelayDaemon{reportStatus: http.StatusOK, reportBody: team.RelayOp{ID: "op-1", State: team.RelayCancelled, Reason: team.RelayReasonResumed}}
@@ -617,7 +568,7 @@ func TestRelayCmd_ReportResumedReachesTheWire(t *testing.T) {
 func TestRelayCmd_CompactedIdleReachesTheWire(t *testing.T) {
 	d := &fakeRelayDaemon{}
 	code, stdout, stderr := driveRelay(t, context.Background(), d, "compacted", "--session", "sid-1", "--trigger", "idle")
-	if code != ExitOK || strings.TrimSpace(stdout) != `{"noticed":true}` {
+	if code != ExitOK || strings.TrimSpace(stdout) != `{"noticed":false}` {
 		t.Fatalf("idle: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 	paths, bodies := d.snapshot()
@@ -648,58 +599,72 @@ func TestRelayCmd_ResumedOnlyWithCancelled(t *testing.T) {
 	}
 }
 
-// `pdx relay wait --return-unanswered` returns at once, exit 0, when a poll shows an open row that went unanswered (RT-2c T27);
-// without the flag the wait goes on. Mutation gates: ignore the flag → the first case waits for the final (red); return without
-// the flag → the second case returns early (red).
-func TestRelayCmd_WaitReturnUnanswered(t *testing.T) {
+// D8: `--return-unanswered` is taken and does nothing: a mod of 809 or older passes it on every person's /relay, and the wait must go
+// on to the approval. Mutation gates: do not parse the flag → exit 2 (red); act on unanswered_at again → one poll, the open row (red).
+func TestRelayCmd_WaitReturnUnansweredIsTakenAndIgnored(t *testing.T) {
 	d := &fakeRelayDaemon{openUntil: 3, unansweredAt: 1234, final: team.Approval{Kind: team.KindSelfRelay, State: team.StateApproved}}
-	code, out, _ := driveRelay(t, context.Background(), d, "wait", "req-1", "--return-unanswered")
-	if code != ExitOK || !strings.Contains(out, `"unanswered_at":1234`) || !strings.Contains(out, `"state":"open"`) || d.polls != 1 {
-		t.Fatalf("with the flag: exit %d out=%q polls=%d, want one poll and the open row", code, out, d.polls)
-	}
-	d = &fakeRelayDaemon{openUntil: 3, unansweredAt: 1234, final: team.Approval{Kind: team.KindSelfRelay, State: team.StateApproved}}
-	code, out, _ = driveRelay(t, context.Background(), d, "wait", "req-1")
+	code, out, stderr := driveRelay(t, context.Background(), d, "wait", "req-1", "--return-unanswered")
 	if code != ExitOK || !strings.Contains(out, `"state":"approved"`) || d.polls != 4 {
-		t.Fatalf("without the flag: exit %d out=%q polls=%d, want the approval after 4 polls", code, out, d.polls)
+		t.Fatalf("exit %d out=%q stderr=%q polls=%d, want the approval after 4 polls", code, out, stderr, d.polls)
 	}
 }
 
-// RT-3a1: `begin --half` / `--reuse` reach the wire; --half needs --reason idle and refuses --reuse; `relay fresh` posts the stale report.
-// Mutation gates: drop a flag copy → the wire lacks it (red); drop a validation → the bad case reaches the daemon (red).
-func TestRelayCmd_BeginHalfAndReuseReachTheWire(t *testing.T) {
-	pct := 55.0
-	base := []string{"begin", "--self", "--session", "sid-1", "--used", "55", "--window", "1000000"}
-	d := &fakeRelayDaemon{beginStatus: 201, beginBody: team.RelayBeginResponse{Op: team.RelayOp{ID: "op-1", State: team.RelayClaimed, UsedPercentage: &pct}, RequestID: "req-1"}}
-	if code, _, stderr := driveRelay(t, context.Background(), d, append(append([]string{}, base...), "--reason", "idle", "--idle-minutes", "40", "--half")...); code != ExitOK {
-		t.Fatalf("half begin: code=%d stderr=%q", code, stderr)
+// What the mod of 1.0.0-alpha.805 (431709a10) runs for a person's /relay and for a lead's relay of a member, word for word: none of it may
+// be a usage error, or that relay is stuck until the stall rule ends it. lock / unlock send nothing (the flag is a local file).
+// Mutation gate: drop any flag below → exit 2 (red); send a call to another route → its path is missing (red).
+func TestRelayCmd_AnOlderModsManualRelayArgvIsAccepted(t *testing.T) {
+	for _, c := range []struct{ line, req string }{
+		{"hello --session s --version 9 --agent cc", "POST /api/relay/hello"},
+		{"person --session s --command relay", "POST /api/relay/person"},
+		{"begin --self --session s --used 72.4 --window 200000 --manual --person tok", "POST /api/relay/begin"},
+		{"begin --self --session s --used 72.4 --window 200000 --manual --person tok --reuse op-9", "POST /api/relay/begin"},
+		{"wait req-1 --return-unanswered", "GET /api/relay/wait/req-1?"},
+		{"seen op-1 --session s", "POST /api/relay/ops/op-1/seen"},
+		{"claim op-1 --session s", "POST /api/relay/ops/op-1/claim"},
+		{"prompts", "GET /api/relay/prompts"},
+		{"lock op-1 --session s", ""},
+		{"unlock op-1 --session s", ""},
+		{"report op-1 writing", "POST /api/relay/ops/op-1/report"},
+		{"report op-1 written", "POST /api/relay/ops/op-1/report"},
+		{"report op-1 cleared --new-session s2", "POST /api/relay/ops/op-1/report"},
+		{"report op-1 done", "POST /api/relay/ops/op-1/report"},
+		{"report op-1 failed --error handoff_incomplete", "POST /api/relay/ops/op-1/report"},
+		{"report op-1 cancelled --error abandoned", "POST /api/relay/ops/op-1/report"},
+		{"fresh --session s --op op-9 --stale", "POST /api/relay/fresh"},
+		{"compacted --session s --trigger auto", "POST /api/relay/compacted"},
+		{"compacted --session s --trigger manual", "POST /api/relay/compacted"},
+		{"compacted --session s --trigger idle", "POST /api/relay/compacted"},
+	} {
+		if c.req == "" {
+			if code, out := driveRelayLock(t, t.TempDir(), strings.Fields(c.line)...); code != ExitOK {
+				t.Errorf("pdx relay %s: code=%d %q", c.line, code, out)
+			}
+			continue
+		}
+		d := &fakeRelayDaemon{final: team.Approval{Kind: team.KindSelfRelay, State: team.StateApproved}}
+		code, _, stderr := driveRelay(t, context.Background(), d, strings.Fields(c.line)...)
+		paths, _ := d.snapshot()
+		if code != ExitOK || len(paths) == 0 || !strings.HasPrefix(paths[len(paths)-1], c.req) {
+			t.Errorf("pdx relay %s: code=%d paths=%v stderr=%q, want exit 0 after %s", c.line, code, paths, stderr, c.req)
+		}
 	}
-	if code, _, stderr := driveRelay(t, context.Background(), d, append(append([]string{}, base...), "--reuse", "op-9")...); code != ExitOK {
+}
+
+// RT-3a1: `begin --reuse` reaches the wire. Mutation gate: drop the flag copy → the wire lacks it (red).
+func TestRelayCmd_BeginReuseReachesTheWire(t *testing.T) {
+	d := &fakeRelayDaemon{beginStatus: 201, beginBody: team.RelayBeginResponse{Op: team.RelayOp{ID: "op-1", State: team.RelayClaimed}, RequestID: "req-1"}}
+	if code, _, stderr := driveRelay(t, context.Background(), d, "begin", "--self", "--session", "sid-1", "--used", "55", "--window", "1000000", "--reuse", "op-9"); code != ExitOK {
 		t.Fatalf("reuse begin: code=%d stderr=%q", code, stderr)
 	}
-	paths, all := d.snapshot()
-	var bodies []string
-	for i, p := range paths {
-		if strings.HasSuffix(p, "/api/relay/begin") {
-			bodies = append(bodies, all[i])
-		}
-	}
-	var half, reuse team.RelayBeginRequest
-	_ = json.Unmarshal([]byte(bodies[0]), &half)
-	_ = json.Unmarshal([]byte(bodies[1]), &reuse)
-	if !half.Half || reuse.ReuseOp != "op-9" {
-		t.Fatalf("half = %+v, reuse = %+v", half, reuse)
-	}
-	bad := &fakeRelayDaemon{}
-	for _, extra := range [][]string{{"--half"}, {"--reason", "idle", "--idle-minutes", "40", "--half", "--reuse", "op-9"}} {
-		if code, _, _ := driveRelay(t, context.Background(), bad, append(append([]string{}, base...), extra...)...); code != ExitUsage {
-			t.Fatalf("%v: code = %d, want usage", extra, code)
-		}
-	}
-	if paths, _ := bad.snapshot(); len(paths) != 0 {
-		t.Fatalf("a bad combination reached the daemon: %v", paths)
+	_, bodies := d.snapshot()
+	var sent team.RelayBeginRequest
+	_ = json.Unmarshal([]byte(bodies[len(bodies)-1]), &sent)
+	if sent.ReuseOp != "op-9" {
+		t.Fatalf("sent = %+v, want reuse_op op-9", sent)
 	}
 }
 
+// `relay fresh` posts the stale report.
 func TestRelayCmd_FreshPostsTheStaleReport(t *testing.T) {
 	d := &fakeRelayDaemon{}
 	code, _, stderr := driveRelay(t, context.Background(), d, "fresh", "--session", "sid-1", "--op", "op-9", "--stale")
@@ -714,47 +679,5 @@ func TestRelayCmd_FreshPostsTheStaleReport(t *testing.T) {
 		if code, _, _ := driveRelay(t, context.Background(), &fakeRelayDaemon{}, args...); code != ExitUsage {
 			t.Fatalf("%v: code = %d, want usage", args, code)
 		}
-	}
-}
-
-// RT-4 T42: `--intercepted` reaches the wire (the mod stopped an idle compaction); without it the request says nothing of it.
-// Mutation gate: drop the flag → intercepted never set (red).
-func TestRelayCmd_CompactedInterceptedReachesTheWire(t *testing.T) {
-	for _, c := range []struct {
-		args []string
-		want bool
-	}{{[]string{"compacted", "--session", "sid-1", "--trigger", "idle", "--intercepted"}, true}, {[]string{"compacted", "--session", "sid-1", "--trigger", "idle"}, false}} {
-		d := &fakeRelayDaemon{}
-		if code, _, stderr := driveRelay(t, context.Background(), d, c.args...); code != ExitOK {
-			t.Fatalf("%v: code=%d stderr=%q", c.args, code, stderr)
-		}
-		paths, bodies := d.snapshot()
-		var sent team.RelayCompactedRequest
-		for i, p := range paths {
-			if strings.HasSuffix(p, "/api/relay/compacted") {
-				_ = json.Unmarshal([]byte(bodies[i]), &sent)
-			}
-		}
-		if sent.Intercepted != c.want {
-			t.Errorf("%v: intercepted = %v, want %v", c.args, sent.Intercepted, c.want)
-		}
-	}
-}
-
-// The idle period's identity reaches the wire as `period`. Mutation gate: the flag not read → 0 (red).
-func TestRelayCmd_CompactedPeriodReachesTheWire(t *testing.T) {
-	d := &fakeRelayDaemon{}
-	if code, _, stderr := driveRelay(t, context.Background(), d, "compacted", "--session", "sid-1", "--trigger", "idle", "--intercepted", "--period", "1760000000000"); code != ExitOK {
-		t.Fatalf("code=%d stderr=%q", code, stderr)
-	}
-	paths, bodies := d.snapshot()
-	var sent team.RelayCompactedRequest
-	for i, p := range paths {
-		if strings.HasSuffix(p, "/api/relay/compacted") {
-			_ = json.Unmarshal([]byte(bodies[i]), &sent)
-		}
-	}
-	if sent.Period != 1760000000000 {
-		t.Errorf("period = %d", sent.Period)
 	}
 }

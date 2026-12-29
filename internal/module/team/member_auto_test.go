@@ -24,7 +24,7 @@ func TestMemberAuto_HelloNeverAdvertisesIdleIntercept(t *testing.T) {
 	f := newFixture(t)
 	f.makeMember("sid-1")
 	code, h, body := f.hello("sid-1") // fakeAllOn: member_auto is on
-	if code != http.StatusOK || h.Role != "member" || h.IdleIntercept != 0 {
+	if code != http.StatusOK || h.Role != "member" {
 		t.Fatalf("on: %d %s, want role member and no idle_intercept", code, body)
 	}
 	if strings.Contains(string(body), "idle_intercept") {

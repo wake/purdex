@@ -160,8 +160,8 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
   // sat on is gone) or still inside this pane (the overlay hands it back to the button that opened it).
   const showTerminal = view === 'terminal'
   const terminalBinding = conversationBinding(hostId, readSession)
+  const stalePanel = useCloseStaleFilesPanel(pane.id, terminalBinding, hostId, sessionCode)
   const panelOpen = usePanel(pane.id, terminalBinding) !== undefined && showTerminal
-  useCloseStaleFilesPanel(pane.id, terminalBinding, hostId, sessionCode)
   const rootRef = useRef<HTMLDivElement>(null)
   const wasOpen = useRef(false)
   const [refocus, setRefocus] = useState(0)
@@ -210,7 +210,7 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
           turns={readyDoc?.turns ?? []}
           active={isActive && isFocusTarget && showTerminal}
           visible={isActive && showTerminal}
-          shown={showTerminal}
+          shown={showTerminal && !stalePanel}
           status={readyDoc?.header?.status ?? 'unknown'}
           capabilities={readyDoc?.capabilities ?? undefined}
         >

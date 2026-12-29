@@ -12,7 +12,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/wake/purdex/internal/module/hostconfig"
 	"github.com/wake/purdex/internal/team"
 )
 
@@ -204,7 +203,7 @@ func TestDecide_ClickGrantIsNotCapped(t *testing.T) {
 	f.assertTeamGrant("sid-1", 9, []string{"/w"})
 }
 
-// Rule 4 / D-U23-4: a member and a host switch off are
+// Rule 4 / D-U23-4: a begin without a person token, a member's or not, is
 // refused before any row, switch on or not: nothing to auto-approve.
 func TestRelayBegin_UnattendedMemberOrOffRaisesNothing(t *testing.T) {
 	f := newFixture(t)
@@ -213,9 +212,8 @@ func TestRelayBegin_UnattendedMemberOrOffRaisesNothing(t *testing.T) {
 	if code, body := f.do(http.MethodPost, "/api/relay/begin", beginReq("sid-1")); code != http.StatusConflict || decodeErr(t, body).Error != team.ErrMemberRelayIsLeads {
 		t.Fatalf("member: %d %s", code, body)
 	}
-	f.switches.set(hostconfig.RelaySwitches{})
 	if code, body := f.do(http.MethodPost, "/api/relay/begin", beginReq("sid-2")); code != http.StatusConflict || decodeErr(t, body).Error != team.ErrSelfRelayOff {
-		t.Fatalf("off: %d %s", code, body)
+		t.Fatalf("no person token: %d %s", code, body)
 	}
 	if open, _ := f.m.store.ListOpen(); len(open) != 0 {
 		t.Fatalf("open = %+v, want none", open)
