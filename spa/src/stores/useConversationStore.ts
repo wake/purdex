@@ -8,7 +8,7 @@
 // The loop for one conversation: a REST read first (the snapshot, or the increment from the held cursor — it is also what
 // tells "the transcript is not there" apart from "the host is down", which a browser WebSocket cannot), then the stream
 // from that cursor. A close, a `seq` gap or a failed read reconnects with backoff; every connect is a fresh ticket.
-// Paging (`loadBefore`) and jumps (`jumpTo`) are one-at-a-time navigations: a new one aborts the earlier, and the model's
+// Paging (`loadBefore`) and jumps (`jumpTo`) are one-at-a-time navigations: a jump aborts the earlier one (a page never aborts a jump), and the model's
 // generation fence drops an answer that a snapshot or a jump has outdated.
 import { create } from 'zustand'
 import {
@@ -63,6 +63,12 @@ interface Runtime {
   connectAbort: AbortController | null
   /** The one navigation (page or jump) in flight. */
   nav: AbortController | null
+  /** A page was kept out by a jump in flight: a jump that fails on its own asks for it again. */
+  pageWanted: boolean
+  /** Bumped by every jumpTo and returnToLive: the later navigation wins (#4273). */
+  navId: number
+  /** The returnToLive read that is out: a jump waits for it, so that its window lands after the newest one. */
+  returning: Promise<void> | null
   backoff: number
   stopped: boolean
   /** Bumped by every connect attempt: a callback of an earlier attempt's socket is ignored. */
@@ -73,10 +79,11 @@ interface ConversationState {
   byKey: Record<string, ConversationEntry>
   acquire: (hostId: string, sessionId: string) => () => void
   loadBefore: (hostId: string, sessionId: string) => Promise<void>
-  /** Resolves 'ok', or the API's error code (`item_not_found`, `item_not_shown`, …) when the jump could not be made. */
+  /** Resolves 'ok' when the window was applied; 'superseded' when a later navigation or a replacing snapshot came first; 'not_ready' while the
+   *  newest window has not landed yet; else the API's error code (`item_not_found`, `item_not_shown`, …). */
   jumpTo: (hostId: string, sessionId: string, itemId: string) => Promise<string>
-  /** Leaves a jump: the newest window again. */
-  returnToLive: (hostId: string, sessionId: string) => Promise<void>
+  /** Leaves a jump: the newest window again. True when THIS call ended on it and no navigation came after. */
+  returnToLive: (hostId: string, sessionId: string) => Promise<boolean>
   loadSubagent: (hostId: string, sessionId: string, agentId: string) => Promise<void>
 }
 
@@ -230,7 +237,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       let rt = runtimes.get(key)
       if (!rt) {
         rt = {
-          hostId, sessionId, refs: 0, closeTimer: null, retryTimer: null, socket: null, connectAbort: null, nav: null,
+          hostId, sessionId, refs: 0, closeTimer: null, retryTimer: null, socket: null, connectAbort: null, nav: null, pageWanted: false, navId: 0, returning: null,
           backoff: BACKOFF_START_MS, stopped: false, attempt: 0,
         }
         runtimes.set(key, rt)
@@ -257,7 +264,8 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       if (!rt || !cur || cur.paging || !cur.doc.hasMoreBefore) return
       const before = firstIndex(cur.doc)
       if (before === null) return
-      rt.nav?.abort()
+      // paging is guarded above, so a navigation in flight here is a jump: the explicit one wins (it replaces the window anyway)
+      if (rt.nav) { rt.pageWanted = true; return }
       const ac = new AbortController()
       rt.nav = ac
       const generation = cur.doc.generation
@@ -277,29 +285,54 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
     jumpTo: async (hostId, sessionId, itemId) => {
       const key = conversationKey(hostId, sessionId)
       const rt = runtimes.get(key)
+      if (!rt || !get().byKey[key]) return 'not_open'
+      const id = ++rt.navId
+      // Not by aborting that read: connect is also the reconnect loop, and its retry would put the newest window over the jump.
+      if (rt.returning) {
+        await rt.returning
+        if (rt.navId !== id) return 'superseded'
+      }
       const cur = get().byKey[key]
-      if (!rt || !cur) return 'not_open'
+      if (runtimes.get(key) !== rt || !cur) return 'not_open'
+      // The newest window has not landed (a failed read is being retried): the reconnect loop would put it over any jump.
+      if (cur.doc.cursor === '') return 'not_ready'
       rt.nav?.abort()
       const ac = new AbortController()
       rt.nav = ac
       const generation = cur.doc.generation
+      let outcome = 'superseded'
+      let failed = false
       try {
         const snap = await fetchConversationSnapshot(hostId, sessionId, { turns: WINDOW_TURNS, around: itemId, signal: ac.signal })
-        if (ac.signal.aborted) return 'superseded'
-        patchDoc(key, (d) => applyAround(d, snap, generation))
-        return 'ok'
+        if (ac.signal.aborted) return outcome
+        patchDoc(key, (d) => {
+          if (d.cursor === '') { outcome = 'not_ready'; return d } // the newest window is being read again: it would land over this one
+          const next = applyAround(d, snap, generation)
+          if (next !== d) outcome = 'ok'
+          return next
+        })
+        return outcome
       } catch (err) {
-        if (ac.signal.aborted) return 'superseded' // a real fetch rejects with AbortError when the next navigation aborts it
-        return err instanceof ConversationApiError ? err.code || `http_${err.status}` : 'network'
+        if (ac.signal.aborted) return outcome // a real fetch rejects with AbortError when the next navigation aborts it
+        failed = true
+        outcome = err instanceof ConversationApiError ? err.code || `http_${err.status}` : 'network'
+        return outcome
       } finally {
         if (rt.nav === ac) rt.nav = null
+        // a newer jump holds `nav` again: the flag is left for its own end
+        if (rt.pageWanted && rt.nav === null) {
+          rt.pageWanted = false
+          // only a jump that failed on its own left the window as it was: a cancelled or outdated one is being replaced
+          if (failed && runtimes.get(key) === rt) void get().loadBefore(hostId, sessionId)
+        }
       }
     },
 
     returnToLive: async (hostId, sessionId) => {
       const key = conversationKey(hostId, sessionId)
       const rt = runtimes.get(key)
-      if (!rt || !get().byKey[key]) return
+      if (!rt || !get().byKey[key]) return false
+      const id = ++rt.navId
       rt.nav?.abort()
       rt.nav = null
       // Not a second snapshot applied beside the stream (it could overwrite a frame that arrived while it was out): the
@@ -307,7 +340,13 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       clearTimers(rt)
       rt.backoff = BACKOFF_START_MS
       patchDoc(key, (d) => ({ ...d, cursor: '' }))
-      await connect(key, rt)
+      const run = connect(key, rt)
+      rt.returning = run
+      await run // never rejects: connect handles its own failures
+      if (rt.returning === run) rt.returning = null
+      const doc = get().byKey[key]?.doc
+      // the cursor was emptied above: only a window that landed gives it one again, so an empty one means this read failed
+      return runtimes.get(key) === rt && rt.navId === id && doc?.detached === false && doc.cursor !== ''
     },
 
     loadSubagent: async (hostId, sessionId, agentId) => {

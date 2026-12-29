@@ -465,6 +465,166 @@ describe('paging and jumping', () => {
     expect(lastSock().opts.cursor).toBe('e:20')
   })
 
+  // #4273: the later navigation wins, whichever answer comes first
+  const jumpedOver = async (order: 'newest first' | 'jump first') => {
+    await live({ total: 10 })
+    api.snapshot.mockImplementationOnce(async () => snap([turn(2, [user('u2', 0)])], { hasMore: true, total: 10 }))
+    await useConversationStore.getState().jumpTo(H, S, 'u2')
+    const newest = deferred<Snapshot>()
+    const around = deferred<Snapshot>()
+    api.snapshot.mockImplementation((_h: string, _s: string, o: { around?: string }) => (o.around ? around.promise : newest.promise))
+    const back = useConversationStore.getState().returnToLive(H, S)
+    const jump = useConversationStore.getState().jumpTo(H, S, 'u5')
+    const answers = [
+      () => newest.resolve(snap([turn(9, [user('u9', 0)])], { total: 10, cursor: 'e:20' })),
+      () => around.resolve(snap([turn(5, [user('u5', 0)])], { hasMore: true, total: 10 })),
+    ]
+    if (order === 'jump first') answers.reverse()
+    for (const answer of answers) { answer(); await flush() }
+    expect(await back).toBe(false)
+    expect(await jump).toBe('ok')
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([5])
+    expect(entry()?.doc.detached).toBe(true)
+  }
+
+  it('a jump made while returnToLive is out wins: the newest window answers first', () => jumpedOver('newest first'))
+
+  it('a jump made while returnToLive is out wins: the jump answers first', () => jumpedOver('jump first'))
+
+  it('returnToLive says true when this call ended on the newest window, false when it failed', async () => {
+    await live({ total: 10 })
+    api.snapshot.mockImplementationOnce(async () => snap([turn(2, [user('u2', 0)])], { hasMore: true, total: 10 }))
+    await useConversationStore.getState().jumpTo(H, S, 'u2')
+    api.snapshot.mockRejectedValueOnce(new ConversationApiError(503, 'busy'))
+    expect(await useConversationStore.getState().returnToLive(H, S)).toBe(false)
+    expect(entry()?.doc.detached).toBe(true)
+    api.snapshot.mockImplementationOnce(async () => snap([turn(9, [user('u9', 0)])], { hasMore: true, total: 10, cursor: 'e:20' }))
+    expect(await useConversationStore.getState().returnToLive(H, S)).toBe(true)
+  })
+
+  // a failed returnToLive leaves an empty cursor: the retry reads the newest window and would put it over any jump
+  it('a jump made while the newest window has not landed answers not_ready and asks for nothing', async () => {
+    await live({ total: 10 })
+    api.snapshot.mockImplementationOnce(async () => snap([turn(2, [user('u2', 0)])], { hasMore: true, total: 10 }))
+    await useConversationStore.getState().jumpTo(H, S, 'u2')
+    api.snapshot.mockRejectedValueOnce(new ConversationApiError(503, 'busy'))
+    await useConversationStore.getState().returnToLive(H, S)
+    expect(await useConversationStore.getState().jumpTo(H, S, 'u5')).toBe('not_ready')
+    expect(api.snapshot.mock.calls.some((c) => (c[2] as { around?: string }).around === 'u5')).toBe(false)
+    api.snapshot.mockImplementationOnce(async () => snap([turn(9, [user('u9', 0)])], { hasMore: true, total: 10, cursor: 'e:20' }))
+    await vi.advanceTimersByTimeAsync(BACKOFF_START_MS + 1)
+    expect(entry()?.doc.detached).toBe(false)
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([9])
+  })
+
+  it('a jump whose window was replaced while it was out answers superseded and changes nothing', async () => {
+    await live()
+    const gate = deferred<Snapshot>()
+    api.snapshot.mockImplementationOnce(() => gate.promise)
+    const jump = useConversationStore.getState().jumpTo(H, S, 'u1')
+    lastSock().opts.onFrame(f(1, 'conversation.snapshot', snap([turn(9, [user('u9', 0)])], { reset: true, cursor: 'f:1', total: 10 })))
+    gate.resolve(snap([turn(1, [user('u1', 0)])], { hasMore: true, total: 10 }))
+    expect(await jump).toBe('superseded')
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([9])
+  })
+
+  it('returnToLive says false when its read failed, also for a document that was already on the newest window', async () => {
+    await live()
+    api.snapshot.mockRejectedValueOnce(new ConversationApiError(503, 'busy'))
+    expect(await useConversationStore.getState().returnToLive(H, S)).toBe(false)
+  })
+
+  it('a page asked for while a jump is out does not abort the jump', async () => {
+    await live()
+    const gate = deferred<Snapshot>()
+    api.snapshot.mockImplementationOnce(() => gate.promise)
+    const jump = useConversationStore.getState().jumpTo(H, S, 'u1')
+    await useConversationStore.getState().loadBefore(H, S)
+    expect((api.snapshot.mock.calls[1][2] as { signal: AbortSignal }).signal.aborted).toBe(false)
+    expect(api.snapshot).toHaveBeenCalledTimes(2) // the first read and the jump: no page
+    expect(entry()?.paging).toBe(false)
+    gate.resolve(snap([turn(1, [user('u1', 0)])], { hasMore: true, total: 7 }))
+    expect(await jump).toBe('ok')
+  })
+
+  // the reconnect can go out on a good cursor and come back bad_cursor after the jump was asked: the retry would land over the jump
+  it('a jump that comes back while the newest window is being read again answers not_ready and applies nothing', async () => {
+    await live()
+    const gate = deferred<Snapshot>()
+    api.snapshot.mockImplementationOnce(() => gate.promise)
+    const jump = useConversationStore.getState().jumpTo(H, S, 'u1')
+    api.increment.mockRejectedValueOnce(new ConversationApiError(400, 'bad_cursor'))
+    lastSock().opts.onClose({ gap: false, failed: false })
+    await vi.advanceTimersByTimeAsync(BACKOFF_START_MS + 1)
+    expect(entry()?.doc.cursor).toBe('')
+    gate.resolve(snap([turn(1, [user('u1', 0)])], { hasMore: true, total: 7 }))
+    expect(await jump).toBe('not_ready')
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([5, 6])
+    api.snapshot.mockImplementationOnce(async () => snap([turn(9, [user('u9', 0)])], { hasMore: true, total: 10, cursor: 'e:20' }))
+    await vi.advanceTimersByTimeAsync(BACKOFF_START_MS * 2 + 1)
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([9])
+    expect(entry()?.doc.detached).toBe(false)
+  })
+
+  // the page a jump kept out: a jump that did not replace the window leaves the reader at the top with nothing to ask again
+  const blockedPage = async () => {
+    await live()
+    const around = deferred<Snapshot>()
+    api.snapshot.mockImplementationOnce(() => around.promise)
+    const jump = useConversationStore.getState().jumpTo(H, S, 'u1')
+    await useConversationStore.getState().loadBefore(H, S)
+    const pages = () => api.snapshot.mock.calls.filter((c) => (c[2] as { before?: number }).before !== undefined).length
+    expect(pages()).toBe(0)
+    return { around, jump, pages }
+  }
+
+  it('a page kept out by a jump that failed is asked for again', async () => {
+    const { around, jump, pages } = await blockedPage()
+    const page = deferred<Snapshot>()
+    api.snapshot.mockImplementationOnce(() => page.promise)
+    around.reject(new ConversationApiError(404, 'item_not_found'))
+    expect(await jump).toBe('item_not_found')
+    expect(pages()).toBe(1)
+    expect(entry()?.paging).toBe(true)
+    page.resolve(snap([turn(4, [user('u4', 0)])], { hasMore: false, total: 7 }))
+    await flush()
+    expect(entry()?.paging).toBe(false)
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([4, 5, 6])
+  })
+
+  it('a page kept out by a jump that landed is not asked for: the window is another one', async () => {
+    const { around, jump, pages } = await blockedPage()
+    around.resolve(snap([turn(1, [user('u1', 0)])], { hasMore: true, total: 7 }))
+    expect(await jump).toBe('ok')
+    await flush()
+    expect(pages()).toBe(0)
+  })
+
+  const aborted = () => new DOMException('aborted', 'AbortError')
+
+  it('a page kept out by a jump that returnToLive cancelled is not asked for', async () => {
+    const { around, jump, pages } = await blockedPage()
+    api.snapshot.mockImplementationOnce(async () => snap([turn(9, [user('u9', 0)])], { hasMore: true, total: 10, cursor: 'e:20' }))
+    const back = useConversationStore.getState().returnToLive(H, S)
+    around.reject(aborted())
+    expect(await jump).toBe('superseded')
+    await back
+    await flush()
+    expect(pages()).toBe(0)
+  })
+
+  it('a page kept out by a jump of a closed conversation is not asked for by the reopened one', async () => {
+    const { around, jump, pages } = await blockedPage()
+    resetConversationStore()
+    api.snapshot.mockImplementationOnce(async () => snap([turn(9, [user('u9', 0)])], { hasMore: true, total: 10 }))
+    useConversationStore.getState().acquire(H, S)
+    await flush()
+    around.reject(aborted())
+    await jump
+    await flush()
+    expect(pages()).toBe(0)
+  })
+
   it('nothing is done for a conversation nobody holds', async () => {
     await useConversationStore.getState().loadBefore(H, S)
     await useConversationStore.getState().returnToLive(H, S)

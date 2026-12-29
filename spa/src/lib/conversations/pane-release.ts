@@ -15,6 +15,7 @@
 //   changes      (git-review/changes-memory) pane\0host\0session                       releasePane, retireStaleSessions (aborts the query)
 //   review       (git-review/review-memory)  pane\0host\0session                       releasePane, retireStaleSessions (aborts the query)
 //   file tree    (file-tree-memory)         pane                                          releasePane
+//   jump request (jump-memory)             pane\0session (deck and chat)  releasePane, retireStaleSessions
 //   deck panes   (fold-memory `shown`)     pane                                          releasePane
 //
 // "Gone for good" is: the pane is in NO world any more — not on screen and not parked in the master's or a slave's world (a
@@ -25,6 +26,7 @@
 // the pane now shows another conversation and the old one will not be shown again (/clear, relay, rebuild). A tab SWITCH is
 // neither: the pane unmounts and comes back, and the undo window, the queued messages and the draft must be there.
 import { scanPaneTree } from '../pane-tree'
+import { forgetJumpsOfPane } from './jump-memory'
 import { forgetScrollMemo, forgetScrollMemosWithPrefix } from '../nex/transcript-scroll-memory'
 import { useHistoryStore } from '../../stores/useHistoryStore'
 import { useLocalProfilesStore } from '../../stores/useLocalProfilesStore'
@@ -77,6 +79,7 @@ export function releasePane(paneId: string): void {
   forgetTreeMemory(paneId)
   forgetReveal(paneId)
   forgetFoldsOfPane(paneId)
+  forgetJumpsOfPane(paneId)
   forgetScrollMemo(paneId)
   forgetScrollMemosWithPrefix(paneId)
   forgetDeckPane(paneId)
@@ -103,6 +106,7 @@ export function retireStaleSessions(paneId: string, hostId: string, sessionId: s
   const deck = `${paneId}\0${sessionId}`
   const current = (key: string) => key === deck || key === chatFold || key === chatScrollKey(paneId, binding)
   forgetFoldsOfPane(paneId, current)
+  forgetJumpsOfPane(paneId, current)
   forgetChangesOfPane(paneId, chatFold)
   forgetReviewOfPane(paneId, chatFold)
   forgetScrollMemosWithPrefix(paneId, current)
