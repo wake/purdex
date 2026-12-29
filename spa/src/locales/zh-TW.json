@@ -1867,8 +1867,6 @@
   "compaction.threshold": "門檻",
   "compaction.idle": "閒置壓縮",
   "compaction.follow_host": "跟主機預設",
-  "compaction.unmanaged.self_relay": "自我接力開著，由接力處理",
-  "compaction.unmanaged.member_auto": "member 由 lead 的接力設定處理",
   "compaction.error": "壓縮設定存不了",
   "threshold_stepper.minus": "降低{{label}}",
   "threshold_stepper.plus": "提高{{label}}",
