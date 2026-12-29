@@ -27,7 +27,7 @@ func (n *Normalizer) systemRow(l *rawLine, off int64) {
 			if cur := tr.t.DurationMS; cur == nil || *cur != d {
 				tr.t.DurationMS = &dd
 				tr.updated = off
-				n.add(Change{tr.t.ID, "", off})
+				n.add(Change{TurnID: tr.t.ID, Offset: off})
 			}
 		}
 		n.attribute(ti, l.at)

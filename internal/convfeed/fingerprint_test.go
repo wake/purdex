@@ -193,7 +193,7 @@ func TestFingerprint_MatchesWholeLine_SkippedLine(t *testing.T) {
 	r := newFPTrack(t)
 	r.read(newMem(letters(rng, 200), letters(rng, 100), big, letters(rng, 9), letters(rng, 100)))
 	r.wantLines(4)
-	if got := r.e.norm.Stats().Skipped["line:oversize"]; r.gaps != 1 || got != 1 {
+	if got := r.e.norm.(*ccnorm.Normalizer).Stats().Skipped["line:oversize"]; r.gaps != 1 || got != 1 {
 		t.Fatalf("gaps %d, Skipped[line:oversize] %d, want 1 and 1", r.gaps, got)
 	}
 }

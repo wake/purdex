@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/wake/purdex/internal/convmodel"
 )
 
 // The queue mirrors Claude Code's own prompt queue (the messages typed or sent
@@ -24,13 +26,7 @@ const MaxQueueEntries = maxQueueEntries
 // MaxQueuedText is the cap (in runes) of a queued text the feed keeps: a text at the cap may have been cut.
 const MaxQueuedText = maxQueuedText
 
-// Queued is one message waiting in Claude Code's queue.
-type Queued struct {
-	Text   string `json:"text"`
-	At     int64  `json:"at"` // ms since the epoch, 0 when the row had no timestamp
-	Source string `json:"source"`
-	From   string `json:"from,omitempty"` // a peer entry's sender
-}
+type Queued = convmodel.Queued
 
 // Queue sources.
 const (
