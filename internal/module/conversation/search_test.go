@@ -362,3 +362,13 @@ func TestSearch_OversizedTailIsTooLarge(t *testing.T) {
 	w := e.post(searchPath, `{"q":"ab"}`+strings.Repeat(" ", maxSubmitBody))
 	errOf(t, w, http.StatusRequestEntityTooLarge, "too_large")
 }
+
+func TestSearch_BodyMustBeOneObject(t *testing.T) {
+	e := searchEnv(t)
+	for _, body := range []string{`null`, `[]`, `"x"`, `1`} {
+		w := e.post(searchPath, body)
+		if got := errCode(t, w, http.StatusBadRequest); got != "bad_json" {
+			t.Errorf("%s: code %q, want bad_json", body, got)
+		}
+	}
+}

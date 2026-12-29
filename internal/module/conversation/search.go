@@ -91,12 +91,16 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_session_id")
 		return
 	}
-	var req struct {
+	var req *struct { // a pointer: a body of `null` leaves it nil
 		Q      string  `json:"q"`
 		Cursor *string `json:"cursor"`
 		Limit  *int    `json:"limit"`
 	}
 	if !decodeBody(w, r, &req) {
+		return
+	}
+	if req == nil {
+		writeError(w, http.StatusBadRequest, "bad_json")
 		return
 	}
 	q, code := validQuery(req.Q)
