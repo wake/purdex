@@ -3,20 +3,26 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { SessionSidebar } from './SessionSidebar'
 import { emptyDoc } from '../../lib/conversations/model'
-import type { PromptEntry, PromptsPage } from '../../lib/conversations/api'
+import { ConversationApiError, type PromptEntry, type PromptsPage } from '../../lib/conversations/api'
 import { findKey } from '../../lib/conversations/find-memory'
 import { userUnitId } from '../../lib/conversations/find-units'
 import { forgetJumpsOfPane, readJump } from '../../lib/conversations/jump-memory'
 import { forgetSidebar, openSidebarTab, readSidebar } from '../../lib/conversations/sidebar-memory'
-import type { ConversationItem, Turn } from '../../lib/conversations/types'
+import type { ConversationItem, Snapshot, Turn } from '../../lib/conversations/types'
 import { formatHandoffTime } from '../../lib/relay/handoff-time'
-import { useConversationStore, type ConversationEntry } from '../../stores/useConversationStore'
+import { resetConversationStore, useConversationStore, type ConversationEntry } from '../../stores/useConversationStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { useLayoutStore } from '../../stores/useLayoutStore'
 import { useNexHostStore } from '../../stores/useNexHostStore'
+import type { PagedList } from './usePagedList'
 
 const fetchPrompts = vi.hoisted(() => vi.fn())
-vi.mock('../../lib/conversations/api', async (orig) => ({ ...(await orig<typeof import('../../lib/conversations/api')>()), fetchPrompts }))
+const fetchSnapshot = vi.hoisted(() => vi.fn())
+vi.mock('../../lib/conversations/api', async (orig) => ({
+  ...(await orig<typeof import('../../lib/conversations/api')>()), fetchPrompts, fetchConversationSnapshot: fetchSnapshot,
+}))
+vi.mock('../../lib/conversations/ws', () => ({ openConversationSocket: () => ({ close: () => {} }) }))
+const realJumpTo = useConversationStore.getState().jumpTo
 
 const P = 'pane-prompts'
 const B = 'h\0s1'
@@ -57,7 +63,7 @@ beforeEach(() => {
   setTurns([turn(9, user('u9', 0, 'newest words'))])
   openSidebarTab(P, B, 'prompts')
 })
-afterEach(() => { cleanup(); useNexHostStore.setState({ byHost: {} }) })
+afterEach(() => { cleanup(); vi.useRealTimers(); useNexHostStore.setState({ byHost: {} }) })
 
 describe('PromptsTab', () => {
   it('draws each prompt as its time and the start of its text, newest first', async () => {
@@ -95,10 +101,10 @@ describe('PromptsTab', () => {
     expect(fetchPrompts).toHaveBeenCalledTimes(1)
   })
 
-  it('a row whose message is in a loaded turn jumps there without asking for another window', async () => {
+  it('a row whose message is in a loaded turn goes through jumpTo too, and jumps once that is ok', async () => {
     await mount()
     await click('newest words')
-    expect(jumpTo).not.toHaveBeenCalled()
+    expect(jumpTo).toHaveBeenCalledWith('h', 's1', 'u9')
     expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('u9'), turnIndex: 9 })
   })
 
@@ -130,14 +136,43 @@ describe('PromptsTab', () => {
     expect(screen.queryByText(t('panel.gone'))).toBeNull()
   })
 
-  it('a jump the reader asked for while the window was being read is not overridden by the older one', async () => {
+  it('an older jump that answers superseded does not override the later one', async () => {
     let done!: (r: string) => void
-    jumpTo.mockReturnValue(new Promise((r) => { done = r }))
+    jumpTo.mockReturnValueOnce(new Promise((r) => { done = r }))
     await mount()
     await click('old words')
     await click('newest words')
-    await act(async () => { done('ok') })
+    await act(async () => { done('superseded') })
     expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('u9') })
+  })
+
+  it('with the real store, a loaded row clicked while an older window is being read keeps the window and the jump', async () => {
+    const snap = (tn: Turn): Snapshot => ({
+      conversation: {
+        key: { host_id: 'h', provider: 'claude', session_id: 's1' }, backend: 'terminal', provider: 'claude', title: 'T', status: 'idle',
+        capabilities: { source: 'transcript' }, turns: [tn],
+      },
+      header: { title: 'T', status: 'idle', backend: 'terminal', live: true },
+      window: { first_index: tn.index, last_index: tn.index, total_turns: 10, has_more_before: true },
+      cursor: 'e:1',
+    })
+    let answer!: (s: Snapshot) => void
+    fetchSnapshot.mockReset().mockResolvedValueOnce(snap(turn(9, user('u9', 0, 'newest words'))))
+      .mockReturnValueOnce(new Promise<Snapshot>((r) => { answer = r }))
+    useConversationStore.setState({ byKey: {}, jumpTo: realJumpTo })
+    try {
+      await act(async () => { useConversationStore.getState().acquire('h', 's1') })
+      await mount()
+      await click('old words')
+      expect(fetchSnapshot).toHaveBeenCalledTimes(2)
+      await click('newest words')
+      await act(async () => { answer(snap(turn(1, user('u1', 0, 'old words')))) })
+      expect(useConversationStore.getState().byKey[B].doc.turns.map((tn) => tn.id)).toEqual(['t9'])
+      expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('u9'), turnIndex: 9 })
+    } finally {
+      cleanup()
+      act(() => resetConversationStore())
+    }
   })
 
   it('a narrow pane collapses the content after the jump; a wide one keeps it', async () => {
@@ -150,6 +185,30 @@ describe('PromptsTab', () => {
     expect(readSidebar(P, B).tab).toBeNull()
   })
 
+  it('a narrow pane is not collapsed when another tab was opened while the jump was out', async () => {
+    let done!: (r: string) => void
+    jumpTo.mockReturnValue(new Promise((r) => { done = r }))
+    await mount(600)
+    await click('old words')
+    act(() => openSidebarTab(P, B, 'search'))
+    await act(async () => { done('ok') })
+    expect(readSidebar(P, B).tab).toBe('search')
+    expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('u1'), turnIndex: 1 })
+  })
+
+  it('a narrow pane is not collapsed by the jump of an instance that is gone, after my messages was opened again', async () => {
+    let done!: (r: string) => void
+    jumpTo.mockReturnValue(new Promise((r) => { done = r }))
+    await mount(600)
+    await click('old words')
+    cleanup()
+    act(() => openSidebarTab(P, B, 'prompts'))
+    await mount(600)
+    await act(async () => { done('ok') })
+    expect(readSidebar(P, B).tab).toBe('prompts')
+    expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('u1'), turnIndex: 1 })
+  })
+
   it('the list scroll is remembered and restored', async () => {
     await mount()
     const box = screen.getByTestId('session-sidebar-scroll')
@@ -159,6 +218,214 @@ describe('PromptsTab', () => {
     await mount()
     expect(screen.getByTestId('session-sidebar-scroll').scrollTop).toBe(40)
     expect(rows()).toHaveLength(2)
+    expect(fetchPrompts).toHaveBeenCalledTimes(2) // the first batch, and the check against the daemon's newest on the second mount
+  })
+})
+
+// The list against the daemon's newest batch (spec §4.3). A request without a cursor waits in `asks` until the test answers it; one with a
+// cursor (the next older batch) never answers, unless the test refuses it (`refuse`).
+describe('PromptsTab, kept in step with the daemon', () => {
+  interface Ask { signal: AbortSignal; resolve: (p: PromptsPage) => void; reject: (e: unknown) => void }
+  let asks: Ask[]
+  let refuse: (e: unknown) => void
+  const d = (id: string, turn_index: number) => prompt(id, turn_index, id)
+  const own = (id: string, index: number, source = 'user') => turn(index, user(id, 0, id, source))
+  const CACHED = [d('d1', 1), d('d0', 0)]
+  const LATEST = [d('w9', 9), d('w8', 8), d('m7', 7), d('m6', 6), ...CACHED]
+  const FAR = [d('w9', 9), d('w8', 8), d('m7', 7)]
+  const W = [own('w8', 8), own('w9', 9)]
+  const stored = () => readSidebar(P, B).lists.prompts as PagedList<PromptEntry> | undefined
+  const ids = () => stored()?.items.map((r) => r.id)
+  const doc = () => useConversationStore.getState().byKey[B].doc
+  const settle = async () => { for (let i = 0; i < 4; i++) await flush() }
+  const land = async (i: number, prompts: PromptEntry[], cursor?: string) => { asks[i].resolve({ prompts, cursor }); await settle() }
+  /** A new window of the conversation: the generation goes up. */
+  const regen = async (detached = false) => {
+    const e = useConversationStore.getState().byKey[B]
+    act(() => useConversationStore.setState({ byKey: { [B]: { ...e, doc: { ...e.doc, detached, generation: e.doc.generation + 1 } } } }))
+    await settle()
+  }
+  /** The tab was read while the daemon's newest was d1 and closed; the conversation went on, and the tab opens again with `window` loaded:
+   *  the window's own messages are on top before the check (asks[1]) is answered, so the first row is not the daemon's newest. */
+  const cached = async (...window: Turn[]) => {
+    setTurns([own('d1', 1)])
+    await mount()
+    await land(0, CACHED, 'c1')
+    expect(stored()).toMatchObject({ items: CACHED, cursor: 'c1', done: false })
+    cleanup()
+    setTurns(window)
+    const top = window.map((tn) => tn.items[0].id).reverse()
+    expect(doc()).toMatchObject({ generation: 0, detached: false })
+    expect(doc().turns.map((tn) => tn.items[0].id).reverse()).toEqual(top)
+    await mount()
+    expect(ids()).toEqual([...top, 'd1', 'd0'])
+    expect(asks).toHaveLength(2)
+  }
+  /** `cached`, then a newest batch that no longer holds d1: the list is read again and is FAR. */
+  const reread = async () => {
+    await cached(...W)
+    await land(1, FAR, 'c9')
+    expect(stored()).toBeUndefined()
+    expect(rows()).toHaveLength(0)
+    expect(asks).toHaveLength(3)
+    await land(2, FAR)
+    expect(stored()).toMatchObject({ items: FAR, cursor: null, done: true })
+  }
+
+  beforeEach(() => {
+    asks = []
+    fetchPrompts.mockImplementation((_h: string, _s: string, o: { cursor?: string; signal: AbortSignal }) =>
+      o.cursor ? new Promise((_, reject) => { refuse = reject }) : new Promise<PromptsPage>((resolve, reject) => { asks.push({ signal: o.signal, resolve, reject }) }))
+  })
+
+  it('what the daemon has between the window and the cached rows is put in, each row once', async () => {
+    await cached(...W)
+    await land(1, LATEST, 'c9')
+    expect(ids()).toEqual(['w9', 'w8', 'm7', 'm6', 'd1', 'd0'])
+    expect(stored()).toMatchObject({ cursor: 'c1', done: false })
+    expect(rows()).toHaveLength(6)
+  })
+
+  it('a newest batch without the row the daemon last answered: the old rows go and the list is read again', reread)
+
+  it('a row of the window that the daemon does not have yet stays on top', async () => {
+    await cached(...W, own('q1', 10, 'queued'))
+    await land(1, LATEST)
+    expect(ids()).toEqual(['q1', 'w9', 'w8', 'm7', 'm6', 'd1', 'd0'])
+  })
+
+  it('with nothing cached the first batch is the only request', async () => {
+    setTurns([own('d1', 1)])
+    expect(stored()).toBeUndefined()
+    await mount()
+    await land(0, CACHED)
+    expect(ids()).toEqual(['d1', 'd0'])
     expect(fetchPrompts).toHaveBeenCalledTimes(1)
+  })
+
+  it('checks again on a new window that reaches the newest turn, and not while detached', async () => {
+    await cached(...W)
+    await land(1, LATEST)
+    await regen()
+    expect(asks).toHaveLength(3)
+    await land(2, LATEST)
+    await regen(true)
+    await regen(true)
+    expect(doc()).toMatchObject({ generation: 3, detached: true })
+    expect(asks).toHaveLength(3)
+    await regen()
+    expect(asks).toHaveLength(4)
+  })
+
+  it('the row to match moves on: nothing new writes nothing, and one new message adds one row', async () => {
+    await cached(...W)
+    await land(1, LATEST)
+    const merged = stored()
+    await regen()
+    await land(2, LATEST)
+    expect(stored()).toBe(merged)
+    await regen()
+    await land(3, [d('n1', 11), ...LATEST])
+    expect(ids()).toEqual(['n1', 'w9', 'w8', 'm7', 'm6', 'd1', 'd0'])
+  })
+
+  it('a failed check changes nothing and shows nothing; the next window checks again', async () => {
+    await cached(...W)
+    const before = stored()
+    asks[1].reject(new Error('down'))
+    await settle()
+    expect(stored()).toBe(before)
+    expect(rows()).toHaveLength(4)
+    expect(screen.queryByText(t('panel.gone'))).toBeNull()
+    expect(asks).toHaveLength(2)
+    await regen()
+    await land(2, LATEST)
+    expect(ids()).toEqual(['w9', 'w8', 'm7', 'm6', 'd1', 'd0'])
+  })
+
+  it('unmounted before the check answers: the request is aborted and a late answer is not written', async () => {
+    await cached(...W)
+    const before = stored()
+    cleanup()
+    expect(asks[1].signal.aborted).toBe(true)
+    await land(1, LATEST)
+    expect(stored()).toBe(before)
+  })
+
+  it('after the list was read again, closing and opening the tab keeps the new rows', async () => {
+    await reread()
+    cleanup()
+    await mount()
+    expect(ids()).toEqual(['w9', 'w8', 'm7'])
+    expect(asks).toHaveLength(4)
+    await land(3, FAR)
+    expect(ids()).toEqual(['w9', 'w8', 'm7'])
+  })
+
+  it('an empty newest batch changes nothing and reads nothing again', async () => {
+    await cached(...W)
+    const before = stored()
+    await land(1, [])
+    expect(stored()).toBe(before)
+    expect(asks).toHaveLength(2)
+  })
+
+  /** The first batch was empty; the tab is closed and opened again, and the check (asks[1]) is out. */
+  const emptied = async () => {
+    setTurns([])
+    await mount()
+    await land(0, [])
+    expect(stored()).toMatchObject({ items: [], done: true })
+    cleanup()
+    await mount()
+    expect(asks).toHaveLength(2)
+  }
+
+  it('a list whose first batch was empty is read again once the daemon has messages', async () => {
+    await emptied()
+    await land(1, FAR)
+    expect(asks).toHaveLength(3)
+    await land(2, FAR, 'c5')
+    expect(stored()).toMatchObject({ items: FAR, first: FAR[0], cursor: 'c5', done: false })
+  })
+
+  it('a list whose first batch was empty is left alone while the daemon has none', async () => {
+    await emptied()
+    const before = stored()
+    await land(1, [])
+    expect(stored()).toBe(before)
+    expect(asks).toHaveLength(2)
+  })
+
+  it('a first batch that answers after its deadline, once the retry is in, changes neither the list nor what the check matches', async () => {
+    vi.useFakeTimers()
+    setTurns([])
+    await mount()
+    await act(async () => { await vi.advanceTimersByTimeAsync(16_000) })
+    expect(asks).toHaveLength(2)
+    await land(1, CACHED)
+    const b = stored()
+    expect(b).toMatchObject({ items: CACHED, first: CACHED[0] })
+    await land(0, FAR)
+    expect(stored()).toBe(b)
+    await regen()
+    expect(asks).toHaveLength(3)
+    await land(2, CACHED)
+    expect(stored()).toBe(b)
+  })
+
+  it('a check that answers after the list was emptied (cursor_stale) and read again is dropped: the list is read again once', async () => {
+    await cached(...W)
+    const { rev } = stored()!
+    refuse(new ConversationApiError(409, 'cursor_stale'))
+    await settle()
+    expect(asks).toHaveLength(3)
+    await land(2, CACHED, 'c1')
+    const again = stored()
+    expect(again).toMatchObject({ first: CACHED[0], cursor: 'c1' })
+    expect(again!.rev).not.toBe(rev)
+    await land(1, FAR)
+    expect(stored()).toBe(again)
+    expect(asks).toHaveLength(3)
   })
 })
