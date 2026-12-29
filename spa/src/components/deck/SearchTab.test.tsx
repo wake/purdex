@@ -125,8 +125,8 @@ describe('SearchTab: asking', () => {
     expect(rows()).toHaveLength(1)
   })
 
-  it('409 cursor_stale starts the search over', async () => {
-    searchConversation.mockResolvedValueOnce(answer([hit('u9')], 'c1')).mockRejectedValueOnce(new ConversationApiError(409, 'cursor_stale'))
+  it.each([[409, 'cursor_stale'], [400, 'bad_cursor']])('%s %s starts the search over', async (status, code) => {
+    searchConversation.mockResolvedValueOnce(answer([hit('u9')], 'c1')).mockRejectedValueOnce(new ConversationApiError(status, code))
     await mount()
     await type('needle')
     await tick()
@@ -143,18 +143,41 @@ describe('SearchTab: asking', () => {
     expect(rows()).toHaveLength(1)
   })
 
-  it.each(['query_too_short', 'query_too_long'])('400 %s is not asked again and shows as a too-short word does', async (code) => {
-    searchConversation.mockRejectedValue(new ConversationApiError(400, code))
+  const content = () => screen.getByTestId('session-sidebar-scroll').textContent
+
+  it.each([[400, 'query_too_short'], [400, 'query_too_long'], [403, 'forbidden'], [404, 'not_found']])('%s %s is asked once and draws nothing', async (status, code) => {
+    searchConversation.mockRejectedValue(new ConversationApiError(status, code))
     await mount()
-    await type(`refused ${code}`)
+    await type('needle')
     await tick(30_000)
     expect(searchConversation).toHaveBeenCalledTimes(1)
-    expect(screen.getByTestId('session-sidebar-scroll').textContent).toBe('')
-    cleanup()
-    await mount()
-    expect(screen.getByTestId('session-sidebar-scroll').textContent).toBe('')
-    expect(searchConversation).toHaveBeenCalledTimes(1)
+    expect(content()).toBe('')
   })
+
+  it('a refusal stays with its list: another rail tab and back asks nothing and draws nothing', async () => {
+    searchConversation.mockRejectedValue(new ConversationApiError(404, 'not_found'))
+    await mount()
+    await type('needle')
+    act(() => openSidebarTab(P, B, 'prompts'))
+    act(() => openSidebarTab(P, B, 'search'))
+    await tick(30_000)
+    expect(searchConversation).toHaveBeenCalledTimes(1)
+    expect(content()).toBe('')
+  })
+
+  it('a word refused by one host still searches on another', async () => {
+    searchConversation.mockRejectedValueOnce(new ConversationApiError(404, 'not_found'))
+    await mount()
+    await type('needle')
+    cleanup()
+    useNexHostStore.setState({ byHost: { h2: { daemonCapabilities: ['conversations.search.v1'] } } } as never)
+    const other = 'h2\0s1'
+    openSidebarTab(P, other, 'search')
+    render(<SessionSidebar paneKey={P} binding={other} hostId="h2" sessionId="s1" widthOverride={1000}><div /></SessionSidebar>)
+    await tick(250)
+    expect(rows()).toHaveLength(1)
+  })
+
 })
 
 describe('SearchTab: rows', () => {

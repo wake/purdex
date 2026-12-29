@@ -23,8 +23,8 @@ const BATCH = 30
 const DEBOUNCE_MS = 250
 /** The daemon's limit, in code points. */
 const MAX_CHARS = 256
-/** Words the daemon answered 400 too short / too long for (a rule this side does not share): not asked again, shown as a too-short one. */
-const refused = new Set<string>()
+/** 4xx codes that another try (from the start) does mend; `usePagedList` handles them. */
+const CURSOR_CODES = ['cursor_stale', 'bad_cursor']
 
 /** The word as it is sent, or null when it does not search. */
 function searchable(query: string): string | null {
@@ -71,9 +71,9 @@ function Results({ paneKey, binding, hostId, sessionId, narrow, q }: SidebarCont
     fetchPage: (cursor, signal) => searchConversation(hostId, sessionId, { q, cursor, limit: BATCH, signal }).then(
       (p) => ({ items: p.results, cursor: p.cursor }),
       (err) => {
-        if (!(err instanceof ConversationApiError) || (err.code !== 'query_too_short' && err.code !== 'query_too_long')) throw err
-        refused.add(q)
-        return { items: [] }
+        // Any other 4xx says the same however often it is asked: the list ends here, and draws nothing.
+        if (!(err instanceof ConversationApiError) || err.status < 400 || err.status >= 500 || CURSOR_CODES.includes(err.code)) throw err
+        return { items: [], note: 'refused' }
       },
     ),
   })
@@ -117,7 +117,7 @@ function Results({ paneKey, binding, hostId, sessionId, narrow, q }: SidebarCont
 
   return (
     <div ref={attach}>
-      {refused.has(q) ? null : (
+      {list?.note === 'refused' ? null : (
         <>
           <ul>
             {list?.items.map((r) => (
