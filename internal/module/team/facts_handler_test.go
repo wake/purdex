@@ -154,10 +154,6 @@ func TestFacts_ARelayAskFactIsRefusedAsAnUnsupportedKind(t *testing.T) {
 	if n := factLogCount(t, f); n != 0 {
 		t.Fatalf("%d logged, want 0", n)
 	}
-	var asks int
-	if err := f.m.store.db.QueryRow(`SELECT COUNT(*) FROM relay_asks`).Scan(&asks); err != nil || asks != 0 {
-		t.Fatalf("relay_asks rows = %d (%v), want 0", asks, err)
-	}
 	if c := f.sender.calls(); len(c) != 0 {
 		t.Fatalf("messages sent: %+v", c)
 	}

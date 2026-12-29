@@ -16,7 +16,7 @@ import (
 //	leases            approval_requests.lease_until (W)                         —                             FATAL: Start fails
 //	roster baseline   the roster (R) → the last roster sent                     leases; BEFORE every write    log, go on
 //	                  below, so each of them announces itself
-//	auto relay        relay_asks (W), open self_relay / member_relay cards      roster baseline; BEFORE        log, go on
+//	auto relay        open self_relay / member_relay cards                      roster baseline; BEFORE        log, go on
 //	retired           (W, cancelled)                                            relay and unattended
 //	relay             relay_ops, approval_requests (R/W), titles, frames,       leases (no row is overdue)    log, go on
 //	                  member control messages
@@ -97,20 +97,10 @@ func (m *Module) bootReconcile() error {
 	return nil
 }
 
-// retireAutoRelay clears what the retired auto relay left open: the asks and the self_relay / member_relay cards. It runs
+// retireAutoRelay clears what the retired auto relay left open: the self_relay / member_relay cards. It runs
 // once per boot and finds nothing on a clean database. Before "unattended", which would approve the cards, and before "relay", which
 // reconciles the ops the cancelled cards leave behind.
 func (m *Module) retireAutoRelay() {
-	m.askMu.Lock()
-	closed, err := m.store.CloseAllRelayAsks(m.now())
-	m.askMu.Unlock()
-	if err != nil {
-		m.logf("[team] auto relay retired: close asks: %v", err)
-	}
-	if closed > 0 {
-		m.logf("[team] auto relay retired: %d relay ask(s) withdrawn", closed)
-	}
-
 	m.createMu.Lock()
 	defer m.createMu.Unlock()
 	open, err := m.store.ListOpen()
