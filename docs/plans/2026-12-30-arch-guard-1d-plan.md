@@ -35,14 +35,14 @@
 - [ ] **Step 1: 寫失敗的測試**
 
 `TestVagueNames`，直接餵 `[]sourceFile` 給 `count`：
-- 各算 1，鍵是檔案：`internal/a/helpers.go`、`internal/a/x_util.go`、`spa/src/url-utils.ts`、`spa/src/hostUtils.ts`、`spa/src/URLUtils.ts`、`spa/src/Helper2.tsx`、`spa/src/a.misc.ts`、`electron/misc.ts`。
+- 各算 1，鍵是檔案：`internal/a/helpers.go`、`internal/a/x_util.go`、`spa/src/url-utils.ts`、`spa/src/hostUtils.ts`、`spa/src/URLUtils.ts`、`spa/src/a.misc.ts`、`electron/misc.ts`。
 - 鍵是目錄：`spa/src/lib/utils/a.ts` 與 `spa/src/lib/utils/b.ts` → 只有 `spa/src/lib/utils` 是 1；`internal/utils/helpers.go` → `internal/utils` 與 `internal/utils/helpers.go` 各 1。
-- 不算：`internal/proxyhelper/a.go`、`spa/src/utility.ts`、`spa/src/helpful.ts`、`internal/a/helpers_test.go`、`spa/src/a.test-helpers.ts`、`internal/atest/helpers.go`。
+- 不算：`internal/proxyhelper/a.go`、`spa/src/utility.ts`、`spa/src/helpful.ts`、`spa/src/utils2d.ts`、`internal/a/helpers_test.go`、`spa/src/a.test-helpers.ts`、`internal/atest/helpers.go`、`spa/src/__fixtures__/utils/a.ts`、`spa/src/lib/test-utils.ts`。
 
 `TestVagueNamesRegistered`：從正式的 `rules` 找出 `vague-names`（找不到就失敗），假 repo 放空的 baseline 與一個 `internal/x/helpers.go` → 一條紅，訊息含規則名與路徑。
 
 - [ ] **Step 2:** `pdx test go-pkg -- ./internal/archguard/`，預期編譯失敗。
-- [ ] **Step 3: 實作。** `Helper2` 要切出 `helper`，所以字母接數字也要斷開。
+- [ ] **Step 3: 實作。**
 - [ ] **Step 4: 產生 baseline**：`pdx test arch-guard-tighten`。既有的 baseline 若跟著變動，用 `git checkout --` 還原。預期 `vague-names.txt` 正好是這 10 行，上限都是 1：`internal/module/fleet/helpers.go`、`internal/module/peers/helpers.go`、`internal/peers/proxyhelper/helper.go`、`spa/src/components/approval-dialog-helpers.ts`、`spa/src/components/tab-icon-helpers.ts`、`spa/src/lib/host-utils.ts`、`spa/src/lib/pane-utils.ts`、`spa/src/lib/route-utils.ts`、`spa/src/lib/url-utils.ts`、`spa/src/stores/path-cache/path-utils.ts`。不同就停下來回報。
 - [ ] **Step 5:** `pdx test arch-guard`，預期通過。
 - [ ] **Step 6:** Commit：`feat(archguard): vague-names`
@@ -55,4 +55,4 @@ pdx test go-changed ./internal/archguard/
 pdx test lint
 ```
 
-改壞法：只看檔名不看目錄；目錄命中時鍵用檔案；不切駝峰；不切連續大寫；不切數字；用包含比對取代整詞比對；不看 `isProduction`；不註冊。
+改壞法：只看檔名不看目錄；目錄命中時鍵用檔案；不切駝峰；不切連續大寫；用包含比對取代整詞比對；不看 `isProduction`；不註冊。
