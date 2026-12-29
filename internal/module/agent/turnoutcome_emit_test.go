@@ -199,3 +199,13 @@ func TestOutcome_OmittedFromTheWire(t *testing.T) {
 		}
 	}
 }
+
+// The worker re-sends on a digest change, so another reason is another digest.
+func TestOutcome_AnotherFailureIsAnotherDigest(t *testing.T) {
+	failed := func(kind, message string) lightsDigest {
+		return lightsDigestOf(nil, agentpkg.NormalizedEvent{Outcome: agentpkg.OutcomeFailed, Failure: &agentpkg.TurnFailure{Kind: kind, Message: message}})
+	}
+	if failed("rate_limit", "429") == failed("rate_limit", "529") || failed("rate_limit", "429") == failed("overloaded", "429") {
+		t.Fatal("two failures with different reasons have one digest")
+	}
+}

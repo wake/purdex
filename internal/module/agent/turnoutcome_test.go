@@ -192,3 +192,19 @@ func TestHookTurn_AChildFramesTurnIsNotNoted(t *testing.T) {
 	noteTurn(m, "codex", "PdxInterrupt", agentpkg.StatusIdle, 10)
 	wantTurnOutcome(t, m, "")
 }
+
+// The Esc path notes its interrupt itself, past noteHookTurn: same rule.
+func TestHookTurn_AChildFramesEscIsNotNoted(t *testing.T) {
+	m := turnRig(t)
+	root := seedIdentityFrame(t, m, "%5", "cc", 100, "root-start", 1, "ses", "/w")
+	child := seedIdentityFrame(t, m, "%5", "cc", 200, hookBgStart, 1, "ses2", "/w")
+	child.ParentFrameID = root.FrameID
+	if _, err := m.frames.Upsert(child); err != nil {
+		t.Fatal(err)
+	}
+	req := EventRequest{TmuxPaneID: "%5", SenderPID: 200, SenderStartTime: hookBgStart, AgentType: "cc"}
+	if out, err := m.idleInterruptedFrame(req, 10); err != nil || out != interruptWritten {
+		t.Fatalf("idleInterruptedFrame = %v, %v; want it written", out, err)
+	}
+	wantTurnOutcome(t, m, "")
+}
