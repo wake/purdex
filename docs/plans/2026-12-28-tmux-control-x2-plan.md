@@ -21,7 +21,7 @@
 | JSON 接線測試 | `internal/module/session/handler_test.go:TestHandlerListSessions` 的 `newTestModule`＋`FakeExecutor` | reuse pattern | `FakeExecutor` 不是 `DetailLister`，走 `ListSessions`；加一個標記 control 的方法 | fake_executor.go:155-182 |
 | 真 tmux 讀取測試 | `internal/tmux/session_detail_test.go:TestListSessionsDetailed_RealTmux`、`executor_control_test.go` 的 `sameBothWays` | reuse pattern | 隔離 `-L` 的真 tmux，fork／control 兩路 | — |
 | SPA session 型別 | `spa/src/stores/useSessionStore.ts` 的 `Session`（或其型別檔） | extend | `control?: boolean` | useSessionStore.ts:11 |
-| 裝置本機 persist | `spa/src/stores/useFileTreePrefsStore.ts`＋`lib/storage/keys.ts` | reuse pattern | 不註冊 syncManager、不列入 `lib/profile/projections.ts` | keys.ts:60 |
+| 裝置本機 persist | `spa/src/stores/useFileTreePrefsStore.ts`＋`lib/storage/keys.ts` | reuse pattern | 註冊 syncManager（只管同裝置視窗）、不列入 `lib/profile/projections.ts` | keys.ts:60 |
 | 設定頁元件 | `components/hosts/form-fields.tsx:Section`、`components/settings/SettingItem.tsx`、`components/settings/ToggleSwitch.tsx` | reuse | 入口設計指定 | — |
 | 開分頁 | `spa/src/lib/open-session-tab.ts:openSessionTab(hostId, session)` | reuse | 入口設計指定 | — |
 | 過濾函式 | 無 | new：`isHiddenSession(hostId, session)` | 共用一份 | — |
@@ -48,7 +48,7 @@
 ## Task 2：SPA 型別、store 與過濾函式
 
 1. `Session` 型別加 `control?: boolean`。
-2. 新 store `spa/src/stores/useControlSessionPrefsStore.ts`：`shownByHost: Record<hostId, boolean>`，persist（`purdexStorage`＋新 key `STORAGE_KEYS.CONTROL_SESSION_PREFS`，key 上方註解「device-local, not synced」）；不註冊 syncManager、不列入 projections；`setShown(hostId, v)`；預設（沒有項目）＝ false ＝ 隱藏。
+2. 新 store `spa/src/stores/useControlSessionPrefsStore.ts`：`shownByHost: Record<hostId, boolean>`，persist（`purdexStorage`＋新 key `STORAGE_KEYS.CONTROL_SESSION_PREFS`，key 上方註解「device-local, not synced」）；註冊 syncManager（只讓同裝置的視窗互讀，不是 Profile Sync）、不列入 projections；`setShown(hostId, v)`；預設（沒有項目）＝ false ＝ 隱藏。
 3. `spa/src/lib/hidden-session.ts`：`isHiddenSession(hostId, session)`：`session.control === true && !shownByHost[hostId]`。hook 版 `useIsHiddenSession()`：訂閱 `shownByHost`，回穩定的判斷函式。
 4. 測試：控制列＋開關關 → true；開關開 → false；非控制列（含同名但 `control` 沒帶）→ false；別台主機的開關不影響這台；persist 的 key 與內容只有 `shownByHost`。
 
