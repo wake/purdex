@@ -25,16 +25,16 @@ import (
 // relayUsage is the grammar-rejection message for `pdx relay` (exit 2).
 // These are the mod's calls (lead-team-relay spec §8.3) plus `pdx relay <ref>`
 // (the lead's member relay, P6-5).
-const relayUsage = "usage: pdx relay hello --session <sid> [--version <v>] [--idle-intercept <n>] [--agent cc] [--config <path>]\n" +
-	"       pdx relay begin --self --session <sid> --used <pct> --window <n> [--manual] [--reason idle --idle-minutes <n>] [--reask <uuid>] [--person <token>] [--half | --reuse <op>] [--config <path>]\n" +
+const relayUsage = "usage: pdx relay hello --session <sid> [--version <v>] [--agent cc] [--config <path>]\n" +
+	"       pdx relay begin --self --session <sid> --used <pct> --window <n> [--manual] [--person <token>] [--reuse <op>] [--config <path>]\n" +
 	"       pdx relay person --session <sid> --command relay|adopt|lead|spawn [--config <path>]\n" +
-	"       pdx relay wait <request_id> [--wait 9m] [--return-unanswered] [--config <path>]\n" +
+	"       pdx relay wait <request_id> [--wait 9m] [--config <path>]\n" +
 	"       pdx relay report <op> <state> [--new-session <sid>] [--error <e>] [--config <path>]\n" +
 	"       pdx relay op <id> [--config <path>]\n" +
 	"       pdx relay prompts [--config <path>]\n" +
 	"       pdx relay lock|unlock <op> --session <sid> [--config <path>]\n" +
 	"       pdx relay claim|seen <op> --session <sid> [--config <path>]\n" +
-	"       pdx relay compacted --session <sid> --trigger auto|manual|idle [--intercepted [--period <ms>]] [--config <path>]\n" +
+	"       pdx relay compacted --session <sid> --trigger auto|manual|idle [--config <path>]\n" +
 	"       pdx relay fresh --session <sid> --op <id> --stale [--config <path>]\n" +
 	"       pdx relay <ref|address> [--wait <dur>] [--config <path>]"
 
@@ -174,16 +174,13 @@ func runRelayFresh(ctx context.Context, args []string, stdout, stderr io.Writer,
 	return relayPrintJSON(stdout, stderr, res)
 }
 
-// runRelayCompacted is `pdx relay compacted --session <sid> --trigger auto|manual|idle` (P7-2): the mod reports a compaction it
-// did not intercept; the daemon decides whether the lead is told. Not retried (Idempotent is left off): a retry could tell
-// the lead twice. stdout is the daemon's {"noticed":bool}.
+// runRelayCompacted is `pdx relay compacted --session <sid> --trigger auto|manual|idle` (P7-2): the mod reports a compaction.
+// Not retried (Idempotent is left off). stdout is the daemon's {"noticed":bool}.
 func runRelayCompacted(ctx context.Context, args []string, stdout, stderr io.Writer, clientOpts []daemonclient.Option) int {
 	fs := flag.NewFlagSet("pdx relay compacted", flag.ContinueOnError)
 	var req team.RelayCompactedRequest
 	fs.StringVar(&req.SessionID, "session", "", "")
 	fs.StringVar(&req.Trigger, "trigger", "", "")
-	fs.BoolVar(&req.Intercepted, "intercepted", false, "")
-	fs.Int64Var(&req.Period, "period", 0, "")
 	cfgPath, ok := relayFlags(fs, args, stderr)
 	if !ok {
 		return ExitUsage
@@ -261,7 +258,6 @@ func runRelayHello(ctx context.Context, args []string, stdout, stderr io.Writer,
 	fs.StringVar(&req.SessionID, "session", "", "")
 	fs.StringVar(&req.ModVersion, "version", "", "")
 	fs.StringVar(&req.Agent, "agent", "cc", "")
-	fs.IntVar(&req.IdleIntercept, "idle-intercept", 0, "")
 	cfgPath, ok := relayFlags(fs, args, stderr)
 	if !ok {
 		return ExitUsage
@@ -290,36 +286,18 @@ func runRelayBegin(ctx context.Context, args []string, stdout, stderr io.Writer,
 	fs.BoolVar(&req.Self, "self", false, "")
 	fs.BoolVar(&req.Manual, "manual", false, "") // a person's /relay (MR-1): the mod sends it, the daemon still asks a person to approve
 	fs.StringVar(&req.SessionID, "session", "", "")
-	fs.IntVar(&req.Window, "window", -1, "")           // -1: not given (the grammar requires it)
-	fs.StringVar(&req.Reason, "reason", "", "")        // "" or idle (idle relay): why the mod asks
-	fs.IntVar(&req.IdleMinutes, "idle-minutes", 0, "") // 1–59 iff --reason idle
-	fs.StringVar(&req.ReaskID, "reask", "", "")        // the release token of a re-ask after a pause (UP-3b): a UUID
-	fs.StringVar(&req.PersonToken, "person", "", "")   // the token of the person's own /relay (RT-1a), minted by `pdx relay person`
-	fs.BoolVar(&req.Half, "half", false, "")           // the idle half (RT-3a1): only with --reason idle
-	fs.StringVar(&req.ReuseOp, "reuse", "", "")        // a fresh half's op whose handoff file this begin reuses (RT-3a1)
+	fs.IntVar(&req.Window, "window", -1, "")         // -1: not given (the grammar requires it)
+	fs.StringVar(&req.PersonToken, "person", "", "") // the token of the person's own /relay (RT-1a), minted by `pdx relay person`
+	fs.StringVar(&req.ReuseOp, "reuse", "", "")      // a fresh half's op whose handoff file this begin reuses (RT-3a1)
 	cfgPath, ok := relayFlags(fs, args, stderr)
 	if !ok {
 		return ExitUsage
 	}
 	switch {
-	case req.ReaskID != "" && uuid.Validate(req.ReaskID) != nil:
-		return relayUsageErr(stderr, "--reask 必須是 UUID")
 	case fs.NArg() != 0:
 		return relayUsageErr(stderr, fmt.Sprintf("unexpected argument %q", fs.Arg(0)))
-	case req.Reason != "" && req.Reason != team.RelayBeginReasonIdle:
-		return relayUsageErr(stderr, "--reason 只能是 idle")
-	case req.Reason == "" && req.IdleMinutes != 0:
-		return relayUsageErr(stderr, "--idle-minutes 只能搭配 --reason idle")
-	case req.Reason == team.RelayBeginReasonIdle && (req.IdleMinutes < 1 || req.IdleMinutes > 59):
-		return relayUsageErr(stderr, "--reason idle 需要 --idle-minutes 1 到 59")
-	case req.Half && req.Reason != team.RelayBeginReasonIdle:
-		return relayUsageErr(stderr, "--half 只能搭配 --reason idle")
-	case req.Half && req.ReuseOp != "":
-		return relayUsageErr(stderr, "--half 不能搭配 --reuse")
 	case req.PersonToken != "" && !req.Manual:
 		return relayUsageErr(stderr, "--person 只能搭配 --manual")
-	case req.Reason == team.RelayBeginReasonIdle && req.Manual:
-		return relayUsageErr(stderr, "--reason idle 不能搭配 --manual")
 	case !req.Self:
 		return relayUsageErr(stderr, "--self is required (a member relay is `pdx relay <ref>`, P6)")
 	case strings.TrimSpace(req.SessionID) == "":
@@ -425,9 +403,8 @@ func runRelayWait(ctx context.Context, args []string, stdout, stderr io.Writer, 
 	id := args[0]
 	fs := flag.NewFlagSet("pdx relay wait", flag.ContinueOnError)
 	wait := fs.Duration("wait", time.Duration(team.DefaultWaitS)*time.Second, "")
-	// --return-unanswered: return at once (exit 0, the open row) when a poll shows the card went unanswered (RT-2c T27), so the mod
-	// can tell the person and let its held prompts go while the card stays open.
-	returnUnanswered := fs.Bool("return-unanswered", false, "")
+	// shortcut: ≤ 809 的 mod 手動 /relay 會帶，直接刪會讓 op 卡 15 分鐘；第 11 期拿掉
+	fs.Bool("return-unanswered", false, "")
 	cfgPath, ok := relayFlags(fs, args[1:], stderr)
 	if !ok {
 		return ExitUsage
@@ -500,9 +477,6 @@ func runRelayWait(ctx context.Context, args []string, stdout, stderr io.Writer, 
 		ap = polled
 		if ap.State != team.StateOpen {
 			return relayFinish(ap, stdout, stderr)
-		}
-		if *returnUnanswered && ap.UnansweredAt > 0 {
-			return relayPrintJSON(stdout, stderr, ap)
 		}
 	}
 }

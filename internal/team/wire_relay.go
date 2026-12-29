@@ -52,7 +52,6 @@ const (
 	RelayReasonTimeout           = "timeout"             // cancelled
 	RelayReasonCompacted         = "compacted"           // cancelled
 	RelayReasonHalf              = "half"                // cancelled: a half (or handoff) op whose file was written - its end, not a failure (RT-3a1, S-9)
-	RelayBeginReasonIdle         = "idle"                // the CLI and old rows only; the daemon no longer reads it from a begin
 	RelayReasonResumed           = "resumed"             // cancelled: no op takes it now, the daemon answers 400 bad_transition
 	RelayReasonAbandoned         = "abandoned"           // cancelled
 	RelayReasonModReloaded       = "mod_reloaded"        // failed: the mod reloaded (pdx setup) while the write was under way (#2441)
@@ -136,10 +135,6 @@ type RelayHelloRequest struct {
 	SessionID  string `json:"session_id"`
 	ModVersion string `json:"mod_version,omitempty"` // the mod ↔ daemon PROTOCOL version as a decimal string ("1"; P5b-1's VERSION), not a pdx release; P6 compares it for relay_unsupported
 	Agent      string `json:"agent,omitempty"`       // "cc"
-	// IdleIntercept is the level of idle_intercept the mod has already heard from a hello answer (0 = none yet). The daemon drops a
-	// member's older idle notices only once it has seen a mod say it knows: an answer that was lost on the way can then never leave
-	// a member that nobody intercepts and nobody is told about (RT-4a).
-	IdleIntercept int `json:"idle_intercept,omitempty"`
 }
 
 // RelayHelloResponse answers hello: the session's role.
@@ -154,8 +149,6 @@ type RelayHelloResponse struct {
 	ActiveRelay *RelayClaimResponse `json:"active_relay,omitempty"`
 	// FreshHalf is this session's fresh half (RT-3a1 C#18): an idle half whose handoff file is still current. A reloaded mod can reuse it.
 	FreshHalf *RelayFreshHalf `json:"fresh_half,omitempty"`
-	// IdleIntercept is the level of Claude Code idle compactions this daemon decides for (RT-4): 1 = members. Absent from an older daemon.
-	IdleIntercept int `json:"idle_intercept,omitempty"`
 }
 
 // RelayBeginRequest is POST /api/relay/begin. It carries no model or
@@ -177,18 +170,9 @@ type RelayBeginRequest struct {
 	// Manual says the begin is a person's /relay (member relay MR-1, U-M1): a member's refusals are lifted for it. It
 	// grants nothing by itself: the request still opens a card a person must approve.
 	Manual bool `json:"manual,omitempty"`
-	// Reason / IdleMinutes / Half: an older mod still sends them; the daemon does not read them. The flags go when the CLI is cleaned up.
-	Reason      string `json:"reason,omitempty"`
-	IdleMinutes int    `json:"idle_minutes,omitempty"`
-	// ReaskID is the release token of a re-ask after a pause (`pdx relay begin --reask <uuid>`, UP-3b): a UUID the daemon wrote when it
-	// resumed the session. Valid (this session's, unused, under 24 h) it is consumed and the begin opens a card for a person; unknown,
-	// used or another session's it is ignored and the ordinary rules apply.
-	ReaskID string `json:"reask_id,omitempty"`
 	// ReuseOp (RT-3a1 T31) names a fresh half's op whose handoff file this begin reuses instead of writing a new one. Valid: the session's own
 	// cancelled / half op, still the session's fresh half, its file there and not empty. Else 409 reuse_invalid and nothing is written.
 	ReuseOp string `json:"reuse_op,omitempty"`
-	// Half: see Reason above; not read.
-	Half bool `json:"half,omitempty"`
 	// PersonToken (with Manual) says the begin is the person's own /relay: the one-use token the daemon minted for the mod
 	// (POST /api/relay/person). Valid, it makes the relay direct: no card, no quota, whatever the switches. Invalid → 409
 	// person_token_invalid and nothing is written. Without it a manual begin is a card, as before (an older mod).
@@ -264,20 +248,6 @@ const (
 	RelayModeHandoff = "handoff"
 	// MinHandoffModVersion is the mod protocol that writes a handoff op's file and goes on (pdx kill --handoff, RT-3c).
 	MinHandoffModVersion = 8
-)
-
-// A member's idle compaction that its mod intercepted (RT-4 T42): the first mod protocol that does it (the daemon then drops the two
-// older idle notices for that member), and the one notice the lead gets, once per idle period. Args: address, title, the context ("55%" or "未知"), ref ×3.
-const (
-	// InterceptRouteMember / InterceptRouteSilent: the daemon's answers to an intercept report (RelayCompactedResponse.Route).
-	InterceptRouteMember = "member"
-	InterceptRouteSilent = "silent"
-	// IdleInterceptMembers is the hello answer's idle_intercept level for a daemon that decides intercepts for members only; a mod skips an
-	// idle compaction only when the level covers its session (absent or 0 = a daemon that does not decide: the compaction happens as before).
-	IdleInterceptMembers = 1
-
-	MinIdleInterceptModVersion = 9
-	IdleInterceptNoticeFmt     = "[pdx team] member %s「%s」閒置，快取快過期，context %s。請決定：接力（pdx relay _%s）、交接後關閉（pdx kill _%s --handoff）、直接關閉（pdx kill _%s）。"
 )
 
 // The lead's texts about a handoff kill (RT-3c T38), word for word.
