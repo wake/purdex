@@ -1,11 +1,20 @@
 package conversation
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
+
+	"github.com/wake/purdex/internal/convmodel"
 )
 
 func TestSearch_SharedMatchTable(t *testing.T) {
@@ -66,5 +75,260 @@ func TestSearch_Snippet(t *testing.T) {
 		if got != c.want || !utf8.ValidString(got) {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
+	}
+}
+
+const searchPath = "/api/conversations/claude/" + sid + "/search"
+
+// searchEnv is newEnv with the search fields New sets.
+func searchEnv(t *testing.T) *env {
+	t.Helper()
+	e := newEnv(t)
+	d := New()
+	e.mod.searchSem, e.mod.now = d.searchSem, d.now
+	return e
+}
+
+type searchResp struct {
+	Results []struct {
+		ItemID    string          `json:"item_id"`
+		TurnIndex int             `json:"turn_index"`
+		ItemIndex int             `json:"item_index"`
+		At        int64           `json:"at"`
+		Kind      string          `json:"kind"`
+		Source    string          `json:"source"`
+		From      *convmodel.From `json:"from"`
+		Snippet   string          `json:"snippet"`
+	} `json:"results"`
+	Cursor string `json:"cursor"`
+}
+
+func search(t *testing.T, e *env, body obj) searchResp {
+	t.Helper()
+	b, _ := json.Marshal(body)
+	w := e.post(searchPath, string(b))
+	if w.Code != 200 {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"results":[`) {
+		t.Fatalf("results is not an array: %s", w.Body.String())
+	}
+	var r searchResp
+	if err := json.Unmarshal(w.Body.Bytes(), &r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func found(r searchResp) string {
+	var s []string
+	for _, x := range r.Results {
+		s = append(s, x.ItemID)
+	}
+	return strings.Join(s, ",")
+}
+
+func TestSearch_NewestFirstBothSidesOneResultPerMessage(t *testing.T) {
+	e := searchEnv(t)
+	e.transcript(userRow("u0", 0, "needle and needle again") + "\n" +
+		assistantRow("a0", 1, obj{"type": "text", "text": "a NEEDLE, another needle"}) + "\n" +
+		originRow("p0", 2, "peer", "peer needle") + "\n" +
+		assistantRow("a1", 3, obj{"type": "text", "text": "nothing here"}) + "\n")
+	r := search(t, e, obj{"q": " needle "})
+	if len(r.Results) != 3 || r.Cursor != "" {
+		t.Fatalf("results %s cursor %q", found(r), r.Cursor)
+	}
+	peer, agent, user := r.Results[0], r.Results[1], r.Results[2]
+	if peer.Kind != "user" || peer.Source != "peer" || peer.From == nil || peer.From.Name != "kenji" || peer.Snippet != "peer needle" {
+		t.Fatalf("peer %+v", peer)
+	}
+	if agent.Kind != "agent" || agent.Source != "" || agent.From != nil || agent.At == 0 || agent.ItemIndex != 1 {
+		t.Fatalf("agent %+v", agent)
+	}
+	if user.Kind != "user" || user.Source != "user" || user.From != nil || user.ItemID != "u0" || user.TurnIndex > agent.TurnIndex {
+		t.Fatalf("user %+v", user)
+	}
+}
+
+func TestSearch_Batches(t *testing.T) {
+	e := searchEnv(t)
+	e.transcript(idleTurns(5))
+	var got []string
+	body := obj{"q": "question", "limit": 2}
+	for i := 0; ; i++ {
+		r := search(t, e, body)
+		got = append(got, found(r))
+		if r.Cursor == "" {
+			break
+		}
+		if i > 5 {
+			t.Fatal("no last batch")
+		}
+		body["cursor"] = r.Cursor
+	}
+	if s := strings.Join(got, "|"); s != "u4,u3|u2,u1|u0" {
+		t.Fatalf("batches %s", s)
+	}
+}
+
+// stepClock moves step forward on every read.
+func stepClock(step time.Duration) func() time.Time {
+	now := time.Unix(0, 0)
+	return func() time.Time { now = now.Add(step); return now }
+}
+
+func TestSearch_BatchStopsAtTheTimeBudget(t *testing.T) {
+	e := searchEnv(t)
+	e.transcript(idleTurns(4)) // newest first: a3 u3 a2 u2 …
+	e.mod.now = stepClock(100 * time.Millisecond)
+	a := search(t, e, obj{"q": "question 3"})
+	if found(a) != "u3" || a.Cursor == "" {
+		t.Fatalf("first batch %s cursor %q", found(a), a.Cursor)
+	}
+	// nothing matches in the first three: an empty list and a cursor to go on with
+	b := search(t, e, obj{"q": "question 0"})
+	if len(b.Results) != 0 || b.Cursor == "" {
+		t.Fatalf("empty batch %s cursor %q", found(b), b.Cursor)
+	}
+	if a.Cursor != b.Cursor {
+		t.Fatalf("both stopped at the third message: %q %q", a.Cursor, b.Cursor)
+	}
+	var rest searchResp
+	for i, cur := 0, b.Cursor; cur != ""; i, cur = i+1, rest.Cursor {
+		if i > 8 {
+			t.Fatal("no progress")
+		}
+		if rest = search(t, e, obj{"q": "question 0", "cursor": cur}); len(rest.Results) > 0 {
+			break
+		}
+	}
+	if found(rest) != "u0" || rest.Cursor != "" {
+		t.Fatalf("last batch %s cursor %q", found(rest), rest.Cursor)
+	}
+}
+
+func TestSearch_ErrorCodesNeverEchoTheQuery(t *testing.T) {
+	const secret = "zq9-secret-term"
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	e := searchEnv(t)
+	e.transcript(idleTurns(3))
+	a := search(t, e, obj{"q": "question", "limit": 1})
+	if a.Cursor == "" {
+		t.Fatal("no cursor to make stale")
+	}
+	foreign := "zzzz" + a.Cursor[strings.IndexByte(a.Cursor, ':'):]
+	enc := func(o obj) string { b, _ := json.Marshal(o); return string(b) }
+	for name, c := range map[string]struct {
+		path, body string
+		status     int
+		code, leak string
+	}{
+		"provider":     {"/api/conversations/codex/" + sid + "/search", enc(obj{"q": secret}), 404, "provider_unsupported", secret},
+		"session id":   {"/api/conversations/claude/nope/search", enc(obj{"q": secret}), 400, "bad_session_id", secret},
+		"truncated":    {searchPath, `{"q":"` + secret, 400, "bad_json", secret},
+		"two values":   {searchPath, enc(obj{"q": secret}) + "{}", 400, "bad_json", secret},
+		"wrong type":   {searchPath, `{"q":["` + secret + `"]}`, 400, "bad_json", secret},
+		"too large":    {searchPath, enc(obj{"q": strings.Repeat(secret, 3000)}), 413, "too_large", secret},
+		"short":        {searchPath, enc(obj{"q": " Ω "}), 400, "query_too_short", "Ω"},
+		"long":         {searchPath, enc(obj{"q": secret + strings.Repeat("a", 256)}), 400, "query_too_long", secret},
+		"limit 0":      {searchPath, enc(obj{"q": secret, "limit": 0}), 400, "bad_limit", secret},
+		"limit 101":    {searchPath, enc(obj{"q": secret, "limit": 101}), 400, "bad_limit", secret},
+		"cursor":       {searchPath, enc(obj{"q": secret, "cursor": "garbage"}), 400, "bad_cursor", secret},
+		"empty cursor": {searchPath, enc(obj{"q": secret, "cursor": ""}), 400, "bad_cursor", secret},
+		"cursor range": {searchPath, enc(obj{"q": secret, "cursor": "ab:18446744073709551615"}), 400, "bad_cursor", secret},
+		"stale":        {searchPath, enc(obj{"q": secret, "cursor": foreign}), 409, "cursor_stale", secret},
+		"not found":    {"/api/conversations/claude/00000000-0000-4000-8000-000000000000/search", enc(obj{"q": secret}), 404, "not_found", secret},
+	} {
+		w := e.post(c.path, c.body)
+		if got := errCode(t, w, c.status); got != c.code {
+			t.Errorf("%s: code %q, want %q", name, got, c.code)
+		}
+		if strings.Contains(w.Body.String(), c.leak) {
+			t.Errorf("%s: the query is in the answer", name)
+		}
+	}
+	search(t, e, obj{"q": secret}) // and a search that succeeds logs nothing of it either
+	if strings.Contains(logs.String(), secret) || strings.Contains(logs.String(), "Ω") {
+		t.Errorf("the query is in the log: %s", logs.String())
+	}
+}
+
+func TestSearch_ValidationNeverTouchesTheCache(t *testing.T) {
+	e := searchEnv(t)
+	e.transcript(idleTurns(1))
+	for _, body := range []string{"x", `{}`, `{"q":"a"}`, `{"q":"ab","limit":0}`, `{"q":"ab","cursor":"x"}`} {
+		e.post(searchPath, body)
+	}
+	if e.owners.calls != 0 || e.mod.cache.Len() != 0 {
+		t.Fatalf("a rejected request reached the resolver (%d lookups) or the cache (%d entries)", e.owners.calls, e.mod.cache.Len())
+	}
+}
+
+func TestSearch_RebuildInvalidatesOldCursor(t *testing.T) {
+	e := searchEnv(t)
+	p := e.transcript(idleTurns(4))
+	a := search(t, e, obj{"q": "question", "limit": 2})
+	if err := os.WriteFile(p, []byte(idleTurns(1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(obj{"q": "question", "cursor": a.Cursor})
+	if got := errCode(t, e.post(searchPath, string(b)), 409); got != "cursor_stale" {
+		t.Fatalf("code %q", got)
+	}
+}
+
+func TestSearch_BusyWhenBothSlotsAreTaken(t *testing.T) {
+	e := searchEnv(t)
+	e.transcript(idleTurns(1))
+	if cap(e.mod.searchSem) != 2 {
+		t.Fatalf("%d slots, want 2", cap(e.mod.searchSem))
+	}
+	e.mod.searchSem <- struct{}{}
+	e.mod.searchSem <- struct{}{}
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- e.post(searchPath, `{"q":"question"}`) }()
+	select {
+	case w := <-done:
+		if got := errCode(t, w, 503); got != "busy" {
+			t.Fatalf("code %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the third search waited for a slot")
+	}
+	<-e.mod.searchSem
+	<-e.mod.searchSem
+	for range 3 { // a finished search gives its slot back
+		search(t, e, obj{"q": "question"})
+	}
+	if n := len(e.mod.searchSem); n != 0 {
+		t.Fatalf("%d slots still held", n)
+	}
+}
+
+func TestSearch_CancelledRequestWritesNothing(t *testing.T) {
+	for name, early := range map[string]bool{"before": true, "during the scan": false} {
+		t.Run(name, func(t *testing.T) {
+			e := searchEnv(t)
+			e.transcript(idleTurns(4))
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			reads := 0 // one read sets the deadline, then one per message scanned
+			e.mod.now = func() time.Time {
+				reads++
+				cancel()
+				return time.Unix(0, 0)
+			}
+			if early {
+				cancel()
+			}
+			w := httptest.NewRecorder()
+			w.Code = 0
+			e.mux.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodPost, searchPath, io.NopCloser(strings.NewReader(`{"q":"question"}`))))
+			if w.Body.Len() != 0 || w.Code != 0 || reads > 1 {
+				t.Fatalf("status %d body %q clock reads %d", w.Code, w.Body.String(), reads)
+			}
+		})
 	}
 }

@@ -1,17 +1,36 @@
 package conversation
 
 import (
+	"encoding/json"
+	"errors"
+	"net/http"
 	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/wake/purdex/internal/convfeed"
+	"github.com/wake/purdex/internal/convmodel"
 )
 
 const (
-	maxQueryRunes = 256
-	snippetBefore = 40
-	snippetAfter  = 100
+	defaultSearchLimit = 30
+	maxSearchLimit     = 100
+	maxQueryRunes      = 256
+	snippetBefore      = 40
+	snippetAfter       = 100
 )
+
+type searchHitJSON struct {
+	ItemID    string           `json:"item_id"`
+	TurnIndex int              `json:"turn_index"`
+	ItemIndex int              `json:"item_index"`
+	At        int64            `json:"at"`
+	Kind      string           `json:"kind"` // "user" or "agent"
+	Source    convmodel.Source `json:"source,omitempty"`
+	From      *convmodel.From  `json:"from,omitempty"`
+	Snippet   string           `json:"snippet"`
+}
 
 // validQuery trims q and checks its length: at least 1 rune when it holds a CJK character, else 2 (the rule of
 // spa/src/lib/nex/transcript-search.ts). code is "" when q may be searched, else the error code.
@@ -56,4 +75,108 @@ func snippet(text string, start, end int) string {
 		s += "…"
 	}
 	return s
+}
+
+// handleSearch answers POST /api/conversations/{provider}/{session_id}/search {q, cursor?, limit?}: the user messages and
+// agent replies that hold q, newest first, one result per message, in batches. A batch ends at limit results or after
+// searchBatchBudget, then carries a cursor. Every validation happens before the cache is touched. The query and message
+// text never go into a log or an error.
+func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
+	if r.PathValue("provider") != "claude" {
+		writeError(w, http.StatusNotFound, "provider_unsupported")
+		return
+	}
+	sid := r.PathValue("session_id")
+	if !sessionIDRe.MatchString(sid) {
+		writeError(w, http.StatusBadRequest, "bad_session_id")
+		return
+	}
+	var req struct {
+		Q      string  `json:"q"`
+		Cursor *string `json:"cursor"`
+		Limit  *int    `json:"limit"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	q, code := validQuery(req.Q)
+	if code != "" {
+		writeError(w, http.StatusBadRequest, code)
+		return
+	}
+	limit := defaultSearchLimit
+	if req.Limit != nil {
+		limit = *req.Limit
+	}
+	if limit < 1 || limit > maxSearchLimit {
+		writeError(w, http.StatusBadRequest, "bad_limit")
+		return
+	}
+	var curEpoch string
+	var curTurn, curPos int
+	if req.Cursor != nil {
+		var err error
+		if curEpoch, curTurn, curPos, err = parsePage(*req.Cursor); err != nil {
+			writeError(w, http.StatusBadRequest, "bad_cursor")
+			return
+		}
+	}
+
+	select {
+	case m.searchSem <- struct{}{}:
+		defer func() { <-m.searchSem }()
+	default:
+		writeError(w, http.StatusServiceUnavailable, "busy")
+		return
+	}
+	entry, release, err := m.cache.Acquire(r.Context(), sid)
+	if err != nil {
+		if errors.Is(err, convfeed.ErrBusy) {
+			writeError(w, http.StatusServiceUnavailable, "busy")
+		}
+		return // a cancelled request has nobody to answer
+	}
+	defer release()
+	if err := entry.Exclusive(r.Context(), func() error { return m.refresh(r.Context(), entry, sid) }); err != nil {
+		m.writeRefreshError(w, r, err)
+		return
+	}
+
+	epoch, msgs := entry.Messages()
+	if req.Cursor != nil && curEpoch != epoch {
+		writeError(w, http.StatusConflict, "cursor_stale")
+		return
+	}
+	out := struct {
+		Results []searchHitJSON `json:"results"`
+		Cursor  string          `json:"cursor,omitempty"`
+	}{Results: []searchHitJSON{}}
+	re := matcher(q)
+	deadline := m.now().Add(searchBatchBudget)
+	for i := len(msgs) - 1; i >= 0; i-- {
+		x := msgs[i]
+		if req.Cursor != nil && !older(x.Turn, x.Pos, curTurn, curPos) {
+			continue
+		}
+		if r.Context().Err() != nil { // the client went away (it typed on): nobody to answer
+			return
+		}
+		if loc := re.FindStringIndex(x.Text); loc != nil {
+			hit := searchHitJSON{ItemID: x.ID, TurnIndex: x.Turn, ItemIndex: x.Pos, At: x.At, Kind: "agent", Snippet: snippet(x.Text, loc[0], loc[1])}
+			if !x.Agent {
+				hit.Kind, hit.Source = "user", x.Source
+				if x.From != (convmodel.From{}) {
+					hit.From = &x.From
+				}
+			}
+			out.Results = append(out.Results, hit)
+		}
+		// Checked after the message, so every batch moves on by at least one.
+		if i > 0 && (len(out.Results) == limit || m.now().After(deadline)) {
+			out.Cursor = encodePage(epoch, x.Turn, x.Pos)
+			break
+		}
+	}
+	body, _ := json.Marshal(out)
+	writeJSON(w, http.StatusOK, body)
 }
