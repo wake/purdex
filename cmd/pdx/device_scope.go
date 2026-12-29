@@ -57,7 +57,6 @@ var deviceAllowed = map[string]bool{
 	"GET /api/team/unattended":                true,
 	"PUT /api/team/unattended":                true,
 	"PUT /api/team/max-members":               true, // ... and the team size cap
-	"POST /api/relay/self":                    true,
 	// nex: the executions list; the engine mount is narrowed by deviceNexAllowed
 	"GET /api/nex/v1/executions": true,
 	"/api/nex/":                  true,
