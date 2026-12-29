@@ -1,6 +1,6 @@
 # 架構守門第一期：規格
 
-日期：2026-12-29。狀態：草稿，等 lead 過目。
+日期：2026-12-29。狀態：lead 已過目，2026-12-29 定稿。
 來源：`docs/research/2026-12-21-orca-study/11-architecture-comparison.md` §8.2 第一期。
 數字量自 `84a6d981c`，另註明者除外。
 
@@ -56,7 +56,15 @@ run     = "go test -count=1 -json ./internal/archguard/"
 args    = "none"
 local   = true
 summary = "go-json"
+
+[tasks.arch-guard-tighten]
+run     = "go test -count=1 -json ./internal/archguard/ -update"
+args    = "none"
+local   = true
+summary = "go-json"
 ```
+
+程式全部放在 `_test.go`：這個套件不會被任何執行檔編進去。
 
 `-count=1` 是必要的：結果取決於整個 repo 的原始碼，不能用測試快取。
 
@@ -89,11 +97,15 @@ spa/src/lib/host-api.ts	1005	#4139 路由重試要在這裡接，拆檔另開 is
 | 實況大於上限 | **紅** |
 | 實況小於上限，或鍵已不存在 | 不紅，只印一行「可以收緊」 |
 | baseline 比 merge-base 多一筆或調高，沒有寫理由 | **紅** |
-| 同上，有寫理由，且上限等於實況 | 不紅，印出來讓放行的人看到 |
+| 同上，有寫理由 | 不紅，印出來讓放行的人看到；上限比實況高時一併印出差多少 |
+| baseline 檔不存在 | **紅**，提示跑 `arch-guard-tighten` 產生 |
+| 四個掃描目錄少了任何一個，或某類檔一個都沒掃到 | **紅**，不能把「沒掃到」當成「沒問題」 |
 | 格式錯誤、沒有排序、鍵重複 | **紅** |
 
 merge-base 是 `git merge-base HEAD origin/main`。merge-base 上還沒有那個 baseline 檔時（規則剛加入），不做「調高」這項檢查。
-沒有 `.git` 或沒有 `origin/main` 時也跳過這項，印出說明；計數照做。
+沒有 `.git` 或沒有 `origin/main` 時也跳過這項，印出說明；計數照做，該紅的照樣紅。發版的 `go-all` 可能在這種工作區跑，用一條測試固定這個行為。
+
+「上限比實況高」只提示不紅，因為發版主機的 clone 可能比較舊：早就合併的豁免會被看成新加的，而那個檔後來可能已經變小。
 
 紅的訊息要說清楚三件事：哪個鍵、上限與實況、怎麼辦。例如：
 
@@ -102,7 +114,11 @@ file-lines: internal/module/team/module.go 有 878 行，上限 870（多 8 行�
   把新增的部分放到別的檔；真的要放在這裡，就在 baseline/file-lines.txt 把上限改成 878 並寫理由。
 ```
 
-### 3.4 豁免
+### 3.4 時間
+
+每次執行都印出掃描花了幾秒。主機忙的時候也應該在 10 秒上下；超過就當成要修的問題。不用時間讓測試變紅，否則主機一忙就會假紅。
+
+### 3.5 豁免
 
 只有一種寫法：在 baseline 的那一行改上限、寫理由。不提供程式裡的註解豁免，這樣所有例外都在 PR 的 diff 裡，也集中在同一個地方。
 理由寫 PR 或 issue 編號加一句話。**要不要接受由放行的人決定**，測試只保證它看得見。
@@ -114,7 +130,16 @@ file-lines: internal/module/team/module.go 有 878 行，上限 870（多 8 行�
 **baseline 是上限，不是現況。** 這一點決定了下面全部。
 
 1. **讓數字變好的 PR 不改 baseline。** 沒有人因此變紅，兩張各自改善的 PR 也不會碰到同一個檔。
-2. **由 lead 在出版的 bump PR 統一收緊**，跑 `go test ./internal/archguard/ -update`。`-update` 只會調低或刪行，不會調高，也不會新增。
+2. **由 lead 在出版的 bump PR 統一收緊**，在 bump 的工作樹跑：
+
+   ```sh
+   pdx test arch-guard-tighten
+   ```
+
+   - 只會調低或刪行，不會調高，也不會替既有的 baseline 新增行。baseline 檔不存在時（新規則）才整份產生。
+   - 任何一支規則是紅的，就全部不寫，並印出紅在哪裡。
+   - 重複執行，結果不變。
+   - 用 `local` task，不用 `--adhoc`：實測 `local` task 寫的檔留在呼叫端的工作樹（`j_01MB145ZCSKS3R44DF44NJGSA8`，13 秒）；`--adhoc` 要等重名額，等了兩分鐘還沒開始。
 3. **main 上的 baseline 比實況寬鬆，不算紅。** 忘了收緊不會擋任何人，代價是兩次出版之間，剛變小的檔可以長回原來的上限；不會比鎖住時更差。
 4. **兩張綠的 PR 不會合成紅的 main。** 現在放行就要求落後 main 0，而且合併後的 tree 等於 head 的 tree。後合併的那張併入 main 之後重跑就會看到紅，由它處理。
 5. **會動到 baseline 的功能 PR 只有寫豁免的那些。** 只有兩張 PR 同時豁免相鄰的行才會衝突，兩行都留、照順序排好即可。
@@ -130,9 +155,11 @@ file-lines: internal/module/team/module.go 有 878 行，上限 870（多 8 行�
 - 新檔門檻：Go 800、TS 500、TSX 400、JS 800。
 - 初始 baseline 列出所有超過門檻的檔，上限是 `max(現在的行數, 800)`。所以超過 800 行的不能再變大；現在在 500～800 行的 TS、400～800 行的 TSX 還可以長到 800。
 - 收緊用同一條公式；降到門檻以下就刪掉那一行。
-- **「新檔」的判定是「不在 baseline 裡」**，不看 git。所以現在 480 行的 TS 檔長到 510 行也會紅。這比「只管新增的檔」嚴一點；否則新檔先以 490 行合併、下一張 PR 就能長到 800，門檻等於沒有。
+- **「新檔」的判定是「不在 baseline 裡」**，不看 git。所以現在 480 行的 TS 檔長到 510 行也會紅（lead 2026-12-29 同意）。這比「只管新增的檔」嚴一點；否則新檔先以 490 行合併、下一張 PR 就能長到 800，門檻等於沒有。
 
-JS 是我加的：掛在 mod 的兩個檔也超過 800 行，沒有理由不管。
+現在落在門檻以下 10% 以內、很快會撞到的：Go 4 個（最近的是 `internal/module/peers/helpers.go` 769 行）、TS 11 個（`spa/src/stores/useEditorStore.ts` 484 行）、TSX 4 個（`spa/src/components/HostPage.tsx` 396 行）。
+
+JS 是另外加的：掛在 mod 的兩個檔也超過 800 行，沒有理由不管。
 
 ### 5.2 `go-test-sleep`：測試裡的 `time.Sleep`（1b）
 
@@ -144,8 +171,9 @@ JS 是我加的：掛在 mod 的兩個檔也超過 800 行，沒有理由不管�
 
 - 「裸」指 `spa/src` 的非測試檔直接呼叫全域的 `fetch(...)`，含 `window.`、`globalThis.`、`self.`。該用的是 `hostFetch`、`pinnedHostFetch`（`spa/src/lib/host-api.ts`）與 `nexFetch`（`spa/src/lib/nex/nex-api.ts`）。
 - 鍵是檔案，值是呼叫數。包裝自己也照列在 baseline 裡，不設特例。
-- 先去掉註解與字串，樣板字串裡 `${…}` 的程式碼保留。不算：`x.fetch(`、`refetch(` 這類較長的名稱、名為 `fetch` 的方法定義。
+- 先去掉註解與字串，樣板字串裡 `${…}` 的程式碼保留，可以巢狀。正規表示式字面值也去掉。不算：`x.fetch(`、`refetch(` 這類較長的名稱、名為 `fetch` 的方法定義。
 - 已知漏網：把 `fetch` 當值傳出去，現在有一處（`spa/src/lib/nex/nex-sse.ts:68`）。
+- JSX 的文字內容不特別辨識。文字裡的撇號或 `//` 最多影響到那一行結束；文字裡真的寫出 `fetch(` 會被多算一筆。
 - `electron/` 不管：那裡沒有包裝可用。
 
 ### 5.4 `spa-bare-localstorage`（1b）
@@ -156,8 +184,16 @@ JS 是我加的：掛在 mod 的兩個檔也超過 800 行，沒有理由不管�
 ### 5.5 `go-response-helper`：再抄一份回應函式（1b）
 
 - `writeJSON` 真正的問題是 26 個套件各寫一份，不是被呼叫 354 次。**所以數定義，不數呼叫**；數呼叫的話，任何新端點都會被擋。
-- 鍵是套件目錄，值是第一個參數為 `http.ResponseWriter`，而且名稱是 `writeJSON`、`writeJSONStatus`、`writeJSONError`、`writeErr`、`writeError`、`jsonError` 之一的函式或方法定義數。
-- **前提**：現在沒有共用的版本，只禁不給路，新套件會無從寫起。見 §8 第 1 題。
+- 鍵是套件目錄，值是第一個參數為 `http.ResponseWriter`，而且名稱是 `writeJSON`、`writeJSONStatus`、`writeJSONError`、`writeErr`、`writeError` 之一的函式或方法定義數。
+- 同一張 PR 加共用的 `internal/httpx`，給新套件用；既有的都不動：
+
+  | 禁止再抄的名稱 | 改用 |
+  |---|---|
+  | `writeJSON`、`writeJSONStatus` | `httpx.WriteJSON(w http.ResponseWriter, status int, v any)` |
+  | `writeErr`、`writeError`、`writeJSONError` | `httpx.WriteError(w http.ResponseWriter, status int, code, detail string)` |
+
+  簽名與 JSON 形狀照現有最多數的寫法：`WriteJSON` 用 `json.NewEncoder(w).Encode(v)`，結尾有換行；`WriteError` 送 `{"error": code, "detail": detail}`，`detail` 是空字串時省略。要 `Cache-Control: no-store` 的，呼叫前自己設。
+- `jsonError` 不納入：全 repo 只有 `internal/module/fs` 一份，形狀是 `{"error": 訊息, "code": 代碼}`，共用版本涵蓋不到。
 
 ### 5.6 `vague-names`：模糊命名（1d）
 
@@ -183,26 +219,27 @@ JS 是我加的：掛在 mod 的兩個檔也超過 800 行，沒有理由不管�
 
 **過渡**：宣布之前就開著的 PR，直接用豁免行，理由寫「宣布前已開」，不要求拆檔。
 
-**生效時間有一個要注意的地方**：`internal/archguard` 是一般的 Go 套件，1a 一合併，發版的 `go-all` 就會跑到它。如果那時還沒宣布 PR 層要跑，別人不小心讓檔案變大，會到發版才紅。所以建議 1a 合併當天就宣布。
+**生效時間有一個要注意的地方**：`internal/archguard` 是一般的 Go 套件，1a 一合併，發版的 `go-all` 就會跑到它。如果那時還沒宣布 PR 層要跑，別人不小心讓檔案變大，會到發版才紅。所以 1a 合併當天由 lead 宣布，宣布的 PR 與 1a 一起進。
 
-出版時多一個動作：bump PR 跑一次 `-update`。
+出版時多一個動作：bump PR 跑一次 `arch-guard-tighten`。
 
 ## 7. 分幾張 PR
 
 | 張 | 內容 | 估計 |
 |---|---|---|
 | 1a | 執行器、baseline 讀寫與判定、`file-lines`、`arch-guard` task | 約 600 行、8 檔 |
-| 1b-1 | `go-test-sleep`、`go-response-helper` | 約 300 行 |
+| 1b-1 | `go-test-sleep`、`go-response-helper` 與 `internal/httpx` | 約 300 行 |
 | 1b-2 | TS 前處理、`spa-bare-fetch`、`spa-bare-localstorage` | 約 400 行 |
 | 1c | `COMPAT` 格式檢查與列表 | 約 200 行 |
 | 1d | `vague-names` | 約 100 行 |
 | 1e | `AGENTS.md`、三份「已付過代價的坑」；`CLAUDE.md` 的文字另外先送 lead | 文件 |
 
-1a 會改 `.wwd/tasks.toml`，要加跑讀它的 Go 測試（`./internal/wwd/...`、`./cmd/wwd/`、`./cmd/pdx/`、`./cmd/pdx/plugin/`）。只加一個 `local` task，不需要重裝 wwd。
+1a 會改 `.wwd/tasks.toml`，要加跑讀它的 Go 測試（`./internal/wwd/...`、`./cmd/wwd/`、`./cmd/pdx/`、`./cmd/pdx/plugin/`）。只加兩個 `local` task，不需要重裝 wwd。
 
 測試用臨時目錄裡的假 repo 驗每一種判定，另有一條對真 repo 跑，那一條就是守門本身。
 
-## 8. 請 lead 決定
+## 8. lead 的決定（2026-12-29）
 
-1. **`go-response-helper` 要不要連同一個共用的 `internal/httpx.WriteJSON` 一起出？** 建議要：1b-1 加一支十來行的函式，給新套件用，既有的 26 份不動。共用基礎層原本排在重構計畫的 P1，這等於提前拿一小塊。不同意的話，建議這支規則先不上，等 P1。
-2. **`file-lines` 對「現在在門檻以下的既有檔」也適用新檔門檻**（§5.1），比你定的字面嚴一點。同意嗎？
+1. `go-response-helper` 數定義不數呼叫，與 `internal/httpx` 一起出；禁的每個名稱都要有對應的寫法可用（§5.5）。
+2. `file-lines` 對現在在門檻以下的既有檔也套新檔門檻（§5.1）。
+3. SPA 不另設入口、mod 的 JS 納入、`time.Sleep` 以套件目錄計數：同意。
