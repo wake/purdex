@@ -19,6 +19,10 @@ type SessionProjection struct {
 	Status     agentpkg.Status
 	Source     string
 	Background string
+	// Outcome and Failure are the last turn's conclusion, set by
+	// applyModOverlay when it fits Status (turnoutcome.go).
+	Outcome string
+	Failure *agentpkg.TurnFailure
 }
 
 // The values of SessionProjection.Source and NormalizedEvent.Source.
@@ -194,4 +198,20 @@ func buildPaneProjection(paneID string, frames []store.Frame) SessionProjection 
 		Status:       top.Status,
 		Source:       SourceHook,
 	}
+}
+
+// projectionRank orders a pane's effective light for the session's
+// representative pane (spec 7): error > waiting > running > idle > clear.
+func projectionRank(p SessionProjection) int {
+	switch p.EffectiveStatus() {
+	case agentpkg.StatusError:
+		return 4
+	case agentpkg.StatusWaiting:
+		return 3
+	case agentpkg.StatusRunning:
+		return 2
+	case agentpkg.StatusIdle:
+		return 1
+	}
+	return 0
 }

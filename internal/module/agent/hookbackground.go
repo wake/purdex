@@ -171,6 +171,7 @@ func (m *Module) forgetHookBackground(frameID string) {
 	delete(m.hookBackground, frameID)
 	delete(m.hookBgCount, frameID)
 	delete(m.hookBgClearedAt, frameID)
+	delete(m.hookTurnEnds, frameID)
 	m.modMu.Unlock()
 }
 

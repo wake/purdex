@@ -56,6 +56,10 @@ type NormalizedEvent struct {
 	Background string `json:"background"`
 	// Source says what decided Status: "mod" (a live mod stream) or "hook".
 	Source string `json:"source"`
+	// Outcome is how the last turn ended (turnoutcome.go); Failure says why,
+	// only with OutcomeFailed. Both absent when not known.
+	Outcome string       `json:"outcome,omitempty"`
+	Failure *TurnFailure `json:"failure,omitempty"`
 	// Epoch and Seq order the `hook` frames of one daemon process (plan
 	// U1-2b-2): Epoch is the daemon's boot id (suffixed "-n" after the n-th
 	// counter rotation), Seq counts every hook frame the daemon has

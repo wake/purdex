@@ -41,3 +41,17 @@ func TestStatusEventAt_ResetsOnAnyEventAfterRollback(t *testing.T) {
 		t.Fatalf("StatusEventAt = %v, want it reset", s.StatusEventAt)
 	}
 }
+
+// The start of the running turn is not left ahead of the clock either: its own
+// StopFailure would read as an earlier turn's.
+func TestTurnStartedAt_ResetsAfterClockRollback(t *testing.T) {
+	s := NewStreamState("s")
+	s.Apply(turnStartAt(t0.Add(9*time.Second)), t0.Add(10*time.Second))
+	if s.TurnStartedAt.IsZero() {
+		t.Fatal("TurnStartedAt was not set by turn.start")
+	}
+	s.Apply(e(modevents.TypeHeartbeat, `{"turn_id":"t1"}`), t0.Add(2*time.Second))
+	if !s.TurnStartedAt.IsZero() {
+		t.Fatalf("TurnStartedAt = %v, want it reset", s.TurnStartedAt)
+	}
+}

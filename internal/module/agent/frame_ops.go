@@ -1504,6 +1504,7 @@ func buildProjectionNormalized(projection *SessionProjection, fallbackAgentType,
 		normalized.Source = projection.Source
 	}
 	normalized.Background = projection.Background
+	normalized.Outcome, normalized.Failure = projection.Outcome, projection.Failure
 	return normalized
 }
 
@@ -1750,22 +1751,6 @@ func (m *Module) liveSessionProjections() ([]namedProjection, error) {
 		out = append(out, np)
 	}
 	return out, nil
-}
-
-// projectionRank orders a pane's effective light for the session's
-// representative pane (spec 7): error > waiting > running > idle > clear.
-func projectionRank(p SessionProjection) int {
-	switch p.EffectiveStatus() {
-	case agentpkg.StatusError:
-		return 4
-	case agentpkg.StatusWaiting:
-		return 3
-	case agentpkg.StatusRunning:
-		return 2
-	case agentpkg.StatusIdle:
-		return 1
-	}
-	return 0
 }
 
 // higherBackground is the higher-priority of two background symbols:
