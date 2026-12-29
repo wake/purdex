@@ -21,7 +21,7 @@
 | JSON 接線測試 | `internal/module/session/handler_test.go:TestHandlerListSessions` 的 `newTestModule`＋`FakeExecutor` | reuse pattern | `FakeExecutor` 不是 `DetailLister`，走 `ListSessions`；加一個標記 control 的方法 | fake_executor.go:155-182 |
 | 真 tmux 讀取測試 | `internal/tmux/session_detail_test.go:TestListSessionsDetailed_RealTmux`、`executor_control_test.go` 的 `sameBothWays` | reuse pattern | 隔離 `-L` 的真 tmux，fork／control 兩路 | — |
 | SPA session 型別 | `spa/src/stores/useSessionStore.ts` 的 `Session`（或其型別檔） | extend | `control?: boolean` | useSessionStore.ts:11 |
-| 裝置本機 persist | `spa/src/stores/useFileTreePrefsStore.ts`＋`lib/storage/keys.ts` | reuse pattern | 不註冊 syncManager、不列入 `lib/profile/projections.ts` | keys.ts:60 |
+| 裝置本機 persist | `spa/src/stores/useFileTreePrefsStore.ts`＋`lib/storage/keys.ts` | reuse pattern | 註冊 syncManager（只管同裝置視窗）、不列入 `lib/profile/projections.ts` | keys.ts:60 |
 | 設定頁元件 | `components/hosts/form-fields.tsx:Section`、`components/settings/SettingItem.tsx`、`components/settings/ToggleSwitch.tsx` | reuse | 入口設計指定 | — |
 | 開分頁 | `spa/src/lib/open-session-tab.ts:openSessionTab(hostId, session)` | reuse | 入口設計指定 | — |
 | 過濾函式 | 無 | new：`isHiddenSession(hostId, session)` | 共用一份 | — |
