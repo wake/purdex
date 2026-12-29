@@ -2,7 +2,6 @@ package teammod
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"testing"
 
@@ -146,11 +145,13 @@ func TestRelayCmd_Refusals(t *testing.T) {
 	}
 }
 
-// A relay command that fails halfway leaves neither the op nor the command's records; the retry then applies.
+// A relay command whose last write (the command log) fails leaves neither the op nor the command's records; the retry then applies.
 func TestRelayCmd_IsOneTransaction(t *testing.T) {
 	s := openTestStore(t)
 	seedLeadMember(t, s, "mk-1", "sid-1")
-	s.failBeforeCommandLog = func() error { return errors.New("injected crash") }
+	if _, err := s.db.Exec(`CREATE TRIGGER boom BEFORE INSERT ON team_command_log BEGIN SELECT RAISE(ABORT, 'boom'); END`); err != nil {
+		t.Fatal(err)
+	}
 	p := relayPlanFor(relayCmdFor(cmdUUID1, "mk-1", relayOpID))
 	if _, err := s.ApplyTeamCommand(p); err == nil {
 		t.Fatal("injected failure was swallowed")
@@ -162,9 +163,14 @@ func TestRelayCmd_IsOneTransaction(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM team_relay_commands) + (SELECT COUNT(*) FROM team_command_log)`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("command records = %d (%v), want 0", n, err)
 	}
-	s.failBeforeCommandLog = nil
+	if _, err := s.db.Exec(`DROP TRIGGER boom`); err != nil {
+		t.Fatal(err)
+	}
 	if res := mustApply(t, s, p); res.Replayed || res.Status != http.StatusOK {
 		t.Fatalf("retry = %+v", res)
+	}
+	if res := mustApply(t, s, p); !res.Replayed {
+		t.Fatalf("a second retry is not a replay: %+v", res)
 	}
 }
 

@@ -387,8 +387,8 @@ func TestPauseRetired_ANewDatabaseHasNoRelayAsks(t *testing.T) {
 	}
 }
 
-// A database that still has relay_asks opens, and neither the boot nor a lead's relay (local or cross-host) touches it: the
-// table and its three rows are as they were, the open one included.
+// A database that still has relay_asks: neither opening it, nor the boot, nor a lead's relay (local or cross-host) touches the table
+// or its three rows, the open one included.
 func TestPauseRetired_AnOldDatabaseKeepsItsRelayAsksAsTheyWere(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "team.db")
 	raw, err := sql.Open("sqlite", path)
@@ -410,6 +410,18 @@ func TestPauseRetired_AnOldDatabaseKeepsItsRelayAsksAsTheyWere(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// the table, its index and every column of every row
+	dump := func(db *sql.DB) string {
+		t.Helper()
+		var out string
+		if err := db.QueryRow(`SELECT (SELECT group_concat(sql, ';') FROM sqlite_master WHERE tbl_name = 'relay_asks') || char(10) ||
+			(SELECT group_concat(json_array(id, team_id, spawn_op, session_id, used_pct, window, state, reason, op_id, notified_at, created_at, expires_at, closed_at), ';')
+			 FROM (SELECT * FROM relay_asks ORDER BY id))`).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	before := dump(raw)
 	raw.Close()
 
 	f := newFixture(t)
@@ -419,35 +431,35 @@ func TestPauseRetired_AnOldDatabaseKeepsItsRelayAsksAsTheyWere(t *testing.T) {
 		t.Fatalf("open: %v", err)
 	}
 	s := f.m.store
-	dump := func() string {
+	unchanged := func(step string) {
 		t.Helper()
-		var out string
-		if err := s.db.QueryRow(`SELECT (SELECT group_concat(sql, ';') FROM sqlite_master WHERE tbl_name = 'relay_asks') || char(10) ||
-			(SELECT group_concat(id || '|' || state || '|' || reason || '|' || op_id || '|' || closed_at, ';') FROM (SELECT * FROM relay_asks ORDER BY id))`).Scan(&out); err != nil {
-			t.Fatal(err)
+		if after := dump(s.db); after != before {
+			t.Fatalf("%s changed relay_asks:\nbefore: %s\nafter:  %s", step, before, after)
 		}
-		return out
 	}
-	before := dump()
+	unchanged("OpenStore")
 	if err := f.m.bootReconcile(); err != nil {
 		t.Fatal(err)
 	}
-	if after := dump(); after != before {
-		t.Fatalf("boot changed relay_asks:\nbefore: %s\nafter:  %s", before, after)
-	}
+	unchanged("the boot")
 
 	f.memberTeam("5")
 	if code, _, ae := f.createRelay(rid(1500), "/tmp/10.sock", "_mem001"); code != http.StatusCreated {
 		t.Fatalf("local lead relay: %d %+v", code, ae)
 	}
-	if _, err := s.db.Exec(`UPDATE relay_ops SET state = 'cancelled' WHERE session_id = 'sid-m1'`); err != nil {
+	unchanged("a local lead relay")
+	// both relays are for the session of the open ask, and it can have one open op
+	if res, err := s.db.Exec(`UPDATE relay_ops SET state = 'cancelled' WHERE session_id = 'sid-m1'`); err != nil {
 		t.Fatal(err)
+	} else if n, _ := res.RowsAffected(); n != 1 {
+		t.Fatalf("the local relay left %d ops, want 1", n)
 	}
 	seedLeadMember(t, s, "mk-1", "sid-m1")
 	if res := mustApply(t, s, relayPlanFor(relayCmdFor(cmdUUID1, "mk-1", relayOpID))); res.Status != http.StatusOK {
 		t.Fatalf("cross-host lead relay: %d %s", res.Status, res.Body)
 	}
-	if after := dump(); after != before {
-		t.Fatalf("a relay changed relay_asks:\nbefore: %s\nafter:  %s", before, after)
+	if _, ok := opState(t, s, relayOpID); !ok {
+		t.Fatal("the cross-host relay left no op")
 	}
+	unchanged("a cross-host lead relay")
 }
