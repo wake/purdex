@@ -2,7 +2,7 @@
 // in `sidebar-memory` (the tab unmounts on a tab switch); only the request in flight lives here, and it is aborted with the component.
 // A batch is asked for on mount (nothing loaded), when the box is within NEAR_END of the bottom (scroll, or after a batch landed — which also
 // covers a content too short to scroll). 409 `cursor_stale` empties the list and starts over; any other failure asks the same
-// batch again by itself (1 s, 2 s, 4 s, as useOlderTurns backs off), then waits for the reader.
+// batch again by itself (1 s, 2 s, 4 s, then every 8 s, as useOlderTurns backs off) for as long as the tab is open.
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { ConversationApiError } from '../../lib/conversations/api'
 import { readSidebar, setSidebarList, useSidebar, type SidebarTab } from '../../lib/conversations/sidebar-memory'
@@ -12,8 +12,8 @@ export interface PagedList<T> { key: string; items: T[]; cursor: string | null; 
 
 /** As `TOP_REACH` of `hooks/useOlderTurns.ts`, at the other end. */
 export const NEAR_END = 120
-const AUTO_RETRIES = 3
 const RETRY_MS = 1000
+const RETRY_MAX_MS = 8000
 
 interface Args<T> {
   paneKey: string
@@ -56,9 +56,9 @@ export function usePagedList<T>({ paneKey, binding, tab, listKey, box, fetchPage
       } catch (err) {
         if (ac.signal.aborted) return
         const code = err instanceof ConversationApiError ? err.code : ''
-        if (code !== 'cursor_stale' && retries < AUTO_RETRIES) { setTimeout(() => void run(retries + 1), RETRY_MS * 2 ** retries); return }
-        inflight.current = null // given up: the reader's next scroll (or coming back to the tab) asks again
-        if (code === 'cursor_stale') setSidebarList(paneKey, binding, tab, undefined)
+        if (code !== 'cursor_stale') { setTimeout(() => void run(retries + 1), Math.min(RETRY_MS * 2 ** retries, RETRY_MAX_MS)); return }
+        inflight.current = null
+        setSidebarList(paneKey, binding, tab, undefined)
       }
     }
     void run(0)

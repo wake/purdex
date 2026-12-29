@@ -199,6 +199,7 @@
   - 時間：今天的只顯示 `HH:mm`，不是今天的顯示 `YYYY-MM-DD HH:mm`。沿用 `formatHandoffTime`（`lib/relay/handoff-time.ts:7-15`），不另寫；
   - 開頭文字：daemon 回前 200 個字，SPA 用 `userText`（`find-units.ts:42-48`）把圖片參照換掉，最多兩行，超過就截斷。
 - **順序與分批**：新的在前。第一批 100 則，清單捲到距底部 120 px 以內時拿下一批。內容不夠長、捲不動時也會自動拿下一批（規則同 `hooks/useOlderTurns.ts` 的 `TOP_REACH = 120` 與自動補頁，只是方向相反）。
+  - 拿批失敗（409 `cursor_stale` 以外）時自動重試同一批：1 s、2 s、4 s，之後每 8 s 一次，分頁開著就不放棄；期間清單末端維持 `deck.paging`。
   - 清單末端：還在拿時顯示 `deck.paging`（「載入較早的內容…」）；拿完了顯示 `deck.history_start`（「已到對話開頭」）。兩個 key 都是現成的。
 - **即時更新**：已載入的對話裡若出現比清單最新一則還新的 `user`／`queued` 項目，就直接加在清單最上面，不另外打 API。
 - **點一則**：

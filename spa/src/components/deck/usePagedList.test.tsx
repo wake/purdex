@@ -136,7 +136,7 @@ describe('usePagedList', () => {
     expect(view.result.current?.items).toEqual([7])
   })
 
-  it('503 busy asks the same batch again after 1 s, at most 3 times', async () => {
+  it('503 busy asks the same batch again on the same back-off', async () => {
     vi.useFakeTimers()
     const calls: (string | undefined)[] = []
     const fetchPage: Fetch = async (c) => { calls.push(c); throw new ConversationApiError(503, 'busy') }
@@ -147,8 +147,8 @@ describe('usePagedList', () => {
     expect(calls).toHaveLength(1)
     await act(async () => { await vi.advanceTimersByTimeAsync(1) })
     expect(calls).toHaveLength(2)
-    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
-    expect(calls).toEqual([undefined, undefined, undefined, undefined])
+    await act(async () => { await vi.advanceTimersByTimeAsync(22_000) })
+    expect(calls).toEqual(Array(6).fill(undefined))
   })
 
   it.each([
@@ -173,24 +173,18 @@ describe('usePagedList', () => {
     expect(result.current?.items).toEqual([1, 2])
   })
 
-  it('keeps failing: waits 1 s, 2 s, 4 s, then stops until the reader scrolls to the bottom again', async () => {
+  it('keeps failing: waits 1 s, 2 s, 4 s, then 8 s each time, and does not give up while the tab is open', async () => {
     vi.useFakeTimers()
-    const b = makeBox(1000)
     let calls = 0
     const fetchPage: Fetch = async () => { calls += 1; throw new Error('down') }
-    mount(fetchPage, b.box)
+    mount(fetchPage, makeBox().box)
     await flush()
-    for (const [wait, n] of [[1000, 2], [2000, 3], [4000, 4]]) {
+    for (const [wait, n] of [[1000, 2], [2000, 3], [4000, 4], [8000, 5], [8000, 6], [8000, 7]]) {
       await act(async () => { await vi.advanceTimersByTimeAsync(wait - 1) })
       expect(calls).toBe(n - 1)
       await act(async () => { await vi.advanceTimersByTimeAsync(1) })
       expect(calls).toBe(n)
     }
-    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
-    expect(calls).toBe(4)
-    scrollTo(b, 800)
-    await flush()
-    expect(calls).toBe(5)
   })
 
   it('unmounting while a retry waits: the timer asks nothing', async () => {
