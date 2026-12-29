@@ -143,7 +143,7 @@ daemon 啟動時做一次，冪等，之後每次啟動都是空操作。放在�
 | 7b | **daemon 刪 A1 的門檻卡**：`begin` 沒有 person token 時開 `self_relay` 卡的那一段與等核准的後續、hello 的門檻數字。排在 6、7 之後，因為暫停與額度的測試都拿這條 `begin` 當入口（35 個測試檔），先刪入口等於先改寫一批馬上要刪的測試 | 7 之後 |
 | 8 | **App 刪核准卡**：`self_relay`／`member_relay`／沒回的分支 | 1 之後 |
 | 9a、9b | **App 刪額度與暫停畫面**；`useUnattendedStore` 只瘦身不刪（它還放了別的能力旗標） | 1 之後 |
-| 10 | **CLI 收尾**：`pdx relay ask`／`self`、沒有用的旗標、`device_scope.go` 的兩條。A6 的 daemon 側也在這期（`POST` 逐 session 開關的 handler、`session_prefs.self_relay_paused` 的讀寫、hello 的 `self_relay: "paused"`、`begin` 對它回的 409）：它跟 `pdx relay self` 是同一條路，第 6 期不動它 | 3、4 之後一版 |
+| 10 | **CLI 收尾**：`pdx relay ask`／`self`、沒有用的旗標、`device_scope.go` 剩下的一條（額度那條第 7 期已拿掉）。拆三張，細節見 `docs/plans/2026-12-29-auto-relay-retirement-phase10-plan.md`。A6 的 daemon 側也在這期（`POST` 逐 session 開關的 handler、`session_prefs.self_relay_paused` 的讀寫、hello 的 `self_relay: "paused"`、`begin` 對它回的 409）：它跟 `pdx relay self` 是同一條路，第 6 期不動它 | 3、4 之後一版 |
 | 11 | **設定形狀與文字**：host config 的三個 key 從形狀拿掉（容忍舊列）、`Managed` 的判斷簡化、語系檔掃一次剩下沒人用的 key、專案文件 | 最後 |
 
 語系 key 跟著最後一個用它的畫面，在同一張 PR 刪（兩份語系檔一起）；第 11 期只掃漏掉的。
