@@ -574,38 +574,16 @@ func TestRelayReport_FollowUpsAreRetriedOnResendAndAtBoot(t *testing.T) {
 	}
 }
 
-// Phase 5 N3: resumed is refused for every op that exists (400 bad_transition, the op untouched); an unknown op is a 404.
-func TestRelayReport_ResumedIsRefusedForEveryOp(t *testing.T) {
+// `resumed` has no rule of its own (phase 11 D8): a running relay takes it as the reason of a `cancelled`, like any other.
+// Mutation gate: refuse the word again -> 400, the op still claimed (red).
+func TestRelayReport_CancelledResumedIsAnOrdinaryReason(t *testing.T) {
 	f := newFixture(t)
 	person := f.personOpened("sid-1")
-	f.memberTeam("2")
-	member := team.RelayOp{ID: "op-m", Kind: team.RelayKindMember, HostID: f.m.hostID(), SessionID: "sid-m1", Ref: "_mem001", TeamID: uid(1), State: team.RelayClaimed,
-		HandoffPath: "/p", CreatedAt: 1, UpdatedAt: 1}
-	if err := f.m.store.CreateRelayOp(member); err != nil {
-		t.Fatal(err)
+	code, op, ae := f.report(person.Op.ID, team.RelayReportRequest{State: team.RelayCancelled, Error: "resumed"})
+	if code != http.StatusOK || op.State != team.RelayCancelled || op.Reason != "resumed" {
+		t.Fatalf("cancelled{resumed}: %d %+v %+v, want 200 and cancelled", code, op, ae)
 	}
-	for _, id := range []string{person.Op.ID, member.ID} {
-		code, body := f.do(http.MethodPost, "/api/relay/ops/"+id+"/report", team.RelayReportRequest{State: team.RelayCancelled, Error: team.RelayReasonResumed})
-		if code != http.StatusBadRequest {
-			t.Fatalf("cancelled{resumed} on %s: %d %s, want 400", id, code, body)
-		}
-		var env struct {
-			Error string        `json:"error"`
-			Op    *team.RelayOp `json:"op"`
-		}
-		if err := json.Unmarshal(body, &env); err != nil || env.Error != team.ErrBadTransition || env.Op == nil || env.Op.ID != id {
-			t.Fatalf("cancelled{resumed} on %s: %s, want bad_transition carrying the op", id, body)
-		}
-		if got := f.op(id); got.State != team.RelayClaimed {
-			t.Fatalf("op %s after the refusal = %s, want claimed", id, got.State)
-		}
-	}
-	if code, _, ae := f.report("no-such-op", team.RelayReportRequest{State: team.RelayCancelled, Error: team.RelayReasonResumed}); code != http.StatusNotFound {
-		t.Fatalf("unknown op: %d %+v, want 404", code, ae)
-	}
-	for _, st := range []team.RelayState{team.RelayWriting, team.RelayDone, team.RelayFailed} { // resumed pairs with cancelled only
-		if code, _, ae := f.report(person.Op.ID, team.RelayReportRequest{State: st, Error: team.RelayReasonResumed}); code != http.StatusBadRequest {
-			t.Fatalf("%s{resumed}: %d %+v, want 400", st, code, ae)
-		}
+	if got := f.op(person.Op.ID); got.State != team.RelayCancelled || got.Reason != "resumed" {
+		t.Fatalf("stored op = %+v, want cancelled{resumed}", got)
 	}
 }

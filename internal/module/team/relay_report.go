@@ -57,16 +57,6 @@ func (m *Module) handleRelayReport(w http.ResponseWriter, r *http.Request) {
 		m.writeErr(w, http.StatusBadRequest, team.ErrBadRequest, "unknown state", nil)
 		return
 	}
-	if strings.TrimSpace(req.Error) == team.RelayReasonResumed {
-		// resumed was the withdrawal of an idle ask, which no longer exists: no op takes it, a cancelled reason only.
-		if req.State != team.RelayCancelled {
-			m.writeErr(w, http.StatusBadRequest, team.ErrBadRequest, "resumed is only a reason for cancelled", nil)
-			return
-		}
-		if !m.refuseResumed(w, id) {
-			return
-		}
-	}
 	rep := RelayReport{State: req.State, Reason: strings.TrimSpace(req.Error), At: m.now()}
 	if req.State == team.RelayCleared {
 		rep.NewSessionID = strings.TrimSpace(req.NewSessionID)
@@ -166,22 +156,6 @@ func (m *Module) handleRelayReport(w http.ResponseWriter, r *http.Request) {
 		m.afterReport(op)
 	}
 	m.writeJSON(w, http.StatusOK, op)
-}
-
-// refuseResumed answers a `cancelled --error resumed` report: 400 bad_transition carrying the op, nothing changed. It returns
-// true when there is no such op (the store answers 404 below). An op that cannot be read is a 500.
-func (m *Module) refuseResumed(w http.ResponseWriter, opID string) bool {
-	op, ok, err := m.store.GetRelayOp(opID)
-	if err != nil {
-		m.logf("[team] relay report %s: read op: %v", opID, err)
-		m.writeErr(w, http.StatusInternalServerError, errStorage, "team.db failed; see the daemon log", nil)
-		return false
-	}
-	if !ok {
-		return true
-	}
-	m.writeJSON(w, http.StatusBadRequest, team.APIError{Error: team.ErrBadTransition, Detail: "resumed is only for an idle relay ask", Op: &op})
-	return false
 }
 
 // afterReport is what follows an op's state in the store: a cleared op
