@@ -437,3 +437,29 @@ func TestSearch_CursorBetweenTwoMessagesGoesOnWithTheOlderOne(t *testing.T) {
 		t.Fatalf("results %s, want a1,a0", got)
 	}
 }
+
+// One search is one pass from new to old (spec §5.3): a message revised after the cursor passed it does not come back in
+// that pass, and the cursor stays good.
+func TestSearch_MessageRevisedBehindTheCursorWaitsForANewSearch(t *testing.T) {
+	e := searchEnv(t)
+	p := e.transcript(userRow("u0", 0, "first") + "\n" + userRow("b", 1, "needle b") + "\n" +
+		assistantRow("a", 2, obj{"type": "text", "text": "draft"}) + "\n")
+	first := search(t, e, obj{"q": "needle", "limit": 1})
+	if found(first) != "b" || first.Cursor == "" {
+		t.Fatalf("before the revision: %s cursor %q", found(first), first.Cursor)
+	}
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(assistantRow("a", 2, obj{"type": "text", "text": "needle a"}) + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if rest := search(t, e, obj{"q": "needle", "limit": 1, "cursor": first.Cursor}); found(rest) != "" || rest.Cursor != "" {
+		t.Fatalf("the rest of the pass: %s cursor %q", found(rest), rest.Cursor)
+	}
+	if fresh := found(search(t, e, obj{"q": "needle"})); fresh != "a,b" {
+		t.Fatalf("a new search: %s", fresh)
+	}
+}
