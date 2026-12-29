@@ -20,6 +20,20 @@ args    = "packages"
 local   = true
 summary = "go-json"
 
+# -count=1: the result depends on the sources of the whole repo, which the test cache does not see.
+[tasks.arch-guard]
+run     = "go test -count=1 -json ./internal/archguard/ -compare"
+args    = "none"
+local   = true
+summary = "go-json"
+
+# Only in the release's bump PR: rewrites the baselines of the caller's worktree.
+[tasks.arch-guard-tighten]
+run     = "go test -count=1 -json ./internal/archguard/ -update"
+args    = "none"
+local   = true
+summary = "go-json"
+
 # ---- merge: affected tests, lint, guards ----
 # Every task that can leave the local machine carries os:darwin (a Linux host with its worker on would otherwise claim it and fail it for
 # what it lacks); a task may drop it only when it is qualified on that host (`qualify`), see internal/wwd/manifest/purdex_manifest_test.go.
