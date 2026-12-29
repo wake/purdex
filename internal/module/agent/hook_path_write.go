@@ -43,8 +43,8 @@ func (m *Module) writeHookPath(req EventRequest, frame store.Frame, ppid int, pa
 // current one is sent if it is not the one already on the wire.
 func (m *Module) finishStaleHook(w http.ResponseWriter, req EventRequest, trace *hookTraceCollector) {
 	if m.core != nil {
-		// The hook's own tmux session id names the code, as for any other hook frame: a name may have moved on.
-		if code, _ := m.resolveSessionCodeFromHook(req); code != "" {
+		// The light is read by name and sent by the hook's tmux session id: only while both still mean one session.
+		if code, _ := m.resolveSessionCodeFromHook(req); code != "" && code == m.resolveSessionCode(req.TmuxSession) {
 			m.emitCodeState(code, req.TmuxSession, "stale", nil)
 		}
 	}

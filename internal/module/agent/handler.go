@@ -440,14 +440,12 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 		// The one exception: the agent that caused the pane's current waiting
 		// (its own permission prompt, now granted) clears it, back to the
 		// status the light had before. Any other subagent stays ignored.
-		if m.framePriorStatus(req) == agentpkg.StatusWaiting {
-			if prior, ok := m.takeSubagentWait(req, false); ok {
-				// Not consumed: the record must survive a failed or lost
-				// frame write so the hook's retry can still clear the light.
-				// The frame no longer being waiting is what stops a repeat.
-				result.Status = prior
-				subagentToolUse = false
-			}
+		if prior, ok := m.takeFrameWait(req); ok {
+			// Not consumed: the record must survive a failed or lost
+			// frame write so the hook's retry can still clear the light.
+			// The frame no longer being waiting is what stops a repeat.
+			result.Status = prior
+			subagentToolUse = false
 		}
 	} else if req.AgentType == "cc" && result.Valid && result.Status != "" {
 		tracksWait, priorStatus = true, m.framePriorStatus(req) // settled once the frame took this status
@@ -543,6 +541,7 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 				json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 				return
 			}
+			m.dropWait(req)
 		}
 		projection, perr := m.projectionForSession(req.TmuxSession)
 		if perr != nil {
@@ -563,7 +562,6 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if interrupted {
-			m.dropWait(req)
 			// The status changed, so the in-memory view and the activity
 			// watcher follow it exactly as for any other status-bearing hook.
 			m.mu.Lock()

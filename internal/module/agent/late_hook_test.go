@@ -342,3 +342,32 @@ func TestLateHook_EveryHookStatusWriterIsNumbered(t *testing.T) {
 		})
 	}
 }
+
+// Between a waiting's frame write and its record, the record there is an older
+// waiting's: it must not clear the new one.
+func TestLateHook_OlderWaitRecordDoesNotClearANewerWaiting(t *testing.T) {
+	m := idleMainWithSubagent(t)
+	sendBody(t, m, permissionBy("agent-X"))
+	f := findCCFrameRow(t, m)
+	f.Status, f.StatusSeq = agentpkg.StatusWaiting, m.frames.NextIdentitySeq() // the main ask, written and not noted yet
+	if err := m.frames.UpdateHookPath(f); err != nil {
+		t.Fatal(err)
+	}
+	sendBody(t, m, subagentTool("agent-X"))
+	if got := findCCFrameRow(t, m).Status; got != agentpkg.StatusWaiting {
+		t.Fatalf("status = %q, want the newer waiting kept", got)
+	}
+}
+
+// The re-sent light is read by session name and sent by session id: when the
+// name has passed to another session, nothing is sent.
+func TestLateHook_ResendSkipsANameThatMovedOn(t *testing.T) {
+	m := newLateHookModule(t)
+	sub := wireBroadcastSubscriber(t, m)
+	req := EventRequest{TmuxSession: "work", TmuxSessionID: "$9", TmuxPaneID: "%5", RawEvent: json.RawMessage(`{}`)}
+	m.finishStaleHook(httptest.NewRecorder(), req, beginHookTrace(m.traceSink, req))
+	expectNoBroadcast(t, sub, 100*time.Millisecond)
+	req.TmuxSessionID = ""
+	m.finishStaleHook(httptest.NewRecorder(), req, beginHookTrace(m.traceSink, req))
+	readBroadcastNormalized(t, sub, 2*time.Second, "code-work")
+}
