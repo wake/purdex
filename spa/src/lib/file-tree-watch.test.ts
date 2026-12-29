@@ -4,7 +4,7 @@ import { watchLists, MAX_WATCH_PATHS } from './editor-watch'
 import type { Tab, PaneContent } from '../types/tab'
 
 const tree = (id: string, host: string, rootAbs: string, expanded: string[]) =>
-  updateTreeMemory(id, (m) => { m.binding = treeBinding(host, 's'); m.rootAbs = rootAbs; expanded.forEach((p) => m.expanded.add(p)) })
+  updateTreeMemory(id, (m) => { m.binding = treeBinding(host, 's', 'i'); m.rootAbs = rootAbs; expanded.forEach((p) => m.expanded.add(p)) })
 const file = (hostId: string, filePath: string): PaneContent => ({ kind: 'editor', source: { type: 'daemon', hostId }, filePath })
 const tab = (i: number, filePath: string): Tab => ({ id: `t${i}`, pinned: false, locked: false, createdAt: 0, layout: { type: 'leaf', pane: { id: `p${i}`, content: file('h1', filePath) } } })
 const state = (tabs: Tab[]) => ({ tabs: Object.fromEntries(tabs.map((t) => [t.id, t])), tabOrder: tabs.map((t) => t.id), activeTabId: null })
@@ -19,7 +19,7 @@ describe('watchedDirsByHost', () => {
   it('groups by host and ignores trees that have no root yet', () => {
     tree('a', 'h1', '/p1', [])
     tree('b', 'h2', '/p2', [])
-    updateTreeMemory('c', (m) => { m.binding = treeBinding('h3', 's') })
+    updateTreeMemory('c', (m) => { m.binding = treeBinding('h3', 's', 'i') })
     expect(Object.fromEntries(watchedDirsByHost())).toEqual({ h1: ['/p1'], h2: ['/p2'] })
   })
   it('every tree of a host gets its root in before any expanded folder, so one big tree cannot crowd out another', () => {

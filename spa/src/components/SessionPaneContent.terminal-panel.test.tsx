@@ -70,7 +70,7 @@ const setView = (v: 'terminal' | 'deck' | 'chat') =>
 const mount = () => render(<TabContent activeTab={sessionTab} allTabs={all} />)
 const layer = () => screen.getByTestId('session-terminal-layer')
 // what the deck's files button does: the terminal view has no button of its own
-const openFiles = (sessionId = 's1') => act(() => openPanel(PANE, conversationBinding(H, sessionId), { kind: 'files', hostId: H, sessionCode: CODE }, { keepBack: true }))
+const openFiles = (sessionId = 's1') => act(() => openPanel(PANE, conversationBinding(H, sessionId), { kind: 'files', hostId: H, sessionCode: CODE, tmuxInstance: 'i' }, { keepBack: true }))
 
 afterEach(() => { vi.restoreAllMocks() })
 beforeEach(() => {
@@ -141,7 +141,7 @@ describe('the panel and the view swap', () => {
   // the pane closes it, in every view: the deck's files button only opens and closes its own
   it.each(['terminal', 'deck'] as const)('a files panel left open for another tmux session (a rebuild) is shut in the %s view', (v) => {
     setView(v)
-    act(() => openPanel(PANE, conversationBinding(H, 's1'), { kind: 'files', hostId: H, sessionCode: 'old001' }, { keepBack: true }))
+    act(() => openPanel(PANE, conversationBinding(H, 's1'), { kind: 'files', hostId: H, sessionCode: 'old001', tmuxInstance: 'i' }, { keepBack: true }))
     mount()
     expect(readPanel(PANE)).toBeUndefined()
     expect(screen.queryByTestId('session-right-panel')).toBeNull()

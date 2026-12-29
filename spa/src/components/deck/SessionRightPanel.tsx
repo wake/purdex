@@ -93,7 +93,7 @@ export function SessionRightPanel({ paneKey, binding, turns, active, visible, st
       <div ref={scroller} data-testid="panel-scroll" data-diff-viewport="" onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto p-3">
         <FoldContext.Provider value={outerFold ?? ownFold}>
           {content?.kind === 'changes' ? <ChangesPanel paneKey={paneKey} binding={binding} visible={visible} status={status} turns={turns} capabilities={capabilities} />
-            : content?.kind === 'files' ? <FileTreePane treeKey={paneKey} paneId={paneKey} hostId={content.hostId} sessionCode={content.sessionCode} />
+            : content?.kind === 'files' ? <FileTreePane treeKey={paneKey} paneId={paneKey} hostId={content.hostId} sessionCode={content.sessionCode} tmuxInstance={content.tmuxInstance} />
             : view ? <PanelBody view={view} actions={actions} /> : <div data-testid="panel-gone" className="text-sm text-text-muted">{t('panel.gone')}</div>}
         </FoldContext.Provider>
       </div>

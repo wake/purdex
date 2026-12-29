@@ -35,14 +35,19 @@ describe('file-tree-memory', () => {
 describe('treeMemoryBelongs', () => {
   const mem = (binding: string) => updateTreeMemory('b', (m) => { m.binding = binding })
   it('is true only for the host and session the memory was listed for', () => {
-    const m = mem(treeBinding('h1', 's1'))
-    expect(treeMemoryBelongs(m, 'h1', 's1')).toBe(true)
-    expect(treeMemoryBelongs(m, 'h2', 's1')).toBe(false)
-    expect(treeMemoryBelongs(m, 'h1', 's2')).toBe(false)
+    const m = mem(treeBinding('h1', 's1', 'i'))
+    expect(treeMemoryBelongs(m, 'h1', 's1', 'i')).toBe(true)
+    expect(treeMemoryBelongs(m, 'h2', 's1', 'i')).toBe(false)
+    expect(treeMemoryBelongs(m, 'h1', 's2', 'i')).toBe(false)
+  })
+  it('another tmux generation of the same code is another session; a memory from before the generation was known belongs to any', () => {
+    expect(treeMemoryBelongs(mem(treeBinding('h1', 's1', 'i')), 'h1', 's1', 'j')).toBe(false)
+    expect(treeMemoryBelongs(mem(treeBinding('h1', 's1', 'i')), 'h1', 's1', '')).toBe(false)
+    expect(treeMemoryBelongs(mem(treeBinding('h1', 's1', '')), 'h1', 's1', 'j')).toBe(true)
   })
   it('is false for no memory, and a fresh memory (empty binding) belongs to nobody', () => {
-    expect(treeMemoryBelongs(undefined, 'h1', 's1')).toBe(false)
-    expect(treeMemoryBelongs(mem(''), 'h1', 's1')).toBe(false)
+    expect(treeMemoryBelongs(undefined, 'h1', 's1', 'i')).toBe(false)
+    expect(treeMemoryBelongs(mem(''), 'h1', 's1', 'i')).toBe(false)
   })
 })
 
