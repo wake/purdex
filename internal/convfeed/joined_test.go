@@ -1,6 +1,7 @@
 package convfeed
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -195,6 +196,43 @@ func TestJoinedEntry_ASearchThatFailsChangesNothing(t *testing.T) {
 	s.err, s.earlier = nil, []*memFile{newMem(turns(0, 2)...)}
 	refresh(t, e, s.source())
 	wantModel(t, e, turns(0, 3)...)
+}
+
+// However long the file is, without a timestamp it is not known to be the first; and what was shown before the first one
+// (here nothing at all) is replaced, not added to.
+func TestJoinedEntry_WaitsForTheFirstTimestamp(t *testing.T) {
+	for name, start := range map[string][]byte{"an empty file": nil, "1 MiB of a first row": bytes.Repeat([]byte{' '}, stampBytes-1000)} {
+		s := &split{earlier: []*memFile{newMem(turns(0, 2)...)}, cur: &memFile{b: start}, id: "cur"}
+		e := NewEntry(sidA)
+		refresh(t, e, s.source())
+		epoch := e.Epoch()
+		s.cur.AppendRaw(joinLines(turns(2, 3)))
+		if r := refresh(t, e, s.source()); s.scans != 1 || !r.Reset || e.Epoch() == epoch {
+			t.Errorf("%s: %d searches, %+v", name, s.scans, r)
+		}
+		wantModel(t, e, turns(0, 3)...)
+	}
+	// 1 MiB and more of rows without a timestamp
+	s := &split{earlier: []*memFile{newMem(turns(0, 2)...)}, cur: newMem(bytes.Repeat([]byte{' '}, stampBytes)), id: "cur"}
+	if refresh(t, NewEntry(sidA), s.source()); s.scans != 0 {
+		t.Errorf("%d searches without a timestamp", s.scans)
+	}
+}
+
+// A gap in what is appended later: the earlier files are read again too, not lost.
+func TestJoinedEntry_AGapAfterTheJoinLosesNothing(t *testing.T) {
+	s := &split{earlier: []*memFile{newMem(turns(0, 2)...)}, cur: newMem(turns(2, 3)...), id: "cur"}
+	e := NewEntry(sidA)
+	refresh(t, e, s.source())
+	s.cur.Append(turns(3, 4)...)
+	e.feedHook = func(int64, []byte) ([]ccnorm.Change, error) { return nil, ccnorm.ErrGap }
+	if _, err := e.Refresh(context.Background(), s.source()); !errors.Is(err, ccnorm.ErrGap) {
+		t.Fatal(err)
+	}
+	wantEmpty(t, e)
+	e.feedHook = nil
+	refresh(t, e, s.source())
+	wantModel(t, e, turns(0, 4)...)
 }
 
 // A search cut short is not "there are none": the current file is shown, and the search is tried again later.

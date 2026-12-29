@@ -191,7 +191,7 @@ func (e *Entry) Refresh(ctx context.Context, src Source) (RefreshResult, error) 
 	restart := e.restart(src, size)
 	joined := e.joined && !restart
 	var earlier []Segment
-	if !joined && src.Earlier != nil && (restart || !time.Now().Before(e.searchAt)) && (size >= stampBytes || firstStamp(src.File) != 0) {
+	if !joined && src.Earlier != nil && (restart || !time.Now().Before(e.searchAt)) && firstStamp(src.File) != 0 {
 		earlier, err = src.Earlier(ctx)
 		if err != nil && !errors.Is(err, ErrLookupBound) {
 			return res, err // the entry is as it was
@@ -201,7 +201,7 @@ func (e *Entry) Refresh(ctx context.Context, src Source) (RefreshResult, error) 
 			e.searchAt = time.Now().Add(searchRetry)
 		}
 	}
-	if restart || len(earlier) > 0 && e.norm.Next() > 0 {
+	if restart || len(earlier) > 0 && e.identity != "" { // an empty conversation may have been shown already
 		e.newEpoch()
 		res.Reset = true
 	}
@@ -217,7 +217,7 @@ func (e *Entry) Refresh(ctx context.Context, src Source) (RefreshResult, error) 
 		if !errors.Is(err, ccnorm.ErrGap) {
 			break
 		}
-		if attempt > 0 {
+		if attempt > 0 || len(earlier) == 0 && e.segBase > 0 { // the earlier files are not open here: the next Refresh reads all
 			break
 		}
 		e.newEpoch() // a gap: nothing can be trusted past it; read again from zero
@@ -226,7 +226,7 @@ func (e *Entry) Refresh(ctx context.Context, src Source) (RefreshResult, error) 
 		startRev = 0
 	}
 	if err != nil {
-		if len(earlier) > 0 { // nothing of a read that did not finish
+		if len(earlier) > 0 || errors.Is(err, ccnorm.ErrGap) { // nothing of a read that did not finish
 			e.newEpoch()
 			e.identity, e.joined = "", false
 		}

@@ -15,7 +15,7 @@ func (n *Normalizer) Segment(more bool) {
 }
 
 func (n *Normalizer) replayed(l *rawLine) bool {
-	if n.seen == nil {
+	if n.seen == nil || l.sidechain { // a sidechain row is not in the model: it must not stand for one that is
 		return false
 	}
 	switch l.typ {

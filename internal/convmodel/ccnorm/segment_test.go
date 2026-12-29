@@ -82,6 +82,13 @@ func TestSegment_CopiesDoNotEndTheWaitForASummary(t *testing.T) {
 	}
 }
 
+func TestSegment_ASidechainRowDoesNotTakeAnID(t *testing.T) {
+	n := feedSegments(t, [][]byte{userRow(uid(1), 1, "go"), assistantText(uid(2), 2, "aside", with("isSidechain", true))}, [][]byte{assistantText(uid(2), 3, "main")})
+	if got, want := modelJSON(t, n), modelJSON(t, norm(t, userRow(uid(1), 1, "go"), assistantText(uid(2), 3, "main"))); got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
+
 // Rows that are not messages are never copies, and the queue goes on over the files.
 func TestSegment_OtherRowsAndTheQueue(t *testing.T) {
 	op := func(o obj) []byte {
