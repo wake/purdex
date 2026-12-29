@@ -52,7 +52,7 @@ func hasStem(name, base string) bool {
 	return ok && len(n) >= 1 && len(n) <= 20 && strings.Trim(n, "0123456789") == ""
 }
 
-// firstStamp is the time (unix ms) of the first row that has a top-level timestamp, 0 when the start of the file has none.
+// firstStamp is the time (unix ns) of the first row that has a top-level timestamp, 0 when the start of the file has none.
 func firstStamp(f File) int64 {
 	br := bufio.NewReader(io.NewSectionReader(f, 0, stampBytes))
 	for {
@@ -61,7 +61,7 @@ func firstStamp(f File) int64 {
 		if bytes.Contains(line, []byte(`"timestamp"`)) && json.Unmarshal(line, &row) == nil {
 			var at time.Time
 			if json.Unmarshal(row["timestamp"], &at) == nil && !at.IsZero() {
-				return at.UnixMilli()
+				return at.UnixNano()
 			}
 		}
 		if err != nil {
@@ -98,6 +98,9 @@ func (r *Resolver) scanDirs(ctx context.Context, root string, visit func(ctx con
 	}
 	defer d.Close()
 	for {
+		if tctx.Err() != nil { // also when no entry of a batch is a directory
+			return visited, stopped()
+		}
 		entries, rerr := d.ReadDir(256)
 		for _, de := range entries {
 			if !de.IsDir() {
@@ -119,6 +122,9 @@ func (r *Resolver) scanDirs(ctx context.Context, root string, visit func(ctx con
 				}
 				return visited, err
 			}
+		}
+		if tctx.Err() != nil { // the last visit may have run past the bound
+			return visited, stopped()
 		}
 		if rerr != nil { // io.EOF, or an unreadable directory: nothing more to visit
 			return visited, nil
@@ -167,7 +173,7 @@ func (r *Resolver) openStems(ctx context.Context, root, base, rest string, take 
 	return err
 }
 
-// part is an open file with the time of its first row.
+// part is an open file with the time of its first row (0: none found).
 type part struct {
 	f        *os.File
 	path     string
@@ -175,16 +181,20 @@ type part struct {
 	at       int64
 }
 
+func newPart(f *os.File, path string) part {
+	id, _ := identityOf(f) // "" when it cannot be told: add refuses it
+	return part{f, path, id, firstStamp(osFile{f})}
+}
+
 // parts keeps open files in the order of their first rows, each file once and at most maxSegments of them.
 type parts []part
 
-func (ps *parts) add(f *os.File, path string) {
-	id, err := identityOf(f)
-	if err != nil || slices.ContainsFunc(*ps, func(p part) bool { return p.identity == id }) {
-		f.Close()
+func (ps *parts) add(n part) {
+	if n.identity == "" || slices.ContainsFunc(*ps, func(p part) bool { return p.identity == n.identity }) {
+		n.f.Close()
 		return
 	}
-	*ps = append(*ps, part{f, path, id, firstStamp(osFile{f})})
+	*ps = append(*ps, n)
 	slices.SortStableFunc(*ps, func(a, b part) int { return cmp.Or(cmp.Compare(a.at, b.at), strings.Compare(a.path, b.path)) })
 	if len(*ps) > maxSegments {
 		(*ps)[0].f.Close()
@@ -210,12 +220,12 @@ func (r *Resolver) Earlier(ctx context.Context, sessionID string, cur Source) ([
 	start := firstStamp(cur.File)
 	var ps parts
 	err = r.openStems(ctx, root, sessionID+".jsonl", "", func(f *os.File, path string) {
-		id, ierr := identityOf(f)
-		if at := firstStamp(osFile{f}); ierr != nil || id == cur.Identity || at == 0 || at >= start {
+		p := newPart(f, path)
+		if p.identity == cur.Identity || p.at == 0 || p.at >= start {
 			f.Close()
 			return
 		}
-		ps.add(f, path)
+		ps.add(p)
 	})
 	if err != nil {
 		ps.close()
@@ -232,16 +242,11 @@ func (r *Resolver) Earlier(ctx context.Context, sessionID string, cur Source) ([
 	return segs, nil
 }
 
-// OpenSubagent opens a subagent's own transcript, `<session_id>/subagents/agent-<agent_id>.jsonl`. An agent that went on
-// after its session moved has a part in each directory (#4329), a set-aside one under "<session_id>.superseded-<ms>":
-// they are read one after another, oldest first. agentID must already have passed ccnorm.ValidAgentID. Any failure to
-// find or safely open a file is ErrNotFound (never a path).
-func (r *Resolver) OpenSubagent(ctx context.Context, sessionID, agentID string) (io.ReadCloser, error) {
-	src, err := r.Resolve(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	src.Closer.Close() // only the path is wanted
+// OpenSubagent opens a subagent's own transcript, `<session_id>/subagents/agent-<agent_id>.jsonl`; transcript is the
+// path Resolve gave for the session. An agent that went on after its session moved has a part in each directory (#4329),
+// a set-aside one under "<session_id>.superseded-<ms>": they are read one after another, oldest first. agentID must
+// already have passed ccnorm.ValidAgentID. Any failure to find or safely open a file is ErrNotFound (never a path).
+func (r *Resolver) OpenSubagent(ctx context.Context, transcript, sessionID, agentID string) (io.ReadCloser, error) {
 	root, err := transcriptpath.Root(r.Home)
 	if err != nil {
 		return nil, ErrNotFound
@@ -249,11 +254,11 @@ func (r *Resolver) OpenSubagent(ctx context.Context, sessionID, agentID string) 
 	rest := filepath.Join(string(filepath.Separator), "subagents", "agent-"+agentID+".jsonl")
 	var ps parts
 	// the one beside the current transcript first: a search that stops at a bound must not lose it
-	beside := filepath.Join(filepath.Dir(src.Path), sessionID) + rest
+	beside := filepath.Join(filepath.Dir(transcript), sessionID) + rest
 	if f, oerr := transcriptpath.Open(root, beside); oerr == nil {
-		ps.add(f, beside)
+		ps.add(newPart(f, beside))
 	}
-	err = r.openStems(ctx, root, sessionID, rest, ps.add)
+	err = r.openStems(ctx, root, sessionID, rest, func(f *os.File, path string) { ps.add(newPart(f, path)) })
 	if ctx.Err() != nil {
 		ps.close()
 		return nil, ctx.Err()
@@ -274,11 +279,11 @@ type joined struct {
 }
 
 func newJoined(ps parts) *joined {
-	var rs []io.Reader
+	rs := make([]io.Reader, len(ps))
 	for i, p := range ps {
-		rs = append(rs, p.f)
+		rs[i] = p.f
 		if i < len(ps)-1 {
-			rs = append(rs, &newlineAfter{f: p.f})
+			rs[i] = &wholeLines{r: p.f, last: '\n'}
 		}
 	}
 	return &joined{io.MultiReader(rs...), ps}
@@ -289,24 +294,22 @@ func (j *joined) Close() error {
 	return nil
 }
 
-// newlineAfter yields one newline when the file, read to its end, does not finish with one: a row cut short must not
-// swallow the first row of the next part.
-type newlineAfter struct {
-	f    *os.File
-	done bool
+// wholeLines is r with a newline added when what was read does not end with one: a row cut short must not swallow the
+// first row of the next part.
+type wholeLines struct {
+	r    io.Reader
+	last byte // the last byte handed out
 }
 
-func (n *newlineAfter) Read(p []byte) (int, error) {
-	if n.done || len(p) == 0 {
-		return 0, io.EOF
+func (w *wholeLines) Read(p []byte) (int, error) {
+	n, err := w.r.Read(p)
+	if n > 0 {
+		w.last = p[n-1]
+		return n, nil // an error with data comes again with the next read
 	}
-	n.done = true
-	var last [1]byte
-	if at, err := n.f.Seek(0, io.SeekCurrent); err != nil || at == 0 {
-		return 0, io.EOF
-	} else if _, err := n.f.ReadAt(last[:], at-1); err != nil || last[0] == '\n' {
-		return 0, io.EOF
+	if err == io.EOF && w.last != '\n' && len(p) > 0 {
+		p[0], w.last = '\n', '\n'
+		return 1, nil
 	}
-	p[0] = '\n'
-	return 1, io.EOF
+	return 0, err
 }

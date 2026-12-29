@@ -58,7 +58,7 @@ func TestFirstStamp(t *testing.T) {
 		"none":                     {[][]byte{meta}, 0},
 		"an empty file":            {nil, 0},
 	} {
-		if got := firstStamp(newMem(c.lines...)); got != c.want {
+		if got := firstStamp(newMem(c.lines...)); got != c.want*1e6 {
 			t.Errorf("%s: %d, want %d", name, got, c.want)
 		}
 	}
@@ -159,6 +159,40 @@ func TestEarlier_WhatIsNotASegment(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantList(t, e.earlier(&Resolver{}, cur), "A")
+}
+
+// Two files that start within one millisecond are still in order.
+func TestEarlier_WithinOneMillisecond(t *testing.T) {
+	e := newResEnv(t)
+	at := func(id, frac string) []byte {
+		return []byte(`{"type":"user","uuid":"` + id + `","timestamp":"2026-12-29T00:00:00.` + frac + `Z"}`)
+	}
+	cur := e.putAs("-cur", base, at("D", "000900"))
+	e.putAs("-a", base+".superseded-1", at("B", "000200"))
+	e.putAs("-a", base+".superseded-2", at("A", "000100"))
+	wantList(t, e.earlier(&Resolver{}, cur), "A", "B")
+}
+
+// The bounds hold while the last directory is read and when the root holds no directory at all.
+func TestScanDirs_BoundsAtTheEnds(t *testing.T) {
+	e := newResEnv(t)
+	past := func(ctx context.Context, _ string) error { <-ctx.Done(); return nil }
+	if err := os.WriteFile(filepath.Join(e.root, "plain"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := &Resolver{Home: e.home, LookupTime: time.Nanosecond}
+	if _, err := r.scanDirs(context.Background(), e.root, past); !errors.Is(err, errLookupBound) {
+		t.Errorf("only plain files: err = %v", err)
+	}
+	e.put("-only", "x")
+	r.LookupTime = 50 * time.Millisecond
+	if n, err := r.scanDirs(context.Background(), e.root, past); n != 1 || !errors.Is(err, errLookupBound) {
+		t.Errorf("the last visit ran past the bound: visited %d, err = %v", n, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if _, err := (&Resolver{Home: e.home}).scanDirs(ctx, e.root, func(context.Context, string) error { cancel(); return nil }); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled in the last visit: err = %v", err)
+	}
 }
 
 // The newest 16 are kept, and nothing the search opened stays open.
@@ -299,9 +333,9 @@ func TestResolve_LookupCancelledAfterAFind(t *testing.T) {
 func TestOpenSubagent_JoinsTheParts(t *testing.T) {
 	const agent = "agent-a1.jsonl"
 	e := newResEnv(t)
-	e.put("-cur", "x")
+	cur := e.put("-cur", "x")
 	open := func() (string, error) {
-		f, err := (&Resolver{Home: e.home}).OpenSubagent(context.Background(), sidR, "a1")
+		f, err := (&Resolver{Home: e.home}).OpenSubagent(context.Background(), cur, sidR, "a1")
 		if err != nil {
 			return "", err
 		}
@@ -331,7 +365,7 @@ func TestOpenSubagent_JoinsTheParts(t *testing.T) {
 	if got, err := open(); err != nil || got != string(joinLines([][]byte{one, two, three})) {
 		t.Fatalf("three parts: %q, %v", got, err)
 	}
-	f, err := (&Resolver{Home: e.home}).OpenSubagent(context.Background(), sidR, "a1")
+	f, err := (&Resolver{Home: e.home}).OpenSubagent(context.Background(), cur, sidR, "a1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,13 +375,41 @@ func TestOpenSubagent_JoinsTheParts(t *testing.T) {
 	}
 }
 
+// The newline goes after what was handed out, whatever the file holds by then.
+func TestJoined_NewlineFollowsWhatWasRead(t *testing.T) {
+	e := newResEnv(t)
+	var ps parts
+	for i, text := range []string{"one", "two\n", "", "three"} {
+		f, err := os.Open(e.putAs("-a", fmt.Sprint(i), []byte(text)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f.Name(), []byte(text), 0o644); err != nil { // putAs ends every line
+			t.Fatal(err)
+		}
+		ps = append(ps, part{f: f})
+	}
+	j := newJoined(ps)
+	defer j.Close()
+	first := make([]byte, 3)
+	if _, err := io.ReadFull(j, first); err != nil || string(first) != "one" {
+		t.Fatal(string(first), err)
+	}
+	if err := os.Truncate(ps[0].f.Name(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if rest, err := io.ReadAll(j); err != nil || string(rest) != "\ntwo\nthree" {
+		t.Fatalf("rest %q, %v", rest, err)
+	}
+}
+
 // A search cut short still gives the part beside the current transcript: what it gave before parts were joined.
 func TestOpenSubagent_BoundKeepsTheCurrentPart(t *testing.T) {
 	e := newResEnv(t)
 	cur := e.put("-cur", "x")
 	e.putAs("-cur", sidR+"/subagents/agent-a1.jsonl", userRow("B", 2, "b"))
-	r := &Resolver{Home: e.home, Index: fakeIndex{path: cur, ok: true}, LookupTime: time.Nanosecond}
-	f, err := r.OpenSubagent(context.Background(), sidR, "a1")
+	r := &Resolver{Home: e.home, LookupTime: time.Nanosecond}
+	f, err := r.OpenSubagent(context.Background(), cur, sidR, "a1")
 	if err != nil {
 		t.Fatal(err)
 	}

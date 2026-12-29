@@ -711,7 +711,7 @@ func TestSubagent_AnswerIsCappedAndMarkedPartial(t *testing.T) {
 	}
 }
 
-func TestSubagent_BusyOnlyForAnOpenedFile(t *testing.T) {
+func TestSubagent_BusyOnlyForAKnownSession(t *testing.T) {
 	e := newEnv(t)
 	e.transcript(idleTurns(1))
 	e.subagentFile(childID, childFixture(t))
@@ -727,14 +727,26 @@ func TestSubagent_BusyOnlyForAnOpenedFile(t *testing.T) {
 	}
 }
 
-// The request ends while its file is being read: the parse stops, nothing is written, the slot is released.
-func TestSubagent_CancelledDuringTheReadStopsAndReleasesItsSlot(t *testing.T) {
+func TestCtxReader_StopsWithTheRequest(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	r := ctxReader{ctx: ctx, r: strings.NewReader("abcd")}
+	if n, err := r.Read(make([]byte, 2)); n != 2 || err != nil {
+		t.Fatal(n, err)
+	}
+	cancel()
+	if n, err := r.Read(make([]byte, 2)); n != 0 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("after the request ended: %d bytes, err %v", n, err)
+	}
+}
+
+// The request ends before its answer: nothing is written, the slot is released.
+func TestSubagent_CancelledWritesNothingAndReleasesItsSlot(t *testing.T) {
 	e := newEnv(t)
 	p := e.transcript(idleTurns(1))
 	e.subagentFile(childID, childFixture(t)+strings.Repeat("{}\n", 40_000))
 	ctx, cancel := context.WithCancel(context.Background())
 	e.owners.own = []convfeed.Owner{{TranscriptPath: p, Status: "idle"}}
-	e.owners.onCall = cancel // the pane lookup cancels the request: the file is found, then read on a dead context
+	e.owners.onCall = cancel // the pane lookup cancels the request
 	w := httptest.NewRecorder()
 	e.mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/conversations/claude/"+sid+"/subagents/"+childID, nil).WithContext(ctx))
 	if w.Body.Len() != 0 {
