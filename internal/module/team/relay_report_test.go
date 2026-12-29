@@ -574,16 +574,18 @@ func TestRelayReport_FollowUpsAreRetriedOnResendAndAtBoot(t *testing.T) {
 	}
 }
 
-// `resumed` has no rule of its own (phase 11 D8): a running relay takes it as the reason of a `cancelled`, like any other.
+// `resumed` has no rule of its own (phase 11 D8): a running relay takes it as the reason of a `cancelled` or `failed`, like any other.
 // Mutation gate: refuse the word again -> 400, the op still claimed (red).
-func TestRelayReport_CancelledResumedIsAnOrdinaryReason(t *testing.T) {
-	f := newFixture(t)
-	person := f.personOpened("sid-1")
-	code, op, ae := f.report(person.Op.ID, team.RelayReportRequest{State: team.RelayCancelled, Error: "resumed"})
-	if code != http.StatusOK || op.State != team.RelayCancelled || op.Reason != "resumed" {
-		t.Fatalf("cancelled{resumed}: %d %+v %+v, want 200 and cancelled", code, op, ae)
-	}
-	if got := f.op(person.Op.ID); got.State != team.RelayCancelled || got.Reason != "resumed" {
-		t.Fatalf("stored op = %+v, want cancelled{resumed}", got)
+func TestRelayReport_ResumedIsAnOrdinaryReason(t *testing.T) {
+	for _, st := range []team.RelayState{team.RelayCancelled, team.RelayFailed} {
+		f := newFixture(t)
+		id := f.personOpened("sid-1").Op.ID
+		code, op, ae := f.report(id, team.RelayReportRequest{State: st, Error: "resumed"})
+		if code != http.StatusOK || op.State != st || op.Reason != "resumed" {
+			t.Fatalf("%s{resumed}: %d %+v %+v, want 200 and %s", st, code, op, ae, st)
+		}
+		if got := f.op(id); got.State != st || got.Reason != "resumed" {
+			t.Fatalf("stored op = %+v, want %s{resumed}", got, st)
+		}
 	}
 }
