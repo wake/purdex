@@ -8,7 +8,7 @@ import { useI18nStore } from '../../stores/useI18nStore'
 import { useLayoutStore } from '../../stores/useLayoutStore'
 import { closePanel, usePanel } from '../../lib/conversations/panel-memory'
 import {
-  openSidebarTab, readSidebar, rebindSidebar, restoreSidebarTab, setSidebarScroll, toggleSidebarTab, collapseSidebar, useSidebar, type SidebarTab,
+  openSidebarTab, readSidebar, rebindSidebar, restoreSidebarTab, setSidebarList, setSidebarScroll, toggleSidebarTab, collapseSidebar, useSidebar, type SidebarTab,
 } from '../../lib/conversations/sidebar-memory'
 import { findKey, requestFind, useFindState } from '../../lib/conversations/find-memory'
 import { SIDEBAR_CONTENT, useSidebarTabIds } from '../../lib/conversations/sidebar-tabs'
@@ -53,7 +53,7 @@ export function SessionSidebar({ paneKey, binding, hostId, sessionId, children, 
   // The search tab goes with the ⌘F bar (spec §4.4): the bar opening opens it (not in a pane too narrow for both, nor hidden), the bar
   // closing goes back to what was open before. Only a change counts, not a bar found open on mount.
   const findMemory = findKey(paneKey, sessionId)
-  const findOpen = useFindState(findMemory).open
+  const { open: findOpen, query } = useFindState(findMemory)
   const wasFind = useRef({ key: findMemory, open: findOpen })
   useLayoutEffect(() => {
     const was = wasFind.current
@@ -64,6 +64,15 @@ export function SessionSidebar({ paneKey, binding, hostId, sessionId, children, 
     // Already on search: opened by its icon, which remembered what was there before.
     else if (cur !== 'search' && !hidden && !narrow && tabs.includes('search')) openSidebarTab(paneKey, binding, 'search', { remember: true })
   }, [findMemory, findOpen, paneKey, binding, hidden, narrow, tabs])
+
+  // The search list is of the bar's word. A drawn search tab drops it itself (dropping it here would make it ask with the old word);
+  // otherwise nobody else does, and the same word typed again would show the old list.
+  const wasQuery = useRef({ key: findMemory, query })
+  useLayoutEffect(() => {
+    const was = wasQuery.current
+    wasQuery.current = { key: findMemory, query }
+    if (was.key === findMemory && was.query !== query && !(open && tab === 'search')) setSidebarList(paneKey, binding, 'search', undefined)
+  }, [findMemory, query, open, tab, paneKey, binding])
 
   const click = (id: SidebarTab) => {
     const cur = readSidebar(paneKey, binding).tab

@@ -3,10 +3,10 @@ import { render, screen, cleanup, fireEvent, act } from '@testing-library/react'
 import { SessionSidebar } from './SessionSidebar'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { useLayoutStore } from '../../stores/useLayoutStore'
-import { clearAllFinds, closeFind, findKey, readFind, requestFind } from '../../lib/conversations/find-memory'
+import { clearAllFinds, closeFind, findKey, patchFind, readFind, requestFind } from '../../lib/conversations/find-memory'
 import { useNexHostStore } from '../../stores/useNexHostStore'
 import { clearAllPanels, closePanel, openPanel, readPanel } from '../../lib/conversations/panel-memory'
-import { forgetSidebar, readSidebar, openSidebarTab, setSidebarScroll } from '../../lib/conversations/sidebar-memory'
+import { forgetSidebar, readSidebar, openSidebarTab, setSidebarList, setSidebarScroll } from '../../lib/conversations/sidebar-memory'
 import type { SidebarTab } from '../../lib/conversations/sidebar-memory'
 import type { SidebarContentProps } from '../../lib/conversations/sidebar-tabs'
 
@@ -228,6 +228,44 @@ describe('SessionSidebar and the ⌘F bar', () => {
     fireEvent.click(icon(PROMPTS))
     closeBar()
     expect(tab()).toBe('prompts')
+  })
+
+  // The search tab's list goes with its word, also while the tab is not drawn.
+  const LIST = { key: 'a' }
+  const searched = () => readSidebar(P, B1).lists.search
+  const withList = (open: SidebarTab) => {
+    requestFind(F)
+    patchFind(F, { query: 'a' })
+    openSidebarTab(P, B1, open)
+    setSidebarList(P, B1, 'search', LIST)
+    render(mount())
+  }
+
+  it.each([
+    ['the bar closes', () => closeFind(F)],
+    ['the word changes', () => patchFind(F, { query: 'b' })],
+  ])('while the search tab is not drawn, its list is dropped when %s', (_n, change) => {
+    withList('prompts')
+    act(change)
+    expect(searched()).toBeUndefined()
+  })
+
+  it('the same word through another tab and back keeps the list', () => {
+    withList('search')
+    act(() => openSidebarTab(P, B1, 'prompts'))
+    act(() => openSidebarTab(P, B1, 'search'))
+    expect(searched()).toBe(LIST)
+  })
+
+  it('while the search tab is drawn a new word is its own business', () => {
+    withList('search')
+    act(() => patchFind(F, { query: 'b' }))
+    expect(searched()).toBe(LIST)
+  })
+
+  it('a bar found open on mount keeps the list', () => {
+    withList('prompts')
+    expect(searched()).toBe(LIST)
   })
 
   it('a bar that was already open when the sidebar mounts opens nothing', () => {
