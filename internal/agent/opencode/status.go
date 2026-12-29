@@ -6,6 +6,10 @@ import (
 	"github.com/wake/purdex/internal/agent"
 )
 
+// errorNameAborted is session.error's name when the person interrupted the turn
+// (OpenCode v1.18.29, packages/core/src/v1/session.ts).
+const errorNameAborted = "MessageAbortedError"
+
 func deriveOpenCodeStatus(eventName string, rawEvent json.RawMessage) agent.DeriveResult {
 	var raw map[string]any
 	_ = json.Unmarshal(rawEvent, &raw)
@@ -31,7 +35,12 @@ func deriveOpenCodeStatus(eventName string, rawEvent json.RawMessage) agent.Deri
 		// in practice — derive contract is pinned for the day the
 		// plugin adds it (no daemon-side change required when that
 		// happens).
-		return agent.DeriveResult{Valid: true, Status: agent.StatusError, Detail: detailSubset(raw, "error", "error_details", "agent_id")}
+		detail := detailSubset(raw, "error", "error_details", "agent_id")
+		if raw["error"] == errorNameAborted {
+			detail["notification_silent"] = true // the person stopped it: not a failure, nothing to notify
+			return agent.DeriveResult{Valid: true, Status: agent.StatusIdle, Detail: detail}
+		}
+		return agent.DeriveResult{Valid: true, Status: agent.StatusError, Detail: detail}
 	case "PdxSessionEnd":
 		return agent.DeriveResult{Valid: true, Status: agent.StatusClear}
 	default:

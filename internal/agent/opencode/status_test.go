@@ -90,6 +90,20 @@ func TestOpenCodeDeriveStatus_PdxStopFailure(t *testing.T) {
 	}
 }
 
+func TestOpenCodeDeriveStatus_PdxStopFailure_UserAbortIsSilentIdle(t *testing.T) {
+	r := deriveViaProvider("PdxStopFailure", map[string]any{"error": "MessageAbortedError"})
+	if !r.Valid || r.Status != agent.StatusIdle || r.Detail["notification_silent"] != true || r.Detail["error"] != "MessageAbortedError" {
+		t.Fatalf("expected a silent idle that keeps the error name, got %+v", r)
+	}
+}
+
+func TestOpenCodeDeriveStatus_PdxStopFailure_OtherErrorsStillNotify(t *testing.T) {
+	r := deriveViaProvider("PdxStopFailure", map[string]any{"error": "ProviderAuthError"})
+	if r.Status != agent.StatusError || r.Detail["notification_silent"] != nil {
+		t.Fatalf("expected an error that notifies, got %+v", r)
+	}
+}
+
 // TestOpenCodeDeriveStatus_PdxStopFailure_AgentIdInDetail mirrors spec §3.1
 // for opencode: even though opencode plugin_template currently does not
 // emit agent_id in its session.error payload, the derive contract is pinned
