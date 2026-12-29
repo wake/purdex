@@ -386,6 +386,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       }
     },
 
+    // shortcut: a re-read a jump started cannot be cancelled (the stream is already closed): the newest window still replaces this one and older pages are dropped; upgrade when connect can be abandoned without losing the stream
     cancelJump: (hostId, sessionId) => {
       const rt = runtimes.get(conversationKey(hostId, sessionId))
       if (!rt) return
