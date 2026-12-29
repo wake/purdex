@@ -20,7 +20,7 @@
   - 照送：遲到的 Stop 仍結束了它那一回合，丟掉會遺失回覆文字；OpenCode 的 abort 可能比 Stop 晚到，結論由 `noteHookTurn` 依自帶的序號記錄。
   - 不收：記憶體狀態、背景工作符號、hook edge、probe 寬限、activity watch 都不動，事件的狀態、detail、事件名不廣播、不進通知，只記一行 log（frame、pane、事件名、序號）。
   - 結論若改變了燈號，補送一次目前的現況（`emitCodeState`，session 代碼照一般 hook 用 tmux session id 解析；與名稱指向不同 session 時不送）；燈號與線上最後一次相同就不送。
-- subagent 等待紀錄（`subWaits`）的刪除也算現況：紀錄記下登記它的 hook 的序號，遲到的 hook 不刪比它晚到的那筆（`dropWait`）。少了這條，紀錄被刪、狀態又被擋下，核准之後等待燈號就沒有人解除。登記、解除與先後順序都與修正前相同。
+- subagent 等待紀錄（`subWaits`）記下登記它的 hook 的序號；`dropWait` 的刪除比對序號，遲到的 hook 不刪比它晚到的那筆。主對話自己進入等待時，`noteWaiting` 的刪除不比對（#4381 第 6 項）。`dropWait` 少了這個比對，紀錄被刪、狀態又被擋下，核准之後等待燈號就沒有人解除。登記、解除與先後順序都與修正前相同。
 - `last_seen_at` 仍直接寫入、不取 `MAX`：其他寫入者靠它改變來發現衝突，不動它會讓它們用舊狀態蓋回來。
 
 ## 會更新 `last_seen_at` 的路徑
@@ -51,7 +51,7 @@ sweep 不改 status。`UpdateHookPathAndResetSubagents` 只剩測試在呼叫。
 
 - hook 送達 daemon 時順序就已顛倒：序號看不出來。序號在請求內容解碼後才取，解碼前的顛倒也算在內。
 - SessionStart、Esc 中斷自己遲到時仍以 `last_seen_at` 判斷；兩個 hook 同時搶著新建同一個 frame；SessionEnd 遲到時仍會刪掉 frame；寫入成功後、廣播前被超車時，記憶體狀態短暫是舊值（廣播時會重新同步）。都是既有行為，另開 issue 追蹤。
-- 等待紀錄的其他順序問題：紀錄在記憶體、狀態在 frame，分兩次寫，靠補條件補不齊。根治要把等待的擁有者與 prior 跟狀態同一次寫入，另開一張。已知的五項記在 #4381，含補送的瞬間 session 改名、舊名被接手。
+- 等待紀錄的其他順序問題：紀錄在記憶體、狀態在 frame，分兩次寫，靠補條件補不齊。根治要把等待的擁有者與 prior 跟狀態同一次寫入，另開一張。已知的六項記在 #4381，含補送的瞬間 session 改名、舊名被接手。
 - tmux 以外的 session 沒有 frame，也就沒有這道檢查；只有等待紀錄的刪除同樣依序號。
 
 ## 退版
