@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   BACKOFF_MAX_MS, BACKOFF_START_MS, CLOSE_AFTER_MS, NOT_FOUND_RETRY_MS, READ_TIMEOUT_MS, conversationKey, resetConversationStore, selectConversation,
-  useConversationStore,
+  useConversationStore, firstPagePending, type ConversationEntry,
 } from './useConversationStore'
 import { ConversationApiError } from '../lib/conversations/api'
 import type { ConversationItem, Frame, Increment, Snapshot, Turn } from '../lib/conversations/types'
@@ -731,5 +731,19 @@ describe('subagents on demand', () => {
     api.subagent.mockResolvedValueOnce({ items: [], partial: true })
     await useConversationStore.getState().loadSubagent(H, S, 'ag2')
     expect(entry()?.subagents.ag2).toMatchObject({ state: 'ready', answer: { partial: true } })
+  })
+})
+
+describe('firstPagePending', () => {
+  const of = (status: ConversationEntry['status'], cursor = '', turns: Turn[] = []) =>
+    firstPagePending({ doc: { turns, cursor }, status } as unknown as ConversationEntry)
+
+  it('is true only while no first page has been read', () => {
+    expect(of('loading')).toBe(true)
+    expect(of('loading', 'c1')).toBe(false)
+    expect(of('reconnecting')).toBe(true)
+    expect(of('reconnecting', 'c1')).toBe(false)
+    expect(of('live')).toBe(false)
+    expect(of('reconnecting', '', [turn(0, [])])).toBe(false)
   })
 })

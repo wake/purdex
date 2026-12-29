@@ -73,6 +73,21 @@ describe('DeckView', () => {
     expect(screen.getByTestId('deck-empty')).toHaveTextContent('Loading')
   })
 
+  it('an empty conversation already read over HTTP says so before the first socket frame', () => {
+    const read = entry([], { status: 'loading' }, { cursor: 'c1' })
+    expect(read).toMatchObject({ status: 'loading', doc: { cursor: 'c1', turns: [] } })
+    render(<DeckView {...props} entry={read} />)
+    expect(screen.getByTestId('deck-empty')).toHaveTextContent('Nothing here yet')
+  })
+
+  it('reconnecting with the first page never read says loading; a read, empty conversation still says so', () => {
+    render(<DeckView {...props} entry={entry([], { status: 'reconnecting' })} />)
+    expect(screen.getByTestId('deck-empty')).toHaveTextContent('Loading')
+    cleanup()
+    render(<DeckView {...props} entry={entry([], { status: 'reconnecting' }, { cursor: 'c1' })} />)
+    expect(screen.getByTestId('deck-empty')).toHaveTextContent('Nothing here yet')
+  })
+
   it('reads the next older page when the reader reaches the top, once while one is in flight', () => {
     const e = entry([turn(5, [userItem('a', 0)])], {}, { hasMoreBefore: true })
     const { rerender } = render(<DeckView {...props} entry={e} />)
