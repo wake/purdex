@@ -1,10 +1,6 @@
 package store
 
-import (
-	"errors"
-
-	agentpkg "github.com/wake/purdex/internal/agent"
-)
+import "errors"
 
 // ErrHookOutOfOrder reports that a hook's status was refused because the row
 // already carries the status of a hook that arrived later. It is not a failure.
@@ -61,13 +57,4 @@ func (s *FramesStore) UpdateHookPath(frame Frame) error {
 		return err // sql.ErrNoRows when the frame is gone
 	}
 	return ErrHookOutOfOrder
-}
-
-// WaitingSeq is the status_seq of the frame when it is waiting: which hook that
-// waiting is from. sql.ErrNoRows when there is no such frame or it is not waiting.
-func (s *FramesStore) WaitingSeq(paneID string, pid int, processStartTime string) (seq int64, err error) {
-	err = s.db.QueryRow(`SELECT status_seq FROM agent_frames
-		WHERE pane_id = ? AND pid = ? AND process_start_time = ? AND status = ?`,
-		paneID, pid, processStartTime, string(agentpkg.StatusWaiting)).Scan(&seq)
-	return seq, err
 }

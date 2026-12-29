@@ -232,42 +232,6 @@ func TestLateHook_RefusedAbortStillConcludesTheTurn(t *testing.T) {
 	expectNoBroadcast(t, sub, 100*time.Millisecond)
 }
 
-// A main-conversation hook that arrived before a subagent's permission ask must
-// not drop the record that lets that subagent clear its own waiting.
-func TestLateHook_DoesNotDropANewerSubagentWait(t *testing.T) {
-	m := newLateHookModule(t)
-	ask := EventRequest{TmuxPaneID: "%5", RawEvent: json.RawMessage(`{"agent_id":"a1"}`), identitySeq: 2}
-	m.noteWaiting(ask, agentpkg.StatusRunning)
-	m.dropWait(EventRequest{TmuxPaneID: "%5", identitySeq: 1})
-	m.noteWaiting(EventRequest{TmuxPaneID: "%5", RawEvent: json.RawMessage(`{}`), identitySeq: 1}, agentpkg.StatusIdle)
-	older := ask
-	older.identitySeq = 1
-	if _, ok := m.takeSubagentWait(older, true); ok {
-		t.Fatal("an older hook of the same agent took the newer wait")
-	}
-	if _, ok := m.takeSubagentWait(ask, false); !ok {
-		t.Fatal("an older hook dropped the newer wait")
-	}
-	m.dropWait(EventRequest{TmuxPaneID: "%5", identitySeq: 3})
-	if _, ok := m.takeSubagentWait(ask, false); ok {
-		t.Fatal("a newer hook must drop the wait")
-	}
-}
-
-// A subagent's permission ask that is not written yet gives it no say: its tool
-// call must not clear the waiting the main conversation caused.
-func TestLateHook_AskNotWrittenGivesNoSayOverTheWait(t *testing.T) {
-	m := idleMainWithSubagent(t)
-	sendBody(t, m, permissionBy(""))
-	entered, release := holdFirstProcessRead(t)
-	overtake(entered, release, func() { sendBody(t, m, permissionBy("agent-X")) }, func() {
-		sendBody(t, m, subagentTool("agent-X"))
-		if got := findCCFrameRow(t, m).Status; got != agentpkg.StatusWaiting {
-			t.Errorf("status = %q, want the main waiting kept", got)
-		}
-	})
-}
-
 // A Stop of the old conversation, slow in verification, must not put its
 // background work on the one a /clear started.
 func TestLateHook_RefusedStopLeavesNoBackground(t *testing.T) {
@@ -340,22 +304,6 @@ func TestLateHook_EveryHookStatusWriterIsNumbered(t *testing.T) {
 				t.Fatalf("frames = %+v (%v), want one, idle", frames, err)
 			}
 		})
-	}
-}
-
-// Between a waiting's frame write and its record, the record there is an older
-// waiting's: it must not clear the new one.
-func TestLateHook_OlderWaitRecordDoesNotClearANewerWaiting(t *testing.T) {
-	m := idleMainWithSubagent(t)
-	sendBody(t, m, permissionBy("agent-X"))
-	f := findCCFrameRow(t, m)
-	f.Status, f.StatusSeq = agentpkg.StatusWaiting, m.frames.NextIdentitySeq() // the main ask, written and not noted yet
-	if err := m.frames.UpdateHookPath(f); err != nil {
-		t.Fatal(err)
-	}
-	sendBody(t, m, subagentTool("agent-X"))
-	if got := findCCFrameRow(t, m).Status; got != agentpkg.StatusWaiting {
-		t.Fatalf("status = %q, want the newer waiting kept", got)
 	}
 }
 

@@ -13,7 +13,6 @@ import (
 type subagentWait struct {
 	agentID string
 	prior   agentpkg.Status
-	seq     int64 // identitySeq of the waiting event: a hook that arrived before it does not touch the record (#4359)
 }
 
 type subagentWaits struct {
@@ -37,18 +36,6 @@ func waitKey(req EventRequest) string {
 	return "sid:" + req.SessionID
 }
 
-// settleWait is noteWaiting or dropWait for a main light that a cc event just
-// set to status. Call it only after the frame took the status: a record of an
-// event still in flight, or refused, would let its subagent clear a waiting
-// somebody else caused.
-func (m *Module) settleWait(req EventRequest, status, prior agentpkg.Status) {
-	if status == agentpkg.StatusWaiting {
-		m.noteWaiting(req, prior)
-	} else {
-		m.dropWait(req) // anything else the main light does ends a recorded wait
-	}
-}
-
 // noteWaiting records who caused a cc waiting event: the subagent named by
 // agent_id, or nobody (a main-conversation waiting drops any record). prior is
 // the light before this waiting; a waiting on top of a recorded waiting keeps
@@ -58,9 +45,6 @@ func (m *Module) noteWaiting(req EventRequest, prior agentpkg.Status) {
 	key := waitKey(req)
 	m.subWaits.mu.Lock()
 	defer m.subWaits.mu.Unlock()
-	if m.subWaits.by[key].seq > req.identitySeq {
-		return
-	}
 	if id == "" {
 		delete(m.subWaits.by, key)
 		return
@@ -74,35 +58,13 @@ func (m *Module) noteWaiting(req EventRequest, prior agentpkg.Status) {
 	if prior == "" || prior == agentpkg.StatusWaiting {
 		prior = agentpkg.StatusRunning
 	}
-	m.subWaits.by[key] = subagentWait{agentID: id, prior: prior, seq: req.identitySeq}
+	m.subWaits.by[key] = subagentWait{agentID: id, prior: prior}
 }
 
 func (m *Module) dropWait(req EventRequest) {
 	m.subWaits.mu.Lock()
-	if key := waitKey(req); m.subWaits.by[key].seq <= req.identitySeq {
-		delete(m.subWaits.by, key)
-	}
+	delete(m.subWaits.by, waitKey(req))
 	m.subWaits.mu.Unlock()
-}
-
-// takeFrameWait is takeSubagentWait for a tmux event: the record speaks only for
-// the waiting it was noted for, the one the sender's frame holds now. A record
-// left behind, or one a newer waiting has not replaced yet, clears nothing.
-func (m *Module) takeFrameWait(req EventRequest) (agentpkg.Status, bool) {
-	if m.frames == nil {
-		return "", false
-	}
-	seq, err := m.frames.WaitingSeq(req.TmuxPaneID, req.SenderPID, req.SenderStartTime)
-	if err != nil {
-		return "", false
-	}
-	m.subWaits.mu.Lock()
-	current := m.subWaits.by[waitKey(req)].seq == seq
-	m.subWaits.mu.Unlock()
-	if !current {
-		return "", false
-	}
-	return m.takeSubagentWait(req, false)
 }
 
 // takeSubagentWait reports the status a subagent's PostToolUse restores: only
@@ -115,7 +77,7 @@ func (m *Module) takeSubagentWait(req EventRequest, consume bool) (agentpkg.Stat
 	m.subWaits.mu.Lock()
 	defer m.subWaits.mu.Unlock()
 	w, ok := m.subWaits.by[key]
-	if !ok || id == "" || w.agentID != id || w.seq > req.identitySeq {
+	if !ok || id == "" || w.agentID != id {
 		return "", false
 	}
 	if consume {

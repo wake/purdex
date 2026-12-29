@@ -434,21 +434,26 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 	// move the main conversation's light or turn boundary (#2873). It goes
 	// through the status-less detail-only branch below.
 	subagentToolUse := isSubagentToolUse(req, result)
-	tracksWait, priorStatus := false, agentpkg.Status("")
 	if subagentToolUse {
 		result.Status = ""
 		// The one exception: the agent that caused the pane's current waiting
 		// (its own permission prompt, now granted) clears it, back to the
 		// status the light had before. Any other subagent stays ignored.
-		if prior, ok := m.takeFrameWait(req); ok {
-			// Not consumed: the record must survive a failed or lost
-			// frame write so the hook's retry can still clear the light.
-			// The frame no longer being waiting is what stops a repeat.
-			result.Status = prior
-			subagentToolUse = false
+		if m.framePriorStatus(req) == agentpkg.StatusWaiting {
+			if prior, ok := m.takeSubagentWait(req, false); ok {
+				// Not consumed: the record must survive a failed or lost
+				// frame write so the hook's retry can still clear the light.
+				// The frame no longer being waiting is what stops a repeat.
+				result.Status = prior
+				subagentToolUse = false
+			}
 		}
 	} else if req.AgentType == "cc" && result.Valid && result.Status != "" {
-		tracksWait, priorStatus = true, m.framePriorStatus(req) // settled once the frame took this status
+		if result.Status == agentpkg.StatusWaiting {
+			m.noteWaiting(req, m.framePriorStatus(req))
+		} else {
+			m.dropWait(req) // anything else the main light does ends a recorded wait
+		}
 	}
 
 	// Error guard: when the SENDER'S frame is in error, only whitelisted events
@@ -541,7 +546,6 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 				json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 				return
 			}
-			m.dropWait(req)
 		}
 		projection, perr := m.projectionForSession(req.TmuxSession)
 		if perr != nil {
@@ -619,9 +623,6 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 	// this event emits is built (a Stop sets it, a SessionStart clears it).
 	m.noteHookTurn(req, lifecycle, result, recv)
 	if !frameMeta.StaleHook { // the rest is the light as it is now: a refused hook has no say in it (#4359)
-		if tracksWait {
-			m.settleWait(req, result.Status, priorStatus)
-		}
 		m.noteHookBackground(req, lifecycle, broadcastTs)
 		m.noteHookEdge(req, lifecycle, result, frameMeta, recv)
 	}
