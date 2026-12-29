@@ -574,16 +574,35 @@ func TestRelayReport_FollowUpsAreRetriedOnResendAndAtBoot(t *testing.T) {
 	}
 }
 
-// `resumed` has no rule of its own (phase 11 D8): a running relay takes it as the reason of a `cancelled`, like any other.
+// `resumed` has no rule of its own (phase 11 D8): a running relay takes it as the reason of a `cancelled` or `failed`, like any other.
 // Mutation gate: refuse the word again -> 400, the op still claimed (red).
-func TestRelayReport_CancelledResumedIsAnOrdinaryReason(t *testing.T) {
-	f := newFixture(t)
-	person := f.personOpened("sid-1")
-	code, op, ae := f.report(person.Op.ID, team.RelayReportRequest{State: team.RelayCancelled, Error: "resumed"})
-	if code != http.StatusOK || op.State != team.RelayCancelled || op.Reason != "resumed" {
-		t.Fatalf("cancelled{resumed}: %d %+v %+v, want 200 and cancelled", code, op, ae)
+func TestRelayReport_ResumedIsAnOrdinaryReason(t *testing.T) {
+	for _, st := range []team.RelayState{team.RelayCancelled, team.RelayFailed} {
+		f := newFixture(t)
+		id := f.personOpened("sid-1").Op.ID
+		code, op, ae := f.report(id, team.RelayReportRequest{State: st, Error: "resumed"})
+		if code != http.StatusOK || op.State != st || op.Reason != "resumed" {
+			t.Fatalf("%s{resumed}: %d %+v %+v, want 200 and %s", st, code, op, ae, st)
+		}
+		if got := f.op(id); got.State != st || got.Reason != "resumed" {
+			t.Fatalf("stored op = %+v, want %s{resumed}", got, st)
+		}
 	}
-	if got := f.op(person.Op.ID); got.State != team.RelayCancelled || got.Reason != "resumed" {
-		t.Fatalf("stored op = %+v, want cancelled{resumed}", got)
+}
+
+// awaiting_approval does not lead to failed: the 409 leaves the card open and the op waiting.
+// Mutation gate: let the failed through to the terminal branch -> the card is cancelled (red).
+func TestRelayReport_FailedOnAnAwaitingOpTouchesNothing(t *testing.T) {
+	f := newFixture(t)
+	out := f.seedSelfCard(beginReq("sid-1"))
+	code, _, ae := f.report(out.Op.ID, team.RelayReportRequest{State: team.RelayFailed, Error: "resumed"})
+	if code != http.StatusConflict || ae.Error != team.ErrBadTransition {
+		t.Fatalf("failed on an awaiting op: %d %+v, want 409 %s", code, ae, team.ErrBadTransition)
+	}
+	if row, _, err := f.m.store.Get(out.RequestID); err != nil || row.State != team.StateOpen {
+		t.Fatalf("row = %s %v, want open", row.State, err)
+	}
+	if got := f.op(out.Op.ID); got.State != team.RelayAwaitingApproval {
+		t.Fatalf("op = %+v, want awaiting_approval", got)
 	}
 }

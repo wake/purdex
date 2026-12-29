@@ -71,8 +71,9 @@ func (m *Module) handleRelayReport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if cur, ok, err := m.store.GetRelayOp(id); err == nil && ok && cur.Kind == team.RelayKindMember && cur.State == team.RelayAwaitingApproval {
+	if cur, ok, err := m.store.GetRelayOp(id); err == nil && ok && cur.State == team.RelayAwaitingApproval && (cur.Kind == team.RelayKindMember || req.State == team.RelayFailed) {
 		// A member op awaiting approval is a restored old backup's: only its card's close or the boot moves it (to cancelled).
+		// failed never follows awaiting_approval: refuse it here, before the terminal branch below closes the card.
 		m.writeJSON(w, http.StatusConflict, team.APIError{Error: team.ErrBadTransition, Detail: "the op awaits approval; only its approval row moves it", Op: &cur})
 		return
 	}
