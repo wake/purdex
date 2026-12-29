@@ -58,6 +58,11 @@ type Normalizer struct {
 
 	resulted map[string]struct{} // ids of the steps that have had their result
 
+	// Set by Segment (segment.go): which segment first had each uuid, nil for a transcript that is one file.
+	seen     map[[16]byte]int
+	seg      int
+	keepSeen bool
+
 	compactID    string // the compacted item still waiting for its summary row (U3-0)
 	compactGap   int    // rows passed over in that wait
 	compactCarry string // the item of a wait that the current row ends
@@ -222,6 +227,10 @@ func (n *Normalizer) row(off int64, line []byte) {
 		return
 	}
 	n.touched = -1
+	if n.replayed(&l) {
+		n.skip("replayed_uuid")
+		return
+	}
 	// A compaction's summary follows its boundary, with only metadata and context attachments between (#4338): the first
 	// conversation row, accepted or skipped, ends the wait, and so do too many rows.
 	if n.compactID != "" {

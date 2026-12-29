@@ -21,6 +21,10 @@ import (
 // remembered to notice a same-inode truncate-and-rewrite.
 const fingerprintBytes = 64
 
+// searchRetry is how long after a search for earlier files that stopped at its bound the next one may start. A search
+// costs up to a second under the entry's lock, and a follower refreshes about that often.
+const searchRetry = 30 * time.Second
+
 // Source is the resolver's current answer for a conversation: the open file,
 // an identity that changes when the path now resolves to another file
 // (device:inode), and whether a confirmed live pane runs the session.
@@ -40,6 +44,11 @@ type Source struct {
 	// one it already holds, so a follower that waited for the gate cannot move the header backwards; zero = untimed,
 	// always applied.
 	StatusAt time.Time
+	// Earlier finds the files that hold the conversation before File, oldest first; the caller closes them. The Resolver
+	// sets it; nil: there are none.
+	Earlier func(ctx context.Context) ([]Segment, error)
+	// Lifetime, when set, is what ends a read of several files once it began (the daemon stops); the request does not.
+	Lifetime context.Context
 	// FrameID is the confirmed owning frame of a live source (the Resolver sets it; the Entry ignores it).
 	FrameID string
 }
@@ -82,8 +91,14 @@ type Entry struct {
 	backend  string
 	statusAt time.Time // the reading status / backend came from
 
-	fp    []byte // the bytes before the last fed offset
-	fpEnd int64  // the offset fp ends at
+	// Offsets are the normalizer's: they run on over the earlier files (Source.Earlier) and then the current one, whose
+	// first byte is at segBase (0 when it is the only file).
+	segBase int64
+	joined  bool // the search for earlier files has been done for this epoch
+	// searchAt is when to search again after a search that stopped at its bound.
+	searchAt time.Time
+	fp       []byte // the bytes before the last fed offset
+	fpEnd    int64  // the offset fp ends at
 
 	snap    convmodel.Conversation
 	snapRev uint64
@@ -131,7 +146,7 @@ func (e *Entry) newEpoch() {
 	e.changed = map[string]uint64{}
 	e.title, e.usage, e.queued, e.bg = "", nil, nil, Background{}
 	e.status, e.backend, e.statusAt = "", "", time.Time{}
-	e.fp, e.fpEnd = nil, 0
+	e.segBase, e.fp, e.fpEnd = 0, nil, 0
 	e.snapOK = false
 }
 
@@ -159,6 +174,11 @@ func (e *Entry) bump(changes []ccnorm.Change) {
 // identity differs from the entry's, the file shrank below the last fed
 // offset, the bytes before that offset are no longer what was read (a
 // same-inode rewrite), or the normalizer reported a gap.
+//
+// A conversation that Claude Code split over several files is read whole, the earlier files first, and then follows the
+// current one. That read does not end with ctx: the entry holds either everything or nothing, so nobody sees half a
+// history. Until the current file has its first timestamp the earlier ones cannot be told, and it is read alone. So it is
+// when the search stops at its bound: it is tried again after searchRetry, and what it then finds starts a new epoch.
 func (e *Entry) Refresh(ctx context.Context, src Source) (RefreshResult, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -168,20 +188,37 @@ func (e *Entry) Refresh(ctx context.Context, src Source) (RefreshResult, error) 
 	if err != nil {
 		return res, err
 	}
-	if e.restart(src, size) {
+	restart := e.restart(src, size)
+	joined := e.joined && !restart
+	var earlier []Segment
+	if !joined && src.Earlier != nil && (restart || !time.Now().Before(e.searchAt)) && (size >= stampBytes || firstStamp(src.File) != 0) {
+		earlier, err = src.Earlier(ctx)
+		if err != nil && !errors.Is(err, ErrLookupBound) {
+			return res, err // the entry is as it was
+		}
+		defer closeSegments(earlier)
+		if joined = err == nil; !joined {
+			e.searchAt = time.Now().Add(searchRetry)
+		}
+	}
+	if restart || len(earlier) > 0 && e.norm.Next() > 0 {
 		e.newEpoch()
 		res.Reset = true
 	}
-	e.identity = src.Identity
+	e.identity, e.joined = src.Identity, joined
 
 	startRev := e.rev
 	for attempt := 0; ; attempt++ {
-		err = e.feedFrom(ctx, src.File, size)
+		if len(earlier) > 0 {
+			err = e.readAll(ctx, src, earlier, size)
+		} else {
+			err = e.feedFrom(ctx, src.File, size)
+		}
 		if !errors.Is(err, ccnorm.ErrGap) {
 			break
 		}
 		if attempt > 0 {
-			return res, err
+			break
 		}
 		e.newEpoch() // a gap: nothing can be trusted past it; read again from zero
 		res.Reset = true
@@ -189,6 +226,10 @@ func (e *Entry) Refresh(ctx context.Context, src Source) (RefreshResult, error) 
 		startRev = 0
 	}
 	if err != nil {
+		if len(earlier) > 0 { // nothing of a read that did not finish
+			e.newEpoch()
+			e.identity, e.joined = "", false
+		}
 		return res, err
 	}
 	// live, status and backend are one reading of the owner: a reading older than the one held changes none of them
@@ -211,7 +252,7 @@ func (e *Entry) Refresh(ctx context.Context, src Source) (RefreshResult, error) 
 
 // restart reports whether the entry's state no longer describes src's file.
 func (e *Entry) restart(src Source, size int64) bool {
-	fed := e.norm.Next()
+	fed := e.norm.Next() - e.segBase
 	if fed == 0 && e.identity == "" {
 		return false // nothing read yet
 	}
@@ -228,14 +269,40 @@ func (e *Entry) restart(src Source, size int64) bool {
 
 func (e *Entry) fingerprintHolds(f File) bool {
 	buf := make([]byte, len(e.fp))
-	n, _ := f.ReadAt(buf, e.fpEnd-int64(len(e.fp))) // io.EOF with a full read is a full read
+	n, _ := f.ReadAt(buf, e.fpEnd-e.segBase-int64(len(e.fp))) // io.EOF with a full read is a full read
 	return n == len(buf) && bytes.Equal(buf, e.fp)
 }
 
-// feedFrom reads the lines from the normalizer's next offset to size.
+// readAll reads the earlier files and then src's from their starts, into a new epoch.
+func (e *Entry) readAll(ctx context.Context, src Source, earlier []Segment, size int64) error {
+	if ctx = context.WithoutCancel(ctx); src.Lifetime != nil {
+		ctx = src.Lifetime
+	}
+	for _, s := range earlier {
+		n, err := s.File.Size()
+		if err != nil {
+			return err
+		}
+		e.segment(true)
+		if err := e.feedFrom(ctx, s.File, n); err != nil {
+			return err
+		}
+	}
+	e.segment(false)
+	return e.feedFrom(ctx, src.File, size)
+}
+
+// segment starts the next file where the last complete line of the one before ended.
+func (e *Entry) segment(more bool) {
+	e.norm.Segment(more)
+	e.segBase, e.fp, e.fpEnd = e.norm.Next(), nil, 0
+}
+
+// feedFrom reads the lines from the normalizer's next offset to size, a size of the file that starts at segBase.
 func (e *Entry) feedFrom(ctx context.Context, f File, size int64) error {
-	_, err := readLines(ctx, f, e.norm.Next(), size, lineSink{
+	_, err := readLines(ctx, f, e.norm.Next()-e.segBase, size, lineSink{
 		feed: func(off int64, line []byte) error {
+			off += e.segBase
 			feed := e.norm.Feed
 			if e.feedHook != nil {
 				feed = e.feedHook
@@ -249,7 +316,7 @@ func (e *Entry) feedFrom(ctx context.Context, f File, size int64) error {
 			return nil
 		},
 		skip: func(off, length int64) error {
-			if err := e.norm.Skip(off, length); err != nil {
+			if err := e.norm.Skip(e.segBase+off, length); err != nil {
 				return err
 			}
 			// not read: the fingerprint stays where the last line read ends, still a valid check of the bytes before it
