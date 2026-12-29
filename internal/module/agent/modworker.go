@@ -36,6 +36,7 @@ type lightsDigest struct {
 	outcome    string
 	failure    string // kind and message
 	stale      bool   // not the milliseconds, or every round would re-send
+	resend     bool   // only ever set on a baseline: a snapshot told a subscriber another light (seedBaselineLocked)
 }
 
 func lightsDigestOf(p *SessionProjection, n agentpkg.NormalizedEvent) lightsDigest {
