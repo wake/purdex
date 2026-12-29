@@ -83,7 +83,7 @@ var opencodeEventSpecs = []agent.HookEventSpec{
 		PurdexName:   "PdxStopFailure",
 		UpstreamKeys: []string{"session.error"},
 		Lifecycle:    agent.LifecycleStopFailure,
-		EmitsStatus:  []agent.Status{agent.StatusError},
+		EmitsStatus:  []agent.Status{agent.StatusError, agent.StatusIdle},
 		Description:  "Agent stopped due to an error",
 	},
 	{

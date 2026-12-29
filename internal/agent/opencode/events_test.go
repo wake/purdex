@@ -547,7 +547,7 @@ var expectedOpenCodeInstallablePreservedMetadata = map[string]opencodeLegacyMeta
 	"PdxSubagentStop":      {EmitsStatus: []agent.Status{}, Description: "Nested sub-agent task completed"},
 	"PdxPermissionRequest": {EmitsStatus: []agent.Status{agent.StatusWaiting}, Description: "Tool permission request awaiting user approval"},
 	"PdxStop":              {EmitsStatus: []agent.Status{agent.StatusIdle}, Description: "Agent finished responding and is idle"},
-	"PdxStopFailure":       {EmitsStatus: []agent.Status{agent.StatusError}, Description: "Agent stopped due to an error"},
+	"PdxStopFailure":       {EmitsStatus: []agent.Status{agent.StatusError, agent.StatusIdle}, Description: "Agent stopped due to an error"},
 	"PdxSessionEnd":        {EmitsStatus: []agent.Status{agent.StatusClear}, Description: "OpenCode session ended"},
 }
 
