@@ -45,7 +45,7 @@ const jumpTo = vi.fn<(h: string, s: string, id: string) => Promise<string>>()
 const rows = () => screen.queryAllByTestId('prompt-row')
 const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve() })
 const mount = async (width = 1000) => {
-  render(<SessionSidebar paneKey={P} binding={B} hostId="h" sessionId="s1" widthOverride={width}><div /></SessionSidebar>)
+  render(<SessionSidebar paneKey={P} binding={B} hostId="h" sessionId="s1" visible widthOverride={width}><div /></SessionSidebar>)
   await flush()
 }
 const click = async (text: string) => {
