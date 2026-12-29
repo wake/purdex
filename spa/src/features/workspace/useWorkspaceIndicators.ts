@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react'
 import { useTabStore } from '../../stores/useTabStore'
-import { useAgentStore } from '../../stores/useAgentStore'
+import { useAgentStore, type NormalizedEvent } from '../../stores/useAgentStore'
+import { isStale } from '../../lib/agent-lights/light-note'
 import { useHostStore } from '../../stores/useHostStore'
 import { useActiveMemberKeys } from '../../hooks/useActiveMemberKeys'
 import type { AgentStatus } from '../../stores/useAgentStore'
@@ -35,8 +36,10 @@ export function useWorkspaceIndicators(tabIds: string[]): WorkspaceIndicators {
 
   const aggregatedStatus = useAgentStore(
     useCallback(
-      (s: { statuses: Record<string, AgentStatus> }) =>
-        aggregateStatus(tabKeys.flatMap((keys) => keys.map((k) => s.statuses[k]))),
+      (s: { statuses: Record<string, AgentStatus>; lastEvents: Record<string, NormalizedEvent> }) =>
+        aggregateStatus(tabKeys.flatMap((keys) => keys.map((k) => (
+          { status: s.statuses[k], stale: isStale(s.statuses[k], s.lastEvents[k]) }
+        )))),
       [tabKeys],
     ),
   )

@@ -19,6 +19,7 @@ const PILL_COLORS: Record<ActiveStatus, string> = {
   running: '#4ade80',
   waiting: '#facc15',
   error: '#ef4444',
+  stale: '#facc15', // drawn as a dashed outline
 }
 
 function SortableWorkspaceButton({ workspace: ws, isActive, onSelect, onContextMenu }: {
@@ -56,7 +57,9 @@ function SortableWorkspaceButton({ workspace: ws, isActive, onSelect, onContextM
             left: '-1px',
             top: '50%',
             transform: 'translateY(calc(-50% - 1px))',
-            backgroundColor: PILL_COLORS[aggregatedStatus],
+            ...(aggregatedStatus === 'stale'
+              ? { border: `1px dashed ${PILL_COLORS.stale}`, backgroundColor: 'transparent' }
+              : { backgroundColor: PILL_COLORS[aggregatedStatus] }),
             boxShadow: '0 0 0 1.5px var(--surface-tertiary)',
           }}
         />

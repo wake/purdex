@@ -1,6 +1,6 @@
 // spa/src/lib/agent-lights/tab-aggregate.ts — a tab's agent light over ALL its panes (spec N5, U1-3 ruling 6).
 //
-// The tab light is the highest-priority status of every agent pane of the layout (error > waiting > running > idle);
+// The tab light is the highest-priority status of every agent pane of the layout (error > waiting > running > stale > idle);
 // unread and "awaiting approval" (the hand) are OR over panes; the subagent dots come from the representative pane
 // (the highest-priority one; a tie goes to the primary pane, then the leaf order); the corner symbol is the highest
 // background across panes (the queue hourglass above all). The tab's icon and title stay the primary pane's (identity, not light) — callers read
@@ -11,6 +11,7 @@ import { backgroundOf } from '../../stores/useAgentStore'
 import { collectLeaves, getPrimaryPane, paneAgentKey } from '../pane-tree'
 import { compositeKey } from '../composite-key'
 import { statusRank } from './status-rank'
+import { isStale } from './light-note'
 
 export interface TabAgentPane {
   /** compositeKey(hostId, sessionCode) — the agent store's key. */
@@ -90,7 +91,7 @@ export function aggregateTabAgents(
   for (const { key } of panes) {
     let s = data.statuses[key]
     if (awaiting.has(key) && statusRank(s) < statusRank('waiting')) s = 'waiting'
-    const r = statusRank(s)
+    const r = statusRank(s, isStale(s, data.lastEvents[key]))
     if (r > rank) { rank = r; status = s; repKey = key }
     if (data.unread[key] && !members.has(key)) isUnread = true
     const b = queued.has(key) ? 'queued' : backgroundOf(data.lastEvents[key])
