@@ -30,11 +30,10 @@ func truncateRunes(s string, max int) string {
 	return s
 }
 
-// noteHookTurn is noteHookBackground plus the conclusion of a hook that was
-// just applied to the sender's frame. A PostToolUseFailure interrupt is noted
+// noteHookTurn records the conclusion of a hook that was just handled for the
+// sender's frame, a refused late one included (its own seq orders it). A PostToolUseFailure interrupt is noted
 // by idleInterruptedFrame instead (that path returns before this one).
-func (m *Module) noteHookTurn(req EventRequest, lifecycle agentpkg.LifecycleEventKind, result agentpkg.DeriveResult, ts int64, recv time.Time) {
-	m.noteHookBackground(req, lifecycle, ts)
+func (m *Module) noteHookTurn(req EventRequest, lifecycle agentpkg.LifecycleEventKind, result agentpkg.DeriveResult, recv time.Time) {
 	if m.frames == nil || !result.Valid || result.Status == "" || isSubagentStopFailure(lifecycle, result) {
 		return
 	}

@@ -158,7 +158,7 @@ func noteTurn(m *Module, agentType, purdexName string, status agentpkg.Status, t
 	if purdexName == "PdxStopFailure" {
 		lifecycle = agentpkg.LifecycleStopFailure
 	}
-	m.noteHookTurn(req, lifecycle, agentpkg.DeriveResult{Valid: true, Status: status}, ts, time.Time{})
+	m.noteHookTurn(req, lifecycle, agentpkg.DeriveResult{Valid: true, Status: status}, time.Time{})
 }
 
 func TestHookTurn_Order(t *testing.T) {

@@ -621,8 +621,11 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 	trace.Frame(req, frameMeta)
 	// Keep the hook-sourced background symbol in step before the projection
 	// this event emits is built (a Stop sets it, a SessionStart clears it).
-	m.noteHookTurn(req, lifecycle, result, broadcastTs, recv)
-	m.noteHookEdge(req, lifecycle, result, frameMeta, recv)
+	m.noteHookTurn(req, lifecycle, result, recv)
+	if !frameMeta.StaleHook { // the rest is the light as it is now: a refused hook has no say in it (#4359)
+		m.noteHookBackground(req, lifecycle, broadcastTs)
+		m.noteHookEdge(req, lifecycle, result, frameMeta, recv)
+	}
 	if isDevMode() {
 		log.Printf("[handler] frame_apply session=%s frame_id=%s lifecycle=%s decision=%s chain_id=%s",
 			req.TmuxSession, frameMeta.FrameID, req.PurdexName, frameMeta.Decision, trace.ChainID())
@@ -704,6 +707,11 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 	// The frame is written and the fallible steps are behind us (a 500 above makes the hook retry, and a
 	// retry must not publish twice): the turn end goes out here, before every emit, with no lock held.
 	m.publishTurnEnd(req, provider, lifecycle, frameMeta, stamp)
+	if frameMeta.StaleHook {
+		m.finishStaleHook(w, req, trace)
+		traceFinished = true
+		return
+	}
 
 	// Handle subagent events (transient — broadcast only, don't persist)
 	if lifecycle == agentpkg.LifecycleSubagentStart || lifecycle == agentpkg.LifecycleSubagentStop {
@@ -857,21 +865,6 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
-}
-
-// senderFrameInError reports whether the sender's own frame is in error. A
-// missing frame, a missing store or a failed read all say no: the guard only
-// ever holds a state it can see, and a hook must not be dropped on a guess.
-func (m *Module) senderFrameInError(req EventRequest) bool {
-	if m.frames == nil {
-		return false
-	}
-	frame, err := m.frames.GetByIdentity(req.TmuxPaneID, req.SenderPID, req.SenderStartTime)
-	if err != nil {
-		log.Printf("[handler] error guard frame lookup: %v", err)
-		return false
-	}
-	return frame != nil && frame.Status == agentpkg.StatusError
 }
 
 // hasSubscribers reports whether the events broadcaster has any connected
