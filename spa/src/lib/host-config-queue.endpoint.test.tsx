@@ -8,6 +8,7 @@ import { useHostConfigCollection, type CollectionKind } from '../components/host
 import { ResumeTemplateSettings } from '../components/settings/ResumeTemplateSettings'
 import { useHostConfigStore } from '../stores/useHostConfigStore'
 import { useHostStore } from '../stores/useHostStore'
+import type { HostProject } from './host-config-api'
 import { startHostConfigLoader } from './host-config-loader'
 import { fetchRelayPrompts, type RelayPrompts } from './relay-prompts-api'
 
@@ -48,6 +49,8 @@ function configOf(ip: string) {
 let puts: Array<{ ip: string; url: string }>
 let owed: Array<() => void>
 let stopLoader: () => void
+/** What A answers a PUT with. */
+let lateStatus: number
 
 const putsTo = (ip: string) => puts.filter((p) => p.ip === ip)
 const setHost = (ip: string) => useHostStore.setState({
@@ -59,6 +62,7 @@ const projectsRevision = () => useHostConfigStore.getState().byHost[H]?.revision
 beforeEach(async () => {
   puts = []
   owed = []
+  lateStatus = 200
   vi.mocked(fetchRelayPrompts).mockReset().mockResolvedValue(PROMPTS)
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const { hostname, pathname } = new URL(input)
@@ -66,6 +70,7 @@ beforeEach(async () => {
     puts.push({ ip: hostname, url: pathname })
     const { items, baseRevision } = JSON.parse(String(init.body)) as { items: unknown; baseRevision: number }
     if (hostname === A) await new Promise<void>((resolve) => { owed.push(resolve) })
+    if (hostname === A && lateStatus !== 200) return new Response('boom', { status: lateStatus })
     return json({ items, revision: baseRevision + 1 })
   }))
   useHostConfigStore.setState({ byHost: {} })
@@ -136,5 +141,77 @@ describe('a save queued for one daemon never reaches the one the host moved to',
     await expect(second).resolves.toBe(false)
     expect(result.current.saveError?.text).toContain(H)
     expect(result.current.pending).toBe(false)
+  })
+})
+
+describe('a daemon that never answers does not hold the one the host moved to (#4336)', () => {
+  it('a save made after the move reaches the new daemon and is done, while the old PUT is still in the air', async () => {
+    const { result } = renderHook(() => useHostConfigCollection(H, 'projects'))
+    act(() => { void result.current.move('p1', 1) })
+    await waitFor(() => expect(putsTo(A)).toHaveLength(1))
+    expect(result.current.pending).toBe(true)
+    await act(async () => { setHost(B) })
+    await waitFor(() => expect(projectsRevision()).toBe(40))
+    expect(result.current.pending).toBe(false)
+
+    act(() => { void result.current.remove('p2') })
+    await waitFor(() => expect(putsTo(B)).toHaveLength(1))
+    await waitFor(() => expect(result.current.pending).toBe(false))
+    expect(projectsRevision()).toBe(41)
+    expect(result.current.items.map((i) => i.id)).toEqual(['p1'])
+
+    // The old daemon's late answer changes nothing.
+    await act(async () => { owed.shift()?.() })
+    expect(projectsRevision()).toBe(41)
+    expect(result.current.pending).toBe(false)
+    expect(result.current.saveError).toBeNull()
+  })
+
+  it.each([['takes', 200], ['refuses', 500]])('a dialog save the old daemon %s late leaves the dialog opened since alone', async (_name, status) => {
+    const { result } = renderHook(() => useHostConfigCollection<HostProject>(H, 'projects'))
+    const [p1, p2] = result.current.items
+    act(() => { result.current.openEditor(p1) })
+    act(() => { result.current.submit({ ...p1, name: 'Edited' }) })
+    await waitFor(() => expect(putsTo(A)).toHaveLength(1))
+    await act(async () => { setHost(B) })
+    await waitFor(() => expect(projectsRevision()).toBe(40))
+    act(() => { result.current.closeEditor() })
+    act(() => { result.current.openEditor(p2) })
+
+    lateStatus = status
+    await act(async () => { owed.shift()?.() })
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+    expect(result.current.editing).toEqual(p2)
+    // A failure is still said, but not inside a dialog that did not make that save.
+    expect(result.current.saveError?.target).toBe(status === 200 ? undefined : 'list')
+  })
+
+  it('a dialog closed while its save was out and opened again on the same row stays open', async () => {
+    const { result } = renderHook(() => useHostConfigCollection<HostProject>(H, 'projects'))
+    const [p1] = result.current.items
+    act(() => { result.current.openEditor(p1) })
+    act(() => { result.current.submit({ ...p1, name: 'Edited' }) })
+    await waitFor(() => expect(putsTo(A)).toHaveLength(1))
+    act(() => { result.current.closeEditor() })
+    act(() => { result.current.openEditor(p1) })
+    await act(async () => { owed.shift()?.() })
+    await waitFor(() => expect(result.current.pending).toBe(false))
+    expect(result.current.editing).toEqual(p1)
+  })
+
+  it('two saves for one daemon still go one at a time', async () => {
+    const { result } = renderHook(() => useHostConfigCollection(H, 'projects'))
+    act(() => {
+      void result.current.move('p1', 1)
+      void result.current.remove('p2')
+    })
+    await waitFor(() => expect(putsTo(A)).toHaveLength(1))
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+    expect(putsTo(A)).toHaveLength(1)
+    await act(async () => { owed.shift()?.() })
+    await waitFor(() => expect(putsTo(A)).toHaveLength(2))
+    expect(result.current.pending).toBe(true)
+    await act(async () => { owed.shift()?.() })
+    await waitFor(() => expect(result.current.pending).toBe(false))
   })
 })
