@@ -56,7 +56,8 @@ func TestRelease_ReleasesAndOwesTheNotice(t *testing.T) {
 	}
 }
 
-// After a release the session is `none` again: its self relay follows the host switch, then its own pause (decision 14).
+// After a release the session is `none` again: hello follows the host switch, then its own pause (decision 14). A begin without a
+// person token answers self_relay_off where a session still a member would get member_relay_is_leads; the pause keeps its own code.
 func TestRelease_HelloAndBeginMatrix(t *testing.T) {
 	for _, c := range []struct {
 		solo, paused     bool
@@ -64,7 +65,7 @@ func TestRelease_HelloAndBeginMatrix(t *testing.T) {
 		wantBeginCode    int
 		wantBeginRefusal string
 	}{
-		{true, false, "on", http.StatusCreated, ""},
+		{true, false, "on", http.StatusConflict, team.ErrSelfRelayOff},
 		{false, false, "off", http.StatusConflict, team.ErrSelfRelayOff},
 		{true, true, "paused", http.StatusConflict, team.ErrSelfRelayPaused},
 		{false, true, "off", http.StatusConflict, team.ErrSelfRelayOff},
@@ -89,6 +90,7 @@ func TestRelease_HelloAndBeginMatrix(t *testing.T) {
 			if code != c.wantBeginCode || (c.wantBeginRefusal != "" && decodeErr(t, body).Error != c.wantBeginRefusal) {
 				t.Fatalf("begin = %d %s, want %d %s", code, body, c.wantBeginCode, c.wantBeginRefusal)
 			}
+			f.approvedByPerson(f.personOpened("sid-2")) // the person's own /relay goes through whatever the switches say
 		})
 	}
 }

@@ -97,13 +97,9 @@ type Store struct {
 	afterRelayCommandEnqueue func() error
 	// afterAskAccept, when set, fails CreateMemberRelayOp right after the open ask was marked accepted, before the commit (tests).
 	afterAskAccept func(tx *sql.Tx) error
-	// beforeMemberOpMove, when set, runs in a member_relay row's transaction after the row's close and before its op's
+	// beforeMemberOpMove, when set, runs in a relay card's transaction (closeRelayCard) after the row's close and before its op's
 	// move; an error fails (and rolls back) the whole close (tests: fault injection). nil in production.
 	beforeMemberOpMove func() error
-	// beforeMemberCancelOp, when set, runs in CloseSelfRelayApproved's
-	// transaction after the row's cancel and before the op's; an error
-	// fails the call there (tests). nil in production.
-	beforeMemberCancelOp func() error
 	// afterApprovedInsert, when set, runs in CreateApproved's and
 	// CreateSelfRelayApproved's transaction after the inserts and before
 	// the approve, on that transaction; an error fails the create there
@@ -617,7 +613,7 @@ func (s *Store) closeWhere(id string, c Close, guard string, guardArg int64) (te
 		return team.Approval{}, false, err
 	}
 	if found && kind == team.KindMemberRelay {
-		return s.closeMemberRelay(id, c, guard, guardArg) // the row and its op move in one transaction (RQ-2 §4.4)
+		return s.closeRelayCard(id, c, guard, guardArg) // the row and its op move in one transaction (RQ-2 §4.4)
 	}
 	tx, err := s.db.Begin()
 	if err != nil {

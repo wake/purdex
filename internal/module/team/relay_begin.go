@@ -2,7 +2,6 @@ package teammod
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,12 +11,12 @@ import (
 	"github.com/wake/purdex/internal/team"
 )
 
-// handleRelayBegin is POST /api/relay/begin (spec §8.1, §8.7 (b)): the mod
-// asks to self-relay. Role, switch and pause are checked first (409s of
-// spec §14), then — under createMu, like a lead request — one op in
-// awaiting_approval and one self_relay approval row open together, and
-// the request id is answered. Only self: a member relay is the lead's
-// POST /api/team/relays (P6).
+// handleRelayBegin is POST /api/relay/begin (spec §8.1): only a person's own
+// /relay (a person token) begins a self relay. Without one the answer is a 409
+// of spec §14 — member_relay_is_leads, self_relay_paused, else self_relay_off
+// — and nothing is written, whether or not a relay is in progress. A person's
+// begin writes, under createMu, one claimed op and its approved self_relay row
+// (beginPerson). Only self: a member relay is the lead's POST /api/team/relays.
 func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
 	if m.stopping() {
 		m.writeErr(w, http.StatusServiceUnavailable, team.ErrNotReady, "daemon is stopping", nil)
@@ -35,12 +34,13 @@ func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
 		m.writeErr(w, http.StatusBadRequest, team.ErrBadRequest, "session_id is required; used_percentage must be 0–100 and window non-negative", nil)
 		return
 	}
+	person := req.Manual && req.PersonToken != "" // a person's own /relay (RT-1a): the token is checked under createMu
 	if req.RequestID != "" {
 		if u, err := uuid.Parse(req.RequestID); err != nil || u.Version() != 4 || u.Variant() != uuid.RFC4122 {
 			m.writeErr(w, http.StatusBadRequest, team.ErrBadRequest, "request_id must be a UUID v4", nil)
 			return
 		}
-		if m.replayOfBegin(w, req) {
+		if person && m.replayOfBegin(w, req) {
 			return
 		}
 	}
@@ -76,18 +76,17 @@ func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
 			state = "off"
 		}
 	}
-	person := req.Manual && req.PersonToken != "" // a person's own /relay (RT-1a): the token is checked under createMu
 	switch {
 	case person:
 		// the switches, /relay off and the pause do not apply to what the person typed
 	case role == roleMember:
 		m.writeErr(w, http.StatusConflict, team.ErrMemberRelayIsLeads, "member 的接力由 lead 安排", nil)
 		return
-	case state == "off":
-		m.writeErr(w, http.StatusConflict, team.ErrSelfRelayOff, "self relay is off on this host (host config relay)", nil)
-		return
 	case state == "paused":
 		m.writeErr(w, http.StatusConflict, team.ErrSelfRelayPaused, "this session paused self relay (/relay on lifts it)", nil)
+		return
+	default: // off, or no person: only a person's own /relay begins one
+		m.writeErr(w, http.StatusConflict, team.ErrSelfRelayOff, "self relay is off on this host (host config relay)", nil)
 		return
 	}
 	// model_id / effort are the daemon's to fill (spec U18 (b), M21): the
@@ -99,11 +98,6 @@ func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
 			sp.ModelID, sp.Effort = u.ModelID, u.Effort
 		}
 	}
-	payload, err := json.Marshal(sp)
-	if err != nil {
-		m.writeErr(w, http.StatusInternalServerError, errStorage, "encode payload: "+err.Error(), nil)
-		return
-	}
 
 	m.createMu.Lock()
 	defer m.createMu.Unlock()
@@ -114,7 +108,7 @@ func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
 	if m.replayOfBegin(w, req) { // the same request may have won the lock while this one waited
 		return
 	}
-	if person && !m.validPerson(req.SessionID, team.PersonCmdRelay, req.PersonToken) { // spent only once its effect is committed
+	if !m.validPerson(req.SessionID, team.PersonCmdRelay, req.PersonToken) { // spent only once its effect is committed
 		m.writeErr(w, http.StatusConflict, team.ErrPersonTokenInvalid, "the person token is unknown, spent, expired or not for this session's /relay", nil)
 		return
 	}
@@ -134,10 +128,6 @@ func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
 			m.writeErr(w, http.StatusInternalServerError, errStorage, "team.db failed; see the daemon log", nil)
 			return
 		} else if still {
-			if person && cur.State == team.RelayAwaitingApproval {
-				m.personApproveOpen(w, req.SessionID, cur, req.PersonToken) // the card is the person's to approve, and they just did
-				return
-			}
 			m.writeJSON(w, http.StatusConflict, team.APIError{Error: team.ErrRelayOpen, Detail: "this session already has a relay in progress", Op: &cur})
 			return
 		}
@@ -151,15 +141,8 @@ func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
 		m.logf("[team] relay begin %s: %v", req.SessionID, err)
 		m.writeErr(w, http.StatusInternalServerError, errStorage, "role unreadable; see the daemon log", nil)
 		return
-	} else if role == roleMember {
-		// A manual begin passes (MR-1), unless the member since became a remote one (MR-2).
-		if !req.Manual {
-			m.writeErr(w, http.StatusConflict, team.ErrMemberRelayIsLeads, "member 的接力由 lead 安排", nil)
-			return
-		}
-		if !m.manualMemberAllowed(w, req.SessionID) {
-			return
-		}
+	} else if role == roleMember && !m.manualMemberAllowed(w, req.SessionID) { // a person's relay passes (MR-1) unless the member is being removed
+		return
 	}
 	if err := os.MkdirAll(m.relayDir, 0o700); err != nil {
 		m.logf("[team] relay begin %s: mkdir %s: %v", req.SessionID, m.relayDir, err)
@@ -192,44 +175,21 @@ func (m *Module) handleRelayBegin(w http.ResponseWriter, r *http.Request) {
 		UsedPercentage: &pct, CreatedAt: now, UpdatedAt: now, PID: origin.PID, PaneID: paneOf(origin.Tmux), ProcStart: origin.ProcStart,
 	}
 	sp.OpID = opID
-	payload, _ = json.Marshal(sp) // encoded above already; now with its op id
+	payload, err := json.Marshal(sp)
+	if err != nil {
+		m.writeErr(w, http.StatusInternalServerError, errStorage, "encode payload: "+err.Error(), nil)
+		return
+	}
 	deadlineS := int64(team.SelfRelayDeadlineS)
 	row := team.Approval{
 		ID: reqID, Kind: team.KindSelfRelay, HostID: m.hostID(), Origin: origin, Payload: payload, State: team.StateOpen,
 		CreatedAt: now, DeadlineAt: now + deadlineS*1000, LeaseUntil: now + team.LeaseS*1000,
 	}
 	hash := requestHash(team.KindSelfRelay, origin.SessionID, int(deadlineS), payload)
-	if person {
-		m.beginPerson(w, op, row, hash, req.PersonToken)
-		return
-	}
-	if err := m.store.CreateRelayOp(op); err != nil {
-		// The table's one-open-op index caught a creator the check above
-		// did not see (PR P5a-1a codex R1): the same 409, not a 500.
-		if errors.Is(err, ErrRelayOpOpen) && m.writeRelayOpen(w, req.SessionID) {
-			return
-		}
-		m.logf("[team] relay begin %s: %v", req.SessionID, err)
-		m.writeErr(w, http.StatusInternalServerError, errStorage, "team.db failed; see the daemon log", nil)
-		return
-	}
-	stored, _, inserted, err := m.store.Create(row, hash)
-	if err != nil || !inserted {
-		// The op is already there: close it so the session is not stuck
-		// behind an op whose approval never opened.
-		if _, _, rerr := m.store.ReportRelay(opID, RelayReport{State: team.RelayCancelled, Reason: team.RelayReasonAbandoned, At: now}); rerr != nil {
-			m.logf("[team] relay begin %s: cancel orphan op %s: %v", req.SessionID, opID, rerr)
-		}
-		m.logf("[team] relay begin %s: approval row: inserted=%v err=%v", req.SessionID, inserted, err)
-		m.writeErr(w, http.StatusInternalServerError, errStorage, "team.db failed; see the daemon log", nil)
-		return
-	}
-	m.logf("[team] relay op %s opened: self, origin=%s (%s) used=%.0f%% request=%s", opID, origin.Ref, origin.SessionID, req.UsedPercentage, reqID)
-	m.broadcast("opened", &stored)
-	m.writeJSON(w, http.StatusCreated, team.RelayBeginResponse{Op: op, RequestID: reqID})
+	m.beginPerson(w, op, row, hash, req.PersonToken)
 }
 
-// replayOfBegin answers a begin whose request_id already opened an op (the CLI's retry after a lost response, PR #1726 A-1) with that
+// replayOfBegin answers a person's begin whose request_id already opened an op (the CLI's retry after a lost response, PR #1726 A-1) with that
 // op, in whatever state it is now, never a second one; true when it answered (a replay or an error). It runs before createMu and again
 // under it: two identical begins that arrive together must both get the op the first one opened (codex, UP-3b).
 func (m *Module) replayOfBegin(w http.ResponseWriter, req team.RelayBeginRequest) bool {
@@ -252,7 +212,7 @@ func (m *Module) replayOfBegin(w http.ResponseWriter, req team.RelayBeginRequest
 		return true
 	}
 	if !sameBeginPayload(m, op, req) {
-		m.writeErr(w, http.StatusConflict, team.ErrBadRequest, "request_id reused with a different used_percentage, window or manual", nil)
+		m.writeErr(w, http.StatusConflict, team.ErrBadRequest, "request_id reused with a different used_percentage, window or reuse_op", nil)
 		return true
 	}
 	m.writeJSON(w, http.StatusCreated, team.RelayBeginResponse{Op: op, RequestID: op.RequestID})
@@ -287,7 +247,7 @@ func (m *Module) manualMemberAllowed(w http.ResponseWriter, sessionID string) bo
 
 // sameBeginPayload reports whether a replayed begin carries the payload the
 // op was opened with: the op's used_percentage and the approval row's
-// window and manual flag (SelfRelayPayload). A row that cannot be read or
+// window, reuse_op and person flag (req is always a person's). A row that cannot be read or
 // decoded is "not the same" — a replay is proven, never assumed.
 func sameBeginPayload(m *Module, op team.RelayOp, req team.RelayBeginRequest) bool {
 	if op.UsedPercentage == nil || *op.UsedPercentage != req.UsedPercentage {
@@ -301,8 +261,7 @@ func sameBeginPayload(m *Module, op team.RelayOp, req team.RelayBeginRequest) bo
 	if err := json.Unmarshal(row.Payload, &sp); err != nil {
 		return false
 	}
-	return sp.Window == req.Window && sp.Manual == req.Manual &&
-		sp.Person == (req.Manual && req.PersonToken != "") && sp.ReuseOp == req.ReuseOp
+	return sp.Window == req.Window && sp.Person && sp.ReuseOp == req.ReuseOp
 }
 
 // paneOf is the "%N" pane id at the end of an Origin.Tmux ("<session>:@<win>.%<pane>"), "" when there is none.
