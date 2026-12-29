@@ -272,6 +272,10 @@ func decodeBodyErr(w http.ResponseWriter, r *http.Request, v any) (status int, c
 	}
 	var extra json.RawMessage // exactly one JSON value: a second one, or trailing garbage, is a malformed request
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		var tooLarge *http.MaxBytesError // the tail after the value may be what passes the limit
+		if errors.As(err, &tooLarge) {
+			return http.StatusRequestEntityTooLarge, "too_large"
+		}
 		return http.StatusBadRequest, "bad_json"
 	}
 	return 0, ""

@@ -139,6 +139,7 @@ func TestDeviceScope_RealDaemonRoutes(t *testing.T) {
 		{"GET", "/api/workbook/conversations/claude/sid"}, {"GET", "/api/workbook/entries"}, {"GET", "/api/workbook/conversations/claude/sid/todos"}, // the workbook is gone
 		{"GET", "/api/conversations/claude/sid/git/status"}, {"GET", "/api/conversations/claude/sid/git/worktrees"}, {"GET", "/api/conversations/claude/sid/git/file"}, {"GET", "/api/conversations/claude/sid/git/review"}, {"GET", "/api/conversations/claude/sid/git/review/feedback"}, // what an agent changed is the admin's until a phone has the screen
 		{"GET", "/api/conversations/claude/7e7f214b-c4e3-48cd-ab15-62a3471bd4fd/prompts"}, // the person's own messages: the admin's, not a phone's
+		{"POST", "/api/conversations/claude/7e7f214b-c4e3-48cd-ab15-62a3471bd4fd/search"}, // transcript search: the admin's, not a phone's
 		{"GET", "/api/journal"}, {"GET", "/api/journal/tasks"}, {"GET", "/api/journal/roadmap"}, {"PUT", "/api/journal/confirm"}, {"GET", "/api/journal/members"}, // so is the journal
 	} {
 		assert.True(t, forbidden(callWith(t, c, r.method, r.path, tok, nil)), "%s %s", r.method, r.path)

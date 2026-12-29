@@ -3,19 +3,24 @@ import { render, screen, cleanup, fireEvent, act } from '@testing-library/react'
 import { SessionSidebar } from './SessionSidebar'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { useLayoutStore } from '../../stores/useLayoutStore'
+import { useNexHostStore } from '../../stores/useNexHostStore'
 import { clearAllPanels, closePanel, openPanel, readPanel } from '../../lib/conversations/panel-memory'
 import { forgetSidebar, readSidebar, openSidebarTab, setSidebarScroll } from '../../lib/conversations/sidebar-memory'
 import type { SidebarTab } from '../../lib/conversations/sidebar-memory'
 import type { SidebarContentProps } from '../../lib/conversations/sidebar-tabs'
 
-const ids = vi.hoisted(() => ({ value: ['prompts', 'search'] as SidebarTab[] }))
-vi.mock('../../lib/conversations/sidebar-tabs', () => ({
-  useSidebarTabIds: () => ids.value,
+const ids = vi.hoisted(() => ({ value: ['prompts', 'search'] as SidebarTab[] | null }))
+// `ids.value = null` asks the real module, so the capability rule is checked through the sidebar.
+vi.mock('../../lib/conversations/sidebar-tabs', async (orig) => {
+  const actual = await orig<typeof import('../../lib/conversations/sidebar-tabs')>()
+  return {
+  useSidebarTabIds: (hostId: string) => ids.value ?? actual.useSidebarTabIds(hostId),
   SIDEBAR_CONTENT: {
     prompts: (p: SidebarContentProps) => <div data-testid="content-prompts" data-narrow={String(p.narrow)}><input data-testid="field" /></div>,
     search: () => <div data-testid="content-search" />,
   },
-}))
+  }
+})
 
 const P = 'pane-x'
 const B1 = 'h\0s1'
@@ -51,6 +56,16 @@ describe('SessionSidebar', () => {
     rerender(mount())
     expect(rail()).toBeNull(); expect(aside()).toBeNull()
     expect(screen.getByTestId('chat')).toBe(chat)
+  })
+
+  it('a host that does not declare conversations.prompts.v1 has no prompts icon', () => {
+    ids.value = null
+    useNexHostStore.setState({ byHost: { h: { daemonCapabilities: ['conversations.v1'] } } } as never)
+    render(mount())
+    expect(screen.queryByRole('button', { name: PROMPTS })).toBeNull()
+    act(() => useNexHostStore.setState({ byHost: { h: { daemonCapabilities: ['conversations.prompts.v1'] } } } as never))
+    expect(icon(PROMPTS)).toBeTruthy()
+    useNexHostStore.setState({ byHost: {} })
   })
 
   it('a click opens a tab (aria-pressed), the same click collapses it, the rail stays', () => {

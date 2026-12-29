@@ -56,7 +56,11 @@ const (
 	maxBody = 4 << 20
 	// sweepEvery is how often the cache drops idle entries when no request comes.
 	sweepEvery = time.Minute
-	agentKey   = "agent.module"
+	// maxSearches and searchBatchBudget bound what transcript search costs (spec §6). The budget is 400 ms rather than 250:
+	// Latin text measured 11.85 MB/s on a busy host (2026-12-29), under the spec's 20 MB/s mark.
+	maxSearches       = 2
+	searchBatchBudget = 400 * time.Millisecond
+	agentKey          = "agent.module"
 )
 
 // Module is the "conversation" daemon module.
@@ -74,6 +78,8 @@ type Module struct {
 	relayPred team.PredecessorReader
 	clearPred agent.PredecessorReader
 	subSem    chan struct{}
+	searchSem chan struct{}    // bounds the searches scanning at once
+	now       func() time.Time // the search batch clock; tests step it
 
 	// typed submit (K-1a-2)
 	td             *typedDeps   // nil: the daemon's services; tests inject
@@ -158,7 +164,9 @@ func (m *Module) admitWS() (ctx context.Context, wg *sync.WaitGroup, ok bool) {
 }
 
 // New returns the module.
-func New() *Module { return &Module{maxBody: maxBody, subSem: make(chan struct{}, maxSubagentReads)} }
+func New() *Module {
+	return &Module{maxBody: maxBody, subSem: make(chan struct{}, maxSubagentReads), searchSem: make(chan struct{}, maxSearches), now: time.Now}
+}
 
 // WithIndex sets the conversation index the resolver consults after the live pane (nil: the bounded lookup only).
 func (m *Module) WithIndex(idx convfeed.IndexLookup) *Module {
@@ -216,6 +224,7 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/conversations/{provider}/{session_id}", m.handleSnapshot)
 	mux.HandleFunc("GET /api/conversations/{provider}/{session_id}/subagents/{agent_id}", m.handleSubagent)
 	mux.HandleFunc("GET /api/conversations/{provider}/{session_id}/prompts", m.handlePrompts)
+	mux.HandleFunc("POST /api/conversations/{provider}/{session_id}/search", m.handleSearch) // admin only; the query is in the body
 	mux.HandleFunc("GET /ws/conversations/{provider}/{session_id}", m.handleWS)
 	mux.HandleFunc("POST /api/conversations/{provider}/{session_id}/submit", m.handleSubmit) // through the session's mod (U3-0b); not a device route
 	mux.HandleFunc("POST /api/conversations/{provider}/{session_id}/interrupt", m.handleInterrupt)
