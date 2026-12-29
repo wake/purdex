@@ -17,12 +17,16 @@ import { useUISettingsStore } from '../stores/useUISettingsStore'
 import { sessionBinding, useSessionViewStore } from '../stores/useSessionViewStore'
 import { useShownHostsStore } from '../stores/useShownHostsStore'
 import { useNexHostStore } from '../stores/useNexHostStore'
+import { noteReconciledSessions, runRevivePass } from '../lib/rebuild/revive'
 import { createTab } from '../types/tab'
 import type { Tab } from '../types/tab'
+import type { Session } from '../lib/host-api'
 import type { PaneConversation } from '../hooks/useConversationOfPane'
 
 const conv = vi.hoisted(() => ({ value: { state: 'off' } as unknown }))
 const seen = vi.hoisted(() => ({ mounted: [] as string[], asked: [] as string[] }))
+/** What the daemon lists: the session's directory now. */
+const disk = vi.hoisted(() => ({ root: '/r' }))
 /** Every render of the terminal view: for which session, and whether its layer was the one on show. */
 const terminal = vi.hoisted(() => ({ renders: [] as { code: string; shown: boolean }[] }))
 vi.mock('../lib/conversations/sidebar-tabs', () => ({ useSidebarTabIds: () => [] }))
@@ -43,7 +47,7 @@ vi.mock('./file-tree/FileTreePane', async (orig) => {
 })
 vi.mock('../lib/fs-tree-api', async (orig) => ({
   ...(await orig<typeof import('../lib/fs-tree-api')>()),
-  treeList: vi.fn(async (_host: string, code: string) => { seen.asked.push(code); return { entries: [], truncated: false, root: '/r' } }),
+  treeList: vi.fn(async (_host: string, code: string) => { seen.asked.push(code); return { entries: [], truncated: false, root: disk.root } }),
 }))
 vi.mock('../lib/host-api', async (orig) => ({ ...(await orig<typeof import('../lib/host-api')>()), fetchWsTicket: vi.fn(async () => 't'), fetchInfo: () => Promise.reject(new Error('no network')) }))
 vi.mock('../lib/host-config-api', async (orig) => ({ ...(await orig<typeof import('../lib/host-config-api')>()), fetchHostConfig: () => Promise.reject(new Error('no network')) }))
@@ -98,6 +102,7 @@ beforeEach(() => {
   useSessionViewStore.setState({ byPane: {} })
   seen.mounted.length = 0
   seen.asked.length = 0
+  disk.root = '/r'
 })
 
 /** `next`: the conversation after the move — not read yet, another one, or the same one (a rebuild). Opens the old session's tree, moves the pane to the new session, and returns what was mounted and asked after the move. */
@@ -157,5 +162,41 @@ describe('a file tree left open for another tmux session', () => {
     await act(async () => { render(ui(NEW)) })
     expect(viewOnShow()).toBe(v)
     expect({ ...seen, panel: readPanel(PANE) }).toEqual(NOTHING)
+  })
+})
+
+/** The pane as the App draws it: from the tab store, which the restart and the revive write. */
+function LiveTab() {
+  const tab = useTabStore((s) => s.tabs[TAB])
+  return <TabContent activeTab={tab} allTabs={[tab]} />
+}
+const liveContent = () => {
+  const { layout } = useTabStore.getState().tabs[TAB]
+  if (layout.type !== 'leaf' || layout.pane.content.kind !== 'tmux-session') throw new Error('not a session pane')
+  return layout.pane.content
+}
+
+describe('tmux restarts and the session made again under the same name gets the same code (#4304)', () => {
+  it.each(VIEWS.flatMap((v) => (['same', 'other'] as const).map((n) => [v, n] as const)))('%s view, %s conversation: the tree of the old session is not on screen', async (v, next) => {
+    disk.root = '/old-root'
+    setView(v)
+    await act(async () => { render(<LiveTab />) })
+    openOldFiles()
+    await act(async () => {})
+    expect(viewOnShow()).toBe(v)
+    expect(screen.queryAllByText('old-root')).not.toHaveLength(0)
+
+    act(() => useTabStore.getState().markHostTerminated(H, 'tmux-restarted'))
+    expect(liveContent()).toMatchObject({ terminated: 'tmux-restarted', sessionCode: OLD, tmuxInstance: 'i' })
+    disk.root = '/new-root'
+    conv.value = ready(next === 'same' ? 's1' : 's2')
+    await act(async () => {
+      noteReconciledSessions(H, [{ code: OLD, name: OLD, mode: 'terminal', cwd: '/new-root', tmux_instance: 'j' } as Session])
+      runRevivePass(H)
+    })
+    expect(liveContent()).toMatchObject({ sessionCode: OLD, tmuxInstance: 'j' })
+    expect(liveContent().terminated).toBeUndefined()
+    expect(viewOnShow()).toBe(v)
+    expect(screen.queryAllByText('old-root')).toHaveLength(0)
   })
 })
