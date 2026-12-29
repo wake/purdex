@@ -1,7 +1,7 @@
 # 對話紀錄接回（#4329）計畫
 
 - 規格：`docs/specs/2026-12-29-conversation-relocated-transcript-spec.md`（下稱 S）
-- 狀態：草稿。S §8 還沒裁定；P3 依建議案寫，裁定不同就改。裁定後送 codex 審一輪（帶規格）。
+- 狀態：S §8 已裁定，本版已併入；送 codex 審一輪（帶規格）。
 - 共通：先寫測試看它紅，再實作；每個 task 一個 commit。測試資料全部合成，只在 `t.TempDir()`。改壞法一次一條，只對 `TempDir` 跑。
 
 ## P1：找前段、同名檔、subagent（分支 `conversation-relocated-transcript`）
@@ -47,37 +47,26 @@
 - `beginSegment()`：設新的 `segBase`、清指紋、呼叫 `NewSegment()`。
 - 測試：現有 `entry_test.go` 不改仍全綠；第二段的增量、縮短、改寫、超長列、未完成的尾列。
 
-**T7 搬移當下延續**
+**T7 前段接進來**
 
-- `Source` 加 `Earlier func(ctx) ([]Segment, bool)`，由 Resolver 填；Entry 只在現用檔換了時呼叫。
-- 條件照 S §4.3；讀完原檔剩下的完整列，再 `beginSegment()`。不成立就照舊換 epoch。
-- 測試：epoch 與 turn 編號不變、`Reset=false`、`ChangesSince` 只有新東西；原檔有未完成的尾列；原檔被改寫則重來；沒有前段則重來（現有測試）。WebSocket 層：搬移後收到 `conversation.changes`，沒有 `conversation.reset`。
+- `Source` 加 `Earlier func(ctx context.Context) ([]Segment, bool)`，由 Resolver 填；nil 表示沒有前段。Entry 只在前段還沒讀完時呼叫。
+- `Entry` 加 `segs []segMeta{identity string; size, base int64}`（第一次找到時的大小，之後不變）與 `earlierDone bool`；`newEpoch` 清掉兩者。
+- `Refresh`：`earlierDone` 為 false 時呼叫 `Earlier`。清單跟 `segs` 不同就 `newEpoch`；相同就從 `norm.Next()` 所在的那一段接著讀。每段讀完整列後 `beginSegment()`，全部讀完設 `earlierDone`，再讀現用檔。每條路徑都關掉前段的檔。
+- `restart` 在前段讀完之前只比對現用檔的裝置＋inode。
+- `ErrGap` 重來時前段也從 0 讀，所以前段要能重新讀，不能是一次性的串流。
+- 測試：兩段、三段的 turn 編號連續且較早的在前；前段讀到一半取消，再次 `Refresh` 接著讀而且結果與一次讀完相同；取消後前段清單改變則重來；現用檔換成新檔時 `Reset=true`、新 epoch、包含原檔內容；前段結尾是半列；接好後前段被刪掉，增量照常；`ErrGap` 重來仍包含前段。
 
-**改壞法**：拿掉 uuid 檢查；換段時不清指紋；延續條件不檢查指紋。
+**T8 端點**（只有測試，不預期改正式碼）
 
-## P3：打開已分段的對話（疊在 P2 之後）
+- `internal/module/conversation`：分段對話的第一頁 `total_turns`、`before=` 翻到最早、`around=` 跳到前段的項目、`…/prompts` 與 `…/search` 找得到前段的訊息；搬移後 WebSocket 收到 reset＋snapshot。
+- `internal/module/dialogue`：搬移前寫過的對話檔，搬移後 `TurnsFrom` 找得到原本的游標 turn，不重寫已寫過的 turn。
 
-**T8 背景接合**（新檔 `internal/convfeed/join.go`）
+**T9 重量數字**：照 S §2.4 量首次讀取與記憶體，寫進 PR。
 
-- Entry 狀態：`none → pending → joining → joined`，失敗回 `pending`；完成用 channel 通知等待者。
-- 在鎖外用另一個 Entry 的讀取程式依序讀前段與現用檔；完成後在 `mu` 內核對現用檔的裝置＋inode、大小、指紋，補讀新增部分，換上模型與新 epoch，帶過 live／status／backend／background。
-- 現用檔在接合期間又換了：丟掉結果重來，最多 2 次。
-- 同時最多一個；生命週期用模組的 context；entry 被淘汰就取消。
-
-**T9 端點**
-
-- 第一頁與 WebSocket：觸發，不等。
-- `before=`、`around=`、prompts、search：等到完成、失敗或請求取消；等待時不持有 `Exclusive` 與 `mu`。search 在取得 `searchSem` **之前**等。
-- `LastTurns`、`TurnsFrom`：不觸發、不等。
-- 測試：第一頁在接合被卡住時仍回應；prompts 等到全部；取消即返回；WebSocket 收到 reset 後的 snapshot `has_more_before=true`；停止時沒有殘留 goroutine；失敗時等待者拿到現用檔的內容。
-- 對話檔（`dialogue`）：接合前後 `TurnsFrom` 找得到同一個游標 turn，而且不重寫已寫過的 turn。
-
-**改壞法**：等待改成不等；換模型時不核對 inode；拿掉同時一個的限制。
-
-**T10 重量數字**：照 S §2.4 量第一頁、接合時間、記憶體，寫進 PR。
+**改壞法**：拿掉 uuid 檢查；換段時不清指紋；取消後不核對前段清單。
 
 ## 每張 PR 的檢查
 
 - `pdx test go-changed internal/convfeed internal/convmodel/ccnorm internal/module/conversation`，加上引用它們的 `internal/module/dialogue`；`pdx test lint`。
-- P2、P3 加 `convfeed` 的 `go-race`；P3 再加 `internal/module/conversation` 的。
+- P2 加 `convfeed` 的 `go-race`。
 - codex R1，再 R2（攻擊 → critic），然後 `[ready]` 等點名 head。
