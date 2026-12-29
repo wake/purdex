@@ -151,7 +151,7 @@ describe('the square is drawn everywhere', () => {
 
   it.each([false, true])('SortableTab (pinned: %s)', (pinned) => {
     seed({ a: { status: 'idle', interrupted: true } })
-    render(<SortableTab tab={tab(tmux('p1', 'a'), pinned)} {...handlers} />)
+    render(<SortableTab tab={tab(tmux('p1', 'a'), pinned)} pinned={pinned} {...handlers} />)
     expect(screen.getByTestId('tab-status-interrupted')).toBeTruthy()
   })
 
