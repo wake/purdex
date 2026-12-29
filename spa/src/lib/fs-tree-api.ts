@@ -30,19 +30,22 @@ function treeDaemon(hostId: string): DaemonBackend {
   return new DaemonBackend(state.getDaemonBase(hostId), () => state.getAuthHeaders(hostId))
 }
 
+/** The root the caller's tree was listed from (`TreeListResult.root`). A session with another one by now answers 409 (`fsCode: 'root_changed'`) and nothing is written. */
+interface ExpectedRoot { expectedRoot: string }
+
 /** Create a file or folder at a relative path; resolves to the created path. A 409 (`fsCode: 'exists'`) means the name is taken. */
-export async function treeCreate(hostId: string, sessionCode: string, req: { path: string; kind: 'file' | 'dir' }): Promise<string> {
+export async function treeCreate(hostId: string, sessionCode: string, req: { path: string; kind: 'file' | 'dir' } & ExpectedRoot): Promise<string> {
   const res = await treeDaemon(hostId).post('/api/fs/tree/create', { root: { kind: 'session-cwd', sessionCode }, ...req })
   return (await res.json() as { path: string }).path
 }
 
 /** Rename without overwriting; a 409 (`fsCode: 'exists'`) means the target is taken. */
-export async function treeRename(hostId: string, sessionCode: string, req: { from: string; to: string }): Promise<void> {
+export async function treeRename(hostId: string, sessionCode: string, req: { from: string; to: string } & ExpectedRoot): Promise<void> {
   await treeDaemon(hostId).post('/api/fs/tree/rename', { root: { kind: 'session-cwd', sessionCode }, ...req })
 }
 
 /** Delete a file or a folder with everything in it. */
-export async function treeDelete(hostId: string, sessionCode: string, req: { path: string }): Promise<void> {
+export async function treeDelete(hostId: string, sessionCode: string, req: { path: string } & ExpectedRoot): Promise<void> {
   await treeDaemon(hostId).post('/api/fs/tree/delete', { root: { kind: 'session-cwd', sessionCode }, ...req })
 }
 

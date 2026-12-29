@@ -4,8 +4,9 @@ import { Eye, EyeSlash, FilePlus, FolderPlus, MagnifyingGlass } from '@phosphor-
 import { treeList, treeCreate, treeRename, treeDelete, TreeUnsupportedError } from '../../lib/fs-tree-api'
 import { sortEntries } from '../../lib/file-tree-sort'
 import {
-  treeBinding, settleTreeMemory, getTreeMemory, treeMemoryBelongs, expandLevel, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, renamePathUnder, removePathUnder, registerTreeReloader, type TreeLevel, type TreeMemory,
+  treeBinding, settleTreeMemory, forgetTreeMemory, getTreeMemory, treeMemoryBelongs, expandLevel, getTreeMemoryVersion, subscribeTreeMemory, updateTreeMemory, renamePathUnder, removePathUnder, registerTreeReloader, type TreeLevel, type TreeMemory,
 } from '../../lib/file-tree-memory'
+import { closePanel, readPanel } from '../../lib/conversations/panel-memory'
 import { openFileAsBufferDirect } from '../../lib/register-modules/file-open-bootstrap'
 import { bufferKey } from '../../lib/editor-buffer-key'
 import { fsErrorText } from '../../lib/fs-error'
@@ -17,6 +18,7 @@ import { applyPathMutation } from '../editor/storage/storage-actions'
 import { useEditorStore } from '../../stores/useEditorStore'
 import { useFileTreePrefsStore } from '../../stores/useFileTreePrefsStore'
 import { useI18nStore } from '../../stores/useI18nStore'
+import { useUndoToast } from '../../stores/useUndoToast'
 import { resolveWorkspaceId } from '../../lib/resolve-pane-workspace'
 import { useQuickOpenStore } from '../../lib/quick-open/quick-open-store'
 import { FILE_TREE_ROW_HEIGHT, FileTreeRow, type FileTreeRowData } from './FileTreeRow'
@@ -54,7 +56,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
   const mem = treeMemoryBelongs(raw, hostId, sessionCode, tmuxInstance) ? raw : undefined
   const scrollRef = useRef<HTMLDivElement>(null)
 
-  const load = useCallback(async (path: string) => {
+  const load = useCallback(async function list(path: string): Promise<void> {
     const hidden = useFileTreePrefsStore.getState().showHidden
     const req = ++loadSeq
     updateTreeMemory(treeId, (m) => { if (!m.binding) m.binding = binding; m.loads.set(path, req) }, false)
@@ -69,7 +71,15 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
         ? { entries: [], truncated: false, unsupported: true }
         : { entries: [], truncated: false, error: e instanceof Error ? e.message : String(e) }
     }
-    if (getTreeMemory(treeId)?.loads.get(path) !== req) return // a newer listing of this level was started
+    const now = getTreeMemory(treeId)
+    if (now?.loads.get(path) !== req) return // a newer listing of this level was started
+    if (rootAbs && now.rootAbs && rootAbs !== now.rootAbs) {
+      // The session's directory is another one: what is remembered (a draft too) is of the old root, and with the new root
+      // written over it the next write would pass the daemon's check. The binding is the one known now, not this request's.
+      forgetTreeMemory(treeId)
+      updateTreeMemory(treeId, (m) => { m.binding = now.binding })
+      return list('')
+    }
     updateTreeMemory(treeId, (m) => {
       m.children.set(path, level)
       m.listedHidden = hidden
@@ -139,7 +149,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
 
   useLayoutEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = getTreeMemory(treeId)?.scrollTop ?? 0
-  }, [treeId])
+  }, [treeId, mem])
 
   const toggle = (path: string) => {
     const open = !getTreeMemory(treeId)?.expanded.has(path)
@@ -149,8 +159,7 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
 
   const select = (path: string) => updateTreeMemory(treeId, (m) => { m.selected = path })
 
-  const open = (row: Pick<EntryRow, 'name' | 'path' | 'size'>) => {
-    const rootAbs = getTreeMemory(treeId)?.rootAbs
+  const open = (row: Pick<EntryRow, 'name' | 'path' | 'size'>, rootAbs = getTreeMemory(treeId)?.rootAbs) => {
     const workspaceId = resolveWorkspaceId(paneId)
     if (!rootAbs || !workspaceId) return
     const dot = row.name.lastIndexOf('.')
@@ -160,6 +169,18 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
       { hostId, cwd: rootAbs, sourceWorkspaceId: workspaceId, sessionCode },
     )
   }
+
+  /** A write refused because the session's directory is another one by now: the tree it was asked in is closed. Returns whether it was that. */
+  const rootChanged = (e: unknown, mine: TreeMemory): boolean => {
+    if ((e as { fsCode?: string }).fsCode !== 'root_changed') return false
+    if (getTreeMemory(treeId) === mine) {
+      if (readPanel(treeId)?.content.kind === 'files') closePanel(treeId)
+      forgetTreeMemory(treeId)
+    }
+    useUndoToast.getState().show(t('file_tree.root_changed'))
+    return true
+  }
+  const nameErrorText = (e: unknown) => ((e as { fsCode?: string }).fsCode === 'exists' ? t('file_tree.name_exists') : fsErrorText(e, t))
 
   const setDraft = (change: (d: NonNullable<TreeMemoryDraft>) => void) =>
     updateTreeMemory(treeId, (m) => { if (m.draft) change(m.draft) })
@@ -174,20 +195,22 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
   const submitDraft = async (name: string) => {
     const mine = getTreeMemory(treeId)
     const d = mine?.draft
-    if (!d) return
+    if (!d || !mine.rootAbs) return
     if (invalidName(name)) return setDraft((x) => { x.error = t('file_tree.invalid_name') })
     const path = childPath(d.parent, name)
     try {
-      await treeCreate(hostId, sessionCode, { path, kind: d.kind })
+      await treeCreate(hostId, sessionCode, { path, kind: d.kind, expectedRoot: mine.rootAbs })
     } catch (e) {
-      const msg = (e as { status?: number }).status === 409 ? t('file_tree.name_exists') : fsErrorText(e, t)
+      if (rootChanged(e, mine)) return
+      const msg = nameErrorText(e)
       return setDraft((x) => { if (x === d) x.error = msg })
     }
     // a tree reset meanwhile (another session) is not this one's any more; a newer draft is left alone
     if (getTreeMemory(treeId) !== mine) return
     updateTreeMemory(treeId, (m) => { if (m.draft === d) { m.draft = null; m.selected = path } })
     await load(d.parent)
-    if (d.kind === 'file') open({ name, path, size: 0 })
+    // that listing may have started the tree over from another root: the file is in this one
+    if (d.kind === 'file') open({ name, path, size: 0 }, mine.rootAbs)
   }
 
   const setRenaming = (change: (r: NonNullable<TreeMemory['renaming']>) => void) =>
@@ -209,9 +232,10 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
     const targetTaken = () => Object.keys(useEditorStore.getState().buffers).some((k) => k === target || k.startsWith(`${target}/`))
     if (targetTaken()) return setRenaming((x) => { x.error = t('file_tree.open_buffer_exists') })
     try {
-      await treeRename(hostId, sessionCode, { from: r.path, to })
+      await treeRename(hostId, sessionCode, { from: r.path, to, expectedRoot: rootAbs })
     } catch (e) {
-      const msg = (e as { status?: number }).status === 409 ? t('file_tree.name_exists') : fsErrorText(e, t)
+      if (rootChanged(e, m)) return
+      const msg = nameErrorText(e)
       return setRenaming((x) => { if (x === r) x.error = msg })
     }
     // A buffer opened at the target while this was on its way is not overwritten: the old one stays at the old path,
@@ -226,9 +250,9 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
     await load(dirOf(to))
   }
 
-  // The dialog remembers the session it was opened for: it is not drawn, and deletes nothing, for any other.
-  const [pendingDelete, setPendingDelete] = useState<{ path: string; isDir: boolean; binding: string } | null>(null)
-  const pending = pendingDelete?.binding === binding ? pendingDelete : null
+  // The dialog belongs to the tree (its memory) it was opened in: it is not drawn, and deletes nothing, once that one is gone.
+  const [pendingDelete, setPendingDelete] = useState<{ path: string; isDir: boolean; of: TreeMemory } | null>(null)
+  const pending = pendingDelete && pendingDelete.of === mem ? pendingDelete : null
   // while the dialog is open its unsaved-files note follows the buffers
   useEditorStore((s) => (pending ? s.buffers : null))
   const [deleteError, setDeleteError] = useState<string | null>(null)
@@ -245,19 +269,22 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
   }
 
   const askDelete = (path: string) => {
+    if (!mem) return
     const isDir = !!getTreeMemory(treeId)?.children.has(path) || rows.some((r) => r.kind === 'entry' && r.path === path && r.isDir)
     setDeleteError(null)
-    setPendingDelete({ path, isDir, binding })
+    setPendingDelete({ path, isDir, of: mem })
   }
 
   const confirmDelete = async () => {
     const p = pending
     setPendingDelete(null)
-    const mine = getTreeMemory(treeId)
-    if (!p || !mine) return
+    if (!p) return
+    const mine = p.of
+    if (!mine.rootAbs || getTreeMemory(treeId) !== mine) return
     try {
-      await treeDelete(hostId, sessionCode, { path: p.path })
+      await treeDelete(hostId, sessionCode, { path: p.path, expectedRoot: mine.rootAbs })
     } catch (e) {
+      if (rootChanged(e, mine)) return
       return setDeleteError(fsErrorText(e, t))
     }
     // a tree reset meanwhile (another session) is not this one's any more
@@ -266,13 +293,14 @@ export function FileTreePane({ treeKey: treeId, paneId, hostId, sessionCode, tmu
     await load(dirOf(p.path))
   }
 
-  // path of the row the menu is for ('' is the root); the menu is anchored under that row's element
-  const [menu, setMenu] = useState<string | null>(null)
+  // path of the row the menu is for ('' is the root), and the tree it is in (see the dialog); the menu is anchored under that row's element
+  const [openedMenu, setMenu] = useState<{ path: string; of: TreeMemory | undefined } | null>(null)
+  const menu = openedMenu && openedMenu.of === mem ? openedMenu.path : null
   const menuAnchor = useRef<HTMLElement | null>(null)
   const openMenu = (path: string, el: HTMLElement) => {
     menuAnchor.current = el
     if (path) select(path)
-    setMenu(path)
+    setMenu({ path, of: mem })
   }
   const menuItems = (path: string): MenuEntry[] => {
     const rootAbs = getTreeMemory(treeId)?.rootAbs ?? ''
