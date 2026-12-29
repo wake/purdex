@@ -49,6 +49,8 @@ type provider struct {
 	cache        *convfeed.Cache
 	resolve      func(ctx context.Context, sessionID string) (convfeed.Source, error)
 	capabilities func(sessionID, backend string, live bool) *convmodel.Capabilities
+	light        LightSource // 便宜的燈號查詢；nil 表示只靠定期重新找檔
+	readOnly     bool        // 不接任何 Claude 專用的狀態，見下
 }
 
 func (m *Module) provider(name string) (provider, bool)
@@ -56,6 +58,11 @@ func (m *Module) provider(name string) (provider, bool)
 
 - 快照、WebSocket、prompts、search、`LastTurns`、`TurnsFrom` 改用查表；查不到照舊回 404 `provider_unsupported`（後兩者回 `ErrUnsupportedProvider`），檢查順序不變。
 - **每個 provider 一個快取**，不改快取的鍵。兩家不會共用同一筆 `Entry`，看 Codex 也不會把 Claude 的對話擠出去。代價是上限變成每家各 16 筆。
+- **`readOnly` 的 provider 不碰 Claude 專用的狀態**。這些狀態只以 session id 或全域計數為準，不分 provider：
+  - 送件階段（stages）與 `client_msg_id` 配對：不觀察、不輸出。
+  - 前一段對話（predecessor）、mod 回報的中斷、背景工作、Nexen 執行體的燈號：不套用。
+  - 核准：WebSocket 不呼叫 `HoldResponder` 也不訂閱，核准清單固定是空的。`HoldResponder` 是全域計數，否則光是打開一個 Codex 對話，daemon 就會以為有人能遠端回應，替 Claude 建立原本只在終端機處理的核准。
+- 搜尋的同時執行上限（2 個）刻意由各家共用：它保護的是主機 CPU。
 - `submit`、`interrupt`、`subagents` 與 git 路由保留原本的 `claude` 判斷。這幾條只有 Claude 有對應的實作，對其他 provider 回 404 就是正確行為。
 - `convfeed` 定義 `Normalizer` 介面，`CacheOptions.New` 給工廠，不給就是 `ccnorm`。`Change`、`Queued`、`ErrGap` 移到 `convmodel`，`ccnorm` 留別名。
 
@@ -73,7 +80,7 @@ type Normalizer interface {
 }
 ```
 
-**驗收**：既有測試的斷言一條都不改；同一批黃金輸入在改動前後各跑一次 HTTP 與 WebSocket，輸出除了隨機的 epoch 之外位元組相同；以假的第二個 provider 證明兩家互不影響。
+**驗收**：既有測試的斷言一條都不改；同一批黃金輸入在改動前後各跑一次 HTTP 與 WebSocket，輸出除了隨機的 epoch 之外位元組相同；以假的第二個 provider，用同一個 session id 證明兩家的內容與上述狀態互不影響。
 
 ## P2：對話模型的新欄位
 
@@ -91,7 +98,8 @@ type Normalizer interface {
 - 舊客戶端看到多檔的步驟會沒有 diff，但 `summary` 已寫出改了幾個檔。
 - `subagent` 的 `model`、`tokens`、`last_message` 不加：rollout 裡沒有可靠來源。`fork`、`rewind`、`goal` 等能力值不加：沒有人用。
 - iOS 說明寫進 `testdata/conversation/v1/README.md` 的「Changes the Apps must re-pin for」，每個欄位附 JSON 範例與「沒有這個欄位時怎麼顯示」。
-- 黃金檔由 P3a 的 Codex 案例提供；P2 以 `convmodel` 的 JSON 與驗證測試涵蓋。
+- `header` 的欄位要從正規化器一路接到線上：`Normalizer.Header`、`Entry` 的比較與 revision、`headerOf`。現在 `Entry` 與 `headerOf` 都只看 `model`、`effort`，單獨更新用量不會送出。測試要證明只有用量或 `settings` 改變時，HTTP 增量與 WebSocket 都收得到。
+- 黃金檔由 P3a 的 Codex 案例提供；P2 以 `convmodel` 的 JSON 與驗證測試，加上面那條接線測試涵蓋。
 
 ## P3a：Codex 正規化器
 
@@ -157,9 +165,14 @@ type Normalizer interface {
 兩者都用 `transcriptpath.Open` 開檔，拒絕 symlink 與根目錄以外的路徑，並核對首列的 `payload.id` 等於要找的 session id。只開 `rollout-*.jsonl`，不碰 `~/.codex` 的其他檔。
 
 - **revert** 會另開新檔並以 `history_base` 指向舊檔的前段。第一版只顯示新檔的部分，另開 issue 追蹤接回前段。本機 426 個檔都沒有 `history_base`。
-- **轉檔、封存**會換檔或搬檔，現有的 inode 比對會偵測到並從頭重讀。
+- **轉檔**會換成另一個檔，現有的 inode 比對會偵測到並從頭重讀。**封存**只是改名，inode 不變，重新找檔後接著原進度讀，內容相同所以不必重讀。
+- **格式不支援**：`convfeed` 新增 `ErrUnsupportedFormat`，由 resolver 回傳。HTTP 與 WebSocket 握手回 404 `provider_unsupported`。已連線的 WebSocket 重新找檔時遇到它就關閉連線，客戶端重連時由握手得到答案。
 
-**燈號**：`ConfirmedOwners` 與 `LightStatus` 目前只收 `cc`，改成由呼叫端指定 agent 種類，Claude 的查詢結果不變。
+**燈號**：`ConfirmedOwners` 與 `LightStatus` 目前只收 `cc`，改成由呼叫端指定 agent 種類，Claude 的查詢結果不變。要一起處理的：
+
+- `ConfirmedOwners` 後段的 owner pass 也要認得 Codex，不是只改開頭的篩選。
+- 兩支最後都會套上 Claude mod 的燈號，Codex 不套。
+- `conversation` 模組以 Codex 專用的 adapter 接上，填進 `provider` 的 `resolve` 與 `light`。
 
 **能力表**另寫，不走 `capabilitiesFor`：那支會對活著又沒有 mod 的對話宣告 `send: "keys"`，並且一律宣告可以回答提問。
 
@@ -181,7 +194,7 @@ type Normalizer interface {
 **P4a 接線**
 
 - 能不能開 deck：`lib/nex/handoff-gate.ts` 的判斷與 `useConversationOfPane.ts` 各擋一次，兩處都要放行 Codex，條件是 host 有 `conversations.codex.v1`。交接給 Nexen 的按鈕仍只給 Claude。
-- provider 由 pane 的 agent 種類決定，傳到 `api.ts` 與 `ws.ts`。`send.ts` 與 `git-review/api.ts` 不改；Codex 對話隱藏 git 審查按鈕。
+- provider 由 pane 的 agent 種類決定，與 session id 一起由 `useConversationOfPane` 回傳，再傳到 store 的 `acquire`、首次載入、增量、分頁、跳轉與 WebSocket，以及自己發請求的 `PromptsTab` 與 `SearchTab`。測試要證明這幾條路都打到 `codex` 的網址。`send.ts` 與 `git-review/api.ts` 不改；Codex 對話隱藏 git 審查按鈕。
 - store、草稿、捲動的鍵不加 provider：兩家的 session id 都是 UUID，不會相撞，改鍵反而要遷移已存的草稿。
 - **輸入框**：現在能力表還沒載入時視為可送，而且一讀到 session id 就綁上會打字進 tmux 的 adapter。Codex 不綁這個 adapter，從第一個畫面起就是停用。停用時不顯示既有的「沒有 Purdex mod」文案，那句話對 Codex 不成立。
 
@@ -200,6 +213,7 @@ type Normalizer interface {
 
 - 標頭既有位置換成 Codex 的圖示與名稱。
 - 多檔修改沿用步驟卡的 diff，逐檔列出。
+- subagent 的步驟只顯示狀態，不能展開：展開會去讀只有 Claude 支援的路由。
 - 狀態列的模型、context 與額度改讀 `header.usage`；Claude 照舊讀自己的來源。
 - 不加說明文字。前後截圖用隱藏視窗與假資料。
 
