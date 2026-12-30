@@ -44,6 +44,8 @@ func (n *Normalizer) stepItem(r rawItem, e *rawEvent) convmodel.Item {
 	switch r.Type {
 	case "CommandExecution":
 		command(s, e.Item)
+	case "FileChange":
+		n.fileChange(s, e.Item)
 	case "McpToolCall":
 		n.mcpCall(s, e.Item)
 	case "DynamicToolCall":
