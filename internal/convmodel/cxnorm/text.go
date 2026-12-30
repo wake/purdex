@@ -13,10 +13,11 @@ import (
 const maxMediaType = 256
 
 // item converts one completed item; false means it was skipped and counted.
-func (n *Normalizer) item(r rawItem, e *rawEvent) (convmodel.Item, bool) {
+func (n *Normalizer) item(r rawItem, e *rawEvent, off int64) (convmodel.Item, bool) {
 	switch r.Type {
 	case "UserMessage", "AgentMessage", "Reasoning", "Plan", "ContextCompaction",
-		"CommandExecution", "McpToolCall", "DynamicToolCall", "WebSearch", "ImageView", "ImageGeneration", "FileChange":
+		"CommandExecution", "McpToolCall", "DynamicToolCall", "WebSearch", "ImageView", "ImageGeneration", "FileChange",
+		"SubAgentActivity", "CollabAgentToolCall":
 	case "Extension":
 		if r.Kind != "web.search" {
 			n.skipDyn("item:Extension/" + r.Kind)
@@ -31,8 +32,10 @@ func (n *Normalizer) item(r rawItem, e *rawEvent) (convmodel.Item, bool) {
 		return convmodel.Item{}, false
 	}
 	switch r.Type {
-	case "CommandExecution", "McpToolCall", "DynamicToolCall", "WebSearch", "Extension", "ImageView", "ImageGeneration", "FileChange":
+	case "CommandExecution", "McpToolCall", "DynamicToolCall", "WebSearch", "Extension", "ImageView", "ImageGeneration", "FileChange", "CollabAgentToolCall":
 		return n.stepItem(r, e), true
+	case "SubAgentActivity":
+		return n.activity(r, e, off)
 	case "UserMessage":
 		return n.userItem(r)
 	case "Reasoning":

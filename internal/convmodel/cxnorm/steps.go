@@ -56,6 +56,10 @@ func (n *Normalizer) stepItem(r rawItem, e *rawEvent) convmodel.Item {
 		imageView(s, e.Item)
 	case "ImageGeneration":
 		imageGeneration(s, e.Item)
+	case "SubAgentActivity":
+		activityFields(s, r.Kind, e.Item)
+	case "CollabAgentToolCall":
+		collabCall(s, e.Item)
 	}
 	s.Tool, _ = convmodel.CapText(s.Tool, maxToolName)
 	s.Summary = convmodel.OneLine(s.Summary)
