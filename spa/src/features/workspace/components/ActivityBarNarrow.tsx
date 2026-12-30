@@ -32,10 +32,12 @@ function SortableWorkspaceButton({ workspace: ws, isActive, onSelect, onContextM
   // pointer-only, and the inner <button> is already the focusable element (#2531). Mouse drag uses `listeners`.
   const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: ws.id })
   const { unreadCount, aggregatedStatus } = useWorkspaceIndicators(ws.tabs)
+  const t = useI18nStore((s) => s.t)
   const showBadge = !isActive && unreadCount > 0
+  const statusName = aggregatedStatus && !isActive && t(`agent.light.${aggregatedStatus === 'stale' ? 'timed_out' : aggregatedStatus}`)
   const tooltipExtras = [
     showBadge && `${unreadCount} unread`,
-    aggregatedStatus && !isActive && aggregatedStatus,
+    statusName,
   ].filter(Boolean)
   const tooltipText = tooltipExtras.length > 0 ? `${ws.name} (${tooltipExtras.join(', ')})` : ws.name
 
@@ -68,7 +70,7 @@ function SortableWorkspaceButton({ workspace: ws, isActive, onSelect, onContextM
         aria-label={[
           ws.name,
           showBadge && `${unreadCount} unread`,
-          aggregatedStatus && !isActive && aggregatedStatus,
+          statusName,
         ].filter(Boolean).join(', ')}
         onClick={() => onSelect(ws.id)}
         onContextMenu={(e) => {

@@ -202,8 +202,8 @@ describe('renderInlineTabIcon', () => {
       const { container } = renderAwaiting(style, { agentStatus: undefined })
       expect(q(container, 'tab-status-awaiting-hand')).toBeInTheDocument()
       const light = q(container, 'tab-status-awaiting')!
-      expect(light).toHaveAttribute('title', '等待核准')
-      expect(light).toHaveAttribute('aria-label', '等待核准')
+      expect(light).toHaveAttribute('title', '等使用者回答：等待核准')
+      expect(light).toHaveAttribute('aria-label', '等使用者回答：等待核准')
     })
 
     // User decision 2026-10-08: awaiting approval is a must-show exception that overrides the lights-off ('icon') choice.
@@ -212,8 +212,8 @@ describe('renderInlineTabIcon', () => {
       const { container } = renderAwaiting('icon')
       expect(q(container, 'tab-status-awaiting-hand')).toBeInTheDocument()
       const light = q(container, 'tab-status-awaiting')!
-      expect(light).toHaveAttribute('title', '等待核准')
-      expect(light).toHaveAttribute('aria-label', '等待核准')
+      expect(light).toHaveAttribute('title', '等使用者回答：等待核准')
+      expect(light).toHaveAttribute('aria-label', '等使用者回答：等待核准')
     })
 
     it('icon style + awaiting + no agentStatus yet (cold start): the hand', () => {
@@ -241,5 +241,18 @@ describe('renderInlineTabIcon', () => {
       expect(container.querySelector('[data-testid="tab-status-indicator"]')).toBeInTheDocument()
       expect(container.querySelector('[data-testid="tab-status-awaiting"]')).toBeNull()
     })
+  })
+})
+
+describe('renderInlineTabIcon — 執行完成', () => {
+  afterEach(() => { act(() => { useI18nStore.getState().setLocale('en') }) })
+
+  it.each(['dot', 'iconDot', 'badge'] as const)('%s: an unread idle light reads 執行完成, not on the active tab', (tabIndicatorStyle) => {
+    act(() => { useI18nStore.getState().setLocale('zh-TW') })
+    const draw = (isActive: boolean) => render(renderInlineTabIcon({ IconComponent: Terminal, agentStatus: 'idle', tabIndicatorStyle, isActive, subagentRefs: EMPTY, isUnread: true }))
+    const unread = draw(false)
+    expect(unread.getByTestId('tab-status-indicator')).toHaveAttribute('title', '執行完成')
+    unread.unmount()
+    expect(draw(true).getByTestId('tab-status-indicator')).not.toHaveAttribute('title')
   })
 })

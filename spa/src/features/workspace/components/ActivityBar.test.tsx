@@ -204,7 +204,7 @@ describe('ActivityBar', () => {
 
     render(<ActivityBar {...defaultProps} activeWorkspaceId="ws-1" />)
 
-    expect(screen.getByLabelText('Server, running')).toBeTruthy()
+    expect(screen.getByLabelText('Server, Running')).toBeTruthy()
   })
 
   it('excludes status from aria-label for active workspace', () => {

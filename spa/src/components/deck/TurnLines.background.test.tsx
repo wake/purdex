@@ -58,7 +58,7 @@ describe('the running line', () => {
   })
   it('the waiting line stays as it is', () => {
     render(<LiveTurnLine status="waiting" background={{ shell: 1 }} turns={[{ outcome: 'running', started_at: T0, items: [] }]} />)
-    expect(screen.getByTestId('turn-live').textContent).toBe('✻Waiting for you')
+    expect(screen.getByTestId('turn-live').textContent).toBe('✻Waiting for the user')
   })
 })
 
@@ -66,19 +66,19 @@ describe('the closing line', () => {
   const turn = { outcome: 'done', started_at: T0, ended_at: T0 + 20_000, items: [] }
   it('ends with what still runs, when the caller gives it (the last turn)', () => {
     render(<DoneTurnLine turn={turn} background={{ shell: 1 }} />)
-    expect(screen.getByTestId('turn-done').textContent).toBe('✻Done · 20s · 02:55 · 1 background command(s) still running')
+    expect(screen.getByTestId('turn-done').textContent).toBe('✻Finished · 20s · 02:55 · 1 background command(s) still running')
   })
   it('Chinese: 「· 1 個背景指令仍在執行」, several kinds with 、', () => {
     useI18nStore.getState().setLocale('zh-TW')
     render(<DoneTurnLine turn={turn} background={{ shell: 1 }} />)
-    expect(screen.getByTestId('turn-done').textContent).toBe('✻完成 · 20 秒 · 02:55 · 1 個背景指令仍在執行')
+    expect(screen.getByTestId('turn-done').textContent).toBe('✻執行完成 · 20 秒 · 02:55 · 1 個背景指令仍在執行')
     cleanup()
     render(<DoneTurnLine turn={{ ...turn, output_tokens: 3100 }} background={{ subagent: 2, other: 1 }} />)
-    expect(screen.getByTestId('turn-done').textContent).toBe('✻完成 · 20 秒 · ↓ 3.1k · 02:55 · 2 個背景 subagent、1 個背景工作仍在執行')
+    expect(screen.getByTestId('turn-done').textContent).toBe('✻執行完成 · 20 秒 · ↓ 3.1k · 02:55 · 2 個背景 subagent、1 個背景工作仍在執行')
   })
   it('without it the line is what it was', () => {
     render(<DoneTurnLine turn={turn} />)
-    expect(screen.getByTestId('turn-done').textContent).toBe('✻Done · 20s · 02:55')
+    expect(screen.getByTestId('turn-done').textContent).toBe('✻Finished · 20s · 02:55')
   })
 })
 

@@ -1,7 +1,7 @@
 // spa/src/components/team/team-ghost-fold-names.test.tsx — the sidebar's ghost lead row and the collapsed team's fold dots name the persona (name pool v2 spec §9.3): the face and the
 // name on the ghost row, the name in the tooltips; a seat that is no persona keeps its title; the DAEMON-RESOLVED address is the only thing that names a persona.
-import { describe, it, expect, beforeEach } from 'vitest'
-import { act, render, screen } from '@testing-library/react'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { TeamGhostLeadRow } from './TeamGhostLeadRow'
 import { TeamSidebarBlock } from './TeamSidebarBlock'
 import type { TeamSeatView } from './team-display'
@@ -83,6 +83,21 @@ describe('the collapsed team\'s fold dots', () => {
     expect([style().border, style().background]).toEqual(['1px dashed rgb(250, 204, 21)', 'transparent'])
     send({})
     expect(style().border).toBe('')
+  })
+
+  it('name the state after the seat: 席位名稱：狀態, minutes recounted on hover', () => {
+    seedKenji()
+    vi.useFakeTimers({ now: 1000 })
+    folded([seat({ sessionId: 'a', role: 'member' })])
+    const send = (over: object) => act(() => useAgentStore.getState().applyHookEvent('h1', 's1', { agent_type: 'cc', status: 'running', raw_event_name: 'mod', broadcast_ts: 1, ...over }))
+    send({})
+    expect(dotTitles()).toEqual(['Kenji：執行中'])
+    send({ stale_ms: 60_000 })
+    expect(dotTitles()).toEqual(['Kenji：連線逾時：1 分鐘沒有更新'])
+    vi.setSystemTime(1000 + 2 * 60_000)
+    fireEvent.mouseEnter(screen.getByTestId('team-fold-dot'))
+    expect(dotTitles()).toEqual(['Kenji：連線逾時：3 分鐘沒有更新'])
+    vi.useRealTimers()
   })
 
   it('redraw when the persona collection arrives later', () => {

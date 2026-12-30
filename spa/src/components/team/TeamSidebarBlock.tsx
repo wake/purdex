@@ -11,7 +11,7 @@ import { TeamMemberBeads } from './TeamMemberBeads'
 import { useAgentStore } from '../../stores/useAgentStore'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { compositeKey } from '../../lib/composite-key'
-import { isStale } from '../../lib/agent-lights/light-note'
+import { lightNoteOf, lightTitle } from '../../lib/agent-lights/light-note'
 import { seatName, usePersonaRevision } from '../../lib/names/seat'
 
 /** The four light colors (same as the tab lights). */
@@ -20,12 +20,22 @@ const LIGHT_COLOR = { running: '#4ade80', waiting: '#facc15', idle: '#6b7280', e
 function MemberLightDot({ member }: { member: TeamSeatView }) {
   usePersonaRevision() // the tooltip reads the persona store without subscribing
   const status = useAgentStore((s) => (member.hostId !== '' && member.sessionCode !== '' ? s.statuses[compositeKey(member.hostId, member.sessionCode)] : undefined))
-  const stale = useAgentStore((s) => isStale(status, s.lastEvents[compositeKey(member.hostId, member.sessionCode)]))
+  const event = useAgentStore((s) => s.lastEvents[compositeKey(member.hostId, member.sessionCode)])
+  const t = useI18nStore((s) => s.t)
+  const note = lightNoteOf(status, event)
+  const stale = note?.kind === 'stale'
+  const title = () => {
+    const alias = seatName(member.address, member.title)
+    const state = lightTitle(status, note, false, t) // a member's unread is not shown here
+    return state ? t('team.seat_state_suffix', { alias, state }) : alias
+  }
   return (
     <span
+      key={stale ? note.receivedAt : undefined} // as in TabStatusIndicator
       data-testid="team-fold-dot"
       data-status={status ?? 'none'}
-      title={seatName(member.address, member.title)}
+      title={title()}
+      onMouseEnter={(e) => { e.currentTarget.title = title() }}
       className="w-1.5 h-1.5 rounded-full flex-shrink-0"
       style={stale
         ? { border: `1px dashed ${LIGHT_COLOR.waiting}`, background: 'transparent' }

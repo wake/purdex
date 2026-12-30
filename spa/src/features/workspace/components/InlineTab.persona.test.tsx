@@ -64,7 +64,7 @@ describe('a session row with a persona', () => {
     setPeers(peerRow('mlab/work-freya'))
     mount()
     expect(avatar()).not.toBeNull()
-    const img = within(avatar()!).getByRole('img')
+    const img = within(avatar()!).getByRole('img', { name: 'Freya' })
     expect(img).toHaveAttribute('aria-label', 'Freya')
     expect(img).toHaveStyle({ width: '18px', height: '18px' })
     expect(screen.queryByTestId('inline-tab-dot-overlay')).toBeNull() // the agent icon's slot is not there
@@ -74,7 +74,7 @@ describe('a session row with a persona', () => {
     useTeamRosterStore.getState().apply('h1', [roster('mlab/work-kenji')])
     setPeers(peerRow('mlab/work-freya'))
     mount()
-    expect(within(avatar()!).getByRole('img')).toHaveAttribute('aria-label', 'Kenji')
+    expect(within(avatar()!).getByRole('img', { name: 'Kenji' })).toBeInTheDocument()
   })
 
   it('the name is semibold and the title follows it, muted', () => {

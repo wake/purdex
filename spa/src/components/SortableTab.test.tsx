@@ -543,8 +543,8 @@ describe('SortableTab — worker awaiting approval', () => {
     render(<SortableTab {...defaultProps} tab={workerTab(true)} pinned />)
     expect(screen.getByTestId('tab-status-awaiting-hand')).toBeTruthy()
     const light = screen.getByTestId('tab-status-awaiting')
-    expect(light).toHaveAttribute('title', '等待核准')
-    expect(light).toHaveAttribute('aria-label', '等待核准')
+    expect(light).toHaveAttribute('title', '等使用者回答：等待核准')
+    expect(light).toHaveAttribute('aria-label', '等使用者回答：等待核准')
   })
 
   it.each([false, true])('cold load (pinned=%s): a pending summary shows the hand before the projection writes a status', (pinned) => {
@@ -553,8 +553,8 @@ describe('SortableTab — worker awaiting approval', () => {
     render(<SortableTab {...defaultProps} tab={workerTab(pinned)} pinned={pinned} />)
     expect(screen.getByTestId('tab-status-awaiting-hand')).toBeTruthy()
     const light = screen.getByTestId('tab-status-awaiting')
-    expect(light).toHaveAttribute('title', '等待核准')
-    expect(light).toHaveAttribute('aria-label', '等待核准')
+    expect(light).toHaveAttribute('title', '等使用者回答：等待核准')
+    expect(light).toHaveAttribute('aria-label', '等使用者回答：等待核准')
   })
 
   describe("tabIndicatorStyle 'icon' (status lights off): awaiting is still shown", () => {
@@ -566,8 +566,8 @@ describe('SortableTab — worker awaiting approval', () => {
       render(<SortableTab {...defaultProps} tab={workerTab(pinned)} pinned={pinned} />)
       expect(screen.getByTestId('tab-status-awaiting-hand')).toBeTruthy()
       const light = screen.getByTestId('tab-status-awaiting')
-      expect(light).toHaveAttribute('title', '等待核准')
-      expect(light).toHaveAttribute('aria-label', '等待核准')
+      expect(light).toHaveAttribute('title', '等使用者回答：等待核准')
+      expect(light).toHaveAttribute('aria-label', '等使用者回答：等待核准')
     })
 
     it('cold load: a pending summary shows the hand', () => {

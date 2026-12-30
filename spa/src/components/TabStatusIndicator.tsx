@@ -4,7 +4,7 @@ import type { AgentStatus } from '../stores/useAgentStore'
 import { STATUS_COLORS } from './status-colors'
 import { OVERLAY_DOT, OVERLAY_ERROR, OVERLAY_RING } from './overlay-dot'
 import { useI18nStore } from '../stores/useI18nStore'
-import { lightNoteTitle, staleLightProps, type LightNote } from '../lib/agent-lights/light-note'
+import { lightProps, lightTitle, type LightNote } from '../lib/agent-lights/light-note'
 import { TitledLight } from './TitledLight'
 
 /** Render mode — orthogonal to the tab-level indicator style. */
@@ -17,7 +17,7 @@ interface Props {
   isUnread?: boolean
   /**
    * A live worker waiting on a permission request (useTabDisplay's `isAwaitingApproval`): a waiting light — whatever
-   * `status` says, which may not have caught up yet — plus a warning-coloured HandPalm, with 「等待核准」 as the
+   * `status` says, which may not have caught up yet — plus a warning-coloured HandPalm, with 「等使用者回答：等待核准」 as the
    * tooltip and accessible name. The light keeps its exact geometry (a request arriving or being answered never
    * moves or resizes it): overlay keeps the waiting dot and adds the hand immediately to its left; replace draws the
    * hand inside the dot's own 8×8 slot. Unread never overrides ask: in overlay (single-dot) the waiting dot stays yellow even when unread (unread tints
@@ -43,19 +43,20 @@ export function TabStatusIndicator({ status, mode, isActive, isUnread = false, a
 
   const isRunning = shown === 'running'
   const isError = shown === 'error'
-  const awaitingLabel = awaitingApproval ? t('executions.activity.awaiting_approval') : ''
+  const awaitingLabel = awaitingApproval
+    ? t('agent.light.failed_with_message', { reason: t('agent.light.waiting'), message: t('executions.activity.awaiting_approval') })
+    : ''
+  const title = () => lightTitle(shown, note, isUnread, t)
   // A note that does not match the status is ignored, so a stale one from a caller never draws.
   const isInterrupted = shown === 'idle' && note?.kind === 'interrupted'
-  const interruptedLabel = isInterrupted ? lightNoteTitle(note, t) : undefined
-  const failedLabel = isError && note?.kind === 'failed' ? lightNoteTitle(note, t) : undefined
   const isStale = isRunning && note?.kind === 'stale'
   // The square is the dot without its rounding.
   const dotTestId = isInterrupted ? 'tab-status-interrupted' : isStale ? 'tab-status-stale' : 'tab-status-indicator'
-  // A new report is a new span: the pointer's minutes are written past React (staleLightProps) and must not outlive it.
+  // A new report is a new span: the pointer's minutes are written past React (lightProps) and must not outlive it.
   const dotKey = isStale ? note.receivedAt : undefined
   const dotShape = isInterrupted ? '' : 'rounded-full'
-  const labelProps = isInterrupted ? { role: 'img', 'aria-label': interruptedLabel, title: interruptedLabel }
-    : isStale ? staleLightProps(note, t) : {}
+  // The awaiting wrapper already names the light; a second name on the dot would be read twice.
+  const labelProps = awaitingApproval ? {} : lightProps(title)
   const fill = (color: string) => isStale
     ? { border: `1px dashed ${color}`, backgroundColor: 'transparent' }
     : { backgroundColor: color }
@@ -67,7 +68,7 @@ export function TabStatusIndicator({ status, mode, isActive, isUnread = false, a
 
     if (isError) {
       return (
-        <TitledLight title={failedLabel}>
+        <TitledLight title={title()}>
           <WarningDiamond
             data-testid="tab-status-error"
             size={OVERLAY_ERROR.size}
@@ -159,7 +160,7 @@ export function TabStatusIndicator({ status, mode, isActive, isUnread = false, a
 
   if (isError) {
     return (
-      <TitledLight title={failedLabel}>
+      <TitledLight title={title()}>
         <WarningDiamond
           data-testid="tab-status-error"
           size={14}
