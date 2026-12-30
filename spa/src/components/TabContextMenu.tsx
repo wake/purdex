@@ -102,9 +102,7 @@ export function TabContextMenu({ tab, position, onClose, onAction, hasOtherUnloc
     { label: t('tab.unlock'), action: 'unlock' as const, show: tab.locked },
     { label: t('tab.pin'), action: 'pin' as const, show: !tab.pinned, disabled: inTeam, title: inTeam ? t('tab.pin_team_disabled') : undefined },
     { label: t('tab.unpin'), action: 'unpin' as const, show: tab.pinned },
-    // Tear-off section (the 'tearOff' handler checks window.electronAPI)
-    'separator',
-    { label: t('tab.move_new_window'), action: 'tearOff' as const, show: true, disabled: tab.locked },
+    // COMPAT(window-move-hidden) revisit:2027-01-31 #4407 修好後放回來
     // MergeToTab section
     ...(targetTabs && targetTabs.length > 0 ? [
       'separator' as const,

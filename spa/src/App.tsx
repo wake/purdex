@@ -36,7 +36,6 @@ import { useElectronIpc } from './hooks/useElectronIpc'
 import { useDeeplinkResolver } from './hooks/useDeeplinkResolver'
 import { useNewTabBootstrap } from './hooks/useNewTabBootstrap'
 import { useTabWorkspaceActions } from './features/workspace/hooks'
-import { useWorkspaceWindowActions } from './hooks/useWorkspaceWindowActions'
 import {
   getVisibleTabIds,
   nextWorkspaceName,
@@ -105,8 +104,6 @@ export default function App() {
   useEffect(() => {
     useLayoutStore.getState().reconcileWorkspaceExpanded(wsIdsKey ? wsIdsKey.split(',') : [])
   }, [wsIdsKey])
-
-  const { handleWsTearOff, handleWsMergeTo } = useWorkspaceWindowActions()
 
   // --- Derived state ---
   const activeTab = activeTabId ? tabs[activeTabId] : undefined
@@ -310,8 +307,7 @@ export default function App() {
           <WorkspaceContextMenu
             position={wsContextMenu.position}
             onSettings={() => openWsSettings(wsContextMenu.wsId)}
-            onTearOff={window.electronAPI ? () => handleWsTearOff(wsContextMenu.wsId) : undefined}
-            onMergeTo={window.electronAPI ? (targetWindowId) => handleWsMergeTo(wsContextMenu.wsId, targetWindowId) : undefined}
+            // COMPAT(window-move-hidden) revisit:2027-01-31 #4407 修好後放回來
             onClose={handleCloseWsContextMenu}
           />
         )}
