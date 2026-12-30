@@ -1,6 +1,9 @@
 package store
 
-import "errors"
+import (
+	"database/sql"
+	"errors"
+)
 
 // ErrHookOutOfOrder reports that a hook's status was refused because the row
 // already carries the status of a hook that arrived later. It is not a failure.
@@ -57,4 +60,14 @@ func (s *FramesStore) UpdateHookPath(frame Frame) error {
 		return err // sql.ErrNoRows when the frame is gone
 	}
 	return ErrHookOutOfOrder
+}
+
+// StatusSetAfter reports whether a hook that arrived after seq already set the frame's status. A missing frame is false.
+func (s *FramesStore) StatusSetAfter(frameID string, seq int64) (bool, error) {
+	var after bool
+	err := s.db.QueryRow(`SELECT status_seq > ? FROM agent_frames WHERE frame_id = ?`, seq, frameID).Scan(&after)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return after, err
 }

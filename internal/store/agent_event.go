@@ -188,7 +188,7 @@ func (s *AgentEventStore) Frames() (*FramesStore, error) {
 	// a table migrated a moment ago) is the 0 the counter would have started
 	// at anyway.
 	var maxSeq sql.NullInt64
-	if err := s.db.QueryRow(`SELECT MAX(MAX(identity_seq, status_seq)) FROM agent_frames`).Scan(&maxSeq); err != nil {
+	if err := s.db.QueryRow(`SELECT MAX(MAX(identity_seq, status_seq, session_start_seq)) FROM agent_frames`).Scan(&maxSeq); err != nil {
 		return nil, fmt.Errorf("frames store: read identity_seq high-water mark: %w", err)
 	}
 	if maxSeq.Valid {

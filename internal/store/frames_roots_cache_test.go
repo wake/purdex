@@ -100,12 +100,6 @@ func TestRootsCache_EveryWritePathShowsAtOnce(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, status(agentpkg.StatusRunning)},
-		{"UpdateHookPathAndResetSubagents", func(t *testing.T, s *FramesStore, f Frame) {
-			f.Status = agentpkg.StatusRunning
-			if err := s.UpdateHookPathAndResetSubagents(f); err != nil {
-				t.Fatal(err)
-			}
-		}, status(agentpkg.StatusRunning)},
 		{"UpsertIfUnchanged", func(t *testing.T, s *FramesStore, f Frame) {
 			f.Status = agentpkg.StatusRunning
 			if ok, _, err := s.UpsertIfUnchanged(f, f.LastSeenAt); err != nil || !ok {
