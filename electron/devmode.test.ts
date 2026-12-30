@@ -28,7 +28,7 @@ describe('local daemon wiring', () => {
   it('main registers the four IPC handlers inside the dev gate and calls ensureRunning on ready', () => {
     const main = src('main.ts')
     for (const ch of ['dev:local-daemon-status', 'dev:local-daemon-install', 'dev:local-daemon-start', 'dev:local-daemon-restart']) {
-      expect(main).toContain(`ipcMain.handle('${ch}'`)
+      expect(main).toContain(`appIpc.handle('${ch}'`)
     }
     expect(main).toContain('localDaemon.ensureRunning()')
     // applyUpdate must run inside the lock — the exact wrapping form.
@@ -37,7 +37,7 @@ describe('local daemon wiring', () => {
     const gate = main.indexOf("if (process.env.PDX_DEV_MODE !== '0') {")
     expect(gate).toBeGreaterThan(-1)
     for (const ch of ['dev:local-daemon-status', 'dev:local-daemon-install', 'dev:local-daemon-start', 'dev:local-daemon-restart']) {
-      expect(main.indexOf(`ipcMain.handle('${ch}'`)).toBeGreaterThan(gate)
+      expect(main.indexOf(`appIpc.handle('${ch}'`)).toBeGreaterThan(gate)
     }
     const ready = main.indexOf('localDaemon.ensureRunning()')
     expect(main.lastIndexOf("process.env.PDX_DEV_MODE !== '0'", ready)).toBeGreaterThan(-1)
@@ -54,8 +54,8 @@ describe('local daemon wiring', () => {
     const gate = main.indexOf("if (process.env.PDX_DEV_MODE !== '0') {")
     expect(gate).toBeGreaterThan(-1)
     for (const ch of ['dev:local-daemon-path-link', 'dev:local-daemon-path-add-to-shell']) {
-      expect(main).toContain(`ipcMain.handle('${ch}'`)
-      expect(main.indexOf(`ipcMain.handle('${ch}'`)).toBeGreaterThan(gate)
+      expect(main).toContain(`appIpc.handle('${ch}'`)
+      expect(main.indexOf(`appIpc.handle('${ch}'`)).toBeGreaterThan(gate)
     }
   })
 
