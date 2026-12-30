@@ -148,6 +148,17 @@ export function masterWorkspaceIds(): ReadonlySet<string> | null {
   return read.settled ? new Set(read.world.workspaces.map((ws) => ws.id).filter(isSyncableWorkspaceId)) : null
 }
 
+/**
+ * The MASTER world's workspace ids — from the parked master while a local profile is on screen — or `null` while
+ * nobody can say where that world is (master-world.ts). `null` is never "no workspaces": every caller below turns
+ * it into "do nothing yet". Read as an empty list it would make every `tabs.*` of the SOT look unrendered, and
+ * under `push` the orphan sweep would DELETE them.
+ */
+export function localWorkspaceIds(): string[] | null {
+  const read = readMasterWorld()
+  return read.settled ? read.world.workspaces.map((w) => w.id) : null
+}
+
 // === Writing ===
 
 /** What a write of the tab world names. `activeTabId` is optional: see `repointActiveTab`. */
