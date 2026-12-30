@@ -1,6 +1,10 @@
 package cxnorm
 
 import (
+	"encoding/base64"
+	"io"
+	"mime"
+	"slices"
 	"strings"
 
 	"github.com/wake/purdex/internal/convmodel"
@@ -24,12 +28,9 @@ func (n *Normalizer) item(r rawItem, e *rawEvent) (convmodel.Item, bool) {
 	case "UserMessage":
 		return n.userItem(r)
 	case "Reasoning":
-		text := strings.Join(r.SummaryText, "\n\n")
-		if strings.TrimSpace(text) == "" {
-			text = ""
-		}
+		parts := slices.DeleteFunc(r.SummaryText, func(p string) bool { return strings.TrimSpace(p) == "" })
 		th := &convmodel.Thinking{ID: r.ID, At: n.at}
-		th.Text, th.Truncated = convmodel.CapText(text, convmodel.MaxText)
+		th.Text, th.Truncated = convmodel.CapText(strings.Join(parts, "\n\n"), convmodel.MaxText)
 		if from, to := e.StartedMS.p, e.EndedMS.p; from != nil && to != nil && *to > *from {
 			th.DurationMS = *to - *from
 		}
@@ -81,18 +82,24 @@ func (n *Normalizer) userItem(r rawItem) (convmodel.Item, bool) {
 	return convmodel.Item{Type: convmodel.ItemUser, User: u}, true
 }
 
-// imageOf keeps only the type and decoded size of a data URL; of any other
-// reference nothing is kept.
+// imageOf keeps only the type and decoded size of an image data URL. Nothing is
+// kept of any other reference, nor a type that is not one: it may be a path.
 func imageOf(url string) convmodel.Image {
-	rest, ok := strings.CutPrefix(url, "data:")
-	end := strings.IndexAny(rest, ";,")
-	if !ok || end < 0 {
+	head, data, _ := strings.Cut(url, ",")
+	media, params, _ := strings.Cut(strings.TrimPrefix(head, "data:"), ";")
+	if !strings.HasPrefix(head, "data:image/") || len(media) > maxMediaType {
 		return convmodel.Image{}
 	}
-	media, _ := convmodel.CapText(rest[:end], maxMediaType)
+	media, _, err := mime.ParseMediaType(media)
+	if err != nil {
+		return convmodel.Image{}
+	}
 	img := convmodel.Image{MediaType: strings.Clone(media)} // not a view into the whole URL
-	if head, data, found := strings.Cut(rest, ","); found && strings.HasSuffix(head, ";base64") {
-		img.Bytes = int64(len(strings.TrimRight(data, "="))) * 3 / 4
+	if params == "base64" || strings.HasSuffix(params, ";base64") {
+		size, err := io.Copy(io.Discard, base64.NewDecoder(base64.StdEncoding, strings.NewReader(data)))
+		if err == nil {
+			img.Bytes = size
+		}
 	}
 	return img
 }

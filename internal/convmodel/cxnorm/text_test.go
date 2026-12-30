@@ -97,10 +97,18 @@ func TestImages(t *testing.T) {
 		{url("https://SECRET.example/x.png"), "", 0},
 		{`{"type":"image","file_id":"SECRETID"}`, "", 0},
 		{`{"type":"local_image","path":"/SECRET/path.png"}`, "", 0},
-		{url("data:text/plain,SECRET"), "text/plain", 0},
+		{url("data:image/svg+xml,SECRET"), "image/svg+xml", 0},
+		{url("data:text/plain,SECRET"), "", 0}, // not an image
 		{url("data:"), "", 0},
 		{url("data:SECRET"), "", 0}, // no separator: not a type
-		{url("data:" + strings.Repeat("t", 300) + ";base64,"), strings.Repeat("t", 256), 0},
+		{url("data:/Users/SECRET/x.png;base64,AAAA"), "", 0},
+		{url("data:https://SECRET.example/x.png,AAAA"), "", 0},
+		{url("data:SECRET/dir;base64,AAAA"), "", 0},
+		{url("data:image/SECRET/x;base64,AAAA"), "", 0},
+		{url("data:image/" + strings.Repeat("t", 300) + ";base64,"), "", 0},
+		// a size is given only for plain base64
+		{url("data:image/png;base64,AA%3D%3D"), "image/png", 0},
+		{url("data:image/png;base64,!!!!"), "image/png", 0},
 	}
 	var content []string
 	var want []convmodel.Image
@@ -129,6 +137,7 @@ func TestThinking(t *testing.T) {
 		"no start":     {`["x"]`, `,"completed_at_ms":1700`, "x", 0},
 		"no end":       {`["x"]`, `,"started_at_ms":1700`, "x", 0},
 		"end is zero":  {`["x"]`, `,"started_at_ms":1700,"completed_at_ms":0`, "x", 0},
+		"mixed parts":  {`["x",{},null," ","y"]`, "", "x\n\ny", 0},
 		"not a slice":  {`"x"`, "", "", 0},
 		"string times": {`["x"]`, `,"started_at_ms":"1","completed_at_ms":"2"`, "x", 0},
 	} {
