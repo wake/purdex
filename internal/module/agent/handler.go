@@ -730,10 +730,7 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 			return normalized, true
 		})
 		trace.Emit(normalized, normalized.AgentType, normalized.RawEventName, emitDecision, emitReason)
-		if isDevMode() {
-			log.Printf("[broadcast] session=%s has_clients=%t decision=%s reason=%s raw_event_name=%s chain_id=%s",
-				req.TmuxSession, m.hasSubscribers(), emitDecision, emitReason, normalized.RawEventName, trace.ChainID())
-		}
+		m.logBroadcast(req, emitDecision, emitReason, normalized.RawEventName, trace.ChainID())
 		if emitDecision == "broadcasted" {
 			trace.Finish("completed", "emit_broadcasted")
 		} else {
@@ -831,6 +828,7 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 			logAfterClaim("projectionForSession (emit slot)", frameMeta.FrameID, readErr)
 		}
 		normalized = buildProjectionNormalized(p, req.AgentType, req.PurdexName, broadcastTs, result)
+		normalized.ArrivedAt = stamp.at
 		dropForeignModel(&normalized, req, p)
 		// Rebuild-record envelope (spec §4.3.1). applyFrameEvent grants it
 		// only when the mutation outcome confirmed the sender kept its own
@@ -847,10 +845,7 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 		return normalized, true
 	})
 	trace.Emit(normalized, normalized.AgentType, normalized.RawEventName, emitDecision, emitReason)
-	if isDevMode() {
-		log.Printf("[broadcast] session=%s has_clients=%t decision=%s reason=%s raw_event_name=%s chain_id=%s",
-			req.TmuxSession, m.hasSubscribers(), emitDecision, emitReason, normalized.RawEventName, trace.ChainID())
-	}
+	m.logBroadcast(req, emitDecision, emitReason, normalized.RawEventName, trace.ChainID())
 	if emitDecision == "broadcasted" {
 		trace.Finish("completed", "emit_broadcasted")
 	} else {

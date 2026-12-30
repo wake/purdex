@@ -58,7 +58,7 @@ func frameOf(status string) func(*SessionProjection, error) (agentpkg.Normalized
 }
 
 // Each source of a tmux `hook` frame publishes it exactly once, with the code and the session's name. Mutation
-// gate: drop the publish call in emitSlot → red for every kind.
+// gate: drop the publish call in emitSlot → red for every kind. A hook frame is re-stamped in the slot.
 func TestNotify_EverySourcePublishesOnce(t *testing.T) {
 	for _, kind := range []slotKind{kindHook, kindWorker, kindSweep, kindProbe} {
 		t.Run(string(kind), func(t *testing.T) {
@@ -67,8 +67,11 @@ func TestNotify_EverySourcePublishesOnce(t *testing.T) {
 				t.Fatal("the frame did not go out")
 			}
 			ev := wantNotify(t, got)
-			if ev.SessionCode != "code-1" || ev.SessionName != "sess-1" || ev.Event.Status != "waiting" || ev.Event.BroadcastTs != 7 {
+			if ev.SessionCode != "code-1" || ev.SessionName != "sess-1" || ev.Event.Status != "waiting" {
 				t.Fatalf("event = %+v", ev)
+			}
+			if ts := ev.Event.BroadcastTs; kind == kindHook && ts <= 7 || kind != kindHook && ts != 7 {
+				t.Fatalf("BroadcastTs = %d, want > 7 for a hook and 7 for the rest", ts)
 			}
 			if ev.Event.Seq == 0 {
 				t.Fatalf("the event is not the frame as broadcast (seq %d): it was published before the slot stamped it", ev.Event.Seq)
