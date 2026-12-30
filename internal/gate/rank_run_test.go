@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -89,20 +90,31 @@ func TestRankRun_AHeldCommandWaitsAndTheRecordSaysHowLong(t *testing.T) {
 	assert.Contains(t, errs.String(), "release check first")
 }
 
-// An expiring hold ends by itself: the command is served once until has passed, with no one moving it.
+// An expiring hold ends by itself: the command is served once until has passed, with no one moving it. The gate's clock is the test's,
+// so until passes when the test says so and not when a busy host was slow (#4432).
+// Mutation gates: until ignored → it is never served (red); a hold with an until not kept → no hold line, held_s 0 (red).
 func TestRankRun_AHoldWithAnUntilEndsByItself(t *testing.T) {
-	g, _ := testGate(t)
+	g, errs := testGate(t)
 	g.SetConfig(func(c *Config) { c.Slots.Heavy = 1 })
+	start := time.Now()
+	until := start.Add(time.Minute)
+	var clock atomic.Int64
+	clock.Store(start.UnixNano())
+	g.Now = func() time.Time { return time.Unix(0, clock.Load()) }
 	release, holder := holderOf(t, g)
 	dir := t.TempDir()
-	w := runAsync(g, context.Background(), Options{Argv: sh("touch " + dir + "/ran"), Class: ClassHeavy})
+	w := runAsync(g, context.Background(), Options{Argv: sh(": helduntil; touch " + dir + "/ran"), Class: ClassHeavy})
 	ws := queuedTickets(t, g, 1)
-	_, err := g.MoveTicket(ClassHeavy, ws[0].Ticket, RankHold, "sess-w", "short", time.Now().Add(1500*time.Millisecond))
+	_, err := g.MoveTicket(ClassHeavy, ws[0].Ticket, RankHold, "sess-w", "short", until)
 	require.NoError(t, err)
+	eventuallyFor(t, 20*time.Second, "the hold line", func() bool { return strings.Contains(errs.String(), "on hold") }) // a poll has found it held
 	release()
 	<-holder
 	never(t, "the held command to start", 300*time.Millisecond, func() bool { return exists(dir + "/ran") })
-	assert.Equal(t, 0, (<-w).code, "after the until it is served")
+	clock.Store(until.UnixNano())
+	eventuallyFor(t, 20*time.Second, "the held command to start after the until", func() bool { return exists(dir + "/ran") })
+	assert.Equal(t, 0, (<-w).code)
+	assert.Equal(t, 60.0, lastDecisionOf(t, g, ": helduntil")["held_s"], "granted when the clock stood at the until, however late the command itself started")
 }
 
 // The stretch between the last poll that found the ticket held and the poll that serves it is held time too: a hold set back right
