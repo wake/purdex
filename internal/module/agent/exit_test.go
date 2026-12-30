@@ -403,7 +403,7 @@ func TestExit_SessionEndFailsAfterClaim_ExitStillBroadcast(t *testing.T) {
 		}},
 		{"projectionForSession", true, func(t *testing.T) {
 			orig := projectionForSessionFn
-			projectionForSessionFn = func(*Module, string) (*SessionProjection, error) { return nil, boom }
+			projectionForSessionFn = func(*Module, string, string) (*SessionProjection, error) { return nil, boom }
 			t.Cleanup(func() { projectionForSessionFn = orig })
 		}},
 		{"events.Delete", true, func(t *testing.T) {
@@ -456,7 +456,7 @@ func TestExit_OtherEventProjectionFails_StillAborts(t *testing.T) {
 	}{
 		{"projectionForSession", func(t *testing.T) {
 			orig := projectionForSessionFn
-			projectionForSessionFn = func(*Module, string) (*SessionProjection, error) { return nil, boom }
+			projectionForSessionFn = func(*Module, string, string) (*SessionProjection, error) { return nil, boom }
 			t.Cleanup(func() { projectionForSessionFn = orig })
 		}},
 		{"events.Delete", func(t *testing.T) {
@@ -538,7 +538,7 @@ func TestExit_UnclaimedSessionEndReadFails_StillAborts(t *testing.T) {
 	m.registry.Register(&fakeAgentProvider{typeName: "cc", derive: deriveWithSessionDetail})
 	seedRootWithIdentity(t, m, "%5", "cc", 200, "t200", "S-new")
 	orig := projectionForSessionFn
-	projectionForSessionFn = func(*Module, string) (*SessionProjection, error) { return nil, errors.New("boom") }
+	projectionForSessionFn = func(*Module, string, string) (*SessionProjection, error) { return nil, errors.New("boom") }
 	t.Cleanup(func() { projectionForSessionFn = orig })
 
 	body := `{"tmux_session":"work","tmux_pane_id":"%5","sender_pid":200,"sender_start_time":"t200","purdex_name":"PdxSessionEnd","raw_event":{"session_id":"S-old"},"agent_type":"cc"}`

@@ -26,6 +26,9 @@ type SessionProjection struct {
 	// StaleMs is how long a running light has had no evidence (stale.go); 0
 	// when it has some.
 	StaleMs int64
+	// NameMoved: read by session id, and the name the caller gave is no longer that session's (#4448). With no
+	// TopFrame it says only that the name is another session's.
+	NameMoved bool
 }
 
 // The values of SessionProjection.Source and NormalizedEvent.Source.
