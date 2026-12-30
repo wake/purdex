@@ -349,6 +349,20 @@ describe('BrowserViewManager', () => {
       expect(vi.mocked(console.error).mock.calls).toHaveLength(logged)
     })
 
+    it('pushes the rows to the window, also for a view rebuilt after a discard', async () => {
+      const { m, w, wc } = await opened()
+      const send = (w as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }).webContents.send
+      const sent = () => send.mock.calls.filter(([channel]) => channel === 'browser-view:state-update').at(-1)?.[2].downloads
+      download(wc)
+      expect(sent()).toEqual([{ id: 1, name: 'a.pdf', state: 'failed' }])
+      m.background('p1')
+      vi.advanceTimersByTime(5 * 60 * 1000)
+      m.open(w, PAGE, 'p1')
+      send.mockClear()
+      views()[1].webContents.emit('did-start-loading')
+      expect(sent()).toEqual([{ id: 1, name: 'a.pdf', state: 'failed' }])
+    })
+
     it('destroy of a live view forgets the rows', async () => {
       const { m, w, wc, rows } = await opened()
       download(wc)

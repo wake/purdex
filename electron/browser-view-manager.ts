@@ -64,7 +64,7 @@ export class BrowserViewManager {
   private snapshots = new Map<string, Snapshot>()
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
   private checkInterval: ReturnType<typeof setInterval> | null = null
-  readonly downloads = new BrowserDownloads({ paneOf: (wc) => downloadPane(this.views.values(), wc), changed: () => {} })
+  readonly downloads = new BrowserDownloads({ paneOf: (wc) => downloadPane(this.views.values(), wc), changed: (paneId) => this.pushStateNow(paneId) })
 
   constructor() {
     // Periodic memory check
@@ -282,6 +282,7 @@ export class BrowserViewManager {
         error: entry.error,
         loaded: entry.loaded,
         find: entry.find.result,
+        downloads: this.downloads.rows(paneId),
       })
     } catch { /* window or webContents may be closed */ }
   }

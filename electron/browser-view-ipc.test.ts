@@ -12,6 +12,8 @@ const h = vi.hoisted(() => ({
   sender: undefined as unknown, // the window the last sender resolved to
   find: vi.fn(),
   findClose: vi.fn(),
+  show: vi.fn(),
+  dismiss: vi.fn(),
 }))
 
 vi.mock('electron', () => ({
@@ -43,6 +45,7 @@ const manager = {
   open: vi.fn(), background: vi.fn(), navigate: vi.fn(), resize: vi.fn(), goBack: vi.fn(), goForward: vi.fn(),
   reload: vi.fn(), stop: vi.fn(), print: vi.fn(), destroy: vi.fn(), pushStateNow: vi.fn(),
   getEntryByWebContents: vi.fn(), openTab: vi.fn(),
+  downloads: { show: h.show, dismiss: h.dismiss },
   // By default a tab's pane living in whichever window is asking.
   getEntry: vi.fn((paneId: string): object | undefined => (paneId === 'unknown' ? undefined : {
     paneId,
@@ -76,6 +79,8 @@ const CHANNELS: [string, unknown[], ReturnType<typeof vi.fn>][] = [
   ['browser-view:menu', ['p1'], h.showBrowserMenu],
   ['browser-view:find', ['p1', 'needle', true], h.find],
   ['browser-view:find-close', ['p1'], h.findClose],
+  ['browser-view:download-show', ['p1', 7], h.show],
+  ['browser-view:download-dismiss', ['p1', 7], h.dismiss],
 ]
 
 const appPage = contents()
@@ -142,8 +147,9 @@ describe('arguments', () => {
   ]
   const BAD_TEXT = [undefined, 5, ['needle'], 'x'.repeat(1001)]
   const BAD_FLAG = [undefined, 1, 'true', null]
+  const BAD_DOWNLOAD = [undefined, '7', 7.5, null, [7]]
   const cases = CHANNELS.flatMap(([channel, args, effect]) => args.flatMap((good, i) => {
-    const bad = good === 'p1' ? BAD_ID : good === URL_OK ? BAD_URL : good === 'needle' ? BAD_TEXT : good === true ? BAD_FLAG : BAD_BOUNDS
+    const bad = good === 7 ? BAD_DOWNLOAD : good === 'p1' ? BAD_ID : good === URL_OK ? BAD_URL : good === 'needle' ? BAD_TEXT : good === true ? BAD_FLAG : BAD_BOUNDS
     return bad.map((value) => [channel, i, String(JSON.stringify(value)).slice(0, 60), args.toSpliced(i, 1, value), effect] as const)
   }))
 
@@ -227,6 +233,27 @@ describe('find', () => {
     expect(manager.getEntry).toHaveBeenCalledTimes(2)
     expect(h.find).not.toHaveBeenCalled()
     expect(h.findClose).not.toHaveBeenCalled()
+  })
+})
+
+describe('downloads', () => {
+  it('passes the pane and the id on', () => {
+    invoke('browser-view:download-show', ['p1', 7])
+    invoke('browser-view:download-dismiss', ['p1', 8])
+    expect(h.show.mock.calls).toEqual([['p1', 7]])
+    expect(h.dismiss.mock.calls).toEqual([['p1', 8]])
+  })
+
+  it.each([
+    ['another window\'s pane', { paneId: 'p1', window: {} }],
+    ['an unknown pane', undefined],
+  ])('both channels ignore %s', (_name, entry) => {
+    manager.getEntry.mockReturnValueOnce(entry).mockReturnValueOnce(entry)
+    invoke('browser-view:download-show', ['p1', 7])
+    invoke('browser-view:download-dismiss', ['p1', 7])
+    expect(manager.getEntry).toHaveBeenCalledTimes(2)
+    expect(h.show).not.toHaveBeenCalled()
+    expect(h.dismiss).not.toHaveBeenCalled()
   })
 })
 
