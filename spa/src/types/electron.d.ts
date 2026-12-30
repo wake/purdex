@@ -133,8 +133,12 @@ interface Window {
     browserViewMoveToTab: (paneId: string) => Promise<void>
     // Older Apps have no native "⋯" menu. `at`: window content coordinates.
     browserViewMenu?: (paneId: string, at: { x: number; y: number }, labels: { openExternal?: string; copyUrl?: string; popOut?: string; moveToTab?: string; devTools?: string }) => Promise<void>
+    // Older Apps have no find in page.
+    browserViewFind?: (paneId: string, text: string, forward: boolean) => Promise<void>
+    browserViewFindClose?: (paneId: string) => Promise<void>
+    onBrowserViewFindRequested?: (callback: (paneId: string) => void) => () => void
     requestBrowserViewState: (paneId: string) => Promise<void>
-    onBrowserViewStateUpdate: (callback: (paneId: string, state: { url: string; title: string; canGoBack: boolean; canGoForward: boolean; isLoading: boolean; error?: { code: number; url: string } | null; loaded?: { url: string; from: string } | null }) => void) => () => void
+    onBrowserViewStateUpdate: (callback: (paneId: string, state: { url: string; title: string; canGoBack: boolean; canGoForward: boolean; isLoading: boolean; error?: { code: number; url: string } | null; loaded?: { url: string; from: string } | null; find?: { active: number; matches: number } | null }) => void) => () => void
     onBrowserViewOpenInTab: (callback: (url: string) => void) => () => void
 
     // Memory Monitor
