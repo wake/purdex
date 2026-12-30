@@ -7,7 +7,7 @@
 | PR | 內容 | 預估 |
 |---|---|---|
 | 2a | 網址正規化（§3.5）、錯誤頁（§3.6） | 430 行／18 檔 |
-| 2b | `window.open`（§3.7）、重啟後回到最後網址（§3.8） | 560 行／16 檔 |
+| 2b | `window.open`（§3.7）、重啟後回到最後網址（§3.8） | 590 行／18 檔 |
 
 ## 實測（Electron 41.0.4，隱藏視窗，只連本機假頁面）
 
@@ -56,7 +56,7 @@
 | `mailto:a@b.example`、`javascript:alert(1)`、`file:///etc/passwd`、`about:blank` | `null` |
 
 - New Tab 的 `submit` 改用 `normalizeUrl`，刪掉自己那份；歷史與分頁內容都存正規化後的結果。
-- 迷你視窗用同一個函式，不重寫一份：`mini-browser.html` 本來就是 electron-vite 的 renderer 輸入，加一段 `<script type="module">` 匯入 `./src/lib/url-utils`（與 task 3 的 `browser-load-error`）掛到 `window`，原本的 inline script 改呼叫它。模組還沒載入完就按 Enter 時不動作。
+- 迷你視窗用同一個函式，不重寫一份：`mini-browser.html` 本來就是 electron-vite 的 renderer 輸入，加一段 `<script type="module">` 匯入 `./src/lib/url-utils`（與 task 3 的 `browser-load-error`）掛到 `window`，原本的 inline script 改呼叫它。CSP 不改；要改 CSP 才載得動就停下來問 lead。模組還沒載入完就按 Enter 時不動作。
 - 測試：New Tab 輸入 `localhost:3000` 得到 `http://localhost:3000/`；輸入 `mailto:a@b.example` 不開。
 
 ### Task 2：main 回報載入失敗
@@ -105,7 +105,7 @@
 
 `tsc-electron`、`browser-view-manager` 測試、`tsc-force`、`spa-full`（動到語系檔）、eslint、`arch-guard`。
 
-真的 Electron（隱藏視窗，暫存 userData，條件照 brief）：用真的 renderer 建置結果確認迷你視窗的模組在 `app://` 底下載得到、`localhost:<port>` 補成 http；連不上的埠會出現錯誤頁；本機開起服務後按重試會載入；重試中按停止會回到錯誤頁。前後截圖各一組（主視窗的 pane、迷你視窗）。
+真的 Electron（隱藏視窗，暫存 userData，條件照 brief）：用真的 renderer 建置結果確認迷你視窗的模組在 `app://` 底下載得到、`localhost:<port>` 補成 http；連不上的埠會出現錯誤頁；本機開起服務後按重試會載入；重試中按停止會回到錯誤頁。錯誤頁在主視窗的 pane 與迷你視窗各一組前後截圖（改程式碼之前先取「前」），圖裡不放真的路徑、帳號或 email，檔案位置交給 lead。
 
 mutation：`-3` 不排除、不看 `isMainFrame`、`did-navigate` 不清錯誤、本機位址判斷拿掉「四段數字」。
 
@@ -115,13 +115,13 @@ mutation：`-3` 不排除、不看 `isMainFrame`、`did-navigate` 不清錯誤�
 
 ### Task 4：`window.open`
 
-**檔案**：新增 `electron/browser-popups.ts`（與測試）；改 `browser-view-manager.ts`、`browser-view-ipc.ts`、`mini-browser-window.ts`（各與測試）
+**檔案**：新增 `electron/browser-popups.ts`（與測試）、`electron/browser-view-preload.test.ts`；改 `browser-view-manager.ts`、`browser-view-ipc.ts`、`mini-browser-window.ts`（各與測試）、`browser-view-preload.ts`
 
 **介面**：
 ```ts
 export interface PageWindows {
-  /** 網頁要求開東西時先問它：10 秒內第 6 次起回 false。 */
-  allowOpen(): boolean
+  /** 使用者點的連結（link-click）先問它：10 秒內第 31 次起回 false。程式開的另外計數，不在這裡。 */
+  allowClick(): boolean
   hasPopup(): boolean
 }
 export function attachPageWindows(wc: WebContents, openTab: (url: string) => void): PageWindows
@@ -130,14 +130,17 @@ export function attachPageWindows(wc: WebContents, openTab: (url: string) => voi
 
 行為：
 - 網址不是 http／https 一律拒絕，只有 `new-window` 另准 `about:blank`。
-- `foreground-tab`、`background-tab`：過了 `allowOpen()` 就 `openTab`，本身回 `deny`。
+- 次數限制分成兩條，各自計數（lead 裁定：不能擋到使用者自己的點擊）：
+  - 網頁用程式開的（`setWindowOpenHandler`）：10 秒內最多 5 次分頁。
+  - 使用者點的（`link-click`，含 Shift 點擊開系統瀏覽器）：preload 只在 `event.isTrusted` 時攔截並送出，偽造的點擊不攔、不送，照瀏覽器預設走，需要開新視窗的就會落到上一條。main 另設 10 秒 30 次，人碰不到，只用來擋被攻破的 renderer 直接灌 IPC。
+- `foreground-tab`、`background-tab`：沒超過程式那一條的次數就 `openTab`，本身回 `deny`。
 - `new-window`：同時最多 3 個，超過就 `deny`。用 `createWindow` callback 自己組選項：只取網頁給的 `width`／`height`（夾在 320～1200 × 240～900，沒給用 500 × 600），`webPreferences` 與 `webContents` 用 Electron 傳進來的，其餘 features 全部不理。
 - 其他 `disposition` 拒絕。
 - 小視窗：`setWindowOpenHandler` 一律 `deny`；`will-navigate`、`will-redirect` 最上層只准 http／https；標題在 `did-navigate` 時設成 origin（一開始是 `about:blank`），`page-title-updated` 一律 `preventDefault`；`before-input-event` 收到 Cmd-W 就關閉（App 選單的 Cmd-W 是送給 SPA 處理的，小視窗收不到）。
 - 開它的 pane 關閉時由 Electron 自動關。閒置、背景數量、記憶體這三種丟棄遇到還有小視窗的 pane 就跳過（閒置的重新計時），否則 OAuth 走到一半會被關掉。
-- **順便修兩個既有問題**：迷你視窗裡點 `_blank` 連結現在沒反應，因為訊息送給了迷你視窗自己；`link-click` 是網頁可以偽造的，開分頁與開系統瀏覽器都沒有次數限制，改成共用 `allowOpen()`。
+- **順便修兩個既有問題，各自獨立 commit**：迷你視窗裡點 `_blank` 連結現在沒反應，因為訊息送給了迷你視窗自己；網頁可以偽造點擊、無限次開分頁或系統瀏覽器，改法見上面的次數限制。task 5 是第三個，也獨立 commit。PR 說明把這三個分開列。
 
-測試：每種 `disposition` 的結果；`javascript:`、`file:`、`data:` 拒絕；第 6 次被擋、10 秒後恢復，直接 `window.open` 與 `link-click` 合併計數；第 4 個小視窗被拒，關掉一個後可再開；`alwaysOnTop=yes,frame=no` 不會進到選項；尺寸上下限；小視窗的導覽、再開視窗與標題；三種丟棄都跳過有小視窗的 pane；迷你視窗的 `open-in-tab` 送到父視窗。
+測試：每種 `disposition` 的結果；`javascript:`、`file:`、`data:` 拒絕；程式開的第 6 次被擋、10 秒後恢復；連續六次真的點擊都成立，而且不占用程式那一條的次數（反過來也是）；`link-click` 第 31 次被擋；非 `isTrusted` 的點擊不送、也不 `preventDefault`（測試裡 `dispatchEvent` 本來就是非信任的，信任的那一條要用假事件直接呼叫登記的 listener）；第 4 個小視窗被拒，關掉一個後可再開；`alwaysOnTop=yes,frame=no` 不會進到選項；尺寸上下限；小視窗的導覽、再開視窗與標題；三種丟棄都跳過有小視窗的 pane；迷你視窗的 `open-in-tab` 送到父視窗。
 
 ### Task 5：關閉分割畫面裡的瀏覽器 pane 時銷毀 view
 
@@ -165,11 +168,11 @@ export function attachPageWindows(wc: WebContents, openTab: (url: string) => voi
 
 ### 2b 的檢查
 
-`tsc-electron`、`browser-popups`、`browser-view-manager`、`browser-view-ipc`、`mini-browser-window` 測試、`tsc-force`、`spa-full`（動到 `keys.ts`）、eslint、`arch-guard`。
+`tsc-electron`、`browser-popups`、`browser-view-preload`、`browser-view-manager`、`browser-view-ipc`、`mini-browser-window` 測試、`tsc-force`、`spa-full`（動到 `keys.ts`）、eslint、`arch-guard`。
 
-真的 Electron：帶尺寸的 `window.open` 開出小視窗、`opener` 可用、沒有 preload、`postMessage` 回得去；不帶尺寸的變成 App 分頁；連開 10 個只有 5 個成立；關閉 pane 時小視窗消失；迷你視窗的 `_blank` 連結開到主視窗。
+真的 Electron：帶尺寸的 `window.open` 開出小視窗、`opener` 可用、沒有 preload、`postMessage` 回得去；不帶尺寸的變成 App 分頁；網頁用程式連開 10 個只有 5 個成立，`a.click()` 也算在內；用 `webContents.sendInputEvent` 送六次真的點擊，六個分頁都開；關閉 pane 時小視窗消失；迷你視窗的 `_blank` 連結開到主視窗。
 
-mutation：`allowOpen` 永遠 true、小視窗上限拿掉、小視窗不擋 `window.open`、`from` 不比對、失敗也記錄。
+mutation：程式那條的次數拿掉、`allowClick` 永遠 true、preload 不看 `isTrusted`、小視窗上限拿掉、小視窗不擋 `window.open`、`from` 不比對、失敗也記錄。
 
 ---
 
