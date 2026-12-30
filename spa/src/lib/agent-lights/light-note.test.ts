@@ -50,7 +50,7 @@ describe('lightTitle', () => {
   })
 
   it('the stale name alone, for the workspace pill', () => {
-    expect(t()('agent.light.stale')).toBe('連線逾時')
+    expect(t()('agent.light.timed_out')).toBe('連線逾時')
   })
 
   it('a stopped turn wins over an unread one; a read idle light and no status say nothing', () => {

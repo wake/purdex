@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ComponentProps } from 'react'
-import { render, screen, fireEvent, cleanup, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, cleanup, within } from '@testing-library/react'
 import { ActivityBarNarrow } from './ActivityBarNarrow'
 import { useAgentStore } from '../../../stores/useAgentStore'
+import { useI18nStore } from '../../../stores/useI18nStore'
 import { useTabStore } from '../../../stores/useTabStore'
 import { useLocalProfilesStore } from '../../../stores/useLocalProfilesStore'
 import { useLayoutStore } from '../../../stores/useLayoutStore'
@@ -303,5 +304,12 @@ describe('ActivityBarNarrow — stale pill', () => {
     expect(pill.style.border).toBe('1px dashed rgb(250, 204, 21)')
     expect(pill.style.backgroundColor).toBe('transparent')
     expect(pill.className).not.toContain('animate-breathe')
+    // An imported language from before the rename still holds the old sentence with its {{n}}: the name must not come from there.
+    act(() => {
+      const i18n = useI18nStore.getState()
+      i18n.setLocale(i18n.importLocale({ name: 'Old', translations: { 'agent.light.stale': 'No update for {{n}} min' } }))
+    })
+    expect(screen.getByRole('button', { name: 'Alpha, Connection timed out' })).toBeTruthy()
+    act(() => { useI18nStore.getState().setLocale('en') })
   })
 })

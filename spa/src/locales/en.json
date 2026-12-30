@@ -3543,7 +3543,7 @@
   "agent.light.error": "Stopped on error",
   "agent.light.error_with_reason": "Stopped on error: {{reason}}",
   "agent.light.stale_for": "Connection timed out: no update for {{n}} min",
-  "agent.light.stale": "Connection timed out",
+  "agent.light.timed_out": "Connection timed out",
   "agent.light.interrupted": "Stopped by the user",
   "agent.light.failed.rate_limit": "Rate limit reached",
   "agent.light.failed.authentication_failed": "Authentication failed",

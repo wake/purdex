@@ -5,12 +5,12 @@
 ## 做法
 
 1. **語系檔**（`zh-TW.json`、`en.json`）
-   - `agent.light.*`：新增 `running`、`waiting`、`done`、`error`、`stale_for`（`連線逾時：{{n}} 分鐘沒有更新`）、`error_with_reason`（`錯誤停止：{{reason}}`）；`stale` 改成只有名稱「連線逾時」；`interrupted` 改「使用者終止」。`failed.*` 與 `failed_with_message` 不動。
+   - `agent.light.*`：新增 `running`、`waiting`、`done`、`error`、`stale_for`（`連線逾時：{{n}} 分鐘沒有更新`）、`error_with_reason`（`錯誤停止：{{reason}}`）；只有名稱的「連線逾時」用新鍵 `timed_out`，舊的 `stale` 拿掉（舊版匯入的自訂語系裡它還帶 `{{n}}`，沿用會缺字）；`interrupted` 改「使用者終止」。`failed.*` 與 `failed_with_message` 不動。
    - `chat.status.running`／`waiting`／`error`、`deck.system.interrupted` 改成正式名稱；`hosts.agent_status.waiting`／`error` 也改（執行中、閒置不動）。
 2. **`lib/agent-lights/light-note.ts`**：`lightNoteTitle(note, t)` 換成 `lightTitle(status, note, isUnread, t)`，一個函式決定每一盞燈的文字；和 `status` 對不上的 `note` 忽略。`staleLightProps(note, t)` 換成 `lightProps(title: () => string | undefined)`：沒有文字回 `{}`，有就回 `role`、`aria-label`、`title`，滑鼠進入時重算（連線逾時的分鐘會變）。key、函式與呼叫端在同一個 commit 改完。
 3. **`TabStatusIndicator.tsx`、`TeamSeatLight.tsx`**：圓點與菱形都用 `lightTitle`；有文字就帶 `role="img"`、`aria-label`、`title`，沒有就都不帶。等核准的外層改成「等使用者回答：等待核准」（`agent.light.waiting` 接既有的 `executions.activity.awaiting_approval`，用既有的 `agent.light.failed_with_message` 樣板相接，不新增字串），裡面的圓點不再帶名稱，免得唸兩次。
 4. **replace 模式的未讀**：`TabIcon.tsx`、`renderInlineTabIcon.tsx` 的四個 replace 呼叫補傳 `isUnread={showDotUnreadPip}`，燈才知道是「執行完成」；replace 不用它決定顏色，畫面不變。
-5. **`ActivityBarNarrow.tsx`**：提示與 `aria-label` 現在直接顯示英文原值（`running`、`stale`），改用 `agent.light.<狀態>`。
+5. **`ActivityBarNarrow.tsx`**：提示與 `aria-label` 現在直接顯示英文原值（`running`、`stale`），改用 `agent.light.<狀態>`（`stale` 對到 `timed_out`）。
 
 6. **`TeamSidebarBlock.tsx` 的 `MemberLightDot`**（收合團隊的成員燈，自己畫、不走上面兩個元件）：有狀態文字時用既有的 `team.seat_state_suffix` 組成「席位名稱：狀態」，沒有就維持席位名稱。成員的未讀本來就不顯示，所以 `isUnread` 給 `false`。
 

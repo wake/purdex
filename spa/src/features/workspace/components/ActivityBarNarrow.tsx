@@ -34,7 +34,7 @@ function SortableWorkspaceButton({ workspace: ws, isActive, onSelect, onContextM
   const { unreadCount, aggregatedStatus } = useWorkspaceIndicators(ws.tabs)
   const t = useI18nStore((s) => s.t)
   const showBadge = !isActive && unreadCount > 0
-  const statusName = aggregatedStatus && !isActive && t(`agent.light.${aggregatedStatus}`)
+  const statusName = aggregatedStatus && !isActive && t(`agent.light.${aggregatedStatus === 'stale' ? 'timed_out' : aggregatedStatus}`)
   const tooltipExtras = [
     showBadge && `${unreadCount} unread`,
     statusName,

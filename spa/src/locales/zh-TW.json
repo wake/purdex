@@ -3543,7 +3543,7 @@
   "agent.light.error": "錯誤停止",
   "agent.light.error_with_reason": "錯誤停止：{{reason}}",
   "agent.light.stale_for": "連線逾時：{{n}} 分鐘沒有更新",
-  "agent.light.stale": "連線逾時",
+  "agent.light.timed_out": "連線逾時",
   "agent.light.interrupted": "使用者終止",
   "agent.light.failed.rate_limit": "額度用完",
   "agent.light.failed.authentication_failed": "登入失效",
