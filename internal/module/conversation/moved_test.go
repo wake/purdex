@@ -3,6 +3,7 @@ package conversation
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"os"
@@ -232,6 +233,88 @@ func TestMoved_AFollowerAndParallelReadsShareOneEpoch(t *testing.T) {
 		if len(got) != 1 || got[epoch] == 0 {
 			t.Errorf("reader %d: reads per epoch %v, want all in %s", i, got, epoch)
 		}
+	}
+}
+
+type fakeIndex string // the one path the conversation index knows
+
+func (p fakeIndex) TranscriptPath(context.Context, string) (string, bool, error) {
+	return string(p), true, nil
+}
+
+func (e *env) failOwners(err error) {
+	e.owners.mu.Lock()
+	defer e.owners.mu.Unlock()
+	e.owners.err = err
+}
+
+// snapshotAfterReset returns the turn count of the snapshot a follower is started over with; what comes before the reset
+// (the capabilities follow whether the source is live) is passed over.
+func (c *wsClient) snapshotAfterReset() int {
+	c.t.Helper()
+	for c.read().Type != "conversation.reset" {
+	}
+	var s snapshot
+	if err := json.Unmarshal(c.expect("conversation.snapshot").Value, &s); err != nil {
+		c.t.Fatal(err)
+	}
+	return s.Window.TotalTurns
+}
+
+// A file found while the owner could not be asked may be an older one of the same name: the follower looks again soon,
+// with nothing written and nothing read over HTTP to prompt it (#4420).
+func TestMoved_AFileFoundWithoutTheOwnerIsLookedUpAgain(t *testing.T) {
+	e, _ := wsEnv(t)
+	e.mod.tweak.reresolve, e.mod.tweak.full = time.Hour, time.Hour
+	light := &stillLight{} // with it the quiet gate is in play
+	light.set("idle")
+	e.mod.light = light
+	a := e.transcript(idleTurns(4))
+	b := filepath.Join(e.home, ".claude", "projects", "-work-y", sid+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(b), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(b, []byte(userRow("u9", 10, "the owner's file")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.mod.resolver.Index = fakeIndex(a)
+	e.owners.own = []convfeed.Owner{{TranscriptPath: b, Status: "idle", SeenAt: 1, FrameID: "f1"}}
+
+	c := e.connect(e.server(), "")
+	c.expect("conversation.snapshot")
+	c.expect("approvals.snapshot")
+	appendRows(t, b, userRow("u10", 11, "held"))
+	c.expect("conversation.changes")
+
+	e.failOwners(errors.New("no answer"))
+	if got := decode(t, e.get("/api/conversations/claude/"+sid)).Window.TotalTurns; got != 4 {
+		t.Fatalf("the read without the owner: %d turns, want the index's 4", got)
+	}
+	appendRows(t, b, userRow("u11", 12, "a full read")) // the follower's next one finds the entry elsewhere
+	if got := c.snapshotAfterReset(); got != 4 {
+		t.Fatalf("follower: %d turns, want the index's 4", got)
+	}
+	e.failOwners(nil)
+	if got := c.snapshotAfterReset(); got != 7 { // the owner's 3 turns behind the 4 of the file it went on from
+		t.Fatalf("follower: %d turns, want 7", got)
+	}
+}
+
+// While the owner stays unanswerable the follower does not look the file up on every full read.
+func TestMoved_AnUnaskableOwnerIsNotAskedOnEveryRead(t *testing.T) {
+	e, _ := wsEnv(t)
+	e.mod.tweak.reresolve = time.Hour
+	e.failOwners(errors.New("no answer"))
+	p := e.transcript(idleTurns(4))
+	c := e.followerOnOldFile(e.server(), p)
+	before, start := e.lookups(), time.Now()
+	for i := range 20 {
+		appendRows(t, p, userRow(fmt.Sprintf("n%d", i), float64(9+i), "more"))
+		c.expect("conversation.changes")
+	}
+	got := e.lookups() - before
+	if most := int(time.Since(start)/defaultUnknownRetry) + 1; got > most {
+		t.Fatalf("%d lookups during 20 full reads, want at most %d", got, most)
 	}
 }
 

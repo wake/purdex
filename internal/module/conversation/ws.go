@@ -21,6 +21,7 @@ const (
 	defaultPollEvery      = 500 * time.Millisecond
 	defaultFullEvery      = 2 * time.Second // a stream whose file and light did not change gets a full pass at least this often
 	defaultReresolveEvery = 10 * time.Second
+	defaultUnknownRetry   = time.Second // how long a follower keeps a file it found while the owner could not be asked
 	sendQueue             = 64
 	pingEvery             = 25 * time.Second
 	pongWait              = 60 * time.Second
@@ -396,6 +397,9 @@ func (c *wsConn) follow() {
 					return err
 				}
 				src, have, resolvedAt = s, true, time.Now()
+				if s.Status == "unknown" { // found without asking the owner, so it may be an older file: look again soon (#4420)
+					resolvedAt = resolvedAt.Add(min(0, defaultUnknownRetry-c.m.reresolveEvery()))
+				}
 			} else if lightOK && src.Live && src.FrameID == lightFrame {
 				src.Status, src.StatusAt = light, lightAt
 			} else if execState == execLightFound && src.Live && src.Backend == "execution" {
