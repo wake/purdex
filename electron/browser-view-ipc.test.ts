@@ -42,7 +42,8 @@ const from = (sender: Contents, senderFrame: object | null = sender.mainFrame) =
 const manager = {
   open: vi.fn(), background: vi.fn(), navigate: vi.fn(), resize: vi.fn(), goBack: vi.fn(), goForward: vi.fn(),
   reload: vi.fn(), stop: vi.fn(), print: vi.fn(), destroy: vi.fn(), pushStateNow: vi.fn(),
-  getEntryByWebContents: vi.fn(), openTab: vi.fn(), // By default a tab's pane living in whichever window is asking.
+  getEntryByWebContents: vi.fn(), openTab: vi.fn(),
+  // By default a tab's pane living in whichever window is asking.
   getEntry: vi.fn((paneId: string): object | undefined => (paneId === 'unknown' ? undefined : {
     paneId,
     get window() { return h.sender },
