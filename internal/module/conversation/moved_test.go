@@ -3,11 +3,15 @@ package conversation
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/wake/purdex/internal/convfeed"
 )
 
 // splitTranscript puts the first turns of idleTurns(total) where a moved session leaves them, and the rest where it goes on.
@@ -62,6 +66,145 @@ func TestMoved_WhileOpenIsResetThenTheWholeConversation(t *testing.T) {
 	_ = json.Unmarshal(c.expect("conversation.snapshot").Value, &snap)
 	if len(snap.Conversation.Turns) != 3 || snap.Window.TotalTurns != 6 || snap.Window.LastIndex != 5 {
 		t.Fatalf("%d turns, window %+v", len(snap.Conversation.Turns), snap.Window)
+	}
+}
+
+// followerOnOldFile is a stream that never looks its file up again by itself and is known to hold the old file: it has sent
+// a row appended to it. Every changes frame after that is one more full read by it.
+func (e *env) followerOnOldFile(srv *httptest.Server, p string) *wsClient {
+	e.t.Helper()
+	c := e.connect(srv, "")
+	c.expect("conversation.snapshot")
+	c.expect("approvals.snapshot")
+	appendRows(e.t, p, userRow("u4", 8, "question 4"))
+	c.expect("conversation.changes")
+	return c
+}
+
+func (e *env) lookups() int {
+	e.owners.mu.Lock()
+	defer e.owners.mu.Unlock()
+	return e.owners.calls
+}
+
+func epochOf(t *testing.T, cursor string) string {
+	t.Helper()
+	epoch, _, err := convfeed.ParseCursor(cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return epoch
+}
+
+// A follower still holding the file from before a move must not feed it back over what another reader has since read (#4420).
+func TestMoved_AFollowerDoesNotStartTheEntryOverWithTheOldFile(t *testing.T) {
+	for name, followers := range map[string]int{"one follower": 1, "two followers": 2} {
+		t.Run(name, func(t *testing.T) {
+			e, _ := wsEnv(t)
+			e.mod.tweak.reresolve = time.Hour
+			p := e.transcript(idleTurns(4))
+			srv := e.server()
+			cs := []*wsClient{e.followerOnOldFile(srv, p)}
+			if followers == 2 {
+				c := e.connect(srv, "")
+				c.expect("conversation.snapshot")
+				c.expect("approvals.snapshot")
+				appendRows(t, p, userRow("u4b", 8.5, "one more"))
+				cs[0].expect("conversation.changes")
+				c.expect("conversation.changes")
+				cs = append(cs, c)
+			}
+			// the session moves: the old file is set aside, the rest goes on elsewhere
+			if err := os.Rename(p, p+".superseded-1"); err != nil {
+				t.Fatal(err)
+			}
+			next := filepath.Join(e.home, ".claude", "projects", "-work-y", sid+".jsonl")
+			if err := os.MkdirAll(filepath.Dir(next), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(next, []byte(userRow("u9", 10, "after the move")+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			read := func() snapshot { return decode(t, e.get("/api/conversations/claude/"+sid)) }
+			moved := read()
+			epoch, total := epochOf(t, moved.Cursor), moved.Window.TotalTurns
+			for _, c := range cs { // sent only after a full read by this follower that came after the move
+				c.expect("conversation.reset")
+				var got snapshot
+				if err := json.Unmarshal(c.expect("conversation.snapshot").Value, &got); err != nil {
+					t.Fatal(err)
+				}
+				if got.Window.TotalTurns != total || epochOf(t, got.Cursor) != epoch {
+					t.Fatalf("follower: window %+v, cursor %s, want %d turns in epoch %s", got.Window, got.Cursor, total, epoch)
+				}
+			}
+			for i := range 3 { // both kinds of reader go on reading: no further reset, no further epoch
+				appendRows(t, next, userRow(fmt.Sprintf("n%d", i), float64(11+i), "more"))
+				if got := epochOf(t, read().Cursor); got != epoch {
+					t.Fatalf("round %d: epoch %s, want %s", i, got, epoch)
+				}
+				for _, c := range cs {
+					c.expect("conversation.changes")
+				}
+			}
+		})
+	}
+}
+
+// Without a move a follower compares identities and nothing else: it looks no file up.
+func TestMoved_AFollowerOfAnUnmovedFileLooksNothingUp(t *testing.T) {
+	e, _ := wsEnv(t)
+	e.mod.tweak.reresolve = time.Hour
+	p := e.transcript(idleTurns(4))
+	c := e.followerOnOldFile(e.server(), p)
+	before := e.lookups()
+	for i := range 5 {
+		appendRows(t, p, userRow(fmt.Sprintf("n%d", i), float64(9+i), "more"))
+		c.expect("conversation.changes")
+	}
+	if got := e.lookups(); got != before {
+		t.Fatalf("%d lookups during 5 full reads of an unmoved file", got-before)
+	}
+}
+
+// The entry taken to another file for a moment costs one lookup: the read that follows it brings the entry back.
+func TestMoved_AnEntryTakenElsewhereCostsOneLookup(t *testing.T) {
+	e, _ := wsEnv(t)
+	e.mod.tweak.reresolve = time.Hour
+	p := e.transcript(idleTurns(4))
+	c := e.followerOnOldFile(e.server(), p)
+
+	ctx := context.Background()
+	pr, _ := e.mod.provider("claude")
+	entry, release, err := pr.cache.Acquire(ctx, sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	var before int
+	if err := entry.Exclusive(ctx, func() error {
+		src, err := pr.resolve(ctx, sid)
+		if err != nil {
+			return err
+		}
+		defer src.Closer.Close()
+		src.Identity = "another file"
+		before = e.lookups()
+		_, err = entry.Refresh(ctx, src)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	c.expect("conversation.reset")
+	c.expect("conversation.snapshot")
+	for i := range 5 {
+		appendRows(t, p, userRow(fmt.Sprintf("n%d", i), float64(9+i), "more"))
+		c.expect("conversation.changes")
+	}
+	if got := e.lookups() - before; got != 1 {
+		t.Fatalf("%d lookups, want 1", got)
 	}
 }
 

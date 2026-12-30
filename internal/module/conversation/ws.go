@@ -388,7 +388,8 @@ func (c *wsConn) follow() {
 		execLight, execAt, execState := c.m.workerLight(c.ctx, c.p, src, have, c.sid)
 		err := c.entry.Exclusive(c.ctx, func() error {
 			// a worker that is gone ends the source at once: the full lookup says what runs the session now
-			if !have || execState == execLightGone || time.Since(resolvedAt) >= c.m.reresolveEvery() {
+			// the entry is shared: once another reader took it to another file, feeding ours would start it over (#4420)
+			if !have || c.entry.Identity() != src.Identity || execState == execLightGone || time.Since(resolvedAt) >= c.m.reresolveEvery() {
 				dropSrc()
 				s, err := c.p.resolve(c.ctx, c.sid)
 				if err != nil {
