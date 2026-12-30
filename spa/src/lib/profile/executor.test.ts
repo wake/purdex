@@ -1630,6 +1630,35 @@ describe('executor — the schema lock against what the index said, and when (#4
     expect(ex.status().schemaLock).toBeNull()
   })
 
+  it('autoSync off: a mark left by a deletion during a manual re-read does not outlive the round when it fails', async () => {
+    const { ex, env } = await lockedByTabs()
+    env.autoSync = false
+    const answer = list()
+    api.listProfiles.mockReturnValueOnce(answer.promise)
+    ex.syncNow()
+    await flush()
+    ex.onRemoteEvent(deletion('tabs.w1'))
+    answer.resolve(failure('server', { status: 500 }))
+    await flush()
+    await vi.advanceTimersByTimeAsync(BACKOFF_CAP_MS * 4)
+    expect(api.listProfiles).toHaveBeenCalledTimes(1)
+    expect(ex.status().profile).toBe('locked:schema')
+    api.listProfiles.mockResolvedValue(NO_OFFENDER)
+    ex.syncNow()
+    await flush()
+    expect(ex.status().schemaLock).toBeNull()
+  })
+
+  it('autoSync switched off during the backoff: the failed re-read is not repeated', async () => {
+    const { ex, env } = await lockedByTabs()
+    api.listProfiles.mockResolvedValue(failure('server', { status: 500 }))
+    ex.onRemoteEvent(deletion('tabs.w1'))
+    await flush()
+    env.autoSync = false
+    await vi.advanceTimersByTimeAsync(BACKOFF_CAP_MS * 4)
+    expect(api.listProfiles).toHaveBeenCalledTimes(1)
+  })
+
   it('a discarded index leaves a held placeholder held: the next one judges it', async () => {
     const { ex } = await synced({ 'tabs.w1': 'T1', hosts: 'H1' })
     const early = list()

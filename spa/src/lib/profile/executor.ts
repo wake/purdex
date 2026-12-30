@@ -986,7 +986,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
     if (result.kind === 'failed') {
       // No event at all: the sections stay stale and ask again.
       if (blocks(result)) return
-      if (schemaLock !== null && deps.autoSync()) reindexForced = true // a locked profile may have nothing stale to ask for it
+      if (schemaLock !== null) reindexForced = true // a locked profile may have nothing stale to ask for it
       const ms = backoffMs(reindexFailures)
       reindexFailures += 1
       reindexNotBefore = now() + ms
@@ -994,7 +994,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
         reindexTimer = null
         reindexNotBefore = 0
         emitStatus()
-        if (reindexForced) requestReindex()
+        if (reindexForced && online()) requestReindex()
         pumpAll()
       }, ms)
       problem('reindex-failed', `${result.reason} (${result.status}); retry in ${ms} ms`)
