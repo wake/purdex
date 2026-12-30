@@ -29,11 +29,14 @@ const ctxOf = (approvals: ConversationApproval[], over: Partial<DeckFooterContex
 const answered = (id: string, answers: string[][]): ConversationItem =>
   ({ type: 'step', id: `toolu_${id}`, at: 1, index: 0, kind: 'other', tool: 'AskUserQuestion', status: 'done', summary: 'q', started_at: 1, input: null, question: { questions: [], answers } }) as unknown as ConversationItem
 
+const next = () => fireEvent.click(screen.getByTestId('dock-next'))
+const prev = () => fireEvent.click(screen.getByTestId('dock-prev'))
+const option = (i: number) => screen.getAllByTestId('dock-option')[i]
 const pickAll = () => {
-  fireEvent.click(screen.getAllByTestId('dock-option')[0]) // 甲案
-  const colours = screen.getAllByTestId('dock-option').slice(2) // 紅 綠
-  fireEvent.click(colours[0])
-  fireEvent.click(colours[1])
+  fireEvent.click(option(0)) // 甲案
+  next()
+  fireEvent.click(option(0)) // 紅
+  fireEvent.click(option(1)) // 綠
 }
 
 beforeEach(() => {
@@ -53,22 +56,23 @@ describe('the card', () => {
 
   it('draws the question, its options, a 其他 field, and a 終端機 button', () => {
     render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
-    expect(screen.getAllByTestId('dock-question')).toHaveLength(2)
+    expect(screen.getAllByTestId('dock-question')).toHaveLength(1)
     expect(screen.getByTestId('dock-card')).toHaveTextContent('先做哪個方案？')
-    expect(screen.getAllByTestId('dock-option')).toHaveLength(4)
-    expect(screen.getAllByTestId('dock-other')).toHaveLength(2)
+    expect(screen.getAllByTestId('dock-option')).toHaveLength(2)
+    expect(screen.getAllByTestId('dock-other')).toHaveLength(1)
     expect(screen.getByTestId('dock-terminal')).toBeInTheDocument()
   })
 
   it('send stays off until every question has an answer, then sends approve + answers', async () => {
     asks.answerAsk.mockResolvedValue({ ok: true })
     render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
-    expect(screen.getByTestId('dock-submit')).toBeDisabled()
-    fireEvent.click(screen.getAllByTestId('dock-option')[0])
+    expect(screen.queryByTestId('dock-submit')).toBeNull()
+    expect(screen.getByTestId('dock-next')).toBeDisabled()
+    fireEvent.click(option(0))
+    next()
     expect(screen.getByTestId('dock-submit')).toBeDisabled() // the second question is still open
-    const colours = screen.getAllByTestId('dock-option').slice(2)
-    fireEvent.click(colours[0])
-    fireEvent.click(colours[1])
+    fireEvent.click(option(0))
+    fireEvent.click(option(1))
     expect(screen.getByTestId('dock-submit')).toBeEnabled()
     await act(async () => { fireEvent.click(screen.getByTestId('dock-submit')) })
     expect(asks.answerAsk).toHaveBeenCalledWith('h', 'a1', { '先做哪個方案？': '甲案', '要哪些顏色？': '紅, 綠' })
@@ -273,7 +277,7 @@ describe('races and re-announcements', () => {
     const { rerender } = render(<QuestionDock ctx={ctxOf([one])} />)
     fireEvent.click(screen.getAllByTestId('dock-option')[0])
     rerender(<QuestionDock ctx={ctxOf([approval('a1')])} />) // two questions now
-    expect(screen.getAllByTestId('dock-question')).toHaveLength(2)
+    expect(screen.getByTestId('dock-page')).toHaveTextContent('1/2')
     expect(screen.getAllByTestId('dock-option').every((el) => el.getAttribute('data-chosen') === 'false')).toBe(true)
   })
 
@@ -294,28 +298,27 @@ describe('races and re-announcements', () => {
 describe('single and multiple choice look different', () => {
   it('a single choice is a round radio in a radiogroup; several are square checkboxes in a group', () => {
     render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
-    const groups = screen.getAllByTestId('dock-question')
-    expect(groups[0]).toHaveAttribute('role', 'radiogroup')
-    expect(groups[1]).toHaveAttribute('role', 'group')
-    const marks = screen.getAllByTestId('dock-mark')
-    expect(marks.slice(0, 2).every((m) => m.getAttribute('data-shape') === 'radio' && m.className.includes('rounded-full'))).toBe(true)
-    expect(marks.slice(2).every((m) => m.getAttribute('data-shape') === 'check' && !m.className.includes('rounded-full'))).toBe(true)
-    const options = screen.getAllByTestId('dock-option')
-    expect(options[0]).toHaveAttribute('role', 'radio')
-    expect(options[2]).toHaveAttribute('role', 'checkbox')
+    expect(screen.getByTestId('dock-question')).toHaveAttribute('role', 'radiogroup')
+    expect(screen.getAllByTestId('dock-mark').every((m) => m.getAttribute('data-shape') === 'radio' && m.className.includes('rounded-full'))).toBe(true)
+    expect(option(0)).toHaveAttribute('role', 'radio')
+    fireEvent.click(option(0))
+    next()
+    expect(screen.getByTestId('dock-question')).toHaveAttribute('role', 'group')
+    expect(screen.getAllByTestId('dock-mark').every((m) => m.getAttribute('data-shape') === 'check' && !m.className.includes('rounded-full'))).toBe(true)
+    expect(option(0)).toHaveAttribute('role', 'checkbox')
   })
 
   it('choosing one radio clears the other; checkboxes add up', () => {
     render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
-    const options = screen.getAllByTestId('dock-option')
-    fireEvent.click(options[0])
-    fireEvent.click(screen.getAllByTestId('dock-option')[1])
-    expect(screen.getAllByTestId('dock-option')[0]).toHaveAttribute('aria-checked', 'false')
-    expect(screen.getAllByTestId('dock-option')[1]).toHaveAttribute('aria-checked', 'true')
-    fireEvent.click(screen.getAllByTestId('dock-option')[2])
-    fireEvent.click(screen.getAllByTestId('dock-option')[3])
-    expect(screen.getAllByTestId('dock-option')[2]).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getAllByTestId('dock-option')[3]).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(option(0))
+    fireEvent.click(option(1))
+    expect(option(0)).toHaveAttribute('aria-checked', 'false')
+    expect(option(1)).toHaveAttribute('aria-checked', 'true')
+    next()
+    fireEvent.click(option(0))
+    fireEvent.click(option(1))
+    expect(option(0)).toHaveAttribute('aria-checked', 'true')
+    expect(option(1)).toHaveAttribute('aria-checked', 'true')
   })
 })
 
@@ -398,15 +401,34 @@ describe('改成跟 agent 聊聊', () => {
 })
 
 describe('across an unmount (the tab switch)', () => {
-  it('the picks, the 其他 text and the reply come back with the card', () => {
+  it('the picks, the 其他 text and the page come back with the card', () => {
     const approvals = [approval('a1')]
     const first = render(<QuestionDock ctx={ctxOf(approvals)} />)
-    fireEvent.click(screen.getAllByTestId('dock-option')[1])
-    fireEvent.change(screen.getAllByTestId('dock-other')[1], { target: { value: '紫' } })
+    fireEvent.click(option(1))
+    next()
+    fireEvent.change(screen.getByTestId('dock-other'), { target: { value: '紫' } })
     first.unmount()
     render(<QuestionDock ctx={ctxOf(approvals)} />)
-    expect(screen.getAllByTestId('dock-option')[1]).toHaveAttribute('data-chosen', 'true')
-    expect((screen.getAllByTestId('dock-other')[1] as HTMLInputElement).value).toBe('紫')
+    expect(screen.getByTestId('dock-page')).toHaveTextContent('2/2')
+    expect((screen.getByTestId('dock-other') as HTMLInputElement).value).toBe('紫')
+    prev()
+    expect(option(1)).toHaveAttribute('data-chosen', 'true')
+  })
+
+  it.each([
+    ['other question texts', [{ question: '新一？', options: [{ label: '甲案' }, { label: '乙案' }] }, { question: '新二？', options: [{ label: '紅' }] }]],
+    ['one other option text', [
+      { question: '先做哪個方案？', multiSelect: false, options: [{ label: '甲案' }, { label: '丙案' }] },
+      { question: '要哪些顏色？', multiSelect: true, options: [{ label: '紅' }, { label: '綠' }] },
+    ]],
+  ])('the same id, as many questions, but %s: the first question, nothing picked', (_, questions) => {
+    const first = render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
+    fireEvent.click(option(0))
+    next()
+    first.unmount()
+    render(<QuestionDock ctx={ctxOf([approval('a1', {}, { questions })])} />)
+    expect(screen.getByTestId('dock-page')).toHaveTextContent('1/2')
+    expect(screen.getAllByTestId('dock-option').every((el) => el.getAttribute('data-chosen') === 'false')).toBe(true)
   })
 
   it('a reply being written comes back too', () => {
@@ -417,5 +439,78 @@ describe('across an unmount (the tab switch)', () => {
     first.unmount()
     render(<QuestionDock ctx={ctxOf(approvals)} />)
     expect((screen.getByTestId('dock-reply') as HTMLTextAreaElement).value).toBe('寫到一半')
+  })
+})
+
+describe('one question at a time', () => {
+  it('numbers the page, and says it in words', () => {
+    render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
+    expect(screen.getByTestId('dock-page')).toHaveTextContent('1/2')
+    expect(screen.getByTestId('dock-page')).toHaveAttribute('aria-label', 'Question 1 of 2')
+    fireEvent.click(option(0))
+    next()
+    expect(screen.getByTestId('dock-page')).toHaveTextContent('2/2')
+    expect(screen.getByTestId('dock-card')).not.toHaveTextContent('先做哪個方案？')
+  })
+
+  it('has 上一題 after the first, 下一題 before the last, and send only on the last', () => {
+    render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
+    expect(screen.queryByTestId('dock-prev')).toBeNull()
+    expect(screen.queryByTestId('dock-submit')).toBeNull()
+    expect(screen.getByTestId('dock-next')).toBeDisabled()
+    fireEvent.change(screen.getByTestId('dock-other'), { target: { value: '  ' } })
+    expect(screen.getByTestId('dock-next')).toBeDisabled()
+    fireEvent.change(screen.getByTestId('dock-other'), { target: { value: '都好' } })
+    expect(screen.getByTestId('dock-next')).toBeEnabled()
+    next()
+    expect(screen.getByTestId('dock-prev')).toBeEnabled()
+    expect(screen.queryByTestId('dock-next')).toBeNull()
+    expect(screen.getByTestId('dock-submit')).toBeInTheDocument()
+  })
+
+  it('a card of one question has no page and no paging buttons', () => {
+    render(<QuestionDock ctx={ctxOf([approval('a1', {}, { questions: [{ question: 'q?', options: [{ label: 'o' }] }] })])} />)
+    for (const id of ['dock-page', 'dock-prev', 'dock-next']) expect(screen.queryByTestId(id)).toBeNull()
+    expect(screen.getByTestId('dock-submit')).toBeInTheDocument()
+  })
+
+  it('cannot turn the page while sending', () => {
+    asks.answerAsk.mockReturnValue(new Promise(() => {}))
+    render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
+    pickAll()
+    fireEvent.click(screen.getByTestId('dock-submit'))
+    expect(screen.getByTestId('dock-prev')).toBeDisabled()
+  })
+
+  it.each([
+    ['a network failure', { ok: false, reason: 'network' }, 'dock-failure'],
+    ['a refusal', { ok: false, reason: 'rejected', message: 'no' }, 'dock-rejected'],
+  ])('after %s the card stays on the last question with the answers', async (_, result, shown) => {
+    asks.answerAsk.mockResolvedValue(result)
+    render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
+    pickAll()
+    await act(async () => { fireEvent.click(screen.getByTestId('dock-submit')) })
+    expect(screen.getByTestId(shown)).toBeInTheDocument()
+    expect(screen.getByTestId('dock-page')).toHaveTextContent('2/2')
+    expect(option(0)).toHaveAttribute('data-chosen', 'true')
+    expect(option(1)).toHaveAttribute('data-chosen', 'true')
+  })
+
+  const listsAll = () => {
+    expect(screen.getAllByTestId('dock-question')).toHaveLength(2)
+    for (const id of ['dock-page', 'dock-prev', 'dock-next']) expect(screen.queryByTestId(id)).toBeNull()
+  }
+
+  it('a card read-only from the start lists every question', () => {
+    render(<QuestionDock ctx={ctxOf([approval('a1', {}, { terminal_only: true })])} />)
+    listsAll()
+  })
+
+  it('a card that turns read-only at send time lists every question', async () => {
+    asks.answerAsk.mockResolvedValue({ ok: false, reason: 'terminal_only' })
+    render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
+    pickAll()
+    await act(async () => { fireEvent.click(screen.getByTestId('dock-submit')) })
+    listsAll()
   })
 })

@@ -62,6 +62,11 @@ function AskCard({ card, ctx, askChat, markAnswered, finishAnswered }: CardProps
 
   const readOnly = ask.terminalOnly || terminalOnly
   const answers = buildAnswers(ask.questions, draft.picks)
+  // one question at a time; a read-only card has nothing to page through and lists them all
+  const paged = !readOnly && ask.questions.length > 1
+  const last = !paged || draft.page === ask.questions.length - 1
+  const pageAnswered = buildAnswers([ask.questions[draft.page]], [draft.picks[draft.page]]) !== null
+  const turn = (by: number) => update({ ...draft, page: draft.page + by })
 
   const settle = async (send: () => Promise<AskDecideResult>) => {
     setPending(true)
@@ -90,6 +95,11 @@ function AskCard({ card, ctx, askChat, markAnswered, finishAnswered }: CardProps
       <div className="mb-2 flex items-center gap-2 deck-t-up font-medium text-text-primary">
         <ChatCircleDots size={16} weight="fill" className="shrink-0 text-accent" />
         <span>{t('deck.dock.title')}</span>
+        {paged && !draft.replying && (
+          <span data-testid="dock-page" role="img" aria-label={t('deck.dock.page_label', { n: draft.page + 1, total: ask.questions.length })} className="ml-auto deck-t-down text-text-muted">
+            {t('deck.dock.page', { n: draft.page + 1, total: ask.questions.length })}
+          </span>
+        )}
       </div>
       {readOnly ? <ReadOnlyQuestions ask={ask} /> : draft.replying ? null : (
         <Questions ask={ask} draft={draft} disabled={pending} onChange={update} />
@@ -114,7 +124,12 @@ function AskCard({ card, ctx, askChat, markAnswered, finishAnswered }: CardProps
           </>
         ) : (
           <>
-            <button type="button" data-testid="dock-submit" disabled={!answers || pending} onClick={submit} className={BTN_PRIMARY}>{t('deck.dock.submit')}</button>
+            {paged && draft.page > 0 && <button type="button" data-testid="dock-prev" disabled={pending} onClick={() => turn(-1)} className={BTN}>{t('deck.dock.prev')}</button>}
+            {last ? (
+              <button type="button" data-testid="dock-submit" disabled={!answers || pending} onClick={submit} className={BTN_PRIMARY}>{t('deck.dock.submit')}</button>
+            ) : (
+              <button type="button" data-testid="dock-next" disabled={!pageAnswered || pending} onClick={() => turn(1)} className={BTN_PRIMARY}>{t('deck.dock.next')}</button>
+            )}
             {askChat && <button type="button" data-testid="dock-chat" disabled={pending} onClick={() => update({ ...draft, replying: true })} className={BTN}>{t('deck.dock.chat')}</button>}
           </>
         )}
@@ -148,46 +163,44 @@ function ReadOnlyQuestions({ ask }: { ask: OpenAsk }) {
 function Questions({ ask, draft, disabled, onChange }: { ask: OpenAsk; draft: DockDraft; disabled: boolean; onChange: (d: DockDraft) => void }) {
   const t = useI18nStore((s) => s.t)
   const setPick = (i: number, pick: DockDraft['picks'][number]) => onChange({ ...draft, picks: draft.picks.map((p, j) => (j === i ? pick : p)) })
+  const i = draft.page
+  const q = ask.questions[i]
+  const pick = draft.picks[i]
+  const toggle = (label: string) => {
+    const on = pick.chosen.includes(label)
+    const chosen = q.multiple ? (on ? pick.chosen.filter((c) => c !== label) : [...pick.chosen, label]) : (on ? [] : [label])
+    // a single-select answers with one thing: picking an option drops the free text, typing free text drops the pick
+    setPick(i, { chosen, other: q.multiple ? pick.other : '' })
+  }
   return (
-    <div className="mb-2 space-y-3">
-      {ask.questions.map((q, i) => {
-        const pick = draft.picks[i] ?? { chosen: [], other: '' }
-        const toggle = (label: string) => {
-          const on = pick.chosen.includes(label)
-          const chosen = q.multiple ? (on ? pick.chosen.filter((c) => c !== label) : [...pick.chosen, label]) : (on ? [] : [label])
-          // a single-select answers with one thing: picking an option drops the free text, typing free text drops the pick
-          setPick(i, { chosen, other: q.multiple ? pick.other : '' })
-        }
-        return (
-          <div key={i} data-testid="dock-question" role={q.multiple ? 'group' : 'radiogroup'} aria-label={q.question}>
-            {q.header && <div className="deck-t-down text-text-muted">{q.header}</div>}
-            <div className="deck-t-up text-text-primary">{q.question}{q.multiple && <span className="ml-1 deck-t-down text-text-muted">{t('deck.dock.multi')}</span>}</div>
-            <div className="mt-1 flex flex-col gap-1">
-              {q.options.map((o, oi) => {
-                const on = pick.chosen.includes(o.label)
-                return (
-                  <button
-                    key={oi} type="button" data-testid="dock-option" data-chosen={on} role={q.multiple ? 'checkbox' : 'radio'} aria-checked={on} disabled={disabled} onClick={() => toggle(o.label)}
-                    className={`flex items-center gap-2 rounded border px-2 py-1 text-left deck-t-up ${on ? 'border-accent bg-accent/10 text-text-primary' : 'border-border-subtle text-text-secondary hover:text-text-primary'}`}
-                  >
-                    {q.multiple ? (
-                      <span data-testid="dock-mark" data-shape="check" className="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-border-subtle">{on && <Check size={10} weight="bold" />}</span>
-                    ) : (
-                      <span data-testid="dock-mark" data-shape="radio" className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-border-subtle">{on && <span className="h-2 w-2 rounded-full bg-accent" />}</span>
-                    )}
-                    <span>{o.label}{o.description && <span className="ml-1 deck-t-down text-text-muted">— {o.description}</span>}</span>
-                  </button>
-                )
-              })}
-              <input
-                type="text" data-testid="dock-other" value={pick.other} disabled={disabled} placeholder={t('deck.dock.other')} aria-label={t('deck.dock.other')}
-                onChange={(e) => setPick(i, { chosen: q.multiple ? pick.chosen : [], other: e.target.value })}
-                className="rounded border border-border-subtle bg-surface-primary px-2 py-1 deck-t-up text-text-primary"
-              />
-            </div>
-          </div>
-        )
-      })}
+    <div className="mb-2">
+      <div data-testid="dock-question" role={q.multiple ? 'group' : 'radiogroup'} aria-label={q.question}>
+        {q.header && <div className="deck-t-down text-text-muted">{q.header}</div>}
+        <div className="deck-t-up text-text-primary">{q.question}{q.multiple && <span className="ml-1 deck-t-down text-text-muted">{t('deck.dock.multi')}</span>}</div>
+        <div className="mt-1 flex flex-col gap-1">
+          {q.options.map((o, oi) => {
+            const on = pick.chosen.includes(o.label)
+            return (
+              <button
+                key={oi} type="button" data-testid="dock-option" data-chosen={on} role={q.multiple ? 'checkbox' : 'radio'} aria-checked={on} disabled={disabled} onClick={() => toggle(o.label)}
+                className={`flex items-center gap-2 rounded border px-2 py-1 text-left deck-t-up ${on ? 'border-accent bg-accent/10 text-text-primary' : 'border-border-subtle text-text-secondary hover:text-text-primary'}`}
+              >
+                {q.multiple ? (
+                  <span data-testid="dock-mark" data-shape="check" className="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-border-subtle">{on && <Check size={10} weight="bold" />}</span>
+                ) : (
+                  <span data-testid="dock-mark" data-shape="radio" className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-border-subtle">{on && <span className="h-2 w-2 rounded-full bg-accent" />}</span>
+                )}
+                <span>{o.label}{o.description && <span className="ml-1 deck-t-down text-text-muted">— {o.description}</span>}</span>
+              </button>
+            )
+          })}
+          <input
+            type="text" data-testid="dock-other" value={pick.other} disabled={disabled} placeholder={t('deck.dock.other')} aria-label={t('deck.dock.other')}
+            onChange={(e) => setPick(i, { chosen: q.multiple ? pick.chosen : [], other: e.target.value })}
+            className="rounded border border-border-subtle bg-surface-primary px-2 py-1 deck-t-up text-text-primary"
+          />
+        </div>
+      </div>
     </div>
   )
 }
