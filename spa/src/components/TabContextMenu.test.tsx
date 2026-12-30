@@ -157,7 +157,8 @@ describe('TabContextMenu', () => {
 
   // --- Tear-off section ---
   // Moving a tab to a new window loses it, so the item is not offered until that is fixed (#4407).
-  it('does not offer "Move to New Window"', () => {
+  it('does not offer "Move to New Window", even in the App', () => {
+    ;(window as unknown as Record<string, unknown>).electronAPI = { tearOffTab: vi.fn() }
     renderMenu()
     expect(screen.getByText('Close tab')).toBeInTheDocument()
     expect(screen.queryByText('Move to New Window')).not.toBeInTheDocument()
