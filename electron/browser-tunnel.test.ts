@@ -183,13 +183,16 @@ describe('dialTunnel', () => {
 
   it('answers "other", without the thrown message, for a token or origin http cannot send', async () => {
     const d = await daemon()
+    const connect = vi.spyOn(Socket.prototype, 'connect')
     for (const access of [
       { ...d.access, token: `${TOKEN}\r\nX: 1` },
+      { origin: `https://${d.address}`, token: `${TOKEN}\r\nX: 1` },
       { origin: 'not a url', token: TOKEN },
       { origin: `ftp://${d.address}`, token: TOKEN },
     ]) {
       expect(await dialTunnel(access, 80)).toEqual({ ok: false, reason: 'other' })
     }
+    expect(connect).not.toHaveBeenCalled() // a request left behind would have no error listener
   })
 
   it.each(['http', 'https'])('keeps the token out of Node\'s own debug output (%s)', async (scheme) => {
