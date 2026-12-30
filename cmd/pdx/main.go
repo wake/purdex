@@ -37,6 +37,7 @@ import (
 	jobnotifymod "github.com/wake/purdex/internal/module/jobnotify"
 	jobsmod "github.com/wake/purdex/internal/module/jobs"
 	"github.com/wake/purdex/internal/module/logs"
+	loopbackmod "github.com/wake/purdex/internal/module/loopback"
 	modeventsmod "github.com/wake/purdex/internal/module/modevents"
 	"github.com/wake/purdex/internal/module/monitor"
 	"github.com/wake/purdex/internal/module/nex"
@@ -499,6 +500,7 @@ func registerServeModules(c *core.Core, meta *store.MetaStore, agentEvents *stor
 	c.AddModule(wwdalertsmod.New()) // delivers the wwd host alerts: the fleet primary pushes them through the push module (WWD-8a-1c)
 	c.AddModule(fsmod.New())
 	c.AddModule(logs.New())
+	c.AddModule(loopbackmod.New()) // the tunnel into this host's own loopback (browser dev sites)
 	// conversation serves GET /api/conversations/{provider}/{session_id}; its resolver consults the conversation
 	// index when there is one (nil meta store in tests: the bounded lookup only).
 	convMod := conversationmod.New()

@@ -118,6 +118,7 @@ func TestDeviceScope_RealDaemonRoutes(t *testing.T) {
 	for _, r := range []struct{ method, path string }{
 		{"GET", "/api/config"}, {"PUT", "/api/config"}, {"GET", "/api/quota"}, // the readings carry the account email as label; no phone screen reads them yet (admin only)
 		{"POST", "/api/daemon/restart"},
+		{"GET", "/api/loopback/5173"}, // a tunnel into the host's loopback: the admin token only
 		{"PUT", "/api/hostconfig/projects"}, {"GET", "/api/fleet/ssh-aliases"}, {"POST", "/api/fleet/probe-check"}, {"POST", "/api/fleet"}, {"PUT", "/api/hostconfig/probe-hosts"}, {"PUT", "/api/hostconfig/fleet"}, {"POST", "/api/hostconfig/check-path"},
 		{"GET", "/api/sessions"}, {"DELETE", "/api/sessions/x"}, {"PATCH", "/api/sessions/x"}, {"GET", "/api/sessions/x/home"},
 		{"POST", "/api/profiles"}, {"DELETE", "/api/profiles/p_0123456789ab"},
