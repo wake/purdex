@@ -324,7 +324,14 @@ that this section is the contract rather than the review logs.)*
 - **`locked:conflict` is per section** and means exactly what the user said: that section stops
   writing out *and* refuses to apply inbound. Other sections keep syncing.
 - **`locked:schema` is the whole profile** — an old client must not write anything once any shape
-  has moved.
+  has moved. The lock is lifted only by an index asked for *after* it was set; an older one
+  that answers late is discarded whole and the index is asked again. A locked client re-reads the
+  index on a manual sync and on deletion of the locking section. If that read fails it is retried
+  with backoff while auto-sync is on or the manual round is still open, like any other action.
+  Known limit: the daemon keeps gating a deleted section by the shape its tombstone kept while the
+  index omits tombstones, so recreating that section is refused and locks again. A refusal therefore
+  does **not** itself re-read the index (refuse → read → lift → push → refuse would spin), and a
+  deletion event that arrives before the refusal needs a manual sync or a reconnect.
 
 ### 4.5 Shape: fingerprint detects, ordinal decides direction
 
