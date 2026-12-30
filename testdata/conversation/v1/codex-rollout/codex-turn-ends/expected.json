@@ -1,0 +1,175 @@
+{
+  "live": false,
+  "conversation": {
+    "key": {
+      "host_id": "",
+      "provider": "codex",
+      "session_id": "00000000-0000-4000-8000-000000000001"
+    },
+    "provider": "codex",
+    "title": "",
+    "usage": {
+      "model": "model-a",
+      "effort": "low"
+    },
+    "settings": {
+      "mode": "default",
+      "approval": "on-request",
+      "sandbox": "workspace-write"
+    },
+    "turns": [
+      {
+        "id": "turn-1",
+        "index": 0,
+        "started_at": 1767225600100,
+        "ended_at": 1767225601000,
+        "outcome": "interrupted",
+        "duration_ms": 900,
+        "items": [
+          {
+            "type": "user",
+            "id": "item-user-1",
+            "at": 1767225600300,
+            "text": "Count the files.",
+            "source": "user"
+          },
+          {
+            "type": "agent_text",
+            "id": "item-progress-1",
+            "at": 1767225600900,
+            "markdown": "Counting.",
+            "progress": true
+          }
+        ]
+      },
+      {
+        "id": "turn-2",
+        "index": 1,
+        "started_at": 1767225606000,
+        "ended_at": 1767225606200,
+        "outcome": "failed",
+        "error": {
+          "kind": "usage_limit_exceeded",
+          "message": "The usage limit was reached."
+        },
+        "duration_ms": 200,
+        "items": [
+          {
+            "type": "user",
+            "id": "item-user-2",
+            "at": 1767225606100,
+            "text": "Count them again.",
+            "source": "user"
+          }
+        ]
+      },
+      {
+        "id": "turn-3",
+        "index": 2,
+        "started_at": 1767225611200,
+        "ended_at": 1767225611400,
+        "outcome": "failed",
+        "error": {
+          "kind": "http_connection_failed",
+          "message": "Connection failed."
+        },
+        "duration_ms": 200,
+        "items": [
+          {
+            "type": "user",
+            "id": "item-user-3",
+            "at": 1767225611300,
+            "text": "And now?",
+            "source": "user"
+          }
+        ]
+      },
+      {
+        "id": "turn-4",
+        "index": 3,
+        "started_at": 1767225616400,
+        "ended_at": 1767225616600,
+        "outcome": "failed",
+        "duration_ms": 200,
+        "items": [
+          {
+            "type": "user",
+            "id": "item-user-4",
+            "at": 1767225616500,
+            "text": "Read every file.",
+            "source": "user"
+          }
+        ]
+      },
+      {
+        "id": "turn-5",
+        "index": 4,
+        "started_at": 1767225621600,
+        "ended_at": 1767225622300,
+        "outcome": "interrupted",
+        "items": [
+          {
+            "type": "user",
+            "id": "item-user-5",
+            "at": 1767225621700,
+            "text": "Read only the first.",
+            "source": "user"
+          },
+          {
+            "type": "agent_text",
+            "id": "item-progress-5",
+            "at": 1767225622300,
+            "markdown": "Reading it.",
+            "progress": true
+          }
+        ]
+      },
+      {
+        "id": "turn-6",
+        "index": 5,
+        "started_at": 1767225682400,
+        "ended_at": 1767225683200,
+        "outcome": "done",
+        "duration_ms": 800,
+        "items": [
+          {
+            "type": "user",
+            "id": "item-user-6",
+            "at": 1767225682500,
+            "text": "Are you still there?",
+            "source": "user"
+          },
+          {
+            "type": "agent_text",
+            "id": "item-answer-6",
+            "at": 1767225683100,
+            "markdown": "Yes."
+          }
+        ]
+      },
+      {
+        "id": "turn-7",
+        "index": 6,
+        "started_at": 1767225688200,
+        "ended_at": 1767225688900,
+        "outcome": "interrupted",
+        "items": [
+          {
+            "type": "user",
+            "id": "item-user-7",
+            "at": 1767225688300,
+            "text": "Read the next one.",
+            "source": "user"
+          },
+          {
+            "type": "agent_text",
+            "id": "item-progress-7",
+            "at": 1767225688900,
+            "markdown": "Reading the next one.",
+            "progress": true
+          }
+        ]
+      }
+    ]
+  }
+}
