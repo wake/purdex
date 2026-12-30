@@ -85,13 +85,24 @@ describe('jpeg marker walk', () => {
     expect(sniffImage(jpeg(b(0x12, 0x34), sof(5, 5)))).toBeNull()
     expect(sniffImage(jpeg(b(0xff, 0xc0, 0, 6, 8, 0, 5, 0, 5)))).toBeNull() // SOF shorter than 8
   })
+  /** What sniffImage says and how many times it read from the bytes: the work, however busy the host is. */
+  const counted = (img: Uint8Array) => {
+    let reads = 0
+    const r = sniffImage(new Proxy(img, { get(t, k) { reads++; return Reflect.get(t, k, t) } }))
+    return { r, reads }
+  }
   it('ends on a long run of fill bytes', () => {
     const img = jpeg(new Uint8Array(100000).fill(0xff))
-    let reads = 0
-    const counted = new Proxy(img, { get(t, k) { reads++; return Reflect.get(t, k, t) } })
-    expect(sniffImage(counted)).toBeNull()
+    const { r, reads } = counted(img)
+    expect(r).toBeNull()
     expect(reads).toBeGreaterThan(img.length) // walked to the end
     expect(reads).toBeLessThan(10 * img.length) // once, not once per byte
+  })
+  it('walks many short segments once', () => {
+    const img = jpeg(...Array.from({ length: 5000 }, () => b(0xff, 0xe1, 0, 2)), sof(50, 60))
+    const { r, reads } = counted(img)
+    expect(r).toMatchObject({ width: 50, height: 60 })
+    expect(reads).toBeLessThan(10 * img.length)
   })
 })
 

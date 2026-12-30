@@ -128,23 +128,26 @@ describe('pathological input stays linear', () => {
     try { run() } finally { Object.assign(proto, { indexOf, slice, charCodeAt }) }
     return n
   }
-  const MB = 1024 * 1024
+  // 256 KB: within what every stage reads even with no </head>, so the bound below is on the input that is really parsed.
+  const N = 256 * 1024
+  const run = (unit: string) => unit.repeat(N / unit.length)
   const cases: Array<[string, string]> = [
-    ['unclosed <script', '<head><script' + 'x'.repeat(MB)],
-    ['unclosed <!--', '<head><!--' + 'x'.repeat(MB)],
-    ['unclosed quote', '<head><meta content="' + 'x'.repeat(MB)],
-    ['1M "<"', '<'.repeat(1_000_000)],
-    ['1 MB attribute value', '<head><meta property="og:title" content="' + 'x'.repeat(MB) + '">'],
-    ['1M "<meta "', '<meta '.repeat(1_000_000)],
-    ['1M "<title"', '<title'.repeat(1_000_000)],
-    ['1M "<title "', '<title '.repeat(1_000_000)], // the space makes each one a title tag
+    ['unclosed <script', '<head><script' + run('x')],
+    ['unclosed <!--', '<head><!--' + run('x')],
+    ['unclosed quote', '<head><meta content="' + run('x')],
+    ['a run of "<"', run('<')],
+    ['a long attribute value', '<head><meta property="og:title" content="' + run('x') + '">'],
+    ['a run of "<meta "', run('<meta ')],
+    ['a run of "<title"', run('<title')],
+    ['a run of "<title "', run('<title ')], // the space makes each one a title tag, with no ">" to be found
+    ['a run of "<title>"', run('<title>')], // … and here with no "</title" to be found
   ]
   for (const [name, html] of cases) {
     it(name, () => {
       let r: unknown
       const scanned = charsScanned(() => { r = extractPreview(html) })
       expect(scanned).toBeGreaterThan(0)
-      expect(scanned).toBeLessThan(30 * html.length) // 15 at most today; a rescan per tag is in the hundreds
+      expect(scanned).toBeLessThan(30 * html.length) // 15 at most today; a rescan per tag is in the thousands
       expect(typeof r).toBe('object')
     })
   }
