@@ -43,13 +43,13 @@
 - manager 加 `getEntry(paneId)`；`getCurrentState` 的網址改成 `getURL() || entry.url`，否則迷你視窗的第一頁還沒載入時「移到主視窗」沒有反應。只有 `moveToTab` 用它。
 
 行為：
-- 座標要是有限數字，取整數。`entry.window` 不是送件的視窗就不做事。
+- 座標要是有限數字，取整數，再夾在送件視窗的內容範圍內（`getContentBounds()` 的寬高）。`entry.window` 不是送件的視窗就不做事。
 - `entry.tabWindow !== entry.window` 就是迷你視窗，第三項換成「移到主視窗」。
-- 網址在**點下去的當下**取：`webContents.getURL() || entry.url`；webContents 已銷毀就不做事。「在瀏覽器中開啟」走 `openAllowedExternalUrl`；「複製網址」用 `clipboard.writeText`；「在 Mini Browser 開啟」與「移到主視窗」走 `MiniWindowManager` 既有的方法。開啟與彈出之前再過一次 `isAllowedUrl`。
+- 網址只用 main 自己記的，不收頁面傳來的，在**點下去的當下**取：`webContents.getURL() || entry.url`；webContents 已銷毀就不做事。「在瀏覽器中開啟」一律走 `openAllowedExternalUrl`；「複製網址」用 `clipboard.writeText`；「在 Mini Browser 開啟」與「移到主視窗」走 `MiniWindowManager` 既有的方法。開啟與彈出之前再過一次 `isAllowedUrl`。
 - DevTools：`openDevTools({ mode: 'detach' })`。已經開著時再叫一次：依 Electron 的實作會把同一個視窗帶到前面，沒有實測，列入人工檢查。
 - `openAllowedExternalUrl` 現在在 ipc 檔，選單檔要用它；由 ipc 當參數傳入，避免循環匯入。
 
-測試（假的 `Menu`、`clipboard`）：兩種視窗各自的項目與順序；每一項觸發正確的動作與當下的網址（開選單後網址變了，用新的）；文字缺少、過長、不是字串時用預設；別的視窗的 pane、未知的 pane、壞座標都不彈；view 已銷毀時點下去不丟例外；第一頁還沒載入時「移到主視窗」仍以要求的網址開分頁。
+測試（假的 `Menu`、`clipboard`）：兩種視窗各自的項目與順序；每一項觸發正確的動作與當下的網址（開選單後網址變了，用新的）；文字缺少、過長、不是字串時用預設；別的視窗的 pane、未知的 pane、不是有限數字的座標都不彈；負的與超出視窗的座標夾回範圍內；view 已銷毀時點下去不丟例外；第一頁還沒載入時「移到主視窗」仍以要求的網址開分頁。
 
 ### Task 2：SPA 與迷你視窗改用它
 
@@ -57,7 +57,7 @@
 
 - `BrowserToolbar` 拿掉 `onOpenExternal`、`onCopyUrl`、`onPopOut`，改成一個 `onMenu?: (at: { x: number; y: number }) => void`；沒有就不畫「⋯」。座標是按鈕左下角。
 - `BrowserPane`：`browserViewMenu` 存在才傳 `onMenu`；文字用既有的 `browser.open_external`、`copy_url`、`pop_out`，新增 `browser.dev_tools`（zh-TW「開發者工具」、en「Developer Tools」）。`move_to_tab` 不必傳。
-- `mini-browser.html`：刪掉 `#menu` 的 DOM、CSS 與四段處理，按鈕改呼叫 `browserViewMenu`，文字由該檔的 `labels` 取，並在裡面補一筆 `dev_tools`（迷你視窗讀不到 SPA 的語系檔）。沒有這個方法時隱藏按鈕。
+- `mini-browser.html`：刪掉 `#menu` 的 DOM、CSS 與四段處理，按鈕改呼叫 `browserViewMenu`，文字由該檔的 `labels` 取，並在裡面補一筆 `dev_tools`（迷你視窗讀不到 SPA 的語系檔）。沒有這個方法時隱藏按鈕。這個檔只准做這幾件事，CSP 不動；要動先問 lead。
 
 測試：按「⋯」以 pane id、座標與目前語系的文字呼叫；方法不存在時沒有「⋯」，也不丟例外。
 
