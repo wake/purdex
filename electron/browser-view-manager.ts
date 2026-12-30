@@ -1,5 +1,6 @@
 import { WebContentsView, BrowserWindow, app, type WebContents } from 'electron'
 import { join } from 'node:path'
+import { BROWSER_PARTITION, ensureBrowserSession } from './browser-session'
 
 const ALLOWED_SCHEMES = new Set(['http:', 'https:'])
 
@@ -9,6 +10,18 @@ export function isAllowedUrl(url: string): boolean {
   } catch {
     return false
   }
+}
+
+// Origin and error code only: a URL, and Electron's error message that quotes it, can carry tokens.
+export function logUrlError(prefix: string, url: string, err: unknown): void {
+  const code = (err as { code?: unknown } | null)?.code
+  // A newer navigation replaced this load.
+  if (code === 'ERR_ABORTED' || code === -3) return
+  console.error(prefix, new URL(url).origin, typeof code === 'string' || typeof code === 'number' ? code : 'unknown')
+}
+
+function load(wc: WebContents, url: string): void {
+  wc.loadURL(url).catch((err) => logUrlError('[browser-view] loadURL failed:', url, err))
 }
 
 interface Bounds {
@@ -41,7 +54,6 @@ interface TabMetrics {
   state: 'active' | 'background' | 'discarded'
 }
 
-// Default settings — can be overridden via IPC from SPA settings
 const DEFAULTS = {
   idleTimeoutMs: 5 * 60 * 1000,   // 5 minutes
   memoryLimitMB: 512,
@@ -73,12 +85,14 @@ export class BrowserViewManager {
 
     if (!isAllowedUrl(loadUrl)) return
 
+    ensureBrowserSession()
     const view = new WebContentsView({
       webPreferences: {
         contextIsolation: true,
         sandbox: true,
         backgroundThrottling: false, // Active — no throttling
         preload: join(__dirname, '../preload/browserViewPreload.js'),
+        partition: BROWSER_PARTITION,
       },
     })
 
@@ -89,7 +103,7 @@ export class BrowserViewManager {
     })
 
     win.contentView.addChildView(view)
-    view.webContents.loadURL(loadUrl)
+    load(view.webContents, loadUrl)
 
     const entry: ViewEntry = {
       view,
@@ -141,7 +155,7 @@ export class BrowserViewManager {
     const entry = this.views.get(paneId)
     if (entry && isAllowedUrl(url)) {
       entry.url = url
-      entry.view.webContents.loadURL(url)
+      load(entry.view.webContents, url)
     }
   }
 
@@ -230,15 +244,7 @@ export class BrowserViewManager {
 
   private activate(paneId: string): void {
     const entry = this.views.get(paneId)
-    if (!entry) {
-      // Restore from snapshot
-      const snapshot = this.snapshots.get(paneId)
-      if (snapshot) {
-        // Need a window — caller should provide. For now, use first available.
-        return
-      }
-      return
-    }
+    if (!entry) return
 
     entry.state = 'active'
     entry.lastActiveAt = Date.now()

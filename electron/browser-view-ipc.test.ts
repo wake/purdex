@@ -1,0 +1,205 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+
+type Fn = (event: unknown, ...args: unknown[]) => unknown
+
+const h = vi.hoisted(() => ({
+  handlers: new Map<string, Fn>(),
+  listeners: new Map<string, Fn>(),
+  owners: new Map<unknown, unknown>(),
+  defaultSession: {},
+  openExternal: vi.fn(),
+}))
+
+vi.mock('electron', () => ({
+  ipcMain: {
+    handle: (channel: string, fn: Fn) => h.handlers.set(channel, fn),
+    on: (channel: string, fn: Fn) => h.listeners.set(channel, fn),
+  },
+  BrowserWindow: { fromWebContents: (wc: unknown) => h.owners.get(wc) ?? null },
+  session: { defaultSession: h.defaultSession },
+  shell: { openExternal: h.openExternal },
+  WebContentsView: class {},
+  app: {},
+}))
+
+import { registerBrowserViewIpc, openAllowedExternalUrl } from './browser-view-ipc'
+
+const contents = (session: unknown = h.defaultSession) => ({ session, mainFrame: {} as object | null, send: vi.fn() })
+type Contents = ReturnType<typeof contents>
+const windowOf = (wc: Contents) => {
+  const win = { webContents: wc }
+  h.owners.set(wc, win)
+  return win
+}
+const from = (sender: Contents, senderFrame: object | null = sender.mainFrame) => ({ sender, senderFrame })
+
+const manager = {
+  open: vi.fn(), background: vi.fn(), navigate: vi.fn(), resize: vi.fn(), goBack: vi.fn(), goForward: vi.fn(),
+  reload: vi.fn(), stop: vi.fn(), print: vi.fn(), destroy: vi.fn(), pushStateNow: vi.fn(),
+  getEntryByWebContents: vi.fn(),
+}
+const mini = { open: vi.fn(), moveToTab: vi.fn() }
+
+const URL_OK = 'https://a.example/x'
+const MAX_URL = 'https://a.example/'.padEnd(2 * 1024 * 1024, 'x')
+const BOUNDS = JSON.stringify({ x: -0.4, y: 2.6, width: 0, height: 300.2 })
+
+// channel, valid arguments, the effect they have
+const CHANNELS: [string, unknown[], ReturnType<typeof vi.fn>][] = [
+  ['browser-view:open', [URL_OK, 'p1'], manager.open],
+  ['browser-view:close', ['p1'], manager.background],
+  ['browser-view:navigate', ['p1', URL_OK], manager.navigate],
+  ['browser-view:resize', ['p1', BOUNDS], manager.resize],
+  ['browser-view:go-back', ['p1'], manager.goBack],
+  ['browser-view:go-forward', ['p1'], manager.goForward],
+  ['browser-view:reload', ['p1'], manager.reload],
+  ['browser-view:stop', ['p1'], manager.stop],
+  ['browser-view:print', ['p1'], manager.print],
+  ['browser-view:destroy', ['p1'], manager.destroy],
+  ['browser-view:open-mini-window', [URL_OK], mini.open],
+  ['browser-view:move-to-tab', ['p1'], mini.moveToTab],
+  ['shell:open-external', [URL_OK], h.openExternal],
+  ['browser-view:request-state', ['p1'], manager.pushStateNow],
+]
+
+const appPage = contents()
+const appWin = windowOf(appPage)
+const invoke = (channel: string, args: unknown[], event = from(appPage)) => h.handlers.get(channel)!(event, ...args)
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  h.handlers.clear()
+  h.listeners.clear()
+  registerBrowserViewIpc(manager as never, mini as never)
+})
+afterEach(() => vi.restoreAllMocks())
+
+describe('sender check', () => {
+  it('registers exactly these channels', () => {
+    expect([...h.handlers.keys()].sort()).toEqual(CHANNELS.map(([c]) => c).sort())
+    expect([...h.listeners.keys()]).toEqual(['browser-view:link-click'])
+  })
+
+  const guest = (session: unknown) => {
+    const wc = contents(session)
+    h.owners.set(wc, appWin) // a view's webContents resolves to its host window
+    return from(wc)
+  }
+  const popup = contents({})
+  windowOf(popup)
+  const gone = contents()
+  windowOf(gone)
+  gone.mainFrame = null
+
+  const REJECTED: [string, () => ReturnType<typeof from>][] = [
+    ['a persist:browser guest view', () => guest({})],
+    ['a default-session guest view', () => guest(h.defaultSession)],
+    ['a window opened by a guest', () => from(popup)],
+    ['a sub-frame of the App page', () => from(appPage, {})],
+    ['a null senderFrame', () => from(appPage, null)],
+    ['a null senderFrame after the main frame is gone', () => from(gone, null)],
+  ]
+
+  describe.each(CHANNELS)('%s', (channel, args, effect) => {
+    it('acts for the top page of an App window', async () => {
+      const miniPage = contents()
+      windowOf(miniPage)
+      await invoke(channel, args)
+      await invoke(channel, args, from(miniPage))
+      expect(effect).toHaveBeenCalledTimes(2)
+    })
+
+    it.each(REJECTED)('ignores %s', (_name, event) => {
+      expect(invoke(channel, args, event())).toBeUndefined()
+      expect(effect).not.toHaveBeenCalled()
+    })
+  })
+})
+
+describe('arguments', () => {
+  const BAD_ID = [undefined, 5, '', 'a'.repeat(129)]
+  const BAD_URL = [undefined, 5, [URL_OK], `${MAX_URL}x`, 'file:///etc/passwd', 'javascript:alert(1)']
+  const BAD_BOUNDS = [
+    undefined, 5, 'not json', 'null', '{}',
+    '{"x":"1","y":0,"width":1,"height":1}', '{"x":0,"y":null,"width":1,"height":1}',
+    '{"x":0,"y":0,"width":1e999,"height":1}', '{"x":0,"y":0,"width":1}',
+  ]
+  const cases = CHANNELS.flatMap(([channel, args, effect]) => args.flatMap((good, i) => {
+    const bad = good === 'p1' ? BAD_ID : good === URL_OK ? BAD_URL : BAD_BOUNDS
+    return bad.map((value) => [channel, i, String(JSON.stringify(value)).slice(0, 60), args.toSpliced(i, 1, value), effect] as const)
+  }))
+
+  it.each(cases)('%s ignores argument %i = %s', async (channel, _i, _value, args, effect) => {
+    await invoke(channel, args)
+    expect(effect).not.toHaveBeenCalled()
+  })
+
+  it('accepts the longest paneId and URL', () => {
+    invoke('browser-view:navigate', ['a'.repeat(128), MAX_URL])
+    expect(manager.navigate).toHaveBeenCalledWith('a'.repeat(128), MAX_URL)
+  })
+
+  it('rounds and clamps the bounds string the preload sends', () => {
+    invoke('browser-view:resize', ['p1', BOUNDS])
+    expect(manager.resize.mock.calls).toEqual([['p1', { x: 0, y: 3, width: 1, height: 300 }]])
+  })
+
+  it('opens views and mini windows in the sending window', () => {
+    invoke('browser-view:open', [URL_OK, 'p1'])
+    invoke('browser-view:open-mini-window', [URL_OK])
+    expect(manager.open).toHaveBeenCalledWith(appWin, URL_OK, 'p1')
+    expect(mini.open).toHaveBeenCalledWith(appWin, URL_OK)
+  })
+})
+
+describe('link-click', () => {
+  const guestPage = contents({})
+  const host = contents()
+  const click = (data: unknown, sender: Contents = guestPage) => h.listeners.get('browser-view:link-click')!(from(sender), data)
+  const acted = () => host.send.mock.calls.length + h.openExternal.mock.calls.length
+
+  beforeEach(() => {
+    manager.getEntryByWebContents.mockImplementation((wc) => (wc === guestPage ? { window: { webContents: host } } : undefined))
+  })
+
+  it('sends Shift-click to the OS browser', () => {
+    click({ url: URL_OK, shiftKey: true, targetBlank: false })
+    expect(h.openExternal.mock.calls).toEqual([[URL_OK]])
+    expect(host.send).not.toHaveBeenCalled()
+  })
+
+  it('opens a _blank link as a tab in the host window', () => {
+    click({ url: URL_OK, shiftKey: false, targetBlank: true })
+    expect(host.send.mock.calls).toEqual([['browser-view:open-in-tab', URL_OK]])
+    expect(h.openExternal).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['an unregistered sender', { url: URL_OK, shiftKey: false }, contents({})],
+    ['the main window', { url: URL_OK, shiftKey: false }, appPage],
+    ['a null payload', null, guestPage],
+    ['a string payload', URL_OK, guestPage],
+    ['a non-string url', { url: [URL_OK], shiftKey: false }, guestPage],
+    ['an over-long url', { url: `${MAX_URL}x`, shiftKey: false }, guestPage],
+    ['a file: url', { url: 'file:///etc/passwd', shiftKey: true }, guestPage],
+    ['a javascript: url', { url: 'javascript:alert(1)', shiftKey: false }, guestPage],
+    ['a non-boolean shiftKey', { url: URL_OK, shiftKey: 'yes' }, guestPage],
+  ])('ignores %s', (_name, data, sender) => {
+    expect(() => click(data, sender)).not.toThrow()
+    expect(acted()).toBe(0)
+  })
+})
+
+describe('openAllowedExternalUrl failure', () => {
+  const url = 'https://a.example/secret?token=1#frag'
+
+  it.each([
+    ['its code', { code: 'ENOENT' }, 'ENOENT'],
+    ['unknown for a plain Error', {}, 'unknown'],
+  ])('resolves and logs prefix, origin and %s', async (_name, extra, code) => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    h.openExternal.mockRejectedValueOnce(Object.assign(new Error(`cannot open ${url}`), extra))
+    await expect(openAllowedExternalUrl(url)).resolves.toBeUndefined()
+    expect(log.mock.calls).toEqual([['[browser-view] shell.openExternal failed:', 'https://a.example', code]])
+  })
+})

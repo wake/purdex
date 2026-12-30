@@ -1,0 +1,16 @@
+import { session } from 'electron'
+
+export const BROWSER_PARTITION = 'persist:browser'
+
+// Web pages get nothing by default. These two read none of the user's data, and ordinary pages break without them.
+const ALLOWED_PERMISSIONS = new Set(['fullscreen', 'clipboard-sanitized-write'])
+
+let installed = false
+
+export function ensureBrowserSession(): void {
+  if (installed) return
+  const ses = session.fromPartition(BROWSER_PARTITION)
+  ses.setPermissionRequestHandler((_wc, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)))
+  ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission))
+  installed = true
+}
