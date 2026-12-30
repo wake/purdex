@@ -98,6 +98,7 @@ export function registerBrowserViewIpc(
     if (typeof data !== 'object' || data === null) return
     const { url, shiftKey } = data as Record<string, unknown>
     if (!isWebUrl(url) || typeof shiftKey !== 'boolean') return
+    if (!entry.pageWindows.allowClick()) return
 
     if (shiftKey) {
       // Shift+Click inside a browser pane → OS default browser (consistent with

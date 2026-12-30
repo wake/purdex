@@ -155,12 +155,13 @@ describe('arguments', () => {
 describe('link-click', () => {
   const guestPage = contents({})
   const host = contents()
-  const entry = { window: { webContents: host } }
+  const entry = { window: { webContents: host }, pageWindows: { allowClick: vi.fn() } }
   const click = (data: unknown, sender: Contents = guestPage) => h.listeners.get('browser-view:link-click')!(from(sender), data)
   const acted = () => manager.openTab.mock.calls.length + h.openExternal.mock.calls.length
 
   beforeEach(() => {
     manager.getEntryByWebContents.mockImplementation((wc) => (wc === guestPage ? entry : undefined))
+    entry.pageWindows.allowClick.mockReturnValue(true)
   })
 
   it('sends Shift-click to the OS browser', () => {
@@ -173,6 +174,12 @@ describe('link-click', () => {
     click({ url: URL_OK, shiftKey: false, targetBlank: true })
     expect(manager.openTab.mock.calls).toEqual([[entry, URL_OK]])
     expect(h.openExternal).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('does nothing once the pane is over its click limit (shiftKey %s)', (shiftKey) => {
+    entry.pageWindows.allowClick.mockReturnValue(false)
+    click({ url: URL_OK, shiftKey })
+    expect(acted()).toBe(0)
   })
 
   it.each([

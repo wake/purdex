@@ -1,6 +1,7 @@
 import { WebContentsView, BrowserWindow, app, type WebContents } from 'electron'
 import { join } from 'node:path'
 import { BROWSER_PARTITION, ensureBrowserSession } from './browser-session'
+import { attachPageWindows, type PageWindows } from './browser-popups'
 
 const ALLOWED_SCHEMES = new Set(['http:', 'https:'])
 
@@ -38,6 +39,7 @@ interface ViewEntry {
   window: BrowserWindow
   /** Where the page's new tabs go: a mini window has no tab strip, so its parent. */
   tabWindow: BrowserWindow
+  pageWindows: PageWindows
   state: 'active' | 'background'
   lastActiveAt: number
   cleanupListeners?: () => void
@@ -116,6 +118,7 @@ export class BrowserViewManager {
       url: loadUrl,
       window: win,
       tabWindow,
+      pageWindows: attachPageWindows(),
       state: 'active',
       lastActiveAt: Date.now(),
       error: snapshot?.error ?? null,
