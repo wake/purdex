@@ -48,6 +48,10 @@ type Normalizer struct {
 	turnAt map[string]int     // turn id → index in turns
 	itemAt map[string]itemLoc // item id → where it lives; ids are unique across turns
 
+	usage    *convmodel.Usage
+	settings *convmodel.Settings
+	outTotal *int64 // the last cumulative output count
+
 	pend []convmodel.Change // changes of the current feed
 }
 
@@ -128,14 +132,14 @@ func (n *Normalizer) Segment(bool) {}
 // MarkInterrupted does nothing: the provider is read-only.
 func (n *Normalizer) MarkInterrupted(int64) []convmodel.Change { return nil }
 
-// Header has no title, usage or queued messages.
-func (n *Normalizer) Header() (string, *convmodel.Usage, []convmodel.Queued) { return "", nil, nil }
+// Header has no title or queued messages.
+func (n *Normalizer) Header() (string, *convmodel.Usage, []convmodel.Queued) { return "", n.usage, nil }
 
 // HiddenQueued is 0: a rollout has no queue.
 func (n *Normalizer) HiddenQueued() int { return 0 }
 
-// Settings is nil.
-func (n *Normalizer) Settings() *convmodel.Settings { return nil }
+// Settings is what the last turn_context said, nil when nothing.
+func (n *Normalizer) Settings() *convmodel.Settings { return n.settings }
 
 // SetLive says whether the session is still live (the default), and returns
 // the turns that changed, with Offset -1.
@@ -152,6 +156,8 @@ func (n *Normalizer) Conversation() convmodel.Conversation {
 	c := convmodel.Conversation{
 		Key:      convmodel.Key{Provider: "codex", SessionID: n.opts.SessionID},
 		Provider: "codex",
+		Usage:    cloneUsage(n.usage),
+		Settings: clonePtr(n.settings),
 		Turns:    make([]convmodel.Turn, len(n.turns)),
 	}
 	for i, tr := range n.turns {
@@ -201,6 +207,8 @@ func (n *Normalizer) row(off int64, line []byte) {
 		n.skip("history:unsupported")
 	case n.inheritedUntil != nil && r.Ordinal.p != nil && *r.Ordinal.p < *n.inheritedUntil:
 		n.skip("inherited")
+	case r.Type == "turn_context":
+		n.turnContext(r.Payload)
 	case r.Type != "event_msg":
 		n.skipDyn("type:" + r.Type)
 	default:
@@ -214,6 +222,8 @@ func (n *Normalizer) row(off int64, line []byte) {
 			n.taskRow(off, &e)
 		case "item_completed":
 			n.itemRow(off, &e)
+		case "token_count":
+			n.tokenCount(off, r.Payload)
 		default:
 			n.skipDyn("event:" + e.Type)
 		}
