@@ -100,7 +100,7 @@
 //     back as an orphan. The section converges when the workspace goes: the
 //     collector reports it gone, both sides are absent, the reducer folds that.
 //   - THE SCHEMA LOCK HAS THREE ENTRANCES AND ONE EXIT. It is set by the index
-//     (`profileLock`), by a PUT answered `schema`, and by a PULL whose fetched
+//     (`profileLock`), by a PUT or DELETE answered `schema`, and by a PULL whose fetched
 //     section carries a newer / unorderable shape (a remote-event brings only
 //     rev and hash, so the fetch is where a newer writer is first seen). All
 //     three set the same profile-level lock: no push, no delete, no pull, for
@@ -216,7 +216,7 @@ import { upcastLegacySettings, upcastLegacyTabs } from './applier'
 import type { SectionReport } from './collector'
 import { hashSection, structuralKey } from './hash'
 import { readMasterWorld } from './master-world'
-import { compareShape, profileLock, profileStatus, reconcileSectionSet } from './profile-state'
+import { compareShape, profileLock, profileStatus, reconcileSectionSet, refusedLock } from './profile-state'
 import type { ProfileStatus, SchemaLock } from './profile-state'
 import type { ProfileRemoteEvent } from './profile-ws-dispatch'
 import { isRetiredSection, sectionKind, shapeTable, workspaceIdOf } from './projections'
@@ -735,6 +735,8 @@ export function createExecutor(deps: ExecutorDeps): Executor {
   }
 
   async function sendOrphanDelete(key: string, rev: number): Promise<Finish> {
+    const mine = await shapes() // first: nothing may `await` between judging the state and sending
+    if (disposed) return WAIT
     const s = sections.get(key)
     orphanDeferred.add(key) // until proven otherwise
     // Decided on the CURRENT state: still `push`, still the rev that was judged, still not here.
@@ -744,7 +746,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
       problem('not-leader', 'the lease is not ours: the write was not sent', key)
       return WAIT
     }
-    const sent = request(() => deleteSection(hostId, profileId, key, { baseRev: rev, clientId: getClientId() }, requestOptions))
+    const sent = request(() => deleteSection(hostId, profileId, key, { baseRev: rev, clientId: getClientId(), ...mine.tabs }, requestOptions))
     if (sent === null) return WAIT // stays deferred: the next index tries again
     const outcome = await sent
     if (disposed) return WAIT
@@ -762,7 +764,8 @@ export function createExecutor(deps: ExecutorDeps): Executor {
       return WAIT
     }
     // nothing was decided: the next index may try again
-    if (!blocks(outcome)) problem('orphan-delete-failed', `${outcome.reason} (${outcome.status}): ${outcome.message}`, key)
+    if (outcome.kind === 'schema') setSchemaLock(refusedLock(key, mine, outcome))
+    else if (!blocks(outcome)) problem('orphan-delete-failed', `${outcome.reason} (${outcome.status}): ${outcome.message}`, key)
     return WAIT
   }
 
@@ -1186,7 +1189,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
       if (sent === null) return unsent(key)
       outcome = await sent
     } else {
-      const sent = request(() => deleteSection(hostId, profileId, key, { baseRev: token.baseRev, clientId: getClientId() }, requestOptions))
+      const sent = request(() => deleteSection(hostId, profileId, key, { baseRev: token.baseRev, clientId: getClientId(), ...mine[sectionKind(key) ?? 'tabs'] }, requestOptions))
       if (sent === null) return unsent(key)
       outcome = await sent
     }
@@ -1211,21 +1214,11 @@ export function createExecutor(deps: ExecutorDeps): Executor {
         dispatch(key, { type: 'push-conflict', rev: outcome.rev, hash: outcome.hash }, false)
         answered()
         return AGAIN
-      case 'schema': {
+      case 'schema':
         // Set before this function returns, i.e. before the next write is dequeued.
-        const kind = sectionKind(key) ?? 'tabs'
-        const sot: Shape = { fingerprint: outcome.fingerprint, ordinal: outcome.ordinal }
-        const verdict = compareShape(mine[kind], sot)
-        setSchemaLock({
-          section: key,
-          kind,
-          verdict: verdict === 'sot-is-newer' || verdict === 'shape-changed-without-ordinal' ? verdict : mine[kind].ordinal < sot.ordinal ? 'sot-is-newer' : 'shape-changed-without-ordinal',
-          mine: mine[kind],
-          sot,
-        })
+        setSchemaLock(refusedLock(key, mine, outcome))
         dispatch(key, { type: 'push-failed' }, false)
         return WAIT
-      }
       case 'failed': {
         dispatch(key, { type: 'push-failed' }, false)
         if (blocks(outcome)) return WAIT

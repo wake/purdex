@@ -186,7 +186,7 @@ func TestPutSectionOlderSchemaOverATombstoneIs409SchemaAndSilent(t *testing.T) {
 	newer := defaultSectionReq(clientA, 0, hashOf("1"), `{}`)
 	newer.Fingerprint, newer.Ordinal = otherFingerprint, 7
 	require.Equal(t, http.StatusOK, serve(m, http.MethodPut, sectionPath(pid, "tabs.w1"), mustJSON(t, newer)).Code)
-	require.Equal(t, http.StatusOK, serve(m, http.MethodDelete, deleteSectionPath(pid, "tabs.w1", 1, clientA), nil).Code)
+	require.Equal(t, http.StatusOK, serve(m, http.MethodDelete, deleteSectionPath(pid, "tabs.w1", 1, clientA)+"&ordinal=7&fingerprint="+otherFingerprint, nil).Code)
 	rec.events = nil
 
 	for _, baseRev := range []int64{0, 2} {
@@ -342,7 +342,7 @@ func TestPutSectionContendedIs503WithRetryAfter(t *testing.T) {
 		saved := s.afterSectionRead
 		s.afterSectionRead = nil
 		rev := mustPut(t, s, pid, neighbour, 0)
-		_, err := s.DeleteSection(pid, "tabs.w1", clientB, rev)
+		_, err := s.DeleteSection(pid, "tabs.w1", clientB, rev, nil)
 		require.NoError(t, err)
 		s.afterSectionRead = saved
 	}

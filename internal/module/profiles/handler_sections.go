@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -110,6 +111,13 @@ func writeStoreError(w http.ResponseWriter, what string, err error) {
 	default:
 		internalError(w, what, err)
 	}
+}
+
+// writeSchema answers 409 `reason:"schema"` with the stored shape.
+func writeSchema(w http.ResponseWriter, res PutResult) {
+	writeJSONStatus(w, http.StatusConflict, schemaBody{
+		Reason: "schema", Fingerprint: res.CurrentFingerprint, Ordinal: res.CurrentOrdinal,
+	})
 }
 
 // writeConflict answers 409 `reason:"conflict"` with the SOT side, if any.
@@ -281,16 +289,18 @@ func (m *Module) handlePutSection(w http.ResponseWriter, r *http.Request) {
 	case PutConflict:
 		writeConflict(w, res)
 	case PutSchema:
-		writeJSONStatus(w, http.StatusConflict, schemaBody{
-			Reason: "schema", Fingerprint: res.CurrentFingerprint, Ordinal: res.CurrentOrdinal,
-		})
+		writeSchema(w, res)
 	default:
 		internalError(w, "put section "+id+"/"+section, errors.New("unknown put outcome"))
 	}
 }
 
 // handleDeleteSection is the compare-and-set delete of spec §4.6.3:
-// DELETE /api/profiles/{id}/sections/{section}?baseRev=N&clientId=c_….
+// DELETE /api/profiles/{id}/sections/{section}?baseRev=N&clientId=c_…
+// [&fingerprint=…&ordinal=N].
+//
+// fingerprint and ordinal come together or not at all, and are held to the
+// PUT's rules; DeleteSection says what each case may remove.
 //
 // Deleting a section that is already gone is a 200 (two clients removing the
 // same workspace must not deadlock each other) — but only the delete that
@@ -300,7 +310,12 @@ func (m *Module) handleDeleteSection(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	query := r.URL.Query()
+	// Not URL.Query(): it drops a pair it cannot decode, and a dropped shape would read as "no shape".
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		http.Error(w, "malformed query", http.StatusBadRequest)
+		return
+	}
 	clientID := query.Get("clientId")
 	if err := validateClientID(clientID); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -316,7 +331,24 @@ func (m *Module) handleDeleteSection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := m.store.DeleteSection(id, section, clientID, baseRev)
+	var shape *SectionShape
+	if query.Has("fingerprint") || query.Has("ordinal") {
+		// A missing one of the pair fails its own validation below.
+		ordinal, err := strconv.ParseInt(query.Get("ordinal"), 10, 64)
+		if err != nil {
+			http.Error(w, "ordinal must be an integer", http.StatusBadRequest)
+			return
+		}
+		for _, err := range []error{validateFingerprint(query.Get("fingerprint")), validateOrdinal(ordinal)} {
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		shape = &SectionShape{Fingerprint: query.Get("fingerprint"), Ordinal: int(ordinal)}
+	}
+
+	res, err := m.store.DeleteSection(id, section, clientID, baseRev, shape)
 	if err != nil {
 		writeStoreError(w, "delete section "+id+"/"+section, err)
 		return
@@ -332,6 +364,17 @@ func (m *Module) handleDeleteSection(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]int64{"rev": res.Rev})
 	case PutConflict:
 		writeConflict(w, res)
+	case PutSchema:
+		if shape == nil {
+			// COMPAT(shapeless-delete-404) revisit:2027-03-31 when every device runs a build newer than 1.0.0-alpha.836
+			// This 404 means "refused: this client is too old to delete this row". The row still exists.
+			// 836 answers a 404 to an ordinary delete by reading the index again, and stops syncing if a shape it
+			// cannot read is still listed; the clean-up of its first push waits for the next index read. A 409
+			// conflict it can resend without a pause, and a 409 schema it does not know on a DELETE and retries.
+			http.Error(w, "section has a newer shape", http.StatusNotFound)
+			return
+		}
+		writeSchema(w, res)
 	default:
 		internalError(w, "delete section "+id+"/"+section, errors.New("unknown delete outcome"))
 	}
