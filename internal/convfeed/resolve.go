@@ -77,7 +77,7 @@ type Resolver struct {
 // <slug>/<session_id>.jsonl across the projects root. A candidate that is missing or fails containment is skipped.
 // An owner lookup that errors is not an error: the answer carries Status "unknown" and the search goes on.
 func (r *Resolver) Resolve(ctx context.Context, sessionID string) (Source, error) {
-	if sessionID == "" || strings.ContainsAny(sessionID, `/\`) || sessionID == "." || sessionID == ".." {
+	if !validSessionID(sessionID) {
 		return Source{}, ErrNotFound
 	}
 	root, err := transcriptpath.Root(r.Home)
@@ -94,12 +94,7 @@ func (r *Resolver) Resolve(ctx context.Context, sessionID string) (Source, error
 		case oerr != nil:
 			status = "unknown"
 		case len(owners) > 0:
-			o := owners[0]
-			for _, c := range owners[1:] {
-				if c.SeenAt >= o.SeenAt {
-					o = c
-				}
-			}
+			o := newestOwner(owners)
 			owner = &o
 			status = o.Status
 		case r.ExecOwners != nil:
@@ -159,6 +154,22 @@ func (r *Resolver) Resolve(ctx context.Context, sessionID string) (Source, error
 		return Source{}, err
 	}
 	return Source{}, ErrNotFound
+}
+
+// validSessionID: an id that can be part of a file name.
+func validSessionID(id string) bool {
+	return id != "" && id != "." && id != ".." && !strings.ContainsAny(id, `/\`)
+}
+
+// newestOwner is the owner seen last; of two seen at the same time, the later one. owners is not empty.
+func newestOwner(owners []Owner) Owner {
+	o := owners[0]
+	for _, c := range owners[1:] {
+		if c.SeenAt >= o.SeenAt {
+			o = c
+		}
+	}
+	return o
 }
 
 // openCandidate checks a path that came from outside (a hook, the index): it must exist, resolve to a regular .jsonl
