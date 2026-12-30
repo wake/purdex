@@ -128,8 +128,8 @@ func TestLastTurns_TheAnswerIsACopy(t *testing.T) {
 func TestLastTurns_OtherProviderAndBadCount(t *testing.T) {
 	e := newEnv(t)
 	e.transcript(idleTurns(1))
-	if _, err := e.mod.LastTurns(context.Background(), "codex", sid, 3); !errors.Is(err, convturns.ErrUnsupportedProvider) {
-		t.Fatalf("codex err = %v", err)
+	if _, err := e.mod.LastTurns(context.Background(), "gemini", sid, 3); !errors.Is(err, convturns.ErrUnsupportedProvider) {
+		t.Fatalf("unregistered err = %v", err)
 	}
 	if _, err := e.mod.LastTurns(context.Background(), "claude", sid, 0); err == nil {
 		t.Fatal("n = 0 must be an error")
@@ -139,7 +139,7 @@ func TestLastTurns_OtherProviderAndBadCount(t *testing.T) {
 func TestTurnsFrom_OtherProvider(t *testing.T) {
 	e := newEnv(t)
 	e.transcript(idleTurns(1))
-	if _, err := e.mod.TurnsFrom(context.Background(), "codex", sid, ""); !errors.Is(err, convturns.ErrUnsupportedProvider) {
+	if _, err := e.mod.TurnsFrom(context.Background(), "gemini", sid, ""); !errors.Is(err, convturns.ErrUnsupportedProvider) {
 		t.Fatalf("err = %v", err)
 	}
 }

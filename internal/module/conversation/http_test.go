@@ -334,7 +334,7 @@ func TestValidation_BeforeAnyAccess(t *testing.T) {
 		status int
 		code   string
 	}{
-		{"/api/conversations/codex/" + sid, 404, "provider_unsupported"},
+		{"/api/conversations/gemini/" + sid, 404, "provider_unsupported"},
 		{"/api/conversations/claude/not-a-uuid", 400, "bad_session_id"},
 		{"/api/conversations/claude/" + strings.ToUpper(sid), 400, "bad_session_id"},
 		{"/api/conversations/claude/" + sid + "?turns=0", 400, "bad_turns"},
@@ -595,13 +595,13 @@ func (f fakePanes) ConfirmedOwners(context.Context, string) ([]agent.PaneOwner, 
 }
 
 func TestOwnerAdapter_MapsPanesToOwnersAndPassesErrors(t *testing.T) {
-	a := ownerAdapter{fakePanes{panes: []agent.PaneOwner{{TranscriptPath: "/p/a.jsonl", Status: "waiting", LastSeenAt: 7, SessionID: sid}}}}
+	a := ownerAdapter{fakePanes{panes: []agent.PaneOwner{{TranscriptPath: "/p/a.jsonl", Status: "waiting", LastSeenAt: 7, SessionID: sid}}}.ConfirmedOwners}
 	got, err := a.LiveSessions(context.Background(), sid)
 	if err != nil || len(got) != 1 || got[0] != (convfeed.Owner{TranscriptPath: "/p/a.jsonl", Status: "waiting", SeenAt: 7}) {
 		t.Fatalf("got %+v err %v", got, err)
 	}
 	boom := errors.New("boom")
-	if _, err := (ownerAdapter{fakePanes{err: boom}}).LiveSessions(context.Background(), sid); !errors.Is(err, boom) {
+	if _, err := (ownerAdapter{fakePanes{err: boom}.ConfirmedOwners}).LiveSessions(context.Background(), sid); !errors.Is(err, boom) {
 		t.Fatalf("err = %v", err)
 	}
 }

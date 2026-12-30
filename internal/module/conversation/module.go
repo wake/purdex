@@ -70,7 +70,7 @@ type Module struct {
 	feed     team.ApprovalFeed
 	cache    *convfeed.Cache
 	resolver *convfeed.Resolver
-	others   map[string]provider // providers besides Claude Code, by name; none yet
+	others   map[string]provider // providers besides Claude Code, by name; set by Init
 	light    LightSource         // nil: no cheap light
 	aborts   AbortSource         // nil: a mod interrupt is not seen in the model
 	bg       BackgroundSource    // nil: the header carries no background work
@@ -200,6 +200,10 @@ func (m *Module) Init(c *core.Core) error {
 	if !ok {
 		return fmt.Errorf("conversation: service %q does not implement OwnerSource (%T)", agentKey, svc)
 	}
+	codexSrc, ok := svc.(CodexSource)
+	if !ok {
+		return fmt.Errorf("conversation: service %q does not implement CodexSource (%T)", agentKey, svc)
+	}
 	m.light, _ = svc.(LightSource)
 	m.aborts, _ = svc.(AbortSource)
 	m.bg, _ = svc.(BackgroundSource)
@@ -223,7 +227,8 @@ func (m *Module) Init(c *core.Core) error {
 		m.clearPred, _ = asvc.(agent.PredecessorReader)
 	}
 	m.cache = convfeed.NewCache(convfeed.CacheOptions{})
-	m.resolver = &convfeed.Resolver{Home: home, Owners: ownerAdapter{owners}, Index: m.index, ExecOwners: execAdapter{m}, Lifetime: m.lifetime}
+	m.resolver = &convfeed.Resolver{Home: home, Owners: ownerAdapter{owners.ConfirmedOwners}, Index: m.index, ExecOwners: execAdapter{m}, Lifetime: m.lifetime}
+	m.others = map[string]provider{"codex": m.codex(codexSrc, home)}
 	c.Registry.Register(convturns.Key, convturns.Reader(m)) // the session workbook reads a session's last turns
 	m.ready.Store(true)
 	return nil
@@ -314,10 +319,12 @@ func (m *Module) Stop(ctx context.Context) error {
 }
 
 // ownerAdapter maps the agent module's panes to the resolver's owners.
-type ownerAdapter struct{ src OwnerSource }
+type ownerAdapter struct {
+	panes func(ctx context.Context, sessionID string) ([]agent.PaneOwner, error)
+}
 
 func (a ownerAdapter) LiveSessions(ctx context.Context, sessionID string) ([]convfeed.Owner, error) {
-	panes, err := a.src.ConfirmedOwners(ctx, sessionID)
+	panes, err := a.panes(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
