@@ -453,8 +453,20 @@ cancels the restore** (§9.6): what he typed after choosing wins over the snapsh
 
 `tabs.<wsId>` sections come and go with workspaces, so the section set is itself state.
 
-- `DELETE /api/profiles/{id}/sections/{section}?baseRev=N&clientId=…` — CAS on `baseRev`, same
-  conflict semantics. **The daemon keeps a tombstone** (`deleted = 1`, `rev + 1`, payload dropped)
+- `DELETE /api/profiles/{id}/sections/{section}?baseRev=N&clientId=…[&fingerprint=…&ordinal=N]` —
+  CAS on `baseRev`, same conflict semantics. **The shape is gated as on a `PUT`** (#4469): with
+  `fingerprint` and `ordinal` (both or neither, else 400), a live row whose fingerprint differs and
+  whose ordinal is not lower than the request's is `409 {reason:'schema', fingerprint, ordinal}`,
+  decided before the revision. Without them (builds up to 1.0.0-alpha.836), a row is removed only if
+  its ordinal is at most that build's: `hosts` 3, `settings` 15, `workspaces` 1, `tabs.*` 5 (never
+  raised); above it the answer is `404`, whatever the `baseRev`, and the row is untouched. A 404
+  because of what an 836 client does with each answer: on a 404 it reads the index again, finds the
+  newer shape and locks the profile; a `409 conflict` it resends without a pause while its first push
+  is open (it resolves the conflict to keep-local by itself); a `409 schema` it does not know on a
+  `DELETE` and retries with back-off. The shapeless form can be removed
+  (400) once every device runs a build newer than 1.0.0-alpha.836. A delete of a tombstone or of a
+  section that never existed is a 200 with or without a shape.
+  **The daemon keeps a tombstone** (`deleted = 1`, `rev + 1`, payload dropped)
   rather than removing the row, so a section's revisions are strictly increasing for the life of
   the profile: a recreated section continues from the tombstone's rev instead of restarting at 1,
   which is what stops a retried stale `DELETE` from destroying the recreated content (ABA).
@@ -569,7 +581,7 @@ Routes (all through the module's `RegisterRoutes`):
 | `GET /api/profiles/{id}` | every section's payload (used by pull) |
 | `GET /api/profiles/{id}/sections/{section}` | one section |
 | `PUT /api/profiles/{id}/sections/{section}` | the CAS of §4.6 |
-| `DELETE /api/profiles/{id}/sections/{section}` | CAS-guarded section removal (§4.6.3) |
+| `DELETE /api/profiles/{id}/sections/{section}` | CAS- and shape-guarded section removal; `?baseRev&clientId[&fingerprint&ordinal]`, 409 `conflict` or `schema`, 404 for an old client's (§4.6.3) |
 | `PUT /api/profiles/{id}/attachment` | `{clientId, deviceName}` — this client's master is now this profile |
 | `DELETE /api/profiles/{id}/attachment?clientId=…` | detach (stop sync / switch master); only when the attachment belongs to `{id}` |
 

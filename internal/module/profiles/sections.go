@@ -365,15 +365,47 @@ func schemaGate(row sectionRow, in Section) (PutResult, bool) {
 	}, true
 }
 
+// SectionShape is the shape a DELETE says its writer understands (§4.5).
+type SectionShape struct {
+	Fingerprint string
+	Ordinal     int
+}
+
+// shapelessDeleteBound is the highest stored ordinal a DELETE without a shape
+// may remove: SECTION_SCHEMA_ORDINAL of 1.0.0-alpha.836. Builds up to 836 send
+// no shape and know nothing above these; later builds always send one, so a
+// shapeless DELETE of a higher ordinal is an old client that cannot read it.
+// Never raise these values.
+//
+// COMPAT(shapeless-delete) revisit:2027-03-31 when every device runs a build newer than 1.0.0-alpha.836; then a DELETE without a shape is a 400
+func shapelessDeleteBound(section string) int {
+	switch section {
+	case "hosts":
+		return 3
+	case "settings":
+		return 15
+	case "workspaces":
+		return 1
+	default: // tabs.<id>
+		return 5
+	}
+}
+
 // DeleteSection is the compare-and-set delete of spec §4.6.3. writer is the
 // client performing it and is recorded on the tombstone.
 //
-//   - the section is live at baseRev → tombstoned, PutApplied with the
-//     tombstone's rev;
+//   - the section is live at baseRev and shape passes → tombstoned,
+//     PutApplied with the tombstone's rev;
+//   - live, but schemaGate refuses shape, or shape is nil and the ordinal is
+//     above shapelessDeleteBound → PutSchema (before the revision, as for a
+//     put);
 //   - live at another rev → PutConflict with the current row;
 //   - already a tombstone, or never existed → PutApplied (idempotent: two
 //     clients removing the same workspace must not deadlock each other). Rev is
 //     the tombstone's, or 0 when there never was a row.
+//
+// shape is nil when the request carried none. Its condition is part of the
+// tombstone statement, next to the rev's.
 //
 // It returns ErrProfileNotFound when there is no row and no such profile —
 // which includes a profile deleted concurrently: DeleteProfile sweeps the rows
@@ -398,15 +430,23 @@ func schemaGate(row sectionRow, in Section) (PutResult, bool) {
 // §4.6.1's "rev < baseRev ⇒ the profile was recreated" relies on.
 //
 // The tombstone drops the payload and hash but keeps the row — including its
-// fingerprint and ordinal, which PutSection's schema gate still enforces on a
-// recreate. It is invisible to GetSection / ListSections and is removed with
-// its profile.
-func (s *Store) DeleteSection(profileID, section, writer string, baseRev int64) (PutResult, error) {
-	n, err := s.execRows("delete section", `
+// fingerprint and ordinal (never the deleter's), which PutSection's schema gate
+// still enforces on a recreate. It is invisible to GetSection / ListSections
+// and is removed with its profile.
+func (s *Store) DeleteSection(profileID, section, writer string, baseRev int64, shape *SectionShape) (PutResult, error) {
+	query := `
 		UPDATE profile_sections
 		SET deleted = 1, rev = rev + 1, payload = '{}', hash = '', writer = ?, updated_at = ?
-		WHERE profile_id = ? AND section = ? AND rev = ? AND deleted = 0`,
-		writer, s.now(), profileID, section, baseRev)
+		WHERE profile_id = ? AND section = ? AND rev = ? AND deleted = 0`
+	args := []any{writer, s.now(), profileID, section, baseRev}
+	if shape != nil {
+		query += ` AND (fingerprint = ? OR ordinal < ?)` // schemaGate
+		args = append(args, shape.Fingerprint, shape.Ordinal)
+	} else {
+		query += ` AND ordinal <= ?`
+		args = append(args, shapelessDeleteBound(section))
+	}
+	n, err := s.execRows("delete section", query, args...)
 	if err != nil {
 		return PutResult{}, err
 	}
@@ -429,6 +469,16 @@ func (s *Store) DeleteSection(profileID, section, writer string, baseRev int64) 
 	case row.deleted:
 		return PutResult{Outcome: PutApplied, Rev: row.Rev}, nil
 	default:
+		// Without a shape the client is a build that knows nothing above the bound.
+		in := Section{Fingerprint: row.Fingerprint}
+		if shape != nil {
+			in = Section{Fingerprint: shape.Fingerprint, Ordinal: shape.Ordinal}
+		} else if row.Ordinal > shapelessDeleteBound(section) {
+			in = Section{}
+		}
+		if res, rejected := schemaGate(row, in); rejected {
+			return res, nil
+		}
 		current := row.Section
 		return PutResult{Outcome: PutConflict, Rev: row.Rev, Current: &current}, nil
 	}
