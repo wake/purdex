@@ -1,6 +1,7 @@
 import { WebContentsView, BrowserWindow, app, type WebContents } from 'electron'
 import { join } from 'node:path'
 import { BROWSER_PARTITION, ensureBrowserSession } from './browser-session'
+import { attachPageWindows, type PageWindows } from './browser-popups'
 
 const ALLOWED_SCHEMES = new Set(['http:', 'https:'])
 
@@ -36,6 +37,9 @@ interface ViewEntry {
   paneId: string
   url: string
   window: BrowserWindow
+  /** Where the page's new tabs go: a mini window has no tab strip, so its parent. */
+  tabWindow: BrowserWindow
+  pageWindows: PageWindows
   state: 'active' | 'background'
   lastActiveAt: number
   cleanupListeners?: () => void
@@ -74,7 +78,7 @@ export class BrowserViewManager {
     this.checkInterval = setInterval(() => this.checkMemoryLimit(), 30_000)
   }
 
-  open(win: BrowserWindow, url: string, paneId: string): void {
+  open(win: BrowserWindow, url: string, paneId: string, tabWindow = win): void {
     // If already exists, just activate
     if (this.views.has(paneId)) {
       this.activate(paneId)
@@ -99,8 +103,8 @@ export class BrowserViewManager {
       },
     })
 
-    // Security: restrict navigation to http/https
-    view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    // Security: restrict new windows and navigation to http/https
+    const pageWindows = attachPageWindows(view.webContents, (to) => this.openTab(entry, to))
     view.webContents.on('will-navigate', (event, navUrl) => {
       if (!isAllowedUrl(navUrl)) event.preventDefault()
     })
@@ -113,6 +117,8 @@ export class BrowserViewManager {
       paneId,
       url: loadUrl,
       window: win,
+      tabWindow,
+      pageWindows,
       state: 'active',
       lastActiveAt: Date.now(),
       error: snapshot?.error ?? null,
@@ -221,6 +227,14 @@ export class BrowserViewManager {
     this.views.delete(paneId)
   }
 
+  openTab(entry: ViewEntry, url: string): void {
+    try {
+      if (!entry.tabWindow.isDestroyed()) entry.tabWindow.webContents.send('browser-view:open-in-tab', url)
+      // A mini window outlives its parent; the link then opens in place instead of doing nothing.
+      else this.navigate(entry.paneId, url)
+    } catch { /* window may be closed */ }
+  }
+
   getEntryByWebContents(wc: WebContents): ViewEntry | undefined {
     for (const entry of this.views.values()) {
       if (entry.view.webContents === wc) return entry
@@ -299,7 +313,9 @@ export class BrowserViewManager {
   private startIdleTimer(paneId: string): void {
     this.clearTimer(paneId)
     this.timers.set(paneId, setTimeout(() => {
-      this.discard(paneId)
+      // Discarding a view closes its popups, so one with a popup open (OAuth, say) waits another round.
+      if (this.views.get(paneId)?.pageWindows.hasPopup()) this.startIdleTimer(paneId)
+      else this.discard(paneId)
     }, DEFAULTS.idleTimeoutMs))
   }
 
@@ -339,13 +355,17 @@ export class BrowserViewManager {
     this.clearTimer(paneId)
   }
 
-  private enforceMaxBackground(): void {
-    const bgEntries = Array.from(this.views.values())
+  private backgroundOldestFirst(): ViewEntry[] {
+    return Array.from(this.views.values())
       .filter((e) => e.state === 'background')
       .sort((a, b) => a.lastActiveAt - b.lastActiveAt)
+  }
 
-    while (bgEntries.length > DEFAULTS.maxBackground) {
-      const oldest = bgEntries.shift()!
+  private enforceMaxBackground(): void {
+    const bgEntries = this.backgroundOldestFirst()
+    const excess = Math.max(0, bgEntries.length - DEFAULTS.maxBackground)
+
+    for (const oldest of bgEntries.filter((e) => !e.pageWindows.hasPopup()).slice(0, excess)) {
       try {
         this.discard(oldest.paneId)
       } catch { /* view or window may have been destroyed concurrently */ }
@@ -368,13 +388,8 @@ export class BrowserViewManager {
     const totalMB = totalViewMemoryKB / 1024
     if (totalMB > DEFAULTS.memoryLimitMB) {
       // Discard oldest background view
-      const bgEntries = Array.from(this.views.values())
-        .filter((e) => e.state === 'background')
-        .sort((a, b) => a.lastActiveAt - b.lastActiveAt)
-
-      if (bgEntries.length > 0) {
-        this.discard(bgEntries[0].paneId)
-      }
+      const oldest = this.backgroundOldestFirst().find((e) => !e.pageWindows.hasPopup())
+      if (oldest) this.discard(oldest.paneId)
     }
   }
 

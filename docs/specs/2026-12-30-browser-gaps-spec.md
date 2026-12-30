@@ -43,7 +43,8 @@
 |---|---|---|
 | 1 | Electron 的底：獨立 partition、權限預設拒絕、送件者與參數驗證、log 只記 origin、清掉死程式碼 | 420 行／6 檔 |
 | 2a | 頁面本身：網址正規化、錯誤頁 | 430 行／18 檔 |
-| 2b | 頁面本身：`window.open`、重啟後回到最後網址 | 660 行／20 檔 |
+| 2b | 頁面本身：`window.open` | 620 行／13 檔 |
+| 2c | 頁面本身：pane 消失時銷毀 view、重啟後回到最後網址 | 500 行／14 檔 |
 | 3 | 工具列：頁內搜尋、DevTools、「⋯」選單改用原生選單 | 500 行／14 檔 |
 | 4 | 下載與權限提示列（逐站台記住） | 600 行／14 檔 |
 
@@ -93,6 +94,7 @@ App 頁面呼叫的每個 `browser-view:*` 與 `shell:open-external` handler 都
 - 沒寫協定時，`localhost`、`*.localhost`、`127.0.0.0/8`、`[::1]`、`10/8`、`172.16/12`、`192.168/16`、`100.64/10`（Tailnet）補 `http://`，其餘補 `https://`。
 - `localhost:3000` 要當成主機加埠，不是協定。
 - 有寫協定的照寫的；http／https 以外不開。
+- 只有協定名、冒號後面沒有東西的輸入（`example.com:`、`about:`）當成主機名稱，照第一條補協定。
 
 迷你視窗是獨立的 HTML，但和 SPA 由同一次建置產出，直接匯入同一個函式。
 
@@ -105,14 +107,15 @@ App 頁面呼叫的每個 `browser-view:*` 與 `shell:open-external` handler 都
 ### 3.7 `window.open`（PR 2b）
 
 - `foreground-tab`／`background-tab`：在 App 裡開新分頁。
-- `new-window`：開一個真的小視窗，保留 `window.opener`，OAuth 才走得完。它沿用同一個 partition、不帶 preload、只能導覽到 http／https（另准 `about:blank` 起始）、自己不能再開視窗；視窗標題固定顯示目前的 origin。
+- `new-window`：開一個真的小視窗，保留 `window.opener`，OAuth 才走得完。它沿用同一個 partition、不帶 preload、只能導覽到 http／https（另准 `about:blank` 起始）、自己不能再開視窗，也不能用 `beforeunload` 擋下關閉；視窗標題固定顯示目前的 origin。
 - 網頁用程式開的：每個 pane 同時最多 3 個小視窗，10 秒內最多 5 個分頁，超過就忽略。
 - 使用者自己點的連結不受上一條限制，兩邊分開計數。guest 的 preload 只送真的點擊（`isTrusted`；`_blank`、Shift、Cmd、中鍵），偽造的當成網頁用程式開的；main 對這條另設 10 秒 30 次，只用來擋被攻破的 renderer。
 - 小視窗只採用網頁給的寬高（有上下限），置頂、無邊框等其他要求不理。
-- 原 pane 關閉、拆成獨立分頁或換成別的內容時，小視窗一起關；還有小視窗開著的 pane 不會因為閒置被丟棄。
-- 迷你視窗裡的網頁要開分頁時，開在它的主視窗。
+- 原 pane 關閉、拆成獨立分頁或換成別的內容時，小視窗一起關（分割畫面裡的 pane、拆成獨立分頁與換內容由 2c 補上）；還有小視窗開著的 pane 不會因為閒置被丟棄。
+- 迷你視窗裡的網頁要開分頁時，開在它的主視窗；主視窗已經關掉時，直接在迷你視窗裡開。
+- 已知限制：放在 closed shadow root 裡的連結，preload 看不到，真的點擊也會算進網頁用程式開的次數。
 
-### 3.8 重啟後回到最後網址（PR 2b）
+### 3.8 重啟後回到最後網址（PR 2c）
 
 - 每個 pane 的最後網址存在**這台裝置**，不寫回分頁內容：分頁內容會同步，寫回去會讓別台 Mac 上的同一個分頁跟著跳頁。
 - 存 `{ from: 分頁內容的網址, url: 最後網址 }`。`from` 和目前的分頁內容不同時不採用。

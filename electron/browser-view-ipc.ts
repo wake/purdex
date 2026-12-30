@@ -98,6 +98,7 @@ export function registerBrowserViewIpc(
     if (typeof data !== 'object' || data === null) return
     const { url, shiftKey } = data as Record<string, unknown>
     if (!isWebUrl(url) || typeof shiftKey !== 'boolean') return
+    if (!entry.pageWindows.allowClick()) return
 
     if (shiftKey) {
       // Shift+Click inside a browser pane → OS default browser (consistent with
@@ -105,10 +106,7 @@ export function registerBrowserViewIpc(
       // Fire-and-forget; the helper catches so there is no unhandled rejection.
       void openAllowedExternalUrl(url)
     } else {
-      // Notify parent window SPA to open new browser tab
-      try {
-        entry.window.webContents.send('browser-view:open-in-tab', url)
-      } catch { /* window may be closed */ }
+      manager.openTab(entry, url)
     }
   })
 }

@@ -6,7 +6,9 @@ interface FakeView { options: unknown; webContents: ReturnType<typeof fakeConten
 const h = vi.hoisted(() => ({
   calls: [] as string[],
   views: [] as unknown[],
+  popups: [] as { listeners: Map<string, () => void> }[],
   loadError: undefined as unknown,
+  metrics: [] as unknown[],
 }))
 
 function fakeContents() {
@@ -15,7 +17,7 @@ function fakeContents() {
   return {
     loadURL: vi.fn((url: string) => { current = url; return h.loadError ? Promise.reject(h.loadError) : Promise.resolve() }),
     getURL: vi.fn(() => current),
-    setWindowOpenHandler: vi.fn(), close: vi.fn(),
+    setWindowOpenHandler: vi.fn(), close: vi.fn(), once: vi.fn(),
     on: vi.fn((event: string, fn: (...args: unknown[]) => void) => { listeners.set(event, (listeners.get(event) ?? new Set()).add(fn)) }),
     off: vi.fn((event: string, fn: (...args: unknown[]) => void) => { listeners.get(event)?.delete(fn) }),
     emit: (event: string, ...args: unknown[]) => listeners.get(event)?.forEach((fn) => fn(...args)),
@@ -33,8 +35,15 @@ vi.mock('electron', () => ({
     setVisible = vi.fn()
     constructor(public options: unknown) { h.calls.push('view'); h.views.push(this) }
   },
-  BrowserWindow: class {},
-  app: { getAppMetrics: () => [] },
+  BrowserWindow: class { // only popups are constructed
+    webContents = fakeContents()
+    listeners = new Map<string, () => void>()
+    on = (event: string, fn: () => void) => { this.listeners.set(event, fn) }
+    setTitle = vi.fn()
+    isDestroyed = () => false
+    constructor() { h.popups.push(this) }
+  },
+  app: { getAppMetrics: () => h.metrics },
   session: {
     fromPartition: (name: string) => ({
       setPermissionRequestHandler: () => h.calls.push(`request-handler ${name}`),
@@ -64,6 +73,8 @@ describe('BrowserViewManager', () => {
     vi.useFakeTimers()
     h.calls.length = 0
     h.views.length = 0
+    h.popups.length = 0
+    h.metrics = []
     h.loadError = undefined
   })
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
@@ -118,6 +129,78 @@ describe('BrowserViewManager', () => {
     m.open(win(), PAGE, 'p1')
     await vi.advanceTimersByTimeAsync(0)
     expect(log).not.toHaveBeenCalled()
+  })
+
+  describe('open in tab', () => {
+    const tabHost = (destroyed = false) => ({ isDestroyed: () => destroyed, webContents: { send: vi.fn() } })
+
+    it.each([['the owning window by default', false], ['the tab window when one is given', true]])('sends to %s', async (_name, given) => {
+      const m = await newManager()
+      const own = win() as unknown as ReturnType<typeof tabHost>
+      const parent = tabHost()
+      m.open(own as never, PAGE, 'p1', given ? parent as never : undefined)
+      m.openTab(m.getEntryByWebContents(views()[0].webContents as never)!, 'https://b.example/')
+      expect((given ? parent : own).webContents.send.mock.calls).toEqual([['browser-view:open-in-tab', 'https://b.example/']])
+      expect((given ? own : parent).webContents.send).not.toHaveBeenCalled()
+    })
+
+    it('opens in the pane itself once the tab window is gone', async () => {
+      const m = await newManager()
+      const parent = tabHost(true)
+      m.open(win(), PAGE, 'p1', parent as never)
+      m.openTab(m.getEntryByWebContents(views()[0].webContents as never)!, 'https://b.example/')
+      expect(parent.webContents.send).not.toHaveBeenCalled()
+      expect(views()[0].webContents.loadURL).toHaveBeenLastCalledWith('https://b.example/')
+    })
+  })
+
+  it('a page opening a tab itself reaches the tab window', async () => {
+    const m = await newManager()
+    const parent = { isDestroyed: () => false, webContents: { send: vi.fn() } }
+    m.open(win(), PAGE, 'p1', parent as never)
+    views()[0].webContents.setWindowOpenHandler.mock.calls[0][0]({ url: 'https://b.example/', disposition: 'foreground-tab', features: '' })
+    expect(parent.webContents.send.mock.calls).toEqual([['browser-view:open-in-tab', 'https://b.example/']])
+  })
+
+  // Discarding a view closes its popups, e.g. halfway through an OAuth flow.
+  describe('a pane with a popup open is not discarded', () => {
+    const openPanes = async (ids: string[]) => {
+      const m = await newManager()
+      for (const id of ids) {
+        m.open(win(), PAGE, id)
+        vi.advanceTimersByTime(1) // distinct lastActiveAt
+      }
+      const handler = views()[0].webContents.setWindowOpenHandler.mock.calls[0][0]
+      handler({ url: PAGE, disposition: 'new-window', features: '' }).createWindow({ webContents: {} })
+      return m
+    }
+    const discarded = (m: Awaited<ReturnType<typeof newManager>>) =>
+      m.getMetrics().filter((t) => t.state === 'discarded').map((t) => t.paneId)
+
+    it('when idle; the timer starts over', async () => {
+      const m = await openPanes(['p1'])
+      m.background('p1')
+      vi.advanceTimersByTime(5 * 60 * 1000)
+      expect(discarded(m)).toEqual([])
+      h.popups[0].listeners.get('closed')!()
+      vi.advanceTimersByTime(5 * 60 * 1000)
+      expect(discarded(m)).toEqual(['p1'])
+    })
+
+    it('over the background count; the next oldest goes instead', async () => {
+      const m = await openPanes(['p1', 'p2', 'p3', 'p4'])
+      for (const id of ['p1', 'p2', 'p3', 'p4']) m.background(id)
+      expect(discarded(m)).toEqual(['p2'])
+    })
+
+    it('over the memory limit; the next oldest goes instead', async () => {
+      const m = await openPanes(['p1', 'p2'])
+      m.background('p1')
+      m.background('p2')
+      h.metrics = [{ pid: 1, memory: { workingSetSize: 600 * 1024 } }]
+      vi.advanceTimersByTime(30_000)
+      expect(discarded(m)).toEqual(['p2'])
+    })
   })
 
   describe('load errors', () => {
