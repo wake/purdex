@@ -261,16 +261,16 @@ func CountLines(s string) int {
 // lines from the head or from the tail. A line that is longer than the cap
 // itself cannot be kept whole, so there the cut is by bytes (on a UTF-8
 // boundary), after the whole lines that precede it (head) or before the
-// whole lines that follow it (tail).
+// whole lines that follow it (tail). A cut result is a copy, like CapText's.
 func CapOutput(s string, keep Keep) (string, bool) {
 	limit := MaxOutput
 	if len(s) <= limit {
 		return s, false
 	}
 	if keep == KeepTail {
-		return s[tailStart(s, limit):], true
+		return strings.Clone(s[tailStart(s, limit):]), true
 	}
-	return s[:headEnd(s, limit)], true
+	return strings.Clone(s[:headEnd(s, limit)]), true
 }
 
 // headEnd is where the kept head of s ends: before the last "\n" within the
@@ -318,7 +318,8 @@ func tailStart(s string, limit int) int {
 	return start
 }
 
-// CapText keeps the head of s up to max bytes, cut on a UTF-8 boundary.
+// CapText keeps the head of s up to max bytes, cut on a UTF-8 boundary. A cut
+// result is a copy, so that keeping it does not keep all of s in memory.
 func CapText(s string, max int) (string, bool) {
 	if len(s) <= max {
 		return s, false
@@ -327,7 +328,7 @@ func CapText(s string, max int) (string, bool) {
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}
-	return s[:cut], true
+	return strings.Clone(s[:cut]), true
 }
 
 // MaxSummaryRunes is the longest one-line summary; past it the line stops being a summary and ends in an ellipsis (Collie's
