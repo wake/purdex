@@ -15,6 +15,7 @@ const maxSessionIDLookups = 64
 type sessionRead struct {
 	id, name string
 	asked    map[string]string // pane → the session id tmux answered
+	lookups  int               // questions put to tmux, across a re-list
 	over     bool              // more than maxSessionIDLookups panes had to be asked
 }
 
@@ -42,10 +43,11 @@ func (r *sessionRead) has(snap *paneSnapshot, paneID string, nameOf func(string)
 	}
 	id, ok := r.asked[paneID]
 	if !ok {
-		if len(r.asked) >= maxSessionIDLookups {
+		if r.lookups >= maxSessionIDLookups {
 			r.over = true
 			return false
 		}
+		r.lookups++
 		ctx, cancel := snap.lookupCtx()
 		defer cancel()
 		var err error
@@ -128,6 +130,7 @@ func (m *Module) readProjection(r *sessionRead) (*SessionProjection, error) {
 		if serr != nil || !fromCache || !(len(ids) == 0 || (sel != nil && sel.NameMoved)) {
 			return sel, serr
 		}
+		r.asked = nil // a pane may have changed session since the old listing
 		snap, fromCache, err = m.cachedPaneSnapshot(true)
 	}
 }

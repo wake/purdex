@@ -87,6 +87,10 @@ func (m *Module) insertFrame(req EventRequest, lifecycle agentpkg.LifecycleEvent
 func (m *Module) finishStaleHook(w http.ResponseWriter, req EventRequest, trace *hookTraceCollector) {
 	if m.core != nil {
 		if code, _ := m.resolveSessionCodeFromHook(req); code != "" {
+			// A cached listing may still give this session a name another has taken; the slot must list again.
+			if code != m.resolveSessionCode(req.TmuxSession) {
+				m.bumpTmuxGen()
+			}
 			m.emitCodeState(code, req.TmuxSession, "stale", nil)
 		}
 	}
