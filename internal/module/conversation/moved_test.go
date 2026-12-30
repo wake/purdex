@@ -17,20 +17,11 @@ import (
 )
 
 // splitTranscript puts the first turns of idleTurns(total) where a moved session leaves them, and the rest where it goes on.
+// It writes the old file in place, so no stream may be open on it.
 func (e *env) splitTranscript(first, total int) {
 	e.t.Helper()
 	lines := strings.SplitAfter(idleTurns(total), "\n")
-	old := e.transcript(strings.Join(lines[:2*first], ""))
-	if err := os.Rename(old, old+".superseded-1"); err != nil {
-		e.t.Fatal(err)
-	}
-	p := filepath.Join(e.home, ".claude", "projects", "-work-y", sid+".jsonl")
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		e.t.Fatal(err)
-	}
-	if err := os.WriteFile(p, []byte(strings.Join(lines[2*first:], "")), 0o644); err != nil {
-		e.t.Fatal(err)
-	}
+	e.moveSessionWith(e.transcript(strings.Join(lines[:2*first], "")), strings.Join(lines[2*first:], ""))
 }
 
 // Every read of a moved conversation sees all of it (#4329): what the endpoints answer is what they answer for one file.
@@ -58,11 +49,11 @@ func TestMoved_EndpointsAnswerForTheWholeConversation(t *testing.T) {
 
 func TestMoved_WhileOpenIsResetThenTheWholeConversation(t *testing.T) {
 	e, _ := wsEnv(t)
-	e.transcript(idleTurns(5))
+	p := e.transcript(idleTurns(5))
 	c := e.connect(e.server(), "?turns=3")
 	c.expect("conversation.snapshot")
 	c.expect("approvals.snapshot")
-	e.splitTranscript(5, 6)
+	e.moveSessionWith(p, strings.TrimPrefix(idleTurns(6), idleTurns(5)))
 	c.expect("conversation.reset")
 	var snap snapshot
 	_ = json.Unmarshal(c.expect("conversation.snapshot").Value, &snap)
@@ -86,6 +77,12 @@ func (e *env) followerOnOldFile(srv *httptest.Server, p string) *wsClient {
 // moveSession sets the old file aside and lets the session go on elsewhere; it returns the new file.
 func (e *env) moveSession(p string) string {
 	e.t.Helper()
+	return e.moveSessionWith(p, userRow("u9", 10, "after the move")+"\n")
+}
+
+// moveSessionWith is moveSession going on with rest. The new file is renamed into place: an open stream must never see it half written.
+func (e *env) moveSessionWith(p, rest string) string {
+	e.t.Helper()
 	if err := os.Rename(p, p+".superseded-1"); err != nil {
 		e.t.Fatal(err)
 	}
@@ -93,7 +90,10 @@ func (e *env) moveSession(p string) string {
 	if err := os.MkdirAll(filepath.Dir(next), 0o755); err != nil {
 		e.t.Fatal(err)
 	}
-	if err := os.WriteFile(next, []byte(userRow("u9", 10, "after the move")+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(next+".tmp", []byte(rest), 0o644); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := os.Rename(next+".tmp", next); err != nil {
 		e.t.Fatal(err)
 	}
 	return next
