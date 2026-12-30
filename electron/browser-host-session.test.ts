@@ -350,6 +350,21 @@ describe('closeAll', () => {
     expect(closed).toHaveBeenCalled()
   })
 
+  it('does not let a run it ended take the place of a newer one', async () => {
+    let finish!: () => void
+    h.startProxy = () => new Promise((resolve) => (finish = () => resolve(makeProxy())))
+    const { hosts } = await load()
+    const old = hosts.prepare('a')
+    await vi.advanceTimersByTimeAsync(0)
+    const closing = hosts.closeAll()
+    h.startProxy = undefined
+    expect(await hosts.prepare('a')).toEqual({ ok: true })
+    finish()
+    expect(await old).toEqual({ ok: false, reason: 'other' })
+    await closing
+    expect(hosts.reasonOf('a', 'named-0')).toBe('port-closed')
+  })
+
   it('ends a wait for the host list', async () => {
     access = () => undefined
     const { hosts } = await load()
