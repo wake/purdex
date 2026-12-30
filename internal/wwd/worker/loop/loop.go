@@ -477,6 +477,7 @@ func (l *Loop) claimRanked(ctx, jobCtx context.Context, ranked []pick.Scored, by
 			continue
 		}
 		if l.settlingAfterSleep() { // the machine may have slept while the queues were read
+			l.clearWaiting()
 			return
 		}
 		r := l.cfg.Ctl.Start(jobCtx, o.Conn, sc, l.finish(byHost))

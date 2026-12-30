@@ -152,6 +152,9 @@ func TestASleepInTheMiddleOfARoundStopsItsClaim(t *testing.T) {
 	c.onQueued = func() { m.asleep(15 * time.Minute) }
 	r.round()
 	wantClaims(t, c, "asleep between the reading and the claim", 0)
+	if w := r.loop.Waiting(); w != nil {
+		t.Errorf("the facts are told %+v waits for a worker that takes nothing", w)
+	}
 }
 
 // Only new jobs wait: a running one keeps its lease renewed, is still told in the facts (Running), and its result is delivered.
@@ -178,6 +181,7 @@ func TestARunningJobGoesOnWhileTheWorkerWaits(t *testing.T) {
 	beats := func() int { c.mu.Lock(); defer c.mu.Unlock(); return c.heartbeats }
 	before := beats()
 	waitFor(t, "the lease to be renewed during the wait", func() bool { return beats() >= before+2 })
+	r.round() // two renewals after the claim, so past the Settle pause: only the wait keeps b from being taken
 	if n := r.loop.Running(); n != 1 {
 		t.Errorf("the facts are told %d running jobs, want 1", n)
 	}
