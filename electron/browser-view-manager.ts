@@ -269,9 +269,9 @@ export class BrowserViewManager {
   /** Force-push current state to the SPA (used when SPA loads after view was created). */
   pushStateNow(paneId: string): void {
     const entry = this.views.get(paneId)
-    if (!entry || entry.view.webContents.isDestroyed()) return
+    if (!entry) return
     try {
-      if (entry.window.isDestroyed()) return
+      if (entry.view.webContents.isDestroyed() || entry.window.isDestroyed()) return
       const wc = entry.view.webContents
       entry.window.webContents.send('browser-view:state-update', paneId, {
         url: wc.getURL(),

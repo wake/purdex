@@ -363,6 +363,17 @@ describe('BrowserViewManager', () => {
       expect(sent()).toEqual([{ id: 1, name: 'a.pdf', state: 'failed' }])
     })
 
+    it('a download that ends after the page is gone pushes nothing and does not throw', async () => {
+      const { m, w, rows } = await opened()
+      const send = (w as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }).webContents.send
+      expect(rows()).toBe(0)
+      send.mockClear()
+      // What Electron leaves of a view whose webContents is destroyed.
+      Object.defineProperty(m.getEntry('p1')!.view, 'webContents', { value: undefined, configurable: true })
+      expect(() => m.pushStateNow('p1')).not.toThrow()
+      expect(send).not.toHaveBeenCalled()
+    })
+
     it('destroy of a live view forgets the rows', async () => {
       const { m, w, wc, rows } = await opened()
       download(wc)
