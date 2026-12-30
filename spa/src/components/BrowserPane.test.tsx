@@ -67,12 +67,12 @@ describe('BrowserPane with an older preload (#1816)', () => {
     setApi(api)
     const { rerender, unmount } = render(<BrowserPane paneId="p2" url="https://example.com" />)
 
-    expect(api.openBrowserView).toHaveBeenCalledWith('https://example.com', 'p2')
+    expect(api.openBrowserView).toHaveBeenCalledWith('https://example.com', 'p2', 'https://example.com')
     expect(screen.getByRole('textbox')).toBeInTheDocument()
     expect(screen.queryByText(UNSUPPORTED)).not.toBeInTheDocument()
 
     rerender(<BrowserPane paneId="p2" url="https://example.org" />)
-    expect(api.navigateBrowserView).toHaveBeenCalledWith('p2', 'https://example.org')
+    expect(api.navigateBrowserView).toHaveBeenCalledWith('p2', 'https://example.org', 'https://example.org')
 
     unmount()
     expect(api.closeBrowserView).toHaveBeenCalledWith('p2')
@@ -146,7 +146,7 @@ describe('BrowserPane with an older preload (#1816)', () => {
     setApi(api)
 
     expect(() => render(<BrowserPane paneId="p2" url="https://example.com" />)).not.toThrow()
-    expect(api.openBrowserView).toHaveBeenCalledWith('https://example.com', 'p2')
+    expect(api.openBrowserView).toHaveBeenCalledWith('https://example.com', 'p2', 'https://example.com')
     expect(screen.queryByText(UNSUPPORTED)).not.toBeInTheDocument()
   })
 
@@ -256,7 +256,7 @@ describe('BrowserPane last url', () => {
     const { api, paneId, mount, address } = setup()
     useBrowserLastUrlStore.getState().record(paneId, A, A2)
     mount()
-    expect(api.openBrowserView).toHaveBeenCalledWith(A2, paneId)
+    expect(api.openBrowserView).toHaveBeenCalledWith(A2, paneId, A)
     expect(address()).toBe(A2)
     expect(api.navigateBrowserView).not.toHaveBeenCalled()
   })
@@ -265,24 +265,24 @@ describe('BrowserPane last url', () => {
     const { api, paneId, mount, address } = setup()
     useBrowserLastUrlStore.getState().record(paneId, B, 'https://b.example/x')
     mount()
-    expect(api.openBrowserView).toHaveBeenCalledWith(A, paneId)
+    expect(api.openBrowserView).toHaveBeenCalledWith(A, paneId, A)
     expect(address()).toBe(A)
   })
 
   it('records each successful load, including in-page changes, and leaves the tab content alone', () => {
     const { tab, send, stored, mount } = setup()
     mount()
-    send({ loadedUrl: A }, A)
+    send({ loaded: { url: A, from: A } }, A)
     expect(stored()).toEqual({ from: A, url: A })
-    send({ loadedUrl: `${A}#part` }, `${A}#part`)
+    send({ loaded: { url: `${A}#part`, from: A } }, `${A}#part`)
     expect(stored()).toEqual({ from: A, url: `${A}#part` })
     expect(getPrimaryPane(useTabStore.getState().tabs[tab.id].layout).content).toEqual({ kind: 'browser', url: A })
   })
 
   it.each([
-    ['a failed load', { loadedUrl: null, error: { code: -102, url: A } }],
-    ['a 204 or a stopped first load', { loadedUrl: null }],
-    ['an older App with no loadedUrl', {}],
+    ['a failed load', { loaded: null, error: { code: -102, url: A } }],
+    ['a 204 or a stopped first load', { loaded: null }],
+    ['an older App with no loaded', {}],
   ])('records nothing for %s', (_name, state) => {
     const { send, stored, mount } = setup()
     mount()
@@ -290,46 +290,27 @@ describe('BrowserPane last url', () => {
     expect(stored()).toBeUndefined()
   })
 
-  it('content swapped while mounted: the old page is not the new url\'s, until it loads', () => {
+  it('content swapped: a page of the old url is never recorded for the new one, however late it arrives', () => {
     const { api, paneId, send, stored, mount, address } = setup()
-    useBrowserLastUrlStore.getState().record(paneId, A, A2)
     const { rerender } = mount()
-    send({ loadedUrl: A2 }, A2)
+    send({ loaded: { url: A2, from: A } }, A2)
     rerender(<BrowserPane paneId={paneId} url={B} />)
-    expect(api.navigateBrowserView).toHaveBeenCalledWith(paneId, B)
-    send({ loadedUrl: A2, isLoading: true }, A2)
+    expect(api.navigateBrowserView).toHaveBeenCalledWith(paneId, B, B)
+    send({ loaded: { url: `${A}late`, from: A } }, `${A}late`)
     expect(stored()).toEqual({ from: A, url: A2 })
-    expect(address()).toBe(A2) // the live state still wins
-    send({ loadedUrl: B }, B)
-    expect(stored()).toEqual({ from: B, url: B })
-  })
-
-  it('content swapped while unmounted: the retained view goes to B, its old page is not recorded; a failing B leaves no record', () => {
-    const { api, paneId, send, stored, mount } = setup()
-    useBrowserLastUrlStore.getState().record(paneId, A, A2)
-    mount(B)
-    expect(api.navigateBrowserView.mock.calls).toEqual([[paneId, B]])
-    send({ loadedUrl: A2 }, A2)
-    send({ loadedUrl: A2, error: { code: -102, url: B } }, B)
-    expect(stored()).toEqual({ from: A, url: A2 })
-    send({ loadedUrl: B }, B)
-    expect(stored()).toEqual({ from: B, url: B })
-  })
-
-  it('a failing B while mounted keeps nothing for B', () => {
-    const { paneId, send, stored, mount } = setup()
-    const { rerender } = mount()
-    send({ loadedUrl: A }, A)
-    rerender(<BrowserPane paneId={paneId} url={B} />)
-    send({ loadedUrl: A, error: { code: -102, url: B } }, B)
-    expect(stored()?.from).not.toBe(B)
+    expect(address()).toBe(`${A}late`) // the live state still wins
+    send({ loaded: { url: `${A}late`, from: A }, error: { code: -102, url: B } }, B)
+    expect(stored()?.from).toBe(A)
+    // B may land on the very page A did
+    send({ loaded: { url: A2, from: B } }, A2)
+    expect(stored()).toEqual({ from: B, url: A2 })
   })
 
   it('an over-long url is not recorded and clears the old record', () => {
     const { send, stored, mount } = setup()
     mount()
-    send({ loadedUrl: A2 }, A2)
-    send({ loadedUrl: A.padEnd(8193, 'x') })
+    send({ loaded: { url: A2, from: A } }, A2)
+    send({ loaded: { url: A.padEnd(8193, 'x'), from: A } })
     expect(stored()).toBeUndefined()
   })
 })

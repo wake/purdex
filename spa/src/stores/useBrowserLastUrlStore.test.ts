@@ -57,7 +57,7 @@ describe('persistence', () => {
 
   it('drops damaged records instead of throwing', async () => {
     localStorage.setItem(STORAGE_KEYS.BROWSER_LAST_URL, JSON.stringify({
-      state: { byPane: { a: 5, b: null, c: { from: A }, d: { from: 1, url: A }, e: { from: A, url: LAST } } }, version: 0,
+      state: { byPane: { a: 5, b: null, c: { from: A }, d: { from: 1, url: A }, f: { from: A, url: '' }, g: { from: A, url: A.padEnd(8193, 'x') }, e: { from: A, url: LAST } } }, version: 0,
     }))
     await useBrowserLastUrlStore.persist.rehydrate()
     expect(useBrowserLastUrlStore.getState().byPane).toEqual({ e: { from: A, url: LAST } })
@@ -90,6 +90,12 @@ describe('cleanup', () => {
     const { tab, panes } = openSplit()
     useTabStore.getState().closePane(tab.id, panes[1])
     expect(Object.keys(useBrowserLastUrlStore.getState().byPane)).toEqual([panes[0]])
+  })
+
+  it('drops the record of a pane that became a New Tab, which keeps its id', () => {
+    const { tab, panes } = openSplit()
+    useTabStore.getState().setPaneContent(tab.id, panes[0], { kind: 'new-tab' })
+    expect(Object.keys(useBrowserLastUrlStore.getState().byPane)).toEqual([panes[1]])
   })
 
   it('drops the records of a tab that was closed', () => {

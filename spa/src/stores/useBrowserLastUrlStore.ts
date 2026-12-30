@@ -14,6 +14,7 @@ export interface BrowserLastUrl {
 
 // localStorage holds about 5 MB in all: one huge url must not keep other settings from being written.
 const MAX_URL_LENGTH = 8192
+const isStorable = (url: unknown): url is string => typeof url === 'string' && url.length <= MAX_URL_LENGTH && /^https?:/.test(url)
 
 interface BrowserLastUrlState {
   byPane: Record<string, BrowserLastUrl>
@@ -27,7 +28,7 @@ export const useBrowserLastUrlStore = create<BrowserLastUrlState>()(
       record: (paneId, from, url) =>
         set((s) => {
           const cur = s.byPane[paneId]
-          if (from.length > MAX_URL_LENGTH || url.length > MAX_URL_LENGTH) {
+          if (!isStorable(from) || !isStorable(url)) {
             if (!cur) return s
             const byPane = { ...s.byPane }
             delete byPane[paneId]
@@ -47,7 +48,7 @@ export const useBrowserLastUrlStore = create<BrowserLastUrlState>()(
         if (raw && typeof raw === 'object') {
           for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
             const r = v as Partial<BrowserLastUrl> | null
-            if (r && typeof r === 'object' && typeof r.from === 'string' && typeof r.url === 'string') {
+            if (r && typeof r === 'object' && isStorable(r.from) && isStorable(r.url)) {
               byPane[k] = { from: r.from, url: r.url }
             }
           }
@@ -69,11 +70,12 @@ syncManager.register(STORAGE_KEYS.BROWSER_LAST_URL, useBrowserLastUrlStore)
 
 let uninstallCleanup: (() => void) | null = null
 
-/** Drop the record of every pane that is no longer in the tab world (as useSessionViewStore does). */
+/** Drop the record of every pane that is no longer a browser in the tab world (as useSessionViewStore does). */
 export function installBrowserLastUrlCleanup(): () => void {
   uninstallCleanup?.()
   const prune = (tabs: ReturnType<typeof useTabStore.getState>['tabs']) => {
-    const alive = new Set(Object.values(tabs).flatMap((tab) => collectLeaves(tab.layout)).map((p) => p.id))
+    const alive = new Set(Object.values(tabs).flatMap((tab) => collectLeaves(tab.layout))
+      .filter((p) => p.content.kind === 'browser').map((p) => p.id))
     const { byPane } = useBrowserLastUrlStore.getState()
     const kept = Object.entries(byPane).filter(([paneId]) => alive.has(paneId))
     if (kept.length < Object.keys(byPane).length) useBrowserLastUrlStore.setState({ byPane: Object.fromEntries(kept) })

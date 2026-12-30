@@ -21,6 +21,8 @@ const isPaneId = (v: unknown): v is string => typeof v === 'string' && v.length 
 // Chromium's own limit, so no page that could load is refused here.
 const MAX_URL_LENGTH = 2 * 1024 * 1024
 const isWebUrl = (v: unknown): v is string => typeof v === 'string' && v.length <= MAX_URL_LENGTH && isAllowedUrl(v)
+// The pane content's url; an older SPA sends none.
+const isFrom = (v: unknown): v is string | undefined => v === undefined || isWebUrl(v)
 
 export function registerBrowserViewIpc(
   manager: BrowserViewManager,
@@ -34,16 +36,16 @@ export function registerBrowserViewIpc(
 
   // --- Existing handlers (moved from main.ts) ---
 
-  appIpc.handle('browser-view:open', (event, url, paneId) => {
-    if (!isWebUrl(url) || !isPaneId(paneId)) return
+  appIpc.handle('browser-view:open', (event, url, paneId, from) => {
+    if (!isWebUrl(url) || !isPaneId(paneId) || !isFrom(from)) return
     const win = BrowserWindow.fromWebContents(event.sender)
-    if (win) manager.open(win, url, paneId)
+    if (win) manager.open(win, url, paneId, win, from)
   })
 
   handlePane('browser-view:close', (paneId) => manager.background(paneId))
 
-  appIpc.handle('browser-view:navigate', (_event, paneId, url) => {
-    if (isPaneId(paneId) && isWebUrl(url)) manager.navigate(paneId, url)
+  appIpc.handle('browser-view:navigate', (_event, paneId, url, from) => {
+    if (isPaneId(paneId) && isWebUrl(url) && isFrom(from)) manager.navigate(paneId, url, from)
   })
 
   appIpc.handle('browser-view:resize', (_event, paneId, boundsJson) => {

@@ -25,12 +25,6 @@ export function BrowserPane({ paneId, url }: BrowserPaneProps) {
   const initialUrlRef = useRef(url)
   // Where the view opens: the page this device last saw, while the content url is still the one it came from.
   const [opened] = useState(() => ({ from: url, at: lastUrlFor(paneId, url) }))
-  // The loadedUrl already dealt with. A record made for another url starts it off: a retained view still shows that page.
-  const [initialSeen] = useState(() => {
-    const r = useBrowserLastUrlStore.getState().byPane[paneId]
-    return r && r.from !== url ? r.url : undefined
-  })
-  const seenLoadedRef = useRef<string | undefined>(initialSeen)
   const state = useBrowserViewState(paneId)
   // Without openBrowserView no view can ever show here: the pane says so instead of staying empty.
   const canOpen = typeof window.electronAPI?.openBrowserView === 'function'
@@ -41,27 +35,23 @@ export function BrowserPane({ paneId, url }: BrowserPaneProps) {
   // Open/close lifecycle — mount/unmount only
   useEffect(() => {
     if (!window.electronAPI) return
-    window.electronAPI.openBrowserView?.(opened.at, paneId)
-    // The content was swapped while no pane was mounted: main still has the old page, live or in its snapshot.
-    if (initialSeen !== undefined) window.electronAPI.navigateBrowserView?.(paneId, opened.from)
+    window.electronAPI.openBrowserView?.(opened.at, paneId, opened.from)
     return () => { window.electronAPI?.closeBrowserView?.(paneId) }
-  }, [paneId, opened, initialSeen])
+  }, [paneId, opened])
 
   // Navigate on URL change (skip initial mount)
   useEffect(() => {
     if (!window.electronAPI) return
     if (url === initialUrlRef.current) return
     initialUrlRef.current = url
-    window.electronAPI.navigateBrowserView?.(paneId, url)
+    window.electronAPI.navigateBrowserView?.(paneId, url, url)
   }, [url, paneId])
 
-  // Only a newly loaded page is recorded: right after `url` changes the view still shows the previous url's page.
+  // Right after `url` changes the view still shows the previous url's page.
+  const loadedUrl = state.loaded?.from === url ? state.loaded.url : undefined
   useEffect(() => {
-    const loaded = state.loadedUrl
-    if (!loaded || loaded === seenLoadedRef.current) return
-    seenLoadedRef.current = loaded
-    useBrowserLastUrlStore.getState().record(paneId, url, loaded)
-  }, [paneId, url, state.loadedUrl])
+    if (loadedUrl) useBrowserLastUrlStore.getState().record(paneId, url, loadedUrl)
+  }, [paneId, url, loadedUrl])
 
   // Bounds sync via ResizeObserver — observe content area (below toolbar)
   useBrowserViewResize(paneId, contentRef)

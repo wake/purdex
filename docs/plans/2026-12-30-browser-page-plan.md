@@ -162,6 +162,7 @@ export function attachPageWindows(wc: WebContents, openTab: (url: string) => voi
 - `browser-cleanup.ts` 訂閱 `useTabStore`：之前有、現在沒有的瀏覽器 pane（含內容換成別種的）就呼叫 `destroyBrowserView?.()`。`BrowserPane` 匯入它（沒有掛載過 `BrowserPane` 就沒有 view）。`destroyBrowserViewIfNeeded` 與它在 `removeTab` 的呼叫刪掉。HMR 清理照 `useSessionViewStore`。
 - `worldId` 有變（切換 Profile）時不銷毀：切回來要還在原來那一頁，照舊由閒置計時回收。
 - main 的 `browser-view:destroy` 只銷毀屬於送件視窗的 view：整個工作區移到別的視窗時是先送出、再從原視窗移除，pane id 相同，不能關掉新視窗剛開的那個。
+- 視窗關閉時，屬於它的 snapshot 一起刪。
 - `destroy()` 也刪掉已丟棄 pane 的 snapshot，否則之後同一個 pane id 會先採用舊 snapshot，`getMetrics` 也一直列著它。
 
 測試：關閉含兩個瀏覽器 pane 的分頁會銷毀兩個；關閉其中一個 pane、拆成獨立分頁、套用版面、換成 New Tab 各只銷毀被拿掉的；未存檔確認按取消時一個都不銷毀；改變分割比例、切換分頁、`worldId` 改變都不銷毀；別的視窗送的 `destroy` 不動作；先丟棄再 `destroy`，snapshot 與 metrics 都消失。
@@ -171,18 +172,19 @@ export function attachPageWindows(wc: WebContents, openTab: (url: string) => voi
 **檔案**：新增 `spa/src/stores/useBrowserLastUrlStore.ts`（與測試）；改 `electron/browser-view-manager.ts`（與測試）、`useBrowserViewState.ts`、`electron.d.ts`、`spa/src/lib/storage/keys.ts`、`BrowserPane.tsx`（與測試）
 
 **介面**：
-- `browser-view:state-update` 加 `loadedUrl: string | null`：最上層最後一次成功載入的網址，只由 `did-navigate` 與主框架的 `did-navigate-in-page` 更新，還沒載入過是 `null`；204、按停止、失敗都不會動到它。
+- `browser-view:state-update` 加 `loaded: { url, from } | null`：最上層最後一次成功載入的網址，以及當時的分頁內容網址。只由 `did-navigate` 與主框架的 `did-navigate-in-page` 更新，還沒載入過是 `null`；204、按停止、失敗都不會動到它。
+- `browser-view:open` 與 `navigate` 多一個可省略的 `from`（分頁內容的網址）；使用者在位址列輸入時不帶，仍屬於原來的內容。`open` 發現留著的 view 或快照屬於別的 `from`，就改載入新的。
 - `STORAGE_KEYS.BROWSER_LAST_URL = 'purdex-browser-last-url'`，註解寫明只存這台裝置、不進 Profile Sync。
 - store：`{ byPane: Record<paneId, { from: string; url: string }>, record(paneId, from, url) }`；`lastUrlFor(paneId: string, from: string): string`，`from` 相符回最後網址，否則回 `from`。
 - 載入、`merge` 型別檢查、`syncManager` 註冊、分頁世界變動時清掉不存在的 pane、HMR 清理，全部照 `useSessionViewStore` 的寫法。
 
 行為：
-- `BrowserPane` 掛載時 `openBrowserView(lastUrlFor(paneId, url), paneId)`；還沒收到 state 之前，位址列也顯示這個網址。
-- 只在 `state.loadedUrl`變成新的非空值時記，配目前的 `url` prop 當 `from`。舊版 App 沒有這一欄，不記。
-- 分頁內容從 A 換成 B 時，畫面上暫時還是 A 的頁面，不能記成 `{ from: B, url: A }`：換的那一刻記下當時的 `loadedUrl`，等到它變成別的值才恢復記錄。pane 沒掛載時被換掉的，掛載時從舊紀錄的 `from` 不同看得出來，用舊紀錄的 `url` 當那個值。
+- `BrowserPane` 掛載時 `openBrowserView(lastUrlFor(paneId, url), paneId, url)`；還沒收到 state 之前，位址列也顯示這個網址。
+- 只在 `state.loaded.from` 等於目前的 `url` prop 時記。舊版 App 沒有這一欄，不記。
+- 分頁內容從 A 換成 B 時，畫面上暫時還是 A 的頁面，不能記成 `{ from: B, url: A }`。由 main 標明每次載入屬於哪個內容，SPA 不用網址字串推斷。
 - 網址超過 8192 字不記，並刪掉該 pane 的舊紀錄：localStorage 總共約 5 MB，一個超長網址會害其他設定寫不進去。
 
-測試：`loadedUrl` 在首次載入前與首次就失敗時是 `null`，成功後再失敗維持成功的那個，子框架的 `did-navigate-in-page` 不動它；記錄後重新載入 store 仍在；`from` 不同時不採用；失敗、204、首次就按停止、沒有 `loadedUrl` 欄位都不記；掛載中與沒掛載時把內容換成 B，收到 A 的舊狀態都不記，B 載入後才記，B 失敗就沒有紀錄；`did-navigate-in-page` 造成的網址變化會記；超長的不記且清掉舊的；關閉分頁、關閉 pane 後紀錄消失；壞掉的儲存內容不會丟例外；分頁內容沒有被改寫。
+測試：`loaded` 在首次載入前與首次就失敗時是 `null`，成功後再失敗維持成功的那個，子框架的 `did-navigate-in-page` 不動它；記錄後重新載入 store 仍在；`from` 不同時不採用；失敗、204、首次就按停止、沒有 `loaded` 欄位都不記；掛載中與沒掛載時把內容換成 B，收到 A 的舊狀態都不記，B 載入後才記，B 失敗就沒有紀錄；`did-navigate-in-page` 造成的網址變化會記；超長的不記且清掉舊的；關閉分頁、關閉 pane 後紀錄消失；壞掉的儲存內容不會丟例外；分頁內容沒有被改寫。
 
 ### 2b、2c 的檢查
 

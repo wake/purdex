@@ -243,19 +243,19 @@ describe('BrowserViewManager', () => {
       expect(views()[1].webContents.loadURL.mock.calls).toEqual([['https://b.example/']])
     })
 
-    it('drops a snapshot whose window is gone, whoever asks', async () => {
+    it('a closed window takes its snapshots along', async () => {
       const m = await newManager()
-      let gone = false
-      const w = { ...(win() as object), isDestroyed: () => gone } as never
+      const w = win()
       m.open(w, PAGE, 'p1')
       discard(m)
-      gone = true
-      m.destroy('p1', win())
+      m.cleanupForWindow(win())
+      expect(m.getMetrics()).toHaveLength(1)
+      m.cleanupForWindow(w)
       expect(m.getMetrics()).toEqual([])
     })
   })
 
-  describe('loadedUrl', () => {
+  describe('loaded', () => {
     async function opened() {
       const m = await newManager()
       const w = win() as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }
@@ -263,7 +263,7 @@ describe('BrowserViewManager', () => {
       const { emit, getURL } = views()[0].webContents
       const last = () => {
         m.pushStateNow('p1')
-        return (w.webContents.send.mock.calls.at(-1)![2] as { loadedUrl: unknown }).loadedUrl
+        return (w.webContents.send.mock.calls.at(-1)![2] as { loaded: { url: string } | null }).loaded?.url ?? null
       }
       const at = (url: string) => getURL.mockReturnValue(url)
       return { m, w, emit, at, last }
@@ -308,7 +308,41 @@ describe('BrowserViewManager', () => {
       vi.advanceTimersByTime(5 * 60 * 1000)
       m.open(w as never, PAGE, 'p1')
       m.pushStateNow('p1')
-      expect(w.webContents.send.mock.calls.at(-1)![2]).toMatchObject({ loadedUrl: null })
+      expect(w.webContents.send.mock.calls.at(-1)![2]).toMatchObject({ loaded: null })
+    })
+
+    // Told apart by the content url main knew at the time, so a late page of A is never taken for B's.
+    it('names the content url each page was loaded for', async () => {
+      const { m, w, emit, at } = await opened()
+      const loaded = () => { m.pushStateNow('p1'); return (w.webContents.send.mock.calls.at(-1)![2] as { loaded: unknown }).loaded }
+      at('https://a.example/later')
+      emit('did-navigate')
+      expect(loaded()).toEqual({ url: 'https://a.example/later', from: PAGE })
+      m.navigate('p1', 'https://typed.example/')
+      at('https://typed.example/')
+      emit('did-navigate')
+      expect(loaded()).toEqual({ url: 'https://typed.example/', from: PAGE }) // typed by the user: still this content's page
+      m.navigate('p1', 'https://b.example/', 'https://b.example/')
+      expect(loaded()).toMatchObject({ from: PAGE })
+      emit('did-navigate')
+      expect(loaded()).toMatchObject({ from: 'https://b.example/' })
+    })
+
+    it('reopening with another content url leaves the kept page; with the same one it does not', async () => {
+      const { m, w } = await opened()
+      const { loadURL } = views()[0].webContents
+      m.open(w as never, 'https://a.example/later', 'p1', w as never, PAGE)
+      expect(loadURL).toHaveBeenCalledTimes(1)
+      m.open(w as never, 'https://b.example/', 'p1')
+      expect(loadURL.mock.calls.at(-1)).toEqual(['https://b.example/'])
+    })
+
+    it('a snapshot of another content url is not used', async () => {
+      const { m, w } = await opened()
+      m.background('p1')
+      vi.advanceTimersByTime(5 * 60 * 1000)
+      m.open(w as never, 'https://b.example/', 'p1')
+      expect(views()[1].webContents.loadURL.mock.calls).toEqual([['https://b.example/']])
     })
   })
 
