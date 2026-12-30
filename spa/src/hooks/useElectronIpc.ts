@@ -79,5 +79,7 @@ export function useElectronIpc() {
   }, [])
 
   // A link that was only a download left its pane with no page. Heard here: the pane may not be mounted.
-  useEffect(() => window.electronAPI?.onBrowserViewDownloadOnly?.(backToNewTab), [])
+  useEffect(() => window.electronAPI?.onBrowserViewStateUpdate?.((paneId, { downloadOnly }) => {
+    if (downloadOnly) backToNewTab(paneId, downloadOnly)
+  }), [])
 }

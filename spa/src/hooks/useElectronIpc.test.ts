@@ -68,7 +68,7 @@ describe('useElectronIpc — a received tab always lands in a workspace', () => 
 
 // A download that was the pane's whole url leaves it with no page: main says so, and the pane goes back to New Tab.
 // Only the hook is rendered here, so these also cover a pane that is not mounted.
-describe('useElectronIpc — download-only', () => {
+describe('useElectronIpc — a pane that is only a download', () => {
   const FROM = 'https://example.com/file.zip'
   const leaf = (id: string, url: string) => ({ type: 'leaf' as const, pane: { id, content: { kind: 'browser' as const, url } } })
   const contents = (tabId: string) => {
@@ -79,7 +79,10 @@ describe('useElectronIpc — download-only', () => {
   function listen(): (paneId: string, from: string) => void {
     let send: (paneId: string, from: string) => void = () => {}
     const api = (window as unknown as { electronAPI: Record<string, unknown> }).electronAPI
-    api.onBrowserViewDownloadOnly = (cb: typeof send) => { send = cb; return () => {} }
+    api.onBrowserViewStateUpdate = (cb: (paneId: string, state: { downloadOnly?: string }) => void) => {
+      send = (paneId, from) => cb(paneId, { downloadOnly: from })
+      return () => {}
+    }
     renderHook(() => useElectronIpc())
     return send
   }
@@ -108,6 +111,16 @@ describe('useElectronIpc — download-only', () => {
     send('right', FROM)
     send('gone', FROM)
     expect(contents(tabId)).toEqual([{ kind: 'browser', url: 'https://example.org/' }, { kind: 'dashboard' }])
+  })
+
+  it('a state that says nothing of it, as from an older App, changes nothing', () => {
+    const tabId = split()
+    let push: (paneId: string, state: object) => void = () => {}
+    const api = (window as unknown as { electronAPI: Record<string, unknown> }).electronAPI
+    api.onBrowserViewStateUpdate = (cb: typeof push) => { push = cb; return () => {} }
+    renderHook(() => useElectronIpc())
+    push('left', { url: FROM })
+    expect(contents(tabId)).toEqual([{ kind: 'browser', url: FROM }, { kind: 'browser', url: FROM }])
   })
 
   it('an older App without the method does not throw', () => {

@@ -15,7 +15,7 @@ export function BrowserDownloadRows({ paneId, rows }: BrowserDownloadRowsProps) 
   const t = useI18nStore((s) => s.t)
   return (
     // Always mounted: a live region added with its text is not announced.
-    <div aria-live="polite" className="shrink-0">
+    <div aria-live="polite" className="shrink-0 max-h-1/2 overflow-y-auto">
       {rows.map(({ id, name, state }) => (
         <div key={id} className="flex items-center gap-1.5 px-3 py-1 border-b border-border-subtle bg-surface-secondary">
           {state === 'active' ? <CircleNotch size={14} aria-hidden="true" className="shrink-0 text-text-muted animate-spin" />

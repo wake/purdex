@@ -100,27 +100,27 @@ mutation：遇到 `EEXIST` 就覆寫、`interrupted` 不取消、名額不還、
 - `rows(paneId)` 的 `state` 多一個 `active`。對外只有 `id`、`name`、`state`；`item` 與存好的路徑留在 main。
 - `browser-view:state-update` 多一欄 `downloads`（`rows(paneId)`）。
 - `browser-view:download-show`、`browser-view:download-dismiss`（`paneId`、`id`）；preload `browserViewDownloadShow`、`browserViewDownloadDismiss`。
-- `browser-view:download-only`（main → 頁面，`paneId`、`from`）；preload `onBrowserViewDownloadOnly(cb)`，回取消訂閱的函式。
+- `browser-view:state-update` 再多一欄 `downloadOnly`（pane 的內容網址，平常沒有）。放在狀態裡而不是單次通知：App 頁面剛好在重新載入時，掛載後補送狀態還收得到。
 
 行為：
-- 不是小視窗也不是迷你視窗、view 還沒有頁面（`loaded` 是 `null` 且 `getURL()` 是空的），而且 `item.getURLChain()[0]` 等於 `new URL(entry.from).href` → 下載設定好之後送 `download-only`，附 `entry.from`。位址列改開別的網址、小視窗的下載都不符合，不送。
+- 不是小視窗也不是迷你視窗、view 還沒有頁面（`loaded` 是 `null` 且 `getURL()` 是空的），而且 `item.getURLChain()[0]` 等於 `new URL(entry.from).href` → 下載設定好之後把 `entry.downloadOnly` 設成 `entry.from` 並 `changed`；`navigate` 清掉它。位址列改開別的網址、小視窗的下載都不符合，不設。
 - 取得名額時就加一列 `active`（檔名是 `safeFileName(raw)`），並 `changed`。結束時改同一列：`id` 不變，`state` 換成 `done`、`unmarked` 或 `failed`，存好時檔名換成最後的檔名。因為上限被拒的沒有進行中，直接留一列失敗。
 - 每個 pane 至多留 3 列已結束的，新的擠掉最舊的；`active` 不計入，也不會被擠掉。取代 Task 2「至多留 3 列」。
 - 對 `active` 的列 `dismiss`：先拿掉列並 `changed`，再 `item.cancel()`。`cancel()` 會同步觸發 `done`，收尾仍走既有的那一條（刪暫存檔、還名額一次），但列已經不在，所以不再留列。已經 `done` 而正在存檔時不呼叫 `cancel()`，檔案照存，也不再留列。
 - 列在 pane 被丟棄後還在；重建的 view 一開始載入就會推送狀態，不必另外補。
 - 兩個新 channel：`isPaneId`；送件的視窗要是 `entry.window`；`id` 是整數，而且是這個 pane 的列。`show` 只對存好的列（`done`、`unmarked`）呼叫 `shell.showItemInFolder(路徑)`；`dismiss` 每一種列都可以。
 
-測試：一開始就有 `active` 的列，結束後 `id` 不變、只有一列；3 個進行中再加 4 個失敗，進行中的都還在、失敗的留最近 3 列；取消進行中的列之後暫存檔不在、名額還回來一次、列消失、沒有失敗列；正在存檔時關閉，檔案存好、不呼叫 `cancel()`、不留列；`forget` 之後結束的不寫進新的列；別的視窗或別的 pane 的 id 不能取消；別的視窗、別的 pane 的 id、不是整數的 id、不合格的 paneId 對兩個 channel 都不做事，guest 與小視窗送的在 `appIpc` 就被擋；失敗的列不能 `show`、可以 `dismiss`；`download-only` 只在上面的條件全部成立時送（各缺一個條件都測，含轉址後才是下載）；丟棄重建後狀態帶著列；路徑不在送給頁面的任何資料裡。
+測試：一開始就有 `active` 的列，結束後 `id` 不變、只有一列；3 個進行中再加 4 個失敗，進行中的都還在、失敗的留最近 3 列；取消進行中的列之後暫存檔不在、名額還回來一次、列消失、沒有失敗列；正在存檔時關閉，檔案存好、不呼叫 `cancel()`、不留列；`forget` 之後結束的不寫進新的列；別的視窗或別的 pane 的 id 不能取消；別的視窗、別的 pane 的 id、不是整數的 id、不合格的 paneId 對兩個 channel 都不做事，guest 與小視窗送的在 `appIpc` 就被擋；失敗的列不能 `show`、可以 `dismiss`；`downloadOnly` 只在上面的條件全部成立時設、每次推送都帶著、改開別的網址就沒有（各缺一個條件都測，含轉址後才是下載）；丟棄重建後狀態帶著列；路徑不在送給頁面的任何資料裡。
 
 ### Task 4：SPA
 
 **檔案**：新增 `spa/src/components/BrowserDownloadRows.tsx`（與測試）；改 `BrowserPane.tsx`、`BrowserPane.tab-switch.test.tsx`、`useBrowserViewState.ts`、`hooks/useElectronIpc.ts`（與測試）、兩個語系檔
 
-- `BrowserDownloadRows`：放在搜尋列與內容區之間，沒有列時容器是空的、不占高度；view 的位置由既有的 `ResizeObserver` 同步。`active` 的列只有轉圈的圖示（沿用 `spa/src` 既有的轉圈寫法）、檔名、關閉。其他每列是圖示、檔名（過長截斷，`title` 放全名）、失敗時的「下載失敗」、`unmarked` 時的「沒有網路來源標記」、「在 Finder 顯示」、關閉。容器一直掛著並設 `aria-live="polite"`。狀態只來自 `state.downloads`，元件不存。
+- `BrowserDownloadRows`：放在搜尋列與內容區之間，沒有列時容器是空的、不占高度；至多占 pane 的一半高，超過就捲動，矮的分割窗格也按得到取消；view 的位置由既有的 `ResizeObserver` 同步。`active` 的列只有轉圈的圖示（沿用 `spa/src` 既有的轉圈寫法）、檔名、關閉。其他每列是圖示、檔名（過長截斷，`title` 放全名）、失敗時的「下載失敗」、`unmarked` 時的「沒有網路來源標記」、「在 Finder 顯示」、關閉。容器一直掛著並設 `aria-live="polite"`。狀態只來自 `state.downloads`，元件不存。
 - 新字串 `browser.download.show`（zh-TW「在 Finder 顯示」、en「Show in Finder」）、`browser.download.failed`（「下載失敗」、「Download failed」）、`browser.download.unmarked`（「沒有網路來源標記」、「Not marked as downloaded from the web」）；關閉用既有的 `common.close`。
-- `useElectronIpc` 在既有的 `onBrowserViewOpenInTab` 旁邊訂閱 `onBrowserViewDownloadOnly`：找到那個 pane，內容仍是 `browser` 而且 `url === from`，就 `setPaneContent(tabId, paneId, { kind: 'new-tab' })`；否則不動。放在這裡是因為 pane 可能已經切走、沒有掛載。`BrowserPane` 的「回到新分頁」是同一個動作，抽成共用函式。
+- `useElectronIpc` 在既有的 `onBrowserViewOpenInTab` 旁邊訂閱 `onBrowserViewStateUpdate`，狀態有 `downloadOnly`（以下的 `from`）時：找到那個 pane，內容仍是 `browser` 而且 `url === from`，就 `setPaneContent(tabId, paneId, { kind: 'new-tab' })`；否則不動。放在這裡是因為 pane 可能已經切走、沒有掛載。`BrowserPane` 的「回到新分頁」是同一個動作，抽成共用函式。
 
-測試：進行中（沒有「在 Finder 顯示」、沒有多的文字，關閉送出 `dismiss`）、同一個 `id` 由進行中換成完成時還是同一列、完成、沒有標記、失敗、多列的畫面與按鈕送出的參數；兩個方法缺一個時不丟例外；沒有 `downloads` 欄位（舊版 App）時沒有列；用真的 `TabContent` 切走再切回，補送狀態後列還在；收到 `download-only` 時 pane 換成新分頁、分割畫面的其他 pane 不動、沒有掛載也有效、內容已經換掉就不動、舊版 App 沒有這個方法時不丟例外。
+測試：進行中（沒有「在 Finder 顯示」、沒有多的文字，關閉送出 `dismiss`）、同一個 `id` 由進行中換成完成時還是同一列、完成、沒有標記、失敗、多列的畫面與按鈕送出的參數；兩個方法缺一個時不丟例外；沒有 `downloads` 欄位（舊版 App）時沒有列；用真的 `TabContent` 切走再切回，補送狀態後列還在；收到 `downloadOnly` 時 pane 換成新分頁、分割畫面的其他 pane 不動、沒有掛載也有效、內容已經換掉就不動、舊版 App 沒有這個方法時不丟例外。
 
 ### 4b 的檢查
 
@@ -130,7 +130,7 @@ mutation：遇到 `EEXIST` 就覆寫、`interrupted` 不取消、名額不還、
 
 請人在新版 App 上看一次：第一次下載時 macOS 可能會問「允許取用下載項目」；「在 Finder 顯示」會選到檔案；打開下載來的 App 時會不會跳來源警告（沒有驗證過）。
 
-mutation：`download-only` 不比對網址、SPA 不比對 `from`、不比對視窗、失敗的列也能 `show`、取消時不呼叫 `cancel()`、進行中的列也會被擠掉。
+mutation：`downloadOnly` 不比對網址、SPA 不比對 `from`、不比對視窗、失敗的列也能 `show`、取消時不呼叫 `cancel()`、進行中的列也會被擠掉。
 
 ## Reuse
 

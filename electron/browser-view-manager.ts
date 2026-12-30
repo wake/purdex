@@ -35,6 +35,8 @@ interface ViewEntry {
   from: string
   /** The last main-frame page that committed; null until one has. A 204, a stop or a failure leaves it. */
   loaded: { url: string; from: string } | null
+  /** `from`, once that turned out to be a download and not a page: the SPA then puts New Tab in the pane. */
+  downloadOnly?: string
 }
 
 interface Snapshot {
@@ -187,6 +189,7 @@ export class BrowserViewManager {
         }
       }
       entry.url = url
+      entry.downloadOnly = undefined
       load(entry.view.webContents, url)
     }
   }
@@ -283,6 +286,7 @@ export class BrowserViewManager {
         loaded: entry.loaded,
         find: entry.find.result,
         downloads: this.downloads.rows(paneId),
+        downloadOnly: entry.downloadOnly,
       })
     } catch { /* window or webContents may be closed */ }
   }

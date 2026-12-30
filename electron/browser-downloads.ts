@@ -46,8 +46,8 @@ interface Pane {
 interface Owner {
   paneId: string
   popup?: BrowserWindow
-  /** A tab's view that never had a page: its window, and the pane content's url. */
-  blank?: { window: BrowserWindow; from: string }
+  /** The entry of a tab's view that never had a page. */
+  blank?: { from: string; downloadOnly?: string }
 }
 
 export function downloadPane(
@@ -58,15 +58,17 @@ export function downloadPane(
     window: BrowserWindow
     tabWindow: BrowserWindow
     from: string
+    downloadOnly?: string
     loaded: object | null
   }>,
   wc: WebContents,
 ): Owner | undefined {
-  for (const { paneId, view, pageWindows, window, tabWindow, from, loaded } of entries) {
+  for (const entry of entries) {
+    const { paneId, view, pageWindows } = entry
     if (view.webContents === wc) {
       // A mini window (its tabs go elsewhere) has no pane content to put back.
-      const blank = window === tabWindow && loaded === null && !wc.getURL()
-      return { paneId, blank: blank ? { window, from } : undefined }
+      const blank = entry.window === entry.tabWindow && entry.loaded === null && !wc.getURL()
+      return { paneId, blank: blank ? entry : undefined }
     }
     const popup = pageWindows.popupOf(wc)
     if (popup) return { paneId, popup }
@@ -81,14 +83,6 @@ function closeIfEmpty(popup: BrowserWindow, item: DownloadItem): void {
   setImmediate(() => {
     if (!popup.isDestroyed() && !popup.webContents.isDestroyed() && !popup.webContents.getURL()) popup.close()
   })
-}
-
-// The pane content is this download itself, so it would download again each time the view is rebuilt.
-function tellDownloadOnly(paneId: string, blank: Owner['blank'], asked: string): void {
-  if (!blank || !URL.canParse(blank.from) || new URL(blank.from).href !== asked) return
-  try {
-    if (!blank.window.isDestroyed()) blank.window.webContents.send('browser-view:download-only', paneId, blank.from)
-  } catch { /* window closing */ }
 }
 
 export class BrowserDownloads {
@@ -222,7 +216,11 @@ export class BrowserDownloads {
         this.endRow(paneId, rows, row, markError ? 'unmarked' : 'done', path)
       })
       if (total > 0) void checkSpace(total)
-      tellDownloadOnly(paneId, blank, asked)
+      // The pane content is this download itself, so it would download again each time the view is rebuilt.
+      if (blank && URL.canParse(blank.from) && new URL(blank.from).href === asked) {
+        blank.downloadOnly = blank.from
+        this.deps.changed(paneId)
+      }
     } catch (err) {
       event.preventDefault()
       release()

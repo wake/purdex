@@ -552,25 +552,27 @@ describe('a download in progress', () => {
 
 describe('a pane whose url is the download itself', () => {
   function pane(over: object = {}, pageUrl = '') {
-    const window = { isDestroyed: () => false, webContents: { send: vi.fn() } }
+    const window = {}
     const view = { isDestroyed: () => false, getURL: () => pageUrl }
     const popupWc = fakeWc()
     const popup = fakePopup()
-    const entry = {
+    const entry: { from: string; downloadOnly?: string } = Object.assign({
       paneId: 'p1', view: { webContents: view }, pageWindows: { popupOf: (wc: unknown) => (wc === popupWc ? popup : undefined) },
-      window, tabWindow: window, from: URL_, loaded: null, ...over,
-    }
-    const downloads = new BrowserDownloads({ paneOf: (wc) => downloadPane([entry as never], wc), changed: () => {} })
+      window, tabWindow: window, from: URL_, loaded: null,
+    }, over)
+    /** What the pane said at each push. */
+    const pushed: (string | undefined)[] = []
+    const downloads = new BrowserDownloads({ paneOf: (wc) => downloadPane([entry as never], wc), changed: () => { pushed.push(entry.downloadOnly) } })
     const start = (item = fakeItem(), wc: unknown = view) => downloads.onWillDownload({ preventDefault: vi.fn() } as never, item as never, wc as never)
-    return { send: window.webContents.send, window, popupWc, start }
+    return { entry, pushed, popupWc, start }
   }
 
-  it('tells the window, after the download is set up', () => {
-    const t = pane({ from: 'https://A.example:443/secret/report.pdf?token=hunter2' })
-    const item = fakeItem()
-    t.send.mockImplementation(() => expect(item.path).not.toBe(''))
-    t.start(item)
-    expect(t.send.mock.calls).toEqual([['browser-view:download-only', 'p1', 'https://A.example:443/secret/report.pdf?token=hunter2']])
+  it('is marked with its url, and that is pushed', () => {
+    const from = 'https://A.example:443/secret/report.pdf?token=hunter2'
+    const t = pane({ from })
+    t.start()
+    expect(t.entry.downloadOnly).toBe(from)
+    expect(t.pushed.at(-1)).toBe(from)
   })
 
   it.each([
@@ -578,34 +580,30 @@ describe('a pane whose url is the download itself', () => {
     ['the view has a page', {}, 'https://a.example/'],
     ['it is a mini window', { tabWindow: {} }, ''],
     ['another url was asked for', { from: 'https://a.example/other' }, ''],
-  ])('does not when %s', (_name, over, pageUrl) => {
+  ])('is not when %s', (_name, over, pageUrl) => {
     const t = pane(over, pageUrl)
     t.start()
-    expect(t.send).not.toHaveBeenCalled()
+    expect(t.entry.downloadOnly).toBeUndefined()
   })
 
-  it('does not for a download reached through a redirect', () => {
+  it('is not for a download reached through a redirect', () => {
     const t = pane()
     t.start(Object.assign(fakeItem(), { getURLChain: () => ['https://a.example/go', URL_] }))
-    expect(t.send).not.toHaveBeenCalled()
+    expect(t.entry.downloadOnly).toBeUndefined()
   })
 
-  it('does not for a popup download', () => {
+  it('is not for a popup download', () => {
     const t = pane()
     t.start(fakeItem(), t.popupWc)
-    expect(t.send).not.toHaveBeenCalled()
+    expect(t.entry.downloadOnly).toBeUndefined()
   })
 
-  it('does not for a refused one, and survives a closed window', () => {
+  it('is not for a refused one', () => {
     const t = pane()
-    const items = [fakeItem(), fakeItem(), fakeItem(), fakeItem()]
-    items.forEach((item) => t.start(item))
-    expect(t.send).toHaveBeenCalledTimes(3)
-    const gone = pane()
-    gone.window.isDestroyed = () => true
-    const item = fakeItem()
-    expect(() => gone.start(item)).not.toThrow()
-    expect(gone.send).not.toHaveBeenCalled()
+    for (let i = 0; i < 3; i++) t.start()
+    t.entry.downloadOnly = undefined
+    t.start()
+    expect(t.entry.downloadOnly).toBeUndefined()
   })
 })
 

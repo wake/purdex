@@ -363,6 +363,17 @@ describe('BrowserViewManager', () => {
       expect(sent()).toEqual([{ id: 1, name: 'a.pdf', state: 'failed' }])
     })
 
+    it('says a pane is only a download each time it is asked, until the pane goes elsewhere', async () => {
+      const { m, w } = await opened()
+      const send = (w as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }).webContents.send
+      const said = () => { m.pushStateNow('p1'); return send.mock.calls.at(-1)?.[2].downloadOnly }
+      expect(said()).toBeUndefined()
+      m.getEntry('p1')!.downloadOnly = PAGE
+      expect([said(), said()]).toEqual([PAGE, PAGE])
+      m.navigate('p1', 'https://example.org/')
+      expect(said()).toBeUndefined()
+    })
+
     it('a download that ends after the page is gone pushes nothing and does not throw', async () => {
       const { m, w, rows } = await opened()
       const send = (w as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }).webContents.send

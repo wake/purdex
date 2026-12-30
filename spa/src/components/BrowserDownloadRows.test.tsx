@@ -33,7 +33,8 @@ describe('BrowserDownloadRows', () => {
     const region = container.firstElementChild as HTMLElement
     expect(region).toHaveAttribute('aria-live', 'polite')
     expect(region).toBeEmptyDOMElement()
-    expect(region.className).toBe('shrink-0')
+    // In a short pane the rows scroll, so that every one can be cancelled and the page keeps some room.
+    expect(region.className).toBe('shrink-0 max-h-1/2 overflow-y-auto')
   })
 
   it('active: a spinner, the name and close, which dismisses', () => {
