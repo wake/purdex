@@ -44,6 +44,10 @@ and nothing else; `mod-events/<case>/` is reserved for U1-5.
 - `key.provider` and `provider` are `codex`; `title` is always empty.
 - **A turn without an end row** is `interrupted`, unless it is the last turn of a live session (`running`). Claude differs: closing a session makes its open turn `done`. It says only that no end was read, not why.
 - `capabilities` is absent here; the daemon adds it when it serves the conversation (P3b).
+- Known limits:
+  - A `token_count` row that is written again after newer ones counts its tokens twice in `output_tokens`.
+  - An image generated through the extension form (`image_gen.generation`) is not shown.
+  - `settings.sandbox` comes from `sandbox_policy`. A rollout that has only `permission_profile` shows no sandbox.
 
 **Codex conversations (P2).** Three things first. Everything below is a new member, so an older reader keeps working. A Claude conversation never carries these members (the `rollout` source included). No existing case file or sha256 changed: the Codex cases (above) show them in use.
 

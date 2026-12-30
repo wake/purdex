@@ -1,0 +1,19 @@
+{
+  "live": false,
+  "turns": 1,
+  "per_turn": [
+    {"id": "turn-1", "outcome": "done", "user_source": "user"}
+  ],
+  "steps": [
+    {"id": "item-one", "kind": "edit", "status": "done"},
+    {"id": "item-many", "kind": "edit", "status": "done"},
+    {"id": "item-declined", "kind": "edit", "status": "denied", "denial": "declined"},
+    {"id": "item-failed", "kind": "edit", "status": "failed"},
+    {"id": "item-large", "kind": "edit", "status": "done"}
+  ],
+  "outputs": [
+    {"step": "item-declined", "total_lines": 1, "total_bytes": 22, "truncated": false},
+    {"step": "item-failed", "total_lines": 2, "total_bytes": 48, "truncated": false}
+  ],
+  "shapes": []
+}

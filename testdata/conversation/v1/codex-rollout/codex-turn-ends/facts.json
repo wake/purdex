@@ -1,0 +1,16 @@
+{
+  "live": false,
+  "turns": 7,
+  "per_turn": [
+    {"id": "turn-1", "outcome": "interrupted", "user_source": "user"},
+    {"id": "turn-2", "outcome": "failed", "user_source": "user", "error_kind": "usage_limit_exceeded"},
+    {"id": "turn-3", "outcome": "failed", "user_source": "user", "error_kind": "http_connection_failed"},
+    {"id": "turn-4", "outcome": "failed", "user_source": "user"},
+    {"id": "turn-5", "outcome": "interrupted", "user_source": "user"},
+    {"id": "turn-6", "outcome": "done", "user_source": "user"},
+    {"id": "turn-7", "outcome": "interrupted", "user_source": "user"}
+  ],
+  "steps": [],
+  "outputs": [],
+  "shapes": []
+}

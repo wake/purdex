@@ -1,0 +1,752 @@
+{
+  "live": false,
+  "conversation": {
+    "key": {
+      "host_id": "",
+      "provider": "codex",
+      "session_id": "00000000-0000-4000-8000-000000000001"
+    },
+    "provider": "codex",
+    "title": "",
+    "usage": {
+      "model": "model-a",
+      "effort": "low"
+    },
+    "settings": {
+      "mode": "default",
+      "approval": "on-request",
+      "sandbox": "workspace-write"
+    },
+    "turns": [
+      {
+        "id": "turn-1",
+        "index": 0,
+        "started_at": 1767225600100,
+        "ended_at": 1767225604000,
+        "outcome": "done",
+        "duration_ms": 3900,
+        "items": [
+          {
+            "type": "user",
+            "id": "item-user-1",
+            "at": 1767225600300,
+            "text": "Rename the reader, drop the old notes and add a table of words.",
+            "source": "user"
+          },
+          {
+            "type": "step",
+            "id": "item-one",
+            "at": 1767225600900,
+            "kind": "edit",
+            "tool": "apply_patch",
+            "status": "done",
+            "summary": "/work/fixture/parser.go",
+            "started_at": 1767225600400,
+            "duration_ms": 500,
+            "input": {
+              "changes": [
+                {
+                  "path": "/work/fixture/parser.go",
+                  "type": "update"
+                }
+              ]
+            },
+            "diff": {
+              "path": "/work/fixture/parser.go",
+              "added": 3,
+              "removed": 2,
+              "exact": true,
+              "hunks": [
+                {
+                  "old_start": 3,
+                  "old_lines": 4,
+                  "new_start": 3,
+                  "new_lines": 5,
+                  "lines": [
+                    " func parse(line string) int {",
+                    "-\treturn 1",
+                    "+\tif line == \"\" {",
+                    "+\t\treturn 0",
+                    " \t}"
+                  ]
+                },
+                {
+                  "old_start": 20,
+                  "old_lines": 1,
+                  "new_start": 21,
+                  "new_lines": 1,
+                  "lines": [
+                    "-// old",
+                    "+// new"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "type": "step",
+            "id": "item-many",
+            "at": 1767225601500,
+            "kind": "edit",
+            "tool": "apply_patch",
+            "status": "done",
+            "summary": "4 files",
+            "started_at": 1767225601000,
+            "duration_ms": 500,
+            "input": {
+              "changes": [
+                {
+                  "path": "/work/fixture/added.go",
+                  "type": "add"
+                },
+                {
+                  "path": "/work/fixture/main.go",
+                  "type": "update"
+                },
+                {
+                  "path": "/work/fixture/notes.txt",
+                  "type": "delete"
+                },
+                {
+                  "move_path": "/work/fixture/source.go",
+                  "path": "/work/fixture/reader.go",
+                  "type": "update"
+                }
+              ]
+            },
+            "diffs": [
+              {
+                "path": "/work/fixture/added.go",
+                "added": 3,
+                "removed": 0,
+                "exact": true,
+                "hunks": [
+                  {
+                    "old_start": 0,
+                    "old_lines": 0,
+                    "new_start": 1,
+                    "new_lines": 3,
+                    "lines": [
+                      "+package source",
+                      "+",
+                      "+const Size = 8"
+                    ]
+                  }
+                ],
+                "created": true
+              },
+              {
+                "path": "/work/fixture/main.go",
+                "added": 1,
+                "removed": 1,
+                "exact": true,
+                "hunks": [
+                  {
+                    "old_start": 5,
+                    "old_lines": 1,
+                    "new_start": 5,
+                    "new_lines": 1,
+                    "lines": [
+                      "-\treader.Open()",
+                      "+\tsource.Open()"
+                    ]
+                  }
+                ]
+              },
+              {
+                "path": "/work/fixture/notes.txt",
+                "added": 0,
+                "removed": 2,
+                "exact": true,
+                "hunks": [
+                  {
+                    "old_start": 1,
+                    "old_lines": 2,
+                    "new_start": 0,
+                    "new_lines": 0,
+                    "lines": [
+                      "-first note",
+                      "-second note"
+                    ]
+                  }
+                ]
+              },
+              {
+                "path": "/work/fixture/source.go",
+                "added": 1,
+                "removed": 1,
+                "exact": true,
+                "hunks": [
+                  {
+                    "old_start": 1,
+                    "old_lines": 2,
+                    "new_start": 1,
+                    "new_lines": 2,
+                    "lines": [
+                      "-package reader",
+                      "+package source",
+                      " "
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "step",
+            "id": "item-declined",
+            "at": 1767225602100,
+            "kind": "edit",
+            "tool": "apply_patch",
+            "status": "denied",
+            "denial": "declined",
+            "summary": "/work/fixture/config.toml",
+            "started_at": 1767225601600,
+            "duration_ms": 500,
+            "input": {
+              "changes": [
+                {
+                  "path": "/work/fixture/config.toml",
+                  "type": "update"
+                }
+              ]
+            },
+            "output": {
+              "text": "patch rejected by user",
+              "total_lines": 1,
+              "total_bytes": 22,
+              "truncated": false
+            },
+            "diff": {
+              "path": "/work/fixture/config.toml",
+              "added": 1,
+              "removed": 1,
+              "exact": true,
+              "hunks": [
+                {
+                  "old_start": 1,
+                  "old_lines": 1,
+                  "new_start": 1,
+                  "new_lines": 1,
+                  "lines": [
+                    "-safe = true",
+                    "+safe = false"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "type": "step",
+            "id": "item-failed",
+            "at": 1767225602700,
+            "kind": "edit",
+            "tool": "apply_patch",
+            "status": "failed",
+            "summary": "/work/fixture/missing.go",
+            "started_at": 1767225602200,
+            "duration_ms": 500,
+            "input": {
+              "changes": [
+                {
+                  "path": "/work/fixture/missing.go",
+                  "type": "update"
+                }
+              ]
+            },
+            "output": {
+              "text": "Failed to find the lines to change\nin missing.go",
+              "total_lines": 2,
+              "total_bytes": 48,
+              "truncated": false
+            },
+            "diff": {
+              "path": "/work/fixture/missing.go",
+              "added": 1,
+              "removed": 1,
+              "exact": true,
+              "hunks": [
+                {
+                  "old_start": 1,
+                  "old_lines": 1,
+                  "new_start": 1,
+                  "new_lines": 1,
+                  "lines": [
+                    "-a",
+                    "+b"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "type": "step",
+            "id": "item-large",
+            "at": 1767225603300,
+            "kind": "edit",
+            "tool": "apply_patch",
+            "status": "done",
+            "summary": "2 files",
+            "started_at": 1767225602800,
+            "duration_ms": 500,
+            "input": {
+              "changes": [
+                {
+                  "path": "/work/fixture/words.txt",
+                  "type": "add"
+                },
+                {
+                  "path": "/work/fixture/z-index.txt",
+                  "type": "add"
+                }
+              ]
+            },
+            "diffs": [
+              {
+                "path": "/work/fixture/words.txt",
+                "added": 450,
+                "removed": 0,
+                "exact": true,
+                "hunks": [
+                  {
+                    "old_start": 0,
+                    "old_lines": 0,
+                    "new_start": 1,
+                    "new_lines": 450,
+                    "lines": [
+                      "+word 001",
+                      "+word 002",
+                      "+word 003",
+                      "+word 004",
+                      "+word 005",
+                      "+word 006",
+                      "+word 007",
+                      "+word 008",
+                      "+word 009",
+                      "+word 010",
+                      "+word 011",
+                      "+word 012",
+                      "+word 013",
+                      "+word 014",
+                      "+word 015",
+                      "+word 016",
+                      "+word 017",
+                      "+word 018",
+                      "+word 019",
+                      "+word 020",
+                      "+word 021",
+                      "+word 022",
+                      "+word 023",
+                      "+word 024",
+                      "+word 025",
+                      "+word 026",
+                      "+word 027",
+                      "+word 028",
+                      "+word 029",
+                      "+word 030",
+                      "+word 031",
+                      "+word 032",
+                      "+word 033",
+                      "+word 034",
+                      "+word 035",
+                      "+word 036",
+                      "+word 037",
+                      "+word 038",
+                      "+word 039",
+                      "+word 040",
+                      "+word 041",
+                      "+word 042",
+                      "+word 043",
+                      "+word 044",
+                      "+word 045",
+                      "+word 046",
+                      "+word 047",
+                      "+word 048",
+                      "+word 049",
+                      "+word 050",
+                      "+word 051",
+                      "+word 052",
+                      "+word 053",
+                      "+word 054",
+                      "+word 055",
+                      "+word 056",
+                      "+word 057",
+                      "+word 058",
+                      "+word 059",
+                      "+word 060",
+                      "+word 061",
+                      "+word 062",
+                      "+word 063",
+                      "+word 064",
+                      "+word 065",
+                      "+word 066",
+                      "+word 067",
+                      "+word 068",
+                      "+word 069",
+                      "+word 070",
+                      "+word 071",
+                      "+word 072",
+                      "+word 073",
+                      "+word 074",
+                      "+word 075",
+                      "+word 076",
+                      "+word 077",
+                      "+word 078",
+                      "+word 079",
+                      "+word 080",
+                      "+word 081",
+                      "+word 082",
+                      "+word 083",
+                      "+word 084",
+                      "+word 085",
+                      "+word 086",
+                      "+word 087",
+                      "+word 088",
+                      "+word 089",
+                      "+word 090",
+                      "+word 091",
+                      "+word 092",
+                      "+word 093",
+                      "+word 094",
+                      "+word 095",
+                      "+word 096",
+                      "+word 097",
+                      "+word 098",
+                      "+word 099",
+                      "+word 100",
+                      "+word 101",
+                      "+word 102",
+                      "+word 103",
+                      "+word 104",
+                      "+word 105",
+                      "+word 106",
+                      "+word 107",
+                      "+word 108",
+                      "+word 109",
+                      "+word 110",
+                      "+word 111",
+                      "+word 112",
+                      "+word 113",
+                      "+word 114",
+                      "+word 115",
+                      "+word 116",
+                      "+word 117",
+                      "+word 118",
+                      "+word 119",
+                      "+word 120",
+                      "+word 121",
+                      "+word 122",
+                      "+word 123",
+                      "+word 124",
+                      "+word 125",
+                      "+word 126",
+                      "+word 127",
+                      "+word 128",
+                      "+word 129",
+                      "+word 130",
+                      "+word 131",
+                      "+word 132",
+                      "+word 133",
+                      "+word 134",
+                      "+word 135",
+                      "+word 136",
+                      "+word 137",
+                      "+word 138",
+                      "+word 139",
+                      "+word 140",
+                      "+word 141",
+                      "+word 142",
+                      "+word 143",
+                      "+word 144",
+                      "+word 145",
+                      "+word 146",
+                      "+word 147",
+                      "+word 148",
+                      "+word 149",
+                      "+word 150",
+                      "+word 151",
+                      "+word 152",
+                      "+word 153",
+                      "+word 154",
+                      "+word 155",
+                      "+word 156",
+                      "+word 157",
+                      "+word 158",
+                      "+word 159",
+                      "+word 160",
+                      "+word 161",
+                      "+word 162",
+                      "+word 163",
+                      "+word 164",
+                      "+word 165",
+                      "+word 166",
+                      "+word 167",
+                      "+word 168",
+                      "+word 169",
+                      "+word 170",
+                      "+word 171",
+                      "+word 172",
+                      "+word 173",
+                      "+word 174",
+                      "+word 175",
+                      "+word 176",
+                      "+word 177",
+                      "+word 178",
+                      "+word 179",
+                      "+word 180",
+                      "+word 181",
+                      "+word 182",
+                      "+word 183",
+                      "+word 184",
+                      "+word 185",
+                      "+word 186",
+                      "+word 187",
+                      "+word 188",
+                      "+word 189",
+                      "+word 190",
+                      "+word 191",
+                      "+word 192",
+                      "+word 193",
+                      "+word 194",
+                      "+word 195",
+                      "+word 196",
+                      "+word 197",
+                      "+word 198",
+                      "+word 199",
+                      "+word 200",
+                      "+word 201",
+                      "+word 202",
+                      "+word 203",
+                      "+word 204",
+                      "+word 205",
+                      "+word 206",
+                      "+word 207",
+                      "+word 208",
+                      "+word 209",
+                      "+word 210",
+                      "+word 211",
+                      "+word 212",
+                      "+word 213",
+                      "+word 214",
+                      "+word 215",
+                      "+word 216",
+                      "+word 217",
+                      "+word 218",
+                      "+word 219",
+                      "+word 220",
+                      "+word 221",
+                      "+word 222",
+                      "+word 223",
+                      "+word 224",
+                      "+word 225",
+                      "+word 226",
+                      "+word 227",
+                      "+word 228",
+                      "+word 229",
+                      "+word 230",
+                      "+word 231",
+                      "+word 232",
+                      "+word 233",
+                      "+word 234",
+                      "+word 235",
+                      "+word 236",
+                      "+word 237",
+                      "+word 238",
+                      "+word 239",
+                      "+word 240",
+                      "+word 241",
+                      "+word 242",
+                      "+word 243",
+                      "+word 244",
+                      "+word 245",
+                      "+word 246",
+                      "+word 247",
+                      "+word 248",
+                      "+word 249",
+                      "+word 250",
+                      "+word 251",
+                      "+word 252",
+                      "+word 253",
+                      "+word 254",
+                      "+word 255",
+                      "+word 256",
+                      "+word 257",
+                      "+word 258",
+                      "+word 259",
+                      "+word 260",
+                      "+word 261",
+                      "+word 262",
+                      "+word 263",
+                      "+word 264",
+                      "+word 265",
+                      "+word 266",
+                      "+word 267",
+                      "+word 268",
+                      "+word 269",
+                      "+word 270",
+                      "+word 271",
+                      "+word 272",
+                      "+word 273",
+                      "+word 274",
+                      "+word 275",
+                      "+word 276",
+                      "+word 277",
+                      "+word 278",
+                      "+word 279",
+                      "+word 280",
+                      "+word 281",
+                      "+word 282",
+                      "+word 283",
+                      "+word 284",
+                      "+word 285",
+                      "+word 286",
+                      "+word 287",
+                      "+word 288",
+                      "+word 289",
+                      "+word 290",
+                      "+word 291",
+                      "+word 292",
+                      "+word 293",
+                      "+word 294",
+                      "+word 295",
+                      "+word 296",
+                      "+word 297",
+                      "+word 298",
+                      "+word 299",
+                      "+word 300",
+                      "+word 301",
+                      "+word 302",
+                      "+word 303",
+                      "+word 304",
+                      "+word 305",
+                      "+word 306",
+                      "+word 307",
+                      "+word 308",
+                      "+word 309",
+                      "+word 310",
+                      "+word 311",
+                      "+word 312",
+                      "+word 313",
+                      "+word 314",
+                      "+word 315",
+                      "+word 316",
+                      "+word 317",
+                      "+word 318",
+                      "+word 319",
+                      "+word 320",
+                      "+word 321",
+                      "+word 322",
+                      "+word 323",
+                      "+word 324",
+                      "+word 325",
+                      "+word 326",
+                      "+word 327",
+                      "+word 328",
+                      "+word 329",
+                      "+word 330",
+                      "+word 331",
+                      "+word 332",
+                      "+word 333",
+                      "+word 334",
+                      "+word 335",
+                      "+word 336",
+                      "+word 337",
+                      "+word 338",
+                      "+word 339",
+                      "+word 340",
+                      "+word 341",
+                      "+word 342",
+                      "+word 343",
+                      "+word 344",
+                      "+word 345",
+                      "+word 346",
+                      "+word 347",
+                      "+word 348",
+                      "+word 349",
+                      "+word 350",
+                      "+word 351",
+                      "+word 352",
+                      "+word 353",
+                      "+word 354",
+                      "+word 355",
+                      "+word 356",
+                      "+word 357",
+                      "+word 358",
+                      "+word 359",
+                      "+word 360",
+                      "+word 361",
+                      "+word 362",
+                      "+word 363",
+                      "+word 364",
+                      "+word 365",
+                      "+word 366",
+                      "+word 367",
+                      "+word 368",
+                      "+word 369",
+                      "+word 370",
+                      "+word 371",
+                      "+word 372",
+                      "+word 373",
+                      "+word 374",
+                      "+word 375",
+                      "+word 376",
+                      "+word 377",
+                      "+word 378",
+                      "+word 379",
+                      "+word 380",
+                      "+word 381",
+                      "+word 382",
+                      "+word 383",
+                      "+word 384",
+                      "+word 385",
+                      "+word 386",
+                      "+word 387",
+                      "+word 388",
+                      "+word 389",
+                      "+word 390",
+                      "+word 391",
+                      "+word 392",
+                      "+word 393",
+                      "+word 394",
+                      "+word 395",
+                      "+word 396",
+                      "+word 397",
+                      "+word 398",
+                      "+word 399"
+                    ]
+                  }
+                ],
+                "truncated": true,
+                "created": true
+              },
+              {
+                "path": "/work/fixture/z-index.txt",
+                "added": 1,
+                "removed": 0,
+                "exact": true,
+                "hunks": [
+                  {
+                    "old_start": 0,
+                    "old_lines": 0,
+                    "new_start": 1,
+                    "new_lines": 1,
+                    "lines": [
+                      "+words.txt"
+                    ]
+                  }
+                ],
+                "created": true
+              }
+            ]
+          },
+          {
+            "type": "agent_text",
+            "id": "item-answer-1",
+            "at": 1767225603900,
+            "markdown": "Done, except the change of `config.toml`, which was declined."
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "live": false,
+  "conversation": {
+    "key": {
+      "host_id": "",
+      "provider": "codex",
+      "session_id": "00000000-0000-4000-8000-000000000001"
+    },
+    "provider": "codex",
+    "title": "",
+    "turns": []
+  }
+}

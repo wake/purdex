@@ -44,6 +44,34 @@
       }
     },
     {
+      "name": "codex-commands",
+      "source": "codex-rollout",
+      "cc_version": "",
+      "description": "Synthetic Codex rollout: commands that succeed, fail, are declined, print a long log and print nothing.",
+      "input": "codex-rollout/codex-commands/input.jsonl",
+      "expected": "codex-rollout/codex-commands/expected.json",
+      "facts": "codex-rollout/codex-commands/facts.json",
+      "sha256": {
+        "input": "c51f6f395e816ae8b479382d0bba3d7b2bf92eccd8cb4dbb92fc5fe870f82726",
+        "expected": "31f7228c8e4c980eae3857293d1ee9422b9804ac30ef636745bcd90765f924ea",
+        "facts": "d806a634dac7360f0a7a44556bad6224f5a8cabe650624a1618950e1d23455c1"
+      }
+    },
+    {
+      "name": "codex-compact",
+      "source": "codex-rollout",
+      "cc_version": "",
+      "description": "Synthetic Codex rollout: a plan, a compaction, and items that are not shown.",
+      "input": "codex-rollout/codex-compact/input.jsonl",
+      "expected": "codex-rollout/codex-compact/expected.json",
+      "facts": "codex-rollout/codex-compact/facts.json",
+      "sha256": {
+        "input": "7daf3f6fd548b6849d065e1aac12e951f7bd5c5556b3885e66caebb7a8bd977b",
+        "expected": "b57b9ed96c191d5be3eeb61395a5e1cda51a2263d54a948e2c033f286133f613",
+        "facts": "d77817ff0abd1d1e02727c0c965d09e0e551b9e6cf3c1a9e58d071281584f39f"
+      }
+    },
+    {
       "name": "codex-conversation",
       "source": "codex-rollout",
       "cc_version": "",
@@ -55,6 +83,76 @@
         "input": "447d97c6d74179ecb3054ea597095f0a698bb57327a0502aeda500db9fd6719e",
         "expected": "bd70b4e8e47b1ebd440da631dff4b534569738767f10d90c9a29c8e0f1ba6e35",
         "facts": "6b1cffe5d228355e24a4ae29349f35710f81fd48058bdfad6939e1e0feec2440"
+      }
+    },
+    {
+      "name": "codex-edits",
+      "source": "codex-rollout",
+      "cc_version": "",
+      "description": "Synthetic Codex rollout: edits of one file and of several, declined and failed ones, and one over the line cap.",
+      "input": "codex-rollout/codex-edits/input.jsonl",
+      "expected": "codex-rollout/codex-edits/expected.json",
+      "facts": "codex-rollout/codex-edits/facts.json",
+      "sha256": {
+        "input": "84967895c6525534725382ef702ef0b5c9d37a1f32cf71b5268e4d53431f1a4b",
+        "expected": "d6e0a44cb675656f0ba7ab889ad462186b04882242ceb55718d3f2cb79376243",
+        "facts": "c458a4cf893ca4bd62cfff932c20cb3c7ee27b50ba46f34769e819b596b738a4"
+      }
+    },
+    {
+      "name": "codex-legacy",
+      "source": "codex-rollout",
+      "cc_version": "",
+      "description": "Synthetic Codex rollout in the older `legacy` history mode: nothing is read, the conversation is empty.",
+      "input": "codex-rollout/codex-legacy/input.jsonl",
+      "expected": "codex-rollout/codex-legacy/expected.json",
+      "facts": "codex-rollout/codex-legacy/facts.json",
+      "sha256": {
+        "input": "5b812ff6fb35c2efaa4debdabce5eea434ec12d8ed9c18699b759b71bf38cb10",
+        "expected": "3e4055de117aab5143c4cbaf8225cec6d450a48bff8db82b4d2dfe9503a02303",
+        "facts": "fe7419a1de7c965da4f2743c81521d5472f41a4a940d19f2f4c2aa7ab02de12e"
+      }
+    },
+    {
+      "name": "codex-subagent",
+      "source": "codex-rollout",
+      "cc_version": "",
+      "description": "Synthetic Codex rollout: a subagent's own file, with a copy of its parent's rows, that runs subagents itself.",
+      "input": "codex-rollout/codex-subagent/input.jsonl",
+      "expected": "codex-rollout/codex-subagent/expected.json",
+      "facts": "codex-rollout/codex-subagent/facts.json",
+      "sha256": {
+        "input": "c95abe96ae3926352a9ea7762169343c0a3e7529878da60ae041bd93dd4ecb5b",
+        "expected": "35bec4ccff3d1050f0a8994d9e884884eae97ebb80fad51a64984eda63fb4646",
+        "facts": "6576d975c765e0f7a585cbb7c459b5a179cc254280641f4d524dd8cf6812d289"
+      }
+    },
+    {
+      "name": "codex-tools",
+      "source": "codex-rollout",
+      "cc_version": "",
+      "description": "Synthetic Codex rollout: MCP and dynamic tools, web searches, a viewed image and a generated one.",
+      "input": "codex-rollout/codex-tools/input.jsonl",
+      "expected": "codex-rollout/codex-tools/expected.json",
+      "facts": "codex-rollout/codex-tools/facts.json",
+      "sha256": {
+        "input": "9a3688853e4bc13bfa10eacc1ce229ec225e142f40c0ff0936a056521bd8b3ef",
+        "expected": "04790cfbaf40e02595651cec57c4c84bfda54c47aa007f7841bab41bef527bbc",
+        "facts": "45930657cf4a44d11d9c64170c8f289f0d8b3b8062af663ae6992fe6020098d9"
+      }
+    },
+    {
+      "name": "codex-turn-ends",
+      "source": "codex-rollout",
+      "cc_version": "",
+      "description": "Synthetic Codex rollout: the ways a turn ends: interrupted, failed, out of budget, and with no end row.",
+      "input": "codex-rollout/codex-turn-ends/input.jsonl",
+      "expected": "codex-rollout/codex-turn-ends/expected.json",
+      "facts": "codex-rollout/codex-turn-ends/facts.json",
+      "sha256": {
+        "input": "16a90e771ec5ecac54802c778e85312a5e6b6c353ffeabb81e153c3ef1cf9d87",
+        "expected": "ada5ba3ba17306521162736a635a2dbcf868ba15d6e48d810e8cb5678565422b",
+        "facts": "088a30162009bcf430af046b249d72d8012a562098265f87b53a16c77d74e7fb"
       }
     },
     {
