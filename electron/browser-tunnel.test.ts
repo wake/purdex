@@ -186,6 +186,7 @@ describe('dialTunnel', () => {
     const connect = vi.spyOn(Socket.prototype, 'connect')
     for (const access of [
       { ...d.access, token: `${TOKEN}\r\nX: 1` },
+      { origin: `https://${d.address}`, token: `${TOKEN}\r\nX: 1` },
       { origin: 'not a url', token: TOKEN },
       { origin: `ftp://${d.address}`, token: TOKEN },
     ]) {
