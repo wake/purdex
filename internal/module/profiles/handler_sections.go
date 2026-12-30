@@ -361,6 +361,7 @@ func (m *Module) handleDeleteSection(w http.ResponseWriter, r *http.Request) {
 	case PutSchema:
 		if shape == nil {
 			// COMPAT(shapeless-delete-404) revisit:2027-03-31 when every device runs a build newer than 1.0.0-alpha.836
+			// This 404 means "refused: this client is too old to delete this row". The row still exists.
 			// 836 answers a 404 by reading the index again, where it finds the newer shape and stops syncing. A 409
 			// conflict it can resend without a pause, and a 409 schema it does not know on a DELETE and retries.
 			http.Error(w, "section has a newer shape", http.StatusNotFound)

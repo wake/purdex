@@ -459,7 +459,9 @@ cancels the restore** (§9.6): what he typed after choosing wins over the snapsh
   whose ordinal is not lower than the request's is `409 {reason:'schema', fingerprint, ordinal}`,
   decided before the revision. Without them (builds up to 1.0.0-alpha.836), a row is removed only if
   its ordinal is at most that build's: `hosts` 3, `settings` 15, `workspaces` 1, `tabs.*` 5 (never
-  raised); above it the answer is `404`, whatever the `baseRev`, and the row is untouched. A 404
+  raised); above it the answer is `404`, whatever the `baseRev`, and the row is untouched. **That
+  404 does not mean the section is absent: it means "refused, this client is too old to delete this
+  row"**, and the row is still there for a `GET`. It is a 404
   because of what an 836 client does with each answer: on a 404 it reads the index again, finds the
   newer shape and locks the profile; a `409 conflict` it resends without a pause while its first push
   is open (it resolves the conflict to keep-local by itself); a `409 schema` it does not know on a

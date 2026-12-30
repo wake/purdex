@@ -375,7 +375,8 @@ type SectionShape struct {
 // may remove: SECTION_SCHEMA_ORDINAL of 1.0.0-alpha.836. Builds up to 836 send
 // no shape and know nothing above these; later builds always send one, so a
 // shapeless DELETE of a higher ordinal is an old client that cannot read it.
-// Never raise these values.
+// Never raise these values. The route answers that refusal with a 404, though
+// the row is still there.
 //
 // COMPAT(shapeless-delete) revisit:2027-03-31 when every device runs a build newer than 1.0.0-alpha.836; then a DELETE without a shape is a 400
 func shapelessDeleteBound(section string) int {
