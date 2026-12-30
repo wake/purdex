@@ -3,7 +3,7 @@
 // batch 3). Everything App composes is stubbed except the stores and the ErrorBoundary; the TitleBar stub only marks
 // that App rendered it (`TitleBar.test.tsx` covers the bar itself).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { act, render, screen, cleanup } from '@testing-library/react'
 import App from './App'
 import { useConfigStore } from './stores/useConfigStore'
 import { useWorkspaceStore } from './stores/useWorkspaceStore'
@@ -40,10 +40,10 @@ vi.mock('./components/HandoffDialogHost', () => ({ HandoffDialogHost: () => null
 vi.mock('./components/ApprovalDialogHost', () => ({ ApprovalDialogHost: () => null }))
 vi.mock('./components/ThemeInjector', () => ({ ThemeInjector: () => null }))
 vi.mock('./components/GlobalUndoToast', () => ({ GlobalUndoToast: () => null }))
-vi.mock('./features/workspace', () => ({
+vi.mock('./features/workspace', async () => ({
   getVisibleTabIds: (p: unknown) => visibleIdsOf(p),
   nextWorkspaceName: () => 'Workspace',
-  WorkspaceContextMenu: () => null,
+  WorkspaceContextMenu: (await vi.importActual<typeof import('./features/workspace/components/WorkspaceContextMenu')>('./features/workspace/components/WorkspaceContextMenu')).WorkspaceContextMenu,
   WorkspaceEmptyState: () => <div data-testid="workspace-empty" />,
 }))
 vi.mock('./lib/browser-shortcuts', () => ({}))
@@ -58,9 +58,6 @@ vi.mock('./hooks/useWorkerAgentProjection', () => ({ useWorkerAgentProjection: v
 vi.mock('./hooks/useDeeplinkResolver', () => ({ useDeeplinkResolver: vi.fn() }))
 vi.mock('./hooks/useElectronIpc', () => ({ useElectronIpc: vi.fn() }))
 vi.mock('./hooks/useNewTabBootstrap', () => ({ useNewTabBootstrap: vi.fn() }))
-vi.mock('./hooks/useWorkspaceWindowActions', () => ({
-  useWorkspaceWindowActions: () => ({ handleWsTearOff: vi.fn(), handleWsMergeTo: vi.fn() }),
-}))
 vi.mock('./features/workspace/hooks', () => ({
   useTabWorkspaceActions: () => ({
     contextMenu: null,
@@ -148,6 +145,39 @@ describe('App — the watcher area is not a workspace the UI lists', () => {
     expect(screen.getAllByTestId('app-title-bar').at(-1)).toHaveTextContent(useI18nStore.getState().t('watch.area.name'))
     const again = activityBarProps.mock.calls.at(-1)![0] as { workspaces: { id: string }[] }
     expect(again.workspaces.map((w) => w.id)).toEqual([a.id])
+  })
+})
+
+// Moving a workspace to another window loses its tabs, so neither item is offered until that is fixed (#4407).
+describe('App — the workspace context menu', () => {
+  beforeEach(() => {
+    activityBarProps.mockClear()
+    useI18nStore.getState().setLocale('en')
+    useWorkspaceStore.getState().reset()
+    ;(window as unknown as Record<string, unknown>).electronAPI = {
+      getWindows: () => Promise.resolve([{ id: 'win-2', title: 'Other window' }]),
+    }
+  })
+
+  const openMenu = async () => {
+    const ws = useWorkspaceStore.getState().addWorkspace('Alpha')
+    render(<App />)
+    const { onContextMenuWorkspace } = activityBarProps.mock.calls.at(-1)![0] as {
+      onContextMenuWorkspace: (e: unknown, wsId: string) => void
+    }
+    await act(async () => { onContextMenuWorkspace({ preventDefault: () => {}, clientX: 10, clientY: 60 }, ws.id) })
+    expect(screen.getByText('Settings')).toBeInTheDocument()
+  }
+
+  it('does not offer "Move to New Window"', async () => {
+    await openMenu()
+    expect(screen.queryByText('Move to New Window')).not.toBeInTheDocument()
+  })
+
+  it('does not offer "Move to Window", even with another window open', async () => {
+    await openMenu()
+    expect(screen.queryByText('Move to Window')).not.toBeInTheDocument()
+    expect(screen.queryByText('Other window')).not.toBeInTheDocument()
   })
 })
 
