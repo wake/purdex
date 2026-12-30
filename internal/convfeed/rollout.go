@@ -37,10 +37,10 @@ type RolloutResolver struct {
 	onDir func()
 }
 
-// rolloutRoot is one of the two directories rollouts live under: as named from Home, and symlink-resolved.
+// rolloutRoot is one of the two directories rollouts live under, symlink-resolved.
 type rolloutRoot struct {
-	raw, real string
-	depth     int // levels of date directories above the files
+	real  string
+	depth int // levels of date directories above the files
 }
 
 type rolloutCandidate struct {
@@ -53,9 +53,8 @@ func (r *RolloutResolver) roots() (roots []rolloutRoot) {
 		name  string
 		depth int
 	}{{"archived_sessions", 0}, {"sessions", 3}} {
-		raw := filepath.Join(r.Home, ".codex", d.name)
-		if real, err := filepath.EvalSymlinks(raw); err == nil {
-			roots = append(roots, rolloutRoot{raw, real, d.depth})
+		if real, err := filepath.EvalSymlinks(filepath.Join(r.Home, ".codex", d.name)); err == nil {
+			roots = append(roots, rolloutRoot{real, d.depth})
 		}
 	}
 	return roots
@@ -64,10 +63,10 @@ func (r *RolloutResolver) roots() (roots []rolloutRoot) {
 // Resolve returns the current Source of the session, with its file open: the caller closes Source.Closer. The live
 // pane's reported path comes first, then the newest matching file of a bounded scan of both roots.
 func (r *RolloutResolver) Resolve(ctx context.Context, sessionID string) (Source, error) {
-	roots := r.roots()
-	if !validSessionID(sessionID) || len(roots) == 0 {
+	if !validSessionID(sessionID) {
 		return Source{}, ErrNotFound
 	}
+	roots := r.roots()
 
 	readAt := time.Now() // before the lookup: any reading taken after this is newer
 	var owner *Owner
@@ -96,23 +95,23 @@ func (r *RolloutResolver) Resolve(ctx context.Context, sessionID string) (Source
 		return s, nil
 	}
 
-	if owner != nil && owner.TranscriptPath != "" {
-		// Not EvalSymlinks of the whole path: a link inside a root must be refused, by the open.
+	if owner != nil && isRolloutName(filepath.Base(owner.TranscriptPath), sessionID+".jsonl") {
 		p := filepath.Clean(owner.TranscriptPath)
-	hook:
 		for _, root := range roots {
-			for _, base := range []string{root.raw, root.real} {
-				rel, under := strings.CutPrefix(p, base+string(filepath.Separator))
-				if !under || !isRolloutName(filepath.Base(p), sessionID+".jsonl") {
-					continue
-				}
-				path := filepath.Join(root.real, rel)
-				if f, err := r.try(ctx, root.real, path, sessionID); err != nil {
-					return Source{}, err
-				} else if f != nil {
-					return finish(f, path)
-				}
-				break hook
+			// Only the directory where the root should be is resolved: an extra account's is a link to it
+			// (internal/accounts). A link below the root must be refused, by the open.
+			base := p
+			for range root.depth + 1 {
+				base = filepath.Dir(base)
+			}
+			if real, err := filepath.EvalSymlinks(base); err != nil || real != root.real {
+				continue
+			}
+			path := filepath.Join(root.real, p[len(base):])
+			if f, err := r.try(ctx, root.real, path, sessionID); err != nil {
+				return Source{}, err
+			} else if f != nil {
+				return finish(f, path)
 			}
 		}
 	}

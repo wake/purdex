@@ -115,15 +115,22 @@ func TestRollout_HookPath(t *testing.T) {
 	}
 	wantRoll(t, "under the unresolved home", &RolloutResolver{Home: alias, Owners: hook(filepath.Join(alias, ".codex", oldDay+rollName))}, "hook", nil)
 
-	// none of these is in a date directory, so reading "bad" means the hook's path was accepted
+	// an extra account's directory links its sessions to the default one (internal/accounts)
+	account := filepath.Join(t.TempDir(), "sessions")
+	if err := os.Symlink(filepath.Join(e.codex, "sessions"), account); err != nil {
+		t.Fatal(err)
+	}
+	wantRoll(t, "under an account's directory", &RolloutResolver{Home: e.home, Owners: hook(filepath.Join(account, "2025/12/31", rollName))}, "hook", nil)
+
+	// the scan reads none of these, so reading "bad" means the hook's path was accepted
 	outside := e.put("elsewhere/"+rollName, good("bad"), 0)
-	e.link(outside, "sessions/links/"+rollName)
+	e.link(outside, "sessions/2024/01/02/"+rollName)
 	for name, p := range map[string]string{
 		"outside the roots": outside,
 		"dot dot":           e.codex + "/sessions/../elsewhere/" + rollName,
 		"sibling prefix":    e.put("sessions-evil/"+rollName, good("bad"), 0),
-		"symlink in root":   filepath.Join(e.codex, "sessions/links", rollName),
-		"another session":   e.put("sessions/x/rollout-t-"+otherID+".jsonl", good("bad"), 0),
+		"symlink in root":   filepath.Join(e.codex, "sessions/2024/01/02", rollName),
+		"another session":   e.put("sessions/2024/01/03/rollout-t-"+otherID+".jsonl", good("bad"), 0),
 	} {
 		wantRoll(t, name, &RolloutResolver{Home: e.home, Owners: hook(p)}, "scan", nil)
 	}
@@ -243,6 +250,9 @@ func TestRollout_BoundsCancelAndBadInput(t *testing.T) {
 	if _, err := r.Resolve(ctx, sidR); !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled mid-scan: err = %v", err)
 	}
+	if _, err := (&RolloutResolver{Home: t.TempDir()}).Resolve(ctx, sidR); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled, no roots: err = %v", err)
+	}
 	for _, id := range []string{"", "..", ".", "a/b", `a\b`} {
 		if _, err := (&RolloutResolver{Home: e.home}).Resolve(context.Background(), id); !errors.Is(err, ErrNotFound) {
 			t.Errorf("id %q: err = %v", id, err)
@@ -271,6 +281,28 @@ func TestRollout_SourceFields(t *testing.T) {
 			s.Path != p || s.Identity == "" || s.StatusAt.IsZero() || s.Earlier != nil || s.Lifetime != nil {
 			t.Errorf("%s: %+v", name, s)
 		}
+	}
+}
+
+type ownersFunc func() []Owner
+
+func (f ownersFunc) LiveSessions(context.Context, string) ([]Owner, error) { return f(), nil }
+
+// The reading is dated before the lookup: a newer one that arrives while the lookup runs must win over it.
+func TestRollout_StatusIsDatedBeforeTheLookup(t *testing.T) {
+	e := newRollEnv(t)
+	e.put(day+rollName, good("x"), 0)
+	var asked time.Time
+	s, err := (&RolloutResolver{Home: e.home, Owners: ownersFunc(func() []Owner {
+		asked = time.Now()
+		return nil
+	})}).Resolve(context.Background(), sidR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Closer.Close()
+	if s.StatusAt.After(asked) {
+		t.Errorf("StatusAt is %v after the lookup began", s.StatusAt.Sub(asked))
 	}
 }
 
