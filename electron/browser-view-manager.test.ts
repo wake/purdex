@@ -132,6 +132,17 @@ describe('BrowserViewManager', () => {
     expect(log).not.toHaveBeenCalled()
   })
 
+  it('getEntry and getCurrentState fall back to the asked url until the first page commits', async () => {
+    const m = await newManager()
+    m.open(win(), PAGE, 'p1')
+    views()[0].webContents.getURL.mockReturnValue('')
+    expect(m.getEntry('p1')?.paneId).toBe('p1')
+    expect(m.getEntry('nope')).toBeUndefined()
+    expect(m.getCurrentState('p1')?.url).toBe(PAGE)
+    views()[0].webContents.getURL.mockReturnValue('https://a.example/later')
+    expect(m.getCurrentState('p1')?.url).toBe('https://a.example/later')
+  })
+
   describe('open in tab', () => {
     const tabHost = (destroyed = false) => ({ isDestroyed: () => destroyed, webContents: { send: vi.fn() } })
 

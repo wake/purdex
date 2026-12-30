@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   owners: new Map<unknown, unknown>(),
   defaultSession: {},
   openExternal: vi.fn(),
+  showBrowserMenu: vi.fn(),
 }))
 
 vi.mock('electron', () => ({
@@ -21,6 +22,8 @@ vi.mock('electron', () => ({
   WebContentsView: class {},
   app: {},
 }))
+
+vi.mock('./browser-view-menu', () => ({ showBrowserMenu: h.showBrowserMenu }))
 
 import { registerBrowserViewIpc, openAllowedExternalUrl } from './browser-view-ipc'
 
@@ -36,7 +39,7 @@ const from = (sender: Contents, senderFrame: object | null = sender.mainFrame) =
 const manager = {
   open: vi.fn(), background: vi.fn(), navigate: vi.fn(), resize: vi.fn(), goBack: vi.fn(), goForward: vi.fn(),
   reload: vi.fn(), stop: vi.fn(), print: vi.fn(), destroy: vi.fn(), pushStateNow: vi.fn(),
-  getEntryByWebContents: vi.fn(), openTab: vi.fn(),
+  getEntryByWebContents: vi.fn(), openTab: vi.fn(), getEntry: vi.fn((paneId: string) => (paneId === 'unknown' ? undefined : { paneId })),
 }
 const mini = { open: vi.fn(), moveToTab: vi.fn() }
 
@@ -60,6 +63,7 @@ const CHANNELS: [string, unknown[], ReturnType<typeof vi.fn>][] = [
   ['browser-view:move-to-tab', ['p1'], mini.moveToTab],
   ['shell:open-external', [URL_OK], h.openExternal],
   ['browser-view:request-state', ['p1'], manager.pushStateNow],
+  ['browser-view:menu', ['p1'], h.showBrowserMenu],
 ]
 
 const appPage = contents()
@@ -172,6 +176,21 @@ describe('destroy', () => {
   it('names the sending window, so only its own view goes', () => {
     invoke('browser-view:destroy', ['p1'])
     expect(manager.destroy.mock.calls).toEqual([['p1', appWin]])
+  })
+})
+
+describe('menu', () => {
+  const at = { x: 1, y: 2 }
+  const labels = { copyUrl: 'c' }
+
+  it('shows it for the pane, in the sending window, opening urls the guarded way', () => {
+    invoke('browser-view:menu', ['p1', at, labels])
+    expect(h.showBrowserMenu.mock.calls).toEqual([[{ paneId: 'p1' }, appWin, at, labels, mini, openAllowedExternalUrl]])
+  })
+
+  it('does nothing for an unknown pane', () => {
+    invoke('browser-view:menu', ['unknown', at, labels])
+    expect(h.showBrowserMenu).not.toHaveBeenCalled()
   })
 })
 
