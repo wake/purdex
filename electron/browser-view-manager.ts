@@ -158,7 +158,7 @@ export class BrowserViewManager {
     }
     const onNavigateInPage = (_e: unknown, pageUrl: string, isMainFrame: boolean) => {
       // Still the same document, so still the same content's, whatever url it takes: a swap that answers 204 leaves it
-      // in place. Not getURL(): while a load is pending that is the url asked for.
+      // in place.
       if (isMainFrame) entry.loaded = { url: pageUrl, from: entry.loaded?.from ?? entry.from }
       pushState()
     }

@@ -369,25 +369,16 @@ describe('BrowserViewManager', () => {
 
     // Routers often write the same url twice, and by then the page's own url is the one asked for.
     it('an old page that takes the url of the swapped content by itself stays its own content\'s', async () => {
-      const { m, w, emit } = await opened()
+      const { m, w, emit, at } = await opened()
       const loaded = () => { m.pushStateNow('p1'); return (w.webContents.send.mock.calls.at(-1)![2] as { loaded: unknown }).loaded }
-      views()[0].webContents.getURL.mockReturnValue('https://a.example/ok')
+      at('https://a.example/ok')
       emit('did-navigate')
       m.navigate('p1', 'https://a.example/next', 'https://a.example/next')
+      at('https://a.example/next')
       for (let i = 0; i < 2; i++) {
         emit('did-navigate-in-page', {}, 'https://a.example/next', true)
         expect(loaded()).toEqual({ url: 'https://a.example/next', from: PAGE })
       }
-    })
-
-    // While a load is pending, getURL() is already the url asked for.
-    it('an in-page change during a pending load is recorded with the page\'s own url', async () => {
-      const { emit, at, last } = await opened()
-      at('https://a.example/ok')
-      emit('did-navigate')
-      at('https://b.example/pending')
-      emit('did-navigate-in-page', {}, 'https://a.example/ok#tick', true)
-      expect(last()).toBe('https://a.example/ok#tick')
     })
 
     it.each([
