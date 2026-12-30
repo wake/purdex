@@ -551,3 +551,46 @@ describe('a tall card scrolls its content only (jsdom measures nothing: the stru
     expect(screen.getByTestId('dock-rejected').className).toContain('line-clamp-3')
   })
 })
+
+describe('focus after turning the page', () => {
+  const withOutside = (approvals: ConversationApproval[]) => <><input data-testid="outside" /><QuestionDock ctx={ctxOf(approvals)} /></>
+  const focusOutside = () => screen.getByTestId('outside').focus()
+
+  it('goes to the first option of the question turned to, forth and back', () => {
+    render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
+    fireEvent.click(option(0))
+    next()
+    expect(document.activeElement).toBe(option(0))
+    prev()
+    expect(document.activeElement).toBe(option(0))
+    expect(option(0)).toHaveTextContent('甲案')
+  })
+
+  it('goes to 其他 when the question has no option', () => {
+    render(<QuestionDock ctx={ctxOf([approval('a1', {}, { questions: [{ question: '一？', options: [{ label: '是' }] }, { question: '二？', options: [] }] })])} />)
+    fireEvent.click(option(0))
+    next()
+    expect(document.activeElement).toBe(screen.getByTestId('dock-other'))
+  })
+
+  it('is not taken by a card that comes back on a later question', () => {
+    const first = render(withOutside([approval('a1')]))
+    fireEvent.click(option(0))
+    next()
+    first.unmount()
+    const view = render(<><input data-testid="outside" /></>)
+    focusOutside()
+    view.rerender(withOutside([approval('a1')]))
+    expect(screen.getByTestId('dock-page')).toHaveTextContent('2/2')
+    expect(document.activeElement).toBe(screen.getByTestId('outside'))
+  })
+
+  it('is not taken when the same id is asked anew', () => {
+    const view = render(withOutside([approval('a1')]))
+    fireEvent.click(option(0))
+    next()
+    focusOutside()
+    view.rerender(withOutside([approval('a1', {}, { questions: [{ question: '新？', options: [{ label: 'o' }] }] })]))
+    expect(document.activeElement).toBe(screen.getByTestId('outside'))
+  })
+})

@@ -2,7 +2,8 @@
 // the input, shared by the deck and the chat. Questions only (a `hook_ask`; permission prompts are P8b). Every card is bound to
 // its approval: when it closes or changes the card locks at once, with no queued taps and no retry. What the reader has picked or
 // typed lives in `dock-memory` (the dock unmounts with its tab; the question is still open when they return).
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { ChatCircleDots, Check } from '@phosphor-icons/react'
 import { answerAsk, buildAnswers, checkReply, replyToAsk, type AskDecideResult, type OpenAsk, type ReplyRefusal } from '../../lib/conversations/asks'
 import { dockKey, dockSignature, readDockDraft, writeDockDraft, type DockDraft } from '../../lib/conversations/dock-memory'
@@ -51,6 +52,7 @@ function AskCard({ card, ctx, askChat, markAnswered, finishAnswered }: CardProps
   const [failure, setFailure] = useState<Failure | null>(null)
   const [terminalOnly, setTerminalOnly] = useState(false)
   const [rejected, setRejected] = useState('')
+  const scroll = useRef<HTMLDivElement>(null)
   const update = (next: DockDraft) => { setDraft(next); writeDockDraft(key, next); setFailure(null); setRejected('') }
 
   if (phase.kind === 'changed') {
@@ -66,7 +68,11 @@ function AskCard({ card, ctx, askChat, markAnswered, finishAnswered }: CardProps
   const paged = !readOnly && ask.questions.length > 1
   const last = !paged || draft.page === ask.questions.length - 1
   const pageAnswered = buildAnswers([ask.questions[draft.page]], [draft.picks[draft.page]]) !== null
-  const turn = (by: number) => update({ ...draft, page: draft.page + by })
+  // only the person's own page turn moves the focus (the button under it may go off or away): the new question is drawn first
+  const turn = (by: number) => {
+    flushSync(() => update({ ...draft, page: draft.page + by }))
+    scroll.current?.querySelector<HTMLElement>('[data-testid="dock-option"], [data-testid="dock-other"]')?.focus()
+  }
 
   const settle = async (send: () => Promise<AskDecideResult>) => {
     setPending(true)
@@ -102,7 +108,7 @@ function AskCard({ card, ctx, askChat, markAnswered, finishAnswered }: CardProps
         )}
       </div>
       {/* only this scrolls; keyed by page, so a new question starts at its top */}
-      <div key={draft.page} data-testid="dock-scroll" className="min-h-0 overflow-y-auto">
+      <div ref={scroll} key={draft.page} data-testid="dock-scroll" className="min-h-0 overflow-y-auto">
         {readOnly ? <ReadOnlyQuestions ask={ask} /> : draft.replying ? null : (
           <Questions ask={ask} draft={draft} disabled={pending} onChange={update} />
         )}
