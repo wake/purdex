@@ -59,9 +59,9 @@
               "hunks": [
                 {
                   "old_start": 3,
-                  "old_lines": 4,
+                  "old_lines": 3,
                   "new_start": 3,
-                  "new_lines": 5,
+                  "new_lines": 4,
                   "lines": [
                     " func parse(line string) int {",
                     "-\treturn 1",

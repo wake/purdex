@@ -52,7 +52,7 @@
       "expected": "codex-rollout/codex-commands/expected.json",
       "facts": "codex-rollout/codex-commands/facts.json",
       "sha256": {
-        "input": "c51f6f395e816ae8b479382d0bba3d7b2bf92eccd8cb4dbb92fc5fe870f82726",
+        "input": "120ec274899aef67021f6c1a4c6dd4b5c45ef2c43cce811c026469a940e64d4f",
         "expected": "31f7228c8e4c980eae3857293d1ee9422b9804ac30ef636745bcd90765f924ea",
         "facts": "d806a634dac7360f0a7a44556bad6224f5a8cabe650624a1618950e1d23455c1"
       }
@@ -66,7 +66,7 @@
       "expected": "codex-rollout/codex-compact/expected.json",
       "facts": "codex-rollout/codex-compact/facts.json",
       "sha256": {
-        "input": "7daf3f6fd548b6849d065e1aac12e951f7bd5c5556b3885e66caebb7a8bd977b",
+        "input": "e29b14f6a5320f2bb69931db3dff15c9cce5ff3ef574a7106ecdc563cd7c2b4b",
         "expected": "b57b9ed96c191d5be3eeb61395a5e1cda51a2263d54a948e2c033f286133f613",
         "facts": "d77817ff0abd1d1e02727c0c965d09e0e551b9e6cf3c1a9e58d071281584f39f"
       }
@@ -94,8 +94,8 @@
       "expected": "codex-rollout/codex-edits/expected.json",
       "facts": "codex-rollout/codex-edits/facts.json",
       "sha256": {
-        "input": "84967895c6525534725382ef702ef0b5c9d37a1f32cf71b5268e4d53431f1a4b",
-        "expected": "d6e0a44cb675656f0ba7ab889ad462186b04882242ceb55718d3f2cb79376243",
+        "input": "147255de67560bcfc8e8d428a30ef20bfd5fa1c5849351355347b44928fb8217",
+        "expected": "c1f5c69e0e88267c7951684b0b2ed6b23ede5863ebbc0b9525697bbb004c1cf5",
         "facts": "c458a4cf893ca4bd62cfff932c20cb3c7ee27b50ba46f34769e819b596b738a4"
       }
     },
@@ -108,7 +108,7 @@
       "expected": "codex-rollout/codex-legacy/expected.json",
       "facts": "codex-rollout/codex-legacy/facts.json",
       "sha256": {
-        "input": "5b812ff6fb35c2efaa4debdabce5eea434ec12d8ed9c18699b759b71bf38cb10",
+        "input": "1300138e206f0672dec3e8cb8a8fbba61802ecf87fb2e5b2c8dbd12e642188e9",
         "expected": "3e4055de117aab5143c4cbaf8225cec6d450a48bff8db82b4d2dfe9503a02303",
         "facts": "fe7419a1de7c965da4f2743c81521d5472f41a4a940d19f2f4c2aa7ab02de12e"
       }
@@ -122,7 +122,7 @@
       "expected": "codex-rollout/codex-subagent/expected.json",
       "facts": "codex-rollout/codex-subagent/facts.json",
       "sha256": {
-        "input": "c95abe96ae3926352a9ea7762169343c0a3e7529878da60ae041bd93dd4ecb5b",
+        "input": "280d295e7048e06735c2956bb0d2a95ae568757d3900189cae6da11b57c000f0",
         "expected": "35bec4ccff3d1050f0a8994d9e884884eae97ebb80fad51a64984eda63fb4646",
         "facts": "6576d975c765e0f7a585cbb7c459b5a179cc254280641f4d524dd8cf6812d289"
       }
@@ -136,7 +136,7 @@
       "expected": "codex-rollout/codex-tools/expected.json",
       "facts": "codex-rollout/codex-tools/facts.json",
       "sha256": {
-        "input": "9a3688853e4bc13bfa10eacc1ce229ec225e142f40c0ff0936a056521bd8b3ef",
+        "input": "3133c72904a7cb51386ceeaf8ffc418d43645611633c25c0edbbe096d09ded08",
         "expected": "04790cfbaf40e02595651cec57c4c84bfda54c47aa007f7841bab41bef527bbc",
         "facts": "45930657cf4a44d11d9c64170c8f289f0d8b3b8062af663ae6992fe6020098d9"
       }
@@ -150,7 +150,7 @@
       "expected": "codex-rollout/codex-turn-ends/expected.json",
       "facts": "codex-rollout/codex-turn-ends/facts.json",
       "sha256": {
-        "input": "16a90e771ec5ecac54802c778e85312a5e6b6c353ffeabb81e153c3ef1cf9d87",
+        "input": "9d949c6e0abe79d000b9e581146482ee78235ec994c08af078abd18ab922c1da",
         "expected": "ada5ba3ba17306521162736a635a2dbcf868ba15d6e48d810e8cb5678565422b",
         "facts": "088a30162009bcf430af046b249d72d8012a562098265f87b53a16c77d74e7fb"
       }

@@ -9,18 +9,71 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
+	"github.com/wake/purdex/internal/convmodel"
 	"github.com/wake/purdex/internal/convmodel/cxnorm"
 )
 
-// alwaysShown are the item types that end up in the conversation whenever they
-// have an id. A blank UserMessage, AgentMessage or Plan does not, and a
-// SubAgentActivity may only change other steps.
-var alwaysShown = []string{
-	"Reasoning", "ContextCompaction", "CommandExecution", "McpToolCall", "DynamicToolCall",
-	"WebSearch", "ImageView", "ImageGeneration", "FileChange", "CollabAgentToolCall",
+// shownAs is what an item type becomes in the conversation. A SubAgentActivity
+// is not here: it may only change other steps.
+var shownAs = map[string]convmodel.ItemType{
+	"UserMessage": convmodel.ItemUser, "AgentMessage": convmodel.ItemAgentText, "Plan": convmodel.ItemAgentText,
+	"Reasoning": convmodel.ItemThinking, "ContextCompaction": convmodel.ItemSystem,
+	"CommandExecution": convmodel.ItemStep, "McpToolCall": convmodel.ItemStep, "DynamicToolCall": convmodel.ItemStep,
+	"WebSearch": convmodel.ItemStep, "ImageView": convmodel.ItemStep, "ImageGeneration": convmodel.ItemStep,
+	"FileChange": convmodel.ItemStep, "CollabAgentToolCall": convmodel.ItemStep,
+}
+
+// printable are the reasons that may be printed. The others count as "other":
+// a reason can hold a string of the file.
+var printable = []string{
+	"inherited", "history:unsupported", "line:oversize", "turn_id:oversize", "item_id:oversize", "agent_id:oversize",
+	"task:no_turn_id", "item:blank", "item:no_id", "item:no_turn", "sub_agent:no_agent", "file_change:path",
+	"type:response_item", "type:compacted", "type:world_state", "type:token_usage_record",
+	"type:inter_agent_communication_metadata", "event:thread_settings_applied", "event:thread_rolled_back",
+}
+
+// localRow is a row as this test reads it, without the normalizer.
+type localRow struct {
+	Type    string
+	Ordinal int64
+	Payload struct {
+		Type   string
+		TurnID string `json:"turn_id"`
+		Mode   string `json:"history_mode"`
+		Start  int64  `json:"subagent_history_start_ordinal"`
+		Item   struct {
+			Type, ID, Kind, Text string
+			Content              []struct{ Type, Text string }
+		}
+	}
+}
+
+// shown is what the row's item must become, "" when it need not be there.
+func (r *localRow) shown() convmodel.ItemType {
+	it := r.Payload.Item
+	if it.ID == "" || len(it.ID) > 256 || len(r.Payload.TurnID) > 256 {
+		return ""
+	}
+	if it.Type == "Extension" && it.Kind == "web.search" {
+		return convmodel.ItemStep
+	}
+	if it.Type == "UserMessage" || it.Type == "AgentMessage" || it.Type == "Plan" {
+		text := it.Text
+		for _, c := range it.Content {
+			text += c.Text
+			if c.Type == "image" || c.Type == "local_image" {
+				text += "[image]"
+			}
+		}
+		if strings.TrimSpace(text) == "" {
+			return ""
+		}
+	}
+	return shownAs[it.Type]
 }
 
 // TestRollouts_Local reads the rollouts of a real Codex home, when
@@ -65,6 +118,9 @@ func TestRollouts_Local(t *testing.T) {
 		}
 	})
 	t.Logf("%d files", len(files))
+	if total["items compared"] == 0 {
+		t.Error("no item was compared")
+	}
 	for _, k := range slices.Sorted(maps.Keys(total)) {
 		t.Logf("%7d %s", total[k], k)
 	}
@@ -77,10 +133,13 @@ func checkRollout(t *testing.T, path string) map[string]int {
 		return nil
 	}
 	n := cxnorm.New(cxnorm.Options{SessionID: "s"})
-	want := map[string]string{} // item id → type, read without the normalizer
-	var start int64
+	type place struct {
+		turn string // of its first row
+		typ  convmodel.ItemType
+	}
+	want, activity := map[string]place{}, map[string]bool{}
+	var start, off int64
 	paginated := false
-	var off int64
 	for first := true; ; first = false {
 		line, rest, whole := bytes.Cut(b, []byte("\n"))
 		if !whole { // the last line may still be being written
@@ -92,24 +151,25 @@ func checkRollout(t *testing.T, path string) map[string]int {
 			return nil
 		}
 		off += int64(len(line)) + 1
-		var r struct {
-			Type    string
-			Ordinal int64
-			Payload struct {
-				Type  string
-				Mode  string `json:"history_mode"`
-				Start int64  `json:"subagent_history_start_ordinal"`
-				Item  struct{ Type, ID, Kind string }
-			}
+		var r localRow
+		if len(line) <= 8<<20 {
+			_ = json.Unmarshal(line, &r) // a field of another type does not matter here
 		}
-		_ = json.Unmarshal(line, &r) // a field of another type does not matter here
 		if first {
 			paginated, start = r.Type == "session_meta" && r.Payload.Mode == "paginated", r.Payload.Start
 		}
-		it := r.Payload.Item
-		if paginated && r.Type == "event_msg" && r.Payload.Type == "item_completed" && r.Ordinal >= start &&
-			it.ID != "" && (slices.Contains(alwaysShown, it.Type) || it.Kind == "web.search") {
-			want[it.ID] = it.Type
+		if !paginated || r.Type != "event_msg" || r.Payload.Type != "item_completed" || r.Ordinal < start {
+			continue
+		}
+		id := r.Payload.Item.ID
+		activity[id] = activity[id] || r.Payload.Item.Type == "SubAgentActivity"
+		if typ := r.shown(); typ != "" {
+			p, seen := want[id]
+			if !seen {
+				p.turn = r.Payload.TurnID
+			}
+			p.typ = typ
+			want[id] = p
 		}
 	}
 
@@ -121,26 +181,38 @@ func checkRollout(t *testing.T, path string) map[string]int {
 		t.Errorf("json.Marshal: %T", err)
 	}
 	counts := map[string]int{"turns": len(conv.Turns), "bad json": n.Stats().BadJSON}
-	got := map[string]bool{}
+	if !paginated && len(conv.Turns) > 0 {
+		t.Error("a file that is not paginated has turns")
+	}
+	found := map[string]bool{}
+	wrong := map[string]int{}
 	for _, turn := range conv.Turns {
 		counts["turn "+string(turn.Outcome)]++
 		for _, it := range turn.Items {
-			got[it.ID()] = true
+			id := it.ID()
+			found[id] = true
 			counts["item "+string(it.Type)]++
+			if p, ok := want[id]; !ok && !activity[id] {
+				wrong["extra "+string(it.Type)]++
+			} else if ok && !activity[id] && (p.typ != it.Type || p.turn != "" && p.turn != turn.ID) {
+				wrong["misplaced "+string(it.Type)]++
+			}
 		}
 	}
-	missing := map[string]int{}
-	for id, typ := range want {
-		if !got[id] {
-			missing[typ]++
+	for id, p := range want {
+		if !found[id] {
+			wrong["missing "+string(p.typ)]++
 		}
 	}
-	if len(missing) > 0 {
-		t.Errorf("items of the file that are not shown: %v", missing)
+	if len(wrong) > 0 {
+		t.Errorf("items that differ from the file: %v", wrong)
 	}
 	counts["items compared"] = len(want)
 	for k, c := range n.Stats().Skipped {
-		counts["skipped "+k] = c
+		if !slices.Contains(printable, k) {
+			k = "other"
+		}
+		counts["skipped "+k] += c
 	}
 	return counts
 }

@@ -45,7 +45,7 @@ and nothing else; `mod-events/<case>/` is reserved for U1-5.
 - **A turn without an end row** is `interrupted`, unless it is the last turn of a live session (`running`). Claude differs: closing a session makes its open turn `done`. It says only that no end was read, not why.
 - `capabilities` is absent here; the daemon adds it when it serves the conversation (P3b).
 - Known limits:
-  - A `token_count` row that is written again after newer ones counts its tokens twice in `output_tokens`.
+  - A `token_count` row that is written again after newer ones is counted again in `output_tokens`, and can make the rows after it count too much.
   - An image generated through the extension form (`image_gen.generation`) is not shown.
   - `settings.sandbox` comes from `sandbox_policy`. A rollout that has only `permission_profile` shows no sandbox.
 
@@ -211,4 +211,5 @@ The three `ios-*` cases are scrubbed from the iOS samples (Claude Code
 2.1.292). `api-error`, `denial-kinds`, `source-kinds` and `output-caps` are
 **synthetic**, built from the M-U1-7 shapes for rule shapes a recording cannot
 reliably provoke; their READMEs say so. Every `codex-*` case is synthetic, in
-the shapes of Codex 0.180.0.
+the shapes of Codex 0.180.0, except that its ids are plain names
+(`session-1`, `agent-parser`) where Codex writes UUIDs.
