@@ -2,10 +2,13 @@ package quota
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -25,8 +28,18 @@ type Claude struct {
 // NewClaude takes the keychain runner as a parameter: only the daemon's assembly passes hostcred.RunSecurity, nil means no keychain.
 func NewClaude(home, configDir, hostID string, keychainRun func(ctx context.Context, service string) ([]byte, error)) *Claude {
 	return &Claude{Home: home, ConfigDir: configDir, HostID: hostID, BaseURL: ClaudeBaseURL, Client: NewClient(),
-		reader: hostcred.Reader{Path: configDir + "/.credentials.json", Service: hostcred.DefaultKeychainService, KeychainRun: keychainRun,
+		reader: hostcred.Reader{Path: configDir + "/.credentials.json", Service: ClaudeKeychainService(home, configDir), KeychainRun: keychainRun,
 			Now: func() time.Time { return time.Time{} }}} // hand out expired logins too: Credential judges the date, and must say which token it was
+}
+
+// ClaudeKeychainService is the keychain item Claude Code keeps the login of a config directory under: the default one has the
+// plain name, any other the name with the first eight hex digits of the SHA-256 of the directory.
+func ClaudeKeychainService(home, dir string) string {
+	if filepath.Clean(dir) == filepath.Join(home, ".claude") {
+		return hostcred.DefaultKeychainService
+	}
+	sum := sha256.Sum256([]byte(dir))
+	return "Claude Code-credentials-" + hex.EncodeToString(sum[:])[:8]
 }
 
 func (c *Claude) Provider() string { return "claude" }
