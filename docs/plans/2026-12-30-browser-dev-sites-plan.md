@@ -4,7 +4,8 @@
 
 | PR | Task | 內容 | 預估 | codex |
 |---|---|---|---|---|
-| 1 | 1 | daemon 通道 | 8 檔、450 行 | R1＋R2 |
+| 1a | 1 | daemon 通道的模組本體與測試，還沒註冊 | 3 檔、717 行（實際） | R1＋R2 |
+| 1b | 1 | 註冊、能力名稱、走真外層的測試、監聽守門 | 6 檔、303 行（實際） | R1＋R2 |
 | 2a | 2 | 放行規則 | 4 檔、350 行 | R1＋R2 |
 | 2b | 3–5 | 撥號、代理、主機 session | 12 檔、750 行 | R1＋R2 |
 | 3a | 6 | 純搬移 | 3 檔 | 不派 |
@@ -66,13 +67,16 @@ type HostErrorReason = 'port-closed' | 'host-offline' | 'unauthorized' | 'unsupp
 | 4 | port 等於 `http.LocalAddrContextKey` 的 port；取不到位址也拒絕 | 403 `own_port` |
 | 5 | 已有 128 條，或正在停止 | 503 `tunnel_busy` |
 | 6 | 撥 `127.0.0.1:port`，被拒再撥 `[::1]:port`，合計 5 秒 | 502 `port_closed` |
-| 7 | hijack 成功 | 寫 `101 Switching Protocols`，開始對拷 |
+| 7 | hijack 失敗 | 500 `hijack_failed` |
+| 8 | hijack 成功 | 寫 `101 Switching Protocols`，開始對拷 |
 
+- `Upgrade` 標頭必須恰好一個值。同時帶 `websocket` 與 `pdx-loopback` 時，外層會把一次性 ticket 當成 WebSocket 握手放行，而管理者的 ticket 帶管理者身分；所以這種要求到 handler 一律 426，ticket 開不了通道。
+- 撥號中遇到停止或 client 已離開，回 503 `tunnel_busy`，不回 502。
 - 撥號用 `net.Dialer` 加 `tcp4`／`tcp6` 與字面位址。名額在第 5 步先占住並登記（帶可取消的 context），任何一條離開的路都要還，剛好一次。撥號用這個 context；撥通後、hijack 後各在鎖內再看一次是不是停止中，是就關掉兩端。這樣 `Stop` 也收得掉還在撥號、還沒對拷的那幾條（關閉順序是先 `StopModules` 再 `http.Server.Shutdown`，這段期間真的會有新要求進來）。
 - hijack 後立刻 `conn.SetDeadline(time.Time{})`。client 送得早的位元組在 `rw.Reader` 的緩衝裡，對拷要從它讀。
 - 任一方向 EOF 或出錯：該方向已讀到的先寫完，再關兩端。
 - `Stop`：設成停止中、關掉每一條、等對拷的 goroutine 結束，受 ctx 限制。登記連線與「停止中」用同一把鎖，避免停止當下漏掉一條。
-- 每條通道結束時記一行：port 與結果碼。
+- port 合法之後的每個要求記一行：port 與結果碼。
 
 **測試**（用 `httptest.NewServer(newOuterHandler(…))` 走真的 middleware，recorder 不能 hijack）：
 - 外層的每一種拒絕各一條，斷言上面寫的狀態碼。`admin_only` 直接測 handler（context 裡沒有管理者身分）。上表其餘每一列。
