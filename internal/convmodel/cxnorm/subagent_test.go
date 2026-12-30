@@ -154,6 +154,8 @@ func TestSubagentResends(t *testing.T) {
 		{"resent after completed", []string{act("a", "1", "started", "t"), act("a", "2", "completed", "t"), act("a", "1", "started", "t")}, "1=done", "a:1"},
 		{"replaced, then resent", []string{act("a", "1", "started", "t"), act("a", "2", "completed", "t"), msg(2, "a", "1", "x"),
 			act("a", "1", "started", "t"), act("a", "3", "interacted", "t")}, "1=done 3=done", "a:1,3"},
+		{"all replaced, completed resent", []string{act("a", "1", "started", "t"), act("a", "2", "completed", "t"), act("a", "3", "started", "t"),
+			msg(2, "a", "1", "x"), msg(2, "a", "3", "x"), act("a", "2", "completed", "t")}, "", "a:1,3"},
 		{"replaced by another type", []string{act("a", "1", "started", "t"), msg(2, "a", "1", "x"), act("a", "2", "completed", "t")}, "2=done", "a:1,2"},
 		{"replaced by another agent", []string{act("a", "1", "started", "t"), act("a", "1", "started", "u"), act("a", "2", "completed", "t")}, "1=running 2=done", "a:1,2"},
 		{"replaced by a collab call", []string{act("a", "1", "started", "t"),

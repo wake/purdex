@@ -61,7 +61,7 @@ func (n *Normalizer) activity(r rawItem, e *rawEvent, off int64) (convmodel.Item
 			a.state = state
 		}
 	}
-	if (r.Kind == "completed" || r.Kind == "interrupted") && n.restate(a, c.AgentID, off, resent) {
+	if (r.Kind == "completed" || r.Kind == "interrupted") && (resent || n.restate(a, c.AgentID, off)) {
 		return convmodel.Item{}, false
 	}
 	state = a.state
@@ -87,16 +87,15 @@ func (n *Normalizer) activityStep(id, agent string) (*convmodel.Item, string) {
 	return it, n.turns[loc.turn].t.ID
 }
 
-// restate gives the agent's state to all its steps, unless the row is a resent
-// one; false when it has none.
-func (n *Normalizer) restate(a *agentRec, agent string, off int64, resent bool) (found bool) {
+// restate gives the agent's state to all its steps; false when it has none.
+func (n *Normalizer) restate(a *agentRec, agent string, off int64) (found bool) {
 	for _, id := range a.steps {
 		it, turnID := n.activityStep(id, agent)
 		if it == nil {
 			continue
 		}
 		found = true
-		if resent || it.Step.Subagent.State == a.state {
+		if it.Step.Subagent.State == a.state {
 			continue
 		}
 		// new values: the old ones may have been handed out
