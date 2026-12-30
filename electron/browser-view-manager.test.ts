@@ -35,11 +35,15 @@ vi.mock('electron', () => ({
     setVisible = vi.fn()
     constructor(public options: unknown) { h.calls.push('view'); h.views.push(this) }
   },
-  BrowserWindow: class { // only popups are constructed
+  BrowserWindow: class { // popups and mini windows
     webContents = fakeContents()
     listeners = new Map<string, () => void>()
     on = (event: string, fn: () => void) => { this.listeners.set(event, fn) }
     setTitle = vi.fn()
+    contentView = { addChildView: vi.fn(), removeChildView: vi.fn() }
+    loadURL = vi.fn()
+    close = vi.fn()
+    isFocused = () => false
     isDestroyed = () => false
     constructor() { h.popups.push(this) }
   },
@@ -141,6 +145,17 @@ describe('BrowserViewManager', () => {
     expect(m.getCurrentState('p1')?.url).toBe(PAGE)
     views()[0].webContents.getURL.mockReturnValue('https://a.example/later')
     expect(m.getCurrentState('p1')?.url).toBe('https://a.example/later')
+  })
+
+  it('a mini window whose first page has not committed moves to a tab with the asked url', async () => {
+    const { MiniWindowManager } = await import('./mini-browser-window')
+    const m = await newManager()
+    const parent = win() as { webContents: { send: ReturnType<typeof vi.fn> } }
+    const mini = new MiniWindowManager(m)
+    mini.open(parent as never, PAGE)
+    views()[0].webContents.getURL.mockReturnValue('')
+    mini.moveToTab('mini-1')
+    expect(parent.webContents.send.mock.calls).toEqual([['browser-view:open-in-tab', PAGE]])
   })
 
   describe('open in tab', () => {

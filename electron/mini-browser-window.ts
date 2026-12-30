@@ -63,10 +63,9 @@ export class MiniWindowManager {
 
     // Notify parent window SPA to open new tab
     try {
-      if (!entry.parentWindow.isDestroyed()) {
-        entry.parentWindow.webContents.send('browser-view:open-in-tab', url)
-      }
-    } catch { /* parent window may be closed */ }
+      if (entry.parentWindow.isDestroyed()) return
+      entry.parentWindow.webContents.send('browser-view:open-in-tab', url)
+    } catch { return } // no window took the page: keep it here (#4405)
 
     // Close mini window (triggers 'closed' event → cleanup)
     if (!entry.window.isDestroyed()) {

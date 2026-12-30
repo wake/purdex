@@ -113,6 +113,7 @@ export function BrowserPane({ paneId, url }: BrowserPaneProps) {
         onReload={handleReload}
         onStop={handleStop}
         onNavigate={handleNavigate}
+        // COMPAT(browser-view-menu) revisit:2027-03-31 使用中的 App 都有 browserViewMenu 之後，改成一律傳 handleMenu
         onMenu={window.electronAPI?.browserViewMenu ? handleMenu : undefined}
       />
       {/* Content area: WebContentsView overlays this div */}
