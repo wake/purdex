@@ -963,6 +963,25 @@ describe('BrowserViewManager', () => {
       ])
     })
 
+    it.each([['its host\'s localhost in a host pane', 'hostA', 'http://localhost:3000/a'], ['as written in any other', '', 'http://0.0.0.0:3000/a']])(
+      '0.0.0.0 in a new tab or the address bar is %s', async (_name, host, url) => {
+        const { m, w } = await opened(PAGE, host)
+        const tab = { isDestroyed: () => false, webContents: { send: vi.fn() } }
+        const entry = m.getEntry('p1')!
+        entry.tabWindow = tab as never
+        m.openTab(entry, 'http://0.0.0.0:3000/a')
+        expect(tab.webContents.send.mock.calls).toEqual([['browser-view:open-in-tab', url, ...(host ? [host] : [])]])
+        m.navigate('p1', 'http://0.0.0.0:3000/a')
+        await flush()
+        expect(loads().at(-1)).toBe(url)
+        expect(entry.url).toBe(url)
+        tab.isDestroyed = () => true
+        entry.url = ''
+        m.openTab(entry, 'http://0.0.0.0:3000/a')
+        expect(entry.url).toBe(url)
+        expect(w.webContents.send).not.toHaveBeenCalledWith('browser-view:open-in-tab', expect.anything())
+      })
+
     it('takes downloads like any pane', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {})
       const { m, wc } = await opened()

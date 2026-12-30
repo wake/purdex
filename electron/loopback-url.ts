@@ -26,3 +26,16 @@ export function isHostId(value: unknown): value is string {
 export function hostFor(url: string, hostId?: string): string | undefined {
   return isLoopbackUrl(url) ? hostId : undefined
 }
+
+// Dev servers print 0.0.0.0; seen from a host pane that means the host's localhost. Anything else comes back as written.
+export function hostUrl(url: string, hostId?: string): string {
+  if (!hostId) return url
+  try {
+    const u = new URL(url)
+    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.hostname !== '0.0.0.0') return url
+    u.hostname = 'localhost'
+    return u.href
+  } catch {
+    return url
+  }
+}

@@ -45,7 +45,7 @@ export function registerBrowserViewIpc(
     // A bad host id is refused, never read as "no host": that would open the Mac's own localhost.
     if (hostId !== undefined && !isHostId(hostId)) return
     const win = BrowserWindow.fromWebContents(event.sender)
-    if (win) manager.open(win, url, paneId, win, from, ...((hostId ? [hostId] : []) as [string?]))
+    if (win) manager.open(win, url, paneId, win, from, hostId)
   })
 
   handlePane('browser-view:close', (paneId) => manager.background(paneId))

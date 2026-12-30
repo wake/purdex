@@ -7,7 +7,7 @@ import { BrowserDownloads, downloadPane } from './browser-downloads'
 import { isAllowedUrl } from './browser-url'
 import { hostPartition } from './browser-host-session'
 import { hostError, isHttpsLoopback, loadPage, wantedUrl, type HostSessions, type LoadError } from './browser-view-load'
-import { hostFor } from './loopback-url'
+import { hostFor, hostUrl } from './loopback-url'
 import { checkMemoryLimit, getMetrics, type TabMetrics } from './browser-view-memory'
 
 interface Bounds {
@@ -198,6 +198,7 @@ export class BrowserViewManager {
     const entry = this.views.get(paneId)
     if (entry && isAllowedUrl(url)) {
       if (from !== undefined) entry.from = from
+      url = hostUrl(url, entry.hostId)
       entry.url = url
       entry.downloadOnly = undefined
       this.load(entry, url, from === undefined ? undefined : () => {
@@ -286,10 +287,11 @@ export class BrowserViewManager {
 
   openTab(entry: ViewEntry, url: string): void {
     try {
-      const hostId = hostFor(url, entry.hostId)
-      if (!entry.tabWindow.isDestroyed()) entry.tabWindow.webContents.send('browser-view:open-in-tab', url, ...(hostId ? [hostId] : []))
+      const to = hostUrl(url, entry.hostId)
+      const hostId = hostFor(to, entry.hostId)
+      if (!entry.tabWindow.isDestroyed()) entry.tabWindow.webContents.send('browser-view:open-in-tab', to, ...(hostId ? [hostId] : []))
       // A mini window outlives its parent; the link then opens in place instead of doing nothing.
-      else this.navigate(entry.paneId, url)
+      else this.navigate(entry.paneId, to)
     } catch { /* window may be closed */ }
   }
 

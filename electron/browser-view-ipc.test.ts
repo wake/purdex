@@ -171,7 +171,7 @@ describe('arguments', () => {
   it('opens views and mini windows in the sending window', () => {
     invoke('browser-view:open', [URL_OK, 'p1'])
     invoke('browser-view:open-mini-window', [URL_OK])
-    expect(manager.open).toHaveBeenCalledWith(appWin, URL_OK, 'p1', appWin, undefined)
+    expect(manager.open).toHaveBeenCalledWith(appWin, URL_OK, 'p1', appWin, undefined, undefined)
     expect(mini.open).toHaveBeenCalledWith(appWin, URL_OK)
   })
 })
@@ -180,7 +180,7 @@ describe('the content url', () => {
   it('goes along with open and navigate', () => {
     invoke('browser-view:open', [URL_OK, 'p1', 'https://content.example/'])
     invoke('browser-view:navigate', ['p1', URL_OK, 'https://content.example/'])
-    expect(manager.open).toHaveBeenCalledWith(appWin, URL_OK, 'p1', appWin, 'https://content.example/')
+    expect(manager.open).toHaveBeenCalledWith(appWin, URL_OK, 'p1', appWin, 'https://content.example/', undefined)
     expect(manager.navigate).toHaveBeenCalledWith('p1', URL_OK, 'https://content.example/')
   })
 

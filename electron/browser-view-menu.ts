@@ -57,7 +57,7 @@ export function showBrowserMenu(
     { label: label('copyUrl'), click: onPage((_wc, url) => clipboard.writeText(url)) },
     entry.tabWindow !== entry.window
       ? { label: label('moveToTab'), click: onWebPage(() => miniWindows.moveToTab(entry.paneId)) }
-      : { label: label('popOut'), click: onWebPage((url) => miniWindows.open(win, url, ...((entry.hostId ? [entry.hostId] : []) as [string?]))) },
+      : { label: label('popOut'), click: onWebPage((url) => miniWindows.open(win, url, entry.hostId)) },
     { type: 'separator' },
     { label: label('devTools'), click: onPage((wc) => wc.openDevTools({ mode: 'detach' })) },
   ]).popup({ window: win, x: inside(x, width), y: inside(y, height) })

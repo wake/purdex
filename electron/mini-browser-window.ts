@@ -41,7 +41,7 @@ export class MiniWindowManager {
     this.entries.set(paneId, { window: win, paneId, parentWindow, hostId })
 
     // Create WebContentsView immediately — start loading URL in parallel with SPA
-    this.viewManager.open(win, url, paneId, parentWindow, ...((hostId ? [undefined, hostId] : []) as [undefined?, string?]))
+    this.viewManager.open(win, url, paneId, parentWindow, undefined, hostId)
 
     // Load mini browser SPA entry (runs in parallel with URL load above)
     const query = `?paneId=${encodeURIComponent(paneId)}`
