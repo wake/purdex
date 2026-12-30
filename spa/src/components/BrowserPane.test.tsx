@@ -4,6 +4,7 @@ import { BrowserPane } from './BrowserPane'
 import { useTabStore } from '../stores/useTabStore'
 import { createTab } from '../types/tab'
 import { getPrimaryPane } from '../lib/pane-tree'
+import { useBrowserLastUrlStore } from '../stores/useBrowserLastUrlStore'
 
 afterEach(() => {
   cleanup()
@@ -218,5 +219,116 @@ describe('BrowserPane load error', () => {
     const { send } = setup()
     send({})
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+  })
+})
+
+describe('BrowserPane last url', () => {
+  const A = 'https://a.example/'
+  const B = 'https://b.example/'
+  const A2 = 'https://a.example/later'
+
+  beforeEach(() => {
+    useTabStore.setState({ tabs: {}, tabOrder: [], activeTabId: null })
+    useBrowserLastUrlStore.setState({ byPane: {} })
+  })
+
+  function setup() {
+    let push: (id: string, state: unknown) => void = () => {}
+    const api = {
+      openBrowserView: vi.fn(),
+      navigateBrowserView: vi.fn(),
+      onBrowserViewStateUpdate: (cb: typeof push) => { push = cb; return () => {} },
+    }
+    ;(window as unknown as Record<string, unknown>).electronAPI = api
+    const tab = createTab({ kind: 'browser', url: A })
+    useTabStore.getState().addTab(tab)
+    const paneId = getPrimaryPane(tab.layout).id
+    const send = (extra: object, url = '') => act(() => push(paneId, {
+      url, title: '', canGoBack: false, canGoForward: false, isLoading: false, ...extra,
+    }))
+    const stored = () => useBrowserLastUrlStore.getState().byPane[paneId]
+    const mount = (url = A) => render(<BrowserPane paneId={paneId} url={url} />)
+    const address = () => (screen.getByRole('textbox') as HTMLInputElement).value
+    return { api, tab, paneId, send, stored, mount, address }
+  }
+
+  it('opens the recorded url, shows it before any state arrives, and does not navigate away from it', () => {
+    const { api, paneId, mount, address } = setup()
+    useBrowserLastUrlStore.getState().record(paneId, A, A2)
+    mount()
+    expect(api.openBrowserView).toHaveBeenCalledWith(A2, paneId)
+    expect(address()).toBe(A2)
+    expect(api.navigateBrowserView).not.toHaveBeenCalled()
+  })
+
+  it('ignores a record made for another content url', () => {
+    const { api, paneId, mount, address } = setup()
+    useBrowserLastUrlStore.getState().record(paneId, B, 'https://b.example/x')
+    mount()
+    expect(api.openBrowserView).toHaveBeenCalledWith(A, paneId)
+    expect(address()).toBe(A)
+  })
+
+  it('records each successful load, including in-page changes, and leaves the tab content alone', () => {
+    const { tab, send, stored, mount } = setup()
+    mount()
+    send({ loadedUrl: A }, A)
+    expect(stored()).toEqual({ from: A, url: A })
+    send({ loadedUrl: `${A}#part` }, `${A}#part`)
+    expect(stored()).toEqual({ from: A, url: `${A}#part` })
+    expect(getPrimaryPane(useTabStore.getState().tabs[tab.id].layout).content).toEqual({ kind: 'browser', url: A })
+  })
+
+  it.each([
+    ['a failed load', { loadedUrl: null, error: { code: -102, url: A } }],
+    ['a 204 or a stopped first load', { loadedUrl: null }],
+    ['an older App with no loadedUrl', {}],
+  ])('records nothing for %s', (_name, state) => {
+    const { send, stored, mount } = setup()
+    mount()
+    send(state, A)
+    expect(stored()).toBeUndefined()
+  })
+
+  it('content swapped while mounted: the old page is not the new url\'s, until it loads', () => {
+    const { api, paneId, send, stored, mount, address } = setup()
+    useBrowserLastUrlStore.getState().record(paneId, A, A2)
+    const { rerender } = mount()
+    send({ loadedUrl: A2 }, A2)
+    rerender(<BrowserPane paneId={paneId} url={B} />)
+    expect(api.navigateBrowserView).toHaveBeenCalledWith(paneId, B)
+    send({ loadedUrl: A2, isLoading: true }, A2)
+    expect(stored()).toEqual({ from: A, url: A2 })
+    expect(address()).toBe(A2) // the live state still wins
+    send({ loadedUrl: B }, B)
+    expect(stored()).toEqual({ from: B, url: B })
+  })
+
+  it('content swapped while unmounted: the retained view\'s old page is not recorded; a failing B leaves no record', () => {
+    const { paneId, send, stored, mount } = setup()
+    useBrowserLastUrlStore.getState().record(paneId, A, A2)
+    mount(B)
+    send({ loadedUrl: A2 }, A2)
+    send({ loadedUrl: A2, error: { code: -102, url: B } }, B)
+    expect(stored()).toEqual({ from: A, url: A2 })
+    send({ loadedUrl: B }, B)
+    expect(stored()).toEqual({ from: B, url: B })
+  })
+
+  it('a failing B while mounted keeps nothing for B', () => {
+    const { paneId, send, stored, mount } = setup()
+    const { rerender } = mount()
+    send({ loadedUrl: A }, A)
+    rerender(<BrowserPane paneId={paneId} url={B} />)
+    send({ loadedUrl: A, error: { code: -102, url: B } }, B)
+    expect(stored()?.from).not.toBe(B)
+  })
+
+  it('an over-long url is not recorded and clears the old record', () => {
+    const { send, stored, mount } = setup()
+    mount()
+    send({ loadedUrl: A2 }, A2)
+    send({ loadedUrl: A.padEnd(8193, 'x') })
+    expect(stored()).toBeUndefined()
   })
 })

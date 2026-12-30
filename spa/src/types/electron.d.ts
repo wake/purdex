@@ -132,7 +132,7 @@ interface Window {
     openExternalUrl: (url: string) => Promise<void>
     browserViewMoveToTab: (paneId: string) => Promise<void>
     requestBrowserViewState: (paneId: string) => Promise<void>
-    onBrowserViewStateUpdate: (callback: (paneId: string, state: { url: string; title: string; canGoBack: boolean; canGoForward: boolean; isLoading: boolean; error?: { code: number; url: string } | null }) => void) => () => void
+    onBrowserViewStateUpdate: (callback: (paneId: string, state: { url: string; title: string; canGoBack: boolean; canGoForward: boolean; isLoading: boolean; error?: { code: number; url: string } | null; loadedUrl?: string | null }) => void) => () => void
     onBrowserViewOpenInTab: (callback: (url: string) => void) => () => void
 
     // Memory Monitor

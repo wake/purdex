@@ -45,6 +45,8 @@ interface ViewEntry {
   cleanupListeners?: () => void
   /** Set while the last main-frame load is a failed one; the view is hidden meanwhile. */
   error: { code: number; url: string } | null
+  /** The last main-frame url that committed; null until one has. A 204, a stop or a failure leaves it. */
+  loadedUrl: string | null
 }
 
 interface Snapshot {
@@ -123,6 +125,7 @@ export class BrowserViewManager {
       state: 'active',
       lastActiveAt: Date.now(),
       error: snapshot?.error ?? null,
+      loadedUrl: null,
     }
     if (entry.error) view.setVisible(false)
     this.views.set(paneId, entry)
@@ -140,12 +143,17 @@ export class BrowserViewManager {
     // Cleared only here: a load that starts and is stopped leaves Chromium's blank error page in the view.
     const onNavigate = () => {
       entry.error = null
+      entry.loadedUrl = wc.getURL()
       view.setVisible(true)
+      pushState()
+    }
+    const onNavigateInPage = (_e: unknown, _url: string, isMainFrame: boolean) => {
+      if (isMainFrame) entry.loadedUrl = wc.getURL()
       pushState()
     }
     wc.on('did-fail-load', onFailLoad)
     wc.on('did-navigate', onNavigate)
-    wc.on('did-navigate-in-page', pushState)
+    wc.on('did-navigate-in-page', onNavigateInPage)
     wc.on('did-start-loading', pushState)
     wc.on('did-stop-loading', pushState)
     wc.on('page-title-updated', pushState)
@@ -153,7 +161,7 @@ export class BrowserViewManager {
     entry.cleanupListeners = () => {
       wc.off('did-fail-load', onFailLoad)
       wc.off('did-navigate', onNavigate)
-      wc.off('did-navigate-in-page', pushState)
+      wc.off('did-navigate-in-page', onNavigateInPage)
       wc.off('did-start-loading', pushState)
       wc.off('did-stop-loading', pushState)
       wc.off('page-title-updated', pushState)
@@ -261,6 +269,7 @@ export class BrowserViewManager {
         canGoForward: wc.canGoForward(),
         isLoading: wc.isLoading(),
         error: entry.error,
+        loadedUrl: entry.loadedUrl,
       })
     } catch { /* window or webContents may be closed */ }
   }

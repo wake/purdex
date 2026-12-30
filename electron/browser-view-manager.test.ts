@@ -255,6 +255,63 @@ describe('BrowserViewManager', () => {
     })
   })
 
+  describe('loadedUrl', () => {
+    async function opened() {
+      const m = await newManager()
+      const w = win() as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }
+      m.open(w as never, PAGE, 'p1')
+      const { emit, getURL } = views()[0].webContents
+      const last = () => {
+        m.pushStateNow('p1')
+        return (w.webContents.send.mock.calls.at(-1)![2] as { loadedUrl: unknown }).loadedUrl
+      }
+      const at = (url: string) => getURL.mockReturnValue(url)
+      return { m, w, emit, at, last }
+    }
+
+    it('is null until something has loaded, also when the first load fails', async () => {
+      const { emit, last } = await opened()
+      expect(last()).toBeNull()
+      emit('did-start-loading')
+      emit('did-fail-load', {}, -102, 'ERR', PAGE, true)
+      emit('did-stop-loading')
+      expect(last()).toBeNull()
+    })
+
+    it('keeps the last successful one through a later failure', async () => {
+      const { emit, at, last } = await opened()
+      at('https://a.example/ok')
+      emit('did-navigate')
+      at('https://a.example/broken')
+      emit('did-fail-load', {}, -102, 'ERR', 'https://a.example/broken', true)
+      emit('did-stop-loading')
+      expect(last()).toBe('https://a.example/ok')
+    })
+
+    it('follows in-page navigation of the main frame only', async () => {
+      const { emit, at, last } = await opened()
+      at('https://a.example/')
+      emit('did-navigate')
+      at('https://a.example/#one')
+      emit('did-navigate-in-page', {}, 'https://a.example/#one', true)
+      expect(last()).toBe('https://a.example/#one')
+      at('https://a.example/#other')
+      emit('did-navigate-in-page', {}, 'https://frame.example/', false)
+      expect(last()).toBe('https://a.example/#one')
+    })
+
+    it('is null again for a discarded pane that has not loaded yet', async () => {
+      const { m, w, emit, at } = await opened()
+      at('https://a.example/ok')
+      emit('did-navigate')
+      m.background('p1')
+      vi.advanceTimersByTime(5 * 60 * 1000)
+      m.open(w as never, PAGE, 'p1')
+      m.pushStateNow('p1')
+      expect(w.webContents.send.mock.calls.at(-1)![2]).toMatchObject({ loadedUrl: null })
+    })
+  })
+
   describe('load errors', () => {
     const URL_ = 'http://localhost:1/'
     const ERR = { code: -102, url: URL_ }
