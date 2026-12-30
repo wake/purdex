@@ -761,13 +761,13 @@ func TestWS_ChangesBodyIsMeasuredWithTheFrameAroundIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	if err := entry.Exclusive(context.Background(), func() error { return e.mod.refresh(context.Background(), entry, sid) }); err != nil {
+	if err := entry.Exclusive(context.Background(), func() error { return e.mod.refresh(context.Background(), e.mod.claude(), entry, sid) }); err != nil {
 		t.Fatal(err)
 	}
 	cur := entry.Cursor()
 	epoch, rev, _ := convfeed.ParseCursor(cur)
 	appendRows(t, p, userRow("u9", 60, "a row"))
-	if err := entry.Exclusive(context.Background(), func() error { return e.mod.refresh(context.Background(), entry, sid) }); err != nil {
+	if err := entry.Exclusive(context.Background(), func() error { return e.mod.refresh(context.Background(), e.mod.claude(), entry, sid) }); err != nil {
 		t.Fatal(err)
 	}
 	inc := entry.Increment(epoch, rev)

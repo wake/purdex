@@ -295,7 +295,7 @@ func (m *Module) writeSendAnswer(w http.ResponseWriter, res promptq.Result, err 
 	}
 }
 
-func capsForEntry(m *Module, sid string, entry *convfeed.Entry) *convmodel.Capabilities {
+func capsForEntry(p provider, sid string, entry *convfeed.Entry) *convmodel.Capabilities {
 	h := entry.Header()
-	return m.capabilitiesFor(sid, h.Backend, headerLive(h))
+	return p.capabilities(sid, h.Backend, headerLive(h))
 }

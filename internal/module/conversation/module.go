@@ -70,10 +70,11 @@ type Module struct {
 	feed     team.ApprovalFeed
 	cache    *convfeed.Cache
 	resolver *convfeed.Resolver
-	light    LightSource      // nil: no cheap light
-	aborts   AbortSource      // nil: a mod interrupt is not seen in the model
-	bg       BackgroundSource // nil: the header carries no background work
-	maxBody  int              // tests lower it
+	others   map[string]provider // providers besides Claude Code, by name; none yet
+	light    LightSource         // nil: no cheap light
+	aborts   AbortSource         // nil: a mod interrupt is not seen in the model
+	bg       BackgroundSource    // nil: the header carries no background work
+	maxBody  int                 // tests lower it
 	// optional: where a session's predecessor is read from (a relay's lineage, a recorded /clear); nil answers none
 	relayPred team.PredecessorReader
 	clearPred agent.PredecessorReader
@@ -116,6 +117,7 @@ type wsTuning struct {
 	poll, reresolve time.Duration
 	full            time.Duration // the longest a stream goes without a full pass (the quiet-stream gate, G3c)
 	queue           int
+	sweep           time.Duration // how often the caches drop idle entries
 }
 
 func (m *Module) pollEvery() time.Duration {
@@ -137,6 +139,13 @@ func (m *Module) reresolveEvery() time.Duration {
 		return m.tweak.reresolve
 	}
 	return defaultReresolveEvery
+}
+
+func (m *Module) sweepInterval() time.Duration {
+	if m.tweak.sweep > 0 {
+		return m.tweak.sweep
+	}
+	return sweepEvery
 }
 
 func (m *Module) queueCap() int {
@@ -233,7 +242,7 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/sessions/{code}/send-now", m.handleSessionSendNow) // Claude Code's send now: its queued messages go out at once (MS2-2); a device route
 }
 
-// Start runs the cache sweeper in a new lifetime; a second Start while one runs does nothing.
+// Start runs the cache sweepers in a new lifetime; a second Start while one runs does nothing.
 func (m *Module) Start(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -243,9 +252,22 @@ func (m *Module) Start(ctx context.Context) error {
 	gctx, cancel := context.WithCancel(ctx)
 	g := &generation{ctx: gctx, cancel: cancel, sweeperDone: make(chan struct{})}
 	m.cur, m.running = g, true
+	caches := []*convfeed.Cache{m.cache}
+	for _, p := range m.others {
+		caches = append(caches, p.cache)
+	}
+	interval := m.sweepInterval()
 	go func() {
-		m.cache.Run(gctx, sweepEvery)
-		m.mu.Lock() // the sweeper is gone: a later Start may begin again, whoever stopped this one
+		var sweepers sync.WaitGroup
+		for _, c := range caches {
+			sweepers.Add(1)
+			go func() {
+				defer sweepers.Done()
+				c.Run(gctx, interval)
+			}()
+		}
+		sweepers.Wait()
+		m.mu.Lock() // the sweepers are gone: a later Start may begin again, whoever stopped this one
 		if m.cur == g {
 			m.running = false
 		}
