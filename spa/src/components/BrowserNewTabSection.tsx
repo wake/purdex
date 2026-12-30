@@ -4,6 +4,7 @@ import { useI18nStore } from '../stores/useI18nStore'
 import { normalizeUrl } from '../lib/url-utils'
 import { useBrowserHistoryStore } from '../stores/useBrowserHistoryStore'
 import type { NewTabProviderProps } from '../lib/new-tab-registry'
+import { useLoopbackTargets } from './LoopbackTargets'
 
 /**
  * Hidden-but-retained: the URL-history suggestion dropdown is intentionally not
@@ -30,14 +31,18 @@ export function BrowserNewTabSection({ onSelect }: NewTabProviderProps) {
     ? urls.filter((u) => u.toLowerCase().includes(url.toLowerCase()))
     : urls
 
-  const submit = useCallback((value: string) => {
+  const submit = useCallback((value: string, hostId?: string) => {
     const finalUrl = normalizeUrl(value)
     if (!finalUrl) return
     addUrl(finalUrl)
-    onSelect({ kind: 'browser', url: finalUrl })
+    onSelect({ kind: 'browser', url: finalUrl, ...(hostId && { hostId }) })
   }, [addUrl, onSelect])
 
+  const loopback = useLoopbackTargets(url, inputRef, submit)
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // The history entries may be hidden: no key may reach one while the loopback list owns the box.
+    if (loopback.applies) return loopback.onKeyDown(e)
     if (!showDropdown || filtered.length === 0) {
       if (e.key === 'ArrowDown' && filtered.length > 0) {
         setShowDropdown(true)
@@ -79,10 +84,12 @@ export function BrowserNewTabSection({ onSelect }: NewTabProviderProps) {
     setUrl(e.target.value)
     setShowDropdown(true)
     setHighlightIndex(-1)
+    loopback.onChange()
   }
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
+    if (loopback.applies) return loopback.pick()
     if (highlightIndex >= 0 && highlightIndex < filtered.length) {
       submit(filtered[highlightIndex])
     } else {
@@ -122,11 +129,13 @@ export function BrowserNewTabSection({ onSelect }: NewTabProviderProps) {
           onChange={handleInputChange}
           onFocus={() => { if (urls.length > 0) setShowDropdown(true) }}
           onKeyDown={handleKeyDown}
+          {...loopback.inputProps}
           placeholder={t('browser.url_placeholder')}
           className="flex-1 bg-surface-input border border-border-default rounded-md text-text-primary text-xs px-3 py-1.5 focus:border-border-active focus:outline-none"
         />
       </form>
-      {SHOW_URL_HISTORY_DROPDOWN && showDropdown && filtered.length > 0 && (
+      {loopback.list}
+      {SHOW_URL_HISTORY_DROPDOWN && !loopback.applies && showDropdown && filtered.length > 0 && (
         <div
           ref={dropdownRef}
           className="absolute right-2 mt-1 bg-surface-elevated border border-border-default rounded-md shadow-lg max-h-48 overflow-y-auto z-10"

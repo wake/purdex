@@ -806,6 +806,7 @@
 
   "browser.provider_label": "Browser",
   "browser.url_placeholder": "Enter URL...",
+  "browser.this_mac": "This Mac",
   "browser.open_external": "Open in browser",
   "browser.copy_url": "Copy URL",
   "browser.pop_out": "Open in mini browser",
