@@ -1,4 +1,4 @@
-import { session } from 'electron'
+import { session, type DownloadItem, type Event, type WebContents } from 'electron'
 
 export const BROWSER_PARTITION = 'persist:browser'
 
@@ -7,10 +7,11 @@ const ALLOWED_PERMISSIONS = new Set(['fullscreen', 'clipboard-sanitized-write'])
 
 let installed = false
 
-export function ensureBrowserSession(): void {
+export function ensureBrowserSession(onWillDownload: (event: Event, item: DownloadItem, wc: WebContents) => void): void {
   if (installed) return
   const ses = session.fromPartition(BROWSER_PARTITION)
   ses.setPermissionRequestHandler((_wc, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)))
   ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission))
+  ses.on('will-download', onWillDownload)
   installed = true
 }

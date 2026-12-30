@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { BROWSER_PARTITION, ensureBrowserSession } from './browser-session'
 import { attachPageWindows, type PageWindows } from './browser-popups'
 import { attachFind, requestFind, type PageFind } from './browser-find'
+import { BrowserDownloads, downloadPane } from './browser-downloads'
 import { isAllowedUrl, logUrlError } from './browser-url'
 
 function load(wc: WebContents, url: string): void {
@@ -34,6 +35,8 @@ interface ViewEntry {
   from: string
   /** The last main-frame page that committed; null until one has. A 204, a stop or a failure leaves it. */
   loaded: { url: string; from: string } | null
+  /** `from`, once that turned out to be a download and not a page: the SPA then puts New Tab in the pane. */
+  downloadOnly?: string
 }
 
 interface Snapshot {
@@ -63,6 +66,7 @@ export class BrowserViewManager {
   private snapshots = new Map<string, Snapshot>()
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
   private checkInterval: ReturnType<typeof setInterval> | null = null
+  readonly downloads = new BrowserDownloads({ paneOf: (wc) => downloadPane(this.views.values(), wc), changed: (paneId) => this.pushStateNow(paneId) })
 
   constructor() {
     // Periodic memory check
@@ -88,7 +92,7 @@ export class BrowserViewManager {
 
     if (!isAllowedUrl(loadUrl)) return
 
-    ensureBrowserSession()
+    ensureBrowserSession((event, item, wc) => this.downloads.onWillDownload(event, item, wc))
     const view = new WebContentsView({
       webPreferences: {
         contextIsolation: true,
@@ -185,6 +189,7 @@ export class BrowserViewManager {
         }
       }
       entry.url = url
+      entry.downloadOnly = undefined
       load(entry.view.webContents, url)
     }
   }
@@ -230,9 +235,10 @@ export class BrowserViewManager {
 
   /** Only what belongs to `win`: a pane moved to another window keeps its id, and the old window lets go of it last. */
   destroy(paneId: string, win: BrowserWindow): void {
-    if (this.snapshots.get(paneId)?.window === win) this.snapshots.delete(paneId)
+    if (this.snapshots.get(paneId)?.window === win && this.snapshots.delete(paneId)) this.downloads.forget(paneId)
     const entry = this.views.get(paneId)
     if (!entry || entry.window !== win) return
+    this.downloads.forget(paneId)
     this.clearTimer(paneId)
     entry.cleanupListeners?.()
     try {
@@ -266,9 +272,9 @@ export class BrowserViewManager {
   /** Force-push current state to the SPA (used when SPA loads after view was created). */
   pushStateNow(paneId: string): void {
     const entry = this.views.get(paneId)
-    if (!entry || entry.view.webContents.isDestroyed()) return
+    if (!entry) return
     try {
-      if (entry.window.isDestroyed()) return
+      if (entry.view.webContents.isDestroyed() || entry.window.isDestroyed()) return
       const wc = entry.view.webContents
       entry.window.webContents.send('browser-view:state-update', paneId, {
         url: wc.getURL(),
@@ -279,6 +285,8 @@ export class BrowserViewManager {
         error: entry.error,
         loaded: entry.loaded,
         find: entry.find.result,
+        downloads: this.downloads.rows(paneId),
+        downloadOnly: entry.downloadOnly,
       })
     } catch { /* window or webContents may be closed */ }
   }
@@ -451,9 +459,10 @@ export class BrowserViewManager {
   }
 
   cleanupForWindow(win: BrowserWindow): void {
-    for (const [paneId, snapshot] of this.snapshots) if (snapshot.window === win) this.snapshots.delete(paneId)
+    for (const [paneId, snapshot] of this.snapshots) if (snapshot.window === win && this.snapshots.delete(paneId)) this.downloads.forget(paneId)
     for (const [paneId, entry] of this.views) {
       if (entry.window === win) {
+        this.downloads.forget(paneId)
         this.clearTimer(paneId)
         if (!entry.view.webContents.isDestroyed()) {
           entry.view.webContents.close()
