@@ -121,15 +121,17 @@ export class BrowserDownloads {
       let noSpace = false
       let checking = false
       let checkedAt = 0
-      // Cancels when `needed` bytes no longer fit beside the reserve. Looks at most once a second.
-      const checkSpace = async (needed: number) => {
+      // Cancels when what is left of `size` bytes no longer fits beside the reserve. Looks at most once a second.
+      const checkSpace = async (size: number) => {
         if (checking || Date.now() - checkedAt < 1000) return
         checking = true
         checkedAt = Date.now()
         try {
           const free = await (this.deps.freeSpace ?? freeBytes)(dir)
           // The answer may come after the download ended.
-          if (ended || free - FREE_RESERVE >= needed) return
+          if (ended) return
+          // What has arrived is already missing from `free`.
+          if (free - FREE_RESERVE >= Math.max(0, size - item.getReceivedBytes())) return
           noSpace = true
           item.cancel()
         } catch (err) {

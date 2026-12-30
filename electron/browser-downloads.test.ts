@@ -28,6 +28,8 @@ function fakeItem(name = 'report.pdf', url = URL_) {
     path: '',
     total: 0,
     getTotalBytes: () => item.total,
+    received: 0,
+    getReceivedBytes: () => item.received,
     getFilename: () => name,
     getURL: () => url,
     getURLChain: () => [url],
@@ -209,6 +211,13 @@ describe('free space', () => {
     const t = setup(space(GIB + 100))
     const { item } = t.start(sized(total))
     item.emit('updated', 'progressing')
+    await tick()
+    expect(item.cancel).not.toHaveBeenCalled()
+  })
+
+  it('does not count what is already on the disk twice', async () => {
+    const t = setup(space(GIB + 50))
+    const { item } = t.start(Object.assign(sized(100), { received: 50 }))
     await tick()
     expect(item.cancel).not.toHaveBeenCalled()
   })
