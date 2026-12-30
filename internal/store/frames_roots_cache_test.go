@@ -100,9 +100,8 @@ func TestRootsCache_EveryWritePathShowsAtOnce(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, status(agentpkg.StatusRunning)},
-		{"UpdateHookPathAndResetSubagents", func(t *testing.T, s *FramesStore, f Frame) {
-			f.Status = agentpkg.StatusRunning
-			if err := s.UpdateHookPathAndResetSubagents(f); err != nil {
+		{"SetStatusInOrder", func(t *testing.T, s *FramesStore, f Frame) {
+			if err := s.SetStatusInOrder(f.FrameID, agentpkg.StatusRunning, 1, 11); err != nil {
 				t.Fatal(err)
 			}
 		}, status(agentpkg.StatusRunning)},

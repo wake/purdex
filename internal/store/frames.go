@@ -39,6 +39,8 @@ type Frame struct {
 	TranscriptPath string
 	// StatusSeq is write-only: the arrival number of the hook that set Status, 0 when no hook did. See UpdateHookPath.
 	StatusSeq int64
+	// StartSeq is write-only too: the arrival number of the latest SessionStart. See ClaimEnd.
+	StartSeq int64
 }
 
 type FramesStore struct {
@@ -95,6 +97,7 @@ func migrateFramesDB(db *sql.DB) error {
 			cwd                 TEXT NOT NULL DEFAULT '',
 			identity_seq        INTEGER NOT NULL DEFAULT 0,
 			status_seq          INTEGER NOT NULL DEFAULT 0,
+			session_start_seq   INTEGER NOT NULL DEFAULT 0,
 			FOREIGN KEY (parent_frame_id) REFERENCES agent_frames(frame_id) ON DELETE SET NULL
 		)
 	`)
@@ -143,6 +146,7 @@ func addFrameIdentityColumns(db *sql.DB) error {
 		{"identity_seq", `INTEGER NOT NULL DEFAULT 0`},
 		{"transcript_path", `TEXT NOT NULL DEFAULT ''`},
 		{"status_seq", `INTEGER NOT NULL DEFAULT 0`},
+		{"session_start_seq", `INTEGER NOT NULL DEFAULT 0`},
 		// The session id this frame held before its current one (set in the same statement that replaces it).
 		{"prev_session_id", `TEXT NOT NULL DEFAULT ''`},
 	}
@@ -282,22 +286,23 @@ func (s *FramesStore) Upsert(frame Frame) (Frame, error) {
 		INSERT INTO agent_frames (
 			frame_id, pane_id, agent_type, pid, ppid, process_start_time,
 			parent_frame_id, subagents_json, status, started_at, last_seen_at, verified,
-			session_id, cwd, is_root, status_seq
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			session_id, cwd, is_root, status_seq, session_start_seq
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(pane_id, pid, process_start_time) DO UPDATE SET
 			agent_type = excluded.agent_type,
 			ppid = excluded.ppid,
 			parent_frame_id = excluded.parent_frame_id,
 			is_root = CASE WHEN excluded.parent_frame_id IS NOT NULL AND excluded.parent_frame_id <> '' THEN 0 ELSE is_root END,
 			subagents_json = excluded.subagents_json,
-			status = excluded.status,
+			status = CASE WHEN excluded.status_seq = 0 OR excluded.status_seq >= status_seq THEN excluded.status ELSE status END,
 			started_at = excluded.started_at,
 			last_seen_at = excluded.last_seen_at,
 			verified = excluded.verified,
-			status_seq = MAX(status_seq, excluded.status_seq)
+			status_seq = MAX(status_seq, excluded.status_seq),
+			session_start_seq = MAX(session_start_seq, excluded.session_start_seq)
 	`, frame.FrameID, frame.PaneID, frame.AgentType, frame.PID, frame.PPID, frame.ProcessStartTime,
 		nullString(frame.ParentFrameID), string(subagentsJSON), string(frame.Status), frame.StartedAt, frame.LastSeenAt, boolToInt(frame.Verified),
-		frame.SessionID, frame.Cwd, boolToInt(frame.ParentFrameID == ""), frame.StatusSeq)
+		frame.SessionID, frame.Cwd, boolToInt(frame.ParentFrameID == ""), frame.StatusSeq, frame.StartSeq)
 	if err != nil {
 		return Frame{}, err
 	}
@@ -656,41 +661,6 @@ func (s *FramesStore) classifyIdentityMiss(frameID string) error {
 	return ErrIdentityOutOfOrder
 }
 
-// UpdateHookPathAndResetSubagents is UpdateHookPath plus an explicit
-// subagents_json = '[]' write, used only by SessionStart on an existing
-// frame where the intent is to wipe the previous session's ref list.
-// Race semantics under concurrent attach are "SessionStart wins" — the
-// new session's empty list overwrites any in-flight attach; the attach's
-// sender will emit its own SubagentStart afterward if still relevant.
-// Returns sql.ErrNoRows if the frame does not exist.
-func (s *FramesStore) UpdateHookPathAndResetSubagents(frame Frame) error {
-	defer s.touch() // the cached roots read (ListRootsBySessionIDCached) must not outlive this write
-	res, err := s.db.Exec(`
-		UPDATE agent_frames SET
-			agent_type = ?,
-			ppid = ?,
-			parent_frame_id = ?,
-			is_root = CASE WHEN ? <> '' THEN 0 ELSE is_root END,
-			subagents_json = '[]',
-			status = ?,
-			last_seen_at = ?,
-			verified = ?
-		WHERE frame_id = ?
-	`, frame.AgentType, frame.PPID, nullString(frame.ParentFrameID), frame.ParentFrameID,
-		string(frame.Status), frame.LastSeenAt, boolToInt(frame.Verified), frame.FrameID)
-	if err != nil {
-		return err
-	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected == 0 {
-		return sql.ErrNoRows
-	}
-	return nil
-}
-
 // UpsertIfUnchanged updates an existing frame atomically, returning
 // (false, zeroFrame, nil) if the row's last_seen_at no longer matches
 // expectedLastSeenAt — i.e. a concurrent writer changed the row between our
@@ -719,15 +689,16 @@ func (s *FramesStore) UpsertIfUnchanged(frame Frame, expectedLastSeenAt int64) (
 			parent_frame_id = ?,
 			is_root = CASE WHEN ? <> '' THEN 0 ELSE is_root END,
 			subagents_json = ?,
-			status = ?,
+			status = CASE WHEN ? = 0 OR ? >= status_seq THEN ? ELSE status END,
 			started_at = ?,
 			last_seen_at = ?,
 			verified = ?,
-			status_seq = MAX(status_seq, ?)
+			status_seq = MAX(status_seq, ?),
+			session_start_seq = MAX(session_start_seq, ?)
 		WHERE frame_id = ? AND last_seen_at = ?
 	`, frame.AgentType, frame.PPID, nullString(frame.ParentFrameID), frame.ParentFrameID,
-		string(subagentsJSON), string(frame.Status), frame.StartedAt, frame.LastSeenAt,
-		boolToInt(frame.Verified), frame.StatusSeq, frame.FrameID, expectedLastSeenAt)
+		string(subagentsJSON), frame.StatusSeq, frame.StatusSeq, string(frame.Status), frame.StartedAt, frame.LastSeenAt,
+		boolToInt(frame.Verified), frame.StatusSeq, frame.StartSeq, frame.FrameID, expectedLastSeenAt)
 	if err != nil {
 		return false, Frame{}, err
 	}

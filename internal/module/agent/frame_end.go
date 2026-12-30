@@ -45,6 +45,8 @@ func logAfterClaim(where string, frameID string, err error) {
 // requireSessionID narrows the claim to one run (see ClaimDelete): the
 // SessionEnd path passes its payload's session id, so a late SessionEnd of an
 // older run cannot delete the frame a newer run's SessionStart has taken over.
+// A resume reuses the session id, so the claim also needs that no SessionStart
+// arrived after this end (end.Seq, see store.ClaimEnd).
 // The sweep passes "": a dead process has no newer run.
 //
 // exit is built by the caller from its pre-delete snapshot (nil for a child
