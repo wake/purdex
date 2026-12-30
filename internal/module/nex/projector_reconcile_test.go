@@ -53,6 +53,7 @@ func TestProjector_ReconcileRunsOnlyWhileSomeoneOptedIn(t *testing.T) {
 	t.Cleanup(func() { e.events.RemoveTestSubscriber(plain) })
 
 	e.p.reconcile()
+	time.Sleep(150 * time.Millisecond) // several ticks
 	assert.Equal(t, seeded, e.rows.listReadCount(), "the reconcile walked with nobody opted in")
 
 	opted := e.events.AddTestSubscriberWith(core.FeatureNexV1)
