@@ -28,6 +28,8 @@
 - **Codex 對話接到 daemon 的前半（#4418、#4423）**：依 agent 種類查 pane 的擁有者與燈號；找 Codex 對話檔的程式（只認 `~/.codex/sessions/年/月/日` 與 `archived_sessions`，首列的 session id 要對得上，目錄數、項目數與時間各有上限）。都還沒有人呼叫，這一版不會讀 Codex 的對話，也沒有畫面。規格與計畫在 `docs/specs/2026-12-30-codex-conversation-spec.md`、`docs/plans/2026-12-30-codex-conversation-p3b-plan.md`。
   - Claude 對話的輸出不變：同一批輸入在改動前後的 618 個輸出檔逐位元組相同。
 - 瀏覽器工具列的規格與計畫：`docs/specs/2026-12-30-browser-gaps-spec.md` §3.9、`docs/plans/2026-12-30-browser-toolbar-plan.md`。
+- 瀏覽器的網址檢查與錯誤記錄搬到 `electron/browser-url.ts`（#4430）：純搬移，行為不變。
+- 排程器「暫緩到期後自動放行」的測試改由測試自己控制時鐘（#4435，修 #4432）：主機忙的時候不再誤判失敗。只改測試。
 
 ### Follow-up
 
