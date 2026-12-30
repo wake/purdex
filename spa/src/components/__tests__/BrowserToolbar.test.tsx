@@ -13,8 +13,6 @@ function makeProps(overrides: Partial<Parameters<typeof BrowserToolbar>[0]> = {}
     onReload: vi.fn(),
     onStop: vi.fn(),
     onNavigate: vi.fn(),
-    onOpenExternal: vi.fn(),
-    onCopyUrl: vi.fn(),
     ...overrides,
   }
 }
@@ -75,16 +73,17 @@ describe('BrowserToolbar', () => {
     expect(screen.getByRole('textbox')).toHaveValue('https://example.com/page')
   })
 
-  it('shows popOut in menu for tab context', () => {
-    const onPopOut = vi.fn()
-    render(<BrowserToolbar {...makeProps({ onPopOut })} />)
-    fireEvent.click(screen.getByLabelText('More'))
-    expect(screen.getByText('Open in mini browser')).toBeInTheDocument()
+  it('calls onMenu with the bottom-left corner of the "⋯" button', () => {
+    const onMenu = vi.fn()
+    render(<BrowserToolbar {...makeProps({ onMenu })} />)
+    const more = screen.getByLabelText('More')
+    vi.spyOn(more, 'getBoundingClientRect').mockReturnValue({ left: 12, bottom: 34 } as DOMRect)
+    fireEvent.click(more)
+    expect(onMenu).toHaveBeenCalledWith({ x: 12, y: 34 })
   })
 
-  it('hides popOut when onPopOut is not provided', () => {
+  it('has no "⋯" button without onMenu', () => {
     render(<BrowserToolbar {...makeProps()} />)
-    fireEvent.click(screen.getByLabelText('More'))
-    expect(screen.queryByText('Open in mini browser')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('More')).not.toBeInTheDocument()
   })
 })

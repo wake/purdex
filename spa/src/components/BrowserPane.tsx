@@ -8,7 +8,6 @@ import { useI18nStore } from '../stores/useI18nStore'
 import { useTabStore } from '../stores/useTabStore'
 import { useBrowserLastUrlStore, lastUrlFor } from '../stores/useBrowserLastUrlStore'
 import { findPane } from '../lib/pane-tree'
-import { appLinkDeps } from '../lib/link-open'
 import '../lib/browser-cleanup' // a view exists only once a BrowserPane has mounted
 
 interface BrowserPaneProps {
@@ -65,11 +64,15 @@ export function BrowserPane({ paneId, url }: BrowserPaneProps) {
     (newUrl: string) => window.electronAPI?.navigateBrowserView?.(paneId, newUrl),
     [paneId],
   )
-  const handleOpenExternal = useCallback(() => appLinkDeps.openExternal(currentUrl), [currentUrl])
-  const handleCopyUrl = useCallback(() => { navigator.clipboard.writeText(currentUrl) }, [currentUrl])
-  const handlePopOut = useCallback(
-    () => window.electronAPI?.browserViewOpenMiniWindow?.(currentUrl),
-    [currentUrl],
+  // Main draws the menu natively: an HTML one would sit under the view.
+  const handleMenu = useCallback(
+    (at: { x: number; y: number }) => window.electronAPI?.browserViewMenu?.(paneId, at, {
+      openExternal: t('browser.open_external'),
+      copyUrl: t('browser.copy_url'),
+      popOut: t('browser.pop_out'),
+      devTools: t('browser.dev_tools'),
+    }),
+    [paneId, t],
   )
   // Leaves the degraded state the way a New Tab pick enters a pane: the pane's content is replaced, so the
   // tab and any split around it stay as they are.
@@ -110,9 +113,7 @@ export function BrowserPane({ paneId, url }: BrowserPaneProps) {
         onReload={handleReload}
         onStop={handleStop}
         onNavigate={handleNavigate}
-        onOpenExternal={handleOpenExternal}
-        onCopyUrl={handleCopyUrl}
-        onPopOut={handlePopOut}
+        onMenu={window.electronAPI?.browserViewMenu ? handleMenu : undefined}
       />
       {/* Content area: WebContentsView overlays this div */}
       <div ref={contentRef} className="flex-1">

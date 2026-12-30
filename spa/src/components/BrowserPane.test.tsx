@@ -5,6 +5,7 @@ import { useTabStore } from '../stores/useTabStore'
 import { createTab } from '../types/tab'
 import { getPrimaryPane } from '../lib/pane-tree'
 import { useBrowserLastUrlStore } from '../stores/useBrowserLastUrlStore'
+import { useI18nStore } from '../stores/useI18nStore'
 
 afterEach(() => {
   cleanup()
@@ -156,18 +157,31 @@ describe('BrowserPane with an older preload (#1816)', () => {
 
     expect(handlerErrors(() => fireEvent.click(screen.getByRole('button', { name: 'Reload' })))).toEqual([])
   })
-  it('"Open in browser" goes through electronAPI.openExternalUrl, not window.open', () => {
-    const openExternalUrl = vi.fn()
-    const winOpen = vi.spyOn(window, 'open').mockImplementation(() => null)
-    setApi({ ...fullApi(), openExternalUrl } as unknown as Partial<Api>)
-    render(<BrowserPane paneId="p2" url="https://example.com" />)
+  it('"⋯" asks main for the native menu: pane id, button corner, labels in the current language', () => {
+    const browserViewMenu = vi.fn()
+    setApi({ ...fullApi(), browserViewMenu } as unknown as Partial<Api>)
+    useI18nStore.getState().setLocale('zh-TW')
+    try {
+      render(<BrowserPane paneId="p2" url="https://example.com" />)
+      const more = screen.getByRole('button', { name: 'More' })
+      vi.spyOn(more, 'getBoundingClientRect').mockReturnValue({ left: 12, bottom: 34 } as DOMRect)
+      fireEvent.click(more)
+    } finally {
+      useI18nStore.getState().setLocale('en')
+    }
 
-    fireEvent.click(screen.getByRole('button', { name: 'More' }))
-    fireEvent.click(screen.getByText('Open in browser'))
+    expect(browserViewMenu).toHaveBeenCalledWith('p2', { x: 12, y: 34 }, {
+      openExternal: '在瀏覽器中開啟',
+      copyUrl: '複製網址',
+      popOut: '在 Mini Browser 開啟',
+      devTools: '開發者工具',
+    })
+  })
 
-    expect(openExternalUrl).toHaveBeenCalledWith('https://example.com')
-    expect(winOpen).not.toHaveBeenCalled()
-    winOpen.mockRestore()
+  it('without browserViewMenu: no "⋯" button, and no throw', () => {
+    setApi(fullApi())
+    expect(() => render(<BrowserPane paneId="p2" url="https://example.com" />)).not.toThrow()
+    expect(screen.queryByRole('button', { name: 'More' })).not.toBeInTheDocument()
   })
 })
 
