@@ -209,7 +209,7 @@ func TestOutputTokens(t *testing.T) {
 	}{
 		{tokens(3, counted(17, 10), "null"), 10, true},
 		{tokens(3, counted(17, 10), "null"), 10, false}, // sent again
-		{tokens(3, `{"last_token_usage":{"output_tokens":99}}`, "null"), 10, false},
+		{tokens(3, "null", "null"), 10, false},
 		{tokens(3, counted(5, 3), "null"), 13, true}, // the total fell: add last
 		{tokens(3, counted(9, 1000), "null"), 17, true},
 		{tokens(3, counted(math.MaxInt64, 1), "null"), 17, false}, // would overflow the turn
@@ -220,6 +220,13 @@ func TestOutputTokens(t *testing.T) {
 		if got := outs(f); !slices.Equal(got, []int64{s.want}) || changed != s.changed {
 			t.Errorf("step %d: output %v changes %+v, want %d %v", i, got, changes, s.want, s.changed)
 		}
+	}
+	// output reported without a total stays in its turn
+	f = newFeeder(t, meta(), start(1, "a"), tokens(2, counted(100, 100), "null"),
+		tokens(3, `{"last_token_usage":{"output_tokens":7}}`, "null"),
+		start(4, "b"), tokens(5, counted(110, 3), "null"), tokens(6, counted(112, 2), "null"))
+	if got := outs(f); !slices.Equal(got, []int64{107, 5}) {
+		t.Errorf("a reading without a total: %v", got)
 	}
 	// the first reading adds last, and goes to the last turn
 	f = newFeeder(t, meta(), start(1, "a"), start(2, "b"), tokens(3, counted(100, 4), "null"))
