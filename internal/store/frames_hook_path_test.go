@@ -41,6 +41,32 @@ func TestUpdateHookPath_OrdersByArrivalNotByTime(t *testing.T) {
 	}
 }
 
+// A release is written under its ask's number, so that number cannot write the
+// waiting again once the row left it. A row still waiting is the same hook
+// writing twice; any other status, and unnumbered writes, pass on equality.
+func TestUpdateHookPath_WaitingNeedsAHigherNumber(t *testing.T) {
+	s := openTestFramesStore(t)
+	f := seedIdentityFrame(t, s, "", "")
+	for _, w := range []struct {
+		status  agentpkg.Status
+		seq     int64
+		refused bool
+		want    agentpkg.Status
+	}{
+		{agentpkg.StatusWaiting, 0, false, agentpkg.StatusWaiting}, // both numbers 0
+		{agentpkg.StatusIdle, 2, false, agentpkg.StatusIdle},
+		{agentpkg.StatusWaiting, 2, true, agentpkg.StatusIdle},
+		{agentpkg.StatusRunning, 2, false, agentpkg.StatusRunning},
+		{agentpkg.StatusWaiting, 3, false, agentpkg.StatusWaiting}, // the row's number is smaller
+		{agentpkg.StatusWaiting, 3, false, agentpkg.StatusWaiting}, // equal, still waiting
+	} {
+		if err := hookWrite(s, f, w.status, w.seq, 100); errors.Is(err, ErrHookOutOfOrder) != w.refused || (!w.refused && err != nil) {
+			t.Fatalf("%s at %d: err = %v, want refused %v", w.status, w.seq, err, w.refused)
+		}
+		wantStatus(t, s, f, w.want)
+	}
+}
+
 // The writers that set a status without being a hook leave status_seq alone, so
 // a hook in flight across them still lands however far they moved last_seen_at.
 func TestUpdateHookPath_NonHookWritersDoNotRefuseAHook(t *testing.T) {
