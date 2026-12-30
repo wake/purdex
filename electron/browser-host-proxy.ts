@@ -118,8 +118,8 @@ export async function startHostProxy(deps: {
 
   function forward(req: IncomingMessage, res: ServerResponse, url: URL) {
     const bodiless = !req.headers['transfer-encoding'] && !Number(req.headers['content-length'] ?? 0)
-    let upstream: ClientRequest
-    res.on('close', () => res.writableFinished || upstream.destroy())
+    let upstream: ClientRequest | undefined
+    res.on('close', () => res.writableFinished || upstream?.destroy())
 
     const attempt = (mayRetry: boolean) => {
       const access = deps.access()
@@ -136,16 +136,17 @@ export async function startHostProxy(deps: {
         headers: endToEnd(req.rawHeaders),
         gone: () => res.destroyed,
       }
+      let sent: ClientRequest
       try {
-        upstream = request(options)
+        sent = upstream = request(options)
       } catch {
         return fail(req, res, 'other')
       }
-      upstream.on('socket', (s) => {
+      sent.on('socket', (s) => {
         socket = s
         readBefore = s.bytesRead
       })
-      upstream.on('response', (up) => {
+      sent.on('response', (up) => {
         answered = true
         up.on('error', () => {})
         // A response cut short must not look like a finished one.
@@ -159,20 +160,20 @@ export async function startHostProxy(deps: {
         res.flushHeaders()
         up.pipe(res)
       })
-      upstream.on('upgrade', (_up, s) => {
+      sent.on('upgrade', (_up, s) => {
         s.destroy()
         fail(req, res, 'other')
       })
-      upstream.on('error', (err: Error & { reason?: Reason }) => {
+      sent.on('error', (err: Error & { reason?: Reason }) => {
         // Once answered, the response's own 'close' tells whether it was cut short.
         if (answered || res.destroyed) return
         // A kept connection the far end had already closed: not one byte came back.
-        const stale = upstream.reusedSocket && socket?.bytesRead === readBefore
+        const stale = sent.reusedSocket && socket?.bytesRead === readBefore
         if (mayRetry && stale && bodiless && (req.method === 'GET' || req.method === 'HEAD')) return attempt(false)
         fail(req, res, err.reason ?? 'other')
       })
-      if (bodiless) upstream.end()
-      else req.pipe(upstream)
+      if (bodiless) sent.end()
+      else req.pipe(sent)
     }
     attempt(true)
   }

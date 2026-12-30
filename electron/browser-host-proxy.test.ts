@@ -146,7 +146,8 @@ describe('authentication and rules', () => {
 
   it('refuses what the rules refuse without dialing', async () => {
     const { proxy, dial } = await setup(await web())
-    const refused: Opts[] = [{ headers: { Origin: 'http://evil.test' } }, { url: 'http://169.254.0.1/' }, { headers: { Host: 'other:1' } }]
+    const refused: Opts[] = [{ headers: { Origin: 'http://evil.test' } }, { url: 'http://169.254.0.1/' }, { headers: { Host: 'other:1' } },
+      { headers: { Connection: 'Upgrade', Upgrade: 'websocket' } }]
     for (const opts of refused) {
       const res = await get(proxy, opts)
       expect([res.status, res.body]).toEqual([403, 'Purdex blocked this request.'])
@@ -271,6 +272,13 @@ describe('failures', () => {
     }
     expect(dial).not.toHaveBeenCalled()
   })
+
+  it.each(['HTTP/1.1 101 X\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n', 'HTTP/1.1 099 X\r\nContent-Length: 0\r\n\r\n'])(
+    'answers 502 when the site replies %j', async (reply) => {
+      const { proxy, dialed } = await setup(await raw((s) => s.write(reply)))
+      expect((await get(proxy)).status).toBe(502)
+      await gone(dialed[0])
+    })
 
   // The first connection answers once, then does `then` with the next request on it.
   const flaky = (then: (s: Socket) => void) => {
