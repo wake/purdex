@@ -1,8 +1,10 @@
 import { ipcMain, BrowserWindow, shell } from 'electron'
 import { appIpc } from './app-ipc'
-import { isAllowedUrl, logUrlError } from './browser-view-manager'
+import { isAllowedUrl, logUrlError } from './browser-url'
 import type { BrowserViewManager } from './browser-view-manager'
 import type { MiniWindowManager } from './mini-browser-window'
+import { showBrowserMenu } from './browser-view-menu'
+import { closeFind } from './browser-find'
 
 // Open a URL in the OS default browser, scheme-guarded and never rejecting.
 // shell.openExternal can reject (no OS handler, platform failure); we catch so
@@ -18,6 +20,7 @@ export async function openAllowedExternalUrl(url: string): Promise<void> {
 }
 
 const isPaneId = (v: unknown): v is string => typeof v === 'string' && v.length >= 1 && v.length <= 128
+const MAX_FIND_LENGTH = 1000
 // Chromium's own limit, so no page that could load is refused here.
 const MAX_URL_LENGTH = 2 * 1024 * 1024
 const isWebUrl = (v: unknown): v is string => typeof v === 'string' && v.length <= MAX_URL_LENGTH && isAllowedUrl(v)
@@ -83,6 +86,36 @@ export function registerBrowserViewIpc(
   })
 
   handlePane('browser-view:move-to-tab', (paneId) => miniWindowManager.moveToTab(paneId))
+
+  appIpc.handle('browser-view:menu', (event, paneId, at, labels) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const entry = isPaneId(paneId) ? manager.getEntry(paneId) : undefined
+    if (win && entry) showBrowserMenu(entry, win, at, labels, miniWindowManager, openAllowedExternalUrl)
+  })
+
+  // Only for a tab's pane, asked by the window showing it: a mini window has no find bar.
+  const handleFind = (channel: string, run: (entry: NonNullable<ReturnType<BrowserViewManager['getEntry']>>, ...args: unknown[]) => void) => {
+    appIpc.handle(channel, (event, paneId, ...args) => {
+      const win = BrowserWindow.fromWebContents(event.sender)
+      const entry = isPaneId(paneId) ? manager.getEntry(paneId) : undefined
+      if (win && entry && entry.window === win && entry.tabWindow === entry.window) run(entry, ...args)
+    })
+  }
+  handleFind('browser-view:find', (entry, text, forward) => {
+    if (typeof text === 'string' && text.length <= MAX_FIND_LENGTH && typeof forward === 'boolean') entry.find.find(text, forward)
+  })
+  handleFind('browser-view:find-close', closeFind)
+
+  // Download rows: only the window showing the pane. The path of a saved file is looked up here, never sent in.
+  const handleDownload = (channel: string, run: (paneId: string, id: number) => void) => {
+    appIpc.handle(channel, (event, paneId, id) => {
+      const win = BrowserWindow.fromWebContents(event.sender)
+      const entry = isPaneId(paneId) ? manager.getEntry(paneId) : undefined
+      if (win && entry && entry.window === win && Number.isInteger(id)) run(entry.paneId, id as number)
+    })
+  }
+  handleDownload('browser-view:download-show', (paneId, id) => manager.downloads.show(paneId, id))
+  handleDownload('browser-view:download-dismiss', (paneId, id) => manager.downloads.dismiss(paneId, id))
 
   // Open a URL in the OS default browser. Scheme-guarded (http/https only) so a
   // stray token can never hand file:// or a custom scheme to the OS handler.

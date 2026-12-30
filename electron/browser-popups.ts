@@ -1,7 +1,7 @@
 // What one pane's page may open, and how often.
 import { BrowserWindow, type BrowserWindowConstructorOptions, type WebContents } from 'electron'
 import { BROWSER_PARTITION } from './browser-session'
-import { isAllowedUrl, logUrlError } from './browser-view-manager'
+import { isAllowedUrl, logUrlError } from './browser-url'
 
 const WINDOW_MS = 10_000
 // Far above a person's hand: it only stops a compromised renderer from flooding the link-click channel.
@@ -9,7 +9,7 @@ const MAX_CLICKS = 30
 const MAX_TABS = 5
 const MAX_POPUPS = 3
 
-function limiter(max: number): () => boolean {
+export function limiter(max: number): () => boolean {
   const times: number[] = []
   return () => {
     const now = Date.now()
@@ -29,6 +29,9 @@ function clamp(written: string | undefined, min: number, max: number, fallback: 
   const n = parseInt(written ?? '', 10)
   return Number.isNaN(n) ? fallback : Math.min(max, Math.max(min, n))
 }
+
+/** The url each popup was opened for. */
+export const openedUrls = new WeakMap<BrowserWindow, string>()
 
 function openPopup(url: string, features: Record<string, string | undefined>, options: BrowserWindowConstructorOptions): BrowserWindow {
   // None for some opens (a scripted Shift-click): then nothing puts the window in the browser session or loads it.
@@ -73,6 +76,7 @@ export interface PageWindows {
   /** Ask before acting on a link the user clicked: false from the 31st within 10 seconds. */
   allowClick(): boolean
   hasPopup(): boolean
+  popupOf(wc: WebContents): BrowserWindow | undefined
 }
 
 export function attachPageWindows(wc: WebContents, openTab: (url: string) => void): PageWindows {
@@ -91,6 +95,7 @@ export function attachPageWindows(wc: WebContents, openTab: (url: string) => voi
           createWindow: (options) => {
             const win = openPopup(url, written, options)
             popups.add(win)
+            openedUrls.set(win, url)
             win.on('closed', () => popups.delete(win))
             return win.webContents
           },
@@ -104,5 +109,9 @@ export function attachPageWindows(wc: WebContents, openTab: (url: string) => voi
     for (const win of popups) if (!win.isDestroyed()) win.destroy()
   })
 
-  return { allowClick: limiter(MAX_CLICKS), hasPopup: () => popups.size > 0 }
+  return {
+    allowClick: limiter(MAX_CLICKS),
+    hasPopup: () => popups.size > 0,
+    popupOf: (of) => [...popups].find((win) => !win.isDestroyed() && win.webContents === of),
+  }
 }

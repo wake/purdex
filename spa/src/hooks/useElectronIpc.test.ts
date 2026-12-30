@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { renderHook } from '@testing-library/react'
 import { useTabStore } from '../stores/useTabStore'
 import { UNSORTED_WORKSPACE_ID, useWorkspaceStore } from '../features/workspace/store'
-import { createTab } from '../types/tab'
+import { createTab, type Tab } from '../types/tab'
 import { useElectronIpc } from './useElectronIpc'
 
 let receive: ((tabJson: string, replace: boolean) => void) | null = null
@@ -63,5 +63,67 @@ describe('useElectronIpc — a received tab always lands in a workspace', () => 
     expect(workspaces.map((w) => w.id)).toEqual([UNSORTED_WORKSPACE_ID])
     expect(workspaces[0].tabs).toEqual([tabId])
     expect(activeWorkspaceId).toBe(UNSORTED_WORKSPACE_ID)
+  })
+})
+
+// A download that was the pane's whole url leaves it with no page: main says so, and the pane goes back to New Tab.
+// Only the hook is rendered here, so these also cover a pane that is not mounted.
+describe('useElectronIpc — a pane that is only a download', () => {
+  const FROM = 'https://example.com/file.zip'
+  const leaf = (id: string, url: string) => ({ type: 'leaf' as const, pane: { id, content: { kind: 'browser' as const, url } } })
+  const contents = (tabId: string) => {
+    const { layout } = useTabStore.getState().tabs[tabId]
+    return layout.type === 'leaf' ? [layout.pane.content] : layout.children.map((c) => (c.type === 'leaf' ? c.pane.content : null))
+  }
+
+  function listen(): (paneId: string, from: string) => void {
+    let send: (paneId: string, from: string) => void = () => {}
+    const api = (window as unknown as { electronAPI: Record<string, unknown> }).electronAPI
+    api.onBrowserViewStateUpdate = (cb: (paneId: string, state: { downloadOnly?: string }) => void) => {
+      send = (paneId, from) => cb(paneId, { downloadOnly: from })
+      return () => {}
+    }
+    renderHook(() => useElectronIpc())
+    return send
+  }
+
+  function split(): string {
+    const tab: Tab = {
+      ...createTab({ kind: 'browser', url: FROM }),
+      layout: { type: 'split', id: 's', direction: 'h', children: [leaf('left', FROM), leaf('right', FROM)], sizes: [50, 50] },
+    }
+    useTabStore.getState().addTab(tab)
+    return tab.id
+  }
+
+  it('puts New Tab in that pane and leaves the rest of the split', () => {
+    const tabId = split()
+    listen()('right', FROM)
+    expect(contents(tabId)).toEqual([{ kind: 'browser', url: FROM }, { kind: 'new-tab' }])
+  })
+
+  it('does nothing once the pane shows something else', () => {
+    const tabId = split()
+    const send = listen()
+    useTabStore.getState().setPaneContent(tabId, 'left', { kind: 'browser', url: 'https://example.org/' })
+    useTabStore.getState().setPaneContent(tabId, 'right', { kind: 'dashboard' })
+    send('left', FROM)
+    send('right', FROM)
+    send('gone', FROM)
+    expect(contents(tabId)).toEqual([{ kind: 'browser', url: 'https://example.org/' }, { kind: 'dashboard' }])
+  })
+
+  it('a state that says nothing of it, as from an older App, changes nothing', () => {
+    const tabId = split()
+    let push: (paneId: string, state: object) => void = () => {}
+    const api = (window as unknown as { electronAPI: Record<string, unknown> }).electronAPI
+    api.onBrowserViewStateUpdate = (cb: typeof push) => { push = cb; return () => {} }
+    renderHook(() => useElectronIpc())
+    push('left', { url: FROM })
+    expect(contents(tabId)).toEqual([{ kind: 'browser', url: FROM }, { kind: 'browser', url: FROM }])
+  })
+
+  it('an older App without the method does not throw', () => {
+    expect(() => renderHook(() => useElectronIpc()).unmount()).not.toThrow()
   })
 })

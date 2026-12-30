@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   popups: [] as { listeners: Map<string, () => void> }[],
   loadError: undefined as unknown,
   metrics: [] as unknown[],
+  downloads: [] as ((...args: unknown[]) => void)[],
 }))
 
 function fakeContents() {
@@ -24,6 +25,7 @@ function fakeContents() {
     getTitle: () => '', canGoBack: () => false, canGoForward: () => false, isLoading: () => false,
     isDestroyed: () => false,
     getOSProcessId: () => 1,
+    findInPage: vi.fn(() => 1), stopFindInPage: vi.fn(), focus: vi.fn(),
     backgroundThrottling: false,
   }
 }
@@ -35,11 +37,15 @@ vi.mock('electron', () => ({
     setVisible = vi.fn()
     constructor(public options: unknown) { h.calls.push('view'); h.views.push(this) }
   },
-  BrowserWindow: class { // only popups are constructed
+  BrowserWindow: class { // popups and mini windows
     webContents = fakeContents()
     listeners = new Map<string, () => void>()
     on = (event: string, fn: () => void) => { this.listeners.set(event, fn) }
     setTitle = vi.fn()
+    contentView = { addChildView: vi.fn(), removeChildView: vi.fn() }
+    loadURL = vi.fn()
+    close = vi.fn()
+    isFocused = () => false
     isDestroyed = () => false
     constructor() { h.popups.push(this) }
   },
@@ -48,6 +54,7 @@ vi.mock('electron', () => ({
     fromPartition: (name: string) => ({
       setPermissionRequestHandler: () => h.calls.push(`request-handler ${name}`),
       setPermissionCheckHandler: () => h.calls.push(`check-handler ${name}`),
+      on: (event: string, fn: (...args: unknown[]) => void) => { if (event === 'will-download' && name === 'persist:browser') h.downloads.push(fn) },
     }),
   },
 }))
@@ -74,6 +81,7 @@ describe('BrowserViewManager', () => {
     h.calls.length = 0
     h.views.length = 0
     h.popups.length = 0
+    h.downloads.length = 0
     h.metrics = []
     h.loadError = undefined
   })
@@ -130,6 +138,28 @@ describe('BrowserViewManager', () => {
     m.open(win(), PAGE, 'p1')
     await vi.advanceTimersByTimeAsync(0)
     expect(log).not.toHaveBeenCalled()
+  })
+
+  it('getEntry and getCurrentState fall back to the asked url until the first page commits', async () => {
+    const m = await newManager()
+    m.open(win(), PAGE, 'p1')
+    views()[0].webContents.getURL.mockReturnValue('')
+    expect(m.getEntry('p1')?.paneId).toBe('p1')
+    expect(m.getEntry('nope')).toBeUndefined()
+    expect(m.getCurrentState('p1')?.url).toBe(PAGE)
+    views()[0].webContents.getURL.mockReturnValue('https://a.example/later')
+    expect(m.getCurrentState('p1')?.url).toBe('https://a.example/later')
+  })
+
+  it('a mini window whose first page has not committed moves to a tab with the asked url', async () => {
+    const { MiniWindowManager } = await import('./mini-browser-window')
+    const m = await newManager()
+    const parent = win() as { webContents: { send: ReturnType<typeof vi.fn> } }
+    const mini = new MiniWindowManager(m)
+    mini.open(parent as never, PAGE)
+    views()[0].webContents.getURL.mockReturnValue('')
+    mini.moveToTab('mini-1')
+    expect(parent.webContents.send.mock.calls).toEqual([['browser-view:open-in-tab', PAGE]])
   })
 
   describe('open in tab', () => {
@@ -253,6 +283,127 @@ describe('BrowserViewManager', () => {
       expect(m.getMetrics()).toHaveLength(1)
       m.cleanupForWindow(w)
       expect(m.getMetrics()).toEqual([])
+    })
+  })
+
+  // No app.getPath in this mock, so every download fails at once and leaves a row.
+  describe('downloads', () => {
+    const download = (wc: unknown) => {
+      const event = { preventDefault: vi.fn() }
+      const item = { getFilename: () => 'a.pdf', getURL: () => PAGE, getURLChain: () => [PAGE] }
+      h.downloads[0](event, item, wc)
+      return event.preventDefault
+    }
+    async function opened() {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const m = await newManager()
+      const w = win()
+      m.open(w, PAGE, 'p1')
+      return { m, w, wc: views()[0].webContents, rows: () => m.downloads.rows('p1').length }
+    }
+
+    it('listens once on persist:browser, however many views open', async () => {
+      const { m, w } = await opened()
+      m.open(w, PAGE, 'p2')
+      expect(h.downloads).toHaveLength(1)
+    })
+
+    it('takes a download of a view and of its popup, and nobody else\'s', async () => {
+      const { wc, rows } = await opened()
+      download(wc)
+      const handler = wc.setWindowOpenHandler.mock.calls[0][0]
+      const popupWc = handler({ url: PAGE, disposition: 'new-window', features: '' }).createWindow({ webContents: {} })
+      download(popupWc)
+      expect(rows()).toBe(2)
+      expect(download(fakeContents())).toHaveBeenCalled()
+      expect(rows()).toBe(2)
+    })
+
+    it('destroy forgets the rows only for the window that has the pane; discarding keeps them', async () => {
+      const { m, w, wc, rows } = await opened()
+      download(wc)
+      m.destroy('p1', win())
+      expect(rows()).toBe(1)
+      m.background('p1')
+      vi.advanceTimersByTime(5 * 60 * 1000)
+      expect(m.getMetrics()).toMatchObject([{ state: 'discarded' }])
+      m.destroy('p1', win())
+      expect(rows()).toBe(1)
+      m.destroy('p1', w)
+      expect(rows()).toBe(0)
+    })
+
+    it('discarding and rebuilding the pane does not reset its count of starts', async () => {
+      const { m, w, wc } = await opened()
+      for (let i = 0; i < 10; i++) download(wc)
+      // A fourth background view discards the oldest at once, inside the limit's 10 seconds.
+      for (const id of ['p1', 'p2', 'p3', 'p4']) {
+        m.open(w, PAGE, id)
+        m.background(id)
+      }
+      expect(m.getMetrics()).toContainEqual(expect.objectContaining({ paneId: 'p1', state: 'discarded' }))
+      m.open(w, PAGE, 'p1')
+      const logged = vi.mocked(console.error).mock.calls.length
+      // Over the limit is refused without a log; a start that was allowed fails here and logs.
+      expect(download(views().at(-1)!.webContents)).toHaveBeenCalled()
+      expect(vi.mocked(console.error).mock.calls).toHaveLength(logged)
+    })
+
+    it('pushes the rows to the window, also for a view rebuilt after a discard', async () => {
+      const { m, w, wc } = await opened()
+      const send = (w as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }).webContents.send
+      const sent = () => send.mock.calls.filter(([channel]) => channel === 'browser-view:state-update').at(-1)?.[2].downloads
+      download(wc)
+      expect(sent()).toEqual([{ id: 1, name: 'a.pdf', state: 'failed' }])
+      m.background('p1')
+      vi.advanceTimersByTime(5 * 60 * 1000)
+      m.open(w, PAGE, 'p1')
+      send.mockClear()
+      views()[1].webContents.emit('did-start-loading')
+      expect(sent()).toEqual([{ id: 1, name: 'a.pdf', state: 'failed' }])
+    })
+
+    it('says a pane is only a download each time it is asked, until the pane goes elsewhere', async () => {
+      const { m, w } = await opened()
+      const send = (w as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }).webContents.send
+      const said = () => { m.pushStateNow('p1'); return send.mock.calls.at(-1)?.[2].downloadOnly }
+      expect(said()).toBeUndefined()
+      m.getEntry('p1')!.downloadOnly = PAGE
+      expect([said(), said()]).toEqual([PAGE, PAGE])
+      m.navigate('p1', 'https://example.org/')
+      expect(said()).toBeUndefined()
+    })
+
+    it('a download that ends after the page is gone pushes nothing and does not throw', async () => {
+      const { m, w, rows } = await opened()
+      const send = (w as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }).webContents.send
+      expect(rows()).toBe(0)
+      send.mockClear()
+      // What Electron leaves of a view whose webContents is destroyed.
+      Object.defineProperty(m.getEntry('p1')!.view, 'webContents', { value: undefined, configurable: true })
+      expect(() => m.pushStateNow('p1')).not.toThrow()
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    it('destroy of a live view forgets the rows', async () => {
+      const { m, w, wc, rows } = await opened()
+      download(wc)
+      m.destroy('p1', w)
+      expect(rows()).toBe(0)
+    })
+
+    it.each(['live', 'discarded'])('closing the window forgets the rows of its %s panes only', async (state) => {
+      const { m, w, wc, rows } = await opened()
+      download(wc)
+      if (state === 'discarded') {
+        m.background('p1')
+        vi.advanceTimersByTime(5 * 60 * 1000)
+      }
+      expect(m.getMetrics()).toMatchObject([{ state: state === 'live' ? 'active' : state }])
+      m.cleanupForWindow(win())
+      expect(rows()).toBe(1)
+      m.cleanupForWindow(w)
+      expect(rows()).toBe(0)
     })
   })
 
@@ -429,6 +580,45 @@ describe('BrowserViewManager', () => {
       vi.advanceTimersByTime(5 * 60 * 1000)
       m.open(w as never, 'https://b.example/', 'p1', w as never, 'https://b.example/')
       expect(views()[1].webContents.loadURL.mock.calls).toEqual([['https://b.example/']])
+    })
+  })
+
+  describe('find', () => {
+    const cmdF = () => {
+      const event = { preventDefault: vi.fn() }
+      views().at(-1)!.webContents.emit('before-input-event', event, { type: 'keyDown', meta: true, key: 'f', code: 'KeyF' })
+      return event.preventDefault
+    }
+
+    it('pushes the result with the view state', async () => {
+      const m = await newManager()
+      const w = win() as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }
+      m.open(w as never, PAGE, 'p1')
+      const sent = () => (w.webContents.send.mock.calls.at(-1)![2] as { find: unknown }).find
+      m.pushStateNow('p1')
+      expect(sent()).toBeNull()
+      m.getEntry('p1')!.find.find('a', true)
+      views()[0].webContents.emit('found-in-page', {}, { requestId: 1, activeMatchOrdinal: 2, matches: 3 })
+      expect(sent()).toEqual({ active: 2, matches: 3 })
+      m.getEntry('p1')!.find.find('', true)
+      expect(sent()).toBeNull()
+    })
+
+    it('asks the owning page for its find bar on Cmd-F', async () => {
+      const m = await newManager()
+      const w = win() as unknown as { webContents: { send: ReturnType<typeof vi.fn>; focus: ReturnType<typeof vi.fn> } }
+      m.open(w as never, PAGE, 'p1')
+      expect(cmdF()).toHaveBeenCalled()
+      expect(w.webContents.focus).toHaveBeenCalled()
+      expect(w.webContents.send.mock.calls).toEqual([['browser-view:find-requested', 'p1']])
+    })
+
+    it('leaves Cmd-F to the page in a mini window', async () => {
+      const m = await newManager()
+      const w = win() as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }
+      m.open(w as never, PAGE, 'mini-1', win())
+      expect(cmdF()).not.toHaveBeenCalled()
+      expect(w.webContents.send).not.toHaveBeenCalled()
     })
   })
 

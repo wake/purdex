@@ -108,26 +108,7 @@
       box-shadow: 0 0 0 1px var(--border-active);
     }
 
-    /* === Menu === */
-    .menu-wrap { position: relative; }
-    #menu {
-      position: absolute; right: 0; top: 100%; margin-top: 4px;
-      z-index: 50; min-width: 192px;
-      background: var(--surface-elevated); border: 1px solid var(--border-default);
-      border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.3);
-      padding: 4px 0; font-size: 12px; display: none;
-    }
-    #menu.open { display: block; }
-    .menu-item {
-      display: flex; width: 100%; align-items: center; gap: 8px;
-      padding: 6px 12px; border: none; background: transparent;
-      color: var(--text-primary); cursor: pointer; font-size: 12px;
-      text-align: left; transition: background 0.15s;
-    }
-    .menu-item:hover { background: var(--surface-hover); }
-
     .icon { width: 16px; height: 16px; }
-    .icon-sm { width: 14px; height: 14px; }
   </style>
   <script>
     // Apply theme before first paint
@@ -169,25 +150,9 @@
       <svg class="icon" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>
     </button>
     <input id="url-input" type="text" value="">
-    <div class="menu-wrap">
-      <button id="btn-menu" class="nav-btn" aria-label="More">
-        <svg class="icon" viewBox="0 0 256 256" fill="currentColor"><path d="M64,128a16,16,0,1,1-16-16A16,16,0,0,1,64,128Zm64-16a16,16,0,1,0,16,16A16,16,0,0,0,128,112Zm64,0a16,16,0,1,0,16,16A16,16,0,0,0,192,112Z"/></svg>
-      </button>
-      <div id="menu">
-        <button class="menu-item" id="menu-external">
-          <svg class="icon-sm" viewBox="0 0 256 256" fill="currentColor"><path d="M224,104a8,8,0,0,1-16,0V59.31l-66.34,66.35a8,8,0,0,1-11.32-11.32L196.69,48H152a8,8,0,0,1,0-16h64a8,8,0,0,1,8,8Zm-40,24a8,8,0,0,0-8,8v72H48V80h72a8,8,0,0,0,0-16H48A16,16,0,0,0,32,80V208a16,16,0,0,0,16,16H176a16,16,0,0,0,16-16V136A8,8,0,0,0,184,128Z"/></svg>
-          <span data-i18n="open_external">Open in browser</span>
-        </button>
-        <button class="menu-item" id="menu-copy">
-          <svg class="icon-sm" viewBox="0 0 256 256" fill="currentColor"><path d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"/></svg>
-          <span data-i18n="copy_url">Copy URL</span>
-        </button>
-        <button class="menu-item" id="menu-move">
-          <svg class="icon-sm" viewBox="0 0 256 256" fill="currentColor"><path d="M189.66,122.34a8,8,0,0,1,0,11.32l-48,48a8,8,0,0,1-11.32-11.32L164.69,136H32a8,8,0,0,1,0-16H164.69l-34.35-34.34a8,8,0,0,1,11.32-11.32ZM216,40a8,8,0,0,0-8,8V208a8,8,0,0,0,16,0V48A8,8,0,0,0,216,40Z"/></svg>
-          <span data-i18n="move_to_tab">Open in main window</span>
-        </button>
-      </div>
-    </div>
+    <button id="btn-menu" class="nav-btn" aria-label="More">
+      <svg class="icon" viewBox="0 0 256 256" fill="currentColor"><path d="M64,128a16,16,0,1,1-16-16A16,16,0,0,1,64,128Zm64-16a16,16,0,1,0,16,16A16,16,0,0,0,128,112Zm64,0a16,16,0,1,0,16,16A16,16,0,0,0,192,112Z"/></svg>
+    </button>
   </div>
   <div id="content">
     <div id="load-error" hidden>
@@ -212,6 +177,7 @@
       open_external: { 'zh-TW': '在瀏覽器中開啟' },
       copy_url:      { 'zh-TW': '複製網址' },
       move_to_tab:   { 'zh-TW': '在主視窗重新開啟此網址' },
+      dev_tools:     { 'zh-TW': '開發者工具' },
       // Load error reasons, keyed by loadErrorReason(); these have no markup default, hence `en`
       name:         { 'zh-TW': '找不到這個網站', en: "This site can't be found" },
       refused:      { 'zh-TW': '網站拒絕連線', en: 'The site refused to connect' },
@@ -241,7 +207,6 @@
     var $reload  = document.getElementById('btn-reload')
     var $stop    = document.getElementById('btn-stop')
     var $url     = document.getElementById('url-input')
-    var $menu    = document.getElementById('menu')
     var $content = document.getElementById('content')
     var $error   = document.getElementById('load-error')
 
@@ -280,30 +245,21 @@
       }
     })
 
-    // Menu
-    document.getElementById('btn-menu').addEventListener('click', function (e) {
-      e.stopPropagation()
-      $menu.classList.toggle('open')
-    })
-    document.addEventListener('mousedown', function (e) {
-      if (!$menu.contains(e.target) && e.target.id !== 'btn-menu') {
-        $menu.classList.remove('open')
+    // Menu: drawn natively by main, an HTML one would sit under the view
+    var $menuBtn = document.getElementById('btn-menu')
+    if (api && api.browserViewMenu) {
+      $menuBtn.onclick = function () {
+        var r = $menuBtn.getBoundingClientRect()
+        // Undefined labels (English) fall back to main's defaults
+        api.browserViewMenu(paneId, { x: r.left, y: r.bottom }, {
+          openExternal: labels.open_external[lang],
+          copyUrl: labels.copy_url[lang],
+          moveToTab: labels.move_to_tab[lang],
+          devTools: labels.dev_tools[lang]
+        })
       }
-    })
-    document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape') $menu.classList.remove('open')
-    })
-    document.getElementById('menu-external').onclick = function () {
-      if (currentUrl) window.open(currentUrl, '_blank')
-      $menu.classList.remove('open')
-    }
-    document.getElementById('menu-copy').onclick = function () {
-      if (currentUrl) navigator.clipboard.writeText(currentUrl)
-      $menu.classList.remove('open')
-    }
-    document.getElementById('menu-move').onclick = function () {
-      api && api.browserViewMoveToTab(paneId)
-      $menu.classList.remove('open')
+    } else {
+      $menuBtn.style.display = 'none'
     }
 
     // --- State subscription ---

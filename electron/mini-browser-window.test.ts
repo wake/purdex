@@ -78,4 +78,16 @@ describe('MiniWindowManager guards its window', () => {
     mini.winH['closed']()
     expect(v.destroy).toHaveBeenCalledWith('mini-1', v.open.mock.calls[0][0])
   })
+  // #4405: there is no tab to continue in, so closing would lose the page.
+  it.each([
+    ['is gone', (p: { isDestroyed: () => boolean }) => { p.isDestroyed = () => true }],
+    ['cannot be reached', () => { wins[0].wc.send.mockImplementation(() => { throw new Error('gone') }) }],
+  ])('stays open when the parent window %s', (_name, lose) => {
+    const p = parent()
+    const m = new MiniWindowManager(views() as never)
+    m.open(p, 'https://example.com/')
+    lose(p)
+    expect(() => m.moveToTab('mini-1')).not.toThrow()
+    expect(wins[1].close).not.toHaveBeenCalled()
+  })
 })

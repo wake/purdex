@@ -2,8 +2,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const setRequest = vi.fn()
 const setCheck = vi.fn()
-const fromPartition = vi.fn(() => ({ setPermissionRequestHandler: setRequest, setPermissionCheckHandler: setCheck }))
+const fromPartition = vi.fn(() => ({ setPermissionRequestHandler: setRequest, setPermissionCheckHandler: setCheck, on }))
 const touchedDefault = vi.fn()
+const on = vi.fn()
+const onDownload = vi.fn()
 
 vi.mock('electron', () => ({
   session: { fromPartition, get defaultSession() { touchedDefault(); return {} } },
@@ -11,7 +13,7 @@ vi.mock('electron', () => ({
 
 async function load() {
   const mod = await import('./browser-session')
-  mod.ensureBrowserSession()
+  mod.ensureBrowserSession(onDownload)
   const request = setRequest.mock.calls[0][0]
   const check = setCheck.mock.calls[0][0]
   const ask = (permission: string) => {
@@ -39,11 +41,12 @@ describe('ensureBrowserSession', () => {
 
   it('installs once, on persist:browser, and never touches the default session', async () => {
     const { mod } = await load()
-    mod.ensureBrowserSession()
+    mod.ensureBrowserSession(vi.fn())
     expect(mod.BROWSER_PARTITION).toBe('persist:browser')
     expect(fromPartition.mock.calls).toEqual([['persist:browser']])
     expect(setRequest).toHaveBeenCalledTimes(1)
     expect(setCheck).toHaveBeenCalledTimes(1)
+    expect(on.mock.calls).toEqual([['will-download', onDownload]])
     expect(touchedDefault).not.toHaveBeenCalled()
   })
 })

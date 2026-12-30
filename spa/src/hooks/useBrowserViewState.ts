@@ -10,6 +10,10 @@ export interface BrowserViewState {
   error?: { code: number; url: string } | null
   /** The last page that loaded successfully, and the content url it was loaded for. Absent from an older App. */
   loaded?: { url: string; from: string } | null
+  /** Find in page: which match of how many; null with no search. Absent from an older App. */
+  find?: { active: number; matches: number } | null
+  /** The pane's download rows. Absent from an older App. */
+  downloads?: { id: number; name: string; state: 'active' | 'done' | 'unmarked' | 'failed' }[]
 }
 
 const INITIAL_STATE: BrowserViewState = {
