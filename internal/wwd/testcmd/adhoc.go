@@ -24,6 +24,8 @@ func adHoc(ctx context.Context, o Options) int {
 	switch info, err := o.API.Info(ctx); {
 	case err == nil:
 		sub.Host = info.Alias
+	case ctx.Err() != nil:
+		return interrupted(o, false)
 	case errors.Is(err, client.ErrUnavailable):
 		o.Recorder = nil
 	default:
