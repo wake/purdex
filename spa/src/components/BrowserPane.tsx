@@ -9,6 +9,7 @@ import { isFindShortcut } from '../lib/find-shortcut'
 import { useBrowserViewState } from '../hooks/useBrowserViewState'
 import { useBrowserViewResize } from '../hooks/useBrowserViewResize'
 import { useI18nStore } from '../stores/useI18nStore'
+import { canOpenBrowserPane } from '../lib/browser-pane-open'
 import { isHostId } from '../lib/loopback-url'
 import { backToNewTab } from '../lib/open-browser-tab'
 import { useBrowserLastUrlStore, lastUrlFor } from '../stores/useBrowserLastUrlStore'
@@ -31,13 +32,9 @@ export function BrowserPane({ paneId, url, hostId, isFocusTarget = false }: Brow
   const initialUrlRef = useRef(url)
   // Where the view opens: the page this device last saw, while the content url is still the one it came from.
   const [opened] = useState(() => ({ from: url, at: lastUrlFor(paneId, url, hostId) }))
-  // Without the method no view can ever show here: the pane says so instead of staying empty. A host pane has no
-  // fallback to openBrowserView, which would connect to this Mac's localhost.
-  // Main refuses a malformed host id, and a view left under this id would then answer for the pane.
+  // When no view can ever show here the pane says so instead of staying empty.
   const badHost = hostId !== undefined && !isHostId(hostId)
-  const canOpen = !badHost && typeof (hostId === undefined
-    ? window.electronAPI?.openBrowserView
-    : window.electronAPI?.openHostBrowserView) === 'function'
+  const canOpen = canOpenBrowserPane(hostId)
 
   // Open/close lifecycle — mount/unmount only
   useEffect(() => {
