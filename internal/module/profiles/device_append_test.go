@@ -171,7 +171,7 @@ func TestDeviceAppend_WhereGate(t *testing.T) {
 // A tombstoned section is not recreated by a device.
 func TestDeviceAppend_ATombstoneIsNotRecreated(t *testing.T) {
 	e := newAppendEnv(t)
-	res, err := e.m.store.DeleteSection(e.mine, "tabs.w1", "c_aaaaaaaaaaaa", e.rev)
+	res, err := e.m.store.DeleteSection(e.mine, "tabs.w1", "c_aaaaaaaaaaaa", e.rev, nil)
 	require.NoError(t, err)
 	e.rev = res.Rev
 	rr := e.put(t, "tabs.w1", devClient, goodAppend, "", func(r *sectionReq) { r.BaseRev = 0 })

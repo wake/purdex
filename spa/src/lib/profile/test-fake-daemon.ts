@@ -2,7 +2,7 @@
 // integration tests only. An in-memory daemon that keeps P1's compare-and-set
 // semantics: revs only go up, a wrong baseRev is a 409 carrying the live
 // section, a delete leaves a tombstone that takes baseRev 0 only, an
-// already-gone delete is a 200.
+// already-gone delete is a 200. A delete's shape is checked like the daemon's.
 import type { DeleteOutcome, DeleteSectionParams, ProfileIndexEntry, PutOutcome, PutSectionBody, Result, Section, SectionMeta } from './api'
 
 export interface FakeRow {
@@ -72,6 +72,11 @@ export class FakeDaemon {
     if (cur === undefined || cur.hash === null) {
       log('already-gone')
       return { kind: 'applied', rev: cur?.rev ?? 0 }
+    }
+    // the shape is judged before the rev
+    if (cur.fingerprint !== params.fingerprint && params.ordinal <= cur.ordinal) {
+      log('schema')
+      return { kind: 'schema', fingerprint: cur.fingerprint, ordinal: cur.ordinal }
     }
     if (params.baseRev !== cur.rev) {
       log('conflict')
