@@ -4,12 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -50,7 +50,7 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
-// tunnelAsk sends one upgrade request with the given extra header lines and returns the status, body and connection.
+// tunnelAsk sends one upgrade request with the given extra header lines and returns the status, the answer (headers and body) and connection.
 func tunnelAsk(t *testing.T, srv *httptest.Server, target string, headers ...string) (int, string, net.Conn, *bufio.Reader) {
 	t.Helper()
 	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
@@ -66,10 +66,10 @@ func tunnelAsk(t *testing.T, srv *httptest.Server, target string, headers ...str
 	br := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(br, nil)
 	require.NoError(t, err)
-	body := ""
+	body := fmt.Sprintln(resp.Header)
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		b, _ := io.ReadAll(resp.Body)
-		body = string(b)
+		body += string(b)
 	}
 	return resp.StatusCode, body, conn, br
 }
@@ -86,8 +86,9 @@ func TestLoopback_RealOuterHandler(t *testing.T) {
 	c.CfgMu.Unlock()
 
 	logs := &syncBuffer{}
+	before := log.Writer()
 	log.SetOutput(logs)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	t.Cleanup(func() { log.SetOutput(before) })
 
 	mint := callWith(t, c, http.MethodPost, "/api/devices", admin, map[string]any{
 		"pairing_id": "00000000-0000-4000-8000-00000000000a", "profile_id": "p_0123456789ab", "label": "iPhone", "client": map[string]any{"kind": "app", "label": "Purdex.app"},
@@ -141,9 +142,11 @@ func TestLoopback_RealOuterHandler(t *testing.T) {
 		answers = append(answers, body)
 	}
 
-	// A ticket is for WebSocket handshakes only: one dressed up to be both is never given the tunnel.
+	// The ticket is still good (the ask above did not use it up) and the outer layer takes it for a WebSocket handshake; the
+	// tunnel refuses a request dressed up to be both.
 	status, body, _, _ := tunnelAsk(t, srv, path+"?ticket="+ticket.Ticket, "Upgrade: websocket", "Sec-WebSocket-Version: 13")
-	assert.NotEqual(t, http.StatusSwitchingProtocols, status)
+	assert.Equal(t, http.StatusUpgradeRequired, status)
+	assert.Contains(t, body, "upgrade_required")
 	answers = append(answers, body)
 
 	other := httptest.NewServer(newOuterHandler(c, mux, mux, []string{"10.9.9.9"}))
@@ -152,8 +155,9 @@ func TestLoopback_RealOuterHandler(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, status, "address not allowed")
 	answers = append(answers, body)
 
-	status, _, conn, br := tunnelAsk(t, srv, path, "Authorization: Bearer "+admin)
+	status, body, conn, br := tunnelAsk(t, srv, path, "Authorization: Bearer "+admin)
 	require.Equal(t, http.StatusSwitchingProtocols, status)
+	answers = append(answers, body)
 	_, err = io.WriteString(conn, "ping")
 	require.NoError(t, err)
 	buf := make([]byte, 4)
