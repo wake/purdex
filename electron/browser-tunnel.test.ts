@@ -193,9 +193,13 @@ describe('dialTunnel', () => {
   })
 
   it.each(['http', 'https'])('keeps the token out of Node\'s own debug output (%s)', async (scheme) => {
-    const d = await daemon((s) => s.destroy())
+    // Hangs up on the first bytes: a TLS hello never completes the header block daemon() waits for.
+    const server = createServer((s) => s.on('error', () => {}).once('data', () => s.destroy()))
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    cleanups.push(() => server.close())
+    const { port } = server.address() as AddressInfo
     const script = `import(${JSON.stringify(join(__dirname, 'browser-tunnel.ts'))})
-      .then((m) => m.dialTunnel({ origin: '${scheme}://${d.address}', token: '${TOKEN}' }, 80, 2000))
+      .then((m) => m.dialTunnel({ origin: '${scheme}://127.0.0.1:${port}', token: '${TOKEN}' }, 80))
       .then((r) => console.log(JSON.stringify(r)))`
     const env = { ...process.env, NODE_DEBUG: 'net,http,https,tls' }
     const out = await new Promise<{ stdout: string; stderr: string }>((done, fail) =>
@@ -203,5 +207,5 @@ describe('dialTunnel', () => {
     expect(out.stdout).toContain('host-offline')
     expect(out.stderr).toMatch(/NET \d+/) // the debug output was on
     expect(out.stderr).not.toContain(TOKEN)
-  })
+  }, 30_000) // starts a Node process, slow on a busy machine
 })
