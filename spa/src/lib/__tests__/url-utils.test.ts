@@ -68,6 +68,8 @@ describe('normalizeUrl', () => {
     ['10.example.com', 'https://10.example.com/'],
     ['localhost.example.com', 'https://localhost.example.com/'],
     ['example.com:80', 'https://example.com:80/'],
+    ['example.com:', 'https://example.com/'],
+    ['user:password@example.com', null], // the same shape as mailto:a@b.example
     ['https://localhost:3000', 'https://localhost:3000/'],
     ['HTTP://example.com', 'http://example.com/'],
     ['mailto:a@b.example', null],

@@ -17,8 +17,8 @@ export function normalizeUrl(input: string): string | null {
 
   try {
     if (/^https?:/i.test(trimmed)) return new URL(trimmed).href
-    // Another scheme. `host:port` has the same shape, told apart by the digit after the colon.
-    if (/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(trimmed)) return null
+    // Another scheme. `host:port` has the same shape, told apart by the digit, or nothing, after the colon.
+    if (/^[a-z][a-z0-9+.-]*:(?!\d|$)/i.test(trimmed)) return null
 
     let parsed = new URL(`http://${trimmed}`)
     // Parsed again from the input: the http parse has already dropped an explicit `:80`.
