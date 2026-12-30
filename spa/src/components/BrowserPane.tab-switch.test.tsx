@@ -1,17 +1,16 @@
 // Tab-hosted checklist (CLAUDE.md): a browser pane unmounts on tab switch, so its error page has to come back from the state main re-sends.
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { act, render, screen, cleanup } from '@testing-library/react'
+import { act, render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { TabContent } from './TabContent'
-import { BrowserPane } from './BrowserPane'
-import { registerModule, clearModuleRegistry, type PaneRendererProps } from '../lib/module-registry'
+import { registerModule } from '../lib/module-registry'
+import { resetAndRegisterBuiltinModules } from '../lib/__tests__/test-bootstrap-harness'
+import { clearAllFinds, findKey, requestFind } from '../lib/conversations/find-memory'
 import { useUISettingsStore } from '../stores/useUISettingsStore'
-import { createTab } from '../types/tab'
-
-const Browser = ({ pane }: PaneRendererProps) =>
-  pane.content.kind === 'browser' ? <BrowserPane paneId={pane.id} url={pane.content.url} /> : null
+import { createTab, type Tab } from '../types/tab'
 
 afterEach(() => {
   cleanup()
+  clearAllFinds()
   delete (window as unknown as Record<string, unknown>).electronAPI
 })
 
@@ -24,8 +23,7 @@ describe('the browser error page across tab switches', () => {
       onBrowserViewStateUpdate: (cb: (id: string, state: unknown) => void) => { listeners.add(cb); return () => listeners.delete(cb) },
     }
     ;(window as unknown as Record<string, unknown>).electronAPI = api
-    clearModuleRegistry()
-    registerModule({ id: 'browser', name: 'Browser', panes: [{ kind: 'browser', component: Browser }] })
+    resetAndRegisterBuiltinModules() // the real browser wrapper; only the other tab's pane is a stub
     registerModule({ id: 'dashboard', name: 'Dashboard', panes: [{ kind: 'dashboard', component: () => null }] })
     useUISettingsStore.setState({ keepAliveCount: 0 })
 
@@ -50,5 +48,73 @@ describe('the browser error page across tab switches', () => {
     expect(api.requestBrowserViewState).toHaveBeenCalledTimes(2)
     send()
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+})
+
+describe('the find bar across tab switches', () => {
+  it('keeps its text and open state, shows the count main re-sends, and searches nothing again', () => {
+    const states = new Set<(id: string, state: unknown) => void>()
+    const requests = new Set<(id: string) => void>()
+    const api = {
+      openBrowserView: vi.fn(),
+      browserViewFind: vi.fn(),
+      browserViewFindClose: vi.fn(),
+      onBrowserViewFindRequested: (cb: (id: string) => void) => { requests.add(cb); return () => requests.delete(cb) },
+      onBrowserViewStateUpdate: (cb: (id: string, state: unknown) => void) => { states.add(cb); return () => states.delete(cb) },
+    }
+    ;(window as unknown as Record<string, unknown>).electronAPI = api
+    resetAndRegisterBuiltinModules() // the real browser wrapper; only the other tab's pane is a stub
+    registerModule({ id: 'dashboard', name: 'Dashboard', panes: [{ kind: 'dashboard', component: () => null }] })
+    useUISettingsStore.setState({ keepAliveCount: 0 })
+
+    const web = createTab({ kind: 'browser', url: 'http://localhost:1/' })
+    const dash = createTab({ kind: 'dashboard' })
+    const paneId = web.layout.type === 'leaf' ? web.layout.pane.id : ''
+    const all = [web, dash]
+    const send = () => act(() => states.forEach((cb) => cb(paneId, {
+      url: 'http://localhost:1/', title: '', canGoBack: false, canGoForward: false, isLoading: false,
+      find: { active: 2, matches: 5 },
+    })))
+
+    const { rerender } = render(<TabContent activeTab={web} allTabs={all} />)
+    act(() => requests.forEach((cb) => cb(paneId)))
+    fireEvent.change(screen.getByTestId('find-input'), { target: { value: 'abc' } })
+
+    rerender(<TabContent activeTab={dash} allTabs={all} />)
+    expect(screen.queryByTestId('find-bar')).toBeNull()
+    expect(requests.size).toBe(0)
+
+    rerender(<TabContent activeTab={web} allTabs={all} />)
+    send()
+    expect(screen.getByTestId('find-input')).toHaveValue('abc')
+    expect(screen.getByTestId('find-count')).toHaveTextContent('2 / 5')
+    expect(api.browserViewFind).toHaveBeenCalledTimes(1)
+  })
+
+  it('side by side, the pane used last has the focus back, whichever mounts last', () => {
+    ;(window as unknown as Record<string, unknown>).electronAPI = {
+      openBrowserView: vi.fn(), browserViewFind: vi.fn(), browserViewFindClose: vi.fn(), onBrowserViewFindRequested: () => () => {},
+    }
+    resetAndRegisterBuiltinModules() // the real browser wrapper; only the other tab's pane is a stub
+    registerModule({ id: 'dashboard', name: 'Dashboard', panes: [{ kind: 'dashboard', component: () => null }] })
+    useUISettingsStore.setState({ keepAliveCount: 0 })
+    const leaf = (id: string) => ({ type: 'leaf' as const, pane: { id, content: { kind: 'browser' as const, url: 'http://localhost:1/' } } })
+    const web: Tab = {
+      ...createTab({ kind: 'browser', url: 'http://localhost:1/' }),
+      layout: { type: 'split', id: 's', direction: 'h', children: [leaf('left'), leaf('right')], sizes: [50, 50] },
+    }
+    const dash = createTab({ kind: 'dashboard' })
+    const all = [web, dash]
+    const bar = (id: string) => document.querySelector(`[data-browser-pane="${id}"] [data-testid=find-input]`)
+
+    const { rerender } = render(<TabContent activeTab={web} allTabs={all} />)
+    act(() => { requestFind(findKey('left', 'browser')); requestFind(findKey('right', 'browser')) })
+    for (const id of ['left', 'right']) {
+      act(() => (bar(id) as HTMLElement).focus())
+      rerender(<TabContent activeTab={dash} allTabs={all} />)
+      expect(bar(id)).toBeNull()
+      rerender(<TabContent activeTab={web} allTabs={all} />)
+      expect(document.activeElement).toBe(bar(id))
+    }
   })
 })

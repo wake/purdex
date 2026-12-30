@@ -5,6 +5,7 @@ import { collectLeaves } from './pane-tree'
 import { useTabStore } from '../stores/useTabStore'
 import { useEditorStore } from '../stores/useEditorStore'
 import { bufferKey } from './editor-buffer-key'
+import { clearAllFinds, findKey, readFind, requestFind } from './conversations/find-memory'
 import { createTab } from '../types/tab'
 import type { PaneContent } from '../types/tab'
 
@@ -16,6 +17,7 @@ beforeEach(() => {
   useTabStore.setState({ tabs: {}, tabOrder: [], activeTabId: null, visitHistory: [], worldId: 'master' })
   useEditorStore.setState({ buffers: {} })
   destroy.mockClear()
+  clearAllFinds()
   ;(window as unknown as Record<string, unknown>).electronAPI = { destroyBrowserView: destroy }
 })
 
@@ -66,6 +68,20 @@ describe('a browser pane that leaves the tab world has its view destroyed', () =
     const { id, panes } = splitTab(web(), web())
     useTabStore.getState().setPaneContent(id, panes[0], { kind: 'new-tab' })
     expect(destroyed()).toEqual([panes[0]])
+  })
+
+  it.each([
+    ['closing the pane', (id: string, paneId: string) => closePane(id, paneId)],
+    ['new content', (id: string, paneId: string) => useTabStore.getState().setPaneContent(id, paneId, { kind: 'new-tab' })],
+  ])('%s forgets its find in page, and no other search of the pane', (_name, leave) => {
+    const { id, panes } = splitTab(web(), web())
+    const page = findKey(panes[1], 'browser')
+    const other = findKey(panes[1], 'session-1')
+    requestFind(page)
+    requestFind(other)
+    leave(id, panes[1])
+    expect(readFind(page).open).toBe(false)
+    expect(readFind(other).open).toBe(true)
   })
 
   it('a declined unsaved-changes question destroys nothing', () => {

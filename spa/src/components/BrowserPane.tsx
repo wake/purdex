@@ -1,7 +1,10 @@
-import { useEffect, useRef, useState, useCallback } from 'react'
+import { useEffect, useRef, useState, useCallback, type KeyboardEvent } from 'react'
 import { GlobeX } from '@phosphor-icons/react'
 import { BrowserToolbar } from './BrowserToolbar'
 import { BrowserLoadError } from './BrowserLoadError'
+import { BrowserFindBar } from './BrowserFindBar'
+import { findKey, requestFind } from '../lib/conversations/find-memory'
+import { isFindShortcut } from '../lib/find-shortcut'
 import { useBrowserViewState } from '../hooks/useBrowserViewState'
 import { useBrowserViewResize } from '../hooks/useBrowserViewResize'
 import { useI18nStore } from '../stores/useI18nStore'
@@ -13,12 +16,13 @@ import '../lib/browser-cleanup' // a view exists only once a BrowserPane has mou
 interface BrowserPaneProps {
   paneId: string
   url: string
+  isFocusTarget?: boolean
 }
 
 // Every electronAPI method is called as `?.method?.(…)`: the App loads the SPA from the dev server, so its
 // preload can be older than this code and lack any one of them (#1816) — a missing method is a no-op, never a
 // TypeError.
-export function BrowserPane({ paneId, url }: BrowserPaneProps) {
+export function BrowserPane({ paneId, url, isFocusTarget = false }: BrowserPaneProps) {
   const t = useI18nStore((s) => s.t)
   const contentRef = useRef<HTMLDivElement>(null)
   const initialUrlRef = useRef(url)
@@ -54,6 +58,22 @@ export function BrowserPane({ paneId, url }: BrowserPaneProps) {
 
   // Bounds sync via ResizeObserver — observe content area (below toolbar)
   useBrowserViewResize(paneId, contentRef)
+
+  // COMPAT(browser-find) revisit:2027-03-31 使用中的 App 都有這三個頁內搜尋的方法之後，拿掉這個判斷
+  const canFind = !!(window.electronAPI?.browserViewFind && window.electronAPI.browserViewFindClose
+    && window.electronAPI.onBrowserViewFindRequested)
+  // Cmd-F inside the page reaches main, which asks here; Cmd-F on the pane's own DOM is caught on the root.
+  useEffect(() => {
+    if (!canFind) return
+    return window.electronAPI?.onBrowserViewFindRequested?.((id) => {
+      if (id === paneId) requestFind(findKey(paneId, 'browser'))
+    })
+  }, [paneId, canFind])
+  const handleFindKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!canFind || !isFindShortcut(e.nativeEvent)) return
+    e.preventDefault()
+    requestFind(findKey(paneId, 'browser'))
+  }
 
   // Toolbar callbacks
   const handleGoBack = useCallback(() => window.electronAPI?.browserViewGoBack?.(paneId), [paneId])
@@ -102,7 +122,7 @@ export function BrowserPane({ paneId, url }: BrowserPaneProps) {
   }
 
   return (
-    <div className="flex flex-col h-full" data-browser-pane={paneId}>
+    <div className="flex flex-col h-full" data-browser-pane={paneId} onKeyDown={handleFindKey}>
       <BrowserToolbar
         url={currentUrl}
         canGoBack={state.canGoBack}
@@ -116,6 +136,7 @@ export function BrowserPane({ paneId, url }: BrowserPaneProps) {
         // COMPAT(browser-view-menu) revisit:2027-03-31 使用中的 App 都有 browserViewMenu 之後，改成一律傳 handleMenu
         onMenu={window.electronAPI?.browserViewMenu ? handleMenu : undefined}
       />
+      {canFind && <BrowserFindBar paneId={paneId} result={state.find} isFocusTarget={isFocusTarget} />}
       {/* Content area: WebContentsView overlays this div */}
       <div ref={contentRef} className="flex-1">
         {/* Main hides the view after a failed load, so this shows through */}
