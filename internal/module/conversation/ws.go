@@ -375,6 +375,10 @@ func (c *wsConn) follow() {
 			return
 		}
 		if !have && time.Now().Before(retryAt) {
+			// others may have read into the shared entry; no identity: a failed read emptied it, and nothing is not to be sent
+			if c.entry.Identity() != "" && !c.push() {
+				return
+			}
 			continue
 		}
 		// A stream whose transcript did not grow, whose light, abort and background list cannot have changed (the agent module
