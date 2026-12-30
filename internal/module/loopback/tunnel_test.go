@@ -450,6 +450,19 @@ func (h hijackWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return conn, rw, err
 }
 
+// A writer that cannot be hijacked: answered, and the dialled connection and the place are given back.
+func TestTunnel_HijackFails(t *testing.T) {
+	port, accepted := upstream(t, "127.0.0.1:0")
+	m := New()
+	c := open(t, served(t, m, func(w http.ResponseWriter) http.ResponseWriter {
+		return struct{ http.ResponseWriter }{w}
+	}), port, "")
+	assert.Equal(t, http.StatusInternalServerError, c.status)
+	assert.Contains(t, c.body, "hijack_failed")
+	eof(t, <-accepted)
+	drained(t, m)
+}
+
 func TestTunnel_StopDuringHijack(t *testing.T) {
 	port, accepted := upstream(t, "127.0.0.1:0")
 	m := New()
