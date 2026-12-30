@@ -33,7 +33,7 @@ echo "$(pwd) $*" >> "$FAKE_LOG"
 task=$2
 var=FAKE_RC_$(echo "$task" | tr '-' '_')
 rc=$(eval "echo \${$var:-0}")
-[ "${FAKE_NOREPORT:-}" = "$task" ] && exit 3
+[ "${FAKE_NOREPORT:-}" = "$task" ] && { echo "pdx test: no host that holds the labels can take $task right now, queued anyway: air26 (off)" >&2; echo "pdx test: wwd did not answer; do not resend" >&2; exit 3; }
 cache=false; [ "${FAKE_CACHE:-}" = "$task" ] && cache=true
 state=succeeded; [ "$rc" != 0 ] && state=failed
 [ -n "${FAKE_MOVE_TO:-}" ] && [ "$task" = go-all ] && git checkout -q --detach "$FAKE_MOVE_TO"
@@ -95,6 +95,7 @@ unset FAKE_NOREPORT
 [ "$rc" = 1 ] || fail "no report: exit $rc"
 echo "$out" | grep "e2e" | grep -q "FAIL" || fail "a task with no report must be marked FAIL: $out"
 has "$out" "no report" "the reason"
+has "$out" "do not resend" "what pdx said at the end, not the note before it"
 
 # 4. --skip: not sent, written as skipped (never as a pass); everything else passing is incomplete (3), a failure is still 1
 run --skip wwd-linux --skip wwd-linux-vet "$c1"

@@ -20,15 +20,16 @@ import (
 	"github.com/wake/purdex/internal/wwd/wire"
 )
 
-// DefaultTimeout bounds one call: wwd answers from memory, so a wwd slower than this is not answering.
+// DefaultTimeout bounds one call that has no longer limit of its own. It is short, and a busy wwd can miss it: not every route
+// answers from memory (a submission runs several git commands and then writes SQLite, whose busy timeout alone is 5 s).
 const DefaultTimeout = 2 * time.Second
 
 // maxBody caps an answer read (a pool of a few hosts and a day of 1 m rollups is far below it).
 const maxBody = 8 << 20
 
 var (
-	// ErrUnavailable: wwd could not be reached (no socket, connection refused, no answer in time). The caller reports "wwd is
-	// not running" and nothing else is affected.
+	// ErrUnavailable: the call got no whole answer (no socket, connection refused, no answer in time, a cut answer). The cause
+	// stays in the chain: syscall.ENOENT and ECONNREFUSED mean wwd is not running; anything else does not say so.
 	ErrUnavailable = errors.New("wwd unavailable")
 	// ErrBadResponse: wwd answered, but not with something the contract allows (undecodable, unknown field, bad proto).
 	ErrBadResponse = errors.New("wwd answered outside the contract")
@@ -108,12 +109,12 @@ func getLimit[T any](ctx context.Context, c *Client, path string, q url.Values, 
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return zero, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return zero, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return zero, fmt.Errorf("%w: reading the answer: %v", ErrUnavailable, err)
+		return zero, fmt.Errorf("%w: reading the answer: %w", ErrUnavailable, err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		msg := string(body)

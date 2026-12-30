@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -295,5 +297,30 @@ func TestFactsHistory_AForwardedCallOutlastsTheShortTimeout(t *testing.T) {
 	}
 	if _, err := c.FactsHistory(context.Background(), wire.FactsHistoryQuery{Step: wire.Step1m, Host: "mserv"}); err != nil {
 		t.Fatalf("forwarded: %v", err)
+	}
+}
+
+// The cause of an ErrUnavailable stays in the chain: `pdx test` tells "not running" from "slow" by it.
+func TestUnavailable_KeepsTheCause(t *testing.T) {
+	mux := http.NewServeMux()
+	cut := func(w http.ResponseWriter, r *http.Request) { // promises more than it sends
+		w.Header().Set("Content-Length", "100")
+		w.Write([]byte("{"))
+	}
+	mux.HandleFunc("GET /v1/info", cut)
+	mux.HandleFunc("POST /v1/jobs", cut)
+	sock := fakeWWD(t, mux)
+	short, gone := New(sock), New(sock+".none") // next to a short path: one too long for a socket is not ENOENT
+	for name, tc := range map[string]struct {
+		c    *Client
+		want error
+	}{"no socket": {gone, syscall.ENOENT}, "cut answer": {short, io.ErrUnexpectedEOF}} {
+		_, getErr := tc.c.Info(context.Background())
+		_, sendErr := tc.c.Submit(context.Background(), struct{}{})
+		for call, err := range map[string]error{"get": getErr, "send": sendErr} {
+			if !errors.Is(err, ErrUnavailable) || !errors.Is(err, tc.want) {
+				t.Errorf("%s, %s: err = %v, want ErrUnavailable and %v", name, call, err, tc.want)
+			}
+		}
 	}
 }

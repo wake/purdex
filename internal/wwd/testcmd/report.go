@@ -69,7 +69,7 @@ func reservedExit(n int) bool {
 	switch {
 	case n >= ExitTimeout: // 124 timeout, 130 cancelled, and the killed-by-signal range 128+
 		return true
-	case n >= ExitNoWWD && n <= ExitExpired: // 3 wwd unreachable, 4 usage, 5 no host, 6 expired
+	case n >= ExitNoWWD && n <= ExitExpired: // 3 wwd unreachable or too slow, 4 usage, 5 no host, 6 expired
 		return true
 	}
 	return false

@@ -70,12 +70,12 @@ func (c *Client) sendRaw(ctx context.Context, method, path string, q url.Values,
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, fmt.Errorf("%w: reading the answer: %v", ErrUnavailable, err)
+		return nil, fmt.Errorf("%w: reading the answer: %w", ErrUnavailable, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 { // 200 and 201 carry a body; 204 is a successful delete or cancel
 		msg := string(raw)
