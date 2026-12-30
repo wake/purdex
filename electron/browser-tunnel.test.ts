@@ -121,6 +121,8 @@ describe('dialTunnel', () => {
     ['500', respond(500, code('hijack_failed')), 'other'],
     ['200', respond(200), 'other'],
     ['101 to another protocol', (s) => s.write(SWITCH.replace('pdx-loopback', 'websocket')), 'other'],
+    ['an answer that is not HTTP', (s) => s.write('SSH-2.0-x\r\n'), 'other'],
+    ['a malformed body', (s) => s.write('HTTP/1.1 502 X\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n'), 'other'],
     ['a close before any header', (s) => s.end(), 'host-offline'],
   ])('%s', async (_name, reply, reason) => {
     const d = await daemon(reply)

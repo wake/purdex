@@ -59,7 +59,8 @@ export function dialTunnel(access: { origin: string; token: string | null }, por
     }
     const fail = (reason: HostErrorReason | 'other') => finish({ ok: false, reason })
     const timer = setTimeout(() => fail('host-offline'), timeoutMs)
-    req.on('error', () => fail('host-offline'))
+    // HPE_*: something answered, but not in valid HTTP.
+    req.on('error', (err: NodeJS.ErrnoException) => fail(err.code?.startsWith('HPE_') ? 'other' : 'host-offline'))
 
     req.on('upgrade', (res, socket, head) => {
       socket.on('error', () => {}) // nobody else listens until the caller takes it
