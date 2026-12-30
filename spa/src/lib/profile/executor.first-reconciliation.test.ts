@@ -270,6 +270,30 @@ describe('a `workspaces` apply in flight', () => {
     await flush()
     expect(log).toEqual(['payload', 'apply', 'microtask'])
   })
+
+  // #18 §4.5
+  it('the guard is down by the time `pull-applied` is announced', async () => {
+    workspacesMoved()
+    applySectionToStores.mockImplementation(async () => {
+      setWorkspaces('w1')
+      return { ok: true, hash: 'W2' }
+    })
+    let announced = false
+    const { ex } = make('push', {
+      onStatus: (s) => {
+        if (announced || s.detail.workspaces?.rev !== 2) return
+        announced = true
+        setWorkspaces('w1', 'w2') // created here
+        emptyTabs(ex, 'tabs.w2')
+        emptyTabs(ex, 'tabs.w1') // pulled in
+      },
+    })
+    ex.onReconnected()
+    await flush()
+    expect(announced).toBe(true)
+    expect(puts()).toEqual(['tabs.w2'])
+    expect(ex.status().sections['tabs.w1']).toBe('synced')
+  })
 })
 
 describe('held placeholders', () => {
@@ -379,6 +403,61 @@ describe('held placeholders', () => {
     expect(api.getSection.mock.calls.map((c) => c[2])).toEqual(['tabs.wa', 'tabs.wb'])
     expect(puts()).toEqual([])
   })
+
+  // #17 §4.6
+  it('a held report whose index goes stale during the settle waits for the next index', async () => {
+    const lists = [deferred<Result<ProfileIndexEntry[]>>(), deferred<Result<ProfileIndexEntry[]>>()]
+    api.listProfiles.mockReturnValueOnce(lists[0].promise).mockReturnValueOnce(lists[1].promise).mockReturnValue(never())
+    let reconnected = false
+    const { ex, env } = make(null, {
+      onStatus: (s) => {
+        if (reconnected || s.sections['tabs.w1'] === undefined) return
+        reconnected = true
+        ex.onReconnected()
+      },
+    })
+    const delivered = () => store.saveSection.mock.calls.filter((c) => c[1] === 'tabs.w2').map((c) => c[2].currentHash)
+    env.reachable = false
+    ex.onSection({ key: 'tabs.w2', hash: 'X', payload: {} }) // gives `tabs.w2` a state
+    emptyTabs(ex, 'tabs.w1', 'E1')
+    emptyTabs(ex, 'tabs.w2', 'E2')
+    env.reachable = true
+    ex.syncNow()
+    await flush()
+    lists[0].resolve(index([]))
+    await flush()
+    expect(reconnected).toBe(true)
+    expect(api.listProfiles).toHaveBeenCalledTimes(2)
+    expect(delivered()).toEqual(['X'])
+    lists[1].resolve(index([]))
+    await flush()
+    expect(api.putSection.mock.calls.filter((c) => c[2] === 'tabs.w2').map((c) => c[3].hash)).toEqual(['E2'])
+  })
+
+  // #19 §4.7
+  it('a held report survives a newer one whose judgement throws', async () => {
+    const list = deferred<Result<ProfileIndexEntry[]>>()
+    api.listProfiles.mockReturnValueOnce(list.promise).mockReturnValue(never())
+    let boom: 'armed' | 'thrown' | null = null
+    const { ex } = make(null, {
+      initialDirection: () => {
+        if (boom !== 'armed') return 'push'
+        boom = 'thrown'
+        throw new Error('boom')
+      },
+      onStatus: (s) => {
+        if (boom !== null || s.sections['tabs.w1'] === undefined) return
+        boom = 'armed'
+        emptyTabs(ex, 'tabs.w1', 'E2')
+      },
+    })
+    emptyTabs(ex, 'tabs.w1', 'E1')
+    await flush()
+    list.resolve(index([meta('tabs.w1', 1, 'T1')]))
+    await flush()
+    expect(boom).toBe('thrown')
+    expect(api.putSection.mock.calls.map((c) => [c[2], c[3].hash])).toEqual([['tabs.w1', 'E1']])
+  })
 })
 
 describe('the end of the period', () => {
@@ -459,6 +538,24 @@ describe('the end of the period', () => {
     await flush()
     expect(settled).toHaveBeenCalledTimes(1)
     expect(problems).not.toContain('stale-direction')
+  })
+
+  // #20 §4.3
+  it('a direction that reappears after the period is handed back even under a schema lock', async () => {
+    allAgreed()
+    const { ex, dir, settled, problems } = make('pull')
+    ex.onReconnected()
+    await flush()
+    expect(settled).toHaveBeenCalledTimes(1)
+    api.listProfiles.mockResolvedValue(index([{ ...meta('hosts', 2, 'H2'), fingerprint: 'fp-future', ordinal: 9 }]))
+    ex.onReconnected()
+    await flush()
+    expect(ex.status().schemaLock).not.toBeNull()
+    dir.value = 'push'
+    ex.syncNow()
+    await flush()
+    expect(settled).toHaveBeenCalledTimes(2)
+    expect(problems.filter((p) => p === 'stale-direction')).toHaveLength(1)
   })
 
   // #11 §4.4
