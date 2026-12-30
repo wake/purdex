@@ -33,7 +33,7 @@ func toolAllowed(path string) []string {
 // TestImportBoundary keeps the conversation model reusable from other
 // modules (U1-5, U4): the non-test files of convmodel import only the
 // standard library, and those of convmodel/ccnorm (any depth) only the
-// standard library and convmodel. A path is standard library when its first
+// standard library and convmodel; convmodel/cxnorm likewise. A path is standard library when its first
 // element has no dot.
 //
 // It parses imports only, so a file added later is checked automatically.
@@ -60,6 +60,15 @@ func TestImportBoundary(t *testing.T) {
 		for _, b := range bad {
 			t.Error(b)
 		}
+	}
+
+	n, bad, err = checkImports("cxnorm", true, []string{selfImport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked += n
+	for _, b := range bad {
+		t.Error(b)
 	}
 
 	if checked == 0 {
