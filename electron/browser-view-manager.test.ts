@@ -203,6 +203,58 @@ describe('BrowserViewManager', () => {
     })
   })
 
+  describe('destroy', () => {
+    const discard = (m: Awaited<ReturnType<typeof newManager>>) => {
+      m.background('p1')
+      vi.advanceTimersByTime(5 * 60 * 1000)
+    }
+
+    it('destroys a view of the sending window', async () => {
+      const m = await newManager()
+      const w = win()
+      m.open(w, PAGE, 'p1')
+      m.destroy('p1', w)
+      expect(views()[0].webContents.close).toHaveBeenCalled()
+      expect(m.getMetrics()).toEqual([])
+    })
+
+    // A workspace moved to another window keeps its pane ids, and the old window removes it last.
+    it('leaves a view and a snapshot of another window alone', async () => {
+      const m = await newManager()
+      const w = win()
+      m.open(w, PAGE, 'p1')
+      m.destroy('p1', win())
+      expect(views()[0].webContents.close).not.toHaveBeenCalled()
+      expect(m.getMetrics()).toHaveLength(1)
+      discard(m)
+      m.destroy('p1', win())
+      expect(m.getMetrics()).toMatchObject([{ paneId: 'p1', state: 'discarded' }])
+    })
+
+    it('drops the snapshot of a discarded pane, so the id starts over', async () => {
+      const m = await newManager()
+      const w = win()
+      m.open(w, PAGE, 'p1')
+      views()[0].webContents.getURL.mockReturnValue('https://a.example/later')
+      discard(m)
+      m.destroy('p1', w)
+      expect(m.getMetrics()).toEqual([])
+      m.open(w, 'https://b.example/', 'p1')
+      expect(views()[1].webContents.loadURL.mock.calls).toEqual([['https://b.example/']])
+    })
+
+    it('drops a snapshot whose window is gone, whoever asks', async () => {
+      const m = await newManager()
+      let gone = false
+      const w = { ...(win() as object), isDestroyed: () => gone } as never
+      m.open(w, PAGE, 'p1')
+      discard(m)
+      gone = true
+      m.destroy('p1', win())
+      expect(m.getMetrics()).toEqual([])
+    })
+  })
+
   describe('load errors', () => {
     const URL_ = 'http://localhost:1/'
     const ERR = { code: -102, url: URL_ }
@@ -215,7 +267,7 @@ describe('BrowserViewManager', () => {
       const { emit } = view.webContents
       const fail = (code: number, isMainFrame = true) => emit('did-fail-load', {}, code, 'ERR', URL_, isMainFrame)
       const sent = () => w.webContents.send.mock.calls.map((c) => (c[2] as { error: unknown }).error)
-      return { m, view, emit, fail, sent }
+      return { m, w, view, emit, fail, sent }
     }
 
     it('sends error: null while nothing has failed', async () => {
@@ -286,8 +338,8 @@ describe('BrowserViewManager', () => {
     })
 
     it('destroy removes every listener it added', async () => {
-      const { m, emit, fail, sent } = await opened()
-      m.destroy('p1')
+      const { m, w, emit, fail, sent } = await opened()
+      m.destroy('p1', w as never)
       fail(-102)
       emit('did-navigate')
       expect(sent()).toEqual([])

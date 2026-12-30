@@ -48,7 +48,7 @@ export class MiniWindowManager {
 
     // Cleanup on window close
     win.on('closed', () => {
-      this.viewManager.destroy(paneId)
+      this.viewManager.destroy(paneId, win)
       this.entries.delete(paneId)
     })
   }

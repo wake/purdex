@@ -152,6 +152,13 @@ describe('arguments', () => {
   })
 })
 
+describe('destroy', () => {
+  it('names the sending window, so only its own view goes', () => {
+    invoke('browser-view:destroy', ['p1'])
+    expect(manager.destroy.mock.calls).toEqual([['p1', appWin]])
+  })
+})
+
 describe('link-click', () => {
   const guestPage = contents({})
   const host = contents()

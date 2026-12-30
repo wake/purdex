@@ -67,7 +67,10 @@ export function registerBrowserViewIpc(
   handlePane('browser-view:reload', (paneId) => manager.reload(paneId))
   handlePane('browser-view:stop', (paneId) => manager.stop(paneId))
   handlePane('browser-view:print', (paneId) => manager.print(paneId))
-  handlePane('browser-view:destroy', (paneId) => manager.destroy(paneId))
+  appIpc.handle('browser-view:destroy', (event, paneId) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (win && isPaneId(paneId)) manager.destroy(paneId, win)
+  })
 
   // --- Mini browser window ---
 

@@ -8,6 +8,7 @@ import { useI18nStore } from '../stores/useI18nStore'
 import { useTabStore } from '../stores/useTabStore'
 import { findPane } from '../lib/pane-tree'
 import { appLinkDeps } from '../lib/link-open'
+import '../lib/browser-cleanup' // a view exists only once a BrowserPane has mounted
 
 interface BrowserPaneProps {
   paneId: string

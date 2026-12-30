@@ -51,6 +51,7 @@ interface Snapshot {
   url: string
   paneId: string
   error: ViewEntry['error']
+  window: BrowserWindow
 }
 
 interface TabMetrics {
@@ -213,9 +214,13 @@ export class BrowserViewManager {
     entry?.view.webContents.print()
   }
 
-  destroy(paneId: string): void {
+  /** Only what belongs to `win`: a pane moved to another window keeps its id, and the old window lets go of it last. */
+  destroy(paneId: string, win: BrowserWindow): void {
+    const snapshot = this.snapshots.get(paneId)
+    // A closed window can no longer ask, so anyone may drop what it left behind.
+    if (snapshot && (snapshot.window === win || snapshot.window.isDestroyed())) this.snapshots.delete(paneId)
     const entry = this.views.get(paneId)
-    if (!entry) return
+    if (!entry || entry.window !== win) return
     this.clearTimer(paneId)
     entry.cleanupListeners?.()
     try {
@@ -346,6 +351,7 @@ export class BrowserViewManager {
       url: entry.view.webContents.getURL() || entry.url,
       paneId,
       error: entry.error,
+      window: entry.window,
     })
 
     // Destroy

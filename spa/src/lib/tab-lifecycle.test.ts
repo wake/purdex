@@ -46,16 +46,6 @@ describe('closeTab', () => {
     expect(useTabStore.getState().tabs[tab.id]).toBeUndefined()
   })
 
-  it('calls destroyBrowserViewIfNeeded for browser tabs', () => {
-    const tab = createTab({ kind: 'browser', url: 'https://example.com' })
-    useTabStore.getState().addTab(tab)
-
-    closeTab(tab.id)
-
-    const paneId = tab.layout.type === 'leaf' ? tab.layout.pane.id : ''
-    expect(window.electronAPI?.destroyBrowserView).toHaveBeenCalledWith(paneId)
-  })
-
   it('does not close a locked tab', () => {
     const tab = createTab({ kind: 'new-tab' })
     useTabStore.getState().addTab(tab)
