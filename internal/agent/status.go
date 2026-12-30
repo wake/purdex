@@ -85,4 +85,7 @@ type NormalizedEvent struct {
 	// persona's name, the task group and the tmux name. Absent for a worker, a session the daemon could not label yet, and
 	// an older daemon; a client then titles the notification as it did before.
 	NotifyLabel *notifylabel.Label `json:"notify_label,omitempty"`
+	// ArrivedAt is when the hook arrived, in unix ms: the same value as its TurnEndEvent.At. In process only, and 0
+	// on a frame that is not a hook's; BroadcastTs is the send order.
+	ArrivedAt int64 `json:"-"`
 }

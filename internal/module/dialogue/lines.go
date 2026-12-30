@@ -8,9 +8,8 @@ import (
 	"github.com/wake/purdex/internal/workbooklines"
 )
 
-// The push frame and the turn-end event of one Stop are stamped by different code paths (the hook's arrival, the frame's
-// broadcast after it was applied), so the summary of a Stop is the one whose turn_at is nearest to the push's stamp
-// within these bounds. The intake window is tighter: an event that was looked at and made no summary releases the hold
+// The push of a Stop carries the same time as its turn-end event (the hook's arrival), and the summary of a Stop is the
+// one whose turn_at is nearest to it within these bounds. The intake window is tighter: an event that was looked at and made no summary releases the hold
 // only if it is that close to the push's stamp, so an older event a moment before does not.
 const (
 	matchBeforeMS     = 2000

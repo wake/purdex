@@ -266,7 +266,10 @@ func (m *Module) holdForWorkbook(ev agent.NotifyEvent, content push.AgentInput, 
 		return false
 	}
 	sid := ev.SessionID
-	since := ev.Event.BroadcastTs / int64(time.Millisecond) // the frame's stamp is wall-clock nanoseconds; the entry's turn_at is ms
+	since := ev.Event.ArrivedAt // the hook's arrival in ms, the turn end's At and so the entry's turn_at; not the later send
+	if since == 0 {             // not a hook's frame
+		since = ev.Event.BroadcastTs / int64(time.Millisecond)
+	}
 	return m.wbHolds.start(func(ctx context.Context) {
 		line, ok := lines.Await(ctx, sid, since, time.Now().Add(wait))
 		if ctx.Err() != nil {

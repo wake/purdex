@@ -5,6 +5,7 @@ import (
 	"log"
 	"strconv"
 	"sync"
+	"time"
 
 	agentpkg "github.com/wake/purdex/internal/agent"
 )
@@ -155,6 +156,11 @@ func (m *Module) emitSlotFrom(kind slotKind, code, sessionName, notifyName, hook
 	if m.core != nil {
 		boot = m.core.BootID
 	}
+	// Consumers drop a frame older than the last seen, so a hook frame is stamped in send order, not at its arrival;
+	// one with provenance keeps the arrival, which the SPA's rebuild record orders launches by.
+	if kind == kindHook && n.Detail["pdx_provenance"] == nil {
+		n.BroadcastTs = time.Now().UnixNano()
+	}
 	n.FromProxy = fromProxy
 	if kind != kindNonTmux && notifyName != "" { // the frames the notify feed carries (publishNotifyFrom); memory only, see notifyLabelFor
 		n.NotifyLabel = m.notifyLabelFor(notifySessionID(kind, hookSID, p), notifyName)
@@ -237,4 +243,12 @@ func (m *Module) emitHookSessionFrom(req EventRequest, fromProxy bool, build bui
 		return "skipped", "session_code_missing"
 	}
 	return "skipped", "emit_declined"
+}
+
+// logBroadcast is the dev-mode line for what an emit did with a hook's frame.
+func (m *Module) logBroadcast(req EventRequest, decision, reason, rawEventName, chainID string) {
+	if isDevMode() {
+		log.Printf("[broadcast] session=%s has_clients=%t decision=%s reason=%s raw_event_name=%s chain_id=%s",
+			req.TmuxSession, m.hasSubscribers(), decision, reason, rawEventName, chainID)
+	}
 }
