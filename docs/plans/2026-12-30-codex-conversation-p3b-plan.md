@@ -6,12 +6,15 @@
 - 不能變：Claude 的輸出逐位元組不變；`convfeed` 的匯入限制不變（不匯入 `cxnorm`，由 `conversation` 傳入）
 - 一個 task 一個 commit，測試先寫，由 sonnet subagent 依序實作
 
-## 兩張 PR
+## 三張 PR
 
-| PR | 內容 | 估計（程式＋測試） | 合併條件 |
+| PR | 內容 | 整張 diff | 合併條件 |
 |---|---|---|---|
-| b1 | T1 找檔、T2 燈號查詢。沒有人呼叫 | 200＋330 | 一般放行，不必等取樣（layla，2026-12-30） |
-| b2 | T3 錯誤對應、T4 註冊與能力表、T5 能力宣告 | 120＋330 | TUI 檔核對完 |
+| b1b（先開） | 規格與計畫、T2 燈號查詢。沒有人呼叫 | 約 340 行 | 一般放行，不必等取樣（layla，2026-12-30） |
+| b1a | T1 找檔。沒有人呼叫 | 約 630 行 | 同上 |
+| b2 | T3 錯誤對應、T4 註冊與能力表、T5 能力宣告 | 估 450 行 | TUI 檔核對完 |
+
+b1 原本是一張，連文件共 965 行，超過 800 行上限，所以拆開；b1a 與 b1b 互不相依。
 
 ## Reuse
 
@@ -26,7 +29,7 @@
 | owner 轉接 | `internal/module/conversation/module.go:ownerAdapter` | extend | 改收查詢函式，兩個 provider 共用 | 只轉欄位 |
 | provider 表 | `internal/module/conversation/provider.go:provider` | reuse | P1b 為此而做 | `others` 目前是空的 |
 
-## b1
+## b1a
 
 ### T1：`convfeed.RolloutResolver`
 
@@ -64,6 +67,8 @@ func (r *RolloutResolver) Resolve(ctx context.Context, sessionID string) (Source
 8. `Source` 各欄位：有 owner 而 hook 路徑無效、由掃描找到檔時仍是 live。
 9. 關檔：候選被淘汰、不支援、取消之後，開著的描述符數與之前相同；成功時只多一個，`Closer.Close` 後歸零。
 10. 同一個 `Entry`：封存後追加只多出新資料、epoch 不變；換 inode 後換 epoch 並從頭讀。
+
+## b1b
 
 ### T2：依 agent 種類查 owner 與燈號
 
@@ -121,11 +126,12 @@ type CodexSource interface {
 
 ## 驗證
 
-b1 動到 agent 模組，連 import 它的套件測試一起跑。
+b1b 動到 agent 模組，連 import 它的套件測試一起跑。
 
 每張 PR：`go-pkg`（改到的套件與反向相依）、`make lint`、`arch-guard`、618 檔擷取與基準零差異。b2 另跑 `conversation` 與 `convfeed` 的 `-race`。mutation 只針對新測試，每條分開改：
 
-- b1：hook 分支的首列 id 比對、掃描分支的首列 id 比對、改成不看 mtime、owner 初篩的種類、owner pass 之後的種類、`LightStatusOf` 的種類。
+- b1a：hook 分支的首列 id 比對、掃描分支的首列 id 比對、改成不看 mtime。
+- b1b：owner 初篩的種類、owner pass 之後的種類、`LightStatusOf` 的種類。
 - b2：把錯誤包回 `resolveError`、拿掉 `follow` 的關線分支、`readOnly` 改成 false。
 
 ### b2 合併前的 TUI 核對
