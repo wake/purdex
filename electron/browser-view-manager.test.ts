@@ -882,16 +882,19 @@ describe('BrowserViewManager', () => {
       expect(view.setVisible).toHaveBeenLastCalledWith(true)
     })
 
-    it('a fragment moving the proxy\'s refusal page changes nothing', async () => {
-      const { m, view, state, emit } = await opened()
+    it('a fragment asked for on the proxy\'s refusal page asks the host again, and one it takes itself does nothing', async () => {
+      const { m, wc, view, state, emit } = await opened()
       await flush()
       emit('did-navigate')
       const { loaded } = state()
       h.hosts.reasonOf.mockReturnValueOnce('port-closed')
       emit('did-navigate')
+      emit('did-navigate-in-page', {}, `${DEV}#own`, true)
+      expect(wc.reload).not.toHaveBeenCalled()
       m.navigate('p1', `${DEV}#a`)
       await flush()
       emit('did-navigate-in-page', {}, `${DEV}#a`, true)
+      expect(wc.reload).toHaveBeenCalledTimes(1)
       expect(state()).toMatchObject({ error: { reason: 'port-closed' }, loaded })
       expect(view.setVisible).toHaveBeenLastCalledWith(false)
     })

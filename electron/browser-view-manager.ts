@@ -137,7 +137,7 @@ export class BrowserViewManager {
     // Push state updates to the SPA in the owning window
     const wc = view.webContents
     const pushState = () => this.pushStateNow(paneId)
-    // The committed document is the proxy's refusal, not a page: moving within it changes nothing.
+    // The committed document is the proxy's refusal, not a page: moving within it shows nothing.
     let refused = false
     // -3 (ERR_ABORTED): the user stopped the load or a newer navigation replaced it.
     const onFailLoad = (_e: unknown, code: number, _desc: string, failedUrl: string, isMainFrame: boolean) => {
@@ -165,10 +165,14 @@ export class BrowserViewManager {
       pushState()
     }
     const onNavigateInPage = (_e: unknown, pageUrl: string, isMainFrame: boolean) => {
-      if (refused) return pushState()
       // An earlier failure never left this document, and the url asked for since turned out to be a place in it.
       const next = entry.error?.next
       const arrived = isMainFrame && !entry.pending && !!next && new URL(next).href === pageUrl
+      if (refused) {
+        // Chromium only moved within the refusal, so nothing asked the host again.
+        if (arrived) wc.reload()
+        return pushState()
+      }
       if (arrived) {
         entry.error = null
         view.setVisible(true)
