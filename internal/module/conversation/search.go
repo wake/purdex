@@ -84,7 +84,8 @@ func snippet(text string, start, end int) string {
 // searchBatchBudget, then carries a cursor. Every validation happens before the cache is touched. The query and message
 // text never go into a log or an error.
 func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
-	if r.PathValue("provider") != "claude" {
+	p, ok := m.provider(r.PathValue("provider"))
+	if !ok {
 		writeError(w, http.StatusNotFound, "provider_unsupported")
 		return
 	}
@@ -135,7 +136,7 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "busy")
 		return
 	}
-	entry, release, err := m.cache.Acquire(r.Context(), sid)
+	entry, release, err := p.cache.Acquire(r.Context(), sid)
 	if err != nil {
 		if errors.Is(err, convfeed.ErrBusy) {
 			writeError(w, http.StatusServiceUnavailable, "busy")
@@ -143,7 +144,7 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 		return // a cancelled request has nobody to answer
 	}
 	defer release()
-	if err := entry.Exclusive(r.Context(), func() error { return m.refresh(r.Context(), entry, sid) }); err != nil {
+	if err := entry.Exclusive(r.Context(), func() error { return m.refresh(r.Context(), p, entry, sid) }); err != nil {
 		m.writeRefreshError(w, r, err)
 		return
 	}

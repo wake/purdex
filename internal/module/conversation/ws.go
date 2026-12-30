@@ -57,6 +57,7 @@ type outFrame struct {
 // the single writer numbers frames as it writes them, so seq is contiguous in queue order across frame types.
 type wsConn struct {
 	m      *Module
+	p      provider
 	conn   *websocket.Conn
 	entry  *convfeed.Entry
 	sid    string
@@ -101,7 +102,7 @@ func (c *wsConn) pushCaps() bool {
 // pushCapsFor does the same from a header the caller already holds: the frames after a refresh are built from one header,
 // and the capabilities that depend on it (live) must leave from that same reading, ahead of it.
 func (c *wsConn) pushCapsFor(h convfeed.Header) bool {
-	caps := c.m.capabilitiesFor(c.sid, h.Backend, headerLive(h))
+	caps := c.p.capabilities(c.sid, h.Backend, headerLive(h))
 	if k := capsKeyOf(caps); k != c.caps {
 		c.caps = k
 		return c.enqueue("conversation.capabilities", map[string]any{"capabilities": caps})
@@ -115,7 +116,7 @@ func (c *wsConn) pushStages() bool {
 	if len(c.out) >= cap(c.out)/2 {
 		return true
 	}
-	list, seq := c.m.stages.since(c.sid, c.stagesSeq, c.m.tuning().now())
+	list, seq := c.m.ledger(c.p).since(c.sid, c.stagesSeq, c.m.tuning().now())
 	if len(list) == 0 {
 		c.stagesSeq = seq
 		return true
@@ -225,7 +226,8 @@ func (c *wsConn) shutdown() {
 // handleWS answers GET /ws/conversations/{provider}/{session_id}?after=<cursor>&turns=N. Everything that can fail with
 // a plain status (validation, the cache pin, a transcript that is not there) happens before the upgrade.
 func (m *Module) handleWS(w http.ResponseWriter, r *http.Request) {
-	if r.PathValue("provider") != "claude" {
+	p, ok := m.provider(r.PathValue("provider"))
+	if !ok {
 		writeError(w, http.StatusNotFound, "provider_unsupported")
 		return
 	}
@@ -254,7 +256,7 @@ func (m *Module) handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	entry, release, err := m.cache.Acquire(r.Context(), sid)
+	entry, release, err := p.cache.Acquire(r.Context(), sid)
 	if err != nil {
 		if errors.Is(err, convfeed.ErrBusy) {
 			writeError(w, http.StatusServiceUnavailable, "busy")
@@ -263,7 +265,7 @@ func (m *Module) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release() // every path below, the upgrade failing included
 
-	if err := entry.Exclusive(r.Context(), func() error { return m.refresh(r.Context(), entry, sid) }); err != nil {
+	if err := entry.Exclusive(r.Context(), func() error { return m.refresh(r.Context(), p, entry, sid) }); err != nil {
 		m.writeRefreshError(w, r, err)
 		return
 	}
@@ -282,7 +284,7 @@ func (m *Module) handleWS(w http.ResponseWriter, r *http.Request) {
 		return // Upgrade has answered
 	}
 	ctx, cancel := context.WithCancel(runCtx)
-	c := &wsConn{m: m, conn: conn, entry: entry, sid: sid, hostID: m.hostID(), turns: turns,
+	c := &wsConn{m: m, p: p, conn: conn, entry: entry, sid: sid, hostID: m.hostID(), turns: turns,
 		ctx: ctx, cancel: cancel, out: make(chan outFrame, m.queueCap())}
 	defer c.shutdown()
 
@@ -290,13 +292,11 @@ func (m *Module) handleWS(w http.ResponseWriter, r *http.Request) {
 	go c.readLoop()
 
 	// a conversation stream is a remote responder for terminal-only approvals while it is open
-	c.addCleanup(m.feed.HoldResponder())
-	open, cancelSub, err := m.feed.SubscribeSession(sid, c.onApproval)
+	open, err := m.joinApprovals(p, c)
 	if err != nil { // no empty snapshot: the client reconnects
 		log.Printf("[conversation] approvals subscription: %v", err)
 		return
 	}
-	c.addCleanup(cancelSub)
 
 	// c.caps stays empty until a snapshot goes out: a resume from a cursor carries no table and what changed while the client was
 	// away is unknown, so the first tick pushes the current one
@@ -312,7 +312,7 @@ func (c *wsConn) sendFirst(hasAfter bool, afterEpoch string, afterRev uint64) bo
 	if hasAfter {
 		inc := c.entry.Increment(afterEpoch, afterRev)
 		if !inc.Stale {
-			if body, ok := c.m.encodeIncrement(c.entry, inc, c.sid, c.hostID, frameOverhead); ok {
+			if body, ok := c.m.encodeIncrement(c.m.echoEntry(c.p, c.entry), inc, c.sid, c.hostID, frameOverhead); ok {
 				c.setPosition(inc.Cursor)
 				return c.enqueue("conversation.changes", json.RawMessage(body))
 			}
@@ -325,8 +325,8 @@ func (c *wsConn) sendFirst(hasAfter bool, afterEpoch string, afterRev uint64) bo
 func (c *wsConn) sendSnapshot() bool {
 	caps := capsOf(c) // the table the snapshot says is also the baseline a later change is compared with
 	c.caps = capsKeyOf(caps)
-	seq := c.m.stages.seqOf(c.sid) // read before the snapshot reads the stages: a change in between is sent again, never lost
-	body, cursor, _, code := c.m.snapshotBody(c.entry, c.sid, c.hostID, caps, c.turns, -1, "", false, false)
+	seq := c.m.ledger(c.p).seqOf(c.sid) // read before the snapshot reads the stages: a change in between is sent again, never lost
+	body, cursor, _, code := c.m.snapshotBody(c.p, c.entry, c.sid, c.hostID, caps, c.turns, -1, "", false, false)
 	if code != "" {
 		log.Printf("[conversation] snapshot frame: %s", code)
 		return false
@@ -375,22 +375,22 @@ func (c *wsConn) follow() {
 		// took in nothing) and that had a full pass a moment ago has nothing to find: the poll is a stat and a comparison, not
 		// an entry lock and a store query (G3c). The full pass still runs at least every fullEvery, and always for a source the
 		// gate cannot judge.
-		if have && time.Since(resolvedAt) < c.m.reresolveEvery() && c.m.quiet(src, passAt, passSize, passGen) {
+		if have && time.Since(resolvedAt) < c.m.reresolveEvery() && c.m.quiet(c.p.light, src, passAt, passSize, passGen) {
 			continue
 		}
 		// what this pass will have seen: taken BEFORE it, so an event or a write that lands during the pass makes the next one
 		// run (the gate compares against these)
-		preAt, preSize, preGen := time.Now(), c.m.fileSize(src), c.m.lightGeneration()
+		preAt, preSize, preGen := time.Now(), c.m.fileSize(src), lightGeneration(c.p.light)
 		// The cheap light is read before the entry gate (a store query must not hold up other followers of the entry)
 		// for the frame the last full lookup confirmed, and applied only to that same source.
 		lightAt := time.Now() // before the query: the Entry compares readings by this
-		light, lightOK, lightFrame := c.m.cheapLight(src, have, c.sid)
-		execLight, execAt, execState := c.m.cheapExecLight(c.ctx, src, have, c.sid)
+		light, lightOK, lightFrame := cheapLight(c.p.light, src, have, c.sid)
+		execLight, execAt, execState := c.m.workerLight(c.ctx, c.p, src, have, c.sid)
 		err := c.entry.Exclusive(c.ctx, func() error {
 			// a worker that is gone ends the source at once: the full lookup says what runs the session now
 			if !have || execState == execLightGone || time.Since(resolvedAt) >= c.m.reresolveEvery() {
 				dropSrc()
-				s, err := c.m.resolver.Resolve(c.ctx, c.sid)
+				s, err := c.p.resolve(c.ctx, c.sid)
 				if err != nil {
 					return err
 				}
@@ -403,9 +403,8 @@ func (c *wsConn) follow() {
 			if _, err := c.entry.Refresh(c.ctx, src); err != nil {
 				return err
 			}
-			c.m.applyAbort(c.entry, c.sid)
-			c.m.applyBackground(c.entry, c.sid)
-			c.m.observeStages(c.sid, c.entry)
+			c.m.applyModState(c.p, c.entry, c.sid)
+			c.m.observe(c.p, c.sid, c.entry)
 			return nil
 		})
 		if c.ctx.Err() != nil {
@@ -425,8 +424,8 @@ func (c *wsConn) follow() {
 // quiet reports whether a full pass can be skipped: the source is a plain transcript (not an execution's worker, whose light has
 // its own cheap path), a pass was made less than fullEvery ago, the file is the size that pass saw and the agent module's
 // generation is the one it saw. Anything the gate cannot read (a size error, no generation source) is not quiet.
-func (m *Module) quiet(src convfeed.Source, passAt time.Time, passSize int64, passGen uint64) bool {
-	gs, ok := m.light.(LightGenerationSource)
+func (m *Module) quiet(light LightSource, src convfeed.Source, passAt time.Time, passSize int64, passGen uint64) bool {
+	gs, ok := light.(LightGenerationSource)
 	if !ok || src.File == nil || passAt.IsZero() || src.Backend == "execution" || time.Since(passAt) >= m.fullEvery() {
 		return false
 	}
@@ -445,8 +444,8 @@ func (m *Module) fileSize(src convfeed.Source) int64 {
 	return -1
 }
 
-func (m *Module) lightGeneration() uint64 {
-	if gs, ok := m.light.(LightGenerationSource); ok {
+func lightGeneration(light LightSource) uint64 {
+	if gs, ok := light.(LightGenerationSource); ok {
 		return gs.LightGeneration()
 	}
 	return 0
@@ -466,7 +465,7 @@ func (c *wsConn) push() bool {
 	if err != nil || rev == c.sentRev {
 		return true
 	}
-	body, ok := c.m.encodeIncrement(c.entry, inc, c.sid, c.hostID, frameOverhead)
+	body, ok := c.m.encodeIncrement(c.m.echoEntry(c.p, c.entry), inc, c.sid, c.hostID, frameOverhead)
 	if !ok { // too big for one frame
 		return c.enqueue("conversation.reset", map[string]any{}) && c.sendSnapshot()
 	}
@@ -528,11 +527,11 @@ func (c *wsConn) readLoop() {
 // reaches the stream within one poll instead of one full re-resolve. A source that is not live keeps what the
 // resolver said ("ended" / "unknown"), and so does one the cheap lookup cannot place; a source resolved in the same
 // tick is already current and ignores the reading.
-func (m *Module) cheapLight(src convfeed.Source, have bool, sid string) (status string, ok bool, frameID string) {
-	if m.light == nil || !have || !src.Live || src.FrameID == "" {
+func cheapLight(light LightSource, src convfeed.Source, have bool, sid string) (status string, ok bool, frameID string) {
+	if light == nil || !have || !src.Live || src.FrameID == "" {
 		return "", false, ""
 	}
-	st, ok := m.light.LightStatus(sid, src.FrameID)
+	st, ok := light.LightStatus(sid, src.FrameID)
 	if !ok || st == "" {
 		return "", false, ""
 	}
@@ -542,5 +541,5 @@ func (m *Module) cheapLight(src convfeed.Source, have bool, sid string) (status 
 // capsOf reads the header once, so backend and live come from the same reading.
 func capsOf(c *wsConn) *convmodel.Capabilities {
 	h := c.entry.Header()
-	return c.m.capabilitiesFor(c.sid, h.Backend, headerLive(h))
+	return c.p.capabilities(c.sid, h.Backend, headerLive(h))
 }

@@ -130,7 +130,8 @@ func intParam(w http.ResponseWriter, r *http.Request, name, errCode string, def,
 // handleSnapshot answers GET /api/conversations/{provider}/{session_id}?turns=N&before=I. Every validation happens
 // before the cache is touched (and so before any file is opened).
 func (m *Module) handleSnapshot(w http.ResponseWriter, r *http.Request) {
-	if r.PathValue("provider") != "claude" {
+	p, ok := m.provider(r.PathValue("provider"))
+	if !ok {
 		writeError(w, http.StatusNotFound, "provider_unsupported")
 		return
 	}
@@ -175,7 +176,7 @@ func (m *Module) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	entry, release, err := m.cache.Acquire(r.Context(), sid)
+	entry, release, err := p.cache.Acquire(r.Context(), sid)
 	if err != nil {
 		if errors.Is(err, convfeed.ErrBusy) {
 			writeError(w, http.StatusServiceUnavailable, "busy")
@@ -184,7 +185,7 @@ func (m *Module) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 
-	if err := entry.Exclusive(r.Context(), func() error { return m.refresh(r.Context(), entry, sid) }); err != nil {
+	if err := entry.Exclusive(r.Context(), func() error { return m.refresh(r.Context(), p, entry, sid) }); err != nil {
 		m.writeRefreshError(w, r, err)
 		return
 	}
@@ -194,14 +195,14 @@ func (m *Module) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 	if q.Has("after") {
 		inc := entry.Increment(afterEpoch, afterRev)
 		if !inc.Stale {
-			if body, ok := m.encodeIncrement(entry, inc, sid, hostID, 0); ok {
+			if body, ok := m.encodeIncrement(m.echoEntry(p, entry), inc, sid, hostID, 0); ok {
 				writeJSON(w, http.StatusOK, body)
 				return
 			}
 		}
 		reset = true // a cursor of another epoch, or a catch-up too big for one answer: a fresh snapshot instead
 	}
-	body, _, status, code := m.snapshotBody(entry, sid, hostID, capsForEntry(m, sid, entry), turns, before, around, q.Has("around"), reset)
+	body, _, status, code := m.snapshotBody(p, entry, sid, hostID, capsForEntry(p, sid, entry), turns, before, around, q.Has("around"), reset)
 	if code != "" {
 		writeError(w, status, code)
 		return
@@ -233,15 +234,15 @@ func (m *Module) hostID() string {
 
 // snapshotBody builds the snapshot answer (the same body for HTTP and for a WebSocket's snapshot frame): the window
 // under the 4 MiB cap, the header and the cursor of one instant. On failure it returns the HTTP status and error code.
-func (m *Module) snapshotBody(entry *convfeed.Entry, sid, hostID string, caps *convmodel.Capabilities, turns, before int, around string, hasAround, reset bool) (body []byte, cursor string, status int, code string) {
-	m.observeStages(sid, entry)
-	stages, _ := m.stages.snapshot(sid, m.tuning().now())
+func (m *Module) snapshotBody(p provider, entry *convfeed.Entry, sid, hostID string, caps *convmodel.Capabilities, turns, before int, around string, hasAround, reset bool) (body []byte, cursor string, status int, code string) {
+	m.observe(p, sid, entry)
+	stages, _ := m.ledger(p).snapshot(sid, m.tuning().now())
 	// paired before the entry is locked for the view (UserMessages takes the same lock); it sizes the envelope
-	echo := m.echoIDs(sid, entry)
+	echo := m.echoIDs(sid, m.echoEntry(p, entry))
 	if echo == nil {
 		echo = map[string]string{}
 	}
-	pred := m.predecessorOf(sid) // read once and part of the envelope, so the 4 MiB trim leaves room for it
+	pred := m.predecessorFor(p, sid) // read once and part of the envelope, so the 4 MiB trim leaves room for it
 	build := func(h convfeed.Header, cursor string, turnList []convmodel.Turn, win convfeed.WindowResult, reset bool) snapshotJSON {
 		var cu *convmodel.Usage
 		if h.Usage != nil {
@@ -250,8 +251,8 @@ func (m *Module) snapshotBody(entry *convfeed.Entry, sid, hostID string, caps *c
 		return snapshotJSON{
 			Reset: reset,
 			Conversation: conversationJSON{
-				Key:      convmodel.Key{HostID: hostID, Provider: "claude", SessionID: sid},
-				Provider: "claude", Backend: h.Backend, Title: h.Title, Status: h.Status, Capabilities: caps, Usage: cu, Turns: apiTurns(turnList, echo),
+				Key:      convmodel.Key{HostID: hostID, Provider: p.name, SessionID: sid},
+				Provider: p.name, Backend: h.Backend, Title: h.Title, Status: h.Status, Capabilities: caps, Usage: cu, Turns: apiTurns(turnList, echo),
 			},
 			Header: headerOf(h),
 			Window: windowJSON{FirstIndex: win.FirstIndex, LastIndex: win.LastIndex, TotalTurns: win.TotalTurns, HasMoreBefore: win.HasMoreBefore, Predecessor: pred},
@@ -288,7 +289,7 @@ func (m *Module) snapshotBody(entry *convfeed.Entry, sid, hostID string, caps *c
 	for id, cm := range echo {
 		sized[id] = cm
 	}
-	for id, cm := range m.echoIDs(sid, entry) {
+	for id, cm := range m.echoIDs(sid, m.echoEntry(p, entry)) {
 		echo[id] = cm
 	}
 	body, err := json.Marshal(build(view.Header, view.Cursor, view.Turns, view.WindowResult, reset))
@@ -350,27 +351,27 @@ type resolveError struct{ error }
 
 // refresh resolves the transcript and feeds the entry from it. A file that shrinks under a read is retried once
 // against a fresh resolution. Every opened file is closed on every path, panics included.
-func (m *Module) refresh(ctx context.Context, entry *convfeed.Entry, sid string) error {
-	_, err := m.refreshPath(ctx, entry, sid)
+func (m *Module) refresh(ctx context.Context, p provider, entry *convfeed.Entry, sid string) error {
+	_, err := m.refreshPath(ctx, p, entry, sid)
 	return err
 }
 
 // refreshPath is refresh that also returns the transcript path of the last resolution that was read.
-func (m *Module) refreshPath(ctx context.Context, entry *convfeed.Entry, sid string) (string, error) {
+func (m *Module) refreshPath(ctx context.Context, p provider, entry *convfeed.Entry, sid string) (string, error) {
 	var (
 		path string
 		err  error
 	)
 	for attempt := 0; attempt < 2; attempt++ {
-		if path, err = m.refreshOnce(ctx, entry, sid); !errors.Is(err, convfeed.ErrFileChanged) {
+		if path, err = m.refreshOnce(ctx, p, entry, sid); !errors.Is(err, convfeed.ErrFileChanged) {
 			return path, err
 		}
 	}
 	return path, err
 }
 
-func (m *Module) refreshOnce(ctx context.Context, entry *convfeed.Entry, sid string) (string, error) {
-	src, err := m.resolver.Resolve(ctx, sid)
+func (m *Module) refreshOnce(ctx context.Context, p provider, entry *convfeed.Entry, sid string) (string, error) {
+	src, err := p.resolve(ctx, sid)
 	if err != nil {
 		if errors.Is(err, convfeed.ErrNotFound) || ctx.Err() != nil {
 			return "", err
@@ -381,7 +382,6 @@ func (m *Module) refreshOnce(ctx context.Context, entry *convfeed.Entry, sid str
 	if _, err = entry.Refresh(ctx, src); err != nil {
 		return src.Path, err
 	}
-	m.applyAbort(entry, sid)
-	m.applyBackground(entry, sid)
+	m.applyModState(p, entry, sid)
 	return src.Path, nil
 }
