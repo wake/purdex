@@ -67,6 +67,17 @@ const (
 	SystemNotice        SystemKind = "notice"
 )
 
+// SubagentState is the state of the agent a task step started.
+type SubagentState string
+
+// Subagent states.
+const (
+	SubagentRunning     SubagentState = "running"
+	SubagentDone        SubagentState = "done"
+	SubagentFailed      SubagentState = "failed"
+	SubagentInterrupted SubagentState = "interrupted"
+)
+
 // Keep says which end of a capped step output is kept.
 type Keep string
 
@@ -159,6 +170,8 @@ type Step struct {
 	InputPartial   bool            `json:"input_partial,omitempty"`
 	Output         *Output         `json:"output,omitempty"`
 	Diff           *Diff           `json:"diff,omitempty"`
+	Diffs          []Diff          `json:"diffs,omitempty"`         // a change of several files, instead of Diff
+	OmittedDiffs   int             `json:"omitted_diffs,omitempty"` // files past MaxStepDiffs
 	Command        *Command        `json:"command,omitempty"`
 	Subagent       *Subagent       `json:"subagent,omitempty"`
 	Children       []Item          `json:"children,omitempty"`
@@ -246,10 +259,11 @@ type Command struct {
 
 // Subagent links a task step to the agent it started.
 type Subagent struct {
-	AgentID     string `json:"agent_id"`
-	Description string `json:"description,omitempty"`
-	Type        string `json:"type,omitempty"`
-	Async       bool   `json:"async,omitempty"`
+	AgentID     string        `json:"agent_id"`
+	Description string        `json:"description,omitempty"`
+	Type        string        `json:"type,omitempty"`
+	Async       bool          `json:"async,omitempty"`
+	State       SubagentState `json:"state,omitempty"`
 }
 
 // System is a marker such as an interruption or a compaction. Detail is

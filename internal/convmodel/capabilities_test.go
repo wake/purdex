@@ -8,7 +8,7 @@ import (
 
 // valueSets is [D §13] exactly: every capability and the values it may take.
 var valueSets = map[string][]string{
-	"source":            {"mod", "transcript", "nexen", "app_server"},
+	"source":            {"mod", "transcript", "nexen", "app_server", "rollout"},
 	"text_streaming":    {"none", "message", "token"},
 	"thinking":          {"none", "duration", "summary"},
 	"answer_question":   {"none", "terminal_only", "remote"},
