@@ -8,6 +8,7 @@
 - **H**：跑開發站的那台主機。**Mac**：跑 App 的這台。
 - **loopback 網址**：主機名是 `localhost`、`*.localhost`、`127.0.0.1` 或 `[::1]` 的 http 網址。
 - **主機 pane**：content 帶 `hostId` 的瀏覽器 pane。**一般 pane**：沒有 `hostId` 的，也就是第一期的樣子。
+- `https` 的 loopback 網址也照 §3.2 帶 `hostId`，但只會看到 §3.7 的說明，不會連線；否則它會變成一般 pane 而連到 Mac。
 
 ## 1. 結論
 
@@ -89,7 +90,7 @@ content 加一個選填欄位：`{ kind: 'browser'; url; hostId? }`。
 - 主機 pane 的網址列左側顯示該主機既有的主機徽章（圖示、顏色、名稱）。一般 pane 不顯示任何東西。
 - 主機 pane 的網址列輸入 loopback 網址，連的是同一台 H；輸入其他網址照常開，由 Mac 直連，仍在 H 的儲存空間裡，這樣開發站導去外部登入頁再導回來才會成功。
 - 一般 pane 的網址列輸入 loopback 網址，連的是 Mac，與現在相同。
-- 新分頁輸入 loopback 網址時，既有的下拉清單改列「這台 Mac」與各主機，每列是主機徽章加網址。直接按 Enter 的預設見 §7。
+- 新分頁輸入 loopback 網址時，網址框下方列出「這台 Mac」與各主機，每列是主機徽章加網址（網址記錄的下拉目前是關著的，維持關著）。直接按 Enter 的預設見 §7。
 - 「在系統瀏覽器開啟」：主機 pane 目前頁面是 loopback 時停用，因為系統瀏覽器會連到 Mac。
 
 ### 3.4 cookie 與登入狀態
@@ -125,7 +126,7 @@ log 只記 port 與結果碼，每條通道最多一行；不記路徑、標頭�
 
 ### 3.6 Mac 端的本機代理
 
-- 每台用到的主機一個，只綁 `127.0.0.1` 的隨機 port。第一次開該主機的 pane 時啟動，App 結束或主機移除時關閉並切斷所有連線。
+- 每台用到的主機一個，只綁 `127.0.0.1` 的隨機 port。第一次開該主機的 pane 時啟動，App 結束時關閉並切斷所有連線；主機移除後，既有連線在 5 秒內切斷，新的立刻失敗。
 - **`setProxy` 只設在主機 pane 的 partition。** 預設 session（主視窗、迷你視窗的外殼）與 `persist:browser` 永遠不設，要有測試。
 - 要求認證：每次啟動產生 32 bytes 的亂數密碼，只在記憶體。App 的 `login` 事件同時符合下列條件才給帳密，任何一項不符就完全不處理（不呼叫 `preventDefault`），別人的認證要求照原本的方式走：
   - `isProxy` 是 true，host 是 `127.0.0.1`，port 是某台主機代理的 port；
@@ -178,7 +179,7 @@ log 只記 port 與結果碼，每條通道最多一行；不記路徑、標頭�
 - 新 App、舊 daemon：路由回 404，顯示「請先更新」。
 - 舊 App、新 daemon：沒有變化。
 - 新 SPA、舊 Electron：`browser-view:open` 沒有主機參數，會連到 Mac 的 localhost。SPA 用新的 preload 方法存在與否判斷，沒有就不帶 `hostId`，行為與現在相同；已經帶 `hostId` 的分頁顯示既有的「不支援」畫面。
-- 舊 App 同步到帶 `hostId` 的分頁：會忽略它而連到自己的 localhost。這是舊程式的行為，更新後就沒有。
+- 分頁同步的序號加一（5 → 6）：舊 App 會停止同步分頁，直到更新，不會把帶 `hostId` 的分頁開成自己的 localhost。這是既有的版本保護，與加入 `tmux-session` 的主機身分時相同。
 
 ## 4. 分 PR
 
