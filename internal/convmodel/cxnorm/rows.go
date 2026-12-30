@@ -27,6 +27,8 @@ type rawEvent struct {
 	Type       string          `json:"type"`
 	TurnID     string          `json:"turn_id"`
 	DurationMS whole           `json:"duration_ms"`
+	StartedMS  whole           `json:"started_at_ms"`
+	EndedMS    whole           `json:"completed_at_ms"`
 	Reason     string          `json:"reason"`
 	Error      json.RawMessage `json:"error"`
 	Item       json.RawMessage `json:"item"`
@@ -42,8 +44,12 @@ type rawItem struct {
 	ID      string `json:"id"`
 	Phase   string `json:"phase"`
 	Content []struct {
-		Text string `json:"text"`
+		Type     string `json:"type"`
+		Text     string `json:"text"`
+		ImageURL string `json:"image_url"`
 	} `json:"content"`
+	SummaryText []string `json:"summary_text"` // Reasoning
+	Text        string   `json:"text"`         // Plan
 }
 
 // decode is json.Unmarshal that lets a field of the wrong type drop alone:
