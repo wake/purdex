@@ -172,7 +172,7 @@ export function attachPageWindows(wc: WebContents, openTab: (url: string) => voi
 **檔案**：新增 `spa/src/stores/useBrowserLastUrlStore.ts`（與測試）；改 `electron/browser-view-manager.ts`（與測試）、`useBrowserViewState.ts`、`electron.d.ts`、`spa/src/lib/storage/keys.ts`、`BrowserPane.tsx`（與測試）
 
 **介面**：
-- `browser-view:state-update` 加 `loaded: { url, from } | null`：最上層最後一次成功載入的網址，以及當時的分頁內容網址。只由 `did-navigate` 與主框架的 `did-navigate-in-page` 更新，還沒載入過是 `null`；204、按停止、失敗都不會動到它。
+- `browser-view:state-update` 加 `loaded: { url, from } | null`：最上層最後一次成功載入的網址，以及當時的分頁內容網址。只由 `did-navigate` 與主框架的 `did-navigate-in-page` 更新，歸屬只在 `did-navigate` 時換成新內容；例外是新內容和目前頁面只差 `#` 後面（同一份文件，不會有 `did-navigate`），在 `navigate` 當下就換。還沒載入過是 `null`；204、按停止、失敗都不會動到它。
 - `browser-view:open` 與 `navigate` 多一個可省略的 `from`（分頁內容的網址）；使用者在位址列輸入時不帶，仍屬於原來的內容。`open` 發現留著的 view 或快照屬於別的 `from`，就改載入新的。
 - `STORAGE_KEYS.BROWSER_LAST_URL = 'purdex-browser-last-url'`，註解寫明只存這台裝置、不進 Profile Sync。
 - store：`{ byPane: Record<paneId, { from: string; url: string }>, record(paneId, from, url) }`；`lastUrlFor(paneId: string, from: string): string`，`from` 相符回最後網址，否則回 `from`。

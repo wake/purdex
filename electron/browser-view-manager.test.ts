@@ -383,8 +383,9 @@ describe('BrowserViewManager', () => {
 
     it.each([
       ['no fragment: asked of the server again', 'https://a.example/ok', false],
-      ['the page on show is an error page', 'https://a.example/ok#two', true],
-    ])('a swap within the same page is not taken as loaded yet when there is %s', async (_name, url, failed) => {
+      ['a fragment of another page', 'https://a.example/other#one', false],
+      ['a fragment, but an error page on show', 'https://a.example/ok#two', true],
+    ])('a swap is not taken as loaded before it commits: %s', async (_name, url, failed) => {
       const { m, w, emit, at } = await opened()
       at('https://a.example/ok#one')
       emit('did-navigate')
