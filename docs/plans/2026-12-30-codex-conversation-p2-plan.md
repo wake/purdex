@@ -73,6 +73,7 @@ type SubagentState string // SubagentRunning "running"、SubagentDone "done"、S
    | 同時有 `diff` | 兩者擇一 |
    | 51 筆 | 超過 `MaxStepDiffs` |
    | 某一筆 `path` 是空的 | 認不出是哪個檔 |
+   | 兩筆 `path` 相同 | 一筆是一個檔 |
    | 各筆都沒超過、合計 401 行 | `MaxDiffLines` 是所有檔合計 |
    | 有一筆 `truncated`、合計不到 400 行 | 沒到上限不該截斷 |
    | `omitted_diffs` 是負數；是 1 但只有 49 筆；是 1 但沒有 `diffs` | 見上面第 6 點 |
@@ -152,6 +153,7 @@ mutation，一次一條，前後 `git status --short` 為空：
 ## 留給後面的
 
 - **P3a**：`cxnorm` 要自己把多檔的行數分配在 400 行內，每次交出新的用量與設定值，不原地改（要有「留著舊值再更新」的測試），並深拷貝 `Diffs`（`ccnorm` 的 `cloneStep` 不含這個欄位，Claude 不會產生）。`resets_at` 在 rollout 裡是秒，要換成毫秒。`kind` 由 `window_minutes` 換算，規則同 `quota.KindOf`；`cxnorm` 只能依賴標準庫與 `convmodel`，所以自己寫，並以測試對照 `quota.KindOf`。
+- **P3a 的數值與大小**（PR 審查加入）：`percent` 只在 `window` 大於 0 時才算，非有限的數值一律當作沒有，否則整份 JSON 編碼會失敗；`settings` 的三個字串與額度筆數要有上限，它們在快照裡出現兩次，裁切回合也縮不掉。
 - **P4a**：SPA 的型別與顯示。
 
 最近 40 個 Codex 檔的結構量測（只看形狀）：額度只有 `primary` 一個視窗，都是 10080 分鐘（`7d`），`secondary` 都是空的；`collaboration_mode` 有 35 次缺少、5 次存在。所以 `settings.mode` 與任何一筆額度都要當作可能沒有。

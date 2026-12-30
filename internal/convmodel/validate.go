@@ -189,6 +189,9 @@ func validateDiffs(s *Step) error {
 		if d.Path == "" {
 			return fmt.Errorf("diffs[%d] has no path", i)
 		}
+		if slices.ContainsFunc(s.Diffs[:i], func(o Diff) bool { return o.Path == d.Path }) {
+			return fmt.Errorf("diffs[%d] repeats the path of an earlier one", i)
+		}
 		for _, h := range d.Hunks {
 			lines += len(h.Lines)
 		}

@@ -117,4 +117,11 @@ func TestHeader_NewEpochForgetsSettings(t *testing.T) {
 	if s := e.Header().Settings; s != nil {
 		t.Fatalf("settings = %+v, want none", s)
 	}
+
+	// the refresh above also overwrites them; the reset itself must leave none
+	e, _, _ = headerEntry(t, baseSpec)
+	e.newEpoch()
+	if s := e.Header().Settings; s != nil {
+		t.Fatalf("settings after the reset = %+v, want none", s)
+	}
 }

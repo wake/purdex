@@ -440,7 +440,8 @@ func (e *Entry) SetBackground(b Background) bool {
 	return true
 }
 
-// Header is the title, usage and settings as of the current revision.
+// Header is the title, usage and settings as of the current revision. Usage and Settings are read-only: what they point
+// to is shared with the entry.
 type Header struct {
 	Title    string
 	Usage    *convmodel.Usage

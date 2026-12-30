@@ -98,6 +98,7 @@ func TestValidate_Diffs(t *testing.T) {
 		{"diff and diffs", func(s *Step) { s.Diff, s.Diffs = &Diff{Path: "a.go"}, fileDiffs(2) }, false},
 		{"51 files", func(s *Step) { s.Diffs = fileDiffs(51) }, false},
 		{"empty path", func(s *Step) { s.Diffs = fileDiffs(2); s.Diffs[1].Path = "" }, false},
+		{"the same path twice", func(s *Step) { s.Diffs = fileDiffs(3); s.Diffs[2].Path = s.Diffs[0].Path }, false},
 		{"401 lines in total", func(s *Step) { s.Diffs = lined(201, 200) }, false},
 		{"truncated below the cap", func(s *Step) { s.Diffs = truncated(lined(199, 200)) }, false},
 		{"negative omitted", func(s *Step) { s.Diffs, s.OmittedDiffs = fileDiffs(50), -1 }, false},
