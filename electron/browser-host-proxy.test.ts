@@ -204,7 +204,6 @@ describe('forwarding', () => {
       finish = () => s.end('last')
     })
     const { proxy, dial, dialed } = await setup(up, { idleMs: 40 })
-    await get(proxy)
     const { req, response } = send(proxy, { url: `${BASE}/slow` })
     req.end()
     const res = await response
