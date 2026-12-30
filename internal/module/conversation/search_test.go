@@ -227,7 +227,7 @@ func TestSearch_ErrorCodesNeverEchoTheQuery(t *testing.T) {
 		status     int
 		code, leak string
 	}{
-		"provider":     {"/api/conversations/codex/" + sid + "/search", enc(obj{"q": secret}), 404, "provider_unsupported", secret},
+		"provider":     {"/api/conversations/gemini/" + sid + "/search", enc(obj{"q": secret}), 404, "provider_unsupported", secret},
 		"session id":   {"/api/conversations/claude/nope/search", enc(obj{"q": secret}), 400, "bad_session_id", secret},
 		"truncated":    {searchPath, `{"q":"` + secret, 400, "bad_json", secret},
 		"two values":   {searchPath, enc(obj{"q": secret}) + "{}", 400, "bad_json", secret},

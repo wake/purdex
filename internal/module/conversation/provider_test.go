@@ -127,8 +127,8 @@ func TestProvider_WriteAndSubagentRoutesRefuseASecondProvider(t *testing.T) {
 func TestProvider_UnregisteredIsRefusedOnEveryRouteBeforeAnything(t *testing.T) {
 	e := newEnv(t)
 	f := addFake(t, e, nil)
-	base := "/api/conversations/codex/not-a-uuid"
-	for _, url := range []string{base, base + "/prompts", base + "/subagents/abc", "/ws/conversations/codex/not-a-uuid"} {
+	base := "/api/conversations/gemini/not-a-uuid"
+	for _, url := range []string{base, base + "/prompts", base + "/subagents/abc", "/ws/conversations/gemini/not-a-uuid"} {
 		assert.Equal(t, "provider_unsupported", errCode(t, e.get(url), 404), url)
 	}
 	for _, url := range []string{base + "/search", base + "/submit", base + "/interrupt"} {
@@ -152,9 +152,9 @@ func TestProvider_TurnReadersLookTheProviderUp(t *testing.T) {
 	e.transcript(idleTurns(1))
 	f := addFake(t, e, nil)
 	p := f.env.transcript(idleTurns(3))
-	_, err := e.mod.LastTurns(t.Context(), "codex", sid, 5)
+	_, err := e.mod.LastTurns(t.Context(), "gemini", sid, 5)
 	assert.ErrorIs(t, err, convturns.ErrUnsupportedProvider)
-	_, err = e.mod.TurnsFrom(t.Context(), "codex", sid, "")
+	_, err = e.mod.TurnsFrom(t.Context(), "gemini", sid, "")
 	assert.ErrorIs(t, err, convturns.ErrUnsupportedProvider)
 	turns, err := e.mod.LastTurns(t.Context(), "fake", sid, 5)
 	require.NoError(t, err)

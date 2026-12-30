@@ -25,6 +25,14 @@ func (e2eOwners) ConfirmedOwners(context.Context, string) ([]agentmod.PaneOwner,
 	return nil, nil
 }
 
+func (e2eOwners) ConfirmedOwnersOf(context.Context, string, string) ([]agentmod.PaneOwner, error) {
+	return nil, nil
+}
+
+func (e2eOwners) LightStatusOf(string, string, string) (string, bool) { return "", false }
+
+func (e2eOwners) LightGeneration() uint64 { return 0 }
+
 type e2eFeed struct{}
 
 func (e2eFeed) SubscribeSession(string, func(string, team.Approval)) ([]team.Approval, func(), error) {

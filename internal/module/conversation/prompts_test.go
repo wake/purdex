@@ -83,8 +83,8 @@ func TestPrompts_ErrorCodes(t *testing.T) {
 	e.transcript(idleTurns(1))
 	base := "/api/conversations/claude/" + sid + "/prompts"
 	for url, c := range map[string][2]any{
-		"/api/conversations/codex/" + sid + "/prompts": {404, "provider_unsupported"},
-		"/api/conversations/claude/not-a-uuid/prompts": {400, "bad_session_id"},
+		"/api/conversations/gemini/" + sid + "/prompts": {404, "provider_unsupported"},
+		"/api/conversations/claude/not-a-uuid/prompts":  {400, "bad_session_id"},
 		base + "?limit=0":        {400, "bad_limit"},
 		base + "?limit=201":      {400, "bad_limit"},
 		base + "?limit=abc":      {400, "bad_limit"},
@@ -101,7 +101,7 @@ func TestPrompts_ValidationNeverTouchesTheCache(t *testing.T) {
 	e := newEnv(t)
 	e.transcript(idleTurns(1))
 	base := "/api/conversations/claude/" + sid + "/prompts"
-	for _, u := range []string{base + "?limit=0", base + "?limit=201", base + "?cursor=garbage", "/api/conversations/claude/x/prompts", "/api/conversations/codex/" + sid + "/prompts"} {
+	for _, u := range []string{base + "?limit=0", base + "?limit=201", base + "?cursor=garbage", "/api/conversations/claude/x/prompts", "/api/conversations/gemini/" + sid + "/prompts"} {
 		e.get(u)
 	}
 	if e.owners.calls != 0 || e.mod.cache.Len() != 0 {
