@@ -2,26 +2,35 @@
 // options, the 「其他」 text, and the reply in words. The dock unmounts with its tab, and the question is still open when the
 // reader comes back, so this lives outside the component, keyed by pane and approval (a card is bound to its approval id).
 // Memory only; a card that closes forgets its entry.
-import type { Pick } from './asks'
+import type { AskQuestion, Pick } from './asks'
 
 export interface DockDraft {
   picks: Pick[]
   /** The card is in 「改成跟 agent 聊聊」 mode. */
   replying: boolean
   reply: string
+  /** Which question the card shows. */
+  page: number
+  /** `dockSignature` of the questions this was typed against. */
+  sig: string
 }
 
 const drafts = new Map<string, DockDraft>()
 
 export const dockKey = (paneKey: string, approvalId: string): string => `${paneKey}\0${approvalId}`
 
-export const emptyDraft = (questions: number): DockDraft => ({ picks: Array.from({ length: questions }, () => ({ chosen: [], other: '' })), replying: false, reply: '' })
+/** What makes it the same card under one approval id (question-dock pages spec §2.4). */
+export const dockSignature = (questions: readonly AskQuestion[]): string => JSON.stringify(questions.map((q) => [q.question, q.multiple, q.options.map((o) => o.label)]))
 
-export function readDockDraft(key: string, questions: number): DockDraft {
+export const emptyDraft = (questions: readonly AskQuestion[]): DockDraft => ({ picks: questions.map(() => ({ chosen: [], other: '' })), replying: false, reply: '', page: 0, sig: dockSignature(questions) })
+
+export function readDockDraft(key: string, questions: readonly AskQuestion[]): DockDraft {
   const d = drafts.get(key)
-  if (!d) return emptyDraft(questions)
-  // a card whose question count changed is another question: its draft does not fit
-  return d.picks.length === questions ? d : emptyDraft(questions)
+  if (!d || d.sig !== dockSignature(questions)) {
+    drafts.delete(key) // a draft of replaced questions is void, even if the first ones come back
+    return emptyDraft(questions)
+  }
+  return Number.isInteger(d.page) && d.page >= 0 && d.page < questions.length ? d : { ...d, page: 0 }
 }
 
 export function writeDockDraft(key: string, draft: DockDraft): void {
