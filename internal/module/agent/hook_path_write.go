@@ -86,8 +86,7 @@ func (m *Module) insertFrame(req EventRequest, lifecycle agentpkg.LifecycleEvent
 // current one is sent if it is not the one already on the wire.
 func (m *Module) finishStaleHook(w http.ResponseWriter, req EventRequest, trace *hookTraceCollector) {
 	if m.core != nil {
-		// The light is read by name and sent by the hook's tmux session id: only while both still mean one session.
-		if code, _ := m.resolveSessionCodeFromHook(req); code != "" && code == m.resolveSessionCode(req.TmuxSession) {
+		if code, _ := m.resolveSessionCodeFromHook(req); code != "" {
 			m.emitCodeState(code, req.TmuxSession, "stale", nil)
 		}
 	}

@@ -524,7 +524,7 @@ func (m *Module) afterFrameCleared(frame store.Frame, reason string, exit *Exit)
 			}
 		}
 	}
-	projection, err := projectionForSessionFn(m, sessionName)
+	projection, err := projectionForSessionFn(m, "", sessionName)
 	projectionKnown := err == nil
 	if err != nil {
 		if err := degrade("projectionForSession", err); err != nil {
