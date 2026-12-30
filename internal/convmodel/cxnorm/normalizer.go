@@ -26,6 +26,7 @@ type Stats struct {
 
 const (
 	maxSkipKeys  = 64      // distinct reasons built from file values; later new ones count as "other"
+	maxSkipKey   = 256     // bytes of one such reason
 	maxLineBytes = 8 << 20 // a longer line is not parsed
 )
 
@@ -177,6 +178,7 @@ func (n *Normalizer) skip(reason string) { n.stats.Skipped[reason]++ }
 
 // skipDyn counts a reason built from a value in the file, keeping the map small.
 func (n *Normalizer) skipDyn(reason string) {
+	reason, _ = convmodel.CapText(reason, maxSkipKey)
 	if _, known := n.dynKeys[reason]; !known {
 		if len(n.dynKeys) >= maxSkipKeys {
 			reason = "other"

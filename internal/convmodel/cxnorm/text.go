@@ -15,7 +15,13 @@ const maxMediaType = 256
 // item converts one completed item; false means it was skipped and counted.
 func (n *Normalizer) item(r rawItem, e *rawEvent) (convmodel.Item, bool) {
 	switch r.Type {
-	case "UserMessage", "AgentMessage", "Reasoning", "Plan", "ContextCompaction":
+	case "UserMessage", "AgentMessage", "Reasoning", "Plan", "ContextCompaction",
+		"CommandExecution", "McpToolCall", "DynamicToolCall", "WebSearch", "ImageView", "ImageGeneration":
+	case "Extension":
+		if r.Kind != "web.search" {
+			n.skipDyn("item:Extension/" + r.Kind)
+			return convmodel.Item{}, false
+		}
 	default:
 		n.skipDyn("item:" + r.Type)
 		return convmodel.Item{}, false
@@ -25,14 +31,16 @@ func (n *Normalizer) item(r rawItem, e *rawEvent) (convmodel.Item, bool) {
 		return convmodel.Item{}, false
 	}
 	switch r.Type {
+	case "CommandExecution", "McpToolCall", "DynamicToolCall", "WebSearch", "Extension", "ImageView", "ImageGeneration":
+		return n.stepItem(r, e), true
 	case "UserMessage":
 		return n.userItem(r)
 	case "Reasoning":
 		parts := slices.DeleteFunc(r.SummaryText, func(p string) bool { return strings.TrimSpace(p) == "" })
 		th := &convmodel.Thinking{ID: r.ID, At: n.at}
 		th.Text, th.Truncated = convmodel.CapText(strings.Join(parts, "\n\n"), convmodel.MaxText)
-		if from, to := e.StartedMS.p, e.EndedMS.p; from != nil && to != nil && *to > *from {
-			th.DurationMS = *to - *from
+		if d, ok := span(e); ok {
+			th.DurationMS = d
 		}
 		return convmodel.Item{Type: convmodel.ItemThinking, Thinking: th}, true
 	case "Plan":
