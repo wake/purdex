@@ -11,11 +11,11 @@ import (
 // the input has no command text. The text and description are capped like any
 // input string (the step's input_truncated says when they were).
 func commandOf(in object) *convmodel.Command {
-	text, _ := capText(in.str("command"), convmodel.MaxInputString)
+	text, _ := convmodel.CapText(in.str("command"), convmodel.MaxInputString)
 	if text == "" {
 		return nil
 	}
-	desc, _ := capText(in.str("description"), convmodel.MaxInputString)
+	desc, _ := convmodel.CapText(in.str("description"), convmodel.MaxInputString)
 	return &convmodel.Command{Text: text, Description: desc}
 }
 
@@ -33,6 +33,6 @@ func commandWithResult(c *convmodel.Command, text string, tur object) *convmodel
 			out.ExitCode = &code
 		}
 	}
-	out.BackgroundTaskID, _ = capText(tur.str("backgroundTaskId"), maxDenial*2)
+	out.BackgroundTaskID, _ = convmodel.CapText(tur.str("backgroundTaskId"), maxDenial*2)
 	return &out
 }

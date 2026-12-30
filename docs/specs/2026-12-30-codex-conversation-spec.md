@@ -35,7 +35,7 @@ TUI 取樣要等使用者同意，要回答的三件事見文末「取樣後決�
 | P1a | 共用型別、`Normalizer` 介面與工廠，行為不變 | 無 |
 | P1b | provider 查表與唯讀隔離，行為不變 | P1a |
 | P2 | 對話模型的新欄位 | 無 |
-| P3a | Codex 正規化器、洗資料器、黃金檔 | P1、P2 |
+| P3a | Codex 正規化器、黃金檔（拆四張 PR，見 P3a 計畫） | P1、P2 |
 | P3b | 找檔、燈號、能力表、註冊 | P3a、TUI 取樣 |
 | P4a | SPA 接線 | P3b |
 | P4b | SPA 呈現，附前後截圖 | P4a |
@@ -153,8 +153,8 @@ type Normalizer interface {
 
 ### 測試資料
 
-- 洗資料器比照 `ccnorm/scrub`，由 `cxnorm.ReadFields` 決定保留哪些欄位。與 Claude 那支不同，**所有自由文字都換成合成文字**，因為本機的檔是真的工作內容。測試要證明原文的任何字串值都不會原樣出現在輸出；列舉值與型別名稱列白名單。
-- 案例：一般對話、指令成功與失敗、多檔修改（add／delete／update／改名）、拒絕、中斷、回合錯誤、subagent、MCP 與網路搜尋、壓縮、`legacy`。本機沒有樣本的形狀依原始碼手寫，README 註明是合成的。
+- 黃金檔一律依量測到的形狀手寫合成，不從真的對話檔產生。另有一支只在本機、給了目錄才跑的測試，拿真的 rollout 檔驗證正規化器，只輸出筆數。
+- 案例：一般對話、指令成功與失敗、多檔修改（add／delete／update／改名）、拒絕、中斷、回合錯誤、subagent、MCP 與網路搜尋、壓縮、`legacy`。本機沒有樣本的形狀依原始碼寫，README 註明案例都是合成的。
 - 放在 `testdata/conversation/v1/codex-rollout/<case>/`，MANIFEST 的 `source` 是 `codex-rollout`。
 
 ## P3b：找檔、燈號、能力表、註冊
@@ -221,7 +221,7 @@ type Normalizer interface {
 
 ## 隱私
 
-rollout 是真的對話內容：錯誤訊息、log、測試輸出都不得帶內容或路徑。進 repo 的測試資料一律洗過或手寫，提交前再搜尋一次。
+rollout 是真的對話內容：錯誤訊息、log、測試輸出都不得帶內容或路徑。進 repo 的測試資料一律手寫合成，提交前再搜尋一次。
 
 ## 風險
 

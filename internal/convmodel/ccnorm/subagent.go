@@ -137,7 +137,7 @@ func (n *Normalizer) subagentOf(s *convmodel.Step, tur object) *convmodel.Subage
 	if typ == "" {
 		typ = tur.str("subagent_type")
 	}
-	desc, _ = capText(desc, convmodel.MaxInputString)
-	typ, _ = capText(typ, maxDenial)
+	desc, _ = convmodel.CapText(desc, convmodel.MaxInputString)
+	typ, _ = convmodel.CapText(typ, maxDenial)
 	return &convmodel.Subagent{AgentID: id, Description: desc, Type: typ, Async: jsonTrue(tur.get("isAsync"))}
 }

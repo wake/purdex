@@ -35,7 +35,7 @@ func (n *Normalizer) newStep(b block, taken []convmodel.Item, at int64) (convmod
 	}
 	tool := b.obj.str("name")
 	in, _ := parseObject(b.obj.get("input"))
-	input, cut := capInput(b.obj.get("input"))
+	input, cut := convmodel.CapInput(b.obj.get("input"))
 	s := &convmodel.Step{
 		ID: id, At: at, Kind: kindOf(tool), Tool: tool,
 		Summary: summaryOf(tool, in), StartedAt: at,
@@ -139,7 +139,7 @@ func (n *Normalizer) toolResultRow(l *rawLine, blocks []block, off int64) {
 		r.blocks, _ = contentBlocks(b.obj.get("content"))
 		r.text = joinText(r.blocks)
 		if len(results) == 1 {
-			r.denial, _ = capText(l.str(l.ToolDenialKind), maxDenial)
+			r.denial, _ = convmodel.CapText(l.str(l.ToolDenialKind), maxDenial)
 			r.tur = l.ToolUseResult
 		}
 		n.applyResult(b.obj.str("tool_use_id"), r, off)

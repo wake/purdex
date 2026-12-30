@@ -56,14 +56,14 @@ func (n *Normalizer) assistantRow(l *rawLine, off int64) {
 			if b.text == "" {
 				continue
 			}
-			text, cut := capText(b.text, convmodel.MaxText)
+			text, cut := convmodel.CapText(b.text, convmodel.MaxText)
 			items = append(items, convmodel.Item{Type: convmodel.ItemAgentText, AgentText: &convmodel.AgentText{
 				ID: next(), At: l.at, Markdown: text, Truncated: cut,
 			}})
 		case "thinking":
 			if l.str(l.ThinkingDisplay) == "updates" && strings.TrimSpace(b.text) != "" {
 				// Trim before capping so trailing blanks never cause a false truncation.
-				text, cut := capText(strings.TrimRightFunc(b.text, unicode.IsSpace), convmodel.MaxText)
+				text, cut := convmodel.CapText(strings.TrimRightFunc(b.text, unicode.IsSpace), convmodel.MaxText)
 				items = append(items, convmodel.Item{Type: convmodel.ItemAgentText, AgentText: &convmodel.AgentText{
 					ID: next(), At: l.at, Markdown: text, Truncated: cut, Progress: true,
 				}})
@@ -73,7 +73,7 @@ func (n *Normalizer) assistantRow(l *rawLine, off int64) {
 			if b.text == "" && dur == 0 {
 				continue // nothing to show: no text, no duration
 			}
-			text, cut := capText(b.text, convmodel.MaxText)
+			text, cut := convmodel.CapText(b.text, convmodel.MaxText)
 			items = append(items, convmodel.Item{Type: convmodel.ItemThinking, Thinking: &convmodel.Thinking{
 				ID: next(), At: l.at, Text: text, Truncated: cut, DurationMS: dur,
 			}})
@@ -144,7 +144,7 @@ func (n *Normalizer) countTokens(tr *turnRec, l *rawLine, msg object, off int64)
 // agent_text. A later real reply in the same turn clears it: only the turn's
 // last assistant row decides.
 func (n *Normalizer) apiError(l *rawLine, off int64, text string) {
-	msg, _ := capText(text, convmodel.MaxText)
+	msg, _ := convmodel.CapText(text, convmodel.MaxText)
 	ti := n.ensureTurn(l.uuid, l.at, off)
 	n.turns[ti].apiErr = &convmodel.TurnError{Kind: l.str(l.Error), Message: msg}
 	n.attribute(ti, l.at)
@@ -164,7 +164,7 @@ func (n *Normalizer) modelChanged(ti int, model string, at, off int64) {
 	}
 	n.upsert(tr.t.ID, convmodel.Item{Type: convmodel.ItemSystem, System: &convmodel.System{
 		ID: tr.t.ID + "#model", At: at, Kind: convmodel.SystemModelChanged,
-		Detail: marshalNoEscape(struct {
+		Detail: convmodel.MarshalNoEscape(struct {
 			Model string `json:"model"`
 		}{model}),
 	}}, off)
@@ -184,7 +184,7 @@ func (n *Normalizer) handoff(ti int, entry string, at, off int64) {
 	tr := n.turns[ti]
 	n.upsert(tr.t.ID, convmodel.Item{Type: convmodel.ItemSystem, System: &convmodel.System{
 		ID: tr.t.ID + "#handoff", At: at, Kind: convmodel.SystemHandoff,
-		Detail: marshalNoEscape(struct {
+		Detail: convmodel.MarshalNoEscape(struct {
 			To string `json:"to"`
 		}{to}),
 	}}, off)

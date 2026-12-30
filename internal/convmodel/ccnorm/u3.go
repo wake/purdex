@@ -64,7 +64,7 @@ func questionOf(in object) *convmodel.StepQuestion {
 
 // trimCap is a blank-trimmed input string, capped like any string of the step input.
 func trimCap(s string) string {
-	s, _ = capText(strings.TrimSpace(s), convmodel.MaxInputString)
+	s, _ = convmodel.CapText(strings.TrimSpace(s), convmodel.MaxInputString)
 	return s
 }
 
@@ -93,7 +93,7 @@ func withAnswers(q *convmodel.StepQuestion, tur object) *convmodel.StepQuestion 
 			}
 		}
 		if len(picked) == 0 {
-			s, _ = capText(s, convmodel.MaxText)
+			s, _ = convmodel.CapText(s, convmodel.MaxText)
 			picked = []string{s}
 		}
 		answers = append(answers, picked)
@@ -155,7 +155,7 @@ func searchScopeOf(tool string, in object) *convmodel.SearchScope {
 	case "Grep", "Glob":
 		for _, k := range [...]string{"path", "glob"} {
 			if s := strings.TrimSpace(in.str(k)); s != "" {
-				w, _ := capText(s, convmodel.MaxInputString)
+				w, _ := convmodel.CapText(s, convmodel.MaxInputString)
 				return &convmodel.SearchScope{Where: w}
 			}
 		}
@@ -175,7 +175,7 @@ func createdDiff(tool string, d *convmodel.Diff, path string, tur object) *convm
 		if path == "" {
 			path = tur.str("filePath")
 		}
-		p, _ := capText(path, maxDiffLine)
+		p, _ := convmodel.CapText(path, convmodel.MaxDiffLine)
 		return &convmodel.Diff{Path: p, Exact: true, Created: true}
 	}
 	c := *d
@@ -194,7 +194,7 @@ func (d compactDetail) json() json.RawMessage {
 	if d == (compactDetail{}) {
 		return nil
 	}
-	return marshalNoEscape(d)
+	return convmodel.MarshalNoEscape(d)
 }
 
 // compactSummary gives the compaction the summary Claude Code wrote after its boundary (the isCompactSummary row),
@@ -214,7 +214,7 @@ func (n *Normalizer) compactSummary(blocks []block, off int64) {
 	}
 	var d compactDetail
 	_ = json.Unmarshal(it.System.Detail, &d)
-	d.Summary, d.Truncated = capText(text, convmodel.MaxText)
+	d.Summary, d.Truncated = convmodel.CapText(text, convmodel.MaxText)
 	sys := *it.System
 	sys.Detail = d.json()
 	n.upsert(tr.t.ID, convmodel.Item{Type: convmodel.ItemSystem, System: &sys}, off)

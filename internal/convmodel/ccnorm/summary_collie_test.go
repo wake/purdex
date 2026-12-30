@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/wake/purdex/internal/convmodel"
 )
 
 // U3-0 (plan D12): every kind's one-line summary, side by side with Collie's `summarizeToolInput` (bridge/journal/text.ts, 1.17.2).
@@ -62,7 +64,7 @@ func TestSummary_AgainstCollie(t *testing.T) {
 		if (c.collie != c.ours) != (c.why != "") {
 			t.Errorf("%s: collie %q ours %q why %q: a difference needs a reason, and a reason needs a difference", c.name, c.collie, c.ours, c.why)
 		}
-		if !utf8.ValidString(got) || len([]rune(got)) > maxSummaryRunes+1 {
+		if !utf8.ValidString(got) || len([]rune(got)) > convmodel.MaxSummaryRunes+1 {
 			t.Errorf("%s: summary is not one short valid line: %q", c.name, got)
 		}
 	}
