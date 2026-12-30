@@ -121,7 +121,9 @@ type Config struct {
 	// MaxTries is how many candidates one round tries to claim before it waits for the next (a 409 goes to the next candidate).
 	MaxTries int
 	Now      func() time.Time
-	Logf     func(format string, args ...any)
+	// Clock reads the wall clock and the monotonic clock at one moment, to tell that the machine has slept (wake.go); nil: the system's.
+	Clock func() (wall time.Time, mono time.Duration)
+	Logf  func(format string, args ...any)
 }
 
 // deferKey is a queued job of one origin's queue: ids are made by each origin, so the source is part of it.
@@ -133,6 +135,7 @@ type Loop struct {
 	y   *yield.Yielder
 	// ownerRule is whether y was made for a host with an owner rule
 	ownerRule bool
+	wake      wakeState
 
 	mu        sync.Mutex
 	deferred  map[deferKey]time.Time // a job left to a faster host -> when this host first left it (on its own clock); it is told once
@@ -175,6 +178,9 @@ func New(cfg Config) *Loop {
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
+	}
+	if cfg.Clock == nil {
+		cfg.Clock = systemClock()
 	}
 	if cfg.Logf == nil {
 		cfg.Logf = log.Printf
@@ -251,6 +257,7 @@ func (l *Loop) Round(ctx, jobCtx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
+	settling := l.settlingAfterSleep() // in every round, also one that takes nothing: the wait counts from the wake
 	st := l.cfg.Settings()
 	var facts *wire.Facts
 	if l.cfg.Facts != nil {
@@ -276,7 +283,7 @@ func (l *Loop) Round(ctx, jobCtx context.Context) {
 		l.clearWaiting()
 		return
 	}
-	if !st.Enabled || !d.MayClaim || facts == nil {
+	if !st.Enabled || !d.MayClaim || facts == nil || settling {
 		l.clearWaiting() // a worker that takes nothing is not waited for
 		return
 	}
@@ -468,6 +475,9 @@ func (l *Loop) claimRanked(ctx, jobCtx context.Context, ranked []pick.Scored, by
 		o, ok := byHost[sc.Source]
 		if !ok {
 			continue
+		}
+		if l.settlingAfterSleep() { // the machine may have slept while the queues were read
+			return
 		}
 		r := l.cfg.Ctl.Start(jobCtx, o.Conn, sc, l.finish(byHost))
 		if r.Claimed() {
