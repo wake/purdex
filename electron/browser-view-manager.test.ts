@@ -120,6 +120,28 @@ describe('BrowserViewManager', () => {
     expect(log).not.toHaveBeenCalled()
   })
 
+  describe('open in tab', () => {
+    const tabHost = (destroyed = false) => ({ isDestroyed: () => destroyed, webContents: { send: vi.fn() } })
+
+    it.each([['the owning window by default', false], ['the tab window when one is given', true]])('sends to %s', async (_name, given) => {
+      const m = await newManager()
+      const own = win() as unknown as ReturnType<typeof tabHost>
+      const parent = tabHost()
+      m.open(own as never, PAGE, 'p1', given ? parent as never : undefined)
+      m.openTab(m.getEntryByWebContents(views()[0].webContents as never)!, 'https://b.example/')
+      expect((given ? parent : own).webContents.send.mock.calls).toEqual([['browser-view:open-in-tab', 'https://b.example/']])
+      expect((given ? own : parent).webContents.send).not.toHaveBeenCalled()
+    })
+
+    it('sends nothing to a destroyed tab window', async () => {
+      const m = await newManager()
+      const parent = tabHost(true)
+      m.open(win(), PAGE, 'p1', parent as never)
+      m.openTab(m.getEntryByWebContents(views()[0].webContents as never)!, 'https://b.example/')
+      expect(parent.webContents.send).not.toHaveBeenCalled()
+    })
+  })
+
   describe('load errors', () => {
     const URL_ = 'http://localhost:1/'
     const ERR = { code: -102, url: URL_ }

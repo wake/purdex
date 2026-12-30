@@ -36,7 +36,7 @@ const from = (sender: Contents, senderFrame: object | null = sender.mainFrame) =
 const manager = {
   open: vi.fn(), background: vi.fn(), navigate: vi.fn(), resize: vi.fn(), goBack: vi.fn(), goForward: vi.fn(),
   reload: vi.fn(), stop: vi.fn(), print: vi.fn(), destroy: vi.fn(), pushStateNow: vi.fn(),
-  getEntryByWebContents: vi.fn(),
+  getEntryByWebContents: vi.fn(), openTab: vi.fn(),
 }
 const mini = { open: vi.fn(), moveToTab: vi.fn() }
 
@@ -155,22 +155,23 @@ describe('arguments', () => {
 describe('link-click', () => {
   const guestPage = contents({})
   const host = contents()
+  const entry = { window: { webContents: host } }
   const click = (data: unknown, sender: Contents = guestPage) => h.listeners.get('browser-view:link-click')!(from(sender), data)
-  const acted = () => host.send.mock.calls.length + h.openExternal.mock.calls.length
+  const acted = () => manager.openTab.mock.calls.length + h.openExternal.mock.calls.length
 
   beforeEach(() => {
-    manager.getEntryByWebContents.mockImplementation((wc) => (wc === guestPage ? { window: { webContents: host } } : undefined))
+    manager.getEntryByWebContents.mockImplementation((wc) => (wc === guestPage ? entry : undefined))
   })
 
   it('sends Shift-click to the OS browser', () => {
     click({ url: URL_OK, shiftKey: true, targetBlank: false })
     expect(h.openExternal.mock.calls).toEqual([[URL_OK]])
-    expect(host.send).not.toHaveBeenCalled()
+    expect(manager.openTab).not.toHaveBeenCalled()
   })
 
-  it('opens a _blank link as a tab in the host window', () => {
+  it('opens a _blank link as a tab', () => {
     click({ url: URL_OK, shiftKey: false, targetBlank: true })
-    expect(host.send.mock.calls).toEqual([['browser-view:open-in-tab', URL_OK]])
+    expect(manager.openTab.mock.calls).toEqual([[entry, URL_OK]])
     expect(h.openExternal).not.toHaveBeenCalled()
   })
 

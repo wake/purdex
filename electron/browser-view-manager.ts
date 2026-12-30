@@ -36,6 +36,8 @@ interface ViewEntry {
   paneId: string
   url: string
   window: BrowserWindow
+  /** Where the page's new tabs go: a mini window has no tab strip, so its parent. */
+  tabWindow: BrowserWindow
   state: 'active' | 'background'
   lastActiveAt: number
   cleanupListeners?: () => void
@@ -74,7 +76,7 @@ export class BrowserViewManager {
     this.checkInterval = setInterval(() => this.checkMemoryLimit(), 30_000)
   }
 
-  open(win: BrowserWindow, url: string, paneId: string): void {
+  open(win: BrowserWindow, url: string, paneId: string, tabWindow = win): void {
     // If already exists, just activate
     if (this.views.has(paneId)) {
       this.activate(paneId)
@@ -113,6 +115,7 @@ export class BrowserViewManager {
       paneId,
       url: loadUrl,
       window: win,
+      tabWindow,
       state: 'active',
       lastActiveAt: Date.now(),
       error: snapshot?.error ?? null,
@@ -219,6 +222,12 @@ export class BrowserViewManager {
       entry.view.webContents.close()
     } catch { /* already closed */ }
     this.views.delete(paneId)
+  }
+
+  openTab(entry: ViewEntry, url: string): void {
+    try {
+      if (!entry.tabWindow.isDestroyed()) entry.tabWindow.webContents.send('browser-view:open-in-tab', url)
+    } catch { /* window may be closed */ }
   }
 
   getEntryByWebContents(wc: WebContents): ViewEntry | undefined {

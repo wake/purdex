@@ -69,7 +69,8 @@ describe('MiniWindowManager guards its window', () => {
     const m = new MiniWindowManager(v as never)
     m.open(p, 'https://example.com/')
     const mini = wins[1]
-    expect(v.open).toHaveBeenCalledWith(expect.anything(), 'https://example.com/', 'mini-1')
+    // The fourth argument is where the page's tabs go: the mini window has no tab strip.
+    expect(v.open).toHaveBeenCalledWith(expect.anything(), 'https://example.com/', 'mini-1', p)
     expect(mini.loadURL).toHaveBeenCalledWith('app://./mini-browser.html?paneId=mini-1')
     m.moveToTab('mini-1')
     expect(wins[0].wc.send).toHaveBeenCalledWith('browser-view:open-in-tab', 'https://example.com/a')

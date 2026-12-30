@@ -105,10 +105,7 @@ export function registerBrowserViewIpc(
       // Fire-and-forget; the helper catches so there is no unhandled rejection.
       void openAllowedExternalUrl(url)
     } else {
-      // Notify parent window SPA to open new browser tab
-      try {
-        entry.window.webContents.send('browser-view:open-in-tab', url)
-      } catch { /* window may be closed */ }
+      manager.openTab(entry, url)
     }
   })
 }
