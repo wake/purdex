@@ -122,11 +122,11 @@ func (m *Module) readProjection(r *sessionRead) (*SessionProjection, error) {
 			return m.projectionForSessionFallback(r, snap)
 		}
 		ids := snap.paneCandidates(r.listed)
-		sel, err := m.scopedProjection(r, snap, ids)
+		sel, serr := m.scopedProjection(r, snap, ids) // not := err, the re-list below sets the outer one
 		// A session the cached listing does not know may be brand new, and a name it gives elsewhere may just have been
 		// renamed: list once more before concluding either (a forced listing is never fromCache).
-		if err != nil || !fromCache || !(len(ids) == 0 || (sel != nil && sel.NameMoved)) {
-			return sel, err
+		if serr != nil || !fromCache || !(len(ids) == 0 || (sel != nil && sel.NameMoved)) {
+			return sel, serr
 		}
 		snap, fromCache, err = m.cachedPaneSnapshot(true)
 	}

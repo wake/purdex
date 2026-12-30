@@ -294,3 +294,62 @@ func TestSessionRename_UnmovedNameCostsNoExtraCall(t *testing.T) {
 	want(1) // fills the cache
 	want(0)
 }
+
+// The forced re-list of a moved name times out: that is the read's failure, not a reason to ask tmux again.
+func TestSessionRename_FailedRelistFailsTheRead(t *testing.T) {
+	r := newRenameRig(t)
+	r.m.paneSnapTTL = time.Minute
+	counted := &countingStuck{stuckFake: &stuckFake{FakeExecutor: r.fake}}
+	r.m.tmux = counted
+	if _, err := r.m.projectionForSession("work"); err != nil { // the cache now holds "work"
+		t.Fatal(err)
+	}
+	r.rename()
+	shortLookupBudget(t, 30*time.Millisecond)
+	counted.stuck, counted.lists = true, 0
+	check := r.seedOthersState()
+	if r.emit(t, "renamed") {
+		t.Fatal("a failed read was sent")
+	}
+	if got := r.sentUnder(t, r.code9); len(got) != 0 {
+		t.Errorf("sent %q, want nothing", got)
+	}
+	check(t)
+	r.m.mu.Lock()
+	defer r.m.mu.Unlock()
+	if got, ok := r.m.currentStatus["renamed"]; ok {
+		t.Errorf("currentStatus[renamed] = %q, want none", got)
+	}
+	if counted.lists != 1 {
+		t.Errorf("%d listings, want the one forced re-list", counted.lists)
+	}
+}
+
+type countingStuck struct {
+	*stuckFake
+	lists int
+}
+
+func (c *countingStuck) ListPanePlacements(ctx context.Context) (map[string]tmux.PanePlacement, error) {
+	c.lists++
+	return c.stuckFake.ListPanePlacements(ctx)
+}
+
+// The next hook under the new name, through HTTP: $9's light and "renamed" follow it; "work" is $10's and untouched.
+func TestSessionRename_NextHookUnderTheNewName(t *testing.T) {
+	r := newRenameRig(t)
+	r.m.paneSnapTTL = time.Minute
+	if _, err := r.m.projectionForSession("work"); err != nil { // the cache now holds "work"
+		t.Fatal(err)
+	}
+	r.rename()
+	check := r.seedOthersState()
+	postOK(t, r.m, `{"tmux_session":"renamed","tmux_session_id":"$9","tmux_pane_id":"%5","sender_pid":100,"sender_start_time":"t100","agent_type":"cc","purdex_name":"PdxStop","raw_event":{"session_id":"s1","cwd":"/w"}}`)
+	wantOnlyIdle(t, r.sentUnder(t, r.code9))
+	check(t)
+	r.m.mu.Lock()
+	defer r.m.mu.Unlock()
+	if got := r.m.currentStatus["renamed"]; got != agentpkg.StatusIdle {
+		t.Errorf("currentStatus[renamed] = %q, want idle", got)
+	}
+}

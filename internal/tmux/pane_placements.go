@@ -22,7 +22,7 @@ type PanePlacement struct {
 
 // listPanePlacementsFormat separates its fields with a space, not a TAB (tmux
 // without a UTF-8 client locale rewrites a TAB in -F output to "_", alpha.340),
-// and puts the session name last: a name may hold spaces, the other three
+// and puts the session name last: a name may hold spaces, the other four
 // fields cannot, so the row is split into at most five parts.
 const listPanePlacementsFormat = "#{pane_id} #{pane_pid} #{session_activity} #{session_id} #{session_name}"
 
