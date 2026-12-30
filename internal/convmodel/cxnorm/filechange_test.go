@@ -51,6 +51,10 @@ func TestFileChange(t *testing.T) {
 			"/a", `{"changes":[{"path":"/a","type":"update"}]}`,
 			convmodel.Diff{Path: "/a", Added: 1, Removed: 1, Hunks: []convmodel.Hunk{
 				hunk(1, 1, 1, 2, " a", "+b", " "), hunk(9, 2, 10, 1, "-c", `\ No newline at end of file`, " d")}}},
+		"lone CR ends a line": {changesOf("/a", updated("@@ -1 +1,2 @@\n-old\r+new\r+b\r\n", "null")), "/a", `{"changes":[{"path":"/a","type":"update"}]}`,
+			convmodel.Diff{Path: "/a", Added: 2, Removed: 1, Hunks: []convmodel.Hunk{hunk(1, 1, 1, 2, "-old\r", "+new\r", "+b\r")}}},
+		"delete with lone CR": {changesOf("/a", `{"type":"delete","content":"a\r\rb\r\nc\r"}`), "/a", `{"changes":[{"path":"/a","type":"delete"}]}`,
+			convmodel.Diff{Path: "/a", Removed: 4, Hunks: []convmodel.Hunk{hunk(1, 4, 0, 0, "-a\r", "-\r", "-b\r", "-c\r")}}},
 		"rename and edit": {changesOf("/a", updated("@@ -1 +1 @@\n-a\n+b\n", `"/n"`)),
 			"/n", `{"changes":[{"move_path":"/n","path":"/a","type":"update"}]}`,
 			convmodel.Diff{Path: "/n", Added: 1, Removed: 1, Hunks: []convmodel.Hunk{hunk(1, 1, 1, 1, "-a", "+b")}}},
@@ -102,6 +106,16 @@ func TestFileChangeSeveral(t *testing.T) {
 	s = one(t, fileChanges(changesOf(many...), ""), "")
 	if len(s.Diffs) != 50 || s.OmittedDiffs != 1 || s.Summary != "51 files" || s.Diffs[49].Path != "/f49" {
 		t.Errorf("%d diffs, %d omitted, summary %q", len(s.Diffs), s.OmittedDiffs, s.Summary)
+	}
+}
+
+func TestFileChangeInputIsCapped(t *testing.T) {
+	var many []string
+	for i := range 50 {
+		many = append(many, fmt.Sprintf("/%s/%02d", strings.Repeat("d", 400), i), added(1))
+	}
+	if s := one(t, fileChanges(changesOf(many...), ""), ""); !s.InputTruncated || len(s.Input) > convmodel.MaxInput || len(s.Diffs) != 50 {
+		t.Errorf("input %d bytes, truncated %v, %d diffs", len(s.Input), s.InputTruncated, len(s.Diffs))
 	}
 }
 

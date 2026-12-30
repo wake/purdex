@@ -25,6 +25,10 @@ type fileChanged struct {
 	rawChange
 }
 
+// lineEnds puts a "\n" after each lone "\r": Codex counts one as a line end,
+// and everything here cuts at "\n".
+var lineEnds = strings.NewReplacer("\r\n", "\r\n", "\r", "\r\n")
+
 // fileChange converts a FileChange item. stdout only lists the paths again, so
 // it is not read.
 func (n *Normalizer) fileChange(s *convmodel.Step, item json.RawMessage) {
@@ -48,6 +52,7 @@ func (n *Normalizer) fileChange(s *convmodel.Step, item json.RawMessage) {
 			n.skipDyn("file_change:" + f.Type)
 			continue
 		}
+		f.Content, f.Diff = lineEnds.Replace(f.Content), lineEnds.Replace(f.Diff)
 		if f.MovePath == p {
 			f.MovePath = ""
 		}
