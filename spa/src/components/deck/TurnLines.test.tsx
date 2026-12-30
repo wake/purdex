@@ -166,7 +166,7 @@ describe('LiveTurnLine', () => {
     const el = screen.getByTestId('turn-live')
     expect(el.dataset.kind).toBe('waiting')
     expect(el).toHaveClass('text-status-warning-text')
-    expect(el.textContent).toContain('Waiting for you')
+    expect(el.textContent).toContain('Waiting for the user')
   })
   it('nothing while idle; stops its timer when it goes', () => {
     vi.useFakeTimers({ now: T0 })

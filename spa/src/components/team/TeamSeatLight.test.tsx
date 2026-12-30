@@ -88,17 +88,32 @@ describe('TeamSeatLight — light note', () => {
     expect(square.style.width).toBe(`${OVERLAY_DOT.size}px`)
     expect(square).toHaveAttribute('data-status', 'idle')
     expect(square).toHaveAttribute('role', 'img')
-    expect(square).toHaveAttribute('title', '已中斷')
-    expect(square).toHaveAttribute('aria-label', '已中斷')
+    expect(square).toHaveAttribute('title', '使用者終止')
+    expect(square).toHaveAttribute('aria-label', '使用者終止')
     expect(screen.queryByTestId('team-panel-light-dot')).toBeNull()
   })
 
   it('a failed light says why on the diamond', () => {
     indicator.value = { agentStatus: 'error', isUnread: false, tabIndicatorStyle: 'overlay', lightNote: { kind: 'failed', reason: 'server_error', message: 'boom' } }
     render(<TeamSeatLight hostId="h" sessionCode="s" />)
-    const wrapper = screen.getByRole('img', { name: 'Server error: boom' })
-    expect(wrapper).toHaveAttribute('title', 'Server error: boom')
+    const wrapper = screen.getByRole('img', { name: 'Stopped on error: Server error: boom' })
+    expect(wrapper).toHaveAttribute('title', 'Stopped on error: Server error: boom')
     expect(wrapper).toContainElement(screen.getByTestId('team-panel-light-error'))
+  })
+})
+
+describe('TeamSeatLight — names', () => {
+  it.each([
+    ['running', false, '執行中'], ['waiting', false, '等使用者回答'], ['idle', true, '執行完成'], ['error', false, '錯誤停止'], ['idle', false, undefined],
+  ] as const)('%s (unread=%s) is named %s', (agentStatus, isUnread, name) => {
+    act(() => { useI18nStore.getState().setLocale('zh-TW') })
+    indicator.value = { agentStatus, isUnread, tabIndicatorStyle: 'overlay' }
+    const { container } = render(<TeamSeatLight hostId="h" sessionCode="s" />)
+    const light = container.querySelector('[title]')
+    expect(light?.getAttribute('title')).toBe(name)
+    expect(light?.getAttribute('aria-label')).toBe(name)
+    act(() => { useI18nStore.getState().setLocale('en') })
+    indicator.value = { agentStatus: 'idle', isUnread: false, tabIndicatorStyle: 'overlay' }
   })
 })
 
@@ -115,7 +130,7 @@ describe('TeamSeatLight — stale', () => {
     expect(dot.style.width).toBe(`${OVERLAY_DOT.size}px`)
     vi.setSystemTime(1000 + 3 * 60_000)
     fireEvent.mouseEnter(dot)
-    expect(dot).toHaveAttribute('title', '45 分鐘沒有更新')
+    expect(dot).toHaveAttribute('title', '連線逾時：45 分鐘沒有更新')
     cleanup()
     indicator.value = { ...indicator.value, isUnread: true }
     render(<TeamSeatLight hostId="h" sessionCode="s" />)

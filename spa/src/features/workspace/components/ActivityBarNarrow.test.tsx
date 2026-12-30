@@ -298,7 +298,8 @@ describe('ActivityBarNarrow — stale pill', () => {
     render(
       <ActivityBarNarrow workspaces={[{ id: 'w1', name: 'Alpha', tabs: ['t1'], activeTabId: null }]} activeWorkspaceId={null} onSelectWorkspace={() => {}} onSelectHome={() => {}} onAddWorkspace={() => {}} onOpenHosts={() => {}} onOpenSettings={() => {}} />,
     )
-    const pill = screen.getByRole('button', { name: /Alpha, stale/ }).previousElementSibling as HTMLElement
+    const pill = screen.getByRole('button', { name: 'Alpha, Connection timed out' }).previousElementSibling as HTMLElement
+    expect(screen.getByTestId('ws-tooltip')).toHaveTextContent('Alpha (Connection timed out)')
     expect(pill.style.border).toBe('1px dashed rgb(250, 204, 21)')
     expect(pill.style.backgroundColor).toBe('transparent')
     expect(pill.className).not.toContain('animate-breathe')

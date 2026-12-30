@@ -238,7 +238,7 @@ describe('the running chain', () => {
 
   it('without a running chain the header says the status word', () => {
     mount({ status: 'waiting' })
-    expect(screen.getByTestId('chat-header-status')).toHaveTextContent('Waiting for you')
+    expect(screen.getByTestId('chat-header-status')).toHaveTextContent('Waiting for the user')
     expect(screen.getByTestId('chat-header-title')).toHaveTextContent('my tab')
   })
 })

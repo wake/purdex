@@ -58,7 +58,7 @@ describe('the running line', () => {
   })
   it('the waiting line stays as it is', () => {
     render(<LiveTurnLine status="waiting" background={{ shell: 1 }} turns={[{ outcome: 'running', started_at: T0, items: [] }]} />)
-    expect(screen.getByTestId('turn-live').textContent).toBe('✻Waiting for you')
+    expect(screen.getByTestId('turn-live').textContent).toBe('✻Waiting for the user')
   })
 })
 
