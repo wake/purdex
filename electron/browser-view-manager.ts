@@ -103,8 +103,8 @@ export class BrowserViewManager {
       },
     })
 
-    // Security: restrict navigation to http/https
-    view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    // Security: restrict new windows and navigation to http/https
+    const pageWindows = attachPageWindows(view.webContents, (to) => this.openTab(entry, to))
     view.webContents.on('will-navigate', (event, navUrl) => {
       if (!isAllowedUrl(navUrl)) event.preventDefault()
     })
@@ -118,7 +118,7 @@ export class BrowserViewManager {
       url: loadUrl,
       window: win,
       tabWindow,
-      pageWindows: attachPageWindows(),
+      pageWindows,
       state: 'active',
       lastActiveAt: Date.now(),
       error: snapshot?.error ?? null,
@@ -311,7 +311,9 @@ export class BrowserViewManager {
   private startIdleTimer(paneId: string): void {
     this.clearTimer(paneId)
     this.timers.set(paneId, setTimeout(() => {
-      this.discard(paneId)
+      // Discarding a view closes its popups, so one with a popup open (OAuth, say) waits another round.
+      if (this.views.get(paneId)?.pageWindows.hasPopup()) this.startIdleTimer(paneId)
+      else this.discard(paneId)
     }, DEFAULTS.idleTimeoutMs))
   }
 
@@ -351,13 +353,17 @@ export class BrowserViewManager {
     this.clearTimer(paneId)
   }
 
-  private enforceMaxBackground(): void {
-    const bgEntries = Array.from(this.views.values())
+  private backgroundOldestFirst(): ViewEntry[] {
+    return Array.from(this.views.values())
       .filter((e) => e.state === 'background')
       .sort((a, b) => a.lastActiveAt - b.lastActiveAt)
+  }
 
-    while (bgEntries.length > DEFAULTS.maxBackground) {
-      const oldest = bgEntries.shift()!
+  private enforceMaxBackground(): void {
+    const bgEntries = this.backgroundOldestFirst()
+    const excess = Math.max(0, bgEntries.length - DEFAULTS.maxBackground)
+
+    for (const oldest of bgEntries.filter((e) => !e.pageWindows.hasPopup()).slice(0, excess)) {
       try {
         this.discard(oldest.paneId)
       } catch { /* view or window may have been destroyed concurrently */ }
@@ -380,13 +386,8 @@ export class BrowserViewManager {
     const totalMB = totalViewMemoryKB / 1024
     if (totalMB > DEFAULTS.memoryLimitMB) {
       // Discard oldest background view
-      const bgEntries = Array.from(this.views.values())
-        .filter((e) => e.state === 'background')
-        .sort((a, b) => a.lastActiveAt - b.lastActiveAt)
-
-      if (bgEntries.length > 0) {
-        this.discard(bgEntries[0].paneId)
-      }
+      const oldest = this.backgroundOldestFirst().find((e) => !e.pageWindows.hasPopup())
+      if (oldest) this.discard(oldest.paneId)
     }
   }
 
