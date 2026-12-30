@@ -1497,7 +1497,7 @@ describe('executor — a pulled section carries its shape, and a newer one locks
   })
 })
 
-/* ─── the empty placeholder of a workspace that arrived from elsewhere ─── */
+/* ─── the lock and the index: which was first, and who asks again ─── */
 
 describe('executor — the schema lock against what the index said, and when (#4475)', () => {
   const NEWER = { kind: 'schema', fingerprint: 'fp-newer', ordinal: 9 } as const
@@ -1647,6 +1647,8 @@ describe('executor — the schema lock against what the index said, and when (#4
     expect(ex.status().schemaLock).toBeNull()
   })
 })
+
+/* ─── the empty placeholder of a workspace that arrived from elsewhere ─── */
 
 describe('executor — an empty tabs placeholder is not an edit while the SOT has (or may have) content', () => {
   const remote = (section: string, rev: number, hash: string | null) => ({ hostId: HOST, profileId: PROFILE, section, rev, hash, writerClientId: OTHER_CLIENT })
