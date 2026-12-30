@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -33,4 +34,21 @@ func TestCodexWS_SnapshotThenNewRowsThenTheLight(t *testing.T) {
 	assert.Contains(t, string(c.expect("conversation.changes").Value), "one more thing")
 	src.light("waiting")
 	assert.Equal(t, "waiting", headerStatus(t, c.expect("conversation.header")))
+}
+
+// The rollout is replaced by one of a format that cannot be read: the stream closes and the reconnect is told why.
+func TestCodexWS_ARolloutThatBecomesUnreadableClosesTheStream(t *testing.T) {
+	e, _ := wsEnv(t)
+	_, p := addCodex(t, e, codexSID)
+	c := e.connectAt("codex", codexSID)
+	c.expect("conversation.snapshot")
+	c.expect("approvals.snapshot")
+	raw, err := os.ReadFile(p)
+	require.NoError(t, err)
+	legacy := strings.Replace(string(raw), `"history_mode":"paginated"`, `"history_mode":"legacy"`, 1)
+	require.NotEqual(t, string(raw), legacy)
+	require.NoError(t, os.WriteFile(p+".new", []byte(legacy), 0o644))
+	require.NoError(t, os.Rename(p+".new", p))
+	assert.True(t, c.closed(5*time.Second), "the stream stayed open")
+	assert.Equal(t, "provider_unsupported", errCode(t, e.get("/ws/conversations/codex/"+codexSID), 404))
 }
