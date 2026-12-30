@@ -37,7 +37,7 @@
 
 規則，依序：
 1. 開頭是 `http:`／`https:`（不分大小寫）→ 照寫的解析。
-2. 開頭符合 `^[a-z][a-z0-9+.-]*:` 而且冒號後面不是數字 → 是別的協定，回 `null`。
+2. 開頭符合 `^[a-z][a-z0-9+.-]*:` 而且冒號後面有東西、又不是數字 → 是別的協定，回 `null`（`user:password@host` 和 `mailto:a@b` 形狀相同，也在此列；要用就寫出 `https://`）。
 3. 其餘先用 `http://` 解析，看解析後的 hostname：是本機位址就用 `http://`，否則從原字串改用 `https://` 重新解析（不能沿用第一次的結果，`:80` 會被吃掉）。
 
 本機位址：`localhost`、`*.localhost`、`[::1]`、`127/8`、`10/8`、`172.16/12`、`192.168/16`、`100.64/10`。IPv4 範圍只比對四段都是數字的 hostname，`10.example.com` 不算。
@@ -68,6 +68,7 @@
 - `did-fail-load`：`isMainFrame` 且 `code !== -3` 才算。記到 `entry.error`、`view.setVisible(false)`、推一次。
 - `did-navigate`：清掉 `entry.error`、`setVisible(true)`、推一次。**開始載入時不清**（見實測第二條）。
 - 新增的 listener 要一起放進 `cleanupListeners`。
+- 失敗的 pane 被丟棄時，`error` 跟著 snapshot 保存與還原：重載若回 204，沒有任何事件會再報一次。這種還沒載入過任何頁面的 view，`reload()` 沒有作用，改成重新載入該網址。
 
 測試（fake `webContents` 改成記得住 listener、可以觸發）：
 - 主框架失敗：送出 `error` 且 view 隱藏；`-3` 與 `isMainFrame: false` 都不會。

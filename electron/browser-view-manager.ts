@@ -46,6 +46,7 @@ interface ViewEntry {
 interface Snapshot {
   url: string
   paneId: string
+  error: ViewEntry['error']
 }
 
 interface TabMetrics {
@@ -114,8 +115,9 @@ export class BrowserViewManager {
       window: win,
       state: 'active',
       lastActiveAt: Date.now(),
-      error: null,
+      error: snapshot?.error ?? null,
     }
+    if (entry.error) view.setVisible(false)
     this.views.set(paneId, entry)
 
     // Push state updates to the SPA in the owning window
@@ -189,7 +191,10 @@ export class BrowserViewManager {
 
   reload(paneId: string): void {
     const entry = this.views.get(paneId)
-    entry?.view.webContents.reload()
+    if (!entry) return
+    // Nothing has committed in this view (a restored one that got a 204): reload() would do nothing.
+    if (!entry.view.webContents.getURL()) load(entry.view.webContents, entry.url)
+    else entry.view.webContents.reload()
   }
 
   stop(paneId: string): void {
@@ -324,6 +329,7 @@ export class BrowserViewManager {
     this.snapshots.set(paneId, {
       url: entry.view.webContents.getURL() || entry.url,
       paneId,
+      error: entry.error,
     })
 
     // Destroy

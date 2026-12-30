@@ -181,6 +181,27 @@ describe('BrowserViewManager', () => {
       expect(sent()).toEqual([ERR, ERR])
     })
 
+    // A reload that answers 204 fires neither did-fail-load nor did-navigate, so the error has to survive the discard.
+    it('a discarded pane comes back with its error, and retry loads the failed url', async () => {
+      const { m, fail, sent } = await opened()
+      fail(-102)
+      m.background('p1')
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
+      const w = win() as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }
+      m.open(w as never, URL_, 'p1')
+      const view = views()[1]
+      expect(view.setVisible.mock.calls).toEqual([[false]])
+      m.pushStateNow('p1')
+      expect(w.webContents.send.mock.calls[0][2]).toMatchObject({ error: ERR })
+      expect(sent()).toEqual([ERR])
+
+      view.webContents.getURL.mockReturnValue('') // nothing has committed: reload() would do nothing
+      m.reload('p1')
+      expect(view.webContents.loadURL.mock.calls).toEqual([[URL_], [URL_]])
+      view.webContents.emit('did-navigate')
+      expect(view.setVisible).toHaveBeenLastCalledWith(true)
+    })
+
     it('destroy removes every listener it added', async () => {
       const { m, emit, fail, sent } = await opened()
       m.destroy('p1')
