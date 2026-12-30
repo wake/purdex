@@ -112,6 +112,22 @@ func (m *Module) answeredWait(req EventRequest) (agentpkg.Status, bool) {
 	return w.prior, w.taken && w.seq == req.identitySeq
 }
 
+// releaseSubagentWait answers the pane's current waiting when req is a tool call
+// of the agent that raised it, and numbers req's status write after that ask.
+// The record is not consumed: it must survive a failed or lost frame write so
+// the hook's retry can still clear the light. The frame no longer being waiting
+// is what stops a repeat.
+func (m *Module) releaseSubagentWait(req *EventRequest) (agentpkg.Status, bool) {
+	if m.framePriorStatus(*req) != agentpkg.StatusWaiting {
+		return "", false
+	}
+	prior, seq, ok := m.takeSubagentWait(*req, false)
+	if ok {
+		req.statusSeq = seq
+	}
+	return prior, ok
+}
+
 // framePriorStatus is the sender's stored frame status, "" when it has none.
 func (m *Module) framePriorStatus(req EventRequest) agentpkg.Status {
 	if m.frames == nil || req.TmuxPaneID == "" {
