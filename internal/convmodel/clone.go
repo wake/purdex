@@ -77,16 +77,12 @@ func cloneStep(s *Step) *Step {
 		c.Output = &o
 	}
 	if s.Diff != nil {
-		d := *s.Diff
-		d.Hunks = make([]Hunk, len(s.Diff.Hunks))
-		for i, h := range s.Diff.Hunks {
-			h.Lines = slices.Clone(h.Lines)
-			d.Hunks[i] = h
-		}
-		if s.Diff.Hunks == nil {
-			d.Hunks = nil
-		}
+		d := cloneDiff(*s.Diff)
 		c.Diff = &d
+	}
+	c.Diffs = slices.Clone(s.Diffs)
+	for i := range c.Diffs {
+		c.Diffs[i] = cloneDiff(c.Diffs[i])
 	}
 	if s.Command != nil {
 		cm := *s.Command
@@ -125,6 +121,14 @@ func cloneStep(s *Step) *Step {
 	}
 	c.Children = cloneItems(s.Children)
 	return &c
+}
+
+func cloneDiff(d Diff) Diff {
+	d.Hunks = slices.Clone(d.Hunks)
+	for i := range d.Hunks {
+		d.Hunks[i].Lines = slices.Clone(d.Hunks[i].Lines)
+	}
+	return d
 }
 
 // ID is the id of an item's variant ("" for an unknown type).

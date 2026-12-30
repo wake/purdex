@@ -270,7 +270,7 @@ func (n *Normalizer) itemRow(off int64, e *rawEvent) {
 	if known {
 		i, seen = loc.turn, true
 	}
-	it, ok := n.item(r)
+	it, ok := n.item(r, e)
 	if ok {
 		switch {
 		case seen:
