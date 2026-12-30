@@ -1,0 +1,38 @@
+// Find in page for a browser pane. Main searches the view and counts; the bar only says what to look for. It never searches on mount:
+// a tab switch keeps main's search, and a view rebuilt after a discard starts over when asked.
+import { FindBarFrame } from './FindBarFrame'
+import { closeFind, findKey, patchFind, useFindState } from '../lib/conversations/find-memory'
+import { useI18nStore } from '../stores/useI18nStore'
+import type { BrowserViewState } from '../hooks/useBrowserViewState'
+
+export function BrowserFindBar({ paneId, result }: { paneId: string; result: BrowserViewState['find'] }) {
+  const t = useI18nStore((s) => s.t)
+  const key = findKey(paneId, 'browser')
+  const { open, query, focus } = useFindState(key)
+  if (!open) return null
+
+  const search = (text: string, forward: boolean) => window.electronAPI?.browserViewFind?.(paneId, text, forward)
+  const count = !query || !result ? ''
+    : result.matches === 0 ? t('room.search.none')
+    : t('room.search.count', { current: result.active, total: result.matches })
+
+  return (
+    <FindBarFrame
+      query={query}
+      focus={focus}
+      placeholder={t('browser.find_placeholder')}
+      count={count}
+      // No result yet (a rebuilt view) still steps: that is what starts the search.
+      canStep={query !== '' && result?.matches !== 0}
+      onQueryChange={(value) => {
+        patchFind(key, { query: value })
+        search(value, true)
+      }}
+      onStep={(delta) => { if (query) search(query, delta === 1) }}
+      onClose={() => {
+        closeFind(key)
+        window.electronAPI?.browserViewFindClose?.(paneId)
+      }}
+    />
+  )
+}

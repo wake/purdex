@@ -13,8 +13,8 @@
 //   touch the units — without scrolling: only moving scrolls.
 // - The stream holds its bottom-follow while the bar is open (`useTranscriptScroll` hold), so a streaming reply cannot pull the reader off a
 //   match; every jump releases it too (`onJump`), since a match on the last screen leaves the box close enough to the end to read as "at the bottom".
-import { useEffect, useLayoutEffect, useMemo, useRef, type KeyboardEvent } from 'react'
-import { CaretDown, CaretUp, MagnifyingGlass, X } from '@phosphor-icons/react'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { FindBarFrame } from '../FindBarFrame'
 import { useI18nStore } from '../../stores/useI18nStore'
 import {
   ANCHOR_END, ANCHOR_START, anchorOrdinal, anchorPosition, findCurrent, findMatches, firstAtOrAfter, matchIdentity, normalizeQuery, relocate,
@@ -60,12 +60,9 @@ function finder(units: readonly SearchUnit[]) {
 /** How long the DOM must be quiet before the marks are laid again after it was redrawn under them. */
 const REMARK_MS = 120
 
-const BUTTON = 'p-1 rounded text-text-muted hover:text-text-primary hover:bg-surface-hover disabled:opacity-40 disabled:pointer-events-none'
-
 export function FindBar({ memoryKey, owner, container, units, fold, onClose, onJump }: FindBarProps) {
   const t = useI18nStore((s) => s.t)
   const { query, sel, win, focus, seek } = useFindState(memoryKey)
-  const inputRef = useRef<HTMLInputElement>(null)
   // Set by whatever moves to a match (typing, next, previous, coming back to the bar); the layout effect scrolls once and clears it.
   // A bar that mounts with a search already in it (a tab or view switch) takes the reader to the match again.
   const wantScroll = useRef(true)
@@ -83,11 +80,6 @@ export function FindBar({ memoryKey, owner, container, units, fold, onClose, onJ
   }, [units, memoryKey, sel, win])
   const { matches, truncated, truncatedBefore, truncatedAfter } = searching ? search(query, win) : NO_RESULT
   const current = useMemo(() => findCurrent(units, matches, sel), [units, matches, sel])
-
-  useEffect(() => {
-    inputRef.current?.focus()
-    inputRef.current?.select()
-  }, [focus])
 
   // `seekFind` from outside the bar (a sidebar result). Declared before the effect below, which does the scrolling.
   useLayoutEffect(() => { if (seek) wantScroll.current = true }, [seek])
@@ -194,60 +186,12 @@ export function FindBar({ memoryKey, owner, container, units, fold, onClose, onJ
     patchFind(memoryKey, { win: anchor, sel: matchIdentity(units, result.matches, j) })
   }
 
-  const onInputKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== 'Enter') return
-    // An IME's Enter commits the composition; it is not a search step.
-    if (e.nativeEvent.isComposing) return
-    e.preventDefault()
-    move(e.shiftKey ? -1 : 1)
-  }
-
-  // Escape anywhere in the bar — the input or a button.
-  const onBarKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== 'Escape') return
-    // An IME's Escape cancels the composition.
-    if (e.nativeEvent.isComposing) return
-    // Already handled — a dialog above takes Escape in the capture phase and marks it: one Escape closes one thing.
-    if (e.defaultPrevented) return
-    e.preventDefault()
-    e.stopPropagation()
-    onClose()
-  }
-
   const count = !searching ? ''
     : matches.length === 0 ? t('room.search.none')
     : t(truncated ? 'room.search.count_more' : 'room.search.count', { current: current + 1, total: matches.length })
 
   return (
-    <div data-testid="find-bar" role="search" onKeyDown={onBarKeyDown} className="shrink-0 border-b border-border-subtle bg-surface-secondary">
-      <div className="flex items-center gap-1.5 px-3 py-1">
-        <MagnifyingGlass size={14} className="shrink-0 text-text-muted" />
-        <input
-          ref={inputRef}
-          data-testid="find-input"
-          type="search"
-          value={query}
-          onChange={(e) => onChange(e.target.value)}
-          onKeyDown={onInputKeyDown}
-          placeholder={t('room.search.placeholder')}
-          aria-label={t('room.search.placeholder')}
-          className="min-w-0 flex-1 bg-transparent text-sm text-text-primary outline-none placeholder:text-text-muted [&::-webkit-search-cancel-button]:hidden"
-        />
-        {/* Always mounted: a live region added with its text is not announced. */}
-        <span data-testid="find-count" aria-live="polite" className="shrink-0 text-xs tabular-nums text-text-muted">{count}</span>
-        <button type="button" data-testid="find-prev" className={BUTTON} disabled={matches.length === 0} onClick={() => move(-1)}
-          title={t('room.search.prev')} aria-label={t('room.search.prev')}>
-          <CaretUp size={14} />
-        </button>
-        <button type="button" data-testid="find-next" className={BUTTON} disabled={matches.length === 0} onClick={() => move(1)}
-          title={t('room.search.next')} aria-label={t('room.search.next')}>
-          <CaretDown size={14} />
-        </button>
-        <button type="button" data-testid="find-close" className={BUTTON} onClick={onClose}
-          title={t('room.search.close')} aria-label={t('room.search.close')}>
-          <X size={14} />
-        </button>
-      </div>
-    </div>
+    <FindBarFrame query={query} focus={focus} placeholder={t('room.search.placeholder')} count={count} canStep={matches.length > 0}
+      onQueryChange={onChange} onStep={move} onClose={onClose} />
   )
 }
