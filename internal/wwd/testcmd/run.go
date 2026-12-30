@@ -87,6 +87,9 @@ func Run(ctx context.Context, o Options) int {
 	if code, stop := checkPool(ctx, o, o.Args.Task, p.Body.Labels); stop {
 		return code
 	}
+	if ctx.Err() != nil { // interrupted while the job was prepared or the pool was asked: the POST is never made
+		return interrupted(o, false)
+	}
 	resp, err := o.API.Submit(ctx, p.Body)
 	if err != nil {
 		return failSubmit(ctx, o, err)
@@ -265,8 +268,8 @@ func failPrepare(o Options, err error) int {
 }
 
 // failSubmit maps a refusal by wwd: 400 is the caller's (a bad submission, a snapshot the git directory does not hold), 422 is
-// a job no host can ever take, 503 means the queue is not available. With no answer at all the job may have been taken, so it
-// is not sent again.
+// a job no host can ever take, 503 means the queue is not available. With no answer, or a 2xx that cannot be read, the job may
+// have been taken, so it is not sent again.
 func failSubmit(ctx context.Context, o Options, err error) int {
 	var se *client.StatusError
 	if errors.As(err, &se) {
@@ -285,6 +288,10 @@ func failSubmit(ctx context.Context, o Options, err error) int {
 	if errors.Is(err, client.ErrUnavailable) && !notRunning(err) {
 		fmt.Fprintf(o.Stderr, "pdx test: wwd did not answer; the job may be accepted: check `pdx jobs`, do not resend (%v)\n", err)
 		return ExitNoWWD
+	}
+	if errors.Is(err, client.ErrBadResponse) {
+		fmt.Fprintf(o.Stderr, "pdx test: unreadable answer; the job may be accepted: check `pdx jobs`, do not resend (%v)\n", err)
+		return ExitFailed
 	}
 	return failWWD(o, err)
 }

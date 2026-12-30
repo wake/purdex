@@ -141,9 +141,8 @@ type infoAnswered struct{ *client.Client }
 func (infoAnswered) Info(context.Context) (wire.Info, error) { return wire.Info{Alias: "mlab"}, nil }
 
 func TestASlowWWDIsNotCalledNotRunning(t *testing.T) {
-	var posts atomic.Int32
 	slowSubmit := http.NewServeMux()
-	slowSubmit.HandleFunc("POST /v1/jobs", func(w http.ResponseWriter, r *http.Request) { posts.Add(1); hang(w, r) })
+	slowSubmit.HandleFunc("POST /v1/jobs", hang)
 	slowInfo := http.NewServeMux()
 	slowInfo.HandleFunc("GET /v1/info", hang)
 
@@ -173,10 +172,48 @@ func TestASlowWWDIsNotCalledNotRunning(t *testing.T) {
 		if code != ExitNoWWD || !strings.HasPrefix(errOut, tc.want) || !strings.Contains(errOut, "context deadline exceeded") || strings.Contains(errOut, "not running") {
 			t.Errorf("%s: code %d err %q", name, code, errOut)
 		}
-		t.Log(errOut)
 	}
-	if posts.Load() > 1 {
-		t.Errorf("the job was sent %d times", posts.Load())
+}
+
+// wwd has the POST in all of these, and the caller learns no job id: it is told to look, and the job is sent once.
+func TestASubmissionWithoutAUsableAnswerIsNotSentAgain(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answer http.HandlerFunc
+		code   int
+		want   string
+	}{
+		"cut":        {func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }, ExitNoWWD, "pdx test: wwd did not answer;"},
+		"unreadable": {func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{"id":""}`)) }, ExitFailed, "pdx test: unreadable answer;"},
+	} {
+		var posts atomic.Int32
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST /v1/jobs", func(w http.ResponseWriter, r *http.Request) { posts.Add(1); tc.answer(w, r) })
+		code, _, errOut := run(t, Options{Args: args(t, "lint"), API: infoAnswered{client.New(serveWWD(t, mux))}})
+		if code != tc.code || !strings.HasPrefix(errOut, tc.want+" the job may be accepted: check `pdx jobs`, do not resend") || posts.Load() != 1 {
+			t.Errorf("%s: code %d posts %d err %q", name, code, posts.Load(), errOut)
+		}
+	}
+}
+
+// cancellingPool is a caller who leaves while the pool is asked.
+type cancellingPool struct {
+	*fakeAPI
+	cancel context.CancelFunc
+}
+
+func (a cancellingPool) Pool(ctx context.Context) (wire.Pool, error) {
+	a.cancel()
+	return wire.Pool{}, ctx.Err()
+}
+
+func TestAnInterruptBeforeTheSubmitSendsNothing(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	api := &fakeAPI{}
+	var so, se bytes.Buffer
+	code := Run(ctx, Options{Args: args(t, "go-changed", "a.test.ts"), API: cancellingPool{api, cancel}, Dir: labelRepo(t), Stdout: &so, Stderr: &se})
+	if code != ExitCancelled || api.submitted != 0 || se.String() != "pdx test: interrupted; nothing was submitted\n" {
+		t.Fatalf("code %d submitted %d err %q", code, api.submitted, se.String())
 	}
 }
 
@@ -195,7 +232,6 @@ func TestAFailedWaitNamesTheJobWhateverTheCause(t *testing.T) {
 		if code != tc.code || !strings.HasPrefix(errOut, "pdx test: job j_01JC was accepted, do not resend (pdx jobs show j_01JC)") || !strings.Contains(errOut, tc.why) {
 			t.Errorf("%s: code %d err %q", name, code, errOut)
 		}
-		t.Log(errOut)
 	}
 }
 

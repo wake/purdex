@@ -302,7 +302,6 @@ func TestFactsHistory_AForwardedCallOutlastsTheShortTimeout(t *testing.T) {
 
 // The cause of an ErrUnavailable stays in the chain: `pdx test` tells "not running" from "slow" by it.
 func TestUnavailable_KeepsTheCause(t *testing.T) {
-	gone := New(filepath.Join(t.TempDir(), "none.sock"))
 	mux := http.NewServeMux()
 	cut := func(w http.ResponseWriter, r *http.Request) { // promises more than it sends
 		w.Header().Set("Content-Length", "100")
@@ -310,7 +309,8 @@ func TestUnavailable_KeepsTheCause(t *testing.T) {
 	}
 	mux.HandleFunc("GET /v1/info", cut)
 	mux.HandleFunc("POST /v1/jobs", cut)
-	short := New(fakeWWD(t, mux))
+	sock := fakeWWD(t, mux)
+	short, gone := New(sock), New(sock+".none") // next to a short path: one too long for a socket is not ENOENT
 	for name, tc := range map[string]struct {
 		c    *Client
 		want error
