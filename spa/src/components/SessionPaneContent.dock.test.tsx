@@ -109,7 +109,7 @@ describe('the height of the footer', () => {
     render(<TabContent activeTab={sessionTab} allTabs={all} />)
     const footer = screen.getByTestId('session-footer')
     expect(footer.className).toContain('flex flex-col')
-    expect(footer.className).toContain('has-[[data-question-dock]]:max-h-[min(calc(100%_-_3rem),max(60%,21.5rem))]')
+    expect(footer.className).toContain('has-[[data-question-dock]]:max-h-[min(calc(100%_-_3rem),calc(45%_+_9.5rem))]')
     const dock = screen.getByTestId('question-dock')
     expect(dock.parentElement).toBe(footer)
     expect(dock).toHaveAttribute('data-question-dock')

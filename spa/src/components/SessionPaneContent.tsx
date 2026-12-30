@@ -175,9 +175,9 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
 
   // The footer of the deck AND the chat, top to bottom: [dock cards (U3-4 stacks them here)] → quick replies → input → status row.
   const footer = (ctx: DeckFooterContext) => (
-    // With a question card open the footer is capped, and the card's content gives way: 3rem stays for the conversation; within that, the footer
-    // takes at most 60% of the column, but not less than 21.5rem (so that a short pane still has a usable card).
-    <div data-testid="session-footer" className="flex flex-col has-[[data-question-dock]]:max-h-[min(calc(100%_-_3rem),max(60%,21.5rem))]">
+    // With a question card open the footer is capped, and the card's content gives way (it scrolls): the card gets about 45% of the column
+    // (9.5rem is the room of the input and the status row under it), and 3rem always stays for the conversation.
+    <div data-testid="session-footer" className="flex flex-col has-[[data-question-dock]]:max-h-[min(calc(100%_-_3rem),calc(45%_+_9.5rem))]">
       <QuestionDock ctx={ctx} />
       <div className="shrink-0">
         <QuickReplies paneKey={ctx.paneKey} hostId={ctx.hostId} sessionId={ctx.sessionId} capabilities={ctx.capabilities} asking={ctx.asking} />
