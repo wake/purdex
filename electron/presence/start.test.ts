@@ -108,4 +108,33 @@ describe('startPresence', () => {
       rmSync(s.dir, { recursive: true, force: true })
     }
   })
+
+  it('hostAccess follows the list the reporter accepted', () => {
+    const s = setup()
+    const host = (hostId: string, baseUrl: string, token: string | null) => ({ hostId, baseUrl, token })
+    const hand = (rev: number, ...hosts: ReturnType<typeof host>[]) => s.call('presence:set-hosts', { rev, hosts })
+    try {
+      expect(s.h.hostAccess('h1')).toBeUndefined() // no list yet
+      hand(5, host('h1', 'http://a:1', TOKEN), host('h2', 'https://b:2', null))
+      expect(s.h.hostAccess('h1')).toEqual({ origin: 'http://a:1', token: TOKEN })
+      expect(s.h.hostAccess('h2')).toEqual({ origin: 'https://b:2', token: null })
+      expect(s.h.hostAccess('nope')).toBeNull()
+
+      hand(4, host('h1', 'http://old:1', 'old')) // ignored: older rev
+      expect(s.h.hostAccess('h1')).toEqual({ origin: 'http://a:1', token: TOKEN })
+      expect(s.h.hostAccess('h2')).not.toBeNull()
+
+      hand(5, host('h1', 'http://c:3', TOKEN)) // a second window, same rev: the later one wins
+      expect(s.h.hostAccess('h1')).toEqual({ origin: 'http://c:3', token: TOKEN })
+
+      hand(6, host('h1', 'http://c:3', 'tok-new'))
+      expect(s.h.hostAccess('h1')).toEqual({ origin: 'http://c:3', token: 'tok-new' })
+
+      hand(7)
+      expect(s.h.hostAccess('h1')).toBeNull()
+    } finally {
+      s.h.stop()
+      rmSync(s.dir, { recursive: true, force: true })
+    }
+  })
 })
