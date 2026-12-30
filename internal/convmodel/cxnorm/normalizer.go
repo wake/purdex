@@ -48,6 +48,7 @@ type Normalizer struct {
 	turns  []*turnRec
 	turnAt map[string]int     // turn id → index in turns
 	itemAt map[string]itemLoc // item id → where it lives; ids are unique across turns
+	agents map[string]*agentRec
 
 	usage    *convmodel.Usage
 	settings *convmodel.Settings
@@ -80,6 +81,7 @@ func New(o Options) *Normalizer {
 		dynKeys: map[string]struct{}{},
 		turnAt:  map[string]int{},
 		itemAt:  map[string]itemLoc{},
+		agents:  map[string]*agentRec{},
 	}
 }
 
@@ -272,7 +274,7 @@ func (n *Normalizer) itemRow(off int64, e *rawEvent) {
 	if known {
 		i, seen = loc.turn, true
 	}
-	it, ok := n.item(r, e)
+	it, ok := n.item(r, e, off)
 	if ok {
 		switch {
 		case seen:
