@@ -536,7 +536,7 @@ nav.toc a{display:block;padding:2px 0}
 <h2 id="s13"><span class="n">13</span>能力宣告 <span class="tag p">建議</span></h2>
 <p>daemon 在每個對話上附一份能力表。採用<b>分級制，沒宣告到的一律當不支援</b>，再加上<b>具名的理由</b>。</p>
 <pre>capabilities: {
-  source:          "mod" | "transcript" | "nexen" | "app_server",     ← 這個對話的資料主要從哪裡來
+  source:          "mod" | "transcript" | "nexen" | "app_server" | "rollout",   ← 這個對話的資料主要從哪裡來
   text_streaming:  "none" | "message" | "token",
   thinking:        "none" | "duration" | "summary",
   answer_question / answer_permission / answer_plan: "none" | "terminal_only" | "remote",

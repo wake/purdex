@@ -169,6 +169,37 @@ func validateStep(s *Step) error {
 			return fmt.Errorf("diff flagged truncated but only %d hunk lines", lines)
 		}
 	}
+	return validateDiffs(s)
+}
+
+// validateDiffs checks a change of several files.
+func validateDiffs(s *Step) error {
+	switch n := len(s.Diffs); {
+	case n == 1:
+		return errors.New("diffs holds one file, which goes in diff")
+	case n > 0 && s.Diff != nil:
+		return errors.New("diffs and diff are both set")
+	case n > MaxStepDiffs:
+		return fmt.Errorf("diffs holds %d files, over the %d cap", n, MaxStepDiffs)
+	case s.OmittedDiffs < 0 || (s.OmittedDiffs > 0 && n != MaxStepDiffs):
+		return fmt.Errorf("omitted_diffs %d with %d diffs: it is positive only when diffs is full", s.OmittedDiffs, n)
+	}
+	lines, truncated := 0, false
+	for i, d := range s.Diffs {
+		if d.Path == "" {
+			return fmt.Errorf("diffs[%d] has no path", i)
+		}
+		for _, h := range d.Hunks {
+			lines += len(h.Lines)
+		}
+		truncated = truncated || d.Truncated
+	}
+	switch {
+	case lines > MaxDiffLines:
+		return fmt.Errorf("diffs hold %d hunk lines, over the %d cap", lines, MaxDiffLines)
+	case truncated && lines < MaxDiffLines:
+		return fmt.Errorf("diffs flagged truncated but only %d hunk lines", lines)
+	}
 	return nil
 }
 
@@ -265,6 +296,9 @@ func validateStepExtras(s *Step) error {
 	}
 	if r := s.Read; r != nil && (r.Offset < 0 || r.Limit < 0 || (r.Offset == 0 && r.Limit == 0)) {
 		return fmt.Errorf("read range offset %d limit %d: negative, or neither given", r.Offset, r.Limit)
+	}
+	if a := s.Subagent; a != nil && !slices.Contains([]SubagentState{"", SubagentRunning, SubagentDone, SubagentFailed, SubagentInterrupted}, a.State) {
+		return fmt.Errorf("unknown subagent state %q", a.State)
 	}
 	if sc := s.Search; sc != nil && sc.Where == "" {
 		return errors.New("search scope is empty")
