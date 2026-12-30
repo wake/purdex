@@ -1,0 +1,28 @@
+// Which addresses mean "this machine", as seen by the host a pane is bound to.
+// Imports nothing: the SPA keeps an identical copy.
+
+const LOCALHOST_NAME = /^([a-z0-9_-]+\.)*localhost$/
+
+export function isLoopbackHost(hostname: string): boolean {
+  const h = hostname.toLowerCase()
+  if (h === '[::1]') return true
+  const name = h.endsWith('.') ? h.slice(0, -1) : h
+  return name === '127.0.0.1' || LOCALHOST_NAME.test(name)
+}
+
+export function isLoopbackUrl(url: string): boolean {
+  try {
+    const u = new URL(url)
+    return (u.protocol === 'http:' || u.protocol === 'https:') && isLoopbackHost(u.hostname)
+  } catch {
+    return false
+  }
+}
+
+export function isHostId(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value)
+}
+
+export function hostFor(url: string, hostId?: string): string | undefined {
+  return isLoopbackUrl(url) ? hostId : undefined
+}
