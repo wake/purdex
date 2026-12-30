@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { Globe } from '@phosphor-icons/react'
 import { useI18nStore } from '../stores/useI18nStore'
+import { normalizeUrl } from '../lib/url-utils'
 import { useBrowserHistoryStore } from '../stores/useBrowserHistoryStore'
 import type { NewTabProviderProps } from '../lib/new-tab-registry'
 
@@ -30,14 +31,8 @@ export function BrowserNewTabSection({ onSelect }: NewTabProviderProps) {
     : urls
 
   const submit = useCallback((value: string) => {
-    if (!value.trim()) return
-    const finalUrl = value.includes('://') ? value : `https://${value}`
-    try {
-      const parsed = new URL(finalUrl)
-      if (!['http:', 'https:'].includes(parsed.protocol)) return
-    } catch {
-      return
-    }
+    const finalUrl = normalizeUrl(value)
+    if (!finalUrl) return
     addUrl(finalUrl)
     onSelect({ kind: 'browser', url: finalUrl })
   }, [addUrl, onSelect])

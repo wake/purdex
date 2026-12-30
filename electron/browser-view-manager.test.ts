@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { join } from 'node:path'
 
-interface FakeView { options: unknown; webContents: ReturnType<typeof fakeContents>; setBounds: () => void }
+interface FakeView { options: unknown; webContents: ReturnType<typeof fakeContents>; setBounds: () => void; setVisible: ReturnType<typeof vi.fn> }
 
 const h = vi.hoisted(() => ({
   calls: [] as string[],
@@ -11,10 +11,15 @@ const h = vi.hoisted(() => ({
 
 function fakeContents() {
   let current = ''
+  const listeners = new Map<string, Set<(...args: unknown[]) => void>>()
   return {
     loadURL: vi.fn((url: string) => { current = url; return h.loadError ? Promise.reject(h.loadError) : Promise.resolve() }),
     getURL: vi.fn(() => current),
-    setWindowOpenHandler: vi.fn(), on: vi.fn(), off: vi.fn(), close: vi.fn(),
+    setWindowOpenHandler: vi.fn(), close: vi.fn(),
+    on: vi.fn((event: string, fn: (...args: unknown[]) => void) => { listeners.set(event, (listeners.get(event) ?? new Set()).add(fn)) }),
+    off: vi.fn((event: string, fn: (...args: unknown[]) => void) => { listeners.get(event)?.delete(fn) }),
+    emit: (event: string, ...args: unknown[]) => listeners.get(event)?.forEach((fn) => fn(...args)),
+    getTitle: () => '', canGoBack: () => false, canGoForward: () => false, isLoading: () => false,
     isDestroyed: () => false,
     getOSProcessId: () => 1,
     backgroundThrottling: false,
@@ -25,6 +30,7 @@ vi.mock('electron', () => ({
   WebContentsView: class {
     webContents = fakeContents()
     setBounds = vi.fn()
+    setVisible = vi.fn()
     constructor(public options: unknown) { h.calls.push('view'); h.views.push(this) }
   },
   BrowserWindow: class {},
@@ -112,5 +118,96 @@ describe('BrowserViewManager', () => {
     m.open(win(), PAGE, 'p1')
     await vi.advanceTimersByTimeAsync(0)
     expect(log).not.toHaveBeenCalled()
+  })
+
+  describe('load errors', () => {
+    const URL_ = 'http://localhost:1/'
+    const ERR = { code: -102, url: URL_ }
+
+    async function opened() {
+      const m = await newManager()
+      const w = win() as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }
+      m.open(w as never, URL_, 'p1')
+      const view = views()[0]
+      const { emit } = view.webContents
+      const fail = (code: number, isMainFrame = true) => emit('did-fail-load', {}, code, 'ERR', URL_, isMainFrame)
+      const sent = () => w.webContents.send.mock.calls.map((c) => (c[2] as { error: unknown }).error)
+      return { m, view, emit, fail, sent }
+    }
+
+    it('sends error: null while nothing has failed', async () => {
+      const { emit, sent } = await opened()
+      emit('did-start-loading')
+      expect(sent()).toEqual([null])
+    })
+
+    it('a main-frame failure is pushed once and hides the view', async () => {
+      const { view, fail, sent } = await opened()
+      fail(-102)
+      expect(sent()).toEqual([ERR])
+      expect(view.setVisible.mock.calls).toEqual([[false]])
+    })
+
+    it.each([['an aborted load', -3, true], ['a subframe failure', -102, false]])('ignores %s', async (_name, code, isMainFrame) => {
+      const { view, fail, sent } = await opened()
+      fail(code, isMainFrame)
+      expect(sent()).toEqual([])
+      expect(view.setVisible).not.toHaveBeenCalled()
+    })
+
+    it('a load that starts and stops without navigating keeps the error', async () => {
+      const { view, emit, fail, sent } = await opened()
+      fail(-102)
+      emit('did-start-loading')
+      emit('did-stop-loading')
+      expect(sent()).toEqual([ERR, ERR, ERR])
+      expect(view.setVisible.mock.calls).toEqual([[false]])
+    })
+
+    it('a navigation clears the error and shows the view', async () => {
+      const { view, emit, fail, sent } = await opened()
+      fail(-102)
+      emit('did-navigate')
+      expect(sent()).toEqual([ERR, null])
+      expect(view.setVisible.mock.calls).toEqual([[false], [true]])
+    })
+
+    it('a backgrounded and reopened pane still reports the error', async () => {
+      const { m, fail, sent } = await opened()
+      fail(-102)
+      m.background('p1')
+      m.open(win(), URL_, 'p1')
+      m.pushStateNow('p1')
+      expect(sent()).toEqual([ERR, ERR])
+    })
+
+    // A reload that answers 204 fires neither did-fail-load nor did-navigate, so the error has to survive the discard.
+    it('a discarded pane comes back with its error, and retry loads the failed url', async () => {
+      const { m, fail, sent } = await opened()
+      fail(-102)
+      m.background('p1')
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
+      const w = win() as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }
+      m.open(w as never, URL_, 'p1')
+      const view = views()[1]
+      expect(view.setVisible.mock.calls).toEqual([[false]])
+      m.pushStateNow('p1')
+      expect(w.webContents.send.mock.calls[0][2]).toMatchObject({ error: ERR })
+      expect(sent()).toEqual([ERR])
+
+      view.webContents.getURL.mockReturnValue('') // nothing has committed: reload() would do nothing
+      m.reload('p1')
+      expect(view.webContents.loadURL.mock.calls).toEqual([[URL_], [URL_]])
+      view.webContents.emit('did-navigate')
+      expect(view.setVisible).toHaveBeenLastCalledWith(true)
+    })
+
+    it('destroy removes every listener it added', async () => {
+      const { m, emit, fail, sent } = await opened()
+      m.destroy('p1')
+      fail(-102)
+      emit('did-navigate')
+      expect(sent()).toEqual([])
+    })
   })
 })

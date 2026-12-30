@@ -1,6 +1,7 @@
 import { useEffect, useRef, useCallback } from 'react'
 import { GlobeX } from '@phosphor-icons/react'
 import { BrowserToolbar } from './BrowserToolbar'
+import { BrowserLoadError } from './BrowserLoadError'
 import { useBrowserViewState } from '../hooks/useBrowserViewState'
 import { useBrowserViewResize } from '../hooks/useBrowserViewResize'
 import { useI18nStore } from '../stores/useI18nStore'
@@ -104,7 +105,10 @@ export function BrowserPane({ paneId, url }: BrowserPaneProps) {
         onPopOut={handlePopOut}
       />
       {/* Content area: WebContentsView overlays this div */}
-      <div ref={contentRef} className="flex-1" />
+      <div ref={contentRef} className="flex-1">
+        {/* Main hides the view after a failed load, so this shows through */}
+        {state.error && !state.isLoading && <BrowserLoadError error={state.error} onRetry={handleReload} />}
+      </div>
     </div>
   )
 }
