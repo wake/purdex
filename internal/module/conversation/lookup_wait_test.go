@@ -94,13 +94,17 @@ func TestLookupWait_AFailingLookupIsNotRepeatedOnEveryPoll(t *testing.T) {
 	for name, gone := range map[string]bool{"the file is gone": true, "what is found cannot be read": false} {
 		t.Run(name, func(t *testing.T) {
 			probe, _, path := probedStream(t, time.Hour)
-			before := probe.lookups.Load()
+			settled(t, "the follower has looked the file up", func() bool { return probe.lookups.Load() >= 2 })
+			before, failed := probe.lookups.Load(), probe.failed.Load()
 			if gone {
 				require.NoError(t, os.Remove(path))
-			} else {
-				probe.brokenBelow.Store(math.MaxInt64)
 			}
-			settled(t, "it looks again", func() bool { return probe.lookups.Load() > before })
+			probe.brokenBelow.Store(math.MaxInt64) // the held file stays readable after a remove: the follower must let go of it
+			if gone {
+				settled(t, "a lookup fails", func() bool { return probe.failed.Load() > failed })
+			} else {
+				settled(t, "it looks again", func() bool { return probe.lookups.Load() > before })
+			}
 			start := time.Now() // before the count is read: every lookup counted falls inside the measured time
 			n, ticks := probe.lookups.Load(), probe.ticks.Load()
 			settled(t, "50 polls", func() bool { return probe.ticks.Load() >= ticks+50 })
@@ -116,7 +120,7 @@ func TestLookupWait_AFailingLookupIsNotRepeatedOnEveryPoll(t *testing.T) {
 func TestLookupWait_TheStreamRecoversWhenTheFileIsBack(t *testing.T) {
 	probe, c, path := probedStream(t, 20*time.Millisecond)
 	require.NoError(t, os.Remove(path))
-	settled(t, "a lookup fails", func() bool { return probe.failed.Load() > 0 })
+	settled(t, "lookups go on failing", func() bool { return probe.failed.Load() >= 3 }) // past the cap, still looking
 	require.NoError(t, os.WriteFile(path, []byte(userRow("u9", 10, "back again")+"\n"), 0o644))
 	for !strings.Contains(string(c.read().Value), "back again") {
 	}
