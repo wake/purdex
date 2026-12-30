@@ -32,63 +32,51 @@
 ### 1.3 讀程式碼另外看到的
 
 - pane 的內容是 `{ kind: 'browser', url }`，沒有主機；分頁內容會經 profile sync 同步到別台 Mac。
-- 本機的 `hostId` 在各台 Mac 不保證相同，同步時由 `mapContent` 換成 wire id；它目前不認識 `browser`。
 - `WebContentsView` 疊在 DOM 上面。工具列的「⋯」選單（`BrowserToolbarMenu`）往下展開，照版面會被網頁蓋住。這是推斷，還沒在真 App 上確認。
 - `openAllowedExternalUrl` 失敗時把整個 error 印進 log，`loadURL()` 的 rejection 沒有人接；兩者的訊息都可能含完整網址。
 
 ## 2. 分期
 
-一張 PR 一期。PR 1 與 PR 2 **要在同一版出**：partition 在 PR 1 變一次、PR 2 又變一次，分兩版出會讓登入被清兩次。
+四張 PR，依序做：
 
 | PR | 內容 | 預估 |
 |---|---|---|
-| 1 | Electron 的底：獨立 partition、權限預設拒絕、送件者與參數驗證、log 只記 origin、清掉死程式碼 | 550 行／10 檔 |
-| 2 | 主機傳到 pane：從連結開的分頁記住主機，存進分頁內容，同步時換 id | 400 行／17 檔 |
-| 3 | 頁面本身：網址正規化、錯誤頁、`window.open`、重啟後回到最後網址 | 600 行／15 檔 |
-| 4 | 工具列：頁內搜尋、DevTools、「⋯」選單改用原生選單 | 500 行／14 檔 |
-| 5 | 權限提示列（逐站台記住）與下載 | 600 行／14 檔 |
+| 1 | Electron 的底：獨立 partition、權限預設拒絕、送件者與參數驗證、log 只記 origin、清掉死程式碼 | 420 行／6 檔 |
+| 2 | 頁面本身：網址正規化、錯誤頁、`window.open`、重啟後回到最後網址 | 600 行／15 檔 |
+| 3 | 工具列：頁內搜尋、DevTools、「⋯」選單改用原生選單 | 500 行／14 檔 |
+| 4 | 下載與權限提示列（逐站台記住） | 600 行／14 檔 |
 
-比 brief 預期的多一張：權限提示與下載都是新的信任邊界，和工具列放在一起會超過 15 檔，審查也難聚焦。
+PR 1 之後另有一張獨立的小 PR，替其他只該由 App 頁面呼叫的 IPC 補上送件者檢查（§5）。
 
 ## 3. 行為
 
-### 3.1 儲存空間（PR 1、2）
+### 3.1 儲存空間（PR 1）
 
-- 有主機的 pane 用 `persist:browser-<sha256(hostId) 的前 16 碼>`；沒有主機的用 `persist:browser`。雜湊是為了讓任何 hostId 都能當目錄名，也不必信任它的字元。
-- partition 在 view 建立時決定，之後不變。同一個 pane 導覽到別的站也留在同一個空間，否則 OAuth 轉址會斷。
-- 主機的來源：
-
-| 從哪裡開 | 主機 |
-|---|---|
-| 終端機連結、對話裡的連結、變更面板的連結 | 那個終端機／對話／變更面板所屬的主機 |
-| guest 裡開出來的分頁、迷你視窗、迷你視窗移回分頁 | 沿用原 pane 的 |
-| New Tab 輸入網址 | 沒有，用共用的那一個 |
-| 拿不到主機的連結（例如部分子代理面板） | 沒有，用共用的那一個 |
-
-- 分頁內容加選填的 `hostId`；舊分頁沒有這一欄，照「沒有主機」處理。`mapContent` 要認得它，本機 id 不可以原樣同步出去。
+- 所有瀏覽器 pane 與迷你視窗共用一個 partition：`persist:browser`，與 App 自己的 session 分開。
+- 不分主機。這推翻 brief 定案 4 的「每台主機一個」（lead 2026-12-30 裁定）：第一期沒有改寫網址或轉發，同一個網址從哪台主機點開都是同一個站，分開只會讓同一個站要登入兩次。
 - 使用者看得到的變化：所有既有登入清掉一次。CHANGELOG 要寫明。
 - 預設 session 裡舊的 cookie 不清：App 自己的資料也在那裡，誤刪的代價比留著大。
 
-### 3.2 權限（PR 1 全部拒絕，PR 5 加提示）
+### 3.2 權限（PR 1 全部拒絕，PR 4 加提示）
 
-- 每個瀏覽器 partition 都設 `setPermissionRequestHandler` 與 `setPermissionCheckHandler`，預設拒絕。App 自己的 session 不動。
+- `persist:browser` 設 `setPermissionRequestHandler` 與 `setPermissionCheckHandler`，預設拒絕。App 自己的 session 不動。
 - 不問就放行的只有兩項：`fullscreen`（影片全螢幕）與 `clipboard-sanitized-write`（網頁的「複製」按鈕）。現在就能用，拒絕會讓一般網頁壞掉，而且都讀不到使用者的資料。
-- PR 5 起，攝影機、麥克風、定位、通知四項會在工具列下方出現一列提示（拒絕／允許）；其餘照舊直接拒絕。
+- PR 4 起，攝影機、麥克風、定位、通知四項會在工具列下方出現一列提示（拒絕／允許）；其餘照舊直接拒絕。
   - 只受理最上層頁面的請求；iframe 一律拒絕。
-  - 允許後記在 main process 的 userData，鍵是 partition＋origin＋權限；SPA 不存，也不能指定 origin。拒絕只在那一頁有效，重新載入可以再問。
+  - 允許後記在 main process 的 userData，鍵是 origin＋權限；SPA 不存，也不能指定 origin。拒絕只在那一頁有效，重新載入可以再問。
   - 有允許過的站台，「⋯」選單多一項「重設這個網站的權限」。
   - 導覽到別頁、關閉或丟棄 pane 時，還沒回答的請求當作拒絕。切走分頁再切回來，提示還在。
-- 已知限制：App 的 entitlements 沒有攝影機與麥克風，Electron 的 Info.plist 也沒有定位的用途說明，所以在 macOS 上允許之後可能仍拿不到裝置。PR 5 動工前先確認；要改打包設定就另外請示。
+- 已知限制：App 的 entitlements 沒有攝影機與麥克風，Electron 的 Info.plist 也沒有定位的用途說明，所以在 macOS 上允許之後可能仍拿不到裝置。PR 4 動工前先確認。打包設定不改：拿不到的項目不提示，維持拒絕；全部都拿不到就不做提示列。確認結果先給 lead 再定。
 
 ### 3.3 IPC 的信任邊界（PR 1，之後每張 PR 沿用）
 
 App 頁面呼叫的每個 `browser-view:*` 與 `shell:open-external` handler 都要通過同一個檢查，三項都成立才受理：
 
 1. `BrowserWindow.fromWebContents(sender)?.webContents === sender`（排除 guest view）；
-2. `sender.session === session.defaultSession`（排除 PR 3 放行的 popup，它自己就是一個 BrowserWindow）；
+2. `sender.session === session.defaultSession`（排除 PR 2 放行的 popup，它自己就是一個 BrowserWindow）；
 3. 送件的是最上層 frame。
 
-不成立就不做事，回 `undefined`。參數檢查型別與長度：`paneId` 1～128 字、網址至多 8192 字且是 http／https、`hostId` 選填且至多 256 字、bounds 是有限數字。
+不成立就不做事，回 `undefined`。參數檢查型別與長度：`paneId` 1～128 字、網址至多 8192 字且是 http／https、bounds 是有限數字。
 
 唯一由 guest 送的 `browser-view:link-click` 反過來：送件者必須是登記中的 view，內容當成不受信任的資料檢查。
 
@@ -96,7 +84,7 @@ App 頁面呼叫的每個 `browser-view:*` 與 `shell:open-external` handler 都
 
 只印 origin 與錯誤碼。網址、標題、error 物件都不印。`loadURL()` 的 rejection 要接住。Electron 自己在載入失敗時會往 stderr 印含網址的警告，我們關不掉，列為已知限制。
 
-### 3.5 網址（PR 3）
+### 3.5 網址（PR 2）
 
 位址列、New Tab、迷你視窗用同一套規則：
 
@@ -104,42 +92,42 @@ App 頁面呼叫的每個 `browser-view:*` 與 `shell:open-external` handler 都
 - `localhost:3000` 要當成主機加埠，不是協定。
 - 有寫協定的照寫的；http／https 以外不開。
 
-迷你視窗是獨立的 HTML，不載入 SPA 模組，所以由 main process 給結果或在該檔重寫一份並用同一張案例表測，PR 3 的計畫再定。
+迷你視窗是獨立的 HTML，不載入 SPA 模組，所以由 main process 給結果或在該檔重寫一份並用同一張案例表測，PR 2 的計畫再定。
 
-### 3.6 載入失敗（PR 3）
+### 3.6 載入失敗（PR 2）
 
 - 最上層頁面載入失敗時，內容區改成錯誤頁：圖示、原因、網址、重試。`-3`（使用者停止或被新導覽取代）不算失敗。
 - view 藏起來，錯誤頁是 SPA 的 DOM。重試或任何新導覽開始就收起。
 - 憑證錯誤照 Electron 預設拒絕，顯示同一個錯誤頁，不提供「仍要繼續」。
 
-### 3.7 `window.open`（PR 3）
+### 3.7 `window.open`（PR 2）
 
-- `foreground-tab`／`background-tab`：在 App 裡開新分頁，沿用主機。
+- `foreground-tab`／`background-tab`：在 App 裡開新分頁。
 - `new-window`：開一個真的小視窗，保留 `window.opener`，OAuth 才走得完。它沿用同一個 partition、不帶 preload、只能導覽到 http／https（另准 `about:blank` 起始）、自己不能再開視窗；視窗標題固定顯示目前的 origin。
 - 每個 pane 同時最多 3 個小視窗，10 秒內最多開 5 個分頁，超過就忽略。
 - 原 pane 關閉時，小視窗一起關。
 
-### 3.8 重啟後回到最後網址（PR 3）
+### 3.8 重啟後回到最後網址（PR 2）
 
 - 每個 pane 的最後網址存在**這台裝置**，不寫回分頁內容：分頁內容會同步，寫回去會讓別台 Mac 上的同一個分頁跟著跳頁。
 - 存 `{ from: 分頁內容的網址, url: 最後網址 }`。`from` 和目前的分頁內容不同時不採用。
 - 只記成功載入的頁面；分頁關閉時刪掉。
 
-### 3.9 頁內搜尋、DevTools、選單（PR 4）
+### 3.9 頁內搜尋、DevTools、選單（PR 3）
 
 - Cmd-F：焦點在網頁裡時由 `before-input-event` 接，焦點在 pane 的 DOM 上時由 SPA 接。不加全域快捷鍵，否則會搶走對話與變更面板既有的 Cmd-F。
 - 搜尋列在工具列下方，沿用 `FindBar` 的樣式：輸入框、第幾個／共幾個、上一個、下一個、關閉。Enter 下一個、Shift-Enter 上一個、Esc 關閉。文字與開關狀態放在元件外，切走分頁再切回還在。
 - DevTools 以獨立視窗開，入口在「⋯」選單。
-- 「⋯」選單改由 main process 用原生選單彈出，就不會被網頁蓋住。項目由 main 固定，SPA 只能說要開選單，不能指定動作。
+- 「⋯」選單改由 main process 用原生選單彈出，就不會被網頁蓋住。現在是否真的被蓋住，PR 3 的計畫階段先確認；沒有就不改。項目由 main 固定，SPA 只能說要開選單，不能指定動作。
 
-### 3.10 下載（PR 5）
+### 3.10 下載（PR 4）
 
 - 直接存進系統的「下載」資料夾，不跳對話框；頁面決定不了位置。
 - 檔名只取最後一段，去掉控制字元與開頭的點，至多 200 bytes，空的用 `download`；已存在就加 ` (1)`，不覆寫。
 - 完成或失敗時在工具列下方出現一列：檔名、「在 Finder 顯示」、關閉。不自動開啟檔案。
 - 「在 Finder 顯示」只收下載編號，路徑由 main 查。
 - 每個 pane 同時最多 3 個下載，超過的取消。
-- 動工前確認下載的檔案有沒有 macOS 的隔離標記，沒有的話要補還是列為限制，寫進 PR 5 的計畫。
+- 動工前確認下載的檔案有沒有 macOS 的隔離標記，沒有的話要補還是列為限制，寫進 PR 4 的計畫。
 
 ### 3.11 設定覆寫與死程式碼（PR 1）
 
@@ -152,13 +140,13 @@ App 頁面呼叫的每個 `browser-view:*` 與 `shell:open-external` handler 都
 |---|---|
 | 開發站連線、點選元素 | 第二、三期另派 |
 | 遠端 agent 操作 pane、密碼管理、擴充功能、cookie 匯入、passkey、串畫面到手機 | brief 定案不做 |
+| 每台主機一個儲存空間 | 第二期（開發站連線）pane 會知道主機，到時真有衝突再分；共用的那一個留作預設，既有登入不會再被清 |
 | 縮放、靜音 | 不在 brief 的第一期清單 |
 | 下載清單、暫停續傳 | 先做完成提示；有需要再加 |
 | 閒置時間、記憶體上限、背景數量的設定 | 見 §3.11 |
-| 刪除主機時清掉它的瀏覽資料 | 要先定義何時清、能不能反悔；磁碟上會留著，另開 issue |
 | 清掉預設 session 裡的舊 cookie | 見 §3.1 |
 
 ## 5. 範圍外但要處理的風險
 
-- `fs:read`、`fs:write`、`fs:delete` 等 IPC 沒有檢查送件者。guest 的一般網頁腳本碰不到 `ipcRenderer`，但 guest 的 renderer 若被攻破，就能讀寫整個家目錄。`electron/fs-ipc.ts` 不在這條線可改的檔案裡，由 lead 決定要不要另派；§3.3 的檢查可以直接拿去用。
+- `fs:read`、`fs:write`、`fs:delete` 等 IPC 沒有檢查送件者。guest 的一般網頁腳本碰不到 `ipcRenderer`，但 guest 的 renderer 若被攻破，就能讀寫整個家目錄。`electron/fs-ipc.ts` 不在這條線可改的檔案裡，lead 裁定另開一張 PR，排在 PR 1 之後：只在 handler 入口加 §3.3 的檢查，不改其他行為。動工前先列出所有只該由 App 頁面呼叫的 channel。
 - 目前 view 的 `webPreferences` 實測值：`contextIsolation`、`sandbox`、`webSecurity` 開，`nodeIntegration` 關。沒有要改的。
