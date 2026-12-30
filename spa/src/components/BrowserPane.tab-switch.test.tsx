@@ -2,14 +2,11 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { act, render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { TabContent } from './TabContent'
-import { BrowserPane } from './BrowserPane'
-import { registerModule, clearModuleRegistry, type PaneRendererProps } from '../lib/module-registry'
+import { registerModule } from '../lib/module-registry'
+import { resetAndRegisterBuiltinModules } from '../lib/__tests__/test-bootstrap-harness'
 import { clearAllFinds, findKey, requestFind } from '../lib/conversations/find-memory'
 import { useUISettingsStore } from '../stores/useUISettingsStore'
 import { createTab, type Tab } from '../types/tab'
-
-const Browser = ({ pane, isFocusTarget }: PaneRendererProps) =>
-  pane.content.kind === 'browser' ? <BrowserPane paneId={pane.id} url={pane.content.url} isFocusTarget={isFocusTarget} /> : null
 
 afterEach(() => {
   cleanup()
@@ -26,8 +23,7 @@ describe('the browser error page across tab switches', () => {
       onBrowserViewStateUpdate: (cb: (id: string, state: unknown) => void) => { listeners.add(cb); return () => listeners.delete(cb) },
     }
     ;(window as unknown as Record<string, unknown>).electronAPI = api
-    clearModuleRegistry()
-    registerModule({ id: 'browser', name: 'Browser', panes: [{ kind: 'browser', component: Browser }] })
+    resetAndRegisterBuiltinModules() // the real browser wrapper; only the other tab's pane is a stub
     registerModule({ id: 'dashboard', name: 'Dashboard', panes: [{ kind: 'dashboard', component: () => null }] })
     useUISettingsStore.setState({ keepAliveCount: 0 })
 
@@ -67,8 +63,7 @@ describe('the find bar across tab switches', () => {
       onBrowserViewStateUpdate: (cb: (id: string, state: unknown) => void) => { states.add(cb); return () => states.delete(cb) },
     }
     ;(window as unknown as Record<string, unknown>).electronAPI = api
-    clearModuleRegistry()
-    registerModule({ id: 'browser', name: 'Browser', panes: [{ kind: 'browser', component: Browser }] })
+    resetAndRegisterBuiltinModules() // the real browser wrapper; only the other tab's pane is a stub
     registerModule({ id: 'dashboard', name: 'Dashboard', panes: [{ kind: 'dashboard', component: () => null }] })
     useUISettingsStore.setState({ keepAliveCount: 0 })
 
@@ -100,8 +95,7 @@ describe('the find bar across tab switches', () => {
     ;(window as unknown as Record<string, unknown>).electronAPI = {
       openBrowserView: vi.fn(), browserViewFind: vi.fn(), browserViewFindClose: vi.fn(), onBrowserViewFindRequested: () => () => {},
     }
-    clearModuleRegistry()
-    registerModule({ id: 'browser', name: 'Browser', panes: [{ kind: 'browser', component: Browser }] })
+    resetAndRegisterBuiltinModules() // the real browser wrapper; only the other tab's pane is a stub
     registerModule({ id: 'dashboard', name: 'Dashboard', panes: [{ kind: 'dashboard', component: () => null }] })
     useUISettingsStore.setState({ keepAliveCount: 0 })
     const leaf = (id: string) => ({ type: 'leaf' as const, pane: { id, content: { kind: 'browser' as const, url: 'http://localhost:1/' } } })
