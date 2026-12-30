@@ -66,7 +66,7 @@ PR 1 之後另有一張獨立的小 PR，替其他只該由 App 頁面呼叫的 
   - 允許後記在 main process 的 userData，鍵是 origin＋權限；SPA 不存，也不能指定 origin。拒絕只在那一頁有效，重新載入可以再問。
   - 有允許過的站台，「⋯」選單多一項「重設這個網站的權限」。
   - 導覽到別頁、關閉或丟棄 pane 時，還沒回答的請求當作拒絕。切走分頁再切回來，提示還在。
-- 藍牙裝置選擇不經過這兩個 handler。每個 guest 的 webContents（含 §3.7 的小視窗）都明確接 `select-bluetooth-device` 並取消，不依賴 Electron 沒有 listener 時的預設行為（PR 2）。
+- 藍牙裝置選擇不經過這兩個 handler：Electron 41 沒有 `select-bluetooth-device` listener 時全部取消，所以不另外接。之後若有人接了，一定要 `preventDefault`，否則會自動選第一個裝置。
 - 已知限制：App 的 entitlements 沒有攝影機與麥克風，Electron 的 Info.plist 也沒有定位的用途說明，所以在 macOS 上允許之後可能仍拿不到裝置。PR 4 動工前先確認。打包設定不改：拿不到的項目不提示，維持拒絕；全部都拿不到就不做提示列。確認結果先給 lead 再定。
 
 ### 3.3 IPC 的信任邊界（PR 1，之後每張 PR 沿用）
