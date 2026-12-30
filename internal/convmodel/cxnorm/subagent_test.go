@@ -116,7 +116,7 @@ func TestSubagentStates(t *testing.T) {
 func TestSubagentAcrossTurns(t *testing.T) {
 	f := newFeeder(t, meta(), start(1, "a"), act("a", "1", "started", "t"), start(2, "b"), act("b", "2", "interacted", "t"))
 	before := f.n.Conversation()
-	kept := f.n.Conversation()
+	kept, _ := json.Marshal(before)
 	off := f.off
 	got := f.feed(act("b", "3", "completed", "t"))
 	for _, want := range []convmodel.Change{{TurnID: "a", ItemID: "1", Offset: off}, {TurnID: "b", ItemID: "2", Offset: off}} {
@@ -127,8 +127,8 @@ func TestSubagentAcrossTurns(t *testing.T) {
 	if n := len(slices.DeleteFunc(got, func(c convmodel.Change) bool { return c.ItemID == "" })); n != 2 {
 		t.Errorf("%d item changes", n)
 	}
-	if states(f) != "1=done 2=done" || !reflect.DeepEqual(before, kept) {
-		t.Errorf("states %q, earlier copy kept %v", states(f), reflect.DeepEqual(before, kept))
+	if now, _ := json.Marshal(before); states(f) != "1=done 2=done" || string(now) != string(kept) {
+		t.Errorf("states %q, earlier copy now %s", states(f), now)
 	}
 	if got := f.feed(act("z", "4", "completed", "t")); len(got) != 0 || len(f.turns()) != 2 {
 		t.Errorf("repeated completed: %+v, %d turns", got, len(f.turns()))
