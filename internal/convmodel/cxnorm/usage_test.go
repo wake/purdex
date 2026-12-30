@@ -81,6 +81,18 @@ func TestTurnContext(t *testing.T) {
 	}
 }
 
+// Codex 0.180.0 declares permission_profile only. The rows seen so far also had
+// sandbox_policy; without it the sandbox is not shown, and the rest still is.
+func TestTurnContextWithoutSandboxPolicy(t *testing.T) {
+	f := newFeeder(t, meta(), turnCtx(`{"model":"m","effort":"low","approval_policy":"never","permission_profile":{"type":"managed","file_system":{"type":"restricted","entries":[]},"network":"restricted"},"collaboration_mode":{"mode":"default"}}`))
+	if got, want := head(t, f), `[{"model":"m","effort":"low"},{"mode":"default","approval":"never"}]`; got != want {
+		t.Errorf("head = %s, want %s", got, want)
+	}
+	if s := f.n.Stats(); s.BadJSON != 0 || len(s.Skipped) != 0 {
+		t.Errorf("stats = %+v", s)
+	}
+}
+
 func TestContext(t *testing.T) {
 	info := func(tok, window string) string {
 		return fmt.Sprintf(`{"last_token_usage":{"total_tokens":%s},"model_context_window":%s}`, tok, window)

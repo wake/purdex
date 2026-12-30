@@ -1,0 +1,20 @@
+{
+  "live": false,
+  "turns": 1,
+  "per_turn": [
+    {"id": "turn-1", "outcome": "done", "user_source": "user"}
+  ],
+  "steps": [
+    {"id": "item-ok", "kind": "execute", "status": "done"},
+    {"id": "item-failed", "kind": "execute", "status": "failed"},
+    {"id": "item-declined", "kind": "execute", "status": "denied", "denial": "declined"},
+    {"id": "item-long", "kind": "execute", "status": "done"},
+    {"id": "item-quiet", "kind": "execute", "status": "done"}
+  ],
+  "outputs": [
+    {"step": "item-ok", "total_lines": 3, "total_bytes": 23, "truncated": false},
+    {"step": "item-long", "total_lines": 1200, "total_bytes": 24000, "keep": "tail", "truncated": true},
+    {"step": "item-quiet", "total_lines": 0, "total_bytes": 0, "truncated": false}
+  ],
+  "shapes": []
+}

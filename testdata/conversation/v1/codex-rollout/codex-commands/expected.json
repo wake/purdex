@@ -1,0 +1,172 @@
+{
+  "live": false,
+  "conversation": {
+    "key": {
+      "host_id": "",
+      "provider": "codex",
+      "session_id": "00000000-0000-4000-8000-000000000001"
+    },
+    "provider": "codex",
+    "title": "",
+    "usage": {
+      "model": "model-a",
+      "effort": "low"
+    },
+    "settings": {
+      "mode": "default",
+      "approval": "on-request",
+      "sandbox": "workspace-write"
+    },
+    "turns": [
+      {
+        "id": "turn-1",
+        "index": 0,
+        "started_at": 1767225600100,
+        "ended_at": 1767225608170,
+        "outcome": "done",
+        "duration_ms": 8070,
+        "items": [
+          {
+            "type": "user",
+            "id": "item-user-1",
+            "at": 1767225600300,
+            "text": "Run the tests and show me the build log.",
+            "source": "user"
+          },
+          {
+            "type": "step",
+            "id": "item-ok",
+            "at": 1767225600520,
+            "kind": "execute",
+            "tool": "exec_command",
+            "status": "done",
+            "summary": "ls -1 src \u0026\u0026 echo done",
+            "started_at": 1767225600400,
+            "duration_ms": 120,
+            "input": {
+              "command": "ls -1 src \u0026\u0026 echo done",
+              "cwd": "/work/fixture"
+            },
+            "output": {
+              "text": "main.go\nparser.go\ndone\n",
+              "total_lines": 3,
+              "total_bytes": 23,
+              "truncated": false
+            },
+            "command": {
+              "text": "ls -1 src \u0026\u0026 echo done",
+              "exit_code": 0
+            }
+          },
+          {
+            "type": "step",
+            "id": "item-failed",
+            "at": 1767225603120,
+            "kind": "execute",
+            "tool": "exec_command",
+            "status": "failed",
+            "summary": "go test ./parser",
+            "started_at": 1767225600620,
+            "duration_ms": 2500,
+            "input": {
+              "command": "go test ./parser",
+              "cwd": "/work/fixture"
+            },
+            "output": {
+              "text": "--- FAIL: TestEmptyLine\n    parser_test.go:12: got 1, want 0\nFAIL\n",
+              "total_lines": 3,
+              "total_bytes": 66,
+              "truncated": false
+            },
+            "command": {
+              "text": "go test ./parser",
+              "exit_code": 1
+            }
+          },
+          {
+            "type": "step",
+            "id": "item-declined",
+            "at": 1767225604220,
+            "kind": "execute",
+            "tool": "exec_command",
+            "status": "denied",
+            "denial": "declined",
+            "summary": "rm -r build",
+            "started_at": 1767225603220,
+            "duration_ms": 1000,
+            "input": {
+              "command": "rm -r build",
+              "cwd": "/work/fixture"
+            },
+            "output": {
+              "text": "",
+              "total_lines": 0,
+              "total_bytes": 0,
+              "truncated": false
+            },
+            "command": {
+              "text": "rm -r build"
+            }
+          },
+          {
+            "type": "step",
+            "id": "item-long",
+            "at": 1767225607320,
+            "kind": "execute",
+            "tool": "exec_command",
+            "status": "done",
+            "summary": "make build V=1",
+            "started_at": 1767225604320,
+            "duration_ms": 3000,
+            "input": {
+              "command": "make build V=1",
+              "cwd": "/work/fixture"
+            },
+            "output": {
+              "text": "step 0382: compiled\nstep 0383: compiled\nstep 0384: compiled\nstep 0385: compiled\nstep 0386: compiled\nstep 0387: compiled\nstep 0388: compiled\nstep 0389: compiled\nstep 0390: compiled\nstep 0391: compiled\nstep 0392: compiled\nstep 0393: compiled\nstep 0394: compiled\nstep 0395: compiled\nstep 0396: compiled\nstep 0397: compiled\nstep 0398: compiled\nstep 0399: compiled\nstep 0400: compiled\nstep 0401: compiled\nstep 0402: compiled\nstep 0403: compiled\nstep 0404: compiled\nstep 0405: compiled\nstep 0406: compiled\nstep 0407: compiled\nstep 0408: compiled\nstep 0409: compiled\nstep 0410: compiled\nstep 0411: compiled\nstep 0412: compiled\nstep 0413: compiled\nstep 0414: compiled\nstep 0415: compiled\nstep 0416: compiled\nstep 0417: compiled\nstep 0418: compiled\nstep 0419: compiled\nstep 0420: compiled\nstep 0421: compiled\nstep 0422: compiled\nstep 0423: compiled\nstep 0424: compiled\nstep 0425: compiled\nstep 0426: compiled\nstep 0427: compiled\nstep 0428: compiled\nstep 0429: compiled\nstep 0430: compiled\nstep 0431: compiled\nstep 0432: compiled\nstep 0433: compiled\nstep 0434: compiled\nstep 0435: compiled\nstep 0436: compiled\nstep 0437: compiled\nstep 0438: compiled\nstep 0439: compiled\nstep 0440: compiled\nstep 0441: compiled\nstep 0442: compiled\nstep 0443: compiled\nstep 0444: compiled\nstep 0445: compiled\nstep 0446: compiled\nstep 0447: compiled\nstep 0448: compiled\nstep 0449: compiled\nstep 0450: compiled\nstep 0451: compiled\nstep 0452: compiled\nstep 0453: compiled\nstep 0454: compiled\nstep 0455: compiled\nstep 0456: compiled\nstep 0457: compiled\nstep 0458: compiled\nstep 0459: compiled\nstep 0460: compiled\nstep 0461: compiled\nstep 0462: compiled\nstep 0463: compiled\nstep 0464: compiled\nstep 0465: compiled\nstep 0466: compiled\nstep 0467: compiled\nstep 0468: compiled\nstep 0469: compiled\nstep 0470: compiled\nstep 0471: compiled\nstep 0472: compiled\nstep 0473: compiled\nstep 0474: compiled\nstep 0475: compiled\nstep 0476: compiled\nstep 0477: compiled\nstep 0478: compiled\nstep 0479: compiled\nstep 0480: compiled\nstep 0481: compiled\nstep 0482: compiled\nstep 0483: compiled\nstep 0484: compiled\nstep 0485: compiled\nstep 0486: compiled\nstep 0487: compiled\nstep 0488: compiled\nstep 0489: compiled\nstep 0490: compiled\nstep 0491: compiled\nstep 0492: compiled\nstep 0493: compiled\nstep 0494: compiled\nstep 0495: compiled\nstep 0496: compiled\nstep 0497: compiled\nstep 0498: compiled\nstep 0499: compiled\nstep 0500: compiled\nstep 0501: compiled\nstep 0502: compiled\nstep 0503: compiled\nstep 0504: compiled\nstep 0505: compiled\nstep 0506: compiled\nstep 0507: compiled\nstep 0508: compiled\nstep 0509: compiled\nstep 0510: compiled\nstep 0511: compiled\nstep 0512: compiled\nstep 0513: compiled\nstep 0514: compiled\nstep 0515: compiled\nstep 0516: compiled\nstep 0517: compiled\nstep 0518: compiled\nstep 0519: compiled\nstep 0520: compiled\nstep 0521: compiled\nstep 0522: compiled\nstep 0523: compiled\nstep 0524: compiled\nstep 0525: compiled\nstep 0526: compiled\nstep 0527: compiled\nstep 0528: compiled\nstep 0529: compiled\nstep 0530: compiled\nstep 0531: compiled\nstep 0532: compiled\nstep 0533: compiled\nstep 0534: compiled\nstep 0535: compiled\nstep 0536: compiled\nstep 0537: compiled\nstep 0538: compiled\nstep 0539: compiled\nstep 0540: compiled\nstep 0541: compiled\nstep 0542: compiled\nstep 0543: compiled\nstep 0544: compiled\nstep 0545: compiled\nstep 0546: compiled\nstep 0547: compiled\nstep 0548: compiled\nstep 0549: compiled\nstep 0550: compiled\nstep 0551: compiled\nstep 0552: compiled\nstep 0553: compiled\nstep 0554: compiled\nstep 0555: compiled\nstep 0556: compiled\nstep 0557: compiled\nstep 0558: compiled\nstep 0559: compiled\nstep 0560: compiled\nstep 0561: compiled\nstep 0562: compiled\nstep 0563: compiled\nstep 0564: compiled\nstep 0565: compiled\nstep 0566: compiled\nstep 0567: compiled\nstep 0568: compiled\nstep 0569: compiled\nstep 0570: compiled\nstep 0571: compiled\nstep 0572: compiled\nstep 0573: compiled\nstep 0574: compiled\nstep 0575: compiled\nstep 0576: compiled\nstep 0577: compiled\nstep 0578: compiled\nstep 0579: compiled\nstep 0580: compiled\nstep 0581: compiled\nstep 0582: compiled\nstep 0583: compiled\nstep 0584: compiled\nstep 0585: compiled\nstep 0586: compiled\nstep 0587: compiled\nstep 0588: compiled\nstep 0589: compiled\nstep 0590: compiled\nstep 0591: compiled\nstep 0592: compiled\nstep 0593: compiled\nstep 0594: compiled\nstep 0595: compiled\nstep 0596: compiled\nstep 0597: compiled\nstep 0598: compiled\nstep 0599: compiled\nstep 0600: compiled\nstep 0601: compiled\nstep 0602: compiled\nstep 0603: compiled\nstep 0604: compiled\nstep 0605: compiled\nstep 0606: compiled\nstep 0607: compiled\nstep 0608: compiled\nstep 0609: compiled\nstep 0610: compiled\nstep 0611: compiled\nstep 0612: compiled\nstep 0613: compiled\nstep 0614: compiled\nstep 0615: compiled\nstep 0616: compiled\nstep 0617: compiled\nstep 0618: compiled\nstep 0619: compiled\nstep 0620: compiled\nstep 0621: compiled\nstep 0622: compiled\nstep 0623: compiled\nstep 0624: compiled\nstep 0625: compiled\nstep 0626: compiled\nstep 0627: compiled\nstep 0628: compiled\nstep 0629: compiled\nstep 0630: compiled\nstep 0631: compiled\nstep 0632: compiled\nstep 0633: compiled\nstep 0634: compiled\nstep 0635: compiled\nstep 0636: compiled\nstep 0637: compiled\nstep 0638: compiled\nstep 0639: compiled\nstep 0640: compiled\nstep 0641: compiled\nstep 0642: compiled\nstep 0643: compiled\nstep 0644: compiled\nstep 0645: compiled\nstep 0646: compiled\nstep 0647: compiled\nstep 0648: compiled\nstep 0649: compiled\nstep 0650: compiled\nstep 0651: compiled\nstep 0652: compiled\nstep 0653: compiled\nstep 0654: compiled\nstep 0655: compiled\nstep 0656: compiled\nstep 0657: compiled\nstep 0658: compiled\nstep 0659: compiled\nstep 0660: compiled\nstep 0661: compiled\nstep 0662: compiled\nstep 0663: compiled\nstep 0664: compiled\nstep 0665: compiled\nstep 0666: compiled\nstep 0667: compiled\nstep 0668: compiled\nstep 0669: compiled\nstep 0670: compiled\nstep 0671: compiled\nstep 0672: compiled\nstep 0673: compiled\nstep 0674: compiled\nstep 0675: compiled\nstep 0676: compiled\nstep 0677: compiled\nstep 0678: compiled\nstep 0679: compiled\nstep 0680: compiled\nstep 0681: compiled\nstep 0682: compiled\nstep 0683: compiled\nstep 0684: compiled\nstep 0685: compiled\nstep 0686: compiled\nstep 0687: compiled\nstep 0688: compiled\nstep 0689: compiled\nstep 0690: compiled\nstep 0691: compiled\nstep 0692: compiled\nstep 0693: compiled\nstep 0694: compiled\nstep 0695: compiled\nstep 0696: compiled\nstep 0697: compiled\nstep 0698: compiled\nstep 0699: compiled\nstep 0700: compiled\nstep 0701: compiled\nstep 0702: compiled\nstep 0703: compiled\nstep 0704: compiled\nstep 0705: compiled\nstep 0706: compiled\nstep 0707: compiled\nstep 0708: compiled\nstep 0709: compiled\nstep 0710: compiled\nstep 0711: compiled\nstep 0712: compiled\nstep 0713: compiled\nstep 0714: compiled\nstep 0715: compiled\nstep 0716: compiled\nstep 0717: compiled\nstep 0718: compiled\nstep 0719: compiled\nstep 0720: compiled\nstep 0721: compiled\nstep 0722: compiled\nstep 0723: compiled\nstep 0724: compiled\nstep 0725: compiled\nstep 0726: compiled\nstep 0727: compiled\nstep 0728: compiled\nstep 0729: compiled\nstep 0730: compiled\nstep 0731: compiled\nstep 0732: compiled\nstep 0733: compiled\nstep 0734: compiled\nstep 0735: compiled\nstep 0736: compiled\nstep 0737: compiled\nstep 0738: compiled\nstep 0739: compiled\nstep 0740: compiled\nstep 0741: compiled\nstep 0742: compiled\nstep 0743: compiled\nstep 0744: compiled\nstep 0745: compiled\nstep 0746: compiled\nstep 0747: compiled\nstep 0748: compiled\nstep 0749: compiled\nstep 0750: compiled\nstep 0751: compiled\nstep 0752: compiled\nstep 0753: compiled\nstep 0754: compiled\nstep 0755: compiled\nstep 0756: compiled\nstep 0757: compiled\nstep 0758: compiled\nstep 0759: compiled\nstep 0760: compiled\nstep 0761: compiled\nstep 0762: compiled\nstep 0763: compiled\nstep 0764: compiled\nstep 0765: compiled\nstep 0766: compiled\nstep 0767: compiled\nstep 0768: compiled\nstep 0769: compiled\nstep 0770: compiled\nstep 0771: compiled\nstep 0772: compiled\nstep 0773: compiled\nstep 0774: compiled\nstep 0775: compiled\nstep 0776: compiled\nstep 0777: compiled\nstep 0778: compiled\nstep 0779: compiled\nstep 0780: compiled\nstep 0781: compiled\nstep 0782: compiled\nstep 0783: compiled\nstep 0784: compiled\nstep 0785: compiled\nstep 0786: compiled\nstep 0787: compiled\nstep 0788: compiled\nstep 0789: compiled\nstep 0790: compiled\nstep 0791: compiled\nstep 0792: compiled\nstep 0793: compiled\nstep 0794: compiled\nstep 0795: compiled\nstep 0796: compiled\nstep 0797: compiled\nstep 0798: compiled\nstep 0799: compiled\nstep 0800: compiled\nstep 0801: compiled\nstep 0802: compiled\nstep 0803: compiled\nstep 0804: compiled\nstep 0805: compiled\nstep 0806: compiled\nstep 0807: compiled\nstep 0808: compiled\nstep 0809: compiled\nstep 0810: compiled\nstep 0811: compiled\nstep 0812: compiled\nstep 0813: compiled\nstep 0814: compiled\nstep 0815: compiled\nstep 0816: compiled\nstep 0817: compiled\nstep 0818: compiled\nstep 0819: compiled\nstep 0820: compiled\nstep 0821: compiled\nstep 0822: compiled\nstep 0823: compiled\nstep 0824: compiled\nstep 0825: compiled\nstep 0826: compiled\nstep 0827: compiled\nstep 0828: compiled\nstep 0829: compiled\nstep 0830: compiled\nstep 0831: compiled\nstep 0832: compiled\nstep 0833: compiled\nstep 0834: compiled\nstep 0835: compiled\nstep 0836: compiled\nstep 0837: compiled\nstep 0838: compiled\nstep 0839: compiled\nstep 0840: compiled\nstep 0841: compiled\nstep 0842: compiled\nstep 0843: compiled\nstep 0844: compiled\nstep 0845: compiled\nstep 0846: compiled\nstep 0847: compiled\nstep 0848: compiled\nstep 0849: compiled\nstep 0850: compiled\nstep 0851: compiled\nstep 0852: compiled\nstep 0853: compiled\nstep 0854: compiled\nstep 0855: compiled\nstep 0856: compiled\nstep 0857: compiled\nstep 0858: compiled\nstep 0859: compiled\nstep 0860: compiled\nstep 0861: compiled\nstep 0862: compiled\nstep 0863: compiled\nstep 0864: compiled\nstep 0865: compiled\nstep 0866: compiled\nstep 0867: compiled\nstep 0868: compiled\nstep 0869: compiled\nstep 0870: compiled\nstep 0871: compiled\nstep 0872: compiled\nstep 0873: compiled\nstep 0874: compiled\nstep 0875: compiled\nstep 0876: compiled\nstep 0877: compiled\nstep 0878: compiled\nstep 0879: compiled\nstep 0880: compiled\nstep 0881: compiled\nstep 0882: compiled\nstep 0883: compiled\nstep 0884: compiled\nstep 0885: compiled\nstep 0886: compiled\nstep 0887: compiled\nstep 0888: compiled\nstep 0889: compiled\nstep 0890: compiled\nstep 0891: compiled\nstep 0892: compiled\nstep 0893: compiled\nstep 0894: compiled\nstep 0895: compiled\nstep 0896: compiled\nstep 0897: compiled\nstep 0898: compiled\nstep 0899: compiled\nstep 0900: compiled\nstep 0901: compiled\nstep 0902: compiled\nstep 0903: compiled\nstep 0904: compiled\nstep 0905: compiled\nstep 0906: compiled\nstep 0907: compiled\nstep 0908: compiled\nstep 0909: compiled\nstep 0910: compiled\nstep 0911: compiled\nstep 0912: compiled\nstep 0913: compiled\nstep 0914: compiled\nstep 0915: compiled\nstep 0916: compiled\nstep 0917: compiled\nstep 0918: compiled\nstep 0919: compiled\nstep 0920: compiled\nstep 0921: compiled\nstep 0922: compiled\nstep 0923: compiled\nstep 0924: compiled\nstep 0925: compiled\nstep 0926: compiled\nstep 0927: compiled\nstep 0928: compiled\nstep 0929: compiled\nstep 0930: compiled\nstep 0931: compiled\nstep 0932: compiled\nstep 0933: compiled\nstep 0934: compiled\nstep 0935: compiled\nstep 0936: compiled\nstep 0937: compiled\nstep 0938: compiled\nstep 0939: compiled\nstep 0940: compiled\nstep 0941: compiled\nstep 0942: compiled\nstep 0943: compiled\nstep 0944: compiled\nstep 0945: compiled\nstep 0946: compiled\nstep 0947: compiled\nstep 0948: compiled\nstep 0949: compiled\nstep 0950: compiled\nstep 0951: compiled\nstep 0952: compiled\nstep 0953: compiled\nstep 0954: compiled\nstep 0955: compiled\nstep 0956: compiled\nstep 0957: compiled\nstep 0958: compiled\nstep 0959: compiled\nstep 0960: compiled\nstep 0961: compiled\nstep 0962: compiled\nstep 0963: compiled\nstep 0964: compiled\nstep 0965: compiled\nstep 0966: compiled\nstep 0967: compiled\nstep 0968: compiled\nstep 0969: compiled\nstep 0970: compiled\nstep 0971: compiled\nstep 0972: compiled\nstep 0973: compiled\nstep 0974: compiled\nstep 0975: compiled\nstep 0976: compiled\nstep 0977: compiled\nstep 0978: compiled\nstep 0979: compiled\nstep 0980: compiled\nstep 0981: compiled\nstep 0982: compiled\nstep 0983: compiled\nstep 0984: compiled\nstep 0985: compiled\nstep 0986: compiled\nstep 0987: compiled\nstep 0988: compiled\nstep 0989: compiled\nstep 0990: compiled\nstep 0991: compiled\nstep 0992: compiled\nstep 0993: compiled\nstep 0994: compiled\nstep 0995: compiled\nstep 0996: compiled\nstep 0997: compiled\nstep 0998: compiled\nstep 0999: compiled\nstep 1000: compiled\nstep 1001: compiled\nstep 1002: compiled\nstep 1003: compiled\nstep 1004: compiled\nstep 1005: compiled\nstep 1006: compiled\nstep 1007: compiled\nstep 1008: compiled\nstep 1009: compiled\nstep 1010: compiled\nstep 1011: compiled\nstep 1012: compiled\nstep 1013: compiled\nstep 1014: compiled\nstep 1015: compiled\nstep 1016: compiled\nstep 1017: compiled\nstep 1018: compiled\nstep 1019: compiled\nstep 1020: compiled\nstep 1021: compiled\nstep 1022: compiled\nstep 1023: compiled\nstep 1024: compiled\nstep 1025: compiled\nstep 1026: compiled\nstep 1027: compiled\nstep 1028: compiled\nstep 1029: compiled\nstep 1030: compiled\nstep 1031: compiled\nstep 1032: compiled\nstep 1033: compiled\nstep 1034: compiled\nstep 1035: compiled\nstep 1036: compiled\nstep 1037: compiled\nstep 1038: compiled\nstep 1039: compiled\nstep 1040: compiled\nstep 1041: compiled\nstep 1042: compiled\nstep 1043: compiled\nstep 1044: compiled\nstep 1045: compiled\nstep 1046: compiled\nstep 1047: compiled\nstep 1048: compiled\nstep 1049: compiled\nstep 1050: compiled\nstep 1051: compiled\nstep 1052: compiled\nstep 1053: compiled\nstep 1054: compiled\nstep 1055: compiled\nstep 1056: compiled\nstep 1057: compiled\nstep 1058: compiled\nstep 1059: compiled\nstep 1060: compiled\nstep 1061: compiled\nstep 1062: compiled\nstep 1063: compiled\nstep 1064: compiled\nstep 1065: compiled\nstep 1066: compiled\nstep 1067: compiled\nstep 1068: compiled\nstep 1069: compiled\nstep 1070: compiled\nstep 1071: compiled\nstep 1072: compiled\nstep 1073: compiled\nstep 1074: compiled\nstep 1075: compiled\nstep 1076: compiled\nstep 1077: compiled\nstep 1078: compiled\nstep 1079: compiled\nstep 1080: compiled\nstep 1081: compiled\nstep 1082: compiled\nstep 1083: compiled\nstep 1084: compiled\nstep 1085: compiled\nstep 1086: compiled\nstep 1087: compiled\nstep 1088: compiled\nstep 1089: compiled\nstep 1090: compiled\nstep 1091: compiled\nstep 1092: compiled\nstep 1093: compiled\nstep 1094: compiled\nstep 1095: compiled\nstep 1096: compiled\nstep 1097: compiled\nstep 1098: compiled\nstep 1099: compiled\nstep 1100: compiled\nstep 1101: compiled\nstep 1102: compiled\nstep 1103: compiled\nstep 1104: compiled\nstep 1105: compiled\nstep 1106: compiled\nstep 1107: compiled\nstep 1108: compiled\nstep 1109: compiled\nstep 1110: compiled\nstep 1111: compiled\nstep 1112: compiled\nstep 1113: compiled\nstep 1114: compiled\nstep 1115: compiled\nstep 1116: compiled\nstep 1117: compiled\nstep 1118: compiled\nstep 1119: compiled\nstep 1120: compiled\nstep 1121: compiled\nstep 1122: compiled\nstep 1123: compiled\nstep 1124: compiled\nstep 1125: compiled\nstep 1126: compiled\nstep 1127: compiled\nstep 1128: compiled\nstep 1129: compiled\nstep 1130: compiled\nstep 1131: compiled\nstep 1132: compiled\nstep 1133: compiled\nstep 1134: compiled\nstep 1135: compiled\nstep 1136: compiled\nstep 1137: compiled\nstep 1138: compiled\nstep 1139: compiled\nstep 1140: compiled\nstep 1141: compiled\nstep 1142: compiled\nstep 1143: compiled\nstep 1144: compiled\nstep 1145: compiled\nstep 1146: compiled\nstep 1147: compiled\nstep 1148: compiled\nstep 1149: compiled\nstep 1150: compiled\nstep 1151: compiled\nstep 1152: compiled\nstep 1153: compiled\nstep 1154: compiled\nstep 1155: compiled\nstep 1156: compiled\nstep 1157: compiled\nstep 1158: compiled\nstep 1159: compiled\nstep 1160: compiled\nstep 1161: compiled\nstep 1162: compiled\nstep 1163: compiled\nstep 1164: compiled\nstep 1165: compiled\nstep 1166: compiled\nstep 1167: compiled\nstep 1168: compiled\nstep 1169: compiled\nstep 1170: compiled\nstep 1171: compiled\nstep 1172: compiled\nstep 1173: compiled\nstep 1174: compiled\nstep 1175: compiled\nstep 1176: compiled\nstep 1177: compiled\nstep 1178: compiled\nstep 1179: compiled\nstep 1180: compiled\nstep 1181: compiled\nstep 1182: compiled\nstep 1183: compiled\nstep 1184: compiled\nstep 1185: compiled\nstep 1186: compiled\nstep 1187: compiled\nstep 1188: compiled\nstep 1189: compiled\nstep 1190: compiled\nstep 1191: compiled\nstep 1192: compiled\nstep 1193: compiled\nstep 1194: compiled\nstep 1195: compiled\nstep 1196: compiled\nstep 1197: compiled\nstep 1198: compiled\nstep 1199: compiled\nstep 1200: compiled\n",
+              "total_lines": 1200,
+              "total_bytes": 24000,
+              "truncated": true,
+              "keep": "tail"
+            },
+            "command": {
+              "text": "make build V=1",
+              "exit_code": 0
+            }
+          },
+          {
+            "type": "step",
+            "id": "item-quiet",
+            "at": 1767225607470,
+            "kind": "execute",
+            "tool": "exec_command",
+            "status": "done",
+            "summary": "touch src/new.go",
+            "started_at": 1767225607420,
+            "duration_ms": 50,
+            "input": {
+              "command": "touch src/new.go",
+              "cwd": "/work/fixture"
+            },
+            "output": {
+              "text": "",
+              "total_lines": 0,
+              "total_bytes": 0,
+              "truncated": false
+            },
+            "command": {
+              "text": "touch src/new.go",
+              "exit_code": 0
+            }
+          },
+          {
+            "type": "agent_text",
+            "id": "item-answer-1",
+            "at": 1767225608070,
+            "markdown": "One test fails: `TestEmptyLine`. The build itself works."
+          }
+        ]
+      }
+    ]
+  }
+}

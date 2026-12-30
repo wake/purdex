@@ -1,0 +1,20 @@
+{
+  "live": false,
+  "turns": 2,
+  "per_turn": [
+    {"id": "turn-1", "outcome": "done", "user_source": "user"},
+    {"id": "turn-2", "outcome": "done", "user_source": "user"}
+  ],
+  "steps": [
+    {"id": "item-parser-start", "kind": "task", "status": "done"},
+    {"id": "item-reader-start", "kind": "task", "status": "done"},
+    {"id": "item-ask", "kind": "task", "status": "done"},
+    {"id": "item-parser-ask", "kind": "task", "status": "done"},
+    {"id": "item-wait", "kind": "task", "status": "done"},
+    {"id": "item-parser-more", "kind": "task", "status": "done"},
+    {"id": "item-late", "kind": "task", "status": "done"},
+    {"id": "item-wait-cut", "kind": "task", "status": "denied", "denial": "interrupted"}
+  ],
+  "outputs": [],
+  "shapes": []
+}
