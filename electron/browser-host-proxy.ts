@@ -80,6 +80,8 @@ export async function startHostProxy(deps: {
     })
   }
 
+  const dropIdle = (agent: Agent) => Object.values(agent.freeSockets).forEach((list) => list?.forEach((s) => s.destroy()))
+
   /** One agent per access, so that a changed token or address never reuses a connection. */
   function agentFor(access: Access): Agent {
     const key = JSON.stringify([access.origin, access.token])
@@ -87,7 +89,7 @@ export async function startHostProxy(deps: {
     if (current) {
       // Not destroy(): that would cut the requests in flight as well.
       current.agent.keepSocketAlive = () => false
-      Object.values(current.agent.freeSockets).forEach((list) => list?.forEach((s) => s.destroy()))
+      dropIdle(current.agent)
     }
     // The timeout closes idle sockets only; on a busy one Node just emits an event.
     const agent = new Agent({ keepAlive: true, timeout: idleMs })
@@ -171,10 +173,14 @@ export async function startHostProxy(deps: {
       sent.on('error', (err: Error & { reason?: Reason }) => {
         // Once answered, the response's own 'close' tells whether it was cut short.
         if (answered || res.destroyed) return
-        // A kept connection the far end had already closed: not one byte came back.
-        const stale = sent.reusedSocket && socket?.bytesRead === readBefore
-        if (mayRetry && stale && bodiless && (req.method === 'GET' || req.method === 'HEAD')) return attempt(false)
-        fail(req, res, err.reason ?? 'other')
+        const silent = socket && socket.bytesRead === readBefore
+        if (!silent) return fail(req, res, err.reason ?? 'other')
+        if (mayRetry && sent.reusedSocket && bodiless && (req.method === 'GET' || req.method === 'HEAD')) {
+          dropIdle(options.agent) // likely as dead: the retry gets a new connection
+          return attempt(false)
+        }
+        // The site hung up without a byte. So do we: the browser then does what it does without a proxy.
+        res.destroy()
       })
       // Nobody takes the rest of the upload now; left unread it would stall the client.
       sent.on('close', () => req.unpipe(sent).resume())

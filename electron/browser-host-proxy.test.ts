@@ -334,19 +334,52 @@ describe('failures', () => {
     expect(dial).toHaveBeenCalledTimes(2)
   })
 
+  it('retries on a new connection, not on another kept one that may be dead too', async () => {
+    const waiting: Socket[] = []
+    const { proxy, dial, dialed } = await setup(await raw((s, _text, nth) => {
+      if (nth > 2) return void s.write(OK)
+      if (waiting.includes(s)) return void s.destroy()
+      // Both answered together, so that both are kept.
+      if (waiting.push(s) === 2) waiting.forEach((w) => w.write(OK))
+    }))
+    await Promise.all([get(proxy), get(proxy)])
+    expect((await get(proxy)).body).toBe('ok')
+    expect(dial).toHaveBeenCalledTimes(3)
+    await gone(dialed[0])
+    await gone(dialed[1])
+  })
+
+  const POST = { method: 'POST', headers: { 'Content-Length': '0' } }
+  const cutOff = expect.objectContaining({ code: 'ECONNRESET' })
+
   it.each([
-    ['a POST', { method: 'POST', headers: { 'Content-Length': '0' } }, ''],
-    ['a GET with a body', { headers: { 'Content-Length': '1' }, body: 'x' }, ''],
-    ['a response that had started', {}, 'HTTP/1.1 20'],
-  ])('does not retry %s', async (_name, opts, partial) => {
-    const { proxy, dial } = await setup(await flaky((s) => (partial ? s.end(partial) : s.destroy())))
+    ['a POST', POST],
+    ['a GET with a body', { headers: { 'Content-Length': '1' }, body: 'x' }],
+  ])('does not retry %s on a dead kept connection, but hangs up', async (_name, opts) => {
+    const { proxy, dial } = await setup(await flaky((s) => s.destroy()))
     await get(proxy)
-    expect((await get(proxy, opts)).status).toBe(502)
+    await expect(get(proxy, opts)).rejects.toEqual(cutOff)
     expect(dial).toHaveBeenCalledTimes(1)
   })
 
-  it('does not retry on a fresh connection', async () => {
+  it.each([['a GET', {}], ['a POST', POST]])('hangs up when a new connection closes without a byte: %s', async (_name, opts) => {
     const { proxy, dial } = await setup(await raw((s) => s.destroy()))
+    await expect(get(proxy, opts)).rejects.toEqual(cutOff)
+    expect(dial).toHaveBeenCalledTimes(1)
+  })
+
+  it('hangs up when the retry meets the same end', async () => {
+    let served = 0
+    const { proxy, dial } = await setup(await raw((s) => (served++ ? s.destroy() : s.write(OK))))
+    await get(proxy)
+    await expect(get(proxy)).rejects.toEqual(cutOff)
+    expect(dial).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([['kept', 1], ['new', 0]])('answers 502 once a single byte came back on a %s connection', async (_name, before) => {
+    let served = 0
+    const { proxy, dial } = await setup(await raw((s) => (served++ < before ? s.write(OK) : s.end('H'))))
+    for (let i = 0; i < before; i++) await get(proxy)
     expect((await get(proxy)).status).toBe(502)
     expect(dial).toHaveBeenCalledTimes(1)
   })
