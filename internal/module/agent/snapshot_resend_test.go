@@ -195,11 +195,11 @@ func TestSnapshotResend_UnreadableSessionDoesNotStopTheOthers(t *testing.T) {
 	first.m.mu.Unlock()
 	orig := projectionForSessionFn
 	t.Cleanup(func() { projectionForSessionFn = orig })
-	projectionForSessionFn = func(m *Module, name string) (*SessionProjection, error) {
+	projectionForSessionFn = func(m *Module, code, name string) (*SessionProjection, error) {
 		if name == "other" {
 			return nil, errors.New("boom")
 		}
-		return orig(m, name)
+		return orig(m, code, name)
 	}
 	first.round()
 	wantOneEmit(t, "the readable session", second.drain(t), "code-work", "running", "mod")

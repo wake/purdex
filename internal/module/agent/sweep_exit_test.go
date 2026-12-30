@@ -212,18 +212,18 @@ func TestExit_SweepCleanupFailsAfterClaim_ExitStillSent(t *testing.T) {
 		}},
 		{"projectionForSession (every call)", func(t *testing.T) {
 			orig := projectionForSessionFn
-			projectionForSessionFn = func(*Module, string) (*SessionProjection, error) { return nil, boom }
+			projectionForSessionFn = func(*Module, string, string) (*SessionProjection, error) { return nil, boom }
 			t.Cleanup(func() { projectionForSessionFn = orig })
 		}},
 		{"projectionForSession (the re-resolve only)", func(t *testing.T) {
 			orig := projectionForSessionFn
 			calls := 0
-			projectionForSessionFn = func(m *Module, s string) (*SessionProjection, error) {
+			projectionForSessionFn = func(m *Module, code, s string) (*SessionProjection, error) {
 				calls++
 				if calls == 2 {
 					return nil, boom
 				}
-				return orig(m, s)
+				return orig(m, code, s)
 			}
 			t.Cleanup(func() { projectionForSessionFn = orig })
 		}},
