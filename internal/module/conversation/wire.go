@@ -105,9 +105,9 @@ func apiTurns(turns []convmodel.Turn, echo map[string]string) []apiTurn {
 	return out
 }
 
-// encodeAPITurn is how a turn is encoded on the wire, for the window's size budget (the index per item included).
-func encodeAPITurn(t convmodel.Turn) ([]byte, error) {
-	return json.Marshal(apiTurns([]convmodel.Turn{t}, nil)[0])
+// encodeAPITurn is how a turn is encoded on the wire, for the window's size budget (the index and echo id per item included).
+func encodeAPITurn(t convmodel.Turn, echo map[string]string) ([]byte, error) {
+	return json.Marshal(apiTurns([]convmodel.Turn{t}, echo)[0])
 }
 
 // conversationJSON is convmodel.Conversation on the wire with indexed items.

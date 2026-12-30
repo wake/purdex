@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -217,6 +218,61 @@ func errCode(t *testing.T, w *httptest.ResponseRecorder, status int) string {
 }
 
 // ---- tests ----
+
+// Paired client_msg_ids are part of the window budget: they cost an older turn, not the whole answer.
+func TestSnapshot_EchoIDsAreCountedByTheWindowBudget(t *testing.T) {
+	const n = 8
+	e := newEnv(t)
+	f := &fakeSender{echo: map[string]string{}}
+	e.sender(f)
+	e.transcript(idleTurns(n))
+	url := "/api/conversations/claude/" + sid + "?turns=200"
+	bare := e.get(url)
+	if s := decode(t, bare); len(s.Conversation.Turns) != n {
+		t.Fatalf("setup: %d turns", len(s.Conversation.Turns))
+	}
+	e.mod.maxBody = bare.Body.Len() + envelopeSlack + 64 // every turn fits without the ids, not with them
+	for i := 0; i < n; i++ {
+		f.echo[fmt.Sprintf("question %d", i)] = fmt.Sprintf("%0*d", maxClientMsgIDLn, i)
+	}
+	userID := regexp.MustCompile(`"type":"user","id":"([^"]+)"`).FindAllStringSubmatch(bare.Body.String(), -1)
+	if len(userID) != n {
+		t.Fatalf("setup: %d user items in %s", len(userID), bare.Body.String())
+	}
+	for _, u := range []string{url, url + "&around=" + userID[n-1][1]} {
+		w := e.get(u)
+		s := decode(t, w)
+		kept := len(s.Conversation.Turns)
+		if w.Body.Len() > e.mod.maxBody || kept == 0 || kept >= n {
+			t.Fatalf("%s: %d turns, %d bytes, cap %d", u, kept, w.Body.Len(), e.mod.maxBody)
+		}
+		for _, turn := range s.Conversation.Turns {
+			if id := fmt.Sprintf("%0*d", maxClientMsgIDLn, turn.Index); !strings.Contains(w.Body.String(), id) {
+				t.Fatalf("%s: turn %d lost its echo id", u, turn.Index)
+			}
+		}
+	}
+}
+
+// The same body goes out inside a WebSocket frame, so a snapshot with no turns leaves room for it.
+func TestSnapshot_NoTurnsBodyLeavesRoomForTheFrame(t *testing.T) {
+	e := newEnv(t)
+	e.transcript(`{"type":"custom-title","customTitle":"` + strings.Repeat("t", 1000) + `","sessionId":"` + sid + `"}` + "\n")
+	url := "/api/conversations/claude/" + sid
+	w := e.get(url)
+	if s := decode(t, w); len(s.Conversation.Turns) != 0 {
+		t.Fatalf("setup: %d turns", len(s.Conversation.Turns))
+	}
+	size := w.Body.Len()
+	e.mod.maxBody = size + frameOverhead
+	if w = e.get(url); w.Code != 200 || w.Body.Len() != size {
+		t.Fatalf("body plus frame exactly at the cap: status %d, %d bytes", w.Code, w.Body.Len())
+	}
+	e.mod.maxBody--
+	if got := errCode(t, e.get(url), 500); got != "too_large" {
+		t.Fatalf("code %q", got)
+	}
+}
 
 func TestSnapshot_WindowHeaderCursorAndHostID(t *testing.T) {
 	e := newEnv(t)

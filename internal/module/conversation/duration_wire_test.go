@@ -12,7 +12,7 @@ import (
 func TestWire_TurnDurationMS(t *testing.T) {
 	d := int64(9000)
 	turn := convmodel.Turn{ID: "t1", Outcome: convmodel.OutcomeDone, DurationMS: &d, Items: []convmodel.Item{}}
-	b, err := encodeAPITurn(turn)
+	b, err := encodeAPITurn(turn, nil)
 	if err != nil || !strings.Contains(string(b), `"duration_ms":9000`) {
 		t.Errorf("snapshot turn = %s (%v)", b, err)
 	}
