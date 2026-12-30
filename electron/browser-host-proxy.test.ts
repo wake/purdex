@@ -373,9 +373,31 @@ describe('failures', () => {
     expect(dial).toHaveBeenCalledTimes(1)
   })
 
-  it.each([['a GET', {}], ['a POST', POST]])('hangs up when a new connection closes without a byte: %s', async (_name, opts) => {
+  it('leaves the resend of a POST a new connection, not another kept one that may be dead too', async () => {
+    const waiting: Socket[] = []
+    const { proxy, dial } = await setup(await raw((s, _text, nth) => {
+      if (nth > 2) return void s.write(OK)
+      if (waiting.includes(s)) return void s.destroy()
+      // Both answered together, so that both are kept.
+      if (waiting.push(s) === 2) waiting.forEach((w) => w.write(OK))
+    }))
+    await Promise.all([get(proxy), get(proxy)])
+    await expect(get(proxy, POST)).rejects.toEqual(cutOff)
+    expect((await get(proxy, POST)).body).toBe('ok')
+    expect(dial).toHaveBeenCalledTimes(3)
+  })
+
+  it('hangs up when a new connection closes without a byte on a GET', async () => {
     const { proxy, dial } = await setup(await raw((s) => s.destroy()))
-    await expect(get(proxy, opts)).rejects.toEqual(cutOff)
+    await expect(get(proxy)).rejects.toEqual(cutOff)
+    expect(dial).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers 502 when a new connection closes without a byte on a POST: a hang-up would make the browser send it again', async () => {
+    let arrived = 0
+    const { proxy, dial } = await setup(await raw((s) => (arrived++, s.destroy())))
+    const res = await get(proxy, POST)
+    expect([res.status, res.text, arrived]).toEqual([502, 'Bad Gateway', 1])
     expect(dial).toHaveBeenCalledTimes(1)
   })
 

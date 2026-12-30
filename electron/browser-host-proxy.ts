@@ -176,10 +176,14 @@ export async function startHostProxy(deps: {
         if (answered || res.destroyed) return
         const silent = socket && socket.bytesRead === readBefore
         if (!silent) return fail(req, res, err.reason ?? 'other')
-        if (mayRetry && sent.reusedSocket && bodiless && (req.method === 'GET' || req.method === 'HEAD')) {
-          // Those of this port are likely as dead: the retry gets a new connection.
+        const safe = req.method === 'GET' || req.method === 'HEAD'
+        if (sent.reusedSocket) {
+          // Those of this port are likely as dead: the next try, ours or the browser's, gets a new connection.
           dropIdle(options.agent.freeSockets[options.agent.getName(options)])
-          return attempt(false)
+          if (mayRetry && bodiless && safe) return attempt(false)
+        } else if (!safe) {
+          // Hanging up could make the browser send it again, and the site would get it twice.
+          return fail(req, res, 'other')
         }
         // The site hung up without a byte. So do we: the browser then does what it does without a proxy.
         res.destroy()
