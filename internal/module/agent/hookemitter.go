@@ -158,6 +158,7 @@ func (m *Module) emitSlotFrom(kind slotKind, code, sessionName, notifyName, hook
 	}
 	// Consumers drop a frame older than the last seen, so a hook frame is stamped in send order, not at its arrival;
 	// one with provenance keeps the arrival, which the SPA's rebuild record orders launches by.
+	n.ArrivedAt = n.BroadcastTs
 	if kind == kindHook && n.Detail["pdx_provenance"] == nil {
 		n.BroadcastTs = time.Now().UnixNano()
 	}

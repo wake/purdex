@@ -130,15 +130,17 @@ func TestWBHold_NoLinesRegisteredSendsTheOriginalText(t *testing.T) {
 	}
 }
 
-// The frame's BroadcastTs is wall-clock nanoseconds, the entry's turn_at milliseconds: the hold converts, and gives the
+// The frame's ArrivedAt is wall-clock nanoseconds, the entry's turn_at milliseconds: the hold converts (not the later
+// BroadcastTs, the send time), and gives the
 // waiter the session id and a deadline push_wait_s ahead.
-// Mutation gate: pass the stamp unconverted → red.
+// Mutation gates: pass the stamp unconverted, or use BroadcastTs → red.
 func TestWBHold_NanosecondsBecomeMilliseconds(t *testing.T) {
 	e := newAgentEnv(t, time.Hour)
 	fl := e.withWorkbook(8 * time.Second)
 	e.device(tokA, "en", "mlab", tabsOf("c1"))
 	ev := nev("c1", "PdxStop", "idle", stopDetail("x"))
-	ev.Event.BroadcastTs = 1_791_582_010_213_456_789 // 05:40:10.213 on 2026-10-10
+	ev.Event.ArrivedAt = 1_791_582_010_213_456_789 // 05:40:10.213 on 2026-10-10
+	ev.Event.BroadcastTs = ev.Event.ArrivedAt + int64(3*time.Second)
 	before := time.Now()
 	e.feed.emit(ev)
 	waitFor(t, "the hold to start", func() bool { return fl.started.Load() == 1 })

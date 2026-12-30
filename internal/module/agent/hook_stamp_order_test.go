@@ -7,6 +7,7 @@ import (
 	"time"
 
 	agentpkg "github.com/wake/purdex/internal/agent"
+	"github.com/wake/purdex/internal/core"
 )
 
 // gateEventsDelete holds the next hook after the handler took its time and wrote its frame, before the emit slot.
@@ -21,6 +22,11 @@ func gateEventsDelete(t *testing.T) *hookGate {
 	return g
 }
 
+func nextFrame(t *testing.T, sub *core.EventSubscriber) agentpkg.NormalizedEvent {
+	t.Helper()
+	return readBroadcastNormalized(t, sub, 30*time.Second, "code-work")
+}
+
 func TestHookStamp_StopOvertakenByAModFrameIsNewerThanIt(t *testing.T) {
 	m := runningRootModule(t)
 	sub := wireBroadcastSubscriber(t, m)
@@ -31,8 +37,8 @@ func TestHookStamp_StopOvertakenByAModFrameIsNewerThanIt(t *testing.T) {
 		func() { rootHook(t, m, "PdxStop", "S1", `,"last_assistant_message":"done"`) },
 		func() { m.emitCodeState("code-work", "work", "mod_live", nil) })
 
-	sent := drainBroadcasts(sub, 200*time.Millisecond)
-	if len(sent) != 2 || sent[0].RawEventName != "mod_live" || sent[1].RawEventName != "PdxStop" {
+	sent := []agentpkg.NormalizedEvent{nextFrame(t, sub), nextFrame(t, sub)}
+	if sent[0].RawEventName != "mod_live" || sent[1].RawEventName != "PdxStop" {
 		t.Fatalf("sent = %+v, want mod_live then PdxStop", sent)
 	}
 	if sent[1].BroadcastTs <= sent[0].BroadcastTs {
@@ -42,6 +48,9 @@ func TestHookStamp_StopOvertakenByAModFrameIsNewerThanIt(t *testing.T) {
 	if mod.RawEventName != "mod_live" || stop.RawEventName != "PdxStop" || stop.BroadcastTs <= mod.BroadcastTs {
 		t.Errorf("notify: %s ts %d then %s ts %d, want the Stop newer", mod.RawEventName, mod.BroadcastTs, stop.RawEventName, stop.BroadcastTs)
 	}
+	if stop.ArrivedAt <= 0 || stop.ArrivedAt >= mod.BroadcastTs {
+		t.Errorf("Stop ArrivedAt = %d, want its arrival, before the mod frame's %d", stop.ArrivedAt, mod.BroadcastTs)
+	}
 }
 
 // The SPA's rebuild record orders launches by this time, so a SessionStart with provenance keeps its arrival.
@@ -49,13 +58,15 @@ func TestHookStamp_SessionStartWithProvenanceKeepsItsArrivalTime(t *testing.T) {
 	m := newTurnEndModule(t)
 	sub := wireBroadcastSubscriber(t, m)
 	startSession(t, m, "S1")
-	drainBroadcasts(sub, 100*time.Millisecond)
+	if n := nextFrame(t, sub); n.RawEventName != "PdxSessionStart" {
+		t.Fatalf("first frame = %+v, want S1's SessionStart", n)
+	}
 
 	heldPast(t, gateEventsDelete(t),
 		func() { rootHook(t, m, "PdxSessionStart", "S2", `,"source":"clear"`) },
 		func() { rootHook(t, m, "PdxUserPromptSubmit", "S2", "") })
 
-	sent := drainBroadcasts(sub, 200*time.Millisecond)
+	sent := []agentpkg.NormalizedEvent{nextFrame(t, sub), nextFrame(t, sub)}
 	var newer, start agentpkg.NormalizedEvent
 	for _, n := range sent {
 		switch n.RawEventName {
