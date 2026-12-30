@@ -102,7 +102,7 @@ describe('the deck inside the session pane', () => {
       setView(v)
       render(<TabContent activeTab={sessionTab} allTabs={all} />)
       const footer = screen.getByTestId('session-footer')
-      expect(Array.from(footer.children).map((c) => c.getAttribute('data-testid'))).toEqual(['input-footer', 'status-row'])
+      expect(Array.from(footer.firstElementChild!.children).map((c) => c.getAttribute('data-testid'))).toEqual(['input-footer', 'status-row'])
     }
   })
 

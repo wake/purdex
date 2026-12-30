@@ -25,10 +25,10 @@ export function QuestionDock({ ctx }: { ctx: DeckFooterContext }) {
   const card = cards[0]
   if (!card) return null
   return (
-    <div data-testid="question-dock" className="border-t border-border-subtle px-3 pt-2">
+    <div data-testid="question-dock" data-question-dock className="flex min-h-0 flex-col border-t border-border-subtle px-3 pt-2">
       {/* re-keyed by approval and by its questions: a card for another request (or the same id asked anew) is another card, with its own draft */}
       <AskCard key={`${card.ask.id}\0${dockSignature(card.ask.questions)}`} card={card} ctx={ctx} askChat={askChat} markAnswered={markAnswered} finishAnswered={finishAnswered} />
-      {cards.length > 1 && <div data-testid="dock-more" className="mt-1 deck-t-down text-text-muted">{t('deck.dock.more', { n: cards.length - 1 })}</div>}
+      {cards.length > 1 && <div data-testid="dock-more" className="mt-1 shrink-0 deck-t-down text-text-muted">{t('deck.dock.more', { n: cards.length - 1 })}</div>}
     </div>
   )
 }
@@ -71,7 +71,7 @@ function AskCard({ card, ctx, askChat, markAnswered, finishAnswered }: CardProps
   // only the person's own page turn moves the focus (the button under it may go off or away): the new question is drawn first
   const turn = (by: number) => {
     flushSync(() => update({ ...draft, page: draft.page + by }))
-    scroll.current?.querySelector<HTMLElement>('[data-testid="dock-option"], [data-testid="dock-other"]')?.focus()
+    scroll.current?.querySelector<HTMLElement>('[data-testid="dock-option"], [data-testid="dock-other"]')?.focus({ preventScroll: true })
   }
 
   const settle = async (send: () => Promise<AskDecideResult>) => {
@@ -98,7 +98,7 @@ function AskCard({ card, ctx, askChat, markAnswered, finishAnswered }: CardProps
 
   return (
     <Shell>
-      <div className="mb-2 flex items-center gap-2 deck-t-up font-medium text-text-primary">
+      <div className="mb-2 flex shrink-0 items-center gap-2 deck-t-up font-medium text-text-primary">
         <ChatCircleDots size={16} weight="fill" className="shrink-0 text-accent" />
         <span>{t('deck.dock.title')}</span>
         {paged && !draft.replying && (
@@ -120,10 +120,10 @@ function AskCard({ card, ctx, askChat, markAnswered, finishAnswered }: CardProps
           />
         )}
       </div>
-      {readOnly && <div data-testid="dock-terminal-only" className="mb-2 deck-t-down text-text-muted">{t('deck.dock.terminal_only')}</div>}
+      {readOnly && <div data-testid="dock-terminal-only" className="mb-2 shrink-0 deck-t-down text-text-muted">{t('deck.dock.terminal_only')}</div>}
       {rejected && <div data-testid="dock-rejected" role="alert" title={rejected} className="mb-1 line-clamp-3 shrink-0 deck-t-down text-status-error">{rejected}</div>}
-      {failure && <div data-testid="dock-failure" role="alert" className="mb-1 deck-t-down text-status-error">{t(failure === 'network' ? 'deck.dock.err_network' : failure === 'failed' ? 'deck.dock.err_failed' : REPLY_REFUSAL_KEY[failure])}</div>}
-      <div className="flex flex-wrap items-center gap-2 pb-2">
+      {failure && <div data-testid="dock-failure" role="alert" className="mb-1 shrink-0 deck-t-down text-status-error">{t(failure === 'network' ? 'deck.dock.err_network' : failure === 'failed' ? 'deck.dock.err_failed' : REPLY_REFUSAL_KEY[failure])}</div>}
+      <div className="flex shrink-0 flex-wrap items-center gap-2 pb-2">
         {readOnly ? (
           <button type="button" data-testid="dock-open-terminal" onClick={ctx.onSwitchToTerminal} className={BTN_PRIMARY}>{t('deck.dock.open_terminal')}</button>
         ) : draft.replying ? (
@@ -152,7 +152,7 @@ const BTN = 'rounded border border-border-subtle px-3 py-1 deck-t-down text-text
 const BTN_PRIMARY = 'rounded bg-accent px-3 py-1 deck-t-down text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50'
 
 function Shell({ children }: { children: React.ReactNode }) {
-  return <div data-testid="dock-card" className="flex max-h-[max(45cqh,220px)] flex-col rounded-lg border border-accent/40 bg-surface-secondary px-3 pt-2">{children}</div>
+  return <div data-testid="dock-card" className="flex min-h-0 flex-col rounded-lg border border-accent/40 bg-surface-secondary px-3 pt-2">{children}</div>
 }
 
 function ReadOnlyQuestions({ ask }: { ask: OpenAsk }) {

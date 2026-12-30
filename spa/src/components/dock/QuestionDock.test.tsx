@@ -541,6 +541,17 @@ describe('a tall card scrolls its content only (jsdom measures nothing: the stru
     outside('dock-send-reply', 'dock-back')
   })
 
+  it('only the scroll box gives way: everything around it keeps its height', () => {
+    asks.answerAsk.mockResolvedValue({ ok: true })
+    render(<QuestionDock ctx={ctxOf([approval('a1'), approval('a2')])} />)
+    expect(screen.getByTestId('question-dock').className).toContain('flex min-h-0 flex-col')
+    expect(screen.getByTestId('dock-card').className).toContain('flex min-h-0 flex-col')
+    expect(screen.getByTestId('dock-scroll').className).toContain('min-h-0 overflow-y-auto')
+    for (const el of [...screen.getByTestId('dock-card').children, screen.getByTestId('dock-more')]) {
+      if (el !== screen.getByTestId('dock-scroll')) expect(el.className).toContain('shrink-0')
+    }
+  })
+
   it('a long refusal is clamped, with the whole of it on hover', async () => {
     asks.answerAsk.mockResolvedValue({ ok: false, reason: 'rejected', message: 'the whole message' })
     render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
@@ -564,6 +575,15 @@ describe('focus after turning the page', () => {
     prev()
     expect(document.activeElement).toBe(option(0))
     expect(option(0)).toHaveTextContent('甲案')
+  })
+
+  it('does not scroll the new question away from its top', () => {
+    render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
+    fireEvent.click(option(0))
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus')
+    next()
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true })
+    focus.mockRestore()
   })
 
   it('goes to 其他 when the question has no option', () => {

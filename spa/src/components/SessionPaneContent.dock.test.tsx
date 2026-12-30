@@ -83,7 +83,7 @@ describe('the dock in the footer', () => {
     setView('deck')
     render(<TabContent activeTab={sessionTab} allTabs={all} />)
     const footer = screen.getByTestId('session-footer')
-    expect([...footer.children].map((c) => c.getAttribute('data-testid'))).toEqual(['question-dock', 'input-footer', 'status-row'])
+    expect([...footer.children].flatMap((c) => c.getAttribute('data-testid') ?? [...c.children].map((x) => x.getAttribute('data-testid')))).toEqual(['question-dock', 'input-footer', 'status-row'])
     expect(screen.getByTestId('input-footer')).toHaveAttribute('data-asking', 'true')
   })
 
@@ -91,7 +91,7 @@ describe('the dock in the footer', () => {
     conv.value = ready([])
     setView('deck')
     render(<TabContent activeTab={sessionTab} allTabs={all} />)
-    expect([...screen.getByTestId('session-footer').children].map((c) => c.getAttribute('data-testid'))).toEqual(['input-footer', 'status-row'])
+    expect([...screen.getByTestId('session-footer').firstElementChild!.children].map((c) => c.getAttribute('data-testid'))).toEqual(['input-footer', 'status-row'])
     expect(screen.getByTestId('input-footer')).toHaveAttribute('data-asking', 'false')
   })
 
@@ -102,16 +102,28 @@ describe('the dock in the footer', () => {
   })
 })
 
-// The card's height is a share of this frame (question-dock pages spec §2.7); the terminal layer must not be sized by it.
-describe('the frame the card is measured against', () => {
-  it.each(['deck', 'chat'] as const)('%s sits in a size container, the terminal layer does not', (view) => {
-    render(<TabContent activeTab={sessionTab} allTabs={all} />)
+// While a question card is open the footer takes at most a share of the conversation's column (question-dock pages spec §2.7).
+describe('the height of the footer', () => {
+  it.each(['deck', 'chat'] as const)('%s: capped only around a question card, which is the part that may shrink', (view) => {
     setView(view)
-    const frame = screen.getByTestId('session-view-frame')
-    expect(frame.className).toContain('[container-type:size]')
-    expect(frame).toContainElement(screen.getByTestId('question-dock'))
-    expect(frame).not.toContainElement(screen.getByTestId('session-terminal-layer'))
-    expect(screen.getByTestId('session-terminal-layer').closest('[class*="container-type"]')).toBeNull()
+    render(<TabContent activeTab={sessionTab} allTabs={all} />)
+    const footer = screen.getByTestId('session-footer')
+    expect(footer.className).toContain('flex flex-col')
+    expect(footer.className).toContain('has-[[data-question-dock]]:max-h-[min(calc(100%_-_3rem),max(60%,21.5rem))]')
+    const dock = screen.getByTestId('question-dock')
+    expect(dock.parentElement).toBe(footer)
+    expect(dock).toHaveAttribute('data-question-dock')
+    for (const id of ['input-footer', 'status-row']) {
+      const rest = screen.getByTestId(id).parentElement!
+      expect(rest.parentElement).toBe(footer)
+      expect(rest.className).toBe('shrink-0')
+    }
+  })
+
+  it.each(['deck', 'chat'] as const)('%s: nothing is wrapped around the view beside the terminal layer', (view) => {
+    setView(view)
+    render(<TabContent activeTab={sessionTab} allTabs={all} />)
+    expect(screen.getByTestId(`session-view-${view}`).parentElement).toBe(screen.getByTestId('session-terminal-layer').parentElement)
   })
 })
 
