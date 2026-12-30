@@ -57,7 +57,7 @@ describe('persistence', () => {
 
   it('drops damaged records instead of throwing', async () => {
     localStorage.setItem(STORAGE_KEYS.BROWSER_LAST_URL, JSON.stringify({
-      state: { byPane: { a: 5, b: null, c: { from: A }, d: { from: 1, url: A }, f: { from: A, url: '' }, g: { from: A, url: A.padEnd(8193, 'x') }, e: { from: A, url: LAST } } }, version: 0,
+      state: { byPane: { a: 5, b: null, c: { from: A }, d: { from: 1, url: A }, f: { from: A, url: '' }, h: { from: A, url: 'https:' }, g: { from: A, url: A.padEnd(8193, 'x') }, e: { from: A, url: LAST } } }, version: 0,
     }))
     await useBrowserLastUrlStore.persist.rehydrate()
     expect(useBrowserLastUrlStore.getState().byPane).toEqual({ e: { from: A, url: LAST } })

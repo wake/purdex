@@ -84,20 +84,20 @@ export class BrowserViewManager {
     this.checkInterval = setInterval(() => this.checkMemoryLimit(), 30_000)
   }
 
-  /** `from`: the pane content's url, when `url` is a later page of it. */
-  open(win: BrowserWindow, url: string, paneId: string, tabWindow = win, from = url): void {
+  /** `from`: the pane content's url, when `url` may be a later page of it. An older SPA sends none: what is kept is then shown as it is. */
+  open(win: BrowserWindow, url: string, paneId: string, tabWindow = win, from?: string): void {
     // If already exists, just activate
     const existing = this.views.get(paneId)
     if (existing) {
       this.activate(paneId)
       // The content was given another url while its pane was not mounted.
-      if (existing.from !== from) this.navigate(paneId, url, from)
+      if (from !== undefined && existing.from !== from) this.navigate(paneId, url, from)
       return
     }
 
     // Check for snapshot (discarded view) — use saved URL instead of prop
     const saved = this.snapshots.get(paneId)
-    const snapshot = saved?.from === from ? saved : undefined
+    const snapshot = from === undefined || saved?.from === from ? saved : undefined
     const loadUrl = snapshot ? snapshot.url : url
     this.snapshots.delete(paneId)
 
@@ -133,7 +133,7 @@ export class BrowserViewManager {
       state: 'active',
       lastActiveAt: Date.now(),
       error: snapshot?.error ?? null,
-      from,
+      from: from ?? url,
       loaded: null,
     }
     if (entry.error) view.setVisible(false)
@@ -157,7 +157,8 @@ export class BrowserViewManager {
       pushState()
     }
     const onNavigateInPage = (_e: unknown, _url: string, isMainFrame: boolean) => {
-      if (isMainFrame) entry.loaded = { url: wc.getURL(), from: entry.from }
+      // Still the same document, so still the same content's: a swap to a url that answers 204 leaves it in place.
+      if (isMainFrame) entry.loaded = { url: wc.getURL(), from: entry.loaded?.from ?? entry.from }
       pushState()
     }
     wc.on('did-fail-load', onFailLoad)
@@ -366,7 +367,8 @@ export class BrowserViewManager {
 
     // Save snapshot
     this.snapshots.set(paneId, {
-      url: entry.view.webContents.getURL() || entry.url,
+      // The page on show may still be the previous content's; then the one asked for.
+      url: (entry.loaded?.from === entry.from && entry.view.webContents.getURL()) || entry.url,
       paneId,
       error: entry.error,
       from: entry.from,

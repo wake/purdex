@@ -14,7 +14,8 @@ export interface BrowserLastUrl {
 
 // localStorage holds about 5 MB in all: one huge url must not keep other settings from being written.
 const MAX_URL_LENGTH = 8192
-const isStorable = (url: unknown): url is string => typeof url === 'string' && url.length <= MAX_URL_LENGTH && /^https?:/.test(url)
+const isStorable = (url: unknown): url is string => 
+  typeof url === 'string' && url.length <= MAX_URL_LENGTH && /^https?:/i.test(url) && URL.canParse(url)
 
 interface BrowserLastUrlState {
   byPane: Record<string, BrowserLastUrl>
