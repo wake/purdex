@@ -43,6 +43,10 @@ func (n *Normalizer) activity(r rawItem, e *rawEvent, off int64) (convmodel.Item
 		n.skip("sub_agent:no_agent")
 		return convmodel.Item{}, false
 	}
+	if len(c.AgentID) > maxID {
+		n.skip("agent_id:oversize")
+		return convmodel.Item{}, false
+	}
 	if e.TurnID == "" && len(n.turns) == 0 {
 		n.skip("item:no_turn") // before the row can change the agent
 		return convmodel.Item{}, false
@@ -145,7 +149,7 @@ func collabCall(s *convmodel.Step, item json.RawMessage) {
 	if len(c.Receivers) > 0 {
 		in["receiver_thread_ids"] = c.Receivers
 	}
-	if len(c.Receivers) == 1 && c.Receivers[0] != "" {
+	if len(c.Receivers) == 1 && c.Receivers[0] != "" && len(c.Receivers[0]) <= maxID {
 		s.Subagent = &convmodel.Subagent{AgentID: c.Receivers[0]}
 	}
 	s.Input = convmodel.MarshalNoEscape(in)

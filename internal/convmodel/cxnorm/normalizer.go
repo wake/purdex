@@ -28,6 +28,7 @@ const (
 	maxSkipKeys  = 64      // distinct reasons built from file values; later new ones count as "other"
 	maxSkipKey   = 256     // bytes of one such reason
 	maxLineBytes = 8 << 20 // a longer line is not parsed
+	maxID        = 256     // bytes of a turn, item or agent id; ids go out as they are, so a longer one is not cut
 )
 
 // Normalizer builds a convmodel.Conversation from one rollout file, fed line
@@ -221,6 +222,10 @@ func (n *Normalizer) row(off int64, line []byte) {
 		}
 		var e rawEvent
 		decode(r.Payload, &e)
+		if len(e.TurnID) > maxID {
+			n.skip("turn_id:oversize")
+			return
+		}
 		switch e.Type {
 		case "task_started", "task_complete", "turn_aborted":
 			n.taskRow(off, &e)
@@ -266,6 +271,10 @@ func (n *Normalizer) taskRow(off int64, e *rawEvent) {
 func (n *Normalizer) itemRow(off int64, e *rawEvent) {
 	var r rawItem
 	decode(e.Item, &r)
+	if len(r.ID) > maxID {
+		n.skip("item_id:oversize")
+		return
+	}
 	i, seen := n.turnAt[e.TurnID]
 	if e.TurnID == "" {
 		i, seen = len(n.turns)-1, len(n.turns) > 0
