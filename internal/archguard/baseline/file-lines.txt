@@ -5,13 +5,13 @@ cmd/pdx/plugin/purdex/hooks/events.js	1281
 cmd/pdx/plugin/purdex/hooks/register.js	1745
 electron/local-daemon/index.ts	800
 internal/agent/codex/hooks.go	820
-internal/module/agent/frame_ops.go	2761
-internal/module/agent/handler.go	1618
-internal/module/agent/module.go	1234
+internal/module/agent/frame_ops.go	2754
+internal/module/agent/handler.go	1611
+internal/module/agent/module.go	1232
 internal/module/agent/probe_intent_dispatcher.go	978
 internal/module/peers/module.go	1369
 internal/module/team/module.go	870
-internal/store/frames.go	845
+internal/store/frames.go	817
 internal/tmux/executor.go	1151
 internal/tmux/fake_executor.go	1369
 spa/src/components/ApprovalDialogHost.tsx	800
