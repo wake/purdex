@@ -186,7 +186,9 @@ func ccVersion(input []byte) string {
 	return ""
 }
 
-// caseDirs lists the case directories on disk, as <source>/<case>.
+// caseDirs lists the case directories on disk, as <source>/<case>. The prefix
+// keeps names unique across the sources; a Codex case has no children, which
+// only the Claude normalizer reads.
 func caseDirs(t *testing.T) (dirs []string) {
 	t.Helper()
 	for _, source := range sources {
@@ -195,9 +197,17 @@ func caseDirs(t *testing.T) (dirs []string) {
 			t.Fatal(err)
 		}
 		for _, e := range entries {
-			if e.IsDir() {
-				dirs = append(dirs, source+"/"+e.Name())
+			if !e.IsDir() {
+				continue
 			}
+			dir := source + "/" + e.Name()
+			if strings.HasPrefix(e.Name(), "codex-") != (source == codexSource) {
+				t.Fatalf("%s: the names of the %s cases, and only those, start with codex-", dir, codexSource)
+			}
+			if _, err := os.Stat(filepath.Join(fixtureRoot, dir, "children")); err == nil && source == codexSource {
+				t.Fatalf("%s: a Codex case cannot have children", dir)
+			}
+			dirs = append(dirs, dir)
 		}
 	}
 	return dirs
@@ -319,7 +329,11 @@ func TestManifest_Sha256Match(t *testing.T) {
 	m := loadManifest(t)
 	inManifest := map[string]bool{}
 	for _, c := range m.Cases {
-		inManifest[c.Source+"/"+c.Name] = true
+		dir := c.Source + "/" + c.Name
+		inManifest[dir] = true
+		if c.Input != dir+"/input.jsonl" || c.Expected != dir+"/expected.json" || c.Facts != dir+"/facts.json" {
+			t.Errorf("%s: its MANIFEST entry names the files of another case", dir)
+		}
 		for _, h := range []struct{ what, path, want string }{
 			{"input", c.Input, c.SHA256.Input}, {"expected", c.Expected, c.SHA256.Expected}, {"facts", c.Facts, c.SHA256.Facts},
 		} {
@@ -329,7 +343,7 @@ func TestManifest_Sha256Match(t *testing.T) {
 		}
 		listedKids := map[string]bool{}
 		for _, ch := range c.Children {
-			listedKids[ch.Facts] = true
+			listedKids[ch.Input], listedKids[ch.Expected], listedKids[ch.Facts] = true, true, true
 			for _, h := range []struct{ path, want string }{
 				{ch.Input, ch.SHA256.Input}, {ch.Expected, ch.SHA256.Expected}, {ch.Facts, ch.SHA256.Facts},
 			} {
@@ -340,7 +354,7 @@ func TestManifest_Sha256Match(t *testing.T) {
 				}
 			}
 		}
-		onDisk, _ := filepath.Glob(filepath.Join(fixtureRoot, c.Source, c.Name, "children", "*.facts.json"))
+		onDisk, _ := filepath.Glob(filepath.Join(fixtureRoot, c.Source, c.Name, "children", "*"))
 		for _, f := range onDisk {
 			if rel := c.Source + "/" + c.Name + "/children/" + filepath.Base(f); !listedKids[rel] {
 				t.Errorf("%s is not in the MANIFEST children of %s (run -update)", rel, c.Name)

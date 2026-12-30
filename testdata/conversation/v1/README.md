@@ -42,7 +42,7 @@ and nothing else; `mod-events/<case>/` is reserved for U1-5.
 
 - A check that compares the MANIFEST's case list with `render/turn-rows.json` must look only at the cases whose `source` is `cc-transcript`: the Codex cases have no turn rows yet.
 - `key.provider` and `provider` are `codex`; `title` is always empty.
-- **A turn without an end row** is `interrupted`, unless it is the last turn of a live session (`running`). Claude differs: closing a session makes its open turn `done`. Codex always writes how a turn ended, so a missing end means the process stopped.
+- **A turn without an end row** is `interrupted`, unless it is the last turn of a live session (`running`). Claude differs: closing a session makes its open turn `done`. It says only that no end was read, not why.
 - `capabilities` is absent here; the daemon adds it when it serves the conversation (P3b).
 
 **Codex conversations (P2).** Three things first. Everything below is a new member, so an older reader keeps working. A Claude conversation never carries these members (the `rollout` source included). No existing case file or sha256 changed: the Codex cases (above) show them in use.

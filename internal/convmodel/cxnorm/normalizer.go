@@ -220,26 +220,44 @@ func (n *Normalizer) row(off int64, line []byte) {
 	case r.Type != "event_msg":
 		n.skipDyn("type:" + r.Type)
 	default:
-		if t, err := time.Parse(time.RFC3339, r.Timestamp); err == nil {
-			n.at = t.UnixMilli()
-		}
 		var e rawEvent
 		decode(r.Payload, &e)
-		if len(e.TurnID) > maxID {
-			n.skip("turn_id:oversize")
+		var it rawItem
+		if e.Type == "item_completed" {
+			decode(e.Item, &it)
+		}
+		// before the row's time counts: such a row leaves nothing behind
+		if what := longID(&e, &it); what != "" {
+			n.skip(what + ":oversize")
 			return
+		}
+		if t, err := time.Parse(time.RFC3339, r.Timestamp); err == nil {
+			n.at = t.UnixMilli()
 		}
 		switch e.Type {
 		case "task_started", "task_complete", "turn_aborted":
 			n.taskRow(off, &e)
 		case "item_completed":
-			n.itemRow(off, &e)
+			n.itemRow(off, &e, it)
 		case "token_count":
 			n.tokenCount(off, r.Payload)
 		default:
 			n.skipDyn("event:" + e.Type)
 		}
 	}
+}
+
+// longID names the id of the row that is over maxID, "" when none is.
+func longID(e *rawEvent, r *rawItem) string {
+	switch {
+	case len(e.TurnID) > maxID:
+		return "turn_id"
+	case len(r.ID) > maxID:
+		return "item_id"
+	case r.Type == "SubAgentActivity" && len(r.AgentID) > maxID:
+		return "agent_id"
+	}
+	return ""
 }
 
 func (n *Normalizer) taskRow(off int64, e *rawEvent) {
@@ -271,13 +289,7 @@ func (n *Normalizer) taskRow(off int64, e *rawEvent) {
 
 // itemRow puts an item in its turn. An id seen before replaces that item where
 // it is, whatever turn the row names.
-func (n *Normalizer) itemRow(off int64, e *rawEvent) {
-	var r rawItem
-	decode(e.Item, &r)
-	if len(r.ID) > maxID {
-		n.skip("item_id:oversize")
-		return
-	}
+func (n *Normalizer) itemRow(off int64, e *rawEvent, r rawItem) {
 	i, seen := n.turnAt[e.TurnID]
 	if e.TurnID == "" {
 		i, seen = len(n.turns)-1, len(n.turns) > 0

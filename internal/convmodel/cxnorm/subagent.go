@@ -43,10 +43,6 @@ func (n *Normalizer) activity(r rawItem, e *rawEvent, off int64) (convmodel.Item
 		n.skip("sub_agent:no_agent")
 		return convmodel.Item{}, false
 	}
-	if len(c.AgentID) > maxID {
-		n.skip("agent_id:oversize")
-		return convmodel.Item{}, false
-	}
 	if e.TurnID == "" && len(n.turns) == 0 {
 		n.skip("item:no_turn") // before the row can change the agent
 		return convmodel.Item{}, false

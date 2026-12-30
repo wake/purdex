@@ -40,6 +40,22 @@ func TestLongIDs(t *testing.T) {
 			if got := f.n.Stats().Skipped; f.ids() != c.ids || states(f) != c.states || !reflect.DeepEqual(got, want) {
 				t.Errorf("ids %q states %q skipped %v", f.ids(), states(f), got)
 			}
+			if c.skipped == "" {
+				return
+			}
+			// and leaves nothing behind, its time included
+			without := newFeeder(t, meta(), start(1, "a"))
+			untimed := `{"type":"event_msg","payload":{"type":"task_complete","turn_id":"a"}}`
+			for _, step := range []func(*feeder){
+				func(f *feeder) { f.setLive(false) },
+				func(f *feeder) { f.feed(untimed) },
+			} {
+				step(f)
+				step(without)
+				if got, want := end(f.turns()[0]), end(without.turns()[0]); got != want {
+					t.Errorf("turn ends %s, without the row %s", got, want)
+				}
+			}
 		})
 	}
 }
