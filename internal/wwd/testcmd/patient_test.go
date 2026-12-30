@@ -195,6 +195,17 @@ func TestASubmissionWithoutAUsableAnswerIsNotSentAgain(t *testing.T) {
 	}
 }
 
+// cancellingInfo is a caller who leaves right after wwd answered Info, so the interrupt cuts git while the job is prepared.
+type cancellingInfo struct {
+	*fakeAPI
+	cancel context.CancelFunc
+}
+
+func (a cancellingInfo) Info(ctx context.Context) (wire.Info, error) {
+	a.cancel()
+	return a.fakeAPI.Info(ctx)
+}
+
 // cancellingPool is a caller who leaves while the pool is asked.
 type cancellingPool struct {
 	*fakeAPI
@@ -207,17 +218,23 @@ func (a cancellingPool) Pool(ctx context.Context) (wire.Pool, error) {
 }
 
 func TestAnInterruptBeforeTheSubmitSendsNothing(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	api := &fakeAPI{}
-	var so, se bytes.Buffer
-	code := Run(ctx, Options{Args: args(t, "go-changed", "a.test.ts"), API: cancellingPool{api, cancel}, Dir: labelRepo(t), Stdout: &so, Stderr: &se})
-	if code != ExitCancelled || api.submitted != 0 || se.String() != "pdx test: interrupted; nothing was submitted\n" {
-		t.Fatalf("code %d submitted %d err %q", code, api.submitted, se.String())
+	for name, wrap := range map[string]func(*fakeAPI, context.CancelFunc) API{
+		"prepare": func(a *fakeAPI, c context.CancelFunc) API { return cancellingInfo{a, c} },
+		"pool":    func(a *fakeAPI, c context.CancelFunc) API { return cancellingPool{a, c} },
+	} {
+		ctx, cancel := context.WithCancel(context.Background())
+		api := &fakeAPI{}
+		var so, se bytes.Buffer
+		code := Run(ctx, Options{Args: args(t, "go-changed", "a.test.ts"), API: wrap(api, cancel), Dir: labelRepo(t), Stdout: &so, Stderr: &se})
+		if code != ExitCancelled || api.submitted != 0 || se.String() != "pdx test: interrupted; nothing was submitted\n" {
+			t.Errorf("%s: code %d submitted %d err %q", name, code, api.submitted, se.String())
+		}
+		cancel()
 	}
 }
 
 func TestAFailedWaitNamesTheJobWhateverTheCause(t *testing.T) {
+	const id = "j_01MB4398Z6AN488GKT71P87SHB" // of the real length: the release gate shows 100 characters
 	for name, tc := range map[string]struct {
 		err  error
 		code int
@@ -227,9 +244,9 @@ func TestAFailedWaitNamesTheJobWhateverTheCause(t *testing.T) {
 		"gone":    {fmt.Errorf("%w: %w", client.ErrUnavailable, syscall.ECONNREFUSED), ExitNoWWD, "wwd is not running"},
 		"refused": {&client.StatusError{Code: 404, Body: "no such job"}, ExitFailed, "wwd answered 404"},
 	} {
-		api := &fakeAPI{job: doneJob(wire.StateSucceeded, ip(0), "", nil), waitErr: tc.err}
+		api := &fakeAPI{resp: wire.JobSubmissionResponse{ID: id}, waitErr: tc.err}
 		code, _, errOut := run(t, Options{Args: args(t, "lint"), API: api})
-		if code != tc.code || !strings.HasPrefix(errOut, "pdx test: job j_01JC was accepted, do not resend (pdx jobs show j_01JC)") || !strings.Contains(errOut, tc.why) {
+		if code != tc.code || !strings.HasPrefix(errOut, "pdx test: job "+id+" was accepted, do not resend: "+tc.why) || !strings.Contains(errOut[:100], tc.why) || !strings.HasSuffix(errOut, "see pdx jobs show "+id+"\n") {
 			t.Errorf("%s: code %d err %q", name, code, errOut)
 		}
 	}

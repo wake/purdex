@@ -82,12 +82,15 @@ func Run(ctx context.Context, o Options) int {
 
 	p, err := submit.Prepare(ctx, submit.Request{Dir: o.Dir, Task: o.Args.Task, Args: o.Args.TaskArgs, Class: o.Args.Class, Submitter: sub, Git: o.GitBin, NoCache: o.Args.NoCache})
 	if err != nil {
+		if ctx.Err() != nil { // git was cut by the interrupt, which reads as a bad repository
+			return interrupted(o, false)
+		}
 		return failPrepare(o, err)
 	}
 	if code, stop := checkPool(ctx, o, o.Args.Task, p.Body.Labels); stop {
 		return code
 	}
-	if ctx.Err() != nil { // interrupted while the job was prepared or the pool was asked: the POST is never made
+	if ctx.Err() != nil { // interrupted while the pool was asked: the POST is never made
 		return interrupted(o, false)
 	}
 	resp, err := o.API.Submit(ctx, p.Body)
@@ -245,7 +248,7 @@ func failWait(o Options, id string, err error) int {
 			why = msgNotRunning
 		}
 	}
-	fmt.Fprintf(o.Stderr, "pdx test: job %s was accepted, do not resend (pdx jobs show %s): %s\n", id, id, why)
+	fmt.Fprintf(o.Stderr, "pdx test: job %s was accepted, do not resend: %s; see pdx jobs show %s\n", id, why, id)
 	return code
 }
 
