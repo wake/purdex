@@ -64,30 +64,34 @@ describe('sniffImage', () => {
 })
 
 describe('jpeg marker walk', () => {
-  const fast = (img: Uint8Array) => { const t = performance.now(); const r = sniffImage(img); expect(performance.now() - t).toBeLessThan(50); return r }
   it('skips fill bytes, TEM and RST markers', () => {
-    expect(fast(jpeg(b(0xff, 0xff, 0xff), b(0xff, 0x01), b(0xff, 0xd3), seg(0xe1, 30), sof(50, 60)))).toMatchObject({ width: 50, height: 60 })
+    expect(sniffImage(jpeg(b(0xff, 0xff, 0xff), b(0xff, 0x01), b(0xff, 0xd3), seg(0xe1, 30), sof(50, 60)))).toMatchObject({ width: 50, height: 60 })
   })
   it('reads progressive and other SOF kinds, not DHT/JPG/DAC', () => {
-    expect(fast(jpeg(sof(5, 6, 0xc2)))).toMatchObject({ width: 5, height: 6 })
-    expect(fast(jpeg(seg(0xc4, 20), sof(5, 6)))).toMatchObject({ width: 5, height: 6 })
-    expect(fast(jpeg(seg(0xc8, 20), seg(0xcc, 5)))).toBeNull()
+    expect(sniffImage(jpeg(sof(5, 6, 0xc2)))).toMatchObject({ width: 5, height: 6 })
+    expect(sniffImage(jpeg(seg(0xc4, 20), sof(5, 6)))).toMatchObject({ width: 5, height: 6 })
+    expect(sniffImage(jpeg(seg(0xc8, 20), seg(0xcc, 5)))).toBeNull()
   })
   it('drops SOS or EOI before SOF, repeated SOI, lone trailing FF', () => {
-    expect(fast(jpeg(seg(0xda, 8), sof(5, 5)))).toBeNull()
-    expect(fast(jpeg(b(0xff, 0xd9), sof(5, 5)))).toBeNull()
-    expect(fast(jpeg(b(0xff, 0xd8), sof(5, 5)))).toBeNull()
-    expect(fast(jpeg(seg(0xe0, 10), b(0xff)))).toBeNull()
+    expect(sniffImage(jpeg(seg(0xda, 8), sof(5, 5)))).toBeNull()
+    expect(sniffImage(jpeg(b(0xff, 0xd9), sof(5, 5)))).toBeNull()
+    expect(sniffImage(jpeg(b(0xff, 0xd8), sof(5, 5)))).toBeNull()
+    expect(sniffImage(jpeg(seg(0xe0, 10), b(0xff)))).toBeNull()
   })
   it('drops bad segment lengths and non-marker bytes', () => {
-    expect(fast(jpeg(b(0xff, 0xe0, 0, 0), sof(5, 5)))).toBeNull()
-    expect(fast(jpeg(b(0xff, 0xe0, 0, 1), sof(5, 5)))).toBeNull()
-    expect(fast(jpeg(b(0xff, 0xe0, 0xff, 0xff), new Uint8Array(10)))).toBeNull()
-    expect(fast(jpeg(b(0x12, 0x34), sof(5, 5)))).toBeNull()
-    expect(fast(jpeg(b(0xff, 0xc0, 0, 6, 8, 0, 5, 0, 5)))).toBeNull() // SOF shorter than 8
+    expect(sniffImage(jpeg(b(0xff, 0xe0, 0, 0), sof(5, 5)))).toBeNull()
+    expect(sniffImage(jpeg(b(0xff, 0xe0, 0, 1), sof(5, 5)))).toBeNull()
+    expect(sniffImage(jpeg(b(0xff, 0xe0, 0xff, 0xff), new Uint8Array(10)))).toBeNull()
+    expect(sniffImage(jpeg(b(0x12, 0x34), sof(5, 5)))).toBeNull()
+    expect(sniffImage(jpeg(b(0xff, 0xc0, 0, 6, 8, 0, 5, 0, 5)))).toBeNull() // SOF shorter than 8
   })
   it('ends on a long run of fill bytes', () => {
-    expect(fast(jpeg(new Uint8Array(100000).fill(0xff)))).toBeNull()
+    const img = jpeg(new Uint8Array(100000).fill(0xff))
+    let reads = 0
+    const counted = new Proxy(img, { get(t, k) { reads++; return Reflect.get(t, k, t) } })
+    expect(sniffImage(counted)).toBeNull()
+    expect(reads).toBeGreaterThan(img.length) // walked to the end
+    expect(reads).toBeLessThan(10 * img.length) // once, not once per byte
   })
 })
 

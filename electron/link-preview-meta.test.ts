@@ -109,8 +109,25 @@ describe('control characters', () => {
 })
 
 describe('pathological input stays linear', () => {
-  // A backtracking or quadratic scan of these takes minutes; a linear one takes milliseconds. The bound is loose because
-  // the test hosts are shared (255 ms was seen once under load against an earlier 200 ms bound).
+  // Counts the characters the string calls go over instead of timing them: how long it takes depends on how busy the host is.
+  function charsScanned(run: () => void): number {
+    const proto = String.prototype
+    const { indexOf, slice, charCodeAt } = proto
+    let n = 0
+    proto.indexOf = function (this: string, needle: string, from = 0) {
+      const at = indexOf.call(this, needle, from)
+      n += (at < 0 ? this.length : at + needle.length) - from
+      return at
+    }
+    proto.slice = function (this: string, a?: number, b?: number) {
+      const r = slice.call(this, a, b)
+      n += r.length
+      return r
+    }
+    proto.charCodeAt = function (this: string, i: number) { n++; return charCodeAt.call(this, i) }
+    try { run() } finally { Object.assign(proto, { indexOf, slice, charCodeAt }) }
+    return n
+  }
   const MB = 1024 * 1024
   const cases: Array<[string, string]> = [
     ['unclosed <script', '<head><script' + 'x'.repeat(MB)],
@@ -123,10 +140,10 @@ describe('pathological input stays linear', () => {
   ]
   for (const [name, html] of cases) {
     it(name, () => {
-      const t0 = performance.now()
-      const r = extractPreview(html)
-      const dt = performance.now() - t0
-      expect(dt).toBeLessThan(1000)
+      let r: unknown
+      const scanned = charsScanned(() => { r = extractPreview(html) })
+      expect(scanned).toBeGreaterThan(0)
+      expect(scanned).toBeLessThan(30 * html.length) // 15 at most today; a rescan per tag is in the hundreds
       expect(typeof r).toBe('object')
     })
   }
