@@ -286,7 +286,7 @@ func TestWS_AfterCatchesUpWithExactlyTheMissedChanges(t *testing.T) {
 
 func TestWS_RewrittenFileIsResetThenSnapshotWithTheConnectionsTurns(t *testing.T) {
 	e, _ := wsEnv(t)
-	e.transcript(idleTurns(10))
+	p := e.transcript(idleTurns(10))
 	srv := e.server()
 	c := e.connect(srv, "?turns=3")
 	f := c.expect("conversation.snapshot")
@@ -296,7 +296,10 @@ func TestWS_RewrittenFileIsResetThenSnapshotWithTheConnectionsTurns(t *testing.T
 		t.Fatalf("turns=3 gave %d", len(snap.Conversation.Turns))
 	}
 	c.expect("approvals.snapshot")
-	e.transcript(idleTurns(8)) // the file shrank: a new epoch
+	// The file shrinks: a new epoch. Truncated in one step, so the stream cannot read it empty.
+	if err := os.Truncate(p, int64(len(idleTurns(8)))); err != nil {
+		t.Fatal(err)
+	}
 	c.expect("conversation.reset")
 	f = c.expect("conversation.snapshot")
 	_ = json.Unmarshal(f.Value, &snap)
