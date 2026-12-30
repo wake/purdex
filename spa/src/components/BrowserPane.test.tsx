@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
-import { render, cleanup, screen, fireEvent } from '@testing-library/react'
+import { act, render, cleanup, screen, fireEvent } from '@testing-library/react'
 import { BrowserPane } from './BrowserPane'
 import { useTabStore } from '../stores/useTabStore'
 import { createTab } from '../types/tab'
@@ -167,5 +167,56 @@ describe('BrowserPane with an older preload (#1816)', () => {
     expect(openExternalUrl).toHaveBeenCalledWith('https://example.com')
     expect(winOpen).not.toHaveBeenCalled()
     winOpen.mockRestore()
+  })
+})
+
+describe('BrowserPane load error', () => {
+  const ERROR = { code: -102, url: 'http://localhost:1/' }
+  const REASON = 'The site refused to connect'
+
+  function setup() {
+    let push: (id: string, state: unknown) => void = () => {}
+    const api = {
+      openBrowserView: vi.fn(),
+      browserViewReload: vi.fn(),
+      onBrowserViewStateUpdate: (cb: typeof push) => { push = cb; return () => {} },
+    }
+    ;(window as unknown as Record<string, unknown>).electronAPI = api
+    render(<BrowserPane paneId="p3" url={ERROR.url} />)
+    const send = (extra: object) => act(() => push('p3', {
+      url: ERROR.url, title: '', canGoBack: false, canGoForward: false, isLoading: false, ...extra,
+    }))
+    return { api, send }
+  }
+
+  it('shows the reason, the url and a retry that reloads', () => {
+    const { api, send } = setup()
+    send({ error: ERROR })
+    expect(screen.getByText(REASON)).toBeInTheDocument()
+    expect(screen.getByText(ERROR.url)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(api.browserViewReload).toHaveBeenCalledWith('p3')
+  })
+
+  it('names the code of an unclassified error', () => {
+    const { send } = setup()
+    send({ error: { code: -2, url: ERROR.url } })
+    expect(screen.getByText("Can't load the page (-2)")).toBeInTheDocument()
+  })
+
+  it('steps aside while loading, and comes back when the load stops with the error still there', () => {
+    const { send } = setup()
+    send({ error: ERROR, isLoading: true })
+    expect(screen.queryByText(REASON)).not.toBeInTheDocument()
+    send({ error: ERROR })
+    expect(screen.getByText(REASON)).toBeInTheDocument()
+    send({ error: null })
+    expect(screen.queryByText(REASON)).not.toBeInTheDocument()
+  })
+
+  it('an older App sends no error field: nothing is shown', () => {
+    const { send } = setup()
+    send({})
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
   })
 })

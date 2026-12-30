@@ -63,7 +63,25 @@
       flex-shrink: 0;
       -webkit-app-region: no-drag;
     }
-    #content { flex: 1; }
+    #content { flex: 1; min-height: 0; }
+
+    /* === Load error (the view is hidden meanwhile) === */
+    #load-error {
+      height: 100%; padding: 32px; gap: 12px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      text-align: center; font-size: 14px; color: var(--text-muted);
+    }
+    #load-error[hidden] { display: none; }
+    #load-error svg { width: 48px; height: 48px; }
+    #error-url {
+      max-width: 100%; font-size: 12px; word-break: break-all; overflow: hidden;
+      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+    }
+    #error-retry {
+      border: none; background: transparent; cursor: pointer;
+      font-size: 14px; color: var(--border-active);
+    }
+    #error-retry:hover { text-decoration: underline; }
 
     /* === Buttons === */
     .nav-btn {
@@ -171,31 +189,47 @@
       </div>
     </div>
   </div>
-  <div id="content"></div>
+  <div id="content">
+    <div id="load-error" hidden>
+      <svg viewBox="0 0 256 256" fill="currentColor"><path d="M128,24a104,104,0,0,0,0,208,8,8,0,0,0,5-14.23h0c-1.12-.91-20.88-17.32-31.06-49.77h26a8,8,0,0,0,0-16H98.08a140.17,140.17,0,0,1,0-48h59.88A138,138,0,0,1,160,128a8,8,0,0,0,16,0,154.7,154.7,0,0,0-1.84-24h38.51A87.61,87.61,0,0,1,216,128a8,8,0,0,0,16,0A104.11,104.11,0,0,0,128,24ZM107.59,42.4A135.28,135.28,0,0,0,85.29,88H49.63A88.29,88.29,0,0,1,107.59,42.4Zm0,171.2a88.29,88.29,0,0,1-58-45.6H85.29A135.28,135.28,0,0,0,107.59,213.6ZM81.84,152H43.33a88.15,88.15,0,0,1,0-48H81.84a157.44,157.44,0,0,0,0,48ZM102,88a115.11,115.11,0,0,1,26-45,115.27,115.27,0,0,1,26,45Zm68.75,0a135.28,135.28,0,0,0-22.3-45.6,88.29,88.29,0,0,1,58,45.6Zm50.95,85.66L203.31,192l18.35,18.34a8,8,0,0,1-11.32,11.32L192,203.31l-18.34,18.35a8,8,0,0,1-11.32-11.32L180.69,192l-18.35-18.34a8,8,0,0,1,11.32-11.32L192,180.69l18.34-18.35a8,8,0,0,1,11.32,11.32Z"/></svg>
+      <p id="error-reason"></p>
+      <p id="error-url"></p>
+      <button id="error-retry" type="button" data-i18n="retry">Retry</button>
+    </div>
+  </div>
 
   <!-- Shared with the main window, bundled by the renderer build -->
   <script type="module">
     import { normalizeUrl } from './src/lib/url-utils'
+    import { loadErrorReason } from './src/lib/browser-load-error'
     window.normalizeUrl = normalizeUrl
+    window.loadErrorReason = loadErrorReason
   </script>
 
   <script>
     // --- i18n labels ---
-    ;(function () {
-      var labels = {
-        open_external: { 'zh-TW': '在瀏覽器中開啟' },
-        copy_url:      { 'zh-TW': '複製網址' },
-        move_to_tab:   { 'zh-TW': '在主視窗重新開啟此網址' }
-      }
-      try {
-        var raw = localStorage.getItem('purdex-i18n')
-        var lang = raw ? (JSON.parse(raw).state?.activeLocaleId || 'en') : 'en'
-        document.querySelectorAll('[data-i18n]').forEach(function (el) {
-          var key = el.getAttribute('data-i18n')
-          if (labels[key] && labels[key][lang]) el.textContent = labels[key][lang]
-        })
-      } catch (e) { /* keep English defaults */ }
-    })()
+    var labels = {
+      open_external: { 'zh-TW': '在瀏覽器中開啟' },
+      copy_url:      { 'zh-TW': '複製網址' },
+      move_to_tab:   { 'zh-TW': '在主視窗重新開啟此網址' },
+      // Load error reasons, keyed by loadErrorReason(); these have no markup default, hence `en`
+      name:         { 'zh-TW': '找不到這個網站', en: "This site can't be found" },
+      refused:      { 'zh-TW': '網站拒絕連線', en: 'The site refused to connect' },
+      offline:      { 'zh-TW': '沒有網路連線', en: 'No internet connection' },
+      timeout:      { 'zh-TW': '網站太久沒有回應', en: 'The site took too long to respond' },
+      cert:         { 'zh-TW': '網站的憑證有問題，無法安全連線', en: "The site's certificate isn't valid" },
+      other:        { 'zh-TW': '無法載入網頁（{{code}}）', en: "Can't load the page ({{code}})" },
+      retry:        { 'zh-TW': '重試' }
+    }
+    var lang = 'en'
+    try {
+      var rawI18n = localStorage.getItem('purdex-i18n')
+      if (rawI18n) lang = JSON.parse(rawI18n).state?.activeLocaleId || 'en'
+      document.querySelectorAll('[data-i18n]').forEach(function (el) {
+        var key = el.getAttribute('data-i18n')
+        if (labels[key] && labels[key][lang]) el.textContent = labels[key][lang]
+      })
+    } catch (e) { /* keep English defaults */ }
 
     // --- Toolbar logic ---
     var params = new URLSearchParams(location.search)
@@ -209,6 +243,7 @@
     var $url     = document.getElementById('url-input')
     var $menu    = document.getElementById('menu')
     var $content = document.getElementById('content')
+    var $error   = document.getElementById('load-error')
 
     var currentUrl = ''
     var isEditing = false
@@ -218,6 +253,7 @@
     $forward.onclick = function () { api && api.browserViewGoForward(paneId) }
     $reload.onclick  = function () { api && api.browserViewReload(paneId) }
     $stop.onclick    = function () { api && api.browserViewStop(paneId) }
+    document.getElementById('error-retry').onclick = $reload.onclick
 
     // URL input
     $url.addEventListener('focus', function () {
@@ -282,11 +318,21 @@
         $reload.style.display = state.isLoading ? 'none' : ''
         $stop.style.display = state.isLoading ? '' : 'none'
         if (state.title) document.title = state.title
+        // Before the module script has run nothing is shown; the request below brings the state again
+        var failed = state.error && !state.isLoading && window.loadErrorReason
+        $error.hidden = !failed
+        if (failed) {
+          var label = labels[window.loadErrorReason(state.error.code)]
+          document.getElementById('error-reason').textContent = (label[lang] || label.en).replace('{{code}}', state.error.code)
+          document.getElementById('error-url').textContent = state.error.url
+        }
       })
     }
 
-    // Catch up state if view was created before this page loaded
-    if (api && api.requestBrowserViewState) api.requestBrowserViewState(paneId)
+    // Catch up state if view was created before this page loaded; module scripts have run by DOMContentLoaded
+    if (api && api.requestBrowserViewState) {
+      document.addEventListener('DOMContentLoaded', function () { api.requestBrowserViewState(paneId) })
+    }
 
     // --- Resize observer (sync WebContentsView bounds) ---
     var resizeObserver = null
