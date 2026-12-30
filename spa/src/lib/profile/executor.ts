@@ -104,9 +104,10 @@
 //     section carries a newer / unorderable shape (a remote-event brings only
 //     rev and hash, so the fetch is where a newer writer is first seen). All
 //     three set the same profile-level lock: no push, no delete, no pull, for
-//     any section. It is lifted only by an index that no longer offends — and
-//     the index lists every live section's shape, so a lock set by a pull is
-//     confirmed, not cleared, by the next reindex.
+//     any section. It is lifted only by an index ASKED FOR after it was set that
+//     no longer offends (it lists every live section's shape, so a pull's lock is
+//     confirmed, not cleared, by it). A locked profile asks for one on `syncNow()`
+//     and on the deletion of the locking section.
 //   - AN OLDER SHAPE ON THE SOT (`i-am-newer`) IS PULLED LIKE ANY OTHER. The
 //     worry is `applySettings`' rule that a field the payload lacks was cleared
 //     on the sending side: would it wipe this build's new fields? It cannot, by
@@ -216,7 +217,7 @@ import { upcastLegacySettings, upcastLegacyTabs } from './applier'
 import type { SectionReport } from './collector'
 import { hashSection, structuralKey } from './hash'
 import { readMasterWorld } from './master-world'
-import { compareShape, profileLock, profileStatus, reconcileSectionSet, refusedLock } from './profile-state'
+import { compareShape, lockAfterIndex, profileLock, profileStatus, reconcileSectionSet, refusedLock } from './profile-state'
 import type { ProfileStatus, SchemaLock } from './profile-state'
 import type { ProfileRemoteEvent } from './profile-ws-dispatch'
 import { isRetiredSection, sectionKind, shapeTable, workspaceIdOf } from './projections'
@@ -976,6 +977,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
     if (disposed) return
     // Read when the request is SENT (sync-state driver contract).
     const epochs = new Map([...sections].map(([key, s]) => [key, s.indexEpoch]))
+    const lockWhenAsked = schemaLock
     const listing = request(() => listProfiles(hostId, requestOptions))
     if (listing === null) return // no event, no retry timer: the sections stay stale and the next connect asks
     const result = await listing
@@ -984,6 +986,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
     if (result.kind === 'failed') {
       // No event at all: the sections stay stale and ask again.
       if (blocks(result)) return
+      if (schemaLock !== null && online()) reindexForced = true // a locked profile may have nothing stale to ask for it
       const ms = backoffMs(reindexFailures)
       reindexFailures += 1
       reindexNotBefore = now() + ms
@@ -1010,7 +1013,8 @@ export function createExecutor(deps: ExecutorDeps): Executor {
       return
     }
 
-    setSchemaLock(profileLock(entry.sections, mine))
+    if (schemaLock !== lockWhenAsked) requestReindex(true) // locked since we asked: this answer cannot lift it
+    setSchemaLock(lockAfterIndex(schemaLock, lockWhenAsked, profileLock(entry.sections, mine)))
 
     const listed = new Map(entry.sections.map((m) => [m.section, m]))
     for (const [key, epoch] of epochs) {
@@ -1523,6 +1527,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
     onRemoteEvent(e) {
       if (disposed || e.hostId !== hostId || e.profileId !== profileId) return
       if (sectionKind(e.section) === null) return // a kind this client does not know: carried, never rewritten
+      if (e.hash === null && e.section === schemaLock?.section && online()) requestReindex(true)
       dispatch(e.section, { type: 'remote-event', rev: e.rev, hash: e.hash, own: e.writerClientId === getClientId() })
     },
     onReconnected() {
@@ -1538,6 +1543,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
       if (disposed) return
       resetRetries()
       manual = true
+      if (schemaLock !== null) requestReindex(true)
       pumpAll()
       if (heldPlaceholders.size > 0 && online()) requestReindex()
       settleManual()

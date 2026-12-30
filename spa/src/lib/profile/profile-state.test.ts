@@ -3,7 +3,7 @@
 // profile status roll-up, and which `tabs.*` sections should exist.
 import { describe, expect, it } from 'vitest'
 import { shapeTable } from './projections'
-import { compareShape, profileLock, profileStatus, reconcileSectionSet, refusedLock } from './profile-state'
+import { compareShape, lockAfterIndex, profileLock, profileStatus, reconcileSectionSet, refusedLock } from './profile-state'
 import { initialSectionState } from './sync-state'
 import type { SectionSyncState } from './sync-state'
 import type { SectionKind, Shape, SotIndexEntry } from './types'
@@ -157,6 +157,23 @@ describe('refusedLock (a write answered `schema`)', () => {
   ])('%s → %s', (_name, sot, verdict) => {
     const answer = { kind: 'schema', ...sot }
     expect(refusedLock('tabs.w1', MINE, answer)).toEqual({ section: 'tabs.w1', kind: 'tabs', verdict, mine: MINE.tabs, sot })
+  })
+})
+
+describe('lockAfterIndex (#4475)', () => {
+  const lock = () => refusedLock('settings', MINE, { fingerprint: FP_B, ordinal: 9 })
+
+  it('the same object held as when asked: the index decides, also to lift it', () => {
+    const held = lock()
+    const listed = lock()
+    expect(lockAfterIndex(held, held, listed)).toBe(listed)
+    expect(lockAfterIndex(held, held, null)).toBeNull()
+  })
+
+  it('another object since it was asked, equal contents or not: the held one stays', () => {
+    const held = lock()
+    expect(lockAfterIndex(held, lock(), null)).toBe(held)
+    expect(lockAfterIndex(held, null, null)).toBe(held)
   })
 })
 

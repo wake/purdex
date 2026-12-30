@@ -85,6 +85,13 @@ export function profileLock(index: readonly SotIndexEntry[], mine: Record<Sectio
   return null
 }
 
+/** The lock once an index has answered. The order of events decides, not a clock: every lock set is a new object, so a
+ *  different object was set after the index was asked for, and that index may describe the profile as it was before.
+ *  It is kept, and the caller asks again. One index request is in flight at a time, so there is one `heldWhenAsked`. */
+export function lockAfterIndex(held: SchemaLock | null, heldWhenAsked: SchemaLock | null, listed: SchemaLock | null): SchemaLock | null {
+  return held === heldWhenAsked ? listed : held
+}
+
 // === Profile status (§4.4) ===
 
 export type ProfileStatus = 'idle' | 'locked:schema' | 'locked:conflict' | 'locked:reset' | 'locked:invalid' | 'pending' | 'synced'
