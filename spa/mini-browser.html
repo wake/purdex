@@ -173,6 +173,12 @@
   </div>
   <div id="content"></div>
 
+  <!-- Shared with the main window, bundled by the renderer build -->
+  <script type="module">
+    import { normalizeUrl } from './src/lib/url-utils'
+    window.normalizeUrl = normalizeUrl
+  </script>
+
   <script>
     // --- i18n labels ---
     ;(function () {
@@ -225,17 +231,13 @@
     })
     $url.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') {
-        var val = $url.value.trim()
-        if (!val) return
-        var url = val.includes('://') ? val : 'https://' + val
-        try {
-          var parsed = new URL(url)
-          if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-            api && api.navigateBrowserView(paneId, parsed.href)
-            isEditing = false
-            $url.blur()
-          }
-        } catch (err) { /* invalid URL */ }
+        // Set by the module script below; until it has loaded, Enter does nothing
+        var url = window.normalizeUrl && window.normalizeUrl($url.value)
+        if (url) {
+          api && api.navigateBrowserView(paneId, url)
+          isEditing = false
+          $url.blur()
+        }
       } else if (e.key === 'Escape') {
         isEditing = false
         $url.blur()

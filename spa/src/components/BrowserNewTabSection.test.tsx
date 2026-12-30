@@ -1,6 +1,6 @@
 // spa/src/components/BrowserNewTabSection.test.tsx
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { BrowserNewTabSection } from './BrowserNewTabSection'
 import { useI18nStore } from '../stores/useI18nStore'
 import { useBrowserHistoryStore } from '../stores/useBrowserHistoryStore'
@@ -31,5 +31,24 @@ describe('BrowserNewTabSection', () => {
     expect(input).toBeInTheDocument()
     input.focus()
     expect(document.activeElement).toBe(input)
+  })
+
+  function enter(value: string) {
+    render(<BrowserNewTabSection onSelect={onSelect} />)
+    const input = screen.getByPlaceholderText('browser.url_placeholder')
+    fireEvent.change(input, { target: { value } })
+    fireEvent.submit(input.closest('form')!)
+  }
+
+  it('opens and remembers the normalized url', () => {
+    enter('localhost:3000')
+    expect(onSelect).toHaveBeenCalledWith({ kind: 'browser', url: 'http://localhost:3000/' })
+    expect(useBrowserHistoryStore.getState().urls).toEqual(['http://localhost:3000/'])
+  })
+
+  it('does not open a non-web scheme', () => {
+    enter('mailto:a@b.example')
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(useBrowserHistoryStore.getState().urls).toEqual([])
   })
 })
