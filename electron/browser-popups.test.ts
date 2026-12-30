@@ -32,7 +32,7 @@ vi.mock('electron', () => ({
   session: {},
 }))
 
-import { attachPageWindows } from './browser-popups'
+import { attachPageWindows, openedUrls } from './browser-popups'
 
 interface FakeWindow {
   options: Record<string, unknown>
@@ -225,6 +225,26 @@ describe('popups', () => {
     const event = { preventDefault: vi.fn() }
     win.webContents.listeners.get('before-input-event')!(event, { type: 'keyDown', key: 'w', meta: true, control: false, alt: false, shift: false, ...extra })
     expect([win.close.mock.calls.length, event.preventDefault.mock.calls.length]).toEqual(closes ? [1, 1] : [0, 0])
+  })
+})
+
+describe('popupOf', () => {
+  it('finds its own live popups, and remembers the url each was opened for', () => {
+    const { popup, page } = opened()
+    const win = popup()!
+    expect(page.popupOf(win.webContents as never)).toBe(win)
+    expect(openedUrls.get(win as never)).toBe(URL_)
+    expect(page.popupOf(fakeContents() as never)).toBeUndefined()
+    expect(opened().page.popupOf(win.webContents as never)).toBeUndefined()
+  })
+
+  it('skips a destroyed window without reading its webContents', () => {
+    const { popup, page } = opened()
+    const win = popup()!
+    const wc = win.webContents
+    Object.assign(win, { destroyed: true })
+    Object.defineProperty(win, 'webContents', { get: () => { throw new Error('Object has been destroyed') } })
+    expect(page.popupOf(wc as never)).toBeUndefined()
   })
 })
 

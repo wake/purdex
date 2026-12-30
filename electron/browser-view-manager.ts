@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { BROWSER_PARTITION, ensureBrowserSession } from './browser-session'
 import { attachPageWindows, type PageWindows } from './browser-popups'
 import { attachFind, requestFind, type PageFind } from './browser-find'
+import { BrowserDownloads, downloadPane } from './browser-downloads'
 import { isAllowedUrl, logUrlError } from './browser-url'
 
 function load(wc: WebContents, url: string): void {
@@ -63,6 +64,7 @@ export class BrowserViewManager {
   private snapshots = new Map<string, Snapshot>()
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
   private checkInterval: ReturnType<typeof setInterval> | null = null
+  readonly downloads = new BrowserDownloads({ paneOf: (wc) => downloadPane(this.views.values(), wc), changed: () => {} })
 
   constructor() {
     // Periodic memory check
@@ -88,7 +90,7 @@ export class BrowserViewManager {
 
     if (!isAllowedUrl(loadUrl)) return
 
-    ensureBrowserSession()
+    ensureBrowserSession((event, item, wc) => this.downloads.onWillDownload(event, item, wc))
     const view = new WebContentsView({
       webPreferences: {
         contextIsolation: true,
@@ -230,9 +232,10 @@ export class BrowserViewManager {
 
   /** Only what belongs to `win`: a pane moved to another window keeps its id, and the old window lets go of it last. */
   destroy(paneId: string, win: BrowserWindow): void {
-    if (this.snapshots.get(paneId)?.window === win) this.snapshots.delete(paneId)
+    if (this.snapshots.get(paneId)?.window === win && this.snapshots.delete(paneId)) this.downloads.forget(paneId)
     const entry = this.views.get(paneId)
     if (!entry || entry.window !== win) return
+    this.downloads.forget(paneId)
     this.clearTimer(paneId)
     entry.cleanupListeners?.()
     try {

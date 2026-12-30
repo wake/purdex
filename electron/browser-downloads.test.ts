@@ -1,0 +1,361 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { inspect } from 'node:util'
+
+const h = vi.hoisted(() => ({ temp: '', downloads: '', dock: vi.fn() }))
+
+vi.mock('electron', () => ({
+  app: {
+    getPath: (name: string) => (name === 'temp' ? h.temp : h.downloads),
+    dock: { downloadFinished: h.dock },
+  },
+  BrowserWindow: class {},
+  session: {},
+}))
+
+import { BrowserDownloads, downloadPane } from './browser-downloads'
+import { openedUrls } from './browser-popups'
+
+const URL_ = 'https://a.example/secret/report.pdf?token=hunter2'
+
+type Fn = (event: unknown, state: string) => void
+
+function fakeItem(name = 'report.pdf', url = URL_) {
+  const listeners = new Map<string, Fn>()
+  const item = {
+    path: '',
+    getFilename: () => name,
+    getURL: () => url,
+    getURLChain: () => [url],
+    setSavePath: vi.fn((path: string) => { item.path = path }),
+    on: (event: string, fn: Fn) => { listeners.set(event, fn) },
+    once: (event: string, fn: Fn) => { listeners.set(event, (e, state) => { listeners.delete(event); fn(e, state) }) },
+    cancel: vi.fn(() => item.emit('done', 'cancelled')),
+    emit: (event: string, state: string) => listeners.get(event)?.({}, state),
+    /** What Chromium does on success: the file is at the save path, then `done`. */
+    complete: (body = 'body') => { writeFileSync(item.path, body); item.emit('done', 'completed') },
+  }
+  return item
+}
+
+const fakeWc = (destroyed = false) => ({ isDestroyed: () => destroyed })
+
+function fakePopup() {
+  const popup = {
+    destroyed: false,
+    url: '',
+    isDestroyed: () => popup.destroyed,
+    close: vi.fn(),
+    webContents: { getURL: () => popup.url, isDestroyed: () => popup.destroyed },
+  }
+  return popup
+}
+
+let root: string
+let log: ReturnType<typeof vi.spyOn>
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'purdex-test-'))
+  h.temp = root
+  h.downloads = mkdtempSync(join(root, 'Downloads-'))
+  h.dock.mockReset()
+  log = vi.spyOn(console, 'error').mockImplementation(() => {})
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  rmSync(root, { recursive: true, force: true })
+})
+
+function setup() {
+  const view = fakeWc()
+  const other = fakeWc()
+  const popupWc = fakeWc()
+  const popup = fakePopup()
+  const changed = vi.fn()
+  const downloads = new BrowserDownloads({
+    paneOf: (wc) => {
+      if (wc === (view as never)) return { paneId: 'p1' }
+      if (wc === (other as never)) return { paneId: 'p2' }
+      if (wc === (popupWc as never)) return { paneId: 'p1', popup: popup as never }
+      return undefined
+    },
+    changed,
+  })
+  const start = (item = fakeItem(), wc: unknown = view) => {
+    const event = { preventDefault: vi.fn() }
+    downloads.onWillDownload(event as never, item as never, wc as never)
+    return { event, item, refused: event.preventDefault.mock.calls.length > 0 }
+  }
+  const rows = (paneId = 'p1') => downloads.rows(paneId).map((r) => `${r.state} ${r.name}`)
+  const settled = (n: number) => vi.waitFor(() => expect(downloads.rows('p1')).toHaveLength(n))
+  /** Starts until one is refused: how many downloads the pane may still run at once. */
+  const free = (wc: unknown = view) => {
+    let n = 0
+    while (n < 5 && !start(fakeItem(), wc).refused) n++
+    return n
+  }
+  return { view, other, popupWc, popup, changed, downloads, start, rows, settled, free }
+}
+
+describe('saving', () => {
+  it('writes to a temp folder of its own, then saves into Downloads and bounces the Dock', async () => {
+    const t = setup()
+    const { item } = t.start()
+    expect(item.path.startsWith(join(root, 'purdex-download-'))).toBe(true)
+    expect(t.start(fakeItem()).item.path).not.toBe(item.path)
+    item.complete()
+    await t.settled(1)
+    expect(t.rows()).toEqual([expect.stringMatching(/^(done|unmarked) report\.pdf$/)])
+    expect(readdirSync(h.downloads)).toEqual(['report.pdf'])
+    expect(existsSync(item.path)).toBe(false)
+    expect(h.dock.mock.calls).toEqual([[join(h.downloads, 'report.pdf')]])
+    expect(t.changed.mock.calls).toEqual([['p1']])
+  })
+
+  it('names the row after the file it ended up as', async () => {
+    writeFileSync(join(h.downloads, 'report.pdf'), 'old')
+    const t = setup()
+    t.start().item.complete()
+    await t.settled(1)
+    expect(t.rows()[0]).toContain('report (1).pdf')
+  })
+
+  it('cancels an interrupted download, which then shows as failed', async () => {
+    const t = setup()
+    const { item } = t.start()
+    item.emit('updated', 'progressing')
+    expect(item.cancel).not.toHaveBeenCalled()
+    item.emit('updated', 'interrupted')
+    expect(item.cancel).toHaveBeenCalledTimes(1)
+    await t.settled(1)
+    expect(t.rows()).toEqual(['failed report.pdf'])
+    expect(h.dock).not.toHaveBeenCalled()
+    expect(log.mock.calls).toEqual([['[browser-download] failed:', 'https://a.example', 'cancelled']])
+  })
+
+  it('shows a failed save as failed, under the cleaned name, and removes the temp file', async () => {
+    h.downloads = join(root, 'missing')
+    const t = setup()
+    const { item } = t.start(fakeItem('_.._.zshrc'))
+    item.complete()
+    await t.settled(1)
+    expect(t.rows()).toEqual(['failed zshrc'])
+    expect(existsSync(item.path)).toBe(false)
+    expect(log.mock.calls).toEqual([['[browser-download] failed:', 'https://a.example', 'ENOENT']])
+  })
+
+  it('keeps the file as saved when the Dock call throws', async () => {
+    h.dock.mockImplementation(() => { throw new Error('no dock') })
+    const t = setup()
+    t.start().item.complete()
+    await t.settled(1)
+    expect(t.rows()[0]).not.toContain('failed')
+  })
+
+  it('never logs the file name, the path or the url', async () => {
+    h.downloads = join(root, 'missing')
+    const t = setup()
+    t.start(fakeItem('secret-name.pdf')).item.complete()
+    t.start(fakeItem('secret-name.pdf')).item.emit('done', 'interrupted')
+    const broken = fakeItem('secret-name.pdf')
+    broken.setSavePath.mockImplementation((path: string) => { throw new Error(`cannot write ${path} ${URL_}`) })
+    t.start(broken)
+    await t.settled(3)
+    expect(inspect(log.mock.calls)).not.toMatch(/secret|hunter2|missing|purdex-download/)
+  })
+
+  it.each([
+    ['blob:https://a.example/1234', 'https://a.example'],
+    ['data:text/plain,secret', 'null'],
+    ['not a url', 'null'],
+  ])('logs a failure of %s without throwing', async (url, origin) => {
+    const t = setup()
+    t.start(fakeItem('x', url)).item.emit('done', 'cancelled')
+    await t.settled(1)
+    expect(log.mock.calls).toEqual([['[browser-download] failed:', origin, 'cancelled']])
+  })
+})
+
+describe('whose download', () => {
+  it('counts a popup download on the pane that opened it', async () => {
+    const t = setup()
+    t.start(fakeItem(), t.popupWc).item.complete()
+    await t.settled(1)
+  })
+
+  it.each([['an unknown', fakeWc()], ['no', null], ['an undefined', undefined], ['a destroyed', fakeWc(true)]])(
+    'cancels %s webContents and keeps no row', (_name, wc) => {
+      const t = setup()
+      const { refused, item } = t.start(fakeItem(), wc ?? null)
+      expect(refused).toBe(true)
+      expect(item.setSavePath).not.toHaveBeenCalled()
+      expect(t.rows()).toEqual([])
+      expect(t.changed).not.toHaveBeenCalled()
+    })
+
+  it('finds a view and a popup among the entries', () => {
+    const view = fakeWc()
+    const popupWc = fakeWc()
+    const popup = fakePopup()
+    const entries = [{ paneId: 'p1', view: { webContents: view }, pageWindows: { popupOf: (wc: unknown) => (wc === popupWc ? popup : undefined) } }]
+    const find = (wc: unknown) => downloadPane(entries as never, wc as never)
+    expect(find(view)).toEqual({ paneId: 'p1' })
+    expect(find(popupWc)).toEqual({ paneId: 'p1', popup })
+    expect(find(fakeWc())).toBeUndefined()
+  })
+})
+
+describe('limits', () => {
+  it('runs 3 at once per pane, view and popups together', () => {
+    const t = setup()
+    t.start()
+    t.start()
+    t.start(fakeItem(), t.popupWc)
+    const fourth = t.start()
+    expect(fourth.refused).toBe(true)
+    expect(fourth.item.setSavePath).not.toHaveBeenCalled()
+    expect(t.rows()).toEqual(['failed report.pdf'])
+    expect(t.start(fakeItem(), t.other).refused).toBe(false)
+  })
+
+  it('gives the slot back when one completes', async () => {
+    const t = setup()
+    const { item } = t.start()
+    t.start()
+    t.start()
+    item.complete()
+    await t.settled(1)
+    expect(t.free()).toBe(1)
+  })
+
+  it('allows 10 in 10 seconds', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const t = setup()
+    for (let i = 0; i < 10; i++) {
+      const { item, refused } = t.start()
+      expect(refused).toBe(false)
+      item.emit('done', 'cancelled')
+      await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(i + 1))
+    }
+    expect(t.start().refused).toBe(true)
+    expect(t.start(fakeItem(), t.other).refused).toBe(false)
+    vi.advanceTimersByTime(10_000)
+    expect(t.start().refused).toBe(false)
+  })
+
+  it.each([
+    ['the temp folder cannot be made', (item: ReturnType<typeof fakeItem>) => { h.temp = join(root, 'missing'); return item }],
+    ['setSavePath throws', (item: ReturnType<typeof fakeItem>) => {
+      item.setSavePath.mockImplementation(() => { throw new Error('boom') })
+      return item
+    }],
+  ])('cancels and gives the slot back once when %s', (_name, broken) => {
+    const t = setup()
+    for (let i = 0; i < 3; i++) expect(t.start(broken(fakeItem())).refused).toBe(true)
+    expect(t.rows()).toEqual(Array(3).fill('failed report.pdf'))
+    h.temp = root
+    expect(t.free()).toBe(3)
+  })
+
+  it.each([
+    ['cancel() ends it at once and the temp file is already gone', (item: ReturnType<typeof fakeItem>) => item.emit('updated', 'interrupted')],
+    ['the save fails', (item: ReturnType<typeof fakeItem>) => { h.downloads = join(root, 'missing'); item.complete() }],
+    ['the Dock call throws', (item: ReturnType<typeof fakeItem>) => { h.dock.mockImplementation(() => { throw new Error('x') }); item.complete() }],
+  ])('gives the slot back exactly once when %s', async (_name, end) => {
+    const t = setup()
+    const { item } = t.start()
+    t.start()
+    t.start()
+    end(item)
+    item.emit('done', 'cancelled')
+    await t.settled(1)
+    expect(t.free()).toBe(1)
+  })
+})
+
+describe('rows', () => {
+  async function fail(t: ReturnType<typeof setup>, name: string) {
+    t.start(fakeItem(name)).item.emit('done', 'cancelled')
+    await vi.waitFor(() => expect(t.rows()).toContain(`failed ${name}`))
+  }
+
+  it('keeps the newest 3', async () => {
+    const t = setup()
+    for (const name of ['a', 'b', 'c', 'd']) await fail(t, name)
+    expect(t.rows()).toEqual(['failed b', 'failed c', 'failed d'])
+    expect(new Set(t.downloads.rows('p1').map((r) => r.id)).size).toBe(3)
+    expect(t.changed).toHaveBeenCalledTimes(4)
+  })
+
+  it('forget drops them; a download still running adds none, to it or to a pane rebuilt under the same id', async () => {
+    const t = setup()
+    await fail(t, 'a')
+    const running = t.start().item
+    t.downloads.forget('p1')
+    expect(t.rows()).toEqual([])
+    t.changed.mockClear()
+    const next = [t.start().item, t.start().item]
+    expect(t.start().refused).toBe(true) // the old one still holds a slot
+    running.complete()
+    await vi.waitFor(() => expect(h.dock).toHaveBeenCalled())
+    expect(t.rows()).toEqual(['failed report.pdf'])
+    expect(t.changed).toHaveBeenCalledTimes(1) // the refused one
+    expect(t.free()).toBe(1)
+    next.forEach((item) => item.emit('done', 'cancelled'))
+  })
+
+  it('a forgotten pane adds no row when its download ends, and starts over', async () => {
+    const t = setup()
+    const { item } = t.start()
+    t.downloads.forget('p1')
+    item.complete()
+    await vi.waitFor(() => expect(h.dock).toHaveBeenCalled())
+    expect(t.rows()).toEqual([])
+    expect(t.changed).not.toHaveBeenCalled()
+    expect(t.free()).toBe(3)
+  })
+
+  it('forget of a pane with no downloads does nothing', () => {
+    expect(() => setup().downloads.forget('nope')).not.toThrow()
+  })
+})
+
+describe('the empty popup of a download', () => {
+  const tick = () => new Promise((resolve) => setImmediate(resolve))
+  const opened = (openedAt = URL_) => {
+    const t = setup()
+    openedUrls.set(t.popup as never, openedAt)
+    return t
+  }
+
+  it('is closed after will-download returns', async () => {
+    const t = opened()
+    t.start(fakeItem(), t.popupWc)
+    expect(t.popup.close).not.toHaveBeenCalled()
+    await tick()
+    expect(t.popup.close).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['it has a page', (p: ReturnType<typeof fakePopup>) => { p.url = 'https://a.example/' }, () => {}],
+    ['a page loads before setImmediate', () => {}, (p: ReturnType<typeof fakePopup>) => { p.url = 'https://a.example/' }],
+    ['it is gone by then', () => {}, (p: ReturnType<typeof fakePopup>) => { p.destroyed = true }],
+  ])('stays open when %s', async (_name, before, after) => {
+    const t = opened()
+    before(t.popup)
+    t.start(fakeItem(), t.popupWc)
+    after(t.popup)
+    await tick()
+    expect(t.popup.close).not.toHaveBeenCalled()
+  })
+
+  it('stays open when a blank popup downloads some other url', async () => {
+    const t = opened('about:blank')
+    t.start(fakeItem(), t.popupWc)
+    await tick()
+    expect(t.popup.close).not.toHaveBeenCalled()
+  })
+})

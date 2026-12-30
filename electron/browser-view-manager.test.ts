@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   popups: [] as { listeners: Map<string, () => void> }[],
   loadError: undefined as unknown,
   metrics: [] as unknown[],
+  downloads: [] as ((...args: unknown[]) => void)[],
 }))
 
 function fakeContents() {
@@ -53,6 +54,7 @@ vi.mock('electron', () => ({
     fromPartition: (name: string) => ({
       setPermissionRequestHandler: () => h.calls.push(`request-handler ${name}`),
       setPermissionCheckHandler: () => h.calls.push(`check-handler ${name}`),
+      on: (event: string, fn: (...args: unknown[]) => void) => { if (event === 'will-download' && name === 'persist:browser') h.downloads.push(fn) },
     }),
   },
 }))
@@ -79,6 +81,7 @@ describe('BrowserViewManager', () => {
     h.calls.length = 0
     h.views.length = 0
     h.popups.length = 0
+    h.downloads.length = 0
     h.metrics = []
     h.loadError = undefined
   })
@@ -280,6 +283,61 @@ describe('BrowserViewManager', () => {
       expect(m.getMetrics()).toHaveLength(1)
       m.cleanupForWindow(w)
       expect(m.getMetrics()).toEqual([])
+    })
+  })
+
+  // No app.getPath in this mock, so every download fails at once and leaves a row.
+  describe('downloads', () => {
+    const download = (wc: unknown) => {
+      const event = { preventDefault: vi.fn() }
+      const item = { getFilename: () => 'a.pdf', getURL: () => PAGE, getURLChain: () => [PAGE] }
+      h.downloads[0](event, item, wc)
+      return event.preventDefault
+    }
+    async function opened() {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const m = await newManager()
+      const w = win()
+      m.open(w, PAGE, 'p1')
+      return { m, w, wc: views()[0].webContents, rows: () => m.downloads.rows('p1').length }
+    }
+
+    it('listens once on persist:browser, however many views open', async () => {
+      const { m, w } = await opened()
+      m.open(w, PAGE, 'p2')
+      expect(h.downloads).toHaveLength(1)
+    })
+
+    it('takes a download of a view and of its popup, and nobody else\'s', async () => {
+      const { wc, rows } = await opened()
+      download(wc)
+      const handler = wc.setWindowOpenHandler.mock.calls[0][0]
+      const popupWc = handler({ url: PAGE, disposition: 'new-window', features: '' }).createWindow({ webContents: {} })
+      download(popupWc)
+      expect(rows()).toBe(2)
+      expect(download(fakeContents())).toHaveBeenCalled()
+      expect(rows()).toBe(2)
+    })
+
+    it('destroy forgets the rows only for the window that has the pane; discarding keeps them', async () => {
+      const { m, w, wc, rows } = await opened()
+      download(wc)
+      m.destroy('p1', win())
+      expect(rows()).toBe(1)
+      m.background('p1')
+      vi.advanceTimersByTime(5 * 60 * 1000)
+      expect(m.getMetrics()).toMatchObject([{ state: 'discarded' }])
+      m.destroy('p1', win())
+      expect(rows()).toBe(1)
+      m.destroy('p1', w)
+      expect(rows()).toBe(0)
+    })
+
+    it('destroy of a live view forgets the rows', async () => {
+      const { m, w, wc, rows } = await opened()
+      download(wc)
+      m.destroy('p1', w)
+      expect(rows()).toBe(0)
     })
   })
 
