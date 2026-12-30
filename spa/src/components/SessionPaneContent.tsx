@@ -249,27 +249,32 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
           {!isGuardian && planStatus === 'error' && <LaunchPlanError onRefresh={launchPlan.refresh} onSwitchToTerminal={switchToTerminal} />}
         </div>
       )}
-      {!showLaunchView && view === 'deck' && (
-        <DeckPane
-          paneId={pane.id}
-          conversation={conversation}
-          isActive={isActive}
-          isFocusTarget={isFocusTarget}
-          onSwitchToTerminal={switchToTerminal}
-          footer={footer}
-          seat={seat}
-        />
-      )}
-      {!showLaunchView && view === 'chat' && (
-        <ChatPane
-          paneId={pane.id}
-          conversation={conversation}
-          title={content.cachedName}
-          isActive={isActive}
-          isFocusTarget={isFocusTarget}
-          onSwitchToTerminal={switchToTerminal}
-          footer={footer}
-        />
+      {/* A size container of its own: the question card's height is a share of it, and the terminal layer beside it is not inside. */}
+      {!showLaunchView && (view === 'deck' || view === 'chat') && (
+        <div data-testid="session-view-frame" className="absolute inset-0 [container-type:size]">
+        {view === 'deck' && (
+          <DeckPane
+            paneId={pane.id}
+            conversation={conversation}
+            isActive={isActive}
+            isFocusTarget={isFocusTarget}
+            onSwitchToTerminal={switchToTerminal}
+            footer={footer}
+            seat={seat}
+          />
+        )}
+        {view === 'chat' && (
+          <ChatPane
+            paneId={pane.id}
+            conversation={conversation}
+            title={content.cachedName}
+            isActive={isActive}
+            isFocusTarget={isFocusTarget}
+            onSwitchToTerminal={switchToTerminal}
+            footer={footer}
+          />
+        )}
+        </div>
       )}
     </div>
     </StaleFilesPanel.Provider>

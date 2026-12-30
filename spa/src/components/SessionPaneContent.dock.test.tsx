@@ -102,6 +102,19 @@ describe('the dock in the footer', () => {
   })
 })
 
+// The card's height is a share of this frame (question-dock pages spec §2.7); the terminal layer must not be sized by it.
+describe('the frame the card is measured against', () => {
+  it.each(['deck', 'chat'] as const)('%s sits in a size container, the terminal layer does not', (view) => {
+    render(<TabContent activeTab={sessionTab} allTabs={all} />)
+    setView(view)
+    const frame = screen.getByTestId('session-view-frame')
+    expect(frame.className).toContain('[container-type:size]')
+    expect(frame).toContainElement(screen.getByTestId('question-dock'))
+    expect(frame).not.toContainElement(screen.getByTestId('session-terminal-layer'))
+    expect(screen.getByTestId('session-terminal-layer').closest('[class*="container-type"]')).toBeNull()
+  })
+})
+
 describe('the terminal view', () => {
   it('draws no dock but a strip while a question is open, and drops it when the question closes', () => {
     const view = render(<TabContent activeTab={sessionTab} allTabs={all} />) // the terminal is the default view

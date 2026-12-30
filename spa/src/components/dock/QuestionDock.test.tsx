@@ -514,3 +514,40 @@ describe('one question at a time', () => {
     listsAll()
   })
 })
+
+describe('a tall card scrolls its content only (jsdom measures nothing: the structure)', () => {
+  const inScroll = (id: string) => screen.getByTestId('dock-scroll').contains(screen.getAllByTestId(id)[0])
+  const outside = (...ids: string[]) => { for (const id of ids) expect(inScroll(id)).toBe(false) }
+
+  it('a question is inside; the title, the failure and the buttons are not', async () => {
+    asks.answerAsk.mockResolvedValue({ ok: false, reason: 'network' })
+    render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
+    pickAll()
+    await act(async () => { fireEvent.click(screen.getByTestId('dock-submit')) })
+    expect(inScroll('dock-question')).toBe(true)
+    outside('dock-page', 'dock-failure', 'dock-submit', 'dock-terminal')
+  })
+
+  it('the read-only list is inside', () => {
+    render(<QuestionDock ctx={ctxOf([approval('a1', {}, { terminal_only: true })])} />)
+    expect(inScroll('dock-question')).toBe(true)
+    outside('dock-open-terminal')
+  })
+
+  it('the reply box is inside', () => {
+    render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
+    fireEvent.click(screen.getByTestId('dock-chat'))
+    expect(inScroll('dock-reply')).toBe(true)
+    outside('dock-send-reply', 'dock-back')
+  })
+
+  it('a long refusal is clamped, with the whole of it on hover', async () => {
+    asks.answerAsk.mockResolvedValue({ ok: false, reason: 'rejected', message: 'the whole message' })
+    render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
+    pickAll()
+    await act(async () => { fireEvent.click(screen.getByTestId('dock-submit')) })
+    outside('dock-rejected')
+    expect(screen.getByTestId('dock-rejected')).toHaveAttribute('title', 'the whole message')
+    expect(screen.getByTestId('dock-rejected').className).toContain('line-clamp-3')
+  })
+})

@@ -54,10 +54,10 @@ function AskCard({ card, ctx, askChat, markAnswered, finishAnswered }: CardProps
   const update = (next: DockDraft) => { setDraft(next); writeDockDraft(key, next); setFailure(null); setRejected('') }
 
   if (phase.kind === 'changed') {
-    return <Shell><div data-testid="dock-locked" role="status" className="py-2 deck-t-up text-text-muted">{t('deck.dock.changed')}</div></Shell>
+    return <Shell><div data-testid="dock-locked" role="status" className="min-h-0 overflow-y-auto py-2 deck-t-up text-text-muted">{t('deck.dock.changed')}</div></Shell>
   }
   if (phase.kind === 'answered_in_terminal') {
-    return <Shell><div data-testid="dock-answered-terminal" role="status" className="py-2 deck-t-up text-text-muted">{t('deck.dock.answered_terminal', { text: phase.text })}</div></Shell>
+    return <Shell><div data-testid="dock-answered-terminal" role="status" className="min-h-0 overflow-y-auto py-2 deck-t-up text-text-muted">{t('deck.dock.answered_terminal', { text: phase.text })}</div></Shell>
   }
 
   const readOnly = ask.terminalOnly || terminalOnly
@@ -101,18 +101,21 @@ function AskCard({ card, ctx, askChat, markAnswered, finishAnswered }: CardProps
           </span>
         )}
       </div>
-      {readOnly ? <ReadOnlyQuestions ask={ask} /> : draft.replying ? null : (
-        <Questions ask={ask} draft={draft} disabled={pending} onChange={update} />
-      )}
-      {draft.replying && !readOnly && (
-        <textarea
-          data-testid="dock-reply" value={draft.reply} rows={3} disabled={pending} placeholder={t('deck.dock.reply_placeholder')} aria-label={t('deck.dock.reply_placeholder')}
-          onChange={(e) => update({ ...draft, reply: e.target.value })}
-          className="mb-2 w-full resize-none rounded border border-border-subtle bg-surface-primary px-2 py-1 deck-t-up text-text-primary"
-        />
-      )}
+      {/* only this scrolls; keyed by page, so a new question starts at its top */}
+      <div key={draft.page} data-testid="dock-scroll" className="min-h-0 overflow-y-auto">
+        {readOnly ? <ReadOnlyQuestions ask={ask} /> : draft.replying ? null : (
+          <Questions ask={ask} draft={draft} disabled={pending} onChange={update} />
+        )}
+        {draft.replying && !readOnly && (
+          <textarea
+            data-testid="dock-reply" value={draft.reply} rows={3} disabled={pending} placeholder={t('deck.dock.reply_placeholder')} aria-label={t('deck.dock.reply_placeholder')}
+            onChange={(e) => update({ ...draft, reply: e.target.value })}
+            className="mb-2 w-full resize-none rounded border border-border-subtle bg-surface-primary px-2 py-1 deck-t-up text-text-primary"
+          />
+        )}
+      </div>
       {readOnly && <div data-testid="dock-terminal-only" className="mb-2 deck-t-down text-text-muted">{t('deck.dock.terminal_only')}</div>}
-      {rejected && <div data-testid="dock-rejected" role="alert" className="mb-1 deck-t-down text-status-error">{rejected}</div>}
+      {rejected && <div data-testid="dock-rejected" role="alert" title={rejected} className="mb-1 line-clamp-3 shrink-0 deck-t-down text-status-error">{rejected}</div>}
       {failure && <div data-testid="dock-failure" role="alert" className="mb-1 deck-t-down text-status-error">{t(failure === 'network' ? 'deck.dock.err_network' : failure === 'failed' ? 'deck.dock.err_failed' : REPLY_REFUSAL_KEY[failure])}</div>}
       <div className="flex flex-wrap items-center gap-2 pb-2">
         {readOnly ? (
@@ -143,7 +146,7 @@ const BTN = 'rounded border border-border-subtle px-3 py-1 deck-t-down text-text
 const BTN_PRIMARY = 'rounded bg-accent px-3 py-1 deck-t-down text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50'
 
 function Shell({ children }: { children: React.ReactNode }) {
-  return <div data-testid="dock-card" className="rounded-lg border border-accent/40 bg-surface-secondary px-3 pt-2">{children}</div>
+  return <div data-testid="dock-card" className="flex max-h-[max(45cqh,220px)] flex-col rounded-lg border border-accent/40 bg-surface-secondary px-3 pt-2">{children}</div>
 }
 
 function ReadOnlyQuestions({ ask }: { ask: OpenAsk }) {
