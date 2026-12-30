@@ -521,10 +521,9 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 		// An interrupted tool call (is_interrupt, spec §7) is the one
 		// detail-only event that carries a status: idle. It still never
 		// resurrects — only the sender's own existing frame is touched — and
-		// it never overwrites a newer event: idleInterruptedFrame writes
-		// conditionally on the last_seen_at it read (#632 R7, U1-2a-4 F2). A
-		// sender without a frame, or one a newer event already wrote, writes
-		// and emits nothing.
+		// it never overwrites a later hook's status: idleInterruptedFrame writes
+		// in arrival order (#4381, U1-2a-4 F2). A sender without a frame, or
+		// one a later hook already set, writes and emits nothing.
 		interrupted := result.Status == agentpkg.StatusIdle && m.frames != nil
 		if interrupted {
 			outcome, ierr := m.idleInterruptedFrame(req, broadcastTs)
@@ -707,7 +706,7 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 	// The frame is written and the fallible steps are behind us (a 500 above makes the hook retry, and a
 	// retry must not publish twice): the turn end goes out here, before every emit, with no lock held.
 	m.publishTurnEnd(req, provider, lifecycle, frameMeta, stamp)
-	if frameMeta.StaleHook {
+	if frameMeta.StaleHook && frameMeta.Provenance == nil { // a stale SessionStart loses only its status: its side effects still run
 		m.finishStaleHook(w, req, trace)
 		traceFinished = true
 		return

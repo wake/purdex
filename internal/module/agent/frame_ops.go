@@ -282,7 +282,7 @@ func (m *Module) applyFrameEvent(req EventRequest, result agentpkg.DeriveResult,
 			// The session's last run (NA-0a) is recorded by the claim itself, from the frame's own facts; only the code
 			// is the hook's. An unresolved code records nothing.
 			code, _ := m.resolveSessionCodeFromHook(req)
-			exit, claimed, cerr := m.claimFrameEnd(*frame, payloadSID, exit, &store.RunEnd{Code: code, EndedAt: broadcastTs / int64(time.Millisecond)})
+			exit, claimed, cerr := m.claimFrameEnd(*frame, payloadSID, exit, &store.RunEnd{Code: code, EndedAt: broadcastTs / int64(time.Millisecond), Seq: req.identitySeq})
 			if cerr != nil {
 				return nil, FrameTraceMeta{}, cerr
 			}
@@ -1018,6 +1018,7 @@ func (m *Module) applyFrameEvent(req EventRequest, result agentpkg.DeriveResult,
 				candidate.PPID = info.PPID
 				candidate.ParentFrameID = parentFrameID
 				candidate.Status, candidate.StatusSeq = status, req.identitySeq
+				candidate.StartSeq = req.identitySeq
 				candidate.LastSeenAt = broadcastTs
 				candidate.Verified = true
 				candidate.Subagents = pruned
@@ -1057,6 +1058,9 @@ func (m *Module) applyFrameEvent(req EventRequest, result agentpkg.DeriveResult,
 			if !success {
 				return nil, FrameTraceMeta{}, fmt.Errorf("session_start filter-merge: exceeded %d retries for frame %s", proxyUpsertMaxAttempts, frame.FrameID)
 			}
+			if staleHook, err = m.frames.StatusSetAfter(stored.FrameID, req.identitySeq); err != nil {
+				return nil, FrameTraceMeta{}, err
+			}
 		} else {
 			// Non-SessionStart existing-frame path: original narrow
 			// column update (#632 R8 — don't round-trip subagents).
@@ -1080,9 +1084,7 @@ func (m *Module) applyFrameEvent(req EventRequest, result agentpkg.DeriveResult,
 			stored = updated
 		}
 	} else {
-		// New frame: insert via Upsert. No existing subagents to clobber;
-		// start the row with an empty list.
-		stored, err = m.insertFrame(req, info.PPID, parentFrameID, status, startedAt, broadcastTs)
+		stored, staleHook, err = m.insertFrame(req, lifecycle, info.PPID, parentFrameID, result.Status, startedAt, broadcastTs)
 		if err != nil {
 			return nil, FrameTraceMeta{}, err
 		}

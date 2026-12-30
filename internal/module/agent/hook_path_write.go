@@ -37,10 +37,20 @@ func (m *Module) writeHookPath(req EventRequest, frame store.Frame, ppid int, pa
 }
 
 // insertFrame writes the row of a sender that had no frame. It starts with an
-// empty subagent list: there is nothing to clobber yet.
-func (m *Module) insertFrame(req EventRequest, ppid int, parentFrameID string, status agentpkg.Status, startedAt, ts int64) (store.Frame, error) {
+// empty subagent list: there is nothing to clobber yet. Another hook of the same
+// sender may have inserted it meanwhile; stale reports that a later one had
+// already set the status. An empty status (stored as idle on a new row) takes no
+// arrival number, so it cannot shut out an earlier hook that does name one.
+func (m *Module) insertFrame(req EventRequest, lifecycle agentpkg.LifecycleEventKind, ppid int, parentFrameID string, status agentpkg.Status, startedAt, ts int64) (stored store.Frame, stale bool, err error) {
+	seq, startSeq := req.identitySeq, int64(0)
+	if lifecycle == agentpkg.LifecycleSessionStart {
+		startSeq = req.identitySeq
+	}
+	if status == "" {
+		status, seq = agentpkg.StatusIdle, 0
+	}
 	m.bumpTmuxGen() // a new frame may sit in a pane the shared listing has not seen
-	return m.frames.Upsert(store.Frame{
+	stored, err = m.frames.Upsert(store.Frame{
 		PaneID:           req.TmuxPaneID,
 		AgentType:        req.AgentType,
 		PID:              req.SenderPID,
@@ -49,11 +59,16 @@ func (m *Module) insertFrame(req EventRequest, ppid int, parentFrameID string, s
 		ParentFrameID:    parentFrameID,
 		Subagents:        []agentpkg.SubagentRef{},
 		Status:           status,
-		StatusSeq:        req.identitySeq,
+		StatusSeq:        seq,
+		StartSeq:         startSeq,
 		StartedAt:        startedAt,
 		LastSeenAt:       ts,
 		Verified:         true,
 	})
+	if err == nil && seq != 0 {
+		stale, err = m.frames.StatusSetAfter(stored.FrameID, seq)
+	}
+	return stored, stale, err
 }
 
 // finishStaleHook answers a hook whose status was refused (#4359). Its own

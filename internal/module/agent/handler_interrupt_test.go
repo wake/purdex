@@ -6,6 +6,7 @@ import (
 	"time"
 
 	agentpkg "github.com/wake/purdex/internal/agent"
+	"github.com/wake/purdex/internal/store"
 )
 
 // interruptBody is a cc PostToolUseFailure for pane %5 as CC sends it when the
@@ -64,15 +65,21 @@ func TestHandler_InterruptIdlesExistingFrame(t *testing.T) {
 	}
 }
 
+// writeNewerRunning writes running as a hook that arrived long after anything this test sends.
+func writeNewerRunning(m *Module, row store.Frame, lastSeen int64) error {
+	row.Status, row.StatusSeq, row.LastSeenAt = agentpkg.StatusRunning, 1<<50, lastSeen
+	return m.frames.UpdateHookPath(row)
+}
+
 // Esc's idle is only as new as the interrupt itself: a frame a newer event has
-// already written (here a running turn stamped later than the interrupt)
+// already written (here a running turn that arrived later than the interrupt)
 // keeps its status and nothing is emitted (U1-2a-4 F2).
 func TestHandler_InterruptNeverOverwritesNewerFrame(t *testing.T) {
 	m := delegationModuleWithRealCCProvider(t)
 	seedCCFrameWithSubagentReal(t, m, "agent-X")
 	row := findCCFrameRow(t, m)
 	newer := time.Now().Add(time.Hour).UnixNano()
-	if err := m.frames.UpdateStatusAndLastSeen(row.FrameID, agentpkg.StatusRunning, newer); err != nil {
+	if err := writeNewerRunning(m, row, newer); err != nil {
 		t.Fatalf("seed newer running: %v", err)
 	}
 	sub := m.core.Events.AddTestSubscriber()
@@ -90,9 +97,8 @@ func TestHandler_InterruptNeverOverwritesNewerFrame(t *testing.T) {
 }
 
 // The race itself: between the interrupt's read of the frame and its write,
-// another hook writes running with a newer stamp. The conditional write loses
-// (its expected last_seen no longer matches), the re-read shows a newer
-// frame, and the interrupt gives way: running survives and idle is not sent.
+// another hook writes running with a later arrival number. The interrupt's
+// write is refused and it gives way: running survives and idle is not sent.
 func TestHandler_InterruptLosesRaceToNewerRunning(t *testing.T) {
 	m := delegationModuleWithRealCCProvider(t)
 	seedCCFrameWithSubagentReal(t, m, "agent-X")
@@ -106,7 +112,7 @@ func TestHandler_InterruptLosesRaceToNewerRunning(t *testing.T) {
 			return
 		}
 		fired = true
-		if err := m.frames.UpdateStatusAndLastSeen(row.FrameID, agentpkg.StatusRunning, time.Now().Add(time.Hour).UnixNano()); err != nil {
+		if err := writeNewerRunning(m, row, time.Now().Add(time.Hour).UnixNano()); err != nil {
 			t.Errorf("racing writer: %v", err)
 		}
 	}
