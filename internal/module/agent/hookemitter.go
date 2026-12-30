@@ -244,3 +244,11 @@ func (m *Module) emitHookSessionFrom(req EventRequest, fromProxy bool, build bui
 	}
 	return "skipped", "emit_declined"
 }
+
+// logBroadcast is the dev-mode line for what an emit did with a hook's frame.
+func (m *Module) logBroadcast(req EventRequest, decision, reason, rawEventName, chainID string) {
+	if isDevMode() {
+		log.Printf("[broadcast] session=%s has_clients=%t decision=%s reason=%s raw_event_name=%s chain_id=%s",
+			req.TmuxSession, m.hasSubscribers(), decision, reason, rawEventName, chainID)
+	}
+}
