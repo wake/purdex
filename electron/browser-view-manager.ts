@@ -1,10 +1,11 @@
-import { WebContentsView, BrowserWindow, app, type WebContents } from 'electron'
+import { WebContentsView, BrowserWindow, type WebContents } from 'electron'
 import { join } from 'node:path'
 import { BROWSER_PARTITION, ensureBrowserSession } from './browser-session'
 import { attachPageWindows, type PageWindows } from './browser-popups'
 import { attachFind, requestFind, type PageFind } from './browser-find'
 import { BrowserDownloads, downloadPane } from './browser-downloads'
 import { isAllowedUrl, logUrlError } from './browser-url'
+import { checkMemoryLimit, getMetrics, type TabMetrics } from './browser-view-memory'
 
 function load(wc: WebContents, url: string): void {
   wc.loadURL(url).catch((err) => logUrlError('[browser-view] loadURL failed:', url, err))
@@ -17,7 +18,7 @@ interface Bounds {
   height: number
 }
 
-interface ViewEntry {
+export interface ViewEntry {
   view: WebContentsView
   paneId: string
   url: string
@@ -39,7 +40,7 @@ interface ViewEntry {
   downloadOnly?: string
 }
 
-interface Snapshot {
+export interface Snapshot {
   url: string
   paneId: string
   error: ViewEntry['error']
@@ -47,17 +48,8 @@ interface Snapshot {
   window: BrowserWindow
 }
 
-interface TabMetrics {
-  paneId: string
-  kind: string
-  memoryKB: number
-  cpuPercent: number
-  state: 'active' | 'background' | 'discarded'
-}
-
 const DEFAULTS = {
   idleTimeoutMs: 5 * 60 * 1000,   // 5 minutes
-  memoryLimitMB: 512,
   maxBackground: 3,
 }
 
@@ -70,7 +62,7 @@ export class BrowserViewManager {
 
   constructor() {
     // Periodic memory check
-    this.checkInterval = setInterval(() => this.checkMemoryLimit(), 30_000)
+    this.checkInterval = setInterval(() => checkMemoryLimit(this.views, () => this.backgroundOldestFirst(), (paneId) => this.discard(paneId)), 30_000)
   }
 
   /** `from`: the pane content's url, when `url` may be a later page of it. An older SPA sends none: what is kept is then shown as it is. */
@@ -406,56 +398,8 @@ export class BrowserViewManager {
     }
   }
 
-  private checkMemoryLimit(): void {
-    const metrics = app.getAppMetrics()
-    let totalViewMemoryKB = 0
-
-    for (const entry of this.views.values()) {
-      if (entry.view.webContents.isDestroyed()) continue
-      const pid = entry.view.webContents.getOSProcessId()
-      const metric = metrics.find((m) => m.pid === pid)
-      if (metric?.memory) {
-        totalViewMemoryKB += metric.memory.workingSetSize ?? 0
-      }
-    }
-
-    const totalMB = totalViewMemoryKB / 1024
-    if (totalMB > DEFAULTS.memoryLimitMB) {
-      // Discard oldest background view
-      const oldest = this.backgroundOldestFirst().find((e) => !e.pageWindows.hasPopup())
-      if (oldest) this.discard(oldest.paneId)
-    }
-  }
-
   getMetrics(): TabMetrics[] {
-    const appMetrics = app.getAppMetrics()
-    const result: TabMetrics[] = []
-
-    for (const entry of this.views.values()) {
-      if (entry.view.webContents.isDestroyed()) continue
-      const pid = entry.view.webContents.getOSProcessId()
-      const metric = appMetrics.find((m) => m.pid === pid)
-      result.push({
-        paneId: entry.paneId,
-        kind: 'browser',
-        memoryKB: metric?.memory?.workingSetSize ?? 0,
-        cpuPercent: metric?.cpu?.percentCPUUsage ?? 0,
-        state: entry.state,
-      })
-    }
-
-    // Add discarded snapshots
-    for (const snapshot of this.snapshots.values()) {
-      result.push({
-        paneId: snapshot.paneId,
-        kind: 'browser',
-        memoryKB: 0,
-        cpuPercent: 0,
-        state: 'discarded',
-      })
-    }
-
-    return result
+    return getMetrics(this.views, this.snapshots)
   }
 
   cleanupForWindow(win: BrowserWindow): void {
