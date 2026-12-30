@@ -17,7 +17,7 @@
 | 落盤規則、列舉值 | openai/codex 原始碼 `rust-v0.180.0`，對照 `rust-v0.153.4` |
 | 互動 TUI 的檔與上面同格式 | **待驗證**：只由原始碼得知。本機的檔全部來自 app-server、exec 與 subagent，沒有 TUI 產生的 |
 
-TUI 取樣要等使用者同意，要確認的事見文末「要等 TUI 檔才能確認」。P1、P2 不受影響；P3b 合併前必須用至少一份真的 TUI 檔核對過。
+TUI 取樣要等使用者同意，要確認的事見文末「要等 TUI 檔才能確認」。P1、P2 不受影響；P3b 的 b2 合併前必須用至少一份真的 TUI 檔核對過。
 
 ## 支援範圍
 
@@ -178,10 +178,10 @@ type Normalizer interface {
 - **轉檔**會換成另一個檔，現有的 inode 比對會偵測到並從頭重讀。**封存**只是改名，inode 不變，重新找檔後接著原進度讀。
 - **格式不支援的回應**：HTTP（快照、prompts、search）與 WebSocket 握手回 404 `provider_unsupported`。已連線的 WebSocket 重新找檔時遇到它就關閉連線，客戶端重連時由握手得到答案。找不到檔則照舊保持連線重試。
 
-**燈號**：agent 模組新增 `ConfirmedOwnersOf(ctx, agentType, sessionID)` 與 `LightStatusOf(agentType, sessionID, frameID)`；原本兩支改成以 `cc` 呼叫它們，簽名與結果不變。
+**燈號**：agent 模組新增 `ConfirmedOwnersOf(ctx, agentType, sessionID)` 與 `LightStatusOf(agentType, sessionID, frameID)`；原本兩支改成以 `cc` 呼叫它們，簽名不變。結果只有一種情況不同：Claude 與 Codex 剛好回報同一個 session id 時，以前可能回傳 Codex 的 pane，現在只回傳 Claude 的。
 
 - owner pass 本來就不分 agent 種類，只改開頭的篩選；結果再比對一次種類。
-- Claude mod 的燈號覆蓋只套在 `cc`。
+- 這兩支查詢只對 `cc` 套 Claude mod 的燈號覆蓋。其他依 session id 對應 mod 燈號的地方不改，要兩種 agent 產生同一個 uuid 才會碰到。
 - `conversation` 模組以 Codex 專用的 adapter 接上，填進 `provider` 的 `resolve` 與 `light`。`LightGeneration` 對所有 agent 的 hook 都會前進，沿用。
 - 被 Claude 呼叫起來的 Codex（同一個 pane 裡有上層 agent）不是 pane 的主人，和 app-server、exec 開的對話一樣顯示 `ended`。**已知限制**：這類對話正在跑的時候，最後一個回合會先顯示成中斷，寫下結束列之後才變成完成。
 
@@ -235,7 +235,7 @@ rollout 是真的對話內容：錯誤訊息、log、測試輸出都不得帶內
 ## 風險
 
 - **格式會變**：Codex 沒有承諾 rollout 是穩定介面。未知的列與項目略過並計數，不讓整份對話失敗；升級 Codex 後重跑結構量測腳本。
-- **TUI 未核對**：見上，P3b 合併前補。
+- **TUI 未核對**：見上，b2 合併前補。
 
 ## 要等 TUI 檔才能確認
 

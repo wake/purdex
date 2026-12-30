@@ -43,6 +43,8 @@ func TestOwnersOfAKind_SameSessionIDInTwoPanes(t *testing.T) {
 		got, err := m.ConfirmedOwnersOf(context.Background(), c.kind, "sess-1")
 		if err != nil || len(got) != 1 || got[0].TmuxPaneID != c.pane || got[0].Status != c.status {
 			t.Errorf("%s: owners %+v err %v, want %s %s", c.kind, got, err, c.pane, c.status)
+		} else if got[0].FrameID != c.frame || got[0].AgentType != c.kind {
+			t.Errorf("%s: owner is frame %q of %q, want %q", c.kind, got[0].FrameID, got[0].AgentType, c.frame)
 		}
 		if st, ok := m.LightStatusOf(c.kind, "sess-1", c.frame); !ok || st != c.status {
 			t.Errorf("%s: light %q %v, want %s", c.kind, st, ok, c.status)
@@ -50,6 +52,9 @@ func TestOwnersOfAKind_SameSessionIDInTwoPanes(t *testing.T) {
 		if st, ok := m.LightStatusOf(c.kind, "sess-1", c.other); ok {
 			t.Errorf("%s: light %q for the other kind's frame", c.kind, st)
 		}
+	}
+	if got, err := m.ConfirmedOwners(context.Background(), "sess-1"); err != nil || len(got) != 1 || got[0].FrameID != cc.FrameID {
+		t.Errorf("ConfirmedOwners: %+v err %v, want the cc frame only", got, err)
 	}
 }
 
