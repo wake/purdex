@@ -359,6 +359,12 @@ func TestTunnel_Stop(t *testing.T) {
 	}
 	n, _ := m.state()
 	assert.Zero(t, n)
+	m.mu.Lock()
+	m.dial = func(context.Context, string, string) (net.Conn, error) {
+		t.Error("dialled after Stop")
+		return nil, syscall.ECONNREFUSED
+	}
+	m.mu.Unlock()
 	after := open(t, srv, port, "")
 	assert.Equal(t, http.StatusServiceUnavailable, after.status)
 	assert.Contains(t, after.body, "tunnel_busy")
