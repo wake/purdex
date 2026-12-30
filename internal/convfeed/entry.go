@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -73,6 +74,10 @@ type Normalizer interface {
 	MarkInterrupted(atMs int64) []convmodel.Change
 	Header() (title string, usage *convmodel.Usage, queued []convmodel.Queued)
 	HiddenQueued() int
+	// Settings is nil when there are none. Like Header's usage, a value handed out is never modified afterwards,
+	// pointees included: the Entry compares with it and encoders read it without a lock. Nothing to say is nil,
+	// never an empty Settings, Context or RateLimits.
+	Settings() *convmodel.Settings
 	Conversation() convmodel.Conversation
 }
 
@@ -102,6 +107,7 @@ type Entry struct {
 	headRev  uint64            // the revision that last changed the header
 	title    string
 	usage    *convmodel.Usage
+	settings *convmodel.Settings
 	queued   []convmodel.Queued // messages waiting in Claude Code's queue (user and peer)
 	hidden   int                // queued harness entries the header does not show (recall refuses while any)
 	bg       Background         // the background work Claude Code's last Stop listed (not in the transcript: set by SetBackground)
@@ -168,7 +174,7 @@ func (e *Entry) newEpoch() {
 	e.rev = 0
 	e.headRev = 0
 	e.changed = map[string]uint64{}
-	e.title, e.usage, e.queued, e.bg = "", nil, nil, Background{}
+	e.title, e.usage, e.settings, e.queued, e.bg = "", nil, nil, nil, Background{}
 	e.status, e.backend, e.statusAt = "", "", time.Time{}
 	e.segBase, e.fp, e.fpEnd = 0, nil, 0
 	e.snapOK = false
@@ -371,14 +377,16 @@ func (e *Entry) rollFingerprint(off int64, line []byte) {
 	e.fp, e.fpEnd = buf, end
 }
 
-// refreshHeader bumps the revision when the title, the usage or the queued messages changed.
+// refreshHeader bumps the revision when the title, the usage, the settings or the queued messages changed.
 func (e *Entry) refreshHeader() {
 	title, usage, queued := e.norm.Header()
+	settings := e.norm.Settings()
 	e.hidden = e.norm.HiddenQueued() // not part of the revision: nothing on the wire shows it
-	if title == e.title && sameUsage(usage, e.usage) && sameQueued(queued, e.queued) {
+	// DeepEqual: both carry pointers, fresh ones on every call
+	if title == e.title && reflect.DeepEqual(usage, e.usage) && reflect.DeepEqual(settings, e.settings) && sameQueued(queued, e.queued) {
 		return
 	}
-	e.title, e.usage, e.queued = title, usage, queued
+	e.title, e.usage, e.settings, e.queued = title, usage, settings, queued
 	e.rev++
 	e.headRev = e.rev
 	e.snapOK = false
@@ -394,13 +402,6 @@ func sameQueued(a, b []convmodel.Queued) bool {
 		}
 	}
 	return true
-}
-
-func sameUsage(a, b *convmodel.Usage) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return a.Model == b.Model && a.Effort == b.Effort
 }
 
 // conv is the model's copy for the current revision (cached until it moves).
@@ -439,11 +440,12 @@ func (e *Entry) SetBackground(b Background) bool {
 	return true
 }
 
-// Header is the title and usage as of the current revision.
+// Header is the title, usage and settings as of the current revision.
 type Header struct {
-	Title  string
-	Usage  *convmodel.Usage
-	Queued []convmodel.Queued // messages waiting in Claude Code's queue, oldest first
+	Title    string
+	Usage    *convmodel.Usage
+	Settings *convmodel.Settings
+	Queued   []convmodel.Queued // messages waiting in Claude Code's queue, oldest first
 	// HiddenQueued counts queued harness (system) entries that Queued leaves out; not on the wire.
 	HiddenQueued int
 	Background   Background // background work still running (shell commands, subagents, other); zero when none or unknown
@@ -465,7 +467,7 @@ func (e *Entry) headerLocked() Header {
 		c := *e.usage
 		u = &c
 	}
-	return Header{Title: e.title, Usage: u, Queued: append([]convmodel.Queued(nil), e.queued...), HiddenQueued: e.hidden, Background: e.bg, Live: e.live, Status: e.status, Backend: e.backend}
+	return Header{Title: e.title, Usage: u, Settings: e.settings, Queued: append([]convmodel.Queued(nil), e.queued...), HiddenQueued: e.hidden, Background: e.bg, Live: e.live, Status: e.status, Backend: e.backend}
 }
 
 // Epoch is the random id of the current normalizer instance.
@@ -482,7 +484,7 @@ func (e *Entry) Revision() uint64 {
 	return e.rev
 }
 
-// HeaderChangedSince reports whether the title, usage or queue changed after rev.
+// HeaderChangedSince reports whether the title, usage, settings or queue changed after rev.
 func (e *Entry) HeaderChangedSince(rev uint64) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()

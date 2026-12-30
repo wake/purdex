@@ -119,6 +119,7 @@ type conversationJSON struct {
 	Status       string                  `json:"status,omitempty"`
 	Capabilities *convmodel.Capabilities `json:"capabilities,omitempty"`
 	Usage        *convmodel.Usage        `json:"usage,omitempty"`
+	Settings     *convmodel.Settings     `json:"settings,omitempty"`
 	Turns        []apiTurn               `json:"turns"`
 }
 

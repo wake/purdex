@@ -23,18 +23,14 @@ const (
 
 var sessionIDRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-type usageJSON struct {
-	Model  string `json:"model,omitempty"`
-	Effort string `json:"effort,omitempty"`
-}
-
 type headerJSON struct {
-	Title   string       `json:"title"`
-	Status  string       `json:"status"`
-	Backend string       `json:"backend"`
-	Usage   *usageJSON   `json:"usage,omitempty"`
-	Live    bool         `json:"live"`
-	Queued  []queuedJSON `json:"queued,omitempty"`
+	Title    string              `json:"title"`
+	Status   string              `json:"status"`
+	Backend  string              `json:"backend"`
+	Usage    *convmodel.Usage    `json:"usage,omitempty"`
+	Live     bool                `json:"live"`
+	Queued   []queuedJSON        `json:"queued,omitempty"`
+	Settings *convmodel.Settings `json:"settings,omitempty"`
 	// Background is the work Claude Code still runs in the background (its last Stop's background_tasks), by kind; only while the conversation
 	// is live and something runs.
 	Background *backgroundJSON `json:"background,omitempty"`
@@ -82,10 +78,6 @@ type snapshotJSON struct {
 }
 
 func headerOf(h convfeed.Header) headerJSON {
-	var u *usageJSON
-	if h.Usage != nil {
-		u = &usageJSON{Model: h.Usage.Model, Effort: h.Usage.Effort}
-	}
 	// A queue that outlives its session (it ended, or the pane is gone) is a leftover, not a pending message: it is
 	// omitted. The SPA likewise draws `queued` only while the conversation is running or waiting.
 	var q []queuedJSON
@@ -99,7 +91,7 @@ func headerOf(h convfeed.Header) headerJSON {
 	if h.Live && h.Status != "ended" && !h.Background.Zero() {
 		bg = &backgroundJSON{Shell: h.Background.Shell, Subagent: h.Background.Subagent, Other: h.Background.Other}
 	}
-	return headerJSON{Title: h.Title, Status: h.Status, Backend: h.Backend, Usage: u, Live: h.Live, Queued: q, Background: bg}
+	return headerJSON{Title: h.Title, Status: h.Status, Backend: h.Backend, Usage: h.Usage, Live: h.Live, Queued: q, Settings: h.Settings, Background: bg}
 }
 
 func writeJSON(w http.ResponseWriter, status int, body []byte) {
@@ -244,15 +236,11 @@ func (m *Module) snapshotBody(p provider, entry *convfeed.Entry, sid, hostID str
 	}
 	pred := m.predecessorFor(p, sid) // read once and part of the envelope, so the 4 MiB trim leaves room for it
 	build := func(h convfeed.Header, cursor string, turnList []convmodel.Turn, win convfeed.WindowResult, reset bool) snapshotJSON {
-		var cu *convmodel.Usage
-		if h.Usage != nil {
-			cu = &convmodel.Usage{Model: h.Usage.Model, Effort: h.Usage.Effort}
-		}
 		return snapshotJSON{
 			Reset: reset,
 			Conversation: conversationJSON{
 				Key:      convmodel.Key{HostID: hostID, Provider: p.name, SessionID: sid},
-				Provider: p.name, Backend: h.Backend, Title: h.Title, Status: h.Status, Capabilities: caps, Usage: cu, Turns: apiTurns(turnList, echo),
+				Provider: p.name, Backend: h.Backend, Title: h.Title, Status: h.Status, Capabilities: caps, Usage: h.Usage, Settings: h.Settings, Turns: apiTurns(turnList, echo),
 			},
 			Header: headerOf(h),
 			Window: windowJSON{FirstIndex: win.FirstIndex, LastIndex: win.LastIndex, TotalTurns: win.TotalTurns, HasMoreBefore: win.HasMoreBefore, Predecessor: pred},
