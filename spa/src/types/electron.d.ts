@@ -107,9 +107,9 @@ interface Window {
     mergeWorkspace: (payload: string, targetWindowId: string) => Promise<void>
     onWorkspaceReceived: (callback: (payload: string, replace: boolean) => void) => () => void
 
-    openBrowserView: (url: string, paneId: string) => Promise<void>
+    openBrowserView: (url: string, paneId: string, from?: string) => Promise<void>
     closeBrowserView: (paneId: string) => Promise<void>
-    navigateBrowserView: (paneId: string, url: string) => Promise<void>
+    navigateBrowserView: (paneId: string, url: string, from?: string) => Promise<void>
     signalReady: () => void
     reloadSPA: () => Promise<void>
     forceLoadSPA: (mode: 'dev' | 'bundled') => Promise<void>
@@ -132,7 +132,7 @@ interface Window {
     openExternalUrl: (url: string) => Promise<void>
     browserViewMoveToTab: (paneId: string) => Promise<void>
     requestBrowserViewState: (paneId: string) => Promise<void>
-    onBrowserViewStateUpdate: (callback: (paneId: string, state: { url: string; title: string; canGoBack: boolean; canGoForward: boolean; isLoading: boolean; error?: { code: number; url: string } | null }) => void) => () => void
+    onBrowserViewStateUpdate: (callback: (paneId: string, state: { url: string; title: string; canGoBack: boolean; canGoForward: boolean; isLoading: boolean; error?: { code: number; url: string } | null; loaded?: { url: string; from: string } | null }) => void) => () => void
     onBrowserViewOpenInTab: (callback: (url: string) => void) => () => void
 
     // Memory Monitor

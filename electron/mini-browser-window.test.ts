@@ -76,6 +76,6 @@ describe('MiniWindowManager guards its window', () => {
     expect(wins[0].wc.send).toHaveBeenCalledWith('browser-view:open-in-tab', 'https://example.com/a')
     expect(mini.close).toHaveBeenCalled()
     mini.winH['closed']()
-    expect(v.destroy).toHaveBeenCalledWith('mini-1')
+    expect(v.destroy).toHaveBeenCalledWith('mini-1', v.open.mock.calls[0][0])
   })
 })

@@ -28,12 +28,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // Browser View — existing
-  openBrowserView: (url: string, paneId: string) =>
-    ipcRenderer.invoke('browser-view:open', url, paneId),
+  openBrowserView: (url: string, paneId: string, from?: string) =>
+    ipcRenderer.invoke('browser-view:open', url, paneId, from),
   closeBrowserView: (paneId: string) =>
     ipcRenderer.invoke('browser-view:close', paneId),
-  navigateBrowserView: (paneId: string, url: string) =>
-    ipcRenderer.invoke('browser-view:navigate', paneId, url),
+  navigateBrowserView: (paneId: string, url: string, from?: string) =>
+    ipcRenderer.invoke('browser-view:navigate', paneId, url, from),
   resizeBrowserView: (paneId: string, bounds: { x: number; y: number; width: number; height: number }) =>
     ipcRenderer.invoke('browser-view:resize', paneId, JSON.stringify(bounds)),
 
