@@ -339,6 +339,20 @@ describe('BrowserViewManager', () => {
       m.destroy('p1', w)
       expect(rows()).toBe(0)
     })
+
+    it.each(['live', 'discarded'])('closing the window forgets the rows of its %s panes only', async (state) => {
+      const { m, w, wc, rows } = await opened()
+      download(wc)
+      if (state === 'discarded') {
+        m.background('p1')
+        vi.advanceTimersByTime(5 * 60 * 1000)
+      }
+      expect(m.getMetrics()).toMatchObject([{ state: state === 'live' ? 'active' : state }])
+      m.cleanupForWindow(win())
+      expect(rows()).toBe(1)
+      m.cleanupForWindow(w)
+      expect(rows()).toBe(0)
+    })
   })
 
   describe('loaded', () => {

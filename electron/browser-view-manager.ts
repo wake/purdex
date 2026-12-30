@@ -454,9 +454,10 @@ export class BrowserViewManager {
   }
 
   cleanupForWindow(win: BrowserWindow): void {
-    for (const [paneId, snapshot] of this.snapshots) if (snapshot.window === win) this.snapshots.delete(paneId)
+    for (const [paneId, snapshot] of this.snapshots) if (snapshot.window === win && this.snapshots.delete(paneId)) this.downloads.forget(paneId)
     for (const [paneId, entry] of this.views) {
       if (entry.window === win) {
+        this.downloads.forget(paneId)
         this.clearTimer(paneId)
         if (!entry.view.webContents.isDestroyed()) {
           entry.view.webContents.close()
