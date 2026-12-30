@@ -4,6 +4,7 @@ import { BrowserPane } from './BrowserPane'
 import { useTabStore } from '../stores/useTabStore'
 import { createTab } from '../types/tab'
 import { getPrimaryPane } from '../lib/pane-tree'
+import { useBrowserLastUrlStore } from '../stores/useBrowserLastUrlStore'
 
 afterEach(() => {
   cleanup()
@@ -66,12 +67,12 @@ describe('BrowserPane with an older preload (#1816)', () => {
     setApi(api)
     const { rerender, unmount } = render(<BrowserPane paneId="p2" url="https://example.com" />)
 
-    expect(api.openBrowserView).toHaveBeenCalledWith('https://example.com', 'p2')
+    expect(api.openBrowserView).toHaveBeenCalledWith('https://example.com', 'p2', 'https://example.com')
     expect(screen.getByRole('textbox')).toBeInTheDocument()
     expect(screen.queryByText(UNSUPPORTED)).not.toBeInTheDocument()
 
     rerender(<BrowserPane paneId="p2" url="https://example.org" />)
-    expect(api.navigateBrowserView).toHaveBeenCalledWith('p2', 'https://example.org')
+    expect(api.navigateBrowserView).toHaveBeenCalledWith('p2', 'https://example.org', 'https://example.org')
 
     unmount()
     expect(api.closeBrowserView).toHaveBeenCalledWith('p2')
@@ -145,7 +146,7 @@ describe('BrowserPane with an older preload (#1816)', () => {
     setApi(api)
 
     expect(() => render(<BrowserPane paneId="p2" url="https://example.com" />)).not.toThrow()
-    expect(api.openBrowserView).toHaveBeenCalledWith('https://example.com', 'p2')
+    expect(api.openBrowserView).toHaveBeenCalledWith('https://example.com', 'p2', 'https://example.com')
     expect(screen.queryByText(UNSUPPORTED)).not.toBeInTheDocument()
   })
 
@@ -218,5 +219,98 @@ describe('BrowserPane load error', () => {
     const { send } = setup()
     send({})
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+  })
+})
+
+describe('BrowserPane last url', () => {
+  const A = 'https://a.example/'
+  const B = 'https://b.example/'
+  const A2 = 'https://a.example/later'
+
+  beforeEach(() => {
+    useTabStore.setState({ tabs: {}, tabOrder: [], activeTabId: null })
+    useBrowserLastUrlStore.setState({ byPane: {} })
+  })
+
+  function setup() {
+    let push: (id: string, state: unknown) => void = () => {}
+    const api = {
+      openBrowserView: vi.fn(),
+      navigateBrowserView: vi.fn(),
+      onBrowserViewStateUpdate: (cb: typeof push) => { push = cb; return () => {} },
+    }
+    ;(window as unknown as Record<string, unknown>).electronAPI = api
+    const tab = createTab({ kind: 'browser', url: A })
+    useTabStore.getState().addTab(tab)
+    const paneId = getPrimaryPane(tab.layout).id
+    const send = (extra: object, url = '') => act(() => push(paneId, {
+      url, title: '', canGoBack: false, canGoForward: false, isLoading: false, ...extra,
+    }))
+    const stored = () => useBrowserLastUrlStore.getState().byPane[paneId]
+    const mount = (url = A) => render(<BrowserPane paneId={paneId} url={url} />)
+    const address = () => (screen.getByRole('textbox') as HTMLInputElement).value
+    return { api, tab, paneId, send, stored, mount, address }
+  }
+
+  it('opens the recorded url, shows it before any state arrives, and does not navigate away from it', () => {
+    const { api, paneId, mount, address } = setup()
+    useBrowserLastUrlStore.getState().record(paneId, A, A2)
+    mount()
+    expect(api.openBrowserView).toHaveBeenCalledWith(A2, paneId, A)
+    expect(address()).toBe(A2)
+    expect(api.navigateBrowserView).not.toHaveBeenCalled()
+  })
+
+  it('ignores a record made for another content url', () => {
+    const { api, paneId, mount, address } = setup()
+    useBrowserLastUrlStore.getState().record(paneId, B, 'https://b.example/x')
+    mount()
+    expect(api.openBrowserView).toHaveBeenCalledWith(A, paneId, A)
+    expect(address()).toBe(A)
+  })
+
+  it('records each successful load, including in-page changes, and leaves the tab content alone', () => {
+    const { tab, send, stored, mount } = setup()
+    mount()
+    send({ loaded: { url: A, from: A } }, A)
+    expect(stored()).toEqual({ from: A, url: A })
+    send({ loaded: { url: `${A}#part`, from: A } }, `${A}#part`)
+    expect(stored()).toEqual({ from: A, url: `${A}#part` })
+    expect(getPrimaryPane(useTabStore.getState().tabs[tab.id].layout).content).toEqual({ kind: 'browser', url: A })
+  })
+
+  it.each([
+    ['a failed load', { loaded: null, error: { code: -102, url: A } }],
+    ['a 204 or a stopped first load', { loaded: null }],
+    ['an older App with no loaded', {}],
+  ])('records nothing for %s', (_name, state) => {
+    const { send, stored, mount } = setup()
+    mount()
+    send(state, A)
+    expect(stored()).toBeUndefined()
+  })
+
+  it('content swapped: a page of the old url is never recorded for the new one, however late it arrives', () => {
+    const { api, paneId, send, stored, mount, address } = setup()
+    const { rerender } = mount()
+    send({ loaded: { url: A2, from: A } }, A2)
+    rerender(<BrowserPane paneId={paneId} url={B} />)
+    expect(api.navigateBrowserView).toHaveBeenCalledWith(paneId, B, B)
+    send({ loaded: { url: `${A}late`, from: A } }, `${A}late`)
+    expect(stored()).toEqual({ from: A, url: A2 })
+    expect(address()).toBe(`${A}late`) // the live state still wins
+    send({ loaded: { url: `${A}late`, from: A }, error: { code: -102, url: B } }, B)
+    expect(stored()?.from).toBe(A)
+    // B may land on the very page A did
+    send({ loaded: { url: A2, from: B } }, A2)
+    expect(stored()).toEqual({ from: B, url: A2 })
+  })
+
+  it('an over-long url is not recorded and clears the old record', () => {
+    const { send, stored, mount } = setup()
+    mount()
+    send({ loaded: { url: A2, from: A } }, A2)
+    send({ loaded: { url: A.padEnd(8193, 'x'), from: A } })
+    expect(stored()).toBeUndefined()
   })
 })

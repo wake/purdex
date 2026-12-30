@@ -14,6 +14,9 @@ export const STORAGE_KEYS = {
   WORKSPACE_SETTINGS: 'purdex-workspace-settings',
   NOTIFICATION_SETTINGS: 'purdex-notification-settings',
   BROWSER_HISTORY: 'purdex-browser-history',
+  /** 每個瀏覽器 pane 最後載入的網址（useBrowserLastUrlStore）：`{ byPane: { [paneId]: { from, url } } }`，pane 不在時清掉。
+   *  只存這台裝置、**不進 Profile Sync**（不得列入 lib/profile/projections.ts、也不放 pane content）；走 syncManager（同裝置多視窗互讀） */
+  BROWSER_LAST_URL: 'purdex-browser-last-url',
   LAYOUT: 'purdex-layout',
   NEW_TAB_LAYOUT: 'purdex-newtab-layout',
   /** 工作台的主機外觀（useHostLookStore，host ownership H2c）：`{ looks: { [wireId]: { name?, colors?, color?, icon?, iconWeight? } } }`，

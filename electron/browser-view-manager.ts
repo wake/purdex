@@ -45,12 +45,18 @@ interface ViewEntry {
   cleanupListeners?: () => void
   /** Set while the last main-frame load is a failed one; the view is hidden meanwhile. */
   error: { code: number; url: string } | null
+  /** The pane content's url this view is showing pages for; the page itself may have moved on from it. */
+  from: string
+  /** The last main-frame page that committed; null until one has. A 204, a stop or a failure leaves it. */
+  loaded: { url: string; from: string } | null
 }
 
 interface Snapshot {
   url: string
   paneId: string
   error: ViewEntry['error']
+  from: string
+  window: BrowserWindow
 }
 
 interface TabMetrics {
@@ -78,15 +84,20 @@ export class BrowserViewManager {
     this.checkInterval = setInterval(() => this.checkMemoryLimit(), 30_000)
   }
 
-  open(win: BrowserWindow, url: string, paneId: string, tabWindow = win): void {
+  /** `from`: the pane content's url, when `url` may be a later page of it. An older SPA sends none: what is kept is then shown as it is. */
+  open(win: BrowserWindow, url: string, paneId: string, tabWindow = win, from?: string): void {
     // If already exists, just activate
-    if (this.views.has(paneId)) {
+    const existing = this.views.get(paneId)
+    if (existing) {
       this.activate(paneId)
+      // The content was given another url while its pane was not mounted.
+      if (from !== undefined && existing.from !== from) this.navigate(paneId, url, from)
       return
     }
 
     // Check for snapshot (discarded view) — use saved URL instead of prop
-    const snapshot = this.snapshots.get(paneId)
+    const saved = this.snapshots.get(paneId)
+    const snapshot = from === undefined || saved?.from === from ? saved : undefined
     const loadUrl = snapshot ? snapshot.url : url
     this.snapshots.delete(paneId)
 
@@ -122,6 +133,8 @@ export class BrowserViewManager {
       state: 'active',
       lastActiveAt: Date.now(),
       error: snapshot?.error ?? null,
+      from: from ?? snapshot?.from ?? url,
+      loaded: null,
     }
     if (entry.error) view.setVisible(false)
     this.views.set(paneId, entry)
@@ -139,12 +152,19 @@ export class BrowserViewManager {
     // Cleared only here: a load that starts and is stopped leaves Chromium's blank error page in the view.
     const onNavigate = () => {
       entry.error = null
+      entry.loaded = { url: wc.getURL(), from: entry.from }
       view.setVisible(true)
+      pushState()
+    }
+    const onNavigateInPage = (_e: unknown, pageUrl: string, isMainFrame: boolean) => {
+      // Still the same document, so still the same content's, whatever url it takes: a swap that answers 204 leaves it
+      // in place.
+      if (isMainFrame) entry.loaded = { url: pageUrl, from: entry.loaded?.from ?? entry.from }
       pushState()
     }
     wc.on('did-fail-load', onFailLoad)
     wc.on('did-navigate', onNavigate)
-    wc.on('did-navigate-in-page', pushState)
+    wc.on('did-navigate-in-page', onNavigateInPage)
     wc.on('did-start-loading', pushState)
     wc.on('did-stop-loading', pushState)
     wc.on('page-title-updated', pushState)
@@ -152,7 +172,7 @@ export class BrowserViewManager {
     entry.cleanupListeners = () => {
       wc.off('did-fail-load', onFailLoad)
       wc.off('did-navigate', onNavigate)
-      wc.off('did-navigate-in-page', pushState)
+      wc.off('did-navigate-in-page', onNavigateInPage)
       wc.off('did-start-loading', pushState)
       wc.off('did-stop-loading', pushState)
       wc.off('page-title-updated', pushState)
@@ -166,9 +186,18 @@ export class BrowserViewManager {
     this.deactivate(paneId)
   }
 
-  navigate(paneId: string, url: string): void {
+  /** `from`: set when the pane's content changed, not when the user typed an address. */
+  navigate(paneId: string, url: string, from?: string): void {
     const entry = this.views.get(paneId)
     if (entry && isAllowedUrl(url)) {
+      if (from !== undefined) {
+        entry.from = from
+        // Only the fragment differs: the document stays and just moves, so did-navigate never says it is the new content's.
+        const { loaded } = entry
+        if (loaded && !entry.error && url.includes('#') && new URL(url).href.split('#')[0] === loaded.url.split('#')[0]) {
+          entry.loaded = { url: new URL(url).href, from }
+        }
+      }
       entry.url = url
       load(entry.view.webContents, url)
     }
@@ -213,9 +242,11 @@ export class BrowserViewManager {
     entry?.view.webContents.print()
   }
 
-  destroy(paneId: string): void {
+  /** Only what belongs to `win`: a pane moved to another window keeps its id, and the old window lets go of it last. */
+  destroy(paneId: string, win: BrowserWindow): void {
+    if (this.snapshots.get(paneId)?.window === win) this.snapshots.delete(paneId)
     const entry = this.views.get(paneId)
-    if (!entry) return
+    if (!entry || entry.window !== win) return
     this.clearTimer(paneId)
     entry.cleanupListeners?.()
     try {
@@ -256,6 +287,7 @@ export class BrowserViewManager {
         canGoForward: wc.canGoForward(),
         isLoading: wc.isLoading(),
         error: entry.error,
+        loaded: entry.loaded,
       })
     } catch { /* window or webContents may be closed */ }
   }
@@ -343,9 +375,12 @@ export class BrowserViewManager {
 
     // Save snapshot
     this.snapshots.set(paneId, {
-      url: entry.view.webContents.getURL() || entry.url,
+      // The page on show may still be the previous content's; then the one asked for.
+      url: (entry.loaded?.from === entry.from && entry.view.webContents.getURL()) || entry.url,
       paneId,
       error: entry.error,
+      from: entry.from,
+      window: entry.window,
     })
 
     // Destroy
@@ -425,6 +460,7 @@ export class BrowserViewManager {
   }
 
   cleanupForWindow(win: BrowserWindow): void {
+    for (const [paneId, snapshot] of this.snapshots) if (snapshot.window === win) this.snapshots.delete(paneId)
     for (const [paneId, entry] of this.views) {
       if (entry.window === win) {
         this.clearTimer(paneId)

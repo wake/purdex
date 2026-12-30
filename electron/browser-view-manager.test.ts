@@ -99,6 +99,7 @@ describe('BrowserViewManager', () => {
     const w = win()
     m.open(w, 'https://a.example/', 'p1')
     views()[0].webContents.getURL.mockReturnValue('https://a.example/later')
+    views()[0].webContents.emit('did-navigate')
     m.background('p1')
     vi.advanceTimersByTime(5 * 60 * 1000)
     m.open(w, 'https://a.example/', 'p1')
@@ -203,6 +204,234 @@ describe('BrowserViewManager', () => {
     })
   })
 
+  describe('destroy', () => {
+    const discard = (m: Awaited<ReturnType<typeof newManager>>) => {
+      m.background('p1')
+      vi.advanceTimersByTime(5 * 60 * 1000)
+    }
+
+    it('destroys a view of the sending window', async () => {
+      const m = await newManager()
+      const w = win()
+      m.open(w, PAGE, 'p1')
+      m.destroy('p1', w)
+      expect(views()[0].webContents.close).toHaveBeenCalled()
+      expect(m.getMetrics()).toEqual([])
+    })
+
+    // A workspace moved to another window keeps its pane ids, and the old window removes it last.
+    it('leaves a view and a snapshot of another window alone', async () => {
+      const m = await newManager()
+      const w = win()
+      m.open(w, PAGE, 'p1')
+      m.destroy('p1', win())
+      expect(views()[0].webContents.close).not.toHaveBeenCalled()
+      expect(m.getMetrics()).toHaveLength(1)
+      discard(m)
+      m.destroy('p1', win())
+      expect(m.getMetrics()).toMatchObject([{ paneId: 'p1', state: 'discarded' }])
+    })
+
+    it('drops the snapshot of a discarded pane, so the id starts over', async () => {
+      const m = await newManager()
+      const w = win()
+      m.open(w, PAGE, 'p1')
+      views()[0].webContents.getURL.mockReturnValue('https://a.example/later')
+      discard(m)
+      m.destroy('p1', w)
+      expect(m.getMetrics()).toEqual([])
+      m.open(w, 'https://b.example/', 'p1')
+      expect(views()[1].webContents.loadURL.mock.calls).toEqual([['https://b.example/']])
+    })
+
+    it('a closed window takes its snapshots along', async () => {
+      const m = await newManager()
+      const w = win()
+      m.open(w, PAGE, 'p1')
+      discard(m)
+      m.cleanupForWindow(win())
+      expect(m.getMetrics()).toHaveLength(1)
+      m.cleanupForWindow(w)
+      expect(m.getMetrics()).toEqual([])
+    })
+  })
+
+  describe('loaded', () => {
+    async function opened() {
+      const m = await newManager()
+      const w = win() as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }
+      m.open(w as never, PAGE, 'p1')
+      const { emit, getURL } = views()[0].webContents
+      const last = () => {
+        m.pushStateNow('p1')
+        return (w.webContents.send.mock.calls.at(-1)![2] as { loaded: { url: string } | null }).loaded?.url ?? null
+      }
+      const at = (url: string) => getURL.mockReturnValue(url)
+      return { m, w, emit, at, last }
+    }
+
+    it('is null until something has loaded, also when the first load fails', async () => {
+      const { emit, last } = await opened()
+      expect(last()).toBeNull()
+      emit('did-start-loading')
+      emit('did-fail-load', {}, -102, 'ERR', PAGE, true)
+      emit('did-stop-loading')
+      expect(last()).toBeNull()
+    })
+
+    it('keeps the last successful one through a later failure', async () => {
+      const { emit, at, last } = await opened()
+      at('https://a.example/ok')
+      emit('did-navigate')
+      at('https://a.example/broken')
+      emit('did-fail-load', {}, -102, 'ERR', 'https://a.example/broken', true)
+      emit('did-stop-loading')
+      expect(last()).toBe('https://a.example/ok')
+    })
+
+    it('follows in-page navigation of the main frame only', async () => {
+      const { emit, at, last } = await opened()
+      at('https://a.example/')
+      emit('did-navigate')
+      at('https://a.example/#one')
+      emit('did-navigate-in-page', {}, 'https://a.example/#one', true)
+      expect(last()).toBe('https://a.example/#one')
+      at('https://a.example/#other')
+      emit('did-navigate-in-page', {}, 'https://frame.example/', false)
+      expect(last()).toBe('https://a.example/#one')
+    })
+
+    it('is null again for a discarded pane that has not loaded yet', async () => {
+      const { m, w, emit, at } = await opened()
+      at('https://a.example/ok')
+      emit('did-navigate')
+      m.background('p1')
+      vi.advanceTimersByTime(5 * 60 * 1000)
+      m.open(w as never, PAGE, 'p1')
+      m.pushStateNow('p1')
+      expect(w.webContents.send.mock.calls.at(-1)![2]).toMatchObject({ loaded: null })
+    })
+
+    // Told apart by the content url main knew at the time, so a late page of A is never taken for B's.
+    it('names the content url each page was loaded for', async () => {
+      const { m, w, emit, at } = await opened()
+      const loaded = () => { m.pushStateNow('p1'); return (w.webContents.send.mock.calls.at(-1)![2] as { loaded: unknown }).loaded }
+      at('https://a.example/later')
+      emit('did-navigate')
+      expect(loaded()).toEqual({ url: 'https://a.example/later', from: PAGE })
+      m.navigate('p1', 'https://typed.example/')
+      at('https://typed.example/')
+      emit('did-navigate')
+      expect(loaded()).toEqual({ url: 'https://typed.example/', from: PAGE }) // typed by the user: still this content's page
+      m.navigate('p1', 'https://b.example/', 'https://b.example/')
+      expect(loaded()).toMatchObject({ from: PAGE })
+      emit('did-navigate')
+      expect(loaded()).toMatchObject({ from: 'https://b.example/' })
+    })
+
+    it('reopening with another content url leaves the kept page; with the same one it does not', async () => {
+      const { m, w } = await opened()
+      const { loadURL } = views()[0].webContents
+      m.open(w as never, 'https://a.example/later', 'p1', w as never, PAGE)
+      expect(loadURL).toHaveBeenCalledTimes(1)
+      m.open(w as never, 'https://b.example/', 'p1', w as never, 'https://b.example/')
+      expect(loadURL.mock.calls.at(-1)).toEqual(['https://b.example/'])
+    })
+
+    it('an older SPA names no content url: what was kept is shown as it is', async () => {
+      const { m, w, emit, at } = await opened()
+      m.navigate('p1', 'https://b.example/')
+      at('https://b.example/landed')
+      emit('did-navigate')
+      m.open(w as never, 'https://b.example/', 'p1')
+      expect(views()[0].webContents.loadURL).toHaveBeenCalledTimes(2)
+      m.background('p1')
+      vi.advanceTimersByTime(5 * 60 * 1000)
+      m.open(w as never, 'https://b.example/', 'p1')
+      expect(views()[1].webContents.loadURL.mock.calls).toEqual([['https://b.example/landed']])
+    })
+
+    // A 204 leaves the old document in place, still running.
+    it('content swapped to a url that never commits: the old page keeps its own content url, and is not what comes back', async () => {
+      const { m, w, emit, at } = await opened()
+      at('https://a.example/ok')
+      emit('did-navigate')
+      m.navigate('p1', 'https://b.example/', 'https://b.example/')
+      at('https://a.example/ok#tick')
+      emit('did-navigate-in-page', {}, 'https://a.example/ok#tick', true)
+      m.pushStateNow('p1')
+      expect(w.webContents.send.mock.calls.at(-1)![2]).toMatchObject({ loaded: { url: 'https://a.example/ok#tick', from: PAGE } })
+      m.background('p1')
+      vi.advanceTimersByTime(5 * 60 * 1000)
+      m.open(w as never, 'https://b.example/', 'p1', w as never, 'https://b.example/')
+      expect(views()[1].webContents.loadURL.mock.calls).toEqual([['https://b.example/']])
+    })
+
+    // Routers often write the same url twice, and by then the page's own url is the one asked for.
+    it('an old page that takes the url of the swapped content by itself stays its own content\'s', async () => {
+      const { m, w, emit, at } = await opened()
+      const loaded = () => { m.pushStateNow('p1'); return (w.webContents.send.mock.calls.at(-1)![2] as { loaded: unknown }).loaded }
+      at('https://a.example/ok')
+      emit('did-navigate')
+      m.navigate('p1', 'https://a.example/next', 'https://a.example/next')
+      at('https://a.example/next')
+      for (let i = 0; i < 2; i++) {
+        emit('did-navigate-in-page', {}, 'https://a.example/next', true)
+        expect(loaded()).toEqual({ url: 'https://a.example/next', from: PAGE })
+      }
+    })
+
+    it.each([
+      ['no fragment: asked of the server again', 'https://a.example/ok', false],
+      ['a fragment of another page', 'https://a.example/other#one', false],
+      ['a fragment, but an error page on show', 'https://a.example/ok#two', true],
+    ])('a swap is not taken as loaded before it commits: %s', async (_name, url, failed) => {
+      const { m, w, emit, at } = await opened()
+      at('https://a.example/ok#one')
+      emit('did-navigate')
+      if (failed) emit('did-fail-load', {}, -102, 'ERR', 'https://a.example/broken', true)
+      m.navigate('p1', url, url)
+      m.pushStateNow('p1')
+      expect(w.webContents.send.mock.calls.at(-1)![2]).toMatchObject({ loaded: { url: 'https://a.example/ok#one', from: PAGE } })
+    })
+
+    // Same document, so did-navigate never fires; the url asked for is written without its trailing slash.
+    it('content swapped to another fragment of the page: the page is the new content\'s', async () => {
+      const { m, w, emit, at } = await opened()
+      at('https://a.example/#one')
+      emit('did-navigate')
+      m.navigate('p1', 'https://a.example#two', 'https://a.example#two')
+      at('https://a.example/#two')
+      emit('did-navigate-in-page', {}, 'https://a.example/#two', true)
+      m.pushStateNow('p1')
+      expect(w.webContents.send.mock.calls.at(-1)![2]).toMatchObject({ loaded: { url: 'https://a.example/#two', from: 'https://a.example#two' } })
+      at('https://a.example/#later')
+      emit('did-navigate-in-page', {}, 'https://a.example/#later', true)
+      m.pushStateNow('p1')
+      expect(w.webContents.send.mock.calls.at(-1)![2]).toMatchObject({ loaded: { url: 'https://a.example/#later', from: 'https://a.example#two' } })
+    })
+
+    it('a snapshot reopened without a content url keeps the one it had', async () => {
+      const { m, w, emit, at } = await opened()
+      at('https://a.example/later')
+      emit('did-navigate')
+      m.background('p1')
+      vi.advanceTimersByTime(5 * 60 * 1000)
+      m.open(w as never, 'https://a.example/later', 'p1')
+      views()[1].webContents.emit('did-navigate')
+      m.pushStateNow('p1')
+      expect(w.webContents.send.mock.calls.at(-1)![2]).toMatchObject({ loaded: { from: PAGE } })
+    })
+
+    it('a snapshot of another content url is not used', async () => {
+      const { m, w } = await opened()
+      m.background('p1')
+      vi.advanceTimersByTime(5 * 60 * 1000)
+      m.open(w as never, 'https://b.example/', 'p1', w as never, 'https://b.example/')
+      expect(views()[1].webContents.loadURL.mock.calls).toEqual([['https://b.example/']])
+    })
+  })
+
   describe('load errors', () => {
     const URL_ = 'http://localhost:1/'
     const ERR = { code: -102, url: URL_ }
@@ -215,7 +444,7 @@ describe('BrowserViewManager', () => {
       const { emit } = view.webContents
       const fail = (code: number, isMainFrame = true) => emit('did-fail-load', {}, code, 'ERR', URL_, isMainFrame)
       const sent = () => w.webContents.send.mock.calls.map((c) => (c[2] as { error: unknown }).error)
-      return { m, view, emit, fail, sent }
+      return { m, w, view, emit, fail, sent }
     }
 
     it('sends error: null while nothing has failed', async () => {
@@ -286,8 +515,8 @@ describe('BrowserViewManager', () => {
     })
 
     it('destroy removes every listener it added', async () => {
-      const { m, emit, fail, sent } = await opened()
-      m.destroy('p1')
+      const { m, w, emit, fail, sent } = await opened()
+      m.destroy('p1', w as never)
       fail(-102)
       emit('did-navigate')
       expect(sent()).toEqual([])
