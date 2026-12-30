@@ -52,6 +52,8 @@ function openPopup(url: string, features: Record<string, string | undefined>, op
   })
   // The title is the only address the user sees, so the page does not get to write it.
   wc.on('did-navigate', (_event, to) => win.setTitle(isAllowedUrl(to) ? new URL(to).origin : 'about:blank'))
+  // Without this a page's beforeunload handler makes the window impossible to close.
+  wc.on('will-prevent-unload', (event) => event.preventDefault())
   win.on('page-title-updated', (event) => event.preventDefault())
   // The App menu's Cmd-W is a message to the SPA, which a popup never gets.
   wc.on('before-input-event', (event, input) => {

@@ -174,6 +174,12 @@ describe('popups', () => {
     expect(page.hasPopup()).toBe(false)
   })
 
+  it('closes even when the page asks to stay', () => {
+    const event = { preventDefault: vi.fn() }
+    opened().popup()!.webContents.listeners.get('will-prevent-unload')?.(event)
+    expect(event.preventDefault).toHaveBeenCalled()
+  })
+
   it('cannot open windows of its own', () => {
     const win = opened().popup()!
     expect(win.webContents.setWindowOpenHandler.mock.calls[0][0]({ url: URL_ })).toEqual(DENY)
