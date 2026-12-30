@@ -440,6 +440,14 @@ describe('WebSocket', () => {
     await gone(dialed[0])
   })
 
+  it('drops TLS at its first byte, without waiting for the handshake deadline', async () => {
+    const { proxy, dial } = await setup(await wsServer(), { handshakeMs: 60_000 })
+    const c = await tunnel(proxy)
+    c.socket.write(Buffer.from([0x16, 0x03, 0x01]))
+    await vi.waitFor(() => expect(c.closed).toBe(true))
+    expect(dial).not.toHaveBeenCalled()
+  })
+
   it('drops a handshake over 16 KiB', async () => {
     const { proxy, dial } = await setup(await wsServer())
     const c = await tunnel(proxy)

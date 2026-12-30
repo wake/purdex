@@ -229,6 +229,8 @@ export async function startHostProxy(deps: {
       bytes = Buffer.concat([bytes, chunk])
       // While dialing: a client has nothing more to say before the 101.
       if (judged) return void (bytes.length > 2 * MAX_HANDSHAKE && client.destroy())
+      // TLS: refused anyway, but at the deadline the browser would try again first.
+      if (bytes[0] === 0x16) return void client.destroy()
       const end = bytes.indexOf('\r\n\r\n')
       if ((end < 0 ? bytes.length : end + 4) > MAX_HANDSHAKE) return void client.destroy()
       if (end < 0) return
