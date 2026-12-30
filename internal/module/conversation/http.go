@@ -288,6 +288,9 @@ func (m *Module) snapshotBody(p provider, entry *convfeed.Entry, sid, hostID str
 	if err != nil {
 		return nil, "", http.StatusInternalServerError, "encode_failed"
 	}
+	if len(body) > m.maxBody { // a window with no turns never met the budget: a long title alone can pass the cap
+		return nil, "", http.StatusInternalServerError, "too_large"
+	}
 	return body, view.Cursor, http.StatusOK, ""
 }
 

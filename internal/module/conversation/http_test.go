@@ -387,6 +387,28 @@ func TestSnapshot_TooLargeEvenForOneEmptyTurnIsAnError(t *testing.T) {
 	}
 }
 
+func TestSnapshot_TitleOnlyOverTheCapIsAnError(t *testing.T) {
+	e := newEnv(t)
+	e.mod.maxBody = 4000
+	title := func(s string) string {
+		return `{"type":"custom-title","customTitle":"` + s + `","sessionId":"` + sid + `"}` + "\n"
+	}
+	e.transcript(title(strings.Repeat("t", e.mod.maxBody*3/4))) // the title is written twice: conversation and header
+	w := e.get("/api/conversations/claude/" + sid)
+	if w.Code != 500 {
+		t.Fatalf("status %d, body %d bytes, cap %d", w.Code, w.Body.Len(), e.mod.maxBody)
+	}
+	if got := errCode(t, w, 500); got != "too_large" {
+		t.Fatalf("code %q", got)
+	}
+
+	e.transcript(title("short"))
+	w = e.get("/api/conversations/claude/" + sid)
+	if s := decode(t, w); len(s.Conversation.Turns) != 0 || s.Header.Title != "short" || w.Body.Len() > e.mod.maxBody {
+		t.Fatalf("short title, no turns: %d turns, title %q, body %d bytes", len(s.Conversation.Turns), s.Header.Title, w.Body.Len())
+	}
+}
+
 // A second request sees an appended row through the same cached entry: the cursor moves and the window grows.
 func TestSnapshot_FollowsTheFileAndKeepsTheEpoch(t *testing.T) {
 	e := newEnv(t)
