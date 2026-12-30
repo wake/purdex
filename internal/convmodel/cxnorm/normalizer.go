@@ -42,7 +42,7 @@ type Normalizer struct {
 
 	readable       bool   // the first row was a paginated session_meta
 	inheritedUntil *int64 // rows with a lower ordinal are copies of the parent's history
-	at             int64  // time of the last row that had a readable one
+	at             int64  // time of the last event_msg row that had a readable one
 
 	turns  []*turnRec
 	turnAt map[string]int     // turn id → index in turns
@@ -185,9 +185,6 @@ func (n *Normalizer) row(off int64, line []byte) {
 	var r rawRow
 	line = bytes.TrimSpace(line)
 	ok := len(line) > 0 && line[0] == '{' && decode(line, &r)
-	if t, err := time.Parse(time.RFC3339, r.Timestamp); err == nil {
-		n.at = t.UnixMilli()
-	}
 	// Only the first line of the file can make it readable.
 	if n.stats.Lines == 1 && r.Type == "session_meta" {
 		var m rawMeta
@@ -207,6 +204,9 @@ func (n *Normalizer) row(off int64, line []byte) {
 	case r.Type != "event_msg":
 		n.skipDyn("type:" + r.Type)
 	default:
+		if t, err := time.Parse(time.RFC3339, r.Timestamp); err == nil {
+			n.at = t.UnixMilli()
+		}
 		var e rawEvent
 		decode(r.Payload, &e)
 		switch e.Type {
@@ -310,7 +310,7 @@ func (n *Normalizer) upsert(i int, it convmodel.Item, off int64) {
 
 // touch records that the current row belongs to turn i.
 func (n *Normalizer) touch(i int, off int64) {
-	n.turns[i].lastAt = max(n.turns[i].lastAt, n.at)
+	n.turns[i].lastAt = n.at
 	n.settle(i, off)
 }
 

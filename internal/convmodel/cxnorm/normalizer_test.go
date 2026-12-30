@@ -148,6 +148,7 @@ func TestTurnOutcomes(t *testing.T) {
 		{"open and live", []string{start(1, "a"), msg(2, "a", "m", "x")}, false, []string{"running"}},
 		{"open and dead", []string{start(1, "a"), msg(3, "a", "m", "x")}, true, []string{"interrupted at=3"}},
 		{"open, then next", []string{start(1, "a"), msg(3, "a", "m", "x"), start(4, "b")}, false, []string{"interrupted at=3", "running"}},
+		{"open, last row is not the latest", []string{start(1, "a"), msg(9, "a", "m", "x"), start(10, "b"), msg(5, "a", "m2", "x")}, false, []string{"interrupted at=5", "running"}},
 		{"late end", []string{start(1, "a"), start(2, "b"), complete(5, "a", "")}, false, []string{"done at=5", "running"}},
 		{"last end wins", []string{start(1, "a"), complete(2, "a", `,"duration_ms":1`), aborted(3, "a", "interrupted")}, false, []string{"interrupted at=3"}},
 		{"end before start", []string{start(9, "a"), complete(2, "a", `,"duration_ms":-1`)}, false, []string{"done at=9"}},
@@ -199,6 +200,21 @@ func TestChanges(t *testing.T) {
 	f.feed(complete(4, "b", ""))
 	if got := append(f.setLive(false), f.setLive(true)...); len(got) != 0 {
 		t.Errorf("SetLive on an ended turn = %+v", got)
+	}
+}
+
+// A row that is not read must not lend its time to a later row without one.
+func TestTimeOfUnreadRows(t *testing.T) {
+	for name, unread := range map[string]string{
+		"inherited":     `{"ordinal":1,` + start(9, "parent")[1:],
+		"response_item": row(9, "response_item", `{}`),
+		"session_meta":  row(9, "session_meta", `{"history_mode":"paginated"}`),
+	} {
+		f := newFeeder(t, `{"type":"session_meta","payload":{"history_mode":"paginated","subagent_history_start_ordinal":3}}`,
+			start(1, "a"), unread, `{"type":"event_msg","payload":{"type":"task_started","turn_id":"b"}}`)
+		if got := f.turns()[1].StartedAt; got != base+1000 {
+			t.Errorf("%s: started_at = %d, want %d", name, got, base+1000)
+		}
 	}
 }
 
