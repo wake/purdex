@@ -77,6 +77,7 @@ type Normalizer interface {
 	MarkInterrupted(atMs int64) []convmodel.Change
 	Header() (title string, usage *convmodel.Usage, queued []convmodel.Queued)
 	HiddenQueued() int
+	Settings() *convmodel.Settings // P2 加入
 	Conversation() convmodel.Conversation
 }
 ```
@@ -99,7 +100,7 @@ type Normalizer interface {
 - 舊客戶端看到多檔的步驟會沒有 diff，但 `summary` 已寫出改了幾個檔。
 - `subagent` 的 `model`、`tokens`、`last_message` 不加：rollout 裡沒有可靠來源。`fork`、`rewind`、`goal` 等能力值不加：沒有人用。
 - iOS 說明寫進 `testdata/conversation/v1/README.md` 的「Changes the Apps must re-pin for」，每個欄位附 JSON 範例與「沒有這個欄位時怎麼顯示」。
-- `header` 的欄位要從正規化器一路接到線上：`Normalizer.Header`、`Entry` 的比較與 revision、`headerOf`。現在 `Entry` 與 `headerOf` 都只看 `model`、`effort`，單獨更新用量不會送出。測試要證明只有用量或 `settings` 改變時，HTTP 增量與 WebSocket 都收得到。
+- `header` 的欄位要從正規化器一路接到線上：`Normalizer` 的 `Header` 與 `Settings`、`Entry` 的比較與 revision、`headerOf`。現在 `Entry` 與 `headerOf` 都只看 `model`、`effort`，單獨更新用量不會送出。測試要證明只有用量或 `settings` 改變時，HTTP 增量與 WebSocket 都收得到。
 - 黃金檔由 P3a 的 Codex 案例提供；P2 以 `convmodel` 的 JSON 與驗證測試，加上面那條接線測試涵蓋。
 
 ## P3a：Codex 正規化器
@@ -183,7 +184,7 @@ type Normalizer interface {
 | `text_streaming` | `message` |
 | `thinking` | `duration` |
 | `subagent` | `partial` |
-| `usage` | `rollout` |
+| `usage` | `full` |
 | 其他（`send`、`interrupt`、`answer_*`、`steer`、`send_now`…） | 不宣告，`reasons` 為 `not_wired` |
 
 `/api/sessions/{code}/submit` 已經擋掉不是 `cc` 的 pane，補一條測試守住。
