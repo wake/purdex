@@ -71,12 +71,8 @@ func span(e *rawEvent) (int64, bool) {
 }
 
 func stepDuration(c rawStep, e *rawEvent) *int64 {
-	if d := c.Duration; d != nil && d.Secs.p != nil {
-		var nanos int64
-		if d.Nanos.p != nil {
-			nanos = *d.Nanos.p
-		}
-		if frac := nanos / 1e6; *d.Secs.p <= (math.MaxInt64-frac)/1000 {
+	if d := c.Duration; d != nil && d.Secs.p != nil && d.Nanos.p != nil {
+		if frac := *d.Nanos.p / 1e6; *d.Secs.p <= (math.MaxInt64-frac)/1000 {
 			ms := *d.Secs.p*1000 + frac
 			return &ms
 		}
@@ -140,14 +136,14 @@ func command(s *convmodel.Step, item json.RawMessage) {
 		in["cwd"] = filePath(c.Cwd)
 	}
 	s.Input = convmodel.MarshalNoEscape(in)
-	if line != "" {
-		s.Command = &convmodel.Command{}
+	// decoded on its own: a wrong type must not leave a pointer to 0
+	var code *int
+	if json.Unmarshal(c.ExitCode, &code) != nil {
+		code = nil
+	}
+	if line != "" || code != nil {
+		s.Command = &convmodel.Command{ExitCode: code}
 		s.Command.Text, _ = convmodel.CapText(line, convmodel.MaxInputString)
-		// decoded on its own: a wrong type must not leave a pointer to 0
-		var code *int
-		if json.Unmarshal(c.ExitCode, &code) == nil {
-			s.Command.ExitCode = code
-		}
 	}
 	setOutput(s, c.Output, nil, convmodel.KeepTail)
 }
@@ -263,14 +259,16 @@ func webSearch(s *convmodel.Step, item json.RawMessage) {
 	s.Input = convmodel.MarshalNoEscape(in)
 }
 
+// imageView keeps a path only: another reference may carry the image or a token.
 func imageView(s *convmodel.Step, item json.RawMessage) {
 	var c struct {
 		Path string `json:"path"`
 	}
 	decode(item, &c)
-	p := filePath(c.Path)
-	s.Kind, s.Tool, s.Summary = convmodel.StepRead, "view_image", p
-	s.Input = convmodel.MarshalNoEscape(map[string]string{"path": p})
+	s.Kind, s.Tool = convmodel.StepRead, "view_image"
+	if p := filePath(c.Path); strings.HasPrefix(p, "/") || strings.HasPrefix(p, "file:") {
+		s.Summary, s.Input = p, convmodel.MarshalNoEscape(map[string]string{"path": p})
+	}
 }
 
 // imageGeneration keeps the prompt only: not the image, nor where it was saved.

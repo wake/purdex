@@ -174,6 +174,10 @@ func TestStepCommandShapes(t *testing.T) {
 			t.Errorf("%s: exit %s", field, got)
 		}
 	}
+	bare := one(t, command(`,"command":null,"exit_code":17`), "")
+	if bare.Command == nil || bare.Command.ExitCode == nil || *bare.Command.ExitCode != 17 {
+		t.Errorf("exit code without a command: %+v", bare.Command)
+	}
 	long := one(t, command(`,"command":["`+strings.Repeat("x", convmodel.MaxInputString+1)+`"]`), "")
 	if len(long.Command.Text) != convmodel.MaxInputString {
 		t.Errorf("command text %d bytes", len(long.Command.Text))
@@ -188,6 +192,8 @@ func TestStepTime(t *testing.T) {
 	}{
 		"duration":       {`{"secs":2,"nanos":5000000}`, times, "2005", 1000},
 		"zero duration":  {`{"secs":0,"nanos":0}`, times, "0", 1000},
+		"bad nanos":      {`{"secs":0,"nanos":"x"}`, times, "2500", 1000},
+		"null nanos":     {`{"secs":0,"nanos":null}`, times, "2500", 1000},
 		"times only":     {`null`, times, "2500", 1000},
 		"same times":     {`null`, `,"started_at_ms":9,"completed_at_ms":9`, "0", 9},
 		"backwards":      {`null`, `,"started_at_ms":9,"completed_at_ms":8`, "null", 9},
@@ -264,7 +270,7 @@ func TestStepInput(t *testing.T) {
 	for _, item := range []string{
 		command(`,"command":["` + long + `"]`),
 		`{"type":"WebSearch","id":"s","query":"` + long + `"}`,
-		`{"type":"ImageView","id":"s","path":"` + long + `"}`,
+		`{"type":"ImageView","id":"s","path":"/` + long + `"}`,
 		`{"type":"ImageGeneration","id":"s","revised_prompt":"` + long + `"}`,
 	} {
 		if s := one(t, item, ""); !s.InputTruncated || len([]rune(s.Summary)) != convmodel.MaxSummaryRunes+1 {
@@ -282,13 +288,15 @@ func TestStepImagesAndLeaks(t *testing.T) {
 	}
 	f, got := only(t,
 		done(`{"type":"McpToolCall","id":"m","server":"s","tool":"t","result":{"content":[`+images(`{"type":"image","data":"SECRETAA","mimeType":"image/png"}`)+`]}}`, ""),
-		done(`{"type":"DynamicToolCall","id":"d","tool":"t","content_items":[`+images(`{"type":"inputImage","imageUrl":"data:image/png;base64,SECRETAA"}`)+`,{"type":"inputImage","imageUrl":"https://SECRET.example/x"}]}`, ""),
+		done(`{"type":"DynamicToolCall","id":"d","tool":"t","content_items":[{"type":"inputImage","imageUrl":"https://SECRET.example/x"},`+images(`{"type":"inputImage","imageUrl":"data:image/png;base64,SECRETAA"}`)+`]}`, ""),
 		done(`{"type":"ImageGeneration","id":"g","revised_prompt":"p","result":"SECRETAA","saved_path":"/SECRET/x.png"}`, ""),
 		done(`{"type":"WebSearch","id":"w","query":"q","results":[{"text":"SECRET"}]}`, ""),
+		done(`{"type":"ImageView","id":"v1","path":"data:image/png;base64,SECRETAA"}`, ""),
+		done(`{"type":"ImageView","id":"v2","path":"https://SECRET.example/x"}`, ""),
 	)
 	for i, n := range []int{70, 71} {
 		o := got[i].Step.Output
-		if len(o.Images) != 64 || o.Images[0] != (convmodel.Image{MediaType: "image/png", Bytes: 6}) || o.TotalLines != n || !strings.HasPrefix(o.Text, "[image]\n[image]") {
+		if len(o.Images) != 64 || o.Images[1] != (convmodel.Image{MediaType: "image/png", Bytes: 6}) || o.TotalLines != n || !strings.HasPrefix(o.Text, "[image]\n[image]") {
 			t.Errorf("output %d: %d images, %d lines", i, len(o.Images), o.TotalLines)
 		}
 	}
@@ -303,7 +311,6 @@ func TestStepPaths(t *testing.T) {
 		"file:///tmp/a%20b": "/tmp/a b",
 		"file://host/tmp/a": "file://host/tmp/a",
 		"/tmp/a%20b":        "/tmp/a%20b",
-		"rel/a":             "rel/a",
 	} {
 		s := one(t, fmt.Sprintf(`{"type":"ImageView","id":"s","path":%q}`, in), "")
 		c := one(t, command(fmt.Sprintf(`,"cwd":%q`, in)), "")
@@ -329,5 +336,24 @@ func TestStepResentAndSkipped(t *testing.T) {
 	want := map[string]int{"item:Extension/clock.sleep": 1, "item:Extension/image_gen.generation": 1, "item:no_id": 1, "tool_output:resource": 1}
 	if !reflect.DeepEqual(f.n.Stats().Skipped, want) {
 		t.Errorf("skipped = %v", f.n.Stats().Skipped)
+	}
+}
+
+func TestSkipKeysAreShort(t *testing.T) {
+	long := strings.Repeat("k", 1000)
+	f, _ := only(t,
+		done(dynamic(`,"content_items":[{"type":"`+long+`"}]`), ""),
+		done(`{"type":"Extension","kind":"`+long+`"}`, ""),
+		done(`{"type":"`+long+`"}`, ""),
+		row(2, long, `{}`),
+	)
+	skipped := f.n.Stats().Skipped
+	for k := range skipped {
+		if len(k) > 256 {
+			t.Errorf("reason of %d bytes", len(k))
+		}
+	}
+	if len(skipped) != 4 {
+		t.Errorf("%d reasons, want 4", len(skipped))
 	}
 }
