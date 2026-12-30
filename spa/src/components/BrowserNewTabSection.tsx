@@ -27,7 +27,8 @@ export function BrowserNewTabSection({ onSelect }: NewTabProviderProps) {
   // past the session list. The input stays focusable by click and keyboard.
   const dropdownRef = useRef<HTMLDivElement>(null)
 
-  const filtered = url.trim()
+  // None while the dropdown is hidden: the keys must not reach an entry nobody can see.
+  const filtered = !SHOW_URL_HISTORY_DROPDOWN ? [] : url.trim()
     ? urls.filter((u) => u.toLowerCase().includes(url.toLowerCase()))
     : urls
 
@@ -38,10 +39,11 @@ export function BrowserNewTabSection({ onSelect }: NewTabProviderProps) {
     onSelect({ kind: 'browser', url: finalUrl, ...(hostId && { hostId }) })
   }, [addUrl, onSelect])
 
-  const loopback = useLoopbackTargets(url, inputRef, submit)
+  const loopback = useLoopbackTargets(url, submit)
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    // The history entries may be hidden: no key may reach one while the loopback list owns the box.
+    // An input method's own Enter; some report only the 229.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if (loopback.applies) return loopback.onKeyDown(e)
     if (!showDropdown || filtered.length === 0) {
       if (e.key === 'ArrowDown' && filtered.length > 0) {

@@ -121,12 +121,72 @@ describe('choosing whose localhost', () => {
     expect(selected()).toEqual(['browser.this_machttp://localhost:3001/'])
   })
 
-  it('a click outside closes it; one in the box does not', () => {
+  it('losing the focus closes it (Tab, a click elsewhere); another window taking over does not', () => {
     open()
-    fireEvent.mouseDown(input())
+    act(() => input().focus())
+    fireEvent.blur(input()) // the window's: the box stays the active element
     expect(screen.getByRole('listbox')).toBeInTheDocument()
-    fireEvent.mouseDown(document.body)
+    expect(fireEvent.mouseDown(screen.getByRole('listbox'))).toBe(false) // a press in the list leaves the focus alone
+    act(() => input().blur())
     expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('the last host removed while it is open: the keys do not fall through to a hidden history entry', () => {
+    useBrowserHistoryStore.setState({ urls: ['http://localhost:3000/hidden'] })
+    open()
+    hosts()
+    key('ArrowDown')
+    key('Enter')
+    expect(onSelect).not.toHaveBeenCalled()
+    fireEvent.submit(input().closest('form')!)
+    expect(onSelect.mock.calls).toEqual([[{ kind: 'browser', url: URL3000 }]])
+  })
+
+  it('a host whose id is "mac" is a host', () => {
+    hosts(host('mac', 'studio', 0))
+    open()
+    expect(rows().map((r) => r.textContent)).toEqual([`browser.this_mac${URL3000}`, `studio${URL3000}`])
+    expect(rows()[0].id).not.toBe(rows()[1].id)
+    key('ArrowDown')
+    key('Enter')
+    expect(onSelect).toHaveBeenCalledWith({ kind: 'browser', url: URL3000, hostId: 'mac' })
+  })
+
+  it('a selected host that is removed and comes back is not selected again', () => {
+    open()
+    key('ArrowDown')
+    hosts(host('h2', 'mserv', 1))
+    hosts(host('h1', 'mlab', 0), host('h2', 'mserv', 1))
+    expect(selected()).toEqual([`browser.this_mac${URL3000}`])
+  })
+
+  it.each([{ isComposing: true }, { keyCode: 229 }])('an Enter that belongs to an input method opens nothing: %o', (init) => {
+    open()
+    fireEvent.keyDown(input(), { key: 'Enter', ...init })
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(useBrowserHistoryStore.getState().urls).toEqual([])
+  })
+
+  it('moving the selection scrolls the list, and nothing around it', () => {
+    const into = vi.fn()
+    Element.prototype.scrollIntoView = into
+    const box = (name: 'offsetTop' | 'offsetHeight', of: (el: HTMLElement) => number) =>
+      vi.spyOn(HTMLElement.prototype, name, 'get').mockImplementation(function (this: HTMLElement) { return of(this) })
+    const spies = [box('offsetTop', (el) => [...(el.parentElement?.children ?? [])].indexOf(el) * 30), box('offsetHeight', () => 30)]
+    const client = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(40)
+    try {
+      open()
+      const list = screen.getByRole('listbox')
+      expect(list.scrollTop).toBe(0)
+      key('ArrowDown'); key('ArrowDown')
+      expect(list.scrollTop).toBe(50) // the third row ends at 90
+      key('ArrowUp'); key('ArrowUp')
+      expect(list.scrollTop).toBe(0)
+      expect(into).not.toHaveBeenCalled()
+    } finally {
+      ;[...spies, client].forEach((s) => s.mockRestore())
+      delete (Element.prototype as Partial<Element>).scrollIntoView
+    }
   })
 })
 
