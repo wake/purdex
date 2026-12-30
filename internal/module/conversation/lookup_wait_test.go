@@ -51,8 +51,8 @@ func probedStream(t *testing.T, reresolve time.Duration) (*lookupProbe, *wsClien
 		return caps(sid, backend, live)
 	}
 	p.resolve = func(ctx context.Context, sid string) (convfeed.Source, error) {
+		probe.askedAt.Store(probe.ticks.Load()) // before the count: a test that saw the count reads this lookup's poll
 		probe.lookups.Add(1)
-		probe.askedAt.Store(probe.ticks.Load())
 		src, err := resolve(ctx, sid)
 		if err != nil {
 			probe.failed.Add(1)
@@ -80,7 +80,8 @@ func TestLookupWait_AFailingLookupIsNotRepeatedOnEveryPoll(t *testing.T) {
 				probe.brokenBelow.Store(math.MaxInt64)
 			}
 			settled(t, "it looks again", func() bool { return probe.lookups.Load() > before })
-			n, ticks, start := probe.lookups.Load(), probe.ticks.Load(), time.Now()
+			start := time.Now() // before the count is read: every lookup counted falls inside the measured time
+			n, ticks := probe.lookups.Load(), probe.ticks.Load()
 			settled(t, "50 polls", func() bool { return probe.ticks.Load() >= ticks+50 })
 			got := probe.lookups.Load() - n
 			if most := int64(time.Since(start)/time.Second) + 1; got > most {
@@ -105,8 +106,9 @@ func TestLookupWait_AHeldFileThatFailsIsLookedUpOnTheNextPoll(t *testing.T) {
 	probe, c, path := probedStream(t, time.Hour) // no periodic lookup can do it
 	appendRows(t, path, userRow("u4", 8, "held"))
 	c.expect("conversation.changes")
-	before, ticks := probe.lookups.Load(), probe.ticks.Load()
+	before := probe.lookups.Load()
 	probe.brokenBelow.Store(probe.found.Load() + 1)
+	ticks := probe.ticks.Load() // read after the break: polls that passed before it are no wait
 	settled(t, "it looks again", func() bool { return probe.lookups.Load() > before })
 	if waited := probe.askedAt.Load() - ticks; waited > 2 {
 		t.Fatalf("looked again %d polls later", waited)
