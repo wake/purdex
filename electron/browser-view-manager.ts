@@ -133,7 +133,7 @@ export class BrowserViewManager {
       state: 'active',
       lastActiveAt: Date.now(),
       error: snapshot?.error ?? null,
-      from: from ?? url,
+      from: from ?? snapshot?.from ?? url,
       loaded: null,
     }
     if (entry.error) view.setVisible(false)
@@ -157,8 +157,13 @@ export class BrowserViewManager {
       pushState()
     }
     const onNavigateInPage = (_e: unknown, _url: string, isMainFrame: boolean) => {
-      // Still the same document, so still the same content's: a swap to a url that answers 204 leaves it in place.
-      if (isMainFrame) entry.loaded = { url: wc.getURL(), from: entry.loaded?.from ?? entry.from }
+      if (isMainFrame) {
+        const at = wc.getURL()
+        // Still the same document, so still the same content's (a swap that answers 204 leaves it in place), unless
+        // this is the url asked for: content going from /page#one to /page#two commits in-page only.
+        const from = at === new URL(entry.url).href ? entry.from : entry.loaded?.from
+        entry.loaded = { url: at, from: from ?? entry.from }
+      }
       pushState()
     }
     wc.on('did-fail-load', onFailLoad)

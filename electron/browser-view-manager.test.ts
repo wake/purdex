@@ -367,6 +367,34 @@ describe('BrowserViewManager', () => {
       expect(views()[1].webContents.loadURL.mock.calls).toEqual([['https://b.example/']])
     })
 
+    // Same document, so did-navigate never fires; the url asked for is written without its trailing slash.
+    it('content swapped to another fragment of the page: the page is the new content\'s', async () => {
+      const { m, w, emit, at } = await opened()
+      at('https://a.example/#one')
+      emit('did-navigate')
+      m.navigate('p1', 'https://a.example#two', 'https://a.example#two')
+      at('https://a.example/#two')
+      emit('did-navigate-in-page', {}, 'https://a.example/#two', true)
+      m.pushStateNow('p1')
+      expect(w.webContents.send.mock.calls.at(-1)![2]).toMatchObject({ loaded: { url: 'https://a.example/#two', from: 'https://a.example#two' } })
+      at('https://a.example/#later')
+      emit('did-navigate-in-page', {}, 'https://a.example/#later', true)
+      m.pushStateNow('p1')
+      expect(w.webContents.send.mock.calls.at(-1)![2]).toMatchObject({ loaded: { url: 'https://a.example/#later', from: 'https://a.example#two' } })
+    })
+
+    it('a snapshot reopened without a content url keeps the one it had', async () => {
+      const { m, w, emit, at } = await opened()
+      at('https://a.example/later')
+      emit('did-navigate')
+      m.background('p1')
+      vi.advanceTimersByTime(5 * 60 * 1000)
+      m.open(w as never, 'https://a.example/later', 'p1')
+      views()[1].webContents.emit('did-navigate')
+      m.pushStateNow('p1')
+      expect(w.webContents.send.mock.calls.at(-1)![2]).toMatchObject({ loaded: { from: PAGE } })
+    })
+
     it('a snapshot of another content url is not used', async () => {
       const { m, w } = await opened()
       m.background('p1')
