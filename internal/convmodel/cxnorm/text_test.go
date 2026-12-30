@@ -104,6 +104,8 @@ func TestImages(t *testing.T) {
 		{url("data:/Users/SECRET/x.png;base64,AAAA"), "", 0},
 		{url("data:https://SECRET.example/x.png,AAAA"), "", 0},
 		{url("data:SECRET/dir;base64,AAAA"), "", 0},
+		{url("data:IMAGE/PNG;base64,AAAA"), "image/png", 3},
+		{url("data:image/png"), "", 0}, // no comma: not a data URL
 		{url("data:image/SECRET/x;base64,AAAA"), "", 0},
 		{url("data:image/" + strings.Repeat("t", 300) + ";base64,"), "", 0},
 		// a size is given only for plain base64

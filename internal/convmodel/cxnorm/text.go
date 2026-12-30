@@ -85,13 +85,14 @@ func (n *Normalizer) userItem(r rawItem) (convmodel.Item, bool) {
 // imageOf keeps only the type and decoded size of an image data URL. Nothing is
 // kept of any other reference, nor a type that is not one: it may be a path.
 func imageOf(url string) convmodel.Image {
-	head, data, _ := strings.Cut(url, ",")
-	media, params, _ := strings.Cut(strings.TrimPrefix(head, "data:"), ";")
-	if !strings.HasPrefix(head, "data:image/") || len(media) > maxMediaType {
+	head, data, isData := strings.Cut(url, ",")
+	head, ok := strings.CutPrefix(head, "data:")
+	media, params, _ := strings.Cut(head, ";")
+	if !isData || !ok || len(media) > maxMediaType {
 		return convmodel.Image{}
 	}
-	media, _, err := mime.ParseMediaType(media)
-	if err != nil {
+	media, _, err := mime.ParseMediaType(media) // lower-cases it
+	if err != nil || !strings.HasPrefix(media, "image/") {
 		return convmodel.Image{}
 	}
 	img := convmodel.Image{MediaType: strings.Clone(media)} // not a view into the whole URL
