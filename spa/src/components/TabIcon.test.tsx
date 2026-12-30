@@ -63,8 +63,17 @@ describe('TabIcon — awaiting approval', () => {
     renderIcon(style, { agentStatus: undefined, awaitingApproval: true })
     expect(screen.getByTestId('tab-status-awaiting-hand')).toBeTruthy()
     const light = screen.getByTestId('tab-status-awaiting')
-    expect(light).toHaveAttribute('title', '等待核准')
-    expect(light).toHaveAttribute('aria-label', '等待核准')
+    expect(light).toHaveAttribute('title', '等使用者回答：等待核准')
+    expect(light).toHaveAttribute('aria-label', '等使用者回答：等待核准')
+  })
+
+  it.each(['dot', 'iconDot', 'badge'] as const)('%s: an unread idle light reads 執行完成, not on the active tab', (style) => {
+    act(() => { useI18nStore.getState().setLocale('zh-TW') })
+    const { unmount } = renderIcon(style, { agentStatus: 'idle', isUnread: true })
+    expect(screen.getByTestId('tab-status-indicator')).toHaveAttribute('title', '執行完成')
+    unmount()
+    render(<TabIcon IconComponent={Terminal} agentStatus="idle" tabIndicatorStyle={style} isActive iconSize={14} subagentRefs={EMPTY} isUnread />)
+    expect(screen.getByTestId('tab-status-indicator')).not.toHaveAttribute('title')
   })
 
   it('no agentStatus and not awaiting: the plain icon, no light', () => {
@@ -85,8 +94,8 @@ describe('TabIcon — awaiting approval', () => {
     renderIcon('icon', { awaitingApproval: true })
     expect(screen.getByTestId('tab-status-awaiting-hand')).toBeTruthy()
     const light = screen.getByTestId('tab-status-awaiting')
-    expect(light).toHaveAttribute('title', '等待核准')
-    expect(light).toHaveAttribute('aria-label', '等待核准')
+    expect(light).toHaveAttribute('title', '等使用者回答：等待核准')
+    expect(light).toHaveAttribute('aria-label', '等使用者回答：等待核准')
   })
 
   it('icon style + awaiting + no agentStatus yet (cold start): the hand', () => {

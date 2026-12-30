@@ -687,8 +687,8 @@ describe('InlineTab — worker awaiting approval', () => {
     renderInline(workerTab)
     expect(screen.getByTestId('tab-status-awaiting-hand')).toBeInTheDocument()
     const light = screen.getByTestId('tab-status-awaiting')
-    expect(light).toHaveAttribute('title', '等待核准')
-    expect(light).toHaveAttribute('aria-label', '等待核准')
+    expect(light).toHaveAttribute('title', '等使用者回答：等待核准')
+    expect(light).toHaveAttribute('aria-label', '等使用者回答：等待核准')
   })
 
   describe("tabIndicatorStyle 'icon' (status lights off): awaiting is still shown", () => {
@@ -700,8 +700,8 @@ describe('InlineTab — worker awaiting approval', () => {
       renderInline(workerTab)
       expect(screen.getByTestId('tab-status-awaiting-hand')).toBeInTheDocument()
       const light = screen.getByTestId('tab-status-awaiting')
-      expect(light).toHaveAttribute('title', '等待核准')
-      expect(light).toHaveAttribute('aria-label', '等待核准')
+      expect(light).toHaveAttribute('title', '等使用者回答：等待核准')
+      expect(light).toHaveAttribute('aria-label', '等使用者回答：等待核准')
     })
 
     it('cold load: a pending summary shows the hand', () => {

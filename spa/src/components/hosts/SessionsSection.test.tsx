@@ -162,20 +162,20 @@ describe('SessionsSection', () => {
     afterEach(() => { useI18nStore.getState().setLocale('en') })
 
     it.each([
-      ['running', '執行中'],
-      ['waiting', '等待中'],
-      ['idle', '閒置'],
-      ['error', '錯誤'],
-    ] as const)('%s renders in English for en and as %s for zh-TW', (status, zh) => {
+      ['running', 'running', '執行中'],
+      ['waiting', 'Waiting for the user', '等使用者回答'],
+      ['idle', 'idle', '閒置'],
+      ['error', 'Stopped on error', '錯誤停止'],
+    ] as const)('%s renders as %s for en and as %s for zh-TW', (status, en, zh) => {
       useAgentStore.setState({ statuses: { [compositeKey(HOST_ID, 'abc')]: status } })
       const { unmount } = render(<SessionsSection hostId={HOST_ID} />)
-      expect(screen.getByText(status)).toBeInTheDocument()
+      expect(screen.getByText(en)).toBeInTheDocument()
       unmount()
 
       useI18nStore.getState().setLocale('zh-TW')
       render(<SessionsSection hostId={HOST_ID} />)
       expect(screen.getByText(zh)).toBeInTheDocument()
-      expect(screen.queryByText(status)).not.toBeInTheDocument()
+      expect(screen.queryByText(en)).not.toBeInTheDocument()
     })
 
     it('an unknown status from the wire still shows raw', () => {

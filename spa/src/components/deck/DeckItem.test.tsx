@@ -463,7 +463,7 @@ describe('system', () => {
     expect(screen.getByTestId('deck-system').textContent).toMatch(/^Context compacted · \d\d:\d\d$/)
     cleanup()
     render(<DeckItem item={find(items, (i) => i.type === 'system' && (i as { kind: string }).kind === 'interrupted')} />)
-    expect(screen.getByTestId('deck-system')).toHaveTextContent('Interrupted')
+    expect(screen.getByTestId('deck-system')).toHaveTextContent('Stopped by the user')
   })
 
   it('a short command output is a small notice with the colour codes stripped', () => {

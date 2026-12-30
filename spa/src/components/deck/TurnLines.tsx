@@ -9,7 +9,7 @@ import type { HeaderBackground } from '../../lib/conversations/types'
 
 const ROW = 'flex items-center gap-1.5 text-left deck-t-down text-text-system'
 
-/** The turn's closing line: `✻ Done · 20s · ↓ 3.1k · 02:58 · 1 background command still running` (the tokens when the turn reports them; the background work for the last turn).  Draws nothing for a turn that did not finish as `done`. */
+/** The turn's closing line: `✻ Finished · 20s · ↓ 3.1k · 02:58 · 1 background command still running` (the tokens when the turn reports them; the background work for the last turn).  Draws nothing for a turn that did not finish as `done`. */
 export function DoneTurnLine({ turn, background }: { turn: LineTurn; /** The header's background work: given for the conversation's last turn only (it is what runs now). */ background?: HeaderBackground }) {
   const t = useI18nStore((s) => s.t)
   const done = doneLine(turn)
@@ -23,7 +23,7 @@ export function DoneTurnLine({ turn, background }: { turn: LineTurn; /** The hea
   )
 }
 
-/** The live line: `✻ Running · Bash · 2 subagents · ↓ 9.2k · 3m 03s`, `✻ Thinking… · 3m 03s` when no tool or subagent runs, or `✻ Waiting for you`. Draws nothing while the agent is idle. */
+/** The live line: `✻ Running · Bash · 2 subagents · ↓ 9.2k · 3m 03s`, `✻ Thinking… · 3m 03s` when no tool or subagent runs, or `✻ Waiting for the user`. Draws nothing while the agent is idle. */
 export function LiveTurnLine({ turns, status, background, tool }: {
   turns: readonly LineTurn[]
   status: string | undefined

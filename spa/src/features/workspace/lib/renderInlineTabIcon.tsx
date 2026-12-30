@@ -107,7 +107,7 @@ export function renderInlineTabIcon({
         data-testid="inline-tab-dot"
         className={`relative inline-flex items-center justify-center ${DOT_SLOT} flex-shrink-0 ml-[1.5px] lowdpi:ml-px`}
       >
-        <TabStatusIndicator status={status} mode="replace" isActive={isActive} awaitingApproval={awaitingApproval} note={lightNote} />
+        <TabStatusIndicator status={status} mode="replace" isActive={isActive} isUnread={showDotUnreadPip} awaitingApproval={awaitingApproval} note={lightNote} />
         {showDotUnreadPip && UNREAD_PIP}
         {subagentRefs.length > 0 && <SubagentDots refs={subagentRefs} />}
         {background && <BackgroundSymbol kind={background} waiters={backgroundWaiters} top={0} left={0} />}
@@ -122,7 +122,7 @@ export function renderInlineTabIcon({
           data-testid="inline-tab-dot"
           className={`relative inline-flex items-center justify-center ${DOT_SLOT} flex-shrink-0`}
         >
-          <TabStatusIndicator status={status} mode="replace" isActive={isActive} awaitingApproval={awaitingApproval} note={lightNote} />
+          <TabStatusIndicator status={status} mode="replace" isActive={isActive} isUnread={showDotUnreadPip} awaitingApproval={awaitingApproval} note={lightNote} />
           {showDotUnreadPip && UNREAD_PIP}
           {subagentRefs.length > 0 && <SubagentDots refs={subagentRefs} />}
         </span>
