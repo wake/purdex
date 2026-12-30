@@ -1,4 +1,5 @@
-import { app, BrowserWindow, ipcMain, Menu, Notification, powerMonitor, protocol, net } from 'electron'
+import { app, BrowserWindow, Menu, Notification, powerMonitor, protocol, net } from 'electron'
+import { appIpc } from './app-ipc'
 import { join, resolve } from 'path'
 import { WindowManager } from './window-manager'
 import { BrowserViewManager } from './browser-view-manager'
@@ -123,20 +124,20 @@ function handleDeeplink(rawUrl: string): void {
 
 function registerIpcHandlers(): void {
   // Window Management
-  ipcMain.handle('window:tear-off', (_event, tabJson: string) => {
+  appIpc.handle('window:tear-off', (_event, tabJson: string) => {
     windowManager.handleTearOff(tabJson)
   })
-  ipcMain.handle('window:merge', (_event, tabJson: string, targetWindowId: string) => {
+  appIpc.handle('window:merge', (_event, tabJson: string, targetWindowId: string) => {
     windowManager.handleMerge(tabJson, targetWindowId)
   })
-  ipcMain.handle('window:tear-off-workspace', (_event, payload: string) => {
+  appIpc.handle('window:tear-off-workspace', (_event, payload: string) => {
     windowManager.handleTearOffWorkspace(payload)
   })
-  ipcMain.handle('window:merge-workspace', (_event, payload: string, targetWindowId: string) => {
+  appIpc.handle('window:merge-workspace', (_event, payload: string, targetWindowId: string) => {
     const ok = windowManager.handleMergeWorkspace(payload, targetWindowId)
     if (!ok) throw 'Target window not found'
   })
-  ipcMain.handle('window:get-all', (event) => {
+  appIpc.handle('window:get-all', (event) => {
     return windowManager.getAll(event.sender)
   })
 
@@ -147,7 +148,7 @@ function registerIpcHandlers(): void {
   registerFsIpc()
 
   // Memory Monitor
-  ipcMain.handle('metrics:get', () => {
+  appIpc.handle('metrics:get', () => {
     return browserViewManager.getMetrics()
   })
 
@@ -160,7 +161,7 @@ function registerIpcHandlers(): void {
   // bytes; a slow leak from missing close events is negligible.
   const recentBroadcasts = new Set<number>()
   const activeNotifications = new Set<Notification>()
-  ipcMain.handle('notification:show', (event, optsJson: string) => {
+  appIpc.handle('notification:show', (event, optsJson: string) => {
     const opts = JSON.parse(optsJson) as {
       title: string; body: string; sessionCode: string; eventName: string; broadcastTs: number
       action?: { kind: string; hostId: string; sessionCode?: string }
@@ -196,7 +197,7 @@ function registerIpcHandlers(): void {
   // flush any deeplink that arrived before an SPA was ready (cold start).
   // This is an additional `spa:ready` listener alongside the per-window ones
   // in WindowManager; both fire independently.
-  ipcMain.on('spa:ready', (event) => {
+  appIpc.on('spa:ready', (event) => {
     readyWebContentsIds.add(event.sender.id)
     if (pendingDeeplinks.length > 0) {
       const drain = pendingDeeplinks
@@ -206,7 +207,7 @@ function registerIpcHandlers(): void {
   })
 
   // SPA requests its window to be focused (after handling notification click)
-  ipcMain.on('notification:focus-window', (event) => {
+  appIpc.on('notification:focus-window', (event) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (win && !win.isDestroyed()) {
       win.show()
@@ -215,12 +216,12 @@ function registerIpcHandlers(): void {
   })
 
   // SPA Reload (re-detect dev server, not just location.reload)
-  ipcMain.handle('spa:reload', (event) => {
+  appIpc.handle('spa:reload', (event) => {
     windowManager.reloadSPA(event.sender)
   })
 
   // SPA Force Load (skip detection, load specific mode)
-  ipcMain.handle('spa:force-load', async (event, mode: 'dev' | 'bundled') => {
+  appIpc.handle('spa:force-load', async (event, mode: 'dev' | 'bundled') => {
     try {
       return await windowManager.forceLoadSPA(event.sender, mode)
     } catch (err) {
@@ -230,12 +231,12 @@ function registerIpcHandlers(): void {
 
   // Dev Update — on unless PDX_DEV_MODE === '0' (spec D6), matching the daemon's devmode.Enabled() and preload.
   if (process.env.PDX_DEV_MODE !== '0') {
-    ipcMain.handle('dev:app-info', () => getAppInfo())
-    ipcMain.handle('dev:check-update', (_event, daemonUrl: string, token?: string) => checkUpdate(daemonUrl, token))
+    appIpc.handle('dev:app-info', () => getAppInfo())
+    appIpc.handle('dev:check-update', (_event, daemonUrl: string, token?: string) => checkUpdate(daemonUrl, token))
 
     // Only one active stream at a time — a new request aborts the previous one.
     let activeStream: AbortController | null = null
-    ipcMain.handle('dev:stream-check', async (event, daemonUrl: string, token: string | undefined, channel: string) => {
+    appIpc.handle('dev:stream-check', async (event, daemonUrl: string, token: string | undefined, channel: string) => {
       activeStream?.abort()
       const controller = new AbortController()
       activeStream = controller
@@ -256,11 +257,11 @@ function registerIpcHandlers(): void {
         if (activeStream === controller) activeStream = null
       }
     })
-    ipcMain.on('dev:stream-check-stop', () => {
+    appIpc.on('dev:stream-check-stop', () => {
       activeStream?.abort()
     })
 
-    ipcMain.handle('dev:apply-update', async (event, daemonUrl: string, token?: string) => {
+    appIpc.handle('dev:apply-update', async (event, daemonUrl: string, token?: string) => {
       if (updateInProgress) throw 'Update already in progress'
       updateInProgress = true
       const win = BrowserWindow.fromWebContents(event.sender)
@@ -282,10 +283,10 @@ function registerIpcHandlers(): void {
 
     // Local daemon (spec 2026-09-14 §3.2)
     const asString = (err: unknown) => String(err instanceof Error ? err.message : err)
-    ipcMain.handle('dev:local-daemon-status', async () => {
+    appIpc.handle('dev:local-daemon-status', async () => {
       try { return await localDaemon.status() } catch (err) { throw asString(err) }
     })
-    ipcMain.handle('dev:local-daemon-install', async (event, daemonUrl: string, token?: string) => {
+    appIpc.handle('dev:local-daemon-install', async (event, daemonUrl: string, token?: string) => {
       const win = BrowserWindow.fromWebContents(event.sender)
       try {
         return await localDaemon.install(daemonUrl, token, (step) => {
@@ -293,18 +294,18 @@ function registerIpcHandlers(): void {
         })
       } catch (err) { throw asString(err) }
     })
-    ipcMain.handle('dev:local-daemon-start', async () => {
+    appIpc.handle('dev:local-daemon-start', async () => {
       try { return await localDaemon.start() } catch (err) { throw asString(err) }
     })
-    ipcMain.handle('dev:local-daemon-restart', async () => {
+    appIpc.handle('dev:local-daemon-restart', async () => {
       try { return await localDaemon.restart() } catch (err) { throw asString(err) }
     })
     // `pdx path` (spec 2026-09-16 §5.1). The command's own exit code and
     // streams go back untouched — its refusals are the useful part.
-    ipcMain.handle('dev:local-daemon-path-link', async (_event, force?: boolean) => {
+    appIpc.handle('dev:local-daemon-path-link', async (_event, force?: boolean) => {
       try { return await localDaemon.pathCommand('link', { force: force === true }) } catch (err) { throw asString(err) }
     })
-    ipcMain.handle('dev:local-daemon-path-add-to-shell', async () => {
+    appIpc.handle('dev:local-daemon-path-add-to-shell', async () => {
       try { return await localDaemon.pathCommand('add-to-shell') } catch (err) { throw asString(err) }
     })
   }
@@ -377,7 +378,7 @@ if (!gotInstanceLock) {
     // every window. Tokens handed over by the renderer stay in memory here.
     presence = startPresence({
       prefsPath,
-      ipcMain,
+      ipcMain: appIpc,
       powerMonitor,
       fetch: (url, init) => fetch(url, init),
       broadcastOwned: (ids) => {

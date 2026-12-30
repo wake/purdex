@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron'
+import { appIpc } from './app-ipc'
 import { readFile, writeFile, stat, readdir, mkdir, rm, rename, realpath } from 'fs/promises'
 import { resolve, isAbsolute } from 'path'
 import { homedir } from 'os'
@@ -21,24 +21,24 @@ async function validatePath(path: string): Promise<string> {
 }
 
 export function registerFsIpc(): void {
-  ipcMain.handle('fs:read', async (_event, path: string) => {
+  appIpc.handle('fs:read', async (_event, path: string) => {
     const resolved = await validatePath(path)
     const data = await readFile(resolved)
     return data
   })
 
-  ipcMain.handle('fs:write', async (_event, path: string, content: Uint8Array) => {
+  appIpc.handle('fs:write', async (_event, path: string, content: Uint8Array) => {
     const resolved = await validatePath(path)
     await writeFile(resolved, content)
   })
 
-  ipcMain.handle('fs:stat', async (_event, path: string) => {
+  appIpc.handle('fs:stat', async (_event, path: string) => {
     const resolved = await validatePath(path)
     const s = await stat(resolved)
     return { size: s.size, mtime: s.mtimeMs, isDirectory: s.isDirectory(), isFile: s.isFile() }
   })
 
-  ipcMain.handle('fs:list', async (_event, path: string) => {
+  appIpc.handle('fs:list', async (_event, path: string) => {
     const resolved = await validatePath(path)
     const entries = await readdir(resolved, { withFileTypes: true })
     return entries
@@ -47,17 +47,17 @@ export function registerFsIpc(): void {
       .sort((a, b) => { if (a.isDir !== b.isDir) return a.isDir ? -1 : 1; return a.name.localeCompare(b.name) })
   })
 
-  ipcMain.handle('fs:mkdir', async (_event, path: string, recursive: boolean) => {
+  appIpc.handle('fs:mkdir', async (_event, path: string, recursive: boolean) => {
     const resolved = await validatePath(path)
     await mkdir(resolved, { recursive })
   })
 
-  ipcMain.handle('fs:delete', async (_event, path: string, recursive: boolean) => {
+  appIpc.handle('fs:delete', async (_event, path: string, recursive: boolean) => {
     const resolved = await validatePath(path)
     await rm(resolved, { recursive, force: recursive })
   })
 
-  ipcMain.handle('fs:rename', async (_event, from: string, to: string) => {
+  appIpc.handle('fs:rename', async (_event, from: string, to: string) => {
     const resolvedFrom = await validatePath(from)
     const resolvedTo = await validatePath(to)
     await rename(resolvedFrom, resolvedTo)

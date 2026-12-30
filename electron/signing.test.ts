@@ -104,12 +104,12 @@ describe('Electron macOS signing configuration (static)', () => {
     // Dev features are on by default; only PDX_DEV_MODE=0 disables (spec
     // 2026-09-14 D6). Must match main.ts and the daemon's devmode.Enabled().
     expect(main).toMatch(/process\.env\.PDX_DEV_MODE\s*!==\s*['"]0['"]/)
-    expect(main).toMatch(/ipcMain\.handle\(['"]dev:apply-update['"]/)
+    expect(main).toMatch(/appIpc\.handle\(['"]dev:apply-update['"]/)
     // The gate must precede every dev:* handler registration.
     const gateIdx = main.search(/process\.env\.PDX_DEV_MODE\s*!==\s*['"]0['"]/)
-    const applyIdx = main.indexOf(`ipcMain.handle('dev:apply-update'`)
-    const checkIdx = main.indexOf(`ipcMain.handle('dev:check-update'`)
-    const streamIdx = main.indexOf(`ipcMain.handle('dev:stream-check'`)
+    const applyIdx = main.indexOf(`appIpc.handle('dev:apply-update'`)
+    const checkIdx = main.indexOf(`appIpc.handle('dev:check-update'`)
+    const streamIdx = main.indexOf(`appIpc.handle('dev:stream-check'`)
     expect(gateIdx).toBeGreaterThan(-1)
     expect(applyIdx).toBeGreaterThan(gateIdx)
     expect(checkIdx).toBeGreaterThan(gateIdx)
