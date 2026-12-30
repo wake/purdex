@@ -192,6 +192,19 @@ describe('the content url', () => {
   })
 })
 
+describe('the host id', () => {
+  it('goes along with open', () => {
+    invoke('browser-view:open', [URL_OK, 'p1', undefined, 'host-1_A'])
+    expect(manager.open).toHaveBeenCalledWith(appWin, URL_OK, 'p1', appWin, undefined, 'host-1_A')
+  })
+
+  // Taken for "no host", a bad one would open the Mac's own localhost.
+  it.each([[null], [''], ['name:abc'], [7], ['a'.repeat(129)]])('refuses the whole open for %j', (hostId) => {
+    invoke('browser-view:open', [URL_OK, 'p1', undefined, hostId])
+    expect(manager.open).not.toHaveBeenCalled()
+  })
+})
+
 describe('destroy', () => {
   it('names the sending window, so only its own view goes', () => {
     invoke('browser-view:destroy', ['p1'])

@@ -1,6 +1,7 @@
 import { ipcMain, BrowserWindow, shell } from 'electron'
 import { appIpc } from './app-ipc'
 import { isAllowedUrl, logUrlError } from './browser-url'
+import { isHostId } from './loopback-url'
 import type { BrowserViewManager } from './browser-view-manager'
 import type { MiniWindowManager } from './mini-browser-window'
 import { showBrowserMenu } from './browser-view-menu'
@@ -39,10 +40,12 @@ export function registerBrowserViewIpc(
 
   // --- Existing handlers (moved from main.ts) ---
 
-  appIpc.handle('browser-view:open', (event, url, paneId, from) => {
+  appIpc.handle('browser-view:open', (event, url, paneId, from, hostId) => {
     if (!isWebUrl(url) || !isPaneId(paneId) || !isFrom(from)) return
+    // A bad host id is refused, never read as "no host": that would open the Mac's own localhost.
+    if (hostId !== undefined && !isHostId(hostId)) return
     const win = BrowserWindow.fromWebContents(event.sender)
-    if (win) manager.open(win, url, paneId, win, from)
+    if (win) manager.open(win, url, paneId, win, from, ...((hostId ? [hostId] : []) as [string?]))
   })
 
   handlePane('browser-view:close', (paneId) => manager.background(paneId))

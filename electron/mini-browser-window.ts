@@ -9,6 +9,7 @@ interface MiniWindowEntry {
   window: BrowserWindow
   paneId: string
   parentWindow: BrowserWindow
+  hostId?: string
 }
 
 export class MiniWindowManager {
@@ -19,7 +20,7 @@ export class MiniWindowManager {
     private viewManager: BrowserViewManager,
   ) {}
 
-  open(parentWindow: BrowserWindow, url: string): void {
+  open(parentWindow: BrowserWindow, url: string, hostId?: string): void {
     const paneId = `mini-${++this.nextId}`
 
     const win = new BrowserWindow({
@@ -37,10 +38,10 @@ export class MiniWindowManager {
     // Same preload as the main window: it never opens a window and never leaves its own page.
     guardAppWindow(win.webContents, () => [MINI_URL])
 
-    this.entries.set(paneId, { window: win, paneId, parentWindow })
+    this.entries.set(paneId, { window: win, paneId, parentWindow, hostId })
 
     // Create WebContentsView immediately — start loading URL in parallel with SPA
-    this.viewManager.open(win, url, paneId, parentWindow)
+    this.viewManager.open(win, url, paneId, parentWindow, ...((hostId ? [undefined, hostId] : []) as [undefined?, string?]))
 
     // Load mini browser SPA entry (runs in parallel with URL load above)
     const query = `?paneId=${encodeURIComponent(paneId)}`
@@ -64,7 +65,7 @@ export class MiniWindowManager {
     // Notify parent window SPA to open new tab
     try {
       if (entry.parentWindow.isDestroyed()) return
-      entry.parentWindow.webContents.send('browser-view:open-in-tab', url)
+      entry.parentWindow.webContents.send('browser-view:open-in-tab', url, ...(entry.hostId ? [entry.hostId] : []))
     } catch { return } // no window took the page: keep it here (#4405)
 
     // Close mini window (triggers 'closed' event → cleanup)
