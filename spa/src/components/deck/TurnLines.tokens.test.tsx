@@ -68,17 +68,17 @@ describe('the live line', () => {
 })
 
 describe('the closing line', () => {
-  it('✻ Done · 20s · ↓ 3.1k · HH:mm, for any finished turn', () => {
+  it('✻ Finished · 20s · ↓ 3.1k · HH:mm, for any finished turn', () => {
     render(<DoneTurnLine turn={{ outcome: 'done', started_at: T0, ended_at: T0 + 20_000, output_tokens: 3100, items: [] }} />)
-    expect(screen.getByTestId('turn-done').textContent).toBe('✻Done · 20s · ↓ 3.1k · 02:55')
+    expect(screen.getByTestId('turn-done').textContent).toBe('✻Finished · 20s · ↓ 3.1k · 02:55')
   })
   it('without a count: unchanged', () => {
     render(<DoneTurnLine turn={{ outcome: 'done', started_at: T0, ended_at: T0 + 20_000, items: [] }} />)
-    expect(screen.getByTestId('turn-done').textContent).toBe('✻Done · 20s · 02:55')
+    expect(screen.getByTestId('turn-done').textContent).toBe('✻Finished · 20s · 02:55')
   })
   it('in Chinese', () => {
     useI18nStore.getState().setLocale('zh-TW')
     render(<DoneTurnLine turn={{ outcome: 'done', started_at: T0, ended_at: T0 + 20_000, output_tokens: 842, items: [] }} />)
-    expect(screen.getByTestId('turn-done').textContent).toBe('✻完成 · 20 秒 · ↓ 842 · 02:55')
+    expect(screen.getByTestId('turn-done').textContent).toBe('✻執行完成 · 20 秒 · ↓ 842 · 02:55')
   })
 })

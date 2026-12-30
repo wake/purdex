@@ -2851,7 +2851,7 @@
   "deck.bg.sep": ", ",
   "deck.bg.still": "{{what}} still running",
   "deck.live.subagents": "{{n}} subagent(s)",
-  "deck.done": "Done",
+  "deck.done": "Finished",
   "deck.dur.s": "{{s}}s",
   "deck.dur.ms": "{{m}}m {{s}}s",
   "deck.dur.hm": "{{h}}h {{m}}m",

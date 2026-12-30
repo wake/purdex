@@ -2851,7 +2851,7 @@
   "deck.bg.sep": "、",
   "deck.bg.still": "{{what}}仍在執行",
   "deck.live.subagents": "{{n}} 個 subagent",
-  "deck.done": "完成",
+  "deck.done": "執行完成",
   "deck.dur.s": "{{s}} 秒",
   "deck.dur.ms": "{{m}} 分 {{s}} 秒",
   "deck.dur.hm": "{{h}} 小時 {{m}} 分",

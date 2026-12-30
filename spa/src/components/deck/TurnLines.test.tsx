@@ -74,16 +74,16 @@ describe('durations', () => {
 })
 
 describe('DoneTurnLine', () => {
-  it('✻ Done · 20s · HH:mm, in the system grey', () => {
+  it('✻ Finished · 20s · HH:mm, in the system grey', () => {
     render(<DoneTurnLine turn={{ outcome: 'done', started_at: T0, ended_at: T0 + 20_000, items: [] }} />)
     const el = screen.getByTestId('turn-done')
     expect(el).toHaveClass('text-text-system', 'text-left', 'deck-t-down')
-    expect(el.textContent).toBe('✻Done · 20s · 02:55')
+    expect(el.textContent).toBe('✻Finished · 20s · 02:55')
   })
   it('in Chinese', () => {
     useI18nStore.getState().setLocale('zh-TW')
     render(<DoneTurnLine turn={{ outcome: 'done', started_at: T0, ended_at: T0 + 20_000, items: [] }} />)
-    expect(screen.getByTestId('turn-done').textContent).toBe('✻完成 · 20 秒 · 02:55')
+    expect(screen.getByTestId('turn-done').textContent).toBe('✻執行完成 · 20 秒 · 02:55')
   })
   it('nothing for a turn that is not done', () => {
     render(<DoneTurnLine turn={{ outcome: 'interrupted', started_at: T0, ended_at: T0 + 1, items: [] }} />)
