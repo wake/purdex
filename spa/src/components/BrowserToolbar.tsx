@@ -6,10 +6,16 @@ import {
   X,
   DotsThree,
 } from '@phosphor-icons/react'
+import { HostBadge } from './HostBadge'
+import { resolveHostBadge } from '../lib/host-color'
+import { hostLabel, useHostLook } from '../lib/host-look'
 import { normalizeUrl } from '../lib/url-utils'
+import { useHostStore } from '../stores/useHostStore'
 
 export interface BrowserToolbarProps {
   url: string
+  /** A host pane: whose localhost the address bar means. */
+  hostId?: string
   canGoBack: boolean
   canGoForward: boolean
   isLoading: boolean
@@ -24,6 +30,7 @@ export interface BrowserToolbarProps {
 
 export function BrowserToolbar({
   url,
+  hostId,
   canGoBack,
   canGoForward,
   isLoading,
@@ -105,6 +112,8 @@ export function BrowserToolbar({
         </button>
       )}
 
+      {hostId && <ToolbarHost hostId={hostId} />}
+
       <input
         ref={inputRef}
         role="textbox"
@@ -129,5 +138,19 @@ export function BrowserToolbar({
         </button>
       )}
     </div>
+  )
+}
+
+/** Nothing for a removed host: the load error says it was not found. */
+function ToolbarHost({ hostId }: { hostId: string }) {
+  const known = useHostStore((s) => Object.hasOwn(s.hosts, hostId))
+  const look = useHostLook(hostId)
+  if (!known) return null
+  const name = hostLabel(hostId, look)
+  const badge = resolveHostBadge(look, 'console')
+  return (
+    <span role="img" aria-label={name} title={name} className="ml-1 inline-flex">
+      <HostBadge colors={badge.colors} icon={badge.icon} iconWeight={badge.iconWeight} box={18} inset={2} radius={4} lineColor="host" bright />
+    </span>
   )
 }
