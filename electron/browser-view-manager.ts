@@ -92,7 +92,7 @@ export class BrowserViewManager {
 
     if (!isAllowedUrl(loadUrl)) return
 
-    ensureBrowserSession((event, item, wc) => this.downloads.onWillDownload(event, item, wc))
+    ensureBrowserSession(BROWSER_PARTITION, (event, item, wc) => this.downloads.onWillDownload(event, item, wc))
     const view = new WebContentsView({
       webPreferences: {
         contextIsolation: true,
