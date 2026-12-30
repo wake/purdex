@@ -145,7 +145,7 @@ func collabCall(s *convmodel.Step, item json.RawMessage) {
 	if len(c.Receivers) > 0 {
 		in["receiver_thread_ids"] = c.Receivers
 	}
-	if len(c.Receivers) == 1 && c.Receivers[0] != "" {
+	if len(c.Receivers) == 1 && c.Receivers[0] != "" && len(c.Receivers[0]) <= maxID {
 		s.Subagent = &convmodel.Subagent{AgentID: c.Receivers[0]}
 	}
 	s.Input = convmodel.MarshalNoEscape(in)

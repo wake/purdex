@@ -4,7 +4,6 @@ import { useI18nStore } from '../stores/useI18nStore'
 import { useWorkspaceStore } from '../features/workspace/store'
 import { WATCH_WORKSPACE_ID } from './watch/ids'
 import { selectedGroupRange } from './task-groups/range'
-import { destroyBrowserViewIfNeeded } from './browser-cleanup'
 import { scanPaneTree, applyLayoutPattern, collectLeaves, countLeaves } from './pane-tree'
 import type { LayoutPattern, PaneContent, Tab } from '../types/tab'
 import { bufferKey } from './editor-buffer-key'
@@ -27,7 +26,6 @@ export function closeTab(tabId: string, opts?: { skipHistory?: boolean; scope?: 
 }
 
 function removeTab(tab: Tab, opts?: { skipHistory?: boolean; scope?: readonly string[] }): void {
-  destroyBrowserViewIfNeeded(tab)
   const scope = opts?.scope ?? (useWorkspaceStore.getState().activeWorkspaceId === WATCH_WORKSPACE_ID ? null : selectedGroupRange()) ?? undefined
   useWorkspaceStore.getState().closeTabInWorkspace(tab.id, scope === undefined ? opts : { ...opts, scope })
 }

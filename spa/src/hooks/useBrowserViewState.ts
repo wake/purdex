@@ -8,6 +8,8 @@ export interface BrowserViewState {
   isLoading: boolean
   /** Absent from an older App. */
   error?: { code: number; url: string } | null
+  /** The last page that loaded successfully, and the content url it was loaded for. Absent from an older App. */
+  loaded?: { url: string; from: string } | null
 }
 
 const INITIAL_STATE: BrowserViewState = {

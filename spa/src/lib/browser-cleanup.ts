@@ -1,9 +1,39 @@
+import { useTabStore } from '../stores/useTabStore'
+import { collectLeaves } from './pane-tree'
 import type { Tab } from '../types/tab'
-import { getPrimaryPane } from './pane-tree'
 
-export function destroyBrowserViewIfNeeded(tab: Tab): void {
-  const primary = getPrimaryPane(tab.layout)
-  if (primary.content.kind === 'browser') {
-    window.electronAPI?.destroyBrowserView(primary.id)
+const browserPaneIds = (tabs: Record<string, Tab>): Set<string> =>
+  new Set(Object.values(tabs).flatMap((tab) => collectLeaves(tab.layout))
+    .filter((pane) => pane.content.kind === 'browser').map((pane) => pane.id))
+
+let uninstallCleanup: (() => void) | null = null
+
+/**
+ * Destroy the native view of every browser pane that left the tab world, or stopped being a browser. A subscription,
+ * not a call in each close path: panes go through closeTab, closePane, detach, layouts, content swaps and rehydrate.
+ * Main ignores the request for a view another window owns.
+ */
+export function installBrowserViewCleanup(): () => void {
+  uninstallCleanup?.()
+  const unsubscribe = useTabStore.subscribe((next, prev) => {
+    // A profile switch swaps the whole world: switching back should find the page where it was left.
+    if (next.tabs === prev.tabs || next.worldId !== prev.worldId) return
+    const kept = browserPaneIds(next.tabs)
+    for (const paneId of browserPaneIds(prev.tabs)) {
+      if (!kept.has(paneId)) window.electronAPI?.destroyBrowserView?.(paneId)
+    }
+  })
+  const uninstall = () => {
+    unsubscribe()
+    if (uninstallCleanup === uninstall) uninstallCleanup = null
   }
+  uninstallCleanup = uninstall
+  return uninstall
+}
+
+installBrowserViewCleanup()
+
+// HMR: a hot reload of this module must not leave the old subscription running.
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => uninstallCleanup?.())
 }
