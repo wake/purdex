@@ -623,6 +623,17 @@ describe('focus after turning the page', () => {
     focus.mockRestore()
   })
 
+  it('goes to the question itself when the first option is below what can be seen', () => {
+    render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
+    fireEvent.click(option(0))
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return { bottom: this.dataset.testid === 'dock-option' ? 100 : 0 } as DOMRect
+    })
+    next()
+    rect.mockRestore()
+    expect(document.activeElement).toBe(screen.getByTestId('dock-question'))
+  })
+
   it('goes to 其他 when the question has no option', () => {
     render(<QuestionDock ctx={ctxOf([approval('a1', {}, { questions: [{ question: '一？', options: [{ label: '是' }] }, { question: '二？', options: [] }] })])} />)
     fireEvent.click(option(0))

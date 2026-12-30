@@ -70,7 +70,12 @@ function AskCard({ card, ctx, askChat, markAnswered, finishAnswered }: CardProps
   // only the person's own page turn moves the focus (the button under it may go off or away): the new question is drawn first
   const turn = (by: number) => {
     flushSync(() => update({ ...draft, page: draft.page + by }))
-    scroll.current?.querySelector<HTMLElement>('[data-testid="dock-option"], [data-testid="dock-other"]')?.focus({ preventScroll: true })
+    const box = scroll.current
+    const control = box?.querySelector<HTMLElement>('[data-testid="dock-option"], [data-testid="dock-other"]')
+    if (!box || !control) return
+    // below what can be seen: the question takes it, so no key lands on an option nobody sees
+    const seen = control.getBoundingClientRect().bottom <= box.getBoundingClientRect().bottom
+    ;(seen ? control : box.querySelector<HTMLElement>('[data-testid="dock-question"]'))?.focus({ preventScroll: true })
   }
 
   const settle = async (send: () => Promise<AskDecideResult>) => {
@@ -180,7 +185,7 @@ function Questions({ ask, draft, disabled, onChange }: { ask: OpenAsk; draft: Do
   }
   return (
     <div className="mb-2">
-      <div data-testid="dock-question" role={q.multiple ? 'group' : 'radiogroup'} aria-label={q.question}>
+      <div data-testid="dock-question" tabIndex={-1} role={q.multiple ? 'group' : 'radiogroup'} aria-label={q.question}>
         {q.header && <div className="deck-t-down text-text-muted">{q.header}</div>}
         <div className="deck-t-up text-text-primary">{q.question}{q.multiple && <span className="ml-1 deck-t-down text-text-muted">{t('deck.dock.multi')}</span>}</div>
         <div className="mt-1 flex flex-col gap-1">
