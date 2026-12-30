@@ -27,10 +27,10 @@ const TEAM = `team\u0000${LOCAL}\u0000t1`
 const TEAM_WIRE = `team\u0000${WIRE}\u0000t1`
 
 describe('projection', () => {
-  it('lists both fields and moves the tabs ordinal to 5', () => {
+  it('lists both fields (tabs ordinal 5 added them; 6 is the browser pane host)', () => {
     expect(PROJECTIONS.tabs).toContain('tabs.*.group')
     expect(PROJECTIONS.tabs).toContain('tabs.*.groupRank')
-    expect(SECTION_SCHEMA_ORDINAL.tabs).toBe(5)
+    expect(SECTION_SCHEMA_ORDINAL.tabs).toBe(6)
   })
 })
 

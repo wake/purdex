@@ -510,7 +510,7 @@ const FILE_SOURCE_KINDS: ReadonlySet<string> = new Set(['editor', 'image-preview
 function mapContent(content: unknown, map: IdMap): unknown {
   if (!isRecord(content)) return content
   const kind = content.kind
-  if (kind === 'tmux-session' && typeof content.hostId === 'string') {
+  if ((kind === 'tmux-session' || kind === 'browser') && typeof content.hostId === 'string') {
     const hostId = map(content.hostId)
     return hostId === content.hostId ? content : { ...content, hostId }
   }

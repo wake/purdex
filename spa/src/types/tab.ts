@@ -129,7 +129,8 @@ export type PaneContent =
   | { kind: 'hosts' }
   | { kind: 'history' }
   | { kind: 'settings'; scope: 'global' | { workspaceId: string } }
-  | { kind: 'browser'; url: string }
+  // `hostId`: a host pane — its localhost is that host's (set only for a loopback address opened from that host).
+  | { kind: 'browser'; url: string; hostId?: string }
   | { kind: 'memory-monitor' }
   | { kind: 'editor'; source: FileSource; filePath: string; untitled?: UntitledDocumentState; diff?: { against: 'saved' | string } }
   | { kind: 'editor-buffers' }

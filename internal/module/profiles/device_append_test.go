@@ -245,3 +245,39 @@ func TestDeviceAppend_TheOrdinaryGatesStillRunFirst(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, e.put(t, "tabs.w1", devClient, `[1,2]`, hashOf("x"), nil).Code)
 	e.untouched(t, before)
 }
+
+// A tab bound to a host (browser pane, tabs ordinal 6) goes back as it was: the phone appends beside it, and dropping
+// its hostId is an edit of an existing tab.
+func TestDeviceAppend_HostBrowserTabKeepsItsHost(t *testing.T) {
+	const (
+		bound = `"t1":{"id":"t1","pinned":false,"locked":false,"createdAt":1,"layout":{"type":"leaf","pane":{"id":"x","content":{"kind":"browser","url":"http://localhost:3000/","hostId":"d1_abc"}}}}`
+		added = `"p1":{"id":"p1","pinned":false,"locked":false,"createdAt":2,"layout":{"type":"leaf"}}`
+	)
+	payload := func(order, tabs string) string { return `{"order":[` + order + `],"tabs":{` + tabs + `}}` }
+	stored := payload(`"t1"`, bound)
+	for name, c := range map[string]struct {
+		first string
+		code  int
+	}{
+		"appended beside it": {bound, http.StatusOK},
+		"its hostId dropped": {strings.Replace(bound, `,"hostId":"d1_abc"`, "", 1), http.StatusForbidden},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, _ := newTestModule(t)
+			mine := createProfile(t, m, "mine")
+			req := defaultSectionReq("c_aaaaaaaaaaaa", 0, sumOf(t, stored), stored)
+			req.Ordinal = 6
+			rr := serve(m, http.MethodPut, sectionPath(mine, "tabs.w1"), mustJSON(t, req))
+			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+			sec, _, err := m.store.GetSection(mine, "tabs.w1")
+			require.NoError(t, err)
+
+			next := payload(`"t1","p1"`, c.first+","+added)
+			put := defaultSectionReq(devClient, sec.Rev, sumOf(t, next), next)
+			put.Ordinal = 6
+			phone := &devices.Principal{ID: devID, PairingID: "pair", ProfileID: mine}
+			rr = serveAs(m, phone, http.MethodPut, sectionPath(mine, "tabs.w1"), mustJSON(t, put))
+			assert.Equal(t, c.code, rr.Code, rr.Body.String())
+		})
+	}
+}

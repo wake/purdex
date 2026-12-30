@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { hashSection } from './hash'
 import type { PaneContent, PaneLayout } from '../../types/tab'
 import type { LayoutPreset, PresetKey } from '../resolve-preset'
 import {
@@ -105,7 +106,7 @@ describe('layoutToWire / layoutFromWire', () => {
   })
 
   it('does not translate a hostId-shaped field on another kind', () => {
-    const content = { kind: 'browser', url: 'x', hostId: L, host: L } as unknown as PaneContent
+    const content = { kind: 'dashboard', hostId: L, host: L } as unknown as PaneContent
     const wire = layoutToWire(leaf('p', content), identity)
     expect(wire.type === 'leaf' && wire.pane.content).toEqual(content)
   })
@@ -300,5 +301,27 @@ describe('preset columns', () => {
     const garbage = { '3col': null, '2col': { columns: 'x' }, '1col': { columns: [['a', 3], 'b'] }, extra: 1 }
     expect(presetColumnsToWire(garbage as unknown as Record<PresetKey, LayoutPreset>, identity)).toEqual(garbage)
     expect(presetColumnsFromWire(null as unknown as Record<PresetKey, LayoutPreset>, resolve)).toBeNull()
+  })
+})
+
+describe('browser.hostId (a host pane)', () => {
+  const browser = (hostId?: string): PaneContent => ({ kind: 'browser', url: 'http://localhost:3000/', ...(hostId ? { hostId } : {}) })
+
+  it('round-trips local -> wire -> local', () => {
+    const wire = layoutToWire(leaf('p', browser(L)), identity)
+    expect(wire).toEqual(leaf('p', browser(W)))
+    expect(layoutFromWire(wire, resolve)).toEqual(leaf('p', browser(L)))
+  })
+
+  it('keeps a wire id no local host answers to', () => {
+    const l = leaf('p', browser('d1_unknown'))
+    expect(layoutFromWire(l, resolve)).toBe(l)
+  })
+
+  it('a pane without a host is the same object, so what is synced hashes as before', async () => {
+    const l = leaf('p', browser())
+    expect(layoutFromWire(l, resolve)).toBe(l)
+    expect(layoutToWire(l, identity)).toBe(l)
+    expect(await hashSection(layoutToWire(l, identity))).toBe(await hashSection(leaf('p', { kind: 'browser', url: 'http://localhost:3000/' })))
   })
 })
