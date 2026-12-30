@@ -485,3 +485,18 @@ func TestEntry_IDsWithNULDoNotShareARevision(t *testing.T) {
 		t.Fatalf("changes = %+v, want only item %q of turn %q", got, "b\x00c", "a")
 	}
 }
+
+// A caller that holds the current revision costs no walk: a change planted above it in the entry's records is not found.
+func TestEntry_IncrementAtTheCurrentRevisionDoesNotWalkTheConversation(t *testing.T) {
+	e := NewEntry(sidA)
+	refresh(t, e, src(newMem(idle(2)...), "f1", false))
+	rev := e.Revision()
+	e.changed[changeKey{turn: e.conv().Turns[0].ID}] = rev + 1
+	inc := e.Increment(e.Epoch(), rev)
+	if inc.Stale || inc.Changes != nil {
+		t.Fatalf("stale %v, changes %+v", inc.Stale, inc.Changes)
+	}
+	if inc.Cursor != e.Cursor() || !reflect.DeepEqual(inc.Header, e.Header()) {
+		t.Fatalf("cursor %q, header %+v", inc.Cursor, inc.Header)
+	}
+}

@@ -313,27 +313,33 @@ func TestMoved_AnUnaskableOwnerIsNotAskedOnEveryRead(t *testing.T) {
 		c.expect("conversation.changes")
 	}
 	got := e.lookups() - before
-	if most := int(time.Since(start)/defaultUnknownRetry) + 1; got > most {
+	if most := int(time.Since(start)/defaultLookupRetry) + 1; got > most {
 		t.Fatalf("%d lookups during 20 full reads, want at most %d", got, most)
 	}
 }
 
-// Each failure in a row doubles the wait up to reresolveEvery; one answer starts it over.
-func TestMoved_TheWaitForAnUnaskableOwnerDoubles(t *testing.T) {
+// Each lookup in a row with no reliable answer doubles the wait up to reresolveEvery; one good answer starts it over.
+// A lookup that failed and one that could not ask the owner share the wait.
+func TestMoved_TheWaitForAReliableLookupDoubles(t *testing.T) {
 	const s = time.Second
 	for name, tc := range map[string]struct {
-		every    time.Duration
-		statuses []string
-		want     []time.Duration
+		every   time.Duration
+		lookups []string
+		want    []time.Duration
 	}{
 		"doubles up to the cap":             {10 * s, []string{"unknown", "unknown", "unknown", "unknown", "unknown", "unknown"}, []time.Duration{s, 2 * s, 4 * s, 8 * s, 10 * s, 10 * s}},
 		"an answer starts over":             {10 * s, []string{"unknown", "unknown", "idle", "unknown", "unknown"}, []time.Duration{s, 2 * s, 0, s, 2 * s}},
-		"never past a short reresolveEvery": {s / 2, []string{"unknown", "unknown"}, []time.Duration{s / 2, s / 2}},
+		"never past a short reresolveEvery": {s / 2, []string{"unknown", "error"}, []time.Duration{s / 2, s / 2}},
+		"errors and unknown share one wait": {10 * s, []string{"error", "unknown", "error", "idle", "error"}, []time.Duration{s, 2 * s, 4 * s, 0, s}},
 	} {
 		var wait time.Duration
-		for i, status := range tc.statuses {
-			if wait = unknownWait(wait, status, tc.every); wait != tc.want[i] {
-				t.Errorf("%s: answer %d (%s): wait %v, want %v", name, i, status, wait, tc.want[i])
+		for i, got := range tc.lookups {
+			status, err := got, error(nil)
+			if got == "error" {
+				status, err = "", convfeed.ErrNotFound
+			}
+			if wait = lookupWait(wait, status, err, tc.every); wait != tc.want[i] {
+				t.Errorf("%s: lookup %d (%s): wait %v, want %v", name, i, got, wait, tc.want[i])
 			}
 		}
 	}
