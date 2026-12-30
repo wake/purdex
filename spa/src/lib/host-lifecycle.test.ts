@@ -20,6 +20,7 @@ import { createTab } from '../types/tab'
 import { getPrimaryPane, scanPaneTree } from './pane-tree'
 import { HOST_DELETE_LOCK_OWNER, HostDeleteRollbackIncompleteError, deleteHostCascade, deleteHostWithUndoToast, startPeerCacheInvalidation } from './host-lifecycle'
 import { emptyPeerHostEntry, usePeerStore } from '../stores/usePeerStore'
+import { useAccountsStore } from '../stores/useAccountsStore'
 import { clearWatchDrafts, readWatchDraft, watchDraftKey, writeWatchDraft } from './watch/draft-memory'
 import { useSessionCwdStore } from '../stores/useSessionCwdStore'
 import { useTeamUiStore } from '../stores/useTeamUiStore'
@@ -1353,6 +1354,17 @@ describe('peer cache invalidation', () => {
     expect(useSessionCwdStore.getState().byHost[HOST_A]).toBeUndefined()
     expect(usePeerStore.getState().byHost[HOST_B]).toBeDefined()
     expect(useSessionCwdStore.getState().byHost[HOST_B]).toBeDefined()
+  })
+
+  it('removing or re-pointing a host clears its accounts (emails) and notice, leaving other hosts alone', () => {
+    stop = startPeerCacheInvalidation()
+    const entry = { accounts: [{ id: 'default', provider: 'claude', email: 'a@x.io', logged_in: true, selected: true }], duplicate: null }
+    useAccountsStore.setState({ byHost: { [HOST_A]: entry, [HOST_B]: entry } })
+    useHostStore.getState().updateHost(HOST_A, { ip: '9.9.9.9' })
+    expect(useAccountsStore.getState().byHost[HOST_A]).toBeUndefined()
+    expect(useAccountsStore.getState().byHost[HOST_B]).toBeDefined()
+    deleteHostCascade(HOST_B)
+    expect(useAccountsStore.getState().byHost[HOST_B]).toBeUndefined()
   })
 
   it('updateHost changing the port clears the host peer rows and cwd readings', () => {
