@@ -2,6 +2,7 @@
 // `ipcMain`, `powerMonitor`, `fetch` and a window broadcast; nothing here imports `electron`.
 import { ensureInstallId, loadAppPrefs, saveAppPrefs } from '../app-prefs'
 import { createAwayMinutesStore, registerPresenceIpc, type IpcMainLike } from './ipc'
+import type { HostEntry } from './hosts'
 import { createReporter, type FetchInit, type Reporter, type ResponseLike } from './reporter'
 import { createSampler, type PowerMonitorLike } from './sampler'
 
@@ -19,6 +20,8 @@ export interface StartPresenceOptions {
 
 export interface PresenceHandle {
   reporter: Reporter
+  /** Main-process only (it carries a token). undefined = no list received yet; null = the list lacks this host. */
+  hostAccess(hostId: string): { origin: string; token: string | null } | null | undefined
   stop(): void
 }
 
@@ -52,12 +55,24 @@ export function startPresence(opts: StartPresenceOptions): PresenceHandle {
   })
   reporter = rep
 
-  registerPresenceIpc({ ipcMain: opts.ipcMain, reporter: rep, minutes, logger: opts.logger })
+  // The reporter keeps its host list to itself, so note each one it accepts.
+  let held: HostEntry[] | undefined
+  const setHosts: Reporter['setHosts'] = (payload) => {
+    const result = rep.setHosts(payload)
+    if (result === 'applied') held = payload.hosts
+    return result
+  }
+  registerPresenceIpc({ ipcMain: opts.ipcMain, reporter: { ...rep, setHosts }, minutes, logger: opts.logger })
   sampler.start()
   rep.start()
 
   return {
     reporter: rep,
+    hostAccess(hostId) {
+      if (!held) return undefined
+      const host = held.find((h) => h.hostId === hostId)
+      return host ? { origin: host.baseUrl, token: host.token } : null
+    },
     stop() {
       rep.stop()
       sampler.stop()
