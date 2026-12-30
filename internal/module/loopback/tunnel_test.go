@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -495,6 +496,42 @@ func TestTunnel_UpgradeAnswerCannotBeWritten(t *testing.T) {
 	assert.Empty(t, b)
 	eof(t, <-accepted)
 	drained(t, m)
+}
+
+// stuckWrite writes nothing until it is closed.
+type stuckWrite struct {
+	net.Conn
+	entered, closed chan struct{}
+	once            *sync.Once
+}
+
+func (s stuckWrite) Write([]byte) (int, error) {
+	close(s.entered)
+	<-s.closed
+	return 0, net.ErrClosed
+}
+
+func (s stuckWrite) Close() error {
+	s.once.Do(func() { close(s.closed) })
+	return s.Conn.Close()
+}
+
+func TestTunnel_StopWhileWritingTheUpgradeAnswer(t *testing.T) {
+	port, accepted := upstream(t, "127.0.0.1:0")
+	m := New()
+	entered := make(chan struct{})
+	c := send(t, served(t, m, func(w http.ResponseWriter) http.ResponseWriter {
+		return hijackWriter{ResponseWriter: w, wrap: func(c net.Conn) net.Conn {
+			return stuckWrite{c, entered, make(chan struct{}), new(sync.Once)}
+		}}
+	}), port, "")
+	<-entered
+	require.NoError(t, <-stopAsync(t, m), "Stop frees the write by closing the connection")
+	b, _ := io.ReadAll(c)
+	assert.Empty(t, b)
+	eof(t, <-accepted)
+	n, _ := m.state()
+	assert.Zero(t, n)
 }
 
 // The server's read deadline covers the request; the tunnel must outlive it.
