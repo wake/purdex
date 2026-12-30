@@ -48,12 +48,20 @@
   9. apply resolve 時排一個相鄰的 microtask，記錄它與 `pull-applied` 的先後，釘住現在的順序。
   10. 兩筆扣留的報告：第一筆 deliver 引起的 `onStatus` 裡，重入 `onSection` 送第二個 key 的新報告；釘住現在實際處理了哪些報告、順序為何。
   11. `push` 的 orphan 刪除還在途：不結束；回來後才結束。
+  以下是對照規格 §4 八條先後時發現沒有測試守住的，layla 要求在這一張補齊：
+  12. （§4.1）建構時依序是 `loadSectionStore`、退休節的 `dropSection`、第一次問 `initialDirection()`；建構期間只問一次。
+  13. （§4.3）`onInitialSettled` 裡先清掉方向再同步 `syncNow()`：callback 仍然只有一次，沒有 `stale-direction`。
+  14. （§4.5）`workspaces` 的 apply 是在讀到 payload 的同一段同步程式裡呼叫的：讀 payload 時排的 microtask 晚於 apply 被呼叫。
+  15. （§4.6）扣留的報告判定為 `not-arrived` 時只丟棄，不 pump：後續 `getSection` 的順序仍照 `sections` 的順序。第 5 條的對照組另外斷言 PUT 成功後 period 會結束，證明 deliver 過的報告沒有又被扣住。
+  16. （§4.8）index 落地時的先後，用寫入的順序與事件紀錄釘住：扣留的報告 deliver 時就掃得到 orphan（`indexSeen` 已為 true）；上一次沒送成的 orphan 也一樣（`orphanDeferred` 已清）；deliver 引起的 `onStatus` 先於 `sections-unrendered`，後者先於帶新 `lastSuccessAt` 的 `onStatus`。
 - [ ] 改壞驗證，每條至少讓對應的一條測試變紅：
   - `'all'` 改成 `null`（1）。不用「改成空集合」：兩者行為相同，任何測試都分不出來。
   - end 不記新 id（1、2、3）；end 記了但不清掉保護（2、3 的 `w2`）；end 移到 catch 之前（4）。
   - `pushReplaces` 不看 `pulledInThisPeriod`（5）；分別拿掉兩處扣留後補要 index（6）。
   - `checkSettled` 不看 `blocked`、不看 `profileGone`（7，各一條）；只在第一層檢查 disposed（8）。
   - apply 外多包一層 `async`（9）；`settleHeld` 改成整批先刪（10）；先取工作狀態再 sweep（11）。
+  - `periodOver` 的初值移到 section store 還原之前（12）；`periodOver = true` 移到 `handBack()` 之後（13）；設好保護到呼叫 apply 之間多一個 `await`（14）；丟棄時多一次 `pump`（15）；`settleHeld` 對沒有 state 的報告改走會重新扣留的判定（5 的對照組）。
+  - `reindex` 裡：`indexSeen = true` 移到 `settleHeld` 之後；`orphanDeferred.clear()` 移到之後；`reportSectionSet` 移到 `settleHeld` 之前；`answered` 移到 `reportSectionSet` 之前（16，各一條）。
   測試若在某條改壞下仍是綠的，修測試，不改正式碼。若確認是等價的改法，寫下理由並回報 lead。
 - [ ] commit，開 PR，codex 兩輪。
 
