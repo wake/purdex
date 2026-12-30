@@ -76,7 +76,7 @@ App 頁面呼叫的每個 `browser-view:*` 與 `shell:open-external` handler 都
 2. `sender.session === session.defaultSession`（排除 PR 2 放行的 popup，它自己就是一個 BrowserWindow）；
 3. 送件的是最上層 frame。
 
-不成立就不做事，回 `undefined`。參數檢查型別與長度：`paneId` 1～128 字、網址至多 8192 字且是 http／https、bounds 是有限數字。
+不成立就不做事，回 `undefined`。參數檢查型別與長度：`paneId` 1～128 字、網址至多 2 MiB（Chromium 自己的上限，載得動的網址不會被擋）且是 http／https、bounds 是有限數字。
 
 唯一由 guest 送的 `browser-view:link-click` 反過來：送件者必須是登記中的 view，內容當成不受信任的資料檢查。
 

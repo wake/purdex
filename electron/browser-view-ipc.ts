@@ -27,7 +27,9 @@ export function isAppSender(event: IpcMainInvokeEvent): boolean {
 }
 
 const isPaneId = (v: unknown): v is string => typeof v === 'string' && v.length >= 1 && v.length <= 128
-const isWebUrl = (v: unknown): v is string => typeof v === 'string' && v.length <= 8192 && isAllowedUrl(v)
+// Chromium's own limit, so no page that could load is refused here.
+const MAX_URL_LENGTH = 2 * 1024 * 1024
+const isWebUrl = (v: unknown): v is string => typeof v === 'string' && v.length <= MAX_URL_LENGTH && isAllowedUrl(v)
 
 export function registerBrowserViewIpc(
   manager: BrowserViewManager,

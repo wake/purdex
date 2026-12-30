@@ -41,6 +41,7 @@ const manager = {
 const mini = { open: vi.fn(), moveToTab: vi.fn() }
 
 const URL_OK = 'https://a.example/x'
+const MAX_URL = 'https://a.example/'.padEnd(2 * 1024 * 1024, 'x')
 const BOUNDS = JSON.stringify({ x: -0.4, y: 2.6, width: 0, height: 300.2 })
 
 // channel, valid arguments, the effect they have
@@ -117,7 +118,7 @@ describe('sender check', () => {
 
 describe('arguments', () => {
   const BAD_ID = [undefined, 5, '', 'a'.repeat(129)]
-  const BAD_URL = [undefined, 5, [URL_OK], `https://a.example/${'x'.repeat(8192)}`, 'file:///etc/passwd', 'javascript:alert(1)']
+  const BAD_URL = [undefined, 5, [URL_OK], `${MAX_URL}x`, 'file:///etc/passwd', 'javascript:alert(1)']
   const BAD_BOUNDS = [
     undefined, 5, 'not json', 'null', '{}',
     '{"x":"1","y":0,"width":1,"height":1}', '{"x":0,"y":null,"width":1,"height":1}',
@@ -125,18 +126,17 @@ describe('arguments', () => {
   ]
   const cases = CHANNELS.flatMap(([channel, args, effect]) => args.flatMap((good, i) => {
     const bad = good === 'p1' ? BAD_ID : good === URL_OK ? BAD_URL : BAD_BOUNDS
-    return bad.map((value) => [channel, i, value, args.toSpliced(i, 1, value), effect] as const)
+    return bad.map((value) => [channel, i, String(JSON.stringify(value)).slice(0, 60), args.toSpliced(i, 1, value), effect] as const)
   }))
 
-  it.each(cases)('%s ignores argument %i = %j', async (channel, _i, _value, args, effect) => {
+  it.each(cases)('%s ignores argument %i = %s', async (channel, _i, _value, args, effect) => {
     await invoke(channel, args)
     expect(effect).not.toHaveBeenCalled()
   })
 
   it('accepts the longest paneId and URL', () => {
-    const url = `https://a.example/${'x'.repeat(8192 - 18)}`
-    invoke('browser-view:navigate', ['a'.repeat(128), url])
-    expect(manager.navigate).toHaveBeenCalledWith('a'.repeat(128), url)
+    invoke('browser-view:navigate', ['a'.repeat(128), MAX_URL])
+    expect(manager.navigate).toHaveBeenCalledWith('a'.repeat(128), MAX_URL)
   })
 
   it('rounds and clamps the bounds string the preload sends', () => {
@@ -180,7 +180,7 @@ describe('link-click', () => {
     ['a null payload', null, guestPage],
     ['a string payload', URL_OK, guestPage],
     ['a non-string url', { url: [URL_OK], shiftKey: false }, guestPage],
-    ['an over-long url', { url: `https://a.example/${'x'.repeat(8192)}`, shiftKey: false }, guestPage],
+    ['an over-long url', { url: `${MAX_URL}x`, shiftKey: false }, guestPage],
     ['a file: url', { url: 'file:///etc/passwd', shiftKey: true }, guestPage],
     ['a javascript: url', { url: 'javascript:alert(1)', shiftKey: false }, guestPage],
     ['a non-boolean shiftKey', { url: URL_OK, shiftKey: 'yes' }, guestPage],

@@ -55,7 +55,7 @@
 - `clipboard-sanitized-write` 的查詢是 `granted`。**不真的寫剪貼簿**：mlab 桌面多個 session 共用，會蓋掉別人的內容；實際按「複製」留給出版後的真機驗收。
 - 主視窗與迷你視窗的頁面各自送出 `request-state` 與 `resize` 都會動作。迷你視窗要由它自己的 HTML 送，從主視窗開迷你視窗只驗得到主視窗。
 
-HID、Serial、USB、藍牙不另外驗：Electron 41 各有自己的裝置授權或選擇流程，沒有接線就不會放行，我們沒有接。之後不要啟用 `useSystemPicker`，它會繞過畫面來源的選擇。
+HID、Serial、USB、藍牙不另外驗：Electron 41 各有自己的裝置授權或選擇流程，沒有接線就不會放行，我們沒有接（藍牙：沒有 `select-bluetooth-device` 監聽器時 Electron 自己取消，41.0.4 `lib/browser/api/web-contents.ts:774-779`）。之後不要啟用 `useSystemPicker`，它會繞過畫面來源的選擇。
 
 ## 檢查
 
