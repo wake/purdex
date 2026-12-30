@@ -137,6 +137,7 @@ describe('pathological input stays linear', () => {
     ['1 MB attribute value', '<head><meta property="og:title" content="' + 'x'.repeat(MB) + '">'],
     ['1M "<meta "', '<meta '.repeat(1_000_000)],
     ['1M "<title"', '<title'.repeat(1_000_000)],
+    ['1M "<title "', '<title '.repeat(1_000_000)], // the space makes each one a title tag
   ]
   for (const [name, html] of cases) {
     it(name, () => {
