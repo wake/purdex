@@ -189,6 +189,16 @@ class BrowserHostSessions {
 - `spa/src/types/tab.ts`：`{ kind: 'browser'; url: string; hostId?: string }`。
 - `spa/src/lib/profile/host-identity.ts` 的 `mapContent` 加 `browser`，寫法同 `tmux-session`；沒有 `hostId` 或沒變時回原物件。
 - `spa/src/lib/profile/projections.ts`：`tabs` 序號 5 → 6，`WIRE_MARKERS.tabs` 加 `@wire:browser-host=1`。理由同序號 2：不認得這個欄位的舊版會把 wire id 原樣留在本機，更新後就對不到主機。序號 5 的內容沒有這個欄位，不必轉換。
+- 誰在讀寫 `tabs.*`（在這個 repo 內查過）：
+
+  | 誰 | 怎麼用 | 5 → 6 的影響 |
+  |---|---|---|
+  | Mac App 的 SPA（`lib/profile/executor.ts`、`profile-state.ts`） | 讀寫。`compareShape` 看到 SOT 比自己新就鎖住 | 還沒更新的 App **整份 profile** 停止同步（分頁、工作區、設定都停），不只分頁；資料不遺失，更新後恢復 |
+  | daemon（`internal/module/profiles`） | 存放，不解讀分頁內容；`PutSection` 只比對指紋與序號，序號不會倒退 | 不必改 |
+  | 已配對的手機（`cmd/pdx/device_scope.go:68-71` 開放 GET 與 PUT，寫入受 `device_append.go` 限制） | 讀整份；只能在尾端加分頁，指紋與序號要照存著的那份原樣送回，既有分頁一個欄位都不能變 | daemon 端不受影響：送回 6 就通過，帶 `hostId` 的既有分頁照原樣送回也通過。手機 App 自己有沒有另外檢查序號，這個 repo 看不出來；序號 4 → 5 時的 CHANGELOG 記的是「iOS 不受影響」 |
+
+  Go 測試補一條：存著的分頁帶 `hostId`、序號 6 時，手機照規矩加一個分頁會通過，拿掉那個 `hostId` 會被拒。
+- **CHANGELOG（3b 那一版的 bump PR 要寫，3b 的 PR 內文先附好這段）**：「⚠️ 資料形狀升級：tabs 序號 5 → 6。舊版 App 更新前會停止同步分頁，而且整份 profile（含設定與工作區）都會停，資料不會遺失，更新後恢復。」
 - 測試：本機 id 與 wire id 來回；移除主機時改寫；沒有 `hostId` 的 pane 內容與指紋計算不變；序號與標記的既有守門測試更新。
 
 ### Task 8：main 端
@@ -257,5 +267,5 @@ class BrowserHostSessions {
 這幾點寫計畫時才確定，已同步改進規格：
 1. `https` 的 loopback 網址也帶 `hostId`（共用介面一節）。
 2. 新分頁的下拉現在是關著的，改做一份獨立的清單。
-3. `tabs` 同步序號加一，舊版 App 會先停止同步分頁，直到更新。
+3. `tabs` 同步序號加一，舊版 App 會先停止同步整份 profile（不只分頁），直到更新。
 4. 移除主機後，既有連線最慢 5 秒內切斷。

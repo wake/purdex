@@ -179,7 +179,7 @@ log 只記 port 與結果碼，每條通道最多一行；不記路徑、標頭�
 - 新 App、舊 daemon：路由回 404，顯示「請先更新」。
 - 舊 App、新 daemon：沒有變化。
 - 新 SPA、舊 Electron：`browser-view:open` 沒有主機參數，會連到 Mac 的 localhost。SPA 用新的 preload 方法存在與否判斷，沒有就不帶 `hostId`，行為與現在相同；已經帶 `hostId` 的分頁顯示既有的「不支援」畫面。
-- 分頁同步的序號加一（5 → 6）：舊 App 會停止同步分頁，直到更新，不會把帶 `hostId` 的分頁開成自己的 localhost。這是既有的版本保護，與加入 `tmux-session` 的主機身分時相同。
+- 分頁同步的序號加一（5 → 6）：舊 App 會停止同步整份 profile（分頁、工作區、設定），直到更新，不會把帶 `hostId` 的分頁開成自己的 localhost。這是既有的版本保護，與加入 `tmux-session` 的主機身分時相同。
 
 ## 4. 分 PR
 
