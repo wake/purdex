@@ -28,15 +28,17 @@
 
 ## Task 3：高度上限與捲動
 
-- 規格 §2.7。`session-footer` 是依內容取高的，百分比高度拿不到窗格高度：在 `SessionPaneContent.tsx` 的 deck／chat 定高外框設 `container-type: size`
-  （外框在 `SessionPaneContent.tsx:201` 一帶，deck 與 chat 的擺法見 `DeckPane.tsx:95`、`ChatPane.tsx:104`），卡片的 `Shell` 做成縱向 flex、
-  `max-height: max(45cqh, 220px)`，內容區 `min-height: 0`＋`overflow-y: auto`。終端機那一層是獨立的絕對定位元素，不要讓它進到這個 container 裡而改變大小。
-  拒絕訊息 `line-clamp-3`＋`title`。
-- 測試：結構斷言（一般題、唯讀、回覆框三種模式的內容都在 `data-testid="dock-scroll"` 裡；標題、錯誤訊息、按鈕列都不在裡面）。
+- 規格 §2.7。`SessionPaneContent.tsx` 的 `session-footer`：縱向 flex，只在裡面有提問卡時 `max-height: 60%`
+  （`has-[[data-question-dock]]:max-h-[60%]`；它是 `DeckView.tsx:183` 與 `ChatView.tsx:175` 那個縱向 flex 的直接子元素，百分比拿得到欄高）；
+  快速回覆、輸入框、狀態列包在一個 `shrink-0` 的 div 裡。`QuestionDock` 的外層（加 `data-question-dock`）與 `Shell` 都是 `flex min-h-0 flex-col`，
+  內容區 `min-h-0 overflow-y-auto`，標題列、訊息、按鈕列、`dock-more` 都 `shrink-0`。拒絕訊息 `line-clamp-3`＋`title`。
+- 不加 `container-type`、不多包外框（原因見規格 §2.7）；不用 JS 量高度。
+- 測試：規格 §4 的結構斷言。
 
 ## Task 4：換題後的焦點
 
 - 規格 §2.8：只由「上一題／下一題」的點擊移一次焦點（不要寫成監聽頁碼的 effect），目標是新一題的第一個選項，沒有選項時是「其他」。
+- 移焦點用 `focus({ preventScroll: true })`。
 - 測試：規格 §4「焦點」各條。
 
 ## Task 5：截圖與 PR
