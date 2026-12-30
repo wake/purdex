@@ -21,7 +21,7 @@ const (
 	defaultPollEvery      = 500 * time.Millisecond
 	defaultFullEvery      = 2 * time.Second // a stream whose file and light did not change gets a full pass at least this often
 	defaultReresolveEvery = 10 * time.Second
-	defaultUnknownRetry   = time.Second // how long a follower keeps a file it found while the owner could not be asked
+	defaultUnknownRetry   = time.Second // the first wait before looking up again a file found while the owner could not be asked
 	sendQueue             = 64
 	pingEvery             = 25 * time.Second
 	pongWait              = 60 * time.Second
@@ -351,6 +351,7 @@ func (c *wsConn) follow() {
 		src        convfeed.Source
 		have       bool
 		resolvedAt time.Time
+		ownerWait  time.Duration // the wait after the last lookup that could not ask the owner; 0 after one that could
 		// what the last full pass saw, for the quiet-stream gate (quiet)
 		passAt   time.Time
 		passSize int64
@@ -397,8 +398,9 @@ func (c *wsConn) follow() {
 					return err
 				}
 				src, have, resolvedAt = s, true, time.Now()
-				if s.Status == "unknown" { // found without asking the owner, so it may be an older file: look again soon (#4420)
-					resolvedAt = resolvedAt.Add(min(0, defaultUnknownRetry-c.m.reresolveEvery()))
+				// found without asking the owner, so it may be an older file: look again soon (#4420)
+				if ownerWait = unknownWait(ownerWait, s.Status, c.m.reresolveEvery()); ownerWait > 0 {
+					resolvedAt = resolvedAt.Add(ownerWait - c.m.reresolveEvery())
 				}
 			} else if lightOK && src.Live && src.FrameID == lightFrame {
 				src.Status, src.StatusAt = light, lightAt
@@ -424,6 +426,15 @@ func (c *wsConn) follow() {
 			return
 		}
 	}
+}
+
+// unknownWait is how long a follower keeps what it just resolved when the owner could not be asked: it doubles with every
+// failure in a row, up to every, since a failing lookup may run to its timeout holding the entry. 0: the owner answered.
+func unknownWait(prev time.Duration, status string, every time.Duration) time.Duration {
+	if status != "unknown" {
+		return 0
+	}
+	return min(max(defaultUnknownRetry, 2*prev), every)
 }
 
 // quiet reports whether a full pass can be skipped: the source is a plain transcript (not an execution's worker, whose light has

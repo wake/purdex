@@ -318,6 +318,27 @@ func TestMoved_AnUnaskableOwnerIsNotAskedOnEveryRead(t *testing.T) {
 	}
 }
 
+// Each failure in a row doubles the wait up to reresolveEvery; one answer starts it over.
+func TestMoved_TheWaitForAnUnaskableOwnerDoubles(t *testing.T) {
+	const s = time.Second
+	for name, tc := range map[string]struct {
+		every    time.Duration
+		statuses []string
+		want     []time.Duration
+	}{
+		"doubles up to the cap":             {10 * s, []string{"unknown", "unknown", "unknown", "unknown", "unknown", "unknown"}, []time.Duration{s, 2 * s, 4 * s, 8 * s, 10 * s, 10 * s}},
+		"an answer starts over":             {10 * s, []string{"unknown", "unknown", "idle", "unknown", "unknown"}, []time.Duration{s, 2 * s, 0, s, 2 * s}},
+		"never past a short reresolveEvery": {s / 2, []string{"unknown", "unknown"}, []time.Duration{s / 2, s / 2}},
+	} {
+		var wait time.Duration
+		for i, status := range tc.statuses {
+			if wait = unknownWait(wait, status, tc.every); wait != tc.want[i] {
+				t.Errorf("%s: answer %d (%s): wait %v, want %v", name, i, status, wait, tc.want[i])
+			}
+		}
+	}
+}
+
 // Without a move a follower compares identities and nothing else: it looks no file up.
 func TestMoved_AFollowerOfAnUnmovedFileLooksNothingUp(t *testing.T) {
 	e, _ := wsEnv(t)
