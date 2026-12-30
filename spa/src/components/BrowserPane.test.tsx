@@ -304,10 +304,11 @@ describe('BrowserPane last url', () => {
     expect(stored()).toEqual({ from: B, url: B })
   })
 
-  it('content swapped while unmounted: the retained view\'s old page is not recorded; a failing B leaves no record', () => {
-    const { paneId, send, stored, mount } = setup()
+  it('content swapped while unmounted: the retained view goes to B, its old page is not recorded; a failing B leaves no record', () => {
+    const { api, paneId, send, stored, mount } = setup()
     useBrowserLastUrlStore.getState().record(paneId, A, A2)
     mount(B)
+    expect(api.navigateBrowserView.mock.calls).toEqual([[paneId, B]])
     send({ loadedUrl: A2 }, A2)
     send({ loadedUrl: A2, error: { code: -102, url: B } }, B)
     expect(stored()).toEqual({ from: A, url: A2 })

@@ -42,8 +42,10 @@ export function BrowserPane({ paneId, url }: BrowserPaneProps) {
   useEffect(() => {
     if (!window.electronAPI) return
     window.electronAPI.openBrowserView?.(opened.at, paneId)
+    // The content was swapped while no pane was mounted: main still has the old page, live or in its snapshot.
+    if (initialSeen !== undefined) window.electronAPI.navigateBrowserView?.(paneId, opened.from)
     return () => { window.electronAPI?.closeBrowserView?.(paneId) }
-  }, [paneId, opened])
+  }, [paneId, opened, initialSeen])
 
   // Navigate on URL change (skip initial mount)
   useEffect(() => {
