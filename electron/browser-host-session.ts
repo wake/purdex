@@ -18,6 +18,8 @@ export function hostPartition(hostId: string): string {
   return `persist:browser-host-${createHash('sha256').update(hostId).digest('hex').slice(0, 16)}`
 }
 
+const isAsking = (proxy: HostProxy, { isProxy, host, port }: AuthInfo) => isProxy && host === '127.0.0.1' && port === proxy.port
+
 /** True once the proxy has let a request through with its password, which the session then remembers. */
 function warmUp(ses: Session, proxy: HostProxy, timeoutMs: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -28,13 +30,13 @@ function warmUp(ses: Session, proxy: HostProxy, timeoutMs: number): Promise<bool
       if (!ok) req.abort()
     }
     const timer = setTimeout(() => finish(false), timeoutMs)
-    let asked = false
-    req.on('login', (_authInfo, callback) => {
-      if (asked) return callback()
-      asked = true
+    let answered = false
+    req.on('login', (authInfo, callback) => {
+      if (answered || !isAsking(proxy, authInfo)) return callback()
+      answered = true
       callback(proxy.username, proxy.password)
     })
-    req.on('response', (res) => finish(res.statusCode === 204))
+    req.on('response', (res) => finish(answered && res.statusCode === 204))
     req.on('error', () => finish(false))
     req.end()
   })
@@ -73,6 +75,7 @@ export class BrowserHostSessions {
       if (epoch !== this.epoch) throw new Error('closed')
     }
     let proxy: HostProxy | undefined
+    let failure: Prepared = { ok: false, reason: 'other' }
     try {
       // undefined: the app has just started and the host list is not here yet.
       const deadline = Date.now() + accessMs
@@ -99,7 +102,9 @@ export class BrowserHostSessions {
       stillOpen()
       const warm = await warmUp(ses, proxy, warmUpMs)
       stillOpen()
-      if (warm) return { ok: true }
+      // The proxy answers the warm-up itself, so that says nothing about the host.
+      if (this.deps.access(hostId) === null) failure = MISSING
+      else if (warm) return { ok: true }
     } catch {
       // Not passed on and not logged, see the top of the file.
     }
@@ -107,7 +112,7 @@ export class BrowserHostSessions {
       if (this.live.get(hostId)?.proxy === proxy) this.live.delete(hostId)
       await proxy.close()
     }
-    return { ok: false, reason: 'other' }
+    return failure
   }
 
   // Only picks the sentence on the error page. Never allow or authorize anything by it:
@@ -124,9 +129,8 @@ export class BrowserHostSessions {
     authInfo: AuthInfo,
     callback: (username?: string, password?: string) => void,
   ): void {
-    if (!authInfo.isProxy || authInfo.host !== '127.0.0.1' || !wc) return
     for (const { proxy, ses } of this.live.values()) {
-      if (proxy.port !== authInfo.port || wc.session !== ses) continue
+      if (!isAsking(proxy, authInfo) || wc?.session !== ses) continue
       event.preventDefault()
       callback(proxy.username, proxy.password)
       return

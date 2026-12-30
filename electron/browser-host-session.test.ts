@@ -10,7 +10,8 @@ const h = vi.hoisted(() => ({
   proxies: [] as ReturnType<typeof makeProxy>[],
   requests: [] as { options: { session: unknown; url: string }; answers: unknown[][]; aborted: boolean }[],
   // What the daemon-less proxy says to the warm-up: a status, 'error', 'silent' or 'ask-twice'.
-  warmUp: 204 as number | 'error' | 'silent' | 'ask-twice',
+  warmUp: 204 as number | 'error' | 'silent' | 'ask-twice' | 'ask-nothing',
+  asker: {} as object,
   startProxy: undefined as undefined | (() => Promise<unknown>),
 }))
 
@@ -54,7 +55,9 @@ vi.mock('electron', () => {
           queueMicrotask(() => {
             if (h.warmUp === 'silent') return
             if (h.warmUp === 'error') return void req.emit('error', new Error('x'))
-            const ask = () => req.emit('login', {}, (...args: unknown[]) => record.answers.push(args))
+            if (h.warmUp === 'ask-nothing') return void req.emit('response', { statusCode: 204 })
+            const info = { isProxy: true, host: '127.0.0.1', port: h.proxies.at(-1)!.port, ...h.asker }
+            const ask = () => req.emit('login', info, (...args: unknown[]) => record.answers.push(args))
             ask()
             if (h.warmUp === 'ask-twice') return void ask()
             req.emit('response', { statusCode: h.warmUp })
@@ -97,6 +100,7 @@ beforeEach(() => {
   h.proxies.length = 0
   h.requests.length = 0
   h.warmUp = 204
+  h.asker = {}
   h.startProxy = undefined
   access = () => UP
 })
@@ -222,6 +226,29 @@ describe('prepare', () => {
     await vi.advanceTimersByTimeAsync(10_000)
     expect(h.requests[0].answers).toEqual([['pdx', 'secret-0'], []])
     expect(done).toHaveBeenCalledWith({ ok: false, reason: 'other' })
+    await failsThenRecovers(hosts)
+  })
+
+  it.each([{ isProxy: false }, { host: 'localhost' }, { port: 1 }])('keeps the password from anyone but its own proxy: %j', async (asker) => {
+    h.asker = asker
+    const { hosts } = await load()
+    expect(await hosts.prepare('a')).toEqual({ ok: false, reason: 'other' })
+    expect(h.requests[0].answers).toEqual([[]])
+  })
+
+  it('does not take a 204 that never asked for the password', async () => {
+    h.warmUp = 'ask-nothing'
+    const { hosts } = await load()
+    expect(await hosts.prepare('a')).toEqual({ ok: false, reason: 'other' })
+    await failsThenRecovers(hosts)
+  })
+
+  it('answers host-missing for a host removed during the warm-up, and closes the proxy', async () => {
+    const { hosts } = await load()
+    const preparing = hosts.prepare('a')
+    access = () => null
+    expect(await preparing).toEqual({ ok: false, reason: 'host-missing' })
+    access = () => UP
     await failsThenRecovers(hosts)
   })
 
