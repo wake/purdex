@@ -129,7 +129,7 @@ export function BrowserNewTabSection({ onSelect }: NewTabProviderProps) {
           type="text"
           value={url}
           onChange={handleInputChange}
-          onFocus={() => { if (urls.length > 0) setShowDropdown(true) }}
+          onFocus={() => { if (urls.length > 0) setShowDropdown(true); loopback.onFocus() }}
           onKeyDown={handleKeyDown}
           {...loopback.inputProps}
           placeholder={t('browser.url_placeholder')}

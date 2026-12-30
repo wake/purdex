@@ -121,7 +121,7 @@ describe('choosing whose localhost', () => {
     expect(selected()).toEqual(['browser.this_machttp://localhost:3001/'])
   })
 
-  it('losing the focus closes it (Tab, a click elsewhere); another window taking over does not', () => {
+  it('losing the focus closes it (Tab, a click elsewhere); another window taking over does not; the focus brings it back', () => {
     open()
     act(() => input().focus())
     fireEvent.blur(input()) // the window's: the box stays the active element
@@ -129,6 +129,10 @@ describe('choosing whose localhost', () => {
     expect(fireEvent.mouseDown(screen.getByRole('listbox'))).toBe(false) // a press in the list leaves the focus alone
     act(() => input().blur())
     expect(screen.queryByRole('listbox')).toBeNull()
+    act(() => input().focus()) // back without typing: the hosts can be chosen again
+    key('ArrowDown')
+    key('Enter')
+    expect(onSelect).toHaveBeenCalledWith({ kind: 'browser', url: URL3000, hostId: 'h1' })
   })
 
   it('the last host removed while it is open: the keys do not fall through to a hidden history entry', () => {

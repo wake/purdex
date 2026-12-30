@@ -62,6 +62,7 @@ export function useLoopbackTargets(value: string, onPick: (url: string, hostId?:
     }
   }
 
+  const onFocus = () => setDismissed(false)
   const onBlur = (e: FocusEvent) => {
     // Still the active element: only the window lost the focus.
     if (document.activeElement !== e.currentTarget) setDismissed(true)
@@ -106,6 +107,7 @@ export function useLoopbackTargets(value: string, onPick: (url: string, hostId?:
   return {
     applies,
     onChange,
+    onFocus,
     onKeyDown,
     pick,
     inputProps: {
