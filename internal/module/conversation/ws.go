@@ -21,7 +21,7 @@ const (
 	defaultPollEvery      = 500 * time.Millisecond
 	defaultFullEvery      = 2 * time.Second // a stream whose file and light did not change gets a full pass at least this often
 	defaultReresolveEvery = 10 * time.Second
-	defaultUnknownRetry   = time.Second // the first wait before looking up again a file found while the owner could not be asked
+	defaultLookupRetry    = time.Second // the first wait after a lookup that gave no reliable answer (lookupWait)
 	sendQueue             = 64
 	pingEvery             = 25 * time.Second
 	pongWait              = 60 * time.Second
@@ -351,7 +351,8 @@ func (c *wsConn) follow() {
 		src        convfeed.Source
 		have       bool
 		resolvedAt time.Time
-		ownerWait  time.Duration // the wait after the last lookup that could not ask the owner; 0 after one that could
+		retryWait  time.Duration // the wait after the last lookup with no reliable answer; 0 after one that had it
+		retryAt    time.Time     // with no source held: not looked up before this
 		// what the last full pass saw, for the quiet-stream gate (quiet)
 		passAt   time.Time
 		passSize int64
@@ -373,6 +374,9 @@ func (c *wsConn) follow() {
 		if !c.pushCaps() || !c.pushStages() { // before the quiet gate: a stage change is no transcript change
 			return
 		}
+		if !have && time.Now().Before(retryAt) {
+			continue
+		}
 		// A stream whose transcript did not grow, whose light, abort and background list cannot have changed (the agent module
 		// took in nothing) and that had a full pass a moment ago has nothing to find: the poll is a stat and a comparison, not
 		// an entry lock and a store query (G3c). The full pass still runs at least every fullEvery, and always for a source the
@@ -388,20 +392,18 @@ func (c *wsConn) follow() {
 		lightAt := time.Now() // before the query: the Entry compares readings by this
 		light, lightOK, lightFrame := cheapLight(c.p.light, src, have, c.sid)
 		execLight, execAt, execState := c.m.workerLight(c.ctx, c.p, src, have, c.sid)
+		looked, status := false, ""
 		err := c.entry.Exclusive(c.ctx, func() error {
 			// a worker that is gone ends the source at once: the full lookup says what runs the session now
 			// the entry is shared: once another reader took it to another file, feeding ours would start it over (#4420)
 			if !have || c.entry.Identity() != src.Identity || execState == execLightGone || time.Since(resolvedAt) >= c.m.reresolveEvery() {
 				dropSrc()
+				looked = true
 				s, err := c.p.resolve(c.ctx, c.sid)
 				if err != nil {
 					return err
 				}
-				src, have, resolvedAt = s, true, time.Now()
-				// found without asking the owner, so it may be an older file: look again soon (#4420)
-				if ownerWait = unknownWait(ownerWait, s.Status, c.m.reresolveEvery()); ownerWait > 0 {
-					resolvedAt = resolvedAt.Add(ownerWait - c.m.reresolveEvery())
-				}
+				src, have, resolvedAt, status = s, true, time.Now(), s.Status
 			} else if lightOK && src.Live && src.FrameID == lightFrame {
 				src.Status, src.StatusAt = light, lightAt
 			} else if execState == execLightFound && src.Live && src.Backend == "execution" {
@@ -417,8 +419,17 @@ func (c *wsConn) follow() {
 		if c.ctx.Err() != nil {
 			return
 		}
+		// only a pass that looked the file up moves the wait: a held file that failed is looked up again on the next tick
+		if looked {
+			retryWait = lookupWait(retryWait, status, err, c.m.reresolveEvery())
+			if err != nil {
+				retryAt = time.Now().Add(retryWait)
+			} else if retryWait > 0 { // found without asking the owner, so it may be an older file: look again soon (#4420)
+				resolvedAt = resolvedAt.Add(retryWait - c.m.reresolveEvery())
+			}
+		}
 		if err != nil {
-			dropSrc() // a vanished or shrunk file: resolve again on the next tick
+			dropSrc() // a vanished or shrunk file
 			continue
 		}
 		passAt, passSize, passGen = preAt, preSize, preGen
@@ -428,13 +439,14 @@ func (c *wsConn) follow() {
 	}
 }
 
-// unknownWait is how long a follower keeps what it just resolved when the owner could not be asked: it doubles with every
-// failure in a row, up to every, since a failing lookup may run to its timeout holding the entry. 0: the owner answered.
-func unknownWait(prev time.Duration, status string, every time.Duration) time.Duration {
-	if status != "unknown" {
+// lookupWait is how long a follower waits to look its file up again after a lookup with no reliable answer (it failed, what
+// it found could not be read, or the owner could not be asked): it doubles with every one in a row, up to every, since a
+// lookup scans directories and may run to its timeout holding the entry. 0: the answer was good.
+func lookupWait(prev time.Duration, status string, err error, every time.Duration) time.Duration {
+	if err == nil && status != "unknown" {
 		return 0
 	}
-	return min(max(defaultUnknownRetry, 2*prev), every)
+	return min(max(defaultLookupRetry, 2*prev), every)
 }
 
 // quiet reports whether a full pass can be skipped: the source is a plain transcript (not an execution's worker, whose light has
