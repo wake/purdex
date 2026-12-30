@@ -112,40 +112,51 @@ content 加一個選填欄位：`{ kind: 'browser'; url; hostId? }`。
 |---|---|---|
 | 誰 | 只有管理權杖的 Bearer（`devices.IsAdmin`）。已配對裝置、peer 權杖、ticket 都拒絕 | 裝置本來就是預設拒絕，不加進允許清單。這一期沒有手機 |
 | 目的地 | 只有 daemon 自己的 loopback。要求裡只有 port，沒有主機名欄位 | 沒有欄位就不可能被拿來當任意代理 |
-| 位址 | 先 `127.0.0.1`，拒絕連線再試 `::1` | Node 的 `localhost` 可能只綁 `::1` |
-| port | 1–65535，但不能是 daemon 自己的 port | 管理權杖本來就能開終端機，限制 port 擋不了什麼，只會擋到正常的站。擋自己的 port 是因為經 loopback 進來會繞過 IP 允許清單 |
+| 位址 | 只撥字面位址：先 `127.0.0.1`，拒絕連線再試 `::1`。不解析任何名稱 | Node 的 `localhost` 可能只綁 `::1`；不經 DNS 與 hosts 檔，就不會被指到別處 |
+| port | 1–65535，但不能是這個 daemon 行程監聽的任何 TCP port | 管理權杖本來就能開終端機，限制 port 擋不了什麼，只會擋到正常的站。擋自己的 port 是因為經 loopback 進來會繞過 IP 允許清單。查過：這個行程只有一個 TCP listener（`cmd/pdx/main.go:404`），pprof、nex、hook 都掛在它上面；其他是 unix socket，wwd 是另一個行程。所以比對的是「這個要求實際進來的 port」（`http.LocalAddrContextKey`），不是設定檔的值。另有一條守門測試：daemon 行程多出第二個 TCP listener 就紅，提醒把它也排除 |
 | 誰發起 | App 的本機代理，頁面有要求時才開 | |
-| 怎麼結束 | 任一端關閉就關另一端；daemon 停止時全部關掉；App 結束或斷線由 TCP keepalive 收掉 | |
+| 怎麼結束 | 任一端關閉就關另一端；daemon 停止時由模組的 `Stop` 全部關掉，之後進來的要求回 503（`http.Server.Shutdown` 不管 hijack 過的連線）；App 結束或斷線由 TCP keepalive 收掉 | |
 | 閒置 | daemon 不設閒置逾時；本機代理的閒置 http 通道 30 秒收掉 | HMR 的 WebSocket 可以好幾個小時沒有資料，照時間收會讓它斷線 |
 | 同時幾條 | 每個 daemon 128 條，超過回 503；連目的地逾時 5 秒 | 一個站約用 6 條，Chromium 對單一代理最多約 32 條 |
 
-回應：101 接通；400 port 不合法；403 不是管理權杖或目的地是自己；502 目的地沒有服務；503 滿了。
+回應：101 接通；400 port 不合法；403 不是管理權杖或目的地是自己；502 目的地沒有服務；503 滿了或正在停止。
 
 log 只記 port 與結果碼，每條通道最多一行；不記路徑、標頭與內容。
 
 ### 3.6 Mac 端的本機代理
 
 - 每台用到的主機一個，只綁 `127.0.0.1` 的隨機 port。第一次開該主機的 pane 時啟動，App 結束或主機移除時關閉並切斷所有連線。
-- 要求認證：每次啟動產生 32 bytes 的亂數密碼，只在記憶體。App 的 `login` 事件只在 `isProxy` 而且 port 相符時給帳密，同一個要求只給一次，避免錯誤時無限重試。
+- **`setProxy` 只設在主機 pane 的 partition。** 預設 session（主視窗、迷你視窗的外殼）與 `persist:browser` 永遠不設，要有測試。
+- 要求認證：每次啟動產生 32 bytes 的亂數密碼，只在記憶體。App 的 `login` 事件同時符合下列條件才給帳密，任何一項不符就完全不處理（不呼叫 `preventDefault`），別人的認證要求照原本的方式走：
+  - `isProxy` 是 true，host 是 `127.0.0.1`，port 是某台主機代理的 port；
+  - 有 `webContents`，而且它的 session 就是那台主機的 partition；
+  - 同一個要求還沒給過，避免帳密錯誤時無限重試。
+- service worker 發的 `login` 沒有 `webContents`，核對不了 session，所以不處理；它靠預熱留在 session 裡的認證快取通過（已實測）。預熱的 `net.request` 用它自己的 `login` 事件給帳密，不經 App 的 handler。
 - 順序固定為：啟動代理 → `setProxy` → 預熱 → 載入頁面。等待期間使用者改了網址就載入最新的那個；pane 關了就不載入。
 - 預熱用保留主機名 `pdx-check.localhost`，由代理自己回應，不連 H。
 - 每次開通道才讀 H 當下的位址與權杖，換權杖不必重開 pane。權杖只放在 `Authorization` 標頭，不進網址、log、錯誤訊息、argv，也不交給頁面。
 - http 通道重用。轉送前拿掉 `Proxy-Authorization` 與 `Proxy-Connection`。
 - 不屬於 loopback 網址的目的地一律拒絕（例如 `169.254.x.x` 也會進到代理）。
 
-**擋外部網站。** 主機 pane 可以瀏覽外部網站，那些網站不能藉此碰到 H 的 loopback 服務。所有 loopback 流量都經過代理，所以檢查只放在代理一處。`Origin`、`Referer`、`Sec-Fetch-*` 都由 Chromium 填寫，頁面偽造不了：
+**擋外部網站。** 主機 pane 可以瀏覽外部網站，那些網站不能藉此碰到 H 的 loopback 服務。所有 loopback 流量都經過代理，所以檢查只放在代理一處。`Origin`、`Referer`、`Sec-Fetch-*` 都由 Chromium 填寫，頁面偽造不了。
+
+**預設拒絕**：下表是全部的放行條件，沒有列到的一律拒絕，由代理回 403。
 
 | 要求 | 放行條件 |
 |---|---|
-| 主框架導向（`Sec-Fetch-Dest: document`），GET／HEAD | 一律放行，登入導回需要它 |
+| 主框架導向（`Sec-Fetch-Dest: document` 而且 `Sec-Fetch-Mode: navigate`），GET／HEAD | 一律放行，登入導回需要它 |
 | 主框架導向，其他方法（表單 POST） | `Origin` 是 loopback，或 `Sec-Fetch-Site` 是 `same-origin`／`same-site`（頁面設了 `no-referrer` 時 `Origin` 會是 `null`） |
 | 其他 http 要求（子資源、fetch、iframe、service worker） | `Origin` 與 `Referer` 沒有任何一個是外部的，而且至少有一個是 loopback，或 `Sec-Fetch-Site` 是 `same-origin`／`same-site`／`none` |
 | WebSocket（CONNECT） | 通道第一段是 WebSocket 握手，而且 `Origin` 是 loopback |
+| `Origin`、`Referer`、`Sec-Fetch-Site` 三個都沒有 | 拒絕（主框架導向也一樣） |
+| 不是 CONNECT 卻帶 `Upgrade` | 拒絕 |
 | 其他 CONNECT，包含 TLS | 拒絕 |
+
+每一列都要有測試，把該列的條件改壞，測試要紅。
 
 不放在 `webRequest`：實測它看不到 service worker 與 SharedWorker 發出的 WebSocket。
 
-最後一列表示第一版不支援 `https://localhost`：代理看不到加密內容就無法判斷來源；而且這類站多半用自簽憑證，現在的瀏覽器 pane 本來就打不開。
+最後一列表示這一版不支援 `https://localhost`：代理看不到加密內容就無法判斷來源；而且這類站多半用自簽憑證，現在的瀏覽器 pane 本來就打不開。
 
 ### 3.7 連不上時
 
@@ -174,18 +185,20 @@ log 只記 port 與結果碼，每條通道最多一行；不記路徑、標頭�
 | PR | 內容 | 估計 |
 |---|---|---|
 | 1 | daemon：路由、管理權杖檢查、上限、停止時收線、能力名稱 | 8 檔、450 行 |
-| 2 | Electron：`browser-tunnel.ts`（通道與代理）、`browser-tunnel-guard.ts`（放行規則）、每台主機的 session；還沒有人呼叫 | 9 檔、750 行 |
-| 3 | content 的 `hostId`、身分轉換、IPC 帶主機、view／迷你視窗／彈出視窗接上、錯誤原因 | 18 檔、700 行 |
+| 2a | Electron：放行規則 `browser-tunnel-guard.ts`，純函式加表格測試 | 2 檔、300 行 |
+| 2b | Electron：通道、代理、每台主機的 session、`login`；還沒有人呼叫 | 9 檔、600 行 |
+| 3a | 從 `browser-view-manager.ts` 搬出一塊，純搬移，逐宣告位元組比對，不派 codex | 3 檔 |
+| 3b | content 的 `hostId`、身分轉換、IPC 帶主機、view／迷你視窗／彈出視窗接上、錯誤原因 | 18 檔、700 行 |
 | 4 | SPA 入口：終端機、對話、新分頁選主機、網址列徽章、移除主機 | 16 檔、550 行 |
 
-- 依序合併，同一版出。PR 1 可以先出，沒有人用也無害。
-- `browser-view-manager.ts` 已有 490 行，上限 500。PR 3 先把一塊完整的職責搬出去再加東西。
-- PR 2 需要改兩個不在這條線允許清單內的檔案：`electron/presence/start.ts`（提供「依 hostId 查位址與權杖」）與 `electron/main.ts`（接線）。另開一條 IPC 再交一次權杖也做得到，但權杖會有兩份、兩套驗證。
+- 依序合併，同一版出。PR 1、2a、2b 可以先出，沒有人用也無害。
+- PR 2b 改兩個不在這條線原本允許清單內的檔案（lead 已同意）：`electron/presence/start.ts` 只加一個「依 hostId 讀位址與權杖」的讀取函式，presence 既有行為不動，對 renderer 照舊只給 id；`electron/main.ts` 只加接線。權杖只在 main 裡，不經 IPC、不進 log。
 
 驗證：
 - PR 1：Go 測試用假的 loopback 服務，涵蓋非管理權杖、自己的 port、上限、兩端關閉、停止。
-- PR 2：§3.6 的每一列都有測試，並用真 Electron 重跑 `p5-probe` 的攻擊與正常情境，另外補上還沒測過的 https 外部網站與 `Origin: null` 的表單。
-- PR 3、4：隱藏視窗，假 daemon 加假開發站，走完點連結、HMR 的 WebSocket、兩台主機同 port、重開還原、五種錯誤。
+- PR 2a：§3.6 的每一列都有測試。
+- PR 2b：用真 Electron 重跑 `p5-probe` 的攻擊與正常情境，另外補上還沒測過的 https 外部網站與 `Origin: null` 的表單。
+- PR 3b、4：隱藏視窗，假 daemon 加假開發站，走完點連結、HMR 的 WebSocket、兩台主機同 port、重開還原、五種錯誤。
 - 人工驗收：真的在 mlab 起一個只綁 loopback 的 vite，從 Mac 的 App 點終端機裡的連結。
 
 ## 5. 不做
@@ -207,6 +220,7 @@ log 只記 port 與結果碼，每條通道最多一行；不記路徑、標頭�
 - 外部網站仍能把整個 pane 導向 H 的 loopback 網址（GET）。一般瀏覽器也是如此，擋掉會讓登入導回失效。
 - 外部登入頁用表單 POST 導回 `localhost` 的登入方式會被擋（OAuth 的 `form_post`）。常見的 GET 導回不受影響。
 - loopback 頁面裡沒有 `allow-same-origin` 的 sandbox iframe，不能再對 loopback 發要求；設了 `no-referrer` 的頁面，不能載入另一個主機名的 loopback 資源（例如 `localhost` 頁面載入 `127.0.0.1` 的圖片）。代理分不出這兩種與外部網站的差別。
+- 主機 pane 裡的 loopback 頁面可以對 H 的其他 loopback port 發要求，與在 H 上開瀏覽器相同。H 上信任 loopback、不驗證身分的服務，因此會被這些頁面碰到。
 - 終端機裡如果又 ssh 到第三台，那裡印出的 `localhost` 會被當成 H 的。
 - 同一個 port 在 `127.0.0.1` 與 `::1` 各有一個服務時，一律連到前者。
 - 通道與現有的 daemon 連線一樣是 http，加密由 Tailnet 提供。
@@ -215,5 +229,4 @@ log 只記 port 與結果碼，每條通道最多一行；不記路徑、標頭�
 
 ## 7. 需要決定的事
 
-1. **（使用者）新分頁輸入 `localhost:3000` 直接按 Enter，要連哪一台？** 建議「這台 Mac」：與現在相同，也與其他瀏覽器一致；要連別台時從下拉清單選。另一種是連上次選的那一台，少按一次，但同一個動作每次結果可能不同。
-2. **（lead）PR 2 可不可以改 `electron/presence/start.ts` 與 `electron/main.ts`？** 理由見 §4。
+**（使用者）新分頁輸入 `localhost:3000` 直接按 Enter，要連哪一台？** 先做成「這台 Mac」：與現在相同，也與其他瀏覽器一致；要連別台時從下拉清單選。另一種是連上次選的那一台，少按一次，但同一個動作每次結果可能不同。預設值只放在一個地方，之後改只動一行。
