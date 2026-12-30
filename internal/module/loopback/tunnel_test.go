@@ -128,6 +128,15 @@ func upstream(t *testing.T, addr string) (string, chan net.Conn) {
 	return port, ch
 }
 
+func needIPv6(t *testing.T) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "[::1]:0")
+	if err != nil {
+		t.Skip("no IPv6 loopback here: ", err)
+	}
+	_ = ln.Close()
+}
+
 func closedPort(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -207,6 +216,17 @@ func TestTunnel_UpgradeRequired(t *testing.T) {
 	}
 }
 
+// ServeMux sends HEAD to a GET route.
+func TestTunnel_HeadIsRefused(t *testing.T) {
+	mux := http.NewServeMux()
+	New().RegisterRoutes(mux)
+	req := httptest.NewRequest("HEAD", "/api/loopback/80", nil).WithContext(adminCtx())
+	req.Header = upgradeHeader()
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusUpgradeRequired, rec.Code)
+}
+
 func TestTunnel_InvalidPort(t *testing.T) {
 	for _, p := range []string{"0", "65536", "-1", "+80", "080", "0x50", "80a", "%2080", "99999999999999999999"} {
 		rec := direct(adminCtx(), upgradeHeader(), p)
@@ -251,6 +271,7 @@ func TestTunnel_DialsIPv6OnlyWhenIPv4Refuses(t *testing.T) {
 }
 
 func TestTunnel_IPv6OnlyServer(t *testing.T) {
+	needIPv6(t)
 	port, accepted := upstream(t, "[::1]:0")
 	c := open(t, served(t, New(), nil), port, "")
 	require.Equal(t, http.StatusSwitchingProtocols, c.status)
@@ -258,6 +279,7 @@ func TestTunnel_IPv6OnlyServer(t *testing.T) {
 }
 
 func TestTunnel_PrefersIPv4(t *testing.T) {
+	needIPv6(t)
 	port, four := upstream(t, "127.0.0.1:0")
 	_, six := upstream(t, "[::1]:"+port)
 	c := open(t, served(t, New(), nil), port, "")

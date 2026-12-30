@@ -30,7 +30,7 @@ func (m *Module) handle(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusForbidden, "admin_only", "")
 		return
 	}
-	if !isUpgrade(r.Header) {
+	if r.Method != http.MethodGet || !isUpgrade(r.Header) { // a GET route also takes HEAD
 		httpx.WriteError(w, http.StatusUpgradeRequired, "upgrade_required", "")
 		return
 	}
