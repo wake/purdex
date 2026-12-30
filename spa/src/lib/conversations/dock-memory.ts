@@ -26,7 +26,10 @@ export const emptyDraft = (questions: readonly AskQuestion[]): DockDraft => ({ p
 
 export function readDockDraft(key: string, questions: readonly AskQuestion[]): DockDraft {
   const d = drafts.get(key)
-  if (!d || d.sig !== dockSignature(questions)) return emptyDraft(questions)
+  if (!d || d.sig !== dockSignature(questions)) {
+    drafts.delete(key) // a draft of replaced questions is void, even if the first ones come back
+    return emptyDraft(questions)
+  }
   return Number.isInteger(d.page) && d.page >= 0 && d.page < questions.length ? d : { ...d, page: 0 }
 }
 

@@ -515,6 +515,19 @@ describe('one question at a time', () => {
   })
 })
 
+describe('a question replaced and asked again', () => {
+  it('A, then B untouched, then A: the card is blank', () => {
+    const other = approval('a1', {}, { questions: [{ question: '新？', options: [{ label: 'o' }] }] })
+    const view = render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
+    fireEvent.click(option(0))
+    next()
+    view.rerender(<QuestionDock ctx={ctxOf([other])} />)
+    view.rerender(<QuestionDock ctx={ctxOf([approval('a1')])} />)
+    expect(screen.getByTestId('dock-page')).toHaveTextContent('1/2')
+    expect(screen.getAllByTestId('dock-option').every((el) => el.getAttribute('data-chosen') === 'false')).toBe(true)
+  })
+})
+
 describe('a tall card scrolls its content only (jsdom measures nothing: the structure)', () => {
   const inScroll = (id: string) => screen.getByTestId('dock-scroll').contains(screen.getAllByTestId(id)[0])
   const outside = (...ids: string[]) => { for (const id of ids) expect(inScroll(id)).toBe(false) }

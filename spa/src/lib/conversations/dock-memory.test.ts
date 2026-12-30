@@ -30,4 +30,10 @@ describe('the page of a draft', () => {
     written()
     expect(readDockDraft(key, other)).toEqual(emptyDraft(other))
   })
+
+  it('a draft read against other questions is gone: the first ones coming back start blank', () => {
+    written()
+    readDockDraft(key, [q('三？')])
+    expect(readDockDraft(key, asked)).toEqual(emptyDraft(asked))
+  })
 })
