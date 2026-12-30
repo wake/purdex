@@ -32,7 +32,7 @@
 // and it may be carried out by ANOTHER window — the one holding the lease. So it
 // is persisted and synced like the master itself, and the leader clears it
 // (`clearPendingDirection`) once everything has settled. It is never cleared by
-// a timeout: see `lib/profile/executor.ts`, THE FIRST RECONCILIATION.
+// a timeout: see `lib/profile/first-reconciliation.ts`, THE FIRST RECONCILIATION.
 //
 // WHY `attachGeneration`. Every attach is a NEW first reconciliation, an attach
 // to the master already set included (the user asked again, perhaps in the

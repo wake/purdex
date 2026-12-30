@@ -49,7 +49,7 @@
 // (`brokenPullPremise`, D3): the SOT's tabs and settings name hosts by daemon id, resolved through its claim.
 // WHAT IS LEFT. For a push `attachMaster` takes no rev, and there is none to give it: under `push` the executor answers
 // every conflict of the first reconciliation with keep-local — each PUT is a CAS on the rev ITS OWN index read
-// gave, rebased and sent again on a 409 (executor.ts, THE FIRST RECONCILIATION). So a push is an unconditional
+// gave, rebased and sent again on a 409 (first-reconciliation.ts, THE FIRST RECONCILIATION). So a push is an unconditional
 // overwrite for as long as that reconciliation lasts, and nothing this file knows can be handed down to narrow
 // it. The window that remains is from the LAST re-list — the one right before the attach (`recheckBeforeAttach`) — to the end of the first reconciliation: a device that writes
 // into the profile in those seconds is overwritten, as the user was told a push does.

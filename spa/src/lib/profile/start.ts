@@ -66,7 +66,7 @@
 // reconciliation may span a reload and may be run by another window's leader);
 // the executor reads it live (`initialDirection`) and says when everything has
 // settled (`onInitialSettled`), at which point it is cleared here and conflicts
-// are the user's again. Never cleared by a timeout — see executor.ts.
+// are the user's again. Never cleared by a timeout — see first-reconciliation.ts.
 //
 // THE #1366 PULL GUARD IS GONE (host ownership H3a-1 / H3b). A pull takes no host list, so nothing of the SOT's
 // `hosts` is handed to `attachMaster`, stored with the direction, given to an executor, or stopped on.
@@ -75,7 +75,7 @@
 // clears the bases and `setMaster` bumps `attachGeneration` and writes a new `attachId`; this file watches
 // both and rebuilds the whole master mode when either moves, in every
 // window (the id because two stale windows can reach one generation: useProfileStore, WHY `attachId`). One executor therefore sees at most one first reconciliation, which is
-// what lets it refuse a direction that turns up later as stale (executor.ts).
+// what lets it refuse a direction that turns up later as stale (first-reconciliation.ts).
 //
 // `attachMaster` / `detachMaster` are THE way in and out — P3's wizard calls
 // them; the dev hook is a thin layer over them. They run one at a time.
