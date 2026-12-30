@@ -1,5 +1,5 @@
 // What the pages of the browser panes download: who it belongs to, how many at once, and what is shown of it.
-import { app, type BrowserWindow, type DownloadItem, type Event, type WebContents } from 'electron'
+import { app, shell, type BrowserWindow, type DownloadItem, type Event, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
 import { statfs, unlink } from 'node:fs/promises'
@@ -23,28 +23,53 @@ interface DownloadRow {
   id: number
   name: string
   /** `unmarked`: saved, but without the quarantine mark. */
-  state: 'done' | 'unmarked' | 'failed'
+  state: 'active' | 'done' | 'unmarked' | 'failed'
+}
+
+interface Row extends DownloadRow {
+  /** Only while it can still be cancelled. */
+  item?: DownloadItem
+  /** Where it was saved; never leaves main. */
+  path?: string
+  /** The order rows ended in. */
+  ended?: number
 }
 
 interface Pane {
   allowStart: () => boolean
   active: number
   /** Replaced, not emptied, by forget: a download keeps the list it started with. */
-  rows: DownloadRow[]
+  rows: Row[]
   forgotten: boolean
 }
 
 interface Owner {
   paneId: string
   popup?: BrowserWindow
+  /** The entry of a tab's view that never had a page. */
+  blank?: { from: string; downloadOnly?: string }
 }
 
 export function downloadPane(
-  entries: Iterable<{ paneId: string; view: { webContents: WebContents }; pageWindows: PageWindows }>,
+  entries: Iterable<{
+    paneId: string
+    view: { webContents: WebContents }
+    pageWindows: PageWindows
+    window: BrowserWindow
+    tabWindow: BrowserWindow
+    from: string
+    downloadOnly?: string
+    loaded: object | null
+  }>,
   wc: WebContents,
 ): Owner | undefined {
-  for (const { paneId, view, pageWindows } of entries) {
-    if (view.webContents === wc) return { paneId }
+  for (const entry of entries) {
+    const { paneId, view, pageWindows } = entry
+    if (view.webContents === wc) {
+      // A mini window (its tabs go elsewhere) has no pane content to put back.
+      const blank = entry.window === entry.tabWindow && entry.loaded === null && !wc.getURL()
+      return { paneId, blank: blank ? entry : undefined }
+    }
     const popup = pageWindows.popupOf(wc)
     if (popup) return { paneId, popup }
   }
@@ -64,6 +89,7 @@ export class BrowserDownloads {
   private panes = new Map<string, Pane>()
   private tmpDir?: string
   private lastId = 0
+  private lastEnded = 0
 
   constructor(private deps: {
     paneOf(wc: WebContents): Owner | undefined
@@ -73,7 +99,23 @@ export class BrowserDownloads {
   }) {}
 
   rows(paneId: string): DownloadRow[] {
-    return this.panes.get(paneId)?.rows ?? []
+    return (this.panes.get(paneId)?.rows ?? []).map(({ id, name, state }) => ({ id, name, state }))
+  }
+
+  show(paneId: string, id: number): void {
+    const path = this.panes.get(paneId)?.rows.find((row) => row.id === id)?.path
+    if (path) shell.showItemInFolder(path)
+  }
+
+  /** Takes the row away; a download still running is cancelled with it. */
+  dismiss(paneId: string, id: number): void {
+    const rows = this.panes.get(paneId)?.rows
+    const at = rows?.findIndex((row) => row.id === id) ?? -1
+    if (!rows || at < 0) return
+    const [{ item }] = rows.splice(at, 1)
+    this.deps.changed(paneId)
+    // Last: it sends `done` at once, which must find the row gone.
+    item?.cancel()
   }
 
   forget(paneId: string): void {
@@ -87,7 +129,7 @@ export class BrowserDownloads {
   onWillDownload(event: Event, item: DownloadItem, wc: WebContents | null | undefined): void {
     const owner = wc && !wc.isDestroyed() ? this.deps.paneOf(wc) : undefined
     if (!owner) return event.preventDefault()
-    const { paneId, popup } = owner
+    const { paneId, popup, blank } = owner
     if (popup) closeIfEmpty(popup, item)
 
     let pane = this.panes.get(paneId)
@@ -95,18 +137,21 @@ export class BrowserDownloads {
     pane.forgotten = false
     const { rows } = pane
     const raw = item.getFilename()
+    const name = safeFileName(raw)
     const url = item.getURL()
     const logged = URL.canParse(url) ? url : 'about:blank'
-    const fail = (err: unknown) => {
-      logUrlError('[browser-download] failed:', logged, err)
-      this.addRow(paneId, rows, safeFileName(raw), 'failed')
-    }
-
     if (pane.active >= MAX_ACTIVE || !pane.allowStart()) {
       event.preventDefault()
-      return this.addRow(paneId, rows, safeFileName(raw), 'failed')
+      return this.endRow(paneId, rows, this.addRow(rows, name), 'failed')
     }
     pane.active++
+    const row = this.addRow(rows, name)
+    row.item = item
+    this.deps.changed(paneId)
+    const fail = (err: unknown) => {
+      logUrlError('[browser-download] failed:', logged, err)
+      this.endRow(paneId, rows, row, 'failed')
+    }
     const release = () => {
       pane.active--
       this.dropIfDone(paneId, pane)
@@ -147,9 +192,12 @@ export class BrowserDownloads {
       })
       // 0 when the size is unknown.
       const total = item.getTotalBytes()
+      const asked = item.getURLChain()[0]
       // Last, and `once`: the slot comes back here or in the catch below, never both.
       item.once('done', async (_event, state) => {
         ended = true
+        // Nothing left to cancel: a row dismissed from here on leaves the saving alone.
+        row.item = undefined
         let saved: Awaited<ReturnType<typeof saveToDownloads>>
         try {
           if (state !== 'completed') throw Object.assign(new Error(), { code: noSpace ? 'ENOSPC' : state })
@@ -165,9 +213,14 @@ export class BrowserDownloads {
           app.dock?.downloadFinished(path)
         } catch { /* the file is saved either way */ }
         release()
-        this.addRow(paneId, rows, basename(path), markError ? 'unmarked' : 'done')
+        this.endRow(paneId, rows, row, markError ? 'unmarked' : 'done', path)
       })
       if (total > 0) void checkSpace(total)
+      // The pane content is this download itself, so it would download again each time the view is rebuilt.
+      if (blank && URL.canParse(blank.from) && new URL(blank.from).href === asked) {
+        blank.downloadOnly = blank.from
+        this.deps.changed(paneId)
+      }
     } catch (err) {
       event.preventDefault()
       release()
@@ -175,11 +228,19 @@ export class BrowserDownloads {
     }
   }
 
-  private addRow(paneId: string, rows: DownloadRow[], name: string, state: DownloadRow['state']): void {
-    // Forgotten since the download started: nobody is shown this.
-    if (this.panes.get(paneId)?.rows !== rows) return
-    rows.push({ id: ++this.lastId, name, state })
-    if (rows.length > MAX_ROWS) rows.shift()
+  private addRow(rows: Row[], name: string): Row {
+    const row: Row = { id: ++this.lastId, name, state: 'active' }
+    rows.push(row)
+    return row
+  }
+
+  private endRow(paneId: string, rows: Row[], row: Row, state: DownloadRow['state'], path?: string): void {
+    row.item = undefined
+    // Dismissed, or forgotten since the download started: nobody is shown this.
+    if (this.panes.get(paneId)?.rows !== rows || !rows.includes(row)) return
+    Object.assign(row, { state, path, name: path ? basename(path) : row.name, ended: ++this.lastEnded })
+    const over = rows.filter((r) => r.state !== 'active')
+    if (over.length > MAX_ROWS) rows.splice(rows.indexOf(over.reduce((a, b) => (a.ended! < b.ended! ? a : b))), 1)
     this.deps.changed(paneId)
   }
 

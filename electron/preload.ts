@@ -78,6 +78,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('browser-view:find-requested', handler)
   },
 
+  // Browser View — downloads. `id`: a row of the state's `downloads`.
+  browserViewDownloadShow: (paneId: string, id: number) =>
+    ipcRenderer.invoke('browser-view:download-show', paneId, id),
+  browserViewDownloadDismiss: (paneId: string, id: number) =>
+    ipcRenderer.invoke('browser-view:download-dismiss', paneId, id),
+
   // Browser View — request state (SPA catches up after late mount)
   requestBrowserViewState: (paneId: string) =>
     ipcRenderer.invoke('browser-view:request-state', paneId),

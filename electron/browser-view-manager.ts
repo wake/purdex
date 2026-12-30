@@ -35,6 +35,8 @@ interface ViewEntry {
   from: string
   /** The last main-frame page that committed; null until one has. A 204, a stop or a failure leaves it. */
   loaded: { url: string; from: string } | null
+  /** `from`, once that turned out to be a download and not a page: the SPA then puts New Tab in the pane. */
+  downloadOnly?: string
 }
 
 interface Snapshot {
@@ -64,7 +66,7 @@ export class BrowserViewManager {
   private snapshots = new Map<string, Snapshot>()
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
   private checkInterval: ReturnType<typeof setInterval> | null = null
-  readonly downloads = new BrowserDownloads({ paneOf: (wc) => downloadPane(this.views.values(), wc), changed: () => {} })
+  readonly downloads = new BrowserDownloads({ paneOf: (wc) => downloadPane(this.views.values(), wc), changed: (paneId) => this.pushStateNow(paneId) })
 
   constructor() {
     // Periodic memory check
@@ -187,6 +189,7 @@ export class BrowserViewManager {
         }
       }
       entry.url = url
+      entry.downloadOnly = undefined
       load(entry.view.webContents, url)
     }
   }
@@ -269,9 +272,9 @@ export class BrowserViewManager {
   /** Force-push current state to the SPA (used when SPA loads after view was created). */
   pushStateNow(paneId: string): void {
     const entry = this.views.get(paneId)
-    if (!entry || entry.view.webContents.isDestroyed()) return
+    if (!entry) return
     try {
-      if (entry.window.isDestroyed()) return
+      if (entry.view.webContents.isDestroyed() || entry.window.isDestroyed()) return
       const wc = entry.view.webContents
       entry.window.webContents.send('browser-view:state-update', paneId, {
         url: wc.getURL(),
@@ -282,6 +285,8 @@ export class BrowserViewManager {
         error: entry.error,
         loaded: entry.loaded,
         find: entry.find.result,
+        downloads: this.downloads.rows(paneId),
+        downloadOnly: entry.downloadOnly,
       })
     } catch { /* window or webContents may be closed */ }
   }

@@ -137,8 +137,11 @@ interface Window {
     browserViewFind?: (paneId: string, text: string, forward: boolean) => Promise<void>
     browserViewFindClose?: (paneId: string) => Promise<void>
     onBrowserViewFindRequested?: (callback: (paneId: string) => void) => () => void
+    // Older Apps have no download rows.
+    browserViewDownloadShow?: (paneId: string, id: number) => Promise<void>
+    browserViewDownloadDismiss?: (paneId: string, id: number) => Promise<void>
     requestBrowserViewState: (paneId: string) => Promise<void>
-    onBrowserViewStateUpdate: (callback: (paneId: string, state: { url: string; title: string; canGoBack: boolean; canGoForward: boolean; isLoading: boolean; error?: { code: number; url: string } | null; loaded?: { url: string; from: string } | null; find?: { active: number; matches: number } | null }) => void) => () => void
+    onBrowserViewStateUpdate: (callback: (paneId: string, state: { url: string; title: string; canGoBack: boolean; canGoForward: boolean; isLoading: boolean; error?: { code: number; url: string } | null; loaded?: { url: string; from: string } | null; find?: { active: number; matches: number } | null; downloads?: { id: number; name: string; state: 'active' | 'done' | 'unmarked' | 'failed' }[]; downloadOnly?: string }) => void) => () => void
     onBrowserViewOpenInTab: (callback: (url: string) => void) => () => void
 
     // Memory Monitor

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { inspect } from 'node:util'
 
-const h = vi.hoisted(() => ({ temp: '', downloads: '', dock: vi.fn() }))
+const h = vi.hoisted(() => ({ temp: '', downloads: '', dock: vi.fn(), show: vi.fn() }))
 
 vi.mock('electron', () => ({
   app: {
@@ -13,6 +13,7 @@ vi.mock('electron', () => ({
   },
   BrowserWindow: class {},
   session: {},
+  shell: { showItemInFolder: h.show },
 }))
 
 import { BrowserDownloads, downloadPane } from './browser-downloads'
@@ -65,6 +66,7 @@ beforeEach(() => {
   h.temp = root
   h.downloads = mkdtempSync(join(root, 'Downloads-'))
   h.dock.mockReset()
+  h.show.mockReset()
   log = vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 afterEach(() => {
@@ -97,7 +99,8 @@ function setup(freeSpace = vi.fn(async (_dir: string) => 2 ** 50)) {
     return { event, item, refused: event.preventDefault.mock.calls.length > 0 }
   }
   const rows = (paneId = 'p1') => downloads.rows(paneId).map((r) => `${r.state} ${r.name}`)
-  const settled = (n: number) => vi.waitFor(() => expect(downloads.rows('p1')).toHaveLength(n))
+  /** Waits for `n` rows that have ended. */
+  const settled = (n: number) => vi.waitFor(() => expect(downloads.rows('p1').filter((r) => r.state !== 'active')).toHaveLength(n))
   /** Starts until one is refused: how many downloads the pane may still run at once. */
   const free = (wc: unknown = view) => {
     let n = 0
@@ -115,11 +118,11 @@ describe('saving', () => {
     expect(t.start(fakeItem()).item.path).not.toBe(item.path)
     item.complete()
     await t.settled(1)
-    expect(t.rows()).toEqual([expect.stringMatching(/^(done|unmarked) report\.pdf$/)])
+    expect(t.rows()).toEqual([expect.stringMatching(/^(done|unmarked) report\.pdf$/), 'active report.pdf'])
     expect(readdirSync(h.downloads)).toEqual(['report.pdf'])
     expect(existsSync(item.path)).toBe(false)
     expect(h.dock.mock.calls).toEqual([[join(h.downloads, 'report.pdf')]])
-    expect(t.changed.mock.calls).toEqual([['p1']])
+    expect(t.changed.mock.calls).toEqual([['p1'], ['p1'], ['p1']]) // two starts, one end
   })
 
   it('names the row after the file it ended up as', async () => {
@@ -331,7 +334,7 @@ describe('limits', () => {
     const fourth = t.start()
     expect(fourth.refused).toBe(true)
     expect(fourth.item.setSavePath).not.toHaveBeenCalled()
-    expect(t.rows()).toEqual(['failed report.pdf'])
+    expect(t.rows()).toEqual([...Array(3).fill('active report.pdf'), 'failed report.pdf'])
     expect(t.start(fakeItem(), t.other).refused).toBe(false)
   })
 
@@ -401,7 +404,7 @@ describe('rows', () => {
     for (const name of ['a', 'b', 'c', 'd']) await fail(t, name)
     expect(t.rows()).toEqual(['failed b', 'failed c', 'failed d'])
     expect(new Set(t.downloads.rows('p1').map((r) => r.id)).size).toBe(3)
-    expect(t.changed).toHaveBeenCalledTimes(4)
+    expect(t.changed).toHaveBeenCalledTimes(8) // started and ended, each
   })
 
   it('forget drops them; a download still running adds none, to it or to a pane rebuilt under the same id', async () => {
@@ -415,8 +418,8 @@ describe('rows', () => {
     expect(t.start().refused).toBe(true) // the old one still holds a slot
     running.complete()
     await vi.waitFor(() => expect(h.dock).toHaveBeenCalled())
-    expect(t.rows()).toEqual(['failed report.pdf'])
-    expect(t.changed).toHaveBeenCalledTimes(1) // the refused one
+    expect(t.rows()).toEqual(['active report.pdf', 'active report.pdf', 'failed report.pdf'])
+    expect(t.changed).toHaveBeenCalledTimes(3) // the two new ones and the refused one
     expect(t.free()).toBe(1)
     next.forEach((item) => item.emit('done', 'cancelled'))
   })
@@ -425,6 +428,7 @@ describe('rows', () => {
     const t = setup()
     const { item } = t.start()
     t.downloads.forget('p1')
+    t.changed.mockClear()
     item.complete()
     await vi.waitFor(() => expect(h.dock).toHaveBeenCalled())
     expect(t.rows()).toEqual([])
@@ -434,6 +438,172 @@ describe('rows', () => {
 
   it('forget of a pane with no downloads does nothing', () => {
     expect(() => setup().downloads.forget('nope')).not.toThrow()
+  })
+})
+
+describe('a download in progress', () => {
+  const ids = (t: ReturnType<typeof setup>) => t.downloads.rows('p1').map((r) => r.id)
+
+  it('has a row from the start, which becomes the result under the same id', async () => {
+    const t = setup()
+    const { item } = t.start(fakeItem('_.._.zshrc'))
+    expect(t.rows()).toEqual(['active zshrc'])
+    expect(t.changed.mock.calls).toEqual([['p1']])
+    const [id] = ids(t)
+    item.complete()
+    await t.settled(1)
+    expect(ids(t)).toEqual([id])
+  })
+
+  it('gives out only id, name and state', async () => {
+    const t = setup()
+    const { item } = t.start()
+    expect(Object.keys(t.downloads.rows('p1')[0])).toEqual(['id', 'name', 'state'])
+    item.complete()
+    await t.settled(1)
+    expect(Object.keys(t.downloads.rows('p1')[0])).toEqual(['id', 'name', 'state'])
+    expect(JSON.stringify(t.downloads.rows('p1'))).not.toContain(h.downloads)
+  })
+
+  it('is never pushed out: 3 running stay, and the newest 3 that ended', () => {
+    const t = setup()
+    for (let i = 0; i < 3; i++) t.start(fakeItem(`run${i}`))
+    for (let i = 0; i < 4; i++) t.start(fakeItem(`no${i}`))
+    expect(t.rows()).toEqual(['active run0', 'active run1', 'active run2', 'failed no1', 'failed no2', 'failed no3'])
+  })
+
+  it('pushes out the one that ended first, not the one that started first', async () => {
+    const t = setup()
+    const slow = t.start(fakeItem('slow')).item
+    for (const name of ['a', 'b', 'c']) {
+      t.start(fakeItem(name)).item.emit('done', 'cancelled')
+      await vi.waitFor(() => expect(t.rows()).toContain(`failed ${name}`))
+    }
+    slow.emit('done', 'cancelled')
+    await vi.waitFor(() => expect(t.rows()).toEqual(['failed slow', 'failed b', 'failed c']))
+  })
+
+  it('dismiss cancels it: no row, no file, and the slot comes back once', async () => {
+    const t = setup()
+    const { item } = t.start()
+    t.start()
+    t.start()
+    writeFileSync(item.path, 'part')
+    t.changed.mockClear()
+    t.downloads.dismiss('p1', ids(t)[0])
+    expect(item.cancel).toHaveBeenCalledTimes(1)
+    expect(t.changed.mock.calls).toEqual([['p1']])
+    await vi.waitFor(() => expect(log).toHaveBeenCalled())
+    expect(existsSync(item.path)).toBe(false)
+    expect(t.rows()).toEqual(['active report.pdf', 'active report.pdf'])
+    expect(t.free()).toBe(1)
+  })
+
+  it('dismiss while it is being saved keeps the file and does not cancel', async () => {
+    const t = setup()
+    const { item } = t.start()
+    item.complete()
+    expect(t.rows()).toEqual(['active report.pdf'])
+    t.downloads.dismiss('p1', ids(t)[0])
+    await vi.waitFor(() => expect(h.dock).toHaveBeenCalled())
+    expect(item.cancel).not.toHaveBeenCalled()
+    expect(readdirSync(h.downloads)).toEqual(['report.pdf'])
+    expect(t.rows()).toEqual([])
+    expect(t.free()).toBe(3)
+  })
+
+  it('show reveals only a saved file of that pane', async () => {
+    const t = setup()
+    t.start().item.complete()
+    await t.settled(1)
+    t.start(fakeItem('no')).item.emit('done', 'cancelled')
+    await t.settled(2)
+    t.start(fakeItem('running'))
+    const [saved, failed, running] = ids(t)
+    t.downloads.show('p2', saved)
+    t.downloads.show('p1', failed)
+    t.downloads.show('p1', running)
+    t.downloads.show('p1', 999)
+    expect(h.show).not.toHaveBeenCalled()
+    t.downloads.show('p1', saved)
+    expect(h.show.mock.calls).toEqual([[join(h.downloads, 'report.pdf')]])
+  })
+
+  it('dismiss takes any ended row, and only by its own pane', async () => {
+    const t = setup()
+    t.start().item.complete()
+    await t.settled(1)
+    t.start().item.emit('done', 'cancelled')
+    await t.settled(2)
+    const running = t.start().item
+    const all = ids(t)
+    t.changed.mockClear()
+    for (const id of all) t.downloads.dismiss('p2', id)
+    t.downloads.dismiss('nope', all[0])
+    t.downloads.dismiss('p1', 999)
+    expect(ids(t)).toEqual(all)
+    expect(running.cancel).not.toHaveBeenCalled()
+    expect(t.changed).not.toHaveBeenCalled()
+    t.downloads.dismiss('p1', all[0])
+    t.downloads.dismiss('p1', all[1])
+    expect(t.rows()).toEqual(['active report.pdf'])
+  })
+})
+
+describe('a pane whose url is the download itself', () => {
+  function pane(over: object = {}, pageUrl = '') {
+    const window = {}
+    const view = { isDestroyed: () => false, getURL: () => pageUrl }
+    const popupWc = fakeWc()
+    const popup = fakePopup()
+    const entry: { from: string; downloadOnly?: string } = Object.assign({
+      paneId: 'p1', view: { webContents: view }, pageWindows: { popupOf: (wc: unknown) => (wc === popupWc ? popup : undefined) },
+      window, tabWindow: window, from: URL_, loaded: null,
+    }, over)
+    /** What the pane said at each push. */
+    const pushed: (string | undefined)[] = []
+    const downloads = new BrowserDownloads({ paneOf: (wc) => downloadPane([entry as never], wc), changed: () => { pushed.push(entry.downloadOnly) } })
+    const start = (item = fakeItem(), wc: unknown = view) => downloads.onWillDownload({ preventDefault: vi.fn() } as never, item as never, wc as never)
+    return { entry, pushed, popupWc, start }
+  }
+
+  it('is marked with its url, and that is pushed', () => {
+    const from = 'https://A.example:443/secret/report.pdf?token=hunter2'
+    const t = pane({ from })
+    t.start()
+    expect(t.entry.downloadOnly).toBe(from)
+    expect(t.pushed.at(-1)).toBe(from)
+  })
+
+  it.each([
+    ['the pane has loaded a page', { loaded: { url: URL_, from: URL_ } }, ''],
+    ['the view has a page', {}, 'https://a.example/'],
+    ['it is a mini window', { tabWindow: {} }, ''],
+    ['another url was asked for', { from: 'https://a.example/other' }, ''],
+  ])('is not when %s', (_name, over, pageUrl) => {
+    const t = pane(over, pageUrl)
+    t.start()
+    expect(t.entry.downloadOnly).toBeUndefined()
+  })
+
+  it('is not for a download reached through a redirect', () => {
+    const t = pane()
+    t.start(Object.assign(fakeItem(), { getURLChain: () => ['https://a.example/go', URL_] }))
+    expect(t.entry.downloadOnly).toBeUndefined()
+  })
+
+  it('is not for a popup download', () => {
+    const t = pane()
+    t.start(fakeItem(), t.popupWc)
+    expect(t.entry.downloadOnly).toBeUndefined()
+  })
+
+  it('is not for a refused one', () => {
+    const t = pane()
+    for (let i = 0; i < 3; i++) t.start()
+    t.entry.downloadOnly = undefined
+    t.start()
+    expect(t.entry.downloadOnly).toBeUndefined()
   })
 })
 

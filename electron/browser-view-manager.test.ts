@@ -349,6 +349,42 @@ describe('BrowserViewManager', () => {
       expect(vi.mocked(console.error).mock.calls).toHaveLength(logged)
     })
 
+    it('pushes the rows to the window, also for a view rebuilt after a discard', async () => {
+      const { m, w, wc } = await opened()
+      const send = (w as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }).webContents.send
+      const sent = () => send.mock.calls.filter(([channel]) => channel === 'browser-view:state-update').at(-1)?.[2].downloads
+      download(wc)
+      expect(sent()).toEqual([{ id: 1, name: 'a.pdf', state: 'failed' }])
+      m.background('p1')
+      vi.advanceTimersByTime(5 * 60 * 1000)
+      m.open(w, PAGE, 'p1')
+      send.mockClear()
+      views()[1].webContents.emit('did-start-loading')
+      expect(sent()).toEqual([{ id: 1, name: 'a.pdf', state: 'failed' }])
+    })
+
+    it('says a pane is only a download each time it is asked, until the pane goes elsewhere', async () => {
+      const { m, w } = await opened()
+      const send = (w as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }).webContents.send
+      const said = () => { m.pushStateNow('p1'); return send.mock.calls.at(-1)?.[2].downloadOnly }
+      expect(said()).toBeUndefined()
+      m.getEntry('p1')!.downloadOnly = PAGE
+      expect([said(), said()]).toEqual([PAGE, PAGE])
+      m.navigate('p1', 'https://example.org/')
+      expect(said()).toBeUndefined()
+    })
+
+    it('a download that ends after the page is gone pushes nothing and does not throw', async () => {
+      const { m, w, rows } = await opened()
+      const send = (w as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }).webContents.send
+      expect(rows()).toBe(0)
+      send.mockClear()
+      // What Electron leaves of a view whose webContents is destroyed.
+      Object.defineProperty(m.getEntry('p1')!.view, 'webContents', { value: undefined, configurable: true })
+      expect(() => m.pushStateNow('p1')).not.toThrow()
+      expect(send).not.toHaveBeenCalled()
+    })
+
     it('destroy of a live view forgets the rows', async () => {
       const { m, w, wc, rows } = await opened()
       download(wc)

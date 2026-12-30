@@ -3,14 +3,14 @@ import { GlobeX } from '@phosphor-icons/react'
 import { BrowserToolbar } from './BrowserToolbar'
 import { BrowserLoadError } from './BrowserLoadError'
 import { BrowserFindBar } from './BrowserFindBar'
+import { BrowserDownloadRows } from './BrowserDownloadRows'
 import { findKey, requestFind } from '../lib/conversations/find-memory'
 import { isFindShortcut } from '../lib/find-shortcut'
 import { useBrowserViewState } from '../hooks/useBrowserViewState'
 import { useBrowserViewResize } from '../hooks/useBrowserViewResize'
 import { useI18nStore } from '../stores/useI18nStore'
-import { useTabStore } from '../stores/useTabStore'
+import { backToNewTab } from '../lib/open-browser-tab'
 import { useBrowserLastUrlStore, lastUrlFor } from '../stores/useBrowserLastUrlStore'
-import { findPane } from '../lib/pane-tree'
 import '../lib/browser-cleanup' // a view exists only once a BrowserPane has mounted
 
 interface BrowserPaneProps {
@@ -94,13 +94,6 @@ export function BrowserPane({ paneId, url, isFocusTarget = false }: BrowserPaneP
     }),
     [paneId, t],
   )
-  // Leaves the degraded state the way a New Tab pick enters a pane: the pane's content is replaced, so the
-  // tab and any split around it stay as they are.
-  const handleBackToNewTab = useCallback(() => {
-    const { tabs, setPaneContent } = useTabStore.getState()
-    const tabId = Object.keys(tabs).find((id) => findPane(tabs[id].layout, paneId) !== undefined)
-    if (tabId) setPaneContent(tabId, paneId, { kind: 'new-tab' })
-  }, [paneId])
 
   if (!canOpen) {
     return (
@@ -112,7 +105,7 @@ export function BrowserPane({ paneId, url, isFocusTarget = false }: BrowserPaneP
         <p className="text-sm text-zinc-400 mb-3">{t('browser.unsupported')}</p>
         <button
           type="button"
-          onClick={handleBackToNewTab}
+          onClick={() => backToNewTab(paneId)}
           className="text-sm text-accent-base hover:underline cursor-pointer"
         >
           {t('browser.unsupported_back')}
@@ -137,6 +130,7 @@ export function BrowserPane({ paneId, url, isFocusTarget = false }: BrowserPaneP
         onMenu={window.electronAPI?.browserViewMenu ? handleMenu : undefined}
       />
       {canFind && <BrowserFindBar paneId={paneId} result={state.find} isFocusTarget={isFocusTarget} />}
+      <BrowserDownloadRows paneId={paneId} rows={state.downloads ?? []} />
       {/* Content area: WebContentsView overlays this div */}
       <div ref={contentRef} className="flex-1">
         {/* Main hides the view after a failed load, so this shows through */}

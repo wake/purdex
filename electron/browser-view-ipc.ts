@@ -106,6 +106,17 @@ export function registerBrowserViewIpc(
   })
   handleFind('browser-view:find-close', closeFind)
 
+  // Download rows: only the window showing the pane. The path of a saved file is looked up here, never sent in.
+  const handleDownload = (channel: string, run: (paneId: string, id: number) => void) => {
+    appIpc.handle(channel, (event, paneId, id) => {
+      const win = BrowserWindow.fromWebContents(event.sender)
+      const entry = isPaneId(paneId) ? manager.getEntry(paneId) : undefined
+      if (win && entry && entry.window === win && Number.isInteger(id)) run(entry.paneId, id as number)
+    })
+  }
+  handleDownload('browser-view:download-show', (paneId, id) => manager.downloads.show(paneId, id))
+  handleDownload('browser-view:download-dismiss', (paneId, id) => manager.downloads.dismiss(paneId, id))
+
   // Open a URL in the OS default browser. Scheme-guarded (http/https only) so a
   // stray token can never hand file:// or a custom scheme to the OS handler.
   // Always resolves (failures are caught + logged), so the renderer's invoke
