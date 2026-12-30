@@ -17,6 +17,8 @@ type RunEnd struct {
 	Code string
 	// EndedAt is Unix milliseconds on the daemon's clock.
 	EndedAt int64
+	// Seq is the SessionEnd's arrival number (FramesStore.NextIdentitySeq).
+	Seq int64
 }
 
 // LastRun is the one row kept per session code (overwritten by each root run that ends).
@@ -127,15 +129,16 @@ func (s *FramesStore) RootInfo(frameID string) (tmuxInstance string, isRoot, fou
 	return tmuxInstance, root != 0, true, nil
 }
 
-// ClaimEnd is ClaimDelete that also records the run. In ONE write transaction it claims the frame exactly as
-// ClaimDelete does (sessionID "" is the sweep's claim; a non-empty one needs the row's recorded session_id to equal it)
-// and, only when this call removed the row, upserts the session's last run from the DELETED row — so the record is the
-// frame's own, whatever the SessionEnd's arrival time says. Written only for a root frame with a known generation and
-// a non-empty code; a child, an unstamped frame or a nil `end` records nothing but is still claimed. The upsert never
-// lets an OLDER tmux generation replace a newer one's record (a SessionEnd of the old server arriving after a restart,
-// after the new server's run already ended): same generation, the later end wins; different, the later server start.
-// A failure to record rolls the delete back: the frame stays and the caller's retry ends it (the sweep, which carries
-// no run, may get there first when the process is already dead — then that run is simply not recorded).
+// ClaimEnd is ClaimDelete that also records the run. In ONE write transaction it claims the frame: sessionID "" is the
+// sweep's claim, as in ClaimDelete. A non-empty one needs the row's recorded session_id to equal it AND no SessionStart
+// that arrived after this end (end.Seq, 0 for a nil end): a resume reuses the session id, so the id alone would let a
+// late SessionEnd delete the new run. Only when this call removed the row does it upsert the session's last run, from
+// the DELETED row — so the record is the frame's own, whatever the SessionEnd's arrival time says. Written only for a
+// root frame with a known generation and a non-empty code; a child, an unstamped frame or a nil `end` records nothing.
+// The upsert never lets an OLDER tmux generation replace a newer one's record (a SessionEnd of the old server arriving
+// after a restart, after the new server's run already ended): same generation, the later end wins; different, the later
+// server start. A failure to record rolls the delete back: the frame stays and the caller's retry ends it (the sweep,
+// which carries no run, may get there first when the process is already dead — then that run is simply not recorded).
 func (s *FramesStore) ClaimEnd(frameID, sessionID string, end *RunEnd) (bool, error) {
 	defer s.touch() // the cached roots read (ListRootsBySessionIDCached) must not outlive this write
 	tx, err := s.db.Begin()
@@ -148,10 +151,14 @@ func (s *FramesStore) ClaimEnd(frameID, sessionID string, end *RunEnd) (bool, er
 		agentType, sid, cwd, instance, pane string
 		root                                int
 	)
+	var seq int64
+	if end != nil {
+		seq = end.Seq
+	}
 	err = tx.QueryRow(
-		`DELETE FROM agent_frames WHERE frame_id = ? AND (? = '' OR session_id = ?)
+		`DELETE FROM agent_frames WHERE frame_id = ? AND (? = '' OR (session_id = ? AND session_start_seq <= ?))
 		 RETURNING agent_type, session_id, cwd, tmux_instance, is_root, pane_id`,
-		frameID, sessionID, sessionID,
+		frameID, sessionID, sessionID, seq,
 	).Scan(&agentType, &sid, &cwd, &instance, &root, &pane)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil

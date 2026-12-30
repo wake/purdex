@@ -317,10 +317,9 @@ func TestMigrate_AddsRootColumnsAndLastRunTableToADeployedDB(t *testing.T) {
 // happens: a cleared link does not make a root.
 func TestIsRoot_ClearsWhenAnExistingFrameAcquiresAParent(t *testing.T) {
 	update := map[string]func(*FramesStore, Frame) error{
-		"UpdateHookPath":                  func(s *FramesStore, f Frame) error { return s.UpdateHookPath(f) },
-		"UpdateHookPathAndResetSubagents": func(s *FramesStore, f Frame) error { return s.UpdateHookPathAndResetSubagents(f) },
-		"UpsertIfUnchanged":               func(s *FramesStore, f Frame) error { _, _, err := s.UpsertIfUnchanged(f, f.LastSeenAt); return err },
-		"Upsert (conflict)":               func(s *FramesStore, f Frame) error { _, err := s.Upsert(f); return err },
+		"UpdateHookPath":    func(s *FramesStore, f Frame) error { return s.UpdateHookPath(f) },
+		"UpsertIfUnchanged": func(s *FramesStore, f Frame) error { _, _, err := s.UpsertIfUnchanged(f, f.LastSeenAt); return err },
+		"Upsert (conflict)": func(s *FramesStore, f Frame) error { _, err := s.Upsert(f); return err },
 	}
 	for name, apply := range update {
 		t.Run(name, func(t *testing.T) {

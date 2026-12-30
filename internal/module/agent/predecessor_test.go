@@ -123,7 +123,7 @@ func TestPredecessor_StaleLastRunIsSkipped(t *testing.T) {
 	postAs(t, m, "work", "PdxSessionStart", startRaw("A", "startup"))
 	f, _ := m.frames.GetByIdentity("%5", 100, "t100")
 	old := time.Now().UnixMilli() - 200_000 // > 120 s
-	if ok, err := m.frames.ClaimEnd(f.FrameID, "A", &store.RunEnd{Code: "work-code", EndedAt: old}); err != nil || !ok {
+	if ok, err := m.frames.ClaimEnd(f.FrameID, "A", &store.RunEnd{Code: "work-code", EndedAt: old, Seq: m.frames.NextIdentitySeq()}); err != nil || !ok {
 		t.Fatalf("end: %v %v", ok, err)
 	}
 	postAs(t, m, "work", "PdxSessionStart", startRaw("B", "clear"))
@@ -135,7 +135,7 @@ func TestPredecessor_FreshLastRunWithinWindowIsUsed(t *testing.T) {
 	postAs(t, m, "work", "PdxSessionStart", startRaw("A", "startup"))
 	f, _ := m.frames.GetByIdentity("%5", 100, "t100")
 	recent := time.Now().UnixMilli() - 100_000 // < 120 s
-	if ok, err := m.frames.ClaimEnd(f.FrameID, "A", &store.RunEnd{Code: "work-code", EndedAt: recent}); err != nil || !ok {
+	if ok, err := m.frames.ClaimEnd(f.FrameID, "A", &store.RunEnd{Code: "work-code", EndedAt: recent, Seq: m.frames.NextIdentitySeq()}); err != nil || !ok {
 		t.Fatalf("end: %v %v", ok, err)
 	}
 	postAs(t, m, "work", "PdxSessionStart", startRaw("B", "clear"))

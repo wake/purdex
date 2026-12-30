@@ -954,20 +954,6 @@ func TestFrames_UpdateHookPath_LeavesSessionIdentity(t *testing.T) {
 	assertStoredIdentity(t, s, frame.FrameID, "sess-1", "/tmp/work")
 }
 
-func TestFrames_UpdateHookPathAndResetSubagents_LeavesSessionIdentity(t *testing.T) {
-	s := openTestFramesStore(t)
-	frame := seedIdentityFrame(t, s, "sess-1", "/tmp/work")
-
-	frame.SessionID = "sess-STALE"
-	frame.Cwd = "/tmp/STALE"
-	frame.Status = agentpkg.StatusRunning
-	frame.LastSeenAt = 20
-	if err := s.UpdateHookPathAndResetSubagents(frame); err != nil {
-		t.Fatalf("UpdateHookPathAndResetSubagents: %v", err)
-	}
-	assertStoredIdentity(t, s, frame.FrameID, "sess-1", "/tmp/work")
-}
-
 func TestFrames_UpdateStatusAndLastSeen_LeavesSessionIdentity(t *testing.T) {
 	s := openTestFramesStore(t)
 	frame := seedIdentityFrame(t, s, "sess-1", "/tmp/work")
