@@ -153,6 +153,23 @@ func TestWBHold_SinceIsTheHooksArrivalNotTheSendTime(t *testing.T) {
 	e.waitSends(t, 1)
 }
 
+// A Stop that no hook sent (a sweep, a probe, a worker) has no ArrivedAt: the hold falls back to BroadcastTs in ms.
+// Mutation gate: no fallback → since is 0 → red.
+func TestWBHold_SinceOfAStopThatIsNotAHooksIsItsBroadcastTime(t *testing.T) {
+	e := newAgentEnv(t, time.Hour)
+	fl := e.withWorkbook(8 * time.Second)
+	e.device(tokA, "en", "mlab", tabsOf("c1"))
+	ev := nev("c1", "PdxStop", "idle", stopDetail("x"))
+	ev.Event.BroadcastTs = 1_791_582_010_213_999_999
+	e.feed.emit(ev)
+	waitFor(t, "the hold to start", func() bool { return fl.started.Load() == 1 })
+	if since := fl.calls[0].since; since != 1_791_582_010_213 {
+		t.Fatalf("since = %d", since)
+	}
+	fl.release <- lineAnswer{ok: false}
+	e.waitSends(t, 1)
+}
+
 // Everything else sends at once: no wait set, no workbook, another event, a present Mac (the gate decides first).
 func TestWBHold_ThereIsNothingToHold(t *testing.T) {
 	cases := map[string]func(e *agentEnv, fl *fakeLines){
