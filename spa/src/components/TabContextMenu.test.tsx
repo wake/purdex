@@ -156,19 +156,12 @@ describe('TabContextMenu', () => {
   })
 
   // --- Tear-off section ---
-  // The App is the only shell, so the item is always offered; the 'tearOff'
-  // handler (features/workspace/hooks.ts) is what checks for electronAPI.
-  it('offers "Move to New Window" with no electronAPI present', () => {
-    expect(window.electronAPI).toBeUndefined()
-    const props = renderMenu()
-    fireEvent.click(screen.getByText('Move to New Window'))
-    expect(props.onAction).toHaveBeenCalledWith('tearOff', undefined)
-  })
-
-  it('"Move to New Window" is disabled when tab is locked', () => {
-    renderMenu({ tab: makeSessionTab('terminal', { locked: true }) })
-    const tearOffBtn = screen.getByText('Move to New Window').closest('button')!
-    expect(tearOffBtn).toBeDisabled()
+  // Moving a tab to a new window loses it, so the item is not offered until that is fixed (#4407).
+  it('does not offer "Move to New Window", even in the App', () => {
+    ;(window as unknown as Record<string, unknown>).electronAPI = { tearOffTab: vi.fn() }
+    renderMenu()
+    expect(screen.getByText('Close tab')).toBeInTheDocument()
+    expect(screen.queryByText('Move to New Window')).not.toBeInTheDocument()
   })
 
   // --- mergeToTab section locale (#1337) ---
