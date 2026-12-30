@@ -450,3 +450,38 @@ func TestEntry_StatusAndBackendAreHeaderFields(t *testing.T) {
 		t.Fatalf("header = %+v", h)
 	}
 }
+
+// nulNorm holds two items whose turn and item ids read the same when joined with NUL. The first line changes both,
+// every later line only the first.
+type nulNorm struct{ *fakeNorm }
+
+func (n nulNorm) Feed(off int64, line []byte) ([]convmodel.Change, error) {
+	first := len(n.lines) == 0
+	_, err := n.fakeNorm.Feed(off, line)
+	changes := []convmodel.Change{{TurnID: "a", ItemID: "b\x00c", Offset: off}}
+	if first {
+		changes = append(changes, convmodel.Change{TurnID: "a\x00b", ItemID: "c", Offset: off})
+	}
+	return changes, err
+}
+
+func (n nulNorm) Conversation() convmodel.Conversation {
+	turn := func(turnID, itemID string) convmodel.Turn {
+		return convmodel.Turn{ID: turnID, Items: []convmodel.Item{{AgentText: &convmodel.AgentText{ID: itemID}}}}
+	}
+	return convmodel.Conversation{Turns: []convmodel.Turn{turn("a", "b\x00c"), turn("a\x00b", "c")}}
+}
+
+func TestEntry_IDsWithNULDoNotShareARevision(t *testing.T) {
+	e := newEntry("s1", func(string) Normalizer { return nulNorm{&fakeNorm{}} })
+	m := newMem([]byte("one"))
+	refresh(t, e, src(m, "a", false))
+	before := e.rev
+	m.Append([]byte("two"))
+	refresh(t, e, src(m, "a", false))
+
+	got := e.ChangesSince(before)
+	if len(got) != 1 || got[0].Turn.ID != "a" || len(got[0].Items) != 1 {
+		t.Fatalf("changes = %+v, want only item %q of turn %q", got, "b\x00c", "a")
+	}
+}
