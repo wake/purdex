@@ -462,9 +462,10 @@ cancels the restore** (§9.6): what he typed after choosing wins over the snapsh
   raised); above it the answer is `404`, whatever the `baseRev`, and the row is untouched. **That
   404 does not mean the section is absent: it means "refused, this client is too old to delete this
   row"**, and the row is still there for a `GET`. It is a 404
-  because of what an 836 client does with each answer: on a 404 it reads the index again, finds the
-  newer shape and locks the profile; a `409 conflict` it resends without a pause while its first push
-  is open (it resolves the conflict to keep-local by itself); a `409 schema` it does not know on a
+  because of what an 836 client does with each answer: on a 404 to an ordinary delete it reads the
+  index again, finds the newer shape and locks the profile; on a 404 to the clean-up of its first push
+  it stops trying, leaves that push unfinished, and locks at its next index read (a reconnect, say);
+  a `409 conflict` it resends without a pause while its first push is open (it resolves the conflict to keep-local by itself); a `409 schema` it does not know on a
   `DELETE` and retries with back-off. The shapeless form can be removed
   (400) once every device runs a build newer than 1.0.0-alpha.836. A delete of a tombstone or of a
   section that never existed is a 200 with or without a shape.

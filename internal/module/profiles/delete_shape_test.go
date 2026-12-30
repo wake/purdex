@@ -137,6 +137,7 @@ func TestDeleteBadShapeIs400(t *testing.T) {
 	for _, query := range []string{
 		fp, "&ordinal=1", "&fingerprint=&ordinal=", "&fingerprint=&ordinal=1", "&fingerprint=nope&ordinal=1",
 		fp + "&ordinal=", fp + "&ordinal=one", fp + "&ordinal=1.5", fp + "&ordinal=0", fp + "&ordinal=-1",
+		fp + "&ordinal=9223372036854775808", "&fingerprint=%ZZ&ordinal=%ZZ",
 	} {
 		assert.Equal(t, http.StatusBadRequest, serve(m, http.MethodDelete, base+query, nil).Code, query)
 	}

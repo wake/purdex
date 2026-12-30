@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -309,7 +310,12 @@ func (m *Module) handleDeleteSection(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	query := r.URL.Query()
+	// Not URL.Query(): it drops a pair it cannot decode, and a dropped shape would read as "no shape".
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		http.Error(w, "malformed query", http.StatusBadRequest)
+		return
+	}
 	clientID := query.Get("clientId")
 	if err := validateClientID(clientID); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -362,7 +368,8 @@ func (m *Module) handleDeleteSection(w http.ResponseWriter, r *http.Request) {
 		if shape == nil {
 			// COMPAT(shapeless-delete-404) revisit:2027-03-31 when every device runs a build newer than 1.0.0-alpha.836
 			// This 404 means "refused: this client is too old to delete this row". The row still exists.
-			// 836 answers a 404 by reading the index again, where it finds the newer shape and stops syncing. A 409
+			// 836 answers a 404 to an ordinary delete by reading the index again, where it finds the newer shape and
+			// stops syncing; the clean-up of its first push waits for the next index read to do so. A 409
 			// conflict it can resend without a pause, and a 409 schema it does not know on a DELETE and retries.
 			http.Error(w, "section has a newer shape", http.StatusNotFound)
 			return
