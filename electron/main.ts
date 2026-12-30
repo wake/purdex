@@ -3,6 +3,7 @@ import { appIpc } from './app-ipc'
 import { join, resolve } from 'path'
 import { WindowManager } from './window-manager'
 import { BrowserViewManager } from './browser-view-manager'
+import { BrowserHostSessions } from './browser-host-session'
 import { MiniWindowManager } from './mini-browser-window'
 import { registerBrowserViewIpc } from './browser-view-ipc'
 import { registerFsIpc } from './fs-ipc'
@@ -47,6 +48,10 @@ windowManager.setOnWindowClosed((win) => {
 let metricsInterval: ReturnType<typeof setInterval> | null = null
 let updateInProgress = false
 let presence: PresenceHandle | null = null
+const browserHostSessions = new BrowserHostSessions({
+  access: (hostId) => presence?.hostAccess(hostId),
+  onWillDownload: (event, item, wc) => browserViewManager.downloads.onWillDownload(event, item, wc),
+})
 
 // ── OS protocol handler (purdex://) ─────────────────────────────────────────
 // Deeplink format: purdex://execution/<execution_id>[?host=<hint>]
@@ -434,7 +439,10 @@ if (!gotInstanceLock) {
     if (!isTrayVisible()) app.quit()
   })
 
+  app.on('login', (...args) => browserHostSessions.onLogin(...args))
+
   app.on('before-quit', () => {
+    void browserHostSessions.closeAll()
     presence?.stop()
     if (metricsInterval) clearInterval(metricsInterval)
     miniWindowManager.closeAll()
