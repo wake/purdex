@@ -349,6 +349,17 @@ describe('failures', () => {
     await gone(dialed[1])
   })
 
+  it('keeps the idle connections of another port when it retries', async () => {
+    const { proxy, dial } = await setup(await flaky((s) => s.destroy()))
+    const other = { url: 'http://localhost:4000/', headers: { Origin: 'http://localhost:4000' } }
+    await get(proxy)
+    await get(proxy, other)
+    expect((await get(proxy)).body).toBe('ok')
+    expect(dial).toHaveBeenCalledTimes(3)
+    expect((await get(proxy, other)).body).toBe('ok')
+    expect(dial).toHaveBeenCalledTimes(3)
+  })
+
   const POST = { method: 'POST', headers: { 'Content-Length': '0' } }
   const cutOff = expect.objectContaining({ code: 'ECONNRESET' })
 
@@ -382,6 +393,24 @@ describe('failures', () => {
     for (let i = 0; i < before; i++) await get(proxy)
     expect((await get(proxy)).status).toBe(502)
     expect(dial).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers 502 when the only byte came along with the 101 of the tunnel', async () => {
+    let asked = 0
+    const site = await raw((s) => (asked++ ? s.end() : s.write(`${SWITCH.replace('\r\n\r\n', '\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n')}H`)))
+    const { proxy, dial } = await setup(site)
+    // As dialTunnel hands it over: the byte is read already, and put back.
+    dial.mockImplementationOnce(() => new Promise((done) => {
+      request({ host: '127.0.0.1', port: site.port, agent: false, headers: { Connection: 'Upgrade', Upgrade: 'x' } })
+        .on('upgrade', (_res, socket: Socket, head) => {
+          expect(head.toString()).toBe('H')
+          socket.on('error', () => {}).unshift(head)
+          done({ ok: true, socket })
+        })
+        .end()
+    }))
+    expect((await get(proxy)).status).toBe(502)
+    expect(asked).toBe(2)
   })
 })
 
