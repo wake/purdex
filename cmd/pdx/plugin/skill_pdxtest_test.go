@@ -68,7 +68,7 @@ func TestSkill_TestSaysWhatAnAgentNeeds(t *testing.T) {
 	}{
 		{testcmd.ExitOK, "ExitOK", []string{"成功"}},
 		{testcmd.ExitFailed, "ExitFailed", []string{"失敗", "lost"}},
-		{testcmd.ExitNoWWD, "ExitNoWWD", []string{"wwd 連不上"}},
+		{testcmd.ExitNoWWD, "ExitNoWWD", []string{"wwd 連不上", "逾時", "不要重送", "pdx jobs", "不要**改用手拼"}},
 		{testcmd.ExitUsage, "ExitUsage", []string{"manifest", "參數錯誤"}},
 		{testcmd.ExitNoHost, "ExitNoHost", []string{"沒有任何主機", "標籤"}},
 		{testcmd.ExitExpired, "ExitExpired", []string{"佇列", "沒有任何東西跑過"}},

@@ -164,7 +164,7 @@ for t in $tasks; do
 	esac
 	rc=$(cat "$work/$t.rc" 2>/dev/null || echo "?")
 	if ! jq -s -e 'length == 1 and (.[0] | type == "object")' "$work/$t.json" >/dev/null 2>&1; then
-		why=$(head -n 1 "$work/$t.err" 2>/dev/null | cut -c1-100)
+		why=$(grep -v 'queued anyway' "$work/$t.err" 2>/dev/null | head -n 1 | cut -c1-100) # the note of a queued job is not why it failed
 		printf '%-20s %-8s %-4s %s\n' "$t" FAIL "$rc" "no report${why:+: $why}"
 		failed=$((failed + 1))
 		continue
