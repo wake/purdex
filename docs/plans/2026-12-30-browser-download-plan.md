@@ -72,12 +72,13 @@
 - `paneOf` 由 manager 給：先用 `getEntryByWebContents`，再找哪個 entry 的 `pageWindows.popupOf(wc)`。`wc` 是空的、已銷毀或對不到就 `preventDefault()`，不留列。
 - 超過同時 3 個或 10 秒 10 個：`preventDefault()`，留一列失敗。
 - 其餘 `setSavePath(<本次執行的暫存資料夾>/<uuid>)`。暫存資料夾第一次用到時以 `mkdtempSync(join(app.getPath('temp'), 'purdex-download-'))` 建立；建不起來就 `preventDefault()` 並留一列失敗。這兩步要同步做完，否則 Electron 會跳存檔對話框。暫存資料夾由系統自己清，不另寫清理。
+- 保留 1 GiB 磁碟空間（不是大小上限）：已知總大小放不下，或進行中可用空間低於 1 GiB（每筆每秒最多查一次，查 `deps.freeSpace`，預設 `statfs`）→ `item.cancel()`，錯誤碼 `ENOSPC`；查不到只記 log；下載結束後才查回來的不理。
 - `updated` 是 `interrupted` → `item.cancel()`。`done` 是 `completed` → `saveToDownloads(…, app.getPath('downloads'))`，成功後 `app.dock?.downloadFinished(路徑)`、留一列完成；其他狀態或存檔丟例外 → 刪暫存檔、留一列失敗、記 origin 與錯誤碼。收尾只做一次：名額在取得之後，不管同步設定失敗、`cancel()` 立刻觸發 `done`、存檔或清理失敗，都剛好還一次。Dock 通知自己包起來，失敗不改變「已存好」。
 - 每個 pane 至多留 3 列，新的擠掉最舊的。列變動就 `changed(paneId)`。`forget` 丟掉那一組列，但不動名額與次數；下載開始時就抓住當時那一組列，之後同一個 paneId 重建了，舊下載完成也不會寫進新的。`forget` 過而且沒有進行中下載的 pane，把整筆紀錄刪掉。
 - 小視窗、還沒有頁面，而且 `item.getURLChain()[0]` 就是它一開始要開的網址 → `setImmediate` 後關掉它；關之前重看一次沒有銷毀、`getURL()` 仍是空的。一開始的網址由 `attachPageWindows` 記。
 - manager：`destroy` 確認是這個視窗的 pane 之後才 `forget`；`discard` 不動它。
 
-測試（假的 `item`、`wc`）：對得回 view 與小視窗；對不到、空的、已銷毀的 `wc` 都取消而且不丟例外；第 4 個同時的、10 秒內第 11 個被取消並留失敗列；一個完成後名額還回來；斷線走到失敗列；存檔失敗走到失敗列；第 4 列擠掉第 1 列；`forget` 後完成不留列也不通知；空的小視窗關掉，有頁面的、在 `setImmediate` 之前載入了頁面的、空白期間下載別的網址的都不關；頁面給的檔名與網址不出現在 `console.error` 的任何參數裡；blob: 與 data: 不丟例外；別的視窗要求 `destroy` 時列還在；兩次 `open` 只掛一個 listener，掛在 `persist:browser`，兩個權限 handler 都還在；同步設定失敗、清理失敗、Dock 失敗、`cancel()` 立刻觸發 `done` 時名額都剛好還一次；`forget` 後以同一個 paneId 重建，舊下載不寫進新列但仍占名額；丟棄重建後次數延續；view 與小視窗共用名額，不同 pane 各算各的。
+測試（假的 `item`、`wc`）：對得回 view 與小視窗；對不到、空的、已銷毀的 `wc` 都取消而且不丟例外；第 4 個同時的、10 秒內第 11 個被取消並留失敗列；一個完成後名額還回來；斷線走到失敗列；存檔失敗走到失敗列；第 4 列擠掉第 1 列；`forget` 後完成不留列也不通知；空的小視窗關掉，有頁面的、在 `setImmediate` 之前載入了頁面的、空白期間下載別的網址的都不關；頁面給的檔名與網址不出現在 `console.error` 的任何參數裡；blob: 與 data: 不丟例外；別的視窗要求 `destroy` 時列還在；兩次 `open` 只掛一個 listener，掛在 `persist:browser`，兩個權限 handler 都還在；同步設定失敗、清理失敗、Dock 失敗、`cancel()` 立刻觸發 `done` 時名額都剛好還一次；`forget` 後以同一個 paneId 重建，舊下載不寫進新列但仍占名額；丟棄重建後次數延續；view 與小視窗共用名額，不同 pane 各算各的。空間：放不下與低於 1 GiB 才取消（剛好的邊界不取消）、大小未知不取消、節流與查詢未回時不重查、查詢失敗照常完成、結束後才回來的結果不動它。
 
 ### 4a 的檢查
 

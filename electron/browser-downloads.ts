@@ -2,7 +2,7 @@
 import { app, type BrowserWindow, type DownloadItem, type Event, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
-import { unlink } from 'node:fs/promises'
+import { statfs, unlink } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { safeFileName, saveToDownloads } from './browser-download-file'
 import { limiter, openedUrls, type PageWindows } from './browser-popups'
@@ -11,6 +11,13 @@ import { logUrlError } from './browser-url'
 const MAX_ACTIVE = 3
 const MAX_STARTS = 10
 const MAX_ROWS = 3
+// Protection, not a size limit: a download of any size may run, but not until it fills the disk.
+const FREE_RESERVE = 1024 ** 3
+
+async function freeBytes(dir: string): Promise<number> {
+  const { bavail, bsize } = await statfs(dir)
+  return bavail * bsize
+}
 
 interface DownloadRow {
   id: number
@@ -58,7 +65,12 @@ export class BrowserDownloads {
   private tmpDir?: string
   private lastId = 0
 
-  constructor(private deps: { paneOf(wc: WebContents): Owner | undefined; changed(paneId: string): void }) {}
+  constructor(private deps: {
+    paneOf(wc: WebContents): Owner | undefined
+    changed(paneId: string): void
+    /** Bytes free on the disk of `dir`; tests give their own. */
+    freeSpace?(dir: string): Promise<number>
+  }) {}
 
   rows(paneId: string): DownloadRow[] {
     return this.panes.get(paneId)?.rows ?? []
@@ -102,18 +114,43 @@ export class BrowserDownloads {
 
     // All of it before returning, or Electron asks where to save.
     try {
-      this.tmpDir ??= mkdtempSync(join(app.getPath('temp'), 'purdex-download-'))
-      const tmp = join(this.tmpDir, randomUUID())
+      const dir = (this.tmpDir ??= mkdtempSync(join(app.getPath('temp'), 'purdex-download-')))
+      const tmp = join(dir, randomUUID())
       item.setSavePath(tmp)
+      let ended = false
+      let noSpace = false
+      let checking = false
+      let checkedAt = 0
+      // Cancels when `needed` bytes no longer fit beside the reserve. Looks at most once a second.
+      const checkSpace = async (needed: number) => {
+        if (checking || Date.now() - checkedAt < 1000) return
+        checking = true
+        checkedAt = Date.now()
+        try {
+          const free = await (this.deps.freeSpace ?? freeBytes)(dir)
+          // The answer may come after the download ended.
+          if (ended || free - FREE_RESERVE >= needed) return
+          noSpace = true
+          item.cancel()
+        } catch (err) {
+          logUrlError('[browser-download] free space unknown:', logged, err)
+        } finally {
+          checking = false
+        }
+      }
       // Chromium has given up retrying by now, and would not send `done` by itself.
       item.on('updated', (_event, state) => {
         if (state === 'interrupted') item.cancel()
+        else void checkSpace(0)
       })
+      // 0 when the size is unknown.
+      const total = item.getTotalBytes()
       // Last, and `once`: the slot comes back here or in the catch below, never both.
       item.once('done', async (_event, state) => {
+        ended = true
         let saved: Awaited<ReturnType<typeof saveToDownloads>>
         try {
-          if (state !== 'completed') throw Object.assign(new Error(), { code: state })
+          if (state !== 'completed') throw Object.assign(new Error(), { code: noSpace ? 'ENOSPC' : state })
           saved = await saveToDownloads(tmp, raw, app.getPath('downloads'))
         } catch (err) {
           await unlink(tmp).catch(() => {})
@@ -128,6 +165,7 @@ export class BrowserDownloads {
         release()
         this.addRow(paneId, rows, basename(path), markError ? 'unmarked' : 'done')
       })
+      if (total > 0) void checkSpace(total)
     } catch (err) {
       event.preventDefault()
       release()

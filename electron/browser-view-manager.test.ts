@@ -333,6 +333,22 @@ describe('BrowserViewManager', () => {
       expect(rows()).toBe(0)
     })
 
+    it('discarding and rebuilding the pane does not reset its count of starts', async () => {
+      const { m, w, wc } = await opened()
+      for (let i = 0; i < 10; i++) download(wc)
+      // A fourth background view discards the oldest at once, inside the limit's 10 seconds.
+      for (const id of ['p1', 'p2', 'p3', 'p4']) {
+        m.open(w, PAGE, id)
+        m.background(id)
+      }
+      expect(m.getMetrics()).toContainEqual(expect.objectContaining({ paneId: 'p1', state: 'discarded' }))
+      m.open(w, PAGE, 'p1')
+      const logged = vi.mocked(console.error).mock.calls.length
+      // Over the limit is refused without a log; a start that was allowed fails here and logs.
+      expect(download(views().at(-1)!.webContents)).toHaveBeenCalled()
+      expect(vi.mocked(console.error).mock.calls).toHaveLength(logged)
+    })
+
     it('destroy of a live view forgets the rows', async () => {
       const { m, w, wc, rows } = await opened()
       download(wc)

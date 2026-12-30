@@ -26,6 +26,8 @@ function fakeItem(name = 'report.pdf', url = URL_) {
   const listeners = new Map<string, Fn>()
   const item = {
     path: '',
+    total: 0,
+    getTotalBytes: () => item.total,
     getFilename: () => name,
     getURL: () => url,
     getURLChain: () => [url],
@@ -69,7 +71,9 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-function setup() {
+const GIB = 1024 ** 3
+
+function setup(freeSpace = vi.fn(async (_dir: string) => 2 ** 50)) {
   const view = fakeWc()
   const other = fakeWc()
   const popupWc = fakeWc()
@@ -83,6 +87,7 @@ function setup() {
       return undefined
     },
     changed,
+    freeSpace,
   })
   const start = (item = fakeItem(), wc: unknown = view) => {
     const event = { preventDefault: vi.fn() }
@@ -176,6 +181,106 @@ describe('saving', () => {
     t.start(fakeItem('x', url)).item.emit('done', 'cancelled')
     await t.settled(1)
     expect(log.mock.calls).toEqual([['[browser-download] failed:', origin, 'cancelled']])
+  })
+})
+
+describe('free space', () => {
+  const tick = () => new Promise((resolve) => setImmediate(resolve))
+  const sized = (total: number) => Object.assign(fakeItem(), { total })
+  const space = (free: number) => vi.fn(async (_dir: string) => free)
+  const NO_SPACE = [['[browser-download] failed:', 'https://a.example', 'ENOSPC']]
+
+  it('cancels at the start what does not fit beside the reserve', async () => {
+    const freeSpace = space(GIB + 100)
+    const t = setup(freeSpace)
+    const { item } = t.start(sized(101))
+    expect(item.setSavePath).toHaveBeenCalled()
+    writeFileSync(item.path, 'part')
+    await t.settled(1)
+    expect(freeSpace.mock.calls).toEqual([[join(item.path, '..')]])
+    expect(item.cancel).toHaveBeenCalledTimes(1)
+    expect(t.rows()).toEqual(['failed report.pdf'])
+    expect(existsSync(item.path)).toBe(false)
+    expect(log.mock.calls).toEqual(NO_SPACE)
+    expect(t.free()).toBe(3)
+  })
+
+  it.each([['fits exactly', 100], ['is of unknown size', 0]])('lets run a download that %s', async (_name, total) => {
+    const t = setup(space(GIB + 100))
+    const { item } = t.start(sized(total))
+    item.emit('updated', 'progressing')
+    await tick()
+    expect(item.cancel).not.toHaveBeenCalled()
+  })
+
+  it('cancels a running download once less than 1 GiB is free', async () => {
+    const t = setup(space(GIB - 1))
+    const { item } = t.start()
+    item.emit('updated', 'progressing')
+    await t.settled(1)
+    expect(item.cancel).toHaveBeenCalledTimes(1)
+    expect(t.rows()).toEqual(['failed report.pdf'])
+    expect(log.mock.calls).toEqual(NO_SPACE)
+  })
+
+  it('keeps a running download with exactly 1 GiB free', async () => {
+    const freeSpace = space(GIB)
+    const t = setup(freeSpace)
+    const { item } = t.start()
+    item.emit('updated', 'progressing')
+    await tick()
+    expect(freeSpace).toHaveBeenCalled()
+    expect(item.cancel).not.toHaveBeenCalled()
+  })
+
+  it('looks at most once a second per download', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const freeSpace = space(2 * GIB)
+    const t = setup(freeSpace)
+    const { item } = t.start()
+    for (let i = 0; i < 3; i++) {
+      item.emit('updated', 'progressing')
+      await tick()
+    }
+    expect(freeSpace).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1000)
+    item.emit('updated', 'progressing')
+    expect(freeSpace).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not look again while the last look is still out', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const freeSpace = vi.fn((_dir: string) => new Promise<number>(() => {}))
+    const t = setup(freeSpace)
+    const { item } = t.start()
+    item.emit('updated', 'progressing')
+    vi.advanceTimersByTime(5000)
+    item.emit('updated', 'progressing')
+    expect(freeSpace).toHaveBeenCalledTimes(1)
+  })
+
+  it('lets the download finish when the free space cannot be read', async () => {
+    const t = setup(vi.fn(async (dir: string): Promise<number> => {
+      throw Object.assign(new Error(`statfs '${dir}'`), { code: 'EIO' })
+    }))
+    const { item } = t.start(sized(100))
+    await tick()
+    expect(item.cancel).not.toHaveBeenCalled()
+    item.complete()
+    await t.settled(1)
+    expect(t.rows()[0]).not.toContain('failed')
+    expect(log.mock.calls).toEqual([['[browser-download] free space unknown:', 'https://a.example', 'EIO']])
+  })
+
+  it('ignores an answer that arrives after the download ended', async () => {
+    let answer!: (free: number) => void
+    const t = setup(vi.fn((_dir: string) => new Promise<number>((resolve) => { answer = resolve })))
+    const { item } = t.start(sized(100))
+    item.complete()
+    answer(0)
+    await t.settled(1)
+    expect(item.cancel).not.toHaveBeenCalled()
+    expect(t.rows()[0]).not.toContain('failed')
   })
 })
 
