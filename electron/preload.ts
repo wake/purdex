@@ -61,6 +61,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('shell:open-external', url),
   browserViewMoveToTab: (paneId: string) =>
     ipcRenderer.invoke('browser-view:move-to-tab', paneId),
+  browserViewMenu: (
+    paneId: string,
+    at: { x: number; y: number },
+    labels: { openExternal?: string; copyUrl?: string; popOut?: string; moveToTab?: string; devTools?: string },
+  ) => ipcRenderer.invoke('browser-view:menu', paneId, at, labels),
 
   // Browser View — request state (SPA catches up after late mount)
   requestBrowserViewState: (paneId: string) =>

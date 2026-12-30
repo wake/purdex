@@ -266,6 +266,10 @@ export class BrowserViewManager {
     } catch { /* window may be closed */ }
   }
 
+  getEntry(paneId: string): ViewEntry | undefined {
+    return this.views.get(paneId)
+  }
+
   getEntryByWebContents(wc: WebContents): ViewEntry | undefined {
     for (const entry of this.views.values()) {
       if (entry.view.webContents === wc) return entry
@@ -296,7 +300,7 @@ export class BrowserViewManager {
     const entry = this.views.get(paneId)
     if (!entry || entry.view.webContents.isDestroyed()) return undefined
     return {
-      url: entry.view.webContents.getURL(),
+      url: entry.view.webContents.getURL() || entry.url,
       title: entry.view.webContents.getTitle(),
     }
   }

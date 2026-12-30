@@ -6,13 +6,14 @@ import { loadErrorReason } from '../browser-load-error'
 
 const win = window as unknown as Record<string, unknown>
 
-function load(locale: string) {
+function load(locale: string, extraApi: object = {}) {
   let push: (id: string, state: unknown) => void = () => {}
   const api = {
     navigateBrowserView: vi.fn(),
     browserViewReload: vi.fn(),
     requestBrowserViewState: vi.fn(),
     onBrowserViewStateUpdate: (cb: typeof push) => { push = cb; return () => {} },
+    ...extraApi,
   }
   win.electronAPI = api
   localStorage.setItem('purdex-i18n', JSON.stringify({ state: { activeLocaleId: locale } }))
@@ -67,6 +68,21 @@ describe('mini-browser.html', () => {
     expect(el('load-error').hidden).toBe(true)
     send({})
     expect(el('load-error').hidden).toBe(true)
+  })
+
+  it.each([
+    ['en', {}],
+    ['zh-TW', { openExternal: '在瀏覽器中開啟', copyUrl: '複製網址', moveToTab: '在主視窗重新開啟此網址', devTools: '開發者工具' }],
+  ])('"⋯" asks main for the native menu in %s', (locale, labels) => {
+    const browserViewMenu = vi.fn()
+    const { el } = load(locale, { browserViewMenu })
+    vi.spyOn(el('btn-menu'), 'getBoundingClientRect').mockReturnValue({ left: 12, bottom: 34 } as DOMRect)
+    el('btn-menu').click()
+    expect(browserViewMenu.mock.calls).toEqual([['', { x: 12, y: 34 }, labels]])
+  })
+
+  it('hides "⋯" when the App has no native menu', () => {
+    expect(load('en').el('btn-menu').style.display).toBe('none')
   })
 
   // The reply to an earlier request could arrive before the module script has run.

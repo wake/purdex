@@ -7,7 +7,6 @@ import {
   DotsThree,
 } from '@phosphor-icons/react'
 import { normalizeUrl } from '../lib/url-utils'
-import { BrowserToolbarMenu } from './BrowserToolbarMenu'
 
 export interface BrowserToolbarProps {
   url: string
@@ -19,9 +18,8 @@ export interface BrowserToolbarProps {
   onReload: () => void
   onStop: () => void
   onNavigate: (url: string) => void
-  onOpenExternal: () => void
-  onCopyUrl: () => void
-  onPopOut?: () => void
+  /** `at`: the "⋯" button's bottom-left corner. Absent: no button. */
+  onMenu?: (at: { x: number; y: number }) => void
 }
 
 export function BrowserToolbar({
@@ -34,13 +32,10 @@ export function BrowserToolbar({
   onReload,
   onStop,
   onNavigate,
-  onOpenExternal,
-  onCopyUrl,
-  onPopOut,
+  onMenu,
 }: BrowserToolbarProps) {
   const [editValue, setEditValue] = useState('')
   const [isEditing, setIsEditing] = useState(false)
-  const [menuOpen, setMenuOpen] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
   // When not editing, display the prop URL directly. When editing, show editValue.
@@ -121,23 +116,18 @@ export function BrowserToolbar({
         onKeyDown={handleKeyDown}
       />
 
-      <div className="relative">
+      {onMenu && (
         <button
           aria-label="More"
           className={navBtnClass}
-          onClick={() => setMenuOpen((v) => !v)}
+          onClick={(e) => {
+            const { left, bottom } = e.currentTarget.getBoundingClientRect()
+            onMenu({ x: left, y: bottom })
+          }}
         >
           <DotsThree size={16} weight="bold" />
         </button>
-        {menuOpen && (
-          <BrowserToolbarMenu
-            onOpenExternal={onOpenExternal}
-            onCopyUrl={onCopyUrl}
-            onPopOut={onPopOut}
-            onClose={() => setMenuOpen(false)}
-          />
-        )}
-      </div>
+      )}
     </div>
   )
 }

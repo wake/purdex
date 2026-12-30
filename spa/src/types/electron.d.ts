@@ -131,6 +131,8 @@ interface Window {
     browserViewOpenMiniWindow: (url: string) => Promise<void>
     openExternalUrl: (url: string) => Promise<void>
     browserViewMoveToTab: (paneId: string) => Promise<void>
+    // Older Apps have no native "⋯" menu. `at`: window content coordinates.
+    browserViewMenu?: (paneId: string, at: { x: number; y: number }, labels: { openExternal?: string; copyUrl?: string; popOut?: string; moveToTab?: string; devTools?: string }) => Promise<void>
     requestBrowserViewState: (paneId: string) => Promise<void>
     onBrowserViewStateUpdate: (callback: (paneId: string, state: { url: string; title: string; canGoBack: boolean; canGoForward: boolean; isLoading: boolean; error?: { code: number; url: string } | null; loaded?: { url: string; from: string } | null }) => void) => () => void
     onBrowserViewOpenInTab: (callback: (url: string) => void) => () => void

@@ -3,6 +3,7 @@ import { appIpc } from './app-ipc'
 import { isAllowedUrl, logUrlError } from './browser-view-manager'
 import type { BrowserViewManager } from './browser-view-manager'
 import type { MiniWindowManager } from './mini-browser-window'
+import { showBrowserMenu } from './browser-view-menu'
 
 // Open a URL in the OS default browser, scheme-guarded and never rejecting.
 // shell.openExternal can reject (no OS handler, platform failure); we catch so
@@ -83,6 +84,12 @@ export function registerBrowserViewIpc(
   })
 
   handlePane('browser-view:move-to-tab', (paneId) => miniWindowManager.moveToTab(paneId))
+
+  appIpc.handle('browser-view:menu', (event, paneId, at, labels) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const entry = isPaneId(paneId) ? manager.getEntry(paneId) : undefined
+    if (win && entry) showBrowserMenu(entry, win, at, labels, miniWindowManager, openAllowedExternalUrl)
+  })
 
   // Open a URL in the OS default browser. Scheme-guarded (http/https only) so a
   // stray token can never hand file:// or a custom scheme to the OS handler.
