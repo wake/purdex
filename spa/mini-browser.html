@@ -267,7 +267,7 @@
     })
     $url.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') {
-        // Set by the module script below; until it has loaded, Enter does nothing
+        // Set by the module script above; until it has loaded, Enter does nothing
         var url = window.normalizeUrl && window.normalizeUrl($url.value)
         if (url) {
           api && api.navigateBrowserView(paneId, url)
