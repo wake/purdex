@@ -765,7 +765,7 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Update in-memory state
-	if result.Valid && result.Status != "" {
+	if result.Valid && result.Status != "" && !frameMeta.StaleHook { // a later hook already wrote its own
 		m.mu.Lock()
 		if result.Status == agentpkg.StatusClear {
 			delete(m.currentStatus, req.TmuxSession)

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	agentpkg "github.com/wake/purdex/internal/agent"
+	"github.com/wake/purdex/internal/module/session"
 	"github.com/wake/purdex/internal/store"
 )
 
@@ -365,4 +366,52 @@ func TestHookOrder_InterruptKeepsConcurrentSubagent(t *testing.T) {
 	if row.Status != agentpkg.StatusIdle || len(row.Subagents) != 2 {
 		t.Fatalf("status = %q subagents = %+v, want idle with agent-X and agent-Y", row.Status, row.Subagents)
 	}
+}
+
+// observingSessions runs onList on every session listing.
+type observingSessions struct {
+	*fakeSessionProvider
+	onList func()
+}
+
+func (s *observingSessions) ListSessions() ([]session.SessionInfo, error) {
+	if s.onList != nil {
+		s.onList()
+	}
+	return s.fakeSessionProvider.ListSessions()
+}
+
+// The emit slot syncs currentStatus from the frames anyway, so it is read before
+// that: the emit's session-code lookup runs between the handler's write and the slot.
+func TestHookOrder_SessionStartCurrentStatusBeforeEmit(t *testing.T) {
+	bothOrders(t, func(t *testing.T, overtaken bool) {
+		m := runningRootModule(t)
+		wireBroadcastSubscriber(t, m)
+		sessions := &observingSessions{fakeSessionProvider: m.sessions.(*fakeSessionProvider)}
+		m.sessions = sessions
+		var seen []string
+		observe := func() {
+			sessions.onList = func() {
+				st, _ := m.AgentStatus("work")
+				seen = append(seen, st)
+			}
+		}
+		start := func() { rootHook(t, m, "PdxSessionStart", "S2", `,"source":"clear"`) }
+
+		want := string(agentpkg.StatusIdle) // on time: its own status is written
+		if overtaken {
+			want = string(agentpkg.StatusRunning) // stale: the later prompt's stays, as in the frame
+			heldPast(t, gateVerification(t, "PdxSessionStart"), start, func() {
+				rootHook(t, m, "PdxUserPromptSubmit", "S2", "")
+				observe()
+			})
+			wantOneRunningFrame(t, m)
+		} else {
+			observe()
+			start()
+		}
+		if len(seen) == 0 || seen[len(seen)-1] != want {
+			t.Errorf("currentStatus before the emit = %v, want it to end with %q", seen, want)
+		}
+	})
 }
