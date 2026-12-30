@@ -1,6 +1,9 @@
 // Package cxnorm turns a Codex rollout file into a convmodel.Conversation
 // (spec 2026-12-30 P3a). The event_msg rows are the source; response_item rows
 // are a second record of the same things and are not read.
+//
+// Its golden cases (testdata/conversation/v1/codex-rollout) are tested in
+// ccnorm's directory: after a change here run ./internal/convmodel/...
 package cxnorm
 
 import (

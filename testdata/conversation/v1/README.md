@@ -2,7 +2,7 @@
 
 Test data for the conversation model of the daemon (`internal/convmodel`, spec
 `docs/specs/2026-10-08-interface-u1-spec.md` §8.1). Each case is a Claude Code
-transcript (`input.jsonl`), the model the daemon builds from it
+transcript or a Codex rollout (`input.jsonl`), the model the daemon builds from it
 (`expected.json`) and a hand-written list of facts about it (`facts.json`).
 
 ## For the Apps (iOS, Mac)
@@ -13,10 +13,14 @@ Fetch **only** these files, pinned by commit and checked against the sha256 in
 | File | What |
 |---|---|
 | `MANIFEST.json` | the case list: `{"version": 1, "cases": [{name, source, cc_version, description, input, expected, facts, sha256{input, expected, facts}, children?: [{agent_id, input, expected, facts, sha256{input, expected, facts}}]}]}` |
-| `cc-transcript/<case>/expected.json` | `{"live": bool, "conversation": <wire form, spec §8.1>}`, pretty-printed, stable key order |
-| `cc-transcript/<case>/facts.json` | hand-written checks (format below) |
+| `<source>/<case>/expected.json` | `{"live": bool, "conversation": <wire form, spec §8.1>}`, pretty-printed, stable key order |
+| `<source>/<case>/facts.json` | hand-written checks (format below) |
 | `cc-transcript/<case>/children/<agentId>.expected.json` | `{"items": [<item>, …]}`: the items of a subagent's file (one pseudo-turn, what a parent step's `children` hold) |
 | `cc-transcript/<case>/children/<agentId>.facts.json` | hand-written checks of the child (same format as `facts.json`, see "Child facts") |
+
+`source` is `cc-transcript` or `codex-rollout`, and is the directory of the
+case. A Codex case has a name starting with `codex-`, an empty `cc_version` and
+no `children`.
 
 Decode `expected.json` into your model and compare; use `facts.json` as an
 independent check of your own reading of the rules. A case with subagent files
@@ -34,7 +38,14 @@ and nothing else; `mod-events/<case>/` is reserved for U1-5.
 
 ## Changes the Apps must re-pin for (U3-0)
 
-**Codex conversations (P2).** Three things first. Everything below is a new member, so an older reader keeps working. A Claude conversation never carries these members (the `rollout` source included). No existing case file or sha256 changed: you need to re-pin only when the Codex cases arrive (P3a), but you can write the decoding from this section now.
+**Codex cases (P3a).** The MANIFEST now lists cases with `source: codex-rollout`. No Claude case file or sha256 changed.
+
+- A check that compares the MANIFEST's case list with `render/turn-rows.json` must look only at the cases whose `source` is `cc-transcript`: the Codex cases have no turn rows yet.
+- `key.provider` and `provider` are `codex`; `title` is always empty.
+- **A turn without an end row** is `interrupted`, unless it is the last turn of a live session (`running`). Claude differs: closing a session makes its open turn `done`. Codex always writes how a turn ended, so a missing end means the process stopped.
+- `capabilities` is absent here; the daemon adds it when it serves the conversation (P3b).
+
+**Codex conversations (P2).** Three things first. Everything below is a new member, so an older reader keeps working. A Claude conversation never carries these members (the `rollout` source included). No existing case file or sha256 changed: the Codex cases (above) show them in use.
 
 | Member | Example | When it is absent, and how to read it |
 |---|---|---|
@@ -63,6 +74,7 @@ cc-transcript/<case>/README.md         where it came from and what it covers (li
 cc-transcript/<case>/children/<agentId>.input.jsonl      optional: a subagent file
 cc-transcript/<case>/children/<agentId>.expected.json    its items ({"items": [...]}); regenerated with -update
 cc-transcript/<case>/children/<agentId>.facts.json       hand-written; required for every child; never regenerated
+codex-rollout/<case>/                  the same four files, from a synthetic Codex rollout
 ```
 
 ## facts.json
@@ -141,7 +153,13 @@ e-mail address, a pdx peer address or socket other than the scrubbed forms, a
 secret-shaped string or a 32+ character token (outside image data) in any file
 here.
 
+The Codex inputs do not go through it: they are written by hand, never taken
+from a recorded rollout.
+
 ## Adding a case
+
+For a Codex case, write `codex-rollout/codex-<case>/input.jsonl` by hand (no
+recorded text, path, name or id), then go on from step 3.
 
 1. Record a session (a throwaway tmux session in a scratch directory, prompts
    written for the fixture) and take its transcript, `~/.claude/projects/<dir>/<sid>.jsonl`.
@@ -179,11 +197,14 @@ built-in sample): `PDX_RAW_TRANSCRIPTS=<dir of raw .jsonl> go test ./internal/co
 `TestGolden` (input → expected.json byte for byte, `Validate`),
 `TestManifest_Sha256Match`, `TestFacts`, `TestFixtures_NoPrivateData`,
 `TestFixtures_CoverRuleShapes`, `TestScrubber_KeepsEveryReadField` — all in
-`internal/convmodel/ccnorm`.
+`internal/convmodel/ccnorm`, for both sources (the last two look only at the
+`cc-transcript` cases). After a change in `internal/convmodel/cxnorm` run
+`./internal/convmodel/...`: its golden cases are tested there.
 
 ## Cases
 
 The three `ios-*` cases are scrubbed from the iOS samples (Claude Code
 2.1.292). `api-error`, `denial-kinds`, `source-kinds` and `output-caps` are
 **synthetic**, built from the M-U1-7 shapes for rule shapes a recording cannot
-reliably provoke; their READMEs say so.
+reliably provoke; their READMEs say so. Every `codex-*` case is synthetic, in
+the shapes of Codex 0.180.0.

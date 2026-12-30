@@ -44,6 +44,20 @@
       }
     },
     {
+      "name": "codex-conversation",
+      "source": "codex-rollout",
+      "cc_version": "",
+      "description": "Synthetic Codex rollout: two turns of messages, progress, thinking, usage, settings and rate limits.",
+      "input": "codex-rollout/codex-conversation/input.jsonl",
+      "expected": "codex-rollout/codex-conversation/expected.json",
+      "facts": "codex-rollout/codex-conversation/facts.json",
+      "sha256": {
+        "input": "1b51334dafd304311842ca8190703b9ed44ba142595fdb482804838d6063a8b2",
+        "expected": "bd70b4e8e47b1ebd440da631dff4b534569738767f10d90c9a29c8e0f1ba6e35",
+        "facts": "6b1cffe5d228355e24a4ae29349f35710f81fd48058bdfad6939e1e0feec2440"
+      }
+    },
+    {
       "name": "compact",
       "source": "cc-transcript",
       "cc_version": "2.1.294",

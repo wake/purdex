@@ -8,14 +8,17 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/wake/purdex/internal/convfeed"
 	"github.com/wake/purdex/internal/convmodel"
 	"github.com/wake/purdex/internal/convmodel/ccnorm"
 	"github.com/wake/purdex/internal/convmodel/ccnorm/scrub"
+	"github.com/wake/purdex/internal/convmodel/cxnorm"
 )
 
 // -update rewrites expected.json of every case directory on disk and rebuilds
@@ -26,7 +29,15 @@ var update = flag.Bool("update", false, "rewrite expected.json files and MANIFES
 
 var fixtureRoot = filepath.Join("..", "..", "..", "testdata", "conversation", "v1")
 
-const casesDir = "cc-transcript"
+// The sources a case can have. Each has its directory of that name, and its own
+// normalizer (see normalize). The Codex cases are tested here too, so that one
+// -update rebuilds the one MANIFEST.
+const (
+	ccSource    = "cc-transcript"
+	codexSource = "codex-rollout"
+)
+
+var sources = []string{ccSource, codexSource}
 
 type manifest struct {
 	Version int            `json:"version"`
@@ -88,11 +99,25 @@ func loadManifest(t *testing.T) manifest {
 	return m
 }
 
-// normalize feeds a transcript from offset 0, line by line, the way the
-// daemon does, and closes the session when live is false.
-func normalize(t *testing.T, input []byte, live bool) convmodel.Conversation {
+// ccCases are the Claude Code cases, for what holds only for those.
+func ccCases(t *testing.T) []manifestCase {
 	t.Helper()
-	n := ccnorm.New(ccnorm.Options{SessionID: scrub.FixtureSessionID})
+	return slices.DeleteFunc(loadManifest(t).Cases, func(c manifestCase) bool { return c.Source != ccSource })
+}
+
+// normalize feeds a file of that source from offset 0, line by line, the way the
+// daemon does, and closes the session when live is false.
+func normalize(t *testing.T, source string, input []byte, live bool) convmodel.Conversation {
+	t.Helper()
+	var n convfeed.Normalizer
+	switch source {
+	case ccSource:
+		n = ccnorm.New(ccnorm.Options{SessionID: scrub.FixtureSessionID})
+	case codexSource:
+		n = cxnorm.New(cxnorm.Options{SessionID: scrub.FixtureSessionID})
+	default:
+		t.Fatalf("no normalizer for source %q", source)
+	}
 	var off int64
 	lines := bytes.Split(input, []byte("\n"))
 	if len(lines) > 0 && len(lines[len(lines)-1]) == 0 {
@@ -161,19 +186,28 @@ func ccVersion(input []byte) string {
 	return ""
 }
 
+// caseDirs lists the case directories on disk, as <source>/<case>.
+func caseDirs(t *testing.T) (dirs []string) {
+	t.Helper()
+	for _, source := range sources {
+		entries, err := os.ReadDir(filepath.Join(fixtureRoot, source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				dirs = append(dirs, source+"/"+e.Name())
+			}
+		}
+	}
+	return dirs
+}
+
 func updateFixtures(t *testing.T) {
 	t.Helper()
-	entries, err := os.ReadDir(filepath.Join(fixtureRoot, casesDir))
-	if err != nil {
-		t.Fatal(err)
-	}
 	m := manifest{Version: 1}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		dir := casesDir + "/" + name
+	for _, dir := range caseDirs(t) {
+		source, name, _ := strings.Cut(dir, "/")
 		input := readFile(t, dir+"/input.jsonl")
 		var facts struct {
 			Live bool `json:"live"`
@@ -182,7 +216,7 @@ func updateFixtures(t *testing.T) {
 			t.Fatalf("%s/facts.json: %v (hand-write it before running -update)", name, err)
 		}
 		c := manifestCase{
-			Name: name, Source: "cc-transcript", CCVersion: ccVersion(input),
+			Name: name, Source: source, CCVersion: ccVersion(input),
 			Input: dir + "/input.jsonl", Expected: dir + "/expected.json", Facts: dir + "/facts.json",
 		}
 		if d, err := os.ReadFile(filepath.Join(fixtureRoot, dir, "DESCRIPTION")); err == nil {
@@ -190,7 +224,7 @@ func updateFixtures(t *testing.T) {
 		} else {
 			c.Description = firstLine(readFile(t, dir+"/README.md"))
 		}
-		expected := encode(t, expectedFile{facts.Live, normalize(t, input, facts.Live)})
+		expected := encode(t, expectedFile{facts.Live, normalize(t, source, input, facts.Live)})
 		writeFile(t, c.Expected, expected)
 		c.SHA256 = hashes{sum(input), sum(expected), sum(readFile(t, c.Facts))}
 
@@ -239,7 +273,7 @@ func TestGolden(t *testing.T) {
 			if err := json.Unmarshal(readFile(t, c.Facts), &f); err != nil {
 				t.Fatal(err)
 			}
-			conv := normalize(t, readFile(t, c.Input), f.Live)
+			conv := normalize(t, c.Source, readFile(t, c.Input), f.Live)
 			if err := conv.Validate(); err != nil {
 				t.Errorf("Validate: %v", err)
 			}
@@ -285,7 +319,7 @@ func TestManifest_Sha256Match(t *testing.T) {
 	m := loadManifest(t)
 	inManifest := map[string]bool{}
 	for _, c := range m.Cases {
-		inManifest[c.Name] = true
+		inManifest[c.Source+"/"+c.Name] = true
 		for _, h := range []struct{ what, path, want string }{
 			{"input", c.Input, c.SHA256.Input}, {"expected", c.Expected, c.SHA256.Expected}, {"facts", c.Facts, c.SHA256.Facts},
 		} {
@@ -306,20 +340,16 @@ func TestManifest_Sha256Match(t *testing.T) {
 				}
 			}
 		}
-		onDisk, _ := filepath.Glob(filepath.Join(fixtureRoot, casesDir, c.Name, "children", "*.facts.json"))
+		onDisk, _ := filepath.Glob(filepath.Join(fixtureRoot, c.Source, c.Name, "children", "*.facts.json"))
 		for _, f := range onDisk {
-			if rel := casesDir + "/" + c.Name + "/children/" + filepath.Base(f); !listedKids[rel] {
+			if rel := c.Source + "/" + c.Name + "/children/" + filepath.Base(f); !listedKids[rel] {
 				t.Errorf("%s is not in the MANIFEST children of %s (run -update)", rel, c.Name)
 			}
 		}
 	}
-	entries, err := os.ReadDir(filepath.Join(fixtureRoot, casesDir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if e.IsDir() && !inManifest[e.Name()] {
-			t.Errorf("case directory %s is not in MANIFEST.json (run -update)", e.Name())
+	for _, dir := range caseDirs(t) {
+		if !inManifest[dir] {
+			t.Errorf("case directory %s is not in MANIFEST.json (run -update)", dir)
 		}
 	}
 	for i := 1; i < len(m.Cases); i++ {
