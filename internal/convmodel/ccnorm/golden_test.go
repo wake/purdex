@@ -347,8 +347,8 @@ func TestManifest_Sha256Match(t *testing.T) {
 			for _, h := range []struct{ path, want string }{
 				{ch.Input, ch.SHA256.Input}, {ch.Expected, ch.SHA256.Expected}, {ch.Facts, ch.SHA256.Facts},
 			} {
-				if h.path == "" {
-					t.Errorf("%s: child %s has an empty path in MANIFEST (run -update)", c.Name, ch.AgentID)
+				if !strings.HasPrefix(h.path, dir+"/children/") {
+					t.Errorf("%s: child %s has the path %q in MANIFEST, not one of this case (run -update)", c.Name, ch.AgentID, h.path)
 				} else if got := sum(readFile(t, h.path)); got != h.want {
 					t.Errorf("%s: sha256 of %s differs from MANIFEST (run -update after changing a file)", c.Name, h.path)
 				}
