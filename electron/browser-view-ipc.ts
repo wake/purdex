@@ -1,4 +1,5 @@
-import { ipcMain, BrowserWindow, session, shell, type IpcMainInvokeEvent } from 'electron'
+import { ipcMain, BrowserWindow, shell } from 'electron'
+import { appIpc } from './app-ipc'
 import { isAllowedUrl, logUrlError } from './browser-view-manager'
 import type { BrowserViewManager } from './browser-view-manager'
 import type { MiniWindowManager } from './mini-browser-window'
@@ -16,16 +17,6 @@ export async function openAllowedExternalUrl(url: string): Promise<void> {
   }
 }
 
-/** True only for the top frame of an App window: not a guest view, and not a window a guest opened. */
-export function isAppSender(event: IpcMainInvokeEvent): boolean {
-  const { sender } = event
-  // Read once, on entry: it turns null after a navigation or destroy, and so may mainFrame.
-  const frame = event.senderFrame
-  return BrowserWindow.fromWebContents(sender)?.webContents === sender
-    && sender.session === session.defaultSession
-    && frame !== null && frame === sender.mainFrame
-}
-
 const isPaneId = (v: unknown): v is string => typeof v === 'string' && v.length >= 1 && v.length <= 128
 // Chromium's own limit, so no page that could load is refused here.
 const MAX_URL_LENGTH = 2 * 1024 * 1024
@@ -35,19 +26,15 @@ export function registerBrowserViewIpc(
   manager: BrowserViewManager,
   miniWindowManager: MiniWindowManager,
 ): void {
-  // Every channel an App page calls is registered through these, so none can miss the sender check.
-  const handle = (channel: string, run: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown) => {
-    ipcMain.handle(channel, (event, ...args) => (isAppSender(event) ? run(event, ...args) : undefined))
-  }
   const handlePane = (channel: string, run: (paneId: string) => void) => {
-    handle(channel, (_event, paneId) => {
+    appIpc.handle(channel, (_event, paneId) => {
       if (isPaneId(paneId)) run(paneId)
     })
   }
 
   // --- Existing handlers (moved from main.ts) ---
 
-  handle('browser-view:open', (event, url, paneId) => {
+  appIpc.handle('browser-view:open', (event, url, paneId) => {
     if (!isWebUrl(url) || !isPaneId(paneId)) return
     const win = BrowserWindow.fromWebContents(event.sender)
     if (win) manager.open(win, url, paneId)
@@ -55,11 +42,11 @@ export function registerBrowserViewIpc(
 
   handlePane('browser-view:close', (paneId) => manager.background(paneId))
 
-  handle('browser-view:navigate', (_event, paneId, url) => {
+  appIpc.handle('browser-view:navigate', (_event, paneId, url) => {
     if (isPaneId(paneId) && isWebUrl(url)) manager.navigate(paneId, url)
   })
 
-  handle('browser-view:resize', (_event, paneId, boundsJson) => {
+  appIpc.handle('browser-view:resize', (_event, paneId, boundsJson) => {
     if (!isPaneId(paneId) || typeof boundsJson !== 'string') return
     try {
       const { x, y, width, height } = JSON.parse(boundsJson)
@@ -84,7 +71,7 @@ export function registerBrowserViewIpc(
 
   // --- Mini browser window ---
 
-  handle('browser-view:open-mini-window', (event, url) => {
+  appIpc.handle('browser-view:open-mini-window', (event, url) => {
     if (!isWebUrl(url)) return
     const parentWin = BrowserWindow.fromWebContents(event.sender)
     if (parentWin) miniWindowManager.open(parentWin, url)
@@ -96,7 +83,7 @@ export function registerBrowserViewIpc(
   // stray token can never hand file:// or a custom scheme to the OS handler.
   // Always resolves (failures are caught + logged), so the renderer's invoke
   // never rejects.
-  handle('shell:open-external', (_event, url) => (isWebUrl(url) ? openAllowedExternalUrl(url) : undefined))
+  appIpc.handle('shell:open-external', (_event, url) => (isWebUrl(url) ? openAllowedExternalUrl(url) : undefined))
 
   // --- State request (SPA loaded after view was created) ---
 

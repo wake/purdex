@@ -1,7 +1,8 @@
 // Menu bar tray IPC. The main process owns the preference (app-prefs.json)
 // because it has to decide before any renderer exists whether to create the
 // tray; renderers read/write it only through these channels.
-import { BrowserWindow, ipcMain } from 'electron'
+import { BrowserWindow } from 'electron'
+import { appIpc } from './app-ipc'
 import { loadAppPrefs, saveAppPrefs } from './app-prefs'
 import { createTray, destroyTray, isTrayVisible } from './tray'
 import { applyTrayVisibility, type TrayVisibilityDeps } from './tray-visibility'
@@ -17,9 +18,9 @@ export function registerTrayIpc(opts: { prefsPath: string; windowManager: Window
     savePrefs: (p) => saveAppPrefs(prefsPath, p),
   }
 
-  ipcMain.handle('tray:get-visible', () => isTrayVisible())
+  appIpc.handle('tray:get-visible', () => isTrayVisible())
 
-  ipcMain.handle('tray:set-visible', (_event, visible: boolean) => {
+  appIpc.handle('tray:set-visible', (_event, visible: boolean) => {
     const applied = applyTrayVisibility(visible === true, deps)
     // Every window's Settings page mirrors the same main-process state, so
     // tell all of them — including the caller, which is harmless.

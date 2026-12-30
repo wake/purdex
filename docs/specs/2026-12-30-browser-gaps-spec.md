@@ -66,6 +66,7 @@ PR 1 之後另有一張獨立的小 PR，替其他只該由 App 頁面呼叫的 
   - 允許後記在 main process 的 userData，鍵是 origin＋權限；SPA 不存，也不能指定 origin。拒絕只在那一頁有效，重新載入可以再問。
   - 有允許過的站台，「⋯」選單多一項「重設這個網站的權限」。
   - 導覽到別頁、關閉或丟棄 pane 時，還沒回答的請求當作拒絕。切走分頁再切回來，提示還在。
+- 藍牙裝置選擇不經過這兩個 handler：Electron 41 沒有 `select-bluetooth-device` listener 時全部取消，所以不另外接。之後若有人接了，一定要 `preventDefault`，否則會自動選第一個裝置。
 - 已知限制：App 的 entitlements 沒有攝影機與麥克風，Electron 的 Info.plist 也沒有定位的用途說明，所以在 macOS 上允許之後可能仍拿不到裝置。PR 4 動工前先確認。打包設定不改：拿不到的項目不提示，維持拒絕；全部都拿不到就不做提示列。確認結果先給 lead 再定。
 
 ### 3.3 IPC 的信任邊界（PR 1，之後每張 PR 沿用）
@@ -148,5 +149,5 @@ App 頁面呼叫的每個 `browser-view:*` 與 `shell:open-external` handler 都
 
 ## 5. 範圍外但要處理的風險
 
-- `fs:read`、`fs:write`、`fs:delete` 等 IPC 沒有檢查送件者。guest 的一般網頁腳本碰不到 `ipcRenderer`，但 guest 的 renderer 若被攻破，就能讀寫整個家目錄。`electron/fs-ipc.ts` 不在這條線可改的檔案裡，lead 裁定另開一張 PR，排在 PR 1 之後：只在 handler 入口加 §3.3 的檢查，不改其他行為。動工前先列出所有只該由 App 頁面呼叫的 channel。
+- `fs:read`、`fs:write`、`fs:delete` 等 37 個只該由 App 頁面呼叫的 channel 沒有檢查送件者。guest 的一般網頁腳本碰不到 `ipcRenderer`，但 guest 的 renderer 若被攻破，就能讀寫整個家目錄，或觸發 `dev:local-daemon-install` 這類動作。lead 裁定另開一張 PR，排在 PR 1 之後：只在入口加 §3.3 的檢查，不通過時 `handle` 回 `undefined`、`on` 直接忽略，handler 本體不變；並以守門測試擋住之後新增卻沒檢查的 channel。清單與做法見 `docs/plans/2026-12-30-app-ipc-sender-plan.md`。
 - 目前 view 的 `webPreferences` 實測值：`contextIsolation`、`sandbox`、`webSecurity` 開，`nodeIntegration` 關。沒有要改的。
