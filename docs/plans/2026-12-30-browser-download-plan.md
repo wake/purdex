@@ -7,7 +7,7 @@
 | 4a | main 端存檔；單獨合併也能用（檔案存進「下載」、Dock 跳一下） | 480 行／11 檔 |
 | 4b | 提示列、下載分頁不重複下載 | 330 行／13 檔 |
 
-權限提示列不在這份計畫。
+權限提示列暫緩，不在這份計畫（規格 §3.2）。
 
 ## 實測（Electron 41.0.4，隱藏視窗，只連本機假伺服器）
 
@@ -43,13 +43,13 @@
 
 **介面**：
 - `safeFileName(raw: string): string`
-- `saveToDownloads(tmp: string, name: string, dir: string): Promise<string>`：回最後的路徑。
+- `saveToDownloads(tmp: string, name: string, dir: string): Promise<{ path: string; marked: boolean }>`：最後的路徑，以及隔離標記有沒有補上。
 
 行為：
 - `safeFileName`：`/`、`\`、`:` 換成 `_`；去掉 `\p{C}`；去掉開頭的空白、點，以及後面接著點的 `_`；超過 200 bytes 時截主檔名，保留副檔名（副檔名本身超過 20 bytes 就當作沒有），不切斷一個字；空的回 `download`。
-- `saveToDownloads`：依序試 `name`、`name (1)`…至多到 `(99)`，用 `copyFile`（`COPYFILE_EXCL | COPYFILE_FICLONE`），只有 `EEXIST` 才試下一個，其他錯誤丟出去。數字加在最後一個副檔名之前。成功後以 `execFile('/usr/bin/xattr', ['-w', 'com.apple.quarantine', '0083;<十六進位秒數>;Purdex;', 路徑])` 補標記，失敗只記錯誤碼。最後刪暫存檔；刪不掉不算失敗。
+- `saveToDownloads`：依序試 `name`、`name (1)`…至多到 `(99)`，用 `copyFile`（`COPYFILE_EXCL | COPYFILE_FICLONE`），只有 `EEXIST` 才試下一個，其他錯誤丟出去。數字加在最後一個副檔名之前。成功後以 `execFile('/usr/bin/xattr', ['-w', 'com.apple.quarantine', '0083;<十六進位秒數>;Purdex;', 路徑])` 補標記：執行檔路徑固定、參數用陣列、不經 shell，檔案路徑只佔一個參數。失敗回 `marked: false` 並只記錯誤碼，不丟例外。最後刪暫存檔；刪不掉不算失敗。
 
-測試（真的暫存資料夾）：檔名每一條規則，含 `_.._.zshrc` → `zshrc`、`_foo.txt` 不變、emoji 剛好在 200 bytes 的邊界、只有點的名字；已存在的檔內容不變、存成 ` (1)`；兩個同名同時存，兩個都在而且內容各自正確；目錄不存在時丟例外；存好的檔讀得到標記（只在 darwin 跑）；暫存檔刪掉了。
+測試（真的暫存資料夾）：檔名每一條規則，含 `_.._.zshrc` → `zshrc`、`_foo.txt` 不變、emoji 剛好在 200 bytes 的邊界、只有點的名字；已存在的檔內容不變、存成 ` (1)`；兩個同名同時存，兩個都在而且內容各自正確；目錄不存在時丟例外；存好的檔讀得到標記（只在 darwin 跑），檔名含空白、引號、`$()` 時也是；補標記失敗時檔案還在、`marked` 是 false；暫存檔刪掉了。
 
 ### Task 2：接 `will-download`
 
@@ -57,7 +57,7 @@
 
 **介面**：
 - `class BrowserDownloads`，建構參數 `{ paneOf(wc): { paneId: string; popup: boolean } | undefined; changed(paneId): void }`。
-- `onWillDownload(event, item, wc)`；`rows(paneId): { id: number; name: string; state: 'done' | 'failed' }[]`；`forget(paneId)`。
+- `onWillDownload(event, item, wc)`；`rows(paneId): { id: number; name: string; state: 'done' | 'unmarked' | 'failed' }[]`（`unmarked`：存好了但沒有標記）；`forget(paneId)`。
 - `ensureBrowserSession(onWillDownload)`：多掛一個 `will-download`，仍然只裝一次。
 - `PageWindows` 加 `owns(wc): boolean`。
 - `limiter` 從 `browser-popups.ts` 匯出，多一個參數或沿用 `WINDOW_MS`，不另寫一份。
@@ -97,7 +97,7 @@ mutation：拿掉 `COPYFILE_EXCL`、`interrupted` 不取消、名額不還、對
 行為：
 - `downloadOnly`：view 還沒有頁面（`getURL()` 是空的）就開始下載時，記下 `entry.from`；`did-navigate` 時清掉。記在 `BrowserDownloads` 裡，丟棄後還在，`forget` 時一起清。在**開始**下載時就記並推送，不等完成：大檔下載到一半 pane 就可能被丟棄。
 - `open`：`idle` 是 true，或 `downloadOnly` 等於這次的 `from` → 建 view 但不載入。`reload()` 對沒有頁面的 view 本來就會載入 `entry.url`，位址列與「⋯」選單也都用它，不必另外處理。已存在的 view 照舊只是啟用。
-- 兩個新 channel：送件的視窗要是 `entry.window`；`id` 是整數，而且是這個 pane 的列。`show` 只對完成的列呼叫 `shell.showItemInFolder(路徑)`。
+- 兩個新 channel：送件的視窗要是 `entry.window`；`id` 是整數，而且是這個 pane 的列。`show` 只對存好的列（`done`、`unmarked`）呼叫 `shell.showItemInFolder(路徑)`。
 
 測試：別的視窗、別的 pane 的 id、失敗的列、不是整數的 id 都不做事；`idle` 不載入，之後 `reload` 與 `navigate` 會載入；丟棄後重開不載入，`from` 換了就載入；顯示過頁面後再下載不算 `downloadOnly`；狀態帶著兩欄；路徑不在送給頁面的任何資料裡。
 
@@ -105,12 +105,12 @@ mutation：拿掉 `COPYFILE_EXCL`、`interrupted` 不取消、名額不還、對
 
 **檔案**：新增 `spa/src/components/BrowserDownloadRows.tsx`（與測試）；改 `BrowserPane.tsx`、`BrowserPane.tab-switch.test.tsx`、`useBrowserViewState.ts`、`stores/useBrowserLastUrlStore.ts`（與測試）、兩個語系檔
 
-- `BrowserDownloadRows`：放在搜尋列與內容區之間，沒有列就不畫；view 的位置由既有的 `ResizeObserver` 同步。每列是圖示、檔名（過長截斷，`title` 放全名）、失敗時的「下載失敗」、「在 Finder 顯示」、關閉。容器一直掛著並設 `aria-live="polite"`。狀態只來自 `state.downloads`，元件不存。
-- 新字串 `browser.download.show`（zh-TW「在 Finder 顯示」、en「Show in Finder」）、`browser.download.failed`（「下載失敗」、「Download failed」）；關閉用既有的 `common.close`。
+- `BrowserDownloadRows`：放在搜尋列與內容區之間，沒有列就不畫；view 的位置由既有的 `ResizeObserver` 同步。每列是圖示、檔名（過長截斷，`title` 放全名）、失敗時的「下載失敗」、`unmarked` 時的「沒有網路來源標記」、「在 Finder 顯示」、關閉。容器一直掛著並設 `aria-live="polite"`。狀態只來自 `state.downloads`，元件不存。
+- 新字串 `browser.download.show`（zh-TW「在 Finder 顯示」、en「Show in Finder」）、`browser.download.failed`（「下載失敗」、「Download failed」）、`browser.download.unmarked`（「沒有網路來源標記」、「Not marked as downloaded from the web」）；關閉用既有的 `common.close`。
 - `useBrowserLastUrlStore` 的紀錄加 `download?: true`；`record` 多一個選填參數；`merge` 只認 `true`。`state.downloadOnly === url` 時記 `{ from: url, url, download: true }`；之後有頁面載入，既有的 `record` 會把它蓋掉。
 - `BrowserPane` 掛載時，紀錄的 `from` 等於目前的內容網址而且有 `download`，就以 `idle` 開。
 
-測試：完成、失敗、多列的畫面與按鈕送出的參數；兩個方法缺一個時不丟例外；沒有 `downloads` 欄位（舊版 App）時沒有列；用真的 `TabContent` 切走再切回，補送狀態後列還在；`downloadOnly` 記下後重掛以 `idle` 開；內容網址換了就不帶 `idle`；之後載入了頁面就不再帶 `idle`；舊格式與亂寫的 `download` 值讀得進來。
+測試：完成、沒有標記、失敗、多列的畫面與按鈕送出的參數；兩個方法缺一個時不丟例外；沒有 `downloads` 欄位（舊版 App）時沒有列；用真的 `TabContent` 切走再切回，補送狀態後列還在；`downloadOnly` 記下後重掛以 `idle` 開；內容網址換了就不帶 `idle`；之後載入了頁面就不再帶 `idle`；舊格式與亂寫的 `download` 值讀得進來。
 
 ### 4b 的檢查
 
@@ -118,7 +118,7 @@ mutation：拿掉 `COPYFILE_EXCL`、`interrupted` 不取消、名額不還、對
 
 真的 Electron：完成與失敗各一列、view 往下讓出位置；切走再切回；`_blank` 下載連結的分頁在丟棄、重啟後都不再下載，按重新載入才下載（看假伺服器收到幾次請求）。前後截圖各一組。`showItemInFolder` 換成只記錄的假函式，不在共用桌面開 Finder。
 
-請人在新版 App 上看一次：第一次下載時 macOS 可能會問「允許取用下載項目」；「在 Finder 顯示」會選到檔案；打開下載來的 App 時會跳來源警告。
+請人在新版 App 上看一次：第一次下載時 macOS 可能會問「允許取用下載項目」；「在 Finder 顯示」會選到檔案；打開下載來的 App 時會不會跳來源警告（沒有驗證過）。
 
 mutation：`idle` 不看 `from`、`downloadOnly` 等完成才記、不比對視窗、失敗的列也能 `show`。
 
