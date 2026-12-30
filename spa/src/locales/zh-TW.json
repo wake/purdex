@@ -812,6 +812,13 @@
   "browser.move_to_tab": "在主視窗重新開啟此網址",
   "browser.unsupported": "這個版本的 Purdex App 還不支援內建瀏覽器，請更新 App",
   "browser.unsupported_back": "回到新分頁",
+  "browser.error.name": "找不到這個網站",
+  "browser.error.refused": "網站拒絕連線",
+  "browser.error.offline": "沒有網路連線",
+  "browser.error.timeout": "網站太久沒有回應",
+  "browser.error.cert": "網站的憑證有問題，無法安全連線",
+  "browser.error.other": "無法載入網頁（{{code}}）",
+  "browser.error.retry": "重試",
 
   "tray.show_window": "顯示視窗",
   "tray.quit": "結束 Purdex",

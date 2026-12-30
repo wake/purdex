@@ -812,6 +812,13 @@
   "browser.move_to_tab": "Open in main window",
   "browser.unsupported": "This version of the Purdex App doesn't support the built-in browser yet. Update the App.",
   "browser.unsupported_back": "Back to New Tab",
+  "browser.error.name": "This site can't be found",
+  "browser.error.refused": "The site refused to connect",
+  "browser.error.offline": "No internet connection",
+  "browser.error.timeout": "The site took too long to respond",
+  "browser.error.cert": "The site's certificate isn't valid",
+  "browser.error.other": "Can't load the page ({{code}})",
+  "browser.error.retry": "Retry",
 
   "tray.show_window": "Show Window",
   "tray.quit": "Quit Purdex",

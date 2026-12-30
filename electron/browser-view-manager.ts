@@ -39,11 +39,14 @@ interface ViewEntry {
   state: 'active' | 'background'
   lastActiveAt: number
   cleanupListeners?: () => void
+  /** Set while the last main-frame load is a failed one; the view is hidden meanwhile. */
+  error: { code: number; url: string } | null
 }
 
 interface Snapshot {
   url: string
   paneId: string
+  error: ViewEntry['error']
 }
 
 interface TabMetrics {
@@ -112,31 +115,37 @@ export class BrowserViewManager {
       window: win,
       state: 'active',
       lastActiveAt: Date.now(),
+      error: snapshot?.error ?? null,
     }
+    if (entry.error) view.setVisible(false)
     this.views.set(paneId, entry)
 
     // Push state updates to the SPA in the owning window
     const wc = view.webContents
-    const pushState = () => {
-      try {
-        if (entry.window.isDestroyed() || wc.isDestroyed()) return
-        entry.window.webContents.send('browser-view:state-update', paneId, {
-          url: wc.getURL(),
-          title: wc.getTitle(),
-          canGoBack: wc.canGoBack(),
-          canGoForward: wc.canGoForward(),
-          isLoading: wc.isLoading(),
-        })
-      } catch { /* window or webContents may be closed */ }
+    const pushState = () => this.pushStateNow(paneId)
+    // -3 (ERR_ABORTED): the user stopped the load or a newer navigation replaced it.
+    const onFailLoad = (_e: unknown, code: number, _desc: string, failedUrl: string, isMainFrame: boolean) => {
+      if (!isMainFrame || code === -3) return
+      entry.error = { code, url: failedUrl }
+      view.setVisible(false)
+      pushState()
     }
-    wc.on('did-navigate', pushState)
+    // Cleared only here: a load that starts and is stopped leaves Chromium's blank error page in the view.
+    const onNavigate = () => {
+      entry.error = null
+      view.setVisible(true)
+      pushState()
+    }
+    wc.on('did-fail-load', onFailLoad)
+    wc.on('did-navigate', onNavigate)
     wc.on('did-navigate-in-page', pushState)
     wc.on('did-start-loading', pushState)
     wc.on('did-stop-loading', pushState)
     wc.on('page-title-updated', pushState)
 
     entry.cleanupListeners = () => {
-      wc.off('did-navigate', pushState)
+      wc.off('did-fail-load', onFailLoad)
+      wc.off('did-navigate', onNavigate)
       wc.off('did-navigate-in-page', pushState)
       wc.off('did-start-loading', pushState)
       wc.off('did-stop-loading', pushState)
@@ -182,7 +191,10 @@ export class BrowserViewManager {
 
   reload(paneId: string): void {
     const entry = this.views.get(paneId)
-    entry?.view.webContents.reload()
+    if (!entry) return
+    // Nothing has committed in this view (a restored one that got a 204): reload() would do nothing.
+    if (!entry.view.webContents.getURL()) load(entry.view.webContents, entry.url)
+    else entry.view.webContents.reload()
   }
 
   stop(paneId: string): void {
@@ -229,6 +241,7 @@ export class BrowserViewManager {
         canGoBack: wc.canGoBack(),
         canGoForward: wc.canGoForward(),
         isLoading: wc.isLoading(),
+        error: entry.error,
       })
     } catch { /* window or webContents may be closed */ }
   }
@@ -316,6 +329,7 @@ export class BrowserViewManager {
     this.snapshots.set(paneId, {
       url: entry.view.webContents.getURL() || entry.url,
       paneId,
+      error: entry.error,
     })
 
     // Destroy

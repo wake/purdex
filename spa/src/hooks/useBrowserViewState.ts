@@ -6,6 +6,8 @@ export interface BrowserViewState {
   canGoBack: boolean
   canGoForward: boolean
   isLoading: boolean
+  /** Absent from an older App. */
+  error?: { code: number; url: string } | null
 }
 
 const INITIAL_STATE: BrowserViewState = {

@@ -37,12 +37,13 @@
 
 ## 2. 分期
 
-四張 PR，依序做：
+五張 PR，依序做：
 
 | PR | 內容 | 預估 |
 |---|---|---|
 | 1 | Electron 的底：獨立 partition、權限預設拒絕、送件者與參數驗證、log 只記 origin、清掉死程式碼 | 420 行／6 檔 |
-| 2 | 頁面本身：網址正規化、錯誤頁、`window.open`、重啟後回到最後網址 | 600 行／15 檔 |
+| 2a | 頁面本身：網址正規化、錯誤頁 | 430 行／18 檔 |
+| 2b | 頁面本身：`window.open`、重啟後回到最後網址 | 660 行／20 檔 |
 | 3 | 工具列：頁內搜尋、DevTools、「⋯」選單改用原生選單 | 500 行／14 檔 |
 | 4 | 下載與權限提示列（逐站台記住） | 600 行／14 檔 |
 
@@ -74,7 +75,7 @@ PR 1 之後另有一張獨立的小 PR，替其他只該由 App 頁面呼叫的 
 App 頁面呼叫的每個 `browser-view:*` 與 `shell:open-external` handler 都要通過同一個檢查，三項都成立才受理：
 
 1. `BrowserWindow.fromWebContents(sender)?.webContents === sender`（排除 guest view）；
-2. `sender.session === session.defaultSession`（排除 PR 2 放行的 popup，它自己就是一個 BrowserWindow）；
+2. `sender.session === session.defaultSession`（排除 PR 2b 放行的 popup，它自己就是一個 BrowserWindow）；
 3. 送件的是最上層 frame。
 
 不成立就不做事，回 `undefined`。參數檢查型別與長度：`paneId` 1～128 字、網址至多 2 MiB（Chromium 自己的上限，載得動的網址不會被擋）且是 http／https、bounds 是有限數字。
@@ -85,7 +86,7 @@ App 頁面呼叫的每個 `browser-view:*` 與 `shell:open-external` handler 都
 
 只印 origin 與錯誤碼。網址、標題、error 物件都不印。`loadURL()` 的 rejection 要接住。Electron 自己在載入失敗時會往 stderr 印含網址的警告，我們關不掉，列為已知限制。
 
-### 3.5 網址（PR 2）
+### 3.5 網址（PR 2a）
 
 位址列、New Tab、迷你視窗用同一套規則：
 
@@ -93,26 +94,29 @@ App 頁面呼叫的每個 `browser-view:*` 與 `shell:open-external` handler 都
 - `localhost:3000` 要當成主機加埠，不是協定。
 - 有寫協定的照寫的；http／https 以外不開。
 
-迷你視窗是獨立的 HTML，不載入 SPA 模組，所以由 main process 給結果或在該檔重寫一份並用同一張案例表測，PR 2 的計畫再定。
+迷你視窗是獨立的 HTML，但和 SPA 由同一次建置產出，直接匯入同一個函式。
 
-### 3.6 載入失敗（PR 2）
+### 3.6 載入失敗（PR 2a）
 
 - 最上層頁面載入失敗時，內容區改成錯誤頁：圖示、原因、網址、重試。`-3`（使用者停止或被新導覽取代）不算失敗。
-- view 藏起來，錯誤頁是 SPA 的 DOM。重試或任何新導覽開始就收起。
+- view 藏起來，錯誤頁是 SPA 的 DOM，迷你視窗在自己的 HTML 裡放同樣的內容。重試或任何新導覽開始就收起；沒有載入成功（例如按了停止）就回到錯誤頁。
 - 憑證錯誤照 Electron 預設拒絕，顯示同一個錯誤頁，不提供「仍要繼續」。
 
-### 3.7 `window.open`（PR 2）
+### 3.7 `window.open`（PR 2b）
 
 - `foreground-tab`／`background-tab`：在 App 裡開新分頁。
 - `new-window`：開一個真的小視窗，保留 `window.opener`，OAuth 才走得完。它沿用同一個 partition、不帶 preload、只能導覽到 http／https（另准 `about:blank` 起始）、自己不能再開視窗；視窗標題固定顯示目前的 origin。
-- 每個 pane 同時最多 3 個小視窗，10 秒內最多開 5 個分頁，超過就忽略。
-- 原 pane 關閉時，小視窗一起關。
+- 網頁用程式開的：每個 pane 同時最多 3 個小視窗，10 秒內最多 5 個分頁，超過就忽略。
+- 使用者自己點的連結不受上一條限制，兩邊分開計數。guest 的 preload 只送真的點擊（`isTrusted`；`_blank`、Shift、Cmd、中鍵），偽造的當成網頁用程式開的；main 對這條另設 10 秒 30 次，只用來擋被攻破的 renderer。
+- 小視窗只採用網頁給的寬高（有上下限），置頂、無邊框等其他要求不理。
+- 原 pane 關閉、拆成獨立分頁或換成別的內容時，小視窗一起關；還有小視窗開著的 pane 不會因為閒置被丟棄。
+- 迷你視窗裡的網頁要開分頁時，開在它的主視窗。
 
-### 3.8 重啟後回到最後網址（PR 2）
+### 3.8 重啟後回到最後網址（PR 2b）
 
 - 每個 pane 的最後網址存在**這台裝置**，不寫回分頁內容：分頁內容會同步，寫回去會讓別台 Mac 上的同一個分頁跟著跳頁。
 - 存 `{ from: 分頁內容的網址, url: 最後網址 }`。`from` 和目前的分頁內容不同時不採用。
-- 只記成功載入的頁面；分頁關閉時刪掉。
+- 只記成功載入的頁面（main 回報的 `loadedUrl`，不是當下的網址）；分頁關閉時刪掉。
 
 ### 3.9 頁內搜尋、DevTools、選單（PR 3）
 
