@@ -1,6 +1,5 @@
 // What one pane's page may open, and how often.
 import { BrowserWindow, type BrowserWindowConstructorOptions, type WebContents } from 'electron'
-import { BROWSER_PARTITION } from './browser-session'
 import { isAllowedUrl, logUrlError } from './browser-url'
 
 const WINDOW_MS = 10_000
@@ -33,7 +32,7 @@ function clamp(written: string | undefined, min: number, max: number, fallback: 
 /** The url each popup was opened for. */
 export const openedUrls = new WeakMap<BrowserWindow, string>()
 
-function openPopup(url: string, features: Record<string, string | undefined>, options: BrowserWindowConstructorOptions): BrowserWindow {
+function openPopup(url: string, features: Record<string, string | undefined>, options: BrowserWindowConstructorOptions, partition: string): BrowserWindow {
   // None for some opens (a scripted Shift-click): then nothing puts the window in the browser session or loads it.
   const guest = (options as { webContents?: WebContents }).webContents
   const win = new BrowserWindow({
@@ -42,7 +41,7 @@ function openPopup(url: string, features: Record<string, string | undefined>, op
     title: 'about:blank',
     ...(guest
       ? { webPreferences: options.webPreferences, webContents: guest }
-      : { webPreferences: { partition: BROWSER_PARTITION, sandbox: true, contextIsolation: true } }),
+      : { webPreferences: { partition, sandbox: true, contextIsolation: true } }),
   })
   const wc = win.webContents
 
@@ -79,7 +78,7 @@ export interface PageWindows {
   popupOf(wc: WebContents): BrowserWindow | undefined
 }
 
-export function attachPageWindows(wc: WebContents, openTab: (url: string) => void): PageWindows {
+export function attachPageWindows(wc: WebContents, openTab: (url: string) => void, partition: string): PageWindows {
   const allowTab = limiter(MAX_TABS)
   const popups = new Set<BrowserWindow>()
 
@@ -93,7 +92,7 @@ export function attachPageWindows(wc: WebContents, openTab: (url: string) => voi
         return {
           action: 'allow',
           createWindow: (options) => {
-            const win = openPopup(url, written, options)
+            const win = openPopup(url, written, options, partition)
             popups.add(win)
             openedUrls.set(win, url)
             win.on('closed', () => popups.delete(win))

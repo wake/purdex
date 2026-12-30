@@ -10,6 +10,10 @@ const h = vi.hoisted(() => ({
   loadError: undefined as unknown,
   metrics: [] as unknown[],
   downloads: [] as ((...args: unknown[]) => void)[],
+  hostDownloads: [] as ((...args: unknown[]) => void)[],
+  template: [] as { label?: string; enabled?: boolean; click?: () => void }[],
+  openExternal: vi.fn(),
+  hosts: { prepare: vi.fn(), reasonOf: vi.fn() },
 }))
 
 function fakeContents() {
@@ -22,7 +26,8 @@ function fakeContents() {
     on: vi.fn((event: string, fn: (...args: unknown[]) => void) => { listeners.set(event, (listeners.get(event) ?? new Set()).add(fn)) }),
     off: vi.fn((event: string, fn: (...args: unknown[]) => void) => { listeners.get(event)?.delete(fn) }),
     emit: (event: string, ...args: unknown[]) => listeners.get(event)?.forEach((fn) => fn(...args)),
-    getTitle: () => '', canGoBack: () => false, canGoForward: () => false, isLoading: () => false,
+    getTitle: () => '', canGoBack: vi.fn(() => false), canGoForward: vi.fn(() => false), isLoading: () => false,
+    stop: vi.fn(), goBack: vi.fn(), goForward: vi.fn(), reload: vi.fn(),
     isDestroyed: () => false,
     getOSProcessId: () => 1,
     findInPage: vi.fn(() => 1), stopFindInPage: vi.fn(), focus: vi.fn(),
@@ -50,11 +55,13 @@ vi.mock('electron', () => ({
     constructor() { h.popups.push(this) }
   },
   app: { getAppMetrics: () => h.metrics },
+  Menu: { buildFromTemplate: (template: typeof h.template) => { h.template = template; return { popup: vi.fn() } } },
+  clipboard: {},
   session: {
     fromPartition: (name: string) => ({
       setPermissionRequestHandler: () => h.calls.push(`request-handler ${name}`),
       setPermissionCheckHandler: () => h.calls.push(`check-handler ${name}`),
-      on: (event: string, fn: (...args: unknown[]) => void) => { if (event === 'will-download' && name === 'persist:browser') h.downloads.push(fn) },
+      on: (event: string, fn: (...args: unknown[]) => void) => { if (event === 'will-download') (name === 'persist:browser' ? h.downloads : h.hostDownloads).push(fn) },
     }),
   },
 }))
@@ -69,7 +76,7 @@ const views = () => h.views as FakeView[]
 
 async function newManager() {
   const { BrowserViewManager } = await import('./browser-view-manager')
-  return new BrowserViewManager()
+  return new BrowserViewManager(h.hosts)
 }
 
 const PAGE = 'https://a.example:8443/secret/path?token=1#frag'
@@ -82,6 +89,9 @@ describe('BrowserViewManager', () => {
     h.views.length = 0
     h.popups.length = 0
     h.downloads.length = 0
+    h.hostDownloads.length = 0
+    h.hosts.prepare.mockReset().mockResolvedValue({ ok: true })
+    h.hosts.reasonOf.mockReset()
     h.metrics = []
     h.loadError = undefined
   })
@@ -710,6 +720,352 @@ describe('BrowserViewManager', () => {
       fail(-102)
       emit('did-navigate')
       expect(sent()).toEqual([])
+    })
+  })
+
+  describe('host pane', () => {
+    const DEV = 'http://localhost:3000/'
+    const DEV2 = 'http://localhost:4000/'
+    const flush = () => vi.advanceTimersByTimeAsync(0)
+    const loads = (i = 0) => views()[i].webContents.loadURL.mock.calls.map(([url]) => url)
+    type Sends = { webContents: { send: ReturnType<typeof vi.fn> } }
+    /** Every prepare() from here on waits to be answered, in the order asked. */
+    function held() {
+      const answers: ((result: unknown) => void)[] = []
+      h.hosts.prepare.mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
+      return async (i: number, result: unknown = { ok: true }) => { answers[i](result); await flush() }
+    }
+    async function opened(url = DEV, hostId = 'hostA') {
+      const m = await newManager()
+      const w = win() as unknown as Sends
+      const open = (to = url, host: string | undefined = hostId) => m.open(w as never, to, 'p1', w as never, undefined, host || undefined)
+      open()
+      const view = views()[0]
+      const state = () => { m.pushStateNow('p1'); return w.webContents.send.mock.calls.at(-1)![2] as Record<string, unknown> }
+      const discard = () => { m.background('p1'); vi.advanceTimersByTime(5 * 60 * 1000) }
+      return { m, w, open, view, wc: view.webContents, emit: view.webContents.emit, state, discard }
+    }
+
+    it.each([DEV, PAGE])('loads %s only once the host is ready, in the host\'s own session', async (url) => {
+      const answer = held()
+      const { view, state } = await opened(url)
+      const { hostPartition } = await import('./browser-host-session')
+      const partition = hostPartition('hostA')
+      expect(view.options).toMatchObject({ webPreferences: { partition } })
+      expect(h.calls).toEqual([`request-handler ${partition}`, `check-handler ${partition}`, 'view'])
+      expect(h.hosts.prepare.mock.calls).toEqual([['hostA']])
+      expect(loads()).toEqual([])
+      expect(state()).toMatchObject({ isLoading: true })
+      await answer(0)
+      expect(loads()).toEqual([url])
+      expect(state()).toMatchObject({ isLoading: false, error: null })
+    })
+
+    // Lead's condition: never a direct connection, nor persist:browser, after a refusal.
+    it.each([['port-closed', -102], ['host-offline', -2], ['unauthorized', -2], ['unsupported', -2], ['host-missing', -2], ['other', -2], ['rejected', -2]])(
+      'never loads when prepare says %s, and retry asks again', async (reason, code) => {
+        if (reason === 'rejected') h.hosts.prepare.mockRejectedValue(new Error('x'))
+        else h.hosts.prepare.mockResolvedValue({ ok: false, reason })
+        const { m, wc, view, state } = await opened(PAGE)
+        await flush()
+        const error = { code, url: PAGE, reason: reason === 'rejected' ? 'other' : reason }
+        expect(state()).toMatchObject({ error, isLoading: false })
+        expect(view.setVisible).toHaveBeenLastCalledWith(false)
+        m.navigate('p1', DEV)
+        await flush()
+        m.reload('p1')
+        await flush()
+        expect(h.hosts.prepare).toHaveBeenCalledTimes(3)
+        expect(loads()).toEqual([])
+        expect(wc.reload).not.toHaveBeenCalled()
+      })
+
+    it('retry loads the url that failed, not the page still in the view', async () => {
+      const { m, wc, state, emit } = await opened()
+      await flush()
+      emit('did-navigate')
+      h.hosts.prepare.mockResolvedValueOnce({ ok: false, reason: 'port-closed' })
+      m.navigate('p1', DEV2)
+      await flush()
+      m.reload('p1')
+      await flush()
+      expect(loads()).toEqual([DEV, DEV2])
+      expect(wc.reload).not.toHaveBeenCalled()
+      expect(state().error).toMatchObject({ url: DEV2 })
+      emit('did-navigate')
+      m.reload('p1')
+      expect(wc.reload).toHaveBeenCalledTimes(1)
+    })
+
+    type Opened = Awaited<ReturnType<typeof opened>>
+    const back = ({ m, wc }: Opened) => { wc.canGoBack.mockReturnValue(true); m.goBack('p1') }
+    const forward = ({ m, wc }: Opened) => { wc.canGoForward.mockReturnValue(true); m.goForward('p1') }
+    it.each<[string, (o: Opened) => void]>([
+      ['stop', ({ m }) => m.stop('p1')],
+      ['going back', back],
+      ['going forward', forward],
+      ['closing the pane', ({ m, w }) => m.destroy('p1', w as never)],
+      ['closing the window', ({ m, w }) => m.cleanupForWindow(w as never)],
+      ['quitting', ({ m }) => m.destroyAll()],
+      ['discarding', ({ discard }) => discard()],
+    ])('%s drops the load being waited for', async (_name, act) => {
+      const answer = held()
+      const o = await opened()
+      act(o)
+      await answer(0)
+      await answer(0, { ok: false, reason: 'other' })
+      expect(loads()).toEqual([])
+      expect(o.view.setVisible).not.toHaveBeenCalled()
+    })
+
+    it.each<[string, (o: Opened) => void, string]>([
+      ['two navigations', ({ m }) => m.navigate('p1', DEV2), DEV2],
+      ['stop then navigate', ({ m }) => { m.stop('p1'); m.navigate('p1', DEV2) }, DEV2],
+      ['stop then reload', ({ m }) => { m.stop('p1'); m.reload('p1') }, DEV],
+      ['reload while waiting', ({ m }) => m.reload('p1'), DEV],
+    ])('%s: only the last intent loads or fails', async (_name, act, url) => {
+      const answer = held()
+      const o = await opened()
+      act(o)
+      await answer(0, { ok: false, reason: 'other' })
+      expect(o.state()).toMatchObject({ error: null, isLoading: true })
+      await answer(1)
+      expect(loads()).toEqual([url])
+    })
+
+    it('reads 0.0.0.0 as the host\'s localhost when a view opens, from a snapshot too, but not without a host', async () => {
+      const ANY = 'http://0.0.0.0:3000/'
+      const { wc, emit, open, discard } = await opened(ANY)
+      await flush()
+      expect(loads()).toEqual([DEV])
+      wc.getURL.mockReturnValue(ANY) // the page sent itself there
+      emit('did-navigate')
+      discard()
+      open()
+      await flush()
+      expect(loads(1)).toEqual([DEV])
+      h.views.length = 0
+      await opened(ANY, '')
+      expect(loads()).toEqual([ANY])
+    })
+
+    it('a later url that never commits does not take over the failure shown, and is what retry asks for', async () => {
+      h.hosts.prepare.mockResolvedValueOnce({ ok: false, reason: 'port-closed' })
+      const { m, open, state, discard } = await opened()
+      await flush()
+      m.navigate('p1', DEV2) // answers 204: no commit, no failure
+      await flush()
+      expect(state().error).toMatchObject({ url: DEV, code: -102, reason: 'port-closed' })
+      m.reload('p1')
+      await flush()
+      discard()
+      open()
+      await flush()
+      expect([loads(0), loads(1)]).toEqual([[DEV2, DEV2], [DEV2]])
+    })
+
+    it('an earlier failure clears when the fragment asked for moves the page still in the view, and only then', async () => {
+      const { m, view, state, emit } = await opened()
+      await flush()
+      emit('did-navigate')
+      h.hosts.prepare.mockResolvedValueOnce({ ok: false, reason: 'port-closed' })
+      m.navigate('p1', DEV2, DEV2)
+      await flush()
+      emit('did-navigate-in-page', {}, `${DEV}#own`, true)
+      m.navigate('p1', `${DEV}#section`, `${DEV}#section`)
+      await flush()
+      emit('did-navigate-in-page', {}, `${DEV}#other`, true)
+      expect(state().error).toMatchObject({ url: DEV2 })
+      expect(view.setVisible).toHaveBeenLastCalledWith(false)
+      emit('did-navigate-in-page', {}, `${DEV}#section`, true)
+      expect(state()).toMatchObject({ error: null, loaded: { url: `${DEV}#section`, from: `${DEV}#section` } })
+      expect(view.setVisible).toHaveBeenLastCalledWith(true)
+    })
+
+    it('a fragment asked for on the proxy\'s refusal page asks the host again, and one it takes itself does nothing', async () => {
+      const { m, wc, view, state, emit } = await opened()
+      await flush()
+      emit('did-navigate')
+      const { loaded } = state()
+      h.hosts.reasonOf.mockReturnValueOnce('port-closed')
+      emit('did-navigate')
+      emit('did-navigate-in-page', {}, `${DEV}#own`, true)
+      expect(wc.reload).not.toHaveBeenCalled()
+      m.navigate('p1', `${DEV}#a`)
+      await flush()
+      emit('did-navigate-in-page', {}, `${DEV}#a`, true)
+      expect(wc.reload).toHaveBeenCalledTimes(1)
+      expect(state()).toMatchObject({ error: { reason: 'port-closed' }, loaded })
+      expect(view.setVisible).toHaveBeenLastCalledWith(false)
+    })
+
+    it('discarding while waiting keeps the new target and the host', async () => {
+      const answer = held()
+      const { m, open, discard } = await opened()
+      await answer(0)
+      m.navigate('p1', DEV2)
+      discard()
+      open()
+      await answer(1)
+      await answer(2)
+      expect(loads(0)).toEqual([DEV])
+      expect(loads(1)).toEqual([DEV2])
+      expect(views()[1].options).toEqual(views()[0].options)
+    })
+
+    it('stops the running load first, and a page committing during the wait stays the old content\'s', async () => {
+      const answer = held()
+      const { m, wc, state, emit } = await opened()
+      emit('did-navigate')
+      expect(state().loaded).toBeNull()
+      emit('did-navigate-in-page', {}, DEV, true)
+      expect(state().loaded).toBeNull()
+      await answer(0)
+      emit('did-navigate')
+      wc.stop.mockClear()
+      m.navigate('p1', DEV2, DEV2)
+      expect(wc.stop).toHaveBeenCalledTimes(1)
+      emit('did-navigate')
+      expect(state().loaded).toMatchObject({ from: DEV })
+    })
+
+    it('the url asked for is what leaves the pane while it waits or has failed', async () => {
+      const answer = held()
+      const { MiniWindowManager } = await import('./mini-browser-window')
+      const { showBrowserMenu } = await import('./browser-view-menu')
+      const { m, w, emit } = await opened()
+      await answer(0)
+      emit('did-navigate')
+      const entry = m.getEntry('p1')!
+      m.navigate('p1', DEV2)
+      const mini = { open: vi.fn(), moveToTab: vi.fn() }
+      entry.window = entry.tabWindow = { ...(w as object), getContentBounds: () => ({ width: 9, height: 9 }) } as never
+      showBrowserMenu(entry, entry.window, { x: 1, y: 1 }, undefined, mini as never, h.openExternal)
+      h.template.find((i) => i.label === 'Open in mini browser')!.click!()
+      expect(mini.open.mock.calls).toEqual([[entry.window, DEV2, 'hostA']])
+      expect(m.getCurrentState('p1')?.url).toBe(DEV2)
+      await answer(1, { ok: false, reason: 'other' })
+      expect(m.getCurrentState('p1')?.url).toBe(DEV2)
+
+      const parent = win() as unknown as Sends
+      const minis = new MiniWindowManager(m)
+      minis.open(parent as never, DEV, 'hostA')
+      expect(m.getEntry('mini-1')?.hostId).toBe('hostA')
+      minis.moveToTab('mini-1')
+      expect(parent.webContents.send.mock.calls).toEqual([['browser-view:open-in-tab', DEV, 'hostA']])
+    })
+
+    it('the system browser is off for a loopback page, also if it became one after the menu opened', async () => {
+      const { showBrowserMenu } = await import('./browser-view-menu')
+      const { m, wc } = await opened(PAGE)
+      await flush()
+      const window = { getContentBounds: () => ({ width: 9, height: 9 }) }
+      const entry = m.getEntry('p1')!
+      entry.window = window as never
+      const item = () => {
+        showBrowserMenu(entry, window as never, { x: 1, y: 1 }, undefined, {} as never, h.openExternal)
+        return h.template[0]
+      }
+      const external = item()
+      expect(external.enabled).toBe(true)
+      wc.getURL.mockReturnValue(DEV)
+      external.click!()
+      expect(h.openExternal).not.toHaveBeenCalled()
+      expect(item().enabled).toBe(false)
+    })
+
+    it('refuses https loopback without asking the host or loading', async () => {
+      const { m, view, state } = await opened('https://localhost:8443/')
+      const error = { code: -2, url: 'https://localhost:8443/', reason: 'https-loopback' }
+      expect(state()).toMatchObject({ error, isLoading: false })
+      m.reload('p1')
+      await flush()
+      expect(h.hosts.prepare).not.toHaveBeenCalled()
+      expect(loads()).toEqual([])
+      expect(view.setVisible).toHaveBeenLastCalledWith(false)
+    })
+
+    it('reports a redirect into https loopback the same way', async () => {
+      const { state, emit } = await opened()
+      emit('did-fail-load', {}, -111, 'ERR', 'https://localhost/', true)
+      expect(state().error).toEqual({ code: -2, url: 'https://localhost/', reason: 'https-loopback' })
+    })
+
+    it('shows the proxy\'s 502 as an error, and a dev server\'s own 502 as a page', async () => {
+      const { view, state, emit } = await opened()
+      await flush()
+      h.hosts.reasonOf.mockReturnValueOnce('port-closed')
+      emit('did-navigate', {}, DEV, 502, 'proxy words')
+      expect(h.hosts.reasonOf).toHaveBeenCalledWith('hostA', 'proxy words')
+      expect(state()).toMatchObject({ error: { code: -102, url: DEV, reason: 'port-closed' }, loaded: null })
+      expect(view.setVisible).toHaveBeenLastCalledWith(false)
+      emit('did-navigate', {}, DEV, 502, 'Bad Gateway')
+      expect(state()).toMatchObject({ error: null, loaded: { url: DEV } })
+      expect(view.setVisible).toHaveBeenLastCalledWith(true)
+    })
+
+    it.each([['another host', 'hostB'], ['no host', '']])('reopened with %s, the old view or snapshot is not reused', async (_name, host) => {
+      const { open, wc, discard, m } = await opened()
+      await flush()
+      open(DEV, host)
+      await flush()
+      expect(wc.close).toHaveBeenCalled()
+      expect(loads(1)).toEqual([DEV])
+      discard()
+      views()[1].webContents.getURL.mockReturnValue(DEV2)
+      open(PAGE, 'hostA')
+      await flush()
+      expect(loads(2)).toEqual([PAGE])
+      expect(m.getEntry('p1')?.hostId).toBe('hostA')
+    })
+
+    it('a page\'s new tab keeps the host for loopback only', async () => {
+      const { m, w } = await opened()
+      const entry = m.getEntry('p1')!
+      m.openTab(entry, DEV2)
+      m.openTab(entry, PAGE)
+      expect(w.webContents.send.mock.calls.filter(([c]) => c === 'browser-view:open-in-tab')).toEqual([
+        ['browser-view:open-in-tab', DEV2, 'hostA'], ['browser-view:open-in-tab', PAGE],
+      ])
+    })
+
+    it.each([['its host\'s localhost in a host pane', 'hostA', 'http://localhost:3000/a'], ['as written in any other', '', 'http://0.0.0.0:3000/a']])(
+      '0.0.0.0 in a new tab or the address bar is %s', async (_name, host, url) => {
+        const { m, w } = await opened(PAGE, host)
+        const tab = { isDestroyed: () => false, webContents: { send: vi.fn() } }
+        const entry = m.getEntry('p1')!
+        entry.tabWindow = tab as never
+        m.openTab(entry, 'http://0.0.0.0:3000/a')
+        expect(tab.webContents.send.mock.calls).toEqual([['browser-view:open-in-tab', url, ...(host ? [host] : [])]])
+        m.navigate('p1', 'http://0.0.0.0:3000/a')
+        await flush()
+        expect(loads().at(-1)).toBe(url)
+        expect(entry.url).toBe(url)
+        tab.isDestroyed = () => true
+        entry.url = ''
+        m.openTab(entry, 'http://0.0.0.0:3000/a')
+        expect(entry.url).toBe(url)
+        expect(w.webContents.send).not.toHaveBeenCalledWith('browser-view:open-in-tab', expect.anything())
+      })
+
+    it('takes downloads like any pane', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { m, wc } = await opened()
+      const item = { getFilename: () => 'a.pdf', getURL: () => DEV, getURLChain: () => [DEV] }
+      h.hostDownloads[0]({ preventDefault: vi.fn() }, item, wc)
+      expect(m.downloads.rows('p1')).toHaveLength(1)
+    })
+
+    it('a pane without a host never asks about one', async () => {
+      const { m, emit } = await opened(DEV, '')
+      const entry = m.getEntry('p1')!
+      m.navigate('p1', 'https://localhost/')
+      m.reload('p1')
+      emit('did-navigate', {}, DEV, 502, 'x')
+      emit('did-fail-load', {}, -102, 'ERR', 'https://localhost/', true)
+      expect(entry.error).toEqual({ code: -102, url: 'https://localhost/' })
+      expect(h.hosts.prepare).not.toHaveBeenCalled()
+      expect(h.hosts.reasonOf).not.toHaveBeenCalled()
     })
   })
 })

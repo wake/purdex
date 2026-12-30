@@ -4,12 +4,11 @@ import { BROWSER_PARTITION, ensureBrowserSession } from './browser-session'
 import { attachPageWindows, type PageWindows } from './browser-popups'
 import { attachFind, requestFind, type PageFind } from './browser-find'
 import { BrowserDownloads, downloadPane } from './browser-downloads'
-import { isAllowedUrl, logUrlError } from './browser-url'
+import { isAllowedUrl } from './browser-url'
+import { hostPartition } from './browser-host-session'
+import { hostError, isHttpsLoopback, loadPage, wantedUrl, type HostSessions, type LoadError } from './browser-view-load'
+import { hostFor, hostUrl } from './loopback-url'
 import { checkMemoryLimit, getMetrics, type TabMetrics } from './browser-view-memory'
-
-function load(wc: WebContents, url: string): void {
-  wc.loadURL(url).catch((err) => logUrlError('[browser-view] loadURL failed:', url, err))
-}
 
 interface Bounds {
   x: number
@@ -22,6 +21,10 @@ export interface ViewEntry {
   view: WebContentsView
   paneId: string
   url: string
+  /** The host whose loopback this pane shows; fixed for the life of the view. */
+  hostId?: string
+  /** The load waiting for that host to be ready. Replaced or cleared, it never happens. */
+  pending: { url: string } | null
   window: BrowserWindow
   /** Where the page's new tabs go: a mini window has no tab strip, so its parent. */
   tabWindow: BrowserWindow
@@ -31,7 +34,7 @@ export interface ViewEntry {
   lastActiveAt: number
   cleanupListeners?: () => void
   /** Set while the last main-frame load is a failed one; the view is hidden meanwhile. */
-  error: { code: number; url: string } | null
+  error: LoadError | null
   /** The pane content's url this view is showing pages for; the page itself may have moved on from it. */
   from: string
   /** The last main-frame page that committed; null until one has. A 204, a stop or a failure leaves it. */
@@ -46,6 +49,7 @@ export interface Snapshot {
   error: ViewEntry['error']
   from: string
   window: BrowserWindow
+  hostId?: string
 }
 
 const DEFAULTS = {
@@ -60,13 +64,21 @@ export class BrowserViewManager {
   private checkInterval: ReturnType<typeof setInterval> | null = null
   readonly downloads = new BrowserDownloads({ paneOf: (wc) => downloadPane(this.views.values(), wc), changed: (paneId) => this.pushStateNow(paneId) })
 
-  constructor() {
+  constructor(private hosts: HostSessions) {
     // Periodic memory check
     this.checkInterval = setInterval(() => checkMemoryLimit(this.views, () => this.backgroundOldestFirst(), (paneId) => this.discard(paneId)), 30_000)
   }
 
   /** `from`: the pane content's url, when `url` may be a later page of it. An older SPA sends none: what is kept is then shown as it is. */
-  open(win: BrowserWindow, url: string, paneId: string, tabWindow = win, from?: string): void {
+  open(win: BrowserWindow, url: string, paneId: string, tabWindow = win, from?: string, hostId?: string): void {
+    // A view or snapshot of another host is in another partition: the pane starts over.
+    const other = this.views.get(paneId)
+    if (other && other.hostId !== hostId) this.destroy(paneId, other.window)
+    if (this.snapshots.has(paneId) && this.snapshots.get(paneId)?.hostId !== hostId) {
+      this.snapshots.delete(paneId)
+      this.downloads.forget(paneId)
+    }
+
     // If already exists, just activate
     const existing = this.views.get(paneId)
     if (existing) {
@@ -79,35 +91,36 @@ export class BrowserViewManager {
     // Check for snapshot (discarded view) — use saved URL instead of prop
     const saved = this.snapshots.get(paneId)
     const snapshot = from === undefined || saved?.from === from ? saved : undefined
-    const loadUrl = snapshot ? snapshot.url : url
+    const loadUrl = hostUrl(snapshot ? snapshot.url : url, hostId)
     this.snapshots.delete(paneId)
 
     if (!isAllowedUrl(loadUrl)) return
 
-    ensureBrowserSession(BROWSER_PARTITION, (event, item, wc) => this.downloads.onWillDownload(event, item, wc))
+    const partition = hostId ? hostPartition(hostId) : BROWSER_PARTITION
+    ensureBrowserSession(partition, (event, item, wc) => this.downloads.onWillDownload(event, item, wc))
     const view = new WebContentsView({
       webPreferences: {
         contextIsolation: true,
         sandbox: true,
         backgroundThrottling: false, // Active — no throttling
         preload: join(__dirname, '../preload/browserViewPreload.js'),
-        partition: BROWSER_PARTITION,
+        partition,
       },
     })
 
     // Security: restrict new windows and navigation to http/https
-    const pageWindows = attachPageWindows(view.webContents, (to) => this.openTab(entry, to))
+    const pageWindows = attachPageWindows(view.webContents, (to) => this.openTab(entry, to), partition)
     view.webContents.on('will-navigate', (event, navUrl) => {
       if (!isAllowedUrl(navUrl)) event.preventDefault()
     })
 
     win.contentView.addChildView(view)
-    load(view.webContents, loadUrl)
-
     const entry: ViewEntry = {
       view,
       paneId,
       url: loadUrl,
+      hostId,
+      pending: null,
       window: win,
       tabWindow,
       pageWindows,
@@ -124,24 +137,50 @@ export class BrowserViewManager {
     // Push state updates to the SPA in the owning window
     const wc = view.webContents
     const pushState = () => this.pushStateNow(paneId)
+    // The committed document is the proxy's refusal, not a page: moving within it shows nothing.
+    let refused = false
     // -3 (ERR_ABORTED): the user stopped the load or a newer navigation replaced it.
     const onFailLoad = (_e: unknown, code: number, _desc: string, failedUrl: string, isMainFrame: boolean) => {
       if (!isMainFrame || code === -3) return
-      entry.error = { code, url: failedUrl }
+      // The proxy refuses it before any tunnel: links, redirects and history end up here.
+      entry.error = hostId && isHttpsLoopback(failedUrl) ? hostError(failedUrl, 'https-loopback') : { code, url: failedUrl }
       view.setVisible(false)
       pushState()
     }
     // Cleared only here: a load that starts and is stopped leaves Chromium's blank error page in the view.
-    const onNavigate = () => {
+    const onNavigate = (_e?: unknown, _url?: string, _status?: number, statusText = '') => {
+      // The proxy's 502 arrives as a page; a dev server's own 502 has no reason in it and is shown.
+      const reason = hostId ? this.hosts.reasonOf(hostId, statusText) : undefined
+      refused = !!reason
+      if (reason) {
+        entry.error = hostError(wc.getURL(), reason)
+        view.setVisible(false)
+        return pushState()
+      }
       entry.error = null
-      entry.loaded = { url: wc.getURL(), from: entry.from }
+      // A page committing while another is waited for is still the old content's.
+      const from = entry.pending ? entry.loaded?.from : entry.from
+      if (from !== undefined) entry.loaded = { url: wc.getURL(), from }
       view.setVisible(true)
       pushState()
     }
     const onNavigateInPage = (_e: unknown, pageUrl: string, isMainFrame: boolean) => {
+      // An earlier failure never left this document, and the url asked for since turned out to be a place in it.
+      const next = entry.error?.next
+      const arrived = isMainFrame && !entry.pending && !!next && new URL(next).href === pageUrl
+      if (refused) {
+        // Chromium only moved within the refusal, so nothing asked the host again.
+        if (arrived) wc.reload()
+        return pushState()
+      }
+      if (arrived) {
+        entry.error = null
+        view.setVisible(true)
+      }
       // Still the same document, so still the same content's, whatever url it takes: a swap that answers 204 leaves it
-      // in place.
-      if (isMainFrame) entry.loaded = { url: pageUrl, from: entry.loaded?.from ?? entry.from }
+      // in place. Arriving where asked is the current content's, as a commit would be.
+      const from = arrived ? entry.from : entry.loaded?.from ?? (entry.pending ? undefined : entry.from)
+      if (isMainFrame && from !== undefined) entry.loaded = { url: pageUrl, from }
       pushState()
     }
     wc.on('did-fail-load', onFailLoad)
@@ -160,6 +199,7 @@ export class BrowserViewManager {
       wc.off('page-title-updated', pushState)
     }
 
+    this.load(entry, loadUrl)
     this.clearTimer(paneId)
   }
 
@@ -172,17 +212,17 @@ export class BrowserViewManager {
   navigate(paneId: string, url: string, from?: string): void {
     const entry = this.views.get(paneId)
     if (entry && isAllowedUrl(url)) {
-      if (from !== undefined) {
-        entry.from = from
+      if (from !== undefined) entry.from = from
+      url = hostUrl(url, entry.hostId)
+      entry.url = url
+      entry.downloadOnly = undefined
+      this.load(entry, url, from === undefined ? undefined : () => {
         // Only the fragment differs: the document stays and just moves, so did-navigate never says it is the new content's.
         const { loaded } = entry
         if (loaded && !entry.error && url.includes('#') && new URL(url).href.split('#')[0] === loaded.url.split('#')[0]) {
           entry.loaded = { url: new URL(url).href, from }
         }
-      }
-      entry.url = url
-      entry.downloadOnly = undefined
-      load(entry.view.webContents, url)
+      })
     }
   }
 
@@ -196,6 +236,7 @@ export class BrowserViewManager {
   goBack(paneId: string): void {
     const entry = this.views.get(paneId)
     if (entry?.view.webContents.canGoBack()) {
+      this.dropPending(entry)
       entry.view.webContents.goBack()
     }
   }
@@ -203,6 +244,7 @@ export class BrowserViewManager {
   goForward(paneId: string): void {
     const entry = this.views.get(paneId)
     if (entry?.view.webContents.canGoForward()) {
+      this.dropPending(entry)
       entry.view.webContents.goForward()
     }
   }
@@ -210,14 +252,29 @@ export class BrowserViewManager {
   reload(paneId: string): void {
     const entry = this.views.get(paneId)
     if (!entry) return
+    // A host pane still waiting, or refused: the view may hold the page before, so ask for the wanted one again.
+    const again = wantedUrl(entry, '')
+    if (again) this.load(entry, again)
     // Nothing has committed in this view (a restored one that got a 204): reload() would do nothing.
-    if (!entry.view.webContents.getURL()) load(entry.view.webContents, entry.url)
+    else if (!entry.view.webContents.getURL()) this.load(entry, entry.url)
     else entry.view.webContents.reload()
   }
 
   stop(paneId: string): void {
     const entry = this.views.get(paneId)
-    entry?.view.webContents.stop()
+    if (!entry) return
+    this.dropPending(entry)
+    entry.view.webContents.stop()
+  }
+
+  private load(entry: ViewEntry, url: string, starting?: () => void): void {
+    loadPage(entry, url, this.hosts, () => this.pushStateNow(entry.paneId), starting)
+  }
+
+  private dropPending(entry: ViewEntry): void {
+    if (!entry.pending) return
+    entry.pending = null
+    this.pushStateNow(entry.paneId)
   }
 
   print(paneId: string): void {
@@ -232,6 +289,7 @@ export class BrowserViewManager {
     if (!entry || entry.window !== win) return
     this.downloads.forget(paneId)
     this.clearTimer(paneId)
+    entry.pending = null
     entry.cleanupListeners?.()
     try {
       entry.window.contentView.removeChildView(entry.view)
@@ -244,9 +302,11 @@ export class BrowserViewManager {
 
   openTab(entry: ViewEntry, url: string): void {
     try {
-      if (!entry.tabWindow.isDestroyed()) entry.tabWindow.webContents.send('browser-view:open-in-tab', url)
+      const to = hostUrl(url, entry.hostId)
+      const hostId = hostFor(to, entry.hostId)
+      if (!entry.tabWindow.isDestroyed()) entry.tabWindow.webContents.send('browser-view:open-in-tab', to, ...(hostId ? [hostId] : []))
       // A mini window outlives its parent; the link then opens in place instead of doing nothing.
-      else this.navigate(entry.paneId, url)
+      else this.navigate(entry.paneId, to)
     } catch { /* window may be closed */ }
   }
 
@@ -273,7 +333,7 @@ export class BrowserViewManager {
         title: wc.getTitle(),
         canGoBack: wc.canGoBack(),
         canGoForward: wc.canGoForward(),
-        isLoading: wc.isLoading(),
+        isLoading: wc.isLoading() || !!entry.pending,
         error: entry.error,
         loaded: entry.loaded,
         find: entry.find.result,
@@ -287,7 +347,7 @@ export class BrowserViewManager {
     const entry = this.views.get(paneId)
     if (!entry || entry.view.webContents.isDestroyed()) return undefined
     return {
-      url: entry.view.webContents.getURL() || entry.url,
+      url: wantedUrl(entry, entry.view.webContents.getURL() || entry.url),
       title: entry.view.webContents.getTitle(),
     }
   }
@@ -358,6 +418,7 @@ export class BrowserViewManager {
 
     if (entry.window.isDestroyed()) {
       // Window already closed — just clean up our references
+      entry.pending = null
       entry.view.webContents.close()
       this.views.delete(paneId)
       this.clearTimer(paneId)
@@ -367,12 +428,14 @@ export class BrowserViewManager {
     // Save snapshot
     this.snapshots.set(paneId, {
       // The page on show may still be the previous content's; then the one asked for.
-      url: (entry.loaded?.from === entry.from && entry.view.webContents.getURL()) || entry.url,
+      url: wantedUrl(entry, (entry.loaded?.from === entry.from && entry.view.webContents.getURL()) || entry.url),
+      hostId: entry.hostId,
       paneId,
       error: entry.error,
       from: entry.from,
       window: entry.window,
     })
+    entry.pending = null
 
     // Destroy
     entry.window.contentView.removeChildView(entry.view)
@@ -408,6 +471,7 @@ export class BrowserViewManager {
       if (entry.window === win) {
         this.downloads.forget(paneId)
         this.clearTimer(paneId)
+        entry.pending = null
         if (!entry.view.webContents.isDestroyed()) {
           entry.view.webContents.close()
         }
@@ -423,6 +487,7 @@ export class BrowserViewManager {
     }
     for (const paneId of [...this.views.keys()]) {
       const entry = this.views.get(paneId)!
+      entry.pending = null
       entry.window.contentView.removeChildView(entry.view)
       entry.view.webContents.close()
     }

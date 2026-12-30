@@ -93,7 +93,7 @@ describe('actions use the url at the time of the click', () => {
   it('pops it out into a mini window of this window', () => {
     open()
     click('Open in mini browser')
-    expect(mini.open.mock.calls).toEqual([[win, LATER]])
+    expect(mini.open.mock.calls).toEqual([[win, LATER, undefined]])
     expect(effects()).toBe(1)
   })
 

@@ -34,7 +34,12 @@ protocol.registerSchemesAsPrivileged([{
 }])
 
 const windowManager = new WindowManager()
-const browserViewManager = new BrowserViewManager()
+let presence: PresenceHandle | null = null
+const browserHostSessions = new BrowserHostSessions({
+  access: (hostId) => presence?.hostAccess(hostId),
+  onWillDownload: (event, item, wc) => browserViewManager.downloads.onWillDownload(event, item, wc),
+})
+const browserViewManager = new BrowserViewManager(browserHostSessions)
 const miniWindowManager = new MiniWindowManager(browserViewManager)
 const localDaemon = createLocalDaemon(nodeDeps((m) => console.log(m)))
 windowManager.setOnWindowClosed((win) => {
@@ -47,11 +52,6 @@ windowManager.setOnWindowClosed((win) => {
 })
 let metricsInterval: ReturnType<typeof setInterval> | null = null
 let updateInProgress = false
-let presence: PresenceHandle | null = null
-const browserHostSessions = new BrowserHostSessions({
-  access: (hostId) => presence?.hostAccess(hostId),
-  onWillDownload: (event, item, wc) => browserViewManager.downloads.onWillDownload(event, item, wc),
-})
 
 // ── OS protocol handler (purdex://) ─────────────────────────────────────────
 // Deeplink format: purdex://execution/<execution_id>[?host=<hint>]

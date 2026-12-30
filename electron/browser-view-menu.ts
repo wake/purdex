@@ -1,6 +1,8 @@
 // The pane's "⋯" menu. Native, because the page's WebContentsView paints over anything the App page draws below the toolbar.
 import { Menu, clipboard, type BrowserWindow, type WebContents } from 'electron'
 import { isAllowedUrl } from './browser-url'
+import { wantedUrl } from './browser-view-load'
+import { isLoopbackUrl } from './loopback-url'
 import type { BrowserViewManager } from './browser-view-manager'
 import type { MiniWindowManager } from './mini-browser-window'
 
@@ -34,20 +36,28 @@ export function showBrowserMenu(
     return typeof v === 'string' && v.length >= 1 && v.length <= 200 ? v : DEFAULT_LABELS[key]
   }
 
+  const current = (wc: WebContents) => wantedUrl(entry, wc.getURL() || entry.url)
+  // The system browser would take a host pane's localhost for the Mac's.
+  const macCannot = (url: string) => !!entry.hostId && isLoopbackUrl(url)
+
   // Read at click time: the view may have navigated, or gone, while the menu was open.
   const onPage = (run: (wc: WebContents, url: string) => void) => () => {
     const wc = entry.view.webContents
     if (!wc || wc.isDestroyed()) return
-    run(wc, wc.getURL() || entry.url)
+    run(wc, current(wc))
   }
   const onWebPage = (run: (url: string) => void) => onPage((_wc, url) => { if (isAllowedUrl(url)) run(url) })
 
   Menu.buildFromTemplate([
-    { label: label('openExternal'), click: onWebPage((url) => void openExternal(url)) },
+    {
+      label: label('openExternal'),
+      ...(entry.hostId && { enabled: !macCannot(current(entry.view.webContents)) }),
+      click: onWebPage((url) => { if (!macCannot(url)) void openExternal(url) }),
+    },
     { label: label('copyUrl'), click: onPage((_wc, url) => clipboard.writeText(url)) },
     entry.tabWindow !== entry.window
       ? { label: label('moveToTab'), click: onWebPage(() => miniWindows.moveToTab(entry.paneId)) }
-      : { label: label('popOut'), click: onWebPage((url) => miniWindows.open(win, url)) },
+      : { label: label('popOut'), click: onWebPage((url) => miniWindows.open(win, url, entry.hostId)) },
     { type: 'separator' },
     { label: label('devTools'), click: onPage((wc) => wc.openDevTools({ mode: 'detach' })) },
   ]).popup({ window: win, x: inside(x, width), y: inside(y, height) })

@@ -50,10 +50,10 @@ const PREFS = { sandbox: true }
 beforeEach(() => { vi.useFakeTimers(); h.windows.length = 0 })
 afterEach(() => { vi.useRealTimers() })
 
-function opened() {
+function opened(partition = 'persist:browser') {
   const wc = fakeContents()
   const openTab = vi.fn()
-  const page = attachPageWindows(wc as never, openTab)
+  const page = attachPageWindows(wc as never, openTab, partition)
   const handler = wc.setWindowOpenHandler.mock.calls[0][0]
   const open = (disposition: string, url = URL_, features = '') => handler({ url, disposition, features })
   /** Opens a popup the way Electron does: its own options (800x600 defaults, the page's keys) go to createWindow. */
@@ -80,6 +80,11 @@ describe('window.open', () => {
     const { popup, openTab } = opened()
     expect(popup()).toBeDefined()
     expect(openTab).not.toHaveBeenCalled()
+  })
+
+  it('a popup without a guest webContents gets the opener\'s partition', () => {
+    const { popup } = opened('persist:browser-host-x')
+    expect(popup('', URL_, null)!.options.webPreferences).toMatchObject({ partition: 'persist:browser-host-x' })
   })
 
   it.each(['default', 'save-to-disk', 'other'])('%s is denied', (disposition) => {
