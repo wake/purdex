@@ -2,7 +2,6 @@ package cxnorm
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 
 	"github.com/wake/purdex/internal/convmodel"
@@ -13,7 +12,8 @@ const activityTool = "sub_agent_activity"
 // agentRec is what is known of one subagent.
 type agentRec struct {
 	state convmodel.SubagentState // "" until a started, completed or interrupted row
-	steps []string                // ids of its activity steps; itemAt says what each is now
+	seen  map[[2]string]struct{}  // id and kind of its rows; a resent one leaves state alone
+	steps []string                // ids of its rows; activityStep says which are its steps now
 }
 
 type rawActivity struct {
@@ -43,28 +43,33 @@ func (n *Normalizer) activity(r rawItem, e *rawEvent, off int64) (convmodel.Item
 		n.skip("sub_agent:no_agent")
 		return convmodel.Item{}, false
 	}
+	if e.TurnID == "" && len(n.turns) == 0 {
+		n.skip("item:no_turn") // before the row can change the agent
+		return convmodel.Item{}, false
+	}
 	a := n.agents[c.AgentID]
 	if a == nil {
-		a = &agentRec{}
+		a = &agentRec{seen: map[[2]string]struct{}{}}
 		n.agents[c.AgentID] = a
 	}
-	switch r.Kind {
-	case "started":
-		// a resent row must not set a finished agent running again
-		if s, _ := n.activityStep(r.ID, c.AgentID); s == nil {
+	key := [2]string{r.ID, r.Kind}
+	_, resent := a.seen[key]
+	if !resent {
+		a.seen[key] = struct{}{}
+		a.steps = append(a.steps, r.ID)
+		if state != "" {
 			a.state = state
 		}
-	case "completed", "interrupted":
-		a.state = state
-		if n.restate(a, c.AgentID, off) {
-			return convmodel.Item{}, false
-		}
 	}
-	if !slices.Contains(a.steps, r.ID) {
-		a.steps = append(a.steps, r.ID)
+	if (r.Kind == "completed" || r.Kind == "interrupted") && n.restate(a, c.AgentID, off, resent) {
+		return convmodel.Item{}, false
+	}
+	state = a.state
+	if old, _ := n.activityStep(r.ID, c.AgentID); resent && old != nil {
+		state = old.Step.Subagent.State
 	}
 	it := n.stepItem(r, e)
-	it.Step.Subagent.State = a.state
+	it.Step.Subagent.State = state
 	return it, true
 }
 
@@ -82,15 +87,16 @@ func (n *Normalizer) activityStep(id, agent string) (*convmodel.Item, string) {
 	return it, n.turns[loc.turn].t.ID
 }
 
-// restate gives the agent's state to all its steps; false when it has none.
-func (n *Normalizer) restate(a *agentRec, agent string, off int64) (found bool) {
+// restate gives the agent's state to all its steps, unless the row is a resent
+// one; false when it has none.
+func (n *Normalizer) restate(a *agentRec, agent string, off int64, resent bool) (found bool) {
 	for _, id := range a.steps {
 		it, turnID := n.activityStep(id, agent)
 		if it == nil {
 			continue
 		}
 		found = true
-		if it.Step.Subagent.State == a.state {
+		if resent || it.Step.Subagent.State == a.state {
 			continue
 		}
 		// new values: the old ones may have been handed out
@@ -98,7 +104,8 @@ func (n *Normalizer) restate(a *agentRec, agent string, off int64) (found bool) 
 		sub.State = a.state
 		s.Subagent = &sub
 		it.Step = &s
-		n.add(turnID, id, off)
+		// not add: its scan is quadratic here, and each step changes once
+		n.pend = append(n.pend, convmodel.Change{TurnID: turnID, ItemID: id, Offset: off})
 	}
 	return found
 }
@@ -107,6 +114,7 @@ func activityFields(s *convmodel.Step, kind string, item json.RawMessage) {
 	var c rawActivity
 	decode(item, &c)
 	s.Kind, s.Tool, s.Summary = convmodel.StepTask, activityTool, c.AgentID
+	s.Status, s.Denial = convmodel.StepDone, "" // the activity itself is over
 	in := map[string]string{"activity": kind}
 	if strings.TrimSpace(c.Path) != "" {
 		s.Summary, in["agent_path"] = c.Path, c.Path

@@ -62,6 +62,7 @@ func TestSubagentSteps(t *testing.T) {
 		"completed alone":    {activity("s", "completed", "t1"), sub("/root/t1", `{"activity":"completed","agent_path":"/root/t1"}`, "t1", "done")},
 		"interrupted alone":  {activity("s", "interrupted", "t1"), sub("/root/t1", `{"activity":"interrupted","agent_path":"/root/t1"}`, "t1", "interrupted")},
 		"no path":            {`{"type":"SubAgentActivity","id":"s","kind":"started","agent_thread_id":"t1","agent_path":" "}`, sub("t1", `{"activity":"started"}`, "t1", "running")},
+		"stray status":       {`{"type":"SubAgentActivity","id":"s","kind":"started","agent_thread_id":"t1","status":"declined"}`, sub("t1", `{"activity":"started"}`, "t1", "running")},
 		"collab none":        {call(""), collab("wait", `{}`, "")},
 		"collab one":         {call(`,"receiver_thread_ids":["t1"],"prompt":"go on","status":"completed"`), collab("go on", `{"prompt":"go on","receiver_thread_ids":["t1"]}`, "t1")},
 		"collab empty one":   {call(`,"receiver_thread_ids":[""]`), collab("wait", `{"receiver_thread_ids":[""]}`, "")},
@@ -97,6 +98,10 @@ func TestSubagentStates(t *testing.T) {
 		{"interacted after interrupted", "1:started 2:interrupted 3:interacted", "1=interrupted 3=interrupted"},
 		{"completed, started", "1:completed 2:started", "1=done 2=running"},
 		{"unknown, then completed", "1:interacted 2:completed", "1=done"},
+		{"completed resent after a new start", "1:started 2:completed 3:started 2:completed 4:interacted", "1=done 3=running 4=running"},
+		{"started resent after a new start", "1:started 2:completed 3:started 1:started", "1=done 3=running"},
+		{"lone completed resent after a start", "1:completed 2:started 1:completed", "1=done 2=running"},
+		{"interacted, then started with its id", "1:interacted 1:started 2:interacted", "1=running 2=running"},
 		{"two agents", "1:started 2:started:u 3:completed 4:interacted:u 5:interrupted:u 6:interacted", "1=done 2=interrupted 4=interrupted 6=done"},
 	}
 	for _, c := range cases {
@@ -147,6 +152,8 @@ func TestSubagentResends(t *testing.T) {
 	}{
 		{"resent, then completed", []string{act("a", "1", "started", "t"), act("a", "1", "started", "t"), act("a", "2", "completed", "t")}, "1=done", "a:1"},
 		{"resent after completed", []string{act("a", "1", "started", "t"), act("a", "2", "completed", "t"), act("a", "1", "started", "t")}, "1=done", "a:1"},
+		{"replaced, then resent", []string{act("a", "1", "started", "t"), act("a", "2", "completed", "t"), msg(2, "a", "1", "x"),
+			act("a", "1", "started", "t"), act("a", "3", "interacted", "t")}, "1=done 3=done", "a:1,3"},
 		{"replaced by another type", []string{act("a", "1", "started", "t"), msg(2, "a", "1", "x"), act("a", "2", "completed", "t")}, "2=done", "a:1,2"},
 		{"replaced by another agent", []string{act("a", "1", "started", "t"), act("a", "1", "started", "u"), act("a", "2", "completed", "t")}, "1=running 2=done", "a:1,2"},
 		{"replaced by a collab call", []string{act("a", "1", "started", "t"),
@@ -164,6 +171,13 @@ func TestSubagentResends(t *testing.T) {
 	f := newFeeder(t, meta(), act("", "1", "started", "t"), start(1, "a"), act("a", "2", "completed", "t"))
 	if states(f) != "2=done" {
 		t.Errorf("states %q", states(f))
+	}
+	// and says nothing about it
+	for _, kind := range []string{"started", "completed", "interrupted"} {
+		f := newFeeder(t, meta(), act("", "1", kind, "t"), start(1, "a"), act("a", "2", "interacted", "t"))
+		if s := f.n.Stats().Skipped; states(f) != "2=" || !reflect.DeepEqual(s, map[string]int{"item:no_turn": 1}) {
+			t.Errorf("%s: states %q, skipped %v", kind, states(f), s)
+		}
 	}
 }
 
