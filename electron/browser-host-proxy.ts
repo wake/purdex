@@ -25,9 +25,12 @@ const MAX_HANDSHAKE = 16 * 1024
 const BLOCKED = 'Purdex blocked this request.'
 const CHALLENGE = 'Basic realm="purdex"'
 
-/** `rawHeaders` without the hop-by-hop ones; the array form keeps every Set-Cookie apart. */
+/**
+ * `rawHeaders` without the hop-by-hop ones, nor Trailer: trailers are not passed on.
+ * The array form keeps every Set-Cookie apart.
+ */
 function endToEnd(raw: string[]): string[] {
-  const drop = ['connection', 'keep-alive']
+  const drop = ['connection', 'keep-alive', 'trailer']
   for (let i = 0; i < raw.length; i += 2) {
     if (raw[i].toLowerCase() === 'connection') drop.push(...raw[i + 1].split(',').map((t) => t.trim().toLowerCase()))
   }
@@ -112,14 +115,17 @@ export async function startHostProxy(deps: {
     // Only a navigation: Electron hands main its status text, and pages cannot read that.
     const named = reason !== 'other' && req.headers['sec-fetch-dest'] === 'document'
     res.writeHead(502, named ? prefix + reason : 'Bad Gateway', { 'Content-Length': 0 }).end()
-    req.unpipe()
-    req.resume()
   }
 
   function forward(req: IncomingMessage, res: ServerResponse, url: URL) {
     const bodiless = !req.headers['transfer-encoding'] && !Number(req.headers['content-length'] ?? 0)
     let upstream: ClientRequest | undefined
-    res.on('close', () => res.writableFinished || upstream?.destroy())
+    const drop = () => upstream?.destroy()
+    res.on('close', () => {
+      if (!res.writableFinished || req.socket.destroyed) drop()
+      // Answered before the upload is done: from here on only the socket tells of a disconnect.
+      else if (!req.complete) req.socket.once('close', drop)
+    })
 
     const attempt = (mayRetry: boolean) => {
       const access = deps.access()
@@ -172,6 +178,8 @@ export async function startHostProxy(deps: {
         if (mayRetry && stale && bodiless && (req.method === 'GET' || req.method === 'HEAD')) return attempt(false)
         fail(req, res, err.reason ?? 'other')
       })
+      // Nobody takes the rest of the upload now; left unread it would stall the client.
+      sent.on('close', () => req.unpipe(sent).resume())
       if (bodiless) sent.end()
       else req.pipe(sent)
     }
@@ -184,7 +192,8 @@ export async function startHostProxy(deps: {
     if (status) return void res.writeHead(status, status === 407 ? { 'Proxy-Authenticate': CHALLENGE } : {}).end()
     const url = URL.canParse(req.url!) ? new URL(req.url!) : undefined
     if (url?.hostname === 'pdx-check.localhost') return void res.writeHead(204).end()
-    if (!url || !judgeHttp(req.method!, req.url!, req.headersDistinct).allow) return void res.writeHead(403).end(BLOCKED)
+    // Port 0: Node would connect to 80 instead.
+    if (!url || url.port === '0' || !judgeHttp(req.method!, req.url!, req.headersDistinct).allow) return void res.writeHead(403).end(BLOCKED)
     forward(req, res, url)
   })
   // The default 300 s would cut a slow upload; headersTimeout still applies.
@@ -212,7 +221,9 @@ export async function startHostProxy(deps: {
     let upstream: Socket | undefined
     const deadline = setTimeout(() => client.destroy(), handshakeMs)
     // No half-close: whichever side stops, both get what was written and are closed.
-    const settle = () => [client, upstream!].forEach((s) => s.end(() => s.destroy()))
+    // One that takes nothing more for idleMs is closed with its bytes undelivered.
+    const settle = () =>
+      [client, upstream!].forEach((s) => s.setTimeout(idleMs, () => s.destroy()).end(() => s.destroy()))
     client.once('end', () => (upstream ? settle() : client.destroy()))
     client.once('close', () => clearTimeout(deadline))
 

@@ -146,7 +146,7 @@ describe('authentication and rules', () => {
 
   it('refuses what the rules refuse without dialing', async () => {
     const { proxy, dial } = await setup(await web())
-    const refused: Opts[] = [{ headers: { Origin: 'http://evil.test' } }, { url: 'http://169.254.0.1/' }, { headers: { Host: 'other:1' } },
+    const refused: Opts[] = [{ headers: { Origin: 'http://evil.test' } }, { url: 'http://169.254.0.1/' }, { headers: { Host: 'other:1' } }, { url: 'http://localhost:0/' },
       { headers: { Connection: 'Upgrade', Upgrade: 'websocket' } }]
     for (const opts of refused) {
       const res = await get(proxy, opts)
@@ -164,7 +164,7 @@ describe('forwarding', () => {
     let seen: { url?: string; headers: IncomingHttpHeaders; body: string } | undefined
     const up = await web(async (q, s) => {
       seen = { url: q.url, headers: q.headers, body: await collect(q) }
-      s.writeHead(201, 'Made', ['Set-Cookie', 'a=1', 'Set-Cookie', 'b=2', 'Connection', 'x-hop', 'X-Hop', '1', 'Proxy-Authenticate', 'Basic'])
+      s.writeHead(201, 'Made', ['Set-Cookie', 'a=1', 'Set-Cookie', 'b=2', 'Connection', 'x-hop', 'X-Hop', '1', 'Trailer', 'X-T', 'Proxy-Authenticate', 'Basic'])
       s.write('chun')
       s.end('ked')
     })
@@ -179,7 +179,7 @@ describe('forwarding', () => {
     expect([res.statusCode, res.statusMessage, await collect(res)]).toEqual([201, 'Made', 'chunked'])
     expect(res.headers['set-cookie']).toEqual(['a=1', 'b=2'])
     expect(res.rawHeaders.filter((h) => h === 'Set-Cookie')).toHaveLength(2)
-    expect([res.headers['x-hop'], res.headers['proxy-authenticate']]).toEqual([undefined, undefined])
+    expect([res.headers['x-hop'], res.headers['proxy-authenticate'], res.headers.trailer]).toEqual([undefined, undefined, undefined])
     expect([seen!.url, seen!.body]).toEqual(['/a%20b?q=1', 'upload'])
     expect(Object.keys(seen!.headers).filter((h) => /^(proxy-|x-secret|keep-alive)/.test(h))).toEqual([])
     expect(dial).toHaveBeenCalledWith({ origin: 'http://h.test', token: 'tok' }, 3000)
@@ -243,6 +243,35 @@ describe('forwarding', () => {
       await vi.waitFor(() => expect(res.closed).toBe(true))
       expect(res.complete).toBe(false)
     }
+  })
+})
+
+describe('an answer before the upload is done', () => {
+  const REJECT = 'HTTP/1.1 413 No\r\nContent-Length: 0\r\n\r\n'
+
+  const head = (p: HostProxy, line: string, host: string) => `${line} HTTP/1.1\r\nHost: ${host}\r\nOrigin: ${BASE}\r\nProxy-Authorization: ${basic(p)}\r\n`
+
+  it('drops the tunnel when the client then gives up', async () => {
+    const { proxy, dialed } = await setup(await raw((s) => s.write(REJECT)))
+    const c = await client(proxy)
+    c.socket.write(`${head(proxy, `POST ${BASE}/`, SITE)}Content-Length: 9\r\n\r\nx`)
+    await vi.waitFor(() => expect(c.got).toContain('413'))
+    await get(proxy, { url: 'http://pdx-check.localhost/' }) // time to drop it too early
+    expect([c.closed, dialed[0].destroyed]).toEqual([false, false])
+    c.socket.destroy()
+    await gone(dialed[0])
+  })
+
+  it('takes the rest of the upload when the site has hung up', async () => {
+    const { proxy, dialed } = await setup(await raw((s) => s.end(REJECT)))
+    const rest = 4 * 1024 * 1024
+    const c = await client(proxy)
+    c.socket.write(`${head(proxy, `POST ${BASE}/`, SITE)}Content-Length: ${rest + 1}\r\n\r\nx`)
+    await vi.waitFor(() => expect(c.got).toContain('413'))
+    await gone(dialed[0])
+    c.socket.write('x'.repeat(rest))
+    c.socket.write(`${head(proxy, 'GET http://pdx-check.localhost/', 'pdx-check.localhost')}\r\n`)
+    await vi.waitFor(() => expect(c.got).toContain('HTTP/1.1 204'))
   })
 })
 
@@ -393,6 +422,14 @@ describe('WebSocket', () => {
     c.socket.end('bye')
     await gone(dialed[0])
     await vi.waitFor(() => expect(seen.endsWith('bye')).toBe(true))
+  })
+
+  it('does not wait forever for a side that stopped reading', async () => {
+    const { proxy, dialed } = await setup(await wsServer(), { idleMs: 40 })
+    const c = await openWebSocket(proxy)
+    dialed[0]._final = () => {} // as when H never takes the last bytes
+    c.socket.end()
+    await gone(dialed[0])
   })
 
   it('drops a handshake over 16 KiB', async () => {
