@@ -210,7 +210,9 @@ func TestOutputTokens(t *testing.T) {
 		{tokens(3, counted(17, 10), "null"), 10, true},
 		{tokens(3, counted(17, 10), "null"), 10, false}, // sent again
 		{tokens(3, "null", "null"), 10, false},
-		{tokens(3, counted(5, 3), "null"), 13, true}, // the total fell: add last
+		{tokens(3, `{"last_token_usage":{"output_tokens":0}}`, "null"), 10, false},
+		{tokens(3, counted(17, 10), "null"), 10, false}, // a row without a total keeps the baseline
+		{tokens(3, counted(5, 3), "null"), 13, true},    // the total fell: add last
 		{tokens(3, counted(9, 1000), "null"), 17, true},
 		{tokens(3, counted(math.MaxInt64, 1), "null"), 17, false}, // would overflow the turn
 	}

@@ -118,9 +118,13 @@ func (n *Normalizer) tokenCount(off int64, payload json.RawMessage) {
 
 // output adds to the last turn what the cumulative count grew by. Without two
 // counts to compare, or when it fell, it adds last instead. A row with only
-// last drops the baseline: it is counted, so the next growth must not include it.
+// last moves the baseline by it, so that the next total does not count it again.
 func (n *Normalizer) output(off int64, total, last *int64) {
 	i := len(n.turns) - 1
+	if total == nil && last != nil && n.outTotal != nil && *last <= math.MaxInt64-*n.outTotal {
+		sum := *n.outTotal + *last
+		total = &sum
+	}
 	var add int64
 	switch {
 	case total != nil && n.outTotal != nil && *total >= *n.outTotal:
@@ -128,7 +132,7 @@ func (n *Normalizer) output(off int64, total, last *int64) {
 	case last != nil:
 		add = *last
 	}
-	if total != nil || last != nil {
+	if total != nil {
 		n.outTotal = total
 	}
 	if i < 0 {
