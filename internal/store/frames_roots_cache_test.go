@@ -100,6 +100,11 @@ func TestRootsCache_EveryWritePathShowsAtOnce(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, status(agentpkg.StatusRunning)},
+		{"SetStatusInOrder", func(t *testing.T, s *FramesStore, f Frame) {
+			if err := s.SetStatusInOrder(f.FrameID, agentpkg.StatusRunning, 1, 11); err != nil {
+				t.Fatal(err)
+			}
+		}, status(agentpkg.StatusRunning)},
 		{"UpsertIfUnchanged", func(t *testing.T, s *FramesStore, f Frame) {
 			f.Status = agentpkg.StatusRunning
 			if ok, _, err := s.UpsertIfUnchanged(f, f.LastSeenAt); err != nil || !ok {
