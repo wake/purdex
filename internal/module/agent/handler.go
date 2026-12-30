@@ -117,6 +117,7 @@ type EventRequest struct {
 	// it on arrival, and that arrival order is the whole meaning of the
 	// number. See FramesStore.NextIdentitySeq.
 	identitySeq int64
+	statusSeq   int64 // numbers the status write when the hook answers an earlier one; 0: identitySeq
 
 	// verifiedInfo is the process info verifyEvent read for SenderPID, handed on so applyFrameEvent does not read the same
 	// process again (#3092). Unexported: no sender supplies it; nil when verification was skipped or stubbed.
@@ -439,14 +440,9 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 		// The one exception: the agent that caused the pane's current waiting
 		// (its own permission prompt, now granted) clears it, back to the
 		// status the light had before. Any other subagent stays ignored.
-		if m.framePriorStatus(req) == agentpkg.StatusWaiting {
-			if prior, ok := m.takeSubagentWait(req, false); ok {
-				// Not consumed: the record must survive a failed or lost
-				// frame write so the hook's retry can still clear the light.
-				// The frame no longer being waiting is what stops a repeat.
-				result.Status = prior
-				subagentToolUse = false
-			}
+		if prior, ok := m.releaseSubagentWait(&req); ok {
+			result.Status = prior
+			subagentToolUse = false
 		}
 	} else if req.AgentType == "cc" && result.Valid && result.Status != "" {
 		if result.Status == agentpkg.StatusWaiting {

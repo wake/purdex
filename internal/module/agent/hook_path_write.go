@@ -14,20 +14,28 @@ import (
 // end the frame there. Production never reassigns it.
 var afterHookPathFn = func(*Module, string) {}
 
+// writeSeq is the arrival number the hook's status is written under.
+func (r EventRequest) writeSeq() int64 {
+	if r.statusSeq != 0 {
+		return r.statusSeq
+	}
+	return r.identitySeq
+}
+
 // writeHookPath writes a general hook onto the sender's existing frame and
 // returns the row as it is afterwards (nil when it is gone). An empty status
 // keeps the stored one. stale reports that a hook which arrived later had
-// already set the status (#4359): the row is left as that hook wrote it.
+// already set the status (#4359) or answered this ask: the row is left as is.
 func (m *Module) writeHookPath(req EventRequest, frame store.Frame, ppid int, parentFrameID string, status agentpkg.Status, ts int64) (row *store.Frame, stale bool, err error) {
 	frame.AgentType = req.AgentType
 	frame.PPID = ppid
 	frame.ParentFrameID = parentFrameID
-	frame.Status, frame.StatusSeq = status, req.identitySeq
+	frame.Status, frame.StatusSeq = status, req.writeSeq()
 	frame.LastSeenAt = ts
 	frame.Verified = true
 	err = m.frames.UpdateHookPath(frame)
 	if stale = errors.Is(err, store.ErrHookOutOfOrder); stale {
-		log.Printf("[agent] hook_status_stale_event: frame=%s pane=%s event=%s seq=%d", frame.FrameID, req.TmuxPaneID, req.PurdexName, req.identitySeq)
+		log.Printf("[agent] hook_status_stale_event: frame=%s pane=%s event=%s seq=%d", frame.FrameID, req.TmuxPaneID, req.PurdexName, req.writeSeq())
 	} else if err != nil {
 		return nil, false, err
 	}
@@ -42,7 +50,7 @@ func (m *Module) writeHookPath(req EventRequest, frame store.Frame, ppid int, pa
 // already set the status. An empty status (stored as idle on a new row) takes no
 // arrival number, so it cannot shut out an earlier hook that does name one.
 func (m *Module) insertFrame(req EventRequest, lifecycle agentpkg.LifecycleEventKind, ppid int, parentFrameID string, status agentpkg.Status, startedAt, ts int64) (stored store.Frame, stale bool, err error) {
-	seq, startSeq := req.identitySeq, int64(0)
+	seq, startSeq := req.writeSeq(), int64(0)
 	if lifecycle == agentpkg.LifecycleSessionStart {
 		startSeq = req.identitySeq
 	}
