@@ -25,10 +25,7 @@ const MAX_HANDSHAKE = 16 * 1024
 const BLOCKED = 'Purdex blocked this request.'
 const CHALLENGE = 'Basic realm="purdex"'
 
-/**
- * `rawHeaders` without the hop-by-hop ones, nor Trailer: trailers are not passed on.
- * The array form keeps every Set-Cookie apart.
- */
+/** `rawHeaders` without hop-by-hop ones and Trailer (trailers are not passed on); an array, to keep every Set-Cookie. */
 function endToEnd(raw: string[]): string[] {
   const drop = ['connection', 'keep-alive', 'trailer']
   for (let i = 0; i < raw.length; i += 2) {
@@ -126,6 +123,7 @@ export async function startHostProxy(deps: {
       // Answered before the upload is done: from here on only the socket tells of a disconnect.
       else if (!req.complete) req.socket.once('close', drop)
     })
+    req.on('end', () => req.socket.off('close', drop)) // the connection may serve many more requests
 
     const attempt = (mayRetry: boolean) => {
       const access = deps.access()

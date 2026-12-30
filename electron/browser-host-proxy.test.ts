@@ -262,16 +262,25 @@ describe('an answer before the upload is done', () => {
     await gone(dialed[0])
   })
 
-  it('takes the rest of the upload when the site has hung up', async () => {
+  it('takes the rest of the upload when the site has hung up, and leaves nothing on the connection', async () => {
+    const listening = vi.spyOn(NetServer.prototype, 'listen')
     const { proxy, dialed } = await setup(await raw((s) => s.end(REJECT)))
+    let served: Socket | undefined
+    ;(listening.mock.contexts.at(-1) as HttpServer).once('connection', (s: Socket) => (served = s))
     const rest = 4 * 1024 * 1024
     const c = await client(proxy)
-    c.socket.write(`${head(proxy, `POST ${BASE}/`, SITE)}Content-Length: ${rest + 1}\r\n\r\nx`)
-    await vi.waitFor(() => expect(c.got).toContain('413'))
-    await gone(dialed[0])
-    c.socket.write('x'.repeat(rest))
-    c.socket.write(`${head(proxy, 'GET http://pdx-check.localhost/', 'pdx-check.localhost')}\r\n`)
-    await vi.waitFor(() => expect(c.got).toContain('HTTP/1.1 204'))
+    const listeners: number[] = []
+    for (let i = 0; i < 2; i++) {
+      c.got = ''
+      c.socket.write(`${head(proxy, `POST ${BASE}/`, SITE)}Content-Length: ${rest + 1}\r\n\r\nx`)
+      await vi.waitFor(() => expect(c.got).toContain('413'))
+      await gone(dialed[i])
+      c.socket.write('x'.repeat(rest))
+      c.socket.write(`${head(proxy, 'GET http://pdx-check.localhost/', 'pdx-check.localhost')}\r\n`)
+      await vi.waitFor(() => expect(c.got).toContain('HTTP/1.1 204'))
+      listeners.push(served!.listenerCount('close'))
+    }
+    expect(listeners[1]).toBe(listeners[0])
   })
 })
 
