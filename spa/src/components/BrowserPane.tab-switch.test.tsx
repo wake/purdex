@@ -4,12 +4,12 @@ import { act, render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { TabContent } from './TabContent'
 import { BrowserPane } from './BrowserPane'
 import { registerModule, clearModuleRegistry, type PaneRendererProps } from '../lib/module-registry'
-import { clearAllFinds } from '../lib/conversations/find-memory'
+import { clearAllFinds, findKey, requestFind } from '../lib/conversations/find-memory'
 import { useUISettingsStore } from '../stores/useUISettingsStore'
-import { createTab } from '../types/tab'
+import { createTab, type Tab } from '../types/tab'
 
-const Browser = ({ pane }: PaneRendererProps) =>
-  pane.content.kind === 'browser' ? <BrowserPane paneId={pane.id} url={pane.content.url} /> : null
+const Browser = ({ pane, isFocusTarget }: PaneRendererProps) =>
+  pane.content.kind === 'browser' ? <BrowserPane paneId={pane.id} url={pane.content.url} isFocusTarget={isFocusTarget} /> : null
 
 afterEach(() => {
   cleanup()
@@ -94,5 +94,33 @@ describe('the find bar across tab switches', () => {
     expect(screen.getByTestId('find-input')).toHaveValue('abc')
     expect(screen.getByTestId('find-count')).toHaveTextContent('2 / 5')
     expect(api.browserViewFind).toHaveBeenCalledTimes(1)
+  })
+
+  it('side by side, the pane used last has the focus back, whichever mounts last', () => {
+    ;(window as unknown as Record<string, unknown>).electronAPI = {
+      openBrowserView: vi.fn(), browserViewFind: vi.fn(), browserViewFindClose: vi.fn(), onBrowserViewFindRequested: () => () => {},
+    }
+    clearModuleRegistry()
+    registerModule({ id: 'browser', name: 'Browser', panes: [{ kind: 'browser', component: Browser }] })
+    registerModule({ id: 'dashboard', name: 'Dashboard', panes: [{ kind: 'dashboard', component: () => null }] })
+    useUISettingsStore.setState({ keepAliveCount: 0 })
+    const leaf = (id: string) => ({ type: 'leaf' as const, pane: { id, content: { kind: 'browser' as const, url: 'http://localhost:1/' } } })
+    const web: Tab = {
+      ...createTab({ kind: 'browser', url: 'http://localhost:1/' }),
+      layout: { type: 'split', id: 's', direction: 'h', children: [leaf('left'), leaf('right')], sizes: [50, 50] },
+    }
+    const dash = createTab({ kind: 'dashboard' })
+    const all = [web, dash]
+    const bar = (id: string) => document.querySelector(`[data-browser-pane="${id}"] [data-testid=find-input]`)
+
+    const { rerender } = render(<TabContent activeTab={web} allTabs={all} />)
+    act(() => { requestFind(findKey('left', 'browser')); requestFind(findKey('right', 'browser')) })
+    for (const id of ['left', 'right']) {
+      act(() => (bar(id) as HTMLElement).focus())
+      rerender(<TabContent activeTab={dash} allTabs={all} />)
+      expect(bar(id)).toBeNull()
+      rerender(<TabContent activeTab={web} allTabs={all} />)
+      expect(document.activeElement).toBe(bar(id))
+    }
   })
 })

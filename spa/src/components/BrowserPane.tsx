@@ -16,12 +16,13 @@ import '../lib/browser-cleanup' // a view exists only once a BrowserPane has mou
 interface BrowserPaneProps {
   paneId: string
   url: string
+  isFocusTarget?: boolean
 }
 
 // Every electronAPI method is called as `?.method?.(…)`: the App loads the SPA from the dev server, so its
 // preload can be older than this code and lack any one of them (#1816) — a missing method is a no-op, never a
 // TypeError.
-export function BrowserPane({ paneId, url }: BrowserPaneProps) {
+export function BrowserPane({ paneId, url, isFocusTarget = false }: BrowserPaneProps) {
   const t = useI18nStore((s) => s.t)
   const contentRef = useRef<HTMLDivElement>(null)
   const initialUrlRef = useRef(url)
@@ -135,7 +136,7 @@ export function BrowserPane({ paneId, url }: BrowserPaneProps) {
         // COMPAT(browser-view-menu) revisit:2027-03-31 使用中的 App 都有 browserViewMenu 之後，改成一律傳 handleMenu
         onMenu={window.electronAPI?.browserViewMenu ? handleMenu : undefined}
       />
-      {canFind && <BrowserFindBar paneId={paneId} result={state.find} />}
+      {canFind && <BrowserFindBar paneId={paneId} result={state.find} isFocusTarget={isFocusTarget} />}
       {/* Content area: WebContentsView overlays this div */}
       <div ref={contentRef} className="flex-1">
         {/* Main hides the view after a failed load, so this shows through */}

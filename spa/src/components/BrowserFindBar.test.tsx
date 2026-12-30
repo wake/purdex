@@ -44,7 +44,7 @@ const send = (find: Find | undefined) => act(() => states.forEach((cb) => cb('p1
   url: 'https://a.example/', title: '', canGoBack: false, canGoForward: false, isLoading: false, find,
 })))
 const type = (value: string) => fireEvent.change(input(), { target: { value } })
-const mount = () => render(<BrowserPane paneId="p1" url="https://a.example/" />)
+const mount = (isFocusTarget = false) => render(<BrowserPane paneId="p1" url="https://a.example/" isFocusTarget={isFocusTarget} />)
 
 describe('find in page', () => {
   it('Cmd-F opens the bar with the focus, and again takes it back with the text selected', () => {
@@ -152,6 +152,29 @@ describe('find in page', () => {
     fireEvent.keyDown(input(), { key: 'Enter' })
     fireEvent.click(screen.getByTestId('find-next'))
     expect(api.browserViewFind.mock.calls).toEqual([['p1', 'abc', true], ['p1', 'abc', true]])
+  })
+
+  it("a remount takes the focus only in the tab's focus pane; Cmd-F takes it in any", () => {
+    const first = mount()
+    cmdF()
+    first.unmount()
+    const second = mount()
+    expect(document.activeElement).toBe(document.body)
+    cmdF()
+    expect(document.activeElement).toBe(input())
+    second.unmount()
+    mount()
+    expect(document.activeElement).toBe(document.body)
+    fireEvent.click(screen.getByTestId('find-close'))
+    cmdF() // counts from the start again
+    cmdF()
+    expect(document.activeElement).toBe(input())
+    fireEvent.keyDown(input(), { key: 'Escape' })
+    cmdF()
+    expect(document.activeElement).toBe(input())
+    cleanup()
+    mount(true)
+    expect(document.activeElement).toBe(input())
   })
 
   it.each(['browserViewFind', 'browserViewFindClose', 'onBrowserViewFindRequested'] as const)(

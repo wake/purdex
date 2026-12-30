@@ -14,20 +14,22 @@ interface FindBarFrameProps {
   canStep: boolean
   onStep: (delta: 1 | -1) => void
   onClose: () => void
-  /** A change takes the focus and selects the text. */
+  /** A change takes the focus and selects the text, and so does mounting, unless `autoFocus` is false. */
   focus: number
+  autoFocus?: boolean
 }
 
 const BUTTON = 'p-1 rounded text-text-muted hover:text-text-primary hover:bg-surface-hover disabled:opacity-40 disabled:pointer-events-none'
 
-export function FindBarFrame({ query, onQueryChange, placeholder, maxLength, count, canStep, onStep, onClose, focus }: FindBarFrameProps) {
+export function FindBarFrame({ query, onQueryChange, placeholder, maxLength, count, canStep, onStep, onClose, focus, autoFocus = true }: FindBarFrameProps) {
   const t = useI18nStore((s) => s.t)
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
+    if (!autoFocus) return
     inputRef.current?.focus()
     inputRef.current?.select()
-  }, [focus])
+  }, [focus, autoFocus])
 
   const onInputKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter') return

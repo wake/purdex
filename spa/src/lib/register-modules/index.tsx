@@ -99,10 +99,10 @@ function NewTabPaneWrapper({ pane }: PaneRendererProps) {
   )
 }
 
-function BrowserPaneWrapper({ pane }: PaneRendererProps) {
+function BrowserPaneWrapper({ pane, isFocusTarget }: PaneRendererProps) {
   const content = pane.content
   if (content.kind !== 'browser') return null
-  return <BrowserPane paneId={pane.id} url={content.url} />
+  return <BrowserPane paneId={pane.id} url={content.url} isFocusTarget={isFocusTarget} />
 }
 
 function MemoryMonitorPaneWrapper() {
