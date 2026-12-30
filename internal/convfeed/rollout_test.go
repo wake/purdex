@@ -127,6 +127,7 @@ func TestRollout_HookPath(t *testing.T) {
 	e.link(outside, "sessions/2024/01/02/"+rollName)
 	for name, p := range map[string]string{
 		"outside the roots": outside,
+		"same date outside": e.put("elsewhere/2025/12/31/"+rollName, good("bad"), 0), // the root has a file at that place too
 		"dot dot":           e.codex + "/sessions/../elsewhere/" + rollName,
 		"sibling prefix":    e.put("sessions-evil/"+rollName, good("bad"), 0),
 		"symlink in root":   filepath.Join(e.codex, "sessions/2024/01/02", rollName),
