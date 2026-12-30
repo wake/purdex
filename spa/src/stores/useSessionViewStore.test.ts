@@ -3,7 +3,7 @@ import { useSessionViewStore, selectSessionView, sessionBinding, viewKey, instal
 import { useTabStore } from './useTabStore'
 import { createTab } from '../types/tab'
 import { STORAGE_KEYS } from '../lib/storage'
-import { readDockDraft, writeDockDraft } from '../lib/conversations/dock-memory'
+import { emptyDraft, readDockDraft, writeDockDraft } from '../lib/conversations/dock-memory'
 import { isFolded, noteDeckPane, setOpen } from '../lib/conversations/fold-memory'
 import { readScrollMemo, writeScrollMemo } from '../lib/nex/transcript-scroll-memory'
 
@@ -153,9 +153,10 @@ describe('cleanup when a tab or a pane goes away', () => {
     installSessionViewCleanup()
     useTabStore.setState({ tabs: { [tab.id]: tab } })
     noteDeckPane('dock-gone')
-    writeDockDraft('dock-gone\0a1', { picks: [{ chosen: ['甲'], other: '' }], replying: false, reply: '' })
+    const asked = [{ question: 'q?', multiple: false, options: [{ label: '甲', description: '' }] }]
+    writeDockDraft('dock-gone\0a1', { ...emptyDraft(asked), picks: [{ chosen: ['甲'], other: '' }] })
     useTabStore.setState({ tabs: { [tab.id]: { ...tab } } })
-    expect(readDockDraft('dock-gone\0a1', 1).picks[0].chosen).toEqual([])
+    expect(readDockDraft('dock-gone\0a1', asked).picks[0].chosen).toEqual([])
   })
 
   it('keeps the memory of a pane that is still in a tab', () => {

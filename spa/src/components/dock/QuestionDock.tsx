@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react'
 import { ChatCircleDots, Check } from '@phosphor-icons/react'
 import { answerAsk, buildAnswers, checkReply, replyToAsk, type AskDecideResult, type OpenAsk, type ReplyRefusal } from '../../lib/conversations/asks'
-import { dockKey, readDockDraft, writeDockDraft, type DockDraft } from '../../lib/conversations/dock-memory'
+import { dockKey, dockSignature, readDockDraft, writeDockDraft, type DockDraft } from '../../lib/conversations/dock-memory'
 import { noteDeckPane } from '../../lib/conversations/fold-memory'
 import { selectAskChatV1, useNexHostStore } from '../../stores/useNexHostStore'
 import { useI18nStore } from '../../stores/useI18nStore'
@@ -26,7 +26,7 @@ export function QuestionDock({ ctx }: { ctx: DeckFooterContext }) {
   return (
     <div data-testid="question-dock" className="border-t border-border-subtle px-3 pt-2">
       {/* re-keyed by approval and by its questions: a card for another request (or the same id asked anew) is another card, with its own draft */}
-      <AskCard key={`${card.ask.id}\0${card.ask.questions.map((q) => q.question).join('\0')}`} card={card} ctx={ctx} askChat={askChat} markAnswered={markAnswered} finishAnswered={finishAnswered} />
+      <AskCard key={`${card.ask.id}\0${dockSignature(card.ask.questions)}`} card={card} ctx={ctx} askChat={askChat} markAnswered={markAnswered} finishAnswered={finishAnswered} />
       {cards.length > 1 && <div data-testid="dock-more" className="mt-1 deck-t-down text-text-muted">{t('deck.dock.more', { n: cards.length - 1 })}</div>}
     </div>
   )
@@ -46,7 +46,7 @@ function AskCard({ card, ctx, askChat, markAnswered, finishAnswered }: CardProps
   const t = useI18nStore((s) => s.t)
   const { ask, phase } = card
   const key = dockKey(ctx.paneKey, ask.id)
-  const [draft, setDraft] = useState<DockDraft>(() => readDockDraft(key, ask.questions.length))
+  const [draft, setDraft] = useState<DockDraft>(() => readDockDraft(key, ask.questions))
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<Failure | null>(null)
   const [terminalOnly, setTerminalOnly] = useState(false)
