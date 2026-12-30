@@ -10,7 +10,7 @@
 
 | PR | 內容 | 估計（程式＋測試） | 合併條件 |
 |---|---|---|---|
-| b1 | T1 找檔、T2 燈號查詢。沒有人呼叫 | 200＋330 | 一般放行；是否等取樣由 layla 決定 |
+| b1 | T1 找檔、T2 燈號查詢。沒有人呼叫 | 200＋330 | 一般放行，不必等取樣（layla，2026-12-30） |
 | b2 | T3 錯誤對應、T4 註冊與能力表、T5 能力宣告 | 120＋330 | TUI 檔核對完 |
 
 ## Reuse
@@ -121,6 +121,8 @@ type CodexSource interface {
 
 ## 驗證
 
+b1 動到 agent 模組，連 import 它的套件測試一起跑。
+
 每張 PR：`go-pkg`（改到的套件與反向相依）、`make lint`、`arch-guard`、618 檔擷取與基準零差異。b2 另跑 `conversation` 與 `convfeed` 的 `-race`。mutation 只針對新測試，每條分開改：
 
 - b1：hook 分支的首列 id 比對、掃描分支的首列 id 比對、改成不看 mtime、owner 初篩的種類、owner pass 之後的種類、`LightStatusOf` 的種類。
@@ -140,7 +142,7 @@ type CodexSource interface {
 
 第 1～3 條不成立：先改規格與程式，重新 review，才合併。第 4 條不成立只改規格。第 5、6 條照規格的分支另開 PR，不擋 b2。
 
-PR 說明寫一句「手機從這一版起也讀得到 Codex 對話」，同一句交給 lead 放進 CHANGELOG。
+PR 說明寫一句「已配對裝置的憑證也讀得到 Codex 對話的路由，手機 App 還不會顯示」，同一句交給 lead 放進 CHANGELOG。
 
 ## codex 審查（2026-12-30，`task-my9wtry3-l5j6sn`）
 

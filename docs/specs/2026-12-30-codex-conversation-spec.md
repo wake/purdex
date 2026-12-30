@@ -198,7 +198,7 @@ type Normalizer interface {
 
 `/api/sessions/{code}/submit` 已經擋掉不是 `cc` 的 pane，補一條測試守住。
 
-**對外**：agent 服務沒有上面兩支查詢與 `LightGeneration` 時 `Init` 直接失敗，所以 `conversation` 模組 ready 就代表 Codex 已註冊。`/api/info` 在模組 ready 時新增能力 `conversations.codex.v1`，SPA 與 iOS 看到它才對 Codex 開放。測試要用真的 `conversation` 模組走完註冊與 `Init`，再從 `/api/info` 讀到它；`Init` 失敗時不得出現。只在假模組上測不算。已配對的裝置原本就能讀對話的快照與 WebSocket 路由（`cmd/pdx/device_scope.go`，不分 provider），P3b 上線後也能讀 Codex 的對話，權限範圍與 Claude 相同。P3b 的 PR 說明與該版 CHANGELOG 各寫一句：手機從這一版起也讀得到 Codex 對話。
+**對外**：agent 服務沒有上面兩支查詢與 `LightGeneration` 時 `Init` 直接失敗，所以 `conversation` 模組 ready 就代表 Codex 已註冊。`/api/info` 在模組 ready 時新增能力 `conversations.codex.v1`，客戶端看到它才對 Codex 開放。測試要用真的 `conversation` 模組走完註冊與 `Init`，再從 `/api/info` 讀到它；`Init` 失敗時不得出現。只在假模組上測不算。已配對的裝置原本就能讀對話的快照與 WebSocket 路由（`cmd/pdx/device_scope.go`，不分 provider），P3b 上線後也能讀 Codex 的對話，權限範圍與 Claude 相同。手機 App 還不會顯示：iOS 的對話路徑寫死 `claude`，也不看這個能力，要另外改。b2 的 PR 說明與該版 CHANGELOG 各寫一句：已配對裝置的憑證也讀得到 Codex 對話的路由，手機 App 還不會顯示。
 
 ## P4：SPA
 
