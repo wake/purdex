@@ -31,7 +31,7 @@ vi.mock('electron', () => {
   return { BrowserWindow, app: { on: vi.fn() }, ipcMain: { on: vi.fn(), removeListener: vi.fn() } }
 })
 vi.mock('./browser-view-ipc', () => ({ openAllowedExternalUrl: vi.fn() }))
-vi.mock('./browser-view-manager', () => ({ isAllowedUrl: () => true }))
+vi.mock('./browser-url', () => ({ isAllowedUrl: () => true }))
 
 import { BrowserWindow } from 'electron'
 import { WindowManager } from './window-manager'

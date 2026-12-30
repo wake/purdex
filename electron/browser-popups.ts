@@ -1,7 +1,7 @@
 // What one pane's page may open, and how often.
 import { BrowserWindow, type BrowserWindowConstructorOptions, type WebContents } from 'electron'
 import { BROWSER_PARTITION } from './browser-session'
-import { isAllowedUrl, logUrlError } from './browser-view-manager'
+import { isAllowedUrl, logUrlError } from './browser-url'
 
 const WINDOW_MS = 10_000
 // Far above a person's hand: it only stops a compromised renderer from flooding the link-click channel.

@@ -1,6 +1,6 @@
 import { ipcMain, BrowserWindow, shell } from 'electron'
 import { appIpc } from './app-ipc'
-import { isAllowedUrl, logUrlError } from './browser-view-manager'
+import { isAllowedUrl, logUrlError } from './browser-url'
 import type { BrowserViewManager } from './browser-view-manager'
 import type { MiniWindowManager } from './mini-browser-window'
 import { showBrowserMenu } from './browser-view-menu'
