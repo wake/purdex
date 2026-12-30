@@ -1,6 +1,7 @@
 // The pane's "⋯" menu. Native, because the page's WebContentsView paints over anything the App page draws below the toolbar.
 import { Menu, clipboard, type BrowserWindow, type WebContents } from 'electron'
-import { isAllowedUrl, type BrowserViewManager } from './browser-view-manager'
+import { isAllowedUrl } from './browser-url'
+import type { BrowserViewManager } from './browser-view-manager'
 import type { MiniWindowManager } from './mini-browser-window'
 
 // Same wording as en.json; the mini window sends no English labels.

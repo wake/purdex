@@ -1,5 +1,5 @@
 import type { WebContents } from 'electron'
-import { isAllowedUrl } from './browser-view-manager'
+import { isAllowedUrl } from './browser-url'
 import { openAllowedExternalUrl } from './browser-view-ipc'
 
 /** True when `target` is the App's own page: same origin for a dev server, same protocol/host/path for a packaged (opaque-origin) URL. */

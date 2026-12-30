@@ -2,8 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const openExternal = vi.fn()
 vi.mock('./browser-view-ipc', () => ({ openAllowedExternalUrl: (u: string) => openExternal(u) }))
-// The real isAllowedUrl (the scheme check under test); only electron itself is stubbed so browser-view-manager can load.
-vi.mock('electron', () => ({ WebContentsView: class {}, BrowserWindow: class {}, app: {} }))
 
 import { guardAppWindow, isOwnAppNavigation } from './app-window-guard'
 
