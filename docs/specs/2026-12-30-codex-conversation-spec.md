@@ -17,7 +17,7 @@
 | 落盤規則、列舉值 | openai/codex 原始碼 `rust-v0.180.0`，對照 `rust-v0.153.4` |
 | 互動 TUI 的檔與上面同格式 | **待驗證**：只由原始碼得知。本機的檔全部來自 app-server、exec 與 subagent，沒有 TUI 產生的 |
 
-TUI 取樣要等使用者同意，要回答的三件事見文末「取樣後決定」。P1、P2 不受影響；P3b 合併前必須用至少一份真的 TUI 檔核對過。
+TUI 取樣要等使用者同意，要確認的事見文末「要等 TUI 檔才能確認」。P1、P2 不受影響；P3b 的 b2 合併前必須用至少一份真的 TUI 檔核對過。
 
 ## 支援範圍
 
@@ -36,7 +36,7 @@ TUI 取樣要等使用者同意，要回答的三件事見文末「取樣後決�
 | P1b | provider 查表與唯讀隔離，行為不變 | P1a |
 | P2 | 對話模型的新欄位 | 無 |
 | P3a | Codex 正規化器、黃金檔（拆四張 PR，見 P3a 計畫） | P1、P2 |
-| P3b | 找檔、燈號、能力表、註冊 | P3a、TUI 取樣 |
+| P3b | 找檔、燈號、能力表、註冊（拆 b1a、b1b、b2，見 P3b 計畫） | P3a；b2 另等 TUI 取樣 |
 | P4a | SPA 接線 | P3b |
 | P4b | SPA 呈現，附前後截圖 | P4a |
 
@@ -159,22 +159,31 @@ type Normalizer interface {
 
 ## P3b：找檔、燈號、能力表、註冊
 
-**找檔**，依序：
+拆三張 PR：**b1a** 找檔、**b1b** 燈號查詢（都沒有人呼叫，上線後行為不變），**b2** 註冊、錯誤對應、能力宣告。
+
+**找檔**：`convfeed` 另寫一個 `RolloutResolver`，不改 Claude 用的 `Resolver`。依序：
 
 1. 活著的 pane 由 hook 回報的 `transcript_path`。
-2. 在 `~/.codex/sessions` 與 `~/.codex/archived_sessions` 找檔名結尾是 `-<session id>.jsonl` 的檔；有多個時取最後修改的。沿用現有掃描的目錄數與時間上限。
+2. `~/.codex/archived_sessions`（單層）與 `~/.codex/sessions/YYYY/MM/DD`，找檔名是 `rollout-*-<session id>.jsonl` 的檔，兩個根目錄合在一起，由最後修改時間新到舊逐一核對，第一個對得上的就是它。沿用現有的 2000 個目錄、50,000 個項目與 1 秒上限。
 
-兩者都用 `transcriptpath.Open` 開檔，拒絕 symlink 與根目錄以外的路徑，並核對首列的 `payload.id` 等於要找的 session id。只開 `rollout-*.jsonl`，不碰 `~/.codex` 的其他檔。
+每個候選都要過三關，任一關不過就換下一個：
 
-- **revert** 會另開新檔並以 `history_base` 指向舊檔的前段。第一版只顯示新檔的部分，另開 issue 追蹤接回前段。本機 426 個檔都沒有 `history_base`。
-- **轉檔**會換成另一個檔，現有的 inode 比對會偵測到並從頭重讀。**封存**只是改名，inode 不變，重新找檔後接著原進度讀，內容相同所以不必重讀。
-- **格式不支援**：`convfeed` 新增 `ErrUnsupportedFormat`，由 resolver 回傳。HTTP 與 WebSocket 握手回 404 `provider_unsupported`。已連線的 WebSocket 重新找檔時遇到它就關閉連線，客戶端重連時由握手得到答案。
+- 路徑在上面兩個根目錄之內，用 `transcriptpath.Open` 開檔（拒絕 symlink 與根目錄以外的路徑）。
+- 首列完整（1 MiB 以內有換行）、型態是 `session_meta`。
+- 首列的 `payload.id` 等於要找的 session id。subagent 的檔另有不同的 `session_id`，不能拿來比；本機 450 個檔的 `payload.id` 都等於檔名裡的 id。
 
-**燈號**：`ConfirmedOwners` 與 `LightStatus` 目前只收 `cc`，改成由呼叫端指定 agent 種類，Claude 的查詢結果不變。要一起處理的：
+對得上之後才看格式：`history_mode` 不是 `paginated` 就回 `ErrUnsupportedFormat`，不再往下找較舊的檔。一個 `.jsonl` 都對不上、但有同 id 的 `.jsonl.zst`，也回 `ErrUnsupportedFormat`。其餘回 `ErrNotFound`。不碰 `~/.codex` 的其他檔。
 
-- `ConfirmedOwners` 後段的 owner pass 也要認得 Codex，不是只改開頭的篩選。
-- 兩支最後都會套上 Claude mod 的燈號，Codex 不套。
-- `conversation` 模組以 Codex 專用的 adapter 接上，填進 `provider` 的 `resolve` 與 `light`。
+- **revert** 會另開新檔並以 `history_base` 指向舊檔的前段。第一版只顯示新檔的部分，另開 issue 追蹤接回前段。本機的檔都沒有 `history_base`。
+- **轉檔**會換成另一個檔，現有的 inode 比對會偵測到並從頭重讀。**封存**只是改名，inode 不變，重新找檔後接著原進度讀。
+- **格式不支援的回應**：HTTP（快照、prompts、search）與 WebSocket 握手回 404 `provider_unsupported`。已連線的 WebSocket 重新找檔時遇到它就關閉連線，客戶端重連時由握手得到答案。找不到檔則照舊保持連線重試。
+
+**燈號**：agent 模組新增 `ConfirmedOwnersOf(ctx, agentType, sessionID)` 與 `LightStatusOf(agentType, sessionID, frameID)`；原本兩支改成以 `cc` 呼叫它們，簽名不變。結果只有一種情況不同：Claude 與 Codex 剛好回報同一個 session id 時，以前可能回傳 Codex 的 pane，現在只回傳 Claude 的。
+
+- owner pass 本來就不分 agent 種類，只改開頭的篩選；結果再比對一次種類。
+- 這兩支查詢只對 `cc` 套 Claude mod 的燈號覆蓋。其他依 session id 對應 mod 燈號的地方不改，要兩種 agent 產生同一個 uuid 才會碰到。
+- `conversation` 模組以 Codex 專用的 adapter 接上，填進 `provider` 的 `resolve` 與 `light`。`LightGeneration` 對所有 agent 的 hook 都會前進，沿用。
+- 被 Claude 呼叫起來的 Codex（同一個 pane 裡有上層 agent）不是 pane 的主人，和 app-server、exec 開的對話一樣顯示 `ended`。**已知限制**：這類對話正在跑的時候，最後一個回合會先顯示成中斷，寫下結束列之後才變成完成。
 
 **能力表**另寫，不走 `capabilitiesFor`：那支會對活著又沒有 mod 的對話宣告 `send: "keys"`，並且一律宣告可以回答提問。
 
@@ -189,7 +198,7 @@ type Normalizer interface {
 
 `/api/sessions/{code}/submit` 已經擋掉不是 `cc` 的 pane，補一條測試守住。
 
-**對外**：`/api/info` 新增能力 `conversations.codex.v1`，SPA 與 iOS 看到它才對 Codex 開放。測試要用真的 `conversation` 模組走完註冊與 `Init`，再從 `/api/info` 讀到它；`Init` 失敗時不得出現。只在假模組上測不算。已配對的裝置原本就能讀對話的快照與 WebSocket 路由（`cmd/pdx/device_scope.go`，不分 provider），P3b 上線後也能讀 Codex 的對話，權限範圍與 Claude 相同。P3b 的 PR 說明與該版 CHANGELOG 各寫一句：手機從這一版起也讀得到 Codex 對話。
+**對外**：agent 服務沒有上面兩支查詢與 `LightGeneration` 時 `Init` 直接失敗，所以 `conversation` 模組 ready 就代表 Codex 已註冊。`/api/info` 在模組 ready 時新增能力 `conversations.codex.v1`，客戶端看到它才對 Codex 開放。測試要用真的 `conversation` 模組走完註冊與 `Init`，再從 `/api/info` 讀到它；`Init` 失敗時不得出現。只在假模組上測不算。已配對的裝置原本就能讀對話的快照與 WebSocket 路由（`cmd/pdx/device_scope.go`，不分 provider），P3b 上線後也能讀 Codex 的對話，權限範圍與 Claude 相同。手機 App 還不會顯示：iOS 的對話路徑寫死 `claude`，也不看這個能力，要另外改。b2 的 PR 說明與該版 CHANGELOG 各寫一句：已配對裝置的憑證也讀得到 Codex 對話的路由，手機 App 還不會顯示。
 
 ## P4：SPA
 
@@ -226,16 +235,26 @@ rollout 是真的對話內容：錯誤訊息、log、測試輸出都不得帶內
 ## 風險
 
 - **格式會變**：Codex 沒有承諾 rollout 是穩定介面。未知的列與項目略過並計數，不讓整份對話失敗；升級 Codex 後重跑結構量測腳本。
-- **TUI 未核對**：見上，P3b 合併前補。
+- **TUI 未核對**：見上，b2 合併前補。
 
-## 取樣後決定
+## 要等 TUI 檔才能確認
 
-使用者同意後才實際跑 Codex TUI。取樣要回答三件事：
+使用者同意後才實際跑 Codex TUI。下面各條在那之前都是推論；b2 合併前要逐條有答案。
 
-1. **TUI 的落盤格式**與 app-server、exec 的檔是否相同。不同就先改規格，再合併 P3b。
-2. **`update_plan` 讀不讀得到。** 更新計畫的事件不落盤；模型直接呼叫工具時，可以從 `response_item/function_call` 的參數讀到，把工具包在程式裡呼叫時讀不到。本機 426 個檔裡沒有任何計畫。
+| # | 結論 | 目前的根據 | 不成立時要改的地方 |
+|---|---|---|---|
+| 1 | 落盤格式與 app-server、exec 的檔相同 | 原始碼 | 先改規格，再改 `cxnorm` |
+| 2 | `turn_context` 有 `sandbox_policy` | 本機 0.180.0 寫的 50 列都有；但 `rust-v0.180.0` 的原始碼只寫 `permission_profile`，原因沒查到 | `usage.go` 改從 `permission_profile` 推 |
+| 3 | hook 的 `transcript_path` 指向 rollout 檔，且首列 `payload.id` 等於 hook 的 `session_id` | 0.153.4 的 hook 樣本有這個欄位；兩個 id 沒有在同一次執行裡對過 | 退回掃描；id 不同就要改 session 的對應方式 |
+| 4 | 新對話送出第一句之前沒有檔，回 `not_found` 屬正常 | 推論 | SPA 的等待畫面（P4） |
+| 5 | `update_plan` 讀不讀得到 | 見下 | 見下 |
+| 6 | 開始列與完成項目的 id 對不對得上 | 見下 | 見下 |
+
+第 1、2 條用 `TestRollouts_Local` 核對，只印筆數。第 5、6 條的處理：
+
+- **第 5 條，`update_plan`。** 更新計畫的事件不落盤；模型直接呼叫工具時，可以從 `response_item/function_call` 的參數讀到，把工具包在程式裡呼叫時讀不到。本機 426 個檔裡沒有任何計畫。
    - 讀得到：另開一張小 PR，加 `step.todo`（`[]{text, status}`）、黃金檔，以及把最新一份計畫釘在輸入框上方。
    - 讀不到：deck 不顯示 Codex 的計畫。
-3. **開始的那一列與完成項目的 id 對不對得上**（直接呼叫工具時）。既定要求是終端機看得到的 deck 都要顯示得出來，所以這不能只當成限制。
+- **第 6 條，開始的那一列與完成項目的 id**（直接呼叫工具時）。既定要求是終端機看得到的 deck 都要顯示得出來，所以這不能只當成限制。
    - 對得上：P3 補上執行中的步驟，完成時更新同一步。
    - 對不上：維持完成才出現，由 lead 告訴使用者這是 Codex 不落盤造成的。

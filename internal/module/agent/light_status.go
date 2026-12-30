@@ -22,6 +22,11 @@ func (m *Module) LightGeneration() uint64 {
 // the caller's full-lookup interval, after which ConfirmedOwners (which does compare them) says nobody.
 // ok is false when no live frame reports the session.
 func (m *Module) LightStatus(sessionID, frameID string) (status string, ok bool) {
+	return m.LightStatusOf("cc", sessionID, frameID)
+}
+
+// LightStatusOf is LightStatus for a frame of the agent kind agentType; the mod's light is laid over "cc" only.
+func (m *Module) LightStatusOf(agentType, sessionID, frameID string) (status string, ok bool) {
 	if m == nil || m.frames == nil || sessionID == "" || frameID == "" {
 		return "", false
 	}
@@ -30,7 +35,10 @@ func (m *Module) LightStatus(sessionID, frameID string) (status string, ok bool)
 		return "", false
 	}
 	for _, f := range frames {
-		if f.FrameID == frameID && f.AgentType == "cc" && isPidAliveFn(f.PID) {
+		if f.FrameID == frameID && f.AgentType == agentType && isPidAliveFn(f.PID) {
+			if agentType != "cc" {
+				return string(f.Status), true
+			}
 			return m.overlayStatus(f.SessionID, f.FrameID, string(f.Status)), true
 		}
 	}
