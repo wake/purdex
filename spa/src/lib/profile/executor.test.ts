@@ -1612,7 +1612,7 @@ describe('executor — the schema lock against what the index said, and when (#4
     expect(api.listProfiles).not.toHaveBeenCalled()
   })
 
-  it('autoSync off: the deletion asks for none; a failed manual re-read is repeated once by the timer, not further', async () => {
+  it('autoSync off: the deletion asks for none; a failed manual re-read ends with the round until the next one', async () => {
     const { ex, env } = await lockedByTabs()
     env.autoSync = false
     ex.onRemoteEvent(deletion('tabs.w1'))
@@ -1621,11 +1621,51 @@ describe('executor — the schema lock against what the index said, and when (#4
     api.listProfiles.mockResolvedValue(failure('server', { status: 500 }))
     ex.syncNow()
     await flush()
-    expect(api.listProfiles).toHaveBeenCalledTimes(1)
-    // marked while the manual round was on; the timer honours the mark, and its own failure (autoSync off) marks nothing
     await vi.advanceTimersByTimeAsync(BACKOFF_CAP_MS * 4)
-    expect(api.listProfiles).toHaveBeenCalledTimes(2)
+    expect(api.listProfiles).toHaveBeenCalledTimes(1)
     expect(ex.status().profile).toBe('locked:schema')
+    api.listProfiles.mockResolvedValue(NO_OFFENDER)
+    ex.syncNow()
+    await flush()
+    expect(ex.status().schemaLock).toBeNull()
+  })
+
+  it('a discarded index leaves a held placeholder held: the next one judges it', async () => {
+    const { ex } = await synced({ 'tabs.w1': 'T1', hosts: 'H1' })
+    const early = list()
+    const late = list()
+    api.listProfiles.mockReturnValueOnce(early.promise).mockReturnValueOnce(late.promise)
+    ex.onSection({ key: 'tabs.w2', hash: 'E', payload: { order: [], tabs: {} } }) // held; asks for the index
+    await flush()
+    api.putSection.mockResolvedValueOnce(NEWER)
+    ex.onSection({ key: 'tabs.w1', hash: 'T2', payload: { order: ['x'], tabs: {} } })
+    await flush()
+
+    early.resolve(index([meta('tabs.w1', 1, 'T1'), meta('hosts', 1, 'H1')])) // before tabs.w2 was written
+    await flush()
+    late.resolve(index([meta('tabs.w1', 1, 'T1'), meta('hosts', 1, 'H1'), meta('tabs.w2', 1, 'T5')]))
+    await flush()
+    expect(ex.status().schemaLock).toBeNull()
+    expect(eventsOf('local-changed').filter((e) => e.hash === 'E')).toEqual([])
+    expect(ex.status().sections['tabs.w2']).not.toBe('locked:conflict')
+  })
+
+  it('a discarded index is asked again even when nothing is stale', async () => {
+    const { ex } = await synced({ 'tabs.w1': 'T1', hosts: 'H1' })
+    const early = list()
+    api.listProfiles.mockReturnValueOnce(early.promise).mockReturnValue(list().promise)
+    api.getSection.mockResolvedValue({ kind: 'ok', value: null }) // listed as live, answered 404: forces the index
+    ex.onRemoteEvent({ ...deletion('hosts'), rev: 2, hash: 'H2' })
+    await flush()
+    expect(api.listProfiles).toHaveBeenCalledTimes(1)
+    api.putSection.mockResolvedValueOnce(NEWER)
+    ex.onSection({ key: 'tabs.w1', hash: 'T2', payload: { order: ['x'], tabs: {} } })
+    await flush()
+
+    early.resolve(index([meta('tabs.w1', 1, 'T1'), meta('hosts', 2, 'H2')]))
+    await flush()
+    expect(ex.status().profile).toBe('locked:schema')
+    expect(api.listProfiles).toHaveBeenCalledTimes(2)
   })
 
   it('the section that locked the profile is deleted on the host: `syncNow()` lifts the lock', async () => {

@@ -105,9 +105,9 @@
 //     rev and hash, so the fetch is where a newer writer is first seen). All
 //     three set the same profile-level lock: no push, no delete, no pull, for
 //     any section. It is lifted only by an index ASKED FOR after it was set that
-//     no longer offends (it lists every live section's shape, so a pull's lock is
-//     confirmed, not cleared, by it). A locked profile asks for one on `syncNow()`
-//     and on the deletion of the locking section.
+//     no longer offends (every live section's shape is listed, so a pull's lock is
+//     confirmed); an older answer is discarded whole and asked again. A locked
+//     profile asks on `syncNow()` and on the deletion of the locking section.
 //   - AN OLDER SHAPE ON THE SOT (`i-am-newer`) IS PULLED LIKE ANY OTHER. The
 //     worry is `applySettings`' rule that a field the payload lacks was cleared
 //     on the sending side: would it wipe this build's new fields? It cannot, by
@@ -217,7 +217,7 @@ import { upcastLegacySettings, upcastLegacyTabs } from './applier'
 import type { SectionReport } from './collector'
 import { hashSection, structuralKey } from './hash'
 import { readMasterWorld } from './master-world'
-import { compareShape, lockAfterIndex, profileLock, profileStatus, reconcileSectionSet, refusedLock } from './profile-state'
+import { compareShape, profileLock, profileStatus, reconcileSectionSet, refusedLock } from './profile-state'
 import type { ProfileStatus, SchemaLock } from './profile-state'
 import type { ProfileRemoteEvent } from './profile-ws-dispatch'
 import { isRetiredSection, sectionKind, shapeTable, workspaceIdOf } from './projections'
@@ -986,7 +986,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
     if (result.kind === 'failed') {
       // No event at all: the sections stay stale and ask again.
       if (blocks(result)) return
-      if (schemaLock !== null && online()) reindexForced = true // a locked profile may have nothing stale to ask for it
+      if (schemaLock !== null && deps.autoSync()) reindexForced = true // a locked profile may have nothing stale to ask for it
       const ms = backoffMs(reindexFailures)
       reindexFailures += 1
       reindexNotBefore = now() + ms
@@ -1013,8 +1013,8 @@ export function createExecutor(deps: ExecutorDeps): Executor {
       return
     }
 
-    if (schemaLock !== lockWhenAsked) requestReindex(true) // locked since we asked: this answer cannot lift it
-    setSchemaLock(lockAfterIndex(schemaLock, lockWhenAsked, profileLock(entry.sections, mine)))
+    if (schemaLock !== lockWhenAsked) return requestReindex(true) // locked since we asked (every lock is a new object): the whole answer is older, ask again
+    setSchemaLock(profileLock(entry.sections, mine))
 
     const listed = new Map(entry.sections.map((m) => [m.section, m]))
     for (const [key, epoch] of epochs) {
