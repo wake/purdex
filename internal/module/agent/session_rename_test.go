@@ -278,18 +278,26 @@ func TestSessionRename_TooManyPanesToAskFailsTheRead(t *testing.T) {
 
 // A stale hook meets a cached listing that still gives $9 the old name: its resend must not write $9's state there.
 func TestSessionRename_StaleHookWritesNoState(t *testing.T) {
-	r := newRenameRig(t)
-	r.m.paneSnapTTL = time.Minute
-	seedIdentityFrame(t, r.m, "%5", "cc", 100, "t100", 30, "s1", "/w")
-	if _, err := r.m.projectionForSession("work"); err != nil { // the cache now holds "work"
-		t.Fatal(err)
+	for name, staleProvider := range map[string]bool{"provider knows the rename": false, "provider still stale": true} {
+		t.Run(name, func(t *testing.T) {
+			r := newRenameRig(t)
+			r.m.paneSnapTTL = time.Minute
+			seedIdentityFrame(t, r.m, "%5", "cc", 100, "t100", 30, "s1", "/w")
+			if _, err := r.m.projectionForSession("work"); err != nil { // the cache now holds "work"
+				t.Fatal(err)
+			}
+			before := r.sessions.sessions
+			r.rename()
+			if staleProvider {
+				r.sessions.sessions = before
+			}
+			check := r.seedOthersState()
+			req := EventRequest{TmuxSession: "work", TmuxSessionID: "$9", TmuxPaneID: "%5", AgentType: "cc"}
+			r.m.finishStaleHook(httptest.NewRecorder(), req, beginHookTrace(r.m.traceSink, req))
+			wantOnlyIdle(t, r.sentUnder(t, r.code9))
+			check(t)
+		})
 	}
-	r.rename()
-	check := r.seedOthersState()
-	req := EventRequest{TmuxSession: "work", TmuxSessionID: "$9", TmuxPaneID: "%5", AgentType: "cc"}
-	r.m.finishStaleHook(httptest.NewRecorder(), req, beginHookTrace(r.m.traceSink, req))
-	wantOnlyIdle(t, r.sentUnder(t, r.code9))
-	check(t)
 }
 
 // The forced re-list must not reuse the ids asked over the old listing: the pane may have changed session.
