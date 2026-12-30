@@ -3,6 +3,7 @@ package ccnorm
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -57,5 +58,16 @@ func TestHeader_TitleAndUsage(t *testing.T) {
 	c := n.Conversation()
 	if title != c.Title || (usage == nil) != (c.Usage == nil) || (usage != nil && !reflect.DeepEqual(usage, c.Usage)) {
 		t.Fatalf("Header %q %+v differs from Conversation %q %+v", title, usage, c.Title, c.Usage)
+	}
+}
+
+// A reason built from a transcript value is cut, so the map stays small in
+// bytes too.
+func TestSkip_ReasonFromTheFileIsCut(t *testing.T) {
+	n := New(Options{})
+	feed(t, n, []byte(`{"type":"`+strings.Repeat("x", 1000)+`"}`))
+	want := map[string]int{("type:" + strings.Repeat("x", 1000))[:256]: 1}
+	if got := n.Stats().Skipped; !reflect.DeepEqual(got, want) {
+		t.Errorf("Skipped = %v", got)
 	}
 }
