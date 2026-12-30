@@ -410,6 +410,9 @@ func (c *wsConn) follow() {
 		if c.ctx.Err() != nil {
 			return
 		}
+		if errors.Is(err, convfeed.ErrUnsupportedFormat) {
+			return // close: the reconnect's handshake answers provider_unsupported
+		}
 		if err != nil {
 			dropSrc() // a vanished or shrunk file: resolve again on the next tick
 			continue

@@ -209,6 +209,8 @@ func (m *Module) writeRefreshError(w http.ResponseWriter, r *http.Request, err e
 	case r.Context().Err() != nil: // the request is gone: nobody to answer
 	case errors.Is(err, convfeed.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found")
+	case errors.Is(err, convfeed.ErrUnsupportedFormat): // unlike not_found, retrying will not help
+		writeError(w, http.StatusNotFound, "provider_unsupported")
 	case errors.Is(err, convfeed.ErrFileChanged):
 		writeError(w, http.StatusServiceUnavailable, "file_changed")
 	case errors.As(err, &re):
@@ -361,7 +363,7 @@ func (m *Module) refreshPath(ctx context.Context, p provider, entry *convfeed.En
 func (m *Module) refreshOnce(ctx context.Context, p provider, entry *convfeed.Entry, sid string) (string, error) {
 	src, err := p.resolve(ctx, sid)
 	if err != nil {
-		if errors.Is(err, convfeed.ErrNotFound) || ctx.Err() != nil {
+		if errors.Is(err, convfeed.ErrNotFound) || errors.Is(err, convfeed.ErrUnsupportedFormat) || ctx.Err() != nil {
 			return "", err
 		}
 		return "", resolveError{err}
