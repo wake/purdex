@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { execFile } from 'node:child_process'
+import { join } from 'node:path'
 import { createServer, Socket, type AddressInfo, type Server } from 'node:net'
 import { dialTunnel, type DialResult } from './browser-tunnel'
 
@@ -126,9 +128,9 @@ describe('dialTunnel', () => {
     await d.seen[0].closed // the dialler lets go of the connection
   })
 
-  it('a body that stalls is judged without its code, under the same timeout', async () => {
+  it('a body that stalls runs into the same timeout', async () => {
     const d = await daemon(respond(502, code('port_closed'), 100))
-    expect(await dialTunnel(d.access, 80, 300)).toEqual({ ok: false, reason: 'other' })
+    expect(await dialTunnel(d.access, 80, 300)).toEqual({ ok: false, reason: 'host-offline' })
     await d.seen[0].closed
   })
 
@@ -186,5 +188,18 @@ describe('dialTunnel', () => {
     ]) {
       expect(await dialTunnel(access, 80)).toEqual({ ok: false, reason: 'other' })
     }
+  })
+
+  it.each(['http', 'https'])('keeps the token out of Node\'s own debug output (%s)', async (scheme) => {
+    const d = await daemon((s) => s.destroy())
+    const script = `import(${JSON.stringify(join(__dirname, 'browser-tunnel.ts'))})
+      .then((m) => m.dialTunnel({ origin: '${scheme}://${d.address}', token: '${TOKEN}' }, 80, 2000))
+      .then((r) => console.log(JSON.stringify(r)))`
+    const env = { ...process.env, NODE_DEBUG: 'net,http,https,tls' }
+    const out = await new Promise<{ stdout: string; stderr: string }>((done, fail) =>
+      execFile(process.execPath, ['-e', script], { env }, (err, stdout, stderr) => (err ? fail(err) : done({ stdout, stderr }))))
+    expect(out.stdout).toContain('host-offline')
+    expect(out.stderr).toMatch(/NET \d+/) // the debug output was on
+    expect(out.stderr).not.toContain(TOKEN)
   })
 })

@@ -1,6 +1,6 @@
 // Opens one raw TCP tunnel to a loopback port of a host, through its daemon.
 // The token is in the request headers, so no log here and no Error object leaves.
-import { request as httpRequest, type ClientRequest } from 'node:http'
+import { request as httpRequest, validateHeaderValue, type ClientRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import type { Socket } from 'node:net'
 
@@ -34,12 +34,16 @@ export function dialTunnel(access: { origin: string; token: string | null }, por
 
     let req: ClientRequest
     try {
+      const authorization = `Bearer ${token}`
+      validateHeaderValue('Authorization', authorization)
       const url = new URL(`/api/loopback/${port}`, origin)
       const request = url.protocol === 'https:' ? httpsRequest : httpRequest
       req = request(url, {
         agent: false,
-        headers: { Connection: 'Upgrade', Upgrade: PROTOCOL, Authorization: `Bearer ${token}` },
+        headers: { Connection: 'Upgrade', Upgrade: PROTOCOL },
       })
+      // Not in the options above: NODE_DEBUG=net prints those.
+      req.setHeader('Authorization', authorization)
     } catch {
       // Thrown for a bad origin or header value; its message stays here.
       return resolve({ ok: false, reason: 'other' })
@@ -54,10 +58,8 @@ export function dialTunnel(access: { origin: string; token: string | null }, por
       resolve(result)
     }
     const fail = (reason: HostErrorReason | 'other') => finish({ ok: false, reason })
-    // What a timeout or a request error means; it changes once the response headers are in.
-    let giveUp = () => fail('host-offline')
-    const timer = setTimeout(() => giveUp(), timeoutMs)
-    req.on('error', () => giveUp())
+    const timer = setTimeout(() => fail('host-offline'), timeoutMs)
+    req.on('error', () => fail('host-offline'))
 
     req.on('upgrade', (res, socket, head) => {
       socket.on('error', () => {}) // nobody else listens until the caller takes it
@@ -71,10 +73,9 @@ export function dialTunnel(access: { origin: string; token: string | null }, por
       const status = res.statusCode
       const chunks: Buffer[] = []
       let size = 0
-      giveUp = () => fail(reasonFor(status, undefined))
       res.on('data', (chunk: Buffer) => {
         size += chunk.length
-        if (size > MAX_ERROR_BODY) giveUp()
+        if (size > MAX_ERROR_BODY) fail(reasonFor(status, undefined))
         else chunks.push(chunk)
       })
       res.on('close', () => fail(reasonFor(status, res.complete ? errorCode(Buffer.concat(chunks)) : undefined)))
