@@ -27,9 +27,9 @@ const code = (source: string) => source.replace(/^\s*\/\*[\s\S]*?\*\/|(^|\s)\/\/
 function offenders(files: Record<string, string>): string[] {
   return Object.keys(files).filter((name) => {
     const source = code(files[name])
-    if (/\b(require|import)\s*\(\s*['"]electron['"]/.test(source)) return true
+    if (/\b(require|import)\s*\(\s*['"]electron(?:\/\w+)?['"]/.test(source)) return true
     // Anything but a `{ … }` clause (`* as`, a default import) hands over the whole module.
-    const clauses = [...source.matchAll(/^\s*(?:im|ex)port\s+(?:type\s+)?([^'";]*?)\s*from\s*['"]electron['"]/gm)].map((m) => m[1])
+    const clauses = [...source.matchAll(/^\s*(?:im|ex)port\s+(?:type\s+)?([^'";]*?)\s*from\s*['"]electron(?:\/\w+)?['"]/gm)].map((m) => m[1])
     if (clauses.some((c) => !c.startsWith('{'))) return true
     const allowed = DIRECT[name]
     if (!allowed) return clauses.some((c) => /\bipcMain\b/.test(c))
@@ -60,6 +60,8 @@ describe('ipcMain guard', () => {
     ['a re-export', 'new-ipc.ts', "export { ipcMain } from 'electron'"],
     ['require', 'new-ipc.ts', "const { ipcMain } = require('electron')"],
     ['a dynamic import', 'new-ipc.ts', "const e = await import('electron')"],
+    ['the electron/main entry', 'new-ipc.ts', "import { ipcMain } from 'electron/main'"],
+    ['a dynamic import of electron/main', 'new-ipc.ts', "const e = await import('electron/main')"],
     ['an alias in a listed file', 'link-preview-ipc.ts', `${sources['link-preview-ipc.ts']}\nconst ipc = ipcMain`],
     ['the object passed on by a listed file', 'window-manager.ts', `${sources['window-manager.ts']}\nregister(ipcMain)`],
     ['another channel in a listed file', 'browser-view-ipc.ts', `${sources['browser-view-ipc.ts']}\nipcMain.handle('fs:read', f)`],
