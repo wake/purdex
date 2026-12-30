@@ -230,6 +230,8 @@ export class BrowserViewManager {
   openTab(entry: ViewEntry, url: string): void {
     try {
       if (!entry.tabWindow.isDestroyed()) entry.tabWindow.webContents.send('browser-view:open-in-tab', url)
+      // A mini window outlives its parent; the link then opens in place instead of doing nothing.
+      else this.navigate(entry.paneId, url)
     } catch { /* window may be closed */ }
   }
 

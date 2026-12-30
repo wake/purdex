@@ -144,12 +144,13 @@ describe('BrowserViewManager', () => {
       expect((given ? own : parent).webContents.send).not.toHaveBeenCalled()
     })
 
-    it('sends nothing to a destroyed tab window', async () => {
+    it('opens in the pane itself once the tab window is gone', async () => {
       const m = await newManager()
       const parent = tabHost(true)
       m.open(win(), PAGE, 'p1', parent as never)
       m.openTab(m.getEntryByWebContents(views()[0].webContents as never)!, 'https://b.example/')
       expect(parent.webContents.send).not.toHaveBeenCalled()
+      expect(views()[0].webContents.loadURL).toHaveBeenLastCalledWith('https://b.example/')
     })
   })
 
