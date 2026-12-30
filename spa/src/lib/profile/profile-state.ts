@@ -43,6 +43,24 @@ function byKey(a: string, b: string): number {
 }
 
 /**
+ * The lock a write (PUT or DELETE) answered `schema` sets. The daemon refused it, so the profile locks whatever the
+ * table says: a verdict it would let through is read by the ordinals, failing closed.
+ */
+export function refusedLock(section: string, mine: Record<SectionKind, Shape>, answer: Shape): SchemaLock {
+  const kind = sectionKind(section) ?? 'tabs'
+  const sot: Shape = { fingerprint: answer.fingerprint, ordinal: answer.ordinal }
+  const own = mine[kind]
+  const verdict = compareShape(own, sot)
+  return {
+    section,
+    kind,
+    verdict: verdict === 'sot-is-newer' || verdict === 'shape-changed-without-ordinal' ? verdict : own.ordinal < sot.ordinal ? 'sot-is-newer' : 'shape-changed-without-ordinal',
+    mine: own,
+    sot,
+  }
+}
+
+/**
  * The first offending section of the SOT index — first by section key, not by
  * input order — or `null` when this client may write. Any offender locks the
  * WHOLE profile: the caller must not write any section while this is non-null.

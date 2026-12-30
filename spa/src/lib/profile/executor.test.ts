@@ -517,7 +517,7 @@ describe('executor — push and delete', () => {
     api.deleteSection.mockResolvedValue({ kind: 'applied', rev: 2 })
     ex.onSection({ key: 'tabs.w1', hash: null, payload: null })
     await flush()
-    expect(api.deleteSection).toHaveBeenCalledWith(HOST, PROFILE, 'tabs.w1', { baseRev: 1, clientId: 'c_aaaaaaaaaaaa' }, expect.anything())
+    expect(api.deleteSection).toHaveBeenCalledWith(HOST, PROFILE, 'tabs.w1', { baseRev: 1, clientId: 'c_aaaaaaaaaaaa', fingerprint: 'fp-tabs', ordinal: 1 }, expect.anything())
     expect(eventsOf(...TERMINAL).map((e) => e.type)).toEqual(['push-applied'])
     expect(store.dropSection).toHaveBeenCalledWith(PROFILE, 'tabs.w1')
     expect(ex.status().sections).toEqual({ hosts: 'synced' }) // forgotten: it exists on neither side
@@ -562,7 +562,7 @@ describe('executor — push and delete', () => {
     expect(api.putSection).toHaveBeenCalledTimes(1)
   })
 
-  it.each(OUTCOMES.filter(([, o]) => o.kind !== 'converged' && o.kind !== 'schema'))('DELETE outcome %s → exactly one terminal event', async (_name, outcome, terminal) => {
+  it.each(OUTCOMES.filter(([, o]) => o.kind !== 'converged'))('DELETE outcome %s → exactly one terminal event', async (_name, outcome, terminal) => {
     const { ex } = await synced({ hosts: 'H1', 'tabs.w1': 'T1' })
     api.deleteSection.mockResolvedValueOnce(outcome as never)
     ex.onSection({ key: 'tabs.w1', hash: null, payload: null })
@@ -570,6 +570,33 @@ describe('executor — push and delete', () => {
     const terminals = h.events.filter((e) => TERMINAL.includes(e.event.type))
     expect(terminals.map((e) => e.event.type)).toEqual([terminal])
     expect(terminals[0].changed).toBe(true)
+  })
+
+  it('keep-local of a removed workspace, DELETE answered 409 at the same rev: locked:conflict again, sent once', async () => {
+    const { ex } = await synced({ hosts: 'H1', 'tabs.w1': 'T1' })
+    api.deleteSection.mockResolvedValue({ kind: 'conflict', rev: 2, hash: 'T2', payload: { theirs: true } })
+    ex.onSection({ key: 'tabs.w1', hash: null, payload: null })
+    await flush()
+    api.deleteSection.mockClear()
+    ex.resolve('tabs.w1', 'local')
+    await flush()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(api.deleteSection).toHaveBeenCalledTimes(1)
+    expect(ex.status().sections['tabs.w1']).toBe('locked:conflict')
+  })
+
+  it('a DELETE answered `schema` locks the whole profile: no retry, no further write', async () => {
+    const { ex } = await synced({ hosts: 'H1', 'tabs.w1': 'T1' })
+    api.deleteSection.mockResolvedValue({ kind: 'schema', fingerprint: 'fp-newer', ordinal: 9 })
+    ex.onSection({ key: 'tabs.w1', hash: null, payload: null })
+    await flush()
+    ex.onSection({ key: 'hosts', hash: 'H2', payload: { a: 1 } })
+    ex.syncNow()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(api.deleteSection).toHaveBeenCalledTimes(1)
+    expect(api.putSection).not.toHaveBeenCalled()
+    expect(ex.status().profile).toBe('locked:schema')
+    expect(ex.status().schemaLock).toEqual({ section: 'tabs.w1', kind: 'tabs', verdict: 'sot-is-newer', mine: { fingerprint: 'fp-tabs', ordinal: 1 }, sot: { fingerprint: 'fp-newer', ordinal: 9 } })
   })
 
   it('a 409 stashes the SOT payload and persists the conflict with BOTH payloads', async () => {
@@ -2183,7 +2210,7 @@ describe('executor — the first reconciliation (initialDirection)', () => {
       ex.onReconnected()
       await flush()
       expect(api.deleteSection).toHaveBeenCalledTimes(1)
-      expect(api.deleteSection).toHaveBeenCalledWith(HOST, PROFILE, 'tabs.w7', { baseRev: 3, clientId: h.clientId }, expect.anything())
+      expect(api.deleteSection).toHaveBeenCalledWith(HOST, PROFILE, 'tabs.w7', { baseRev: 3, clientId: h.clientId, fingerprint: 'fp-tabs', ordinal: 1 }, expect.anything())
       expect(Object.keys(ex.status().sections).sort()).toEqual(['hosts', 'tabs.w1', 'workspaces'])
       expect(settled).toHaveBeenCalledTimes(1)
       expect(problems.filter((p) => p.kind.startsWith('orphan'))).toEqual([])
