@@ -2,12 +2,13 @@
 
 規格：`docs/specs/2026-12-30-browser-gaps-spec.md` §3.5～§3.8。TDD，每個 task 一個 commit。
 
-四節合起來要動 29 檔左右，超過 20 檔上限，拆成兩張依序做：
+四節合起來要動 29 檔左右，超過 20 檔上限，拆成三張依序做（2b 原本含 §3.8，實作後超過 800 行再拆）：
 
 | PR | 內容 | 預估 |
 |---|---|---|
 | 2a | 網址正規化（§3.5）、錯誤頁（§3.6） | 430 行／18 檔 |
-| 2b | `window.open`（§3.7）、重啟後回到最後網址（§3.8） | 660 行／20 檔 |
+| 2b | `window.open`（§3.7） | 620 行／13 檔 |
+| 2c | 瀏覽器 pane 消失時銷毀 view、重啟後回到最後網址（§3.8） | 500 行／14 檔 |
 
 ## 實測（Electron 41.0.4，隱藏視窗，只連本機假頁面）
 
@@ -138,10 +139,19 @@ export function attachPageWindows(wc: WebContents, openTab: (url: string) => voi
 - `new-window`：同時最多 3 個，超過就 `deny`。用 `createWindow` callback 自己組選項：只取網頁給的 `width`／`height`（夾在 320～1200 × 240～900，沒給用 500 × 600），`webPreferences` 與 `webContents` 用 Electron 傳進來的，其餘 features 全部不理。
 - 其他 `disposition` 拒絕。
 - 小視窗：`setWindowOpenHandler` 一律 `deny`；`will-navigate`、`will-redirect` 最上層只准 http／https；標題在 `did-navigate` 時設成 origin（一開始是 `about:blank`），`page-title-updated` 一律 `preventDefault`；`before-input-event` 收到 Cmd-W 就關閉（App 選單的 Cmd-W 是送給 SPA 處理的，小視窗收不到）。
-- 開它的 pane 關閉時由 Electron 自動關。閒置、背景數量、記憶體這三種丟棄遇到還有小視窗的 pane 就跳過（閒置的重新計時），否則 OAuth 走到一半會被關掉。背景數量與記憶體兩種要在**挑候選時**就濾掉，不是挑到才放棄，否則最舊的那個有小視窗時，後面的永遠輪不到。
-- **順便修兩個既有問題，各自獨立 commit**：迷你視窗裡點 `_blank` 連結現在沒反應，因為訊息送給了迷你視窗自己；網頁可以偽造點擊、無限次開分頁或系統瀏覽器，改法見上面的次數限制。task 5 是第三個，也獨立 commit。PR 說明把這三個分開列。
+- 實作時讀 Electron 41 的開窗程式碼才知道的四點：
+  - 寬高從 `features` 字串讀：`createWindow` 收到的選項預設就是 800×600，分不出網頁有沒有給。
+  - 有些開窗 Electron 不給 `webContents`（例如腳本假造的 Shift 點擊）。這時自己指定 `persist:browser`、`sandbox`、`contextIsolation` 並載入網址，否則會落在 App 的預設 session。
+  - `features` 含 `webContents` 就拒絕：網頁寫的鍵會蓋掉真的那個。
+  - 小視窗攔下 `will-prevent-unload`，否則網頁的 `beforeunload` 會讓它關不掉。
+- 開它的 view 銷毀時一起關（Electron 只自動關它給了 `webContents` 的那種，其餘自己關）。閒置、背景數量、記憶體這三種丟棄遇到還有小視窗的 pane 就跳過（閒置的重新計時），否則 OAuth 走到一半會被關掉。背景數量與記憶體兩種要在**挑候選時**就濾掉，不是挑到才放棄，否則最舊的那個有小視窗時，後面的永遠輪不到。
+- **順便修兩個既有問題，各自獨立 commit**：迷你視窗裡點 `_blank` 連結現在沒反應，因為訊息送給了迷你視窗自己；網頁可以偽造點擊、無限次開分頁或系統瀏覽器，改法見上面的次數限制。task 5 是第三個，在 2c，也獨立 commit。PR 說明分開列。
 
 測試：每種 `disposition` 的結果；`javascript:`、`file:`、`data:` 拒絕；程式開的第 6 次被擋、10 秒後恢復；連續六次真的點擊都成立，而且不占用程式那一條的次數（反過來也是）；`link-click` 第 31 次被擋；非 `isTrusted` 的點擊不送、也不 `preventDefault`（測試裡 `dispatchEvent` 本來就是非信任的，信任的那一條要用假事件直接呼叫登記的 listener）；第 4 個小視窗被拒，關掉一個後可再開；`alwaysOnTop=yes,frame=no` 不會進到選項；尺寸上下限；小視窗的導覽、再開視窗與標題；三種丟棄都跳過有小視窗的 pane，而且改丟下一個可以丟的；Cmd 點擊與中鍵走 `link-click`；迷你視窗的 `open-in-tab` 送到父視窗。
+
+---
+
+## PR 2c
 
 ### Task 5：瀏覽器 pane 消失時銷毀 view
 
@@ -174,7 +184,7 @@ export function attachPageWindows(wc: WebContents, openTab: (url: string) => voi
 
 測試：`loadedUrl` 在首次載入前與首次就失敗時是 `null`，成功後再失敗維持成功的那個，子框架的 `did-navigate-in-page` 不動它；記錄後重新載入 store 仍在；`from` 不同時不採用；失敗、204、首次就按停止、沒有 `loadedUrl` 欄位都不記；掛載中與沒掛載時把內容換成 B，收到 A 的舊狀態都不記，B 載入後才記，B 失敗就沒有紀錄；`did-navigate-in-page` 造成的網址變化會記；超長的不記且清掉舊的；關閉分頁、關閉 pane 後紀錄消失；壞掉的儲存內容不會丟例外；分頁內容沒有被改寫。
 
-### 2b 的檢查
+### 2b、2c 的檢查
 
 `tsc-electron`、`browser-popups`、`browser-view-preload`、`browser-view-manager`、`browser-view-ipc`、`mini-browser-window` 測試、`tsc-force`、`spa-full`（動到 `keys.ts`）、eslint、`arch-guard`。
 
