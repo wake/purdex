@@ -36,7 +36,7 @@ export interface FirstReconciliationDeps {
   onInitialSettled: () => void
   problem: (kind: string, detail: string) => void
   isDisposed: () => boolean
-  /** profileGone、schema lock 或 blocked：現在什麼都不能算結束。 */
+  /** profileGone、schema lock 或 blocked：開著的 period 不能結束。只在 period 還開著時才問，不是 `checkSettled` 的入口條件。 */
   isHalted: () => boolean
   /** 還有工作在排或在跑：reindexing、draining、queue、orphanPending、orphanDeferred。 */
   hasWork: () => boolean
@@ -79,7 +79,7 @@ export function isUnrendered(key: string, s: SectionSyncState): boolean
 
 1. **建構的位置**：取代 1520 行 `periodOver = …`，也就是 section store 還原之後、`return` 之前。`initialDirection()` 第一次被問的時點因此不變。上面的函式宣告引用這個 `const` 沒有問題：建構前沒有路徑會走到它們。反過來，factory 自己在建構時只能呼叫 `storedDirection`，不可呼叫 `sweepOrphans` 等會讀到 `first` 的埠。
 2. **`checkSettled` 每一次遞迴都要重問 `isDisposed()`**：`onInitialSettled` 是外部程式，可能同步 dispose。只在 executor 端擋第一層的話，dispose 後會多報一次 `stale-direction`。
-3. **`periodOver = true` 先於 `onInitialSettled()`**：callback 裡同步重入時，period 已經結束。
+3. **`periodOver = true` 先於 `onInitialSettled()`**：callback 裡同步重入時，period 已經結束。`checkSettled` 的先後是：`isDisposed` → 已結束就只處理 `stale-direction` 並返回 → `isHalted`。有 schema lock 時，已結束的 period 照樣要回報 `stale-direction`。
 4. **`sweepOrphans()` 先於 `hasWork()`**：它排進去的刪除要讓 period 繼續開著。`hasWork` 因此是函式，不是呼叫前算好的值。它不含 `running`：那由逐節的 `upToDate` 判斷，掃描照舊略過 index 不 stale 的 unrendered section。
 5. **在途保護用 begin／end，不包成 `async` 函式**：
    - 包一層會在 apply 結束與 `pull-applied` 之間多出 microtask，報告可以插進來。

@@ -54,6 +54,11 @@
   14. （§4.5）`workspaces` 的 apply 是在讀到 payload 的同一段同步程式裡呼叫的：讀 payload 時排的 microtask 晚於 apply 被呼叫。
   15. （§4.6）扣留的報告判定為 `not-arrived` 時只丟棄，不 pump：後續 `getSection` 的順序仍照 `sections` 的順序。第 5 條的對照組另外斷言 PUT 成功後 period 會結束，證明 deliver 過的報告沒有又被扣住。
   16. （§4.8）index 落地時的先後，用寫入的順序與事件紀錄釘住：扣留的報告 deliver 時就掃得到 orphan（`indexSeen` 已為 true）；上一次沒送成的 orphan 也一樣（`orphanDeferred` 已清）；deliver 引起的 `onStatus` 先於 `sections-unrendered`，後者先於帶新 `lastSuccessAt` 的 `onStatus`。
+  codex 攻擊方指出、同樣補在這一張的：
+  17. （§4.6）deliver 第一筆時同步 `onReconnected()`，第二筆的 index 又變 stale：第二筆留著，等新的 index 確認後恰好 deliver 一次。
+  18. （§4.5）成功的 `workspaces` apply 引起的 `onStatus` 裡，同步建立本機 `w2` 並送空報告：送出 PUT；pull 帶進來的 `w1` 同時仍是 placeholder。
+  19. （§4.7）已扣留一筆，重入送第二筆時讀方向丟例外：第一筆還在，照樣 deliver。
+  20. （§4.3）period 已結束、有 schema lock 時方向再次出現：仍回報 `stale-direction` 並交還一次。
 - [ ] 改壞驗證，每條至少讓對應的一條測試變紅：
   - `'all'` 改成 `null`（1）。不用「改成空集合」：兩者行為相同，任何測試都分不出來。
   - end 不記新 id（1、2、3）；end 記了但不清掉保護（2、3 的 `w2`）；end 移到 catch 之前（4）。
@@ -62,6 +67,7 @@
   - apply 外多包一層 `async`（9）；`settleHeld` 改成整批先刪（10）；先取工作狀態再 sweep（11）。
   - `periodOver` 的初值移到 section store 還原之前（12）；`periodOver = true` 移到 `handBack()` 之後（13）；設好保護到呼叫 apply 之間多一個 `await`（14）；丟棄時多一次 `pump`（15）；`settleHeld` 對沒有 state 的報告改走會重新扣留的判定（5 的對照組）。
   - `reindex` 裡：`indexSeen = true` 移到 `settleHeld` 之後；`orphanDeferred.clear()` 移到之後；`reportSectionSet` 移到 `settleHeld` 之前；`answered` 移到 `reportSectionSet` 之前（16，各一條）。
+  - `settleHeld` 對整批先算好 index 是否 stale（17）；清掉在途保護排進 `queueMicrotask`（18）；`receive` 先刪扣留再判定（19）；`checkSettled` 把 profileGone／schema lock／blocked 的檢查移到 `periodOver` 分支之前（20）。
   測試若在某條改壞下仍是綠的，修測試，不改正式碼。若確認是等價的改法，寫下理由並回報 lead。
 - [ ] commit，開 PR，codex 兩輪。
 

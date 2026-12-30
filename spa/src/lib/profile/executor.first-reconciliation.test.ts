@@ -87,11 +87,11 @@ const sectionOf = (m: SectionMeta, payload: Record<string, unknown> = {}): Resul
 /** A persisted section that agrees with its base. */
 const agreed = (rev: number, hash: string) => ({ base: { rev, hash }, currentHash: hash })
 const ws = (id: string): Workspace => ({ id, name: id, tabs: [], activeTabId: null, moduleConfig: {} })
-const setWorkspaces = (...ids: string[]): void => useWorkspaceStore.setState({ workspaces: ids.map(ws), worldEpoch: 0 })
+const setWorkspaces = (...ids: string[]): void => void useWorkspaceStore.setState({ workspaces: ids.map(ws), worldEpoch: 0 })
 /** The other two stores have not caught up: master-world reads as unsettled. */
-const unsettleWorld = (): void => useWorkspaceStore.setState({ worldEpoch: 5 })
+const unsettleWorld = (): void => void useWorkspaceStore.setState({ worldEpoch: 5 })
 
-const emptyTabs = (ex: Executor, key: string, hash = 'E'): void => ex.onSection({ key, hash, payload: EMPTY })
+const emptyTabs = (ex: Executor, key: `tabs.${string}`, hash = 'E'): void => ex.onSection({ key, hash, payload: EMPTY })
 const puts = (): string[] => api.putSection.mock.calls.map((c) => c[2])
 
 type Direction = 'push' | 'pull' | null
