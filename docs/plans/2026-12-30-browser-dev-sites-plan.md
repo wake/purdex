@@ -1,6 +1,6 @@
 # 瀏覽器 pane 第二期：開發站連線 — 計畫
 
-規格：`docs/specs/2026-12-30-browser-dev-sites-spec.md`（下面的 § 都指它）。TDD，每個 task 一個 commit。實作派 Sonnet subagent，一個 task 一個；lead 同意這份計畫後才開工。
+規格：`docs/specs/2026-12-30-browser-dev-sites-spec.md`（下面的 § 都指它）。TDD，每個 task 一個 commit。實作派 Sonnet subagent，一個 task 一個；lead 已同意（2026-12-30，看的是 `f605d7d3a`），附的條件寫在「全域限制」。
 
 | PR | Task | 內容 | 預估 | codex |
 |---|---|---|---|---|
@@ -11,7 +11,9 @@
 | 3b | 7–9 | `hostId`、同步身分、view 接線、錯誤原因 | 20 檔、780 行 | R1＋R2 |
 | 4 | 10–12 | SPA 入口、選主機、徽章 | 18 檔、600 行 | R1＋R2 |
 
-依序合併、同一版出。2b、3b、4 都貼著上限：開 PR 前先量，超過 800 行或 20 檔就照 task 再拆。
+依序合併、同一版出。2b、3b、4 都貼著上限：開 PR 前先量，**接近 750 行或 20 檔就照 task 拆**，不要等超過。
+
+**出版順序**：1、2a、2b、3a 可以隨其他版本先出。3b 與 4 必須同一版：3b 合併後接著做 4，中間不插別的事，lead 在兩者之間不切版。3b 合併前要等 lead 回「手機確認過」（她要確認手機 App 不檢查 `tabs` 序號），報 ready 時提醒她。
 
 ## 全域限制
 
@@ -20,11 +22,14 @@
 - 主視窗的 `webPreferences`、CSP、sandbox、打包設定不改；瀏覽器 view 只准改 `partition`。不加相依套件。
 - `spa/mini-browser.html` 不改；真的需要改，先問 lead。
 - `setProxy` 只能出現在 `electron/browser-host-session.ts`。
-- 新的 IPC 一律用 `appIpc`，驗證每個參數；`hostId` 要符合 `/^[A-Za-z0-9_-]{1,128}$/`。
+- 新的 IPC 一律用 `appIpc`，驗證每個參數；`hostId` 要符合 `/^[A-Za-z0-9_-]{1,128}$/`，與 presence 收名單時的規則相同（`electron/presence/ipc.ts:15`），放在 `loopback-url.ts` 的 `isHostId`。查過：本機 id 的四條建立路徑（預設主機、`addHost`、`registerLocalHost`、主機匯入）都用 `generateId()`，是 6 碼小寫英數，一定符合；復原刪除沿用原 id。對不上時改檢查，不改 id。
+  - IPC 收的必須是本機 id。帶冒號的「名稱:碼」是 `daemonId`，過不了這個檢查；但 wire id 是 `d1_…`，**過得了**，所以格式擋不住誤傳的 wire id。擋它的是 `hostAccess`：名單以本機 id 為 key，查不到就是 `host-missing`，不會連錯台。
 - 舊 preload 沒有的方法，SPA 當作沒有這個功能，不丟例外（#1816）。
 - 行數上限 Go 800、TS 500、TSX 400（baseline 已列的照那一行）；放不下就搬一塊完整的東西出去，不摺行。
 - 測試不用 `time.Sleep`，等條件成立。假的 loopback 服務在測試行程內起、只綁 127.0.0.1；獨立行程的只 kill 自己記下的 pid。
-- 「打包中」不跑隱藏視窗 Electron。
+- 隱藏視窗 Electron：**每次跑之前先送 lead 一行**（跑什麼、多久）；打包或部署時她會叫停，「打包中」不跑。
+- 真的 vite 只准用在 2b 的真 Electron 測試，是「不起 dev server」的例外：暫存目錄裡的小 fixture（不是 `spa/`，不用它的設定）、只綁 `127.0.0.1` 的隨機 port、絕不碰 5174、跟那次隱藏視窗一起在 90 秒內結束、只 kill 自己記下的 pid、一次一個。超過約 300 MB 就停下來告訴 lead。
+- 報 ready 附 codex job 編號、head、落後 main 的數目。
 
 ## 共用介面
 
@@ -32,6 +37,7 @@
 // electron/loopback-url.ts，與 spa/src/lib/loopback-url.ts 內容相同（parity 測試，做法同 photo-allowlist）
 isLoopbackHost(hostname: string): boolean        // localhost、*.localhost、127.0.0.1、[::1]；大小寫不分，可有結尾的點
 isLoopbackUrl(url: string): boolean              // http 或 https，而且 isLoopbackHost
+isHostId(value: unknown): value is string        // /^[A-Za-z0-9_-]{1,128}$/
 hostFor(url: string, hostId?: string): string | undefined  // §3.2 唯一的規則：是 loopback 才回 hostId
 
 // 錯誤原因（electron 與 spa 各有型別，字串相同）
@@ -174,7 +180,7 @@ class BrowserHostSessions {
 
 **測試**：兩個 partition 各裝一次規則、重複呼叫不重裝；只差大小寫的 hostId 得到不同 partition；`setProxy` 只在主機 partition 被呼叫，`defaultSession` 與 `persist:browser` 都沒有；原始碼守門：electron 非測試檔裡 `setProxy(` 只在這一個檔；順序；同時兩次只起一個代理；`onLogin` 每個條件各差一項時都沒有呼叫 `preventDefault` 與 callback；等待名單的三種結果。
 
-**真 Electron**（隱藏視窗、暫存 userData、假 daemon）：用正式模組重跑 `p5-probe/run-3.sh` 的攻擊與正常情境，沒過的只能是 §6 列的那 4 項；外部網站的主框架 GET 導向仍會送到 H，這是 §6 接受的，不算擋住。Next 與 webpack-dev-server 不加相依套件，用假站仿它們的 HMR 握手路徑與 `Origin` 檢查，真的在人工驗收看。另補：清掉認證快取後同一頁並行 20 個要求全部成功；帳密錯只問一次；`https-loopback` 以外的五種原因從狀態文字取得，含 redirect 之後失敗、兩個視窗同一網址各得各的；`https` loopback 從頁面內連結、redirect、彈出視窗、上一頁進入，`dial` 都沒有被呼叫；用 repo 內的 vite 起真的開發站，改檔後 HMR 真的套用，含自訂 `hmr.port`、關掉再開後重連，並核對開發站收到的 `Host` 與 `Origin`；表單 POST 帶 `Origin: null` 加 `same-origin`；https 外部網站的 fetch、圖片、iframe、表單、WebSocket 打 H 的 loopback（自簽憑證只在測試的 session 放行）；一般 pane 的 localhost 仍直連、沒有經過代理。
+**真 Electron**（隱藏視窗、暫存 userData、假 daemon）：用正式模組重跑 `p5-probe/run-3.sh` 的攻擊與正常情境，沒過的只能是 §6 列的那 4 項；外部網站的主框架 GET 導向仍會送到 H，這是 §6 接受的，不算擋住。Next 與 webpack-dev-server 不加相依套件，用假站仿它們的 HMR 握手路徑與 `Origin` 檢查，真的在人工驗收看。另補：清掉認證快取後同一頁並行 20 個要求全部成功；帳密錯只問一次；`https-loopback` 以外的五種原因從狀態文字取得，含 redirect 之後失敗、兩個視窗同一網址各得各的；`https` loopback 從頁面內連結、redirect、彈出視窗、上一頁進入，`dial` 都沒有被呼叫；用 repo 內的 vite 起真的開發站（條件見全域限制），改檔後 HMR 真的套用，含自訂 `hmr.port`、關掉再開後重連，並核對開發站收到的 `Host` 與 `Origin`；表單 POST 帶 `Origin: null` 加 `same-origin`；https 外部網站的 fetch、圖片、iframe、表單、WebSocket 打 H 的 loopback（自簽憑證只在測試的 session 放行）；一般 pane 的 localhost 仍直連、沒有經過代理。
 
 ---
 
@@ -230,7 +236,7 @@ class BrowserHostSessions {
 - `useElectronIpc.ts`：`open-in-tab` 的 `hostId` 照收到的用。`openBrowserTab(url, hostId?)` 不自己判斷。
 - `BrowserLoadError` 有 `reason` 時顯示 §3.7 的文字，帶主機名稱與 port；主機已不在清單時不顯示名稱。`host-missing` 但主機還在 SPA 的清單裡（剛新增、名單還沒送到，或被略過），顯示「連不到 {主機}」。中英文各六條。
 - `useBrowserLastUrlStore`：記錄多一個選填的 `hostId`，`lastUrlFor(paneId, from, hostId)` 要兩者都相同才採用。同一個 pane、同一個起始網址換了主機時（例如從別台裝置同步過來），不能在新主機打開舊主機的最後路徑。舊紀錄沒有 `hostId`，一般 pane 照用。
-- 測試：六種文字、不支援、一般 pane 呼叫的參數與現在相同。
+- 測試：用正式的建立路徑（預設主機、`addHost`、`registerLocalHost`、主機匯入）產生的 id 都通過 `isHostId`；帶冒號的 `daemonId` 不通過；content 裡對不到本機主機的 `d1_…` 得到 `host-missing`；六種文字、不支援、一般 pane 呼叫的參數與現在相同。
 
 **真 Electron**：假 daemon 加兩台假主機、同一個 port：內容與 cookie 各自分開；HMR 的 WebSocket；重開還原；五種錯誤與「重試」成功；迷你視窗來回；彈出視窗。
 
