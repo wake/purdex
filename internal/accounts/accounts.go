@@ -24,15 +24,27 @@ const EnvKey = "accounts.env"
 // EnvSource is what session creation asks for: environment entries (K=V) for the next tmux session.
 type EnvSource interface{ SessionEnv() []string }
 
-// ConversationKey registers a ConversationNoter.
-const ConversationKey = "accounts.conversations"
+// ConversationKey registers a ConversationNoter; ChooserKey registers an EnvChooser.
+const (
+	ConversationKey = "accounts.conversations"
+	ChooserKey      = "accounts.chooser"
+)
 
 // ConversationNoter hears every hook's transcript path; it must be cheap when nothing is new.
 type ConversationNoter interface {
 	NoteTranscript(agentType, sessionID, transcriptPath string)
 }
 
+type EnvChooser interface {
+	// EnvForAccount: the selected accounts' env with this provider's replaced by this account (none for default).
+	// ErrUnavailable when it is not a logged-in account.
+	EnvForAccount(provider, id string) ([]string, error)
+	// EnvForConversation: the account the conversation last ran under, if it still exists; otherwise the selected accounts' env.
+	EnvForConversation(sessionID string) []string
+}
+
 var (
+	ErrUnavailable     = errors.New("accounts: not a logged-in account")
 	ErrUnknownProvider = errors.New("accounts: unknown provider")
 	ErrNotLoggedIn     = errors.New("accounts: account is not logged in")
 	ErrNotFound        = errors.New("accounts: no such account")
@@ -354,6 +366,24 @@ func (s *Store) Dirs(provider string) []string {
 		}
 	}
 	return out
+}
+
+// EnvWith is Env with one provider's account replaced by this one (the default means no variables for it).
+func (s *Store) EnvWith(provider, id string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sel := s.selection()
+	var env []string
+	for _, p := range providers {
+		if p == provider {
+			if dir, err := s.dir(p, id); err == nil && id != defaultID {
+				env = append(env, envOf(p, dir)...)
+			}
+		} else if a := s.selected(p, sel); a.ID != defaultID {
+			env = append(env, envOf(p, a.Dir)...)
+		}
+	}
+	return env
 }
 
 // AccountOfTranscript names the account whose directory a hook's transcript path is under. It never resolves links: the

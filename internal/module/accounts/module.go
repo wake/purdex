@@ -72,11 +72,15 @@ func (m *Module) Init(c *core.Core) error {
 		m.conv = conv
 		conv.start()
 		c.Registry.Register(accounts.ConversationKey, m)
+		c.Registry.Register(accounts.ChooserKey, m) // without the records a named start would work but a conversation's own could not: neither is offered
+
 	}
 	return nil
 }
 
-func (m *Module) Status() map[string]any { return map[string]any{"ready": m.ready} }
+func (m *Module) Status() map[string]any {
+	return map[string]any{"ready": m.ready, "conversations": m.conv != nil}
+}
 
 func (m *Module) Start(context.Context) error { return nil }
 
@@ -99,6 +103,7 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/accounts", m.handleList)
 	mux.HandleFunc("POST /api/accounts", m.handleCreate)
 	mux.HandleFunc("PUT /api/accounts/selection", m.handleSelect)
+	mux.HandleFunc("GET /api/accounts/conversation/{session_id}", m.handleConversation)
 	mux.HandleFunc("DELETE /api/accounts/{provider}/{id}", m.handleDelete)
 }
 

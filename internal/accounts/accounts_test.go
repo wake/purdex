@@ -260,6 +260,23 @@ func TestAccountOfTranscript(t *testing.T) {
 	}
 }
 
+func TestEnvWith_ReplacesOneProvidersSelection(t *testing.T) {
+	s, _ := newStore(t)
+	a, err := s.Create("claude")
+	require.NoError(t, err)
+	login(t, s, a, "claude")
+	c, err := s.Create("codex")
+	require.NoError(t, err)
+	login(t, s, c, "codex")
+	require.NoError(t, s.Select("codex", c.ID))
+	cenv := []string{"CODEX_HOME=" + c.Dir}
+	assert.Equal(t, cenv, s.EnvWith("claude", "default"))
+	assert.Equal(t, append(envOf("claude", a.Dir), cenv...), s.EnvWith("claude", a.ID))
+	require.NoError(t, s.Select("claude", a.ID))
+	assert.Equal(t, cenv, s.EnvWith("claude", "default"), "the selected claude account is replaced by default")
+	assert.Equal(t, envOf("claude", a.Dir), s.EnvWith("codex", "default"))
+}
+
 func TestAccountOfTranscript_TheLastProjectsSegmentSplits(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "projects", "me")
 	s := New(filepath.Join(home, "data"), home, "h")
