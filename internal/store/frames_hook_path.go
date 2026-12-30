@@ -3,6 +3,8 @@ package store
 import (
 	"database/sql"
 	"errors"
+
+	agentpkg "github.com/wake/purdex/internal/agent"
 )
 
 // ErrHookOutOfOrder reports that a hook's status was refused because the row
@@ -47,6 +49,23 @@ func (s *FramesStore) UpdateHookPath(frame Frame) error {
 	if err != nil {
 		return err
 	}
+	return s.orderedWriteResult(res, frame.FrameID)
+}
+
+// SetStatusInOrder is UpdateHookPath for a hook that says nothing but its
+// status (Esc): no other column is written back from an earlier read. Same errors.
+func (s *FramesStore) SetStatusInOrder(frameID string, status agentpkg.Status, seq, lastSeenAt int64) error {
+	defer s.touch() // the cached roots read (ListRootsBySessionIDCached) must not outlive this write
+	res, err := s.db.Exec(`UPDATE agent_frames SET status = ?, status_seq = ?, last_seen_at = ? WHERE frame_id = ? AND status_seq <= ?`,
+		string(status), seq, lastSeenAt, frameID, seq)
+	if err != nil {
+		return err
+	}
+	return s.orderedWriteResult(res, frameID)
+}
+
+// orderedWriteResult tells the two reasons an ordered write changed no row apart.
+func (s *FramesStore) orderedWriteResult(res sql.Result, frameID string) error {
 	affected, err := res.RowsAffected()
 	if err != nil {
 		return err
@@ -56,7 +75,7 @@ func (s *FramesStore) UpdateHookPath(frame Frame) error {
 	}
 	// Zero rows: the frame is gone, or the guard refused a stale status.
 	var one int
-	if err := s.db.QueryRow(`SELECT 1 FROM agent_frames WHERE frame_id = ?`, frame.FrameID).Scan(&one); err != nil {
+	if err := s.db.QueryRow(`SELECT 1 FROM agent_frames WHERE frame_id = ?`, frameID).Scan(&one); err != nil {
 		return err // sql.ErrNoRows when the frame is gone
 	}
 	return ErrHookOutOfOrder

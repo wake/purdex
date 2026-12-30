@@ -23,10 +23,10 @@ const (
 
 // idleInterruptedFrame sets the sender's own frame idle for an Esc
 // (PostToolUseFailure with is_interrupt, spec §7). The write is ordered by
-// arrival number (store.UpdateHookPath): a hook that arrived after the
+// arrival number (store.SetStatusInOrder): a hook that arrived after the
 // interrupt and already set the status — a new prompt's running, a permission
-// ask's waiting — makes it lose. UpdateHookPath does not touch Subagents, and it
-// never creates a frame.
+// ask's waiting — makes it lose. It writes nothing else back from the frame it
+// read, and it never creates a frame.
 func (m *Module) idleInterruptedFrame(req EventRequest, ts int64) (interruptOutcome, error) {
 	frame, err := m.frames.GetByIdentity(req.TmuxPaneID, req.SenderPID, req.SenderStartTime)
 	if err != nil {
@@ -41,10 +41,7 @@ func (m *Module) idleInterruptedFrame(req EventRequest, ts int64) (interruptOutc
 		m.probeOrch.recordHookAt(req.TmuxSession)
 	}
 	interruptBeforeWriteFn(m)
-	next := *frame
-	next.Status, next.StatusSeq = agentpkg.StatusIdle, req.identitySeq
-	next.LastSeenAt = ts
-	switch err := m.frames.UpdateHookPath(next); {
+	switch err := m.frames.SetStatusInOrder(frame.FrameID, agentpkg.StatusIdle, req.identitySeq, ts); {
 	case errors.Is(err, store.ErrHookOutOfOrder):
 		return interruptSuperseded, nil
 	case errors.Is(err, sql.ErrNoRows):

@@ -415,3 +415,34 @@ func TestHookOrder_SessionStartCurrentStatusBeforeEmit(t *testing.T) {
 		}
 	})
 }
+
+// Esc writes no parent link: one read before the parent frame was deleted would break the foreign key.
+func TestHookOrder_InterruptAfterItsParentFrameIsGone(t *testing.T) {
+	m := delegationModuleWithRealCCProvider(t)
+	seedCCFrameWithSubagentReal(t, m, "agent-X")
+	sendBody(t, m, promptBody())
+	parent, err := m.frames.Upsert(store.Frame{PaneID: "%6", AgentType: "cc", PID: 300, ProcessStartTime: "t300",
+		Status: agentpkg.StatusRunning, StartedAt: 1, LastSeenAt: 1, Verified: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := findCCFrameRow(t, m)
+	child.ParentFrameID, child.Status = parent.FrameID, ""
+	if err := m.frames.UpdateHookPath(child); err != nil {
+		t.Fatal(err)
+	}
+
+	orig := interruptBeforeWriteFn
+	interruptBeforeWriteFn = func(m *Module) {
+		if err := m.frames.Delete(parent.FrameID); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { interruptBeforeWriteFn = orig })
+
+	sendBody(t, m, interruptBody(""))
+
+	if row := findCCFrameRow(t, m); row.Status != agentpkg.StatusIdle || row.ParentFrameID != "" {
+		t.Fatalf("status = %q parent = %q, want idle without a parent", row.Status, row.ParentFrameID)
+	}
+}
