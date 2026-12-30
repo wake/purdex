@@ -34,7 +34,7 @@ export function BrowserLoadError({ error, hostId, onRetry }: Props) {
     const { port, protocol } = new URL(error.url)
     // Main has not got a host the SPA still lists (just added, or skipped): it cannot be reached, not "not found".
     return t(error.reason === 'host-missing' ? 'browser.error.host_offline' : key, {
-      host: hostLabel(host.name, look),
+      host: hostLabel(host.id, look),
       port: port || (protocol === 'https:' ? '443' : '80'),
     })
   }

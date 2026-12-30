@@ -5,7 +5,7 @@ import { BrowserPane } from './BrowserPane'
 import { TabContent } from './TabContent'
 import { registerModule } from '../lib/module-registry'
 import { resetAndRegisterBuiltinModules } from '../lib/__tests__/test-bootstrap-harness'
-import { useBrowserLastUrlStore, lastUrlFor } from '../stores/useBrowserLastUrlStore'
+import { useBrowserLastUrlStore } from '../stores/useBrowserLastUrlStore'
 import { useUISettingsStore } from '../stores/useUISettingsStore'
 import { createTab, type Tab } from '../types/tab'
 
@@ -66,6 +66,34 @@ describe('which open the pane calls', () => {
   })
 })
 
+describe('a host pane that cannot be opened, over the view a plain pane left under the same id', () => {
+  it.each([
+    ['an App without openHostBrowserView', 'h1', false, /doesn't support the built-in browser/],
+    ['an empty host id', '', true, 'Host not found'],
+    ['a host id main refuses', 'not a host/id', true, 'Host not found'],
+  ])('%s: it opens, asks, records and steers nothing', (_name, hostId, supported, text) => {
+    const listeners = new Set<(id: string, state: unknown) => void>()
+    const left = { url: 'http://localhost:3000/mac', title: '', canGoBack: true, canGoForward: false, isLoading: false, loaded: { url: 'http://localhost:3000/mac', from: URL0 } }
+    const api: Record<string, unknown> = {
+      ...spies(),
+      onBrowserViewStateUpdate: vi.fn((cb: (id: string, state: unknown) => void) => { listeners.add(cb); return () => listeners.delete(cb) }),
+      requestBrowserViewState: vi.fn((id: string) => listeners.forEach((cb) => cb(id, left))),
+    }
+    if (!supported) delete api.openHostBrowserView
+    install(api)
+    const { rerender } = render(<BrowserPane paneId="p" url={URL0} hostId={hostId} />)
+    act(() => listeners.forEach((cb) => cb('p', left)))
+    expect(useBrowserLastUrlStore.getState().byPane).toEqual({})
+    rerender(<BrowserPane paneId="p" url="http://localhost:3000/other" hostId={hostId} />)
+    expect(screen.getByText(text)).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(api.requestBrowserViewState).not.toHaveBeenCalled()
+    expect(api.openBrowserView).not.toHaveBeenCalled()
+    if (supported) expect(api.openHostBrowserView).not.toHaveBeenCalled()
+    expect(api.navigateBrowserView).not.toHaveBeenCalled()
+  })
+})
+
 describe('the same pane on another host, through the real tab', () => {
   it('remounts, opens the new host at the content url, and records nothing of the old host under it', () => {
     // A main process that keeps one view per pane and answers a state request with whatever it holds.
@@ -78,10 +106,10 @@ describe('the same pane on another host, through the real tab', () => {
       }),
       closeBrowserView: vi.fn(),
       onBrowserViewStateUpdate: (cb: (id: string, state: unknown) => void) => { listeners.add(cb); return () => listeners.delete(cb) },
-      requestBrowserViewState: (paneId: string) => {
+      requestBrowserViewState: vi.fn((paneId: string) => {
         const v = views.get(paneId)
         if (v) listeners.forEach((cb) => cb(paneId, { url: v.at, title: '', canGoBack: false, canGoForward: false, isLoading: false, loaded: { url: v.at, from: v.from } }))
-      },
+      }),
     }
     install(api)
     resetAndRegisterBuiltinModules()
@@ -97,11 +125,13 @@ describe('the same pane on another host, through the real tab', () => {
     useBrowserLastUrlStore.getState().record(paneId, URL0, H1_PAGE, 'h1')
     const { rerender } = render(<TabContent activeTab={web} allTabs={[web]} />)
     expect(api.openHostBrowserView).toHaveBeenLastCalledWith(H1_PAGE, paneId, URL0, 'h1')
-    act(() => api.requestBrowserViewState(paneId))
+    expect(api.requestBrowserViewState).toHaveBeenCalledTimes(1)
 
     rerender(<TabContent activeTab={moved} allTabs={[moved]} />)
     expect(api.openHostBrowserView).toHaveBeenLastCalledWith(URL0, paneId, URL0, 'h2')
-    expect(lastUrlFor(paneId, URL0, 'h2')).toBe(URL0)
+    // The new pane asked for itself, and what it was told is recorded as h2's.
+    expect(api.requestBrowserViewState).toHaveBeenCalledTimes(2)
+    expect(useBrowserLastUrlStore.getState().byPane[paneId]).toEqual({ from: URL0, url: URL0, hostId: 'h2' })
     expect(api.openBrowserView).not.toHaveBeenCalled()
   })
 })

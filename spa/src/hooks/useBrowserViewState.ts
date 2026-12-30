@@ -24,12 +24,13 @@ const INITIAL_STATE: BrowserViewState = {
   isLoading: false,
 }
 
-export function useBrowserViewState(paneId: string): BrowserViewState {
+/** A null pane has no view: nothing is asked or listened to. */
+export function useBrowserViewState(paneId: string | null): BrowserViewState {
   const [state, setState] = useState<BrowserViewState>(INITIAL_STATE)
 
   useEffect(() => {
     const api = window.electronAPI
-    if (!api?.onBrowserViewStateUpdate) return
+    if (paneId === null || !api?.onBrowserViewStateUpdate) return
 
     const unsubscribe = api.onBrowserViewStateUpdate(
       (id: string, update: BrowserViewState) => {

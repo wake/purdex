@@ -9,6 +9,7 @@ import { isFindShortcut } from '../lib/find-shortcut'
 import { useBrowserViewState } from '../hooks/useBrowserViewState'
 import { useBrowserViewResize } from '../hooks/useBrowserViewResize'
 import { useI18nStore } from '../stores/useI18nStore'
+import { isHostId } from '../lib/loopback-url'
 import { backToNewTab } from '../lib/open-browser-tab'
 import { useBrowserLastUrlStore, lastUrlFor } from '../stores/useBrowserLastUrlStore'
 import '../lib/browser-cleanup' // a view exists only once a BrowserPane has mounted
@@ -32,33 +33,35 @@ export function BrowserPane({ paneId, url, hostId, isFocusTarget = false }: Brow
   const [opened] = useState(() => ({ from: url, at: lastUrlFor(paneId, url, hostId) }))
   // Without the method no view can ever show here: the pane says so instead of staying empty. A host pane has no
   // fallback to openBrowserView, which would connect to this Mac's localhost.
-  const canOpen = typeof (hostId === undefined
+  // Main refuses a malformed host id, and a view left under this id would then answer for the pane.
+  const badHost = hostId !== undefined && !isHostId(hostId)
+  const canOpen = !badHost && typeof (hostId === undefined
     ? window.electronAPI?.openBrowserView
     : window.electronAPI?.openHostBrowserView) === 'function'
 
   // Open/close lifecycle — mount/unmount only
   useEffect(() => {
-    if (!window.electronAPI) return
+    if (!window.electronAPI || !canOpen) return
     if (hostId === undefined) window.electronAPI.openBrowserView?.(opened.at, paneId, opened.from)
     else window.electronAPI.openHostBrowserView?.(opened.at, paneId, opened.from, hostId)
     return () => { window.electronAPI?.closeBrowserView?.(paneId) }
-  }, [paneId, opened, hostId])
+  }, [paneId, opened, hostId, canOpen])
 
   // Asks main for the current state, so it has to come after the open: asked first, a pane that changed host would be
-  // answered with the old host's view and record its page under the new one.
-  const state = useBrowserViewState(paneId)
+  // answered with the old host's view and record its page under the new one. A pane that opens nothing does not ask.
+  const state = useBrowserViewState(canOpen ? paneId : null)
 
   // Display URL: prefer live state, fallback to where the view was opened
   const currentUrl = state.url || (url === opened.from ? opened.at : url)
 
   // Navigate on URL change (skip initial mount)
   useEffect(() => {
-    // A host pane this App cannot open must not be navigated either: a view left under this id is this Mac's.
-    if (!window.electronAPI || (hostId !== undefined && !canOpen)) return
+    // A pane that cannot be opened must not be navigated either: a view left under this id is another pane content's.
+    if (!window.electronAPI || !canOpen) return
     if (url === initialUrlRef.current) return
     initialUrlRef.current = url
     window.electronAPI.navigateBrowserView?.(paneId, url, url)
-  }, [url, paneId, hostId, canOpen])
+  }, [url, paneId, canOpen])
 
   // Right after `url` changes the view still shows the previous url's page.
   const loadedUrl = state.loaded?.from === url ? state.loaded.url : undefined
@@ -112,7 +115,7 @@ export function BrowserPane({ paneId, url, hostId, isFocusTarget = false }: Brow
         className="flex flex-col items-center justify-center h-full w-full p-8 text-center"
       >
         <GlobeX size={48} className="text-zinc-500 mb-4" />
-        <p className="text-sm text-zinc-400 mb-3">{t('browser.unsupported')}</p>
+        <p className="text-sm text-zinc-400 mb-3">{t(badHost ? 'browser.error.host_missing' : 'browser.unsupported')}</p>
         <button
           type="button"
           onClick={() => backToNewTab(paneId)}
