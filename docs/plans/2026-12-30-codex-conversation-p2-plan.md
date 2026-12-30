@@ -119,7 +119,7 @@ type SubagentState string // SubagentRunning "running"、SubagentDone "done"、S
 | `step.subagent.state` | `"subagent":{"agent_id":"…","state":"running"}` | 用步驟自己的 `status`。值有 `running`、`done`、`failed`、`interrupted`，不認得的當作沒有 |
 | `conversation.settings`、`header.settings` | `"settings":{"mode":"plan","approval":"on-request","sandbox":"read-only"}` | 不顯示。是 agent 自己的原始字串，三個都可能單獨缺少；不認得的值不顯示 |
 | `header.usage.context`（`conversation.usage` 相同） | `"context":{"tokens":41200,"window":258400,"percent":15.9}` | 不顯示。有 `tokens` 與 `window` 而沒有 `percent` 時自己算 |
-| `header.usage.rate_limits`（`conversation.usage` 相同） | `"rate_limits":[{"kind":"7d","percent_used":12.5,"resets_at":1791378000000}]` | 不顯示。`kind` 是 `5h`、`7d`、`30d`、`other`，`resets_at` 是毫秒 |
+| `header.usage.rate_limits`（`conversation.usage` 相同） | `"rate_limits":[{"kind":"7d","percent_used":12.5,"resets_at":1791378000000}]` | 不顯示。`kind` 是 `5h`、`7d`、`30d`、`other`；不認得的 `kind` 當成 `other` 顯示，不要拒絕。`resets_at` 是毫秒 |
 | `capabilities.source` 的 `rollout` | `"source":"rollout"` | 不適用。不認得的來源照能力表其他欄位判斷，不要拒絕整份對話 |
 
 另寫一句：`header` 會單獨因為用量或設定改變而送出（`conversation.header` frame，或 `changes` 為空的增量），要整個換掉手上的 `header`，不是合併。
