@@ -950,7 +950,7 @@ describe('BrowserViewManager', () => {
       const parent = win() as unknown as Sends
       const minis = new MiniWindowManager(m)
       minis.open(parent as never, DEV, 'hostA')
-      expect(h.hosts.prepare).toHaveBeenLastCalledWith('hostA')
+      expect(m.getEntry('mini-1')?.hostId).toBe('hostA')
       minis.moveToTab('mini-1')
       expect(parent.webContents.send.mock.calls).toEqual([['browser-view:open-in-tab', DEV, 'hostA']])
     })
