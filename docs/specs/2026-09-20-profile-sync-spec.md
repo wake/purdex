@@ -326,8 +326,8 @@ that this section is the contract rather than the review logs.)*
 - **`locked:schema` is the whole profile** — an old client must not write anything once any shape
   has moved. The lock is lifted only by an index asked for *after* it was set; an older one
   that answers late is discarded whole and the index is asked again. A locked client re-reads the
-  index on a manual sync and on deletion of the locking section, and retries with backoff if that
-  read fails while auto-sync is on.
+  index on a manual sync and on deletion of the locking section. If that read fails it is retried
+  with backoff while auto-sync is on or the manual round is still open, like any other action.
   Known limit: the daemon keeps gating a deleted section by the shape its tombstone kept while the
   index omits tombstones, so recreating that section is refused and locks again. A refusal therefore
   does **not** itself re-read the index (refuse → read → lift → push → refuse would spin), and a
