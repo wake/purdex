@@ -24,7 +24,7 @@ vi.mock('electron', () => ({
 
 import { registerBrowserViewIpc, openAllowedExternalUrl } from './browser-view-ipc'
 
-const contents = (session: unknown = h.defaultSession) => ({ session, mainFrame: {} as object | null, send: vi.fn() })
+const contents = (session: unknown = h.defaultSession) => ({ session, mainFrame: {} as object | null, send: vi.fn(), isDestroyed: () => false })
 type Contents = ReturnType<typeof contents>
 const windowOf = (wc: Contents) => {
   const win = { webContents: wc }
