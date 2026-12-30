@@ -9,8 +9,8 @@ import { findPane } from './pane-tree'
  * Inserts after the nearest browser tab to the right of the active tab.
  * Falls back to inserting after the active tab if no browser tab is found.
  */
-export function openBrowserTab(url: string): void {
-  const tab = createTab({ kind: 'browser', url })
+export function openBrowserTab(url: string, hostId?: string): void {
+  const tab = createTab(hostId === undefined ? { kind: 'browser', url } : { kind: 'browser', url, hostId })
   const tabState = useTabStore.getState()
   const wsState = useWorkspaceStore.getState()
   const activeTabId = tabState.activeTabId
