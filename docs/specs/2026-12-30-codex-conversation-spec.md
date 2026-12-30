@@ -164,7 +164,7 @@ type Normalizer interface {
 **找檔**：`convfeed` 另寫一個 `RolloutResolver`，不改 Claude 用的 `Resolver`。依序：
 
 1. 活著的 pane 由 hook 回報的 `transcript_path`。
-2. `~/.codex/archived_sessions`（單層）與 `~/.codex/sessions/YYYY/MM/DD`，找檔名是 `rollout-*-<session id>.jsonl` 的檔，兩個根目錄合在一起，由最後修改時間新到舊逐一核對，第一個對得上的就是它。沿用現有的 2000 個目錄、50,000 個項目與 1 秒上限。
+2. `~/.codex/archived_sessions`（單層）與 `~/.codex/sessions/YYYY/MM/DD`，找檔名是 `rollout-*-<session id>.jsonl` 的檔，兩個根目錄合在一起，由最後修改時間新到舊逐一核對，第一個對得上的就是它。沿用現有的 2000 個目錄、50,000 個項目與 1 秒上限；上限只管列舉，已收集的候選都會核對。
 
 每個候選都要過三關，任一關不過就換下一個：
 

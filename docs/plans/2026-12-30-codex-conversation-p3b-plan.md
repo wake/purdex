@@ -47,7 +47,7 @@ func (r *RolloutResolver) Resolve(ctx context.Context, sessionID string) (Source
 ```
 
 - **根目錄**：兩個各自 `EvalSymlinks`；不存在的略過，都不存在回 `ErrNotFound`。
-- **hook 路徑**：`Clean` 之後必須以根目錄（原樣或解開後）開頭，換算成相對路徑再交給 `transcriptpath.Open`。不對整條路徑 `EvalSymlinks`，否則根目錄內的 symlink 會被接受。
+- **hook 路徑**：`Clean` 之後從檔案往上退固定層數（`archived_sessions` 一層、`sessions` 四層），那一層解開後要等於根目錄，再換算成相對路徑交給 `transcriptpath.Open`。Purdex 建立的 Codex 帳號目錄把這兩個目錄連回 `~/.codex`（`internal/accounts`），所以帳號目錄下的路徑也認得。不對整條路徑 `EvalSymlinks`，否則根目錄內的 symlink 會被接受。
 - **掃描分兩步**：先列舉收集候選，再依檔案 mtime 新到舊、不分根目錄，逐一開檔核對，第一個對得上的勝出。目錄日期只決定走訪順序，不決定勝負。
 - **走訪**：先 `archived_sessions`，再 `sessions` 的日期目錄由新到舊；只收日期格式的名字、真的目錄、一般檔案（`.zst` 也是）。列舉只讀名字，檔案一律經 `Open`，所以列舉後目錄被換掉也讀不到根目錄外。
 - **上限**：兩個根目錄共用 2000 個目錄、50,000 個項目、1 秒。碰到上限就用已收集的候選去核對；什麼都沒有就是 `ErrNotFound`。請求取消時關掉手上的檔並回 context 的錯誤。
