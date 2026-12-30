@@ -156,14 +156,10 @@ export class BrowserViewManager {
       view.setVisible(true)
       pushState()
     }
-    const onNavigateInPage = (_e: unknown, _url: string, isMainFrame: boolean) => {
-      if (isMainFrame) {
-        const at = wc.getURL()
-        // Still the same document, so still the same content's (a swap that answers 204 leaves it in place), unless
-        // this is the url asked for: content going from /page#one to /page#two commits in-page only.
-        const from = at === new URL(entry.url).href ? entry.from : entry.loaded?.from
-        entry.loaded = { url: at, from: from ?? entry.from }
-      }
+    const onNavigateInPage = (_e: unknown, pageUrl: string, isMainFrame: boolean) => {
+      // Still the same document, so still the same content's, whatever url it takes: a swap that answers 204 leaves it
+      // in place. Not getURL(): while a load is pending that is the url asked for.
+      if (isMainFrame) entry.loaded = { url: pageUrl, from: entry.loaded?.from ?? entry.from }
       pushState()
     }
     wc.on('did-fail-load', onFailLoad)
@@ -194,7 +190,14 @@ export class BrowserViewManager {
   navigate(paneId: string, url: string, from?: string): void {
     const entry = this.views.get(paneId)
     if (entry && isAllowedUrl(url)) {
-      if (from !== undefined) entry.from = from
+      if (from !== undefined) {
+        entry.from = from
+        // Only the fragment differs: the document stays and just moves, so did-navigate never says it is the new content's.
+        const { loaded } = entry
+        if (loaded && !entry.error && url.includes('#') && new URL(url).href.split('#')[0] === loaded.url.split('#')[0]) {
+          entry.loaded = { url: new URL(url).href, from }
+        }
+      }
       entry.url = url
       load(entry.view.webContents, url)
     }

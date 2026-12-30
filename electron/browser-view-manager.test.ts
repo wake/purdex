@@ -367,6 +367,42 @@ describe('BrowserViewManager', () => {
       expect(views()[1].webContents.loadURL.mock.calls).toEqual([['https://b.example/']])
     })
 
+    // Routers often write the same url twice, and by then the page's own url is the one asked for.
+    it('an old page that takes the url of the swapped content by itself stays its own content\'s', async () => {
+      const { m, w, emit } = await opened()
+      const loaded = () => { m.pushStateNow('p1'); return (w.webContents.send.mock.calls.at(-1)![2] as { loaded: unknown }).loaded }
+      views()[0].webContents.getURL.mockReturnValue('https://a.example/ok')
+      emit('did-navigate')
+      m.navigate('p1', 'https://a.example/next', 'https://a.example/next')
+      for (let i = 0; i < 2; i++) {
+        emit('did-navigate-in-page', {}, 'https://a.example/next', true)
+        expect(loaded()).toEqual({ url: 'https://a.example/next', from: PAGE })
+      }
+    })
+
+    // While a load is pending, getURL() is already the url asked for.
+    it('an in-page change during a pending load is recorded with the page\'s own url', async () => {
+      const { emit, at, last } = await opened()
+      at('https://a.example/ok')
+      emit('did-navigate')
+      at('https://b.example/pending')
+      emit('did-navigate-in-page', {}, 'https://a.example/ok#tick', true)
+      expect(last()).toBe('https://a.example/ok#tick')
+    })
+
+    it.each([
+      ['no fragment: asked of the server again', 'https://a.example/ok', false],
+      ['the page on show is an error page', 'https://a.example/ok#two', true],
+    ])('a swap within the same page is not taken as loaded yet when there is %s', async (_name, url, failed) => {
+      const { m, w, emit, at } = await opened()
+      at('https://a.example/ok#one')
+      emit('did-navigate')
+      if (failed) emit('did-fail-load', {}, -102, 'ERR', 'https://a.example/broken', true)
+      m.navigate('p1', url, url)
+      m.pushStateNow('p1')
+      expect(w.webContents.send.mock.calls.at(-1)![2]).toMatchObject({ loaded: { url: 'https://a.example/ok#one', from: PAGE } })
+    })
+
     // Same document, so did-navigate never fires; the url asked for is written without its trailing slash.
     it('content swapped to another fragment of the page: the page is the new content\'s', async () => {
       const { m, w, emit, at } = await opened()
