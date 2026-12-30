@@ -54,6 +54,8 @@ function openPopup(url: string, features: Record<string, string | undefined>, op
   wc.on('did-navigate', (_event, to) => win.setTitle(isAllowedUrl(to) ? new URL(to).origin : 'about:blank'))
   // Without this a page's beforeunload handler makes the window impossible to close.
   wc.on('will-prevent-unload', (event) => event.preventDefault())
+  // window.moveTo and resizeTo: the page chose its size once, within limits.
+  wc.on('content-bounds-updated', (event) => event.preventDefault())
   win.on('page-title-updated', (event) => event.preventDefault())
   // The App menu's Cmd-W is a message to the SPA, which a popup never gets.
   wc.on('before-input-event', (event, input) => {

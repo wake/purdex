@@ -3,13 +3,22 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from 'vites
 const send = vi.hoisted(() => vi.fn())
 vi.mock('electron', () => ({ ipcRenderer: { send } }))
 
+class Anchor {
+  target = ''
+  constructor(props: { href: string; target?: string }) { Object.assign(this, props) }
+}
+let baseTarget = ''
 const listeners = new Map<string, (e: unknown) => void>()
 
 beforeAll(async () => {
-  vi.stubGlobal('document', { addEventListener: (type: string, fn: (e: unknown) => void) => listeners.set(type, fn) })
+  vi.stubGlobal('HTMLAnchorElement', Anchor)
+  vi.stubGlobal('document', {
+    addEventListener: (type: string, fn: (e: unknown) => void) => listeners.set(type, fn),
+    querySelector: () => (baseTarget ? { target: baseTarget } : null),
+  })
   await import('./browser-view-preload')
 })
-beforeEach(() => send.mockClear())
+beforeEach(() => { send.mockClear(); baseTarget = '' })
 afterAll(() => vi.unstubAllGlobals())
 
 const HREF = 'https://a.example/x'
@@ -20,7 +29,8 @@ function fire(type: 'click' | 'auxclick', props: Record<string, unknown> = {}, l
   listeners.get(type)!({
     type,
     isTrusted: true, button: type === 'click' ? 0 : 1, shiftKey: false, metaKey: false,
-    target: { closest: () => ({ target: '', ...link }) },
+    // The first entry is what sits inside the link, the rest its ancestors out of any shadow root.
+    composedPath: () => [{}, new Anchor(link), {}],
     preventDefault,
     ...props,
   })
@@ -51,6 +61,20 @@ describe('browser view preload', () => {
     ['a middle click', 'auxclick', {}],
   ] as const)('leaves a forged %s to the browser', (_name, type, props) => {
     expect(fire(type, { ...props, isTrusted: false }, { href: HREF, target: '_blank' })).toEqual(ignored)
+  })
+
+  // A shadow host is the only target the document sees, hence composedPath; no link on it means nothing to do.
+  it('ignores a click outside any link', () => {
+    expect(fire('click', { metaKey: true, composedPath: () => [{}, {}] })).toEqual(ignored)
+  })
+
+  it('reads the target the way HTML does: any case, and <base target> when the link has none', () => {
+    expect(fire('click', {}, { href: HREF, target: '_BLANK' })).toEqual(sent(false, true))
+    send.mockClear()
+    baseTarget = '_blank'
+    expect(fire('click')).toEqual(sent(false, true))
+    send.mockClear()
+    expect(fire('click', {}, { href: HREF, target: '_self' })).toEqual(ignored)
   })
 
   it('ignores a javascript: link', () => {

@@ -180,6 +180,12 @@ describe('popups', () => {
     expect(event.preventDefault).toHaveBeenCalled()
   })
 
+  it('cannot be moved or resized by its page', () => {
+    const event = { preventDefault: vi.fn() }
+    opened().popup()!.webContents.listeners.get('content-bounds-updated')?.(event)
+    expect(event.preventDefault).toHaveBeenCalled()
+  })
+
   it('cannot open windows of its own', () => {
     const win = opened().popup()!
     expect(win.webContents.setWindowOpenHandler.mock.calls[0][0]({ url: URL_ })).toEqual(DENY)
