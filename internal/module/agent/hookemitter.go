@@ -5,6 +5,7 @@ import (
 	"log"
 	"strconv"
 	"sync"
+	"time"
 
 	agentpkg "github.com/wake/purdex/internal/agent"
 )
@@ -154,6 +155,11 @@ func (m *Module) emitSlotFrom(kind slotKind, code, sessionName, notifyName, hook
 	boot := ""
 	if m.core != nil {
 		boot = m.core.BootID
+	}
+	// Consumers drop a frame older than the last seen, so a hook frame is stamped in send order, not at its arrival;
+	// one with provenance keeps the arrival, which the SPA's rebuild record orders launches by.
+	if kind == kindHook && n.Detail["pdx_provenance"] == nil {
+		n.BroadcastTs = time.Now().UnixNano()
 	}
 	n.FromProxy = fromProxy
 	if kind != kindNonTmux && notifyName != "" { // the frames the notify feed carries (publishNotifyFrom); memory only, see notifyLabelFor
