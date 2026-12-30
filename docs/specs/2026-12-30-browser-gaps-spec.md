@@ -93,6 +93,7 @@ App 頁面呼叫的每個 `browser-view:*` 與 `shell:open-external` handler 都
 - 沒寫協定時，`localhost`、`*.localhost`、`127.0.0.0/8`、`[::1]`、`10/8`、`172.16/12`、`192.168/16`、`100.64/10`（Tailnet）補 `http://`，其餘補 `https://`。
 - `localhost:3000` 要當成主機加埠，不是協定。
 - 有寫協定的照寫的；http／https 以外不開。
+- 只有協定名、冒號後面沒有東西的輸入（`example.com:`、`about:`）當成主機名稱，照第一條補協定。
 
 迷你視窗是獨立的 HTML，但和 SPA 由同一次建置產出，直接匯入同一個函式。
 
