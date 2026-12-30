@@ -9,8 +9,8 @@ export function createUrlOpener(deps: UrlOpenerDeps): LinkOpener {
     // priority 0 = builtin default，讓第三方 opener 以更高 priority 覆寫
     priority: 0,
     canOpen: (token) => token.type === 'url',
-    open: (token, _ctx, event) => {
-      openLinkByClick(token.text, event, deps)
+    open: (token, ctx, event) => {
+      openLinkByClick(token.text, event, deps, ctx.hostId)
     },
   }
 }
