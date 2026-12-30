@@ -341,7 +341,7 @@ func (n *Normalizer) flush() []Change {
 // too, so a mod item and its later transcript row are one item.
 func (n *Normalizer) upsert(turnID string, it convmodel.Item, off int64) bool {
 	ti, ok := n.turnAt[turnID]
-	id := idOf(it)
+	id := it.ID()
 	if !ok || id == "" {
 		return false
 	}
@@ -365,24 +365,7 @@ func (n *Normalizer) upsert(turnID string, it convmodel.Item, off int64) bool {
 }
 
 // ItemID is the id a normalizer keys an item by ("" for an unknown type).
-func ItemID(it convmodel.Item) string { return idOf(it) }
-
-// idOf is the id of an item's variant ("" for an unknown type).
-func idOf(it convmodel.Item) string {
-	switch {
-	case it.User != nil:
-		return it.User.ID
-	case it.AgentText != nil:
-		return it.AgentText.ID
-	case it.Thinking != nil:
-		return it.Thinking.ID
-	case it.Step != nil:
-		return it.Step.ID
-	case it.System != nil:
-		return it.System.ID
-	}
-	return ""
-}
+func ItemID(it convmodel.Item) string { return it.ID() }
 
 // Conversation returns a deep copy of the model: turns, items, title and
 // usage. The last open turn stays running while the normalizer is live
@@ -400,7 +383,7 @@ func (n *Normalizer) Conversation() convmodel.Conversation {
 		c.Usage = &convmodel.Usage{Model: n.model, Effort: n.effort}
 	}
 	for i, tr := range n.turns {
-		c.Turns[i] = cloneTurn(tr.t)
+		c.Turns[i] = convmodel.CloneTurn(tr.t)
 	}
 	return c
 }

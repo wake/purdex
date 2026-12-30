@@ -28,10 +28,6 @@ func kindOf(tool string) convmodel.StepKind {
 	return convmodel.StepOther
 }
 
-// maxSummaryRunes is the longest one-line summary; past it the line stops being a summary and ends in an ellipsis (Collie's
-// limit, U3-0).
-const maxSummaryRunes = 200
-
 // pickOrder is the named input fields tried, in this order, when a tool's own field is empty and for tools the table below
 // does not know: the same list and order as Collie's `summarizeToolInput`, so `pattern` outranks the bare `path` of a Grep.
 var pickOrder = [...]string{"file_path", "command", "pattern", "query", "url", "path", "description", "task", "prompt"}
@@ -39,10 +35,10 @@ var pickOrder = [...]string{"file_path", "command", "pattern", "query", "url", "
 // summaryOf is the one line a step shows (spec §8.1 "Steps", aligned with Collie's `summarizeToolInput` in U3-0; the table
 // test summary_collie_test.go is the record of every difference kept). A question asked by the call comes first (by the
 // shape of the input); then the tool's main argument; else the named fields of pickOrder; else the first string input value
-// in sorted key order. Whitespace runs collapse to one space, and the line is cut at maxSummaryRunes.
+// in sorted key order. Whitespace runs collapse to one space, and the line is cut at MaxSummaryRunes.
 func summaryOf(tool string, in object) string {
 	if q := questionOf(in); q != nil {
-		return oneLine(q.Questions[0].Question)
+		return convmodel.OneLine(q.Questions[0].Question)
 	}
 	var s string
 	switch tool {
@@ -84,17 +80,7 @@ func summaryOf(tool string, in object) string {
 	if strings.TrimSpace(s) == "" {
 		s = firstStringValue(in)
 	}
-	return oneLine(s)
-}
-
-// oneLine collapses every run of white space to one space, trims, and cuts the line at maxSummaryRunes runes with an
-// ellipsis.
-func oneLine(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if r := []rune(s); len(r) > maxSummaryRunes {
-		return string(r[:maxSummaryRunes]) + "…"
-	}
-	return s
+	return convmodel.OneLine(s)
 }
 
 // firstStringValue is the first non-blank string input value in sorted key

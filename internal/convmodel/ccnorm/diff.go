@@ -7,11 +7,6 @@ import (
 	"github.com/wake/purdex/internal/convmodel"
 )
 
-// maxDiffLine bounds one diff line (the lines kept are capped in number by
-// MaxDiffLines; this keeps their size bounded too). It cuts silently: the
-// model has no per-line flag.
-const maxDiffLine = convmodel.MaxInputString
-
 // diffBuilder fills a Diff with at most MaxDiffLines hunk lines in total,
 // counting every added and removed line of the whole change.
 type diffBuilder struct {
@@ -20,7 +15,7 @@ type diffBuilder struct {
 }
 
 func newDiffBuilder(path string, exact bool) *diffBuilder {
-	p, _ := capText(path, maxDiffLine)
+	p, _ := convmodel.CapText(path, convmodel.MaxDiffLine)
 	return &diffBuilder{d: convmodel.Diff{Path: p, Exact: exact}}
 }
 
@@ -87,7 +82,7 @@ func patchDiff(path string, tur object) *convmodel.Diff {
 		keep := h.Lines[:min(len(h.Lines), max(b.room(), 0))]
 		kept := make([]string, len(keep))
 		for i, l := range keep {
-			kept[i], _ = capText(l, maxDiffLine)
+			kept[i], _ = convmodel.CapText(l, convmodel.MaxDiffLine)
 		}
 		b.add(convmodel.Hunk{OldStart: h.OldStart, OldLines: h.OldLines, NewStart: h.NewStart, NewLines: h.NewLines},
 			len(h.Lines), added, removed, kept)
@@ -122,8 +117,8 @@ func inputDiff(tool string, in object) *convmodel.Diff {
 // replace adds the hunk of one old → new replacement: the old lines as
 // removals, then the new lines as additions.
 func (b *diffBuilder) replace(oldS, newS string) {
-	oldN, oldKept := scanLines(oldS, "-", b.room())
-	newN, newKept := scanLines(newS, "+", b.room()-len(oldKept))
+	oldN, oldKept := convmodel.ScanLines(oldS, "-", b.room())
+	newN, newKept := convmodel.ScanLines(newS, "+", b.room()-len(oldKept))
 	if oldN+newN == 0 {
 		return
 	}
@@ -135,20 +130,4 @@ func (b *diffBuilder) replace(oldS, newS string) {
 		h.NewStart = 1
 	}
 	b.add(h, oldN+newN, newN, oldN, append(oldKept, newKept...))
-}
-
-// scanLines counts the "\n"-separated lines of s (a trailing "\n" does not
-// start another) and returns the first room of them with prefix put in front
-// and each cut to maxDiffLine. It allocates for the lines kept only.
-func scanLines(s, prefix string, room int) (n int, kept []string) {
-	for rest := s; rest != ""; {
-		line, tail, _ := strings.Cut(rest, "\n")
-		rest = tail
-		n++
-		if len(kept) < room {
-			line, _ = capText(line, maxDiffLine)
-			kept = append(kept, prefix+line)
-		}
-	}
-	return n, kept
 }
