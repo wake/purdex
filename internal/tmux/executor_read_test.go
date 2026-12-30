@@ -596,6 +596,22 @@ func TestRealExecutorListSessions_CancelWrapsCanceled(t *testing.T) {
 	assertChildReaped(t, pidFile)
 }
 
+func TestRealExecutorPaneSessionID_DeadlineKillsHungRead(t *testing.T) {
+	_, pidFile := installSleepingTmux(t)
+	ctx, cancel := context.WithTimeout(context.Background(), readDeadline)
+	defer cancel()
+	start := time.Now()
+	_, err := (&tmux.RealExecutor{}).PaneSessionID(ctx, "%1")
+	elapsed := time.Since(start)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("want error wrapping context.DeadlineExceeded, got %v", err)
+	}
+	if elapsed > readBound {
+		t.Fatalf("hung read returned after %v, want within %v", elapsed, readBound)
+	}
+	assertChildReaped(t, pidFile)
+}
+
 func TestRealExecutorActivePaneMetadata_DeadlineKillsHungRead(t *testing.T) {
 	_, pidFile := installSleepingTmux(t)
 	ctx, cancel := context.WithTimeout(context.Background(), readDeadline)

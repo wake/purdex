@@ -324,7 +324,14 @@ that this section is the contract rather than the review logs.)*
 - **`locked:conflict` is per section** and means exactly what the user said: that section stops
   writing out *and* refuses to apply inbound. Other sections keep syncing.
 - **`locked:schema` is the whole profile** — an old client must not write anything once any shape
-  has moved.
+  has moved. The lock is lifted only by an index asked for *after* it was set; an older one
+  that answers late is discarded whole and the index is asked again. A locked client re-reads the
+  index on a manual sync and on deletion of the locking section. If that read fails it is retried
+  with backoff while auto-sync is on or the manual round is still open, like any other action.
+  Known limit: the daemon keeps gating a deleted section by the shape its tombstone kept while the
+  index omits tombstones, so recreating that section is refused and locks again. A refusal therefore
+  does **not** itself re-read the index (refuse → read → lift → push → refuse would spin), and a
+  deletion event that arrives before the refusal needs a manual sync or a reconnect.
 
 ### 4.5 Shape: fingerprint detects, ordinal decides direction
 
@@ -453,8 +460,23 @@ cancels the restore** (§9.6): what he typed after choosing wins over the snapsh
 
 `tabs.<wsId>` sections come and go with workspaces, so the section set is itself state.
 
-- `DELETE /api/profiles/{id}/sections/{section}?baseRev=N&clientId=…` — CAS on `baseRev`, same
-  conflict semantics. **The daemon keeps a tombstone** (`deleted = 1`, `rev + 1`, payload dropped)
+- `DELETE /api/profiles/{id}/sections/{section}?baseRev=N&clientId=…[&fingerprint=…&ordinal=N]` —
+  CAS on `baseRev`, same conflict semantics. **The shape is gated as on a `PUT`** (#4469): with
+  `fingerprint` and `ordinal` (both or neither, else 400), a live row whose fingerprint differs and
+  whose ordinal is not lower than the request's is `409 {reason:'schema', fingerprint, ordinal}`,
+  decided before the revision. Without them (builds up to 1.0.0-alpha.836), a row is removed only if
+  its ordinal is at most that build's: `hosts` 3, `settings` 15, `workspaces` 1, `tabs.*` 5 (never
+  raised); above it the answer is `404`, whatever the `baseRev`, and the row is untouched. **That
+  404 does not mean the section is absent: it means "refused, this client is too old to delete this
+  row"**, and the row is still there for a `GET`. It is a 404
+  because of what an 836 client does with each answer: on a 404 to an ordinary delete it reads the
+  index again; on a 404 to the clean-up of its first push it leaves that push unfinished until its next
+  index read (a reconnect, say). Either way it locks if that index still lists a shape §4.5 refuses;
+  a `409 conflict` it resends without a pause while its first push is open (it resolves the conflict to keep-local by itself); a `409 schema` it does not know on a
+  `DELETE` and retries with back-off. The shapeless form can be removed
+  (400) once every device runs a build newer than 1.0.0-alpha.836. A delete of a tombstone or of a
+  section that never existed is a 200 with or without a shape.
+  **The daemon keeps a tombstone** (`deleted = 1`, `rev + 1`, payload dropped)
   rather than removing the row, so a section's revisions are strictly increasing for the life of
   the profile: a recreated section continues from the tombstone's rev instead of restarting at 1,
   which is what stops a retried stale `DELETE` from destroying the recreated content (ABA).
@@ -569,7 +591,7 @@ Routes (all through the module's `RegisterRoutes`):
 | `GET /api/profiles/{id}` | every section's payload (used by pull) |
 | `GET /api/profiles/{id}/sections/{section}` | one section |
 | `PUT /api/profiles/{id}/sections/{section}` | the CAS of §4.6 |
-| `DELETE /api/profiles/{id}/sections/{section}` | CAS-guarded section removal (§4.6.3) |
+| `DELETE /api/profiles/{id}/sections/{section}` | CAS- and shape-guarded section removal; `?baseRev&clientId[&fingerprint&ordinal]`, 409 `conflict` or `schema`, 404 for an old client's (§4.6.3) |
 | `PUT /api/profiles/{id}/attachment` | `{clientId, deviceName}` — this client's master is now this profile |
 | `DELETE /api/profiles/{id}/attachment?clientId=…` | detach (stop sync / switch master); only when the attachment belongs to `{id}` |
 

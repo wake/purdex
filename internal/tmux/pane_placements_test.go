@@ -17,7 +17,7 @@ func writeFakeTmuxPlacements(t *testing.T, body string) {
 	dir := t.TempDir()
 	script := `#!/bin/sh
 [ "$1" = -u ] && shift
-if [ $# -ne 4 ] || [ "$1" != list-panes ] || [ "$2" != -a ] || [ "$3" != -F ] || [ "$4" != '#{pane_id} #{pane_pid} #{session_activity} #{session_name}' ]; then
+if [ $# -ne 4 ] || [ "$1" != list-panes ] || [ "$2" != -a ] || [ "$3" != -F ] || [ "$4" != '#{pane_id} #{pane_pid} #{session_activity} #{session_id} #{session_name}' ]; then
   echo "unexpected args: $*" >&2
   exit 2
 fi
@@ -31,21 +31,21 @@ printf '` + body + `'
 
 func TestRealExecutorListPanePlacements_FormatAndParse(t *testing.T) {
 	t.Run("good rows incl. a linked pane and a spaced name", func(t *testing.T) {
-		writeFakeTmuxPlacements(t, `%%0 101 10 my work\n%%0 101 30 b\n%%3 303 5 other\n`)
+		writeFakeTmuxPlacements(t, `%%0 101 10 $1 my work\n%%0 101 30 $2 b\n%%3 303 5 $3 other\n`)
 		got, err := (&RealExecutor{}).ListPanePlacements(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
 		want := map[string]PanePlacement{
-			"%0": {PID: "101", SessionName: "b"},
-			"%3": {PID: "303", SessionName: "other"},
+			"%0": {PID: "101", SessionName: "b", SessionID: "$2"},
+			"%3": {PID: "303", SessionName: "other", SessionID: "$3"},
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("placements = %+v, want %+v", got, want)
 		}
 	})
 	t.Run("a sanitized row fails the whole call", func(t *testing.T) {
-		writeFakeTmuxPlacements(t, `%%0 101 10 a\n%%1_202_10_b\n`)
+		writeFakeTmuxPlacements(t, `%%0 101 10 $1 a\n%%1_202_10_$2_b\n`)
 		got, err := (&RealExecutor{}).ListPanePlacements(context.Background())
 		if err == nil || got != nil {
 			t.Fatalf("got %+v, %v; want nil and an error", got, err)
@@ -61,9 +61,11 @@ func TestRealExecutorListPanePlacements_FormatAndParse(t *testing.T) {
 func TestFakeExecutorListPanePlacements_MirrorsPerPaneSeams(t *testing.T) {
 	f := NewFakeExecutor()
 	f.SetPaneSessionName("%0", "work")
+	f.SetPaneSessionID("%0", "$1")
 	f.SetActivePanePID("%0", "100")
 	f.SetPanePID("%1", "111") // a pid alone is still a pane
 	f.SetPaneSessionName("%2", "linked")
+	f.SetPaneSessionID("%2", "$2")
 	f.SetPaneAmbiguous("%2", true)
 
 	got, err := f.ListPanePlacements(context.Background())
@@ -71,7 +73,7 @@ func TestFakeExecutorListPanePlacements_MirrorsPerPaneSeams(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]PanePlacement{
-		"%0": {PID: "100", SessionName: "work"},
+		"%0": {PID: "100", SessionName: "work", SessionID: "$1"},
 		"%1": {PID: "111"},
 		"%2": {PID: "fake-active-pid", Ambiguous: true},
 	}
@@ -86,13 +88,13 @@ func TestFakeExecutorListPanePlacements_MirrorsPerPaneSeams(t *testing.T) {
 }
 
 func TestParsePanes_Good(t *testing.T) {
-	got, err := parsePaneRows([]byte("%0 101 1700000000 work\n\n%3 303 1700000009 other\n"))
+	got, err := parsePaneRows([]byte("%0 101 1700000000 $1 work\n\n%3 303 1700000009 $12 other\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []paneRow{
-		{PaneID: "%0", PID: "101", Activity: 1700000000, SessionName: "work"},
-		{PaneID: "%3", PID: "303", Activity: 1700000009, SessionName: "other"},
+		{PaneID: "%0", PID: "101", Activity: 1700000000, SessionID: "$1", SessionName: "work"},
+		{PaneID: "%3", PID: "303", Activity: 1700000009, SessionID: "$12", SessionName: "other"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("rows = %+v, want %+v", got, want)
@@ -101,7 +103,7 @@ func TestParsePanes_Good(t *testing.T) {
 
 // A session name is the last field and may hold spaces; it is taken whole.
 func TestParsePanes_SessionNameWithSpaces(t *testing.T) {
-	got, err := parsePaneRows([]byte("%4 404 1700000000 my work  session\n"))
+	got, err := parsePaneRows([]byte("%4 404 1700000000 $4 my work  session\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +118,7 @@ func TestParsePanes_SessionNameWithSpaces(t *testing.T) {
 // listing must fail (so the caller falls back to per-pane lookups) rather
 // than yield rows with a wrong pid or session name.
 func TestParsePanes_SeparatorSanitizedToUnderscore(t *testing.T) {
-	out := "%0 101 1700000000 work\n%1_202_1700000000_other\n"
+	out := "%0 101 1700000000 $1 work\n%1_202_1700000000_$2_other\n"
 	got, err := parsePaneRows([]byte(out))
 	if err == nil {
 		t.Fatalf("parsePaneRows accepted a sanitized row: %+v", got)
@@ -124,18 +126,20 @@ func TestParsePanes_SeparatorSanitizedToUnderscore(t *testing.T) {
 	if got != nil {
 		t.Fatalf("a failed listing must return no rows, got %+v", got)
 	}
-	if !strings.Contains(err.Error(), "%1_202_1700000000_other") {
+	if !strings.Contains(err.Error(), "%1_202_1700000000_$2_other") {
 		t.Fatalf("error does not name the bad row: %v", err)
 	}
 }
 
 func TestParsePanes_MalformedRowFailsListing(t *testing.T) {
 	for name, out := range map[string]string{
-		"missing session name": "%0 101 1700000000\n",
-		"non-numeric pid":      "%0 abc 1700000000 work\n",
-		"non-numeric activity": "%0 101 yesterday work\n",
-		"pane id without %":    "0 101 1700000000 work\n",
-		"blank session name":   "%0 101 1700000000   \n",
+		"missing session name": "%0 101 1700000000 $1\n",
+		"non-numeric pid":      "%0 abc 1700000000 $1 work\n",
+		"non-numeric activity": "%0 101 yesterday $1 work\n",
+		"pane id without %":    "0 101 1700000000 $1 work\n",
+		"blank session name":   "%0 101 1700000000 $1   \n",
+		"missing session id":   "%0 101 1700000000 work\n",
+		"session id without $": "%0 101 1700000000 1 work\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got, err := parsePaneRows([]byte(out)); err == nil {
@@ -211,5 +215,22 @@ func TestPanePlacements_SameSessionTwiceIsNotAmbiguous(t *testing.T) {
 	})
 	if want := (PanePlacement{PID: "7", SessionName: "a"}); got["%0"] != want {
 		t.Fatalf("placement = %+v, want %+v", got["%0"], want)
+	}
+}
+
+// The id comes from the same row as the name: a linked pane takes both from the newest session, neither when tied.
+func TestPanePlacements_SessionIDFollowsTheName(t *testing.T) {
+	got := buildPanePlacements([]paneRow{
+		{PaneID: "%0", PID: "7", Activity: 100, SessionID: "$1", SessionName: "a"},
+		{PaneID: "%0", PID: "7", Activity: 300, SessionID: "$2", SessionName: "b"},
+		{PaneID: "%1", PID: "8", Activity: 300, SessionID: "$1", SessionName: "a"},
+		{PaneID: "%1", PID: "8", Activity: 300, SessionID: "$2", SessionName: "b"},
+	})
+	want := map[string]PanePlacement{
+		"%0": {PID: "7", SessionName: "b", SessionID: "$2"},
+		"%1": {PID: "8", Ambiguous: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("placements = %+v, want %+v", got, want)
 	}
 }

@@ -334,21 +334,105 @@ describe('failures', () => {
     expect(dial).toHaveBeenCalledTimes(2)
   })
 
-  it.each([
-    ['a POST', { method: 'POST', headers: { 'Content-Length': '0' } }, ''],
-    ['a GET with a body', { headers: { 'Content-Length': '1' }, body: 'x' }, ''],
-    ['a response that had started', {}, 'HTTP/1.1 20'],
-  ])('does not retry %s', async (_name, opts, partial) => {
-    const { proxy, dial } = await setup(await flaky((s) => (partial ? s.end(partial) : s.destroy())))
+  it('retries on a new connection, not on another kept one that may be dead too', async () => {
+    const waiting: Socket[] = []
+    const { proxy, dial, dialed } = await setup(await raw((s, _text, nth) => {
+      if (nth > 2) return void s.write(OK)
+      if (waiting.includes(s)) return void s.destroy()
+      // Both answered together, so that both are kept.
+      if (waiting.push(s) === 2) waiting.forEach((w) => w.write(OK))
+    }))
+    await Promise.all([get(proxy), get(proxy)])
+    expect((await get(proxy)).body).toBe('ok')
+    expect(dial).toHaveBeenCalledTimes(3)
+    await gone(dialed[0])
+    await gone(dialed[1])
+  })
+
+  it('keeps the idle connections of another port when it retries', async () => {
+    const { proxy, dial } = await setup(await flaky((s) => s.destroy()))
+    const other = { url: 'http://localhost:4000/', headers: { Origin: 'http://localhost:4000' } }
     await get(proxy)
-    expect((await get(proxy, opts)).status).toBe(502)
+    await get(proxy, other)
+    expect((await get(proxy)).body).toBe('ok')
+    expect(dial).toHaveBeenCalledTimes(3)
+    expect((await get(proxy, other)).body).toBe('ok')
+    expect(dial).toHaveBeenCalledTimes(3)
+  })
+
+  const POST = { method: 'POST', headers: { 'Content-Length': '0' } }
+  const cutOff = expect.objectContaining({ code: 'ECONNRESET' })
+
+  it.each([
+    ['a POST', POST],
+    ['a GET with a body', { headers: { 'Content-Length': '1' }, body: 'x' }],
+  ])('does not retry %s on a dead kept connection, but hangs up', async (_name, opts) => {
+    const { proxy, dial } = await setup(await flaky((s) => s.destroy()))
+    await get(proxy)
+    await expect(get(proxy, opts)).rejects.toEqual(cutOff)
     expect(dial).toHaveBeenCalledTimes(1)
   })
 
-  it('does not retry on a fresh connection', async () => {
+  it('leaves the resend of a POST a new connection, not another kept one that may be dead too', async () => {
+    const waiting: Socket[] = []
+    const { proxy, dial } = await setup(await raw((s, _text, nth) => {
+      if (nth > 2) return void s.write(OK)
+      if (waiting.includes(s)) return void s.destroy()
+      // Both answered together, so that both are kept.
+      if (waiting.push(s) === 2) waiting.forEach((w) => w.write(OK))
+    }))
+    await Promise.all([get(proxy), get(proxy)])
+    await expect(get(proxy, POST)).rejects.toEqual(cutOff)
+    expect((await get(proxy, POST)).body).toBe('ok')
+    expect(dial).toHaveBeenCalledTimes(3)
+  })
+
+  it('hangs up when a new connection closes without a byte on a GET', async () => {
     const { proxy, dial } = await setup(await raw((s) => s.destroy()))
+    await expect(get(proxy)).rejects.toEqual(cutOff)
+    expect(dial).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers 502 when a new connection closes without a byte on a POST: a hang-up would make the browser send it again', async () => {
+    let arrived = 0
+    const { proxy, dial } = await setup(await raw((s) => (arrived++, s.destroy())))
+    const res = await get(proxy, POST)
+    expect([res.status, res.text, arrived]).toEqual([502, 'Bad Gateway', 1])
+    expect(dial).toHaveBeenCalledTimes(1)
+  })
+
+  it('hangs up when the retry meets the same end', async () => {
+    let served = 0
+    const { proxy, dial } = await setup(await raw((s) => (served++ ? s.destroy() : s.write(OK))))
+    await get(proxy)
+    await expect(get(proxy)).rejects.toEqual(cutOff)
+    expect(dial).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([['kept', 1], ['new', 0]])('answers 502 once a single byte came back on a %s connection', async (_name, before) => {
+    let served = 0
+    const { proxy, dial } = await setup(await raw((s) => (served++ < before ? s.write(OK) : s.end('H'))))
+    for (let i = 0; i < before; i++) await get(proxy)
     expect((await get(proxy)).status).toBe(502)
     expect(dial).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers 502 when the only byte came along with the 101 of the tunnel', async () => {
+    let asked = 0
+    const site = await raw((s) => (asked++ ? s.end() : s.write(`${SWITCH.replace('\r\n\r\n', '\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n')}H`)))
+    const { proxy, dial } = await setup(site)
+    // As dialTunnel hands it over: the byte is read already, and put back.
+    dial.mockImplementationOnce(() => new Promise((done) => {
+      request({ host: '127.0.0.1', port: site.port, agent: false, headers: { Connection: 'Upgrade', Upgrade: 'x' } })
+        .on('upgrade', (_res, socket: Socket, head) => {
+          expect(head.toString()).toBe('H')
+          socket.on('error', () => {}).unshift(head)
+          done({ ok: true, socket })
+        })
+        .end()
+    }))
+    expect((await get(proxy)).status).toBe(502)
+    expect(asked).toBe(2)
   })
 })
 

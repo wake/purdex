@@ -240,7 +240,7 @@ func (m *Module) emitCodeState(code, sessionName, rawEvent string, detail map[st
 		m.mu.Lock()
 		prev, ok := m.lastEmittedLights[sessionName]
 		m.mu.Unlock()
-		if ok && prev == d {
+		if ok && prev == d && !p.NameMoved { // moved: that baseline is another session's
 			return agentpkg.NormalizedEvent{}, false
 		}
 		return n, true

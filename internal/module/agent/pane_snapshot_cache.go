@@ -170,9 +170,14 @@ func (m *Module) cachedPaneSnapshot(force bool) (*paneSnapshot, bool, error) {
 // listing names so, plus every Ambiguous pane (resolved per pane, only if it has
 // a frame). Sorted for a stable query.
 func (s *paneSnapshot) sessionPaneCandidates(sessionName string) []string {
+	return s.paneCandidates(func(p tmux.PanePlacement) bool { return p.SessionName == sessionName })
+}
+
+// paneCandidates is sessionPaneCandidates for any test of a listing row.
+func (s *paneSnapshot) paneCandidates(match func(tmux.PanePlacement) bool) []string {
 	var ids []string
 	for id, p := range s.panes {
-		if p.Ambiguous || p.SessionName == sessionName {
+		if p.Ambiguous || match(p) {
 			ids = append(ids, id)
 		}
 	}
