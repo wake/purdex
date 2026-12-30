@@ -167,6 +167,9 @@ func (n *Normalizer) Header() (title string, usage *convmodel.Usage, queued []Qu
 	return n.title(), usage, n.queuedOut()
 }
 
+// Settings is nil: a Claude Code transcript reports no agent settings.
+func (n *Normalizer) Settings() *convmodel.Settings { return nil }
+
 // Next is the offset the next line must have.
 func (n *Normalizer) Next() int64 { return n.next }
 

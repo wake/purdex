@@ -34,6 +34,19 @@ and nothing else; `mod-events/<case>/` is reserved for U1-5.
 
 ## Changes the Apps must re-pin for (U3-0)
 
+**Codex conversations (P2).** Three things first. Everything below is a new member, so an older reader keeps working. A Claude conversation never carries these members (the `rollout` source included). No existing case file or sha256 changed: you need to re-pin only when the Codex cases arrive (P3a), but you can write the decoding from this section now.
+
+| Member | Example | When it is absent, and how to read it |
+|---|---|---|
+| `step.diffs`, `step.omitted_diffs` | `"diffs":[{"path":"a.go","added":1,"removed":0,"exact":true,"hunks":[{"old_start":0,"old_lines":0,"new_start":1,"new_lines":1,"lines":["+package a"]}]},{"path":"b.go","added":0,"removed":2,"exact":true}],"omitted_diffs":3` (shortened: when `omitted_diffs` is present, `diffs` has exactly 50 entries) | A step that changed two or more files has `diffs`, each entry shaped like `diff`. Without `diffs`, read `diff`; without both, show only `summary`. Without `omitted_diffs`, every file is listed. |
+| `step.subagent.state` | `"subagent":{"agent_id":"ag1","state":"running"}` | Use the step's own `status`. The values are `running`, `done`, `failed` and `interrupted`; treat an unknown value as absent. |
+| `conversation.settings`, `header.settings` | `"settings":{"mode":"plan","approval":"on-request","sandbox":"read-only"}` | Show nothing. These are the agent's own raw strings, and each of the three can be missing on its own; do not show a value you do not know. |
+| `header.usage.context` (the same in `conversation.usage`) | `"context":{"tokens":41200,"window":258400,"percent":15.9}` | Show nothing. With `tokens` and `window` but no `percent`, compute it yourself. |
+| `header.usage.rate_limits` (the same in `conversation.usage`) | `"rate_limits":[{"kind":"7d","percent_used":12.5,"resets_at":1791378000000}]` | Show nothing. `kind` is `5h`, `7d`, `30d` or `other`; show an unknown `kind` as `other`, do not reject it. `resets_at` is in milliseconds. |
+| `conversation.capabilities.source` value `rollout` | `"source":"rollout"` | Not applicable. With a source you do not know, go by the other members of the capabilities table; do not reject the conversation. |
+
+The daemon also sends `header` on its own when only the usage or the settings changed (a `conversation.header` frame, or an increment whose `changes` is empty). Replace the `header` you hold with the new one as a whole; do not merge the two.
+
 **#2396:** a plugin's own framed prompt ("The X plugin sent a message: …") is now a `user` item with source `peer` and `from {kind: "plugin", name}` (frame and footer removed, its own turn), and a row whose text starts with the peer wrapper is `peer` with `from.name` even without a peer origin - see the U1 spec §8.1 source table; case `plugin-submit` changed.
 
 Additive members, so an older reader keeps working: `step.question {questions[{question, header?, multiple, options[{label, description?}]}], answers?[[string]]}`, `step.read {offset?, limit?}`, `step.search {where}`, `diff.created`, `system compacted detail.summary` (+ `truncated`). **Summaries changed text** (aligned with Collie's `summarizeToolInput`): a file tool's `summary` is now the whole `file_path`, white space (newlines too) collapses to one space and the line is cut at 200 characters with `…`; see the U1 spec §8.1 "Steps". New cases `ask-question` and `read-range`; `compact`, `denial-kinds`, `edit-write-multiedit`, `image-result`, `ios-c2-send-keys`, `ios-f3-ask-permission`, `output-caps` and `read-grep-glob-webfetch` have new `expected.json` bytes (MANIFEST sha256 updated).

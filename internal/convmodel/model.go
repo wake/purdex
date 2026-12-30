@@ -20,7 +20,8 @@ const (
 	MaxInput       = 16 << 10 // a whole step input
 	MaxInputDepth  = 32       // container levels of a step input (the input object is level 1)
 	MaxOutput      = 16 << 10 // step output text
-	MaxDiffLines   = 400      // hunk lines of one diff, in total
+	MaxDiffLines   = 400      // hunk lines of one step's diff or diffs, in total
+	MaxStepDiffs   = 50       // files one step may list in Diffs
 
 	MaxQuestions       = 9  // questions one step may carry
 	MaxQuestionOptions = 20 // options one question may carry
@@ -46,6 +47,7 @@ type Conversation struct {
 	Status       string        `json:"status,omitempty"`
 	Capabilities *Capabilities `json:"capabilities,omitempty"`
 	Usage        *Usage        `json:"usage,omitempty"`
+	Settings     *Settings     `json:"settings,omitempty"`
 	Turns        []Turn        `json:"turns"`
 }
 
@@ -55,6 +57,13 @@ type Key struct {
 	HostID    string `json:"host_id"`
 	Provider  string `json:"provider"`
 	SessionID string `json:"session_id"`
+}
+
+// Settings is how the agent is set to work.
+type Settings struct {
+	Mode     string `json:"mode,omitempty"`
+	Approval string `json:"approval,omitempty"`
+	Sandbox  string `json:"sandbox,omitempty"`
 }
 
 // Usage is what is known about the model and resource use.
