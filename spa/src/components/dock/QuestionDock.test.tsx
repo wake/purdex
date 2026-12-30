@@ -528,6 +528,30 @@ describe('a question replaced and asked again', () => {
   })
 })
 
+describe('the send lock follows the approval, not the card', () => {
+  it('a card redrawn with other options while sending stays locked until the send has its result', async () => {
+    let finish: (v: unknown) => void = () => {}
+    asks.answerAsk.mockReturnValue(new Promise((r) => { finish = r }))
+    const view = render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
+    pickAll()
+    fireEvent.click(screen.getByTestId('dock-submit'))
+    const redrawn = [
+      { question: '先做哪個方案？', options: [{ label: '甲案' }, { label: '丙案' }] },
+      { question: '要哪些顏色？', multiSelect: true, options: [{ label: '紅' }] },
+    ]
+    view.rerender(<QuestionDock ctx={ctxOf([approval('a1', {}, { questions: redrawn })])} />)
+    expect(screen.getByTestId('dock-page')).toHaveTextContent('1/2')
+    for (const el of screen.getAllByTestId('dock-option')) expect(el).toBeDisabled()
+    expect(screen.getByTestId('dock-other')).toBeDisabled()
+    expect(screen.getByTestId('dock-next')).toBeDisabled()
+    expect(screen.getByTestId('dock-chat')).toBeDisabled()
+    await act(async () => { finish({ ok: false, reason: 'network' }) })
+    for (const el of screen.getAllByTestId('dock-option')) expect(el).toBeEnabled()
+    fireEvent.click(option(0))
+    expect(screen.getByTestId('dock-next')).toBeEnabled()
+  })
+})
+
 describe('a tall card scrolls its content only (jsdom measures nothing: the structure)', () => {
   const inScroll = (id: string) => screen.getByTestId('dock-scroll').contains(screen.getAllByTestId(id)[0])
   const outside = (...ids: string[]) => { for (const id of ids) expect(inScroll(id)).toBe(false) }

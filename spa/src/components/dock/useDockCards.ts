@@ -9,6 +9,8 @@ import type { ConversationApproval, ConversationItem } from '../../lib/conversat
 export interface DockCard {
   ask: OpenAsk
   phase: CardPhase
+  /** This dock's send for the approval has no result yet: the lock follows the id, so a redrawn card keeps it. */
+  sending: boolean
 }
 
 /** `hidden`: this dock's own answer is in flight and the approval has already closed — shown only if that send fails. */
@@ -43,6 +45,7 @@ export function useDockCards(paneKey: string, scope: string, approvals: readonly
   const seen = useRef(new Map<string, OpenAsk>())
   const answeredHere = useRef(new Set<string>())
   const [closing, setClosing] = useState<Closing[]>([])
+  const [sending, setSending] = useState<ReadonlySet<string>>(new Set())
   const itemsRef = useRef(items)
   useEffect(() => { itemsRef.current = items }, [items])
 
@@ -51,6 +54,7 @@ export function useDockCards(paneKey: string, scope: string, approvals: readonly
     seen.current.clear()
     answeredHere.current.clear()
     setClosing([])
+    setSending(new Set())
   }, [scope])
 
   // The approvals the dock saw open and now does not see: they closed.
@@ -98,8 +102,12 @@ export function useDockCards(paneKey: string, scope: string, approvals: readonly
     return () => clearTimeout(timer)
   }, [closing])
 
-  const markAnswered = useCallback((id: string) => { answeredHere.current.add(id) }, [])
+  const markAnswered = useCallback((id: string) => {
+    answeredHere.current.add(id)
+    setSending((s) => new Set(s).add(id))
+  }, [])
   const finishAnswered = useCallback((id: string, ok: boolean) => {
+    setSending((s) => new Set([...s].filter((x) => x !== id)))
     if (ok) {
       // the close stays ours: a hidden entry goes, and a close still to come finds the mark
       setClosing((c) => c.filter((x) => x.ask.id !== id))
@@ -115,9 +123,9 @@ export function useDockCards(paneKey: string, scope: string, approvals: readonly
   const cards: DockCard[] = [
     ...closing.filter((c) => !c.hidden).map((c): DockCard => {
       const text = terminalAnswerText(items, c.ask.toolUseId)
-      return { ask: c.ask, phase: text !== null ? { kind: 'answered_in_terminal', text } : { kind: 'changed' } }
+      return { ask: c.ask, phase: text !== null ? { kind: 'answered_in_terminal', text } : { kind: 'changed' }, sending: false }
     }),
-    ...open.map((ask): DockCard => ({ ask, phase: { kind: 'open' } })),
+    ...open.map((ask): DockCard => ({ ask, phase: { kind: 'open' }, sending: sending.has(ask.id) })),
   ]
   return { cards, markAnswered, finishAnswered }
 }

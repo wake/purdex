@@ -45,10 +45,9 @@ type Failure = 'network' | 'failed' | ReplyRefusal
 
 function AskCard({ card, ctx, askChat, markAnswered, finishAnswered }: CardProps) {
   const t = useI18nStore((s) => s.t)
-  const { ask, phase } = card
+  const { ask, phase, sending: pending } = card
   const key = dockKey(ctx.paneKey, ask.id)
   const [draft, setDraft] = useState<DockDraft>(() => readDockDraft(key, ask.questions))
-  const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<Failure | null>(null)
   const [terminalOnly, setTerminalOnly] = useState(false)
   const [rejected, setRejected] = useState('')
@@ -75,12 +74,10 @@ function AskCard({ card, ctx, askChat, markAnswered, finishAnswered }: CardProps
   }
 
   const settle = async (send: () => Promise<AskDecideResult>) => {
-    setPending(true)
     setRejected('')
     setFailure(null)
     markAnswered(ask.id) // before the send: the approval's close can outrun the answer, and it must read as ours
     const r = await send()
-    setPending(false)
     finishAnswered(ask.id, r.ok)
     if (r.ok) return
     if (r.reason === 'terminal_only') setTerminalOnly(true)
