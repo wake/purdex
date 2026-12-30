@@ -136,7 +136,7 @@ describe('arguments', () => {
 
   it('accepts the longest paneId and URL', () => {
     invoke('browser-view:navigate', ['a'.repeat(128), MAX_URL])
-    expect(manager.navigate).toHaveBeenCalledWith('a'.repeat(128), MAX_URL)
+    expect(manager.navigate).toHaveBeenCalledWith('a'.repeat(128), MAX_URL, undefined)
   })
 
   it('rounds and clamps the bounds string the preload sends', () => {
@@ -147,8 +147,31 @@ describe('arguments', () => {
   it('opens views and mini windows in the sending window', () => {
     invoke('browser-view:open', [URL_OK, 'p1'])
     invoke('browser-view:open-mini-window', [URL_OK])
-    expect(manager.open).toHaveBeenCalledWith(appWin, URL_OK, 'p1')
+    expect(manager.open).toHaveBeenCalledWith(appWin, URL_OK, 'p1', appWin, undefined)
     expect(mini.open).toHaveBeenCalledWith(appWin, URL_OK)
+  })
+})
+
+describe('the content url', () => {
+  it('goes along with open and navigate', () => {
+    invoke('browser-view:open', [URL_OK, 'p1', 'https://content.example/'])
+    invoke('browser-view:navigate', ['p1', URL_OK, 'https://content.example/'])
+    expect(manager.open).toHaveBeenCalledWith(appWin, URL_OK, 'p1', appWin, 'https://content.example/')
+    expect(manager.navigate).toHaveBeenCalledWith('p1', URL_OK, 'https://content.example/')
+  })
+
+  it.each([[7], [null], ['file:///etc/hosts']])('refuses %j', (from) => {
+    invoke('browser-view:open', [URL_OK, 'p1', from])
+    invoke('browser-view:navigate', ['p1', URL_OK, from])
+    expect(manager.open).not.toHaveBeenCalled()
+    expect(manager.navigate).not.toHaveBeenCalled()
+  })
+})
+
+describe('destroy', () => {
+  it('names the sending window, so only its own view goes', () => {
+    invoke('browser-view:destroy', ['p1'])
+    expect(manager.destroy.mock.calls).toEqual([['p1', appWin]])
   })
 })
 

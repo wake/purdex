@@ -1,4 +1,4 @@
-import { useEffect, useRef, useCallback } from 'react'
+import { useEffect, useRef, useState, useCallback } from 'react'
 import { GlobeX } from '@phosphor-icons/react'
 import { BrowserToolbar } from './BrowserToolbar'
 import { BrowserLoadError } from './BrowserLoadError'
@@ -6,8 +6,10 @@ import { useBrowserViewState } from '../hooks/useBrowserViewState'
 import { useBrowserViewResize } from '../hooks/useBrowserViewResize'
 import { useI18nStore } from '../stores/useI18nStore'
 import { useTabStore } from '../stores/useTabStore'
+import { useBrowserLastUrlStore, lastUrlFor } from '../stores/useBrowserLastUrlStore'
 import { findPane } from '../lib/pane-tree'
 import { appLinkDeps } from '../lib/link-open'
+import '../lib/browser-cleanup' // a view exists only once a BrowserPane has mounted
 
 interface BrowserPaneProps {
   paneId: string
@@ -21,27 +23,35 @@ export function BrowserPane({ paneId, url }: BrowserPaneProps) {
   const t = useI18nStore((s) => s.t)
   const contentRef = useRef<HTMLDivElement>(null)
   const initialUrlRef = useRef(url)
+  // Where the view opens: the page this device last saw, while the content url is still the one it came from.
+  const [opened] = useState(() => ({ from: url, at: lastUrlFor(paneId, url) }))
   const state = useBrowserViewState(paneId)
   // Without openBrowserView no view can ever show here: the pane says so instead of staying empty.
   const canOpen = typeof window.electronAPI?.openBrowserView === 'function'
 
-  // Display URL: prefer live state, fallback to initial url prop
-  const currentUrl = state.url || url
+  // Display URL: prefer live state, fallback to where the view was opened
+  const currentUrl = state.url || (url === opened.from ? opened.at : url)
 
   // Open/close lifecycle — mount/unmount only
   useEffect(() => {
     if (!window.electronAPI) return
-    window.electronAPI.openBrowserView?.(initialUrlRef.current, paneId)
+    window.electronAPI.openBrowserView?.(opened.at, paneId, opened.from)
     return () => { window.electronAPI?.closeBrowserView?.(paneId) }
-  }, [paneId])
+  }, [paneId, opened])
 
   // Navigate on URL change (skip initial mount)
   useEffect(() => {
     if (!window.electronAPI) return
     if (url === initialUrlRef.current) return
     initialUrlRef.current = url
-    window.electronAPI.navigateBrowserView?.(paneId, url)
+    window.electronAPI.navigateBrowserView?.(paneId, url, url)
   }, [url, paneId])
+
+  // Right after `url` changes the view still shows the previous url's page.
+  const loadedUrl = state.loaded?.from === url ? state.loaded.url : undefined
+  useEffect(() => {
+    if (loadedUrl) useBrowserLastUrlStore.getState().record(paneId, url, loadedUrl)
+  }, [paneId, url, loadedUrl])
 
   // Bounds sync via ResizeObserver — observe content area (below toolbar)
   useBrowserViewResize(paneId, contentRef)
