@@ -103,8 +103,8 @@ type Entry struct {
 	norm     Normalizer
 	identity string
 	rev      uint64
-	changed  map[string]uint64 // changeKey → the revision that last changed it
-	headRev  uint64            // the revision that last changed the header
+	changed  map[changeKey]uint64 // changeKey → the revision that last changed it
+	headRev  uint64               // the revision that last changed the header
 	title    string
 	usage    *convmodel.Usage
 	settings *convmodel.Settings
@@ -173,15 +173,15 @@ func (e *Entry) newEpoch() {
 	e.norm = e.newNorm(e.sessionID)
 	e.rev = 0
 	e.headRev = 0
-	e.changed = map[string]uint64{}
+	e.changed = map[changeKey]uint64{}
 	e.title, e.usage, e.settings, e.queued, e.bg = "", nil, nil, nil, Background{}
 	e.status, e.backend, e.statusAt = "", "", time.Time{}
 	e.segBase, e.fp, e.fpEnd = 0, nil, 0
 	e.snapOK = false
 }
 
-func turnKey(turnID string) string         { return "t\x00" + turnID }
-func itemKey(turnID, itemID string) string { return "i\x00" + turnID + "\x00" + itemID }
+// changeKey is two fields, not a joined string: an id may hold any byte. item "" is the turn's own header.
+type changeKey struct{ turn, item string }
 
 // bump records a non-empty change list under a new revision.
 func (e *Entry) bump(changes []convmodel.Change) {
@@ -190,11 +190,7 @@ func (e *Entry) bump(changes []convmodel.Change) {
 	}
 	e.rev++
 	for _, c := range changes {
-		if c.ItemID == "" {
-			e.changed[turnKey(c.TurnID)] = e.rev
-		} else {
-			e.changed[itemKey(c.TurnID, c.ItemID)] = e.rev
-		}
+		e.changed[changeKey{c.TurnID, c.ItemID}] = e.rev
 	}
 	e.snapOK = false
 }
@@ -571,9 +567,9 @@ func (e *Entry) changesSinceLocked(rev uint64) []TurnChange {
 	var out []TurnChange
 	for _, t := range c.Turns {
 		var ch TurnChange
-		ch.HeaderChanged = e.changed[turnKey(t.ID)] > rev
+		ch.HeaderChanged = e.changed[changeKey{turn: t.ID}] > rev
 		for pos, it := range t.Items {
-			if e.changed[itemKey(t.ID, ccnorm.ItemID(it))] > rev {
+			if e.changed[changeKey{t.ID, ccnorm.ItemID(it)}] > rev {
 				ch.Items = append(ch.Items, it)
 				ch.Indexes = append(ch.Indexes, pos)
 			}

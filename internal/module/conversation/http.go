@@ -229,7 +229,7 @@ func (m *Module) hostID() string {
 func (m *Module) snapshotBody(p provider, entry *convfeed.Entry, sid, hostID string, caps *convmodel.Capabilities, turns, before int, around string, hasAround, reset bool) (body []byte, cursor string, status int, code string) {
 	m.observe(p, sid, entry)
 	stages, _ := m.ledger(p).snapshot(sid, m.tuning().now())
-	// paired before the entry is locked for the view (UserMessages takes the same lock); it sizes the envelope
+	// paired before the entry is locked for the view (UserMessages takes the same lock); it sizes the window budget
 	echo := m.echoIDs(sid, m.echoEntry(p, entry))
 	if echo == nil {
 		echo = map[string]string{}
@@ -254,16 +254,17 @@ func (m *Module) snapshotBody(p provider, entry *convfeed.Entry, sid, hostID str
 			return len(empty)-2+len(turnArray)+envelopeSlack <= m.maxBody
 		}
 	}
+	enc := func(t convmodel.Turn) ([]byte, error) { return encodeAPITurn(t, echo) }
 	var view convfeed.View
 	if hasAround {
 		var found, shown bool
-		if view, found, shown = entry.ViewAround(turns, around, envelope, encodeAPITurn); !found {
+		if view, found, shown = entry.ViewAround(turns, around, envelope, enc); !found {
 			return nil, "", http.StatusNotFound, "item_not_found"
 		} else if !shown && !view.OverBudget {
 			return nil, "", http.StatusUnprocessableEntity, "item_not_shown" // its turn is over the cap and the item was dropped
 		}
 	} else {
-		view = entry.View(turns, before, envelope, encodeAPITurn)
+		view = entry.View(turns, before, envelope, enc)
 	}
 	if view.OverBudget {
 		return nil, "", http.StatusInternalServerError, "too_large"
@@ -272,7 +273,7 @@ func (m *Module) snapshotBody(p provider, entry *convfeed.Entry, sid, hostID str
 		view.Turns = []convmodel.Turn{}
 	}
 	// paired again now that the view is taken: a message that landed after the first pairing and is in the view (its cursor is
-	// past it, so no increment would carry it) still gets its id; the first pairing only sized the envelope
+	// past it, so no increment would carry it) still gets its id; the first pairing only sized the window
 	sized := make(map[string]string, len(echo))
 	for id, cm := range echo {
 		sized[id] = cm
@@ -281,12 +282,15 @@ func (m *Module) snapshotBody(p provider, entry *convfeed.Entry, sid, hostID str
 		echo[id] = cm
 	}
 	body, err := json.Marshal(build(view.Header, view.Cursor, view.Turns, view.WindowResult, reset))
-	if err == nil && len(body) > m.maxBody { // the late ids were not part of the budget: drop them rather than pass the cap
+	if err == nil && len(body)+frameOverhead > m.maxBody { // the late ids were not part of the budget: drop them rather than pass the cap
 		echo = sized
 		body, err = json.Marshal(build(view.Header, view.Cursor, view.Turns, view.WindowResult, reset))
 	}
 	if err != nil {
 		return nil, "", http.StatusInternalServerError, "encode_failed"
+	}
+	if len(body)+frameOverhead > m.maxBody { // a window with no turns never met the budget: a long title alone can pass the cap
+		return nil, "", http.StatusInternalServerError, "too_large"
 	}
 	return body, view.Cursor, http.StatusOK, ""
 }
