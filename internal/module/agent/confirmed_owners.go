@@ -21,6 +21,12 @@ import (
 // failed one is still an answer. What the pass itself folds into "nobody" (an unreadable pane pid, an unverifiable
 // process) stays "nobody" here, as for every other caller of the pass.
 func (m *Module) ConfirmedOwners(ctx context.Context, sessionID string) ([]PaneOwner, error) {
+	return m.ConfirmedOwnersOf(ctx, "cc", sessionID)
+}
+
+// ConfirmedOwnersOf is ConfirmedOwners for the agent kind agentType. A frame and an owner of another kind never count,
+// and the mod's light is laid over "cc" owners only.
+func (m *Module) ConfirmedOwnersOf(ctx context.Context, agentType, sessionID string) ([]PaneOwner, error) {
 	if m == nil || m.frames == nil || m.tmux == nil || sessionID == "" {
 		return nil, nil
 	}
@@ -35,7 +41,7 @@ func (m *Module) ConfirmedOwners(ctx context.Context, sessionID string) ([]PaneO
 	}
 	candidate := map[string]bool{}
 	for _, f := range frames {
-		if f.AgentType != "cc" {
+		if f.AgentType != agentType {
 			continue
 		}
 		if _, ok := liveFrame(f); ok {
@@ -78,7 +84,7 @@ func (m *Module) ConfirmedOwners(ctx context.Context, sessionID string) ([]PaneO
 			continue
 		}
 		for _, o := range pass.ConfirmedOwners(code) {
-			if !strings.EqualFold(o.SessionID, sessionID) {
+			if o.AgentType != agentType || !strings.EqualFold(o.SessionID, sessionID) {
 				continue
 			}
 			if cur, ok := byPane[o.TmuxPaneID]; !ok || betterOwner(o, cur) {
@@ -88,7 +94,9 @@ func (m *Module) ConfirmedOwners(ctx context.Context, sessionID string) ([]PaneO
 	}
 	var owners []PaneOwner
 	for _, o := range byPane {
-		o.Status = m.overlayStatus(o.SessionID, o.FrameID, o.Status) // the mod's light, as LightStatus gives it
+		if agentType == "cc" {
+			o.Status = m.overlayStatus(o.SessionID, o.FrameID, o.Status) // the mod's light, as LightStatus gives it
+		}
 		owners = append(owners, o)
 	}
 	if len(owners) > 0 {
