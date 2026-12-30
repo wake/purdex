@@ -1,8 +1,6 @@
 package ccnorm
 
 import (
-	"bytes"
-	"encoding/json"
 	"strings"
 
 	"github.com/wake/purdex/internal/convmodel"
@@ -118,14 +116,14 @@ func (n *Normalizer) notice(l *rawLine, off int64) {
 	}
 	ti := len(n.turns) - 1
 	tr := n.turns[ti]
-	text, cut := capText(text, convmodel.MaxText)
+	text, cut := convmodel.CapText(text, convmodel.MaxText)
 	d := struct {
 		Text      string `json:"text"`
 		Level     string `json:"level,omitempty"`
 		Truncated bool   `json:"truncated,omitempty"`
 	}{text, l.str(l.Level), cut}
 	n.upsert(tr.t.ID, convmodel.Item{Type: convmodel.ItemSystem, System: &convmodel.System{
-		ID: l.uuid, At: l.at, Kind: convmodel.SystemNotice, Detail: marshalNoEscape(d),
+		ID: l.uuid, At: l.at, Kind: convmodel.SystemNotice, Detail: convmodel.MarshalNoEscape(d),
 	}}, off)
 }
 
@@ -141,16 +139,4 @@ func (n *Normalizer) interruptMarker(l *rawLine, off int64) {
 		ID: l.uuid, At: l.at, Kind: convmodel.SystemInterrupted,
 	}}, off)
 	n.attribute(ti, l.at)
-}
-
-// marshalNoEscape encodes v without HTML escaping, so detail text with
-// '<' or '&' stays readable.
-func marshalNoEscape(v any) json.RawMessage {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		return nil
-	}
-	return json.RawMessage(bytes.TrimSpace(b.Bytes()))
 }

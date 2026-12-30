@@ -79,12 +79,12 @@ func TestSummary_Table(t *testing.T) {
 
 func TestSummary_CappedAtOneLine(t *testing.T) {
 	s := oneStep(t, "Bash", obj{"command": repeat("x", 10000)}, nil)
-	if got := []rune(s.Summary); len(got) != maxSummaryRunes+1 || got[maxSummaryRunes] != '…' || !utf8.ValidString(s.Summary) {
-		t.Errorf("summary is %d runes, valid=%v: want %d runes of text and an ellipsis", len(got), utf8.ValidString(s.Summary), maxSummaryRunes)
+	if got := []rune(s.Summary); len(got) != convmodel.MaxSummaryRunes+1 || got[convmodel.MaxSummaryRunes] != '…' || !utf8.ValidString(s.Summary) {
+		t.Errorf("summary is %d runes, valid=%v: want %d runes of text and an ellipsis", len(got), utf8.ValidString(s.Summary), convmodel.MaxSummaryRunes)
 	}
 	// a cut never splits a multi-byte character
 	s = oneStep(t, "Bash", obj{"command": repeat("測", 5000)}, nil)
-	if !utf8.ValidString(s.Summary) || len([]rune(s.Summary)) != maxSummaryRunes+1 {
+	if !utf8.ValidString(s.Summary) || len([]rune(s.Summary)) != convmodel.MaxSummaryRunes+1 {
 		t.Errorf("multi-byte summary: %d runes, valid=%v", len([]rune(s.Summary)), utf8.ValidString(s.Summary))
 	}
 }

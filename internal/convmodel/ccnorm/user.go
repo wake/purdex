@@ -241,7 +241,7 @@ func (n *Normalizer) humanTags(l *rawLine, off int64, text string) (src convmode
 
 // addUser adds a user item built from a row's content blocks.
 func (n *Normalizer) addUser(ti int, id string, at int64, src convmodel.Source, from *convmodel.From, text string, blocks []block, off int64) {
-	text, cut := capText(text, convmodel.MaxText)
+	text, cut := convmodel.CapText(text, convmodel.MaxText)
 	u := &convmodel.UserMessage{ID: id, At: at, Text: text, Truncated: cut, Source: src, From: from}
 	for _, b := range blocks {
 		if b.typ == "image" {
@@ -265,7 +265,7 @@ func (n *Normalizer) commandOutput(l *rawLine, off int64, text string, localCmd 
 	if strings.TrimSpace(text) == "" {
 		return
 	}
-	text, cut := capText(text, convmodel.MaxText)
+	text, cut := convmodel.CapText(text, convmodel.MaxText)
 	n.upsert(tr.t.ID, convmodel.Item{Type: convmodel.ItemSystem, System: &convmodel.System{
 		ID: l.uuid, At: l.at, Kind: convmodel.SystemCommandOutput, Detail: textDetail(text, cut),
 	}}, off)
@@ -278,7 +278,7 @@ func textDetail(text string, truncated bool) json.RawMessage {
 		Text      string `json:"text"`
 		Truncated bool   `json:"truncated,omitempty"`
 	}{text, truncated}
-	return marshalNoEscape(d)
+	return convmodel.MarshalNoEscape(d)
 }
 
 // attachmentRow keeps one attachment type, queued_command: a prompt sent
@@ -355,18 +355,6 @@ func isInterruptMarker(l *rawLine, blocks []block) bool {
 }
 
 // ---- tags and text helpers, ported from prelude/classify.go ---------------
-
-// capText keeps the head of s up to max bytes, cut on a UTF-8 boundary.
-func capText(s string, max int) (string, bool) {
-	if len(s) <= max {
-		return s, false
-	}
-	cut := max
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut], true
-}
 
 // firstTag is the name of the tag text opens with, after leading whitespace;
 // "" when it does not open with a bare tag (prelude/classify.go:761).
