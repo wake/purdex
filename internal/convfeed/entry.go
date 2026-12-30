@@ -474,6 +474,13 @@ func (e *Entry) Epoch() string {
 	return e.epoch
 }
 
+// Identity is the Source.Identity of the file the model was last read from; "" before a read and after a failed one.
+func (e *Entry) Identity() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.identity
+}
+
 // Revision is the current revision within the epoch.
 func (e *Entry) Revision() uint64 {
 	e.mu.Lock()
