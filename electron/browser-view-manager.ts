@@ -2,6 +2,7 @@ import { WebContentsView, BrowserWindow, app, type WebContents } from 'electron'
 import { join } from 'node:path'
 import { BROWSER_PARTITION, ensureBrowserSession } from './browser-session'
 import { attachPageWindows, type PageWindows } from './browser-popups'
+import { attachFind, requestFind, type PageFind } from './browser-find'
 
 const ALLOWED_SCHEMES = new Set(['http:', 'https:'])
 
@@ -40,6 +41,7 @@ interface ViewEntry {
   /** Where the page's new tabs go: a mini window has no tab strip, so its parent. */
   tabWindow: BrowserWindow
   pageWindows: PageWindows
+  find: PageFind
   state: 'active' | 'background'
   lastActiveAt: number
   cleanupListeners?: () => void
@@ -130,6 +132,7 @@ export class BrowserViewManager {
       window: win,
       tabWindow,
       pageWindows,
+      find: attachFind(view.webContents, { changed: () => this.pushStateNow(paneId), requested: tabWindow === win ? () => requestFind(win, paneId) : undefined }),
       state: 'active',
       lastActiveAt: Date.now(),
       error: snapshot?.error ?? null,
@@ -292,6 +295,7 @@ export class BrowserViewManager {
         isLoading: wc.isLoading(),
         error: entry.error,
         loaded: entry.loaded,
+        find: entry.find.result,
       })
     } catch { /* window or webContents may be closed */ }
   }
