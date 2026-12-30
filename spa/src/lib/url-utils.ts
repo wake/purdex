@@ -2,7 +2,7 @@ const ALLOWED_SCHEMES = ['http:', 'https:']
 
 /** Loopback, private and Tailnet hosts, which rarely serve TLS. Takes a hostname as parsed by URL. */
 function isLocalHost(hostname: string): boolean {
-  if (hostname === 'localhost' || hostname.endsWith('.localhost') || hostname === '[::1]') return true
+  if (/(^|\.)localhost\.?$/.test(hostname) || hostname === '[::1]') return true
   const ipv4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(hostname)
   if (!ipv4) return false
   const a = Number(ipv4[1])

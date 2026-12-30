@@ -50,6 +50,8 @@ describe('normalizeUrl', () => {
     ['localhost:3000', 'http://localhost:3000/'],
     ['LOCALHOST:3000/a?next=https://x.example', 'http://localhost:3000/a?next=https://x.example'],
     ['app.localhost:80', 'http://app.localhost/'],
+    ['localhost.:3000', 'http://localhost.:3000/'],
+    ['app.localhost.', 'http://app.localhost./'],
     ['127.0.0.1:8080', 'http://127.0.0.1:8080/'],
     ['[::1]:5173', 'http://[::1]:5173/'],
     ['10.0.0.5', 'http://10.0.0.5/'],
