@@ -6,7 +6,7 @@ cmd/pdx/plugin/purdex/hooks/register.js	1745
 electron/local-daemon/index.ts	800
 internal/agent/codex/hooks.go	820
 internal/module/agent/frame_ops.go	2742
-internal/module/agent/handler.go	1610
+internal/module/agent/handler.go	1606
 internal/module/agent/module.go	1232
 internal/module/agent/probe_intent_dispatcher.go	978
 internal/module/peers/module.go	1369
