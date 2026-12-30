@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/wake/purdex/internal/wwd/client"
@@ -57,6 +58,9 @@ func Run(ctx context.Context, o Options) int {
 	}
 	info, err := o.API.Info(ctx)
 	if err != nil {
+		if ctx.Err() != nil {
+			return interrupted(o, false)
+		}
 		// A wwd that is not there cannot record a run, but a task that may take the fast lane still runs here: that does not leave
 		// the host (spec D12).
 		if errors.Is(err, client.ErrUnavailable) && o.Gate != nil {
@@ -85,7 +89,7 @@ func Run(ctx context.Context, o Options) int {
 	}
 	resp, err := o.API.Submit(ctx, p.Body)
 	if err != nil {
-		return failSubmit(o, err)
+		return failSubmit(ctx, o, err)
 	}
 	if resp.Result != nil { // a stored result was reused: nothing ran
 		r := Report{ID: resp.ID, Task: o.Args.Task, State: stateOf(*resp.Result), Exit: resp.Result.Exit, Reason: resp.Result.Reason,
@@ -113,7 +117,7 @@ func Run(ctx context.Context, o Options) int {
 			fmt.Fprintf(o.Stderr, "pdx test: stopped waiting; job %s keeps running (pdx jobs show %s, pdx jobs cancel %s)\n", resp.ID, resp.ID, resp.ID)
 			return ExitCancelled
 		}
-		return failWWD(o, err)
+		return failWait(o, resp.ID, err)
 	}
 	r := ReportOfJob(job)
 	Print(o.Stdout, r, o.Args.JSON)
@@ -205,14 +209,51 @@ func list(ctx context.Context, o Options) int {
 }
 
 // ---- failures ----
+//
+// The point of each message is at the start of its first line: scripts/release-gate.sh keeps only the first 100 characters.
 
+const msgNotRunning = "wwd is not running on this host (start it, or see pdx wwd status)"
+
+// notRunning says the dial itself shows that nothing listens; any other ErrUnavailable may be a wwd that is only slow.
+func notRunning(err error) bool {
+	return errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED)
+}
+
+// failWWD is a call that submitted nothing.
 func failWWD(o Options, err error) int {
-	if errors.Is(err, client.ErrUnavailable) {
-		fmt.Fprintln(o.Stderr, "pdx test: wwd is not running on this host (start it, or see pdx wwd status)")
-		return ExitNoWWD
+	switch {
+	case !errors.Is(err, client.ErrUnavailable):
+		fmt.Fprintf(o.Stderr, "pdx test: %v\n", err)
+		return ExitFailed
+	case notRunning(err):
+		fmt.Fprintln(o.Stderr, "pdx test: "+msgNotRunning)
+	default:
+		fmt.Fprintf(o.Stderr, "pdx test: wwd did not answer; nothing was submitted (%v)\n", err)
 	}
-	fmt.Fprintf(o.Stderr, "pdx test: %v\n", err)
-	return ExitFailed
+	return ExitNoWWD
+}
+
+// failWait is a wait that failed: wwd has the job, whatever went wrong since.
+func failWait(o Options, id string, err error) int {
+	code, why := ExitFailed, err.Error()
+	if errors.Is(err, client.ErrUnavailable) {
+		code, why = ExitNoWWD, "wwd did not answer ("+why+")"
+		if notRunning(err) {
+			why = msgNotRunning
+		}
+	}
+	fmt.Fprintf(o.Stderr, "pdx test: job %s was accepted, do not resend (pdx jobs show %s): %s\n", id, id, why)
+	return code
+}
+
+// interrupted is the caller leaving before the job's id is known; sent says the submission may have reached wwd.
+func interrupted(o Options, sent bool) int {
+	what := "nothing was submitted"
+	if sent {
+		what = "the job may be accepted: check `pdx jobs`, do not resend"
+	}
+	fmt.Fprintln(o.Stderr, "pdx test: interrupted; "+what)
+	return ExitCancelled
 }
 
 func failPrepare(o Options, err error) int {
@@ -224,8 +265,9 @@ func failPrepare(o Options, err error) int {
 }
 
 // failSubmit maps a refusal by wwd: 400 is the caller's (a bad submission, a snapshot the git directory does not hold), 422 is
-// a job no host can ever take, 503 means the queue is not available.
-func failSubmit(o Options, err error) int {
+// a job no host can ever take, 503 means the queue is not available. With no answer at all the job may have been taken, so it
+// is not sent again.
+func failSubmit(ctx context.Context, o Options, err error) int {
 	var se *client.StatusError
 	if errors.As(err, &se) {
 		fmt.Fprintf(o.Stderr, "pdx test: wwd refused the job (%d): %s\n", se.Code, strings.TrimSpace(se.Body))
@@ -236,6 +278,13 @@ func failSubmit(o Options, err error) int {
 			return ExitNoHost
 		}
 		return ExitFailed
+	}
+	if ctx.Err() != nil {
+		return interrupted(o, true)
+	}
+	if errors.Is(err, client.ErrUnavailable) && !notRunning(err) {
+		fmt.Fprintf(o.Stderr, "pdx test: wwd did not answer; the job may be accepted: check `pdx jobs`, do not resend (%v)\n", err)
+		return ExitNoWWD
 	}
 	return failWWD(o, err)
 }

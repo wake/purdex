@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -378,7 +379,7 @@ func TestUsageProblemsAreExit4AndNothingIsSubmitted(t *testing.T) {
 }
 
 func TestWWDUnreachableIsExit3(t *testing.T) {
-	unreachable := fmt.Errorf("%w: dial unix: no such file", client.ErrUnavailable)
+	unreachable := fmt.Errorf("%w: dial unix: %w", client.ErrUnavailable, syscall.ENOENT)
 	api := &fakeAPI{infoErr: unreachable}
 	code, _, errOut := run(t, Options{Args: args(t, "lint"), API: api})
 	if code != ExitNoWWD || !strings.Contains(errOut, "wwd is not running") || api.submitted != 0 {

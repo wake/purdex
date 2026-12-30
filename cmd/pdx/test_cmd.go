@@ -43,7 +43,7 @@ func testMain(args []string, stdout, stderr io.Writer) int {
 
 	api := client.New(client.DefaultSocket())
 	o := testcmd.Options{
-		Args: a, Dir: dir, API: api, Env: os.Environ(),
+		Args: a, Dir: dir, API: testcmd.NewPatient(api, client.MutateTimeout), Env: os.Environ(),
 		Session: submitterSession(), Stdout: stdout, Stderr: stderr,
 		Recorder: localrec.Recorder{API: api}, // a wwd without the local-runs route runs the command unrecorded
 	}
