@@ -76,7 +76,7 @@ content 加一個選填欄位：`{ kind: 'browser'; url; hostId? }`。
 | 新分頁輸入 loopback 網址 | 使用者選，見 §3.3 |
 | 主機 pane 裡的連結、`window.open` 開成新分頁 | 來源 pane 的主機，套用同一條規則 |
 | 主機 pane 開出的彈出視窗 | 與來源同一個儲存空間 |
-| 移到迷你視窗、從迷你視窗移回 | 原 pane 的主機；是同一頁換地方，不重新判斷 |
+| 移到迷你視窗、從迷你視窗移回 | 原 pane 的主機，不重新判斷。頁面會重新載入、上一頁的紀錄不保留，與現在的迷你視窗相同 |
 | 重開 App 還原 | content 裡存的那一台 |
 | 其他裝置同步到這個分頁 | 同一台主機；`hostId` 照 `tmux-session` 的做法轉換身分（`lib/profile/host-identity.ts`） |
 
@@ -111,7 +111,7 @@ content 加一個選填欄位：`{ kind: 'browser'; url; hostId? }`。
 
 | 問題 | 答案 | 理由 |
 |---|---|---|
-| 誰 | 只有管理權杖的 Bearer（`devices.IsAdmin`）。已配對裝置、peer 權杖、ticket 都拒絕 | 裝置本來就是預設拒絕，不加進允許清單。這一期沒有手機 |
+| 誰 | 只有管理權杖的 Bearer（`devices.IsAdmin`）。已配對裝置、peer 權杖、ticket 都拒絕（多半在外層就擋下） | 裝置本來就是預設拒絕，不加進允許清單。這一期沒有手機 |
 | 目的地 | 只有 daemon 自己的 loopback。要求裡只有 port，沒有主機名欄位 | 沒有欄位就不可能被拿來當任意代理 |
 | 位址 | 只撥字面位址：先 `127.0.0.1`，拒絕連線再試 `::1`。不解析任何名稱 | Node 的 `localhost` 可能只綁 `::1`；不經 DNS 與 hosts 檔，就不會被指到別處 |
 | port | 1–65535，但不能是這個 daemon 行程監聽的任何 TCP port | 管理權杖本來就能開終端機，限制 port 擋不了什麼，只會擋到正常的站。擋自己的 port 是因為經 loopback 進來會繞過 IP 允許清單。查過：這個行程只有一個 TCP listener（`cmd/pdx/main.go:404`），pprof、nex、hook 都掛在它上面；其他是 unix socket，wwd 是另一個行程。所以比對的是「這個要求實際進來的 port」（`http.LocalAddrContextKey`），不是設定檔的值。另有一條守門測試：daemon 行程多出第二個 TCP listener 就紅，提醒把它也排除 |
@@ -120,7 +120,7 @@ content 加一個選填欄位：`{ kind: 'browser'; url; hostId? }`。
 | 閒置 | daemon 不設閒置逾時；本機代理的閒置 http 通道 30 秒收掉 | HMR 的 WebSocket 可以好幾個小時沒有資料，照時間收會讓它斷線 |
 | 同時幾條 | 每個 daemon 128 條，超過回 503；連目的地逾時 5 秒 | 一個站約用 6 條，Chromium 對單一代理最多約 32 條 |
 
-回應：101 接通；400 port 不合法；403 不是管理權杖或目的地是自己；502 目的地沒有服務；503 滿了或正在停止。
+回應：101 接通；400 port 不合法；401 沒有有效的權杖；403 不是管理權杖或目的地是自己；426 沒有帶 Upgrade；502 目的地沒有服務；503 滿了或正在停止。
 
 log 只記 port 與結果碼，每條通道最多一行；不記路徑、標頭與內容。
 
@@ -128,14 +128,14 @@ log 只記 port 與結果碼，每條通道最多一行；不記路徑、標頭�
 
 - 每台用到的主機一個，只綁 `127.0.0.1` 的隨機 port。第一次開該主機的 pane 時啟動，App 結束時關閉並切斷所有連線；主機移除後，既有連線在 5 秒內切斷，新的立刻失敗。
 - **`setProxy` 只設在主機 pane 的 partition。** 預設 session（主視窗、迷你視窗的外殼）與 `persist:browser` 永遠不設，要有測試。
-- 要求認證：每次啟動產生 32 bytes 的亂數密碼，只在記憶體。App 的 `login` 事件同時符合下列條件才給帳密，任何一項不符就完全不處理（不呼叫 `preventDefault`），別人的認證要求照原本的方式走：
+- 要求認證：每次啟動產生 32 bytes 的亂數密碼，只在記憶體。App 的 `login` 事件同時符合下列兩項才給帳密，任何一項不符就完全不處理（不呼叫 `preventDefault`），別人的認證要求照原本的方式走：
   - `isProxy` 是 true，host 是 `127.0.0.1`，port 是某台主機代理的 port；
-  - 有 `webContents`，而且它的 session 就是那台主機的 partition；
-  - 同一個要求還沒給過，避免帳密錯誤時無限重試。
+  - 有 `webContents`，而且它的 session 就是那台主機的 partition。
+- 不必防重複詢問：代理對錯的帳密回 403 而不是 407，所以不會無限重試（實測只問一次）。
 - service worker 發的 `login` 沒有 `webContents`，核對不了 session，所以不處理；它靠預熱留在 session 裡的認證快取通過（已實測）。預熱的 `net.request` 用它自己的 `login` 事件給帳密，不經 App 的 handler。
 - 順序固定為：啟動代理 → `setProxy` → 預熱 → 載入頁面。等待期間使用者改了網址就載入最新的那個；pane 關了就不載入。
 - 預熱用保留主機名 `pdx-check.localhost`，由代理自己回應，不連 H。
-- 每次開通道才讀 H 當下的位址與權杖，換權杖不必重開 pane。權杖只放在 `Authorization` 標頭，不進網址、log、錯誤訊息、argv，也不交給頁面。
+- 每個要求都看 H 當下的位址與權杖，換了就不再用舊的閒置通道，不必重開 pane。權杖只放在 `Authorization` 標頭，不進網址、log、錯誤訊息、argv，也不交給頁面。
 - http 通道重用。轉送前拿掉 `Proxy-Authorization` 與 `Proxy-Connection`。
 - 不屬於 loopback 網址的目的地一律拒絕（例如 `169.254.x.x` 也會進到代理）。
 
@@ -150,6 +150,7 @@ log 只記 port 與結果碼，每條通道最多一行；不記路徑、標頭�
 | 其他 http 要求（子資源、fetch、iframe、service worker） | `Origin` 與 `Referer` 沒有任何一個是外部的，而且至少有一個是 loopback，或 `Sec-Fetch-Site` 是 `same-origin`／`same-site`／`none` |
 | WebSocket（CONNECT） | 通道第一段是 WebSocket 握手，而且 `Origin` 是 loopback |
 | `Origin`、`Referer`、`Sec-Fetch-Site` 三個都沒有 | 拒絕（主框架導向也一樣） |
+| `Host`、`Origin`、`Referer`、`Sec-Fetch-*` 有重複，或 `Host` 與目的地不同 | 拒絕 |
 | 不是 CONNECT 卻帶 `Upgrade` | 拒絕 |
 | 其他 CONNECT，包含 TLS | 拒絕 |
 
@@ -169,10 +170,10 @@ log 只記 port 與結果碼，每條通道最多一行；不記路徑、標頭�
 | 連不到 H 的 daemon | 「連不到 {主機}」 |
 | 權杖無效 | 「{主機} 需要重新配對」 |
 | daemon 沒有這個能力 | 「請先更新 {主機} 的 Purdex」 |
-| 主機已移除 | 「找不到這台主機」 |
+| 主機已移除 | 「找不到這台主機」。主機還在清單、只是 main 還沒拿到它時，顯示「連不到 {主機}」 |
 | `https` 的 loopback 網址 | 「不支援 https 的 localhost，請改用 http」 |
 
-代理回 502 時，頁面收到的是一次成功的導向（`did-navigate` 帶 502），不會觸發 `did-fail-load`。所以 main 在主框架導向結束時向代理查這次失敗的原因，查得到才換成錯誤畫面；開發站自己回的 502 照原樣顯示。
+代理回 502 時，頁面收到的是一次成功的導向（`did-navigate` 帶 502），不會觸發 `did-fail-load`。所以代理把原因連同一組亂數放在這次 502 的狀態文字裡，main 從 `did-navigate` 讀到、亂數對得上才換成錯誤畫面（實測狀態文字會原樣送到，redirect 之後也是）；開發站自己回的 502 照原樣顯示。
 
 ### 3.8 新舊版混用
 

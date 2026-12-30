@@ -6,9 +6,9 @@
 |---|---|---|---|---|
 | 1 | 1 | daemon 通道 | 8 檔、450 行 | R1＋R2 |
 | 2a | 2 | 放行規則 | 4 檔、350 行 | R1＋R2 |
-| 2b | 3–5 | 撥號、代理、主機 session | 11 檔、700 行 | R1＋R2 |
+| 2b | 3–5 | 撥號、代理、主機 session | 12 檔、750 行 | R1＋R2 |
 | 3a | 6 | 純搬移 | 3 檔 | 不派 |
-| 3b | 7–9 | `hostId`、同步身分、view 接線、錯誤原因 | 19 檔、700 行 | R1＋R2 |
+| 3b | 7–9 | `hostId`、同步身分、view 接線、錯誤原因 | 20 檔、780 行 | R1＋R2 |
 | 4 | 10–12 | SPA 入口、選主機、徽章 | 18 檔、600 行 | R1＋R2 |
 
 依序合併、同一版出。2b、3b、4 都貼著上限：開 PR 前先量，超過 800 行或 20 檔就照 task 再拆。
@@ -50,6 +50,8 @@ type HostErrorReason = 'port-closed' | 'host-offline' | 'unauthorized' | 'unsupp
 
 路由 `GET /api/loopback/{port}`，判斷順序與回應（一律 `httpx.WriteError`）：
 
+先由既有的外層擋掉一批，到不了這個 handler：沒帶權杖、權杖錯、peer 權杖、ticket（它只認 WebSocket 握手）是 401；已配對裝置是 403 `device_forbidden`；IP 不在允許清單是 403 純文字。到了 handler 之後：
+
 | 順序 | 條件 | 回應 |
 |---|---|---|
 | 1 | 不是管理權杖（判斷同 `internal/module/jobs/control.go` 的 `adminOnly`） | 403 `admin_only` |
@@ -60,22 +62,23 @@ type HostErrorReason = 'port-closed' | 'host-offline' | 'unauthorized' | 'unsupp
 | 6 | 撥 `127.0.0.1:port`，被拒再撥 `[::1]:port`，合計 5 秒 | 502 `port_closed` |
 | 7 | hijack 成功 | 寫 `101 Switching Protocols`，開始對拷 |
 
-- 撥號用 `net.Dialer` 加 `tcp4`／`tcp6` 與字面位址。名額在第 5 步先占住，任何一條離開的路都要還，剛好一次。
+- 撥號用 `net.Dialer` 加 `tcp4`／`tcp6` 與字面位址。名額在第 5 步先占住並登記（帶可取消的 context），任何一條離開的路都要還，剛好一次。撥號用這個 context；撥通後、hijack 後各在鎖內再看一次是不是停止中，是就關掉兩端。這樣 `Stop` 也收得掉還在撥號、還沒對拷的那幾條（關閉順序是先 `StopModules` 再 `http.Server.Shutdown`，這段期間真的會有新要求進來）。
 - hijack 後立刻 `conn.SetDeadline(time.Time{})`。client 送得早的位元組在 `rw.Reader` 的緩衝裡，對拷要從它讀。
 - 任一方向 EOF 或出錯：該方向已讀到的先寫完，再關兩端。
 - `Stop`：設成停止中、關掉每一條、等對拷的 goroutine 結束，受 ctx 限制。登記連線與「停止中」用同一把鎖，避免停止當下漏掉一條。
 - 每條通道結束時記一行：port 與結果碼。
 
 **測試**（用 `httptest.NewServer(newOuterHandler(…))` 走真的 middleware，recorder 不能 hijack）：
-- 上表每一列。非管理權杖含：已配對裝置、peer 權杖、ticket、沒帶。
+- 外層的每一種拒絕各一條，斷言上面寫的狀態碼。`admin_only` 直接測 handler（context 裡沒有管理者身分）。上表其餘每一列。
+- `own_port` 用真的 listener、動態 port；context 裡沒有位址時也拒絕。
 - 雙向各 1 MiB，雜湊相符；101 之前就送出的位元組不遺失；服務端先關、client 先關，另一端都收到 EOF。
 - 只綁 `::1` 的服務連得到；兩個位址都有服務時連到 `127.0.0.1`。
-- 第 129 條回 503，關掉一條後又能連；撥號失敗 200 次後名額仍是滿的。
-- `Stop` 後既有通道全部斷、新的回 503、goroutine 都結束。
+- 第 129 條回 503，關掉一條後又能連；撥號失敗 200 次之後，仍能同時開 128 條，第 129 條才回 503。
+- `Stop` 後既有通道全部斷、新的回 503、goroutine 都結束。`Stop` 發生在撥號中、撥通但還沒 hijack、寫 101 失敗時，各一條：兩端都關、名額還一次、之後沒有通道完成。用可注入的撥號函式卡住，不靠時間。
 - server 設了很短的 `ReadTimeout` 時，通道過了那段時間仍能傳（證明 deadline 清掉了）。
 - log 與回應裡沒有權杖。
 - 真模組註冊後 `/api/info` 有 `loopback.tunnel.v1`（範例 `cmd/pdx/sessions_launches_register_test.go`）。
-- 守門：掃 `cmd/pdx` 與 `internal` 的非測試檔（除了 `internal/wwd`），建立 TCP listener 的只有 `cmd/pdx/listener.go`。
+- 守門：掃 `cmd/pdx` 與 `internal` 的非測試檔（除了 `internal/wwd`），用 AST 找 `net.Listen`、`net.ListenTCP`、`ListenConfig.Listen`、`http.ListenAndServe*`，第一個字串參數是 `unix` 的不算；TCP 的只能有 `cmd/pdx/listener.go` 那一處，而且 `listenWithReuseAddr` 只有一個呼叫點。
 
 **PR 層**：`pdx test go-race`（該套件）、`go-pkg` `./cmd/pdx ./internal/core`、`lint`、`arch-guard`。
 
@@ -87,17 +90,18 @@ type HostErrorReason = 'port-closed' | 'host-offline' | 'unauthorized' | 'unsupp
 
 ```ts
 type Verdict = { allow: true } | { allow: false; why: 'target' | 'upgrade' | 'no-origin' | 'external' }
-judgeHttp(method: string, url: string, headers: IncomingHttpHeaders): Verdict
+judgeHttp(method: string, url: string, headers: NodeJS.Dict<string[]>): Verdict  // headersDistinct
 judgeWebSocket(target: string, firstBytes: string): Verdict   // CONNECT 之後第一段的標頭
 ```
 
 純函式，不碰網路。規則逐字照 §3.6 的表，寫法是「列出放行，其餘拒絕」。基準是 `p5-probe/main-3.cjs` 第 105–160 行，但有三處要更嚴：三個標頭都沒有就拒絕、主框架要同時有 `navigate`、帶 `Upgrade` 就拒絕。
 
 - `Origin: null` 不算 loopback，也不算外部；只剩 `Sec-Fetch-Site` 能放行它。`Referer` 解析不了算外部。
+- 參數用 `req.headersDistinct`，不用 `headers`：`Host`、`Origin`、`Referer`、`Sec-Fetch-*` 任何一個出現兩次就拒絕。`Host` 要等於目的地網址的 host；CONNECT 裡則是握手的 `Host` 要等於 CONNECT 的目的地。上游只用判斷過的那個網址物件去連。
 - 目的地只收 `http:` 加 `isLoopbackHost`，拒絕帶帳密的網址。
 - WebSocket：CONNECT 的目的地也要是 loopback；第一段要是 `GET … HTTP/1.1`、有 `Upgrade: websocket`、剛好一個 `Origin` 而且是 loopback。TLS（第一個 byte 0x16）拒絕。
 
-**測試**：表格測試，§3.6 每一列至少一個放行、一個只差一個條件的拒絕；加上 `localhost.evil.com`、`127.0.0.1.evil.com`、`evil.com#localhost`、`169.254.169.254`、`127.0.0.2`、`0.0.0.0`、重複的 `Origin`、大小寫混用的標頭名。
+**測試**：表格測試，§3.6 每一列至少一個放行、一個只差一個條件的拒絕；加上 `localhost.evil.com`、`127.0.0.1.evil.com`、`evil.com#localhost`、`169.254.169.254`、`127.0.0.2`、`0.0.0.0`、每種重複的標頭、`Host` 與目的地不同、大小寫混用的標頭名。
 **mutation**：每一列的每個條件各改壞一次，都要紅。
 
 ---
@@ -111,14 +115,14 @@ judgeWebSocket(target: string, firstBytes: string): Verdict   // CONNECT 之後�
 /** main 內部用：undefined = 還沒收到過名單；null = 名單裡沒有這一台。 */
 hostAccess(hostId: string): { origin: string; token: string | null } | null | undefined
 ```
-做法：傳給 `registerPresenceIpc` 的 `reporter.setHosts` 包一層，原樣轉呼叫、原樣回傳，回傳 `'applied'` 時留下那份名單。`hosts.ts`、`reporter.ts`、`ipc.ts` 不改。測試：`ignored` 的名單不採用；換權杖後讀到新的；移除後是 `null`；既有 presence 測試一條都不改就通過。
+做法：傳給 `registerPresenceIpc` 的 `reporter.setHosts` 包一層，原樣轉呼叫、原樣回傳，回傳 `'applied'` 時留下那份名單。`hosts.ts`、`reporter.ts`、`ipc.ts` 不改。名單與 reporter 用的是同一份，同一個 rev 也以最後到的為準。`null` 只代表「交給 main 的名單沒有它」：SPA 會略過位址不合格或第 65 台以後的主機，所以畫面文字由 SPA 依自己的清單決定（Task 9）。測試：`ignored` 的名單不採用；兩個視窗送同一個 rev、內容不同時用後到的；換權杖後讀到新的；移除後是 `null`；既有 presence 測試一條都不改就通過。
 
 **`electron/browser-tunnel.ts`**：
 ```ts
 type DialResult = { ok: true; socket: Socket } | { ok: false; reason: HostErrorReason | 'other' }
 dialTunnel(access: { origin: string; token: string | null }, port: number): Promise<DialResult>
 ```
-用 `http`／`https` 的 `request`（依 origin）送 Upgrade，不經 agent，逾時 10 秒。`upgrade` 事件帶的 `head` 要 `unshift` 回 socket。對應：沒有權杖或 401 或 403 `admin_only` → `unauthorized`；404 → `unsupported`；502 `port_closed` → `port-closed`；連線錯誤、逾時 → `host-offline`；其他 → `other`。錯誤物件不往外帶（可能含標頭）。測試用真的本機 HTTP server，每一種對應一條，另加 `head` 不遺失、逾時會收掉 socket。
+用 `http`／`https` 的 `request`（依 origin）送 Upgrade，不經 agent，逾時 10 秒。`upgrade` 事件帶的 `head` 要 `unshift` 回 socket，並開 TCP keepalive。對應：沒有權杖或 401 或 403 `admin_only` → `unauthorized`；其他 403（例如 IP 不在允許清單）→ `other`；404 → `unsupported`；502 `port_closed` → `port-closed`；連線錯誤、逾時 → `host-offline`；其他 → `other`。錯誤物件不往外帶（可能含標頭）。測試用真的本機 HTTP server，每一種對應一條，另加 `head` 不遺失、逾時會收掉 socket。
 
 ### Task 4：`electron/browser-host-proxy.ts`
 
@@ -129,26 +133,26 @@ startHostProxy(deps: {
 }): Promise<HostProxy>
 interface HostProxy {
   port: number; username: string; password: string
-  failureOf(url: string): HostErrorReason | undefined
+  reasonOf(httpStatusText: string): HostErrorReason | undefined
   close(): Promise<void>
 }
 ```
 
-- 綁 `127.0.0.1:0`；密碼是 `randomBytes(32)`，比對用 `timingSafeEqual`。沒帶或帶錯回 407，在看目的地之前。
-- 一般要求：驗證 → `judgeHttp` → 拿掉 `Proxy-*` → 經通道轉送。`http.Agent({ keepAlive: true, timeout: 30_000 })` 的 `createConnection` 走 `dial`，每個 port 分開重用。標頭、狀態碼、body 都串流，不緩衝整份；client 中斷時上游一起中斷。
-- 重用的閒置連線剛好被對方關掉時，只有沒有 body 的 GET／HEAD 重試一次。
+- 綁 `127.0.0.1:0`；密碼是 `randomBytes(32)`，比對用 `timingSafeEqual`。在看目的地之前驗證：沒帶回 407；**帶錯回 403，不再要求認證**，所以帳密錯不會無限重試（實測只問一次）。
+- 一般要求：驗證 → `judgeHttp` → 拿掉 `Proxy-*`、`Connection`、`Keep-Alive` → 經通道轉送。`http.Agent({ keepAlive: true, timeout: 30_000 })` 的 `createConnection` 走 `dial`，每個 port 分開重用。每個要求（不是每次撥號）都先看一次 `access()`：是 `null` 就立刻失敗；位址或權杖與這個 agent 建立時不同，就換一個新的 agent 並收掉舊的閒置連線，否則會送到舊的那台。30 秒只收閒置的：Node 對使用中的連線只發 `timeout` 事件，不會關。標頭、狀態碼、body 都串流，不緩衝整份；client 中斷時上游一起中斷。
+- 重試一次的條件全部要成立：`req.reusedSocket`、還沒收到回應的任何部分、沒有 body 的 GET／HEAD。
 - CONNECT：驗證 → 回 200 → 等第一段標頭（上限 16 KiB、10 秒）→ `judgeWebSocket` → 開通道 → 對拷。
 - `pdx-check.localhost`：驗證過就回 204，不連 H。
 - 規則拒絕回 403，body 是固定的一行 `Purdex blocked this request.`。
-- `failureOf`：只記主框架導向（`Sec-Fetch-Dest: document`）因通道而失敗的，key 是去掉 `#` 的網址；同一個網址之後有任何真的回應就刪掉；最多 100 筆，超過丟最舊的。只在記憶體。
+- 因通道而失敗時回 502。主框架導向（`Sec-Fetch-Dest: document`）的那一種，把原因放在**狀態文字**：`502 pdx-<每個代理一組的亂數>-<原因>`。Electron 的 `did-navigate` 會把狀態文字原樣交給 main，`reasonOf` 比對亂數後取出原因。原因跟著那一次導向走，兩個 pane 同開一個網址、快速重試、redirect 之後才失敗都不會認錯，也不必另外記帳。其他要求的 502 不帶亂數，頁面讀不到它。實測見 `p5-probe/main-4.cjs`。
 - 主機被移除：有連線時每 5 秒看一次 `access()`，是 `null` 就切斷全部連線（`start.ts` 只給讀取函式，沒有通知）。計時器 `unref`，沒有連線就停。
 - `close()` 自己切斷每一條，包含 WebSocket（`closeAllConnections` 切不掉）。
 
-**測試**（真的本機 server，`dial` 用假的）：沒帶／帶錯帳密；轉送後沒有 `Proxy-Authorization`；同一站 20 個要求重用連線；串流（回應還沒結束就收得到前段）；WebSocket 來回；被拒的要求 `dial` 一次都沒被呼叫；換權杖後下一條用新的；移除主機後 WebSocket 斷；`failureOf` 的記錄、刪除、開發站自己回的 502 不算；`close()` 後 port 連不上。
+**測試**（真的本機 server，`dial` 用假的）：沒帶／帶錯帳密；轉送後沒有 `Proxy-Authorization`；同一站 20 個要求重用連線；串流（回應還沒結束就收得到前段）；WebSocket 來回；被拒的要求 `dial` 一次都沒被呼叫；換權杖、換位址後下一個要求不用舊的閒置連線；移除主機後下一個要求立刻失敗、WebSocket 斷；慢速串流超過閒置時間不被切斷（時間可注入）；重試的三個條件各差一個就不重試，回應已開始才斷線也不重試；`reasonOf`：`https-loopback` 以外的五種原因、開發站自己回的 502、猜錯的亂數；子資源的 502 沒有亂數；握手標頭分成好幾段到、超過 16 KiB、逾時；`close()` 後 port 連不上。
 
 ### Task 5：主機 session
 
-**`electron/browser-session.ts`**：`ensureBrowserSession(partition, onWillDownload): Session`，把單一 `installed` 改成每個 partition 一次。一般 pane 傳 `BROWSER_PARTITION`，行為不變。
+**`electron/browser-session.ts`**：`ensureBrowserSession(partition, onWillDownload): Session`，把單一 `installed` 改成每個 partition 一次。一般 pane 傳 `BROWSER_PARTITION`，行為不變；`browser-view-manager.ts` 唯一的呼叫點在這張 PR 一起改（只改那一行），否則型別檢查不過。
 
 **`electron/browser-host-session.ts`**：
 ```ts
@@ -156,21 +160,21 @@ hostPartition(hostId: string): string     // 'persist:browser-host-' + sha256(ho
 class BrowserHostSessions {
   constructor(deps: { access: PresenceHandle['hostAccess']; onWillDownload })
   prepare(hostId: string): Promise<{ ok: true } | { ok: false; reason: HostErrorReason | 'other' }>
-  failureOf(hostId: string, url: string): HostErrorReason | undefined
+  reasonOf(hostId: string, httpStatusText: string): HostErrorReason | undefined
   onLogin(event, wc, details, authInfo, callback): void   // 由 main.ts 掛到 app 的 'login'
   closeAll(): Promise<void>
 }
 ```
 
-- `prepare`：`access` 是 `undefined`（App 剛啟動、名單還沒到）時最多等 10 秒，之後算 `host-missing`；`null` 立刻 `host-missing`。接著 §3.6 的固定順序：裝規則 → 啟動代理 → `setProxy({ mode: 'fixed_servers', proxyRules: 'http://127.0.0.1:<port>', proxyBypassRules: '*;<-loopback>' })` → 預熱。同一台同時呼叫共用一個 Promise；失敗不快取；成功後再呼叫仍重看 `access`，移除了就回 `host-missing`。
+- `prepare`：`access` 是 `undefined`（App 剛啟動、名單還沒到）時最多等 10 秒，之後算 `host-missing`；`null` 立刻 `host-missing`。接著 §3.6 的固定順序：裝規則 → 啟動代理 → `ses.clearAuthCache()` → `setProxy({ mode: 'fixed_servers', proxyRules: 'http://127.0.0.1:<port>', proxyBypassRules: '*;<-loopback>' })` → 預熱。同一台同時呼叫共用一個 Promise；失敗不快取；成功後再呼叫仍重看 `access`，移除了就回 `host-missing`。
 - 預熱：`net.request({ session, url: 'http://pdx-check.localhost/' })`，用它自己的 `login` 給帳密，只給一次；不是 204 就關掉代理、回 `other`。
-- `onLogin`：`isProxy`、host `127.0.0.1`、port 對得到某台代理、`wc` 存在且 `wc.session` 就是那台的 session，全部成立才 `preventDefault` 並給帳密。同一個 `wc` 對同一個網址 2 秒內再問，不處理。
+- `onLogin`：`isProxy`、host `127.0.0.1`、port 對得到某台代理、`wc` 存在且 `wc.session` 就是那台的 session，全部成立才 `preventDefault` 並給帳密。每一次詢問都回答，不去重：同一頁並行的要求可能各問一次；不會無限重試是靠代理對錯的帳密回 403。
 
 **`electron/main.ts`**：建立 `BrowserHostSessions`（`access` 延遲讀 `presence`）、掛 `login`、`before-quit` 時 `closeAll`。這張 PR 還沒有人呼叫 `prepare`。
 
 **測試**：兩個 partition 各裝一次規則、重複呼叫不重裝；只差大小寫的 hostId 得到不同 partition；`setProxy` 只在主機 partition 被呼叫，`defaultSession` 與 `persist:browser` 都沒有；原始碼守門：electron 非測試檔裡 `setProxy(` 只在這一個檔；順序；同時兩次只起一個代理；`onLogin` 每個條件各差一項時都沒有呼叫 `preventDefault` 與 callback；等待名單的三種結果。
 
-**真 Electron**（隱藏視窗、暫存 userData、假 daemon）：用正式模組重跑 `p5-probe/run-3.sh` 的攻擊與正常情境，沒過的只能是 §6 列的那 4 項。另補：表單 POST 帶 `Origin: null` 加 `same-origin`；https 外部網站的 fetch、圖片、iframe、表單、WebSocket 打 H 的 loopback（自簽憑證只在測試的 session 放行）；一般 pane 的 localhost 仍直連、沒有經過代理。
+**真 Electron**（隱藏視窗、暫存 userData、假 daemon）：用正式模組重跑 `p5-probe/run-3.sh` 的攻擊與正常情境，沒過的只能是 §6 列的那 4 項；外部網站的主框架 GET 導向仍會送到 H，這是 §6 接受的，不算擋住。Next 與 webpack-dev-server 不加相依套件，用假站仿它們的 HMR 握手路徑與 `Origin` 檢查，真的在人工驗收看。另補：清掉認證快取後同一頁並行 20 個要求全部成功；帳密錯只問一次；`https-loopback` 以外的五種原因從狀態文字取得，含 redirect 之後失敗、兩個視窗同一網址各得各的；`https` loopback 從頁面內連結、redirect、彈出視窗、上一頁進入，`dial` 都沒有被呼叫；用 repo 內的 vite 起真的開發站，改檔後 HMR 真的套用，含自訂 `hmr.port`、關掉再開後重連，並核對開發站收到的 `Host` 與 `Origin`；表單 POST 帶 `Origin: null` 加 `same-origin`；https 外部網站的 fetch、圖片、iframe、表單、WebSocket 打 H 的 loopback（自簽憑證只在測試的 session 放行）；一般 pane 的 localhost 仍直連、沒有經過代理。
 
 ---
 
@@ -199,29 +203,33 @@ class BrowserHostSessions {
 
   Go 測試補一條：存著的分頁帶 `hostId`、序號 6 時，手機照規矩加一個分頁會通過，拿掉那個 `hostId` 會被拒。
 - **CHANGELOG（3b 那一版的 bump PR 要寫，3b 的 PR 內文先附好這段）**：「⚠️ 資料形狀升級：tabs 序號 5 → 6。舊版 App 更新前會停止同步分頁，而且整份 profile（含設定與工作區）都會停，資料不會遺失，更新後恢復。」
-- 測試：本機 id 與 wire id 來回；移除主機時改寫；沒有 `hostId` 的 pane 內容與指紋計算不變；序號與標記的既有守門測試更新。
+- 測試：本機 id 與 wire id 來回；移除主機時改寫；沒有 `hostId` 的 pane 內容雜湊不變（section 的指紋仍會因標記改變）；序號與標記的既有守門測試更新。
 
 ### Task 8：main 端
 
 - `ViewEntry`、`Snapshot`、`MiniWindowEntry` 加 `hostId?`。`manager.open(win, url, paneId, tabWindow, from, hostId)`；`miniWindows.open(parent, url, hostId)`。
 - partition：有 `hostId` 用 `hostPartition`，沒有用 `BROWSER_PARTITION`。`attachPageWindows(wc, openTab, partition)`，沒有 guest 的彈出視窗用它。
 - **同一個 paneId 換了主機**（回到新分頁後再選）：`open` 發現既有 view 或 snapshot 的 `hostId` 不同，就銷毀重建，不能沿用另一個 partition 的 view。
-- 載入統一走一個方法。沒有 `hostId`：與現在完全相同。有 `hostId`：記下最新要載入的網址，等 `prepare`，完成後 entry 還在才載入最新的那個；等待中 `isLoading` 是 true，按停止就取消這次載入。目標是 https loopback 時不載入，直接設 `https-loopback`。
-- 三個呼叫點都要改到：開啟、`navigate`、`reload`（還沒有頁面時）。`reload` 在 `prepare` 失敗過的 view 上要重新 `prepare`，否則「重試」沒有作用。
+- 載入統一走一個方法。沒有 `hostId`：與現在完全相同。有 `hostId`：entry 記一個 `pending: { url } | null`，等 `prepare`，完成時 `entry.pending` 還是**同一個物件**才載入或設錯誤。等待中 `isLoading` 是 true。
+  - 換成新的 `pending`：開啟、`navigate`、`reload`。
+  - 清成 null：`stop`；真的能走的 `goBack`、`goForward`；銷毀；丟棄（快照存的是 pending 的網址）。目標是 https loopback 時不載入，直接設 `https-loopback`。
+- 三個呼叫點都要改到：開啟、`navigate`、`reload`（還沒有頁面時）。主機 pane 的 `reload`：有 `pending` 就重新等同一個網址；`entry.error` 有 `reason` 就對 `error.url` 重新走一次 `prepare` 加載入，不呼叫 Chromium 的 `reload()`，因為那時 view 裡可能還是前一頁；其他照舊。
+- 「這個 pane 現在要的網址」放在一個函式：`pending.url`，再來是帶 `reason` 的 `error.url`，最後才是現在的 `getURL() || entry.url`。丟棄的快照、選單、移到迷你視窗、移回分頁都用它，等待中的新目標才不會被換回舊網址。一般 pane 的結果與現在相同。
 - `entry.error` 加選填 `reason`。`code` 給舊畫面與迷你視窗用：`port-closed` 是 -102，其餘 -2。這樣 `mini-browser.html` 不必改，只是文字較籠統。
-- `did-navigate`：主機 pane、狀態碼 502、`failureOf` 查得到時，設 `error`、藏起 view，不記 `loaded`。`did-fail-load` 的網址是 https loopback 時改成 `https-loopback`。
+- `did-navigate`：主機 pane、`reasonOf(httpStatusText)` 有值時，設 `error`、藏起 view，不記 `loaded`。主機 pane 的 `did-fail-load` 網址是 https loopback 時改成 `https-loopback`；頁面內連結、redirect、上一頁進到 https loopback 都走這條，代理在開通道之前就拒絕了。彈出視窗沒有錯誤畫面，只會是空白。
 - IPC：`browser-view:open` 多收第四個參數 `hostId`，不合格就整個拒絕，不能當成沒帶。preload 新增 `openHostBrowserView(url, paneId, from, hostId)`，`openBrowserView` 不變。
 - `browser-view:open-in-tab` 送 `(url, hostId?)`。點連結與 `window.open`：`hostFor(url, entry.hostId)`；從迷你視窗移回：原本的 `hostId`，不重新判斷。`popOut` 傳原 pane 的 `hostId`。
 - 選單的「在系統瀏覽器開啟」：主機 pane 而且目前頁面是 loopback 時 `enabled: false`；click 時再檢查一次。
 - `cleanupForWindow` 不關代理，別的視窗可能在用。
 
-**測試**：以上每一點；另外：等待期間 pane 關閉不載入、連改兩次網址只載入最後一個、換主機後舊 view 已關閉、一般 pane 從頭到尾沒有呼叫 `prepare`、不合格的 `hostId` 不會開出連 Mac 的 view、丟棄再還原仍是同一台、下載在主機 pane 照樣運作。
+**測試**：以上每一點；另外：等待中「停止再導覽」「停止再重新整理」「有舊頁面時按上一頁」「丟棄後同一個 paneId 還原」，都只有最後的意圖能載入或設錯誤；`prepare` 失敗而 view 裡還有前一頁時，「重試」載入的是失敗的那個網址；移到迷你視窗與移回時帶的是等待中的網址；等待期間 pane 關閉不載入、連改兩次網址只載入最後一個、換主機後舊 view 已關閉、一般 pane 從頭到尾沒有呼叫 `prepare`、不合格的 `hostId` 不會開出連 Mac 的 view、丟棄再還原仍是同一台、下載在主機 pane 照樣運作。
 
 ### Task 9：SPA 的 pane
 
 - `BrowserPane` 收 `hostId`，有值時呼叫 `openHostBrowserView`；preload 沒有這個方法就顯示既有的「不支援」，**不能退回 `openBrowserView`**。`register-modules/index.tsx` 傳入，並以 `hostId` 當 React key 的一部分。
 - `useElectronIpc.ts`：`open-in-tab` 的 `hostId` 照收到的用。`openBrowserTab(url, hostId?)` 不自己判斷。
-- `BrowserLoadError` 有 `reason` 時顯示 §3.7 的文字，帶主機名稱與 port；主機已不在清單時不顯示名稱。中英文各六條。
+- `BrowserLoadError` 有 `reason` 時顯示 §3.7 的文字，帶主機名稱與 port；主機已不在清單時不顯示名稱。`host-missing` 但主機還在 SPA 的清單裡（剛新增、名單還沒送到，或被略過），顯示「連不到 {主機}」。中英文各六條。
+- `useBrowserLastUrlStore`：記錄多一個選填的 `hostId`，`lastUrlFor(paneId, from, hostId)` 要兩者都相同才採用。同一個 pane、同一個起始網址換了主機時（例如從別台裝置同步過來），不能在新主機打開舊主機的最後路徑。舊紀錄沒有 `hostId`，一般 pane 照用。
 - 測試：六種文字、不支援、一般 pane 呼叫的參數與現在相同。
 
 **真 Electron**：假 daemon 加兩台假主機、同一個 port：內容與 cookie 各自分開；HMR 的 WebSocket；重開還原；五種錯誤與「重試」成功；迷你視窗來回；彈出視窗。
@@ -251,7 +259,7 @@ class BrowserHostSessions {
 - `BrowserToolbar` 網址列左側，主機 pane 顯示既有的 `HostBadge`（`useHostLook`＋`resolveHostBadge`），主機名稱給報讀工具與 tooltip。一般 pane 不多任何元素。主機已移除時不顯示徽章，錯誤畫面會說明。
 - 切走分頁再切回：網址列、徽章、頁面都在（`TabContent` 的切換測試）。
 
-**人工驗收**（使用者或 lead 看）：在 mlab 起一個只綁 loopback 的 vite，從 Mac 的 App 點終端機裡的連結；改檔後 HMR 生效；關掉 vite 看到「沒有服務」，重開後「重試」成功。
+**人工驗收**（使用者或 lead 看）：在 mlab 起一個只綁 loopback 的 vite，從 Mac 的 App 點終端機裡的連結；改檔後 HMR 生效；關掉 vite 看到「沒有服務」，重開後「重試」成功。主機上有 Next 或 webpack 的專案時，各看一次 HMR。
 
 ---
 
@@ -269,3 +277,11 @@ class BrowserHostSessions {
 2. 新分頁的下拉現在是關著的，改做一份獨立的清單。
 3. `tabs` 同步序號加一，舊版 App 會先停止同步整份 profile（不只分頁），直到更新。
 4. 移除主機後，既有連線最慢 5 秒內切斷。
+
+## codex 審查（`task-mya6wbmm-i1age2`，審 `58562b3a5`，15 條）
+
+採用並已改進上面各節：1、2、3、4、5、7、8、9、10、13、14、15。
+部分採用：
+- 6（移到迷你視窗會重開頁面、丟掉歷史）：現況就是如此，第一期也是，不在這一期改；規格 §3.2 的措辭改掉。採用的是「等待中的新目標不能換回舊網址」。
+- 11：採用重複標頭、`Host` 一致、分段到達。不採用「上游回 101 才切換成雙向」：CONNECT 之後寫入的是 Chromium，不是頁面；上游沒回 101，Chromium 自己就會關掉，頁面沒有機會送任意位元組。
+- 12：採用真的 vite。Next、webpack 不為了測試加相依套件，用仿的握手加人工驗收。
