@@ -54,6 +54,7 @@ type fakeConn struct {
 	resultTries int
 	claims      []string
 	starts      int
+	heartbeats  int
 	results     []wire.ResultRequest
 	releases    []wire.ReleaseRequest
 	// onQueued is called, without the lock, each time the queue is read (a test changes the world while a round collects)
@@ -106,6 +107,9 @@ func (c *fakeConn) Start(context.Context, string, string) (wire.Lease, error) {
 }
 
 func (c *fakeConn) Heartbeat(context.Context, string, string) (wire.HeartbeatResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.heartbeats++
 	return wire.HeartbeatResponse{LeaseS: 30, RenewS: 1}, nil
 }
 
