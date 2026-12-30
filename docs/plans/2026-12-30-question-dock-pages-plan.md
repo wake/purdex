@@ -28,8 +28,8 @@
 
 ## Task 3：高度上限與捲動
 
-- 規格 §2.7。`SessionPaneContent.tsx` 的 `session-footer`：縱向 flex，只在裡面有提問卡時 `max-height: 60%`
-  （`has-[[data-question-dock]]:max-h-[60%]`；它是 `DeckView.tsx:183` 與 `ChatView.tsx:175` 那個縱向 flex 的直接子元素，百分比拿得到欄高）；
+- 規格 §2.7。`SessionPaneContent.tsx` 的 `session-footer`：縱向 flex，只在裡面有提問卡時套用規格 §2.7 的上限
+  （`has-[[data-question-dock]]:max-h-[min(calc(100%_-_3rem),max(60%,21.5rem))]`；它是 `DeckView.tsx:183` 與 `ChatView.tsx:175` 那個縱向 flex 的直接子元素，百分比拿得到欄高）；
   快速回覆、輸入框、狀態列包在一個 `shrink-0` 的 div 裡。`QuestionDock` 的外層（加 `data-question-dock`）與 `Shell` 都是 `flex min-h-0 flex-col`，
   內容區 `min-h-0 overflow-y-auto`，標題列、訊息、按鈕列、`dock-more` 都 `shrink-0`。拒絕訊息 `line-clamp-3`＋`title`。
 - 不加 `container-type`、不多包外框（原因見規格 §2.7）；不用 JS 量高度。
