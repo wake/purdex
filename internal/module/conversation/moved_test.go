@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -81,6 +82,22 @@ func (e *env) followerOnOldFile(srv *httptest.Server, p string) *wsClient {
 	return c
 }
 
+// moveSession sets the old file aside and lets the session go on elsewhere; it returns the new file.
+func (e *env) moveSession(p string) string {
+	e.t.Helper()
+	if err := os.Rename(p, p+".superseded-1"); err != nil {
+		e.t.Fatal(err)
+	}
+	next := filepath.Join(e.home, ".claude", "projects", "-work-y", sid+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(next), 0o755); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := os.WriteFile(next, []byte(userRow("u9", 10, "after the move")+"\n"), 0o644); err != nil {
+		e.t.Fatal(err)
+	}
+	return next
+}
+
 func (e *env) lookups() int {
 	e.owners.mu.Lock()
 	defer e.owners.mu.Unlock()
@@ -114,17 +131,7 @@ func TestMoved_AFollowerDoesNotStartTheEntryOverWithTheOldFile(t *testing.T) {
 				c.expect("conversation.changes")
 				cs = append(cs, c)
 			}
-			// the session moves: the old file is set aside, the rest goes on elsewhere
-			if err := os.Rename(p, p+".superseded-1"); err != nil {
-				t.Fatal(err)
-			}
-			next := filepath.Join(e.home, ".claude", "projects", "-work-y", sid+".jsonl")
-			if err := os.MkdirAll(filepath.Dir(next), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(next, []byte(userRow("u9", 10, "after the move")+"\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			next := e.moveSession(p)
 
 			read := func() snapshot { return decode(t, e.get("/api/conversations/claude/"+sid)) }
 			moved := read()
@@ -149,6 +156,82 @@ func TestMoved_AFollowerDoesNotStartTheEntryOverWithTheOldFile(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The same with the readers running beside the follower's polls, not taking turns with them (#4420).
+func TestMoved_AFollowerAndParallelReadsShareOneEpoch(t *testing.T) {
+	e, _ := wsEnv(t)
+	e.mod.tweak.reresolve = time.Hour
+	p := e.transcript(idleTurns(4))
+	c := e.followerOnOldFile(e.server(), p)
+	next := e.moveSession(p)
+
+	const readers = 2
+	var (
+		wg, first sync.WaitGroup
+		epochs    [readers]map[string]int // reads per epoch, a failed read under its error
+	)
+	start, stop := make(chan struct{}), make(chan struct{})
+	read := func() string { // no t.Fatal: it runs off the test goroutine
+		w := e.get("/api/conversations/claude/" + sid)
+		var s snapshot
+		if err := json.Unmarshal(w.Body.Bytes(), &s); w.Code != 200 || err != nil {
+			return fmt.Sprintf("status %d, %v: %s", w.Code, err, w.Body.String())
+		}
+		epoch, _, err := convfeed.ParseCursor(s.Cursor)
+		if err != nil {
+			return err.Error()
+		}
+		return epoch
+	}
+	first.Add(readers)
+	for i := range readers {
+		epochs[i] = map[string]int{}
+		wg.Go(func() {
+			<-start
+			epochs[i][read()]++
+			first.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					epochs[i][read()]++
+				}
+			}
+		})
+	}
+	finish := sync.OnceFunc(func() { close(stop); wg.Wait() })
+	defer finish() // a failure below must not leave the readers running
+	close(start)
+	first.Wait()
+
+	c.expect("conversation.reset")
+	var snap snapshot
+	if err := json.Unmarshal(c.expect("conversation.snapshot").Value, &snap); err != nil {
+		t.Fatal(err)
+	}
+	epoch := epochOf(t, snap.Cursor)
+	// A frame with the new row follows a full read by the follower (a skipped poll pushes nothing), made while the readers run.
+	for i := range 20 {
+		text := fmt.Sprintf("parallel %d.", i)
+		appendRows(t, next, userRow(fmt.Sprintf("n%d", i), float64(11+i), text))
+		for {
+			f := c.read()
+			if f.Type == "conversation.reset" {
+				t.Fatalf("round %d: the follower was reset again", i)
+			}
+			if f.Type == "conversation.changes" && strings.Contains(string(f.Value), text) {
+				break
+			}
+		}
+	}
+	finish()
+	for i, got := range epochs {
+		if len(got) != 1 || got[epoch] == 0 {
+			t.Errorf("reader %d: reads per epoch %v, want all in %s", i, got, epoch)
+		}
 	}
 }
 
