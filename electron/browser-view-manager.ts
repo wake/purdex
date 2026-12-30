@@ -91,7 +91,7 @@ export class BrowserViewManager {
     // Check for snapshot (discarded view) — use saved URL instead of prop
     const saved = this.snapshots.get(paneId)
     const snapshot = from === undefined || saved?.from === from ? saved : undefined
-    const loadUrl = snapshot ? snapshot.url : url
+    const loadUrl = hostUrl(snapshot ? snapshot.url : url, hostId)
     this.snapshots.delete(paneId)
 
     if (!isAllowedUrl(loadUrl)) return
@@ -137,6 +137,8 @@ export class BrowserViewManager {
     // Push state updates to the SPA in the owning window
     const wc = view.webContents
     const pushState = () => this.pushStateNow(paneId)
+    // The committed document is the proxy's refusal, not a page: moving within it changes nothing.
+    let refused = false
     // -3 (ERR_ABORTED): the user stopped the load or a newer navigation replaced it.
     const onFailLoad = (_e: unknown, code: number, _desc: string, failedUrl: string, isMainFrame: boolean) => {
       if (!isMainFrame || code === -3) return
@@ -149,6 +151,7 @@ export class BrowserViewManager {
     const onNavigate = (_e?: unknown, _url?: string, _status?: number, statusText = '') => {
       // The proxy's 502 arrives as a page; a dev server's own 502 has no reason in it and is shown.
       const reason = hostId ? this.hosts.reasonOf(hostId, statusText) : undefined
+      refused = !!reason
       if (reason) {
         entry.error = hostError(wc.getURL(), reason)
         view.setVisible(false)
@@ -162,9 +165,17 @@ export class BrowserViewManager {
       pushState()
     }
     const onNavigateInPage = (_e: unknown, pageUrl: string, isMainFrame: boolean) => {
+      if (refused) return pushState()
+      // An earlier failure never left this document, and the url asked for since turned out to be a place in it.
+      const next = entry.error?.next
+      const arrived = isMainFrame && !entry.pending && !!next && new URL(next).href === pageUrl
+      if (arrived) {
+        entry.error = null
+        view.setVisible(true)
+      }
       // Still the same document, so still the same content's, whatever url it takes: a swap that answers 204 leaves it
-      // in place.
-      const from = entry.loaded?.from ?? (entry.pending ? undefined : entry.from)
+      // in place. Arriving where asked is the current content's, as a commit would be.
+      const from = arrived ? entry.from : entry.loaded?.from ?? (entry.pending ? undefined : entry.from)
       if (isMainFrame && from !== undefined) entry.loaded = { url: pageUrl, from }
       pushState()
     }

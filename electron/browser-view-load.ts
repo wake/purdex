@@ -12,6 +12,8 @@ export interface LoadError {
   url: string
   /** Set for what a host pane's own connection ran into; a retry then has to prepare again. */
   reason?: HostErrorReason | 'other'
+  /** Asked for since, with this failure still on show; a retry goes here. */
+  next?: string
 }
 
 export const isHttpsLoopback = (url: string): boolean => isLoopbackUrl(url) && new URL(url).protocol === 'https:'
@@ -23,7 +25,7 @@ export function hostError(url: string, reason: HostErrorReason | 'other'): LoadE
 
 /** The url this pane is asking for, which the view may not be on; `shown` when the two cannot differ. */
 export function wantedUrl(entry: Pick<ViewEntry, 'pending' | 'error'>, shown: string): string {
-  return entry.pending?.url ?? (entry.error?.reason ? entry.error.url : shown)
+  return entry.pending?.url ?? (entry.error?.reason ? entry.error.next ?? entry.error.url : shown)
 }
 
 /** `starting` runs right before the page is asked for. A pane without a host loads at once. */
@@ -57,8 +59,8 @@ export function loadPage(entry: ViewEntry, url: string, hosts: HostSessions, cha
       // Anything but ok never loads: there is no falling back to a direct connection.
       if (!result.ok) fail(result.reason)
       else {
-        // Until this page commits, an earlier failure must not go on naming the url the pane is after.
-        if (entry.error?.reason) entry.error = { ...entry.error, url }
+        // Until this page commits, an earlier failure stays on show under its own url.
+        if (entry.error?.reason) entry.error = { ...entry.error, next: url }
         start()
       }
       changed()

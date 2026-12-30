@@ -833,6 +833,69 @@ describe('BrowserViewManager', () => {
       expect(loads()).toEqual([url])
     })
 
+    it('reads 0.0.0.0 as the host\'s localhost when a view opens, from a snapshot too, but not without a host', async () => {
+      const ANY = 'http://0.0.0.0:3000/'
+      const { wc, emit, open, discard } = await opened(ANY)
+      await flush()
+      expect(loads()).toEqual([DEV])
+      wc.getURL.mockReturnValue(ANY) // the page sent itself there
+      emit('did-navigate')
+      discard()
+      open()
+      await flush()
+      expect(loads(1)).toEqual([DEV])
+      h.views.length = 0
+      await opened(ANY, '')
+      expect(loads()).toEqual([ANY])
+    })
+
+    it('a later url that never commits does not take over the failure shown, and is what retry asks for', async () => {
+      h.hosts.prepare.mockResolvedValueOnce({ ok: false, reason: 'port-closed' })
+      const { m, open, state, discard } = await opened()
+      await flush()
+      m.navigate('p1', DEV2) // answers 204: no commit, no failure
+      await flush()
+      expect(state().error).toMatchObject({ url: DEV, code: -102, reason: 'port-closed' })
+      m.reload('p1')
+      await flush()
+      discard()
+      open()
+      await flush()
+      expect([loads(0), loads(1)]).toEqual([[DEV2, DEV2], [DEV2]])
+    })
+
+    it('an earlier failure clears when the fragment asked for moves the page still in the view, and only then', async () => {
+      const { m, view, state, emit } = await opened()
+      await flush()
+      emit('did-navigate')
+      h.hosts.prepare.mockResolvedValueOnce({ ok: false, reason: 'port-closed' })
+      m.navigate('p1', DEV2, DEV2)
+      await flush()
+      emit('did-navigate-in-page', {}, `${DEV}#own`, true)
+      m.navigate('p1', `${DEV}#section`, `${DEV}#section`)
+      await flush()
+      emit('did-navigate-in-page', {}, `${DEV}#other`, true)
+      expect(state().error).toMatchObject({ url: DEV2 })
+      expect(view.setVisible).toHaveBeenLastCalledWith(false)
+      emit('did-navigate-in-page', {}, `${DEV}#section`, true)
+      expect(state()).toMatchObject({ error: null, loaded: { url: `${DEV}#section`, from: `${DEV}#section` } })
+      expect(view.setVisible).toHaveBeenLastCalledWith(true)
+    })
+
+    it('a fragment moving the proxy\'s refusal page changes nothing', async () => {
+      const { m, view, state, emit } = await opened()
+      await flush()
+      emit('did-navigate')
+      const { loaded } = state()
+      h.hosts.reasonOf.mockReturnValueOnce('port-closed')
+      emit('did-navigate')
+      m.navigate('p1', `${DEV}#a`)
+      await flush()
+      emit('did-navigate-in-page', {}, `${DEV}#a`, true)
+      expect(state()).toMatchObject({ error: { reason: 'port-closed' }, loaded })
+      expect(view.setVisible).toHaveBeenLastCalledWith(false)
+    })
+
     it('discarding while waiting keeps the new target and the host', async () => {
       const answer = held()
       const { m, open, discard } = await opened()
