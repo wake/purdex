@@ -44,9 +44,13 @@ func TestProjector_ReconcileRunsOnlyWhileSomeoneOptedIn(t *testing.T) {
 	tm.reconcile = 20 * time.Millisecond
 	e := startProjEnv(t, tm, rowsWith("exc_a"))
 	e.events.RemoveTestSubscriber(e.sub)
+	// Takes walkMu: a tick still running has finished and logged; later ones see nobody opted in.
+	e.p.reconcile()
+	seeded := e.rows.listReadCount()
+	line := "nex-delta: reconcile: nex_delta_mismatch_total=0 nex_delta_reconcile_unseen_total=0 nex_delta_slot_max_hold_ms="
+	logged := len(linesWith(e.logs, line))
 	plain := e.events.AddTestSubscriber()
 	t.Cleanup(func() { e.events.RemoveTestSubscriber(plain) })
-	seeded := e.rows.listReadCount()
 
 	e.p.reconcile()
 	time.Sleep(150 * time.Millisecond) // several ticks
@@ -55,7 +59,7 @@ func TestProjector_ReconcileRunsOnlyWhileSomeoneOptedIn(t *testing.T) {
 	opted := e.events.AddTestSubscriberWith(core.FeatureNexV1)
 	t.Cleanup(func() { e.events.RemoveTestSubscriber(opted) })
 	require.Eventually(t, func() bool {
-		return len(linesWith(e.logs, "nex-delta: reconcile: nex_delta_mismatch_total=0 nex_delta_reconcile_unseen_total=0 nex_delta_slot_max_hold_ms=")) > 0
+		return len(linesWith(e.logs, line)) > logged
 	}, 2*time.Second, 5*time.Millisecond, "no tick ran once a subscriber opted in")
 	assert.Greater(t, e.rows.listReadCount(), seeded)
 }
