@@ -25,8 +25,13 @@ var ErrHookOutOfOrder = errors.New("hook event is older than the one that set th
 // carries the later time. An empty frame.Status is a hook that says nothing
 // about the status: the stored one stays, and nothing is refused or numbered.
 //
+// On an equal number a waiting is refused unless the row is still waiting.
+// Answering an ask writes under that ask's own number, so a row that left
+// waiting at this number was answered; one still waiting is the same hook
+// writing twice.
+//
 // Returns sql.ErrNoRows if the frame does not exist and ErrHookOutOfOrder if a
-// later hook already set the status.
+// later hook already set the status or this waiting was answered.
 func (s *FramesStore) UpdateHookPath(frame Frame) error {
 	defer s.touch() // the cached roots read (ListRootsBySessionIDCached) must not outlive this write
 	status, seq := string(frame.Status), frame.StatusSeq
@@ -43,9 +48,10 @@ func (s *FramesStore) UpdateHookPath(frame Frame) error {
 			status_seq = MAX(status_seq, ?),
 			last_seen_at = ?,
 			verified = ?
-		WHERE frame_id = ? AND (? = '' OR status_seq <= ?)
+		WHERE frame_id = ? AND (? = '' OR status_seq < ?
+			OR (status_seq = ? AND (? <> 'waiting' OR status = 'waiting' OR ? = 0)))
 	`, frame.AgentType, frame.PPID, nullString(frame.ParentFrameID), frame.ParentFrameID,
-		status, seq, frame.LastSeenAt, boolToInt(frame.Verified), frame.FrameID, status, seq)
+		status, seq, frame.LastSeenAt, boolToInt(frame.Verified), frame.FrameID, status, seq, seq, status, seq)
 	if err != nil {
 		return err
 	}

@@ -11,6 +11,7 @@ import (
 
 	agentpkg "github.com/wake/purdex/internal/agent"
 	"github.com/wake/purdex/internal/core"
+	"github.com/wake/purdex/internal/store"
 )
 
 func markedPermission(mark string) string {
@@ -201,8 +202,20 @@ func TestHookOrder_AnsweredAskDoesNotReturnToWaiting(t *testing.T) {
 		ask := func() { postOK(t, m, permissionBy("agent-X")) }
 		tool := func() { postOK(t, m, subagentTool("agent-X")) }
 		if overtaken {
+			drainBroadcasts(sub, 100*time.Millisecond) // the first ask's waiting
 			read, _ := gateProcessRead(t)
 			heldPast(t, read, ask, tool)
+			sent := drainBroadcasts(sub, 100*time.Millisecond)
+			for _, n := range sent {
+				if n.Status == string(agentpkg.StatusWaiting) {
+					t.Fatalf("broadcasts = %+v, want no waiting", sent)
+				}
+			}
+			if len(sent) == 0 || sent[len(sent)-1].Status != string(agentpkg.StatusIdle) {
+				t.Fatalf("broadcasts = %+v, want the last one idle", sent)
+			}
+			wantStatus(t, m, agentpkg.StatusIdle, "the ask was answered")
+			return
 		} else {
 			ask()
 			tool()
@@ -225,4 +238,42 @@ func TestHookOrder_ToolAfterSecondAskWriteClearsWaiting(t *testing.T) {
 		func() { postOK(t, m, permissionBy("agent-X")) },
 		func() { postOK(t, m, subagentTool("agent-X")) })
 	wantAnswered(t, m, sub)
+}
+
+// writeAskTwice stores an ask's waiting with insertFrame, lets between run, and
+// writes the same ask again with writeHookPath.
+func writeAskTwice(t *testing.T, between func(*Module, EventRequest, store.Frame)) (bool, agentpkg.Status) {
+	t.Helper()
+	m := newTurnEndModule(t)
+	req := EventRequest{TmuxPaneID: "%5", AgentType: "cc", SenderPID: 100, SenderStartTime: "t", identitySeq: m.frames.NextIdentitySeq()}
+	frame, stale, err := m.insertFrame(req, agentpkg.LifecycleNone, 1, "", agentpkg.StatusWaiting, 1, 1)
+	if err != nil || stale {
+		t.Fatalf("insertFrame: stale = %v, err = %v", stale, err)
+	}
+	between(m, req, frame)
+	row, stale, err := m.writeHookPath(req, frame, 1, "", agentpkg.StatusWaiting, 2)
+	if err != nil || row == nil {
+		t.Fatalf("writeHookPath: row = %v, err = %v", row, err)
+	}
+	return stale, row.Status
+}
+
+func TestHookOrder_SameAskWrittenTwiceIsNotStale(t *testing.T) {
+	stale, got := writeAskTwice(t, func(*Module, EventRequest, store.Frame) {})
+	if stale || got != agentpkg.StatusWaiting {
+		t.Fatalf("stale = %v, status = %q, want false, waiting", stale, got)
+	}
+}
+
+func TestHookOrder_ReleasedAskCannotWriteWaitingAgain(t *testing.T) {
+	stale, got := writeAskTwice(t, func(m *Module, ask EventRequest, frame store.Frame) {
+		release := ask
+		release.identitySeq, release.statusSeq = m.frames.NextIdentitySeq(), ask.identitySeq
+		if _, stale, err := m.writeHookPath(release, frame, 1, "", agentpkg.StatusIdle, 2); err != nil || stale {
+			t.Fatalf("release: stale = %v, err = %v", stale, err)
+		}
+	})
+	if !stale || got != agentpkg.StatusIdle {
+		t.Fatalf("stale = %v, status = %q, want true, idle", stale, got)
+	}
 }

@@ -25,7 +25,7 @@ func (r EventRequest) writeSeq() int64 {
 // writeHookPath writes a general hook onto the sender's existing frame and
 // returns the row as it is afterwards (nil when it is gone). An empty status
 // keeps the stored one. stale reports that a hook which arrived later had
-// already set the status (#4359) or answered this ask: its status goes nowhere.
+// already set the status (#4359) or answered this ask: the row is left as is.
 func (m *Module) writeHookPath(req EventRequest, frame store.Frame, ppid int, parentFrameID string, status agentpkg.Status, ts int64) (row *store.Frame, stale bool, err error) {
 	frame.AgentType = req.AgentType
 	frame.PPID = ppid
@@ -40,13 +40,6 @@ func (m *Module) writeHookPath(req EventRequest, frame store.Frame, ppid int, pa
 		return nil, false, err
 	}
 	afterHookPathFn(m, frame.FrameID)
-	// A tool call may have answered this ask before the write above: take the waiting back, and send nothing of it.
-	if prior, ok := m.answeredWait(req); ok && err == nil && status == agentpkg.StatusWaiting {
-		frame.Status, stale = prior, true
-		if err = m.frames.UpdateHookPath(frame); err != nil && !errors.Is(err, store.ErrHookOutOfOrder) {
-			return nil, false, err
-		}
-	}
 	row, err = m.frames.GetByIdentity(req.TmuxPaneID, req.SenderPID, req.SenderStartTime)
 	return row, stale, err
 }

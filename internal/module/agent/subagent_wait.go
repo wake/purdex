@@ -15,7 +15,6 @@ type subagentWait struct {
 	agentID string
 	prior   agentpkg.Status
 	seq     int64 // identitySeq of the waiting event: older hooks may neither replace nor answer it
-	taken   bool  // a tool call has answered it, maybe before its own write landed
 }
 
 type subagentWaits struct {
@@ -96,20 +95,8 @@ func (m *Module) takeSubagentWait(req EventRequest, consume bool) (prior agentpk
 	}
 	if consume {
 		delete(m.subWaits.by, key)
-	} else {
-		w.taken = true // here, not after the write: the ask's write may land between the two
-		m.subWaits.by[key] = w
 	}
 	return w.prior, w.seq, true
-}
-
-// answeredWait reports the light to restore when the ask this hook recorded was
-// already answered.
-func (m *Module) answeredWait(req EventRequest) (agentpkg.Status, bool) {
-	m.subWaits.mu.Lock()
-	defer m.subWaits.mu.Unlock()
-	w := m.subWaits.by[waitKey(req)]
-	return w.prior, w.taken && w.seq == req.identitySeq
 }
 
 // releaseSubagentWait answers the pane's current waiting when req is a tool call
