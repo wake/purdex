@@ -1,0 +1,10 @@
+{
+  "live": false,
+  "turns": 1,
+  "per_turn": [
+    {"id": "turn-1", "outcome": "done", "user_source": "user"}
+  ],
+  "steps": [],
+  "outputs": [],
+  "shapes": []
+}

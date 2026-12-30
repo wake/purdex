@@ -214,6 +214,7 @@
   - 印出讀到幾個檔；讀到 0 個就失敗（wwd 可能把它排到沒有這些檔的主機）。
   - 每個檔各自 recover，panic 時只印序號與 panic 的型別，不印訊息與堆疊。
   - 不寫任何暫存檔。跑一次，PR 說明只貼筆數。
+- `turn_context` 只有 `permission_profile` 時（D1 審查第 1 條，layla 裁定）：一個單元測試，其他設定照常、沒有 `sandbox`、不計為壞列；README 已知限制寫一行。
 - 黃金檔不得含真的對話文字、路徑、帳號、email、session id、專案或客戶名稱。
 
 ## 驗證

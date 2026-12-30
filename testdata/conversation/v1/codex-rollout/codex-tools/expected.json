@@ -1,0 +1,218 @@
+{
+  "live": false,
+  "conversation": {
+    "key": {
+      "host_id": "",
+      "provider": "codex",
+      "session_id": "00000000-0000-4000-8000-000000000001"
+    },
+    "provider": "codex",
+    "title": "",
+    "usage": {
+      "model": "model-a",
+      "effort": "low"
+    },
+    "settings": {
+      "mode": "default",
+      "approval": "on-request",
+      "sandbox": "workspace-write"
+    },
+    "turns": [
+      {
+        "id": "turn-1",
+        "index": 0,
+        "started_at": 1767225600100,
+        "ended_at": 1767225606400,
+        "outcome": "done",
+        "duration_ms": 6300,
+        "items": [
+          {
+            "type": "user",
+            "id": "item-user-1",
+            "at": 1767225600300,
+            "text": "Look up the format, check the picture and file a ticket.",
+            "source": "user"
+          },
+          {
+            "type": "step",
+            "id": "item-mcp",
+            "at": 1767225600900,
+            "kind": "other",
+            "tool": "mcp__server__tickets",
+            "status": "done",
+            "summary": "server · tickets",
+            "started_at": 1767225600400,
+            "duration_ms": 500,
+            "input": {
+              "labels": [
+                "bug"
+              ],
+              "title": "Empty line"
+            },
+            "output": {
+              "text": "Ticket 7 created.\n[image]",
+              "total_lines": 2,
+              "total_bytes": 25,
+              "truncated": false,
+              "images": [
+                {
+                  "media_type": "image/png",
+                  "bytes": 8
+                }
+              ]
+            }
+          },
+          {
+            "type": "step",
+            "id": "item-mcp-failed",
+            "at": 1767225601500,
+            "kind": "other",
+            "tool": "mcp__server__tickets",
+            "status": "failed",
+            "summary": "server · tickets",
+            "started_at": 1767225601000,
+            "duration_ms": 500,
+            "input": {
+              "title": ""
+            },
+            "output": {
+              "text": "title is empty",
+              "total_lines": 1,
+              "total_bytes": 14,
+              "truncated": false
+            }
+          },
+          {
+            "type": "step",
+            "id": "item-mcp-open",
+            "at": 1767225602100,
+            "kind": "other",
+            "tool": "mcp__server__tickets",
+            "status": "running",
+            "summary": "server · tickets",
+            "started_at": 1767225601600,
+            "duration_ms": 500,
+            "input": {
+              "title": "Second"
+            }
+          },
+          {
+            "type": "step",
+            "id": "item-dynamic",
+            "at": 1767225602700,
+            "kind": "other",
+            "tool": "show_panel",
+            "status": "done",
+            "summary": "show_panel",
+            "started_at": 1767225602200,
+            "duration_ms": 500,
+            "input": {
+              "panel": "tickets"
+            },
+            "output": {
+              "text": "shown\n[image]",
+              "total_lines": 2,
+              "total_bytes": 13,
+              "truncated": false,
+              "images": [
+                {
+                  "media_type": "image/png",
+                  "bytes": 8
+                }
+              ]
+            }
+          },
+          {
+            "type": "step",
+            "id": "item-search",
+            "at": 1767225603300,
+            "kind": "search",
+            "tool": "web_search",
+            "status": "done",
+            "summary": "jsonl empty line",
+            "started_at": 1767225602800,
+            "duration_ms": 500,
+            "input": {
+              "queries": [
+                "jsonl empty line",
+                "jsonl blank row"
+              ],
+              "query": "jsonl empty line"
+            },
+            "search": {
+              "where": "web"
+            }
+          },
+          {
+            "type": "step",
+            "id": "item-open",
+            "at": 1767225603900,
+            "kind": "search",
+            "tool": "web_search",
+            "status": "done",
+            "summary": "https://example.test/format",
+            "started_at": 1767225603400,
+            "duration_ms": 500,
+            "input": {
+              "url": "https://example.test/format"
+            },
+            "search": {
+              "where": "web"
+            }
+          },
+          {
+            "type": "step",
+            "id": "item-find",
+            "at": 1767225604500,
+            "kind": "search",
+            "tool": "web_search",
+            "status": "done",
+            "summary": "blank row",
+            "started_at": 1767225604000,
+            "duration_ms": 500,
+            "input": {
+              "pattern": "blank row"
+            },
+            "search": {
+              "where": "web"
+            }
+          },
+          {
+            "type": "step",
+            "id": "item-view",
+            "at": 1767225605100,
+            "kind": "read",
+            "tool": "view_image",
+            "status": "done",
+            "summary": "/work/fixture/shot.png",
+            "started_at": 1767225604600,
+            "duration_ms": 500,
+            "input": {
+              "path": "/work/fixture/shot.png"
+            }
+          },
+          {
+            "type": "step",
+            "id": "item-draw",
+            "at": 1767225605700,
+            "kind": "other",
+            "tool": "image_generation",
+            "status": "done",
+            "summary": "A blank row in a table",
+            "started_at": 1767225605200,
+            "duration_ms": 500,
+            "input": {
+              "prompt": "A blank row in a table"
+            }
+          },
+          {
+            "type": "agent_text",
+            "id": "item-answer-1",
+            "at": 1767225606300,
+            "markdown": "Ticket 7 is filed."
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "live": false,
+  "turns": 1,
+  "per_turn": [
+    {"id": "turn-1", "outcome": "done", "user_source": "user"}
+  ],
+  "steps": [
+    {"id": "item-mcp", "kind": "other", "status": "done"},
+    {"id": "item-mcp-failed", "kind": "other", "status": "failed"},
+    {"id": "item-mcp-open", "kind": "other", "status": "running"},
+    {"id": "item-dynamic", "kind": "other", "status": "done"},
+    {"id": "item-search", "kind": "search", "status": "done"},
+    {"id": "item-open", "kind": "search", "status": "done"},
+    {"id": "item-find", "kind": "search", "status": "done"},
+    {"id": "item-view", "kind": "read", "status": "done"},
+    {"id": "item-draw", "kind": "other", "status": "done"}
+  ],
+  "outputs": [
+    {"step": "item-mcp", "total_lines": 2, "total_bytes": 25, "truncated": false},
+    {"step": "item-mcp-failed", "total_lines": 1, "total_bytes": 14, "truncated": false},
+    {"step": "item-dynamic", "total_lines": 2, "total_bytes": 13, "truncated": false}
+  ],
+  "shapes": []
+}

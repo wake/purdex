@@ -1,0 +1,209 @@
+{
+  "live": false,
+  "conversation": {
+    "key": {
+      "host_id": "",
+      "provider": "codex",
+      "session_id": "00000000-0000-4000-8000-000000000001"
+    },
+    "provider": "codex",
+    "title": "",
+    "usage": {
+      "model": "model-a",
+      "effort": "low"
+    },
+    "settings": {
+      "mode": "default",
+      "approval": "on-request",
+      "sandbox": "workspace-write"
+    },
+    "turns": [
+      {
+        "id": "turn-1",
+        "index": 0,
+        "started_at": 1767225601200,
+        "ended_at": 1767225603600,
+        "outcome": "done",
+        "duration_ms": 2400,
+        "items": [
+          {
+            "type": "user",
+            "id": "item-user-1",
+            "at": 1767225601400,
+            "text": "Check the parser and the reader, each with its own agent.",
+            "source": "user"
+          },
+          {
+            "type": "step",
+            "id": "item-parser-start",
+            "at": 1767225601500,
+            "kind": "task",
+            "tool": "sub_agent_activity",
+            "status": "done",
+            "summary": "/root/parser",
+            "started_at": 1767225601500,
+            "duration_ms": 0,
+            "input": {
+              "activity": "started",
+              "agent_path": "/root/parser"
+            },
+            "subagent": {
+              "agent_id": "agent-parser",
+              "state": "done"
+            }
+          },
+          {
+            "type": "step",
+            "id": "item-reader-start",
+            "at": 1767225601600,
+            "kind": "task",
+            "tool": "sub_agent_activity",
+            "status": "done",
+            "summary": "/root/reader",
+            "started_at": 1767225601600,
+            "duration_ms": 0,
+            "input": {
+              "activity": "started",
+              "agent_path": "/root/reader"
+            },
+            "subagent": {
+              "agent_id": "agent-reader",
+              "state": "interrupted"
+            }
+          },
+          {
+            "type": "step",
+            "id": "item-ask",
+            "at": 1767225602200,
+            "kind": "task",
+            "tool": "send_input",
+            "status": "done",
+            "summary": "Look at the empty line first.",
+            "started_at": 1767225601700,
+            "duration_ms": 500,
+            "input": {
+              "prompt": "Look at the empty line first.",
+              "receiver_thread_ids": [
+                "agent-parser"
+              ]
+            },
+            "subagent": {
+              "agent_id": "agent-parser"
+            }
+          },
+          {
+            "type": "step",
+            "id": "item-parser-ask",
+            "at": 1767225602300,
+            "kind": "task",
+            "tool": "sub_agent_activity",
+            "status": "done",
+            "summary": "/root/parser",
+            "started_at": 1767225602300,
+            "duration_ms": 0,
+            "input": {
+              "activity": "interacted",
+              "agent_path": "/root/parser"
+            },
+            "subagent": {
+              "agent_id": "agent-parser",
+              "state": "done"
+            }
+          },
+          {
+            "type": "step",
+            "id": "item-wait",
+            "at": 1767225602900,
+            "kind": "task",
+            "tool": "wait",
+            "status": "done",
+            "summary": "wait",
+            "started_at": 1767225602400,
+            "duration_ms": 500,
+            "input": {}
+          },
+          {
+            "type": "agent_text",
+            "id": "item-answer-1",
+            "at": 1767225603500,
+            "markdown": "Both are at work."
+          }
+        ]
+      },
+      {
+        "id": "turn-2",
+        "index": 1,
+        "started_at": 1767225608600,
+        "ended_at": 1767225610500,
+        "outcome": "done",
+        "duration_ms": 1900,
+        "items": [
+          {
+            "type": "user",
+            "id": "item-user-2",
+            "at": 1767225608800,
+            "text": "Stop the reader and tell me what the parser one found.",
+            "source": "user"
+          },
+          {
+            "type": "step",
+            "id": "item-parser-more",
+            "at": 1767225609100,
+            "kind": "task",
+            "tool": "sub_agent_activity",
+            "status": "done",
+            "summary": "/root/parser",
+            "started_at": 1767225609100,
+            "duration_ms": 0,
+            "input": {
+              "activity": "interacted",
+              "agent_path": "/root/parser"
+            },
+            "subagent": {
+              "agent_id": "agent-parser",
+              "state": "done"
+            }
+          },
+          {
+            "type": "step",
+            "id": "item-late",
+            "at": 1767225609200,
+            "kind": "task",
+            "tool": "sub_agent_activity",
+            "status": "done",
+            "summary": "/root/late",
+            "started_at": 1767225609200,
+            "duration_ms": 0,
+            "input": {
+              "activity": "completed",
+              "agent_path": "/root/late"
+            },
+            "subagent": {
+              "agent_id": "agent-late",
+              "state": "done"
+            }
+          },
+          {
+            "type": "step",
+            "id": "item-wait-cut",
+            "at": 1767225609800,
+            "kind": "task",
+            "tool": "wait",
+            "status": "denied",
+            "denial": "interrupted",
+            "summary": "wait",
+            "started_at": 1767225609300,
+            "duration_ms": 500,
+            "input": {}
+          },
+          {
+            "type": "agent_text",
+            "id": "item-answer-2",
+            "at": 1767225610400,
+            "markdown": "The parser agent found one bug."
+          }
+        ]
+      }
+    ]
+  }
+}
