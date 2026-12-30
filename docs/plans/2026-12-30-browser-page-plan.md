@@ -1,0 +1,181 @@
+# 瀏覽器 pane：頁面本身 — 計畫
+
+規格：`docs/specs/2026-12-30-browser-gaps-spec.md` §3.5～§3.8。TDD，每個 task 一個 commit。
+
+四節合起來要動 29 檔左右，超過 20 檔上限，拆成兩張依序做：
+
+| PR | 內容 | 預估 |
+|---|---|---|
+| 2a | 網址正規化（§3.5）、錯誤頁（§3.6） | 430 行／18 檔 |
+| 2b | `window.open`（§3.7）、重啟後回到最後網址（§3.8） | 560 行／16 檔 |
+
+## 實測（Electron 41.0.4，隱藏視窗，只連本機假頁面）
+
+- 最上層載入失敗的順序：`did-start-loading` → `did-fail-load`（這時 `isLoading()` 還是 true）→ `did-stop-loading`。沒有 `did-navigate`；`getURL()` 變成失敗的網址，上一頁可用。
+- 204、按停止：都沒有 `did-fail-load`，也沒有 `did-navigate`，`getURL()` 維持原來那一頁。所以在錯誤頁上重試再按停止，會停在 Chromium 的空白錯誤文件上，錯誤狀態不能在「開始載入」時就清掉。
+- 在錯誤頁上 `reload()` 會重試同一個網址，歷史不會多一筆。
+- iframe 載入失敗也會發 `did-fail-load`，`isMainFrame` 是 false；404 是成功載入。
+- popup 不繼承 preload；`sandbox`、`contextIsolation`、`webSecurity` 都在；和開它的 view 同一個 session。
+- 用 `overrideBrowserWindowOptions` 放行時，網頁在 features 寫 `alwaysOnTop=yes` 真的會生效。改用 `createWindow` callback、選項由我們自己組就不會。
+- 開它的 view 關閉時，popup 由 Electron 自動關閉（含 `noopener` 的）。
+
+## 全域限制
+
+- `browser-view-manager.ts` 現在 425 行，上限 500；`browser-view-ipc.ts` 與 `mini-browser-window.ts` 只做小改。
+- 不改 view 的 `webPreferences`、主視窗、CSP。log 只印 origin 與錯誤碼。
+- SPA 可能比 App 新（#1816）：新欄位與新方法缺了都不能壞。
+
+---
+
+## PR 2a
+
+### Task 1：網址正規化
+
+**檔案**：`spa/src/lib/url-utils.ts`、`spa/src/lib/__tests__/url-utils.test.ts`、`spa/src/components/BrowserNewTabSection.tsx`（與測試）、`spa/mini-browser.html`
+
+**介面**：`normalizeUrl(input: string): string | null`，簽名不變，位址列已經在用。
+
+規則，依序：
+1. 開頭是 `http:`／`https:`（不分大小寫）→ 照寫的解析。
+2. 開頭符合 `^[a-z][a-z0-9+.-]*:` 而且冒號後面不是數字 → 是別的協定，回 `null`。
+3. 其餘先用 `http://` 解析，看解析後的 hostname：是本機位址就用 `http://`，否則從原字串改用 `https://` 重新解析（不能沿用第一次的結果，`:80` 會被吃掉）。
+
+本機位址：`localhost`、`*.localhost`、`[::1]`、`127/8`、`10/8`、`172.16/12`、`192.168/16`、`100.64/10`。IPv4 範圍只比對四段都是數字的 hostname，`10.example.com` 不算。
+
+案例表（`it.each`）：
+
+| 輸入 | 結果 |
+|---|---|
+| `localhost:3000` | `http://localhost:3000/` |
+| `LOCALHOST:3000/a?next=https://x.example` | `http://localhost:3000/a?next=https://x.example` |
+| `app.localhost:80` | `http://app.localhost/` |
+| `127.0.0.1:8080`、`[::1]:5173`、`10.0.0.5`、`172.16.0.1`、`172.31.255.1`、`192.168.1.2`、`100.64.0.2:7860`、`100.127.0.1` | 補 `http://` |
+| `172.15.0.1`、`172.32.0.1`、`100.63.0.1`、`100.128.0.1`、`8.8.8.8`、`10.example.com`、`localhost.example.com` | 補 `https://` |
+| `example.com:80` | `https://example.com:80/` |
+| `https://localhost:3000` | 照寫的 |
+| `mailto:a@b.example`、`javascript:alert(1)`、`file:///etc/passwd`、`about:blank` | `null` |
+
+- New Tab 的 `submit` 改用 `normalizeUrl`，刪掉自己那份；歷史與分頁內容都存正規化後的結果。
+- 迷你視窗用同一個函式，不重寫一份：`mini-browser.html` 本來就是 electron-vite 的 renderer 輸入，加一段 `<script type="module">` 匯入 `./src/lib/url-utils`（與 task 3 的 `browser-load-error`）掛到 `window`，原本的 inline script 改呼叫它。模組還沒載入完就按 Enter 時不動作。
+- 測試：New Tab 輸入 `localhost:3000` 得到 `http://localhost:3000/`；輸入 `mailto:a@b.example` 不開。
+
+### Task 2：main 回報載入失敗
+
+**檔案**：`electron/browser-view-manager.ts`（與測試）
+
+**介面**：`browser-view:state-update` 的 state 多一欄 `error: { code: number; url: string } | null`，**一定會送**（沒有錯誤就是 `null`），SPA 才分得出舊版 App。`pushState` 與 `pushStateNow` 目前各有一份相同的內容，合成一份。
+
+- `did-fail-load`：`isMainFrame` 且 `code !== -3` 才算。記到 `entry.error`、`view.setVisible(false)`、推一次。
+- `did-navigate`：清掉 `entry.error`、`setVisible(true)`、推一次。**開始載入時不清**（見實測第二條）。
+- 新增的 listener 要一起放進 `cleanupListeners`。
+
+測試（fake `webContents` 改成記得住 listener、可以觸發）：
+- 主框架失敗：送出 `error` 且 view 隱藏；`-3` 與 `isMainFrame: false` 都不會。
+- 失敗 → 開始載入 → 停止載入（沒有 `did-navigate`）：`error` 還在，view 仍隱藏。
+- 失敗 → `did-navigate`：`error` 是 `null`，view 顯示。
+- 失敗後 `background()` 再 `open()`、`pushStateNow()`：仍送出同一個 `error`。
+
+### Task 3：錯誤頁
+
+**檔案**：新增 `spa/src/lib/browser-load-error.ts`、`spa/src/components/BrowserLoadError.tsx`；改 `BrowserPane.tsx`（與測試）、`useBrowserViewState.ts`、`electron.d.ts`、兩個語系檔、`mini-browser.html`
+
+**介面**：
+- `loadErrorReason(code: number): 'name' | 'refused' | 'offline' | 'timeout' | 'cert' | 'other'`。`-105`、`-137` → name；`-102` → refused；`-106` → offline；`-7`、`-118` → timeout；`-219`～`-200` → cert；其餘 other。
+- `BrowserLoadError({ error, onRetry })`。
+- `BrowserViewState.error?: { code: number; url: string } | null`（舊版 App 沒有這欄）。
+
+行為：
+- `state.error && !state.isLoading` 時，在內容區的 div 裡顯示，沿用同檔「不支援」那一頁的樣式：圖示、原因、網址（可換行，最多三行）、「重試」。工具列照舊。
+- 重試走既有的 `browserViewReload`。按下後開始載入，錯誤頁就收起；停止而沒載入成功，錯誤頁會回來。
+- 迷你視窗的 `#content` 放同樣的四樣，文字放在該檔既有的 `labels`；網址用 `textContent` 寫入。
+
+| key | zh-TW | en |
+|---|---|---|
+| `browser.error.name` | 找不到這個網站 | This site can't be found |
+| `browser.error.refused` | 網站拒絕連線 | The site refused to connect |
+| `browser.error.offline` | 沒有網路連線 | No internet connection |
+| `browser.error.timeout` | 網站太久沒有回應 | The site took too long to respond |
+| `browser.error.cert` | 網站的憑證有問題，無法安全連線 | The site's certificate isn't valid |
+| `browser.error.other` | 無法載入網頁（{{code}}） | Can't load the page ({{code}}) |
+| `browser.error.retry` | 重試 | Retry |
+
+測試：`loadErrorReason` 的邊界（`-199`、`-200`、`-219`、`-220`）；有 `error` 時看得到原因、網址與重試，按下呼叫 `browserViewReload`；`isLoading` 時不顯示；沒有 `error` 欄位時不顯示；用真的 `TabContent` 切走再切回，`requestBrowserViewState` 補送 `error` 後錯誤頁還在。
+
+### 2a 的檢查
+
+`tsc-electron`、`browser-view-manager` 測試、`tsc-force`、`spa-full`（動到語系檔）、eslint、`arch-guard`。
+
+真的 Electron（隱藏視窗，暫存 userData，條件照 brief）：用真的 renderer 建置結果確認迷你視窗的模組在 `app://` 底下載得到、`localhost:<port>` 補成 http；連不上的埠會出現錯誤頁；本機開起服務後按重試會載入；重試中按停止會回到錯誤頁。前後截圖各一組（主視窗的 pane、迷你視窗）。
+
+mutation：`-3` 不排除、不看 `isMainFrame`、`did-navigate` 不清錯誤、本機位址判斷拿掉「四段數字」。
+
+---
+
+## PR 2b
+
+### Task 4：`window.open`
+
+**檔案**：新增 `electron/browser-popups.ts`（與測試）；改 `browser-view-manager.ts`、`browser-view-ipc.ts`、`mini-browser-window.ts`（各與測試）
+
+**介面**：
+```ts
+export interface PageWindows {
+  /** 網頁要求開東西時先問它：10 秒內第 6 次起回 false。 */
+  allowOpen(): boolean
+  hasPopup(): boolean
+}
+export function attachPageWindows(wc: WebContents, openTab: (url: string) => void): PageWindows
+```
+- `ViewEntry` 多 `pageWindows: PageWindows` 與 `tabWindow: BrowserWindow`。`BrowserViewManager.open(win, url, paneId, tabWindow = win)`；迷你視窗傳它的 `parentWindow`。新方法 `openTab(entry, url)` 把 `browser-view:open-in-tab` 送到 `tabWindow`（已銷毀就不送）。
+
+行為：
+- 網址不是 http／https 一律拒絕，只有 `new-window` 另准 `about:blank`。
+- `foreground-tab`、`background-tab`：過了 `allowOpen()` 就 `openTab`，本身回 `deny`。
+- `new-window`：同時最多 3 個，超過就 `deny`。用 `createWindow` callback 自己組選項：只取網頁給的 `width`／`height`（夾在 320～1200 × 240～900，沒給用 500 × 600），`webPreferences` 與 `webContents` 用 Electron 傳進來的，其餘 features 全部不理。
+- 其他 `disposition` 拒絕。
+- 小視窗：`setWindowOpenHandler` 一律 `deny`；`will-navigate`、`will-redirect` 最上層只准 http／https；標題在 `did-navigate` 時設成 origin（一開始是 `about:blank`），`page-title-updated` 一律 `preventDefault`；`before-input-event` 收到 Cmd-W 就關閉（App 選單的 Cmd-W 是送給 SPA 處理的，小視窗收不到）。
+- 開它的 pane 關閉時由 Electron 自動關。閒置、背景數量、記憶體這三種丟棄遇到還有小視窗的 pane 就跳過（閒置的重新計時），否則 OAuth 走到一半會被關掉。
+- **順便修兩個既有問題**：迷你視窗裡點 `_blank` 連結現在沒反應，因為訊息送給了迷你視窗自己；`link-click` 是網頁可以偽造的，開分頁與開系統瀏覽器都沒有次數限制，改成共用 `allowOpen()`。
+
+測試：每種 `disposition` 的結果；`javascript:`、`file:`、`data:` 拒絕；第 6 次被擋、10 秒後恢復，直接 `window.open` 與 `link-click` 合併計數；第 4 個小視窗被拒，關掉一個後可再開；`alwaysOnTop=yes,frame=no` 不會進到選項；尺寸上下限；小視窗的導覽、再開視窗與標題；三種丟棄都跳過有小視窗的 pane；迷你視窗的 `open-in-tab` 送到父視窗。
+
+### Task 5：關閉分割畫面裡的瀏覽器 pane 時銷毀 view
+
+**檔案**：`spa/src/lib/browser-cleanup.ts`、`spa/src/lib/tab-lifecycle.ts`（與測試）
+
+現在只有「分頁的第一個 pane 是瀏覽器」時才銷毀；分割畫面裡的其他瀏覽器 pane 關掉後，view 只是移到背景，小視窗會跟著留下來。`destroyBrowserViewIfNeeded(tab)` 換成 `destroyBrowserViews(panes: Pane[])`，由 `removeTab`（所有 leaf）、`closePane`、`applyConfirmedLayout`（被拿掉的 leaf）呼叫；一樣用 `?.()` 容忍舊版 App。
+
+測試：關閉含兩個瀏覽器 pane 的分頁會銷毀兩個；關閉第二個 pane 只銷毀那一個；套用版面只銷毀被拿掉的；使用者在未存檔確認按取消時一個都不銷毀。
+
+### Task 6：重啟後回到最後網址
+
+**檔案**：新增 `spa/src/stores/useBrowserLastUrlStore.ts`（與測試）；改 `spa/src/lib/storage/keys.ts`、`BrowserPane.tsx`（與測試）
+
+**介面**：
+- `STORAGE_KEYS.BROWSER_LAST_URL = 'purdex-browser-last-url'`，註解寫明只存這台裝置、不進 Profile Sync。
+- store：`{ byPane: Record<paneId, { from: string; url: string }>, record(paneId, from, url) }`；`lastUrlFor(paneId: string, from: string): string`，`from` 相符回最後網址，否則回 `from`。
+- 載入、`merge` 型別檢查、`syncManager` 註冊、分頁世界變動時清掉不存在的 pane、HMR 清理，全部照 `useSessionViewStore` 的寫法。
+
+行為：
+- `BrowserPane` 掛載時 `openBrowserView(lastUrlFor(paneId, url), paneId)`；還沒收到 state 之前，位址列也顯示這個網址。
+- `state.error === null && !state.isLoading && state.url` 時才記。舊版 App 沒有 `error` 欄位，不記。
+- 網址超過 8192 字不記，並刪掉該 pane 的舊紀錄：localStorage 總共約 5 MB，一個超長網址會害其他設定寫不進去。
+
+測試：記錄後重新載入 store 仍在；`from` 不同時不採用；失敗的頁面、載入中、沒有 `error` 欄位都不記；`did-navigate-in-page` 造成的網址變化會記；超長的不記且清掉舊的；關閉分頁、關閉 pane 後紀錄消失；壞掉的儲存內容不會丟例外；分頁內容沒有被改寫。
+
+### 2b 的檢查
+
+`tsc-electron`、`browser-popups`、`browser-view-manager`、`browser-view-ipc`、`mini-browser-window` 測試、`tsc-force`、`spa-full`（動到 `keys.ts`）、eslint、`arch-guard`。
+
+真的 Electron：帶尺寸的 `window.open` 開出小視窗、`opener` 可用、沒有 preload、`postMessage` 回得去；不帶尺寸的變成 App 分頁；連開 10 個只有 5 個成立；關閉 pane 時小視窗消失；迷你視窗的 `_blank` 連結開到主視窗。
+
+mutation：`allowOpen` 永遠 true、小視窗上限拿掉、小視窗不擋 `window.open`、`from` 不比對、失敗也記錄。
+
+---
+
+## 已知限制
+
+- 表單以 POST 送到新分頁時，新分頁會用 GET 開同一個網址，送出的內容不會帶過去。
+- `blob:`、`data:` 的 `window.open` 不開。
+- 從迷你視窗點連結時，分頁開在主視窗，但不把主視窗叫到前面（網頁自己就能觸發，不讓它搶焦點）。
+- 切換 Profile 會換掉整組分頁，之前那組的最後網址紀錄也會清掉，重啟後從分頁原本的網址開始。
