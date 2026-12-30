@@ -8,12 +8,14 @@ import (
 )
 
 // subagentWait remembers which agent caused a pane's current waiting light, and
-// the status the light had before it. In memory only: a daemon restart loses it,
+// the status the light had before it. A main-conversation waiting has no agentID
+// and no prior: it only shuts out older asks. In memory only: a daemon restart loses it,
 // and the light then clears on the next Stop or main-conversation event, as before.
 type subagentWait struct {
 	agentID string
 	prior   agentpkg.Status
-	seq     int64 // identitySeq of the waiting event, see dropWait
+	seq     int64 // identitySeq of the waiting event: older hooks may neither replace nor answer it
+	taken   bool  // a tool call has answered it, maybe before its own write landed
 }
 
 type subagentWaits struct {
@@ -38,26 +40,31 @@ func waitKey(req EventRequest) string {
 }
 
 // noteWaiting records who caused a cc waiting event: the subagent named by
-// agent_id, or nobody (a main-conversation waiting drops any record). prior is
+// agent_id, or the main conversation. A record from a later hook stays. prior is
 // the light before this waiting; a waiting on top of a recorded waiting keeps
-// the older prior.
+// the older prior. A main-conversation record leaves prior empty, so an ask on
+// top of it goes back to running.
 func (m *Module) noteWaiting(req EventRequest, prior agentpkg.Status) {
 	id := rawAgentID(req)
 	key := waitKey(req)
 	m.subWaits.mu.Lock()
 	defer m.subWaits.mu.Unlock()
-	if id == "" {
-		delete(m.subWaits.by, key)
+	old, ok := m.subWaits.by[key]
+	if ok && old.seq > req.identitySeq {
 		return
 	}
 	if m.subWaits.by == nil {
 		m.subWaits.by = map[string]subagentWait{}
 	}
-	if old, ok := m.subWaits.by[key]; ok && prior == agentpkg.StatusWaiting {
-		prior = old.prior
-	}
-	if prior == "" || prior == agentpkg.StatusWaiting {
-		prior = agentpkg.StatusRunning
+	if id == "" {
+		prior = ""
+	} else {
+		if ok && prior == agentpkg.StatusWaiting {
+			prior = old.prior
+		}
+		if prior == "" || prior == agentpkg.StatusWaiting {
+			prior = agentpkg.StatusRunning
+		}
 	}
 	m.subWaits.by[key] = subagentWait{agentID: id, prior: prior, seq: req.identitySeq}
 }
@@ -73,22 +80,36 @@ func (m *Module) dropWait(req EventRequest) {
 }
 
 // takeSubagentWait reports the status a subagent's PostToolUse restores: only
-// the agent that caused the recorded waiting clears it, once.
+// the agent that caused the recorded waiting clears it, once, and only with a
+// tool call that arrived after the ask. seq is the ask's number: the release is
+// written under it, so whatever arrived after the ask still outranks it.
 // consume drops the record on a match; the tmux path keeps it (frame state
 // guards repeats), the non-tmux path has no frame and consumes.
-func (m *Module) takeSubagentWait(req EventRequest, consume bool) (agentpkg.Status, bool) {
+func (m *Module) takeSubagentWait(req EventRequest, consume bool) (prior agentpkg.Status, seq int64, matched bool) {
 	id := rawAgentID(req)
 	key := waitKey(req)
 	m.subWaits.mu.Lock()
 	defer m.subWaits.mu.Unlock()
 	w, ok := m.subWaits.by[key]
-	if !ok || id == "" || w.agentID != id {
-		return "", false
+	if !ok || id == "" || w.agentID != id || w.seq > req.identitySeq {
+		return "", 0, false
 	}
 	if consume {
 		delete(m.subWaits.by, key)
+	} else {
+		w.taken = true // here, not after the write: the ask's write may land between the two
+		m.subWaits.by[key] = w
 	}
-	return w.prior, true
+	return w.prior, w.seq, true
+}
+
+// answeredWait reports the light to restore when the ask this hook recorded was
+// already answered.
+func (m *Module) answeredWait(req EventRequest) (agentpkg.Status, bool) {
+	m.subWaits.mu.Lock()
+	defer m.subWaits.mu.Unlock()
+	w := m.subWaits.by[waitKey(req)]
+	return w.prior, w.taken && w.seq == req.identitySeq
 }
 
 // framePriorStatus is the sender's stored frame status, "" when it has none.
