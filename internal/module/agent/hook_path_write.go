@@ -36,6 +36,26 @@ func (m *Module) writeHookPath(req EventRequest, frame store.Frame, ppid int, pa
 	return row, stale, err
 }
 
+// insertFrame writes the row of a sender that had no frame. It starts with an
+// empty subagent list: there is nothing to clobber yet.
+func (m *Module) insertFrame(req EventRequest, ppid int, parentFrameID string, status agentpkg.Status, startedAt, ts int64) (store.Frame, error) {
+	m.bumpTmuxGen() // a new frame may sit in a pane the shared listing has not seen
+	return m.frames.Upsert(store.Frame{
+		PaneID:           req.TmuxPaneID,
+		AgentType:        req.AgentType,
+		PID:              req.SenderPID,
+		PPID:             ppid,
+		ProcessStartTime: req.SenderStartTime,
+		ParentFrameID:    parentFrameID,
+		Subagents:        []agentpkg.SubagentRef{},
+		Status:           status,
+		StatusSeq:        req.identitySeq,
+		StartedAt:        startedAt,
+		LastSeenAt:       ts,
+		Verified:         true,
+	})
+}
+
 // finishStaleHook answers a hook whose status was refused (#4359). Its own
 // status, detail and event name go nowhere: not to the in-memory view, the
 // clients or the notify feed. What it did record in its own order before this

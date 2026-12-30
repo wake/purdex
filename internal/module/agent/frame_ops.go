@@ -1082,21 +1082,7 @@ func (m *Module) applyFrameEvent(req EventRequest, result agentpkg.DeriveResult,
 	} else {
 		// New frame: insert via Upsert. No existing subagents to clobber;
 		// start the row with an empty list.
-		m.bumpTmuxGen() // a new frame may sit in a pane the shared listing has not seen
-		stored, err = m.frames.Upsert(store.Frame{
-			PaneID:           req.TmuxPaneID,
-			AgentType:        req.AgentType,
-			PID:              req.SenderPID,
-			PPID:             info.PPID,
-			ProcessStartTime: req.SenderStartTime,
-			ParentFrameID:    parentFrameID,
-			Subagents:        []agentpkg.SubagentRef{},
-			Status:           status,
-			StatusSeq:        req.identitySeq,
-			StartedAt:        startedAt,
-			LastSeenAt:       broadcastTs,
-			Verified:         true,
-		})
+		stored, err = m.insertFrame(req, info.PPID, parentFrameID, status, startedAt, broadcastTs)
 		if err != nil {
 			return nil, FrameTraceMeta{}, err
 		}
