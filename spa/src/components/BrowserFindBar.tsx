@@ -21,6 +21,7 @@ export function BrowserFindBar({ paneId, result }: { paneId: string; result: Bro
       query={query}
       focus={focus}
       placeholder={t('browser.find_placeholder')}
+      maxLength={1000} // main refuses a longer text (browser-view-ipc.ts MAX_FIND_LENGTH)
       count={count}
       // No result yet (a rebuilt view) still steps: that is what starts the search.
       canStep={query !== '' && result?.matches !== 0}

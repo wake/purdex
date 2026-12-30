@@ -55,6 +55,19 @@ describe('find', () => {
     expect(changed).toHaveBeenCalledTimes(2)
   })
 
+  it('drops the last answer as soon as the text changes, not when only the direction does', () => {
+    const find = attach()
+    find.find('a', true)
+    found(1, 1, 2)
+    changed.mockClear()
+    find.find('a', false)
+    expect(find.result).toEqual({ active: 1, matches: 2 })
+    expect(changed).not.toHaveBeenCalled()
+    find.find('ab', true)
+    expect(find.result).toBeNull()
+    expect(changed).toHaveBeenCalledTimes(1)
+  })
+
   it.each([
     ['an empty text', (f: ReturnType<typeof attach>) => f.find('', true), 'clearSelection'],
     ['close', (f: ReturnType<typeof attach>) => f.close(), 'keepSelection'],

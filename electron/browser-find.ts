@@ -29,8 +29,13 @@ export function attachFind(wc: WebContents, { changed, requested }: { changed: (
       if (next === '') return stop('clearSelection') // findInPage throws on it
       if (wc.isDestroyed()) return
       // Electron's findNext means "begin a new search", not "go to the next match".
-      requestId = wc.findInPage(next, { forward, findNext: next !== text })
+      const fresh = next !== text
+      requestId = wc.findInPage(next, { forward, findNext: fresh })
       text = next
+      if (fresh && page.result) {
+        page.result = null // the last text's
+        changed()
+      }
     },
     close: () => stop('keepSelection'),
   }

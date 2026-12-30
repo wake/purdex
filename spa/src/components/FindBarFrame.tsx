@@ -8,6 +8,7 @@ interface FindBarFrameProps {
   query: string
   onQueryChange: (value: string) => void
   placeholder: string
+  maxLength?: number
   count: string
   /** Whether previous / next are enabled. */
   canStep: boolean
@@ -19,7 +20,7 @@ interface FindBarFrameProps {
 
 const BUTTON = 'p-1 rounded text-text-muted hover:text-text-primary hover:bg-surface-hover disabled:opacity-40 disabled:pointer-events-none'
 
-export function FindBarFrame({ query, onQueryChange, placeholder, count, canStep, onStep, onClose, focus }: FindBarFrameProps) {
+export function FindBarFrame({ query, onQueryChange, placeholder, maxLength, count, canStep, onStep, onClose, focus }: FindBarFrameProps) {
   const t = useI18nStore((s) => s.t)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -60,6 +61,7 @@ export function FindBarFrame({ query, onQueryChange, placeholder, count, canStep
           onChange={(e) => onQueryChange(e.target.value)}
           onKeyDown={onInputKeyDown}
           placeholder={placeholder}
+          maxLength={maxLength}
           aria-label={placeholder}
           className="min-w-0 flex-1 bg-transparent text-sm text-text-primary outline-none placeholder:text-text-muted [&::-webkit-search-cancel-button]:hidden"
         />

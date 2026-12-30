@@ -53,6 +53,7 @@ describe('find in page', () => {
     expect(cmdF()).toBe(false) // default prevented
     expect(document.activeElement).toBe(input())
     expect(input().placeholder).toBe(t('browser.find_placeholder'))
+    expect(input().maxLength).toBe(1000) // main refuses a longer text
     type('abc')
     input().setSelectionRange(3, 3)
     input().blur()
