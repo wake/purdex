@@ -48,8 +48,36 @@ func TestHookStamp_StopOvertakenByAModFrameIsNewerThanIt(t *testing.T) {
 	if mod.RawEventName != "mod_live" || stop.RawEventName != "PdxStop" || stop.BroadcastTs <= mod.BroadcastTs {
 		t.Errorf("notify: %s ts %d then %s ts %d, want the Stop newer", mod.RawEventName, mod.BroadcastTs, stop.RawEventName, stop.BroadcastTs)
 	}
-	if stop.ArrivedAt <= 0 || stop.ArrivedAt >= mod.BroadcastTs {
+	if stop.ArrivedAt <= 0 || stop.ArrivedAt > mod.BroadcastTs/int64(time.Millisecond) {
 		t.Errorf("Stop ArrivedAt = %d, want its arrival, before the mod frame's %d", stop.ArrivedAt, mod.BroadcastTs)
+	}
+}
+
+// The workbook's line is found by this time, so it is the turn end's own, not one taken after verification.
+func TestHookStamp_StopArrivedAtIsItsTurnEndTime(t *testing.T) {
+	m := runningRootModule(t)
+	wireBroadcastSubscriber(t, m)
+	got := make(chan NotifyEvent, 16)
+	t.Cleanup(m.SubscribeNotify(func(ev NotifyEvent) { got <- ev }))
+	ends := make(chan TurnEndEvent, 16)
+	t.Cleanup(m.SubscribeTurnEnd(func(ev TurnEndEvent) { ends <- ev }))
+
+	g := gateVerification(t, "PdxStop")
+	done := startHook(func() { rootHook(t, m, "PdxStop", "S1", `,"last_assistant_message":"done"`) })
+	await(t, g.entered, "the Stop to be held in verification")
+	for held := time.Now().UnixMilli(); time.Now().UnixMilli() < held+2; {
+	}
+	close(g.release)
+	await(t, done, "the Stop")
+
+	stop := wantNotify(t, got).Event
+	select {
+	case end := <-ends:
+		if stop.RawEventName != "PdxStop" || stop.ArrivedAt != end.At {
+			t.Errorf("notify %s ArrivedAt = %d, want the turn end's At %d", stop.RawEventName, stop.ArrivedAt, end.At)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("no TurnEndEvent")
 	}
 }
 

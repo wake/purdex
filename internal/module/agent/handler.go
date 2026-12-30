@@ -831,6 +831,7 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 			logAfterClaim("projectionForSession (emit slot)", frameMeta.FrameID, readErr)
 		}
 		normalized = buildProjectionNormalized(p, req.AgentType, req.PurdexName, broadcastTs, result)
+		normalized.ArrivedAt = stamp.at
 		dropForeignModel(&normalized, req, p)
 		// Rebuild-record envelope (spec §4.3.1). applyFrameEvent grants it
 		// only when the mutation outcome confirmed the sender kept its own
