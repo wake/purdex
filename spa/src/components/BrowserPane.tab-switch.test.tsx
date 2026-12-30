@@ -118,3 +118,40 @@ describe('the find bar across tab switches', () => {
     }
   })
 })
+
+describe('the download rows across tab switches', () => {
+  it('are back after the pane remounts and asks for the state again', () => {
+    const listeners = new Set<(id: string, state: unknown) => void>()
+    const api = {
+      openBrowserView: vi.fn(),
+      requestBrowserViewState: vi.fn(),
+      onBrowserViewStateUpdate: (cb: (id: string, state: unknown) => void) => { listeners.add(cb); return () => listeners.delete(cb) },
+    }
+    ;(window as unknown as Record<string, unknown>).electronAPI = api
+    resetAndRegisterBuiltinModules() // the real browser wrapper; only the other tab's pane is a stub
+    registerModule({ id: 'dashboard', name: 'Dashboard', panes: [{ kind: 'dashboard', component: () => null }] })
+    useUISettingsStore.setState({ keepAliveCount: 0 })
+
+    const web = createTab({ kind: 'browser', url: 'http://localhost:1/' })
+    const dash = createTab({ kind: 'dashboard' })
+    const paneId = web.layout.type === 'leaf' ? web.layout.pane.id : ''
+    const all = [web, dash]
+    const send = () => act(() => listeners.forEach((cb) => cb(paneId, {
+      url: 'http://localhost:1/', title: '', canGoBack: false, canGoForward: false, isLoading: false,
+      downloads: [{ id: 1, name: 'a.zip', state: 'active' }],
+    })))
+
+    const { rerender } = render(<TabContent activeTab={web} allTabs={all} />)
+    send()
+    expect(screen.getByText('a.zip')).toBeInTheDocument()
+
+    rerender(<TabContent activeTab={dash} allTabs={all} />)
+    expect(screen.queryByText('a.zip')).toBeNull()
+    expect(listeners.size).toBe(0)
+
+    rerender(<TabContent activeTab={web} allTabs={all} />)
+    expect(api.requestBrowserViewState).toHaveBeenCalledTimes(2)
+    send()
+    expect(screen.getByText('a.zip')).toBeInTheDocument()
+  })
+})

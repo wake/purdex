@@ -2,6 +2,7 @@ import { useTabStore } from '../stores/useTabStore'
 import { useWorkspaceStore } from '../stores/useWorkspaceStore'
 import { createTab } from '../types/tab'
 import { findInsertTarget } from './tab-insert/find-insert-target'
+import { findPane } from './pane-tree'
 
 /**
  * Open a new browser tab with the given URL.
@@ -27,5 +28,21 @@ export function openBrowserTab(url: string): void {
 
   if (wsId) {
     wsState.insertTab(tab.id, wsId, afterTabId)
+  }
+}
+
+/**
+ * Leaves a browser pane the way a New Tab pick enters one: only the pane's content is replaced, so the tab and
+ * any split around it stay. With `from`, only while the pane still shows the browser at that url.
+ */
+export function backToNewTab(paneId: string, from?: string): void {
+  const { tabs, setPaneContent } = useTabStore.getState()
+  for (const [tabId, tab] of Object.entries(tabs)) {
+    const content = findPane(tab.layout, paneId)?.content
+    if (!content) continue
+    if (from === undefined || (content.kind === 'browser' && content.url === from)) {
+      setPaneContent(tabId, paneId, { kind: 'new-tab' })
+    }
+    return
   }
 }

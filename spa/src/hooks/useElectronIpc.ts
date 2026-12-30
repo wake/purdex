@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { useTabStore } from '../stores/useTabStore'
 import { useWorkspaceStore } from '../stores/useWorkspaceStore'
-import { openBrowserTab } from '../lib/open-browser-tab'
+import { backToNewTab, openBrowserTab } from '../lib/open-browser-tab'
 import type { Tab, Workspace } from '../types/tab'
 
 /**
@@ -77,4 +77,7 @@ export function useElectronIpc() {
       openBrowserTab(url)
     })
   }, [])
+
+  // A link that was only a download left its pane with no page. Heard here: the pane may not be mounted.
+  useEffect(() => window.electronAPI?.onBrowserViewDownloadOnly?.(backToNewTab), [])
 }
