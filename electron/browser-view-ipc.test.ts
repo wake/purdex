@@ -9,6 +9,9 @@ const h = vi.hoisted(() => ({
   defaultSession: {},
   openExternal: vi.fn(),
   showBrowserMenu: vi.fn(),
+  sender: undefined as unknown, // the window the last sender resolved to
+  find: vi.fn(),
+  findClose: vi.fn(),
 }))
 
 vi.mock('electron', () => ({
@@ -16,7 +19,7 @@ vi.mock('electron', () => ({
     handle: (channel: string, fn: Fn) => h.handlers.set(channel, fn),
     on: (channel: string, fn: Fn) => h.listeners.set(channel, fn),
   },
-  BrowserWindow: { fromWebContents: (wc: unknown) => h.owners.get(wc) ?? null },
+  BrowserWindow: { fromWebContents: (wc: unknown) => (h.sender = h.owners.get(wc) ?? null) },
   session: { defaultSession: h.defaultSession },
   shell: { openExternal: h.openExternal },
   WebContentsView: class {},
@@ -39,7 +42,14 @@ const from = (sender: Contents, senderFrame: object | null = sender.mainFrame) =
 const manager = {
   open: vi.fn(), background: vi.fn(), navigate: vi.fn(), resize: vi.fn(), goBack: vi.fn(), goForward: vi.fn(),
   reload: vi.fn(), stop: vi.fn(), print: vi.fn(), destroy: vi.fn(), pushStateNow: vi.fn(),
-  getEntryByWebContents: vi.fn(), openTab: vi.fn(), getEntry: vi.fn((paneId: string) => (paneId === 'unknown' ? undefined : { paneId })),
+  getEntryByWebContents: vi.fn(), openTab: vi.fn(),
+  // By default a tab's pane living in whichever window is asking.
+  getEntry: vi.fn((paneId: string): object | undefined => (paneId === 'unknown' ? undefined : {
+    paneId,
+    get window() { return h.sender },
+    get tabWindow() { return h.sender },
+    find: { find: h.find, close: h.findClose },
+  })),
 }
 const mini = { open: vi.fn(), moveToTab: vi.fn() }
 
@@ -64,6 +74,8 @@ const CHANNELS: [string, unknown[], ReturnType<typeof vi.fn>][] = [
   ['shell:open-external', [URL_OK], h.openExternal],
   ['browser-view:request-state', ['p1'], manager.pushStateNow],
   ['browser-view:menu', ['p1'], h.showBrowserMenu],
+  ['browser-view:find', ['p1', 'needle', true], h.find],
+  ['browser-view:find-close', ['p1'], h.findClose],
 ]
 
 const appPage = contents()
@@ -128,8 +140,10 @@ describe('arguments', () => {
     '{"x":"1","y":0,"width":1,"height":1}', '{"x":0,"y":null,"width":1,"height":1}',
     '{"x":0,"y":0,"width":1e999,"height":1}', '{"x":0,"y":0,"width":1}',
   ]
+  const BAD_TEXT = [undefined, 5, ['needle'], 'x'.repeat(1001)]
+  const BAD_FLAG = [undefined, 1, 'true', null]
   const cases = CHANNELS.flatMap(([channel, args, effect]) => args.flatMap((good, i) => {
-    const bad = good === 'p1' ? BAD_ID : good === URL_OK ? BAD_URL : BAD_BOUNDS
+    const bad = good === 'p1' ? BAD_ID : good === URL_OK ? BAD_URL : good === 'needle' ? BAD_TEXT : good === true ? BAD_FLAG : BAD_BOUNDS
     return bad.map((value) => [channel, i, String(JSON.stringify(value)).slice(0, 60), args.toSpliced(i, 1, value), effect] as const)
   }))
 
@@ -185,12 +199,34 @@ describe('menu', () => {
 
   it('shows it for the pane, in the sending window, opening urls the guarded way', () => {
     invoke('browser-view:menu', ['p1', at, labels])
-    expect(h.showBrowserMenu.mock.calls).toEqual([[{ paneId: 'p1' }, appWin, at, labels, mini, openAllowedExternalUrl]])
+    expect(h.showBrowserMenu.mock.calls).toEqual([[manager.getEntry.mock.results[0].value, appWin, at, labels, mini, openAllowedExternalUrl]])
   })
 
   it('does nothing for an unknown pane', () => {
     invoke('browser-view:menu', ['unknown', at, labels])
     expect(h.showBrowserMenu).not.toHaveBeenCalled()
+  })
+})
+
+describe('find', () => {
+  it('passes the text and direction on, the empty and the longest text included', () => {
+    invoke('browser-view:find', ['p1', '', false])
+    invoke('browser-view:find', ['p1', 'x'.repeat(1000), true])
+    expect(h.find.mock.calls).toEqual([['', false], ['x'.repeat(1000), true]])
+  })
+
+  const otherWin = {}
+  it.each([
+    ['another window\'s pane', { window: otherWin, tabWindow: otherWin }],
+    ['a mini window\'s pane', { window: appWin, tabWindow: {} }],
+  ])('both channels ignore %s', (_name, entry) => {
+    const own = { ...entry, find: { find: h.find, close: h.findClose } }
+    manager.getEntry.mockReturnValueOnce(own).mockReturnValueOnce(own)
+    invoke('browser-view:find', ['p1', 'needle', true])
+    invoke('browser-view:find-close', ['p1'])
+    expect(manager.getEntry).toHaveBeenCalledTimes(2)
+    expect(h.find).not.toHaveBeenCalled()
+    expect(h.findClose).not.toHaveBeenCalled()
   })
 })
 

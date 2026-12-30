@@ -67,6 +67,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
     labels: { openExternal?: string; copyUrl?: string; popOut?: string; moveToTab?: string; devTools?: string },
   ) => ipcRenderer.invoke('browser-view:menu', paneId, at, labels),
 
+  // Browser View — find in page. `find-requested`: Cmd-F was pressed inside the page.
+  browserViewFind: (paneId: string, text: string, forward: boolean) =>
+    ipcRenderer.invoke('browser-view:find', paneId, text, forward),
+  browserViewFindClose: (paneId: string) =>
+    ipcRenderer.invoke('browser-view:find-close', paneId),
+  onBrowserViewFindRequested: (callback: (paneId: string) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, paneId: string) => callback(paneId)
+    ipcRenderer.on('browser-view:find-requested', handler)
+    return () => ipcRenderer.removeListener('browser-view:find-requested', handler)
+  },
+
   // Browser View — request state (SPA catches up after late mount)
   requestBrowserViewState: (paneId: string) =>
     ipcRenderer.invoke('browser-view:request-state', paneId),

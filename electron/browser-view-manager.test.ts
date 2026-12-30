@@ -24,6 +24,7 @@ function fakeContents() {
     getTitle: () => '', canGoBack: () => false, canGoForward: () => false, isLoading: () => false,
     isDestroyed: () => false,
     getOSProcessId: () => 1,
+    findInPage: vi.fn(() => 1), stopFindInPage: vi.fn(), focus: vi.fn(),
     backgroundThrottling: false,
   }
 }
@@ -455,6 +456,45 @@ describe('BrowserViewManager', () => {
       vi.advanceTimersByTime(5 * 60 * 1000)
       m.open(w as never, 'https://b.example/', 'p1', w as never, 'https://b.example/')
       expect(views()[1].webContents.loadURL.mock.calls).toEqual([['https://b.example/']])
+    })
+  })
+
+  describe('find', () => {
+    const cmdF = () => {
+      const event = { preventDefault: vi.fn() }
+      views().at(-1)!.webContents.emit('before-input-event', event, { type: 'keyDown', meta: true, key: 'f', code: 'KeyF' })
+      return event.preventDefault
+    }
+
+    it('pushes the result with the view state', async () => {
+      const m = await newManager()
+      const w = win() as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }
+      m.open(w as never, PAGE, 'p1')
+      const sent = () => (w.webContents.send.mock.calls.at(-1)![2] as { find: unknown }).find
+      m.pushStateNow('p1')
+      expect(sent()).toBeNull()
+      m.getEntry('p1')!.find.find('a', true)
+      views()[0].webContents.emit('found-in-page', {}, { requestId: 1, activeMatchOrdinal: 2, matches: 3 })
+      expect(sent()).toEqual({ active: 2, matches: 3 })
+      m.getEntry('p1')!.find.find('', true)
+      expect(sent()).toBeNull()
+    })
+
+    it('asks the owning page for its find bar on Cmd-F', async () => {
+      const m = await newManager()
+      const w = win() as unknown as { webContents: { send: ReturnType<typeof vi.fn>; focus: ReturnType<typeof vi.fn> } }
+      m.open(w as never, PAGE, 'p1')
+      expect(cmdF()).toHaveBeenCalled()
+      expect(w.webContents.focus).toHaveBeenCalled()
+      expect(w.webContents.send.mock.calls).toEqual([['browser-view:find-requested', 'p1']])
+    })
+
+    it('leaves Cmd-F to the page in a mini window', async () => {
+      const m = await newManager()
+      const w = win() as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }
+      m.open(w as never, PAGE, 'mini-1', win())
+      expect(cmdF()).not.toHaveBeenCalled()
+      expect(w.webContents.send).not.toHaveBeenCalled()
     })
   })
 
