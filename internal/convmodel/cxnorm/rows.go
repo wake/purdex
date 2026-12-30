@@ -42,7 +42,8 @@ type rawError struct {
 type rawItem struct {
 	Type    string `json:"type"`
 	ID      string `json:"id"`
-	Kind    string `json:"kind"` // Extension
+	Kind    string `json:"kind"` // Extension, SubAgentActivity
+	AgentID string `json:"agent_thread_id"`
 	Phase   string `json:"phase"`
 	Content []struct {
 		Type     string `json:"type"`

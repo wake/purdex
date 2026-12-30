@@ -30,6 +30,7 @@ type Stats struct {
 const (
 	maxBlocksPerRow = 64      // content blocks processed per row; the rest are skipped
 	maxSkipKeys     = 64      // distinct Stats.Skipped reasons; later new ones count as "other"
+	maxSkipKey      = 256     // bytes of one reason built from a transcript value
 	maxCompactGap   = 64      // rows between a compaction boundary and its summary (measured: up to 13)
 	maxLineBytes    = 8 << 20 // a longer line is not parsed (the transcript API's per-line cap)
 )
@@ -207,6 +208,7 @@ func (n *Normalizer) skip(reason string) { n.stats.Skipped[reason]++ }
 // reasons are kept; later new ones are counted under "other", so the map
 // stays small however varied the input is.
 func (n *Normalizer) skipDyn(reason string) {
+	reason, _ = convmodel.CapText(reason, maxSkipKey)
 	if _, known := n.dynKeys[reason]; !known {
 		if len(n.dynKeys) >= maxSkipKeys {
 			reason = "other"

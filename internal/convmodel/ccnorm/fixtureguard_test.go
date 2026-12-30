@@ -72,7 +72,7 @@ func TestFacts(t *testing.T) {
 	for _, c := range loadManifest(t).Cases {
 		t.Run(c.Name, func(t *testing.T) {
 			f := loadFacts(t, c)
-			conv := normalize(t, readFile(t, c.Input), f.Live)
+			conv := normalize(t, c.Source, readFile(t, c.Input), f.Live)
 			checkFacts(t, f, conv.Turns, false)
 		})
 		for _, ch := range c.Children {
@@ -473,7 +473,7 @@ func snippet(text string, loc []int) string {
 	return strings.ReplaceAll(text[from:to], "\n", " ")
 }
 
-// requiredShapes are the rule shapes every fixture set must demonstrate.
+// requiredShapes are the rule shapes the Claude Code cases must demonstrate.
 // derived ones are computed from the structured part of facts.json; declared
 // ones are claimed in facts.shapes by the author who read the input, and
 // cross-checked against the structured data where it can.
@@ -537,11 +537,11 @@ func shapesOf(f facts) map[string]bool {
 	return seen
 }
 
-// TestFixtures_CoverRuleShapes: across all facts.json every rule shape in
+// TestFixtures_CoverRuleShapes: across the facts.json of the Claude Code cases every rule shape in
 // requiredShapes appears at least once.
 func TestFixtures_CoverRuleShapes(t *testing.T) {
 	covered := map[string]string{}
-	for _, c := range loadManifest(t).Cases {
+	for _, c := range ccCases(t) {
 		f := loadFacts(t, c)
 		for s := range shapesOf(f) {
 			covered[s] = c.Name
@@ -684,7 +684,7 @@ func TestScrubber_KeepsEveryReadField(t *testing.T) {
 	}
 	// 2. every committed fixture input is a scrub fixed point: scrubbing it
 	//    again loses no field
-	for _, c := range loadManifest(t).Cases {
+	for _, c := range ccCases(t) {
 		in := readFile(t, c.Input)
 		if d := diffSets(readSet(t, in), readSet(t, scrubBytes(t, in))); d != "" {
 			t.Errorf("%s: %s", c.Name, d)
