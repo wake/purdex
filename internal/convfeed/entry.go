@@ -565,6 +565,9 @@ func (e *Entry) Increment(epoch string, rev uint64) Increment {
 		inc.Stale = true
 		return inc
 	}
+	if rev == e.rev { // no record is newer than e.rev; a waiting follower asks on every poll
+		return inc
+	}
 	inc.Changes = e.changesSinceLocked(rev)
 	return inc
 }
