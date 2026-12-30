@@ -70,7 +70,7 @@ describe('BrowserViewManager', () => {
       webPreferences: {
         contextIsolation: true,
         sandbox: true,
-    backgroundThrottling: false,
+        backgroundThrottling: false,
         preload: join(__dirname, '../preload/browserViewPreload.js'),
         partition: 'persist:browser',
       },
