@@ -77,6 +77,14 @@ function parseHandshake(bytes: string): Headers | null {
   return headers
 }
 
+const isWebSocketUpgrade = (headers: Headers) =>
+  headers.upgrade?.length === 1 &&
+  headers.upgrade[0].toLowerCase() === 'websocket' &&
+  !!headers.connection?.some((v) => v.split(',').some((token) => token.trim().toLowerCase() === 'upgrade')) &&
+  headers['sec-websocket-key']?.length === 1 &&
+  /^[A-Za-z0-9+/]{22}==$/.test(headers['sec-websocket-key'][0]) &&
+  isSingle(headers['sec-websocket-version'], '13')
+
 /** `target` is the CONNECT authority, `firstBytes` what the tunnel sends first (latin1). */
 export function judgeWebSocket(target: string, firstBytes: string): Verdict {
   if (!/^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9_.-]+):\d+$/.test(target)) return deny('target')
@@ -92,7 +100,7 @@ export function judgeWebSocket(target: string, firstBytes: string): Verdict {
   const headers = parseHandshake(firstBytes)
   if (!headers) return deny('upgrade')
   if (!isSingle(headers.host, url.host)) return deny('target')
-  if (headers.upgrade?.length !== 1 || headers.upgrade[0].toLowerCase() !== 'websocket') return deny('upgrade')
+  if (!isWebSocketUpgrade(headers)) return deny('upgrade')
   if (hasRepeatedProvenance(headers)) return deny('external')
 
   const origin = headers.origin?.[0]

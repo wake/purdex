@@ -29,6 +29,8 @@ describe('judgeHttp', () => {
     ['same without mode navigate', 'GET', { ...NAV, 'sec-fetch-mode': 'cors' }, NO_ORIGIN],
     ['same without dest document', 'GET', { ...NAV, 'sec-fetch-dest': 'iframe' }, NO_ORIGIN],
     ['navigation without origin, referer, site', 'GET', { ...NAV, 'sec-fetch-site': undefined }, NO_ORIGIN],
+    ['navigation GET, referer only', 'GET', { ...NAV, 'sec-fetch-site': undefined, referer: EVIL }, OK],
+    ['navigation POST, origin only', 'POST', { ...NAV, 'sec-fetch-site': undefined, origin: LOCAL }, OK],
     ['navigation POST, loopback origin', 'POST', { ...NAV, origin: LOCAL }, OK],
     ['navigation POST, null origin, same-origin', 'POST', { ...NAV, origin: 'null', ...site('same-origin') }, OK],
     ['navigation POST, null origin, same-site', 'POST', { ...NAV, origin: 'null', ...site('same-site') }, OK],
@@ -97,9 +99,15 @@ describe('judgeHttp', () => {
 
 const HOST = 'Host: localhost:5173'
 const UP = 'Upgrade: websocket'
+const CONN = 'Connection: Upgrade'
+const KEY = 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=='
+const VER = 'Sec-WebSocket-Version: 13'
+const REST = [CONN, KEY, VER]
 const ORIGIN = `Origin: ${LOCAL}`
 const GET = 'GET /hmr?t=1 HTTP/1.1'
-const hs = (lines: string[] = [HOST, UP, ORIGIN], first = GET) => `${[first, ...lines].join('\r\n')}\r\n\r\n`
+const hs = (lines: string[] = [HOST, UP, ORIGIN], first = GET, rest = REST) =>
+  `${[first, ...rest, ...lines].join('\r\n')}\r\n\r\n`
+const rest = (...lines: string[]) => hs(undefined, undefined, lines)
 const ws = (bytes: string, target = 'localhost:5173') => judgeWebSocket(target, bytes)
 
 describe('judgeWebSocket', () => {
@@ -127,6 +135,15 @@ describe('judgeWebSocket', () => {
     ['no Upgrade', hs([HOST, ORIGIN]), UPGRADE],
     ['other Upgrade', hs([HOST, 'Upgrade: h2c', ORIGIN]), UPGRADE],
     ['two Upgrades', hs([HOST, UP, UP, ORIGIN]), UPGRADE],
+    ['Connection list', rest('Connection: keep-alive, upgrade', KEY, VER), OK],
+    ['no Connection', rest(KEY, VER), UPGRADE],
+    ['other Connection', rest('Connection: keep-alive, x-upgrade', KEY, VER), UPGRADE],
+    ['no key', rest(CONN, VER), UPGRADE],
+    ['bad key', rest(CONN, 'Sec-WebSocket-Key: abc', VER), UPGRADE],
+    ['two keys', rest(CONN, KEY, KEY, VER), UPGRADE],
+    ['no version', rest(CONN, KEY), UPGRADE],
+    ['other version', rest(CONN, KEY, 'Sec-WebSocket-Version: 8'), UPGRADE],
+    ['two versions', rest(CONN, KEY, VER, VER), UPGRADE],
     ['two Origins', hs([HOST, UP, ORIGIN, `origin: ${LOCAL}`]), EXTERNAL],
     ['two Referers', hs([HOST, UP, ORIGIN, `Referer: ${URL_}`, `Referer: ${URL_}`]), EXTERNAL],
     ['two Sec-Fetch-Site', hs([HOST, UP, ORIGIN, 'Sec-Fetch-Site: none', 'sec-fetch-site: none']), EXTERNAL],
