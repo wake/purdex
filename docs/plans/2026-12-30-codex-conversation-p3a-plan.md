@@ -180,9 +180,12 @@
 
 ## PR D：黃金檔
 
-**Task D1：兩個來源共用 MANIFEST**。`ccnorm` 的測試只看 `source` 是 `cc-transcript` 的案例，`-update` 只重建自己的案例並保留其他來源；`cxnorm` 的測試對 `codex-rollout` 做同樣的事。案例名一律以 `codex-` 開頭，避免撞名（兩邊都有 `compact`）。先寫測試：在暫存目錄輪流跑兩邊的 `-update`，另一邊的項目與檔案都不變，合併後的清單案例名不重複、順序固定。
+**拆成兩張（D 開工後改，layla 同意）**：D1 是黃金檔測試、第一個案例 `codex-conversation`、README，以及兩個長度上限；D2 是其餘案例、README 的已知限制與 `TestRollouts_Local`。手寫的（程式、測試、README、`input`、`facts`）計入 800 行，產生的（`expected.json`、MANIFEST）不計。
 
-- `ccnorm` 裡要限定來源的還有 `TestFacts`、`TestFacts_AssertNothingExpectedLacks`、`TestFixtures_CoverRuleShapes`、`TestScrubber_KeepsEveryReadField`，全部經由同一個取案例的函式。掃整棵目錄的 stdout 與 plugin listing 兩支守門測試維持掃全部；Codex 案例若被它們的 Claude 專用規則擋下，才限定來源，並在 PR 說明寫出來。
+**Task D1：兩個來源共用 MANIFEST**。`ccnorm` 目錄裡既有的黃金檔測試依案例的 `source` 選正規化器：`TestGolden`、`TestFacts`、sha256 核對與 `-update` 是同一套，一次處理兩種來源。案例名一律以 `codex-` 開頭，避免撞名（兩邊都有 `compact`）。原本寫的是兩個套件各有一套、各自只重建自己的案例；外部測試套件不能共用測試碼，那樣要抄或搬約 325 行，所以改掉（layla 同意）。代價是只跑 `cxnorm` 不會跑到黃金檔，要跑 `./internal/convmodel/...`。
+
+- **長度上限**（layla 追加，各一個 commit）：`cxnorm` 的 `turn_id`、項目 id、`agent_thread_id` 超過 256 bytes 就略過那一列並計數；`ccnorm` 略過原因的鍵截到 256 bytes。
+- 只看 `cc-transcript` 的是 `TestFixtures_CoverRuleShapes` 與 `TestScrubber_KeepsEveryReadField`，經由同一個取案例的函式。掃整棵目錄的 stdout 與 plugin listing 兩支守門測試維持掃全部；Codex 案例若被它們的 Claude 專用規則擋下，才限定來源，並在 PR 說明寫出來。
 - `spa/.../turn-row.test.ts` 在這個 task 就限定來源，排在第一批 Codex 案例之前，否則 D2 的 commit 會紅。
 
 `TestFixtures_NoPrivateData` 掃整個目錄，自動涵蓋新檔。
@@ -200,7 +203,7 @@
 | `codex-compact` | 壓縮、計畫、不認得的項目 |
 | `codex-legacy` | `legacy` 檔，回合是空的 |
 
-`facts.json` 沿用同一格式，由讀 `input.jsonl` 寫成，不看正規化器的輸出。`cxnorm` 要有自己的 `TestFacts`，拿 facts 對正規化器的輸出斷言；不然 `expected.json` 只是拿同一支程式的輸出比自己。
+`facts.json` 沿用同一格式，由讀 `input.jsonl` 寫成，不看正規化器的輸出。`TestFacts` 拿 facts 對正規化器的輸出斷言（D1 起涵蓋兩種來源）；不然 `expected.json` 只是拿同一支程式的輸出比自己。
 
 **Task D3：說明與真檔驗證**
 
