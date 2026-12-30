@@ -30,6 +30,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Browser View — existing
   openBrowserView: (url: string, paneId: string, from?: string) =>
     ipcRenderer.invoke('browser-view:open', url, paneId, from),
+  // A pane bound to a host: its localhost is that host's.
+  openHostBrowserView: (url: string, paneId: string, from: string | undefined, hostId: string) =>
+    ipcRenderer.invoke('browser-view:open', url, paneId, from, hostId),
   closeBrowserView: (paneId: string) =>
     ipcRenderer.invoke('browser-view:close', paneId),
   navigateBrowserView: (paneId: string, url: string, from?: string) =>
@@ -97,8 +100,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // Browser View — open in tab (from mini browser or WebContentsView link click)
-  onBrowserViewOpenInTab: (callback: (url: string) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, url: string) => callback(url)
+  onBrowserViewOpenInTab: (callback: (url: string, hostId?: string) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, url: string, hostId?: string) => callback(url, hostId)
     ipcRenderer.on('browser-view:open-in-tab', handler)
     return () => ipcRenderer.removeListener('browser-view:open-in-tab', handler)
   },

@@ -171,7 +171,7 @@ describe('arguments', () => {
   it('opens views and mini windows in the sending window', () => {
     invoke('browser-view:open', [URL_OK, 'p1'])
     invoke('browser-view:open-mini-window', [URL_OK])
-    expect(manager.open).toHaveBeenCalledWith(appWin, URL_OK, 'p1', appWin, undefined)
+    expect(manager.open).toHaveBeenCalledWith(appWin, URL_OK, 'p1', appWin, undefined, undefined)
     expect(mini.open).toHaveBeenCalledWith(appWin, URL_OK)
   })
 })
@@ -180,7 +180,7 @@ describe('the content url', () => {
   it('goes along with open and navigate', () => {
     invoke('browser-view:open', [URL_OK, 'p1', 'https://content.example/'])
     invoke('browser-view:navigate', ['p1', URL_OK, 'https://content.example/'])
-    expect(manager.open).toHaveBeenCalledWith(appWin, URL_OK, 'p1', appWin, 'https://content.example/')
+    expect(manager.open).toHaveBeenCalledWith(appWin, URL_OK, 'p1', appWin, 'https://content.example/', undefined)
     expect(manager.navigate).toHaveBeenCalledWith('p1', URL_OK, 'https://content.example/')
   })
 
@@ -189,6 +189,19 @@ describe('the content url', () => {
     invoke('browser-view:navigate', ['p1', URL_OK, from])
     expect(manager.open).not.toHaveBeenCalled()
     expect(manager.navigate).not.toHaveBeenCalled()
+  })
+})
+
+describe('the host id', () => {
+  it('goes along with open', () => {
+    invoke('browser-view:open', [URL_OK, 'p1', undefined, 'host-1_A'])
+    expect(manager.open).toHaveBeenCalledWith(appWin, URL_OK, 'p1', appWin, undefined, 'host-1_A')
+  })
+
+  // Taken for "no host", a bad one would open the Mac's own localhost.
+  it.each([[null], [''], ['name:abc'], [7], ['a'.repeat(129)]])('refuses the whole open for %j', (hostId) => {
+    invoke('browser-view:open', [URL_OK, 'p1', undefined, hostId])
+    expect(manager.open).not.toHaveBeenCalled()
   })
 })
 

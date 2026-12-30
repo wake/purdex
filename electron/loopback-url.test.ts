@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hostFor, isHostId, isLoopbackHost, isLoopbackUrl } from './loopback-url'
+import { hostFor, hostUrl, isHostId, isLoopbackHost, isLoopbackUrl } from './loopback-url'
 
 describe('isLoopbackHost', () => {
   it.each([
@@ -42,5 +42,21 @@ describe('hostFor', () => {
     expect(hostFor('https://localhost:8443/', 'h1')).toBe('h1')
     expect(hostFor('https://example.com/', 'h1')).toBeUndefined()
     expect(hostFor('http://localhost/', undefined)).toBeUndefined()
+  })
+})
+
+describe('hostUrl', () => {
+  it.each([
+    ['http://0.0.0.0:3000', 'http://localhost:3000/'],
+    ['https://0.0.0.0:8443/a%20b?q=1#f', 'https://localhost:8443/a%20b?q=1#f'],
+  ])('with a host, reads %s as %s', (from, to) => {
+    expect(hostUrl(from, 'h1')).toBe(to)
+  })
+  // Untouched, to the character: nothing else is run through URL.
+  it.each([
+    ['http://0.0.0.0:3000', undefined], ['HTTP://LocalHost:3000', 'h1'], ['http://example.com?x=0.0.0.0', 'h1'],
+    ['http://0.0.0.0.example.com', 'h1'], ['ws://0.0.0.0:1', 'h1'], ['0.0.0.0:3000', 'h1'], ['', 'h1'],
+  ])('leaves %j (host %s) as written', (url, hostId) => {
+    expect(hostUrl(url, hostId)).toBe(url)
   })
 })
