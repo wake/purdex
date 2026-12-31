@@ -1,6 +1,6 @@
 # 內建 Nexen：有範圍的呼叫者權杖
 
-日期：2026-12-31。狀態：草稿，待 lead 過目。
+日期：2026-12-31。狀態：lead 已同意方向與分期，2026-12-31 依意見修訂。
 依據：Purdex `f1af38660`；Nexen `v0.28.0`（以下寫 `N/`）。本文的「現況」都是讀程式得到的，沒有實跑。
 
 ## 1. 要做什麼
@@ -21,7 +21,8 @@
 | 來源位址 | 只准本機連線，固定規則，不做成選項 | §5.3 |
 | 擁有者記在哪 | Nexen 列上的 `principal_id`，由伺服端填 | §7 |
 | lease 的寫入者名稱 | `pdx:<hostID>/caller:<呼叫者 id>` | §7.1 |
-| 上限 | 同時執行數＋每小時輪數，兩個都要 | §8 |
+| 上限 | 同時執行數、每小時輪數、單輪時間，三個都要 | §8 |
+| 事件 | 只給白名單內的種類 | §7.5 |
 | 撤銷時還在跑的 | 停掉 | §4.4 |
 
 ## 3. 現況，以及為什麼不直接延伸
@@ -53,7 +54,7 @@
 - 呼叫者 id：`nc_` 加 12 位小寫 hex。**身分是 id，不是名稱。** 撤銷後用同一個名稱重建，是另一個呼叫者，拿不到前一個的 execution。
 - 新檔 `<data_dir>/nex_callers.db`，權限 0600（連同 `-wal`、`-shm`，做法照 `internal/module/devices/store.go`）。只存 SHA-256。
 
-`callers` 的欄位：`id`、`name`、`token_hash`、`dir`、`models`、`efforts`、`writable_paths`、`max_running`、`max_turns_per_hour`、`created_at`、`last_used_at`、`revoked_at`。
+`callers` 的欄位：`id`、`name`、`token_hash`、`dir`、`models`、`efforts`、`writable_paths`、`max_running`、`max_turns_per_hour`、`max_turn_seconds`、`created_at`、`last_used_at`、`revoked_at`。
 
 ### 4.2 一把權杖一個目錄
 
@@ -70,6 +71,9 @@
 - 存在，而且是目錄。
 - 在 `[nex]` 的 `repo_roots` 或 `service_roots` **底下**，不能就是某個 root 本身。
 - 不在 daemon 的 `data_dir` 裡，也不包含它。
+- 和其他有效呼叫者的目錄不相同，也不互為上下層（409 `dir_overlaps`）。否則「其他人」的目錄放在「本人」的目錄底下時，後者就讀得到前者。比對與寫入在同一個交易裡，兩個同時建立的請求不會都通過。
+
+撤銷之後，那個目錄就可以再登記。
 
 ### 4.3 建立、列出
 
@@ -77,7 +81,7 @@
 
 | 動作 | API | CLI |
 |---|---|---|
-| 建立 | `POST /api/nex-callers` | `pdx nex caller create --name <名稱> --dir <目錄> --model <m> --effort <e> [--writable <相對路徑>] [--max-running N] [--max-turns-per-hour N] --out <檔案>` |
+| 建立 | `POST /api/nex-callers` | `pdx nex caller create --name <名稱> --dir <目錄> --model <m> --effort <e> [--writable <相對路徑>] [--max-running N] [--max-turns-per-hour N] [--max-turn-seconds N] --out <檔案>` |
 | 列出 | `GET /api/nex-callers` | `pdx nex caller list` |
 | 撤銷 | `DELETE /api/nex-callers/{id}` | `pdx nex caller revoke <id>` |
 | 看稽核 | `GET /api/nex-callers/{id}/audit` | `pdx nex caller audit <id>` |
@@ -99,7 +103,7 @@
 
 **為什麼停掉而不是讓它跑完**：會撤銷，多半是懷疑外流或失控，這時最要緊的是別再花額度。`idle` 的不動，它們不花額度，也沒有人能再對它們送訊息。所有列都保留，不封存，方便事後查。
 
-終止失敗不影響撤銷本身。回應列出 `stopped` 與 `failed`，CLI 在 `failed` 不為空時以非零結束。引擎沒起來時，撤銷照樣能做，回應註明沒有檢查 execution。
+終止失敗不影響撤銷本身，之後由 §8.3 的巡查繼續重試。回應列出 `stopped` 與 `failed`，CLI 在 `failed` 不為空時以非零結束。引擎沒起來時，撤銷照樣能做，回應註明沒有檢查 execution。
 
 終止用現有的 `takeControl`＋`terminateExecution`，不經 `exitWorker`（它會順便封存）。
 
@@ -155,7 +159,9 @@ nex 沒啟用時，沒有人能查這種權杖，一律 401。引擎沒起來時
 
 理由：對方本來就在同一台，成本是一個判斷；換到的是權杖就算外流，也要先能在 mlab 上執行程式才用得了。
 
-限制：mlab 上若有反向代理把外部請求轉到 daemon 的埠，那些請求看起來就是本機來的。發權杖前要確認沒有這種設定。
+mlab 上若有反向代理把外部請求轉到 daemon 的埠，那些請求看起來就是本機來的。所以再加一道：呼叫者的請求帶有 `X-Forwarded-For`、`Forwarded` 或 `Via` 標頭（空值也算），一律 401，內容同樣和權杖錯誤相同。
+
+這一道只擋得住會加標頭的代理。發權杖前仍要人工確認沒有這種設定。
 
 ### 5.4 送進引擎的請求是重建的
 
@@ -254,13 +260,50 @@ Nexen 的列表沒有 `principal_id` 這個過濾條件，所以分兩步：
 - 不提供「自己全部的事件」。Nexen 的訂閱只有單筆或全站兩種，要做就得在 Purdex 解析並過濾全站的串流。寫錯一次就會漏別人的內容，而對方一次只關心一筆。
 - 每個呼叫者最多同時 4 條，超過回 429 `too_many_streams`。Nexen 在沒帶 `Last-Event-ID` 時會從頭掃過整張事件表，不只是這一筆的，所以要限制。建議對方先用 `attach` 的 `observe` 拿到 `cursor`，再帶著它連。
 
-### 7.5 看得到的內部資訊
+### 7.5 回應裡的帳號與內部資訊
 
-自己的 execution 會帶 `account_id`、`transcript_path`、`pid`，事件裡也有帳號編號與用量訊息。這些不過濾：它們散在好幾種事件裡，只濾一部分沒有意義。lease 衝突的錯誤訊息也會帶出目前持有者的名稱。這些都不能拿來做更多事，列在這裡是讓發權杖的人知道。
+既有規則：帳號的 email 與 label 只給管理權杖。
+
+**單筆查詢與列表**改成白名單欄位，引擎日後新增的欄位預設不出現：
+
+`id`、`state`、`provider`、`cwd`、`brief`、`labels`、`requested_profile`、`effective_profile`、`reject_reason`、`terminal_reason`、`last_turn_reason`、`created_at`、`updated_at`、`duration_ms`、`event_count`、`turn_count`、`live_turn_id`、`lease`、`archived`、`cost_usd`、`last_tool`、`running_tasks`、`activity`、`session_title`。
+
+所以沒有 `account_id`、`transcript_path`、`pid`，也沒有 `principal_id`、`session_id`、`origin`。
+
+**事件**不改寫內容，但只給白名單內的種類。Nexen 的兩條事件路由本來就支援 `kind` 過濾，閘道每次都帶上名單；呼叫者自己帶的 `kind` 只能縮小它，帶名單外的回 400 `kind_not_allowed`。
+
+- 給：`assistant`、`user`、`result`、`tool_use`、`tool_result`、`stream_event`、`stream_snapshot`、`execution.terminal`、`execution.interrupted`、`execution.error`、`execution.rejected`、`execution.message_accepted`、`execution.interrupt_requested`、`execution.turn_stalled`、`execution.turn_orphaned`、`execution.state_changed`、`execution.terminated`、`execution.archived`、`execution.unarchived`、`execution.title_changed`、`lease.acquired`、`lease.renewed`、`lease.released`。
+- 不給，理由各異：
+
+| 種類 | 內容 |
+|---|---|
+| `execution.delegated` | 帶 `account_id` |
+| `execution.running` | 帶 `transcript_path`、`pid`、`session_id` |
+| `execution.credential_repaired` | 帶帳號的 uuid 與憑證狀態 |
+| `rate_limit_event` | 帳號的用量 |
+| `system`、`control_request`、`control_response`、`control_cancel_request` | CLI 的原始內容，Nexen 原樣轉送，欄位隨 CLI 版本而變，沒辦法保證沒有帳號資料 |
+| 其餘（觀察者、permission、task、peer、steer） | 呼叫者用不到 |
+
+**逐一確認的結果**（讀程式，未實跑）：
+
+- email：Nexen 只在兩處用到它，一是 `GET /v1/host`（不開放），二是挑選帳號時的內部比對。沒有任何事件或列帶它。
+- label：帳號在 Nexen 裡沒有 label 這個欄位。最接近的是設定檔裡取的 `account_id`，內嵌版沒有接帳號設定，所以它永遠是代表主機登入的固定值。就算日後接了，上面兩張名單也都不含它。
+- 引擎回非 2xx 時，閘道只留狀態碼與 `code`，丟掉錯誤文字。那段文字可能帶帳號 id、別的用戶端名稱或主機路徑。
+- `result` 與 `assistant` 帶 CLI 回報的 API 錯誤原文，`execution.terminal` 的 `detail` 可能帶帳號 uuid。都不是 email 或 label。
+
+**欄位過濾擋不住的一條路，發權杖前要實測**：安裝中的 Claude Code 2.1.358 執行檔裡，有一段「The user's email address is …」的文字，用來組出給模型看的上下文。`confined` 的子行程沿用主機的 `HOME`，讀得到使用者的登入資料。如果這段文字在 `claude -p` 也會加上，任何能發訊息的人都可以直接問 agent「你的使用者 email 是什麼」，答案會在回答裡。
+
+- 執行檔是編譯過的，讀不出它在什麼條件下出現。
+- Purdex 改不了子行程的環境或參數，關掉它是 Nexen 的事（§12）。
+- 比對回答裡有沒有 email 再遮掉，不算解法：要求 agent 倒著寫或拆開寫就繞過了。
+
+所以這是發正式權杖的前提：實測確認模型看不到 email，或上游已經關掉它。
+
+建議的測法不問模型，直接看 CLI 送出去的內容：在本機開一個假的 API 端點，讓 `claude -p` 用和 `confined` 相同的參數與環境連過去，在收到的請求裡搜尋那段固定文字，只印「有／沒有」，不印內容、不存檔。這樣結果確定，也不花額度。它仍然是跑一次真的 Claude Code，所以要先得到 lead 同意。
 
 ## 8. 上限
 
-兩個都要。同時執行數擋不住「一輪接一輪」，頻率擋不住「一次開很多」。
+三個都要。同時執行數擋不住「一輪接一輪」，頻率擋不住「一次開很多」，這兩個都擋不住「一輪跑很久」。
 
 ### 8.1 同時執行數
 
@@ -277,9 +320,30 @@ Nexen 的列表沒有 `principal_id` 這個過濾條件，所以分兩步：
 - 送進引擎就算一次，不論結果。
 - 超過回 429 `caller_rate_limited`，帶 `Retry-After`。
 
-### 8.3 這兩個上限管不到的
+### 8.3 單輪時間
 
-**單獨一輪可以跑多久、花多少，這裡管不到。** Nexen 只有全主機一個 `[nex.timeouts] turn`，沒設就是不限。能壓低單輪花費的是模型與 effort 名單。見 §12 與 §15。
+每把權杖一個 `max_turn_seconds`，預設 300，建立時可改。超過就終止那個 execution，稽核記 `turn_timeout`。
+
+mlab 沒有設 `[nex.timeouts]`，所以現在任何 worker 的一輪都沒有時間上限。那個設定是全主機的，改了會影響所有 worker，因此由 Purdex 只對呼叫者的 execution 計時。
+
+做法是一個每 5 秒跑一次的巡查，不是每輪一個計時器：
+
+1. 列出所有 `running` 與 `queued` 的 execution，只留 `principal_id` 屬於呼叫者的。
+2. 呼叫者已撤銷，或查不到這個呼叫者：終止。這也接住撤銷當下沒停成功的。
+3. 目前那一輪從開始算起超過上限：終止。起點用 Nexen 記在那一輪上的開始時間，沒有就用那一輪的建立時間。還在排隊、沒有任何一輪在跑的不計時。execution 本身的建立時間不能用：它可能是昨天建的，剛剛才收到新訊息。
+   讀不到資料（資料庫或引擎出錯）時什麼都不做，記 log，等下一次。「讀不到」不能當成「查不到這個呼叫者」。
+4. 終止失敗就等下一次巡查再試。
+
+- **為什麼用巡查**：狀態都從 Nexen 讀，daemon 重啟後不必重建計時器，使用者在 App 裡替這個 worker 送的訊息也一樣受限。
+- **誤差**：最多晚 5 秒，再加上終止本身的時間。
+- **不會停錯輪**：動手前先拿呼叫者的鎖，再讀一次目前是哪一輪、是否真的超時。拿不到鎖就跳過，下一次再看。
+- 終止用 daemon 自己的名稱（`pdx:<hostID>`），所以事件裡看得出是主機停的。呼叫者看到的是 `state` 變成 `terminated`。
+- 終止是整個 execution 結束，不能再送訊息。要繼續就建新的。
+- 時鐘可注入，測試直接呼叫單次巡查，不真的等。
+
+### 8.4 這些上限管不到的
+
+金額與 token 數。上限管的是輪數與時間，能壓低單輪花費的是模型與 effort 名單。
 
 ## 9. capabilities
 
@@ -292,9 +356,10 @@ Nexen 的列表沒有 `principal_id` 這個過濾條件，所以分兩步：
 | `sandbox_profiles` | `["confined"]`；主機沒開放 `confined` 時是 `[]` |
 | `sandbox_default_profile`、`sandbox_max_profile` | 空字串 |
 | `roots` | 只有登記的目錄 |
+| `events`、`provider_events`、`transient_events` | 只有 §7.5 名單內的 |
 | `delegate` | `model_effort`、`title` 為 true；`writable_paths` 看名單是否為空；其他 false |
 | `send` | `client_msg_id` 為 true，`steer`、`steer_now` 為空，沒有 `attachments` 與 `void` |
-| `caller`（新增） | `name`、`models`、`efforts`、`writable_paths`、`max_running`、`max_turns_per_hour` |
+| `caller`（新增） | `name`、`models`、`efforts`、`writable_paths`、`max_running`、`max_turns_per_hour`、`max_turn_seconds` |
 
 引擎日後新增的欄位預設不會出現，要有人決定才加。
 
@@ -302,7 +367,7 @@ Nexen 的列表沒有 `principal_id` 這個過濾條件，所以分兩步：
 
 `nex_callers.db` 的 `audit` 表：時間、呼叫者 id 與名稱、動作、execution id、HTTP 狀態、錯誤代碼。
 
-- **記**：所有寫入動作，所有被拒絕的請求，以及建立與撤銷權杖。
+- **記**：所有寫入動作，所有被拒絕的請求，建立與撤銷權杖，以及主機主動停掉的（`turn_timeout`、`revoked`）。
 - **不記**：brief、訊息內容、label、title、路徑、權杖、雜湊。成功的讀取只更新 `last_used_at`（最多每分鐘一次），不逐筆記，否則輪詢會灌滿。
 - **先記再做**：建立與送訊息在送進引擎前先寫一筆，結束後補上結果。寫不進去就不做，回 503 `audit_unavailable`。因為頻率上限靠這張表，不能在它壞掉時放行。
 - 被拒絕的請求每個呼叫者每分鐘最多記 60 筆，之後只累計數量，免得有人用它塞滿磁碟。
@@ -312,18 +377,20 @@ daemon 的 log 只寫呼叫者 id、名稱、動作與結果。
 
 ## 11. 對現有功能的影響
 
-- **手機通知**：每個 worker 從執行中變成閒置，都會推一則「完成」到手機。後台每處理一則聊天訊息就會響一次。建議呼叫者擁有的 worker 不推「完成」，只推「失敗」。
+- **手機通知**：每個 worker 從執行中變成閒置，都會推一則「完成」到手機。後台每處理一則聊天訊息就會響一次。所以呼叫者擁有的 worker 不推「完成」，只推「失敗」。逾時被終止的也不推，因為那是 `terminated`，不是失敗；要查看稽核。
 - **App 的 worker 清單**：會看到這些 worker，不隱藏，使用者才能查看與結束。
+- **累積**：每個問題一個 execution，App 的 worker 清單與 Claude Code 的對話紀錄檔會一直增加。使用說明要寫明「讀完回答後先 terminate 再 archive」，封存後清單預設不顯示。對話紀錄檔不會因此刪除，見 §16。
 - **出版備份**：備份腳本的資料庫清單是固定的，要加上 `nex_callers.db`，由 lead 處理。
 - **管理權杖、裝置、peer 的行為**：不變。
 
 ## 12. 需要上游配合
 
-都不擋這次的工作，也沒有在 Purdex 繞過。
+沒有在 Purdex 繞過。第一項要不要做，看 §7.5 的實測結果；其餘不擋這次的工作。
 
 | 項目 | 現在的限制 |
 |---|---|
-| 委派可帶單輪時限 | 只有全主機一個設定，沒辦法只限制呼叫者（§8.3） |
+| `confined` 不讓模型看到帳號 email | 子行程沿用主機的 `HOME`，CLI 可能把 email 放進上下文（§7.5） |
+| 委派可帶單輪時限 | 只有全主機一個設定，現在由 Purdex 巡查代替（§8.3） |
 | 列表可用 `principal_id` 過濾 | 現在靠 label 查、再逐筆核對（§7.3） |
 | 單筆事件的重播只掃那一筆 | 現在會掃整張事件表（§7.4） |
 
@@ -338,17 +405,18 @@ daemon 的 log 只寫呼叫者 id、名稱、動作與結果。
 - 寫 `writable_paths` 名單裡的檔。
 - 使用登記目錄的 `.mcp.json` 列出的 MCP 伺服器，權限等同那份設定。
 - 讀、中斷、終止、封存這個呼叫者的所有 execution，包含過去的對話內容。
-- 花額度到上限為止：每小時輪數 × 單輪花費，單輪本身沒有上限（§8.3）。
+- 花額度到上限為止：每小時輪數 × 單輪花費，單輪最長 `max_turn_seconds`。
+- 若 §7.5 的實測顯示模型看得到 email：從回答裡問出帳號的 email。
 
-**不必外流也成立的一點**：聊天訊息本來就是不可信輸入，任何能發訊息的人都可能讓 agent 做到前四項。所以登記的目錄裡**不可以放秘密**，包括 `.mcp.json` 的 `headers`。`confined` 准許讀目錄裡的所有檔案。
+**不必外流也成立的一點**：聊天訊息本來就是不可信輸入，任何能發訊息的人都可能讓 agent 做到前四項，加上最後一項。所以登記的目錄裡**不可以放秘密**，包括 `.mcp.json` 的 `headers`。`confined` 准許讀目錄裡的所有檔案。
 
 ### 13.2 做不到的，以及由誰保證
 
 | # | 做不到 | 檢查 | 測試 |
 |---|---|---|---|
-| T1 | 用 daemon 的其他 API | 獨立路由器（§5.1） | 列舉真 daemon 主路由器登記的每個樣式，用呼叫者權杖打，除 §5.2 外全部 403，且主路由器的 handler 一次都沒被呼叫 |
+| T1 | 用 daemon 的其他 API | 獨立路由器（§5.1） | 從原始碼收集每個登記到路由器的樣式，用呼叫者權杖打真的 daemon 處理鏈，除 §5.2 外全部 403，且主路由器一次都沒被呼叫 |
 | T2 | 要求其他等級 | §6.1 | 漏帶、空字串、`null`、`trusted`、`Confined`、`Sandbox_Profile`、重複鍵，都是 400 且引擎沒被呼叫 |
-| T3 | 離開登記的目錄 | §6.2 | `..`、指向外面的 symlink、前綴相似的鄰居目錄、相對路徑、登記目錄本身被換成 symlink |
+| T3 | 離開登記的目錄 | §6.2 | `..`、指向外面的 symlink、前綴相似的鄰居目錄、相對路徑、登記目錄本身被換成 symlink；建立權杖時，和現有目錄相同、在它底下、在它上面都被拒，撤銷後可再登記 |
 | T4 | 接手既有對話，或用其他被禁的欄位 | §6.1 | 每個禁用欄位各一條，加一個不認得的欄位 |
 | T5 | 寫名單外的檔 | §6.1 | 名單外、名單為空、加 `./` 前綴 |
 | T6 | 看到或動到別人的 execution | §7.2 | 對每條單筆路由，用別的呼叫者與管理者建立的 id，都得到和不存在時逐位元組相同的 404 |
@@ -360,10 +428,12 @@ daemon 的 log 只寫呼叫者 id、名稱、動作與結果。
 | T12 | 超過頻率 | §8.2 | 到上限後 429；重開資料庫後仍是 429；稽核寫不進去時 503 且引擎沒被呼叫 |
 | T13 | 撤銷後繼續用 | §4.4 | 下一個請求 401；開著的串流被關；撤銷與建立同時發生時，不留下還在跑的 execution |
 | T14 | 換成別的憑證 | §5.1 | 換 ticket 是 403；`/api/peers` 是 401；管理呼叫者的 API 是 403 |
-| T15 | 從別台使用 | §5.3 | 來源不是本機時 401，內容和錯誤權杖相同 |
+| T15 | 從別台使用 | §5.3 | 來源不是本機時 401；來源是本機但帶 `X-Forwarded-For`、`Forwarded`、`Via` 任一個（含空值）時 401。內容都和錯誤權杖逐位元組相同 |
 | T16 | 從紀錄撈到權杖或內容 | §4.3、§10 | 跑完建立、使用、出錯、撤銷後，在 log、錯誤回應、稽核表、資料庫檔裡找不到合成的權杖與 brief |
+| T17 | 一輪跑超過時限 | §8.3 | 超過時被終止且稽核有 `turn_timeout`；剛好未超過的、別的呼叫者的、管理者的都不受影響；停手前換了一輪就不停；第一次終止失敗，下一次巡查會重試 |
+| T18 | 從回應或事件拿到帳號資料 | §7.5 | 引擎回應放入合成的 email、`account_id`、`transcript_path`、`pid` 與一個未知欄位，單筆、列表、capabilities 都不出現；名單外的事件種類，在事件頁與串流都拿不到 |
 
-T1 的測試要真的組起 daemon 的模組，不用手寫的路由清單，這樣新增路由時測試自動涵蓋。
+T1 不用手寫的路由清單。Go 的 `ServeMux` 沒辦法列出已登記的樣式，所以從原始碼收集，新增路由時自動涵蓋。真正的保證是「主路由器一次都沒被呼叫」這個斷言，它不靠清單完整。
 
 ### 13.3 剩下的風險
 
@@ -388,20 +458,23 @@ T1 的測試要真的組起 daemon 的模組，不用手寫的路由清單，這
 
 | 期 | 內容 | 測試 |
 |---|---|---|
-| **P1 權杖與管理** | `internal/nexcallers`（格式、雜湊、context 身分、資料庫）；nex 模組的管理 API；`pdx nex caller create／list／revoke` | 目錄登記條件、T14 的管理 API 部分、T16 的建立部分。此時權杖還不能用在任何地方 |
-| **P2 認證與讀取** | `TokenAuthWith` 認呼叫者、分流、閘道、只准本機、名稱、單筆查詢、事件、列表、串流、capabilities；撤銷時關串流 | T1、T6（讀取）、T7、T8、T10、T13（請求與串流）、T14、T15 |
-| **P3 寫入** | 建立、送訊息、attach 系列、interrupt、terminate、archive；兩種上限；稽核；撤銷時停掉 execution | T2–T5、T6（寫入）、T9、T11、T12、T13、T16 |
-| **P4 收尾** | 看稽核的 API 與 CLI、保留期限清理、手機通知調整、capability `nex.callers.v1`、給呼叫端的使用說明 | 通知兩條；capability 用真模組驗證 |
+| **P1 權杖與管理** | `internal/nexcallers`（格式、雜湊、context 身分、資料庫）；nex 模組的管理 API；`pdx nex caller create／list／revoke` | T3 的登記與重疊、T14 的管理 API、T16 的建立。此時權杖還不能用在任何地方 |
+| **P2 認證與讀取** | `TokenAuthWith` 認呼叫者、分流、閘道、來源檢查、名稱、單筆查詢、事件、列表、串流、capabilities；撤銷時關串流 | T1、T6（讀取）、T7、T8、T10、T13（請求與串流）、T14、T15、T18 |
+| **P3 稽核與上限** | 稽核表、頻率與同時執行數的計算、每個呼叫者的鎖；還沒有路由用到 | T12 的計數與重開、T16 的稽核表 |
+| **P4 寫入** | 建立、送訊息、attach 系列、interrupt、terminate、archive | T2–T5、T6（寫入）、T9、T11、T12 |
+| **P5 停止** | 巡查：單輪時限、撤銷時停掉 execution | T13（執行中的）、T17 |
+| **P6 收尾** | 看稽核的 API 與 CLI、保留期限清理、手機通知、capability `nex.callers.v1`、使用說明 | 通知三條；capability 用真模組驗證 |
 
-P3 可能接近 800 行，寫 plan 時若超過，就把稽核與上限拆成前一張。
+capability 最後才宣告，呼叫端看不到它就不該使用。
 
-正式發權杖前，要有一次真的 Claude Code 驗收：用合成的呼叫者，在測試目錄跑一輪，走完建立、串流、拿到回答、撤銷。這要先得到 lead 同意。
+**發正式權杖前要全部成立**：六期都已合併並部署；email 的實測有結論（§7.5）；有一次真的 Claude Code 驗收，用 haiku、短的一輪、合成的呼叫者與測試目錄，走完建立、串流、拿到回答、逾時、撤銷。實測與驗收都要先得到 lead 同意。
 
 ## 16. 不在這次範圍
 
 - 換權杖但保留身分（rotate）。用「建新的、撤舊的」代替。
 - 改已建立的呼叫者的設定。同樣用重建代替。
 - 權杖的到期日。
+- 舊 execution 與對話紀錄檔的保留期限與自動清理。
 - `confined` 以外的等級、`claude` 以外的 provider。
 - 依金額或 token 數設上限。
 - 從別台主機使用。
@@ -409,8 +482,10 @@ P3 可能接近 800 行，寫 plan 時若超過，就把稽核與上限拆成前
 - 排隊。超過上限就拒絕。
 - 配對裝置那套的任何改動。
 
-## 17. 請 lead 定的
+## 17. 已定的事（lead，2026-12-31）
 
-1. **單輪時限**（§8.3）：主機有沒有設 `[nex.timeouts] turn`？沒設的話，一輪沒有時間上限。設了會影響所有 worker。建議先向上游提單輪時限；若等不及，再評估由 Purdex 計時中斷呼叫者的 execution，那會是多一期。
-2. **預設上限**：同時 2、每小時 30 輪。發兩把就是兩倍。
-3. **手機通知**（§11）：建議不推「完成」、只推「失敗」。這是使用者看得到的行為，可能要問他。
+1. 單輪時限由 Purdex 計時，每把權杖一個 `max_turn_seconds`，預設 300。全主機的設定不動。
+2. 預設同時 2、每小時 30 輪；實際發的時候逐把決定。
+3. 呼叫者擁有的 worker 不推「完成」，只推「失敗」。由 lead 告知使用者。
+
+還沒定：§7.5 的 email 實測何時做、由誰做。
