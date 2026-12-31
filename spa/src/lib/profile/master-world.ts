@@ -150,7 +150,7 @@ export function masterWorkspaceIds(): ReadonlySet<string> | null {
 
 /**
  * The MASTER world's workspace ids — from the parked master while a local profile is on screen — or `null` while
- * nobody can say where that world is (master-world.ts). `null` is never "no workspaces": every caller below turns
+ * nobody can say where that world is (master-world.ts). `null` is never "no workspaces": every caller turns
  * it into "do nothing yet". Read as an empty list it would make every `tabs.*` of the SOT look unrendered, and
  * under `push` the orphan sweep would DELETE them.
  */

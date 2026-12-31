@@ -64,35 +64,7 @@
 //     had to arrive through it first. The host list is this device's now and
 //     never arrives through the sync; a host id this device does not know is
 //     kept as it is (host ownership H1), not branded or dropped.
-//   - AN EMPTY `tabs.<id>` THAT WAS NEVER AGREED ON, WHILE THE SOT HAS CONTENT,
-//     IS NOT AN EDIT — IT HAS NOT ARRIVED YET. Applying `workspaces` from another
-//     client makes an empty workspace appear here; 500 ms later the collector
-//     reports `tabs.<id>` = the empty tabs. Fed to the reducer while the pull is
-//     still out, that is "dirty + SOT moved" → `lock-conflict`: the user, having
-//     done nothing, would be asked to choose between a blank and the real tabs.
-//     So `onSection` does NOT dispatch a report that is (a) a `tabs.*` section,
-//     (b) with `base.hash === null` (this client never agreed on it), (c) whose
-//     SOT has content, (d) and whose payload is the empty placeholder; it only
-//     pumps the section so the pull happens. While the index has not landed,
-//     (c) is unknown — `sot.hash` is a placeholder then — so such a report is
-//     HELD (the latest per key) and judged when the index lands: SOT has
-//     content → dropped; SOT has nothing → delivered (a workspace created HERE,
-//     which is pushed). A non-empty payload is a real edit and conflicts, as it
-//     should; once there is a base, an empty report is an ordinary one.
-//     EXCEPT DURING A `push` PERIOD (#1450). Every attach starts without a base,
-//     so a workspace this device holds EMPTY — `unsorted` is a fixed id on every
-//     device, and a Hosts tab is never in the payload — while the SOT's has tabs
-//     looked like a placeholder: the report was dropped, the section stayed
-//     clean + moved, and the SOT's tabs were PULLED over a device the user had
-//     just told to replace the SOT. Under `push` the empty report is the edit it
-//     is: dirty + moved → the conflict `push` answers keep-local → pushed empty.
-//     The limit: a workspace a `workspaces` pull ADDED here during the period
-//     (another client moved `workspaces` while it was open) is the very case
-//     the rule is for — its tabs are 500 ms away — and stays a placeholder
-//     (`pulledInThisPeriod`) — from the moment the apply BEGINS: it writes the
-//     stores before it awaits, so while it is awaited only a workspace that was
-//     here before it counts (`workspacesPullInFlight`). The held path is judged
-//     by the same function.
+//   - An empty `tabs.<id>` that was never agreed on may be a placeholder, not an edit: first-reconciliation.ts.
 //   - A `tabs.<id>` DELETION IS NEVER APPLIED BY A PULL. Its workspace still
 //     being here means the `workspaces` change that removes it has not arrived
 //     (two writes, two events, either order): the pull waits (backoff, the index
@@ -127,22 +99,7 @@
 //   - After `dispose()` every continuation checks `disposed` after every
 //     `await` and drops its result: no dispatch, no persistence, no timer.
 //
-// THE FIRST RECONCILIATION (spec §4.9, decision 10) — while `initialDirection()`
-// is not null
-//   A client that has just attached never agreed with the SOT on anything, so a
-//   section both sides hold is dirty + moved → `lock-conflict`. The state
-//   machine is right: it cannot know which side to keep. The user said so when
-//   they attached — `push` (this machine overwrites the SOT) or `pull` (the SOT
-//   overwrites this machine) — and during this period the executor answers the
-//   lock on their behalf, THROUGH THE SAME DOOR the user would use: `locked` is
-//   dispatched as always and `resolved{keep}` right after it (`pull` → 'sot' →
-//   forcePull; `push` → 'local' → rebase, push). `locked:reset` likewise, and a
-//   lock restored from the section store or made by a 409.
-//   - NOT `locked:invalid` (the payload cannot be applied; no direction fixes
-//     that), not the schema lock, not `profileGone`.
-//   - Under `push`, a 409 whose sent snapshot is no longer what the stores hold
-//     is answered like any other: keep-local pushes what the stores hold NOW
-//     (spec 2026-09-28 D2), so the edit made since goes out — nothing is undone.
+// THE FIRST RECONCILIATION — first-reconciliation.ts. What stays here: the orphan deletes and the `pull` gate.
 //   - `push` means this machine REPLACES the SOT, so a `tabs.<id>` another
 //     client left there, whose workspace is not here, must not stay behind as an
 //     orphan. Once `workspaces` is up to date such a section (no local content,
@@ -158,31 +115,7 @@
 //     would plant an orphan only to delete it again. (An
 //     empty SOT has nothing to take: `workspaces` is pushed by the ordinary
 //     rules, becomes up to date, and the tabs follow.)
-//   - ONE PERIOD PER EXECUTOR, and it never re-opens. An attach — to the same
-//     master too — gets a NEW executor from the start layer (and cleared bases,
-//     without which a direction means little: a section that is dirty against a
-//     base it still holds is simply pushed, `pull` or not). An executor born
-//     without a direction has no period at all. So a direction that is stored
-//     once the period is over — the callee did not clear it, or some path set
-//     it without rebuilding the driver — is STALE: it answers no lock (that
-//     would be a silent overwrite hours later, in a direction nobody confirmed
-//     for THAT conflict), it is reported (`stale-direction`) and handed back
-//     through `onInitialSettled()` once per appearance so that it gets cleared.
-//     The check runs at the end of every round, action or not.
-//   - It ends when, with an index SEEN by this executor, every section is up to
-//     date (clean, index fresh, SOT not moved, nothing in flight / forced /
-//     to restore / running), the write queue is empty, no placeholder is held
-//     and nothing is locked: `onInitialSettled()`; the start
-//     layer clears the stored direction. A `tabs.*` section that cannot be
-//     rendered here (no such workspace, no local content) does not count: it is
-//     carried, and would otherwise hold the period open for ever.
-//   - IT NEVER ENDS BY TIMEOUT. Offline, a `locked:invalid`, a schema lock: the
-//     direction stays and the period resumes at the next connect, reload
-//     included. Ending it early would be SAFE — later conflicts go to the user —
-//     but "pull onto a new machine" would then turn into a dialog per section
-//     whenever the first attempt was cut short. The cost of the choice made
-//     here: a conflict that arises while the period is still open (another
-//     client writing meanwhile) is settled by the direction, not by the user.
+//   - When the period ends, and a direction that turns up after it: first-reconciliation.ts.
 //
 // WHAT THE START LAYER (Task 11) OWES THIS FILE
 //   - `onReconnected()` whenever the master host's event stream (re)connects —
@@ -215,6 +148,7 @@ import { applySectionToStores } from './apply-to-stores'
 import type { ApplyOutcome, InvalidReason } from './apply-to-stores'
 import { upcastLegacySettings, upcastLegacyTabs } from './applier'
 import type { SectionReport } from './collector'
+import { createFirstReconciliation, isUnrendered } from './first-reconciliation'
 import { hashSection, structuralKey } from './hash'
 import type { Executor, ExecutorDeps, ExecutorStatus, SectionDetail, SectionLock } from './executor-types'
 import { localWorkspaceIds } from './master-world'
@@ -265,13 +199,6 @@ function isPayload(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
-/** `{order: [], tabs: {}}` — what a workspace with no tab builds. */
-function isEmptyTabs(payload: unknown): boolean {
-  if (!isPayload(payload)) return false
-  const { order, tabs } = payload
-  return Array.isArray(order) && order.length === 0 && isPayload(tabs) && Object.keys(tabs).length === 0
-}
-
 function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
@@ -309,14 +236,6 @@ export function createExecutor(deps: ExecutorDeps): Executor {
   /** `restore-local` whose payload is in neither stash, by the hash that is missing. */
   const parkedRestore = new Map<string, string>()
 
-  /** Empty `tabs.*` placeholders reported before the index landed: the latest per key (see the header). */
-  const heldPlaceholders = new Map<string, SectionReport>()
-  /** Workspaces a `workspaces` pull ADDED here during this executor's life (#1450): their empty `tabs.<id>` stays a
-   *  placeholder under `push` too (see the header). Per executor, never persisted — every attach is a new period. */
-  const pulledInThisPeriod = new Set<string>()
-  /** A `workspaces` pull's apply is being awaited: the ids here BEFORE it began ('all' = the world was unsettled). */
-  let workspacesPullInFlight: Set<string> | 'all' | null = null
-
   /** Last signature a persist was ATTEMPTED with, so a refused write is not retried on every event. */
   const attempted = new Map<string, string>()
   const storedConflict = new Set<string>()
@@ -332,12 +251,6 @@ export function createExecutor(deps: ExecutorDeps): Executor {
   const queue: Array<{ key: string; send: () => Promise<Finish>; fail: () => void; done: (f: Finish) => void }> = []
   let draining = false
 
-  /** The first reconciliation (see the header). */
-  let indexSeen = false
-  /** This executor's ONE period is over (or never was: born without a direction). Never goes back. */
-  let periodOver = false
-  /** A direction seen after the period: reported and handed back once per appearance. */
-  let staleNotified = false
   /** Orphan deletes queued or out, and the ones already tried (never again by this executor). */
   const orphanPending = new Set<string>()
   const orphanTried = new Set<string>()
@@ -549,7 +462,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
     pruneMemoryStash()
     forgetIfGone(key, next)
     emitStatus()
-    const keep = answerFor(next)
+    const keep = first.answerFor(next)
     if (keep !== null) {
       dispatch(key, { type: 'resolved', keep }, pumpAfter)
       return true
@@ -558,17 +471,12 @@ export function createExecutor(deps: ExecutorDeps): Executor {
       pump(key)
       // `workspaces` gates every `tabs.*` pull and `settings`
       pumpGatedBy(key)
-      checkSettled()
+      first.checkSettled()
     }
     return true
   }
 
   /* ─── the first reconciliation ─── */
-
-  /** The direction while THIS executor's period is open; null afterwards, whatever the store says (see the header). */
-  function direction(): 'push' | 'pull' | null {
-    return periodOver ? null : storedDirection()
-  }
 
   function storedDirection(): 'push' | 'pull' | null {
     if (deps.initialDirection === undefined) return null
@@ -576,20 +484,10 @@ export function createExecutor(deps: ExecutorDeps): Executor {
     return d === 'push' || d === 'pull' ? d : null
   }
 
-  /** What the direction answers to this lock, or null: not locked, not its to answer, or no direction. */
-  function answerFor(s: SectionSyncState): 'local' | 'sot' | null {
-    if (s.status !== 'locked:conflict' && s.status !== 'locked:reset') return null
-    const d = direction()
-    if (d === null) return null
-    if (d === 'pull') return 'sot'
-    // keep-local pushes the live stores (spec 2026-09-28 D2) — edits made since the 409 included — which is what `push` means
-    return 'local'
-  }
-
   /** Locks that were not made under this direction: restored from the store, or older than the attach. */
   function answerStandingLocks(): void {
     for (const [key, s] of [...sections]) {
-      const keep = answerFor(s)
+      const keep = first.answerFor(s)
       if (keep !== null) dispatch(key, { type: 'resolved', keep }, false)
     }
   }
@@ -606,18 +504,9 @@ export function createExecutor(deps: ExecutorDeps): Executor {
     return GATES.every(upToDate)
   }
 
-  /** A `tabs.*` the SOT holds, this client never had, and whose workspace is not here. */
-  function isUnrendered(key: string, s: SectionSyncState): boolean {
-    if (sectionKind(key) !== 'tabs' || s.currentHash !== null || s.base.hash !== null || s.sot.hash === null) return false
-    const id = workspaceIdOf(key)
-    if (id === null) return true
-    const ids = localWorkspaceIds()
-    return ids !== null && !ids.includes(id) // unsettled: not known to be missing — no sweep, and the period stays open
-  }
-
   /** `push` only: queue the delete of every unrendered `tabs.*`, once `workspaces` says what this machine has. */
   function sweepOrphans(): void {
-    if (disposed || profileGone || schemaLock !== null || blocked || !indexSeen || direction() !== 'push') return
+    if (disposed || profileGone || schemaLock !== null || blocked || !first.isIndexSeen() || first.direction() !== 'push') return
     if (!deps.isReachable() || !gatesUpToDate()) return
     let queued = false
     for (const [key, s] of [...sections]) {
@@ -632,7 +521,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
         fail: () => undefined,
         done: () => {
           orphanPending.delete(key)
-          checkSettled()
+          first.checkSettled()
         },
       })
     }
@@ -645,7 +534,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
     const s = sections.get(key)
     orphanDeferred.add(key) // until proven otherwise
     // Decided on the CURRENT state: still `push`, still the rev that was judged, still not here.
-    if (schemaLock !== null || profileGone || blocked || direction() !== 'push') return WAIT
+    if (schemaLock !== null || profileGone || blocked || first.direction() !== 'push') return WAIT
     if (s === undefined || s.sot.rev !== rev || !isUnrendered(key, s)) return WAIT
     if (!deps.isLeader()) {
       problem('not-leader', 'the lease is not ours: the write was not sent', key)
@@ -674,43 +563,9 @@ export function createExecutor(deps: ExecutorDeps): Executor {
     return WAIT
   }
 
-  function handBack(): void {
-    try {
-      deps.onInitialSettled?.()
-    } catch {
-      // a listener's bug is not the driver's
-    }
-  }
-
-  /** The end of the first reconciliation (see the header). Runs at the end of EVERY round — one with no action too. */
-  function checkSettled(): void {
-    if (disposed) return
-    if (periodOver) {
-      // A direction that is (still, or again) stored belongs to no period of this
-      // executor. It answers nothing here; say so and hand it back to be cleared.
-      if (storedDirection() === null) staleNotified = false
-      else if (!staleNotified) {
-        staleNotified = true
-        problem('stale-direction', 'a direction is stored but the first reconciliation of this driver is over; conflicts go to the user')
-        handBack()
-      }
-      return
-    }
-    if (!indexSeen || profileGone || schemaLock !== null || blocked) return
-    sweepOrphans() // `push`: what it queues keeps the period open (`orphanPending`)
-    if (reindexing || draining || queue.length > 0 || orphanPending.size > 0 || orphanDeferred.size > 0 || heldPlaceholders.size > 0) return
-    for (const [key, s] of sections) {
-      if (isUnrendered(key, s) && !s.indexStale) continue
-      if (!upToDate(key)) return
-    }
-    periodOver = true
-    handBack()
-    checkSettled() // not cleared by the callee → stale, from this moment
-  }
-
   function pumpAll(): void {
     for (const key of [...sections.keys()]) pump(key)
-    checkSettled()
+    first.checkSettled()
   }
 
   function pumpTabs(): void {
@@ -784,7 +639,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
         if (s !== undefined) forgetIfGone(key, s)
         settleManual()
         if (GATES.includes(key)) sweepOrphans()
-        checkSettled()
+        first.checkSettled()
       })
   }
 
@@ -839,7 +694,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
         if (schemaLock !== null || blocked || backingOff(key)) return
         // The first reconciliation, `pull`: nothing of a workspace's goes out before the SOT's `workspaces` is in.
         // Nor of a workspace the pull has just removed (the collector's `null` for it is 500 ms away).
-        if (sectionKind(key) === 'tabs' && action.do === 'push' && direction() === 'pull') {
+        if (sectionKind(key) === 'tabs' && action.do === 'push' && first.direction() === 'pull') {
           const id = workspaceIdOf(key)
           if (!gatesUpToDate() || id === null || !(localWorkspaceIds()?.includes(id) ?? false)) return
         }
@@ -872,7 +727,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
         if (reindexForced) requestReindex()
         settleManual()
         sweepOrphans()
-        checkSettled()
+        first.checkSettled()
       })
   }
 
@@ -932,9 +787,9 @@ export function createExecutor(deps: ExecutorDeps): Executor {
       dispatch(m.section, { type: 'sot-index', epoch: initialSectionState(null).indexEpoch, entry: { rev: m.rev, hash: m.hash } }, false)
     }
 
-    indexSeen = true
+    first.markIndexSeen()
     orphanDeferred.clear()
-    settleHeldPlaceholders()
+    first.settleHeld(deliver)
     reportSectionSet(entry.sections.map((m) => m.section))
     answered()
   }
@@ -949,48 +804,16 @@ export function createExecutor(deps: ExecutorDeps): Executor {
     pump(r.key)
   }
 
-  /** `'edit'` — an ordinary report · `'not-arrived'` — drop it, the SOT's content
-   *  is on its way · `'unknown'` — the index has not landed, hold it. */
-  function judgePlaceholder(r: SectionReport): 'edit' | 'not-arrived' | 'unknown' {
-    if (sectionKind(r.key) !== 'tabs' || !isEmptyTabs(r.payload)) return 'edit'
-    const s = sections.get(r.key) // none = `initialSectionState`: no base, index never seen
-    if (s === undefined) return 'unknown'
-    if (s.base.hash !== null) return 'edit'
-    if (s.sot.hash !== null) return pushReplaces(r.key) ? 'edit' : 'not-arrived'
-    return s.indexStale ? 'unknown' : 'edit'
-  }
-
-  /** `push`: this device's (empty) workspace replaces the SOT's tabs — unless a pull brought the workspace in (#1450). */
-  function pushReplaces(key: string): boolean {
-    const id = workspaceIdOf(key)
-    if (direction() !== 'push' || id === null || pulledInThisPeriod.has(id)) return false
-    // a `workspaces` apply still awaited: only a workspace that was here before it began is this device's
-    return workspacesPullInFlight === null || (workspacesPullInFlight !== 'all' && workspacesPullInFlight.has(id))
-  }
-
   function online(): boolean {
     return deps.isReachable() && (manual || deps.autoSync())
   }
 
   function receive(r: SectionReport): void {
-    const verdict = judgePlaceholder(r)
-    heldPlaceholders.delete(r.key) // whatever was held, this report is newer
+    const verdict = first.judge(r)
     if (verdict === 'edit') return deliver(r)
     if (verdict === 'not-arrived') return pump(r.key)
-    heldPlaceholders.set(r.key, r)
     // A section with no state asks nobody for an index: ask on its behalf.
     if (online()) requestReindex()
-  }
-
-  /** The index has landed: judge what was held. Still unknown (its answer was discarded) → keep holding. */
-  function settleHeldPlaceholders(): void {
-    for (const [key, r] of [...heldPlaceholders]) {
-      if (sections.get(key)?.indexStale === true) continue
-      heldPlaceholders.delete(key)
-      const s = sections.get(key)
-      // no state = the index does not list it = the SOT has nothing
-      if (s === undefined || judgePlaceholder(r) !== 'not-arrived') deliver(r)
-    }
   }
 
   /** `create` / `remove` need no action here (see the report of Task 9): the
@@ -1054,7 +877,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
     } finally {
       draining = false
     }
-    checkSettled()
+    first.checkSettled()
   }
 
   function closeFlight(key: string, token: FlightToken): void {
@@ -1211,10 +1034,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
     // screen — and its empty `tabs.<id>` can be reported — while this is still awaited. The guard is up before the
     // apply starts: until it is down, only a workspace that was here before counts as this device's. A world
     // unsettled before the apply guards every id — the safe side (a placeholder).
-    if (key === 'workspaces') {
-      const ids = localWorkspaceIds()
-      workspacesPullInFlight = ids === null ? 'all' : new Set(ids)
-    }
+    const applied = key === 'workspaces' ? first.beginWorkspacesApply() : null
     let outcome: ApplyOutcome
     try {
       outcome = await applySectionToStores(key as ProfileSectionKey, payload, { masterHostId: hostId })
@@ -1224,11 +1044,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
       return failed(key)
     } finally {
       // Whatever the outcome (ok, refused, thrown, disposed): what appeared came from the SOT; the guard goes down.
-      if (key === 'workspaces' && workspacesPullInFlight !== null) {
-        const before = workspacesPullInFlight
-        for (const id of localWorkspaceIds() ?? []) if (before === 'all' || !before.has(id)) pulledInThisPeriod.add(id)
-        workspacesPullInFlight = null
-      }
+      applied?.()
     }
     if (disposed) return WAIT
 
@@ -1420,8 +1236,17 @@ export function createExecutor(deps: ExecutorDeps): Executor {
     if (dropSection(profileId, key) !== 'ok') problem('persist-failed', 'the section store refused to drop a retired section', key)
   }
     lastStatus = JSON.stringify(status())
-  // Born without a direction = an ordinary run (a reload after the period): there is no period to open later.
-  periodOver = storedDirection() === null
+  const first = createFirstReconciliation({
+    sections,
+    storedDirection,
+    onInitialSettled: () => deps.onInitialSettled?.(),
+    problem,
+    isDisposed: () => disposed,
+    isHalted: () => profileGone || schemaLock !== null || blocked,
+    hasWork: () => reindexing || draining || queue.length > 0 || orphanPending.size > 0 || orphanDeferred.size > 0,
+    upToDate,
+    sweepOrphans,
+  })
 
   return {
     onSection(r) {
@@ -1441,7 +1266,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
       for (const key of [...sections.keys()]) dispatch(key, { type: 'reconnected' }, false)
       answerStandingLocks()
       pumpAll()
-      if (heldPlaceholders.size > 0 && online()) requestReindex()
+      if (first.isHolding() && online()) requestReindex()
     },
     syncNow() {
       if (disposed) return
@@ -1449,7 +1274,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
       manual = true
       if (schemaLock !== null) requestReindex(true)
       pumpAll()
-      if (heldPlaceholders.size > 0 && online()) requestReindex()
+      if (first.isHolding() && online()) requestReindex()
       settleManual()
     },
     resolve(section, keep) {

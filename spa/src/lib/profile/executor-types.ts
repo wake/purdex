@@ -1,5 +1,5 @@
 // spa/src/lib/profile/executor-types.ts — the interfaces of the sync driver.
-// "The header" in the comments below is executor.ts's.
+// "The header" in the comments below is executor.ts's; for the attach direction, first-reconciliation.ts's.
 import type { InvalidReason } from './apply-to-stores'
 import type { SectionReport } from './collector'
 import type { ProfileStatus, SchemaLock } from './profile-state'
