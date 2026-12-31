@@ -97,8 +97,8 @@ export async function takeBackQueued(key: string, queue: SendQueue): Promise<voi
   const gen = ++generation
   const started = begin(coreOf(key), gen)
   if (!started) return // one is on its way
-  // What Claude Code's queue holds as this pane renders it; the answer is matched against it.
-  const queued = snapshotOf(rows.get(key) ?? [], queue.entries())
+  // What Claude Code's queue holds as this pane renders it, guessed twice (with and without the sends the daemon has not placed); the answer picks one.
+  const guesses = [true, false].map((wide) => snapshotOf(rows.get(key) ?? [], queue.entries(), wide))
   commit(key, started)
   let outcome
   try { outcome = await takeBack() } catch { outcome = { kind: 'may_have_popped' as const, reason: 'network' } }
@@ -113,7 +113,9 @@ export async function takeBackQueued(key: string, queue: SendQueue): Promise<voi
   if (!landed) return
   clearTimer(key)
   commit(key, landed)
-  if (!answerMatches(queued, outcome.text)) { commit(key, settle(coreOf(key), null)); return } // the queue changed meanwhile: which rows came back is unknown
+  const { text } = outcome
+  const queued = guesses.find((q) => answerMatches(q, text))
+  if (!queued) { commit(key, settle(coreOf(key), null)); return } // the queue changed meanwhile: which rows came back is unknown
   for (const id of entriesToDismiss(queued, queue.entries())) queue.dismiss(id)
   const at = Date.now()
   timers.set(key, setTimeout(() => { timers.delete(key); commit(key, expireHide(coreOf(key), at)) }, HIDE_MS))

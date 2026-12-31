@@ -203,6 +203,10 @@ export interface Stage {
   at: number
   reason?: string
   mode?: 'fill' | 'keys'
+  /** Unix ms on the host's clock: when Enter was pressed, the queue row it is (`at` of header.queued), the transcript item it became. */
+  entered_at?: number
+  queue_at?: number
+  item_id?: string
 }
 
 export interface Snapshot {

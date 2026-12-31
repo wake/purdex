@@ -5,8 +5,8 @@ import { renderHook } from '@testing-library/react'
 import { bindAdapter, clearAllAdapters } from './deck-adapter'
 import { clearAllDrafts, draftKey, readDraft } from './draft-memory'
 import { releasePane, retireStaleSessions } from './pane-release'
-import type { RecallOutcome } from './send'
-import type { QueueEntry, SendQueue } from './send-queue'
+import type { RecallOutcome, SendOutcome } from './send'
+import { SendQueue, UNDO_MS, clearAllSendQueues, type QueueEntry } from './send-queue'
 import { HIDE_MS, clearAllTakeBack, inflightTakeBackCount, isRowHidden, setHeaderUserRows, takeBackQueued, useTakeBackState } from './take-back'
 
 const P = 'p-tbu', H = 'h', S = 's1'
@@ -30,7 +30,7 @@ beforeEach(() => {
   recalls.length = 0; takeBack.mockClear()
   bindAdapter(KEY, { kind: 'terminal', canSend: () => true, recall: true, port: () => ({ submit: async () => ({ kind: 'accepted' as const }), interrupt: async () => ({ kind: 'accepted' as const }) }), upload: null, takeBack })
 })
-afterEach(() => { clearAllDrafts(); clearAllAdapters(); clearAllTakeBack(); vi.useRealTimers() })
+afterEach(() => { clearAllDrafts(); clearAllAdapters(); clearAllTakeBack(); clearAllSendQueues(); vi.useRealTimers() })
 
 describe('matching the answer to the snapshot', () => {
   it('a multi-line queued message is recognised and its row hidden', async () => {
@@ -149,5 +149,80 @@ describe('the invalidation token lives only while a take-back is in flight', () 
     expect(inflightTakeBackCount()).toBe(1)
     clearAllTakeBack()
     expect(inflightTakeBackCount()).toBe(0)
+  })
+})
+
+describe('a sent message the daemon has not placed on the queue for sure', () => {
+  async function realQueue() {
+    const sends: Array<(o: SendOutcome) => void> = []
+    const q = new SendQueue({ submit: () => new Promise<SendOutcome>((resolve) => { sends.push(resolve) }), interrupt: async () => ({ kind: 'accepted' as const }) })
+    const send = async (text: string, stage?: string, o: SendOutcome = { kind: 'handed', mode: 'fill' }) => {
+      const id = q.enqueue(text)
+      await vi.advanceTimersByTimeAsync(UNDO_MS)
+      sends.shift()!(o)
+      await vi.advanceTimersByTimeAsync(0)
+      if (stage) q.setStages({ [id]: { client_msg_id: id, stage, at: 1 } })
+    }
+    return { q, send }
+  }
+  const list = (q: SendQueue, ...texts: string[]) => {
+    const rows = texts.map((text) => ({ text, at: Date.now() }))
+    q.setHeaderQueue(rows)
+    setHeaderUserRows(KEY, rows)
+    return rows
+  }
+  const takeBackWith = async (q: SendQueue, text: string) => {
+    const p = takeBackQueued(KEY, q)
+    await answer({ kind: 'back', text })
+    await p
+  }
+  const left = (q: SendQueue) => q.entries().map((e) => [e.text, e.state])
+
+  it('the only one, `entered` with no row, was on the queue after all: it is dismissed', async () => {
+    const { q, send } = await realQueue()
+    await send('hi', 'entered')
+    await takeBackWith(q, 'hi')
+    expect(readDraft(KEY)).toBe('hi')
+    expect(left(q)).toEqual([])
+  })
+
+  it('it was on the queue behind a listed row: both are dismissed, the row hidden', async () => {
+    const { q, send } = await realQueue()
+    await send('aaa', 'entered')
+    await send('bbb')
+    const rows = list(q, 'bbb')
+    await takeBackWith(q, 'bbb\naaa')
+    expect(left(q)).toEqual([])
+    expect(isRowHidden(stateOf(), rows[0])).toBe(true)
+  })
+
+  it.each([
+    ['`entered`, its Enter eaten by a dialog (HTTP lost first)', 'entered', { kind: 'network' } as SendOutcome],
+    ['`read`, not settled yet', 'read', undefined],
+  ])('%s: the answer without it still matches, and it stays', async (_, stage, outcome) => {
+    const { q, send } = await realQueue()
+    await send('aaa', stage, outcome)
+    await send('bbb')
+    const rows = list(q, 'bbb')
+    await takeBackWith(q, 'bbb')
+    expect(isRowHidden(stateOf(), rows[0])).toBe(true)
+    expect(left(q)).toEqual([['aaa', 'sent']])
+  })
+
+  it('a `read` one is in neither guess: an answer that would include it matches nothing', async () => {
+    const { q, send } = await realQueue()
+    await send('aaa', 'read')
+    await takeBackWith(q, 'aaa')
+    expect(left(q)).toEqual([['aaa', 'sent']])
+  })
+
+  it('neither guess matches: nothing is dismissed or hidden', async () => {
+    const { q, send } = await realQueue()
+    await send('aaa', 'entered')
+    await send('bbb')
+    const rows = list(q, 'bbb')
+    await takeBackWith(q, 'something else')
+    expect(isRowHidden(stateOf(), rows[0])).toBe(false)
+    expect(left(q)).toEqual([['aaa', 'sent'], ['bbb', 'sent']])
   })
 })
