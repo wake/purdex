@@ -20,6 +20,11 @@ const nonTmuxCodePrefix = "cc-"
 // NonTmuxAgentCode is the agent code of a non-tmux CC session.
 func NonTmuxAgentCode(sessionID string) string { return nonTmuxCodePrefix + sessionID }
 
+// interruptBeforeNonTmuxSlotFn runs between a non-tmux hook's checks and its
+// emit slot: a seam so a test can let another hook win that window. Production
+// never reassigns it.
+var interruptBeforeNonTmuxSlotFn = func(*Module) {}
+
 // handleNonTmuxEvent serves a verified hook event from a session that is not
 // inside tmux. There is no pane, so no frame, projection or activity watcher
 // exists for it: the status the provider derives is broadcast under the
@@ -55,20 +60,13 @@ func (m *Module) handleNonTmuxEvent(w http.ResponseWriter, req EventRequest, tra
 	// The agent that caused the session's waiting clears it with its next tool
 	// call (its permission prompt was granted); no frame exists to read, so the
 	// light goes back to running.
-	if isSubagentToolUse(req, result) {
-		if prior, _, ok := m.takeSubagentWait(req, true); ok {
-			result.Status = prior
-		} else {
+	subagentTool := isSubagentToolUse(req, result)
+	if subagentTool {
+		if _, _, ok := m.takeSubagentWait(req, false); !ok {
 			trace.Verify(req, "skipped", "subagent_tool_use", nil)
 			trace.Finish("completed", "subagent_tool_use")
 			respond()
 			return
-		}
-	} else if req.AgentType == "cc" && result.Status != "" {
-		if result.Status == agentpkg.StatusWaiting {
-			m.noteWaiting(req, "")
-		} else {
-			m.dropWait(req)
 		}
 	}
 	// The event is accepted and derived (nothing below can fail it): the turn end goes out here, before the
@@ -83,10 +81,34 @@ func (m *Module) handleNonTmuxEvent(w http.ResponseWriter, req EventRequest, tra
 	// No pane, so no projection: the slot is entered with an empty session
 	// name and the frame comes from the derive result alone.
 	var normalized agentpkg.NormalizedEvent
-	m.emitSession(kindNonTmux, code, "", func(*SessionProjection) (agentpkg.NormalizedEvent, bool) {
+	interruptBeforeNonTmuxSlotFn(m)
+	sent := m.emitSession(kindNonTmux, code, "", func(*SessionProjection) (agentpkg.NormalizedEvent, bool) {
+		// In the slot: the wait record and the light must change in one order.
+		if subagentTool {
+			prior, _, ok := m.takeSubagentWait(req, true)
+			if !ok {
+				return agentpkg.NormalizedEvent{}, false
+			}
+			result.Status = prior
+		} else if req.AgentType == "cc" && result.Status != "" {
+			var accepted bool
+			if result.Status == agentpkg.StatusWaiting {
+				accepted = m.noteWaiting(req, "")
+			} else {
+				accepted = m.dropWait(req)
+			}
+			if !accepted {
+				return agentpkg.NormalizedEvent{}, false
+			}
+		}
 		normalized = buildProjectionNormalized(nil, req.AgentType, req.PurdexName, time.Now().UnixNano(), result)
 		return normalized, true
 	})
+	if !sent {
+		trace.Finish("completed", "stale_hook")
+		respond()
+		return
+	}
 	if isDevMode() {
 		log.Printf("[broadcast] session=%s non_tmux=true raw_event_name=%s", code, normalized.RawEventName)
 	}
