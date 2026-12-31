@@ -65,7 +65,11 @@ func (m *Module) spawnRegister(op spawnRow) (*team.Origin, bool) {
 	last := "" // what the previous poll found missing: the timeout's detail says it (#2853)
 	for {
 		if m.now() >= op.LaunchedAt+m.spawnBudget {
-			m.timeOutSpawn(op, m.lookAtTimedOutPane(op, last))
+			seen := m.lookAtTimedOutPane(op, last)
+			if m.stopping() { // meanwhile: the next boot times it out
+				return nil, false
+			}
+			m.timeOutSpawn(op, seen)
 			return nil, false
 		}
 		o, missing := m.paneState(op.PaneID) // one read of the frames and the registry per poll

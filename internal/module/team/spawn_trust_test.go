@@ -139,3 +139,24 @@ func TestLookAtTimedOutPane_IsBoundedAndEndsWithStop(t *testing.T) {
 		t.Fatalf("deadline %v %v, want one within %v", at, ok, paneLookTimeout)
 	}
 }
+
+// stoppingPane is a look during which the daemon begins to stop.
+type stoppingPane struct {
+	*tmux.FakeExecutor
+	stop context.CancelFunc
+}
+
+func (p stoppingPane) PaneScreen(ctx context.Context, _, _ string) (tmux.PaneIdentity, string, error) {
+	p.stop()
+	return tmux.PaneIdentity{}, "", ctx.Err()
+}
+
+// A daemon that stops during the look leaves the op to the next boot, as at any other poll: it neither fails it nor kills its session.
+func TestSpawn_StopDuringTheLookLeavesTheOpRunning(t *testing.T) {
+	f, root := newSpawnFixture(t, 1)
+	f.m.tmux = stoppingPane{f.tmux, f.m.stopCancel}
+	f.m.spawnSleep = func(context.Context, time.Duration) { f.clock.Add(61_000) }
+	if op := f.runOp(1, root, nil); op.State != team.SpawnRunning || op.Step != team.StepLaunched || len(f.tmux.KillIfInstanceCalls()) != 0 {
+		t.Fatalf("op %s at %s, kills %+v", op.State, op.Step, f.tmux.KillIfInstanceCalls())
+	}
+}
