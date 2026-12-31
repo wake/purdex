@@ -34,8 +34,11 @@ const (
 
 // openCallers opens the callers' database. A failure leaves the engine alone: only these routes answer 503.
 func (m *Module) openCallers(dataDir string) {
-	m.resolveCallerBounds(dataDir)
-	st, err := callerdb.Open(filepath.Join(dataDir, callersDBFile), time.Now)
+	err := m.resolveCallerBounds(dataDir)
+	var st *callerdb.Store
+	if err == nil { // the resolved path: SQLite opens it again for each new connection
+		st, err = callerdb.Open(filepath.Join(m.callersDataDir, callersDBFile), time.Now)
+	}
 	if err != nil {
 		m.logf("nex: scoped callers unavailable: %v", err)
 		return

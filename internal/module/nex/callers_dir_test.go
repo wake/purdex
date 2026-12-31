@@ -3,6 +3,7 @@ package nex
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -84,4 +85,17 @@ func TestCheckCallerDir_BoundsOfTheStart(t *testing.T) {
 	require.NoError(t, os.Mkdir(chat, 0o755))
 	_, err = f.m.checkCallerDir(chat)
 	assert.NoError(t, err, "below the root in use")
+
+	var wg sync.WaitGroup
+	for range 20 { // more at once than the pool keeps, so it opens new connections
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := f.m.callers.List()
+			assert.NoError(t, err)
+		}()
+	}
+	wg.Wait()
+	_, err = os.Stat(filepath.Join(elsewhere, callersDBFile))
+	assert.ErrorIs(t, err, os.ErrNotExist, "a new connection opened the database through the repointed symlink")
 }

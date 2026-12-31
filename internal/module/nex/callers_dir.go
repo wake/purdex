@@ -11,13 +11,14 @@ import (
 
 // resolveCallerBounds resolves the roots and the data dir once, at Init, as the engine does with its roots and as the open
 // databases are fixed by then: a symlink repointed while the daemon runs changes neither.
-func (m *Module) resolveCallerBounds(dataDir string) {
+func (m *Module) resolveCallerBounds(dataDir string) (err error) {
 	for _, r := range slices.Concat(m.expanded.RepoRoots, m.expanded.ServiceRoots) {
 		if root, err := filepath.EvalSymlinks(r); err == nil { // a root that is not there holds nothing
 			m.callersRoots = append(m.callersRoots, root)
 		}
 	}
-	m.callersDataDir, _ = filepath.EvalSymlinks(dataDir) // "" when it cannot be resolved: then no directory is accepted
+	m.callersDataDir, err = filepath.EvalSymlinks(dataDir)
+	return err
 }
 
 // checkCallerDir resolves a directory asked for a caller and refuses one a caller must not have (caller token spec §4.2): it has
@@ -42,9 +43,6 @@ func (m *Module) checkCallerDir(raw string) (string, error) {
 	}
 	if !below {
 		return "", errors.New("dir must be below one of the repo or service roots")
-	}
-	if m.callersDataDir == "" {
-		return "", errors.New("the daemon's data directory could not be resolved when it started")
 	}
 	if callerdb.Within(dir, m.callersDataDir) || callerdb.Within(m.callersDataDir, dir) {
 		return "", errors.New("dir must be apart from the daemon's data directory")
