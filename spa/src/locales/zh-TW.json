@@ -806,6 +806,7 @@
 
   "browser.provider_label": "瀏覽器",
   "browser.url_placeholder": "輸入網址...",
+  "browser.this_mac": "這台 Mac",
   "browser.open_external": "在瀏覽器中開啟",
   "browser.copy_url": "複製網址",
   "browser.pop_out": "在 Mini Browser 開啟",
@@ -823,6 +824,12 @@
   "browser.error.timeout": "網站太久沒有回應",
   "browser.error.cert": "網站的憑證有問題，無法安全連線",
   "browser.error.other": "無法載入網頁（{{code}}）",
+  "browser.error.port_closed": "{{host}} 的 port {{port}} 沒有服務在執行",
+  "browser.error.host_offline": "連不到 {{host}}",
+  "browser.error.unauthorized": "{{host}} 需要重新配對",
+  "browser.error.unsupported": "請先更新 {{host}} 的 Purdex",
+  "browser.error.host_missing": "找不到這台主機",
+  "browser.error.https_loopback": "不支援 https 的 localhost，請改用 http",
   "browser.error.retry": "重試",
 
   "tray.show_window": "顯示視窗",

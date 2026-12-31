@@ -6,6 +6,7 @@ import { registerModule } from '../lib/module-registry'
 import { resetAndRegisterBuiltinModules } from '../lib/__tests__/test-bootstrap-harness'
 import { clearAllFinds, findKey, requestFind } from '../lib/conversations/find-memory'
 import { useUISettingsStore } from '../stores/useUISettingsStore'
+import { useHostStore } from '../stores/useHostStore'
 import { createTab, type Tab } from '../types/tab'
 
 afterEach(() => {
@@ -153,5 +154,31 @@ describe('the download rows across tab switches', () => {
     expect(api.requestBrowserViewState).toHaveBeenCalledTimes(2)
     send()
     expect(screen.getByText('a.zip')).toBeInTheDocument()
+  })
+})
+
+describe('a host pane across tab switches', () => {
+  it('opens on the same host after the remount, never on this Mac', () => {
+    const api = { openBrowserView: vi.fn(), openHostBrowserView: vi.fn() }
+    ;(window as unknown as Record<string, unknown>).electronAPI = api
+    resetAndRegisterBuiltinModules()
+    registerModule({ id: 'dashboard', name: 'Dashboard', panes: [{ kind: 'dashboard', component: () => null }] })
+    useUISettingsStore.setState({ keepAliveCount: 0 })
+
+    useHostStore.setState({ hosts: { h1: { id: 'h1', name: 'mlab', ip: '100.64.0.9', port: 7860, order: 0 } }, hostOrder: ['h1'] })
+
+    const web = createTab({ kind: 'browser', url: 'http://localhost:1/', hostId: 'h1' })
+    const dash = createTab({ kind: 'dashboard' })
+    const all = [web, dash]
+    const { rerender } = render(<TabContent activeTab={web} allTabs={all} />)
+    rerender(<TabContent activeTab={dash} allTabs={all} />)
+    rerender(<TabContent activeTab={web} allTabs={all} />)
+
+    expect(screen.getByRole('textbox')).toHaveValue('http://localhost:1/')
+    expect(screen.getByRole('img', { name: 'mlab' })).toBeInTheDocument()
+    expect(api.openHostBrowserView).toHaveBeenCalledTimes(2)
+    expect(api.openHostBrowserView.mock.calls[1]).toEqual(api.openHostBrowserView.mock.calls[0])
+    expect(api.openHostBrowserView.mock.calls[1][3]).toBe('h1')
+    expect(api.openBrowserView).not.toHaveBeenCalled()
   })
 })

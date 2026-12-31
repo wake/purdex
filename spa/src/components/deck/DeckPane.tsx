@@ -10,6 +10,7 @@ import { useActivationFocus } from '../../hooks/useActivationFocus'
 import type { PaneConversation } from '../../hooks/useConversationOfPane'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { conversationBinding, openPanel, type PanelContent } from '../../lib/conversations/panel-memory'
+import { ConversationHostContext } from './conversation-host'
 import { DeckUnreadable } from './DeckUnreadable'
 import { DeckView, type DeckViewProps } from './DeckView'
 import { SessionPanelSplit } from './SessionPanelSplit'
@@ -83,12 +84,14 @@ export function DeckPane({ paneId, conversation, isActive, isFocusTarget, onSwit
   } else {
     const { hostId, sessionId, entry } = conversation
     body = (
+      <ConversationHostContext.Provider value={hostId}>
       <SessionSidebar paneKey={paneId} binding={binding} hostId={hostId} sessionId={sessionId} visible={isActive}>
       <SessionPanelSplit paneKey={paneId} binding={binding} turns={entry.doc.turns} active={isActive && isFocusTarget} visible={isActive} status={entry.doc.header?.status ?? 'unknown'} capabilities={entry.doc.capabilities ?? undefined}>
         <DeckView key={sessionId} paneId={paneId} hostId={hostId} sessionId={sessionId} entry={entry}
           onSwitchToTerminal={onSwitchToTerminal} footer={footer} onOpenPanel={onOpenPanel} live={live} tail={tail} seat={seat} />
       </SessionPanelSplit>
       </SessionSidebar>
+      </ConversationHostContext.Provider>
     )
   }
   return (
