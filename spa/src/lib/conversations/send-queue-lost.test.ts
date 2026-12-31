@@ -109,13 +109,13 @@ describe('judgeQueue', () => {
     expect(b1.stage).toMatchObject({ stage: 'queued', queue_at: 22_000 })
   })
 
-  it('a row another pane\'s message claimed is not this one\'s', () => {
-    // the other pane holds the LATER row: paired in order without the exclusion, it would take the earlier one and this one the later
-    const a1 = entry('a', { matched: true, claimAt: 22_000, claimText: 'hi', stage: { stage: 'queued', at: 1, entered_at: 10_000 } })
+  // both orders: the earlier row catches an exclusion that only counts the other pane's claim (`onRow`) but leaves its row, the later one no exclusion at all
+  it.each([['the earlier', 21_000, 22_000], ['the later', 22_000, 21_000]])('a row another pane\'s message claimed is not this one\'s (it holds %s row)', (_name, theirs, mine) => {
+    const a1 = entry('a', { matched: true, claimAt: theirs, claimText: 'hi', stage: { stage: 'queued', at: 1, entered_at: 10_000 } })
     const b1 = entry('b', { state: 'maybe', lost: { from: 20_000, at: 0, sawQueued: false }, stage: { stage: 'unknown', at: 1, reason: 'ledger_lost' } })
     const rows = [row(21_000), row(22_000)]
     judgeQueue([b1], [], ev({ shownRows: rows, rawRows: rows }), new Set(), NOW, [a1])
-    expect(b1.stage).toMatchObject({ stage: 'queued', queue_at: 21_000 })
+    expect(b1.stage).toMatchObject({ stage: 'queued', queue_at: mine })
     expect(a1.stage).toMatchObject({ stage: 'queued', at: 1 }) // read, never written
   })
 })
