@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -55,19 +56,14 @@ type Caller struct {
 type Store struct {
 	db  *sql.DB
 	now func() time.Time
+
+	beforeNote func() // test seam: runs before Authenticate writes last_used_at (nil in production)
 }
 
 // Open opens (or creates) the store at path.
 func Open(path string, now func() time.Time) (*Store, error) {
-	// The rows are hashes of credentials and the data dir is world-readable: create the file owner-only BEFORE SQLite does,
-	// and tighten an older one.
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, dbFileMode)
-	if err != nil {
-		return nil, errors.New("open nex callers db: cannot create the file")
-	}
-	f.Close()
-	if err := os.Chmod(path, dbFileMode); err != nil {
-		return nil, errors.New("open nex callers db: cannot restrict the file")
+	if err := restrict(path); err != nil {
+		return nil, err
 	}
 	// _txlock=immediate: Create reads the live rows and then writes, so two of them must not both read first.
 	db, err := sql.Open("sqlite", "file:"+(&url.URL{Path: path}).EscapedPath()+"?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(wal)")
@@ -78,14 +74,23 @@ func Open(path string, now func() time.Time) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate nex callers db: %w", err)
 	}
-	// SQLite makes the WAL siblings with the main file's mode; this covers one left over from an older run.
-	for _, suffix := range []string{"-wal", "-shm"} {
+	return &Store{db: db, now: now}, nil
+}
+
+// restrict makes the file owner-only BEFORE SQLite opens it: the rows are hashes of credentials and the data dir is
+// world-readable. SQLite gives new WAL siblings the main file's mode; ones left by an older run or a restore are tightened here.
+func restrict(path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, dbFileMode)
+	if err != nil {
+		return errors.New("open nex callers db: cannot create the file")
+	}
+	f.Close()
+	for _, suffix := range []string{"", "-wal", "-shm"} {
 		if err := os.Chmod(path+suffix, dbFileMode); err != nil && !errors.Is(err, os.ErrNotExist) {
-			db.Close()
-			return nil, errors.New("open nex callers db: cannot restrict a sidecar file")
+			return errors.New("open nex callers db: cannot restrict a file")
 		}
 	}
-	return &Store{db: db, now: now}, nil
+	return nil
 }
 
 func migrate(db *sql.DB) error {
@@ -174,11 +179,33 @@ func checkFree(tx *sql.Tx, name, dir string) error {
 		if n == name {
 			return ErrNameInUse
 		}
-		if d == dir || strings.HasPrefix(d, dir+"/") || strings.HasPrefix(dir, d+"/") {
+		if within(d, dir) || within(dir, d) {
 			return ErrDirOverlaps
 		}
 	}
 	return rows.Err()
+}
+
+// within reports whether dir is parent or somewhere below it. The names are compared, and then the directories themselves: one
+// directory has several names on a case-insensitive volume. Directories that are not there are known by name only.
+func within(dir, parent string) bool {
+	if dir == parent || strings.HasPrefix(dir, parent+"/") {
+		return true
+	}
+	p, err := os.Stat(parent)
+	if err != nil {
+		return false
+	}
+	for {
+		if fi, err := os.Stat(dir); err == nil && os.SameFile(fi, p) {
+			return true
+		}
+		up := filepath.Dir(dir)
+		if up == dir {
+			return false
+		}
+		dir = up
+	}
 }
 
 // list is a string list as its column holds it, never null.
@@ -259,14 +286,17 @@ func (s *Store) Authenticate(token string) (Caller, bool) {
 		return Caller{}, false
 	}
 	c, err := s.Get(id)
-	if err != nil || c.RevokedAt != 0 { // revoked since the comparison
-		return Caller{}, false
-	}
-	if now := s.now().UnixMilli(); now-c.LastUsedAt >= lastUsedEvery.Milliseconds() {
-		// best effort: a failed note of the use must not refuse a valid token
-		if _, err := s.db.Exec(`UPDATE callers SET last_used_at = ? WHERE id = ?`, now, id); err == nil {
-			c.LastUsedAt = now
+	if now := s.now().UnixMilli(); err == nil && now-c.LastUsedAt >= lastUsedEvery.Milliseconds() {
+		if s.beforeNote != nil {
+			s.beforeNote()
 		}
+		// Best effort: a failed note must not refuse a valid token. The conditions are repeated in the statement because other
+		// requests, or a revocation, may have come first; and it can wait for the write lock, so the row is read again after it.
+		_, _ = s.db.Exec(`UPDATE callers SET last_used_at = ? WHERE id = ? AND revoked_at = 0 AND last_used_at <= ?`, now, id, now-lastUsedEvery.Milliseconds())
+		c, err = s.Get(id)
+	}
+	if err != nil || c.RevokedAt != 0 {
+		return Caller{}, false
 	}
 	return c, true
 }

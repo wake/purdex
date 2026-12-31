@@ -146,6 +146,44 @@ func TestCreate_DirOverlap(t *testing.T) {
 	create(t, s, "again", "/r/chat")
 }
 
+// One directory can have several names that no string comparison relates: another case on a case-insensitive volume, a firmlink. A
+// symlink stands in for them here, so the test does not depend on the volume.
+func TestCreate_DirAliasOverlap(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "real", "chat", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "real", "other"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	s := open(t)
+	create(t, s, "chat", filepath.Join(root, "real", "chat"))
+	for _, d := range []string{"alias/chat", "alias/chat/sub", "alias"} {
+		if _, _, err := s.Create(spec("b", filepath.Join(root, d))); !errors.Is(err, ErrDirOverlaps) {
+			t.Errorf("%s: %v, want ErrDirOverlaps", d, err)
+		}
+	}
+	create(t, s, "other", filepath.Join(root, "alias", "other"))
+}
+
+func TestCreate_DirOtherCase(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "chat"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "CHAT")); err != nil {
+		t.Skip("this volume tells the cases apart")
+	}
+	s := open(t)
+	create(t, s, "chat", filepath.Join(root, "chat"))
+	if _, _, err := s.Create(spec("b", filepath.Join(root, "CHAT"))); !errors.Is(err, ErrDirOverlaps) {
+		t.Errorf("the same directory in another case: %v, want ErrDirOverlaps", err)
+	}
+}
+
 func TestCreate_ConcurrentOverlap(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "c.db")
 	for i, dirs := range [][2]string{{"/a/x", "/a/x/y"}, {"/b/x", "/b/x/y"}, {"/c/x", "/c/x/y"}} {
@@ -265,6 +303,65 @@ func TestAuthenticate_LastUsed(t *testing.T) {
 	used(1_000_000)
 	ck.t = ck.t.Add(time.Second)
 	used(1_060_000)
+}
+
+// The note of the use can wait for the write lock. A caller revoked meanwhile is refused and its row is left alone.
+func TestAuthenticate_RevokedWhileNoting(t *testing.T) {
+	ck := &clock{time.UnixMilli(1_000_000)}
+	s := openAt(t, filepath.Join(t.TempDir(), "c.db"), ck.now)
+	c, tok := create(t, s, "a", "/r/a")
+	s.beforeNote = func() {
+		if _, err := s.Revoke(c.ID); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, ok := s.Authenticate(tok); ok {
+		t.Error("accepted after the revocation was committed")
+	}
+	if got, err := s.Get(c.ID); err != nil || got.LastUsedAt != 0 {
+		t.Errorf("last used = %d %v, want 0: the row was revoked", got.LastUsedAt, err)
+	}
+}
+
+// Requests that all read the same old last_used_at write it once.
+func TestAuthenticate_NotesOnce(t *testing.T) {
+	ck := &clock{time.UnixMilli(1_001_000)}
+	s := openAt(t, filepath.Join(t.TempDir(), "c.db"), ck.now)
+	c, tok := create(t, s, "a", "/r/a")
+	s.beforeNote = func() {
+		s.beforeNote = nil
+		ck.t = time.UnixMilli(1_000_000)
+		if _, ok := s.Authenticate(tok); !ok { // another request, one second older, gets there first
+			t.Error("refused")
+		}
+	}
+	if _, ok := s.Authenticate(tok); !ok {
+		t.Error("refused")
+	}
+	if got, err := s.Get(c.ID); err != nil || got.LastUsedAt != 1_000_000 {
+		t.Errorf("last used = %d %v, want the first note only", got.LastUsedAt, err)
+	}
+}
+
+// SQLite must not get to use a sidecar that others can read.
+func TestOpen_TightensOldSidecarsFirst(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.db")
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if err := os.WriteFile(path+suffix, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path+suffix, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := restrict(path); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if fi, err := os.Stat(path + suffix); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("%q: %v %v, want 0600", suffix, fi, err)
+		}
+	}
 }
 
 func TestOpen_KeepsRows(t *testing.T) {
