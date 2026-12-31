@@ -54,7 +54,7 @@ const manager = {
     find: { find: h.find, close: h.findClose },
   })),
 }
-const mini = { open: vi.fn(), moveToTab: vi.fn() }
+const mini = { open: vi.fn(), moveToTab: vi.fn(), moved: vi.fn() }
 
 const URL_OK = 'https://a.example/x'
 const MAX_URL = 'https://a.example/'.padEnd(2 * 1024 * 1024, 'x')
@@ -98,7 +98,18 @@ afterEach(() => vi.restoreAllMocks())
 describe('sender check', () => {
   it('registers exactly these channels', () => {
     expect([...h.handlers.keys()].sort()).toEqual(CHANNELS.map(([c]) => c).sort())
-    expect([...h.listeners.keys()]).toEqual(['browser-view:link-click'])
+    expect([...h.listeners.keys()]).toEqual(['browser-view:moved-to-tab', 'browser-view:link-click'])
+  })
+
+  it("the answer to a move counts only from an App window's top frame, as an id and a yes or no", () => {
+    const answer = (event: unknown, ...args: unknown[]) => h.listeners.get('browser-view:moved-to-tab')!(event, ...args)
+    answer(from(appPage, {}), 'id', true) // a sub-frame
+    answer(from(appPage, null), 'id', true)
+    answer(from(contents()), 'id', true) // no window
+    for (const args of [[], ['id'], ['id', 1], [7, true], [{ id: 'id' }, true], ['x'.repeat(65), true]]) answer(from(appPage), ...args)
+    expect(mini.moved).not.toHaveBeenCalled()
+    answer(from(appPage), 'id', false)
+    expect(mini.moved.mock.calls).toEqual([[appPage, 'id', false]])
   })
 
   const guest = (session: unknown) => {
