@@ -15,6 +15,7 @@ type subagentWait struct {
 	agentID string
 	prior   agentpkg.Status
 	seq     int64 // identitySeq of the waiting event: older hooks may neither replace nor answer it
+	refused int // older asks turned away: a release matched before one is out of date
 }
 
 type subagentWaits struct {
@@ -50,6 +51,8 @@ func (m *Module) noteWaiting(req EventRequest, prior agentpkg.Status) {
 	defer m.subWaits.mu.Unlock()
 	old, ok := m.subWaits.by[key]
 	if ok && old.seq > req.identitySeq {
+		old.refused++
+		m.subWaits.by[key] = old
 		return
 	}
 	if m.subWaits.by == nil {
@@ -78,25 +81,35 @@ func (m *Module) dropWait(req EventRequest) {
 	m.subWaits.mu.Unlock()
 }
 
-// takeSubagentWait reports the status a subagent's PostToolUse restores: only
-// the agent that caused the recorded waiting clears it, once, and only with a
-// tool call that arrived after the ask. seq is the ask's number: the release is
-// written under it, so whatever arrived after the ask still outranks it.
-// consume drops the record on a match; the tmux path keeps it (frame state
-// guards repeats), the non-tmux path has no frame and consumes.
-func (m *Module) takeSubagentWait(req EventRequest, consume bool) (prior agentpkg.Status, seq int64, matched bool) {
+// matchSubagentWait reports the recorded wait a subagent's PostToolUse answers:
+// only the agent that caused the waiting, and only with a tool call that arrived
+// after the ask. It only reads: the record must survive a lost frame write.
+// The release restores w.prior and is written under w.seq, so whatever arrived
+// after the ask still outranks it.
+func (m *Module) matchSubagentWait(req EventRequest) (w subagentWait, matched bool) {
 	id := rawAgentID(req)
 	key := waitKey(req)
 	m.subWaits.mu.Lock()
 	defer m.subWaits.mu.Unlock()
 	w, ok := m.subWaits.by[key]
 	if !ok || id == "" || w.agentID != id || w.seq > req.identitySeq {
-		return "", 0, false
+		return subagentWait{}, false
 	}
-	if consume {
-		delete(m.subWaits.by, key)
+	return w, true
+}
+
+// takeSubagentWait drops the record if it is still w. false: it was dropped,
+// replaced, or an older ask arrived late, so the matched release is out of date.
+// Only the non-tmux path takes; on the tmux path frame state guards repeats.
+func (m *Module) takeSubagentWait(req EventRequest, w subagentWait) bool {
+	m.subWaits.mu.Lock()
+	defer m.subWaits.mu.Unlock()
+	key := waitKey(req)
+	if now, ok := m.subWaits.by[key]; !ok || now != w {
+		return false
 	}
-	return w.prior, w.seq, true
+	delete(m.subWaits.by, key)
+	return true
 }
 
 // releaseSubagentWait answers the pane's current waiting when req is a tool call
@@ -108,11 +121,11 @@ func (m *Module) releaseSubagentWait(req *EventRequest) (agentpkg.Status, bool) 
 	if m.framePriorStatus(*req) != agentpkg.StatusWaiting {
 		return "", false
 	}
-	prior, seq, ok := m.takeSubagentWait(*req, false)
+	w, ok := m.matchSubagentWait(*req)
 	if ok {
-		req.statusSeq = seq
+		req.statusSeq = w.seq
 	}
-	return prior, ok
+	return w.prior, ok
 }
 
 // framePriorStatus is the sender's stored frame status, "" when it has none.

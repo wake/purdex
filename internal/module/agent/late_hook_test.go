@@ -255,7 +255,7 @@ func TestLateHook_ALaterMainHookDropsTheSubagentWait(t *testing.T) {
 	m := idleMainWithSubagent(t)
 	sendBody(t, m, permissionBy("agent-X"))
 	sendBody(t, m, ccBody("PdxStop", map[string]any{"last_assistant_message": "done"}))
-	if _, _, ok := m.takeSubagentWait(EventRequest{TmuxPaneID: "%5", RawEvent: json.RawMessage(`{"agent_id":"agent-X"}`), identitySeq: m.frames.NextIdentitySeq()}, false); ok {
+	if _, ok := m.matchSubagentWait(EventRequest{TmuxPaneID: "%5", RawEvent: json.RawMessage(`{"agent_id":"agent-X"}`), identitySeq: m.frames.NextIdentitySeq()}); ok {
 		t.Fatal("the record outlived a later Stop")
 	}
 }

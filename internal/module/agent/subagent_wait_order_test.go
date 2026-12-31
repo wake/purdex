@@ -20,8 +20,8 @@ func markedPermission(mark string) string {
 
 // waitRecorded reports whether agent-X's record is still there for a hook arriving now.
 func waitRecorded(m *Module) bool {
-	_, _, ok := m.takeSubagentWait(EventRequest{TmuxPaneID: "%5", RawEvent: json.RawMessage(`{"agent_id":"agent-X"}`),
-		identitySeq: m.frames.NextIdentitySeq()}, false)
+	_, ok := m.matchSubagentWait(EventRequest{TmuxPaneID: "%5", RawEvent: json.RawMessage(`{"agent_id":"agent-X"}`),
+		identitySeq: m.frames.NextIdentitySeq()})
 	return ok
 }
 
@@ -55,7 +55,7 @@ func TestHookOrder_SubagentToolPastCheckKeepsMainWait(t *testing.T) {
 			mainDone := startHook(main) // arrives first: the smaller sequence number
 			await(t, verify.entered, "the main ask to be held")
 			read, _ := gateProcessRead(t)
-			toolDone := startHook(tool) // past takeSubagentWait, not yet written
+			toolDone := startHook(tool) // past matchSubagentWait, not yet written
 			await(t, read.entered, "the tool hook to be held")
 			close(verify.release)
 			await(t, mainDone, "the main ask")

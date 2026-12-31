@@ -113,7 +113,7 @@ func TestSubagentWait_TmuxReadKeepsRecordForRetry(t *testing.T) {
 	req := EventRequest{TmuxPaneID: "%5", RawEvent: json.RawMessage(`{"agent_id":"agent-X"}`)}
 	for i := 0; i < 2; i++ {
 		req.identitySeq = m.frames.NextIdentitySeq()
-		if _, _, ok := m.takeSubagentWait(req, false); !ok {
+		if _, ok := m.matchSubagentWait(req); !ok {
 			t.Fatalf("read %d: record gone", i)
 		}
 	}

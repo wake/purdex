@@ -20,6 +20,11 @@ const nonTmuxCodePrefix = "cc-"
 // NonTmuxAgentCode is the agent code of a non-tmux CC session.
 func NonTmuxAgentCode(sessionID string) string { return nonTmuxCodePrefix + sessionID }
 
+// interruptBeforeNonTmuxSlotFn runs between a non-tmux hook's checks and its
+// emit slot: a seam so a test can let another hook win that window. Production
+// never reassigns it.
+var interruptBeforeNonTmuxSlotFn = func(*Module) {}
+
 // handleNonTmuxEvent serves a verified hook event from a session that is not
 // inside tmux. There is no pane, so no frame, projection or activity watcher
 // exists for it: the status the provider derives is broadcast under the
@@ -55,9 +60,11 @@ func (m *Module) handleNonTmuxEvent(w http.ResponseWriter, req EventRequest, tra
 	// The agent that caused the session's waiting clears it with its next tool
 	// call (its permission prompt was granted); no frame exists to read, so the
 	// light goes back to running.
+	var release func() bool // takes the wait this tool call answers, in the slot
 	if isSubagentToolUse(req, result) {
-		if prior, _, ok := m.takeSubagentWait(req, true); ok {
-			result.Status = prior
+		if w, ok := m.matchSubagentWait(req); ok {
+			result.Status = w.prior
+			release = func() bool { return m.takeSubagentWait(req, w) }
 		} else {
 			trace.Verify(req, "skipped", "subagent_tool_use", nil)
 			trace.Finish("completed", "subagent_tool_use")
@@ -83,10 +90,20 @@ func (m *Module) handleNonTmuxEvent(w http.ResponseWriter, req EventRequest, tra
 	// No pane, so no projection: the slot is entered with an empty session
 	// name and the frame comes from the derive result alone.
 	var normalized agentpkg.NormalizedEvent
-	m.emitSession(kindNonTmux, code, "", func(*SessionProjection) (agentpkg.NormalizedEvent, bool) {
+	interruptBeforeNonTmuxSlotFn(m)
+	sent := m.emitSession(kindNonTmux, code, "", func(*SessionProjection) (agentpkg.NormalizedEvent, bool) {
+		// Checked in the slot: a newer ask or Stop may have been sent meanwhile.
+		if release != nil && !release() {
+			return agentpkg.NormalizedEvent{}, false
+		}
 		normalized = buildProjectionNormalized(nil, req.AgentType, req.PurdexName, time.Now().UnixNano(), result)
 		return normalized, true
 	})
+	if release != nil && !sent {
+		trace.Finish("completed", "subagent_wait_superseded")
+		respond()
+		return
+	}
 	if isDevMode() {
 		log.Printf("[broadcast] session=%s non_tmux=true raw_event_name=%s", code, normalized.RawEventName)
 	}
