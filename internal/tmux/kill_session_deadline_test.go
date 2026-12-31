@@ -3,6 +3,10 @@ package tmux_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -45,7 +49,13 @@ func TestConditionalKill_AHungTmuxEndsAtTheDeadline(t *testing.T) {
 
 // Something the client left behind holds its output open (here a sleep that ends by itself): the kill does not wait for it.
 func TestConditionalKill_AHeldPipeDoesNotOutliveTheDeadline(t *testing.T) {
-	stubTmux(t, "#!/bin/sh\nsleep 3 &\nexec sleep 3\n")
+	held := filepath.Join(t.TempDir(), "held")
+	stubTmux(t, fmt.Sprintf("#!/bin/sh\n[ -n \"$PDX_FAKE_TMUX_WARM\" ] && exit 0\nsleep 3 &\necho $! > %q\nexec sleep 3\n", held))
+	warm := exec.Command("tmux") // the fake: the first exec of a new script can outlast the deadline (installSleepingTmux)
+	warm.Env = append(os.Environ(), "PDX_FAKE_TMUX_WARM=1")
+	if err := warm.Run(); err != nil {
+		t.Fatalf("warm-up run of the fake tmux: %v", err)
+	}
 	tmux.SetKillDeadline(t, readDeadline)
 	start := time.Now()
 	_, err := (&tmux.RealExecutor{}).KillSessionIfInstance("$3", "4471:1788740000")
@@ -54,6 +64,9 @@ func TestConditionalKill_AHeldPipeDoesNotOutliveTheDeadline(t *testing.T) {
 	}
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("err = %v, want it to wrap context.DeadlineExceeded", err)
+	}
+	if _, err := os.Stat(held); err != nil {
+		t.Errorf("nothing held the pipe, so this proved nothing: %v", err)
 	}
 }
 

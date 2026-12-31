@@ -46,7 +46,11 @@ func TestSpawnKill_AHungTmuxDoesNotHoldStop(t *testing.T) {
 	f.m.store.failSpawnDone = func() error { return errors.New("injected: done not written") }
 	id := f.acceptOp(1, root, nil)
 	f.m.startSpawn(id)
-	<-hung.started // the abort's kill is out
+	select {
+	case <-hung.started: // the abort's kill is out
+	case <-time.After(10 * time.Second):
+		t.Fatal("the runner never reached its kill")
+	}
 	stopped := make(chan struct{})
 	go func() { _ = f.m.Stop(context.Background()); close(stopped) }()
 	select {
