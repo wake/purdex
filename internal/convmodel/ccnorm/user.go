@@ -205,7 +205,7 @@ func (n *Normalizer) userRow(l *rawLine, off int64) {
 		src, from = convmodel.SourceTask, nil
 	}
 	if clearsQueue {
-		n.queue = nil
+		n.clearQueue()
 	}
 	n.addUser(ti, l.uuid, l.at, src, from, text, blocks, off)
 	n.handoff(ti, l.str(l.Entrypoint), l.at, off)
