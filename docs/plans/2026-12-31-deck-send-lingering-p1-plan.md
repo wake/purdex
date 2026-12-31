@@ -89,6 +89,16 @@
 - `stage-mark.ts` 對應 `not_delivered`；語系檔加 `deck.stage.not_delivered`（所有語系）。
 - 測試：重啟後對話有它 → 結清；佇列有它 → 在佇列，離開後結清；都沒有滿 60 秒 → 沒有送到，按「再試一次」只送一次；斷線跨過 60 秒 → 不下結論，重連後才判斷；重連的整份階段少了它 → 結清；標記後晚到的項目 → 結清；沒有 `entered_at` → 現行為；用真的 `TabContent` 切走再切回，狀態不掉。
 
+### C4　離開的訊息與睡眠（#4540 之後的小 PR，含 #4543）
+
+- 新檔 `send-queue-departed.ts`：以對話（`draftKey('', host, session)`，即佇列 key 去掉窗格）為單位的登記處，存在模組層，活得比單一佇列久。內容：離開而沒有結果的 entry、有主的項目 id、離開時還列著的佇列列。
+- 記入的時機：`dismiss`、`releaseSendQueues`、`retireSendQueues`。後兩個連佇列的 `claimed`、`reserved`、`spent` 一起記。不記：還在 `undo` 的、被拒絕的（`failed` 而沒有 `lost`）、等著重試的 busy、已經 `read` 的（它的項目記為有主）。
+- 結清：`judge` 時用同一份證據看，階段是 `read`（有 `item_id` 就記為有主）或有項目的 `client_msg_id` 是它的任一個 id，就移除。
+- `judge` 把登記處的 entry 併進 `others`，有主的項目併進 `owned`，列併進 `spent`。離開的 entry 若自己認領了一列，配其他列時不算（和 `onRow` 同一條）。
+- 這個對話在 `queues` 裡沒有佇列了就刪掉整筆。
+- 睡眠：`judge` 記下預定到期的時間；再進 `judge` 時若現在比它晚超過 5 秒，還沒下結論的 `lost.at` 設成現在，這次不下結論。放在 `judge` 開頭而不只在計時器裡，因為醒來後先到的可能是一般更新。視窗在背景時計時器會被延後，也走這條，只是晚一點標。
+- 測試（真的 SendQueue，情境經 store 與 driver）：兩則同文字、一個項目，移除一則 → 另一則仍是「不確定」；兩個窗格，認領過項目的那個關掉、換到別的對話 → 另一個不結清；daemon 後來說離開的那則已讀 → 另一則照自己的證據判斷；最後一個窗格離開後重開 → 不受舊的影響；到期晚 10 分鐘 → 不標，滿 60 秒才標；`keepAliveCount: 1` 的隱藏分頁時間照算、斷線重算；其他窗格的 `spent` 與 `reserved` 各一例。
+
 `send-queue.ts` 現在 592 行，上限 800；B2～B4 後若超過 750，把認領那一塊整塊搬出去。
 
 ## 檢查
