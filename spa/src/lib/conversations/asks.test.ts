@@ -114,7 +114,7 @@ describe('deciding', () => {
   it('answers with approve + hook.answers and the app client', async () => {
     decideApproval.mockResolvedValue({})
     expect(await answerAsk('h', 'a1', { q: 'x' })).toEqual({ ok: true })
-    expect(decideApproval).toHaveBeenCalledWith('h', 'a1', { decision: 'approve', hook: { answers: { q: 'x' } }, client: { kind: 'app', label: 'Mac' } })
+    expect(decideApproval).toHaveBeenCalledWith('h', 'a1', { decision: 'approve', hook: { answers: { q: 'x' } }, client: { kind: 'app', label: 'Mac' } }, expect.any(AbortSignal))
   })
   it('replies with deny + hook.message and never both', async () => {
     decideApproval.mockResolvedValue({})
