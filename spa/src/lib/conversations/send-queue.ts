@@ -7,11 +7,12 @@
 // 2 s / 4 s, each attempt under a NEW id (the daemon records a fill refusal under its id and replays it); the entry keeps every id it used
 // and an echo carrying any of them settles it. `unknown`, a lost connection and `text_left_in_terminal` leave the entry `maybe`: it is
 // settled by the transcript or brought back to `sent` by the daemon's stage (`recover`), and otherwise stays 「可能已送出」 until the person decides.
+// One whose stage the daemon's ledger lost is judged from what the App holds instead (`setEvidence`, send-queue-lost.ts).
 import { mayHaveRun, newClientMsgId, type SendOutcome, type SendPort } from './send'
 import { revokePreviewUrl, type Attachment } from './attachment-memory'
 import { adapterOf } from './deck-adapter'
 import { normalizePrompt } from './send-plan'
-import { cutRowText } from './send-queue-lost'
+import { cutRowText, judgeQueue, type LostEvidence } from './send-queue-lost'
 import type { Stage, UserItem } from './types'
 
 export const UNDO_MS = 1500
@@ -81,6 +82,11 @@ export interface QueueEntry {
   claimText?: string
   /** Set while the daemon reports stages for this message (`conversations.stages.v1`); absent = today's matching. The entry is then THE bubble: a row it claimed is covered, not the entry. */
   stage?: StageMark
+  /**
+   * The daemon's ledger lost the stage of a message it had entered (`from` = its `entered_at`, host clock): `stage` is then the App's own verdict.
+   * `at`: when the App found the loss, or the link last came back (its clock); `sawQueued`: the message was, or may have been, seen on the queue.
+   */
+  lost?: { from: number; at: number; sawQueued: boolean }
   /** Set on the view while the host reports stages: before the daemon's first stage the entry is 「在本機」 (still on this device). */
   stagesHost?: boolean
 }
@@ -129,6 +135,9 @@ export class SendQueue {
   /** The host's daemon reports stages (`conversations.stages.v1`): a message is confirmed by its own id or its `read` stage, never by its text. */
   private stagesMode = false
   private listeners = new Set<() => void>()
+  /** What the lost entries are judged from (null: no screen reports it), and the timer for the next one to come of age. */
+  private evidence: LostEvidence | null = null
+  private lostTimer: ReturnType<typeof setTimeout> | null = null
 
   private readonly port: SendPort
   private readonly now: () => number
@@ -151,6 +160,8 @@ export class SendQueue {
     this.seen.clear()
     for (const t of this.readTimers.values()) clearTimeout(t)
     this.readTimers.clear()
+    if (this.lostTimer) clearTimeout(this.lostTimer)
+    this.lostTimer = null
   }
 
   /** The header rows a staged entry stands for (claimed now, or claimed before it left and still listed): PendingTail does not draw them. */
@@ -374,7 +385,10 @@ export class SendQueue {
       const finished = this.list.filter((e) => e.stage?.stage === 'read')
       for (const e of finished) { this.release(e); this.leave(e) }
       if (finished.length > 0) this.list = this.list.filter((e) => !finished.includes(e))
-      for (const e of this.list) e.stage = undefined
+      for (const e of this.list) {
+        if (e.lost && e.stage?.reason === 'not_delivered') this.markUnseen(e) // a `failed` without its stage or outcome says nothing
+        e.stage = e.lost = undefined
+      }
       for (const t of this.readTimers.values()) clearTimeout(t)
       this.readTimers.clear()
     }
@@ -398,12 +412,19 @@ export class SendQueue {
         // The ledger lost what it had told (the daemon restarted, or forgot the id): where the message is is not known any more, and its text must not settle it.
         // A failure both the answer and the ledger told stands; a `failed` stage on a `maybe` / `sent` entry does not (mark and buttons would disagree).
         const failed = e.state === 'failed' && e.stage?.stage === 'failed'
-        if (this.stagesMode && !failed && e.stage !== undefined && e.stage.stage !== 'unknown' && e.stage.stage !== 'read') {
+        if (this.stagesMode && !e.lost && !failed && e.stage !== undefined && e.stage.stage !== 'unknown' && e.stage.stage !== 'read') {
+          // only the host's Enter time can bound what the App may judge it from; a refusal (`failed`) is already an answer
+          if (e.stage.entered_at !== undefined && e.state !== 'failed') e.lost = { from: e.stage.entered_at, at: this.now(), sawQueued: e.stage.stage === 'queued' || e.stage.queue_at !== undefined || e.claimAt !== undefined }
           e.stage = { stage: 'unknown', at: this.now(), reason: 'ledger_lost' }
           if (e.state === 'sent') this.markUnseen(e)
           changed = true
         }
         continue
+      }
+      if (e.lost) { // the daemon speaks of it again: the App's verdict gives way
+        if (e.stage?.reason === 'not_delivered') this.markUnseen(e)
+        e.lost = undefined
+        changed = true
       }
       const same = e.stage && e.stage.stage === s.stage && e.stage.at === s.at && e.stage.reason === s.reason && e.stage.mode === s.mode
         && e.stage.entered_at === s.entered_at && e.stage.queue_at === s.queue_at && e.stage.item_id === s.item_id
@@ -425,6 +446,39 @@ export class SendQueue {
     if (gone.size > 0) this.pump()
   }
 
+  /** What the screen holds right now (conversation, queue rows, stages, link), from one render; null when it leaves. The lost entries are judged from it. */
+  setEvidence(ev: LostEvidence | null): void {
+    // time without a settled link does not count towards the minute, nor does time with the pane unmounted (nobody saw whether the link held);
+    // a verdict already reached is not taken back
+    if (ev?.live && !this.evidence?.live) {
+      for (const e of this.list) if (e.lost && e.stage?.reason !== 'not_delivered') e.lost.at = this.now()
+    }
+    this.evidence = ev
+    this.judge()
+  }
+
+  /** Without a live link nothing is concluded, and what was concluded stands (judgeQueue). */
+  private judge(): void {
+    if (this.lostTimer) clearTimeout(this.lostTimer)
+    this.lostTimer = null
+    if (this.disposed || this.retiredDone || !this.evidence) return
+    // the conversation may be open in other panes: their messages and what they own count here too (read only)
+    const scope = this.evidence.scope
+    const others = scope === undefined ? [] : [...queues].filter(([k, q]) => q !== this && k.endsWith(scope)).map(([, q]) => q)
+    const all = [this, ...others]
+    const res = judgeQueue(this.list, all.flatMap((q) => q.spent), this.evidence, new Set(all.flatMap((q) => [...q.claimed, ...q.reserved])), this.now(), others.flatMap((q) => q.list))
+    if (res.next !== undefined) this.lostTimer = setTimeout(() => this.judge(), res.next - this.now())
+    for (const { entry, itemId } of res.read) {
+      this.claimed.add(itemId)
+      this.release(entry)
+      this.leave(entry)
+      this.list = this.list.filter((x) => x !== entry)
+    }
+    if (!res.changed && res.read.length === 0) return
+    this.emit()
+    if (res.read.length > 0) this.pump()
+  }
+
   /** `read` and nothing in the loaded transcript settled the entry: it is in the transcript by the daemon's word, so it goes. */
   private readGraceOver(e: QueueEntry): void {
     this.readTimers.delete(e.id)
@@ -440,7 +494,8 @@ export class SendQueue {
   reconcile(items: readonly UserItem[]): void {
     const sources = this.port.echo?.sources ?? ['user']
     const users = items.filter((i) => sources.includes(i.source) && !this.claimed.has(i.id))
-    const open = this.list.filter((e) => e.state === 'sent' || e.state === 'maybe' || e.state === 'sending')
+    // one called 「沒有送到」 (`failed` and `lost`) is still settled by its item, should it show up
+    const open = this.list.filter((e) => e.state === 'sent' || e.state === 'maybe' || e.state === 'sending' || (e.state === 'failed' && e.lost))
     const done = new Set<QueueEntry>()
     const take = (e: QueueEntry, u: UserItem) => { this.claimed.add(u.id); done.add(e) }
     // 1. an item that carries a client_msg_id is paired by that id and by nothing else (the daemon already paired it)
@@ -582,9 +637,11 @@ export class SendQueue {
     }
     else if (mayHaveRun(o)) e.state = 'maybe'
     else e.state = 'failed'
+    if (e.state === 'failed') e.lost = undefined // a refusal is an answer: nothing left to judge
     this.recover(e) // the stage may have beaten the answer
     this.emit()
     this.pump()
+    this.judge()
   }
 
   /** `handed` and nothing showed it by its `seenDeadline`: neither the queue line nor the transcript. */

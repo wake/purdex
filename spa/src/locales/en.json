@@ -2950,6 +2950,7 @@
   "deck.stage.queued": "Queued",
   "deck.stage.failed": "Not sent: {{reason}}",
   "deck.stage.unknown": "Not sure it arrived",
+  "deck.stage.not_delivered": "Not delivered",
   "deck.send.refused.input_not_empty": "The terminal input has text; not sent",
   "deck.send.refused.dialog_open": "A dialog is open in the terminal; not sent",
   "deck.send.refused.pane_busy": "The terminal is in scroll or copy mode; not sent",

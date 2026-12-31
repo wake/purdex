@@ -11,7 +11,10 @@ export function stageMarkOf(s: StageMark): Mark | null {
     case 'entered':
       return { key: 'deck.stage.host' }
     case 'queued': return { key: 'deck.stage.queued' }
-    case 'failed': return { key: 'deck.stage.failed', params: { reason: s.reason ?? '-' } }
+    case 'failed':
+      // the App's own verdict on a message the ledger lost (send-queue-lost.ts), not a refusal
+      if (s.reason === 'not_delivered') return { key: 'deck.stage.not_delivered' }
+      return { key: 'deck.stage.failed', params: { reason: s.reason ?? '-' } }
     case 'unknown': return { key: 'deck.stage.unknown' }
     default: return null // read / recalled / a stage a later daemon adds
   }

@@ -1,7 +1,8 @@
 // spa/src/lib/conversations/send-queue-lost.test.ts — deck-send-lingering P1c (C2): what became of a message the daemon's ledger lost. `unsure` is the safe
 // answer: a wrong `absent` invites a second send, a wrong `read` drops a message that never arrived.
 import { describe, it, expect } from 'vitest'
-import { coveredFrom, judgeLost, type LostEntry, type LostEvidence, type LostVerdict, type TrackedEntry } from './send-queue-lost'
+import { coveredFrom, judgeLost, judgeQueue, type LostEntry, type LostEvidence, type LostVerdict, type TrackedEntry } from './send-queue-lost'
+import type { QueueEntry } from './send-queue'
 import type { ConversationItem, HeaderQueued, Turn, UserItem } from './types'
 
 const NOW = 5_000_000 // the App's clock; the host's runs on its own
@@ -58,6 +59,9 @@ const cases: Case[] = [
   { name: 'a slash command is never absent', lost: [lost('a', 10_000, '/compact')], want: [unsure] },
   { name: 'a shell line is never absent', lost: [lost('a', 10_000, '!ls')], want: [unsure] },
   { name: 'a memory line is never absent', lost: [lost('a', 10_000, '#note')], want: [unsure] },
+  { name: 'a text that starts like a tag is never absent: its queue row is not shown', lost: [lost('a', 10_000, '<system-reminder>x</system-reminder>')], want: [unsure] },
+  { name: 'nor with space before the tag', lost: [lost('a', 10_000, '  \n<System-reminder>')], want: [unsure] },
+  { name: 'a `<` that opens no tag is an ordinary message', lost: [lost('a', 10_000, '< 3')], want: [absent] },
   { name: 'a command is still read', lost: [lost('a', 10_000, '/compact')], ev: { items: [item('u1', 11_000, '/compact')] }, want: [read('u1')] },
   { name: 'a command is still queued', lost: [lost('a', 10_000, '/compact')], ev: { shownRows: [row(11_000, '/compact')], rawRows: [row(11_000, '/compact')] }, want: [queued(row(11_000, '/compact'))] },
 
@@ -91,6 +95,28 @@ describe('judgeLost', () => {
     const list = c.lost ?? [a]
     const got = judgeLost(list, c.tracked ?? [], ev(c.ev), new Set(c.owned), NOW)
     expect(list.map((e) => got.get(e.id))).toEqual(c.want)
+  })
+})
+
+describe('judgeQueue', () => {
+  const entry = (id: string, over: Partial<QueueEntry>): QueueEntry => ({ id, ids: [id], text: 'hi', state: 'sent', createdAt: 0, undoUntil: 0, startedAt: 0, handedAt: 0, mode: 'fill', ...over })
+
+  it('a message that already claimed a row is not waiting for another: the lost one takes the row left over', () => {
+    const a1 = entry('a', { matched: true, claimAt: 21_000, claimText: 'hi', stage: { stage: 'queued', at: 1, entered_at: 10_000, queue_at: 21_000 } })
+    const b1 = entry('b', { state: 'maybe', lost: { from: 20_000, at: 0, sawQueued: false }, stage: { stage: 'unknown', at: 1, reason: 'ledger_lost' } })
+    const rows = [row(21_000), row(22_000)]
+    judgeQueue([a1, b1], [], ev({ shownRows: rows, rawRows: rows, stages: { a: { client_msg_id: 'a', stage: 'queued', at: 1, queue_at: 21_000 } } }), new Set(), NOW)
+    expect(b1.stage).toMatchObject({ stage: 'queued', queue_at: 22_000 })
+  })
+
+  // both orders: the earlier row catches an exclusion that only counts the other pane's claim (`onRow`) but leaves its row, the later one no exclusion at all
+  it.each([['the earlier', 21_000, 22_000], ['the later', 22_000, 21_000]])('a row another pane\'s message claimed is not this one\'s (it holds %s row)', (_name, theirs, mine) => {
+    const a1 = entry('a', { matched: true, claimAt: theirs, claimText: 'hi', stage: { stage: 'queued', at: 1, entered_at: 10_000 } })
+    const b1 = entry('b', { state: 'maybe', lost: { from: 20_000, at: 0, sawQueued: false }, stage: { stage: 'unknown', at: 1, reason: 'ledger_lost' } })
+    const rows = [row(21_000), row(22_000)]
+    judgeQueue([b1], [], ev({ shownRows: rows, rawRows: rows }), new Set(), NOW, [a1])
+    expect(b1.stage).toMatchObject({ stage: 'queued', queue_at: mine })
+    expect(a1.stage).toMatchObject({ stage: 'queued', at: 1 }) // read, never written
   })
 })
 
