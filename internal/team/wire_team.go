@@ -21,7 +21,7 @@ const (
 )
 
 // Spawn failure reasons: SpawnOp.Reason when State is SpawnFailed. The CLI
-// exits 14 on SpawnReasonStartTimeout and 1 on every other reason (§14).
+// exits 14 on SpawnReasonStartTimeout, as noted below on the resource card's two, and 1 on every other reason here (§14).
 const (
 	SpawnReasonStartTimeout = "member_start_timeout"  // not registered within SpawnRegisterS; its tmux session was killed
 	SpawnReasonCreateFailed = "session_create_failed" // the tmux session could not be created

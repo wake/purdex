@@ -60,9 +60,12 @@ const (
 	spawnWaitTimeout = "spawn_wait_timeout"
 )
 
-// remoteSpawnReasonExit is the exit code of a spawn --host that failed with a reason only a member host (or the lead host's
-// own clean-up) gives: the member host did not answer, or its refusal of the command (cross-host spec §6.2, §3.3).
-var remoteSpawnReasonExit = map[string]int{
+// spawnReasonExit is the exit code of a failed spawn whose reason has its own; any other is exit 1. The resource card's answers
+// exit as every card's do (relay/team v2 spec §4.6). The rest only a spawn --host meets: the member host did not answer, or its
+// refusal of the command (cross-host spec §6.2, §3.3).
+var spawnReasonExit = map[string]int{
+	team.SpawnReasonDenied:  ExitDenied,
+	team.SpawnReasonTimeout: ExitTimeout,
 	"remote_unreachable":    ExitMemberFailed,
 	team.ErrCwdOutsideGrant: ExitRefused,
 	"host_not_allowed":      ExitRefused,

@@ -205,10 +205,10 @@ func runSpawnCmd(ctx context.Context, args []string, getenv func(string) string,
 		}
 		fmt.Fprintf(stderr, "pdx spawn: %s %s\n", detail, team.SpawnReasonStartTimeout)
 		return ExitMemberFailed
-	case op.State == team.SpawnFailed && remoteSpawnReasonExit[op.Reason] != 0:
-		// what the member host (or the 10 minute void, or an unpairing) said, for a spawn --host
+	case op.State == team.SpawnFailed && spawnReasonExit[op.Reason] != 0:
+		// the resource card's answer or, for a spawn --host, what the member host (or the 10 minute void, or an unpairing) said
 		fmt.Fprintf(stderr, "pdx spawn: spawn %s 失敗 %s\n", sanitizeCell(op.ID), sanitizeCell(op.Reason))
-		return remoteSpawnReasonExit[op.Reason]
+		return spawnReasonExit[op.Reason]
 	case op.State == team.SpawnFailed:
 		fmt.Fprintf(stderr, "pdx spawn: spawn %s 失敗 %s\n", sanitizeCell(op.ID), sanitizeCell(op.Reason))
 		return ExitError
