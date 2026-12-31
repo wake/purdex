@@ -46,6 +46,18 @@ describe('applyStages', () => {
     expect(applyStages(d, [])).toBe(d)
     expect(applyStages(d, [st('a', 'queued')])).toBe(d)
   })
+  it('a full list replaces what is held: an id it lacks is gone, and its word wins over a later-looking held stage', () => {
+    const held = applyStages(emptyDoc(), [st('a', 'queued'), st('b', 'failed')])
+    const d = applyStages(held, [st('b', 'received', { at: 9 })], true)
+    expect(d.stages).toEqual({ b: st('b', 'received', { at: 9 }) })
+  })
+  it('an empty full list clears', () => {
+    expect(applyStages(applyStages(emptyDoc(), [st('a', 'queued')]), [], true).stages).toEqual({})
+  })
+  it('a full list saying what is already held is no change (same document object)', () => {
+    const d = applyStages(emptyDoc(), [st('a', 'queued')])
+    expect(applyStages(d, [st('a', 'queued')], true)).toBe(d)
+  })
 })
 
 describe('applySnapshot stages', () => {

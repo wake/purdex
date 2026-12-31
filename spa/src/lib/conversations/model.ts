@@ -185,8 +185,18 @@ function stagesOf(list: readonly Stage[]): Record<string, Stage> {
   return out
 }
 
-/** `conversation.stages`: the changed stages since the last frame. The same document comes back when nothing moved. */
-export function applyStages(doc: ConversationDoc, list: readonly Stage[]): ConversationDoc {
+const sameStages = (a: Record<string, Stage>, b: Record<string, Stage>): boolean =>
+  Object.keys(a).length === Object.keys(b).length && Object.keys(b).every((id) => JSON.stringify(a[id]) === JSON.stringify(b[id]))
+
+/**
+ * `conversation.stages`: the changed stages since the last frame, or (`full`, after a cursor resume) the daemon's whole ledger, which replaces the
+ * held ones as a snapshot's does: what is held came from before the resume, so it is never the newer word. The same document comes back when nothing moved.
+ */
+export function applyStages(doc: ConversationDoc, list: readonly Stage[], full = false): ConversationDoc {
+  if (full) {
+    const next = stagesOf(list)
+    return sameStages(doc.stages, next) ? doc : { ...doc, stages: next }
+  }
   let stages = doc.stages
   for (const s of list) {
     if (!advances(stages[s.client_msg_id], s)) continue
