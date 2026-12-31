@@ -383,26 +383,25 @@ func TestStages_QueuedIdsRetainNoTextBeyondTheCounted(t *testing.T) {
 	}
 }
 
-// A queued id is read by an item stamped no more than stageItemQueueSkew before its queue row: a queued_command attachment
-// carries the time the person sent the text, which is before the enqueue record that makes the row (#3452).
-func TestStages_QueuedIdIsReadOnlyByItemsWithinTheSkewOfTheRow(t *testing.T) {
+// A queued id is read by an item stamped no earlier than its floor, whatever time its queue row carries: stageItemBefore
+// before textFrom when no Enter time was noted (#3452: a queued_command attachment is older than its enqueue record).
+func TestStages_QueuedIdIsReadOnlyByItemsFromItsFloor(t *testing.T) {
 	for _, c := range []struct {
 		name  string
-		delta time.Duration
+		delta time.Duration // from textFrom
 		want  string
 	}{
-		{"past the skew before the row", -stageItemQueueSkew - time.Millisecond, "queued"},
-		{"at the skew before the row", -stageItemQueueSkew, "read"},
-		{"at the row", 0, "read"},
-		{"after the row", time.Millisecond, "read"},
+		{"past the floor", -stageItemBefore - time.Millisecond, "queued"},
+		{"at the floor", -stageItemBefore, "read"},
+		{"after textFrom", time.Millisecond, "read"},
 	} {
 		var l stageLedger
-		row := t0.Add(5 * time.Second)
+		enter := t0.Add(500 * time.Millisecond)
 		l.begin("s", "a", "dup", t0)
-		l.set("s", "a", "entered", "", "fill", t0.Add(500*time.Millisecond))
-		l.observe("s", []ccnorm.Queued{uq("dup", row)}, false, nil, t0.Add(6*time.Second))
+		l.set("s", "a", "entered", "", "fill", enter)
+		l.observe("s", []ccnorm.Queued{uq("dup", t0.Add(5*time.Second))}, false, nil, t0.Add(6*time.Second))
 		require.Equal(t, "queued", stageOf(t, &l, "s", "a").Stage, c.name)
-		l.observe("s", nil, false, []stageItem{item("u1", "dup", row.Add(c.delta))}, t0.Add(8*time.Second))
+		l.observe("s", nil, false, []stageItem{item("u1", "dup", enter.Add(c.delta))}, t0.Add(8*time.Second))
 		assert.Equal(t, c.want, stageOf(t, &l, "s", "a").Stage, c.name)
 	}
 }

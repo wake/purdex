@@ -44,16 +44,13 @@ const (
 	stageIdleTTL = time.Hour
 	// maxStageRows bounds the ids of one session (and so the work of one observe): past it the oldest finished id goes first.
 	maxStageRows = 512
-	// An id that never reached Claude Code's queue is read by an item stamped just before its Enter up to this long after.
+	// The floor (floor()) is the earliest stamp an item of an id's message may carry. With the Enter time noted it is the items'
+	// own clock, so a hair of slack is enough and an earlier message with the same text is not taken; without it textFrom is
+	// only the daemon's mark of the answer, and the slack is wider.
+	stageEnterSlack = 500 * time.Millisecond
 	stageItemBefore = 2 * time.Second
-	stageItemAfter  = 30 * time.Second
-	// A queue row without a timestamp is dated by the Enter; an item may be stamped a hair before the daemon noted the Enter.
-	stageNoStampSlack = 500 * time.Millisecond
-	// stageItemQueueSkew: a queued id is read by an item stamped up to this long before its queue row. A queued_command attachment
-	// carries the time the person sent the text, which precedes the enqueue record the row comes from (#3452: 233 ms measured on
-	// alpha.754). It is only a floor against an older message with the same text, so it stays small: the item still goes to the
-	// oldest id first, and each item to one id only.
-	stageItemQueueSkew = 2 * time.Second
+	// An id that never reached Claude Code's queue is read by an item stamped up to this long after its Enter.
+	stageItemAfter = 30 * time.Second
 	// maxStageUsed bounds the used-item map by count, whatever the traffic; the oldest go first.
 	maxStageUsed = 4096
 )
@@ -69,6 +66,7 @@ type stageRow struct {
 
 	text     string // in flight only: what matching looks for; "" once dropped or over the cap
 	textFrom time.Time
+	enterAt  time.Time   // when the Enter was about to go out (the items' clock); zero when not noted or not sent
 	claim    *stageClaim // set while the id is queued: the header row that is this message
 	doneAt   time.Time   // terminal since
 	changed  time.Time
@@ -193,6 +191,27 @@ func (l *stageLedger) setAttempt(sid, id string, attempt uint64, stage, reason, 
 	}
 }
 
+// noteEnter records, for the request that owns the id, the time just before its Enter; zero takes it back (not sent).
+func (l *stageLedger) noteEnter(sid, id string, attempt uint64, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if s := l.sessions[sid]; s != nil {
+		if r := s.rows[id]; r != nil && r.attempt == attempt {
+			r.enterAt = at
+			if !at.IsZero() {
+				r.textFrom = at
+			}
+		}
+	}
+}
+
+func (r *stageRow) floor() int64 {
+	if !r.enterAt.IsZero() {
+		return r.textFrom.Add(-stageEnterSlack).UnixMilli()
+	}
+	return r.textFrom.Add(-stageItemBefore).UnixMilli()
+}
+
 func (l *stageLedger) beginLocked(sid, id, text string, now time.Time) uint64 {
 	l.sweepLocked(now)
 	s := l.session(sid)
@@ -279,7 +298,7 @@ func (l *stageLedger) advanceLocked(s *sessionStages, r *stageRow, stage, reason
 	if mode != "" {
 		r.mode = mode
 	}
-	if stage == stageEntered {
+	if stage == stageEntered && r.enterAt.IsZero() { // the answer can come long after the Enter
 		r.textFrom = at
 	}
 	if terminalStage(stage) {
@@ -322,8 +341,9 @@ func normText(s string) string { return strings.Join(strings.Fields(s), " ") }
 // the ids still in flight:
 //   - an id that was entered (or whose outcome is unknown) and has an unclaimed queue row with its text takes the oldest such
 //     row (FIFO, as the SPA's header claim does): queued;
-//   - a queued id whose own row left the queue is read by the oldest unused item with its text stamped after the row (queue
-//     order, never time distance, so the same text sent twice cannot swap);
+//   - a queued id whose own row left the queue is read by the oldest unused item with its text from its floor on (queue
+//     order, never time distance, so the same text sent twice cannot swap). The row's own time is no floor: Claude Code can
+//     write the enqueue record seconds after the item's stamp;
 //   - an id that never reached the queue is read by the unused item with its text nearest to its Enter, inside a window.
 //
 // lossy says the queue may be missing rows (the feed keeps at most ccnorm.MaxQueueEntries): a row that is not there then proves
@@ -381,12 +401,7 @@ func (l *stageLedger) observe(sid string, queue []ccnorm.Queued, lossy bool, ite
 	// 2. ids that left the queue are read by their items, oldest first
 	for _, r := range left {
 		text := normText(r.text)
-		// The item is not older than the row by more than the skew (see stageItemQueueSkew); a row with no timestamp is dated by
-		// the Enter, with a hair of slack.
-		from := r.claim.at - stageItemQueueSkew.Milliseconds()
-		if r.claim.at <= 0 {
-			from = r.textFrom.UnixMilli() - stageNoStampSlack.Milliseconds()
-		}
+		from := r.floor()
 		for _, it := range items {
 			if _, taken := s.used[it.ID]; taken || it.At < from || normText(it.Text) != text {
 				continue
@@ -402,7 +417,7 @@ func (l *stageLedger) observe(sid string, queue []ccnorm.Queued, lossy bool, ite
 		if (r.stage != stageEntered && r.stage != stageUnknown) || r.text == "" {
 			continue
 		}
-		if i := take(normText(ccnorm.ShownQueued(r.text)), -1, r.textFrom.UnixMilli()-stageItemBefore.Milliseconds()); i >= 0 {
+		if i := take(normText(ccnorm.ShownQueued(r.text)), -1, r.floor()); i >= 0 {
 			consumed[i] = true
 			r.claim = &stageClaim{at: qs[i].At}
 			l.advanceLocked(s, r, stageQueued, "", "", now)
@@ -414,22 +429,19 @@ func (l *stageLedger) observe(sid string, queue []ccnorm.Queued, lossy bool, ite
 	s.trimUsed()
 }
 
-// windowFromOf is the time before which no item can be an in-flight id's message (ms): the earliest window start of the rows
+// windowFromOf is the time before which no item can be an in-flight id's message (ms): the earliest floor of the rows
 // that still wait for one. found is false when no id does.
 func windowFromOf(rows []*stageRow) (from int64, found bool) {
 	for _, r := range rows {
 		if terminalStage(r.stage) || r.text == "" {
 			continue
 		}
-		f := r.textFrom.UnixMilli()
-		if r.claim != nil && r.claim.at > 0 {
-			f = r.claim.at
-		}
+		f := r.floor()
 		if !found || f < from {
 			from, found = f, true
 		}
 	}
-	return from - stageItemBefore.Milliseconds(), found
+	return from, found
 }
 
 // windowFrom is windowFromOf for a session: the caller reads only the transcript items from there on.
@@ -539,7 +551,7 @@ func (l *stageLedger) readIdleLocked(s *sessionStages, rows []*stageRow, items [
 	var pairs []pair
 	for _, r := range rows {
 		text := normText(r.text)
-		from := r.textFrom.UnixMilli() - stageItemBefore.Milliseconds()
+		from := r.floor()
 		to := r.textFrom.UnixMilli() + stageItemAfter.Milliseconds()
 		for i, it := range items {
 			if _, taken := s.used[it.ID]; taken || it.At < from || it.At > to || normText(it.Text) != text {
