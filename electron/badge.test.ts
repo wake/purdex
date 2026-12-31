@@ -214,14 +214,20 @@ describe('attachBadgeSender — when a window\'s report is dropped', () => {
 
   it('a load that ends in an error page drops its report', () => {
     const { apply, sender } = armed()
-    sender.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', 'http://x/', true)
+    for (const e of ['did-fail-provisional-load', 'did-fail-load']) sender.emit(e, {}, -102, 'ERR_CONNECTION_REFUSED', 'http://x/', true)
     expect(apply).toHaveBeenLastCalledWith(1)
   })
 
   it('an aborted load (-3) or a sub-frame\'s failure does not: the document is still there', () => {
     const { apply, sender } = armed()
-    sender.emit('did-fail-load', {}, -3, 'ERR_ABORTED', 'http://x/', true)
-    sender.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', 'http://x/', false)
+    sender.emit('did-fail-provisional-load', {}, -3, 'ERR_ABORTED', 'http://x/', true)
+    sender.emit('did-fail-provisional-load', {}, -102, 'ERR_CONNECTION_REFUSED', 'http://x/', false)
+    expect(apply).not.toHaveBeenCalled()
+  })
+
+  it('a document whose HTML stops half way (did-fail-load alone) does not: it is there and runs', () => {
+    const { apply, sender } = armed()
+    sender.emit('did-fail-load', {}, -355, 'ERR_INCOMPLETE_CHUNKED_ENCODING', 'http://x/', true)
     expect(apply).not.toHaveBeenCalled()
   })
 
@@ -240,7 +246,7 @@ describe('attachBadgeSender — when a window\'s report is dropped', () => {
     expect(sender.listenerCount('destroyed')).toBe(1)
     expect(sender.listenerCount('render-process-gone')).toBe(1)
     expect(sender.listenerCount('did-navigate')).toBe(1)
-    expect(sender.listenerCount('did-fail-load')).toBe(1)
+    expect(sender.listenerCount('did-fail-provisional-load')).toBe(1)
   })
 
   it('a window reporting again after a reload is counted afresh', () => {
@@ -295,7 +301,7 @@ describe('submitBadgeReport — a late report of a document that is over', () =>
     attachBadgeSender(center, sender) // at the window's creation
     sender.emit('did-start-navigation', nav())
     expect(submitBadgeReport(center, sender, rep(['h:a']), 'doc-A')).toBe(true)
-    sender.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', 'http://x/', true) // nobody reports after this one
+    for (const e of ['did-fail-provisional-load', 'did-fail-load']) sender.emit(e, {}, -102, 'ERR_CONNECTION_REFUSED', 'http://x/', true) // nobody reports after this one
     expect(apply).toHaveBeenLastCalledWith(0)
     expect(submitBadgeReport(center, sender, rep(['h:a']), 'doc-A')).toBe(false)
   })
@@ -363,7 +369,7 @@ describe('registerBadgeIpc — windows are watched from their creation', () => {
     h.app.listeners['browser-window-created']({}, win)
     return { win, wc }
   }
-  const events = ['destroyed', 'render-process-gone', 'did-navigate', 'did-fail-load']
+  const events = ['destroyed', 'render-process-gone', 'did-navigate', 'did-fail-provisional-load']
 
   it('listens once per window, before any report, and reports add nothing', () => {
     registerBadgeIpc()

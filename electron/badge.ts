@@ -138,7 +138,8 @@ export function attachBadgeSender(center: BadgeCenter, sender: BadgeSender): voi
   sender.on('destroyed', drop)
   sender.on('render-process-gone', documentOver)
   sender.on('did-navigate', documentOver)
-  sender.on('did-fail-load', (_event, code: number, _description, _url, isMainFrame: boolean) => {
+  // Not `did-fail-load`: that one also comes when a document already in place loses the rest of its HTML, and runs on.
+  sender.on('did-fail-provisional-load', (_event, code: number, _description, _url, isMainFrame: boolean) => {
     if (isMainFrame && code !== ERR_ABORTED) documentOver()
   })
 }
