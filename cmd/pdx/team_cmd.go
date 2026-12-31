@@ -64,12 +64,13 @@ const (
 // exit as every card's do (relay/team v2 spec §4.6). The rest only a spawn --host meets: the member host did not answer, or its
 // refusal of the command (cross-host spec §6.2, §3.3).
 var spawnReasonExit = map[string]int{
-	team.SpawnReasonDenied:  ExitDenied,
-	team.SpawnReasonTimeout: ExitTimeout,
-	"remote_unreachable":    ExitMemberFailed,
-	team.ErrCwdOutsideGrant: ExitRefused,
-	"host_not_allowed":      ExitRefused,
-	"capacity_exceeded":     ExitRefused,
+	team.SpawnReasonDenied:    ExitDenied,
+	team.SpawnReasonTimeout:   ExitTimeout,
+	team.ErrUnattendedRefused: ExitRefused, // the switch went on while the card waited (§4.5)
+	"remote_unreachable":      ExitMemberFailed,
+	team.ErrCwdOutsideGrant:   ExitRefused,
+	"host_not_allowed":        ExitRefused,
+	"capacity_exceeded":       ExitRefused,
 }
 
 // teamRefusalCodes are the team-rule refusals these commands can meet: exit

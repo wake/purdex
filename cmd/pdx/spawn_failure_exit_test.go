@@ -21,7 +21,7 @@ func TestSpawnCmd_EveryFailureExitsNonZero(t *testing.T) {
 		team.SpawnReasonDenied:       ExitDenied,
 		team.SpawnReasonTimeout:      ExitTimeout,
 		team.SpawnReasonCLIGone:      ExitError,
-		team.ErrUnattendedRefused:    ExitError,
+		team.ErrUnattendedRefused:    ExitRefused,
 		"a_newer_daemons_reason":     ExitError,
 	} {
 		d := &fakeTeamCmdDaemon{spawns: []func(team.SpawnRequest) answer{func(req team.SpawnRequest) answer {
