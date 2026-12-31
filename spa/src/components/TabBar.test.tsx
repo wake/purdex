@@ -11,10 +11,11 @@ const scrollOverflowState = vi.hoisted(() => ({
   canScrollRight: false,
   scrollLeft: vi.fn(),
   scrollRight: vi.fn(),
+  content: [] as unknown[],
 }))
 
 vi.mock('../hooks/useScrollOverflow', () => ({
-  useScrollOverflow: () => ({
+  useScrollOverflow: (content: unknown) => (scrollOverflowState.content.push(content), {
     containerRef: { current: null },
     canScrollLeft: scrollOverflowState.canScrollLeft,
     canScrollRight: scrollOverflowState.canScrollRight,
@@ -190,6 +191,17 @@ describe('TabBar', () => {
     expect(plus).toHaveClass('flex-shrink-0')
     // Room inside the scroller for the last tab's unread pip, and for the arrows when a tab is scrolled to.
     expect(container.querySelector('.overflow-x-auto')).toHaveClass('pr-1', 'scroll-pl-[min(2rem,50%-42px)]', 'scroll-pr-[min(2rem,50%-38px)]')
+  })
+
+  it('has the arrows looked at again when the tabs change, not on a redraw (#4510)', () => {
+    const last = () => scrollOverflowState.content.at(-1)
+    const { rerender } = render(<TabBar tabs={mockTabs} activeTabId="t1" {...defaultHandlers} />)
+    const first = last()
+    expect(first).toBeDefined()
+    rerender(<TabBar tabs={mockTabs} activeTabId="t2" {...defaultHandlers} />)
+    expect(last()).toBe(first)
+    rerender(<TabBar tabs={mockTabs.slice(0, 2)} activeTabId="t2" {...defaultHandlers} />)
+    expect(last()).not.toBe(first)
   })
 
   describe('the active tab comes into view (#4501)', () => {
