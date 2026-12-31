@@ -73,8 +73,8 @@ export function useElectronIpc() {
   // Open browser tab from mini browser / WebContentsView link click
   useEffect(() => {
     if (!window.electronAPI?.onBrowserViewOpenInTab) return
-    return window.electronAPI.onBrowserViewOpenInTab((url: string) => {
-      openBrowserTab(url)
+    return window.electronAPI.onBrowserViewOpenInTab((url, hostId) => {
+      openBrowserTab(url, hostId)
     })
   }, [])
 

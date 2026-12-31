@@ -7,7 +7,7 @@ export interface BrowserViewState {
   canGoForward: boolean
   isLoading: boolean
   /** Absent from an older App. */
-  error?: { code: number; url: string } | null
+  error?: { code: number; url: string; reason?: string } | null
   /** The last page that loaded successfully, and the content url it was loaded for. Absent from an older App. */
   loaded?: { url: string; from: string } | null
   /** Find in page: which match of how many; null with no search. Absent from an older App. */
@@ -24,12 +24,13 @@ const INITIAL_STATE: BrowserViewState = {
   isLoading: false,
 }
 
-export function useBrowserViewState(paneId: string): BrowserViewState {
+/** A null pane has no view: nothing is asked or listened to. */
+export function useBrowserViewState(paneId: string | null): BrowserViewState {
   const [state, setState] = useState<BrowserViewState>(INITIAL_STATE)
 
   useEffect(() => {
     const api = window.electronAPI
-    if (!api?.onBrowserViewStateUpdate) return
+    if (paneId === null || !api?.onBrowserViewStateUpdate) return
 
     const unsubscribe = api.onBrowserViewStateUpdate(
       (id: string, update: BrowserViewState) => {

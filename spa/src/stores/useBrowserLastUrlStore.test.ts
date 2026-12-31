@@ -132,3 +132,34 @@ describe('cleanup', () => {
     }
   })
 })
+
+describe('a host pane', () => {
+  it('is kept apart by host: another host, or none, starts at the content url', () => {
+    useBrowserLastUrlStore.getState().record('p1', A, LAST, 'h1')
+    expect(lastUrlFor('p1', A, 'h1')).toBe(LAST)
+    expect(lastUrlFor('p1', A, 'h2')).toBe(A)
+    expect(lastUrlFor('p1', A)).toBe(A)
+  })
+
+  it('a change of host alone is written', () => {
+    useBrowserLastUrlStore.getState().record('p1', A, LAST, 'h1')
+    useBrowserLastUrlStore.getState().record('p1', A, LAST, 'h2')
+    expect(lastUrlFor('p1', A, 'h2')).toBe(LAST)
+  })
+
+  it('a record without a host has no hostId key, and an old record still serves a general pane', () => {
+    record('p1', A, LAST)
+    expect(Object.hasOwn(useBrowserLastUrlStore.getState().byPane.p1, 'hostId')).toBe(false)
+    expect(lastUrlFor('p1', A)).toBe(LAST)
+    expect(lastUrlFor('p1', A, 'h1')).toBe(A)
+  })
+
+  it('survives a reload, and a record with a bad hostId is dropped, not read as a general pane\'s', async () => {
+    const at = (hostId: unknown) => ({ from: A, url: LAST, hostId })
+    localStorage.setItem(STORAGE_KEYS.BROWSER_LAST_URL, JSON.stringify({
+      state: { byPane: { ok: at('h1'), empty: at(''), colon: at('name:abc'), num: at(7), nul: at(null) } }, version: 0,
+    }))
+    await useBrowserLastUrlStore.persist.rehydrate()
+    expect(useBrowserLastUrlStore.getState().byPane).toEqual({ ok: at('h1') })
+  })
+})
