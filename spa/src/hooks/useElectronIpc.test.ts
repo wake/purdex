@@ -127,3 +127,25 @@ describe('useElectronIpc — a pane that is only a download', () => {
     expect(() => renderHook(() => useElectronIpc()).unmount()).not.toThrow()
   })
 })
+
+describe('useElectronIpc — a link from a page opens as the host it came from', () => {
+  const open = (...args: [string, string?]) => {
+    let send: ((url: string, hostId?: string) => void) | null = null
+    Object.assign((window as unknown as Record<string, Record<string, unknown>>).electronAPI, {
+      onBrowserViewOpenInTab: (cb: (url: string, hostId?: string) => void) => { send = cb; return () => {} },
+    })
+    renderHook(() => useElectronIpc())
+    send!(...args)
+    const { tabs, activeTabId } = useTabStore.getState()
+    const layout = tabs[activeTabId!].layout
+    return layout.type === 'leaf' ? layout.pane.content : null
+  }
+
+  it('with a hostId', () => {
+    expect(open('http://localhost:3000/', 'h1')).toEqual({ kind: 'browser', url: 'http://localhost:3000/', hostId: 'h1' })
+  })
+
+  it('without one there is no hostId key', () => {
+    expect(open('https://example.com/')).toStrictEqual({ kind: 'browser', url: 'https://example.com/' })
+  })
+})

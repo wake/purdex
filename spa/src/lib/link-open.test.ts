@@ -7,6 +7,39 @@ import { openLinkByClick, appLinkDeps } from './link-open'
 
 const plain = { shiftKey: false, metaKey: false }
 
+describe('openLinkByClick from a host', () => {
+  const deps = { openBrowserTab: vi.fn(), openExternal: vi.fn() }
+  const plain = { shiftKey: false, metaKey: false }
+  const preload = (api: object | undefined) => { (window as unknown as Record<string, unknown>).electronAPI = api }
+  beforeEach(() => { deps.openBrowserTab.mockClear(); deps.openExternal.mockClear(); preload({ openHostBrowserView: vi.fn() }) })
+  afterEach(() => preload(undefined))
+
+  it.each([
+    ['http://localhost:3000/x', 'h1', 'http://localhost:3000/x', 'h1'],
+    ['https://127.0.0.1:3000/', 'h1', 'https://127.0.0.1:3000/', 'h1'],
+    ['http://0.0.0.0:3000/x', 'h1', 'http://localhost:3000/x', 'h1'],
+    ['http://0.0.0.0:3000/x', undefined, 'http://0.0.0.0:3000/x', undefined],
+    ['https://github.com/o/r', 'h1', 'https://github.com/o/r', undefined],
+    // a malformed id stays on the pane: it says "host not found" rather than showing this Mac's localhost
+    ['http://localhost:3000/', 'bad id', 'http://localhost:3000/', 'bad id'],
+  ])('%s from %s', (url, from, target, hostId) => {
+    openLinkByClick(url, plain, deps, from)
+    expect(deps.openBrowserTab.mock.calls[0]).toEqual(hostId ? [target, hostId] : [target])
+  })
+
+  it('an older preload gets no host and the url as written', () => {
+    preload({ openBrowserView: vi.fn() })
+    openLinkByClick('http://0.0.0.0:3000/x', plain, deps, 'h1')
+    expect(deps.openBrowserTab.mock.calls[0]).toEqual(['http://0.0.0.0:3000/x'])
+  })
+
+  it.each([{ shiftKey: true, metaKey: false }, { shiftKey: false, metaKey: true }])('Shift / Cmd open the url as written (%o)', (e) => {
+    openLinkByClick('http://0.0.0.0:3000/x', e, deps, 'h1')
+    expect(deps.openExternal).toHaveBeenCalledWith('http://0.0.0.0:3000/x')
+    expect(deps.openBrowserTab).not.toHaveBeenCalled()
+  })
+})
+
 describe('openLinkByClick', () => {
   const deps = { openBrowserTab: vi.fn(), openExternal: vi.fn() }
   beforeEach(() => { deps.openBrowserTab.mockClear(); deps.openExternal.mockClear() })

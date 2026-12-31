@@ -8,6 +8,7 @@ import { clearAllReviews, readReview, refreshReview } from '../../lib/git-review
 import { useI18nStore } from '../../stores/useI18nStore'
 import { useNexHostStore } from '../../stores/useNexHostStore'
 import { ReviewLine } from './ReviewLine'
+import { ConversationHostContext } from '../deck/conversation-host'
 
 const { deps, fetchMock, feedbackMock, sendFeedback, sendState } = vi.hoisted(() => ({
   deps: { openBrowserTab: vi.fn(), openExternal: vi.fn() }, fetchMock: vi.fn(), feedbackMock: vi.fn(), sendFeedback: vi.fn(), sendState: { sending: false },
@@ -377,4 +378,16 @@ describe('sending the PR feedback back', () => {
     expect(screen.getByText(t('changes.review.error.unreadable'))).toBeInTheDocument()
     expect(screen.getByRole('status').textContent).toBe(t('changes.review.error.unreadable'))
   })
+})
+
+it('a loopback link opens on the host of the conversation the panel belongs to, any other one without a host', async () => {
+  vi.stubGlobal('electronAPI', { openHostBrowserView: vi.fn() })
+  try {
+    await seed({ provider: 'github', pr: pr(), checks: checks({ failed: 1, failing: [{ name: 'lint', url: 'https://localhost:3000/1' }] }) })
+    render(<ConversationHostContext.Provider value="h"><ReviewLine memoryKey={KEY} at="b" /></ConversationHostContext.Provider>)
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    fireEvent.click(screen.getByRole('link', { name: 'lint' }))
+    fireEvent.click(screen.getByRole('link', { name: '#12' }))
+    expect(deps.openBrowserTab.mock.calls).toEqual([['https://localhost:3000/1', 'h'], ['https://github.com/o/r/pull/12']])
+  } finally { vi.unstubAllGlobals() }
 })

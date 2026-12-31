@@ -168,7 +168,9 @@ export const SECTION_SCHEMA_ORDINAL: Record<SectionKind, number> = {
   // 5: `tabs.*.group` / `tabs.*.groupRank` (task groups spec §4.2, TG-1b-1) — a projection change, so the fingerprint moves by itself (no marker).
   //    An ordinal-4 payload lacks them: applying it clears them (applier `applyTabs` builds each tab field by field); the executor only lands an
   //    older-shape payload on a clean local `tabs.<workspace>` section.
-  tabs: 5,
+  // 6: `browser.hostId` inside `layout` (browser dev sites spec §3.8) — a new value domain, projection unchanged; the fingerprint moves
+  //    through `@wire:browser-host=1`. An ordinal-5 payload has no such field: nothing to convert.
+  tabs: 6,
 }
 
 // === Section keys ===
@@ -229,6 +231,8 @@ export async function fingerprintOf(paths: readonly string[]): Promise<string> {
  * host-sync-identity: host ids on the wire are sync ids (`d1_…`) — `hosts` keys, `tabs.*` pane host fields,
  * `settings` host-settings keys and New Tab columns. `workspaces` names no host: no marker, fingerprint unchanged.
  * tabs-local-only: `tabs.*` no longer holds the interface-only tabs of its workspace — same paths, new meaning.
+ * browser dev sites: a `browser` pane in `tabs.*.layout` may carry `hostId` — an older client would keep its wire id as it is
+ * and never match the host again.
  * agent-last-state: `tabs.*.layout` rebuild records carry the agent run's frame id and its exit (`agentExited`) — an
  * older client would drop both on its next write, so it must see the tabs shape as newer and lock.
  * host ownership H2c: `settings` carries the workbench's host looks keyed by wire id (spec §4.1) — an older client
@@ -240,7 +244,7 @@ export async function fingerprintOf(paths: readonly string[]): Promise<string> {
  */
 export const WIRE_MARKERS: Record<SectionKind, readonly string[]> = {
   hosts: ['@wire:host-id=d1'],
-  tabs: ['@wire:host-id=d1', '@tabs:device-local=v1', '@wire:rebuild-agent-state=1'],
+  tabs: ['@wire:host-id=d1', '@tabs:device-local=v1', '@wire:rebuild-agent-state=1', '@wire:browser-host=1'],
   settings: ['@wire:host-id=d1', '@wire:host-look=1', '@wire:shown-hosts=1', '@wire:hosts-retired=1'],
   workspaces: [],
 }

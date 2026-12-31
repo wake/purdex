@@ -1,6 +1,6 @@
 // spa/src/components/git-review/ReviewLine.tsx — the one line under the changes panel's control row: the branch's pull request and its
 // checks. Reads the review memory only; the hook that asks lives in ChangesPanel.
-import { useState, type MouseEvent } from 'react'
+import { useContext, useState, type MouseEvent } from 'react'
 import { Check, CircleNotch, GitMerge, GitPullRequest, PaperPlaneRight, X } from '@phosphor-icons/react'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { selectGitReviewFeedbackV1, useNexHostStore } from '../../stores/useNexHostStore'
@@ -8,14 +8,16 @@ import { closeFeedback, feedbackTaken, openFeedback, useReview } from '../../lib
 import { buildFeedback } from '../../lib/git-review/feedback-message'
 import { sendFeedback, useReviewSend } from '../../lib/git-review/send-review'
 import { appLinkDeps, openLinkByClick } from '../../lib/link-open'
+import { ConversationHostContext } from '../deck/conversation-host'
 
 /** The errors with a sentence of their own. Any other one reads "unreadable"; a remote that is not GitHub draws nothing. */
 const OWN_LINE = new Set(['cli_missing', 'cli_unauthenticated', 'rate_limited'])
 
 /** A link only for an https url; anything else (an empty one included) is plain text. */
 function Linked({ url, title, className, children }: { url: string; title?: string; className?: string; children: string }) {
+  const hostId = useContext(ConversationHostContext)
   if (typeof url !== 'string' || !url.startsWith('https://')) return <span title={title} className={`text-text-primary ${className ?? ''}`}>{children}</span>
-  const open = (e: MouseEvent) => { e.preventDefault(); openLinkByClick(url, e, appLinkDeps) }
+  const open = (e: MouseEvent) => { e.preventDefault(); openLinkByClick(url, e, appLinkDeps, hostId) }
   return <a href={url} title={title} onClick={open} className={`cursor-pointer text-accent hover:underline ${className ?? ''}`}>{children}</a>
 }
 

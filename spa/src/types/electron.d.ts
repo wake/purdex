@@ -108,6 +108,8 @@ interface Window {
     onWorkspaceReceived: (callback: (payload: string, replace: boolean) => void) => () => void
 
     openBrowserView: (url: string, paneId: string, from?: string) => Promise<void>
+    /** A pane bound to a host: its localhost is that host's. Absent from an older App. */
+    openHostBrowserView?: (url: string, paneId: string, from: string | undefined, hostId: string) => Promise<void>
     closeBrowserView: (paneId: string) => Promise<void>
     navigateBrowserView: (paneId: string, url: string, from?: string) => Promise<void>
     signalReady: () => void
@@ -141,8 +143,8 @@ interface Window {
     browserViewDownloadShow?: (paneId: string, id: number) => Promise<void>
     browserViewDownloadDismiss?: (paneId: string, id: number) => Promise<void>
     requestBrowserViewState: (paneId: string) => Promise<void>
-    onBrowserViewStateUpdate: (callback: (paneId: string, state: { url: string; title: string; canGoBack: boolean; canGoForward: boolean; isLoading: boolean; error?: { code: number; url: string } | null; loaded?: { url: string; from: string } | null; find?: { active: number; matches: number } | null; downloads?: { id: number; name: string; state: 'active' | 'done' | 'unmarked' | 'failed' }[]; downloadOnly?: string }) => void) => () => void
-    onBrowserViewOpenInTab: (callback: (url: string) => void) => () => void
+    onBrowserViewStateUpdate: (callback: (paneId: string, state: { url: string; title: string; canGoBack: boolean; canGoForward: boolean; isLoading: boolean; error?: { code: number; url: string; reason?: string; next?: string } | null; loaded?: { url: string; from: string } | null; find?: { active: number; matches: number } | null; downloads?: { id: number; name: string; state: 'active' | 'done' | 'unmarked' | 'failed' }[]; downloadOnly?: string }) => void) => () => void
+    onBrowserViewOpenInTab: (callback: (url: string, hostId?: string) => void) => () => void
 
     // Memory Monitor
     getProcessMetrics: () => Promise<ElectronTabMetrics[]>

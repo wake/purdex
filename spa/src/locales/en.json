@@ -806,6 +806,7 @@
 
   "browser.provider_label": "Browser",
   "browser.url_placeholder": "Enter URL...",
+  "browser.this_mac": "This Mac",
   "browser.open_external": "Open in browser",
   "browser.copy_url": "Copy URL",
   "browser.pop_out": "Open in mini browser",
@@ -823,6 +824,12 @@
   "browser.error.timeout": "The site took too long to respond",
   "browser.error.cert": "The site's certificate isn't valid",
   "browser.error.other": "Can't load the page ({{code}})",
+  "browser.error.port_closed": "Nothing is running on port {{port}} of {{host}}",
+  "browser.error.host_offline": "Can't reach {{host}}",
+  "browser.error.unauthorized": "{{host}} needs to be paired again",
+  "browser.error.unsupported": "Update Purdex on {{host}} first",
+  "browser.error.host_missing": "Host not found",
+  "browser.error.https_loopback": "https localhost isn't supported, use http",
   "browser.error.retry": "Retry",
 
   "tray.show_window": "Show Window",

@@ -9,6 +9,8 @@ import { isFindShortcut } from '../lib/find-shortcut'
 import { useBrowserViewState } from '../hooks/useBrowserViewState'
 import { useBrowserViewResize } from '../hooks/useBrowserViewResize'
 import { useI18nStore } from '../stores/useI18nStore'
+import { canOpenBrowserPane } from '../lib/browser-pane-open'
+import { isHostId } from '../lib/loopback-url'
 import { backToNewTab } from '../lib/open-browser-tab'
 import { useBrowserLastUrlStore, lastUrlFor } from '../stores/useBrowserLastUrlStore'
 import '../lib/browser-cleanup' // a view exists only once a BrowserPane has mounted
@@ -16,45 +18,53 @@ import '../lib/browser-cleanup' // a view exists only once a BrowserPane has mou
 interface BrowserPaneProps {
   paneId: string
   url: string
+  /** A host pane: its localhost is that host's. The parent keys the pane on it, so it never changes in place. */
+  hostId?: string
   isFocusTarget?: boolean
 }
 
 // Every electronAPI method is called as `?.method?.(…)`: the App loads the SPA from the dev server, so its
 // preload can be older than this code and lack any one of them (#1816) — a missing method is a no-op, never a
 // TypeError.
-export function BrowserPane({ paneId, url, isFocusTarget = false }: BrowserPaneProps) {
+export function BrowserPane({ paneId, url, hostId, isFocusTarget = false }: BrowserPaneProps) {
   const t = useI18nStore((s) => s.t)
   const contentRef = useRef<HTMLDivElement>(null)
   const initialUrlRef = useRef(url)
   // Where the view opens: the page this device last saw, while the content url is still the one it came from.
-  const [opened] = useState(() => ({ from: url, at: lastUrlFor(paneId, url) }))
-  const state = useBrowserViewState(paneId)
-  // Without openBrowserView no view can ever show here: the pane says so instead of staying empty.
-  const canOpen = typeof window.electronAPI?.openBrowserView === 'function'
+  const [opened] = useState(() => ({ from: url, at: lastUrlFor(paneId, url, hostId) }))
+  // When no view can ever show here the pane says so instead of staying empty.
+  const badHost = hostId !== undefined && !isHostId(hostId)
+  const canOpen = canOpenBrowserPane(hostId)
+
+  // Open/close lifecycle — mount/unmount only
+  useEffect(() => {
+    if (!window.electronAPI || !canOpen) return
+    if (hostId === undefined) window.electronAPI.openBrowserView?.(opened.at, paneId, opened.from)
+    else window.electronAPI.openHostBrowserView?.(opened.at, paneId, opened.from, hostId)
+    return () => { window.electronAPI?.closeBrowserView?.(paneId) }
+  }, [paneId, opened, hostId, canOpen])
+
+  // Asks main for the current state, so it has to come after the open: asked first, a pane that changed host would be
+  // answered with the old host's view and record its page under the new one. A pane that opens nothing does not ask.
+  const state = useBrowserViewState(canOpen ? paneId : null)
 
   // Display URL: prefer live state, fallback to where the view was opened
   const currentUrl = state.url || (url === opened.from ? opened.at : url)
 
-  // Open/close lifecycle — mount/unmount only
-  useEffect(() => {
-    if (!window.electronAPI) return
-    window.electronAPI.openBrowserView?.(opened.at, paneId, opened.from)
-    return () => { window.electronAPI?.closeBrowserView?.(paneId) }
-  }, [paneId, opened])
-
   // Navigate on URL change (skip initial mount)
   useEffect(() => {
-    if (!window.electronAPI) return
+    // A pane that cannot be opened must not be navigated either: a view left under this id is another pane content's.
+    if (!window.electronAPI || !canOpen) return
     if (url === initialUrlRef.current) return
     initialUrlRef.current = url
     window.electronAPI.navigateBrowserView?.(paneId, url, url)
-  }, [url, paneId])
+  }, [url, paneId, canOpen])
 
   // Right after `url` changes the view still shows the previous url's page.
   const loadedUrl = state.loaded?.from === url ? state.loaded.url : undefined
   useEffect(() => {
-    if (loadedUrl) useBrowserLastUrlStore.getState().record(paneId, url, loadedUrl)
-  }, [paneId, url, loadedUrl])
+    if (loadedUrl) useBrowserLastUrlStore.getState().record(paneId, url, loadedUrl, hostId)
+  }, [paneId, url, loadedUrl, hostId])
 
   // Bounds sync via ResizeObserver — observe content area (below toolbar)
   useBrowserViewResize(paneId, contentRef)
@@ -102,7 +112,7 @@ export function BrowserPane({ paneId, url, isFocusTarget = false }: BrowserPaneP
         className="flex flex-col items-center justify-center h-full w-full p-8 text-center"
       >
         <GlobeX size={48} className="text-zinc-500 mb-4" />
-        <p className="text-sm text-zinc-400 mb-3">{t('browser.unsupported')}</p>
+        <p className="text-sm text-zinc-400 mb-3">{t(badHost ? 'browser.error.host_missing' : 'browser.unsupported')}</p>
         <button
           type="button"
           onClick={() => backToNewTab(paneId)}
@@ -118,6 +128,7 @@ export function BrowserPane({ paneId, url, isFocusTarget = false }: BrowserPaneP
     <div className="flex flex-col h-full" data-browser-pane={paneId} onKeyDown={handleFindKey}>
       <BrowserToolbar
         url={currentUrl}
+        hostId={hostId}
         canGoBack={state.canGoBack}
         canGoForward={state.canGoForward}
         isLoading={state.isLoading}
@@ -134,7 +145,7 @@ export function BrowserPane({ paneId, url, isFocusTarget = false }: BrowserPaneP
       {/* Content area: WebContentsView overlays this div */}
       <div ref={contentRef} className="flex-1">
         {/* Main hides the view after a failed load, so this shows through */}
-        {state.error && !state.isLoading && <BrowserLoadError error={state.error} onRetry={handleReload} />}
+        {state.error && !state.isLoading && <BrowserLoadError error={state.error} hostId={hostId} onRetry={handleReload} />}
       </div>
     </div>
   )

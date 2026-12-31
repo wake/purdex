@@ -14,6 +14,7 @@ import { getWorkerTheme, workerThemeStyle } from '../../lib/worker-theme/registr
 import { cachedMarkdown } from '../../lib/conversations/markdown-cache'
 import { rehypeCjk } from '../../lib/conversations/cjk'
 import { CjkText } from '../deck/CjkText'
+import { ConversationHostContext } from '../deck/conversation-host'
 import { openLinkByClick, appLinkDeps } from '../../lib/link-open'
 import { newLinkOwner, hoverUrl, leaveLink, dismissLink } from '../../lib/terminal-link/link-hover'
 
@@ -24,8 +25,9 @@ import { newLinkOwner, hoverUrl, leaveLink, dismissLink } from '../../lib/termin
 function ProseLink({ node: _node, href, ...props }: ComponentProps<'a'> & { node?: unknown }) {
   const [owner] = useState(newLinkOwner)
   const ref = useRef<HTMLAnchorElement>(null)
+  const hostId = useContext(ConversationHostContext)
   useEffect(() => () => dismissLink(owner), [owner])
-  const open = (e: { shiftKey: boolean; metaKey: boolean }) => { dismissLink(owner); openLinkByClick(href ?? '', e, appLinkDeps) }
+  const open = (e: { shiftKey: boolean; metaKey: boolean }) => { dismissLink(owner); openLinkByClick(href ?? '', e, appLinkDeps, hostId) }
 
   return (
     <InLink.Provider value>
