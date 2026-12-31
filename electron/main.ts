@@ -40,7 +40,8 @@ const browserHostSessions = new BrowserHostSessions({
   onWillDownload: (event, item, wc) => browserViewManager.downloads.onWillDownload(event, item, wc),
 })
 const browserViewManager = new BrowserViewManager(browserHostSessions)
-const miniWindowManager = new MiniWindowManager(browserViewManager)
+const miniWindowManager = new MiniWindowManager(browserViewManager, () =>
+  windowManager.getAllWindows().filter((win) => readyWebContentsIds.has(win.webContents.id)))
 const localDaemon = createLocalDaemon(nodeDeps((m) => console.log(m)))
 windowManager.setOnWindowClosed((win) => {
   browserViewManager.cleanupForWindow(win)
