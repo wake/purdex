@@ -377,7 +377,7 @@ func (e *Entry) rollFingerprint(off int64, line []byte) {
 func (e *Entry) refreshHeader() {
 	title, usage, queued := e.norm.Header()
 	settings := e.norm.Settings()
-	e.hidden = e.norm.HiddenQueued() // not part of the revision: nothing on the wire shows it
+	e.hidden = e.norm.HiddenQueued() // not part of the revision: the wire's queue_cut follows it at the next header change
 	// DeepEqual: both carry pointers, fresh ones on every call
 	if title == e.title && reflect.DeepEqual(usage, e.usage) && reflect.DeepEqual(settings, e.settings) && sameQueued(queued, e.queued) {
 		return

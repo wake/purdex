@@ -86,7 +86,11 @@ func (m *Module) keysSubmit(w http.ResponseWriter, c *typedCtx, light string, tu
 		refuse(w, http.StatusConflict, "text_left_in_terminal")
 		return
 	}
+	m.stages.noteEnter(c.owner.SessionID, c.id, c.stageTok, tune.now())
 	if err := c.td.keys.SendKeysIfInstanceAndMode(c.tmuxID, c.expected, c.owner.TmuxPaneID, tmux.KeyEnter); err != nil {
+		if _, declined := guardReason(err); declined {
+			m.stages.noteEnter(c.owner.SessionID, c.id, c.stageTok, time.Time{})
+		}
 		refuse(w, http.StatusConflict, "text_left_in_terminal")
 		return
 	}

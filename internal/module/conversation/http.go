@@ -30,6 +30,7 @@ type headerJSON struct {
 	Usage    *convmodel.Usage    `json:"usage,omitempty"`
 	Live     bool                `json:"live"`
 	Queued   []queuedJSON        `json:"queued,omitempty"`
+	QueueCut bool                `json:"queue_cut,omitempty"` // Queued may be missing rows (queueCut)
 	Settings *convmodel.Settings `json:"settings,omitempty"`
 	// Background is the work Claude Code still runs in the background (its last Stop's background_tasks), by kind; only while the conversation
 	// is live and something runs.
@@ -81,7 +82,9 @@ func headerOf(h convfeed.Header) headerJSON {
 	// A queue that outlives its session (it ended, or the pane is gone) is a leftover, not a pending message: it is
 	// omitted. The SPA likewise draws `queued` only while the conversation is running or waiting.
 	var q []queuedJSON
+	var cut bool
 	if h.Live && h.Status != "ended" {
+		cut = queueCut(h)
 		for _, m := range h.Queued {
 			q = append(q, queuedJSON{Text: m.Text, At: m.At, Source: m.Source, From: m.From})
 		}
@@ -91,7 +94,7 @@ func headerOf(h convfeed.Header) headerJSON {
 	if h.Live && h.Status != "ended" && !h.Background.Zero() {
 		bg = &backgroundJSON{Shell: h.Background.Shell, Subagent: h.Background.Subagent, Other: h.Background.Other}
 	}
-	return headerJSON{Title: h.Title, Status: h.Status, Backend: h.Backend, Usage: h.Usage, Live: h.Live, Queued: q, Settings: h.Settings, Background: bg}
+	return headerJSON{Title: h.Title, Status: h.Status, Backend: h.Backend, Usage: h.Usage, Live: h.Live, Queued: q, QueueCut: cut, Settings: h.Settings, Background: bg}
 }
 
 func writeJSON(w http.ResponseWriter, status int, body []byte) {

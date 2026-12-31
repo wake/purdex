@@ -34,26 +34,27 @@ const (
 	// maxStageText is the largest text kept for matching; a longer message is still followed, but only the clients' own
 	// text-and-time matching can find it in the transcript.
 	maxStageText = promptq.MaxTextBytes
-	// maxStageTotal caps the texts of all in-flight ids of the daemon; past it the oldest texts are dropped first.
+	// maxStageTotal caps the texts of all in-flight ids of the daemon; past it the oldest texts are dropped first, those of
+	// queued ids only when no other is left.
 	maxStageTotal = 2 << 20
-	// stageTextTTL: how long after the Enter a text is kept (a busy session reads its queue late, but not for ever).
+	// stageTextTTL: how long after the Enter the text of an id that is not queued is kept.
 	stageTextTTL = 30 * time.Minute
 	// stageTerminalTTL: how long a finished id stays in the ledger, so a reconnect's snapshot still shows it.
 	stageTerminalTTL = promptq.LedgerTTL
-	// stageIdleTTL: an id that never finished is forgotten this long after its last change.
+	// stageIdleTTL: an id that is not queued and never finished is forgotten this long after its last change.
 	stageIdleTTL = time.Hour
+	// stageQueuedTTL replaces stageTextTTL and stageIdleTTL for a queued id: its message is read only when the turn ahead of
+	// it ends, which can take hours.
+	stageQueuedTTL = 24 * time.Hour
 	// maxStageRows bounds the ids of one session (and so the work of one observe): past it the oldest finished id goes first.
 	maxStageRows = 512
-	// An id that never reached Claude Code's queue is read by an item stamped just before its Enter up to this long after.
+	// The floor (floor()) is the earliest stamp an item of an id's message may carry. With the Enter time noted it is the items'
+	// own clock, so a hair of slack is enough and an earlier message with the same text is not taken; the same holds after a
+	// declined Enter took that time back. With none ever noted textFrom is only the daemon's mark, and the slack is wider.
+	stageEnterSlack = 500 * time.Millisecond
 	stageItemBefore = 2 * time.Second
-	stageItemAfter  = 30 * time.Second
-	// A queue row without a timestamp is dated by the Enter; an item may be stamped a hair before the daemon noted the Enter.
-	stageNoStampSlack = 500 * time.Millisecond
-	// stageItemQueueSkew: a queued id is read by an item stamped up to this long before its queue row. A queued_command attachment
-	// carries the time the person sent the text, which precedes the enqueue record the row comes from (#3452: 233 ms measured on
-	// alpha.754). It is only a floor against an older message with the same text, so it stays small: the item still goes to the
-	// oldest id first, and each item to one id only.
-	stageItemQueueSkew = 2 * time.Second
+	// An id that never reached Claude Code's queue is read by an item stamped up to this long after its Enter.
+	stageItemAfter = 30 * time.Second
 	// maxStageUsed bounds the used-item map by count, whatever the traffic; the oldest go first.
 	maxStageUsed = 4096
 )
@@ -69,7 +70,11 @@ type stageRow struct {
 
 	text     string // in flight only: what matching looks for; "" once dropped or over the cap
 	textFrom time.Time
+	enterAt  time.Time   // when the Enter was about to go out (the items' clock); zero when not noted or not sent
+	declined bool        // a noted Enter was taken back: floor() keeps the narrow slack
 	claim    *stageClaim // set while the id is queued: the header row that is this message
+	queueAt  int64       // that row's time, kept after claim is cleared: a read still names the row
+	itemID   string      // the transcript item that read it
 	doneAt   time.Time   // terminal since
 	changed  time.Time
 }
@@ -84,7 +89,8 @@ type sessionStages struct {
 	rows    map[string]*stageRow
 	// lossy: the feed's queue tracker once overflowed, so what it shows is a subset of Claude Code's queue and a row that is not
 	// there proves nothing. It stays set until the queue is seen empty with no id queued (the next time the two must agree), or
-	// stageTextTTL after the last overflow was seen (an id older than that has lost its text and is no longer judged anyway).
+	// stageTextTTL after the last overflow was seen. A queued id can be older than that and still have its text: it is then
+	// judged again, and is read only if an unused item with its text is there.
 	lossy      bool
 	lossySince time.Time
 	// what the last observe saw: the transcript revision and the ledger seq after it (seenAlready)
@@ -109,6 +115,9 @@ type stageJSON struct {
 	At          int64  `json:"at"`
 	Reason      string `json:"reason,omitempty"`
 	Mode        string `json:"mode,omitempty"`
+	EnteredAt   int64  `json:"entered_at,omitempty"`
+	QueueAt     int64  `json:"queue_at,omitempty"`
+	ItemID      string `json:"item_id,omitempty"`
 }
 
 // stageItem is a user message of the transcript (source user, or queued).
@@ -193,6 +202,35 @@ func (l *stageLedger) setAttempt(sid, id string, attempt uint64, stage, reason, 
 	}
 }
 
+// noteEnter records, for the request that owns the id, the time just before its Enter; zero takes it back (not sent).
+func (l *stageLedger) noteEnter(sid, id string, attempt uint64, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if s := l.sessions[sid]; s != nil {
+		if r := s.rows[id]; r != nil && r.attempt == attempt {
+			if at.IsZero() {
+				// floor() must not drop: used items below it may already be forgotten
+				r.declined = r.declined || !r.enterAt.IsZero()
+			} else {
+				r.textFrom, r.declined = at, false
+			}
+			r.enterAt = at
+		}
+	}
+}
+
+// beforeEnter says an item is older than the row's noted Enter: only the slack lets it match, so any later one is better.
+func (r *stageRow) beforeEnter(at int64) bool {
+	return !r.enterAt.IsZero() && at < r.enterAt.UnixMilli()
+}
+
+func (r *stageRow) floor() int64 {
+	if !r.enterAt.IsZero() || r.declined {
+		return r.textFrom.Add(-stageEnterSlack).UnixMilli()
+	}
+	return r.textFrom.Add(-stageItemBefore).UnixMilli()
+}
+
 func (l *stageLedger) beginLocked(sid, id, text string, now time.Time) uint64 {
 	l.sweepLocked(now)
 	s := l.session(sid)
@@ -238,7 +276,8 @@ func (l *stageLedger) evictRowLocked(s *sessionStages) {
 	}
 }
 
-// evictTextsLocked drops the oldest in-flight texts (never keep's) until the total is under the cap.
+// evictTextsLocked drops in-flight texts (never keep's) until the total is under the cap: the oldest of the ids that are not
+// queued first, then the oldest queued ones.
 func (l *stageLedger) evictTextsLocked(keep *stageRow) {
 	for l.textBytes > maxStageTotal {
 		var oldest *stageRow
@@ -247,7 +286,9 @@ func (l *stageLedger) evictTextsLocked(keep *stageRow) {
 				if r == keep || r.text == "" {
 					continue
 				}
-				if oldest == nil || r.textFrom.Before(oldest.textFrom) {
+				q := r.stage == stageQueued
+				if oldest == nil || (q == (oldest.stage == stageQueued) && r.textFrom.Before(oldest.textFrom)) ||
+					(!q && oldest.stage == stageQueued) {
 					oldest = r
 				}
 			}
@@ -279,7 +320,7 @@ func (l *stageLedger) advanceLocked(s *sessionStages, r *stageRow, stage, reason
 	if mode != "" {
 		r.mode = mode
 	}
-	if stage == stageEntered {
+	if stage == stageEntered && r.enterAt.IsZero() { // the answer can come long after the Enter
 		r.textFrom = at
 	}
 	if terminalStage(stage) {
@@ -322,13 +363,14 @@ func normText(s string) string { return strings.Join(strings.Fields(s), " ") }
 // the ids still in flight:
 //   - an id that was entered (or whose outcome is unknown) and has an unclaimed queue row with its text takes the oldest such
 //     row (FIFO, as the SPA's header claim does): queued;
-//   - a queued id whose own row left the queue is read by the oldest unused item with its text stamped after the row (queue
-//     order, never time distance, so the same text sent twice cannot swap);
-//   - an id that never reached the queue is read by the unused item with its text nearest to its Enter, inside a window.
+//   - a queued id whose own row left the queue is read by the oldest unused item with its text from its Enter on, or, when
+//     there is none, from its floor on (queue order, never time distance, so the same text sent twice cannot swap). The
+//     row's own time is no floor: Claude Code can write the enqueue record seconds after the item's stamp;
+//   - an id that never reached the queue is read by the unused item with its text nearest to its Enter, inside a window;
+//     items before the Enter come after all the others.
 //
 // lossy says the queue may be missing rows (the feed keeps at most ccnorm.MaxQueueEntries): a row that is not there then proves
-// nothing, so no queued id is judged to have left. It also drops texts that outlived stageTextTTL and finished or idle ids
-// that outlived theirs.
+// nothing, so no queued id is judged to have left. It also sweeps texts and ids that outlived their time (sweepLocked).
 func (l *stageLedger) observe(sid string, queue []ccnorm.Queued, lossy bool, items []stageItem, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -381,19 +423,24 @@ func (l *stageLedger) observe(sid string, queue []ccnorm.Queued, lossy bool, ite
 	// 2. ids that left the queue are read by their items, oldest first
 	for _, r := range left {
 		text := normText(r.text)
-		// The item is not older than the row by more than the skew (see stageItemQueueSkew); a row with no timestamp is dated by
-		// the Enter, with a hair of slack.
-		from := r.claim.at - stageItemQueueSkew.Milliseconds()
-		if r.claim.at <= 0 {
-			from = r.textFrom.UnixMilli() - stageNoStampSlack.Milliseconds()
-		}
-		for _, it := range items {
+		from := r.floor()
+		var pick *stageItem
+		for i, it := range items {
 			if _, taken := s.used[it.ID]; taken || it.At < from || normText(it.Text) != text {
 				continue
 			}
-			s.used[it.ID] = it.At
+			if !r.beforeEnter(it.At) {
+				pick = &items[i]
+				break
+			}
+			if pick == nil {
+				pick = &items[i]
+			}
+		}
+		if pick != nil {
+			s.used[pick.ID] = pick.At
+			r.itemID = pick.ID
 			l.advanceLocked(s, r, stageRead, "", "", now)
-			break
 		}
 	}
 	// 3. entered / unknown ids claim a queue row, or are read straight away
@@ -402,9 +449,10 @@ func (l *stageLedger) observe(sid string, queue []ccnorm.Queued, lossy bool, ite
 		if (r.stage != stageEntered && r.stage != stageUnknown) || r.text == "" {
 			continue
 		}
-		if i := take(normText(ccnorm.ShownQueued(r.text)), -1, r.textFrom.UnixMilli()-stageItemBefore.Milliseconds()); i >= 0 {
+		if i := take(normText(ccnorm.ShownQueued(r.text)), -1, r.floor()); i >= 0 {
 			consumed[i] = true
 			r.claim = &stageClaim{at: qs[i].At}
+			r.queueAt = qs[i].At
 			l.advanceLocked(s, r, stageQueued, "", "", now)
 			continue
 		}
@@ -414,22 +462,19 @@ func (l *stageLedger) observe(sid string, queue []ccnorm.Queued, lossy bool, ite
 	s.trimUsed()
 }
 
-// windowFromOf is the time before which no item can be an in-flight id's message (ms): the earliest window start of the rows
+// windowFromOf is the time before which no item can be an in-flight id's message (ms): the earliest floor of the rows
 // that still wait for one. found is false when no id does.
 func windowFromOf(rows []*stageRow) (from int64, found bool) {
 	for _, r := range rows {
 		if terminalStage(r.stage) || r.text == "" {
 			continue
 		}
-		f := r.textFrom.UnixMilli()
-		if r.claim != nil && r.claim.at > 0 {
-			f = r.claim.at
-		}
+		f := r.floor()
 		if !found || f < from {
 			from, found = f, true
 		}
 	}
-	return from - stageItemBefore.Milliseconds(), found
+	return from, found
 }
 
 // windowFrom is windowFromOf for a session: the caller reads only the transcript items from there on.
@@ -529,7 +574,7 @@ func (s *sessionStages) trimUsed() {
 }
 
 // readIdleLocked pairs ids that never queued with the items that are their messages: same text, the item inside the window
-// around the Enter, the nearest first, one to one.
+// around the Enter, items from the Enter on first, then the nearest, one to one.
 func (l *stageLedger) readIdleLocked(s *sessionStages, rows []*stageRow, items []stageItem, now time.Time) {
 	type pair struct {
 		r    *stageRow
@@ -539,7 +584,7 @@ func (l *stageLedger) readIdleLocked(s *sessionStages, rows []*stageRow, items [
 	var pairs []pair
 	for _, r := range rows {
 		text := normText(r.text)
-		from := r.textFrom.UnixMilli() - stageItemBefore.Milliseconds()
+		from := r.floor()
 		to := r.textFrom.UnixMilli() + stageItemAfter.Milliseconds()
 		for i, it := range items {
 			if _, taken := s.used[it.ID]; taken || it.At < from || it.At > to || normText(it.Text) != text {
@@ -553,6 +598,9 @@ func (l *stageLedger) readIdleLocked(s *sessionStages, rows []*stageRow, items [
 		}
 	}
 	sort.Slice(pairs, func(a, b int) bool {
+		if x, y := pairs[a].r.beforeEnter(items[pairs[a].it].At), pairs[b].r.beforeEnter(items[pairs[b].it].At); x != y {
+			return y
+		}
 		if pairs[a].dist != pairs[b].dist {
 			return pairs[a].dist < pairs[b].dist
 		}
@@ -572,20 +620,25 @@ func (l *stageLedger) readIdleLocked(s *sessionStages, rows []*stageRow, items [
 		}
 		s.used[id] = items[p.it].At
 		done[p.r.id] = true
+		p.r.itemID = id
 		l.advanceLocked(s, p.r, stageRead, "", "", now)
 	}
 }
 
-// sweepLocked drops texts and rows that outlived their time, over every session.
+// sweepLocked drops texts and rows that outlived their time (stageQueuedTTL for a queued id), over every session.
 func (l *stageLedger) sweepLocked(now time.Time) {
 	for sid, s := range l.sessions {
 		for id, r := range s.rows {
+			textTTL, idleTTL := stageTextTTL, stageIdleTTL
+			if r.stage == stageQueued {
+				textTTL, idleTTL = stageQueuedTTL, stageQueuedTTL
+			}
 			switch {
 			case terminalStage(r.stage) && now.Sub(r.doneAt) > stageTerminalTTL,
-				!terminalStage(r.stage) && now.Sub(r.changed) > stageIdleTTL:
+				!terminalStage(r.stage) && now.Sub(r.changed) > idleTTL:
 				l.dropText(r)
 				delete(s.rows, id)
-			case r.text != "" && now.Sub(r.textFrom) > stageTextTTL:
+			case r.text != "" && now.Sub(r.textFrom) > textTTL:
 				l.dropText(r)
 			}
 		}
@@ -596,7 +649,14 @@ func (l *stageLedger) sweepLocked(now time.Time) {
 }
 
 func (r *stageRow) json() stageJSON {
-	return stageJSON{ClientMsgID: r.id, Stage: r.stage, At: r.at.UnixMilli(), Reason: r.reason, Mode: r.mode}
+	out := stageJSON{ClientMsgID: r.id, Stage: r.stage, At: r.at.UnixMilli(), Reason: r.reason, Mode: r.mode, ItemID: r.itemID}
+	if !r.enterAt.IsZero() {
+		out.EnteredAt = r.enterAt.UnixMilli()
+	}
+	if r.stage == stageQueued || r.stage == stageRead { // a recalled row is gone from the queue
+		out.QueueAt = r.queueAt
+	}
+	return out
 }
 
 // snapshot is the latest stage of every id of the session, with the seq the ledger is at (the baseline of a connection).

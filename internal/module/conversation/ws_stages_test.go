@@ -2,6 +2,7 @@ package conversation
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/wake/purdex/internal/convfeed"
+	"github.com/wake/purdex/internal/convmodel"
+	"github.com/wake/purdex/internal/convmodel/ccnorm"
 )
 
 // The conversation.stages frame and the snapshot's stages (plan §1.2).
@@ -225,4 +228,83 @@ func TestWSStages_AnIdThatEntersMidLookIsLookedAtNext(t *testing.T) {
 	assert.False(t, e.mod.stages.seenAlready(sid, entry.Cursor()), "the late id was not part of that look")
 	e.mod.observeStages(sid, entry)
 	assert.True(t, e.mod.stages.seenAlready(sid, entry.Cursor()), "a quiet look settles")
+}
+
+// A cursor resume says which ids the ledger still holds: the increments cannot tell the App that one was deleted.
+func TestWSStages_ACursorResumeSendsTheWholeLedger(t *testing.T) {
+	e, _ := wsEnv(t)
+	e.transcript(idleTurns(1))
+	now := time.Now()
+	e.mod.stages.begin(sid, "gone", "old", now.Add(-2*time.Hour))
+	e.mod.stages.begin(sid, "a", "x", now)
+	snap := decode(t, e.get("/api/conversations/claude/"+sid))
+	c := e.connect(e.server(), "?after="+snap.Cursor)
+	c.expect("conversation.changes")
+	var v struct {
+		Full   bool        `json:"full"`
+		Stages []stageJSON `json:"stages"`
+	}
+	f := c.expect("conversation.stages")
+	require.NoError(t, json.Unmarshal(f.Value, &v))
+	assert.True(t, v.Full, string(f.Value))
+	require.Len(t, v.Stages, 1)
+	assert.Equal(t, "a", v.Stages[0].ClientMsgID)
+	c.expect("approvals.snapshot")
+	c.expect("conversation.capabilities")     // a resume has no table: the first tick pushes it
+	noFrameWithin(t, c, 150*time.Millisecond) // the whole ledger was the baseline
+}
+
+func TestWSStages_AResumeWithAnEmptyLedgerSendsAnEmptyWhole(t *testing.T) {
+	e, _ := wsEnv(t)
+	e.transcript(idleTurns(1))
+	snap := decode(t, e.get("/api/conversations/claude/"+sid))
+	c := e.connect(e.server(), "?after="+snap.Cursor)
+	c.expect("conversation.changes")
+	assert.JSONEq(t, `{"full":true,"stages":[]}`, string(c.expect("conversation.stages").Value))
+	c.expect("approvals.snapshot")
+	c.expect("conversation.capabilities") // a resume has no table: the first tick pushes it
+	e.mod.stages.begin(sid, "a", "x", time.Now())
+	f := c.expect("conversation.stages")
+	require.Len(t, stagesOfFrame(t, f), 1)
+	assert.NotContains(t, string(f.Value), `"full"`, "a later frame is a delta")
+}
+
+// The seq is read before the ledger: a change that lands between the two is sent again, never lost.
+func TestWSStages_AChangeWhileTheWholeLedgerIsReadIsSentAgain(t *testing.T) {
+	e, _ := wsEnv(t)
+	now, once := time.Now(), false
+	e.mod.tune.now = func() time.Time {
+		if !once {
+			once = true
+			e.mod.stages.begin(sid, "mid", "x", now)
+		}
+		return now
+	}
+	c := &wsConn{m: e.mod, p: e.mod.claude(), sid: sid, out: make(chan outFrame, 4)}
+	require.True(t, c.sendAllStages())
+	require.True(t, c.pushStages())
+	assert.Len(t, c.out, 2)
+}
+
+// queue_cut follows the rule the daemon's own matching uses (hidden rows count), and only where a queue is shown at all.
+func TestHeader_QueueCut(t *testing.T) {
+	const full = ccnorm.MaxQueueEntries
+	for _, c := range []struct {
+		name          string
+		shown, hidden int
+		live          bool
+		status        string
+		want          bool
+	}{
+		{"one short", full - 1, 0, true, "running", false},
+		{"full", full, 0, true, "running", true},
+		{"full with hidden rows", full - 1, 1, true, "running", true},
+		{"not live", full, 0, false, "running", false},
+		{"ended", full, 0, true, "ended", false},
+	} {
+		b, err := json.Marshal(headerOf(convfeed.Header{Live: c.live, Status: c.status, Queued: make([]convmodel.Queued, c.shown), HiddenQueued: c.hidden}))
+		require.NoError(t, err)
+		assert.Equal(t, c.want, strings.Contains(string(b), `"queue_cut":true`), c.name)
+		assert.Equal(t, c.want, strings.Contains(string(b), "queue_cut"), c.name+": omitted when false")
+	}
 }
