@@ -104,6 +104,9 @@ function seenDeadline(e: QueueEntry): number | undefined {
   return e.handedAt + (s === 'received' || s === 'filled' || s === 'entered' ? STAGED_SEEN_MS : HANDED_SEEN_MS)
 }
 
+/** The transcript item a `read` message became, when the daemon names it. */
+const readItem = (e: QueueEntry): string | undefined => e.stage?.stage === 'read' ? e.stage.item_id : undefined
+
 /** `text` as its row shows it when the daemon cuts it: 2000 code points (ccnorm.ShownQueued), not UTF-16 units; then trailing whitespace off, as for any row. */
 const cutRowText = (text: string): string => Array.from(text).slice(0, 2000).join('').trimEnd()
 
@@ -153,8 +156,10 @@ export class SendQueue {
   /** The header rows a staged entry stands for (claimed now, or claimed before it left and still listed): PendingTail does not draw them. */
   coveredRows = (): readonly HeaderRow[] => this.covered
 
-  /** A staged entry leaves the list: the row it claimed stays covered until the header stops listing it. */
+  /** A staged entry leaves the list: the row it claimed stays covered until the header stops listing it, and the item it was read as is its own, loaded or not. */
   private leave(e: QueueEntry): void {
+    const item = readItem(e)
+    if (item !== undefined) this.claimed.add(item)
     if (e.stage === undefined) return
     if (e.matched && e.claimAt !== undefined) this.spent.push({ text: e.claimText!, at: e.claimAt })
     else if (e.stage.queue_at !== undefined) this.spent.push({ text: cutRowText(e.text), at: e.stage.queue_at }) // never claimed here, but the daemon named its row
@@ -371,7 +376,7 @@ export class SendQueue {
   /**
    * The daemon's stages by client_msg_id (message stages, `conversations.stages.v1`). An entry's stage is the stage of its NEWEST id that has one (L1: a busy
    * retry's new id takes over from an earlier id's terminal `failed/busy`). An entry none of whose ids has a stage is untouched (today's matching).
-   * `read` leaves the entry without a mark until the transcript's echo settles it (or `READ_GRACE_MS`); `recalled` takes it off. Idempotent.
+   * `read` leaves the entry without a mark until `reconcile` settles it (at once when the item it names is loaded) or `READ_GRACE_MS`; `recalled` takes it off. Idempotent.
    */
   setStages(stages: Readonly<Record<string, Stage>>): void {
     let changed = false
@@ -409,7 +414,7 @@ export class SendQueue {
     if (gone.size > 0) this.pump()
   }
 
-  /** `read` and the transcript's echo never settled the entry: it is in the transcript by the daemon's word, so it goes. */
+  /** `read` and nothing in the loaded transcript settled the entry: it is in the transcript by the daemon's word, so it goes. */
   private readGraceOver(e: QueueEntry): void {
     this.readTimers.delete(e.id)
     if (this.disposed || !this.list.includes(e)) return
@@ -432,8 +437,15 @@ export class SendQueue {
       const e = u.client_msg_id != null ? open.find((x) => x.ids.includes(u.client_msg_id!) && !done.has(x)) : undefined
       if (e) take(e, u)
     }
-    // 2. the rest by text, in the daemon's window (2 s before the request, 30 s after it was handed out). A message still `sending` is never
-    // settled this way: only its own id or its transport outcome can. A row stamped more than 2 s before the entry was handed is someone
+    // 2. the item the daemon names for a `read` message, whatever its source (it is the daemon's own pairing); one carrying an id is that id's
+    for (const e of open) {
+      const id = readItem(e)
+      if (done.has(e) || id === undefined || this.claimed.has(id)) continue
+      const u = items.find((i) => i.id === id && i.client_msg_id == null)
+      if (u) take(e, u)
+    }
+    // 3. the rest by text, in the daemon's window (2 s before the request, 30 s after it was handed out). A message still `sending` is never
+    // settled this way: only the steps above or its transport outcome can. A row stamped more than 2 s before the entry was handed is someone
     // else's: never a match. Rows go oldest first; each takes
     //  - a `queued` row (Claude Code read its queue): first the entry that claimed a header row (FIFO by the claimed row's stamp: the queue
     //    is read in order), else the nearest unclaimed one;
