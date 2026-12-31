@@ -282,17 +282,18 @@ func (s *FramesStore) Upsert(frame Frame) (Frame, error) {
 	// learnt, and only UpdateSessionIdentity may change it afterwards. The
 	// method re-SELECTs below, so the returned struct carries the *stored*
 	// values by construction — no zero-value merge is needed above.
+	// The parent id is looked up by the write itself: it may have been deleted since the caller read it (#4448).
 	_, err = s.db.Exec(`
 		INSERT INTO agent_frames (
 			frame_id, pane_id, agent_type, pid, ppid, process_start_time,
 			parent_frame_id, subagents_json, status, started_at, last_seen_at, verified,
 			session_id, cwd, is_root, status_seq, session_start_seq
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, (SELECT frame_id FROM agent_frames WHERE frame_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(pane_id, pid, process_start_time) DO UPDATE SET
 			agent_type = excluded.agent_type,
 			ppid = excluded.ppid,
 			parent_frame_id = excluded.parent_frame_id,
-			is_root = CASE WHEN excluded.parent_frame_id IS NOT NULL AND excluded.parent_frame_id <> '' THEN 0 ELSE is_root END,
+			is_root = MIN(is_root, excluded.is_root),
 			subagents_json = excluded.subagents_json,
 			status = CASE WHEN excluded.status_seq = 0 OR excluded.status_seq >= status_seq THEN excluded.status ELSE status END,
 			started_at = excluded.started_at,
@@ -686,7 +687,7 @@ func (s *FramesStore) UpsertIfUnchanged(frame Frame, expectedLastSeenAt int64) (
 		UPDATE agent_frames SET
 			agent_type = ?,
 			ppid = ?,
-			parent_frame_id = ?,
+			parent_frame_id = (SELECT frame_id FROM agent_frames WHERE frame_id = ?),
 			is_root = CASE WHEN ? <> '' THEN 0 ELSE is_root END,
 			subagents_json = ?,
 			status = CASE WHEN ? = 0 OR ? >= status_seq THEN ? ELSE status END,
