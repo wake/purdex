@@ -115,7 +115,7 @@ export interface QueueSnapshot {
   expected: string
 }
 
-type EntryFacts = Pick<QueueEntry, 'id' | 'state' | 'mode' | 'claimAt' | 'text'>
+type EntryFacts = Pick<QueueEntry, 'id' | 'state' | 'mode' | 'claimAt' | 'claimText' | 'text'>
 
 /** An entry the daemon holds on Claude Code's queue: handed over and not yet echoed. */
 const handed = (e: EntryFacts): boolean => e.state === 'sent' && e.mode !== undefined
@@ -139,7 +139,7 @@ export function entriesToDismiss(q: QueueSnapshot, entries: readonly EntryFacts[
   const ids: string[] = []
   for (const e of entries) {
     if (!handed(e)) continue
-    const k = e.claimAt === undefined ? -1 : free.findIndex((r) => r.at === e.claimAt && r.text === trimmed(e.text))
+    const k = e.claimAt === undefined ? -1 : free.findIndex((r) => r.at === e.claimAt && r.text === (e.claimText ?? trimmed(e.text)))
     if (k >= 0) { free.splice(k, 1); ids.push(e.id) } else if (q.loose.some((l) => l.id === e.id)) ids.push(e.id)
   }
   return ids

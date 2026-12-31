@@ -76,6 +76,8 @@ export interface QueueEntry {
   matched?: boolean
   /** The `at` of the header row this entry claimed, kept after the row is gone (the order Claude Code reads its queue in). Unset = never claimed. */
   claimAt?: number
+  /** The text of the row it claimed (a long message's row is cut, so it is not the entry's `text`). */
+  claimText?: string
   /** Set while the daemon reports stages for this message (`conversations.stages.v1`); absent = today's matching. The entry is then THE bubble: a row it claimed is covered, not the entry. */
   stage?: StageMark
   /** Set on the view while the host reports stages: before the daemon's first stage the entry is 「在本機」 (still on this device). */
@@ -101,6 +103,9 @@ function seenDeadline(e: QueueEntry): number | undefined {
   if (s === 'queued' || s === 'read') return undefined
   return e.handedAt + (s === 'received' || s === 'filled' || s === 'entered' ? STAGED_SEEN_MS : HANDED_SEEN_MS)
 }
+
+/** `text` as its row shows it when the daemon cuts it: 2000 code points (ccnorm.ShownQueued), not UTF-16 units; then trailing whitespace off, as for any row. */
+const cutRowText = (text: string): string => Array.from(text).slice(0, 2000).join('').trimEnd()
 
 export class SendQueue {
   private list: QueueEntry[] = []
@@ -150,7 +155,9 @@ export class SendQueue {
 
   /** A staged entry leaves the list: the row it claimed stays covered until the header stops listing it. */
   private leave(e: QueueEntry): void {
-    if (e.stage !== undefined && e.matched && e.claimAt !== undefined) this.spent.push({ text: e.text.trimEnd(), at: e.claimAt })
+    if (e.stage === undefined) return
+    if (e.matched && e.claimAt !== undefined) this.spent.push({ text: e.claimText!, at: e.claimAt })
+    else if (e.stage.queue_at !== undefined) this.spent.push({ text: cutRowText(e.text), at: e.stage.queue_at }) // never claimed here, but the daemon named its row
   }
 
   private emit(): void {
@@ -247,9 +254,10 @@ export class SendQueue {
 
   /**
    * An observation of Claude Code's own queue line (header.queued, only the rows the deck actually renders: `shownHeaderQueue`, the `user`
-   * ones). A row is identified by (text, at). It is claimed by a `handed` entry with the same text (trailing whitespace trimmed) handed no
-   * later than 2 s after the row's stamp (an older row is someone else's), the nearest of those, one to one. A claim is sticky: the entry
-   * keeps its row while that row is rendered, and only unclaimed rows / entries are paired again. A claimed entry is hidden (the row stands
+   * ones). A row is identified by (text, at), and claimed one to one, in this order: the rows of entries that left (`spent`); the claims that
+   * stand; a `sending` / `sent` entry whose stage names it (`queue_at`, the same text once cut); else a `handed` entry with the same text
+   * (trailing whitespace trimmed) handed no later than 2 s after the row's stamp (an older row is someone else's), the nearest of those. An
+   * entry with a `queue_at` takes no other row. A claim is sticky: the entry keeps its row while that row is rendered. A claimed entry is hidden (the row stands
    * for it) and never goes `maybe`; when its row stops being rendered without an echo it shows again, and past its `seenDeadline` it is
    * `maybe`. Idempotent: it emits only on a change (the caller reports on every header change and on every queue change).
    */
@@ -274,37 +282,48 @@ export class SendQueue {
   }
 
   private coveredOf(list: readonly QueueEntry[], spent: readonly HeaderRow[]): HeaderRow[] {
-    return [...list.filter((e) => e.stage !== undefined && e.matched && e.claimAt !== undefined).map((e) => ({ text: e.text.trimEnd(), at: e.claimAt! })), ...spent]
+    return [...list.filter((e) => e.stage !== undefined && e.matched && e.claimAt !== undefined).map((e) => ({ text: e.claimText!, at: e.claimAt! })), ...spent]
   }
 
   private claimRows(list: QueueEntry[], spentIn: HeaderRow[], rows: readonly HeaderRow[]): { changed: boolean; spent: HeaderRow[] } {
     const rest = rows.map((r) => ({ text: r.text.trimEnd(), at: r.at, used: false }))
-    const handed = list.filter((e) => e.state === 'sent' && e.mode !== undefined)
+    const out = list.filter((e) => e.state === 'sending' || e.state === 'sent')
+    const handed = out.filter((e) => e.state === 'sent' && e.mode !== undefined)
     let changed = false
-    const free = rest.map((r) => ({ text: r.text, at: r.at, free: true }))
-    const stillListed = spentIn.filter((sp) => { // one to one: a row listed once keeps one spent claim
-      const r = free.find((x) => x.free && x.at === sp.at && x.text === sp.text)
-      if (r) r.free = false
+    const claim = (e: QueueEntry, r: (typeof rest)[number]) => {
+      r.used = true
+      e.matched = true
+      e.claimAt = r.at
+      e.claimText = r.text
+      changed = true
+    }
+    const stillListed = spentIn.filter((sp) => { // one to one: a row listed once keeps one spent claim, and nothing else takes it
+      const r = rest.find((x) => !x.used && x.at === sp.at && x.text === sp.text)
+      if (r) r.used = true
       return r !== undefined
     })
     if (stillListed.length !== spentIn.length) changed = true
-    for (const e of list) if (!handed.includes(e) && e.matched) { e.matched = false; changed = true }
+    for (const e of list) if (!out.includes(e) && e.matched) { e.matched = false; changed = true }
     // 1. a claim stands while its row is rendered
-    for (const e of handed) {
+    for (const e of out) {
       if (!e.matched) continue
-      const r = e.claimAt !== undefined ? rest.find((x) => !x.used && x.at === e.claimAt && x.text === e.text.trimEnd()) : undefined
+      const r = rest.find((x) => !x.used && x.at === e.claimAt && x.text === e.claimText)
       if (r) r.used = true
       else { e.matched = false; changed = true }
     }
-    // 2. unclaimed rows, oldest first, each take the nearest unclaimed entry
+    // 2. the row the daemon names
+    for (const e of out) {
+      const at = e.stage?.queue_at
+      if (e.matched || at === undefined) continue
+      const text = cutRowText(e.text)
+      const r = rest.find((x) => !x.used && x.at === at && x.text === text)
+      if (r) claim(e, r)
+    }
+    // 3. rows still unclaimed, oldest first, each take the nearest unclaimed entry the daemon named no row for
     for (const r of rest.filter((x) => !x.used).sort((a, b) => a.at - b.at)) {
-      const cands = handed.filter((e) => !e.matched && e.text.trimEnd() === r.text && (e.handedAt ?? 0) <= r.at + ECHO_BEFORE_MS)
+      const cands = handed.filter((e) => !e.matched && e.stage?.queue_at === undefined && e.text.trimEnd() === r.text && (e.handedAt ?? 0) <= r.at + ECHO_BEFORE_MS)
       const best = nearest(cands, r.at, (e) => e.handedAt ?? 0)
-      if (!best) continue
-      r.used = true
-      best.matched = true
-      best.claimAt = r.at
-      changed = true
+      if (best) claim(best, r)
     }
     for (const e of handed) if (!e.matched && this.staleHanded(e)) { this.markUnseen(e); changed = true }
     return { changed, spent: stillListed }
