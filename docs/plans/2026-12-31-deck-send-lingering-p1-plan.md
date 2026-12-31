@@ -77,6 +77,9 @@
 
 ### C3　接進佇列與畫面
 - entry 加 `lost?: { from: number }`，階段消失而當時帶 `entered_at` 時設；daemon 又報階段時清掉。沒有 `entered_at` 照現在的行為。
+- 交出去的時間用 `handedAt`，沒有就用 `startedAt`（HTTP 回應遺失時）；`sending` 的不判斷。
+- `tracked` 包含 `superseded` 的。先跑 `reconcile` 再判斷。已被別則認領的列不傳進去。
+- 有 `lost` 的一則，`setStages` 不再把它改回 `ledger_lost`，否則每次更新都會蓋掉結論。
 - `SendQueue.setEvidence(ev | null)`：存下並判斷。判斷的時機只有這裡、`settle` 之後、以及 lost 滿 60 秒的計時器（併進 B2 的排程）。`live` 為假或沒有證據就不判斷。
 - `queued` → `sent` 加本機的 `queued` 標記；`absent` → `failed` 加 `{ stage: 'failed', reason: 'not_delivered' }`；`read` → 移除並認領項目。`lost` 都保留，讓後來的證據再判斷。
 - `useSendQueueDriver` 加一個選填參數（原始 header、`coveredFrom`、連線是否即時），放在三個既有 effect **之後**的一個 effect 裡送 `setEvidence`，卸載時送 `null`。`SessionPaneContent` 傳；`WorkerDeckPane` 沒有階段，不傳。
