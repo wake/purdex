@@ -10,8 +10,8 @@ import (
 // fail them AFTER the delete. Production never reassigns them.
 var (
 	eventsDeleteFn         = func(m *Module, sessionName string) error { return m.events.Delete(sessionName) }
-	projectionForSessionFn = func(m *Module, sessionName string) (*SessionProjection, error) {
-		return m.projectionForSession(sessionName)
+	projectionForSessionFn = func(m *Module, code, sessionName string) (*SessionProjection, error) {
+		return m.projectionForSessionCode(code, sessionName)
 	}
 	projectPaneFn = func(m *Module, paneID string) (*SessionProjection, error) { return m.projectPane(paneID) }
 	// stampTmuxInstanceFn records the generation on a root frame, a seam so a test can fail it.

@@ -207,6 +207,29 @@ async function clientAHasPushed(): Promise<void> {
 }
 
 describe('a second client attaches', () => {
+  it('PUSH — a newer build rewrites an orphan before the sweep sends: the DELETE is refused, the row stays, the profile locks', async () => {
+    await clientAHasPushed()
+    let newer: Row | undefined
+
+    world('named-by-B', [ws('wb1', ['tb1'])], [tab('tb1')])
+    const run = await attach(B, 'push', M, {
+      midway: () => {
+        const row = daemon.rows.get('tabs.wa1')!
+        newer = { ...row, rev: row.rev + 1, hash: 'f'.repeat(64), fingerprint: 'fp-tabs-newer', ordinal: 2, writer: 'c_cccccccccccc' }
+        daemon.rows.set('tabs.wa1', newer)
+        // carries no shape: the sweep learns the new rev, not what wrote it
+        executor!.onRemoteEvent({ hostId: M, profileId: PROFILE, section: 'tabs.wa1', rev: newer.rev, hash: newer.hash, writerClientId: newer.writer })
+      },
+    })
+
+    expect(daemon.rows.get('tabs.wa1')).toEqual(newer)
+    expect(daemon.live()).toContain('tabs.wa2') // nothing is written after the refusal
+    expect(daemon.writes.at(-1)).toMatchObject({ op: 'delete', key: 'tabs.wa1', outcome: 'schema' })
+    expect(executor!.status().profile).toBe('locked:schema')
+    expect(executor!.status().schemaLock).toMatchObject({ section: 'tabs.wa1', verdict: 'sot-is-newer' })
+    expect(run.settled).not.toHaveBeenCalled()
+  })
+
   it('PULL — B is brand new: it ends up with A\'s world, nothing is left locked, and B has written NOTHING', async () => {
     await clientAHasPushed()
     const revsBefore = daemon.revs()

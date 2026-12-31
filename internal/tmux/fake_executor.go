@@ -876,9 +876,9 @@ func (f *FakeExecutor) ListPanePlacements(ctx context.Context) (map[string]PaneP
 	}
 	out := make(map[string]PanePlacement, len(known))
 	for paneID := range known {
-		p := PanePlacement{PID: f.activePanePIDLocked(paneID), SessionName: f.paneSessions[paneID]}
+		p := PanePlacement{PID: f.activePanePIDLocked(paneID), SessionName: f.paneSessions[paneID], SessionID: f.paneSessionIDs[paneID]}
 		if f.ambiguousPanes[paneID] {
-			p.SessionName, p.Ambiguous = "", true
+			p.SessionName, p.SessionID, p.Ambiguous = "", "", true
 		}
 		out[paneID] = p
 	}

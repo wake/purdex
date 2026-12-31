@@ -100,7 +100,7 @@ func (m *Module) emitSession(kind slotKind, code, sessionName string, build buil
 // themselves (a claimed exit must still go out, degraded; a probe falls back
 // to a minimal frame). Under mu:
 //
-//  1. read sessionName's projection (projectionForSessionFn);
+//  1. read the projection of code's session (projectionForSessionFn);
 //  2. build; false declines;
 //  3. sync the in-memory view from the projection (skipped when the read
 //     failed: an unknown projection must not overwrite it with a guess);
@@ -133,18 +133,23 @@ func (m *Module) emitSlotFrom(kind slotKind, code, sessionName, notifyName, hook
 	var (
 		p       *SessionProjection
 		readErr error
+		moved   bool // the name is another session's by now: nothing keyed by it may be written
 	)
 	if sessionName != "" {
-		p, readErr = projectionForSessionFn(m, sessionName)
+		p, readErr = projectionForSessionFn(m, code, sessionName)
 		if readErr != nil {
 			p = nil
+		}
+		moved = p != nil && p.NameMoved
+		if p != nil && p.TopFrame == nil {
+			p = nil // builds read nil as "no projection" (the probe's minimal event)
 		}
 	}
 	n, ok := build(p, readErr)
 	if !ok {
 		return false
 	}
-	if sessionName != "" && readErr == nil {
+	if sessionName != "" && readErr == nil && !moved {
 		m.mu.Lock()
 		syncProjectionState(m.currentStatus, m.subagents, sessionName, p)
 		m.mu.Unlock()
@@ -171,7 +176,9 @@ func (m *Module) emitSlotFrom(kind slotKind, code, sessionName, notifyName, hook
 		undo()
 		return false
 	}
-	m.recordEmittedLights(sessionName, p, n)
+	if !moved {
+		m.recordEmittedLights(sessionName, p, n)
+	}
 	if kind == kindNonTmux {
 		m.noteNonTmuxLocked(code, n)
 	}

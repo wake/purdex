@@ -80,6 +80,8 @@ export async function startHostProxy(deps: {
     })
   }
 
+  const dropIdle = (idle: Socket[] = []) => idle.forEach((s) => s.destroy())
+
   /** One agent per access, so that a changed token or address never reuses a connection. */
   function agentFor(access: Access): Agent {
     const key = JSON.stringify([access.origin, access.token])
@@ -87,7 +89,7 @@ export async function startHostProxy(deps: {
     if (current) {
       // Not destroy(): that would cut the requests in flight as well.
       current.agent.keepSocketAlive = () => false
-      Object.values(current.agent.freeSockets).forEach((list) => list?.forEach((s) => s.destroy()))
+      Object.values(current.agent.freeSockets).forEach((idle) => dropIdle(idle))
     }
     // The timeout closes idle sockets only; on a busy one Node just emits an event.
     const agent = new Agent({ keepAlive: true, timeout: idleMs })
@@ -148,7 +150,8 @@ export async function startHostProxy(deps: {
       }
       sent.on('socket', (s) => {
         socket = s
-        readBefore = s.bytesRead
+        // What came along with the tunnel's 101 is counted already, but not read by us yet.
+        readBefore = s.bytesRead - s.readableLength
       })
       sent.on('response', (up) => {
         answered = true
@@ -171,10 +174,19 @@ export async function startHostProxy(deps: {
       sent.on('error', (err: Error & { reason?: Reason }) => {
         // Once answered, the response's own 'close' tells whether it was cut short.
         if (answered || res.destroyed) return
-        // A kept connection the far end had already closed: not one byte came back.
-        const stale = sent.reusedSocket && socket?.bytesRead === readBefore
-        if (mayRetry && stale && bodiless && (req.method === 'GET' || req.method === 'HEAD')) return attempt(false)
-        fail(req, res, err.reason ?? 'other')
+        const silent = socket && socket.bytesRead === readBefore
+        if (!silent) return fail(req, res, err.reason ?? 'other')
+        const safe = req.method === 'GET' || req.method === 'HEAD'
+        if (sent.reusedSocket) {
+          // Those of this port are likely as dead: the next try, ours or the browser's, gets a new connection.
+          dropIdle(options.agent.freeSockets[options.agent.getName(options)])
+          if (mayRetry && bodiless && safe) return attempt(false)
+        } else if (!safe) {
+          // Hanging up could make the browser send it again, and the site would get it twice.
+          return fail(req, res, 'other')
+        }
+        // The site hung up without a byte. So do we: the browser then does what it does without a proxy.
+        res.destroy()
       })
       // Nobody takes the rest of the upload now; left unread it would stall the client.
       sent.on('close', () => req.unpipe(sent).resume())

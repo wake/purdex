@@ -3,7 +3,7 @@
 // profile status roll-up, and which `tabs.*` sections should exist.
 import { describe, expect, it } from 'vitest'
 import { shapeTable } from './projections'
-import { compareShape, profileLock, profileStatus, reconcileSectionSet } from './profile-state'
+import { compareShape, profileLock, profileStatus, reconcileSectionSet, refusedLock } from './profile-state'
 import { initialSectionState } from './sync-state'
 import type { SectionSyncState } from './sync-state'
 import type { SectionKind, Shape, SotIndexEntry } from './types'
@@ -144,6 +144,19 @@ describe('profileLock (spec §4.4: any moved shape locks the whole profile)', ()
     expect(lock?.kind).toBe('tabs')
     expect(lock?.verdict).toBe('sot-is-newer')
     expect(lock?.sot).toEqual(current.tabs)
+  })
+})
+
+describe('refusedLock (a write answered `schema`)', () => {
+  it.each([
+    ['a higher ordinal', shape(FP_B, 3), 'sot-is-newer'],
+    ['the same ordinal', shape(FP_B, 2), 'shape-changed-without-ordinal'],
+    // the daemon refused what the table would let through: fail closed
+    ['a lower ordinal', shape(FP_B, 1), 'shape-changed-without-ordinal'],
+    ['the same fingerprint, a higher ordinal', shape(FP_A, 3), 'sot-is-newer'],
+  ])('%s → %s', (_name, sot, verdict) => {
+    const answer = { kind: 'schema', ...sot }
+    expect(refusedLock('tabs.w1', MINE, answer)).toEqual({ section: 'tabs.w1', kind: 'tabs', verdict, mine: MINE.tabs, sot })
   })
 })
 

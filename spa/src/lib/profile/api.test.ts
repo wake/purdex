@@ -102,6 +102,8 @@ afterEach(() => {
   useHostStore.setState({ hosts: {}, hostOrder: [], activeHostId: null })
 })
 
+const SHAPE = { fingerprint: 'fp-mine', ordinal: 1 }
+
 /* ─── an unknown host is never sent to ─── */
 
 describe('unknown host', () => {
@@ -114,7 +116,7 @@ describe('unknown host', () => {
     ['getProfileSections', (h) => getProfileSections(h, PID)],
     ['getSection', (h) => getSection(h, PID, 'settings')],
     ['putSection', (h) => putSection(h, PID, 'settings', putBody)],
-    ['deleteSection', (h) => deleteSection(h, PID, 'settings', { baseRev: 3, clientId: CID })],
+    ['deleteSection', (h) => deleteSection(h, PID, 'settings', { baseRev: 3, clientId: CID, ...SHAPE })],
     ['putAttachment', (h) => putAttachment(h, PID, { clientId: CID, deviceName: 'mlab' })],
     ['deleteAttachment', (h) => deleteAttachment(h, PID, CID)],
   ]
@@ -200,9 +202,9 @@ describe('unbuildable request', () => {
     ['putSection: cyclic payload', () => putSection(HOST, PID, 'settings', { ...putBody, payload: cyclic })],
     ['putSection: BigInt in payload', () => putSection(HOST, PID, 'settings', { ...putBody, payload: { n: 1n } })],
     ['putSection: null body', () => putSection(HOST, PID, 'settings', null as never)],
-    ['deleteSection: lone-surrogate profileId', () => deleteSection(HOST, LONE, 'settings', { baseRev: 3, clientId: CID })],
-    ['deleteSection: lone-surrogate section', () => deleteSection(HOST, PID, LONE, { baseRev: 3, clientId: CID })],
-    ['deleteSection: lone-surrogate clientId', () => deleteSection(HOST, PID, 'settings', { baseRev: 3, clientId: LONE })],
+    ['deleteSection: lone-surrogate profileId', () => deleteSection(HOST, LONE, 'settings', { baseRev: 3, clientId: CID, ...SHAPE })],
+    ['deleteSection: lone-surrogate section', () => deleteSection(HOST, PID, LONE, { baseRev: 3, clientId: CID, ...SHAPE })],
+    ['deleteSection: lone-surrogate clientId', () => deleteSection(HOST, PID, 'settings', { baseRev: 3, clientId: LONE, ...SHAPE })],
     ['putAttachment: lone-surrogate profileId', () => putAttachment(HOST, LONE, { clientId: CID, deviceName: 'mlab' })],
     ['putAttachment: BigInt deviceName', () => putAttachment(HOST, PID, { clientId: CID, deviceName: BIG })],
     ['deleteAttachment: lone-surrogate profileId', () => deleteAttachment(HOST, LONE, CID)],
@@ -311,16 +313,18 @@ describe('requests', () => {
     expect(JSON.parse(lastCall().init?.body as string)).toMatchObject({ baseRev: 0 })
   })
 
-  it('deleteSection: DELETE with baseRev and clientId in the query', async () => {
+  it('deleteSection: DELETE with baseRev, clientId and the shape in the query', async () => {
     hostFetch.mockResolvedValue(jsonResponse({ rev: 4 }))
-    await deleteSection(HOST, PID, 'settings', { baseRev: 3, clientId: CID })
+    await deleteSection(HOST, PID, 'settings', { baseRev: 3, clientId: CID, ...SHAPE })
     const call = lastCall()
     const [path, query] = call.path.split('?')
     expect(path).toBe(`/api/profiles/${PID}/sections/settings`)
     const params = new URLSearchParams(query)
-    expect([...params.keys()].sort()).toEqual(['baseRev', 'clientId'])
+    expect([...params.keys()].sort()).toEqual(['baseRev', 'clientId', 'fingerprint', 'ordinal'])
     expect(params.get('baseRev')).toBe('3')
     expect(params.get('clientId')).toBe(CID)
+    expect(params.get('fingerprint')).toBe(SHAPE.fingerprint)
+    expect(params.get('ordinal')).toBe(String(SHAPE.ordinal))
     expect(call.init?.method).toBe('DELETE')
     expect(call.init?.body).toBeUndefined()
   })
@@ -349,9 +353,9 @@ describe('requests', () => {
 
   it('path segments and query values are percent-encoded', async () => {
     hostFetch.mockResolvedValue(jsonResponse({ rev: 1 }))
-    await deleteSection(HOST, 'p/../x', 'a b?c', { baseRev: 1, clientId: 'c&d=e' })
+    await deleteSection(HOST, 'p/../x', 'a b?c', { baseRev: 1, clientId: 'c&d=e', fingerprint: 'fp&x', ordinal: 2 })
     expect(lastCall().path).toBe(
-      '/api/profiles/p%2F..%2Fx/sections/a%20b%3Fc?baseRev=1&clientId=c%26d%3De',
+      '/api/profiles/p%2F..%2Fx/sections/a%20b%3Fc?baseRev=1&clientId=c%26d%3De&fingerprint=fp%26x&ordinal=2',
     )
   })
 })
@@ -560,7 +564,7 @@ describe('putSection outcomes', () => {
 /* ─── DELETE …/sections/{s} ─── */
 
 describe('deleteSection outcomes', () => {
-  const del = () => deleteSection(HOST, PID, 'settings', { baseRev: 3, clientId: CID })
+  const del = () => deleteSection(HOST, PID, 'settings', { baseRev: 3, clientId: CID, ...SHAPE })
 
   it('200 {rev} (no `applied` on this route) → applied', async () => {
     hostFetch.mockResolvedValue(jsonResponse({ rev: 4 }))
@@ -584,8 +588,16 @@ describe('deleteSection outcomes', () => {
     expect(await del()).toEqual({ kind: 'conflict', rev: 0, hash: null, payload: null })
   })
 
-  it('409 schema (the daemon never sends it for a delete) → failed/malformed', async () => {
+  it('409 schema → schema', async () => {
     hostFetch.mockResolvedValue(jsonResponse({ reason: 'schema', fingerprint: FP, ordinal: 3 }, 409))
+    expect(await del()).toEqual({ kind: 'schema', fingerprint: FP, ordinal: 3 })
+  })
+
+  it.each([
+    { reason: 'schema', fingerprint: 'short', ordinal: 3 },
+    { reason: 'schema', fingerprint: FP },
+  ])('409 schema with a bad body %o → failed/malformed', async (body) => {
+    hostFetch.mockResolvedValue(jsonResponse(body, 409))
     expect(await del()).toMatchObject({ kind: 'failed', reason: 'malformed', status: 409 })
   })
 

@@ -428,9 +428,11 @@ func applyProbeGuards(m *Module, args probeGuardArgs) (applied bool, appliedStat
 			// cannot be undone): the frame we would send is the mod's
 			// light, not the probe's, so leave it to the worker.
 			modLate = true
-			m.mu.Lock()
-			syncProjectionState(m.currentStatus, m.subagents, args.Session, p)
-			m.mu.Unlock()
+			if !p.NameMoved {
+				m.mu.Lock()
+				syncProjectionState(m.currentStatus, m.subagents, args.Session, p)
+				m.mu.Unlock()
+			}
 			return agentpkg.NormalizedEvent{}, false
 		}
 		return buildProjectionNormalized(p, args.AgentType, args.Reason, time.Now().UnixNano(), agentpkg.DeriveResult{}), true
@@ -556,9 +558,11 @@ func applyPaneProbe(m *Module, args probeGuardArgs, newStatus agentpkg.Status) (
 			// The mod took over this pane between the gate and the write
 			// (the write cannot be undone): leave the frame to the worker.
 			modLate = true
-			m.mu.Lock()
-			syncProjectionState(m.currentStatus, m.subagents, args.Session, rep)
-			m.mu.Unlock()
+			if !rep.NameMoved {
+				m.mu.Lock()
+				syncProjectionState(m.currentStatus, m.subagents, args.Session, rep)
+				m.mu.Unlock()
+			}
 			return agentpkg.NormalizedEvent{}, false
 		}
 		return buildProjectionNormalized(rep, args.AgentType, args.Reason, time.Now().UnixNano(), agentpkg.DeriveResult{}), true
