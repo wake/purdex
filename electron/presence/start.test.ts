@@ -28,17 +28,19 @@ function setup() {
   })
   const owned: string[][] = []
   const logs: string[] = []
+  const removed: unknown[][] = []
   const h = startPresence({
     prefsPath,
     ipcMain,
     powerMonitor,
     fetch: fetchFn,
     broadcastOwned: (ids) => owned.push(ids),
+    onHostRemoved: (...args) => removed.push([...args, h.hostAccess(args[0])]),
     logger: { warn: (m) => logs.push(m) },
     now: () => Date.now(),
   })
   const call = (ch: string, ...a: unknown[]) => handlers.get(ch)!({}, ...a)
-  return { dir, prefsPath, h, call, pmListeners, puts, owned, logs, fetchFn }
+  return { dir, prefsPath, h, call, pmListeners, puts, owned, logs, removed, fetchFn }
 }
 
 beforeEach(() => { vi.useFakeTimers() })
@@ -132,6 +134,25 @@ describe('startPresence', () => {
 
       hand(7)
       expect(s.h.hostAccess('h1')).toBeNull()
+    } finally {
+      s.h.stop()
+      rmSync(s.dir, { recursive: true, force: true })
+    }
+  })
+
+  it('tells of each host an accepted list no longer has, by id alone and once it is gone', () => {
+    const s = setup()
+    const hand = (rev: number, ...ids: string[]) => s.call('presence:set-hosts', { rev, hosts: ids.map((hostId) => ({ hostId, baseUrl: 'http://a:1', token: TOKEN })) })
+    try {
+      hand(5, 'h1', 'h2', 'h3')
+      expect(s.removed).toEqual([])
+      hand(6, 'h1', 'h3')
+      expect(s.removed).toEqual([['h2', null]])
+      hand(5, 'h1') // ignored: older rev
+      hand(7, 'h1', 'h2', 'h3')
+      expect(s.removed).toHaveLength(1)
+      hand(8, 'other') // the whole list replaced
+      expect(s.removed.slice(1)).toEqual([['h1', null], ['h2', null], ['h3', null]])
     } finally {
       s.h.stop()
       rmSync(s.dir, { recursive: true, force: true })

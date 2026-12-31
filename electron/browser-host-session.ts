@@ -137,6 +137,11 @@ export class BrowserHostSessions {
     }
   }
 
+  /** The host left the list. Its proxy stays, for when the host is added again. */
+  hostRemoved(hostId: string): void {
+    this.live.get(hostId)?.proxy.cut()
+  }
+
   async closeAll(): Promise<void> {
     this.epoch++
     const closing = [...this.live.values()].map(({ proxy }) => proxy.close())

@@ -17,6 +17,8 @@ export interface HostProxy {
   username: string
   password: string
   reasonOf(httpStatusText: string): HostErrorReason | undefined
+  /** The host was removed: ends every connection at once, and dials still under way. New ones are judged by access(). */
+  cut(): void
   close(): Promise<void>
 }
 
@@ -54,21 +56,28 @@ export async function startHostProxy(deps: {
   let closing: Promise<void> | undefined
   let current: { key: string; agent: Agent } | undefined
 
-  const cut = () => [...clients, ...tunnels].forEach((s) => s.destroy())
+  /** Bumped by cut(): a dial from before it is not taken, even if the host is back by then. */
+  let generation = 0
+
+  const cut = () => {
+    generation++
+    for (const s of [...clients, ...tunnels]) s.destroy()
+  }
 
   /** Dials H; `done` never gets a socket that is no longer wanted. */
   function open(access: Access, port: number, gone: () => boolean, done: (socket: Socket | undefined, reason: Reason) => void) {
+    const started = generation
     void deps.dial(access, port).then((result) => {
       if (!result.ok) return done(undefined, result.reason)
       const { socket } = result
-      const removed = deps.access() === null
+      const removed = started !== generation || deps.access() === null
       if (closing || removed || gone()) {
         socket.destroy()
         return done(undefined, removed ? 'host-missing' : 'other')
       }
       socket.on('error', () => {})
       tunnels.add(socket)
-      // start.ts only offers a getter, so a removed host has to be noticed by looking.
+      // A removed host is cut by cut(); looking as well is a safeguard for when nobody calls it.
       poll ??= setInterval(() => deps.access() === null && cut(), pollMs).unref()
       socket.once('close', () => {
         tunnels.delete(socket)
@@ -276,6 +285,7 @@ export async function startHostProxy(deps: {
     username,
     password,
     reasonOf: (text) => REASONS.find((reason) => text === prefix + reason),
+    cut,
     close: () =>
       (closing ??= new Promise((resolve) => {
         server.close(() => resolve())

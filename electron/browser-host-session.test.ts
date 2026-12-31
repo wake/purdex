@@ -34,6 +34,7 @@ function makeProxy() {
     password: `secret-${n}`,
     reasonOf: vi.fn((text: string) => (text === `named-${n}` ? 'port-closed' : undefined)),
     close: vi.fn(async () => {}),
+    cut: vi.fn(),
   }
 }
 
@@ -340,6 +341,19 @@ describe('reasonOf', () => {
     await hosts.prepare('b')
     expect(hosts.reasonOf('a', 'named-0')).toBe('port-closed')
     expect(hosts.reasonOf('b', 'named-0')).toBeUndefined()
+  })
+})
+
+describe('hostRemoved', () => {
+  it('cuts the proxy of that host only, which stays for when the host is back', async () => {
+    const { hosts } = await load()
+    await hosts.prepare('a')
+    await hosts.prepare('b')
+    hosts.hostRemoved('b')
+    hosts.hostRemoved('never-opened')
+    expect(h.proxies.map((p) => p.cut.mock.calls.length)).toEqual([0, 1])
+    expect(await hosts.prepare('b')).toEqual({ ok: true })
+    expect(h.proxies).toHaveLength(2)
   })
 })
 
