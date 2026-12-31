@@ -239,9 +239,10 @@ func (s *callerStreams) closeAll(callerID string)
 ```
 
 - 順序：查擁有者 → `open` → 再查一次是否有效 → 交給引擎。撤銷是先寫資料庫再 `closeAll`。
-- 串流直接寫到客戶端，不緩衝。准 `execution_id`、`kind`，標頭 `Last-Event-ID` 照帶。
+- 串流直接寫到客戶端，不緩衝。`kind` 經 P2-3 的 `callerKinds`，和事件頁同一份名單。准 `execution_id`、`kind`，標頭 `Last-Event-ID` 照帶。
 
 - [ ] `TestCallerStream_ExecutionID`（T8）：沒帶、空的、兩個、壞掉的百分號編碼、用 `;` 分隔，都是 400，引擎沒被呼叫；別人的是 404。
+- [ ] `TestCallerStream_Kinds`（T18）：沒帶 `kind` 時引擎收到整份名單；帶名單外的是 400；真引擎跑完一輪，串流裡有 `execution.terminal` 與 `result`，沒有 `execution.delegated`、`execution.running`、`system`。
 - [ ] `TestCallerStream_Limit`：第 5 條 429 `too_many_streams`；關掉一條後可再開；兩個呼叫者各算各的。
 - [ ] `TestCallerStream_RevokeCloses`（T13）：開著的在撤銷後結束。撤銷卡在 `open` 與第二次檢查之間時，也會結束。用 channel 控制先後。
 - [ ] 改壞：拿掉第二次檢查；`release` 不移除登記。
@@ -460,7 +461,7 @@ func (s *Store) PruneAudit(before time.Time) (int, error)
 **Files:** Modify `internal/core/info_handler.go`、`internal/module/nex/status.go` 與測試檔。Create `docs/nex-callers.md`、`cmd/pdx/nex_caller_register_test.go`。
 
 - `nex.callers.v1` 只在引擎可用而且呼叫者資料庫開成時宣告。
-- 說明文件寫給對方的後台：從檔案讀權杖、建立與讀回答的最短流程、每個錯誤代碼該怎麼辦、重試前先用自己的 label 查、讀完先 terminate 再 archive、目錄裡不放秘密。
+- 說明文件寫給對方的後台：寫明發訊息的人問得出帳號 email 與工作目錄路徑（除非 §7.5 已解決）、從檔案讀權杖、建立與讀回答的最短流程、每個錯誤代碼該怎麼辦、重試前先用自己的 label 查、讀完先 terminate 再 archive、目錄裡不放秘密。
 
 - [ ] `TestNexCallersCapability`：真模組註冊後從 `/api/info` 讀；資料庫開不起來時沒有它。
 - [ ] `TestNexCaller_EndToEnd`（T16）：真 daemon 處理鏈加真引擎加假 claude，用權杖走完建立、串流、讀回答、終止、封存、撤銷；最後在 log、回應、資料庫檔找不到權杖與 brief。
@@ -470,6 +471,6 @@ func (s *Store) PruneAudit(before time.Time) (int, error)
 
 ## 發正式權杖之前（不屬於任何 PR）
 
-1. email 實測（規格 §7.5），先得到 lead 同意。結果是「看得到」就停在這裡，先向 Nexen 提。
+1. 已確認模型看得到帳號 email（規格 §7.5）。要先從 Nexen 解決，或由使用者明確接受。lead 去問。
 2. 部署後的真 Claude Code 驗收（規格 §15），先得到 lead 同意。
 3. 其餘照規格 §14，由 lead 執行。

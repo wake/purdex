@@ -270,9 +270,17 @@ Nexen 的列表沒有 `principal_id` 這個過濾條件，所以分兩步：
 
 所以沒有 `account_id`、`transcript_path`、`pid`，也沒有 `principal_id`、`session_id`、`origin`。
 
-**事件**不改寫內容，但只給白名單內的種類。Nexen 的兩條事件路由本來就支援 `kind` 過濾，閘道每次都帶上名單；呼叫者自己帶的 `kind` 只能縮小它，帶名單外的回 400 `kind_not_allowed`。
+**事件**不改寫內容，但只給白名單內的種類。事件頁（`/v1/executions/{id}/events`）與串流（`/v1/events`）套同一份名單。Nexen 的這兩條路由本來就支援 `kind` 過濾，閘道每次都帶上名單；呼叫者自己帶的 `kind` 只能縮小它，帶名單外的回 400 `kind_not_allowed`。
 
 - 給：`assistant`、`user`、`result`、`tool_use`、`tool_result`、`stream_event`、`stream_snapshot`、`execution.terminal`、`execution.interrupted`、`execution.error`、`execution.rejected`、`execution.message_accepted`、`execution.interrupt_requested`、`execution.turn_stalled`、`execution.turn_orphaned`、`execution.state_changed`、`execution.terminated`、`execution.archived`、`execution.unarchived`、`execution.title_changed`、`lease.acquired`、`lease.renewed`、`lease.released`。
+- 「等結束、拿回答」需要的都在名單裡：
+
+| 要做的事 | 看哪一種 |
+|---|---|
+| 這一輪結束了沒、怎麼結束的 | `execution.terminal`（帶 `turn_id`、`reason`、`state`） |
+| 最後的回答 | `result`；逐段的內容是 `assistant`，邊跑邊顯示用 `stream_event` |
+| 被拒絕、被停掉 | `execution.rejected`、`execution.interrupted`、`execution.terminated` |
+
 - 不給，理由各異：
 
 | 種類 | 內容 |
@@ -291,15 +299,19 @@ Nexen 的列表沒有 `principal_id` 這個過濾條件，所以分兩步：
 - 引擎回非 2xx 時，閘道只留狀態碼與 `code`，丟掉錯誤文字。那段文字可能帶帳號 id、別的用戶端名稱或主機路徑。
 - `result` 與 `assistant` 帶 CLI 回報的 API 錯誤原文，`execution.terminal` 的 `detail` 可能帶帳號 uuid。都不是 email 或 label。
 
-**欄位過濾擋不住的一條路，發權杖前要實測**：安裝中的 Claude Code 2.1.358 執行檔裡，有一段「The user's email address is …」的文字，用來組出給模型看的上下文。`confined` 的子行程沿用主機的 `HOME`，讀得到使用者的登入資料。如果這段文字在 `claude -p` 也會加上，任何能發訊息的人都可以直接問 agent「你的使用者 email 是什麼」，答案會在回答裡。
+**已確認：模型看得到帳號 email，閘道擋不住。** lead 在 2026-12-31 用 Claude Code 2.1.358 實測：照 `N/sandbox/confined_args.go` 的旗標與環境變數，在空目錄用 haiku 跑兩輪短的 `claude -p`。模型直接答出帳號 email。
 
-- 執行檔是編譯過的，讀不出它在什麼條件下出現。
-- Purdex 改不了子行程的環境或參數，關掉它是 Nexen 的事（§12）。
-- 比對回答裡有沒有 email 再遮掉，不算解法：要求 agent 倒著寫或拆開寫就繞過了。
+- 它的上下文裡有：工作目錄、平台、OS 版本、日期、模型名稱、email、shell。
+- 沒有：帳號名稱、組織、git user、主機名稱、時區。
+- 和正式路徑的差別：實測用的是主機登入，不是 Nexen 注入的權杖，`HOME` 相同。這個差別會不會改變結果，沒有另外驗。
 
-所以這是發正式權杖的前提：實測確認模型看不到 email，或上游已經關掉它。
+所以能觸發委派的人，直接問就問得出來。洩漏點在模型的上下文，不在回應的欄位：
 
-建議的測法不問模型，直接看 CLI 送出去的內容：在本機開一個假的 API 端點，讓 `claude -p` 用和 `confined` 相同的參數與環境連過去，在收到的請求裡搜尋那段固定文字，只印「有／沒有」，不印內容、不存檔。這樣結果確定，也不花額度。它仍然是跑一次真的 Claude Code，所以要先得到 lead 同意。
+- 上面的欄位名單與事件種類名單都擋不住，因為答案就在回答裡，而回答一定要給。
+- 比對回答裡有沒有 email 再遮掉也不算解法：要求 agent 倒著寫或拆開寫就繞過了。
+- Purdex 改不了子行程的環境或參數，要從源頭拿掉得由 Nexen 做（§12）。
+
+**這一項要先解決，或由使用者明確接受**（例如先只開給他本人用），才能發正式權杖。由 lead 去問使用者。不影響實作開工。
 
 ## 8. 上限
 
@@ -385,11 +397,11 @@ daemon 的 log 只寫呼叫者 id、名稱、動作與結果。
 
 ## 12. 需要上游配合
 
-沒有在 Purdex 繞過。第一項要不要做，看 §7.5 的實測結果；其餘不擋這次的工作。
+沒有在 Purdex 繞過。都不擋實作。第一項擋發正式權杖，除非使用者明確接受那個風險（§7.5）。
 
 | 項目 | 現在的限制 |
 |---|---|
-| `confined` 不讓模型看到帳號 email | 子行程沿用主機的 `HOME`，CLI 可能把 email 放進上下文（§7.5） |
+| `confined` 啟動時讓 CLI 拿不到帳號身分 | 已確認模型看得到帳號 email（§7.5）。可能的做法是給子行程獨立的設定目錄，可行性未驗 |
 | 委派可帶單輪時限 | 只有全主機一個設定，現在由 Purdex 巡查代替（§8.3） |
 | 列表可用 `principal_id` 過濾 | 現在靠 label 查、再逐筆核對（§7.3） |
 | 單筆事件的重播只掃那一筆 | 現在會掃整張事件表（§7.4） |
@@ -406,7 +418,7 @@ daemon 的 log 只寫呼叫者 id、名稱、動作與結果。
 - 使用登記目錄的 `.mcp.json` 列出的 MCP 伺服器，權限等同那份設定。
 - 讀、中斷、終止、封存這個呼叫者的所有 execution，包含過去的對話內容。
 - 花額度到上限為止：每小時輪數 × 單輪花費，單輪最長 `max_turn_seconds`。
-- 若 §7.5 的實測顯示模型看得到 email：從回答裡問出帳號的 email。
+- 從回答裡問出帳號的 email 與工作目錄的路徑（已確認，§7.5）。
 
 **不必外流也成立的一點**：聊天訊息本來就是不可信輸入，任何能發訊息的人都可能讓 agent 做到前四項，加上最後一項。所以登記的目錄裡**不可以放秘密**，包括 `.mcp.json` 的 `headers`。`confined` 准許讀目錄裡的所有檔案。
 
@@ -437,6 +449,7 @@ T1 不用手寫的路由清單。Go 的 `ServeMux` 沒辦法列出已登記的�
 
 ### 13.3 剩下的風險
 
+- **能觸發委派的人，問得出帳號 email 與工作目錄的路徑**（§7.5）。不必拿到權杖，發一則聊天訊息就可以。
 - `confined` 靠 Claude Code 的權限規則，不是作業系統的隔離。Nexen 的規格註明 CLI 升級後要重跑它的 smoke 腳本。
 - 本機上能改登記目錄的人，不在防範範圍內。
 - 能讀 mlab 上使用者家目錄的程式，本來就讀得到管理權杖。這把權杖防的是那個後台本身出錯或被利用，不是防同一個帳號底下的其他程式。
@@ -445,7 +458,7 @@ T1 不用手寫的路由清單。Go 的 `ServeMux` 沒辦法列出已登記的�
 
 由 lead 執行，不經 `pdx msg`。
 
-1. 確認主機的 `extra_profiles` 有 `confined`，且沒有代理把外部請求轉到 daemon 的埠。
+1. 確認 §7.5 的 email 問題已解決或使用者已接受。確認主機的 `extra_profiles` 有 `confined`，且沒有代理把外部請求轉到 daemon 的埠。
 2. 確認目錄符合 `confined` 的條件：最多 4,096 個項目、8 層深、沒有 hardlink，也沒有秘密。
 3. 執行 `pdx nex caller create … --out <路徑>`。兩邊在同一台，直接寫到後台設定目錄裡的檔，例如 `<後台的設定目錄>/nex-caller-token`，權限 0600，目錄 0700，不在任何 repo 裡。
 4. 告訴對方的只有檔案路徑、呼叫者名稱與 id。
@@ -467,7 +480,7 @@ T1 不用手寫的路由清單。Go 的 `ServeMux` 沒辦法列出已登記的�
 
 capability 最後才宣告，呼叫端看不到它就不該使用。
 
-**發正式權杖前要全部成立**：六期都已合併並部署；email 的實測有結論（§7.5）；有一次真的 Claude Code 驗收，用 haiku、短的一輪、合成的呼叫者與測試目錄，走完建立、串流、拿到回答、逾時、撤銷。實測與驗收都要先得到 lead 同意。
+**發正式權杖前要全部成立**：六期都已合併並部署；模型看得到 email 這一項已解決，或使用者明確接受（§7.5）；有一次真的 Claude Code 驗收，用 haiku、短的一輪、合成的呼叫者與測試目錄，走完建立、串流、拿到回答、逾時、撤銷。驗收要先得到 lead 同意。
 
 ## 16. 不在這次範圍
 
@@ -488,4 +501,7 @@ capability 最後才宣告，呼叫端看不到它就不該使用。
 2. 預設同時 2、每小時 30 輪；實際發的時候逐把決定。
 3. 呼叫者擁有的 worker 不推「完成」，只推「失敗」。由 lead 告知使用者。
 
-還沒定：§7.5 的 email 實測何時做、由誰做。
+4. 事件只給名單內的種類，事件頁與串流同一份。
+5. 單輪時限用 5 秒一次的巡查，獨立一期。
+
+還沒定：模型看得到帳號 email 要怎麼處理（§7.5）。lead 去問使用者。
