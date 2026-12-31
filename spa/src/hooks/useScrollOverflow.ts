@@ -1,6 +1,7 @@
 import { useRef, useState, useEffect, useCallback } from 'react'
 
-export function useScrollOverflow() {
+/** `content`: a value whose identity changes with what is inside. A scroller that is already full keeps its own size then, so nothing else tells (#4510). */
+export function useScrollOverflow(content?: unknown) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [canScrollLeft, setCanScrollLeft] = useState(false)
   const [canScrollRight, setCanScrollRight] = useState(false)
@@ -16,7 +17,6 @@ export function useScrollOverflow() {
     const el = containerRef.current
     if (!el) return
 
-    update()
     el.addEventListener('scroll', update, { passive: true })
     const observer = new ResizeObserver(update)
     observer.observe(el)
@@ -26,6 +26,8 @@ export function useScrollOverflow() {
       observer.disconnect()
     }
   }, [update])
+
+  useEffect(update, [update, content])
 
   const scrollLeft = useCallback(() => {
     const el = containerRef.current
