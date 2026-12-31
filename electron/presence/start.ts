@@ -13,6 +13,8 @@ export interface StartPresenceOptions {
   fetch: (url: string, init: FetchInit) => Promise<ResponseLike>
   /** Called with the host ids main owns whenever that set changes (ids only, never tokens). */
   broadcastOwned: (hostIds: string[]) => void
+  /** Called for each host an accepted list no longer has (the id only, never a token); hostAccess() is null by then. */
+  onHostRemoved: (hostId: string) => void
   logger: { warn: (message: string) => void }
   /** Monotonic milliseconds (default performance.now). */
   now?: () => number
@@ -59,7 +61,12 @@ export function startPresence(opts: StartPresenceOptions): PresenceHandle {
   let held: HostEntry[] | undefined
   const setHosts: Reporter['setHosts'] = (payload) => {
     const result = rep.setHosts(payload)
-    if (result === 'applied') held = payload.hosts
+    if (result === 'applied') {
+      const before = held ?? []
+      held = payload.hosts
+      const ids = new Set(held.map((h) => h.hostId))
+      for (const { hostId } of before) if (!ids.has(hostId)) opts.onHostRemoved(hostId)
+    }
     return result
   }
   registerPresenceIpc({ ipcMain: opts.ipcMain, reporter: { ...rep, setHosts }, minutes, logger: opts.logger })
