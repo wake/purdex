@@ -288,7 +288,7 @@ func TestWSStages_AChangeWhileTheWholeLedgerIsReadIsSentAgain(t *testing.T) {
 	assert.Len(t, c.out, 2)
 }
 
-// queue_cut is the feed's answer where a queue is shown; where a failed lookup hides it, the hidden rows cut it too.
+// queue_cut is the feed's answer where a queue is shown; while the owner lookup fails it is always set.
 func TestHeader_QueueCut(t *testing.T) {
 	for _, c := range []struct {
 		name          string
@@ -305,7 +305,7 @@ func TestHeader_QueueCut(t *testing.T) {
 		{"unknown, cut", true, false, "unknown", 0, 0, true},
 		{"unknown, a row to show", false, false, "unknown", 1, 0, true},
 		{"unknown, only hidden rows", false, false, "unknown", 0, 1, true},
-		{"unknown, nothing queued", false, false, "unknown", 0, 0, false},
+		{"unknown, nothing queued", false, false, "unknown", 0, 0, true},
 	} {
 		h := headerOf(convfeed.Header{Live: c.live, Status: c.status, QueueCut: c.cut, Queued: make([]convmodel.Queued, c.shown), HiddenQueued: c.hidden})
 		b, err := json.Marshal(h)
@@ -342,6 +342,15 @@ func TestWS_AFailedOwnerLookupSaysTheQueueIsCut(t *testing.T) {
 	}
 	assert.Empty(t, v.Header.Queued)
 	assert.True(t, v.Header.QueueCut)
+	e.owners.mu.Lock()
+	e.owners.err = nil
+	e.owners.mu.Unlock()
+	for v.Header.Status != "running" {
+		v.Header = headerJSON{}
+		require.NoError(t, json.Unmarshal(c.read().Value, &v))
+	}
+	assert.Len(t, v.Header.Queued, 1)
+	assert.False(t, v.Header.QueueCut)
 }
 
 // A connected client hears of a cut that only hidden rows caused: nothing it can see changed.
