@@ -33,7 +33,10 @@ func newCallersFixture(t *testing.T, engineErr error) *callersFixture {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PATH", launchdPath)
 	cfg := baseConfig(t)
-	f := &callersFixture{m: New(), mux: http.NewServeMux(), root: cfg.Nex.RepoRoots[0]}
+	root, err := filepath.EvalSymlinks(cfg.Nex.RepoRoots[0]) // the only symlinks are those a test makes
+	require.NoError(t, err)
+	cfg.Nex.RepoRoots[0] = root
+	f := &callersFixture{m: New(), mux: http.NewServeMux(), root: root}
 	f.serviceRoot, f.dataDir = filepath.Join(f.root, "service"), filepath.Join(f.root, "daemon", "data")
 	require.NoError(t, os.MkdirAll(f.serviceRoot, 0o755))
 	require.NoError(t, os.MkdirAll(f.dataDir, 0o755))
