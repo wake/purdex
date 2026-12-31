@@ -1,6 +1,11 @@
 package convfeed
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+
+	"github.com/wake/purdex/internal/convmodel/ccnorm"
+)
 
 func queueRow(op, content string) []byte {
 	o := obj{"type": "queue-operation", "operation": op, "sessionId": sidA}
@@ -37,5 +42,32 @@ func TestEntry_QueueOnlyChangeBumpsRevisionAndHeader(t *testing.T) {
 	refresh(t, e, src(m, "f1", false))
 	if e.Revision() != rev+1 || len(e.Header().Queued) != 0 {
 		t.Fatalf("rev %d queued %+v", e.Revision(), e.Header().Queued)
+	}
+}
+
+// queue_cut is on the wire, so a change of it alone (rows the header hides) is a header change, both ways.
+func TestEntry_QueueCutChangeBumpsRevision(t *testing.T) {
+	m := newMem(idle(1)...)
+	e := NewEntry(sidA)
+	for i := 0; i < ccnorm.MaxQueueEntries-2; i++ {
+		m.Append(queueRow("enqueue", fmt.Sprintf("m%d", i)))
+	}
+	refresh(t, e, src(m, "f1", false))
+	const one, two = "<task-notification>1</task-notification>", "<task-notification>2</task-notification>"
+	for _, step := range []struct {
+		op, content string
+		bumps, cut  bool
+	}{
+		{"enqueue", one, false, false},
+		{"enqueue", two, true, true},
+		{"remove", two, true, false},
+		{"remove", one, false, false},
+	} {
+		rev := e.Revision()
+		m.Append(queueRow(step.op, step.content))
+		refresh(t, e, src(m, "f1", false))
+		if h := e.Header(); e.HeaderChangedSince(rev) != step.bumps || h.QueueCut != step.cut {
+			t.Fatalf("%s %s: bumped %v (want %v), cut %v (want %v)", step.op, step.content, e.HeaderChangedSince(rev), step.bumps, h.QueueCut, step.cut)
+		}
 	}
 }

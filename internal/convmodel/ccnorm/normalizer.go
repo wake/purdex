@@ -77,6 +77,7 @@ type Normalizer struct {
 	entryBefore          string // the same, as it was before the current row
 
 	queue []qEntry // Claude Code's prompt queue, oldest first (queue.go)
+	lost  int      // rows dropped from queue that may still be in Claude Code's
 
 	// Subagent mode (NormalizeSubagent): the file is an agent's own, so its
 	// sidechain rows count, and its first prompt is the brief.
@@ -122,7 +123,7 @@ func (n *Normalizer) Feed(offset int64, line []byte) ([]Change, error) {
 		// Too big to decode (a huge inline image): the offset has moved on,
 		// the content is dropped and counted.
 		n.compactID = ""
-		n.queue = nil // a skipped line may have been an enqueue: hide rather than mispair
+		n.hideQueue() // a skipped line may have been an enqueue: hide rather than mispair
 		n.skip("line:oversize")
 		return nil, nil
 	}
@@ -135,7 +136,7 @@ func (n *Normalizer) Feed(offset int64, line []byte) ([]Change, error) {
 func (n *Normalizer) skipOversize(size int64) {
 	n.compactID = ""
 	n.next += size + 1
-	n.queue = nil // see Feed
+	n.hideQueue() // see Feed
 	n.stats.Lines++
 	n.skip("line:oversize")
 }

@@ -145,6 +145,9 @@ func (n *Normalizer) Header() (string, *convmodel.Usage, []convmodel.Queued) { r
 // HiddenQueued is 0: a rollout has no queue.
 func (n *Normalizer) HiddenQueued() int { return 0 }
 
+// QueueCut is false: a rollout has no queue.
+func (n *Normalizer) QueueCut() bool { return false }
+
 // Settings is what the last turn_context said, nil when nothing.
 func (n *Normalizer) Settings() *convmodel.Settings { return n.settings }
 

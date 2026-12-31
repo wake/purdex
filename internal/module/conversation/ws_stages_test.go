@@ -2,6 +2,7 @@ package conversation
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -10,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/wake/purdex/internal/convfeed"
-	"github.com/wake/purdex/internal/convmodel"
 	"github.com/wake/purdex/internal/convmodel/ccnorm"
 )
 
@@ -286,25 +286,47 @@ func TestWSStages_AChangeWhileTheWholeLedgerIsReadIsSentAgain(t *testing.T) {
 	assert.Len(t, c.out, 2)
 }
 
-// queue_cut follows the rule the daemon's own matching uses (hidden rows count), and only where a queue is shown at all.
+// queue_cut is the feed's answer, carried only where a queue is shown at all.
 func TestHeader_QueueCut(t *testing.T) {
-	const full = ccnorm.MaxQueueEntries
 	for _, c := range []struct {
-		name          string
-		shown, hidden int
-		live          bool
-		status        string
-		want          bool
+		name      string
+		cut, live bool
+		status    string
+		want      bool
 	}{
-		{"one short", full - 1, 0, true, "running", false},
-		{"full", full, 0, true, "running", true},
-		{"full with hidden rows", full - 1, 1, true, "running", true},
-		{"not live", full, 0, false, "running", false},
-		{"ended", full, 0, true, "ended", false},
+		{"cut", true, true, "running", true},
+		{"not cut", false, true, "running", false},
+		{"not live", true, false, "running", false},
+		{"ended", true, true, "ended", false},
 	} {
-		b, err := json.Marshal(headerOf(convfeed.Header{Live: c.live, Status: c.status, Queued: make([]convmodel.Queued, c.shown), HiddenQueued: c.hidden}))
+		b, err := json.Marshal(headerOf(convfeed.Header{Live: c.live, Status: c.status, QueueCut: c.cut}))
 		require.NoError(t, err)
 		assert.Equal(t, c.want, strings.Contains(string(b), `"queue_cut":true`), c.name)
 		assert.Equal(t, c.want, strings.Contains(string(b), "queue_cut"), c.name+": omitted when false")
 	}
+}
+
+// A connected client hears of a cut that only hidden rows caused: nothing it can see changed.
+func TestWS_HiddenRowsCrossingTheCapAreAHeaderFrame(t *testing.T) {
+	e, _ := wsEnv(t)
+	p := e.transcript(idleTurns(1))
+	e.owners.own = []convfeed.Owner{{TranscriptPath: p, Status: "running", SeenAt: 1}}
+	c := e.connect(e.server(), "")
+	c.expect("conversation.snapshot")
+	c.expect("approvals.snapshot")
+	var shown []string
+	for i := 0; i < ccnorm.MaxQueueEntries-1; i++ {
+		shown = append(shown, queueRow("enqueue", fmt.Sprintf("m%d", i)))
+	}
+	appendRows(t, p, shown...)
+	var v struct {
+		Header headerJSON `json:"header"`
+	}
+	for len(v.Header.Queued) < len(shown) {
+		require.NoError(t, json.Unmarshal(c.expect("conversation.header").Value, &v))
+	}
+	require.False(t, v.Header.QueueCut)
+	appendRows(t, p, queueRow("enqueue", "<task-notification>x</task-notification>"))
+	require.NoError(t, json.Unmarshal(c.expect("conversation.header").Value, &v))
+	assert.True(t, v.Header.QueueCut)
 }

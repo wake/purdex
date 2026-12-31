@@ -74,6 +74,7 @@ type Normalizer interface {
 	MarkInterrupted(atMs int64) []convmodel.Change
 	Header() (title string, usage *convmodel.Usage, queued []convmodel.Queued)
 	HiddenQueued() int
+	QueueCut() bool
 	// Settings is nil when there are none. Like Header's usage, a value handed out is never modified afterwards,
 	// pointees included: the Entry compares with it and encoders read it without a lock. Nothing to say is nil,
 	// never an empty Settings, Context or RateLimits.
@@ -110,6 +111,7 @@ type Entry struct {
 	settings *convmodel.Settings
 	queued   []convmodel.Queued // messages waiting in Claude Code's queue (user and peer)
 	hidden   int                // queued harness entries the header does not show (recall refuses while any)
+	cut      bool               // the queue may be missing rows (Normalizer.QueueCut)
 	bg       Background         // the background work Claude Code's last Stop listed (not in the transcript: set by SetBackground)
 	live     bool
 	// status and backend are the resolver's answer as of the last Refresh (the pane's light or ended / unknown, and
@@ -175,6 +177,7 @@ func (e *Entry) newEpoch() {
 	e.headRev = 0
 	e.changed = map[changeKey]uint64{}
 	e.title, e.usage, e.settings, e.queued, e.bg = "", nil, nil, nil, Background{}
+	e.hidden, e.cut = 0, false
 	e.status, e.backend, e.statusAt = "", "", time.Time{}
 	e.segBase, e.fp, e.fpEnd = 0, nil, 0
 	e.snapOK = false
@@ -373,16 +376,17 @@ func (e *Entry) rollFingerprint(off int64, line []byte) {
 	e.fp, e.fpEnd = buf, end
 }
 
-// refreshHeader bumps the revision when the title, the usage, the settings or the queued messages changed.
+// refreshHeader bumps the revision when the title, the usage, the settings, the queued messages or the queue cut changed.
 func (e *Entry) refreshHeader() {
 	title, usage, queued := e.norm.Header()
 	settings := e.norm.Settings()
-	e.hidden = e.norm.HiddenQueued() // not part of the revision: the wire's queue_cut follows it at the next header change
+	e.hidden = e.norm.HiddenQueued() // not on the wire, so not part of the revision
+	cut := e.norm.QueueCut()
 	// DeepEqual: both carry pointers, fresh ones on every call
-	if title == e.title && reflect.DeepEqual(usage, e.usage) && reflect.DeepEqual(settings, e.settings) && sameQueued(queued, e.queued) {
+	if title == e.title && reflect.DeepEqual(usage, e.usage) && reflect.DeepEqual(settings, e.settings) && sameQueued(queued, e.queued) && cut == e.cut {
 		return
 	}
-	e.title, e.usage, e.settings, e.queued = title, usage, settings, queued
+	e.title, e.usage, e.settings, e.queued, e.cut = title, usage, settings, queued, cut
 	e.rev++
 	e.headRev = e.rev
 	e.snapOK = false
@@ -445,10 +449,13 @@ type Header struct {
 	Queued   []convmodel.Queued // messages waiting in Claude Code's queue, oldest first
 	// HiddenQueued counts queued harness (system) entries that Queued leaves out; not on the wire.
 	HiddenQueued int
-	Background   Background // background work still running (shell commands, subagents, other); zero when none or unknown
-	Live         bool
-	Status       string // the pane's light, "ended" without a pane, "unknown" when the owner lookup failed
-	Backend      string // "terminal" while a pane runs the session
+	// QueueCut: Claude Code's queue may hold rows that neither Queued nor HiddenQueued accounts for, or the tracker is at
+	// its cap and about to drop one, so a row's absence proves nothing.
+	QueueCut   bool
+	Background Background // background work still running (shell commands, subagents, other); zero when none or unknown
+	Live       bool
+	Status     string // the pane's light, "ended" without a pane, "unknown" when the owner lookup failed
+	Backend    string // "terminal" while a pane runs the session
 }
 
 // Header returns the conversation-level fields.
@@ -464,7 +471,7 @@ func (e *Entry) headerLocked() Header {
 		c := *e.usage
 		u = &c
 	}
-	return Header{Title: e.title, Usage: u, Settings: e.settings, Queued: append([]convmodel.Queued(nil), e.queued...), HiddenQueued: e.hidden, Background: e.bg, Live: e.live, Status: e.status, Backend: e.backend}
+	return Header{Title: e.title, Usage: u, Settings: e.settings, Queued: append([]convmodel.Queued(nil), e.queued...), HiddenQueued: e.hidden, QueueCut: e.cut, Background: e.bg, Live: e.live, Status: e.status, Backend: e.backend}
 }
 
 // Epoch is the random id of the current normalizer instance.

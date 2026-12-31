@@ -106,6 +106,7 @@ func (m *Module) observeStages(sid string, entry *convfeed.Entry) {
 }
 
 // queueCut: the feed's tracker is at its cap and drops its oldest rows, so a row's absence proves nothing.
+// Not Header.QueueCut: the ledger remembers a loss itself, for 30 minutes; a count left over would keep messages unsettled for good.
 func queueCut(h convfeed.Header) bool {
 	return len(h.Queued)+h.HiddenQueued >= ccnorm.MaxQueueEntries
 }

@@ -131,6 +131,7 @@ func (n *Normalizer) queueRemove(text string) {
 		n.skip("queue:remove-fifo")
 		return
 	}
+	n.leftUnseen()
 	n.skip("queue:remove-unmatched")
 }
 
@@ -148,17 +149,19 @@ func (n *Normalizer) queueRow(l *rawLine, op string) {
 		}
 		if len(n.queue) >= maxQueueEntries {
 			n.queue = n.queue[1:]
+			n.lost++
 			n.skip("queue:overflow")
 		}
 		n.queue = append(n.queue, newQEntry(text, l.at))
 	case "dequeue":
 		if len(n.queue) == 0 {
+			n.leftUnseen()
 			n.skip("queue:dequeue-empty")
 			return
 		}
 		n.queue = n.queue[1:]
 	case "popAll":
-		n.queue = nil
+		n.clearQueue()
 	default:
 		if len(op) > 64 {
 			op = strings.ToValidUTF8(op[:64], "")
@@ -176,6 +179,25 @@ func (n *Normalizer) queuedOut() []Queued {
 		}
 	}
 	return out
+}
+
+// QueueCut says the queue may be missing rows: it is at its cap, or a row it dropped has not certainly left Claude Code's.
+func (n *Normalizer) QueueCut() bool { return len(n.queue) >= maxQueueEntries || n.lost > 0 }
+
+// hideQueue drops every row without knowing they left Claude Code's queue.
+func (n *Normalizer) hideQueue() {
+	n.lost += len(n.queue)
+	n.queue = nil
+}
+
+// clearQueue is for when Claude Code's queue is empty.
+func (n *Normalizer) clearQueue() { n.queue, n.lost = nil, 0 }
+
+// leftUnseen accounts for a row that left the queue and is not one of the kept ones: one of the dropped.
+func (n *Normalizer) leftUnseen() {
+	if n.lost > 0 {
+		n.lost--
+	}
 }
 
 // HiddenQueued is how many queued entries the header hides (the harness's own: task notifications, reminders…). Recall
