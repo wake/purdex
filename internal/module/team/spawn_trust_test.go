@@ -110,14 +110,15 @@ func TestSpawn_TrustWordsAreThereWhenTheOpFails(t *testing.T) {
 	}
 }
 
-// ctxPane keeps the context the look was given.
+// ctxPane keeps the context the look was given, and its state at that moment (the look cancels it on the way out).
 type ctxPane struct {
 	tmuxOps
 	ctx context.Context
+	err error
 }
 
 func (p *ctxPane) PaneScreen(ctx context.Context, _, _ string) (tmux.PaneIdentity, string, error) {
-	p.ctx = ctx
+	p.ctx, p.err = ctx, ctx.Err()
 	return tmux.PaneIdentity{}, "", context.DeadlineExceeded
 }
 
@@ -129,7 +130,7 @@ func TestLookAtTimedOutPane_IsBoundedAndEndsWithStop(t *testing.T) {
 	if got := (&Module{tmux: p, stopCtx: stop}).lookAtTimedOutPane(spawnRow{PaneID: "%0"}, "x"); got != "x" {
 		t.Errorf("last seen = %q from an unreadable pane", got)
 	}
-	if p.ctx == nil || p.ctx.Err() != context.Canceled {
+	if p.ctx == nil || p.err != context.Canceled {
 		t.Fatal("a stopped daemon still looks")
 	}
 	p = &ctxPane{}
