@@ -34,7 +34,7 @@ const (
 
 // openCallers opens the callers' database. A failure leaves the engine alone: only these routes answer 503.
 func (m *Module) openCallers(dataDir string) {
-	m.callersDataDir = dataDir
+	m.resolveCallerBounds(dataDir)
 	st, err := callerdb.Open(filepath.Join(dataDir, callersDBFile), time.Now)
 	if err != nil {
 		m.logf("nex: scoped callers unavailable: %v", err)

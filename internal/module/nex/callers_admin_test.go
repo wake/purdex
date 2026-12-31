@@ -27,6 +27,7 @@ type callersFixture struct {
 	m                          *Module
 	mux                        *http.ServeMux
 	root, serviceRoot, dataDir string
+	rootLink, dataLink         string // what the config names: symlinks to root and dataDir
 	logs                       strings.Builder
 }
 
@@ -35,14 +36,17 @@ func newCallersFixture(t *testing.T, engineErr error) *callersFixture {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PATH", launchdPath)
 	cfg := baseConfig(t)
-	root, err := filepath.EvalSymlinks(cfg.Nex.RepoRoots[0]) // the only symlinks are those a test makes
+	root, err := filepath.EvalSymlinks(cfg.Nex.RepoRoots[0]) // no symlinks but those made here and by a test
 	require.NoError(t, err)
-	cfg.Nex.RepoRoots[0] = root
 	f := &callersFixture{m: New(), mux: http.NewServeMux(), root: root}
 	f.serviceRoot, f.dataDir = filepath.Join(f.root, "service"), filepath.Join(f.root, "daemon", "data")
 	require.NoError(t, os.MkdirAll(f.serviceRoot, 0o755))
 	require.NoError(t, os.MkdirAll(f.dataDir, 0o755))
-	cfg.DataDir, cfg.Nex.ServiceRoots = f.dataDir, []string{f.serviceRoot}
+	links := t.TempDir()
+	f.rootLink, f.dataLink = filepath.Join(links, "root"), filepath.Join(links, "data")
+	require.NoError(t, os.Symlink(f.root, f.rootLink))
+	require.NoError(t, os.Symlink(f.dataDir, f.dataLink))
+	cfg.DataDir, cfg.Nex.RepoRoots, cfg.Nex.ServiceRoots = f.dataLink, []string{f.rootLink}, []string{f.serviceRoot}
 	f.m.logf = func(format string, a ...any) { fmt.Fprintf(&f.logs, format+"\n", a...) }
 	f.m.assemble = newFakeAssemble(&fakeAssembleRecord{}, noopEngine(), engineErr)
 	require.NoError(t, f.m.Init(newTestCore(&cfg)))

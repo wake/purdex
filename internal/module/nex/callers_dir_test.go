@@ -64,11 +64,24 @@ func TestCheckCallerDir_DataDirOtherCase(t *testing.T) {
 	}
 }
 
-// Cfg is rewritten under its own lock while requests run; the directory in use is the one from the start.
-func TestCheckCallerDir_DataDirOfTheStart(t *testing.T) {
+// The daemon and the engine keep what the config's paths led to when they started, whatever a symlink or the config says later.
+func TestCheckCallerDir_BoundsOfTheStart(t *testing.T) {
 	f := newCallersFixture(t, nil)
-	f.m.core.Cfg.DataDir = t.TempDir()
-	if got, err := f.m.checkCallerDir(f.dataDir); err == nil {
-		t.Errorf("accepted as %q", got)
+	elsewhere, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.Mkdir(filepath.Join(elsewhere, "x"), 0o755))
+	for _, l := range []string{f.rootLink, f.dataLink} {
+		require.NoError(t, os.Remove(l))
+		require.NoError(t, os.Symlink(elsewhere, l))
 	}
+	f.m.core.Cfg.DataDir = elsewhere
+	for name, d := range map[string]string{"the data dir in use": f.dataDir, "below the root's new target": filepath.Join(elsewhere, "x")} {
+		if got, err := f.m.checkCallerDir(d); err == nil {
+			t.Errorf("%s: accepted as %q", name, got)
+		}
+	}
+	chat := filepath.Join(f.root, "chat")
+	require.NoError(t, os.Mkdir(chat, 0o755))
+	_, err = f.m.checkCallerDir(chat)
+	assert.NoError(t, err, "below the root in use")
 }

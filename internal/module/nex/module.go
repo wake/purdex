@@ -84,7 +84,8 @@ type Module struct {
 	pathPrefix string              // applied path_prepend entries only, joined by the list separator; for the Start log line
 
 	callers        *callerdb.Store // scoped callers (callers_admin.go); nil when the file could not be opened
-	callersDataDir string          // the data dir at Init; Cfg is rewritten while requests run
+	callersDataDir string          // the data dir as resolved at Init (callers_dir.go)
+	callersRoots   []string        // the [nex] roots, likewise
 
 	// initErr is why the engine is not running (spec §4.4.1 soft-fail). Set
 	// by Init for every failure past static validation; nil when the engine
