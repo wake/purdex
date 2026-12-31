@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import { TabBar } from './TabBar'
 import { createTab } from '../types/tab'
@@ -174,13 +174,58 @@ describe('TabBar', () => {
 
   it('lets normal tabs shrink before the scroller overflows', () => {
     const { container } = render(<TabBar tabs={mockTabs} activeTabId="t1" {...defaultHandlers} />)
-    const scroller = container.querySelector('.overflow-x-auto.scrollbar-hide')!
-    const strip = scroller.firstElementChild as HTMLElement
+    const scroller = container.querySelector<HTMLElement>('.overflow-x-auto.scrollbar-hide')!
+    // The tabs are the scroller's own items, and what holds it takes their width at most and gives way below it.
+    expect(container.querySelector('[data-tab-id="t1"]')!.parentElement).toBe(scroller)
+    expect(scroller.parentElement).toHaveClass('min-w-0')
+    expect(scroller.parentElement).not.toHaveClass('flex-1')
+  })
 
-    expect(strip.className).toContain('flex-1')
-    expect(strip.className).toContain('min-w-0')
-    expect(strip.style.minWidth).toBe('')
-    expect(strip.style.maxWidth).toBe('max-content')
+  it('keeps the "+" out of what scrolls and of what the arrows cover (#4501)', () => {
+    scrollOverflowState.canScrollRight = true
+    const { container } = render(<TabBar tabs={mockTabs} activeTabId="t1" {...defaultHandlers} />)
+    const plus = screen.getByTitle('New tab')
+    expect(container.querySelector('.overflow-x-auto')).not.toContainElement(plus)
+    expect(screen.getByTestId('tab-scroll-right-fade').parentElement).not.toContainElement(plus)
+    expect(plus).toHaveClass('flex-shrink-0')
+    // Room inside the scroller for the last tab's unread pip, and for the arrows when a tab is scrolled to.
+    expect(container.querySelector('.overflow-x-auto')).toHaveClass('pr-1', 'scroll-pl-[min(2rem,50%-42px)]', 'scroll-pr-[min(2rem,50%-38px)]')
+  })
+
+  describe('the active tab comes into view (#4501)', () => {
+    const into = vi.fn(function (this: Element) { return this.getAttribute('data-tab-id') })
+    const seen = () => into.mock.results.map((r) => r.value)
+    beforeEach(() => { into.mockClear(); Element.prototype.scrollIntoView = into as never })
+    afterEach(() => { delete (Element.prototype as Partial<Element>).scrollIntoView })
+
+    it('once when the bar appears and once for each change, pinned tabs included', () => {
+      const { rerender } = render(<TabBar tabs={pinnedTabs} activeTabId="t1" {...defaultHandlers} />)
+      expect(seen()).toEqual(['t1'])
+      expect(into).toHaveBeenCalledWith({ inline: 'nearest', block: 'nearest' })
+      rerender(<TabBar tabs={pinnedTabs} activeTabId="p1" {...defaultHandlers} />)
+      expect(seen()).toEqual(['t1', 'p1'])
+    })
+
+    it('when it is drawn later than it is chosen, and when pinning moves it to the other zone', () => {
+      const [p1, t1, t2] = pinnedTabs
+      const { rerender } = render(<TabBar tabs={[p1, t1]} activeTabId="t2" {...defaultHandlers} />)
+      expect(seen()).toEqual([])
+      rerender(<TabBar tabs={[p1, t1, t2]} activeTabId="t2" {...defaultHandlers} />)
+      expect(seen()).toEqual(['t2'])
+      rerender(<TabBar tabs={[p1, { ...t2, pinned: true }, t1]} activeTabId="t2" {...defaultHandlers} />)
+      expect(seen()).toEqual(['t2', 't2'])
+    })
+
+    it('whatever characters its id has', () => {
+      render(<TabBar tabs={[{ ...mockTabs[0], id: 'a"b\\c' }]} activeTabId={'a"b\\c'} {...defaultHandlers} />)
+      expect(seen()).toEqual(['a"b\\c'])
+    })
+
+    it('not on a redraw, so it never fights the person scrolling', () => {
+      const { rerender } = render(<TabBar tabs={mockTabs} activeTabId="t1" {...defaultHandlers} />)
+      rerender(<TabBar tabs={[...mockTabs]} activeTabId="t1" {...defaultHandlers} />)
+      expect(seen()).toEqual(['t1'])
+    })
   })
 
   // jsdom has no layout: these hold the classes and widths that a narrow bar needs (#4376), the pixels were measured in a real window.
@@ -188,7 +233,7 @@ describe('TabBar', () => {
     const zones = (props: Partial<React.ComponentProps<typeof TabBar>>) => {
       const { container } = render(<TabBar tabs={pinnedTabs} activeTabId="t1" {...defaultHandlers} {...props} />)
       const pinned = container.querySelector('[data-tab-id="p1"]')?.parentElement
-      const normal = [...container.querySelectorAll<HTMLElement>('.overflow-x-auto')].at(-1)!.parentElement!
+      const normal = [...container.querySelectorAll<HTMLElement>('.overflow-x-auto')].at(-1)!.parentElement!.parentElement!
       return { pinned, normal }
     }
 
