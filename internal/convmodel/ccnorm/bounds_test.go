@@ -35,6 +35,8 @@ func assertLinear(t *testing.T, limit float64, work, base func()) {
 	measure := func(f func()) time.Duration {
 		runtime.GC()
 		defer debug.SetGCPercent(debug.SetGCPercent(-1)) // the collector's cost depends on the rest of the process
+		// a regression that allocates gigabytes must reach the assertion, not the host's memory
+		defer debug.SetMemoryLimit(debug.SetMemoryLimit(min(debug.SetMemoryLimit(-1), 2<<30)))
 		start := cpuTime(t)
 		f()
 		return cpuTime(t) - start
