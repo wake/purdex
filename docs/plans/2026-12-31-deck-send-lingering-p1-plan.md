@@ -71,13 +71,19 @@
 
 ### C2　判斷（新檔 `send-queue-lost.ts`，純函式）
 - `coveredFrom(turns, hasMoreBefore, detached)`：從最新的回合往回走，回傳「這個時間之後都完整載入」的時間。停在舊段 → 無限大。遇到有 `omitted_items` 的回合就停，值是該回合第一個不是 `user` 的項目的時間（`user` 項目的時間可能早於它的位置），沒有就無限大。走完而 `hasMoreBefore` → 第一個回合的 `started_at`；否則負無限大。
-- `judgeLost(lost, tracked, evidence, now)`：對每一則 lost 回 `read`（帶項目 id）、`queued`（帶列）、`absent`、`unsure`，規則照規格 P1c。`tracked` 是同文字、daemon 仍在追蹤且還沒 `read` 的；它還沒有 `entered_at` 時，只要有剩餘的項目就 `unsure`。
+- `judgeLost(lost, tracked, evidence, now)`：對每一則 lost 回 `read`（帶項目 id）、`queued`（帶列）、`absent`、`unsure`，規則照規格 P1c。`tracked` 是同文字、daemon 仍在追蹤且還沒 `read` 的；同文字的不只一則時，全部依序配得到才結清，否則全部 `unsure`；有一則沒有 `entered_at` 而又找得到項目，也是全部 `unsure`。
 - `evidence`：`{ items, shownRows, rawRows, queueCut, stages, live, coveredFrom }`。
 - 測試以表格寫：規格列的每個條件各一列；兩則 lost 只有第二則的項目 → 第一則不結清；兩則兩個項目都在後面 → 一對一；兩則一個項目 → 都不確定；閒置但原始 header 有列；`queue_cut`；回合內省略；`hasMoreBefore` 但已涵蓋；截斷的長訊息兩則共用前綴；已有主人的項目。
 
 ### C3　接進佇列與畫面
+
+- `ConversationDoc` 加 `stagesKnown`（仿 `approvalsKnown`）：斷線、重新連線時設為 false，目前這條 WebSocket 的快照或有效的 `full` 才設為 true，HTTP 的快照不設。`live` 要加上它。
+- `lost` 記下發現遺失的時間，以及看過它在佇列裡沒有。
 - entry 加 `lost?: { from: number }`，階段消失而當時帶 `entered_at` 時設；daemon 又報階段時清掉。沒有 `entered_at` 照現在的行為。
-- `SendQueue.setEvidence(ev | null)`：存下並判斷。判斷的時機只有這裡、`settle` 之後、以及 lost 滿 60 秒的計時器（併進 B2 的排程）。`live` 為假或沒有證據就不判斷。
+- 交出去的時間用 `handedAt`，沒有就用 `startedAt`（HTTP 回應遺失時）；`sending` 的不判斷。
+- `tracked` 包含 `superseded` 的。先跑 `reconcile` 再判斷。已被別則認領的列不傳進去。
+- 有 `lost` 的一則，`setStages` 不再把它改回 `ledger_lost`，否則每次更新都會蓋掉結論。
+- `SendQueue.setEvidence(ev | null)`：存下並判斷。判斷的時機只有這裡、`settle` 之後、以及 lost 滿 60 秒的計時器（自己一個，不併進 B2：B2 只排每則訊息自己的期限）。`live` 為假或沒有證據就不判斷。
 - `queued` → `sent` 加本機的 `queued` 標記；`absent` → `failed` 加 `{ stage: 'failed', reason: 'not_delivered' }`；`read` → 移除並認領項目。`lost` 都保留，讓後來的證據再判斷。
 - `useSendQueueDriver` 加一個選填參數（原始 header、`coveredFrom`、連線是否即時），放在三個既有 effect **之後**的一個 effect 裡送 `setEvidence`，卸載時送 `null`。`SessionPaneContent` 傳；`WorkerDeckPane` 沒有階段，不傳。
 - `stage-mark.ts` 對應 `not_delivered`；語系檔加 `deck.stage.not_delivered`（所有語系）。
