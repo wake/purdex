@@ -223,3 +223,43 @@ describe('a host that stops reporting stages (a downgraded daemon)', () => {
     expect(calls.map((c) => c.text)).toEqual(['one', 'two'])
   })
 })
+
+describe('a ledger that no longer has an entry (restart, or a full list without it)', () => {
+  const answered = async (kind: 'refused' | 'unknown') => {
+    const { calls, port } = fakePort()
+    const q = new SendQueue(port)
+    q.setStagesMode(true)
+    const id = q.enqueue('hi')
+    await vi.advanceTimersByTimeAsync(UNDO_MS)
+    calls[0].resolve(kind === 'refused' ? { kind, reason: 'input_not_empty', status: 409 } : { kind, reason: 'x' } as SendOutcome)
+    await flush()
+    q.setStages(byId(st(id, 'failed', { reason: 'input_not_empty' })))
+    q.setStages({})
+    return q.entries()[0]
+  }
+
+  it('a failure both sides know is kept, with its reason', async () => {
+    expect(await answered('refused')).toMatchObject({ state: 'failed', stage: { stage: 'failed', reason: 'input_not_empty' } })
+  })
+
+  it('a failed stage on a `maybe` entry (the answer was lost) becomes ledger_lost, so the mark matches the buttons', async () => {
+    expect(await answered('unknown')).toMatchObject({ state: 'maybe', stage: { stage: 'unknown', reason: 'ledger_lost' } })
+  })
+
+  it('an old id\'s failed/busy on a retry already handed out becomes ledger_lost', async () => {
+    const { calls, port } = fakePort()
+    const q = new SendQueue(port)
+    q.setStagesMode(true)
+    const id = q.enqueue('hi')
+    await vi.advanceTimersByTimeAsync(UNDO_MS)
+    calls[0].resolve({ kind: 'refused', reason: 'busy', status: 429 })
+    await flush()
+    q.setStages(byId(st(id, 'failed', { reason: 'busy' })))
+    await vi.advanceTimersByTimeAsync(1000)
+    calls[1].resolve({ kind: 'handed', mode: 'fill' })
+    await flush()
+    expect(q.entries()[0]).toMatchObject({ state: 'sent', stage: { stage: 'failed' } })
+    q.setStages({})
+    expect(q.entries()[0]).toMatchObject({ state: 'maybe', stage: { stage: 'unknown', reason: 'ledger_lost' } })
+  })
+})

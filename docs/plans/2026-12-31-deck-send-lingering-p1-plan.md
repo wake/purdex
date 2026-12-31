@@ -64,7 +64,9 @@
 ## P1c　SPA：帳本消失後收斂
 
 ### C1　整份階段與欄位
-- `applyStages` 收到 `full: true` 時整批取代；header 型別加 `queue_cut`。
+先單獨出一張小 PR（841），C2、C3 另一張（842）。
+- `applyStages` 收到 `full: true` 而且 `stages` 是陣列時整批取代，空陣列也是；其餘照增量合併。header 型別的 `queue_cut` 在 C2 加。
+- 階段消失時，已經是 `failed` 的一則而且手上的階段也是 `failed` 的，保留原因，不改成「不確定」。其他狀態照舊。
 - 測試：整份取代後消失的 id 不在；增量照舊合併。
 
 ### C2　判斷（新檔 `send-queue-lost.ts`，純函式）
