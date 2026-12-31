@@ -185,7 +185,7 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
           <SessionSidebar paneKey={paneKey} binding={binding} hostId={hostId} sessionId={sessionId ?? ''} visible={visible} chat>
           <SessionPanelSplit paneKey={paneKey} binding={binding} turns={turns} active={active} visible={visible} status={status} capabilities={capabilities}>
             <ChatHeader title={title} status={status} latest={latest} />
-            {find.open && <FindBar memoryKey={findMemory} owner={paneKey} container={boxEl} units={findUnits} fold={fold} onClose={closeBar} onJump={scroll.release} />}
+            {find.open && <FindBar memoryKey={findMemory} owner={paneKey} container={boxEl} units={findUnits} fold={fold} onClose={closeBar} onJump={scroll.release} isFocusTarget={active} />}
             <div className="relative flex min-h-0 flex-1 flex-col">
             <div ref={setBox} onScroll={onScroll} data-testid="chat-scroll" aria-label={t('chat.transcript')} style={{ overflowAnchor: 'none' }} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
               <StatusOverlay>

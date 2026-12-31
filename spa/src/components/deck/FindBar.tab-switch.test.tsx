@@ -1,7 +1,8 @@
 // #2665 (CLAUDE.md tab-hosted rule): the ⌘F search of a deck / chat pane outlives the tab — the pane unmounts on a switch (the real TabContent
 // here) and the word, the open bar and the match the reader stood on come back with it.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { create } from 'zustand'
 import { TabContent } from '../TabContent'
 import { registerModule, clearModuleRegistry, type PaneRendererProps } from '../../lib/module-registry'
 import { createTab } from '../../types/tab'
@@ -15,6 +16,7 @@ import type { PaneConversation } from '../../hooks/useConversationOfPane'
 import { useShownHostsStore } from '../../stores/useShownHostsStore'
 import { useHostConfigStore } from '../../stores/useHostConfigStore'
 import { useUISettingsStore } from '../../stores/useUISettingsStore'
+import { usePaneFocusStore } from '../../stores/usePaneFocusStore'
 import { DeckPane } from './DeckPane'
 import { ChatPane } from './ChatPane'
 
@@ -28,11 +30,16 @@ const dash: Tab = { ...createTab({ kind: 'dashboard' }), id: 't-dash' }
 const all = [tab, dash]
 const pane = (tab.layout as { pane: { id: string } }).pane.id
 
-function Deck({ pane: p }: PaneRendererProps) {
-  return <DeckPane paneId={p.id} conversation={conversation} isActive isFocusTarget />
+/** A pane whose first page has not come yet: its view is mounted, with nothing to search. */
+const useLate = create<{ pane: string | null }>(() => ({ pane: null }))
+const loading: PaneConversation = { ...conversation, entry: { ...conversation.entry, doc: emptyDoc() } } as PaneConversation
+const useConversation = (id: string) => (useLate((s) => s.pane) === id ? loading : conversation)
+
+function Deck({ pane: p, isActive, isFocusTarget = false }: PaneRendererProps) {
+  return <div data-testid={`pane-${p.id}`}><DeckPane paneId={p.id} conversation={useConversation(p.id)} isActive={isActive} isFocusTarget={isFocusTarget} /></div>
 }
-function Chat({ pane: p }: PaneRendererProps) {
-  return <ChatPane paneId={p.id} title="t" conversation={conversation} isActive isFocusTarget />
+function Chat({ pane: p, isActive, isFocusTarget = false }: PaneRendererProps) {
+  return <div data-testid={`pane-${p.id}`}><ChatPane paneId={p.id} title="t" conversation={useConversation(p.id)} isActive={isActive} isFocusTarget={isFocusTarget} /></div>
 }
 
 class FakeHighlight { ranges: Range[] = []; add(r: Range) { this.ranges.push(r); return this } }
@@ -52,6 +59,8 @@ beforeEach(() => {
   useShownHostsStore.setState({ ids: [H] })
   useHostConfigStore.setState({ byHost: {}, ensureLoaded: async () => {} })
   registerModule({ id: 'dashboard', name: 'Dashboard', panes: [{ kind: 'dashboard', component: () => <div data-testid="other-tab" /> }] })
+  useLate.setState({ pane: null })
+  usePaneFocusStore.setState({ recent: {}, focusRequest: null })
   clearAllFinds(); forgetFoldsOfPane(pane); forgetScrollMemosWithPrefix(pane)
 })
 afterEach(() => {
@@ -60,6 +69,12 @@ afterEach(() => {
 })
 
 const findKeys = () => ((navigator.platform || navigator.userAgent).match(/Mac|iPhone|iPad|iPod/) ? { key: 'f', metaKey: true } : { key: 'f', ctrlKey: true })
+
+const leaf = (id: string) => ({ type: 'leaf' as const, pane: { id, content: { kind: 'execution' as const, executionId: 'x', host: H } } })
+const split: Tab = { ...tab, id: 't-split', layout: { type: 'split', id: 's', direction: 'h', children: [leaf('left'), leaf('right')], sizes: [50, 50] } }
+const both = [split, dash]
+const inPane = (id: string) => within(screen.getByTestId(`pane-${id}`))
+const settle = () => act(async () => { await new Promise((done) => requestAnimationFrame(() => done(null))) })
 
 describe.each([
   ['deck', 'session-view-deck', Deck],
@@ -85,5 +100,53 @@ describe.each([
     // and it goes on from there
     fireEvent.keyDown(screen.getByTestId('find-input'), { key: 'Enter' })
     expect(screen.getByTestId('find-count').textContent).toBe('3 / 3')
+  })
+
+  // #4428, shell cleanup §8.2
+  it('side by side, the pane used last keeps the focus and stays the remembered one, whichever bar mounts last', async () => {
+    registerModule({ id: 'nex', name: 'Nex', panes: [{ kind: 'execution', component: Renderer }] })
+    const r = render(<TabContent activeTab={split} allTabs={both} />)
+    for (const id of ['left', 'right']) {
+      act(() => inPane(id).getByTestId(viewId).focus())
+      fireEvent.keyDown(inPane(id).getByTestId(viewId), findKeys())
+      expect(document.activeElement).toBe(inPane(id).getByTestId('find-input'))
+    }
+    for (const id of ['left', 'right']) {
+      act(() => inPane(id).getByTestId('find-input').focus())
+      r.rerender(<TabContent activeTab={dash} allTabs={both} />)
+      expect(screen.queryByTestId('find-bar')).toBeNull()
+      r.rerender(<TabContent activeTab={split} allTabs={both} />)
+      await settle()
+      expect(screen.getAllByTestId('find-bar')).toHaveLength(2)
+      expect(screen.getByTestId(`pane-${id}`).contains(document.activeElement)).toBe(true)
+      expect(usePaneFocusStore.getState().recent['t-split'][0]).toBe(id)
+      // ⌘F in the other pane, whose bar held back, takes the focus: with the bar still open, and after closing it
+      const other = id === 'left' ? 'right' : 'left'
+      if (id === 'right') fireEvent.click(inPane(other).getByTestId('find-close'))
+      act(() => inPane(other).getByTestId(viewId).focus())
+      fireEvent.keyDown(inPane(other).getByTestId(viewId), findKeys())
+      expect(document.activeElement).toBe(inPane(other).getByTestId('find-input'))
+    }
+  })
+
+  it('a bar that comes back late leaves the focus where it went meanwhile, and does not take it when its pane is used again', async () => {
+    registerModule({ id: 'nex', name: 'Nex', panes: [{ kind: 'execution', component: Renderer }] })
+    const r = render(<TabContent activeTab={split} allTabs={both} />)
+    act(() => inPane('left').getByTestId(viewId).focus())
+    fireEvent.keyDown(inPane('left').getByTestId(viewId), findKeys())
+
+    r.rerender(<TabContent activeTab={dash} allTabs={both} />)
+    useLate.setState({ pane: 'left' })
+    r.rerender(<TabContent activeTab={split} allTabs={both} />)
+    await settle()
+    expect(screen.queryByTestId('find-bar')).toBeNull()
+    act(() => inPane('right').getByTestId(viewId).focus())
+    act(() => useLate.setState({ pane: null })) // the first page arrives
+    expect(inPane('left').getByTestId('find-bar')).toBeInTheDocument()
+    expect(document.activeElement).toBe(inPane('right').getByTestId(viewId))
+    expect(usePaneFocusStore.getState().recent['t-split'][0]).toBe('right')
+
+    act(() => inPane('left').getByTestId(viewId).focus()) // a click in the pane: the focus stays where it was put
+    expect(document.activeElement).toBe(inPane('left').getByTestId(viewId))
   })
 })

@@ -422,3 +422,22 @@ describe('TabBar — the watcher area row never draws a team group (journal v5 �
     expect(h.onReorderTabs).toHaveBeenLastCalledWith(['ma', 'p2', 'watch-guardian'])
   })
 })
+
+describe('TabBar — the active tab of a team that is opened (#4501)', () => {
+  it('comes into view when the team opens, not while the collapse hides it', () => {
+    const into = vi.fn()
+    Element.prototype.scrollIntoView = into
+    try {
+      const tabs = baseTabs()
+      seed([roster()], tabs)
+      act(() => useTeamUiStore.getState().setCollapsed(KEY, true))
+      const { container } = bar(tabs, { activeTabId: 'mb' })
+      expect(container.querySelector('[data-tab-id="mb"]')).toBeNull()
+      expect(into).not.toHaveBeenCalled()
+      act(() => useTeamUiStore.getState().setCollapsed(KEY, false))
+      expect(into.mock.contexts).toEqual([container.querySelector('[data-tab-id="mb"]')])
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView
+    }
+  })
+})
