@@ -12,6 +12,7 @@ import (
 	agentpkg "github.com/wake/purdex/internal/agent"
 	"github.com/wake/purdex/internal/core"
 	"github.com/wake/purdex/internal/module/session"
+	"github.com/wake/purdex/internal/store"
 )
 
 // A probe decides under m.mu and writes after releasing it. Whatever reached
@@ -313,4 +314,19 @@ func TestProbeSuperseded_MinimalFrame(t *testing.T) {
 		applied, _ := probeInGap(m, "")
 		wantMinimal(t, m, applied, sub.SendCh(), agentpkg.StatusIdle)
 	})
+}
+
+// A frame that cannot be read is retried later, not treated as no frame.
+func TestProbeSuperseded_UnreadableBaselineIsDropped(t *testing.T) {
+	m := supersededModule(t, nil)
+	m.listFramesFn = func() ([]store.Frame, error) { return nil, errors.New("boom") }
+	sub := m.core.Events.AddTestSubscriber()
+	applied, drops := probeInGap(m, "")
+	if applied || len(drops) != 1 || drops[0] != "read-failed" {
+		t.Errorf("applied = %v, drops = %v, want false [read-failed]", applied, drops)
+	}
+	if got := probeEvents(sub.SendCh()); len(got) != 0 {
+		t.Errorf("the probe's event was sent: %+v", got)
+	}
+	wantSessionLight(t, m, "after the probe", agentpkg.StatusRunning)
 }

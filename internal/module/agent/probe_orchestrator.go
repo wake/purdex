@@ -237,7 +237,7 @@ func (o *probeOrchestrator) makeCallback(session, agentType string) probe.Screen
 //   - OnDrop: optional caller-aware drop callback (W6-3 P2-T6). When non-nil
 //     applyProbeGuards invokes it once with one of the canonical drop
 //     reasons ("stale-callback" / "grace" / "error-guard" / "transition-gate" /
-//     "superseded")
+//     "superseded" / "read-failed")
 //     before returning applied=false. ScreenChange callers leave this nil so
 //     legacy MetricProbeGraceWindowSuppressed semantics stay intact;
 //     ProbeIntent callers pass probeIntentOnDrop so each drop reason routes
@@ -294,9 +294,9 @@ func (args probeGuardArgs) effectivePostGraceWindow() time.Duration {
 // Returns applied=true iff step 5 took the transition; appliedStatus carries
 // the freshly applied newStatus on the success path (empty on every drop).
 // Returning the locally-known newStatus avoids a follow-up currentStatus
-// re-read race in the ProbeIntent dispatcher (P2-T6 fix) — a concurrent SessionEnd hook between step 4 unlock and a
-// caller's re-read could delete the entry, leaving the dev-log / case-3
-// re-apply path with an empty status.
+// re-read race in the ProbeIntent dispatcher (P2-T6 fix) — a concurrent
+// SessionEnd hook between step 4 unlock and a caller's re-read could delete
+// the entry, leaving the dev-log / case-3 re-apply path with an empty status.
 //
 // W6-3 P1-T2: extracted from interpretScreenEvent so the W6-3 ProbeIntent
 // dispatcher (P1-T4) can reuse the same guard pipeline through different
@@ -369,7 +369,14 @@ func applyProbeGuards(m *Module, args probeGuardArgs) (applied bool, appliedStat
 	// the stream is the better observer. Read before the final critical
 	// section (the projection read takes modMu, never m.mu).
 	// The same read is the write's baseline: one taken after the unlock would already include a newer hook.
-	base, _ := m.projectionForSession(args.Session)
+	base, err := m.projectionForSession(args.Session)
+	if err != nil {
+		// Unreadable is not "no frame": leave everything for a later probe.
+		if args.OnDrop != nil {
+			args.OnDrop("read-failed")
+		}
+		return false, ""
+	}
 	if base != nil && base.Source == SourceMod {
 		if args.OnDrop != nil {
 			args.OnDrop("mod-live")
@@ -423,7 +430,7 @@ func applyProbeGuards(m *Module, args probeGuardArgs) (applied bool, appliedStat
 		log.Printf("[probe] status session=%s agent=%s status=%s reason=%s",
 			args.Session, args.AgentType, newStatus, args.Reason)
 	}
-	err := m.setProjectionTopStatus(base, newStatus)
+	err = m.setProjectionTopStatus(base, newStatus)
 	// ErrNoRows: the baseline frame was deleted after the check.
 	if errors.Is(err, store.ErrHookOutOfOrder) || errors.Is(err, sql.ErrNoRows) {
 		if args.OnDrop != nil {
