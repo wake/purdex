@@ -198,4 +198,18 @@ describe('ReadyWindows', () => {
     expect(ready.has(other)).toBe(false)
     expect(onReady).not.toHaveBeenCalled()
   })
+
+  it('counts its pages: only one that replaced the last is another', () => {
+    const { ready, wc, start, fail, stop } = setup()
+    const first = ready.pageOf(wc)
+    start(); stop() // a download
+    start(); fail(-3); stop()
+    expect(ready.pageOf(wc)).toBe(first)
+    const seen = new Set([first])
+    for (const replace of [() => wc.emit('did-navigate'), () => fail(-6), () => wc.emit('render-process-gone')]) {
+      start(); replace()
+      seen.add(ready.pageOf(wc))
+    }
+    expect(seen.size).toBe(4)
+  })
 })
