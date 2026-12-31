@@ -102,9 +102,10 @@ export function judgeLost(lost: readonly LostEntry[], tracked: readonly TrackedE
       && !ev.queueCut
       && !ev.rawRows.some((r) => r.source !== 'peer' && normText(r.text) === rowKey(e.text))
       && !users.some((u) => partial(u) && u.at >= from)
-      // several queued messages may be merged into one, and a command is not always written as typed
+      // several queued messages may be merged into one, and a command is not always written as typed. The daemon reads a queued text that opens with a
+      // harness tag (queueSource) as the system's, not the person's: its row is never seen here. Any `<letter` is left unsure rather than matching its list
       && !users.some((u) => u.at >= from && normText(u.text).includes(text) && normText(u.text) !== text)
-      && !/^[/!#]/.test(text)
+      && !/^(?:[/!#]|<[a-z])/i.test(text)
     return gone ? { kind: 'absent' } : unsure
   }
   return new Map(lost.map((e) => [e.id, verdict(e)]))

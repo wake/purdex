@@ -59,6 +59,9 @@ const cases: Case[] = [
   { name: 'a slash command is never absent', lost: [lost('a', 10_000, '/compact')], want: [unsure] },
   { name: 'a shell line is never absent', lost: [lost('a', 10_000, '!ls')], want: [unsure] },
   { name: 'a memory line is never absent', lost: [lost('a', 10_000, '#note')], want: [unsure] },
+  { name: 'a text that starts like a tag is never absent: its queue row is not shown', lost: [lost('a', 10_000, '<system-reminder>x</system-reminder>')], want: [unsure] },
+  { name: 'nor with space before the tag', lost: [lost('a', 10_000, '  \n<System-reminder>')], want: [unsure] },
+  { name: 'a `<` that opens no tag is an ordinary message', lost: [lost('a', 10_000, '< 3')], want: [absent] },
   { name: 'a command is still read', lost: [lost('a', 10_000, '/compact')], ev: { items: [item('u1', 11_000, '/compact')] }, want: [read('u1')] },
   { name: 'a command is still queued', lost: [lost('a', 10_000, '/compact')], ev: { shownRows: [row(11_000, '/compact')], rawRows: [row(11_000, '/compact')] }, want: [queued(row(11_000, '/compact'))] },
 
