@@ -1,8 +1,7 @@
 // Find in page for a browser pane. Main searches the view and counts; the bar only says what to look for. It never searches on mount:
 // a tab switch keeps main's search, and a view rebuilt after a discard starts over when asked.
-import { useState } from 'react'
 import { FindBarFrame } from './FindBarFrame'
-import { closeFind, findKey, patchFind, useFindState } from '../lib/conversations/find-memory'
+import { closeFind, findKey, patchFind, useFindAutoFocus, useFindState } from '../lib/conversations/find-memory'
 import { useI18nStore } from '../stores/useI18nStore'
 import type { BrowserViewState } from '../hooks/useBrowserViewState'
 
@@ -15,10 +14,9 @@ interface BrowserFindBarProps {
 export function BrowserFindBar({ paneId, result, isFocusTarget }: BrowserFindBarProps) {
   const t = useI18nStore((s) => s.t)
   const key = findKey(paneId, 'browser')
-  const { open, query, focus } = useFindState(key)
-  // A bar that was open already when the tab came back takes the focus only in the tab's focus pane; the next Cmd-F takes it in any.
-  const [held, setHeld] = useState(open && !isFocusTarget ? focus : null)
-  if (!open && held !== null) setHeld(null) // closed: the count starts over
+  const find = useFindState(key)
+  const { open, query, focus } = find
+  const autoFocus = useFindAutoFocus(find, isFocusTarget)
   if (!open) return null
 
   const search = (text: string, forward: boolean) => window.electronAPI?.browserViewFind?.(paneId, text, forward)
@@ -30,7 +28,7 @@ export function BrowserFindBar({ paneId, result, isFocusTarget }: BrowserFindBar
     <FindBarFrame
       query={query}
       focus={focus}
-      autoFocus={focus !== held}
+      autoFocus={autoFocus}
       placeholder={t('browser.find_placeholder')}
       maxLength={1000} // main refuses a longer text (browser-view-ipc.ts MAX_FIND_LENGTH)
       count={count}
