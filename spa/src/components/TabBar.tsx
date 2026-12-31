@@ -195,6 +195,9 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onAddTab, o
   const sortItems = (ids: string[]) => (flat && groupDrag ? ids.filter((id) => !groupDrag.locked.has(id)) : ids)
   const sortStrategy = (ids: string[]) => (flat && groupDrag ? blockSortingStrategy(sortItems(ids).map(groupDrag.blockOf)) : horizontalListSortingStrategy)
 
+  // Next to pinned tabs, which scroll when there is no room: one tab at its narrowest (80 + 2 margin) with its separator, and the "+" (w-7).
+  const normalMinWidth = pinnedTabs.length > 0 ? (normalTabs.length > 0 ? 83 : 0) + (fixed ? 0 : 28) : undefined
+
   // Separator visibility: hide near active or hovered tab
   const shouldShowSeparator = (leftTab: Tab | undefined, rightTab: Tab | undefined) => {
     if (!leftTab || !rightTab) return false
@@ -245,7 +248,8 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onAddTab, o
         {pinnedTabs.length > 0 && (
           <>
             <SortableContext items={sortItems(pinnedIds)} strategy={sortStrategy(pinnedIds)}>
-              <div ref={pinnedZoneRef} className="flex items-center h-full">
+              {/* pr-1: room for the last tab's unread pip, which the scroller would cut; the divider gives the same 4px back. */}
+              <div ref={pinnedZoneRef} className="flex items-center h-full min-w-0 pr-1 overflow-x-auto scrollbar-hide">
                 {pinnedTabs.map((tab, i) => (
                   <Fragment key={tab.id}>
                     {i > 0 && <TabSeparator show={shouldShowSeparator(pinnedTabs[i - 1], tab)} />}
@@ -266,12 +270,12 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onAddTab, o
                 ))}
               </div>
             </SortableContext>
-            <div className="w-px h-4 bg-border-default mx-1 flex-shrink-0" />
+            <div className="w-px h-4 bg-border-default mr-1 flex-shrink-0" />
           </>
         )}
 
         {/* Normal zone with overflow arrows */}
-        <div className="relative flex-1 min-w-0 h-full">
+        <div className="relative flex-1 min-w-0 h-full" style={{ minWidth: normalMinWidth }}>
           {canScrollLeft && (
             <div data-testid="tab-scroll-left-fade" className="absolute left-0 top-0 bottom-0 z-10 w-16 flex justify-start pointer-events-none">
               <button
