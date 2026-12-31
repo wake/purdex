@@ -218,6 +218,11 @@ describe('SortableTab — host badge', () => {
     expect(container.querySelector('[data-tab-id="t1"]')!.className).toContain('w-9')
   })
 
+  it('a pinned tab does not shrink: the zone scrolls (#4376)', () => {
+    const { container } = render(<SortableTab {...defaultProps} tab={makeTestTab('t1', { pinned: true })} pinned />)
+    expect(container.querySelector('[data-tab-id="t1"]')).toHaveClass('w-9', 'flex-shrink-0')
+  })
+
   it('marks the row data-active and lets the badge read main on the active row', () => {
     setH1Color('#3b82f6')
     render(<SortableTab {...defaultProps} isActive />)
