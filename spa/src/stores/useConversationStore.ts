@@ -160,9 +160,11 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       case 'conversation.capabilities':
         patchDoc(key, (d) => applyCapabilities(d, (frame as Extract<Frame, { type: 'conversation.capabilities' }>).value.capabilities))
         break
-      case 'conversation.stages':
-        patchDoc(key, (d) => applyStages(d, (frame as Extract<Frame, { type: 'conversation.stages' }>).value.stages ?? []))
+      case 'conversation.stages': {
+        const v = (frame as Extract<Frame, { type: 'conversation.stages' }>).value
+        patchDoc(key, (d) => applyStages(d, v.stages ?? [], v.full === true && Array.isArray(v.stages))) // no list is no changes, never 「nothing left」
         break
+      }
       case 'approvals.snapshot':
         patchDoc(key, (d) => applyApprovals(d, (frame as Extract<Frame, { type: 'approvals.snapshot' }>).value.approvals ?? []))
         break

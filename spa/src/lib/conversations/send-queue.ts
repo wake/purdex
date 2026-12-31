@@ -397,8 +397,10 @@ export class SendQueue {
       let s: Stage | undefined
       for (let i = e.ids.length - 1; i >= 0 && !s; i--) s = stages[e.ids[i]]
       if (!s) {
-        // The ledger lost what it had told (the daemon restarted): where the message is is not known any more, and its text must not settle it.
-        if (this.stagesMode && e.stage !== undefined && e.stage.stage !== 'unknown' && e.stage.stage !== 'read') {
+        // The ledger lost what it had told (the daemon restarted, or forgot the id): where the message is is not known any more, and its text must not settle it.
+        // A failure both the answer and the ledger told stands; a `failed` stage on a `maybe` / `sent` entry does not (mark and buttons would disagree).
+        const failed = e.state === 'failed' && e.stage?.stage === 'failed'
+        if (this.stagesMode && !failed && e.stage !== undefined && e.stage.stage !== 'unknown' && e.stage.stage !== 'read') {
           e.stage = { stage: 'unknown', at: this.now(), reason: 'ledger_lost' }
           if (e.state === 'sent') this.markUnseen(e)
           changed = true

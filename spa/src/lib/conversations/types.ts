@@ -251,7 +251,7 @@ export type Frame =
   | { type: 'conversation.header'; seq: number; value: { header: Header; cursor: string } }
   | { type: 'conversation.reset'; seq: number; value: unknown }
   | { type: 'conversation.capabilities'; seq: number; value: { capabilities: Capabilities } }
-  | { type: 'conversation.stages'; seq: number; value: { stages: Stage[] } }
+  | { type: 'conversation.stages'; seq: number; value: { stages: Stage[]; full?: boolean } }
   | { type: 'approvals.snapshot'; seq: number; value: { approvals: ConversationApproval[] } }
   | { type: 'approval'; seq: number; value: { op: 'opened' | 'closed'; approval: ConversationApproval } }
   | { type: string; seq: number; value: unknown }
