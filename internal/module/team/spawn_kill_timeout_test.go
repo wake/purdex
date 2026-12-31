@@ -34,14 +34,6 @@ func (h *hungKiller) KillSessionIfInstance(string, string) (bool, error) {
 	return false, errors.New("unbounded kill")
 }
 
-func (h *hungKiller) KillSessionIfTagged(a, b, _, _ string) (bool, error) {
-	return h.KillSessionIfInstance(a, b)
-}
-
-func (h *hungKiller) KillSessionIfTaggedBounded(a, b, _, _ string) (bool, error) {
-	return h.KillSessionIfInstanceBounded(a, b)
-}
-
 func (h *hungKiller) KillSessionIfInstanceBounded(string, string) (bool, error) {
 	h.started <- struct{}{}
 	ctx, cancel := context.WithTimeout(context.Background(), h.deadline)
@@ -121,20 +113,6 @@ func TestSpawnKill_AHungTmuxMakesARemoteEndAndVoidRetryable(t *testing.T) {
 			releaseRunner()
 			f.m.spawnWG.Wait()
 		})
-	}
-}
-
-func TestSpawnKill_AHungTmuxDoesNotHoldTheOrphanSweep(t *testing.T) {
-	f, root := newSpawnFixture(t, 4)
-	failed := f.acceptOp(1, root, nil)
-	if _, err := f.m.store.FailSpawnOp(failed, team.SpawnReasonAbandoned, f.clock.Load()); err != nil {
-		t.Fatal(err)
-	}
-	f.taggedSession("orphan-failed", failed)
-	hung := hangKills(f)
-	f.m.reapOrphanSpawnSessions()
-	if n := len(hung.started); n != 1 {
-		t.Errorf("kills = %d, want 1", n)
 	}
 }
 

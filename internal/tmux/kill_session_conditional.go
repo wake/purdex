@@ -36,13 +36,13 @@ type ConditionalKills interface {
 	// KillSessionIfTagged is KillSessionIfInstance that also requires the session's user option to still equal value (a spawn op
 	// id), judged by the same server in the same invocation. See kill_session_conditional.go.
 	KillSessionIfTagged(sessionID, expectedInstance, option, value string) (killed bool, err error)
-	// The Bounded ones are the same kills with a deadline (#4526). A timeout (err wraps context.DeadlineExceeded, never
-	// ErrNoSession) is an UNKNOWN outcome, not "not sent": tmux may still read the command and kill the session later.
-	// Use one only where all of this holds: the session is to end whatever happens; the caller just logs, or answers "retry"
-	// and takes a session that is gone by then as done; and nobody can decide anything else about the session in between.
-	// Where a person or a lead acts on the answer (closing a member, a hand-off), use the plain ones above.
+	// KillSessionIfInstanceBounded is KillSessionIfInstance with a deadline (#4526). A timeout (err wraps
+	// context.DeadlineExceeded, never ErrNoSession) is an UNKNOWN outcome, not "not sent": tmux may still read the command and
+	// kill the session later. Use it only where all of this holds: the session is to end whatever happens; the caller just logs,
+	// or answers "retry" and takes a session that is gone by then as done; and returning early gives nobody a chance to decide
+	// something else about the session that they did not have while the kill was waited for. Where a person or a lead acts on
+	// the answer (closing a member, a hand-off), use the plain one.
 	KillSessionIfInstanceBounded(sessionID, expectedInstance string) (killed bool, err error)
-	KillSessionIfTaggedBounded(sessionID, expectedInstance, option, value string) (killed bool, err error)
 }
 
 // conditionalKillArgs builds the single tmux invocation: the condition,
@@ -133,15 +133,6 @@ func (r *RealExecutor) KillSessionIfInstance(sessionID, expectedInstance string)
 // KillSessionIfInstanceBounded is KillSessionIfInstance with a deadline; see ConditionalKills for who may use it.
 func (r *RealExecutor) KillSessionIfInstanceBounded(sessionID, expectedInstance string) (bool, error) {
 	args, err := conditionalKillArgs(sessionID, expectedInstance)
-	if err != nil {
-		return false, err
-	}
-	return r.runBoundedKill(sessionID, args)
-}
-
-// KillSessionIfTaggedBounded is KillSessionIfTagged with a deadline; see ConditionalKills for who may use it.
-func (r *RealExecutor) KillSessionIfTaggedBounded(sessionID, expectedInstance, option, value string) (bool, error) {
-	args, err := conditionalKillTaggedArgs(sessionID, expectedInstance, option, value)
 	if err != nil {
 		return false, err
 	}

@@ -16,35 +16,23 @@ import (
 // #4526: a tmux that never answers must not hold the caller of a conditional kill. The kill ends at its deadline as "unknown":
 // not killed, and NOT "the session is gone" (callers take ErrNoSession for done). The client it forked is waited for.
 func TestConditionalKill_AHungTmuxEndsAtTheDeadline(t *testing.T) {
-	kills := map[string]func() (bool, error){
-		"by instance": func() (bool, error) {
-			return (&tmux.RealExecutor{}).KillSessionIfInstanceBounded("$3", "4471:1788740000")
-		},
-		"by tag": func() (bool, error) {
-			return (&tmux.RealExecutor{}).KillSessionIfTaggedBounded("$3", "4471:1788740000", "@pdx_spawn_op", "00000000-0000-4000-8000-000000000001")
-		},
+	_, pidFile := installSleepingTmux(t)
+	tmux.SetKillDeadline(t, readDeadline)
+	start := time.Now()
+	killed, err := (&tmux.RealExecutor{}).KillSessionIfInstanceBounded("$3", "4471:1788740000")
+	if took := time.Since(start); took > readBound {
+		t.Errorf("the kill took %v, want at most %v", took, readBound)
 	}
-	for name, kill := range kills {
-		t.Run(name, func(t *testing.T) {
-			_, pidFile := installSleepingTmux(t)
-			tmux.SetKillDeadline(t, readDeadline)
-			start := time.Now()
-			killed, err := kill()
-			if took := time.Since(start); took > readBound {
-				t.Errorf("the kill took %v, want at most %v", took, readBound)
-			}
-			if killed {
-				t.Error("a kill nobody answered reported as killed")
-			}
-			if !errors.Is(err, context.DeadlineExceeded) {
-				t.Errorf("err = %v, want it to wrap context.DeadlineExceeded", err)
-			}
-			if errors.Is(err, tmux.ErrNoSession) {
-				t.Errorf("err = %v: a timeout must not read as a session that is gone", err)
-			}
-			assertChildReaped(t, pidFile)
-		})
+	if killed {
+		t.Error("a kill nobody answered reported as killed")
 	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v, want it to wrap context.DeadlineExceeded", err)
+	}
+	if errors.Is(err, tmux.ErrNoSession) {
+		t.Errorf("err = %v: a timeout must not read as a session that is gone", err)
+	}
+	assertChildReaped(t, pidFile)
 }
 
 // Something the client left behind holds its output open (here a sleep that ends by itself): the kill does not wait for it.
@@ -106,7 +94,6 @@ func TestConditionalKill_ThePlainOnesHaveNoDeadline(t *testing.T) {
 
 // A deadline changes nothing else: the same invocation, and the same reading of a refusal and of a session that is gone.
 func TestConditionalKill_BoundedSendsAndReadsTheSame(t *testing.T) {
-	const op = "00000000-0000-4000-8000-000000000001"
 	r := &tmux.RealExecutor{}
 	args := filepath.Join(t.TempDir(), "args")
 	for answer, script := range map[string]string{
@@ -115,31 +102,18 @@ func TestConditionalKill_BoundedSendsAndReadsTheSame(t *testing.T) {
 		"gone":    "echo \"can't find session: \\$3\" >&2\nexit 1\n",
 	} {
 		stubTmux(t, fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > %q\n%s", args, script))
-		sent := func(kill func() (bool, error)) (string, bool, error) {
-			killed, err := kill()
+		sent := func(kill func(string, string) (bool, error)) (string, bool, error) {
+			killed, err := kill("$3", "4471:1788740000")
 			b, rerr := os.ReadFile(args)
 			if rerr != nil {
 				t.Fatal(rerr)
 			}
 			return string(b), killed, err
 		}
-		for name, pair := range map[string][2]func() (bool, error){
-			"by instance": {
-				func() (bool, error) { return r.KillSessionIfInstance("$3", "4471:1788740000") },
-				func() (bool, error) { return r.KillSessionIfInstanceBounded("$3", "4471:1788740000") },
-			},
-			"by tag": {
-				func() (bool, error) { return r.KillSessionIfTagged("$3", "4471:1788740000", "@pdx_spawn_op", op) },
-				func() (bool, error) {
-					return r.KillSessionIfTaggedBounded("$3", "4471:1788740000", "@pdx_spawn_op", op)
-				},
-			},
-		} {
-			pArgs, pKilled, pErr := sent(pair[0])
-			bArgs, bKilled, bErr := sent(pair[1])
-			if pArgs != bArgs || pKilled != bKilled || fmt.Sprint(pErr) != fmt.Sprint(bErr) || pKilled != (answer == "killed") || errors.Is(bErr, tmux.ErrNoSession) != (answer == "gone") {
-				t.Errorf("%s, %s:\nplain   %q %v %v\nbounded %q %v %v", answer, name, pArgs, pKilled, pErr, bArgs, bKilled, bErr)
-			}
+		pArgs, pKilled, pErr := sent(r.KillSessionIfInstance)
+		bArgs, bKilled, bErr := sent(r.KillSessionIfInstanceBounded)
+		if pArgs != bArgs || pKilled != bKilled || fmt.Sprint(pErr) != fmt.Sprint(bErr) || pKilled != (answer == "killed") || errors.Is(bErr, tmux.ErrNoSession) != (answer == "gone") {
+			t.Errorf("%s:\nplain   %q %v %v\nbounded %q %v %v", answer, pArgs, pKilled, pErr, bArgs, bKilled, bErr)
 		}
 	}
 }
