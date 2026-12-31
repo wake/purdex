@@ -49,6 +49,14 @@ const cases: Case[] = [
   { name: 'a truncated user message in range', ev: { items: [item('u1', 11_000, 'other', { truncated: true })] }, want: [unsure] },
   { name: 'a truncated user message before the range', ev: { items: [item('u1', 9_000, 'other', { truncated: true })] }, want: [absent] },
 
+  { name: 'a user message that holds the text among other words (merged queued messages)', ev: { items: [item('u1', 11_000, 'hi\nand more')] }, want: [unsure] },
+  { name: 'a holding message before the range', ev: { items: [item('u1', 9_000, 'hi\nand more')] }, want: [absent] },
+  { name: 'a slash command is never absent', lost: [lost('a', 10_000, '/compact')], want: [unsure] },
+  { name: 'a shell line is never absent', lost: [lost('a', 10_000, '!ls')], want: [unsure] },
+  { name: 'a memory line is never absent', lost: [lost('a', 10_000, '#note')], want: [unsure] },
+  { name: 'a command is still read', lost: [lost('a', 10_000, '/compact')], ev: { items: [item('u1', 11_000, '/compact')] }, want: [read('u1')] },
+  { name: 'a command is still queued', lost: [lost('a', 10_000, '/compact')], ev: { shownRows: [row(11_000, '/compact')], rawRows: [row(11_000, '/compact')] }, want: [queued(row(11_000, '/compact'))] },
+
   { name: 'two lost, only an item after the second: neither is settled', lost: [a, b], ev: { items: [item('u1', 21_000)] }, want: [unsure, unsure] },
   { name: 'two lost, two items after both: one each, in order', lost: [b, a], ev: { items: [item('u2', 22_000), item('u1', 21_000)] }, want: [read('u2'), read('u1')] },
   { name: 'two lost, one item between them: the first\'s; the second is not there', lost: [a, b], ev: { items: [item('u1', 11_000)] }, want: [read('u1'), absent] },

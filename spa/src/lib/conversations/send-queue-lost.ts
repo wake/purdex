@@ -101,6 +101,9 @@ export function judgeLost(lost: readonly LostEntry[], tracked: readonly TrackedE
       && !ev.queueCut
       && !ev.rawRows.some((r) => r.source !== 'peer' && normText(r.text) === rowKey(e.text))
       && !users.some((u) => u.truncated && u.at >= from)
+      // several queued messages may be merged into one, and a command is not always written as typed
+      && !users.some((u) => u.at >= from && normText(u.text).includes(text) && normText(u.text) !== text)
+      && !/^[/!#]/.test(text)
     return gone ? { kind: 'absent' } : unsure
   }
   return new Map(lost.map((e) => [e.id, verdict(e)]))
