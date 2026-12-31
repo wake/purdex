@@ -31,6 +31,8 @@ export interface ConversationDoc {
   approvalsKnown: boolean
   /** The latest stage per client_msg_id the daemon reported (message stages); empty for a daemon without them. */
   stages: Record<string, Stage>
+  /** The CURRENT stream has given the whole ledger (a snapshot frame or a `full` list). False = `stages` may be an earlier connection's. */
+  stagesKnown: boolean
   /**
    * Bumped by every replacing snapshot (a new epoch, a reset) and every jump. A paging or jump request remembers the generation it was
    * issued under and its answer is dropped if a snapshot has replaced the document since: a late page of the old epoch
@@ -40,7 +42,7 @@ export interface ConversationDoc {
 }
 
 export function emptyDoc(): ConversationDoc {
-  return { turns: [], header: null, capabilities: null, cursor: '', hasMoreBefore: false, detached: false, totalTurns: 0, approvals: [], approvalsKnown: false, stages: {}, generation: 0 }
+  return { turns: [], header: null, capabilities: null, cursor: '', hasMoreBefore: false, detached: false, totalTurns: 0, approvals: [], approvalsKnown: false, stages: {}, stagesKnown: false, generation: 0 }
 }
 
 const byIndex = (a: { index: number }, b: { index: number }) => a.index - b.index
@@ -197,7 +199,8 @@ const sameStages = (a: Record<string, Stage>, b: Record<string, Stage>): boolean
 export function applyStages(doc: ConversationDoc, list: readonly Stage[], full = false): ConversationDoc {
   if (full) {
     const next = stagesOf(list)
-    return sameStages(doc.stages, next) ? doc : { ...doc, stages: next }
+    if (!sameStages(doc.stages, next)) return { ...doc, stages: next, stagesKnown: true }
+    return doc.stagesKnown ? doc : { ...doc, stagesKnown: true }
   }
   let stages = doc.stages
   for (const s of list) {
@@ -217,9 +220,14 @@ export function applyApprovals(doc: ConversationDoc, approvals: ConversationAppr
   return { ...doc, approvals, approvalsKnown: true }
 }
 
-/** The connection is gone, and what is open with it: nothing stays answerable until the next `approvals.snapshot`. */
+/** A new connect: what the stream has not said again is not current (`stagesKnown`). */
+export function staleStages(doc: ConversationDoc): ConversationDoc {
+  return doc.stagesKnown ? { ...doc, stagesKnown: false } : doc
+}
+
+/** The connection is gone, and what is open with it: nothing stays answerable until the next `approvals.snapshot`, and the ledger is not current. */
 export function dropApprovals(doc: ConversationDoc): ConversationDoc {
-  return doc.approvalsKnown || doc.approvals.length > 0 ? { ...doc, approvals: [], approvalsKnown: false } : doc
+  return staleStages(doc.approvalsKnown || doc.approvals.length > 0 ? { ...doc, approvals: [], approvalsKnown: false } : doc)
 }
 
 /** `approval {op}`: opened adds (or replaces by id), closed removes. */
