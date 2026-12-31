@@ -11,9 +11,9 @@ import (
 	"github.com/wake/purdex/internal/tmux"
 )
 
-// trustDialog is written by hand from the dialog's fixed words, coloured and wrapped as a narrow pane shows it.
+// trustDialog is written by hand from the dialog's fixed words (Claude Code 2.1.358), coloured and wrapped as a narrow pane shows it.
 const trustDialog = "\x1b[1mTrust this folder?\x1b[0m\n\n /w/PANE-MARKER\n\n" +
-	" \x1b[36m❯ 1. Yes, I \x1b[1mtrust\x1b[0m this\n      folder\x1b[0m\n   2. No, exit\n\n Enter to confirm\n"
+	" \x1b[36m❯ No, exit\x1b[0m\n   Yes, I \x1b[1mtrust\x1b[0m this\n   folder\n"
 
 // timedOut runs op 1 to its timeout on a host whose hooks work, with content on its pane, and gives the op's view and the log.
 func timedOut(t *testing.T, content string, atPoll func(f *fixture)) (*fixture, team.SpawnOp, string) {
