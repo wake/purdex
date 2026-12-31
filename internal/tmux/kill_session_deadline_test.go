@@ -43,6 +43,20 @@ func TestConditionalKill_AHungTmuxEndsAtTheDeadline(t *testing.T) {
 	}
 }
 
+// Something the client left behind holds its output open (here a sleep that ends by itself): the kill does not wait for it.
+func TestConditionalKill_AHeldPipeDoesNotOutliveTheDeadline(t *testing.T) {
+	stubTmux(t, "#!/bin/sh\nsleep 3 &\nexec sleep 3\n")
+	tmux.SetKillDeadline(t, readDeadline)
+	start := time.Now()
+	_, err := (&tmux.RealExecutor{}).KillSessionIfInstance("$3", "4471:1788740000")
+	if took := time.Since(start); took > readBound {
+		t.Errorf("the kill took %v, want at most %v", took, readBound)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v, want it to wrap context.DeadlineExceeded", err)
+	}
+}
+
 // A busy host answers late: the deadline is not below the 5 s the other tmux calls without a caller's deadline have.
 func TestConditionalKill_DeadlineIsNotShort(t *testing.T) {
 	if d := tmux.KillDeadline(); d < 4*time.Second || d > 5*time.Second {
