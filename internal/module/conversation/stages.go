@@ -72,6 +72,8 @@ type stageRow struct {
 	textFrom time.Time
 	enterAt  time.Time   // when the Enter was about to go out (the items' clock); zero when not noted or not sent
 	claim    *stageClaim // set while the id is queued: the header row that is this message
+	queueAt  int64       // that row's time, kept after claim is cleared: a read still names the row
+	itemID   string      // the transcript item that read it
 	doneAt   time.Time   // terminal since
 	changed  time.Time
 }
@@ -112,6 +114,9 @@ type stageJSON struct {
 	At          int64  `json:"at"`
 	Reason      string `json:"reason,omitempty"`
 	Mode        string `json:"mode,omitempty"`
+	EnteredAt   int64  `json:"entered_at,omitempty"`
+	QueueAt     int64  `json:"queue_at,omitempty"`
+	ItemID      string `json:"item_id,omitempty"`
 }
 
 // stageItem is a user message of the transcript (source user, or queued).
@@ -414,6 +419,7 @@ func (l *stageLedger) observe(sid string, queue []ccnorm.Queued, lossy bool, ite
 				continue
 			}
 			s.used[it.ID] = it.At
+			r.itemID = it.ID
 			l.advanceLocked(s, r, stageRead, "", "", now)
 			break
 		}
@@ -427,6 +433,7 @@ func (l *stageLedger) observe(sid string, queue []ccnorm.Queued, lossy bool, ite
 		if i := take(normText(ccnorm.ShownQueued(r.text)), -1, r.floor()); i >= 0 {
 			consumed[i] = true
 			r.claim = &stageClaim{at: qs[i].At}
+			r.queueAt = qs[i].At
 			l.advanceLocked(s, r, stageQueued, "", "", now)
 			continue
 		}
@@ -591,6 +598,7 @@ func (l *stageLedger) readIdleLocked(s *sessionStages, rows []*stageRow, items [
 		}
 		s.used[id] = items[p.it].At
 		done[p.r.id] = true
+		p.r.itemID = id
 		l.advanceLocked(s, p.r, stageRead, "", "", now)
 	}
 }
@@ -619,7 +627,14 @@ func (l *stageLedger) sweepLocked(now time.Time) {
 }
 
 func (r *stageRow) json() stageJSON {
-	return stageJSON{ClientMsgID: r.id, Stage: r.stage, At: r.at.UnixMilli(), Reason: r.reason, Mode: r.mode}
+	out := stageJSON{ClientMsgID: r.id, Stage: r.stage, At: r.at.UnixMilli(), Reason: r.reason, Mode: r.mode, ItemID: r.itemID}
+	if !r.enterAt.IsZero() {
+		out.EnteredAt = r.enterAt.UnixMilli()
+	}
+	if r.stage == stageQueued || r.stage == stageRead { // a recalled row is gone from the queue
+		out.QueueAt = r.queueAt
+	}
+	return out
 }
 
 // snapshot is the latest stage of every id of the session, with the seq the ledger is at (the baseline of a connection).
