@@ -183,6 +183,37 @@ describe('TabBar', () => {
     expect(strip.style.maxWidth).toBe('max-content')
   })
 
+  // jsdom has no layout: these hold the classes and widths that a narrow bar needs (#4376), the pixels were measured in a real window.
+  describe('a narrow bar with pinned tabs', () => {
+    const zones = (props: Partial<React.ComponentProps<typeof TabBar>>) => {
+      const { container } = render(<TabBar tabs={pinnedTabs} activeTabId="t1" {...defaultHandlers} {...props} />)
+      const pinned = container.querySelector('[data-tab-id="p1"]')?.parentElement
+      const normal = [...container.querySelectorAll<HTMLElement>('.overflow-x-auto')].at(-1)!.parentElement!
+      return { pinned, normal }
+    }
+
+    it('scrolls the pinned zone instead of pushing the rest out', () => {
+      const { pinned } = zones({})
+      expect(pinned).toHaveClass('min-w-0', 'overflow-x-auto', 'scrollbar-hide')
+    })
+
+    it('keeps the room of one tab and the "+"', () => {
+      expect(zones({}).normal.style.minWidth).toBe('111px')
+    })
+
+    it('keeps the room of the "+" alone when every tab is pinned', () => {
+      expect(zones({ tabs: [pinnedTabs[0]] }).normal.style.minWidth).toBe('28px')
+    })
+
+    it('keeps no room for a "+" the watcher row does not have', () => {
+      expect(zones({ fixed: true }).normal.style.minWidth).toBe('83px')
+    })
+
+    it('leaves a bar without pinned tabs as it was', () => {
+      expect(zones({ tabs: mockTabs }).normal.style.minWidth).toBe('')
+    })
+  })
+
   it('renders right scroll control with a fade area and opaque button', () => {
     scrollOverflowState.canScrollRight = true
 
