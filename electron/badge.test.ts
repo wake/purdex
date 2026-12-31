@@ -1,8 +1,18 @@
 // electron/badge.test.ts — the Dock badge in main (app-badge spec §3.2): the union of every window's report, and when a
 // window's report is dropped.
 import { EventEmitter } from 'node:events'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { attachBadgeSender, BadgeCenter, badgeCount, MAX_STRING, parseBadgeReport, submitBadgeReport, type BadgeReport } from './badge'
+import { registerBadgeIpc } from './badge-ipc'
+
+const h = vi.hoisted(() => ({
+  app: { listeners: {} as Record<string, (...a: unknown[]) => void>, setBadgeCount: vi.fn() },
+  ipc: {} as Record<string, (...a: unknown[]) => void>,
+}))
+vi.mock('electron', () => ({
+  app: { on: (e: string, l: (...a: unknown[]) => void) => { h.app.listeners[e] = l }, setBadgeCount: h.app.setBadgeCount },
+}))
+vi.mock('./app-ipc', () => ({ appIpc: { on: (c: string, l: (...a: unknown[]) => void) => { h.ipc[c] = l } } }))
 
 const card = (id: string, fallback: string, session?: string) => ({ id, fallback, ...(session ? { session } : {}) })
 const rep = (sessions: string[], cards: BadgeReport['cards'] = []): BadgeReport => ({ sessions, cards })
@@ -145,7 +155,7 @@ describe('submitBadgeReport — one `badge:set`', () => {
   const setup = () => {
     const apply = vi.fn()
     const center = new BadgeCenter(apply)
-    return { apply, center, sender: fakeSender(5), onAttach: vi.fn() }
+    return { apply, center, sender: fakeSender(5) }
   }
 
   it('a valid report is recorded for the sender and counted', () => {
@@ -154,28 +164,18 @@ describe('submitBadgeReport — one `badge:set`', () => {
     expect(apply).toHaveBeenLastCalledWith(1)
   })
 
-  it('a malformed report is ignored whole: nothing recorded, nothing attached, an earlier report stays', () => {
-    const { apply, center, sender, onAttach } = setup()
-    submitBadgeReport(center, sender, rep(['h:a']), undefined, onAttach)
+  it('a malformed report is ignored whole: nothing recorded, an earlier report stays', () => {
+    const { apply, center, sender } = setup()
+    submitBadgeReport(center, sender, rep(['h:a']))
     apply.mockClear()
-    expect(submitBadgeReport(center, sender, { sessions: 'no' }, undefined, onAttach)).toBe(false)
+    expect(submitBadgeReport(center, sender, { sessions: 'no' })).toBe(false)
     expect(apply).not.toHaveBeenCalled()
-    expect(onAttach).toHaveBeenCalledTimes(1)
   })
 
-  it('the per-window hook runs once however many reports a window sends (no listener pile-up)', () => {
-    const { center, sender, onAttach } = setup()
-    for (let i = 0; i < 25; i++) submitBadgeReport(center, sender, rep([`h:${i}`]), undefined, onAttach)
-    expect(onAttach).toHaveBeenCalledTimes(1)
+  it('listens once however many reports a window sends (no listener pile-up)', () => {
+    const { center, sender } = setup()
+    for (let i = 0; i < 25; i++) submitBadgeReport(center, sender, rep([`h:${i}`]))
     expect(sender.listenerCount('destroyed')).toBe(1)
-  })
-
-  it('the first report of a malformed-then-valid window still attaches', () => {
-    const { center, sender, onAttach } = setup()
-    submitBadgeReport(center, sender, null, undefined, onAttach)
-    expect(onAttach).not.toHaveBeenCalled()
-    submitBadgeReport(center, sender, rep(['h:a']), undefined, onAttach)
-    expect(onAttach).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -204,21 +204,30 @@ describe('attachBadgeSender — when a window\'s report is dropped', () => {
     expect(apply).toHaveBeenLastCalledWith(1)
   })
 
-  it('a main-frame navigation (a reload) drops its report', () => {
+  it('a main-frame navigation (a reload) keeps the report until the next document is there, then drops it', () => {
     const { apply, sender } = armed()
     sender.emit('did-start-navigation', nav())
+    expect(apply).not.toHaveBeenCalled()
+    sender.emit('did-navigate', {}, 'app://./index.html')
     expect(apply).toHaveBeenLastCalledWith(1)
   })
 
-  it('a sub-frame navigation does not', () => {
+  it('a load that ends in an error page drops its report', () => {
     const { apply, sender } = armed()
-    sender.emit('did-start-navigation', nav({ isMainFrame: false }))
+    for (const e of ['did-fail-provisional-load', 'did-fail-load']) sender.emit(e, {}, -102, 'ERR_CONNECTION_REFUSED', 'http://x/', true)
+    expect(apply).toHaveBeenLastCalledWith(1)
+  })
+
+  it('an aborted load (-3) or a sub-frame\'s failure does not: the document is still there', () => {
+    const { apply, sender } = armed()
+    sender.emit('did-fail-provisional-load', {}, -3, 'ERR_ABORTED', 'http://x/', true)
+    sender.emit('did-fail-provisional-load', {}, -102, 'ERR_CONNECTION_REFUSED', 'http://x/', false)
     expect(apply).not.toHaveBeenCalled()
   })
 
-  it('a same-document navigation (the SPA\'s own routing) does not', () => {
+  it('a document whose HTML stops half way (did-fail-load alone) does not: it is there and runs', () => {
     const { apply, sender } = armed()
-    sender.emit('did-start-navigation', nav({ isSameDocument: true }))
+    sender.emit('did-fail-load', {}, -355, 'ERR_INCOMPLETE_CHUNKED_ENCODING', 'http://x/', true)
     expect(apply).not.toHaveBeenCalled()
   })
 
@@ -230,47 +239,39 @@ describe('attachBadgeSender — when a window\'s report is dropped', () => {
     expect(apply).toHaveBeenLastCalledWith(1)
   })
 
-  it('attaching again to the same sender is a no-op and says so, so the caller can hang its own listeners once', () => {
-    const { center } = armed()
-    const fresh = fakeSender(9)
-    expect(attachBadgeSender(center, fresh)).toBe(true)
-    expect(attachBadgeSender(center, fresh)).toBe(false)
-    expect(attachBadgeSender(center, fresh)).toBe(false)
-  })
-
   it('attaching twice to one sender listens once (a window reports many times)', () => {
     const { center, sender } = armed()
     attachBadgeSender(center, sender)
     attachBadgeSender(center, sender)
     expect(sender.listenerCount('destroyed')).toBe(1)
     expect(sender.listenerCount('render-process-gone')).toBe(1)
-    expect(sender.listenerCount('did-start-navigation')).toBe(1)
+    expect(sender.listenerCount('did-navigate')).toBe(1)
+    expect(sender.listenerCount('did-fail-provisional-load')).toBe(1)
   })
 
   it('a window reporting again after a reload is counted afresh', () => {
     const { apply, center, sender } = armed()
-    sender.emit('did-start-navigation', nav())
+    sender.emit('did-navigate')
     center.set(7, rep(['h:a', 'h:z']))
     expect(apply).toHaveBeenLastCalledWith(3)
   })
 })
 
-// A late `badge:set` of the document that is going away (already queued when the navigation started) must not bring
-// the dropped report back. The preload mints one id per document and sends it with every report; main marks the
-// window's current id stale when its main frame starts navigating (or its renderer is gone), and refuses reports
-// carrying a stale id. The new document has a new id, so its first report is taken whatever the order of events.
-describe('submitBadgeReport — a late report of a document that is going away', () => {
-  const nav = (over: Record<string, unknown> = {}) => ({ isMainFrame: true, isSameDocument: false, ...over })
+// A late `badge:set` of a document that has been replaced must not bring the dropped report back. The preload mints one id
+// per document and sends it with every report; main marks the window's current id stale when that document is replaced
+// (or its renderer is gone), and refuses reports carrying a stale id. The new document has a new id.
+describe('submitBadgeReport — a late report of a document that is over', () => {
+  const nav = () => ({ isMainFrame: true, isSameDocument: false })
   const setup = () => {
     const apply = vi.fn()
     const center = new BadgeCenter(apply)
     return { apply, center, sender: fakeSender(5) }
   }
 
-  it('after the main frame starts navigating, a report of the old document is refused; the new document\'s is taken', () => {
+  it('once the old document is replaced, a report of it is refused; the new document\'s is taken', () => {
     const { apply, center, sender } = setup()
     expect(submitBadgeReport(center, sender, rep(['h:a']), 'doc-A')).toBe(true)
-    sender.emit('did-start-navigation', nav())
+    sender.emit('did-navigate')
     expect(apply).toHaveBeenLastCalledWith(0)
     apply.mockClear()
     expect(submitBadgeReport(center, sender, rep(['h:a']), 'doc-A')).toBe(false)
@@ -282,7 +283,7 @@ describe('submitBadgeReport — a late report of a document that is going away',
   it('the new document reporting before the old one\'s late report is not overwritten by it', () => {
     const { apply, center, sender } = setup()
     submitBadgeReport(center, sender, rep(['h:a']), 'doc-A')
-    sender.emit('did-start-navigation', nav())
+    sender.emit('did-navigate')
     submitBadgeReport(center, sender, rep(['h:b', 'h:c']), 'doc-B')
     submitBadgeReport(center, sender, rep(['h:a']), 'doc-A')
     expect(apply).toHaveBeenLastCalledWith(2)
@@ -295,27 +296,39 @@ describe('submitBadgeReport — a late report of a document that is going away',
     expect(submitBadgeReport(center, sender, rep(['h:a']), 'doc-A')).toBe(false)
   })
 
-  it('a same-document navigation (the SPA\'s routing) or a sub-frame navigation stales nothing', () => {
-    const { center, sender } = setup()
+  it('a first report that comes after the navigation started is still the old document\'s: gone once it is replaced (#4396)', () => {
+    const { apply, center, sender } = setup()
+    attachBadgeSender(center, sender) // at the window's creation
+    sender.emit('did-start-navigation', nav())
+    expect(submitBadgeReport(center, sender, rep(['h:a']), 'doc-A')).toBe(true)
+    for (const e of ['did-fail-provisional-load', 'did-fail-load']) sender.emit(e, {}, -102, 'ERR_CONNECTION_REFUSED', 'http://x/', true) // nobody reports after this one
+    expect(apply).toHaveBeenLastCalledWith(0)
+    expect(submitBadgeReport(center, sender, rep(['h:a']), 'doc-A')).toBe(false)
+  })
+
+  it('a navigation that comes to nothing (blocked, a download, a 204, stopped) changes nothing: later reports count', () => {
+    const { apply, center, sender } = setup()
     submitBadgeReport(center, sender, rep(['h:a']), 'doc-A')
-    sender.emit('did-start-navigation', nav({ isSameDocument: true }))
-    sender.emit('did-start-navigation', nav({ isMainFrame: false }))
+    sender.emit('did-start-navigation', nav())
+    sender.emit('did-stop-loading')
+    expect(apply).toHaveBeenLastCalledWith(1)
     expect(submitBadgeReport(center, sender, rep(['h:a', 'h:b']), 'doc-A')).toBe(true)
+    expect(apply).toHaveBeenLastCalledWith(2)
   })
 
   it('a report with no document id (an older preload) is taken as before, even beside stale ids', () => {
     const { center, sender } = setup()
     submitBadgeReport(center, sender, rep(['h:a']), 'doc-A')
-    sender.emit('did-start-navigation', nav()) // doc-A is stale now
+    sender.emit('did-navigate') // doc-A is stale now
     expect(submitBadgeReport(center, sender, rep(['h:a']))).toBe(true)
     expect(submitBadgeReport(center, sender, rep(['h:a']), undefined)).toBe(true)
   })
 
-  it('a second navigation start with no report in between stales nothing more: only doc-A is over, doc-B is taken', () => {
+  it('a second navigation with no report in between stales nothing more: only doc-A is over, doc-B is taken', () => {
     const { center, sender } = setup()
     expect(submitBadgeReport(center, sender, rep(['h:a']), 'doc-A')).toBe(true) // attaches the listeners
-    sender.emit('did-start-navigation', nav())
-    sender.emit('did-start-navigation', nav())
+    sender.emit('did-navigate')
+    sender.emit('did-navigate')
     expect(submitBadgeReport(center, sender, rep(['h:b']), 'doc-B')).toBe(true)
     expect(submitBadgeReport(center, sender, rep(['h:a']), 'doc-A')).toBe(false)
   })
@@ -324,7 +337,7 @@ describe('submitBadgeReport — a late report of a document that is going away',
     const { center, sender } = setup()
     for (let i = 0; i < 40; i++) {
       expect(submitBadgeReport(center, sender, rep(['h:a']), `doc-${i}`)).toBe(true)
-      sender.emit('did-start-navigation', nav())
+      sender.emit('did-navigate')
     }
     // the latest ones are refused; the bound drops the oldest (a document that old has long been gone)
     expect(submitBadgeReport(center, sender, rep(['h:a']), 'doc-39')).toBe(false)
@@ -337,7 +350,7 @@ describe('submitBadgeReport — a late report of a document that is going away',
     const other = fakeSender(6)
     submitBadgeReport(center, sender, rep(['h:a']), 'doc-A')
     submitBadgeReport(center, other, rep(['h:z']), 'doc-A') // same id in another window: its own document
-    sender.emit('did-start-navigation', nav())
+    sender.emit('did-navigate')
     expect(submitBadgeReport(center, other, rep(['h:z']), 'doc-A')).toBe(true)
   })
 
@@ -345,5 +358,38 @@ describe('submitBadgeReport — a late report of a document that is going away',
     const { center, sender } = setup()
     expect(submitBadgeReport(center, sender, rep(['h:a']), 'x'.repeat(MAX_STRING + 1))).toBe(true)
     expect(submitBadgeReport(center, sender, rep(['h:a']), 42 as unknown as string)).toBe(true)
+  })
+})
+
+describe('registerBadgeIpc — windows are watched from their creation', () => {
+  beforeEach(() => { h.app.setBadgeCount.mockClear() })
+  const open = (id: number) => {
+    const wc = fakeSender(id)
+    const win = Object.assign(new EventEmitter(), { webContents: wc as typeof wc | undefined })
+    h.app.listeners['browser-window-created']({}, win)
+    return { win, wc }
+  }
+  const events = ['destroyed', 'render-process-gone', 'did-navigate', 'did-fail-provisional-load']
+
+  it('listens once per window, before any report, and reports add nothing', () => {
+    registerBadgeIpc()
+    const { win, wc } = open(1)
+    for (const e of events) expect(wc.listenerCount(e), e).toBe(1)
+    for (let i = 0; i < 3; i++) h.ipc['badge:set']({ sender: wc }, rep([`h:${i}`]), 'doc-A')
+    for (const e of events) expect(wc.listenerCount(e), e).toBe(1)
+    expect(win.listenerCount('closed')).toBe(1)
+  })
+
+  it('a closed window leaves nothing in the count, whichever of its two events comes; the other window stays', () => {
+    registerBadgeIpc()
+    const a = open(1), b = open(2), c = open(3)
+    ;[a, b, c].forEach(({ wc }, i) => h.ipc['badge:set']({ sender: wc }, rep([`h:${i}`]), 'doc'))
+    expect(h.app.setBadgeCount).toHaveBeenLastCalledWith(3)
+    a.win.webContents = undefined // Electron: gone by the time `closed` fires
+    a.win.emit('closed')
+    expect(h.app.setBadgeCount).toHaveBeenLastCalledWith(2)
+    expect(a.win.listenerCount('closed')).toBe(0)
+    b.wc.emit('destroyed')
+    expect(h.app.setBadgeCount).toHaveBeenLastCalledWith(1)
   })
 })

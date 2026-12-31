@@ -10,7 +10,11 @@ function setup() {
   const wc = Object.assign(new EventEmitter(), { isDestroyed: (): boolean => false })
   ready.watch(wc) // as main does when a window is created
   const start = (over = {}) => wc.emit('did-start-navigation', { ...START, ...over })
-  const fail = (code: number, isMainFrame = true) => wc.emit('did-fail-load', {}, code, '', 'app://x', isMainFrame)
+  // The load itself failed: Electron raises both, for an error page and for an aborted one (-3, the first only).
+  const fail = (code: number, isMainFrame = true) => {
+    wc.emit('did-fail-provisional-load', {}, code, '', 'app://x', isMainFrame)
+    if (code !== -3) wc.emit('did-fail-load', {}, code, '', 'app://x', isMainFrame)
+  }
   const stop = () => wc.emit('did-stop-loading')
   return { ready, onReady, wc, start, fail, stop, has: () => ready.has(wc) }
 }
@@ -75,6 +79,16 @@ describe('ReadyWindows', () => {
     ready.add(wc)
     start()
     fail(-102, false)
+    stop()
+    expect(has()).toBe(true)
+  })
+
+  it('a page that is there and loses the rest of its HTML (did-fail-load alone) stays ready: it runs on', () => {
+    const { ready, wc, start, stop, has } = setup()
+    start()
+    wc.emit('did-navigate')
+    ready.add(wc)
+    wc.emit('did-fail-load', {}, -355, '', 'app://x', true)
     stop()
     expect(has()).toBe(true)
   })

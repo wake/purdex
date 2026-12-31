@@ -49,7 +49,8 @@ export class ReadyWindows<T extends ReadyContents> {
       if (details.isMainFrame && !details.isSameDocument) state.leaving = true
     })
     wc.on('did-navigate', replaced)
-    wc.on('did-fail-load', (_event, code: number, _description, _url, isMainFrame: boolean) => {
+    // Not `did-fail-load`: that one also comes when a document already in place loses the rest of its HTML, and runs on.
+    wc.on('did-fail-provisional-load', (_event, code: number, _description, _url, isMainFrame: boolean) => {
       if (isMainFrame && code !== ERR_ABORTED) replaced() // an error page took its place
     })
     wc.on('render-process-gone', replaced)
