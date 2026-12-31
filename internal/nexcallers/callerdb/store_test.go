@@ -131,6 +131,17 @@ func TestCreate_Name(t *testing.T) {
 	create(t, s, strings.Repeat("a", 32), "/r/x")
 }
 
+// The overlap check compares names, so a name that is not the plain absolute one is refused here too, not only by the API.
+func TestCreate_BadDir(t *testing.T) {
+	s := open(t)
+	for _, d := range []string{"", ".", "r/chat", "./r", "/r/chat/", "/r/../r/chat", "/r//chat", "/r/./chat", "~/chat"} {
+		if _, _, err := s.Create(spec("chat", d)); !errors.Is(err, ErrBadDir) {
+			t.Errorf("%q: %v, want ErrBadDir", d, err)
+		}
+	}
+	create(t, s, "chat", "/r/chat")
+}
+
 func TestCreate_DirOverlap(t *testing.T) {
 	s := open(t)
 	c, _ := create(t, s, "chat", "/r/chat")
