@@ -21,6 +21,8 @@ export interface DeckFooterContext {
   onSwitchToTerminal?: () => void
   /** The conversation WebSocket's open approvals (the dock draws the `hook_ask` ones). */
   approvals: readonly ConversationApproval[]
+  /** False while the connection is away: an approval missing from `approvals` has not closed. */
+  approvalsKnown: boolean
   /** A question is waiting for the person: the input says so in its placeholder. */
   asking: boolean
 }
@@ -31,6 +33,6 @@ export function footerContext(paneId: string, hostId: string, sessionId: string,
     paneKey: paneId, hostId, sessionId,
     capabilities: doc.capabilities ?? undefined,
     items, idle: doc.header?.status === 'idle', status: doc.header?.status ?? 'unknown', usage: doc.header?.usage, onSwitchToTerminal,
-    approvals: doc.approvals, asking: openAsks(doc.approvals).length > 0,
+    approvals: doc.approvals, approvalsKnown: doc.approvalsKnown, asking: openAsks(doc.approvals).length > 0,
   }
 }

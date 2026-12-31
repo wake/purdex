@@ -22,7 +22,7 @@ const open: ConversationApproval = {
 }
 let approvals: ConversationApproval[] = [open]
 const Dock = ({ pane }: PaneRendererProps) => (
-  <QuestionDock ctx={{ paneKey: pane.id, hostId: 'h', sessionId: 's', items: [], idle: false, status: 'waiting', onSwitchToTerminal: () => {}, approvals, asking: true } as unknown as DeckFooterContext} />
+  <QuestionDock ctx={{ paneKey: pane.id, hostId: 'h', sessionId: 's', items: [], idle: false, status: 'waiting', onSwitchToTerminal: () => {}, approvals, approvalsKnown: true, asking: true } as unknown as DeckFooterContext} />
 )
 const askTab: Tab = { ...createTab({ kind: 'execution', executionId: 'e', host: 'h', mode: 'deck' }), id: 't-ask' }
 const otherTab: Tab = { ...createTab({ kind: 'dashboard' }), id: 't-other' }

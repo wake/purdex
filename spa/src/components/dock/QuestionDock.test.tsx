@@ -24,7 +24,7 @@ const approval = (id: string, over: Record<string, unknown> = {}, payload: Recor
 })
 const ctxOf = (approvals: ConversationApproval[], over: Partial<DeckFooterContext> = {}): DeckFooterContext => ({
   paneKey: 'p1', hostId: 'h', sessionId: 's', capabilities: undefined, items: [], idle: false, status: 'waiting', usage: undefined,
-  onSwitchToTerminal: vi.fn(), approvals, asking: approvals.length > 0, ...over,
+  onSwitchToTerminal: vi.fn(), approvals, approvalsKnown: true, asking: approvals.length > 0, ...over,
 })
 const answered = (id: string, answers: string[][]): ConversationItem =>
   ({ type: 'step', id: `toolu_${id}`, at: 1, index: 0, kind: 'other', tool: 'AskUserQuestion', status: 'done', summary: 'q', started_at: 1, input: null, question: { questions: [], answers } }) as unknown as ConversationItem
@@ -560,7 +560,7 @@ describe('a connection lost during a send', () => {
     const view = render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
     pickAll()
     fireEvent.click(screen.getByTestId('dock-submit'))
-    view.rerender(<QuestionDock ctx={ctxOf([])} />)
+    view.rerender(<QuestionDock ctx={ctxOf([], { approvalsKnown: false })} />)
     return { back: () => view.rerender(<QuestionDock ctx={ctxOf([approval('a1')])} />), fail: () => act(async () => finish({ ok: false, reason: 'network' })) }
   }
   const openWithFailure = () => {

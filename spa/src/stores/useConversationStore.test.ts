@@ -209,6 +209,15 @@ describe('reconnecting', () => {
     expect(socks.list.length).toBe(before + 1)
   })
 
+  it('a question that came without an approvals.snapshot goes with its connection too', async () => {
+    useConversationStore.getState().acquire(H, S)
+    await flush()
+    lastSock().opts.onFrame(f(1, 'approval', { op: 'opened', approval: { id: 'a1' } }))
+    expect(entry()?.doc.approvals).toHaveLength(1)
+    lastSock().opts.onClose({ gap: false, failed: false })
+    expect(entry()?.doc.approvals).toEqual([])
+  })
+
   // the approvals are the current connection's atomic set: with it gone they are unknown, never "still open"
   it('the open approvals are cleared when the stream is lost and come back with the next approvals.snapshot', async () => {
     useConversationStore.getState().acquire(H, S)
@@ -217,6 +226,7 @@ describe('reconnecting', () => {
     expect(entry()?.doc.approvals).toHaveLength(1)
     lastSock().opts.onClose({ gap: false, failed: false })
     expect(entry()?.doc.approvals).toEqual([])
+    expect(entry()?.doc.approvalsKnown).toBe(false)
     await vi.advanceTimersByTimeAsync(BACKOFF_START_MS + 1)
     lastSock().opts.onFrame(f(1, 'approvals.snapshot', { approvals: [{ id: 'a2' }] }))
     expect(entry()?.doc.approvals.map((a) => a.id)).toEqual(['a2'])
@@ -841,6 +851,7 @@ describe('paging and jumping', () => {
     api.snapshot.mockRejectedValueOnce(new ConversationApiError(503, 'busy'))
     await useConversationStore.getState().returnToLive(H, S)
     expect(entry()?.doc.approvals).toEqual([])
+    expect(entry()?.doc.approvalsKnown).toBe(false)
   })
 
   it('a connect read that succeeds keeps the approvals until the new connection sends its own set', async () => {
