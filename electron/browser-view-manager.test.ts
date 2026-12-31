@@ -54,7 +54,7 @@ vi.mock('electron', () => ({
     isDestroyed = () => false
     constructor() { h.popups.push(this) }
   },
-  app: { getAppMetrics: () => h.metrics },
+  app: { getAppMetrics: () => h.metrics, on: vi.fn() },
   Menu: { buildFromTemplate: (template: typeof h.template) => { h.template = template; return { popup: vi.fn() } } },
   clipboard: {},
   session: {
@@ -165,7 +165,7 @@ describe('BrowserViewManager', () => {
     const { MiniWindowManager } = await import('./mini-browser-window')
     const m = await newManager()
     const parent = win() as { webContents: { send: ReturnType<typeof vi.fn> } }
-    const mini = new MiniWindowManager(m)
+    const mini = new MiniWindowManager(m, () => [])
     mini.open(parent as never, PAGE)
     views()[0].webContents.getURL.mockReturnValue('')
     mini.moveToTab('mini-1')
@@ -948,7 +948,7 @@ describe('BrowserViewManager', () => {
       expect(m.getCurrentState('p1')?.url).toBe(DEV2)
 
       const parent = win() as unknown as Sends
-      const minis = new MiniWindowManager(m)
+      const minis = new MiniWindowManager(m, () => [])
       minis.open(parent as never, DEV, 'hostA')
       expect(m.getEntry('mini-1')?.hostId).toBe('hostA')
       minis.moveToTab('mini-1')
