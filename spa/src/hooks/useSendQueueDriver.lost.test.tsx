@@ -9,6 +9,7 @@ import { registerModule, clearModuleRegistry, type PaneRendererProps } from '../
 import { clearAllDrafts, draftKey } from '../lib/conversations/draft-memory'
 import { clearAllAdapters } from '../lib/conversations/deck-adapter'
 import { clearAllSendQueues, sendQueueFor, UNDO_MS } from '../lib/conversations/send-queue'
+import { releasePane, retireStaleSessions } from '../lib/conversations/pane-release'
 import { unboundSendPort } from '../lib/conversations/send'
 import { BACKOFF_START_MS, resetConversationStore, useConversationStore } from '../stores/useConversationStore'
 import { useUnattendedStore } from '../stores/useUnattendedStore'
@@ -498,9 +499,10 @@ describe('two panes of one conversation', () => {
   async function open() {
     useTabStore.setState({ tabs: { [sessionTab.id]: sessionTab, [twin.id]: twin }, tabOrder: [sessionTab.id, twin.id] })
     useSessionViewStore.getState().setView(twin.id, twinPane, sessionBinding(H, CODE), 'deck')
-    render(<><TabContent activeTab={sessionTab} allTabs={[sessionTab]} /><TabContent activeTab={twin} allTabs={[twin]} /></>)
+    const ui = render(<><TabContent activeTab={sessionTab} allTabs={[sessionTab]} /><TabContent activeTab={twin} allTabs={[twin]} /></>)
     await tick(0)
     changes()
+    return ui
   }
   async function send(box: number) {
     const input = screen.getAllByRole('textbox')[box]
@@ -534,5 +536,147 @@ describe('two panes of one conversation', () => {
     lose()
     expect(qb().entries()).toHaveLength(1)
     expect(stageOf(qb())).toBe('unknown')
+  })
+
+  // the first pane's messages and what it owns outlive it, for as long as the other shows the conversation
+  describe.each([
+    ['closed', () => releasePane(paneId)],
+    ['moved to another session', () => retireStaleSessions(paneId, H, 'another-session')],
+  ])('the first pane %s', (_name, goes) => {
+    const leave = (ui: Awaited<ReturnType<typeof open>>) => {
+      ui.rerender(<>{false}<TabContent activeTab={twin} allTabs={[twin]} /></>)
+      act(goes)
+    }
+
+    it('the item it claimed stays its own', async () => {
+      const ui = await open()
+      await send(0)
+      stages([enter(q(), 1_001_000)])
+      lose()
+      changes([echo(1_004_000)])
+      expect(q().entries()).toEqual([])
+      await send(1)
+      stages([enter(qb(), 1_003_000)])
+      lose()
+      leave(ui)
+      changes([echo(1_004_000), echo(1_000_000, { id: 'x', text: 'other' })])
+      expect(qb().entries()).toHaveLength(1)
+      expect(stageOf(qb())).toBe('unknown')
+    })
+
+    it('its lost message still competes', async () => {
+      const ui = await open()
+      await send(0)
+      await send(1)
+      stages([enter(q(), 1_001_000), enter(qb(), 1_003_000)])
+      lose()
+      leave(ui)
+      changes([echo(1_004_000)])
+      expect(qb().entries()).toHaveLength(1)
+      expect(stageOf(qb())).toBe('unknown')
+    })
+
+    it('a message still going out competes too', async () => {
+      api.post.mockImplementationOnce(() => new Promise<Response>(() => {}))
+      const ui = await open()
+      await send(0)
+      await send(1)
+      stages([enter(qb(), 1_003_000)])
+      lose()
+      leave(ui)
+      changes([echo(1_004_000)])
+      expect(stageOf(qb())).toBe('unknown')
+    })
+
+    it('one waiting to retry a busy refusal was never sent: it does not', async () => {
+      api.post.mockImplementationOnce(() => Promise.resolve(new Response(JSON.stringify({ outcome: 'refused', reason: 'busy' }), { status: 409 })))
+      const ui = await open()
+      await send(0)
+      leave(ui)
+      await send(0)
+      stages([enter(qb(), 1_003_000)])
+      lose()
+      changes([echo(1_004_000)])
+      expect(qb().entries()).toEqual([])
+    })
+  })
+})
+
+describe('a message that left without an answer', () => {
+  /** Two of one text from one pane, both lost. */
+  async function pair(seen?: () => void) {
+    const ui = render(show(sessionTab))
+    await tick(0)
+    changes()
+    await typeAndSend()
+    await typeAndSend()
+    const ids = q().entries().map((e) => e.id)
+    stages(ids.map((id, i) => ({ client_msg_id: id, stage: 'entered', at: 1_001_000 + i * 2000, entered_at: 1_001_000 + i * 2000 })))
+    seen?.()
+    lose()
+    return { ui, ids }
+  }
+  const dismissFirst = () => act(() => { fireEvent.click(screen.getAllByRole('button', { name: t('deck.send.dismiss') })[0]) })
+  const other = echo(1_000_000, { id: 'x', text: 'other' })
+  const left = () => q().entries().map((e) => e.stage?.stage)
+
+  it('removed by the person: the other one of its text does not take its item', async () => {
+    await pair()
+    changes([echo(1_004_000)])
+    expect(left()).toEqual(['unknown', 'unknown'])
+    dismissFirst()
+    changes([echo(1_004_000), other])
+    expect(left()).toEqual(['unknown'])
+  })
+
+  it('the daemon calls it read, naming its item: out of the way, and the item stays its own', async () => {
+    const { ids } = await pair()
+    changes([echo(1_004_000)])
+    dismissFirst()
+    stages([{ client_msg_id: ids[0], stage: 'read', at: 1_005_000, item_id: 'u1004000' }])
+    lose() // the ledger forgets it again: it must not come back
+    await tick(60_000)
+    expect(left()).toEqual(['failed'])
+  })
+
+  it('the daemon calls it read with no item named: out of the way', async () => {
+    const { ids } = await pair()
+    dismissFirst()
+    stages([{ client_msg_id: ids[0], stage: 'read', at: 1_005_000 }])
+    lose()
+    changes([echo(1_004_000)])
+    expect(q().entries()).toEqual([])
+  })
+
+  it('an item carries its id: out of the way', async () => {
+    const { ids } = await pair()
+    dismissFirst()
+    changes([echo(1_002_000, { client_msg_id: ids[0] })])
+    changes([echo(1_004_000)])
+    expect(q().entries()).toEqual([])
+  })
+
+  it('its queue row stays its own: the other one has the second row', async () => {
+    const queued = [row, { ...row, at: 1_004_000 }]
+    await pair(() => changes([], { queued }))
+    expect(left()).toEqual(['queued', 'queued'])
+    dismissFirst()
+    changes([other], { queued })
+    expect(left()).toEqual(['queued'])
+  })
+
+  it('the last pane of the conversation gone, all of it is forgotten', async () => {
+    const { ui } = await pair()
+    dismissFirst()
+    ui.unmount()
+    act(() => releasePane(paneId))
+    render(show(sessionTab))
+    await tick(20_000)
+    changes()
+    await typeAndSend()
+    stages([{ client_msg_id: q().entries()[0].id, stage: 'entered', at: 1_030_000, entered_at: 1_030_000 }])
+    lose()
+    changes([echo(1_031_000)])
+    expect(q().entries()).toEqual([])
   })
 })

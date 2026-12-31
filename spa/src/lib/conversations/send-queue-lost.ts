@@ -33,7 +33,7 @@ export interface LostEvidence {
   live: boolean
   /** `coveredFrom` of the loaded window (host clock). */
   coveredFrom: number
-  /** `draftKey('', host, session)`: the suffix of every pane's queue of this conversation; their messages are judged along. */
+  /** `draftKey('', host, session)` (`conversationOf` of every pane's queue of this conversation): their messages are judged along. */
   scope?: string
 }
 
@@ -135,7 +135,8 @@ export function judgeQueue(list: readonly QueueEntry[], spent: readonly HeaderRo
   const since = (e: QueueEntry): number => Math.max(handedAt(e), e.lost!.at)
   // every message but the ones judged here; rows another message already stands for, one to one
   const rest = [...list.filter((e) => !judged.includes(e)), ...others]
-  const claims = [...spent.map((s) => ({ ...s, of: undefined })), ...rest.filter((e) => e.matched && e.claimAt !== undefined).map((e) => ({ text: e.claimText!, at: e.claimAt!, of: e }))]
+  // entries first: one that was removed has its row both as its claim and as a covered one, and it must know the row is its own
+  const claims = [...rest.filter((e) => e.matched && e.claimAt !== undefined).map((e) => ({ text: e.claimText!, at: e.claimAt!, of: e })), ...spent.map((s) => ({ ...s, of: undefined }))]
   const onRow = new Set<QueueEntry>()
   const shownRows = ev.shownRows.filter((r) => {
     const i = claims.findIndex((c) => c.at === r.at && c.text === r.text.trimEnd())
