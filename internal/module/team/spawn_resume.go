@@ -124,6 +124,7 @@ func (m *Module) reapOrphanSpawnSessions() {
 		}
 		// The server compares the tag where it kills (#2350): an owner that changed since the read above — the user cleared the
 		// tag, taking the session over — makes it decline, so nothing needs re-reading here.
+		// No deadline (#4526): the daemon answers nobody until this returns, so nobody can take the session over before a late kill.
 		killed, err := m.tmux.KillSessionIfTagged(id.SessionID, id.Instance, spawnTagOption, id.Tag)
 		switch {
 		case err != nil && !errors.Is(err, tmux.ErrNoSession):
