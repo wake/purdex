@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 type Handlers = Record<string, (...a: never[]) => void>
 let focusWindow: (win: unknown) => void = () => {}
-const wins: Array<{ wc: { setWindowOpenHandler: ReturnType<typeof vi.fn>; on: ReturnType<typeof vi.fn>; send: ReturnType<typeof vi.fn>; isLoadingMainFrame: () => boolean }; h: Handlers; winH: Handlers; open?: (d: { url: string }) => { action: string }; loadURL: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }> = []
+const wins: Array<{ wc: { setWindowOpenHandler: ReturnType<typeof vi.fn>; on: ReturnType<typeof vi.fn>; send: ReturnType<typeof vi.fn> }; h: Handlers; winH: Handlers; open?: (d: { url: string }) => { action: string }; loadURL: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }> = []
 
 vi.mock('electron', () => {
   class BrowserWindow {
@@ -17,7 +17,6 @@ vi.mock('electron', () => {
         setWindowOpenHandler: vi.fn((f) => { entry.open = f }),
         on: vi.fn((ev: string, f: never) => { entry.h[ev] = f }),
         send: vi.fn(),
-        isLoadingMainFrame: () => false,
       }
       this.webContents = entry.wc
       this.on = vi.fn((ev: string, f: never) => { entry.winH[ev] = f })
@@ -70,7 +69,7 @@ describe('MiniWindowManager guards its window', () => {
   it('still loads its page, moves to a tab and cleans up on close', () => {
     const v = views()
     const p = parent()
-    const m = new MiniWindowManager(v as never, () => [])
+    const m = new MiniWindowManager(v as never, () => [p])
     m.open(p, 'https://example.com/')
     const mini = wins[1]
     // The fourth argument is where the page's tabs go: the mini window has no tab strip.
@@ -88,11 +87,29 @@ describe('MiniWindowManager guards its window', () => {
     ['cannot be reached', () => { wins[0].wc.send.mockImplementation(() => { throw new Error('gone') }) }],
   ])('stays open when the parent window %s', (_name, lose) => {
     const p = parent()
-    const m = new MiniWindowManager(views() as never, () => [])
+    const m = new MiniWindowManager(views() as never, () => [p].filter((w) => !w.isDestroyed()))
     m.open(p, 'https://example.com/')
     lose(p)
     expect(() => m.moveToTab('mini-1')).not.toThrow()
     expect(wins[1].close).not.toHaveBeenCalled()
+  })
+
+  // #4490: a reload or an error page. Sent there the page would be lost, and another window is not where it came from.
+  it('stays open while the parent is not ready, and goes to no other window', () => {
+    const p = parent()
+    const other = parent()
+    let mains = [other]
+    const m = new MiniWindowManager(views() as never, () => mains)
+    m.open(p, 'https://example.com/')
+    focusWindow(other)
+    m.moveToTab('mini-1')
+    expect(wins[0].wc.send).not.toHaveBeenCalled()
+    expect(wins[1].wc.send).not.toHaveBeenCalled()
+    expect(wins[2].close).not.toHaveBeenCalled()
+    mains = [p, other]
+    m.moveToTab('mini-1')
+    expect(wins[0].wc.send).toHaveBeenCalledTimes(1)
+    expect(wins[2].close).toHaveBeenCalled()
   })
 
   describe('once the parent window is gone', () => {
@@ -104,10 +121,10 @@ describe('MiniWindowManager guards its window', () => {
       const m = new MiniWindowManager(views() as never, () => mains)
       m.open(p, 'https://example.com/', hostId)
       const mini = wins[1]
-      const opened = Array.from({ length: count }, () => ({ win: parent(), wc: wins.at(-1)!.wc, sent: wins.at(-1)!.wc.send }))
+      const opened = Array.from({ length: count }, () => ({ win: parent(), sent: wins.at(-1)!.wc.send }))
       mains = opened.map(({ win }) => win)
       p.isDestroyed = () => true
-      return { m, mini, opened, close: (i: number) => { opened[i].win.isDestroyed = () => true; mains = mains.filter((w) => w !== opened[i].win) } }
+      return { m, mini, opened, close: (i: number) => { opened[i].win.isDestroyed = () => true; mains = mains.filter((w) => w !== opened[i].win) }, ready: (...now: number[]) => { mains = now.map((i) => opened[i].win) } }
     }
 
     it('moves to the main window focused last, with its host, and closes', () => {
@@ -132,14 +149,14 @@ describe('MiniWindowManager guards its window', () => {
       expect(opened[1].sent).not.toHaveBeenCalled()
     })
 
-    it('passes over one whose SPA is loading again, and stays open when that is the only one', () => {
-      const { m, mini, opened } = orphan(2)
+    it('passes over one that is not ready, and stays open when that is the only one', () => {
+      const { m, mini, opened, ready } = orphan(2)
       focusWindow(opened[0].win)
       focusWindow(opened[1].win)
-      opened[0].wc.isLoadingMainFrame = opened[1].wc.isLoadingMainFrame = () => true
+      ready()
       m.moveToTab('mini-1')
       expect(mini.close).not.toHaveBeenCalled()
-      opened[0].wc.isLoadingMainFrame = () => false
+      ready(0)
       m.moveToTab('mini-1')
       expect(opened[0].sent).toHaveBeenCalledWith('browser-view:open-in-tab', URL_A)
       expect(opened[1].sent).not.toHaveBeenCalled()
