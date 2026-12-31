@@ -155,7 +155,7 @@ func (m *Module) killEndedSpawnSessions(leadHost, teamID string) error {
 	}
 	var first error
 	for _, op := range ops {
-		if _, err := m.tmux.KillSessionIfInstance(op.TmuxID, op.TmuxInstance); err != nil && !errors.Is(err, tmux.ErrNoSession) { // gone already: a replay after a lost answer
+		if _, err := m.tmux.KillSessionIfInstanceBounded(op.TmuxID, op.TmuxInstance); err != nil && !errors.Is(err, tmux.ErrNoSession) { // gone already: a replay after a lost answer
 			m.logf("[team] spawn %s: tmux session %s not killed on end: %v", op.ID, op.TmuxID, err)
 			if first == nil {
 				first = err
@@ -188,7 +188,7 @@ func (m *Module) killVoidedSpawnSession(leadHost, opID string) error {
 	if m.tmux == nil {
 		return fmt.Errorf("abandoned spawn session of op %s and no tmux on this daemon", opID)
 	}
-	if _, err := m.tmux.KillSessionIfInstance(op.TmuxID, op.TmuxInstance); err != nil && !errors.Is(err, tmux.ErrNoSession) {
+	if _, err := m.tmux.KillSessionIfInstanceBounded(op.TmuxID, op.TmuxInstance); err != nil && !errors.Is(err, tmux.ErrNoSession) {
 		return fmt.Errorf("spawn %s: tmux session %s not killed on void: %w", opID, op.TmuxID, err)
 	}
 	return nil

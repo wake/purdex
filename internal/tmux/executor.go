@@ -105,19 +105,7 @@ type Executor interface {
 	// expectedInstance AND the pane's foreground command is a shell, decided by the one server connection that sends
 	// (the launch panel, send_keys_shell.go). nil: sent; ErrGenerationMismatch (first) / ErrPaneBusy: declined, nothing typed.
 	SendKeysIfInstanceAndShell(sessionID, expectedInstance string, keys ...string) error
-	// KillSessionIfInstance kills the session id only when the tmux server's
-	// generation equals expectedInstance, evaluated by the SAME server
-	// connection that performs the kill — so a session created under one
-	// generation is never "killed" by name on the server that replaced it.
-	// See kill_session_conditional.go.
-	//
-	// (true, nil) killed; (false, nil) the server declined; (false, err) the
-	// invocation could not be completed and nothing was killed (err wraps
-	// ErrNoSession when the id is gone on the matching server).
-	KillSessionIfInstance(sessionID, expectedInstance string) (killed bool, err error)
-	// KillSessionIfTagged is KillSessionIfInstance that also requires the session's user option to still equal value (a spawn op
-	// id), judged by the same server in the same invocation. See kill_session_conditional.go.
-	KillSessionIfTagged(sessionID, expectedInstance, option, value string) (killed bool, err error)
+	ConditionalKills // the generation-guarded kills, and when one may have a deadline: kill_session_conditional.go
 	PasteText(target, text string) error
 	PaneCurrentPath(target string) (string, error)
 	PaneSessionName(target string) (string, error)

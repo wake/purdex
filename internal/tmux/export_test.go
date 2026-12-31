@@ -33,3 +33,18 @@ func ParseShellRefusalForTest(out string) error { return parseShellRefusal(out) 
 
 // ShellConditionForTest exposes the server-side shell condition so a test can have a real tmux evaluate it.
 func ShellConditionForTest() string { return shellCondition() }
+
+// SetKillDeadline shortens the deadline a conditional kill runs under; the previous one is restored at cleanup.
+func SetKillDeadline(t testing.TB, d time.Duration) {
+	prev := killContext
+	killContext = func() (context.Context, context.CancelFunc) { return context.WithTimeout(context.Background(), d) }
+	t.Cleanup(func() { killContext = prev })
+}
+
+// KillDeadline is how long a conditional kill may take outside tests.
+func KillDeadline() time.Duration {
+	ctx, cancel := killContext()
+	defer cancel()
+	at, _ := ctx.Deadline()
+	return time.Until(at)
+}
