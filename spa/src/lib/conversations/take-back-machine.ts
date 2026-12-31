@@ -121,10 +121,11 @@ type EntryFacts = Pick<QueueEntry, 'id' | 'state' | 'mode' | 'claimAt' | 'claimT
 const handed = (e: EntryFacts): boolean => e.state === 'sent' && e.mode !== undefined
 
 /** The header rows (an entry that claimed one stands for it), then the handed entries no row stands for yet. A stage other than `queued` says it is
- * not on the queue (e.g. its Enter went to a dialog); no stage (an older daemon) says nothing. */
-export function snapshotOf(header: readonly HeaderRow[], entries: readonly EntryFacts[]): QueueSnapshot {
+ * not on the queue (e.g. its Enter went to a dialog); no stage (an older daemon) says nothing. `wide` counts every unclaimed one that is not `read`:
+ * an `entered` one may be on the queue before the daemon says `queued`. */
+export function snapshotOf(header: readonly HeaderRow[], entries: readonly EntryFacts[], wide = false): QueueSnapshot {
   const snapshot = header.map((r) => ({ at: r.at, text: trimmed(r.text) }))
-  const loose = entries.filter((e) => handed(e) && e.claimAt === undefined && (e.stage === undefined || e.stage.stage === 'queued')).map((e) => ({ id: e.id, text: trimmed(e.text) }))
+  const loose = entries.filter((e) => handed(e) && e.claimAt === undefined && (wide ? e.stage?.stage !== 'read' : e.stage === undefined || e.stage.stage === 'queued')).map((e) => ({ id: e.id, text: trimmed(e.text) }))
   return { snapshot, loose, expected: [...snapshot.map((r) => r.text), ...loose.map((e) => e.text)].join('\n') }
 }
 
