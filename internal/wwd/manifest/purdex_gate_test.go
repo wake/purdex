@@ -123,11 +123,16 @@ func TestReleaseGateTaskListMatchesTheManifest(t *testing.T) {
 	if !slices.Equal(mod, []string{"mod-all", "mod-hooks"}) {
 		t.Errorf("release-gate.sh --mod sends %v, want mod-all and mod-hooks", mod)
 	}
+	// merge tasks that the gate runs as well: make lint (gofmt, go vet, the Linux vet of wwd), ESLint of spa/, the mod's own tests
+	merge := []string{"lint", "spa-lint", "mod-hooks"}
 	for _, name := range append(slices.Clone(listed), mod...) {
-		// lint and mod-hooks are merge tasks that the gate runs as well (make lint: gofmt, go vet, the Linux vet of wwd; mod-hooks: the
-		// mod's own tests)
-		if task := m.Tasks[name]; task == nil || (task.Class != wire.ClassRelease && name != "lint" && name != "mod-hooks") {
-			t.Errorf("release-gate.sh sends %s, which is not a release task (or lint, mod-hooks) of the manifest", name)
+		if task := m.Tasks[name]; task == nil || (task.Class != wire.ClassRelease && !slices.Contains(merge, name)) {
+			t.Errorf("release-gate.sh sends %s, which is not a release task (or one of %v) of the manifest", name, merge)
+		}
+	}
+	for _, name := range merge {
+		if !slices.Contains(listed, name) && !slices.Contains(mod, name) {
+			t.Errorf("release-gate.sh does not send %s: nothing else runs it on the release commit", name)
 		}
 	}
 	// every release task is in the gate, the --mod ones included (the lead sends them only when cmd/pdx/plugin changed)
