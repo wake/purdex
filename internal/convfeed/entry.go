@@ -449,8 +449,8 @@ type Header struct {
 	Queued   []convmodel.Queued // messages waiting in Claude Code's queue, oldest first
 	// HiddenQueued counts queued harness (system) entries that Queued leaves out; not on the wire.
 	HiddenQueued int
-	// QueueCut: Claude Code's queue may hold rows that neither Queued nor HiddenQueued accounts for, or the tracker is at
-	// its cap and about to drop one, so a row's absence proves nothing.
+	// QueueCut: the tracker is at its cap, or since the queue was last known empty it dropped a row or could not read a
+	// line, so a row's absence proves nothing.
 	QueueCut   bool
 	Background Background // background work still running (shell commands, subagents, other); zero when none or unknown
 	Live       bool

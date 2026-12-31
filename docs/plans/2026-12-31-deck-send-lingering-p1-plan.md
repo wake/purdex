@@ -26,7 +26,7 @@
 
 ### A4　重連送整份階段、佇列漏列
 - `ws.go` 的 `sendFirst`：增量那條路在 `conversation.changes` 之後送 `conversation.stages`，內容 `{ full: true, stages: [...] }`，空的也送。順序同 `sendSnapshot`：先取 `seqOf`，再 `snapshot`，送出後設 `stagesSeq`。唯讀 provider 不送。
-- `headerJSON` 加 `queue_cut`（omitempty）；值取自 `convfeed.Header.QueueCut`（到上限，或擠掉的列還沒確定離開）；`observeStages` 的 `lossy` 仍只看列數，帳本自己記憶漏列並有 30 分鐘期限。
+- `headerJSON` 加 `queue_cut`（omitempty）；值取自 `convfeed.Header.QueueCut`（到上限，或曾經擠掉列、曾有讀不到的超大行，直到佇列確定清空）；`observeStages` 的 `lossy` 仍只看列數，帳本自己記憶漏列並有 30 分鐘期限。
 - 新測試：重連時帳本已刪掉的 id 不在整份裡；空帳本送空的整份；整份之後的變化仍會送、不重複；快照那條路不另送；佇列 50 列（含隱藏的）→ `queue_cut`，49 列沒有。
 
 `stages.go` 現在 665 行，上限 800。

@@ -76,8 +76,8 @@ type Normalizer struct {
 	entry                string // entrypoint (cli / sdk-cli) of the last row that had one
 	entryBefore          string // the same, as it was before the current row
 
-	queue []qEntry // Claude Code's prompt queue, oldest first (queue.go)
-	lost  int      // rows dropped from queue that may still be in Claude Code's
+	queue        []qEntry // Claude Code's prompt queue, oldest first (queue.go)
+	maybeMissing bool     // Claude Code's queue may hold rows that queue lacks
 
 	// Subagent mode (NormalizeSubagent): the file is an agent's own, so its
 	// sidechain rows count, and its first prompt is the brief.

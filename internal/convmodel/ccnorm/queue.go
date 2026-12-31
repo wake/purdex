@@ -131,7 +131,6 @@ func (n *Normalizer) queueRemove(text string) {
 		n.skip("queue:remove-fifo")
 		return
 	}
-	n.leftUnseen()
 	n.skip("queue:remove-unmatched")
 }
 
@@ -149,13 +148,12 @@ func (n *Normalizer) queueRow(l *rawLine, op string) {
 		}
 		if len(n.queue) >= maxQueueEntries {
 			n.queue = n.queue[1:]
-			n.lost++
+			n.maybeMissing = true
 			n.skip("queue:overflow")
 		}
 		n.queue = append(n.queue, newQEntry(text, l.at))
 	case "dequeue":
 		if len(n.queue) == 0 {
-			n.leftUnseen()
 			n.skip("queue:dequeue-empty")
 			return
 		}
@@ -181,24 +179,16 @@ func (n *Normalizer) queuedOut() []Queued {
 	return out
 }
 
-// QueueCut says the queue may be missing rows: it is at its cap, or a row it dropped has not certainly left Claude Code's.
-func (n *Normalizer) QueueCut() bool { return len(n.queue) >= maxQueueEntries || n.lost > 0 }
+// QueueCut says the queue may be missing rows: it is at its cap, or since it was last known empty it dropped a row or an
+// unread line may have been an enqueue.
+func (n *Normalizer) QueueCut() bool { return len(n.queue) >= maxQueueEntries || n.maybeMissing }
 
 // hideQueue drops every row without knowing they left Claude Code's queue.
-func (n *Normalizer) hideQueue() {
-	n.lost += len(n.queue)
-	n.queue = nil
-}
+func (n *Normalizer) hideQueue() { n.queue, n.maybeMissing = nil, true }
 
-// clearQueue is for when Claude Code's queue is empty.
-func (n *Normalizer) clearQueue() { n.queue, n.lost = nil, 0 }
-
-// leftUnseen accounts for a row that left the queue and is not one of the kept ones: one of the dropped.
-func (n *Normalizer) leftUnseen() {
-	if n.lost > 0 {
-		n.lost--
-	}
-}
+// clearQueue is for when Claude Code's queue is empty. Nothing else lifts maybeMissing: leaning to "unsure" is on
+// purpose, its readers only hold back from concluding that a message did not arrive.
+func (n *Normalizer) clearQueue() { n.queue, n.maybeMissing = nil, false }
 
 // HiddenQueued is how many queued entries the header hides (the harness's own: task notifications, reminders…). Recall
 // (K-1b) needs it: Up pops everything the queue holds, so "only user messages are queued" means this is zero.
