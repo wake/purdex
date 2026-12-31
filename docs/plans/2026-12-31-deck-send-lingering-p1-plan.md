@@ -33,11 +33,13 @@
 
 ## P1b　SPA：計時、認領、結清（`spa/src/lib/conversations`）
 
+分兩張 PR（合在一起超過 800 行）：B1～B3 一張，合併後 B4 一張。
+
 ### B1　型別
 - `types.ts` 的 `Stage`、`send-queue.ts` 的 `StageMark` 加三個選填欄位；`setStages` 的「相同」判斷納入它們。
 
 ### B2　計時器與一次只送一則
-- `seenDeadline(e)`：不是 `sent`、沒有 `handedAt`、或階段是 `queued`／`read` → 無；`received`／`filled`／`entered` → `handedAt + 60 s`；其他 → `handedAt + 10 s`。`staleHanded` 用同一個函式。
+- `seenDeadline(e)`：不是 `sent`、沒有 `handedAt`、已認領到列、或階段是 `queued`／`read` → 無；`received`／`filled`／`entered` → `handedAt + 60 s`；其他 → `handedAt + 10 s`。`staleHanded` 用同一個函式。
 - `emit` 依它排、重排、取消計時器（記住排定的時間，不同才重排），`settle` 不再自己排。
 - 恢復：`maybe` 的 entry 若階段是 `queued`／`read`，或 `entered` 且未到期 → `sent`，清 `outcome`，補 `mode`（階段的，沒有就 `fill`），`handedAt` 沒有才設為現在。在 `setStages` 的「相同就跳過」之前做，`settle` 進 `maybe` 時也做。
 - `pump`：有任何 `sending` 就不送。
@@ -45,6 +47,8 @@
 
 ### B3　用 `queue_at` 認領
 - `claimRows` 的順序：`spent` 先占用列 → 既有認領 → 有 `queue_at` 的 entry（`sending`、`sent`）認領 `at` 相同的列 → 其他。現在 `spent` 不占用列，要補。
+- 同一則自己的 `queue_at` 與 `claimAt` 不同 → 保留既有認領之前先放掉，連 `claimAt`、`claimText` 一起清。
+- 收回快照（`take-back-machine.ts` 的 `snapshotOf`）的 `loose` 只算沒有階段的，或階段是 `queued` 的。
 - 同一時間有多列時取文字相同的（列會截到 2,000 字，比對前先截）；只有一列時也要文字相符，不符就不認領。
 - entry 記住認領到的列的文字；`coveredOf` 與 `leave` 用它。`leave` 時沒有認領但有 `queue_at`，也記進 `spent`。
 - 測試：兩端時鐘差 10 秒仍只有一個氣泡；`sending` 時也只有一個；截斷的長訊息也只有一個；同時間別人的列不被蓋掉；既有認領不被同時間的另一則搶走；只看到 `read`、header 仍列著那一列 → 列不露出，header 移除後 `spent` 清空。
