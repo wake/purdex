@@ -20,7 +20,7 @@ export class MiniWindowManager {
 
   constructor(
     private viewManager: BrowserViewManager,
-    /** The open main windows whose SPA has said it is ready. */
+    /** The open main windows whose SPA is ready to receive. */
     private mainWindows: () => BrowserWindow[],
   ) {
     app.on('browser-window-focus', (_event, win) => {
@@ -72,8 +72,9 @@ export class MiniWindowManager {
 
     // Notify the parent window's SPA to open a new tab; once that window is gone, the main window used last
     try {
-      const target = entry.parentWindow.isDestroyed() ? this.lastMainWindow() : entry.parentWindow
-      if (!target) return
+      const parent = entry.parentWindow
+      const target = parent.isDestroyed() ? this.lastMainWindow() : this.mainWindows().find((win) => win === parent)
+      if (!target) return // none, or not ready: keep the page here (#4490)
       target.webContents.send('browser-view:open-in-tab', url, ...(entry.hostId ? [entry.hostId] : []))
     } catch { return } // no window took the page: keep it here (#4405)
 
@@ -84,8 +85,7 @@ export class MiniWindowManager {
   }
 
   private lastMainWindow(): BrowserWindow | undefined {
-    // Loading again (a reload, a crash): nothing listens yet, and a tab sent there would be lost.
-    const open = this.mainWindows().filter((win) => !win.webContents.isLoadingMainFrame())
+    const open = this.mainWindows()
     return this.focused.find((win) => open.includes(win)) ?? open.at(-1)
   }
 

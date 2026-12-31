@@ -5,6 +5,7 @@ import { WindowManager } from './window-manager'
 import { BrowserViewManager } from './browser-view-manager'
 import { BrowserHostSessions } from './browser-host-session'
 import { MiniWindowManager } from './mini-browser-window'
+import { ReadyWindows } from './ready-windows'
 import { registerBrowserViewIpc } from './browser-view-ipc'
 import { registerFsIpc } from './fs-ipc'
 import { createTray, isTrayVisible } from './tray'
@@ -41,12 +42,12 @@ const browserHostSessions = new BrowserHostSessions({
 })
 const browserViewManager = new BrowserViewManager(browserHostSessions)
 const miniWindowManager = new MiniWindowManager(browserViewManager, () =>
-  windowManager.getAllWindows().filter((win) => readyWebContentsIds.has(win.webContents.id)))
+  windowManager.getAllWindows().filter((win) => readyWindows.has(win.webContents.id)))
 const localDaemon = createLocalDaemon(nodeDeps((m) => console.log(m)))
 windowManager.setOnWindowClosed((win) => {
   browserViewManager.cleanupForWindow(win)
   try {
-    readyWebContentsIds.delete(win.webContents.id)
+    readyWindows.delete(win.webContents.id)
   } catch {
     // webContents already destroyed — id no longer relevant, ignore.
   }
@@ -68,10 +69,14 @@ interface ExecutionDeeplink {
   host?: string
 }
 
-// Renderers that have signalled `spa:ready` and can receive a broadcast now.
-// A deeplink arriving before any SPA is ready (cold start) is buffered and
-// flushed to the first renderer that becomes ready.
-const readyWebContentsIds = new Set<number>()
+// Renderers that can receive a broadcast now. A deeplink arriving while no SPA
+// is ready (cold start, a reload) is buffered and flushed to the first renderer
+// that becomes ready.
+const readyWindows = new ReadyWindows<Electron.WebContents>((wc) => {
+  const drain = pendingDeeplinks
+  pendingDeeplinks = []
+  for (const dl of drain) wc.send(DEEPLINK_CHANNEL, dl)
+})
 let pendingDeeplinks: ExecutionDeeplink[] = []
 // macOS `open-url` and the initial argv deeplink can arrive before the app is
 // ready — BrowserWindow cannot be created yet, so raw URLs wait here.
@@ -99,15 +104,14 @@ function findDeeplinkArg(argv: readonly string[]): string | null {
 }
 
 // Deliver a deeplink to a SINGLE window (the focused one if ready, else the first
-// ready one); buffer if none are ready yet (cold start). Broadcasting to every
-// renderer made each one run the resolver and open its own detail page while
-// fighting for focus — the deeplink names one execution, so exactly one window
-// should react. The cold-start buffer is still drained to a single window by the
-// spa:ready handler below.
+// ready one); buffer if none are ready. Broadcasting to every renderer made each
+// one run the resolver and open its own detail page while fighting for focus —
+// the deeplink names one execution, so exactly one window should react. The
+// buffer is drained to a single window too, see readyWindows.
 function deliverDeeplink(dl: ExecutionDeeplink): void {
   const ready = windowManager
     .getAllWindows()
-    .filter((win) => !win.isDestroyed() && readyWebContentsIds.has(win.webContents.id))
+    .filter((win) => !win.isDestroyed() && readyWindows.has(win.webContents.id))
   const target = pickDeeplinkTarget(ready, BrowserWindow.getFocusedWindow())
   if (!target) {
     pendingDeeplinks.push(dl)
@@ -199,18 +203,10 @@ function registerIpcHandlers(): void {
     notification.show()
   })
 
-  // Deeplink readiness — track which renderers can receive a broadcast and
-  // flush any deeplink that arrived before an SPA was ready (cold start).
+  // Readiness — track which renderers can receive a broadcast (readyWindows).
   // This is an additional `spa:ready` listener alongside the per-window ones
   // in WindowManager; both fire independently.
-  appIpc.on('spa:ready', (event) => {
-    readyWebContentsIds.add(event.sender.id)
-    if (pendingDeeplinks.length > 0) {
-      const drain = pendingDeeplinks
-      pendingDeeplinks = []
-      for (const dl of drain) event.sender.send(DEEPLINK_CHANNEL, dl)
-    }
-  })
+  appIpc.on('spa:ready', (event) => readyWindows.add(event.sender))
 
   // SPA requests its window to be focused (after handling notification click)
   appIpc.on('notification:focus-window', (event) => {
