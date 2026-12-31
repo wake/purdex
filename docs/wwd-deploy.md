@@ -683,7 +683,7 @@ scripts/release-gate.sh [--no-cache] [--mod] [--skip <task>]... <commit>
   tasks are done the clone must still be at the commit, or the gate fails.
 * **The tasks**, all sent at once, each by its own `pdx test <task> --json` that waits for its job (there is no `pdx jobs wait`, and `--json` has the
   job id, the host and `cache_hit`): `go-all`, `spa-full`, `tsc-force`, `tsc-electron`, `e2e`, `lint`, `spa-lint`, `wwd-linux`, `wwd-linux-vet`, and the scripts' own tests
-  (`wwd-scripts-mysql`, `-c2`, `-c2-stub`, `-deploy`, `-gate`). `--mod` adds `mod-all`: send it only when `cmd/pdx/plugin` changed.
+  (`wwd-scripts-mysql`, `-c2`, `-c2-stub`, `-deploy`, `-gate`). `--mod` adds `mod-all` and `mod-hooks`: use it only when `cmd/pdx/plugin` changed.
   `purdex_gate_test.go` keeps the script's list and the manifest in step.
 * **The table** has one row per task: pass or FAIL, the job's exit, the host it ran on, the job id, `ran` or `cache`, the seconds. The last line counts
   them. A pass is `pdx test`'s exit 0 **and** a report that says so (this task, `succeeded`, exit 0, with a job id and a host); a task that gave no
