@@ -52,6 +52,7 @@ func TestExecstatCountsTmuxForks(t *testing.T) {
 		{"SendKeys", 1, func(r *tmux.RealExecutor) { _ = r.SendKeys("%1", "a") }},
 		{"PasteText (load+paste)", 2, func(r *tmux.RealExecutor) { _ = r.PasteText("%1", "hi") }},
 		{"CapturePaneContent", 1, func(r *tmux.RealExecutor) { _, _ = r.CapturePaneContent("%1", 10) }},
+		{"PaneScreen", 1, func(r *tmux.RealExecutor) { _, _, _ = r.PaneScreen(ctx, "%1", "@a") }},
 		{"ResizeWindow", 1, func(r *tmux.RealExecutor) { _ = r.ResizeWindow("%1", 80, 24) }},
 		{"SetWindowOption", 1, func(r *tmux.RealExecutor) { _ = r.SetWindowOption("%1", "a", "b") }},
 		{"ShowHooksGlobal", 1, func(r *tmux.RealExecutor) { _, _ = r.ShowHooksGlobal() }},

@@ -65,7 +65,11 @@ func (m *Module) spawnRegister(op spawnRow) (*team.Origin, bool) {
 	last := "" // what the previous poll found missing: the timeout's detail says it (#2853)
 	for {
 		if m.now() >= op.LaunchedAt+m.spawnBudget {
-			m.timeOutSpawn(op, last)
+			seen := m.lookAtTimedOutPane(op, last)
+			if m.stopping() { // meanwhile: the next boot times it out
+				return nil, false
+			}
+			m.timeOutSpawn(op, seen)
 			return nil, false
 		}
 		o, missing := m.paneState(op.PaneID) // one read of the frames and the registry per poll
@@ -91,7 +95,7 @@ func (m *Module) spawnRegister(op spawnRow) (*team.Origin, bool) {
 	}
 }
 
-// timeOutSpawn takes the timeout's decision before anything else (P4-5
+// timeOutSpawn takes the timeout's decision before it acts (P4-5
 // re-review): one compare-and-set from launched to
 // failed{member_start_timeout}, which excludes the registration's own CAS
 // from launched (the same row and step). Only its winner kills the session,
@@ -99,6 +103,7 @@ func (m *Module) spawnRegister(op spawnRow) (*team.Origin, bool) {
 // or another timeout, touches nothing. A daemon that dies between the CAS
 // and the kill leaves the session of a failed op behind.
 func (m *Module) timeOutSpawn(op spawnRow, lastSeen string) {
+	m.spawnSeen.set(op.ID, lastSeen) // before the op fails: a POST that reads it right then says why; unread if the timeout loses
 	won, err := m.store.FailSpawnOpAtStep(op.ID, team.StepLaunched, team.SpawnReasonStartTimeout, m.now())
 	if err != nil {
 		m.logf("[team] spawn %s: %v", op.ID, err)
@@ -107,7 +112,6 @@ func (m *Module) timeOutSpawn(op spawnRow, lastSeen string) {
 		return
 	}
 	m.logf("[team] spawn %s failed: %s (last seen: %s)", op.ID, team.SpawnReasonStartTimeout, lastSeen)
-	m.spawnSeen.set(op.ID, lastSeen)
 	m.releaseMemberName(op.ID) // now: the runner reaps the op later (reapFailedSpawn), but that is a second read that can fail
 	m.rosterChanged()          // the timeout is committed: the seat is free again (in_use)
 	m.kickFacts()              // a forwarded op's spawn_failed fact is committed with it
@@ -159,7 +163,11 @@ func (m *Module) startTimeoutDetail(op spawnRow) string {
 	if op.LaunchedAt > 0 && op.UpdatedAt >= op.LaunchedAt {
 		waited = fmt.Sprintf("已等 %d 秒", (op.UpdatedAt-op.LaunchedAt)/1000)
 	}
-	if v, ok := m.spawnSeen.get(op.ID); ok && v != "" { // lost with a restart (or aged out): then only the seconds are said
+	v, ok := m.spawnSeen.get(op.ID)
+	if ok && v == sawTrustDialog { // not a busy host: the same question waits for every retry (#4521)
+		return fmt.Sprintf("member 停在 Claude Code 的資料夾信任確認：%s 還沒有被信任。請使用者在這個目錄開一次 Claude Code 並同意，再重新 spawn；同意之前重試只會再逾時", op.Cwd)
+	}
+	if ok && v != "" { // lost with a restart (or aged out): then only the seconds are said
 		if waited != "" {
 			waited += "；"
 		}
