@@ -104,7 +104,8 @@ Review: codex (gpt-5.6-sol, low) on spec + plan, 10 findings (1 critical: one ca
   `app.setBadgeCount(|S|)` (0 clears the Dock badge). So one card resolved by one window and not yet by another
   counts once.
 - Main drops a window's report when the window closes, **and** when its renderer goes away or reloads
-  (`render-process-gone`, a main-frame navigation / reload start), then recomputes; the reloaded SPA reports afresh.
+  (`render-process-gone`, its document being replaced: a main-frame navigation that commits, or fails to an error
+  page), then recomputes; the reloaded SPA reports afresh.
 - Outside Electron `window.electronAPI` is absent and the SPA sends nothing.
 
 ## 4. Behaviour per platform
