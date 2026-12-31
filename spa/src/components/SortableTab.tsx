@@ -133,7 +133,7 @@ export function SortableTab({ tab, isActive, pinned, onSelect, onClose, onMiddle
         onMouseLeave={handleMouseLeave}
         onContextMenu={handleContextMenu}
         data-active={String(isActive)}
-        className={`group relative flex items-center justify-center w-9 rounded-[6px] cursor-pointer transition-colors duration-150 ease-out ${
+        className={`group relative flex items-center justify-center w-9 flex-shrink-0 rounded-[6px] cursor-pointer transition-colors duration-150 ease-out ${
           isActive
             ? 'text-white bg-surface-active border border-transparent'
             : 'text-text-muted hover:text-text-primary bg-surface-secondary hover:bg-surface-hover border border-transparent'
