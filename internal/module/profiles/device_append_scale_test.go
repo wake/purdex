@@ -1,8 +1,10 @@
 package profiles
 
 import (
+	"encoding/json"
 	"fmt"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"testing"
@@ -50,37 +52,49 @@ func appendSections(t *testing.T, n int) (Section, Section) {
 }
 
 // The guard is linear in the payload (a per-id scan of the stored order made it quadratic). A time limit fails on a busy
-// host, so this compares CPU time at two sizes: 4x the tabs costs about 4x when linear and 16x when quadratic.
+// host, so the guard's CPU time is compared with the CPU time of just parsing the same payloads. profilehash.Sum is left out
+// of that baseline, so a non-linear Sum is caught too. Measured ratio: about 5-6 when linear, above 20 with a per-id scan;
+// 12 is the geometric middle.
 func TestDeviceAppendGuard_StaysLinearWithManyTabs(t *testing.T) {
-	const small, large = 7500, 30000
-	const limit = 8.0 // geometric middle of 4 and 16
-	smallStored, smallIn := appendSections(t, small)
-	largeStored, largeIn := appendSections(t, large)
-	measure := func(stored, in Section) time.Duration {
-		runtime.GC() // keep earlier garbage out of this measurement
+	const n = 30000
+	const limit = 12.0
+	stored, in := appendSections(t, n)
+	measure := func(f func() error) time.Duration {
+		runtime.GC()
+		defer debug.SetGCPercent(debug.SetGCPercent(-1)) // collector cost depends on the rest of the process
 		start := cpuTime(t)
-		if err := deviceAppendGuard(stored, in); err != nil {
+		if err := f(); err != nil {
 			t.Fatal(err)
 		}
 		return cpuTime(t) - start
 	}
-	// Interleaved, and the minimum of each, so a slow spell does not land on one size only.
-	var minSmall, minLarge time.Duration
+	guard := func() error { return deviceAppendGuard(stored, in) }
+	parse := func() error {
+		for _, raw := range []json.RawMessage{stored.Payload, in.Payload} {
+			var v any
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	// Interleaved, and the minimum of each, so a slow spell does not land on one side only.
+	var minGuard, minParse time.Duration
 	for i := 0; i < 3; i++ {
-		s, l := measure(smallStored, smallIn), measure(largeStored, largeIn)
-		if i == 0 || s < minSmall {
-			minSmall = s
+		g, p := measure(guard), measure(parse)
+		if i == 0 || g < minGuard {
+			minGuard = g
 		}
-		if i == 0 || l < minLarge {
-			minLarge = l
+		if i == 0 || p < minParse {
+			minParse = p
 		}
 	}
-	if minSmall <= 0 {
-		t.Fatalf("no CPU time measured for %d tabs, cannot form a ratio", small)
+	if minParse <= 0 {
+		t.Fatal("no CPU time measured for parsing, cannot form a ratio")
 	}
-	ratio := float64(minLarge) / float64(minSmall)
-	t.Logf("CPU ratio %.2f (%d tabs: %v, %d tabs: %v)", ratio, small, minSmall, large, minLarge)
+	ratio := float64(minGuard) / float64(minParse)
+	t.Logf("CPU ratio %.2f (guard %v, parse %v, limit %.1f)", ratio, minGuard, minParse, limit)
 	if ratio >= limit {
-		t.Fatalf("the guard is not linear: %v CPU for %d tabs, %v CPU for %d tabs, ratio %.2f, limit %.1f", minSmall, small, minLarge, large, ratio, limit)
+		t.Fatalf("the guard is not linear: guard %v CPU, parsing %v CPU, ratio %.2f, limit %.1f", minGuard, minParse, ratio, limit)
 	}
 }
