@@ -62,7 +62,7 @@ func (m *Module) spawnCreate(op spawnRow) bool {
 	id, err := m.paneIdentity("=" + op.TmuxName + ":")
 	if err != nil || id.Instance != info.TmuxInstance || id.SessionID != info.TmuxID || id.Tag != op.ID {
 		m.logf("[team] spawn %s: tmux session %s (%s, generation %q) is not confirmed as ours: %+v %v", op.ID, op.TmuxName, info.TmuxID, info.TmuxInstance, id, err)
-		m.killSpawnSession(op.ID, info.TmuxID, info.TmuxInstance)
+		m.killSpawnSession(op.ID, info.TmuxID, info.TmuxInstance) // the shell is still empty here, as at the other kills before a failSpawn below: why a timeout is harmless, see tmux.ConditionalKills
 		m.failSpawn(op.ID, team.SpawnReasonCreateFailed)
 		return false
 	}

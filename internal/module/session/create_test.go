@@ -89,6 +89,27 @@ func TestCreateSessionTagged_AHalfDoneCreateLeavesNoSession(t *testing.T) {
 	assert.Equal(t, []tmux.KillIfInstanceCall{{SessionID: "$0", Expected: "4471:1788740000"}}, fake.KillIfInstanceCalls())
 }
 
+type unboundedKillFails struct {
+	*tmux.FakeExecutor
+	t *testing.T
+}
+
+func (u unboundedKillFails) KillSessionIfInstance(string, string) (bool, error) {
+	u.t.Error("the cleanup kill has no deadline: a hung tmux would hold the create critical section (#4526)")
+	return false, nil
+}
+
+func TestCreateSessionTagged_TheHalfDoneCleanupHasADeadline(t *testing.T) {
+	mod, _, fake := newTestModule(t)
+	fake.SetInstance("4471:1788740000")
+	mod.tmuxInstanceFn = func(context.Context) string { return "4471:1788740000" }
+	mod.tmux = unboundedKillFails{fake, t}
+	fake.FailSetTag = true
+	_, err := mod.CreateSessionTagged("tm-1111111122", t.TempDir(), SessionTag{Option: "@pdx_spawn_op", Value: "11111111-2222-4333-8444-555555555555"})
+	require.Error(t, err)
+	assert.Len(t, fake.KillIfInstanceCalls(), 1)
+}
+
 // P4-5 re-review: a new-session that made nothing printed no id, so nothing
 // is killed — not the session of that name another process made just
 // after, untagged, on the same server. Mutation gate: clean up by name → red.

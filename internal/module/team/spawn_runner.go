@@ -29,8 +29,7 @@ type tmuxOps interface {
 	PaneIdentity(ctx context.Context, target, option string) (tmux.PaneIdentity, error)
 	ListSessions(ctx context.Context) ([]tmux.TmuxSession, error)
 	SendKeysIfInstanceTarget(sessionID, window, expectedInstance string, keys ...string) (bool, error)
-	KillSessionIfInstance(sessionID, expectedInstance string) (bool, error)
-	KillSessionIfTagged(sessionID, expectedInstance, option, value string) (bool, error)
+	tmux.ConditionalKills
 }
 
 // initSpawn resolves the runner's seams. Each service is a hard error, as
@@ -181,8 +180,10 @@ func (m *Module) abortSpawn(id, tmuxID, inst string, err error) {
 // It reports whether nothing of it is left to kill: killed, already gone, or a generation that moved on (whatever holds
 // the id now is not this op's); false is a kill that failed and may be tried again.
 func (m *Module) killSpawnSession(opID, tmuxID, inst string) (settled bool) {
-	killed, err := m.tmux.KillSessionIfInstance(tmuxID, inst)
-	if err != nil || !killed {
+	killed, err := m.tmux.KillSessionIfInstanceBounded(tmuxID, inst)
+	if errors.Is(err, context.DeadlineExceeded) {
+		m.logf("[team] spawn %s: kill_timeout", opID) // the session may still be there
+	} else if err != nil || !killed {
 		m.logf("[team] spawn %s: tmux session %s not killed (generation moved or gone): %v", opID, tmuxID, err)
 	}
 	return err == nil || errors.Is(err, tmux.ErrNoSession)
