@@ -7,6 +7,7 @@ import { flushSync } from 'react-dom'
 import { ChatCircleDots, Check } from '@phosphor-icons/react'
 import { answerAsk, buildAnswers, checkReply, replyToAsk, type AskDecideResult, type OpenAsk, type ReplyRefusal } from '../../lib/conversations/asks'
 import { dockKey, dockSignature, readDockDraft, writeDockDraft, type DockDraft } from '../../lib/conversations/dock-memory'
+import { beginDockSend, endDockSend, forgetDockSend, showDockFailure } from '../../lib/conversations/dock-send-memory'
 import { noteDeckPane } from '../../lib/conversations/fold-memory'
 import { selectAskChatV1, useNexHostStore } from '../../stores/useNexHostStore'
 import { useI18nStore } from '../../stores/useI18nStore'
@@ -18,7 +19,7 @@ const REPLY_REFUSAL_KEY: Record<ReplyRefusal, string> = {
 }
 
 export function QuestionDock({ ctx }: { ctx: DeckFooterContext }) {
-  const { cards, markAnswered, finishAnswered } = useDockCards(ctx.paneKey, `${ctx.hostId}\0${ctx.sessionId}`, ctx.approvals, ctx.items)
+  const cards = useDockCards(ctx.paneKey, `${ctx.hostId}\0${ctx.sessionId}`, ctx.approvals, ctx.items)
   const askChat = useNexHostStore(selectAskChatV1(ctx.hostId))
   useEffect(() => noteDeckPane(ctx.paneKey), [ctx.paneKey])
   const t = useI18nStore((s) => s.t)
@@ -27,7 +28,7 @@ export function QuestionDock({ ctx }: { ctx: DeckFooterContext }) {
   return (
     <div data-testid="question-dock" data-question-dock className="flex min-h-0 flex-col border-t border-border-subtle px-3 pt-2">
       {/* re-keyed by approval and by its questions: a card for another request (or the same id asked anew) is another card, with its own draft */}
-      <AskCard key={`${card.ask.id}\0${dockSignature(card.ask.questions)}`} card={card} ctx={ctx} askChat={askChat} markAnswered={markAnswered} finishAnswered={finishAnswered} />
+      <AskCard key={`${card.ask.id}\0${dockSignature(card.ask.questions)}`} card={card} ctx={ctx} askChat={askChat} />
       {cards.length > 1 && <div data-testid="dock-more" className="mt-1 shrink-0 deck-t-down text-text-muted">{t('deck.dock.more', { n: cards.length - 1 })}</div>}
     </div>
   )
@@ -37,22 +38,20 @@ interface CardProps {
   card: DockCard
   ctx: DeckFooterContext
   askChat: boolean
-  markAnswered: (id: string) => void
-  finishAnswered: (id: string, ok: boolean) => void
 }
 
-type Failure = 'network' | 'failed' | ReplyRefusal
-
-function AskCard({ card, ctx, askChat, markAnswered, finishAnswered }: CardProps) {
+function AskCard({ card, ctx, askChat }: CardProps) {
   const t = useI18nStore((s) => s.t)
-  const { ask, phase, sending: pending } = card
+  const { ask, phase, send } = card
+  const pending = send?.state === 'sending'
   const key = dockKey(ctx.paneKey, ask.id)
   const [draft, setDraft] = useState<DockDraft>(() => readDockDraft(key, ask.questions))
-  const [failure, setFailure] = useState<Failure | null>(null)
-  const [terminalOnly, setTerminalOnly] = useState(false)
-  const [rejected, setRejected] = useState('')
+  const [refusal, setRefusal] = useState<ReplyRefusal | null>(null) // of the reply as typed: nothing was sent
+  const sig = dockSignature(ask.questions)
+  const failed = send?.state === 'failed' && (send.sig === null || send.sig === sig) ? send.failure : null
+  useEffect(() => { if (failed) showDockFailure(key, sig) }, [failed, key, sig])
   const scroll = useRef<HTMLDivElement>(null)
-  const update = (next: DockDraft) => { setDraft(next); writeDockDraft(key, next); setFailure(null); setRejected('') }
+  const update = (next: DockDraft) => { setDraft(next); writeDockDraft(key, next); setRefusal(null); forgetDockSend(key) }
 
   if (phase.kind === 'changed') {
     return <Shell><div data-testid="dock-locked" role="status" className="min-h-0 overflow-y-auto py-2 deck-t-up text-text-muted">{t('deck.dock.changed')}</div></Shell>
@@ -61,7 +60,9 @@ function AskCard({ card, ctx, askChat, markAnswered, finishAnswered }: CardProps
     return <Shell><div data-testid="dock-answered-terminal" role="status" className="min-h-0 overflow-y-auto py-2 deck-t-up text-text-muted">{t('deck.dock.answered_terminal', { text: phase.text })}</div></Shell>
   }
 
-  const readOnly = ask.terminalOnly || terminalOnly
+  const readOnly = ask.terminalOnly || failed?.reason === 'terminal_only'
+  const rejected = failed?.reason === 'rejected' ? failed.message : '' // the daemon's own words; the card stays open to be fixed
+  const failure = refusal ? REPLY_REFUSAL_KEY[refusal] : failed?.reason === 'network' ? 'deck.dock.err_network' : failed?.reason === 'failed' ? 'deck.dock.err_failed' : null
   const answers = buildAnswers(ask.questions, draft.picks)
   // one question at a time; a read-only card has nothing to page through and lists them all
   const paged = !readOnly && ask.questions.length > 1
@@ -78,23 +79,16 @@ function AskCard({ card, ctx, askChat, markAnswered, finishAnswered }: CardProps
     ;(seen ? control : box.querySelector<HTMLElement>('[data-testid="dock-question"]'))?.focus({ preventScroll: true })
   }
 
-  const settle = async (send: () => Promise<AskDecideResult>) => {
-    setRejected('')
-    setFailure(null)
-    markAnswered(ask.id) // before the send: the approval's close can outrun the answer, and it must read as ours
-    const r = await send()
-    finishAnswered(ask.id, r.ok)
-    if (r.ok) return
-    if (r.reason === 'terminal_only') setTerminalOnly(true)
-    else if (r.reason === 'rejected') setRejected(r.message) // the daemon's own words; the card stays open to be fixed
-    else if (r.reason === 'network' || r.reason === 'failed') setFailure(r.reason)
-    // 'changed': the approval closed under the card; the close lands as the lock, with no retry offered
+  const settle = async (decide: () => Promise<AskDecideResult>) => {
+    setRefusal(null)
+    beginDockSend(key) // before the send: the approval's close can outrun the answer, and it must read as ours
+    endDockSend(key, await decide()) // kept outside the card: by now it may be unmounted, or another one
   }
   const submit = () => { if (answers && !pending) void settle(() => answerAsk(ctx.hostId, ask.id, answers)) }
   const sendReply = () => {
     if (pending) return
     const r = checkReply(draft.reply)
-    if (!r.ok) { setFailure(r.reason); return }
+    if (!r.ok) { setRefusal(r.reason); return }
     void settle(() => replyToAsk(ctx.hostId, ask.id, r.text))
   }
 
@@ -124,7 +118,7 @@ function AskCard({ card, ctx, askChat, markAnswered, finishAnswered }: CardProps
       </div>
       {readOnly && <div data-testid="dock-terminal-only" className="mb-2 shrink-0 deck-t-down text-text-muted">{t('deck.dock.terminal_only')}</div>}
       {rejected && <div data-testid="dock-rejected" role="alert" title={rejected} className="mb-1 line-clamp-3 shrink-0 deck-t-down text-status-error">{rejected}</div>}
-      {failure && <div data-testid="dock-failure" role="alert" className="mb-1 shrink-0 deck-t-down text-status-error">{t(failure === 'network' ? 'deck.dock.err_network' : failure === 'failed' ? 'deck.dock.err_failed' : REPLY_REFUSAL_KEY[failure])}</div>}
+      {failure && <div data-testid="dock-failure" role="alert" className="mb-1 shrink-0 deck-t-down text-status-error">{t(failure)}</div>}
       <div className="flex shrink-0 flex-wrap items-center gap-2 pb-2">
         {readOnly ? (
           <button type="button" data-testid="dock-open-terminal" onClick={ctx.onSwitchToTerminal} className={BTN_PRIMARY}>{t('deck.dock.open_terminal')}</button>

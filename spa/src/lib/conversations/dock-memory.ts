@@ -3,6 +3,7 @@
 // reader comes back, so this lives outside the component, keyed by pane and approval (a card is bound to its approval id).
 // Memory only; a card that closes forgets its entry.
 import type { AskQuestion, Pick } from './asks'
+import { forgetDockSendsOfPane } from './dock-send-memory'
 
 export interface DockDraft {
   picks: Pick[]
@@ -41,7 +42,8 @@ export function forgetDockDraft(key: string): void {
   drafts.delete(key)
 }
 
-/** Forgets every draft of a pane (it closed). */
+/** Forgets every draft of a pane, and what it sent (it closed). */
 export function forgetDockDraftsOfPane(paneKey: string): void {
   for (const key of [...drafts.keys()]) if (key.startsWith(`${paneKey}\0`)) drafts.delete(key)
+  forgetDockSendsOfPane(paneKey)
 }

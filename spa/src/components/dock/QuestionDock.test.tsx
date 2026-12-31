@@ -1,7 +1,7 @@
 // The dock (U3 spec §7, plan D8): one card per open hook_ask, bound to its approval.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { forgetDockDraft } from '../../lib/conversations/dock-memory'
+import { forgetDockDraftsOfPane } from '../../lib/conversations/dock-memory'
 import type { ConversationApproval, ConversationItem } from '../../lib/conversations/types'
 import { useNexHostStore } from '../../stores/useNexHostStore'
 import type { DeckFooterContext } from '../deck/footer-context'
@@ -43,7 +43,7 @@ beforeEach(() => {
   cleanup()
   asks.answerAsk.mockReset()
   asks.replyToAsk.mockReset()
-  for (const id of ['a1', 'a2']) forgetDockDraft(`p1\0${id}`)
+  forgetDockDraftsOfPane('p1')
   useNexHostStore.setState({ byHost: { h: { daemonCapabilities: ['team.ask_chat.v1'] } } } as never)
 })
 afterEach(() => { vi.useRealTimers() })
@@ -549,6 +549,51 @@ describe('the send lock follows the approval, not the card', () => {
     for (const el of screen.getAllByTestId('dock-option')) expect(el).toBeEnabled()
     fireEvent.click(option(0))
     expect(screen.getByTestId('dock-next')).toBeEnabled()
+  })
+})
+
+describe('the result of a send whose questions were replaced meanwhile (#4416)', () => {
+  const one = (question: string) => approval('a1', {}, { questions: [{ question, multiSelect: false, options: [{ label: '甲案' }, { label: '乙案' }] }] })
+  /** Sends the first questions' answer, draws the second ones under the same id, then lets the send end with `r`. */
+  const replaceWhileSending = async (r: unknown) => {
+    let finish: (v: unknown) => void = () => {}
+    asks.answerAsk.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    const view = render(<QuestionDock ctx={ctxOf([one('舊題？')])} />)
+    fireEvent.click(option(0))
+    fireEvent.click(screen.getByTestId('dock-submit'))
+    view.rerender(<QuestionDock ctx={ctxOf([one('新題？')])} />)
+    await act(async () => finish(r))
+    expect(screen.getByTestId('dock-card')).toHaveTextContent('新題？')
+    return view
+  }
+
+  it('a failure is said on the new card, until the reader touches it', async () => {
+    await replaceWhileSending({ ok: false, reason: 'network' })
+    expect(screen.getByTestId('dock-failure')).toHaveTextContent('Connection lost')
+    fireEvent.click(option(0))
+    expect(screen.queryByTestId('dock-failure')).toBeNull()
+  })
+
+  it('a refusal is said on the new card in the daemon\'s words', async () => {
+    await replaceWhileSending({ ok: false, reason: 'rejected', message: 'answers do not match' })
+    expect(screen.getByTestId('dock-rejected')).toHaveTextContent('answers do not match')
+  })
+
+  it('terminal_only makes the new card read-only without another send', async () => {
+    await replaceWhileSending({ ok: false, reason: 'terminal_only' })
+    expect(screen.getByTestId('dock-terminal-only')).toBeInTheDocument()
+    expect(screen.queryByTestId('dock-submit')).toBeNull()
+  })
+
+  it.each([{ ok: false, reason: 'network' }, { ok: false, reason: 'terminal_only' }])('a result already shown ($reason) stays with its questions: the ones that come after start clean', async (r) => {
+    asks.answerAsk.mockResolvedValue(r)
+    const view = render(<QuestionDock ctx={ctxOf([one('舊題？')])} />)
+    fireEvent.click(option(0))
+    await act(async () => { fireEvent.click(screen.getByTestId('dock-submit')) })
+    view.rerender(<QuestionDock ctx={ctxOf([one('新題？')])} />)
+    expect(screen.queryByTestId('dock-failure')).toBeNull()
+    expect(screen.queryByTestId('dock-terminal-only')).toBeNull()
+    expect(screen.getByTestId('dock-submit')).toBeInTheDocument()
   })
 })
 
