@@ -89,6 +89,10 @@ export function registerBrowserViewIpc(
   })
 
   handlePane('browser-view:move-to-tab', (paneId) => miniWindowManager.moveToTab(paneId))
+  // The answer to its `browser-view:open-in-tab`, sent by the preload. appIpc lets only an App window's top frame through.
+  appIpc.on('browser-view:moved-to-tab', (event, id, opened) => {
+    if (typeof id === 'string' && id.length <= 64 && typeof opened === 'boolean') miniWindowManager.moved(event.sender, id, opened)
+  })
 
   appIpc.handle('browser-view:menu', (event, paneId, at, labels) => {
     const win = BrowserWindow.fromWebContents(event.sender)

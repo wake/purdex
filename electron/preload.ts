@@ -3,6 +3,20 @@ import type { LinkPreview } from './link-preview-meta'
 
 const BADGE_DOC_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`
 
+// A mini window that moved its page here closes on the answer (#4490), so it is yes only once the SPA's callback has returned:
+// that opens the tab before it returns, and what it throws arrives here. Nobody listening yet is a no. The id stays out of the page.
+type OpenInTab = (url: string, hostId?: string) => void
+const openInTab = new Set<OpenInTab>()
+ipcRenderer.on('browser-view:open-in-tab', (_event, url: string, hostId?: string, moveId?: string) => {
+  let opened = false
+  try {
+    openInTab.forEach((callback) => callback(url, hostId))
+    opened = openInTab.size > 0
+  } finally {
+    if (moveId) ipcRenderer.send('browser-view:moved-to-tab', moveId, opened)
+  }
+})
+
 contextBridge.exposeInMainWorld('electronAPI', {
   // Window Management
   tearOffTab: (tabJson: string) => ipcRenderer.invoke('window:tear-off', tabJson),
@@ -100,10 +114,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // Browser View — open in tab (from mini browser or WebContentsView link click)
-  onBrowserViewOpenInTab: (callback: (url: string, hostId?: string) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, url: string, hostId?: string) => callback(url, hostId)
-    ipcRenderer.on('browser-view:open-in-tab', handler)
-    return () => ipcRenderer.removeListener('browser-view:open-in-tab', handler)
+  onBrowserViewOpenInTab: (callback: OpenInTab) => {
+    openInTab.add(callback)
+    return () => openInTab.delete(callback)
   },
 
   // SPA ready signal
