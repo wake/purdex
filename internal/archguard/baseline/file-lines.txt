@@ -5,7 +5,7 @@ cmd/pdx/plugin/purdex/hooks/events.js	1281
 cmd/pdx/plugin/purdex/hooks/register.js	1745
 electron/local-daemon/index.ts	800
 internal/agent/codex/hooks.go	820
-internal/module/agent/frame_ops.go	2601
+internal/module/agent/frame_ops.go	2598
 internal/module/agent/handler.go	1601
 internal/module/agent/module.go	1232
 internal/module/agent/probe_intent_dispatcher.go	978
@@ -34,7 +34,7 @@ spa/src/lib/nex/execution-list-effects.ts	800
 spa/src/lib/profile/api.ts	800
 spa/src/lib/profile/applier.ts	800
 spa/src/lib/profile/collector.ts	800
-spa/src/lib/profile/executor.ts	1564
+spa/src/lib/profile/executor.ts	1293
 spa/src/lib/profile/host-identity.ts	800
 spa/src/lib/profile/sections.ts	800
 spa/src/lib/profile/start.ts	1205
