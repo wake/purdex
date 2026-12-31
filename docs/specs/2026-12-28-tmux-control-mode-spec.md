@@ -137,9 +137,9 @@ refresh-client -B 'topo::#{S:#{session_id}=#{session_attached}[#{W:#{window_id}(
 - 用 `refresh-client -C 80x24` 設了尺寸，window 會被拉成 80x24（`window-size latest`），**而且 detach 之後也不會恢復**。
 - 3.6a 支援對個別 window 設尺寸（`-C @0:80x24`，man page 有寫）。研究文件第三件未驗證的事就此確認，但這條線用不到。
 
-**定案**：連線一律帶 `-f ignore-size,no-output,read-only`（≥ 3.6 再加 `no-detach-on-destroy`），程式裡永遠不送 `refresh-client -C`。
+**定案**：連線一律帶 `-f ignore-size,no-output`（≥ 3.6 再加 `no-detach-on-destroy`），程式裡永遠不送 `refresh-client -C`。
 
-- `read-only` 實測只擋按鍵，**不擋從 stdin 送來的命令**：讀取與 `set -g` 都照樣執行。所以它只是保險，不是權限邊界。
+- **不帶 `read-only`（2026-12-31 改，#4514）**：tmux 3.7 起，server 上最近活動的 client 是唯讀時，`send-keys` 會被拒絕（`client is read-only`）。沒有人開著終端機的主機上，那個 client 就是這條連線，daemon 從別處送的每個按鍵都失敗。原本帶它只是保險：實測它只擋按鍵，**不擋從 stdin 送來的命令**（讀取與 `set -g` 都照樣執行），不是權限邊界，而這條連線本來就不送按鍵。
 - `no-output` 讓連線收不到任何 `%output`，daemon 跟不上被 tmux 踢掉的風險也跟著消失。man page 的 `%exit` 原因有一項是「too far behind」。
 
 ### 2.5 通知能不能涵蓋現在的 hook
@@ -360,7 +360,7 @@ type Options struct {
 
 type State int // Down, Connecting, Ready
 
-// Conn owns one `tmux -u -C attach -f ignore-size,no-output,read-only[,no-detach-on-destroy]` child and reconnects it.
+// Conn owns one `tmux -u -C attach -f ignore-size,no-output[,no-detach-on-destroy]` child and reconnects it.
 type Conn struct{ /* unexported */ }
 
 func New(opts Options) *Conn
@@ -402,7 +402,7 @@ type Notification struct {
    - 回「找不到 session」（或 server 活著但沒有任何 session 的 `no current target`）：`new-session -d -s pdx-control -c <家目錄> -- /bin/sh -c '<印一行說明>; exec sleep 2147483647' \; set-option -t =pdx-control: detach-on-destroy on`。argv 形式不經使用者的 default-shell，所以不讀 rc；說明一行是 ASCII（避開 locale），講三件事：這是 Purdex 與 tmux 的常駐連線、關掉它 daemon 會重建、`Ctrl-b s` 切走。`new-session` 回 `duplicate session`（另一個 daemon 同時建了）當作已存在。
    - **所有權標記（D-9）**：`new-session` 與標記同一次 tmux 呼叫完成（再串 `set-option -t =pdx-control: @pdx-owner purdex`）。attach 前一律讀回 `@pdx-owner`（`show-options -v -q`，未設定時 tmux 3.6a 輸出空字串、結束碼 0）：相符才補設一次 `detach-on-destroy on`（冪等）並 attach，attach 後在連線上再用 `show-options -v -q @pdx-owner` 讀一次（驗證與 attach 之間 session 可能被換掉；只讀 session 層，`#{@pdx-owner}` 格式會取到 pane／window 層的同名選項），不符就關掉，同樣當成名稱被占用；沒有或不符就是**名稱被占用**，保持 Down、不 attach，記 log 與 event `tmux.control.name_taken`，gauge 顯示 `name_taken`，**絕不 kill、rename 或 set-option 那個 session**。之後每次重連照常再驗，使用者改名或關掉它就自己恢復。原因有兩種：同名 session 不是 Purdex 建的，或 Purdex 建立時串在後面的標記沒設上（new-session 成功、set-option 失敗；daemon 依規定不補標記，因為分不出是哪一種）。兩種的處理方式相同，name_taken 的 log 也寫明：使用者自己關掉那個 session，下次重連會重建。ensure 的每個失敗階段（has-session、new-session、讀標記、補設）都記 log（階段加第一行 stderr、至多 200 bytes，不帶 pane 內容）；沒有 server 維持安靜。
    - 回「沒有 server」：**不建、不 attach**，走第 4 點「沒到過 Ready」的節奏。daemon 不為了這條連線自己啟動 tmux server。判斷靠 stderr 文字（`no server running`、`error connecting to … (No such file or directory)`），`control` 不能 import `internal/tmux`，所以在套件內有一份小判斷函式。
-   - 連線：`tmux -u -C attach -t =pdx-control -f ignore-size,no-output,read-only`。**不加 `no-detach-on-destroy`**，版本門檻仍是 >= 3.2。名稱用 `control.DedicatedSession()` 取得（X2 的 `/api/info` 用）。
+   - 連線：`tmux -u -C attach -t =pdx-control -f ignore-size,no-output`。**不加 `no-detach-on-destroy`**，版本門檻仍是 >= 3.2。名稱用 `control.DedicatedSession()` 取得（X2 的 `/api/info` 用）。
    - **專用 session 不見了**（被 kill、server 重啟）：client 結束，走既有重連，回到上面重建。**不得改接到別的 session。**
    - **裁定以外新增（12-28，理由：使用者全域 `detach-on-destroy off` 時，拿掉 `no-detach-on-destroy` 會讓 control client 改接到別的 session）**：(i) 建 `pdx-control` 時在它自己身上設 session 層級 `detach-on-destroy on`，蓋掉使用者的全域值；(ii) 第二道防線：收到 `%session-changed` 且名稱不是 `pdx-control`，立刻關掉這條連線（只 kill 自己的子行程）並重連。測試在全域 `set -g detach-on-destroy off` 的私有 server 上 kill `pdx-control`，驗證連線從沒停在別的 session，並在 2 秒內 Ready 在新建的 `pdx-control`。
    - 緊急開關 `PDX_TMUX_CONTROL=off` 在 `cmd/pdx`（D2a），`Conn` 沒建立就不會建 session；先前留下的 `pdx-control` 不刪。
@@ -585,7 +585,7 @@ type Notification struct {
 
 ## 7. 已定案（lead layla，2026-12-28）
 
-1. **control client 接在 daemon 自己開的專用 session `pdx-control` 上**（`attach -t =pdx-control`），旗標 `ignore-size,no-output,read-only`，**不加** `no-detach-on-destroy`。daemon 不過濾這個 session；隱藏由 App 做（使用者 12-28 裁定，原為「接在使用者既有的 session 上」）。`tmux ls` 多一列 `pdx-control … (attached)`。不帶 `-t` 的 `tmux attach` 會接到哪，見 §2.3。
+1. **control client 接在 daemon 自己開的專用 session `pdx-control` 上**（`attach -t =pdx-control`），旗標 `ignore-size,no-output`（不帶 `read-only`，原因見 §2.4），**不加** `no-detach-on-destroy`。daemon 不過濾這個 session；隱藏由 App 做（使用者 12-28 裁定，原為「接在使用者既有的 session 上」）。`tmux ls` 多一列 `pdx-control … (attached)`。不帶 `-t` 的 `tmux attach` 會接到哪，見 §2.3。
 2. **hook 與 ticker**：Ready 時暫停 wait-for，ticker 改成 30 秒對帳並永久保留；hook 照舊安裝。拔 hook 由 #4252 追蹤（refactor、daemon），不在這條線的五期內。
 3. **D2c 的延遲可以接受**（1 到 1.5 秒），但 D2c 排最後：D2b 出版後看一週的 execstat，有量才做，沒有就關成「不做」並在本規格註記。plan 不涵蓋 D2c。
 4. **`/api/info` 的 `tmux -V` 快取在 D2a 一起做。**
@@ -610,7 +610,7 @@ lead 另外要求的三項修改：
 |---|---|---|
 | gauge `tmux-control` | ready（08:10 起） | ready（08:10 起） |
 | 重連次數（累計／近 60 分鐘） | 1／0 | 1／0 |
-| `pdx-control` | attached，control mode，唯讀 | 同左 |
+| `pdx-control` | attached，control mode，唯讀（驗收當時的旗標；#4514 之後不再唯讀） | 同左 |
 | `GET /api/sessions` 裡 `control: true` | 15 列中恰好 1 列 | 12 列中恰好 1 列 |
 | `wait-for`（近 60 分鐘） | 0 | 0 |
 
