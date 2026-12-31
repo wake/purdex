@@ -48,7 +48,7 @@
 ### B3　用 `queue_at` 認領
 - `claimRows` 的順序：`spent` 先占用列 → 既有認領 → 有 `queue_at` 的 entry（`sending`、`sent`）認領 `at` 相同的列 → 其他。現在 `spent` 不占用列，要補。
 - 同一則自己的 `queue_at` 與 `claimAt` 不同 → 保留既有認領之前先放掉，連 `claimAt`、`claimText` 一起清。
-- 收回快照（`take-back-machine.ts` 的 `snapshotOf`）的 `loose` 只算沒有階段的，或階段是 `queued` 的。
+- 收回快照（`take-back-machine.ts` 的 `snapshotOf`）：按下時算兩份，答案回來先比寬的（`read` 以外都算），再比窄的（只算沒有階段或 `queued` 的），用對得上的那份移除與隱藏。
 - 同一時間有多列時取文字相同的（列會截到 2,000 字，比對前先截）；只有一列時也要文字相符，不符就不認領。
 - entry 記住認領到的列的文字；`coveredOf` 與 `leave` 用它。`leave` 時沒有認領但有 `queue_at`，也記進 `spent`。
 - 測試：兩端時鐘差 10 秒仍只有一個氣泡；`sending` 時也只有一個；截斷的長訊息也只有一個；同時間別人的列不被蓋掉；既有認領不被同時間的另一則搶走；只看到 `read`、header 仍列著那一列 → 列不露出，header 移除後 `spent` 清空。
