@@ -910,7 +910,7 @@ func TestFrames_UpdateSessionIdentity_VersionIsIndependentOfLastSeenAt(t *testin
 	if err := s.UpdateSessionIdentity(frame.FrameID, "sess-new", "/srv/new", 300); err != nil {
 		t.Fatalf("UpdateSessionIdentity newer: %v", err)
 	}
-	if err := s.UpdateStatusAndLastSeen(frame.FrameID, agentpkg.StatusRunning, 9999); err != nil {
+	if err := s.UpdateStatusAndLastSeen(frame, agentpkg.StatusRunning, 9999); err != nil {
 		t.Fatalf("UpdateStatusAndLastSeen: %v", err)
 	}
 	if err := s.UpdateSessionIdentity(frame.FrameID, "sess-old", "/srv/old", 200); !errors.Is(err, ErrIdentityOutOfOrder) {
@@ -958,7 +958,7 @@ func TestFrames_UpdateStatusAndLastSeen_LeavesSessionIdentity(t *testing.T) {
 	s := openTestFramesStore(t)
 	frame := seedIdentityFrame(t, s, "sess-1", "/tmp/work")
 
-	if err := s.UpdateStatusAndLastSeen(frame.FrameID, agentpkg.StatusRunning, 20); err != nil {
+	if err := s.UpdateStatusAndLastSeen(frame, agentpkg.StatusRunning, 20); err != nil {
 		t.Fatalf("UpdateStatusAndLastSeen: %v", err)
 	}
 	assertStoredIdentity(t, s, frame.FrameID, "sess-1", "/tmp/work")

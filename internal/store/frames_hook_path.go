@@ -38,11 +38,12 @@ func (s *FramesStore) UpdateHookPath(frame Frame) error {
 	if status == "" {
 		seq = 0
 	}
+	// The parent id is looked up by the write itself: it may have been deleted since the caller read it (#4448).
 	res, err := s.db.Exec(`
 		UPDATE agent_frames SET
 			agent_type = ?,
 			ppid = ?,
-			parent_frame_id = ?,
+			parent_frame_id = (SELECT frame_id FROM agent_frames WHERE frame_id = ?),
 			is_root = CASE WHEN ? <> '' THEN 0 ELSE is_root END,
 			status = COALESCE(NULLIF(?, ''), status),
 			status_seq = MAX(status_seq, ?),

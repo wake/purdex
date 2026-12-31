@@ -59,7 +59,7 @@ func TestEmitSlot_FreshReadInsideSlot(t *testing.T) {
 	go func() { doneB <- r.m.emitSession(kindHook, "code-work", "work", plainBuild) }()
 	waitParkedOnEmitLock(t) // B is waiting for A
 
-	if err := r.m.frames.UpdateStatusAndLastSeen(frame.FrameID, agentpkg.StatusRunning, 20); err != nil {
+	if err := r.m.frames.UpdateStatusAndLastSeen(frame, agentpkg.StatusRunning, 20); err != nil {
 		t.Fatal(err)
 	}
 	close(releaseA)

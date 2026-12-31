@@ -1,6 +1,8 @@
 package store
 
 import (
+	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -212,5 +214,29 @@ func TestNextIdentitySeq_ResumesAboveSessionStartSeq(t *testing.T) {
 	wantStatus(t, s, f, agentpkg.StatusWaiting)
 	if ok, err := s.ClaimEnd(f.FrameID, "S1", &RunEnd{Seq: s.NextIdentitySeq()}); err != nil || !ok {
 		t.Fatalf("SessionEnd: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestUpdateStatusAndLastSeen_OnlyOverTheRowItRead(t *testing.T) {
+	s := openTestFramesStore(t)
+	base := seedStatusSeq(t, s)
+	if err := s.UpdateStatusAndLastSeen(base, agentpkg.StatusIdle, 200); err != nil {
+		t.Fatalf("unchanged row: %v", err)
+	}
+	wantStatus(t, s, base, agentpkg.StatusIdle)
+	// The status moved under the same seq, then a newer hook kept the status.
+	if err := s.UpdateStatusAndLastSeen(base, agentpkg.StatusError, 300); !errors.Is(err, ErrHookOutOfOrder) {
+		t.Fatalf("moved status: %v, want ErrHookOutOfOrder", err)
+	}
+	if err := hookWrite(s, base, agentpkg.StatusWaiting, 6, 300); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateStatusAndLastSeen(base, agentpkg.StatusError, 400); !errors.Is(err, ErrHookOutOfOrder) {
+		t.Fatalf("moved seq: %v, want ErrHookOutOfOrder", err)
+	}
+	wantStatus(t, s, base, agentpkg.StatusWaiting)
+	base.FrameID = "gone"
+	if err := s.UpdateStatusAndLastSeen(base, agentpkg.StatusError, 500); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("missing frame: %v, want sql.ErrNoRows", err)
 	}
 }

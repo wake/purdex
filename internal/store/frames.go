@@ -41,6 +41,8 @@ type Frame struct {
 	StatusSeq int64
 	// StartSeq is write-only too: the arrival number of the latest SessionStart. See ClaimEnd.
 	StartSeq int64
+	// StoredStatusSeq is status_seq as read. Kept apart from StatusSeq so a whole-row write of a read frame is not ordered by it.
+	StoredStatusSeq int64
 }
 
 type FramesStore struct {
@@ -282,17 +284,18 @@ func (s *FramesStore) Upsert(frame Frame) (Frame, error) {
 	// learnt, and only UpdateSessionIdentity may change it afterwards. The
 	// method re-SELECTs below, so the returned struct carries the *stored*
 	// values by construction — no zero-value merge is needed above.
+	// The parent id is looked up by the write itself: it may have been deleted since the caller read it (#4448).
 	_, err = s.db.Exec(`
 		INSERT INTO agent_frames (
 			frame_id, pane_id, agent_type, pid, ppid, process_start_time,
 			parent_frame_id, subagents_json, status, started_at, last_seen_at, verified,
 			session_id, cwd, is_root, status_seq, session_start_seq
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, (SELECT frame_id FROM agent_frames WHERE frame_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(pane_id, pid, process_start_time) DO UPDATE SET
 			agent_type = excluded.agent_type,
 			ppid = excluded.ppid,
 			parent_frame_id = excluded.parent_frame_id,
-			is_root = CASE WHEN excluded.parent_frame_id IS NOT NULL AND excluded.parent_frame_id <> '' THEN 0 ELSE is_root END,
+			is_root = MIN(is_root, excluded.is_root),
 			subagents_json = excluded.subagents_json,
 			status = CASE WHEN excluded.status_seq = 0 OR excluded.status_seq >= status_seq THEN excluded.status ELSE status END,
 			started_at = excluded.started_at,
@@ -320,7 +323,7 @@ func (s *FramesStore) GetByIdentity(paneID string, pid int, startTime string) (*
 	row := s.db.QueryRow(`
 		SELECT frame_id, pane_id, agent_type, pid, ppid, process_start_time,
 		       parent_frame_id, subagents_json, status, started_at, last_seen_at, verified,
-		       session_id, cwd, transcript_path
+		       session_id, cwd, transcript_path, status_seq
 		FROM agent_frames
 		WHERE pane_id = ? AND pid = ? AND process_start_time = ?
 	`, paneID, pid, startTime)
@@ -338,7 +341,7 @@ func (s *FramesStore) FindByPanePID(paneID string, pid int) (*Frame, error) {
 	row := s.db.QueryRow(`
 		SELECT frame_id, pane_id, agent_type, pid, ppid, process_start_time,
 		       parent_frame_id, subagents_json, status, started_at, last_seen_at, verified,
-		       session_id, cwd, transcript_path
+		       session_id, cwd, transcript_path, status_seq
 		FROM agent_frames
 		WHERE pane_id = ? AND pid = ?
 		ORDER BY started_at DESC
@@ -358,7 +361,7 @@ func (s *FramesStore) ListByPane(paneID string) ([]Frame, error) {
 	rows, err := s.db.Query(`
 		SELECT frame_id, pane_id, agent_type, pid, ppid, process_start_time,
 		       parent_frame_id, subagents_json, status, started_at, last_seen_at, verified,
-		       session_id, cwd, transcript_path
+		       session_id, cwd, transcript_path, status_seq
 		FROM agent_frames
 		WHERE pane_id = ?
 		ORDER BY started_at ASC
@@ -381,7 +384,7 @@ func (s *FramesStore) ListRootsBySessionID(sessionID string) ([]Frame, error) {
 	rows, err := s.db.Query(`
 		SELECT frame_id, pane_id, agent_type, pid, ppid, process_start_time,
 		       parent_frame_id, subagents_json, status, started_at, last_seen_at, verified,
-		       session_id, cwd, transcript_path
+		       session_id, cwd, transcript_path, status_seq
 		FROM agent_frames
 		WHERE lower(session_id) = lower(?) AND (parent_frame_id IS NULL OR parent_frame_id = '')
 		ORDER BY started_at ASC
@@ -397,7 +400,7 @@ func (s *FramesStore) ListAll() ([]Frame, error) {
 	rows, err := s.db.Query(`
 		SELECT frame_id, pane_id, agent_type, pid, ppid, process_start_time,
 		       parent_frame_id, subagents_json, status, started_at, last_seen_at, verified,
-		       session_id, cwd, transcript_path
+		       session_id, cwd, transcript_path, status_seq
 		FROM agent_frames
 		ORDER BY pane_id ASC, started_at ASC
 	`)
@@ -440,7 +443,7 @@ func (s *FramesStore) ListByPanes(paneIDs []string) ([]Frame, error) {
 		rows, err := s.db.Query(`
 		SELECT frame_id, pane_id, agent_type, pid, ppid, process_start_time,
 		       parent_frame_id, subagents_json, status, started_at, last_seen_at, verified,
-		       session_id, cwd, transcript_path
+		       session_id, cwd, transcript_path, status_seq
 		FROM agent_frames
 		WHERE pane_id IN (?`+strings.Repeat(",?", len(chunk)-1)+`)
 		ORDER BY pane_id ASC, started_at ASC
@@ -510,27 +513,22 @@ func (s *FramesStore) DeleteIfUnchanged(frameID string, lastSeenAt int64) (bool,
 }
 
 // UpdateStatusAndLastSeen updates only the status + last_seen_at columns of
-// the frame identified by frameID. Narrow by design: probe-driven status
-// transitions must not round-trip through a whole-frame write because doing
-// so would clobber concurrent Subagents mutations (see #632 R7). Returns
-// sql.ErrNoRows if the frame does not exist.
-func (s *FramesStore) UpdateStatusAndLastSeen(frameID string, status agentpkg.Status, lastSeenAt int64) error {
+// base's frame. Narrow by design: probe-driven status transitions must not
+// round-trip through a whole-frame write because doing so would clobber
+// concurrent Subagents mutations (see #632 R7). base is the row the caller
+// decided on: a status or status_seq that moved since refuses the write (#4448).
+// Returns sql.ErrNoRows if the frame does not exist and ErrHookOutOfOrder if
+// it was superseded.
+func (s *FramesStore) UpdateStatusAndLastSeen(base Frame, status agentpkg.Status, lastSeenAt int64) error {
 	defer s.touch() // the cached roots read (ListRootsBySessionIDCached) must not outlive this write
 	res, err := s.db.Exec(`
 		UPDATE agent_frames SET status = ?, last_seen_at = ?
-		WHERE frame_id = ?
-	`, string(status), lastSeenAt, frameID)
+		WHERE frame_id = ? AND status_seq = ? AND status = ?
+	`, string(status), lastSeenAt, base.FrameID, base.StoredStatusSeq, string(base.Status))
 	if err != nil {
 		return err
 	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected == 0 {
-		return sql.ErrNoRows
-	}
-	return nil
+	return s.orderedWriteResult(res, base.FrameID)
 }
 
 // ErrIdentityOutOfOrder reports that an identity write was refused because the
@@ -686,7 +684,7 @@ func (s *FramesStore) UpsertIfUnchanged(frame Frame, expectedLastSeenAt int64) (
 		UPDATE agent_frames SET
 			agent_type = ?,
 			ppid = ?,
-			parent_frame_id = ?,
+			parent_frame_id = (SELECT frame_id FROM agent_frames WHERE frame_id = ?),
 			is_root = CASE WHEN ? <> '' THEN 0 ELSE is_root END,
 			subagents_json = ?,
 			status = CASE WHEN ? = 0 OR ? >= status_seq THEN ? ELSE status END,
@@ -757,6 +755,7 @@ func scanFrame(scanner frameScanner) (Frame, error) {
 		&frame.SessionID,
 		&frame.Cwd,
 		&frame.TranscriptPath,
+		&frame.StoredStatusSeq,
 	)
 	if err != nil {
 		return Frame{}, err
