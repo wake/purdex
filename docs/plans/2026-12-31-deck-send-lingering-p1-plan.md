@@ -55,7 +55,9 @@
 
 ### B4　已讀就結清
 - `reconcile`：`client_msg_id` 配對之後，`read` 且 `item_id` 在這次的項目裡、沒被認領 → 移除並認領。driver 的訂閱會在 `setStages` 之後再跑一次 `reconcile`，不另存項目集合。
-- `read` 帶 `item_id` 的離開時一律記進 `claimed`，項目沒載入也記。
+- `read` 帶 `item_id` 的離開時一律記下（與已確認的 `claimed` 分開存），項目沒載入也記：擋 `item_id` 與文字的配對，不擋 `client_msg_id` 的配對。
+- `leave`：階段有 `queue_at` 就用它記進 `spent`，沒有才用既有的認領（driver 的訂閱順序會變，結清可能早於 header 校正）。
+- driver 驅動佇列的四個 effect 改成 `useLayoutEffect`，順序不變。
 - 沒有 `item_id`、項目未載入、已屬於別則：維持 5 秒。
 - 測試（經 `useSendQueueDriver`）：階段先到、項目先到都不等 5 秒；未載入時 5 秒後移除，之後載入的項目不會給另一則同文字的；項目已被別則認領 → 走 5 秒；`sending` 中被結清不會卡住下一則。
 
