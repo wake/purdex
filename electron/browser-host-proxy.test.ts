@@ -477,6 +477,17 @@ describe('access changes', () => {
     await gone(dialed[0])
     expect(proxy.reasonOf((await navigate(proxy)).text)).toBe('host-missing')
   })
+
+  it('cut() ends a WebSocket at once though the host is there again, and the proxy goes on serving', async () => {
+    const { proxy, dialed } = await setup(await wsServer(), { pollMs: 60_000 })
+    const c = await openWebSocket(proxy)
+    proxy.cut()
+    await vi.waitFor(() => expect(c.closed).toBe(true))
+    await gone(dialed[0])
+    const again = await openWebSocket(proxy)
+    expect(again.closed).toBe(false)
+    expect(dialed).toHaveLength(2)
+  })
 })
 
 describe('WebSocket', () => {
@@ -602,6 +613,28 @@ describe('late sockets and close', () => {
     const s = await pending(kind)
     s.state.access = null
     await settled(s)
+  })
+
+  it.each(['http', 'ws'] as const)('destroys a %s dial that lands after a removal, with the host there again', async (kind) => {
+    const s = await pending(kind)
+    s.proxy.cut()
+    await settled(s)
+  })
+
+  // The proxy learns of the client's end only a moment later than the dial.
+  it('destroys such a dial that lands in the very moment of the removal', async () => {
+    const up = await web()
+    const s = await setup(up)
+    const socket = connect(up.port, '127.0.0.1')
+    await new Promise((done) => socket.once('connect', done))
+    let land = (_result: DialResult) => {}
+    s.dial.mockImplementationOnce(() => new Promise((done) => (land = done)))
+    send(s.proxy).req.end()
+    await vi.waitFor(() => expect(s.dial).toHaveBeenCalled())
+    s.proxy.cut()
+    land({ ok: true, socket })
+    await gone(socket)
+    expect(socket.bytesWritten).toBe(0)
   })
 
   it('close() cuts clients, tunnels and WebSockets and stops listening', async () => {

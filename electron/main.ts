@@ -392,6 +392,7 @@ if (!gotInstanceLock) {
           if (!w.isDestroyed()) w.webContents.send('presence:owned-changed', ids)
         }
       },
+      onHostRemoved: (hostId) => browserHostSessions.hostRemoved(hostId),
       logger: { warn: (m) => console.warn(`[presence] ${m}`) },
     })
     // Spec D5: the app is the launcher on machines without booter/launchd.
