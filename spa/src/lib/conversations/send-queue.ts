@@ -6,7 +6,7 @@
 // At most once: a message has ONE client_msg_id per attempt. Only a `busy` refusal (nothing was sent) is retried by the queue itself, 1 s /
 // 2 s / 4 s, each attempt under a NEW id (the daemon records a fill refusal under its id and replays it); the entry keeps every id it used
 // and an echo carrying any of them settles it. `unknown`, a lost connection and `text_left_in_terminal` leave the entry `maybe`: it is
-// settled by the transcript and otherwise stays 「可能已送出」 until the person decides.
+// settled by the transcript or brought back to `sent` by the daemon's stage (`recover`), and otherwise stays 「可能已送出」 until the person decides.
 import { mayHaveRun, newClientMsgId, type SendOutcome, type SendPort } from './send'
 import { revokePreviewUrl, type Attachment } from './attachment-memory'
 import { adapterOf } from './deck-adapter'
@@ -24,6 +24,8 @@ const BUSY_RETRY_BASE_MS = 1000
 const BUSY_RETRIES = 3
 // A message the daemon handed over (`handed`) that is neither on Claude Code's queue line nor echoed by the transcript after this long is `maybe`.
 const HANDED_SEEN_MS = 10_000
+// Longer once the daemon says it has it (`received` / `filled` / `entered`): an Enter eaten by a dialog must not stay 「已到主機」 for ever.
+const STAGED_SEEN_MS = 60_000
 // A message the daemon reports `read` is in the transcript; the transcript frame is a moment behind, so the entry (shown without a mark) waits for its echo this long.
 export const READ_GRACE_MS = 5000
 
@@ -92,6 +94,14 @@ function nearest<T extends { handedAt?: number }>(cands: readonly T[], at: numbe
   return before[0] ?? [...cands].sort((a, b) => ref(a) - ref(b))[0]
 }
 
+/** When a `sent` entry that nothing shows turns `maybe`; undefined = time never does it. */
+function seenDeadline(e: QueueEntry): number | undefined {
+  if (e.state !== 'sent' || e.handedAt === undefined || e.matched) return undefined
+  const s = e.stage?.stage
+  if (s === 'queued' || s === 'read') return undefined
+  return e.handedAt + (s === 'received' || s === 'filled' || s === 'entered' ? STAGED_SEEN_MS : HANDED_SEEN_MS)
+}
+
 export class SendQueue {
   private list: QueueEntry[] = []
   private view: readonly QueueEntry[] = []
@@ -100,8 +110,8 @@ export class SendQueue {
   private disposed = false
   /** At most one: only the head can be waiting to retry a busy refusal. */
   private retry: { id: string; timer: ReturnType<typeof setTimeout> } | null = null
-  /** Per `handed` entry: the timer that turns it `maybe` when nothing showed it. */
-  private seen = new Map<string, ReturnType<typeof setTimeout>>()
+  /** Per entry with a `seenDeadline`: the timer that turns it `maybe`, and the time it was set for. */
+  private seen = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> }>()
   private retiredDone: (() => void) | null = null
   /** Per entry reported `read`: the timer that lets it go if the transcript's echo never settles it. */
   private readTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -129,7 +139,7 @@ export class SendQueue {
   }
 
   private clearSeen(): void {
-    for (const t of this.seen.values()) clearTimeout(t)
+    for (const t of this.seen.values()) clearTimeout(t.timer)
     this.seen.clear()
     for (const t of this.readTimers.values()) clearTimeout(t)
     this.readTimers.clear()
@@ -147,7 +157,11 @@ export class SendQueue {
     // timers belong to entries still in the list in the state they wait in: any way out (echo, dismiss, resend) takes the timer too
     if (this.retry && !this.list.some((e) => e.id === this.retry!.id && e.state === 'sending')) this.clearRetry()
     for (const [id, t] of [...this.seen]) {
-      if (!this.list.some((e) => e.id === id && e.state === 'sent')) { clearTimeout(t); this.seen.delete(id) }
+      if (!this.list.some((e) => e.id === id && seenDeadline(e) === t.at)) { clearTimeout(t.timer); this.seen.delete(id) }
+    }
+    for (const e of this.list) {
+      const at = seenDeadline(e)
+      if (at !== undefined && !this.seen.has(e.id)) this.seen.set(e.id, { at, timer: setTimeout(() => this.handedTimeout(e), Math.max(0, at - this.now())) })
     }
     for (const [id, t] of [...this.readTimers]) {
       if (!this.list.some((e) => e.id === id && e.stage?.stage === 'read')) { clearTimeout(t); this.readTimers.delete(id) }
@@ -236,7 +250,7 @@ export class SendQueue {
    * ones). A row is identified by (text, at). It is claimed by a `handed` entry with the same text (trailing whitespace trimmed) handed no
    * later than 2 s after the row's stamp (an older row is someone else's), the nearest of those, one to one. A claim is sticky: the entry
    * keeps its row while that row is rendered, and only unclaimed rows / entries are paired again. A claimed entry is hidden (the row stands
-   * for it) and never goes `maybe`; when its row stops being rendered without an echo it shows again, and past `HANDED_SEEN_MS` it is
+   * for it) and never goes `maybe`; when its row stops being rendered without an echo it shows again, and past its `seenDeadline` it is
    * `maybe`. Idempotent: it emits only on a change (the caller reports on every header change and on every queue change).
    */
   setHeaderQueue(rows: readonly HeaderRow[]): void {
@@ -297,7 +311,19 @@ export class SendQueue {
   }
 
   private staleHanded(e: QueueEntry): boolean {
-    return e.state === 'sent' && e.handedAt !== undefined && !e.matched && this.now() - e.handedAt >= HANDED_SEEN_MS
+    const at = seenDeadline(e)
+    return at !== undefined && this.now() >= at
+  }
+
+  /** A `maybe` the daemon still vouches for (queued, read, or entered inside its window) is `sent` again. A `superseded` one is not `maybe`, so it stays. */
+  private recover(e: QueueEntry): boolean {
+    const s = e.stage?.stage
+    if (e.state !== 'maybe' || !(s === 'queued' || s === 'read' || (s === 'entered' && (e.handedAt === undefined || this.now() < e.handedAt + STAGED_SEEN_MS)))) return false
+    e.state = 'sent'
+    e.outcome = undefined
+    e.mode ??= e.stage!.mode ?? 'fill'
+    e.handedAt ??= this.now() // the App's own clock: the daemon's `entered_at` is another machine's
+    return true
   }
 
   private markUnseen(e: QueueEntry): void {
@@ -346,10 +372,11 @@ export class SendQueue {
       }
       const same = e.stage && e.stage.stage === s.stage && e.stage.at === s.at && e.stage.reason === s.reason && e.stage.mode === s.mode
         && e.stage.entered_at === s.entered_at && e.stage.queue_at === s.queue_at && e.stage.item_id === s.item_id
-      if (same) continue
+      if (same) { if (this.recover(e)) changed = true; continue }
       if (s.stage === 'recalled') { gone.add(e); continue }
       e.stage = { stage: s.stage, at: s.at, ...(s.reason !== undefined ? { reason: s.reason } : {}), ...(s.mode !== undefined ? { mode: s.mode } : {}),
         ...(s.entered_at !== undefined ? { entered_at: s.entered_at } : {}), ...(s.queue_at !== undefined ? { queue_at: s.queue_at } : {}), ...(s.item_id !== undefined ? { item_id: s.item_id } : {}) }
+      this.recover(e)
       changed = true
       if (s.stage === 'read' && !this.readTimers.has(e.id)) this.readTimers.set(e.id, setTimeout(() => this.readGraceOver(e), READ_GRACE_MS))
     }
@@ -397,7 +424,7 @@ export class SendQueue {
     for (const u of rows) {
       const fits = (e: QueueEntry): boolean => {
         if (e.state === 'sending' || done.has(e) || normalizePrompt(u.text) !== e.text || u.at < refOf(e) - ECHO_BEFORE_MS) return false
-        // a handed message's echo may come minutes later (Claude Code read it off its queue), even after the 10 s `maybe`
+        // a handed message's echo may come minutes later (Claude Code read it off its queue), even after it went `maybe`
         const to = e.state === 'sent' || (e.state === 'maybe' && e.handedAt !== undefined) ? (e.settledAt ?? e.startedAt) + (this.port.echo?.afterMs ?? ECHO_BEFORE_MS) : e.startedAt + HAND_TIMEOUT_MS + ECHO_AFTER_MS
         return u.at <= to
       }
@@ -453,12 +480,13 @@ export class SendQueue {
     this.listeners.clear()
   }
 
-  // One at a time: the first entry that has not settled is the head.
+  // One at a time: nothing goes while any entry is being sent (a resend is spliced in before it), else the first one in its undo window is next.
   private pump(): void {
     if (this.disposed || this.retiredDone) return
     if (this.timer) { clearTimeout(this.timer); this.timer = null }
-    const head = this.list.find((e) => e.state === 'undo' || e.state === 'sending')
-    if (!head || head.state !== 'undo') return
+    if (this.list.some((e) => e.state === 'sending')) return
+    const head = this.list.find((e) => e.state === 'undo')
+    if (!head) return
     const left = head.undoUntil - this.now()
     if (left > 0) { this.timer = setTimeout(() => this.pump(), left); return }
     this.dispatch(head)
@@ -508,15 +536,15 @@ export class SendQueue {
       e.state = 'sent'
       e.mode = o.mode
       e.handedAt = this.now()
-      this.seen.set(e.id, setTimeout(() => this.handedTimeout(e), HANDED_SEEN_MS))
     }
     else if (mayHaveRun(o)) e.state = 'maybe'
     else e.state = 'failed'
+    this.recover(e) // the stage may have beaten the answer
     this.emit()
     this.pump()
   }
 
-  /** `handed` and nothing showed it for `HANDED_SEEN_MS`: neither the queue line nor the transcript. */
+  /** `handed` and nothing showed it by its `seenDeadline`: neither the queue line nor the transcript. */
   private handedTimeout(e: QueueEntry): void {
     this.seen.delete(e.id)
     if (this.disposed || !this.list.includes(e) || !this.staleHanded(e)) return
