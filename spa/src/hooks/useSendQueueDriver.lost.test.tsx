@@ -8,7 +8,7 @@ import { SessionPaneContent } from '../components/SessionPaneContent'
 import { registerModule, clearModuleRegistry, type PaneRendererProps } from '../lib/module-registry'
 import { clearAllDrafts, draftKey } from '../lib/conversations/draft-memory'
 import { clearAllAdapters } from '../lib/conversations/deck-adapter'
-import { clearAllSendQueues, sendQueueFor, UNDO_MS } from '../lib/conversations/send-queue'
+import { clearAllSendQueues, sendQueueFor, READ_GRACE_MS, UNDO_MS } from '../lib/conversations/send-queue'
 import { releasePane, retireStaleSessions } from '../lib/conversations/pane-release'
 import { unboundSendPort } from '../lib/conversations/send'
 import { BACKOFF_START_MS, resetConversationStore, useConversationStore } from '../stores/useConversationStore'
@@ -489,6 +489,35 @@ describe('only time on a settled link counts towards the minute', () => {
   })
 })
 
+// a tab the alive pool keeps mounted is only hidden: it sees the link as a shown one does
+describe('a hidden tab that stays mounted', () => {
+  async function hidden() {
+    useUISettingsStore.setState({ keepAliveCount: 1 })
+    const { ui } = await entered()
+    lose()
+    ui.rerender(show(dashTab))
+    expect(screen.queryByTestId('queued-message')).not.toBeNull() // still mounted
+  }
+
+  it('the minute runs', async () => {
+    await hidden()
+    await tick(60_000)
+    expect(mark()).toBe(t('deck.stage.not_delivered'))
+  })
+
+  it('a dropped link starts it again', async () => {
+    await hidden()
+    await tick(40_000)
+    await reconnect()
+    changes()
+    lose()
+    await tick(59_000)
+    expect(mark()).toBe(t('deck.stage.unknown'))
+    await tick(1_000)
+    expect(mark()).toBe(t('deck.stage.not_delivered'))
+  })
+})
+
 // after a sleep the evidence held may be the one from before it
 describe('a sleep does not count towards the minute', () => {
   const sleep = () => vi.setSystemTime(Date.now() + 10 * 60_000)
@@ -574,6 +603,36 @@ describe('two panes of one conversation', () => {
     await send(1)
     stages([enter(qb(), 1_003_000)])
     lose()
+    expect(qb().entries()).toHaveLength(1)
+    expect(stageOf(qb())).toBe('unknown')
+  })
+
+  /** The first pane's message is called `read` (the item not loaded) and leaves after its grace; then the ledger forgets it. */
+  async function firstLeavesRead(over: Partial<Stage>) {
+    stages([{ ...enter(q(), 1_001_000), stage: 'read', ...over }])
+    await tick(READ_GRACE_MS)
+    expect(q().entries()).toEqual([])
+  }
+
+  it('a row the other pane covers is not this one\'s', async () => {
+    await open()
+    await send(0)
+    await send(1)
+    stages([enter(q(), 1_001_000), enter(qb(), 1_003_000)])
+    changes([], { queued: [row] })
+    await firstLeavesRead({ queue_at: row.at })
+    lose()
+    expect(stageOf(qb())).toBe('unknown')
+  })
+
+  it('the item the other pane\'s message was read as is not this one\'s, loaded or not', async () => {
+    await open()
+    await send(0)
+    await send(1)
+    stages([enter(q(), 1_001_000), enter(qb(), 1_003_000)])
+    await firstLeavesRead({ item_id: 'u1004000' })
+    lose()
+    changes([echo(1_004_000)])
     expect(qb().entries()).toHaveLength(1)
     expect(stageOf(qb())).toBe('unknown')
   })
