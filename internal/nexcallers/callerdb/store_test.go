@@ -231,6 +231,55 @@ func TestCreate_TransactionLocksFirst(t *testing.T) {
 	}
 }
 
+// atFirstStat runs fn once, when a Create first looks at a directory.
+func atFirstStat(t *testing.T, fn func()) {
+	t.Cleanup(func() { stat = os.Stat })
+	stat = func(p string) (os.FileInfo, error) {
+		stat = os.Stat
+		fn()
+		return os.Stat(p)
+	}
+}
+
+func TestCreate_LooksAtDirsWithoutTheLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.db")
+	s := openAt(t, path, time.Now)
+	c, _ := create(t, s, "a", "/r/a")
+	other, err := sql.Open("sqlite", path) // no busy_timeout: it is told at once
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	ran := false
+	atFirstStat(t, func() {
+		ran = true
+		if _, err := other.Exec(`UPDATE callers SET revoked_at = 1 WHERE id = ?`, c.ID); err != nil {
+			t.Errorf("a revocation while a directory is looked at: %v", err)
+		}
+	})
+	create(t, s, "b", "/r/b")
+	if !ran {
+		t.Error("no directory was looked at")
+	}
+}
+
+// Only the look at the directories can tell that these two are one, so it has to be made again.
+func TestCreate_LooksAgainWhenTheCallersChanged(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "real", "chat"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	s := open(t)
+	create(t, s, "a", "/r/a")
+	atFirstStat(t, func() { create(t, s, "first", filepath.Join(root, "real", "chat")) })
+	if _, _, err := s.Create(spec("second", filepath.Join(root, "alias", "chat"))); !errors.Is(err, ErrDirOverlaps) {
+		t.Errorf("a caller made meanwhile on the same directory: %v, want ErrDirOverlaps", err)
+	}
+}
+
 func TestCreate_NameInUse(t *testing.T) {
 	s := open(t)
 	c, _ := create(t, s, "chat", "/r/a")
@@ -361,6 +410,20 @@ func TestOpen_TightensOldSidecarsFirst(t *testing.T) {
 		if fi, err := os.Stat(path + suffix); err != nil || fi.Mode().Perm() != 0o600 {
 			t.Errorf("%q: %v %v, want 0600", suffix, fi, err)
 		}
+	}
+}
+
+func TestOpen_RefusesSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.db")
+	openAt(t, target, time.Now).Close()
+	link := filepath.Join(dir, "c.db")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := Open(link, time.Now); err == nil {
+		s.Close()
+		t.Error("opened through a symlink")
 	}
 }
 

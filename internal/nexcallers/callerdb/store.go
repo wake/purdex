@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -79,7 +80,11 @@ func Open(path string, now func() time.Time) (*Store, error) {
 
 // restrict makes the file owner-only BEFORE SQLite opens it: the rows are hashes of credentials and the data dir is
 // world-readable. SQLite gives new WAL siblings the main file's mode; ones left by an older run or a restore are tightened here.
+// A symlink is refused: SQLite would keep the siblings beside its target, where nothing here looks.
 func restrict(path string) error {
+	if fi, err := os.Lstat(path); err == nil && !fi.Mode().IsRegular() {
+		return errors.New("open nex callers db: not a regular file")
+	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, dbFileMode)
 	if err != nil {
 		return errors.New("open nex callers db: cannot create the file")
@@ -131,7 +136,7 @@ func migrate(db *sql.DB) error {
 func (s *Store) Close() error { return s.db.Close() }
 
 // Create registers a caller and returns it with its token, which is not stored and cannot be read again. The name and the
-// directory are checked against the live callers in the transaction that writes the row.
+// directory are free among the live callers when the row is written.
 func (s *Store) Create(sp Spec) (Caller, string, error) {
 	if !nameRe.MatchString(sp.Name) {
 		return Caller{}, "", ErrBadName
@@ -144,14 +149,11 @@ func (s *Store) Create(sp Spec) (Caller, string, error) {
 	if err != nil {
 		return Caller{}, "", err
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.beginFree(sp.Name, sp.Dir)
 	if err != nil {
 		return Caller{}, "", err
 	}
 	defer tx.Rollback()
-	if err := checkFree(tx, sp.Name, sp.Dir); err != nil {
-		return Caller{}, "", err
-	}
 	c := Caller{ID: id, Spec: sp, CreatedAt: s.now().UnixMilli()}
 	hash := nexcallers.Hash(token)
 	if _, err := tx.Exec(`INSERT INTO callers (id, name, token_hash, dir, models, efforts, writable_paths, max_running, max_turns_per_hour, max_turn_seconds, created_at)
@@ -165,26 +167,61 @@ func (s *Store) Create(sp Spec) (Caller, string, error) {
 	return c, token, nil
 }
 
-func checkFree(tx *sql.Tx, name, dir string) error {
-	rows, err := tx.Query(`SELECT name, dir FROM callers WHERE revoked_at = 0`)
+// beginFree returns a transaction, which holds the write lock, in which the name and the directory are free. The directories are
+// looked at before it, never in it: one on a stuck mount must not keep a revocation from being written. If the live callers
+// changed meanwhile, it looks again.
+func (s *Store) beginFree(name, dir string) (*sql.Tx, error) {
+	for {
+		seen, err := live(s.db)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range seen {
+			if c.name == name {
+				return nil, ErrNameInUse
+			}
+			if within(c.dir, dir) || within(dir, c.dir) {
+				return nil, ErrDirOverlaps
+			}
+		}
+		tx, err := s.db.Begin()
+		if err != nil {
+			return nil, err
+		}
+		now, err := live(tx)
+		if err == nil && slices.Equal(now, seen) {
+			return tx, nil
+		}
+		tx.Rollback()
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
+type liveCaller struct{ id, name, dir string }
+
+func live(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}) ([]liveCaller, error) {
+	rows, err := q.Query(`SELECT id, name, dir FROM callers WHERE revoked_at = 0 ORDER BY id`)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rows.Close()
+	var out []liveCaller
 	for rows.Next() {
-		var n, d string
-		if err := rows.Scan(&n, &d); err != nil {
-			return err
+		var c liveCaller
+		if err := rows.Scan(&c.id, &c.name, &c.dir); err != nil {
+			return nil, err
 		}
-		if n == name {
-			return ErrNameInUse
-		}
-		if within(d, dir) || within(dir, d) {
-			return ErrDirOverlaps
-		}
+		out = append(out, c)
 	}
-	return rows.Err()
+	return out, rows.Err()
 }
+
+// stat is os.Stat; a test seam.
+var stat = os.Stat
 
 // within reports whether dir is parent or somewhere below it. The names are compared, and then the directories themselves: one
 // directory has several names on a case-insensitive volume. Directories that are not there are known by name only.
@@ -192,12 +229,12 @@ func within(dir, parent string) bool {
 	if dir == parent || strings.HasPrefix(dir, parent+"/") {
 		return true
 	}
-	p, err := os.Stat(parent)
+	p, err := stat(parent)
 	if err != nil {
 		return false
 	}
 	for {
-		if fi, err := os.Stat(dir); err == nil && os.SameFile(fi, p) {
+		if fi, err := stat(dir); err == nil && os.SameFile(fi, p) {
 			return true
 		}
 		up := filepath.Dir(dir)
@@ -286,7 +323,7 @@ func (s *Store) Authenticate(token string) (Caller, bool) {
 		return Caller{}, false
 	}
 	c, err := s.Get(id)
-	if now := s.now().UnixMilli(); err == nil && now-c.LastUsedAt >= lastUsedEvery.Milliseconds() {
+	if now := s.now().UnixMilli(); err == nil && c.RevokedAt == 0 && now-c.LastUsedAt >= lastUsedEvery.Milliseconds() {
 		if s.beforeNote != nil {
 			s.beforeNote()
 		}
