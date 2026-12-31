@@ -41,7 +41,7 @@ func TestHandler_ModelOnlyFromRepresentativePane(t *testing.T) {
 	// runs. A outranks B, so A represents the session.
 	a := seedIdentityFrame(t, r.m, "%5", "cc", 200, raceFrameStart, 10, "", "/w")
 	seedIdentityFrame(t, r.m, "%7", "cc", 300, raceFrameStart, 20, "", "/w")
-	if err := r.m.frames.UpdateStatusAndLastSeen(a.FrameID, agentpkg.StatusWaiting, 11); err != nil {
+	if err := r.m.frames.UpdateStatusAndLastSeen(a, agentpkg.StatusWaiting, 11); err != nil {
 		t.Fatal(err)
 	}
 

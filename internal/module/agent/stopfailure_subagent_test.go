@@ -155,7 +155,7 @@ func TestStopFailure_SubagentDetachKeepsConcurrentStatus(t *testing.T) {
 	})
 	// The concurrent writer: status running -> waiting, LastSeenAt bumped, so
 	// the first UpsertIfUnchanged (expected = stale.LastSeenAt) conflicts.
-	if err := m.frames.UpdateStatusAndLastSeen(stale.FrameID, agentpkg.StatusWaiting, 999); err != nil {
+	if err := m.frames.UpdateStatusAndLastSeen(stale, agentpkg.StatusWaiting, 999); err != nil {
 		t.Fatalf("concurrent status write: %v", err)
 	}
 

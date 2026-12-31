@@ -42,7 +42,7 @@ func TestLightStatus_WritesShowAtTheNextRead(t *testing.T) {
 	if got, ok := m.LightStatus("sess-1", a.FrameID); !ok || got != string(agentpkg.StatusIdle) {
 		t.Fatalf("first read: %q %v", got, ok)
 	}
-	if err := m.frames.UpdateStatusAndLastSeen(a.FrameID, agentpkg.StatusRunning, 20); err != nil {
+	if err := m.frames.UpdateStatusAndLastSeen(a, agentpkg.StatusRunning, 20); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := m.LightStatus("sess-1", a.FrameID); got != string(agentpkg.StatusRunning) {
