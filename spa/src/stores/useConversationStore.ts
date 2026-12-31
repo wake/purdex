@@ -17,7 +17,7 @@ import {
 } from '../lib/conversations/api'
 import {
   applyApprovalOp, applyApprovals, applyAround, applyCapabilities, applyChanges, applyHeader, applyOlderPage, applySnapshot, applyStages,
-  emptyDoc, firstIndex, type ConversationDoc,
+  dropApprovals, emptyDoc, firstIndex, type ConversationDoc,
 } from '../lib/conversations/model'
 import { openConversationSocket, type ConversationSocket } from '../lib/conversations/ws'
 import type { Frame } from '../lib/conversations/types'
@@ -229,7 +229,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       if (rt.stopped || attempt !== rt.attempt) return
       if (ac.signal.aborted && !timedOut) return // superseded by the next attempt or by stop
       // the old socket was closed by hand (no onClose): its approvals are as unknown as after a dropped connection
-      patchDoc(key, (d) => (d.approvals.length ? applyApprovals(d, []) : d))
+      patchDoc(key, dropApprovals)
       if (err instanceof ConversationApiError && (UNREADABLE_CODES as readonly string[]).includes(err.code)) {
         patch(key, () => ({ status: 'unreadable', reason: err.code }))
         // a transcript that is not there may still appear; a provider this daemon does not read never will
@@ -258,7 +258,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
         // The approvals are the current connection's atomic set: with the connection gone they are unknown, and an
         // approval closed meanwhile (in the terminal, by another client) must not stay answerable. The next connection's
         // `approvals.snapshot` brings the real set back.
-        patchDoc(key, (d) => (d.approvals.length ? applyApprovals(d, []) : d))
+        patchDoc(key, dropApprovals)
         reconnectLater(key, rt, why.gap)
       },
     })

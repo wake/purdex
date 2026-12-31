@@ -27,6 +27,8 @@ export interface ConversationDoc {
   totalTurns: number
   /** The open approvals of this conversation (the WebSocket's set; a snapshot replaces it). */
   approvals: ConversationApproval[]
+  /** This connection has said which approvals are open. False = `approvals` is empty because nobody knows, not because they closed. */
+  approvalsKnown: boolean
   /** The latest stage per client_msg_id the daemon reported (message stages); empty for a daemon without them. */
   stages: Record<string, Stage>
   /**
@@ -38,7 +40,7 @@ export interface ConversationDoc {
 }
 
 export function emptyDoc(): ConversationDoc {
-  return { turns: [], header: null, capabilities: null, cursor: '', hasMoreBefore: false, detached: false, totalTurns: 0, approvals: [], stages: {}, generation: 0 }
+  return { turns: [], header: null, capabilities: null, cursor: '', hasMoreBefore: false, detached: false, totalTurns: 0, approvals: [], approvalsKnown: false, stages: {}, generation: 0 }
 }
 
 const byIndex = (a: { index: number }, b: { index: number }) => a.index - b.index
@@ -212,7 +214,12 @@ export function applyCapabilities(doc: ConversationDoc, capabilities: Capabiliti
 
 /** `approvals.snapshot` replaces the set (client rule §8.2). */
 export function applyApprovals(doc: ConversationDoc, approvals: ConversationApproval[]): ConversationDoc {
-  return { ...doc, approvals }
+  return { ...doc, approvals, approvalsKnown: true }
+}
+
+/** The connection is gone, and what is open with it: nothing stays answerable until the next `approvals.snapshot`. */
+export function dropApprovals(doc: ConversationDoc): ConversationDoc {
+  return doc.approvalsKnown || doc.approvals.length > 0 ? { ...doc, approvals: [], approvalsKnown: false } : doc
 }
 
 /** `approval {op}`: opened adds (or replaces by id), closed removes. */

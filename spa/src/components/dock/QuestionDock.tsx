@@ -19,7 +19,7 @@ const REPLY_REFUSAL_KEY: Record<ReplyRefusal, string> = {
 }
 
 export function QuestionDock({ ctx }: { ctx: DeckFooterContext }) {
-  const cards = useDockCards(ctx.paneKey, `${ctx.hostId}\0${ctx.sessionId}`, ctx.approvals, ctx.items)
+  const cards = useDockCards(ctx.paneKey, `${ctx.hostId}\0${ctx.sessionId}`, ctx.approvals, ctx.approvalsKnown, ctx.items)
   const askChat = useNexHostStore(selectAskChatV1(ctx.hostId))
   useEffect(() => noteDeckPane(ctx.paneKey), [ctx.paneKey])
   const t = useI18nStore((s) => s.t)

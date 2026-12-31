@@ -30,7 +30,7 @@ function closingEntry(ask: OpenAsk, items: readonly ConversationItem[]): Closing
 }
 
 /** Closing cards first (they leave in a moment), then the open ones in the order the daemon holds them. */
-export function useDockCards(paneKey: string, scope: string, approvals: readonly ConversationApproval[], items: readonly ConversationItem[]): DockCard[] {
+export function useDockCards(paneKey: string, scope: string, approvals: readonly ConversationApproval[], approvalsKnown: boolean, items: readonly ConversationItem[]): DockCard[] {
   const open = openAsks(approvals)
   const seen = useRef(new Map<string, OpenAsk>())
   const [closing, setClosing] = useState<Closing[]>([])
@@ -44,9 +44,10 @@ export function useDockCards(paneKey: string, scope: string, approvals: readonly
     setClosing([])
   }, [scope])
 
-  // The approvals the dock saw open and now does not see: they closed.
+  // The approvals the dock saw open and now does not see: they closed. While the connection is away nobody knows, so nothing did.
   const openKey = open.map((a) => a.id).join('\0')
   useEffect(() => {
+    if (!approvalsKnown) return
     const nowOpen = new Map(open.map((a) => [a.id, a] as const))
     const gone: Closing[] = []
     for (const [id, ask] of seen.current) {
@@ -60,10 +61,9 @@ export function useDockCards(paneKey: string, scope: string, approvals: readonly
       else if (state !== 'sent') gone.push(closingEntry(ask, itemsRef.current))
     }
     for (const [id, ask] of nowOpen) seen.current.set(id, ask)
-    // One that is open again had not closed: a dropped connection empties the approvals until the next snapshot.
-    setClosing((c) => (gone.length > 0 || c.some((x) => nowOpen.has(x.ask.id)) ? [...c.filter((x) => !nowOpen.has(x.ask.id)), ...gone] : c))
+    if (gone.length > 0) setClosing((c) => [...c, ...gone])
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `open` is derived from `approvals`; its ids are the key
-  }, [openKey, paneKey])
+  }, [openKey, approvalsKnown, paneKey])
 
   // A hidden entry's send has its result. Gone through: the close was ours, the entry goes. Not: another client won, the lock shows after all.
   useEffect(() => {
