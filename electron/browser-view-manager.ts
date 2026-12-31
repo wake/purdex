@@ -381,7 +381,7 @@ export class BrowserViewManager {
       url: !current ? entry.url : wantedUrl(entry, (entry.loaded?.from === entry.from && entry.view.webContents.getURL()) || entry.url),
       hostId: entry.hostId,
       paneId,
-      error: current ? entry.error : null,
+      error: (entry.failedFrom ?? entry.from) === entry.from ? entry.error : null,
       from: entry.from,
       window: entry.window,
     })

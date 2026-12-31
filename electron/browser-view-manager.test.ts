@@ -1041,6 +1041,20 @@ describe('BrowserViewManager', () => {
         expect(o.state().loaded).toEqual({ url: DEV, from: DEV })
       })
 
+      it('discarded while the content is asked for again, that failure does not come back as the content\'s', async () => {
+        const o = await refusedOld()
+        const answer = held()
+        o.m.navigate('p1', DEV2)
+        o.discard()
+        o.open(DEV2)
+        expect(o.state().error).toBeNull()
+        o.m.stop('p1')
+        views()[1].webContents.getURL.mockReturnValue('')
+        o.m.reload('p1')
+        await answer(2)
+        expect(loads(1)).toEqual([DEV2])
+      })
+
       it('a retry of a url with a fragment, which only moves within the refusal: the page that then comes stays the old content\'s', async () => {
         const o = await refusedOld()
         const url = `${DEV}#a`
