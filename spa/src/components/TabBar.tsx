@@ -91,8 +91,8 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onAddTab, o
   const { containerRef: normalZoneRef, canScrollLeft, canScrollRight, scrollLeft, scrollRight } = useScrollOverflow()
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
 
-  // Once when the active tab changes, is first drawn, or moves to the other zone: a redraw or a resize never moves what the person scrolled to.
-  const activeZone = pinnedTabs.some((tab) => tab.id === activeTabId) ? 'pinned' : normalTabs.some((tab) => tab.id === activeTabId) ? 'normal' : null
+  // Once when the active tab changes, is first drawn (a team that opens, too), or moves to the other zone: a redraw or a resize never moves what the person scrolled to.
+  const activeZone = pinnedTabs.some((tab) => tab.id === activeTabId) ? 'pinned' : segments.some((s) => (s.kind === 'tab' ? [s.tab] : s.tabs).some((tab) => tab.id === activeTabId)) ? 'normal' : null
   useEffect(() => {
     if (!activeZone) return
     const el = [...(barRef.current?.querySelectorAll('[data-tab-id]') ?? [])].find((e) => e.getAttribute('data-tab-id') === activeTabId)
