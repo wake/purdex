@@ -489,6 +489,46 @@ describe('only time on a settled link counts towards the minute', () => {
   })
 })
 
+// after a sleep the evidence held may be the one from before it
+describe('a sleep does not count towards the minute', () => {
+  const sleep = () => vi.setSystemTime(Date.now() + 10 * 60_000)
+
+  it.each([
+    ['its own timer', () => {}],
+    ['an ordinary update', () => changes()],
+  ])('the first thing to run after it is %s, far past the due time: a full minute from then', async (_name, first) => {
+    await entered()
+    lose()
+    sleep()
+    first()
+    if (_name === 'its own timer') await tick(60_000)
+    expect(mark()).toBe(t('deck.stage.unknown'))
+    await tick(60_000)
+    expect(mark()).toBe(t('deck.stage.not_delivered'))
+  })
+
+  it('with no timer set, an update long after starts nothing again', async () => {
+    await entered()
+    changes([], { queue_cut: true })
+    lose()
+    await tick(60_000)
+    expect(mark()).toBe(t('deck.stage.unknown'))
+    sleep()
+    changes()
+    expect(mark()).toBe(t('deck.stage.not_delivered'))
+  })
+
+  it('「沒有送到」 reached before it stands', async () => {
+    await undelivered()
+    await typeAndSend()
+    stages([{ client_msg_id: q().entries()[1].id, stage: 'entered', at: 1_070_000, entered_at: 1_070_000 }])
+    lose()
+    sleep()
+    changes()
+    expect(q().entries().map((e) => e.stage?.reason)).toEqual(['not_delivered', 'ledger_lost'])
+  })
+})
+
 // the same conversation open in two panes: one item may not stand for a message in each
 describe('two panes of one conversation', () => {
   const twin: Tab = { ...createTab({ kind: 'tmux-session', hostId: H, sessionCode: CODE, mode: 'terminal', cachedName: CODE, tmuxInstance: 'i' }), id: 't-session-2' }

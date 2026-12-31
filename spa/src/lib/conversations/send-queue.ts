@@ -12,7 +12,7 @@ import { mayHaveRun, newClientMsgId, type SendOutcome, type SendPort } from './s
 import { revokePreviewUrl, type Attachment } from './attachment-memory'
 import { adapterOf } from './deck-adapter'
 import { normalizePrompt } from './send-plan'
-import { cutRowText, judgeQueue, type LostEvidence } from './send-queue-lost'
+import { cutRowText, judgeQueue, restartMinute, slept, type LostEvidence } from './send-queue-lost'
 import { clearDeparted, conversationOf, departedOf, queueLeft, recordDeparted, settleDeparted } from './send-queue-departed'
 import type { Stage, UserItem } from './types'
 
@@ -138,7 +138,7 @@ export class SendQueue {
   private listeners = new Set<() => void>()
   /** What the lost entries are judged from (null: no screen reports it), and the timer for the next one to come of age. */
   private evidence: LostEvidence | null = null
-  private lostTimer: ReturnType<typeof setTimeout> | null = null
+  private lostTimer: { due: number; id: ReturnType<typeof setTimeout> } | null = null
 
   private readonly port: SendPort
   private readonly now: () => number
@@ -163,7 +163,7 @@ export class SendQueue {
     this.seen.clear()
     for (const t of this.readTimers.values()) clearTimeout(t)
     this.readTimers.clear()
-    if (this.lostTimer) clearTimeout(this.lostTimer)
+    if (this.lostTimer) clearTimeout(this.lostTimer.id)
     this.lostTimer = null
   }
 
@@ -457,16 +457,15 @@ export class SendQueue {
   setEvidence(ev: LostEvidence | null): void {
     // time without a settled link does not count towards the minute, nor does time with the pane unmounted (nobody saw whether the link held);
     // a verdict already reached is not taken back
-    if (ev?.live && !this.evidence?.live) {
-      for (const e of this.list) if (e.lost && e.stage?.reason !== 'not_delivered') e.lost.at = this.now()
-    }
+    if (ev?.live && !this.evidence?.live) restartMinute(this.list, this.now())
     this.evidence = ev
     this.judge()
   }
 
   /** Without a live link nothing is concluded, and what was concluded stands (judgeQueue). */
   private judge(): void {
-    if (this.lostTimer) clearTimeout(this.lostTimer)
+    if (this.lostTimer && slept(this.lostTimer.due, this.now())) restartMinute(this.list, this.now()) // whatever runs first after it
+    if (this.lostTimer) clearTimeout(this.lostTimer.id)
     this.lostTimer = null
     if (this.disposed || this.retiredDone || !this.evidence) return
     // the conversation may be open in other panes: their messages and what they own count here too (read only), and so does what left a queue of it
@@ -478,7 +477,7 @@ export class SendQueue {
     const gone = scope === undefined ? undefined : departedOf(scope)
     const res = judgeQueue(this.list, [...all.flatMap((q) => q.spent), ...(gone?.spent ?? [])], this.evidence,
       new Set([...all.flatMap((q) => [...q.claimed, ...q.reserved]), ...(gone?.owned ?? [])]), this.now(), [...others.flatMap((q) => q.list), ...(gone?.entries ?? [])])
-    if (res.next !== undefined) this.lostTimer = setTimeout(() => this.judge(), res.next - this.now())
+    if (res.next !== undefined) this.lostTimer = { due: res.next, id: setTimeout(() => this.judge(), res.next - this.now()) }
     for (const { entry, itemId } of res.read) {
       this.claimed.add(itemId)
       this.release(entry)

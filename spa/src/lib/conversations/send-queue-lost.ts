@@ -7,6 +7,13 @@ import type { ConversationItem, HeaderQueued, Stage, Turn, UserItem } from './ty
 /** The daemon reads an item or a row as a message's from this long before its Enter (stageEnterSlack). */
 const SLACK_MS = 500
 const ABSENT_AFTER_MS = 60_000
+/** A timer this far past its time means the machine stopped in between (a sleep): what is held may be the evidence from before it. */
+const SLEPT_MS = 5000
+export const slept = (due: number, now: number): boolean => now - due > SLEPT_MS
+/** The messages not yet called `absent` get their minute again from `now`: it did not run on evidence that could be trusted. */
+export function restartMinute(list: readonly QueueEntry[], now: number): void {
+  for (const e of list) if (e.lost && e.stage?.reason !== 'not_delivered') e.lost.at = now
+}
 /** The daemon's cut of a queued text (ccnorm.maxQueuedText), in code points. */
 const ROW_CUT = 2000
 
