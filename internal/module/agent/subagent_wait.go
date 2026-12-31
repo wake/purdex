@@ -15,7 +15,7 @@ type subagentWait struct {
 	agentID string
 	prior   agentpkg.Status
 	seq     int64 // identitySeq of the waiting event: older hooks may neither replace nor answer it
-	refused int // older asks turned away: a release matched before one is out of date
+	refused int   // older asks turned away: a release matched before one is out of date
 }
 
 type subagentWaits struct {
