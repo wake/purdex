@@ -107,3 +107,16 @@ describe('rewriteTabsHosts', () => {
     expect(next.b).toBe(tabs.b)
   })
 })
+
+describe('a browser host pane — host removed (local id -> wire id)', () => {
+  it('rewriteTabsHosts takes the pane along, and leaves a pane without a host alone', () => {
+    const pane = (id: string, hostId?: string): Tab => ({
+      ...tab(id),
+      layout: { type: 'leaf', pane: { id: `p-${id}`, content: { kind: 'browser', url: 'http://localhost:1/', ...(hostId ? { hostId } : {}) } } },
+    })
+    const tabs = { a: pane('a', LOCAL), b: pane('b') }
+    const next = rewriteTabsHosts(tabs, (id) => (id === LOCAL ? WIRE : id))
+    expect(next.a.layout).toMatchObject({ pane: { content: { hostId: WIRE } } })
+    expect(next.b).toBe(tabs.b)
+  })
+})

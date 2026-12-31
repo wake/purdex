@@ -549,12 +549,12 @@ describe('shape: fingerprint and ordinal', () => {
   // the old one locks on a row of ours, and we pull its rows without locking — never a ping-pong.
   describe('agent-last-state: the ordinal-3 tabs client and this build coexist', () => {
     const oldTabs = async (): Promise<Shape> => ({
-      fingerprint: await fingerprintOf([...PROJECTIONS.tabs, ...WIRE_MARKERS.tabs.filter((m) => m !== '@wire:rebuild-agent-state=1')]),
+      fingerprint: await fingerprintOf([...PROJECTIONS.tabs, ...WIRE_MARKERS.tabs.filter((m) => m !== '@wire:rebuild-agent-state=1' && m !== '@wire:browser-host=1')]),
       ordinal: 3,
     })
 
     it('the marker is there, and it is the only thing between the two shapes', async () => {
-      expect(WIRE_MARKERS.tabs).toEqual(['@wire:host-id=d1', '@tabs:device-local=v1', '@wire:rebuild-agent-state=1'])
+      expect(WIRE_MARKERS.tabs).toEqual(['@wire:host-id=d1', '@tabs:device-local=v1', '@wire:rebuild-agent-state=1', '@wire:browser-host=1'])
       expect(SECTION_SCHEMA_ORDINAL.tabs).toBeGreaterThanOrEqual(4)
       expect((await oldTabs()).fingerprint).toBe(await fingerprintOf([...PROJECTIONS.tabs, '@wire:host-id=d1', '@tabs:device-local=v1']))
       expect((await oldTabs()).fingerprint).not.toBe(await sectionFingerprint('tabs'))
@@ -578,6 +578,19 @@ describe('shape: fingerprint and ordinal', () => {
       expect(compareShape(mine, await oldTabs())).toBe('i-am-newer')
       expect(compareShape(await oldTabs(), mine)).toBe('sot-is-newer')
     })
+  })
+
+  // browser dev sites (spec §3.8): `browser.hostId` joins `tabs.*.layout` — a value domain, no path change — so the
+  // fingerprint moves through `@wire:browser-host=1` and the ordinal goes 5 → 6. An ordinal-5 client would keep a wire
+  // id as it is and, once updated, never match its host.
+  it('coexistence by shape: the ordinal-5 tabs client locks on a row of ours, and this one pulls its rows', async () => {
+    expect(WIRE_MARKERS.tabs).toContain('@wire:browser-host=1')
+    expect(SECTION_SCHEMA_ORDINAL.tabs).toBe(6)
+    const mine = { fingerprint: await sectionFingerprint('tabs'), ordinal: SECTION_SCHEMA_ORDINAL.tabs }
+    const old = { fingerprint: await fingerprintOf([...PROJECTIONS.tabs, ...WIRE_MARKERS.tabs.filter((m) => m !== '@wire:browser-host=1')]), ordinal: 5 }
+    expect(old.fingerprint).not.toBe(mine.fingerprint)
+    expect(compareShape(mine, old)).toBe('i-am-newer')
+    expect(compareShape(old, mine)).toBe('sot-is-newer')
   })
 
   // host ownership H2c-1 (spec §4.1, decision 7): `purdex-host-looks.looks` joins `settings` with ordinal 5 → 6 and the
@@ -901,8 +914,8 @@ describe('shape: fingerprint and ordinal', () => {
           15,
         ],
         "tabs": [
-          "411e633f8b3d40cc46b8bb33d1693a16d6670c536ce8b11d3b7b2e566010a59e",
-          5,
+          "9cef8147bb913db61588821505d3d9cededc4724f8063a9858d18cb60a4e593a",
+          6,
         ],
         "workspaces": [
           "7986550194df9cf330ec521be44e68989a703ac1e90d433f73e9aab00410c87e",
