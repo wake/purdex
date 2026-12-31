@@ -88,13 +88,12 @@ func TestLinuxPressureThresholds(t *testing.T) {
 		{"idle", 12800, 0, &wire.PSI{}, 1},
 		{"no psi at all, plenty of memory: unknown, not calm", 12800, 0, nil, 0},
 		{"no psi, but available is low: still a warning", 3200, 0, nil, 2},
-		{"no psi, but swap is over: still a warning", 12800, 600, nil, 2},
+		{"swap left high, no psi, plenty of memory: unknown, not a warning", 12800, 3000, nil, 0},
 		{"some10 at the line", 12800, 0, &wire.PSI{Some10: 10}, 2},
 		{"some10 below it", 12800, 0, &wire.PSI{Some10: 9.9}, 1},
 		{"full10 at 1", 12800, 0, &wire.PSI{Full10: 1}, 2},
 		{"available under 20%", 3200, 0, &wire.PSI{}, 2},
-		{"swap over 512", 12800, 513, &wire.PSI{}, 2},
-		{"swap at 512", 12800, 512, &wire.PSI{}, 1},
+		{"swap left over from an earlier squeeze", 12800, 534, &wire.PSI{}, 1},
 		{"full10 at 10", 12800, 0, &wire.PSI{Full10: 10}, 4},
 		{"some60 at 25", 12800, 0, &wire.PSI{Some60: 25}, 4},
 		{"available under 1536", 1535, 0, &wire.PSI{}, 4},
@@ -121,6 +120,43 @@ func TestLinuxPressureSwapGrowth(t *testing.T) {
 	}
 	if last != 4 {
 		t.Errorf("a swap that grew more than 1 GB within a minute: level %d, want 4", last)
+	}
+}
+
+// #4486: swap pages do not come back by themselves, so only growth warns.
+func TestLinuxPressureSwapGrowthWarning(t *testing.T) {
+	cases := []struct {
+		name string
+		grow int
+		psi  *wire.PSI
+		want int
+	}{
+		{"+513", 513, &wire.PSI{}, 2},
+		{"+512", 512, &wire.PSI{}, 1},
+		{"+513, no psi", 513, nil, 2},
+	}
+	for _, c := range cases {
+		var p LinuxPressure
+		_, at := feed(&p, 16384, 12800, 100, c.psi, 1, lt0)
+		lv, _ := feed(&p, 16384, 12800, 100+c.grow, c.psi, 3, at)
+		if lv[2] != c.want {
+			t.Errorf("%s: level %d, want %d (%v)", c.name, lv[2], c.want, lv)
+		}
+	}
+
+	// swap stops growing and stays at its high: the baseline leaves the window
+	// after 60 s, and 30 s of calm later (95 s after it) the level is 1 again
+	var p LinuxPressure
+	_, at := feed(&p, 16384, 12800, 100, &wire.PSI{}, 1, lt0)
+	lv, _ := feed(&p, 16384, 12800, 100+513, &wire.PSI{}, 20, at)
+	for i, l := range lv {
+		want := 1
+		if i >= 2 && i < 18 { // reading i is 5(i+1) s after the baseline
+			want = 2
+		}
+		if l != want {
+			t.Errorf("reading %d level %d, want %d (%v)", i, l, want, lv)
+		}
 	}
 }
 
