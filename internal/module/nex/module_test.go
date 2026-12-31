@@ -275,7 +275,7 @@ func TestInitWithoutHomeAllAbsolutePathsSucceeds(t *testing.T) {
 		t.Skip("os.UserHomeDir succeeds with HOME empty on this platform; the HOME-less path is not reachable here")
 	}
 
-	cfg := baseConfig(t) // absolute repo root / claude_bin, path_prepend = []
+	cfg := baseConfig(t)                                     // absolute repo root / claude_bin, path_prepend = []
 	root, err := filepath.EvalSymlinks(cfg.Nex.RepoRoots[0]) // the engine gets roots resolved
 	if err != nil {
 		t.Fatal(err)

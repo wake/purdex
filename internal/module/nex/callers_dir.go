@@ -10,15 +10,18 @@ import (
 )
 
 // resolveRoots resolves the [nex] roots once, for the engine and for the callers' directories: were each to resolve them, a symlink
-// repointed in between could make a directory a root to one and an ordinary directory to the other. A root that is not there holds
-// nothing and is handed on as it is, for the engine to refuse.
+// repointed in between could make a directory a root to one and an ordinary directory to the other. A root that is not there is
+// handed on as it is, for the engine to refuse; should it appear before the engine looks, no caller's directory is accepted.
 func (m *Module) resolveRoots(roots []string) []string {
 	out := slices.Clone(roots)
 	for i, r := range roots {
-		if root, err := filepath.EvalSymlinks(r); err == nil {
-			out[i] = root
-			m.callersRoots = append(m.callersRoots, root)
+		root, err := filepath.EvalSymlinks(r)
+		if err != nil {
+			m.callersRootMissing = true
+			continue
 		}
+		out[i] = root
+		m.callersRoots = append(m.callersRoots, root)
 	}
 	return out
 }
@@ -33,6 +36,9 @@ func (m *Module) checkCallerDir(raw string) (string, error) {
 	dir, err := filepath.EvalSymlinks(raw)
 	if err != nil || !m.isDir(dir) {
 		return "", errors.New("dir must be an existing directory")
+	}
+	if m.callersRootMissing {
+		return "", errors.New("a configured root was missing when the daemon started; restart it once the root is there")
 	}
 	below := false
 	for _, root := range m.callersRoots {

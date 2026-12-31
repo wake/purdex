@@ -107,3 +107,18 @@ func TestCallersRoots_SameAsTheEngine(t *testing.T) {
 	assert.Equal(t, []string{f.serviceRoot}, f.assembled.opts.Config.ServiceRoots)
 	assert.Equal(t, []string{f.root, f.serviceRoot}, f.m.callersRoots)
 }
+
+// A root that appears between the two looks is a root to the engine alone, so nothing is accepted once one was missing.
+func TestCheckCallerDir_RootMissingAtTheStart(t *testing.T) {
+	f := newCallersFixture(t, nil)
+	chat, late := filepath.Join(f.root, "chat"), filepath.Join(f.root, "late")
+	require.NoError(t, os.Mkdir(chat, 0o755))
+	_, err := f.m.checkCallerDir(chat)
+	require.NoError(t, err)
+	assert.Equal(t, []string{late}, f.m.resolveRoots([]string{late}), "handed on for the engine to refuse")
+	require.NoError(t, os.Mkdir(late, 0o755))
+	for _, d := range []string{late, chat} {
+		_, err := f.m.checkCallerDir(d)
+		assert.ErrorContains(t, err, "missing when the daemon started", d)
+	}
+}
