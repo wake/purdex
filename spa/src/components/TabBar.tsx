@@ -91,10 +91,13 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onAddTab, o
   const { containerRef: normalZoneRef, canScrollLeft, canScrollRight, scrollLeft, scrollRight } = useScrollOverflow()
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
 
-  // Only when the active tab changes (and at mount): a redraw or a resize never moves what the person scrolled to.
+  // Once when the active tab changes, is first drawn, or moves to the other zone: a redraw or a resize never moves what the person scrolled to.
+  const activeZone = pinnedTabs.some((tab) => tab.id === activeTabId) ? 'pinned' : normalTabs.some((tab) => tab.id === activeTabId) ? 'normal' : null
   useEffect(() => {
-    if (activeTabId) barRef.current?.querySelector(`[data-tab-id="${activeTabId}"]`)?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
-  }, [activeTabId])
+    if (!activeZone) return
+    const el = [...(barRef.current?.querySelectorAll('[data-tab-id]') ?? [])].find((e) => e.getAttribute('data-tab-id') === activeTabId)
+    el?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
+  }, [activeTabId, activeZone])
 
   // Custom modifier: restrict drag to the zone containing the active item
   const restrictToTabZone: Modifier = useCallback(({ transform, activeNodeRect, active }) => {
@@ -276,7 +279,8 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onAddTab, o
 
         {/* Normal zone: the tabs scroll under their arrows, the "+" stays beside them */}
         <div className="flex items-center flex-1 min-w-0 h-full" style={{ minWidth: normalMinWidth }}>
-          {/* pr-1 (inside) and -mr-1: room for the last tab's unread pip, as in the pinned zone; the "+" lies over that room. */}
+          {/* scroll-p*: a tab is scrolled to clear of the arrows (2rem), less where a tab (80) with the edges (1 + 5) would not fit between them.
+              pr-1 (inside) and -mr-1: room for the last tab's unread pip, as in the pinned zone; the "+" lies over that room. */}
           <div className="relative min-w-0 h-full -mr-1">
             {canScrollLeft && (
               <div data-testid="tab-scroll-left-fade" className="absolute left-0 top-0 bottom-0 z-10 w-16 flex justify-start pointer-events-none">
@@ -290,7 +294,7 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onAddTab, o
                 <div data-testid="tab-scroll-left-gradient" className="w-8 h-full bg-gradient-to-r from-surface-secondary to-transparent" />
               </div>
             )}
-            <div ref={normalZoneRef} className="flex items-center h-full pr-1 overflow-x-auto scrollbar-hide scroll-px-8">
+            <div ref={normalZoneRef} className="flex items-center h-full pr-1 overflow-x-auto scrollbar-hide scroll-pl-[min(2rem,50%-42px)] scroll-pr-[min(2rem,50%-38px)]">
               <SortableContext items={sortItems(unitIds)} strategy={sortStrategy(unitIds)}>
                 {segments.map((seg, si) => {
                   const prev = segments[si - 1]
