@@ -110,6 +110,46 @@ describe('claimed by queue_at', () => {
     expect(q.entries().map((e) => [e.id, e.matched === true])).toEqual([[a, true], [b, false]])
   })
 
+  it.each([
+    ['listed already', [row('hi', 1_002_000), row('hi')]],
+    ['listed a step later', [row('hi', 1_002_000)]],
+  ])('a time-guessed claim gives way to the row the daemon names (%s)', async (_, first) => {
+    const q = new SendQueue(port)
+    const id = await handed(q)
+    q.setHeaderQueue([row('hi', 1_002_000)]) // someone else's row, taken by the clocks
+    q.setStages({ [id]: st(id, 'queued') })
+    q.setHeaderQueue(first)
+    q.setHeaderQueue([row('hi', 1_002_000), row('hi')])
+    expect(q.coveredRows()).toEqual([row('hi')])
+    expect(q.entries()[0]).toMatchObject({ matched: true, claimAt: AT, claimText: 'hi' })
+    const on = vi.fn()
+    q.subscribe(on)
+    q.setHeaderQueue([row('hi', 1_002_000), row('hi')])
+    expect(on).not.toHaveBeenCalled()
+  })
+
+  it('a wrong claim is dropped even while the named row is not listed, and after its own row left', async () => {
+    const q = new SendQueue(port)
+    const id = await handed(q)
+    q.setHeaderQueue([row('hi', 1_002_000)])
+    q.setHeaderQueue([]) // not matched any more, claimAt kept
+    q.setStages({ [id]: st(id, 'queued') })
+    q.setHeaderQueue([])
+    expect(q.entries()[0].claimAt).toBeUndefined()
+    expect(q.entries()[0].claimText).toBeUndefined()
+  })
+
+  it('a claim the daemon contradicts is dropped while that row is still listed', async () => {
+    const q = new SendQueue(port)
+    const id = await handed(q)
+    q.setHeaderQueue([row('hi', 1_002_000)])
+    q.setStages({ [id]: st(id, 'queued') })
+    q.setHeaderQueue([row('hi', 1_002_000)])
+    expect(q.entries()[0]).toMatchObject({ matched: false })
+    expect(q.entries()[0].claimAt).toBeUndefined()
+    expect(q.coveredRows()).toEqual([])
+  })
+
   it('previewing does not touch the queue', async () => {
     const q = new SendQueue(port)
     const id = await handed(q)

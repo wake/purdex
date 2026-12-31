@@ -5,8 +5,8 @@ import { renderHook } from '@testing-library/react'
 import { bindAdapter, clearAllAdapters } from './deck-adapter'
 import { clearAllDrafts, draftKey, readDraft } from './draft-memory'
 import { releasePane, retireStaleSessions } from './pane-release'
-import type { RecallOutcome } from './send'
-import type { QueueEntry, SendQueue } from './send-queue'
+import type { RecallOutcome, SendOutcome } from './send'
+import { SendQueue, UNDO_MS, clearAllSendQueues, type QueueEntry } from './send-queue'
 import { HIDE_MS, clearAllTakeBack, inflightTakeBackCount, isRowHidden, setHeaderUserRows, takeBackQueued, useTakeBackState } from './take-back'
 
 const P = 'p-tbu', H = 'h', S = 's1'
@@ -30,7 +30,7 @@ beforeEach(() => {
   recalls.length = 0; takeBack.mockClear()
   bindAdapter(KEY, { kind: 'terminal', canSend: () => true, recall: true, port: () => ({ submit: async () => ({ kind: 'accepted' as const }), interrupt: async () => ({ kind: 'accepted' as const }) }), upload: null, takeBack })
 })
-afterEach(() => { clearAllDrafts(); clearAllAdapters(); clearAllTakeBack(); vi.useRealTimers() })
+afterEach(() => { clearAllDrafts(); clearAllAdapters(); clearAllTakeBack(); clearAllSendQueues(); vi.useRealTimers() })
 
 describe('matching the answer to the snapshot', () => {
   it('a multi-line queued message is recognised and its row hidden', async () => {
@@ -41,6 +41,30 @@ describe('matching the answer to the snapshot', () => {
     expect(readDraft(KEY)).toBe('line one\nline two\nnext')
     expect(isRowHidden(stateOf(), { text: 'line one\nline two', at: 10 })).toBe(true)
     expect(isRowHidden(stateOf(), { text: 'next', at: 20 })).toBe(true)
+  })
+
+  it('a message the daemon has `entered` but no row lists does not spoil the match', async () => {
+    const sends: Array<(o: SendOutcome) => void> = []
+    const q = new SendQueue({ submit: () => new Promise<SendOutcome>((resolve) => { sends.push(resolve) }), interrupt: async () => ({ kind: 'accepted' as const }) })
+    const send = async (text: string, o: SendOutcome) => {
+      const id = q.enqueue(text)
+      await vi.advanceTimersByTimeAsync(UNDO_MS)
+      sends.shift()!(o)
+      await vi.advanceTimersByTimeAsync(0)
+      return id
+    }
+    const a = await send('aaa', { kind: 'network' })
+    expect(q.entries()[0].state).toBe('maybe')
+    q.setStages({ [a]: { client_msg_id: a, stage: 'entered', at: 1 } })
+    await send('bbb', { kind: 'handed', mode: 'fill' })
+    const rows = [{ text: 'bbb', at: Date.now() }]
+    q.setHeaderQueue(rows)
+    setHeaderUserRows(KEY, rows)
+    const p = takeBackQueued(KEY, q)
+    await answer({ kind: 'back', text: 'bbb' })
+    await p
+    expect(isRowHidden(stateOf(), rows[0])).toBe(true)
+    expect(q.entries().map((e) => [e.text, e.state])).toEqual([['aaa', 'sent']])
   })
 
   it('two same-text App entries: only the one holding the claim is dismissed', async () => {

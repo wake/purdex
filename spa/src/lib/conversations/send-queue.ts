@@ -74,7 +74,7 @@ export interface QueueEntry {
   handedAt?: number
   /** Claude Code's own queue line (header.queued) renders the row this entry CLAIMED right now: the entry is hidden, the row stands for it. */
   matched?: boolean
-  /** The `at` of the header row this entry claimed, kept after the row is gone (the order Claude Code reads its queue in). Unset = never claimed. */
+  /** The `at` of the header row this entry claimed, kept after the row is gone (the order Claude Code reads its queue in). Unset = never claimed, or dropped because `queue_at` names another row. */
   claimAt?: number
   /** The text of the row it claimed (a long message's row is cut, so it is not the entry's `text`). */
   claimText?: string
@@ -257,7 +257,7 @@ export class SendQueue {
    * ones). A row is identified by (text, at), and claimed one to one, in this order: the rows of entries that left (`spent`); the claims that
    * stand; a `sending` / `sent` entry whose stage names it (`queue_at`, the same text once cut); else a `handed` entry with the same text
    * (trailing whitespace trimmed) handed no later than 2 s after the row's stamp (an older row is someone else's), the nearest of those. An
-   * entry with a `queue_at` takes no other row. A claim is sticky: the entry keeps its row while that row is rendered. A claimed entry is hidden (the row stands
+   * entry with a `queue_at` takes no other row, and drops a claim on one. A claim is otherwise sticky: the entry keeps its row while that row is rendered. A claimed entry is hidden (the row stands
    * for it) and never goes `maybe`; when its row stops being rendered without an echo it shows again, and past its `seenDeadline` it is
    * `maybe`. Idempotent: it emits only on a change (the caller reports on every header change and on every queue change).
    */
@@ -304,6 +304,14 @@ export class SendQueue {
     })
     if (stillListed.length !== spentIn.length) changed = true
     for (const e of list) if (!out.includes(e) && e.matched) { e.matched = false; changed = true }
+    // a claim the daemon's `queue_at` contradicts was a guess, listed or not: the take-back and the echo pairing read `claimAt` too
+    for (const e of list) {
+      const at = e.stage?.queue_at
+      if (at === undefined || e.claimAt === undefined || e.claimAt === at) continue
+      e.matched = false
+      e.claimAt = e.claimText = undefined
+      changed = true
+    }
     // 1. a claim stands while its row is rendered
     for (const e of out) {
       if (!e.matched) continue
