@@ -3,8 +3,8 @@
 //
 // Every window reports the session keys it resolved and every open card by identity. The badge is |S|, S being the
 // union over windows of `sessions`, plus for each card id the session some window resolved it to (else its fallback).
-// A window's report is dropped when its window closes, its renderer goes away, or its main frame starts navigating
-// (a reload): the page that comes next reports afresh.
+// A window's report is dropped when its window closes, its renderer goes away, or its document is replaced (a reload):
+// the page that comes next reports afresh.
 
 export interface BadgeCard {
   /** `hostId NUL approvalId`: the same in every window. */
@@ -112,15 +112,18 @@ interface SenderState {
 }
 const MAX_STALE_DOCS = 8
 const senders = new WeakMap<object, SenderState>()
+const ERR_ABORTED = -3
 
 /**
  * Drop `sender`'s report when its window closes (`destroyed`), its renderer goes away (`render-process-gone`) or its
- * main frame starts navigating — a reload; not a sub-frame, not the SPA's own same-document routing. The last two also
- * mark the document that was reporting as over (`SenderState.stale`), see `submitBadgeReport`. Once per sender:
- * returns true the one time it attached, so a caller can hang its own per-sender listeners exactly once as well.
+ * document is replaced: by the next one (`did-navigate`, which sub-frames and same-document routing do not raise) or by
+ * an error page. Not when a navigation merely starts: blocked, a download, a 204 or stopped, it leaves the document in
+ * place, and that one only reports again on a change. The last two also mark the document that was reporting as over
+ * (`SenderState.stale`), see `submitBadgeReport`. Attached at the window's creation, once per sender: a document's
+ * first report may come after the navigation away from it has started (#4396).
  */
-export function attachBadgeSender(center: BadgeCenter, sender: BadgeSender): boolean {
-  if (senders.has(sender)) return false
+export function attachBadgeSender(center: BadgeCenter, sender: BadgeSender): void {
+  if (senders.has(sender)) return
   const state: SenderState = { stale: [] }
   senders.set(sender, state)
   const drop = () => center.drop(sender.id)
@@ -134,27 +137,25 @@ export function attachBadgeSender(center: BadgeCenter, sender: BadgeSender): boo
   }
   sender.on('destroyed', drop)
   sender.on('render-process-gone', documentOver)
-  sender.on('did-start-navigation', (details: { isMainFrame?: boolean; isSameDocument?: boolean }) => {
-    if (details.isMainFrame === true && details.isSameDocument !== true) documentOver()
+  sender.on('did-navigate', documentOver)
+  sender.on('did-fail-load', (_event, code: number, _description, _url, isMainFrame: boolean) => {
+    if (isMainFrame && code !== ERR_ABORTED) documentOver()
   })
-  return true
 }
 
 /**
  * One `badge:set` from `sender`: false (and nothing recorded) for a malformed report, which is ignored whole — the
- * window's earlier report stays, as it is still the last state it told us. `onFirst` runs once per sender, on its first
- * valid report; a window reports on every change, so per-report listeners would pile up until it closes.
+ * window's earlier report stays, as it is still the last state it told us.
  *
  * `doc` is the id the window's preload minted for the document that sent the report (one per document: the preload
- * runs again on every navigation). A report already queued by a document that is going away can reach main after the
- * navigation started and dropped its report; carrying an id main has marked over, it is refused instead of bringing the
- * dropped report back. The next document has a new id, so its first report is taken whatever the order of events. No
- * `doc` (an older preload) is never refused.
+ * runs again on every navigation). A report already queued by a document can reach main after that document was replaced
+ * and its report dropped; carrying an id main has marked over, it is refused instead of bringing the dropped report
+ * back. No `doc` (an older preload) is never refused.
  */
-export function submitBadgeReport(center: BadgeCenter, sender: BadgeSender, raw: unknown, doc?: unknown, onFirst?: () => void): boolean {
+export function submitBadgeReport(center: BadgeCenter, sender: BadgeSender, raw: unknown, doc?: unknown): boolean {
   const report = parseBadgeReport(raw)
   if (!report) return false
-  if (attachBadgeSender(center, sender)) onFirst?.()
+  attachBadgeSender(center, sender)
   const state = senders.get(sender)!
   const id = isShortString(doc) ? doc : undefined
   if (id !== undefined) {
