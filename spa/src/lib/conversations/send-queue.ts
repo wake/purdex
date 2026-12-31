@@ -11,6 +11,7 @@ import { mayHaveRun, newClientMsgId, type SendOutcome, type SendPort } from './s
 import { revokePreviewUrl, type Attachment } from './attachment-memory'
 import { adapterOf } from './deck-adapter'
 import { normalizePrompt } from './send-plan'
+import { cutRowText } from './send-queue-lost'
 import type { Stage, UserItem } from './types'
 
 export const UNDO_MS = 1500
@@ -106,9 +107,6 @@ function seenDeadline(e: QueueEntry): number | undefined {
 
 /** The transcript item a `read` message became, when the daemon names it. */
 const readItem = (e: QueueEntry): string | undefined => e.stage?.stage === 'read' ? e.stage.item_id : undefined
-
-/** `text` as its row shows it when the daemon cuts it: 2000 code points (ccnorm.ShownQueued), not UTF-16 units; then trailing whitespace off, as for any row. */
-const cutRowText = (text: string): string => Array.from(text).slice(0, 2000).join('').trimEnd()
 
 export class SendQueue {
   private list: QueueEntry[] = []
