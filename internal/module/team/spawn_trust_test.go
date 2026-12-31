@@ -11,9 +11,9 @@ import (
 	"github.com/wake/purdex/internal/tmux"
 )
 
-// trustDialog is written by hand from the dialog's fixed words (Claude Code 2.1.358), coloured and wrapped as a narrow pane shows it.
-const trustDialog = "\x1b[1mTrust this folder?\x1b[0m\n\n /w/PANE-MARKER\n\n" +
-	" \x1b[36m❯ No, exit\x1b[0m\n   Yes, I \x1b[1mtrust\x1b[0m this\n   folder\n"
+// trustDialog is written by hand from the dialog's fixed words (Claude Code 2.1.358), wrapped as a narrow pane shows it.
+const trustDialog = "Trust this folder?\n\n /w/PANE-MARKER\n\n" +
+	" ❯ No, exit\n   Yes, I trust this\n   folder\n"
 
 // timedOut runs op 1 to its timeout on a host whose hooks work, with content on its pane, and gives the op's view and the log.
 func timedOut(t *testing.T, content string, atPoll func(f *fixture)) (*fixture, team.SpawnOp, string) {
@@ -89,28 +89,52 @@ func TestSpawn_TimeoutElsewhereKeepsTheOldWords(t *testing.T) {
 	}
 }
 
-type hungPane struct {
-	tmuxOps
-	release chan struct{}
-}
-
-func (h hungPane) CapturePaneContent(string, int) (string, error) {
-	<-h.release
-	return trustDialog, nil
-}
-
-// A tmux that does not answer cannot hold the timeout, which still has to free the seat.
-func TestPaneText_IsBounded(t *testing.T) {
-	h := hungPane{tmuxOps: tmux.NewFakeExecutor(), release: make(chan struct{})}
-	defer close(h.release)
-	got := make(chan string, 1)
-	go func() { got <- (&Module{tmux: h}).paneText("%0", 10*time.Millisecond) }()
-	select {
-	case text := <-got:
-		if text != "" {
-			t.Fatalf("got %d bytes from a pane that never answered", len(text))
+// A POST that reads the op the moment it is failed already gets the trust words: they are kept before the failure is published. The
+// timeout's log line is the first thing after its compare-and-set.
+func TestSpawn_TrustWordsAreThereWhenTheOpFails(t *testing.T) {
+	f, root := newSpawnFixture(t, 1)
+	f.tmux.SetPaneContent("%0", trustDialog)
+	f.m.spawnSleep = func(context.Context, time.Duration) { f.clock.Add(61_000) }
+	detail := ""
+	f.m.logf = func(s string, a ...any) {
+		if !strings.Contains(fmt.Sprintf(s, a...), "failed: "+team.SpawnReasonStartTimeout) {
+			return
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("still waiting for a pane that never answers")
+		row, _, _ := f.m.store.GetSpawnOp(spawnID(1))
+		op, _ := f.m.spawnView(row, "")
+		detail = op.Detail
+	}
+	f.runOp(1, root, nil)
+	if !strings.HasPrefix(detail, "member 停在 Claude Code 的資料夾信任確認") {
+		t.Fatalf("detail at the failure = %q", detail)
+	}
+}
+
+// ctxPane keeps the context the look was given.
+type ctxPane struct {
+	tmuxOps
+	ctx context.Context
+}
+
+func (p *ctxPane) PaneScreen(ctx context.Context, _, _ string) (tmux.PaneIdentity, string, error) {
+	p.ctx = ctx
+	return tmux.PaneIdentity{}, "", context.DeadlineExceeded
+}
+
+// The look cannot hold the timeout, which still has to free the seat, nor a daemon that stops.
+func TestLookAtTimedOutPane_IsBoundedAndEndsWithStop(t *testing.T) {
+	stop, cancel := context.WithCancel(context.Background())
+	cancel()
+	p := &ctxPane{}
+	if got := (&Module{tmux: p, stopCtx: stop}).lookAtTimedOutPane(spawnRow{PaneID: "%0"}, "x"); got != "x" {
+		t.Errorf("last seen = %q from an unreadable pane", got)
+	}
+	if p.ctx == nil || p.ctx.Err() != context.Canceled {
+		t.Fatal("a stopped daemon still looks")
+	}
+	p = &ctxPane{}
+	(&Module{tmux: p, stopCtx: context.Background()}).lookAtTimedOutPane(spawnRow{PaneID: "%0"}, "x")
+	if at, ok := p.ctx.Deadline(); !ok || time.Until(at) > paneLookTimeout {
+		t.Fatalf("deadline %v %v, want one within %v", at, ok, paneLookTimeout)
 	}
 }
