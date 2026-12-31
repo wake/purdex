@@ -24,6 +24,7 @@ import (
 var (
 	ErrNotFound    = errors.New("caller not found")
 	ErrBadName     = errors.New("caller name must match ^[a-z0-9][a-z0-9-]{0,31}$")
+	ErrBadDir      = errors.New("caller directory must be a plain absolute path")
 	ErrNameInUse   = errors.New("a live caller has this name")
 	ErrDirOverlaps = errors.New("the directory is, contains or is inside a live caller's")
 )
@@ -141,6 +142,9 @@ func (s *Store) Create(sp Spec) (Caller, string, error) {
 	if !nameRe.MatchString(sp.Name) {
 		return Caller{}, "", ErrBadName
 	}
+	if !filepath.IsAbs(sp.Dir) || filepath.Clean(sp.Dir) != sp.Dir {
+		return Caller{}, "", ErrBadDir
+	}
 	token, err := nexcallers.NewToken()
 	if err != nil {
 		return Caller{}, "", err
@@ -180,7 +184,7 @@ func (s *Store) beginFree(name, dir string) (*sql.Tx, error) {
 			if c.name == name {
 				return nil, ErrNameInUse
 			}
-			if within(c.dir, dir) || within(dir, c.dir) {
+			if Within(c.dir, dir) || Within(dir, c.dir) {
 				return nil, ErrDirOverlaps
 			}
 		}
@@ -223,9 +227,9 @@ func live(q interface {
 // stat is os.Stat; a test seam.
 var stat = os.Stat
 
-// within reports whether dir is parent or somewhere below it. The names are compared, and then the directories themselves: one
+// Within reports whether dir is parent or somewhere below it. The names are compared, and then the directories themselves: one
 // directory has several names on a case-insensitive volume. Directories that are not there are known by name only.
-func within(dir, parent string) bool {
+func Within(dir, parent string) bool {
 	if dir == parent || strings.HasPrefix(dir, parent+"/") {
 		return true
 	}
