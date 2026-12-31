@@ -42,14 +42,14 @@ const browserHostSessions = new BrowserHostSessions({
 })
 const browserViewManager = new BrowserViewManager(browserHostSessions)
 const miniWindowManager = new MiniWindowManager(browserViewManager, () =>
-  windowManager.getAllWindows().filter((win) => readyWindows.has(win.webContents.id)))
+  windowManager.getAllWindows().filter((win) => readyWindows.has(win.webContents)))
 const localDaemon = createLocalDaemon(nodeDeps((m) => console.log(m)))
 windowManager.setOnWindowClosed((win) => {
   browserViewManager.cleanupForWindow(win)
   try {
-    readyWindows.delete(win.webContents.id)
+    readyWindows.delete(win.webContents)
   } catch {
-    // webContents already destroyed — id no longer relevant, ignore.
+    // webContents already destroyed — no longer relevant, ignore.
   }
 })
 let metricsInterval: ReturnType<typeof setInterval> | null = null
@@ -77,6 +77,7 @@ const readyWindows = new ReadyWindows<Electron.WebContents>((wc) => {
   pendingDeeplinks = []
   for (const dl of drain) wc.send(DEEPLINK_CHANNEL, dl)
 })
+app.on('browser-window-created', (_event, win) => readyWindows.watch(win.webContents))
 let pendingDeeplinks: ExecutionDeeplink[] = []
 // macOS `open-url` and the initial argv deeplink can arrive before the app is
 // ready — BrowserWindow cannot be created yet, so raw URLs wait here.
@@ -111,7 +112,7 @@ function findDeeplinkArg(argv: readonly string[]): string | null {
 function deliverDeeplink(dl: ExecutionDeeplink): void {
   const ready = windowManager
     .getAllWindows()
-    .filter((win) => !win.isDestroyed() && readyWindows.has(win.webContents.id))
+    .filter((win) => !win.isDestroyed() && readyWindows.has(win.webContents))
   const target = pickDeeplinkTarget(ready, BrowserWindow.getFocusedWindow())
   if (!target) {
     pendingDeeplinks.push(dl)

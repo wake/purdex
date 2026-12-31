@@ -7,11 +7,12 @@ const START = { isMainFrame: true, isSameDocument: false }
 function setup() {
   const onReady = vi.fn()
   const ready = new ReadyWindows(onReady)
-  const wc = Object.assign(new EventEmitter(), { id: 7, isDestroyed: (): boolean => false })
+  const wc = Object.assign(new EventEmitter(), { isDestroyed: (): boolean => false })
+  ready.watch(wc) // as main does when a window is created
   const start = (over = {}) => wc.emit('did-start-navigation', { ...START, ...over })
   const fail = (code: number, isMainFrame = true) => wc.emit('did-fail-load', {}, code, '', 'app://x', isMainFrame)
   const stop = () => wc.emit('did-stop-loading')
-  return { ready, onReady, wc, start, fail, stop, has: () => ready.has(7) }
+  return { ready, onReady, wc, start, fail, stop, has: () => ready.has(wc) }
 }
 
 describe('ReadyWindows', () => {
@@ -121,6 +122,33 @@ describe('ReadyWindows', () => {
     expect(has()).toBe(false)
   })
 
+  // Its `spa:ready` was already queued when the navigation started: sending to it now would lose what is sent.
+  it.each([['its first', false], ['a repeated', true]])('%s ready of the page being left does not count once it is replaced', (_name, before) => {
+    const { ready, onReady, wc, start, stop, has } = setup()
+    if (before) ready.add(wc)
+    onReady.mockClear()
+    start()
+    ready.add(wc)
+    expect(has()).toBe(false)
+    wc.emit('did-navigate')
+    stop()
+    expect(has()).toBe(false)
+    expect(onReady).not.toHaveBeenCalled()
+    ready.add(wc) // the new page
+    expect(has()).toBe(true)
+    expect(onReady).toHaveBeenCalledTimes(1)
+  })
+
+  it('a ready said during a navigation that replaced nothing counts when loading stops', () => {
+    const { ready, onReady, wc, start, stop, has } = setup()
+    start()
+    ready.add(wc)
+    expect(has()).toBe(false)
+    stop()
+    expect(has()).toBe(true)
+    expect(onReady).toHaveBeenCalledTimes(1)
+  })
+
   it("the SPA's own routing and sub-frames change nothing", () => {
     const { ready, wc, start, has } = setup()
     ready.add(wc)
@@ -133,7 +161,7 @@ describe('ReadyWindows', () => {
     const { ready, onReady, wc, start, stop, has } = setup()
     ready.add(wc)
     start()
-    ready.delete(7)
+    ready.delete(wc)
     stop()
     expect(has()).toBe(false)
     expect(onReady).toHaveBeenCalledTimes(1)
@@ -149,11 +177,11 @@ describe('ReadyWindows', () => {
     expect(onReady).toHaveBeenCalledTimes(1)
   })
 
-  it('listens once however often the window says ready', () => {
-    const { ready, wc } = setup()
-    ready.add(wc)
-    ready.add(wc)
-    expect(wc.listenerCount('did-start-navigation')).toBe(1)
-    expect(wc.listenerCount('did-stop-loading')).toBe(1)
+  it('a window it was never told of is not ready', () => {
+    const { ready, onReady } = setup()
+    const other = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+    ready.add(other)
+    expect(ready.has(other)).toBe(false)
+    expect(onReady).not.toHaveBeenCalled()
   })
 })
