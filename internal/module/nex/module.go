@@ -22,6 +22,7 @@ import (
 	"github.com/wake/purdex/internal/core"
 	"github.com/wake/purdex/internal/module/agent"
 	"github.com/wake/purdex/internal/module/session"
+	"github.com/wake/purdex/internal/nexcallers/callerdb"
 	"github.com/wake/purdex/internal/peers/execpeers"
 	"github.com/wake/purdex/internal/tmux"
 )
@@ -81,6 +82,8 @@ type Module struct {
 	opts       nexen.Options
 	expanded   pdxconfig.NexConfig // [nex] after "~" expansion; what Status reports as effective
 	pathPrefix string              // applied path_prepend entries only, joined by the list separator; for the Start log line
+
+	callers *callerdb.Store // scoped callers (callers_admin.go); nil when the file could not be opened
 
 	// initErr is why the engine is not running (spec §4.4.1 soft-fail). Set
 	// by Init for every failure past static validation; nil when the engine
@@ -268,6 +271,7 @@ func (m *Module) Init(c *core.Core) error {
 	}
 	n := c.Cfg.Nex.Expanded(home)
 	m.expanded = n
+	m.openCallers(c.Cfg.DataDir) // before anything that can soft-fail: tokens stay revocable without an engine
 
 	// Log the applied prefix and the original PATH's element count, not
 	// the full PATH: on a developer machine that is kilobytes per line.
@@ -424,6 +428,7 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+RoutePrefix+"/executions/{id}/exit", m.handleExitWorker)
 	mux.HandleFunc("POST "+RoutePrefix+"/worker-rebuild", m.handleWorkerRebuild)
 	mux.HandleFunc("GET "+RoutePrefix+"/conversations", m.handleConversations)
+	m.registerCallerAdmin(mux)
 	if m.initErr != nil {
 		mux.Handle(RoutePrefix+"/", unavailableHandler(m.initErr))
 		return
@@ -516,6 +521,11 @@ func (m *Module) Stop(ctx context.Context) error {
 func (m *Module) Close() error {
 	m.stopProjector(context.Background())
 	m.workerHub.close()
+	if m.callers != nil {
+		if err := m.callers.Close(); err != nil {
+			m.logf("nex: closing the callers' database: %v", err)
+		}
+	}
 	if m.sys.close == nil {
 		return nil
 	}
