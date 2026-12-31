@@ -34,14 +34,18 @@ const (
 	// maxStageText is the largest text kept for matching; a longer message is still followed, but only the clients' own
 	// text-and-time matching can find it in the transcript.
 	maxStageText = promptq.MaxTextBytes
-	// maxStageTotal caps the texts of all in-flight ids of the daemon; past it the oldest texts are dropped first.
+	// maxStageTotal caps the texts of all in-flight ids of the daemon; past it the oldest texts are dropped first, those of
+	// queued ids only when no other is left.
 	maxStageTotal = 2 << 20
-	// stageTextTTL: how long after the Enter a text is kept (a busy session reads its queue late, but not for ever).
+	// stageTextTTL: how long after the Enter the text of an id that is not queued is kept.
 	stageTextTTL = 30 * time.Minute
 	// stageTerminalTTL: how long a finished id stays in the ledger, so a reconnect's snapshot still shows it.
 	stageTerminalTTL = promptq.LedgerTTL
-	// stageIdleTTL: an id that never finished is forgotten this long after its last change.
+	// stageIdleTTL: an id that is not queued and never finished is forgotten this long after its last change.
 	stageIdleTTL = time.Hour
+	// stageQueuedTTL replaces stageTextTTL and stageIdleTTL for a queued id: its message is read only when the turn ahead of
+	// it ends, which can take hours.
+	stageQueuedTTL = 24 * time.Hour
 	// maxStageRows bounds the ids of one session (and so the work of one observe): past it the oldest finished id goes first.
 	maxStageRows = 512
 	// The floor (floor()) is the earliest stamp an item of an id's message may carry. With the Enter time noted it is the items'
@@ -82,7 +86,8 @@ type sessionStages struct {
 	rows    map[string]*stageRow
 	// lossy: the feed's queue tracker once overflowed, so what it shows is a subset of Claude Code's queue and a row that is not
 	// there proves nothing. It stays set until the queue is seen empty with no id queued (the next time the two must agree), or
-	// stageTextTTL after the last overflow was seen (an id older than that has lost its text and is no longer judged anyway).
+	// stageTextTTL after the last overflow was seen. A queued id can be older than that and still have its text: it is then
+	// judged again, and is read only if an unused item with its text is there.
 	lossy      bool
 	lossySince time.Time
 	// what the last observe saw: the transcript revision and the ledger seq after it (seenAlready)
@@ -257,7 +262,8 @@ func (l *stageLedger) evictRowLocked(s *sessionStages) {
 	}
 }
 
-// evictTextsLocked drops the oldest in-flight texts (never keep's) until the total is under the cap.
+// evictTextsLocked drops in-flight texts (never keep's) until the total is under the cap: the oldest of the ids that are not
+// queued first, then the oldest queued ones.
 func (l *stageLedger) evictTextsLocked(keep *stageRow) {
 	for l.textBytes > maxStageTotal {
 		var oldest *stageRow
@@ -266,7 +272,9 @@ func (l *stageLedger) evictTextsLocked(keep *stageRow) {
 				if r == keep || r.text == "" {
 					continue
 				}
-				if oldest == nil || r.textFrom.Before(oldest.textFrom) {
+				q := r.stage == stageQueued
+				if oldest == nil || (q == (oldest.stage == stageQueued) && r.textFrom.Before(oldest.textFrom)) ||
+					(!q && oldest.stage == stageQueued) {
 					oldest = r
 				}
 			}
@@ -347,8 +355,7 @@ func normText(s string) string { return strings.Join(strings.Fields(s), " ") }
 //   - an id that never reached the queue is read by the unused item with its text nearest to its Enter, inside a window.
 //
 // lossy says the queue may be missing rows (the feed keeps at most ccnorm.MaxQueueEntries): a row that is not there then proves
-// nothing, so no queued id is judged to have left. It also drops texts that outlived stageTextTTL and finished or idle ids
-// that outlived theirs.
+// nothing, so no queued id is judged to have left. It also sweeps texts and ids that outlived their time (sweepLocked).
 func (l *stageLedger) observe(sid string, queue []ccnorm.Queued, lossy bool, items []stageItem, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -588,16 +595,20 @@ func (l *stageLedger) readIdleLocked(s *sessionStages, rows []*stageRow, items [
 	}
 }
 
-// sweepLocked drops texts and rows that outlived their time, over every session.
+// sweepLocked drops texts and rows that outlived their time (stageQueuedTTL for a queued id), over every session.
 func (l *stageLedger) sweepLocked(now time.Time) {
 	for sid, s := range l.sessions {
 		for id, r := range s.rows {
+			textTTL, idleTTL := stageTextTTL, stageIdleTTL
+			if r.stage == stageQueued {
+				textTTL, idleTTL = stageQueuedTTL, stageQueuedTTL
+			}
 			switch {
 			case terminalStage(r.stage) && now.Sub(r.doneAt) > stageTerminalTTL,
-				!terminalStage(r.stage) && now.Sub(r.changed) > stageIdleTTL:
+				!terminalStage(r.stage) && now.Sub(r.changed) > idleTTL:
 				l.dropText(r)
 				delete(s.rows, id)
-			case r.text != "" && now.Sub(r.textFrom) > stageTextTTL:
+			case r.text != "" && now.Sub(r.textFrom) > textTTL:
 				l.dropText(r)
 			}
 		}

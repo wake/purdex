@@ -248,6 +248,57 @@ func TestStages_TextDroppedAfterThirtyMinutes(t *testing.T) {
 	assert.Equal(t, "entered", stageOf(t, &l, "s", "a").Stage, "the stage stays, only the text goes")
 }
 
+// A turn can run for hours: a message still in Claude Code's queue must be readable when it finally is.
+func TestStages_AQueuedIdOutlivesTheTextAndIdleTTLs(t *testing.T) {
+	for _, wait := range []time.Duration{45 * time.Minute, 3 * time.Hour} {
+		var l stageLedger
+		l.begin("s", "a", "later", t0)
+		l.set("s", "a", "entered", "", "fill", t0)
+		row := []ccnorm.Queued{uq("later", t0)}
+		l.observe("s", row, false, nil, t0.Add(time.Second))
+		l.observe("s", row, false, nil, t0.Add(wait))
+		l.observe("s", nil, false, []stageItem{item("u1", "later", t0.Add(wait))}, t0.Add(wait+time.Second))
+		assert.Equal(t, "read", stageOf(t, &l, "s", "a").Stage, wait.String())
+	}
+}
+
+func TestStages_QueuedIdsAreForgottenAfterADayAndEnteredOnesAfterAnHour(t *testing.T) {
+	var l stageLedger
+	l.begin("s", "q", "queued one", t0)
+	l.set("s", "q", "queued", "", "fill", t0)
+	l.begin("s", "e", "entered one", t0)
+	l.set("s", "e", "entered", "", "fill", t0)
+	all, _ := l.snapshot("s", t0.Add(61*time.Minute))
+	require.Len(t, all, 1)
+	assert.Equal(t, "q", all[0].ClientMsgID)
+	all, _ = l.snapshot("s", t0.Add(24*time.Hour+time.Minute))
+	assert.Empty(t, all)
+	assert.Zero(t, l.textBytes)
+}
+
+func TestStages_TheTotalCapDropsQueuedTextsLast(t *testing.T) {
+	var l stageLedger
+	big := strings.Repeat("b", maxStageText)
+	full := maxStageTotal / maxStageText
+	add := func(i int, stage string) string {
+		id := fmt.Sprintf("id%03d", i)
+		l.begin("s", id, big, t0.Add(time.Duration(i)*time.Second))
+		l.set("s", id, stage, "", "fill", t0.Add(time.Duration(i)*time.Second))
+		return id
+	}
+	oldQueued := add(0, "queued")
+	oldEntered := add(1, "entered")
+	for i := 2; i <= full; i++ {
+		add(i, "queued")
+	}
+	require.LessOrEqual(t, l.textBytes, maxStageTotal)
+	rows := l.sessions["s"].rows
+	assert.NotZero(t, len(rows[oldQueued].text), "the older queued text stays")
+	assert.Zero(t, len(rows[oldEntered].text), "the text outside the queue went first")
+	add(full+1, "queued") // only queued texts are left to drop
+	assert.Zero(t, len(rows[oldQueued].text), "then the oldest queued one goes")
+}
+
 func TestStages_TerminalRowsExpireAfterTenMinutes(t *testing.T) {
 	var l stageLedger
 	l.begin("s", "a", "x", t0)
@@ -372,11 +423,14 @@ func TestStages_QueuedIdsRetainNoTextBeyondTheCounted(t *testing.T) {
 		text = text[1:] // keep each text distinct but exactly at the cap
 		l.begin("s", id, text, t0)
 		l.set("s", id, "entered", "", "fill", t0)
-		q = append(q, uq(text, t0))
+		q = append(q, uq(ccnorm.ShownQueued(text), t0)) // the header shows the cut form
 	}
 	l.observe("s", q, false, nil, t0.Add(time.Second))
 	assert.Equal(t, 5*maxStageText, l.textBytes)
-	l.observe("s", q, false, nil, t0.Add(31*time.Minute))
+	for _, r := range l.sessions["s"].rows {
+		require.Equal(t, stageQueued, r.stage)
+	}
+	l.observe("s", q, false, nil, t0.Add(stageQueuedTTL+500*time.Millisecond)) // past the text's TTL, not yet the row's
 	assert.Zero(t, l.textBytes, "after the TTL nothing of the texts is left, claims included")
 	for _, r := range l.sessions["s"].rows {
 		assert.Empty(t, r.text)
