@@ -448,7 +448,7 @@ export class SendQueue {
 
   /** What the screen holds right now (conversation, queue rows, stages, link), from one render; null when it leaves. The lost entries are judged from it. */
   setEvidence(ev: LostEvidence | null): void {
-    // time without a settled link does not count towards the minute, nor does time with the pane away (nobody saw whether the link held);
+    // time without a settled link does not count towards the minute, nor does time with the pane unmounted (nobody saw whether the link held);
     // a verdict already reached is not taken back
     if (ev?.live && !this.evidence?.live) {
       for (const e of this.list) if (e.lost && e.stage?.reason !== 'not_delivered') e.lost.at = this.now()
