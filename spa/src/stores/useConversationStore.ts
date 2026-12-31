@@ -173,7 +173,10 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
         patchDoc(key, (d) => applyApprovalOp(d, v.op, v.approval))
         break
       }
-      default: // `conversation.reset` announces a snapshot that follows; anything else is a later version's
+      case 'conversation.reset': // announces a snapshot that follows: until it is here the held stages are not current
+        patchDoc(key, staleStages)
+        break
+      default: // a later version's
         break
     }
     rt.backoff = BACKOFF_START_MS

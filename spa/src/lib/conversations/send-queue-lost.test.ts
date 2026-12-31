@@ -105,6 +105,15 @@ describe('judgeQueue', () => {
     judgeQueue([a1, b1], [], ev({ shownRows: rows, rawRows: rows, stages: { a: { client_msg_id: 'a', stage: 'queued', at: 1, queue_at: 21_000 } } }), new Set(), NOW)
     expect(b1.stage).toMatchObject({ stage: 'queued', queue_at: 22_000 })
   })
+
+  it('a row another pane\'s message claimed is not this one\'s', () => {
+    const a1 = entry('a', { matched: true, claimAt: 21_000, claimText: 'hi', stage: { stage: 'queued', at: 1, entered_at: 10_000 } })
+    const b1 = entry('b', { state: 'maybe', lost: { from: 20_000, at: 0, sawQueued: false }, stage: { stage: 'unknown', at: 1, reason: 'ledger_lost' } })
+    const rows = [row(21_000), row(22_000)]
+    judgeQueue([b1], [], ev({ shownRows: rows, rawRows: rows }), new Set(), NOW, [a1])
+    expect(b1.stage).toMatchObject({ stage: 'queued', queue_at: 22_000 })
+    expect(a1.stage).toMatchObject({ stage: 'queued', at: 1 }) // read, never written
+  })
 })
 
 const step = (at: number): ConversationItem => ({ type: 'step', id: `s${at}`, at, index: 1 }) as ConversationItem

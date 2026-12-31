@@ -253,6 +253,8 @@ describe('a message the ledger lost', () => {
     expect(mark()).toBe(t('deck.stage.unknown'))
     changes()
     lose()
+    expect(mark()).toBe(t('deck.stage.unknown'))
+    await tick(60_000)
     expect(mark()).toBe(t('deck.stage.not_delivered'))
     drop()
     await tick(BACKOFF_START_MS * 4)
@@ -311,6 +313,7 @@ describe('a message the ledger lost', () => {
     await tick(0)
     changes()
     lose()
+    await tick(60_000)
     expect(mark()).toBe(t('deck.stage.not_delivered'))
     ui.rerender(show(dashTab))
     await tick(2 * 60_000)
@@ -393,5 +396,103 @@ describe('a resume: nothing is judged until this connection has given the whole 
     expect(known()).toBe(true)
     drop()
     expect(known()).toBe(false)
+  })
+})
+
+describe('only time on a settled link counts towards the minute', () => {
+  it('the HTTP read lost it, the ledger came 70 s later: a full minute from then', async () => {
+    await entered()
+    api.increment.mockResolvedValue({ kind: 'snapshot', snapshot: snapshot([turn()], 'f:1') })
+    await reconnect()
+    await tick(70_000)
+    lose()
+    expect(mark()).toBe(t('deck.stage.unknown'))
+    await tick(59_000)
+    expect(mark()).toBe(t('deck.stage.unknown'))
+    await tick(1_000)
+    expect(mark()).toBe(t('deck.stage.not_delivered'))
+  })
+
+  it('「沒有送到」 does not flicker when the link drops and comes back', async () => {
+    await undelivered()
+    await reconnect()
+    expect(mark()).toBe(t('deck.stage.not_delivered'))
+    changes()
+    expect(mark()).toBe(t('deck.stage.not_delivered'))
+    lose()
+    expect(mark()).toBe(t('deck.stage.not_delivered'))
+  })
+
+  it('a tab switch with the link kept: the wait goes on where it was, and the verdict does not flicker', async () => {
+    const { ui } = await entered()
+    lose()
+    await tick(40_000)
+    ui.rerender(show(dashTab))
+    await tick(25_000) // under CLOSE_AFTER_MS: the stream stays
+    ui.rerender(show(sessionTab))
+    expect(mark()).toBe(t('deck.stage.not_delivered'))
+    ui.rerender(show(dashTab))
+    ui.rerender(show(sessionTab))
+    expect(mark()).toBe(t('deck.stage.not_delivered'))
+  })
+
+  it.each([['without it', false], ['with it', true]])('a reset: nothing is concluded before the snapshot (%s)', async (_name, has) => {
+    await entered()
+    lose()
+    frame('conversation.reset', {})
+    await tick(60_000)
+    expect(mark()).toBe(t('deck.stage.unknown'))
+    frame('conversation.snapshot', snapshot([turn(has ? [echo()] : [])], 'f:1'))
+    if (has) settled()
+    else expect(mark()).toBe(t('deck.stage.unknown'))
+  })
+})
+
+// the same conversation open in two panes: one item may not stand for a message in each
+describe('two panes of one conversation', () => {
+  const twin: Tab = { ...createTab({ kind: 'tmux-session', hostId: H, sessionCode: CODE, mode: 'terminal', cachedName: CODE, tmuxInstance: 'i' }), id: 't-session-2' }
+  const twinPane = (twin.layout as { pane: { id: string } }).pane.id
+  const qb = () => sendQueueFor(draftKey(twinPane, H, S), () => unboundSendPort(H, S))
+  const stageOf = (queue: ReturnType<typeof q>) => queue.entries()[0]?.stage?.stage
+
+  async function open() {
+    useTabStore.setState({ tabs: { [sessionTab.id]: sessionTab, [twin.id]: twin }, tabOrder: [sessionTab.id, twin.id] })
+    useSessionViewStore.getState().setView(twin.id, twinPane, sessionBinding(H, CODE), 'deck')
+    render(<><TabContent activeTab={sessionTab} allTabs={[sessionTab]} /><TabContent activeTab={twin} allTabs={[twin]} /></>)
+    await tick(0)
+    changes()
+  }
+  async function send(box: number) {
+    const input = screen.getAllByRole('textbox')[box]
+    fireEvent.change(input, { target: { value: TEXT } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await tick(UNDO_MS)
+  }
+  const enter = (queue: ReturnType<typeof q>, at: number): Stage => ({ client_msg_id: queue.entries()[0].id, stage: 'entered', at, entered_at: at })
+
+  it('one item for the two: both unsure; two items: one each', async () => {
+    await open()
+    await send(0)
+    await send(1)
+    stages([enter(q(), 1_001_000), enter(qb(), 1_003_000)])
+    lose()
+    changes([echo(1_004_000)])
+    expect([stageOf(q()), stageOf(qb())]).toEqual(['unknown', 'unknown'])
+    changes([echo(1_005_000)])
+    expect([q().entries(), qb().entries()]).toEqual([[], []])
+  })
+
+  it('an item the other pane already claimed settles nothing here', async () => {
+    await open()
+    await send(0)
+    stages([enter(q(), 1_001_000)])
+    lose()
+    changes([echo(1_004_000)])
+    expect(q().entries()).toEqual([])
+    await send(1)
+    stages([enter(qb(), 1_003_000)])
+    lose()
+    expect(qb().entries()).toHaveLength(1)
+    expect(stageOf(qb())).toBe('unknown')
   })
 })

@@ -17,8 +17,8 @@ export const cutRowText = (text: string): string => Array.from(text).slice(0, RO
 const normText = (s: string): string => s.split(/\p{White_Space}+/u).filter(Boolean).join(' ')
 const rowKey = (text: string): string => normText(cutRowText(text))
 
-/** A message the ledger lost. `hostFrom` is its `entered_at` (the HOST's clock, as items and rows are); `appHandedAt` is on the APP's clock. */
-export interface LostEntry { id: string; text: string; hostFrom: number; /** App clock: the later of the hand-out and the finding of the loss. */ appSince: number; sawQueued?: boolean }
+/** A message the ledger lost. `hostFrom` is its `entered_at` (the HOST's clock, as items and rows are); `appSince` is on the APP's. */
+export interface LostEntry { id: string; text: string; hostFrom: number; /** App clock: the latest of the hand-out, the finding of the loss and the link coming back. */ appSince: number; sawQueued?: boolean }
 /** A message the daemon still follows and has not reported `read`: it may own an item or a row. `hostFrom` is its `entered_at`, if it has one; `onRow`: it has claimed a row that is listed now. */
 export interface TrackedEntry { text: string; hostFrom?: number; onRow?: boolean }
 
@@ -33,6 +33,8 @@ export interface LostEvidence {
   live: boolean
   /** `coveredFrom` of the loaded window (host clock). */
   coveredFrom: number
+  /** `draftKey('', host, session)`: the suffix of every pane's queue of this conversation; their messages are judged along. */
+  scope?: string
 }
 
 export type LostVerdict = { kind: 'read'; itemId: string } | { kind: 'queued'; row: HeaderQueued } | { kind: 'absent' } | { kind: 'unsure' }
@@ -119,8 +121,9 @@ export interface Judged {
 /**
  * Judge the queue's lost entries and write `queued` / `absent` / `unsure` onto them; `lost` stays, so later evidence judges again. One still `sending` waits for
  * its answer. Idempotent: the same evidence changes nothing the second time.
+ * `others` are the entries of the other panes' queues of this conversation: read, never written (`spent` and `owned` include theirs).
  */
-export function judgeQueue(list: readonly QueueEntry[], spent: readonly HeaderRow[], ev: LostEvidence, owned: ReadonlySet<string>, now: number): Judged {
+export function judgeQueue(list: readonly QueueEntry[], spent: readonly HeaderRow[], ev: LostEvidence, owned: ReadonlySet<string>, now: number, others: readonly QueueEntry[] = []): Judged {
   // a row of its text means it may have been on the queue: kept on the entry, so it outlives the row (also noted while the link is not live)
   const listed = new Set([...ev.shownRows, ...ev.rawRows].filter((r) => r.source !== 'peer').map((r) => normText(r.text)))
   for (const e of list) if (e.lost && listed.has(rowKey(e.text))) e.lost.sawQueued = true
@@ -129,8 +132,9 @@ export function judgeQueue(list: readonly QueueEntry[], spent: readonly HeaderRo
   if (judged.length === 0 || !ev.live) return out
   const handedAt = (e: QueueEntry): number => e.handedAt ?? e.startedAt
   const since = (e: QueueEntry): number => Math.max(handedAt(e), e.lost!.at)
-  // rows another message already stands for, one to one
-  const claims = [...spent.map((s) => ({ ...s, of: undefined })), ...list.filter((e) => !judged.includes(e) && e.matched && e.claimAt !== undefined).map((e) => ({ text: e.claimText!, at: e.claimAt!, of: e }))]
+  // every message but the ones judged here; rows another message already stands for, one to one
+  const rest = [...list.filter((e) => !judged.includes(e)), ...others]
+  const claims = [...spent.map((s) => ({ ...s, of: undefined })), ...rest.filter((e) => e.matched && e.claimAt !== undefined).map((e) => ({ text: e.claimText!, at: e.claimAt!, of: e }))]
   const onRow = new Set<QueueEntry>()
   const shownRows = ev.shownRows.filter((r) => {
     const i = claims.findIndex((c) => c.at === r.at && c.text === r.text.trimEnd())
@@ -139,8 +143,8 @@ export function judgeQueue(list: readonly QueueEntry[], spent: readonly HeaderRo
     if (of) onRow.add(of)
     return false
   })
-  // a `superseded` one stays in: the item may be its own. A refused one sent nothing.
-  const tracked = list.filter((e) => !judged.includes(e) && e.state !== 'undo' && e.state !== 'failed' && e.stage?.stage !== 'read')
+  // a `superseded` one stays in: the item may be its own. A refused one sent nothing (`failed` with `lost` is the App's verdict, not a refusal).
+  const tracked = rest.filter((e) => e.state !== 'undo' && (e.state !== 'failed' || e.lost !== undefined) && e.stage?.stage !== 'read')
     .map((e) => ({ text: e.text, hostFrom: e.lost?.from ?? e.stage?.entered_at, onRow: onRow.has(e) }))
   const lost = judged.map((e) => ({ id: e.id, text: e.text, hostFrom: e.lost!.from, appSince: since(e), sawQueued: e.lost!.sawQueued }))
   const verdicts = judgeLost(lost, tracked, { ...ev, shownRows }, owned, now)

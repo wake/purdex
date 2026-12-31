@@ -84,7 +84,7 @@ export interface QueueEntry {
   stage?: StageMark
   /**
    * The daemon's ledger lost the stage of a message it had entered (`from` = its `entered_at`, host clock): `stage` is then the App's own verdict.
-   * `at`: when the App found the loss (its clock); `sawQueued`: the message was, or may have been, seen on the queue.
+   * `at`: when the App found the loss, or the link last came back (its clock); `sawQueued`: the message was, or may have been, seen on the queue.
    */
   lost?: { from: number; at: number; sawQueued: boolean }
   /** Set on the view while the host reports stages: before the daemon's first stage the entry is 「在本機」 (still on this device). */
@@ -448,6 +448,10 @@ export class SendQueue {
 
   /** What the screen holds right now (conversation, queue rows, stages, link), from one render; null when it leaves. The lost entries are judged from it. */
   setEvidence(ev: LostEvidence | null): void {
+    // time without a settled link does not count towards the minute. Not from null (the screen was away): nor is a verdict already reached taken back
+    if (ev?.live && this.evidence && !this.evidence.live) {
+      for (const e of this.list) if (e.lost && e.stage?.reason !== 'not_delivered') e.lost.at = this.now()
+    }
     this.evidence = ev
     this.judge()
   }
@@ -457,7 +461,11 @@ export class SendQueue {
     if (this.lostTimer) clearTimeout(this.lostTimer)
     this.lostTimer = null
     if (this.disposed || this.retiredDone || !this.evidence) return
-    const res = judgeQueue(this.list, this.spent, this.evidence, new Set([...this.claimed, ...this.reserved]), this.now())
+    // the conversation may be open in other panes: their messages and what they own count here too (read only)
+    const scope = this.evidence.scope
+    const others = scope === undefined ? [] : [...queues].filter(([k, q]) => q !== this && k.endsWith(scope)).map(([, q]) => q)
+    const all = [this, ...others]
+    const res = judgeQueue(this.list, all.flatMap((q) => q.spent), this.evidence, new Set(all.flatMap((q) => [...q.claimed, ...q.reserved])), this.now(), others.flatMap((q) => q.list))
     if (res.next !== undefined) this.lostTimer = setTimeout(() => this.judge(), res.next - this.now())
     for (const { entry, itemId } of res.read) {
       this.claimed.add(itemId)

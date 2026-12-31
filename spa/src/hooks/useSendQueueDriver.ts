@@ -71,7 +71,7 @@ export function useSendQueueDriver(paneKey: string, hostId: string, sessionId: s
   const { queueCut, coveredFrom, live } = lost ?? {}
   useLayoutEffect(() => {
     if (!queue || live === undefined) return
-    queue.setEvidence({ items, stages, shownRows: JSON.parse(shownSig), rawRows: JSON.parse(rawSig), queueCut: queueCut!, coveredFrom: coveredFrom!, live })
-  }, [queue, items, stages, shownSig, rawSig, queueCut, coveredFrom, live])
+    queue.setEvidence({ items, stages, shownRows: JSON.parse(shownSig), rawRows: JSON.parse(rawSig), queueCut: queueCut!, coveredFrom: coveredFrom!, live, scope: draftKey('', hostId, sessionId) })
+  }, [queue, hostId, sessionId, items, stages, shownSig, rawSig, queueCut, coveredFrom, live])
   useLayoutEffect(() => () => queue?.setEvidence(null), [queue])
 }
