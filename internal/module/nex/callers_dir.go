@@ -27,7 +27,7 @@ func (m *Module) resolveRoots(roots []string) []string {
 }
 
 // checkCallerDir resolves a directory asked for a caller and refuses one a caller must not have (caller token spec §4.2): it has
-// to exist, be below a [nex] root without being one, and be apart from the daemon's data dir. The overlap with other callers is
+// to exist, be below a [nex] root without being or holding one, and be apart from the daemon's data dir. The overlap with other callers is
 // the store's to check. The errors are for the admin who asked.
 func (m *Module) checkCallerDir(raw string) (string, error) {
 	if !filepath.IsAbs(raw) {
@@ -42,8 +42,8 @@ func (m *Module) checkCallerDir(raw string) (string, error) {
 	}
 	below := false
 	for _, root := range m.callersRoots {
-		if callerdb.Within(root, dir) && callerdb.Within(dir, root) {
-			return "", errors.New("dir must not be a repo or service root itself")
+		if callerdb.Within(root, dir) {
+			return "", errors.New("dir must not be or hold a repo or service root")
 		}
 		// by name, as Nexen compares them: a directory reached by another case of the root would be registered and then refused at every
 		// delegation

@@ -22,6 +22,7 @@ func TestCheckCallerDir(t *testing.T) {
 		require.NoError(t, os.Symlink(target, p))
 		return p
 	}
+	f.m.resolveRoots([]string{mk(f.root, "apps", "service")})
 	chat := mk(f.root, "chat")
 	outside := mk(t.TempDir(), "outside")
 	file := filepath.Join(f.root, "file")
@@ -36,6 +37,7 @@ func TestCheckCallerDir(t *testing.T) {
 		"the data dir":                              f.dataDir,
 		"inside the data dir":                       mk(f.dataDir, "nex", "x"),
 		"holds the data dir":                        filepath.Dir(f.dataDir),
+		"holds a service root":                      filepath.Join(f.root, "apps"),
 	} {
 		if got, err := f.m.checkCallerDir(d); err == nil {
 			t.Errorf("%s: %q accepted as %q", name, d, got)
