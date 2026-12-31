@@ -9,11 +9,13 @@ export function watchPage(entry: ViewEntry, hosts: HostSessions, pushState: () =
   const wc = view.webContents
   // The committed document is the proxy's refusal, not a page: moving within it shows nothing.
   let refused = false
+  const owner = () => (entry.own ?? entry.loaded)?.from
   // -3 (ERR_ABORTED): the user stopped the load or a newer navigation replaced it.
   const onFailLoad = (_e: unknown, code: number, _desc: string, failedUrl: string, isMainFrame: boolean) => {
     if (!isMainFrame || code === -3) return
     // The proxy refuses it before any tunnel: links, redirects and history end up here.
     entry.error = hostId && isHttpsLoopback(failedUrl) ? hostError(failedUrl, 'https-loopback') : { code, url: failedUrl }
+    entry.failedFrom = owner()
     view.setVisible(false)
     pushState()
   }
@@ -24,12 +26,12 @@ export function watchPage(entry: ViewEntry, hosts: HostSessions, pushState: () =
     refused = !!reason
     if (reason) {
       entry.error = hostError(wc.getURL(), reason)
+      entry.failedFrom = owner()
       view.setVisible(false)
       return pushState()
     }
     entry.error = null
-    // A page committing while another is waited for is still the old content's.
-    const from = entry.pending ? entry.loaded?.from : entry.from
+    const from = owner()
     if (from !== undefined) entry.loaded = { url: wc.getURL(), from }
     view.setVisible(true)
     pushState()
@@ -40,7 +42,10 @@ export function watchPage(entry: ViewEntry, hosts: HostSessions, pushState: () =
     const arrived = isMainFrame && !entry.pending && !!next && new URL(next).href === pageUrl
     if (refused) {
       // Chromium only moved within the refusal, so nothing asked the host again.
-      if (arrived) wc.reload()
+      if (arrived) {
+        entry.own &&= { ...entry.own } // the reload takes over from the load asked for, which then ends as replaced
+        wc.reload()
+      }
       return pushState()
     }
     if (arrived) {
@@ -48,8 +53,8 @@ export function watchPage(entry: ViewEntry, hosts: HostSessions, pushState: () =
       view.setVisible(true)
     }
     // Still the same document, so still the same content's, whatever url it takes: a swap that answers 204 leaves it
-    // in place. Arriving where asked is the current content's, as a commit would be.
-    const from = arrived ? entry.from : entry.loaded?.from ?? (entry.pending ? undefined : entry.from)
+    // in place. Arriving where asked is as much that load's as a commit would be.
+    const from = arrived ? entry.failedFrom : entry.loaded?.from ?? (entry.pending ? undefined : entry.from)
     if (isMainFrame && from !== undefined) entry.loaded = { url: pageUrl, from }
     pushState()
   }

@@ -593,6 +593,103 @@ describe('BrowserViewManager', () => {
     })
   })
 
+  // #4465: the content is B, but the page that commits is one of A's.
+  describe.each([['a pane without a host', undefined], ['a host pane', 'hostA']])('content swapped, then not waited for: %s', (_kind, hostId) => {
+    const A = 'http://localhost:3000/'
+    const B = 'http://localhost:4000/'
+    const flush = () => vi.advanceTimersByTimeAsync(0)
+    async function swapped() {
+      const m = await newManager()
+      const w = win() as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }
+      m.open(w as never, A, 'p1', w as never, A, hostId)
+      await flush()
+      const wc = views()[0].webContents
+      wc.canGoBack.mockReturnValue(true)
+      wc.canGoForward.mockReturnValue(true)
+      const commit = (url: string) => { wc.getURL.mockReturnValue(url); wc.emit('did-navigate') }
+      commit(A)
+      let reject: (err: unknown) => void = () => {}
+      wc.loadURL.mockImplementationOnce(() => new Promise<void>((_resolve, no) => { reject = no }))
+      m.navigate('p1', B, B)
+      await flush()
+      expect(wc.loadURL).toHaveBeenLastCalledWith(B)
+      return {
+        m, commit,
+        // As Electron does: always before the page that took over commits.
+        ends: async (errno: number) => { reject({ errno }); await flush() },
+        fails: async () => { wc.emit('did-fail-load', {}, -102, 'ERR', B, true); reject({ errno: -102 }); await flush() },
+        loaded: () => { m.pushStateNow('p1'); return (w.webContents.send.mock.calls.at(-1)![2] as { loaded: unknown }).loaded },
+      }
+    }
+    type Swapped = Awaited<ReturnType<typeof swapped>>
+
+    it.each<[string, (s: Swapped) => unknown]>([
+      ['back', ({ m, ends }) => { m.goBack('p1'); return ends(-3) }],
+      ['forward', ({ m, ends }) => { m.goForward('p1'); return ends(-3) }],
+      ['stop, then reload', async ({ m, ends }) => { m.stop('p1'); m.reload('p1'); await ends(-2) }],
+      ['reload', ({ m, ends }) => { m.reload('p1'); return ends(-3) }],
+      ['a link of the old page', ({ ends }) => ends(-3)],
+      ['a 204, then a link of the old page', ({ ends }) => ends(-2)],
+      ['a failure, then back', async ({ m, fails }) => { await fails(); m.goBack('p1') }],
+    ])('%s: the page stays the old content\'s', async (_name, act) => {
+      const s = await swapped()
+      await act(s)
+      s.commit(`${A}old`)
+      expect(s.loaded()).toEqual({ url: `${A}old`, from: A })
+    })
+
+    it('a failure, then a retry: the page is the new content\'s', async () => {
+      const s = await swapped()
+      await s.fails()
+      s.m.reload('p1')
+      s.commit(B)
+      expect(s.loaded()).toEqual({ url: B, from: B })
+    })
+
+    it.each<[string, (s: Swapped) => void]>([
+      ['a stop', ({ m }) => m.stop('p1')],
+      ['a retry that is stopped', ({ m }) => { m.reload('p1'); m.stop('p1') }],
+    ])('a failure, then %s, then a retry: the page is the new content\'s', async (_name, act) => {
+      const s = await swapped()
+      await s.fails()
+      act(s)
+      s.m.reload('p1')
+      s.commit(B)
+      expect(s.loaded()).toEqual({ url: B, from: B })
+    })
+
+    it('a failure, then another content stopped, then a retry: the page is not that other content\'s', async () => {
+      const s = await swapped()
+      await s.fails()
+      s.m.navigate('p1', `${B}2`, `${B}2`)
+      await flush()
+      s.m.stop('p1')
+      s.m.reload('p1')
+      s.commit(B)
+      expect(s.loaded()).toEqual({ url: B, from: B })
+    })
+
+    it('an address typed afterwards is the new content\'s', async () => {
+      const s = await swapped()
+      s.m.goBack('p1')
+      await s.ends(-3)
+      s.commit(A)
+      s.m.navigate('p1', `${B}typed`)
+      await flush()
+      s.commit(`${B}typed`)
+      expect(s.loaded()).toEqual({ url: `${B}typed`, from: B })
+    })
+
+    it('a second swap is not undone by the end of the first', async () => {
+      const s = await swapped()
+      s.m.navigate('p1', `${B}2`, `${B}2`)
+      await flush()
+      await s.ends(-3)
+      s.commit(`${B}2`)
+      expect(s.loaded()).toEqual({ url: `${B}2`, from: `${B}2` })
+    })
+  })
+
   describe('find', () => {
     const cmdF = () => {
       const event = { preventDefault: vi.fn() }
@@ -897,6 +994,116 @@ describe('BrowserViewManager', () => {
       expect(wc.reload).toHaveBeenCalledTimes(1)
       expect(state()).toMatchObject({ error: { reason: 'port-closed' }, loaded })
       expect(view.setVisible).toHaveBeenLastCalledWith(false)
+    })
+
+    it('an older failure with the same code does not make a 204 pass for a failure', async () => {
+      const { m, wc, state, emit } = await opened()
+      await flush()
+      wc.getURL.mockReturnValue(DEV)
+      emit('did-navigate')
+      h.hosts.prepare.mockResolvedValueOnce({ ok: false, reason: 'other' })
+      m.navigate('p1', DEV2, DEV2)
+      await flush()
+      wc.loadURL.mockRejectedValueOnce({ errno: -2 })
+      m.navigate('p1', `${DEV2}c`, `${DEV2}c`)
+      await flush()
+      wc.getURL.mockReturnValue(`${DEV}next`)
+      emit('did-navigate')
+      expect(state().loaded).toEqual({ url: `${DEV}next`, from: DEV })
+    })
+
+    describe('content swapped, then back to an old page the host refuses', () => {
+      async function refusedOld() {
+        const o = await opened()
+        await flush()
+        o.wc.getURL.mockReturnValue(DEV)
+        o.emit('did-navigate')
+        o.m.navigate('p1', DEV2, DEV2)
+        await flush()
+        back(o)
+        h.hosts.reasonOf.mockReturnValueOnce('port-closed')
+        o.emit('did-navigate')
+        expect(o.state().error).toMatchObject({ url: DEV })
+        return o
+      }
+
+      it.each<[string, (o: Opened) => void]>([
+        ['a retry', () => {}],
+        ['a retry while one waits', ({ m }) => m.reload('p1')],
+        ['a retry after a stopped one', ({ m }) => { m.reload('p1'); m.stop('p1') }],
+      ])('%s: the page stays the old content\'s', async (_name, act) => {
+        const o = await refusedOld()
+        act(o)
+        o.m.reload('p1')
+        await flush()
+        expect(loads().at(-1)).toBe(DEV)
+        o.emit('did-navigate')
+        expect(o.state().loaded).toEqual({ url: DEV, from: DEV })
+      })
+
+      it('discarded while the content is asked for again, that failure does not come back as the content\'s', async () => {
+        const o = await refusedOld()
+        const answer = held()
+        o.m.navigate('p1', DEV2)
+        o.discard()
+        o.open(DEV2)
+        expect(o.state().error).toBeNull()
+        o.m.stop('p1')
+        views()[1].webContents.getURL.mockReturnValue('')
+        o.m.reload('p1')
+        await answer(2)
+        expect(loads(1)).toEqual([DEV2])
+      })
+
+      it('a retry of a url with a fragment, which only moves within the refusal: the page that then comes stays the old content\'s', async () => {
+        const o = await refusedOld()
+        const url = `${DEV}#a`
+        o.wc.getURL.mockReturnValue(url)
+        h.hosts.reasonOf.mockReturnValueOnce('port-closed')
+        o.emit('did-navigate')
+        let reject: (err: unknown) => void = () => {}
+        o.wc.loadURL.mockImplementationOnce(() => new Promise<void>((_resolve, no) => { reject = no }))
+        o.m.reload('p1')
+        await flush()
+        o.emit('did-navigate-in-page', {}, url, true)
+        expect(o.wc.reload).toHaveBeenCalledTimes(1)
+        reject({ errno: -3 })
+        await flush()
+        o.emit('did-navigate')
+        expect(o.state().loaded).toEqual({ url, from: DEV })
+      })
+
+      it('discarded and reopened, it shows the content, not that failure', async () => {
+        const o = await refusedOld()
+        o.discard()
+        o.open(DEV2)
+        await flush()
+        expect(loads(1)).toEqual([DEV2])
+        o.m.pushStateNow('p1')
+        expect(o.state().error).toBeNull()
+      })
+    })
+
+    // Electron ends that load as replaced once the document is asked for again.
+    it.each([['nothing before it', false], ['another content\'s page before it', true]])('the page that then comes is the content\'s, with %s', async (_name, before) => {
+      const { m, wc, state, emit } = await opened()
+      await flush()
+      if (before) emit('did-navigate')
+      h.hosts.reasonOf.mockReturnValueOnce('port-closed')
+      if (before) m.navigate('p1', DEV2, DEV2)
+      await flush()
+      wc.getURL.mockReturnValue(DEV2)
+      emit('did-navigate')
+      let reject: (err: unknown) => void = () => {}
+      wc.loadURL.mockImplementationOnce(() => new Promise<void>((_resolve, no) => { reject = no }))
+      m.navigate('p1', `${DEV2}#a`, `${DEV2}#a`)
+      await flush()
+      emit('did-navigate-in-page', {}, `${DEV2}#a`, true)
+      expect(wc.reload).toHaveBeenCalledTimes(1)
+      reject({ errno: -3 })
+      await flush()
+      emit('did-navigate')
+      expect(state().loaded).toMatchObject({ from: `${DEV2}#a` })
     })
 
     it('discarding while waiting keeps the new target and the host', async () => {
