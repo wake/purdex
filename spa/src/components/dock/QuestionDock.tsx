@@ -49,7 +49,7 @@ function AskCard({ card, ctx, askChat }: CardProps) {
   const [refusal, setRefusal] = useState<ReplyRefusal | null>(null) // of the reply as typed: nothing was sent
   const sig = dockSignature(ask.questions)
   const failed = send?.state === 'failed' && (send.sig === null || send.sig === sig) ? send.failure : null
-  useEffect(() => { if (failed) showDockFailure(key, sig) }, [failed, key, sig])
+  useEffect(() => { if (send?.state === 'failed') showDockFailure(key, sig) }, [send, key, sig])
   const scroll = useRef<HTMLDivElement>(null)
   const update = (next: DockDraft) => { setDraft(next); writeDockDraft(key, next); setRefusal(null); dismissDockFailure(key) }
 

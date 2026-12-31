@@ -140,9 +140,12 @@ export type AskDecideResult =
   | { ok: false; reason: 'rejected'; message: string }
   | { ok: false; reason: 'network' | 'failed' }
 
+/** The card stays locked until its send has a result, across tab switches too: a daemon that never answers must not keep it so. */
+export const DECIDE_TIMEOUT_MS = 30_000
+
 async function decide(hostId: string, id: string, body: { decision: 'approve' | 'deny'; hook: { answers?: Record<string, string>; message?: string } }): Promise<AskDecideResult> {
   try {
-    await decideApproval(hostId, id, { ...body, client: await clientDescriptor() })
+    await decideApproval(hostId, id, { ...body, client: await clientDescriptor() }, AbortSignal.timeout(DECIDE_TIMEOUT_MS))
     return { ok: true }
   } catch (e: unknown) {
     const code = typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : ''

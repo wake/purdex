@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ANSWERED_NOTE_MS, LOCK_CLOSE_MS, openAsks, terminalAnswerText, type CardPhase, type OpenAsk } from '../../lib/conversations/asks'
 import { dockKey, forgetDockDraft } from '../../lib/conversations/dock-memory'
-import { dockSends, forgetDockSend, subscribeDockSends, type DockSend } from '../../lib/conversations/dock-send-memory'
+import { dockSends, subscribeDockSends, type DockSend } from '../../lib/conversations/dock-send-memory'
 import type { ConversationApproval, ConversationItem } from '../../lib/conversations/types'
 
 export interface DockCard {
@@ -58,10 +58,10 @@ export function useDockCards(paneKey: string, scope: string, approvals: readonly
       // Our own answer is in flight: its close is ours — unless the send turns out to have lost (the next effect).
       if (state === 'sending') gone.push({ ask, until: Infinity, hidden: true })
       else if (state !== 'sent') gone.push(closingEntry(ask, itemsRef.current))
-      forgetDockSend(key)
     }
     for (const [id, ask] of nowOpen) seen.current.set(id, ask)
-    if (gone.length > 0) setClosing((c) => [...c, ...gone])
+    // One that is open again had not closed: a dropped connection empties the approvals until the next snapshot.
+    setClosing((c) => (gone.length > 0 || c.some((x) => nowOpen.has(x.ask.id)) ? [...c.filter((x) => !nowOpen.has(x.ask.id)), ...gone] : c))
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `open` is derived from `approvals`; its ids are the key
   }, [openKey, paneKey])
 
@@ -71,7 +71,6 @@ export function useDockCards(paneKey: string, scope: string, approvals: readonly
     if (ended.length === 0) return
     const ours = new Set(ended.filter((x) => sends.get(dockKey(paneKey, x.ask.id))?.state === 'sent'))
     setClosing((c) => c.filter((x) => !ours.has(x)).map((x) => (ended.includes(x) ? closingEntry(x.ask, itemsRef.current) : x)))
-    for (const x of ended) forgetDockSend(dockKey(paneKey, x.ask.id))
   }, [closing, sends, paneKey])
 
   // The terminal's answer lands in the transcript after the approval closed (about half a second later). Until it does the card

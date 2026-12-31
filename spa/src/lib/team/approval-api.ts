@@ -83,11 +83,12 @@ export async function send<T>(hostId: string, path: string, init: RequestInit): 
 }
 
 /** `POST /api/team/approvals/{id}/decide` — one click (U5b). 200 → the closed Approval; 409 `already_decided` → error with `approval`. */
-export function decideApproval(hostId: string, id: string, body: DecideRequest): Promise<Approval> {
+export function decideApproval(hostId: string, id: string, body: DecideRequest, signal?: AbortSignal): Promise<Approval> {
   return send<Approval>(hostId, `/api/team/approvals/${encodeURIComponent(id)}/decide`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal,
   })
 }
 

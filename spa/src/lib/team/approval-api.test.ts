@@ -57,6 +57,16 @@ describe('approval-api', () => {
       expect(r.decided_by?.label).toBe('Purdex.app @ mlab')
     })
 
+    it('a request its caller gave up on is a network failure', async () => {
+      testGlobal.fetch.mockImplementationOnce((_url: string, init: RequestInit) => new Promise((_, reject) => {
+        init.signal!.addEventListener('abort', () => reject(init.signal!.reason))
+      }))
+      const giveUp = new AbortController()
+      const r = rejection(decideApproval(hostId, 'req-1', { decision: 'deny', client }, giveUp.signal))
+      giveUp.abort()
+      expect((await r).code).toBe('network')
+    })
+
     it('URL-encodes the id', async () => {
       testGlobal.fetch.mockResolvedValueOnce(json(approval({ id: 'a/b c', state: 'denied' })))
       await decideApproval(hostId, 'a/b c', { decision: 'deny', client })

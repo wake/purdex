@@ -1,6 +1,7 @@
 // spa/src/lib/conversations/dock-send-memory.ts — the answers a dock has sent (#4416): on its way, gone through, or failed. A card
 // unmounts with its tab and is drawn anew when its questions are replaced, and the send's result comes back all the same, so this
-// lives outside the component, under the same key as the draft (`dockKey`). Memory only; the answer itself is not kept.
+// lives outside the component, under the same key as the draft (`dockKey`). Memory only, until the pane closes (a closed
+// connection looks like a closed question); the answer itself is not kept.
 import type { AskDecideResult } from './asks'
 
 /** What a card says about a send that failed; `changed` is not one (the approval's close shows the lock). */
@@ -39,21 +40,16 @@ export function endDockSend(key: string, r: AskDecideResult): void {
   else set(key, r.reason === 'changed' ? null : { state: 'failed', failure: r, sig: null })
 }
 
-/** The card with questions `sig` shows the failure: it is that card's from here on. */
+/** The card with questions `sig` is drawn: a failure nobody showed yet is its own from here on, one of other questions is over. */
 export function showDockFailure(key: string, sig: string): void {
   const s = sends.get(key)
-  if (s?.state === 'failed' && s.sig === null) set(key, { ...s, sig })
+  if (s?.state !== 'failed' || s.sig === sig) return
+  set(key, s.sig === null ? { ...s, sig } : null)
 }
 
 /** The reader touched the card: what it said of the last send goes. */
 export function dismissDockFailure(key: string): void {
   if (sends.get(key)?.state === 'failed') set(key, null)
-}
-
-/** Forgets how a send ended; one still on its way stays. */
-export function forgetDockSend(key: string): void {
-  const s = sends.get(key)
-  if (s && s.state !== 'sending') set(key, null)
 }
 
 /** Forgets every send of a pane (it closed). */

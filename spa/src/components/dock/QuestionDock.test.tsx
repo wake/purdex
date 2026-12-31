@@ -552,6 +552,39 @@ describe('the send lock follows the approval, not the card', () => {
   })
 })
 
+// A dropped WebSocket empties the approvals (useConversationStore onClose); the next snapshot brings the open ones back.
+describe('a connection lost during a send', () => {
+  const lose = () => {
+    let finish: (v: unknown) => void = () => {}
+    asks.answerAsk.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    const view = render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
+    pickAll()
+    fireEvent.click(screen.getByTestId('dock-submit'))
+    view.rerender(<QuestionDock ctx={ctxOf([])} />)
+    return { back: () => view.rerender(<QuestionDock ctx={ctxOf([approval('a1')])} />), fail: () => act(async () => finish({ ok: false, reason: 'network' })) }
+  }
+  const openWithFailure = () => {
+    expect(screen.queryByTestId('dock-locked')).toBeNull()
+    expect(screen.getByTestId('dock-failure')).toHaveTextContent('Connection lost')
+    expect(option(0)).toBeEnabled()
+  }
+
+  it('the question is back before the send fails: its card says so, with no lock', async () => {
+    const { back, fail } = lose()
+    back()
+    expect(option(0)).toBeDisabled()
+    await fail()
+    openWithFailure()
+  })
+
+  it('the send fails before the question is back: the card says so when it is', async () => {
+    const { back, fail } = lose()
+    await fail()
+    back()
+    openWithFailure()
+  })
+})
+
 describe('a send that went through', () => {
   it('stays ours when the card is touched before the close arrives: no lock', async () => {
     asks.answerAsk.mockResolvedValue({ ok: true })
@@ -595,6 +628,17 @@ describe('the result of a send whose questions were replaced meanwhile (#4416)',
     await replaceWhileSending({ ok: false, reason: 'terminal_only' })
     expect(screen.getByTestId('dock-terminal-only')).toBeInTheDocument()
     expect(screen.queryByTestId('dock-submit')).toBeNull()
+  })
+
+  it('a result already shown does not come back with its questions (A, B, A)', async () => {
+    asks.answerAsk.mockResolvedValue({ ok: false, reason: 'terminal_only' })
+    const view = render(<QuestionDock ctx={ctxOf([one('舊題？')])} />)
+    fireEvent.click(option(0))
+    await act(async () => { fireEvent.click(screen.getByTestId('dock-submit')) })
+    expect(screen.getByTestId('dock-terminal-only')).toBeInTheDocument()
+    view.rerender(<QuestionDock ctx={ctxOf([one('新題？')])} />)
+    view.rerender(<QuestionDock ctx={ctxOf([one('舊題？')])} />)
+    expect(screen.queryByTestId('dock-terminal-only')).toBeNull()
   })
 
   it.each([{ ok: false, reason: 'network' }, { ok: false, reason: 'terminal_only' }])('a result already shown ($reason) stays with its questions: the ones that come after start clean', async (r) => {
