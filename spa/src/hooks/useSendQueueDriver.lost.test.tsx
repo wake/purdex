@@ -205,6 +205,17 @@ describe('a message the ledger lost', () => {
     settled()
   })
 
+  it('it claimed a queue row that left before the loss: 「不確定」 however long, never 「沒有送到」', async () => {
+    await entered()
+    changes([], { queued: [row] })
+    changes([], { queued: [] })
+    expect(q().entries()[0]).toMatchObject({ claimAt: row.at }) // the claim outlives its row
+    lose()
+    await tick(10 * 60_000)
+    changes()
+    expect(mark()).toBe(t('deck.stage.unknown'))
+  })
+
   it('the loss found long after the hand-out: the minute counts from the finding', async () => {
     await entered()
     await tick(5 * 60_000)

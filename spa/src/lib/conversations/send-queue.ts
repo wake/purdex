@@ -414,7 +414,7 @@ export class SendQueue {
         const failed = e.state === 'failed' && e.stage?.stage === 'failed'
         if (this.stagesMode && !e.lost && !failed && e.stage !== undefined && e.stage.stage !== 'unknown' && e.stage.stage !== 'read') {
           // only the host's Enter time can bound what the App may judge it from; a refusal (`failed`) is already an answer
-          if (e.stage.entered_at !== undefined && e.state !== 'failed') e.lost = { from: e.stage.entered_at, at: this.now(), sawQueued: e.stage.stage === 'queued' }
+          if (e.stage.entered_at !== undefined && e.state !== 'failed') e.lost = { from: e.stage.entered_at, at: this.now(), sawQueued: e.stage.stage === 'queued' || e.stage.queue_at !== undefined || e.claimAt !== undefined }
           e.stage = { stage: 'unknown', at: this.now(), reason: 'ledger_lost' }
           if (e.state === 'sent') this.markUnseen(e)
           changed = true
