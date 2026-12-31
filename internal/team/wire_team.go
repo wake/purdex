@@ -21,7 +21,7 @@ const (
 )
 
 // Spawn failure reasons: SpawnOp.Reason when State is SpawnFailed. The CLI
-// exits 14 on SpawnReasonStartTimeout, as noted below on the resource card's two, and 1 on every other reason here (§14).
+// exits 14 on SpawnReasonStartTimeout, as noted below on the resource card's three, and 1 on every other reason here (§14).
 const (
 	SpawnReasonStartTimeout = "member_start_timeout"  // not registered within SpawnRegisterS; its tmux session was killed
 	SpawnReasonCreateFailed = "session_create_failed" // the tmux session could not be created
@@ -30,7 +30,7 @@ const (
 	SpawnReasonAbandoned    = "abandoned"             // boot found the op's tmux session gone mid-spawn
 	SpawnReasonDenied       = "spawn_denied"          // the person said no to the resource card (CLI exit 10)
 	SpawnReasonTimeout      = "spawn_timeout"         // the resource card timed out (CLI exit 11)
-	SpawnReasonCLIGone      = "spawn_abandoned"       // the resource card was abandoned: the CLI stopped polling
+	SpawnReasonCLIGone      = "spawn_abandoned"       // the resource card was cancelled or abandoned: the CLI stopped polling (CLI exit 12)
 )
 
 // MemberState is a member row's state (spec §7.3).

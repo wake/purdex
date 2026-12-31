@@ -66,6 +66,7 @@ const (
 var spawnReasonExit = map[string]int{
 	team.SpawnReasonDenied:    ExitDenied,
 	team.SpawnReasonTimeout:   ExitTimeout,
+	team.SpawnReasonCLIGone:   ExitCancelled,
 	team.ErrUnattendedRefused: ExitRefused, // the switch went on while the card waited (§4.5)
 	"remote_unreachable":      ExitMemberFailed,
 	team.ErrCwdOutsideGrant:   ExitRefused,

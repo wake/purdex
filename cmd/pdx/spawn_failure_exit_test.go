@@ -20,7 +20,7 @@ func TestSpawnCmd_EveryFailureExitsNonZero(t *testing.T) {
 		team.SpawnReasonAbandoned:    ExitError,
 		team.SpawnReasonDenied:       ExitDenied,
 		team.SpawnReasonTimeout:      ExitTimeout,
-		team.SpawnReasonCLIGone:      ExitError,
+		team.SpawnReasonCLIGone:      ExitCancelled,
 		team.ErrUnattendedRefused:    ExitRefused,
 		"a_newer_daemons_reason":     ExitError,
 	} {
