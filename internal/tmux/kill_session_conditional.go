@@ -13,12 +13,37 @@
 package tmux
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 
 	"github.com/wake/purdex/internal/execstat"
 )
+
+// ConditionalKills is the part of Executor that kills a session only while the server says it is still the one meant.
+type ConditionalKills interface {
+	// KillSessionIfInstance kills the session id only when the tmux server's
+	// generation equals expectedInstance, evaluated by the SAME server
+	// connection that performs the kill — so a session created under one
+	// generation is never "killed" by name on the server that replaced it.
+	// See kill_session_conditional.go.
+	//
+	// (true, nil) killed; (false, nil) the server declined; (false, err) the
+	// invocation could not be completed and nothing was killed (err wraps
+	// ErrNoSession when the id is gone on the matching server).
+	KillSessionIfInstance(sessionID, expectedInstance string) (killed bool, err error)
+	// KillSessionIfTagged is KillSessionIfInstance that also requires the session's user option to still equal value (a spawn op
+	// id), judged by the same server in the same invocation. See kill_session_conditional.go.
+	KillSessionIfTagged(sessionID, expectedInstance, option, value string) (killed bool, err error)
+	// The Bounded ones are the same kills with a deadline (#4526). A timeout (err wraps context.DeadlineExceeded, never
+	// ErrNoSession) is an UNKNOWN outcome, not "not sent": tmux may still read the command and kill the session later.
+	// Use one only where all of this holds: the session is to end whatever happens; the caller just logs, or answers "retry"
+	// and takes a session that is gone by then as done; and nobody can decide anything else about the session in between.
+	// Where a person or a lead acts on the answer (closing a member, a hand-off), use the plain ones above.
+	KillSessionIfInstanceBounded(sessionID, expectedInstance string) (killed bool, err error)
+	KillSessionIfTaggedBounded(sessionID, expectedInstance, option, value string) (killed bool, err error)
+}
 
 // conditionalKillArgs builds the single tmux invocation: the condition,
 // `kill-session -t '$N'`, and the refusal branch that prints the sentinel.
@@ -105,27 +130,56 @@ func (r *RealExecutor) KillSessionIfInstance(sessionID, expectedInstance string)
 	return r.runConditionalKill(sessionID, args)
 }
 
-// killContext bounds a conditional kill: a tmux that has stopped answering must not hold the caller (the daemon's Stop waits for
-// one, #4526). A var so a test can shorten it.
+// KillSessionIfInstanceBounded is KillSessionIfInstance with a deadline; see ConditionalKills for who may use it.
+func (r *RealExecutor) KillSessionIfInstanceBounded(sessionID, expectedInstance string) (bool, error) {
+	args, err := conditionalKillArgs(sessionID, expectedInstance)
+	if err != nil {
+		return false, err
+	}
+	return r.runBoundedKill(sessionID, args)
+}
+
+// KillSessionIfTaggedBounded is KillSessionIfTagged with a deadline; see ConditionalKills for who may use it.
+func (r *RealExecutor) KillSessionIfTaggedBounded(sessionID, expectedInstance, option, value string) (bool, error) {
+	args, err := conditionalKillTaggedArgs(sessionID, expectedInstance, option, value)
+	if err != nil {
+		return false, err
+	}
+	return r.runBoundedKill(sessionID, args)
+}
+
+// killContext is the deadline of a bounded kill. A var so a test can shorten it.
 var killContext = readTimeout
 
-// runConditionalKill runs the one invocation and reads its answer: the refusal sentinel is a decline, a missing session is
-// ErrNoSession, any other failure an error; nothing was killed in either of the last two — except when the deadline ended it (err
-// wraps context.DeadlineExceeded): that is unknown, tmux may still read the command and kill. The condition is evaluated then, by
-// the server, and an id is never reused while it lives, so a late kill can only end the session that was meant.
-func (r *RealExecutor) runConditionalKill(sessionID string, args []string) (bool, error) {
+// runBoundedKill is runConditionalKill whose tmux client is ended at the deadline. A late kill can only end the session that was
+// meant: the server judges the condition when it runs, and never reuses an id while it lives.
+func (r *RealExecutor) runBoundedKill(sessionID string, args []string) (bool, error) {
 	ctx, cancel := killContext()
 	defer cancel()
-	// tmuxCmd with a deadline: a kill stays counted under "tmux.cmd", not among the reads.
+	// Counted under "tmux.cmd" as every kill is, not among the reads.
 	cmd := &observedCmd{Cmd: execstat.CommandContext(ctx, "tmux.cmd", "tmux", args...), counter: &execstat.Tmux}
 	cmd.WaitDelay = readWaitDelay
+	killed, err := r.runKill(sessionID, cmd)
+	if err != nil && !errors.Is(err, ErrNoSession) { // tmux's own "gone" stands, however late
+		if cerr := readCtxErr(ctx, "tmux if-shell kill-session "+sessionID, err); cerr != nil {
+			return false, cerr
+		}
+	}
+	return killed, err
+}
+
+// runConditionalKill runs the one invocation, for as long as tmux takes.
+func (r *RealExecutor) runConditionalKill(sessionID string, args []string) (bool, error) {
+	return r.runKill(sessionID, tmuxCmd(args...))
+}
+
+// runKill runs a conditional kill and reads its answer: the refusal sentinel is a decline, a missing session is
+// ErrNoSession, any other failure an error; nothing was killed in either of the last two.
+func (r *RealExecutor) runKill(sessionID string, cmd *observedCmd) (bool, error) {
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		if cerr := readCtxErr(ctx, "tmux if-shell kill-session "+sessionID, err); cerr != nil {
-			return false, cerr
-		}
 		msg := strings.TrimSpace(stderr.String())
 		if strings.Contains(msg, "can't find session") {
 			return false, fmt.Errorf("tmux if-shell kill-session %s: %w: %s", sessionID, ErrNoSession, msg)

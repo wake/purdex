@@ -201,8 +201,8 @@ func (m *SessionModule) dropHalfCreate(name, sessionID, instance string) {
 	if sessionID == "" {
 		return
 	}
-	if killed, err := m.tmux.KillSessionIfInstance(sessionID, instance); err != nil || !killed {
-		log.Printf("session: tagged create %q failed half way; its session %s was not removed: %v", name, sessionID, err)
+	if killed, err := m.tmux.KillSessionIfInstanceBounded(sessionID, instance); err != nil || !killed {
+		log.Printf("session: tagged create %q failed half way; its session %s may still be there: %v", name, sessionID, err)
 	}
 }
 
