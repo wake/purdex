@@ -39,6 +39,9 @@ export interface StageMark {
   at: number
   reason?: string
   mode?: 'fill' | 'keys'
+  entered_at?: number
+  queue_at?: number
+  item_id?: string
 }
 
 export type EntryState = 'undo' | 'sending' | 'sent' | 'maybe' | 'failed' | 'superseded'
@@ -342,9 +345,11 @@ export class SendQueue {
         continue
       }
       const same = e.stage && e.stage.stage === s.stage && e.stage.at === s.at && e.stage.reason === s.reason && e.stage.mode === s.mode
+        && e.stage.entered_at === s.entered_at && e.stage.queue_at === s.queue_at && e.stage.item_id === s.item_id
       if (same) continue
       if (s.stage === 'recalled') { gone.add(e); continue }
-      e.stage = { stage: s.stage, at: s.at, ...(s.reason !== undefined ? { reason: s.reason } : {}), ...(s.mode !== undefined ? { mode: s.mode } : {}) }
+      e.stage = { stage: s.stage, at: s.at, ...(s.reason !== undefined ? { reason: s.reason } : {}), ...(s.mode !== undefined ? { mode: s.mode } : {}),
+        ...(s.entered_at !== undefined ? { entered_at: s.entered_at } : {}), ...(s.queue_at !== undefined ? { queue_at: s.queue_at } : {}), ...(s.item_id !== undefined ? { item_id: s.item_id } : {}) }
       changed = true
       if (s.stage === 'read' && !this.readTimers.has(e.id)) this.readTimers.set(e.id, setTimeout(() => this.readGraceOver(e), READ_GRACE_MS))
     }
