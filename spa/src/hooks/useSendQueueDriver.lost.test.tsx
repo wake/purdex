@@ -105,12 +105,14 @@ async function sent(st: Partial<Stage> = { entered_at: 1_001_000 }) {
   await typeAndSend()
   const id = q().entries()[0].id
   stages([{ client_msg_id: id, stage: 'queued', at: 1_002_000, ...st }])
-  expect(mark()).toBe(t('deck.stage.queued'))
+  expect(mark()).toBe(t(st.stage === 'entered' ? 'deck.stage.host' : 'deck.stage.queued'))
   return { ui, id }
 }
-/** Lost and, a minute after the hand-out, called 「沒有送到」. */
+/** Entered and never seen on the queue: what may be called 「沒有送到」. */
+const entered = () => sent({ stage: 'entered', entered_at: 1_001_000 })
+/** Lost and, a minute later, called 「沒有送到」. */
 async function undelivered() {
-  const r = await sent()
+  const r = await entered()
   lose()
   expect(mark()).toBe(t('deck.stage.unknown'))
   await tick(60_000)
@@ -183,15 +185,34 @@ describe('a message the ledger lost', () => {
   })
 
   it.each([
-    ['nothing else: 「沒有送到」', [] as ConversationItem[], 'deck.stage.not_delivered'],
-  ])('it was on the queue, the row goes and %s', async (_name, items, key) => {
-    await sent()
+    ['the stage it lost was 「在佇列」', sent, () => {}],
+    ['a row of its text showed after the loss', entered, () => { changes([], { queued: [row] }); changes([], { queued: [] }) }],
+  ])('seen on the queue (%s), the row goes and nothing else: 「不確定」 however long, then its item settles it', async (_name, start, sighting) => {
+    const { ui } = await start()
     lose()
-    changes([], { queued: [row] })
-    await tick(60_000)
-    expect(mark()).toBe(t('deck.stage.queued'))
-    changes(items, { queued: [] })
-    expect(mark()).toBe(t(key))
+    sighting()
+    changes([], { queued: [] })
+    await tick(10 * 60_000)
+    expect(mark()).toBe(t('deck.stage.unknown'))
+    ui.rerender(show(dashTab))
+    await tick(2 * 60_000)
+    ui.rerender(show(sessionTab))
+    await tick(0)
+    changes()
+    lose()
+    expect(mark()).toBe(t('deck.stage.unknown'))
+    changes([echo()])
+    settled()
+  })
+
+  it('the loss found long after the hand-out: the minute counts from the finding', async () => {
+    await entered()
+    await tick(5 * 60_000)
+    lose()
+    await tick(59_000)
+    expect(mark()).toBe(t('deck.stage.unknown'))
+    await tick(1_000)
+    expect(mark()).toBe(t('deck.stage.not_delivered'))
   })
 
   it('the row goes before the minute is up: back to 「不確定」', async () => {
@@ -214,7 +235,7 @@ describe('a message the ledger lost', () => {
   })
 
   it('the link is down across the minute: no conclusion until it is back; a conclusion reached stays while it is down', async () => {
-    await sent()
+    await entered()
     lose()
     drop()
     await tick(2 * 60_000)
@@ -268,7 +289,7 @@ describe('a message the ledger lost', () => {
   })
 
   it('across a tab switch: nothing is concluded while the pane is away, it is judged on return, and the verdict survives leaving again', async () => {
-    const { ui } = await sent()
+    const { ui } = await entered()
     lose()
     ui.rerender(show(dashTab))
     expect(screen.queryByTestId('queued-message')).toBeNull() // really unmounted
@@ -300,7 +321,7 @@ describe('a message the ledger lost', () => {
   })
 
   it.each([['queued', [row]], ['absent', []], ['unsure', [{ ...row, source: 'peer' }]]])('the same evidence again changes nothing (%s)', async (kind, rows) => {
-    const { ui } = await sent()
+    const { ui } = await entered()
     lose()
     ui.unmount() // no screen reports over the evidence below
     await tick(60_000)

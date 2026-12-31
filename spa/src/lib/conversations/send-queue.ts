@@ -82,8 +82,11 @@ export interface QueueEntry {
   claimText?: string
   /** Set while the daemon reports stages for this message (`conversations.stages.v1`); absent = today's matching. The entry is then THE bubble: a row it claimed is covered, not the entry. */
   stage?: StageMark
-  /** The daemon's ledger lost the stage of a message it had entered (`from` = its `entered_at`, host clock): `stage` is then the App's own verdict. */
-  lost?: { from: number }
+  /**
+   * The daemon's ledger lost the stage of a message it had entered (`from` = its `entered_at`, host clock): `stage` is then the App's own verdict.
+   * `at`: when the App found the loss (its clock); `sawQueued`: the message was, or may have been, seen on the queue.
+   */
+  lost?: { from: number; at: number; sawQueued: boolean }
   /** Set on the view while the host reports stages: before the daemon's first stage the entry is 「在本機」 (still on this device). */
   stagesHost?: boolean
 }
@@ -411,7 +414,7 @@ export class SendQueue {
         const failed = e.state === 'failed' && e.stage?.stage === 'failed'
         if (this.stagesMode && !e.lost && !failed && e.stage !== undefined && e.stage.stage !== 'unknown' && e.stage.stage !== 'read') {
           // only the host's Enter time can bound what the App may judge it from; a refusal (`failed`) is already an answer
-          if (e.stage.entered_at !== undefined && e.state !== 'failed') e.lost = { from: e.stage.entered_at }
+          if (e.stage.entered_at !== undefined && e.state !== 'failed') e.lost = { from: e.stage.entered_at, at: this.now(), sawQueued: e.stage.stage === 'queued' }
           e.stage = { stage: 'unknown', at: this.now(), reason: 'ledger_lost' }
           if (e.state === 'sent') this.markUnseen(e)
           changed = true
@@ -449,11 +452,11 @@ export class SendQueue {
     this.judge()
   }
 
-  /** Without a live link nothing is concluded, and what was concluded stands. */
+  /** Without a live link nothing is concluded, and what was concluded stands (judgeQueue). */
   private judge(): void {
     if (this.lostTimer) clearTimeout(this.lostTimer)
     this.lostTimer = null
-    if (this.disposed || this.retiredDone || !this.evidence?.live) return
+    if (this.disposed || this.retiredDone || !this.evidence) return
     const res = judgeQueue(this.list, this.spent, this.evidence, new Set([...this.claimed, ...this.reserved]), this.now())
     if (res.next !== undefined) this.lostTimer = setTimeout(() => this.judge(), res.next - this.now())
     for (const { entry, itemId } of res.read) {

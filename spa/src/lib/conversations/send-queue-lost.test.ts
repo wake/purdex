@@ -1,11 +1,12 @@
 // spa/src/lib/conversations/send-queue-lost.test.ts — deck-send-lingering P1c (C2): what became of a message the daemon's ledger lost. `unsure` is the safe
 // answer: a wrong `absent` invites a second send, a wrong `read` drops a message that never arrived.
 import { describe, it, expect } from 'vitest'
-import { coveredFrom, judgeLost, type LostEntry, type LostEvidence, type LostVerdict, type TrackedEntry } from './send-queue-lost'
+import { coveredFrom, judgeLost, judgeQueue, type LostEntry, type LostEvidence, type LostVerdict, type TrackedEntry } from './send-queue-lost'
+import type { QueueEntry } from './send-queue'
 import type { ConversationItem, HeaderQueued, Turn, UserItem } from './types'
 
 const NOW = 5_000_000 // the App's clock; the host's runs on its own
-const lost = (id: string, hostFrom: number, text = 'hi', over: Partial<LostEntry> = {}): LostEntry => ({ id, text, hostFrom, appHandedAt: NOW - 60_000, ...over })
+const lost = (id: string, hostFrom: number, text = 'hi', over: Partial<LostEntry> = {}): LostEntry => ({ id, text, hostFrom, appSince: NOW - 60_000, ...over })
 const item = (id: string, at: number, text = 'hi', over: Partial<UserItem> = {}): UserItem => ({ type: 'user', id, at, index: 0, text, source: 'user', ...over })
 const row = (at: number, text = 'hi', source = 'user'): HeaderQueued => ({ text, at, source })
 const ev = (over: Partial<LostEvidence> = {}): LostEvidence => ({ items: [], shownRows: [], rawRows: [], queueCut: false, stages: {}, live: true, coveredFrom: -Infinity, ...over })
@@ -21,9 +22,10 @@ const b = lost('b', 20_000)
 
 interface Case { name: string; lost?: LostEntry[]; tracked?: TrackedEntry[]; ev?: Partial<LostEvidence>; owned?: string[]; want: LostVerdict[] }
 const cases: Case[] = [
-  { name: 'nothing anywhere, 60 s after the hand-out', want: [absent] },
-  { name: 'not 60 s yet', lost: [{ ...a, appHandedAt: NOW - 59_999 }], want: [unsure] },
-  { name: 'never handed out', lost: [{ ...a, appHandedAt: undefined }], want: [unsure] },
+  { name: 'nothing anywhere, 60 s after the hand-out and the loss', want: [absent] },
+  { name: 'not 60 s yet', lost: [{ ...a, appSince: NOW - 59_999 }], want: [unsure] },
+  { name: 'seen on the queue: never absent', lost: [{ ...a, sawQueued: true }], want: [unsure] },
+  { name: 'seen on the queue: its item still settles it', lost: [{ ...a, sawQueued: true }], ev: { items: [item('u1', 11_000)] }, want: [read('u1')] },
   { name: 'the stream is not live', ev: { live: false, items: [item('u1', 11_000)] }, want: [unsure] },
 
   { name: 'a shown row', ev: { shownRows: [row(11_000)], rawRows: [row(11_000)] }, want: [queued(row(11_000))] },
@@ -47,6 +49,9 @@ const cases: Case[] = [
   { name: 'loaded from exactly the start less the slack (older turns unloaded)', ev: { coveredFrom: 9_500 }, want: [absent] },
   { name: 'not loaded that far back', ev: { coveredFrom: 9_501 }, want: [unsure] },
   { name: 'a truncated user message in range', ev: { items: [item('u1', 11_000, 'other', { truncated: true })] }, want: [unsure] },
+  { name: 'a truncated item whose cut text is the message\'s is not its echo', ev: { items: [item('u1', 11_000, 'hi', { truncated: true })] }, want: [unsure] },
+  { name: 'an item with an image and the same text is not its echo', ev: { items: [item('u1', 11_000, 'hi', { images: [{ media_type: 'image/png', bytes: 1 }] })] }, want: [unsure] },
+  { name: 'an item with an image in range, whatever its text', ev: { items: [item('u1', 11_000, 'other', { images: [{ media_type: 'image/png', bytes: 1 }] })] }, want: [unsure] },
   { name: 'a truncated user message before the range', ev: { items: [item('u1', 9_000, 'other', { truncated: true })] }, want: [absent] },
 
   { name: 'a user message that holds the text among other words (merged queued messages)', ev: { items: [item('u1', 11_000, 'hi\nand more')] }, want: [unsure] },
@@ -59,11 +64,16 @@ const cases: Case[] = [
 
   { name: 'two lost, only an item after the second: neither is settled', lost: [a, b], ev: { items: [item('u1', 21_000)] }, want: [unsure, unsure] },
   { name: 'two lost, two items after both: one each, in order', lost: [b, a], ev: { items: [item('u2', 22_000), item('u1', 21_000)] }, want: [read('u2'), read('u1')] },
-  { name: 'two lost, one item between them: the first\'s; the second is not there', lost: [a, b], ev: { items: [item('u1', 11_000)] }, want: [read('u1'), absent] },
+  { name: 'two lost, one item between them: it may be the first\'s written late: neither', lost: [a, b], ev: { items: [item('u1', 11_000)] }, want: [unsure, unsure] },
+  { name: 'an item 200 ms before the second\'s start: neither', lost: [a, b], ev: { items: [item('u1', 19_800)] }, want: [unsure, unsure] },
+  { name: 'two items, both before the second\'s start: neither', lost: [a, b], ev: { items: [item('u1', 11_000), item('u2', 12_000)] }, want: [unsure, unsure] },
+  { name: 'one message, two items: the first', ev: { items: [item('u2', 12_000), item('u1', 11_000)] }, want: [read('u1')] },
+  { name: 'three of one text, one item after the second\'s start: all unsure', lost: [a, b, lost('c', 30_000)], ev: { items: [item('u1', 24_000)] }, want: [unsure, unsure, unsure] },
+  { name: 'a competitor with no entered_at and an item between two starts: none', lost: [a, lost('b', 30_000)], tracked: [{ text: 'hi' }], ev: { items: [item('u1', 21_000)] }, want: [unsure, unsure] },
   { name: 'two lost, one item between and one after', lost: [a, b], ev: { items: [item('u1', 11_000), item('u2', 21_000)] }, want: [read('u1'), read('u2')] },
   { name: 'three of one text, two items: all unsure', lost: [a, b, lost('c', 30_000)], ev: { items: [item('u1', 31_000), item('u2', 32_000)] }, want: [unsure, unsure, unsure] },
   { name: 'two lost, one row', lost: [a, b], ev: { shownRows: [row(21_000)], rawRows: [row(21_000)] }, want: [unsure, unsure] },
-  { name: 'a tracked one before it takes the item between them', lost: [b], tracked: [{ text: 'hi', hostFrom: 10_000 }], ev: { items: [item('u1', 11_000)] }, want: [absent] },
+  { name: 'a tracked one before it, one item for the two: unsure', lost: [b], tracked: [{ text: 'hi', hostFrom: 10_000 }], ev: { items: [item('u1', 11_000)] }, want: [unsure] },
   { name: 'a tracked one after it, one item after both', tracked: [{ text: 'hi', hostFrom: 20_000 }], ev: { items: [item('u1', 21_000)] }, want: [unsure] },
   { name: 'a tracked one with no entered_at, an item left over', tracked: [{ text: 'hi' }], ev: { items: [item('u1', 11_000)] }, want: [unsure] },
   { name: 'a tracked one with no entered_at, no item', tracked: [{ text: 'hi' }], want: [absent] },
@@ -82,6 +92,18 @@ describe('judgeLost', () => {
     const list = c.lost ?? [a]
     const got = judgeLost(list, c.tracked ?? [], ev(c.ev), new Set(c.owned), NOW)
     expect(list.map((e) => got.get(e.id))).toEqual(c.want)
+  })
+})
+
+describe('judgeQueue', () => {
+  const entry = (id: string, over: Partial<QueueEntry>): QueueEntry => ({ id, ids: [id], text: 'hi', state: 'sent', createdAt: 0, undoUntil: 0, startedAt: 0, handedAt: 0, mode: 'fill', ...over })
+
+  it('a message that already claimed a row is not waiting for another: the lost one takes the row left over', () => {
+    const a1 = entry('a', { matched: true, claimAt: 21_000, claimText: 'hi', stage: { stage: 'queued', at: 1, entered_at: 10_000, queue_at: 21_000 } })
+    const b1 = entry('b', { state: 'maybe', lost: { from: 20_000, at: 0, sawQueued: false }, stage: { stage: 'unknown', at: 1, reason: 'ledger_lost' } })
+    const rows = [row(21_000), row(22_000)]
+    judgeQueue([a1, b1], [], ev({ shownRows: rows, rawRows: rows, stages: { a: { client_msg_id: 'a', stage: 'queued', at: 1, queue_at: 21_000 } } }), new Set(), NOW)
+    expect(b1.stage).toMatchObject({ stage: 'queued', queue_at: 22_000 })
   })
 })
 
