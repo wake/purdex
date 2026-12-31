@@ -60,6 +60,25 @@ describe('useScrollOverflow', () => {
     expect(getResult().canScrollLeft).toBe(false)
   })
 
+  it('looks again when what is inside changes, with no scroll and no resize (#4510)', () => {
+    const ref = { current: null as ReturnType<typeof useScrollOverflow> | null }
+    const Bar: FC<{ tabs: string[] }> = ({ tabs }) => {
+      const result = useScrollOverflow(tabs)
+      // eslint-disable-next-line react-hooks/immutability -- test helper: capture hook result for assertions
+      ref.current = result
+      return createElement('div', { ref: result.containerRef })
+    }
+    const { rerender } = render(createElement(Bar, { tabs: ['a'] }))
+    const el = ref.current!.containerRef.current!
+    Object.defineProperty(el, 'clientWidth', { value: 200, configurable: true })
+    Object.defineProperty(el, 'scrollWidth', { value: 280, configurable: true })
+    rerender(createElement(Bar, { tabs: ['a', 'b'] }))
+    expect(ref.current!.canScrollRight).toBe(true)
+    Object.defineProperty(el, 'scrollWidth', { value: 200, configurable: true })
+    rerender(createElement(Bar, { tabs: ['a'] }))
+    expect(ref.current!.canScrollRight).toBe(false)
+  })
+
   it('detects canScrollLeft when scrolled right', () => {
     const { Wrapper, getResult } = createWrapper()
     render(createElement(Wrapper))
