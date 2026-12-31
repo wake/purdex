@@ -413,17 +413,18 @@ func (m *Module) stopCallerExecution(ctx context.Context, exec store.Execution, 
 - 不拿呼叫者的鎖：`TurnID` 已保證不會停錯輪，撤銷後的本來就都要停。
 - 超過 20 筆時記 log，下一次從上次停下的 id 之後開始，所以前面反覆失敗的不會擋住後面。
 
-> 依規格 §8.3 的「停掉那一輪」寫。lead 若維持「終止整個 execution」，只改 `turn_timeout` 那一條，並接受「判斷後剛好換輪會停錯」的空隙。
+- 保底：記憶體裡記 `execution id → {turn id, 次數}`。只有 `interruptExecution` 回錯（`ErrTurnNotLive` 除外）才加一；拿不到 lease 不算。換了一輪就歸零，成功或那一輪不在了就刪掉。次數已經是 3 時，這一次改呼叫 `terminateExecution`，成功記 `turn_timeout_terminated`。失敗就留著次數，下一次再試終止。
 
 - [ ] `TestCallerStopFor`：剛好等於上限不動，多 1 毫秒才動；沒有進行中的一輪不動；`StartedAt` 為 0 時用那一輪的 `CreatedAt`；已撤銷與查無此人是 `revoked`。
 - [ ] `TestSweep_OnlyCallers`（T17）：同時有管理者的、別的主機名稱的、`pdx:h/callerx`、帶偽造 label 的、已封存的呼叫者列，只停該停的。
 - [ ] `TestSweep_TurnChanged`：讀完 `LiveTurn` 之後、`Interrupt` 之前換成 turn B（在假引擎的 `AcquireLease` 裡換），turn B 沒被停，也沒有 `Terminate` 呼叫。
 - [ ] `TestSweep_ReadErrors`：三種讀取各自出錯，停止次數都是 0。
 - [ ] `TestSweep_Retry`：第一次失敗，下一次成功；稽核只有一筆。
+- [ ] `TestSweep_Escalates`：中斷一直不被確認時，前三次巡查各中斷一次、沒有終止，第四次終止一次，稽核是 `turn_timeout_terminated`；第三次之後換了 turn B，turn B 超時從中斷重新開始；第四次終止也失敗，第五次再終止。
 - [ ] `TestSweep_AppHoldsLease`：lease 在 `pdx:<hostID>/tab-1` 手上：接手成功、退而借用兩條路都停得掉，借用時送出的是對方的名稱；自己拿的 lease 有釋放，借來的沒有。
 - [ ] `TestSweep_OldExecutionNewTurn`：昨天建立的 execution，剛開始一輪，不動。
 - [ ] `TestSweep_Fair`：25 筆，前 20 筆永遠失敗，第二次巡查處理得到後 5 筆。
-- [ ] 改壞：讀呼叫者出錯當成查無此人；`Interrupt` 不帶 `TurnID`；前綴比對改成包含 `caller`；拿掉第二道檢查並同時放寬選擇條件；每次都從頭開始。
+- [ ] 改壞：讀呼叫者出錯當成查無此人；`Interrupt` 不帶 `TurnID`；次數不隨換輪歸零；前綴比對改成包含 `caller`；拿掉第二道檢查並同時放寬選擇條件；每次都從頭開始。
 - [ ] 實作、commit。
 
 ### P5-2 生命週期與撤銷 ⟳
@@ -476,7 +477,7 @@ func (s *Store) PruneAudit(before time.Time) (int, error)
 **Files:** Modify `internal/core/info_handler.go`、`internal/module/nex/status.go` 與測試檔。Create `docs/nex-callers.md`、`cmd/pdx/nex_caller_register_test.go`。
 
 - `nex.callers.v1` 只在引擎可用而且呼叫者資料庫開成時宣告。
-- 說明文件寫給對方的後台：寫明發訊息的人問得出帳號 email 與工作目錄路徑（除非 §7.5 已解決）、從檔案讀權杖、建立與讀回答的最短流程、每個錯誤代碼該怎麼辦、重試前先用自己的 label 查、讀完先 terminate 再 archive、目錄裡不放秘密。
+- 說明文件寫給對方的後台：寫明發訊息的人問得出帳號 email 與工作目錄路徑（除非 §7.5 已解決）、從檔案讀權杖、建立與讀回答的最短流程、每個錯誤代碼該怎麼辦、重試前先用自己的 label 查、自己設等待上限且逾時或斷線先查單筆的 `state`（被拒絕與錯誤的事件不會送來）、換權杖的停用步驟、讀完先 terminate 再 archive、目錄裡不放秘密。
 
 - [ ] `TestNexCallersCapability`：真模組註冊後從 `/api/info` 讀；資料庫開不起來時沒有它。
 - [ ] `TestNexCaller_EndToEnd`（T16）：真 daemon 處理鏈加真引擎加假 claude，用權杖走完建立、串流、讀回答、終止、封存、撤銷；最後在 log、錯誤回應、`nex_callers.db` 找不到權杖與 brief。
