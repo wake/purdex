@@ -284,16 +284,16 @@ func (args probeGuardArgs) effectivePostGraceWindow() time.Duration {
 //  2. graceWindow suppression: hook within probeGraceWindow → drop + counter.
 //  3. Mapping callback: caller-provided Signal → Status; "" means drop.
 //  4. Final critical section: m.mu Lock → StaleCheck re-check + ErrorGuard +
-//     transition gate; mutate currentStatus on pass.
-//  5. Broadcast: setProjectionTopStatus + buildProjectionNormalized +
-//     emitSessionByName (with a minimal NormalizedEvent fallback when the
+//     transition gate. Nothing is mutated yet.
+//  5. Write and broadcast: setProjectionTopStatus + buildProjectionNormalized
+//     + emitSessionByName (with a minimal NormalizedEvent fallback when the
 //     projection is unavailable); the frame is built from the projection the
-//     emit slot reads.
+//     emit slot reads, which also syncs currentStatus. A write the frame
+//     refuses (written or deleted since the check) drops as "superseded".
 //
-// Returns applied=true iff step 4 mutated currentStatus and step 5 broadcast
-// the transition; appliedStatus carries the freshly applied newStatus on the
-// success path (empty on every drop). Returning the locally-known newStatus
-// avoids a follow-up currentStatus re-read race in the ProbeIntent dispatcher
+// Returns applied=true iff step 5 took the transition; appliedStatus carries
+// the freshly applied newStatus on the success path (empty on every drop).
+// Returning the locally-known newStatus avoids a follow-up currentStatus re-read race in the ProbeIntent dispatcher
 // (P2-T6 fix) — a concurrent SessionEnd hook between step 4 unlock and a
 // caller's re-read could delete the entry, leaving the dev-log / case-3
 // re-apply path with an empty status.
@@ -407,38 +407,36 @@ func applyProbeGuards(m *Module, args probeGuardArgs) (applied bool, appliedStat
 		}
 		return false, ""
 	}
-	m.currentStatus[args.Session] = newStatus
 	m.mu.Unlock()
 	if hook := interruptBeforeProbeWriteFn; hook != nil {
 		hook(args.Session)
 	}
 
-	// 5. Broadcast.
+	// 5. Write and broadcast.
 	agentpkg.MetricProbeScreenEvent.Add(1)
 	if isDevMode() {
 		log.Printf("[probe] status session=%s agent=%s status=%s reason=%s",
 			args.Session, args.AgentType, newStatus, args.Reason)
 	}
 	err := m.setProjectionTopStatus(base, newStatus)
-	if errors.Is(err, store.ErrHookOutOfOrder) {
-		// currentStatus already says the detector's status: put it back to what the frames say.
-		m.emitSessionByName(kindProbe, args.Session, func(p *SessionProjection, readErr error) (agentpkg.NormalizedEvent, bool) {
-			if readErr == nil && p != nil && !p.NameMoved {
-				m.mu.Lock()
-				syncProjectionState(m.currentStatus, m.subagents, args.Session, p)
-				m.mu.Unlock()
-			}
-			return agentpkg.NormalizedEvent{}, false
-		})
+	// ErrNoRows: the baseline frame was deleted after the check.
+	if errors.Is(err, store.ErrHookOutOfOrder) || errors.Is(err, sql.ErrNoRows) {
 		if args.OnDrop != nil {
 			args.OnDrop("superseded")
 		}
 		return false, ""
 	}
+	// The emit slot syncs currentStatus from the projection; where the minimal
+	// frame goes out it cannot, so set the light here.
+	setLight := func() {
+		m.mu.Lock()
+		m.currentStatus[args.Session] = newStatus
+		m.mu.Unlock()
+	}
 	if err != nil || base == nil {
-		// Fallback when the projection is unavailable (e.g. frames row
-		// removed concurrently with the event). Broadcast a minimal normalized
+		// No projection, or the write failed: broadcast a minimal normalized
 		// event so SPA clients still see the status change.
+		setLight()
 		m.emitProbeMinimal(args, newStatus)
 		return true, newStatus
 	}
@@ -446,6 +444,9 @@ func applyProbeGuards(m *Module, args probeGuardArgs) (applied bool, appliedStat
 	// the write above or something newer.
 	modLate := false
 	m.emitSessionByName(kindProbe, args.Session, func(p *SessionProjection, readErr error) (agentpkg.NormalizedEvent, bool) {
+		if readErr != nil {
+			setLight()
+		}
 		if readErr != nil || p == nil {
 			return minimalProbeEvent(args, newStatus), true
 		}

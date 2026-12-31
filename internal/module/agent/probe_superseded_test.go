@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -172,4 +173,118 @@ func TestProbeSuperseded_DetectorRearms(t *testing.T) {
 	if !ok || cur.generation < 2 {
 		t.Fatalf("active intent = %+v %v, want a new generation", cur, ok)
 	}
+}
+
+// probeEvents drains the probe's frames off the bus.
+func probeEvents(sub <-chan []byte) (out []agentpkg.NormalizedEvent) {
+	for {
+		select {
+		case msg := <-sub:
+			var env struct{ Type, Value string }
+			var ev agentpkg.NormalizedEvent
+			if json.Unmarshal(msg, &env) == nil && env.Type == "hook" &&
+				json.Unmarshal([]byte(env.Value), &ev) == nil && ev.RawEventName == "probe-intent:test" {
+				out = append(out, ev)
+			}
+		default:
+			return out
+		}
+	}
+}
+
+func wantSessionLight(t *testing.T, m *Module, when string, want agentpkg.Status) {
+	t.Helper()
+	if got, _ := m.AgentStatus("work"); got != string(want) {
+		t.Errorf("%s: AgentStatus = %q, want %q", when, got, want)
+	}
+}
+
+func deleteSeededFrame(t *testing.T, m *Module) {
+	t.Helper()
+	if err := m.frames.Delete("frame-work-codex"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestProbeSuperseded_DeletedFrameSendsNothing(t *testing.T) {
+	m := supersededModule(t, func(m *Module) { deleteSeededFrame(t, m) })
+	sub := m.core.Events.AddTestSubscriber()
+	applied, drops := probeInGap(m, "")
+	if applied || len(drops) != 1 || drops[0] != "superseded" {
+		t.Errorf("applied = %v, drops = %v, want false [superseded]", applied, drops)
+	}
+	if got := probeEvents(sub.SendCh()); len(got) != 0 {
+		t.Errorf("the probe's event was sent: %+v", got)
+	}
+}
+
+// The light must not say what the database does not say yet.
+func TestProbeSuperseded_LightMovesOnlyAfterTheWrite(t *testing.T) {
+	m := supersededModule(t, func(m *Module) { wantSessionLight(t, m, "before the write", agentpkg.StatusRunning) })
+	if applied, drops := probeInGap(m, ""); !applied {
+		t.Fatalf("not applied: %v", drops)
+	}
+	wantSessionLight(t, m, "after the write", agentpkg.StatusError)
+}
+
+func TestProbeSuperseded_SecondDetectorOnTheSameBaselineWins(t *testing.T) {
+	var second bool
+	m := supersededModule(t, func(m *Module) {
+		second, _ = applyProbeGuards(m, probeGuardArgs{
+			Session: "work", AgentType: "codex", Reason: "probe-intent:second",
+			Mapping: mappingTo(agentpkg.StatusIdle), StaleCheck: staleAlways,
+		})
+	})
+	sub := m.core.Events.AddTestSubscriber()
+	applied, drops := probeInGap(m, "")
+	if !second {
+		t.Error("the second detector was not applied")
+	}
+	wantSuperseded(t, m, applied, drops, sub.SendCh(), agentpkg.StatusIdle)
+}
+
+// wantMinimal: the probe applied, and with no projection to build from it sent
+// the bare frame and set the light itself.
+func wantMinimal(t *testing.T, m *Module, applied bool, sub <-chan []byte) {
+	t.Helper()
+	if !applied {
+		t.Error("applied = false, want true")
+	}
+	got := probeEvents(sub)
+	if len(got) != 1 || got[0].Status != string(agentpkg.StatusError) || got[0].Source != "" {
+		t.Errorf("events = %+v, want one minimal error frame", got)
+	}
+	wantSessionLight(t, m, "after the probe", agentpkg.StatusError)
+}
+
+func TestProbeSuperseded_MinimalFrameStillMovesTheLight(t *testing.T) {
+	t.Run("no projection", func(t *testing.T) {
+		m := supersededModule(t, nil)
+		deleteSeededFrame(t, m)
+		sub := m.core.Events.AddTestSubscriber()
+		applied, _ := probeInGap(m, "")
+		wantMinimal(t, m, applied, sub.SendCh())
+	})
+	t.Run("write failed", func(t *testing.T) {
+		m := supersededModule(t, func(m *Module) {
+			if err := m.events.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		sub := m.core.Events.AddTestSubscriber()
+		applied, _ := probeInGap(m, "")
+		wantMinimal(t, m, applied, sub.SendCh())
+	})
+	t.Run("slot read failed", func(t *testing.T) {
+		m := supersededModule(t, nil)
+		// Only the emit slot reads through this seam; the mod gate's read does not.
+		orig := projectionForSessionFn
+		t.Cleanup(func() { projectionForSessionFn = orig })
+		projectionForSessionFn = func(*Module, string, string) (*SessionProjection, error) {
+			return nil, errors.New("boom")
+		}
+		sub := m.core.Events.AddTestSubscriber()
+		applied, _ := probeInGap(m, "")
+		wantMinimal(t, m, applied, sub.SendCh())
+	})
 }

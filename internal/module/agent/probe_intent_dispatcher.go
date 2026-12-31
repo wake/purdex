@@ -87,7 +87,6 @@ func probeIntentPostGraceWindow(kind agentpkg.ProbeIntentKind) time.Duration {
 //	grace               — applyProbeGuards step 2 post graceWindow active (counter: helper)
 //	transition-gate     — applyProbeGuards step 4 transition gate rejected (counter: helper)
 //	error-guard         — applyProbeGuards step 4 error guard rejected (counter: helper)
-//	superseded          — the frame was written after the probe's check (not counted)
 //	pre-grace           — consumeSignals pre-applyProbeGuards hold: hook arrived (J3; counter: caller)
 //	pre-grace-canceled  — consumeSignals pre-applyProbeGuards hold: ctx canceled (J3; counter: caller)
 //
