@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"testing"
@@ -26,6 +27,42 @@ func cpuTime(t *testing.T) time.Duration {
 	return time.Duration(ru.Utime.Nano() + ru.Stime.Nano())
 }
 
+// assertLinear fails when work costs limit times the CPU of base or more. base is known to be linear and handles the same input, so
+// a busy or slow host moves both sides; a limit in seconds failed there (#2764). The rounds are interleaved and the least of each
+// side counts, so a slow spell does not land on one side only.
+func assertLinear(t *testing.T, limit float64, work, base func()) {
+	t.Helper()
+	measure := func(f func()) time.Duration {
+		runtime.GC()
+		defer debug.SetGCPercent(debug.SetGCPercent(-1)) // the collector's cost depends on the rest of the process
+		start := cpuTime(t)
+		f()
+		return cpuTime(t) - start
+	}
+	minWork, minBase := measure(work), measure(base)
+	for range 2 {
+		minWork, minBase = min(minWork, measure(work)), min(minBase, measure(base))
+	}
+	if minBase <= 0 {
+		t.Fatal("no CPU time measured for the baseline, cannot form a ratio")
+	}
+	ratio := float64(minWork) / float64(minBase)
+	t.Logf("CPU ratio %.2f (work %v, base %v, limit %.1f)", ratio, minWork, minBase, limit)
+	if ratio >= limit {
+		t.Errorf("not linear: %v of CPU against %v, ratio %.2f, limit %.1f", minWork, minBase, ratio, limit)
+	}
+}
+
+// parseOf is the baseline of a test that feeds raw JSON: only parsing it.
+func parseOf(t *testing.T, raw []byte) func() {
+	return func() {
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // manyBlocksRow is one assistant row with n text blocks, built as a string
 // (marshalling 100,000 maps would dominate the test).
 func manyBlocksRow(uuid string, n int) []byte {
@@ -44,17 +81,16 @@ func manyBlocksRow(uuid string, n int) []byte {
 
 func TestFeed_ManyBlocksRowIsBounded(t *testing.T) {
 	row := manyBlocksRow("a1", 100000)
-	n := New(Options{SessionID: sidA})
-	feed(t, n, userRow("u1", 1, "go"))
-
-	start := cpuTime(t)
-	ch, err := n.Feed(n.Next(), row)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d := cpuTime(t) - start; d > 5*time.Second {
-		t.Errorf("a 100000-block row took %v of CPU", d)
-	}
+	var n *Normalizer
+	var ch []Change
+	assertLinear(t, 12, func() {
+		n = New(Options{SessionID: sidA})
+		feed(t, n, userRow("u1", 1, "go"))
+		var err error
+		if ch, err = n.Feed(n.Next(), row); err != nil {
+			t.Fatal(err)
+		}
+	}, parseOf(t, row))
 	items := itemsOf(t, validated(t, n), 0)
 	if len(items) > 1+64 {
 		t.Errorf("%d items from one row, want at most 64", len(items)-1)
@@ -85,18 +121,22 @@ func TestFeed_ManyBlocksRowChangesDeduped(t *testing.T) {
 
 	// the pending set itself is O(1) per change: many distinct changes must
 	// not cost a quadratic scan, and repeats are still dropped
-	m := New(Options{})
-	start := cpuTime(t)
 	const distinct = 50000
-	for i := 0; i < distinct; i++ {
-		m.add(Change{TurnID: "t", ItemID: fmt.Sprintf("i%d", i), Offset: 0})
-	}
-	for i := 0; i < distinct; i += 1000 {
-		m.add(Change{TurnID: "t", ItemID: fmt.Sprintf("i%d", i), Offset: 0})
-	}
-	if d := cpuTime(t) - start; d > time.Second {
-		t.Errorf("%d pending changes took %v of CPU", distinct, d)
-	}
+	var m *Normalizer
+	assertLinear(t, 12, func() {
+		m = New(Options{})
+		for i := 0; i < distinct; i++ {
+			m.add(Change{TurnID: "t", ItemID: fmt.Sprintf("i%d", i), Offset: 0})
+		}
+		for i := 0; i < distinct; i += 1000 {
+			m.add(Change{TurnID: "t", ItemID: fmt.Sprintf("i%d", i), Offset: 0})
+		}
+	}, func() {
+		set := map[[2]string]bool{}
+		for i := 0; i < distinct; i++ {
+			set[[2]string{"t", fmt.Sprintf("i%d", i)}] = true
+		}
+	})
 	out := m.flush()
 	if len(out) != distinct {
 		t.Fatalf("flush = %d changes, want %d distinct", len(out), distinct)
