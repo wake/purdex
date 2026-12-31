@@ -26,6 +26,8 @@ export interface ViewEntry {
   hostId?: string
   /** The load waiting for that host to be ready. Replaced or cleared, it never happens. */
   pending: { url: string } | null
+  /** Set while the next page to commit is `from`'s: its load was started and nothing has cancelled it. Without it the page is still `loaded.from`'s. */
+  own: object | null
   window: BrowserWindow
   /** Where the page's new tabs go: a mini window has no tab strip, so its parent. */
   tabWindow: BrowserWindow
@@ -122,6 +124,7 @@ export class BrowserViewManager {
       url: loadUrl,
       hostId,
       pending: null,
+      own: null,
       window: win,
       tabWindow,
       pageWindows,
@@ -209,7 +212,9 @@ export class BrowserViewManager {
     loadPage(entry, url, this.hosts, () => this.pushStateNow(entry.paneId), starting)
   }
 
+  /** The user turned to a page already there, or to none: what commits next is not the load that was asked for. */
   private dropPending(entry: ViewEntry): void {
+    entry.own = null
     if (!entry.pending) return
     entry.pending = null
     this.pushStateNow(entry.paneId)

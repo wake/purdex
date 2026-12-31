@@ -593,6 +593,80 @@ describe('BrowserViewManager', () => {
     })
   })
 
+  // #4465: the content is B, but the page that commits is one of A's.
+  describe.each([['a pane without a host', undefined], ['a host pane', 'hostA']])('content swapped, then not waited for: %s', (_kind, hostId) => {
+    const A = 'http://localhost:3000/'
+    const B = 'http://localhost:4000/'
+    const flush = () => vi.advanceTimersByTimeAsync(0)
+    async function swapped() {
+      const m = await newManager()
+      const w = win() as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }
+      m.open(w as never, A, 'p1', w as never, A, hostId)
+      await flush()
+      const wc = views()[0].webContents
+      wc.canGoBack.mockReturnValue(true)
+      wc.canGoForward.mockReturnValue(true)
+      const commit = (url: string) => { wc.getURL.mockReturnValue(url); wc.emit('did-navigate') }
+      commit(A)
+      let reject: (err: unknown) => void = () => {}
+      wc.loadURL.mockImplementationOnce(() => new Promise<void>((_resolve, no) => { reject = no }))
+      m.navigate('p1', B, B)
+      await flush()
+      expect(wc.loadURL).toHaveBeenLastCalledWith(B)
+      return {
+        m, commit,
+        // As Electron does: always before the page that took over commits.
+        ends: async (errno: number) => { reject({ errno }); await flush() },
+        fails: async () => { wc.emit('did-fail-load', {}, -102, 'ERR', B, true); reject({ errno: -102 }); await flush() },
+        loaded: () => { m.pushStateNow('p1'); return (w.webContents.send.mock.calls.at(-1)![2] as { loaded: unknown }).loaded },
+      }
+    }
+    type Swapped = Awaited<ReturnType<typeof swapped>>
+
+    it.each<[string, (s: Swapped) => unknown]>([
+      ['back', ({ m, ends }) => { m.goBack('p1'); return ends(-3) }],
+      ['forward', ({ m, ends }) => { m.goForward('p1'); return ends(-3) }],
+      ['stop, then reload', async ({ m, ends }) => { m.stop('p1'); m.reload('p1'); await ends(-2) }],
+      ['reload', ({ m, ends }) => { m.reload('p1'); return ends(-3) }],
+      ['a link of the old page', ({ ends }) => ends(-3)],
+      ['a 204, then a link of the old page', ({ ends }) => ends(-2)],
+      ['a failure, then back', async ({ m, fails }) => { await fails(); m.goBack('p1') }],
+    ])('%s: the page stays the old content\'s', async (_name, act) => {
+      const s = await swapped()
+      await act(s)
+      s.commit(`${A}old`)
+      expect(s.loaded()).toEqual({ url: `${A}old`, from: A })
+    })
+
+    it('a failure, then a retry: the page is the new content\'s', async () => {
+      const s = await swapped()
+      await s.fails()
+      s.m.reload('p1')
+      s.commit(B)
+      expect(s.loaded()).toEqual({ url: B, from: B })
+    })
+
+    it('an address typed afterwards is the new content\'s', async () => {
+      const s = await swapped()
+      s.m.goBack('p1')
+      await s.ends(-3)
+      s.commit(A)
+      s.m.navigate('p1', `${B}typed`)
+      await flush()
+      s.commit(`${B}typed`)
+      expect(s.loaded()).toEqual({ url: `${B}typed`, from: B })
+    })
+
+    it('a second swap is not undone by the end of the first', async () => {
+      const s = await swapped()
+      s.m.navigate('p1', `${B}2`, `${B}2`)
+      await flush()
+      await s.ends(-3)
+      s.commit(`${B}2`)
+      expect(s.loaded()).toEqual({ url: `${B}2`, from: `${B}2` })
+    })
+  })
+
   describe('find', () => {
     const cmdF = () => {
       const event = { preventDefault: vi.fn() }

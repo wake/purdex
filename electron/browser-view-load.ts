@@ -33,11 +33,19 @@ export function loadPage(entry: ViewEntry, url: string, hosts: HostSessions, cha
   const wc = entry.view.webContents
   const start = () => {
     starting?.()
-    wc.loadURL(url).catch((err) => logUrlError('[browser-view] loadURL failed:', url, err))
+    const own = entry.own = {}
+    wc.loadURL(url).catch((err) => {
+      // Stopped, answered with no page, or replaced: this comes before the other page commits. A failure on show
+      // leaves it set, as a retry is the same load again.
+      if (entry.own === own && entry.error?.code !== err.errno) entry.own = null
+      logUrlError('[browser-view] loadURL failed:', url, err)
+    })
   }
   const { hostId } = entry
   if (!hostId) return start()
 
+  // A page committing during the wait is still the old content's.
+  entry.own = null
   const pending = { url }
   entry.pending = isHttpsLoopback(url) ? null : pending
   // A load still running would otherwise commit during the wait and pass for the new content's page.

@@ -28,8 +28,7 @@ export function watchPage(entry: ViewEntry, hosts: HostSessions, pushState: () =
       return pushState()
     }
     entry.error = null
-    // A page committing while another is waited for is still the old content's.
-    const from = entry.pending ? entry.loaded?.from : entry.from
+    const from = entry.own ? entry.from : entry.loaded?.from
     if (from !== undefined) entry.loaded = { url: wc.getURL(), from }
     view.setVisible(true)
     pushState()
