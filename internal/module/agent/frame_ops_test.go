@@ -4895,7 +4895,7 @@ func buildStopFailureRequest(paneID string, senderPID int, senderStartTime, agen
 func seedRunningFrameWithSubagents(t *testing.T, m *Module, paneID, agentType string, pid int, startTime string, lastSeenAt int64, refs []agentpkg.SubagentRef) store.Frame {
 	t.Helper()
 	f := seedFrameWithSubagents(t, m, paneID, agentType, pid, startTime, lastSeenAt, refs)
-	if err := m.frames.UpdateStatusAndLastSeen(f.FrameID, agentpkg.StatusRunning, lastSeenAt); err != nil {
+	if err := m.frames.UpdateStatusAndLastSeen(f, agentpkg.StatusRunning, lastSeenAt); err != nil {
 		t.Fatalf("seed running status: %v", err)
 	}
 	got, err := m.frames.GetByIdentity(paneID, pid, startTime)

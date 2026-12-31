@@ -10,6 +10,7 @@ import (
 	agentpkg "github.com/wake/purdex/internal/agent"
 	"github.com/wake/purdex/internal/agent/probe"
 	"github.com/wake/purdex/internal/devmode"
+	"github.com/wake/purdex/internal/store"
 )
 
 // proberWatcher is the minimal screen-watcher contract the orchestrator
@@ -50,6 +51,10 @@ var recordHookAtHook func(session string)
 // nil. Tests set it to mutate activeWatchers concurrently — exercising the
 // atomic stale-callback re-check (codex finding #4 regression).
 var interruptBeforeFinalLockFn func(session string)
+
+// interruptBeforeProbeWriteFn is a test-only seam between the final unlock
+// and the frame write of both probe paths. Production leaves it nil.
+var interruptBeforeProbeWriteFn func(session string)
 
 // isDevMode defers to devmode.Enabled(); kept as a local name so call sites
 // read naturally.
@@ -231,7 +236,8 @@ func (o *probeOrchestrator) makeCallback(session, agentType string) probe.Screen
 //     early unlock and the final lock; codex finding #4 regression).
 //   - OnDrop: optional caller-aware drop callback (W6-3 P2-T6). When non-nil
 //     applyProbeGuards invokes it once with one of the canonical drop
-//     reasons ("stale-callback" / "grace" / "error-guard" / "transition-gate")
+//     reasons ("stale-callback" / "grace" / "error-guard" / "transition-gate" /
+//     "superseded")
 //     before returning applied=false. ScreenChange callers leave this nil so
 //     legacy MetricProbeGraceWindowSuppressed semantics stay intact;
 //     ProbeIntent callers pass probeIntentOnDrop so each drop reason routes
@@ -362,7 +368,9 @@ func applyProbeGuards(m *Module, args probeGuardArgs) (applied bool, appliedStat
 	// its light from a live mod stream, the probe has nothing to recover —
 	// the stream is the better observer. Read before the final critical
 	// section (the projection read takes modMu, never m.mu).
-	if p, _ := m.projectionForSession(args.Session); p != nil && p.Source == SourceMod {
+	// The same read is the write's baseline: one taken after the unlock would already include a newer hook.
+	base, _ := m.projectionForSession(args.Session)
+	if base != nil && base.Source == SourceMod {
 		if args.OnDrop != nil {
 			args.OnDrop("mod-live")
 		}
@@ -401,6 +409,9 @@ func applyProbeGuards(m *Module, args probeGuardArgs) (applied bool, appliedStat
 	}
 	m.currentStatus[args.Session] = newStatus
 	m.mu.Unlock()
+	if hook := interruptBeforeProbeWriteFn; hook != nil {
+		hook(args.Session)
+	}
 
 	// 5. Broadcast.
 	agentpkg.MetricProbeScreenEvent.Add(1)
@@ -408,8 +419,23 @@ func applyProbeGuards(m *Module, args probeGuardArgs) (applied bool, appliedStat
 		log.Printf("[probe] status session=%s agent=%s status=%s reason=%s",
 			args.Session, args.AgentType, newStatus, args.Reason)
 	}
-	projection, err := m.setProjectionTopStatus(args.Session, newStatus)
-	if err != nil || projection == nil {
+	err := m.setProjectionTopStatus(base, newStatus)
+	if errors.Is(err, store.ErrHookOutOfOrder) {
+		// currentStatus already says the detector's status: put it back to what the frames say.
+		m.emitSessionByName(kindProbe, args.Session, func(p *SessionProjection, readErr error) (agentpkg.NormalizedEvent, bool) {
+			if readErr == nil && p != nil && !p.NameMoved {
+				m.mu.Lock()
+				syncProjectionState(m.currentStatus, m.subagents, args.Session, p)
+				m.mu.Unlock()
+			}
+			return agentpkg.NormalizedEvent{}, false
+		})
+		if args.OnDrop != nil {
+			args.OnDrop("superseded")
+		}
+		return false, ""
+	}
+	if err != nil || base == nil {
 		// Fallback when the projection is unavailable (e.g. frames row
 		// removed concurrently with the event). Broadcast a minimal normalized
 		// event so SPA clients still see the status change.
@@ -529,8 +555,11 @@ func applyPaneProbe(m *Module, args probeGuardArgs, newStatus agentpkg.Status) (
 		m.mu.Unlock()
 		return drop("transition-gate")
 	}
-	frameID := p.TopFrame.FrameID
+	base := *p.TopFrame
 	m.mu.Unlock()
+	if hook := interruptBeforeProbeWriteFn; hook != nil {
+		hook(args.Session)
+	}
 
 	agentpkg.MetricProbeScreenEvent.Add(1)
 	if isDevMode() {
@@ -538,7 +567,10 @@ func applyPaneProbe(m *Module, args probeGuardArgs, newStatus agentpkg.Status) (
 			args.Session, args.PaneID, args.AgentType, newStatus, args.Reason)
 	}
 	// Narrow update only (#632 R7): see setProjectionTopStatus.
-	if err := m.frames.UpdateStatusAndLastSeen(frameID, newStatus, time.Now().UnixNano()); err != nil {
+	if err := m.frames.UpdateStatusAndLastSeen(base, newStatus, time.Now().UnixNano()); err != nil {
+		if errors.Is(err, store.ErrHookOutOfOrder) {
+			return drop("superseded")
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			return drop("pane-no-frame")
 		}

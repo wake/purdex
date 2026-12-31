@@ -570,7 +570,7 @@ func TestSessionIdentity_LastSeenAtIsNotTheVersion(t *testing.T) {
 	frame := seedFrame(t, m, "%5", "cc", 100, "t100", 10)
 
 	m.recordSessionIdentity(identityEvent("sess-A", "/w/a", 200), frame.FrameID)
-	if err := m.frames.UpdateStatusAndLastSeen(frame.FrameID, agentpkg.StatusRunning, 9999); err != nil {
+	if err := m.frames.UpdateStatusAndLastSeen(frame, agentpkg.StatusRunning, 9999); err != nil {
 		t.Fatalf("UpdateStatusAndLastSeen: %v", err)
 	}
 	// Still older than A by event order, however far last_seen_at has moved.

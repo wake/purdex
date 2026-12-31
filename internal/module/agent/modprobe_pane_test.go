@@ -59,7 +59,7 @@ func (r *paneProbeRig) syncSession(t *testing.T) {
 
 func (r *paneProbeRig) setFrame(t *testing.T, f store.Frame, s agentpkg.Status) {
 	t.Helper()
-	if err := r.m.frames.UpdateStatusAndLastSeen(f.FrameID, s, 20); err != nil {
+	if err := r.m.frames.UpdateStatusAndLastSeen(f, s, 20); err != nil {
 		t.Fatal(err)
 	}
 	r.syncSession(t)

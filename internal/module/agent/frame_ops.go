@@ -1528,20 +1528,17 @@ func isSubagentToolUse(req EventRequest, result agentpkg.DeriveResult) bool {
 	return id != ""
 }
 
-func (m *Module) setProjectionTopStatus(sessionName string, status agentpkg.Status) (*SessionProjection, error) {
-	projection, err := m.projectionForSession(sessionName)
-	if err != nil || projection == nil || projection.TopFrame == nil {
-		return projection, err
+// setProjectionTopStatus writes status on base's top frame; base is the read the caller decided on.
+func (m *Module) setProjectionTopStatus(base *SessionProjection, status agentpkg.Status) error {
+	if base == nil || base.TopFrame == nil {
+		return nil
 	}
 	// Narrow update only status + last_seen_at (#632 R7): a whole-frame
 	// Upsert from this path would round-trip a stale Subagents baseline
 	// and clobber concurrent proxy/native attach/detach mutations on the
 	// same row. Probe-driven status transitions have no business changing
 	// Subagents — decouple the columns at the SQL layer.
-	if err := m.frames.UpdateStatusAndLastSeen(projection.TopFrame.FrameID, status, time.Now().UnixNano()); err != nil {
-		return nil, err
-	}
-	return m.projectionForSession(sessionName)
+	return m.frames.UpdateStatusAndLastSeen(*base.TopFrame, status, time.Now().UnixNano())
 }
 
 type namedProjection struct {

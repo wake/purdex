@@ -90,7 +90,7 @@ func TestRootsCache_EveryWritePathShowsAtOnce(t *testing.T) {
 				}
 			}},
 		{"UpdateStatusAndLastSeen", func(t *testing.T, s *FramesStore, f Frame) {
-			if err := s.UpdateStatusAndLastSeen(f.FrameID, agentpkg.StatusRunning, 11); err != nil {
+			if err := s.UpdateStatusAndLastSeen(f, agentpkg.StatusRunning, 11); err != nil {
 				t.Fatal(err)
 			}
 		}, status(agentpkg.StatusRunning)},
@@ -189,7 +189,7 @@ func TestRootsCache_AWriteDuringTheReadIsNotHidden(t *testing.T) {
 	f := rootsFrame(t, s, "%1", 100, "S1")
 	rootsAfterQuery = func() {
 		rootsAfterQuery = func() {}
-		if err := s.UpdateStatusAndLastSeen(f.FrameID, agentpkg.StatusRunning, 20); err != nil {
+		if err := s.UpdateStatusAndLastSeen(f, agentpkg.StatusRunning, 20); err != nil {
 			t.Error(err)
 		}
 	}

@@ -72,7 +72,7 @@ func TestUpdateHookPath_WaitingNeedsAHigherNumber(t *testing.T) {
 func TestUpdateHookPath_NonHookWritersDoNotRefuseAHook(t *testing.T) {
 	writers := map[string]func(*FramesStore, Frame) error{
 		"UpdateStatusAndLastSeen": func(s *FramesStore, f Frame) error {
-			return s.UpdateStatusAndLastSeen(f.FrameID, agentpkg.StatusRunning, 9999)
+			return s.UpdateStatusAndLastSeen(f, agentpkg.StatusRunning, 9999)
 		},
 		"UpsertIfUnchanged": func(s *FramesStore, f Frame) error {
 			seen := f.LastSeenAt

@@ -390,7 +390,11 @@ func TestSetProjectionTopStatus_DoesNotClobberConcurrentSubagents(t *testing.T) 
 	// Probe callback fires. setProjectionTopStatus reads the (now-stale)
 	// projection, but under the narrow-update fix it only writes status +
 	// last_seen_at — the subagents_json column is untouched.
-	if _, err := m.setProjectionTopStatus("work", agentpkg.StatusIdle); err != nil {
+	base, err := m.projectionForSession("work")
+	if err != nil {
+		t.Fatalf("projectionForSession: %v", err)
+	}
+	if err := m.setProjectionTopStatus(base, agentpkg.StatusIdle); err != nil {
 		t.Fatalf("setProjectionTopStatus: %v", err)
 	}
 
