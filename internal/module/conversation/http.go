@@ -30,7 +30,7 @@ type headerJSON struct {
 	Usage    *convmodel.Usage    `json:"usage,omitempty"`
 	Live     bool                `json:"live"`
 	Queued   []queuedJSON        `json:"queued,omitempty"`
-	QueueCut bool                `json:"queue_cut,omitempty"` // Queued may be missing rows (queueCut)
+	QueueCut bool                `json:"queue_cut,omitempty"` // Queued may be missing rows (convfeed.Header.QueueCut, or the owner lookup failed)
 	Settings *convmodel.Settings `json:"settings,omitempty"`
 	// Background is the work Claude Code still runs in the background (its last Stop's background_tasks), by kind; only while the conversation
 	// is live and something runs.
@@ -84,10 +84,13 @@ func headerOf(h convfeed.Header) headerJSON {
 	var q []queuedJSON
 	var cut bool
 	if h.Live && h.Status != "ended" {
-		cut = queueCut(h)
+		cut = h.QueueCut
 		for _, m := range h.Queued {
 			q = append(q, queuedJSON{Text: m.Text, At: m.At, Source: m.Source, From: m.From})
 		}
+	} else if h.Status == "unknown" && !h.Live {
+		// A failed lookup leaves the queue unknown. It follows Status alone, whose change moves the header's revision.
+		cut = true
 	}
 	// Background work is likewise only meaningful while the session lives; a zero count is omitted.
 	var bg *backgroundJSON

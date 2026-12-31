@@ -148,6 +148,7 @@ func (n *Normalizer) queueRow(l *rawLine, op string) {
 		}
 		if len(n.queue) >= maxQueueEntries {
 			n.queue = n.queue[1:]
+			n.maybeMissing = true
 			n.skip("queue:overflow")
 		}
 		n.queue = append(n.queue, newQEntry(text, l.at))
@@ -158,7 +159,7 @@ func (n *Normalizer) queueRow(l *rawLine, op string) {
 		}
 		n.queue = n.queue[1:]
 	case "popAll":
-		n.queue = nil
+		n.clearQueue()
 	default:
 		if len(op) > 64 {
 			op = strings.ToValidUTF8(op[:64], "")
@@ -177,6 +178,17 @@ func (n *Normalizer) queuedOut() []Queued {
 	}
 	return out
 }
+
+// QueueCut says the queue may be missing rows: it is at its cap, or since it was last known empty it dropped a row or an
+// unread line may have been an enqueue.
+func (n *Normalizer) QueueCut() bool { return len(n.queue) >= maxQueueEntries || n.maybeMissing }
+
+// hideQueue drops every row without knowing they left Claude Code's queue.
+func (n *Normalizer) hideQueue() { n.queue, n.maybeMissing = nil, true }
+
+// clearQueue is for when Claude Code's queue is empty. Nothing else lifts maybeMissing: leaning to "unsure" is on
+// purpose, its readers only hold back from concluding that a message did not arrive.
+func (n *Normalizer) clearQueue() { n.queue, n.maybeMissing = nil, false }
 
 // HiddenQueued is how many queued entries the header hides (the harness's own: task notifications, reminders…). Recall
 // (K-1b) needs it: Up pops everything the queue holds, so "only user messages are queued" means this is zero.

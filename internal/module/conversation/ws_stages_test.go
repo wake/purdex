@@ -2,6 +2,8 @@ package conversation
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -286,25 +288,92 @@ func TestWSStages_AChangeWhileTheWholeLedgerIsReadIsSentAgain(t *testing.T) {
 	assert.Len(t, c.out, 2)
 }
 
-// queue_cut follows the rule the daemon's own matching uses (hidden rows count), and only where a queue is shown at all.
+// queue_cut is the feed's answer where a queue is shown; while the owner lookup fails it is always set.
 func TestHeader_QueueCut(t *testing.T) {
-	const full = ccnorm.MaxQueueEntries
 	for _, c := range []struct {
 		name          string
-		shown, hidden int
-		live          bool
+		cut, live     bool
 		status        string
+		shown, hidden int
 		want          bool
 	}{
-		{"one short", full - 1, 0, true, "running", false},
-		{"full", full, 0, true, "running", true},
-		{"full with hidden rows", full - 1, 1, true, "running", true},
-		{"not live", full, 0, false, "running", false},
-		{"ended", full, 0, true, "ended", false},
+		{"cut", true, true, "running", 0, 0, true},
+		{"not cut", false, true, "running", 1, 1, false},
+		{"not live", true, false, "running", 1, 0, false},
+		{"ended", true, false, "ended", 1, 1, false},
+		{"ended while live", true, true, "ended", 1, 0, false},
+		{"unknown, cut", true, false, "unknown", 0, 0, true},
+		{"unknown, a row to show", false, false, "unknown", 1, 0, true},
+		{"unknown, only hidden rows", false, false, "unknown", 0, 1, true},
+		{"unknown, nothing queued", false, false, "unknown", 0, 0, true},
 	} {
-		b, err := json.Marshal(headerOf(convfeed.Header{Live: c.live, Status: c.status, Queued: make([]convmodel.Queued, c.shown), HiddenQueued: c.hidden}))
+		h := headerOf(convfeed.Header{Live: c.live, Status: c.status, QueueCut: c.cut, Queued: make([]convmodel.Queued, c.shown), HiddenQueued: c.hidden})
+		b, err := json.Marshal(h)
 		require.NoError(t, err)
 		assert.Equal(t, c.want, strings.Contains(string(b), `"queue_cut":true`), c.name)
 		assert.Equal(t, c.want, strings.Contains(string(b), "queue_cut"), c.name+": omitted when false")
+		if !c.live {
+			assert.Empty(t, h.Queued, c.name)
+		}
 	}
+}
+
+// The rows leave the header when the lookup fails, but they may still be queued.
+func TestWS_AFailedOwnerLookupSaysTheQueueIsCut(t *testing.T) {
+	e, _ := wsEnv(t)
+	p := e.transcript(idleTurns(1))
+	e.owners.own = []convfeed.Owner{{TranscriptPath: p, Status: "running", SeenAt: 1}}
+	appendRows(t, p, queueRow("enqueue", "wait"))
+	c := e.connect(e.server(), "")
+	var v struct {
+		Header headerJSON `json:"header"`
+	}
+	require.NoError(t, json.Unmarshal(c.expect("conversation.snapshot").Value, &v))
+	require.Len(t, v.Header.Queued, 1)
+	require.False(t, v.Header.QueueCut)
+	c.expect("approvals.snapshot")
+	e.owners.mu.Lock()
+	e.owners.err = errors.New("tmux unreachable")
+	e.owners.mu.Unlock()
+	v.Header = headerJSON{}
+	// the header rides a changes or a header frame; the capabilities of the lost pane come too
+	for v.Header.Status != "unknown" {
+		require.NoError(t, json.Unmarshal(c.read().Value, &v))
+	}
+	assert.Empty(t, v.Header.Queued)
+	assert.True(t, v.Header.QueueCut)
+	e.owners.mu.Lock()
+	e.owners.err = nil
+	e.owners.mu.Unlock()
+	for v.Header.Status != "running" {
+		v.Header = headerJSON{}
+		require.NoError(t, json.Unmarshal(c.read().Value, &v))
+	}
+	assert.Len(t, v.Header.Queued, 1)
+	assert.False(t, v.Header.QueueCut)
+}
+
+// A connected client hears of a cut that only hidden rows caused: nothing it can see changed.
+func TestWS_HiddenRowsCrossingTheCapAreAHeaderFrame(t *testing.T) {
+	e, _ := wsEnv(t)
+	p := e.transcript(idleTurns(1))
+	e.owners.own = []convfeed.Owner{{TranscriptPath: p, Status: "running", SeenAt: 1}}
+	c := e.connect(e.server(), "")
+	c.expect("conversation.snapshot")
+	c.expect("approvals.snapshot")
+	var shown []string
+	for i := 0; i < ccnorm.MaxQueueEntries-1; i++ {
+		shown = append(shown, queueRow("enqueue", fmt.Sprintf("m%d", i)))
+	}
+	appendRows(t, p, shown...)
+	var v struct {
+		Header headerJSON `json:"header"`
+	}
+	for len(v.Header.Queued) < len(shown) {
+		require.NoError(t, json.Unmarshal(c.expect("conversation.header").Value, &v))
+	}
+	require.False(t, v.Header.QueueCut)
+	appendRows(t, p, queueRow("enqueue", "<task-notification>x</task-notification>"))
+	require.NoError(t, json.Unmarshal(c.expect("conversation.header").Value, &v))
+	assert.True(t, v.Header.QueueCut)
 }

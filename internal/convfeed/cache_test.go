@@ -307,6 +307,7 @@ func (f *fakeNorm) SetLive(bool) []convmodel.Change                        { ret
 func (f *fakeNorm) MarkInterrupted(int64) []convmodel.Change               { return nil }
 func (f *fakeNorm) Header() (string, *convmodel.Usage, []convmodel.Queued) { return "", nil, nil }
 func (f *fakeNorm) HiddenQueued() int                                      { return 0 }
+func (f *fakeNorm) QueueCut() bool                                         { return false }
 func (f *fakeNorm) Settings() *convmodel.Settings                          { return nil }
 func (f *fakeNorm) Conversation() convmodel.Conversation {
 	it := convmodel.Item{AgentText: &convmodel.AgentText{ID: "m1"}}
