@@ -2,6 +2,7 @@
 // while some pane shows it. In memory only, never localStorage or a log: the entries hold message text.
 import type { HeaderRow, QueueEntry } from './send-queue'
 import { cutRowText, type LostEvidence } from './send-queue-lost'
+import type { UserItem } from './types'
 
 export interface Departed {
   /** Sent, with no outcome known: they compete for items and rows like any other message. Frozen: no stage reaches them any more. */
@@ -51,7 +52,7 @@ export function settleDeparted(conversation: string, ev: LostEvidence): void {
   const d = departed.get(conversation)
   if (!d) return
   d.entries = d.entries.filter((e) => {
-    const item = ev.items.find((i) => i.type === 'user' && i.client_msg_id != null && e.ids.includes(i.client_msg_id))
+    const item = ev.items.find((i): i is UserItem => i.type === 'user' && e.ids.includes((i as UserItem).client_msg_id ?? ''))
     const read = e.ids.map((id) => ev.stages[id]).find((s) => s?.stage === 'read')
     if (item) d.owned.add(item.id)
     if (read?.item_id !== undefined) d.owned.add(read.item_id)
