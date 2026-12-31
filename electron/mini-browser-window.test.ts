@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 type Handlers = Record<string, (...a: never[]) => void>
 let focusWindow: (win: unknown) => void = () => {}
-const wins: Array<{ wc: { setWindowOpenHandler: ReturnType<typeof vi.fn>; on: ReturnType<typeof vi.fn>; send: ReturnType<typeof vi.fn> }; h: Handlers; winH: Handlers; open?: (d: { url: string }) => { action: string }; loadURL: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }> = []
+const wins: Array<{ wc: { setWindowOpenHandler: ReturnType<typeof vi.fn>; on: ReturnType<typeof vi.fn>; send: ReturnType<typeof vi.fn>; isLoadingMainFrame: () => boolean }; h: Handlers; winH: Handlers; open?: (d: { url: string }) => { action: string }; loadURL: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }> = []
 
 vi.mock('electron', () => {
   class BrowserWindow {
@@ -17,6 +17,7 @@ vi.mock('electron', () => {
         setWindowOpenHandler: vi.fn((f) => { entry.open = f }),
         on: vi.fn((ev: string, f: never) => { entry.h[ev] = f }),
         send: vi.fn(),
+        isLoadingMainFrame: () => false,
       }
       this.webContents = entry.wc
       this.on = vi.fn((ev: string, f: never) => { entry.winH[ev] = f })
@@ -103,7 +104,7 @@ describe('MiniWindowManager guards its window', () => {
       const m = new MiniWindowManager(views() as never, () => mains)
       m.open(p, 'https://example.com/', hostId)
       const mini = wins[1]
-      const opened = Array.from({ length: count }, () => ({ win: parent(), sent: wins.at(-1)!.wc.send }))
+      const opened = Array.from({ length: count }, () => ({ win: parent(), wc: wins.at(-1)!.wc, sent: wins.at(-1)!.wc.send }))
       mains = opened.map(({ win }) => win)
       p.isDestroyed = () => true
       return { m, mini, opened, close: (i: number) => { opened[i].win.isDestroyed = () => true; mains = mains.filter((w) => w !== opened[i].win) } }
@@ -126,6 +127,19 @@ describe('MiniWindowManager guards its window', () => {
       focusWindow(opened[0].win)
       focusWindow(opened[1].win)
       close(1)
+      m.moveToTab('mini-1')
+      expect(opened[0].sent).toHaveBeenCalledWith('browser-view:open-in-tab', URL_A)
+      expect(opened[1].sent).not.toHaveBeenCalled()
+    })
+
+    it('passes over one whose SPA is loading again, and stays open when that is the only one', () => {
+      const { m, mini, opened } = orphan(2)
+      focusWindow(opened[0].win)
+      focusWindow(opened[1].win)
+      opened[0].wc.isLoadingMainFrame = opened[1].wc.isLoadingMainFrame = () => true
+      m.moveToTab('mini-1')
+      expect(mini.close).not.toHaveBeenCalled()
+      opened[0].wc.isLoadingMainFrame = () => false
       m.moveToTab('mini-1')
       expect(opened[0].sent).toHaveBeenCalledWith('browser-view:open-in-tab', URL_A)
       expect(opened[1].sent).not.toHaveBeenCalled()

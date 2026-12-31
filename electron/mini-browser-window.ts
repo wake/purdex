@@ -20,7 +20,7 @@ export class MiniWindowManager {
 
   constructor(
     private viewManager: BrowserViewManager,
-    /** The open main windows whose SPA is listening: a tab sent to any other is lost. */
+    /** The open main windows whose SPA has said it is ready. */
     private mainWindows: () => BrowserWindow[],
   ) {
     app.on('browser-window-focus', (_event, win) => {
@@ -84,7 +84,8 @@ export class MiniWindowManager {
   }
 
   private lastMainWindow(): BrowserWindow | undefined {
-    const open = this.mainWindows()
+    // Loading again (a reload, a crash): nothing listens yet, and a tab sent there would be lost.
+    const open = this.mainWindows().filter((win) => !win.webContents.isLoadingMainFrame())
     return this.focused.find((win) => open.includes(win)) ?? open.at(-1)
   }
 
