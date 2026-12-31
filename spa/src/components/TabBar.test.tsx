@@ -194,7 +194,11 @@ describe('TabBar', () => {
 
     it('scrolls the pinned zone instead of pushing the rest out', () => {
       const { pinned } = zones({})
-      expect(pinned).toHaveClass('min-w-0', 'overflow-x-auto', 'scrollbar-hide')
+      expect(pinned).toHaveClass('overflow-x-auto', 'scrollbar-hide')
+    })
+
+    it('never gets narrower than one pinned tab, or a drag has no room to move in', () => {
+      expect(zones({}).pinned).toHaveClass('min-w-[42px]')
     })
 
     it('keeps the room of one tab and the "+"', () => {

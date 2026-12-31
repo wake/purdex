@@ -248,8 +248,8 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onAddTab, o
         {pinnedTabs.length > 0 && (
           <>
             <SortableContext items={sortItems(pinnedIds)} strategy={sortStrategy(pinnedIds)}>
-              {/* pr-1: room for the last tab's unread pip, which the scroller would cut; the divider gives the same 4px back. */}
-              <div ref={pinnedZoneRef} className="flex items-center h-full min-w-0 pr-1 overflow-x-auto scrollbar-hide">
+              {/* pr-1: room for the last tab's unread pip, which the scroller would cut; the divider gives the same 4px back. 42px: one tab, so that a drag has room to move in. */}
+              <div ref={pinnedZoneRef} className="flex items-center h-full min-w-[42px] pr-1 overflow-x-auto scrollbar-hide">
                 {pinnedTabs.map((tab, i) => (
                   <Fragment key={tab.id}>
                     {i > 0 && <TabSeparator show={shouldShowSeparator(pinnedTabs[i - 1], tab)} />}
