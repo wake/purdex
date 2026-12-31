@@ -1,7 +1,7 @@
 package agent
 
-// A hook that lands between a subagent's tool call passing its check and that
-// call being sent, outside tmux (#4448).
+// Hooks that land between a non-tmux hook passing its checks and it being sent
+// (#4448).
 
 import (
 	"slices"
@@ -11,9 +11,14 @@ import (
 	agentpkg "github.com/wake/purdex/internal/agent"
 )
 
-// nonTmuxGap runs before (if any), has X ask, then runs X's tool call with between landing just
-// before it is sent. It returns the hook poster and the statuses sent since.
-func nonTmuxGap(t *testing.T, before, between func(hook func(name, extra string))) (func(string, string), func() []string) {
+const (
+	nonTmuxAskX  = `,"agent_id":"agent-X","tool_name":"Write"`
+	nonTmuxStopX = `,"last_assistant_message":"done"`
+)
+
+// nonTmuxSession returns a hook poster for one non-tmux session, and the
+// statuses sent since the last call.
+func nonTmuxSession(t *testing.T) (func(name, extra string), func() []string) {
 	t.Helper()
 	m := delegationModuleWithRealCCProvider(t)
 	sub := m.core.Events.AddTestSubscriber()
@@ -28,61 +33,59 @@ func nonTmuxGap(t *testing.T, before, between func(hook func(name, extra string)
 		}
 		return s
 	}
-	if before != nil {
-		before(hook)
-	}
-	hook("PdxPermissionRequest", `,"agent_id":"agent-X","tool_name":"Write"`)
+	return hook, sent
+}
+
+// inNonTmuxGap runs between once, just before the next hook enters its slot.
+func inNonTmuxGap(t *testing.T, between func()) {
+	t.Helper()
 	orig := interruptBeforeNonTmuxSlotFn
 	t.Cleanup(func() { interruptBeforeNonTmuxSlotFn = orig })
 	interruptBeforeNonTmuxSlotFn = func(*Module) {
 		interruptBeforeNonTmuxSlotFn = orig // the hooks sent here pass the seam too
-		between(hook)
+		between()
 	}
-	hook("PdxPostToolUse", `,"agent_id":"agent-X","tool_name":"Write"`)
+}
+
+func wantSent(t *testing.T, sent []string, want ...agentpkg.Status) {
+	t.Helper()
+	if !slices.EqualFunc(sent, want, func(a string, b agentpkg.Status) bool { return a == string(b) }) {
+		t.Fatalf("statuses sent = %v, want %v", sent, want)
+	}
+}
+
+// toolOvertaken has X ask, then runs X's tool call with between landing before it is sent.
+func toolOvertaken(t *testing.T, name, extra string) (func(string, string), func() []string) {
+	t.Helper()
+	hook, sent := nonTmuxSession(t)
+	hook("PdxPermissionRequest", nonTmuxAskX)
+	inNonTmuxGap(t, func() { hook(name, extra) })
+	hook("PdxPostToolUse", nonTmuxAskX)
 	return hook, sent
 }
 
-func wantLastSent(t *testing.T, sent []string, want agentpkg.Status) {
-	t.Helper()
-	if !slices.Equal(sent[max(len(sent)-1, 0):], []string{string(want)}) {
-		t.Fatalf("statuses sent = %v, want the last %s", sent, want)
-	}
-}
-
 func TestNonTmuxWaitOrder_MainAskInGapKeepsWaiting(t *testing.T) {
-	_, sent := nonTmuxGap(t, nil, func(hook func(string, string)) {
-		hook("PdxPermissionRequest", `,"tool_name":"Write"`)
-	})
-	wantLastSent(t, sent(), agentpkg.StatusWaiting)
+	_, sent := toolOvertaken(t, "PdxPermissionRequest", `,"tool_name":"Write"`)
+	wantSent(t, sent(), agentpkg.StatusWaiting, agentpkg.StatusWaiting)
 }
 
 func TestNonTmuxWaitOrder_StopInGapKeepsIdle(t *testing.T) {
-	_, sent := nonTmuxGap(t, nil, func(hook func(string, string)) {
-		hook("PdxStop", `,"last_assistant_message":"done"`)
-	})
-	wantLastSent(t, sent(), agentpkg.StatusIdle)
+	_, sent := toolOvertaken(t, "PdxStop", nonTmuxStopX)
+	wantSent(t, sent(), agentpkg.StatusWaiting, agentpkg.StatusIdle)
 }
 
 func TestNonTmuxWaitOrder_SecondAskInGapKeepsItsRecord(t *testing.T) {
-	hook, sent := nonTmuxGap(t, nil, func(hook func(string, string)) {
-		hook("PdxPermissionRequest", `,"agent_id":"agent-X","tool_name":"Write"`)
-	})
-	wantLastSent(t, sent(), agentpkg.StatusWaiting)
-	hook("PdxPostToolUse", `,"agent_id":"agent-X","tool_name":"Write"`)
-	wantLastSent(t, sent(), agentpkg.StatusRunning)
+	hook, sent := toolOvertaken(t, "PdxPermissionRequest", nonTmuxAskX)
+	wantSent(t, sent(), agentpkg.StatusWaiting, agentpkg.StatusWaiting)
+	hook("PdxPostToolUse", nonTmuxAskX)
+	wantSent(t, sent(), agentpkg.StatusRunning)
 }
 
-// The main ask arrived before X's, so it leaves no record of its own.
-func TestNonTmuxWaitOrder_EarlierMainAskFinishingInGapKeepsWaiting(t *testing.T) {
-	var verify *hookGate
-	var mainDone <-chan struct{}
-	_, sent := nonTmuxGap(t, func(hook func(string, string)) {
-		verify = gateVerification(t, "late-main") // after the module, which sets verifyEventFn
-		mainDone = startHook(func() { hook("PdxPermissionRequest", `,"tool_name":"late-main"`) })
-		await(t, verify.entered, "the main ask to be held")
-	}, func(func(string, string)) {
-		close(verify.release)
-		await(t, mainDone, "the main ask")
-	})
-	wantLastSent(t, sent(), agentpkg.StatusWaiting)
+// A Stop sent ahead of X's ask must not take the ask's record with it.
+func TestNonTmuxWaitOrder_StopAheadOfAskKeepsItsRecord(t *testing.T) {
+	hook, sent := nonTmuxSession(t)
+	inNonTmuxGap(t, func() { hook("PdxStop", nonTmuxStopX) })
+	hook("PdxPermissionRequest", nonTmuxAskX)
+	hook("PdxPostToolUse", nonTmuxAskX)
+	wantSent(t, sent(), agentpkg.StatusIdle, agentpkg.StatusWaiting, agentpkg.StatusRunning)
 }

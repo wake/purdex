@@ -60,22 +60,13 @@ func (m *Module) handleNonTmuxEvent(w http.ResponseWriter, req EventRequest, tra
 	// The agent that caused the session's waiting clears it with its next tool
 	// call (its permission prompt was granted); no frame exists to read, so the
 	// light goes back to running.
-	var release func() bool // takes the wait this tool call answers, in the slot
-	if isSubagentToolUse(req, result) {
-		if w, ok := m.matchSubagentWait(req); ok {
-			result.Status = w.prior
-			release = func() bool { return m.takeSubagentWait(req, w) }
-		} else {
+	subagentTool := isSubagentToolUse(req, result)
+	if subagentTool {
+		if _, _, ok := m.takeSubagentWait(req, false); !ok {
 			trace.Verify(req, "skipped", "subagent_tool_use", nil)
 			trace.Finish("completed", "subagent_tool_use")
 			respond()
 			return
-		}
-	} else if req.AgentType == "cc" && result.Status != "" {
-		if result.Status == agentpkg.StatusWaiting {
-			m.noteWaiting(req, "")
-		} else {
-			m.dropWait(req)
 		}
 	}
 	// The event is accepted and derived (nothing below can fail it): the turn end goes out here, before the
@@ -92,14 +83,24 @@ func (m *Module) handleNonTmuxEvent(w http.ResponseWriter, req EventRequest, tra
 	var normalized agentpkg.NormalizedEvent
 	interruptBeforeNonTmuxSlotFn(m)
 	sent := m.emitSession(kindNonTmux, code, "", func(*SessionProjection) (agentpkg.NormalizedEvent, bool) {
-		// Checked in the slot: a newer ask or Stop may have been sent meanwhile.
-		if release != nil && !release() {
-			return agentpkg.NormalizedEvent{}, false
+		// In the slot: the wait record and the light must change in one order.
+		if subagentTool {
+			prior, _, ok := m.takeSubagentWait(req, true)
+			if !ok {
+				return agentpkg.NormalizedEvent{}, false
+			}
+			result.Status = prior
+		} else if req.AgentType == "cc" && result.Status != "" {
+			if result.Status == agentpkg.StatusWaiting {
+				m.noteWaiting(req, "")
+			} else {
+				m.dropWait(req)
+			}
 		}
 		normalized = buildProjectionNormalized(nil, req.AgentType, req.PurdexName, time.Now().UnixNano(), result)
 		return normalized, true
 	})
-	if release != nil && !sent {
+	if subagentTool && !sent {
 		trace.Finish("completed", "subagent_wait_superseded")
 		respond()
 		return
