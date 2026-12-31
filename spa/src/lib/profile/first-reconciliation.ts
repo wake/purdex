@@ -180,7 +180,7 @@ export function createFirstReconciliation(deps: FirstReconciliationDeps): FirstR
       else if (!staleNotified) {
         staleNotified = true
         deps.problem('stale-direction', 'a direction is stored but the first reconciliation of this driver is over; conflicts go to the user')
-        handBack()
+        if (!deps.isDisposed()) handBack() // the listener may have stopped the driver
       }
       return
     }

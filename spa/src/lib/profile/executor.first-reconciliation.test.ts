@@ -526,6 +526,29 @@ describe('the end of the period', () => {
     expect(problems).not.toContain('stale-direction')
   })
 
+  it('a dispose inside onProblem(stale-direction) is the last the outside hears: the direction is not handed back (#4484)', async () => {
+    allAgreed()
+    const after: string[] = []
+    let gone = false
+    const hear = (what: string) => void (gone && after.push(what))
+    const settled = vi.fn(() => hear('settled')) // the direction is NOT cleared → stale at once
+    const { ex } = make('pull', {
+      onInitialSettled: settled,
+      onStatus: () => hear('status'),
+      onProblem: (p) => {
+        hear(p.kind)
+        if (p.kind !== 'stale-direction') return
+        ex.dispose()
+        gone = true
+      },
+    })
+    ex.onReconnected()
+    await flush()
+    expect(gone).toBe(true)
+    expect(after).toEqual([])
+    expect(settled).toHaveBeenCalledTimes(1) // the end of the period
+  })
+
   // #13 §4.3
   it('the period is already over when onInitialSettled re-enters through syncNow', async () => {
     allAgreed()
