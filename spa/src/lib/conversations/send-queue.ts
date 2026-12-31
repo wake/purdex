@@ -547,9 +547,9 @@ export class SendQueue {
   /** `handed` and nothing showed it by its `seenDeadline`: neither the queue line nor the transcript. */
   private handedTimeout(e: QueueEntry): void {
     this.seen.delete(e.id)
-    if (this.disposed || !this.list.includes(e) || !this.staleHanded(e)) return
-    this.markUnseen(e)
-    this.emit()
+    if (this.disposed || !this.list.includes(e)) return
+    if (this.staleHanded(e)) this.markUnseen(e)
+    this.emit() // a timer can fire a moment before `now` reaches the deadline: emit sets it again
   }
 }
 

@@ -72,6 +72,19 @@ describe('the deadline follows the stage', () => {
   })
 })
 
+describe('a timer that fires before the clock says so', () => {
+  it('is set again, so the message still turns maybe', async () => {
+    let lag = 0
+    const q = new SendQueue(port, () => Date.now() - lag)
+    const id = await handed(q)
+    lag = 1
+    await wait(10_000)
+    expect(state(q, id)).toBe('sent')
+    await wait(1)
+    expect(state(q, id)).toBe('maybe')
+  })
+})
+
 describe('back from maybe', () => {
   it.each(['queued', 'read', 'entered'])('a late `%s` brings it back to sent, outcome cleared', async (stage) => {
     const q = new SendQueue(port)
