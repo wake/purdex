@@ -22,7 +22,7 @@
 # Exit: 0 every task passed · 1 a task failed or gave no report · 2 bad usage or the clone could not be made · 3 nothing failed but some task was skipped.
 set -u
 
-GATE_TASKS="go-all spa-full tsc-force tsc-electron e2e lint wwd-linux wwd-linux-vet wwd-scripts-mysql wwd-scripts-c2 wwd-scripts-c2-stub wwd-scripts-deploy wwd-scripts-gate"
+GATE_TASKS="go-all spa-full tsc-force tsc-electron e2e lint spa-lint wwd-linux wwd-linux-vet wwd-scripts-mysql wwd-scripts-c2 wwd-scripts-c2-stub wwd-scripts-deploy wwd-scripts-gate"
 MOD_TASKS="mod-all mod-hooks"
 
 usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; }

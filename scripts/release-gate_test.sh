@@ -55,7 +55,7 @@ run() { # run <args...>: the gate with the stand-in; sets out and rc
 	rc=$?
 	set -e
 }
-ALL="go-all spa-full tsc-force tsc-electron e2e lint wwd-linux wwd-linux-vet wwd-scripts-mysql wwd-scripts-c2 wwd-scripts-c2-stub wwd-scripts-deploy wwd-scripts-gate"
+ALL="go-all spa-full tsc-force tsc-electron e2e lint spa-lint wwd-linux wwd-linux-vet wwd-scripts-mysql wwd-scripts-c2 wwd-scripts-c2-stub wwd-scripts-deploy wwd-scripts-gate"
 NALL=$(set -- $ALL; echo $#)  # the gate's task count, so adding a task does not mean hunting the number down here
 
 # 1. all pass: exit 0, every task sent from the clone at the commit, one row each
