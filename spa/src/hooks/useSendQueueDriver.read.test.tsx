@@ -2,7 +2,7 @@
 // waiting, whichever of the stage and the item arrives first, and the screen never holds two copies of it.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, cleanup, render, renderHook, screen } from '@testing-library/react'
-import { useState, type Dispatch, type ReactElement, type SetStateAction } from 'react'
+import { useEffect, useState, type Dispatch, type ReactElement, type SetStateAction } from 'react'
 import { useSendQueueDriver } from './useSendQueueDriver'
 import { clearAllSendQueues, READ_GRACE_MS, sendQueueFor, UNDO_MS } from '../lib/conversations/send-queue'
 import { draftKey } from '../lib/conversations/draft-memory'
@@ -38,7 +38,7 @@ function Pane({ items, stages }: { items: UserItem[]; stages: Record<string, Sta
 let feed: Dispatch<SetStateAction<{ items: UserItem[]; stages: Record<string, Stage> }>>
 function Fed() {
   const [p, set] = useState<{ items: UserItem[]; stages: Record<string, Stage> }>({ items: [], stages: {} })
-  feed = set
+  useEffect(() => { feed = set }, [])
   return <Pane {...p} />
 }
 const task = () => new Promise<void>((resolve) => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); resolve() }; c.port2.postMessage(null) })
