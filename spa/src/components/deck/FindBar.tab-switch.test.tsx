@@ -1,7 +1,7 @@
 // #2665 (CLAUDE.md tab-hosted rule): the ⌘F search of a deck / chat pane outlives the tab — the pane unmounts on a switch (the real TabContent
 // here) and the word, the open bar and the match the reader stood on come back with it.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { TabContent } from '../TabContent'
 import { registerModule, clearModuleRegistry, type PaneRendererProps } from '../../lib/module-registry'
 import { createTab } from '../../types/tab'
@@ -15,6 +15,7 @@ import type { PaneConversation } from '../../hooks/useConversationOfPane'
 import { useShownHostsStore } from '../../stores/useShownHostsStore'
 import { useHostConfigStore } from '../../stores/useHostConfigStore'
 import { useUISettingsStore } from '../../stores/useUISettingsStore'
+import { usePaneFocusStore } from '../../stores/usePaneFocusStore'
 import { DeckPane } from './DeckPane'
 import { ChatPane } from './ChatPane'
 
@@ -28,11 +29,11 @@ const dash: Tab = { ...createTab({ kind: 'dashboard' }), id: 't-dash' }
 const all = [tab, dash]
 const pane = (tab.layout as { pane: { id: string } }).pane.id
 
-function Deck({ pane: p }: PaneRendererProps) {
-  return <DeckPane paneId={p.id} conversation={conversation} isActive isFocusTarget />
+function Deck({ pane: p, isActive, isFocusTarget = false }: PaneRendererProps) {
+  return <div data-testid={`pane-${p.id}`}><DeckPane paneId={p.id} conversation={conversation} isActive={isActive} isFocusTarget={isFocusTarget} /></div>
 }
-function Chat({ pane: p }: PaneRendererProps) {
-  return <ChatPane paneId={p.id} title="t" conversation={conversation} isActive isFocusTarget />
+function Chat({ pane: p, isActive, isFocusTarget = false }: PaneRendererProps) {
+  return <div data-testid={`pane-${p.id}`}><ChatPane paneId={p.id} title="t" conversation={conversation} isActive={isActive} isFocusTarget={isFocusTarget} /></div>
 }
 
 class FakeHighlight { ranges: Range[] = []; add(r: Range) { this.ranges.push(r); return this } }
@@ -85,5 +86,36 @@ describe.each([
     // and it goes on from there
     fireEvent.keyDown(screen.getByTestId('find-input'), { key: 'Enter' })
     expect(screen.getByTestId('find-count').textContent).toBe('3 / 3')
+  })
+
+  // #4428, shell cleanup §8.2
+  it('side by side, the pane used last keeps the focus and stays the remembered one, whichever bar mounts last', async () => {
+    registerModule({ id: 'nex', name: 'Nex', panes: [{ kind: 'execution', component: Renderer }] })
+    const leaf = (id: string) => ({ type: 'leaf' as const, pane: { id, content: { kind: 'execution' as const, executionId: 'x', host: H } } })
+    const split: Tab = { ...tab, id: 't-split', layout: { type: 'split', id: 's', direction: 'h', children: [leaf('left'), leaf('right')], sizes: [50, 50] } }
+    const both = [split, dash]
+    const inPane = (id: string) => within(screen.getByTestId(`pane-${id}`))
+    const settle = () => act(async () => { await new Promise((done) => requestAnimationFrame(() => done(null))) })
+
+    const r = render(<TabContent activeTab={split} allTabs={both} />)
+    for (const id of ['left', 'right']) {
+      act(() => inPane(id).getByTestId(viewId).focus())
+      fireEvent.keyDown(inPane(id).getByTestId(viewId), findKeys())
+      expect(document.activeElement).toBe(inPane(id).getByTestId('find-input'))
+    }
+    for (const id of ['left', 'right']) {
+      act(() => inPane(id).getByTestId('find-input').focus())
+      r.rerender(<TabContent activeTab={dash} allTabs={both} />)
+      expect(screen.queryByTestId('find-bar')).toBeNull()
+      r.rerender(<TabContent activeTab={split} allTabs={both} />)
+      await settle()
+      expect(screen.getAllByTestId('find-bar')).toHaveLength(2)
+      expect(screen.getByTestId(`pane-${id}`).contains(document.activeElement)).toBe(true)
+      expect(usePaneFocusStore.getState().recent['t-split'][0]).toBe(id)
+    }
+    // ⌘F in the pane whose bar held back: it takes the focus
+    act(() => inPane('left').getByTestId(viewId).focus())
+    fireEvent.keyDown(inPane('left').getByTestId(viewId), findKeys())
+    expect(document.activeElement).toBe(inPane('left').getByTestId('find-input'))
   })
 })

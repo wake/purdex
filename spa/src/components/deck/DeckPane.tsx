@@ -88,7 +88,7 @@ export function DeckPane({ paneId, conversation, isActive, isFocusTarget, onSwit
       <SessionSidebar paneKey={paneId} binding={binding} hostId={hostId} sessionId={sessionId} visible={isActive}>
       <SessionPanelSplit paneKey={paneId} binding={binding} turns={entry.doc.turns} active={isActive && isFocusTarget} visible={isActive} status={entry.doc.header?.status ?? 'unknown'} capabilities={entry.doc.capabilities ?? undefined}>
         <DeckView key={sessionId} paneId={paneId} hostId={hostId} sessionId={sessionId} entry={entry}
-          onSwitchToTerminal={onSwitchToTerminal} footer={footer} onOpenPanel={onOpenPanel} live={live} tail={tail} seat={seat} />
+          onSwitchToTerminal={onSwitchToTerminal} footer={footer} onOpenPanel={onOpenPanel} live={live} tail={tail} seat={seat} active={isActive && isFocusTarget} />
       </SessionPanelSplit>
       </SessionSidebar>
       </ConversationHostContext.Provider>

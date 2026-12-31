@@ -36,6 +36,8 @@ export interface FindBarProps {
   onClose: () => void
   /** Called after every jump to a match: the stream releases its bottom-follow, so a match on the last screen stays put. */
   onJump?: () => void
+  /** `FindBarFrame.autoFocus`: false for a bar that came back with its tab in a pane that is not the focus pane. */
+  autoFocus?: boolean
 }
 
 const NO_RESULT: SearchResult = { matches: [], truncated: false, truncatedBefore: false, truncatedAfter: false }
@@ -60,7 +62,7 @@ function finder(units: readonly SearchUnit[]) {
 /** How long the DOM must be quiet before the marks are laid again after it was redrawn under them. */
 const REMARK_MS = 120
 
-export function FindBar({ memoryKey, owner, container, units, fold, onClose, onJump }: FindBarProps) {
+export function FindBar({ memoryKey, owner, container, units, fold, onClose, onJump, autoFocus }: FindBarProps) {
   const t = useI18nStore((s) => s.t)
   const { query, sel, win, focus, seek } = useFindState(memoryKey)
   // Set by whatever moves to a match (typing, next, previous, coming back to the bar); the layout effect scrolls once and clears it.
@@ -191,7 +193,7 @@ export function FindBar({ memoryKey, owner, container, units, fold, onClose, onJ
     : t(truncated ? 'room.search.count_more' : 'room.search.count', { current: current + 1, total: matches.length })
 
   return (
-    <FindBarFrame query={query} focus={focus} placeholder={t('room.search.placeholder')} count={count} canStep={matches.length > 0}
+    <FindBarFrame query={query} focus={focus} autoFocus={autoFocus} placeholder={t('room.search.placeholder')} count={count} canStep={matches.length > 0}
       onQueryChange={onChange} onStep={move} onClose={onClose} />
   )
 }

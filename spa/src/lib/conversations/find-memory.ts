@@ -2,7 +2,7 @@
 // match it stands on. The deck and the chat unmount with their tab (CLAUDE.md tab-hosted rule), so this lives outside the component, keyed by
 // pane AND session (a pane that moves to another session — /clear, a relay — starts a fresh search) and shared by the pane's two views: a
 // switch between them keeps the word and the place (the units differ, `relocate` re-seats the match). Memory only.
-import { useSyncExternalStore } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import type { MatchIdentity, UnitAnchor } from '../nex/transcript-search'
 import { ANCHOR_START } from '../nex/transcript-search'
 
@@ -72,6 +72,16 @@ function subscribe(key: string, fn: () => void): () => void {
 
 export function useFindState(key: string): FindState {
   return useSyncExternalStore((fn) => subscribe(key, fn), () => readFind(key))
+}
+
+/**
+ * Whether an open bar may take the focus (`FindBarFrame.autoFocus`). One that was open already when its pane mounted (a tab switch) does so
+ * only in the tab's focus pane (shell cleanup spec §8.2); the next ⌘F takes it in any. Called where the closed bar is seen too.
+ */
+export function useFindAutoFocus({ open, focus }: FindState, isFocusTarget: boolean): boolean {
+  const [held, setHeld] = useState(open && !isFocusTarget ? focus : null)
+  if (!open && held !== null) setHeld(null) // closed: the count starts over
+  return focus !== held
 }
 
 export function clearAllFinds(): void {

@@ -21,7 +21,7 @@ import { useJumpTarget } from './useJumpTarget'
 import { lastJumpSeq } from '../../lib/conversations/jump-memory'
 import { FindBar } from './FindBar'
 import { focusSessionInput } from './focus-input'
-import { closeFind, findKey, useFindState } from '../../lib/conversations/find-memory'
+import { closeFind, findKey, useFindAutoFocus, useFindState } from '../../lib/conversations/find-memory'
 import { deckUnits, fullTurnKey } from '../../lib/conversations/find-units'
 import type { SearchUnit } from '../../lib/nex/transcript-search'
 import { firstUserId } from '../../lib/conversations/deck-format'
@@ -55,6 +55,8 @@ export interface DeckViewProps {
   live?: { tool: string | null; background?: HeaderBackground; /** The back-end says nothing runs any more (a worker that ended): no live line, whatever the header still says. */ hidden?: boolean }
   /** Drawn at the very end of the stream, after the live line and what is waiting to be read: a back-end's own system rows (a worker's lifecycle, U4-4a). */
   tail?: ReactNode
+  /** The tab is in front and this is its focus pane. */
+  active?: boolean
   /** The persona behind the agent of this conversation (name pool v2 spec §9.4), or null/absent: today's header, no extra lines. */
   seat?: Seat | null
 }
@@ -110,7 +112,7 @@ const TurnView = memo(function TurnView({ turn, eager, onOpenPanel, agentModel, 
 
 const NO_UNITS: SearchUnit[] = []
 
-export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal, footer, onOpenPanel, live, tail, seat }: DeckViewProps) {
+export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal, footer, onOpenPanel, live, tail, seat, active = false }: DeckViewProps) {
   const background = live ? live.background : entry.doc.header?.background
   const t = useI18nStore((s) => s.t)
   const { doc } = entry
@@ -119,6 +121,7 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
   // The place is the pane's AND the session's: a pane that moves to another session (/clear, a relay) starts at the end.
   const findMemory = findKey(paneId, sessionId)
   const find = useFindState(findMemory)
+  const findAutoFocus = useFindAutoFocus(find, active)
   const scroll = useTranscriptScroll(undefined, find.open, { paneId: `${paneId}\0${sessionId}`, view: 'deck', detached: doc.detached, totalTurns: doc.totalTurns })
   const { attach, onScroll: onBoxScroll, follow } = scroll
   const boxRef = useRef<HTMLDivElement | null>(null)
@@ -182,7 +185,7 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
   return (
     <div className="flex h-full flex-col">
       {entry.status === 'reconnecting' && <div data-testid="deck-reconnecting" className="px-4 py-1 deck-t-down text-text-muted">{t('deck.reconnecting')}</div>}
-      {find.open && !empty && <FindBar memoryKey={findMemory} owner={paneId} container={boxEl} units={findUnits} fold={foldStore} onClose={closeBar} onJump={scroll.release} />}
+      {find.open && !empty && <FindBar memoryKey={findMemory} owner={paneId} container={boxEl} units={findUnits} fold={foldStore} onClose={closeBar} onJump={scroll.release} autoFocus={findAutoFocus} />}
       <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={setBox} onScroll={onScroll} data-testid="deck-scroll" style={{ overflowAnchor: 'none' }} className="flex-1 space-y-3 overflow-y-auto p-4">
         <ConversationHostContext.Provider value={hostId}>
