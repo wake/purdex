@@ -207,12 +207,21 @@ func (l *stageLedger) noteEnter(sid, id string, attempt uint64, at time.Time) {
 	defer l.mu.Unlock()
 	if s := l.sessions[sid]; s != nil {
 		if r := s.rows[id]; r != nil && r.attempt == attempt {
-			r.enterAt = at
-			if !at.IsZero() {
+			switch {
+			case !at.IsZero():
 				r.textFrom = at
+			case !r.enterAt.IsZero():
+				// keeps floor() where it was: used items below it may already be forgotten
+				r.textFrom = r.textFrom.Add(stageItemBefore - stageEnterSlack)
 			}
+			r.enterAt = at
 		}
 	}
+}
+
+// beforeEnter says an item is older than the row's noted Enter: only the slack lets it match, so any later one is better.
+func (r *stageRow) beforeEnter(at int64) bool {
+	return !r.enterAt.IsZero() && at < r.enterAt.UnixMilli()
 }
 
 func (r *stageRow) floor() int64 {
@@ -354,10 +363,11 @@ func normText(s string) string { return strings.Join(strings.Fields(s), " ") }
 // the ids still in flight:
 //   - an id that was entered (or whose outcome is unknown) and has an unclaimed queue row with its text takes the oldest such
 //     row (FIFO, as the SPA's header claim does): queued;
-//   - a queued id whose own row left the queue is read by the oldest unused item with its text from its floor on (queue
-//     order, never time distance, so the same text sent twice cannot swap). The row's own time is no floor: Claude Code can
-//     write the enqueue record seconds after the item's stamp;
-//   - an id that never reached the queue is read by the unused item with its text nearest to its Enter, inside a window.
+//   - a queued id whose own row left the queue is read by the oldest unused item with its text from its Enter on, or, when
+//     there is none, from its floor on (queue order, never time distance, so the same text sent twice cannot swap). The
+//     row's own time is no floor: Claude Code can write the enqueue record seconds after the item's stamp;
+//   - an id that never reached the queue is read by the unused item with its text nearest to its Enter, inside a window;
+//     items before the Enter come after all the others.
 //
 // lossy says the queue may be missing rows (the feed keeps at most ccnorm.MaxQueueEntries): a row that is not there then proves
 // nothing, so no queued id is judged to have left. It also sweeps texts and ids that outlived their time (sweepLocked).
@@ -414,14 +424,23 @@ func (l *stageLedger) observe(sid string, queue []ccnorm.Queued, lossy bool, ite
 	for _, r := range left {
 		text := normText(r.text)
 		from := r.floor()
-		for _, it := range items {
+		var pick *stageItem
+		for i, it := range items {
 			if _, taken := s.used[it.ID]; taken || it.At < from || normText(it.Text) != text {
 				continue
 			}
-			s.used[it.ID] = it.At
-			r.itemID = it.ID
+			if !r.beforeEnter(it.At) {
+				pick = &items[i]
+				break
+			}
+			if pick == nil {
+				pick = &items[i]
+			}
+		}
+		if pick != nil {
+			s.used[pick.ID] = pick.At
+			r.itemID = pick.ID
 			l.advanceLocked(s, r, stageRead, "", "", now)
-			break
 		}
 	}
 	// 3. entered / unknown ids claim a queue row, or are read straight away
@@ -555,7 +574,7 @@ func (s *sessionStages) trimUsed() {
 }
 
 // readIdleLocked pairs ids that never queued with the items that are their messages: same text, the item inside the window
-// around the Enter, the nearest first, one to one.
+// around the Enter, items from the Enter on first, then the nearest, one to one.
 func (l *stageLedger) readIdleLocked(s *sessionStages, rows []*stageRow, items []stageItem, now time.Time) {
 	type pair struct {
 		r    *stageRow
@@ -579,6 +598,9 @@ func (l *stageLedger) readIdleLocked(s *sessionStages, rows []*stageRow, items [
 		}
 	}
 	sort.Slice(pairs, func(a, b int) bool {
+		if x, y := pairs[a].r.beforeEnter(items[pairs[a].it].At), pairs[b].r.beforeEnter(items[pairs[b].it].At); x != y {
+			return y
+		}
 		if pairs[a].dist != pairs[b].dist {
 			return pairs[a].dist < pairs[b].dist
 		}

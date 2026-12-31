@@ -137,3 +137,89 @@ func TestTypedStages_EnterTimeIsNotedBeforeTheKeysAndClearedWhenDeclined(t *test
 		}
 	}
 }
+
+// An item stamped just before the Enter is inside the slack, but one stamped after it is the better candidate.
+func TestStages_ItemsAfterTheEnterArePreferred(t *testing.T) {
+	enter := t0.Add(5 * time.Second)
+	before := item("u0", "x", enter.Add(-400*time.Millisecond)) // typed in the terminal, no ledger id
+	after := item("u1", "x", enter.Add(5*time.Second))
+	for _, queued := range []bool{true, false} {
+		for _, c := range []struct {
+			items []stageItem
+			want  string
+		}{{[]stageItem{before, after}, "u1"}, {[]stageItem{before}, "u0"}} {
+			var l stageLedger
+			enterNoted(&l, "b", "x", enter, enter)
+			if queued {
+				l.observe("s", []ccnorm.Queued{uq("x", enter.Add(3*time.Second))}, false, nil, enter.Add(4*time.Second))
+				require.Equal(t, stageQueued, stageOf(t, &l, "s", "b").Stage)
+			}
+			l.observe("s", nil, false, c.items, enter.Add(6*time.Second))
+			got := stageOf(t, &l, "s", "b")
+			assert.Equal(t, stageRead, got.Stage, "queued=%v want=%s", queued, c.want)
+			assert.Equal(t, c.want, got.ItemID, "queued=%v", queued)
+		}
+	}
+}
+
+// Taking a declined Enter back must not lower the floor: a used item it would reach may already be forgotten.
+func TestStages_DeclinedEnterDoesNotLowerTheFloor(t *testing.T) {
+	var l stageLedger
+	enter := t0.Add(10 * time.Second)
+	tok := l.claim("s", "b", "dup", t0)
+	enterNoted(&l, "a", "dup", enter.Add(-1100*time.Millisecond), enter.Add(-1100*time.Millisecond))
+	items := []stageItem{item("u1", "dup", enter.Add(-time.Second))}
+	l.observe("s", nil, false, items, enter.Add(-900*time.Millisecond))
+	require.Equal(t, "u1", stageOf(t, &l, "s", "a").ItemID)
+
+	l.noteEnter("s", "b", tok, enter)
+	enterNoted(&l, "c", "other", enter, enter)
+	l.observe("s", nil, false, items, enter.Add(100*time.Millisecond))
+	l.noteEnter("s", "b", tok, time.Time{})
+	l.setAttempt("s", "b", tok, stageUnknown, "text_left_in_terminal", "keys", enter.Add(200*time.Millisecond))
+	l.observe("s", nil, false, items, enter.Add(300*time.Millisecond))
+	got := stageOf(t, &l, "s", "b")
+	assert.Equal(t, stageUnknown, got.Stage)
+	assert.Empty(t, got.ItemID)
+
+	// the person presses Enter in the terminal later: still read
+	items = append(items, item("u2", "dup", enter.Add(3*time.Second)))
+	l.observe("s", nil, false, items, enter.Add(4*time.Second))
+	got = stageOf(t, &l, "s", "b")
+	assert.Equal(t, stageRead, got.Stage)
+	assert.Equal(t, "u2", got.ItemID)
+}
+
+// A declined fill fails the id; its resend rebuilds the row, and must not take the item an earlier message already has.
+func TestStages_ResendAfterADeclinedEnterTakesItsOwnItem(t *testing.T) {
+	var l stageLedger
+	enter := t0.Add(10 * time.Second)
+	tok := l.claim("s", "b", "dup", t0)
+	enterNoted(&l, "a", "dup", enter.Add(-1100*time.Millisecond), enter.Add(-1100*time.Millisecond))
+	items := []stageItem{item("u1", "dup", enter.Add(-time.Second))}
+	l.observe("s", nil, false, items, enter.Add(-900*time.Millisecond))
+
+	l.noteEnter("s", "b", tok, enter)
+	enterNoted(&l, "c", "other", enter, enter)
+	l.observe("s", nil, false, items, enter.Add(50*time.Millisecond))
+	l.noteEnter("s", "b", tok, time.Time{})
+	l.setAttempt("s", "b", tok, stageFailed, "busy", "", enter.Add(100*time.Millisecond))
+
+	again := enter.Add(200 * time.Millisecond)
+	enterNoted(&l, "b", "dup", again, again)
+	l.observe("s", nil, false, items, again.Add(100*time.Millisecond))
+	assert.Equal(t, stageEntered, stageOf(t, &l, "s", "b").Stage)
+
+	items = append(items, item("u2", "dup", again.Add(time.Second)))
+	l.observe("s", nil, false, items, again.Add(2*time.Second))
+	assert.Equal(t, "u1", stageOf(t, &l, "s", "a").ItemID)
+	assert.Equal(t, "u2", stageOf(t, &l, "s", "b").ItemID)
+}
+
+// Clearing with no Enter noted changes nothing.
+func TestStages_ClearingAnUnnotedEnterKeepsTheFloor(t *testing.T) {
+	var l stageLedger
+	tok := l.claim("s", "a", "x", t0)
+	l.noteEnter("s", "a", tok, time.Time{})
+	assert.Equal(t, t0, l.sessions["s"].rows["a"].textFrom)
+}
