@@ -973,6 +973,28 @@ describe('BrowserViewManager', () => {
       expect(view.setVisible).toHaveBeenLastCalledWith(false)
     })
 
+    // Electron ends that load as replaced once the document is asked for again.
+    it.each([['nothing before it', false], ['another content\'s page before it', true]])('the page that then comes is the content\'s, with %s', async (_name, before) => {
+      const { m, wc, state, emit } = await opened()
+      await flush()
+      if (before) emit('did-navigate')
+      h.hosts.reasonOf.mockReturnValueOnce('port-closed')
+      if (before) m.navigate('p1', DEV2, DEV2)
+      await flush()
+      wc.getURL.mockReturnValue(DEV2)
+      emit('did-navigate')
+      let reject: (err: unknown) => void = () => {}
+      wc.loadURL.mockImplementationOnce(() => new Promise<void>((_resolve, no) => { reject = no }))
+      m.navigate('p1', `${DEV2}#a`, `${DEV2}#a`)
+      await flush()
+      emit('did-navigate-in-page', {}, `${DEV2}#a`, true)
+      expect(wc.reload).toHaveBeenCalledTimes(1)
+      reject({ errno: -3 })
+      await flush()
+      emit('did-navigate')
+      expect(state().loaded).toMatchObject({ from: `${DEV2}#a` })
+    })
+
     it('discarding while waiting keeps the new target and the host', async () => {
       const answer = held()
       const { m, open, discard } = await opened()

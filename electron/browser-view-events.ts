@@ -39,7 +39,10 @@ export function watchPage(entry: ViewEntry, hosts: HostSessions, pushState: () =
     const arrived = isMainFrame && !entry.pending && !!next && new URL(next).href === pageUrl
     if (refused) {
       // Chromium only moved within the refusal, so nothing asked the host again.
-      if (arrived) wc.reload()
+      if (arrived) {
+        entry.own = {} // the reload takes over from the load asked for, and is as much the content's
+        wc.reload()
+      }
       return pushState()
     }
     if (arrived) {
