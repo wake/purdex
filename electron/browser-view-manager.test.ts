@@ -165,11 +165,11 @@ describe('BrowserViewManager', () => {
     const { MiniWindowManager } = await import('./mini-browser-window')
     const m = await newManager()
     const parent = win() as { webContents: { send: ReturnType<typeof vi.fn> } }
-    const mini = new MiniWindowManager(m, () => [parent as never])
+    const mini = new MiniWindowManager(m, () => [parent as never], () => 1)
     mini.open(parent as never, PAGE)
     views()[0].webContents.getURL.mockReturnValue('')
     mini.moveToTab('mini-1')
-    expect(parent.webContents.send.mock.calls).toEqual([['browser-view:open-in-tab', PAGE]])
+    expect(parent.webContents.send.mock.calls).toEqual([['browser-view:open-in-tab', PAGE, undefined, expect.any(String)]])
   })
 
   describe('open in tab', () => {
@@ -1155,11 +1155,11 @@ describe('BrowserViewManager', () => {
       expect(m.getCurrentState('p1')?.url).toBe(DEV2)
 
       const parent = win() as unknown as Sends
-      const minis = new MiniWindowManager(m, () => [parent as never])
+      const minis = new MiniWindowManager(m, () => [parent as never], () => 1)
       minis.open(parent as never, DEV, 'hostA')
       expect(m.getEntry('mini-1')?.hostId).toBe('hostA')
       minis.moveToTab('mini-1')
-      expect(parent.webContents.send.mock.calls).toEqual([['browser-view:open-in-tab', DEV, 'hostA']])
+      expect(parent.webContents.send.mock.calls).toEqual([['browser-view:open-in-tab', DEV, 'hostA', expect.any(String)]])
     })
 
     it('the system browser is off for a loopback page, also if it became one after the menu opened', async () => {

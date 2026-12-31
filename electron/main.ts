@@ -42,7 +42,8 @@ const browserHostSessions = new BrowserHostSessions({
 })
 const browserViewManager = new BrowserViewManager(browserHostSessions)
 const miniWindowManager = new MiniWindowManager(browserViewManager, () =>
-  windowManager.getAllWindows().filter((win) => readyWindows.has(win.webContents)))
+  windowManager.getAllWindows().filter((win) => readyWindows.has(win.webContents)),
+  (win) => readyWindows.pageOf(win.webContents))
 const localDaemon = createLocalDaemon(nodeDeps((m) => console.log(m)))
 windowManager.setOnWindowClosed((win) => {
   browserViewManager.cleanupForWindow(win)

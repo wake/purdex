@@ -14,6 +14,8 @@ interface WindowState {
   said: boolean
   /** Its main frame is on its way to another document, which may still come to nothing. */
   leaving: boolean
+  /** How many times its document was replaced. */
+  page: number
 }
 
 export class ReadyWindows<T extends ReadyContents> {
@@ -25,6 +27,11 @@ export class ReadyWindows<T extends ReadyContents> {
   has(wc: T): boolean {
     const state = this.states.get(wc)
     return !!state && state.said && !state.leaving
+  }
+
+  /** Tells the page now in the window from the ones before it. */
+  pageOf(wc: T): number | undefined {
+    return this.states.get(wc)?.page
   }
 
   /** `wc` said `spa:ready`. While it is leaving this is the old document's, sent before the navigation started. */
@@ -42,9 +49,9 @@ export class ReadyWindows<T extends ReadyContents> {
 
   /** From the window's creation on, before its first load: a navigation that started unseen could not be told apart. */
   watch(wc: T): void {
-    const state: WindowState = { said: false, leaving: false }
+    const state: WindowState = { said: false, leaving: false, page: 0 }
     this.states.set(wc, state)
-    const replaced = () => { state.said = state.leaving = false }
+    const replaced = () => { state.said = state.leaving = false; state.page++ }
     wc.on('did-start-navigation', (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
       if (details.isMainFrame && !details.isSameDocument) state.leaving = true
     })

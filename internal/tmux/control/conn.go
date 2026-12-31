@@ -36,7 +36,7 @@ const (
 	Ready
 )
 
-// Conn owns one `tmux -u -C attach -t =pdx-control -f ignore-size,no-output,read-only` child and reconnects it.
+// Conn owns one `tmux -u -C attach -t =pdx-control -f ignore-size,no-output` child and reconnects it.
 type Conn struct {
 	opts Options
 	kick chan struct{}
@@ -329,7 +329,7 @@ func (c *Conn) connectOnce(ctx context.Context) (res connResult) {
 		c.afterEnsure()
 	}
 	// The child outlives ctx on purpose: shutdown is graceful (close stdin) and kills only after 1s.
-	cmd := execstat.CommandContext(context.Background(), "tmux.control", c.opts.Bin, c.tmuxArgs("-u", "-C", "attach", "-t", "="+dedicatedSession, "-f", "ignore-size,no-output,read-only")...)
+	cmd := execstat.CommandContext(context.Background(), "tmux.control", c.opts.Bin, c.tmuxArgs("-u", "-C", "attach", "-t", "="+dedicatedSession, "-f", "ignore-size,no-output")...)
 	cmd.Env = cleanEnv()
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

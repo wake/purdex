@@ -171,3 +171,14 @@ describe('which lines an answer stands for', () => {
     expect(entriesToDismiss(snapshotOf([row('a', 1)], []), entries)).toEqual([])
   })
 })
+
+describe('which handed entries may still be on the queue', () => {
+  const entry = (id: string, stage?: string) =>
+    ({ id, text: id, state: 'sent' as const, mode: 'fill' as const, ...(stage ? { stage: { stage, at: 1 } } : {}) })
+
+  it('an entry with no stage or `queued` counts; one the daemon places elsewhere does not', () => {
+    const q = snapshotOf([], ['none', 'queued', 'entered', 'received', 'filled', 'read'].map((s) => entry(s, s === 'none' ? undefined : s)))
+    expect(q.loose.map((l) => l.id)).toEqual(['none', 'queued'])
+    expect(q.expected).toBe('none\nqueued')
+  })
+})
