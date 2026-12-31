@@ -20,7 +20,7 @@ import { useJumpTarget } from './useJumpTarget'
 import { lastJumpSeq } from '../../lib/conversations/jump-memory'
 import { FindBar } from './FindBar'
 import { focusSessionInput } from './focus-input'
-import { closeFind, findKey, useFindAutoFocus, useFindState } from '../../lib/conversations/find-memory'
+import { closeFind, findKey, useFindState } from '../../lib/conversations/find-memory'
 import { chatUnits } from '../../lib/conversations/find-units'
 import type { SearchUnit } from '../../lib/nex/transcript-search'
 import { ChatWorkRow, FileChip } from './ChatWorkRow'
@@ -127,7 +127,6 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
   // Placed from the pane's memory on the first run (a remount), then follows growth only for a reader at the bottom.
   const findMemory = findKey(paneKey, sessionId ?? '')
   const find = useFindState(findMemory)
-  const findAutoFocus = useFindAutoFocus(find, active)
   const scroll = useTranscriptScroll(undefined, find.open, { paneId: chatScrollKey(paneKey, binding), view: 'chat' })
   const { attach, onScroll: onBoxScroll, follow, shiftBy } = scroll
   const liveOn = liveLine(turns, status) !== null
@@ -186,7 +185,7 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
           <SessionSidebar paneKey={paneKey} binding={binding} hostId={hostId} sessionId={sessionId ?? ''} visible={visible} chat>
           <SessionPanelSplit paneKey={paneKey} binding={binding} turns={turns} active={active} visible={visible} status={status} capabilities={capabilities}>
             <ChatHeader title={title} status={status} latest={latest} />
-            {find.open && <FindBar memoryKey={findMemory} owner={paneKey} container={boxEl} units={findUnits} fold={fold} onClose={closeBar} onJump={scroll.release} autoFocus={findAutoFocus} />}
+            {find.open && <FindBar memoryKey={findMemory} owner={paneKey} container={boxEl} units={findUnits} fold={fold} onClose={closeBar} onJump={scroll.release} isFocusTarget={active} />}
             <div className="relative flex min-h-0 flex-1 flex-col">
             <div ref={setBox} onScroll={onScroll} data-testid="chat-scroll" aria-label={t('chat.transcript')} style={{ overflowAnchor: 'none' }} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
               <StatusOverlay>

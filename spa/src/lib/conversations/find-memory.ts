@@ -75,8 +75,8 @@ export function useFindState(key: string): FindState {
 }
 
 /**
- * Whether an open bar may take the focus (`FindBarFrame.autoFocus`). One that was open already when its pane mounted (a tab switch) does so
- * only in the tab's focus pane (shell cleanup spec §8.2); the next ⌘F takes it in any. Called where the closed bar is seen too.
+ * Whether an open bar may take the focus (`FindBarFrame.autoFocus`). For the bar component itself: one that mounts open (a tab switch, a late
+ * first page) does so only when its pane is the tab's focus pane then (shell cleanup spec §8.2); the next ⌘F takes it in any.
  */
 export function useFindAutoFocus({ open, focus }: FindState, isFocusTarget: boolean): boolean {
   const [held, setHeld] = useState(open && !isFocusTarget ? focus : null)
