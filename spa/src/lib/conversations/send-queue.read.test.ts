@@ -147,3 +147,18 @@ describe('the item of a read message stays its own after it left without it', ()
     expect(ids(q)).toEqual([b])
   })
 })
+
+describe('the daemon\'s two pairings may disagree', () => {
+  it('an item kept for a message that left still settles the one whose client_msg_id it carries', async () => {
+    const { calls, port } = fakePort()
+    const q = new SendQueue(port)
+    const a = await handedOne(q, calls)
+    const b = await handedOne(q, calls)
+    q.setStagesMode(true)
+    q.setStages(byId(read(a, 'u1')))
+    await vi.advanceTimersByTimeAsync(READ_GRACE_MS)
+    expect(ids(q)).toEqual([b])
+    q.reconcile([user('u1', { client_msg_id: b })])
+    expect(q.entries()).toEqual([])
+  })
+})

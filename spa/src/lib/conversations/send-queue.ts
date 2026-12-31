@@ -115,6 +115,8 @@ export class SendQueue {
   private view: readonly QueueEntry[] = []
   private timer: ReturnType<typeof setTimeout> | null = null
   private claimed = new Set<string>()
+  /** Items a message that left was `read` as: kept from the `item_id` and text pairings. Not from `client_msg_id`, which is the daemon's other pairing and may disagree. */
+  private reserved = new Set<string>()
   private disposed = false
   /** At most one: only the head can be waiting to retry a busy refusal. */
   private retry: { id: string; timer: ReturnType<typeof setTimeout> } | null = null
@@ -156,13 +158,14 @@ export class SendQueue {
   /** The header rows a staged entry stands for (claimed now, or claimed before it left and still listed): PendingTail does not draw them. */
   coveredRows = (): readonly HeaderRow[] => this.covered
 
-  /** A staged entry leaves the list: the row it claimed stays covered until the header stops listing it, and the item it was read as is its own, loaded or not. */
+  /** A staged entry leaves the list: its row (`queue_at`'s, else the one it claimed) stays covered until the header stops listing it, and the item it was read as is reserved, loaded or not. */
   private leave(e: QueueEntry): void {
     const item = readItem(e)
-    if (item !== undefined) this.claimed.add(item)
+    if (item !== undefined) this.reserved.add(item)
     if (e.stage === undefined) return
-    if (e.matched && e.claimAt !== undefined) this.spent.push({ text: e.claimText!, at: e.claimAt })
-    else if (e.stage.queue_at !== undefined) this.spent.push({ text: cutRowText(e.text), at: e.stage.queue_at }) // never claimed here, but the daemon named its row
+    // `queue_at` first: the settle can run before the header is read again, while the claim is still the old guess
+    if (e.stage.queue_at !== undefined) this.spent.push({ text: cutRowText(e.text), at: e.stage.queue_at })
+    else if (e.matched && e.claimAt !== undefined) this.spent.push({ text: e.claimText!, at: e.claimAt })
   }
 
   private emit(): void {
@@ -445,10 +448,11 @@ export class SendQueue {
       const e = u.client_msg_id != null ? open.find((x) => x.ids.includes(u.client_msg_id!) && !done.has(x)) : undefined
       if (e) take(e, u)
     }
+    const taken = (id: string): boolean => this.claimed.has(id) || this.reserved.has(id)
     // 2. the item the daemon names for a `read` message, whatever its source (it is the daemon's own pairing); one carrying an id is that id's
     for (const e of open) {
       const id = readItem(e)
-      if (done.has(e) || id === undefined || this.claimed.has(id)) continue
+      if (done.has(e) || id === undefined || taken(id)) continue
       const u = items.find((i) => i.id === id && i.client_msg_id == null)
       if (u) take(e, u)
     }
@@ -459,7 +463,7 @@ export class SendQueue {
     //    is read in order), else the nearest unclaimed one;
     //  - a `user` row: only the nearest entry that never claimed a header row.
     const refOf = (e: QueueEntry) => e.handedAt ?? e.startedAt
-    const rows = this.stagesMode ? [] : users.filter((u) => !this.claimed.has(u.id) && u.client_msg_id == null).sort((a, b) => a.at - b.at)
+    const rows = this.stagesMode ? [] : users.filter((u) => !taken(u.id) && u.client_msg_id == null).sort((a, b) => a.at - b.at)
     for (const u of rows) {
       const fits = (e: QueueEntry): boolean => {
         if (e.state === 'sending' || done.has(e) || normalizePrompt(u.text) !== e.text || u.at < refOf(e) - ECHO_BEFORE_MS) return false

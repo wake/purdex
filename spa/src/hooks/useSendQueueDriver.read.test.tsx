@@ -1,7 +1,8 @@
 // spa/src/hooks/useSendQueueDriver.read.test.tsx — deck-send-lingering P1b (B4): the real driver and the real queue settle a read message without
 // waiting, whichever of the stage and the item arrives first, and the screen never holds two copies of it.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, renderHook, screen } from '@testing-library/react'
+import { useState, type Dispatch, type ReactElement, type SetStateAction } from 'react'
 import { useSendQueueDriver } from './useSendQueueDriver'
 import { clearAllSendQueues, READ_GRACE_MS, sendQueueFor, UNDO_MS } from '../lib/conversations/send-queue'
 import { draftKey } from '../lib/conversations/draft-memory'
@@ -11,7 +12,7 @@ import { SessionInput } from '../components/deck/SessionInput'
 import type { footerContext } from '../components/deck/footer-context'
 import { emptyDoc } from '../lib/conversations/model'
 import type { SendOutcome, SendPort } from '../lib/conversations/send'
-import type { Stage, Turn, UserItem } from '../lib/conversations/types'
+import type { HeaderQueued, Stage, Turn, UserItem } from '../lib/conversations/types'
 
 HTMLElement.prototype.scrollTo = function () {} as never
 
@@ -33,12 +34,21 @@ function Pane({ items, stages }: { items: UserItem[]; stages: Record<string, Sta
     entry={{ doc: { ...emptyDoc(), turns, header, capabilities: { send: 'keys' } }, status: 'live', reason: '', paging: false, subagents: {} }} />
 }
 
+/** The pane fed by its own state, so a test can change it outside `act`, which would flush every effect before it can look. */
+let feed: Dispatch<SetStateAction<{ items: UserItem[]; stages: Record<string, Stage> }>>
+function Fed() {
+  const [p, set] = useState<{ items: UserItem[]; stages: Record<string, Stage> }>({ items: [], stages: {} })
+  feed = set
+  return <Pane {...p} />
+}
+const task = () => new Promise<void>((resolve) => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); resolve() }; c.port2.postMessage(null) })
+
 beforeEach(() => { calls.length = 0; hold = false; vi.useFakeTimers(); vi.setSystemTime(1_000_000); useUnattendedStore.getState().reset() })
 afterEach(() => { cleanup(); vi.useRealTimers(); clearAllSendQueues(); useUnattendedStore.getState().reset() })
 
-async function sent() {
+async function sent(node: ReactElement = <Pane items={[]} stages={{}} />) {
   const q = sendQueueFor(KEY, () => port)
-  const view = render(<Pane items={[]} stages={{}} />)
+  const view = render(node)
   act(() => useUnattendedStore.getState().setStagesSupport('h', 'yes'))
   let id = ''
   act(() => { id = q.enqueue('hello there') })
@@ -70,10 +80,44 @@ describe('read is settled at once', () => {
     oneCopy(q)
   })
 
-  it('both in one render: never two copies on screen', async () => {
-    const { q, view, read } = await sent()
-    view.rerender(<Pane items={[item]} stages={read} />)
+  it('both in one render: never two copies on screen, not even before the passive effects run', async () => {
+    const { q, read } = await sent(<Fed />)
+    const painted: number[] = [] // copies at each point the browser could paint: an observer reports when the task that changed the DOM ends
+    const seeing = new MutationObserver(() => painted.push(screen.queryAllByText('hello there').length))
+    seeing.observe(document.body, { childList: true, subtree: true, characterData: true })
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    env.IS_REACT_ACT_ENVIRONMENT = false
+    try {
+      feed({ items: [item], stages: read })
+      for (let i = 0; i < 5; i++) await task()
+    } finally {
+      env.IS_REACT_ACT_ENVIRONMENT = true
+      seeing.disconnect()
+    }
+    expect(painted.length).toBeGreaterThan(0)
+    expect(painted.filter((n) => n !== 1)).toEqual([])
     oneCopy(q)
+  })
+
+  it('the queue row left covered is the one `queue_at` names, even when the settle runs before the header is read again', async () => {
+    const q = sendQueueFor(KEY, () => port)
+    const row = (at: number): HeaderQueued => ({ text: 'hello there', at, source: 'user' })
+    const others = row(1_002_000), own = row(1_005_000)
+    const items: UserItem[] = [], loaded = [item]
+    const none: Record<string, Stage> = {}
+    const { rerender } = renderHook((p) => useSendQueueDriver('p', 'h', 's', p.items, p.queued, p.stages),
+      { initialProps: { items, queued: [] as HeaderQueued[], stages: none } })
+    act(() => useUnattendedStore.getState().setStagesSupport('h', 'yes'))
+    let id = ''
+    act(() => { id = q.enqueue('hello there') })
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS) })
+    rerender({ items, queued: [others], stages: none }) // claimed by time: someone else's row
+    expect(q.coveredRows()).toEqual([])
+    rerender({ items: loaded, queued: [others], stages: none })
+    rerender({ items: loaded, queued: [others, own], stages: none }) // the header effect now subscribes after the reconcile one
+    rerender({ items: loaded, queued: [others, own], stages: { [id]: { client_msg_id: id, stage: 'read', at: 1_006_000, item_id: 'u1', queue_at: own.at } } })
+    expect(q.entries()).toEqual([])
+    expect(q.coveredRows()).toEqual([{ text: 'hello there', at: own.at }])
   })
 })
 
