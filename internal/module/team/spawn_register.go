@@ -65,7 +65,7 @@ func (m *Module) spawnRegister(op spawnRow) (*team.Origin, bool) {
 	last := "" // what the previous poll found missing: the timeout's detail says it (#2853)
 	for {
 		if m.now() >= op.LaunchedAt+m.spawnBudget {
-			m.timeOutSpawn(op, last)
+			m.timeOutSpawn(op, m.lookAtTimedOutPane(op, last)) // looked at before the op fails: a waiting POST reads the detail at once
 			return nil, false
 		}
 		o, missing := m.paneState(op.PaneID) // one read of the frames and the registry per poll
@@ -159,7 +159,11 @@ func (m *Module) startTimeoutDetail(op spawnRow) string {
 	if op.LaunchedAt > 0 && op.UpdatedAt >= op.LaunchedAt {
 		waited = fmt.Sprintf("已等 %d 秒", (op.UpdatedAt-op.LaunchedAt)/1000)
 	}
-	if v, ok := m.spawnSeen.get(op.ID); ok && v != "" { // lost with a restart (or aged out): then only the seconds are said
+	v, ok := m.spawnSeen.get(op.ID)
+	if ok && v == sawTrustDialog { // not a busy host: the same question waits for every retry (#4521)
+		return fmt.Sprintf("member 停在 Claude Code 的資料夾信任確認：%s 還沒有被信任。請使用者在這個目錄開一次 Claude Code 並同意，再重新 spawn；同意之前重試只會再逾時", op.Cwd)
+	}
+	if ok && v != "" { // lost with a restart (or aged out): then only the seconds are said
 		if waited != "" {
 			waited += "；"
 		}

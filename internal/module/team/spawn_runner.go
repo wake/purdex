@@ -28,6 +28,7 @@ type sessionCreator interface {
 type tmuxOps interface {
 	PaneIdentity(ctx context.Context, target, option string) (tmux.PaneIdentity, error)
 	ListSessions(ctx context.Context) ([]tmux.TmuxSession, error)
+	CapturePaneContent(target string, lastN int) (string, error)
 	SendKeysIfInstanceTarget(sessionID, window, expectedInstance string, keys ...string) (bool, error)
 	KillSessionIfInstance(sessionID, expectedInstance string) (bool, error)
 	KillSessionIfTagged(sessionID, expectedInstance, option, value string) (bool, error)

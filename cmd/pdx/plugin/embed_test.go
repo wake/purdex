@@ -745,6 +745,8 @@ func TestSkill_SaysWhatSpec10Requires(t *testing.T) {
 		// pdx team before spawning again (PR P4-7 critic ruling).
 		"`spawn_wait_timeout`", "do not spawn again",
 		"Exit 14 (`member_start_timeout`) means the daemon gave up",
+		// #4521, #4515: a trust question is the person's to answer, and a pipe hides the exit code.
+		"**do not retry and do not answer it yourself**", "Do not pipe `pdx spawn` when you read its exit code",
 		// T-2: the task flags come after the pinned grammar, and the two one-line rules.
 		"[--task-subject <s> [--done-when <line>]…]", "Hand each piece of work to a member as a task: `pdx task add --to <ref>",
 		"Report with `pdx report <kind>`", "`pdx task mine` lists your tasks",
