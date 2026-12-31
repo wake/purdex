@@ -88,7 +88,6 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onAddTab, o
   const [hoveredTabId, setHoveredTabId] = useState<string | null>(null)
   const pinnedZoneRef = useRef<HTMLDivElement>(null)
   const barRef = useRef<HTMLDivElement>(null)
-  const { containerRef: normalZoneRef, canScrollLeft, canScrollRight, scrollLeft, scrollRight } = useScrollOverflow()
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
 
   // Once when the active tab changes, is first drawn (a team that opens, too), or moves to the other zone: a redraw or a resize never moves what the person scrolled to.
@@ -98,6 +97,8 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onAddTab, o
     const el = [...(barRef.current?.querySelectorAll('[data-tab-id]') ?? [])].find((e) => e.getAttribute('data-tab-id') === activeTabId)
     el?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
   }, [activeTabId, activeZone])
+  // After the scroll above: effects run in this order, so a new tab that is scrolled to never shows a right arrow for a moment.
+  const { containerRef: normalZoneRef, canScrollLeft, canScrollRight, scrollLeft, scrollRight } = useScrollOverflow(segments)
 
   // Custom modifier: restrict drag to the zone containing the active item
   const restrictToTabZone: Modifier = useCallback(({ transform, activeNodeRect, active }) => {
