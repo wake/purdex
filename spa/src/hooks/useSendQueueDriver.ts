@@ -36,6 +36,13 @@ export function useSendQueueDriver(paneKey: string, hostId: string, sessionId: s
     if (stagesSupport === 'yes' || stagesFlowing) queue.setStagesMode(true)
     else if (stagesSupport === 'no') queue.setStagesMode(false)
   }, [queue, stagesSupport, stagesFlowing])
+  // The daemon's stages (conversations.stages.v1) per client_msg_id: they decide where each message of the queue is; without them the text and time matching is all there is.
+  // Reported before the rows and the items: a settle must see the stage of its own batch (`queue_at` corrects a row claimed by guess).
+  useLayoutEffect(() => {
+    if (!queue) return
+    queue.setStages(stages)
+    return queue.subscribe(() => queue.setStages(stages))
+  }, [queue, stages])
   // Reported on mount and on change, and again whenever the queue itself changes (a message handed over may already be on the line).
   useLayoutEffect(() => {
     if (!queue) return
@@ -49,10 +56,4 @@ export function useSendQueueDriver(paneKey: string, hostId: string, sessionId: s
     queue.reconcile(users)
     return queue.subscribe(() => queue.reconcile(users))
   }, [queue, users])
-  // The daemon's stages (conversations.stages.v1) per client_msg_id: they decide where each message of the queue is; without them the matching above is all there is.
-  useLayoutEffect(() => {
-    if (!queue) return
-    queue.setStages(stages)
-    return queue.subscribe(() => queue.setStages(stages))
-  }, [queue, stages])
 }

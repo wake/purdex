@@ -119,6 +119,24 @@ describe('read is settled at once', () => {
     expect(q.entries()).toEqual([])
     expect(q.coveredRows()).toEqual([{ text: 'hello there', at: own.at }])
   })
+
+  it('the item, the read stage and the header in one batch: the stage is applied before the item settles the message', async () => {
+    const q = sendQueueFor(KEY, () => port)
+    const row = (at: number): HeaderQueued => ({ text: 'hello there', at, source: 'user' })
+    const others = row(1_002_000), own = row(1_005_000)
+    const none: Record<string, Stage> = {}
+    const { rerender } = renderHook((p) => useSendQueueDriver('p', 'h', 's', p.items, p.queued, p.stages),
+      { initialProps: { items: [] as UserItem[], queued: [] as HeaderQueued[], stages: none } })
+    act(() => useUnattendedStore.getState().setStagesSupport('h', 'yes'))
+    let id = ''
+    act(() => { id = q.enqueue('hello there') })
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS) })
+    const entered: Record<string, Stage> = { [id]: { client_msg_id: id, stage: 'entered', at: 1_002_000 } }
+    rerender({ items: [], queued: [others], stages: entered }) // claimed by time: someone else's row
+    rerender({ items: [{ ...item, client_msg_id: id }], queued: [others, own], stages: { [id]: { client_msg_id: id, stage: 'read', at: 1_006_000, item_id: 'u1', queue_at: own.at } } })
+    expect(q.entries()).toEqual([])
+    expect(q.coveredRows()).toEqual([{ text: 'hello there', at: own.at }])
+  })
 })
 
 describe('read with no item to settle it by', () => {
