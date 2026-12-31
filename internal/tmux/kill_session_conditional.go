@@ -16,6 +16,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/wake/purdex/internal/execstat"
 )
 
 // conditionalKillArgs builds the single tmux invocation: the condition,
@@ -103,14 +105,27 @@ func (r *RealExecutor) KillSessionIfInstance(sessionID, expectedInstance string)
 	return r.runConditionalKill(sessionID, args)
 }
 
+// killContext bounds a conditional kill: a tmux that has stopped answering must not hold the caller (the daemon's Stop waits for
+// one, #4526). A var so a test can shorten it.
+var killContext = readTimeout
+
 // runConditionalKill runs the one invocation and reads its answer: the refusal sentinel is a decline, a missing session is
-// ErrNoSession, any other failure an error; nothing was killed in either of the last two.
+// ErrNoSession, any other failure an error; nothing was killed in either of the last two — except when the deadline ended it (err
+// wraps context.DeadlineExceeded): that is unknown, tmux may still read the command and kill. The condition is evaluated then, by
+// the server, and an id is never reused while it lives, so a late kill can only end the session that was meant.
 func (r *RealExecutor) runConditionalKill(sessionID string, args []string) (bool, error) {
-	cmd := tmuxCmd(args...)
+	ctx, cancel := killContext()
+	defer cancel()
+	// tmuxCmd with a deadline: a kill stays counted under "tmux.cmd", not among the reads.
+	cmd := &observedCmd{Cmd: execstat.CommandContext(ctx, "tmux.cmd", "tmux", args...), counter: &execstat.Tmux}
+	cmd.WaitDelay = readWaitDelay
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
+		if cerr := readCtxErr(ctx, "tmux if-shell kill-session "+sessionID, err); cerr != nil {
+			return false, cerr
+		}
 		msg := strings.TrimSpace(stderr.String())
 		if strings.Contains(msg, "can't find session") {
 			return false, fmt.Errorf("tmux if-shell kill-session %s: %w: %s", sessionID, ErrNoSession, msg)

@@ -182,7 +182,9 @@ func (m *Module) abortSpawn(id, tmuxID, inst string, err error) {
 // the id now is not this op's); false is a kill that failed and may be tried again.
 func (m *Module) killSpawnSession(opID, tmuxID, inst string) (settled bool) {
 	killed, err := m.tmux.KillSessionIfInstance(tmuxID, inst)
-	if err != nil || !killed {
+	if errors.Is(err, context.DeadlineExceeded) {
+		m.logf("[team] spawn %s: kill_timeout", opID) // the session may still be there
+	} else if err != nil || !killed {
 		m.logf("[team] spawn %s: tmux session %s not killed (generation moved or gone): %v", opID, tmuxID, err)
 	}
 	return err == nil || errors.Is(err, tmux.ErrNoSession)
