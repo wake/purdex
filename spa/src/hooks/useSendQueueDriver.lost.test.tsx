@@ -436,6 +436,24 @@ describe('only time on a settled link counts towards the minute', () => {
     expect(mark()).toBe(t('deck.stage.not_delivered'))
   })
 
+  it('the drop was seen, then the pane left: the first evidence on return is live and still starts a full minute', async () => {
+    const { ui } = await entered()
+    lose()
+    drop()
+    const release = useConversationStore.getState().acquire(H, S) // another holder keeps the stream while the pane is away
+    ui.rerender(show(dashTab))
+    await tick(70_000)
+    changes()
+    lose()
+    ui.rerender(show(sessionTab))
+    expect(mark()).toBe(t('deck.stage.unknown'))
+    await tick(59_000)
+    expect(mark()).toBe(t('deck.stage.unknown'))
+    await tick(1_000)
+    expect(mark()).toBe(t('deck.stage.not_delivered'))
+    release()
+  })
+
   it.each([['without it', false], ['with it', true]])('a reset: nothing is concluded before the snapshot (%s)', async (_name, has) => {
     await entered()
     lose()
