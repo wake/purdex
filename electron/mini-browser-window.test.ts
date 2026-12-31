@@ -191,12 +191,13 @@ describe('MiniWindowManager guards its window', () => {
       const p = parent()
       const other = parent()
       let page = 1
-      const m = new MiniWindowManager(views() as never, () => [p, other].filter((w) => !w.isDestroyed()), () => page)
+      const v = views()
+      const m = new MiniWindowManager(v as never, () => [p, other].filter((w) => !w.isDestroyed()), () => page)
       m.open(p, 'https://example.com/')
       const mini = wins[2]
       m.moveToTab('mini-1')
       const { send } = wins[0].wc
-      return { m, p, other, mini, send, id: asked({ send })[3], replacePage: () => { page++ } }
+      return { m, p, other, mini, send, id: asked({ send })[3], replacePage: () => { page++ }, browseTo: (url: string) => v.getCurrentState.mockReturnValue({ url }) }
     }
 
     it('stays open when the target closes first, and the next try goes to another window', () => {
@@ -246,6 +247,17 @@ describe('MiniWindowManager guards its window', () => {
       expect(send).toHaveBeenCalledTimes(2)
       m.moved(p.webContents, id, true)
       expect(mini.close).not.toHaveBeenCalled()
+      m.moved(p.webContents, asked({ send })[3], true)
+      expect(mini.close).toHaveBeenCalledTimes(1)
+    })
+
+    it('stays open on the page it went to meanwhile, which can then be moved too', () => {
+      const { m, p, mini, send, id, browseTo } = moving()
+      browseTo('https://example.com/b')
+      m.moved(p.webContents, id, true)
+      expect(mini.close).not.toHaveBeenCalled()
+      m.moveToTab('mini-1')
+      expect(asked({ send }).slice(1, 3)).toEqual(['https://example.com/b', undefined])
       m.moved(p.webContents, asked({ send })[3], true)
       expect(mini.close).toHaveBeenCalledTimes(1)
     })

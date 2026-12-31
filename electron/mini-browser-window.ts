@@ -11,8 +11,8 @@ interface MiniWindowEntry {
   paneId: string
   parentWindow: BrowserWindow
   hostId?: string
-  /** The page was sent to `target`, whose page `page` has not answered yet. */
-  move?: { id: string; target: BrowserWindow; page: number | undefined }
+  /** `url` was sent to `target`, whose page `page` has not answered yet. */
+  move?: { id: string; url: string; target: BrowserWindow; page: number | undefined }
 }
 
 export class MiniWindowManager {
@@ -87,7 +87,7 @@ export class MiniWindowManager {
       if (!target) return // none, or not ready: keep the page here (#4490)
       const id = randomUUID()
       target.webContents.send('browser-view:open-in-tab', url, entry.hostId, id)
-      entry.move = { id, target, page: this.pageOf(target) }
+      entry.move = { id, url, target, page: this.pageOf(target) }
     } catch { /* no window took the page: keep it here (#4405) */ }
   }
 
@@ -97,7 +97,9 @@ export class MiniWindowManager {
       const { move } = entry
       if (move?.id !== id || move.target.isDestroyed() || move.target.webContents !== sender) continue
       entry.move = undefined
-      if (opened && !entry.window.isDestroyed()) entry.window.close() // triggers 'closed' → cleanup
+      // Browsed on while the answer was under way: that page is nowhere else.
+      if (!opened || this.viewManager.getCurrentState(entry.paneId)?.url !== move.url) continue
+      if (!entry.window.isDestroyed()) entry.window.close() // triggers 'closed' → cleanup
     }
   }
 
