@@ -89,9 +89,10 @@ export default function WorkerDeckPane({ hostId, executionId, isActive, isFocusT
   useLayoutEffect(() => { queueWriteRef.current = queueWrite })
   const handoff = useWorkerHandoff({ hostId, executionId, tabId, paneId, from, lease, st, problem, actionPending: queueWrite })
   // The adapter's port finds the lease through the registry at call time, so a queue that outlives this view never holds a stale one.
+  // Both are layout effects so they run before the queue driver's, which can send while this pane is still mounting.
   const leaseRef = useRef(lease)
-  useEffect(() => { leaseRef.current = lease })
-  useEffect(() => registerWorkerLease(hostId, executionId, {
+  useLayoutEffect(() => { leaseRef.current = lease })
+  useLayoutEffect(() => registerWorkerLease(hostId, executionId, {
     ensureLease: () => leaseRef.current.ensureLease(),
     forget: () => leaseRef.current.forget(),
   }), [hostId, executionId])
