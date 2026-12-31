@@ -1,6 +1,7 @@
 // spa/src/lib/conversations/send-queue-lost.ts — deck-send-lingering P1c (C2): what became of a message whose stage the daemon's ledger lost, judged from
 // what the App itself holds (the conversation, Claude Code's queue, the other stages). Pure. `unsure` is the safe answer: a wrong `absent` invites a
-// second send, a wrong `read` drops a message that never arrived.
+// second send, a wrong `read` drops a message that never arrived. `judgeQueue` (C3) writes the verdicts onto the send queue's entries.
+import type { HeaderRow, QueueEntry } from './send-queue'
 import type { ConversationItem, HeaderQueued, Stage, Turn, UserItem } from './types'
 
 /** The daemon reads an item or a row as a message's from this long before its Enter (stageEnterSlack). */
@@ -107,4 +108,64 @@ export function judgeLost(lost: readonly LostEntry[], tracked: readonly TrackedE
     return gone ? { kind: 'absent' } : unsure
   }
   return new Map(lost.map((e) => [e.id, verdict(e)]))
+}
+
+export interface Judged {
+  /** The entries found in the conversation, each with its item: the queue takes them off. */
+  read: Array<{ entry: QueueEntry; itemId: string }>
+  changed: boolean
+  /** When (App's clock) another entry has waited long enough to be called `absent`. */
+  next?: number
+}
+
+/**
+ * Judge the queue's lost entries and write `queued` / `absent` / `unsure` onto them; `lost` stays, so later evidence judges again. One still `sending` waits for
+ * its answer. Idempotent: the same evidence changes nothing the second time.
+ */
+export function judgeQueue(list: readonly QueueEntry[], spent: readonly HeaderRow[], ev: LostEvidence, owned: ReadonlySet<string>, now: number): Judged {
+  const judged = list.filter((e) => e.lost !== undefined && (e.state === 'sent' || e.state === 'maybe' || e.state === 'failed'))
+  const out: Judged = { read: [], changed: false }
+  if (judged.length === 0) return out
+  const handedAt = (e: QueueEntry): number => e.handedAt ?? e.startedAt
+  // a `superseded` one stays in: the item may be its own. A refused one sent nothing.
+  const tracked = list.filter((e) => !judged.includes(e) && e.state !== 'undo' && e.state !== 'failed' && e.stage?.stage !== 'read')
+    .map((e) => ({ text: e.text, hostFrom: e.lost?.from ?? e.stage?.entered_at }))
+  // rows another message already stands for, one to one
+  const claims = [...spent, ...list.filter((e) => !judged.includes(e) && e.matched && e.claimAt !== undefined).map((e) => ({ text: e.claimText!, at: e.claimAt! }))]
+  const shownRows = ev.shownRows.filter((r) => {
+    const i = claims.findIndex((c) => c.at === r.at && c.text === r.text.trimEnd())
+    if (i >= 0) claims.splice(i, 1)
+    return i < 0
+  })
+  const lost = judged.map((e) => ({ id: e.id, text: e.text, hostFrom: e.lost!.from, appHandedAt: handedAt(e) }))
+  const verdicts = judgeLost(lost, tracked, { ...ev, shownRows }, owned, now)
+  for (const e of judged) {
+    const v = verdicts.get(e.id)!
+    const due = handedAt(e) + ABSENT_AFTER_MS
+    if (due > now && (out.next === undefined || due < out.next)) out.next = due
+    if (v.kind === 'read') { out.read.push({ entry: e, itemId: v.itemId }); continue }
+    if (v.kind === 'queued') {
+      if (e.state === 'sent' && e.stage?.stage === 'queued' && e.matched && e.claimAt === v.row.at) continue
+      e.state = 'sent'
+      e.outcome = undefined
+      e.mode ??= 'fill'
+      e.handedAt = handedAt(e)
+      e.stage = { stage: 'queued', at: now, queue_at: v.row.at }
+      e.matched = true
+      e.claimAt = v.row.at
+      e.claimText = v.row.text.trimEnd()
+    } else if (v.kind === 'absent') {
+      if (e.state === 'failed' && e.stage?.reason === 'not_delivered') continue
+      e.state = 'failed'
+      e.outcome = undefined
+      e.stage = { stage: 'failed', at: now, reason: 'not_delivered' }
+    } else {
+      if (e.state === 'maybe' && e.stage?.stage === 'unknown') continue
+      e.state = 'maybe'
+      e.outcome = { kind: 'unknown', reason: 'not_seen' }
+      e.stage = { stage: 'unknown', at: now, reason: 'ledger_lost' }
+    }
+    out.changed = true
+  }
+  return out
 }

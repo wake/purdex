@@ -13,11 +13,20 @@ import type { ConversationItem, HeaderQueued, Stage, UserItem } from '../lib/con
 const NO_LINES: readonly HeaderQueued[] = []
 const NO_STAGES: Readonly<Record<string, Stage>> = {}
 
+/** What only the pane knows, for judging a message the daemon's ledger lost (send-queue-lost.ts). */
+export interface LostContext {
+  /** The header's own queue rows, drawn or not. */
+  rawRows: readonly HeaderQueued[] | undefined
+  queueCut: boolean
+  coveredFrom: number
+  live: boolean
+}
+
 /**
  * `sessionId` '' (the conversation is not ready) drives nothing and creates no queue. `headerQueued` is what the deck actually renders of Claude
  * Code's queue (`shownHeaderQueue`: nothing while the conversation is idle), so an entry is hidden only while a line really stands for it.
  */
-export function useSendQueueDriver(paneKey: string, hostId: string, sessionId: string, items: readonly ConversationItem[], headerQueued: readonly HeaderQueued[] = NO_LINES, stages: Readonly<Record<string, Stage>> = NO_STAGES): void {
+export function useSendQueueDriver(paneKey: string, hostId: string, sessionId: string, items: readonly ConversationItem[], headerQueued: readonly HeaderQueued[] = NO_LINES, stages: Readonly<Record<string, Stage>> = NO_STAGES, lost?: LostContext): void {
   const key = sessionId ? draftKey(paneKey, hostId, sessionId) : ''
   const queue = key ? sendQueueFor(key, () => unboundSendPort(hostId, sessionId)) : null
   const users = useMemo(() => items.filter((i): i is UserItem => i.type === 'user'), [items])
@@ -56,4 +65,13 @@ export function useSendQueueDriver(paneKey: string, hostId: string, sessionId: s
     queue.reconcile(users)
     return queue.subscribe(() => queue.reconcile(users))
   }, [queue, users])
+  // Judged last, from this render's items, rows and stages: the stages above may just have lost a message, and `reconcile` settles first.
+  const shownSig = JSON.stringify(headerQueued)
+  const rawSig = JSON.stringify(lost?.rawRows ?? NO_LINES)
+  const { queueCut, coveredFrom, live } = lost ?? {}
+  useLayoutEffect(() => {
+    if (!queue || live === undefined) return
+    queue.setEvidence({ items, stages, shownRows: JSON.parse(shownSig), rawRows: JSON.parse(rawSig), queueCut: queueCut!, coveredFrom: coveredFrom!, live })
+  }, [queue, items, stages, shownSig, rawSig, queueCut, coveredFrom, live])
+  useLayoutEffect(() => () => queue?.setEvidence(null), [queue])
 }
