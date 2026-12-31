@@ -29,12 +29,14 @@ func (m *Module) checkCallerDir(raw string) (string, error) {
 		if callerdb.Within(root, dir) && callerdb.Within(dir, root) {
 			return "", errors.New("dir must not be a repo or service root itself")
 		}
+		// by name, as Nexen compares them: a directory reached by another case of the root would be registered and then refused at every
+		// delegation
 		below = below || strings.HasPrefix(dir, strings.TrimSuffix(root, "/")+"/")
 	}
 	if !below {
 		return "", errors.New("dir must be below one of the repo or service roots")
 	}
-	data, err := filepath.EvalSymlinks(m.core.Cfg.DataDir)
+	data, err := filepath.EvalSymlinks(m.callersDataDir)
 	if err != nil {
 		return "", errors.New("the data directory cannot be resolved")
 	}

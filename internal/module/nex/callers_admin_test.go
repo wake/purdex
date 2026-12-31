@@ -15,7 +15,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/wake/purdex/internal/core"
 	"github.com/wake/purdex/internal/devices"
+	"github.com/wake/purdex/internal/middleware"
 	"github.com/wake/purdex/internal/nexcallers"
 )
 
@@ -111,6 +113,25 @@ func TestCallersAdmin_AdminOnly(t *testing.T) {
 	}
 }
 
+// A ticket the admin made carries the admin mark through the real authentication, on a request shaped like a handshake.
+func TestCallersAdmin_AdminTicket(t *testing.T) {
+	f := newCallersFixture(t, nil)
+	id, _ := f.create(t, "chat")
+	tickets := core.NewTicketStore()
+	h := middleware.TokenAuthWith(func() string { return "admin-token" }, tickets, nil)(f.mux)
+	ticket, err := tickets.GenerateFor(devices.Caller{Admin: true})
+	require.NoError(t, err)
+	r := httptest.NewRequest("GET", "/api/nex-callers?ticket="+ticket, nil)
+	r.Header.Set("Connection", "Upgrade")
+	r.Header.Set("Upgrade", "websocket")
+	r.Header.Set("Sec-WebSocket-Version", "13")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	assert.Equal(t, "admin_only", errorOf(rec))
+	assert.NotContains(t, rec.Body.String(), id)
+}
+
 func TestCallersAdmin_TokenOnce(t *testing.T) {
 	f := newCallersFixture(t, nil)
 	rec := f.do(adminCtx, "POST", "/api/nex-callers", f.createBody(t, "chat", map[string]any{"writable_paths": []string{"notes.md"}}))
@@ -168,6 +189,9 @@ func TestCallersAdmin_Validation(t *testing.T) {
 		"zero running":        {map[string]any{"max_running": 0}, 400, "bad_request"},
 		"negative turns":      {map[string]any{"max_turns_per_hour": -1}, 400, "bad_request"},
 		"zero seconds":        {map[string]any{"max_turn_seconds": 0}, 400, "bad_request"},
+		"null running":        {map[string]any{"max_running": json.RawMessage("null")}, 400, "bad_request"},
+		"null turns":          {map[string]any{"max_turns_per_hour": json.RawMessage("null")}, 400, "bad_request"},
+		"null seconds":        {map[string]any{"max_turn_seconds": json.RawMessage("null")}, 400, "bad_request"},
 		"fraction":            {map[string]any{"max_running": 1.5}, 400, "bad_request"},
 		"protected file":      {map[string]any{"writable_paths": []string{"CLAUDE.md"}}, 400, "bad_request"},
 		"protected config":    {map[string]any{"writable_paths": []string{".mcp.json"}}, 400, "bad_request"},

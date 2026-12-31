@@ -77,7 +77,7 @@
 
 ### 4.3 建立、列出
 
-只有管理權杖能用。沿用 `devices.IsAdmin` 的判斷：裝置、ticket、呼叫者自己都是 403 `admin_only`。
+只有管理權杖能用。沿用 `devices.IsAdmin` 的判斷，ticket 與呼叫者自己都是 403 `admin_only`；裝置在更外層就被擋下，是 403 `device_forbidden`。管理者簽的 ticket 會帶管理者身分，但只在 WebSocket 握手時有效，所以這幾條路由另外拒絕握手形狀的請求。
 
 | 動作 | API | CLI |
 |---|---|---|

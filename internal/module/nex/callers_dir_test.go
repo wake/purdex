@@ -63,3 +63,12 @@ func TestCheckCallerDir_DataDirOtherCase(t *testing.T) {
 		t.Errorf("accepted as %q", got)
 	}
 }
+
+// Cfg is rewritten under its own lock while requests run; the directory in use is the one from the start.
+func TestCheckCallerDir_DataDirOfTheStart(t *testing.T) {
+	f := newCallersFixture(t, nil)
+	f.m.core.Cfg.DataDir = t.TempDir()
+	if got, err := f.m.checkCallerDir(f.dataDir); err == nil {
+		t.Errorf("accepted as %q", got)
+	}
+}

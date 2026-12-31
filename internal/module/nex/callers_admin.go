@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/gorilla/websocket"
 	"lab.protype.tw/wake/nexen/sandbox"
 
 	"github.com/wake/purdex/internal/devices"
@@ -33,6 +34,7 @@ const (
 
 // openCallers opens the callers' database. A failure leaves the engine alone: only these routes answer 503.
 func (m *Module) openCallers(dataDir string) {
+	m.callersDataDir = dataDir
 	st, err := callerdb.Open(filepath.Join(dataDir, callersDBFile), time.Now)
 	if err != nil {
 		m.logf("nex: scoped callers unavailable: %v", err)
@@ -47,11 +49,12 @@ func (m *Module) registerCallerAdmin(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE "+callersPath+"/{id}", m.callersAdmin(m.handleRevokeCaller))
 }
 
-// callersAdmin lets only the admin mark through: a device, a ticket and a caller are not "no device, so the admin".
+// callersAdmin lets only the admin's bearer through. A device or a caller has no admin mark. A one-time ticket the admin made does,
+// but it is taken only on a WebSocket handshake, and nothing here is one.
 func (m *Module) callersAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if !devices.IsAdmin(r.Context()) {
+		if !devices.IsAdmin(r.Context()) || websocket.IsWebSocketUpgrade(r) {
 			httpx.WriteError(w, http.StatusForbidden, "admin_only", "managing callers needs the admin token")
 			return
 		}
@@ -91,7 +94,10 @@ type createCallerRequest struct {
 	Models        []string `json:"models"`
 	Efforts       []string `json:"efforts"`
 	WritablePaths []string `json:"writable_paths"`
-	callerLimits           // a member that is left out keeps its default
+	// Set to the defaults before decoding, so a member that is left out keeps its default and a null makes it nil.
+	MaxRunning      *int `json:"max_running"`
+	MaxTurnsPerHour *int `json:"max_turns_per_hour"`
+	MaxTurnSeconds  *int `json:"max_turn_seconds"`
 }
 
 // problem is what is wrong with the request, or "". The name and the directory are checked where they are used.
@@ -107,8 +113,10 @@ func (q createCallerRequest) problem() string {
 			}
 		}
 	}
-	if q.MaxRunning < 1 || q.MaxTurnsPerHour < 1 || q.MaxTurnSeconds < 1 {
-		return "max_running, max_turns_per_hour and max_turn_seconds must be at least 1"
+	for _, n := range []*int{q.MaxRunning, q.MaxTurnsPerHour, q.MaxTurnSeconds} {
+		if n == nil || *n < 1 {
+			return "max_running, max_turns_per_hour and max_turn_seconds must be at least 1"
+		}
 	}
 	if err := sandbox.ValidateWritablePaths(q.WritablePaths); err != nil {
 		return err.Error()
@@ -123,7 +131,8 @@ func (q createCallerRequest) problem() string {
 
 func (m *Module) handleCreateCaller(w http.ResponseWriter, r *http.Request) {
 	bad := func(code, detail string) { httpx.WriteError(w, http.StatusBadRequest, code, detail) }
-	req := &createCallerRequest{callerLimits: callerLimits{defaultCallerRunning, defaultCallerTurns, defaultCallerTurnSecs}}
+	running, turns, secs := defaultCallerRunning, defaultCallerTurns, defaultCallerTurnSecs
+	req := &createCallerRequest{MaxRunning: &running, MaxTurnsPerHour: &turns, MaxTurnSeconds: &secs}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, callersBody))
 	dec.DisallowUnknownFields()
 	err := dec.Decode(&req) // a JSON null makes req nil
@@ -151,7 +160,7 @@ func (m *Module) handleCreateCaller(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, token, err := m.callers.Create(callerdb.Spec{Name: req.Name, Dir: dir, Models: req.Models, Efforts: req.Efforts, WritablePaths: req.WritablePaths,
-		MaxRunning: req.MaxRunning, MaxTurnsPerHour: req.MaxTurnsPerHour, MaxTurnSeconds: req.MaxTurnSeconds})
+		MaxRunning: *req.MaxRunning, MaxTurnsPerHour: *req.MaxTurnsPerHour, MaxTurnSeconds: *req.MaxTurnSeconds})
 	switch {
 	case errors.Is(err, callerdb.ErrBadName):
 		bad("bad_request", err.Error())
@@ -162,7 +171,7 @@ func (m *Module) handleCreateCaller(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		m.callersFailed(w, "create", err)
 	default:
-		m.logf("nex: caller %s (%s) created for %s", c.ID, c.Name, c.Dir)
+		m.logf("nex: caller %s (%s) created for %+q", c.ID, c.Name, c.Dir)
 		httpx.WriteJSON(w, http.StatusCreated, struct {
 			callerView
 			Token string `json:"token"`
