@@ -7,7 +7,7 @@ import { flushSync } from 'react-dom'
 import { ChatCircleDots, Check } from '@phosphor-icons/react'
 import { answerAsk, buildAnswers, checkReply, replyToAsk, type AskDecideResult, type OpenAsk, type ReplyRefusal } from '../../lib/conversations/asks'
 import { dockKey, dockSignature, readDockDraft, writeDockDraft, type DockDraft } from '../../lib/conversations/dock-memory'
-import { beginDockSend, endDockSend, forgetDockSend, showDockFailure } from '../../lib/conversations/dock-send-memory'
+import { beginDockSend, dismissDockFailure, endDockSend, showDockFailure } from '../../lib/conversations/dock-send-memory'
 import { noteDeckPane } from '../../lib/conversations/fold-memory'
 import { selectAskChatV1, useNexHostStore } from '../../stores/useNexHostStore'
 import { useI18nStore } from '../../stores/useI18nStore'
@@ -51,7 +51,7 @@ function AskCard({ card, ctx, askChat }: CardProps) {
   const failed = send?.state === 'failed' && (send.sig === null || send.sig === sig) ? send.failure : null
   useEffect(() => { if (failed) showDockFailure(key, sig) }, [failed, key, sig])
   const scroll = useRef<HTMLDivElement>(null)
-  const update = (next: DockDraft) => { setDraft(next); writeDockDraft(key, next); setRefusal(null); forgetDockSend(key) }
+  const update = (next: DockDraft) => { setDraft(next); writeDockDraft(key, next); setRefusal(null); dismissDockFailure(key) }
 
   if (phase.kind === 'changed') {
     return <Shell><div data-testid="dock-locked" role="status" className="min-h-0 overflow-y-auto py-2 deck-t-up text-text-muted">{t('deck.dock.changed')}</div></Shell>

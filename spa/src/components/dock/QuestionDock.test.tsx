@@ -552,6 +552,18 @@ describe('the send lock follows the approval, not the card', () => {
   })
 })
 
+describe('a send that went through', () => {
+  it('stays ours when the card is touched before the close arrives: no lock', async () => {
+    asks.answerAsk.mockResolvedValue({ ok: true })
+    const view = render(<QuestionDock ctx={ctxOf([approval('a1')])} />)
+    pickAll()
+    await act(async () => { fireEvent.click(screen.getByTestId('dock-submit')) })
+    fireEvent.click(option(0))
+    view.rerender(<QuestionDock ctx={ctxOf([])} />)
+    expect(screen.queryByTestId('question-dock')).toBeNull()
+  })
+})
+
 describe('the result of a send whose questions were replaced meanwhile (#4416)', () => {
   const one = (question: string) => approval('a1', {}, { questions: [{ question, multiSelect: false, options: [{ label: '甲案' }, { label: '乙案' }] }] })
   /** Sends the first questions' answer, draws the second ones under the same id, then lets the send end with `r`. */

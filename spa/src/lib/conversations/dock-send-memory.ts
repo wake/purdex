@@ -45,6 +45,11 @@ export function showDockFailure(key: string, sig: string): void {
   if (s?.state === 'failed' && s.sig === null) set(key, { ...s, sig })
 }
 
+/** The reader touched the card: what it said of the last send goes. */
+export function dismissDockFailure(key: string): void {
+  if (sends.get(key)?.state === 'failed') set(key, null)
+}
+
 /** Forgets how a send ended; one still on its way stays. */
 export function forgetDockSend(key: string): void {
   const s = sends.get(key)
