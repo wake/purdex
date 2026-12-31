@@ -26,6 +26,7 @@ func newSock(t *testing.T) string {
 		t.Skip("tmux not found")
 	}
 	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_PANE", "") // the caller's own pane id (%0, %1…) would name a pane of the private server and decide where a bare attach lands
 	sock := fmt.Sprintf("ctl-%d-%d", os.Getpid(), sockSeq.Add(1))
 	t.Cleanup(func() { exec.Command("tmux", "-L", sock, "kill-server").Run() })
 	return sock
