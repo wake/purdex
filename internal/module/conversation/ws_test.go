@@ -278,6 +278,7 @@ func TestWS_AfterCatchesUpWithExactlyTheMissedChanges(t *testing.T) {
 			t.Fatalf("turn %d was not missed", ch.Turn.Index)
 		}
 	}
+	c.expect("conversation.stages")
 	c.expect("approvals.snapshot")
 	// a stale cursor gets a snapshot first
 	c2 := e.connect(srv, "?after=ffffffffffffffff:3")
@@ -895,6 +896,7 @@ func TestWS_ResumeFromACursorGetsTheCurrentCapabilities(t *testing.T) {
 	srv := e.server()
 	c := e.connect(srv, "?after="+snap.Cursor)
 	c.expect("conversation.changes")
+	c.expect("conversation.stages")
 	c.expect("approvals.snapshot")
 	fr := c.expect("conversation.capabilities")
 	if !strings.Contains(string(fr.Value), `"send":"prompt"`) {

@@ -152,3 +152,20 @@ func TestProviderWS_ReadOnlyTakesNoneOfClaudesState(t *testing.T) {
 	}
 	assert.Equal(t, stageEntered, claudeStage(e), "the fake's polls must not move Claude Code's stage")
 }
+
+// The whole-ledger frame of a cursor resume is Claude Code's state: a readOnly provider's resume has none.
+func TestProviderWS_ReadOnlyResumeSendsNoStages(t *testing.T) {
+	e, _ := wsEnv(t)
+	f := addFake(t, e, nil)
+	f.env.transcript(idleTurns(1))
+	e.mod.stages.begin(sid, "a", "x", time.Now())
+	snap := decode(t, e.get(fakeURL))
+	url := "ws" + strings.TrimPrefix(e.server().URL, "http") + "/ws/conversations/fake/" + sid + "?after=" + snap.Cursor
+	conn, _, err := websocket.DefaultDialer.Dial(url, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { conn.Close() })
+	c := &wsClient{t: t, conn: conn}
+	c.expect("conversation.changes")
+	c.expect("approvals.snapshot")
+	noFrameWithin(t, c, 150*time.Millisecond)
+}

@@ -83,7 +83,7 @@ type wsConn struct {
 	sentRev uint64
 	// what the last capabilities frame (or the snapshot) said about sending: a change is pushed (U3-2)
 	caps capsKey
-	// the stage ledger's seq this connection has been told about (the snapshot sets it; a frame moves it)
+	// the stage ledger's seq this connection has been told about (the snapshot or a resume's whole ledger sets it; a frame moves it)
 	stagesSeq uint64
 }
 
@@ -123,6 +123,22 @@ func (c *wsConn) pushStages() bool {
 		return true
 	}
 	if !c.enqueue("conversation.stages", map[string]any{"stages": list}) {
+		return false
+	}
+	c.stagesSeq = seq
+	return true
+}
+
+// sendAllStages follows a cursor resume with the whole ledger ("full"): the App cannot otherwise know which ids were
+// deleted while it was away, so it replaces its set with this one. An empty ledger is said too.
+func (c *wsConn) sendAllStages() bool {
+	if !c.m.keepsStages(c.p) {
+		return true
+	}
+	l := c.m.ledger(c.p)
+	seq := l.seqOf(c.sid) // read before the stages: a change in between is sent again, never lost
+	list, _ := l.snapshot(c.sid, c.m.tuning().now())
+	if !c.enqueue("conversation.stages", map[string]any{"full": true, "stages": list}) {
 		return false
 	}
 	c.stagesSeq = seq
@@ -308,14 +324,14 @@ func (m *Module) handleWS(w http.ResponseWriter, r *http.Request) {
 	c.follow()
 }
 
-// sendFirst queues the first conversation frame: the catch-up from a valid cursor, else a snapshot.
+// sendFirst queues the first conversation frames: the catch-up from a valid cursor and the whole ledger, else a snapshot.
 func (c *wsConn) sendFirst(hasAfter bool, afterEpoch string, afterRev uint64) bool {
 	if hasAfter {
 		inc := c.entry.Increment(afterEpoch, afterRev)
 		if !inc.Stale {
 			if body, ok := c.m.encodeIncrement(c.m.echoEntry(c.p, c.entry), inc, c.sid, c.hostID, frameOverhead); ok {
 				c.setPosition(inc.Cursor)
-				return c.enqueue("conversation.changes", json.RawMessage(body))
+				return c.enqueue("conversation.changes", json.RawMessage(body)) && c.sendAllStages()
 			}
 		}
 	}
