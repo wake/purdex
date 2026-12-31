@@ -20,7 +20,7 @@ const show = (reason: string | undefined, url = 'http://localhost:3000/x', hostI
   render(<BrowserLoadError error={{ code, url, reason }} hostId={hostId} onRetry={() => {}} />)
 
 const CASES: [string, string, string][] = [
-  ['port-closed', 'Nothing is running on port 3000 of Air', 'Air 的 3000 沒有服務在執行'],
+  ['port-closed', 'Nothing is running on port 3000 of Air', 'Air 的 port 3000 沒有服務在執行'],
   ['host-offline', "Can't reach Air", '連不到 Air'],
   ['unauthorized', 'Air needs to be paired again', 'Air 需要重新配對'],
   ['unsupported', 'Update Purdex on Air first', '請先更新 Air 的 Purdex'],
@@ -60,6 +60,11 @@ describe('BrowserLoadError on a host pane', () => {
     show(reason, undefined, 'h1', -102)
     expect(screen.getByText('The site refused to connect')).toBeInTheDocument()
     expect(screen.queryByText(/browser\.error/)).toBeNull()
+  })
+
+  it('a url that cannot be parsed: the general text, not a crash', () => {
+    show('port-closed', 'http://', 'h1', -102)
+    expect(screen.getByText('The site refused to connect')).toBeInTheDocument()
   })
 
   it('a pane without a host ignores a reason', () => {

@@ -823,7 +823,7 @@
   "browser.error.timeout": "網站太久沒有回應",
   "browser.error.cert": "網站的憑證有問題，無法安全連線",
   "browser.error.other": "無法載入網頁（{{code}}）",
-  "browser.error.port_closed": "{{host}} 的 {{port}} 沒有服務在執行",
+  "browser.error.port_closed": "{{host}} 的 port {{port}} 沒有服務在執行",
   "browser.error.host_offline": "連不到 {{host}}",
   "browser.error.unauthorized": "{{host}} 需要重新配對",
   "browser.error.unsupported": "請先更新 {{host}} 的 Purdex",
