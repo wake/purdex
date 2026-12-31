@@ -97,7 +97,7 @@ type Spec struct {
     MaxRunning, MaxTurnsPerHour, MaxTurnSeconds int
 }
 type Caller struct { ID string; Spec; CreatedAt, LastUsedAt, RevokedAt int64 } // Unix ms；沒有雜湊
-var ErrNotFound, ErrBadName, ErrNameInUse, ErrDirOverlaps error
+var ErrNotFound, ErrBadName, ErrBadDir, ErrNameInUse, ErrDirOverlaps error
 func Open(path string, now func() time.Time) (*Store, error)
 func (s *Store) Create(sp Spec) (Caller, string, error)   // 第二個值是權杖
 func (s *Store) List() ([]Caller, error)                  // 含已撤銷，依建立時間
@@ -366,6 +366,7 @@ func (g *callerGateway) runTurn(w http.ResponseWriter, r *http.Request, c caller
 - [ ] `TestCreate_Lists`（T5）：model、effort 漏帶與名單外；`writable_paths` 名單外、名單為空、`./a`、名單內但 `cwd` 是子目錄；label 鍵 `pdx.x`。
 - [ ] `TestCreate_Rejected`：引擎回 200 但 `state` 是 `rejected`、`reject_reason` 帶合成 uuid，回應有 `state`、沒有 uuid，稽核代碼是 `rejected`。
 - [ ] `TestCreate_ServerFilled`（T9）：引擎收到的 `origin`、`pdx.caller`、`cwd` 是伺服端的值，沒有 `X-Pdx-Client` 與 `Authorization`。
+- [ ] `TestCreate_DirSwapped`：兩個呼叫者 A、B。登記後把 A 的目錄換成指向 B 目錄的 symlink，A 的委派被拒絕，引擎沒被呼叫。建立權杖時擋不住這件事（`callerdb` 的檢查和檔案系統不是同一個交易），擋住它的是每次委派都重新解析。
 - [ ] `TestCreate_RealEngine`：真引擎加假 claude，建立後列上的 `principal_id` 是呼叫者的名稱，`effective_profile` 是 `confined`。
 - [ ] `TestCreate_Concurrent`（T11）：上限 2，同時送 8 個，引擎恰好收到 2 個，其餘 429。
 - [ ] `TestCreate_ClientGone`：引擎處理途中取消請求，引擎的 context 沒被取消，稽核有結果，那一筆算進上限。
@@ -395,6 +396,7 @@ func (g *callerGateway) runTurn(w http.ResponseWriter, r *http.Request, c caller
 - [ ] `TestStop_WithoutAudit`：稽核壞掉時 `terminate`、`interrupt` 都仍到引擎。
 - [ ] `TestStop_WhileCreating`：建立卡在引擎裡時，對另一筆的 `terminate` 不必等。
 - [ ] `TestWrite_RevokedWhileWaiting`：`attach`、`archive` 等鎖時被撤銷，是 401，引擎沒被呼叫。
+- [ ] `TestSend_DirSwapped`：真引擎。`idle` 之後把目錄換成指向另一個呼叫者目錄的 symlink 再送訊息，假的 claude 沒有被啟動。這條路由引擎擋：每一輪開始前都重新解析（`N/execution/admission.go` 的 `recheckCwd`），閘道不重查。
 - [ ] `TestCallerWrite_RealEngine`：建立 → 等到 idle → attach → 送訊息 → 再等到 idle → terminate → archive，走完一次；等待用事件，不用 sleep。
 - [ ] 改壞：`idle` 在拿鎖前判斷；其中一條路由拿掉 `owned`。
 - [ ] 實作、commit。
