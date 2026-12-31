@@ -214,7 +214,7 @@ describe('reconnecting', () => {
     await flush()
     lastSock().opts.onFrame(f(1, 'approval', { op: 'opened', approval: { id: 'a1' } }))
     expect(entry()?.doc.approvals).toHaveLength(1)
-    lastSock().opts.onClose({ gap: false })
+    lastSock().opts.onClose({ gap: false, failed: false })
     expect(entry()?.doc.approvals).toEqual([])
   })
 
