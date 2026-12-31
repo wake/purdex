@@ -102,6 +102,22 @@ describe('acquire — the first read, then the stream', () => {
   })
 })
 
+describe('conversation.stages: what replaces the held stages', () => {
+  const held = { client_msg_id: 'm1', stage: 'queued', at: 1 }
+  it.each([
+    ['full with an empty list', { full: true, stages: [] }, []],
+    ['full without the field', { full: true }, ['m1']],
+    ['full with null', { full: true, stages: null }, ['m1']],
+    ['full: false', { full: false, stages: [] }, ['m1']],
+  ])('%s', async (_name, value, left) => {
+    useConversationStore.getState().acquire(H, S)
+    await flush()
+    lastSock().opts.onFrame(f(1, 'conversation.stages', { stages: [held] }))
+    lastSock().opts.onFrame(f(2, 'conversation.stages', value))
+    expect(Object.keys(entry()!.doc.stages)).toEqual(left)
+  })
+})
+
 describe('ref-counting and the 30 s close', () => {
   it('two holders share one connection', async () => {
     const { acquire } = useConversationStore.getState()

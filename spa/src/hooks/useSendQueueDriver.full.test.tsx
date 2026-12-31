@@ -34,8 +34,9 @@ const snap: Snapshot = {
   header, window: { first_index: 0, last_index: 0, total_turns: 0, has_more_before: false }, cursor: 'e:1',
 }
 const incr = (cursor: string): Increment => ({ changes: [], header, cursor })
+let answer: SendOutcome
 const port: SendPort = {
-  submit: () => Promise.resolve<SendOutcome>({ kind: 'handed', mode: 'fill' }),
+  submit: () => Promise.resolve(answer),
   interrupt: () => Promise.resolve<SendOutcome>({ kind: 'accepted' }),
 }
 const NO_ITEMS: ConversationItem[] = []
@@ -48,6 +49,7 @@ function Pane() {
 
 beforeEach(() => {
   vi.useFakeTimers(); vi.setSystemTime(1_000_000)
+  answer = { kind: 'handed', mode: 'fill' }
   socks.list = []
   api.snapshot.mockReset().mockResolvedValue(snap)
   api.increment.mockReset().mockResolvedValue({ kind: 'changes', increment: incr('e:2') })
@@ -63,8 +65,8 @@ const t = (key: string) => useI18nStore.getState().t(key)
 const mark = () => screen.getByTestId('stage-mark').textContent
 const buttons = () => Array.from(screen.getByTestId('queued-message').querySelectorAll('button'), (b) => b.textContent)
 
-/** A message handed over and reported `queued` on the first connection. */
-async function queued() {
+/** A message sent on a connected pane, on a host with stages. */
+async function sendOne() {
   const q = sendQueueFor(KEY, () => port)
   render(<Pane />)
   act(() => { useConversationStore.getState().acquire('h', S); useUnattendedStore.getState().setStagesSupport('h', 'yes') })
@@ -72,6 +74,12 @@ async function queued() {
   let id = ''
   act(() => { id = q.enqueue('hello there') })
   await tick(UNDO_MS)
+  return { q, id }
+}
+
+/** A message handed over and reported `queued` on the first connection. */
+async function queued() {
+  const { q, id } = await sendOne()
   const st: Stage = { client_msg_id: id, stage: 'queued', at: 1_002_000, entered_at: 1_001_000, queue_at: 1_002_000 }
   frame('conversation.changes', incr('e:1'))
   stages([st])
@@ -101,6 +109,19 @@ describe('a resumed stream and the full stage list', () => {
     expect(q.entries()[0]).toMatchObject({ state: 'maybe', stage: { stage: 'unknown', reason: 'ledger_lost' } })
     expect(mark()).toBe(t('deck.stage.unknown'))
     expect(buttons()).toEqual([t('deck.send.resend'), t('deck.send.dismiss')])
+  })
+
+  it('a refusal the App already knows keeps its reason and 「再試一次」', async () => {
+    answer = { kind: 'refused', reason: 'input_not_empty', status: 409 }
+    const { q, id } = await sendOne()
+    frame('conversation.changes', incr('e:1'))
+    stages([{ client_msg_id: id, stage: 'failed', at: 1_002_000, reason: 'input_not_empty' }])
+    const failed = mark()
+    await resume()
+    stages([], true)
+    expect(q.entries()[0]).toMatchObject({ state: 'failed', stage: { stage: 'failed', reason: 'input_not_empty' } })
+    expect(mark()).toBe(failed)
+    expect(buttons()).toEqual([t('deck.send.retry'), t('deck.send.dismiss')])
   })
 
   it('a full list that still has it leaves it 「在佇列」, however long after', async () => {
