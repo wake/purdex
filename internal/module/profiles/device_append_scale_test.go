@@ -13,8 +13,8 @@ import (
 	"github.com/wake/purdex/internal/profilehash"
 )
 
-// cpuTime is the CPU this process has used. Unlike the clock it does not count waiting for a core on a busy host. No test in
-// this package is parallel, so what is measured is the caller's own work.
+// cpuTime is the CPU this whole process has used, every goroutine included. Unlike the clock it does not count waiting for a
+// core on a busy host. No test in this package is parallel, so little besides the caller's own work is in it.
 func cpuTime(t *testing.T) time.Duration {
 	t.Helper()
 	var ru syscall.Rusage
