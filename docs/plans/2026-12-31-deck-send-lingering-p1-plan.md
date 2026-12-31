@@ -83,7 +83,7 @@
 - 交出去的時間用 `handedAt`，沒有就用 `startedAt`（HTTP 回應遺失時）；`sending` 的不判斷。
 - `tracked` 包含 `superseded` 的。先跑 `reconcile` 再判斷。已被別則認領的列不傳進去。
 - 有 `lost` 的一則，`setStages` 不再把它改回 `ledger_lost`，否則每次更新都會蓋掉結論。
-- `SendQueue.setEvidence(ev | null)`：存下並判斷。判斷的時機只有這裡、`settle` 之後、以及 lost 滿 60 秒的計時器（自己一個，不併進 B2：B2 只排每則訊息自己的期限）。`live` 為假或沒有證據就不判斷。
+- `SendQueue.setEvidence(ev | null)`：存下並判斷。判斷的時機只有這裡、`settle` 之後、以及 lost 滿 60 秒的計時器（自己一個，不併進 B2：B2 只排每則訊息自己的期限）。`live` 為假或沒有證據就不判斷。從不能判斷（沒有證據或 `live` 為假）變成能判斷時，還沒下結論的重新起算 60 秒。
 - `queued` → `sent` 加本機的 `queued` 標記；`absent` → `failed` 加 `{ stage: 'failed', reason: 'not_delivered' }`；`read` → 移除並認領項目。`lost` 都保留，讓後來的證據再判斷。
 - `useSendQueueDriver` 加一個選填參數（原始 header、`coveredFrom`、連線是否即時），放在三個既有 effect **之後**的一個 effect 裡送 `setEvidence`，卸載時送 `null`。`SessionPaneContent` 傳；`WorkerDeckPane` 沒有階段，不傳。
 - `stage-mark.ts` 對應 `not_delivered`；語系檔加 `deck.stage.not_delivered`（所有語系）。
