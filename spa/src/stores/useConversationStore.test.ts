@@ -209,6 +209,15 @@ describe('reconnecting', () => {
     expect(socks.list.length).toBe(before + 1)
   })
 
+  it('a question that came without an approvals.snapshot goes with its connection too', async () => {
+    useConversationStore.getState().acquire(H, S)
+    await flush()
+    lastSock().opts.onFrame(f(1, 'approval', { op: 'opened', approval: { id: 'a1' } }))
+    expect(entry()?.doc.approvals).toHaveLength(1)
+    lastSock().opts.onClose({ gap: false })
+    expect(entry()?.doc.approvals).toEqual([])
+  })
+
   // the approvals are the current connection's atomic set: with it gone they are unknown, never "still open"
   it('the open approvals are cleared when the stream is lost and come back with the next approvals.snapshot', async () => {
     useConversationStore.getState().acquire(H, S)

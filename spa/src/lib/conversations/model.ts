@@ -209,7 +209,7 @@ export function applyApprovals(doc: ConversationDoc, approvals: ConversationAppr
 
 /** The connection is gone, and what is open with it: nothing stays answerable until the next `approvals.snapshot`. */
 export function dropApprovals(doc: ConversationDoc): ConversationDoc {
-  return doc.approvalsKnown ? { ...doc, approvals: [], approvalsKnown: false } : doc
+  return doc.approvalsKnown || doc.approvals.length > 0 ? { ...doc, approvals: [], approvalsKnown: false } : doc
 }
 
 /** `approval {op}`: opened adds (or replaces by id), closed removes. */
