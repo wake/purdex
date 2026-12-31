@@ -17,8 +17,9 @@ const (
 
 	availWarnFrac = 0.20
 	availDangMB   = 1536
-	swapWarnMB    = 512
-	swapGrowDang  = 1024 // MB within swapGrowWindow
+	// growth, not swap in use: swapped-out pages do not come back by themselves
+	swapGrowWarn = 512  // MB within swapGrowWindow
+	swapGrowDang = 1024 // MB within swapGrowWindow
 
 	swapGrowWindow = time.Minute
 	riseAfter      = 10 * time.Second // a worse level must hold this long
@@ -63,7 +64,7 @@ func (p *LinuxPressure) target(now time.Time, totalMB, availMB, swapUsedMB int, 
 	}
 
 	dang := availMB < availDangMB || grew > swapGrowDang
-	warn := float64(availMB) < availWarnFrac*float64(totalMB) || swapUsedMB > swapWarnMB
+	warn := float64(availMB) < availWarnFrac*float64(totalMB) || grew > swapGrowWarn
 	if psi != nil {
 		dang = dang || PSIDanger(*psi)
 		warn = warn || PSIWarn(*psi)
