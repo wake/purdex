@@ -243,9 +243,9 @@ func TestProbeSuperseded_SecondDetectorOnTheSameBaselineWins(t *testing.T) {
 	wantSuperseded(t, m, applied, drops, sub.SendCh(), agentpkg.StatusIdle)
 }
 
-// wantMinimal: the probe applied, and with no projection to build from it sent
-// the bare frame and set the light itself.
-func wantMinimal(t *testing.T, m *Module, applied bool, sub <-chan []byte) {
+// wantMinimal: the probe applied and, with no projection to build from, sent
+// the bare frame; the session's light is want.
+func wantMinimal(t *testing.T, m *Module, applied bool, sub <-chan []byte, want agentpkg.Status) {
 	t.Helper()
 	if !applied {
 		t.Error("applied = false, want true")
@@ -254,16 +254,23 @@ func wantMinimal(t *testing.T, m *Module, applied bool, sub <-chan []byte) {
 	if len(got) != 1 || got[0].Status != string(agentpkg.StatusError) || got[0].Source != "" {
 		t.Errorf("events = %+v, want one minimal error frame", got)
 	}
-	wantSessionLight(t, m, "after the probe", agentpkg.StatusError)
+	wantSessionLight(t, m, "after the probe", want)
 }
 
-func TestProbeSuperseded_MinimalFrameStillMovesTheLight(t *testing.T) {
+// syncedIdle stands for a newer hook whose emit slot has synced the light.
+func syncedIdle(m *Module) {
+	m.mu.Lock()
+	m.currentStatus["work"] = agentpkg.StatusIdle
+	m.mu.Unlock()
+}
+
+func TestProbeSuperseded_MinimalFrame(t *testing.T) {
 	t.Run("no projection", func(t *testing.T) {
 		m := supersededModule(t, nil)
 		deleteSeededFrame(t, m)
 		sub := m.core.Events.AddTestSubscriber()
 		applied, _ := probeInGap(m, "")
-		wantMinimal(t, m, applied, sub.SendCh())
+		wantMinimal(t, m, applied, sub.SendCh(), agentpkg.StatusError)
 	})
 	t.Run("write failed", func(t *testing.T) {
 		m := supersededModule(t, func(m *Module) {
@@ -273,7 +280,7 @@ func TestProbeSuperseded_MinimalFrameStillMovesTheLight(t *testing.T) {
 		})
 		sub := m.core.Events.AddTestSubscriber()
 		applied, _ := probeInGap(m, "")
-		wantMinimal(t, m, applied, sub.SendCh())
+		wantMinimal(t, m, applied, sub.SendCh(), agentpkg.StatusRunning)
 	})
 	t.Run("slot read failed", func(t *testing.T) {
 		m := supersededModule(t, nil)
@@ -285,6 +292,25 @@ func TestProbeSuperseded_MinimalFrameStillMovesTheLight(t *testing.T) {
 		}
 		sub := m.core.Events.AddTestSubscriber()
 		applied, _ := probeInGap(m, "")
-		wantMinimal(t, m, applied, sub.SendCh())
+		wantMinimal(t, m, applied, sub.SendCh(), agentpkg.StatusRunning)
+	})
+	t.Run("no projection, newer light in the gap", func(t *testing.T) {
+		m := supersededModule(t, syncedIdle)
+		deleteSeededFrame(t, m)
+		sub := m.core.Events.AddTestSubscriber()
+		applied, _ := probeInGap(m, "")
+		wantMinimal(t, m, applied, sub.SendCh(), agentpkg.StatusIdle)
+	})
+	t.Run("slot read failed, newer light synced", func(t *testing.T) {
+		m := supersededModule(t, nil)
+		orig := projectionForSessionFn
+		t.Cleanup(func() { projectionForSessionFn = orig })
+		projectionForSessionFn = func(m *Module, _, _ string) (*SessionProjection, error) {
+			syncedIdle(m)
+			return nil, errors.New("boom")
+		}
+		sub := m.core.Events.AddTestSubscriber()
+		applied, _ := probeInGap(m, "")
+		wantMinimal(t, m, applied, sub.SendCh(), agentpkg.StatusIdle)
 	})
 }
