@@ -103,7 +103,14 @@ func (h hungPane) CapturePaneContent(string, int) (string, error) {
 func TestPaneText_IsBounded(t *testing.T) {
 	h := hungPane{tmuxOps: tmux.NewFakeExecutor(), release: make(chan struct{})}
 	defer close(h.release)
-	if got := (&Module{tmux: h}).paneText("%0", 10*time.Millisecond); got != "" {
-		t.Fatalf("got %d bytes from a pane that never answered", len(got))
+	got := make(chan string, 1)
+	go func() { got <- (&Module{tmux: h}).paneText("%0", 10*time.Millisecond) }()
+	select {
+	case text := <-got:
+		if text != "" {
+			t.Fatalf("got %d bytes from a pane that never answered", len(text))
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("still waiting for a pane that never answers")
 	}
 }
