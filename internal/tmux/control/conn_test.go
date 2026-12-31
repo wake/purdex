@@ -26,6 +26,7 @@ func newSock(t *testing.T) string {
 		t.Skip("tmux not found")
 	}
 	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_PANE", "") // the caller's own pane id (%0, %1…) would name a pane of the private server and decide where a bare attach lands
 	sock := fmt.Sprintf("ctl-%d-%d", os.Getpid(), sockSeq.Add(1))
 	t.Cleanup(func() { exec.Command("tmux", "-L", sock, "kill-server").Run() })
 	return sock
@@ -121,6 +122,19 @@ func TestConnDetachReconnects(t *testing.T) {
 }
 
 // Guard 1 alone: the session the Conn creates carries its own session-level detach-on-destroy on.
+// tmux 3.7 refuses send-keys while the server's most recently active client is read-only. On a host where nobody has a terminal
+// open that client is this connection, and every key the daemon sent failed with "client is read-only" (#4514).
+func TestConnDoesNotStopOtherClientsSendingKeys(t *testing.T) {
+	sock := newSock(t)
+	newSession(t, sock, "-s", "a", "cat")
+	c, _ := startConn(t, sock)
+	waitReady(t, c, 2*time.Second)
+	if got := tmuxOut(t, sock, "list-clients", "-F", "#{client_readonly}"); got != "0" {
+		t.Fatalf("the control client's client_readonly = %q, want 0", got)
+	}
+	tmuxOut(t, sock, "send-keys", "-t", "=a:", "-l", "x")
+}
+
 func TestConnDedicatedSessionHasOwnDetachOnDestroy(t *testing.T) {
 	sock := newSock(t)
 	newSession(t, sock, "-s", "a")
