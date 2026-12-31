@@ -585,7 +585,7 @@ type Notification struct {
 
 ## 7. 已定案（lead layla，2026-12-28）
 
-1. **control client 接在 daemon 自己開的專用 session `pdx-control` 上**（`attach -t =pdx-control`），旗標 `ignore-size,no-output,read-only`，**不加** `no-detach-on-destroy`。daemon 不過濾這個 session；隱藏由 App 做（使用者 12-28 裁定，原為「接在使用者既有的 session 上」）。`tmux ls` 多一列 `pdx-control … (attached)`。不帶 `-t` 的 `tmux attach` 會接到哪，見 §2.3。
+1. **control client 接在 daemon 自己開的專用 session `pdx-control` 上**（`attach -t =pdx-control`），旗標 `ignore-size,no-output`（不帶 `read-only`，原因見 §2.4），**不加** `no-detach-on-destroy`。daemon 不過濾這個 session；隱藏由 App 做（使用者 12-28 裁定，原為「接在使用者既有的 session 上」）。`tmux ls` 多一列 `pdx-control … (attached)`。不帶 `-t` 的 `tmux attach` 會接到哪，見 §2.3。
 2. **hook 與 ticker**：Ready 時暫停 wait-for，ticker 改成 30 秒對帳並永久保留；hook 照舊安裝。拔 hook 由 #4252 追蹤（refactor、daemon），不在這條線的五期內。
 3. **D2c 的延遲可以接受**（1 到 1.5 秒），但 D2c 排最後：D2b 出版後看一週的 execstat，有量才做，沒有就關成「不做」並在本規格註記。plan 不涵蓋 D2c。
 4. **`/api/info` 的 `tmux -V` 快取在 D2a 一起做。**
@@ -610,7 +610,7 @@ lead 另外要求的三項修改：
 |---|---|---|
 | gauge `tmux-control` | ready（08:10 起） | ready（08:10 起） |
 | 重連次數（累計／近 60 分鐘） | 1／0 | 1／0 |
-| `pdx-control` | attached，control mode，唯讀 | 同左 |
+| `pdx-control` | attached，control mode，唯讀（驗收當時的旗標；#4514 之後不再唯讀） | 同左 |
 | `GET /api/sessions` 裡 `control: true` | 15 列中恰好 1 列 | 12 列中恰好 1 列 |
 | `wait-for`（近 60 分鐘） | 0 | 0 |
 
