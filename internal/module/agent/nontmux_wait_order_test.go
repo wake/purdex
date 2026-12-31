@@ -89,3 +89,26 @@ func TestNonTmuxWaitOrder_StopAheadOfAskKeepsItsRecord(t *testing.T) {
 	hook("PdxPostToolUse", nonTmuxAskX)
 	wantSent(t, sent(), agentpkg.StatusIdle, agentpkg.StatusWaiting, agentpkg.StatusRunning)
 }
+
+// A hook that arrived before X's ask and finishes after it has no light to send.
+func TestNonTmuxWaitOrder_OlderHookSendsNoLight(t *testing.T) {
+	for _, older := range []struct{ test, name, extra string }{
+		{"main ask", "PdxPermissionRequest", `,"tool_name":"late-older"`},
+		{"main Stop", "PdxStop", `,"last_assistant_message":"late-older"`},
+		{"other subagent ask", "PdxPermissionRequest", `,"agent_id":"agent-Y","tool_name":"late-older"`},
+	} {
+		t.Run(older.test, func(t *testing.T) {
+			hook, sent := nonTmuxSession(t)
+			verify := gateVerification(t, "late-older") // after the module, which sets verifyEventFn
+			done := startHook(func() { hook(older.name, older.extra) })
+			await(t, verify.entered, "the older hook to be held")
+			hook("PdxPermissionRequest", nonTmuxAskX)
+			inNonTmuxGap(t, func() {
+				close(verify.release)
+				await(t, done, "the older hook")
+			})
+			hook("PdxPostToolUse", nonTmuxAskX)
+			wantSent(t, sent(), agentpkg.StatusWaiting, agentpkg.StatusRunning)
+		})
+	}
+}

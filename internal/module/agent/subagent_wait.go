@@ -42,15 +42,15 @@ func waitKey(req EventRequest) string {
 // agent_id, or the main conversation. A record from a later hook stays. prior is
 // the light before this waiting; a waiting on top of a recorded waiting keeps
 // the older prior. A main-conversation record leaves prior empty, so an ask on
-// top of it goes back to running.
-func (m *Module) noteWaiting(req EventRequest, prior agentpkg.Status) {
+// top of it goes back to running. false: refused, the record is newer.
+func (m *Module) noteWaiting(req EventRequest, prior agentpkg.Status) bool {
 	id := rawAgentID(req)
 	key := waitKey(req)
 	m.subWaits.mu.Lock()
 	defer m.subWaits.mu.Unlock()
 	old, ok := m.subWaits.by[key]
 	if ok && old.seq > req.identitySeq {
-		return
+		return false
 	}
 	if m.subWaits.by == nil {
 		m.subWaits.by = map[string]subagentWait{}
@@ -66,16 +66,21 @@ func (m *Module) noteWaiting(req EventRequest, prior agentpkg.Status) {
 		}
 	}
 	m.subWaits.by[key] = subagentWait{agentID: id, prior: prior, seq: req.identitySeq}
+	return true
 }
 
 // dropWait ends a recorded wait, unless the hook arrived before it: that hook's
 // status is refused (#4359), and a waiting without its record is never cleared.
-func (m *Module) dropWait(req EventRequest) {
+// false: refused, the record is newer.
+func (m *Module) dropWait(req EventRequest) bool {
 	m.subWaits.mu.Lock()
-	if key := waitKey(req); m.subWaits.by[key].seq <= req.identitySeq {
-		delete(m.subWaits.by, key)
+	defer m.subWaits.mu.Unlock()
+	key := waitKey(req)
+	if m.subWaits.by[key].seq > req.identitySeq {
+		return false
 	}
-	m.subWaits.mu.Unlock()
+	delete(m.subWaits.by, key)
+	return true
 }
 
 // takeSubagentWait reports the status a subagent's PostToolUse restores: only

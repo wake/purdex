@@ -91,17 +91,21 @@ func (m *Module) handleNonTmuxEvent(w http.ResponseWriter, req EventRequest, tra
 			}
 			result.Status = prior
 		} else if req.AgentType == "cc" && result.Status != "" {
+			var accepted bool
 			if result.Status == agentpkg.StatusWaiting {
-				m.noteWaiting(req, "")
+				accepted = m.noteWaiting(req, "")
 			} else {
-				m.dropWait(req)
+				accepted = m.dropWait(req)
+			}
+			if !accepted {
+				return agentpkg.NormalizedEvent{}, false
 			}
 		}
 		normalized = buildProjectionNormalized(nil, req.AgentType, req.PurdexName, time.Now().UnixNano(), result)
 		return normalized, true
 	})
-	if subagentTool && !sent {
-		trace.Finish("completed", "subagent_wait_superseded")
+	if !sent {
+		trace.Finish("completed", "stale_hook")
 		respond()
 		return
 	}
