@@ -138,8 +138,6 @@ export class SendQueue {
   /** What the lost entries are judged from (null: no screen reports it), and the timer for the next one to come of age. */
   private evidence: LostEvidence | null = null
   private lostTimer: ReturnType<typeof setTimeout> | null = null
-  /** Evidence without a live link was seen and no live one has answered it yet; a screen leaving (null) does not forget it. */
-  private linkDropped = false
 
   private readonly port: SendPort
   private readonly now: () => number
@@ -450,10 +448,9 @@ export class SendQueue {
 
   /** What the screen holds right now (conversation, queue rows, stages, link), from one render; null when it leaves. The lost entries are judged from it. */
   setEvidence(ev: LostEvidence | null): void {
-    // time without a settled link does not count towards the minute (a tab switch alone does); a verdict already reached is not taken back
-    if (ev && !ev.live) this.linkDropped = true
-    else if (ev && this.linkDropped) {
-      this.linkDropped = false
+    // time without a settled link does not count towards the minute, nor does time with the pane away (nobody saw whether the link held);
+    // a verdict already reached is not taken back
+    if (ev?.live && !this.evidence?.live) {
       for (const e of this.list) if (e.lost && e.stage?.reason !== 'not_delivered') e.lost.at = this.now()
     }
     this.evidence = ev

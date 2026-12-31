@@ -343,6 +343,7 @@ describe('a message the ledger lost', () => {
     await tick(60_000)
     const ev = { items: [], shownRows: rows, rawRows: rows, queueCut: kind === 'unsure', stages: {}, live: true, coveredFrom: -Infinity }
     act(() => { q().setEvidence(ev) })
+    await tick(60_000) // the screen was away: the minute starts with this evidence
     expect(q().entries()[0].stage?.stage).toBe(kind === 'queued' ? 'queued' : kind === 'absent' ? 'failed' : 'unknown')
     let emits = 0
     const off = q().subscribe(() => { emits++ })
@@ -423,13 +424,17 @@ describe('only time on a settled link counts towards the minute', () => {
     expect(mark()).toBe(t('deck.stage.not_delivered'))
   })
 
-  it('a tab switch with the link kept: the wait goes on where it was, and the verdict does not flicker', async () => {
+  it('a tab switch, even with the link kept, starts the minute again; a verdict already reached does not flicker', async () => {
     const { ui } = await entered()
     lose()
     await tick(40_000)
     ui.rerender(show(dashTab))
     await tick(25_000) // under CLOSE_AFTER_MS: the stream stays
     ui.rerender(show(sessionTab))
+    expect(mark()).toBe(t('deck.stage.unknown'))
+    await tick(59_000)
+    expect(mark()).toBe(t('deck.stage.unknown'))
+    await tick(1_000)
     expect(mark()).toBe(t('deck.stage.not_delivered'))
     ui.rerender(show(dashTab))
     ui.rerender(show(sessionTab))
@@ -452,6 +457,23 @@ describe('only time on a settled link counts towards the minute', () => {
     await tick(1_000)
     expect(mark()).toBe(t('deck.stage.not_delivered'))
     release()
+  })
+
+  it('the link dropped and came back while the pane was away: the live evidence on return starts a full minute', async () => {
+    const { ui } = await entered()
+    lose()
+    await tick(50_000)
+    ui.rerender(show(dashTab))
+    await reconnect() // under CLOSE_AFTER_MS: the store keeps the stream, and the pane sees none of this
+    changes()
+    lose()
+    await tick(12_000)
+    ui.rerender(show(sessionTab))
+    expect(mark()).toBe(t('deck.stage.unknown'))
+    await tick(59_000)
+    expect(mark()).toBe(t('deck.stage.unknown'))
+    await tick(1_000)
+    expect(mark()).toBe(t('deck.stage.not_delivered'))
   })
 
   it.each([['without it', false], ['with it', true]])('a reset: nothing is concluded before the snapshot (%s)', async (_name, has) => {
