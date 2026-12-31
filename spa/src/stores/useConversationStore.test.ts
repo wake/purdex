@@ -217,6 +217,7 @@ describe('reconnecting', () => {
     expect(entry()?.doc.approvals).toHaveLength(1)
     lastSock().opts.onClose({ gap: false, failed: false })
     expect(entry()?.doc.approvals).toEqual([])
+    expect(entry()?.doc.approvalsKnown).toBe(false)
     await vi.advanceTimersByTimeAsync(BACKOFF_START_MS + 1)
     lastSock().opts.onFrame(f(1, 'approvals.snapshot', { approvals: [{ id: 'a2' }] }))
     expect(entry()?.doc.approvals.map((a) => a.id)).toEqual(['a2'])
@@ -841,6 +842,7 @@ describe('paging and jumping', () => {
     api.snapshot.mockRejectedValueOnce(new ConversationApiError(503, 'busy'))
     await useConversationStore.getState().returnToLive(H, S)
     expect(entry()?.doc.approvals).toEqual([])
+    expect(entry()?.doc.approvalsKnown).toBe(false)
   })
 
   it('a connect read that succeeds keeps the approvals until the new connection sends its own set', async () => {
