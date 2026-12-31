@@ -7,7 +7,7 @@ import { BrowserDownloads, downloadPane } from './browser-downloads'
 import { isAllowedUrl } from './browser-url'
 import { hostPartition } from './browser-host-session'
 import { watchPage } from './browser-view-events'
-import { loadPage, wantedUrl, type HostSessions, type LoadError } from './browser-view-load'
+import { loadPage, wantedFrom, wantedUrl, type HostSessions, type LoadError } from './browser-view-load'
 import { hostFor, hostUrl } from './loopback-url'
 import { checkMemoryLimit, getMetrics, type TabMetrics } from './browser-view-memory'
 
@@ -25,7 +25,11 @@ export interface ViewEntry {
   /** The host whose loopback this pane shows; fixed for the life of the view. */
   hostId?: string
   /** The load waiting for that host to be ready. Replaced or cleared, it never happens. */
-  pending: { url: string } | null
+  pending: { url: string; from: string } | null
+  /** Whose page the load under way brings (a `from`). Null once it ended or was cancelled: what commits then is still `loaded.from`'s. */
+  own: { from: string } | null
+  /** Whose page a retry of `error` brings. */
+  failedFrom?: string
   window: BrowserWindow
   /** Where the page's new tabs go: a mini window has no tab strip, so its parent. */
   tabWindow: BrowserWindow
@@ -122,6 +126,7 @@ export class BrowserViewManager {
       url: loadUrl,
       hostId,
       pending: null,
+      own: null,
       window: win,
       tabWindow,
       pageWindows,
@@ -129,6 +134,7 @@ export class BrowserViewManager {
       state: 'active',
       lastActiveAt: Date.now(),
       error: snapshot?.error ?? null,
+      failedFrom: snapshot?.from,
       from: from ?? snapshot?.from ?? url,
       loaded: null,
     }
@@ -192,10 +198,13 @@ export class BrowserViewManager {
     if (!entry) return
     // A host pane still waiting, or refused: the view may hold the page before, so ask for the wanted one again.
     const again = wantedUrl(entry, '')
-    if (again) this.load(entry, again)
+    if (again) this.load(entry, again, undefined, wantedFrom(entry))
     // Nothing has committed in this view (a restored one that got a 204): reload() would do nothing.
     else if (!entry.view.webContents.getURL()) this.load(entry, entry.url)
-    else entry.view.webContents.reload()
+    else {
+      entry.own = entry.error && { from: wantedFrom(entry) }
+      entry.view.webContents.reload()
+    }
   }
 
   stop(paneId: string): void {
@@ -205,11 +214,13 @@ export class BrowserViewManager {
     entry.view.webContents.stop()
   }
 
-  private load(entry: ViewEntry, url: string, starting?: () => void): void {
-    loadPage(entry, url, this.hosts, () => this.pushStateNow(entry.paneId), starting)
+  private load(entry: ViewEntry, url: string, starting?: () => void, from = entry.from): void {
+    loadPage(entry, url, from, this.hosts, () => this.pushStateNow(entry.paneId), starting)
   }
 
+  /** The user turned to a page already there, or to none: what commits next is not the load that was asked for. */
   private dropPending(entry: ViewEntry): void {
+    entry.own = null
     if (!entry.pending) return
     entry.pending = null
     this.pushStateNow(entry.paneId)
@@ -363,13 +374,14 @@ export class BrowserViewManager {
       return
     }
 
-    // Save snapshot
+    // Save snapshot. A failure of the previous content's page is not what the pane comes back to.
+    const current = wantedFrom(entry) === entry.from
     this.snapshots.set(paneId, {
       // The page on show may still be the previous content's; then the one asked for.
-      url: wantedUrl(entry, (entry.loaded?.from === entry.from && entry.view.webContents.getURL()) || entry.url),
+      url: !current ? entry.url : wantedUrl(entry, (entry.loaded?.from === entry.from && entry.view.webContents.getURL()) || entry.url),
       hostId: entry.hostId,
       paneId,
-      error: entry.error,
+      error: (entry.failedFrom ?? entry.from) === entry.from ? entry.error : null,
       from: entry.from,
       window: entry.window,
     })

@@ -28,22 +28,35 @@ export function wantedUrl(entry: Pick<ViewEntry, 'pending' | 'error'>, shown: st
   return entry.pending?.url ?? (entry.error?.reason ? entry.error.next ?? entry.error.url : shown)
 }
 
-/** `starting` runs right before the page is asked for. A pane without a host loads at once. */
-export function loadPage(entry: ViewEntry, url: string, hosts: HostSessions, changed: () => void, starting?: () => void): void {
+/** Whose page `wantedUrl` is: after going back it may be the previous content's. */
+export function wantedFrom(entry: Pick<ViewEntry, 'pending' | 'error' | 'failedFrom' | 'from'>): string {
+  return entry.pending?.from ?? (entry.error ? entry.failedFrom : undefined) ?? entry.from
+}
+
+/** `from`: whose page `url` is. `starting` runs right before the page is asked for. A pane without a host loads at once. */
+export function loadPage(entry: ViewEntry, url: string, from: string, hosts: HostSessions, changed: () => void, starting?: () => void): void {
   const wc = entry.view.webContents
   const start = () => {
     starting?.()
-    wc.loadURL(url).catch((err) => logUrlError('[browser-view] loadURL failed:', url, err))
+    const own = entry.own = { from }
+    wc.loadURL(url).catch((err) => {
+      // Failed, stopped, answered with no page, or replaced: this comes before the other page commits.
+      if (entry.own === own) entry.own = null
+      logUrlError('[browser-view] loadURL failed:', url, err)
+    })
   }
   const { hostId } = entry
   if (!hostId) return start()
 
-  const pending = { url }
+  // A page committing during the wait is still the old content's.
+  entry.own = null
+  const pending = { url, from }
   entry.pending = isHttpsLoopback(url) ? null : pending
   // A load still running would otherwise commit during the wait and pass for the new content's page.
   wc.stop()
   const fail = (reason: HostErrorReason | 'other') => {
     entry.error = hostError(url, reason)
+    entry.failedFrom = from
     entry.view.setVisible(false)
   }
   if (!entry.pending) {
@@ -60,7 +73,10 @@ export function loadPage(entry: ViewEntry, url: string, hosts: HostSessions, cha
       if (!result.ok) fail(result.reason)
       else {
         // Until this page commits, an earlier failure stays on show under its own url.
-        if (entry.error?.reason) entry.error = { ...entry.error, next: url }
+        if (entry.error?.reason) {
+          entry.error = { ...entry.error, next: url }
+          entry.failedFrom = from
+        }
         start()
       }
       changed()
