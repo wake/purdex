@@ -619,8 +619,9 @@ describe('two panes of one conversation', () => {
     await send(0)
     await send(1)
     stages([enter(q(), 1_001_000), enter(qb(), 1_003_000)])
-    changes([], { queued: [row] })
-    await firstLeavesRead({ queue_at: row.at })
+    const late = { ...row, at: 1_004_000 } // after both Enters, so either could be its owner
+    changes([], { queued: [late] })
+    await firstLeavesRead({ queue_at: late.at })
     lose()
     expect(stageOf(qb())).toBe('unknown')
   })
