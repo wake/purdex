@@ -464,15 +464,7 @@ func (s *Store) PruneAudit(before time.Time) (int, error)
 - [ ] 巡查迴圈每小時清一次，用注入的時鐘判斷。
 - [ ] 實作、commit。
 
-### P6-2 手機通知
-
-**Files:** Modify `internal/module/nex/worker_notify.go`、`worker_notify_test.go`
-
-- [ ] `TestWorkerNotify_Caller`：呼叫者的 idle 不發、error 發；管理者的兩個都照舊發。
-- [ ] 改壞：判斷改成對所有列生效。
-- [ ] 實作（在 `notifyWorker` 用列上的 `principal_id` 判斷）、commit。
-
-### P6-3 capability 與說明
+### P6-2 capability 與說明
 
 **Files:** Modify `internal/core/info_handler.go`、`internal/module/nex/status.go` 與測試檔。Create `docs/nex-callers.md`、`cmd/pdx/nex_caller_register_test.go`。
 
