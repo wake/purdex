@@ -241,6 +241,7 @@ describe('a message the ledger lost', () => {
     await tick(2 * 60_000)
     expect(mark()).toBe(t('deck.stage.unknown'))
     changes()
+    lose()
     expect(mark()).toBe(t('deck.stage.not_delivered'))
     drop()
     await tick(BACKOFF_START_MS * 4)
@@ -298,6 +299,7 @@ describe('a message the ledger lost', () => {
     ui.rerender(show(sessionTab))
     await tick(0)
     changes()
+    lose()
     expect(mark()).toBe(t('deck.stage.not_delivered'))
     ui.rerender(show(dashTab))
     await tick(2 * 60_000)
@@ -333,5 +335,52 @@ describe('a message the ledger lost', () => {
     act(() => { q().setEvidence(ev) })
     off()
     expect(emits).toBe(0)
+  })
+})
+
+// after a resume the daemon sends the changes first and its whole ledger second: in between, the stages held are the old connection's
+describe('a resume: nothing is judged until this connection has given the whole ledger', () => {
+  const other = () => stages([{ client_msg_id: 'other', stage: 'read', at: 1_003_000, item_id: 'u1002000' }], true)
+  const known = () => useConversationStore.getState().byKey[`${H}\0${S}`].doc.stagesKnown
+  async function lostThenResumed() {
+    await sent()
+    lose()
+    await reconnect()
+  }
+
+  it('a new item of the same text in the first frame is someone else\'s by the second', async () => {
+    await lostThenResumed()
+    changes([echo()])
+    expect(q().entries()).toHaveLength(1)
+    other()
+    expect(q().entries()).toHaveLength(1)
+    expect(mark()).toBe(t('deck.stage.unknown'))
+  })
+
+  it('the HTTP read answered with a whole snapshot: still not before the ledger', async () => {
+    await sent()
+    lose()
+    api.increment.mockResolvedValue({ kind: 'snapshot', snapshot: snapshot([turn()], 'f:1') })
+    await reconnect()
+    changes([echo()])
+    expect(q().entries()).toHaveLength(1)
+    other()
+    expect(q().entries()).toHaveLength(1)
+  })
+
+  it('a ledger that says nothing new still opens the judging', async () => {
+    await lostThenResumed()
+    changes([echo()])
+    expect(q().entries()).toHaveLength(1)
+    lose()
+    settled()
+  })
+
+  it('the link dropping closes it at once', async () => {
+    await sent()
+    lose()
+    expect(known()).toBe(true)
+    drop()
+    expect(known()).toBe(false)
   })
 })

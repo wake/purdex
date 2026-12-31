@@ -158,7 +158,7 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
   const loadedFrom = useMemo(() => (readyDoc ? coveredFrom(readyDoc.turns, readyDoc.hasMoreBefore, readyDoc.detached) : Infinity), [readyDoc])
   useSendQueueDriver(pane.id, hostId, readSession, readyItems, shownHeaderQueue(readyDoc?.header?.queued, readyDoc?.header?.status), readyDoc?.stages, {
     rawRows: readyDoc?.header?.queued, queueCut: readyDoc?.header?.queue_cut === true, coveredFrom: loadedFrom,
-    live: conversation.state === 'ready' && conversation.entry?.status === 'live',
+    live: conversation.state === 'ready' && conversation.entry?.status === 'live' && readyDoc?.stagesKnown === true,
   })
   const switchToTerminal = () => useSessionViewStore.getState().setView(tabId, pane.id, sessionBinding(hostId, sessionCode), 'terminal')
 
