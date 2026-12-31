@@ -99,3 +99,11 @@ func TestCheckCallerDir_BoundsOfTheStart(t *testing.T) {
 	_, err = os.Stat(filepath.Join(elsewhere, callersDBFile))
 	assert.ErrorIs(t, err, os.ErrNotExist, "a new connection opened the database through the repointed symlink")
 }
+
+// The engine gets the roots already resolved, so it cannot find a root where a caller's directory was allowed.
+func TestCallersRoots_SameAsTheEngine(t *testing.T) {
+	f := newCallersFixture(t, nil)
+	assert.Equal(t, []string{f.root}, f.assembled.opts.Config.RepoRoots)
+	assert.Equal(t, []string{f.serviceRoot}, f.assembled.opts.Config.ServiceRoots)
+	assert.Equal(t, []string{f.root, f.serviceRoot}, f.m.callersRoots)
+}

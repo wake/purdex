@@ -9,16 +9,18 @@ import (
 	"github.com/wake/purdex/internal/nexcallers/callerdb"
 )
 
-// resolveCallerBounds resolves the roots and the data dir once, at Init, as the engine does with its roots and as the open
-// databases are fixed by then: a symlink repointed while the daemon runs changes neither.
-func (m *Module) resolveCallerBounds(dataDir string) (err error) {
-	for _, r := range slices.Concat(m.expanded.RepoRoots, m.expanded.ServiceRoots) {
-		if root, err := filepath.EvalSymlinks(r); err == nil { // a root that is not there holds nothing
+// resolveRoots resolves the [nex] roots once, for the engine and for the callers' directories: were each to resolve them, a symlink
+// repointed in between could make a directory a root to one and an ordinary directory to the other. A root that is not there holds
+// nothing and is handed on as it is, for the engine to refuse.
+func (m *Module) resolveRoots(roots []string) []string {
+	out := slices.Clone(roots)
+	for i, r := range roots {
+		if root, err := filepath.EvalSymlinks(r); err == nil {
+			out[i] = root
 			m.callersRoots = append(m.callersRoots, root)
 		}
 	}
-	m.callersDataDir, err = filepath.EvalSymlinks(dataDir)
-	return err
+	return out
 }
 
 // checkCallerDir resolves a directory asked for a caller and refuses one a caller must not have (caller token spec §4.2): it has

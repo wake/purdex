@@ -276,6 +276,11 @@ func TestInitWithoutHomeAllAbsolutePathsSucceeds(t *testing.T) {
 	}
 
 	cfg := baseConfig(t) // absolute repo root / claude_bin, path_prepend = []
+	root, err := filepath.EvalSymlinks(cfg.Nex.RepoRoots[0]) // the engine gets roots resolved
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Nex.RepoRoots[0] = root
 	rec := &fakeAssembleRecord{}
 	m := New()
 	m.assemble = newFakeAssemble(rec, noopEngine(), nil)

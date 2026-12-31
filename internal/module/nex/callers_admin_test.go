@@ -28,6 +28,7 @@ type callersFixture struct {
 	mux                        *http.ServeMux
 	root, serviceRoot, dataDir string
 	rootLink, dataLink         string // what the config names: symlinks to root and dataDir
+	assembled                  fakeAssembleRecord
 	logs                       strings.Builder
 }
 
@@ -48,7 +49,7 @@ func newCallersFixture(t *testing.T, engineErr error) *callersFixture {
 	require.NoError(t, os.Symlink(f.dataDir, f.dataLink))
 	cfg.DataDir, cfg.Nex.RepoRoots, cfg.Nex.ServiceRoots = f.dataLink, []string{f.rootLink}, []string{f.serviceRoot}
 	f.m.logf = func(format string, a ...any) { fmt.Fprintf(&f.logs, format+"\n", a...) }
-	f.m.assemble = newFakeAssemble(&fakeAssembleRecord{}, noopEngine(), engineErr)
+	f.m.assemble = newFakeAssemble(&f.assembled, noopEngine(), engineErr)
 	require.NoError(t, f.m.Init(newTestCore(&cfg)))
 	t.Cleanup(func() { f.m.Close() })
 	f.m.RegisterRoutes(f.mux)

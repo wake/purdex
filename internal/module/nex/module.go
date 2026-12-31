@@ -84,8 +84,8 @@ type Module struct {
 	pathPrefix string              // applied path_prepend entries only, joined by the list separator; for the Start log line
 
 	callers        *callerdb.Store // scoped callers (callers_admin.go); nil when the file could not be opened
-	callersDataDir string          // the data dir as resolved at Init (callers_dir.go)
-	callersRoots   []string        // the [nex] roots, likewise
+	callersDataDir string          // the data dir as resolved at Init
+	callersRoots   []string        // the [nex] roots as the engine was given them
 
 	// initErr is why the engine is not running (spec §4.4.1 soft-fail). Set
 	// by Init for every failure past static validation; nil when the engine
@@ -272,7 +272,8 @@ func (m *Module) Init(c *core.Core) error {
 		return fmt.Errorf("nex: init: %w", err)
 	}
 	n := c.Cfg.Nex.Expanded(home)
-	m.expanded = n
+	m.expanded = n // as configured, for the status
+	n.RepoRoots, n.ServiceRoots = m.resolveRoots(n.RepoRoots), m.resolveRoots(n.ServiceRoots)
 	m.openCallers(c.Cfg.DataDir) // before anything that can soft-fail: tokens stay revocable without an engine
 
 	// Log the applied prefix and the original PATH's element count, not
