@@ -117,6 +117,17 @@ deps      = ["go.sum"]
 cacheable = true
 timeout   = "20m"
 
+# ESLint of spa/ (`lint` above is Go only). The release gate sends it too, or an error in the App's code reaches main unseen (#4541).
+[tasks.spa-lint]
+run       = "pnpm run lint"
+cwd       = "spa"
+args      = "none"
+class     = "merge"
+labels    = ["os:darwin", "repo:purdex", "tool:node24", "tool:pnpm10"]
+deps      = ["pnpm-lock.yaml"]
+cacheable = true
+timeout   = "20m"
+
 # Runs on its own, never with -run: the guard test scans every package.
 [tasks.execstat-guard]
 run       = "go test -json ./internal/execstat/"
