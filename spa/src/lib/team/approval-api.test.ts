@@ -63,6 +63,7 @@ describe('approval-api', () => {
       }))
       const giveUp = new AbortController()
       const r = rejection(decideApproval(hostId, 'req-1', { decision: 'deny', client }, giveUp.signal))
+      expect(testGlobal.fetch.mock.calls[0][1].signal).toBe(giveUp.signal)
       giveUp.abort()
       expect((await r).code).toBe('network')
     })
