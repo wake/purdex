@@ -79,6 +79,8 @@ func TestNonTmuxWaitOrder_SecondAskInGapKeepsItsRecord(t *testing.T) {
 	wantSent(t, sent(), agentpkg.StatusWaiting, agentpkg.StatusWaiting)
 	hook("PdxPostToolUse", nonTmuxAskX)
 	wantSent(t, sent(), agentpkg.StatusRunning)
+	hook("PdxPostToolUse", nonTmuxAskX) // the same wait is answered only once
+	wantSent(t, sent())
 }
 
 // A Stop sent ahead of X's ask must not take the ask's record with it.
