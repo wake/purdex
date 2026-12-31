@@ -28,9 +28,11 @@ export function BrowserLoadError({ error, hostId, onRetry }: Props) {
 
   const message = () => {
     const key = hostId === undefined ? undefined : HOST_REASON_KEYS.get(error.reason ?? '')
-    if (!key) return t(`browser.error.${loadErrorReason(error.code)}`, { code: String(error.code) })
+    const general = () => t(`browser.error.${loadErrorReason(error.code)}`, { code: String(error.code) })
+    if (!key) return general()
     if (error.reason === 'https-loopback') return t(key)
     if (!host) return t('browser.error.host_missing')
+    if (!URL.canParse(error.url)) return general()
     const { port, protocol } = new URL(error.url)
     // Main has not got a host the SPA still lists (just added, or skipped): it cannot be reached, not "not found".
     return t(error.reason === 'host-missing' ? 'browser.error.host_offline' : key, {

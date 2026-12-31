@@ -335,15 +335,11 @@ func TestLateHook_EveryHookStatusWriterIsNumbered(t *testing.T) {
 	}
 }
 
-// The re-sent light is read by session name and sent by session id: when the
-// name has passed to another session, nothing is sent.
-func TestLateHook_ResendSkipsANameThatMovedOn(t *testing.T) {
-	m := newLateHookModule(t)
-	sub := wireBroadcastSubscriber(t, m)
+// #4448: the re-sent light is read by session id, so it goes out even when the name has passed to another session.
+func TestLateHook_ResendFollowsTheSessionNotTheName(t *testing.T) {
+	r := newRenameRig(t)
+	r.rename()
 	req := EventRequest{TmuxSession: "work", TmuxSessionID: "$9", TmuxPaneID: "%5", RawEvent: json.RawMessage(`{}`)}
-	m.finishStaleHook(httptest.NewRecorder(), req, beginHookTrace(m.traceSink, req))
-	expectNoBroadcast(t, sub, 100*time.Millisecond)
-	req.TmuxSessionID = ""
-	m.finishStaleHook(httptest.NewRecorder(), req, beginHookTrace(m.traceSink, req))
-	readBroadcastNormalized(t, sub, 2*time.Second, "code-work")
+	r.m.finishStaleHook(httptest.NewRecorder(), req, beginHookTrace(r.m.traceSink, req))
+	wantOnlyIdle(t, r.sentUnder(t, r.code9))
 }

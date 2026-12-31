@@ -50,9 +50,9 @@
 //     409  {reason:"schema", fingerprint, ordinal}
 //     503  + Retry-After: 1, text/plain — a normal outcome, nothing was written
 //     500
-//   DELETE /api/profiles/{id}/sections/{section}?baseRev=N&clientId=c_…
+//   DELETE /api/profiles/{id}/sections/{section}?baseRev=N&clientId=c_…&fingerprint=…&ordinal=N
 //     200  {rev} — NO `applied`; already-gone is a 200 too
-//     400 · 404 unknown profile · 409 conflict (same body; never schema) · 503 · 500
+//     400 · 404 unknown profile · 409 conflict / schema (as PUT) · 503 · 500
 //   PUT    /api/profiles/{id}/attachment          body {clientId, deviceName}
 //     200  {attached: true}
 //     400 · 404 unknown profile · 413 · 500
@@ -147,6 +147,8 @@ export interface PutSectionBody {
 export interface DeleteSectionParams {
   baseRev: number
   clientId: string
+  fingerprint: string
+  ordinal: number
 }
 
 export interface PutAttachmentBody {
@@ -190,8 +192,8 @@ export type PutOutcome =
   | { kind: 'schema'; fingerprint: string; ordinal: number }
   | Failure
 
-/** A delete is never `converged` (the route has no `applied`) and never `schema`. */
-export type DeleteOutcome = Exclude<PutOutcome, { kind: 'converged' } | { kind: 'schema' }>
+/** A delete is never `converged`: the route has no `applied`. */
+export type DeleteOutcome = Exclude<PutOutcome, { kind: 'converged' }>
 
 export type DeleteProfileOutcome =
   | { kind: 'deleted' }
@@ -560,24 +562,22 @@ export function getSection(
   )
 }
 
-/** The 409 of a section write. `allowSchema` is false for DELETE. */
-function interpretWriteConflict(allowSchema: boolean): Interpret<PutOutcome> {
-  return ({ status, json }) => {
-    if (!isPlainObject(json)) return malformed(status, '409 body')
-    if (json.reason === 'conflict') {
-      const { rev, hash, payload } = json
-      if (!isRev(rev)) return malformed(status, 'conflict rev')
-      if (hash === undefined && payload === undefined) return { kind: 'conflict', rev, hash: null, payload: null }
-      if (!isSha256(hash) || !isPlainObject(payload)) return malformed(status, 'conflict hash/payload')
-      return { kind: 'conflict', rev, hash, payload }
-    }
-    if (json.reason === 'schema' && allowSchema) {
-      const { fingerprint, ordinal } = json
-      if (!isSha256(fingerprint) || !isOrdinal(ordinal)) return malformed(status, 'schema body')
-      return { kind: 'schema', fingerprint, ordinal }
-    }
-    return malformed(status, '409 reason')
+/** The 409 of a section write. */
+const interpretWriteConflict: Interpret<PutOutcome> = ({ status, json }) => {
+  if (!isPlainObject(json)) return malformed(status, '409 body')
+  if (json.reason === 'conflict') {
+    const { rev, hash, payload } = json
+    if (!isRev(rev)) return malformed(status, 'conflict rev')
+    if (hash === undefined && payload === undefined) return { kind: 'conflict', rev, hash: null, payload: null }
+    if (!isSha256(hash) || !isPlainObject(payload)) return malformed(status, 'conflict hash/payload')
+    return { kind: 'conflict', rev, hash, payload }
   }
+  if (json.reason === 'schema') {
+    const { fingerprint, ordinal } = json
+    if (!isSha256(fingerprint) || !isOrdinal(ordinal)) return malformed(status, 'schema body')
+    return { kind: 'schema', fingerprint, ordinal }
+  }
+  return malformed(status, '409 reason')
 }
 
 /** The compare-and-set write of spec §4.6. */
@@ -603,7 +603,7 @@ export function putSection(
       if (typeof json.applied !== 'boolean') return malformed(status, 'applied')
       return { kind: json.applied ? 'applied' : 'converged', rev: json.rev }
     },
-    interpretWriteConflict(true),
+    interpretWriteConflict,
   )
 }
 
@@ -618,17 +618,17 @@ export async function deleteSection(
   const out = await request<PutOutcome>(
     hostId,
     () => ({
-      path: `${sectionPath(profileId, section)}?${query({ baseRev: params.baseRev, clientId: params.clientId })}`,
+      path: `${sectionPath(profileId, section)}?${query({ baseRev: params.baseRev, clientId: params.clientId, fingerprint: params.fingerprint, ordinal: params.ordinal })}`,
       init: { method: 'DELETE' },
     }),
     opts,
     ({ status, json }) =>
       isPlainObject(json) && isRev(json.rev) ? { kind: 'applied', rev: json.rev } : malformed(status, 'rev'),
-    interpretWriteConflict(false),
+    interpretWriteConflict,
   )
-  // Unreachable by construction (no interpreter above yields them); stated so
+  // Unreachable by construction (no interpreter above yields it); stated so
   // the narrowing is checked rather than cast.
-  if (out.kind === 'converged' || out.kind === 'schema') return malformed(0, `delete answered ${out.kind}`)
+  if (out.kind === 'converged') return malformed(0, `delete answered ${out.kind}`)
   return out
 }
 

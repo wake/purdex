@@ -658,7 +658,7 @@ func (m *Module) handleEvent(w http.ResponseWriter, r *http.Request) {
 	// alone. Every other event keeps the old abort-and-retry behaviour.
 	degraded := false
 	if req.TmuxSession != "" {
-		projection, err = projectionForSessionFn(m, req.TmuxSession)
+		projection, err = projectionForSessionFn(m, "", req.TmuxSession)
 		if err != nil && frameMeta.Exit != nil {
 			logAfterClaim("projectionForSession", frameMeta.FrameID, err)
 			projection, err, degraded = nil, nil, true

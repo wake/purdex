@@ -285,7 +285,7 @@ func TestDeleteSectionMatchingRevLeavesATombstone(t *testing.T) {
 	mustPut(t, s, pid, sec("tabs.w1", "h1", `{"big":"payload"}`, clientA), 0)
 
 	*clock = 4000
-	res, err := s.DeleteSection(pid, "tabs.w1", clientB, 1)
+	res, err := s.DeleteSection(pid, "tabs.w1", clientB, 1, nil)
 	require.NoError(t, err)
 	assert.Equal(t, PutResult{Outcome: PutApplied, Rev: 2, Changed: true}, res)
 
@@ -304,12 +304,12 @@ func TestDeleteSectionTwiceIsAppliedBothTimes(t *testing.T) {
 	pid := newProfile(t, s)
 	mustPut(t, s, pid, sec("tabs.w1", "h1", `{}`, clientA), 0)
 
-	first, err := s.DeleteSection(pid, "tabs.w1", clientA, 1)
+	first, err := s.DeleteSection(pid, "tabs.w1", clientA, 1, nil)
 	require.NoError(t, err)
 	assert.Equal(t, PutResult{Outcome: PutApplied, Rev: 2, Changed: true}, first)
 
 	// Two clients removing the same workspace must not deadlock each other.
-	second, err := s.DeleteSection(pid, "tabs.w1", clientB, 1)
+	second, err := s.DeleteSection(pid, "tabs.w1", clientB, 1, nil)
 	require.NoError(t, err)
 	assert.Equal(t, PutResult{Outcome: PutApplied, Rev: 2}, second)
 	assert.Equal(t, clientA, readRaw(t, s, pid, "tabs.w1").Writer, "the repeat wrote nothing")
@@ -319,7 +319,7 @@ func TestDeleteSectionNeverExistedIsApplied(t *testing.T) {
 	s, _ := openTestStore(t)
 	pid := newProfile(t, s)
 
-	res, err := s.DeleteSection(pid, "tabs.nope", clientA, 4)
+	res, err := s.DeleteSection(pid, "tabs.nope", clientA, 4, nil)
 	require.NoError(t, err)
 	assert.Equal(t, PutResult{Outcome: PutApplied, Rev: 0}, res)
 	assert.Equal(t, 0, countRows(t, s, "profile_sections", "1 = 1"), "no tombstone for a section that never was")
@@ -331,7 +331,7 @@ func TestDeleteSectionStaleRevConflicts(t *testing.T) {
 	mustPut(t, s, pid, sec("tabs.w1", "h1", `{"v":1}`, clientA), 0)
 	mustPut(t, s, pid, sec("tabs.w1", "h2", `{"v":2}`, clientA), 1)
 
-	res, err := s.DeleteSection(pid, "tabs.w1", clientB, 1)
+	res, err := s.DeleteSection(pid, "tabs.w1", clientB, 1, nil)
 	require.NoError(t, err)
 	assert.Equal(t, PutConflict, res.Outcome)
 	assert.Equal(t, int64(2), res.Rev)
@@ -344,7 +344,7 @@ func TestDeleteSectionStaleRevConflicts(t *testing.T) {
 func TestDeleteSectionUnknownProfile(t *testing.T) {
 	s, _ := openTestStore(t)
 
-	_, err := s.DeleteSection("p_ffffffffffff", "hosts", clientA, 1)
+	_, err := s.DeleteSection("p_ffffffffffff", "hosts", clientA, 1, nil)
 	assert.ErrorIs(t, err, ErrProfileNotFound)
 }
 
@@ -353,7 +353,7 @@ func TestTombstoneIsInvisibleAndRejectsNonZeroBase(t *testing.T) {
 	pid := newProfile(t, s)
 	mustPut(t, s, pid, sec("hosts", "h0", `{}`, clientA), 0)
 	mustPut(t, s, pid, sec("tabs.w1", "h1", `{}`, clientA), 0)
-	_, err := s.DeleteSection(pid, "tabs.w1", clientA, 1)
+	_, err := s.DeleteSection(pid, "tabs.w1", clientA, 1, nil)
 	require.NoError(t, err)
 
 	_, found, err := s.GetSection(pid, "tabs.w1")
@@ -401,7 +401,7 @@ func tombstoneAt(t *testing.T, s *Store, fingerprint string, ordinal int) string
 	first := sec("tabs.w1", "h1", `{}`, clientA)
 	first.Fingerprint, first.Ordinal = fingerprint, ordinal
 	mustPut(t, s, pid, first, 0)
-	del, err := s.DeleteSection(pid, "tabs.w1", clientA, 1)
+	del, err := s.DeleteSection(pid, "tabs.w1", clientA, 1, &SectionShape{Fingerprint: fingerprint, Ordinal: ordinal})
 	require.NoError(t, err)
 	require.Equal(t, PutResult{Outcome: PutApplied, Rev: 2, Changed: true}, del)
 	return pid
@@ -535,14 +535,14 @@ func TestSectionABA(t *testing.T) {
 
 	require.Equal(t, int64(1), mustPut(t, s, pid, sec("tabs.w1", "hA", `{"by":"A"}`, clientA), 0))
 
-	del, err := s.DeleteSection(pid, "tabs.w1", clientA, 1) // A deletes; the response is lost
+	del, err := s.DeleteSection(pid, "tabs.w1", clientA, 1, nil) // A deletes; the response is lost
 	require.NoError(t, err)
 	require.Equal(t, PutApplied, del.Outcome)
 
 	recreated := mustPut(t, s, pid, sec("tabs.w1", "hB", `{"by":"B"}`, clientB), 0)
 	assert.Equal(t, int64(3), recreated, "the counter continues past the tombstone; it does not restart at 1")
 
-	retry, err := s.DeleteSection(pid, "tabs.w1", clientA, 1) // A retries its stale delete
+	retry, err := s.DeleteSection(pid, "tabs.w1", clientA, 1, nil) // A retries its stale delete
 	require.NoError(t, err)
 	assert.Equal(t, PutConflict, retry.Outcome)
 	require.NotNil(t, retry.Current)
@@ -608,7 +608,7 @@ func TestDeleteProfileRemovesSectionsAndTombstones(t *testing.T) {
 	other := newProfile(t, s)
 	mustPut(t, s, pid, sec("hosts", "h1", `{}`, clientA), 0)
 	mustPut(t, s, pid, sec("tabs.w1", "h2", `{}`, clientA), 0)
-	_, err := s.DeleteSection(pid, "tabs.w1", clientA, 1)
+	_, err := s.DeleteSection(pid, "tabs.w1", clientA, 1, nil)
 	require.NoError(t, err)
 	mustPut(t, s, other, sec("hosts", "h3", `{}`, clientA), 0)
 
@@ -701,7 +701,7 @@ func TestPutSectionLostRecreateRaceConflicts(t *testing.T) {
 	s, _ := openTestStore(t)
 	pid := newProfile(t, s)
 	mustPut(t, s, pid, sec("tabs.w1", "h1", `{}`, clientA), 0)
-	_, err := s.DeleteSection(pid, "tabs.w1", clientA, 1)
+	_, err := s.DeleteSection(pid, "tabs.w1", clientA, 1, nil)
 	require.NoError(t, err)
 
 	s.afterSectionRead = func() {
@@ -722,7 +722,7 @@ func TestPutSectionDeletedUnderTheWriterConflictsAtRevZero(t *testing.T) {
 
 	s.afterSectionRead = func() {
 		s.afterSectionRead = nil
-		_, err := s.DeleteSection(pid, "tabs.w1", clientB, 1)
+		_, err := s.DeleteSection(pid, "tabs.w1", clientB, 1, nil)
 		require.NoError(t, err)
 	}
 	res, err := s.PutSection(pid, sec("tabs.w1", "h2", `{}`, clientA), 1)
@@ -742,7 +742,7 @@ func TestPutSectionGivesUpUnderEndlessContention(t *testing.T) {
 		saved := s.afterSectionRead
 		s.afterSectionRead = nil
 		rev := mustPut(t, s, pid, sec("tabs.w1", "hX", `{}`, clientB), 0)
-		_, err := s.DeleteSection(pid, "tabs.w1", clientB, rev)
+		_, err := s.DeleteSection(pid, "tabs.w1", clientB, rev, nil)
 		require.NoError(t, err)
 		s.afterSectionRead = saved
 	}
@@ -881,20 +881,20 @@ func TestPutResultChangedIsTrueOnlyWhenARowWasWritten(t *testing.T) {
 	require.Equal(t, PutSchema, schema.Outcome)
 	assert.False(t, schema.Changed, "schema")
 
-	deleted, err := s.DeleteSection(pid, "tabs.w1", clientA, 2)
+	deleted, err := s.DeleteSection(pid, "tabs.w1", clientA, 2, nil)
 	require.NoError(t, err)
 	assert.Equal(t, PutResult{Outcome: PutApplied, Rev: 3, Changed: true}, deleted)
 
 	// The same request again: same Outcome, same Rev — only Changed differs.
-	again, err := s.DeleteSection(pid, "tabs.w1", clientA, 2)
+	again, err := s.DeleteSection(pid, "tabs.w1", clientA, 2, nil)
 	require.NoError(t, err)
 	assert.Equal(t, PutResult{Outcome: PutApplied, Rev: 3, Changed: false}, again)
 
-	never, err := s.DeleteSection(pid, "tabs.never", clientA, 0)
+	never, err := s.DeleteSection(pid, "tabs.never", clientA, 0, nil)
 	require.NoError(t, err)
 	assert.False(t, never.Changed, "never existed")
 
-	staleDelete, err := s.DeleteSection(pid, "tabs.w1", clientA, 9)
+	staleDelete, err := s.DeleteSection(pid, "tabs.w1", clientA, 9, nil)
 	require.NoError(t, err)
 	assert.False(t, staleDelete.Changed, "tombstone, any baseRev")
 
@@ -914,7 +914,7 @@ func TestSectionWritesAfterDeleteProfileAreProfileNotFound(t *testing.T) {
 	hostsRev := mustPut(t, s, pid, sec("hosts", "h1", `{}`, clientA), 0)
 	liveRev := mustPut(t, s, pid, sec("tabs.w1", "h2", `{}`, clientA), 0)
 	mustPut(t, s, pid, sec("tabs.w2", "h3", `{}`, clientA), 0)
-	_, err := s.DeleteSection(pid, "tabs.w2", clientA, 1) // tombstone
+	_, err := s.DeleteSection(pid, "tabs.w2", clientA, 1, nil) // tombstone
 	require.NoError(t, err)
 
 	require.NoError(t, s.DeleteProfile(pid))
@@ -930,7 +930,7 @@ func TestSectionWritesAfterDeleteProfileAreProfileNotFound(t *testing.T) {
 	assert.Equal(t, PutResult{}, res, "recreate over tombstone")
 
 	// Tombstone write on a section that was live.
-	res, err = s.DeleteSection(pid, "tabs.w1", clientA, liveRev)
+	res, err = s.DeleteSection(pid, "tabs.w1", clientA, liveRev, nil)
 	assert.ErrorIs(t, err, ErrProfileNotFound, "delete section")
 	assert.Equal(t, PutResult{}, res, "delete section")
 
@@ -951,7 +951,7 @@ func TestPutSectionProfileDeletedInsideTheWindowIsProfileNotFound(t *testing.T) 
 		}},
 		{"recreate", func(t *testing.T, s *Store, pid string) int64 {
 			mustPut(t, s, pid, sec("hosts", "h1", `{}`, clientA), 0)
-			_, err := s.DeleteSection(pid, "hosts", clientA, 1)
+			_, err := s.DeleteSection(pid, "hosts", clientA, 1, nil)
 			require.NoError(t, err)
 			return 0
 		}},
