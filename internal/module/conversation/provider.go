@@ -43,6 +43,9 @@ func (m *Module) ledger(p provider) *stageLedger {
 	return &m.stages
 }
 
+// keepsStages says whether a connection is told stages outside the snapshot: a readOnly one never is.
+func (m *Module) keepsStages(p provider) bool { return !p.readOnly }
+
 func (m *Module) observe(p provider, sid string, entry *convfeed.Entry) {
 	if !p.readOnly {
 		m.observeStages(sid, entry)

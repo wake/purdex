@@ -86,6 +86,7 @@ func (m *Module) enter(w http.ResponseWriter, c *typedCtx, res promptq.Result, t
 		refuse(w, http.StatusConflict, "conflict")
 		return
 	}
+	m.stages.noteEnter(c.owner.SessionID, c.id, c.stageTok, tune.now())
 	err := td.keys.SendKeysIfInstanceAndMode(c.tmuxID, c.expected, c.owner.TmuxPaneID, tmux.KeyEnter)
 	if err == nil {
 		_ = td.q.MarkEntered(c.id)
@@ -94,6 +95,7 @@ func (m *Module) enter(w http.ResponseWriter, c *typedCtx, res promptq.Result, t
 	}
 	if reason, ok := guardReason(err); ok {
 		// tmux declined: nothing was sent, so the row steps back and the composer is cleaned
+		m.stages.noteEnter(c.owner.SessionID, c.id, c.stageTok, time.Time{})
 		_ = td.q.MarkEnterRefused(c.id)
 		m.cleanup(td, c.id)
 		refuse(w, http.StatusConflict, reason)

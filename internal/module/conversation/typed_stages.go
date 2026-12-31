@@ -101,7 +101,11 @@ func (m *Module) observeStages(sid string, entry *convfeed.Entry) {
 		m.afterStageRead()
 	}
 	h := entry.Header()
-	lossy := len(h.Queued)+h.HiddenQueued >= ccnorm.MaxQueueEntries // the feed's tracker dropped its oldest rows: absence proves nothing
-	m.stages.observe(sid, h.Queued, lossy, items, m.tuning().now())
+	m.stages.observe(sid, h.Queued, queueCut(h), items, m.tuning().now())
 	m.stages.markSeen(sid, rev, seq)
+}
+
+// queueCut: the feed's tracker is at its cap and drops its oldest rows, so a row's absence proves nothing.
+func queueCut(h convfeed.Header) bool {
+	return len(h.Queued)+h.HiddenQueued >= ccnorm.MaxQueueEntries
 }
