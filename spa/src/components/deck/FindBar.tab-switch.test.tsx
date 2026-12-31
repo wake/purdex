@@ -112,10 +112,12 @@ describe.each([
       expect(screen.getAllByTestId('find-bar')).toHaveLength(2)
       expect(screen.getByTestId(`pane-${id}`).contains(document.activeElement)).toBe(true)
       expect(usePaneFocusStore.getState().recent['t-split'][0]).toBe(id)
+      // ⌘F in the other pane, whose bar held back, takes the focus: with the bar still open, and after closing it
+      const other = id === 'left' ? 'right' : 'left'
+      if (id === 'right') fireEvent.click(inPane(other).getByTestId('find-close'))
+      act(() => inPane(other).getByTestId(viewId).focus())
+      fireEvent.keyDown(inPane(other).getByTestId(viewId), findKeys())
+      expect(document.activeElement).toBe(inPane(other).getByTestId('find-input'))
     }
-    // ⌘F in the pane whose bar held back: it takes the focus
-    act(() => inPane('left').getByTestId(viewId).focus())
-    fireEvent.keyDown(inPane('left').getByTestId(viewId), findKeys())
-    expect(document.activeElement).toBe(inPane('left').getByTestId('find-input'))
   })
 })
