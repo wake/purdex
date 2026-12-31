@@ -33,6 +33,7 @@ import { QuickReplies } from './deck/QuickReplies'
 import { SessionInput } from './deck/SessionInput'
 import { SessionStatusRow } from './deck/SessionStatusRow'
 import { SessionPanelSplit } from './deck/SessionPanelSplit'
+import { ConversationHostContext } from './deck/conversation-host'
 import { conversationBinding, StaleFilesPanel, useCloseStaleFilesPanel, usePanel } from '../lib/conversations/panel-memory'
 import type { DeckFooterContext } from './deck/footer-context'
 import { retireStaleSessions } from '../lib/conversations/pane-release'
@@ -209,6 +210,7 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
         style={showTerminal ? undefined : { visibility: 'hidden' }}
         inert={!showTerminal}
       >
+        <ConversationHostContext.Provider value={hostId}>
         <SessionPanelSplit
           paneKey={pane.id}
           binding={terminalBinding}
@@ -235,6 +237,7 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
             />
           </div>
         </SessionPanelSplit>
+        </ConversationHostContext.Provider>
       </div>
       {showLaunchView && (
         <div data-testid="session-view-launch" className="absolute inset-0 bg-surface-primary">

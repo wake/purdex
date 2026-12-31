@@ -12,6 +12,7 @@ import type { ConversationItem, Turn } from '../../lib/conversations/types'
 import { useConversationStore, type ConversationEntry } from '../../stores/useConversationStore'
 import { useExecutionStore } from '../../stores/useExecutionStore'
 import { useNexHostStore } from '../../stores/useNexHostStore'
+import { useTabStore } from '../../stores/useTabStore'
 import { useUISettingsStore } from '../../stores/useUISettingsStore'
 import { useShownHostsStore } from '../../stores/useShownHostsStore'
 import { useHostConfigStore } from '../../stores/useHostConfigStore'
@@ -77,6 +78,20 @@ beforeEach(() => {
   vi.mocked(lease.useExecutionLease).mockReturnValue({ ensureLease: vi.fn(async () => 'lease-1'), release: vi.fn(), forget: vi.fn(), touch: vi.fn() } as never)
 })
 afterEach(() => { forgetWorkerDraft(`${H}:${E}`); vi.useRealTimers(); useNexHostStore.setState({ byHost: {}, ensure: realEnsure }) })
+
+describe('a link in the worker deck', () => {
+  afterEach(() => { delete (window as unknown as Record<string, unknown>).electronAPI })
+
+  it('opens a loopback page on the worker\'s host', () => {
+    ;(window as unknown as Record<string, unknown>).electronAPI = { openHostBrowserView: vi.fn() }
+    const link = { type: 'agent_text', id: 'a1', at: 2, index: 1, markdown: '[site](http://localhost:3005/)' } as ConversationItem
+    useConversationStore.setState({ byKey: { [`${H}\0${SID}`]: { ...entry, doc: { ...emptyDoc(), turns: [{ ...turn, items: [item, link] }] } } } } as never)
+    render(<TabContent activeTab={execTab} allTabs={all} />)
+    fireEvent.click(screen.getByRole('link', { name: 'site' }))
+    const contents = Object.values(useTabStore.getState().tabs).map((tab) => (tab.layout.type === 'leaf' ? tab.layout.pane.content : null))
+    expect(contents).toContainEqual({ kind: 'browser', url: 'http://localhost:3005/', hostId: H })
+  })
+})
 
 describe('the worker deck across tab switches', () => {
   it('an exited worker\'s deck (stream, system row, ended footer) is drawn again after a switch away and back', () => {

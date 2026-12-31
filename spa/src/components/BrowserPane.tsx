@@ -128,6 +128,7 @@ export function BrowserPane({ paneId, url, hostId, isFocusTarget = false }: Brow
     <div className="flex flex-col h-full" data-browser-pane={paneId} onKeyDown={handleFindKey}>
       <BrowserToolbar
         url={currentUrl}
+        hostId={hostId}
         canGoBack={state.canGoBack}
         canGoForward={state.canGoForward}
         isLoading={state.isLoading}

@@ -7,6 +7,7 @@ import { registerModule } from '../lib/module-registry'
 import { resetAndRegisterBuiltinModules } from '../lib/__tests__/test-bootstrap-harness'
 import { useBrowserLastUrlStore } from '../stores/useBrowserLastUrlStore'
 import { useUISettingsStore } from '../stores/useUISettingsStore'
+import { useHostStore } from '../stores/useHostStore'
 import { createTab, type Tab } from '../types/tab'
 
 const URL0 = 'http://localhost:3000/'
@@ -133,5 +134,33 @@ describe('the same pane on another host, through the real tab', () => {
     expect(api.requestBrowserViewState).toHaveBeenCalledTimes(2)
     expect(useBrowserLastUrlStore.getState().byPane[paneId]).toEqual({ from: URL0, url: URL0, hostId: 'h2' })
     expect(api.openBrowserView).not.toHaveBeenCalled()
+  })
+})
+
+describe('the host badge in the address bar', () => {
+  const mlab = { id: 'h1', name: 'mlab', ip: '100.64.0.9', port: 7860, order: 0 }
+
+  beforeEach(() => {
+    install(spies())
+    useHostStore.setState({ hosts: { h1: mlab }, hostOrder: ['h1'] })
+  })
+
+  it('names the pane\'s host to a screen reader and on hover', () => {
+    render(<BrowserPane paneId="p" url={URL0} hostId="h1" />)
+    const badge = screen.getByRole('img', { name: 'mlab' })
+    expect(badge).toHaveAttribute('title', 'mlab')
+    expect(badge).toContainElement(screen.getByTestId('host-badge'))
+  })
+
+  it.each([undefined, 'gone'])('is not there for host %s', (hostId) => {
+    render(<BrowserPane paneId="p" url={URL0} hostId={hostId} />)
+    expect(screen.queryByTestId('host-badge')).toBeNull()
+    expect(screen.queryByRole('img')).toBeNull()
+  })
+
+  it('goes away when the host is removed', () => {
+    render(<BrowserPane paneId="p" url={URL0} hostId="h1" />)
+    act(() => useHostStore.setState({ hosts: {}, hostOrder: [] }))
+    expect(screen.queryByTestId('host-badge')).toBeNull()
   })
 })

@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, act, fireEvent } from '@testing-library/react'
 import TerminalView from './TerminalView'
+import { registerBuiltinTerminalLinks, __resetBuiltinTerminalLinks } from '../lib/terminal-link/register'
+import { appLinkDeps } from '../lib/link-open'
+import { useTabStore } from '../stores/useTabStore'
 import { useAgentStore } from '../stores/useAgentStore'
 import { useUploadStore } from '../stores/useUploadStore'
 import { useHostStore } from '../stores/useHostStore'
@@ -418,5 +421,29 @@ describe('TerminalView', () => {
       fireEvent.dragLeave(root, { dataTransfer: { types: ['Files'] } })
       expect(container.querySelector('[data-testid="drop-overlay"]')).not.toBeInTheDocument()
     })
+  })
+})
+
+describe('a url clicked in the terminal', () => {
+  afterEach(() => {
+    __resetBuiltinTerminalLinks()
+    delete (window as unknown as Record<string, unknown>).electronAPI
+  })
+
+  it.each([
+    ['http://localhost:3006/', { kind: 'browser', url: 'http://localhost:3006/', hostId: 'h1' }],
+    ['http://0.0.0.0:3007/x', { kind: 'browser', url: 'http://localhost:3007/x', hostId: 'h1' }],
+  ])('%s opens on the terminal\'s host', (url, expected) => {
+    ;(window as unknown as Record<string, unknown>).electronAPI = { openHostBrowserView: vi.fn() }
+    registerBuiltinTerminalLinks({ urlOpener: appLinkDeps, filePathOpener: {} as never, fileMatchersEnabled: false })
+    TerminalSpy.mockClear()
+    render(<TerminalView wsUrl="ws://localhost:7860/ws/terminal/test" hostId="h1" sessionCode="c" />)
+    const term = TerminalSpy.mock.results[0].value
+    term.buffer.active.getLine = () => ({ translateToString: () => url, length: 0, getCell: () => undefined })
+    let links: { activate: (e: unknown) => void }[] = []
+    term.registerLinkProvider.mock.calls[0][0].provideLinks(1, (l: typeof links) => { links = l })
+    act(() => links[0].activate({ shiftKey: false, metaKey: false }))
+    const contents = Object.values(useTabStore.getState().tabs).map((tab) => (tab.layout.type === 'leaf' ? tab.layout.pane.content : null))
+    expect(contents).toContainEqual(expected)
   })
 })

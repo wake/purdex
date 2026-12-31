@@ -1,7 +1,7 @@
 // U3 mount: the right panel inside the deck and the chat (SessionPanelSplit). 「顯示全部」, a subagent line and a chat work row
 // open it on the right step / chain; wide panes dock it, narrow ones lay it over the pane; only the focused pane's Esc closes it.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { emptyDoc } from '../../lib/conversations/model'
 import { clearAllPanels, conversationBinding, openPanel, readPanel } from '../../lib/conversations/panel-memory'
 import { forgetFolds } from '../../lib/conversations/fold-memory'
@@ -9,6 +9,7 @@ import type { ConversationItem, Turn } from '../../lib/conversations/types'
 import type { ConversationEntry } from '../../stores/useConversationStore'
 import type { PaneConversation } from '../../hooks/useConversationOfPane'
 import { clearAllChanges } from '../../lib/git-review/changes-memory'
+import { useTabStore } from '../../stores/useTabStore'
 import { DeckPane } from './DeckPane'
 import { ChatPane } from './ChatPane'
 
@@ -38,6 +39,42 @@ beforeEach(() => {
   cleanup(); clearAllPanels(); forgetFolds(`${PANE}\0s`)
 })
 afterEach(() => { vi.restoreAllMocks() })
+
+const linkItem = (url: string): ConversationItem => ({ type: 'agent_text', id: url, at: 3, index: 2, markdown: `[site](${url})` } as ConversationItem)
+const openedBrowser = (url: string) => Object.values(useTabStore.getState().tabs)
+  .map((tab) => (tab.layout.type === 'leaf' ? tab.layout.pane.content : null))
+  .find((c) => c?.kind === 'browser' && c.url === url)
+
+describe('a loopback link in a conversation opens on the conversation\'s host', () => {
+  beforeEach(() => { (window as unknown as Record<string, unknown>).electronAPI = { openHostBrowserView: vi.fn() } })
+  afterEach(() => { delete (window as unknown as Record<string, unknown>).electronAPI })
+
+  it('in the deck\'s own text', () => {
+    render(<DeckPane {...base} conversation={conv([turn(0, [linkItem('http://localhost:3001/')])])} />)
+    fireEvent.click(screen.getByRole('link', { name: 'site' }))
+    expect(openedBrowser('http://localhost:3001/')).toMatchObject({ hostId: 'h' })
+  })
+
+  it('in the deck\'s right panel', () => {
+    const spawned = { ...task, children: [linkItem('http://localhost:3002/')] } as ConversationItem
+    render(<DeckPane {...base} conversation={conv([turn(0, [spawned])])} />)
+    fireEvent.click(screen.getByTestId('deck-step-task'))
+    fireEvent.click(within(screen.getByTestId('session-right-panel')).getByRole('link', { name: 'site' }))
+    expect(openedBrowser('http://localhost:3002/')).toMatchObject({ hostId: 'h' })
+  })
+
+  it('in the chat', () => {
+    render(<ChatPane {...base} title="t" conversation={conv([turn(0, [linkItem('http://localhost:3003/')])])} />)
+    fireEvent.click(screen.getByRole('link', { name: 'site' }))
+    expect(openedBrowser('http://localhost:3003/')).toMatchObject({ hostId: 'h' })
+  })
+
+  it('a page that is not on the host\'s own machine opens as an ordinary pane', () => {
+    render(<DeckPane {...base} conversation={conv([turn(0, [linkItem('https://github.com/o/r')])])} />)
+    fireEvent.click(screen.getByRole('link', { name: 'site' }))
+    expect(openedBrowser('https://github.com/o/r')).toEqual({ kind: 'browser', url: 'https://github.com/o/r' })
+  })
+})
 
 describe('the deck opens the right panel', () => {
   it('「顯示全部」 opens the output of THAT step in THAT turn, docked beside the deck in a wide pane', () => {

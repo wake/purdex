@@ -196,3 +196,18 @@ describe('focus returns to the terminal when the panel closes', () => {
     expect(term.focus).not.toHaveBeenCalled()
   })
 })
+
+describe('a link in the terminal view\'s panel', () => {
+  afterEach(() => { delete (window as unknown as Record<string, unknown>).electronAPI })
+
+  it('opens a loopback page on the session\'s host', () => {
+    ;(window as unknown as Record<string, unknown>).electronAPI = { openHostBrowserView: vi.fn() }
+    const task = { type: 'step', id: 'k1', at: 1, index: 0, kind: 'task', tool: 'Task', status: 'done', summary: 'look', started_at: 1, input: null, subagent: { agent_id: 'ag1', description: 'look', type: 'Explore' }, children: [{ type: 'agent_text', id: 'a1', at: 2, index: 1, markdown: '[site](http://localhost:3004/)' }] }
+    conv.value = { ...ready, entry: { ...ready.entry!, doc: { ...emptyDoc(), turns: [{ id: 't0', index: 0, started_at: 1, outcome: 'done', items: [task] }] } } } as never
+    mount()
+    act(() => openPanel(PANE, conversationBinding(H, 's1'), { kind: 'subagent', turnId: 't0', stepId: 'k1' }))
+    fireEvent.click(within(screen.getByTestId('session-right-panel')).getByRole('link', { name: 'site' }))
+    const contents = Object.values(useTabStore.getState().tabs).map((tab) => (tab.layout.type === 'leaf' ? tab.layout.pane.content : null))
+    expect(contents).toContainEqual({ kind: 'browser', url: 'http://localhost:3004/', hostId: H })
+  })
+})
