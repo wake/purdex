@@ -54,9 +54,12 @@ describe('applyStages', () => {
   it('an empty full list clears', () => {
     expect(applyStages(applyStages(emptyDoc(), [st('a', 'queued')]), [], true).stages).toEqual({})
   })
-  it('a full list saying what is already held is no change (same document object)', () => {
+  it('a full list saying what is already held only makes the ledger known; after that it is no change (same document object)', () => {
     const d = applyStages(emptyDoc(), [st('a', 'queued')])
-    expect(applyStages(d, [st('a', 'queued')], true)).toBe(d)
+    const full = applyStages(d, [st('a', 'queued')], true)
+    expect(full).toMatchObject({ stagesKnown: true })
+    expect(full.stages).toBe(d.stages)
+    expect(applyStages(full, [st('a', 'queued')], true)).toBe(full)
   })
 })
 

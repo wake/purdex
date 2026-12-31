@@ -17,7 +17,7 @@ import {
 } from '../lib/conversations/api'
 import {
   applyApprovalOp, applyApprovals, applyAround, applyCapabilities, applyChanges, applyHeader, applyOlderPage, applySnapshot, applyStages,
-  dropApprovals, emptyDoc, firstIndex, type ConversationDoc,
+  dropApprovals, emptyDoc, firstIndex, staleStages, type ConversationDoc,
 } from '../lib/conversations/model'
 import { openConversationSocket, type ConversationSocket } from '../lib/conversations/ws'
 import type { Frame } from '../lib/conversations/types'
@@ -147,7 +147,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
     if (rt.stopped) return
     switch (frame.type) {
       case 'conversation.snapshot':
-        patchDoc(key, (d) => applySnapshot(d, (frame as Extract<Frame, { type: 'conversation.snapshot' }>).value))
+        patchDoc(key, (d) => ({ ...applySnapshot(d, (frame as Extract<Frame, { type: 'conversation.snapshot' }>).value), stagesKnown: true }))
         break
       case 'conversation.changes':
         patchDoc(key, (d) => applyChanges(d, (frame as Extract<Frame, { type: 'conversation.changes' }>).value))
@@ -173,7 +173,10 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
         patchDoc(key, (d) => applyApprovalOp(d, v.op, v.approval))
         break
       }
-      default: // `conversation.reset` announces a snapshot that follows; anything else is a later version's
+      case 'conversation.reset': // announces a snapshot that follows: until it is here the held stages are not current
+        patchDoc(key, staleStages)
+        break
+      default: // a later version's
         break
     }
     rt.backoff = BACKOFF_START_MS
@@ -211,6 +214,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
     rt.connectAbort?.abort()
     const ac = new AbortController()
     rt.connectAbort = ac
+    patchDoc(key, staleStages)
     // A half-open connection never answers and never fails: without a deadline the loop would wait for it forever.
     let timedOut = false
     const deadline = setTimeout(() => { timedOut = true; ac.abort() }, READ_TIMEOUT_MS)
