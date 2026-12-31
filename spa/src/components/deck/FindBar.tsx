@@ -21,7 +21,7 @@ import {
   SEARCH_MATCH_LIMIT, unitAnchor, type SearchResult, type SearchUnit, type UnitAnchor,
 } from '../../lib/nex/transcript-search'
 import { clearSearchHighlights, firstUnitInView, highlightSearch } from '../../lib/nex/search-highlight'
-import { patchFind, useFindState } from '../../lib/conversations/find-memory'
+import { patchFind, useFindAutoFocus, useFindState } from '../../lib/conversations/find-memory'
 import type { FoldStore } from '../room/fold-context'
 
 export interface FindBarProps {
@@ -36,6 +36,8 @@ export interface FindBarProps {
   onClose: () => void
   /** Called after every jump to a match: the stream releases its bottom-follow, so a match on the last screen stays put. */
   onJump?: () => void
+  /** The tab is in front and this is its focus pane (`useFindAutoFocus`). */
+  isFocusTarget: boolean
 }
 
 const NO_RESULT: SearchResult = { matches: [], truncated: false, truncatedBefore: false, truncatedAfter: false }
@@ -60,9 +62,11 @@ function finder(units: readonly SearchUnit[]) {
 /** How long the DOM must be quiet before the marks are laid again after it was redrawn under them. */
 const REMARK_MS = 120
 
-export function FindBar({ memoryKey, owner, container, units, fold, onClose, onJump }: FindBarProps) {
+export function FindBar({ memoryKey, owner, container, units, fold, onClose, onJump, isFocusTarget }: FindBarProps) {
   const t = useI18nStore((s) => s.t)
-  const { query, sel, win, focus, seek } = useFindState(memoryKey)
+  const find = useFindState(memoryKey)
+  const { query, sel, win, focus, seek } = find
+  const autoFocus = useFindAutoFocus(find, isFocusTarget)
   // Set by whatever moves to a match (typing, next, previous, coming back to the bar); the layout effect scrolls once and clears it.
   // A bar that mounts with a search already in it (a tab or view switch) takes the reader to the match again.
   const wantScroll = useRef(true)
@@ -191,7 +195,7 @@ export function FindBar({ memoryKey, owner, container, units, fold, onClose, onJ
     : t(truncated ? 'room.search.count_more' : 'room.search.count', { current: current + 1, total: matches.length })
 
   return (
-    <FindBarFrame query={query} focus={focus} placeholder={t('room.search.placeholder')} count={count} canStep={matches.length > 0}
+    <FindBarFrame query={query} focus={focus} autoFocus={autoFocus} placeholder={t('room.search.placeholder')} count={count} canStep={matches.length > 0}
       onQueryChange={onChange} onStep={move} onClose={onClose} />
   )
 }

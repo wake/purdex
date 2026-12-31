@@ -248,7 +248,7 @@ describe('FindBar: seek', () => {
     const [box, setBox] = useState<HTMLDivElement | null>(null)
     return (
       <>
-        <FindBar memoryKey={KEY} owner="seek" container={box} units={units} fold={fold} onClose={() => {}} onJump={onJump} />
+        <FindBar memoryKey={KEY} owner="seek" container={box} units={units} fold={fold} onClose={() => {}} onJump={onJump} isFocusTarget />
         <div data-testid="seek-box" ref={setBox}>
           {units.filter((u) => u.reveal.every((k) => fold.isExpanded(k))).map((u) => <div key={u.id} data-search-unit={u.id}>{u.text}</div>)}
         </div>
