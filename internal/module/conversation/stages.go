@@ -49,8 +49,8 @@ const (
 	// maxStageRows bounds the ids of one session (and so the work of one observe): past it the oldest finished id goes first.
 	maxStageRows = 512
 	// The floor (floor()) is the earliest stamp an item of an id's message may carry. With the Enter time noted it is the items'
-	// own clock, so a hair of slack is enough and an earlier message with the same text is not taken; without it textFrom is
-	// only the daemon's mark of the answer, and the slack is wider.
+	// own clock, so a hair of slack is enough and an earlier message with the same text is not taken; the same holds after a
+	// declined Enter took that time back. With none ever noted textFrom is only the daemon's mark, and the slack is wider.
 	stageEnterSlack = 500 * time.Millisecond
 	stageItemBefore = 2 * time.Second
 	// An id that never reached Claude Code's queue is read by an item stamped up to this long after its Enter.
@@ -71,6 +71,7 @@ type stageRow struct {
 	text     string // in flight only: what matching looks for; "" once dropped or over the cap
 	textFrom time.Time
 	enterAt  time.Time   // when the Enter was about to go out (the items' clock); zero when not noted or not sent
+	declined bool        // a noted Enter was taken back: floor() keeps the narrow slack
 	claim    *stageClaim // set while the id is queued: the header row that is this message
 	queueAt  int64       // that row's time, kept after claim is cleared: a read still names the row
 	itemID   string      // the transcript item that read it
@@ -207,12 +208,11 @@ func (l *stageLedger) noteEnter(sid, id string, attempt uint64, at time.Time) {
 	defer l.mu.Unlock()
 	if s := l.sessions[sid]; s != nil {
 		if r := s.rows[id]; r != nil && r.attempt == attempt {
-			switch {
-			case !at.IsZero():
-				r.textFrom = at
-			case !r.enterAt.IsZero():
-				// keeps floor() where it was: used items below it may already be forgotten
-				r.textFrom = r.textFrom.Add(stageItemBefore - stageEnterSlack)
+			if at.IsZero() {
+				// floor() must not drop: used items below it may already be forgotten
+				r.declined = r.declined || !r.enterAt.IsZero()
+			} else {
+				r.textFrom, r.declined = at, false
 			}
 			r.enterAt = at
 		}
@@ -225,7 +225,7 @@ func (r *stageRow) beforeEnter(at int64) bool {
 }
 
 func (r *stageRow) floor() int64 {
-	if !r.enterAt.IsZero() {
+	if !r.enterAt.IsZero() || r.declined {
 		return r.textFrom.Add(-stageEnterSlack).UnixMilli()
 	}
 	return r.textFrom.Add(-stageItemBefore).UnixMilli()

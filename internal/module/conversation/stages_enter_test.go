@@ -216,6 +216,22 @@ func TestStages_ResendAfterADeclinedEnterTakesItsOwnItem(t *testing.T) {
 	assert.Equal(t, "u2", stageOf(t, &l, "s", "b").ItemID)
 }
 
+// A declined Enter keeps the row's match window where it was, at the far end too.
+func TestStages_DeclinedEnterKeepsTheWindowEnd(t *testing.T) {
+	for _, c := range []struct {
+		delta time.Duration
+		want  string
+	}{{31 * time.Second, stageUnknown}, {29 * time.Second, stageRead}} {
+		var l stageLedger
+		tok := l.claim("s", "a", "x", t0)
+		l.noteEnter("s", "a", tok, t0)
+		l.noteEnter("s", "a", tok, time.Time{})
+		l.setAttempt("s", "a", tok, stageUnknown, "text_left_in_terminal", "keys", t0)
+		l.observe("s", nil, false, []stageItem{item("u1", "x", t0.Add(c.delta))}, t0.Add(40*time.Second))
+		assert.Equal(t, c.want, stageOf(t, &l, "s", "a").Stage, c.delta)
+	}
+}
+
 // Clearing with no Enter noted changes nothing.
 func TestStages_ClearingAnUnnotedEnterKeepsTheFloor(t *testing.T) {
 	var l stageLedger
