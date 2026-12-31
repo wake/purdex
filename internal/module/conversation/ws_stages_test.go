@@ -2,6 +2,7 @@ package conversation
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/wake/purdex/internal/convfeed"
+	"github.com/wake/purdex/internal/convmodel"
 	"github.com/wake/purdex/internal/convmodel/ccnorm"
 )
 
@@ -286,24 +288,60 @@ func TestWSStages_AChangeWhileTheWholeLedgerIsReadIsSentAgain(t *testing.T) {
 	assert.Len(t, c.out, 2)
 }
 
-// queue_cut is the feed's answer, carried only where a queue is shown at all.
+// queue_cut is the feed's answer where a queue is shown; where a failed lookup hides it, the hidden rows cut it too.
 func TestHeader_QueueCut(t *testing.T) {
 	for _, c := range []struct {
-		name      string
-		cut, live bool
-		status    string
-		want      bool
+		name          string
+		cut, live     bool
+		status        string
+		shown, hidden int
+		want          bool
 	}{
-		{"cut", true, true, "running", true},
-		{"not cut", false, true, "running", false},
-		{"not live", true, false, "running", false},
-		{"ended", true, true, "ended", false},
+		{"cut", true, true, "running", 0, 0, true},
+		{"not cut", false, true, "running", 1, 1, false},
+		{"not live", true, false, "running", 1, 0, false},
+		{"ended", true, false, "ended", 1, 1, false},
+		{"ended while live", true, true, "ended", 1, 0, false},
+		{"unknown, cut", true, false, "unknown", 0, 0, true},
+		{"unknown, a row to show", false, false, "unknown", 1, 0, true},
+		{"unknown, only hidden rows", false, false, "unknown", 0, 1, true},
+		{"unknown, nothing queued", false, false, "unknown", 0, 0, false},
 	} {
-		b, err := json.Marshal(headerOf(convfeed.Header{Live: c.live, Status: c.status, QueueCut: c.cut}))
+		h := headerOf(convfeed.Header{Live: c.live, Status: c.status, QueueCut: c.cut, Queued: make([]convmodel.Queued, c.shown), HiddenQueued: c.hidden})
+		b, err := json.Marshal(h)
 		require.NoError(t, err)
 		assert.Equal(t, c.want, strings.Contains(string(b), `"queue_cut":true`), c.name)
 		assert.Equal(t, c.want, strings.Contains(string(b), "queue_cut"), c.name+": omitted when false")
+		if !c.live {
+			assert.Empty(t, h.Queued, c.name)
+		}
 	}
+}
+
+// The rows leave the header when the lookup fails, but they may still be queued.
+func TestWS_AFailedOwnerLookupSaysTheQueueIsCut(t *testing.T) {
+	e, _ := wsEnv(t)
+	p := e.transcript(idleTurns(1))
+	e.owners.own = []convfeed.Owner{{TranscriptPath: p, Status: "running", SeenAt: 1}}
+	appendRows(t, p, queueRow("enqueue", "wait"))
+	c := e.connect(e.server(), "")
+	var v struct {
+		Header headerJSON `json:"header"`
+	}
+	require.NoError(t, json.Unmarshal(c.expect("conversation.snapshot").Value, &v))
+	require.Len(t, v.Header.Queued, 1)
+	require.False(t, v.Header.QueueCut)
+	c.expect("approvals.snapshot")
+	e.owners.mu.Lock()
+	e.owners.err = errors.New("tmux unreachable")
+	e.owners.mu.Unlock()
+	v.Header = headerJSON{}
+	// the header rides a changes or a header frame; the capabilities of the lost pane come too
+	for v.Header.Status != "unknown" {
+		require.NoError(t, json.Unmarshal(c.read().Value, &v))
+	}
+	assert.Empty(t, v.Header.Queued)
+	assert.True(t, v.Header.QueueCut)
 }
 
 // A connected client hears of a cut that only hidden rows caused: nothing it can see changed.
