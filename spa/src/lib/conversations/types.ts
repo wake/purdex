@@ -182,6 +182,8 @@ export interface Header {
   live: boolean
   /** Claude Code's own queue (B-read); an older daemon sends none. Drawn only while the status is running / waiting. */
   queued?: HeaderQueued[]
+  /** The queue may be missing rows (at its cap, or it dropped some since it was last empty): a row that is not there proves nothing. */
+  queue_cut?: boolean
   /** Background work still running (c9d9c7-67 PR2); absent when none, and from an older daemon. The deck says so while the conversation lives. */
   background?: HeaderBackground
 }
