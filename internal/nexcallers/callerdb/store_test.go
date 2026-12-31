@@ -170,6 +170,29 @@ func TestCreate_ConcurrentOverlap(t *testing.T) {
 	}
 }
 
+// The race above may never happen in a run. What rules it out is that a transaction holds the write lock from its start, before
+// Create reads the live rows.
+func TestCreate_TransactionLocksFirst(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.db")
+	tx, err := openAt(t, path, time.Now).db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := sql.Open("sqlite", path) // no busy_timeout: it is told at once
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	other.SetMaxOpenConns(1)
+	if _, err := other.Exec(`BEGIN IMMEDIATE`); err == nil {
+		t.Error("another writer got in while a transaction was open")
+	}
+	tx.Rollback()
+	if _, err := other.Exec(`BEGIN IMMEDIATE`); err != nil {
+		t.Errorf("after the transaction ended: %v", err)
+	}
+}
+
 func TestCreate_NameInUse(t *testing.T) {
 	s := open(t)
 	c, _ := create(t, s, "chat", "/r/a")
