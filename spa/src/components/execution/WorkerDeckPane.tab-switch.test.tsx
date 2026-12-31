@@ -144,6 +144,29 @@ describe('the worker deck across tab switches', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(50) })
     expect(vi.mocked(api.sendMessage).mock.calls[0].slice(0, 4)).toEqual([H, E, 'lease-1', 'send me'])
   })
+
+  // The pane's own mount can send: the echo found on it settles the message before, and the next one, its window over but its timer not run yet
+  // (a throttled background window), goes out right there. The lease must already be offered by then.
+  it('a send the queue makes while the pane is mounting again finds the lease', async () => {
+    vi.useFakeTimers()
+    const { rerender } = render(<TabContent activeTab={execTab} allTabs={all} />)
+    const send = async (text: string) => {
+      fireEvent.change(box(), { target: { value: text } })
+      fireEvent.keyDown(box(), { key: 'Enter' })
+    }
+    await send('first')
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 10) })
+    expect(api.sendMessage).toHaveBeenCalledTimes(1)
+    await send('second')
+
+    rerender(<TabContent activeTab={dashTab} allTabs={all} />)
+    const echo = { ...item, id: 'u2', at: Date.now(), text: 'first' } as ConversationItem
+    act(() => useConversationStore.setState({ byKey: { [`${H}\0${SID}`]: { ...entry, doc: { ...emptyDoc(), turns: [{ ...turn, items: [item, echo] }] } } } } as never))
+    vi.setSystemTime(Date.now() + UNDO_MS + 10) // past the window, the timer not run
+    rerender(<TabContent activeTab={execTab} allTabs={all} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(vi.mocked(api.sendMessage).mock.calls.map((c) => c[3])).toEqual(['first', 'second'])
+  })
 })
 
 // U4-3: the permission request's card in the worker deck. Its note, open note field and expanded preview, and the mark of an answer sent just before the

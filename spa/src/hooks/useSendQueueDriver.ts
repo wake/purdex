@@ -2,7 +2,7 @@
 // Claude Code's own queue line from the header (a message the daemon handed over that the line renders is hidden here, so it is not shown twice).
 // Called by the PANE (SessionPaneContent), which stays mounted under every view, so it works under the terminal view too, where no input is
 // mounted. The input only types and shows; it drives nothing. The queue does not wait for the agent to be idle (K-2: Claude Code queues it).
-import { useEffect, useMemo } from 'react'
+import { useEffect, useLayoutEffect, useMemo } from 'react'
 import { draftKey } from '../lib/conversations/draft-memory'
 import { unboundSendPort } from '../lib/conversations/send'
 import { setHistorySource } from '../lib/conversations/input-history'
@@ -26,32 +26,34 @@ export function useSendQueueDriver(paneKey: string, hostId: string, sessionId: s
   // the header is a new object on every frame: depend on what the lines say
   const linesSig = JSON.stringify(headerQueued.filter((q) => q.source === 'user').map((q) => ({ text: q.text, at: q.at })))
 
+  // The effects that drive the queue are layout ones: a `read` message and its item in one batch must not be painted twice.
   // A host that lists conversations.stages.v1 (or one whose stages are already flowing) confirms a message by its id or its `read` stage, never by its text.
   // `unknown` (a reconnect's probe has not answered) is not a `no`: the mode stays as it was until the host says yes or no.
   const stagesSupport = useUnattendedStore((s) => s.byHost[hostId]?.stagesSupport)
   const stagesFlowing = Object.keys(stages).length > 0
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!queue) return
     if (stagesSupport === 'yes' || stagesFlowing) queue.setStagesMode(true)
     else if (stagesSupport === 'no') queue.setStagesMode(false)
   }, [queue, stagesSupport, stagesFlowing])
+  // The daemon's stages (conversations.stages.v1) per client_msg_id: they decide where each message of the queue is; without them the text and time matching is all there is.
+  // Reported before the rows and the items: a settle must see the stage of its own batch (`queue_at` corrects a row claimed by guess).
+  useLayoutEffect(() => {
+    if (!queue) return
+    queue.setStages(stages)
+    return queue.subscribe(() => queue.setStages(stages))
+  }, [queue, stages])
   // Reported on mount and on change, and again whenever the queue itself changes (a message handed over may already be on the line).
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!queue) return
     const lines = JSON.parse(linesSig) as Array<{ text: string; at: number }>
     queue.setHeaderQueue(lines)
     return queue.subscribe(() => queue.setHeaderQueue(lines))
   }, [queue, linesSig])
   // Reconciled when the transcript changes and whenever the queue itself changes (a send going out may already be echoed).
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!queue) return
     queue.reconcile(users)
     return queue.subscribe(() => queue.reconcile(users))
   }, [queue, users])
-  // The daemon's stages (conversations.stages.v1) per client_msg_id: they decide where each message of the queue is; without them the matching above is all there is.
-  useEffect(() => {
-    if (!queue) return
-    queue.setStages(stages)
-    return queue.subscribe(() => queue.setStages(stages))
-  }, [queue, stages])
 }
