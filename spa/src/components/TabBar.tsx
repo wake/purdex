@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState, useCallback, useMemo } from 'react'
+import { Fragment, useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type CollisionDetection, type DragEndEvent, type Modifier } from '@dnd-kit/core'
 import { SortableContext, horizontalListSortingStrategy } from '@dnd-kit/sortable'
 import { Plus, CaretLeft, CaretRight, ArrowLeft } from '@phosphor-icons/react'
@@ -87,9 +87,14 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onAddTab, o
   }, [segments])
   const [hoveredTabId, setHoveredTabId] = useState<string | null>(null)
   const pinnedZoneRef = useRef<HTMLDivElement>(null)
-  const normalTabsRef = useRef<HTMLDivElement>(null)
+  const barRef = useRef<HTMLDivElement>(null)
   const { containerRef: normalZoneRef, canScrollLeft, canScrollRight, scrollLeft, scrollRight } = useScrollOverflow()
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
+
+  // Only when the active tab changes (and at mount): a redraw or a resize never moves what the person scrolled to.
+  useEffect(() => {
+    if (activeTabId) barRef.current?.querySelector(`[data-tab-id="${activeTabId}"]`)?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
+  }, [activeTabId])
 
   // Custom modifier: restrict drag to the zone containing the active item
   const restrictToTabZone: Modifier = useCallback(({ transform, activeNodeRect, active }) => {
@@ -100,12 +105,7 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onAddTab, o
     if (!zone) return { ...transform, y: 0 }
     const zoneRect = zone.getBoundingClientRect()
     const minX = zoneRect.left - activeNodeRect.left
-    let maxX = zoneRect.right - activeNodeRect.right
-    // Normal zone: clamp right to tabs area (exclude trailing separator + add button)
-    if (!isPinned && normalTabsRef.current) {
-      const tabsRight = normalTabsRef.current.getBoundingClientRect().right
-      maxX = Math.min(maxX, tabsRight - activeNodeRect.right)
-    }
+    const maxX = zoneRect.right - activeNodeRect.right
     return { ...transform, x: Math.min(Math.max(transform.x, minX), maxX), y: 0 }
   }, [pinnedIds, normalZoneRef])
 
@@ -225,7 +225,7 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onAddTab, o
   )
 
   return (
-    <div className={`flex items-center px-1 ${embedded ? 'h-full flex-1 min-w-0' : 'flex-shrink-0 bg-surface-secondary border-b border-border-subtle'}`} style={embedded ? undefined : { height: 41 }}>
+    <div ref={barRef} className={`flex items-center px-1 ${embedded ? 'h-full flex-1 min-w-0' : 'flex-shrink-0 bg-surface-secondary border-b border-border-subtle'}`} style={embedded ? undefined : { height: 41 }}>
       {/* The way out of the watcher area, ahead of every tab; the box and colours of the "+" button, hover in a token. */}
       {onLeave && (
         <>
@@ -274,22 +274,23 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onAddTab, o
           </>
         )}
 
-        {/* Normal zone with overflow arrows */}
-        <div className="relative flex-1 min-w-0 h-full" style={{ minWidth: normalMinWidth }}>
-          {canScrollLeft && (
-            <div data-testid="tab-scroll-left-fade" className="absolute left-0 top-0 bottom-0 z-10 w-16 flex justify-start pointer-events-none">
-              <button
-                onClick={scrollLeft}
-                className="w-8 h-full flex items-center justify-center bg-surface-secondary cursor-pointer pointer-events-auto"
-                aria-label={t('nav.scroll_left')}
-              >
-                <CaretLeft size={14} className="text-text-secondary" />
-              </button>
-              <div data-testid="tab-scroll-left-gradient" className="w-8 h-full bg-gradient-to-r from-surface-secondary to-transparent" />
-            </div>
-          )}
-          <div ref={normalZoneRef} className="flex items-center h-full overflow-x-auto scrollbar-hide">
-            <div ref={normalTabsRef} className="flex items-center h-full flex-1 min-w-0" style={{ maxWidth: 'max-content' }}>
+        {/* Normal zone: the tabs scroll under their arrows, the "+" stays beside them */}
+        <div className="flex items-center flex-1 min-w-0 h-full" style={{ minWidth: normalMinWidth }}>
+          {/* pr-1 (inside) and -mr-1: room for the last tab's unread pip, as in the pinned zone; the "+" lies over that room. */}
+          <div className="relative min-w-0 h-full -mr-1">
+            {canScrollLeft && (
+              <div data-testid="tab-scroll-left-fade" className="absolute left-0 top-0 bottom-0 z-10 w-16 flex justify-start pointer-events-none">
+                <button
+                  onClick={scrollLeft}
+                  className="w-8 h-full flex items-center justify-center bg-surface-secondary cursor-pointer pointer-events-auto"
+                  aria-label={t('nav.scroll_left')}
+                >
+                  <CaretLeft size={14} className="text-text-secondary" />
+                </button>
+                <div data-testid="tab-scroll-left-gradient" className="w-8 h-full bg-gradient-to-r from-surface-secondary to-transparent" />
+              </div>
+            )}
+            <div ref={normalZoneRef} className="flex items-center h-full pr-1 overflow-x-auto scrollbar-hide scroll-px-8">
               <SortableContext items={sortItems(unitIds)} strategy={sortStrategy(unitIds)}>
                 {segments.map((seg, si) => {
                   const prev = segments[si - 1]
@@ -311,37 +312,36 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onAddTab, o
                   )
                 })}
               </SortableContext>
+              {flat && tabs.length === 0 && (
+                <span data-testid="tab-bar-group-empty" className="px-2 text-xs text-text-muted whitespace-nowrap">{t('taskgroups.bar_empty')}</span>
+              )}
             </div>
-            {flat && tabs.length === 0 && (
-              <span data-testid="tab-bar-group-empty" className="px-2 text-xs text-text-muted whitespace-nowrap">{t('taskgroups.bar_empty')}</span>
+            {canScrollRight && (
+              <div data-testid="tab-scroll-right-fade" className="absolute right-0 top-0 bottom-0 z-10 w-16 flex justify-end pointer-events-none">
+                <div data-testid="tab-scroll-right-gradient" className="w-8 h-full bg-gradient-to-r from-transparent to-surface-secondary" />
+                <button
+                  onClick={scrollRight}
+                  className="w-8 h-full flex items-center justify-center bg-surface-secondary cursor-pointer pointer-events-auto"
+                  aria-label={t('nav.scroll_right')}
+                >
+                  <CaretRight size={14} className="text-text-secondary" />
+                </button>
+              </div>
             )}
-            {/* Trailing separator + add button (outside SortableContext, inside scroll) */}
-            {segments.length > 0 && <TabSeparator show={(() => {
-              const last = segments[segments.length - 1]
-              if (last.kind === 'team') return false
-              return last.tab.id !== activeTabId && last.tab.id !== hoveredTabId
-            })()} />}
-            {!fixed && <button
-              onClick={onAddTab}
-              className="flex items-center justify-center w-7 h-7 rounded-md text-text-secondary hover:text-text-primary hover:bg-white/10 cursor-pointer flex-shrink-0"
-              title={t('nav.new_tab')}
-              style={{ marginTop: 2 }}
-            >
-              <Plus size={14} />
-            </button>}
           </div>
-          {canScrollRight && (
-            <div data-testid="tab-scroll-right-fade" className="absolute right-0 top-0 bottom-0 z-10 w-16 flex justify-end pointer-events-none">
-              <div data-testid="tab-scroll-right-gradient" className="w-8 h-full bg-gradient-to-r from-transparent to-surface-secondary" />
-              <button
-                onClick={scrollRight}
-                className="w-8 h-full flex items-center justify-center bg-surface-secondary cursor-pointer pointer-events-auto"
-                aria-label={t('nav.scroll_right')}
-              >
-                <CaretRight size={14} className="text-text-secondary" />
-              </button>
-            </div>
-          )}
+          {segments.length > 0 && <TabSeparator show={(() => {
+            const last = segments[segments.length - 1]
+            if (last.kind === 'team') return false
+            return last.tab.id !== activeTabId && last.tab.id !== hoveredTabId
+          })()} />}
+          {!fixed && <button
+            onClick={onAddTab}
+            className="relative z-10 flex items-center justify-center w-7 h-7 rounded-md text-text-secondary hover:text-text-primary hover:bg-white/10 cursor-pointer flex-shrink-0"
+            title={t('nav.new_tab')}
+            style={{ marginTop: 2 }}
+          >
+            <Plus size={14} />
+          </button>}
         </div>
       </DndContext>
     </div>
