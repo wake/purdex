@@ -83,14 +83,19 @@ describe('pickTargets', () => {
     expect(seen).not.toContain(undefined)
   })
 
-  it('puts those of the same tab first, and says which have an input now', () => {
+  it('puts those of the same tab first', () => {
     show([['a', worker('e1')]], [['b', BROWSER], ['c', worker('e2')]], [['d', worker('e3')]])
     h.ready.add('c')
     expect(pickTargets('b', t)).toEqual([
-      { tabId: 't1', paneId: 'c', conversation: 'execution\0h1\0e2', label: 'e2', sameTab: true, ready: true },
-      { tabId: 't0', paneId: 'a', conversation: 'execution\0h1\0e1', label: 'e1', sameTab: false, ready: false },
-      { tabId: 't2', paneId: 'd', conversation: 'execution\0h1\0e3', label: 'e3', sameTab: false, ready: false },
+      { tabId: 't1', paneId: 'c', conversation: 'execution\0h1\0e2', label: 'e2', sameTab: true },
+      { tabId: 't0', paneId: 'a', conversation: 'execution\0h1\0e1', label: 'e1', sameTab: false },
+      { tabId: 't2', paneId: 'd', conversation: 'execution\0h1\0e3', label: 'e3', sameTab: false },
     ])
+  })
+
+  it('leaves out one of the same tab that has no box to type in, before it counts to thirty', () => {
+    show([['b', BROWSER], ['c', worker('none')]], ...Array.from({ length: 30 }, (_, i): [string, PaneContent][] => [[`p${i}`, worker(`e${i}`)]]))
+    expect(ids()).toEqual(Array.from({ length: 30 }, (_, i) => `p${i}`))
   })
 
   it('names the host only for those with the same name', () => {

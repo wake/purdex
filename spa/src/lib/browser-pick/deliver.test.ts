@@ -15,7 +15,7 @@ vi.mock('../host-look', () => ({ hostLookOf: (ref: string) => ref, hostLabel: (r
 
 const element = { tag: 'b', selector: 'b', name: '', text: 'Hi', width: 1, height: 1, outline: [], truncated: false }
 const t = (key: string) => key
-const target = (paneId: string, over: Partial<PickTarget> = {}): PickTarget => ({ tabId: `t-${paneId}`, paneId, conversation: 'c1', label: paneId, sameTab: true, ready: true, ...over })
+const target = (paneId: string, over: Partial<PickTarget> = {}): PickTarget => ({ tabId: `t-${paneId}`, paneId, conversation: 'c1', label: paneId, sameTab: true, ...over })
 const menu = vi.fn<(...a: unknown[]) => Promise<string | null>>()
 const source = (content: PaneContent) => {
   const tab: Tab = { ...createTab(content), id: 't', layout: { type: 'leaf', pane: { id: 'b', content } } }
@@ -43,8 +43,7 @@ describe('deliverPicked', () => {
 
   it.each([
     ['two are beside it', [target('p1'), target('p2')]],
-    ['the one beside it has no input', [target('p1', { ready: false }), target('p2', { sameTab: false })]],
-    ['they are in other tabs', [target('p1', { sameTab: false }), target('p2', { sameTab: false, ready: false })]],
+    ['they are in other tabs', [target('p1', { sameTab: false }), target('p2', { sameTab: false })]],
   ])('asks when %s', async (_when, targets) => {
     h.targets = targets
     menu.mockResolvedValue('p2')
@@ -55,7 +54,7 @@ describe('deliverPicked', () => {
   })
 
   it('is meant for that conversation only, while the text waits for an input', async () => {
-    h.targets = [target('p1', { sameTab: false, ready: false })]
+    h.targets = [target('p1', { sameTab: false })]
     menu.mockResolvedValue('p1')
     await deliver()
     const stillMeant = h.insert.mock.calls[0][2]

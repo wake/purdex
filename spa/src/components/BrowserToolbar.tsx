@@ -4,6 +4,7 @@ import {
   ArrowRight,
   ArrowClockwise,
   X,
+  CursorClick,
   DotsThree,
 } from '@phosphor-icons/react'
 import { HostBadge } from './HostBadge'
@@ -11,6 +12,7 @@ import { resolveHostBadge } from '../lib/host-color'
 import { hostLabel, useHostLook } from '../lib/host-look'
 import { normalizeUrl } from '../lib/url-utils'
 import { useHostStore } from '../stores/useHostStore'
+import { useI18nStore } from '../stores/useI18nStore'
 
 export interface BrowserToolbarProps {
   url: string
@@ -24,6 +26,11 @@ export interface BrowserToolbarProps {
   onReload: () => void
   onStop: () => void
   onNavigate: (url: string) => void
+  picking?: boolean
+  /** Starts an element pick, or ends the one under way. Absent: no button. */
+  onPick?: () => void
+  /** There is no page to pick from. */
+  pickDisabled?: boolean
   /** `at`: the "⋯" button's bottom-left corner. Absent: no button. */
   onMenu?: (at: { x: number; y: number }) => void
 }
@@ -39,8 +46,12 @@ export function BrowserToolbar({
   onReload,
   onStop,
   onNavigate,
+  picking = false,
+  onPick,
+  pickDisabled,
   onMenu,
 }: BrowserToolbarProps) {
+  const t = useI18nStore((s) => s.t)
   const [editValue, setEditValue] = useState('')
   const [isEditing, setIsEditing] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -117,13 +128,26 @@ export function BrowserToolbar({
       <input
         ref={inputRef}
         role="textbox"
-        className="flex-1 mx-1 px-2 py-0.5 rounded bg-surface-input text-xs font-mono text-text-primary outline-none focus:border-border-active focus:ring-1 focus:ring-border-active"
+        className="min-w-0 flex-1 mx-1 px-2 py-0.5 rounded bg-surface-input text-xs font-mono text-text-primary outline-none focus:border-border-active focus:ring-1 focus:ring-border-active"
         value={displayValue}
         onChange={(e) => { setEditValue(e.target.value); setIsEditing(true) }}
         onFocus={() => { setEditValue(url); setIsEditing(true); inputRef.current?.select() }}
         onBlur={() => setIsEditing(false)}
         onKeyDown={handleKeyDown}
       />
+
+      {onPick && (
+        <button
+          aria-label={t('browser.pick')}
+          title={t('browser.pick')}
+          aria-pressed={picking}
+          className={picking ? 'p-1 rounded bg-accent/50' : navBtnClass}
+          disabled={pickDisabled}
+          onClick={onPick}
+        >
+          <CursorClick size={16} />
+        </button>
+      )}
 
       {onMenu && (
         <button

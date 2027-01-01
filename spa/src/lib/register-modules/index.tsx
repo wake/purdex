@@ -99,11 +99,11 @@ function NewTabPaneWrapper({ pane }: PaneRendererProps) {
   )
 }
 
-function BrowserPaneWrapper({ pane, isFocusTarget }: PaneRendererProps) {
+function BrowserPaneWrapper({ pane, isActive, isFocusTarget }: PaneRendererProps) {
   const content = pane.content
   if (content.kind !== 'browser') return null
   // Keyed on the host: the same pane on another host starts over instead of carrying the old one's page along.
-  return <BrowserPane key={content.hostId} paneId={pane.id} url={content.url} hostId={content.hostId} isFocusTarget={isFocusTarget} />
+  return <BrowserPane key={content.hostId} paneId={pane.id} url={content.url} hostId={content.hostId} isActive={isActive} isFocusTarget={isFocusTarget} />
 }
 
 function MemoryMonitorPaneWrapper() {

@@ -302,6 +302,7 @@ export class BrowserViewManager {
         downloads: this.downloads.rows(paneId),
         downloadOnly: entry.downloadOnly,
         picking: entry.pick.active,
+        pickable: entry.pick.ready,
       })
     } catch { /* window or webContents may be closed */ }
   }

@@ -24,7 +24,7 @@ export async function deliverPicked(paneId: string, picked: Picked, t: TFunction
 
   const targets = pickTargets(paneId, t)
   const here = targets.filter((target) => target.sameTab)
-  const chosen = here.length === 1 && here[0].ready
+  const chosen = here.length === 1
     ? here[0].paneId
     : await window.electronAPI?.browserViewPickTarget?.(paneId, targets.map((target) => ({ id: target.paneId, label: target.label })), { label: t('browser.pick_copy'), text })
   // The menu can stay open for long: what was there may be gone.

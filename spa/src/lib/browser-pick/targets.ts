@@ -19,7 +19,7 @@ const MAX_TARGETS = 30
 const MAX_LABEL = 200
 
 /** `conversation`: what the pane shows, as a pane can come to show another one. */
-export interface PickTarget { tabId: string; paneId: string; conversation: string; label: string; sameTab: boolean; ready: boolean }
+export interface PickTarget { tabId: string; paneId: string; conversation: string; label: string; sameTab: boolean }
 
 /** The whole condition: a conversation, not over, on a host that is shown, in a view that has an input. */
 export const takesPicked = (kind: PaneContent['kind'], { view, ended, hostShown }: { view: SessionView; ended: boolean; hostShown: boolean }): boolean =>
@@ -64,8 +64,9 @@ export function pickTargets(fromPaneId: string, t: TFunction): PickTarget[] {
     const sameTab = panes.some((pane) => pane.id === fromPaneId)
     return panes.flatMap((pane) => {
       const shown = conversationIn(tabId, pane)
-      if (!shown) return []
-      return [{ tabId, paneId: pane.id, ...shown, label: paneDisplayLabelNow(pane.content, t), sameTab, ready: composerOf(pane.id) !== undefined }]
+      // The panes of this tab are mounted: one without an input has no box to type in.
+      if (!shown || (sameTab && composerOf(pane.id) === undefined)) return []
+      return [{ tabId, paneId: pane.id, ...shown, label: paneDisplayLabelNow(pane.content, t), sameTab }]
     })
   })
   const twice = (label: string) => found.filter((other) => other.label === label).length > 1
