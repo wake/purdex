@@ -96,9 +96,9 @@ describe('picking an element', () => {
   })
 
   it('takes no result once the tab is left', () => {
-    const { unmount } = show()
+    const { rerender } = show()
     expect(unsubscribe).not.toHaveBeenCalled()
-    unmount()
+    rerender(<BrowserPane paneId="p1" url="https://a.example/" isActive={false} />)
     expect(unsubscribe).toHaveBeenCalledTimes(1)
     expect(subscribe).toHaveBeenCalledTimes(1) // and not again
   })

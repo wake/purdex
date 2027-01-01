@@ -55,10 +55,8 @@ describe('the browser error page across tab switches', () => {
 })
 
 describe('an element pick across tab switches', () => {
-  // Main ends the pick of a view that is put away (browser-view-manager.ts deactivate).
-  it('ends when the tab is left, a tab that is kept alive included: the view is put away and a late result goes nowhere', () => {
-    const unsubscribe = vi.fn()
-    const api = { openBrowserView: vi.fn(), closeBrowserView: vi.fn(), browserViewPick: vi.fn(), browserViewPickTarget: vi.fn(), onBrowserViewPicked: () => unsubscribe }
+  it('ends when the tab is left, though a tab that is kept alive stays mounted', () => {
+    const api = { openBrowserView: vi.fn(), closeBrowserView: vi.fn(), browserViewPick: vi.fn(), browserViewPickTarget: vi.fn(), onBrowserViewPicked: () => () => {} }
     ;(window as unknown as Record<string, unknown>).electronAPI = api
     resetAndRegisterBuiltinModules()
     registerModule({ id: 'dashboard', name: 'Dashboard', panes: [{ kind: 'dashboard', component: () => null }] })
@@ -68,10 +66,10 @@ describe('an element pick across tab switches', () => {
     const paneId = web.layout.type === 'leaf' ? web.layout.pane.id : ''
 
     const { rerender } = render(<TabContent activeTab={web} allTabs={[web, dash]} />)
-    expect(api.closeBrowserView).not.toHaveBeenCalled()
+    expect(api.browserViewPick).not.toHaveBeenCalled()
     rerender(<TabContent activeTab={dash} allTabs={[web, dash]} />)
-    expect(api.closeBrowserView.mock.calls).toEqual([[paneId]])
-    expect(unsubscribe).toHaveBeenCalledTimes(1)
+    expect(api.closeBrowserView).not.toHaveBeenCalled() // still mounted
+    expect(api.browserViewPick.mock.calls).toEqual([[paneId, false]])
   })
 })
 
@@ -221,14 +219,13 @@ describe('the keyboard across tab switches', () => {
 
     const { rerender } = render(<TabContent activeTab={web} allTabs={all} />)
     rerender(<TabContent activeTab={dash} allTabs={all} />)
-    expect(api.browserViewFocus.mock.calls).toEqual([[paneId, true]])
-    expect(api.closeBrowserView.mock.calls).toEqual([[paneId]]) // main gives the keyboard back (browser-view-manager.ts deactivate)
+    expect(api.browserViewFocus.mock.calls).toEqual([[paneId, true], [paneId, false]])
     rerender(<TabContent activeTab={web} allTabs={all} />)
-    expect(api.browserViewFocus.mock.calls.slice(1)).toEqual([[paneId, true]])
+    expect(api.browserViewFocus.mock.calls.slice(2)).toEqual([[paneId, true]])
   })
 })
 
-// Its view is a native layer over the App: hidden with the tab's HTML it would stay on show, over the next tab.
+// Its page is a native layer over the App: hidden with the tab's HTML alone it stays on show, over the next tab.
 describe('a browser tab that is kept alive (#4648)', () => {
   const A = 'http://localhost:1/'
   const setup = () => {
@@ -244,7 +241,7 @@ describe('a browser tab that is kept alive (#4648)', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ x: 1, y: 2, width: 30, height: 40 } as DOMRect)
     const states = new Set<(id: string, state: unknown) => void>()
     const api = {
-      openBrowserView: vi.fn(), closeBrowserView: vi.fn(), navigateBrowserView: vi.fn(), resizeBrowserView: vi.fn(), requestBrowserViewState: vi.fn(),
+      openBrowserView: vi.fn(), closeBrowserView: vi.fn(), navigateBrowserView: vi.fn(), resizeBrowserView: vi.fn(),
       onBrowserViewStateUpdate: (cb: (id: string, state: unknown) => void) => { states.add(cb); return () => states.delete(cb) },
     }
     ;(window as unknown as Record<string, unknown>).electronAPI = api
@@ -262,38 +259,37 @@ describe('a browser tab that is kept alive (#4648)', () => {
     return { api, web, paneId, show, send, resized: () => act(() => sizes.forEach((cb) => cb())) }
   }
 
-  it('puts its page away when it is left, and no new size brings it back', () => {
+  it('moves its page off the screen, no smaller, when it is left, and no new size brings it back', () => {
     const { api, paneId, show, resized } = setup()
     resized()
-    expect(api.resizeBrowserView).toHaveBeenCalledTimes(1)
+    expect(api.resizeBrowserView.mock.calls).toEqual([[paneId, { x: 1, y: 2, width: 30, height: 40 }]])
     show('dash')
-    expect(api.closeBrowserView.mock.calls).toEqual([[paneId]])
     resized()
-    expect(api.resizeBrowserView).toHaveBeenCalledTimes(1)
+    expect(api.resizeBrowserView.mock.calls.slice(1)).toEqual([[paneId, { x: -10000, y: 2, width: 30, height: 40 }]])
   })
 
-  it('comes back to the page it was on, in its place, and asks for the state again', () => {
+  it('comes back in its place to the very page it was on: nothing is opened, loaded or let go of', () => {
     const { api, paneId, show, send, resized } = setup()
     send({ url: `${A}deep`, loaded: { url: `${A}deep`, from: A } })
     show('dash')
+    api.resizeBrowserView.mockClear()
     show('web')
-    // Main activates the view it still has; only one it has let go of is loaded, from the page last seen.
-    expect(api.openBrowserView.mock.calls.slice(1)).toEqual([[`${A}deep`, paneId, A]])
-    expect(api.navigateBrowserView).not.toHaveBeenCalled()
-    expect(api.requestBrowserViewState).toHaveBeenCalledTimes(2)
     resized()
-    expect(api.resizeBrowserView).toHaveBeenCalledTimes(1)
+    expect(api.resizeBrowserView.mock.calls).toEqual([[paneId, { x: 1, y: 2, width: 30, height: 40 }]])
+    expect(api.openBrowserView).toHaveBeenCalledTimes(1)
+    expect(api.closeBrowserView).not.toHaveBeenCalled()
+    expect(api.navigateBrowserView).not.toHaveBeenCalled()
     expect(screen.getByRole('textbox')).toHaveValue(`${A}deep`)
   })
 
-  it('comes back to the address it was given while it was away, not to the one before', () => {
-    const { api, web, paneId, show, send } = setup()
-    send({ url: `${A}deep`, loaded: { url: `${A}deep`, from: A } })
+  it('goes to an address it is given while it is away, once', () => {
+    const { api, web, paneId, show } = setup()
     const B = 'http://localhost:2/'
     const moved = { ...web, layout: { type: 'leaf', pane: { id: paneId, content: { kind: 'browser', url: B } } } } as Tab
     show('dash')
     show('dash', moved)
     show('web', moved)
-    expect(api.openBrowserView.mock.calls.slice(1)).toEqual([[B, paneId, B]])
+    expect(api.navigateBrowserView.mock.calls).toEqual([[paneId, B, B]])
+    expect(api.openBrowserView).toHaveBeenCalledTimes(1)
   })
 })

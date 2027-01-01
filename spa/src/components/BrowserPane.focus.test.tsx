@@ -26,7 +26,7 @@ function install(extra: Record<string, unknown> = {}) {
 
 const pane = (props: Partial<Parameters<typeof BrowserPane>[0]> = {}) => (
   <PaneIdentityContext.Provider value={{ tabId: 't1', paneId: 'p1' }}>
-    <BrowserPane paneId="p1" url="https://example.com" isFocusTarget {...props} />
+    <BrowserPane paneId="p1" url="https://example.com" isActive isFocusTarget {...props} />
   </PaneIdentityContext.Provider>
 )
 
@@ -52,6 +52,21 @@ describe('a browser pane shown hands the keyboard to its page', () => {
     expect(api.openBrowserView.mock.invocationCallOrder.at(-1)).toBeLessThan(api.browserViewFocus.mock.invocationCallOrder.at(-1)!)
   })
 
+  it('again each time a kept-alive tab comes back, and gives it up when that tab is left: its view stays active', () => {
+    const api = install()
+    const { rerender } = render(pane())
+    rerender(pane({ isActive: false }))
+    expect(api.browserViewFocus.mock.calls).toEqual([['p1', true], ['p1', false]])
+    rerender(pane())
+    expect(api.browserViewFocus.mock.calls.slice(2)).toEqual([['p1', true]])
+  })
+
+  it('and takes it from nobody by being mounted in the back', () => {
+    const api = install()
+    render(pane({ isActive: false }))
+    expect(api.browserViewFocus).not.toHaveBeenCalled()
+  })
+
   it('not when another pane of the tab is the focus target', () => {
     const api = install()
     render(pane({ isFocusTarget: false }))
@@ -61,9 +76,10 @@ describe('a browser pane shown hands the keyboard to its page', () => {
   it('not when the tab is left before the frame', async () => {
     vi.stubGlobal('requestAnimationFrame', nextFrame)
     const api = install()
-    render(pane()).unmount()
+    const { rerender } = render(pane())
+    rerender(pane({ isActive: false }))
     await act(() => new Promise((resolve) => requestAnimationFrame(resolve)))
-    expect(api.browserViewFocus).not.toHaveBeenCalled()
+    expect(api.browserViewFocus.mock.calls).toEqual([['p1', false]])
   })
 
   it('not when it only becomes the target while already on screen', () => {
@@ -80,20 +96,23 @@ describe('a browser pane shown hands the keyboard to its page', () => {
     expect(api.browserViewFocus).not.toHaveBeenCalled()
   })
 
-  it('not with the find bar open, even on an explicit request', () => {
+  // Mounted, the bar takes the focus itself; kept alive it lost it when the tab was left.
+  it('not with the find bar open in a kept-alive tab that comes back', () => {
     const api = install({ browserViewFind: vi.fn(), browserViewFindClose: vi.fn(), onBrowserViewFindRequested: () => () => {} })
     requestFind(findKey('p1', 'browser'))
-    render(pane())
-    act(() => usePaneFocusStore.getState().requestFocus('t1', 'p1'))
+    const { rerender } = render(pane())
+    rerender(pane({ isActive: false }))
+    act(() => (document.activeElement as HTMLElement).blur())
+    api.browserViewFocus.mockClear()
+    rerender(pane())
     expect(api.browserViewFocus).not.toHaveBeenCalled()
   })
 
-  it('not from somebody typing in the address bar', async () => {
-    vi.stubGlobal('requestAnimationFrame', nextFrame)
+  it('not from somebody typing in the address bar', () => {
     const api = install()
-    const { getByRole } = render(pane())
+    const { rerender, getByRole } = render(pane({ isActive: false }))
     act(() => getByRole('textbox').focus())
-    await act(() => new Promise((resolve) => requestAnimationFrame(resolve)))
+    rerender(pane())
     expect(api.browserViewFocus).not.toHaveBeenCalled()
   })
 
