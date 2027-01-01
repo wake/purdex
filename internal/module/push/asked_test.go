@@ -3,7 +3,10 @@ package push
 import (
 	"encoding/json"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/wake/purdex/internal/team"
 )
@@ -107,5 +110,42 @@ func TestReask_TheOldestQuestionIsForgottenAtTheBound(t *testing.T) {
 	}
 	if !q.has(ask(1)) || !q.has(ask(maxAskedQuestions)) {
 		t.Fatal("a question within the bound was forgotten")
+	}
+}
+
+// The close of the lapsed row told badge_push phones to count one less, and the reopened row sends no visible push: they
+// get one silent badge push, and the sender's read of the open set puts the number right. Mutation gate: drop it -> red.
+func TestReask_AReopenedQuestionCorrectsTheBadgeSilently(t *testing.T) {
+	for _, badge := range []bool{true, false} {
+		te, _ := lateEnv(t, false)
+		te.mod.closes.window = time.Hour // the close's own badge push is not the one under test
+		te.registerBadge(tokA, badge)
+		first, again := questionApproval("q1", "sid-1", "toolu_1"), questionApproval("q2", "sid-1", "toolu_1")
+		var open atomic.Pointer[team.Approval]
+		open.Store(&first)
+		te.events.readOpen = func() ([]team.Approval, error) { return []team.Approval{*open.Load()}, nil }
+		te.events.emit("opened", first)
+		te.settled(t) // sent or dropped before the card closes
+		before := te.apns.count()
+		open.Store(&again)
+		te.events.emit("closed", first)
+		te.events.emit("opened", again)
+		te.settled(t)
+		var added []sendCall
+		for _, c := range te.apns.snapshotCalls()[before:] {
+			if !strings.Contains(c.Payload, `"kind":"sentinel"`) {
+				added = append(added, c)
+			}
+		}
+		if !badge {
+			if len(added) != 0 {
+				t.Fatalf("no device asked for badge pushes, yet: %+v", added)
+			}
+			continue
+		}
+		if len(added) != 1 || added[0].H.PushType != "background" ||
+			!strings.Contains(added[0].Payload, `"closed_approval_ids":[]`) || !strings.Contains(added[0].Payload, `"open_approvals":1`) {
+			t.Fatalf("after the reopen: %+v, want one background badge push", added)
+		}
 	}
 }

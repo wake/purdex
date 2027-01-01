@@ -126,6 +126,8 @@ func (m *Module) openedApproval(a team.Approval, pa push.Approval) {
 		p.states[a.ID] = &apEntry{state: apPushed, at: m.apNow()}
 		p.mu.Unlock()
 		m.asks.Opened(a)
+		// The lapsed row's close told badge_push phones one less and nothing visible follows: a badge push with no closed ids.
+		m.fireBadge(nil)
 		logApproval(a, "not pushed: same_question")
 		return
 	}
