@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { BROWSER_PARTITION, ensureBrowserSession } from './browser-session'
 import { attachPageWindows, type PageWindows } from './browser-popups'
 import { attachFind, requestFind, type PageFind } from './browser-find'
+import { attachPick, type PagePick } from './browser-pick'
 import { BrowserDownloads, downloadPane } from './browser-downloads'
 import { isAllowedUrl } from './browser-url'
 import { hostPartition } from './browser-host-session'
@@ -35,6 +36,7 @@ export interface ViewEntry {
   tabWindow: BrowserWindow
   pageWindows: PageWindows
   find: PageFind
+  pick: PagePick
   state: 'active' | 'background'
   lastActiveAt: number
   cleanupListeners?: () => void
@@ -131,6 +133,10 @@ export class BrowserViewManager {
       tabWindow,
       pageWindows,
       find: attachFind(view.webContents, { changed: () => this.pushStateNow(paneId), requested: tabWindow === win ? () => requestFind(win, paneId) : undefined }),
+      pick: attachPick(view.webContents, {
+        canStart: () => entry.state === 'active' && !entry.error && !entry.pending && isAllowedUrl(view.webContents.getURL()),
+        changed: () => this.pushStateNow(paneId),
+      }),
       state: 'active',
       lastActiveAt: Date.now(),
       error: snapshot?.error ?? null,
@@ -236,6 +242,7 @@ export class BrowserViewManager {
     if (this.snapshots.get(paneId)?.window === win && this.snapshots.delete(paneId)) this.downloads.forget(paneId)
     const entry = this.views.get(paneId)
     if (!entry || entry.window !== win) return
+    entry.pick.stop()
     this.downloads.forget(paneId)
     this.clearTimer(paneId)
     entry.pending = null
@@ -277,6 +284,8 @@ export class BrowserViewManager {
     try {
       if (entry.view.webContents.isDestroyed() || entry.window.isDestroyed()) return
       const wc = entry.view.webContents
+      // Every way a page stops being pickable (a failed load, a host not ready) is pushed from here.
+      entry.pick.recheck()
       entry.window.webContents.send('browser-view:state-update', paneId, {
         url: wc.getURL(),
         title: wc.getTitle(),
@@ -288,6 +297,7 @@ export class BrowserViewManager {
         find: entry.find.result,
         downloads: this.downloads.rows(paneId),
         downloadOnly: entry.downloadOnly,
+        picking: entry.pick.active,
       })
     } catch { /* window or webContents may be closed */ }
   }
@@ -317,6 +327,7 @@ export class BrowserViewManager {
     if (!entry) return
 
     entry.state = 'background'
+    entry.pick.stop()
     entry.view.webContents.backgroundThrottling = true
     // Move off-screen
     entry.view.setBounds({ x: -10000, y: -10000, width: 1, height: 1 })
