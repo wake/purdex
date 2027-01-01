@@ -85,8 +85,9 @@ type Module struct {
 
 	callers            *callerdb.Store // scoped callers (callers_admin.go); nil when the file could not be opened
 	callersDataDir     string          // the data dir as resolved at Init
-	callersRoots       []string        // the [nex] roots as the engine was given them
-	callersRootMissing bool            // one of them could not be resolved at Init
+	callerStreams      callerStreams
+	callersRoots       []string // the [nex] roots as the engine was given them
+	callersRootMissing bool     // one of them could not be resolved at Init
 
 	// initErr is why the engine is not running (spec §4.4.1 soft-fail). Set
 	// by Init for every failure past static validation; nil when the engine
@@ -509,6 +510,7 @@ func profilesText(maxProfile, defaultProfile string) string {
 // engine-assembly error soft-fails, spec §4.4.1, and the lifecycle still
 // walks this Module); the stop steps run either way.
 func (m *Module) Stop(ctx context.Context) error {
+	m.callerStreams.stop()
 	m.stopProjector(ctx)
 	m.workerHub.close() // after the projector: nothing publishes any more
 	m.stopManualResume(ctx)
