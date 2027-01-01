@@ -42,7 +42,8 @@ Claude Code's state); the residual risks of §5 are accepted by the user.
    permission is open → `409 waiting`).
 5. **With a mod owner (normal case):** `$.prompt.read` must be empty (else `409 input_not_empty` — never mix with a draft someone is
    typing in the terminal); `$.prompt.fill({text, mode:'replace'})` must return `isFilled` with `text` equal to ours (`refusal:
-   dialog` → `409 dialog_open`); a second zero-length check (`read` still equals ours) immediately before Enter; then Enter through
+   dialog` → `409 dialog_open`; a returned text that differs is never cleared by the mod — an empty one is `409 fill_mismatch`, any other is
+   cleared only if the composer holds exactly ours, else `409 text_left_in_terminal`); a second zero-length check (`read` still equals ours) immediately before Enter; then Enter through
    tmux (`send-keys Enter` under the generation `if-shell` guard). **Without a mod:** fall back to today's iOS literal typing (status
    not waiting, generation guard), marked `mode: "keys"` in the answer: the text alone (LF bytes kept), a 150 ms settle, the light read
    once more (not `idle` → no Enter, `text_left_in_terminal`), then the Enter as its own guarded send (see §5, measured K-1c).

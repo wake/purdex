@@ -34,6 +34,13 @@ var leftPaths = map[string]func(*tenv){
 	"stale":             func(te *tenv) { te.mod.tune.now = func() time.Time { return time.Now().Add(1600 * time.Millisecond) } }, // past enterFreshness; the old floor is 400 ms before the fill
 	"light_unavailable": func(te *tenv) { te.light.seq = []string{"idle", "!"} },
 	"conflict":          func(te *tenv) { te.mod.td.q = failEntering{te.q} },
+	"fill_mismatch": func(te *tenv) { // the mod reports no filled_at with it (#4561)
+		fill := te.fm.onFill
+		te.fm.onFill = func(j promptq.Job) (promptq.Outcome, bool) {
+			fill(j)
+			return promptq.Outcome{Status: promptq.Unknown, Reason: "fill_mismatch"}, true
+		}
+	},
 }
 
 func TestTypedLeft_OnlyAnItemFromTheFillOnReadsIt(t *testing.T) {

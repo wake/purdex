@@ -2352,13 +2352,23 @@ test('fillRefusal maps the engine\'s refusals to drop reasons', () => {
   for (const odd of [undefined, null, 'x', 5, {}, { isFilled: 'yes' }]) expect(fillRefusal(odd)).toBe('refused')
 })
 
-// Mutation gate: leave the wrong text in place, or skip the clean-up fill -> red.
-test('a fill whose returned text differs is cleaned up (fill empty) and dropped fill_mismatch', async ($, on) => {
-  const w = evWorld(on, { promptNext: nextOnce(FJOB()), fill: (e: any, n: number) => { w.composer = n === 1 ? 'typed by the app' : e.text; return { isFilled: true, text: w.composer, cursor: 1 } } })
+// A changed fill may hold what someone typed after the write (#4561): it stays. Mutation gate: clear the returned text -> red.
+test('a fill whose returned text differs is left in the composer and reported unknown fill_mismatch', async ($, on) => {
+  const mixed = 'typed\nby the app zqx-7718 typed meanwhile'
+  const w = evWorld(on, { promptNext: nextOnce(FJOB()), fill: (e: any) => { w.composer = e.text ? mixed : ''; return { isFilled: true, text: w.composer, cursor: 1 } } })
   await start($, w)
   await w.clock.settle()
-  expect(w.composer).toBe('')
-  expect(w.fillCalls.map(fillOf)).toEqual([{ text: 'typed\nby the app ', mode: 'replace' }, { text: '', mode: 'replace' }])
+  expect(w.composer).toBe(mixed)
+  expect(w.fillCalls.map(fillOf)).toEqual([{ text: 'typed\nby the app ', mode: 'replace' }])
+  expect(pqResult(w)[0].body).toMatchObject({ status: 'unknown', reason: 'fill_mismatch' })
+  expect(w.logs.join('\n')).not.toContain('zqx-7718')
+})
+
+test('a fill that reads back empty is dropped fill_mismatch', async ($, on) => {
+  const w = evWorld(on, { promptNext: nextOnce(FJOB()), fill: () => ({ isFilled: true, text: '', cursor: 0 }) })
+  await start($, w)
+  await w.clock.settle()
+  expect(w.fillCalls).toHaveLength(1)
   expect(pqResult(w)[0].body).toMatchObject({ status: 'dropped', reason: 'fill_mismatch' })
 })
 
@@ -2491,10 +2501,10 @@ for (const [name, refused] of [['refuses', { isFilled: false, text: '', cursor: 
     expect(pqResult(w)[0].body).toMatchObject({ status: 'dropped', reason: 'refused' })
   })
   test(`a fill clean-up whose clearing the engine ${name} is reported unknown`, async ($, on) => {
-    const w = evWorld(on, { promptNext: nextOnce(FJOB()), fill: (_e: any, n: number) => { if (n > 1) return refused; w.composer = 'other'; return { isFilled: true, text: 'other', cursor: 5 } } })
+    const w = evWorld(on, { promptNext: nextOnce(FJOB()), fill: (e: any, n: number) => { if (n > 1) return refused; w.composer = e.text; throw new Error('boom after the text went in') } })
     await start($, w)
     await w.clock.settle()
-    expect(pqResult(w)[0].body).toMatchObject({ status: 'unknown', reason: 'fill_mismatch' })
+    expect(pqResult(w)[0].body).toMatchObject({ status: 'unknown', reason: 'fill_error' })
   })
 }
 
@@ -2645,13 +2655,6 @@ test('a fill that throws and whose read-back fails reports unknown', async ($, o
   await start($, w)
   await w.clock.settle()
   expect(pqResult(w)[0].body).toMatchObject({ status: 'unknown', reason: 'fill_error' })
-})
-
-test('a fill_mismatch whose clean-up fails reports unknown, not dropped', async ($, on) => {
-  const w = evWorld(on, { promptNext: nextOnce(FJOB()), fill: (e: any, n: number) => { if (n === 1) { w.composer = 'typed by the app'; return { isFilled: true, text: w.composer, cursor: 1 } } throw new Error('cannot clear') } })
-  await start($, w)
-  await w.clock.settle()
-  expect(pqResult(w)[0].body).toMatchObject({ status: 'unknown', reason: 'fill_mismatch' })
 })
 
 // Fail closed: a read that does not say what the composer holds is no_composer; nothing is filled.

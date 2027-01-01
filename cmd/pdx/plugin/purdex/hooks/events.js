@@ -538,9 +538,9 @@ async function pqSubmit($, job) {
 }
 
 // Typed submit (K-1): the text goes into the composer (empty, or holding exactly job.expect) WITHOUT Enter; the daemon presses Enter. Allowed mid-turn
-// (fill/read return at once, unlike submit). Never mixes with a draft someone is typing in the terminal. Whatever goes
-// wrong after the fill started, our text is taken back if it is there; if we cannot tell, the report is `unknown`, never
-// `dropped` (a dropped fill promises that nothing was left in the composer).
+// (fill/read return at once, unlike submit). Never mixes with a draft someone is typing in the terminal. A fill that throws
+// has our exact text taken back; one that reads back other text is left where it is. When we cannot tell what is left, the
+// report is `unknown`, never `dropped` (a dropped fill promises that nothing was left in the composer).
 async function pqFill($, job) {
   const cur = await $.prompt.read()
   if (ev.switching || ev.sid !== job.sessionId) return pqOut('dropped', 'session_changed') // again, no await before the fill: the read takes time
@@ -550,7 +550,7 @@ async function pqFill($, job) {
     const f = await $.prompt.fill({ text: job.text, mode: 'replace' })
     const why = fillRefusal(f)
     if (why) return pqOut('dropped', why)
-    if (f.text !== job.text) return pqCleaned(await clearIfOurs($, f.text), 'fill_mismatch')
+    if (f.text !== job.text) return pqOut(f.text === '' ? 'dropped' : 'unknown', 'fill_mismatch') // never cleared: it may hold what was typed since (#4561)
     return pqOut('accepted', '', { filledAt: await $.clock.now() }) // right after the fill: the daemon presses Enter only while it is fresh
   } catch (err) {
     log($, 'prompt job fill failed: ' + errName(err))
