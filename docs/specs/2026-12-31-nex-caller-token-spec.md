@@ -192,7 +192,7 @@ IP 白名單在認證之前，不在名單裡的來源照舊得到 403，和權�
 | `provider` | 必帶，`claude` | 400 `provider_not_allowed` |
 | `sandbox_profile` | 必帶，`confined` | 400 `profile_not_allowed` |
 | `mounts` | 剛好一個，`role` 為 `cwd`，路徑見 §6.2 | 400 `cwd_not_allowed` |
-| `brief` | 必帶，不可空白，長度由 Nexen 檢查（64 KiB） | 400 |
+| `brief` | 必帶，不可空白，長度由 Nexen 檢查（64 KiB） | 400 `invalid_brief` |
 | `model`、`effort` | 必帶，要在登記的名單裡 | 400 `model_not_allowed`、`effort_not_allowed` |
 | `writable_paths` | 可不帶；每一項都要在登記的名單裡 | 400 `writable_path_not_allowed` |
 | `title` | 可帶 | |
@@ -446,7 +446,7 @@ daemon 的 log 只寫呼叫者 id、名稱、動作與結果。
 |---|---|
 | `confined` 啟動時讓 CLI 拿不到帳號身分 | 已確認模型看得到帳號 email（§7.5）。可能的做法是給子行程獨立的設定目錄，可行性未驗 |
 | 委派可帶單輪時限 | 只有全主機一個設定，現在由 Purdex 巡查代替（§8.3） |
-| 列表可用 `principal_id` 過濾 | 現在靠 label 查、再逐筆核對（§7.3） |
+| 列表可用 `principal_id` 過濾 | 現在靠 label 查、再逐筆核對（§7.3）。數同時執行數時也一樣（§8.1）：管理者若建了超過 500 筆帶某個呼叫者 label、又在排隊或執行中的 execution，那個呼叫者會一直收到 `caller_busy`。呼叫者自己造不出這種列（§6.1） |
 | 列表只算當頁的事件數 | 現在每次列表都掃整張事件表。Purdex 只限制呼叫者合計同時一個讀取、等不到名額回 503 `nex_busy` |
 | 事件頁有位元組上限 | 現在只限筆數，整頁先進記憶體。超過 32 MiB 回 502 `response_too_large`，要縮小 `limit` |
 | 引擎自己的 log 不寫錯誤原文 | 標題刷新失敗等會寫出路徑。只在主機的 log 裡，不會給呼叫者 |
