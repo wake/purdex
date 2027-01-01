@@ -42,9 +42,9 @@ func newCallerChain(allow []string, services ...string) *callerChainFixture {
 		case nex.CallerAuthKey:
 			f.c.Registry.Register(s, chainCallers{})
 		case nex.CallerGatewayKey:
-			f.c.Registry.Register(s, http.Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			f.c.Registry.Register(s, http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				f.gateway++
-				w.WriteHeader(http.StatusTeapot)
+				nex.NewCallerGateway().ServeHTTP(w, r)
 			})))
 		}
 	}
@@ -92,12 +92,14 @@ func TestCallerChain_NeverReachesMainMux(t *testing.T) {
 			}
 			before := f.gateway
 			rec := f.do(method, p, chainCallerToken)
-			require.Equal(t, http.StatusTeapot, rec.Code, "%s %s", method, p)
+			require.Equal(t, http.StatusForbidden, rec.Code, "%s %s", method, p)
+			require.Contains(t, rec.Body.String(), "caller_forbidden", "%s %s", method, p)
 			require.Equal(t, before+1, f.gateway, "%s %s", method, p)
 		}
 		if !otherChain("GET", p) {
 			rec := f.do("GET", p+"?ticket="+ticket, chainCallerToken, func(r *http.Request) { wsUpgrade(r) })
-			require.Equal(t, http.StatusTeapot, rec.Code, "handshake %s", p)
+			require.Equal(t, http.StatusForbidden, rec.Code, "handshake %s", p)
+			require.Contains(t, rec.Body.String(), "caller_forbidden", "handshake %s", p)
 		}
 		require.Equal(t, http.StatusNoContent, f.do("OPTIONS", p, chainCallerToken).Code, "OPTIONS %s", p)
 		require.Zero(t, f.inner, "%s reached the modules' routes", p)
@@ -143,10 +145,10 @@ func TestCallerChain_NexOff(t *testing.T) {
 
 // Over a real connection: the addresses are those net/http found, not ones a test wrote.
 func TestCallerChain_RealTCP(t *testing.T) {
-	get := func(allow []string, token, header string) int {
+	// the status, and how many requests reached the gateway: the address list refuses with 403 too
+	get := func(allow []string, token, header string) [2]int {
 		f := newCallerChain(allow, nex.CallerAuthKey, nex.CallerGatewayKey)
 		srv := httptest.NewServer(f.outer)
-		defer srv.Close()
 		req, err := http.NewRequest("GET", srv.URL+"/api/nex/v1/executions", nil)
 		require.NoError(t, err)
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -155,12 +157,13 @@ func TestCallerChain_RealTCP(t *testing.T) {
 		}
 		resp, err := srv.Client().Do(req)
 		require.NoError(t, err)
-		defer resp.Body.Close()
 		io.Copy(io.Discard, resp.Body)
-		return resp.StatusCode
+		resp.Body.Close()
+		srv.Close()
+		return [2]int{resp.StatusCode, f.gateway}
 	}
-	assert.Equal(t, http.StatusTeapot, get([]string{"127.0.0.1"}, chainCallerToken, ""))
-	assert.Equal(t, 401, get([]string{"127.0.0.1"}, chainCallerToken, "x-forwarded-for"))
-	assert.Equal(t, 403, get([]string{"10.9.9.9"}, chainCallerToken, ""))
-	assert.Equal(t, 403, get([]string{"10.9.9.9"}, "nonsense", ""))
+	assert.Equal(t, [2]int{403, 1}, get([]string{"127.0.0.1"}, chainCallerToken, ""))
+	assert.Equal(t, [2]int{401, 0}, get([]string{"127.0.0.1"}, chainCallerToken, "x-forwarded-for"))
+	assert.Equal(t, [2]int{403, 0}, get([]string{"10.9.9.9"}, chainCallerToken, ""))
+	assert.Equal(t, [2]int{403, 0}, get([]string{"10.9.9.9"}, "nonsense", ""))
 }

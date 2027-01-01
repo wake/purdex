@@ -23,9 +23,11 @@ func (a callerAuth) AuthenticateCaller(token string) (nexcallers.Principal, bool
 	return nexcallers.Principal{ID: c.ID, Name: c.Name}, ok
 }
 
-// callerGateway is all of the daemon a caller can reach. It has no routes yet: a caller is known, and may do nothing.
-func callerGateway(w http.ResponseWriter, _ *http.Request) {
-	httpx.WriteError(w, http.StatusForbidden, "caller_forbidden", "")
+// NewCallerGateway is all of the daemon a caller can reach. It has no routes yet: a caller is known, and may do nothing.
+func NewCallerGateway() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		httpx.WriteError(w, http.StatusForbidden, "caller_forbidden", "")
+	})
 }
 
 // callerPrincipal is a caller's name to Nexen. It is below pdx:<hostID>/, so the App can take its workers over, and the colon
