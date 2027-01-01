@@ -285,7 +285,7 @@ export function outcomeMessage(o: SendOutcome): OutcomeMessage {
     case 'handed': return { key: o.mode === 'keys' ? 'deck.send.handed_keys' : 'deck.send.handed', tone: 'ok' }
     case 'refused': return refusalMessage(o.reason) // without the composer text: only the bubble shows it
     case 'no_instance': return { key: 'deck.send.no_instance', tone: 'error' }
-    case 'dropped': return { key: 'deck.send.dropped', params: { reason: o.reason || '-' }, tone: 'error' }
+    case 'dropped': return refusalMessage(o.reason === 'session_changed' ? 'owner_changed' : o.reason) // the mod's name for the same thing
     case 'busy': return { key: 'deck.send.busy', tone: 'warn' }
     case 'timeout': return { key: 'deck.send.timeout', tone: 'error' }
     case 'unknown': return { key: 'deck.send.unknown', tone: 'warn' }

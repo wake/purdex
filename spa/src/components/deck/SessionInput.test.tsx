@@ -7,6 +7,7 @@ import { UNDO_MS, clearAllSendQueues } from '../../lib/conversations/send-queue'
 import { bindAdapter, clearAllAdapters } from '../../lib/conversations/deck-adapter'
 import { terminalAdapter } from '../../lib/conversations/terminal-adapter'
 import type { Capabilities, ConversationItem, HeaderQueued } from '../../lib/conversations/types'
+import { useI18nStore } from '../../stores/useI18nStore'
 
 const fetchMock = vi.hoisted(() => vi.fn())
 vi.mock('../../lib/host-api', () => ({ pinnedHostFetch: fetchMock }))
@@ -250,6 +251,16 @@ describe('SessionInput outcomes', () => {
     expect(screen.getByTestId('session-input-disabled')).toBeInTheDocument()
     rerender(ui({ capabilities: PROMPT })) // the mod is back
     expect(screen.getByRole('textbox')).toBeInTheDocument()
+  })
+
+  // #4566
+  it.each([['not_running', 'deck.send.refused.not_running'], ['weird_code', 'deck.send.refused_other']])('Stop dropped as %s is said in words, never the code', async (reason, key) => {
+    fetchMock.mockImplementation(() => answer(200, { status: 'dropped', reason }))
+    render(ui())
+    fireEvent.click(screen.getByRole('button', { name: /^(stop|interrupt)$/i }))
+    await tick(0)
+    expect(screen.getByTestId('session-input-hint')).toHaveTextContent(useI18nStore.getState().t(key))
+    expect(document.body.textContent).not.toContain(reason)
   })
 
   it('Interrupt posts to /interrupt and says so', async () => {

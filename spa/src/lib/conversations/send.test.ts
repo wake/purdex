@@ -46,7 +46,14 @@ describe('outcomeMessage', () => {
       { kind: 'rejected', status: 503, code: 'unavailable' }, { kind: 'network' },
     ] as const).map((o) => outcomeMessage(o).key)
     expect(new Set(keys).size).toBe(keys.length)
-    expect(outcomeMessage({ kind: 'dropped', reason: 'session_changed' }).params).toEqual({ reason: 'session_changed' })
+    expect(outcomeMessage({ kind: 'dropped', reason: 'session_changed' })).toEqual({ key: 'deck.send.refused.owner_changed', tone: 'error' })
+  })
+})
+
+// #4566: a code of the mod's is never words for a person.
+describe('outcomeMessage — a dropped interrupt', () => {
+  it.each([['not_running', 'deck.send.refused.not_running', 'warn'], ['weird_code', 'deck.send.refused_other', 'error']] as const)('%s is said in words', (reason, key, tone) => {
+    expect(outcomeMessage({ kind: 'dropped', reason })).toEqual({ key, tone })
   })
 })
 

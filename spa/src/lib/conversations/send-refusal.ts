@@ -25,6 +25,7 @@ const ROWS: Record<string, Row> = {
   generation: {},
   owner_changed: {},
   busy: { tone: 'warn' },
+  not_running: { tone: 'warn' }, // an interrupt with no turn to stop
   text_left_in_terminal: { tone: 'warn' },
 }
 
