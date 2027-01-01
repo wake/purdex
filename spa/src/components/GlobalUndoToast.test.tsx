@@ -117,11 +117,10 @@ describe('GlobalUndoToast — a notice with a button', () => {
     const close = () => fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(shown()).toBe('first')
     close()
-    // one without a button gives way to a later one, waiting or shown
-    expect(shown()).toBe('fourth')
-    close()
-    expect(shown()).toBe('fifth')
-    close()
+    for (const next of ['second', 'third', 'fourth', 'fifth']) {
+      expect(shown()).toBe(next)
+      close()
+    }
     expect(screen.queryByRole('alert')).toBeNull()
   })
 

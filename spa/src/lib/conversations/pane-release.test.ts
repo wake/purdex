@@ -256,6 +256,20 @@ describe('text waiting for the input of a pane (pane-composer)', () => {
   })
 })
 
+describe('text waiting for a pane of a parked world', () => {
+  it('goes on waiting: the world may come back', async () => {
+    useTabStore.setState({ tabs: { ta: tabA }, tabOrder: ['ta'], activeTabId: 'ta' })
+    await settle()
+    const lost = vi.fn()
+    insertIntoPane(A, 'picked', () => true, lost)
+    useLocalProfilesStore.setState({ parkedMaster: { tabs: { ta: tabA } } as never })
+    useTabStore.setState({ tabs: { tb: tabB }, tabOrder: ['tb'], activeTabId: 'tb' })
+    await settle()
+    expect(lost).not.toHaveBeenCalled()
+    releasePane(A)
+  })
+})
+
 describe('a profile switch is not a deletion (the old world is parked, and may come back)', () => {
   const world = (...tabs: Tab[]) => ({ tabs: Object.fromEntries(tabs.map((t) => [t.id, t])), workspaces: [], activeWorkspaceId: null, activeTabId: tabs[0]?.id ?? null })
 

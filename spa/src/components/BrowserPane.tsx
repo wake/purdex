@@ -168,8 +168,8 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
       />
       {canFind && <BrowserFindBar paneId={paneId} result={state.find} isFocusTarget={isFocusTarget} />}
       <BrowserDownloadRows paneId={paneId} rows={state.downloads ?? []} />
-      {/* Content area: WebContentsView overlays this div */}
-      <div ref={contentRef} className="flex-1">
+      {/* Content area: WebContentsView overlays this div. Never 0 high: the view would keep its last size (useBrowserViewResize) */}
+      <div ref={contentRef} className="min-h-px flex-1">
         {/* Main hides the view after a failed load, so this shows through */}
         {state.error && !state.isLoading && <BrowserLoadError error={state.error} hostId={hostId} onRetry={handleReload} />}
       </div>

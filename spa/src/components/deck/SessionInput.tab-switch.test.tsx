@@ -22,11 +22,11 @@ vi.mock('../../lib/host-api', () => ({ pinnedHostFetch: fetchMock }))
 
 const H = 'h', SID = '11111111-2222-4333-8444-555555555555'
 
-let send: 'prompt' | 'not_wired' = 'prompt'
+let send: 'prompt' | 'not_wired' | undefined = 'prompt'
 function SessionRenderer({ pane }: PaneRendererProps) {
   // the pane binds its terminal adapter (with a live target) before the input touches the queue, as SessionPaneContent does
   bindAdapter(draftKey(pane.id, H, SID), terminalAdapter(H, SID, undefined, () => ({ code: 'dev001', instance: 'g1' })))
-  return <SessionInput paneKey={pane.id} hostId={H} sessionId={SID} capabilities={{ send }} onSwitchToTerminal={() => {}} />
+  return <SessionInput paneKey={pane.id} hostId={H} sessionId={SID} capabilities={send && { send }} onSwitchToTerminal={() => {}} />
 }
 const Other = () => <div data-testid="other-tab" />
 
@@ -87,6 +87,21 @@ describe('session input across tab switches', () => {
     const lost = vi.fn()
     insertIntoPane(paneId, '> picked\n\n', undefined, lost)
     expect(lost).not.toHaveBeenCalled()
+    rerender(<TabContent activeTab={sessionTab} allTabs={all} />)
+    expect(lost).toHaveBeenCalledOnce()
+    expect(readDraft(draftKey(paneId, H, SID))).toBeUndefined()
+  })
+
+  it('takes nothing before the first page is read, which may leave the pane without an input', () => {
+    send = undefined
+    const { rerender } = render(<TabContent activeTab={dashTab} allTabs={all} />)
+    const lost = vi.fn()
+    insertIntoPane(paneId, '> picked\n\n', undefined, lost)
+    rerender(<TabContent activeTab={sessionTab} allTabs={all} />)
+    expect([box().value, lost.mock.calls.length]).toEqual(['', 0])
+    send = 'not_wired'
+    rerender(<TabContent activeTab={{ ...sessionTab }} allTabs={all} />)
+    rerender(<TabContent activeTab={dashTab} allTabs={all} />)
     rerender(<TabContent activeTab={sessionTab} allTabs={all} />)
     expect(lost).toHaveBeenCalledOnce()
     expect(readDraft(draftKey(paneId, H, SID))).toBeUndefined()

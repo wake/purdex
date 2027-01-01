@@ -40,11 +40,9 @@ export const useUndoToast = create<UndoToastState>()((set) => ({
   show: (message, action, actionLabel, opts) =>
     set((s) => {
       if (!opts?.persistent) return { toast: { message, action, actionLabel } }
-      const line = s.notice ? [s.notice, ...s.queued] : []
-      // only the last in line can be without an action: it gives way to the new one
-      if (line.length && !line[line.length - 1].action) line.pop()
-      const [notice, ...queued] = [...line, { message, action, actionLabel }]
-      return { notice, queued }
+      const notice = { message, action, actionLabel }
+      // one that waits has not been seen yet, so it is not replaced
+      return s.notice?.action || s.queued.length ? { queued: [...s.queued, notice] } : { notice }
     }),
   dismiss: () => set({ toast: null }),
   dismissNotice: () => set((s) => ({ notice: s.queued[0] ?? null, queued: s.queued.slice(1) })),

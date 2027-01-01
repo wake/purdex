@@ -125,7 +125,7 @@ describe('pickTargets', () => {
   })
 
   const rebuilt = (over = {}) => session('s1', 'h1', { rebuild: { agent: { type: 'cc', sessionId: 'sid' }, ...over } })
-  const caps = (send: string) => useConversationStore.setState({ byKey: { [conversationKey('h1', 'sid')]: { doc: { capabilities: { send } } } } } as never)
+  const caps = (send: string, status = 'live') => useConversationStore.setState({ byKey: { [conversationKey('h1', 'sid')]: { status, doc: { capabilities: { send } } } } } as never)
   const given: [string, () => void, object?][] = [
     ['its mounted pane said it has no input', () => h.none.add('p')],
     ['another agent runs in it', () => useAgentStore.setState({ agentTypes: { [compositeKey('h1', 's1')]: 'codex' } })],
@@ -145,7 +145,8 @@ describe('pickTargets', () => {
   it.each([
     ['nothing is held for it', () => {}],
     ['it can be sent to', () => caps('keys')],
-    ['what is held is for another host', () => useConversationStore.setState({ byKey: { [conversationKey('h2', 'sid')]: { doc: { capabilities: { send: 'not_wired' } } } } } as never)],
+    ['what is held is from before the connection was lost', () => caps('not_wired', 'reconnecting')],
+    ['what is held is for another host', () => useConversationStore.setState({ byKey: { [conversationKey('h2', 'sid')]: { status: 'live', doc: { capabilities: { send: 'not_wired' } } } } } as never)],
   ])('keeps one of another tab when %s', (_what, arrange) => {
     show([['b', BROWSER]], [['p', rebuilt()]])
     view('t1', 'p', 's1')

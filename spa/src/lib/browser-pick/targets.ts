@@ -71,7 +71,9 @@ function knownWithoutInput({ id, content }: Pane): boolean {
   const live = useAgentStore.getState().agentTypes[compositeKey(hostId, sessionCode)]
   if (knownWithoutConversation(content, live, useNexHostStore.getState().byHost[hostId]?.daemonCapabilities)) return true
   const sessionId = rebuild?.agent?.sessionId
-  const capabilities = sessionId ? useConversationStore.getState().byKey[conversationKey(hostId, sessionId)]?.doc.capabilities : undefined
+  const held = sessionId ? useConversationStore.getState().byKey[conversationKey(hostId, sessionId)] : undefined
+  // while it reconnects, what is held may be from before Claude Code came back
+  const capabilities = held?.status === 'live' ? held.doc.capabilities : undefined
   return !!capabilities && !terminalCanSend(capabilities)
 }
 
