@@ -123,7 +123,7 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
   // The place is the pane's AND the session's: a pane that moves to another session (/clear, a relay) starts at the end.
   const findMemory = findKey(paneId, sessionId)
   const find = useFindState(findMemory)
-  const scroll = useTranscriptScroll(undefined, find.open, { paneId: `${paneId}\0${sessionId}`, view: 'deck', detached: doc.detached, totalTurns: doc.totalTurns })
+  const scroll = useTranscriptScroll(undefined, find.open, { paneId: `${paneId}\0${sessionId}`, view: 'deck', detached: doc.detached, generation: doc.generation, totalTurns: doc.totalTurns })
   const { attach, onScroll: onBoxScroll, follow } = scroll
   const boxRef = useRef<HTMLDivElement | null>(null)
   // The box is also held in state: the older-turns hook reads it while rendering.

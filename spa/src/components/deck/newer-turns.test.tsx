@@ -188,3 +188,36 @@ describe.each(['deck', 'chat'] as const)('a history window of the %s left at its
     expect(turnTop(box(), 19)).toBe(before)
   })
 })
+
+// The places remembered for a history window, against what is there on the way back.
+describe.each(['deck', 'chat'] as const)('coming back to a %s left at the bottom of a history window, with the real TabContent', (view) => {
+  beforeEach(() => {
+    shown = { ...history, view }
+    subs.clear()
+    forgetScrollMemosWithPrefix(TAB_PANE)
+    forgetJumpsOfPane(TAB_PANE)
+    clearModuleRegistry()
+    registerModule({ id: 'nex', name: 'Nex', panes: [{ kind: 'execution', component: Pane }] })
+    registerModule({ id: 'dashboard', name: 'Dashboard', panes: [{ kind: 'dashboard', component: () => <div /> }] })
+    useUISettingsStore.setState({ keepAliveCount: 0 })
+    useShownHostsStore.setState({ ids: ['h'] })
+    useHostConfigStore.setState({ byHost: {}, ensureLoaded: async () => {} })
+  })
+  const leaveAtTheBottom = () => {
+    const all = [convTab, dashTab]
+    const { rerender } = render(<TabContent activeTab={convTab} allTabs={all} />)
+    const box = () => screen.getByTestId(`${view}-scroll`)
+    box().scrollTop = box().scrollHeight
+    fireEvent.scroll(box())
+    rerender(<TabContent activeTab={dashTab} allTabs={all} />)
+    expect(screen.queryByTestId(`${view}-scroll`)).toBeNull()
+    return { box, back: () => rerender(<TabContent activeTab={convTab} allTabs={all} />), bottom: () => box().scrollHeight - box().clientHeight }
+  }
+
+  it('goes to the end when a newest window replaced it while away, though the turn indexes overlap', () => {
+    const t = leaveAtTheBottom()
+    change({ last: 25, detached: false, generation: 2 })
+    t.back()
+    expect(t.box().scrollTop).toBe(t.bottom())
+  })
+})

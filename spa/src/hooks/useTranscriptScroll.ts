@@ -118,6 +118,8 @@ export interface TranscriptScrollMemory {
   view: ScrollMemo['view']
   /** The conversation is a window the store jumped to, not the live end: an anchor it does not draw will not arrive. */
   detached?: boolean
+  /** Changes when the turns are another window (a jump, a replacing snapshot), not turns added. */
+  generation?: number
   /** How many turns the conversation has (0 or absent: not known yet): an anchor past it does not exist. */
   totalTurns?: number
 }
@@ -249,7 +251,7 @@ export function useTranscriptScroll(
     const m = mem.current
     if (!m) return
     writeScrollMemo(m.paneId, {
-      scrollTop: el.scrollTop, atBottom: atBottom.current, view: m.view, firstTurn: firstVisibleTurn(el), detached: m.detached,
+      scrollTop: el.scrollTop, atBottom: atBottom.current, view: m.view, firstTurn: firstVisibleTurn(el), detached: m.detached, generation: m.generation,
       anchor: anchors.current ? firstVisibleAnchor(el, anchors.current) : undefined,
     })
   }, [])
@@ -324,8 +326,11 @@ export function useTranscriptScroll(
   const restore = useCallback((el: HTMLDivElement): boolean => {
     const m = mem.current
     const memo = m && readScrollMemo(m.paneId)
-    // The bottom of a history window is not the end of the conversation: a page may have landed below while the reader was away.
-    if (!m || !memo || (memo.atBottom && !(memo.detached && memo.anchor && turnAt(el, memo.anchor.index)))) return false
+    if (!m || !memo) return false
+    // The bottom of a history window is not the end of the conversation: a page may have landed below while the reader was away,
+    // or the window may have joined the live end that way (same generation). A window that was replaced is another one: to its end.
+    const kept = memo.detached && (m.detached || m.generation === memo.generation) && memo.anchor && turnAt(el, memo.anchor.index)
+    if (memo.atBottom && !kept) return false
     // An element's offset inside the box, like scrollIntoView({ block: 'start' })
     // but without scrolling any ancestor.
     const boxTop = el.getBoundingClientRect().top

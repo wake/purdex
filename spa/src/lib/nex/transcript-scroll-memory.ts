@@ -29,6 +29,8 @@ export interface ScrollMemo {
   anchor?: ScrollAnchor
   /** Written from a history window: its bottom is not the end of the conversation. */
   detached?: boolean
+  /** Which window of the conversation it was written from. */
+  generation?: number
 }
 
 const memos = new Map<string, ScrollMemo>()

@@ -133,7 +133,7 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
   // Placed from the pane's memory on the first run (a remount), then follows growth only for a reader at the bottom.
   const findMemory = findKey(paneKey, sessionId ?? '')
   const find = useFindState(findMemory)
-  const scroll = useTranscriptScroll(undefined, find.open, { paneId: chatScrollKey(paneKey, binding), view: 'chat', detached })
+  const scroll = useTranscriptScroll(undefined, find.open, { paneId: chatScrollKey(paneKey, binding), view: 'chat', detached, generation })
   const { attach, onScroll: onBoxScroll, follow, shiftBy } = scroll
   const liveOn = liveLine(turns, status) !== null
   // What waits to be read ends the stream: it coming and going moves the end like the live line does, so a reader at the bottom follows it.
