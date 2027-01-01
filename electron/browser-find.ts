@@ -13,13 +13,14 @@ export interface PageFind {
 export function attachFind(wc: WebContents, { changed, requested }: { changed: () => void; requested?: () => void }): PageFind {
   // Compared here, so that a view rebuilt after a discard starts a new search by itself.
   let text = ''
-  let requestId: number | null = null
+  // The first request for `text`; a step has a later id.
+  let since: number | null = null
 
   const stop = (action: 'clearSelection' | 'keepSelection') => {
     if (wc.isDestroyed()) return
     wc.stopFindInPage(action)
     text = ''
-    requestId = null
+    since = null
     page.result = null
     changed()
   }
@@ -31,7 +32,8 @@ export function attachFind(wc: WebContents, { changed, requested }: { changed: (
       if (wc.isDestroyed()) return
       // Electron's findNext means "begin a new search", not "go to the next match".
       const fresh = next !== text
-      requestId = wc.findInPage(next, { forward, findNext: fresh })
+      const id = wc.findInPage(next, { forward, findNext: fresh })
+      if (fresh) since = id
       text = next
       if (fresh && page.result) {
         page.result = null // the last text's
@@ -41,16 +43,24 @@ export function attachFind(wc: WebContents, { changed, requested }: { changed: (
     close: () => stop('keepSelection'),
   }
 
-  // Not waiting for finalUpdate. Chromium reports again, under the same id, when the page changes.
+  // Not waiting for finalUpdate. Chromium reports again, under the same id, when the page changes. A step that comes before the search has
+  // begun (a short text waits a moment) is never answered: only the search is.
   wc.on('found-in-page', (_event, result) => {
-    if (result.requestId !== requestId) return
+    if (since === null || result.requestId < since) return
     page.result = { active: result.activeMatchOrdinal, matches: result.matches }
     changed()
   })
 
   if (requested) {
     wc.on('before-input-event', (event, input) => {
-      if (input.type !== 'keyDown' || !input.meta || input.control || input.alt || input.shift) return
+      if (input.type !== 'keyDown' || !input.meta || input.control || input.alt || input.isComposing) return
+      // Cmd-G, with Shift backwards: the page's own when nothing is searched for. `code` only where the key types no Latin letter.
+      if (text && (input.key.toLowerCase() === 'g' || (input.code === 'KeyG' && !/^\p{Script=Latin}$/u.test(input.key)))) {
+        event.preventDefault()
+        page.find(text, !input.shift)
+        return
+      }
+      if (input.shift) return
       // `code` covers layouts that type no Latin f.
       if (input.key !== 'f' && input.code !== 'KeyF') return
       event.preventDefault()
