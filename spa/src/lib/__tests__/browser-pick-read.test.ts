@@ -1,0 +1,124 @@
+// The view preload's element reader; it lives in electron/, and only this side has a DOM to run it.
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { READ_LIMITS, readElement } from '../../../../electron/browser-pick-read'
+import { PICK_LIMITS } from '../../../../electron/browser-pick-result'
+
+// jsdom has no layout and none of these; all must exist before the reader takes them off the prototypes.
+const h = vi.hoisted(() => {
+  const counts = { visibility: 0, queries: 0 }
+  const hidden = (el: Element): boolean => {
+    const { display, visibility, opacity } = getComputedStyle(el)
+    return display === 'none' || visibility === 'hidden' || opacity === '0' || (!!el.parentElement && hidden(el.parentElement))
+  }
+  Element.prototype.checkVisibility = function () { counts.visibility++; return !hidden(this) }
+  Object.defineProperty(HTMLElement.prototype, 'isContentEditable', {
+    configurable: true,
+    get(this: HTMLElement) { return !!this.closest('[contenteditable]:not([contenteditable="false"])') },
+  })
+  vi.stubGlobal('CSS', { escape: (s: string) => s.replace(/[^\w-]/g, '\\$&') })
+  const query = Document.prototype.querySelectorAll
+  Document.prototype.querySelectorAll = function (this: Document, s: string) { counts.queries++; return query.call(this, s) } as typeof query
+  return { counts }
+})
+
+const page = (html: string) => { document.body.innerHTML = html }
+const $ = (s: string) => document.body.querySelector(s)!
+const read = (s: string) => readElement($(s))
+
+beforeEach(() => { h.counts.visibility = 0; h.counts.queries = 0 })
+
+it('cuts to the same numbers main does', () => {
+  expect({ ...READ_LIMITS, page: PICK_LIMITS.page }).toEqual(PICK_LIMITS)
+})
+
+describe('selector', () => {
+  it.each([
+    ['a unique id', '<button id="save">x</button>', 'button', '#save'],
+    ['a data-testid', '<button data-testid="go now">x</button>', 'button', '[data-testid="go\\ now"]'],
+    ['classes up to where it is unique', '<main><button class="save primary big">x</button></main>', 'button', 'button.save.primary'],
+    ['nth-of-type', '<ul><li>a</li><li class="t">b</li><li class="t">c</li></ul>', 'li:nth-of-type(3)', 'li.t:nth-of-type(3)'],
+    ['an ancestor id', '<div id="nav"><b>a</b></div><div><b>b</b></div>', '#nav b', '#nav > b'],
+    ['no hashed class', '<i class="css-1a2b3c Button_abc12 ok">x</i>', 'i', 'i.ok'],
+    ['no generated or repeated id', '<p id="r-12345">a</p><p id="d"></p><p id="d"></p>', 'p', 'p:nth-of-type(1)'],
+  ])('uses %s', (_what, html, at, expected) => {
+    page(html)
+    const got = read(at).selector
+    expect(got).toBe(expected)
+    expect([...document.querySelectorAll(got)]).toEqual([$(at)])
+  })
+
+  it('gives up, and says so, rather than query without end', () => {
+    const level = (depth: number): string => (depth ? `${'<i></i>'.repeat(3)}<div>${level(depth - 1)}</div><div></div>` : '<b></b><b></b>')
+    page(level(40).repeat(2))
+    expect(read('b')).toMatchObject({ selector: '', truncated: true })
+    expect(h.counts.queries).toBeLessThanOrEqual(24)
+  })
+})
+
+describe('what is never collected', () => {
+  const HIDDEN = [
+    '<input value="secret">', '<input type="hidden" name="secret">', '<textarea>secret</textarea>',
+    '<div contenteditable="true">secret</div>', '<script>"secret"</script>', '<style>.secret{}</style>',
+    '<noscript>secret</noscript>', '<template>secret</template>', '<!-- secret -->', '<p style="display:none">secret</p>',
+    '<p style="visibility:hidden" title="secret">secret</p>', '<p style="opacity:0"><b>secret</b></p>',
+  ]
+  it.each(HIDDEN)('leaves out %s', (html) => {
+    page(`<section>shown${html}</section>`)
+    const got = read('section')
+    expect(got.text).toBe('shown')
+    expect(JSON.stringify(got)).not.toContain('secret')
+  })
+
+  it.each([
+    ['a textarea itself', '<textarea name="t">secret</textarea>', 'textarea'],
+    ['inside an editable region', '<div contenteditable="true"><b title="t" class="c">secret</b></div>', 'b'],
+  ])('has no text for %s', (_what, html, at) => {
+    page(html)
+    const got = read(at)
+    expect(got.text).toBe('')
+    expect(JSON.stringify(got)).not.toContain('secret')
+  })
+
+  it('keeps only tags in an editable region', () => {
+    page('<div contenteditable="true"><b class="c">x</b></div>')
+    expect(read('div').outline).toEqual(['<div>', '  <b>'])
+  })
+
+  it('keeps listed attributes, and only the safe part of an address', () => {
+    page(`<div onclick="x()" style="color:red" data-token="t" role="nav">
+      <a href="/a?t=1#x">1</a><a href="https://u:p@other.test/b?t=1">2</a><a href="mailto:a@b.c">3</a>
+      <img src="data:image/png;base64,AAAA" alt="logo"></div>`)
+    expect(read('div').outline).toEqual([
+      '<div role="nav">', '  <a href="/a">', '  <a href="https://other.test/b">', '  <a href="mailto:">', '  <img alt="logo" src="data:">',
+    ])
+  })
+})
+
+describe('the result', () => {
+  it('names the element, with its text and two levels below', () => {
+    page('<button class="save" type="submit" title="Save it">\n  Sa<i><u><s>ve</s></u></i>\n</button>')
+    expect(read('button')).toMatchObject({
+      tag: 'button', name: 'Save it', text: 'Save', width: 0, height: 0, truncated: false,
+      outline: ['<button class="save" type="submit" title="Save it">', '  <i>', '    <u>'],
+    })
+  })
+
+  it('is not fooled by fields and images that shadow DOM properties', () => {
+    page(`<img name="querySelectorAll"><img name="documentElement"><form id="f" title="T">ok
+      <input name="id"><input name="localName"><input name="getAttribute"><input name="childNodes"><input name="firstChild"></form>`)
+    expect(read('form')).toMatchObject({ tag: 'form', selector: '#f', name: 'T', text: 'ok' })
+  })
+
+  it('stops walking a huge page', () => {
+    page('<i></i>'.repeat(3000))
+    expect(readElement(document.body)).toMatchObject({ tag: 'body', truncated: true })
+    expect(h.counts.visibility).toBeLessThanOrEqual(2000)
+  })
+
+  it('stops at the text, line and outline limits', () => {
+    page(`<div aria-label="${'n'.repeat(200)}">${`<p title="${'t'.repeat(200)}">${'word '.repeat(9)}</p>`.repeat(40)}</div>`)
+    const got = read('div')
+    expect([got.name.length, got.text.length, got.outline.length, got.outline[1].length]).toEqual([120, 500, 30, 160])
+    expect(got.truncated).toBe(true)
+  })
+})
