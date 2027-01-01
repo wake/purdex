@@ -212,7 +212,11 @@ func (g *callerGateway) streamRequest(w http.ResponseWriter, r *http.Request, ct
 
 // mayStream says whether a stream that has been entered goes to the engine, and counts it. False when that is answered.
 func (g *callerGateway) mayStream(w http.ResponseWriter, r *http.Request, ctx context.Context, callerID string) bool {
-	if _, ok := g.owned(w, r); !ok {
+	if _, ok := g.owned(w, r.WithContext(ctx)); !ok {
+		if a, ok := w.(*callerAnswer); ok && a.status == 0 { // it ended meanwhile, which count says the reason of
+			_, err := g.m.callerStreams.count(ctx, callerID)
+			g.noStream(w, r, 0, err)
+		}
 		return false
 	}
 	// Again, now that a revocation finds this stream: one that came before it was entered is seen here.
