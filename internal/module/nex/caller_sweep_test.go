@@ -38,6 +38,9 @@ func (s *fakeRuns) Get(ctx context.Context, id string) (store.Execution, error) 
 		<-ctx.Done()
 		return store.Execution{}, ctx.Err()
 	}
+	if ctx.Err() != nil {
+		return store.Execution{}, ctx.Err()
+	}
 	if s.getErr != nil {
 		return store.Execution{}, s.getErr
 	}
@@ -48,8 +51,15 @@ func (s *fakeRuns) Get(ctx context.Context, id string) (store.Execution, error) 
 	return e, nil
 }
 
-func (*fakeRuns) List(context.Context, store.ListOptions) (store.ListPage, error) {
-	return store.ListPage{}, nil
+func (s *fakeRuns) List(_ context.Context, o store.ListOptions) (page store.ListPage, _ error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.rows {
+		if e.State == o.State {
+			page.Items = append(page.Items, e)
+		}
+	}
+	return page, nil
 }
 
 func (s *fakeRuns) RunningTurns(context.Context) (out []store.Turn, err error) {
@@ -96,7 +106,7 @@ func newSweepFixture(t *testing.T) *sweepFixture {
 	f.m.callerNow = func() time.Time { return f.now }
 	f.id, _ = f.create(t, "chat")
 	f.self = callerPrincipal(f.m.opts.Config.HostID, f.id)
-	f.sweep = &callerSweep{m: f.m}
+	f.sweep = &callerSweep{m: f.m, unconfirmed: map[string]string{}}
 	return f
 }
 
@@ -207,11 +217,45 @@ func TestSweep_Retries(t *testing.T) {
 		f.once()
 	}
 	assert.Len(t, f.interrupted(), 5)
-	assert.Len(t, auditLines(t, f.m, f.id), 1)
+	want := []string{"chat turn_timeout_unconfirmed 504  e"}
+	assert.Equal(t, want, auditLines(t, f.m, f.id)[1:], "once")
+	f.runs.turns["e"] = store.Turn{ID: "t2", ExecutionID: "e", StartedAt: f.now.Add(-long).UnixMilli()}
+	f.once()
+	f.once()
+	want = append(want, want[0])
+	assert.Equal(t, want, auditLines(t, f.m, f.id)[1:], "once more for the next turn")
 	f.svc.interruptErr = nil
 	f.once()
 	assert.Empty(t, f.svc.TerminateIDs())
-	assert.Equal(t, []string{"chat turn_timeout 200  e"}, auditLines(t, f.m, f.id)[1:])
+	assert.Equal(t, append(want, "chat turn_timeout 200  e"), auditLines(t, f.m, f.id)[1:])
+}
+
+// Nothing was asked of the turn: that is not in the audit.
+func TestSweep_NoLease(t *testing.T) {
+	f := newSweepFixture(t)
+	f.runs.run("e", f.self, f.now.Add(-long))
+	f.svc.acquireErr = errors.New("busy")
+	f.once()
+	f.svc.acquireErr, f.svc.interruptErr = nil, store.ErrLeaseMismatch
+	f.once()
+	assert.Len(t, f.interrupted(), 1)
+	assert.Len(t, auditLines(t, f.m, f.id), 1)
+}
+
+// Turns that cannot be stopped still count: the caller gets no more of them in the meantime.
+func TestSweep_UnstoppableStillCounts(t *testing.T) {
+	f := newSweepFixture(t)
+	for _, id := range []string{"e1", "e2"} { // as many as it may have at once
+		f.runs.run(id, f.self, f.now.Add(-long))
+	}
+	f.svc.interruptErr = execution.ErrInterruptUnconfirmed
+	f.once()
+	f.once()
+	require.Len(t, f.interrupted(), 4)
+	g := &gatewayFixture{callersFixture: f.callersFixture, id: f.id, self: f.self}
+	rec := g.send("POST", "/v1/executions", g.turnBody(t))
+	assert.Equal(t, 429, rec.Code)
+	assert.Equal(t, "caller_busy", errorOf(rec))
 }
 
 // One that cannot be read in time, or that a revocation is at, does not keep the sweep from those after it.
@@ -324,7 +368,7 @@ func TestSweep_Lifecycle(t *testing.T) {
 			in <- struct{}{}
 		}
 	}
-	f.m.startCallerSweep()
+	f.m.startCallerSweep(context.Background())
 	<-in
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); f.m.stopCallerSweep(context.Background()) }()

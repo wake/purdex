@@ -440,7 +440,8 @@ func (m *Module) stopCallerExecution(ctx context.Context, exec store.Execution, 
 - [ ] `TestSweep_PendingOnIdle`：已撤銷的呼叫者有一筆 `idle` 但有待跑輪次，撤銷當下終止失敗，下一次巡查停掉；沒有待跑輪次的 `idle` 不動。
 - [ ] `TestSweep_ReadErrors`：四種讀取各自出錯，停止次數都是 0。
 - [ ] `TestSweep_Retry`：第一次失敗，下一次成功；稽核只有一筆。
-- [ ] `TestSweep_Retries`：中斷一直不被確認時，每次巡查各中斷一次，從不終止。
+- [ ] `TestSweep_Retries`：中斷一直不被確認時，每次巡查各中斷一次，從不終止；同一輪的稽核只有一筆 `turn_timeout_unconfirmed`。
+- [ ] `TestSweep_UnstoppableStillCounts`：停不掉的仍算同時執行數，再建立是 429。
 - [ ] `TestSweep_AppHoldsLease`：lease 在 `pdx:<hostID>/tab-1` 手上：接手成功、退而借用兩條路都停得掉，借用時送出的是對方的名稱；自己拿的 lease 有釋放，借來的沒有。
 - [ ] `TestSweep_OldExecutionNewTurn`：昨天建立的 execution，剛開始一輪，不動。
 - [ ] `TestSweep_Fair`：25 筆，前 20 筆永遠失敗，第二次巡查處理得到後 5 筆。

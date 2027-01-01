@@ -474,7 +474,7 @@ func unavailableHandler(initErr error) http.Handler {
 // and, with an index wired, the conversation scans (one now, then every
 // convScanInterval). When Init soft-failed there is nothing to log or serve.
 // The engine is already live after a successful Init.
-func (m *Module) Start(context.Context) error {
+func (m *Module) Start(ctx context.Context) error {
 	if m.initErr != nil {
 		return nil
 	}
@@ -492,7 +492,7 @@ func (m *Module) Start(context.Context) error {
 		m.startConversationScan()
 	}
 	m.startProjector()
-	m.startCallerSweep()
+	m.startCallerSweep(ctx)
 	return nil
 }
 
