@@ -812,6 +812,7 @@
   "browser.pop_out": "在 Mini Browser 開啟",
   "browser.move_to_tab": "在主視窗重新開啟此網址",
   "browser.dev_tools": "開發者工具",
+  "browser.pick_copy": "複製",
   "browser.find_placeholder": "在網頁中尋找",
   "browser.download.show": "在 Finder 顯示",
   "browser.download.failed": "下載失敗",

@@ -13,6 +13,7 @@ import { createTab } from '../../types/tab'
 import type { Tab } from '../../types/tab'
 import { clearAllDrafts, draftKey, readDraft } from '../../lib/conversations/draft-memory'
 import { UNDO_MS, clearAllSendQueues } from '../../lib/conversations/send-queue'
+import { insertIntoPane } from '../../lib/conversations/pane-composer'
 import { bindAdapter, clearAllAdapters } from '../../lib/conversations/deck-adapter'
 import { terminalAdapter } from '../../lib/conversations/terminal-adapter'
 
@@ -59,6 +60,23 @@ describe('session input across tab switches', () => {
 
     rerender(<TabContent activeTab={sessionTab} allTabs={all} />)
     expect(box().value).toBe('half a thought')
+  })
+
+  it('takes text from outside while it is away, before what was typed, with the caret at the end, and keeps it', () => {
+    const { rerender } = render(<TabContent activeTab={sessionTab} allTabs={all} />)
+    fireEvent.change(box(), { target: { value: 'make it blue' } })
+    rerender(<TabContent activeTab={dashTab} allTabs={all} />)
+    insertIntoPane(paneId, '> picked\n\n')
+    rerender(<TabContent activeTab={sessionTab} allTabs={all} />)
+    expect(box().value).toBe('> picked\n\nmake it blue')
+
+    box().setSelectionRange(3, 3)
+    act(() => insertIntoPane(paneId, '> second\n\n'))
+    const both = '> second\n\n> picked\n\nmake it blue'
+    expect([box().value, box().selectionStart]).toEqual([both, both.length])
+    rerender(<TabContent activeTab={dashTab} allTabs={all} />)
+    rerender(<TabContent activeTab={sessionTab} allTabs={all} />)
+    expect(box().value).toBe(both)
   })
 
   it('keeps it across a full unmount and remount', () => {

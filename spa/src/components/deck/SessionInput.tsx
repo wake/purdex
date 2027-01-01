@@ -22,6 +22,7 @@ import { isWalking, stepHistory } from '../../lib/conversations/input-history'
 import { arrowDir, caretAtEdge, decideArrow, isEmptyBox } from '../../lib/conversations/input-arrows'
 import { sendNowKey } from '../../lib/conversations/send-now-keys'
 import { subscribeRecall } from '../../lib/conversations/draft-recall'
+import { usePaneComposer } from '../../lib/conversations/pane-composer'
 import { canTakeBack, canTakeBackAll, takeBackAll, takeBackHeld, takeBackQueued, useTakeBackState } from '../../lib/conversations/take-back'
 import type { Capabilities } from '../../lib/conversations/types'
 import { useFsImage } from '../../lib/conversations/fs-image'
@@ -238,6 +239,7 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
     setSent(null)
     box.current?.focus()
   }), [dKey])
+  usePaneComposer(paneKey, noMod ? undefined : dKey)
   const undo = (id: string) => { takeBackHeld(dKey, queue, id) }
   const tb = useTakeBackState(dKey)
   // the lines give way at the press; the answer may come after a newer send now's, which it leaves
