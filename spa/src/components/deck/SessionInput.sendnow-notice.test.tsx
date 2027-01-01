@@ -109,6 +109,19 @@ describe('nothing to send', () => {
     expect(hint()).toBe(DRAFT)
   })
 
+  it.each([['', 1], ['half', 2]])('the upload it was about fails (box %j): %i line(s) left', async (text, left) => {
+    writeDraft(KEY, text)
+    let fail!: (e: Error) => void
+    startUploads(KEY, () => new Promise((_, reject) => { fail = reject }), [new File(['x'], 'a.txt')])
+    render(input)
+    await say(empty)
+    expect(hint()).toBe(DRAFT)
+    await act(async () => { fail(new Error('boom')); await vi.advanceTimersByTimeAsync(0) })
+    const lines = screen.getAllByTestId('session-input-hint').map((e) => e.textContent)
+    expect(lines).toHaveLength(left)
+    expect(lines[0]).toContain('a.txt')
+  })
+
   it('with an upload on its way: the same', async () => {
     startUploads(KEY, () => new Promise(() => {}), [new File(['x'], 'a.txt')])
     render(input)

@@ -91,6 +91,12 @@ function ChipThumb({ hostId, a, onRemove, removeLabel }: { hostId: string; a: At
   return <AttachmentThumb name={a.name} image={image} src={src} loading={remote.status === 'loading'} size={a.size} onRemove={onRemove} removeLabel={removeLabel} />
 }
 
+/** Whether the box holds anything unsent, read as it is now. */
+function drafted(dKey: string): boolean {
+  const text = readDraft(dKey) ?? ''
+  return text.trim() !== '' || visibleAttachments(text, readAttachments(dKey)).length > 0 || uploadsOf(dKey).length > 0
+}
+
 function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilities, asking, pendingInStream, onSwitchToTerminal, lockedReason, active = true }: Props) {
   const t = useI18nStore((s) => s.t)
   const dKey = draftKey(paneKey, hostId, sessionId)
@@ -129,7 +135,10 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
       setDraft(readDraft(dKey) ?? '')
       const failed = takeUnseenFailures(dKey)
       const last = failed[failed.length - 1]
-      if (last) setHint(uploadFailure(last.error, last.name))
+      if (!last) return
+      setHint(uploadFailure(last.error, last.name))
+      // 「the text in the box has not been sent」 is not so once the failed file was all there was
+      if (!drafted(dKey)) setSent((s) => (s?.key === 'deck.sendnow.draft_only' ? null : s))
     }
     sync() // a landing or a failure while this input was away
     return subscribeUploads(dKey, sync)
@@ -228,7 +237,8 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
   }), [dKey])
   const undo = (id: string) => { takeBackHeld(dKey, queue, id) }
   const tb = useTakeBackState(dKey)
-  const interrupt = async () => say(outcomeMessage(await queue.interrupt()))
+  // the lines give way at the press; the answer may come after a newer send now's, which it leaves
+  const interrupt = async () => { say(null); setHint(outcomeMessage(await queue.interrupt())) }
   // The queue remembers a press and runs it once, maybe long after (send-now-intent.ts); how it ended is taken from it once, here or on return.
   // A layout effect: the subscription of a pane that was just hidden must be gone before anything else can tell it.
   useLayoutEffect(() => {
@@ -237,15 +247,14 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
       const n = queue.takeSendNowNotice()
       if (!n) return
       if (n.kind !== 'nothing_to_send') { setSent(sendNowMessage(n)); return }
-      // it never sends the draft: say so when there is one, read as it is now
-      const text = readDraft(dKey) ?? ''
-      const drafted = text.trim() !== '' || visibleAttachments(text, readAttachments(dKey)).length > 0 || uploadsOf(dKey).length > 0
-      setSent(drafted ? { key: 'deck.sendnow.draft_only', tone: 'warn' } : null)
+      // it never sends the draft: say so when there is one
+      setSent(drafted(dKey) ? { key: 'deck.sendnow.draft_only', tone: 'warn' } : null)
     }
     tell()
     return queue.subscribe(tell)
   }, [queue, dKey, active])
-  const sendNow = () => { if (adapter.sendNow) { say(null); queue.sendNow(adapter.sendNow) } } // `say` first: the result may come back at once
+  // `say` first: the result may come back at once. The asked 「really send?」 goes with its line.
+  const sendNow = () => { if (adapter.sendNow) { say(null); guard.current.reset(); queue.sendNow(adapter.sendNow) } }
 
   return (
     <div data-testid="session-input">
