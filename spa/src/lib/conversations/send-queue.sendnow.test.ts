@@ -429,6 +429,7 @@ describe('the answer to the request', () => {
     const row = { text: 'typed in the terminal', at: ROW_AT }
     r.q.setHeaderQueue([row])
     await r.press() // the row is new: marked 'wait', not part of the request outside
+    expect(r.run).toHaveBeenCalledTimes(1) // it is on the queue already, and still waits for the one outside
     await r.answer(o)
     expect(r.rush()).toEqual([undefined])
     expect(r.q.takeSendNowNotice()).toEqual(o)
