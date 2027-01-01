@@ -17,6 +17,7 @@
 //   file tree    (file-tree-memory)         pane                                          releasePane
 //   jump request (jump-memory)             pane\0session (deck and chat)  releasePane, retireStaleSessions
 //   deck panes   (fold-memory `shown`)     pane                                          releasePane
+//   waiting text (pane-composer)           pane                                          releasePane
 //
 // "Gone for good" is: the pane is in NO world any more — not on screen and not parked in the master's or a slave's world (a
 // profile switch swaps the live tabs and parks the old ones; a failed switch is rolled back; neither kills a pane) and not in a
@@ -42,6 +43,7 @@ import { forgetChangesOfPane } from '../git-review/changes-memory'
 import { forgetTreeMemory } from '../file-tree-memory'
 import { forgetReveal } from '../editor-reveal'
 import { forgetReviewOfPane } from '../git-review/review-memory'
+import { forgetPaneComposer } from './pane-composer'
 import { chatScrollKey, conversationBinding, forgetPanel } from './panel-memory'
 import { forgetSidebar } from './sidebar-memory'
 import { forgetInputHistoryWhere } from './input-history'
@@ -83,6 +85,7 @@ export function releasePane(paneId: string): void {
   forgetScrollMemo(paneId)
   forgetScrollMemosWithPrefix(paneId)
   forgetDeckPane(paneId)
+  forgetPaneComposer(paneId)
 }
 
 /**
