@@ -95,7 +95,7 @@ func (m *Module) handleSessionRecall(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusConflict, "no_owner")
 		return
 	}
-	queued, hidden, ok := m.queuedOf(w, r.Context(), again.SessionID)
+	queued, hidden, ok := m.queuedOf(w, r.Context(), again.SessionID, m.observeStages) // the ledger looks first, to name the rows
 	if !ok {
 		return
 	}
@@ -120,6 +120,7 @@ func (m *Module) handleSessionRecall(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusConflict, "input_not_empty") // Up would move the cursor in a draft, not pop the queue
 		return
 	}
+	named := m.stages.nameRows(again.SessionID, queued) // what Up is about to pop
 	if err := td.keys.SendKeysIfInstanceAndMode(info.TmuxID, in.ExpectedTmuxInstance, again.TmuxPaneID, tmux.KeyUp); err != nil {
 		if reason, ok := guardReason(err); ok {
 			refuse(w, http.StatusConflict, reason) // nothing was sent
@@ -130,9 +131,19 @@ func (m *Module) handleSessionRecall(w http.ResponseWriter, r *http.Request) {
 	}
 	// From here Up has been pressed: whatever happens, a repeat of this id gets the same answer and never presses it again.
 	done := func(status int, a typedAnswer) {
+		popped := status == http.StatusOK && a.Outcome == "" && a.Text != "" // the text came back: Claude Code's whole queue is gone
+		if popped {
+			a.Recalled = named
+		}
 		m.recalls.put(key, status, a, tune.now())
-		if status == http.StatusOK && a.Outcome == "" && a.Text != "" { // the text came back: Claude Code's whole queue is gone
-			m.stages.recallAll(again.SessionID, tune.now())
+		if popped {
+			var ids []string
+			for _, row := range named {
+				if row.ClientMsgID != "" {
+					ids = append(ids, row.ClientMsgID)
+				}
+			}
+			m.stages.recallIDs(again.SessionID, ids, tune.now())
 		}
 		writeTyped(w, status, a)
 	}
@@ -241,17 +252,21 @@ func allUser(q []ccnorm.Queued) bool {
 	return true
 }
 
+// trimQueued is a queued text as Up pops it.
+func trimQueued(s string) string { return strings.TrimRightFunc(s, unicode.IsSpace) }
+
 // joinQueued is what Up pops: the items, each trailing whitespace trimmed, joined by one "\n" (spec §2 step 0).
 func joinQueued(q []ccnorm.Queued) string {
 	parts := make([]string, len(q))
 	for i, e := range q {
-		parts[i] = strings.TrimRightFunc(e.Text, unicode.IsSpace)
+		parts[i] = trimQueued(e.Text)
 	}
 	return strings.Join(parts, "\n")
 }
 
-// queuedNow: the session's CC queue as the conversation feed sees it after a refresh.
-func (m *Module) queuedNow(ctx context.Context, sid string) ([]ccnorm.Queued, int, bool) {
+// queuedNow: the session's CC queue as the conversation feed sees it after a refresh. The looks run on that refreshed entry in
+// the same hold of its gate, so they see the queue that is returned.
+func (m *Module) queuedNow(ctx context.Context, sid string, looks ...func(string, *convfeed.Entry)) ([]ccnorm.Queued, int, bool) {
 	if m.cache == nil || m.resolver == nil {
 		return nil, 0, false
 	}
@@ -261,15 +276,24 @@ func (m *Module) queuedNow(ctx context.Context, sid string) ([]ccnorm.Queued, in
 		return nil, 0, false
 	}
 	defer release()
-	if err := entry.Exclusive(ctx, func() error { return m.refresh(ctx, p, entry, sid) }); err != nil && !errors.Is(err, convfeed.ErrNotFound) {
+	var h convfeed.Header
+	if err := entry.Exclusive(ctx, func() error {
+		err := m.refresh(ctx, p, entry, sid)
+		if err == nil || errors.Is(err, convfeed.ErrNotFound) {
+			for _, look := range looks {
+				look(sid, entry)
+			}
+			h = entry.Header()
+		}
+		return err
+	}); err != nil && !errors.Is(err, convfeed.ErrNotFound) {
 		return nil, 0, false
 	}
-	h := entry.Header()
 	return h.Queued, h.HiddenQueued, true
 }
 
-func (m *Module) queuedOf(w http.ResponseWriter, ctx context.Context, sid string) ([]ccnorm.Queued, int, bool) {
-	q, h, ok := m.queuedNow(ctx, sid)
+func (m *Module) queuedOf(w http.ResponseWriter, ctx context.Context, sid string, looks ...func(string, *convfeed.Entry)) ([]ccnorm.Queued, int, bool) {
+	q, h, ok := m.queuedNow(ctx, sid, looks...)
 	if !ok {
 		fail(w, http.StatusServiceUnavailable, "queue_unavailable")
 	}

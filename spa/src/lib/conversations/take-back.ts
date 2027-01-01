@@ -12,7 +12,7 @@ import { recallMessage } from './send'
 import type { HeaderRow, SendQueue } from './send-queue'
 import {
   answerMatches, begin, dismissNotice, entriesToDismiss, expireHide, fail, headerCaughtUp, hideAfter, IDLE_CORE, isCurrent, isIdle, isRowHidden as hidden, land,
-  settle, snapshotOf, visibleRows, HIDE_MS, type TakeBackCore, type TakeBackState,
+  namedToDismiss, settle, snapshotOf, visibleRows, HIDE_MS, type TakeBackCore, type TakeBackState,
 } from './take-back-machine'
 
 export { HIDE_MS }
@@ -88,7 +88,7 @@ export const canTakeBack = (key: string): boolean => !!adapterOf(key)?.takeBack
 
 /**
  * Take back everything Claude Code queued from this conversation (click on a header row or on a handed entry; the daemon returns all of them at once).
- * `back` prepends the text to the draft, drops the App entries that stand for those lines and hides the header rows until the header catches up.
+ * `back` prepends the text to the draft, drops the App entries the daemon named (`recalled`) and hides the header rows until the header catches up.
  * Anything else shows its message. Resolves when the answer has been applied.
  */
 export async function takeBackQueued(key: string, queue: SendQueue): Promise<void> {
@@ -113,10 +113,17 @@ export async function takeBackQueued(key: string, queue: SendQueue): Promise<voi
   if (!landed) return
   clearTimer(key)
   commit(key, landed)
-  const { text } = outcome
-  const queued = guesses.find((q) => answerMatches(q, text))
-  if (!queued) { commit(key, settle(coreOf(key), null)); return } // the queue changed meanwhile: which rows came back is unknown
-  for (const id of entriesToDismiss(queued, queue.entries())) queue.dismiss(id)
+  const { text, recalled } = outcome
+  let queued // the rows at the press that are gone now
+  if (recalled) {
+    queued = guesses[0] // the take-back empties the queue: every row shown then was taken back or had already left
+    for (const id of namedToDismiss(recalled, queue.entries())) queue.dismiss(id)
+  } else {
+    // COMPAT(recall-by-text) revisit:2027-03-31 delete once every daemon answers `recalled` (with snapshotOf's `loose` / `wide`, answerMatches, entriesToDismiss)
+    queued = guesses.find((q) => answerMatches(q, text))
+    if (!queued) { commit(key, settle(coreOf(key), null)); return } // the queue changed meanwhile: which rows came back is unknown
+    for (const id of entriesToDismiss(queued, queue.entries())) queue.dismiss(id)
+  }
   const at = Date.now()
   timers.set(key, setTimeout(() => { timers.delete(key); commit(key, expireHide(coreOf(key), at)) }, HIDE_MS))
   commit(key, settle(coreOf(key), hideAfter(queued, at)))

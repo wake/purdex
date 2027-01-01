@@ -20,6 +20,8 @@ type typedAnswer struct {
 	Reason  string `json:"reason,omitempty"`
 	Error   string `json:"error,omitempty"`
 	Text    string `json:"text,omitempty"` // recall: the queued messages that came back
+	// Recalled is the rows that came back, in queue order; present on every successful recall (omitzero keeps an empty one).
+	Recalled []recalledRow `json:"recalled,omitzero"`
 	// Input is what the composer holds; the person's words, for the waiting App only.
 	Input          string `json:"input,omitempty"`
 	InputTruncated bool   `json:"input_truncated,omitempty"`
