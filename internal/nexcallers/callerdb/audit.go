@@ -5,8 +5,8 @@ import "time"
 // How many refused requests of a caller are kept a minute, and a (UTC) day. The rest are only counted, so that a client that keeps
 // asking does not fill the disk.
 const (
-	refusedPerMinute = 60
-	refusedPerDay    = 1000
+	keptPerMinute = 60
+	keptPerDay    = 1000
 )
 
 const auditSchema = `
@@ -41,16 +41,23 @@ func (s *Store) at(e Entry) time.Time {
 	return e.At
 }
 
+// What the column refused holds: which entries share a limit.
+const (
+	everyOne = iota // kept without one
+	refused
+	done
+)
+
 const insertAudit = `INSERT INTO audit (at, caller_id, caller_name, action, execution_id, status, code, turn, refused) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
-func (e Entry) values(at time.Time, refused bool) []any {
-	return []any{at.UnixMilli(), e.CallerID, e.CallerName, e.Action, e.ExecutionID, e.Status, e.Code, e.Turn, refused}
+func (e Entry) values(at time.Time, kind int) []any {
+	return []any{at.UnixMilli(), e.CallerID, e.CallerName, e.Action, e.ExecutionID, e.Status, e.Code, e.Turn, kind}
 }
 
 // Begin writes down what is about to be done. What cannot be written down is not to be done: the turns an hour are counted here.
 func (s *Store) Begin(e Entry) (int64, error) {
 	e.Status, e.Code = 0, ""
-	res, err := s.db.Exec(insertAudit, e.values(s.at(e), false)...)
+	res, err := s.db.Exec(insertAudit, e.values(s.at(e), everyOne)...)
 	if err != nil {
 		return 0, err
 	}
@@ -65,29 +72,43 @@ func (s *Store) Finish(id int64, executionID string, status int, code string) er
 
 // Record writes down what has been done.
 func (s *Store) Record(e Entry) error {
-	_, err := s.db.Exec(insertAudit, e.values(s.at(e), false)...)
+	_, err := s.db.Exec(insertAudit, e.values(s.at(e), everyOne)...)
 	return err
 }
 
-// heldRefusals is the refusals of a caller that are past a limit and not in the database yet.
-type heldRefusals struct {
+// limited is whose entries share a limit.
+type limited struct {
+	callerID string
+	kind     int
+}
+
+// heldEntries is the entries that are past a limit and not in the database yet.
+type heldEntries struct {
 	from, until time.Time // while the limit holds
 	last        int64     // the row to count them on
 	n           int
 }
 
-// Refused writes down a request that was turned away. Past either limit the last one kept counts the rest, all at once with the next
-// one that is kept: a caller that keeps asking is not to keep the database from a revocation.
-func (s *Store) Refused(e Entry) error {
-	s.refusedMu.Lock()
-	defer s.refusedMu.Unlock()
-	now, h := s.at(e), s.held[e.CallerID]
+// Refused writes down a request that was turned away, as long as it is within the limits.
+func (s *Store) Refused(e Entry) error { return s.keep(e, refused) }
+
+// Done writes down what a caller has done that it can do as often as it likes. It has the limits of Refused, and counts apart: no
+// number of refusals hides what was done.
+func (s *Store) Done(e Entry) error { return s.keep(e, done) }
+
+// keep writes an entry down. Past either limit the last one kept counts the rest, all at once with the next one that is kept: a
+// caller that keeps asking is not to keep the database from a revocation.
+func (s *Store) keep(e Entry, kind int) error {
+	s.heldMu.Lock()
+	defer s.heldMu.Unlock()
+	whose := limited{e.CallerID, kind}
+	now, h := s.at(e), s.held[whose]
 	if h != nil {
 		if !now.Before(h.from) && now.Before(h.until) {
 			h.n++
 			return nil
 		}
-		if err := s.writeHeld(e.CallerID); err != nil {
+		if err := s.writeHeld(whose); err != nil {
 			return err
 		}
 	}
@@ -100,40 +121,40 @@ func (s *Store) Refused(e Entry) error {
 	defer tx.Rollback()
 	var ofMinute, ofDay, lastOfMinute, lastOfDay int64
 	if err := tx.QueryRow(`SELECT COUNT(*), COALESCE(MAX(id), 0), COUNT(minute), COALESCE(MAX(minute), 0)
-		FROM (SELECT id, IIF(at >= ? AND at < ?, id, NULL) AS minute FROM audit WHERE caller_id = ? AND at >= ? AND at < ? AND refused = 1)`,
-		minute.UnixMilli(), inMinute.UnixMilli(), e.CallerID, day.UnixMilli(), inDay.UnixMilli()).Scan(&ofDay, &lastOfDay, &ofMinute, &lastOfMinute); err != nil {
+		FROM (SELECT id, IIF(at >= ? AND at < ?, id, NULL) AS minute FROM audit WHERE caller_id = ? AND at >= ? AND at < ? AND refused = ?)`,
+		minute.UnixMilli(), inMinute.UnixMilli(), e.CallerID, day.UnixMilli(), inDay.UnixMilli(), kind).Scan(&ofDay, &lastOfDay, &ofMinute, &lastOfMinute); err != nil {
 		return err
 	}
 	switch {
-	case ofDay >= refusedPerDay:
-		s.held[e.CallerID] = &heldRefusals{day, inDay, lastOfDay, 1}
+	case ofDay >= keptPerDay:
+		s.held[whose] = &heldEntries{day, inDay, lastOfDay, 1}
 		return nil
-	case ofMinute >= refusedPerMinute:
-		s.held[e.CallerID] = &heldRefusals{minute, inMinute, lastOfMinute, 1}
+	case ofMinute >= keptPerMinute:
+		s.held[whose] = &heldEntries{minute, inMinute, lastOfMinute, 1}
 		return nil
 	}
-	if _, err := tx.Exec(insertAudit, e.values(now, true)...); err != nil {
+	if _, err := tx.Exec(insertAudit, e.values(now, kind)...); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-// writeHeld needs refusedMu.
-func (s *Store) writeHeld(callerID string) error {
-	h := s.held[callerID]
+// writeHeld needs heldMu.
+func (s *Store) writeHeld(whose limited) error {
+	h := s.held[whose]
 	if _, err := s.db.Exec(`UPDATE audit SET dropped = dropped + ? WHERE id = ?`, h.n, h.last); err != nil {
 		return err
 	}
-	delete(s.held, callerID)
+	delete(s.held, whose)
 	return nil
 }
 
 // writeDropped brings the counts in the database up to date.
 func (s *Store) writeDropped() error {
-	s.refusedMu.Lock()
-	defer s.refusedMu.Unlock()
-	for id := range s.held {
-		if err := s.writeHeld(id); err != nil {
+	s.heldMu.Lock()
+	defer s.heldMu.Unlock()
+	for whose := range s.held {
+		if err := s.writeHeld(whose); err != nil {
 			return err
 		}
 	}

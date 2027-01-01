@@ -85,34 +85,66 @@ func TestAudit_Outcome(t *testing.T) {
 	assert.Equal(t, []auditRow{{Action: "create", ExecutionID: "x", Status: 201}, {Action: "caller_revoke", Status: 200}}, auditOf(t, s, "a"))
 }
 
-func TestAudit_RefusedCap(t *testing.T) {
+// What was done and what was refused have the same limits, and neither uses up the other's.
+func TestAudit_Cap(t *testing.T) {
+	for _, kind := range []int{refused, done} {
+		ck := &clock{time.UnixMilli(1_800_000_000_000).Truncate(time.Minute)}
+		s := openAt(t, filepath.Join(t.TempDir(), "c.db"), ck.now)
+		write, other := s.Refused, s.Done
+		if kind == done {
+			write, other = other, write
+		}
+		add := func(caller string, n int) {
+			for range n {
+				require.NoError(t, write(Entry{CallerID: caller, Action: "get", Status: 404, Code: "execution_not_found"}))
+			}
+		}
+		dropped := func(caller string) (kept, dropped int) {
+			rows := auditOf(t, s, caller)
+			for _, r := range rows {
+				dropped += r.Dropped
+			}
+			return len(rows), dropped
+		}
+		add("a", 50)
+		ck.t = ck.t.Add(59 * time.Second)
+		add("a", 50)
+		add("b", 1)
+		kept, more := dropped("a")
+		assert.Equal(t, []int{60, 40}, []int{kept, more})
+		assert.Equal(t, 40, auditOf(t, s, "a")[59].Dropped, "on the last one")
+		kept, more = dropped("b")
+		assert.Equal(t, []int{1, 0}, []int{kept, more}, "each caller has its own")
+		require.NoError(t, other(Entry{CallerID: "a", Action: "other"}))
+		add("a", 2)
+		rows := auditOf(t, s, "a")
+		require.Len(t, rows, 61)
+		assert.Equal(t, auditRow{Action: "other"}, rows[60], "the other kind has its own")
+		assert.Equal(t, 42, rows[59].Dropped)
+		ck.t = ck.t.Add(time.Second)
+		add("a", 1)
+		kept, more = dropped("a")
+		assert.Equal(t, []int{62, 42}, []int{kept, more}, "the next minute")
+	}
+}
+
+// Past the limit of both at once, each is counted on its own last one.
+func TestAudit_CapOfBoth(t *testing.T) {
 	ck := &clock{time.UnixMilli(1_800_000_000_000).Truncate(time.Minute)}
 	s := openAt(t, filepath.Join(t.TempDir(), "c.db"), ck.now)
-	refuse := func(caller string, n int) {
-		for range n {
-			require.NoError(t, s.Refused(Entry{CallerID: caller, Action: "get", Status: 404, Code: "execution_not_found"}))
+	for i := range 90 {
+		if i < 70 {
+			require.NoError(t, s.Refused(Entry{CallerID: "a", Action: "refused"}))
 		}
+		require.NoError(t, s.Done(Entry{CallerID: "a", Action: "done"}))
 	}
-	dropped := func(caller string) (kept, dropped int) {
-		rows := auditOf(t, s, caller)
-		for _, r := range rows {
-			dropped += r.Dropped
-		}
-		return len(rows), dropped
+	kept, dropped := map[string]int{}, map[string]int{}
+	for _, r := range auditOf(t, s, "a") {
+		kept[r.Action]++
+		dropped[r.Action] += r.Dropped
 	}
-	refuse("a", 50)
-	ck.t = ck.t.Add(59 * time.Second)
-	refuse("a", 50)
-	refuse("b", 1)
-	kept, more := dropped("a")
-	assert.Equal(t, []int{60, 40}, []int{kept, more})
-	assert.Equal(t, 40, auditOf(t, s, "a")[59].Dropped, "on the last one")
-	kept, more = dropped("b")
-	assert.Equal(t, []int{1, 0}, []int{kept, more}, "each caller has its own")
-	ck.t = ck.t.Add(time.Second)
-	refuse("a", 1)
-	kept, more = dropped("a")
-	assert.Equal(t, []int{61, 40}, []int{kept, more}, "the next minute")
+	assert.Equal(t, map[string]int{"refused": 60, "done": 60}, kept)
+	assert.Equal(t, map[string]int{"refused": 10, "done": 30}, dropped)
 }
 
 // A client that is refused all day, as fast as the minute allows.
