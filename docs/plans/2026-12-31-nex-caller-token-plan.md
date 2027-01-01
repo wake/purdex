@@ -390,14 +390,14 @@ func (g *callerGateway) runTurn(w http.ResponseWriter, r *http.Request, c caller
 | `archive` | `archived`、`lease_id` | 否 |
 
 - 全部先 `owned`。`attach` 三條與 `archive` 也拿呼叫者的鎖，拿到後重查有效；`interrupt`、`terminate` 不拿（§4.4）。
-- 不走 `runTurn` 的也先 `Begin` 再做，`Begin` 失敗時：`terminate`、`interrupt` 照做並記 log（停下來永遠要能做），其他回 503。
+- 不走 `runTurn` 的做完才由背景記：成功用 `Record`，被拒絕用 `Refused`。先 `Begin` 會讓停止等稽核庫，引擎拒絕的也會繞過筆數上限（2027-01-01 審查後改）。
 - 是否 `idle` 在拿到鎖之後重讀。
 - `terminate`、`interrupt` 用 `detachedContext`，時限沿用 `engineTerminateTimeout`、`engineInterruptTimeout`。
 
 - [ ] `TestCallerWrite_NotMine`（T6）：七條路由 × 別的呼叫者、管理者、不存在，404 逐位元組相同，引擎沒被呼叫。
 - [ ] `TestSend_OnlyIdle`（T11）：`queued`、`running`、`terminated` 都是 409 `execution_busy`；建立與送訊息同時搶最後一個名額，只有一個通過。
 - [ ] `TestSend_Fields`：`mode`、`attachments` 是 400。
-- [ ] `TestStop_WithoutAudit`：稽核壞掉時 `terminate`、`interrupt` 都仍到引擎。
+- [ ] `TestCallerWrite_AuditWaits`：稽核庫被占住時照做照答，之後補記。
 - [ ] `TestStop_WhileCreating`：建立卡在引擎裡時，對另一筆的 `terminate` 不必等。
 - [ ] `TestWrite_RevokedWhileWaiting`：`attach`、`archive` 等鎖時被撤銷，是 401，引擎沒被呼叫。
 - [ ] `TestSend_DirSwapped`：真引擎。`idle` 之後把目錄換成指向另一個呼叫者目錄的 symlink 再送訊息，假的 claude 沒有被啟動。這條路由引擎擋：每一輪開始前都重新解析（`N/execution/admission.go` 的 `recheckCwd`），閘道不重查。

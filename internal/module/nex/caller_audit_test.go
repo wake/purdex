@@ -221,5 +221,5 @@ func TestAudit_Unwritable(t *testing.T) {
 	assert.Equal(t, 403, rec.Code)
 	assert.Equal(t, "caller_forbidden", errorOf(rec))
 	auditsWritten(f.m)
-	assert.Contains(t, f.logs.String(), "auditing a refused other")
+	assert.Contains(t, f.logs.String(), "auditing other, answered 403")
 }

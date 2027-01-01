@@ -17,6 +17,13 @@ var callerActions = map[string]string{
 	"GET " + RoutePrefix + "/v1/executions/{id}/events": "events",
 	"GET " + RoutePrefix + "/v1/capabilities":           "capabilities",
 	"GET " + RoutePrefix + "/v1/events":                 "stream",
+
+	"POST " + RoutePrefix + "/v1/executions/{id}/attach":       "attach",
+	"POST " + RoutePrefix + "/v1/executions/{id}/attach/renew": "attach_renew",
+	"DELETE " + RoutePrefix + "/v1/executions/{id}/attach":     "attach_release",
+	"POST " + RoutePrefix + "/v1/executions/{id}/interrupt":    "interrupt",
+	"POST " + RoutePrefix + "/v1/executions/{id}/terminate":    "terminate",
+	"POST " + RoutePrefix + "/v1/executions/{id}/archive":      "archive",
 }
 
 // callerAnswer notes how a request was answered.
@@ -25,6 +32,7 @@ type callerAnswer struct {
 	status int
 	code   string        // callerError's
 	execID string        // once it is known to be the caller's
+	wrote  bool          // the engine was asked to change something
 	at     time.Time     // when that was
 	limit  time.Duration // for the client to take the answer; 0 for a stream that has begun
 }
@@ -42,12 +50,13 @@ func (a *callerAnswer) WriteHeader(status int) {
 // Unwrap lets http.ResponseController flush and set deadlines.
 func (a *callerAnswer) Unwrap() http.ResponseWriter { return a.ResponseWriter }
 
-// audited has each request that next refuses written down, which does not hold up the request or the next one on its connection.
+// audited has each request that next refuses or that changed something written down, which does not hold up the request or the next one
+// on its connection.
 func (m *Module) audited(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a := &callerAnswer{ResponseWriter: w, limit: m.callerWriteLimit()}
 		next.ServeHTTP(a, r)
-		if a.status < 400 || m.callers == nil {
+		if a.status < 400 && !a.wrote || m.callers == nil {
 			return
 		}
 		action := callerActions[r.Pattern] // the mux has set it
@@ -56,14 +65,18 @@ func (m *Module) audited(next http.Handler) http.Handler {
 		}
 		p, _ := nexcallers.PrincipalFrom(r.Context())
 		e := callerdb.Entry{CallerID: p.ID, CallerName: p.Name, Action: action, ExecutionID: a.execID, Status: a.status, Code: a.code, At: a.at}
+		write := m.callers.Refused // of these only so many are kept
+		if a.status < 400 {
+			write = m.callers.Record
+		}
 		select {
 		case m.auditing.queue <- func() {
-			if err := m.callers.Refused(e); err != nil {
-				m.logf("nex: caller %s: auditing a refused %s: %v", p.ID, action, err) // the store's errors carry no content
+			if err := write(e); err != nil {
+				m.logf("nex: caller %s: auditing %s, answered %d: %v", p.ID, action, e.Status, err) // the store's errors carry no content
 			}
 		}:
 		default:
-			m.logf("nex: caller %s: a refused %s is not audited: too many wait for the database", p.ID, action)
+			m.logf("nex: caller %s: %s, answered %d, is not audited: too many wait for the database", p.ID, action, e.Status)
 		}
 	})
 }

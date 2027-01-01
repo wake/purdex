@@ -180,7 +180,7 @@ func TestCallerRequests_EveryAnswerTimed(t *testing.T) {
 	assert.Equal(t, 0, given(f.m.CallerGateway(), f.request("/v1/events?execution_id="+rowMine), 200))
 
 	g := &callerGateway{m: f.m, slot: make(chan struct{}, 1), requests: callerRequests{open: map[string]int{f.id: callerMaxRequests}}}
-	full := f.m.callerHandler(g.limited(func(http.ResponseWriter, *http.Request) { t.Error("let in") }))
+	full := f.m.callerHandler(g.requests.limited(func(http.ResponseWriter, *http.Request) { t.Error("let in") }))
 	assert.Equal(t, 1, given(full, f.request("/x"), 429))
 
 	broken := newCallersFixture(t, errors.New("boom"))
