@@ -29,6 +29,17 @@ export function GlobalUndoToast() {
           className="bg-zinc-800 border border-red-500/50 rounded-lg px-4 py-3 flex items-center gap-3 shadow-lg"
         >
           <span className="text-sm text-red-300 whitespace-pre-line">{notice.message}</span>
+          {notice.action && (
+            <button
+              className="text-sm text-blue-400 hover:text-blue-300 font-medium cursor-pointer"
+              onClick={() => {
+                dismissNotice()
+                notice.action!()
+              }}
+            >
+              {notice.actionLabel}
+            </button>
+          )}
           <button className="text-sm text-zinc-400 hover:text-zinc-200 cursor-pointer" onClick={dismissNotice}>
             {t('common.close')}
           </button>

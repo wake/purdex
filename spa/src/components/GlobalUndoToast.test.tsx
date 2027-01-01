@@ -94,3 +94,44 @@ describe('GlobalUndoToast — persistent notices', () => {
     expect(useUndoToast.getState().notice).toBeNull()
   })
 })
+
+describe('GlobalUndoToast — a notice with a button', () => {
+  beforeEach(() => useUndoToast.setState({ toast: null, notice: null, queued: [] }))
+  const say = (message: string, action?: () => void) => useUndoToast.getState().show(message, action, action && 'Copy', { persistent: true })
+
+  it('has the button before Close; pressing it closes the notice, then runs the action', () => {
+    const action = vi.fn(() => expect(useUndoToast.getState().notice).toBeNull())
+    say('lost', action)
+    render(<GlobalUndoToast />)
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Copy', 'Close'])
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
+    expect(action).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('is not replaced by a later notice: that one comes when it is closed', () => {
+    say('first', () => {})
+    render(<GlobalUndoToast />)
+    act(() => { say('second'); say('third'); say('fourth', () => {}); say('fifth') })
+    const shown = () => screen.getByRole('alert').querySelector('span')?.textContent
+    const close = () => fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(shown()).toBe('first')
+    close()
+    // one without a button gives way to a later one, waiting or shown
+    expect(shown()).toBe('fourth')
+    close()
+    expect(shown()).toBe('fifth')
+    close()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('leaves a notice without one as it was', () => {
+    say('first')
+    render(<GlobalUndoToast />)
+    act(() => { say('second') })
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.queryByText('first')).toBeNull()
+    expect(screen.getAllByRole('button').map((b) => [b.textContent, b.className])).toEqual([['Close', 'text-sm text-zinc-400 hover:text-zinc-200 cursor-pointer']])
+    expect(screen.getByRole('alert').className).toBe('bg-zinc-800 border border-red-500/50 rounded-lg px-4 py-3 flex items-center gap-3 shadow-lg')
+  })
+})
