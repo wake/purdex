@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { focusApp, focusPage, leavePage } from './browser-focus'
+import { focusApp, focusPage, leavePage, pageFocused } from './browser-focus'
 
 const contents = () => ({ focus: vi.fn(), isDestroyed: vi.fn(() => false), isFocused: vi.fn(() => true) })
 const entry = () => {
@@ -41,5 +41,29 @@ describe('leavePage', () => {
     arrange(e)
     leavePage(e as never)
     expect(focused(e)).toEqual([0, app])
+  })
+})
+
+describe('pageFocused', () => {
+  const tabPane = () => {
+    const window = { webContents: { send: vi.fn(), isDestroyed: vi.fn(() => false) }, isDestroyed: vi.fn(() => false) }
+    return { paneId: 'p1', window, tabWindow: window as object }
+  }
+
+  it('tells the App which pane has the keyboard now', () => {
+    const e = tabPane()
+    pageFocused(e as never)
+    expect(e.window.webContents.send.mock.calls).toEqual([['browser-view:focused', 'p1']])
+  })
+
+  it.each<[string, (e: ReturnType<typeof tabPane>) => void]>([
+    ['a mini window, which has no panes', (e) => { e.tabWindow = {} }],
+    ['a destroyed window', (e) => { e.window.isDestroyed.mockReturnValue(true) }],
+    ['a destroyed App page', (e) => { e.window.webContents.isDestroyed.mockReturnValue(true) }],
+  ])('tells nothing to %s', (_name, arrange) => {
+    const e = tabPane()
+    arrange(e)
+    pageFocused(e as never)
+    expect(e.window.webContents.send).not.toHaveBeenCalled()
   })
 })

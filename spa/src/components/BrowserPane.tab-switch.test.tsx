@@ -269,6 +269,21 @@ describe('a browser tab that is kept alive (#4648)', () => {
     expect(api.resizeBrowserView.mock.calls.slice(1)).toEqual([[paneId, { x: -10000, y: 2, width: 30, height: 40 }]])
   })
 
+  it('keeps the size its page has when the pane measures nothing by then', () => {
+    const { api, paneId, show, resized } = setup()
+    resized()
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue({ x: 0, y: 0, width: 0, height: 0 } as DOMRect)
+    show('dash')
+    expect(api.resizeBrowserView.mock.calls.slice(1)).toEqual([[paneId, { x: -10000, y: 2, width: 30, height: 40 }]])
+  })
+
+  // After a reload of the App page main still shows the view where the page before it had put it.
+  it('moves its page away even when it is left before its first size was sent', () => {
+    const { api, paneId, show } = setup()
+    show('dash')
+    expect(api.resizeBrowserView.mock.calls).toEqual([[paneId, { x: -10000, y: 2, width: 30, height: 40 }]])
+  })
+
   it('leaves its page where it is in an App that cannot take the keyboard back: typing would go on into a page nobody sees', () => {
     const { api, show } = setup('browserViewFocus')
     show('dash')

@@ -1,4 +1,5 @@
-// What a pane's page did: failed, committed, or moved within itself. Kept on the entry, then pushed.
+// What a pane's page did: failed, committed, or moved within itself: kept on the entry, then pushed. Or took the keyboard: only told.
+import { pageFocused } from './browser-focus'
 import { hostError, isHttpsLoopback, type HostSessions } from './browser-view-load'
 import type { ViewEntry } from './browser-view-manager'
 
@@ -58,6 +59,8 @@ export function watchPage(entry: ViewEntry, hosts: HostSessions, pushState: () =
     if (isMainFrame && from !== undefined) entry.loaded = { url: pageUrl, from }
     pushState()
   }
+  const onFocus = () => pageFocused(entry)
+  wc.on('focus', onFocus)
   wc.on('did-fail-load', onFailLoad)
   wc.on('did-navigate', onNavigate)
   wc.on('did-navigate-in-page', onNavigateInPage)
@@ -66,6 +69,7 @@ export function watchPage(entry: ViewEntry, hosts: HostSessions, pushState: () =
   wc.on('page-title-updated', pushState)
 
   return () => {
+    wc.off('focus', onFocus)
     wc.off('did-fail-load', onFailLoad)
     wc.off('did-navigate', onNavigate)
     wc.off('did-navigate-in-page', onNavigateInPage)
