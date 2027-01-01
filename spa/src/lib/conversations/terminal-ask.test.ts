@@ -30,6 +30,16 @@ describe('terminalWaitingAsk', () => {
     ['the step has ended', doc({}, [step('s1', 'done')])],
     ['the question is only in an earlier turn', doc({ turns: [...doc().turns, { id: 't1', index: 1, started_at: 2, outcome: 'running', items: [] }] })],
   ])('is nothing when %s', (_, d) => { expect(terminalWaitingAsk(d)).toBeNull() })
+  it('is nothing for another tool whose input has questions (it waits on a permission)', () => {
+    expect(terminalWaitingAsk(doc({}, [{ ...step('s1'), tool: 'mcp__x__ask' } as ConversationItem]))).toBeNull()
+  })
+  it('is nothing when a later step still runs (the wait may be that one\'s)', () => {
+    const bash = { ...step('b1'), tool: 'Bash', question: undefined } as ConversationItem
+    expect(terminalWaitingAsk(doc({}, [step('s1'), bash]))).toBeNull()
+  })
+  it('is nothing while the document is detached from the end', () => {
+    expect(terminalWaitingAsk(doc({ detached: true }))).toBeNull()
+  })
   it('an approval that cannot be read is not a card', () => {
     expect(terminalWaitingAsk(doc({ approvals: [{ id: 'a', kind: 'hook_ask', payload: {} }] }))).not.toBeNull()
   })

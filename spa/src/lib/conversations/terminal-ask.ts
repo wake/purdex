@@ -9,12 +9,14 @@ import type { StepItem } from './types'
 /** Covers the two gaps that close by themselves: the dialog is up before its card opens, and a card closes before the answer is written. */
 export const TERMINAL_ASK_HOLD_MS = 3000
 
-/** The ask as it stands now (before the hold): connected, status `waiting`, no open card, and a question step still running in the last turn. */
+/** The ask as it stands now (before the hold): connected, at the end, `waiting`, no open card, and the last running step is the question. */
 export function terminalWaitingAsk(doc: ConversationDoc): OpenAsk | null {
-  if (!doc.approvalsKnown || doc.header?.status !== 'waiting' || openAsks(doc.approvals).length > 0) return null
-  const step = doc.turns.at(-1)?.items.filter((i): i is StepItem => i.type === 'step')
-    .filter((s) => s.status === 'running' && s.question !== undefined).at(-1)
-  if (!step) return null
+  // Detached, the last turn held is not the current one.
+  if (!doc.approvalsKnown || doc.detached || doc.header?.status !== 'waiting' || openAsks(doc.approvals).length > 0) return null
+  // The LAST running step of any kind: one running after the question may be what is waited on (a permission), and the question an old one.
+  const step = doc.turns.at(-1)?.items.filter((i): i is StepItem => i.type === 'step' && (i as StepItem).status === 'running').at(-1)
+  // By tool name: another tool's input may carry `questions` too, and it waiting is a permission prompt, not a question.
+  if (step?.tool !== 'AskUserQuestion') return null
   // Read as an approval's payload is (the same untrusted shape); the prefix keeps its id apart from any approval's.
   return parseAsk({ id: `terminal:${step.id}`, kind: 'hook_ask', payload: { tool_use_id: step.id, terminal_only: true, questions: step.question?.questions } })
 }
