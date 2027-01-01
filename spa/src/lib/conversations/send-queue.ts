@@ -16,7 +16,7 @@ import { claimRows, coveredOf, ECHO_BEFORE_MS, nearest } from './send-queue-rows
 import type { Reset } from './send-refusal'
 import { cutRowText, judgeQueue, restartMinute, slept, type LostEvidence } from './send-queue-lost'
 import { clearDeparted, answerDeparted, conversationOf, departedOf, recordDeparted, settleDeparted } from './send-queue-departed'
-import { SendNowIntent, type Rush } from './send-now-intent'
+import { SendNowIntent, type Rush, type SendNowNotice } from './send-now-intent'
 import type { Stage, UserItem } from './types'
 
 export const UNDO_MS = 1500
@@ -148,6 +148,7 @@ export class SendQueue {
     stagesMode: () => this.stagesMode,
     now: () => this.now(),
     live: () => this.evidence?.live === true,
+    queueCut: () => this.evidence?.queueCut === true,
     stopped: () => this.disposed || this.retiredDone !== null,
     emit: () => this.emit(),
     pump: () => this.pump(),
@@ -528,6 +529,9 @@ export class SendQueue {
 
   /** 「強制送出」: remembered until the messages it marks are on Claude Code's queue, then `run` once (send-now-intent.ts). */
   sendNow(run: () => Promise<SendNowOutcome>): void { this.intent.press(run) }
+
+  /** The result of the last send-now not told yet; each is handed out once (subscribers are woken when one arrives). */
+  takeSendNowNotice(): SendNowNotice | undefined { return this.intent.take() }
 
   interrupt(): Promise<SendOutcome> { return this.port.interrupt() }
 

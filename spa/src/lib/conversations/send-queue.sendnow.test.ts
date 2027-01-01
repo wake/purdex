@@ -376,3 +376,113 @@ describe('messages sent later are held while the intent runs (they would go out 
     expect(sent(r)).toEqual(['first'])
   })
 })
+
+describe('the answer to the request', () => {
+  const refused = (reason: string): SendNowOutcome => ({ kind: 'refused', reason })
+  async function asking(queueCut = false) {
+    const r = rig()
+    if (queueCut) r.evidence(true, true)
+    const id = await r.queued('first')
+    await r.press()
+    return { ...r, id }
+  }
+
+  it('`sent_now` is told once, to whoever asks for it next; the subscribers are woken', async () => {
+    const r = await asking()
+    const seen: unknown[] = []
+    r.q.subscribe(() => { const n = r.q.takeSendNowNotice(); if (n) seen.push(n) })
+    await r.answer({ kind: 'sent_now' })
+    expect(seen).toEqual([{ kind: 'sent_now' }])
+    expect(r.q.takeSendNowNotice()).toBeUndefined()
+  })
+
+  it('with nobody listening the result waits', async () => {
+    const r = await asking()
+    await r.answer(refused('dialog_open'))
+    expect(r.q.takeSendNowNotice()).toEqual({ kind: 'refused', reason: 'dialog_open' })
+    expect(r.q.takeSendNowNotice()).toBeUndefined()
+  })
+
+  it('`nothing_queued` for marked messages: they went already, nothing to tell', async () => {
+    const r = await asking()
+    await r.answer(refused('nothing_queued'))
+    expect(r.rush()).toEqual(['sent'])
+    expect(r.q.takeSendNowNotice()).toBeUndefined()
+  })
+
+  it('`nothing_queued` with nothing marked: there was nothing to send', async () => {
+    const r = rig()
+    await r.press()
+    await r.answer(refused('nothing_queued'))
+    expect(r.q.takeSendNowNotice()).toEqual({ kind: 'nothing_to_send' })
+  })
+
+  it('`nothing_queued` while the daemon may have under-read the queue: not sure, the mark goes', async () => {
+    const r = await asking(true)
+    await r.answer(refused('nothing_queued'))
+    expect(r.rush()).toEqual([undefined])
+    expect(r.q.takeSendNowNotice()).toEqual({ kind: 'unknown', reason: 'queue_cut' })
+  })
+
+  it.each<SendNowOutcome>([refused('input_not_empty'), { kind: 'unknown', reason: 'network' }])('$kind $reason: the marks of the request go (rows too), it is told, and it is not run again', async (o) => {
+    const r = await asking()
+    const row = { text: 'typed in the terminal', at: ROW_AT }
+    r.q.setHeaderQueue([row])
+    await r.press() // the row is new: marked 'wait', not part of the request outside
+    await r.answer(o)
+    expect(r.rush()).toEqual([undefined])
+    expect(r.q.takeSendNowNotice()).toEqual(o)
+    expect(r.run).toHaveBeenCalledTimes(2) // once more, for the row only
+    await r.answer(o)
+    expect(r.q.previewHeaderQueue([row]).rushed).toEqual([])
+    await wait(120_000)
+    expect(r.run).toHaveBeenCalledTimes(2)
+  })
+
+  it('a `run` that rejects is an unknown result', async () => {
+    const r = rig()
+    r.run.mockImplementationOnce(() => Promise.reject(new Error('boom')))
+    await r.queued('first')
+    await r.press()
+    expect(r.q.takeSendNowNotice()).toEqual({ kind: 'unknown', reason: 'network' })
+    expect(r.rush()).toEqual([undefined])
+  })
+
+  it('busy (nothing was pressed): again after 1, 2 and 4 s, then a refusal', async () => {
+    const r = await asking()
+    for (const [ms, calls] of [[1000, 2], [2000, 3], [4000, 4]]) {
+      await r.answer(refused('busy'))
+      expect(r.rush()).toEqual(['going'])
+      await wait(ms - 1)
+      expect(r.run).toHaveBeenCalledTimes(calls - 1)
+      await wait(1)
+      expect(r.run).toHaveBeenCalledTimes(calls)
+    }
+    await r.answer(refused('busy'))
+    expect(r.rush()).toEqual([undefined])
+    expect(r.q.takeSendNowNotice()).toEqual({ kind: 'refused', reason: 'busy' })
+    await wait(60_000)
+    expect(r.run).toHaveBeenCalledTimes(4)
+  })
+
+  it('busy, and the pane stops watching: no retry, and the intent waits for it to come back', async () => {
+    const r = await asking()
+    await r.answer(refused('busy'))
+    r.evidence(false)
+    await wait(10_000)
+    expect(r.run).toHaveBeenCalledTimes(1)
+    expect(r.q.takeSendNowNotice()).toBeUndefined()
+    r.evidence(true)
+    await flush()
+    expect(r.run).toHaveBeenCalledTimes(2)
+  })
+
+  it('busy, and every member has left: no retry', async () => {
+    const r = await asking()
+    await r.answer(refused('busy'))
+    r.stage(r.id, 'read')
+    await wait(10_000)
+    expect(r.run).toHaveBeenCalledTimes(1)
+    expect(r.q.takeSendNowNotice()).toBeUndefined()
+  })
+})
