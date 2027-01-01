@@ -1,8 +1,6 @@
-// Reads one element, in the page's isolated world. Imported only by the view preload (a sandboxed preload is one file).
-import type { PickedElement } from './browser-pick-result'
-
-// Main's PICK_LIMITS again: a value import would be a second module in the preload.
-export const READ_LIMITS = { tag: 40, selector: 300, name: 120, text: 500, outlineLines: 30, outlineLine: 160 }
+// Reads one element, in the page's isolated world. Only for the view preload: a module the other preload also loads would
+// become a file of its own, which a sandboxed preload cannot load.
+import { PICK_LIMITS, cut, type PickedElement } from './browser-pick-result'
 
 const MAX_NODES = 2000
 const MAX_DEPTH = 12
@@ -34,7 +32,16 @@ const { querySelectorAll } = Document.prototype
 
 const attr = (el: Element, name: string): string => getAttribute.call(el, name) ?? ''
 const editable = (el: Element): boolean => el instanceof HTMLElement && isContentEditable(el)
-const visible = (el: Element): boolean => checkVisibility.call(el, { opacityProperty: true, visibilityProperty: true })
+/** checkVisibility says no to every `display: contents`, which has no box but shows what is in it. */
+const visible = (el: Element, parentShown: () => boolean): boolean => {
+  if (checkVisibility.call(el, { opacityProperty: true, visibilityProperty: true })) return true
+  const { display, visibility } = getComputedStyle(el)
+  return display === 'contents' && visibility === 'visible' && parentShown()
+}
+const shownAbove = (el: Element): boolean => {
+  const parent = parentElement(el)
+  return !!parent && visible(parent, () => shownAbove(parent))
+}
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ')
 
 /** Not a build tool's hash or counter, which changes under the reader. */
@@ -106,7 +113,7 @@ function outlineLine(el: Element, depth: number, tagOnly: boolean): string {
   for (const name of tagOnly ? [] : ATTRS) {
     const raw = attr(el, name)
     const value = raw && (name === 'href' || name === 'src' ? safeAddress(raw) : raw)
-    if (value) line += ` ${name}="${oneLine(value.slice(0, READ_LIMITS.outlineLine))}"`
+    if (value) line += ` ${name}="${oneLine(value.slice(0, PICK_LIMITS.outlineLine))}"`
   }
   return `${line}>`
 }
@@ -125,13 +132,13 @@ export function readElement(el: Element): PickedElement {
   const within = (s: string, max: number): string => {
     if (s.length <= max) return s
     truncated = true
-    return s.slice(0, /[\uD800-\uDBFF]/.test(s[max - 1]) ? max - 1 : max)
+    return cut(s, max)
   }
-  const walk = (node: Element, depth: number): void => {
-    const shown = visible(node)
+  const walk = (node: Element, depth: number, parentShown: () => boolean): void => {
+    const shown = visible(node, parentShown)
     if (!depth) named = shown
     if (shown && depth <= 2) {
-      if (outline.length < READ_LIMITS.outlineLines) outline.push(within(outlineLine(node, depth, typed), READ_LIMITS.outlineLine))
+      if (outline.length < PICK_LIMITS.outlineLines) outline.push(within(outlineLine(node, depth, typed), PICK_LIMITS.outlineLine))
       else truncated = true
     }
     const silent = typed || !shown || localName(node) === 'textarea'
@@ -140,7 +147,7 @@ export function readElement(el: Element): PickedElement {
         truncated = true
         return
       }
-      const full = text.length > READ_LIMITS.text
+      const full = text.length > PICK_LIMITS.text
       if (nodeType(child) === Node.TEXT_NODE) {
         if (silent || full) continue
         const data = textData(child)
@@ -151,21 +158,21 @@ export function readElement(el: Element): PickedElement {
         if (SKIPPED.has(localName(inner)) || attr(inner, 'type').toLowerCase() === 'hidden' || (!typed && editable(inner))) continue
         // Below the outline only text is left to find.
         if (depth >= 2 && (typed || full)) continue
-        walk(inner, depth + 1)
+        walk(inner, depth + 1, () => shown)
       }
     }
   }
-  walk(el, 0)
+  walk(el, 0, () => shownAbove(el))
 
   const selector = selectorOf(el)
-  if (!selector || selector.length > READ_LIMITS.selector) truncated = true
+  if (!selector || selector.length > PICK_LIMITS.selector) truncated = true
   const name = named ? NAMES.map((n) => attr(el, n).trim()).find(Boolean) ?? '' : ''
   const { width, height } = getBoundingClientRect.call(el)
   return {
-    tag: within(localName(el), READ_LIMITS.tag),
-    selector: selector.length > READ_LIMITS.selector ? '' : selector,
-    name: within(name, READ_LIMITS.name),
-    text: within(text.trimEnd(), READ_LIMITS.text),
+    tag: within(localName(el), PICK_LIMITS.tag),
+    selector: selector.length > PICK_LIMITS.selector ? '' : selector,
+    name: within(name, PICK_LIMITS.name),
+    text: within(text.trimEnd(), PICK_LIMITS.text),
     width: Math.round(width),
     height: Math.round(height),
     outline,

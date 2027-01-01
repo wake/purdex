@@ -1,7 +1,6 @@
 // The view preload's element reader; it lives in electron/, and only this side has a DOM to run it.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { READ_LIMITS, readElement } from '../../../../electron/browser-pick-read'
-import { PICK_LIMITS } from '../../../../electron/browser-pick-result'
+import { readElement } from '../../../../electron/browser-pick-read'
 
 // jsdom has no layout and none of these; all must exist before the reader takes them off the prototypes.
 const h = vi.hoisted(() => {
@@ -10,7 +9,7 @@ const h = vi.hoisted(() => {
     const { display, visibility, opacity } = getComputedStyle(el)
     return display === 'none' || visibility === 'hidden' || opacity === '0' || (!!el.parentElement && hidden(el.parentElement))
   }
-  Element.prototype.checkVisibility = function () { counts.visibility++; return !hidden(this) }
+  Element.prototype.checkVisibility = function () { counts.visibility++; return !hidden(this) && getComputedStyle(this).display !== 'contents' }
   Object.defineProperty(HTMLElement.prototype, 'isContentEditable', {
     configurable: true,
     get(this: HTMLElement) { return !!this.closest('[contenteditable]:not([contenteditable="false"])') },
@@ -26,10 +25,6 @@ const $ = (s: string) => document.body.querySelector(s)!
 const read = (s: string) => readElement($(s))
 
 beforeEach(() => { h.counts.visibility = 0; h.counts.queries = 0 })
-
-it('cuts to the same numbers main does', () => {
-  expect({ ...READ_LIMITS, page: PICK_LIMITS.page }).toEqual(PICK_LIMITS)
-})
 
 describe('selector', () => {
   it.each([
@@ -62,6 +57,13 @@ describe('what is never collected', () => {
     '<noscript>secret</noscript>', '<template>secret</template>', '<!-- secret -->', '<p style="display:none">secret</p>',
     '<p style="visibility:hidden" title="secret">secret</p>', '<p style="opacity:0"><b>secret</b></p>',
   ]
+  it('reads through display: contents, unless what is around it is hidden', () => {
+    page('<section><div style="display:contents">shown</div></section>')
+    expect(read('section').text).toBe('shown')
+    expect(read('div').text).toBe('shown')
+    page('<section style="opacity:0"><div style="display:contents">secret</div></section><p style="display:contents;visibility:hidden">secret</p>')
+    for (const at of ['section', 'div', 'p']) expect(JSON.stringify(read(at))).not.toContain('secret')
+  })
   it.each(HIDDEN)('leaves out %s', (html) => {
     page(`<section>shown${html}</section>`)
     const got = read('section')

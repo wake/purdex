@@ -13,7 +13,7 @@ export interface PickedElement {
 export const PICK_LIMITS = { tag: 40, selector: 300, name: 120, text: 500, outlineLines: 30, outlineLine: 160, page: 300 }
 
 /** At most `max` UTF-16 units, never ending in half a surrogate pair. */
-const cut = (s: string, max: number): string =>
+export const cut = (s: string, max: number): string =>
   s.length <= max ? s : s.slice(0, /[\uD800-\uDBFF]/.test(s[max - 1]) ? max - 1 : max)
 
 const isPixels = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0
