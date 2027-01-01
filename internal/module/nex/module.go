@@ -86,9 +86,11 @@ type Module struct {
 	callers            *callerdb.Store // scoped callers (callers_admin.go); nil when the file could not be opened
 	callersDataDir     string          // the data dir as resolved at Init
 	callerStreams      callerStreams
-	auditing           *auditWriter // there when callers is
-	callersRoots       []string     // the [nex] roots as the engine was given them
-	callersRootMissing bool         // one of them could not be resolved at Init
+	callerLocks        sync.Map         // caller id → chan struct{} (lockCaller)
+	callerNow          func() time.Time // test seam: time.Now when nil
+	auditing           *auditWriter     // there when callers is
+	callersRoots       []string         // the [nex] roots as the engine was given them
+	callersRootMissing bool             // one of them could not be resolved at Init
 
 	// initErr is why the engine is not running (spec §4.4.1 soft-fail). Set
 	// by Init for every failure past static validation; nil when the engine

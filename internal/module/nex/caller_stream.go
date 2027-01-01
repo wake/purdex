@@ -245,10 +245,7 @@ func (g *callerGateway) noStream(w http.ResponseWriter, r *http.Request, retry t
 	case errors.Is(err, errStreamEnded): // by a revocation
 		callerError(w, http.StatusUnauthorized, "unauthorized")
 	default:
-		if retry > 0 {
-			w.Header().Set("Retry-After", strconv.Itoa(int((retry+time.Second-1)/time.Second)))
-		}
-		callerError(w, http.StatusTooManyRequests, "too_many_streams")
+		(&refusal{Status: http.StatusTooManyRequests, Code: "too_many_streams", RetryAfter: retry}).write(w)
 	}
 }
 
