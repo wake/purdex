@@ -58,12 +58,12 @@ describe('sendNowTyped', () => {
   })
   it('typedSendNow takes a NEW id per call and sends nothing without a target', async () => {
     fetchMock.mockImplementation(() => json(200, { outcome: 'sent_now' }))
-    const go = typedSendNow('h', () => T)
+    const go = typedSendNow('h', 's1', () => T)
     await go(); await go()
     const ids = fetchMock.mock.calls.map((c) => JSON.parse(c[2].body).client_msg_id)
     expect(new Set(ids).size).toBe(2)
     fetchMock.mockClear()
-    await expect(typedSendNow('h', () => null)()).resolves.toEqual({ kind: 'refused', reason: 'no_instance' })
+    await expect(typedSendNow('h', 's1', () => null)()).resolves.toEqual({ kind: 'refused', reason: 'no_instance' })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })
@@ -77,5 +77,8 @@ describe('sendNowMessage', () => {
     expect(sendNowMessage({ kind: 'refused', reason: 'weird' })).toEqual({ key: 'deck.sendnow.refused.other', params: { code: 'weird' }, tone: 'error' })
     expect(sendNowMessage({ kind: 'refused', reason: 'busy' }).tone).toBe('warn')
     expect(sendNowMessage({ kind: 'unknown', reason: 'x' })).toEqual({ key: 'deck.sendnow.unknown', tone: 'warn' })
+  })
+  it('owner_changed has its own words: the terminal is on another conversation, the tab may not have moved', () => {
+    expect(sendNowMessage({ kind: 'refused', reason: 'owner_changed' })).toEqual({ key: 'deck.sendnow.refused.owner_changed', tone: 'error' })
   })
 })

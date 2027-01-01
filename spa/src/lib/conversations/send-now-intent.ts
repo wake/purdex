@@ -3,8 +3,8 @@
 // `run` (the adapter's sendNow) is called once. The request's members are fixed when it is launched. The state machine is here, `SendQueue` only
 // wires it; it lives with the queue, so a tab switch keeps it and an App restart forgets it.
 //
-// Known limits: /send-now names no conversation, so the daemon cannot check it at the moment of the key; running only while the pane watches
-// (`live`) narrows that to one request's length. A message the terminal or another pane puts on the queue meanwhile goes out with it.
+// /send-now names the conversation, so the daemon refuses a pane that has moved to another (`owner_changed`); a daemon without that check is
+// covered only by running while the pane watches (`live`). Known limit: a message the terminal or another pane puts on the queue goes out too.
 import { holdsPeerWrapper } from './peer-wrapper'
 import type { SendNowOutcome } from './send'
 import type { HeaderRow, QueueEntry } from './send-queue'

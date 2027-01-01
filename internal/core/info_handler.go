@@ -140,7 +140,7 @@ func (c *Core) capabilityList() []string {
 	}
 	if c.moduleReady("conversation") {
 		out = append(out, "sessions.submit_reset.v1") // POST /api/sessions/{code}/submit-reset (a device route; the /submit body plus expected_input, expected_session_id required): leaves copy mode and replaces the composer only if it holds exactly that text; it and /submit answer input / input_truncated with input_not_empty and input_has_attachment; only while the conversation module runs
-		out = append(out, "sessions.send_now.v1")     // POST /api/sessions/{code}/send-now {client_msg_id, expected_tmux_instance}: Claude Code's send now (Ctrl+X Ctrl+S) for its queued messages; answers sent_now / refused + reason / unknown; conversation capabilities send_now: "keys"; only while the conversation module runs
+		out = append(out, "sessions.send_now.v1")     // POST /api/sessions/{code}/send-now {client_msg_id, expected_tmux_instance, expected_session_id?}: Claude Code's send now (Ctrl+X Ctrl+S) for its queued messages; answers sent_now / refused + reason / unknown; conversation capabilities send_now: "keys"; only while the conversation module runs
 		out = append(out, "conversations.stages.v1")  // conversation.stages WS frames and stages[] in conversation.snapshot: where each submitted client_msg_id is (received / filled / entered / queued / read / failed / unknown / recalled); only while the conversation module runs
 		out = append(out, "conversations.prompts.v1") // GET …/prompts?cursor&limit: the person's own messages, newest first, in batches; admin token only
 		out = append(out, "conversations.search.v1")  // POST …/search {q, cursor?, limit?}: full-text search of user messages and agent replies, newest first, in batches; admin token only
