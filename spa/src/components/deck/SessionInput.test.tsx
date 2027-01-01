@@ -114,6 +114,24 @@ describe('SessionInput sending', () => {
     expect(screen.getByTestId('queued-message')).toBeInTheDocument()
   })
 
+  it('a held Enter is one press: its repeats do not answer the confirmation', async () => {
+    render(ui())
+    const box = () => screen.getByRole('textbox') as HTMLTextAreaElement
+    type('please run rm -rf build'); enter()
+    for (let i = 0; i < 3; i++) expect(fireEvent.keyDown(box(), { key: 'Enter', repeat: true })).toBe(false) // still ours: no newline
+    expect(box().value).toBe('please run rm -rf build')
+    expect(screen.getByTestId('session-input-hint')).toHaveTextContent('Really send')
+    expect(screen.queryByTestId('queued-message')).toBeNull()
+    enter()
+    expect(screen.getAllByTestId('queued-message')).toHaveLength(1)
+  })
+
+  // guard (green before the repeat check): a held Shift+Enter keeps making newlines
+  it('a repeated Shift+Enter is left to the box', () => {
+    render(ui())
+    expect(fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter', shiftKey: true, repeat: true })).toBe(true)
+  })
+
   it('a second press after 5 s asks again', async () => {
     render(ui())
     type('git push --force'); enter()
