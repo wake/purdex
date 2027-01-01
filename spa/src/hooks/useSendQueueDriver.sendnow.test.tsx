@@ -64,3 +64,57 @@ describe('a remembered send-now under the real driver', () => {
     expect(run).toHaveBeenCalledTimes(1)
   })
 })
+
+// A busy refusal pressed no key; the pane stops watching (tab switched away, or the link dropped) before the retry is due.
+describe('a busy retry the pane is not there for', () => {
+  const sends: string[] = []
+  const typed: SendPort = {
+    ...port,
+    submit: (text) => { sends.push(text); return Promise.resolve<SendOutcome>({ kind: 'handed', mode: 'fill' }) },
+    echo: { sources: ['user', 'queued'], afterMs: 600_000 }, // the terminal's: a queued row is an echo too
+  }
+  const row: HeaderQueued = { text: 'hello', at: 1_002_000, source: 'user' }
+
+  const CASES = (['unmounted', 'disconnected'] as const).flatMap((how) => [true, false].flatMap((stagesHost) => [true, false].map((read) => [how, stagesHost ? 'stages' : 'no stages', read ? 'read meanwhile' : 'still queued', how, stagesHost, read] as const)))
+
+  it.each(CASES)('%s, %s host, %s', async (_a, _b, _c, how, stagesHost, read) => {
+    sends.length = 0
+    const q = sendQueueFor(KEY, () => typed)
+    const mount = (f: Frame, live = true) => renderHook((p: Frame & { live: boolean }) => useSendQueueDriver('p', 'h', 's', p.items, p.rows, p.stages, { ...lost, live: p.live }), { initialProps: { ...f, live } })
+    const none: Frame = { items: [], rows: [], stages: {} }
+    let view = mount(none)
+    act(() => useUnattendedStore.getState().setStagesSupport('h', stagesHost ? 'yes' : 'no'))
+    let id = ''
+    act(() => { id = q.enqueue('hello') })
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS) })
+    const stage = (s: string): Record<string, Stage> => stagesHost ? { [id]: { client_msg_id: id, stage: s, at: 1_003_000 } } : {}
+    const queued: Frame = { items: [], rows: [row], stages: stage('queued') }
+    await act(async () => { view.rerender({ ...queued, live: true }) })
+    const run = vi.fn(() => Promise.resolve<SendNowOutcome>({ kind: 'refused', reason: 'busy' }))
+    await act(async () => { q.sendNow(run) })
+    expect(run).toHaveBeenCalledTimes(1)
+
+    if (how === 'unmounted') view.unmount()
+    else await act(async () => { view.rerender({ ...queued, live: false }) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) }) // past every retry
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(q.takeSendNowNotice()).toBeUndefined()
+    expect(q.entries()[0].rush).toBe('wait')
+
+    run.mockImplementation(() => new Promise<SendNowOutcome>(() => {}))
+    const back: Frame = !read ? queued : {
+      rows: [], stages: stage('read'),
+      items: stagesHost ? [] : [{ id: 'u1', type: 'user', at: 1_003_000, index: 0, text: 'hello', source: 'queued' }],
+    }
+    if (how === 'unmounted') view = mount(back)
+    else await act(async () => { view.rerender({ ...back, live: true }) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(run).toHaveBeenCalledTimes(read ? 1 : 2)
+    expect(q.takeSendNowNotice()).toBeUndefined()
+    expect(q.entries().map((e) => e.rush)).toEqual(!read ? ['going'] : stagesHost ? [undefined] : [])
+    if (!read) return
+    act(() => { q.enqueue('later') })
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS) })
+    expect(sends).toEqual(['hello', 'later'])
+  })
+})
