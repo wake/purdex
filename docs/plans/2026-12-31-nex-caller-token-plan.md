@@ -303,7 +303,7 @@ func (m *Module) lockCaller(ctx context.Context, callerID string) (unlock func()
 func (m *Module) admitTurn(ctx context.Context, callerID, action, execID string) (auditID int64, ref *refusal) // 呼叫時已持有鎖
 ```
 
-- `admitTurn` 的順序：重查有效（401）→ 數執行中的（429 `caller_busy`）→ 數每小時輪數（429 `caller_rate_limited`）→ `Begin`（503 `audit_unavailable`）。
+- `admitTurn` 的順序：重查有效（401）→ 數每小時輪數（429 `caller_rate_limited`）→ 數執行中的（429 `caller_busy`）→ `Begin`（503 `audit_unavailable`）。
 - 執行中的數量：`store.List` 一次只能查一種狀態，所以 `queued`、`running` 各查一次，`IncludeArchived` 為真，以 label 過濾，走完分頁，以 id 去重，只數 `principal_id` 是自己的。讀不到就 503 `nex_unavailable`，不放行。
 - `RetryAfter` 是最舊那一輪滿 60 分鐘的時間，無條件進位到秒，至少 1。
 

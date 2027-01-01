@@ -19,6 +19,7 @@ type listedRows struct {
 	rowsByID
 	rows []store.Execution // Labels is the caller's label here
 	err  error             // for the running ones
+	then func()            // after the last page of a state
 }
 
 func (s *listedRows) List(ctx context.Context, o store.ListOptions) (store.ListPage, error) {
@@ -35,6 +36,9 @@ func (s *listedRows) List(ctx context.Context, o store.ListOptions) (store.ListP
 			break
 		}
 		page.Items = append(page.Items, e)
+	}
+	if page.NextCursor == "" && s.then != nil {
+		s.then()
 	}
 	return page, ctx.Err()
 }
@@ -71,9 +75,22 @@ func TestAdmit_Running(t *testing.T) {
 	assert.Nil(t, f.admit(t), "one of two")
 	rows.rows = append(rows.rows, row("e", f.self, f.id, store.StateRunning, 1))
 	assert.Nil(t, f.admit(t), "the same one, which has started in between")
-	rows.rows = append(rows.rows, row("f", f.self, f.id, store.StateRunning, 0))
-	before := auditLines(t, f.m, f.id)
+	rows.rows = []store.Execution{
+		row("a", f.self, f.id, store.StateQueued, 0),
+		row("b", f.self, f.id, store.StateQueued, 1),
+	}
+	rows.then = func() { rows.rows[1].State = store.StateRunning }
 	ref := f.admit(t)
+	require.NotNil(t, ref, "one starts between the two looks")
+	assert.Equal(t, 2, ref.Detail["running"])
+	rows.then = nil
+	rows.rows = []store.Execution{
+		row("a", f.self, f.id, store.StateRunning, 0),
+		row("e", callerPrincipal(f.m.opts.Config.HostID, otherID), f.id, store.StateQueued, 0),
+		row("f", f.self, f.id, store.StateQueued, 1),
+	}
+	before := auditLines(t, f.m, f.id)
+	ref = f.admit(t)
 	require.NotNil(t, ref)
 	w := httptest.NewRecorder()
 	a := &callerAnswer{ResponseWriter: w}
@@ -150,6 +167,10 @@ func TestAdmit_FailClosed(t *testing.T) {
 	cancel()
 	_, err = f.m.lockCaller(gone, f.id)
 	assert.ErrorIs(t, err, context.Canceled, "nobody waits for a client that is gone")
+	for range 50 { // nor is it given a lock that is free
+		_, err = f.m.lockCaller(gone, "free")
+		require.ErrorIs(t, err, context.Canceled)
+	}
 	_, err = f.m.lockCaller(context.Background(), otherID)
 	assert.NoError(t, err, "another caller has its own")
 	got := make(chan *refusal, 1)
@@ -161,10 +182,26 @@ func TestAdmit_FailClosed(t *testing.T) {
 	assert.Equal(t, refusal{Status: 401, Code: "unauthorized"}, *ref)
 }
 
+// One that has no turns left does not have the engine's database read.
+func TestAdmit_RateFirst(t *testing.T) {
+	f, rows, _ := admitFixture(t)
+	for range 30 {
+		require.Nil(t, f.admit(t))
+	}
+	rows.then = func() { t.Error("read") }
+	ref := f.admit(t)
+	require.NotNil(t, ref)
+	assert.Equal(t, "caller_rate_limited", ref.Code)
+}
+
 // A turn that cannot be written down is not started.
 func TestAdmit_NoAudit(t *testing.T) {
 	for _, tc := range []struct{ name, sql string }{
-		{"counted", `DROP TABLE audit`},
+		// reading it fails, and writing does not
+		{"counted", `DROP TABLE audit;
+			CREATE VIEW audit AS SELECT 1 AS id, abs(-9223372036854775807 - 1) AS at, '' || abs(-9223372036854775807 - 1) AS caller_id, '' AS caller_name, '' AS action,
+				'' AS execution_id, 0 AS status, '' AS code, 1 AS turn, 0 AS refused;
+			CREATE TRIGGER yes INSTEAD OF INSERT ON audit BEGIN SELECT 1; END`},
 		{"written", `CREATE TRIGGER no BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT, 'no'); END`},
 	} {
 		f, _, _ := admitFixture(t)

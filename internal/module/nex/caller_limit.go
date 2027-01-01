@@ -55,6 +55,10 @@ func (m *Module) lockCaller(ctx context.Context, callerID string) (unlock func()
 	lock := v.(chan struct{})
 	select {
 	case lock <- struct{}{}:
+		if err := ctx.Err(); err != nil { // both were ready
+			<-lock
+			return nil, err
+		}
 		return func() { <-lock }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -72,6 +76,16 @@ func (m *Module) admitTurn(ctx context.Context, callerID, action, execID string)
 		m.logf("nex: caller %s: %s: reading the caller failed", callerID, action)
 		return 0, &refusal{Status: http.StatusServiceUnavailable, Code: "nex_unavailable"}
 	}
+	now := m.callerTime()
+	turns, oldest, err := m.callers.TurnsSince(callerID, now.Add(-time.Hour)) // first: it costs less than asking what runs
+	if err != nil {
+		return 0, m.auditFailed(callerID, action, err)
+	}
+	if turns >= c.MaxTurnsPerHour {
+		// a clock that was set back has turns in the future, which count
+		retry := min(max(oldest.Add(time.Hour).Sub(now), time.Second), time.Hour)
+		return 0, &refusal{Status: http.StatusTooManyRequests, Code: "caller_rate_limited", RetryAfter: retry}
+	}
 	running, err := m.callerRunning(ctx, callerID)
 	if err != nil {
 		m.logf("nex: caller %s: %s: counting what runs failed", callerID, action)
@@ -80,25 +94,21 @@ func (m *Module) admitTurn(ctx context.Context, callerID, action, execID string)
 	if running >= c.MaxRunning {
 		return 0, &refusal{Status: http.StatusTooManyRequests, Code: "caller_busy", Detail: map[string]any{"limit": c.MaxRunning, "running": running}}
 	}
-	now := m.callerTime()
-	turns, oldest, err := m.callers.TurnsSince(callerID, now.Add(-time.Hour))
-	if err == nil && turns >= c.MaxTurnsPerHour {
-		// a clock that was set back has turns in the future, which count
-		retry := min(max(oldest.Add(time.Hour).Sub(now), time.Second), time.Hour)
-		return 0, &refusal{Status: http.StatusTooManyRequests, Code: "caller_rate_limited", RetryAfter: retry}
-	}
-	if err == nil {
-		auditID, err = m.callers.Begin(callerdb.Entry{CallerID: callerID, CallerName: c.Name, Action: action, ExecutionID: execID, Turn: true, At: now})
-	}
+	auditID, err = m.callers.Begin(callerdb.Entry{CallerID: callerID, CallerName: c.Name, Action: action, ExecutionID: execID, Turn: true, At: now})
 	if err != nil {
-		m.logf("nex: caller %s: %s: the audit failed: %v", callerID, action, err) // the store's errors carry no content
-		return 0, &refusal{Status: http.StatusServiceUnavailable, Code: "audit_unavailable"}
+		return 0, m.auditFailed(callerID, action, err)
 	}
 	return auditID, nil
 }
 
+func (m *Module) auditFailed(callerID, action string, err error) *refusal {
+	m.logf("nex: caller %s: %s: the audit failed: %v", callerID, action, err) // the store's errors carry no content
+	return &refusal{Status: http.StatusServiceUnavailable, Code: "audit_unavailable"}
+}
+
 // callerRunning is how many of the caller's executions are queued or running, whoever started the turn. The label narrows what is
-// read; who made a row decides. The queued ones are read first, so that one which starts in between is not missed.
+// read; who made a row decides. The queued ones are read first, so that one which starts in between is not missed. One that ends in
+// between is still counted: the caller is told to come back a moment too long.
 func (m *Module) callerRunning(ctx context.Context, callerID string) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, m.callerEngineLimit())
 	defer cancel()
