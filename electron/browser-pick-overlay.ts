@@ -13,13 +13,15 @@ function getter<T>(proto: object, key: string): (of: object) => T {
 }
 const documentElement = getter<Element>(Document.prototype, 'documentElement')
 const isConnected = getter<boolean>(Node.prototype, 'isConnected')
-const { createElement, elementsFromPoint } = Document.prototype
+// One overload only: `.call` on the whole of them takes the last one, Electron's <webview>.
+const createElement = Document.prototype.createElement as (this: Document, tag: string) => HTMLElement
+const { elementsFromPoint } = Document.prototype
 const { append, remove, getBoundingClientRect } = Element.prototype
 const { showPopover } = HTMLElement.prototype
 const { addEventListener } = EventTarget.prototype
 
 const div = (style: Partial<CSSStyleDeclaration>): HTMLDivElement => {
-  const el = createElement.call(document, 'div')
+  const el = createElement.call(document, 'div') as HTMLDivElement
   // Through el.style: the page's CSP can refuse a <style>.
   Object.assign(el.style, { position: 'fixed', margin: '0', padding: '0', ...style })
   return el

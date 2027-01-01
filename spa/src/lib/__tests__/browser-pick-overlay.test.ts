@@ -2,8 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { installPicker } from '../../../../electron/browser-pick-overlay'
 
-// All stubbed before the module takes them off the prototypes. No dispatched event can be trusted,
-// so the window listeners are recorded here and called with fakes.
+// Stubbed before the module reads the prototypes. No dispatched event is trusted: listeners are recorded, then faked.
 const h = vi.hoisted(() => {
   const state = { under: null as Element | null, broken: false, noPopover: false, lookups: 0 }
   const listeners = new Map<string, { fn: (e: unknown) => void; capture: unknown }>()
