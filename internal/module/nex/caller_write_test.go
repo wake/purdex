@@ -80,8 +80,12 @@ func TestCallerWrite(t *testing.T) {
 			assert.Equal(t, 500, rec.Code)
 			assert.NotContains(t, rec.Body.String(), secretMail)
 			row := "chat " + tc.action
-			assert.Equal(t, []string{row + " 200  " + rowMine, row + " 409 lease_held " + rowMine, row + " 502 engine_error " + rowMine,
-				row + " 500 engine_error " + rowMine}, auditLines(t, f.m, f.id)[1:])
+			want := []string{row + " 200  " + rowMine, row + " 409 lease_held " + rowMine, row + " 502 engine_error " + rowMine,
+				row + " 500 engine_error " + rowMine}
+			if tc.action == "attach_renew" {
+				want = want[1:] // it is done all the time
+			}
+			assert.Equal(t, want, auditLines(t, f.m, f.id)[1:])
 		})
 	}
 }
@@ -181,18 +185,26 @@ func TestCallerWrite_AuditWaits(t *testing.T) {
 		assert.Equal(t, 200, f.send(tc.method, "/v1/executions/"+rowMine+tc.tail, tc.body).Code, tc.action)
 	}
 	release()
-	assert.Len(t, auditLines(t, f.m, f.id), 1+len(callerWriteCases))
+	assert.Len(t, auditLines(t, f.m, f.id), 1+len(callerWriteCases)-1, "the admin's, and all but the renewal")
 }
 
-// What the engine refuses counts towards the limit of the audit like any other refusal: 60 a minute, and this takes less than two.
-func TestCallerWrite_RefusalsAreLimited(t *testing.T) {
-	f := newGatewayFixture(t, answerWith(409, `{"code":"lease_mismatch"}`))
+// What the engine does or refuses for a caller is written down 60 times a minute each, and this takes less than two.
+func TestCallerWrite_AuditIsLimited(t *testing.T) {
+	f := newGatewayFixture(t, nil)
 	const sent = 150
-	for range sent {
-		require.Equal(t, 409, f.send("POST", "/v1/executions/"+rowMine+"/terminate", `{"lease_id":"l1"}`).Code)
-		auditsWritten(f.m)
+	for _, status := range []int{409, 200} { // what was refused first does not hide what is done after it
+		f.m.sys.handler = answerWith(status, `{"code":"lease_mismatch"}`)
+		for range sent {
+			require.Equal(t, status, f.send("POST", "/v1/executions/"+rowMine+"/terminate", `{"lease_id":"l1"}`).Code)
+			auditsWritten(f.m)
+		}
 	}
-	assert.Less(t, len(auditLines(t, f.m, f.id)), sent)
+	lines := strings.Join(auditLines(t, f.m, f.id), "\n")
+	for _, row := range []string{"terminate 409 ", "terminate 200 "} {
+		n := strings.Count(lines, row)
+		assert.GreaterOrEqual(t, n, 60, row)
+		assert.Less(t, n, sent, row)
+	}
 }
 
 // A caller that has as many requests open as it may can still stop.
@@ -283,8 +295,12 @@ func TestCallerWrite_ClientGone(t *testing.T) {
 		})
 		r := f.writeRequest(tc.method, "/v1/executions/"+rowMine+tc.tail, tc.body)
 		p, _ := nexcallers.PrincipalFrom(r.Context())
-		f.m.CallerGateway().ServeHTTP(httptest.NewRecorder(), r.WithContext(nexcallers.WithPrincipal(ctx, p)))
-		assert.Equal(t, "chat "+tc.action+" 200  "+rowMine, auditLines(t, f.m, f.id)[1])
+		rec := httptest.NewRecorder()
+		f.m.CallerGateway().ServeHTTP(rec, r.WithContext(nexcallers.WithPrincipal(ctx, p)))
+		assert.Equal(t, 200, rec.Code, tc.action)
+		if tc.action != "attach_renew" {
+			assert.Equal(t, "chat "+tc.action+" 200  "+rowMine, auditLines(t, f.m, f.id)[1])
+		}
 
 		short := 20 * time.Millisecond
 		f.m.engineOpTimeout, f.m.engineInterruptTimeout, f.m.engineTerminateTimeout = short, short, short
@@ -292,7 +308,7 @@ func TestCallerWrite_ClientGone(t *testing.T) {
 			<-r.Context().Done()
 			answerWith(500, `{"error":"x"}`)(w, r)
 		})
-		rec := f.send(tc.method, "/v1/executions/"+rowMine+tc.tail, tc.body)
+		rec = f.send(tc.method, "/v1/executions/"+rowMine+tc.tail, tc.body)
 		assert.Equal(t, 504, rec.Code, tc.action)
 		assert.Equal(t, "engine_timeout", errorOf(rec))
 	}
