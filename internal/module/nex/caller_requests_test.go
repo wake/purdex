@@ -108,12 +108,13 @@ func TestCallerRequests_EngineStuck(t *testing.T) {
 		<-release
 		w.Write([]byte(`{}`))
 	})
-	f.m.callerEngineWait, f.m.listWait = 10*time.Millisecond, 10*time.Millisecond
+	f.m.callerEngineWait, f.m.listWait = 10*time.Millisecond, time.Hour // the first has the slot, however slow the host is
 	ask := asker(f.m)
 	for range 3 {
 		rec := answerOf(t, ask(f.id, "/v1/capabilities"))
 		assert.Equal(t, 503, rec.Code)
 		assert.Equal(t, "nex_busy", errorOf(rec))
+		f.m.listWait = 10 * time.Millisecond
 	}
 	<-calls // the first may have given up before its read had begun
 	assert.Empty(t, calls, "one read at a time, also when it is late")
