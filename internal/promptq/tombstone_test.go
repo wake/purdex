@@ -54,7 +54,7 @@ func TestTombstone_EnteredRowReplaysAsEntered(t *testing.T) {
 func TestTombstone_ClearedAndGaveUpKeepTheirReason(t *testing.T) {
 	q, _ := newQ(t)
 	fillOK(t, q, "c1", "a", 1)
-	q.MarkCleared("c1")
+	q.MarkCleared("c1", "")
 	fillOK(t, q, "g1", "b", 1)
 	q.MarkGaveUp("g1")
 	evictAfterAnHour(t, q, "c1")

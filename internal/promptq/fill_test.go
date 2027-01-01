@@ -87,7 +87,7 @@ func TestFill_StateMachineTransitions(t *testing.T) {
 	if err := q.MarkEntering("c1"); err != ErrBadTransition { // the at-most-once line: Enter only once
 		t.Fatalf("second entering: %v", err)
 	}
-	if err := q.MarkCleared("c1"); err != ErrBadTransition { // Enter may have gone: no longer clearable
+	if err := q.MarkCleared("c1", ""); err != ErrBadTransition { // Enter may have gone: no longer clearable
 		t.Fatalf("cleared after entering: %v", err)
 	}
 	if err := q.MarkEntered("c1"); err != nil {
@@ -107,7 +107,7 @@ func TestFill_StateMachineTransitions(t *testing.T) {
 func TestFill_ClearedFromFilledAndUnknownFromEntering(t *testing.T) {
 	q, _ := newQ(t)
 	fillOK(t, q, "a", "x", 1)
-	if err := q.MarkCleared("a"); err != nil {
+	if err := q.MarkCleared("a", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := q.Lookup("a"); got.Phase != PhaseCleared {

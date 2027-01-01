@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -119,6 +120,36 @@ type tKeys struct {
 	calls  []keyCall
 	errs   []error
 	onCall func(keyCall)
+	checks []keyCall // CheckPaneReady calls (no keys)
+	notNow error     // what CheckPaneReady answers
+	// hang: CheckPaneReady does not answer until its context ends (or, so that a missing deadline fails instead of hanging,
+	// a second passes); hanging gets a signal, ctxErr what ended it.
+	hang    bool
+	hanging chan struct{}
+	ctxErr  error
+}
+
+func (k *tKeys) CheckPaneReady(ctx context.Context, s, inst, pane string) error {
+	k.mu.Lock()
+	hang := k.hang
+	k.mu.Unlock()
+	if hang {
+		if k.hanging != nil {
+			k.hanging <- struct{}{}
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+		}
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		k.hang, k.ctxErr = false, ctx.Err()
+		return ctx.Err()
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.checks = append(k.checks, keyCall{sid: s, inst: inst, pane: pane})
+	return k.notNow
 }
 
 func (k *tKeys) SendKeysIfInstanceAndMode(s, inst, pane string, keys ...string) error {
@@ -219,6 +250,7 @@ type tenv struct {
 	keys   *tKeys
 	light  *tLight
 	panes  *tPanes
+	skew   *atomic.Int64 // added to the queue's clock, to age rows into tombstones
 }
 
 func newTEnv(t *testing.T) *tenv {
@@ -227,7 +259,9 @@ func newTEnv(t *testing.T) *tenv {
 	owners := &tOwners{m: map[string]string{sid: "mod1"}}
 	q := promptq.New(owners)
 	q.Wait, q.HandTimeout = 400*time.Millisecond, 150*time.Millisecond
-	te := &tenv{env: e, q: q, owners: owners, keys: &tKeys{}, light: &tLight{seq: []string{"idle"}}, fm: &tMod{q: q}, panes: &tPanes{panes: []agent.PaneOwner{tOwner}}}
+	skew := &atomic.Int64{}
+	q.Now = func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }
+	te := &tenv{env: e, skew: skew, q: q, owners: owners, keys: &tKeys{}, light: &tLight{seq: []string{"idle"}}, fm: &tMod{q: q}, panes: &tPanes{panes: []agent.PaneOwner{tOwner}}}
 	e.mod.td = &typedDeps{q: q, sessions: tSessions{tInst}, keys: te.keys, panes: te.panes, owners: tResolver{found: true, owner: tOwner}}
 	e.mod.light = te.light
 	e.mod.tune = typedTuning{lockWait: 150 * time.Millisecond, poll: 5 * time.Millisecond, finaliseFor: 2 * time.Second, keysAfter: time.Hour}
@@ -430,7 +464,7 @@ func TestTypedSubmit_LedgerReplayAnswersTheRecordedPhaseAndNeverTypes(t *testing
 			te.q.MarkEntering("r1")
 			te.q.MarkUnknown("r1")
 		case promptq.PhaseCleared:
-			te.q.MarkCleared("r1")
+			te.q.MarkCleared("r1", "")
 		}
 		before := len(te.fm.jobs)
 		w := te.submit("r1", "x")
@@ -468,7 +502,7 @@ func TestTypedSubmit_CleanupThatFailsTwiceEndsAsGaveUp(t *testing.T) {
 	te := newTEnv(t)
 	te.fm.onClear = func(int) promptq.Outcome { return promptq.Outcome{Status: promptq.Dropped, Reason: "not_ours"} }
 	te.keys.errs = []error{tmux.ErrPaneBusy}
-	answer(t, te.submit("gu1", "x"), 409, "refused", "", "pane_busy")
+	answer(t, te.submit("gu1", "x"), 409, "refused", "fill", "text_left_in_terminal")
 	if n := te.fm.count(promptq.KindClearIf); n != 2 {
 		t.Fatalf("clear_if jobs = %d, want one try and one retry", n)
 	}

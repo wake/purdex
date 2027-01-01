@@ -36,6 +36,13 @@ func refuse(w http.ResponseWriter, status int, reason string) {
 	writeTyped(w, status, typedAnswer{Outcome: "refused", Reason: reason, Error: reason})
 }
 
+// leftInComposer is the refusal of a fill whose text could not be cleared: it may have been sent from there. Mode tells the
+// stage ledger it was not keys mode. The first answer and every replay are this same one.
+func leftInComposer(w http.ResponseWriter) {
+	const reason = "text_left_in_terminal"
+	writeTyped(w, http.StatusConflict, typedAnswer{Outcome: "refused", Mode: "fill", Reason: reason, Error: reason})
+}
+
 // guardReason maps a declined guard to the refusal it is; ok is false for any other error (tmux could not be reached).
 func guardReason(err error) (string, bool) {
 	switch {
@@ -56,6 +63,10 @@ func replayTyped(w http.ResponseWriter, rec promptq.Result) {
 		writeTyped(w, http.StatusOK, typedAnswer{Outcome: "handed", Mode: "fill"})
 	case promptq.PhaseCleared:
 		reason := rec.Reason
+		if reason == "cleanup_gave_up" {
+			leftInComposer(w)
+			return
+		}
 		if reason == "" {
 			reason = "cleared"
 		}

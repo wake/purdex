@@ -684,3 +684,30 @@ func TestFakeExecutor_ReadHookHonoursContext(t *testing.T) {
 		t.Fatalf("after release: %+v, %v", md, err)
 	}
 }
+
+// A child of the tmux client that inherited its stdout must not keep the check (and the locks its caller holds) past the
+// deadline. The child ends by itself after its sleep.
+func TestRealExecutorCheckPaneReady_AnInheritedStdoutDoesNotHoldIt(t *testing.T) {
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "tmux")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\n[ -n \"$PDX_FAKE_TMUX_WARM\" ] && exit 0\nsleep 3 &\nexec sleep 3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	warm := exec.Command(fake) // see installSleepingTmux
+	warm.Env = append(os.Environ(), "PDX_FAKE_TMUX_WARM=1")
+	if err := warm.Run(); err != nil {
+		t.Fatalf("warm-up run of the fake tmux: %v", err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	ctx, cancel := context.WithTimeout(context.Background(), readDeadline)
+	defer cancel()
+	start := time.Now()
+	err := (&tmux.RealExecutor{}).CheckPaneReady(ctx, "$1", "1:2", "%1")
+	if elapsed := time.Since(start); elapsed > readBound {
+		t.Fatalf("the check returned after %v, want within %v", elapsed, readBound)
+	}
+	if err == nil {
+		t.Fatal("a check that never answered must not say ready")
+	}
+}

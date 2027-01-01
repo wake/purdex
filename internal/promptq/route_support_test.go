@@ -26,7 +26,7 @@ func TestMarkEnterRefused_EnteringGoesBackToFilledAndIsClearable(t *testing.T) {
 		t.Fatalf("phase = %s", r.Phase)
 	}
 	ch := make(chan answer, 1)
-	go func() { r, err := q.ClearFilled(context.Background(), "c1"); ch <- answer{r, err} }()
+	go func() { r, err := q.ClearFilled(context.Background(), "c1", ""); ch <- answer{r, err} }()
 	j := next(t, q, "mod1", "s1")
 	if j.Kind != KindClearIf || j.Text != "hello" {
 		t.Fatalf("job = %+v", j)
