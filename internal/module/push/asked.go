@@ -10,7 +10,7 @@ import (
 // maxAskedQuestions bounds the questions remembered as pushed; the oldest is forgotten first.
 const maxAskedQuestions = 1024
 
-// askedQuestions is the AskUserQuestion dialogs whose push was queued, by (session id, tool_use_id): one dialog can have
+// askedQuestions is the AskUserQuestion dialogs whose push APNs accepted on some device, by (session id, tool_use_id): one dialog can have
 // several rows (the mod re-opens a lapsed one) and is pushed once. In memory only.
 type askedQuestions struct {
 	mu    sync.Mutex

@@ -48,7 +48,7 @@ type approvalPush struct {
 	gen      uint64         // bumped by every start: a callback of an earlier run must not push into this one
 	inflight sync.WaitGroup // push paths between "reserved" and "done"; Stop waits for them
 	states   map[string]*apEntry
-	asked    askedQuestions // questions whose push was queued (asked.go); its own lock
+	asked    askedQuestions // questions whose push APNs took (asked.go); its own lock
 }
 
 func (p *approvalPush) start() {
@@ -123,6 +123,11 @@ func (m *Module) openedApproval(a team.Approval, pa push.Approval) {
 	gen := p.gen
 	// The same question on a new row (the mod re-opened it): no second push, and everything else as if it had been pushed.
 	if p.asked.has(a) {
+		if e := p.states[a.ID]; e != nil && e.state == apClosed { // its closed came first: nothing of this row is open
+			p.mu.Unlock()
+			logApproval(a, "not pushed: closed")
+			return
+		}
 		p.states[a.ID] = &apEntry{state: apPushed, at: m.apNow()}
 		p.mu.Unlock()
 		m.asks.Opened(a)
@@ -300,12 +305,12 @@ func (m *Module) pushApproval(a team.Approval, pa push.Approval, gen uint64, lat
 		m.deferToLate(a, pa, gen, prev, settle, "at_computer")
 		return
 	}
-	// Rule 8 (§4.4): the ask counts as pushed only when its push was actually queued for the devices.
-	if snd.Enqueue(Job{DeviceIDs: ids, Approval: ja, DropIfClosed: true, Make: func(d push.Device) (push.Content, bool) {
+	// Rule 8 (§4.4): the ask counts as pushed only when its push was actually queued for the devices. A later row of the
+	// same question is held back only once APNs took this one (OnSent): a queued job may still be dropped (#4634).
+	if snd.Enqueue(Job{DeviceIDs: ids, Approval: ja, DropIfClosed: true, OnSent: func() { p.asked.add(a) }, Make: func(d push.Device) (push.Content, bool) {
 		return push.ApprovalContent(pa, d.HostLabel, d.Locale)
 	}}) {
 		settle(apPushed)
-		p.asked.add(a)
 		m.asks.Opened(a)
 		if !late {
 			logApproval(a, "pushed")

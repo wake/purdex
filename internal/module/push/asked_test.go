@@ -149,3 +149,45 @@ func TestReask_AReopenedQuestionCorrectsTheBadgeSilently(t *testing.T) {
 		}
 	}
 }
+
+// The closed event of a row can arrive before its opened: the tombstone stands, and nothing is recorded or sent for it.
+// Mutation gate: let the same-question branch overwrite the tombstone -> red.
+func TestReask_ARowAlreadyClosedIsLeftClosed(t *testing.T) {
+	te, _ := lateEnv(t, false)
+	te.mod.closes.window = time.Hour
+	te.registerBadge(tokA, true)
+	first, again := questionApproval("q1", "sid-1", "toolu_1"), questionApproval("q2", "sid-1", "toolu_1")
+	te.events.readOpen = func() ([]team.Approval, error) { return []team.Approval{first}, nil }
+	te.events.emit("opened", first)
+	te.settled(t)
+	te.events.emit("closed", first)
+	from := te.mod.asks.Now()
+	before := te.apns.count()
+	te.events.emit("closed", again)
+	te.events.emit("opened", again)
+	te.settled(t)
+	if st := te.stateOf("q2"); st != apClosed {
+		t.Fatalf("state = %v, want closed", st)
+	}
+	if te.mod.asks.Overlaps("sid-1", "", from.Add(time.Millisecond), from.Add(time.Hour)) {
+		t.Fatal("an ask interval stays open for a closed row")
+	}
+	if n := te.apns.count() - before; n != 1 { // the sentinel of settled alone
+		t.Fatalf("sends = %d after the closed row's opened, want none", n-1)
+	}
+}
+
+// Queued is not pushed: a push the sender drops (its card closed meanwhile) leaves the question to the next row. Mutation
+// gate: remember it when it is queued -> red.
+func TestReask_APushDroppedBeforeSendingDoesNotCount(t *testing.T) {
+	te, _ := lateEnv(t, false)
+	first, again := questionApproval("q1", "sid-1", "toolu_1"), questionApproval("q2", "sid-1", "toolu_1")
+	te.events.readOpen = func() ([]team.Approval, error) { return []team.Approval{again}, nil } // q1 is gone at send time
+	te.events.emit("opened", first)
+	te.noApprovalSends(t)
+	te.events.emit("closed", first)
+	te.events.emit("opened", again)
+	if n := len(te.settled(t)); n != 1 {
+		t.Fatalf("sends = %d, want the reopened row's push", n)
+	}
+}
