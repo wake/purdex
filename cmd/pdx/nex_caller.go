@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -35,6 +36,7 @@ const (
 // tokenFile is what writing the token needs of a file; openTokenFile is a seam for the tests.
 type tokenFile interface {
 	WriteString(string) (int, error)
+	Stat() (os.FileInfo, error)
 	Sync() error
 	Close() error
 }
@@ -48,15 +50,25 @@ func isNexCaller(args []string) bool { return len(args) > 0 && args[0] == "calle
 func runNexCallerMain(args []string) {
 	// a hangup too: between the answer and the file, dying would leave a caller whose token nobody has
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	signal.Ignore(syscall.SIGPIPE) // likewise: a closed stderr is a failed write, not the end
 	code := runNexCallerCmd(ctx, args, os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)
 }
 
+// nexCallerHTTP goes to the daemon and nowhere else: no proxy sees the admin token or a new one, and a redirect does not send a
+// create again.
+func nexCallerHTTP() *http.Client {
+	return &http.Client{
+		Transport:     &http.Transport{Proxy: nil},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
 // runNexCallerCmd implements `pdx nex caller` (caller token spec §4.3): the management of scoped callers on the local daemon.
 func runNexCallerCmd(ctx context.Context, args []string, stdout, stderr io.Writer, clientOpts ...daemonclient.Option) int {
 	usage := func(msg string) int {
-		fmt.Fprintf(stderr, "pdx nex caller: %s\n%s\n", msg, nexCallerUsage)
+		fmt.Fprintf(stderr, "pdx nex caller: %s\n%s\n", sanitizeCell(msg), nexCallerUsage)
 		return ExitUsage
 	}
 	if len(args) == 0 {
@@ -89,12 +101,12 @@ func runNexCallerCmd(ctx context.Context, args []string, stdout, stderr io.Write
 		if name == "" || dir == "" || out == "" || len(models) == 0 || len(efforts) == 0 {
 			return usage("--name, --dir, --model, --effort and --out are needed")
 		}
-		dir, err := filepath.Abs(dir)
-		if err == nil {
-			out, err = filepath.Abs(out)
-		}
-		if err != nil {
-			return usage(err.Error())
+		if !filepath.IsAbs(dir) {
+			wd, err := os.Getwd()
+			if err != nil {
+				return nexCallerFailed(stderr, err)
+			}
+			dir = wd + "/" + dir // not Join: it drops ".." by name, and the daemon has to follow symlinks first
 		}
 		body := map[string]any{"name": name, "dir": dir, "models": models, "efforts": efforts, "writable_paths": writable}
 		fs.Visit(func(f *flag.Flag) { // the daemon has the defaults
@@ -102,7 +114,9 @@ func runNexCallerCmd(ctx context.Context, args []string, stdout, stderr io.Write
 				body[strings.ReplaceAll(f.Name, "-", "_")] = *n
 			}
 		})
-		run = func(c *daemonclient.Client) int { return createNexCaller(ctx, c, name, out, body, stdout, stderr) }
+		run = func(c *daemonclient.Client) int {
+			return createNexCaller(ctx, c, name, out, *cfgPath, body, stdout, stderr)
+		}
 	case "list":
 		if err := fs.Parse(args[1:]); err != nil {
 			return usage(err.Error())
@@ -138,12 +152,16 @@ func runNexCallerCmd(ctx context.Context, args []string, stdout, stderr io.Write
 	if err != nil {
 		return nexCallerFailed(stderr, err)
 	}
-	opts := append([]daemonclient.Option{daemonclient.WithStderr(stderr), daemonclient.WithAttemptTimeout(nexCallerTimeout)}, clientOpts...)
+	opts := append([]daemonclient.Option{daemonclient.WithStderr(stderr), daemonclient.WithAttemptTimeout(nexCallerTimeout),
+		daemonclient.WithHTTPClient(nexCallerHTTP())}, clientOpts...)
 	return run(daemonclient.New(strings.TrimSuffix(nexBaseURL(cfg), "/api/nex"), cfg.Token, opts...))
 }
 
+// callerTokenText is any piece of a token: an error can carry the answer's body.
+var callerTokenText = regexp.MustCompile(nexcallers.TokenPrefix + `\w*`)
+
 func nexCallerFailed(stderr io.Writer, err error) int {
-	msg := sanitizeCell(err.Error())
+	msg := callerTokenText.ReplaceAllString(sanitizeCell(err.Error()), "(token)")
 	if errors.Is(err, daemonclient.ErrUnsupported) {
 		msg = "not available on this daemon (an older version, or the nex module is off)"
 	}
@@ -151,74 +169,94 @@ func nexCallerFailed(stderr io.Writer, err error) int {
 	return ExitError
 }
 
-// createNexCaller has the file before the caller, and leaves neither behind when a step fails. No message carries the answer's
-// body: the token is in it.
-func createNexCaller(ctx context.Context, c *daemonclient.Client, name, out string, body map[string]any, stdout, stderr io.Writer) int {
+// createNexCaller has the file before the caller, and leaves neither behind when a step fails. It undoes first and talks
+// after.
+func createNexCaller(ctx context.Context, c *daemonclient.Client, name, out, cfgPath string, body map[string]any, stdout, stderr io.Writer) int {
 	f, err := openTokenFile(out)
 	if err != nil {
 		return nexCallerFailed(stderr, err)
 	}
-	discard := func() {
+	made, statErr := f.Stat()
+	discard := func() error {
 		f.Close()
-		if err := os.Remove(out); err != nil {
-			nexCallerFailed(stderr, err)
+		if now, serr := os.Lstat(out); statErr != nil || serr != nil || !os.SameFile(made, now) {
+			return fmt.Errorf("%s is no longer the file made here and was left alone", out)
 		}
+		return os.Remove(out)
+	}
+	if statErr != nil {
+		return nexCallerFailed(stderr, errors.Join(statErr, discard()))
+	}
+	sub := func(verb string) string { // a command to run by hand, on the same daemon
+		if cfgPath != "" {
+			verb += " --config " + shellQuote(cfgPath)
+		}
+		return "pdx nex caller " + verb
 	}
 
 	var raw daemonclient.RawBody
 	sendCtx, cancel := context.WithTimeout(ctx, nexCallerTimeout)
 	_, err = c.Once(sendCtx, http.MethodPost, nexCallersPath, body, &raw) // once: a second one could make a second caller
 	cancel()
-	var made struct{ ID, Token string }
-	if err == nil && (json.Unmarshal(raw, &made) != nil || !nexcallers.ValidID(made.ID)) {
+	var got struct{ ID, Token string }
+	if err == nil && (json.Unmarshal(raw, &got) != nil || !nexcallers.ValidID(got.ID)) {
 		err = errors.New("the daemon's answer could not be read")
 	}
 	if err != nil {
-		discard()
+		derr := discard()
 		nexCallerFailed(stderr, err)
+		if derr != nil {
+			nexCallerFailed(stderr, derr)
+		}
 		if !refusedCreate(err) {
-			fmt.Fprintf(stderr, "The caller may have been created. Do not just try again: look for %q in `pdx nex caller list` and revoke it.\n", name)
+			fmt.Fprintf(stderr, "The caller may have been created. Do not just try again: look for %q with `%s` and revoke it.\n", name, sub("list"))
 		}
 		return ExitError
 	}
 
-	if !nexcallers.IsToken(made.Token) {
+	if !nexcallers.IsToken(got.Token) {
 		err = errors.New("the daemon's answer has no usable token")
-	} else if _, err = f.WriteString(made.Token + "\n"); err == nil {
+	} else if _, err = f.WriteString(got.Token + "\n"); err == nil {
 		if err = f.Sync(); err == nil {
 			err = f.Close()
 		}
 	}
 	if err != nil {
-		discard()
+		_, rerr := revokeNexCaller(context.WithoutCancel(ctx), c, got.ID) // an interrupted create still takes its caller back
+		derr := discard()
 		nexCallerFailed(stderr, err)
-		undo := context.WithoutCancel(ctx) // an interrupted create still takes its caller back
-		if _, rerr := revokeNexCaller(undo, c, made.ID); rerr != nil {
+		if derr != nil {
+			nexCallerFailed(stderr, derr)
+		}
+		if rerr != nil {
 			nexCallerFailed(stderr, rerr)
-			fmt.Fprintf(stderr, "Caller %s exists and could not be revoked. Run: pdx nex caller revoke %s\n", made.ID, made.ID)
+			fmt.Fprintf(stderr, "Caller %s exists and could not be revoked. Run: %s %s\n", got.ID, sub("revoke"), got.ID)
 		} else {
-			fmt.Fprintf(stderr, "Caller %s was revoked again.\n", made.ID)
+			fmt.Fprintf(stderr, "Caller %s was revoked again.\n", got.ID)
 		}
 		return ExitError
 	}
-	fmt.Fprintf(stdout, "created %s (%s)\ntoken: %d characters, in %s\n", made.ID, name, len(made.Token), out)
+	fmt.Fprintf(stdout, "created %s (%s)\ntoken: %d characters, in %s\n", got.ID, name, len(got.Token), sanitizeCell(out))
 	return ExitOK
 }
 
 // refusedCreate tells an error after which no caller exists: the daemon said no, or was not there. A 5xx is not one, except the
-// daemon's own 503: the store may have failed after it wrote.
+// daemon's own 503: the store may have failed after it wrote. Nor is a redirect or an answer without an error code.
 func refusedCreate(err error) bool {
 	var se *daemonclient.StatusError
 	if errors.As(err, &se) {
-		return se.Status < 500 || se.API.Error == "nex_callers_unavailable"
+		return se.API.Error != "" && (se.Status >= 400 && se.Status < 500 || se.API.Error == "nex_callers_unavailable")
 	}
 	return errors.Is(err, daemonclient.ErrUnsupported) || errors.Is(err, syscall.ECONNREFUSED)
 }
 
 func revokeNexCaller(ctx context.Context, c *daemonclient.Client, id string) (bool, error) {
-	var out struct{ Revoked bool }
+	var out struct{ Revoked *bool }
 	_, err := c.Do(ctx, http.MethodDelete, nexCallersPath+"/"+id, nil, &out, daemonclient.Idempotent())
-	return out.Revoked, err
+	if err == nil && out.Revoked == nil {
+		err = errors.New("the daemon's answer does not say the caller was revoked")
+	}
+	return err == nil && *out.Revoked, err
 }
 
 func listNexCallers(ctx context.Context, c *daemonclient.Client, stdout, stderr io.Writer) int {

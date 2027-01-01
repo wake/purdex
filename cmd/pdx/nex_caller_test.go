@@ -61,7 +61,8 @@ func createdCaller(w http.ResponseWriter, _ *http.Request) {
 // driveCaller runs the command against d. Whatever happens, the token is on neither stream.
 func driveCaller(t *testing.T, d *callerDaemon, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
-	_, cfg := fakePeersDaemon(t, d.serve)
+	srv, cfg := fakePeersDaemon(t, d.serve)
+	defer srv.Close()
 	var out, errs bytes.Buffer
 	code = runNexCallerCmd(context.Background(), append(args[:1:1], append([]string{"--config", cfg}, args[1:]...)...), &out, &errs)
 	assert.NotContains(t, out.String()+errs.String(), callerTestToken[5:])
@@ -157,7 +158,8 @@ func TestNexCaller_WriteFails(t *testing.T) {
 			assert.Equal(t, []string{"POST /api/nex-callers", "DELETE /api/nex-callers/" + callerTestID}, d.calls, step)
 			assert.NoFileExists(t, out, step)
 			assert.Contains(t, stderr, "disk trouble", step)
-			assert.Equal(t, !revokes, strings.Contains(stderr, "pdx nex caller revoke "+callerTestID), stderr)
+			assert.Equal(t, !revokes, strings.Contains(stderr, "pdx nex caller revoke --config '"), stderr)
+			assert.Equal(t, !revokes, strings.Contains(stderr, "' "+callerTestID+"\n"), stderr)
 		}
 	}
 }
@@ -169,9 +171,14 @@ func TestNexCaller_CreateUnknown(t *testing.T) {
 			conn, _, _ := w.(http.Hijacker).Hijack()
 			conn.Close()
 		},
-		"not JSON":     answerWith(201, "<html>"+callerTestToken),
-		"no id":        answerWith(201, `{"token":"`+callerTestToken+`"}`),
-		"store failed": answerWith(500, `{"error":"store_failed"}`),
+		"not JSON":          answerWith(201, "<html>"+callerTestToken),
+		"no id":             answerWith(201, `{"token":"`+callerTestToken+`"}`),
+		"store failed":      answerWith(500, `{"error":"store_failed"}`),
+		"token in an error": answerWith(502, callerTestToken),
+		"no error code":     answerWith(400, "bad gateway"),
+		"redirect": func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
+		},
 	} {
 		d := &callerDaemon{create: h}
 		out := filepath.Join(t.TempDir(), "token")
@@ -179,7 +186,7 @@ func TestNexCaller_CreateUnknown(t *testing.T) {
 		assert.Equal(t, ExitError, code, name)
 		assert.Equal(t, []string{"POST /api/nex-callers"}, d.calls, name)
 		assert.Contains(t, stderr, "may have been created", name)
-		assert.Contains(t, stderr, "pdx nex caller list", name)
+		assert.Contains(t, stderr, "pdx nex caller list --config '", name)
 		assert.NoFileExists(t, out, name)
 	}
 }
@@ -232,6 +239,47 @@ func TestNexCaller_ListRevoke(t *testing.T) {
 	code, _, stderr = driveCaller(t, d, "revoke", callerTestID)
 	assert.Equal(t, ExitError, code)
 	assert.Contains(t, stderr, "caller_not_found")
+}
+
+// A 200 that does not say so is not a revoked caller.
+func TestNexCaller_RevokeUnconfirmed(t *testing.T) {
+	for _, body := range []string{"", "{}", `{"revoked":null}`} {
+		code, stdout, _ := driveCaller(t, &callerDaemon{revoke: answerWith(200, body)}, "revoke", callerTestID)
+		assert.Equal(t, ExitError, code, body)
+		assert.Empty(t, stdout, body)
+	}
+}
+
+// The path is another file by the time the create fails: that one is not ours to delete.
+func TestNexCaller_OutReplaced(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "token")
+	d := &callerDaemon{create: func(w http.ResponseWriter, _ *http.Request) {
+		os.Rename(out, out+".moved")
+		os.WriteFile(out, []byte("mine"), 0o600)
+		answerWith(409, `{"error":"name_in_use"}`)(w, nil)
+	}}
+	code, _, stderr := driveCaller(t, d, createArgs(out)...)
+	assert.Equal(t, ExitError, code)
+	assert.Contains(t, stderr, "left alone")
+	raw, _ := os.ReadFile(out)
+	assert.Equal(t, "mine", string(raw))
+}
+
+// ".." after a symlink is the daemon's to resolve.
+func TestNexCaller_DirAsGiven(t *testing.T) {
+	d := &callerDaemon{create: createdCaller}
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	for give, want := range map[string]string{"/r/link/../work": "/r/link/../work", "link/../work": wd + "/link/../work"} {
+		args := createArgs(filepath.Join(t.TempDir(), "token"), "--dir", give)
+		code, _, stderr := driveCaller(t, d, args...)
+		require.Equal(t, ExitOK, code, stderr)
+		assert.Equal(t, want, d.body["dir"])
+	}
+}
+
+func TestNexCallerHTTP_NoProxy(t *testing.T) {
+	assert.Nil(t, nexCallerHTTP().Transport.(*http.Transport).Proxy)
 }
 
 func TestNexMain_OtherSubcommandsUnchanged(t *testing.T) {
