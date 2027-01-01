@@ -12,8 +12,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -25,10 +27,11 @@ import (
 	"github.com/wake/purdex/internal/module/nex"
 )
 
-// callerClaude answers each turn with the same words.
+// callerClaude answers each turn with the same words, once there is a line in the pipe next to it.
 const callerClaude = `#!/bin/sh
 head -n 1 >/dev/null
 echo '{"type":"system","subtype":"init","session_id":"sess-fake","capabilities":[]}'
+head -n 1 "$(dirname "$0")/go" >/dev/null
 echo '{"type":"assistant","session_id":"sess-fake","message":{"role":"assistant","content":[{"type":"text","text":"forty-two"}]}}'
 echo '{"type":"result","session_id":"sess-fake","subtype":"success","result":"forty-two"}'
 cat >/dev/null
@@ -42,9 +45,11 @@ func callerDaemonConfig(t *testing.T) *config.Config {
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", "/usr/bin:/bin")
 	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_TMPDIR", home) // should there be a tmux on that PATH
 	require.NoError(t, os.Mkdir(filepath.Join(home, ".claude"), 0o700))
 	login := fmt.Sprintf(`{"claudeAiOauth":{"accessToken":"made-up","expiresAt":%d}}`, time.Now().Add(24*time.Hour).UnixMilli())
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".claude", ".credentials.json"), []byte(login), 0o600))
+	require.NoError(t, syscall.Mkfifo(filepath.Join(home, "go"), 0o600))
 	claude := filepath.Join(home, "claude")
 	require.NoError(t, os.WriteFile(claude, []byte(callerClaude), 0o755))
 	root := filepath.Join(home, "work")
@@ -55,26 +60,27 @@ func callerDaemonConfig(t *testing.T) *config.Config {
 }
 
 // callerDaemonMux is the daemon's modules with the real engine, which is kept from this machine's keychain: the daemon's own
-// registration would not do that, so the nex module is added here.
-func callerDaemonMux(t *testing.T, cfg *config.Config) (*core.Core, *http.ServeMux) {
+// registration would not do that, so the nex module is added here. shutdown ends it all, and comes by itself after the test.
+func callerDaemonMux(t *testing.T, cfg *config.Config) (c *core.Core, mux *http.ServeMux, shutdown func()) {
 	t.Helper()
 	cfg.Nex.Enabled = false
-	c := core.New(core.CoreDeps{Config: cfg})
+	c = core.New(core.CoreDeps{Config: cfg})
 	require.NoError(t, registerServeModules(c, nil, nil))
 	cfg.Nex.Enabled = true
 	m := nex.New().WithoutHostKeychain()
 	c.AddModule(m)
-	require.NoError(t, c.InitModules())
-	t.Cleanup(func() {
+	shutdown = sync.OnceFunc(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		assert.NoError(t, m.Stop(ctx))
-		assert.NoError(t, m.Close())
+		assert.NoError(t, m.Stop(ctx)) // no other module has been started
+		assert.NoError(t, c.CloseModules())
 	})
-	mux := http.NewServeMux()
+	t.Cleanup(shutdown)
+	require.NoError(t, c.InitModules())
+	mux = http.NewServeMux()
 	c.RegisterCoreRoutes(mux)
 	c.RegisterRoutes(mux)
-	return c, mux
+	return c, mux, shutdown
 }
 
 // It is announced only when a caller could be served: with an engine, and with the callers' database.
@@ -82,7 +88,7 @@ func TestNexCallersCapability(t *testing.T) {
 	announced := func(adjust func(*config.Config)) (ready, callers bool) {
 		cfg := callerDaemonConfig(t)
 		adjust(cfg)
-		c, _ := callerDaemonMux(t, cfg)
+		c, _, _ := callerDaemonMux(t, cfg)
 		rec := callWith(t, c, "GET", "/api/info", "t", nil)
 		require.Equal(t, 200, rec.Code)
 		var info struct {
@@ -131,10 +137,14 @@ func (l *logText) String() string {
 // where it does not belong: not the token nor what was asked in the log, a refusal or the callers' database (T16).
 func TestNexCaller_EndToEnd(t *testing.T) {
 	logged := &logText{}
+	before := log.Writer()
 	log.SetOutput(logged)
-	defer log.SetOutput(os.Stderr)
+	t.Cleanup(func() { log.SetOutput(before) })
 	cfg := callerDaemonConfig(t)
-	c, mux := callerDaemonMux(t, cfg)
+	c, mux, shutdown := callerDaemonMux(t, cfg)
+	pipe, err := os.OpenFile(filepath.Join(filepath.Dir(cfg.Nex.ClaudeBin), "go"), os.O_RDWR, 0) // for both, so that it does not wait for claude
+	require.NoError(t, err)
+	defer pipe.Close()
 	srv := httptest.NewServer(newOuterHandler(c, mux, mux, []string{"127.0.0.1"}))
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -176,35 +186,73 @@ func TestNexCaller_EndToEnd(t *testing.T) {
 	made := do(201, "POST", "/api/nex-callers", "t", `{"name":"chat","dir":"`+dir+`","models":["haiku"],"efforts":["low"]}`)
 	token, callerID := made["token"].(string), made["id"].(string)
 	const executions = "/api/nex/v1/executions"
-	create := func(extra string) string {
+	create := func(label, extra string) string {
 		return `{"provider":"claude","sandbox_profile":"confined","model":"haiku","effort":"low","mounts":[{"path":"` + dir +
-			`","role":"cwd"}],"brief":"MARK-brief","title":"MARK-title","labels":{"msg":"MARK-label"}` + extra + `}`
+			`","role":"cwd"}],"brief":"MARK-brief","title":"MARK-title","labels":{"` + label + `":"MARK-label"}` + extra + `}`
 	}
-	do(400, "POST", executions, token, create(`,"MARK-field":1`))
+	do(400, "POST", executions, token, create("msg", `,"MARK-field":1`))
+	tooLong := do(400, "POST", executions, token, create("MARK-"+strings.Repeat("x", 64), "")) // the engine's refusal, which has the label in it
+	assert.Equal(t, map[string]any{"error": "invalid_labels", "code": "invalid_labels"}, tooLong)
 	do(403, "GET", "/api/sessions?q=MARK-query", token, "")
 
-	id := do(200, "POST", executions, token, create(""))["id"].(string)
-	seen := do(200, "POST", executions+"/"+id+"/attach", token, `{"mode":"observe"}`)
-	if seen["state"] != "idle" { // it may be over already
-		// wait on the stream, from where the observation ended
-		resp := open("GET", "/api/nex/v1/events?execution_id="+id, token, fmt.Sprintf("%.0f", seen["cursor"]), "")
+	// finish lets the turn that runs end, and follows the stream from cursor until the execution is idle
+	finish := func(id string, cursor any) {
+		t.Helper()
+		resp := open("GET", "/api/nex/v1/events?execution_id="+id, token, fmt.Sprintf("%.0f", cursor), "")
 		defer resp.Body.Close()
 		require.Equal(t, 200, resp.StatusCode)
-		idle := false
-		for lines := bufio.NewScanner(resp.Body); !idle && lines.Scan(); {
-			idle = strings.HasPrefix(lines.Text(), "data: ") && strings.Contains(lines.Text(), `"to":"idle"`)
+		assert.Equal(t, "running", do(200, "GET", executions+"/"+id, token, "")["state"])
+		_, err := pipe.WriteString("go\n")
+		require.NoError(t, err)
+		kind := ""
+		for lines := bufio.NewScanner(resp.Body); lines.Scan(); {
+			if k, ok := strings.CutPrefix(lines.Text(), "event: "); ok {
+				kind = k
+			}
+			if kind == "execution.state_changed" && strings.Contains(lines.Text(), `"to":"idle"`) {
+				return
+			}
 		}
-		require.True(t, idle, "the stream ended first")
+		require.Fail(t, "the stream ended first")
 	}
-	assert.Equal(t, "idle", do(200, "GET", executions+"/"+id, token, "")["state"])
-	items := do(200, "GET", executions+"/"+id+"/events?kind=result", token, "")["items"].([]any)
-	require.Len(t, items, 1)
-	assert.Equal(t, "forty-two", items[0].(map[string]any)["payload"].(map[string]any)["result"])
+	// answer is the result of a turn: the last one before the turn's end, and after the end of the one before. "" is the first turn.
+	answer := func(id string, after any, turnID string) string {
+		t.Helper()
+		page := do(200, "GET", fmt.Sprintf("%s/%s/events?kind=result&kind=execution.terminal&after=%.0f", executions, id, after), token, "")
+		assert.Zero(t, page["next_cursor"])
+		result := ""
+		for _, item := range page["items"].([]any) {
+			payload := item.(map[string]any)["payload"].(map[string]any)
+			switch {
+			case item.(map[string]any)["kind"] == "result":
+				result = payload["result"].(string)
+			case turnID == "" || payload["turn_id"] == turnID:
+				assert.Equal(t, "final_response", payload["reason"])
+				return result
+			default:
+				result = ""
+			}
+		}
+		require.Fail(t, "the turn has no end")
+		return ""
+	}
+
+	id := do(200, "POST", executions, token, create("msg", ""))["id"].(string)
+	finish(id, do(200, "POST", executions+"/"+id+"/attach", token, `{"mode":"observe"}`)["cursor"])
+	assert.Equal(t, "forty-two", answer(id, 0.0, ""))
 	found := do(200, "GET", executions+"?label.msg=MARK-label", token, "")["items"].([]any)
 	require.Len(t, found, 1)
 	assert.Equal(t, id, found[0].(map[string]any)["id"])
 
+	cursor := do(200, "POST", executions+"/"+id+"/attach", token, `{"mode":"observe"}`)["cursor"]
 	lease := do(200, "POST", executions+"/"+id+"/attach", token, `{"mode":"control"}`)["lease_id"].(string)
+	// claude goes on only with a conversation that is on the disk, which it writes itself
+	project := filepath.Join(os.Getenv("HOME"), ".claude", "projects", regexp.MustCompile(`[^A-Za-z0-9]`).ReplaceAllString(dir, "-"))
+	require.NoError(t, os.MkdirAll(project, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(project, "sess-fake.jsonl"), nil, 0o600))
+	sent := do(200, "POST", executions+"/"+id+"/messages", token, `{"lease_id":"`+lease+`","text":"MARK-text","client_msg_id":"m2"}`)
+	finish(id, cursor)
+	assert.Equal(t, "forty-two", answer(id, cursor, sent["turn_id"].(string)))
 	do(200, "POST", executions+"/"+id+"/terminate", token, `{"lease_id":"`+lease+`"}`)
 	do(200, "POST", executions+"/"+id+"/archive", token, `{"archived":true}`)
 	assert.Equal(t, "terminated", do(200, "GET", executions+"/"+id, token, "")["state"])
@@ -219,6 +267,8 @@ func TestNexCaller_EndToEnd(t *testing.T) {
 		actions = append(actions, e.(map[string]any)["action"].(string))
 	}
 	assert.Contains(t, actions, "create")
+	srv.Close()
+	shutdown() // what was still to be written is there now
 	assert.Contains(t, logged.String(), callerID, "the log is not caught")
 	files, err := filepath.Glob(filepath.Join(cfg.DataDir, "nex_callers.db*"))
 	require.NoError(t, err)
@@ -229,6 +279,7 @@ func TestNexCaller_EndToEnd(t *testing.T) {
 		require.NoError(t, err)
 		kept[f] = string(b)
 	}
+	assert.True(t, strings.Contains(kept[files[0]], "invalid_labels"), "the refusals are not there")
 	for where, text := range kept {
 		assert.False(t, strings.Contains(text, token), "the token is in %s", where) // not Contains, which would print it
 		assert.False(t, strings.Contains(text, "MARK-"), "what was asked is in %s", where)

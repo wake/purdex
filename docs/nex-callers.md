@@ -37,7 +37,7 @@ POST /executions
  "brief":"……", "labels":{"msg":"<你的訊息編號>"}}
 ```
 
-前六個欄位都必帶，`title`、`labels`、`source`、`writable_paths` 可不帶，其他欄位一律拒絕。回應有 `id` 與 `state`。`state` 是 `rejected` 或 `failed` 就是沒跑起來，原因請管理者查。
+`provider` 到 `brief` 都必帶，`labels`、`title`、`writable_paths` 可不帶，其他欄位一律拒絕。`path` 是登記目錄底下的子目錄時，不能帶 `writable_paths`。回應有 `id` 與 `state`。`state` 是 `rejected` 或 `failed` 就是沒跑起來，原因請管理者查。
 
 **等結束**：每隔幾秒查一次，直到 `state` 不是 `queued` 也不是 `running`。
 
@@ -49,19 +49,21 @@ GET /executions/{id}
 
 | `state` | 意思 |
 |---|---|
-| `idle` | 這一輪結束了，看 `last_turn_reason` |
+| `idle` | 沒有在跑了，去讀回答 |
 | `rejected`、`failed` | 沒跑成 |
 | `terminated` | 已終止 |
-
-`last_turn_reason` 是 `final_response` 才是正常答完。`interrupted` 是被停掉，可能是超過時限；`auth_failed` 是主機的登入有問題，重試沒有用，找管理者；其他（`error`、`session_expired`、`orphaned`）當成失敗。
 
 **讀回答**
 
 ```
-GET /executions/{id}/events?kind=result
+GET /executions/{id}/events?kind=result&kind=execution.terminal
 ```
 
-取最後一筆的 `payload.result`。`payload.is_error` 是 `true` 時，那段文字是錯誤訊息，不是回答。
+事件由舊到新。`next_cursor` 不是 0 就帶 `after=<next_cursor>` 讀下一頁。
+
+- **第一個 `execution.terminal` 就是你建立的那一輪的結尾，回答是它前面最後一筆 `result` 的 `payload.result`。** 不要直接拿最後一筆 `result`：使用者可能在 App 裡接著問過，那是別輪的。
+- `execution.terminal` 的 `payload.reason` 是 `final_response` 才是正常答完。`interrupted` 是被停掉，可能是超過時限；`auth_failed` 是主機的登入有問題，重試沒有用，找管理者；其他（`error`、`session_expired`、`orphaned`）當成失敗。
+- `result` 的 `payload.is_error` 是 `true` 時，那段文字是錯誤訊息，不是回答。
 
 **收尾**：讀完就先終止、再封存，否則使用者的 App 清單會一直變長。
 
@@ -77,9 +79,10 @@ POST /executions/{id}/archive     {"archived":true}
 
 不需要逐字顯示就用上面的輪詢，不必開串流。
 
-1. `POST /executions/{id}/attach`，body 是 `{"mode":"observe"}`，拿到 `cursor` 與 `state`。`state` 已經不是 `queued`、`running` 就直接讀回答。
+1. `POST /executions/{id}/attach`，body 是 `{"mode":"observe"}`，拿到 `cursor`。
 2. `GET /events?execution_id={id}`，標頭 `Last-Event-ID: <cursor>`。之後的事件不會漏。
-3. `stream_event` 是逐字的片段，`assistant` 是一段完整的訊息。等到 `execution.state_changed` 的 `to` 是 `idle`，再照上面讀回答。
+3. **串流開好後馬上查一次單筆的 `state`**，已經不是 `queued`、`running` 就直接讀回答。它可能剛好在拿 `cursor` 之前結束，那個事件不會再來。等待中每隔一段時間也再查一次。
+4. `stream_event` 是逐字的片段，`assistant` 是一段完整的訊息。等到 `execution.state_changed` 的 `to` 是 `idle`，再照上面讀回答。
 
 要注意：
 
@@ -92,12 +95,13 @@ POST /executions/{id}/archive     {"archived":true}
 ```
 POST /executions/{id}/attach     {"mode":"observe"}   → cursor
 POST /executions/{id}/attach     {"mode":"control"}   → lease_id、expires_at
-POST /executions/{id}/messages   {"lease_id":"…", "text":"……", "client_msg_id":"<你的訊息編號>"}
+POST /executions/{id}/messages   {"lease_id":"…", "text":"……", "client_msg_id":"<你的訊息編號>"}   → turn_id
 ```
 
 - 只有 `idle` 時能送。看到 `execution.terminal` 就馬上送，可能還是 `execution_busy`，要等 `idle`。
-- 讀這一輪的回答時加上 `after=<cursor>`，才不會讀到上一輪的。
-- 控制權有期限（`expires_at`，毫秒）。過期前用 `POST …/attach/renew` 續，或要用時再拿一次。
+- **留著回應的 `turn_id`。** 使用者可能剛好也在 App 裡送了訊息，你的會排在後面（`delivery` 是 `queued`），所以看到 `idle` 或新的 `result` 不代表是你的。
+- 讀回答時從 `after=<cursor>` 開始讀 `result` 與 `execution.terminal`，找 `payload.turn_id` 等於它的那一個 `execution.terminal`。回答是它前面、上一個 `execution.terminal` 之後的最後一筆 `result`。還沒有就是還沒結束，繼續等到你的上限。
+- 控制權有期限（`expires_at`，毫秒）。過期前用 `POST …/attach/renew` 續，body 是 `{"lease_id":"…"}`；或要用時再拿一次。
 - **逾時被停掉之後，原本的控制權會失效，要重新 attach。** 使用者在 App 裡接手時也一樣。
 - 要停掉一輪：`POST …/interrupt`，帶 `lease_id` 與 `turn_id`（單筆查詢的 `live_turn_id`）。帶了 `turn_id` 才不會停到下一輪。
 
@@ -111,13 +115,19 @@ GET /executions?label.msg=<你的訊息編號>&include_archived=true
 
 一頁可能是空的但還有下一頁：`next_cursor` 不是空的就帶 `cursor` 繼續查。
 
-送訊息可以用同一個 `client_msg_id` 重送，已收過的不會再跑一次，回應的 `duplicate` 是 `true`。重送也算一次輪數。
+**第一次查不到還不能重送**：斷線之後，原本那個請求可能還在主機上進行，最久約一分鐘。隔一分鐘再查一次，還是沒有才重送。
+
+送訊息可以用同一個 `client_msg_id` 重送，已收過的不會再跑一次，回應的 `duplicate` 是 `true`，`turn_state` 是那一輪現在的狀態。但是：
+
+- 要等到 `idle` 才送得進去，之前會得到 `execution_busy`。已經終止的就查不到了。
+- 重送也算一次輪數，額度用完時一樣是 429。
+- `turn_state` 是 `stalled` 代表那一則不會跑了，要用新的 `client_msg_id`。
 
 `interrupt`、`terminate` 收到 504 時也是結果未知：先查 `state`，再決定要不要重送。
 
 ## 7. 錯誤
 
-錯誤是 JSON，看 `code`。只有 401 與來源不在名單裡的 403 是純文字。
+錯誤是 JSON，看 `code`。例外：來源不在名單裡的 403 是純文字，401 多半也是，所以 401 只看狀態碼。
 
 | 狀態與 `code` | 怎麼辦 |
 |---|---|
@@ -137,11 +147,12 @@ GET /executions?label.msg=<你的訊息編號>&include_archived=true
 | 409 `lease_required`、`lease_expired`、`lease_mismatch` | 控制權沒了。重新 `attach` |
 | 409 `lease_held` | 使用者正在 App 裡控制它。等一下再試 |
 | 409 `no_live_turn`、`turn_not_live` | 要停的那一輪已經結束 |
-| 409 `execution_terminal`、`execution_archived`、`execution_orphaned` | 這一筆不能再用。建立新的 |
-| 409 `turn_failed_to_launch`、`turn_stalled` | 這一輪沒有跑。用新的 `client_msg_id` 再送 |
+| 409 `execution_archived` | 已封存。還要用就先 `POST …/archive`，body 是 `{"archived":false}` |
+| 409 `execution_terminal`、`execution_orphaned` | 這一筆不能再用。建立新的 |
+| 409 `turn_failed_to_launch`、`turn_stalled` | 這一輪沒有跑。查 `state`：`idle` 就用新的 `client_msg_id` 再送一次，不行就建立新的 |
 | 409 其他 | 查單筆的 `state` 再決定 |
 | 503 `nex_busy`、`audit_unavailable` | 主機正忙。隔幾秒再試，一次一次拉長間隔 |
-| 503 `nex_unavailable` | 引擎沒起來，或 daemon 正在關閉。隔久一點再試，持續就找管理者 |
+| 503 `nex_unavailable`、`draining` | 引擎沒起來，或 daemon 正在關閉。隔久一點再試，持續就找管理者。`draining` 時沒有跑，但那次仍算一次輪數 |
 | 502 `response_too_large` | 這一頁太大。把 `limit` 調小 |
 | 500、502 `engine_error`，504 | 結果未知。先查再重試（§6） |
 
@@ -149,6 +160,7 @@ GET /executions?label.msg=<你的訊息編號>&include_archived=true
 
 **發權杖之前**
 
+- **帳號 email 問得出來這件事（第 1 節）已經解決，或使用者明確接受。**
 - 這台的 `/api/info` 有 `nex.callers.v1`，而且 `[nex.sandbox]` 的 `extra_profiles` 有 `confined`。
 - **這台沒有「不加轉送標頭的代理或轉送」指到 daemon 的埠。** 經過它的外部請求看起來就是本機來的。逐一看：nginx 的站、`tailscale serve`、`ssh -L`／`-R`、`socat`、舊設定的 vite dev／preview。
 - 目錄裡沒有秘密，也沒有 hardlink，最多 4,096 個項目、8 層深。
@@ -163,7 +175,7 @@ pdx nex caller revoke <id>
 ```
 
 - 權杖只寫進 `--out` 的檔（0600），不會印出來，之後也查不到。`--out` 不能在 `--dir` 底下。
-- 撤銷會停掉它正在跑的 execution，回應列出停了哪些、哪些沒停成。沒停成的由 daemon 每 5 秒再試。
+- 撤銷會停掉它正在跑的 execution。`failed` 不是空的或 `pending` 是 `true`，代表**還不能確定全部停了**：指令以非零結束，daemon 每 5 秒再試。`engine` 是 `false` 是引擎沒在跑、沒有查過，指令會說明，但結束碼是 0。
 
 **看稽核時要知道**
 
