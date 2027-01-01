@@ -203,6 +203,10 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
     askWanted(key, rt)
   }
 
+  /** A page of another epoch (a daemon restart): connecting from the held cursor keeps a history window (#4589); else the newest window. */
+  const rereadRewritten = (key: string, rt: Runtime) =>
+    get().byKey[key]?.doc.detached && get().byKey[key]?.doc.cursor ? connectAsReturn(key, rt) : rereadNewest(key, rt)
+
   async function connect(key: string, rt: Runtime): Promise<void> {
     if (rt.stopped) return
     const attempt = ++rt.attempt
@@ -317,7 +321,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
         clearTimeout(deadline)
         if (rt.nav === ac) rt.nav = null
         if (runtimes.get(key) === rt) patch(key, () => ({ paging: false })) // also when a jump aborted it: paging must not stay set
-        if (rewritten && !rt.returning && runtimes.get(key) === rt) void rereadNewest(key, rt)
+        if (rewritten && !rt.returning && runtimes.get(key) === rt) void rereadRewritten(key, rt)
         else askWanted(key, rt)
       }
     },
@@ -358,7 +362,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
           patch(key, () => ({ pagingNewer: false }))
           // no await since the patch that joined: the old stream cannot move the cursor back to the present before this reads from it
           if (joined) void connectAsReturn(key, rt)
-          else if (rewritten && !rt.returning) void rereadNewest(key, rt)
+          else if (rewritten && !rt.returning) void rereadRewritten(key, rt)
         }
         askWanted(key, rt)
       }

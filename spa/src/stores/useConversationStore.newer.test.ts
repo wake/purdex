@@ -81,7 +81,10 @@ beforeEach(() => {
   socks.list = []
   daemon.total = 100; daemon.cursor = 'e:1'; daemon.hole = 0; daemon.edits = {}
   api.snapshot.mockReset().mockImplementation(serve)
-  api.increment.mockReset().mockImplementation(async (_h, _s, cursor: string) => ({ kind: 'changes', increment: changes(`${cursor}+`) }))
+  // as the daemon does (http.go): a cursor of another epoch is answered with a whole snapshot, never with changes
+  api.increment.mockReset().mockImplementation(async (_h, _s, cursor: string) => cursor.split(':')[0] === daemon.cursor.split(':')[0]
+    ? { kind: 'changes', increment: changes(`${cursor}+`) }
+    : { kind: 'snapshot', snapshot: answer({ turns: 20 }) })
   resetConversationStore()
 })
 afterEach(() => { resetConversationStore(); vi.useRealTimers() })
@@ -192,13 +195,13 @@ describe('loadAfter', () => {
     expect(doc().turns.at(-1)!.items[0]).toMatchObject({ text: 'sent' })
   })
 
-  it('reads the newest window again when the page is of another epoch', async () => {
+  it('stays in the window when the page is of another epoch', async () => {
     await jumped()
     daemon.cursor = 'f:1'
     await store().loadAfter(H, S)
     await flush()
-    expect(indexes()).toEqual(range(80, 99))
-    expect(doc()).toMatchObject({ detached: false, cursor: 'f:1' })
+    expect(indexes()).toEqual(range(8, 12))
+    expect(doc()).toMatchObject({ detached: true, cursor: 'f:1', windowCursor: 'f:1' })
   })
 
   it('does the same for an older page', async () => {
@@ -206,7 +209,8 @@ describe('loadAfter', () => {
     daemon.cursor = 'f:1'
     await store().loadBefore(H, S)
     await flush()
-    expect(indexes()).toEqual(range(80, 99))
+    expect(indexes()).toEqual(range(8, 12))
+    expect(doc()).toMatchObject({ detached: true, cursor: 'f:1', windowCursor: 'f:1' })
   })
 
   it('takes a newest window when the increment is answered with one', async () => {
