@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -80,6 +81,11 @@ func (s *callerStreams) stop() {
 func (g *callerGateway) handleStream(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet { // the route takes HEAD too, which has no body to stream into
 		callerError(w, http.StatusForbidden, "caller_forbidden")
+		return
+	}
+	if r.ContentLength != 0 { // Go reads it before the first byte of the stream, for as long as it takes to come
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now()) // nor is it waited for to send this answer
+		callerError(w, http.StatusBadRequest, "body_not_allowed")
 		return
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
@@ -202,9 +208,12 @@ func (s *callerStream) Write(b []byte) (int, error) {
 	if !s.started {
 		return s.refused.Write(b)
 	}
-	s.pending = append(s.pending, b...)
+	rest := b // the engine writes a frame at once, so a large one is not copied here
+	if len(s.pending) > 0 {
+		rest = append(s.pending, b...)
+	}
 	for {
-		frame, rest, whole := bytes.Cut(s.pending, []byte("\n\n"))
+		frame, after, whole := bytes.Cut(rest, []byte("\n\n"))
 		if !whole {
 			break
 		}
@@ -212,14 +221,15 @@ func (s *callerStream) Write(b []byte) (int, error) {
 			if err := s.ctx.Err(); err != nil {
 				return 0, err
 			}
-			if _, err := s.w.Write(append(frame, "\n\n"...)); err != nil {
+			if _, err := s.w.Write(frame); err != nil {
 				s.cancel()
 				return 0, err
 			}
 		}
-		s.pending = rest
+		rest = after
 	}
-	if len(s.pending) == 0 {
+	s.pending = bytes.Clone(rest)
+	if len(rest) == 0 {
 		s.pending = nil // not to hold a large event for as long as the stream is quiet
 	}
 	if len(s.pending) > listBodyLimit {
@@ -229,10 +239,10 @@ func (s *callerStream) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// callerFrame is one frame as a caller gets it, nil for one it does not. Only the lines known here are passed on.
+// callerFrame is one frame as a caller gets it, with its end, nil for one it does not. Only the lines known here are passed on.
 func callerFrame(frame []byte) []byte {
 	if bytes.Equal(frame, []byte(": keepalive")) {
-		return bytes.Clone(frame)
+		return []byte(": keepalive\n\n")
 	}
 	var id, kind, data []byte
 	for line := range bytes.SplitSeq(frame, []byte("\n")) {
@@ -247,15 +257,17 @@ func callerFrame(frame []byte) []byte {
 		}
 	}
 	payload, ok := callerEvent(string(kind), data)
-	var line bytes.Buffer
-	if !ok || json.Compact(&line, payload) != nil { // a CR between tokens would end the line for the client
+	if !ok {
 		return nil
 	}
-	var out []byte
+	var out bytes.Buffer
 	if id != nil {
-		out = append(append(out, "id: "...), id...)
-		out = append(out, '\n')
+		fmt.Fprintf(&out, "id: %s\n", id)
 	}
-	out = append(append(out, "event: "...), kind...)
-	return append(append(out, "\ndata: "...), line.Bytes()...)
+	fmt.Fprintf(&out, "event: %s\ndata: ", kind)
+	if json.Compact(&out, payload) != nil { // a CR between tokens would end the line for the client
+		return nil
+	}
+	out.WriteString("\n\n")
+	return out.Bytes()
 }

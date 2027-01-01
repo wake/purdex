@@ -3,6 +3,9 @@ package nex
 import (
 	"bufio"
 	"context"
+	"io"
+	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -130,6 +133,25 @@ func TestCallerStream_Head(t *testing.T) {
 	assert.Empty(t, f.asked)
 }
 
+// Go reads a request's body before it sends an answer, without a deadline: one that never comes would hold a stream where a
+// revocation does not reach it.
+func TestCallerStream_Body(t *testing.T) {
+	f, _ := openStreams(t)
+	srv := serveCaller(t, f.m)
+	for _, body := range []string{"Content-Length: 5\r\n\r\nab", "Transfer-Encoding: chunked\r\n\r\n5\r\nab"} {
+		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+		require.NoError(t, err)
+		defer conn.Close()
+		require.NoError(t, conn.SetDeadline(time.Now().Add(10*time.Second)))
+		_, err = io.WriteString(conn, "GET "+RoutePrefix+"/v1/events?execution_id="+rowMine+" HTTP/1.1\r\nHost: x\r\nX-Test-Caller: "+f.id+"\r\n"+body)
+		require.NoError(t, err)
+		answer, err := io.ReadAll(conn)
+		assert.NoError(t, err, "answered and closed at once")
+		assert.Contains(t, string(answer), "400 Bad Request")
+		assert.Contains(t, string(answer), "body_not_allowed")
+	}
+}
+
 // The daemon's shutdown waits for open requests, so the streams end with the module.
 func TestCallerStream_Stop(t *testing.T) {
 	f, open := openStreams(t)
@@ -248,8 +270,7 @@ echo '{"type":"stream_event","session_id":"sess-fake","event":{"type":"content_b
 echo '{"type":"stream_event","session_id":"sess-fake","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}}'
 `+wait("finish")+`
 echo '{"type":"assistant","session_id":"sess-fake","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"hi"}]}}'
-echo '{"type":"result","session_id":"sess-fake","subtype":"success"}'
-cat >/dev/null
+exit 3
 `)
 	})
 	open := func(name string) { require.NoError(t, os.WriteFile(filepath.Join(gates, name), nil, 0o600)) }
@@ -276,10 +297,16 @@ cat >/dev/null
 		t.Cleanup(func() { resp.Body.Close() })
 		require.Equal(t, 200, resp.StatusCode)
 		lines, seen := bufio.NewScanner(resp.Body), []string{}
+		streamed := ""
 		return func(kind string) []string {
-			for !slices.Contains(seen, kind) && lines.Scan() {
-				if k, ok := strings.CutPrefix(lines.Text(), "event: "); ok {
+			// to the end of the frame, for its data
+			for !(slices.Contains(seen, kind) && streamed == "") && lines.Scan() {
+				streamed = lines.Text()
+				if k, ok := strings.CutPrefix(streamed, "event: "); ok {
 					seen = append(seen, k)
+				}
+				if data, ok := strings.CutPrefix(streamed, "data: "); ok && seen[len(seen)-1] == "execution.terminal" {
+					assert.ElementsMatch(t, []string{"turn_id", "reason", "state"}, slices.Collect(maps.Keys(fieldsOf(t, []byte(data)))))
 				}
 			}
 			require.Contains(t, seen, kind)
@@ -304,6 +331,13 @@ cat >/dev/null
 	for name, until := range map[string]func(string) []string{"live": live, "middle": middle, "replay": connect()} {
 		seen := until("execution.terminal")
 		assert.Subset(t, callerEventKinds, seen, name)
-		assert.Contains(t, seen, "result", name)
+		assert.Contains(t, seen, "assistant", name)
 	}
+	var terminal string
+	for _, e := range f.events(t, id) {
+		if e.Kind == "execution.terminal" {
+			terminal = string(e.Payload)
+		}
+	}
+	assert.Contains(t, terminal, `"detail"`, "the engine's own has one, so the streams above were given less")
 }
