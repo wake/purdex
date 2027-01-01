@@ -58,7 +58,17 @@ func (f *gatewayFixture) admit(t *testing.T) *refusal {
 	unlock, err := f.m.lockCaller(context.Background(), f.id)
 	require.NoError(t, err)
 	defer unlock()
-	id, ref := f.m.admitTurn(context.Background(), f.id, "create", "")
+	return f.admitLocked(t)
+}
+
+// admitLocked needs the caller's lock.
+func (f *gatewayFixture) admitLocked(t *testing.T) *refusal {
+	c, ref := f.m.validCaller(f.id, "create")
+	if ref != nil {
+		return ref
+	}
+	g := &callerGateway{m: f.m, slot: make(chan struct{}, 1)}
+	id, ref := g.admitTurn(httptest.NewRequest("POST", "/", nil), c, "create", "")
 	assert.Equal(t, ref == nil, id != 0)
 	return ref
 }
@@ -143,8 +153,7 @@ func TestAdmit_Rate(t *testing.T) {
 				return
 			}
 			defer unlock()
-			_, ref := f.m.admitTurn(context.Background(), f.id, "create", "")
-			out <- ref
+			out <- f.admitLocked(t)
 		}()
 		return out
 	}

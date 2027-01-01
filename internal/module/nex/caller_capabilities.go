@@ -10,7 +10,7 @@ import (
 )
 
 // callerVerbs is what a caller can do now.
-var callerVerbs = []string{"get", "list", "attach", "interrupt", "terminate", "archive"}
+var callerVerbs = []string{"delegate", "get", "list", "attach", "send", "interrupt", "terminate", "archive"}
 
 // handleCapabilities is the engine's capabilities as they are for this caller (caller token spec §9).
 func (g *callerGateway) handleCapabilities(w http.ResponseWriter, r *http.Request) {

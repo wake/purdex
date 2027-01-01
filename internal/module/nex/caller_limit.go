@@ -79,12 +79,9 @@ func (m *Module) validCaller(callerID, action string) (callerdb.Caller, *refusal
 }
 
 // admitTurn says whether the caller may start a turn now, and writes it down if so (caller token spec §8). It needs the caller's lock.
-// What cannot be read or written does not let a turn through.
-func (m *Module) admitTurn(ctx context.Context, callerID, action, execID string) (auditID int64, ref *refusal) {
-	c, ref := m.validCaller(callerID, action)
-	if ref != nil {
-		return 0, ref
-	}
+// What cannot be read or written does not let a turn through. Neither an id nor a refusal: the client is gone.
+func (g *callerGateway) admitTurn(r *http.Request, c callerdb.Caller, action, execID string) (auditID int64, ref *refusal) {
+	m, callerID := g.m, c.ID
 	now := m.callerTime()
 	turns, oldest, err := m.callers.TurnsSince(callerID, now.Add(-time.Hour)) // first: it costs less than asking what runs
 	if err != nil {
@@ -95,7 +92,10 @@ func (m *Module) admitTurn(ctx context.Context, callerID, action, execID string)
 		retry := min(max(oldest.Add(time.Hour).Sub(now), time.Second), time.Hour)
 		return 0, &refusal{Status: http.StatusTooManyRequests, Code: "caller_rate_limited", RetryAfter: retry}
 	}
-	running, more, err := m.callerRunning(ctx, callerID)
+	running, more := 0, false
+	if ok, ref := g.slotted(r, g.slot, func(ctx context.Context) { running, more, err = m.callerRunning(ctx, callerID) }); !ok {
+		return 0, ref
+	}
 	if err != nil {
 		m.logf("nex: caller %s: %s: counting what runs failed", callerID, action)
 		return 0, &refusal{Status: http.StatusServiceUnavailable, Code: "nex_unavailable"}
@@ -120,8 +120,6 @@ func (m *Module) auditFailed(callerID, action string, err error) *refusal {
 // queued ones are read first, so that one which starts in between is not missed. One that ends in between is still counted: the
 // caller is told to come back a moment too long.
 func (m *Module) callerRunning(ctx context.Context, callerID string) (n int, more bool, err error) {
-	ctx, cancel := context.WithTimeout(ctx, m.callerEngineLimit())
-	defer cancel()
 	self, ids := callerPrincipal(m.opts.Config.HostID, callerID), map[string]bool{}
 	for _, state := range []store.State{store.StateQueued, store.StateRunning} {
 		page, err := m.sys.store.List(ctx, store.ListOptions{State: state, IncludeArchived: true,

@@ -26,20 +26,23 @@ func (a callerAuth) AuthenticateCaller(token string) (nexcallers.Principal, bool
 type callerGateway struct {
 	m        *Module
 	slot     chan struct{} // held while the engine answers a read
-	stopSlot chan struct{} // the same for a stop, so that no list or page is in its way
 	requests callerRequests
-	stops    callerRequests // apart, so that what waits to start does not keep a caller from stopping
+	// What stops an execution, and the lease that needs, has its own of both: nothing that reads or starts something is in its way.
+	controlSlot chan struct{}
+	controls    callerRequests
 }
 
 // CallerGateway is all of the daemon a caller can reach (caller token spec §5.2): the routes here, and 403 for anything else.
 func (m *Module) CallerGateway() http.Handler {
-	g, mux := &callerGateway{m: m, slot: make(chan struct{}, 1), stopSlot: make(chan struct{}, 1)}, http.NewServeMux()
+	g, mux := &callerGateway{m: m, slot: make(chan struct{}, 1), controlSlot: make(chan struct{}, 1)}, http.NewServeMux()
 	mux.HandleFunc("/", g.requests.limited(func(w http.ResponseWriter, _ *http.Request) { callerError(w, http.StatusForbidden, "caller_forbidden") }))
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions", g.requests.limited(g.handleList))
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions/{id}", g.requests.limited(g.handleGet))
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions/{id}/events", g.requests.limited(g.handleEvents))
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/capabilities", g.requests.limited(g.handleCapabilities))
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/events", g.handleStream)
+	mux.HandleFunc("POST "+RoutePrefix+"/v1/executions", g.handleTurn(turnCreate, g.prepareCreate))
+	mux.HandleFunc("POST "+RoutePrefix+"/v1/executions/{id}/messages", g.handleTurn(turnSend, g.prepareSend))
 	mux.HandleFunc("POST "+RoutePrefix+"/v1/executions/{id}/attach", g.handleWrite(writeAttach))
 	mux.HandleFunc("POST "+RoutePrefix+"/v1/executions/{id}/attach/renew", g.handleWrite(writeRenew))
 	mux.HandleFunc("DELETE "+RoutePrefix+"/v1/executions/{id}/attach", g.handleWrite(writeRelease))

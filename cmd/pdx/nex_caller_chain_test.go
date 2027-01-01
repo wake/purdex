@@ -80,7 +80,8 @@ func otherChain(method, path string) bool {
 func callersOwn(method, path string) (status int) {
 	switch method + " " + path {
 	case "POST /api/nex/v1/executions/x/attach", "POST /api/nex/v1/executions/x/attach/renew", "DELETE /api/nex/v1/executions/x/attach",
-		"POST /api/nex/v1/executions/x/archive", "POST /api/nex/v1/executions/x/interrupt", "POST /api/nex/v1/executions/x/terminate":
+		"POST /api/nex/v1/executions/x/archive", "POST /api/nex/v1/executions/x/interrupt", "POST /api/nex/v1/executions/x/terminate",
+		"POST /api/nex/v1/executions", "POST /api/nex/v1/executions/x/messages":
 		return 400
 	}
 	if method != "GET" && (method != "HEAD" || path == "/api/nex/v1/events") {
