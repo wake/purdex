@@ -89,7 +89,8 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
   }, [paneId, url, loadedUrl, hostId])
 
   // Bounds sync via ResizeObserver — observe content area (below toolbar)
-  useBrowserViewResize(paneId, contentRef)
+  // COMPAT(browser-focus) revisit:2027-04-30 沒有這個方法的 App 收不回鍵盤，藏起網頁後字會打進看不見的地方；都有之後只留 isActive
+  useBrowserViewResize(paneId, contentRef, isActive || !window.electronAPI?.browserViewFocus)
 
   // COMPAT(browser-find) revisit:2027-03-31 使用中的 App 都有這三個頁內搜尋的方法之後，拿掉這個判斷
   const canFind = !!(window.electronAPI?.browserViewFind && window.electronAPI.browserViewFindClose
