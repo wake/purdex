@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -94,7 +95,7 @@ func fieldsOf(t *testing.T, raw []byte) map[string]any {
 }
 
 func TestCallerRead_NotMine(t *testing.T) {
-	f := newGatewayFixture(t, answerWith(200, `{}`))
+	f := newGatewayFixture(t, answerWith(200, `{"items":[]}`))
 	for _, tail := range []string{"", "/events"} {
 		var want string
 		for _, id := range []string{rowAbsent, rowOther, rowAdmin, "x", strings.ToLower(rowMine), rowMine + "0", "..%2f" + rowMine} {
@@ -182,25 +183,30 @@ func TestCallerList_ForgedLabel(t *testing.T) {
 func TestCallerRead_Query(t *testing.T) {
 	f := newGatewayFixture(t, answerWith(200, `{"items":[],"next_cursor":0}`))
 	var manyLabels string
-	for i := range store.MaxLabelCount + 1 {
+	for i := range store.MaxLabelCount - 1 { // and the one the gateway adds
 		manyLabels += fmt.Sprintf("label.k%d=v&", i)
 	}
 	for _, target := range []string{"/v1/executions?label.pdx.caller=" + otherID, "/v1/executions?session_id=x", "/v1/executions?pdx=retry",
 		"/v1/executions?limit=1&limit=2", "/v1/executions?cursor=%zz", "/v1/executions?limit=1;state=idle", "/v1/executions?State=idle",
 		"/v1/executions/" + rowMine + "?x=1", "/v1/executions/" + rowMine + "/events?execution_id=" + rowOther,
-		"/v1/executions/" + rowMine + "/events?after=1&after=2", "/v1/capabilities?x=1", "/v1/executions?" + manyLabels} {
+		"/v1/executions/" + rowMine + "/events?after=1&after=2", "/v1/capabilities?x=1", "/v1/executions?label.more=1&" + manyLabels} {
 		rec := f.get(target)
 		assert.Equal(t, 400, rec.Code, target)
 		assert.Equal(t, "bad_query", errorOf(rec), target)
 	}
 	assert.Empty(t, f.asked)
+	assert.Equal(t, 200, f.get("/v1/executions?limit=1&cursor=&state=idle&include_archived=true&"+strings.TrimSuffix(manyLabels, "&")).Code)
 }
 
 func TestCallerEvents_Kinds(t *testing.T) {
-	f := newGatewayFixture(t, answerWith(200, `{"items":[{"seq":1,"payload":{"a":"<"}}],"next_cursor":1,"added_later":1}`))
+	f := newGatewayFixture(t, answerWith(200, `{"items":[{"seq":1,"kind":"assistant","payload":{"detail":"<"}},
+		{"seq":2,"kind":"execution.terminal","payload":{"turn_id":"t","reason":"error","state":"failed","detail":"`+secretMail+`","added_later":1}},
+		{"seq":3,"kind":"execution.terminal","payload":"`+secretMail+`"}],"next_cursor":1,"added_later":1}`))
 	events := "/v1/executions/" + rowMine + "/events"
 	rec := f.get(events + "?after=3&limit=4")
-	assert.JSONEq(t, `{"items":[{"seq":1,"payload":{"a":"<"}}],"next_cursor":1}`, rec.Body.String())
+	assert.JSONEq(t, `{"items":[{"seq":1,"kind":"assistant","payload":{"detail":"<"}},
+		{"seq":2,"kind":"execution.terminal","payload":{"turn_id":"t","reason":"error","state":"failed"}},
+		{"seq":3,"kind":"execution.terminal","payload":{}}],"next_cursor":1}`, rec.Body.String())
 	assert.Equal(t, url.Values{"after": {"3"}, "limit": {"4"}, "kind": callerEventKinds}, f.asked[0].URL.Query())
 	f.get(events + "?kind=assistant&kind=result")
 	assert.Equal(t, url.Values{"kind": {"assistant", "result"}}, f.asked[1].URL.Query())
@@ -252,33 +258,52 @@ func TestCallerRead_EngineError(t *testing.T) {
 	}
 }
 
-// One read at a time gets to the engine, whoever asks: its database has one connection, and a page is held in memory.
+// One read at a time gets to the engine, whoever asks, and the others do not wait forever.
 func TestCallerRead_OneAtATime(t *testing.T) {
-	entered, release := make(chan struct{}), make(chan struct{})
+	first, second, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	f := newGatewayFixture(t, nil)
 	var calls atomic.Int32
 	f.m.sys.handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if calls.Add(1) == 1 {
-			close(entered)
+		switch calls.Add(1) {
+		case 1:
+			close(first)
 			<-release
+		case 2:
+			close(second)
 		}
 		w.Write([]byte(`{}`))
 	})
 	gateway := f.m.CallerGateway()
-	ask := func(ctx context.Context) *httptest.ResponseRecorder {
-		rec := httptest.NewRecorder()
-		gateway.ServeHTTP(rec, httptest.NewRequest("GET", RoutePrefix+"/v1/capabilities", nil).
-			WithContext(nexcallers.WithPrincipal(ctx, nexcallers.Principal{ID: f.id})))
-		return rec
+	ask := func() chan int {
+		code := make(chan int, 1)
+		go func() {
+			rec := httptest.NewRecorder()
+			r := httptest.NewRequest("GET", RoutePrefix+"/v1/capabilities", nil)
+			gateway.ServeHTTP(rec, r.WithContext(nexcallers.WithPrincipal(r.Context(), nexcallers.Principal{ID: f.id})))
+			code <- rec.Code
+		}()
+		return code
 	}
-	first := make(chan int)
-	go func() { first <- ask(context.Background()).Code }()
-	<-entered
-	gone, cancel := context.WithCancel(context.Background())
-	cancel()
-	ask(gone)
-	assert.EqualValues(t, 1, calls.Load(), "the second waited, and its client left")
+	status := func(code chan int) int {
+		select {
+		case c := <-code:
+			return c
+		case <-time.After(20 * time.Second):
+			return 0
+		}
+	}
+	f.m.listWait = time.Millisecond
+	a := ask()
+	<-first
+	assert.Equal(t, 503, status(ask()), "the slot did not come free in time")
+	f.m.listWait = time.Hour
+	b := ask()
+	select {
+	case <-second:
+		t.Error("two reads at once")
+	case <-time.After(100 * time.Millisecond): // passes however slow the host is
+	}
 	close(release)
-	assert.Equal(t, 200, <-first)
-	assert.Equal(t, 200, ask(context.Background()).Code, "the slot is free again")
+	assert.Equal(t, 200, status(a))
+	assert.Equal(t, 200, status(b), "the slot is free again")
 }

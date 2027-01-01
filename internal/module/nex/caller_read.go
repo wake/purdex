@@ -8,9 +8,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"lab.protype.tw/wake/nexen/store"
 
+	"github.com/wake/purdex/internal/httpx"
 	"github.com/wake/purdex/internal/nexcallers"
 )
 
@@ -36,7 +38,6 @@ var callerEventKinds = []string{
 var (
 	ulidPattern       = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{26}$`)
 	engineCodePattern = regexp.MustCompile(`^[a-z_]{1,64}$`)
-	errBadQuery       = errors.New("bad query")
 )
 
 // callerError is the gateway's only way to refuse: a code, and never a text of the engine's.
@@ -88,6 +89,9 @@ func (g *callerGateway) read(w http.ResponseWriter, r *http.Request, path string
 	select {
 	case g.slot <- struct{}{}:
 		defer func() { <-g.slot }()
+	case <-time.After(g.m.listSlotWait()):
+		callerError(w, http.StatusServiceUnavailable, "nex_busy")
+		return nil, false
 	case <-r.Context().Done():
 		return nil, false // the client is gone
 	}
@@ -116,37 +120,21 @@ func (g *callerGateway) read(w http.ResponseWriter, r *http.Request, path string
 	return nil, false
 }
 
-func (g *callerGateway) write(w http.ResponseWriter, obj map[string]json.RawMessage) {
-	body, err := encodeObject(obj)
-	if err != nil {
-		callerError(w, http.StatusBadGateway, "engine_error")
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(body)
+func (g *callerGateway) writePage(w http.ResponseWriter, items []map[string]json.RawMessage, next json.RawMessage) {
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": next})
 }
 
-// strictQuery parses a query that may have only the allowed parameters, each once; kind may repeat.
-func strictQuery(raw string, allowed func(string) bool) (url.Values, error) {
-	q, err := url.ParseQuery(raw)
-	if err != nil {
-		return nil, errBadQuery
-	}
-	for key, values := range q {
-		if !allowed(key) || len(values) > 1 && key != "kind" {
-			return nil, errBadQuery
-		}
-	}
-	return q, nil
-}
-
-// query is strictQuery over the names given; it answers what does not pass.
+// query parses a query that may have only the allowed parameters, each once; kind may repeat. It answers what does not pass.
 func (g *callerGateway) query(w http.ResponseWriter, r *http.Request, allowed func(string) bool) (url.Values, bool) {
-	q, err := strictQuery(r.URL.RawQuery, allowed)
-	if err != nil {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	ok := err == nil
+	for key, values := range q {
+		ok = ok && allowed(key) && (len(values) == 1 || key == "kind")
+	}
+	if !ok {
 		callerError(w, http.StatusBadRequest, "bad_query")
 	}
-	return q, err == nil
+	return q, ok
 }
 
 func oneOf(names ...string) func(string) bool {
@@ -163,7 +151,7 @@ func (g *callerGateway) handleGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if obj, ok := g.read(w, r, "/v1/executions/"+e.ID, q); ok {
-		g.write(w, callerRow(obj, g.self(r)))
+		httpx.WriteJSON(w, http.StatusOK, callerRow(obj, g.self(r)))
 	}
 }
 
@@ -177,12 +165,18 @@ func (g *callerGateway) handleList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if len(q) > store.MaxLabelCount { // each label is a subquery, and no execution has more
+	p, _ := nexcallers.PrincipalFrom(r.Context())
+	q.Set("label."+callerLabel, p.ID)
+	labels := 0
+	for key := range q {
+		if strings.HasPrefix(key, "label.") {
+			labels++
+		}
+	}
+	if labels > store.MaxLabelCount { // each is a subquery, and no execution has more
 		callerError(w, http.StatusBadRequest, "bad_query")
 		return
 	}
-	p, _ := nexcallers.PrincipalFrom(r.Context())
-	q.Set("label."+callerLabel, p.ID)
 	page, ok := g.read(w, r, "/v1/executions", q)
 	if !ok {
 		return
@@ -198,12 +192,7 @@ func (g *callerGateway) handleList(w http.ResponseWriter, r *http.Request) {
 			mine = append(mine, callerRow(row, self))
 		}
 	}
-	items, err := json.Marshal(mine)
-	if err != nil {
-		callerError(w, http.StatusBadGateway, "engine_error")
-		return
-	}
-	g.write(w, map[string]json.RawMessage{"items": items, "next_cursor": page["next_cursor"]})
+	g.writePage(w, mine, page["next_cursor"])
 }
 
 func (g *callerGateway) handleEvents(w http.ResponseWriter, r *http.Request) {
@@ -219,9 +208,36 @@ func (g *callerGateway) handleEvents(w http.ResponseWriter, r *http.Request) {
 		callerError(w, http.StatusBadRequest, "kind_not_allowed")
 		return
 	}
-	if page, ok := g.read(w, r, "/v1/executions/"+e.ID+"/events", q); ok {
-		g.write(w, map[string]json.RawMessage{"items": page["items"], "next_cursor": page["next_cursor"]})
+	page, ok := g.read(w, r, "/v1/executions/"+e.ID+"/events", q)
+	if !ok {
+		return
 	}
+	var events []map[string]json.RawMessage
+	if json.Unmarshal(page["items"], &events) != nil {
+		callerError(w, http.StatusBadGateway, "engine_error")
+		return
+	}
+	for _, e := range events {
+		if isString(e["kind"], "execution.terminal") {
+			e["payload"] = callerTerminal(e["payload"])
+		}
+	}
+	g.writePage(w, events, page["next_cursor"])
+}
+
+// callerTerminal is the one event that is rewritten: how the turn ended, without detail. That is an error text of the engine's, and
+// can hold a path or an account; the event itself cannot be left out, since it is how a caller learns that a turn is over.
+func callerTerminal(payload json.RawMessage) json.RawMessage {
+	var in map[string]json.RawMessage
+	_ = json.Unmarshal(payload, &in) // one this cannot read says nothing
+	out := map[string]json.RawMessage{}
+	for _, f := range []string{"turn_id", "reason", "state"} {
+		if v, ok := in[f]; ok {
+			out[f] = v
+		}
+	}
+	raw, _ := json.Marshal(out) // values that just decoded: cannot fail
+	return raw
 }
 
 // callerKinds is the kinds to ask the engine for: all a caller may see when it names none, since no filter would mean every event

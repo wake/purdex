@@ -282,16 +282,16 @@ Nexen 的列表沒有 `principal_id` 這個過濾條件，所以分兩步：
 - `lease` 只留 `expires_at` 與新增的 `mine`（是不是自己的），不給持有者名稱。
 - `reject_reason` 是引擎的錯誤原文，可能帶帳號 uuid，所以不給。被拒絕看 `state` 是 `rejected`，原因由管理者查。建立的 200 回應也可能是 `rejected`，同樣處理。
 
-**事件**不改寫內容，但只給白名單內的種類。事件頁（`/v1/executions/{id}/events`）與串流（`/v1/events`）套同一份名單。Nexen 的這兩條路由本來就支援 `kind` 過濾，閘道每次都帶上名單；呼叫者自己帶的 `kind` 只能縮小它，帶名單外的回 400 `kind_not_allowed`。
+**事件**只給白名單內的種類，內容不改寫，唯一例外是 `execution.terminal`：只留 `turn_id`、`reason`、`state`。它的 `detail` 和 `reject_reason` 一樣是引擎的錯誤原文，可能帶主機路徑或帳號識別碼；這一種又不能不給，`reason` 是固定詞彙，夠判斷怎麼結束。事件內文裡的 session id 不處理，它不是憑證。事件頁（`/v1/executions/{id}/events`）與串流（`/v1/events`）套同一份名單。Nexen 的這兩條路由本來就支援 `kind` 過濾，閘道每次都帶上名單；呼叫者自己帶的 `kind` 只能縮小它，帶名單外的回 400 `kind_not_allowed`。
 
 - 給：`assistant`、`user`、`result`、`tool_use`、`tool_result`、`stream_event`、`stream_snapshot`、`execution.terminal`、`execution.interrupted`、`execution.turn_stalled`、`execution.state_changed`、`execution.title_changed`。
 - 「等結束、拿回答」需要的都在名單裡：
 
 | 要做的事 | 看哪一種 |
 |---|---|
-| 這一輪結束了沒、怎麼結束的 | `execution.terminal`（帶 `turn_id`、`reason`、`state`） |
+| 這一輪結束了沒、怎麼結束的 | `execution.terminal`（只有 `turn_id`、`reason`、`state`） |
 | 最後的回答 | `result`；逐段的內容是 `assistant`，邊跑邊顯示用 `stream_event` |
-| 被停掉 | `execution.interrupted`；正在跑的那一輪被終止時也有它 |
+| 被停掉 | `execution.interrupted`；`source` 是 `terminated` 代表整筆執行被終止 |
 | 一開始就被拒絕 | 不看事件：建立的回應 `state` 就是 `rejected` |
 
 - 不給，理由各異：
@@ -315,7 +315,7 @@ Nexen 的列表沒有 `principal_id` 這個過濾條件，所以分兩步：
 - email：Nexen 只在兩處用到它，一是 `GET /v1/host`（不開放），二是挑選帳號時的內部比對。沒有任何事件或列帶它。
 - label：帳號在 Nexen 裡沒有 label 這個欄位。最接近的是設定檔裡取的 `account_id`，內嵌版沒有接帳號設定，所以它永遠是代表主機登入的固定值。就算日後接了，上面兩張名單也都不含它。
 - 引擎回非 2xx 時，閘道只留狀態碼與 `code`，丟掉錯誤文字。那段文字可能帶帳號 id、別的用戶端名稱或主機路徑。
-- 明確准許留下的兩項：`result` 與 `assistant` 裡 CLI 回報的 API 錯誤原文，以及 `execution.terminal` 的 `detail`，後者可能帶帳號 uuid，不會帶 email。事件內容不改寫，而這兩種又非給不可。
+- 明確准許留下的：`result` 與 `assistant` 裡 CLI 回報的 API 錯誤原文。這兩種非給不可，內容也不改寫。
 - `execution.error` 只在引擎寫不進自己的資料庫時出現，那時不會有 `execution.terminal`。對方要自己設等待上限，再查單筆的 `state`。
 
 **已確認：模型看得到帳號 email，閘道擋不住。** lead 在 2026-12-31 用 Claude Code 2.1.358 實測：照 `N/sandbox/confined_args.go` 的旗標與環境變數，在空目錄用 haiku 跑兩輪短的 `claude -p`。模型直接答出帳號 email。
@@ -433,6 +433,9 @@ daemon 的 log 只寫呼叫者 id、名稱、動作與結果。
 | `confined` 啟動時讓 CLI 拿不到帳號身分 | 已確認模型看得到帳號 email（§7.5）。可能的做法是給子行程獨立的設定目錄，可行性未驗 |
 | 委派可帶單輪時限 | 只有全主機一個設定，現在由 Purdex 巡查代替（§8.3） |
 | 列表可用 `principal_id` 過濾 | 現在靠 label 查、再逐筆核對（§7.3） |
+| 列表只算當頁的事件數 | 現在每次列表都掃整張事件表。Purdex 只限制呼叫者合計同時一個讀取、等不到名額回 503 `nex_busy` |
+| 事件頁有位元組上限 | 現在只限筆數，整頁先進記憶體。超過 32 MiB 回 502 `response_too_large`，要縮小 `limit` |
+| 引擎自己的 log 不寫錯誤原文 | 標題刷新失敗等會寫出路徑。只在主機的 log 裡，不會給呼叫者 |
 | 單筆事件的重播只掃那一筆 | 現在會掃整張事件表（§7.4） |
 
 ## 13. 威脅模型
@@ -538,6 +541,6 @@ capability 最後才宣告，呼叫端看不到它就不該使用。
 5. 單輪時限用 5 秒一次的巡查，獨立一期。
 6. 超時用指定輪次的中斷；同一輪連續三次沒被確認就改用終止，稽核分開記（§8.3）。撤銷仍是終止。
 7. 換權杖有一小段停用，可以接受（§14）。
-8. `execution.terminal` 的 `detail` 不濾（§7.5）。
+8. `execution.terminal` 拿掉 `detail`（§7.5；2027-01-01 改，原本不濾）。
 
 還沒定：模型看得到帳號 email 要怎麼處理（§7.5）。lead 去問使用者。
