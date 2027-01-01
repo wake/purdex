@@ -690,3 +690,30 @@ describe('the busy budget belongs to its members', () => {
     expect(r.q.takeSendNowNotice()).toEqual(busy)
   })
 })
+
+describe('what a press is told while the ledger is not here', () => {
+  it('linked but not yet watching, and nothing to mark: the session is not ready, no request', async () => {
+    const r = rig({ live: false })
+    r.evidence(false, false, true)
+    await r.press()
+    expect(r.run).not.toHaveBeenCalled()
+    expect(r.q.takeSendNowNotice()).toEqual({ kind: 'refused', reason: 'no_owner' })
+  })
+})
+
+describe('the members a busy budget was used on are let go with it', () => {
+  const batch = (q: SendQueue) => (q as unknown as { intent: { batch: Set<unknown> } }).intent.batch
+
+  it.each(['answered', 'everyone left', 'retired'])('%s', async (how) => {
+    const r = rig()
+    const id = await r.queued('one')
+    await r.press()
+    await r.answer({ kind: 'refused', reason: 'busy' })
+    expect(batch(r.q).size).toBe(1)
+    if (how === 'retired') r.q.retire(() => {})
+    else if (how === 'everyone left') { r.stage(id, 'read'); await wait(1000) }
+    else { await wait(1000); await r.answer({ kind: 'sent_now' }) }
+    await flush()
+    expect(batch(r.q).size).toBe(0)
+  })
+})

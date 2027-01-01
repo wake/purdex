@@ -102,7 +102,8 @@ export class SendNowIntent {
     if (fresh.length === 0 && rows.length === 0) {
       if (this.asking || this.marked()) return // a repeat
       if (!this.host.live()) {
-        this.notice = { kind: 'refused', reason: 'offline' }
+        // linked: the ledger of this connection is not whole yet, which is not a lost link
+        this.notice = { kind: 'refused', reason: this.host.linked() ? 'no_owner' : 'offline' }
         this.host.emit()
         return
       }
@@ -164,8 +165,15 @@ export class SendNowIntent {
     if (this.retry) clearTimeout(this.retry)
     for (const e of this.host.entries()) delete e.rush
     this.marks = []
+    this.dropBudget()
     this.run = null
     this.engaged = false
+  }
+
+  /** The retries used, and the members they were used on (held by reference: let go with the count). */
+  private dropBudget(): void {
+    this.tries = 0
+    this.batch.clear()
   }
 
   private marked(): boolean {
@@ -209,7 +217,7 @@ export class SendNowIntent {
       this.arm(now)
     }
     this.engaged = this.asking !== null || this.marked()
-    if (!this.engaged) this.tries = 0
+    if (!this.engaged) this.dropBudget()
     this.host.pump()
   }
 
@@ -220,7 +228,7 @@ export class SendNowIntent {
     const rows = this.marks.filter((m) => m.rush === 'wait')
     if (waiting.length === 0 && rows.length === 0) return
     if (waiting.some((e) => whereIs(e, this.host.stagesMode(), now) === 'way')) return
-    if (![...waiting, ...rows].some((m) => this.batch.has(m))) this.tries = 0
+    if (![...waiting, ...rows].some((m) => this.batch.has(m))) this.dropBudget()
     for (const e of [...waiting, ...rows]) e.rush = 'going'
     this.asking = { members: true, cut: false } // before anything is told: a re-entry finds the request outside
     this.host.emit()
@@ -257,7 +265,7 @@ export class SendNowIntent {
       this.retry = setTimeout(() => this.again(), BUSY_RETRY_BASE_MS * 2 ** this.tries++)
       return
     }
-    this.tries = 0
+    this.dropBudget()
     const empty = o.kind === 'refused' && o.reason === 'nothing_queued'
     const cut = empty && (asked.cut || this.host.queueCut()) // the daemon may have read fewer rows than there are
     if (o.kind === 'sent_now' || (empty && !cut)) {
