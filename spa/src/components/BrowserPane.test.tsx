@@ -6,6 +6,7 @@ import { createTab } from '../types/tab'
 import { getPrimaryPane } from '../lib/pane-tree'
 import { useBrowserLastUrlStore } from '../stores/useBrowserLastUrlStore'
 import { useI18nStore } from '../stores/useI18nStore'
+import { useUndoToast } from '../stores/useUndoToast'
 
 afterEach(() => {
   cleanup()
@@ -23,6 +24,21 @@ describe('BrowserPane', () => {
     const { container } = render(<BrowserPane paneId="p2" url="https://example.com" />)
     const div = container.querySelector('[data-browser-pane="p2"]')
     expect(div).toBeInTheDocument()
+  })
+})
+
+// The page is drawn over all of the App's HTML: a notice at the bottom of the window would be under it.
+describe('BrowserPane and a notice', () => {
+  afterEach(() => useUndoToast.setState({ toast: null, notice: null, queued: [] }))
+
+  it('leaves room at the bottom while there is one', () => {
+    ;(window as unknown as Record<string, unknown>).electronAPI = { openBrowserView: () => {} }
+    render(<BrowserPane paneId="p2" url="https://example.com" />)
+    expect(screen.queryByTestId('browser-notice-room')).toBeNull()
+    act(() => useUndoToast.getState().show('lost', () => {}, 'Copy', { persistent: true }))
+    expect(screen.queryByTestId('browser-notice-room')).not.toBeNull()
+    act(() => useUndoToast.getState().dismissNotice())
+    expect(screen.queryByTestId('browser-notice-room')).toBeNull()
   })
 })
 

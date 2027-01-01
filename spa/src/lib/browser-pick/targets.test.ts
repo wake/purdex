@@ -4,11 +4,15 @@ import { useExecutionListStore } from '../../stores/useExecutionListStore'
 import { useExecutionStore } from '../../stores/useExecutionStore'
 import { useTabStore } from '../../stores/useTabStore'
 import { createTab, type PaneContent, type Tab } from '../../types/tab'
+import { useAgentStore } from '../../stores/useAgentStore'
+import { useNexHostStore } from '../../stores/useNexHostStore'
+import { conversationKey, useConversationStore } from '../../stores/useConversationStore'
+import { compositeKey } from '../composite-key'
 import { conversationAt, pickTargets } from './targets'
 
-const h = vi.hoisted(() => ({ hidden: new Set<string>(), ready: new Set<string>(), labels: new Map<string, string>() }))
+const h = vi.hoisted(() => ({ hidden: new Set<string>(), ready: new Set<string>(), none: new Set<string>(), labels: new Map<string, string>() }))
 vi.mock('../shown-hosts', async (orig) => ({ ...(await orig<typeof import('../shown-hosts')>()), isRefShownNow: (ref: string) => !h.hidden.has(ref) }))
-vi.mock('../conversations/pane-composer', () => ({ composerOf: (id: string) => (h.ready.has(id) ? 'key' : undefined) }))
+vi.mock('../conversations/pane-composer', () => ({ composerOf: (id: string) => (h.ready.has(id) ? 'key' : undefined), hasNoComposer: (id: string) => h.none.has(id) }))
 vi.mock('../host-look', () => ({ hostLookOf: (ref: string) => ref, hostLabel: (ref: string) => ref.toUpperCase() }))
 vi.mock('../pane-display-label', () => ({
   paneDisplayLabelNow: (c: PaneContent) => { const id = c.kind === 'tmux-session' ? c.sessionCode : c.kind === 'execution' ? c.executionId : ''; return h.labels.get(id) ?? id },
@@ -34,7 +38,10 @@ const view = (tabId: string, paneId: string, code: string, v: 'deck' | 'chat' = 
 const ids = () => pickTargets('b', t).map((x) => x.paneId)
 
 beforeEach(() => {
-  h.hidden.clear(); h.ready.clear(); h.labels.clear()
+  h.hidden.clear(); h.ready.clear(); h.none.clear(); h.labels.clear()
+  useAgentStore.setState({ agentTypes: {} })
+  useNexHostStore.setState({ byHost: {} })
+  useConversationStore.setState({ byKey: {} })
   useSessionViewStore.setState({ byPane: {} })
   useExecutionListStore.setState({ byHost: {} })
   useExecutionStore.setState({ executions: {} })
@@ -115,5 +122,49 @@ describe('pickTargets', () => {
     show([['b', BROWSER]], ...Array.from({ length: 31 }, (_, i): [string, PaneContent][] => [[`p${i}`, worker(`e${i}`)]]))
     expect(['p0', 'p30'].map((id, i) => conversationAt(i ? 't31' : 't1', id))).toEqual(['execution\0h1\0e0', 'execution\0h1\0e30'])
     expect([conversationAt('t0', 'b'), conversationAt('t1', 'p30'), conversationAt('gone', 'p0')]).toEqual([undefined, undefined, undefined])
+  })
+
+  const rebuilt = (over = {}) => session('s1', 'h1', { rebuild: { agent: { type: 'cc', sessionId: 'sid' }, ...over } })
+  const caps = (send: string, status = 'live') => useConversationStore.setState({ byKey: { [conversationKey('h1', 'sid')]: { status, doc: { capabilities: { send } } } } } as never)
+  const given: [string, () => void, object?][] = [
+    ['its mounted pane said it has no input', () => h.none.add('p')],
+    ['another agent runs in it', () => useAgentStore.setState({ agentTypes: { [compositeKey('h1', 's1')]: 'codex' } })],
+    ['its agent has exited', () => {}, { agentExited: { at: 1, reason: 'exit' } }],
+    ['its host does not serve conversations', () => useNexHostStore.setState({ byHost: { h1: { daemonCapabilities: [] } } } as never)],
+    ['the conversation held for it cannot be sent to', () => caps('not_wired')],
+  ]
+  it.each(given)('leaves out one of another tab when %s', (_what, arrange, rebuild) => {
+    show([['b', BROWSER]], [['p', rebuilt(rebuild)]])
+    view('t1', 'p', 's1')
+    arrange()
+    expect(ids()).toEqual([])
+    // it is still the same conversation, only without an input
+    expect(conversationAt('t1', 'p')).toBeDefined()
+  })
+
+  it.each([
+    ['nothing is held for it', () => {}],
+    ['it can be sent to', () => caps('keys')],
+    ['what is held is from before the connection was lost', () => caps('not_wired', 'reconnecting')],
+    ['what is held is for another host', () => useConversationStore.setState({ byKey: { [conversationKey('h2', 'sid')]: { status: 'live', doc: { capabilities: { send: 'not_wired' } } } } } as never)],
+  ])('keeps one of another tab when %s', (_what, arrange) => {
+    show([['b', BROWSER]], [['p', rebuilt()]])
+    view('t1', 'p', 's1')
+    arrange()
+    expect(ids()).toEqual(['p'])
+  })
+
+  it('keeps one of another tab whose mounted input is there, whatever is held for the session it ran before', () => {
+    show([['b', BROWSER]], [['p', rebuilt()]])
+    view('t1', 'p', 's1')
+    caps('not_wired')
+    h.ready.add('p')
+    expect(ids()).toEqual(['p'])
+  })
+
+  it('leaves out a worker of another tab that said it has no input', () => {
+    show([['b', BROWSER]], [['w', worker('e1')]])
+    h.none.add('w')
+    expect(ids()).toEqual([])
   })
 })

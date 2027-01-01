@@ -814,6 +814,7 @@
   "browser.dev_tools": "開發者工具",
   "browser.pick": "選取元素",
   "browser.pick_copy": "複製",
+  "browser.pick_lost": "選取的元素沒有放進去：這個對話現在沒有輸入框",
   "browser.find_placeholder": "在網頁中尋找",
   "browser.download.show": "在 Finder 顯示",
   "browser.download.failed": "下載失敗",

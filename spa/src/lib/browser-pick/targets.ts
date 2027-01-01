@@ -3,8 +3,14 @@ import type { Pane, PaneContent } from '../../types/tab'
 import { sessionBinding, selectSessionView, useSessionViewStore, type SessionView } from '../../stores/useSessionViewStore'
 import { useExecutionListStore } from '../../stores/useExecutionListStore'
 import { useExecutionStore } from '../../stores/useExecutionStore'
+import { useAgentStore } from '../../stores/useAgentStore'
+import { conversationKey, useConversationStore } from '../../stores/useConversationStore'
+import { useNexHostStore } from '../../stores/useNexHostStore'
 import { useTabStore } from '../../stores/useTabStore'
-import { composerOf } from '../conversations/pane-composer'
+import { compositeKey } from '../composite-key'
+import { knownWithoutConversation } from '../conversations/known-without-conversation'
+import { composerOf, hasNoComposer } from '../conversations/pane-composer'
+import { terminalCanSend } from '../conversations/terminal-adapter'
 import { hostLabel, hostLookOf } from '../host-look'
 import { resolveExecutionHostId } from '../nex/resolve-host'
 import { workerEndedKind } from '../nex/worker-ended'
@@ -56,6 +62,21 @@ export function conversationAt(tabId: string, paneId: string): string | undefine
   return pane && conversationIn(tabId, pane)?.conversation
 }
 
+/** For a pane of another tab, which is likely not mounted: is it already known that it has no input? One that cannot be told is listed. */
+function knownWithoutInput({ id, content }: Pane): boolean {
+  if (composerOf(id) !== undefined) return false
+  if (hasNoComposer(id)) return true
+  if (content.kind !== 'tmux-session') return false
+  const { hostId, sessionCode, rebuild } = content
+  const live = useAgentStore.getState().agentTypes[compositeKey(hostId, sessionCode)]
+  if (knownWithoutConversation(content, live, useNexHostStore.getState().byHost[hostId]?.daemonCapabilities)) return true
+  const sessionId = rebuild?.agent?.sessionId
+  const held = sessionId ? useConversationStore.getState().byKey[conversationKey(hostId, sessionId)] : undefined
+  // while it reconnects, what is held may be from before Claude Code came back
+  const capabilities = held?.status === 'live' ? held.doc.capabilities : undefined
+  return !!capabilities && !terminalCanSend(capabilities)
+}
+
 /** Those of the tab of `fromPaneId` first, then in the order of the tabs. */
 export function pickTargets(fromPaneId: string, t: TFunction): PickTarget[] {
   const { tabs, tabOrder } = useTabStore.getState()
@@ -65,7 +86,7 @@ export function pickTargets(fromPaneId: string, t: TFunction): PickTarget[] {
     return panes.flatMap((pane) => {
       const shown = conversationIn(tabId, pane)
       // The panes of this tab are mounted: one without an input has no box to type in.
-      if (!shown || (sameTab && composerOf(pane.id) === undefined)) return []
+      if (!shown || (sameTab ? composerOf(pane.id) === undefined : knownWithoutInput(pane))) return []
       return [{ tabId, paneId: pane.id, ...shown, label: paneDisplayLabelNow(pane.content, t), sameTab }]
     })
   })

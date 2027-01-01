@@ -16,6 +16,7 @@ import { useSendQueueDriver } from '../../hooks/useSendQueueDriver'
 import { bindAdapter } from '../../lib/conversations/deck-adapter'
 import { draftKey } from '../../lib/conversations/draft-memory'
 import { retireStaleSessions } from '../../lib/conversations/pane-release'
+import { useNoPaneComposer } from '../../lib/conversations/pane-composer'
 import { retiringInFlight, sendQueueFor, subscribeRetiring, type QueueEntry } from '../../lib/conversations/send-queue'
 import { registerWorkerLease, workerAdapter } from '../../lib/conversations/worker-adapter'
 import { runningToolName, workerBackground } from '../../lib/nex/worker-live'
@@ -113,6 +114,7 @@ export default function WorkerDeckPane({ hostId, executionId, isActive, isFocusT
   const [footerShown, setFooterShown] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const menuAnchor = useRef<HTMLButtonElement>(null)
+  useNoPaneComposer(paneId, !!problem || endedNow || conversation.state === 'unreadable')
 
   if (problem) {
     const text = problem === 'not_found' ? t('execution.not_found')

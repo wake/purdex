@@ -10,6 +10,7 @@ import { useActivationFocus } from '../../hooks/useActivationFocus'
 import type { PaneConversation } from '../../hooks/useConversationOfPane'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { conversationBinding, openPanel, type PanelContent } from '../../lib/conversations/panel-memory'
+import { useNoPaneComposer } from '../../lib/conversations/pane-composer'
 import { ConversationHostContext } from './conversation-host'
 import { DeckUnreadable } from './DeckUnreadable'
 import { DeckView, type DeckViewProps } from './DeckView'
@@ -67,6 +68,11 @@ export function DeckPane({ paneId, conversation, isActive, isFocusTarget, onSwit
     requestFind(findKey(paneId, conversation.sessionId))
   }
 
+  const entry = conversation.state === 'ready' ? conversation.entry : undefined
+  const failed = entry?.status === 'error' && entry.doc.turns.length === 0
+  const empty = entry?.status === 'live' && entry.doc.turns.length > 0 && entry.doc.turns.every((tn) => tn.items.length === 0)
+  useNoPaneComposer(paneId, failed || empty)
+
   let body
   if (conversation.state === 'off') {
     // The pane is not a Claude Code session (or its host does not serve conversations): nothing to read, and no auto-switch.
@@ -75,9 +81,9 @@ export function DeckPane({ paneId, conversation, isActive, isFocusTarget, onSwit
     body = <DeckUnreadable reason={conversation.reason} retry={conversation.retry} onSwitchToTerminal={onSwitchToTerminal} />
   } else if (conversation.state === 'resolving' || !conversation.entry || conversation.entry.status === 'unreadable') {
     body = <div data-testid="deck-loading" className="flex h-full items-center justify-center text-sm text-text-muted">{t('deck.loading')}</div>
-  } else if (conversation.entry.status === 'error' && conversation.entry.doc.turns.length === 0) {
+  } else if (failed) {
     body = <DeckUnreadable reason="unreachable" onSwitchToTerminal={onSwitchToTerminal} />
-  } else if (conversation.entry.status === 'live' && conversation.entry.doc.turns.length > 0 && conversation.entry.doc.turns.every((tn) => tn.items.length === 0)) {
+  } else if (empty) {
     // D11 / spec §7: a first turn with no items is unreadable, not a deck with nothing in it. It becomes the deck by itself
     // the moment an item lands.
     body = <DeckUnreadable reason="empty" onSwitchToTerminal={onSwitchToTerminal} />
