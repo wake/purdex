@@ -48,7 +48,8 @@ async function runSend(paneKey: string, sessionId: string, body: (stop: (o: Send
   running.set(sessionId, paneKey)
   notes.delete(sessionId)
   publish(sessionId)
-  const stop = (outcome: SendOutcome): void => { notes.set(sessionId, { outcome }) }
+  // the composer's text a refusal may carry is not kept: nothing here shows it
+  const stop = (outcome: SendOutcome): void => { notes.set(sessionId, { outcome: outcome.kind === 'refused' ? { kind: 'refused', reason: outcome.reason, status: outcome.status } : outcome }) }
   let entered = false
   try {
     await withNamedLock<Promise<void>>(lockName(sessionId), () => { entered = true; return body(stop) }, async () => stop({ kind: 'busy' }))

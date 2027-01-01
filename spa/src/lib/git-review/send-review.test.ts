@@ -150,6 +150,16 @@ describe('what each outcome means', () => {
     expect(result.current.note?.outcome).toEqual(sample[kind])
   })
 
+  it('a refusal is noted without the composer text it carried', async () => {
+    comments(1)
+    bind()
+    const p = start()
+    await flush()
+    calls[0].answer({ kind: 'refused', reason: 'input_not_empty', status: 409, input: 'zq-synthetic-draft' })
+    await p
+    expect(renderHook(() => useReviewSend(SID)).result.current.note).toEqual({ outcome: { kind: 'refused', reason: 'input_not_empty', status: 409 } })
+  })
+
   it('refused with text_left_in_terminal may have run', async () => {
     comments(1)
     bind()
