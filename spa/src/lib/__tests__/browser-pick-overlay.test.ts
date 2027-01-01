@@ -27,7 +27,7 @@ const h = vi.hoisted(() => {
   HTMLElement.prototype.showPopover = function () { if (state.noPopover) throw new Error('no popover') }
   const { matches } = Element.prototype
   Element.prototype.matches = function (this: Element, s: string) { return s === ':popover-open' ? this.isConnected && state.open : matches.call(this, s) }
-  Element.prototype.checkVisibility = function () { if (state.broken) throw new Error('secret of the page'); return this !== state.cover }
+  Element.prototype.checkVisibility = function () { if (state.broken) throw new Error('secret of the page'); return this !== state.cover && (this as HTMLElement).style.opacity !== '0' }
   Range.prototype.getClientRects = () => [{}] as unknown as DOMRectList
   Object.defineProperty(HTMLElement.prototype, 'isContentEditable', { configurable: true, get: () => false })
   vi.stubGlobal('CSS', { escape: (s: string) => s })
@@ -89,6 +89,8 @@ describe('the box', () => {
       picker.start(4)
       gone()
       vi.advanceTimersByTime(1000)
+      // Without waiting for a click.
+      expect(send).toHaveBeenCalledTimes(1)
       picker.pick(5, 6)
       expect(send.mock.calls).toEqual([[4, null]])
       expect(vi.getTimerCount()).toBe(0)
@@ -111,6 +113,7 @@ describe('picking', () => {
   it.each([
     ['reading throws', () => { picker.start(3); h.state.broken = true; picker.pick(5, 6) }],
     ['the box went just before the click', () => { picker.start(3); box()!.remove(); picker.pick(5, 6) }],
+    ['the box was made transparent just before the click', () => { picker.start(3); box()!.style.setProperty('opacity', '0', 'important'); picker.pick(5, 6) }],
     ['there is no element', () => { picker.start(3); h.state.under = null; picker.pick(5, 6) }],
     ['the box cannot be shown', () => { h.state.noPopover = true; picker.start(3) }],
     ['the box cannot be made, as in an SVG document', () => {

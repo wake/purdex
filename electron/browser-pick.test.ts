@@ -108,6 +108,8 @@ describe('attachPick', () => {
     mouse('mouseUp')
     mouse('mouseDown', { button: 'right' })
     mouse('mouseUp', { button: 'right' })
+    mouse('mouseDown')
+    mouse('mouseUp', { button: 'right' })
     expect(answer(pick, { id: 1, picked: ELEMENT })).toBeNull()
     expect(pick.active).toBe(true)
     pick.stop()

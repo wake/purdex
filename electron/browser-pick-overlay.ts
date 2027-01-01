@@ -112,7 +112,7 @@ export function installPicker(send: (id: number, picked: PickedElement | null) =
     },
     pick(x, y) {
       guarded(() => {
-        const el = current?.box && open(current.box) ? under(x, y) : undefined
+        const el = current?.box && open(current.box) && visible(current.box) ? under(x, y) : undefined
         // Gone before reading, or the box counts among the page's elements.
         if (current?.box) remove.call(current.box)
         end(el ? readElement(el) : null)
