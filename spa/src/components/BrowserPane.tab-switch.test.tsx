@@ -228,7 +228,7 @@ describe('the keyboard across tab switches', () => {
 // Its page is a native layer over the App: hidden with the tab's HTML alone it stays on show, over the next tab.
 describe('a browser tab that is kept alive (#4648)', () => {
   const A = 'http://localhost:1/'
-  const setup = () => {
+  const setup = (without?: 'browserViewFocus') => {
     let sizes: (() => void)[] = []
     vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => { run(0); return 0 })
     vi.stubGlobal('ResizeObserver', class {
@@ -241,9 +241,10 @@ describe('a browser tab that is kept alive (#4648)', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ x: 1, y: 2, width: 30, height: 40 } as DOMRect)
     const states = new Set<(id: string, state: unknown) => void>()
     const api = {
-      openBrowserView: vi.fn(), closeBrowserView: vi.fn(), navigateBrowserView: vi.fn(), resizeBrowserView: vi.fn(),
+      openBrowserView: vi.fn(), closeBrowserView: vi.fn(), navigateBrowserView: vi.fn(), resizeBrowserView: vi.fn(), browserViewFocus: vi.fn(),
       onBrowserViewStateUpdate: (cb: (id: string, state: unknown) => void) => { states.add(cb); return () => states.delete(cb) },
     }
+    if (without) delete (api as Partial<typeof api>)[without]
     ;(window as unknown as Record<string, unknown>).electronAPI = api
     resetAndRegisterBuiltinModules()
     registerModule({ id: 'dashboard', name: 'Dashboard', panes: [{ kind: 'dashboard', component: () => null }] })
@@ -266,6 +267,12 @@ describe('a browser tab that is kept alive (#4648)', () => {
     show('dash')
     resized()
     expect(api.resizeBrowserView.mock.calls.slice(1)).toEqual([[paneId, { x: -10000, y: 2, width: 30, height: 40 }]])
+  })
+
+  it('leaves its page where it is in an App that cannot take the keyboard back: typing would go on into a page nobody sees', () => {
+    const { api, show } = setup('browserViewFocus')
+    show('dash')
+    expect(api.resizeBrowserView).not.toHaveBeenCalled()
   })
 
   it('comes back in its place to the very page it was on: nothing is opened, loaded or let go of', () => {
