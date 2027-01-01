@@ -60,6 +60,14 @@ const deferred = <T,>() => { let resolve!: (v: T) => void; let reject!: (e: unkn
 /** Holds the next read and gives the handle that answers it. */
 const holdRead = () => { const d = deferred<Snapshot>(); api.snapshot.mockImplementationOnce(() => d.promise); return d }
 
+/** A snapshot frame in a history window whose item the daemon no longer has: the increment answers `snap`, which takes the window. */
+const replacedWithItemGone = async (snap: Snapshot) => {
+  api.increment.mockImplementationOnce(async () => ({ kind: 'snapshot', snapshot: snap }))
+  api.snapshot.mockImplementationOnce(async () => { throw new ConversationApiError(404, 'item_not_found') })
+  lastSock().opts.onFrame({ type: 'conversation.snapshot', seq: 2, value: snap } as Frame)
+  await flush()
+}
+
 /** Open, then jump to turn `at`: the window is at-2..at+2. */
 const jumped = async (at = 10) => {
   store().acquire(H, S)
@@ -136,7 +144,7 @@ describe('loadAfter', () => {
   it.each([
     ['a jump', async () => { await store().jumpTo(H, S, 'u60') }, range(58, 62)],
     ['returnToLive', async () => { await store().returnToLive(H, S) }, range(80, 99)],
-    ['a replacing snapshot', async () => { lastSock().opts.onFrame({ type: 'conversation.snapshot', seq: 2, value: window(70, 100) } as Frame) }, range(70, 99)],
+    ['a replacing snapshot whose item is gone', async () => { await replacedWithItemGone(window(70, 100)) }, range(70, 99)],
   ])('is void after %s made while it is read', async (_name, act, left) => {
     await jumped()
     const page = holdRead()
@@ -345,12 +353,12 @@ describe('a stream being resumed', () => {
     expect(olderAsked()).toBe(0)
   })
 
-  it('does not ask for a page kept out for a window that a snapshot replaced', async () => {
+  it('does not ask for a page kept out for a window that a snapshot replaced because its item is gone', async () => {
     await jumped()
     const page = holdRead()
     const run = store().loadAfter(H, S)
     await store().loadBefore(H, S)
-    lastSock().opts.onFrame({ type: 'conversation.snapshot', seq: 2, value: window(70, 100) } as Frame)
+    await replacedWithItemGone(window(70, 100))
     page.resolve(answer({ turns: 20, before: 33 }))
     await run
     await flush()
