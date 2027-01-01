@@ -160,7 +160,7 @@ describe('SessionInput outcomes', () => {
     render(ui())
     type('x'); enter()
     await tick(UNDO_MS)
-    expect(screen.getByTestId('queued-message')).toHaveTextContent('scroll or copy mode')
+    expect(screen.getByTestId('queued-message')).toHaveTextContent('terminal is scrolled back')
   })
 
   it('a lost connection mid-submit: resending needs a second confirmation, then goes out as a new message', async () => {
@@ -203,7 +203,7 @@ describe('SessionInput outcomes', () => {
     type('x'); enter()
     await tick(UNDO_MS)
     expect(screen.getByTestId('queued-message')).toHaveAttribute('data-state', 'failed')
-    expect(screen.getByTestId('queued-message')).toHaveTextContent('terminal input has text')
+    expect(screen.getByTestId('queued-message')).toHaveTextContent('input box still has text')
     expect(screen.getByRole('textbox')).toBeInTheDocument()
     rerender(ui({ capabilities: { send: 'not_wired' } }))
     expect(screen.getByTestId('session-input-disabled')).toBeInTheDocument()

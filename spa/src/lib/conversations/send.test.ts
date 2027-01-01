@@ -194,6 +194,12 @@ describe('submitTyped (POST /api/sessions/{code}/submit)', () => {
     [404, { reason: 'not_found', error: 'not_found' }, { kind: 'rejected', status: 404, code: 'not_found' }],
     [500, { reason: 'internal', error: 'internal' }, { kind: 'rejected', status: 500, code: 'internal' }],
     [503, { reason: 'unavailable', error: 'unavailable' }, { kind: 'rejected', status: 503, code: 'unavailable' }],
+    // a proxy's answer says nothing of whether the daemon ran it
+    [502, { reason: 'bad_gateway', error: 'bad_gateway' }, { kind: 'unknown' }],
+    [504, {}, { kind: 'unknown' }],
+    [500, {}, { kind: 'unknown' }],
+    [503, { message: 'upstream' }, { kind: 'unknown' }],
+    [409, { error: 'pane_busy' }, { kind: 'unknown' }],
   ])('%i %j -> %j', async (status, body, want) => {
     fetchMock.mockImplementation(() => json(status, body))
     await expect(run()).resolves.toEqual(want)
@@ -273,14 +279,14 @@ describe('typedSendPort', () => {
 })
 
 describe('outcomeMessage for the typed route', () => {
-  it('handed, keys caption, no_instance and every classified refusal have their own message; an unknown reason carries its code', () => {
+  it('handed, keys caption, no_instance and every classified refusal have their own message; an unknown reason shows no code', () => {
     const reasons = ['input_not_empty', 'dialog_open', 'pane_busy', 'waiting', 'generation', 'no_owner_yet', 'text_left_in_terminal', 'busy']
     const keys = [
       outcomeMessage({ kind: 'handed', mode: 'fill' }).key, outcomeMessage({ kind: 'handed', mode: 'keys' }).key, outcomeMessage({ kind: 'no_instance' }).key,
       ...reasons.map((r) => outcomeMessage({ kind: 'refused', reason: r, status: 409 }).key),
     ]
     expect(new Set(keys).size).toBe(keys.length)
-    expect(outcomeMessage({ kind: 'refused', reason: 'pane_mismatch', status: 409 })).toMatchObject({ key: 'deck.send.refused_other', params: { code: 'pane_mismatch' } })
+    expect(outcomeMessage({ kind: 'refused', reason: 'pane_mismatch', status: 409 })).toEqual({ key: 'deck.send.refused_other', tone: 'error' })
     expect(outcomeMessage({ kind: 'refused', reason: 'text_left_in_terminal', status: 409 }).tone).toBe('warn')
   })
 })

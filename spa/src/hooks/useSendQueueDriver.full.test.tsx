@@ -116,12 +116,11 @@ describe('a resumed stream and the full stage list', () => {
     const { q, id } = await sendOne()
     frame('conversation.changes', incr('e:1'))
     stages([{ client_msg_id: id, stage: 'failed', at: 1_002_000, reason: 'input_not_empty' }])
-    const failed = mark()
     await resume()
     stages([], true)
     expect(q.entries()[0]).toMatchObject({ state: 'failed', stage: { stage: 'failed', reason: 'input_not_empty' } })
-    expect(mark()).toBe(failed)
-    expect(buttons()).toEqual([t('deck.send.retry'), t('deck.send.dismiss')])
+    expect(screen.getByTestId('queued-message')).toHaveTextContent(t('deck.send.refused.input_not_empty'))
+    expect(buttons()).toEqual([t('deck.to_terminal'), t('deck.send.retry'), t('deck.send.dismiss')])
   })
 
   it('a full list that still has it leaves it 「在佇列」, however long after', async () => {

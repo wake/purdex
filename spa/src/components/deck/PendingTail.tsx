@@ -5,6 +5,7 @@
 //  - the App's send queue (QueuedMessages): the same frame with Undo, Up in an empty box calls them back.
 import { useEffect } from 'react'
 import { useI18nStore } from '../../stores/useI18nStore'
+import { selectSubmitResetV1, useNexHostStore } from '../../stores/useNexHostStore'
 import { draftKey } from '../../lib/conversations/draft-memory'
 import { unboundSendPort } from '../../lib/conversations/send'
 import { sendQueueFor, type HeaderRow, type QueueEntry } from '../../lib/conversations/send-queue'
@@ -46,13 +47,16 @@ interface Props {
   queued: readonly HeaderQueued[]
   /** 'chat': your own messages sit on the right in the delivered bubble's shape. Default 'deck': full-width blocks. */
   layout?: 'deck' | 'chat'
+  /** Absent for a worker. */
+  onSwitchToTerminal?: () => void
 }
 
-export function PendingTail({ paneKey, hostId, sessionId, queued, layout = 'deck' }: Props) {
+export function PendingTail({ paneKey, hostId, sessionId, queued, layout = 'deck', onSwitchToTerminal }: Props) {
   const t = useI18nStore((s) => s.t)
   const key = draftKey(paneKey, hostId, sessionId)
   const queue = sendQueueFor(key, () => unboundSendPort(hostId, sessionId))
   const tb = useTakeBackState(key)
+  const canReset = useNexHostStore(selectSubmitResetV1(hostId)) && sessionId !== ''
   // the rows the deck renders, for Up (is there a Claude Code queue to take back?) and to end the hide after a take-back once the header caught up
   const userRowsSig = JSON.stringify(queued.filter((q) => q.source !== 'peer').map((q) => ({ text: q.text, at: q.at })))
   useEffect(() => { setHeaderUserRows(key, JSON.parse(userRowsSig) as HeaderRow[]) }, [key, userRowsSig])
@@ -80,7 +84,9 @@ export function PendingTail({ paneKey, hostId, sessionId, queued, layout = 'deck
         className={layout === 'chat' ? 'flex flex-col items-end gap-2' : 'flex flex-col gap-2'}
         canUndo={adapterOf(key)?.recall !== false}
         onUndo={(id) => { takeBackHeld(key, queue, id) }}
-        onResend={(id) => { queue.resend(id) }}
+        onResend={(id, reset) => { queue.resend(id, reset) }}
+        canReset={canReset}
+        onSwitchToTerminal={onSwitchToTerminal}
         onDismiss={(id) => queue.dismiss(id)}
         onTakeBack={takeBack}
         busy={tb.busy}

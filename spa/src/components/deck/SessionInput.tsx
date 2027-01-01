@@ -232,7 +232,7 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
   const hintText = hint ? t(hint.key, hint.params) : ''
   return (
     <div data-testid="session-input">
-      {!pendingInStream && <QueuedMessages entries={entries} onUndo={undo} onTakeBack={canTakeBack(dKey) ? () => { void takeBackQueued(dKey, queue) } : undefined} busy={tb.busy} onResend={(id) => { queue.resend(id) }} onDismiss={(id) => queue.dismiss(id)} />}
+      {!pendingInStream && <QueuedMessages entries={entries} onUndo={undo} onTakeBack={canTakeBack(dKey) ? () => { void takeBackQueued(dKey, queue) } : undefined} busy={tb.busy} onResend={(id) => { queue.resend(id) }} onSwitchToTerminal={onSwitchToTerminal} onDismiss={(id) => queue.dismiss(id)} />}
       {noMod ? (
         <div data-testid="session-input-disabled" className="flex items-center gap-2 border-t border-border-subtle px-3 py-2 deck-t-up text-text-muted">
           <span>{t('deck.send.no_mod')}</span>

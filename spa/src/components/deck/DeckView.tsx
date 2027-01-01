@@ -208,7 +208,7 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
             )}
             {!empty && doc.detached && <NewerBelowRow testId="deck-newer-below" onClick={toBottom} />}
             {!empty && !live?.hidden && <LiveTurnLine turns={doc.turns} status={doc.header?.status} background={background} tool={live?.tool} />}
-            <PendingTail paneKey={paneId} hostId={hostId} sessionId={sessionId} entries={pending} queued={headerQueued} />
+            <PendingTail paneKey={paneId} hostId={hostId} sessionId={sessionId} entries={pending} queued={headerQueued} onSwitchToTerminal={onSwitchToTerminal} />
             {tail}
           </DeckRevealContext.Provider>
         </FoldContext.Provider>

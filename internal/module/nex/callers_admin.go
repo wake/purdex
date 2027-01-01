@@ -211,6 +211,7 @@ func (m *Module) handleRevokeCaller(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		m.callersFailed(w, "revoke", err)
 	default:
+		m.callerStreams.closeAll(id) // after the write: a stream that opens now sees it
 		if revoked {
 			m.logf("nex: caller %s revoked", id)
 		}
