@@ -27,12 +27,21 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); forgetJumpsOfPane(PANE); forgetScrollMemosWithPrefix(PANE) })
 
-const press = (view: 'deck' | 'chat') => {
-  render(views[view](true))
+/** Puts the reader away from the end, so that a scroll seen later is the intent's and not the follow of the stream. */
+const scrolledUp = (box: HTMLElement) => {
+  Object.defineProperty(box, 'scrollHeight', { configurable: true, value: 2000 })
+  Object.defineProperty(box, 'clientHeight', { configurable: true, value: 500 })
+  Object.defineProperty(box, 'scrollTop', { configurable: true, writable: true, value: 300 })
+  fireEvent.scroll(box)
   const scrollTo = vi.fn()
-  screen.getByTestId(`${view}-scroll`).scrollTo = scrollTo as never
-  fireEvent.click(screen.getByTestId(`${view}-newer-below`))
+  box.scrollTo = scrollTo as never
   return scrollTo
+}
+const press = (view: 'deck' | 'chat') => {
+  const { rerender } = render(views[view](true))
+  const scrollTo = scrolledUp(screen.getByTestId(`${view}-scroll`))
+  fireEvent.click(screen.getByTestId(`${view}-newer-below`))
+  return { scrollTo, land: () => rerender(views[view](false)) }
 }
 
 describe.each(['deck', 'chat'] as const)('the newer-messages row of the %s', (view) => {
@@ -46,21 +55,17 @@ describe.each(['deck', 'chat'] as const)('the newer-messages row of the %s', (vi
   })
 
   it('goes back to the live window, then to the bottom once it landed', async () => {
-    let land!: (ok: boolean) => void
-    returnToLive.mockReturnValue(new Promise((r) => { land = r }))
-    const scrollTo = press(view)
+    const { scrollTo, land } = press(view)
     expect(returnToLive).toHaveBeenCalledTimes(1)
     expect(scrollTo).not.toHaveBeenCalled()
-    await act(async () => { land(true) })
+    land()
     expect(scrollTo).toHaveBeenCalled()
   })
 
   it('does not scroll when a jump was asked for after the press (#4273)', async () => {
-    let land!: (ok: boolean) => void
-    returnToLive.mockReturnValue(new Promise((r) => { land = r }))
-    const scrollTo = press(view)
+    const { scrollTo, land } = press(view)
     act(() => { requestJump(findKey(PANE, 's'), { unitId: 'peer:none', turnIndex: 99 }) })
-    await act(async () => { land(true) })
+    land()
     expect(scrollTo).not.toHaveBeenCalled()
   })
 })
