@@ -2,6 +2,7 @@
 // both do it, at activation (a tab switch, a view switch) and again when the input shows up late (the conversation was still resolving when
 // the pane was activated, so the frame took the focus and the input mounted a moment after). It does not take the focus from somebody who is
 // using something else, and it leaves the choice question in the dock alone.
+import { modalIsUp } from '../../lib/modal-up'
 
 export type FocusInputResult =
   /** The input has the focus (caret at the end of the draft). */
@@ -27,7 +28,7 @@ export function isEditable(el: Element | null): boolean {
 export function focusSessionInput(root: HTMLElement | null, opts: { frameOnly?: boolean; request?: boolean } = {}): FocusInputResult {
   if (!root) return 'no_input'
   // a modal dialog is up: nothing here takes the focus from it, not even the pane's frame
-  if (document.querySelector('[aria-modal="true"], dialog[open]')) return 'busy'
+  if (modalIsUp()) return 'busy'
   const input = root.querySelector<HTMLTextAreaElement>('[data-testid="session-input"] textarea')
   if (!input) return 'no_input'
   if (root.querySelector('[data-testid="dock-card"]')) return 'asking'

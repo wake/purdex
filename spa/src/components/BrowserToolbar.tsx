@@ -15,6 +15,7 @@ import { useHostStore } from '../stores/useHostStore'
 import { useI18nStore } from '../stores/useI18nStore'
 
 export interface BrowserToolbarProps {
+  paneId: string
   url: string
   /** A host pane: whose localhost the address bar means. */
   hostId?: string
@@ -33,9 +34,12 @@ export interface BrowserToolbarProps {
   pickDisabled?: boolean
   /** `at`: the "⋯" button's bottom-left corner. Absent: no button. */
   onMenu?: (at: { x: number; y: number }) => void
+  /** Cmd-L: called before the address bar takes the focus, which it cannot while the keyboard is in the page. */
+  onFocusUrl?: () => void
 }
 
 export function BrowserToolbar({
+  paneId,
   url,
   hostId,
   canGoBack,
@@ -50,6 +54,7 @@ export function BrowserToolbar({
   onPick,
   pickDisabled,
   onMenu,
+  onFocusUrl,
 }: BrowserToolbarProps) {
   const t = useI18nStore((s) => s.t)
   const [editValue, setEditValue] = useState('')
@@ -77,13 +82,15 @@ export function BrowserToolbar({
   )
 
   useEffect(() => {
-    const handler = () => {
+    const handler = (e: Event) => {
+      if ((e as CustomEvent).detail !== paneId) return
+      onFocusUrl?.()
       inputRef.current?.focus()
       inputRef.current?.select()
     }
     document.addEventListener('browser:focus-url', handler)
     return () => document.removeEventListener('browser:focus-url', handler)
-  }, [])
+  }, [paneId, onFocusUrl])
 
   const navBtnClass = 'p-1 rounded hover:bg-surface-hover disabled:opacity-30 transition-colors'
 

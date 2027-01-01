@@ -5,10 +5,13 @@ import { BrowserLoadError } from './BrowserLoadError'
 import { BrowserFindBar } from './BrowserFindBar'
 import { BrowserDownloadRows } from './BrowserDownloadRows'
 import { deliverPicked } from '../lib/browser-pick/deliver'
-import { findKey, requestFind } from '../lib/conversations/find-memory'
+import { findKey, readFind, requestFind } from '../lib/conversations/find-memory'
 import { isFindShortcut } from '../lib/find-shortcut'
+import { modalIsUp } from '../lib/modal-up'
 import { useBrowserViewState } from '../hooks/useBrowserViewState'
 import { useBrowserViewResize } from '../hooks/useBrowserViewResize'
+import { useActivationFocus } from '../hooks/useActivationFocus'
+import { isEditable } from './deck/focus-input'
 import { useI18nStore } from '../stores/useI18nStore'
 import { useUndoToast } from '../stores/useUndoToast'
 import { canOpenBrowserPane } from '../lib/browser-pane-open'
@@ -47,6 +50,21 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
     else window.electronAPI.openHostBrowserView?.(opened.at, paneId, opened.from, hostId)
     return () => { window.electronAPI?.closeBrowserView?.(paneId) }
   }, [paneId, opened, hostId, canOpen])
+
+  // After the open: main focuses only a view it already holds as active. In a frame, so that StrictMode's remount asks again.
+  useActivationFocus(isActive, isFocusTarget, (cause) => {
+    // COMPAT(browser-focus) revisit:2027-04-30 使用中的 App 都有這個方法之後，拿掉這個判斷
+    if (!window.electronAPI?.browserViewFocus || !canOpen || !currentUrl) return
+    if (readFind(findKey(paneId, 'browser')).open) return
+    if (modalIsUp()) return
+    if (cause !== 'request' && isEditable(document.activeElement)) return
+    void window.electronAPI.browserViewFocus(paneId, true)
+  }, { raf: true })
+
+  // A tab that is kept alive closes no view when it is left, and the page would keep the keyboard.
+  useEffect(() => {
+    if (isActive) return () => { void window.electronAPI?.browserViewFocus?.(paneId, false) }
+  }, [paneId, isActive])
 
   // Asks main for the current state, so it has to come after the open: asked first, a pane that changed host would be
   // answered with the old host's view and record its page under the new one. A pane that opens nothing does not ask.
@@ -117,6 +135,7 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
     (newUrl: string) => window.electronAPI?.navigateBrowserView?.(paneId, newUrl),
     [paneId],
   )
+  const handleFocusUrl = useCallback(() => { void window.electronAPI?.browserViewFocus?.(paneId, false) }, [paneId])
   // Main draws the menu natively: an HTML one would sit under the view.
   const handleMenu = useCallback(
     (at: { x: number; y: number }) => window.electronAPI?.browserViewMenu?.(paneId, at, {
@@ -150,6 +169,7 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
   return (
     <div className="flex flex-col h-full" data-browser-pane={paneId} onKeyDownCapture={handlePickEsc} onKeyDown={handleFindKey}>
       <BrowserToolbar
+        paneId={paneId}
         url={currentUrl}
         hostId={hostId}
         canGoBack={state.canGoBack}
@@ -160,6 +180,7 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
         onReload={handleReload}
         onStop={handleStop}
         onNavigate={handleNavigate}
+        onFocusUrl={handleFocusUrl}
         picking={state.picking}
         onPick={canPick ? () => pick(!state.picking) : undefined}
         pickDisabled={!state.picking && state.pickable === false}

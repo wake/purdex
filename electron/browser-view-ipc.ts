@@ -7,6 +7,7 @@ import type { MiniWindowManager } from './mini-browser-window'
 import { choosePickTarget } from './browser-pick-menu'
 import { showBrowserMenu } from './browser-view-menu'
 import { closeFind } from './browser-find'
+import { focusApp, focusPage, leavePage } from './browser-focus'
 import { pageAddress } from './browser-pick-result'
 
 // Open a URL in the OS default browser, scheme-guarded and never rejecting.
@@ -79,7 +80,10 @@ export function registerBrowserViewIpc(
   handlePane('browser-view:print', (paneId) => manager.print(paneId))
   appIpc.handle('browser-view:destroy', (event, paneId) => {
     const win = BrowserWindow.fromWebContents(event.sender)
-    if (win && isPaneId(paneId)) manager.destroy(paneId, win)
+    if (!win || !isPaneId(paneId)) return
+    const entry = manager.getEntry(paneId)
+    if (entry?.window === win) leavePage(entry)
+    manager.destroy(paneId, win)
   })
 
   // --- Mini browser window ---
@@ -114,6 +118,10 @@ export function registerBrowserViewIpc(
     if (typeof text === 'string' && text.length <= MAX_FIND_LENGTH && typeof forward === 'boolean') entry.find.find(text, forward)
   })
   handleTabPane('browser-view:find-close', closeFind)
+  handleTabPane('browser-view:focus', (entry, page) => {
+    if (page === true) focusPage(entry)
+    else if (page === false) focusApp(entry)
+  })
   handleTabPane('browser-view:pick', (entry, on) => {
     if (on === true) entry.pick.start()
     else if (on === false) entry.pick.stop()
