@@ -87,8 +87,6 @@ func callersOwn(method, path string) (status int) {
 // of the admin. The routes come from the source, so one added later is tried too.
 func TestCallerChain_NeverReachesMainMux(t *testing.T) {
 	f := newCallerChain(nil, nex.CallerAuthKey, nex.CallerGatewayKey)
-	ticket, err := f.c.Tickets.GenerateFor(devices.Caller{Admin: true})
-	require.NoError(t, err)
 	paths := map[string]bool{"/": true, "/nothing/here": true}
 	for _, p := range []string{"", "/v1/host", "/v1/events", "/v1/executions/x/prelude", "/v1/executions/x/tasks", "/v1/executions/x/attachments/x",
 		"/v1/executions/x/messages/void", "/v1/executions/x/peer-messages", "/v1/executions/x/permissions/x", "/v1/executions/x/attach"} {
@@ -113,9 +111,13 @@ func TestCallerChain_NeverReachesMainMux(t *testing.T) {
 			require.Equal(t, before+1, f.gateway, "%s %s", method, p)
 		}
 		if !otherChain("GET", p) && callersOwn("GET", p) == 0 {
+			ticket, err := f.c.Tickets.GenerateFor(devices.Caller{Admin: true}) // one for each: it is good for 30 seconds only
+			require.NoError(t, err)
 			rec := f.do("GET", p+"?ticket="+ticket, chainCallerToken, func(r *http.Request) { wsUpgrade(r) })
 			require.Equal(t, http.StatusForbidden, rec.Code, "handshake %s", p)
 			require.Contains(t, rec.Body.String(), "caller_forbidden", "handshake %s", p)
+			_, unused := f.c.Tickets.ValidateCaller(ticket)
+			require.True(t, unused, "%s: the caller's request used up the admin's ticket", p)
 		}
 		require.Equal(t, http.StatusNoContent, f.do("OPTIONS", p, chainCallerToken).Code, "OPTIONS %s", p)
 		require.Zero(t, f.inner, "%s reached the modules' routes", p)
@@ -129,8 +131,6 @@ func TestCallerChain_NeverReachesMainMux(t *testing.T) {
 			require.Zero(t, f.inner, "%s %s reached the modules' routes", method, p)
 		}
 	}
-	_, unused := f.c.Tickets.ValidateCaller(ticket)
-	assert.True(t, unused, "the caller's requests used up the admin's ticket")
 }
 
 // The routes that take no general bearer do the same with a caller's token as without: none of them sees a caller.
