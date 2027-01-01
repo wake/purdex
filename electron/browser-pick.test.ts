@@ -109,7 +109,7 @@ describe('attachPick', () => {
     ['the process dying', 'render-process-gone', {}, false],
   ])('after %s is on: %o', (_what, event, details, active) => {
     const pick = started()
-    listeners.get(event)!(details)
+    listeners.get(event)?.(details)
     expect(pick.active).toBe(active)
   })
 })

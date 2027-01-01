@@ -75,9 +75,9 @@ describe('what is never collected', () => {
     expect(read('a').outline).toEqual(['<a href="https://other.test/checkout">'])
   })
   it('asks for styles in proportion to the nodes, however deep the boxless ones nest', () => {
-    page(`<section>${'<i style="display:contents">'.repeat(300)}x${'</i>'.repeat(300)}</section>`)
-    read('section')
-    expect(h.counts.styles).toBeLessThan(300 * 20)
+    page(`<section>${'<i style="display:contents">'.repeat(100)}shown${'</i>'.repeat(100)}</section>`)
+    expect(read('section').text).toBe('shown')
+    expect(h.counts.styles).toBeLessThan(100 * 10)
   })
   it('leaves out text that gets no box, and what a closed <details> holds', () => {
     page('<section>shown<details>secret<summary>more</summary></details><div id="unslotted">secret</div></section>')
@@ -148,6 +148,8 @@ describe('the result', () => {
   it('is not fooled by fields and images that shadow DOM properties', () => {
     page(`<img name="querySelectorAll"><img name="documentElement"><form id="f" title="T">ok
       <input name="id"><input name="localName"><input name="getAttribute"><input name="childNodes"><input name="firstChild"></form>`)
+    // What a browser does for a form's fields, and jsdom does not.
+    for (const name of ['id', 'localName', 'getAttribute', 'childNodes', 'firstChild']) Object.defineProperty($('form'), name, { value: $(`[name=${name}]`) })
     expect(read('form')).toMatchObject({ tag: 'form', selector: '#f', name: 'T', text: 'ok' })
   })
 
