@@ -15,7 +15,7 @@ import { create } from 'zustand'
  * the toast until the user closes it (`dismissNotice`). A later persistent notice replaces an earlier one, unless that one has an action:
  * then the later one waits in `queued` until it is closed, so the offer is not lost.
  */
-type Notice = { message: string; action?: () => void; actionLabel?: string }
+type Notice = { message: string; action?: () => void; actionLabel?: string; waited?: boolean }
 
 interface UndoToastState {
   toast: {
@@ -41,8 +41,8 @@ export const useUndoToast = create<UndoToastState>()((set) => ({
     set((s) => {
       if (!opts?.persistent) return { toast: { message, action, actionLabel } }
       const notice = { message, action, actionLabel }
-      // one that waits has not been seen yet, so it is not replaced
-      return s.notice?.action || s.queued.length ? { queued: [...s.queued, notice] } : { notice }
+      // one that waited may not have been seen yet, so it is not replaced
+      return s.notice?.action || s.notice?.waited ? { queued: [...s.queued, { ...notice, waited: true }] } : { notice }
     }),
   dismiss: () => set({ toast: null }),
   dismissNotice: () => set((s) => ({ notice: s.queued[0] ?? null, queued: s.queued.slice(1) })),

@@ -11,6 +11,7 @@ describe('knownWithoutConversation', () => {
     ['another agent runs', content(), 'codex', served],
     ['the recorded agent has exited and none is reported', exited, undefined, served],
     ['an empty live type says nothing, and the record says exited', exited, '', served],
+    ['none is reported and the record names another agent', content({ agent: { type: 'codex' } }), undefined, served],
     ['the host does not serve conversations', content(), 'cc', ['session.launch.v1']],
   ] as const)('is sure when %s', (_when, c, live, caps) => {
     expect(knownWithoutConversation(c, live, caps)).toBe(true)
@@ -18,9 +19,9 @@ describe('knownWithoutConversation', () => {
 
   it.each([
     ['Claude Code is reported, whatever the record says', exited, 'cc', served],
+    ['none is reported and the record names Claude Code', content({ agent: { type: 'cc' } }), undefined, served],
     ['nothing is known', content(), undefined, undefined],
     ['the capabilities are not read', content(), undefined, null],
-    ['the record names another agent that has not exited', content({ agent: { type: 'codex' } }), undefined, served],
   ] as const)('is not sure when %s', (_when, c, live, caps) => {
     expect(knownWithoutConversation(c, live, caps)).toBe(false)
   })

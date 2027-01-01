@@ -124,6 +124,16 @@ describe('GlobalUndoToast — a notice with a button', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('one that waited is not replaced either, as it may not have been seen: the copy can fail at once', () => {
+    say('first', () => say('first again', () => {}))
+    render(<GlobalUndoToast />)
+    act(() => { say('second') })
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
+    expect(screen.getByRole('alert').querySelector('span')?.textContent).toBe('second')
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.getByRole('alert').querySelector('span')?.textContent).toBe('first again')
+  })
+
   it('leaves a notice without one as it was', () => {
     say('first')
     render(<GlobalUndoToast />)
