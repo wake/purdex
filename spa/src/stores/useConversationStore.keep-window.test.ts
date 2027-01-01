@@ -130,6 +130,19 @@ describe('a reconnect answered with a snapshot, in a history window', () => {
     expect(doc()).toMatchObject({ detached: false, cursor: 'f:1' })
   })
 
+  it.each([[400, 'bad_around'], [500, 'too_large']])('takes the newest window when the read would be refused every time (%i %s)', async (status, code) => {
+    await jumped()
+    restart()
+    api.snapshot.mockImplementationOnce(apiError(status, code))
+    await reconnect()
+    expect(indexes()).toEqual(range(80, 99))
+    expect(doc()).toMatchObject({ detached: false, cursor: 'f:1' })
+    expect(socks.list).toHaveLength(2)
+    expect(lastSock().opts.cursor).toBe('f:1')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(api.increment).toHaveBeenCalledTimes(1) // no retry is waiting
+  })
+
   it.each([['a network error', async () => { throw new TypeError('offline') }], ['a 500', apiError(500, 'read_failed')]])('keeps the window through %s and retries', async (_n, fail) => {
     await jumped()
     restart()

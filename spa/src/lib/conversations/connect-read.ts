@@ -5,6 +5,9 @@ import { ConversationApiError, fetchConversationIncrement, fetchConversationSnap
 import { applyAround, applyChanges, applySnapshot, windowAnchor, type ConversationDoc } from './model'
 import type { Snapshot } from './types'
 
+/** Refusals the same `around` would get again (gone, over the id or size limit): retrying them would keep the stream closed for good. */
+const NOT_KEEPABLE: readonly string[] = ['item_not_found', 'item_not_shown', 'bad_around', 'too_large']
+
 export interface ConnectRead {
   doc: () => ConversationDoc | undefined
   /** The connect attempt this is for has been replaced or stopped. */
@@ -45,13 +48,15 @@ export async function readConnect(hostId: string, sessionId: string, req: Connec
   }
 }
 /**
- * The held window read again: `around` goes over the snapshot (null: nothing to keep, it is no window or its item is not there any more)
+ * The held window read again: `around` goes over the snapshot (null: nothing to keep, it is no window or the daemon will not give it)
  * as long as the document still holds `turns`. Undefined: `gone`. A window that changes while it is read is asked for again. Any other
  * failure is thrown.
  */
 async function readKeptWindow(
   hostId: string, sessionId: string, { doc, gone, signal, rearm }: ConnectRead,
 ): Promise<{ turns: ConversationDoc['turns'] | undefined; around: Snapshot | null } | undefined> {
+  // shortcut: one read holds at most 200 turns and the daemon's size cap; a longer window comes back shorter (over the size cap, the
+  // oldest turns go first). Page it back together if readers lose their place.
   for (let held = doc(); held?.detached; held = doc()) {
     const anchor = windowAnchor(held)
     if (!anchor) break
@@ -60,7 +65,7 @@ async function readKeptWindow(
     try {
       around = await fetchConversationSnapshot(hostId, sessionId, { turns: anchor.turns, around: anchor.itemId, signal })
     } catch (err) {
-      if (!(err instanceof ConversationApiError && (err.code === 'item_not_found' || err.code === 'item_not_shown'))) throw err
+      if (!(err instanceof ConversationApiError && NOT_KEEPABLE.includes(err.code))) throw err
     }
     if (gone()) return undefined
     if (doc()?.turns === held.turns) return { turns: held.turns, around }
