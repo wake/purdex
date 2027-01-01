@@ -54,39 +54,47 @@ func TestJSONString(t *testing.T) {
 	}
 }
 
-func TestResolveCallerCwd(t *testing.T) {
+func TestCallerCwdPath(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	dir := filepath.Join(root, "chat")
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "sub"), 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Join(root, "chat-2"), 0o755))
+	dir, beside := filepath.Join(root, "chat"), filepath.Join(root, "chat-2")
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "sub", "deep"), 0o755))
+	require.NoError(t, os.MkdirAll(beside, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "file"), nil, 0o600))
-	require.NoError(t, os.Symlink(filepath.Join(root, "chat-2"), filepath.Join(dir, "out")))
-	require.NoError(t, os.Symlink(filepath.Join(dir, "sub"), filepath.Join(root, "in")))
-	for asked, want := range map[string]string{
-		dir: dir, dir + "/": dir, dir + "/sub": dir + "/sub", dir + "/./sub": dir + "/sub", dir + "/..x": "", root + "/in": dir + "/sub",
-		dir + "/sub/..": "", root + "/chat-2/../chat": "", dir + "/..": "", dir + "/../chat-2": "", root + "/chat-2": "", dir + "/out": "", dir + "/file": "", dir + "/none": "", "chat": "", ".": "", "": "", "/": "",
+	for link, target := range map[string]string{
+		dir + "/inside": dir + "/sub", dir + "/out": beside, dir + "/back": "../chat-2/../chat/sub", dir + "/back-absent": "../absent/../chat/sub",
+		dir + "/dangling": root + "/absent", dir + "/loop": "loop", root + "/in": dir + "/sub",
 	} {
-		got, ok := resolveCallerCwd(dir, asked)
+		require.NoError(t, os.Symlink(target, link))
+	}
+	for asked, want := range map[string]string{
+		dir: dir, dir + "/": dir, dir + "/sub": dir + "/sub", dir + "/./sub/deep": dir + "/sub/deep",
+		// by its name it is the directory, and nothing else is looked at
+		dir + "/sub/..": dir, beside + "/../chat": dir, root + "/absent/../chat": dir,
+		dir + "/..": "", dir + "/../chat-2": "", beside: "", root + "/absent": "", dir + "/file": "", dir + "/none": "", "chat": "", ".": "", "": "", "/": "",
+		dir + "/inside": "", dir + "/inside/deep": "", dir + "/out": "", dir + "/back": "", dir + "/back-absent": "", dir + "/dangling": "", dir + "/loop": "", root + "/in": "",
+	} {
+		got, ok := callerCwdPath(dir, asked)
 		assert.Equal(t, want != "", ok, asked)
 		if ok {
 			assert.Equal(t, want, got, asked)
 		}
 	}
-	assert.True(t, inCallerDir("/a", "/a/é"))
-	assert.False(t, inCallerDir("/a", "/a/\xff"), "not what the engine would get")
 	t.Chdir(dir)
-	_, ok := resolveCallerCwd(dir, "sub")
+	_, ok := callerCwdPath(dir, "sub")
 	assert.False(t, ok, "a relative one that would be inside")
 
 	require.NoError(t, os.Rename(dir, dir+"-moved"))
-	_, ok = resolveCallerCwd(dir, dir)
+	_, ok = callerCwdPath(dir, dir)
 	assert.False(t, ok, "gone")
-	require.NoError(t, os.Symlink(filepath.Join(root, "chat-2"), dir))
-	_, ok = resolveCallerCwd(dir, dir)
-	assert.False(t, ok, "it leads elsewhere now")
-	_, ok = resolveCallerCwd(dir, root+"/chat-2")
-	assert.False(t, ok)
+	for _, target := range []string{beside, dir + "-moved"} {
+		require.NoError(t, os.Symlink(target, dir))
+		for _, asked := range []string{dir, dir + "/sub", target} {
+			_, ok = callerCwdPath(dir, asked)
+			assert.False(t, ok, "%s, now a symlink to %s", asked, target)
+		}
+		require.NoError(t, os.Remove(dir))
+	}
 }
 
 // createFixture is a caller and a good request of its, with members replaced (nil removes one).

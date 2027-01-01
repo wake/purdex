@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"unicode/utf8"
 )
 
 // callerBodyMax is how large a body a caller can send (caller token spec §5.4).
@@ -81,22 +80,17 @@ func jsonString(raw json.RawMessage) (s string, ok bool) {
 	return s, len(raw) > 0 && raw[0] == '"' && json.Unmarshal(raw, &s) == nil
 }
 
-// resolveCallerCwd is the directory a caller asked for with its symlinks resolved, if it is the registered one or below (spec §6.2).
-// Should the registered one be a symlink by now, nothing resolves to it or below. A ".." is refused: the way to it would be walked,
-// and the answer would tell whether a directory elsewhere exists.
-func resolveCallerCwd(registered, asked string) (string, bool) {
-	if !filepath.IsAbs(asked) || slices.Contains(strings.Split(asked, "/"), "..") {
+// callerCwdPath is the directory a caller asked for, if it is the registered one or below by its name, with no symlink on the way (spec
+// §6.2). The name is compared before the disk is looked at, and where a symlink leads makes no difference: otherwise the answer would
+// tell what exists elsewhere on the host. The registered one was resolved when the caller was made; a symlink there by now is refused.
+func callerCwdPath(registered, asked string) (string, bool) {
+	dir := filepath.Clean(asked)
+	if dir != registered && !strings.HasPrefix(dir, registered+"/") {
 		return "", false
 	}
-	dir, err := filepath.EvalSymlinks(asked)
-	if err != nil || !inCallerDir(registered, dir) {
+	if real, err := filepath.EvalSymlinks(dir); err != nil || real != dir {
 		return "", false
 	}
 	fi, err := os.Stat(dir)
 	return dir, err == nil && fi.IsDir()
-}
-
-// inCallerDir is the comparison of resolveCallerCwd. A name that is not UTF-8 is refused: JSON would carry another one to the engine.
-func inCallerDir(registered, dir string) bool {
-	return utf8.ValidString(dir) && (dir == registered || strings.HasPrefix(dir, registered+"/"))
 }

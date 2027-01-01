@@ -94,7 +94,7 @@ func callerCwd(registered string, raw json.RawMessage) (string, *refusal) {
 	}
 	role, _ := jsonString(mount["role"])
 	asked, _ := jsonString(mount["path"])
-	cwd, ok := resolveCallerCwd(registered, asked)
+	cwd, ok := callerCwdPath(registered, asked)
 	if role != "cwd" || !ok {
 		return "", badRequest("cwd_not_allowed")
 	}
