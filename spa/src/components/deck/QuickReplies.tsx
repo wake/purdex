@@ -17,6 +17,7 @@ import { sendQueueFor } from '../../lib/conversations/send-queue'
 import { DestructiveGuard } from '../../lib/conversations/send'
 import { planSend } from '../../lib/conversations/send-plan'
 import type { Capabilities } from '../../lib/conversations/types'
+import { onePress } from './one-press'
 
 interface Props {
   paneKey: string
@@ -81,7 +82,7 @@ export function QuickReplies({ paneKey, hostId, sessionId, capabilities, asking,
         {!collapsed && (
           <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto whitespace-nowrap [scrollbar-width:none]">
             {replies.map((r) => (
-              <button key={r.id} type="button" data-testid="quick-reply" title={r.content} aria-description={r.content} onClick={() => send(r.content)}
+              <button key={r.id} type="button" data-testid="quick-reply" title={r.content} aria-description={r.content} onClick={() => send(r.content)} onKeyDown={onePress}
                 aria-describedby={confirming !== null && confirming === textOf(r.content) ? noteId : undefined}
                 className="min-h-9 max-w-[16rem] shrink-0 cursor-pointer truncate rounded-full border border-border-subtle bg-surface-secondary px-3.5 deck-t-down text-text-secondary transition-colors hover:border-border-active hover:text-text-primary">
                 {r.title}

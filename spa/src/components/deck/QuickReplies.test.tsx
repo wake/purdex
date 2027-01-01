@@ -65,6 +65,22 @@ describe('QuickReplies', () => {
     expect(screen.getByTestId('quick-reply-note')).toBeInTheDocument()
   })
 
+  // Measured in Electron, not in jsdom: Enter on a focused button clicks on every keydown, auto-repeats included, unless the keydown is default-prevented.
+  const press = (el: HTMLElement, key: string, repeat = false) => { if (fireEvent.keyDown(el, { key, repeat })) fireEvent.click(el) }
+
+  it('a held Enter on a destructive reply is one press (#4612): it asks, and the next press sends once', () => {
+    hostReplies(['rm -rf build'], true)
+    render(ui())
+    const reply = screen.getByTestId('quick-reply')
+    press(reply, 'Enter')
+    for (let i = 0; i < 3; i++) press(reply, 'Enter', true)
+    const texts = () => sendQueueFor(KEY, () => adapter().port()).entries().map((e) => e.text)
+    expect(texts()).toEqual([])
+    expect(screen.getByTestId('quick-reply-note')).toBeInTheDocument()
+    press(reply, 'Enter')
+    expect(texts()).toEqual(['rm -rf build'])
+  })
+
   it('a pill per reply of the host\'s list', () => {
     render(ui())
     expect(screen.getAllByTestId('quick-reply').map((b) => b.textContent)).toEqual(['continue', 'run the tests'])

@@ -81,6 +81,29 @@ describe('SessionInput sending', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  // Measured in Electron, not in jsdom: Enter on a focused button clicks on every keydown, auto-repeats included, unless the keydown is default-prevented.
+  const press = (el: HTMLElement, key: string, repeat = false) => { if (fireEvent.keyDown(el, { key, repeat })) fireEvent.click(el) }
+  const sendButton = () => screen.getByRole('button', { name: /^send$/i })
+
+  it('a held Enter on the Send button is one press (#4612): it asks, and the next press sends once', async () => {
+    render(ui())
+    type('please run rm -rf build')
+    press(sendButton(), 'Enter')
+    for (let i = 0; i < 3; i++) press(sendButton(), 'Enter', true)
+    await tick(UNDO_MS)
+    expect(box().value).toBe('please run rm -rf build')
+    expect(screen.getByTestId('session-input-hint')).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+    press(sendButton(), 'Enter')
+    await tick(UNDO_MS)
+    expect(sends().map((s) => s.text)).toEqual(['please run rm -rf build'])
+  })
+
+  it('a repeated Space on the Send button is left alone (#4612 guard)', () => {
+    render(ui())
+    expect(fireEvent.keyDown(sendButton(), { key: ' ', repeat: true })).toBe(true)
+  })
+
   it('two quick sends: two ids, one at a time, in order', async () => {
     let first: ((r: Response) => void) | undefined
     fetchMock.mockImplementationOnce(() => new Promise<Response>((r) => { first = r }))
