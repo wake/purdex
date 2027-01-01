@@ -17,6 +17,17 @@ describe('recallTyped', () => {
     expect(JSON.parse(fetchMock.mock.calls[0][2].body)).toEqual({ client_msg_id: 'c1', expected_tmux_instance: 'g1' })
   })
 
+  it('200 {text, recalled} = back with the rows the daemon names', async () => {
+    const recalled = [{ at: 1, client_msg_id: 'a' }, { at: 2 }]
+    fetchMock.mockImplementation(() => json(200, { text: 'x', recalled }))
+    await expect(recallTyped('h', T, 'c1')).resolves.toEqual({ kind: 'back', text: 'x', recalled })
+  })
+
+  it.each([['not a list', {}], ['null', null], ['a row that is null', [null]], ['an `at` that is not a number', [{ at: 1 }, { at: '2' }]]])('a `recalled` that is %s counts as absent', async (_, recalled) => {
+    fetchMock.mockImplementation(() => json(200, { text: 'x', recalled }))
+    await expect(recallTyped('h', T, 'c1')).resolves.toStrictEqual({ kind: 'back', text: 'x' })
+  })
+
   it.each(['recall_empty', 'read_failed', 'clear_unknown'])('200 unknown (%s) = may have popped', async (reason) => {
     fetchMock.mockImplementation(() => json(200, { outcome: 'unknown', reason }))
     await expect(recallTyped('h', T, 'c1')).resolves.toEqual({ kind: 'may_have_popped', reason })

@@ -70,4 +70,20 @@ describe('a take-back across a tab switch', () => {
     expect(box().value).toBe('queued by claude')
     expect(screen.queryByTestId('queued-message')).toBeNull() // the entry stood for the line that came back
   })
+
+  it('with `recalled` too: the named entry is gone on return, whatever the text says', async () => {
+    const { rerender } = render(<TabContent activeTab={sessionTab} allTabs={all} />)
+    fireEvent.change(box(), { target: { value: 'queued by claude' } })
+    fireEvent.keyDown(box(), { key: 'Enter' })
+    await act(() => vi.advanceTimersByTimeAsync(UNDO_MS))
+    const { client_msg_id } = JSON.parse(fetchMock.mock.calls[0][2].body as string) as { client_msg_id: string }
+    fireEvent.click(screen.getByTestId('queued-message'))
+
+    rerender(<TabContent activeTab={dashTab} allTabs={all} />)
+    await act(async () => { answerRecall(new Response(JSON.stringify({ text: 'as the terminal had it', recalled: [{ at: 1, client_msg_id }] }))); await vi.advanceTimersByTimeAsync(0) })
+
+    rerender(<TabContent activeTab={sessionTab} allTabs={all} />)
+    expect(box().value).toBe('as the terminal had it')
+    expect(screen.queryByTestId('queued-message')).toBeNull()
+  })
 })

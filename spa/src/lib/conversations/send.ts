@@ -123,9 +123,13 @@ export async function submitTyped(hostId: string, target: SubmitTarget, text: st
   }
 }
 
+/** One row a recall took (`at` = its header row's), with its client_msg_id when the daemon's ledger knows it. */
+export interface RecalledRow { at: number; client_msg_id?: string }
+
 /** How a take-back ended (K-2b, mirrors typed_recall.go): the text came back, nothing was popped, or Up may have been pressed without the text reaching us. */
 export type RecallOutcome =
-  | { kind: 'back'; text: string }
+  /** `recalled`: the queue rows that came back, named by the daemon; absent from a daemon that does not say. */
+  | { kind: 'back'; text: string; recalled?: RecalledRow[] }
   /** The daemon declined or could not start (400 / 404 / 409 / 429 / 500 / 503): nothing was popped from Claude Code's queue. */
   | { kind: 'not_run'; reason: string; status: number }
   /** `200 unknown`, `503 keys_failed`, or no answer: Up may have popped the queue; the text may be in the terminal's input. Not retried by hand. */
@@ -144,11 +148,14 @@ export async function recallTyped(hostId: string, target: SubmitTarget, clientMs
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ac.signal,
         body: JSON.stringify({ client_msg_id: clientMsgId, expected_tmux_instance: target.instance }),
       })
-      let json: { outcome?: string; reason?: string; error?: string; text?: string } | null = null
+      let json: { outcome?: string; reason?: string; error?: string; text?: string; recalled?: RecalledRow[] } | null = null
       try { json = await res.json() } catch { /* no JSON body: the status alone */ }
       const code = typeof json?.error === 'string' && json.error ? json.error : typeof json?.reason === 'string' ? json.reason : ''
       if (res.ok) {
-        if (typeof json?.text === 'string' && json.text !== '') return { kind: 'back', text: json.text }
+        if (typeof json?.text === 'string' && json.text !== '') {
+          const named = Array.isArray(json.recalled) && json.recalled.every((r) => typeof r?.at === 'number')
+          return { kind: 'back', text: json.text, ...(named ? { recalled: json.recalled } : {}) }
+        }
         return { kind: 'may_have_popped', reason: json?.outcome === 'unknown' && json.reason ? json.reason : 'unreadable' }
       }
       if (res.status === 503 && code === 'keys_failed') return { kind: 'may_have_popped', reason: 'keys_failed' }
