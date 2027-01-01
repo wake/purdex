@@ -10,6 +10,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/wake/purdex/internal/devices"
+	"github.com/wake/purdex/internal/nexcallers"
 )
 
 // IPWhitelist restricts access by IP. Empty list = allow all.
@@ -87,6 +88,13 @@ func TokenAuth(tokenFn func() string, tickets TicketValidator) func(http.Handler
 // device principal in its context. The admin token is checked first and carries no principal; an empty admin token refuses
 // everyone (fail closed, #1950); a nil devs makes this TokenAuth.
 func TokenAuthWith(tokenFn func() string, tickets TicketValidator, devs devices.Authenticator) func(http.Handler) http.Handler {
+	return TokenAuthWithCallers(tokenFn, tickets, devs, nil)
+}
+
+// TokenAuthWithCallers is TokenAuthWith that also accepts a scoped caller's token (caller token spec §5), from this host only. The
+// request goes on with the caller in its context and no other mark, so what follows must send it to the callers' gateway and
+// nowhere else. A token that may not be used here gets the same answer as one that does not exist.
+func TokenAuthWithCallers(tokenFn func() string, tickets TicketValidator, devs devices.Authenticator, callers nexcallers.Authenticator) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			token := tokenFn()
@@ -107,6 +115,12 @@ func TokenAuthWith(tokenFn func() string, tickets TicketValidator, devs devices.
 				if devs != nil && devices.IsDeviceToken(bearer) {
 					if p, ok := devs.AuthenticateToken(bearer); ok {
 						next.ServeHTTP(w, r.WithContext(devices.WithPrincipal(r.Context(), p)))
+						return
+					}
+				}
+				if callers != nil && nexcallers.IsToken(bearer) && callerSourceAllowed(r) {
+					if p, ok := callers.AuthenticateCaller(bearer); ok {
+						next.ServeHTTP(w, r.WithContext(nexcallers.WithPrincipal(r.Context(), p)))
 						return
 					}
 				}
