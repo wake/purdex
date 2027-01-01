@@ -2,7 +2,6 @@ package nex
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -11,15 +10,12 @@ import (
 	"time"
 
 	"github.com/wake/purdex/internal/httpx"
-	"github.com/wake/purdex/internal/nexcallers"
-	"lab.protype.tw/wake/nexen/store"
 )
 
-// callerWrite is a route that changes one of a caller's executions without starting a turn (caller token spec §5.2).
+// callerWrite is a route that changes something (caller token spec §5.2).
 type callerWrite struct {
 	required, optional []string // the members of the body
 	answer             []string // the members of the engine's answer that are passed on
-	stop               bool     // it always has to work: it waits for nothing that is being started or read
 	routine            bool     // it is done over and over, so the audit has only those that are refused
 	limit              func(*Module) time.Duration
 }
@@ -33,9 +29,9 @@ var (
 	writeRelease   = callerWrite{required: []string{"lease_id"}, answer: []string{"released"}, limit: engineOpLimit}
 	writeArchive   = callerWrite{required: []string{"archived"}, optional: []string{"lease_id"}, answer: []string{"archived"}, limit: engineOpLimit}
 	writeInterrupt = callerWrite{required: []string{"lease_id"}, optional: []string{"turn_id"}, answer: []string{"turn_id", "state", "reason"},
-		stop: true, limit: func(m *Module) time.Duration { return m.engineInterruptTimeout }}
+		limit: func(m *Module) time.Duration { return m.engineInterruptTimeout }}
 	writeTerminate = callerWrite{required: []string{"lease_id"}, answer: []string{"terminated"},
-		stop: true, limit: func(m *Module) time.Duration { return m.engineTerminateTimeout }}
+		limit: func(m *Module) time.Duration { return m.engineTerminateTimeout }}
 )
 
 // callerBody reads the body of a request. Until then the connection is as callerHandler left it: nothing more is read from it, and it
@@ -82,72 +78,54 @@ func (cw callerWrite) request(body []byte) ([]byte, *refusal) {
 	return rawJSON(in), nil
 }
 
+// handleWrite is a route that starts no turn. It waits for nothing that is being started: to stop an execution its caller may first
+// have to attach to it. Nor does a revocation wait for it, since none of this costs anything.
 func (g *callerGateway) handleWrite(cw callerWrite) http.HandlerFunc {
-	count, slot := &g.requests, g.slot
-	if cw.stop {
-		count, slot = &g.stops, g.stopSlot
-	}
-	return count.limited(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := g.query(w, r, oneOf()); !ok {
+	return g.controls.limited(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := g.bodyOf(w, r)
+		if !ok {
 			return
 		}
-		body, ref := g.m.callerBody(w, r)
-		if ref == nil {
-			body, ref = cw.request(body)
-		}
+		body, ref := cw.request(body)
 		if ref != nil {
 			ref.write(w)
 			return
 		}
-		e, ok := g.owned(w, r, slot)
+		e, ok := g.owned(w, r, g.controlSlot)
 		if !ok {
 			return
 		}
-		out, ref := g.write(w, r, cw, e, body)
-		switch {
-		case ref != nil:
-			ref.write(w)
-		case out != nil:
-			httpx.WriteJSON(w, http.StatusOK, out)
+		if a, ok := w.(*callerAnswer); ok {
+			a.done = !cw.routine
 		}
+		out, ref := g.ask(r, cw, e.ID, body)
+		if ref != nil {
+			ref.write(w)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
-// write has the engine do it, and returns what the caller is told; neither when the client left before anything was done. The caller's
-// lock is free again by then, so a client that is slow to take the answer does not keep it.
-func (g *callerGateway) write(w http.ResponseWriter, r *http.Request, cw callerWrite, e store.Execution, body []byte) (map[string]json.RawMessage, *refusal) {
-	p, _ := nexcallers.PrincipalFrom(r.Context())
-	action := callerActions[r.Pattern]
-	if !cw.stop {
-		ctx, cancel := context.WithTimeout(r.Context(), g.m.callerEngineLimit())
-		unlock, err := g.m.lockCaller(ctx, p.ID)
-		cancel()
-		if r.Context().Err() != nil {
-			if err == nil {
-				unlock()
-			}
-			return nil, nil
-		}
-		if err != nil {
-			return nil, &refusal{Status: http.StatusServiceUnavailable, Code: "nex_busy"}
-		}
-		defer unlock()
-		if _, ref := g.m.validCaller(p.ID, action); ref != nil {
-			return nil, ref
-		}
+// bodyOf is the body of a request that has no query. False when it is answered.
+func (g *callerGateway) bodyOf(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	if _, ok := g.query(w, r, oneOf()); !ok {
+		return nil, false
 	}
-	if a, ok := w.(*callerAnswer); ok {
-		a.done = !cw.routine
+	body, ref := g.m.callerBody(w, r)
+	if ref != nil {
+		ref.write(w)
 	}
-	return g.ask(r, cw, e.ID, body)
+	return body, ref == nil
 }
 
-// ask sends the engine a new request, which goes on when the client leaves: what was begun gets its outcome.
+// ask sends the engine a new request, which goes on when the client leaves: what was begun gets its outcome. It returns what the
+// caller is told; or the refusal, and with it only what the audit is to know.
 func (g *callerGateway) ask(r *http.Request, cw callerWrite, id string, body []byte) (map[string]json.RawMessage, *refusal) {
 	ctx, cancel := detachedContext(r.Context(), cw.limit(g.m))
 	defer cancel()
-	_, tail, _ := strings.Cut(r.Pattern, "{id}") // the mux's own words, and not the caller's path
-	req, err := http.NewRequestWithContext(ctx, r.Method, RoutePrefix+"/v1/executions/"+id+tail, bytes.NewReader(body))
+	_, path, _ := strings.Cut(r.Pattern, " ") // the mux's own words, and not the caller's path
+	req, err := http.NewRequestWithContext(ctx, r.Method, strings.Replace(path, "{id}", id, 1), bytes.NewReader(body))
 	if err != nil {
 		return nil, badRequest("bad_request")
 	}
@@ -157,16 +135,20 @@ func (g *callerGateway) ask(r *http.Request, cw callerWrite, id string, body []b
 		panicked = true
 		g.log(r, "the engine panicked")
 	}, g.m.sys.handler)).ServeHTTP(res, req)
+	obj, err := decodeObject(res.body.Bytes())
+	made := map[string]json.RawMessage{} // what there is now although it failed, for the audit
+	if id, _ := jsonString(obj["id"]); ulidPattern.MatchString(id) {
+		made["id"] = obj["id"]
+	}
 	switch {
 	case panicked:
 		return nil, &refusal{Status: http.StatusInternalServerError, Code: "engine_error"}
 	case res.code()/100 != 2 && ctx.Err() != nil:
 		g.log(r, "the engine took too long")
-		return nil, &refusal{Status: http.StatusGatewayTimeout, Code: "engine_timeout"}
+		return made, &refusal{Status: http.StatusGatewayTimeout, Code: "engine_timeout"}
 	case res.code()/100 != 2:
-		return nil, engineRefusal(res)
+		return made, engineRefusal(res)
 	}
-	obj, err := decodeObject(res.body.Bytes())
 	if err != nil || res.overflow {
 		return nil, &refusal{Status: http.StatusBadGateway, Code: "engine_error"}
 	}

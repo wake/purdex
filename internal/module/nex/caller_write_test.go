@@ -8,13 +8,11 @@ import (
 	"net/http/httptrace"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"lab.protype.tw/wake/nexen/store"
 
 	"github.com/wake/purdex/internal/nexcallers"
 )
@@ -22,15 +20,14 @@ import (
 // callerWriteCases is a good request for each of the routes of handleWrite, and what the engine answers it.
 var callerWriteCases = []struct {
 	method, tail, body, answer, want, action string
-	stop                                     bool
 }{
-	{"POST", "/attach", `{"mode":"control"}`, `{"mode":"control","lease_id":"l1","expires_at":5,"holder":"x"}`, `{"mode":"control","lease_id":"l1","expires_at":5}`, "attach", false},
-	{"POST", "/attach", `{"mode":"observe"}`, `{"mode":"observe","stream_url":"/s","cursor":7,"state":"idle","pid":1}`, `{"mode":"observe","stream_url":"/s","cursor":7,"state":"idle"}`, "attach", false},
-	{"POST", "/attach/renew", `{"lease_id":"l1"}`, `{"mode":"control","lease_id":"l1","expires_at":6,"x":1}`, `{"mode":"control","lease_id":"l1","expires_at":6}`, "attach_renew", false},
-	{"DELETE", "/attach", `{"lease_id":"l1"}`, `{"released":true,"x":1}`, `{"released":true}`, "attach_release", false},
-	{"POST", "/archive", `{"archived":true,"lease_id":"l1"}`, `{"archived":true,"x":1}`, `{"archived":true}`, "archive", false},
-	{"POST", "/interrupt", `{"lease_id":"l1","turn_id":"t1"}`, `{"turn_id":"t1","state":"idle","reason":"interrupted","x":1}`, `{"turn_id":"t1","state":"idle","reason":"interrupted"}`, "interrupt", true},
-	{"POST", "/terminate", `{"lease_id":"l1"}`, `{"terminated":true,"x":1}`, `{"terminated":true}`, "terminate", true},
+	{"POST", "/attach", `{"mode":"control"}`, `{"mode":"control","lease_id":"l1","expires_at":5,"holder":"x"}`, `{"mode":"control","lease_id":"l1","expires_at":5}`, "attach"},
+	{"POST", "/attach", `{"mode":"observe"}`, `{"mode":"observe","stream_url":"/s","cursor":7,"state":"idle","pid":1}`, `{"mode":"observe","stream_url":"/s","cursor":7,"state":"idle"}`, "attach"},
+	{"POST", "/attach/renew", `{"lease_id":"l1"}`, `{"mode":"control","lease_id":"l1","expires_at":6,"x":1}`, `{"mode":"control","lease_id":"l1","expires_at":6}`, "attach_renew"},
+	{"DELETE", "/attach", `{"lease_id":"l1"}`, `{"released":true,"x":1}`, `{"released":true}`, "attach_release"},
+	{"POST", "/archive", `{"archived":true,"lease_id":"l1"}`, `{"archived":true,"x":1}`, `{"archived":true}`, "archive"},
+	{"POST", "/interrupt", `{"lease_id":"l1","turn_id":"t1"}`, `{"turn_id":"t1","state":"idle","reason":"interrupted","x":1}`, `{"turn_id":"t1","state":"idle","reason":"interrupted"}`, "interrupt"},
+	{"POST", "/terminate", `{"lease_id":"l1"}`, `{"terminated":true,"x":1}`, `{"terminated":true}`, "terminate"},
 }
 
 func (f *gatewayFixture) writeRequest(method, target, body string) *http.Request {
@@ -93,7 +90,8 @@ func TestCallerWrite(t *testing.T) {
 // Somebody else's execution is answered like one that is not there, and the engine hears of neither.
 func TestCallerWrite_NotMine(t *testing.T) {
 	f := newGatewayFixture(t, answerWith(200, `{}`))
-	for _, tc := range callerWriteCases {
+	type route = struct{ method, tail, body, answer, want, action string }
+	for _, tc := range append([]route{{method: "POST", tail: "/messages", body: `{"lease_id":"l1","text":"hi"}`, action: "send"}}, callerWriteCases...) {
 		absent := f.send(tc.method, "/v1/executions/"+rowAbsent+tc.tail, tc.body)
 		assert.Equal(t, 404, absent.Code, tc.action)
 		for _, id := range []string{rowOther, rowAdmin, "x"} {
@@ -138,43 +136,33 @@ func TestCallerWrite_Fields(t *testing.T) {
 	assert.Equal(t, 200, f.send("POST", "/v1/executions/"+rowMine+"/archive", `{"archived":false}`).Code, "without a lease")
 }
 
-// A stop does not wait for what is being started, nor for what is being read.
+// A stop, and the lease it needs, wait neither for what is being started nor for what is being read.
 func TestCallerWrite_StopAlways(t *testing.T) {
-	gate, reading := make(chan struct{}), make(chan struct{})
-	f := newGatewayFixture(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "GET" {
-			close(reading)
+	gate, in := make(chan struct{}), make(chan string, 2)
+	f, _ := turnFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" || r.URL.Path == "/v1/executions" {
+			in <- r.Method
 			<-gate
 		}
 		answerWith(200, `{"items":[]}`)(w, r)
 	})
-	f.m.listWait, f.m.callerEngineWait = 50*time.Millisecond, 50*time.Millisecond
-	gateway := f.m.CallerGateway()
-	check := func(why string) {
-		for _, tc := range callerWriteCases {
+	gateway, out := f.m.CallerGateway(), make(chan *httptest.ResponseRecorder, 2)
+	for _, r := range []*http.Request{f.writeRequest("POST", "/v1/executions", f.turnBody(t)), f.request("/v1/executions")} {
+		go func() {
 			rec := httptest.NewRecorder()
-			gateway.ServeHTTP(rec, f.writeRequest(tc.method, "/v1/executions/"+rowMine+tc.tail, tc.body))
-			if tc.stop {
-				assert.Equal(t, 200, rec.Code, "%s: %s", why, tc.action)
-				continue
-			}
-			assert.Equal(t, 503, rec.Code, "%s: %s", why, tc.action)
-			assert.Equal(t, "nex_busy", errorOf(rec), "%s: %s", why, tc.action)
-		}
+			gateway.ServeHTTP(rec, r)
+			out <- rec
+		}()
+		assert.Equal(t, r.Method, <-in)
 	}
-	unlock, err := f.m.lockCaller(context.Background(), f.id)
-	require.NoError(t, err)
-	check("the lock is held")
-	unlock()
-	list := make(chan struct{})
-	go func() {
-		defer close(list)
-		gateway.ServeHTTP(httptest.NewRecorder(), f.request("/v1/executions"))
-	}()
-	<-reading
-	check("a list is read")
+	for _, tc := range callerWriteCases {
+		rec := httptest.NewRecorder()
+		gateway.ServeHTTP(rec, f.writeRequest(tc.method, "/v1/executions/"+rowMine+tc.tail, tc.body))
+		assert.Equal(t, 200, rec.Code, tc.action)
+	}
 	close(gate)
-	<-list
+	assert.Equal(t, 200, answerOf(t, out).Code)
+	assert.Equal(t, 200, answerOf(t, out).Code)
 }
 
 // Somebody has the database: what was asked for is done and answered all the same.
@@ -209,7 +197,7 @@ func TestCallerWrite_AuditIsLimited(t *testing.T) {
 
 // A caller that has as many requests open as it may can still stop.
 func TestCallerWrite_StopsAreCountedApart(t *testing.T) {
-	f := newGatewayFixture(t, answerWith(200, `{}`))
+	f, _ := turnFixture(t, answerWith(200, `{}`))
 	gateway := f.m.CallerGateway()
 	serve := func(r *http.Request) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
@@ -220,7 +208,7 @@ func TestCallerWrite_StopsAreCountedApart(t *testing.T) {
 	require.NoError(t, err)
 	in, out := make(chan struct{}), make(chan *httptest.ResponseRecorder, callerMaxRequests)
 	for range callerMaxRequests {
-		r := f.writeRequest("POST", "/v1/executions/"+rowMine+"/attach", `{"mode":"control"}`)
+		r := f.writeRequest("POST", "/v1/executions", f.turnBody(t))
 		r = r.WithContext(watchedCtx{r.Context(), sync.OnceFunc(func() { in <- struct{}{} })})
 		go func() { out <- serve(r) }()
 	}
@@ -228,58 +216,13 @@ func TestCallerWrite_StopsAreCountedApart(t *testing.T) {
 		<-in
 	}
 	assert.Equal(t, 429, serve(f.request("/v1/capabilities")).Code)
-	assert.Equal(t, 429, serve(f.writeRequest("POST", "/v1/executions/"+rowMine+"/archive", `{"archived":true}`)).Code)
-	assert.Equal(t, 200, serve(f.writeRequest("POST", "/v1/executions/"+rowMine+"/interrupt", `{"lease_id":"l1"}`)).Code)
-	assert.Equal(t, 200, serve(f.writeRequest("POST", "/v1/executions/"+rowMine+"/terminate", `{"lease_id":"l1"}`)).Code)
+	assert.Equal(t, 429, serve(f.writeRequest("POST", "/v1/executions", f.turnBody(t))).Code)
+	for _, tc := range callerWriteCases {
+		assert.Equal(t, 200, serve(f.writeRequest(tc.method, "/v1/executions/"+rowMine+tc.tail, tc.body)).Code, tc.action)
+	}
 	unlock()
 	for range callerMaxRequests {
 		assert.Equal(t, 200, answerOf(t, out).Code)
-	}
-}
-
-// readRows tells when an execution has been read.
-type readRows struct {
-	rowsByID
-	read *atomic.Bool
-}
-
-func (s readRows) Get(ctx context.Context, id string) (store.Execution, error) {
-	defer s.read.Store(true)
-	return s.rowsByID.Get(ctx, id)
-}
-
-// What waits for the caller's lock while the caller is revoked is not done.
-func TestCallerWrite_RevokedWhileWaiting(t *testing.T) {
-	for _, tc := range callerWriteCases {
-		if tc.stop {
-			continue
-		}
-		f := newGatewayFixture(t, answerWith(200, `{}`))
-		unlock, err := f.m.lockCaller(context.Background(), f.id)
-		require.NoError(t, err)
-		var read atomic.Bool
-		f.m.sys.store = readRows{f.m.sys.store.(rowsByID), &read}
-		waiting, out := make(chan struct{}), make(chan *httptest.ResponseRecorder, 1)
-		r := f.writeRequest(tc.method, "/v1/executions/"+rowMine+tc.tail, tc.body)
-		tell := sync.OnceFunc(func() { close(waiting) })
-		r = r.WithContext(watchedCtx{r.Context(), func() {
-			if read.Load() { // what comes after it is the wait for the lock
-				tell()
-			}
-		}})
-		go func() {
-			rec := httptest.NewRecorder()
-			f.m.CallerGateway().ServeHTTP(rec, r)
-			out <- rec
-		}()
-		<-waiting
-		_, err = f.m.callers.Revoke(f.id)
-		require.NoError(t, err)
-		unlock()
-		rec := answerOf(t, out)
-		assert.Equal(t, 401, rec.Code, tc.action)
-		assert.Equal(t, "unauthorized", errorOf(rec))
-		assert.Empty(t, f.asked)
 	}
 }
 

@@ -48,7 +48,7 @@ func TestCallerCapabilities(t *testing.T) {
 			delete(got, field)
 		}
 		assert.Equal(t, map[string]any{
-			"verbs": []any{"get", "list", "attach", "interrupt", "terminate", "archive"}, "providers": []any{"claude"},
+			"verbs": []any{"delegate", "get", "list", "attach", "send", "interrupt", "terminate", "archive"}, "providers": []any{"claude"},
 			"sandbox_profiles": profiles, "sandbox_default_profile": "", "sandbox_max_profile": "",
 			"delegate": map[string]any{"model_effort": true, "title": true, "writable_paths": false, "resume_session_id": false, "attachments": false,
 				"start_idle": false, "disable_auto_memory": false},

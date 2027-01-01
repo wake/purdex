@@ -66,13 +66,22 @@ func (c *callerRequests) limited(next http.HandlerFunc) http.HandlerFunc {
 // not to be looked at, since it may still run. The slot is free only once fn has ended, however long that takes. Nothing is sent to
 // a client while it is held, so a slow one does not keep it.
 func (g *callerGateway) inSlot(w http.ResponseWriter, r *http.Request, slot chan struct{}, fn func(context.Context)) bool {
+	ok, ref := g.slotted(r, slot, fn)
+	if ref != nil {
+		ref.write(w)
+	}
+	return ok
+}
+
+// slotted is inSlot for one that does not answer yet. Neither ok nor a refusal: the client is gone.
+func (g *callerGateway) slotted(r *http.Request, slot chan struct{}, fn func(context.Context)) (bool, *refusal) {
+	busy := &refusal{Status: http.StatusServiceUnavailable, Code: "nex_busy"}
 	select {
 	case slot <- struct{}{}:
 	case <-time.After(g.m.listSlotWait()):
-		callerError(w, http.StatusServiceUnavailable, "nex_busy")
-		return false
-	case <-r.Context().Done(): // the client is gone
-		return false
+		return false, busy
+	case <-r.Context().Done():
+		return false, nil
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), g.m.callerEngineLimit())
 	defer cancel()
@@ -94,16 +103,15 @@ func (g *callerGateway) inSlot(w http.ResponseWriter, r *http.Request, slot chan
 	}
 	switch {
 	case r.Context().Err() != nil:
-		return false
+		return false, nil
 	case ctx.Err() != nil:
 		g.log(r, "the engine took too long")
-		callerError(w, http.StatusServiceUnavailable, "nex_busy")
-		return false
+		return false, busy
 	case !ok:
 		g.log(r, "the engine panicked")
-		callerError(w, http.StatusInternalServerError, "engine_error")
+		return false, &refusal{Status: http.StatusInternalServerError, Code: "engine_error"}
 	}
-	return ok
+	return true, nil
 }
 
 func (m *Module) callerWriteLimit() time.Duration {
