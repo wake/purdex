@@ -26,7 +26,7 @@ func TestCallerServices(t *testing.T) {
 
 	svc, ok = f.m.core.Registry.Get(CallerGatewayKey)
 	require.True(t, ok)
-	for _, path := range []string{"/", "/api/nex/v1/executions", "/api/sessions"} {
+	for _, path := range []string{"/", "/api/nex/v1/host", "/api/sessions"} {
 		rec := httptest.NewRecorder()
 		svc.(http.Handler).ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
 		assert.Equal(t, http.StatusForbidden, rec.Code, path)
