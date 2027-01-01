@@ -384,7 +384,7 @@ mlab 沒有設 `[nex.timeouts]`，所以現在任何 worker 的一輪都沒有�
 
 **停不掉時**：每次巡查都再中斷同一輪，並記 log，不改用終止。引擎的終止走的是和中斷同一套停止程式（`N/execution/lifecycle.go` 的 `Terminate` → `interruptInternal`），中斷停不掉的，終止也停不掉；而終止不能指定輪次，剛好換了一輪就會停錯。
 
-- 同一輪第一次中斷沒被確認時，稽核記一筆 `turn_timeout_unconfirmed`（狀態 504），之後的重試只記 log。daemon 重啟後會再記一次。拿不到 lease 不算。
+- 同一輪第一次中斷沒被確認時，稽核記一筆 `turn_timeout_unconfirmed`（狀態 504），之後的重試只記 log；沒寫成的下一次再寫。daemon 重啟後會再記一次。拿不到 lease 不算。
 - 停不掉的那一輪，引擎裡仍是 `running`，所以照樣算在同時執行數裡（§8.1），對方不能靠它多開。
 - 停不掉的還在花額度，應該通知使用者，但現有的通知路徑接不上，另開 #4544。
 - 第一輪太早被中斷，execution 可能變成 `failed` 而不是 `idle`。可以接受。

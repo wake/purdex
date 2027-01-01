@@ -2,6 +2,7 @@ package nex
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -106,7 +107,7 @@ func newSweepFixture(t *testing.T) *sweepFixture {
 	f.m.callerNow = func() time.Time { return f.now }
 	f.id, _ = f.create(t, "chat")
 	f.self = callerPrincipal(f.m.opts.Config.HostID, f.id)
-	f.sweep = &callerSweep{m: f.m, unconfirmed: map[string]string{}}
+	f.sweep = &callerSweep{m: f.m, unconfirmed: map[string]bool{}}
 	return f
 }
 
@@ -228,6 +229,24 @@ func TestSweep_Retries(t *testing.T) {
 	f.once()
 	assert.Empty(t, f.svc.TerminateIDs())
 	assert.Equal(t, append(want, "chat turn_timeout 200  e"), auditLines(t, f.m, f.id)[1:])
+}
+
+// The audit cannot be written at first.
+func TestSweep_UnconfirmedIsWrittenLater(t *testing.T) {
+	f := newSweepFixture(t)
+	f.runs.run("e", f.self, f.now.Add(-long))
+	f.svc.interruptErr = execution.ErrInterruptUnconfirmed
+	db, err := sql.Open("sqlite", auditPath(f.m))
+	require.NoError(t, err)
+	defer db.Close()
+	_, err = db.Exec("ALTER TABLE audit RENAME TO gone")
+	require.NoError(t, err)
+	f.once()
+	_, err = db.Exec("ALTER TABLE gone RENAME TO audit")
+	require.NoError(t, err)
+	f.once()
+	f.once()
+	assert.Equal(t, []string{"chat turn_timeout_unconfirmed 504  e"}, auditLines(t, f.m, f.id)[1:])
 }
 
 // Nothing was asked of the turn: that is not in the audit.

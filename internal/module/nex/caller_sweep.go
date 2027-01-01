@@ -122,17 +122,18 @@ func (m *Module) stopCallerRun(ctx context.Context, run callerRun, name, why str
 		return err
 	}
 	m.logf("nex: caller %s: stopped %s (%s)", run.callerID, id, why)
-	m.auditStop(run, name, why, http.StatusOK)
+	if !m.auditSoon(func(callerdb.Entry) error { m.recordStop(run, name, why, http.StatusOK); return nil }, callerdb.Entry{}) {
+		m.recordStop(run, name, why, http.StatusOK) // refusals have filled the queue: this one is not lost to them
+	}
 	return nil
 }
 
-func (m *Module) auditStop(run callerRun, name, action string, status int) {
-	e := callerdb.Entry{CallerID: run.callerID, CallerName: name, Action: action, ExecutionID: run.exec.ID, Status: status}
-	if !m.auditSoon(m.callers.Record, e) { // refusals have filled the queue: this one is not lost to them
-		if err := m.callers.Record(e); err != nil {
-			m.logf("nex: caller %s: auditing %s: %v", run.callerID, action, err) // the store's errors carry no content
-		}
+func (m *Module) recordStop(run callerRun, name, action string, status int) bool {
+	err := m.callers.Record(callerdb.Entry{CallerID: run.callerID, CallerName: name, Action: action, ExecutionID: run.exec.ID, Status: status})
+	if err != nil {
+		m.logf("nex: caller %s: auditing %s: %v", run.callerID, action, err) // the store's errors carry no content
 	}
+	return err == nil
 }
 
 func (m *Module) stopLocked(ctx context.Context, run callerRun, why string) error {
@@ -165,7 +166,7 @@ type callerSweep struct {
 	done   chan struct{}
 	last   string // the execution it got to, when there were too many
 
-	unconfirmed map[string]string // by execution, the turn that is in the audit as such
+	unconfirmed map[string]bool // the turns that are in the audit as such
 }
 
 func (m *Module) startCallerSweep(parent context.Context) {
@@ -173,7 +174,7 @@ func (m *Module) startCallerSweep(parent context.Context) {
 		return
 	}
 	ctx, cancel := context.WithCancel(parent)
-	s := &callerSweep{m: m, ctx: ctx, cancel: cancel, done: make(chan struct{}), unconfirmed: map[string]string{}}
+	s := &callerSweep{m: m, ctx: ctx, cancel: cancel, done: make(chan struct{}), unconfirmed: map[string]bool{}}
 	m.sweep = s
 	go func() {
 		defer close(s.done)
@@ -221,7 +222,7 @@ func (s *callerSweep) once(ctx context.Context) {
 	if err != nil {
 		m.logf("nex: caller sweep: reading what runs failed")
 	} else {
-		maps.DeleteFunc(s.unconfirmed, func(id, turnID string) bool {
+		maps.DeleteFunc(s.unconfirmed, func(turnID string, _ bool) bool {
 			return !slices.ContainsFunc(runs, func(r callerRun) bool { return r.turn.ID == turnID })
 		})
 	}
@@ -253,9 +254,8 @@ func (s *callerSweep) once(ctx context.Context) {
 		}
 		err = m.stopCallerRun(ctx, run, c.Name, why) // it has logged; the next sweep tries again
 		unlock()
-		if errors.Is(err, errUnconfirmed) && s.unconfirmed[id] != run.turn.ID {
-			s.unconfirmed[id] = run.turn.ID
-			m.auditStop(run, c.Name, turnUnconfirmed, http.StatusGatewayTimeout)
+		if errors.Is(err, errUnconfirmed) && !s.unconfirmed[run.turn.ID] {
+			s.unconfirmed[run.turn.ID] = m.recordStop(run, c.Name, turnUnconfirmed, http.StatusGatewayTimeout) // or the next sweep does
 		}
 	}
 }
