@@ -16,7 +16,7 @@ const CASES: [string, SendOutcome, object][] = [
   ['dropped interrupt_failed', { kind: 'dropped', reason: 'interrupt_failed' }, failed],
   ['dropped session_changed', { kind: 'dropped', reason: 'session_changed' }, failed],
   ['dropped unknown reason', { kind: 'dropped', reason: 'weird_code' }, failed],
-  ['no_mod', { kind: 'no_mod' }, { key: 'deck.send.no_mod', tone: 'error' }],
+  ['no_mod', { kind: 'no_mod' }, failed],
   ['timeout', { kind: 'timeout' }, unsure],
   ['busy', { kind: 'busy' }, unsure],
   ['unknown', { kind: 'unknown' }, unsure],
@@ -26,12 +26,12 @@ const CASES: [string, SendOutcome, object][] = [
   ['rejected with no code', { kind: 'rejected', status: 404, code: '' }, rejected('404')],
   // a worker's own codes
   ['worker interrupt_unconfirmed', { kind: 'rejected', status: 409, code: 'interrupt_unconfirmed' }, { key: 'execution.error.interrupt_unconfirmed', tone: 'error' }],
-  ['worker engine_timeout', { kind: 'rejected', status: 504, code: 'engine_timeout' }, rejected('engine_timeout')],
+  ['worker engine_timeout', { kind: 'rejected', status: 504, code: 'engine_timeout' }, unsure],
   ['worker pane_closed', { kind: 'rejected', status: 0, code: 'pane_closed' }, { key: 'deck.send.pane_closed', tone: 'warn' }],
 ]
 
 // keys that say a message was, was not, or may have been sent
-const SEND_KEYS = ['accepted', 'handed', 'handed_keys', 'busy', 'timeout', 'unknown', 'not_owner', 'network', 'rejected', 'refused_other', 'refused.owner_changed'].map((k) => `deck.send.${k}`)
+const SEND_KEYS = ['accepted', 'handed', 'handed_keys', 'busy', 'timeout', 'unknown', 'not_owner', 'network', 'rejected', 'refused_other', 'refused.owner_changed', 'no_mod'].map((k) => `deck.send.${k}`)
 
 describe('interruptMessage', () => {
   it.each(CASES)('%s', (_name, outcome, message) => {
