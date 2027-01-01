@@ -10,6 +10,7 @@ import { useHostStore } from '../stores/useHostStore'
 import { createTab, type Tab } from '../types/tab'
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   cleanup()
   clearAllFinds()
   delete (window as unknown as Record<string, unknown>).electronAPI
@@ -205,6 +206,7 @@ describe('a host pane across tab switches', () => {
 describe('the keyboard across tab switches', () => {
   it.each([['remounted', 0], ['kept alive', 1]])('goes to the page each time a %s browser tab is shown', (_name, keepAliveCount) => {
     const api = { openBrowserView: vi.fn(), closeBrowserView: vi.fn(), browserViewFocus: vi.fn() }
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => { run(0); return 0 })
     ;(window as unknown as Record<string, unknown>).electronAPI = api
     resetAndRegisterBuiltinModules()
     registerModule({ id: 'dashboard', name: 'Dashboard', panes: [{ kind: 'dashboard', component: () => null }] })

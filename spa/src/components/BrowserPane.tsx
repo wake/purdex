@@ -50,7 +50,7 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
     return () => { window.electronAPI?.closeBrowserView?.(paneId) }
   }, [paneId, opened, hostId, canOpen])
 
-  // After the open: main focuses only a view it already holds as active. Read at activation time.
+  // After the open: main focuses only a view it already holds as active. In a frame, so that StrictMode's remount asks again.
   useActivationFocus(isActive, isFocusTarget, (cause) => {
     // COMPAT(browser-focus) revisit:2027-04-30 使用中的 App 都有這個方法之後，拿掉這個判斷
     if (!window.electronAPI?.browserViewFocus || !canOpen || !currentUrl) return
@@ -58,7 +58,7 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
     if (document.querySelector('[aria-modal="true"], dialog[open]')) return
     if (cause !== 'request' && isEditable(document.activeElement)) return
     void window.electronAPI.browserViewFocus(paneId, true)
-  })
+  }, { raf: true })
 
   // A tab that is kept alive closes no view when it is left, and the page would keep the keyboard.
   useEffect(() => {

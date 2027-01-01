@@ -1,11 +1,16 @@
-import { describe, it, expect, afterEach, vi } from 'vitest'
+import { StrictMode } from 'react'
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { act, fireEvent, render, cleanup } from '@testing-library/react'
 import { BrowserPane } from './BrowserPane'
 import { PaneIdentityContext } from '../hooks/useActivationFocus'
 import { usePaneFocusStore } from '../stores/usePaneFocusStore'
 import { clearAllFinds, findKey, requestFind } from '../lib/conversations/find-memory'
 
+const nextFrame = window.requestAnimationFrame
+// The frame comes at once, but for the test that is about waiting for it.
+beforeEach(() => { vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => { run(0); return 0 }) })
 afterEach(() => {
+  vi.unstubAllGlobals()
   cleanup()
   clearAllFinds()
   usePaneFocusStore.setState({ focusRequest: null, recent: {} })
@@ -38,6 +43,15 @@ describe('a browser pane shown hands the keyboard to its page', () => {
     expect(api.openBrowserView.mock.invocationCallOrder[0]).toBeLessThan(api.browserViewFocus.mock.invocationCallOrder[0])
   })
 
+  it('on the first mount in StrictMode too, which closes and opens the view once more', async () => {
+    vi.stubGlobal('requestAnimationFrame', nextFrame)
+    const api = install()
+    render(<StrictMode>{pane()}</StrictMode>)
+    await act(() => new Promise((resolve) => requestAnimationFrame(resolve)))
+    expect(api.browserViewFocus.mock.calls.at(-1)).toEqual(['p1', true])
+    expect(api.openBrowserView.mock.invocationCallOrder.at(-1)).toBeLessThan(api.browserViewFocus.mock.invocationCallOrder.at(-1)!)
+  })
+
   it('again each time a kept-alive tab comes back, and gives it up when that tab is left: its view stays active', () => {
     const api = install()
     const { rerender } = render(pane())
@@ -57,6 +71,15 @@ describe('a browser pane shown hands the keyboard to its page', () => {
     const api = install()
     render(pane({ isFocusTarget: false }))
     expect(api.browserViewFocus).not.toHaveBeenCalled()
+  })
+
+  it('not when the tab is left before the frame', async () => {
+    vi.stubGlobal('requestAnimationFrame', nextFrame)
+    const api = install()
+    const { rerender } = render(pane())
+    rerender(pane({ isActive: false }))
+    await act(() => new Promise((resolve) => requestAnimationFrame(resolve)))
+    expect(api.browserViewFocus.mock.calls).toEqual([['p1', false]])
   })
 
   it('not when it only becomes the target while already on screen', () => {
