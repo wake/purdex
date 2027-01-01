@@ -157,8 +157,9 @@ describe('loadAfter', () => {
     await store().loadAfter(H, S)
     const jump = store().jumpTo(H, S, 'u0')
     await flush()
-    inc.resolve({ kind: 'changes', increment: changes('e:2') })
+    inc.resolve({ kind: 'snapshot', snapshot: window(5, 25) }) // the resume answered with a newest window: it must not land over the jump
     expect(await jump).toBe('ok')
+    await flush()
     expect(indexes()).toEqual(range(0, 2))
   })
 
