@@ -2966,6 +2966,8 @@
   "deck.send.refused.owner_changed": "Not sent: this tab now shows another conversation",
   "deck.send.refused_other": "Not sent; check the terminal",
   "deck.send.reset_send": "Reset and send",
+  "deck.sendnow.mark": "Send now",
+  "deck.sendnow.draft_only": "The text in the box has not been sent yet",
   "deck.sendnow.done": "Sent the queued messages now; if Claude is writing a reply, this turn is interrupted.",
   "deck.sendnow.unknown": "Not sure it went out; check the terminal.",
   "deck.sendnow.refused.input_not_empty": "The desktop input box has unsent text; nothing was sent",

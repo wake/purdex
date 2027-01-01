@@ -2966,6 +2966,8 @@
   "deck.send.refused.owner_changed": "沒有送出：這個分頁已換成別的對話",
   "deck.send.refused_other": "沒有送出，請看終端機",
   "deck.send.reset_send": "重置後送出",
+  "deck.sendnow.mark": "強制送出",
+  "deck.sendnow.draft_only": "輸入框的字還沒送出",
   "deck.sendnow.done": "已立刻送出佇列裡的訊息；如果 Claude 正在寫回應，這一輪會被中斷。",
   "deck.sendnow.unknown": "不確定有沒有送出，請看終端機。",
   "deck.sendnow.refused.input_not_empty": "桌機輸入框有未送出的文字，沒有送出",

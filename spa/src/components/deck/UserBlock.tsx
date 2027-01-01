@@ -36,6 +36,8 @@ export const PENDING_USER_BOX = 'rounded-md border border-accent bg-accent/12'
 /** Chat mode: the same not-accepted frame in the delivered bubble's shape (ChatBubbles' UserBubble). */
 export const PENDING_USER_BOX_CHAT = 'max-w-[80%] rounded-2xl rounded-br-sm border border-accent bg-accent/12'
 export const PENDING_USER_CAPTION = 'text-accent'
+/** A waiting message a 「強制送出」 takes: a second ring just inside the 1 px frame (2 px to the eye, no layout shift). */
+export const PENDING_RUSH = 'ring-1 ring-inset ring-accent'
 
 type Fold = ReturnType<typeof usePeerCollapse>
 interface BlockProps { item: UserItem; /** Not the first user message of its turn (a `queued` one then says it arrived mid-turn). */ midTurn?: boolean }

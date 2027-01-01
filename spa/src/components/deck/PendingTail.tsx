@@ -12,9 +12,9 @@ import { sendQueueFor, type HeaderRow, type QueueEntry } from '../../lib/convers
 import { canTakeBack, dismissTakeBackNotice, isRowHidden, setHeaderUserRows, takeBackHeld, takeBackQueued, useTakeBackState } from '../../lib/conversations/take-back'
 import type { HeaderQueued } from '../../lib/conversations/types'
 import { adapterOf } from '../../lib/conversations/deck-adapter'
-import { QueuedMessages, TakeBackSpinner } from './QueuedMessages'
+import { QueuedMessages, RushMark, TakeBackSpinner } from './QueuedMessages'
 import { TAKE_BACK_BOX, activateProps } from './take-back-ui'
-import { PENDING_USER_BOX, PENDING_USER_BOX_CHAT, PENDING_USER_CAPTION } from './UserBlock'
+import { PENDING_RUSH, PENDING_USER_BOX, PENDING_USER_BOX_CHAT, PENDING_USER_CAPTION } from './UserBlock'
 import { UserText } from './UserText'
 import { OWN_TEXT_SOURCES } from '../../lib/conversations/image-sniff'
 
@@ -23,7 +23,7 @@ import { OWN_TEXT_SOURCES } from '../../lib/conversations/image-sniff'
 // escaped (the transcript's rule, ccnorm leadingPeerWrapper). Such a line is not read for pictures; one quoted mid-sentence is.
 const PEER_WRAPPER = /^\s*(?:[^\n]{0,79}[:：][^\S\n]*\n\s*)?<\\?cross-session-message/u
 
-function HeaderQueuedLine({ item, onTakeBack, busy, layout }: { item: HeaderQueued; onTakeBack?: () => void; busy: boolean; layout: 'deck' | 'chat' }) {
+function HeaderQueuedLine({ item, rushed, onTakeBack, busy, layout }: { item: HeaderQueued; rushed: boolean; onTakeBack?: () => void; busy: boolean; layout: 'deck' | 'chat' }) {
   const t = useI18nStore((s) => s.t)
   if (item.source === 'peer') {
     return (
@@ -36,8 +36,8 @@ function HeaderQueuedLine({ item, onTakeBack, busy, layout }: { item: HeaderQueu
   const act = onTakeBack ? activateProps(onTakeBack, t('deck.recall.title')) : {}
   const chat = layout === 'chat'
   const block = (
-    <div data-testid="header-queued" data-source="user" aria-busy={onTakeBack && busy ? true : undefined} {...act} className={`${chat ? PENDING_USER_BOX_CHAT : PENDING_USER_BOX} px-3 py-2 ${onTakeBack ? TAKE_BACK_BOX : ''}`}>
-      <div className={`mb-1 deck-t-down font-medium ${PENDING_USER_CAPTION}`}>{t('deck.user.queued')}{onTakeBack && busy && <> <TakeBackSpinner /></>}</div>
+    <div data-testid="header-queued" data-source="user" aria-busy={onTakeBack && busy ? true : undefined} {...act} className={`${chat ? PENDING_USER_BOX_CHAT : PENDING_USER_BOX} px-3 py-2 ${onTakeBack ? TAKE_BACK_BOX : ''} ${rushed ? PENDING_RUSH : ''}`}>
+      <div className={`mb-1 deck-t-down font-medium ${PENDING_USER_CAPTION}`}>{rushed && <RushMark />}{t('deck.user.queued')}{onTakeBack && busy && <> <TakeBackSpinner /></>}</div>
       <div className="whitespace-pre-wrap break-words deck-t-up text-text-primary">{OWN_TEXT_SOURCES.has(item.source) && !PEER_WRAPPER.test(item.text) ? <UserText text={item.text} /> : item.text}</div>
       <div className="deck-t-down text-text-system">{t('deck.user.queued_terminal')}</div>
     </div>
@@ -80,11 +80,18 @@ export function PendingTail({ paneKey, hostId, sessionId, queued, layout = 'deck
     if (c) { c.used = true; return false }
     return true
   })
+  // one to one, as above
+  const marks = preview.rushed.map((r) => ({ ...r, used: false }))
+  const rushed = (q: HeaderQueued): boolean => {
+    const m = q.source === 'peer' ? undefined : marks.find((x) => !x.used && x.at === q.at && x.text === q.text.trimEnd())
+    if (m) m.used = true
+    return m !== undefined
+  }
   if (rows.length === 0 && shownEntries.length === 0 && !tb.notice) return null
   const takeBack = canTakeBack(key) ? () => { void takeBackQueued(key, queue) } : undefined
   return (
     <div data-testid="pending-tail" className="space-y-3">
-      {rows.map((q, i) => <HeaderQueuedLine key={`${q.at}:${i}`} item={q} onTakeBack={q.source === 'peer' ? undefined : takeBack} busy={tb.busy} layout={layout} />)}
+      {rows.map((q, i) => <HeaderQueuedLine key={`${q.at}:${i}`} item={q} rushed={rushed(q)} onTakeBack={q.source === 'peer' ? undefined : takeBack} busy={tb.busy} layout={layout} />)}
       <QueuedMessages
         entries={preview.entries}
         layout={layout}
