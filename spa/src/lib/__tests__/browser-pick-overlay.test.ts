@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { installPicker } from '../../../../electron/browser-pick-overlay'
 
-// Stubbed before the module reads the prototypes. No dispatched event is trusted: listeners are recorded, then faked.
+// Stubbed before the module reads the prototypes. Listeners are recorded, to be called by hand.
 const h = vi.hoisted(() => {
   const state = { under: null as Element | null, cover: null as Element | null, broken: false, noPopover: false, open: true, lookups: 0 }
   const listeners = new Map<string, { fn: (e: unknown) => void; capture: unknown }>()
@@ -16,11 +16,10 @@ const h = vi.hoisted(() => {
     }
     add.call(this, type, fn, capture)
   }
-  // Topmost first, as the browser answers: the overlay and its box are over the page.
+  // Topmost first, as the browser answers: the box is over the page.
   Document.prototype.elementsFromPoint = function (this: Document) {
     state.lookups++
-    const layer = this.querySelector('[popover]')
-    return [layer?.firstElementChild, layer, state.cover, state.under].filter(Boolean) as Element[]
+    return [this.querySelector('[popover]'), state.cover, state.under].filter(Boolean) as Element[]
   }
   Element.prototype.getBoundingClientRect = function (this: Element) {
     return (this.id === 'save' ? { left: 1, top: 2, width: 30, height: 40 } : { left: 0, top: 0, width: 0, height: 0 }) as DOMRect
@@ -35,29 +34,9 @@ const h = vi.hoisted(() => {
   return { state, listeners }
 })
 
-const SWALLOWED = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu']
 const send = vi.fn()
 const picker = installPicker(send)
-// What was registered by then, before any start().
-const atInstall = SWALLOWED.map((type) => h.listeners.get(type)?.capture)
-
-function fire(type: string, props: Record<string, unknown> = {}) {
-  const preventDefault = vi.fn()
-  const stopImmediatePropagation = vi.fn()
-  h.listeners.get(type)?.fn({
-    type, isTrusted: true, isPrimary: true, button: 0, detail: 1, clientX: 5, clientY: 6,
-    preventDefault, stopImmediatePropagation, ...props,
-  })
-  return [preventDefault.mock.calls.length, stopImmediatePropagation.mock.calls.length]
-}
-const click = (down: Record<string, unknown> = {}, up: Record<string, unknown> = {}) => {
-  fire('pointerdown', down)
-  return fire('click', up)
-}
-const layer = () => document.querySelector<HTMLElement>('[popover]')
-const box = () => layer()!.firstElementChild as HTMLElement
-const SWALLOW = [1, 1]
-const PASS = [0, 0]
+const box = () => document.querySelector<HTMLElement>('[popover]')
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -71,104 +50,77 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-describe('listeners', () => {
-  it('are on window in the capture phase from the moment the preload runs', () => {
-    expect(atInstall).toEqual(SWALLOWED.map(() => true))
-  })
-
-  it('are added again on start, as the same functions: document.open() removes them', () => {
-    const before = h.listeners.get('click')!.fn
-    h.listeners.delete('click')
+describe('the box', () => {
+  it('is a shown popover the mouse goes through, and stop() leaves no box and no timer', () => {
     picker.start(1)
-    expect(h.listeners.get('click')?.fn).toBe(before)
-  })
-})
-
-describe('overlay', () => {
-  it('is a shown popover over the page, and stop() leaves no overlay and no timer', () => {
-    picker.start(1)
-    expect(layer()!.getAttribute('popover')).toBe('manual')
-    expect(layer()!.style.cursor).toBe('crosshair')
-    expect(box().style.pointerEvents).toBe('none')
+    expect(box()!.getAttribute('popover')).toBe('manual')
+    expect(box()!.style.pointerEvents).toBe('none')
     picker.stop()
-    expect(layer()).toBeNull()
+    expect(box()).toBeNull()
     expect(vi.getTimerCount()).toBe(0)
   })
 
   it('frames what is under the pointer, once a frame, and again on scroll', () => {
     picker.start(1)
-    for (let i = 0; i < 3; i++) fire('pointermove')
+    for (let i = 0; i < 3; i++) picker.move(5, 6)
     vi.advanceTimersToNextFrame()
     expect(h.state.lookups).toBe(1)
-    expect(box().style).toMatchObject({ display: 'block', left: '1px', top: '2px', width: '30px', height: '40px' })
+    expect(box()!.style).toMatchObject({ display: 'block', left: '1px', top: '2px', width: '30px', height: '40px' })
     h.state.under = null
-    fire('scroll')
+    h.listeners.get('scroll')!.fn({})
     vi.advanceTimersToNextFrame()
     expect(h.state.lookups).toBe(2)
-    expect(box().style.display).toBe('none')
+    expect(box()!.style.display).toBe('none')
   })
 
-  it.each([['removed', () => layer()!.remove()], ['hidden by the page', () => { h.state.open = false }], ['taken with the whole document', () => document.documentElement.replaceChildren()]])(
-    'ends the pick with null, once, when the overlay is %s',
+  it('follows what the page puts under a pointer at rest', () => {
+    picker.start(1)
+    picker.move(5, 6)
+    vi.advanceTimersToNextFrame()
+    h.state.under = document.querySelector('a')
+    vi.advanceTimersByTime(300)
+    expect(box()!.style.width).toBe('0px')
+  })
+
+  it.each([['removed', () => box()!.remove()], ['hidden by the page', () => { h.state.open = false }], ['taken with the whole document', () => document.documentElement.replaceChildren()]])(
+    'ends the pick with null, once, when it is %s',
     (_how, gone) => {
       picker.start(4)
       gone()
       vi.advanceTimersByTime(1000)
+      picker.pick(5, 6)
       expect(send.mock.calls).toEqual([[4, null]])
-      expect(click()).toEqual(PASS)
       expect(vi.getTimerCount()).toBe(0)
       document.documentElement.append(document.createElement('body'))
     })
 })
 
 describe('picking', () => {
-  it.each(SWALLOWED)('swallows a trusted %s', (type) => {
-    picker.start(1)
-    expect(fire(type)).toEqual(SWALLOW)
-  })
-
-  it.each(SWALLOWED)('neither swallows nor counts a synthetic %s', (type) => {
-    picker.start(1)
-    fire('pointerdown')
-    expect(fire(type, { isTrusted: false })).toEqual(PASS)
-    expect(send).not.toHaveBeenCalled()
-  })
-
-  // The only div of the page: read with the overlay still in, "div" would not be unique.
-  it('sends what was clicked with the id of this pick, then stops', () => {
+  // The only div of the page: read with the box still in, "div" would not be unique.
+  it('sends what is there with the id of this pick, then stops', () => {
     document.body.innerHTML = '<div>Save</div>'
     h.state.under = document.querySelector('div')
     picker.start(7)
-    expect(click()).toEqual(SWALLOW)
+    picker.pick(5, 6)
+    picker.pick(5, 6)
     expect(send.mock.calls).toEqual([[7, expect.objectContaining({ tag: 'div', selector: 'div', text: 'Save' })]])
-    expect(layer()).toBeNull()
-    expect(click()).toEqual(PASS)
+    expect(box()).toBeNull()
   })
 
   it.each([
-    ['a click with no pointerdown', () => fire('click')],
-    ['a pointerdown from before this pick', () => { picker.start(1); fire('pointerdown'); picker.start(2); return fire('click') }],
-    ['a keyboard click (detail 0)', () => click({}, { detail: 0 })],
-    ['a right button press', () => click({ button: 2 })],
-    ['a second finger', () => click({ isPrimary: false })],
-    ['a click of another button', () => click({}, { button: 1 })],
-    ['a synthetic pointerdown', () => click({ isTrusted: false })],
-    ['a click where there is no element', () => { h.state.under = null; return click() }],
-  ])('swallows but does not take %s', (_what, run) => {
-    picker.start(2)
-    expect(run()).toEqual(SWALLOW)
-    expect(send).not.toHaveBeenCalled()
-    expect(layer()).not.toBeNull()
-  })
-
-  it.each([
-    ['reading throws', () => { picker.start(3); h.state.broken = true; click() }],
-    ['the overlay cannot be shown', () => { h.state.noPopover = true; picker.start(3) }],
+    ['reading throws', () => { picker.start(3); h.state.broken = true; picker.pick(5, 6) }],
+    ['there is no element', () => { picker.start(3); h.state.under = null; picker.pick(5, 6) }],
+    ['the box cannot be shown', () => { h.state.noPopover = true; picker.start(3) }],
+    ['the box cannot be made, as in an SVG document', () => {
+      const style = vi.spyOn(HTMLElement.prototype, 'style', 'get').mockReturnValue(undefined as never)
+      picker.start(3)
+      style.mockRestore()
+    }],
   ])('ends with null, and logs nothing, when %s', (_what, run) => {
     const logs = (['log', 'warn', 'error'] as const).map((k) => vi.spyOn(console, k))
     run()
     expect(send.mock.calls).toEqual([[3, null]])
-    expect(layer()).toBeNull()
+    expect(box()).toBeNull()
     expect(vi.getTimerCount()).toBe(0)
     for (const log of logs) expect(log).not.toHaveBeenCalled()
   })
@@ -176,18 +128,8 @@ describe('picking', () => {
   it('takes what is seen under a transparent cover', () => {
     h.state.cover = document.querySelector('a')
     picker.start(1)
-    click()
+    picker.pick(5, 6)
     expect(send.mock.calls[0][1]).toMatchObject({ tag: 'button' })
-  })
-
-  it('swallows the rest of a double click, and then lets the page have its clicks', () => {
-    picker.start(1)
-    click({}, { timeStamp: 1000 })
-    expect(send).toHaveBeenCalledTimes(1)
-    expect(fire('pointerdown', { timeStamp: 1499 })).toEqual(SWALLOW)
-    expect(fire('click', { timeStamp: 1499, detail: 2 })).toEqual(SWALLOW)
-    expect(fire('click', { timeStamp: 1500 })).toEqual(PASS)
-    expect(send).toHaveBeenCalledTimes(1)
   })
 
   it('works on a page whose names shadow the properties of document', () => {
@@ -195,7 +137,7 @@ describe('picking', () => {
     for (const name of names) Object.defineProperty(document, name, { configurable: true, value: null })
     try {
       picker.start(1)
-      click()
+      picker.pick(5, 6)
     } finally {
       for (const name of names) delete (document as unknown as Record<string, unknown>)[name]
     }

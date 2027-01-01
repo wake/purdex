@@ -280,17 +280,23 @@ describe('picked', () => {
       ...contents({}),
       on: vi.fn(),
       focus: vi.fn(),
+      getZoomFactor: () => 1,
       getURL: vi.fn(() => 'https://u:p@site.example/path?token=1#x'),
     }
     const host = { ...contents(), focus: vi.fn() }
-    const window = { webContents: host, isDestroyed: vi.fn(() => false) }
-    const pick = attachPick(wc as never, { canStart: () => true, changed: () => {} })
+    const window = { webContents: host, isDestroyed: vi.fn(() => false), isFocused: vi.fn(() => true) }
+    const pick = attachPick(wc as never, { canStart: () => true, changed: () => {}, origin: () => ({ x: 0, y: 0 }) })
+    const click = () => {
+      const mouse = wc.on.mock.calls.find(([event]) => event === 'before-mouse-event')![1]
+      for (const type of ['mouseDown', 'mouseUp']) mouse({ preventDefault: () => {} }, { type, button: 'left' })
+    }
     const entry = { paneId: 'p9', hostId: 'host-1' as string | undefined, state: 'active', window, pick }
     manager.getEntryByWebContents.mockImplementation((sender) => (sender === wc ? entry : undefined))
     const answer = (data: unknown, sender: Contents = wc, frame: object | null = wc.mainFrame) =>
       h.listeners.get('browser-view:picked')!(from(sender, frame), data)
     pick.start()
-    return { wc, host, window, entry, pick, answer }
+    click()
+    return { wc, host, window, entry, pick, answer, click }
   }
   const good = { id: 1, picked: element }
 
@@ -306,7 +312,8 @@ describe('picked', () => {
     ['an unregistered sender', (v: ReturnType<typeof guestView>) => v.answer(good, contents({}))],
     ['a null senderFrame', (v) => v.answer(good, v.wc, null)],
     ['a sub-frame', (v) => v.answer(good, v.wc, {})],
-    ['the id of an earlier pick', (v) => { v.pick.stop(); v.pick.start(); v.answer(good) }],
+    ['the id of an earlier pick', (v) => { v.pick.stop(); v.pick.start(); v.click(); v.answer(good) }],
+    ['an answer before any click', (v) => { v.pick.stop(); v.pick.start(); v.answer({ ...good, id: 2 }) }],
     ['an answer after a cancel', (v) => { v.pick.stop(); v.answer(good) }],
     ['a view in the background', (v) => { v.entry.state = 'background'; v.answer(good) }],
     ['a page that is not http(s)', (v) => { v.wc.getURL.mockReturnValue('file:///etc/passwd'); v.answer(good) }],
@@ -321,6 +328,14 @@ describe('picked', () => {
     expect(view.host.send).not.toHaveBeenCalled()
     expect(view.host.focus).not.toHaveBeenCalled()
     expect(JSON.stringify(logs.flatMap((log) => log.mock.calls))).not.toMatch(/Save|button|site\.example|passwd/)
+  })
+
+  it('does not take the focus from another window', () => {
+    const { host, window, answer } = guestView()
+    window.isFocused.mockReturnValue(false)
+    answer(good)
+    expect(host.focus).not.toHaveBeenCalled()
+    expect(host.send).toHaveBeenCalledTimes(1)
   })
 
   it('cuts oversized fields and forwards exactly the known keys', () => {

@@ -2,11 +2,7 @@
 import { readElement, visible } from './browser-pick-read'
 import type { PickedElement } from './browser-pick-result'
 
-// The mouse events a page could act on.
-const SWALLOWED = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu']
 const CHECK_MS = 200
-/** The second half of a double click comes after the pick: it must not press the page's button. */
-const QUIET_MS = 500
 
 // Taken once, off the prototypes: a named form or image shadows properties of document and window.
 function getter<T>(proto: object, key: string): (of: object) => T {
@@ -17,7 +13,7 @@ const documentElement = getter<Element>(Document.prototype, 'documentElement')
 // One overload only: `.call` on the whole of them takes the last one, Electron's <webview>.
 const createElement = Document.prototype.createElement as (this: Document, tag: string) => HTMLElement
 const { elementsFromPoint } = Document.prototype
-const { append, remove, matches, getBoundingClientRect } = Element.prototype
+const { append, remove, matches, setAttribute, getBoundingClientRect } = Element.prototype
 const { showPopover } = HTMLElement.prototype
 const { addEventListener } = EventTarget.prototype
 
@@ -25,32 +21,33 @@ const { addEventListener } = EventTarget.prototype
 const dress = (el: HTMLElement, style: Record<string, string>) => {
   for (const [name, value] of Object.entries(style)) el.style.setProperty(name, value, 'important')
 }
-const div = (style: Record<string, string>): HTMLDivElement => {
-  const el = createElement.call(document, 'div') as HTMLDivElement
-  dress(el, { position: 'fixed', margin: '0', padding: '0', opacity: '1', visibility: 'visible', ...style })
-  return el
+
+export interface Picker {
+  start(id: number): void
+  /** The pointer is there, in the page's own pixels: main keeps the mouse from the page and says so. */
+  move(x: number, y: number): void
+  /** The user clicked there. Always answered. */
+  pick(x: number, y: number): void
+  stop(): void
 }
 
-/** Registers the dormant listeners; call once when the preload runs. `send` gets null when the page's side ends a pick. */
-export function installPicker(send: (id: number, picked: PickedElement | null) => void): { start(id: number): void; stop(): void } {
-  let pick: { id: number; layer: HTMLDivElement; box: HTMLDivElement; timer: ReturnType<typeof setInterval> } | null = null
-  let pressed = false
+/** `send` gets null when the page's side ends a pick. */
+export function installPicker(send: (id: number, picked: PickedElement | null) => void): Picker {
+  let current: { id: number; box?: HTMLElement; timer?: ReturnType<typeof setInterval> } | null = null
   let pointer: { x: number; y: number } | null = null
   let frame = 0
-  let quietUntil = 0
 
   const stop = () => {
-    if (!pick) return
-    clearInterval(pick.timer)
+    if (!current) return
+    clearInterval(current.timer)
     cancelAnimationFrame(frame)
-    remove.call(pick.layer)
-    pick = pointer = null
-    pressed = false
+    if (current.box) remove.call(current.box)
+    current = pointer = null
     frame = 0
   }
   const end = (picked: PickedElement | null) => {
-    if (!pick) return
-    const { id } = pick
+    if (!current) return
+    const { id } = current
     stop()
     send(id, picked)
   }
@@ -64,78 +61,58 @@ export function installPicker(send: (id: number, picked: PickedElement | null) =
   }
   // Something transparent laid over a button is not what the user is pointing at.
   const under = (x: number, y: number): Element | undefined =>
-    elementsFromPoint.call(document, x, y).find((el) => el !== pick?.layer && el !== pick?.box && visible(el))
+    elementsFromPoint.call(document, x, y).find((el) => el !== current?.box && visible(el))
 
   const draw = () => guarded(() => {
     frame = 0
-    if (!pick || !pointer) return
+    if (!current?.box || !pointer) return
     const el = under(pointer.x, pointer.y)
-    dress(pick.box, { display: el ? 'block' : 'none' })
+    dress(current.box, { display: el ? 'block' : 'none' })
     if (!el) return
     const { left, top, width, height } = getBoundingClientRect.call(el)
-    dress(pick.box, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` })
+    dress(current.box, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` })
   })
   const redraw = () => {
-    if (pick && pointer) frame ||= requestAnimationFrame(draw)
+    if (current && pointer) frame ||= requestAnimationFrame(draw)
   }
-  const move = (e: PointerEvent) => {
-    if (!pick || !e.isTrusted) return
-    pointer = { x: e.clientX, y: e.clientY }
-    redraw()
-  }
-
-  const swallow = (e: PointerEvent) => {
-    if (!e.isTrusted || (!pick && !(e.timeStamp < quietUntil))) return
-    e.preventDefault()
-    e.stopImmediatePropagation()
-    if (!pick) return
-    if (e.type === 'pointerdown') pressed ||= e.isPrimary && e.button === 0
-    // detail 0: Enter or Space on a focused button, not a click on the page.
-    else if (e.type === 'click' && pressed && e.button === 0 && e.detail > 0) {
-      guarded(() => {
-        const el = under(e.clientX, e.clientY)
-        if (!el) return
-        quietUntil = e.timeStamp + QUIET_MS
-        // Gone before reading, or the overlay counts among the page's elements.
-        remove.call(pick!.layer)
-        end(readElement(el))
-      })
-    }
-  }
-
-  // The same functions every time, so adding them again is a no-op unless document.open() removed them.
-  const listen = () => {
-    const add = (type: string, fn: (e: PointerEvent) => void) => addEventListener.call(window, type, fn as EventListener, true)
-    for (const type of SWALLOWED) add(type, swallow)
-    add('pointermove', move)
-    add('scroll', redraw)
-  }
-  listen()
 
   return {
     stop,
     start(id) {
       stop()
-      listen()
-      quietUntil = 0
-      const layer = div({
-        display: 'block', inset: '0', width: '100vw', height: '100vh', 'max-width': 'none', 'max-height': 'none',
-        border: '0', background: 'transparent', cursor: 'crosshair', 'pointer-events': 'auto', transform: 'none',
-      })
-      const box = div({
-        display: 'none', 'box-sizing': 'border-box', 'pointer-events': 'none', border: '2px solid #3b82f6', background: 'rgba(59, 130, 246, 0.15)',
-      })
-      // A popover goes to the top layer, above the page's own.
-      layer.setAttribute('popover', 'manual')
-      const timer = setInterval(() => {
-        // Also when the page cancelled its showing, or hid it again.
-        if (!matches.call(layer, ':popover-open')) end(null)
-      }, CHECK_MS)
-      pick = { id, layer, box, timer }
+      current = { id }
       guarded(() => {
-        append.call(layer, box)
-        append.call(documentElement(document), layer)
-        showPopover.call(layer)
+        const box = createElement.call(document, 'div')
+        dress(box, {
+          position: 'fixed', inset: 'auto', margin: '0', padding: '0', 'box-sizing': 'border-box', 'max-width': 'none', 'max-height': 'none',
+          display: 'block', width: '0', height: '0', opacity: '1', visibility: 'visible', transform: 'none', 'pointer-events': 'none',
+          border: '2px solid #3b82f6', background: 'rgba(59, 130, 246, 0.15)',
+        })
+        // A popover goes to the top layer, above the page's own.
+        setAttribute.call(box, 'popover', 'manual')
+        const timer = setInterval(() => {
+          // Hidden or taken out by the page: the user would be picking without a sign of it.
+          if (!matches.call(box, ':popover-open')) end(null)
+          // What is there can change with the pointer at rest.
+          else redraw()
+        }, CHECK_MS)
+        current = { id, box, timer }
+        append.call(documentElement(document), box)
+        showPopover.call(box)
+      })
+      // The same function every time: a no-op unless document.open() removed it.
+      addEventListener.call(window, 'scroll', redraw, true)
+    },
+    move(x, y) {
+      pointer = { x, y }
+      redraw()
+    },
+    pick(x, y) {
+      guarded(() => {
+        const el = under(x, y)
+        // Gone before reading, or the box counts among the page's elements.
+        if (current?.box) remove.call(current.box)
+        end(el ? readElement(el) : null)
       })
     },
   }

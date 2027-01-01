@@ -168,7 +168,8 @@ export function registerBrowserViewIpc(
     const page = element && pageAddress(event.sender.getURL())
     const { window, paneId, hostId } = entry
     if (!page || window.isDestroyed() || window.webContents.isDestroyed()) return
-    window.webContents.focus()
+    // Not from behind another window or App.
+    if (window.isFocused()) window.webContents.focus()
     window.webContents.send('browser-view:picked', paneId, { page, hostId, element })
   })
 }
