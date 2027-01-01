@@ -78,12 +78,12 @@ func hookPayloadFor(kind team.Kind, toolUseID string, raw json.RawMessage, termi
 
 // newHookRow is a fresh open hook row for origin, not yet stored, and its
 // request hash. A terminal_only row has no lease (nobody polls it); a
-// mod-raised one keeps the usual lease, renewed by each /api/ask/wait.
+// mod-raised one has a HookLeaseS lease, renewed by each /api/ask/wait.
 // Neither has a deadline (NoExpiryAt): the row lives as long as the native
 // dialog.
 func (m *Module) newHookRow(origin team.Origin, kind team.Kind, payload []byte, terminalOnly bool) (team.Approval, string) {
 	now := m.now()
-	lease := now + team.LeaseS*1000
+	lease := now + team.HookLeaseS*1000
 	if terminalOnly {
 		lease = team.NoExpiryAt
 	}
@@ -225,7 +225,7 @@ func (m *Module) pollRow(w http.ResponseWriter, r *http.Request, id string) (tea
 	}
 	ch := m.addWaiter(id)
 	defer m.removeWaiter(id, ch)
-	if err := m.store.RenewLease(id, m.now()+team.LeaseS*1000); err != nil {
+	if err := m.store.RenewPollLease(id, m.now()); err != nil {
 		m.logf("[team] get %s: %v", id, err)
 		m.writeErr(w, http.StatusServiceUnavailable, team.ErrNotReady, "storage error; retry", nil)
 		return team.Approval{}, false

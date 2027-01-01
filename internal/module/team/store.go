@@ -681,6 +681,18 @@ func (s *Store) RenewLease(id string, until int64) error {
 	return nil
 }
 
+// RenewPollLease is RenewLease for a poll of the row at now: how far depends on the row's kind (a hook row gets
+// HookLeaseS), decided in the same statement so no read sits between the poll and the renewal.
+func (s *Store) RenewPollLease(id string, now int64) error {
+	approvalWrites.Add(1)
+	if _, err := s.db.Exec(`
+		UPDATE approval_requests SET lease_until = MAX(lease_until, ? + CASE WHEN kind IN (?, ?) THEN ? ELSE ? END)
+		WHERE id = ? AND state = 'open'`, now, team.KindHookAsk, team.KindHookPermission, team.HookLeaseS*1000, team.LeaseS*1000, id); err != nil {
+		return fmt.Errorf("renew lease %s: %w", id, err)
+	}
+	return nil
+}
+
 // ExtendOpenLeases is the boot grace (spec §9.2): every open request's
 // lease becomes max(lease_until, until). It returns how many rows changed.
 func (s *Store) ExtendOpenLeases(until int64) (int64, error) {

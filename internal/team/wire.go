@@ -110,6 +110,7 @@ const (
 	DefaultWaitS      = 540 // 9 min
 	MaxWaitS          = 600 // 10 min
 	LeaseS            = 30
+	HookLeaseS        = 90 // hook_ask / hook_permission: one hung poll (35 s), its retry and a process change fit (#4634)
 	MaxPollWaitS      = 25
 	BootGraceS        = 30
 )

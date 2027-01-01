@@ -102,7 +102,7 @@ func TestAskBegin_OpensRowWithNoDeadlineAndBroadcasts(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("get: ok=%v err=%v", ok, err)
 	}
-	if a.Kind != team.KindHookAsk || a.State != team.StateOpen || a.Origin.SessionID != "sid-1" || a.DeadlineAt != team.NoExpiryAt || a.LeaseUntil != f.clock.Load()+team.LeaseS*1000 {
+	if a.Kind != team.KindHookAsk || a.State != team.StateOpen || a.Origin.SessionID != "sid-1" || a.DeadlineAt != team.NoExpiryAt || a.LeaseUntil != f.clock.Load()+team.HookLeaseS*1000 {
 		t.Fatalf("row = %+v", a)
 	}
 	var p team.HookAskPayload
@@ -482,13 +482,16 @@ func TestAskBegin_ConcurrentBeginsForOneToolUseOpenOne(t *testing.T) {
 func TestPollRoutes_RenewLeaseLongPollAnd404(t *testing.T) {
 	f := newFixture(t)
 	lead, relay, ask := f.create(uid(1)).ID, f.seedSelfCard(beginReq("sid-2")).RequestID, f.askBegin("toolu_poll")
-	for _, c := range []struct{ path, id string }{{"/api/team/approvals/", lead}, {"/api/relay/wait/", relay}, {"/api/ask/wait/", ask}} {
+	for _, c := range []struct {
+		path, id string
+		leaseS   int64
+	}{{"/api/team/approvals/", lead, team.LeaseS}, {"/api/relay/wait/", relay, team.LeaseS}, {"/api/ask/wait/", ask, team.HookLeaseS}} {
 		f.clock.Add(10_000)
 		if code, body := f.do(http.MethodGet, c.path+c.id+"?wait=0", nil); code != 200 {
 			t.Fatalf("%s: %d %s", c.path, code, body)
 		}
-		if a, _, _ := f.m.store.Get(c.id); a.LeaseUntil != f.clock.Load()+team.LeaseS*1000 {
-			t.Fatalf("%s did not renew the lease: %d, want %d", c.path, a.LeaseUntil, f.clock.Load()+team.LeaseS*1000)
+		if a, _, _ := f.m.store.Get(c.id); a.LeaseUntil != f.clock.Load()+c.leaseS*1000 {
+			t.Fatalf("%s did not renew the lease: %d, want %d", c.path, a.LeaseUntil, f.clock.Load()+c.leaseS*1000)
 		}
 		if code, body := f.do(http.MethodGet, c.path+"nope", nil); code != 404 || decodeErr(t, body).Error != team.ErrNotFound {
 			t.Fatalf("%s unknown id: %d %s", c.path, code, body)
@@ -696,5 +699,35 @@ func TestAskBegin_TakeoverOfAnAlreadyClosedRowOnlyOpens(t *testing.T) {
 	evs := f.events()
 	if len(evs) != 1 || evs[0].Op != "opened" || evs[0].Approval.ID != newID {
 		t.Fatalf("events = %+v, want only opened(%s)", evs, newID)
+	}
+}
+
+// #4634: a hook row's lease is 90 s, from its opening and from each poll, so a stall of the mod's polling does not close a
+// card whose dialog is still up. Mutation gate: renew or open a hook row with LeaseS ⇒ red.
+func TestHookLease_TheSweeperKeepsAHookRowFor90s(t *testing.T) {
+	for _, polled := range []bool{false, true} {
+		f := newFixture(t)
+		ids := []string{f.askBegin("toolu_1"), f.askBeginPermission("toolu_2")}
+		if polled {
+			f.clock.Add(10_000)
+			for _, id := range ids {
+				if code, body := f.do(http.MethodGet, "/api/ask/wait/"+id+"?wait=0", nil); code != 200 {
+					t.Fatalf("poll: %d %s", code, body)
+				}
+			}
+		}
+		states := func(want team.State) {
+			t.Helper()
+			f.m.tick()
+			for _, id := range ids {
+				if a, _, _ := f.m.store.Get(id); a.State != want {
+					t.Fatalf("polled=%v %s: state = %s, want %s", polled, a.Kind, a.State, want)
+				}
+			}
+		}
+		f.clock.Add(89_000)
+		states(team.StateOpen)
+		f.clock.Add(1_000)
+		states(team.StateAbandoned)
 	}
 }
