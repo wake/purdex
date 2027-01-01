@@ -4,7 +4,7 @@
 // queue line renders the same text, the entry is hidden (`matched`): the line stands for it. 「可能已送出」 when the answer was lost, the reason when it
 // was not sent. A message that MAY have run is only resent after an explicit confirmation (it can arrive twice), and as a new message.
 import { useState } from 'react'
-import { CircleNotch } from '@phosphor-icons/react'
+import { CircleNotch, Lightning } from '@phosphor-icons/react'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { outcomeMessage } from '../../lib/conversations/send'
 import { actionsOf, refusalMessage, shownInput, type Reset } from '../../lib/conversations/send-refusal'
@@ -12,11 +12,17 @@ import type { QueueEntry } from '../../lib/conversations/send-queue'
 import { stageMarkOf } from '../../lib/conversations/stage-mark'
 import { formatClock } from '../../lib/conversations/deck-format'
 import { TAKE_BACK_BOX, activateProps } from './take-back-ui'
-import { PENDING_USER_BOX, PENDING_USER_BOX_CHAT, PENDING_USER_CAPTION } from './UserBlock'
+import { PENDING_RUSH, PENDING_USER_BOX, PENDING_USER_BOX_CHAT, PENDING_USER_CAPTION } from './UserBlock'
 import { UserText } from './UserText'
 
 /** The spinner on a row whose take-back is on its way. */
 export const TakeBackSpinner = () => <CircleNotch data-testid="take-back-spinner" size={12} className="inline animate-spin text-accent" />
+
+/** The mark of a waiting message a 「強制送出」 takes, before its caption. */
+export function RushMark() {
+  const t = useI18nStore((s) => s.t)
+  return <Lightning weight="fill" size={12} role="img" aria-label={t('deck.sendnow.mark')} className="mr-1 inline" />
+}
 
 interface Props {
   entries: readonly QueueEntry[]
@@ -74,8 +80,8 @@ export function QueuedMessages({ entries, onUndo, onResend, onDismiss, className
           const handed = e.state === 'sent' && e.mode !== undefined && !!onTakeBack
           const act = held ? activateProps(() => onUndo(e.id), t('deck.recall.title')) : handed ? activateProps(onTakeBack!, t('deck.recall.title')) : {}
           return (
-            <div key={e.id} data-testid="queued-message" data-state={e.state} data-mode={e.mode} aria-busy={handed && busy ? true : undefined} {...act} className={`${chat ? PENDING_USER_BOX_CHAT : PENDING_USER_BOX} px-3 py-2 ${held || handed ? TAKE_BACK_BOX : ''}`}>
-              <div data-testid="queued-caption" className={`mb-1 deck-t-down font-medium ${PENDING_USER_CAPTION}`}>{label}{handed && busy && <> <TakeBackSpinner /></>}</div>
+            <div key={e.id} data-testid="queued-message" data-state={e.state} data-mode={e.mode} aria-busy={handed && busy ? true : undefined} {...act} className={`${chat ? PENDING_USER_BOX_CHAT : PENDING_USER_BOX} px-3 py-2 ${held || handed ? TAKE_BACK_BOX : ''} ${e.rush ? PENDING_RUSH : ''}`}>
+              <div data-testid="queued-caption" className={`mb-1 deck-t-down font-medium ${PENDING_USER_CAPTION}`}>{e.rush && <RushMark />}{label}{handed && busy && <> <TakeBackSpinner /></>}</div>
               <div className="whitespace-pre-wrap break-words deck-t-up text-text-primary"><UserText text={e.text} /></div>
               <div className="flex items-baseline gap-2">
                 {e.state === 'undo' && canUndo && <button type="button" className="rounded px-0 deck-t-down text-accent underline-offset-2 hover:underline" onClick={(ev) => { ev.stopPropagation(); onUndo(e.id) }}>{t('deck.send.undo')}</button>}

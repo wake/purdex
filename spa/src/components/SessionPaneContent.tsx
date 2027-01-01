@@ -159,7 +159,8 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
   useSendQueueDriver(pane.id, hostId, readSession, readyItems, shownHeaderQueue(readyDoc?.header?.queued, readyDoc?.header?.status), readyDoc?.stages, {
     rawRows: readyDoc?.header?.queued, queueCut: readyDoc?.header?.queue_cut === true, coveredFrom: loadedFrom,
     live: conversation.state === 'ready' && conversation.entry?.status === 'live' && readyDoc?.stagesKnown === true,
-    linked: conversation.state === 'ready' && conversation.entry?.status === 'live',
+    // a kept-alive pane that is hidden is not watched: a remembered send now waits, and holds nothing back
+    linked: isActive && conversation.state === 'ready' && conversation.entry?.status === 'live',
   })
   const switchToTerminal = () => useSessionViewStore.getState().setView(tabId, pane.id, sessionBinding(hostId, sessionCode), 'terminal')
 
@@ -188,7 +189,7 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
       <QuestionDock ctx={ctx} />
       <div className="shrink-0">
         <QuickReplies paneKey={ctx.paneKey} hostId={ctx.hostId} sessionId={ctx.sessionId} capabilities={ctx.capabilities} asking={ctx.asking} />
-        <SessionInput {...ctx} onSwitchToTerminal={switchToTerminal} sessionCode={sessionCode} pendingInStream />
+        <SessionInput {...ctx} onSwitchToTerminal={switchToTerminal} sessionCode={sessionCode} pendingInStream active={isActive} />
         <SessionStatusRow sessionCode={sessionCode} tmuxInstance={tmuxInstance} cwd={content.kind === 'tmux-session' ? content.rebuild?.cwd : undefined} ctx={ctx} />
       </div>
     </div>
