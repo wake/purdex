@@ -7,6 +7,7 @@ import { useSessionStore } from '../../stores/useSessionStore'
 import { useTabStore } from '../../stores/useTabStore'
 import { findPane } from '../pane-tree'
 import type { DeckAdapter } from './deck-adapter'
+import type { Capabilities } from './types'
 import { typedRecall, typedSendNow, typedSendPort, type SubmitTarget } from './send'
 
 /** How a terminal message comes back when Claude Code queued it: whenever it reads it, as `user` or `queued`. Same as a worker's. */
@@ -31,12 +32,15 @@ export function paneSendTarget(paneId: string, hostId: string, code: string): Su
   return instance ? { code, instance } : null
 }
 
+/** a live mod owner says `prompt`; a live conversation with none says `keys` (the daemon decides per request); the live capability is the only authority; undefined = the first page is not read yet, so do not block (the daemon answers 409) */
+export const terminalCanSend = (capabilities: Capabilities | undefined): boolean =>
+  capabilities === undefined || capabilities.send === 'prompt' || capabilities.send === 'keys'
+
 /** No session code: no attachments (the daemon's upload names the session by it). No `target`: a send says `no_instance` and goes nowhere. */
 export function terminalAdapter(hostId: string, sessionId: string, sessionCode?: string, target: () => SubmitTarget | null = () => null): DeckAdapter {
   return {
     kind: 'terminal',
-    // a live mod owner says `prompt`; a live conversation with none says `keys` (the daemon decides per request); the live capability is the only authority; undefined = the first page is not read yet, so do not block (the daemon answers 409)
-    canSend: (capabilities) => capabilities === undefined || capabilities.send === 'prompt' || capabilities.send === 'keys',
+    canSend: terminalCanSend,
     recall: true,
     takeBack: typedRecall(hostId, target),
     sendNow: typedSendNow(hostId, sessionId, target),
