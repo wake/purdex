@@ -1,5 +1,5 @@
 // spa/src/lib/conversations/send-queue-departed.ts — what messages that left a queue (removed, pane closed or moved on) still count for, per conversation,
-// until the page is gone, like the queues. In memory only, never localStorage or a log: the entries hold message text.
+// while the page lives, and past it through the main process's memory (send-queue-main-memory.ts). Never localStorage or a log: the entries hold message text.
 import type { HeaderRow, QueueEntry } from './send-queue'
 import { cutRowText, type LostEvidence } from './send-queue-lost'
 import { mayHaveRun, type SendOutcome } from './send'
@@ -23,10 +23,14 @@ export const departedOf = (conversation: string): Departed | undefined => depart
 /** Tests only. */
 export const clearDeparted = (): void => departed.clear()
 
-/** `entries` leave their queue, with what else it owned (`owned`, `spent`). One never sent (`undo`, refused) counts for nothing; a `read` one only owns its item. */
-export function recordDeparted(conversation: string, entries: readonly QueueEntry[], owned: Iterable<string> = [], spent: readonly HeaderRow[] = []): void {
+const ofConversation = (conversation: string): Departed => {
   const d = departed.get(conversation) ?? { entries: [], owned: new Set<string>(), spent: [] }
   departed.set(conversation, d)
+  return d
+}
+
+/** Writes onto `d` what `entries` leaving their queue count for, with what else it owned (`owned`, `spent`). One never sent (`undo`, refused) counts for nothing; a `read` one only owns its item. */
+export function addLeft(d: Departed, entries: readonly QueueEntry[], owned: Iterable<string> = [], spent: readonly HeaderRow[] = []): void {
   for (const id of owned) d.owned.add(id)
   d.spent.push(...spent)
   for (const e of entries) {
@@ -36,6 +40,21 @@ export function recordDeparted(conversation: string, entries: readonly QueueEntr
     const at = e.stage?.queue_at ?? e.claimAt
     d.entries.push({ ...e, ids: [...e.ids], held: undefined, reset: undefined, outcome: undefined, ...(at === undefined ? {} : { matched: true, claimAt: at, claimText: e.stage?.queue_at === undefined ? e.claimText : cutRowText(e.text) }) })
   }
+}
+
+export function recordDeparted(conversation: string, entries: readonly QueueEntry[], owned: Iterable<string> = [], spent: readonly HeaderRow[] = []): void {
+  addLeft(ofConversation(conversation), entries, owned, spent)
+}
+
+/** A message as another page stored it: the page that had it `sending` may be gone. */
+export const revived = (e: HeldEntry): QueueEntry => ({ ...e, ids: [...e.ids], state: e.state === 'sending' ? 'maybe' : e.state })
+
+/** What a page that is gone had stored becomes this page's own. */
+export function adoptDeparted(conversation: string, held: HeldSends, knownIds: ReadonlySet<string>): void {
+  const d = ofConversation(conversation)
+  d.entries.push(...held.entries.filter((e) => !knownIds.has(e.id)).map(revived))
+  for (const id of held.owned) d.owned.add(id)
+  d.spent.push(...held.spent.filter((r) => !d.spent.some((s) => s.at === r.at && s.text === r.text)))
 }
 
 /** The answer of a request that was in flight when its queue left: read as `settle` reads it, except that nothing is tried again. */

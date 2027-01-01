@@ -7,7 +7,8 @@
 // 2 s / 4 s, each attempt under a NEW id (the daemon records a fill refusal under its id and replays it); the entry keeps every id it used
 // and an echo carrying any of them settles it. `unknown`, a lost connection and `text_left_in_terminal` leave the entry `maybe`: it is
 // settled by the transcript or brought back to `sent` by the daemon's stage (`recover`), and otherwise stays 「可能已送出」 until the person decides.
-// One whose stage the daemon's ledger lost is judged from what the App holds instead (`setEvidence`, send-queue-lost.ts).
+// One whose stage the daemon's ledger lost is judged from what the App holds instead (`setEvidence`, send-queue-lost.ts). What was sent with no outcome
+// known outlives a reload in the main process's memory (send-queue-main-memory.ts).
 import { mayHaveRun, newClientMsgId, type SendNowOutcome, type SendOutcome, type SendPort } from './send'
 import { revokePreviewUrl } from './attachment-memory'
 import { adapterOf } from './deck-adapter'
@@ -16,7 +17,8 @@ import { claimRows, coveredOf, ECHO_BEFORE_MS, nearest } from './send-queue-rows
 import type { Reset } from './send-refusal'
 import type { HeaderRow, HeldDraft, QueueEntry } from './send-queue-types'
 import { cutRowText, judgeQueue, restartMinute, slept, type LostEvidence } from './send-queue-lost'
-import { clearDeparted, answerDeparted, conversationOf, departedOf, recordDeparted, settleDeparted } from './send-queue-departed'
+import { addLeft, clearDeparted, answerDeparted, conversationOf, departedOf, recordDeparted, settleDeparted, type Departed } from './send-queue-departed'
+import { forgetMainMemory, heldElsewhere, memoryPending, openMemory, saveMemory, storedBeforeSend } from './send-queue-main-memory'
 import { SendNowIntent, type SendNowNotice } from './send-now-intent'
 import type { Stage, UserItem } from './types'
 
@@ -150,6 +152,11 @@ export class SendQueue {
     this.view = this.list.map((e) => this.viewOf(e))
     this.listeners.forEach((l) => l())
     this.intent.poke()
+    this.remember()
+  }
+
+  private remember(): void {
+    if (this.conversation !== undefined) saveMemory(this.conversation)
   }
 
   /** Let the held box go (the message left the App's hands, or was dropped): its previews are revoked, nothing of it comes back. */
@@ -384,8 +391,13 @@ export class SendQueue {
     return this.linked() && (this.evidence!.live || !this.stagesMode)
   }
 
+  judge(): void {
+    this.judgeNow()
+    this.remember() // it may have changed what has left, or only a lost entry's notes
+  }
+
   /** Without a live link nothing is concluded, and what was concluded stands (judgeQueue). */
-  private judge(): void {
+  private judgeNow(): void {
     if (this.lostTimer && slept(this.lostTimer.due, this.now())) restartMinute(this.list, this.now()) // whatever runs first after it
     if (this.lostTimer) clearTimeout(this.lostTimer.id)
     this.lostTimer = null
@@ -394,11 +406,16 @@ export class SendQueue {
     const scope = this.evidence.scope
     const others = scope === undefined ? [] : [...queues].filter(([k, q]) => q !== this && conversationOf(k) === scope).map(([, q]) => q)
     const all = [this, ...others]
+    // before `departedOf`: what was read back expires here
+    const open = scope === undefined ? undefined : heldElsewhere(scope)
     // only on a live link: the stages held otherwise are an old connection's
     if (scope !== undefined && this.evidence.live) settleDeparted(scope, this.evidence)
     const gone = scope === undefined ? undefined : departedOf(scope)
-    const res = judgeQueue(this.list, [...all.flatMap((q) => q.spent), ...(gone?.spent ?? [])], this.evidence,
-      new Set([...all.flatMap((q) => [...q.claimed, ...q.reserved]), ...(gone?.owned ?? [])]), this.now(), [...others.flatMap((q) => q.list), ...(gone?.entries ?? [])])
+    // until the stored messages are read, who else may own an item or a row is not known: nothing is concluded, a row seen is still noted
+    const ev = scope !== undefined && memoryPending(scope) ? { ...this.evidence, live: false } : this.evidence
+    const res = judgeQueue(this.list, [...all.flatMap((q) => q.spent), ...(gone?.spent ?? []), ...(open?.spent ?? [])], ev,
+      new Set([...all.flatMap((q) => [...q.claimed, ...q.reserved]), ...(gone?.owned ?? []), ...(open?.owned ?? [])]), this.now(),
+      [...others.flatMap((q) => q.list), ...(gone?.entries ?? []), ...(open?.entries ?? [])])
     if (res.next !== undefined) this.lostTimer = { due: res.next, id: setTimeout(() => this.judge(), res.next - this.now()) }
     for (const { entry, itemId } of res.read) {
       this.claimed.add(itemId)
@@ -479,10 +496,16 @@ export class SendQueue {
 
   interrupt(): Promise<SendOutcome> { return this.port.interrupt() }
 
+  /** What this queue would leave behind now. One waiting to retry a busy refusal sent nothing. */
+  private leftBehind(): [QueueEntry[], string[], HeaderRow[]] {
+    return [this.list.filter((e) => e.id !== this.retry?.id), [...this.claimed, ...this.reserved], this.spent]
+  }
+
+  addSent(d: Departed): void { addLeft(d, ...this.leftBehind()) }
+
   /** The queue leaves the registry: what it held still counts for its conversation. */
   depart(): void {
-    // one waiting to retry a busy refusal sent nothing
-    if (this.conversation !== undefined) recordDeparted(this.conversation, this.list.filter((e) => e.id !== this.retry?.id), [...this.claimed, ...this.reserved], this.spent)
+    if (this.conversation !== undefined) recordDeparted(this.conversation, ...this.leftBehind())
   }
 
   /**
@@ -537,13 +560,24 @@ export class SendQueue {
     this.dispatch(head)
   }
 
-  /** One attempt under the entry's current id. */
+  /** One attempt under the entry's current id. Through a port that can pin, the request waits until the message is stored (spec 2027-01-02 §7). */
   private dispatch(e: QueueEntry): void {
     e.state = 'sending'
     e.startedAt = this.now()
     this.emit()
     const id = e.ids[e.ids.length - 1]
-    void (e.resent ? this.port.submit(e.text, id, { sameSession: true, ...(e.reset ? { reset: e.reset } : {}) }) : this.port.submit(e.text, id)).then((o) => this.settle(e, o))
+    const { text, resent, reset } = e
+    const submit = (port: SendPort, sameSession?: boolean): void => {
+      void (sameSession ? port.submit(text, id, { sameSession: true, ...(reset ? { reset } : {}) }) : port.submit(text, id)).then((o) => this.settle(e, o))
+    }
+    const stored = this.port.pin && this.conversation !== undefined ? storedBeforeSend(this.conversation) : undefined
+    if (!stored) return submit(this.port, resent)
+    const pinned = this.port.pin!() // where it goes is settled now, not when the wait is over
+    void stored.then(() => {
+      e.startedAt = this.now()
+      // the queue left during the wait: the pane may show another conversation by now, and this text must not reach it
+      submit(pinned, resent || this.disposed || this.retiredDone !== null)
+    })
   }
 
   /** The retry timer fired: the next attempt, under the id chosen when it was scheduled. */
@@ -555,7 +589,10 @@ export class SendQueue {
 
   private settle(e: QueueEntry, o: SendOutcome): void {
     // the queue has left: what is remembered of the message takes the answer
-    if ((this.disposed || this.retiredDone) && this.conversation !== undefined) answerDeparted(this.conversation, e.id, o)
+    if ((this.disposed || this.retiredDone) && this.conversation !== undefined) {
+      answerDeparted(this.conversation, e.id, o)
+      this.remember()
+    }
     if (this.disposed) return
     if (this.retiredDone) {
       // retired: the answer changes nothing and starts nothing; the last one in flight frees the queue
@@ -607,13 +644,23 @@ export class SendQueue {
 
 const queues = new Map<string, SendQueue>()
 
+/** What would be remembered if every queue of the conversation left now, with what already has. */
+function sentOf(conversation: string): Departed {
+  const gone = departedOf(conversation)
+  const d: Departed = { entries: [...(gone?.entries ?? [])], owned: new Set(gone?.owned), spent: [...(gone?.spent ?? [])] }
+  for (const [key, q] of queues) if (conversationOf(key) === conversation) q.addSent(d)
+  return d
+}
+
 /** The pane's queue: it survives the component (a tab switch unmounts the pane). Made on the port of the adapter bound to `key` (a worker's), else on `make` (a terminal's). */
 export function sendQueueFor(key: string, make: () => SendPort): SendQueue {
   let q = queues.get(key)
   if (!q) {
     q = new SendQueue((adapterOf(key)?.port ?? make)())
-    q.conversation = conversationOf(key)
+    const conversation = conversationOf(key)
+    q.conversation = conversation
     queues.set(key, q)
+    openMemory(conversation, () => sentOf(conversation), () => { for (const [k, x] of queues) if (conversationOf(k) === conversation) x.judge() })
   }
   return q
 }
@@ -630,6 +677,7 @@ export function releaseSendQueues(match: (key: string) => boolean): number {
     queues.delete(key)
     q.depart() // before `dispose` empties it
     q.dispose()
+    saveMemory(conversationOf(key))
     n++
   }
   return n
@@ -670,6 +718,7 @@ export function retireSendQueues(match: (key: string) => boolean): void {
       if (left > 0) retiringByKey.set(key, left); else retiringByKey.delete(key)
       announceRetiring()
     })
+    saveMemory(conversationOf(key))
     announceRetiring()
   }
 }
@@ -681,4 +730,5 @@ export function clearAllSendQueues(): void {
   queues.forEach((q) => q.dispose())
   queues.clear()
   clearDeparted()
+  forgetMainMemory()
 }
