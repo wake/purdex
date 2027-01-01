@@ -16,7 +16,11 @@ import { draftKey } from '../../lib/conversations/draft-memory'
 import { typedSendPort, outcomeMessage } from '../../lib/conversations/send'
 import { UNDO_MS, clearAllSendQueues, sendQueueFor } from '../../lib/conversations/send-queue'
 import { emptyDoc } from '../../lib/conversations/model'
-import type { Turn } from '../../lib/conversations/types'
+import type { HeaderQueued, Turn } from '../../lib/conversations/types'
+import { bindAdapter, clearAllAdapters } from '../../lib/conversations/deck-adapter'
+import { terminalAdapter } from '../../lib/conversations/terminal-adapter'
+import { HIDE_MS, canTakeBackAll, clearAllTakeBack } from '../../lib/conversations/take-back'
+import { clearAllDrafts } from '../../lib/conversations/draft-memory'
 
 HTMLElement.prototype.scrollTo = function () {} as never
 
@@ -54,7 +58,7 @@ beforeEach(() => {
   host(['sessions.submit_reset.v1'])
   queueOf() // on the typed port, before a render makes it on the unbound one
 })
-afterEach(() => { cleanup(); clearAllSendQueues(); useNexHostStore.setState({ byHost: {} }); vi.useRealTimers() })
+afterEach(() => { cleanup(); clearAllSendQueues(); clearAllAdapters(); clearAllTakeBack(); clearAllDrafts(); useNexHostStore.setState({ byHost: {} }); vi.useRealTimers() })
 
 const RESET = ['Reset and send', 'Switch to terminal', 'Dismiss']
 const TERM = ['Switch to terminal', 'Try again', 'Dismiss']
@@ -255,6 +259,25 @@ describe('a chat with no turns yet', () => {
     expect(buttons()).toEqual(TERM)
     expect(screen.getByTestId('chat-view')).not.toHaveTextContent('Nothing')
   })
+})
+
+// the tail reports the header's rows to the take-back: it must still be there to report that none are left
+it('an empty chat forgets a taken-back row once the header drops it: Up asks for nothing', async () => {
+  bindAdapter(key('p'), terminalAdapter(H, SID, undefined, () => ({ code: 'dev001', instance: 'g1' })))
+  const ui = (queued: HeaderQueued[]) => <ChatView paneKey="p" hostId={H} sessionId={SID} title="t" status="running" queued={queued} turns={[]} active visible
+    input={<SessionInput paneKey="p" hostId={H} sessionId={SID} capabilities={{ send: 'keys' }} pendingInStream />} />
+  const row: HeaderQueued = { text: 'queued', at: 4e12, source: 'user' }
+  const { rerender } = render(ui([row]))
+  fetchMock.mockImplementation(answer(200, { text: 'queued' }))
+  fireEvent.click(screen.getByTestId('header-queued'))
+  await tick(0)
+  rerender(ui([]))
+  await tick(HIDE_MS)
+  expect(canTakeBackAll(key('p'), queueOf())).toBe(false)
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '' } })
+  fireEvent.keyDown(screen.getByRole('textbox'), { key: 'ArrowUp' })
+  await tick(0)
+  expect(fetchMock.mock.calls.map((c) => c[1])).toEqual(['/api/sessions/dev001/recall'])
 })
 
 // CLAUDE.md tab-hosted rule: the pane really unmounts (keepAliveCount 0); the reason, the text and the buttons live in the send queue

@@ -175,10 +175,16 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
           // Nothing to read, so nothing a panel could show: no split, whatever the panel memory holds.
           <div className="flex h-full min-h-0 flex-col">
             <ChatHeader title={title} status={status} latest={latest} />
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              {waiting ? <div className="p-4"><PendingTail layout="chat" paneKey={paneKey} hostId={hostId} sessionId={sessionId ?? ''} entries={pending} queued={headerQueued} onSwitchToTerminal={onSwitchToTerminal} /></div> : reason === 'empty' && firstPage
-                ? <div data-testid="chat-loading" className="flex h-full items-center justify-center deck-t-up text-text-muted">{t('deck.loading')}</div>
-                : <UnreadableState reason={reason} onRetry={onRetry} onSwitchToTerminal={onSwitchToTerminal} />}
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+              {!waiting && (
+                <div className="min-h-0 flex-1">
+                  {reason === 'empty' && firstPage
+                    ? <div data-testid="chat-loading" className="flex h-full items-center justify-center deck-t-up text-text-muted">{t('deck.loading')}</div>
+                    : <UnreadableState reason={reason} onRetry={onRetry} onSwitchToTerminal={onSwitchToTerminal} />}
+                </div>
+              )}
+              {/* mounted even with nothing to draw: it reports the header's rows to the take-back, the empty list too */}
+              {reason === 'empty' && <div className="p-4 empty:hidden"><PendingTail layout="chat" paneKey={paneKey} hostId={hostId} sessionId={sessionId ?? ''} entries={pending} queued={headerQueued} onSwitchToTerminal={onSwitchToTerminal} /></div>}
             </div>
             {input}
           </div>
