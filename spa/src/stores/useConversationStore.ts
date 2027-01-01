@@ -12,13 +12,14 @@
 // model's generation fence drops an answer that a snapshot or a jump has outdated.
 import { create } from 'zustand'
 import {
-  ConversationApiError, fetchConversationIncrement, fetchConversationSnapshot, fetchConversationSubagent, UNREADABLE_CODES,
+  ConversationApiError, fetchConversationSnapshot, fetchConversationSubagent, UNREADABLE_CODES,
   type SubagentAnswer,
 } from '../lib/conversations/api'
 import {
-  applyAround, applyChanges, applyNewerPage, applyOlderPage, applySnapshot,
+  applyAround, applyNewerPage, applyOlderPage,
   dropApprovals, emptyDoc, firstIndex, lastIndex, sameEpoch, staleStages, type ConversationDoc,
 } from '../lib/conversations/model'
+import { readConnect } from '../lib/conversations/connect-read'
 import { applyFrame } from '../lib/conversations/apply-frame'
 import { fetchNewerPage } from '../lib/conversations/newer-page'
 import { openConversationSocket, type ConversationSocket } from '../lib/conversations/ws'
@@ -210,18 +211,14 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
     patchDoc(key, staleStages)
     // A half-open connection never answers and never fails: without a deadline the loop would wait for it forever.
     let timedOut = false
-    const deadline = setTimeout(() => { timedOut = true; ac.abort() }, READ_TIMEOUT_MS)
+    const arm = () => setTimeout(() => { timedOut = true; ac.abort() }, READ_TIMEOUT_MS)
+    let deadline = arm()
     try {
-      const cursor = get().byKey[key]?.doc.cursor ?? ''
-      if (cursor) {
-        const ans = await fetchConversationIncrement(rt.hostId, rt.sessionId, cursor, ac.signal)
-        if (rt.stopped || attempt !== rt.attempt) return
-        patchDoc(key, (d) => (ans.kind === 'snapshot' ? applySnapshot(d, ans.snapshot) : applyChanges(d, ans.increment)))
-      } else {
-        const snap = await fetchConversationSnapshot(rt.hostId, rt.sessionId, { turns: WINDOW_TURNS, signal: ac.signal })
-        if (rt.stopped || attempt !== rt.attempt) return
-        patchDoc(key, (d) => applySnapshot(d, snap))
-      }
+      const gone = () => rt.stopped || attempt !== rt.attempt
+      const rearm = () => { clearTimeout(deadline); deadline = arm() }
+      const apply = await readConnect(rt.hostId, rt.sessionId, { doc: () => get().byKey[key]?.doc, gone, signal: ac.signal, rearm, turns: WINDOW_TURNS })
+      if (!apply || gone()) return
+      patchDoc(key, apply)
     } catch (err) {
       if (rt.stopped || attempt !== rt.attempt) return
       if (ac.signal.aborted && !timedOut) return // superseded by the next attempt or by stop
@@ -392,6 +389,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
         const generation = cur.doc.generation
         let outcome = 'superseded'
         let failed = false
+        let outdated = false // another window took this one's place while it was read
         let timedOut = false // as in connect: a half-open read is a failure of its own, not a supersede
         const deadline = setTimeout(() => { timedOut = true; ac.abort() }, READ_TIMEOUT_MS)
         try {
@@ -407,6 +405,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
               if (d.cursor === '') { outcome = 'not_ready'; return d } // the newest window is being read again: it would land over this one
               const next = applyAround(d, snap, generation)
               if (next !== d) outcome = 'ok'
+              else outdated = true
               return next
             })
             return outcome
@@ -420,8 +419,9 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
           clearTimeout(deadline)
           if (rt.nav === ac) rt.nav = null
           // a newer jump holds `nav` again: the flag is left for its own end
-          // only a jump that failed on its own left the window as it was: a cancelled or outdated one is being replaced
-          if (failed) askWanted(key, rt)
+          // a jump that failed on its own left the window as it was, and an outdated one left another that may keep the edge (`askWanted`
+          // compares); a cancelled one, or one about to re-read the newest window, is being replaced
+          if (failed || outdated) askWanted(key, rt)
           else if (rt.nav === null) rt.pageWanted.clear()
         }
         // the newest window has moved past the item twice over: given up, as for any window that was replaced meanwhile

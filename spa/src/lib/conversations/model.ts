@@ -141,6 +141,19 @@ export function applyAround(doc: ConversationDoc, snap: Snapshot, generation: nu
   }
 }
 
+/** The daemon's most turns per read. */
+const MAX_TURNS = 200
+
+/**
+ * How to ask for the held window again: the daemon centres `turns` turns on the turn of `itemId`, so the middle turn spans it. The last
+ * item of that turn, because a turn over the size cap loses its oldest ones. Null: nothing to ask by.
+ */
+export function windowAnchor(doc: ConversationDoc): { itemId: string; turns: number } | null {
+  const mid = (doc.turns.length - 1) >> 1
+  const turn = [...doc.turns.slice(mid), ...doc.turns.slice(0, mid).reverse()].find((t) => t.items.length > 0)
+  return turn ? { itemId: turn.items[turn.items.length - 1].id, turns: Math.min(doc.turns.length, MAX_TURNS) } : null
+}
+
 function upsertItems(turn: Turn, incoming: ConversationItem[], bound: number): Turn {
   let items = turn.items
   let changed = false
