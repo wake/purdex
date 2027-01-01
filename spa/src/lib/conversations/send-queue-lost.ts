@@ -39,6 +39,8 @@ export interface LostEvidence {
   queueCut: boolean
   stages: Readonly<Record<string, Stage>>
   live: boolean
+  /** The pane is ready on a live socket, whether or not the ledger is whole (a remembered send-now, send-now-intent.ts). Absent: it is not. */
+  linked?: boolean
   /** `coveredFrom` of the loaded window (host clock). */
   coveredFrom: number
   /** `draftKey('', host, session)` (`conversationOf` of every pane's queue of this conversation): their messages are judged along. */

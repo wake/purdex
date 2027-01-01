@@ -23,7 +23,8 @@ function rig({ stagesHost = true, live = true, now = Date.now } = {}) {
   const asks: Array<(o: SendNowOutcome) => void> = []
   const run = vi.fn(() => new Promise<SendNowOutcome>((resolve) => { asks.push(resolve) }))
   const stages: Record<string, Stage> = {}
-  const evidence = (on: boolean, queueCut = false) => q.setEvidence({ items: [], stages: {}, shownRows: [], rawRows: [], queueCut, coveredFrom: Infinity, live: on })
+  /** `linked`: the pane is ready on a live socket; `on`: the stage ledger is complete too. */
+  const evidence = (on: boolean, queueCut = false, linked = on) => q.setEvidence({ items: [], stages: {}, shownRows: [], rawRows: [], queueCut, coveredFrom: Infinity, live: on, linked })
   if (live) evidence(true)
   const stage = (id: string, s: string) => {
     stages[id] = { client_msg_id: id, stage: s, at: 1_003_000 }
@@ -496,5 +497,168 @@ describe('the answer to the request', () => {
     await wait(10_000)
     expect(r.run).toHaveBeenCalledTimes(1)
     expect(r.q.takeSendNowNotice()).toBeUndefined()
+  })
+})
+
+describe('a request goes out only while the pane watches', () => {
+  const offline = { kind: 'refused', reason: 'offline' }
+  const row = { text: 'typed in the terminal', at: ROW_AT }
+
+  it('nothing to mark and not watching: no request, nothing remembered, told once', async () => {
+    const r = rig({ live: false })
+    await r.press()
+    expect(r.run).not.toHaveBeenCalled()
+    expect(r.q.takeSendNowNotice()).toEqual(offline)
+    r.evidence(true)
+    await flush()
+    expect(r.run).not.toHaveBeenCalled()
+    expect(r.q.takeSendNowNotice()).toBeUndefined()
+  })
+
+  it('a host with stages: on a live socket it waits for the whole ledger', async () => {
+    const r = rig()
+    await r.queued('one')
+    r.evidence(false, false, true) // reconnected: the ledger has not been sent whole yet
+    await r.press()
+    expect(r.run).not.toHaveBeenCalled()
+    r.evidence(true)
+    await flush()
+    expect(r.run).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([[true, 1], [false, 0]])('a host without stages never sends a ledger: linked %s runs it %i times', async (linked, runs) => {
+    const r = rig({ stagesHost: false })
+    r.evidence(false, false, linked)
+    r.q.setHeaderQueue([row])
+    await r.press()
+    expect(r.run).toHaveBeenCalledTimes(runs)
+  })
+
+  it.each(['the pane gone', 'retired'])('a subscriber told of the request leaves it with %s: nothing is run', async (how) => {
+    const r = rig()
+    await r.queued('one')
+    const off = r.q.subscribe(() => {
+      if (r.q.entries()[0]?.rush !== 'going') return
+      off()
+      if (how === 'retired') r.q.retire(() => {}); else r.q.setEvidence(null)
+    })
+    await r.press()
+    expect(r.run).not.toHaveBeenCalled()
+    if (how === 'retired') return
+    expect(r.rush()).toEqual(['wait'])
+    r.evidence(true)
+    await flush()
+    expect(r.run).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('later messages are held for as long as a request is outside', () => {
+  const sent = (r: ReturnType<typeof rig>) => r.calls.map((c) => c.text)
+  /** Nothing to mark: the daemon was only asked. Something is sent after that. */
+  async function askedOnly() {
+    const r = rig()
+    await r.press()
+    r.q.enqueue('later')
+    await wait(UNDO_MS)
+    return r
+  }
+
+  it('a request with no member holds, and lets go when it is answered', async () => {
+    const r = await askedOnly()
+    expect(sent(r)).toEqual([])
+    await r.answer({ kind: 'sent_now' })
+    expect(sent(r)).toEqual(['later'])
+  })
+
+  it('a request with no member holds no longer than 60 s, and a repeat does not extend it', async () => {
+    const r = rig()
+    await r.press()
+    await wait(30_000)
+    await r.press() // nothing new
+    r.q.enqueue('later')
+    await wait(29_999)
+    expect(sent(r)).toEqual([])
+    await wait(1)
+    expect(sent(r)).toEqual(['later'])
+  })
+
+  it('a request with no member lets go when the pane stops watching', async () => {
+    const r = await askedOnly()
+    r.evidence(false)
+    expect(sent(r)).toEqual(['later'])
+  })
+
+  it('the last member read before the answer: still held', async () => {
+    const r = rig()
+    const id = await r.queued('first')
+    await r.press()
+    r.q.enqueue('later')
+    await wait(UNDO_MS)
+    r.stage(id, 'read')
+    await wait(UNDO_MS)
+    expect(sent(r)).toEqual(['first'])
+    await r.answer({ kind: 'sent_now' })
+    expect(sent(r)).toEqual(['first', 'later'])
+  })
+})
+
+describe('what a request knew when it went out', () => {
+  it('a cut queue line is remembered: the pane gone before an empty answer still reads as not sure', async () => {
+    const r = rig()
+    r.evidence(true, true)
+    await r.queued('first')
+    await r.press()
+    r.q.setEvidence(null)
+    await r.answer({ kind: 'refused', reason: 'nothing_queued' })
+    expect(r.rush()).toEqual([undefined])
+    expect(r.q.takeSendNowNotice()).toEqual({ kind: 'unknown', reason: 'queue_cut' })
+  })
+})
+
+describe('a busy retry is judged again', () => {
+  it('a member back on its way waits for evidence, and is run again once it is on the queue', async () => {
+    const r = rig({ stagesHost: false })
+    await r.handed('first')
+    r.q.setHeaderQueue([{ text: 'first', at: ROW_AT }])
+    await r.press()
+    await r.answer({ kind: 'refused', reason: 'busy' })
+    r.q.setHeaderQueue([{ text: 'typed in the terminal', at: ROW_AT + 1 }]) // its row left the line, the transcript has not said it yet
+    await wait(1000)
+    expect(r.run).toHaveBeenCalledTimes(1)
+    expect(r.rush()).toEqual(['wait'])
+    r.q.setHeaderQueue([{ text: 'first', at: ROW_AT }])
+    await flush()
+    expect(r.run).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('one reading of the clock per judgement', () => {
+  it('the 60 s passing in the middle of one still wakes it', async () => {
+    let script: number[] = []
+    const r = rig({ now: () => script.shift() ?? Date.now() })
+    const id = await r.handed('one')
+    r.stage(id, 'entered')
+    r.q.setHeaderQueue([{ text: 'one', at: ROW_AT }])
+    await r.press()
+    const due = r.q.entries()[0].handedAt! + 60_000
+    vi.setSystemTime(due) // no timer has fired
+    script = [due - 1, due - 1]
+    r.q.setHeaderQueue([{ text: 'one', at: ROW_AT }])
+    await wait(5)
+    expect(r.rush()).toEqual([undefined])
+  })
+})
+
+describe('two rows of one text and time', () => {
+  it('one leaves: the later mark stays (the daemon takes the oldest first)', async () => {
+    const r = rig()
+    const row = { text: 'again', at: ROW_AT }
+    r.q.setHeaderQueue([row])
+    await r.press()
+    r.q.setHeaderQueue([row, row])
+    await r.press()
+    r.q.setHeaderQueue([row])
+    await r.answer({ kind: 'sent_now' })
+    expect(r.run).toHaveBeenCalledTimes(2) // the one still listed had not gone with the first request
   })
 })

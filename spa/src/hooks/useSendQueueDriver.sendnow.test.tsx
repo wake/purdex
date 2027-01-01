@@ -14,7 +14,7 @@ const port: SendPort = {
   submit: () => Promise.resolve<SendOutcome>({ kind: 'handed', mode: 'fill' }),
   interrupt: () => Promise.resolve<SendOutcome>({ kind: 'accepted' }),
 }
-const lost = { rawRows: undefined, queueCut: false, coveredFrom: Infinity, live: true }
+const lost = { rawRows: undefined, queueCut: false, coveredFrom: Infinity, live: true, linked: true }
 interface Frame { items: ConversationItem[]; rows: HeaderQueued[]; stages: Record<string, Stage> }
 
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(1_000_000); useUnattendedStore.getState().reset() })
@@ -80,7 +80,7 @@ describe('a busy retry the pane is not there for', () => {
   it.each(CASES)('%s, %s host, %s', async (_a, _b, _c, how, stagesHost, read) => {
     sends.length = 0
     const q = sendQueueFor(KEY, () => typed)
-    const mount = (f: Frame, live = true) => renderHook((p: Frame & { live: boolean }) => useSendQueueDriver('p', 'h', 's', p.items, p.rows, p.stages, { ...lost, live: p.live }), { initialProps: { ...f, live } })
+    const mount = (f: Frame, live = true) => renderHook((p: Frame & { live: boolean }) => useSendQueueDriver('p', 'h', 's', p.items, p.rows, p.stages, { ...lost, live: p.live, linked: p.live }), { initialProps: { ...f, live } })
     const none: Frame = { items: [], rows: [], stages: {} }
     let view = mount(none)
     act(() => useUnattendedStore.getState().setStagesSupport('h', stagesHost ? 'yes' : 'no'))

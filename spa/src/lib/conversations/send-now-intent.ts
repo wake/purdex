@@ -41,9 +41,9 @@ function without<T extends HeaderRow>(rows: readonly T[], taken: readonly Header
     return false
   })
 }
-/** The marks whose row is still there, one to one. */
+/** The marks whose row is still there, one to one; of two with one text and time the later stays (Claude Code takes the oldest first). */
 const stillListed = <T extends HeaderRow>(marks: readonly T[], rows: readonly HeaderRow[]): T[] => {
-  const gone = without(marks, rows)
+  const gone = without([...marks].reverse(), rows)
   return marks.filter((m) => !gone.includes(m))
 }
 const claimsOf = (list: readonly QueueEntry[]): HeaderRow[] => list.filter((e) => e.matched && e.claimAt !== undefined).map((e) => ({ text: e.claimText!, at: e.claimAt! }))
@@ -67,8 +67,10 @@ export class SendNowIntent {
   private rows: HeaderRow[] = []
   private marks: Array<HeaderRow & { rush: Rush }> = []
   private run: (() => Promise<SendNowOutcome>) | null = null
-  /** The request outside, a busy retry included. `members`: something was marked for it (else it only asked the daemon). */
-  private asking: { members: boolean; tries: number } | null = null
+  /** The request outside, a busy retry's wait included. `members`: something was marked for it (else it only asked the daemon). `cut`: the queue line was when it went. */
+  private asking: { members: boolean; cut: boolean } | null = null
+  /** Busy retries used by this intent: kept across a retry that has to wait for its members again. */
+  private tries = 0
   private retry: ReturnType<typeof setTimeout> | null = null
   private notice: SendNowNotice | undefined
   /** Something is marked or asked: only then is anything judged. */
@@ -95,9 +97,15 @@ export class SendNowIntent {
     const rows = without(this.rows, [...claimsOf(list), ...this.host.spent(), ...this.marks])
     if (fresh.length === 0 && rows.length === 0) {
       if (this.asking || this.marked()) return // a repeat
+      if (!this.host.live()) {
+        this.notice = { kind: 'refused', reason: 'offline' }
+        this.host.emit()
+        return
+      }
       this.run = run
       this.engaged = true
-      this.asking = { members: false, tries: 0 }
+      this.hold(now)
+      this.asking = { members: false, cut: false }
       this.send() // nothing known here: the daemon may still see a queue
       return
     }
@@ -108,10 +116,7 @@ export class SendNowIntent {
     this.marks.push(...rows.map((r) => ({ ...r, rush: 'wait' as const })))
     this.run = run
     this.engaged = true
-    this.holdUntil = now + HOLD_MS
-    this.clearHold()
-    // the timer ends the hold itself: it can fire a moment before `now` reaches `holdUntil`, and nothing else would wake the queue
-    this.holdTimer = setTimeout(() => { this.holdUntil = 0; this.host.pump() }, HOLD_MS)
+    this.hold(now)
     this.host.emit()
     this.host.pump()
   }
@@ -132,7 +137,7 @@ export class SendNowIntent {
   holds(e: QueueEntry): boolean {
     if (!this.host.live() || this.host.now() >= this.holdUntil) return false
     if (e.rush) return e.rush === 'wait' && this.asking !== null // marked during the request: the key may still be to come
-    return this.marks.some((m) => m.rush !== 'sent') || this.host.entries().some((x) => x.rush && x.rush !== 'sent')
+    return this.asking !== null || this.marks.some((m) => m.rush !== 'sent') || this.host.entries().some((x) => x.rush && x.rush !== 'sent')
   }
 
   /** The result not told yet, once. */
@@ -173,6 +178,13 @@ export class SendNowIntent {
     this.holdTimer = null
   }
 
+  private hold(now: number): void {
+    this.holdUntil = now + HOLD_MS
+    this.clearHold()
+    // the timer ends the hold itself: it can fire a moment before `now` reaches `holdUntil`, and nothing else would wake the queue
+    this.holdTimer = setTimeout(() => { this.holdUntil = 0; this.host.pump() }, HOLD_MS)
+  }
+
   /** Nothing is cancelled or run while the pane does not watch: what it would be judged by is not current. */
   private judge(): void {
     if (this.host.stopped() || !this.engaged) return
@@ -189,37 +201,45 @@ export class SendNowIntent {
       const marks = stillListed(this.marks, without(this.rows, [...claimsOf(list.filter((e) => e.rush)), ...this.host.spent()]))
       if (marks.length !== this.marks.length) { this.marks = marks; changed = true }
       if (changed) this.host.emit()
-      this.launch()
-      this.arm()
+      this.launch(now)
+      this.arm(now)
     }
     this.engaged = this.asking !== null || this.marked()
+    if (!this.engaged) this.tries = 0
     this.host.pump()
   }
 
-  private launch(): void {
+  private launch(now: number): void {
     if (this.asking) return
     const list = this.host.entries()
     const waiting = list.filter((e) => e.rush === 'wait')
     const rows = this.marks.filter((m) => m.rush === 'wait')
     if (waiting.length === 0 && rows.length === 0) return
-    const now = this.host.now()
     if (waiting.some((e) => whereIs(e, this.host.stagesMode(), now) === 'way')) return
     for (const e of [...waiting, ...rows]) e.rush = 'going'
-    this.asking = { members: true, tries: 0 } // before anything is told: a re-entry finds the request outside
+    this.asking = { members: true, cut: false } // before anything is told: a re-entry finds the request outside
     this.host.emit()
     this.send()
   }
 
   /** Wake up when the earliest message on its way has been waited for long enough. */
-  private arm(): void {
-    const now = this.host.now()
+  private arm(now: number): void {
     const due = this.host.entries()
       .filter((e) => e.rush === 'wait' && e.state === 'sent' && e.handedAt !== undefined && whereIs(e, this.host.stagesMode(), now) === 'way')
       .map((e) => e.handedAt! + WAY_MS)
     if (due.length > 0) this.deadline = setTimeout(() => this.judge(), Math.min(...due) - now)
   }
 
+  /** The only way `run` is called. What was told of the request just before may have retired the queue or taken the pane away. */
   private send(): void {
+    if (this.host.stopped() || !this.asking) return
+    if (!this.host.live()) {
+      this.settle('wait')
+      this.asking = null
+      this.host.emit()
+      return
+    }
+    this.asking.cut ||= this.host.queueCut()
     void this.run!().catch((): SendNowOutcome => ({ kind: 'unknown', reason: 'network' })).then((o) => this.answer(o))
   }
 
@@ -227,12 +247,13 @@ export class SendNowIntent {
   private answer(o: SendNowOutcome): void {
     const asked = this.asking
     if (this.host.stopped() || !asked) return
-    if (o.kind === 'refused' && o.reason === 'busy' && asked.tries < BUSY_RETRIES) {
-      this.retry = setTimeout(() => this.again(), BUSY_RETRY_BASE_MS * 2 ** asked.tries++)
+    if (o.kind === 'refused' && o.reason === 'busy' && this.tries < BUSY_RETRIES) {
+      this.retry = setTimeout(() => this.again(), BUSY_RETRY_BASE_MS * 2 ** this.tries++)
       return
     }
+    this.tries = 0
     const empty = o.kind === 'refused' && o.reason === 'nothing_queued'
-    const cut = empty && this.host.queueCut() // the daemon may have read fewer rows than there are
+    const cut = empty && (asked.cut || this.host.queueCut()) // the daemon may have read fewer rows than there are
     if (o.kind === 'sent_now' || (empty && !cut)) {
       this.settle('sent') // an empty queue for marked messages: they went already, nothing to tell
       if (!empty) this.notice = o
@@ -244,14 +265,15 @@ export class SendNowIntent {
     this.end()
   }
 
-  /** The busy retry: only while the pane watches and a member is left. Nothing was pressed, so an unwatched intent waits again. */
+  /** The busy retry: nothing was pressed, so the members wait again and are judged like any others (one back on its way waits for evidence). */
   private again(): void {
     this.retry = null
     if (this.host.stopped() || !this.asking) return
-    const left = !this.asking.members || this.marks.some((m) => m.rush === 'going') || this.host.entries().some((e) => e.rush === 'going')
-    if (this.host.live() && left) { this.send(); return }
+    if (!this.asking.members) { this.send(); return }
     this.settle('wait')
-    this.end()
+    this.asking = null
+    this.host.emit()
+    this.judge()
   }
 
   private end(): void {
