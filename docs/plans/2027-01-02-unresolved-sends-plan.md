@@ -20,8 +20,8 @@ PR 1 先合併，使用者看不到變化。兩張都要更新 App 才有；PR 2
 ## Review Focus
 
 1. 重新載入（同一個 `webContents`、新編號）與關窗（已銷毀）之後讀，都拿得到；還在的視窗那份不被搬走。
-2. 讀回來之前送出的訊息有被補寫；讀回來之前不會用空的蓋掉舊的。
-3. 滿 2 秒之後回覆才到，A 仍記得。
+2. 送出的請求發出去之前，主行程已存好那則。
+3. 迷你視窗用同一份 preload，讀寫都要被拒，而且頁面不會卡住。
 4. 上限與期限和頁面怎麼挑無關；上限被打到時不會刪到別的對話以外不該刪的東西。
 5. 文字從哪條路都不會進 log 或例外訊息。
 
@@ -39,8 +39,8 @@ export interface PageOwner { isDestroyed(): boolean }
 
 export class UnresolvedSends {
   constructor(now?: () => number)
-  take(owner: PageOwner, page: unknown, conversation: unknown): HeldSends | null
-  put(owner: PageOwner, page: unknown, conversation: unknown, held: unknown): void
+  take(owner: PageOwner, page: unknown, conversation: unknown): { mine: HeldSends; others: HeldSends } | null
+  put(owner: PageOwner, page: unknown, conversation: unknown, held: unknown): boolean
   sweep(): void
 }
 ```
@@ -49,10 +49,11 @@ export class UnresolvedSends {
 - 驗證與上限是分開的函式。上限在每次寫入與搬移之後套用。
 - 截到 50／500／100 在驗證之前做，驗證的工作量因此有上限。
 
-先紅：先放只有型別、`take` 回 `null`、`put` 不做事的空殼，測試紅在斷言。
+先紅：先放只有型別、`take` 回 `null`、`put` 回 `false` 的空殼，測試紅在斷言。
 
 測試：
-- 寫了再讀；同一 `webContents` 換編號後讀，舊份搬來而且再讀只有一份；已銷毀後讀；還在的另一個視窗讀到副本，原份還在。
+- 寫了再讀；同一 `webContents` 換編號後讀，舊份搬來而且再讀只有一份；已銷毀後讀；還在的另一個視窗在 `others` 讀到副本，原份還在。
+- 甲有 50 則，乙讀取後再寫自己的：甲的 50 個 id 都在，別的對話也在。
 - 新頁的 `put` 取代搬來的那份；同一 id 多份取最後寫入的。
 - 空的 `entries` 刪掉那份。
 - 不同對話互不影響。
@@ -62,22 +63,23 @@ export class UnresolvedSends {
 
 ### T2：IPC、preload、型別
 
-檔案：`electron/unresolved-sends.ts`（加 `registerUnresolvedSendsIpc()`）、`electron/main.ts`、`electron/preload.ts`、`spa/src/types/electron.d.ts`，測試 `electron/unresolved-sends.ipc.test.ts`
+檔案：`electron/app-ipc.ts`（加 `sync`）與它的兩個測試、新 `electron/unresolved-sends-ipc.ts`（`registerUnresolvedSendsIpc(windowManager)`）、`electron/main.ts`、`electron/preload.ts`、`spa/src/types/electron.d.ts`，測試 `electron/unresolved-sends-ipc.test.ts`
 
 ```ts
-takeUnresolvedSends?: (page: string, conversation: string) => Promise<HeldSends | null>
-putUnresolvedSends?: (page: string, conversation: string, held: HeldSends) => void
+takeUnresolvedSends?: (page: string, conversation: string) => { mine: HeldSends; others: HeldSends } | null
+putUnresolvedSends?: (page: string, conversation: string, held: HeldSends) => boolean
 ```
 
-- `put` 用 `ipcRenderer.send`，呼叫時就交出去，不等回覆。
+- 兩個都用 `ipcRenderer.sendSync`。
+- 來源檢查：`appIpc.sync` 加 `isSpaMainFrame`。`app-ipc.guard.test.ts` 的清單跟著更新。
 - 每小時一次 `sweep`，計時器 `unref()`。
 - 型別在 `electron.d.ts` 宣告成選用，頁面以此判斷舊 App。
 
-測試：來源是子 frame、別的 session、已銷毀的 `webContents` 時，`take` 沒有內容、`put` 不留下任何東西；正常來源讀寫得到；處理函式不丟例外。
+測試：來源是子 frame、別的 session、已銷毀的 `webContents`、**預設 session 但不在 `getAllWindows()` 的視窗（迷你視窗）**時，`take` 沒有內容、`put` 不留下任何東西；正常來源讀寫得到；處理函式不丟例外；每一條拒絕與例外都設了 `returnValue`。
 
 ### T3：真的 Electron（不進 repo）
 
-隱藏視窗、獨立 userData，不連 daemon。開跑前先送 lead 一行。載入最小頁面與正式 preload：寫入 → 重新載入 → 讀回；關掉視窗、開新的 → 讀回；iframe 沒有這組方法。
+隱藏視窗、獨立 userData，不連 daemon。開跑前先送 lead 一行。載入最小頁面與正式 preload：寫入 → 重新載入 → 讀回；關掉視窗、開新的 → 讀回；迷你視窗頁讀到 `null` 而且沒有卡住；iframe 沒有這組方法；量一次讀、一次寫的耗時。
 
 ## PR 2
 
@@ -89,31 +91,40 @@ putUnresolvedSends?: (page: string, conversation: string, held: HeldSends) => vo
 
 新 `spa/src/lib/conversations/send-queue.reload.test.ts`。主行程用記憶體內的假物件，照規格第 5 節的語意。「頁面記憶清空」是 `clearAllSendQueues()` 加換新的頁面編號。
 
-三步情境：A 送出並進佇列 → 清空 → B 送出、帳遺失 → 不帶 id 的項目到。斷言：B 還在，而且項目歸給 A。現在的程式必須紅在「B 還在」；不紅就停下回報。
+fixture（stages 模式，缺一項就不會紅）：
+
+1. A 送出，階段 `queued`，有 `entered_at`。清空。
+2. 新佇列送出 B，階段 `entered`、有 `entered_at`，回答是 `unknown`（B 成為 `maybe`）。
+3. 完整且 live 的帳裡 A、B 都沒有了（B 得到 `lost`）。
+4. 一個不帶 id、同文字的項目到，時間晚於兩者的 `entered_at`。
+
+斷言：B 還在，而且那個項目沒有被 B 認領。現在的程式必須紅在「B 還在」；不紅就停下回報。
 
 ### T6：接上
 
 - `send-queue-departed.ts`：把挑選的部分抽成寫入指定 `Departed` 的函式，`recordDeparted` 與快照共用；加 `adoptDeparted(conversation, held, knownIds)`。
-- 新 `send-queue-main-memory.ts`：頁面編號、每對話的狀態（讀取中／可寫）、上次送的內容、`openMemory(conversation)`、`memoryPending(conversation)`、`saveMemory(conversation)`。它不匯入 `send-queue.ts`；快照與「讀完了」由登記表以回呼提供，避免循環相依。
-- `send-queue.ts`：`sendQueueFor` 第一次建立時 `openMemory`；`judge` 開頭遇到讀取中就返回；規格第 7 節的四個時機呼叫 `saveMemory`；讀完對這個對話的每個佇列再判一次。
+- 新 `send-queue-main-memory.ts`：頁面編號、上次送的內容、`readMemory(conversation)`、`saveMemory(conversation, held)`。它不匯入 `send-queue.ts`（型別除外），避免循環相依。
+- `send-queue.ts`：`sendQueueFor` 第一次建立某對話的佇列時讀；規格第 7 節的四個時機寫；`judge` 的競爭者加上 `others`。
 
 測試：
 - T5 轉綠。
 - 寫在請求之前：假 port 的 `submit` 被呼叫時，主行程已有那則 `sending`。
-- 讀回來之前送出的訊息，讀完後主行程有它，原來的 A 也還在。
-- 讀回來之前到的不帶 id 的項目不結清 B；讀完後歸給 A。
-- 2 秒沒回 → 照今天判，並補寫；之後回覆才到 → A 併入並再寫。
-- 讀取失敗 → 照今天。
-- 讀到的 `sending` 變 `maybe`；重複 id 不加兩次。
+- `put` 回 `false`、丟例外 → 訊息照樣送出；`take` 回 `null`、丟例外 → 照今天。
+- 讀到的 `sending` 變 `maybe`；重複 id 不加兩次；每頁每對話只讀一次。
+- `others` 參與判定、不寫回。
+- 同一頁連續開著跨過 24 小時：讀回來的 A 不再參與判定，也不再寫回。
 - `owned`、`spent` 各一條：少了它會認錯的情境。
 - 結清後主行程那份被刪；內容沒變不重送；超長文字那則略過、其餘照送。
 - 佇列離開、離開後的請求得到回答之後都有寫。
-- 沒有這組方法：沒有任何呼叫、判定沒有暫停，三步情境的結果和今天相同。
+- 沒有這組方法：沒有任何呼叫，三步情境的結果和今天相同。
 - 既有的 send-queue 測試全部不改期望。
 
 ### T7：兩邊的格式一致
 
-新 `electron/unresolved-sends.parity.test.ts`：用頁面真正的快照函式產生每種狀態的內容，主行程的驗證全部接受，讀回後欄位相同。
+`electron/tsconfig.json` 的 `rootDir` 是 `electron/`，兩邊不能互相匯入。用一份共用的 `electron/unresolved-sends.fixture.json`（每種狀態各一則，合成文字），兩邊都用讀檔取得：
+
+- SPA 的測試：頁面真正的快照函式產生的內容等於這份。
+- electron 的測試：主行程的驗證接受這份，讀回後欄位相同。
 
 ### T8：真的 Electron（不進 repo）
 
