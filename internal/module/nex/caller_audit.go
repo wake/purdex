@@ -2,6 +2,8 @@ package nex
 
 import (
 	"net/http"
+	"sync"
+	"time"
 
 	"github.com/wake/purdex/internal/nexcallers"
 	"github.com/wake/purdex/internal/nexcallers/callerdb"
@@ -35,8 +37,7 @@ func (a *callerAnswer) WriteHeader(status int) {
 // Unwrap lets http.ResponseController flush and set deadlines.
 func (a *callerAnswer) Unwrap() http.ResponseWriter { return a.ResponseWriter }
 
-// audited writes down each request that next refuses, after the answer: the database may be busy. That it cannot is logged and no
-// more.
+// audited has each request that next refuses written down, which does not hold up the request or the next one on its connection.
 func (m *Module) audited(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a := &callerAnswer{ResponseWriter: w}
@@ -44,7 +45,6 @@ func (m *Module) audited(next http.Handler) http.Handler {
 		if a.status < 400 || m.callers == nil {
 			return
 		}
-		_ = http.NewResponseController(w).Flush()
 		action := callerActions[r.Pattern] // the mux has set it
 		if action == "" {
 			action = "other"
@@ -52,16 +52,59 @@ func (m *Module) audited(next http.Handler) http.Handler {
 		p, _ := nexcallers.PrincipalFrom(r.Context())
 		e := callerdb.Entry{CallerID: p.ID, CallerName: p.Name, Action: action, ExecutionID: a.execID, Status: a.status, Code: a.code}
 		select {
-		case m.auditing <- struct{}{}:
-			defer func() { <-m.auditing }()
+		case m.auditing.queue <- func() {
+			if err := m.callers.Refused(e); err != nil {
+				m.logf("nex: caller %s: auditing a refused %s: %v", p.ID, action, err) // the store's errors carry no content
+			}
+		}:
 		default:
 			m.logf("nex: caller %s: a refused %s is not audited: too many wait for the database", p.ID, action)
-			return
-		}
-		if err := m.callers.Refused(e); err != nil {
-			m.logf("nex: caller %s: auditing a refused %s: %v", p.ID, action, err) // the store's errors carry no content
 		}
 	})
+}
+
+const (
+	auditQueue    = 64
+	auditStopWait = 2 * time.Second
+)
+
+// auditWriter writes what is queued, one at a time.
+type auditWriter struct {
+	queue      chan func()
+	stop, done chan struct{}
+	once       sync.Once
+}
+
+func newAuditWriter() *auditWriter {
+	a := &auditWriter{queue: make(chan func(), auditQueue), stop: make(chan struct{}), done: make(chan struct{})}
+	go func() {
+		defer close(a.done)
+		for {
+			select {
+			case write := <-a.queue:
+				write()
+			case <-a.stop:
+				for {
+					select {
+					case write := <-a.queue:
+						write()
+					default:
+						return
+					}
+				}
+			}
+		}
+	}()
+	return a
+}
+
+// close waits for what is queued, but not long. The queue stays open: a request can outlive the server's shutdown.
+func (a *auditWriter) close() {
+	a.once.Do(func() { close(a.stop) })
+	select {
+	case <-a.done:
+	case <-time.After(auditStopWait):
+	}
 }
 
 // auditAdmin writes down what the admin did about a caller, which stands whether or not this can.

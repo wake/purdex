@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -290,7 +289,6 @@ func writeNexError(w http.ResponseWriter, status int, msg, code string) {
 		Code  string `json:"code"`
 	}{msg, code})
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Length", strconv.Itoa(len(body))) // so that a flush ends it
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
 }

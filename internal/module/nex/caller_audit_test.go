@@ -43,6 +43,7 @@ func TestAudit_Refusals(t *testing.T) {
 func auditPath(m *Module) string { return filepath.Join(m.callersDataDir, callersDBFile) }
 
 func auditLines(t *testing.T, m *Module, callerID string) (lines []string) {
+	auditsWritten(m)
 	db, err := sql.Open("sqlite", auditPath(m))
 	require.NoError(t, err)
 	defer db.Close()
@@ -84,7 +85,15 @@ func TestAudit_NoContent(t *testing.T) {
 	}
 }
 
-// The answer does not wait for the audit, which waits for whoever has the database.
+// auditsWritten waits for what is queued.
+func auditsWritten(m *Module) {
+	done := make(chan struct{})
+	m.auditing.queue <- func() { close(done) }
+	<-done
+}
+
+// While somebody has the database, neither a refusal nor the next request on its connection waits, and no more than the queue holds
+// is kept.
 func TestAudit_NoDelay(t *testing.T) {
 	f := newGatewayFixture(t, answerWith(200, "{}"))
 	srv := serveCaller(t, f.m)
@@ -94,31 +103,36 @@ func TestAudit_NoDelay(t *testing.T) {
 	tx, err := db.Begin()
 	require.NoError(t, err)
 	defer tx.Rollback()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second) // the store waits for 5
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+"/x", nil)
-	require.NoError(t, err)
-	req.Header.Set("X-Test-Caller", f.id)
-	resp, err := srv.Client().Do(req)
-	require.NoError(t, err)
-	defer resp.Body.Close()
-	assert.Equal(t, 403, resp.StatusCode)
-	body, err := io.ReadAll(resp.Body)
-	assert.NoError(t, err, "all of it")
-	assert.JSONEq(t, `{"error":"caller_forbidden","code":"caller_forbidden"}`, string(body))
-
-	// as many as may wait for the database do, and the next is let go
-	for range cap(f.m.auditing) - 1 {
-		f.m.auditing <- struct{}{}
-	}
-	done := make(chan struct{})
-	go func() { f.get("/x"); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Error("one too many waits")
+	for i := range auditQueue + 2 {
+		req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+"/x", nil)
+		require.NoError(t, err)
+		req.Header.Set("X-Test-Caller", f.id)
+		resp, err := srv.Client().Do(req)
+		require.NoError(t, err, "request %d", i)
+		_, err = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		require.NoError(t, err, "request %d", i)
+		require.Equal(t, 403, resp.StatusCode)
 	}
 	assert.Contains(t, f.logs.String(), "not audited")
+}
+
+// What is queued when the daemon stops is written.
+func TestAudit_Close(t *testing.T) {
+	f := newGatewayFixture(t, answerWith(200, "{}"))
+	for range 20 {
+		f.get("/x")
+	}
+	require.NoError(t, f.m.Close())
+	db, err := sql.Open("sqlite", auditPath(f.m))
+	require.NoError(t, err)
+	defer db.Close()
+	var n int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM audit WHERE action = 'other'`).Scan(&n))
+	assert.Equal(t, 20, n)
+	f.get("/x") // one that outlived the server's shutdown does no harm
 }
 
 // Without an engine the callers are still known, and told 503.
@@ -142,5 +156,6 @@ func TestAudit_Unwritable(t *testing.T) {
 	rec := f.get("/v1/host")
 	assert.Equal(t, 403, rec.Code)
 	assert.Equal(t, "caller_forbidden", errorOf(rec))
+	auditsWritten(f.m)
 	assert.Contains(t, f.logs.String(), "auditing a refused other")
 }
