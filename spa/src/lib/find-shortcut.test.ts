@@ -43,6 +43,8 @@ describe('findStep', () => {
     ['Ctrl+G elsewhere', { metaKey: false, ctrlKey: true }, false, 1],
     ['a layout that types no Latin letter', { key: 'ㄕ' }, true, 1],
     ['the letter another layout has in that place', { key: 'i' }, true, null],
+    ['an accented one', { key: 'ü' }, true, null],
+    ['a key an input method is composing with', { key: 'Process', isComposing: true }, true, null],
     ['Ctrl+G on a Mac', { metaKey: false, ctrlKey: true }, true, null],
     ['Cmd+Alt+G', { altKey: true }, true, null],
     ['G alone', { metaKey: false }, true, null],

@@ -55,6 +55,17 @@ describe('find', () => {
     expect(changed).toHaveBeenCalledTimes(2)
   })
 
+  // Measured in Electron 41: a step right after a short text is not answered by itself, only the search it came on top of.
+  it('takes the answer to the search a step came too soon after', () => {
+    const find = attach()
+    find.find('ab', true)
+    find.find('ab', true)
+    found(1, 1, 5)
+    expect(find.result).toEqual({ active: 1, matches: 5 })
+    found(2, 2, 5)
+    expect(find.result).toEqual({ active: 2, matches: 5 })
+  })
+
   it('drops the last answer as soon as the text changes, not when only the direction does', () => {
     const find = attach()
     find.find('a', true)
@@ -164,6 +175,8 @@ describe('Cmd-G in the page', () => {
     ['Ctrl too', { control: true }],
     ['Alt too', { alt: true }],
     ['the key of another letter in that place (Dvorak)', { key: 'i' }],
+    ['an accented one (Turkish F)', { key: 'ü' }],
+    ['a key an input method is composing with', { key: 'Process', isComposing: true }],
   ])('leaves %s to the page', (_name, input) => {
     attach().find('a', true)
     expect(press(input)).toBe(0)

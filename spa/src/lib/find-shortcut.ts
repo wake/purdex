@@ -21,10 +21,10 @@ export function isFindShortcut(
  * letter: on Dvorak that place is I.
  */
 export function findStep(
-  e: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'> & { code?: string },
+  e: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'> & { code?: string; isComposing?: boolean },
   mac: boolean = IS_MAC,
 ): 1 | -1 | null {
-  if (e.key.toLowerCase() !== 'g' && (e.code !== 'KeyG' || /^[a-z]$/i.test(e.key))) return null
-  if (e.altKey || !(mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) return null
+  if (e.key.toLowerCase() !== 'g' && (e.code !== 'KeyG' || /^\p{Script=Latin}$/u.test(e.key))) return null
+  if (e.isComposing || e.altKey || !(mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) return null
   return e.shiftKey ? -1 : 1
 }
