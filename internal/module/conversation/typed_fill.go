@@ -65,6 +65,7 @@ func (m *Module) fillSubmit(w http.ResponseWriter, r *http.Request, c *typedCtx,
 			m.spawnFinaliser(c, tune)
 		} else if res.Reason == "fill_mismatch" {
 			// The mod leaves a changed fill where it is (#4561): only a composer holding exactly our text is cleared.
+			c.filledAt = tune.now() // no filled_at with this report: without a floor, an earlier message reads a left text
 			m.cleanAndRefuse(w, c, res.Reason)
 			return
 		} else {
