@@ -189,7 +189,7 @@ func TestCallerStream_RevokeUnblocksWrite(t *testing.T) {
 	require.Equal(t, 200, f.do(adminCtx, "DELETE", "/api/nex-callers/"+f.id, "").Code)
 	select {
 	case <-ended:
-	case <-time.After(20 * time.Second):
+	case <-time.After(10 * time.Second): // before the client gives up by itself, which would end the write too
 		t.Error("still writing")
 	}
 }
