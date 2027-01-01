@@ -14,46 +14,56 @@ export interface ConnectRead {
   rearm: () => void
   /** Turns of the newest window (no cursor). */
   turns: number
+  patch: (f: (d: ConversationDoc) => ConversationDoc) => void
 }
 
-/** Resolves to what the answer does to the document; undefined: `gone`. */
-export async function readConnect(hostId: string, sessionId: string, req: ConnectRead): Promise<((d: ConversationDoc) => ConversationDoc) | undefined> {
+/** Reads and applies. Resolves to false when `gone`, and then nothing was applied. */
+export async function readConnect(hostId: string, sessionId: string, req: ConnectRead): Promise<boolean> {
+  const put = (f: (d: ConversationDoc) => ConversationDoc) => { req.patch(f); return true }
   const cursor = req.doc()?.cursor ?? ''
   if (!cursor) {
     // no cursor: the newest window was asked for on purpose (first read, returnToLive)
     const snap = await fetchConversationSnapshot(hostId, sessionId, { turns: req.turns, signal: req.signal })
-    return (d) => applySnapshot(d, snap)
+    return !req.gone() && put((d) => applySnapshot(d, snap))
   }
   const ans = await fetchConversationIncrement(hostId, sessionId, cursor, req.signal)
-  if (req.gone()) return undefined
-  if (ans.kind !== 'snapshot') return (d) => applyChanges(d, ans.increment)
-  const kept = req.doc()?.detached ? await readKeptWindow(hostId, sessionId, req) : null
-  if (kept === undefined) return undefined
-  return (d) => {
-    const next = applySnapshot(d, ans.snapshot)
-    // A window that now reaches the newest turn keeps the SNAPSHOT's cursor: it was read first, so the stream from it repeats at most
-    // what the window already has, and misses nothing.
-    return kept ? applyAround(next, kept, next.generation) : next
+  if (req.gone()) return false
+  if (ans.kind !== 'snapshot') return put((d) => applyChanges(d, ans.increment))
+  for (;;) {
+    const kept = await readKeptWindow(hostId, sessionId, req)
+    if (!kept || req.gone()) return false
+    let moved = false
+    req.patch((d) => {
+      // a jump or a page can still land between that read and here: nothing is applied over it, the window is read again
+      if (d.turns !== kept.turns) { moved = true; return d }
+      const next = applySnapshot(d, ans.snapshot)
+      // A window that now reaches the newest turn keeps the SNAPSHOT's cursor: it was read first, so the stream from it repeats at
+      // most what the window already has, and misses nothing.
+      return kept.around ? applyAround(next, kept.around, next.generation) : next
+    })
+    if (!moved) return true
   }
 }
-
 /**
- * The held window read again. Null: nothing to keep (no longer a window, or its item is not there any more). Undefined: `gone`.
- * A window that changes while it is read (a later jump, a page) is asked for again. Any other failure is thrown.
+ * The held window read again: `around` goes over the snapshot (null: nothing to keep, it is no window or its item is not there any more)
+ * as long as the document still holds `turns`. Undefined: `gone`. A window that changes while it is read is asked for again. Any other
+ * failure is thrown.
  */
-async function readKeptWindow(hostId: string, sessionId: string, { doc, gone, signal, rearm }: ConnectRead): Promise<Snapshot | null | undefined> {
+async function readKeptWindow(
+  hostId: string, sessionId: string, { doc, gone, signal, rearm }: ConnectRead,
+): Promise<{ turns: ConversationDoc['turns'] | undefined; around: Snapshot | null } | undefined> {
   for (let held = doc(); held?.detached; held = doc()) {
     const anchor = windowAnchor(held)
     if (!anchor) break
     rearm()
-    let snap: Snapshot | null = null
+    let around: Snapshot | null = null
     try {
-      snap = await fetchConversationSnapshot(hostId, sessionId, { turns: anchor.turns, around: anchor.itemId, signal })
+      around = await fetchConversationSnapshot(hostId, sessionId, { turns: anchor.turns, around: anchor.itemId, signal })
     } catch (err) {
       if (!(err instanceof ConversationApiError && (err.code === 'item_not_found' || err.code === 'item_not_shown'))) throw err
     }
     if (gone()) return undefined
-    if (doc()?.turns === held.turns) return snap
+    if (doc()?.turns === held.turns) return { turns: held.turns, around }
   }
-  return null
+  return { turns: doc()?.turns, around: null }
 }

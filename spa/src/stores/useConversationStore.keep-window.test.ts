@@ -176,6 +176,24 @@ describe('a reconnect answered with a snapshot, in a history window', () => {
     expect(doc()).toMatchObject({ detached: true, cursor: 'f:1' })
   })
 
+  it('keeps the window of a jump that lands between that read and the apply', async () => {
+    await jumped()
+    restart()
+    const read = holdRead()
+    await reconnect()
+    const jumpRead = holdRead()
+    const jump = store().jumpTo(H, S, 'u60')
+    read.resolve(window(8, 13))
+    jumpRead.resolve(answer({ turns: 20, around: 'u60' })) // answered second: it lands before the connect has gone on to apply
+    expect(await jump).toBe('ok')
+    await flush()
+    expect(arounds().at(-1)).toEqual(['u60', 5])
+    expect(indexes()).toEqual(range(58, 62))
+    expect(doc()).toMatchObject({ detached: true, cursor: 'f:1' })
+    expect(socks.list).toHaveLength(2)
+    expect(lastSock().opts.cursor).toBe('f:1')
+  })
+
   it('goes back to the newest window on returnToLive made while it is read', async () => {
     await jumped()
     restart()

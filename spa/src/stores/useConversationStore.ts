@@ -219,9 +219,8 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
     try {
       const gone = () => rt.stopped || attempt !== rt.attempt
       const rearm = () => { clearTimeout(deadline); deadline = arm() }
-      const apply = await readConnect(rt.hostId, rt.sessionId, { doc: () => get().byKey[key]?.doc, gone, signal: ac.signal, rearm, turns: WINDOW_TURNS })
-      if (!apply || gone()) return
-      patchDoc(key, apply)
+      const req = { doc: () => get().byKey[key]?.doc, patch: (f: (d: ConversationDoc) => ConversationDoc) => patchDoc(key, f), gone, signal: ac.signal, rearm, turns: WINDOW_TURNS }
+      if (!(await readConnect(rt.hostId, rt.sessionId, req)) || gone()) return
     } catch (err) {
       if (rt.stopped || attempt !== rt.attempt) return
       if (ac.signal.aborted && !timedOut) return // superseded by the next attempt or by stop
