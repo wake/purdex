@@ -10,6 +10,8 @@ import type { HeaderRow, QueueEntry } from './send-queue'
 
 // A message that went out but is not on the queue this long after its hand-out is not waited for: one that claimed a row has no `seenDeadline`.
 const WAY_MS = 60_000
+// Messages sent later are held no longer than this after the last press that marked something: the messages' own limits add up.
+const HOLD_MS = 60_000
 
 export type Rush = 'wait' | 'going' | 'sent'
 
@@ -64,6 +66,8 @@ export class SendNowIntent {
   private engaged = false
   private scheduled = false
   private deadline: ReturnType<typeof setTimeout> | null = null
+  private holdUntil = 0
+  private holdTimer: ReturnType<typeof setTimeout> | null = null
   private readonly host: IntentHost
 
   constructor(host: IntentHost) { this.host = host }
@@ -94,6 +98,9 @@ export class SendNowIntent {
     this.marks.push(...rows.map((r) => ({ ...r, rush: 'wait' as const })))
     this.run = run
     this.engaged = true
+    this.holdUntil = now + HOLD_MS
+    this.clearHold()
+    this.holdTimer = setTimeout(() => this.host.pump(), HOLD_MS)
     this.host.emit()
     this.host.pump()
   }
@@ -107,6 +114,16 @@ export class SendNowIntent {
     return [...stillListed(this.marks, free).map((m) => ({ text: m.text, at: m.at })), ...claimed]
   }
 
+  /**
+   * Whether the queue must keep this one for now: the key sends Claude Code's whole queue, so what the person sends after pressing stays in the App
+   * until the intent is over. Not while the pane does not watch (it would stick in the background), and not past `HOLD_MS`.
+   */
+  holds(e: QueueEntry): boolean {
+    if (!this.host.live() || this.host.now() >= this.holdUntil) return false
+    if (e.rush) return e.rush === 'wait' && this.asking // marked during the request: the key may still be to come
+    return this.marks.some((m) => m.rush !== 'sent') || this.host.entries().some((x) => x.rush && x.rush !== 'sent')
+  }
+
   /** Judge once, after whatever changed has finished changing. */
   poke(): void {
     if (!this.engaged || this.scheduled || this.host.stopped()) return
@@ -116,6 +133,7 @@ export class SendNowIntent {
 
   stop(): void {
     this.clearDeadline()
+    this.clearHold()
     for (const e of this.host.entries()) delete e.rush
     this.marks = []
     this.run = null
@@ -129,6 +147,11 @@ export class SendNowIntent {
   private clearDeadline(): void {
     if (this.deadline) clearTimeout(this.deadline)
     this.deadline = null
+  }
+
+  private clearHold(): void {
+    if (this.holdTimer) clearTimeout(this.holdTimer)
+    this.holdTimer = null
   }
 
   /** Nothing is cancelled or run while the pane does not watch: what it would be judged by is not current. */

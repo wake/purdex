@@ -264,3 +264,115 @@ describe('rows of Claude Code\'s queue line', () => {
     expect(r.q.previewHeaderQueue([{ text: 'one', at: ROW_AT }]).rushed).toEqual([])
   })
 })
+
+describe('messages sent later are held while the intent runs (they would go out with the same key)', () => {
+  /** One message queued, pressed, the request outside. */
+  async function asking() {
+    const r = rig()
+    const id = await r.queued('first')
+    await r.press()
+    return { ...r, id }
+  }
+  const sent = (r: ReturnType<typeof rig>) => r.calls.map((c) => c.text)
+
+  it('held while a marked message is still on its way, and while the request is outside; out once it is answered', async () => {
+    const r = rig()
+    const id = await r.handed('first')
+    await r.press()
+    r.q.enqueue('later')
+    await wait(UNDO_MS)
+    expect(sent(r)).toEqual(['first'])
+    r.stage(id, 'queued')
+    await flush()
+    expect(r.run).toHaveBeenCalledTimes(1)
+    expect(sent(r)).toEqual(['first'])
+    expect(r.q.entries()[1]).toMatchObject({ state: 'undo', text: 'later' })
+    await r.answer({ kind: 'sent_now' })
+    expect(sent(r)).toEqual(['first', 'later'])
+  })
+
+  it('sent and pressed again while the request is outside: the first answer leaves it alone, then it is run once more', async () => {
+    const r = await asking()
+    const id = r.q.enqueue('second')
+    await r.press()
+    await wait(UNDO_MS)
+    expect(sent(r)).toEqual(['first']) // not even a marked one goes out while the key may still be pressed
+    await r.answer({ kind: 'sent_now' })
+    expect(r.rush()).toEqual(['sent', 'wait'])
+    await r.take()
+    r.stage(id, 'queued')
+    await flush()
+    expect(r.run).toHaveBeenCalledTimes(2)
+    await r.answer({ kind: 'sent_now' })
+    expect(r.rush()).toEqual(['sent', 'sent'])
+  })
+
+  it('the message read before the answer comes: the answer changes nothing of it', async () => {
+    const r = await asking()
+    r.stage(r.id, 'read')
+    await flush()
+    await r.answer({ kind: 'sent_now' })
+    expect(r.rush()).toEqual([undefined])
+    await r.press()
+    expect(r.run).toHaveBeenCalledTimes(2) // nothing left marked: the daemon is asked
+  })
+
+  it.each([['the link drops', false], ['the pane is gone', null]])('%s: the held message goes out, and the mark stays', async (_, ev) => {
+    const r = await asking()
+    r.q.enqueue('later')
+    await wait(UNDO_MS)
+    if (ev === null) r.q.setEvidence(null); else r.evidence(ev)
+    expect(sent(r)).toEqual(['first', 'later'])
+    expect(r.rush()).toEqual(['going', undefined])
+  })
+
+  it('the last marked message dismissed: the held one goes out with no other event', async () => {
+    const r = rig()
+    r.q.enqueue('first')
+    await r.press()
+    r.q.enqueue('later')
+    r.calls[0].resolve({ kind: 'unknown', reason: 'x' })
+    await flush()
+    r.q.dismiss(r.q.entries()[0].id)
+    await wait(UNDO_MS)
+    expect(sent(r)).toEqual(['first', 'later'])
+  })
+
+  it('no longer than 60 s, on its own timer and without spinning; the intent goes on', async () => {
+    const r = await asking()
+    r.q.enqueue('later')
+    await wait(30_000)
+    expect(vi.getTimerCount()).toBe(1) // the limit's own, not a 0 ms one for a head past its take-back time
+    await wait(29_999)
+    expect(sent(r)).toEqual(['first'])
+    await wait(1)
+    expect(sent(r)).toEqual(['first', 'later'])
+    expect(r.rush()).toEqual(['going', undefined])
+  })
+
+  it('the 60 s are counted from the last press that marked something new, not from a repeat', async () => {
+    const r = await asking()
+    await wait(30_000)
+    r.q.enqueue('second')
+    await r.press()
+    r.q.enqueue('third')
+    await wait(20_000)
+    await r.press() // 'third' is marked too: t = 50 s
+    await wait(10_000)
+    await r.press() // a repeat
+    await wait(49_999)
+    expect(sent(r)).toEqual(['first'])
+    await wait(1)
+    expect(sent(r)).toEqual(['first', 'second'])
+  })
+
+  it.each([['takeBack'], ['takeAllHeld']])('a held message can be taken back (%s) and is then never sent', async (how) => {
+    const r = await asking()
+    const id = r.q.enqueue('later')
+    await wait(5000)
+    expect(how === 'takeBack' ? r.q.takeBack(id) : r.q.takeAllHeld()[0]).toEqual({ text: 'later' })
+    await r.answer({ kind: 'sent_now' })
+    await wait(120_000)
+    expect(sent(r)).toEqual(['first'])
+  })
+})

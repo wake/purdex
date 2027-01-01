@@ -432,7 +432,9 @@ export class SendQueue {
     // time without a settled link does not count towards the minute, nor does time with the pane unmounted (nobody saw whether the link held);
     // a verdict already reached is not taken back
     if (ev?.live && !this.evidence?.live) restartMinute(this.list, this.now())
+    const watched = this.evidence?.live
     this.evidence = ev
+    if (watched && !ev?.live) this.pump() // nothing is held while nobody watches
     this.judge()
     this.intent.poke()
   }
@@ -574,12 +576,13 @@ export class SendQueue {
     this.listeners.clear()
   }
 
-  // One at a time: nothing goes while any entry is being sent (a resend is spliced in before it), else the first one in its undo window is next.
+  // One at a time: nothing goes while any entry is being sent (a resend is spliced in before it), else the first one in its undo window that a
+  // remembered send-now does not hold back is next.
   private pump(): void {
     if (this.disposed || this.retiredDone) return
     if (this.timer) { clearTimeout(this.timer); this.timer = null }
     if (this.list.some((e) => e.state === 'sending')) return
-    const head = this.list.find((e) => e.state === 'undo')
+    const head = this.list.find((e) => e.state === 'undo' && !this.intent.holds(e))
     if (!head) return
     const left = head.undoUntil - this.now()
     if (left > 0) { this.timer = setTimeout(() => this.pump(), left); return }
