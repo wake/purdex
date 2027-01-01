@@ -73,7 +73,7 @@ interface Runtime {
   nav: AbortController | null
   /** The navigation in flight when it is a page (a jump is cancelled by a later jump; a page is not). */
   page: AbortController | null
-  /** The directions kept out by a navigation or a resume in flight, each with the window's generation: asked again when it ends, if the window is still that one. */
+  /** The directions kept out by a navigation or a resume in flight, each with the turn it pages from: asked again when it ends, if the window still has that edge. */
   pageWanted: Map<'before' | 'after', number>
   /** Bumped by every jumpTo and returnToLive: the later navigation wins (#4273). */
   navId: number
@@ -169,8 +169,10 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
     if (rt.nav || rt.returning || runtimes.get(key) !== rt) return
     const wanted = [...rt.pageWanted]
     rt.pageWanted.clear()
-    const generation = get().byKey[key]?.doc.generation
-    for (const [dir, asked] of wanted) if (asked === generation) void get()[dir === 'before' ? 'loadBefore' : 'loadAfter'](rt.hostId, rt.sessionId)
+    const doc = get().byKey[key]?.doc
+    if (!doc) return
+    // Not by generation: a snapshot that keeps this edge moves no first / last turn, so the holder would never ask again.
+    for (const [dir, edge] of wanted) if (edge === (dir === 'before' ? firstIndex : lastIndex)(doc)) void get()[dir === 'before' ? 'loadBefore' : 'loadAfter'](rt.hostId, rt.sessionId)
   }
 
   /**
@@ -296,7 +298,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       if (before === null) return
       // paging is guarded above, so a navigation in flight here is a jump: the explicit one wins (it replaces the window anyway)
       // a resume in flight too: a page read before it has caught up could be older than what the increment skips
-      if (rt.nav || rt.returning) { rt.pageWanted.set('before', cur.doc.generation); return }
+      if (rt.nav || rt.returning) { rt.pageWanted.set('before', before); return }
       const ac = new AbortController()
       rt.nav = ac
       rt.page = ac
@@ -328,7 +330,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       if (!rt || !cur || cur.pagingNewer || !cur.doc.detached || rt.returning || cur.doc.cursor === '') return
       const last = lastIndex(cur.doc)
       if (last === null) return
-      if (rt.nav) { rt.pageWanted.set('after', cur.doc.generation); return }
+      if (rt.nav) { rt.pageWanted.set('after', last); return }
       const ac = new AbortController()
       rt.nav = ac
       rt.page = ac

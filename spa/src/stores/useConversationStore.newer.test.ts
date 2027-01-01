@@ -228,6 +228,19 @@ describe('loadAfter', () => {
 describe('a page kept out is asked for again', () => {
   const befores = () => paged().map((p) => p[0])
 
+  it('still, when a snapshot that starts at the same turn came during the jump that then failed', async () => {
+    store().acquire(H, S)
+    await flush()
+    const read = holdRead()
+    const jump = store().jumpTo(H, S, 'u10')
+    await store().loadBefore(H, S)
+    lastSock().opts.onFrame({ type: 'conversation.snapshot', seq: 2, value: window(80, 100) } as Frame)
+    read.reject(new ConversationApiError(404, 'item_not_found'))
+    expect(await jump).toBe('item_not_found')
+    await flush()
+    expect(befores()).toEqual([80])
+  })
+
   it.each([
     ['older', 'newer', 'loadBefore', 'loadAfter', [8, 33]],
     ['newer', 'older', 'loadAfter', 'loadBefore', [33, 8]],
