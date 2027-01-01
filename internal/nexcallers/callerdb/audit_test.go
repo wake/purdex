@@ -304,3 +304,81 @@ func TestStore_AddsAuditFails(t *testing.T) {
 	_, ok := openAt(t, path, time.Now).Authenticate(token)
 	assert.True(t, ok)
 }
+
+func TestAudit_Page(t *testing.T) {
+	now := time.UnixMilli(1_800_000_000_000)
+	s := openAt(t, filepath.Join(t.TempDir(), "c.db"), func() time.Time { return now })
+	for i := range 5 {
+		require.NoError(t, s.Record(Entry{CallerID: "a", CallerName: "chat", Action: "create", ExecutionID: "x", Status: 200 + i, Turn: true}))
+		require.NoError(t, s.Record(Entry{CallerID: "b", Action: "create"}))
+	}
+	page := func(before int64, limit int) (ids []int64) {
+		rows, err := s.Audit("a", before, limit)
+		require.NoError(t, err)
+		for _, r := range rows {
+			ids = append(ids, r.ID)
+		}
+		return ids
+	}
+	assert.Equal(t, []int64{9, 7}, page(0, 2))
+	assert.Equal(t, []int64{5, 3}, page(7, 2))
+	assert.Equal(t, []int64{1}, page(3, 2))
+	rows, err := s.Audit("a", 0, 1)
+	require.NoError(t, err)
+	assert.Equal(t, []AuditRow{{ID: 9, Entry: Entry{CallerID: "a", CallerName: "chat", Action: "create", ExecutionID: "x", Status: 204, Turn: true, At: now}}}, rows)
+
+	for range keptPerMinute + 3 {
+		require.NoError(t, s.Refused(Entry{CallerID: "c", Status: 403}))
+	}
+	rows, err = s.Audit("c", 0, 1)
+	require.NoError(t, err)
+	assert.Equal(t, 3, rows[0].Dropped, "up to date")
+}
+
+func TestAudit_Prune(t *testing.T) {
+	now := time.UnixMilli(1_800_000_000_000)
+	s := openAt(t, filepath.Join(t.TempDir(), "c.db"), func() time.Time { return now })
+	then := now.Add(-time.Hour)
+	_, err := s.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+		INSERT INTO audit (at, caller_id, caller_name, action, execution_id, status, code, turn) SELECT ?, 'a', '', 'old', '', 0, '', 0 FROM n`,
+		2*pruneBatch+1, then.UnixMilli()-1)
+	require.NoError(t, err)
+	require.NoError(t, s.Record(Entry{CallerID: "a", Action: "just", At: then}))
+	for _, want := range []bool{true, true, false} {
+		more, err := s.PruneAudit(then)
+		require.NoError(t, err)
+		assert.Equal(t, want, more)
+	}
+	assert.Equal(t, []auditRow{{Action: "just"}}, auditOf(t, s, "a"))
+}
+
+// It looks only at what is to go: whoever wants to write waits meanwhile.
+func TestAudit_PruneUsesIndex(t *testing.T) {
+	s := open(t)
+	rows, err := s.db.Query(`EXPLAIN QUERY PLAN SELECT id FROM audit WHERE at < ? LIMIT ?`, 1, 1)
+	require.NoError(t, err)
+	defer rows.Close()
+	require.True(t, rows.Next())
+	var id, parent, unused int
+	var detail string
+	require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+	assert.Contains(t, detail, "audit_at (at<?)")
+}
+
+// The count of what was not kept goes with its row. The next row, which has its id, is somebody else's.
+func TestAudit_PruneTakesTheCount(t *testing.T) {
+	now := time.UnixMilli(1_800_000_000_000)
+	s := openAt(t, filepath.Join(t.TempDir(), "c.db"), func() time.Time { return now })
+	for range keptPerMinute + 3 {
+		require.NoError(t, s.Refused(Entry{CallerID: "a", Status: 403}))
+	}
+	now = now.Add(time.Hour)
+	_, err := s.PruneAudit(now)
+	require.NoError(t, err)
+	for range keptPerMinute {
+		require.NoError(t, s.Record(Entry{CallerID: "b", Action: "create"}))
+	}
+	for _, r := range auditOf(t, s, "b") {
+		assert.Zero(t, r.Dropped)
+	}
+}

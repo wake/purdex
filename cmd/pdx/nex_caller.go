@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,9 +25,10 @@ import (
 
 const nexCallerUsage = "usage: pdx nex caller create --name <name> --dir <directory> --model <m>... --effort <e>... --out <file>\n" +
 	"                             [--writable <relative path>]... [--max-running N] [--max-turns-per-hour N] [--max-turn-seconds N]\n" +
-	"       pdx nex caller list\n" +
+	"       pdx nex caller list [--all]\n" +
+	"       pdx nex caller audit [--limit N] [--before <entry>] <id>\n" +
 	"       pdx nex caller revoke <id>\n" +
-	"       (each takes --config <path>, before the id; the token is written to --out, a file that must not exist yet, and never printed)"
+	"       (each takes --config <path>, before the id; list shows revoked callers only with --all; the token is written to --out, a file that must not exist yet and is not in --dir, and never printed)"
 
 const (
 	nexCallersPath   = "/api/nex-callers"
@@ -53,6 +55,32 @@ func absAsGiven(p string) (string, error) {
 	}
 	wd, err := os.Getwd()
 	return wd + "/" + p, err
+}
+
+// fileIsIn tells whether the file at path would be in dir or below it, whatever links lead there. The directory
+// is resolved as the daemon does it, which refuses one that cannot be.
+func fileIsIn(path, dir string) bool {
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	top, err := os.Stat(dir)
+	if err != nil {
+		return true // it cannot be told
+	}
+	at, _ := filepath.Split(path)
+	at, err = filepath.EvalSymlinks(at)
+	for err == nil {
+		var here os.FileInfo
+		if here, err = os.Stat(at); err == nil && os.SameFile(here, top) {
+			return true
+		}
+		if at == filepath.Dir(at) {
+			return false
+		}
+		at = filepath.Dir(at)
+	}
+	return false // the file cannot be made there either
 }
 
 func isNexCaller(args []string) bool { return len(args) > 0 && args[0] == "caller" }
@@ -115,6 +143,12 @@ func runNexCallerCmd(ctx context.Context, args []string, stdout, stderr io.Write
 		if err != nil {
 			return nexCallerFailed(stderr, err)
 		}
+		if out, err = absAsGiven(out); err != nil {
+			return nexCallerFailed(stderr, err)
+		}
+		if fileIsIn(out, dir) {
+			return nexCallerFailed(stderr, errors.New("--out is in --dir, where the caller could read its own token"))
+		}
 		again := "" // what a command run by hand needs to reach the same daemon, from wherever it is run
 		if *cfgPath != "" {
 			p, err := absAsGiven(*cfgPath)
@@ -133,13 +167,25 @@ func runNexCallerCmd(ctx context.Context, args []string, stdout, stderr io.Write
 			return createNexCaller(ctx, c, name, out, again, body, stdout, stderr)
 		}
 	case "list":
+		all := fs.Bool("all", false, "")
 		if err := fs.Parse(args[1:]); err != nil {
 			return usage(err.Error())
 		}
 		if fs.NArg() != 0 {
 			return usage(fmt.Sprintf("unexpected argument %q", fs.Arg(0)))
 		}
-		run = func(c *daemonclient.Client) int { return listNexCallers(ctx, c, stdout, stderr) }
+		run = func(c *daemonclient.Client) int { return listNexCallers(ctx, c, *all, stdout, stderr) }
+	case "audit":
+		limit, before := fs.Int("limit", 100, ""), fs.Int64("before", 0, "")
+		if err := fs.Parse(args[1:]); err != nil {
+			return usage(err.Error())
+		}
+		if fs.NArg() != 1 || !nexcallers.ValidID(fs.Arg(0)) || *limit < 1 || *before < 0 {
+			return usage("audit takes one id, as `pdx nex caller list --all` shows it")
+		}
+		run = func(c *daemonclient.Client) int {
+			return auditNexCaller(ctx, c, fs.Arg(0), *limit, *before, stdout, stderr)
+		}
 	case "revoke":
 		if err := fs.Parse(args[1:]); err != nil {
 			return usage(err.Error())
@@ -302,7 +348,7 @@ func revokeNexCaller(ctx context.Context, c *daemonclient.Client, id string) (ou
 	return out, err
 }
 
-func listNexCallers(ctx context.Context, c *daemonclient.Client, stdout, stderr io.Writer) int {
+func listNexCallers(ctx context.Context, c *daemonclient.Client, all bool, stdout, stderr io.Writer) int {
 	var page struct {
 		Items []struct {
 			ID, Name, Dir   string
@@ -321,7 +367,12 @@ func listNexCallers(ctx context.Context, c *daemonclient.Client, stdout, stderr 
 	}
 	at := func(ms int64) string { return time.UnixMilli(ms).Format("2006-01-02 15:04") }
 	rows := [][]string{{"ID", "NAME", "STATE", "RUNNING", "TURNS/H", "TURN S", "MODELS", "EFFORTS", "WRITABLE", "CREATED", "LAST USED", "DIR"}}
+	hidden := 0
 	for _, i := range page.Items {
+		if i.RevokedAt != 0 && !all {
+			hidden++
+			continue
+		}
 		state, used, writable := "active", "never", "-"
 		if i.RevokedAt != 0 {
 			state = "revoked"
@@ -341,6 +392,46 @@ func listNexCallers(ctx context.Context, c *daemonclient.Client, stdout, stderr 
 	}
 	if err := alignRows(stdout, rows, 2); err != nil {
 		return nexCallerFailed(stderr, err)
+	}
+	if hidden > 0 {
+		fmt.Fprintf(stderr, "%d revoked not shown; --all shows them\n", hidden)
+	}
+	return ExitOK
+}
+
+func auditNexCaller(ctx context.Context, c *daemonclient.Client, id string, limit int, before int64, stdout, stderr io.Writer) int {
+	path := nexCallersPath + "/" + id + "/audit?limit=" + strconv.Itoa(limit)
+	if before > 0 {
+		path += "&before=" + strconv.FormatInt(before, 10)
+	}
+	var page struct {
+		Items []struct {
+			ID, At          int64
+			Action, Code    string
+			ExecutionID     string `json:"execution_id"`
+			Status, Dropped int
+		}
+		More bool
+	}
+	if _, err := c.Do(ctx, http.MethodGet, path, nil, &page); err != nil {
+		return nexCallerFailed(stderr, err)
+	}
+	rows := [][]string{{"ENTRY", "TIME", "ACTION", "STATUS", "CODE", "EXECUTION", "NOT KEPT"}}
+	for _, i := range page.Items {
+		row := []string{strconv.FormatInt(i.ID, 10), time.UnixMilli(i.At).Format("2006-01-02 15:04:05"), i.Action, strconv.Itoa(i.Status), i.Code, i.ExecutionID, strconv.Itoa(i.Dropped)}
+		if i.Status == 0 {
+			row[3] = "unknown"
+		}
+		for n := range row {
+			row[n] = cmp.Or(sanitizeCell(row[n]), "-")
+		}
+		rows = append(rows, row)
+	}
+	if err := alignRows(stdout, rows, 2); err != nil {
+		return nexCallerFailed(stderr, err)
+	}
+	if page.More && len(page.Items) > 0 {
+		fmt.Fprintf(stderr, "there are older ones: --before %d\n", page.Items[len(page.Items)-1].ID)
 	}
 	return ExitOK
 }
