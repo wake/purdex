@@ -26,13 +26,14 @@ func (a callerAuth) AuthenticateCaller(token string) (nexcallers.Principal, bool
 type callerGateway struct {
 	m        *Module
 	slot     chan struct{} // held while the engine answers a read
+	stopSlot chan struct{} // the same for a stop, so that no list or page is in its way
 	requests callerRequests
 	stops    callerRequests // apart, so that what waits to start does not keep a caller from stopping
 }
 
 // CallerGateway is all of the daemon a caller can reach (caller token spec §5.2): the routes here, and 403 for anything else.
 func (m *Module) CallerGateway() http.Handler {
-	g, mux := &callerGateway{m: m, slot: make(chan struct{}, 1)}, http.NewServeMux()
+	g, mux := &callerGateway{m: m, slot: make(chan struct{}, 1), stopSlot: make(chan struct{}, 1)}, http.NewServeMux()
 	mux.HandleFunc("/", g.requests.limited(func(w http.ResponseWriter, _ *http.Request) { callerError(w, http.StatusForbidden, "caller_forbidden") }))
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions", g.requests.limited(g.handleList))
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions/{id}", g.requests.limited(g.handleGet))

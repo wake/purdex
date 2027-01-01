@@ -11,7 +11,6 @@ import (
 
 	"github.com/wake/purdex/internal/httpx"
 	"github.com/wake/purdex/internal/nexcallers"
-	"github.com/wake/purdex/internal/nexcallers/callerdb"
 	"lab.protype.tw/wake/nexen/store"
 )
 
@@ -20,7 +19,7 @@ type callerWrite struct {
 	method, tail       string
 	required, optional []string // the members of the body
 	answer             []string // the members of the engine's answer that are passed on
-	stop               bool     // it always has to work: it waits for nothing that is being started, nor for the audit
+	stop               bool     // it always has to work: it waits for nothing that is being started or read
 	limit              func(*Module) time.Duration
 }
 
@@ -39,7 +38,7 @@ var callerWrites = []callerWrite{
 }
 
 // callerBody reads the body of a request. Until then the connection is as callerHandler left it: nothing more is read from it, and it
-// closes with the answer. Once the body is there it is an ordinary one again.
+// closes with the answer. Once the body is there it is an ordinary one again: net/http lifts the deadline to watch for the client to leave.
 func (m *Module) callerBody(w http.ResponseWriter, r *http.Request) ([]byte, *refusal) {
 	tooLarge := &refusal{Status: http.StatusRequestEntityTooLarge, Code: "body_too_large"}
 	if r.ContentLength > callerBodyMax {
@@ -55,7 +54,6 @@ func (m *Module) callerBody(w http.ResponseWriter, r *http.Request) ([]byte, *re
 		}
 		return nil, tooLarge
 	}
-	_ = conn.SetReadDeadline(time.Time{}) // from here on the server watches for the client to leave, which the deadline would look like
 	w.Header().Del("Connection")
 	return body, nil
 }
@@ -85,6 +83,9 @@ func (cw callerWrite) request(body []byte) ([]byte, *refusal) {
 
 func (g *callerGateway) handleWrite(cw callerWrite) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := g.query(w, r, oneOf()); !ok {
+			return
+		}
 		body, ref := g.m.callerBody(w, r)
 		if ref == nil {
 			body, ref = cw.request(body)
@@ -93,7 +94,11 @@ func (g *callerGateway) handleWrite(cw callerWrite) http.HandlerFunc {
 			ref.write(w)
 			return
 		}
-		e, ok := g.owned(w, r)
+		slot := g.slot
+		if cw.stop {
+			slot = g.stopSlot
+		}
+		e, ok := g.owned(w, r, slot)
 		if !ok {
 			return
 		}
@@ -130,28 +135,10 @@ func (g *callerGateway) write(w http.ResponseWriter, r *http.Request, cw callerW
 			return nil, ref
 		}
 	}
-	auditID, err := g.m.callers.Begin(callerdb.Entry{CallerID: p.ID, CallerName: p.Name, Action: action, ExecutionID: e.ID})
-	begun := err == nil
-	if !begun {
-		ref := g.m.auditFailed(p.ID, action, err)
-		if !cw.stop {
-			return nil, ref
-		}
+	if a, ok := w.(*callerAnswer); ok {
+		a.wrote = true
 	}
-	out, ref := g.ask(r, cw, e.ID, body)
-	if begun {
-		status, code := http.StatusOK, ""
-		if ref != nil {
-			status, code = ref.Status, ref.Code
-		}
-		if a, ok := w.(*callerAnswer); ok {
-			a.begun = true
-		}
-		if err := g.m.callers.Finish(auditID, e.ID, status, code); err != nil {
-			g.m.auditFailed(p.ID, action, err)
-		}
-	}
-	return out, ref
+	return g.ask(r, cw, e.ID, body)
 }
 
 // ask sends the engine a new request, which goes on when the client leaves: what was begun gets its outcome.

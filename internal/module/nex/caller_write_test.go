@@ -2,10 +2,10 @@ package nex
 
 import (
 	"context"
-	"database/sql"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -56,7 +56,7 @@ func TestCallerWrite(t *testing.T) {
 				got = string(b)
 				answerWith(200, tc.answer)(w, r)
 			})
-			rec := f.send(tc.method, "/v1/executions/"+rowMine+tc.tail+"?x=1", tc.body)
+			rec := f.send(tc.method, "/v1/executions/"+rowMine+tc.tail, tc.body)
 			require.Equal(t, 200, rec.Code, rec.Body)
 			assert.JSONEq(t, tc.want, rec.Body.String())
 			assert.Empty(t, rec.Header().Get("Connection"))
@@ -122,6 +122,11 @@ func TestCallerWrite_Fields(t *testing.T) {
 		assert.Equal(t, 400, rec.Code, tc.tail+tc.body)
 		assert.Equal(t, tc.code, errorOf(rec), tc.tail+tc.body)
 	}
+	for _, q := range []string{"?x=1", "?%zz"} {
+		rec := f.send("POST", "/v1/executions/"+rowMine+"/terminate"+q, `{"lease_id":"l1"}`)
+		assert.Equal(t, 400, rec.Code, q)
+		assert.Equal(t, "bad_query", errorOf(rec), q)
+	}
 	rec := f.send("POST", "/v1/executions/"+rowMine+"/attach", strings.Repeat(" ", callerBodyMax+1))
 	assert.Equal(t, 413, rec.Code)
 	assert.Equal(t, "close", rec.Header().Get("Connection"))
@@ -129,35 +134,54 @@ func TestCallerWrite_Fields(t *testing.T) {
 	assert.Equal(t, 200, f.send("POST", "/v1/executions/"+rowMine+"/archive", `{"archived":false}`).Code, "without a lease")
 }
 
-// A stop works when nothing can be written down, and does not wait for what is being started.
+// A stop does not wait for what is being started, nor for what is being read.
 func TestCallerWrite_StopAlways(t *testing.T) {
-	f := newGatewayFixture(t, answerWith(200, `{}`))
-	unlock, err := f.m.lockCaller(context.Background(), f.id)
-	require.NoError(t, err)
-	f.m.callerEngineWait = 50 * time.Millisecond
-	check := func(otherwise string) {
+	gate, reading := make(chan struct{}), make(chan struct{})
+	f := newGatewayFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			close(reading)
+			<-gate
+		}
+		answerWith(200, `{"items":[]}`)(w, r)
+	})
+	f.m.listWait, f.m.callerEngineWait = 50*time.Millisecond, 50*time.Millisecond
+	gateway := f.m.CallerGateway()
+	check := func(why string) {
 		for _, tc := range callerWriteCases {
-			asked := len(f.asked)
-			rec := f.send(tc.method, "/v1/executions/"+rowMine+tc.tail, tc.body)
+			rec := httptest.NewRecorder()
+			gateway.ServeHTTP(rec, f.writeRequest(tc.method, "/v1/executions/"+rowMine+tc.tail, tc.body))
 			if tc.stop {
-				assert.Equal(t, 200, rec.Code, tc.action)
-				assert.Len(t, f.asked, asked+1, tc.action)
+				assert.Equal(t, 200, rec.Code, "%s: %s", why, tc.action)
 				continue
 			}
-			assert.Equal(t, 503, rec.Code, tc.action)
-			assert.Equal(t, otherwise, errorOf(rec), tc.action)
-			assert.Len(t, f.asked, asked, tc.action)
+			assert.Equal(t, 503, rec.Code, "%s: %s", why, tc.action)
+			assert.Equal(t, "nex_busy", errorOf(rec), "%s: %s", why, tc.action)
 		}
 	}
-	check("nex_busy")
+	unlock, err := f.m.lockCaller(context.Background(), f.id)
+	require.NoError(t, err)
+	check("the lock is held")
 	unlock()
-	f.m.callerEngineWait = 0
-	db, err := sql.Open("sqlite", auditPath(f.m))
-	require.NoError(t, err)
-	defer db.Close()
-	_, err = db.Exec(`DROP TABLE audit`)
-	require.NoError(t, err)
-	check("audit_unavailable")
+	list := make(chan struct{})
+	go func() {
+		defer close(list)
+		gateway.ServeHTTP(httptest.NewRecorder(), f.request("/v1/executions"))
+	}()
+	<-reading
+	check("a list is read")
+	close(gate)
+	<-list
+}
+
+// Somebody has the database: what was asked for is done and answered all the same.
+func TestCallerWrite_AuditWaits(t *testing.T) {
+	f := newGatewayFixture(t, answerWith(200, `{}`))
+	release := holdAudits(t, f.m)
+	for _, tc := range callerWriteCases {
+		assert.Equal(t, 200, f.send(tc.method, "/v1/executions/"+rowMine+tc.tail, tc.body).Code, tc.action)
+	}
+	release()
+	assert.Len(t, auditLines(t, f.m, f.id), 1+len(callerWriteCases))
 }
 
 // A caller that has as many requests open as it may can still stop.
@@ -267,31 +291,41 @@ func TestCallerWrite_ClientGone(t *testing.T) {
 func TestCallerWrite_Connection(t *testing.T) {
 	f := newGatewayFixture(t, answerWith(200, `{"terminated":true}`))
 	srv := serveCaller(t, f.m)
-	url := srv.URL + RoutePrefix + "/v1/executions/" + rowMine + "/terminate"
-	do := func(body io.Reader) *http.Response {
-		r, err := http.NewRequest("POST", url, body)
+	url := srv.URL + RoutePrefix + "/v1/executions/" + rowMine
+	reused := false
+	do := func(method, tail string, body io.Reader) *http.Response {
+		r, err := http.NewRequest(method, url+tail, body)
 		require.NoError(t, err)
 		r.Header.Set("X-Test-Caller", f.id)
+		r.Header.Set("Expect", "100-continue")
+		r = r.WithContext(httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{GotConn: func(c httptrace.GotConnInfo) { reused = c.Reused }}))
 		resp, err := srv.Client().Do(r)
 		require.NoError(t, err)
 		_, _ = io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
 		return resp
 	}
-	resp := do(strings.NewReader(`{"lease_id":"l1"}`))
-	assert.Equal(t, 200, resp.StatusCode)
-	assert.False(t, resp.Close)
+	for i, body := range []io.Reader{strings.NewReader(`{"lease_id":"l1"}`), io.MultiReader(strings.NewReader(`{"lease_id":"l1"}`)), strings.NewReader(`{"lease_id":"l1"}`)} {
+		method, tail := "POST", "/terminate" // the second one's body comes without its length
+		if i == 2 {
+			method, tail = "DELETE", "/attach"
+		}
+		assert.Equal(t, 200, do(method, tail, body).StatusCode)
+		assert.Equal(t, i > 0, reused)
+	}
 
 	f.m.callerWriteWait = 50 * time.Millisecond
 	body, end := io.Pipe()
 	defer end.Close()
 	go func() { _, _ = end.Write([]byte(`{"lease_id"`)) }()
-	resp = do(body)
+	started := time.Now()
+	resp := do("POST", "/terminate", body)
+	assert.Less(t, time.Since(started), 10*time.Second)
 	assert.Equal(t, 400, resp.StatusCode)
 	assert.True(t, resp.Close)
 }
 
-// The deadline for the body is over with the body: later it would look like the client had left.
+// The deadline for the body is over with the body, which net/http sees to: later it would look like the client had left.
 func TestCallerBody_DeadlineLifted(t *testing.T) {
 	m := &Module{callerWriteWait: 50 * time.Millisecond}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -50,10 +50,10 @@ func callerError(w http.ResponseWriter, status int, code string) {
 
 // owned finds the execution the path names, if it is the caller's. Only principal_id counts, which nobody can set in a request; a
 // label can be forged. Another's execution gets the same answer as one that does not exist.
-func (g *callerGateway) owned(w http.ResponseWriter, r *http.Request) (store.Execution, bool) {
+func (g *callerGateway) owned(w http.ResponseWriter, r *http.Request, slot chan struct{}) (store.Execution, bool) {
 	id, err := r.PathValue("id"), error(store.ErrNotFound)
 	var e store.Execution
-	if ulidPattern.MatchString(id) && !g.inSlot(w, r, func(ctx context.Context) { e, err = g.m.sys.store.Get(ctx, id) }) {
+	if ulidPattern.MatchString(id) && !g.inSlot(w, r, slot, func(ctx context.Context) { e, err = g.m.sys.store.Get(ctx, id) }) {
 		return store.Execution{}, false
 	}
 	switch {
@@ -96,7 +96,7 @@ func (g *callerGateway) read(w http.ResponseWriter, r *http.Request, path string
 		panicked = true
 		g.log(r, "the engine panicked")
 	}, g.m.sys.handler))
-	if !g.inSlot(w, r, func(ctx context.Context) { engine.ServeHTTP(res, req.WithContext(ctx)) }) {
+	if !g.inSlot(w, r, g.slot, func(ctx context.Context) { engine.ServeHTTP(res, req.WithContext(ctx)) }) {
 		return nil, false
 	}
 	switch {
@@ -152,7 +152,7 @@ func (g *callerGateway) handleGet(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	e, ok := g.owned(w, r)
+	e, ok := g.owned(w, r, g.slot)
 	if !ok {
 		return
 	}
@@ -206,7 +206,7 @@ func (g *callerGateway) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	e, ok := g.owned(w, r)
+	e, ok := g.owned(w, r, g.slot)
 	if !ok {
 		return
 	}

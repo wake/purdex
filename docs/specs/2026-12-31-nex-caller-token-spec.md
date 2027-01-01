@@ -108,7 +108,7 @@ root 與 `data_dir` 在 daemon 啟動時解析一次，引擎和這裡用同一�
 
 終止失敗不影響撤銷本身，之後由 §8.3 的巡查繼續重試。回應列出 `stopped` 與 `failed`。等鎖逾時代表可能還有一筆正在建立、還沒有 id，這時回 `pending: true`。CLI 在 `failed` 不為空或 `pending` 為真時以非零結束，並說明巡查會接手。
 
-`interrupt` 與 `terminate` 不拿這把鎖，免得要停的時候被一筆正在建立的擋住。它們同時進行的數量也另外算，一般請求全卡住時仍然停得了；稽核寫不進去時照做，只記 log。它們只會讓東西停下來，和撤銷同時發生也無妨。引擎沒起來時，撤銷照樣能做，回應註明沒有檢查 execution。
+`interrupt` 與 `terminate` 不拿這把鎖，免得要停的時候被一筆正在建立的擋住。它們同時進行的數量、查擁有者用的讀取名額也另外算，一般請求或列表卡住時仍然停得了。它們只會讓東西停下來，和撤銷同時發生也無妨。引擎沒起來時，撤銷照樣能做，回應註明沒有檢查 execution。
 
 終止用現有的 `takeControl`＋`terminateExecution`，不經 `exitWorker`（它會順便封存）。
 
@@ -155,6 +155,8 @@ nex 沒啟用時，沒有人能查這種權杖，一律 401。引擎沒起來時
 | `POST /v1/executions/{id}/messages` | 是（§6.3） |
 | `POST /v1/executions/{id}/interrupt`、`/terminate`、`/archive` | 是 |
 | `GET /v1/capabilities` | 內容改寫（§9） |
+
+寫入請求回 504 `engine_timeout` 時結果未知：引擎可能已經做了。先查單筆 `state` 再決定；重送 `interrupt` 要帶同一個 `turn_id`，才不會停到下一輪。
 
 明確不開的引擎路由：`/v1/host`（帳號與額度）、`/prelude`、`/tasks`、`/attachments/{sha256}`、`/messages/void`、`/peer-messages`、`/permissions/{request_id}`，以及 Purdex 掛在 `/api/nex` 底下的 `take-to-terminal`、`uploads`、`exit`、`worker-rebuild`、`conversations`。
 
@@ -423,6 +425,7 @@ mlab 沒有設 `[nex.timeouts]`，所以現在任何 worker 的一輪都沒有�
 - **記不到**：在認證就被擋下的 401（錯誤或已撤銷的權杖、來源不對）。那時還不知道、或不該說出是哪個呼叫者。
 - **不記**：brief、訊息內容、label、title、路徑、權杖、雜湊。成功的讀取只更新 `last_used_at`（最多每分鐘一次），不逐筆記，否則輪詢會灌滿。
 - **先記再做**：建立與送訊息在送進引擎前先寫一筆，結束後補上結果。寫不進去就不做，回 503 `audit_unavailable`。因為頻率上限靠這張表，不能在它壞掉時放行。
+- **做完才記**：attach 系列、`interrupt`、`terminate`、`archive`。它們不花額度，由背景寫入，寫不進去只記 log，免得稽核庫忙碌時拖住停止。成功的逐筆記，沒有筆數上限。
 - 被拒絕的請求每個呼叫者每分鐘最多記 60 筆、每天（UTC）最多 1,000 筆，之後只累計數量，免得有人用它塞滿磁碟。數量先放在記憶體，等下一筆要記的或 daemon 關閉時才寫回最後一筆，免得一直送請求的人占住資料庫、拖到撤銷；daemon 被強制結束時會少掉這些數量。
 - 每筆的時間是事情發生的當下，不是寫入的當下：被拒絕的請求可能晚一點才寫，所以列的順序（id）不等於發生的順序，要看先後就比時間。每分鐘與每天的上限也照發生的時間算。
 - 被拒絕的請求由背景依序寫入，資料庫忙碌時不拖慢回應。最多 64 筆等著寫，再多的只記 log；daemon 關閉時先等 2 秒寫完，沒寫完的放棄。只有別的程式正鎖著這個檔時，已經在寫的那一筆會讓關閉再多等幾秒（SQLite 每次最多等 5 秒）。比關閉還晚結束的請求可能漏記。
