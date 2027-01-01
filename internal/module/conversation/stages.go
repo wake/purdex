@@ -50,7 +50,8 @@ const (
 	maxStageRows = 512
 	// The floor (floor()) is the earliest stamp an item of an id's message may carry. With the Enter time noted it is the items'
 	// own clock, so a hair of slack is enough and an earlier message with the same text is not taken; the same holds after a
-	// declined Enter took that time back. With none ever noted textFrom is only the daemon's mark, and the slack is wider.
+	// declined Enter took that time back. With none ever noted textFrom is only the daemon's mark, and the slack is wider, except
+	// for a text left in the composer (noteLeft), whose fill time is the floor with no slack.
 	stageEnterSlack = 500 * time.Millisecond
 	stageItemBefore = 2 * time.Second
 	// An id that never reached Claude Code's queue is read by an item stamped up to this long after its Enter.
@@ -72,6 +73,7 @@ type stageRow struct {
 	textFrom time.Time
 	enterAt  time.Time   // when the Enter was about to go out (the items' clock); zero when not noted or not sent
 	declined bool        // a noted Enter was taken back: floor() keeps the narrow slack
+	leftFrom time.Time   // the fill of a text left in the composer with no Enter ever noted: floor() is exactly this
 	claim    *stageClaim // set while the id is queued: the header row that is this message
 	queueAt  int64       // that row's time, kept after claim is cleared: a read still names the row
 	itemID   string      // the transcript item that read it
@@ -219,12 +221,28 @@ func (l *stageLedger) noteEnter(sid, id string, attempt uint64, at time.Time) {
 	}
 }
 
+// noteLeft records, for the request that owns the id, when a fill it could not clear went into the composer: sent from the
+// terminal later, its item is stamped from then on, and an earlier one with the same text is another message. A row that noted
+// an Enter (declined or not) keeps its floor, and no floor ever moves back (see floor()).
+func (l *stageLedger) noteLeft(sid, id string, attempt uint64, filled time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if s := l.sessions[sid]; s != nil {
+		if r := s.rows[id]; r != nil && r.attempt == attempt && r.enterAt.IsZero() && !r.declined && filled.UnixMilli() > r.floor() {
+			r.leftFrom = filled
+		}
+	}
+}
+
 // beforeEnter says an item is older than the row's noted Enter: only the slack lets it match, so any later one is better.
 func (r *stageRow) beforeEnter(at int64) bool {
 	return !r.enterAt.IsZero() && at < r.enterAt.UnixMilli()
 }
 
 func (r *stageRow) floor() int64 {
+	if !r.leftFrom.IsZero() {
+		return r.leftFrom.UnixMilli()
+	}
 	if !r.enterAt.IsZero() || r.declined {
 		return r.textFrom.Add(-stageEnterSlack).UnixMilli()
 	}
