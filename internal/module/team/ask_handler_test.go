@@ -102,7 +102,7 @@ func TestAskBegin_OpensRowWithNoDeadlineAndBroadcasts(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("get: ok=%v err=%v", ok, err)
 	}
-	if a.Kind != team.KindHookAsk || a.State != team.StateOpen || a.Origin.SessionID != "sid-1" || a.DeadlineAt != team.NoExpiryAt || a.LeaseUntil != f.clock.Load()+team.LeaseS*1000 {
+	if a.Kind != team.KindHookAsk || a.State != team.StateOpen || a.Origin.SessionID != "sid-1" || a.DeadlineAt != team.NoExpiryAt || a.LeaseUntil != f.clock.Load()+team.HookLeaseS*1000 {
 		t.Fatalf("row = %+v", a)
 	}
 	var p team.HookAskPayload
@@ -482,13 +482,16 @@ func TestAskBegin_ConcurrentBeginsForOneToolUseOpenOne(t *testing.T) {
 func TestPollRoutes_RenewLeaseLongPollAnd404(t *testing.T) {
 	f := newFixture(t)
 	lead, relay, ask := f.create(uid(1)).ID, f.seedSelfCard(beginReq("sid-2")).RequestID, f.askBegin("toolu_poll")
-	for _, c := range []struct{ path, id string }{{"/api/team/approvals/", lead}, {"/api/relay/wait/", relay}, {"/api/ask/wait/", ask}} {
+	for _, c := range []struct {
+		path, id string
+		leaseS   int64
+	}{{"/api/team/approvals/", lead, team.LeaseS}, {"/api/relay/wait/", relay, team.LeaseS}, {"/api/ask/wait/", ask, team.HookLeaseS}} {
 		f.clock.Add(10_000)
 		if code, body := f.do(http.MethodGet, c.path+c.id+"?wait=0", nil); code != 200 {
 			t.Fatalf("%s: %d %s", c.path, code, body)
 		}
-		if a, _, _ := f.m.store.Get(c.id); a.LeaseUntil != f.clock.Load()+team.LeaseS*1000 {
-			t.Fatalf("%s did not renew the lease: %d, want %d", c.path, a.LeaseUntil, f.clock.Load()+team.LeaseS*1000)
+		if a, _, _ := f.m.store.Get(c.id); a.LeaseUntil != f.clock.Load()+c.leaseS*1000 {
+			t.Fatalf("%s did not renew the lease: %d, want %d", c.path, a.LeaseUntil, f.clock.Load()+c.leaseS*1000)
 		}
 		if code, body := f.do(http.MethodGet, c.path+"nope", nil); code != 404 || decodeErr(t, body).Error != team.ErrNotFound {
 			t.Fatalf("%s unknown id: %d %s", c.path, code, body)
@@ -697,4 +700,163 @@ func TestAskBegin_TakeoverOfAnAlreadyClosedRowOnlyOpens(t *testing.T) {
 	if len(evs) != 1 || evs[0].Op != "opened" || evs[0].Approval.ID != newID {
 		t.Fatalf("events = %+v, want only opened(%s)", evs, newID)
 	}
+}
+
+// #4634: a hook row's lease is 90 s, from its opening and from each poll, so a stall of the mod's polling does not close a
+// card whose dialog is still up. Mutation gate: renew or open a hook row with LeaseS ⇒ red.
+func TestHookLease_TheSweeperKeepsAHookRowFor90s(t *testing.T) {
+	for _, polled := range []bool{false, true} {
+		f := newFixture(t)
+		ids := []string{f.askBegin("toolu_1"), f.askBeginPermission("toolu_2")}
+		if polled {
+			f.clock.Add(10_000)
+			for _, id := range ids {
+				if code, body := f.do(http.MethodGet, "/api/ask/wait/"+id+"?wait=0", nil); code != 200 {
+					t.Fatalf("poll: %d %s", code, body)
+				}
+			}
+		}
+		states := func(want team.State) {
+			t.Helper()
+			f.m.tick()
+			for _, id := range ids {
+				if a, _, _ := f.m.store.Get(id); a.State != want {
+					t.Fatalf("polled=%v %s: state = %s, want %s", polled, a.Kind, a.State, want)
+				}
+			}
+		}
+		f.clock.Add(89_000)
+		states(team.StateOpen)
+		f.clock.Add(1_000)
+		states(team.StateAbandoned)
+	}
+}
+
+// #4634: begin is retried when its reply was lost, and the row it had opened may have been answered remotely meanwhile. The
+// retry gets that row's id back (wait then hands out the answer) instead of asking the person again — with no client connected
+// too. Mutation gates: take any other state as answered, or look after the no_responders check ⇒ red.
+func TestAskBegin_AnAnsweredQuestionIsHandedBackNotAskedAgain(t *testing.T) {
+	approve := team.DecideRequest{Decision: "approve", Hook: &team.HookDecision{Answers: map[string]string{"紅還是藍？": "藍"}}, Client: appClient()}
+	reply := team.DecideRequest{Decision: "deny", Hook: &team.HookDecision{Message: "先聊聊"}, Client: appClient()}
+	for _, c := range []struct {
+		name string
+		req  team.DecideRequest
+	}{{"approved", approve}, {"denied", reply}} {
+		f := newFixture(t)
+		id := f.askBegin("toolu_1")
+		if code, body := f.do(http.MethodPost, "/api/team/approvals/"+id+"/decide", c.req); code != http.StatusOK {
+			t.Fatalf("%s: decide = %d %s", c.name, code, body)
+		}
+		f.events()
+		again := func() {
+			t.Helper()
+			code, body := f.do(http.MethodPost, "/api/ask/begin", askBeginBody("sid-1", "toolu_1"))
+			var out team.AskBeginResponse
+			if err := json.Unmarshal(body, &out); err != nil || code != http.StatusOK || out.ID != id {
+				t.Fatalf("%s: begin again = %d %s, want 200 %s", c.name, code, body, id)
+			}
+			if open, err := f.m.store.ListOpen(); err != nil || len(open) != 0 {
+				t.Fatalf("%s: a row was opened: %v %v", c.name, open, err)
+			}
+		}
+		again()
+		if evs := f.events(); len(evs) != 0 {
+			t.Fatalf("%s: announced: %+v", c.name, evs)
+		}
+		f.core.Events.RemoveTestSubscriber(f.sub)
+		again()
+		f.sub = f.core.Events.AddTestSubscriber() // for the fixture's Cleanup
+	}
+}
+
+// Only a remote answer to a hook_ask is handed back; a row closed any other way is followed by a new one.
+func TestAskBegin_ARowClosedAnyOtherWayIsOpenedAgain(t *testing.T) {
+	answers := &team.HookDecision{Answers: map[string]string{"紅還是藍？": "紅"}}
+	approve := team.DecideRequest{Decision: "approve", Hook: answers, Client: appClient()}
+	report := func(states ...team.State) func(*fixture, string) {
+		return func(f *fixture, id string) {
+			for _, s := range states {
+				req := team.AskReportRequest{State: s, Hook: answers}
+				if code, body := f.do(http.MethodPost, "/api/ask/report/"+id, req); code != 200 {
+					f.t.Fatalf("report %s: %d %s", s, code, body)
+				}
+			}
+		}
+	}
+	cases := map[string]func(*fixture, string){
+		"answered_local": report(team.StateAnsweredLocal),
+		"dismissed":      report(team.StateDismissed),
+		"abandoned": func(f *fixture, _ string) {
+			f.clock.Add(team.HookLeaseS * 1000)
+			f.m.tick()
+		},
+		"terminal_override": func(f *fixture, id string) {
+			if code, body := f.do(http.MethodPost, "/api/team/approvals/"+id+"/decide", approve); code != 200 {
+				f.t.Fatalf("decide: %d %s", code, body)
+			}
+			report(team.StateAnsweredLocal)(f, id)
+		},
+	}
+	for name, closeIt := range cases {
+		f := newFixture(t)
+		id := f.askBegin("toolu_1")
+		closeIt(f, id)
+		if a, _, _ := f.m.store.Get(id); string(a.State) != name {
+			t.Fatalf("%s: the row is %s", name, a.State)
+		}
+		if next := f.askBegin("toolu_1"); next == id {
+			t.Fatalf("%s: begin handed back the closed row", name)
+		}
+	}
+	// a permission row that was allowed is not an answer to hand back
+	f := newFixture(t)
+	id := f.askBeginPermission("toolu_p")
+	if code, body := f.do(http.MethodPost, "/api/team/approvals/"+id+"/decide", team.DecideRequest{Decision: "approve", Hook: &team.HookDecision{Behavior: "allow"}, Client: appClient()}); code != 200 {
+		t.Fatalf("decide: %d %s", code, body)
+	}
+	if next := f.askBeginPermission("toolu_p"); next == id {
+		t.Fatal("begin handed back a decided hook_permission row")
+	}
+}
+
+// An answer to other questions is never handed out, whatever the ids say: a reply in words would even end the new dialog
+// unchecked. Mutation gate: do not compare the questions ⇒ red.
+func TestAskBegin_AnAnswerToOtherQuestionsIsNotHandedBack(t *testing.T) {
+	f := newFixture(t)
+	id := f.askBegin("toolu_1")
+	reply := team.DecideRequest{Decision: "deny", Hook: &team.HookDecision{Message: "先聊聊"}, Client: appClient()}
+	if code, body := f.do(http.MethodPost, "/api/team/approvals/"+id+"/decide", reply); code != http.StatusOK {
+		t.Fatalf("decide = %d %s", code, body)
+	}
+	other := askBeginBody("sid-1", "toolu_1")
+	other.Payload = json.RawMessage(`{"questions":[{"question":"別的題目？"}]}`)
+	code, body := f.do(http.MethodPost, "/api/ask/begin", other)
+	var out team.AskBeginResponse
+	if err := json.Unmarshal(body, &out); err != nil || code != http.StatusCreated || out.ID == id {
+		t.Fatalf("begin with other questions = %d %s, want 201 and a new row", code, body)
+	}
+}
+
+// With no responder the begin only reads: it does not queue behind the lock the creations hold.
+func TestAskBegin_NoRespondersDoesNotWaitForCreateMu(t *testing.T) {
+	f := newFixture(t)
+	f.core.Events.RemoveTestSubscriber(f.sub)
+	f.m.createMu.Lock()
+	done := make(chan int, 1)
+	go func() {
+		code, _ := f.do(http.MethodPost, "/api/ask/begin", askBeginBody("sid-1", "toolu_1"))
+		done <- code
+	}()
+	select {
+	case code := <-done:
+		f.m.createMu.Unlock()
+		if code != http.StatusConflict {
+			t.Fatalf("begin = %d", code)
+		}
+	case <-time.After(2 * time.Second):
+		f.m.createMu.Unlock()
+		<-done
+		t.Fatal("begin with no responder waited for createMu")
+	}
+	f.sub = f.core.Events.AddTestSubscriber() // for the fixture's Cleanup
 }

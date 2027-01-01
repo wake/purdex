@@ -94,7 +94,7 @@ func (c *closeCoalescer) reset() {
 	c.mu.Unlock()
 }
 
-// fireBadge turns one window's batch into a Job for the devices that asked. The sender reads the open set when it processes
+// fireBadge turns one window's batch (empty for a reopened question, approval_push.go) into a Job for the devices that asked. The sender reads the open set when it processes
 // the job (the freshest value) and sends nothing if that read fails. A full queue drops the job: best effort, the next push
 // or the next foreground corrects the badge.
 func (m *Module) fireBadge(ids []string) {

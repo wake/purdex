@@ -6,14 +6,17 @@
 // ten-minute cap), and whichever answers first wins. Terminal first ⇒ the native result
 // is returned unchanged and reported as answered_local; remote first ⇒ `{ result }` is
 // returned, which closes the native dialog at once (a reply in words instead of answers
-// returns `{ deny }` the same way); Esc ⇒ dismissed. No responder, a
-// daemon that is down, or any failure ⇒ the native dialog runs alone.
+// returns `{ deny }` the same way); Esc ⇒ dismissed.
+//
+// The card lives as long as the dialog (#4634, remoteSide): no responder, a daemon that is
+// down, a failed wait or a lapsed row are retried with a backoff (RETRY_MS) until the
+// dialog ends; meanwhile the native dialog runs alone.
 //
 // This module runs in every interactive Claude Code session on the host, so it fails
 // open everywhere: nothing of ours ever holds the dialog (`next(e)` goes out before the
 // first daemon call), and nothing of ours holds the person's answer for long once they
 // gave it in the terminal (SETTLE_MS below). The hook keeps a call of its own in flight
-// the whole time it waits — the native `next(e)`, a `pdx ask` child or both — so its
+// the whole time it waits — the native `next(e)`, a `pdx ask` child or a backoff sleep — so its
 // 10 s budget (HookBudget) stands still however long the dialog stays up.
 
 const WAIT_TIMEOUT_MS = 590_000 // $.process.run is capped at 600 000; `pdx ask wait` returns after ≤ 9 min
@@ -30,6 +33,9 @@ const CALL_TIMEOUT_MS = 40_000 // begin / report: the daemon client's 30 s resta
 // report is then handed to a process of its own that lands it after the hook returned
 // (detachReport below) — the engine may end a hook's children once it returns.
 const SETTLE_MS = 3_000
+
+// RETRY_MS: the pauses between tries of the remote side while the dialog is up; the last one repeats.
+const RETRY_MS = [5_000, 30_000, 60_000]
 
 // CHAT_PREFIX heads the person's reply when they answered in words instead of picking
 // (the phone's "chat about this"). The model reads `prefix + blank line + reply` as the
@@ -70,7 +76,7 @@ function ask($, cfg, args, timeoutMs) {
 
 // stderrCode reads the API code `pdx ask` prints as the LAST whitespace-separated stderr
 // token (`pdx ask: <detail> <code>`, the same shape as `pdx relay`); for the log line
-// only — every non-zero exit takes the same "native dialog alone" branch.
+// only.
 function stderrCode(r) {
   return ((r && r.stderr) || '').trim().split(/\s+/).pop() || ''
 }
@@ -82,6 +88,11 @@ function openedId(b) {
   if (b.who !== 'begin' || b.r.exitCode !== 0) return ''
   const o = parse(b.r.stdout)
   return isObject(o) && typeof o.id === 'string' ? o.id : ''
+}
+
+// beginFailure is what the log says of a begin that opened no row.
+function beginFailure(b) {
+  return b.who === 'begin' ? 'begin exit ' + b.r.exitCode + ' ' + stderrCode(b.r) : 'begin failed'
 }
 
 // What the native dialog settled to, read for the report: the answers when the person
@@ -117,7 +128,7 @@ function report($, cfg, id, outcome) {
   if (outcome.hook) args.push('--hook', JSON.stringify(outcome.hook))
   return ask($, cfg, args, CALL_TIMEOUT_MS).then((r) => {
     if (r.exitCode !== 0) log($, 'report ' + outcome.state + ' exit ' + r.exitCode + ' ' + stderrCode(r))
-  }, (err) => log($, 'report ' + outcome.state + ' failed: ' + String(err)))
+  }, () => log($, 'report ' + outcome.state + ' failed'))
 }
 
 // DETACH_TIMEOUT_MS bounds the `report --detach` call: it only starts the detached
@@ -136,7 +147,7 @@ function detachReport($, cfg, id, outcome) {
   args.push('--detach')
   return ask($, cfg, args, DETACH_TIMEOUT_MS).then((r) => {
     if (r.exitCode !== 0) log($, 'report --detach exit ' + r.exitCode + ' ' + stderrCode(r))
-  }, (err) => log($, 'report --detach failed: ' + String(err)))
+  }, () => log($, 'report --detach failed'))
 }
 
 // detachReportByToolUse is detachReport for a row whose id the mod never learned: `pdx ask begin` had not replied when the person
@@ -150,7 +161,7 @@ function detachReportByToolUse($, cfg, sid, toolUseId, since, outcome) {
   args.push('--detach')
   return ask($, cfg, args, DETACH_TIMEOUT_MS).then((r) => {
     if (r.exitCode !== 0) log($, 'report --detach (by tool use) exit ' + r.exitCode + ' ' + stderrCode(r))
-  }, (err) => log($, 'report --detach (by tool use) failed: ' + String(err)))
+  }, () => log($, 'report --detach (by tool use) failed'))
 }
 
 // reportSettled reports, waits at most SETTLE_MS, and detaches the report when it has
@@ -167,6 +178,87 @@ async function reportSettled($, cfg, next, id, outcome) {
 async function settle($, next, work) {
   const cap = Promise.resolve().then(() => $.clock.sleep(SETTLE_MS, { signal: next.signal })).catch(() => {})
   await Promise.race([work.catch(() => {}), cap])
+}
+
+// remoteSide keeps a card open for the dialog until there is a remote answer, the dialog
+// settles, or the dispatch is abandoned. It returns what the terminal side needs to report —
+// `id`, the row to report on ('' = none); `begin`, the begin still in flight (else null) and
+// `since`, taken before the first begin since the last known id; `earlier`, whether such a begin came before `begin` — and `done`, a promise of { who: 'remote' | 'remote-chat'
+// | 'remote-end' } that never rejects. Once the dialog has settled it starts no pdx call.
+function remoteSide($, e, cfg, sid, next, dialog) {
+  const quit = new AbortController()
+  const stop = () => quit.abort()
+  const aborted = new Promise((res) => quit.signal.addEventListener('abort', res, { once: true }))
+  if (next.signal) {
+    if (next.signal.aborted) stop()
+    else next.signal.addEventListener('abort', stop, { once: true })
+  }
+  dialog.then(stop)
+
+  const side = { id: '', begin: null, since: 0, earlier: false, done: null }
+  let step = 0
+  // pause is false when the host refuses the sleep: without one there is no retrying, only spinning.
+  const pause = async () => {
+    const ms = RETRY_MS[Math.min(step++, RETRY_MS.length - 1)]
+    const slept = Promise.resolve().then(() => $.clock.sleep(ms, { signal: quit.signal })).then(() => true, () => false)
+    return Promise.race([slept, aborted.then(() => false)])
+  }
+  const end = { who: 'remote-end' }
+
+  const run = async () => {
+    let waitOn = ''
+    while (!quit.signal.aborted) {
+      if (!waitOn) {
+        // Taken before the first begin whose row id is not known yet (a begin whose reply was lost may have opened it): a report by tool use only looks at rows created after it. It is compared with the
+        // daemon's wall clock (created_at is time.Now in epoch ms), so it is the real clock, not the engine's: that one is
+        // another clock domain and may be ahead (never a 404 to the end) or behind (no filter at all), as register.js notes.
+        side.earlier = !!side.since // an earlier begin may have opened a row this mod never learned of
+        if (!side.since) side.since = Date.now()
+        side.begin = (async () => ask($, cfg, ['begin', '--session', String(sid || ''), '--tool-use', String(e.tool_use_id || ''), '--kind', 'hook_ask',
+          '--payload', JSON.stringify({ questions: e.questions })], CALL_TIMEOUT_MS))()
+          .then((r) => ({ who: 'begin', r }), () => ({ who: 'begin-error' }))
+        const b = await side.begin
+        if (quit.signal.aborted) break // the terminal side reports this begin's row
+        side.begin = null
+        waitOn = openedId(b)
+        if (waitOn) { side.id = waitOn; side.since = 0; continue }
+        log($, beginFailure(b) + ': native dialog only')
+        // 21 (a daemon without /api/ask) and 2 (an argv this pdx does not take) stay so.
+        if (b.who === 'begin' && (b.r.exitCode === 21 || b.r.exitCode === 2)) break
+      } else {
+        let r = null
+        try { r = await ask($, cfg, ['wait', waitOn], WAIT_TIMEOUT_MS) } catch {}
+        if (quit.signal.aborted) break
+        const out = r && r.exitCode === 0 ? parse(r.stdout) : null
+        const state = isObject(out) ? out.state : ''
+        if (state === 'still_open') { step = 0; continue } // another bounded round; the dialog stays up
+        if (state === 'answered_remote') {
+          const answers = isObject(out.hook) && out.hook.answers
+          if (answersFit(e.questions, answers)) return { who: 'remote', answers }
+          // No answers, but the person replied in words (the daemon never sends both).
+          const message = isObject(out.hook) && out.hook.message
+          if (!answers && typeof message === 'string' && message) return { who: 'remote-chat', message }
+          // The remote side ends: another begin would be handed this answered row again. It stays the one to report on
+          // (the terminal's answer overrides it).
+          log($, 'answered_remote does not fit the questions')
+          break
+        } else if (state === 'closed') {
+          log($, 'closed ' + out.reason)
+          side.id = ''
+          // abandoned (the lease lapsed) and not_found (a reset team.db) are reopened; any other close was meant.
+          if (out.reason !== 'abandoned' && out.reason !== 'not_found') break
+          waitOn = ''
+        } else {
+          // A failed or unreadable round: the row may still be open, or answered — ask the same id again.
+          log($, !r ? 'wait failed' : r.exitCode !== 0 ? 'wait exit ' + r.exitCode + ' ' + stderrCode(r) : 'wait unreadable')
+        }
+      }
+      if (!await pause()) break
+    }
+    return end
+  }
+  side.done = run().catch(() => end)
+  return side
 }
 
 // native returns the native outcome as the hook's answer: the result object as it came
@@ -189,74 +281,9 @@ export function register(on) {
 
     const cfg = await pdxConfig($)
     const sid = await $.session.id()
-    // Taken before begin is called: a report by tool use (below) only looks at rows created after it. It is compared with the
-    // daemon's wall clock (created_at is time.Now in epoch ms), so it is the real clock, not the engine's: that one is another
-    // clock domain and may be ahead (never a 404 to the end) or behind (no filter at all), as register.js notes.
-    const since = Date.now()
-    const begin = ask($, cfg, ['begin', '--session', String(sid || ''), '--tool-use', String(e.tool_use_id || ''), '--kind', 'hook_ask',
-      '--payload', JSON.stringify({ questions: e.questions })], CALL_TIMEOUT_MS)
-      .then((r) => ({ who: 'begin', r }), (err) => ({ who: 'begin-error', err }))
+    const side = remoteSide($, e, cfg, sid, next, dialog)
 
-    const first = await Promise.race([dialog, begin])
-    if (first.who === 'native' || first.who === 'native-error') {
-      // The person answered (or dismissed) before the daemon even replied: the native
-      // outcome stands. A row begin does open is told, within SETTLE_MS or detached.
-      // A begin still out after SETTLE_MS (a daemon busy or restarting) has its row reported
-      // by the tool use, detached (#1848); a row nobody reports is abandoned 30 s after it opens.
-      const outcome = nativeOutcome(first)
-      let opened = '', reported = false, answered = false
-      await settle($, next, begin.then((b) => {
-        answered = true
-        opened = openedId(b)
-        if (!opened) { reported = true; return undefined }
-        return report($, cfg, opened, outcome).then(() => { reported = true })
-      }))
-      if (opened && !reported) await detachReport($, cfg, opened, outcome)
-      // Begin has not replied at all: the row may still open (a daemon busy or restarting, the CLI waits up to 30 s) and a remote
-      // client may answer it first. Without an id the report goes by the tool use (#1848).
-      else if (!answered && sid && e.tool_use_id) await detachReportByToolUse($, cfg, String(sid), String(e.tool_use_id), since, outcome)
-      return native(first)
-    }
-    const id = openedId(first)
-    if (!id) {
-      // no_responders (13), daemon down (20), unsupported (21), anything else: the dialog runs alone.
-      log($, first.who === 'begin' ? 'begin exit ' + first.r.exitCode + ' ' + stderrCode(first.r) + ': native dialog only' : 'begin failed: ' + String(first.err) + ': native dialog only')
-      return native(await dialog)
-    }
-
-    // `stopped` once the race is decided; an abandoned dispatch (next.signal) starts no
-    // further round either, so a hook the engine has given up on never keeps the row alive.
-    let stopped = false
-    const remote = (async () => {
-      while (!stopped && !(next.signal && next.signal.aborted)) {
-        const r = await ask($, cfg, ['wait', id], WAIT_TIMEOUT_MS)
-        if (stopped) break
-        if (r.exitCode !== 0) return { who: 'remote-error', why: 'wait exit ' + r.exitCode + ' ' + stderrCode(r) }
-        const out = parse(r.stdout)
-        if (isObject(out) && out.state === 'still_open') continue // another bounded round; the dialog stays up
-        if (isObject(out) && out.state === 'answered_remote') {
-          const answers = isObject(out.hook) && out.hook.answers
-          if (answersFit(e.questions, answers)) return { who: 'remote', answers }
-          // No answers, but the person replied in words (the daemon never sends both).
-          const message = isObject(out.hook) && out.hook.message
-          if (!answers && typeof message === 'string' && message) return { who: 'remote-chat', message }
-          return { who: 'remote-error', why: 'answered_remote whose answers do not fit the questions' }
-        }
-        if (isObject(out) && out.state === 'closed') return { who: 'remote-closed', why: 'closed ' + out.reason }
-        // A body the mod cannot read ends the race; it never loops on one (no spin).
-        return { who: 'remote-error', why: 'wait answered ' + String(r.stdout).slice(0, 80) }
-      }
-      return { who: 'remote-stopped', why: 'the dispatch was abandoned' }
-    })().catch((err) => ({ who: 'remote-error', why: 'wait failed: ' + String(err) }))
-
-    const w = await Promise.race([dialog, remote])
-    stopped = true // the loop starts no further round
-    if (w.who === 'native' || w.who === 'native-error') {
-      // Step 3 / 6 (and step 5: if a remote decide won the CAS meanwhile, the daemon
-      // records terminal_override — the terminal's answer still stands).
-      await reportSettled($, cfg, next, id, nativeOutcome(w))
-      return native(w)
-    }
+    const w = await Promise.race([dialog, side.done])
     if (w.who === 'remote') {
       // Step 4: returning with next(e) pending closes the native dialog (M24 P-B).
       return { result: { questions: e.questions, answers: w.answers } }
@@ -266,12 +293,32 @@ export function register(on) {
       // native dialog and the model reads the reply as the tool's error result.
       return { deny: CHAT_PREFIX + '\n\n' + w.message }
     }
-    // Closed another way (abandoned, dismissed by the backstop, …) or the loop failed:
-    // the dialog runs on alone. A row the daemon still holds open is told how the
-    // terminal settled it, as on step 3.
-    log($, w.why + ': native dialog only')
-    const n = await dialog
-    if (w.who !== 'remote-closed') await reportSettled($, cfg, next, id, nativeOutcome(n))
+    // The terminal settled it, or the remote side is over and the dialog runs on alone.
+    const n = w.who === 'remote-end' ? await dialog : w
+    const outcome = nativeOutcome(n)
+    const begin = side.begin
+    if (begin) {
+      // The person answered (or dismissed) before the daemon replied to begin: the native
+      // outcome stands. A row begin does open is told, within SETTLE_MS or detached.
+      // A begin still out after SETTLE_MS (a daemon busy or restarting) has its row reported
+      // by the tool use, detached (#1848); a row nobody reports is abandoned when its lease lapses.
+      let opened = '', reported = false, answered = false
+      await settle($, next, begin.then((b) => {
+        answered = true
+        opened = openedId(b)
+        if (!opened) { reported = true; return undefined }
+        return report($, cfg, opened, outcome).then(() => { reported = true })
+      }))
+      if (opened && !reported) await detachReport($, cfg, opened, outcome)
+      // Begin has not replied at all: the row may still open (a daemon busy or restarting, the CLI waits up to 30 s) and a remote
+      // client may answer it first. Without an id the report goes by the tool use (#1848). The same when it did reply without an
+      // id but an earlier one may have opened the row (#4634).
+      else if ((!answered || (!opened && side.earlier)) && sid && e.tool_use_id) await detachReportByToolUse($, cfg, String(sid), String(e.tool_use_id), side.since, outcome)
+    } else if (side.id) {
+      // Step 3 / 6 (and step 5: if a remote decide won the CAS meanwhile, the daemon
+      // records terminal_override — the terminal's answer still stands).
+      await reportSettled($, cfg, next, side.id, outcome)
+    }
     return native(n)
   }).catch(($, e, next) => next(e)) // any failure of ours: the engine's own dialog, as without the mod (replayed, never run twice)
 }
