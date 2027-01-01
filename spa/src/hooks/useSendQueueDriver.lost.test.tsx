@@ -943,3 +943,26 @@ describe('a message that left without an answer', () => {
     expect(left()).toEqual(['queued'])
   })
 })
+
+// deck-send-lingering P3: what the pane hands the driver for a remembered send-now (`linked`), through the real pane.
+describe('a remembered send-now after a reconnect', () => {
+  it.each([['no', 1], ['yes', 0]] as const)('stages support %s: run %i times before the ledger is sent whole', async (support, runs) => {
+    useUnattendedStore.getState().setStagesSupport(H, support)
+    render(show(sessionTab))
+    await tick(0)
+    changes()
+    await typeAndSend()
+    const id = q().entries()[0].id
+    if (support === 'yes') stages([{ client_msg_id: id, stage: 'queued', at: 1_002_000 }])
+    await reconnect()
+    changes([], { queued: [row] })
+    const run = vi.fn(() => new Promise<never>(() => {}))
+    await act(async () => { q().sendNow(run) })
+    expect(run).toHaveBeenCalledTimes(runs)
+    if (support === 'no') return
+    stages([{ client_msg_id: id, stage: 'queued', at: 1_002_000 }], true)
+    await tick(0)
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+})
+

@@ -20,6 +20,7 @@ export interface LostContext {
   queueCut: boolean
   coveredFrom: number
   live: boolean
+  linked: boolean
 }
 
 /**
@@ -68,10 +69,10 @@ export function useSendQueueDriver(paneKey: string, hostId: string, sessionId: s
   // Judged last, from this render's items, rows and stages: the stages above may just have lost a message, and `reconcile` settles first.
   const shownSig = JSON.stringify(headerQueued)
   const rawSig = JSON.stringify(lost?.rawRows ?? NO_LINES)
-  const { queueCut, coveredFrom, live } = lost ?? {}
+  const { queueCut, coveredFrom, live, linked } = lost ?? {}
   useLayoutEffect(() => {
     if (!queue || live === undefined) return
-    queue.setEvidence({ items, stages, shownRows: JSON.parse(shownSig), rawRows: JSON.parse(rawSig), queueCut: queueCut!, coveredFrom: coveredFrom!, live, scope: draftKey('', hostId, sessionId) })
-  }, [queue, hostId, sessionId, items, stages, shownSig, rawSig, queueCut, coveredFrom, live])
+    queue.setEvidence({ items, stages, shownRows: JSON.parse(shownSig), rawRows: JSON.parse(rawSig), queueCut: queueCut!, coveredFrom: coveredFrom!, live, linked, scope: draftKey('', hostId, sessionId) })
+  }, [queue, hostId, sessionId, items, stages, shownSig, rawSig, queueCut, coveredFrom, live, linked])
   useLayoutEffect(() => () => queue?.setEvidence(null), [queue])
 }
