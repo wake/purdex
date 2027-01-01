@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
-import { requestJump, readJump, clearJump, forgetJumpsOfPane, lastJumpSeq, useJumpState } from './jump-memory'
+import { requestJump, readJump, clearJump, forgetJumpsOfPane, lastJumpSeq, useJumpState, wantEnd, takeEnd } from './jump-memory'
 
 const A = 'p1\0s1'
 const B = 'p1\0s2'
@@ -48,6 +48,31 @@ describe('jump-memory', () => {
     forgetJumpsOfPane('p1', (k) => k === B)
     expect(readJump(A)).toBeNull()
     expect(readJump(B)).not.toBeNull()
+  })
+
+  it('an intent to reach the end is taken once', () => {
+    expect(takeEnd(A)).toBe(false)
+    wantEnd(A)
+    expect(takeEnd(B)).toBe(false)
+    expect(takeEnd(A)).toBe(true)
+    expect(takeEnd(A)).toBe(false)
+  })
+
+  it('a jump asked for after the intent voids it, one asked before does not', () => {
+    requestJump(A, { unitId: 'u:1', turnIndex: 1 })
+    wantEnd(A)
+    expect(takeEnd(A)).toBe(true)
+    wantEnd(A)
+    requestJump(A, { unitId: 'u:2', turnIndex: 2 })
+    expect(takeEnd(A)).toBe(false)
+  })
+
+  it('forgetJumpsOfPane drops an intent too, with or without a jump', () => {
+    wantEnd(A)
+    wantEnd(B)
+    forgetJumpsOfPane('p1', (k) => k === B)
+    expect(takeEnd(A)).toBe(false)
+    expect(takeEnd(B)).toBe(true)
   })
 
   it('useJumpState follows requests and clears', () => {
