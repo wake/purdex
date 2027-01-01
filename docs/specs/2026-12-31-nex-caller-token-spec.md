@@ -108,7 +108,7 @@ root 與 `data_dir` 在 daemon 啟動時解析一次，引擎和這裡用同一�
 
 終止失敗不影響撤銷本身，之後由 §8.3 的巡查繼續重試。回應列出 `stopped` 與 `failed`。等鎖逾時代表可能還有一筆正在建立、還沒有 id，這時回 `pending: true`。CLI 在 `failed` 不為空或 `pending` 為真時以非零結束，並說明巡查會接手。
 
-`interrupt` 與 `terminate` 不拿這把鎖，免得要停的時候被一筆正在建立的擋住。它們只會讓東西停下來，和撤銷同時發生也無妨。引擎沒起來時，撤銷照樣能做，回應註明沒有檢查 execution。
+`interrupt` 與 `terminate` 不拿這把鎖，免得要停的時候被一筆正在建立的擋住。它們同時進行的數量也另外算，一般請求全卡住時仍然停得了；稽核寫不進去時照做，只記 log。它們只會讓東西停下來，和撤銷同時發生也無妨。引擎沒起來時，撤銷照樣能做，回應註明沒有檢查 execution。
 
 終止用現有的 `takeControl`＋`terminateExecution`，不經 `exitWorker`（它會順便封存）。
 
