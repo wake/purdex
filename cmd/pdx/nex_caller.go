@@ -30,7 +30,7 @@ const nexCallerUsage = "usage: pdx nex caller create --name <name> --dir <direct
 
 const (
 	nexCallersPath   = "/api/nex-callers"
-	nexCallerTimeout = 30 * time.Second
+	nexCallerTimeout = 45 * time.Second
 )
 
 // tokenFile is what writing the token needs of a file; openTokenFile is a seam for the tests.

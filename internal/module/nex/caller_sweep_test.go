@@ -27,15 +27,16 @@ type fakeRuns struct {
 	turns                     map[string]store.Turn // the running one, by execution
 	waiting                   []string
 	reading                   func() // at each look at what runs
-	gets, failGet             int    // every failGet-th Get fails
+	slow                      string // the execution whose Get takes until its context ends
 	getErr, turnsErr, waitErr error
 }
 
-func (s *fakeRuns) Get(_ context.Context, id string) (store.Execution, error) {
+func (s *fakeRuns) Get(ctx context.Context, id string) (store.Execution, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.gets++; s.failGet != 0 && s.gets%s.failGet == 0 {
-		return store.Execution{}, errors.New("busy")
+	if id == s.slow {
+		<-ctx.Done()
+		return store.Execution{}, ctx.Err()
 	}
 	if s.getErr != nil {
 		return store.Execution{}, s.getErr
@@ -95,7 +96,7 @@ func newSweepFixture(t *testing.T) *sweepFixture {
 	f.m.callerNow = func() time.Time { return f.now }
 	f.id, _ = f.create(t, "chat")
 	f.self = callerPrincipal(f.m.opts.Config.HostID, f.id)
-	f.sweep = &callerSweep{m: f.m, tries: map[string]stopTries{}}
+	f.sweep = &callerSweep{m: f.m}
 	return f
 }
 
@@ -171,10 +172,8 @@ func TestSweep_TurnOver(t *testing.T) {
 	f := newSweepFixture(t)
 	f.runs.run("e", f.self, f.now.Add(-long))
 	f.svc.interruptErr = execution.ErrTurnNotLive
-	for range callerStopTries + 2 {
-		f.once()
-	}
-	assert.Len(t, f.interrupted(), callerStopTries+2)
+	f.once()
+	assert.Len(t, f.interrupted(), 1)
 	assert.Empty(t, f.svc.TerminateIDs())
 	assert.Len(t, auditLines(t, f.m, f.id), 1)
 }
@@ -199,31 +198,41 @@ func TestSweep_ReadErrors(t *testing.T) {
 	}
 }
 
-// A turn that is interrupted in vain three times has its execution ended, and that is tried until it works. Another turn starts anew.
-func TestSweep_Escalates(t *testing.T) {
+// A turn that does not stop is interrupted again and again. Its execution is never ended, which might hit the next turn.
+func TestSweep_Retries(t *testing.T) {
 	f := newSweepFixture(t)
 	f.runs.run("e", f.self, f.now.Add(-long))
-	f.svc.interruptErr, f.svc.terminateErr = errors.New("unconfirmed"), errors.New("unconfirmed")
-	for range callerStopTries {
+	f.svc.interruptErr = errors.New("unconfirmed")
+	for range 5 {
 		f.once()
 	}
-	assert.Len(t, f.interrupted(), callerStopTries)
+	assert.Len(t, f.interrupted(), 5)
+	assert.Len(t, auditLines(t, f.m, f.id), 1)
+	f.svc.interruptErr = nil
+	f.once()
 	assert.Empty(t, f.svc.TerminateIDs())
-	second := f.runs.turns["e"]
-	second.ID = "t2"
-	f.runs.turns["e"] = second
-	for range callerStopTries {
-		f.once()
+	assert.Equal(t, []string{"chat turn_timeout 200  e"}, auditLines(t, f.m, f.id)[1:])
+}
+
+// One that cannot be read in time, or that a revocation is at, does not keep the sweep from those after it.
+func TestSweep_PassesOver(t *testing.T) {
+	f := newSweepFixture(t)
+	f.m.engineOpTimeout = 300 * time.Millisecond
+	for _, id := range []string{"a", "b", "c"} {
+		f.runs.run(id, f.self, f.now.Add(-long))
 	}
-	assert.Len(t, f.interrupted(), 2*callerStopTries)
-	assert.Empty(t, f.svc.TerminateIDs())
-	f.once()
-	f.once()
-	f.svc.terminateErr = nil
-	f.once()
-	assert.Len(t, f.interrupted(), 2*callerStopTries)
-	assert.Equal(t, []string{"e", "e", "e"}, f.svc.TerminateIDs())
-	assert.Equal(t, []string{"chat turn_timeout_terminated 200  e"}, auditLines(t, f.m, f.id)[1:])
+	f.runs.slow = "a"
+	unlock, err := f.m.lockCaller(context.Background(), "b")
+	require.NoError(t, err)
+	defer unlock()
+	swept := make(chan struct{})
+	go func() { defer close(swept); f.once() }()
+	select {
+	case <-swept:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the sweep waits")
+	}
+	assert.Equal(t, []string{"c t-c"}, f.interrupted())
 }
 
 // A caller that is made while the sweep looks is one.
@@ -239,20 +248,6 @@ func TestSweep_NewCaller(t *testing.T) {
 	assert.Empty(t, f.svc.Calls())
 }
 
-// The turn ends and another begins while the sweep takes the lease to end the execution.
-func TestSweep_TurnOverBeforeForce(t *testing.T) {
-	f := newSweepFixture(t)
-	f.runs.run("e", f.self, f.now.Add(-long))
-	f.sweep.tries["e"] = stopTries{"t-e", callerStopTries}
-	f.svc.onRecord = func(string) {
-		f.runs.mu.Lock()
-		defer f.runs.mu.Unlock()
-		f.runs.turns["e"] = store.Turn{ID: "t2", ExecutionID: "e", StartedAt: f.now.UnixMilli()}
-	}
-	f.once()
-	assert.Equal(t, []string{"acquire", "release"}, f.svc.Calls())
-}
-
 // The daemon stops while the sweep takes the lease.
 func TestSweep_StoppedBeforeTheCall(t *testing.T) {
 	f := newSweepFixture(t)
@@ -263,28 +258,19 @@ func TestSweep_StoppedBeforeTheCall(t *testing.T) {
 	assert.Equal(t, []string{"acquire", "release"}, f.svc.Calls())
 }
 
-// A lease that cannot be had, or is lost again, says nothing about the turn.
-func TestSweep_NoLease(t *testing.T) {
+// So does a revocation, and one that comes later does nothing. The sweep goes on with it after the restart.
+func TestRevoke_DaemonStops(t *testing.T) {
 	f := newSweepFixture(t)
-	f.runs.run("e", f.self, f.now.Add(-long))
-	f.svc.acquireErr = errors.New("busy")
-	for range callerStopTries + 1 {
-		f.once()
-	}
-	assert.Empty(t, f.interrupted())
-	f.svc.acquireErr = nil
-	f.runs.gets, f.runs.failGet = 0, 2 // the one right before it is asked
-	for range callerStopTries + 1 {
-		f.once()
-	}
-	assert.Empty(t, f.interrupted())
-	f.runs.failGet = 0
-	f.svc.interruptErr = store.ErrLeaseMismatch
-	for range callerStopTries + 1 {
-		f.once()
-	}
-	assert.Len(t, f.interrupted(), callerStopTries+1)
-	assert.Empty(t, f.svc.TerminateIDs())
+	ctx, cancel := context.WithCancel(context.Background())
+	f.sweep.ctx, f.sweep.cancel, f.sweep.done = ctx, cancel, make(chan struct{})
+	close(f.sweep.done)
+	f.m.sweep = f.sweep
+	f.runs.run("e", f.self, f.now)
+	f.svc.onRecord = func(string) { cancel() }
+	assert.Contains(t, f.revoke(t), `"stopped":[],"failed":["e"]`)
+	assert.Equal(t, []string{"acquire", "release"}, f.svc.Calls())
+	assert.Contains(t, f.revoke(t), `"stopped":[]`)
+	assert.Len(t, f.svc.Calls(), 2)
 }
 
 // The App has the lease: it is taken over, and ours is given back. If it cannot be taken over, the turn is stopped with it all the same.
@@ -444,9 +430,20 @@ func TestRevoke_EngineHangs(t *testing.T) {
 	f = newSweepFixture(t)
 	f.runs.run("e", f.self, f.now)
 	release := holdAudits(t, f.m)
-	assert.Contains(t, f.revoke(t), `"stopped":["e"]`)
+	answered := make(chan string, 1)
+	go func() { answered <- f.do(adminCtx, "DELETE", "/api/nex-callers/"+f.id, "").Body.String() }()
+	select {
+	case got := <-answered:
+		assert.Contains(t, got, `"stopped":["e"]`)
+	case <-time.After(20 * time.Second):
+		t.Fatal("waits for the audit")
+	}
+	for f.m.auditSoon(func(callerdb.Entry) error { return nil }, callerdb.Entry{}) { // refusals, say
+	}
+	f.runs.run("e2", f.self, f.now)
+	assert.Contains(t, f.revoke(t), `"e2"`)
 	release()
-	assert.Contains(t, auditLines(t, f.m, f.id), "chat revoked 200  e")
+	assert.Subset(t, auditLines(t, f.m, f.id), []string{"chat revoked 200  e", "chat revoked 200  e2"})
 }
 
 // An execution that is being made when its caller is revoked is there, and ended, when the revocation is answered.

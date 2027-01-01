@@ -432,19 +432,19 @@ func (m *Module) stopCallerExecution(ctx context.Context, exec store.Execution, 
 - 不拿呼叫者的鎖：`TurnID` 已保證不會停錯輪，撤銷後的本來就都要停。
 - 超過 20 筆時記 log，下一次從上次停下的 id 之後開始，所以前面反覆失敗的不會擋住後面。
 
-- 保底：記憶體裡記 `execution id → {turn id, 次數}`。只有 `interruptExecution` 回錯（`ErrTurnNotLive` 除外）才加一；拿不到 lease 不算。換了一輪就歸零，成功或那一輪不在了就刪掉。次數已經是 3 時，這一次改呼叫 `terminateExecution`，成功記 `turn_timeout_terminated`。失敗就留著次數，下一次再試終止。
+- 停不掉時每次巡查都再中斷，不改用終止（2027-01-01 改，理由見規格 §8.3）。
 
 - [ ] `TestCallerStopFor`：剛好等於上限不動，多 1 毫秒才動；沒有進行中的一輪不動；`StartedAt` 為 0 時用那一輪的 `CreatedAt`；已撤銷與查無此人是 `revoked`。
 - [ ] `TestSweep_OnlyCallers`（T17）：同時有管理者的、別的主機名稱的、`pdx:h/callerx`、帶偽造 label 的、已封存的呼叫者列，只停該停的。
-- [ ] `TestSweep_TurnOver`：中斷一定帶判斷當時的輪次；引擎回 `ErrTurnNotLive`（那一輪已結束或換了一輪）不算失敗、不記稽核、不會升級成終止。
+- [ ] `TestSweep_TurnOver`：中斷一定帶判斷當時的輪次；引擎回 `ErrTurnNotLive`（那一輪已結束或換了一輪）不算失敗、不記稽核。
 - [ ] `TestSweep_PendingOnIdle`：已撤銷的呼叫者有一筆 `idle` 但有待跑輪次，撤銷當下終止失敗，下一次巡查停掉；沒有待跑輪次的 `idle` 不動。
 - [ ] `TestSweep_ReadErrors`：四種讀取各自出錯，停止次數都是 0。
 - [ ] `TestSweep_Retry`：第一次失敗，下一次成功；稽核只有一筆。
-- [ ] `TestSweep_Escalates`：中斷一直不被確認時，前三次巡查各中斷一次、沒有終止，第四次終止一次，稽核是 `turn_timeout_terminated`；第三次之後換了 turn B，turn B 超時從中斷重新開始；第四次終止也失敗，第五次再終止。
+- [ ] `TestSweep_Retries`：中斷一直不被確認時，每次巡查各中斷一次，從不終止。
 - [ ] `TestSweep_AppHoldsLease`：lease 在 `pdx:<hostID>/tab-1` 手上：接手成功、退而借用兩條路都停得掉，借用時送出的是對方的名稱；自己拿的 lease 有釋放，借來的沒有。
 - [ ] `TestSweep_OldExecutionNewTurn`：昨天建立的 execution，剛開始一輪，不動。
 - [ ] `TestSweep_Fair`：25 筆，前 20 筆永遠失敗，第二次巡查處理得到後 5 筆。
-- [ ] 改壞：讀呼叫者出錯當成查無此人；`Interrupt` 不帶 `TurnID`；次數不隨換輪歸零；前綴比對改成包含 `caller`；拿掉第二道檢查並同時放寬選擇條件；每次都從頭開始。
+- [ ] 改壞：讀呼叫者出錯當成查無此人；`Interrupt` 不帶 `TurnID`；前綴比對改成包含 `caller`；拿掉第二道檢查並同時放寬選擇條件；每次都從頭開始。
 - [ ] 實作、commit。
 
 ### P5-2 生命週期與撤銷 ⟳
@@ -452,7 +452,7 @@ func (m *Module) stopCallerExecution(ctx context.Context, exec store.Execution, 
 **Files:** Modify `module.go`（`Start`、`Stop`、`Close`）、`callers_admin.go`、`cmd/pdx/nex_caller.go` 與測試檔。
 
 - `Start` 起一個 goroutine，先跑一次再每 5 秒一次。`Stop` 在引擎排空之前取消並等它結束，有時限，做法同 `stopProjector`。巡查在每一筆動手之前先看是否已取消，所以取消後不再開始新的；已經送出的那一筆可能還在跑，由引擎的排空處理。
-- 撤銷：寫 `revoked_at` → `closeAll` → 拿鎖（最多等 10 秒）→ 同時終止候選（同 P5-1），全部最多 20 秒，`pdx` 等回應的時限是 30 秒。回 `{"revoked", "stopped": [], "failed": [], "engine": bool}`。拿不到鎖時照樣停掉看得到的，並回 `"pending": true`，表示可能還有一筆正在建立；由巡查接手。
+- 撤銷：寫 `revoked_at` → `closeAll` → 拿鎖（最多等 10 秒）→ 同時終止候選（同 P5-1），全部最多 20 秒，`pdx` 等回應的時限是 45 秒。回 `{"revoked", "stopped": [], "failed": [], "engine": bool}`。拿不到鎖時照樣停掉看得到的，並回 `"pending": true`，表示可能還有一筆正在建立；由巡查接手。
 - 對已撤銷的再撤銷一次會重做後三步，讓人可以手動重試。
 
 - [ ] 撤銷時也處理 `idle` 但還有待跑輪次的 execution（規格 §4.4 第 3 步）：撤銷後，使用者在 App 裡送訊息不會啟動那一輪。

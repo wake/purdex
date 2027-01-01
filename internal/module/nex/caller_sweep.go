@@ -21,20 +21,15 @@ const (
 	callerSweepStopWait = 5 * time.Second
 	// callerStopMax is how many executions one sweep or one revocation stops, the ones that fail included.
 	callerStopMax = 20
-	// callerStopTries is how often a turn is interrupted in vain before its execution is ended.
-	callerStopTries = 3
-	// callerRevokeTime is how long a revocation takes at most; pdx waits 30 seconds for its answer.
+	// callerRevokeTime is how long a revocation goes on stopping things; pdx waits longer for its answer (nexCallerTimeout).
 	callerRevokeTime = 20 * time.Second
 )
 
 // Why an execution is stopped, in the audit's words.
 const (
-	stopRevoked     = "revoked"
-	stopTurn        = "turn_timeout"            // that turn only
-	stopTurnByForce = "turn_timeout_terminated" // the whole execution: the turn could not be interrupted
+	stopRevoked = "revoked"
+	stopTurn    = "turn_timeout" // that turn only
 )
-
-var errNotAsked = errors.New("the engine was not asked")
 
 // callerRun is an execution of a caller that has a turn running or waiting to run.
 type callerRun struct {
@@ -53,13 +48,13 @@ func (m *Module) callerOf(principal string) (id string, ok bool) {
 // waits: the engine took the message and ran out of time before it began. What waits is read first, so that a turn which begins in
 // between is not missed.
 func (m *Module) callerRuns(ctx context.Context) ([]callerRun, error) {
-	ctx, cancel := context.WithTimeout(ctx, m.engineOpTimeout)
+	lists, cancel := context.WithTimeout(ctx, m.engineOpTimeout)
 	defer cancel()
-	ids, err := m.sys.turns.ExecutionsWithPendingTurns(ctx)
+	ids, err := m.sys.turns.ExecutionsWithPendingTurns(lists)
 	if err != nil {
 		return nil, err
 	}
-	running, err := m.sys.turns.RunningTurns(ctx)
+	running, err := m.sys.turns.RunningTurns(lists)
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +67,7 @@ func (m *Module) callerRuns(ctx context.Context) ([]callerRun, error) {
 	var runs []callerRun
 	var failed error
 	for _, id := range slices.Compact(ids) {
-		e, err := m.sys.store.Get(ctx, id)
+		e, err := m.callerRow(ctx, id)
 		if err != nil {
 			failed = err
 			continue
@@ -82,6 +77,13 @@ func (m *Module) callerRuns(ctx context.Context) ([]callerRun, error) {
 		}
 	}
 	return runs, failed
+}
+
+// callerRow reads one execution. Each has its own time: a slow one does not use up that of those after it.
+func (m *Module) callerRow(ctx context.Context, id string) (store.Execution, error) {
+	ctx, cancel := context.WithTimeout(ctx, m.engineOpTimeout)
+	defer cancel()
+	return m.sys.store.Get(ctx, id)
 }
 
 // callerStopFor is why a run is to be stopped now, if it is: known says whether there is such a caller.
@@ -95,24 +97,17 @@ func callerStopFor(c callerdb.Caller, known bool, turn store.Turn, now time.Time
 	return ""
 }
 
-// stopCallerRun does it, and writes it down. It takes the lease from a client of the App that holds one. A sweep and a revocation
-// that come to the same execution do so one after the other: they would take the lease from each other.
+// stopCallerRun does it, and writes it down. It takes the lease from a client of the App that holds one. The caller of this holds
+// the lock of the execution: a sweep and a revocation at once would take the lease from each other.
 func (m *Module) stopCallerRun(ctx context.Context, run callerRun, name, why string) error {
 	id := run.exec.ID
 	if caller, ok := m.callerOf(run.exec.PrincipalID); !ok || caller != run.callerID { // whatever chose it: nobody else's is touched
 		return errors.New("not a caller's execution")
 	}
-	unlock, err := m.lockCaller(ctx, id)
-	if err != nil {
+	if e, err := m.callerRow(ctx, id); err != nil || e.State == store.StateTerminated {
 		return err
 	}
-	defer unlock()
-	if e, err := m.sys.store.Get(ctx, id); err != nil {
-		return fmt.Errorf("%w: %w", errNotAsked, err)
-	} else if e.State == store.StateTerminated {
-		return nil
-	}
-	err = m.stopLocked(ctx, run, why)
+	err := m.stopLocked(ctx, run, why)
 	switch {
 	case errors.Is(err, execution.ErrTurnNotLive):
 		return nil // it ended by itself
@@ -121,7 +116,12 @@ func (m *Module) stopCallerRun(ctx context.Context, run callerRun, name, why str
 		return err
 	}
 	m.logf("nex: caller %s: stopped %s (%s)", run.callerID, id, why)
-	m.auditSoon(m.callers.Record, callerdb.Entry{CallerID: run.callerID, CallerName: name, Action: why, ExecutionID: id, Status: http.StatusOK})
+	e := callerdb.Entry{CallerID: run.callerID, CallerName: name, Action: why, ExecutionID: id, Status: http.StatusOK}
+	if !m.auditSoon(m.callers.Record, e) { // refusals have filled the queue: this one is not lost to them
+		if err := m.callers.Record(e); err != nil {
+			m.logf("nex: caller %s: auditing %s: %v", run.callerID, why, err) // the store's errors carry no content
+		}
+	}
 	return nil
 }
 
@@ -129,46 +129,28 @@ func (m *Module) stopLocked(ctx context.Context, run callerRun, why string) erro
 	id := run.exec.ID
 	ctl, herr := m.takeControl(ctx, id, "", m.internalPrincipal())
 	if herr != nil {
-		return fmt.Errorf("%w: %s", errNotAsked, herr.code)
+		return fmt.Errorf("no lease: %s", herr.code)
 	}
 	defer ctl.release()
 	if ctx.Err() != nil { // takeControl does not go by it
 		return ctx.Err()
 	}
-	var err error
 	if why == stopTurn {
-		_, err = m.interruptExecution(ctx, execution.InterruptRequest{ExecutionID: id, LeaseID: ctl.LeaseID, PrincipalID: ctl.PrincipalID, TurnID: run.turn.ID})
-	} else {
-		if why == stopTurnByForce { // the engine ends whatever runs, so look again now that we have control
-			turns, err := m.sys.turns.RunningTurns(ctx)
-			if err != nil {
-				return err
-			}
-			if !slices.ContainsFunc(turns, func(t store.Turn) bool { return t.ID == run.turn.ID }) {
-				return execution.ErrTurnNotLive
-			}
-		}
-		err = m.terminateExecution(ctx, execution.TerminateRequest{ExecutionID: id, LeaseID: ctl.LeaseID, PrincipalID: ctl.PrincipalID})
+		_, err := m.interruptExecution(ctx, execution.InterruptRequest{ExecutionID: id, LeaseID: ctl.LeaseID, PrincipalID: ctl.PrincipalID, TurnID: run.turn.ID})
+		return err
 	}
-	if isLeaseErr(err) {
-		return fmt.Errorf("%w: %w", errNotAsked, err)
-	}
-	return err
+	return m.terminateExecution(ctx, execution.TerminateRequest{ExecutionID: id, LeaseID: ctl.LeaseID, PrincipalID: ctl.PrincipalID})
 }
 
 // callerSweep stops what runs too long or belongs to a revoked caller (caller token spec §8.3). It asks the engine each time what
-// runs, so a restart of the daemon loses nothing but the count of tries.
+// runs, so a restart of the daemon loses nothing. A turn that does not stop is interrupted each time: ending the execution would not
+// do more, as the engine interrupts the turn for that too, and might hit the next one.
 type callerSweep struct {
 	m      *Module
+	ctx    context.Context // ends when the daemon stops, and with it what a revocation does
 	cancel context.CancelFunc
 	done   chan struct{}
-	last   string               // the execution it got to, when there were too many
-	tries  map[string]stopTries // by execution
-}
-
-type stopTries struct {
-	turnID string
-	n      int
+	last   string // the execution it got to, when there were too many
 }
 
 func (m *Module) startCallerSweep() {
@@ -176,7 +158,7 @@ func (m *Module) startCallerSweep() {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &callerSweep{m: m, cancel: cancel, done: make(chan struct{}), tries: map[string]stopTries{}}
+	s := &callerSweep{m: m, ctx: ctx, cancel: cancel, done: make(chan struct{})}
 	m.sweep = s
 	go func() {
 		defer close(s.done)
@@ -224,15 +206,6 @@ func (s *callerSweep) once(ctx context.Context) {
 	if err != nil {
 		m.logf("nex: caller sweep: reading what runs failed")
 	}
-	if err == nil { // only of what still runs
-		tries := map[string]stopTries{}
-		for _, run := range runs {
-			if t, there := s.tries[run.exec.ID]; there {
-				tries[run.exec.ID] = t
-			}
-		}
-		s.tries = tries
-	}
 	// on from where the last one got to, so that some which cannot be stopped do not keep it from the others
 	from, _ := slices.BinarySearchFunc(runs, s.last+"\x00", func(r callerRun, id string) int { return cmp.Compare(r.exec.ID, id) })
 	now, n := m.callerTime(), 0
@@ -255,21 +228,12 @@ func (s *callerSweep) once(ctx context.Context) {
 			return
 		}
 		s.last = id
-		t := stopTries{run.turn.ID, 0}
-		if before := s.tries[id]; before.turnID == t.turnID {
-			t.n = before.n
+		unlock, free := m.tryCallerLock(id)
+		if !free { // a revocation is at it, which can take long
+			continue
 		}
-		if why == stopTurn && t.n >= callerStopTries {
-			why = stopTurnByForce
-		}
-		err = m.stopCallerRun(ctx, run, c.Name, why)
-		switch {
-		case err == nil:
-			delete(s.tries, id)
-		case why == stopTurn && !errors.Is(err, errNotAsked):
-			t.n++
-			s.tries[id] = t
-		}
+		_ = m.stopCallerRun(ctx, run, c.Name, why) // it has logged; the next sweep tries again
+		unlock()
 	}
 }
 
@@ -284,14 +248,18 @@ type revocation struct {
 
 // stopRevoked stops what a revoked caller has running. It first waits for what is being started (handleTurn): whatever gets the
 // caller's lock after that sees the revocation. What is not done in time is for the sweep.
-func (m *Module) stopRevoked(ctx context.Context, c callerdb.Caller) revocation {
+func (m *Module) stopRevoked(c callerdb.Caller) revocation {
 	out := revocation{Stopped: []string{}, Failed: []string{}}
 	if m.sys.turns == nil || m.sys.service == nil {
 		return out
 	}
 	out.Engine = true
 	limit := cmp.Or(m.callerRevokeWait, callerRevokeTime)
-	ctx, cancel := detachedContext(ctx, limit)
+	parent := context.Background() // not the request's: it is done even if nobody waits for the answer
+	if m.sweep != nil {
+		parent = m.sweep.ctx
+	}
+	ctx, cancel := context.WithTimeout(parent, limit)
 	defer cancel()
 	starting, stop := context.WithTimeout(ctx, limit/2)
 	defer stop()
@@ -313,7 +281,14 @@ func (m *Module) stopRevoked(ctx context.Context, c callerdb.Caller) revocation 
 	results, left := make(chan result, len(runs)), map[string]bool{}
 	for _, run := range runs {
 		left[run.exec.ID] = true
-		go func() { results <- result{run.exec.ID, m.stopCallerRun(ctx, run, c.Name, stopRevoked)} }()
+		go func() {
+			unlock, err := m.lockCaller(ctx, run.exec.ID)
+			if err == nil {
+				err = m.stopCallerRun(ctx, run, c.Name, stopRevoked)
+				unlock()
+			}
+			results <- result{run.exec.ID, err}
+		}()
 	}
 	for len(left) > 0 {
 		select {

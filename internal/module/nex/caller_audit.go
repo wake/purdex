@@ -72,20 +72,23 @@ func (m *Module) audited(next http.Handler) http.Handler {
 		if a.status < 400 {
 			write = m.callers.Done
 		}
-		m.auditSoon(write, e)
+		if !m.auditSoon(write, e) {
+			m.logf("nex: caller %s: %s, answered %d, is not audited: too many wait for the database", e.CallerID, e.Action, e.Status)
+		}
 	})
 }
 
-// auditSoon has e written down without waiting for the database.
-func (m *Module) auditSoon(write func(callerdb.Entry) error, e callerdb.Entry) {
+// auditSoon has e written down without waiting for the database, unless too many wait for it already.
+func (m *Module) auditSoon(write func(callerdb.Entry) error, e callerdb.Entry) bool {
 	select {
 	case m.auditing.queue <- func() {
 		if err := write(e); err != nil {
 			m.logf("nex: caller %s: auditing %s, answered %d: %v", e.CallerID, e.Action, e.Status, err) // the store's errors carry no content
 		}
 	}:
+		return true
 	default:
-		m.logf("nex: caller %s: %s, answered %d, is not audited: too many wait for the database", e.CallerID, e.Action, e.Status)
+		return false
 	}
 }
 

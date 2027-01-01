@@ -65,6 +65,18 @@ func (m *Module) lockCaller(ctx context.Context, callerID string) (unlock func()
 	}
 }
 
+// tryCallerLock is lockCaller without waiting.
+func (m *Module) tryCallerLock(id string) (unlock func(), ok bool) {
+	v, _ := m.callerLocks.LoadOrStore(id, make(chan struct{}, 1))
+	lock := v.(chan struct{})
+	select {
+	case lock <- struct{}{}:
+		return func() { <-lock }, true
+	default:
+		return nil, false
+	}
+}
+
 // validCaller is the caller as it is now: it may have been revoked while the request waited for the lock.
 func (m *Module) validCaller(callerID, action string) (callerdb.Caller, *refusal) {
 	c, err := m.callers.Get(callerID)

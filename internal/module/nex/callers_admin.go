@@ -218,7 +218,7 @@ func (m *Module) handleRevokeCaller(w http.ResponseWriter, r *http.Request) {
 			m.logf("nex: caller %s revoked", id)
 			m.auditAdmin("caller_revoke", c, http.StatusOK)
 		}
-		out := m.stopRevoked(r.Context(), c) // again when it was revoked before: what failed can be tried once more
+		out := m.stopRevoked(c) // again when it was revoked before: what failed can be tried once more
 		out.Revoked = revoked
 		httpx.WriteJSON(w, http.StatusOK, out)
 	}
