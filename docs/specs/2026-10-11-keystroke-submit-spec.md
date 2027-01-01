@@ -45,7 +45,9 @@ Claude Code's state); the residual risks of §5 are accepted by the user.
    dialog` → `409 dialog_open`; a returned text that differs is never cleared by the mod — an empty one is `409 fill_mismatch`, any other is
    cleared only if the composer holds exactly ours, else `409 text_left_in_terminal`); a second zero-length check immediately before Enter (`read` must succeed, whole, and still equal ours; a failed or
    unanswered read presses nothing either: `409 stale`, or `409 text_left_in_terminal` when the composer cannot be cleared of
-   exactly our text); the light read again; then Enter through
+   exactly our text); that read gets at most 600 ms
+   (shorter than the mod's 700 ms result resend, so a resent old snapshot never decides) and never past 1.5 s from the fill
+   report, and the 1.5 s is checked again after it, before the `entering` mark; the light read again; then Enter through
    tmux (`send-keys Enter` under the generation `if-shell` guard). **Without a mod:** fall back to today's iOS literal typing (status
    not waiting, generation guard), marked `mode: "keys"` in the answer: the text alone (LF bytes kept), a 150 ms settle, the light read
    once more (not `idle` → no Enter, `text_left_in_terminal`), then the Enter as its own guarded send (see §5, measured K-1c).

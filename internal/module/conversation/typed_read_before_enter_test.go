@@ -7,12 +7,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/wake/purdex/internal/promptq"
 )
@@ -160,4 +164,57 @@ func TestReadBeforeEnter_NothingOfTheTextIsLogged(t *testing.T) {
 	answer(t, te.submit("r1", "kjw-2043 synthetic words"), 409, "refused", "fill", "text_left_in_terminal")
 	assert.NotContains(t, logs.String(), "kjw-2043")
 	assert.NotContains(t, logs.String(), "qvx-7716")
+}
+
+// The read and the Enter share the fill's freshness. The read starts 1.4 s after the fill report (the route's clock is moved).
+func TestReadBeforeEnter_TheReadDoesNotStretchTheFillsFreshness(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		atRead  time.Duration // the clock when the read is answered
+		answers time.Duration // real time the mod takes to answer
+	}{
+		{"the read crosses 1.5 s", 1600 * time.Millisecond, 0},
+		{"no answer in what is left", 1400 * time.Millisecond, 300 * time.Millisecond},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			te, comp := afterFill(t, same)
+			te.q.HandTimeout, te.q.Wait = time.Minute, 5*time.Second
+			var ahead atomic.Int64
+			ahead.Store(int64(1400 * time.Millisecond))
+			te.mod.tune.now = func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) }
+			te.fm.onJob = func(j promptq.Job) promptq.Outcome {
+				if j.Kind == promptq.KindRead {
+					ahead.Store(int64(c.atRead))
+					<-time.After(c.answers)
+				}
+				return comp.job(j)
+			}
+			answer(t, te.submit("r1", "x"), 409, "refused", "", "stale")
+			assert.Zero(t, te.keys.n())
+		})
+	}
+}
+
+// The same words arriving late may be a resent snapshot of the composer as it was: no Enter.
+func TestReadBeforeEnter_ALateAnswerIsNotUsed(t *testing.T) {
+	te, comp := afterFill(t, same)
+	te.q.HandTimeout, te.q.Wait = time.Minute, 5*time.Second
+	te.fm.onJob = func(j promptq.Job) promptq.Outcome {
+		if j.Kind == promptq.KindRead {
+			<-time.After(900 * time.Millisecond) // past 600 ms, well inside the fill's 1.5 s
+		}
+		return comp.job(j)
+	}
+	answer(t, te.submit("r1", "x"), 409, "refused", "", "stale")
+	assert.Zero(t, te.keys.n())
+}
+
+func TestReadBeforeEnter_TheReadEndsBeforeTheModResends(t *testing.T) {
+	raw, err := os.ReadFile("../../../cmd/pdx/plugin/purdex/hooks/workbook.js")
+	require.NoError(t, err)
+	m := regexp.MustCompile(`PROMPT_RESULT_RETRY_MS = (\d+)`).FindSubmatch(raw)
+	require.NotNil(t, m)
+	ms, err := strconv.Atoi(string(m[1]))
+	require.NoError(t, err)
+	assert.Less(t, enterReadTimeout, time.Duration(ms)*time.Millisecond)
 }
