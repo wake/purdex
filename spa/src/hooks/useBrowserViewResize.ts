@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from 'react'
+import { useEffect, useRef, type RefObject } from 'react'
 
 const OFF_SCREEN = -10000
 
@@ -10,6 +10,7 @@ const OFF_SCREEN = -10000
  * the screen. Its size stays, or the page would lay itself out anew. Not closeBrowserView: main lets go of closed views after a while.
  */
 export function useBrowserViewResize(paneId: string, ref: RefObject<HTMLDivElement | null>, shown = true): void {
+  const placed = useRef<DOMRect | null>(null)
   useEffect(() => {
     const el = ref.current
     // The App loads the SPA from the dev server, so its preload can be older than this code and lack the
@@ -23,7 +24,7 @@ export function useBrowserViewResize(paneId: string, ref: RefObject<HTMLDivEleme
       height: Math.round(rect.height),
     })
     if (!shown) {
-      send(el.getBoundingClientRect(), OFF_SCREEN)
+      if (placed.current) send(placed.current, OFF_SCREEN)
       return
     }
 
@@ -33,6 +34,7 @@ export function useBrowserViewResize(paneId: string, ref: RefObject<HTMLDivEleme
       rafId = requestAnimationFrame(() => {
         const rect = el.getBoundingClientRect()
         if (!rect.width || !rect.height) return
+        placed.current = rect
         send(rect, rect.x)
       })
     })
