@@ -325,7 +325,7 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
                   // a held key repeats keydown: it is one press (the repeats neither send again nor fall into the plain Enter)
                   if (k.action === 'send_now') { e.preventDefault(); if (!e.repeat) sendNow(); return }
                 }
-                if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); return }
+                if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!e.repeat) send(); return } // a held key is one press: a repeat must not answer 「really send?」
                 // Esc clears the draft and its attachments (undo for a few seconds); with nothing to clear it does nothing at all
                 if (e.key === 'Escape' && (draft !== '' || uploading.length > 0)) { // what is on screen (hidden chips ride along with a clear, but do not by themselves take an Esc)
                   e.preventDefault(); e.stopPropagation()
