@@ -142,6 +142,7 @@ interface Window {
     // Older Apps cannot pick an element.
     browserViewPick?: (paneId: string, on: boolean) => Promise<void>
     onBrowserViewPicked?: (callback: (paneId: string, picked: { page: string; hostId?: string; element: import('../../../electron/browser-pick-result').PickedElement }) => void) => () => void
+    browserViewPickTarget?: (paneId: string, targets: { id: string; label: string }[], copy: { label: string; text: string }) => Promise<string | null>
     // Older Apps have no download rows.
     browserViewDownloadShow?: (paneId: string, id: number) => Promise<void>
     browserViewDownloadDismiss?: (paneId: string, id: number) => Promise<void>

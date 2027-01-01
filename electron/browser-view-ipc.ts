@@ -4,6 +4,7 @@ import { isAllowedUrl, logUrlError } from './browser-url'
 import { isHostId } from './loopback-url'
 import type { BrowserViewManager } from './browser-view-manager'
 import type { MiniWindowManager } from './mini-browser-window'
+import { choosePickTarget } from './browser-pick-menu'
 import { showBrowserMenu } from './browser-view-menu'
 import { closeFind } from './browser-find'
 import { pageAddress } from './browser-pick-result'
@@ -102,11 +103,11 @@ export function registerBrowserViewIpc(
   })
 
   // Only for a tab's pane, asked by the window showing it: a mini window has no find bar or pick button.
-  const handleTabPane = (channel: string, run: (entry: NonNullable<ReturnType<BrowserViewManager['getEntry']>>, ...args: unknown[]) => void) => {
+  const handleTabPane = (channel: string, run: (entry: NonNullable<ReturnType<BrowserViewManager['getEntry']>>, ...args: unknown[]) => unknown) => {
     appIpc.handle(channel, (event, paneId, ...args) => {
       const win = BrowserWindow.fromWebContents(event.sender)
       const entry = isPaneId(paneId) ? manager.getEntry(paneId) : undefined
-      if (win && entry && entry.window === win && entry.tabWindow === entry.window) run(entry, ...args)
+      return win && entry && entry.window === win && entry.tabWindow === entry.window ? run(entry, ...args) : null
     })
   }
   handleTabPane('browser-view:find', (entry, text, forward) => {
@@ -116,6 +117,10 @@ export function registerBrowserViewIpc(
   handleTabPane('browser-view:pick', (entry, on) => {
     if (on === true) entry.pick.start()
     else if (on === false) entry.pick.stop()
+  })
+  handleTabPane('browser-view:pick-target', (entry, targets, copy) => {
+    const win = entry.window
+    return choosePickTarget(win, targets, copy, () => manager.getEntry(entry.paneId) === entry && entry.window === win)
   })
 
   // Download rows: only the window showing the pane. The path of a saved file is looked up here, never sent in.
