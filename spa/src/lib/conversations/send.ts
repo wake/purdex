@@ -186,13 +186,13 @@ export type SendNowOutcome =
   | { kind: 'unknown'; reason: string }
 
 /** POST /api/sessions/{code}/send-now: `clientMsgId` is the user action's id (the daemon records the answer under it and replays it). */
-export async function sendNowTyped(hostId: string, target: SubmitTarget, clientMsgId: string): Promise<SendNowOutcome> {
+export async function sendNowTyped(hostId: string, target: SubmitTarget, clientMsgId: string, expectedSession?: string): Promise<SendNowOutcome> {
   const ac = new AbortController()
   const timer = setTimeout(() => ac.abort(), SUBMIT_TIMEOUT_MS)
   try {
     const res = await pinnedHostFetch(hostId, `/api/sessions/${encodeURIComponent(target.code)}/send-now`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ac.signal,
-      body: JSON.stringify({ client_msg_id: clientMsgId, expected_tmux_instance: target.instance }),
+      body: JSON.stringify({ client_msg_id: clientMsgId, expected_tmux_instance: target.instance, ...(expectedSession ? { expected_session_id: expectedSession } : {}) }),
     })
     let json: { outcome?: string; reason?: string; error?: string } | null = null
     try { json = await res.json() } catch { /* no JSON body: the status alone */ }
@@ -214,15 +214,15 @@ export async function sendNowTyped(hostId: string, target: SubmitTarget, clientM
 }
 
 /** The terminal's send-now: one NEW id per call (per user action); no target sends nothing. */
-export const typedSendNow = (hostId: string, target: () => SubmitTarget | null) => async (): Promise<SendNowOutcome> => {
+export const typedSendNow = (hostId: string, sessionId: string, target: () => SubmitTarget | null) => async (): Promise<SendNowOutcome> => {
   const t = target()
   if (!t || !t.code || !t.instance) return { kind: 'refused', reason: 'no_instance' }
-  return sendNowTyped(hostId, t, newClientMsgId())
+  return sendNowTyped(hostId, t, newClientMsgId(), sessionId)
 }
 
-const SEND_NOW_REASONS = new Set(['nothing_queued', 'no_owner', 'owner_changed', 'no_instance', 'daemon_outdated', 'offline'])
+const SEND_NOW_REASONS = new Set(['nothing_queued', 'no_owner', 'no_instance', 'daemon_outdated', 'offline'])
 /** These mean what they mean for a send: the same words (send-refusal.ts). */
-const SEND_NOW_AS_SEND = new Set(['input_not_empty', 'waiting', 'dialog_open', 'pane_busy', 'generation', 'busy'])
+const SEND_NOW_AS_SEND = new Set(['input_not_empty', 'waiting', 'dialog_open', 'pane_busy', 'generation', 'busy', 'owner_changed'])
 
 /** The message for a send-now (i18n keys under deck.sendnow). `sent_now` says the reply in progress may be interrupted: that is what the keys do. */
 export function sendNowMessage(o: SendNowOutcome): OutcomeMessage {
