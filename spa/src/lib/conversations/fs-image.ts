@@ -91,12 +91,20 @@ function acquire(hostId: string, path: string, onChange: () => void): () => void
   }
 }
 
-/** The image at `path` on `hostId`; `enabled` false reads nothing (idle). */
-export function useFsImage(hostId: string, path: string, enabled = true): FsImage {
+const isRead = (key: string) => entries.get(key)?.snap.status === 'ready'
+
+/**
+ * The image at `path` on `hostId`; `enabled` false reads nothing (idle). With `shareRead` a picture that is read already is shown
+ * even so: a row that takes over from another shows it from its first frame. One still being read is not shared that way, so a
+ * read is never kept alive, nor started, for a tag nobody has seen.
+ */
+export function useFsImage(hostId: string, path: string, enabled = true, shareRead = false): FsImage {
   const [, bump] = useReducer((n: number) => n + 1, 0)
-  useEffect(() => (enabled ? acquire(hostId, path, bump) : undefined), [hostId, path, enabled])
-  if (!enabled) return IDLE
-  return entries.get(keyOf(hostId, path))?.snap ?? LOADING // the first render comes before the effect starts the read
+  const key = keyOf(hostId, path)
+  // looked up again when the effect runs: what this render saw may be gone by then
+  useEffect(() => (enabled || (shareRead && isRead(key)) ? acquire(hostId, path, bump) : undefined), [hostId, path, key, enabled, shareRead])
+  if (!enabled && !(shareRead && isRead(key))) return IDLE
+  return entries.get(key)?.snap ?? LOADING // the first render comes before the effect starts the read
 }
 
 /** Tests only: module state outlives a test. */

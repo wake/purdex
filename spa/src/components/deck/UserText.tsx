@@ -16,9 +16,10 @@ function SentImageTag({ path }: { path: string }) {
   const hostId = useContext(ConversationHostContext)
   // read when it comes near the screen, not when the transcript mounts (a long one holds many tags far off screen)
   const [ref, seen] = useInView<HTMLSpanElement>()
-  const image = useFsImage(hostId ?? '', path, hostId !== null && seen)
+  // one that is held already (the pending bubble showed it) is drawn at once: no skeleton for a frame when the row takes over
+  const image = useFsImage(hostId ?? '', path, hostId !== null && seen, hostId !== null)
   return (
-    <span ref={ref} data-testid="sent-image-tag" data-search-skip className="mx-0.5 inline-block align-middle">
+    <span ref={ref} data-testid="sent-image-tag" data-search-skip data-own-click className="mx-0.5 inline-block align-middle">
       <AttachmentThumb name={baseName(path)} image src={image.status === 'ready' ? image.url : null} loading={image.status === 'loading' || (!seen && hostId !== null)} />
     </span>
   )
