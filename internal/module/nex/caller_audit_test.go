@@ -168,6 +168,51 @@ func TestAudit_NoEngine(t *testing.T) {
 	assert.Equal(t, []string{"chat caller_create 201 ", "chat other 503 nex_unavailable"}, auditLines(t, f.m, id))
 }
 
+// A refusal has the time it was refused at, whenever the writer comes to it.
+func TestAudit_At(t *testing.T) {
+	f := newGatewayFixture(t, answerWith(200, "{}"))
+	gate := make(chan struct{})
+	f.m.auditing.queue <- func() { <-gate }
+	f.get("/x")
+	refused := time.Now().UnixMilli()
+	for time.Now().UnixMilli() <= refused {
+	}
+	close(gate)
+	auditsWritten(f.m)
+	db, err := sql.Open("sqlite", auditPath(f.m))
+	require.NoError(t, err)
+	defer db.Close()
+	var at int64
+	require.NoError(t, db.QueryRow(`SELECT at FROM audit WHERE action = 'other'`).Scan(&at))
+	assert.LessOrEqual(t, at, refused)
+}
+
+// lateFlush is a client that takes its answer in the next millisecond.
+type lateFlush struct {
+	*httptest.ResponseRecorder
+	from int64
+}
+
+func (w *lateFlush) Flush() {
+	for w.from = time.Now().UnixMilli(); time.Now().UnixMilli() <= w.from; {
+	}
+}
+
+// Nor does it have the time the client took the answer.
+func TestAudit_AtRefusal(t *testing.T) {
+	f := newGatewayFixture(t, answerWith(200, "{}"))
+	w := &lateFlush{ResponseRecorder: httptest.NewRecorder()}
+	f.m.CallerGateway().ServeHTTP(w, f.request("/x"))
+	require.NotZero(t, w.from)
+	auditsWritten(f.m)
+	db, err := sql.Open("sqlite", auditPath(f.m))
+	require.NoError(t, err)
+	defer db.Close()
+	var at int64
+	require.NoError(t, db.QueryRow(`SELECT at FROM audit WHERE action = 'other'`).Scan(&at))
+	assert.LessOrEqual(t, at, w.from)
+}
+
 // An audit that cannot be written changes no answer.
 func TestAudit_Unwritable(t *testing.T) {
 	f := newGatewayFixture(t, answerWith(200, "{}"))

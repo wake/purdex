@@ -303,11 +303,11 @@ func (m *Module) lockCaller(ctx context.Context, callerID string) (unlock func()
 func (m *Module) admitTurn(ctx context.Context, callerID, action, execID string) (auditID int64, ref *refusal) // 呼叫時已持有鎖
 ```
 
-- `admitTurn` 的順序：重查有效（401）→ 數執行中的（429 `caller_busy`）→ 數每小時輪數（429 `caller_rate_limited`）→ `Begin`（503 `audit_unavailable`）。
-- 執行中的數量：`store.List` 一次只能查一種狀態，所以 `queued`、`running` 各查一次，`IncludeArchived` 為真，以 label 過濾，走完分頁，以 id 去重，只數 `principal_id` 是自己的。讀不到就 503 `nex_unavailable`，不放行。
+- `admitTurn` 的順序：重查有效（401）→ 數每小時輪數（429 `caller_rate_limited`）→ 數執行中的（429 `caller_busy`）→ `Begin`（503 `audit_unavailable`）。
+- 執行中的數量：`store.List` 一次只能查一種狀態，所以 `queued`、`running` 各查一次，`IncludeArchived` 為真，以 label 過濾，只讀一頁、還有下一頁就算滿，以 id 去重，只數 `principal_id` 是自己的。讀不到就 503 `nex_unavailable`，不放行。
 - `RetryAfter` 是最舊那一輪滿 60 分鐘的時間，無條件進位到秒，至少 1。
 
-- [ ] `TestAdmit_Running`（T11）：上限 2，已有 1 個 `queued` 加 1 個 `running` 就拒絕；`idle`、別人的、偽造 label 的不算；第二頁的、已封存但排隊中的也算到。
+- [ ] `TestAdmit_Running`（T11）：上限 2，已有 1 個 `queued` 加 1 個 `running` 就拒絕；`idle`、別人的、偽造 label 的不算；已封存但排隊中的也算到；一頁裝不下就拒絕。
 - [ ] `TestAdmit_Rate`（T12）：第 31 次拒絕，`RetryAfter` 正確；時鐘往前推就通過；兩個同時搶最後一個頻率名額，只有一個通過。
 - [ ] `TestAdmit_FailClosed`：引擎讀不到、稽核寫不進去、呼叫者在等鎖時被撤銷，都不放行。
 - [ ] 改壞：`List` 出錯時當成 0；`admitTurn` 不重查有效。

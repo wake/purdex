@@ -86,9 +86,11 @@ type Module struct {
 	callers            *callerdb.Store // scoped callers (callers_admin.go); nil when the file could not be opened
 	callersDataDir     string          // the data dir as resolved at Init
 	callerStreams      callerStreams
-	auditing           *auditWriter // there when callers is
-	callersRoots       []string     // the [nex] roots as the engine was given them
-	callersRootMissing bool         // one of them could not be resolved at Init
+	callerLocks        sync.Map         // caller id → chan struct{} (lockCaller)
+	callerNow          func() time.Time // test seam: time.Now when nil
+	auditing           *auditWriter     // there when callers is
+	callersRoots       []string         // the [nex] roots as the engine was given them
+	callersRootMissing bool             // one of them could not be resolved at Init
 
 	// initErr is why the engine is not running (spec §4.4.1 soft-fail). Set
 	// by Init for every failure past static validation; nil when the engine
@@ -149,6 +151,8 @@ type Module struct {
 	slotOnce sync.Once
 	slot     *readSlot
 	listWait time.Duration
+	// The limits of a caller's request (caller_requests.go); set by tests only.
+	callerWriteWait, callerEngineWait time.Duration
 
 	// The projector (projector.go), which pushes changed execution rows on
 	// /ws/host-events: started by Start when the engine has a bus, stopped
@@ -398,7 +402,7 @@ func (m *Module) softFail(err error) error {
 		m.pathChanged = false
 	}
 	m.logf("nex: init failed (engine unavailable, /api/nex answers 503): %v", err)
-	m.core.Registry.Register(CallerGatewayKey, m.audited(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	m.core.Registry.Register(CallerGatewayKey, m.callerHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		callerError(w, http.StatusServiceUnavailable, "nex_unavailable")
 	})))
 	return nil

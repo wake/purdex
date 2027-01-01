@@ -22,6 +22,7 @@ import (
 	pdxconfig "github.com/wake/purdex/internal/config"
 	"github.com/wake/purdex/internal/nexcallers"
 	"github.com/wake/purdex/internal/nexcallers/callerdb"
+	"lab.protype.tw/wake/nexen/store"
 )
 
 func TestCallerStream_Request(t *testing.T) {
@@ -165,8 +166,43 @@ func TestCallerStream_Stop(t *testing.T) {
 	_, err := body.ReadByte()
 	assert.Error(t, err)
 	assert.NotErrorIs(t, err, context.DeadlineExceeded, "the daemon ended it")
-	status, _, _ = open(f.id)
+	f.m.sys.store = nil // it is not asked any more
+	status, body, _ = open(f.id)
 	assert.Equal(t, 503, status, "none opens after that")
+	line, _ := body.ReadString('\n')
+	assert.Contains(t, line, "nex_unavailable")
+}
+
+// heldRows is a store that answers nothing before the context ends.
+type heldRows struct {
+	rowsByID
+	asked chan struct{}
+}
+
+func (s heldRows) Get(ctx context.Context, _ string) (store.Execution, error) {
+	s.asked <- struct{}{}
+	<-ctx.Done()
+	return store.Execution{}, ctx.Err()
+}
+
+// One whose owner is still being looked for ends too.
+func TestCallerStream_EndsWhileLooking(t *testing.T) {
+	for _, tc := range []struct {
+		code string
+		end  func(f *gatewayFixture)
+	}{
+		{"nex_unavailable", func(f *gatewayFixture) { require.NoError(t, f.m.Stop(context.Background())) }},
+		{"unauthorized", func(f *gatewayFixture) { f.do(adminCtx, "DELETE", "/api/nex-callers/"+f.id, "") }},
+	} {
+		f := newGatewayFixture(t, answerWith(200, ""))
+		rows := heldRows{asked: make(chan struct{}, 1)}
+		f.m.sys.store, f.m.callerEngineWait = rows, time.Minute
+		out := asker(f.m)(f.id, "/v1/events?execution_id="+rowMine)
+		<-rows.asked
+		tc.end(f)
+		assert.Equal(t, tc.code, errorOf(answerOf(t, out)))
+		assert.Empty(t, f.asked)
+	}
 }
 
 // openStreams is a gateway whose engine holds every stream until its context ends.

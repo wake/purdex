@@ -1,6 +1,7 @@
 package nex
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -8,7 +9,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"lab.protype.tw/wake/nexen/store"
 
@@ -53,7 +53,7 @@ func callerError(w http.ResponseWriter, status int, code string) {
 func (g *callerGateway) owned(w http.ResponseWriter, r *http.Request) (store.Execution, bool) {
 	id, err := r.PathValue("id"), error(store.ErrNotFound)
 	var e store.Execution
-	if ulidPattern.MatchString(id) && !g.inSlot(w, r, func() { e, err = g.m.sys.store.Get(r.Context(), id) }) {
+	if ulidPattern.MatchString(id) && !g.inSlot(w, r, func(ctx context.Context) { e, err = g.m.sys.store.Get(ctx, id) }) {
 		return store.Execution{}, false
 	}
 	switch {
@@ -86,7 +86,7 @@ func (g *callerGateway) self(r *http.Request) string {
 // read asks the engine and returns the object it answered. Otherwise it has answered, with no more of a failure than its code. The
 // request is a new one: nothing of the caller's gets to the engine but what was checked.
 func (g *callerGateway) read(w http.ResponseWriter, r *http.Request, path string, q url.Values) (map[string]json.RawMessage, bool) {
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, RoutePrefix+path+"?"+q.Encode(), nil)
+	req, err := http.NewRequest(http.MethodGet, RoutePrefix+path+"?"+q.Encode(), nil)
 	if err != nil {
 		callerError(w, http.StatusBadRequest, "bad_query")
 		return nil, false
@@ -96,7 +96,7 @@ func (g *callerGateway) read(w http.ResponseWriter, r *http.Request, path string
 		panicked = true
 		g.log(r, "the engine panicked")
 	}, g.m.sys.handler))
-	if !g.inSlot(w, r, func() { engine.ServeHTTP(res, req) }) {
+	if !g.inSlot(w, r, func(ctx context.Context) { engine.ServeHTTP(res, req.WithContext(ctx)) }) {
 		return nil, false
 	}
 	switch {
@@ -122,22 +122,6 @@ func callerRefusal(w http.ResponseWriter, res *bufferedResponse) {
 		code = "engine_error"
 	}
 	callerError(w, res.code(), code)
-}
-
-// inSlot runs fn when no other read does, for all callers together: the engine's database has one connection, a list counts every
-// event there is, and a page is held in memory. False when it was not run, and that is answered. Nothing is sent to a client while
-// the slot is held, so a slow one does not keep it.
-func (g *callerGateway) inSlot(w http.ResponseWriter, r *http.Request, fn func()) bool {
-	select {
-	case g.slot <- struct{}{}:
-		defer func() { <-g.slot }()
-		fn()
-		return true
-	case <-time.After(g.m.listSlotWait()):
-		callerError(w, http.StatusServiceUnavailable, "nex_busy")
-	case <-r.Context().Done(): // the client is gone
-	}
-	return false
 }
 
 func (g *callerGateway) writePage(w http.ResponseWriter, items []map[string]json.RawMessage, next json.RawMessage) {
