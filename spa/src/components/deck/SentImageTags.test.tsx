@@ -245,6 +245,19 @@ describe('a tag is read when it comes into view, not before', () => {
     expect(observers[0].disconnected).toBe(true)
   })
 
+  it('a picture already held (the pending bubble showed it) is drawn at once, before the tag is seen, with no second read', async () => {
+    const first = render(withHost(<UserBlock item={user(MSG)} />))
+    act(() => { observers[0].cb([{ isIntersecting: true }]) })
+    await flush()
+    expect(screen.getByRole('img', { name: 'a.png' })).toBeInTheDocument()
+    first.unmount()
+    render(withHost(<UserBlock item={user(MSG)} />))
+    expect(screen.getByRole('img', { name: 'a.png' })).toBeInTheDocument() // not a skeleton for a frame
+    expect(screen.queryByTestId('attachment-skeleton')).toBeNull()
+    await flush()
+    expect(mocks.read).toHaveBeenCalledTimes(1)
+  })
+
   it('a tag that goes away before it was seen never reads', async () => {
     const v = render(withHost(<UserBlock item={user(MSG)} />))
     v.unmount()

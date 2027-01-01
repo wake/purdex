@@ -139,6 +139,7 @@ describe('SessionInput attachments', () => {
     expect(box().value).toBe('hello [Image #1] ')
     fireEvent.keyDown(box(), { key: 'Enter' })
     expect(sendQueueFor(KEY, () => { throw new Error('no queue') }).entries()[0].text).toContain('[Image: source: /up/dev001/shot.png]')
+    expect(within(screen.getByTestId('queued-message')).getByTestId('sent-image-tag')).toBeInTheDocument() // and the input draws its bubble
   })
 
   it('the user can keep typing while an upload runs, and the text is not lost when it lands', async () => {

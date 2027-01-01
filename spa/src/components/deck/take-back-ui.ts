@@ -4,8 +4,8 @@ import type { KeyboardEvent, MouseEvent } from 'react'
 export function activateProps(onActivate: () => void, title: string) {
   return {
     role: 'button' as const, tabIndex: 0, title,
-    // a button inside (a picture tag) and what it portals out (the lightbox) keep their own clicks
-    onClick: (e: MouseEvent) => { const el = e.target as Element; if (e.currentTarget.contains(el) && !el.closest('button')) onActivate() },
+    // a button inside, a picture tag in any state (`data-own-click`) and what one portals out (the lightbox) keep their own clicks
+    onClick: (e: MouseEvent) => { const el = e.target as Element; if (e.currentTarget.contains(el) && !el.closest('button, [data-own-click]')) onActivate() },
     onKeyDown: (e: KeyboardEvent) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onActivate() } },
   }
 }

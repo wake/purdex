@@ -103,6 +103,7 @@ describe('session input attachments across tab switches', () => {
 
     fireEvent.keyDown(box(), { key: 'Enter' })
     expect(sendQueueFor(key, () => { throw new Error('no queue') }).entries()[0].text).toContain('see [Image: source: /up/dev001/b.png] and [Image: source: /up/dev001/a.png]')
+    expect(within(screen.getByTestId('queued-message')).getAllByTestId('sent-image-tag')).toHaveLength(2) // and the input draws its bubble
   })
 
   // an upload settled by hand

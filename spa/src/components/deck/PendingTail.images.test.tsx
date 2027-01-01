@@ -75,6 +75,19 @@ describe('the picture inside a click-to-take-back bubble', () => {
     fireEvent.click(screen.getByText('before', { exact: false }))
     expect(onUndo).toHaveBeenCalledTimes(1)
   })
+
+  it('a click on the tag takes nothing back while the picture is read, nor when the read failed', async () => {
+    const onUndo = vi.fn()
+    let fail!: (e: Error) => void
+    mocks.read.mockReturnValueOnce(new Promise((_, rej) => { fail = rej }))
+    render(withHost(bubbles('undo', 'deck', onUndo)))
+    await flush()
+    fireEvent.click(screen.getByTestId('attachment-skeleton'))
+    fail(new Error('gone'))
+    await flush()
+    fireEvent.click(screen.getByTestId('attachment-name'))
+    expect(onUndo).not.toHaveBeenCalled()
+  })
 })
 
 describe('Claude Code\'s queue line', () => {

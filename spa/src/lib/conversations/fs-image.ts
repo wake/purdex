@@ -99,6 +99,9 @@ export function useFsImage(hostId: string, path: string, enabled = true): FsImag
   return entries.get(keyOf(hostId, path))?.snap ?? LOADING // the first render comes before the effect starts the read
 }
 
+/** Whether (host, path) is held already: read, or being read. */
+export const hasFsImage = (hostId: string, path: string): boolean => entries.has(keyOf(hostId, path))
+
 /** Tests only: module state outlives a test. */
 export function clearFsImages(): void {
   for (const key of [...entries.keys()]) drop(key)
