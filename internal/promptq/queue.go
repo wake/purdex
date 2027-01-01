@@ -174,6 +174,9 @@ type entry struct {
 	settled    bool          // fill only: an open row the sweep gave up on (phase unknown); no longer counted as open
 	done       chan struct{} // closed when state becomes stDone
 	stream     string        // the stream it was handed to
+	input      string        // fill only: the composer text for the waiting request, never part of res
+	cut        bool          // input was truncated
+	gone       bool          // that request has left: nothing more is held for it
 	queuedAt   time.Time
 	handedAt   time.Time
 	finishedAt time.Time
@@ -359,7 +362,6 @@ func (q *Queue) evict(k string, e *entry) {
 	noticeSent := e.job.Kind == KindNotice && e.res.Status != Busy && e.res.Status != Timeout
 	if (e.job.Kind == KindFill || noticeSent) && k != "" {
 		res := q.view(e)
-		res.Text, res.Truncated = "", false // the answer, not the user's text
 		if res.Phase == PhaseUnknown {
 			res.Status = Unknown // a row the sweep settled: it may or may not have been sent
 		}
@@ -429,9 +431,7 @@ func (q *Queue) submitKeyed(ctx context.Context, kind, sessionID, clientMsgID, t
 			delete(q.ledger, clientMsgID) // busy never ran: it may be sent again below
 		default:
 			q.mu.Unlock()
-			r := q.await(ctx, e) // joins the first request's wait, or answers the settled ledger row
-			r.Text, r.Truncated = "", false
-			return r, nil
+			return q.await(ctx, e), nil // joins the first request's wait, or answers the settled ledger row
 		}
 	}
 	if t, dead := q.tombs[clientMsgID]; dead && clientMsgID != "" && (kind == KindFill || kind == KindNotice) {
@@ -457,7 +457,14 @@ func (q *Queue) submitKeyed(ctx context.Context, kind, sessionID, clientMsgID, t
 	q.queues[sessionID] = append(q.queues[sessionID], e)
 	q.signal(sessionID)
 	q.mu.Unlock()
-	return q.await(ctx, e), nil
+	r := q.await(ctx, e)
+	q.mu.Lock() // this request takes the composer text once; whether it got an answer or left, nothing is held after
+	if r.Status == Dropped {
+		r.Text, r.Truncated = e.input, e.cut
+	}
+	e.input, e.cut, e.gone = "", false, true
+	q.mu.Unlock()
+	return r, nil
 }
 
 // Interrupt asks the mod to abort the session's running turn; there is no ledger (an abort twice is harmless).
@@ -690,9 +697,11 @@ func (q *Queue) Result(stream, jobID string, o Outcome) error {
 	default:
 		res := Result{Status: Dropped, Reason: o.Reason}
 		if e.job.Kind == KindFill && o.Reason == "input_not_empty" {
-			// What the composer holds goes to the waiting request only (Lookup, repeats and tombstones drop it). The attachment
-			// reason is decided here so every later answer says the same.
-			res.Text, res.Truncated = o.Text, o.Truncated
+			// What the composer holds is parked for the waiting request, never in res: the row keeps only status and reason. The
+			// attachment reason is decided here so every later answer says the same.
+			if !e.gone {
+				e.input, e.cut = o.Text, o.Truncated
+			}
 			if HasAttachment(o.Text) {
 				res.Reason = "input_has_attachment"
 			}

@@ -38,10 +38,30 @@ func TestFill_TheComposersTextReachesOnlyTheWaitingRequest(t *testing.T) {
 
 			q.mu.Lock()
 			assert.Empty(t, q.ledger["c1"].job.Expect, "expect after the row settled")
+			assert.Equal(t, []any{"", "", false}, []any{q.ledger["c1"].res.Text, q.ledger["c1"].input, q.ledger["c1"].cut}, "kept after the waiter took it")
 			q.evict("c1", q.ledger["c1"])
 			q.mu.Unlock()
 			tomb, _ := q.Lookup("c1")
 			assert.Equal(t, none, []any{tomb.Reason, tomb.Text, tomb.Truncated}, "tombstone")
 		})
 	}
+}
+
+// A report that arrives after the waiting request left is not kept anywhere.
+func TestFill_TheComposersTextIsNotKeptForACallerThatLeft(t *testing.T) {
+	q, _ := newQ(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	ch := make(chan answer, 1)
+	go func() {
+		r, err := q.SubmitFill(ctx, "s1", "c1", "msg", "")
+		ch <- answer{r, err}
+	}()
+	j := next(t, q, "mod1", "s1")
+	cancel()
+	assert.Equal(t, "client_gone", take(t, ch).Reason)
+	assert.NoError(t, q.Result("mod1", j.ID, Outcome{Status: Dropped, Reason: "input_not_empty", Text: "draft zq7", Truncated: true}))
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	e := q.ledger["c1"]
+	assert.Equal(t, []any{"input_not_empty", "", "", false}, []any{e.res.Reason, e.res.Text, e.input, e.cut})
 }
