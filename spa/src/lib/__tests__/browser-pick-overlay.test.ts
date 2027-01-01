@@ -4,7 +4,7 @@ import { installPicker } from '../../../../electron/browser-pick-overlay'
 
 // Stubbed before the module reads the prototypes. No dispatched event is trusted: listeners are recorded, then faked.
 const h = vi.hoisted(() => {
-  const state = { under: null as Element | null, broken: false, noPopover: false, open: true, lookups: 0 }
+  const state = { under: null as Element | null, cover: null as Element | null, broken: false, noPopover: false, open: true, lookups: 0 }
   const listeners = new Map<string, { fn: (e: unknown) => void; capture: unknown }>()
   // The test environment's `window` is Node's global, which jsdom's own methods refuse.
   vi.stubGlobal('window', (globalThis as unknown as { jsdom: { window: Window } }).jsdom.window)
@@ -20,7 +20,7 @@ const h = vi.hoisted(() => {
   Document.prototype.elementsFromPoint = function (this: Document) {
     state.lookups++
     const layer = this.querySelector('[popover]')
-    return [layer?.firstElementChild, layer, state.under].filter(Boolean) as Element[]
+    return [layer?.firstElementChild, layer, state.cover, state.under].filter(Boolean) as Element[]
   }
   Element.prototype.getBoundingClientRect = function (this: Element) {
     return (this.id === 'save' ? { left: 1, top: 2, width: 30, height: 40 } : { left: 0, top: 0, width: 0, height: 0 }) as DOMRect
@@ -28,7 +28,7 @@ const h = vi.hoisted(() => {
   HTMLElement.prototype.showPopover = function () { if (state.noPopover) throw new Error('no popover') }
   const { matches } = Element.prototype
   Element.prototype.matches = function (this: Element, s: string) { return s === ':popover-open' ? this.isConnected && state.open : matches.call(this, s) }
-  Element.prototype.checkVisibility = () => { if (state.broken) throw new Error('secret of the page'); return true }
+  Element.prototype.checkVisibility = function () { if (state.broken) throw new Error('secret of the page'); return this !== state.cover }
   Object.defineProperty(HTMLElement.prototype, 'isContentEditable', { configurable: true, get: () => false })
   vi.stubGlobal('CSS', { escape: (s: string) => s })
   return { state, listeners }
@@ -61,7 +61,7 @@ const PASS = [0, 0]
 beforeEach(() => {
   vi.useFakeTimers()
   vi.clearAllMocks()
-  Object.assign(h.state, { broken: false, noPopover: false, open: true, lookups: 0 })
+  Object.assign(h.state, { cover: null, broken: false, noPopover: false, open: true, lookups: 0 })
   document.body.innerHTML = '<a href="/x"><button id="save">Save</button></a>'
   h.state.under = document.querySelector('button')
 })
@@ -170,6 +170,13 @@ describe('picking', () => {
     expect(layer()).toBeNull()
     expect(vi.getTimerCount()).toBe(0)
     for (const log of logs) expect(log).not.toHaveBeenCalled()
+  })
+
+  it('takes what is seen under a transparent cover', () => {
+    h.state.cover = document.querySelector('a')
+    picker.start(1)
+    click()
+    expect(send.mock.calls[0][1]).toMatchObject({ tag: 'button' })
   })
 
   it('swallows the rest of a double click, and then lets the page have its clicks', () => {

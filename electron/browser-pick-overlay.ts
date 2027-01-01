@@ -1,5 +1,5 @@
 // The page side of picking an element, in the view preload's isolated world. Only for that preload, like the reader.
-import { readElement } from './browser-pick-read'
+import { readElement, visible } from './browser-pick-read'
 import type { PickedElement } from './browser-pick-result'
 
 // The mouse events a page could act on.
@@ -62,8 +62,9 @@ export function installPicker(send: (id: number, picked: PickedElement | null) =
       end(null)
     }
   }
+  // Something transparent laid over a button is not what the user is pointing at.
   const under = (x: number, y: number): Element | undefined =>
-    elementsFromPoint.call(document, x, y).find((el) => el !== pick?.layer && el !== pick?.box)
+    elementsFromPoint.call(document, x, y).find((el) => el !== pick?.layer && el !== pick?.box && visible(el))
 
   const draw = () => guarded(() => {
     frame = 0
