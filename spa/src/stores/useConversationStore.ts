@@ -152,6 +152,9 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
 
   const onFrame = (key: string, rt: Runtime, frame: Frame) => {
     if (rt.stopped) return
+    const held = get().byKey[key]?.doc
+    // A history window is not the stream's to replace: connect reads from the old cursor, is answered with the snapshot and keeps the window.
+    if (frame.type === 'conversation.snapshot' && held?.detached && held.cursor) { void connect(key, rt); return }
     patchDoc(key, (d) => applyFrame(d, frame))
     rt.backoff = BACKOFF_START_MS
     patch(key, (e) => (e.status === 'live' ? {} : { status: 'live', reason: '' }))

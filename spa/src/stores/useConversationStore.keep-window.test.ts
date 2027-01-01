@@ -207,6 +207,35 @@ describe('a reconnect answered with a snapshot, in a history window', () => {
   })
 })
 
+describe('a snapshot frame in the middle of the stream', () => {
+  const push = () => lastSock().opts.onFrame({ type: 'conversation.snapshot', seq: 2, value: window(80, 100) } as Frame)
+
+  it('is read again from the held cursor in a history window, once', async () => {
+    await jumped()
+    const old = lastSock()
+    restart()
+    push()
+    await flush()
+    expect(old.closed).toBe(true)
+    expect(api.increment.mock.calls.map((c) => c[2])).toEqual(['e:1'])
+    expect(indexes()).toEqual(range(8, 12))
+    expect(doc()).toMatchObject({ detached: true, cursor: 'f:1' })
+    expect(socks.list).toHaveLength(2)
+  })
+
+  it('and a reconnect replace the newest window as before', async () => {
+    store().acquire(H, S)
+    await flush()
+    restart()
+    await reconnect()
+    expect(indexes()).toEqual(range(80, 99))
+    push()
+    await flush()
+    expect(api.increment).toHaveBeenCalledTimes(1)
+    expect(arounds()).toEqual([])
+  })
+})
+
 it('asks the waiting page again after a jump that another window outdated (#4583)', async () => {
   await jumped()
   restart()
