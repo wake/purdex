@@ -43,7 +43,7 @@ export function useNewerTurns({ box, detached, paging, lastTurn, generation, pla
     release()
   })
   const near = useCallback((el: HTMLElement) => !hasEnd(jumpKey) && el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_REACH, [jumpKey])
-  return usePageRequest({ box, hasMore: detached && !!load, paging, edge: lastTurn, placed, load: load ?? noop, near, auto: near })
+  return usePageRequest({ box, hasMore: detached && !!load, paging, edge: lastTurn, generation, placed, load: load ?? noop, near, auto: near })
 }
 
 const noop = () => {}

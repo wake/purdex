@@ -231,3 +231,26 @@ describe.each(['deck', 'chat'] as const)('coming back to a %s left at the bottom
     expect(t.box().scrollTop).toBe(t.bottom())
   })
 })
+
+// A reconnect may keep the same stretch: the same last turn, another window. What gave up on it asks again.
+describe.each(['deck', 'chat'] as const)('a newer page of the %s that was given up on', (name) => {
+  it.each([['the box cannot scroll', 20], ['the box can scroll', 300]])('is asked for again when the window is replaced with the same last turn (%s)', (_name, turnH) => {
+    vi.useFakeTimers()
+    layout.turnH = turnH
+    let shown = history
+    const r = render(views[name](shown, PANE))
+    const show = (next: Partial<Shown>) => { shown = { ...shown, ...next }; act(() => { r.rerender(views[name](shown, PANE)) }) }
+    const fail = () => { show({ paging: true }); show({ paging: false }); act(() => { vi.advanceTimersByTime(8000) }) }
+    load.mockClear()
+    fail(); fail(); fail(); fail()
+    const gaveUp = load.mock.calls.length
+    fail()
+    expect(load).toHaveBeenCalledTimes(gaveUp)
+    show({ generation: 2 })
+    expect(load).toHaveBeenCalledTimes(gaveUp + 1)
+    show({ paging: true })
+    show({ paging: false }) // it failed once more: the back-off starts over at 1 s
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(load).toHaveBeenCalledTimes(gaveUp + 2)
+  })
+})
