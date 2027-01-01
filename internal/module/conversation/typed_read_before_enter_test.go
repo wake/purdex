@@ -218,3 +218,35 @@ func TestReadBeforeEnter_TheReadEndsBeforeTheModResends(t *testing.T) {
 	require.NoError(t, err)
 	assert.Less(t, enterReadTimeout, time.Duration(ms)*time.Millisecond)
 }
+
+// The read's context and its answer can both be ready: the route's own clock decides whether the answer came in time.
+func TestReadBeforeEnter_AnAnswerOlderThanTheReadLimitIsNotUsed(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		took time.Duration // how far the clock moves during the read; the fill's 1.5 s is not reached
+		sent bool
+	}{
+		{"700 ms", 700 * time.Millisecond, false},
+		{"500 ms", 500 * time.Millisecond, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			te, comp := afterFill(t, same)
+			var ahead atomic.Int64
+			te.mod.tune.now = func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) }
+			te.fm.onJob = func(j promptq.Job) promptq.Outcome {
+				if j.Kind == promptq.KindRead {
+					ahead.Store(int64(c.took))
+				}
+				return comp.job(j)
+			}
+			w := te.submit("r1", "x")
+			if c.sent {
+				answer(t, w, 200, "handed", "fill", "")
+				assert.Equal(t, 1, te.keys.n())
+				return
+			}
+			answer(t, w, 409, "refused", "", "stale")
+			assert.Zero(t, te.keys.n())
+		})
+	}
+}

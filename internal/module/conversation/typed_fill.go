@@ -91,9 +91,11 @@ func (m *Module) enter(w http.ResponseWriter, c *typedCtx, res promptq.Result, t
 	// The person may have typed over or sent our text since the fill. Not the request's context: a hang-up must not stop the Enter.
 	left := time.UnixMilli(res.ReceivedAt).Add(enterFreshness).Sub(tune.now())
 	ctx, cancel := context.WithTimeout(context.Background(), min(enterReadTimeout, left))
+	asked := tune.now()
 	now, readErr := td.q.Read(ctx, c.owner.SessionID)
 	cancel()
-	if readErr != nil || now.Status != promptq.Accepted || now.Truncated || now.Text != c.text {
+	// A late answer can be ready together with the expired context and still come back accepted: the clock decides.
+	if tune.now().Sub(asked) > enterReadTimeout || readErr != nil || now.Status != promptq.Accepted || now.Truncated || now.Text != c.text {
 		m.cleanAndRefuse(w, c, "stale")
 		return
 	}
