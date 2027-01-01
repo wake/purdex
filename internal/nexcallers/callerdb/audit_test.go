@@ -1,12 +1,16 @@
 package callerdb
 
 import (
+	"database/sql"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/wake/purdex/internal/nexcallers"
 )
 
 type auditRow struct {
@@ -110,20 +114,79 @@ func TestAudit_RefusedCap(t *testing.T) {
 	assert.Equal(t, []int{61, 40}, []int{kept, more}, "the next minute")
 }
 
-// A file of the version that had no audit keeps its callers.
-func TestStore_MigratesFromV1(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "c.db")
-	s := openAt(t, path, time.Now)
-	c, token := create(t, s, "chat", "/r/chat")
-	_, err := s.db.Exec(`DROP TABLE audit; PRAGMA user_version = 1`)
+// A client that is refused all day, as fast as the minute allows.
+func TestAudit_RefusedDay(t *testing.T) {
+	ck := &clock{time.UnixMilli(1_800_000_000_000).Truncate(24 * time.Hour)}
+	s := openAt(t, filepath.Join(t.TempDir(), "c.db"), ck.now)
+	refuse := func() { require.NoError(t, s.Refused(Entry{CallerID: "a", Action: "get", Status: 404})) }
+	for i := range 1200 {
+		if i > 0 && i%60 == 0 {
+			ck.t = ck.t.Add(time.Minute)
+		}
+		refuse()
+	}
+	rows := auditOf(t, s, "a")
+	assert.Len(t, rows, 1000)
+	assert.Equal(t, 200, rows[999].Dropped)
+	ck.t = ck.t.Add(24 * time.Hour)
+	refuse()
+	assert.Len(t, auditOf(t, s, "a"), 1001, "the next day")
+}
+
+// v1File is the file of the version that had no audit, as that version made it, with one caller in it.
+func v1File(t *testing.T) (path, token string) {
+	path, token = filepath.Join(t.TempDir(), "c.db"), nexcallers.TokenPrefix+strings.Repeat("a", 64)
+	db, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
-	require.NoError(t, s.Close())
-	s = openAt(t, path, time.Now)
+	defer db.Close()
+	_, err = db.Exec(`CREATE TABLE callers (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			token_hash BLOB NOT NULL UNIQUE,
+			dir TEXT NOT NULL,
+			models TEXT NOT NULL,
+			efforts TEXT NOT NULL,
+			writable_paths TEXT NOT NULL,
+			max_running INTEGER NOT NULL,
+			max_turns_per_hour INTEGER NOT NULL,
+			max_turn_seconds INTEGER NOT NULL,
+			created_at INTEGER NOT NULL,
+			last_used_at INTEGER NOT NULL DEFAULT 0,
+			revoked_at INTEGER NOT NULL DEFAULT 0
+		);
+		PRAGMA user_version = 1;`)
+	require.NoError(t, err)
+	hash := nexcallers.Hash(token)
+	_, err = db.Exec(`INSERT INTO callers VALUES ('nc_000000000001', 'chat', ?, '/r/chat', '["haiku"]', '["low"]', '[]', 2, 30, 300, 1, 0, 0)`, hash[:])
+	require.NoError(t, err)
+	return path, token
+}
+
+func TestStore_MigratesFromV1(t *testing.T) {
+	path, token := v1File(t)
+	s := openAt(t, path, time.Now)
 	got, ok := s.Authenticate(token)
 	assert.True(t, ok)
-	assert.Equal(t, c.ID, got.ID)
-	require.NoError(t, s.Record(Entry{CallerID: c.ID, Action: "x"}))
+	assert.Equal(t, "chat", got.Name)
+	require.NoError(t, s.Record(Entry{CallerID: got.ID, Action: "x"}))
+	assert.Len(t, auditOf(t, s, got.ID), 1)
+}
+
+// A migration that fails leaves the file as it was.
+func TestStore_MigrationFails(t *testing.T) {
+	path, token := v1File(t)
+	db, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	defer db.Close()
+	_, err = db.Exec(`CREATE TABLE audit (x)`) // no column to index
+	require.NoError(t, err)
+	_, err = Open(path, time.Now)
+	require.Error(t, err)
 	var v int
-	require.NoError(t, s.db.QueryRow(`PRAGMA user_version`).Scan(&v))
-	assert.Equal(t, schemaVersion, v)
+	require.NoError(t, db.QueryRow(`PRAGMA user_version`).Scan(&v))
+	assert.Equal(t, 1, v)
+	_, err = db.Exec(`DROP TABLE audit`)
+	require.NoError(t, err)
+	_, ok := openAt(t, path, time.Now).Authenticate(token)
+	assert.True(t, ok)
 }

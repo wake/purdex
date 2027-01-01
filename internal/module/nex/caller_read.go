@@ -42,6 +42,9 @@ var (
 
 // callerError is the gateway's only way to refuse: a code, and never a text of the engine's.
 func callerError(w http.ResponseWriter, status int, code string) {
+	if a, ok := w.(*callerAnswer); ok {
+		a.code = code
+	}
 	writeNexError(w, status, code, code)
 }
 

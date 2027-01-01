@@ -2,9 +2,12 @@ package callerdb
 
 import "time"
 
-// refusedPerMinute is how many refused requests of a caller are kept a minute. The rest are only counted, so that the table cannot
-// be filled with them.
-const refusedPerMinute = 60
+// How many refused requests of a caller are kept a minute, and a (UTC) day. The rest are only counted, so that a client that keeps
+// asking does not fill the disk.
+const (
+	refusedPerMinute = 60
+	refusedPerDay    = 1000
+)
 
 const auditSchema = `
 	CREATE TABLE IF NOT EXISTS audit (
@@ -58,8 +61,7 @@ func (s *Store) Record(e Entry) error {
 	return err
 }
 
-// Refused writes down a request that was turned away. After refusedPerMinute of a caller's in a minute, the last of them counts
-// the rest.
+// Refused writes down a request that was turned away. Past either limit, the last one kept counts the rest.
 func (s *Store) Refused(e Entry) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -67,12 +69,12 @@ func (s *Store) Refused(e Entry) error {
 	}
 	defer tx.Rollback()
 	now := s.now()
-	var n, last int64
-	if err := tx.QueryRow(`SELECT COUNT(*), COALESCE(MAX(id), 0) FROM audit WHERE caller_id = ? AND at >= ? AND refused = 1`,
-		e.CallerID, now.Truncate(time.Minute).UnixMilli()).Scan(&n, &last); err != nil {
+	var minute, day, last int64
+	if err := tx.QueryRow(`SELECT COALESCE(SUM(at >= ?), 0), COUNT(*), COALESCE(MAX(id), 0) FROM audit WHERE caller_id = ? AND at >= ? AND refused = 1`,
+		now.Truncate(time.Minute).UnixMilli(), e.CallerID, now.Truncate(24*time.Hour).UnixMilli()).Scan(&minute, &day, &last); err != nil {
 		return err
 	}
-	if n < refusedPerMinute {
+	if minute < refusedPerMinute && day < refusedPerDay {
 		_, err = tx.Exec(insertAudit, e.values(now, true)...)
 	} else {
 		_, err = tx.Exec(`UPDATE audit SET dropped = dropped + 1 WHERE id = ?`, last)

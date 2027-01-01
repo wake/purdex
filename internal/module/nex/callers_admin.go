@@ -177,6 +177,7 @@ func (m *Module) handleCreateCaller(w http.ResponseWriter, r *http.Request) {
 		m.callersFailed(w, "create", err)
 	default:
 		m.logf("nex: caller %s (%s) created for %+q", c.ID, c.Name, c.Dir)
+		m.auditAdmin("caller_create", c, http.StatusCreated)
 		httpx.WriteJSON(w, http.StatusCreated, struct {
 			callerView
 			Token string `json:"token"`
@@ -214,6 +215,9 @@ func (m *Module) handleRevokeCaller(w http.ResponseWriter, r *http.Request) {
 		m.callerStreams.closeAll(id) // after the write: a stream that opens now sees it
 		if revoked {
 			m.logf("nex: caller %s revoked", id)
+			c, _ := m.callers.Get(id) // for its name
+			c.ID = id
+			m.auditAdmin("caller_revoke", c, http.StatusOK)
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"revoked": revoked})
 	}
