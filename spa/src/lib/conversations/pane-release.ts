@@ -17,7 +17,7 @@
 //   file tree    (file-tree-memory)         pane                                          releasePane
 //   jump request (jump-memory)             pane\0session (deck and chat)  releasePane, retireStaleSessions
 //   deck panes   (fold-memory `shown`)     pane                                          releasePane
-//   waiting text (pane-composer)           pane                                          releasePane
+//   waiting text (pane-composer)           pane                                          releasePane, and as soon as its tab is closed
 //
 // "Gone for good" is: the pane is in NO world any more — not on screen and not parked in the master's or a slave's world (a
 // profile switch swaps the live tabs and parks the old ones; a failed switch is rolled back; neither kills a pane) and not in a
@@ -43,7 +43,7 @@ import { forgetChangesOfPane } from '../git-review/changes-memory'
 import { forgetTreeMemory } from '../file-tree-memory'
 import { forgetReveal } from '../editor-reveal'
 import { forgetReviewOfPane } from '../git-review/review-memory'
-import { forgetPaneComposer } from './pane-composer'
+import { forgetPaneComposer, loseWaitingOutside } from './pane-composer'
 import { chatScrollKey, conversationBinding, forgetPanel } from './panel-memory'
 import { forgetSidebar } from './sidebar-memory'
 import { forgetInputHistoryWhere } from './input-history'
@@ -123,13 +123,19 @@ function addPaneIds(into: Set<string>, tabs: Tabs): void {
   for (const tab of Object.values(tabs)) scanPaneTree(tab.layout, (pane) => into.add(pane.id))
 }
 
-/** Every pane that still lives somewhere: on screen, or parked in the master's / a slave's world (a profile switch parks the old world, and it can come back). */
-function livePaneIds(): Set<string> {
+/** Every pane of an open tab: on screen, or parked in the master's / a slave's world (a profile switch parks the old world, and it can come back). */
+function openPaneIds(): Set<string> {
   const ids = new Set<string>()
   addPaneIds(ids, useTabStore.getState().tabs)
   const p = useLocalProfilesStore.getState()
   if (p.parkedMaster) addPaneIds(ids, p.parkedMaster.tabs)
   for (const slave of Object.values(p.slaves)) if (slave.world) addPaneIds(ids, slave.world.tabs)
+  return ids
+}
+
+/** Every pane that still lives somewhere. */
+function livePaneIds(): Set<string> {
+  const ids = openPaneIds()
   // a closed tab that has not been reopened keeps its panes: `reopenLast` hands the same tab (same pane ids) back
   for (const r of useHistoryStore.getState().closedTabs) if (r.reopenedAt === undefined) scanPaneTree(r.tab.layout, (pane) => ids.add(pane.id))
   return ids
@@ -158,6 +164,7 @@ export function installPaneRelease(): () => void {
     const alive = livePaneIds()
     for (const id of known) if (!alive.has(id)) releasePane(id)
     known = alive
+    loseWaitingOutside(openPaneIds())
   }
   const schedule = () => {
     // a pane that appears is known at once, so one that is created and closed inside the same tick is still released

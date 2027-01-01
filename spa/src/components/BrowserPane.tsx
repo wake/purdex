@@ -10,6 +10,7 @@ import { isFindShortcut } from '../lib/find-shortcut'
 import { useBrowserViewState } from '../hooks/useBrowserViewState'
 import { useBrowserViewResize } from '../hooks/useBrowserViewResize'
 import { useI18nStore } from '../stores/useI18nStore'
+import { useUndoToast } from '../stores/useUndoToast'
 import { canOpenBrowserPane } from '../lib/browser-pane-open'
 import { isHostId } from '../lib/loopback-url'
 import { backToNewTab } from '../lib/open-browser-tab'
@@ -30,6 +31,7 @@ interface BrowserPaneProps {
 // TypeError.
 export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarget = false }: BrowserPaneProps) {
   const t = useI18nStore((s) => s.t)
+  const hasNotice = useUndoToast((s) => s.notice !== null)
   const contentRef = useRef<HTMLDivElement>(null)
   const initialUrlRef = useRef(url)
   // Where the view opens: the page this device last saw, while the content url is still the one it came from.
@@ -166,11 +168,13 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
       />
       {canFind && <BrowserFindBar paneId={paneId} result={state.find} isFocusTarget={isFocusTarget} />}
       <BrowserDownloadRows paneId={paneId} rows={state.downloads ?? []} />
-      {/* Content area: WebContentsView overlays this div */}
-      <div ref={contentRef} className="flex-1">
+      {/* Content area: WebContentsView overlays this div. Never 0 high: the view would keep its last size (useBrowserViewResize) */}
+      <div ref={contentRef} className="min-h-px flex-1">
         {/* Main hides the view after a failed load, so this shows through */}
         {state.error && !state.isLoading && <BrowserLoadError error={state.error} hostId={hostId} onRetry={handleReload} />}
       </div>
+      {/* The view would cover the window's notice (GlobalUndoToast) */}
+      {hasNotice && <div data-testid="browser-notice-room" className="h-[var(--notice-room,5rem)] shrink-0" />}
     </div>
   )
 }

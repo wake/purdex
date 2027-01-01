@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTabStore } from '../../stores/useTabStore'
 import { createTab, type PaneContent, type Tab } from '../../types/tab'
 import { deliverPicked } from './deliver'
+import { useUndoToast } from '../../stores/useUndoToast'
 import type { PickTarget } from './targets'
 
-const h = vi.hoisted(() => ({ targets: [] as PickTarget[], insert: vi.fn(), activate: vi.fn() }))
+const h = vi.hoisted(() => ({ targets: [] as PickTarget[], insert: vi.fn(), activate: vi.fn(), copy: vi.fn() }))
+vi.mock('../copy-text', () => ({ copyText: h.copy }))
 vi.mock('./targets', () => ({
   pickTargets: () => h.targets,
   conversationAt: (tabId: string, paneId: string) => h.targets.find((x) => x.tabId === tabId && x.paneId === paneId)?.conversation,
@@ -27,6 +29,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   menu.mockResolvedValue(null)
   h.targets = []
+  h.copy.mockReset().mockResolvedValue(undefined)
+  useUndoToast.setState({ toast: null, notice: null, queued: [] })
   window.electronAPI = { browserViewPickTarget: menu } as never
   source({ kind: 'browser', url: 'https://a.example/' })
 })
@@ -37,7 +41,7 @@ describe('deliverPicked', () => {
     h.targets = [target('p1'), target('p2', { sameTab: false })]
     await deliver()
     expect(menu).not.toHaveBeenCalled()
-    expect(h.insert.mock.calls).toEqual([['p1', expect.stringContaining('> 文字：Hi'), expect.any(Function)]])
+    expect(h.insert.mock.calls).toEqual([['p1', expect.stringContaining('> 文字：Hi'), expect.any(Function), expect.any(Function)]])
     expect(h.activate.mock.calls).toEqual([['t-p1', 'p1']])
   })
 
@@ -69,10 +73,10 @@ describe('deliverPicked', () => {
     expect(h.insert).not.toHaveBeenCalled()
   })
 
+  const notice = () => useUndoToast.getState().notice
+
   it.each([
-    ['the menu is closed', () => null],
-    ['the conversation is gone by then', () => { h.targets = []; return 'p1' }],
-    ['the pane shows another conversation by then', () => { h.targets = [target('p1', { sameTab: false, conversation: 'c2' })]; return 'p1' }],
+    ['the menu is closed, or its Copy was chosen', () => null],
     ['the page is closed by then', () => { useTabStore.setState({ tabs: {}, tabOrder: [] }); return 'p1' }],
     ['the pane shows something else by then', () => { source({ kind: 'dashboard' }); return 'p1' }],
     ['the pane is on another host by then', () => { source({ kind: 'browser', url: 'http://localhost/', hostId: 'h2' }); return 'p1' }],
@@ -82,6 +86,37 @@ describe('deliverPicked', () => {
     await deliver()
     expect(h.insert).not.toHaveBeenCalled()
     expect(h.activate).not.toHaveBeenCalled()
+    expect(notice()).toBeNull()
+  })
+
+  it.each([
+    ['the conversation is gone by then', () => { h.targets = []; return 'p1' }],
+    ['the pane shows another conversation by then', () => { h.targets = [target('p1', { sameTab: false, conversation: 'c2' })]; return 'p1' }],
+  ])('says the element was not added when %s', async (_when, answer) => {
+    h.targets = [target('p1', { sameTab: false })]
+    menu.mockImplementation(async () => answer())
+    await deliver()
+    expect(h.insert).not.toHaveBeenCalled()
+    expect(h.activate).not.toHaveBeenCalled()
+    expect([notice()?.message, notice()?.actionLabel]).toEqual(['browser.pick_lost', 'browser.pick_copy'])
+  })
+
+  it('says so when the input turns out not to take it, and copies only when asked, again if that fails', async () => {
+    h.targets = [target('p1')]
+    await deliver()
+    expect(notice()).toBeNull()
+    const [, text, , lost] = h.insert.mock.calls[0]
+    lost()
+    expect(notice()?.message).toBe('browser.pick_lost')
+    expect(h.copy).not.toHaveBeenCalled()
+    h.copy.mockRejectedValueOnce(new Error('denied'))
+    const press = () => { const { action } = notice()!; useUndoToast.getState().dismissNotice(); action!() }
+    press()
+    await vi.waitFor(() => expect(notice()?.message).toBe('browser.pick_lost'))
+    press()
+    expect(h.copy.mock.calls).toEqual([[text], [text]])
+    await Promise.resolve()
+    expect(notice()).toBeNull()
   })
 
   it('does nothing, and does not throw, in an App without the menu', async () => {

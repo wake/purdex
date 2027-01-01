@@ -25,6 +25,11 @@ import { QuestionDock } from './dock/QuestionDock'
 import { openAsks } from '../lib/conversations/asks'
 import { DeckPane } from './deck/DeckPane'
 import { useSessionSeat } from '../hooks/useSessionSeat'
+import { compositeKey } from '../lib/composite-key'
+import { knownWithoutConversation } from '../lib/conversations/known-without-conversation'
+import { useNoPaneComposer } from '../lib/conversations/pane-composer'
+import { useAgentStore } from '../stores/useAgentStore'
+import { useNexHostStore } from '../stores/useNexHostStore'
 import { LaunchPanel } from './LaunchPanel'
 import { WatchLaunchPanel } from './watch/WatchLaunchPanel'
 import { WATCH_GUARDIAN_TAB_ID } from '../lib/watch/ids'
@@ -140,6 +145,13 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
   const planAgentRunning = planStatus === 'ready' && launchPlan.entry?.plan?.agentRunning === true
   const showLaunchView = planCandidate && (view === 'deck' || view === 'chat') && !planAgentRunning
   const launchReady = planStatus === 'ready' ? launchPlan.entry?.plan ?? null : null
+  // Text sent here from outside (a picked element) is told at once when this pane has no input for it.
+  const liveAgentType = useAgentStore((s) => s.agentTypes[compositeKey(hostId, sessionCode)])
+  const daemonCapabilities = useNexHostStore((s) => s.byHost[hostId]?.daemonCapabilities)
+  useNoPaneComposer(pane.id, content.kind === 'tmux-session' && (
+    terminated !== undefined || !hostKnown || view === 'terminal' || conversation.state === 'unreadable'
+    || knownWithoutConversation(content, liveAgentType, daemonCapabilities) || (showLaunchView && planStatus !== 'loading')
+  ))
   // The pane now reads another conversation (/clear, relay, rebuild): what it kept for the old one will not be read again
   // (#2457). Importing the module also installs the release of a pane that leaves the tab world.
   const readSession = conversation.state === 'ready' ? conversation.sessionId : ''

@@ -241,7 +241,8 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
     setSent(null)
     box.current?.focus()
   }), [dKey])
-  usePaneComposer(paneKey, noMod ? undefined : dKey)
+  // a terminal's first page is not read yet: it may still say there is no mod
+  usePaneComposer(paneKey, noMod ? null : adapter.kind === 'terminal' && !capabilities ? undefined : dKey)
   const undo = (id: string) => { takeBackHeld(dKey, queue, id) }
   const tb = useTakeBackState(dKey)
   // the lines give way at the press; the answer may come after a newer send now's, which it leaves

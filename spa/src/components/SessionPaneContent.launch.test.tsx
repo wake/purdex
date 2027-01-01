@@ -5,6 +5,9 @@ import { render, screen, cleanup, act, fireEvent, waitFor } from '@testing-libra
 import { TabContent } from './TabContent'
 import { PaneModeButtons } from './status/PaneModeButtons'
 import { SessionPaneContent } from './SessionPaneContent'
+import { hasNoComposer } from '../lib/conversations/pane-composer'
+import { useAgentStore } from '../stores/useAgentStore'
+import { compositeKey } from '../lib/composite-key'
 import { registerModule, clearModuleRegistry } from '../lib/module-registry'
 import { useHostStore } from '../stores/useHostStore'
 import { useTabStore } from '../stores/useTabStore'
@@ -24,6 +27,7 @@ const plans = vi.hoisted(() => ({ fetch: vi.fn() }))
 vi.mock('../hooks/useConversationOfPane', () => ({ useConversationOfPane: () => conv.value }))
 vi.mock('../hooks/useConversationViewGate', () => ({ useConversationViewGate: () => gate.value }))
 vi.mock('../lib/launch-plan', async (orig) => ({ ...(await orig<typeof import('../lib/launch-plan')>()), fetchLaunchPlan: plans.fetch }))
+vi.mock('./TerminatedPane', () => ({ TerminatedPane: () => <div data-testid="terminated-pane" /> }))
 vi.mock('./TerminalView', () => ({ default: () => <div data-testid="terminal-view" /> }))
 vi.mock('../lib/host-api', async (orig) => ({ ...(await orig<typeof import('../lib/host-api')>()), fetchWsTicket: vi.fn(async () => 't') }))
 vi.mock('../lib/rebuild/cwd-probe', () => ({ probeSessionCwd: vi.fn() }))
@@ -371,5 +375,61 @@ describe('one answer per tmux generation, no stale plan', () => {
     render(<><TabContent activeTab={sessionTab} allTabs={[sessionTab]} /><TabContent activeTab={sessionTab} allTabs={[sessionTab]} /></>)
     await act(async () => { await Promise.resolve() })
     expect(plans.fetch).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a pane that draws no input says so', () => {
+  const none = () => hasNoComposer(paneIdOf(sessionTab))
+  const content = (over: object) => {
+    const base = (sessionTab.layout as { pane: { content: object } }).pane.content
+    const tab = { ...sessionTab, layout: { type: 'leaf', pane: { id: paneIdOf(sessionTab), content: { ...base, ...over } } } } as Tab
+    useTabStore.setState({ tabs: { [tab.id]: tab } })
+    return tab
+  }
+  /** A deck on a live conversation: the one case here with an input to come. */
+  beforeEach(() => {
+    setCaps(['conversations.v1', 'session.launch.v1'])
+    useAgentStore.setState({ agentTypes: {} })
+    gate.value = { ok: true, reason: null }
+    conv.value = { state: 'resolving' }
+    setView('deck')
+  })
+
+  it('not while the conversation is being asked for', () => {
+    mount()
+    expect(none()).toBe(false)
+  })
+
+  it.each([
+    ['the terminal view', () => setView('terminal')],
+    ['another agent', () => useAgentStore.setState({ agentTypes: { [compositeKey(H, CODE)]: 'codex' } })],
+    ['a host without conversations', () => setCaps(['session.launch.v1'])],
+    ['an unreadable conversation', () => { conv.value = { state: 'unreadable', reason: 'no_session' } }],
+    ['a host this device does not know', () => useHostStore.setState({ hosts: {}, hostOrder: [] })],
+  ])('in %s, until it goes away', (_what, given) => {
+    given()
+    const { unmount } = mount()
+    expect(none()).toBe(true)
+    unmount()
+    expect(none()).toBe(false)
+  })
+
+  it('when the session has ended', () => {
+    const tab = content({ terminated: 'session-closed' })
+    render(<TabContent activeTab={tab} allTabs={[tab]} />)
+    expect(none()).toBe(true)
+  })
+
+  it('on the launch view, once the plan is read and not before', async () => {
+    let answer!: (p: LaunchPlan) => void
+    plans.fetch.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    gate.value = { ok: false, reason: 'not_agent' }
+    conv.value = { state: 'off' }
+    mount()
+    await act(async () => { await Promise.resolve() })
+    expect(none()).toBe(false)
+    await act(async () => { answer(plan()) })
+    expect(screen.getByTestId('launch-panel')).toBeInTheDocument()
+    expect(none()).toBe(true)
   })
 })

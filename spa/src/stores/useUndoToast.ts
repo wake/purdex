@@ -12,15 +12,20 @@ import { create } from 'zustand'
  *
  * `show(…, { persistent: true })` is a NOTICE, not a toast: a failure the user must act on. It is kept apart
  * (`notice`) — never replaced by a later toast, an Undo offer included, and never timed out — and shown alongside
- * the toast until the user closes it (`dismissNotice`). A later persistent notice replaces an earlier one.
+ * the toast until the user closes it (`dismissNotice`). A later persistent notice replaces an earlier one, unless that one has an action:
+ * then the later one waits in `queued` until it is closed, so the offer is not lost.
  */
+type Notice = { message: string; action?: () => void; actionLabel?: string; waited?: boolean }
+
 interface UndoToastState {
   toast: {
     message: string
     action?: () => void
     actionLabel?: string
   } | null
-  notice: { message: string } | null
+  notice: Notice | null
+  /** Notices waiting for the one shown to close. */
+  queued: Notice[]
   show: (message: string, action?: () => void, actionLabel?: string, opts?: { persistent?: boolean }) => void
   /** Clears the toast; a notice stays. */
   dismiss: () => void
@@ -31,8 +36,14 @@ interface UndoToastState {
 export const useUndoToast = create<UndoToastState>()((set) => ({
   toast: null,
   notice: null,
+  queued: [],
   show: (message, action, actionLabel, opts) =>
-    set(opts?.persistent ? { notice: { message } } : { toast: { message, action, actionLabel } }),
+    set((s) => {
+      if (!opts?.persistent) return { toast: { message, action, actionLabel } }
+      const notice = { message, action, actionLabel }
+      // one that waited may not have been seen yet, so it is not replaced
+      return s.notice?.action || s.notice?.waited ? { queued: [...s.queued, { ...notice, waited: true }] } : { notice }
+    }),
   dismiss: () => set({ toast: null }),
-  dismissNotice: () => set({ notice: null }),
+  dismissNotice: () => set((s) => ({ notice: s.queued[0] ?? null, queued: s.queued.slice(1) })),
 }))

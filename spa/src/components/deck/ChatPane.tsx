@@ -11,6 +11,7 @@ import { useActivationFocus } from '../../hooks/useActivationFocus'
 import type { PaneConversation, PaneConversationUnreadable } from '../../hooks/useConversationOfPane'
 import { firstPagePending, useConversationStore } from '../../stores/useConversationStore'
 import { useI18nStore } from '../../stores/useI18nStore'
+import { useNoPaneComposer } from '../../lib/conversations/pane-composer'
 import { ChatHeader } from './ChatHeader'
 import { ChatView } from './ChatView'
 import type { DeckViewProps } from './DeckView'
@@ -83,6 +84,9 @@ export function ChatPane({ paneId, conversation, title, isActive, isFocusTarget,
     </div>
   )
 
+  const failed = ready?.entry?.status === 'error' && ready.entry.doc.turns.length === 0
+  useNoPaneComposer(paneId, failed)
+
   let body
   if (conversation.state === 'off') {
     // Not a Claude Code session (or its host does not serve conversations): nothing to read, and no auto-switch.
@@ -91,7 +95,7 @@ export function ChatPane({ paneId, conversation, title, isActive, isFocusTarget,
     body = frame(REASON[conversation.reason], conversation.retry)
   } else if (!ready || !ready.entry || ready.entry.status === 'unreadable') {
     body = <div data-testid="chat-loading" className="flex h-full items-center justify-center text-sm text-text-muted">{t('deck.loading')}</div>
-  } else if (ready.entry.status === 'error' && ready.entry.doc.turns.length === 0) {
+  } else if (failed) {
     body = frame('offline')
   } else {
     const { entry } = ready
