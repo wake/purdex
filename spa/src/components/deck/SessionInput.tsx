@@ -28,6 +28,7 @@ import { useFsImage } from '../../lib/conversations/fs-image'
 import { AttachmentThumb } from './AttachmentThumb'
 import { DraftTags } from './DraftTags'
 import { QueuedMessages } from './QueuedMessages'
+import { onePress } from './one-press'
 
 interface Props {
   paneKey: string
@@ -373,7 +374,7 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
               </>
             )}
             <button type="button" aria-label={t('deck.send.interrupt')} title={t('deck.send.interrupt')} onClick={() => void interrupt()} className="flex h-8 w-8 items-center justify-center rounded text-text-muted hover:text-text-primary"><Stop size={18} /></button>
-            <button type="button" aria-label={t('deck.send.send')} title={t('deck.send.send')} onClick={send} disabled={!!lockedReason} className="flex h-8 w-8 items-center justify-center rounded text-accent hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40"><PaperPlaneRight size={18} /></button>
+            <button type="button" aria-label={t('deck.send.send')} title={t('deck.send.send')} onClick={send} onKeyDown={onePress} disabled={!!lockedReason} className="flex h-8 w-8 items-center justify-center rounded text-accent hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40"><PaperPlaneRight size={18} /></button>
           </div>
           {canUndoClear && (
             <button type="button" data-testid="draft-cleared" onClick={restoreCleared} className="block w-full cursor-pointer px-3 pb-1 text-left deck-t-down text-text-muted hover:text-text-primary">
