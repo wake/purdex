@@ -108,7 +108,7 @@ root 與 `data_dir` 在 daemon 啟動時解析一次，引擎和這裡用同一�
 
 終止失敗不影響撤銷本身，之後由 §8.3 的巡查繼續重試。回應列出 `stopped` 與 `failed`。等鎖逾時代表可能還有一筆正在建立、還沒有 id，這時回 `pending: true`。CLI 在 `failed` 不為空或 `pending` 為真時以非零結束，並說明巡查會接手。
 
-`interrupt` 與 `terminate` 不拿這把鎖，免得要停的時候被一筆正在建立的擋住。它們同時進行的數量、查擁有者用的讀取名額也另外算，一般請求或列表卡住時仍然停得了。它們只會讓東西停下來，和撤銷同時發生也無妨。引擎沒起來時，撤銷照樣能做，回應註明沒有檢查 execution。
+`interrupt` 與 `terminate` 不拿這把鎖，免得要停的時候被一筆正在建立的擋住。它們同時進行的數量、查擁有者用的讀取名額也另外算，不和一般請求或列表排隊。引擎的資料庫只有一條連線，這點閘道改不了：列表正在掃整張事件表時（§12），停止仍要等它，超過 10 秒回 503 `nex_busy`，要重送。它們只會讓東西停下來，和撤銷同時發生也無妨。引擎沒起來時，撤銷照樣能做，回應註明沒有檢查 execution。
 
 終止用現有的 `takeControl`＋`terminateExecution`，不經 `exitWorker`（它會順便封存）。
 
@@ -156,7 +156,7 @@ nex 沒啟用時，沒有人能查這種權杖，一律 401。引擎沒起來時
 | `POST /v1/executions/{id}/interrupt`、`/terminate`、`/archive` | 是 |
 | `GET /v1/capabilities` | 內容改寫（§9） |
 
-寫入請求回 504 `engine_timeout` 時結果未知：引擎可能已經做了。先查單筆 `state` 再決定；重送 `interrupt` 要帶同一個 `turn_id`，才不會停到下一輪。
+寫入請求回 504（`engine_timeout` 或引擎的 `interrupt_unconfirmed`）時結果未知：引擎可能已經做了，或稍後才做到。先查單筆 `state` 再決定。`interrupt` 建議第一次就帶 `turn_id`，重送時帶同一個，才不會停到下一輪。
 
 明確不開的引擎路由：`/v1/host`（帳號與額度）、`/prelude`、`/tasks`、`/attachments/{sha256}`、`/messages/void`、`/peer-messages`、`/permissions/{request_id}`，以及 Purdex 掛在 `/api/nex` 底下的 `take-to-terminal`、`uploads`、`exit`、`worker-rebuild`、`conversations`。
 

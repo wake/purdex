@@ -184,6 +184,17 @@ func TestCallerWrite_AuditWaits(t *testing.T) {
 	assert.Len(t, auditLines(t, f.m, f.id), 1+len(callerWriteCases))
 }
 
+// What the engine refuses counts towards the limit of the audit like any other refusal: 60 a minute, and this takes less than two.
+func TestCallerWrite_RefusalsAreLimited(t *testing.T) {
+	f := newGatewayFixture(t, answerWith(409, `{"code":"lease_mismatch"}`))
+	const sent = 150
+	for range sent {
+		require.Equal(t, 409, f.send("POST", "/v1/executions/"+rowMine+"/terminate", `{"lease_id":"l1"}`).Code)
+		auditsWritten(f.m)
+	}
+	assert.Less(t, len(auditLines(t, f.m, f.id)), sent)
+}
+
 // A caller that has as many requests open as it may can still stop.
 func TestCallerWrite_StopsAreCountedApart(t *testing.T) {
 	f := newGatewayFixture(t, answerWith(200, `{}`))
