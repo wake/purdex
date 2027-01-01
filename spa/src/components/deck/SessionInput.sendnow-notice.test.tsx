@@ -72,6 +72,16 @@ describe('the result of a send now', () => {
     expect(lines()).toEqual([])
   })
 
+  it('of a press takes the older hint away: pressing is something the person did', async () => {
+    render(input)
+    const box = screen.getByRole('textbox')
+    fireEvent.change(box, { target: { value: 'rm -rf /' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(hint()).toBeTruthy() // asks for a second Enter
+    await act(async () => { fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true }); await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.queryAllByTestId('session-input-hint').map((e) => e.textContent)).toEqual(['This terminal was not found; nothing was sent'])
+  })
+
   it('says the link is down when nothing could be asked', async () => {
     queue().setEvidence({ ...live, live: false, linked: false })
     render(input)

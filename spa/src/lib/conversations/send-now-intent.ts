@@ -250,7 +250,7 @@ export class SendNowIntent {
     if (this.host.stopped() || !this.asking) return
     if (!this.host.live()) {
       // with nothing marked there is no member to wait again: the press would end in silence
-      if (!this.asking.members && !this.marked()) this.notice = { kind: 'refused', reason: this.tries > 0 ? 'busy' : 'offline' }
+      if (!this.asking.members && !this.marked()) this.notice = { kind: 'refused', reason: 'busy' } // only a busy retry gets here with none
       this.settle('wait')
       this.asking = null
       this.host.emit()

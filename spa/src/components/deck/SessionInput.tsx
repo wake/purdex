@@ -245,7 +245,7 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
     tell()
     return queue.subscribe(tell)
   }, [queue, dKey, active])
-  const sendNow = () => { if (adapter.sendNow) queue.sendNow(adapter.sendNow) }
+  const sendNow = () => { if (adapter.sendNow) { say(null); queue.sendNow(adapter.sendNow) } } // `say` first: the result may come back at once
 
   return (
     <div data-testid="session-input">
