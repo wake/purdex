@@ -147,6 +147,7 @@ export class SendQueue {
     spent: () => this.spent,
     stagesMode: () => this.stagesMode,
     now: () => this.now(),
+    linked: () => this.linked(),
     live: () => this.watching(),
     queueCut: () => this.evidence?.queueCut === true,
     stopped: () => this.disposed || this.retiredDone !== null,
@@ -433,16 +434,20 @@ export class SendQueue {
     // time without a settled link does not count towards the minute, nor does time with the pane unmounted (nobody saw whether the link held);
     // a verdict already reached is not taken back
     if (ev?.live && !this.evidence?.live) restartMinute(this.list, this.now())
-    const watched = this.watching()
+    const linked = this.linked()
     this.evidence = ev
-    if (watched && !this.watching()) this.pump() // nothing is held while nobody watches
+    if (linked && !this.linked()) this.pump() // nothing is held while the pane is gone or the link down
     this.judge()
     this.intent.poke()
   }
 
+  private linked(): boolean {
+    return this.evidence?.linked === true
+  }
+
   /** Whether a send-now may go out: the pane is on a live socket and, where the host reports stages, has the whole ledger of this connection. */
   private watching(): boolean {
-    return this.evidence?.linked === true && (this.evidence.live || !this.stagesMode)
+    return this.linked() && (this.evidence!.live || !this.stagesMode)
   }
 
   /** Without a live link nothing is concluded, and what was concluded stands (judgeQueue). */

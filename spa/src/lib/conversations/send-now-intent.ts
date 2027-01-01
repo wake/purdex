@@ -54,7 +54,9 @@ export interface IntentHost {
   spent(): readonly HeaderRow[]
   stagesMode(): boolean
   now(): number
-  /** The pane is watching this conversation on a settled link. */
+  /** The pane is here, on a live socket: what holds a message back. */
+  linked(): boolean
+  /** Linked, and what a send-now is judged by is current: what it takes to run one. */
   live(): boolean
   queueCut(): boolean
   stopped(): boolean
@@ -134,10 +136,10 @@ export class SendNowIntent {
 
   /**
    * Whether the queue must keep this one for now: the key sends Claude Code's whole queue, so what the person sends after pressing stays in the App
-   * until the intent is over. Not while the pane does not watch (it would stick in the background), and not past `HOLD_MS`.
+   * until the intent is over. Not while the pane is gone or the link down (it would stick in the background), and not past `HOLD_MS`.
    */
   holds(e: QueueEntry): boolean {
-    if (!this.host.live() || this.host.now() >= this.holdUntil) return false
+    if (!this.host.linked() || this.host.now() >= this.holdUntil) return false
     if (e.rush) return e.rush === 'wait' && this.asking !== null // marked during the request: the key may still be to come
     return this.asking !== null || this.marks.some((m) => m.rush !== 'sent') || this.host.entries().some((x) => x.rush && x.rush !== 'sent')
   }

@@ -118,3 +118,41 @@ describe('a busy retry the pane is not there for', () => {
     expect(sends).toEqual(['hello', 'later'])
   })
 })
+
+// Holding asks only for a linked pane; running also asks for the whole ledger of the connection, which on a host with stages comes a frame later.
+describe('what holds a message sent after the press', () => {
+  async function held() {
+    const sends: string[] = []
+    const q = sendQueueFor(KEY, () => ({ ...port, submit: (text) => { sends.push(text); return Promise.resolve<SendOutcome>({ kind: 'handed', mode: 'fill' }) } }))
+    const none: Frame = { items: [], rows: [], stages: {} }
+    const view = renderHook((p: Frame & { live: boolean; linked: boolean }) => useSendQueueDriver('p', 'h', 's', p.items, p.rows, p.stages, { ...lost, live: p.live, linked: p.linked }), { initialProps: { ...none, live: false, linked: true } })
+    let id = ''
+    act(() => { id = q.enqueue('hello') })
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS) })
+    let answer: (o: SendNowOutcome) => void = () => {}
+    const run = vi.fn(() => new Promise<SendNowOutcome>((resolve) => { answer = resolve }))
+    await act(async () => { q.sendNow(run) })
+    act(() => { q.enqueue('later') })
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS) })
+    expect(sends).toEqual(['hello'])
+    return { view, none, id, run, sends, answer: (o: SendNowOutcome) => act(async () => { answer(o) }) }
+  }
+
+  it('the stages mode switched on before the ledger is here: still held; then run, then let go', async () => {
+    const h = await held()
+    await act(async () => { useUnattendedStore.getState().setStagesSupport('h', 'yes') })
+    expect(h.sends).toEqual(['hello'])
+    expect(h.run).not.toHaveBeenCalled()
+    await act(async () => { h.view.rerender({ ...h.none, stages: { [h.id]: { client_msg_id: h.id, stage: 'queued', at: 1_003_000 } }, live: true, linked: true }) })
+    expect(h.run).toHaveBeenCalledTimes(1)
+    expect(h.sends).toEqual(['hello'])
+    await h.answer({ kind: 'sent_now' })
+    expect(h.sends).toEqual(['hello', 'later'])
+  })
+
+  it('the link goes: let go', async () => {
+    const h = await held()
+    await act(async () => { h.view.rerender({ ...h.none, live: false, linked: false }) })
+    expect(h.sends).toEqual(['hello', 'later'])
+  })
+})
