@@ -29,6 +29,7 @@ const h = vi.hoisted(() => {
   const { matches } = Element.prototype
   Element.prototype.matches = function (this: Element, s: string) { return s === ':popover-open' ? this.isConnected && state.open : matches.call(this, s) }
   Element.prototype.checkVisibility = function () { if (state.broken) throw new Error('secret of the page'); return this !== state.cover }
+  Range.prototype.getClientRects = () => [{}] as unknown as DOMRectList
   Object.defineProperty(HTMLElement.prototype, 'isContentEditable', { configurable: true, get: () => false })
   vi.stubGlobal('CSS', { escape: (s: string) => s })
   return { state, listeners }
