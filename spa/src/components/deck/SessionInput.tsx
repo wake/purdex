@@ -42,6 +42,8 @@ interface Props {
   pendingInStream?: boolean
   /** Absent for a worker (no terminal view). */
   onSwitchToTerminal?: () => void
+  /** False in a hidden (kept-alive) pane: a send now's result stays on the queue for the input that is looked at. Default true. */
+  active?: boolean
   /** Why the box cannot take a message now (a worker's stream is gone): it is locked, and this is its placeholder. */
   lockedReason?: string
 }
@@ -89,7 +91,7 @@ function ChipThumb({ hostId, a, onRemove, removeLabel }: { hostId: string; a: At
   return <AttachmentThumb name={a.name} image={image} src={src} loading={remote.status === 'loading'} size={a.size} onRemove={onRemove} removeLabel={removeLabel} />
 }
 
-function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilities, asking, pendingInStream, onSwitchToTerminal, lockedReason }: Props) {
+function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilities, asking, pendingInStream, onSwitchToTerminal, lockedReason, active = true }: Props) {
   const t = useI18nStore((s) => s.t)
   const dKey = draftKey(paneKey, hostId, sessionId)
   // The back-end this input runs on: the adapter its pane bound to the key (a worker's), else a terminal session's (U4-2)
@@ -99,7 +101,8 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
   const queue = sendQueueFor(dKey, adapter.port)
   const entries = useSyncExternalStore(queue.subscribe, queue.entries)
   const [draft, setDraft] = useState(() => readDraft(dKey) ?? '')
-  const [hint, setHint] = useState<OutcomeMessage | null>(null)
+  // `sendNow`: a send now put it there, and only such a one may a later send now take away
+  const [hint, setHint] = useState<(OutcomeMessage & { sendNow?: true }) | null>(null)
   const guard = useRef(new DestructiveGuard())
   // Send now (D8): Ctrl+Enter, or Ctrl+X then Ctrl+S inside the chord window. The live capability decides: without it Ctrl+Enter is a plain Enter.
   const canSendNow = adapter.sendNow !== undefined && capabilities?.send_now === 'keys'
@@ -223,19 +226,22 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
   const tb = useTakeBackState(dKey)
   const interrupt = async () => setHint(outcomeMessage(await queue.interrupt()))
   // The queue remembers a press and runs it once, maybe long after (send-now-intent.ts); how it ended is taken from it once, here or on return.
-  useEffect(() => {
+  // A layout effect: the subscription of a pane that was just hidden must be gone before anything else can tell it.
+  useLayoutEffect(() => {
+    if (!active) return
     const tell = () => {
       const n = queue.takeSendNowNotice()
       if (!n) return
-      if (n.kind !== 'nothing_to_send') { setHint(sendNowMessage(n)); return }
+      if (n.kind !== 'nothing_to_send') { setHint({ ...sendNowMessage(n), sendNow: true }); return }
       // it never sends the draft: say so when there is one, read as it is now
       const text = readDraft(dKey) ?? ''
       const drafted = text.trim() !== '' || visibleAttachments(text, readAttachments(dKey)).length > 0 || uploadsOf(dKey).length > 0
-      setHint(drafted ? { key: 'deck.sendnow.draft_only', tone: 'warn' } : null)
+      if (drafted) setHint({ key: 'deck.sendnow.draft_only', tone: 'warn', sendNow: true })
+      else setHint((h) => (h?.sendNow ? null : h))
     }
     tell()
     return queue.subscribe(tell)
-  }, [queue, dKey])
+  }, [queue, dKey, active])
   const sendNow = () => { if (adapter.sendNow) queue.sendNow(adapter.sendNow) }
 
   const hintText = hint ? t(hint.key, hint.params) : ''

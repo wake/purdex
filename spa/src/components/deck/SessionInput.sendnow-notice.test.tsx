@@ -68,6 +68,15 @@ describe('the result of a send now', () => {
 })
 
 describe('nothing to send', () => {
+  it('an empty queue answered after an upload failed leaves the failure on screen', async () => {
+    render(input)
+    await act(async () => { startUploads(KEY, () => Promise.reject(new Error('boom')), [new File(['x'], 'a.txt')]); await vi.advanceTimersByTimeAsync(0) })
+    const failed = hint()
+    expect(failed).toContain('a.txt')
+    await say(empty)
+    expect(hint()).toBe(failed)
+  })
+
   const DRAFT = 'The text in the box has not been sent yet'
 
   it('with text in the box: says it has not been sent', async () => {

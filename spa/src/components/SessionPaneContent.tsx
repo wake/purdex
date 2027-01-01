@@ -189,7 +189,7 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
       <QuestionDock ctx={ctx} />
       <div className="shrink-0">
         <QuickReplies paneKey={ctx.paneKey} hostId={ctx.hostId} sessionId={ctx.sessionId} capabilities={ctx.capabilities} asking={ctx.asking} />
-        <SessionInput {...ctx} onSwitchToTerminal={switchToTerminal} sessionCode={sessionCode} pendingInStream />
+        <SessionInput {...ctx} onSwitchToTerminal={switchToTerminal} sessionCode={sessionCode} pendingInStream active={isActive} />
         <SessionStatusRow sessionCode={sessionCode} tmuxInstance={tmuxInstance} cwd={content.kind === 'tmux-session' ? content.rebuild?.cwd : undefined} ctx={ctx} />
       </div>
     </div>
