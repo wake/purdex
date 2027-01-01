@@ -45,6 +45,16 @@ func (rowsByID) List(context.Context, store.ListOptions) (store.ListPage, error)
 	return store.ListPage{}, errors.New("not used")
 }
 
+type countingStore struct {
+	rowsByID
+	gets *atomic.Int32
+}
+
+func (s countingStore) Get(ctx context.Context, id string) (store.Execution, error) {
+	s.gets.Add(1)
+	return s.rowsByID.Get(ctx, id)
+}
+
 type brokenStore struct{ rowsByID }
 
 func (brokenStore) Get(context.Context, string) (store.Execution, error) {
@@ -262,7 +272,8 @@ func TestCallerRead_EngineError(t *testing.T) {
 func TestCallerRead_OneAtATime(t *testing.T) {
 	first, second, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	f := newGatewayFixture(t, nil)
-	var calls atomic.Int32
+	var calls, gets atomic.Int32
+	f.m.sys.store = countingStore{rowsByID{rowMine: f.self}, &gets}
 	f.m.sys.handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		switch calls.Add(1) {
 		case 1:
@@ -274,11 +285,11 @@ func TestCallerRead_OneAtATime(t *testing.T) {
 		w.Write([]byte(`{}`))
 	})
 	gateway := f.m.CallerGateway()
-	ask := func() chan int {
+	ask := func(target string) chan int {
 		code := make(chan int, 1)
 		go func() {
 			rec := httptest.NewRecorder()
-			r := httptest.NewRequest("GET", RoutePrefix+"/v1/capabilities", nil)
+			r := httptest.NewRequest("GET", RoutePrefix+target, nil)
 			gateway.ServeHTTP(rec, r.WithContext(nexcallers.WithPrincipal(r.Context(), nexcallers.Principal{ID: f.id})))
 			code <- rec.Code
 		}()
@@ -293,11 +304,14 @@ func TestCallerRead_OneAtATime(t *testing.T) {
 		}
 	}
 	f.m.listWait = time.Millisecond
-	a := ask()
+	a := ask("/v1/capabilities")
 	<-first
-	assert.Equal(t, 503, status(ask()), "the slot did not come free in time")
+	for _, target := range []string{"/v1/capabilities", "/v1/executions/" + rowMine, "/v1/executions/" + rowMine + "/events"} {
+		assert.Equal(t, 503, status(ask(target)), "the slot did not come free in time: %s", target)
+	}
+	assert.Zero(t, gets.Load(), "finding the owner waits for the slot too")
 	f.m.listWait = time.Hour
-	b := ask()
+	b := ask("/v1/capabilities")
 	select {
 	case <-second:
 		t.Error("two reads at once")
