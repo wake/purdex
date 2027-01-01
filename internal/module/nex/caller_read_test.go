@@ -55,6 +55,18 @@ func (s countingStore) Get(ctx context.Context, id string) (store.Execution, err
 	return s.rowsByID.Get(ctx, id)
 }
 
+// anyones is a store in which every execution is the one's who asks.
+type anyones struct{ host string }
+
+func (s anyones) Get(ctx context.Context, id string) (store.Execution, error) {
+	p, _ := nexcallers.PrincipalFrom(ctx)
+	return store.Execution{ID: id, PrincipalID: callerPrincipal(s.host, p.ID)}, nil
+}
+
+func (anyones) List(context.Context, store.ListOptions) (store.ListPage, error) {
+	return store.ListPage{}, errors.New("not used")
+}
+
 type brokenStore struct{ rowsByID }
 
 func (brokenStore) Get(context.Context, string) (store.Execution, error) {
@@ -81,12 +93,16 @@ func newGatewayFixture(t *testing.T, answer http.HandlerFunc) *gatewayFixture {
 	return f
 }
 
-func (f *gatewayFixture) get(target string) *httptest.ResponseRecorder {
+func (f *gatewayFixture) request(target string) *http.Request {
 	r := httptest.NewRequest("GET", RoutePrefix+target, nil)
 	r.Header.Set("Authorization", "Bearer x")
 	r.Header.Set(ClientHeader, "tab-1")
+	return r.WithContext(nexcallers.WithPrincipal(r.Context(), nexcallers.Principal{ID: f.id, Name: "chat"}))
+}
+
+func (f *gatewayFixture) get(target string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	f.m.CallerGateway().ServeHTTP(rec, r.WithContext(nexcallers.WithPrincipal(r.Context(), nexcallers.Principal{ID: f.id, Name: "chat"})))
+	f.m.CallerGateway().ServeHTTP(rec, f.request(target))
 	return rec
 }
 
@@ -211,7 +227,8 @@ func TestCallerRead_Query(t *testing.T) {
 func TestCallerEvents_Kinds(t *testing.T) {
 	f := newGatewayFixture(t, answerWith(200, `{"items":[{"seq":1,"kind":"assistant","payload":{"detail":"<"}},
 		{"seq":2,"kind":"execution.terminal","payload":{"turn_id":"t","reason":"error","state":"failed","detail":"`+secretMail+`","added_later":1}},
-		{"seq":3,"kind":"execution.terminal","payload":"`+secretMail+`"}],"next_cursor":1,"added_later":1}`))
+		{"seq":3,"kind":"execution.terminal","payload":"`+secretMail+`"},
+		{"seq":4,"kind":"execution.running","payload":"`+secretMail+`"}, {"seq":5,"payload":"`+secretMail+`"}],"next_cursor":1,"added_later":1}`))
 	events := "/v1/executions/" + rowMine + "/events"
 	rec := f.get(events + "?after=3&limit=4")
 	assert.JSONEq(t, `{"items":[{"seq":1,"kind":"assistant","payload":{"detail":"<"}},

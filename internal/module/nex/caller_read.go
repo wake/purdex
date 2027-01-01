@@ -99,11 +99,7 @@ func (g *callerGateway) read(w http.ResponseWriter, r *http.Request, path string
 	case res.overflow:
 		callerError(w, http.StatusBadGateway, "response_too_large")
 	case res.code()/100 != 2:
-		code := errorCode(res.body.Bytes())
-		if !engineCodePattern.MatchString(code) {
-			code = "engine_error"
-		}
-		callerError(w, res.code(), code)
+		callerRefusal(w, res)
 	default:
 		if obj, err := decodeObject(res.body.Bytes()); err == nil {
 			return obj, true
@@ -111,6 +107,15 @@ func (g *callerGateway) read(w http.ResponseWriter, r *http.Request, path string
 		callerError(w, http.StatusBadGateway, "engine_error")
 	}
 	return nil, false
+}
+
+// callerRefusal passes on that the engine refused, with its code and not its text.
+func callerRefusal(w http.ResponseWriter, res *bufferedResponse) {
+	code := errorCode(res.body.Bytes())
+	if !engineCodePattern.MatchString(code) {
+		code = "engine_error"
+	}
+	callerError(w, res.code(), code)
 }
 
 // inSlot runs fn when no other read does, for all callers together: the engine's database has one connection, a list counts every
@@ -226,12 +231,25 @@ func (g *callerGateway) handleEvents(w http.ResponseWriter, r *http.Request) {
 		callerError(w, http.StatusBadGateway, "engine_error")
 		return
 	}
+	given := events[:0]
 	for _, e := range events {
-		if isString(e["kind"], "execution.terminal") {
-			e["payload"] = callerTerminal(e["payload"])
+		var kind string
+		_ = json.Unmarshal(e["kind"], &kind) // one this cannot read is on no list
+		if payload, ok := callerEvent(kind, e["payload"]); ok {
+			e["payload"] = payload
+			given = append(given, e)
 		}
 	}
-	g.writePage(w, events, page["next_cursor"])
+	g.writePage(w, given, page["next_cursor"])
+}
+
+// callerEvent is an event's payload as a caller gets it; false for an event it does not. The engine was asked for the listed kinds
+// only, and is not relied on for that.
+func callerEvent(kind string, payload json.RawMessage) (json.RawMessage, bool) {
+	if kind == "execution.terminal" {
+		payload = callerTerminal(payload)
+	}
+	return payload, slices.Contains(callerEventKinds, kind)
 }
 
 // callerTerminal is the one event that is rewritten: how the turn ended, without detail. That is an error text of the engine's, and
