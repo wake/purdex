@@ -26,7 +26,7 @@ export interface DeckFooterContext {
   /** A question is waiting for the person: the input says so in its placeholder. */
   asking: boolean
   /** The card in front can only be answered in the terminal: the placeholder says that instead. Never for a worker. */
-  askingInTerminal: boolean
+  askingInTerminal?: boolean
   /** A question with no open card (`terminal-ask`): the dock draws it read-only when it has no card of its own. */
   terminalAsk?: OpenAsk
 }
