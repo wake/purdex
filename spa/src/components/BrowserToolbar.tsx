@@ -8,6 +8,7 @@ import {
   DotsThree,
 } from '@phosphor-icons/react'
 import { HostBadge } from './HostBadge'
+import { PRESSED } from './title-bar-styles'
 import { resolveHostBadge } from '../lib/host-color'
 import { hostLabel, useHostLook } from '../lib/host-look'
 import { normalizeUrl } from '../lib/url-utils'
@@ -141,7 +142,7 @@ export function BrowserToolbar({
           aria-label={t('browser.pick')}
           title={t('browser.pick')}
           aria-pressed={picking}
-          className={`${navBtnClass} ${picking ? 'bg-surface-hover text-accent' : ''}`}
+          className={`${navBtnClass} ${picking ? PRESSED : ''}`}
           disabled={pickDisabled}
           onClick={onPick}
         >

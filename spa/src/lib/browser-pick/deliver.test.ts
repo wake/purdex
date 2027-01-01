@@ -43,7 +43,6 @@ describe('deliverPicked', () => {
 
   it.each([
     ['two are beside it', [target('p1'), target('p2')]],
-    ['the one beside it has no input', [target('p1', { ready: false }), target('p2', { sameTab: false })]],
     ['they are in other tabs', [target('p1', { sameTab: false }), target('p2', { sameTab: false, ready: false })]],
   ])('asks when %s', async (_when, targets) => {
     h.targets = targets
@@ -52,6 +51,15 @@ describe('deliverPicked', () => {
     expect(menu.mock.calls).toEqual([['b', [{ id: 'p1', label: 'p1' }, { id: 'p2', label: 'p2' }], { label: 'browser.pick_copy', text: h.insert.mock.calls[0][1] }]])
     expect(h.insert.mock.calls[0][0]).toBe('p2')
     expect(h.activate.mock.calls).toEqual([['t-p2', 'p2']])
+  })
+
+  it('passes over one beside it that has no box to type in', async () => {
+    h.targets = [target('p1', { ready: false }), target('p2')]
+    await deliver()
+    expect(h.insert.mock.calls.map(([id]) => id)).toEqual(['p2'])
+    h.targets = [target('p1', { ready: false }), target('p3', { sameTab: false, ready: false })]
+    await deliver()
+    expect(menu.mock.calls.map(([, offered]) => offered)).toEqual([[{ id: 'p3', label: 'p3' }]])
   })
 
   it('is meant for that conversation only, while the text waits for an input', async () => {
