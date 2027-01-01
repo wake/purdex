@@ -4,6 +4,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react'
 import { SessionInput } from './SessionInput'
+import { clearAllUploads, startUploads } from '../../lib/conversations/attachment-upload'
 import { clearAllDrafts, draftKey, readDraft } from '../../lib/conversations/draft-memory'
 import { UNDO_MS, clearAllSendQueues, sendQueueFor } from '../../lib/conversations/send-queue'
 import { bindAdapter, clearAllAdapters } from '../../lib/conversations/deck-adapter'
@@ -40,7 +41,7 @@ beforeEach(() => {
     return Promise.resolve(new Response(JSON.stringify({ outcome: 'handed', mode: 'fill' })))
   })
 })
-afterEach(() => { cleanup(); clearAllDrafts(); clearAllSendQueues(); clearAllAdapters(); clearAllTakeBack(); vi.useRealTimers() })
+afterEach(() => { cleanup(); clearAllDrafts(); clearAllSendQueues(); clearAllAdapters(); clearAllTakeBack(); clearAllUploads(); vi.useRealTimers() })
 
 describe('send now by key', () => {
   it('Ctrl+Enter calls send-now and not submit; the draft stays; the notice says the reply may be interrupted', async () => {
@@ -126,6 +127,26 @@ describe('send now by key', () => {
     const asked = screen.getByTestId('session-input-hint').textContent
     await act(async () => { ctrl('Enter'); await vi.advanceTimersByTimeAsync(0) })
     await act(async () => { fireEvent.keyDown(box(), { key: 'Enter' }); await vi.advanceTimersByTimeAsync(0) })
+    expect(box().value).toBe('rm -rf /')
+    expect(screen.getByTestId('session-input-hint').textContent).toBe(asked)
+    expect(sendQueueFor(KEY, () => unboundSendPort(H, SID)).entries()).toHaveLength(0)
+  })
+
+  // the same for any other way the question leaves the screen: a question nobody sees is not answered by the next Enter
+  it.each([
+    ['an interrupt', () => { fireEvent.click(screen.getByRole('button', { name: 'Interrupt' })) }],
+    ['a failed upload', () => { startUploads(KEY, () => Promise.reject(new Error('boom')), [new File(['x'], 'a.txt')]) }],
+  ])('%s takes the confirmation off the screen: the next Enter asks again', async (_, away) => {
+    const base = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((h: string, path: string) => (path.endsWith('/interrupt') ? new Promise<Response>(() => {}) : base(h, path)))
+    mount()
+    const enter = () => act(async () => { fireEvent.keyDown(box(), { key: 'Enter' }); await vi.advanceTimersByTimeAsync(0) })
+    fireEvent.change(box(), { target: { value: 'rm -rf /' } })
+    await enter()
+    const asked = screen.getByTestId('session-input-hint').textContent
+    await act(async () => { away(); await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.queryByText(asked!)).toBeNull()
+    await enter()
     expect(box().value).toBe('rm -rf /')
     expect(screen.getByTestId('session-input-hint').textContent).toBe(asked)
     expect(sendQueueFor(KEY, () => unboundSendPort(H, SID)).entries()).toHaveLength(0)

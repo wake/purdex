@@ -219,6 +219,8 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
     // the draft holds the short `[Image #N]`; what is sent is the marker the agent reads (the draft itself stays as it is until it is sent)
     const plan = planSend(expandPlaceholders(draft, shown))
     if (!plan.ok) { if (plan.refusal !== 'empty') say({ key: REFUSAL_KEY[plan.refusal], tone: 'warn' }); return }
+    // a question that is no longer on screen has not been answered, however it left
+    if (hint?.key !== 'deck.send.confirm') guard.current.reset()
     if (guard.current.check(plan.text) === 'confirm') { say({ key: 'deck.send.confirm', tone: 'warn' }); return }
     // the queue keeps the box as typed (placeholders) and its chips (previews alive) while the App holds the message: Undo and Up bring it back whole
     queue.enqueue(plan.text, { draft, chips: takeAttachments(dKey) })
@@ -253,8 +255,7 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
     tell()
     return queue.subscribe(tell)
   }, [queue, dKey, active])
-  // `say` first: the result may come back at once. The asked 「really send?」 goes with its line.
-  const sendNow = () => { if (adapter.sendNow) { say(null); guard.current.reset(); queue.sendNow(adapter.sendNow) } }
+  const sendNow = () => { if (adapter.sendNow) { say(null); queue.sendNow(adapter.sendNow) } } // `say` first: the result may come back at once
 
   return (
     <div data-testid="session-input">
