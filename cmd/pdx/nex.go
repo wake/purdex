@@ -37,11 +37,15 @@ const nexUsage = "usage: pdx nex [--addr <url>] [--token <t>] [--config <path>] 
 	"       (argv is visible to other local users; the environment is not)\n" +
 	"       --addr requires --token or PDX_NEX_TOKEN: config.toml's token is only used for the local daemon\n" +
 	"       --addr is http(s)://host[:port][/path] (no query/fragment; a trailing slash is stripped)\n" +
-	"       subcommands: delegate, ls, show, watch, events, attach, send, interrupt, archive, terminate, host"
+	"       subcommands: delegate, ls, show, watch, events, attach, send, interrupt, archive, terminate, host\n" +
+	"       pdx nex caller create|list|revoke ...  (scoped caller tokens; `pdx nex caller` shows the flags)"
 
 // runNexMain is the `pdx nex` switch target: it wires runNex to the real
 // process environment, config.Load, and probeNexCapabilities.
 func runNexMain(args []string) {
+	if isNexCaller(args) { // this daemon's own, not a subcommand of Nexen's CLI
+		runNexCallerMain(args[1:])
+	}
 	os.Exit(runNex(args, os.Stdout, os.Stderr, os.Getenv, config.Load, probeNexCapabilities))
 }
 
