@@ -62,7 +62,8 @@
 // (`lib/nex/transcript-scroll-memory`): scrollTop, the flag, the view, the
 // first turn still on screen, and the anchor — the first turn still on
 // screen, with its offset from the box's top (#1534). The first call after a
-// mount reads it back: at the bottom → the jump to the bottom as ever;
+// mount reads it back: at the bottom → the jump to the bottom as ever (the
+// bottom of a history window is put back by its anchor instead);
 // elsewhere, the same view puts the anchor back at its offset, so turns that
 // landed while the pane was unmounted do not shift the reader (scrollTop when
 // the turn is not drawn), and the other view — a different height — brings
@@ -248,7 +249,7 @@ export function useTranscriptScroll(
     const m = mem.current
     if (!m) return
     writeScrollMemo(m.paneId, {
-      scrollTop: el.scrollTop, atBottom: atBottom.current, view: m.view, firstTurn: firstVisibleTurn(el),
+      scrollTop: el.scrollTop, atBottom: atBottom.current, view: m.view, firstTurn: firstVisibleTurn(el), detached: m.detached,
       anchor: anchors.current ? firstVisibleAnchor(el, anchors.current) : undefined,
     })
   }, [])
@@ -323,7 +324,8 @@ export function useTranscriptScroll(
   const restore = useCallback((el: HTMLDivElement): boolean => {
     const m = mem.current
     const memo = m && readScrollMemo(m.paneId)
-    if (!m || !memo || memo.atBottom) return false
+    // The bottom of a history window is not the end of the conversation: a page may have landed below while the reader was away.
+    if (!m || !memo || (memo.atBottom && !(memo.detached && memo.anchor && turnAt(el, memo.anchor.index)))) return false
     // An element's offset inside the box, like scrollIntoView({ block: 'start' })
     // but without scrolling any ancestor.
     const boxTop = el.getBoundingClientRect().top

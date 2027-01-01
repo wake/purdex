@@ -27,6 +27,8 @@ export interface ScrollMemo {
   firstTurn: number | null
   /** Absent when nothing anchorable was on screen. */
   anchor?: ScrollAnchor
+  /** Written from a history window: its bottom is not the end of the conversation. */
+  detached?: boolean
 }
 
 const memos = new Map<string, ScrollMemo>()

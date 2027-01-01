@@ -66,6 +66,8 @@ export function ChatPane({ paneId, conversation, title, isActive, isFocusTarget,
   const onCancelJump = useCallback(() => { if (hostId && sessionId) useConversationStore.getState().cancelJump(hostId, sessionId) }, [hostId, sessionId])
   const onLoadOlder = useCallback(() => { if (hostId && sessionId) void useConversationStore.getState().loadBefore(hostId, sessionId) }, [hostId, sessionId])
 
+  const onLoadNewer = useCallback(() => { if (hostId && sessionId) void useConversationStore.getState().loadAfter(hostId, sessionId) }, [hostId, sessionId])
+
   // ⌘F searches this conversation — only while the focus is in this pane (the terminal's and the editor's ⌘F are not ours).
   const onFindKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (conversation.state !== 'ready' || !isFindShortcut(e.nativeEvent) || fromRightPanel(e.target)) return
@@ -95,7 +97,7 @@ export function ChatPane({ paneId, conversation, title, isActive, isFocusTarget,
     const { entry } = ready
     body = (
       <ChatView paneKey={paneId} hostId={ready.hostId} sessionId={ready.sessionId} title={entry.doc.header?.title || title}
-        status={entry.doc.header?.status ?? 'unknown'} pending={firstPagePending(entry)} queued={entry.doc.header?.queued} background={entry.doc.header?.background} turns={entry.doc.turns} hasMoreBefore={entry.doc.hasMoreBefore} paging={entry.paging} generation={entry.doc.generation} detached={entry.doc.detached} onReturnToLive={onReturnToLive} onCancelJump={onCancelJump} onLoadOlder={onLoadOlder} onSwitchToTerminal={onSwitchToTerminal}
+        status={entry.doc.header?.status ?? 'unknown'} pending={firstPagePending(entry)} queued={entry.doc.header?.queued} background={entry.doc.header?.background} turns={entry.doc.turns} hasMoreBefore={entry.doc.hasMoreBefore} paging={entry.paging} pagingNewer={entry.pagingNewer} onLoadNewer={onLoadNewer} generation={entry.doc.generation} detached={entry.doc.detached} onReturnToLive={onReturnToLive} onCancelJump={onCancelJump} onLoadOlder={onLoadOlder} onSwitchToTerminal={onSwitchToTerminal}
         input={footer?.(footerContext(paneId, ready.hostId, ready.sessionId, entry.doc, items, onSwitchToTerminal))}
         active={isActive && isFocusTarget} visible={isActive} capabilities={entry.doc.capabilities ?? undefined} />
     )
