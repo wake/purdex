@@ -39,7 +39,7 @@ export function terminalAdapter(hostId: string, sessionId: string, sessionCode?:
     canSend: (capabilities) => capabilities === undefined || capabilities.send === 'prompt' || capabilities.send === 'keys',
     recall: true,
     takeBack: typedRecall(hostId, target),
-    sendNow: typedSendNow(hostId, target),
+    sendNow: typedSendNow(hostId, sessionId, target),
     // a message Claude Code queued while busy is written to the transcript when it reads it (source `queued`, no client_msg_id), minutes later
     port: () => ({ ...typedSendPort(hostId, sessionId, target), echo: ECHO }),
     upload: sessionCode ? (file, o) => agentUploadToPath(hostId, file, sessionCode, o) : null,

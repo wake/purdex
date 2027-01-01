@@ -59,6 +59,22 @@ describe('takeBack (K-2b)', () => {
   })
 })
 
+describe('sendNow (#4593)', () => {
+  const press = async (sessionId: string) => {
+    // an old daemon ignores the extra field and answers as ever
+    fetchMock.mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ outcome: 'sent_now' }))))
+    await expect(terminalAdapter(H, sessionId, 'dev001', () => ({ code: 'dev001', instance: 'g1' })).sendNow!()).resolves.toEqual({ kind: 'sent_now' })
+    return JSON.parse(fetchMock.mock.calls[0][2].body)
+  }
+
+  it('names the conversation it was made for', async () => {
+    expect((await press('s1')).expected_session_id).toBe('s1')
+  })
+  it('with no session id the field is left out', async () => {
+    expect(await press('')).not.toHaveProperty('expected_session_id')
+  })
+})
+
 describe('the fallback port', () => {
   it('a queue made before any adapter was bound cannot submit (no request, a rejected outcome) but can interrupt through the mod route', async () => {
     fetchMock.mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ status: 'accepted' }))))
