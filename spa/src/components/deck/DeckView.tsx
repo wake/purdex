@@ -19,7 +19,7 @@ import { ToBottomButton } from './ToBottomButton'
 import { NewerBelowRow } from './NewerBelowRow'
 import { DeckItem } from './DeckItem'
 import { useJumpTarget } from './useJumpTarget'
-import { lastJumpSeq } from '../../lib/conversations/jump-memory'
+import { useGoToEnd } from './useGoToEnd'
 import { FindBar } from './FindBar'
 import { focusSessionInput } from './focus-input'
 import { closeFind, findKey, useFindState } from '../../lib/conversations/find-memory'
@@ -28,7 +28,7 @@ import type { SearchUnit } from '../../lib/nex/transcript-search'
 import { firstUserId } from '../../lib/conversations/deck-format'
 import { DoneTurnLine, LiveTurnLine } from './TurnLines'
 import { PendingTail } from './PendingTail'
-import { queuedSignature, shownHeaderQueue, useOnUserSend, usePendingEntries } from '../../hooks/usePending'
+import { queuedSignature, shownHeaderQueue, usePendingEntries } from '../../hooks/usePending'
 import { liveLine } from '../../lib/conversations/turn-line'
 import { DeckRevealContext, EAGER_TURNS, useDeckReveal } from './deck-reveal'
 import { speechStartIds } from '../../lib/conversations/deck-speech'
@@ -141,24 +141,9 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
   const headerQueued = shownHeaderQueue(doc.header?.queued, doc.header?.status)
   const queuedSig = queuedSignature(headerQueued)
   useEffect(() => { if (!empty) follow() }, [follow, doc.turns, empty, liveOn, pending, queuedSig])
-  // The intent to reach the end: armed only when its own returnToLive call says it landed on the live window, and void once a jump was
-  // requested after the press (#4273). `armed` holds the jump seq of the press.
-  const armed = useRef<number | null>(null)
-  const [landed, setLanded] = useState(0)
-  const { toBottom: scrollToBottom } = scroll
-  useEffect(() => {
-    const at = armed.current
-    if (at === null) return
-    armed.current = null
-    if (lastJumpSeq(findMemory) === at) scrollToBottom()
-  }, [landed, findMemory, scrollToBottom])
-  const toBottom = useCallback(() => {
-    if (!doc.detached) { useConversationStore.getState().cancelJump(hostId, sessionId); scrollToBottom(); return }
-    const at = lastJumpSeq(findMemory)
-    void useConversationStore.getState().returnToLive(hostId, sessionId).then((ok) => { if (ok) { armed.current = at; setLanded((n) => n + 1) } })
-  }, [doc.detached, hostId, sessionId, findMemory, scrollToBottom])
-  // A message sent from a history window would never show in it (#4567).
-  useOnUserSend(paneId, hostId, sessionId, useCallback(() => { if (doc.detached) toBottom() }, [doc.detached, toBottom]))
+  const returnToLive = useCallback(() => { void useConversationStore.getState().returnToLive(hostId, sessionId) }, [hostId, sessionId])
+  const cancelJump = useCallback(() => useConversationStore.getState().cancelJump(hostId, sessionId), [hostId, sessionId])
+  const toBottom = useGoToEnd({ paneId, hostId, sessionId, jumpKey: findMemory, detached: doc.detached, drawn: !empty, scrollToBottom: scroll.toBottom, returnToLive, cancelJump })
 
   // Older pages (see useOlderTurns): asked for at the top, again when a page landed and the reader is still there, with a back-off
   // when one fails; the place kept across the page landing above.
