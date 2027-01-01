@@ -543,6 +543,7 @@ async function pqSubmit($, job) {
 // `dropped` (a dropped fill promises that nothing was left in the composer).
 async function pqFill($, job) {
   const cur = await $.prompt.read()
+  if (ev.switching || ev.sid !== job.sessionId) return pqOut('dropped', 'session_changed') // again, no await before the fill: the read takes time
   if (!isObject(cur) || typeof cur.text !== 'string') return pqOut('dropped', 'no_composer') // fail closed: we cannot see the composer
   if (cur.text !== '' && cur.text !== job.expect) return pqOut('dropped', 'input_not_empty', composerText(cur.text))
   try {

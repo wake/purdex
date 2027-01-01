@@ -2447,6 +2447,25 @@ test('a matching expect whose fill a dialog refuses is dropped and the words sta
   expect(pqResult(w)[0].body).toMatchObject({ status: 'dropped', reason: 'refused' })
 })
 
+// The conversation can change while prompt.read is out. Mutation gate: check the session only before the read -> red.
+for (const [name, switched] of [['a /clear has begun', false], ['the session has switched', true]] as [string, boolean][]) {
+  test(`a fill whose read comes back after ${name} is dropped session_changed, with no text and no fill`, async ($, on) => {
+    let answerRead: (() => void) | undefined
+    const w = evWorld(on, { promptNext: nextOnce(FJOB()), read: () => new Promise((r) => { answerRead = () => r({ text: HELD, cursor: 0 }) }) })
+    await start($, w)
+    await w.clock.settle()
+    await end($, 'clear', SID1)
+    if (switched) {
+      w.sid = SID2
+      await $.classic.SessionStart({ source: 'clear' })
+    }
+    answerRead!()
+    await w.clock.settle()
+    expect(w.fillCalls).toHaveLength(0)
+    expect(pqResult(w)[0].body).toEqual({ stream: expect.any(String), job_id: 'pj-' + PJ, status: 'dropped', reason: 'session_changed' })
+  })
+}
+
 test('composerText cuts at the daemon\'s byte limit and says so', () => {
   expect(composerText('ab')).toEqual({ text: 'ab' })
   expect(composerText('é'.repeat(8193))).toEqual({ text: 'é'.repeat(8192), truncated: true })
