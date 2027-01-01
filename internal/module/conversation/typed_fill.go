@@ -116,16 +116,20 @@ func (m *Module) enter(w http.ResponseWriter, c *typedCtx, res promptq.Result, t
 
 // cleanup clears our text out of the composer (best effort, one retry) and always lets the row reach an end state: when both
 // tries fail the row is settled as cleanup_gave_up, so it stops counting toward the open typed rows. reason is why the
-// message was not sent ("" when the caller does not answer with one). false: our text may still be in the composer;
-// not_clearable counts as clean, the row has nothing of ours left to clear (cleared already, or its Enter was marked).
-// Callers hold the locks.
+// message was not sent ("" when the caller does not answer with one). false: our text may still be in the composer. Clean
+// means the mod cleared it, or the row already says cleared; any other not_clearable row (evicted by the sweep while tmux
+// hung, say) leaves nothing to ask with but proves nothing about the composer. Callers hold the locks.
 func (m *Module) cleanup(td *typedDeps, id, reason string) bool {
 	for i := 0; i < 2; i++ {
 		ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 		res, err := td.q.ClearFilled(ctx, id, reason)
 		cancel()
-		if err == nil && (res.Status == promptq.Accepted || res.Reason == "not_clearable") {
+		if err == nil && res.Status == promptq.Accepted {
 			return true
+		}
+		if err == nil && res.Reason == "not_clearable" {
+			row, ok := td.q.Lookup(id)
+			return ok && row.Phase == promptq.PhaseCleared && row.Reason != "cleanup_gave_up"
 		}
 	}
 	_ = td.q.MarkGaveUp(id)

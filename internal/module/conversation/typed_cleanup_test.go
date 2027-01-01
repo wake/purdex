@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"context"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -76,4 +77,40 @@ func TestTypedCleanup_EveryReasonIsReplayedAsItWas(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A row the sweep evicted while tmux hung: nothing is left to clear it with, so our text may still be in the composer.
+func TestTypedCleanup_ARowSweptBeforeTheCleanupIsNotCalledClean(t *testing.T) {
+	te := newTEnv(t)
+	te.keys.errs = []error{tmux.ErrPaneBusy}
+	te.keys.onCall = func(keyCall) {
+		te.skew.Store(int64(promptq.OpenTypedMaxAge + time.Minute))
+		_, _ = te.q.SubmitFill(context.Background(), "other-session", "sweeper", "y") // any later submit sweeps
+	}
+	answer(t, te.submit("sw1", "x"), 409, "refused", "fill", "text_left_in_terminal")
+	assert.Zero(t, te.fm.count(promptq.KindClearIf), "the row is gone: no clear can be asked for")
+	answer(t, te.submit("sw1", "x"), 200, "unknown", "fill", "")
+	assert.Equal(t, 1, te.fm.count(promptq.KindFill), "a replay never fills again")
+}
+
+// settledEntering settles the row some other way, then refuses the Enter mark: ClearFilled then answers not_clearable.
+type settledEntering struct {
+	TypedQueue
+	settle func(id string) error
+}
+
+func (q settledEntering) MarkEntering(id string) error {
+	if err := q.settle(id); err != nil {
+		return err
+	}
+	return promptq.ErrBadTransition
+}
+
+func TestTypedCleanup_ARowAlreadySettledIsCleanUnlessItGaveUp(t *testing.T) {
+	te := newTEnv(t)
+	te.mod.td.q = settledEntering{te.q, func(id string) error { return te.q.MarkCleared(id, "") }}
+	answer(t, te.submit("as1", "x"), 409, "refused", "", "conflict")
+	te2 := newTEnv(t)
+	te2.mod.td.q = settledEntering{te2.q, te2.q.MarkGaveUp}
+	answer(t, te2.submit("as2", "x"), 409, "refused", "fill", "text_left_in_terminal")
 }
