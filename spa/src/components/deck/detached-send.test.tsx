@@ -23,6 +23,16 @@ const views = {
   deck: (detached: boolean) => <DeckView paneId="p-send" hostId="h" sessionId="s" entry={entry(detached)} footer={footer} />,
   chat: (detached: boolean) => <ChatPane paneId="p-send" title="t" isActive isFocusTarget={false} footer={footer} conversation={{ state: 'ready', hostId: 'h', sessionId: 's', entry: entry(detached) }} />,
 }
+/** Puts the reader away from the end, so that a scroll seen later is the intent's and not the follow of the stream. */
+const scrolledUp = (box: HTMLElement) => {
+  Object.defineProperty(box, 'scrollHeight', { configurable: true, value: 2000 })
+  Object.defineProperty(box, 'clientHeight', { configurable: true, value: 500 })
+  Object.defineProperty(box, 'scrollTop', { configurable: true, writable: true, value: 300 })
+  fireEvent.scroll(box)
+  const scrollTo = vi.fn()
+  box.scrollTo = scrollTo as never
+  return scrollTo
+}
 const send = async () => {
   const box = screen.getByRole('textbox')
   fireEvent.change(box, { target: { value: 'hello' } })
@@ -39,22 +49,26 @@ afterEach(() => { cleanup(); clearAllDrafts(); clearAllSendQueues(); forgetScrol
 
 describe.each(['deck', 'chat'] as const)('sending from a history window in the %s', (view) => {
   it('goes back to the live window and then to the bottom', async () => {
-    render(views[view](true))
-    const box = screen.getByTestId(`${view}-scroll`)
-    const scrollTo = vi.fn()
-    box.scrollTo = scrollTo as never
+    const { rerender } = render(views[view](true))
+    const scrollTo = scrolledUp(screen.getByTestId(`${view}-scroll`))
     await send()
     expect(returnToLive).toHaveBeenCalledTimes(1)
     expect(returnToLive).toHaveBeenCalledWith('h', 's')
+    expect(scrollTo).not.toHaveBeenCalled() // the history window is still up
+    rerender(views[view](false))
     expect(scrollTo).toHaveBeenCalled()
   })
 
-  it('in the live window asks for nothing', async () => {
+  it('in the live window drops a jump still being read and leaves a reader who scrolled up where they are', async () => {
     render(views[view](false))
+    const box = screen.getByTestId(`${view}-scroll`)
+    const scrollTo = scrolledUp(box)
     await send()
     expect(screen.getByTestId('queued-message')).toBeInTheDocument()
     expect(returnToLive).not.toHaveBeenCalled()
-    expect(cancelJump).not.toHaveBeenCalled() // a jump still being read is not the send's to drop
+    expect(cancelJump).toHaveBeenCalledWith('h', 's') // the later action wins
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect(box.scrollTop).toBe(300)
   })
 
   it('sending a failed message again goes back too', async () => {

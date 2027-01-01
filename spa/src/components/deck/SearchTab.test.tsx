@@ -6,7 +6,7 @@ import { emptyDoc } from '../../lib/conversations/model'
 import { ConversationApiError, type SearchHit, type SearchPage } from '../../lib/conversations/api'
 import { clearAllFinds, closeFind, findKey, patchFind, readFind, requestFind } from '../../lib/conversations/find-memory'
 import { agentUnitId, userUnitId } from '../../lib/conversations/find-units'
-import { forgetJumpsOfPane, readJump } from '../../lib/conversations/jump-memory'
+import { forgetJumpsOfPane, readJump, takeEnd, wantEnd } from '../../lib/conversations/jump-memory'
 import { forgetSidebar, openSidebarTab, readSidebar } from '../../lib/conversations/sidebar-memory'
 import type { ConversationItem, Turn } from '../../lib/conversations/types'
 import { formatHandoffTime } from '../../lib/relay/handoff-time'
@@ -380,5 +380,27 @@ describe('SearchTab: a click', () => {
     expect(readSidebar(P, B).tab).toBe('search')
     expect(readFind(KEY).seek).toBe(0)
     expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('u9') })
+  })
+})
+
+// #4567: also on the path that ends in `seekFind`, which asks jump-memory for nothing
+describe('SearchTab: a click is the later action', () => {
+  it('voids a pending "take me to the end" at once, before the jump answers', async () => {
+    jumpTo.mockReturnValue(new Promise(() => {}))
+    await mount()
+    await type('needle')
+    wantEnd(KEY)
+    await click()
+    expect(takeEnd(KEY)).toBe(false)
+  })
+
+  it('and stays void when the hit goes to the ⌘F bar', async () => {
+    await mount()
+    await type('needle')
+    wantEnd(KEY)
+    const { seek } = readFind(KEY)
+    await click()
+    expect(readFind(KEY).seek).toBe(seek + 1)
+    expect(takeEnd(KEY)).toBe(false)
   })
 })

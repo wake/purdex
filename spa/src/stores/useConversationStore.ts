@@ -407,7 +407,8 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       const id = ++rt.navId
       rt.nav?.abort()
       rt.nav = null
-      await rereadNewest(key, rt)
+      // a read of the newest window already out is this one too; one that failed and waits for its retry is started over now
+      await (rt.returning ?? rereadNewest(key, rt))
       const doc = get().byKey[key]?.doc
       // the cursor was emptied above: only a window that landed gives it one again, so an empty one means this read failed
       return runtimes.get(key) === rt && rt.navId === id && doc?.detached === false && doc.cursor !== ''

@@ -2,7 +2,7 @@
 // detail. Bubbles, ONE row per chain of work (click → the right panel shows that chain), a file chip, peer messages as one
 // line, a header whose second line is what the agent is doing now. Everything arrives as props; nothing here finds the deck,
 // reads a store or switches to the terminal by itself. Open panel and scroll live in modules keyed by the pane (tab-hosted).
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode, type UIEvent } from 'react'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { buildChat, type ChatEntry } from '../../lib/conversations/chat-model'
 import { usePaneFoldStore } from '../../lib/conversations/fold-memory'
@@ -17,7 +17,7 @@ import { ConversationHostContext } from './conversation-host'
 import { PeerLine } from './ChatPeerLine'
 import { ChatHeader } from './ChatHeader'
 import { useJumpTarget } from './useJumpTarget'
-import { lastJumpSeq } from '../../lib/conversations/jump-memory'
+import { useGoToEnd } from './useGoToEnd'
 import { FindBar } from './FindBar'
 import { focusSessionInput } from './focus-input'
 import { closeFind, findKey, useFindState } from '../../lib/conversations/find-memory'
@@ -33,7 +33,7 @@ import { NewerBelowRow } from './NewerBelowRow'
 import { DoneTurnLine, LiveTurnLine } from './TurnLines'
 import { liveLine } from '../../lib/conversations/turn-line'
 import { PendingTail } from './PendingTail'
-import { queuedSignature, shownHeaderQueue, useOnUserSend, usePendingEntries } from '../../hooks/usePending'
+import { queuedSignature, shownHeaderQueue, usePendingEntries } from '../../hooks/usePending'
 import type { Capabilities, HeaderBackground, HeaderQueued } from '../../lib/conversations/types'
 import { UnreadableState, type UnreadableReason } from './UnreadableState'
 
@@ -136,24 +136,9 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
   const headerQueued = shownHeaderQueue(queued, status)
   const queuedSig = queuedSignature(headerQueued)
   useEffect(() => { follow() }, [follow, entries, liveOn, pending, queuedSig])
-  // The intent to reach the end: armed only when its own returnToLive call says it landed on the live window, and void once a jump was
-  // requested after the press (#4273). `armed` holds the jump seq of the press.
-  const armed = useRef<number | null>(null)
-  const [landed, setLanded] = useState(0)
-  const { toBottom: scrollToBottom } = scroll
-  useEffect(() => {
-    const at = armed.current
-    if (at === null) return
-    armed.current = null
-    if (lastJumpSeq(findMemory) === at) scrollToBottom()
-  }, [landed, findMemory, scrollToBottom])
-  const toBottom = useCallback(() => {
-    if (!detached) { onCancelJump?.(); scrollToBottom(); return }
-    const at = lastJumpSeq(findMemory)
-    void onReturnToLive?.().then((ok) => { if (ok) { armed.current = at; setLanded((n) => n + 1) } })
-  }, [detached, onReturnToLive, onCancelJump, findMemory, scrollToBottom])
-  // A message sent from a history window would never show in it (#4567).
-  useOnUserSend(paneKey, hostId, sessionId ?? '', useCallback(() => { if (detached) toBottom() }, [detached, toBottom]))
+  const returnToLive = useCallback(() => { void onReturnToLive?.() }, [onReturnToLive])
+  const cancelJump = useCallback(() => onCancelJump?.(), [onCancelJump])
+  const toBottom = useGoToEnd({ paneId: paneKey, hostId, sessionId: sessionId ?? '', jumpKey: findMemory, detached: !!detached, drawn: hasItems, scrollToBottom: scroll.toBottom, returnToLive, cancelJump })
   const [boxEl, setBoxEl] = useState<HTMLDivElement | null>(null)
   const setBox = useCallback((node: HTMLDivElement | null) => { setBoxEl(node); attach(node) }, [attach])
   // Older pages as the reader goes up (the deck's rule, useOlderTurns); the place is kept when one lands above.

@@ -6,7 +6,7 @@ import { emptyDoc } from '../../lib/conversations/model'
 import { ConversationApiError, type PromptEntry, type PromptsPage } from '../../lib/conversations/api'
 import { findKey } from '../../lib/conversations/find-memory'
 import { userUnitId } from '../../lib/conversations/find-units'
-import { forgetJumpsOfPane, readJump } from '../../lib/conversations/jump-memory'
+import { forgetJumpsOfPane, readJump, takeEnd, wantEnd } from '../../lib/conversations/jump-memory'
 import { forgetSidebar, openSidebarTab, readSidebar, rebindSidebar, setSidebarList } from '../../lib/conversations/sidebar-memory'
 import type { ConversationItem, Snapshot, Turn } from '../../lib/conversations/types'
 import { formatHandoffTime } from '../../lib/relay/handoff-time'
@@ -118,6 +118,16 @@ describe('PromptsTab', () => {
     await act(async () => { done('ok') })
     expect(readJump(KEY)).toMatchObject({ unitId: userUnitId('u1'), turnIndex: 1 })
   })
+
+  // #4567: the click is the later action from the moment it is made, not from the moment its jump answers (or fails)
+  it.each([['is still being read', () => new Promise<string>(() => {})], ['answers not_ready', async () => 'not_ready']])(
+    'a click whose jump %s voids a pending "take me to the end"', async (_name, answer) => {
+      jumpTo.mockImplementation(answer)
+      await mount()
+      wantEnd(KEY)
+      await click('old words')
+      expect(takeEnd(KEY)).toBe(false)
+    })
 
   it.each(['item_not_found', 'item_not_shown'])('%s says so under the row and jumps nowhere', async (code) => {
     jumpTo.mockResolvedValue(code)

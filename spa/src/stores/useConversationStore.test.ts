@@ -517,6 +517,68 @@ describe('paging and jumping', () => {
 
   it('a jump made while returnToLive is out wins: the jump answers first', () => jumpedOver('jump first'))
 
+  const detach = async () => {
+    await live({ total: 10 })
+    api.snapshot.mockImplementationOnce(async () => snap([turn(2, [user('u2', 0)])], { hasMore: true, total: 10 }))
+    await useConversationStore.getState().jumpTo(H, S, 'u2')
+  }
+  const newestSnap = () => snap([turn(9, [user('u9', 0)])], { hasMore: true, total: 10, cursor: 'e:20' })
+
+  it('a second returnToLive while the read is out shares it instead of starting over', async () => {
+    await detach()
+    const gate = deferred<Snapshot>()
+    api.snapshot.mockReset().mockImplementation(() => gate.promise)
+    const first = useConversationStore.getState().returnToLive(H, S)
+    const second = useConversationStore.getState().returnToLive(H, S)
+    expect(api.snapshot).toHaveBeenCalledTimes(1)
+    gate.resolve(newestSnap())
+    expect(await first).toBe(false)
+    expect(await second).toBe(true)
+    expect(entry()?.doc.detached).toBe(false)
+  })
+
+  it('a press while a failed read waits to be retried reads at once', async () => {
+    await detach()
+    api.snapshot.mockReset().mockRejectedValueOnce(new ConversationApiError(503, 'busy')).mockImplementationOnce(async () => newestSnap())
+    expect(await useConversationStore.getState().returnToLive(H, S)).toBe(false)
+    expect(await useConversationStore.getState().returnToLive(H, S)).toBe(true)
+    expect(api.snapshot).toHaveBeenCalledTimes(2)
+  })
+
+  it('a press while a jump waits for returnToLive voids the jump', async () => {
+    await detach()
+    const gate = deferred<Snapshot>()
+    api.snapshot.mockReset().mockImplementation(() => gate.promise)
+    void useConversationStore.getState().returnToLive(H, S)
+    const jump = useConversationStore.getState().jumpTo(H, S, 'u5')
+    const back = useConversationStore.getState().returnToLive(H, S)
+    gate.resolve(newestSnap())
+    expect(await jump).toBe('superseded')
+    expect(await back).toBe(true)
+    expect(api.snapshot).toHaveBeenCalledTimes(1) // the jump never read
+    expect(entry()?.doc.detached).toBe(false)
+  })
+
+  it('a press shares the re-read a jump started itself, and that jump never lands', async () => {
+    await live({ total: 10 })
+    const gate = deferred<Snapshot>()
+    // the window around the item reaches the newest turn but is ahead of the stream: the jump reads the newest window first
+    api.snapshot.mockReset().mockImplementation((_h: string, _s: string, o: { around?: string }) =>
+      (o.around ? Promise.resolve(snap([turn(9, [user('x9', 0)])], { hasMore: true, total: 10, cursor: 'e:7' })) : gate.promise))
+    const jump = useConversationStore.getState().jumpTo(H, S, 'x9')
+    await flush()
+    expect(api.snapshot).toHaveBeenCalledTimes(2)
+    const back = useConversationStore.getState().returnToLive(H, S)
+    expect(api.snapshot).toHaveBeenCalledTimes(2)
+    gate.resolve(newestSnap())
+    expect(await jump).toBe('superseded')
+    expect(await back).toBe(true)
+    expect(api.snapshot).toHaveBeenCalledTimes(2)
+    expect(entry()?.doc.turns.map((t) => t.index)).toEqual([9])
+    expect(entry()?.doc.detached).toBe(false)
+    expect(entry()?.doc.cursor).toBe('e:20')
+  })
+
   it('returnToLive says true when this call ended on the newest window, false when it failed', async () => {
     await live({ total: 10 })
     api.snapshot.mockImplementationOnce(async () => snap([turn(2, [user('u2', 0)])], { hasMore: true, total: 10 }))

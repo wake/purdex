@@ -162,6 +162,9 @@ export class SendQueue {
   entries = (): readonly QueueEntry[] => this.view
   /** Told of each message the person sends here (`enqueue`, `resend`), never of one the queue already held. */
   onUserSend = (fn: () => void): (() => void) => { this.userSends.add(fn); return () => { this.userSends.delete(fn) } }
+  private tellSend(): void { // each on its own: a screen that throws stops neither the others nor the caller
+    for (const fn of this.userSends) try { fn() } catch (err) { console.error('send subscriber failed', err) }
+  }
 
   private clearRetry(): void {
     if (this.retry) clearTimeout(this.retry.timer)
@@ -222,8 +225,8 @@ export class SendQueue {
     const id = newClientMsgId()
     this.list.push({ id, ids: [id], text, state: 'undo', createdAt: at, undoUntil: at + UNDO_MS, startedAt: at, ...(held ? { held } : {}) })
     this.emit()
-    this.userSends.forEach((fn) => fn())
     this.pump()
+    this.tellSend()
     return id
   }
 
@@ -275,8 +278,8 @@ export class SendQueue {
     e.outcome = undefined // it may hold the composer's text, which lives only while its bubble shows it
     this.list.splice(i + 1, 0, { id: next, ids: [next], text: e.text, state: 'undo', createdAt: at, undoUntil: at, startedAt: at, resent: true, ...(reset ? { reset } : {}) })
     this.emit()
-    this.userSends.forEach((fn) => fn())
     this.pump()
+    this.tellSend()
     return next
   }
 
