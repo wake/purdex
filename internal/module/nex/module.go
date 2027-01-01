@@ -510,6 +510,7 @@ func profilesText(maxProfile, defaultProfile string) string {
 // engine-assembly error soft-fails, spec §4.4.1, and the lifecycle still
 // walks this Module); the stop steps run either way.
 func (m *Module) Stop(ctx context.Context) error {
+	m.callerStreams.stop()
 	m.stopProjector(ctx)
 	m.workerHub.close() // after the projector: nothing publishes any more
 	m.stopManualResume(ctx)

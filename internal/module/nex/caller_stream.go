@@ -3,6 +3,7 @@ package nex
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -19,16 +20,25 @@ const callerMaxStreams = 4
 
 // callerStreams is the open event streams, by caller. The zero value is ready.
 type callerStreams struct {
-	mu   sync.Mutex
-	open map[string]map[*context.CancelFunc]struct{}
+	mu      sync.Mutex
+	stopped bool
+	open    map[string]map[*context.CancelFunc]struct{}
 }
 
-// add enters a stream that cancel ends. False when the caller has as many as it may.
-func (s *callerStreams) add(callerID string, cancel context.CancelFunc) (release func(), ok bool) {
+var (
+	errTooManyStreams = errors.New("nex: caller streams: as many as a caller may have")
+	errStreamsStopped = errors.New("nex: caller streams: stopped")
+)
+
+// add enters a stream that cancel ends.
+func (s *callerStreams) add(callerID string, cancel context.CancelFunc) (release func(), err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.stopped {
+		return nil, errStreamsStopped
+	}
 	if len(s.open[callerID]) >= callerMaxStreams {
-		return nil, false
+		return nil, errTooManyStreams
 	}
 	if s.open == nil {
 		s.open = map[string]map[*context.CancelFunc]struct{}{}
@@ -43,7 +53,7 @@ func (s *callerStreams) add(callerID string, cancel context.CancelFunc) (release
 		if delete(s.open[callerID], &cancel); len(s.open[callerID]) == 0 {
 			delete(s.open, callerID)
 		}
-	}, true
+	}, nil
 }
 
 func (s *callerStreams) closeAll(callerID string) {
@@ -54,8 +64,24 @@ func (s *callerStreams) closeAll(callerID string) {
 	}
 }
 
+// stop ends every stream and lets no other open: the daemon's shutdown waits for the requests that are open.
+func (s *callerStreams) stop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopped = true
+	for _, streams := range s.open {
+		for cancel := range streams {
+			(*cancel)()
+		}
+	}
+}
+
 // handleStream is the events of one execution of the caller's as they happen (caller token spec §7.4).
 func (g *callerGateway) handleStream(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet { // the route takes HEAD too, which has no body to stream into
+		callerError(w, http.StatusForbidden, "caller_forbidden")
+		return
+	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err == nil && (len(q["execution_id"]) != 1 || q.Get("execution_id") == "") {
 		callerError(w, http.StatusBadRequest, "execution_id_required")
@@ -84,8 +110,12 @@ func (g *callerGateway) handleStream(w http.ResponseWriter, r *http.Request) {
 	p, _ := nexcallers.PrincipalFrom(r.Context())
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	release, ok := g.m.callerStreams.add(p.ID, cancel)
-	if !ok {
+	release, err := g.m.callerStreams.add(p.ID, cancel)
+	switch {
+	case errors.Is(err, errStreamsStopped):
+		callerError(w, http.StatusServiceUnavailable, "nex_unavailable")
+		return
+	case err != nil:
 		callerError(w, http.StatusTooManyRequests, "too_many_streams")
 		return
 	}
@@ -120,7 +150,7 @@ func (g *callerGateway) handleStream(w http.ResponseWriter, r *http.Request) {
 			<-unblocked // w is not to be used once this has returned
 		}
 	}()
-	out := &callerStream{w: w, cancel: cancel, header: http.Header{}, refused: newBufferedResponse(listBodyLimit)}
+	out := &callerStream{w: w, ctx: ctx, cancel: cancel, header: http.Header{}, refused: newBufferedResponse(listBodyLimit)}
 	panicked := false
 	http.StripPrefix(RoutePrefix, recoverer(func(string, ...any) {
 		panicked = true
@@ -141,6 +171,7 @@ func (g *callerGateway) handleStream(w http.ResponseWriter, r *http.Request) {
 // with a 200, what it answers is kept back.
 type callerStream struct {
 	w       http.ResponseWriter
+	ctx     context.Context // nothing is passed on once it has ended
 	cancel  context.CancelFunc
 	header  http.Header
 	started bool
@@ -162,7 +193,7 @@ func (s *callerStream) WriteHeader(status int) {
 }
 
 func (s *callerStream) Flush() {
-	if s.started {
+	if s.started && s.ctx.Err() == nil {
 		_ = http.NewResponseController(s.w).Flush()
 	}
 }
@@ -178,12 +209,18 @@ func (s *callerStream) Write(b []byte) (int, error) {
 			break
 		}
 		if frame = callerFrame(frame); frame != nil {
+			if err := s.ctx.Err(); err != nil {
+				return 0, err
+			}
 			if _, err := s.w.Write(append(frame, "\n\n"...)); err != nil {
 				s.cancel()
 				return 0, err
 			}
 		}
 		s.pending = rest
+	}
+	if len(s.pending) == 0 {
+		s.pending = nil // not to hold a large event for as long as the stream is quiet
 	}
 	if len(s.pending) > listBodyLimit {
 		s.cancel()
@@ -210,7 +247,8 @@ func callerFrame(frame []byte) []byte {
 		}
 	}
 	payload, ok := callerEvent(string(kind), data)
-	if !ok {
+	var line bytes.Buffer
+	if !ok || json.Compact(&line, payload) != nil { // a CR between tokens would end the line for the client
 		return nil
 	}
 	var out []byte
@@ -219,5 +257,5 @@ func callerFrame(frame []byte) []byte {
 		out = append(out, '\n')
 	}
 	out = append(append(out, "event: "...), kind...)
-	return append(append(out, "\ndata: "...), payload...)
+	return append(append(out, "\ndata: "...), line.Bytes()...)
 }

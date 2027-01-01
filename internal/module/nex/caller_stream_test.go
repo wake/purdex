@@ -71,7 +71,7 @@ func TestCallerStream_Frames(t *testing.T) {
 		}
 	})
 	written = "id: 1\nevent: execution.running\ndata: {\"pid\":\"" + secretMail + "\"}\n\n" +
-		"event: stream_event\ndata: {\"a\":\"b: c\"}\n\n: keepalive\n\n: " + secretMail + "\n\ndata: \"" + secretMail + "\"\n\n" +
+		"event: stream_event\ndata: {\r\"a\": \"b: c\"}\n\nevent: result\ndata: {\"cut\n\n: keepalive\n\n: " + secretMail + "\n\ndata: \"" + secretMail + "\"\n\n" +
 		"id: 2\nevent: execution.terminal\nretry: " + secretMail + "\ndata: {\"turn_id\":\"t\",\"reason\":\"error\",\"detail\":\"" + secretMail + "\"}\n\n" +
 		"id: 3\nevent: result\ndata: cut"
 	for _, size = range []int{1, 7, len(written)} {
@@ -103,6 +103,44 @@ func TestCallerStream_EngineError(t *testing.T) {
 		assert.JSONEq(t, `{"error":"`+tc.code+`","code":"`+tc.code+`"}`, rec.Body.String())
 	}
 	assert.NotContains(t, f.logs.String(), secretMail)
+}
+
+// What the engine writes after a revocation goes nowhere, even where the connection cannot be interrupted, as it cannot here.
+func TestCallerStream_NothingAfterRevoke(t *testing.T) {
+	var f *gatewayFixture
+	f = newGatewayFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(200)
+		f.do(adminCtx, "DELETE", "/api/nex-callers/"+f.id, "")
+		_, err := w.Write([]byte("event: result\ndata: 1\n\n"))
+		assert.Error(t, err)
+	})
+	rec := f.get("/v1/events?execution_id=" + rowMine)
+	assert.Equal(t, 200, rec.Code)
+	assert.Empty(t, rec.Body.String())
+}
+
+// HEAD has no body to stream into, and the connection would wait for it to end.
+func TestCallerStream_Head(t *testing.T) {
+	f := newGatewayFixture(t, answerWith(200, ""))
+	r := f.request("/v1/events?execution_id=" + rowMine)
+	r.Method = "HEAD"
+	rec := httptest.NewRecorder()
+	f.m.CallerGateway().ServeHTTP(rec, r)
+	assert.Equal(t, 403, rec.Code)
+	assert.Empty(t, f.asked)
+}
+
+// The daemon's shutdown waits for open requests, so the streams end with the module.
+func TestCallerStream_Stop(t *testing.T) {
+	f, open := openStreams(t)
+	status, body, _ := open(f.id)
+	require.Equal(t, 200, status)
+	require.NoError(t, f.m.Stop(context.Background()))
+	_, err := body.ReadByte()
+	assert.Error(t, err)
+	assert.NotErrorIs(t, err, context.DeadlineExceeded, "the daemon ended it")
+	status, _, _ = open(f.id)
+	assert.Equal(t, 503, status, "none opens after that")
 }
 
 // openStreams is a gateway whose engine holds every stream until its context ends.
