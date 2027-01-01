@@ -6,7 +6,7 @@
 // no_mod / not_owner) are what the INTERRUPT route still answers; no submit produces them any more.
 import { pinnedHostFetch } from '../host-api'
 import { isDestructive } from './send-plan'
-import type { Reset } from './send-refusal'
+import { refusalMessage, type Reset } from './send-refusal'
 
 /** The daemon answers within 10 s (its own hand-out timeout); the client waits longer so it hears that answer. */
 export const SUBMIT_TIMEOUT_MS = 30_000
@@ -269,22 +269,16 @@ export interface OutcomeMessage {
 /** The refusal codes a worker (Nexen) answers that have their own words (`execution.error.*`); any other code is shown as it is. */
 const WORKER_REFUSALS = new Set(['invalid_text', 'execution_archived', 'execution_terminal', 'turn_failed_to_launch', 'turn_stalled', 'interrupt_unconfirmed'])
 
-const REFUSED_REASONS = new Set(['input_not_empty', 'dialog_open', 'pane_busy', 'waiting', 'generation', 'no_owner_yet', 'text_left_in_terminal', 'busy', 'owner_changed'])
-
-function refusedMessage(o: { reason: string; status: number }): OutcomeMessage {
-  if (REFUSED_REASONS.has(o.reason)) return { key: `deck.send.refused.${o.reason}`, tone: o.reason === 'text_left_in_terminal' || o.reason === 'busy' ? 'warn' : 'error' }
-  return { key: 'deck.send.refused_other', params: { code: o.reason || String(o.status) }, tone: 'error' }
-}
-
 /** The message for an outcome (i18n keys; zh-TW and en in the locale files). */
 export function outcomeMessage(o: SendOutcome): OutcomeMessage {
   if (o.kind === 'rejected' && o.code === 'pane_closed') return { key: 'deck.send.pane_closed', tone: 'warn' }
   if (o.kind === 'rejected' && WORKER_REFUSALS.has(o.code)) return { key: `execution.error.${o.code}`, tone: 'error' }
   if (o.kind === 'rejected' && o.code === 'daemon_outdated') return { key: 'deck.send.daemon_outdated', tone: 'error' }
+  if (o.kind === 'rejected' && o.typed) return { key: 'deck.send.refused_other', tone: 'error' }
   switch (o.kind) {
     case 'accepted': return { key: 'deck.send.accepted', tone: 'ok' }
     case 'handed': return { key: o.mode === 'keys' ? 'deck.send.handed_keys' : 'deck.send.handed', tone: 'ok' }
-    case 'refused': return refusedMessage(o)
+    case 'refused': return refusalMessage(o.reason) // without the composer text: only the bubble shows it
     case 'no_instance': return { key: 'deck.send.no_instance', tone: 'error' }
     case 'dropped': return { key: 'deck.send.dropped', params: { reason: o.reason || '-' }, tone: 'error' }
     case 'busy': return { key: 'deck.send.busy', tone: 'warn' }

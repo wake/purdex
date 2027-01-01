@@ -200,7 +200,7 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
                 </div>
               ))}
               <LiveTurnLine turns={turns} status={status} background={background} />
-              <PendingTail layout="chat" paneKey={paneKey} hostId={hostId} sessionId={sessionId ?? ''} entries={pending} queued={headerQueued} />
+              <PendingTail layout="chat" paneKey={paneKey} hostId={hostId} sessionId={sessionId ?? ''} entries={pending} queued={headerQueued} onSwitchToTerminal={onSwitchToTerminal} />
             </div>
             {scroll.placed && (!scroll.atBottom || detached) && <ToBottomButton testId="chat-to-bottom" onClick={toBottom} />}
             </div>

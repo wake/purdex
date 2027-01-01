@@ -7,6 +7,7 @@ import { useState } from 'react'
 import { CircleNotch } from '@phosphor-icons/react'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { outcomeMessage } from '../../lib/conversations/send'
+import { actionsOf, refusalMessage, type Reset } from '../../lib/conversations/send-refusal'
 import type { QueueEntry } from '../../lib/conversations/send-queue'
 import { stageMarkOf } from '../../lib/conversations/stage-mark'
 import { formatClock } from '../../lib/conversations/deck-format'
@@ -20,7 +21,11 @@ interface Props {
   entries: readonly QueueEntry[]
   onUndo: (id: string) => void
   /** Resend as a NEW message (a new client_msg_id). */
-  onResend: (id: string) => void
+  onResend: (id: string, reset?: Reset) => void
+  /** The host serves 「重置後送出」 and the pane knows its conversation. */
+  canReset?: boolean
+  /** Absent for a worker (it has no terminal view): the button is not drawn. */
+  onSwitchToTerminal?: () => void
   onDismiss: (id: string) => void
   /** The wrapper's classes (the stream's tail draws it without the footer's side padding). */
   className?: string
@@ -34,7 +39,7 @@ interface Props {
   layout?: 'deck' | 'chat'
 }
 
-export function QueuedMessages({ entries, onUndo, onResend, onDismiss, className = 'flex flex-col gap-1 px-3 pb-1', canUndo = true, onTakeBack, busy = false, layout = 'deck' }: Props) {
+export function QueuedMessages({ entries, onUndo, onResend, onDismiss, className = 'flex flex-col gap-1 px-3 pb-1', canUndo = true, onTakeBack, busy = false, layout = 'deck', canReset = false, onSwitchToTerminal }: Props) {
   const chat = layout === 'chat'
   const t = useI18nStore((s) => s.t)
   const [confirming, setConfirming] = useState<string | null>(null)
@@ -46,7 +51,10 @@ export function QueuedMessages({ entries, onUndo, onResend, onDismiss, className
     <div data-testid="queued-messages" className={className}>
       {shown.map((e) => {
         const mark = e.stage ? stageMarkOf(e.stage) : null // the daemon's word on where it is (message stages); null for `read` (a normal message) and without stages
-        const m = e.outcome && (e.state === 'maybe' || e.state === 'failed') ? outcomeMessage(e.outcome) : null
+        // an answered refusal speaks for itself: its reason, not the stage's word beside it
+        const refused = (e.state === 'maybe' || e.state === 'failed') && e.outcome?.kind === 'refused' ? e.outcome : null
+        const m = refused ? refusalMessage(refused.reason, refused.input) : e.outcome && (e.state === 'maybe' || e.state === 'failed') ? outcomeMessage(e.outcome) : null
+        const acts = refused && e.state === 'failed' ? actionsOf(refused, canReset) : null
         const asking = confirming === e.id && e.state === 'maybe'
         // Until the transcript has it, the message keeps the not-yet-accepted frame. "Queued" is only ever said of what the App still holds (the send
         // buffer, with its Undo); a message already handed out says it is on its way, or sent.
@@ -73,13 +81,19 @@ export function QueuedMessages({ entries, onUndo, onResend, onDismiss, className
             </div>
           )
         }
-        const caption = asking ? t('deck.send.resend_confirm') : mark ? t('deck.user.you', { time: formatClock(e.createdAt) }) : m ? t(m.key, m.params) : t('deck.send.sending')
+        const caption = asking ? t('deck.send.resend_confirm') : mark && !refused ? t('deck.user.you', { time: formatClock(e.createdAt) }) : m ? t(m.key, 'params' in m ? m.params : undefined) : t('deck.send.sending')
         return (
           <div key={e.id} data-testid="queued-message" data-state={e.state} className={`${chat ? 'max-w-[80%] rounded-2xl rounded-br-sm' : 'rounded-lg'} border border-border-subtle bg-surface-secondary px-3 py-1.5`}>
-            <div className={`deck-t-down ${m?.tone === 'error' ? 'text-status-error' : 'text-text-muted'}`}>{caption}</div>
+            <div id={`queued-reason-${e.id}`} className={`deck-t-down ${m?.tone === 'error' ? 'text-status-error' : 'text-text-muted'}`}>{caption}</div>
+            {e.state === 'failed' && refused?.input && (
+              // the whole text, as it stands in the terminal: a reset clears only what was shown
+              <div data-testid="refused-input" tabIndex={0} role="group" aria-labelledby={`queued-reason-${e.id}`} className="my-1 max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded border border-border-subtle bg-surface-primary px-2 py-1 deck-t-down text-text-secondary">{refused.input}</div>
+            )}
             <div className="whitespace-pre-wrap break-words deck-t-up text-text-primary">{e.text}</div>
             <div className="flex gap-1">
-              {e.state === 'failed' && <button type="button" className={btn} onClick={() => onResend(e.id)}>{t('deck.send.retry')}</button>}
+              {acts?.reset && <button type="button" className={btn} onClick={() => onResend(e.id, acts.reset)}>{t('deck.send.reset_send')}</button>}
+              {acts?.terminal && onSwitchToTerminal && <button type="button" className={btn} onClick={onSwitchToTerminal}>{t('deck.to_terminal')}</button>}
+              {e.state === 'failed' && (acts?.retry ?? true) && <button type="button" className={btn} onClick={() => onResend(e.id)}>{t('deck.send.retry')}</button>}
               {e.state === 'maybe' && !asking && <button type="button" className={btn} onClick={() => setConfirming(e.id)}>{t('deck.send.resend')}</button>}
               {asking && (
                 <>
@@ -88,7 +102,7 @@ export function QueuedMessages({ entries, onUndo, onResend, onDismiss, className
                 </>
               )}
               {(e.state === 'maybe' || e.state === 'failed') && !asking && <button type="button" className={btn} onClick={() => onDismiss(e.id)}>{t('deck.send.dismiss')}</button>}
-              {mark && <span data-testid="stage-mark" className="ml-auto text-right deck-t-down font-medium text-status-warning-text">{t(mark.key, mark.params)}</span>}
+              {mark && !refused && <span data-testid="stage-mark" className="ml-auto text-right deck-t-down font-medium text-status-warning-text">{t(mark.key, mark.params)}</span>}
             </div>
           </div>
         )
