@@ -5,33 +5,59 @@ import { prependToDraft } from './draft-recall'
 
 const WAIT_MS = 30_000
 
-const composers = new Map<string, string>()
-const waiting = new Map<string, { text: string; until: number; stillMeant: () => boolean }[]>()
+type Waiting = { text: string; stillMeant: () => boolean; lost: () => void; timer: ReturnType<typeof setTimeout> }
 
-export const composerOf = (paneId: string): string | undefined => composers.get(paneId)
+/** A draft key; null: the pane is mounted and has no input, for sure. No entry: not known (not mounted, or still reading). */
+const composers = new Map<string, string | null>()
+const waiting = new Map<string, Waiting[]>()
+
+export const composerOf = (paneId: string): string | undefined => composers.get(paneId) ?? undefined
+export const hasNoComposer = (paneId: string): boolean => composers.get(paneId) === null
+
+function takeWaiting(paneId: string): Waiting[] {
+  const taken = waiting.get(paneId) ?? []
+  waiting.delete(paneId)
+  for (const { timer } of taken) clearTimeout(timer)
+  return taken
+}
+
+function register(paneId: string, key: string | null): () => void {
+  composers.set(paneId, key)
+  for (const { text, stillMeant, lost } of takeWaiting(paneId)) {
+    if (key !== null && stillMeant()) prependToDraft(key, text)
+    else lost()
+  }
+  return () => { if (composers.get(paneId) === key) composers.delete(paneId) }
+}
 
 /** The mounted input of a pane says which draft is its own; undefined: it has no box to type in. Call it after `subscribeRecall`, or the text lands unseen. */
 export function usePaneComposer(paneId: string, key: string | undefined): void {
-  useEffect(() => {
-    if (key === undefined) return
-    composers.set(paneId, key)
-    const texts = waiting.get(paneId) ?? []
-    waiting.delete(paneId)
-    for (const { text, until, stillMeant } of texts) if (Date.now() < until && stillMeant()) prependToDraft(key, text)
-    return () => { if (composers.get(paneId) === key) composers.delete(paneId) }
-  }, [paneId, key])
+  useEffect(() => register(paneId, key ?? null), [paneId, key])
+}
+
+/** A pane that draws no input at all says so here. Only what is certain: something still being read is not "none". */
+export function useNoPaneComposer(paneId: string, none: boolean): void {
+  useEffect(() => (none ? register(paneId, null) : undefined), [paneId, none])
 }
 
 /**
- * Into the pane's input now, or as soon as it is there; dropped after 30 seconds, not to turn up long after. `stillMeant` is asked when an
- * input comes: the pane may show another conversation by then.
+ * Into the pane's input now, or as soon as it is there. `lost` is called once if the text is not going in: the pane has no input, shows another
+ * conversation by then (`stillMeant`, asked when an input comes), is released, or no input came in 30 seconds.
  */
-export function insertIntoPane(paneId: string, text: string, stillMeant: () => boolean = () => true): void {
+export function insertIntoPane(paneId: string, text: string, stillMeant: () => boolean = () => true, lost: () => void = () => {}): void {
   const key = composers.get(paneId)
-  if (key !== undefined) prependToDraft(key, text)
-  else waiting.set(paneId, [...(waiting.get(paneId) ?? []).filter(({ until }) => Date.now() < until), { text, until: Date.now() + WAIT_MS, stillMeant }])
+  if (key === null) return lost()
+  if (key !== undefined) return prependToDraft(key, text)
+  const entry: Waiting = {
+    text, stillMeant, lost,
+    timer: setTimeout(() => {
+      waiting.set(paneId, (waiting.get(paneId) ?? []).filter((other) => other !== entry))
+      lost()
+    }, WAIT_MS),
+  }
+  waiting.set(paneId, [...(waiting.get(paneId) ?? []), entry])
 }
 
 export function forgetPaneComposer(paneId: string): void {
-  waiting.delete(paneId)
+  for (const { lost } of takeWaiting(paneId)) lost()
 }
