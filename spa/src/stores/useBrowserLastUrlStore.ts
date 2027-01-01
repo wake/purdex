@@ -3,9 +3,9 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { isHostId } from '../lib/loopback-url'
+import { watchOpenTabs } from '../lib/open-panes'
 import { collectLeaves } from '../lib/pane-tree'
 import { purdexStorage, STORAGE_KEYS, syncManager } from '../lib/storage'
-import { useTabStore } from './useTabStore'
 
 export interface BrowserLastUrl {
   /** The pane content's url when `url` was loaded: a pane given another url starts there instead. */
@@ -79,27 +79,18 @@ syncManager.register(STORAGE_KEYS.BROWSER_LAST_URL, useBrowserLastUrlStore)
 
 let uninstallCleanup: (() => void) | null = null
 
-/** Drop the record of every pane that is no longer a browser in the tab world (as useSessionViewStore does). */
+/** Drop the record of every pane that is no longer an open browser, on screen or in a parked world (`watchOpenTabs`). */
 export function installBrowserLastUrlCleanup(): () => void {
   uninstallCleanup?.()
-  const prune = (tabs: ReturnType<typeof useTabStore.getState>['tabs']) => {
-    const alive = new Set(Object.values(tabs).flatMap((tab) => collectLeaves(tab.layout))
+  const unsubscribe = watchOpenTabs((tabs) => {
+    const alive = new Set(tabs.flatMap((tab) => collectLeaves(tab.layout))
       .filter((p) => p.content.kind === 'browser').map((p) => p.id))
     const { byPane } = useBrowserLastUrlStore.getState()
     const kept = Object.entries(byPane).filter(([paneId]) => alive.has(paneId))
     if (kept.length < Object.keys(byPane).length) useBrowserLastUrlStore.setState({ byPane: Object.fromEntries(kept) })
-  }
-  const unsubscribe = useTabStore.subscribe((next, prev) => {
-    if (next.tabs === prev.tabs) return
-    // An empty tab world is real after the last tab closed, but also what the store looks like before it has hydrated.
-    if (Object.keys(next.tabs).length === 0 && !useTabStore.persist.hasHydrated()) return
-    prune(next.tabs)
   })
-  // The write that skipped above may have been the last one: when hydration ends, settle against what it produced.
-  const offHydration = useTabStore.persist.onFinishHydration((state) => prune(state.tabs))
   const uninstall = () => {
     unsubscribe()
-    offHydration()
     if (uninstallCleanup === uninstall) uninstallCleanup = null
   }
   uninstallCleanup = uninstall

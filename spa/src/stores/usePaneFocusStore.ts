@@ -8,7 +8,7 @@
 // (a notification click, which also posts the one-shot `focusRequest`). Ids of panes that
 // were closed or swapped away may linger in a live tab's list; every reader filters against the live leaves.
 import { create } from 'zustand'
-import { useTabStore } from './useTabStore'
+import { watchOpenTabs } from '../lib/open-panes'
 
 /** Most panes remembered per tab. */
 export const PANE_FOCUS_CAP = 16
@@ -81,29 +81,17 @@ export const usePaneFocusStore = create<PaneFocusState>()((set, get) => ({
 let uninstallCleanup: (() => void) | null = null
 
 /**
- * The ONLY cleanup point (spec §8.1): drop the record of every tab that is no longer in `useTabStore.tabs`. A
- * subscription, not a hook in `closeTab`, because the tab world can also be replaced wholesale (cross-window
- * rehydrate, Profile Sync apply, standalone adoption) without going through `closeTab`.
- *
- * Called once below. Calling it again replaces the subscription rather than stacking a second one. Returns the
- * uninstall function.
+ * The ONLY cleanup point (spec §8.1): drop the record of every tab that is no longer open, on screen or in a parked
+ * world (`watchOpenTabs`). Called once below. Calling it again replaces the subscription rather than stacking a second
+ * one. Returns the uninstall function.
  */
 export function installPaneFocusCleanup(): () => void {
   uninstallCleanup?.()
-  const unsubscribe = useTabStore.subscribe((next, prev) => {
-    // Most tab-store writes (active tab, visit history) keep the `tabs` object.
-    if (next.tabs === prev.tabs) return
-    // Walk the record, not the tabs: it only holds tabs the user focused a pane in, so this stays cheap on layout
-    // writes (resize, split) that replace `tabs` without removing any.
+  const unsubscribe = watchOpenTabs((tabs) => {
+    const open = new Set(tabs.map((tab) => tab.id))
     const { recent } = usePaneFocusStore.getState()
-    let gone: string[] | null = null
-    for (const tabId in recent) {
-      if (!Object.hasOwn(next.tabs, tabId)) (gone ??= []).push(tabId)
-    }
-    if (!gone) return
-    const kept = { ...recent }
-    for (const tabId of gone) delete kept[tabId]
-    usePaneFocusStore.setState({ recent: kept })
+    const kept = Object.entries(recent).filter(([tabId]) => open.has(tabId))
+    if (kept.length < Object.keys(recent).length) usePaneFocusStore.setState({ recent: Object.fromEntries(kept) })
   })
   const uninstall = () => {
     unsubscribe()
