@@ -220,4 +220,14 @@ describe.each(['deck', 'chat'] as const)('coming back to a %s left at the bottom
     t.back()
     expect(t.box().scrollTop).toBe(t.bottom())
   })
+
+  it('keeps following when the window joined the live end while away and all of it fits', () => {
+    layout.turnH = 20 // 10 turns: 200 px in a 600 px box, no scroll event can ever come
+    const t = leaveAtTheBottom()
+    change({ last: 21, detached: false })
+    t.back()
+    change({ last: 60 }) // the next live content, taller than the tolerance in one step
+    expect(t.bottom()).toBeGreaterThan(24)
+    expect(t.box().scrollTop).toBe(t.bottom())
+  })
 })

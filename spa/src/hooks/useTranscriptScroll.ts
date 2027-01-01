@@ -355,7 +355,9 @@ export function useTranscriptScroll(
     // one keeps the memo's "not at the bottom" (a released jump into the
     // last screen stays released).
     const landed = el.scrollTop
-    mark(landed !== top && el.scrollHeight - landed - el.clientHeight <= NEAR_BOTTOM)
+    // `atBottom` here is a history window left at its bottom: where it all fits there is no scroll event to follow again by.
+    const clamped = landed !== top || (memo.atBottom && el.scrollHeight <= el.clientHeight)
+    mark(clamped && el.scrollHeight - landed - el.clientHeight <= NEAR_BOTTOM)
     lastTop.current = landed
     return true
   }, [mark])
