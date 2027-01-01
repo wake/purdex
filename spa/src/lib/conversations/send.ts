@@ -305,6 +305,26 @@ export function outcomeMessage(o: SendOutcome): OutcomeMessage {
   }
 }
 
+/** An interrupt whose answer does not say whether the turn stopped. */
+const INTERRUPT_UNSURE = new Set<SendOutcome['kind']>(['unknown', 'network', 'not_owner', 'timeout', 'busy'])
+
+/** outcomeMessage's words that speak of a message, and what Stop says instead. */
+const INTERRUPT_WORDS: Record<string, Pick<OutcomeMessage, 'key' | 'tone'>> = {
+  'deck.send.rejected': { key: 'deck.send.interrupt_rejected', tone: 'error' },
+  'deck.send.no_mod': { key: 'deck.send.refused.interrupt_failed', tone: 'warn' },
+  'deck.send.refused_other': { key: 'deck.send.refused.interrupt_failed', tone: 'warn' },
+  'deck.send.refused.owner_changed': { key: 'deck.send.refused.interrupt_failed', tone: 'warn' },
+}
+
+/** Stop's words: outcomeMessage's, except where those speak of a message being sent. */
+export function interruptMessage(o: SendOutcome): OutcomeMessage {
+  if (o.kind === 'accepted') return { key: 'deck.send.interrupt_sent', tone: 'ok' }
+  // engine_timeout: the gateway gave up waiting, the interrupt may have reached the worker
+  if (INTERRUPT_UNSURE.has(o.kind) || (o.kind === 'rejected' && o.code === 'engine_timeout')) return { key: 'deck.send.interrupt_unsure', tone: 'warn' }
+  const m = outcomeMessage(o)
+  return { ...m, ...INTERRUPT_WORDS[m.key] }
+}
+
 /** The second-press guard: a destructive-looking draft is sent only when the same text is submitted again within `windowMs`. */
 export const DESTRUCTIVE_WINDOW_MS = 5000
 

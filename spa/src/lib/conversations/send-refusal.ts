@@ -25,7 +25,8 @@ const ROWS: Record<string, Row> = {
   generation: {},
   owner_changed: {},
   busy: { tone: 'warn' },
-  not_running: { tone: 'warn' }, // an interrupt that stopped nothing: no turn, or the mod's call threw
+  not_running: { tone: 'warn' }, // an interrupt that found no turn running
+  interrupt_failed: { tone: 'warn' }, // the mod's interrupt call threw: the turn may still run
   text_left_in_terminal: { tone: 'warn' },
 }
 

@@ -464,7 +464,7 @@ async function pqRun($, job) {
     else if (job.kind === 'compact') out = pqCompact($)
     else out = await pqInterrupt($)
   } catch (err) {
-    out = pqOut('dropped', job.kind === 'interrupt' ? 'not_running' : 'refused')
+    out = pqOut('dropped', job.kind === 'interrupt' ? 'interrupt_failed' : 'refused')
     log($, 'prompt job ' + job.kind + ' failed: ' + errName(err))
   }
   // The job has run (or been refused): its report must get through. A lost answer or a busy daemon is tried again, a few

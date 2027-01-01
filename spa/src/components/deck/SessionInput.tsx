@@ -15,7 +15,7 @@ import { caretAfter, type Landing } from '../../lib/conversations/insertion-anch
 import { draftKey, readDraft, writeDraft } from '../../lib/conversations/draft-memory'
 import { clearDraft, discardCleared, hasCleared, undoClear, useHasCleared } from '../../lib/conversations/draft-clear'
 import { uploadFailureText } from '../../lib/upload-failure'
-import { DestructiveGuard, outcomeMessage, sendNowMessage, type OutcomeMessage } from '../../lib/conversations/send'
+import { DestructiveGuard, interruptMessage, sendNowMessage, type OutcomeMessage } from '../../lib/conversations/send'
 import { planSend } from '../../lib/conversations/send-plan'
 import { sendQueueFor } from '../../lib/conversations/send-queue'
 import { isWalking, stepHistory } from '../../lib/conversations/input-history'
@@ -30,6 +30,7 @@ import { AttachmentThumb } from './AttachmentThumb'
 import { DraftTags } from './DraftTags'
 import { QueuedMessages } from './QueuedMessages'
 import { onePress } from './one-press'
+import { fitHeight } from './fit-height'
 
 interface Props {
   paneKey: string
@@ -62,29 +63,6 @@ export function SessionInput(props: Props) {
 /** The hint for a failed upload (kinds come from `AgentUploadError`; any other failure is a plain HTTP-style one). */
 function uploadFailure(err: unknown, name: string): OutcomeMessage {
   return { ...uploadFailureText(err, name), tone: 'error' }
-}
-
-const MIN_ROWS = 1
-const MAX_ROWS = 8
-const px = (v: string): number => parseFloat(v) || 0
-
-/** The box grows with its content between MIN_ROWS and MAX_ROWS lines, then scrolls (`field-sizing` is not everywhere yet). */
-function fitHeight(el: HTMLTextAreaElement): void {
-  const cs = getComputedStyle(el)
-  const line = px(cs.lineHeight) || 20
-  const chrome = px(cs.paddingTop) + px(cs.paddingBottom) + px(cs.borderTopWidth) + px(cs.borderBottomWidth)
-  // `auto` makes the footer shorter for the moment the text is measured. The scrolling box above is then taller, and the browser
-  // clamps its scrollTop to the smaller maximum — a reader at the bottom is left scrolled up by the difference and the footer's
-  // growth is no longer pinned (footer-pin). The wrapper holds its height meanwhile.
-  const hold = el.parentElement
-  if (hold) hold.style.minHeight = `${hold.offsetHeight}px`
-  el.style.height = 'auto'
-  const wanted = el.scrollHeight + px(cs.borderTopWidth) + px(cs.borderBottomWidth)
-  const max = MAX_ROWS * line + chrome
-  el.style.height = `${Math.max(MIN_ROWS * line + chrome, Math.min(wanted, max))}px`
-  if (hold) hold.style.minHeight = ''
-  // scrollHeight is a whole number and a fractional line height (1.65 × 13px) makes `max` one: a full MAX_ROWS is not an overflow
-  el.style.overflowY = wanted > max + 1 ? 'auto' : 'hidden'
 }
 
 /** A chip's thumbnail: the local file's picture, or (a chip restored without it) the host's copy read through the daemon. */
@@ -246,7 +224,7 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
   const undo = (id: string) => { takeBackHeld(dKey, queue, id) }
   const tb = useTakeBackState(dKey)
   // the lines give way at the press; the answer may come after a newer send now's, which it leaves
-  const interrupt = async () => { say(null); setHint(outcomeMessage(await queue.interrupt())) }
+  const interrupt = async () => { say(null); setHint(interruptMessage(await queue.interrupt())) }
   // The queue remembers a press and runs it once, maybe long after (send-now-intent.ts); how it ended is taken from it once, here or on return.
   // A layout effect: the subscription of a pane that was just hidden must be gone before anything else can tell it.
   useLayoutEffect(() => {

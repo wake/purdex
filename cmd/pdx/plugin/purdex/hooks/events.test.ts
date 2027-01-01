@@ -2167,14 +2167,14 @@ test('an interrupt with no turn running is dropped not_running and aborts nothin
   expect(pqResult(w)[0].body).toMatchObject({ status: 'dropped', reason: 'not_running' })
 })
 
-test('an abort the engine refuses (the turn ended meanwhile) is dropped not_running', async ($, on) => {
+test('an abort the engine refuses (the turn ended meanwhile) is dropped interrupt_failed', async ($, on) => {
   const g = gated(PJOB({ kind: 'interrupt', text: undefined }))
   const w = evWorld(on, { promptNext: g.fn, abort: () => ({ deny: 'no turn is running' }) })
   await start($, w)
   await turnStart($, 't-run')
   g.open()
   await w.clock.settle()
-  expect(pqResult(w)[0].body).toMatchObject({ status: 'dropped', reason: 'not_running' })
+  expect(pqResult(w)[0].body).toMatchObject({ status: 'dropped', reason: 'interrupt_failed' })
 })
 
 // Mutation gate: run a job outside the bounds → red (fail closed).
