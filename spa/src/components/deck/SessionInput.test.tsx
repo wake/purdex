@@ -267,7 +267,7 @@ describe('SessionInput outcomes', () => {
     render(ui())
     await act(async () => { fireEvent.click(screen.getByLabelText('Interrupt')) })
     expect(String(fetchMock.mock.calls[0][1])).toBe(`/api/conversations/claude/${SID}/interrupt`)
-    expect(screen.getByTestId('session-input-hint')).toHaveTextContent('Sent')
+    expect(screen.getByTestId('session-input-hint')).toHaveTextContent('Interrupt sent')
   })
 })
 
