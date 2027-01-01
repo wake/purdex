@@ -5,7 +5,6 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
-	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -52,24 +51,27 @@ func scanRoutes(t *testing.T) []string {
 	}
 	var patterns []string
 	for f, dir := range files {
+		read := map[ast.Node]bool{}
 		ast.Inspect(f, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok || len(call.Args) != 2 {
-				return true
+			if call, ok := n.(*ast.CallExpr); ok && len(call.Args) == 2 { // comes before its own selector
+				pattern, ok := s.text(call.Args[0], f, dir)
+				if read[call.Fun] = ok; ok && isRegister(call.Fun) {
+					patterns = append(patterns, pattern)
+				}
 			}
-			if sel, ok := call.Fun.(*ast.SelectorExpr); !ok || sel.Sel.Name != "Handle" && sel.Sel.Name != "HandleFunc" {
-				return true
-			}
-			if pattern, ok := s.text(call.Args[0], f, dir); ok {
-				patterns = append(patterns, pattern)
-			} else {
-				t.Errorf("%s: this route's pattern cannot be read from the source; write it as a string constant", fset.Position(call.Pos()))
+			if e, ok := n.(ast.Expr); ok && isRegister(e) && !read[e] && !s.isOurs(e, f) { // also mux.Handle passed on as a value
+				t.Errorf("%s: this route's pattern cannot be read from the source; register it with a string constant", fset.Position(n.Pos()))
 			}
 			return true
 		})
 	}
 	require.Greater(t, len(patterns), 300, "the scan does not find the routes any more")
 	return patterns
+}
+
+func isRegister(e ast.Expr) bool {
+	sel, ok := e.(*ast.SelectorExpr)
+	return ok && (sel.Sel.Name == "Handle" || sel.Sel.Name == "HandleFunc")
 }
 
 func (s routeScan) addConsts(dir string, f *ast.File) {
@@ -118,19 +120,33 @@ func (s routeScan) text(e ast.Expr, f *ast.File, dir string) (string, bool) {
 		if !ok {
 			return "", false
 		}
-		for _, imp := range f.Imports {
-			from, _ := strconv.Unquote(imp.Path.Value)
-			from, ours := strings.CutPrefix(from, thisModule)
-			name := path.Base(from)
-			if n := s.pkg[from]; n != "" {
-				name = n
-			}
-			if imp.Name != nil {
-				name = imp.Name.Name
-			}
-			if ours && name == x.Name {
-				return constant(from, e.Sel.Name)
-			}
+		if from, ours := s.ourPackage(x.Name, f); ours {
+			return constant(from, e.Sel.Name)
+		}
+	}
+	return "", false
+}
+
+// isOurs: the selector names something of one of this module's packages (a type called Handle), not a method of a mux.
+func (s routeScan) isOurs(e ast.Expr, f *ast.File) bool {
+	x, ok := e.(*ast.SelectorExpr).X.(*ast.Ident)
+	if ok {
+		_, ok = s.ourPackage(x.Name, f)
+	}
+	return ok
+}
+
+// ourPackage is the directory of the package of this module that f imports as name.
+func (s routeScan) ourPackage(name string, f *ast.File) (string, bool) {
+	for _, imp := range f.Imports {
+		from, _ := strconv.Unquote(imp.Path.Value)
+		dir, ours := strings.CutPrefix(from, thisModule)
+		as := s.pkg[dir]
+		if imp.Name != nil {
+			as = imp.Name.Name
+		}
+		if ours && as == name {
+			return dir, true
 		}
 	}
 	return "", false

@@ -86,7 +86,7 @@ func TestCallerChain_NeverReachesMainMux(t *testing.T) {
 		paths[requestFor(pattern).URL.Path] = true
 	}
 	for p := range paths {
-		for _, method := range []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"} {
+		for _, method := range []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "CONNECT"} {
 			if otherChain(method, p) {
 				continue
 			}
@@ -101,6 +101,15 @@ func TestCallerChain_NeverReachesMainMux(t *testing.T) {
 		}
 		require.Equal(t, http.StatusNoContent, f.do("OPTIONS", p, chainCallerToken).Code, "OPTIONS %s", p)
 		require.Zero(t, f.inner, "%s reached the modules' routes", p)
+	}
+	// other spellings of a route: answered by the outer mux (a redirect) or by the gateway, never by the modules' routes
+	for _, p := range []string{"//api/sessions", "/api//sessions", "/x/../api/sessions", "/api/%73essions", "/api%2Fsessions", "/api/peers/../sessions",
+		"/api/health/../sessions", "/api/sessions/"} {
+		for _, method := range []string{"GET", "POST", "CONNECT"} {
+			rec := f.do(method, p, chainCallerToken)
+			require.NotEqual(t, 200, rec.Code, "%s %s", method, p)
+			require.Zero(t, f.inner, "%s %s reached the modules' routes", method, p)
+		}
 	}
 	_, unused := f.c.Tickets.ValidateCaller(ticket)
 	assert.True(t, unused, "the caller's requests used up the admin's ticket")
