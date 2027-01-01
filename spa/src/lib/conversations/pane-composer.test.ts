@@ -44,6 +44,14 @@ describe('insertIntoPane', () => {
     expect(readDraft(KEY)).toBe('a\n\n')
   })
 
+  it('drops the text when the input that comes is not the one it was meant for', () => {
+    let meant = true
+    insertIntoPane('p1', 'a\n\n', () => meant)
+    meant = false
+    mount(NEXT)
+    expect(readDraft(NEXT)).toBeUndefined()
+  })
+
   it('drops the text when no input came in 30 seconds', () => {
     insertIntoPane('p1', 'late')
     vi.advanceTimersByTime(30_000)

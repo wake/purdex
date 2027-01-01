@@ -34,7 +34,7 @@ describe('deliverPicked', () => {
     h.targets = [target('p1'), target('p2', { sameTab: false })]
     await deliver()
     expect(menu).not.toHaveBeenCalled()
-    expect(h.insert.mock.calls).toEqual([['p1', expect.stringContaining('> 文字：Hi')]])
+    expect(h.insert.mock.calls).toEqual([['p1', expect.stringContaining('> 文字：Hi'), expect.any(Function)]])
     expect(h.activate.mock.calls).toEqual([['t-p1', 'p1']])
   })
 
@@ -49,6 +49,16 @@ describe('deliverPicked', () => {
     expect(menu.mock.calls).toEqual([['b', [{ id: 'p1', label: 'p1' }, { id: 'p2', label: 'p2' }], { label: 'browser.pick_copy', text: h.insert.mock.calls[0][1] }]])
     expect(h.insert.mock.calls[0][0]).toBe('p2')
     expect(h.activate.mock.calls).toEqual([['t-p2', 'p2']])
+  })
+
+  it('is meant for that conversation only, while the text waits for an input', async () => {
+    h.targets = [target('p1', { sameTab: false, ready: false })]
+    menu.mockResolvedValue('p1')
+    await deliver()
+    const stillMeant = h.insert.mock.calls[0][2]
+    expect(stillMeant()).toBe(true)
+    h.targets = [target('p1', { conversation: 'c2' })]
+    expect(stillMeant()).toBe(false)
   })
 
   it('offers the copy alone when there is no conversation', async () => {
