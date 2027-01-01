@@ -2,65 +2,98 @@
 
 規格：`docs/specs/2026-12-31-deck-send-lingering-spec.md` 的「P3」。只有 SPA，一張 PR，daemon 的 `/send-now` 不改。每個 commit 先寫會紅的測試。
 
+2027-01-01 codex 審查一輪（8 條）後改寫：等待期間後送的訊息先扣在 App、只在畫面看著這個對話而且連線正常時才執行、每次請求固定成員、終端機的列算進同一次意圖、提示改成訂閱。
+
 ## T0　先搬一塊出去（純搬移）
 
-`send-queue.ts` 現 769 行，上限 800。把 `claimRows`、`coveredOf`、`nearest` 的比對部分搬到新檔 `lib/conversations/send-queue-rows.ts`（純函式，只吃 entries、spent、rows）。`SendQueue` 留一個薄的呼叫端，`staleHanded`／`markUnseen` 那一圈也留在裡面。行為不變，既有測試不改。單獨一個 commit。
+`send-queue.ts` 現 769 行，上限 800。把 `claimRows`、`coveredOf`、`nearest` 的比對搬到新檔 `lib/conversations/send-queue-rows.ts`。它和現在一樣直接改傳進來的那份 list，所以 `previewHeaderQueue` 先逐項複製的做法要留著；加一條測試：預覽不改到真的訊息、不動標記、不觸發執行。`staleHanded`／`markUnseen` 那一圈留在 `SendQueue`。既有測試不改。單獨一個 commit。
 
 ## T1　意圖（資料）
 
-### 每一則訊息的狀況
-新檔 `lib/conversations/send-now-intent.ts`，純函式 `whereIs(entry)`：
+意圖的狀態機放新檔 `lib/conversations/send-now-intent.ts`，`SendQueue` 只留接線。
+
+### 每一則訊息的狀況：`whereIs(entry, stagesMode, now)`
 
 | 回傳 | 條件 |
 |---|---|
-| `way`（在路上） | `undo`、`sending`（含忙碌重試）；`sent` 但還沒到佇列 |
-| `queue`（在佇列） | `sent`，階段是 `queued`；沒有任何階段而且主機不回報階段時，以 `matched` 為準 |
-| `out`（不再等） | `maybe`、`failed`、`superseded`；階段 `read`；`sent` 但沒有 `handedAt`（沒有逾時可等） |
+| `queue`（在佇列） | `sent` 而且階段是 `queued`；`stagesMode` 關著時，以 `matched` 為準 |
+| `way`（在路上） | `undo`、`sending`（含忙碌重試）、其他 `sent` |
+| `out`（不再等） | `maybe`、`failed`、`superseded`；階段 `read`；`sent` 但沒有 `handedAt`；`sent` 超過 `handedAt` 60 秒還不是 `queue` |
 
-主機回報階段、但這一則還沒有階段時是 `way`。`sent` 最久等到既有的 `seenDeadline`（10／60 秒）就變 `maybe`，所以意圖不會無限期掛著，不另設計時器。
+`stagesMode` 直接傳佇列自己的值（`stagesHost` 只在畫面用的複本上）。最後一項補的是：認領到列的訊息沒有 `seenDeadline`，不設期限會永遠卡住同一批。這一項需要一個計時器，到期重新判斷。
 
-### `SendQueue.sendNow(run)`
-- `QueueEntry` 加 `rush?: 'wait' | 'sent'`；佇列另記 `rushRows: HeaderRow[]`（終端機打的、按下當時在佇列裡的列）。
-- `run` 是按下當時的 `adapter.sendNow`（目標在呼叫時才讀），存在佇列上，所以切分頁不掉。`retire`／`dispose` 時丟掉，不會送到別的對話。
-- 按下時：
-  1. 已經有請求在外面：只把新的、還沒標記的訊息標成 `wait`，不另發請求；那一次回來後照下面的規則再判斷。
-  2. 標記所有 `way`／`queue` 的訊息為 `wait`，記下終端機的列；`undo` 的把 `undoUntil` 改成現在並 `pump()`。圖片、附件仍照原順序一則一則交。
-  3. 沒有任何自己的訊息可標：直接執行一次（佇列裡可能有終端機打的，由 daemon 判斷）。
-- 判斷（每次 `emit` 後排一個 microtask，同一輪只判斷一次，避免看到半套用的狀態）：有 `wait` 而沒有任何 `wait` 是 `way`，且至少一則是 `queue` → 執行一次。`out` 的先取消標記。全部離開、沒有一則在佇列 → 不執行，也不提示。
-- 還沒在佇列裡等齊之前，後來才送的訊息不標記，也不影響判斷。
+### 標記
 
-### 執行的結果
+- `QueueEntry.rush?: 'wait' | 'going' | 'sent'`；終端機的列另記 `rushRows`，每列也有同樣三種狀態。
+- 按下時標記所有 `way`／`queue` 而且沒標記過的訊息為 `wait`，加上佇列目前列出、沒有被自己的訊息認領、也沒標記過的 `user` 列。`undo` 的把 `undoUntil` 改成現在。
+- 沒有新的可標，但有已標記的：什麼都不做（重複按）。不設「過幾秒可以再按」。
+- 自己的訊息和列都沒有：直接問 daemon 一次，見 T2。
+
+### 什麼時候執行
+
+判斷的條件全部成立才執行：
+1. 沒有請求在外面；
+2. `evidence.live` 是真的。它由 `useSendQueueDriver` 從窗格回報：窗格卸載、換成別的對話、`/clear` 後還在解析、斷線時都不是。重試前也要再檢查一次；
+3. 沒有任何 `wait` 是 `way`；
+4. 至少一則 `wait` 是 `queue`，或一列 `wait` 仍在佇列。
+
+執行時把當時的 `wait` 全部改成 `going`，這就是這次請求的固定成員。**先改狀態，再呼叫** `run`（按下當時的 `adapter.sendNow`，目標在呼叫時才讀）。
+
+- 判斷排在 `emit`、`setEvidence`、列更新之後的一個 microtask，同一輪只判斷一次。
+- `out` 的取消標記也只在這個判斷裡做，所以沒有 live 時不會取消：切走超過 10 秒、計時器把訊息改成 `maybe`，切回來階段補上後恢復成 `sent`，標記還在。
+- `retire`／`dispose` 丟掉標記、計時器與 `run`。
+
+### 後送的訊息
+
+強制送出的快捷鍵會送出 Claude Code 的整個佇列，所以後送的訊息要先留在 App，才不會一起被送出去：有 `wait` 或 `going`、而且 `evidence.live` 時，`pump()` 不送出沒標記的訊息；請求在外面時也不送出新標記的。這段期間它們照樣是「排隊中」，可以收回。意圖結束、或 live 變成假（切走、斷線）就照常送出，不讓它們卡在背景。
+
+### 請求的結果（只作用在 `going`）
 
 | 結果 | 做什麼 |
 |---|---|
-| `sent_now` | `wait` → `sent`，強調留到訊息離開佇列。提示用現有的「已立刻送出…」 |
-| `refused / nothing_queued` | 有標記的訊息：視為已送出，不提示。沒有自己的訊息時見 T2 |
-| `refused / busy` | 鎖被別的動作占著，確定沒有按鍵：1、2、4 秒後再試，用完才當成拒絕。後來送的訊息正在打字時會碰到 |
-| 其他拒絕 | 取消標記與 `rushRows`，顯示原因 |
-| `unknown` | 取消標記，顯示「不確定有沒有送出」，不自動再按 |
+| `sent_now` | `going` → `sent`，強調留到離開佇列 |
+| `refused / nothing_queued` | 同上，不提示。但 `evidence.queueCut` 是真的時 daemon 可能少讀了列：取消標記，提示「不確定有沒有送出，請看終端機」 |
+| `refused / busy` | 確定沒有按鍵：1、2、4 秒後重試，期間維持 `going`；條件 2 不成立或成員都離開就不再試；用完當成拒絕 |
+| 其他拒絕 | 取消 `going` 的標記，顯示原因 |
+| `unknown` | 取消 `going` 的標記，顯示「不確定…」，不自動再按 |
 
-- 已經是 `sent` 的訊息再按一次不執行；超過 5 秒還在佇列裡，就當成沒生效，可以再按。
-- `rushRows` 在 `setHeaderQueue` 沒再列出時移除。
-- 結果提示存在佇列上（`sendNowNotice`），不放元件：執行可能晚於切分頁。輸入框掛載時讀出來顯示並清掉。
+執行中新標記的 `wait` 不受這次結果影響，回來後重新判斷。列不再列出時，它的標記一起移除。
+
+### 已知限制（寫成註解）
+
+- `/send-now` 不帶對話 id，daemon 不改就無法在按鍵那一刻核對對話。條件 2 把時間縮到一次請求的長度，和現在的強制送出相同。
+- 切走或斷線期間後送的訊息照常送出，若意圖後來才執行，會一起送出去。
+- 終端機或別的窗格在等待期間打進佇列的訊息，也會一起送出去。
 
 ## T2　輸入框與強調（畫面）
 
-- `SessionInput.sendNow` 改呼叫 `queue.sendNow(adapter.sendNow)`；原本的 `sendNowOut` 拿掉，「一次一個請求」由佇列負責。
-- 沒有自己的訊息、daemon 回 `nothing_queued`：輸入框有字或附件 → 「輸入框的字還沒送出」；什麼都沒有 → 不提示。由 daemon 回答佇列是不是空的，不由 App 的舊 header 推測。
+- `SessionInput.sendNow` 改呼叫 `queue.sendNow(adapter.sendNow)`；`sendNowOut` 拿掉，由佇列負責。
+- 結果提示放在佇列（`sendNowNotice`）。輸入框訂閱它：掛著時立刻顯示，卸載期間的結果在掛載時顯示，各只顯示一次。
+- 佇列裡什麼都沒有（daemon 回 `nothing_queued`，而且這次沒有任何成員）：輸入框有字或附件 →「輸入框的字還沒送出」；都沒有 → 不提示。
+- 拒絕的文字改用 P2 的：`input_not_empty`、`waiting`、`dialog_open`、`pane_busy`、`generation`、`busy` 走 `deck.send.refused.*`，刪掉重複的 `deck.sendnow.refused.*` 六鍵。其餘維持。
 - `UserBlock.tsx` 加 `PENDING_RUSH = 'ring-1 ring-inset ring-accent'`：接在既有 1px 外框內側，看起來是 2px，版面不動。
 - 閃電：`Lightning`（`weight="fill"`，12px，`role="img"`＋`aria-label`「強制送出」），放在說明列最前面。`QueuedMessages` 與 `HeaderQueuedLine`（只有 `user`，不含 peer）共用一個小元件。
-- 語系檔加兩鍵：`deck.sendnow.mark`、`deck.sendnow.draft_only`（en、zh-TW）。
+- 舊主機上，認領到列的訊息不畫，由那一列代表：標記照一對一的認領（`claimAt`＋`claimText`）交給那一列。
+- 語系檔加 `deck.sendnow.mark`、`deck.sendnow.draft_only`（en、zh-TW）。
+- 順手：`useNewerTurns` 的 `release` 前那個 `hasEnd` 加註解，用途是不打斷往最新的平滑捲動，jsdom 測不到（lead 指定）。
 
 ## 測試
 
-- `send-now-intent.test.ts`：`whereIs` 逐列一例。
-- `send-queue.sendnow.test.ts`（假時鐘、假 port）：規格的五種情況；兩則在路上只執行一次；收回時間內按下立刻交出；後送的不標記；一則失敗不拖住另一則；收回、略過、讀走；沒有階段的舊主機；忙碌重試三次與用完；拒絕與不明取消標記；執行中再按；`sent` 後 5 秒內外再按；`retire` 後不執行。
-- `SessionInput.sendnow.test.tsx`：既有案例的期望值不動；加草稿提示、空的不提示。切走再切回（真的 `TabContent`）：標記還在、離開期間的結果回來才顯示。
-- `PendingTail.sendnow.test.tsx`：deck 與 chat 的強調、圖示名稱、取消後復原、終端機的列、peer 不強調。
+- `send-now-intent.test.ts`：`whereIs` 逐列一例，含認領到列但 60 秒內沒有 `queued`。
+- `send-queue.sendnow.test.ts`（假時鐘、假 port）：
+  - 規格的五種情況；兩則在路上只執行一次；收回時間內按下立刻交出；一則失敗不拖住另一則；收回、略過、讀走。
+  - 後送的訊息等到執行完才送出；live 變成假就放行；沒有按強制送出時 `pump` 與現在相同。
+  - 執行中送出並再按：第一次回來不動到它，之後再執行一次；回答與 `read` 先後互換。
+  - 忙碌重試、用完、重試前 live 變成假；`queueCut` 時的 `nothing_queued`；拒絕與不明；重複按。
+  - 只剩終端機的列仍要執行；沒有階段的舊主機；`retire` 後不執行。
+- `useSendQueueDriver.sendnow.test.tsx`（真的 driver）：階段、列、逐字稿分三個 frame 到，先後各種順序都只執行一次；重入不重複。
+- `SessionInput.sendnow.test.tsx`：改兩處既有期望，原文→新文寫進 PR：`nothing_queued` 沒有草稿時由「Nothing is queued」改成不提示；`input_not_empty`、`waiting` 換成 P2 的文字。另加草稿提示、掛著時收到延後的結果。
+- 切走再切回（真的 `TabContent`，會卸載）：超過 10 秒後回來，訊息還在佇列 → 執行；已經被讀走 → 不執行。
+- `PendingTail.sendnow.test.tsx`：deck 與 chat 的強調、圖示名稱、取消後復原、終端機的列、同文同時間的兩列、peer 不強調、舊主機由列代表。
 - 語系檔改了，PR 層跑 `spa-full`。
 - 強調樣式用隱藏視窗截圖（排隊中、強制送出、已送出，deck 與 chat）先給 lead 看，每批開跑前先通知。
 
-## 不做
+## 大小與不做
 
-- 不改 daemon，不加同步，App 重開後不記得意圖。
-- 不替 worker 加強制送出（它沒有這個入口）。
+- 估計 700 行，測試占大半；超過 800 行先告訴 lead，拆成 T0＋T1 與 T2 兩張。
+- 不改 daemon，不加同步，App 重開後不記得意圖，不替 worker 加強制送出。
