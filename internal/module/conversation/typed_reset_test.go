@@ -23,13 +23,22 @@ const heldText = "zqx-9431 held words"
 
 type resetReq map[string]any
 
+// reset posts to the reset route; on posts the same body to the route named (the plain /submit ignores a "reset" field).
 func (te *tenv) reset(id string, extra resetReq) *httptest.ResponseRecorder {
-	req := resetReq{"text": "x", "client_msg_id": id, "expected_tmux_instance": tInst, "reset": true, "expected_session_id": sid}
+	return te.on("submit-reset", id, extra)
+}
+
+func (te *tenv) on(route, id string, extra resetReq) *httptest.ResponseRecorder {
+	return te.post("/api/sessions/"+tCode+"/"+route, resetBody(id, extra))
+}
+
+func resetBody(id string, extra resetReq) string {
+	req := resetReq{"text": "x", "client_msg_id": id, "expected_tmux_instance": tInst, "expected_session_id": sid}
 	for k, v := range extra {
 		req[k] = v
 	}
 	b, _ := json.Marshal(req)
-	return te.post("/api/sessions/"+tCode+"/submit", string(b))
+	return string(b)
 }
 
 // holding makes the mod behave like one whose composer holds text: a fill goes in only when it is empty or expected.
@@ -94,19 +103,24 @@ func TestTypedReset_Validation(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		extra  resetReq
+		plain  bool // sent to /submit
 		status int
 		reason string
 	}{
-		{"no session id", resetReq{"expected_session_id": ""}, 400, "bad_expected_session_id"},
-		{"expected_input without reset", resetReq{"reset": false, "expected_input": "a"}, 400, "bad_reset"},
-		{"expected_input over 16 KB", resetReq{"expected_input": big + "a"}, 400, "bad_reset"},
-		{"16 KB expected_input and a full text, all escaped", resetReq{"expected_input": big, "text": strings.Repeat("<", maxPromptBytes)}, 200, ""},
-		{"a shown attachment", resetReq{"expected_input": "see [Pasted text #1 +3 lines]"}, 409, "input_has_attachment"},
+		{"no session id", resetReq{"expected_session_id": ""}, false, 400, "bad_expected_session_id"},
+		{"expected_input on /submit", resetReq{"expected_input": "a", "reset": true}, true, 400, "bad_reset"},
+		{"expected_input over 16 KB", resetReq{"expected_input": big + "a"}, false, 400, "bad_reset"},
+		{"16 KB expected_input and a full text, all escaped", resetReq{"expected_input": big, "text": strings.Repeat("<", maxPromptBytes)}, false, 200, ""},
+		{"a shown attachment", resetReq{"expected_input": "see [Pasted text #1 +3 lines]"}, false, 409, "input_has_attachment"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			te := newTEnv(t)
 			te.keys.notNow = tmux.ErrPaneBusy
-			w := te.reset("v1", c.extra)
+			route := "submit-reset"
+			if c.plain {
+				route = "submit"
+			}
+			w := te.on(route, "v1", c.extra)
 			if c.status == 200 {
 				answer(t, w, 200, "handed", "fill", "")
 				return
@@ -152,7 +166,7 @@ func TestTypedReset_AScrolledPaneIsLeftOnceAndOnlyForAReset(t *testing.T) {
 		checks       int
 	}{
 		{"reset leaves copy mode", "", true, func(k *tKeys) {}, 1, 2},
-		{"a plain submit does not", "pane_busy", false, func(k *tKeys) {}, 0, 1},
+		{"a plain submit does not, whatever the body says", "pane_busy", false, func(k *tKeys) {}, 0, 1},
 		{"a mode that stays", "pane_busy", true, func(k *tKeys) { k.stuck = true }, 1, 2},
 		{"the cancel cannot run", "tmux_unavailable", true, func(k *tKeys) { k.cancelErr = errors.New("tmux gone") }, 1, 1},
 		{"another tmux server", "generation", true, func(k *tKeys) { k.notNow = tmux.ErrGenerationMismatch }, 0, 1},
@@ -165,7 +179,7 @@ func TestTypedReset_AScrolledPaneIsLeftOnceAndOnlyForAReset(t *testing.T) {
 			if c.reset {
 				w = te.reset("c1", nil)
 			} else {
-				w = te.submit("c1", "x")
+				w = te.on("submit", "c1", resetReq{"reset": true})
 			}
 			if c.reason == "" {
 				answer(t, w, 200, "handed", "fill", "")
@@ -181,6 +195,15 @@ func TestTypedReset_AScrolledPaneIsLeftOnceAndOnlyForAReset(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The two routes share the replay ledger: an id sent through one is answered, not typed again, through the other.
+func TestTypedReset_TheRoutesShareTheReplayLedger(t *testing.T) {
+	te := newTEnv(t)
+	answer(t, te.reset("s1", nil), 200, "handed", "fill", "")
+	answer(t, te.on("submit", "s1", nil), 200, "handed", "fill", "")
+	assert.Equal(t, 1, te.keys.n())
+	assert.Equal(t, 1, te.fm.count(promptq.KindFill))
 }
 
 // Scrolled with a draft: the first press leaves copy mode and shows the draft; only a second press naming it replaces it.

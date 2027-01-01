@@ -13,8 +13,9 @@ import (
 // POST /api/sessions/{code}/submit (K-1a-2, spec docs/specs/2026-10-11-keystroke-submit-spec.md §3): put the message into
 // Claude Code's composer and press Enter, so Claude Code's own queue owns it. With the Purdex mod: the mod fills the composer
 // (promptq fill), the daemon checks it is still fresh and presses Enter through the generation / pane-mode guard. Without a
-// mod, after 10 s of no owner: blind typing, marked mode "keys". reset (the person's choice) also leaves copy mode and may
-// replace the composer text the App showed, and never types blind.
+// mod, after 10 s of no owner: blind typing, marked mode "keys". /submit-reset (the person's choice) also leaves copy mode and
+// may replace the composer text the App showed, and never types blind. The route says which it is, never the body: an older
+// daemon answers 404 / 403 for a reset instead of typing it as a plain submit.
 //
 // Order: validate the body, answer a known id from the ledgers (a replay is correct even if the session vanished), resolve
 // the session and owner, take the pane lock then the session lock, re-resolve everything under the locks, then send.
@@ -25,8 +26,7 @@ type sessionSubmitRequest struct {
 	ExpectedTmuxInstance string `json:"expected_tmux_instance"`
 	// Optional: the conversation the caller means. A pane that shows another one now is refused (owner_changed), nothing typed.
 	ExpectedSessionID string `json:"expected_session_id"`
-	// Reset (needs expected_session_id): leave copy / view mode, and replace the composer only if it holds exactly ExpectedInput.
-	Reset         bool   `json:"reset"`
+	// ExpectedInput (reset only): the composer text the App showed; the composer is replaced only if it holds exactly this.
 	ExpectedInput string `json:"expected_input"`
 }
 
@@ -37,6 +37,15 @@ const maxTypedBody = 2*6*promptq.MaxTextBytes + 4<<10
 type agentOwner = agent.PaneOwner
 
 func (m *Module) handleSessionSubmit(w http.ResponseWriter, r *http.Request) {
+	m.sessionSubmit(w, r, false)
+}
+
+func (m *Module) handleSessionSubmitReset(w http.ResponseWriter, r *http.Request) {
+	m.sessionSubmit(w, r, true)
+}
+
+// sessionSubmit serves both routes; they share the ledgers, so an id sent through either is typed once.
+func (m *Module) sessionSubmit(w http.ResponseWriter, r *http.Request, reset bool) {
 	td := m.typedDeps()
 	if td == nil {
 		fail(w, http.StatusServiceUnavailable, "unavailable")
@@ -54,10 +63,10 @@ func (m *Module) handleSessionSubmit(w http.ResponseWriter, r *http.Request) {
 	case !tmux.ValidInstance(in.ExpectedTmuxInstance):
 		fail(w, http.StatusBadRequest, "bad_expected_tmux_instance")
 		return
-	case in.ExpectedSessionID != "" && !sessionIDRe.MatchString(in.ExpectedSessionID), in.Reset && in.ExpectedSessionID == "":
+	case in.ExpectedSessionID != "" && !sessionIDRe.MatchString(in.ExpectedSessionID), reset && in.ExpectedSessionID == "":
 		fail(w, http.StatusBadRequest, "bad_expected_session_id")
 		return
-	case in.ExpectedInput != "" && (!in.Reset || len(in.ExpectedInput) > promptq.MaxTextBytes):
+	case in.ExpectedInput != "" && (!reset || len(in.ExpectedInput) > promptq.MaxTextBytes):
 		fail(w, http.StatusBadRequest, "bad_reset")
 		return
 	}
@@ -140,7 +149,7 @@ func (m *Module) handleSessionSubmit(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusConflict, "waiting")
 		return
 	}
-	if in.Reset {
+	if reset {
 		if !td.q.HasOwner(again.SessionID) { // only the mod can see the composer: keys mode would append to an unseen draft
 			refuse(w, http.StatusConflict, "no_owner_yet")
 			return
@@ -156,7 +165,7 @@ func (m *Module) handleSessionSubmit(w http.ResponseWriter, r *http.Request) {
 		return td.keys.CheckPaneReady(readyCtx, info.TmuxID, in.ExpectedTmuxInstance, again.TmuxPaneID)
 	}
 	err = ready()
-	if in.Reset && errors.Is(err, tmux.ErrPaneBusy) { // leave copy / view mode; another mode stays and is still busy
+	if reset && errors.Is(err, tmux.ErrPaneBusy) { // leave copy / view mode; another mode stays and is still busy
 		if err = td.keys.CancelPaneMode(readyCtx, info.TmuxID, in.ExpectedTmuxInstance, again.TmuxPaneID); err == nil {
 			err = ready()
 		}
@@ -171,7 +180,7 @@ func (m *Module) handleSessionSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := &typedCtx{stageTok: tok, td: td, id: in.ClientMsgID, text: text, expected: in.ExpectedTmuxInstance, tmuxID: info.TmuxID, owner: again, expect: in.ExpectedInput}
-	if in.Reset || td.q.HasOwner(again.SessionID) {
+	if reset || td.q.HasOwner(again.SessionID) {
 		m.fillSubmit(w, r, c, tune)
 		return
 	}
