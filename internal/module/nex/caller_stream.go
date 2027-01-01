@@ -120,7 +120,7 @@ func (g *callerGateway) handleStream(w http.ResponseWriter, r *http.Request) {
 	var req *http.Request
 	release := func() {}
 	defer func() { release() }()
-	g.limited(func(w http.ResponseWriter, r *http.Request) { // until it is a stream it is a request like the others
+	g.requests.limited(func(w http.ResponseWriter, r *http.Request) { // until it is a stream it is a request like the others
 		if req = g.streamRequest(w, r, ctx); req == nil {
 			return
 		}

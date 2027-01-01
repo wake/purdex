@@ -116,12 +116,14 @@ func (g *callerGateway) read(w http.ResponseWriter, r *http.Request, path string
 }
 
 // callerRefusal passes on that the engine refused, with its code and not its text.
-func callerRefusal(w http.ResponseWriter, res *bufferedResponse) {
+func callerRefusal(w http.ResponseWriter, res *bufferedResponse) { engineRefusal(res).write(w) }
+
+func engineRefusal(res *bufferedResponse) *refusal {
 	code := errorCode(res.body.Bytes())
 	if !engineCodePattern.MatchString(code) {
 		code = "engine_error"
 	}
-	callerError(w, res.code(), code)
+	return &refusal{Status: res.code(), Code: code}
 }
 
 func (g *callerGateway) writePage(w http.ResponseWriter, items []map[string]json.RawMessage, next json.RawMessage) {

@@ -27,17 +27,25 @@ type callerGateway struct {
 	m        *Module
 	slot     chan struct{} // held while the engine answers a read
 	requests callerRequests
+	stops    callerRequests // apart, so that what waits to start does not keep a caller from stopping
 }
 
 // CallerGateway is all of the daemon a caller can reach (caller token spec §5.2): the routes here, and 403 for anything else.
 func (m *Module) CallerGateway() http.Handler {
 	g, mux := &callerGateway{m: m, slot: make(chan struct{}, 1)}, http.NewServeMux()
-	mux.HandleFunc("/", g.limited(func(w http.ResponseWriter, _ *http.Request) { callerError(w, http.StatusForbidden, "caller_forbidden") }))
-	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions", g.limited(g.handleList))
-	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions/{id}", g.limited(g.handleGet))
-	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions/{id}/events", g.limited(g.handleEvents))
-	mux.HandleFunc("GET "+RoutePrefix+"/v1/capabilities", g.limited(g.handleCapabilities))
+	mux.HandleFunc("/", g.requests.limited(func(w http.ResponseWriter, _ *http.Request) { callerError(w, http.StatusForbidden, "caller_forbidden") }))
+	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions", g.requests.limited(g.handleList))
+	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions/{id}", g.requests.limited(g.handleGet))
+	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions/{id}/events", g.requests.limited(g.handleEvents))
+	mux.HandleFunc("GET "+RoutePrefix+"/v1/capabilities", g.requests.limited(g.handleCapabilities))
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/events", g.handleStream)
+	for _, cw := range callerWrites {
+		count := &g.requests
+		if cw.stop {
+			count = &g.stops
+		}
+		mux.HandleFunc(cw.method+" "+RoutePrefix+"/v1/executions/{id}"+cw.tail, count.limited(g.handleWrite(cw)))
+	}
 	return m.callerHandler(mux)
 }
 
@@ -45,7 +53,7 @@ func (m *Module) CallerGateway() http.Handler {
 func (m *Module) callerHandler(next http.Handler) http.Handler {
 	return m.audited(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if r.ContentLength != 0 { // no route takes a body. Go reads it before it sends an answer, for as long as it takes to come
+		if r.ContentLength != 0 { // until callerBody reads it. Go reads what is left before it sends an answer, for as long as it takes to come
 			w.Header().Set("Connection", "close")
 			_ = http.NewResponseController(w).SetReadDeadline(time.Now())
 		}

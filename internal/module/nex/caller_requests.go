@@ -46,10 +46,10 @@ func (c *callerRequests) enter(w http.ResponseWriter, r *http.Request) (leave fu
 	}, true
 }
 
-// limited is next as one of a caller's few requests. It is open until the client has the answer, if next has given one.
-func (g *callerGateway) limited(next http.HandlerFunc) http.HandlerFunc {
+// limited is next as one of the few requests counted here. It is open until the client has the answer, if next has given one.
+func (c *callerRequests) limited(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		leave, ok := g.requests.enter(w, r)
+		leave, ok := c.enter(w, r)
 		if !ok {
 			return
 		}

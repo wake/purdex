@@ -65,16 +65,25 @@ func (m *Module) lockCaller(ctx context.Context, callerID string) (unlock func()
 	}
 }
 
+// validCaller is the caller as it is now: it may have been revoked while the request waited for the lock.
+func (m *Module) validCaller(callerID, action string) (callerdb.Caller, *refusal) {
+	c, err := m.callers.Get(callerID)
+	switch {
+	case errors.Is(err, callerdb.ErrNotFound) || err == nil && c.RevokedAt != 0:
+		return c, &refusal{Status: http.StatusUnauthorized, Code: "unauthorized"}
+	case err != nil:
+		m.logf("nex: caller %s: %s: reading the caller failed", callerID, action)
+		return c, &refusal{Status: http.StatusServiceUnavailable, Code: "nex_unavailable"}
+	}
+	return c, nil
+}
+
 // admitTurn says whether the caller may start a turn now, and writes it down if so (caller token spec §8). It needs the caller's lock.
 // What cannot be read or written does not let a turn through.
 func (m *Module) admitTurn(ctx context.Context, callerID, action, execID string) (auditID int64, ref *refusal) {
-	c, err := m.callers.Get(callerID) // again: it may have been revoked while this waited for the lock
-	switch {
-	case errors.Is(err, callerdb.ErrNotFound) || err == nil && c.RevokedAt != 0:
-		return 0, &refusal{Status: http.StatusUnauthorized, Code: "unauthorized"}
-	case err != nil:
-		m.logf("nex: caller %s: %s: reading the caller failed", callerID, action)
-		return 0, &refusal{Status: http.StatusServiceUnavailable, Code: "nex_unavailable"}
+	c, ref := m.validCaller(callerID, action)
+	if ref != nil {
+		return 0, ref
 	}
 	now := m.callerTime()
 	turns, oldest, err := m.callers.TurnsSince(callerID, now.Add(-time.Hour)) // first: it costs less than asking what runs

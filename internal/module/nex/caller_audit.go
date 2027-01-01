@@ -17,6 +17,13 @@ var callerActions = map[string]string{
 	"GET " + RoutePrefix + "/v1/executions/{id}/events": "events",
 	"GET " + RoutePrefix + "/v1/capabilities":           "capabilities",
 	"GET " + RoutePrefix + "/v1/events":                 "stream",
+
+	"POST " + RoutePrefix + "/v1/executions/{id}/attach":       "attach",
+	"POST " + RoutePrefix + "/v1/executions/{id}/attach/renew": "attach_renew",
+	"DELETE " + RoutePrefix + "/v1/executions/{id}/attach":     "attach_release",
+	"POST " + RoutePrefix + "/v1/executions/{id}/interrupt":    "interrupt",
+	"POST " + RoutePrefix + "/v1/executions/{id}/terminate":    "terminate",
+	"POST " + RoutePrefix + "/v1/executions/{id}/archive":      "archive",
 }
 
 // callerAnswer notes how a request was answered.
@@ -25,6 +32,7 @@ type callerAnswer struct {
 	status int
 	code   string        // callerError's
 	execID string        // once it is known to be the caller's
+	begun  bool          // it has a row of its own, which Finish completes
 	at     time.Time     // when that was
 	limit  time.Duration // for the client to take the answer; 0 for a stream that has begun
 }
@@ -47,7 +55,7 @@ func (m *Module) audited(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a := &callerAnswer{ResponseWriter: w, limit: m.callerWriteLimit()}
 		next.ServeHTTP(a, r)
-		if a.status < 400 || m.callers == nil {
+		if a.status < 400 || a.begun || m.callers == nil {
 			return
 		}
 		action := callerActions[r.Pattern] // the mux has set it
