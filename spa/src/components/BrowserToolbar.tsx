@@ -8,7 +8,6 @@ import {
   DotsThree,
 } from '@phosphor-icons/react'
 import { HostBadge } from './HostBadge'
-import { PRESSED } from './title-bar-styles'
 import { resolveHostBadge } from '../lib/host-color'
 import { hostLabel, useHostLook } from '../lib/host-look'
 import { normalizeUrl } from '../lib/url-utils'
@@ -129,7 +128,7 @@ export function BrowserToolbar({
       <input
         ref={inputRef}
         role="textbox"
-        className="flex-1 mx-1 px-2 py-0.5 rounded bg-surface-input text-xs font-mono text-text-primary outline-none focus:border-border-active focus:ring-1 focus:ring-border-active"
+        className="min-w-0 flex-1 mx-1 px-2 py-0.5 rounded bg-surface-input text-xs font-mono text-text-primary outline-none focus:border-border-active focus:ring-1 focus:ring-border-active"
         value={displayValue}
         onChange={(e) => { setEditValue(e.target.value); setIsEditing(true) }}
         onFocus={() => { setEditValue(url); setIsEditing(true); inputRef.current?.select() }}
@@ -142,7 +141,7 @@ export function BrowserToolbar({
           aria-label={t('browser.pick')}
           title={t('browser.pick')}
           aria-pressed={picking}
-          className={`${navBtnClass} ${picking ? PRESSED : ''}`}
+          className={picking ? 'p-1 rounded bg-accent/50' : navBtnClass}
           disabled={pickDisabled}
           onClick={onPick}
         >
