@@ -1,6 +1,7 @@
 // spa/src/lib/conversations/send-queue-lost.ts — deck-send-lingering P1c (C2): what became of a message whose stage the daemon's ledger lost, judged from
 // what the App itself holds (the conversation, Claude Code's queue, the other stages). Pure. `unsure` is the safe answer: a wrong `absent` invites a
 // second send, a wrong `read` drops a message that never arrived. `judgeQueue` (C3) writes the verdicts onto the send queue's entries.
+import { isSlashCommand } from './send-plan'
 import type { HeaderRow, QueueEntry } from './send-queue'
 import type { ConversationItem, HeaderQueued, Stage, Turn, UserItem } from './types'
 
@@ -112,7 +113,7 @@ export function judgeLost(lost: readonly LostEntry[], tracked: readonly TrackedE
       // several queued messages may be merged into one, and a command is not always written as typed. The daemon reads a queued text that opens with a
       // harness tag (queueSource) as the system's, not the person's: its row is never seen here. Any `<letter` is left unsure rather than matching its list
       && !users.some((u) => u.at >= from && normText(u.text).includes(text) && normText(u.text) !== text)
-      && !/^(?:[/!#]|<[a-z])/i.test(text)
+      && !isSlashCommand(text) && !/^(?:[!#]|<[a-z])/i.test(text)
     return gone ? { kind: 'absent' } : unsure
   }
   return new Map(lost.map((e) => [e.id, verdict(e)]))

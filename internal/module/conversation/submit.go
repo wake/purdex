@@ -62,9 +62,14 @@ const (
 
 var clientMsgIDRe = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
+// A command name runs from "/" to the first white space; only [A-Za-z0-9_:-] (or nothing) makes one, so a file path is a
+// message. Measured on Claude Code 2.1.358: a newline ends the name too, and a lone "/" runs the menu's first entry.
+// \p{Z} because Go's \s is ASCII only.
+var slashCommandRe = regexp.MustCompile(`^/[\w:-]*(?:[\s\p{Z}]|$)`)
+
 // sanitizePrompt applies the iOS SendPlan rules: control characters other than \n are dropped (a tab first becomes four
 // spaces), trailing spaces of every line and blank lines at the head and the tail go, and what is left must be 1 … 4000
-// UTF-8 bytes. A leading "/" or "!" is a slash command or a shell line: those need the terminal (needs_terminal). code is
+// UTF-8 bytes. A slash command (slashCommandRe) or a leading "!" (a shell line) needs the terminal (needs_terminal). code is
 // the error code of a refusal.
 func sanitizePrompt(s string) (text, code string) {
 	if !utf8.ValidString(s) {
@@ -100,7 +105,7 @@ func sanitizePrompt(s string) (text, code string) {
 		return "", "empty_text"
 	case len(text) > maxPromptBytes:
 		return "", "too_long"
-	case text[0] == '/' || text[0] == '!':
+	case slashCommandRe.MatchString(text) || text[0] == '!':
 		return "", "needs_terminal"
 	}
 	return text, ""
