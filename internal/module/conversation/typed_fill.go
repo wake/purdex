@@ -19,13 +19,14 @@ type typedCtx struct {
 	expected string
 	tmuxID   string
 	owner    agentOwner
+	expect   string    // reset: the composer text the fill may replace
 	filledAt time.Time // when the mod's accepted fill landed
 }
 
 // fillSubmit is the mod path: the mod fills the composer, then the daemon presses Enter. Locks are held by the caller.
 func (m *Module) fillSubmit(w http.ResponseWriter, r *http.Request, c *typedCtx, tune typedTuning) {
 	td := c.td
-	res, err := td.q.SubmitFill(r.Context(), c.owner.SessionID, c.id, c.text, "")
+	res, err := td.q.SubmitFill(r.Context(), c.owner.SessionID, c.id, c.text, c.expect)
 	switch {
 	case errors.Is(err, promptq.ErrBusy):
 		refuse(w, http.StatusTooManyRequests, "busy")
@@ -45,7 +46,8 @@ func (m *Module) fillSubmit(w http.ResponseWriter, r *http.Request, c *typedCtx,
 		// behind in the composer (spec §5).
 		m.enter(w, c, res, tune)
 	case promptq.Dropped:
-		refuse(w, http.StatusConflict, res.Reason) // nothing was typed, or the mod cleaned it: no Enter
+		// nothing was typed, or the mod cleaned it: no Enter. Text is set only for input_not_empty / input_has_attachment.
+		writeTyped(w, http.StatusConflict, typedAnswer{Outcome: "refused", Reason: res.Reason, Error: res.Reason, Input: res.Text, InputTruncated: res.Truncated})
 	case promptq.Busy:
 		refuse(w, http.StatusTooManyRequests, "busy")
 	case promptq.NoMod:

@@ -2,16 +2,19 @@ package conversation
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/wake/purdex/internal/module/agent"
+	"github.com/wake/purdex/internal/promptq"
 	"github.com/wake/purdex/internal/tmux"
 )
 
 // POST /api/sessions/{code}/submit (K-1a-2, spec docs/specs/2026-10-11-keystroke-submit-spec.md §3): put the message into
 // Claude Code's composer and press Enter, so Claude Code's own queue owns it. With the Purdex mod: the mod fills the composer
 // (promptq fill), the daemon checks it is still fresh and presses Enter through the generation / pane-mode guard. Without a
-// mod, after 10 s of no owner: blind typing, marked mode "keys".
+// mod, after 10 s of no owner: blind typing, marked mode "keys". reset (the person's choice) also leaves copy mode and may
+// replace the composer text the App showed, and never types blind.
 //
 // Order: validate the body, answer a known id from the ledgers (a replay is correct even if the session vanished), resolve
 // the session and owner, take the pane lock then the session lock, re-resolve everything under the locks, then send.
@@ -22,7 +25,13 @@ type sessionSubmitRequest struct {
 	ExpectedTmuxInstance string `json:"expected_tmux_instance"`
 	// Optional: the conversation the caller means. A pane that shows another one now is refused (owner_changed), nothing typed.
 	ExpectedSessionID string `json:"expected_session_id"`
+	// Reset (needs expected_session_id): leave copy / view mode, and replace the composer only if it holds exactly ExpectedInput.
+	Reset         bool   `json:"reset"`
+	ExpectedInput string `json:"expected_input"`
 }
+
+// maxTypedBody takes both texts at 16 KB with every byte escaped in JSON (6 bytes each).
+const maxTypedBody = 2*6*promptq.MaxTextBytes + 4<<10
 
 // agentOwner is the resolved pane owner (an alias keeps the typed files short).
 type agentOwner = agent.PaneOwner
@@ -34,7 +43,7 @@ func (m *Module) handleSessionSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in sessionSubmitRequest
-	if status, code := decodeBodyErr(w, r, &in); code != "" {
+	if status, code := decodeBodyMax(w, r, &in, maxTypedBody); code != "" {
 		fail(w, status, code)
 		return
 	}
@@ -45,8 +54,11 @@ func (m *Module) handleSessionSubmit(w http.ResponseWriter, r *http.Request) {
 	case !tmux.ValidInstance(in.ExpectedTmuxInstance):
 		fail(w, http.StatusBadRequest, "bad_expected_tmux_instance")
 		return
-	case in.ExpectedSessionID != "" && !sessionIDRe.MatchString(in.ExpectedSessionID):
+	case in.ExpectedSessionID != "" && !sessionIDRe.MatchString(in.ExpectedSessionID), in.Reset && in.ExpectedSessionID == "":
 		fail(w, http.StatusBadRequest, "bad_expected_session_id")
+		return
+	case in.ExpectedInput != "" && (!in.Reset || len(in.ExpectedInput) > promptq.MaxTextBytes):
+		fail(w, http.StatusBadRequest, "bad_reset")
 		return
 	}
 	text, code := sanitizePrompt(in.Text) // the one sanitiser; a leading "/" or "!" is refused in both modes
@@ -128,9 +140,27 @@ func (m *Module) handleSessionSubmit(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusConflict, "waiting")
 		return
 	}
+	if in.Reset {
+		if !td.q.HasOwner(again.SessionID) { // only the mod can see the composer: keys mode would append to an unseen draft
+			refuse(w, http.StatusConflict, "no_owner_yet")
+			return
+		}
+		if promptq.HasAttachment(in.ExpectedInput) {
+			refuse(w, http.StatusConflict, "input_has_attachment")
+			return
+		}
+	}
 	// A scrolled pane would swallow the Enter: say so before anything is typed, not after (the Enter's own guard stays).
 	readyCtx, cancelReady := context.WithTimeout(r.Context(), tune.readyFor) // the locks are held: a hung tmux must not keep them
-	err = td.keys.CheckPaneReady(readyCtx, info.TmuxID, in.ExpectedTmuxInstance, again.TmuxPaneID)
+	ready := func() error {
+		return td.keys.CheckPaneReady(readyCtx, info.TmuxID, in.ExpectedTmuxInstance, again.TmuxPaneID)
+	}
+	err = ready()
+	if in.Reset && errors.Is(err, tmux.ErrPaneBusy) { // leave copy / view mode; another mode stays and is still busy
+		if err = td.keys.CancelPaneMode(readyCtx, info.TmuxID, in.ExpectedTmuxInstance, again.TmuxPaneID); err == nil {
+			err = ready()
+		}
+	}
 	cancelReady()
 	if err != nil {
 		reason, ok := guardReason(err)
@@ -140,8 +170,8 @@ func (m *Module) handleSessionSubmit(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusConflict, reason)
 		return
 	}
-	c := &typedCtx{stageTok: tok, td: td, id: in.ClientMsgID, text: text, expected: in.ExpectedTmuxInstance, tmuxID: info.TmuxID, owner: again}
-	if td.q.HasOwner(again.SessionID) {
+	c := &typedCtx{stageTok: tok, td: td, id: in.ClientMsgID, text: text, expected: in.ExpectedTmuxInstance, tmuxID: info.TmuxID, owner: again, expect: in.ExpectedInput}
+	if in.Reset || td.q.HasOwner(again.SessionID) {
 		m.fillSubmit(w, r, c, tune)
 		return
 	}

@@ -36,9 +36,9 @@ func modeGuardArgs(paneID, cond, then, report string) []string {
 	return []string{"if-shell", "-F", "-t", paneID, cond, then, report}
 }
 
-// modeGuard is what the guarded send and CheckPaneReady share: the arguments validated, the condition (generation, session,
-// not in a mode) and the report the declined branch prints.
-func modeGuard(sessionID, expectedInstance, paneID string) (cond, report string, err error) {
+// paneGuard is what every guarded call on a pane shares: the arguments validated, and the two conditions (the server's
+// generation, the pane's session).
+func paneGuard(sessionID, expectedInstance, paneID string) (gen, sess string, err error) {
 	if !sessionIDPattern.MatchString(sessionID) {
 		return "", "", fmt.Errorf("tmux pane guard: %q is not a session id", sessionID)
 	}
@@ -48,8 +48,18 @@ func modeGuard(sessionID, expectedInstance, paneID string) (cond, report string,
 	if !instancePattern.MatchString(expectedInstance) {
 		return "", "", fmt.Errorf("%w: %q", ErrUnsafeInstance, expectedInstance)
 	}
-	gen := fmt.Sprintf("#{==:#{pid}:#{start_time},%s}", expectedInstance)
-	cond = fmt.Sprintf("#{&&:%s,#{&&:#{==:#{pane_in_mode},0},#{==:#{session_id},%s}}}", gen, sessionID)
+	gen = fmt.Sprintf("#{==:#{pid}:#{start_time},%s}", expectedInstance)
+	return gen, fmt.Sprintf("#{==:#{session_id},%s}", sessionID), nil
+}
+
+// modeGuard is what the guarded send and CheckPaneReady share: the condition (generation, session, not in a mode) and the
+// report the declined branch prints.
+func modeGuard(sessionID, expectedInstance, paneID string) (cond, report string, err error) {
+	gen, sess, err := paneGuard(sessionID, expectedInstance, paneID)
+	if err != nil {
+		return "", "", err
+	}
+	cond = fmt.Sprintf("#{&&:%s,#{&&:#{==:#{pane_in_mode},0},%s}}", gen, sess)
 	report = fmt.Sprintf("display-message -p -t '%s' '%s gen=%s mode=#{pane_in_mode} sess=#{session_id}'", paneID, modeRefusedSentinel, gen)
 	return cond, report, nil
 }
@@ -104,4 +114,22 @@ func (r *RealExecutor) CheckPaneReady(ctx context.Context, sessionID, expectedIn
 		return err
 	}
 	return runModeGuard(boundedRead(ctx, "tmux.read.CheckPaneReady", modeGuardArgs(paneID, cond, "display-message -p ''", report)...), sessionID)
+}
+
+// CancelPaneMode leaves copy / view mode of one pane, only on the expected server and session (one if-shell). Any other
+// mode (a chooser) stays. A declined condition is not an error: CheckPaneReady says what is there. It ends with ctx: doing
+// it again is harmless, so a timed-out cancel costs nothing.
+func (r *RealExecutor) CancelPaneMode(ctx context.Context, sessionID, expectedInstance, paneID string) error {
+	gen, sess, err := paneGuard(sessionID, expectedInstance, paneID)
+	if err != nil {
+		return err
+	}
+	cond := fmt.Sprintf("#{&&:%s,#{&&:%s,#{||:#{==:#{pane_mode},copy-mode},#{==:#{pane_mode},view-mode}}}}", gen, sess)
+	cmd := boundedRead(ctx, "tmux.read.CancelPaneMode", "if-shell", "-F", "-t", paneID, cond, fmt.Sprintf("send-keys -t '%s' -X cancel", paneID))
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if _, err := cmd.Output(); err != nil {
+		return fmt.Errorf("tmux cancel pane mode: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
 }

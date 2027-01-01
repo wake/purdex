@@ -38,6 +38,8 @@ type PaneKeySender interface {
 	SendKeysIfInstanceAndMode(sessionID, expectedInstance, paneID string, keys ...string) error
 	// CheckPaneReady is the same guard with nothing sent.
 	CheckPaneReady(ctx context.Context, sessionID, expectedInstance, paneID string) error
+	// CancelPaneMode leaves copy / view mode under the same generation and session guard.
+	CancelPaneMode(ctx context.Context, sessionID, expectedInstance, paneID string) error
 }
 
 // The daemon reaches this by a type assertion: a missing method would silently turn the typed routes off.
