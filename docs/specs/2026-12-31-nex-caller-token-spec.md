@@ -196,7 +196,7 @@ IP 白名單在認證之前，不在名單裡的來源照舊得到 403，和權�
 | `model`、`effort` | 必帶，要在登記的名單裡 | 400 `model_not_allowed`、`effort_not_allowed` |
 | `writable_paths` | 可不帶；每一項都要在登記的名單裡 | 400 `writable_path_not_allowed` |
 | `title` | 可帶 | |
-| `labels` | 可帶，鍵不可用 `pdx.` 開頭 | 400 `label_not_allowed` |
+| `labels` | 可帶，鍵不可用 `pdx.` 或 `purdex.` 開頭。後者是 Purdex 自己寫的：使用者把 execution 接到終端機時，模型與 effort 會先看 `purdex.model`、`purdex.effort`。`source` 可帶，它只決定 App 列表裡的分組 | 400 `label_not_allowed` |
 | `resume_session_id`、`start_idle`、`attachments`、`permission_timeout_s`、`origin`、`disable_auto_memory`，以及其他任何欄位 | 不准帶 | 400 `field_not_allowed` |
 
 等級不降級也不套預設：漏帶、空字串、別的名稱都直接拒絕。`confined` 在 Nexen 那邊也不會被降級，主機沒列出時回 400（`N/sandbox/profile.go` 的 `Clamp`）。所以就算這層檢查寫錯放過 `confined` 以外的值，那是我們的 bug，Nexen 不會替我們擋，這條一定要有測試。
@@ -213,9 +213,9 @@ IP 白名單在認證之前，不在名單裡的來源照舊得到 403，和權�
 
 每次建立都做：
 
-1. 重新解析登記的目錄。結果和存的不同（被搬走、換成 symlink、磁碟沒掛上）就拒絕，不自動採用新位置。
-2. 要求的路徑必須是絕對路徑，用 `filepath.EvalSymlinks` 解析掉 symlink 與 `..`。
-3. 結果必須等於登記的目錄，或以「登記的目錄＋`/`」開頭。所以 `/a/chat-2` 不算在 `/a/chat` 底下。
+1. 要求的路徑必須是絕對路徑，不可有 `..`。解析 `/別處/../a/chat` 會先走過 `/別處`，成功與否就說出了那個目錄存不存在。
+2. 用 `filepath.EvalSymlinks` 解析掉 symlink。結果不是 UTF-8 就拒絕，因為 JSON 會把它改成另一個名字。
+3. 結果必須等於登記的目錄，或以「登記的目錄＋`/`」開頭。所以 `/a/chat-2` 不算在 `/a/chat` 底下。登記的目錄被搬走、換成 symlink 或磁碟沒掛上時，沒有路徑會解析到它，因此一律拒絕，不採用新位置。
 4. 把**解析後**的路徑交給 Nexen。
 
 Nexen 自己會再解析一次，並在每一輪啟動前重查（`N/execution/admission.go` 的 `recheckCwd`）。第 2 步和 Nexen 解析之間，本機上能改目錄的人仍可能換掉它。呼叫者自己做不到，因為 `confined` 只能寫一般檔案，不能建立 symlink。

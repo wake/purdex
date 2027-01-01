@@ -22,14 +22,16 @@ func TestStrictObject(t *testing.T) {
 	assert.Empty(t, obj)
 
 	for _, body := range []string{``, `null`, `[]`, `"brief"`, `{`, `{"brief":"a"`, `{"brief":}`, `{"brief":"a",}`, `{"brief" "a"}`, `{brief:1}`,
-		`{"brief":"a"}{}`, `{"brief":"a"} x`, `{"brief":"a"}]`, `{"brief":"a","brief":"b"}`, `{"\u0062rief":"a","brief":"b"}`} {
+		`{"brief":"a"}{}`, `{"brief":"a"} x`, `{"brief":"a"}]`} {
 		_, ref := strictObject([]byte(body), "brief")
 		require.NotNil(t, ref, body)
 		assert.Equal(t, refusal{Status: 400, Code: "bad_request"}, *ref, body)
 	}
-	_, ref = strictObject([]byte(`{"Brief":"a"}`), "brief")
-	require.NotNil(t, ref)
-	assert.Equal(t, refusal{Status: 400, Code: "field_not_allowed"}, *ref, "and the name is not said")
+	for _, body := range []string{`{"Brief":"a"}`, `{"mode":"a"}`, `{"brief":"a","brief":"b"}`, `{"\u0062rief":"a","brief":"b"}`} {
+		_, ref = strictObject([]byte(body), "brief")
+		require.NotNil(t, ref, body)
+		assert.Equal(t, refusal{Status: 400, Code: "field_not_allowed"}, *ref, "%s: and the name is not said", body)
+	}
 	_, ref = strictObject([]byte(`{"zz":1,"origin":"a"}`), "brief")
 	require.NotNil(t, ref)
 	assert.Equal(t, refusal{Status: 400, Code: "field_not_allowed", Detail: map[string]any{"field": "origin"}}, *ref)
@@ -42,6 +44,16 @@ func TestStrictObject(t *testing.T) {
 	assert.Equal(t, refusal{Status: 413, Code: "body_too_large"}, *ref)
 }
 
+func TestJSONString(t *testing.T) {
+	s, ok := jsonString(json.RawMessage(`"a\n"`))
+	assert.True(t, ok)
+	assert.Equal(t, "a\n", s)
+	for _, raw := range []string{"", "null", "1", "[]"} {
+		_, ok := jsonString(json.RawMessage(raw))
+		assert.False(t, ok, raw)
+	}
+}
+
 func TestResolveCallerCwd(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
@@ -52,8 +64,8 @@ func TestResolveCallerCwd(t *testing.T) {
 	require.NoError(t, os.Symlink(filepath.Join(root, "chat-2"), filepath.Join(dir, "out")))
 	require.NoError(t, os.Symlink(filepath.Join(dir, "sub"), filepath.Join(root, "in")))
 	for asked, want := range map[string]string{
-		dir: dir, dir + "/": dir, dir + "/sub": dir + "/sub", dir + "/sub/..": dir, root + "/in": dir + "/sub",
-		dir + "/..": "", dir + "/../chat-2": "", root + "/chat-2": "", dir + "/out": "", dir + "/file": "", dir + "/none": "", "chat": "", ".": "", "": "", "/": "",
+		dir: dir, dir + "/": dir, dir + "/sub": dir + "/sub", dir + "/./sub": dir + "/sub", dir + "/..x": "", root + "/in": dir + "/sub",
+		dir + "/sub/..": "", root + "/chat-2/../chat": "", dir + "/..": "", dir + "/../chat-2": "", root + "/chat-2": "", dir + "/out": "", dir + "/file": "", dir + "/none": "", "chat": "", ".": "", "": "", "/": "",
 	} {
 		got, ok := resolveCallerCwd(dir, asked)
 		assert.Equal(t, want != "", ok, asked)
@@ -61,6 +73,8 @@ func TestResolveCallerCwd(t *testing.T) {
 			assert.Equal(t, want, got, asked)
 		}
 	}
+	assert.True(t, inCallerDir("/a", "/a/é"))
+	assert.False(t, inCallerDir("/a", "/a/\xff"), "not what the engine would get")
 	t.Chdir(dir)
 	_, ok := resolveCallerCwd(dir, "sub")
 	assert.False(t, ok, "a relative one that would be inside")
@@ -115,7 +129,7 @@ func TestBuildCreate(t *testing.T) {
 	assert.Equal(t, want, got)
 
 	got, ref = build(map[string]any{"title": "<t>", "labels": map[string]any{"msg": "1"}, "writable_paths": []string{"a/b.md"},
-		"mounts": []any{map[string]any{"path": c.Dir + "/sub/..", "role": "cwd", "writable": false}}})
+		"mounts": []any{map[string]any{"path": c.Dir + "/.", "role": "cwd", "writable": false}}})
 	require.Nil(t, ref)
 	want["title"], want["labels"], want["writable_paths"] = "<t>", map[string]any{"msg": "1", "pdx.caller": c.ID}, []any{"a/b.md"}
 	want["mounts"] = []any{map[string]any{"path": c.Dir, "role": "cwd", "writable": true}}
@@ -141,12 +155,14 @@ func TestBuildCreate_Refused(t *testing.T) {
 		{"sandbox_profile", []any{nil, "", raw("null"), "trusted", "handoff", "Confined", " confined", 1, []string{"confined"}}, "profile_not_allowed"},
 		{"mounts", []any{nil, raw("null"), "x", []any{}, []any{good, good}, []any{"x"}, []any{raw("null")}, []any{mount(c.Dir, "repo")}, []any{mount(c.Dir, nil)},
 			[]any{mount(c.Dir+"/..", "cwd")}, []any{mount("sub", "cwd")}, []any{mount(1, "cwd")}}, "cwd_not_allowed"},
-		{"mounts", []any{[]any{map[string]any{"path": c.Dir, "role": "cwd", "Path": "/"}}}, "field_not_allowed"},
+		{"mounts", []any{[]any{map[string]any{"path": c.Dir, "role": "cwd", "Path": "/"}}, raw(`[{"path":"/","path":"/"}]`)}, "field_not_allowed"},
+		{"mode", []any{"x"}, "field_not_allowed"},
 		{"brief", []any{nil, "", " \n", raw("null"), 1}, "invalid_brief"},
 		{"model", []any{nil, "", raw("null"), "opus", "Haiku", 1}, "model_not_allowed"},
 		{"effort", []any{nil, "", raw("null"), "max", 1}, "effort_not_allowed"},
 		{"writable_paths", []any{raw("null"), "out.md", []string{"other.md"}, []string{"out.md", "./out.md"}, []string{""}, []any{1}, []any{raw("null")}}, "writable_path_not_allowed"},
 		{"labels", []any{raw("null"), "x", []any{}, map[string]any{"pdx.x": "1"}, map[string]any{"pdx.caller": otherID},
+			map[string]any{"purdex.session_id": "1"}, map[string]any{"purdex.model": "opus"},
 			raw(`{"\u0070dx.caller":"1"}`), raw(`{"a":"1","a":"2"}`)}, "label_not_allowed"},
 		{"Sandbox_Profile", []any{"trusted"}, "field_not_allowed"},
 		{"account", []any{"x"}, "field_not_allowed"},

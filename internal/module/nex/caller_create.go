@@ -43,11 +43,12 @@ func (g *callerGateway) buildCreate(c callerdb.Caller, body []byte) ([]byte, *re
 	}
 	labels := map[string]json.RawMessage{}
 	if raw, there := in["labels"]; there {
-		if labels, ok = readObject(raw); !ok {
+		if labels, ref = readObject(raw); ref != nil {
 			return nil, badRequest("label_not_allowed")
 		}
 		for key := range labels {
-			if strings.HasPrefix(key, "pdx.") { // the daemon's own: what App and the lists go by
+			// the daemon's own: whose an execution is, and the model and effort a terminal resumes it with
+			if strings.HasPrefix(key, "pdx.") || strings.HasPrefix(key, "purdex.") {
 				return nil, badRequest("label_not_allowed")
 			}
 		}
