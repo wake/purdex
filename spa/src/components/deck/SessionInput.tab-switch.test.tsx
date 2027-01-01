@@ -22,10 +22,11 @@ vi.mock('../../lib/host-api', () => ({ pinnedHostFetch: fetchMock }))
 
 const H = 'h', SID = '11111111-2222-4333-8444-555555555555'
 
+let send: 'prompt' | 'not_wired' = 'prompt'
 function SessionRenderer({ pane }: PaneRendererProps) {
   // the pane binds its terminal adapter (with a live target) before the input touches the queue, as SessionPaneContent does
   bindAdapter(draftKey(pane.id, H, SID), terminalAdapter(H, SID, undefined, () => ({ code: 'dev001', instance: 'g1' })))
-  return <SessionInput paneKey={pane.id} hostId={H} sessionId={SID} capabilities={{ send: 'prompt' }} onSwitchToTerminal={() => {}} />
+  return <SessionInput paneKey={pane.id} hostId={H} sessionId={SID} capabilities={{ send }} onSwitchToTerminal={() => {}} />
 }
 const Other = () => <div data-testid="other-tab" />
 
@@ -38,6 +39,7 @@ const paneId = (sessionTab.layout as { pane: { id: string } }).pane.id
 beforeEach(() => {
   cleanup()
   vi.useFakeTimers()
+  send = 'prompt'
   fetchMock.mockReset().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ outcome: 'handed', mode: 'fill' }))))
   clearModuleRegistry()
   registerModule({ id: 'nex', name: 'Nex', panes: [{ kind: 'execution', component: SessionRenderer }] })
@@ -77,6 +79,17 @@ describe('session input across tab switches', () => {
     rerender(<TabContent activeTab={dashTab} allTabs={all} />)
     rerender(<TabContent activeTab={sessionTab} allTabs={all} />)
     expect(box().value).toBe(both)
+  })
+
+  it('says at the switch that text for a background pane with no input is lost, without waiting out the 30 seconds', () => {
+    send = 'not_wired'
+    const { rerender } = render(<TabContent activeTab={dashTab} allTabs={all} />)
+    const lost = vi.fn()
+    insertIntoPane(paneId, '> picked\n\n', undefined, lost)
+    expect(lost).not.toHaveBeenCalled()
+    rerender(<TabContent activeTab={sessionTab} allTabs={all} />)
+    expect(lost).toHaveBeenCalledOnce()
+    expect(readDraft(draftKey(paneId, H, SID))).toBeUndefined()
   })
 
   it('keeps it across a full unmount and remount', () => {
