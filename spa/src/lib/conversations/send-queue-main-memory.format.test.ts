@@ -1,4 +1,5 @@
 // What the page writes is what the main process accepts: both sides read one fixture (electron/unresolved-sends.fixture.json, #4554).
+// @ts-expect-error node:fs is untyped here (index.css.test.ts)
 import { readFileSync } from 'node:fs'
 // @ts-expect-error node:path is untyped here (index.css.test.ts)
 import { resolve } from 'node:path'
