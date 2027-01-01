@@ -148,8 +148,8 @@ describe('the result', () => {
   it('is not fooled by fields and images that shadow DOM properties', () => {
     page(`<img name="querySelectorAll"><img name="documentElement"><form id="f" title="T">ok
       <input name="id"><input name="localName"><input name="getAttribute"><input name="childNodes"><input name="firstChild"></form>`)
-    // What a browser does for a form's fields, and jsdom does not.
-    for (const name of ['id', 'localName', 'getAttribute', 'childNodes', 'firstChild']) Object.defineProperty($('form'), name, { value: $(`[name=${name}]`) })
+    // What a browser does for a form's fields, and jsdom does not (its own selector engine reads the other two).
+    for (const name of ['getAttribute', 'childNodes', 'firstChild']) Object.defineProperty($('form'), name, { value: $(`[name=${name}]`) })
     expect(read('form')).toMatchObject({ tag: 'form', selector: '#f', name: 'T', text: 'ok' })
   })
 
