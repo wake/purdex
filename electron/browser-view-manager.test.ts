@@ -27,7 +27,7 @@ function fakeContents() {
     off: vi.fn((event: string, fn: (...args: unknown[]) => void) => { listeners.get(event)?.delete(fn) }),
     emit: (event: string, ...args: unknown[]) => listeners.get(event)?.forEach((fn) => fn(...args)),
     getTitle: () => '', canGoBack: vi.fn(() => false), canGoForward: vi.fn(() => false), isLoading: () => false,
-    stop: vi.fn(), goBack: vi.fn(), goForward: vi.fn(), reload: vi.fn(),
+    stop: vi.fn(), goBack: vi.fn(), goForward: vi.fn(), reload: vi.fn(), send: vi.fn(),
     isDestroyed: () => false,
     getOSProcessId: () => 1,
     findInPage: vi.fn(() => 1), stopFindInPage: vi.fn(), focus: vi.fn(),
@@ -1273,6 +1273,42 @@ describe('BrowserViewManager', () => {
       expect(entry.error).toEqual({ code: -102, url: 'https://localhost/' })
       expect(h.hosts.prepare).not.toHaveBeenCalled()
       expect(h.hosts.reasonOf).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('picking ends when the view can no longer be picked from', () => {
+    const PICKED_PAGE = 'https://a.example/'
+    async function picking() {
+      const m = await newManager()
+      const w = win()
+      m.open(w, PICKED_PAGE, 'p1')
+      const wc = views().at(-1)!.webContents
+      const pick = m.getEntry('p1')!.pick
+      expect(pick.start()).toBe(true)
+      return { m, w, wc, pick }
+    }
+
+    it.each([
+      ['the view goes to the background', (s: Awaited<ReturnType<typeof picking>>) => s.m.background('p1')],
+      ['the view is destroyed', (s: Awaited<ReturnType<typeof picking>>) => s.m.destroy('p1', s.w)],
+      ['a load fails', (s: Awaited<ReturnType<typeof picking>>) => s.wc.emit('did-fail-load', {}, -105, '', PICKED_PAGE, true)],
+    ])('%s', async (_what, happen) => {
+      const s = await picking()
+      happen(s)
+      expect(s.pick.active).toBe(false)
+      expect(s.wc.send.mock.calls.at(-1)).toEqual(['browser-view:pick-stop'])
+    })
+
+    // No loadURL is ever called, so no navigation event says it.
+    it('a host that cannot be prepared', async () => {
+      h.hosts.prepare.mockResolvedValue({ ok: false, reason: 'no-host' })
+      const m = await newManager()
+      m.open(win(), 'http://localhost:3000/', 'p1', undefined, undefined, 'hostA')
+      const pick = m.getEntry('p1')!.pick
+      expect(pick.start()).toBe(false)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(m.getEntry('p1')!.error).toBeTruthy()
+      expect(pick.start()).toBe(false)
     })
   })
 })

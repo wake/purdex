@@ -1,0 +1,114 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { attachPick } from './browser-pick'
+
+const ELEMENT = { tag: 'b', selector: 'b', name: '', text: 'secret', width: 1, height: 1, outline: ['<b>'], truncated: false }
+const listeners = new Map<string, (...a: unknown[]) => void>()
+const wc = {
+  mainFrame: {},
+  send: vi.fn(), focus: vi.fn(), isDestroyed: () => false,
+  on: (event: string, fn: (...a: unknown[]) => void) => listeners.set(event, fn),
+}
+let allowed = true
+const changed = vi.fn()
+const attach = () => attachPick(wc as never, { canStart: () => allowed, changed })
+const started = () => {
+  const pick = attach()
+  pick.start()
+  return pick
+}
+const answer = (pick: ReturnType<typeof attach>, data: unknown, frame: unknown = wc.mainFrame) => pick.take(frame as never, data)
+const key = (input: Record<string, unknown>) => {
+  const preventDefault = vi.fn()
+  listeners.get('before-input-event')!({ preventDefault }, { type: 'keyDown', key: 'Escape', ...input })
+  return preventDefault.mock.calls.length > 0
+}
+
+beforeEach(() => { vi.clearAllMocks(); allowed = true })
+
+describe('attachPick', () => {
+  it('starts once, with a new id each time, and gives the view the keyboard', () => {
+    const pick = started()
+    expect(pick.start()).toBe(true)
+    pick.stop()
+    pick.stop()
+    pick.start()
+    expect(wc.send.mock.calls).toEqual([['browser-view:pick-start', 1], ['browser-view:pick-stop'], ['browser-view:pick-start', 2]])
+    expect(wc.focus).toHaveBeenCalledTimes(2)
+    expect(changed).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not start on a page that cannot be picked from, and recheck ends one that became so', () => {
+    allowed = false
+    expect(attach().start()).toBe(false)
+    expect(wc.send).not.toHaveBeenCalled()
+    allowed = true
+    const pick = started()
+    pick.recheck()
+    expect(pick.active).toBe(true)
+    allowed = false
+    pick.recheck()
+    expect(pick.active).toBe(false)
+  })
+
+  it('takes the first answer of this pick from the main frame', () => {
+    const pick = started()
+    expect(answer(pick, { id: 1, picked: ELEMENT })).toEqual(ELEMENT)
+    expect(pick.active).toBe(false)
+    expect(answer(pick, { id: 1, picked: ELEMENT })).toBeNull()
+  })
+
+  it.each([
+    ['a sub-frame', { id: 1, picked: ELEMENT }, {}],
+    ['no frame', { id: 1, picked: ELEMENT }, null],
+    ['another id', { id: 2, picked: ELEMENT }, wc.mainFrame],
+    ['a string id', { id: '1', picked: ELEMENT }, wc.mainFrame],
+    ['no envelope', null, wc.mainFrame],
+  ])('ignores %s and stays on', (_what, data, frame) => {
+    const pick = started()
+    expect(answer(pick, data, frame)).toBeNull()
+    expect(pick.active).toBe(true)
+  })
+
+  it('refuses an answer from before a cancel, and one after it', () => {
+    const pick = started()
+    pick.stop()
+    expect(answer(pick, { id: 1, picked: ELEMENT })).toBeNull()
+    pick.start()
+    expect(answer(pick, { id: 1, picked: ELEMENT })).toBeNull()
+    expect(pick.active).toBe(true)
+  })
+
+  it('ends on the page saying so, and on a misshaped result, which logs one fixed line', () => {
+    const log = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) => vi.spyOn(console, level).mockImplementation(() => {}))
+    const pick = started()
+    expect(answer(pick, { id: 1, picked: null })).toBeNull()
+    expect(pick.active).toBe(false)
+    pick.start()
+    expect(answer(pick, { id: 2, picked: { ...ELEMENT, width: 'secret' } })).toBeNull()
+    expect(pick.active).toBe(false)
+    expect(log.flatMap((spy) => spy.mock.calls)).toEqual([['[browser-view] pick result refused']])
+    vi.restoreAllMocks()
+  })
+
+  it('takes Escape only while picking, and only unmodified', () => {
+    const pick = attach()
+    expect(key({})).toBe(false)
+    pick.start()
+    for (const input of [{ meta: true }, { shift: true }, { control: true }, { alt: true }, { type: 'keyUp' }, { key: 'a' }]) {
+      expect(key(input)).toBe(false)
+    }
+    expect(key({})).toBe(true)
+    expect(pick.active).toBe(false)
+  })
+
+  it.each([
+    ['a navigation', 'did-start-navigation', { isMainFrame: true, isSameDocument: false }, false],
+    ['a move within the document', 'did-start-navigation', { isMainFrame: true, isSameDocument: true }, true],
+    ["a sub-frame's navigation", 'did-start-navigation', { isMainFrame: false, isSameDocument: false }, true],
+    ['the process dying', 'render-process-gone', {}, false],
+  ])('after %s is on: %o', (_what, event, details, active) => {
+    const pick = started()
+    listeners.get(event)!(details)
+    expect(pick.active).toBe(active)
+  })
+})
