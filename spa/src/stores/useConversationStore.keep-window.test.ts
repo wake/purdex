@@ -279,3 +279,85 @@ it('asks the waiting page again after a jump that another window outdated (#4583
   await flush()
   expect(paged()).toEqual([[8, 20]])
 })
+
+// #4589: the reader reaches an edge of the window before the reconnect has run, and the page comes back from the new epoch.
+describe('a page read across a daemon restart, in a history window', () => {
+  const newestReads = () => api.snapshot.mock.calls.filter((c) => { const o = c[2] as Opts; return o.before === undefined && o.around === undefined }).length
+  /** The stream drops, and the reader pages before the back-off has run out. */
+  const dropped = () => {
+    daemon.cursor = 'f:1'
+    lastSock().opts.onClose({ gap: false, failed: false })
+  }
+
+  it.each([['loadBefore', range(0, 12)], ['loadAfter', range(8, 32)]] as const)('%s keeps the window, and the next one reads in the new epoch', async (load, paged) => {
+    await jumped()
+    const newest = newestReads()
+    restart()
+    dropped()
+    await store()[load](H, S)
+    await flush()
+    expect(indexes()).toEqual(range(8, 12))
+    expect(doc()).toMatchObject({ detached: true, cursor: 'f:1', windowCursor: 'f:1' })
+    expect(newestReads()).toBe(newest)
+    await store()[load](H, S)
+    await flush()
+    expect(indexes()).toEqual(paged)
+  })
+
+  it('does not ask over and over when the increment is answered with changes', async () => {
+    await jumped()
+    dropped()
+    await store().loadBefore(H, S)
+    await vi.advanceTimersByTimeAsync(60_000)
+    await flush()
+    expect(api.increment).toHaveBeenCalledTimes(1)
+    expect(paged()).toEqual([[8, 20]])
+    expect(indexes()).toEqual(range(8, 12))
+    expect(doc().detached).toBe(true)
+  })
+
+  it('ends on the target of a jump made while it reconnects', async () => {
+    await jumped()
+    dropped()
+    const inc = deferred<unknown>()
+    api.increment.mockImplementationOnce(() => inc.promise)
+    await store().loadBefore(H, S)
+    const jump = store().jumpTo(H, S, 'u60')
+    inc.resolve({ kind: 'snapshot', snapshot: window(80, 100) })
+    expect(await jump).toBe('ok')
+    await flush()
+    expect(indexes()).toEqual(range(58, 62))
+    expect(doc()).toMatchObject({ detached: true, cursor: 'f:1' })
+  })
+
+  // rt.returning then holds a reconnect that keeps the window: it is no read of the newest one.
+  it.each(['loadBefore', 'loadAfter'] as const)('%s: returnToLive made while it reconnects reads the newest window, and the late answer changes nothing', async (load) => {
+    await jumped()
+    dropped()
+    const inc = deferred<unknown>()
+    api.increment.mockImplementationOnce(() => inc.promise)
+    await store()[load](H, S)
+    const back = store().returnToLive(H, S)
+    await flush()
+    expect(indexes()).toEqual(range(80, 99))
+    inc.resolve({ kind: 'snapshot', snapshot: window(0, 20) })
+    await flush()
+    expect(await back).toBe(true)
+    expect(indexes()).toEqual(range(80, 99))
+    expect(doc()).toMatchObject({ detached: false, cursor: 'f:1' })
+  })
+
+  it('returnToLive shares the resume of a window that joined the newest turn', async () => {
+    daemon.total = 25
+    await jumped(3)
+    const newest = newestReads()
+    const inc = deferred<unknown>()
+    api.increment.mockImplementationOnce(() => inc.promise)
+    await store().loadAfter(H, S)
+    const back = store().returnToLive(H, S)
+    inc.resolve({ kind: 'changes', increment: changes('e:2') })
+    expect(await back).toBe(true)
+    expect(api.increment).toHaveBeenCalledTimes(1)
+    expect(newestReads()).toBe(newest)
+  })
+})

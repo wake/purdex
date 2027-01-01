@@ -73,6 +73,8 @@ export function FindBar({ memoryKey, owner, container, units, fold, onClose, onJ
   // asked for the end since and it is not there yet (#4567): neither this mount nor the seek it finds may pull them back.
   const [mount] = useState(() => ({ toEnd: hasEnd(memoryKey), seek }))
   const wantScroll = useRef(!mount.toEnd)
+  // Bumped by every step: one that wraps round to the same match changes nothing else the scrolling effect watches (#4573).
+  const [step, setStep] = useState(0)
   const searching = normalizeQuery(query) !== null
   const search = useMemo(() => finder(units), [units])
 
@@ -111,7 +113,7 @@ export function FindBar({ memoryKey, owner, container, units, fold, onClose, onJ
     highlightSearch(owner, container, query, matches, current, { scroll: wantScroll.current })
     wantScroll.current = false
     if (jump) onJump?.()
-  }, [owner, container, searching, query, matches, current, fold, units, onJump, seek])
+  }, [owner, container, searching, query, matches, current, fold, units, onJump, seek, step])
 
   useLayoutEffect(() => () => clearSearchHighlights(owner), [owner])
 
@@ -170,6 +172,7 @@ export function FindBar({ memoryKey, owner, container, units, fold, onClose, onJ
     if (n === 0) return
     dropEnd(memoryKey)
     wantScroll.current = true
+    setStep((s) => s + 1)
     const i = current < 0 ? 0 : current + delta
     if (i >= 0 && i < n) {
       patchFind(memoryKey, { sel: matchIdentity(units, matches, i) })
