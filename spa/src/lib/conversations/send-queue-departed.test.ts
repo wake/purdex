@@ -32,6 +32,14 @@ describe('what is remembered of a message that left', () => {
     expect(departedOf('c')!.entries[0].lost).toBeUndefined()
   })
 
+  it('one the daemon calls `read` is gone, its item owned', () => {
+    recordDeparted('c', [entry({})])
+    const ev: LostEvidence = { items: [], shownRows: [], rawRows: [], queueCut: false, live: true, coveredFrom: 0, stages: { a: { client_msg_id: 'a', stage: 'read', at: 9, item_id: 'u9' } } }
+    settleDeparted('c', ev)
+    expect(departedOf('c')!.entries).toEqual([])
+    expect([...departedOf('c')!.owned]).toEqual(['u9'])
+  })
+
   it('a row the daemon named is its claim, shown yet or not', () => {
     recordDeparted('c', [entry({ stage: { stage: 'queued', at: 1, queue_at: 7 } })])
     expect(departedOf('c')!.entries[0]).toMatchObject({ matched: true, claimAt: 7, claimText: 'x' })
