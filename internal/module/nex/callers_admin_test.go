@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -48,7 +49,12 @@ func newCallersFixture(t *testing.T, engineErr error) *callersFixture {
 	require.NoError(t, os.Symlink(f.root, f.rootLink))
 	require.NoError(t, os.Symlink(f.dataDir, f.dataLink))
 	cfg.DataDir, cfg.Nex.RepoRoots, cfg.Nex.ServiceRoots = f.dataLink, []string{f.rootLink}, []string{f.serviceRoot}
-	f.m.logf = func(format string, a ...any) { fmt.Fprintf(&f.logs, format+"\n", a...) }
+	var mu sync.Mutex
+	f.m.logf = func(format string, a ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		fmt.Fprintf(&f.logs, format+"\n", a...)
+	}
 	f.m.assemble = newFakeAssemble(&f.assembled, noopEngine(), engineErr)
 	require.NoError(t, f.m.Init(newTestCore(&cfg)))
 	t.Cleanup(func() { f.m.Close() })
@@ -223,7 +229,8 @@ func TestCallersAdmin_Validation(t *testing.T) {
 func TestCallersAdmin_Revoke(t *testing.T) {
 	f := newCallersFixture(t, nil)
 	id, token := f.create(t, "chat")
-	for _, want := range []string{`{"revoked":true}`, `{"revoked":false}`} {
+	for _, want := range []string{`{"revoked":true,"stopped":[],"failed":[],"pending":false,"engine":false}`,
+		`{"revoked":false,"stopped":[],"failed":[],"pending":false,"engine":false}`} {
 		rec := f.do(adminCtx, "DELETE", "/api/nex-callers/"+id, "")
 		assert.Equal(t, http.StatusOK, rec.Code)
 		assert.JSONEq(t, want, rec.Body.String())
@@ -242,7 +249,7 @@ func TestCallersAdmin_EngineDown(t *testing.T) {
 	f := newCallersFixture(t, errors.New("boom"))
 	id, _ := f.create(t, "chat")
 	assert.Contains(t, f.do(adminCtx, "GET", "/api/nex-callers", "").Body.String(), id)
-	assert.JSONEq(t, `{"revoked":true}`, f.do(adminCtx, "DELETE", "/api/nex-callers/"+id, "").Body.String())
+	assert.JSONEq(t, `{"revoked":true,"stopped":[],"failed":[],"pending":false,"engine":false}`, f.do(adminCtx, "DELETE", "/api/nex-callers/"+id, "").Body.String())
 }
 
 func TestCallersAdmin_StoreDown(t *testing.T) {
