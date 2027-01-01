@@ -18,6 +18,8 @@ var callerActions = map[string]string{
 	"GET " + RoutePrefix + "/v1/capabilities":           "capabilities",
 	"GET " + RoutePrefix + "/v1/events":                 "stream",
 
+	"POST " + RoutePrefix + "/v1/executions":                   "create",
+	"POST " + RoutePrefix + "/v1/executions/{id}/messages":     "send",
 	"POST " + RoutePrefix + "/v1/executions/{id}/attach":       "attach",
 	"POST " + RoutePrefix + "/v1/executions/{id}/attach/renew": "attach_renew",
 	"DELETE " + RoutePrefix + "/v1/executions/{id}/attach":     "attach_release",
@@ -33,6 +35,7 @@ type callerAnswer struct {
 	code   string        // callerError's
 	execID string        // once it is known to be the caller's
 	done   bool          // the engine was asked for something that is to be written down when it worked too
+	begun  bool          // it is written down already, by admitTurn
 	at     time.Time     // when that was
 	limit  time.Duration // for the client to take the answer; 0 for a stream that has begun
 }
@@ -56,7 +59,7 @@ func (m *Module) audited(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a := &callerAnswer{ResponseWriter: w, limit: m.callerWriteLimit()}
 		next.ServeHTTP(a, r)
-		if a.status < 400 && !a.done || m.callers == nil {
+		if a.status < 400 && !a.done || a.begun || m.callers == nil {
 			return
 		}
 		action := callerActions[r.Pattern] // the mux has set it
