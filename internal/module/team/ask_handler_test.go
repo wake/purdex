@@ -731,3 +731,90 @@ func TestHookLease_TheSweeperKeepsAHookRowFor90s(t *testing.T) {
 		states(team.StateAbandoned)
 	}
 }
+
+// #4634: begin is retried when its reply was lost, and the row it had opened may have been answered remotely meanwhile. The
+// retry gets that row's id back (wait then hands out the answer) instead of asking the person again — with no client connected
+// too. Mutation gates: take any other state as answered, or look after the no_responders check ⇒ red.
+func TestAskBegin_AnAnsweredQuestionIsHandedBackNotAskedAgain(t *testing.T) {
+	approve := team.DecideRequest{Decision: "approve", Hook: &team.HookDecision{Answers: map[string]string{"紅還是藍？": "藍"}}, Client: appClient()}
+	reply := team.DecideRequest{Decision: "deny", Hook: &team.HookDecision{Message: "先聊聊"}, Client: appClient()}
+	for _, c := range []struct {
+		name string
+		req  team.DecideRequest
+	}{{"approved", approve}, {"denied", reply}} {
+		f := newFixture(t)
+		id := f.askBegin("toolu_1")
+		if code, body := f.do(http.MethodPost, "/api/team/approvals/"+id+"/decide", c.req); code != http.StatusOK {
+			t.Fatalf("%s: decide = %d %s", c.name, code, body)
+		}
+		f.events()
+		again := func() {
+			t.Helper()
+			code, body := f.do(http.MethodPost, "/api/ask/begin", askBeginBody("sid-1", "toolu_1"))
+			var out team.AskBeginResponse
+			if err := json.Unmarshal(body, &out); err != nil || code != http.StatusOK || out.ID != id {
+				t.Fatalf("%s: begin again = %d %s, want 200 %s", c.name, code, body, id)
+			}
+			if open, err := f.m.store.ListOpen(); err != nil || len(open) != 0 {
+				t.Fatalf("%s: a row was opened: %v %v", c.name, open, err)
+			}
+		}
+		again()
+		if evs := f.events(); len(evs) != 0 {
+			t.Fatalf("%s: announced: %+v", c.name, evs)
+		}
+		f.core.Events.RemoveTestSubscriber(f.sub)
+		again()
+		f.sub = f.core.Events.AddTestSubscriber() // for the fixture's Cleanup
+	}
+}
+
+// Only a remote answer to a hook_ask is handed back; a row closed any other way is followed by a new one.
+func TestAskBegin_ARowClosedAnyOtherWayIsOpenedAgain(t *testing.T) {
+	answers := &team.HookDecision{Answers: map[string]string{"紅還是藍？": "紅"}}
+	approve := team.DecideRequest{Decision: "approve", Hook: answers, Client: appClient()}
+	report := func(states ...team.State) func(*fixture, string) {
+		return func(f *fixture, id string) {
+			for _, s := range states {
+				req := team.AskReportRequest{State: s, Hook: answers}
+				if code, body := f.do(http.MethodPost, "/api/ask/report/"+id, req); code != 200 {
+					f.t.Fatalf("report %s: %d %s", s, code, body)
+				}
+			}
+		}
+	}
+	cases := map[string]func(*fixture, string){
+		"answered_local": report(team.StateAnsweredLocal),
+		"dismissed":      report(team.StateDismissed),
+		"abandoned": func(f *fixture, _ string) {
+			f.clock.Add(team.HookLeaseS * 1000)
+			f.m.tick()
+		},
+		"terminal_override": func(f *fixture, id string) {
+			if code, body := f.do(http.MethodPost, "/api/team/approvals/"+id+"/decide", approve); code != 200 {
+				f.t.Fatalf("decide: %d %s", code, body)
+			}
+			report(team.StateAnsweredLocal)(f, id)
+		},
+	}
+	for name, closeIt := range cases {
+		f := newFixture(t)
+		id := f.askBegin("toolu_1")
+		closeIt(f, id)
+		if a, _, _ := f.m.store.Get(id); string(a.State) != name {
+			t.Fatalf("%s: the row is %s", name, a.State)
+		}
+		if next := f.askBegin("toolu_1"); next == id {
+			t.Fatalf("%s: begin handed back the closed row", name)
+		}
+	}
+	// a permission row that was allowed is not an answer to hand back
+	f := newFixture(t)
+	id := f.askBeginPermission("toolu_p")
+	if code, body := f.do(http.MethodPost, "/api/team/approvals/"+id+"/decide", team.DecideRequest{Decision: "approve", Hook: &team.HookDecision{Behavior: "allow"}, Client: appClient()}); code != 200 {
+		t.Fatalf("decide: %d %s", code, body)
+	}
+	if next := f.askBeginPermission("toolu_p"); next == id {
+		t.Fatal("begin handed back a decided hook_permission row")
+	}
+}

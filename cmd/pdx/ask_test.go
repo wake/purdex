@@ -429,3 +429,13 @@ func TestStartDetachedRunsOnItsOwn(t *testing.T) {
 	}
 	t.Fatal("the detached process never ran")
 }
+
+// #4634: a 200 (the daemon hands back the row already answered) prints the id like a 201.
+func TestRunAskCmd_BeginPrintsTheIDOfAnAnsweredRow(t *testing.T) {
+	d := newFakeAskDaemon(t)
+	d.beginStatus = http.StatusOK
+	code, out, errOut := driveAsk(t, d, time.Now, "begin", "--session", "sid-1", "--tool-use", "toolu_1", "--payload", `{"questions":[{}]}`)
+	if code != ExitOK || strings.TrimSpace(out) != `{"id":"ask-1"}` {
+		t.Fatalf("begin = %d %q %q", code, out, errOut)
+	}
+}

@@ -156,8 +156,14 @@ func (m *Module) handleAskBegin(w http.ResponseWriter, r *http.Request) {
 	}
 	// No remote responder ⇒ no row at all: the native dialog runs alone and
 	// the mod pays nothing more (step 1). Checked before the origin lookup,
-	// which reads the registry.
+	// which reads the registry. A question already answered remotely comes
+	// first: its answer is still owed when the client has gone again.
 	if !m.anyResponder() {
+		m.createMu.Lock()
+		defer m.createMu.Unlock()
+		if m.handBackAnswered(w, req) {
+			return
+		}
 		m.writeErr(w, http.StatusConflict, team.ErrNoResponders, "no client is connected to this host", nil)
 		return
 	}
@@ -186,6 +192,10 @@ func (m *Module) handleAskBegin(w http.ResponseWriter, r *http.Request) {
 		m.writeErr(w, http.StatusConflict, team.ErrAskOpen, "this tool use already has an open request", &open)
 		return
 	}
+	// After the open lookup, not before: a decide (which does not take createMu) between the two leaves a row found here.
+	if m.handBackAnswered(w, req) {
+		return
+	}
 	if m.afterOpenByToolUse != nil {
 		m.afterOpenByToolUse()
 	}
@@ -203,6 +213,27 @@ func (m *Module) handleAskBegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.writeJSON(w, http.StatusCreated, team.AskBeginResponse{ID: stored.ID})
+}
+
+// handBackAnswered answers a hook_ask begin with the id of the question's newest mod-opened row when that row holds a
+// remote answer (#4634: the reply to the first begin was lost, or the mod did not get to wait on it): the mod waits on it
+// and gets the answer, and the person is not asked twice. terminal_override and every other close are not answers to hand
+// out. True when it wrote the response (200, or the storage error). Callers hold createMu.
+func (m *Module) handBackAnswered(w http.ResponseWriter, req team.AskBeginRequest) bool {
+	if req.Kind != team.KindHookAsk {
+		return false
+	}
+	a, ok, err := m.store.LatestHookByToolUse(req.SessionID, req.ToolUseID, 0)
+	if err != nil {
+		m.logf("[team] ask begin: %v", err)
+		m.writeErr(w, http.StatusInternalServerError, errStorage, "team.db failed; see the daemon log", nil)
+		return true
+	}
+	if !ok || a.Kind != team.KindHookAsk || (a.State != team.StateApproved && a.State != team.StateDenied) {
+		return false
+	}
+	m.writeJSON(w, http.StatusOK, team.AskBeginResponse{ID: a.ID})
+	return true
 }
 
 // isTerminalOnly reads the payload flag both hook payloads carry.

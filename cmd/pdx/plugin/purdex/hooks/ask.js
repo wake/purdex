@@ -183,7 +183,7 @@ async function settle($, next, work) {
 // remoteSide keeps a card open for the dialog until there is a remote answer, the dialog
 // settles, or the dispatch is abandoned. It returns what the terminal side needs to report —
 // `id`, the row to report on ('' = none); `begin`, the begin still in flight (else null) and
-// `since`, taken before that begin — and `done`, a promise of { who: 'remote' | 'remote-chat'
+// `since`, taken before the first begin since the last known id — and `done`, a promise of { who: 'remote' | 'remote-chat'
 // | 'remote-end' } that never rejects. Once the dialog has settled it starts no pdx call.
 function remoteSide($, e, cfg, sid, next, dialog) {
   const quit = new AbortController()
@@ -209,10 +209,10 @@ function remoteSide($, e, cfg, sid, next, dialog) {
     let waitOn = ''
     while (!quit.signal.aborted) {
       if (!waitOn) {
-        // Taken before begin is called: a report by tool use only looks at rows created after it. It is compared with the
+        // Taken before the first begin whose row id is not known yet (a begin whose reply was lost may have opened it): a report by tool use only looks at rows created after it. It is compared with the
         // daemon's wall clock (created_at is time.Now in epoch ms), so it is the real clock, not the engine's: that one is
         // another clock domain and may be ahead (never a 404 to the end) or behind (no filter at all), as register.js notes.
-        side.since = Date.now()
+        if (!side.since) side.since = Date.now()
         side.begin = (async () => ask($, cfg, ['begin', '--session', String(sid || ''), '--tool-use', String(e.tool_use_id || ''), '--kind', 'hook_ask',
           '--payload', JSON.stringify({ questions: e.questions })], CALL_TIMEOUT_MS))()
           .then((r) => ({ who: 'begin', r }), () => ({ who: 'begin-error' }))
@@ -220,7 +220,7 @@ function remoteSide($, e, cfg, sid, next, dialog) {
         if (quit.signal.aborted) break // the terminal side reports this begin's row
         side.begin = null
         waitOn = openedId(b)
-        if (waitOn) { side.id = waitOn; continue }
+        if (waitOn) { side.id = waitOn; side.since = 0; continue }
         log($, beginFailure(b) + ': native dialog only')
         // 21 (a daemon without /api/ask) and 2 (an argv this pdx does not take) stay so.
         if (b.who === 'begin' && (b.r.exitCode === 21 || b.r.exitCode === 2)) break
@@ -237,10 +237,10 @@ function remoteSide($, e, cfg, sid, next, dialog) {
           // No answers, but the person replied in words (the daemon never sends both).
           const message = isObject(out.hook) && out.hook.message
           if (!answers && typeof message === 'string' && message) return { who: 'remote-chat', message }
-          // That row is closed, so a new one is opened; until then it stays the one to report on
+          // The remote side ends: another begin would be handed this answered row again. It stays the one to report on
           // (the terminal's answer overrides it).
           log($, 'answered_remote does not fit the questions')
-          waitOn = ''
+          break
         } else if (state === 'closed') {
           log($, 'closed ' + out.reason)
           side.id = ''

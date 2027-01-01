@@ -179,13 +179,39 @@ test('answered in the terminal while the re-open begin is in flight ⇒ reported
   expect(since).toBeGreaterThanOrEqual(t0 - 15) // not the first begin's, taken 20 ms earlier
 })
 
-test('a remote answer that does not fit the questions ⇒ that row is closed, so a new one is opened', async ($, on) => {
+// The daemon would hand the same answered row back to another begin, so the remote side ends there.
+test('a remote answer that does not fit the questions ⇒ never opened again; the terminal answer is reported to that row', async ($, on) => {
   const r0 = rig(on, (sub, n) => {
-    if (sub === 'begin') return row('i' + n)
-    return n === 1 ? ok('{"state":"answered_remote","hook":{"answers":{"別的題目？":"x"}}}') : answered()
+    // a second begin never answers, so a mod that did re-open stops here instead of spinning on the fake sleeps
+    if (sub === 'begin') return n === 1 ? row('i1') : never()
+    return sub === 'wait' ? ok('{"state":"answered_remote","hook":{"answers":{"別的題目？":"x"}}}') : ok('{}')
   })
-  expect((await ask($)).result).toEqual(BLUE)
-  expect(r0.waitedOn()).toEqual(['i1', 'i2'])
+  const p = ask($)
+  await until(() => r0.calls.length === 2)
+  await tick(30)
+  r0.answer()
+  expect((await p).result).toEqual(NATIVE_RED.result)
+  expect(r0.ms()).not.toContain(5000) // no backoff: the remote side ended
+  expect(r0.subs()).toEqual(['begin', 'wait', 'report'])
+  expect(r0.reports()).toEqual([['report', 'i1', 'answered_local']])
+})
+
+// A begin whose reply was lost may have opened the row: the report by tool use must reach back to before it.
+test('answered while a second begin is in flight, the first having failed ⇒ since is from before the first', async ($, on) => {
+  let t1 = 0
+  let inFlight = false
+  const r0 = rig(on, (sub, n) => {
+    if (sub !== 'begin') return ok('{}')
+    if (n === 1) { t1 = Date.now(); return tick(30).then(() => DOWN) }
+    inFlight = true
+    return never()
+  })
+  const p = ask($)
+  await until(() => inFlight)
+  r0.answer()
+  await p
+  const report = r0.calls.find((a) => a[2] === 'report')!
+  expect(Number(report[report.indexOf('--since') + 1])).toBeLessThanOrEqual(t1)
 })
 
 for (const [name, script] of [
