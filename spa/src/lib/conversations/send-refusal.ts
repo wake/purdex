@@ -30,11 +30,14 @@ const ROWS: Record<string, Row> = {
 
 const rowOf = (reason: string): Row | undefined => (Object.hasOwn(ROWS, reason) ? ROWS[reason] : undefined)
 
+/** The composer text worth showing, and so worth clearing: one of only blank characters cannot be seen. */
+export const shownInput = (input: string | undefined): string | undefined => (input?.trim() ? input : undefined)
+
 /** The words for a refusal or a `failed` stage. `input`: the composer text is shown under them. */
 export function refusalMessage(reason: string, input?: string): { key: string; tone: 'warn' | 'error' } {
   const row = rowOf(reason)
   if (!row) return { key: 'deck.send.refused_other', tone: 'error' }
-  return { key: `deck.send.refused.${reason}${reason === 'input_not_empty' && input ? '_shown' : ''}`, tone: row.tone ?? 'error' }
+  return { key: `deck.send.refused.${reason}${reason === 'input_not_empty' && shownInput(input) ? '_shown' : ''}`, tone: row.tone ?? 'error' }
 }
 
 /** What the refused bubble offers besides dismiss. `canReset`: the host declares the reset route and the pane knows its conversation. */
@@ -42,6 +45,6 @@ export function actionsOf(o: Extract<SendOutcome, { kind: 'refused' }>, canReset
   const row = rowOf(o.reason)
   let reset: Reset | undefined
   if (canReset && row?.reset === 'plain') reset = {}
-  if (canReset && row?.reset === 'input' && o.input && !o.inputTruncated) reset = { expectedInput: o.input }
+  if (canReset && row?.reset === 'input' && shownInput(o.input) && !o.inputTruncated) reset = { expectedInput: o.input }
   return { ...(reset ? { reset } : {}), terminal: row?.terminal === true, retry: !reset }
 }

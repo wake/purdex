@@ -7,7 +7,7 @@ import { useState } from 'react'
 import { CircleNotch } from '@phosphor-icons/react'
 import { useI18nStore } from '../../stores/useI18nStore'
 import { outcomeMessage } from '../../lib/conversations/send'
-import { actionsOf, refusalMessage, type Reset } from '../../lib/conversations/send-refusal'
+import { actionsOf, refusalMessage, shownInput, type Reset } from '../../lib/conversations/send-refusal'
 import type { QueueEntry } from '../../lib/conversations/send-queue'
 import { stageMarkOf } from '../../lib/conversations/stage-mark'
 import { formatClock } from '../../lib/conversations/deck-format'
@@ -55,6 +55,10 @@ export function QueuedMessages({ entries, onUndo, onResend, onDismiss, className
         const refused = (e.state === 'maybe' || e.state === 'failed') && e.outcome?.kind === 'refused' ? e.outcome : null
         const m = refused ? refusalMessage(refused.reason, refused.input) : e.outcome && (e.state === 'maybe' || e.state === 'failed') ? outcomeMessage(e.outcome) : null
         const acts = refused && e.state === 'failed' ? actionsOf(refused, canReset) : null
+        // no answer, only the stage's reason: the way to the terminal by the same table, never a reset
+        const stageReason = !refused && e.stage?.stage === 'failed' && e.stage.reason !== 'not_delivered' ? e.stage.reason : undefined
+        const toTerminal = acts?.terminal ?? (stageReason !== undefined && actionsOf({ kind: 'refused', reason: stageReason, status: 0 }, false).terminal)
+        const input = shownInput(refused?.input)
         const asking = confirming === e.id && e.state === 'maybe'
         // Until the transcript has it, the message keeps the not-yet-accepted frame. "Queued" is only ever said of what the App still holds (the send
         // buffer, with its Undo); a message already handed out says it is on its way, or sent.
@@ -85,14 +89,14 @@ export function QueuedMessages({ entries, onUndo, onResend, onDismiss, className
         return (
           <div key={e.id} data-testid="queued-message" data-state={e.state} className={`${chat ? 'max-w-[80%] rounded-2xl rounded-br-sm' : 'rounded-lg'} border border-border-subtle bg-surface-secondary px-3 py-1.5`}>
             <div id={`queued-reason-${e.id}`} className={`deck-t-down ${m?.tone === 'error' ? 'text-status-error' : 'text-text-muted'}`}>{caption}</div>
-            {e.state === 'failed' && refused?.input && (
+            {e.state === 'failed' && input && (
               // the whole text, as it stands in the terminal: a reset clears only what was shown
-              <div data-testid="refused-input" tabIndex={0} role="group" aria-labelledby={`queued-reason-${e.id}`} className="my-1 max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded border border-border-subtle bg-surface-primary px-2 py-1 deck-t-down text-text-secondary">{refused.input}</div>
+              <div data-testid="refused-input" tabIndex={0} role="group" aria-labelledby={`queued-reason-${e.id}`} className="my-1 max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded border border-border-subtle bg-surface-primary px-2 py-1 deck-t-down text-text-secondary">{input}</div>
             )}
             <div className="whitespace-pre-wrap break-words deck-t-up text-text-primary">{e.text}</div>
             <div className="flex gap-1">
               {acts?.reset && <button type="button" className={btn} onClick={() => onResend(e.id, acts.reset)}>{t('deck.send.reset_send')}</button>}
-              {acts?.terminal && onSwitchToTerminal && <button type="button" className={btn} onClick={onSwitchToTerminal}>{t('deck.to_terminal')}</button>}
+              {toTerminal && onSwitchToTerminal && <button type="button" className={btn} onClick={onSwitchToTerminal}>{t('deck.to_terminal')}</button>}
               {e.state === 'failed' && (acts?.retry ?? true) && <button type="button" className={btn} onClick={() => onResend(e.id)}>{t('deck.send.retry')}</button>}
               {e.state === 'maybe' && !asking && <button type="button" className={btn} onClick={() => setConfirming(e.id)}>{t('deck.send.resend')}</button>}
               {asking && (

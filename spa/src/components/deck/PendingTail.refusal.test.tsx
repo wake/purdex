@@ -97,6 +97,14 @@ it('shows the whole composer text, newlines and spaces kept, in a box the keyboa
   expect(box()).toHaveAccessibleName(/still holds this text/)
 })
 
+it.each(['input_not_empty', 'input_has_attachment'])('%s with only blank characters: nothing to show, nothing to reset', async (reason) => {
+  render(<Tail />)
+  await send(reason, { input: ' \n\t\u3000' })
+  expect(bubble()).not.toHaveTextContent('this text')
+  expect(box()).toBeNull()
+  expect(buttons()).toEqual(TERM)
+})
+
 it('no capability, no reset button', async () => {
   host([])
   render(<Tail />)
@@ -167,6 +175,21 @@ describe('stage and answer in either order', () => {
     await act(async () => { resolve(await refuse('pane_busy')()); await vi.advanceTimersByTimeAsync(0) })
     expect(bubble()).toHaveTextContent('scrolled back')
     expect(screen.queryByTestId('stage-mark')).toBeNull()
+  })
+
+  it.each([
+    ['pane_busy', ['Switch to terminal', 'Send again (may duplicate)', 'Dismiss']],
+    ['input_not_empty', ['Switch to terminal', 'Send again (may duplicate)', 'Dismiss']],
+    ['generation', ['Send again (may duplicate)', 'Dismiss']],
+  ])('only a stage %s: the way to the terminal by the same table, never a reset, still a confirmation', async (reason, want) => {
+    render(<Tail />)
+    fetchMock.mockImplementation(() => Promise.reject(new Error('down')))
+    act(() => { queueOf().enqueue('hi') })
+    await tick()
+    stage(reason)
+    expect(buttons()).toEqual(want)
+    fireEvent.click(screen.getByText('Send again (may duplicate)'))
+    expect(fetchMock).toHaveBeenCalledOnce()
   })
 
   it('a stage reason with no words of its own shows no code, and offers no reset', async () => {
