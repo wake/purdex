@@ -69,6 +69,6 @@ settle:
 	}
 	defer release()
 	if r, ok := td.q.Lookup(c.id); ok && (r.Phase == promptq.PhaseFilled || r.Phase == promptq.PhaseUnknown) {
-		m.cleanup(td, c.id)
+		m.cleanup(td, c.id, "")
 	}
 }

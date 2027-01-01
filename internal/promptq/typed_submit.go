@@ -94,8 +94,15 @@ func clearable(e *entry) bool {
 }
 
 // MarkCleared: the fill was not sent (guard refused, stale, waiting, lost result) and the composer is being cleaned up.
-// Allowed from filled, and from unknown as long as Enter was never marked; never after entering.
-func (q *Queue) MarkCleared(id string) error { return q.stepWith(id, PhaseCleared, clearable, nil) }
+// Allowed from filled, and from unknown as long as Enter was never marked; never after entering. A reason is kept on the row
+// so a repeat of the id is answered with it; "" leaves the row's own.
+func (q *Queue) MarkCleared(id, reason string) error {
+	return q.stepWith(id, PhaseCleared, clearable, func(e *entry) {
+		if reason != "" {
+			e.res.Reason = reason
+		}
+	})
+}
 
 // MarkUnknown: it may or may not have been sent.
 func (q *Queue) MarkUnknown(id string) error {
@@ -123,8 +130,8 @@ func (q *Queue) openTyped() int {
 
 // ClearFilled is the cleanup of a typed row that never got its Enter (phase filled, or unknown with Enter never marked): it
 // asks the mod to clear the composer only if it still holds the row's text, and when the mod accepts, marks the row
-// cleared. Any other row answers dropped / not_clearable without asking anything.
-func (q *Queue) ClearFilled(ctx context.Context, clientMsgID string) (Result, error) {
+// cleared with reason (see MarkCleared). Any other row answers dropped / not_clearable without asking anything.
+func (q *Queue) ClearFilled(ctx context.Context, clientMsgID, reason string) (Result, error) {
 	q.mu.Lock()
 	e, ok := q.ledger[clientMsgID]
 	if !ok || clientMsgID == "" || e.job.Kind != KindFill || e.state != stDone || !clearable(e) {
@@ -135,7 +142,7 @@ func (q *Queue) ClearFilled(ctx context.Context, clientMsgID string) (Result, er
 	q.mu.Unlock()
 	r, err := q.ClearIf(ctx, sid, text)
 	if err == nil && r.Status == Accepted {
-		_ = q.MarkCleared(clientMsgID) // a row that moved on meanwhile (Enter marked) stays as it is
+		_ = q.MarkCleared(clientMsgID, reason) // a row that moved on meanwhile (Enter marked) stays as it is
 	}
 	return r, err
 }

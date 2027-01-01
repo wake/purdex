@@ -38,7 +38,7 @@ func TestSweep_SettlesUnknownRowWithEnterMark(t *testing.T) {
 	if r, ok := q.Lookup("c1"); !ok || r.Phase != PhaseUnknown {
 		t.Fatalf("lookup = %+v %v", r, ok)
 	}
-	if r, _ := q.ClearFilled(context.Background(), "c1"); r.Reason != "not_clearable" {
+	if r, _ := q.ClearFilled(context.Background(), "c1", ""); r.Reason != "not_clearable" {
 		t.Fatalf("a settled unknown row must not be cleared: %+v", r)
 	}
 }
