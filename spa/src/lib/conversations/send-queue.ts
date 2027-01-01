@@ -656,6 +656,7 @@ export class SendQueue {
       this.emit()
       return
     }
+    e.reset = undefined // it holds the composer's text, and no retry is scheduled
     this.release(e) // the daemon took it (or it failed): its box is not coming back
     if (o.kind === 'accepted') e.state = 'sent'
     else if (o.kind === 'handed') {

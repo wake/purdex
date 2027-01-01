@@ -128,3 +128,35 @@ describe('a press to send again stays on this conversation', () => {
     expect([bodyOf(1).expected_session_id, bodyOf(2).expected_session_id]).toEqual([SID, SID])
   })
 })
+
+describe('the reset parameters go with the request', () => {
+  const KEY = 'p|h|s'
+  async function reset(reply: () => Promise<Response>) {
+    fetchMock.mockImplementation(answer(409, refusedBody('input_not_empty', { input: INPUT })))
+    const q = sendQueueFor(KEY, port)
+    const id = q.enqueue('hi')
+    await tick()
+    fetchMock.mockImplementation(reply)
+    q.resend(id, { expectedInput: INPUT })
+    await tick(0)
+    return q
+  }
+
+  it.each([
+    ['sent', answer(200, { outcome: 'handed' })],
+    ['maybe', answer(504, {})],
+  ])('answered %s: neither the entry nor its departed copy holds the text', async (state, reply) => {
+    const q = await reset(reply)
+    expect(q.entries()[1].state).toBe(state)
+    expect(JSON.stringify(q.entries())).not.toContain('zq-synthetic-draft')
+    releaseSendQueues(() => true)
+    expect(JSON.stringify(departedOf(conversationOf(KEY)))).not.toContain('zq-synthetic-draft')
+  })
+
+  it('left before the answer: the departed copy holds none of it', async () => {
+    await reset(() => new Promise(() => {}))
+    releaseSendQueues(() => true)
+    expect(departedOf(conversationOf(KEY))!.entries).toHaveLength(1)
+    expect(JSON.stringify(departedOf(conversationOf(KEY))!.entries)).not.toContain('zq-synthetic-draft')
+  })
+})
