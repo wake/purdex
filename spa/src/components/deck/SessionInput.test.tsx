@@ -253,7 +253,7 @@ describe('SessionInput outcomes', () => {
   })
 
   // #4566
-  it.each([['not_running', 'Nothing was stopped; if it is still running, check the terminal'], ['weird_code', 'Not sent; check the terminal']])('Stop dropped as %s is said in words, never the code', async (reason, words) => {
+  it.each([['not_running', 'Nothing is running'], ['interrupt_failed', 'The interrupt failed; if it is still running, stop it in the terminal'], ['weird_code', 'The interrupt failed; if it is still running, stop it in the terminal']])('Stop dropped as %s is said in words, never the code', async (reason, words) => {
     fetchMock.mockImplementation(() => answer(200, { status: 'dropped', reason }))
     render(ui())
     fireEvent.click(screen.getByRole('button', { name: /^(stop|interrupt)$/i }))

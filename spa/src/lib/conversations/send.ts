@@ -305,6 +305,12 @@ export function outcomeMessage(o: SendOutcome): OutcomeMessage {
   }
 }
 
+/** Stop's words: as outcomeMessage, but a reason the table lacks must not say a message was not sent. */
+export function interruptMessage(o: SendOutcome): OutcomeMessage {
+  const m = outcomeMessage(o)
+  return m.key === 'deck.send.refused_other' ? { key: 'deck.send.refused.interrupt_failed', tone: 'warn' } : m
+}
+
 /** The second-press guard: a destructive-looking draft is sent only when the same text is submitted again within `windowMs`. */
 export const DESTRUCTIVE_WINDOW_MS = 5000
 

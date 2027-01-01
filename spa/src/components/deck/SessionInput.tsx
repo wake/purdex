@@ -15,7 +15,7 @@ import { caretAfter, type Landing } from '../../lib/conversations/insertion-anch
 import { draftKey, readDraft, writeDraft } from '../../lib/conversations/draft-memory'
 import { clearDraft, discardCleared, hasCleared, undoClear, useHasCleared } from '../../lib/conversations/draft-clear'
 import { uploadFailureText } from '../../lib/upload-failure'
-import { DestructiveGuard, outcomeMessage, sendNowMessage, type OutcomeMessage } from '../../lib/conversations/send'
+import { DestructiveGuard, interruptMessage, sendNowMessage, type OutcomeMessage } from '../../lib/conversations/send'
 import { planSend } from '../../lib/conversations/send-plan'
 import { sendQueueFor } from '../../lib/conversations/send-queue'
 import { isWalking, stepHistory } from '../../lib/conversations/input-history'
@@ -224,7 +224,7 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
   const undo = (id: string) => { takeBackHeld(dKey, queue, id) }
   const tb = useTakeBackState(dKey)
   // the lines give way at the press; the answer may come after a newer send now's, which it leaves
-  const interrupt = async () => { say(null); setHint(outcomeMessage(await queue.interrupt())) }
+  const interrupt = async () => { say(null); setHint(interruptMessage(await queue.interrupt())) }
   // The queue remembers a press and runs it once, maybe long after (send-now-intent.ts); how it ended is taken from it once, here or on return.
   // A layout effect: the subscription of a pane that was just hidden must be gone before anything else can tell it.
   useLayoutEffect(() => {
