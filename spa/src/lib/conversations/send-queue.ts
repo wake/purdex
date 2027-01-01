@@ -222,8 +222,8 @@ export class SendQueue {
     const id = newClientMsgId()
     this.list.push({ id, ids: [id], text, state: 'undo', createdAt: at, undoUntil: at + UNDO_MS, startedAt: at, ...(held ? { held } : {}) })
     this.emit()
-    this.userSends.forEach((fn) => fn())
     this.pump()
+    this.userSends.forEach((fn) => fn())
     return id
   }
 
@@ -275,8 +275,8 @@ export class SendQueue {
     e.outcome = undefined // it may hold the composer's text, which lives only while its bubble shows it
     this.list.splice(i + 1, 0, { id: next, ids: [next], text: e.text, state: 'undo', createdAt: at, undoUntil: at, startedAt: at, resent: true, ...(reset ? { reset } : {}) })
     this.emit()
-    this.userSends.forEach((fn) => fn())
     this.pump()
+    this.userSends.forEach((fn) => fn())
     return next
   }
 
