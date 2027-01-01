@@ -130,4 +130,16 @@ describe('a send now in a kept-alive pane that is hidden', () => {
     await show(sessionTab)
     expect(hint()).toBeNull()
   })
+
+  it('says the host was busy when the retry finds the pane hidden, with nothing marked', async () => {
+    const { show } = await open()
+    await pressSendNow()
+    await act(async () => { answerSendNow({ outcome: 'refused', reason: 'busy' }, 429); await vi.advanceTimersByTimeAsync(0) })
+    await show(dashTab)
+    await tick(10_000)
+    expect(calls('send-now')).toHaveLength(1)
+    await show(sessionTab)
+    expect(screen.queryAllByTestId('session-input-hint').map((e) => e.textContent)).toEqual([expect.stringMatching(/busy/)])
+    expect(calls('send-now')).toHaveLength(1)
+  })
 })

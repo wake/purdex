@@ -59,6 +59,29 @@ describe('the result of a send now', () => {
     expect(hint() ?? '').toMatch(/not ready/)
   })
 
+  it('and a failed attachment that both came while the input was away are both there, once', async () => {
+    await act(async () => { startUploads(KEY, () => Promise.reject(new Error('boom')), [new File(['x'], 'a.txt')]); await vi.advanceTimersByTimeAsync(0) })
+    await say(refused)
+    const a = render(input)
+    const lines = () => screen.queryAllByTestId('session-input-hint').map((e) => e.textContent)
+    expect(lines()).toEqual([expect.stringContaining('a.txt'), expect.stringMatching(/not ready/)])
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'x' } })
+    expect(lines()).toEqual([])
+    a.unmount()
+    render(input)
+    expect(lines()).toEqual([])
+  })
+
+  it('of a press takes the older hint away: pressing is something the person did', async () => {
+    render(input)
+    const box = screen.getByRole('textbox')
+    fireEvent.change(box, { target: { value: 'rm -rf /' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(hint()).toBeTruthy() // asks for a second Enter
+    await act(async () => { fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true }); await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.queryAllByTestId('session-input-hint').map((e) => e.textContent)).toEqual(['This terminal was not found; nothing was sent'])
+  })
+
   it('says the link is down when nothing could be asked', async () => {
     queue().setEvidence({ ...live, live: false, linked: false })
     render(input)
@@ -84,6 +107,19 @@ describe('nothing to send', () => {
     render(input)
     await say(empty)
     expect(hint()).toBe(DRAFT)
+  })
+
+  it.each([['', 1], ['half', 2]])('the upload it was about fails (box %j): %i line(s) left', async (text, left) => {
+    writeDraft(KEY, text)
+    let fail!: (e: Error) => void
+    startUploads(KEY, () => new Promise((_, reject) => { fail = reject }), [new File(['x'], 'a.txt')])
+    render(input)
+    await say(empty)
+    expect(hint()).toBe(DRAFT)
+    await act(async () => { fail(new Error('boom')); await vi.advanceTimersByTimeAsync(0) })
+    const lines = screen.getAllByTestId('session-input-hint').map((e) => e.textContent)
+    expect(lines).toHaveLength(left)
+    expect(lines[0]).toContain('a.txt')
   })
 
   it('with an upload on its way: the same', async () => {
