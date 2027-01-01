@@ -8,7 +8,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"time"
 	"unicode"
 
 	"github.com/gorilla/websocket"
@@ -38,7 +37,7 @@ func (m *Module) openCallers(dataDir string) {
 	var st *callerdb.Store
 	if err == nil { // the resolved path: SQLite opens it again for each new connection
 		m.callersDataDir = dir
-		st, err = callerdb.Open(filepath.Join(dir, callersDBFile), time.Now)
+		st, err = callerdb.Open(filepath.Join(dir, callersDBFile), m.callerTime)
 	}
 	if err != nil {
 		m.logf("nex: scoped callers unavailable: %v", err)
