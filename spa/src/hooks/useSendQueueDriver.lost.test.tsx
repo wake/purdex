@@ -38,15 +38,18 @@ vi.mock('../lib/conversations/api', async (orig) => ({
   fetchConversationSnapshot: api.snapshot,
   fetchConversationIncrement: api.increment,
 }))
+/** The conversation the pane reads, when a test moves it off `S`. */
+const reads = vi.hoisted(() => ({ session: '' }))
 const socks = vi.hoisted(() => ({ list: [] as Array<ConversationSocketOptions & { seq?: number }> }))
 vi.mock('../lib/conversations/ws', () => ({
   openConversationSocket: (opts: ConversationSocketOptions) => { socks.list.push(opts); return { close: () => {} } },
 }))
 vi.mock('./useConversationOfPane', () => ({
   useConversationOfPane: () => {
-    const entry = useConversationStore((s) => s.byKey[`${H}\0${S}`])
-    useEffect(() => useConversationStore.getState().acquire(H, S), [])
-    return entry ? { state: 'ready' as const, hostId: H, sessionId: S, entry } : { state: 'loading' as const }
+    const id = reads.session || S
+    const entry = useConversationStore((s) => s.byKey[`${H}\0${id}`])
+    useEffect(() => useConversationStore.getState().acquire(H, id), [id])
+    return entry ? { state: 'ready' as const, hostId: H, sessionId: id, entry } : { state: 'loading' as const }
   },
 }))
 vi.mock('./useConversationViewGate', () => ({ useConversationViewGate: () => ({ ok: true, reason: null }) }))
@@ -125,6 +128,7 @@ beforeEach(() => {
   cleanup()
   vi.useFakeTimers(); vi.setSystemTime(1_000_000)
   socks.list = []
+  reads.session = ''
   api.snapshot.mockReset().mockResolvedValue(snapshot())
   api.increment.mockReset().mockResolvedValue({ kind: 'changes', increment: { changes: [], header: header(), cursor: 'e:2' } })
   api.post.mockReset().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ outcome: 'handed', mode: 'fill' }))))
@@ -536,15 +540,37 @@ describe('a sleep does not count towards the minute', () => {
     expect(mark()).toBe(t('deck.stage.not_delivered'))
   })
 
-  it('with no timer set, an update long after starts nothing again', async () => {
+  it('blocked when the minute ran out: a sleep after it is still seen', async () => {
     await entered()
     changes([], { queue_cut: true })
     lose()
     await tick(60_000)
+    sleep()
+    changes() // the block is gone in the first thing that runs on waking
     expect(mark()).toBe(t('deck.stage.unknown'))
+    await tick(60_000)
+    expect(mark()).toBe(t('deck.stage.not_delivered'))
+  })
+
+  it('a blocked minute that runs again draws nothing', async () => {
+    await entered()
+    changes([], { queue_cut: true })
+    lose()
+    let emits = 0
+    const off = q().subscribe(() => { emits++ })
+    await tick(60_000)
+    off()
+    expect(emits).toBe(0)
+  })
+
+  it('with no timer pending, an update long after restarts nothing', async () => {
+    await sent() // seen on the queue: never `absent`, so no second minute
+    lose()
+    await tick(60_000)
+    const at = q().entries()[0].lost!.at
     sleep()
     changes()
-    expect(mark()).toBe(t('deck.stage.not_delivered'))
+    expect(q().entries()[0].lost!.at).toBe(at)
   })
 
   it('「沒有送到」 reached before it stands', async () => {
@@ -638,6 +664,121 @@ describe('two panes of one conversation', () => {
     expect(stageOf(qb())).toBe('unknown')
   })
 
+  const closeFirst = (ui: Awaited<ReturnType<typeof open>>) => {
+    ui.rerender(<>{false}<TabContent activeTab={twin} allTabs={[twin]} /></>)
+    act(() => releasePane(paneId))
+  }
+  /** Both send; the second pane's message is entered and will be the one the ledger loses. */
+  async function both() {
+    const ui = await open()
+    await send(0)
+    await send(1)
+    stages([enter(qb(), 1_003_000)])
+    return { ui, a: q().entries()[0].id }
+  }
+  const pending = () => {
+    const answer: { with: (r: Response) => void } = { with: () => {} }
+    api.post.mockImplementationOnce(() => new Promise<Response>((resolve) => { answer.with = resolve }))
+    return answer
+  }
+  const reply = (body: object, status = 200) => new Response(JSON.stringify(body), { status })
+
+  it('every pane gone and opened again: the old message still competes for its item', async () => {
+    const ui = await open()
+    await send(0)
+    stages([enter(q(), 1_001_000)])
+    lose()
+    ui.unmount()
+    act(() => { releasePane(paneId); releasePane(twinPane) })
+    render(show(sessionTab))
+    await tick(20_000)
+    changes()
+    await typeAndSend()
+    stages([{ client_msg_id: q().entries()[0].id, stage: 'entered', at: 1_030_000, entered_at: 1_030_000 }])
+    lose()
+    changes([echo(1_031_000)])
+    expect(q().entries().map((e) => e.stage?.stage)).toEqual(['unknown'])
+  })
+
+  it('another conversation in the same pane: what the old one left does not compete', async () => {
+    const ui = await open()
+    await send(0)
+    stages([enter(q(), 1_001_000)])
+    lose()
+    ui.unmount()
+    reads.session = 'bbbbbbbb-2222-4222-8222-222222222222'
+    const q2 = () => sendQueueFor(draftKey(paneId, H, reads.session), () => unboundSendPort(H, reads.session))
+    render(show(sessionTab))
+    await tick(0)
+    changes()
+    await typeAndSend()
+    stages([{ client_msg_id: q2().entries()[0].id, stage: 'entered', at: 1_003_000, entered_at: 1_003_000 }])
+    lose()
+    changes([echo(1_004_000)])
+    expect(q2().entries()).toEqual([])
+  })
+
+  it.each([
+    ['refused', { outcome: 'refused', reason: 'input_not_empty' }, 409, []],
+    ['refused as busy, with nobody left to try again', { outcome: 'refused', reason: 'busy' }, 409, []],
+    ['handed over', { outcome: 'handed', mode: 'fill' }, 200, ['unknown']],
+  ])('the answer after the pane left is %s', async (_name, body, status, left) => {
+    const answer = pending()
+    const { ui } = await both()
+    lose()
+    closeFirst(ui)
+    answer.with(reply(body, status))
+    await tick(0)
+    changes([echo(1_004_000)])
+    expect(qb().entries().map((e) => e.stage?.stage)).toEqual(left)
+  })
+
+  it.each(['recalled', 'failed'])('the daemon calls it %s after it left: out of the way', async (stage) => {
+    const { ui, a } = await both()
+    stages([enter(q(), 1_001_000)])
+    closeFirst(ui)
+    stages([{ client_msg_id: a, stage, at: 1_005_000 }], true) // a whole list: the second pane's message is lost with it
+    changes([echo(1_004_000)])
+    expect(qb().entries()).toEqual([])
+  })
+
+  it('an older id\'s `failed/busy` says nothing of the try still on its way', async () => {
+    api.post.mockImplementationOnce(() => Promise.resolve(reply({ outcome: 'refused', reason: 'busy' }, 409)))
+    pending()
+    const ui = await open()
+    await send(0)
+    await tick(1_000) // the retry goes out
+    await send(1)
+    stages([enter(qb(), 1_003_000)])
+    const { ids } = q().entries()[0]
+    expect(ids).toHaveLength(2)
+    closeFirst(ui)
+    stages([{ client_msg_id: ids[0], stage: 'failed', at: 1_004_000, reason: 'busy' }], true)
+    changes([echo(1_006_000)])
+    expect(qb().entries().map((e) => e.stage?.stage)).toEqual(['unknown'])
+  })
+
+  it('a start the daemon gives after it left is used', async () => {
+    pending()
+    const { ui, a } = await both()
+    closeFirst(ui)
+    stages([{ client_msg_id: a, stage: 'entered', at: 1_001_000, entered_at: 1_001_000 }], true)
+    changes([echo(1_002_000), echo(1_004_000)])
+    expect(qb().entries()).toEqual([])
+  })
+
+  it('a row the daemon names after it left is its own', async () => {
+    pending()
+    const { ui, a } = await both()
+    closeFirst(ui)
+    // its row is the later one: by time alone it would be given the first
+    const queued = [{ ...row, at: 1_004_000 }, { ...row, at: 1_006_000 }]
+    changes([], { queued })
+    stages([{ client_msg_id: a, stage: 'queued', at: 1_006_000, entered_at: 1_001_000, queue_at: 1_006_000 }], true)
+    changes([echo(1_000_000, { id: 'x', text: 'other' })], { queued })
+    expect(qb().entries()[0].stage).toMatchObject({ stage: 'queued', queue_at: 1_004_000 })
+  })
+
   // the first pane's messages and what it owns outlive it, for as long as the other shows the conversation
   describe.each([
     ['closed', () => releasePane(paneId)],
@@ -703,6 +844,24 @@ describe('two panes of one conversation', () => {
 })
 
 describe('a message that left without an answer', () => {
+  it.each([['kept', false], ['removed', true]])('one refused and sent again never competes (%s)', async (_name, removed) => {
+    api.post.mockImplementationOnce(() => Promise.resolve(new Response(JSON.stringify({ outcome: 'refused', reason: 'input_not_empty' }), { status: 409 })))
+    render(show(sessionTab))
+    await tick(0)
+    changes()
+    await typeAndSend()
+    const [old] = q().entries()
+    expect(old.state).toBe('failed')
+    act(() => { q().resend(old.id) })
+    await tick(UNDO_MS)
+    if (removed) act(() => { q().dismiss(old.id) })
+    const id = q().entries()[q().entries().length - 1].id
+    stages([{ client_msg_id: id, stage: 'entered', at: 1_003_000, entered_at: 1_003_000 }])
+    lose()
+    changes([echo(1_004_000)])
+    expect(q().entries().filter((e) => e.id === id)).toEqual([])
+  })
+
   /** Two of one text from one pane, both lost. */
   async function pair(seen?: () => void) {
     const ui = render(show(sessionTab))
@@ -763,20 +922,5 @@ describe('a message that left without an answer', () => {
     dismissFirst()
     changes([other], { queued })
     expect(left()).toEqual(['queued'])
-  })
-
-  it('the last pane of the conversation gone, all of it is forgotten', async () => {
-    const { ui } = await pair()
-    dismissFirst()
-    ui.unmount()
-    act(() => releasePane(paneId))
-    render(show(sessionTab))
-    await tick(20_000)
-    changes()
-    await typeAndSend()
-    stages([{ client_msg_id: q().entries()[0].id, stage: 'entered', at: 1_030_000, entered_at: 1_030_000 }])
-    lose()
-    changes([echo(1_031_000)])
-    expect(q().entries()).toEqual([])
   })
 })

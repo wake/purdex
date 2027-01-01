@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import type { QueueEntry } from './send-queue'
-import { clearDeparted, conversationOf, departedOf, recordDeparted } from './send-queue-departed'
+import type { LostEvidence } from './send-queue-lost'
+import { clearDeparted, conversationOf, departedOf, recordDeparted, settleDeparted } from './send-queue-departed'
 
 const entry = (over: Partial<QueueEntry>): QueueEntry => ({ id: 'a', ids: ['a'], text: 'x', state: 'maybe', createdAt: 0, undoUntil: 0, startedAt: 0, ...over })
 
@@ -21,6 +22,14 @@ describe('what is remembered of a message that left', () => {
     ])
     expect(departedOf('c')!.entries.map((e) => [e.id, e.held])).toEqual([['verdict', undefined], ['going', undefined]])
     expect([...departedOf('c')!.owned]).toEqual(['u1'])
+  })
+
+  it('the daemon speaking of it again replaces the App\'s verdict', () => {
+    recordDeparted('c', [entry({ state: 'failed', lost: { from: 1, at: 1, sawQueued: false }, stage: { stage: 'failed', at: 1, reason: 'not_delivered' } })])
+    const ev: LostEvidence = { items: [], shownRows: [], rawRows: [], queueCut: false, live: true, coveredFrom: 0, stages: { a: { client_msg_id: 'a', stage: 'entered', at: 9, entered_at: 9 } } }
+    settleDeparted('c', ev)
+    expect(departedOf('c')!.entries[0]).toMatchObject({ state: 'maybe', stage: { stage: 'entered', entered_at: 9 } })
+    expect(departedOf('c')!.entries[0].lost).toBeUndefined()
   })
 
   it('a row the daemon named is its claim, shown yet or not', () => {

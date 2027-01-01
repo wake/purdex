@@ -13,7 +13,7 @@ import { revokePreviewUrl, type Attachment } from './attachment-memory'
 import { adapterOf } from './deck-adapter'
 import { normalizePrompt } from './send-plan'
 import { cutRowText, judgeQueue, restartMinute, slept, type LostEvidence } from './send-queue-lost'
-import { clearDeparted, conversationOf, departedOf, queueLeft, recordDeparted, settleDeparted } from './send-queue-departed'
+import { clearDeparted, answerDeparted, conversationOf, departedOf, recordDeparted, settleDeparted } from './send-queue-departed'
 import type { Stage, UserItem } from './types'
 
 export const UNDO_MS = 1500
@@ -88,6 +88,8 @@ export interface QueueEntry {
    * `at`: when the App found the loss, or the link last came back (its clock); `sawQueued`: the message was, or may have been, seen on the queue.
    */
   lost?: { from: number; at: number; sawQueued: boolean }
+  /** A refused one that was sent again: `superseded` no longer tells that it never reached Claude Code. */
+  unsent?: boolean
   /** Set on the view while the host reports stages: before the daemon's first stage the entry is 「在本機」 (still on this device). */
   stagesHost?: boolean
 }
@@ -258,6 +260,7 @@ export class SendQueue {
     if (!e || (e.state !== 'maybe' && e.state !== 'failed')) return undefined
     const at = this.now()
     const next = newClientMsgId()
+    if (e.state === 'failed' && !e.lost) e.unsent = true
     e.state = 'superseded'
     e.supersededBy = next
     this.list.splice(i + 1, 0, { id: next, ids: [next], text: e.text, state: 'undo', createdAt: at, undoUntil: at, startedAt: at })
@@ -551,7 +554,7 @@ export class SendQueue {
 
   interrupt(): Promise<SendOutcome> { return this.port.interrupt() }
 
-  /** The queue left the registry while another pane still shows the conversation: what it held still counts there. */
+  /** The queue leaves the registry: what it held still counts for its conversation. */
   depart(): void {
     // one waiting to retry a busy refusal sent nothing
     if (this.conversation !== undefined) recordDeparted(this.conversation, this.list.filter((e) => e.id !== this.retry?.id), [...this.claimed, ...this.reserved], this.spent)
@@ -622,6 +625,8 @@ export class SendQueue {
   }
 
   private settle(e: QueueEntry, o: SendOutcome): void {
+    // the queue has left: what is remembered of the message takes the answer
+    if ((this.disposed || this.retiredDone) && this.conversation !== undefined) answerDeparted(this.conversation, e.id, o)
     if (this.disposed) return
     if (this.retiredDone) {
       // retired: the answer changes nothing and starts nothing; the last one in flight frees the queue
@@ -692,7 +697,7 @@ export function releaseSendQueues(match: (key: string) => boolean): number {
   for (const [key, q] of [...queues]) {
     if (!match(key)) continue
     queues.delete(key)
-    queueLeft(key, queues.keys(), () => q.depart()) // before `dispose` empties it
+    q.depart() // before `dispose` empties it
     q.dispose()
     n++
   }
@@ -725,7 +730,7 @@ export function retireSendQueues(match: (key: string) => boolean): void {
   for (const [key, q] of [...queues]) {
     if (!match(key)) continue
     queues.delete(key)
-    queueLeft(key, queues.keys(), () => q.depart()) // before `retire` drops what is not in flight
+    q.depart() // before `retire` drops what is not in flight
     retiring++
     retiringByKey.set(key, (retiringByKey.get(key) ?? 0) + 1)
     q.retire(() => {
