@@ -6,6 +6,7 @@ import type { BrowserViewManager } from './browser-view-manager'
 import type { MiniWindowManager } from './mini-browser-window'
 import { showBrowserMenu } from './browser-view-menu'
 import { closeFind } from './browser-find'
+import { pageAddress } from './browser-pick-result'
 
 // Open a URL in the OS default browser, scheme-guarded and never rejecting.
 // shell.openExternal can reject (no OS handler, platform failure); we catch so
@@ -100,18 +101,22 @@ export function registerBrowserViewIpc(
     if (win && entry) showBrowserMenu(entry, win, at, labels, miniWindowManager, openAllowedExternalUrl)
   })
 
-  // Only for a tab's pane, asked by the window showing it: a mini window has no find bar.
-  const handleFind = (channel: string, run: (entry: NonNullable<ReturnType<BrowserViewManager['getEntry']>>, ...args: unknown[]) => void) => {
+  // Only for a tab's pane, asked by the window showing it: a mini window has no find bar or pick button.
+  const handleTabPane = (channel: string, run: (entry: NonNullable<ReturnType<BrowserViewManager['getEntry']>>, ...args: unknown[]) => void) => {
     appIpc.handle(channel, (event, paneId, ...args) => {
       const win = BrowserWindow.fromWebContents(event.sender)
       const entry = isPaneId(paneId) ? manager.getEntry(paneId) : undefined
       if (win && entry && entry.window === win && entry.tabWindow === entry.window) run(entry, ...args)
     })
   }
-  handleFind('browser-view:find', (entry, text, forward) => {
+  handleTabPane('browser-view:find', (entry, text, forward) => {
     if (typeof text === 'string' && text.length <= MAX_FIND_LENGTH && typeof forward === 'boolean') entry.find.find(text, forward)
   })
-  handleFind('browser-view:find-close', closeFind)
+  handleTabPane('browser-view:find-close', closeFind)
+  handleTabPane('browser-view:pick', (entry, on) => {
+    if (on === true) entry.pick.start()
+    else if (on === false) entry.pick.stop()
+  })
 
   // Download rows: only the window showing the pane. The path of a saved file is looked up here, never sent in.
   const handleDownload = (channel: string, run: (paneId: string, id: number) => void) => {
@@ -153,5 +158,18 @@ export function registerBrowserViewIpc(
     } else {
       manager.openTab(entry, url)
     }
+  })
+
+  // Also from the page's process. The pick takes only the answer it asked for; where it came from is main's to say.
+  ipcMain.on('browser-view:picked', (event, data: unknown) => {
+    const entry = manager.getEntryByWebContents(event.sender)
+    if (entry?.state !== 'active') return
+    const element = entry.pick.take(event.senderFrame, data)
+    const page = element && pageAddress(event.sender.getURL())
+    const { window, paneId, hostId } = entry
+    if (!page || window.isDestroyed() || window.webContents.isDestroyed()) return
+    // Not from behind another window or App.
+    if (window.isFocused()) window.webContents.focus()
+    window.webContents.send('browser-view:picked', paneId, { page, hostId, element })
   })
 }

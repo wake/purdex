@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { LinkPreview } from './link-preview-meta'
+import type { PickedElement } from './browser-pick-result'
 
 const BADGE_DOC_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`
 
@@ -93,6 +94,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const handler = (_event: Electron.IpcRendererEvent, paneId: string) => callback(paneId)
     ipcRenderer.on('browser-view:find-requested', handler)
     return () => ipcRenderer.removeListener('browser-view:find-requested', handler)
+  },
+
+  // Browser View — pick an element of the page. A result comes only for a pick started here.
+  browserViewPick: (paneId: string, on: boolean) =>
+    ipcRenderer.invoke('browser-view:pick', paneId, on),
+  onBrowserViewPicked: (callback: (paneId: string, picked: { page: string; hostId?: string; element: PickedElement }) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, paneId: string, picked: { page: string; hostId?: string; element: PickedElement }) =>
+      callback(paneId, picked)
+    ipcRenderer.on('browser-view:picked', handler)
+    return () => ipcRenderer.removeListener('browser-view:picked', handler)
   },
 
   // Browser View — downloads. `id`: a row of the state's `downloads`.

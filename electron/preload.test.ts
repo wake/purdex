@@ -5,10 +5,12 @@ const h = vi.hoisted(() => ({
   api: {} as Record<string, (...a: never[]) => unknown>,
   listeners: new Map<string, (...a: unknown[]) => void>(),
   send: vi.fn(),
+  invoke: vi.fn(),
+  removed: vi.fn(),
 }))
 vi.mock('electron', () => ({
   contextBridge: { exposeInMainWorld: (_name: string, api: typeof h.api) => { h.api = api } },
-  ipcRenderer: { send: h.send, invoke: vi.fn(), on: (c: string, f: (...a: unknown[]) => void) => h.listeners.set(c, f), removeListener: vi.fn() },
+  ipcRenderer: { send: h.send, invoke: h.invoke, on: (c: string, f: (...a: unknown[]) => void) => h.listeners.set(c, f), removeListener: h.removed },
 }))
 
 // #4490: main closes the mini window on this answer, so it says yes only when the page's code has opened the tab.
@@ -51,5 +53,25 @@ describe('a page moving into a tab', () => {
     move('https://a.example/')
     expect(opened).toHaveBeenCalledTimes(1)
     expect(answers()).toEqual([])
+  })
+})
+
+describe('picking an element', () => {
+  it('asks main, and hands a result to the page until unsubscribed', async () => {
+    vi.resetModules()
+    await import('./preload')
+    const api = h.api as unknown as {
+      browserViewPick(paneId: string, on: boolean): void
+      onBrowserViewPicked(cb: (...a: unknown[]) => void): () => void
+    }
+    api.browserViewPick('p1', true)
+    expect(h.invoke).toHaveBeenCalledWith('browser-view:pick', 'p1', true)
+    const picked = vi.fn()
+    const off = api.onBrowserViewPicked(picked)
+    const handler = h.listeners.get('browser-view:picked')!
+    handler({}, 'p1', { page: 'https://a.example/' })
+    expect(picked.mock.calls).toEqual([['p1', { page: 'https://a.example/' }]])
+    off()
+    expect(h.removed).toHaveBeenCalledWith('browser-view:picked', handler)
   })
 })
