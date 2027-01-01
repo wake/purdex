@@ -1,5 +1,7 @@
 # 歷史視窗往後載入，接回最新（#4567 第二步）
 
+分兩張 PR：**A　回到最新的意圖**（分支 `deck-return-live`，見檔尾「A」），合併後再做 **B　往後載入**（其餘各節）。
+
 從右側欄「我的發言／搜尋」跳到舊訊息後，畫面是一段歷史視窗（`detached`）。第一步（分支 `deck-detached-window`）讓送出訊息時回到最新，並在結尾放一列「後面還有較新的訊息｜跳到最新」。這一步讓讀者可以一路往下讀到最新。只改 `spa/`，daemon 不動。
 
 ## 行為
@@ -69,6 +71,25 @@ store（假 fetch、假 socket）：
 
 改壞至少：續接用 `cursor` 而不是 `windowCursor`、有洞仍套用、不登記 `returning`、拿掉 `release()`、世代不檢查、`pageWanted` 不處理。
 
+## A　回到最新的意圖（先做）
+
+來自第一步 #4569 的審查。
+
+1. **意圖留到最新視窗顯示為止。** 在歷史視窗按「跳到最新」或送出訊息，記下「要到底」。最新視窗一顯示就捲到底並清掉，不看是哪一次讀取帶來的，store 在背景重試成功也算。
+   - 之後有新的跳轉（`lastJumpSeq` 變了）就作廢，#4273 照舊。
+   - 記在 `jump-memory.ts`，和跳轉用同一個鍵，讀取途中切換 deck／chat、切走分頁都保留；`forgetJumpsOfPane` 一起清。
+   - 畫面只看文件：不是 `detached` 就是最新視窗。`DeckView`、`ChatView` 的 `armed`／`landed` 拿掉。
+2. **共用同一次讀取。** `returnToLive` 照舊讓 `navId` 加一、中止還在讀的跳轉或頁；`rt.returning` 還沒結束時只等它，不重啟。讀取已經失敗、正在等重試時再按，立刻重讀。
+3. **後來的動作贏。** 在最新視窗送出訊息時呼叫 `cancelJump`，還在讀的跳轉不再落地。不改捲動：讀者往上捲著時送出，位置照舊。
+4. `onUserSend` 的通知移到 `pump()` 之後。
+
+既有測試要改寫的（PR 說明列「原文 → 新文」）：`DeckView.test.tsx`、`ChatView.test.tsx` 的失敗作廢、落地早於回應、回 false 同一個 commit 三種；`detached-send.test.tsx` 的「in the live window asks for nothing」。
+
+測試：失敗後背景重試成功會到底；失敗後又跳轉則不會；讀取途中 deck 換 chat、切走再切回（真的 `TabContent`）仍到底；連續送出與兩個窗格只讀一次；等待重試時再按會立刻讀；跳轉在等 `returning` 時按「跳到最新」，跳轉作廢；最新視窗送出後跳轉不落地、往上捲的位置不變；訂閱者拋錯時訊息照樣送出。
+改壞至少：不看 `lastJumpSeq`、意圖放回元件內、每次都重讀、送出不取消跳轉、通知放回 `pump()` 前。
+
+約 300 行、11 檔。
+
 ## 大小與檢查
 
-預估 650 行、16 檔，一張 PR。第一步合併後才從 main 開始實作。PR 層：`spa-full`（改到共用 hook）、`tsc-force`、`spa-lint`、`arch-guard`、`lint`。審查：R1、攻擊、critic。
+B 預估 650 行、16 檔。A 合併後才從 main 開始。PR 層：`spa-full`（改到共用 hook）、`tsc-force`、`spa-lint`、`arch-guard`、`lint`。審查：R1、攻擊、critic。
