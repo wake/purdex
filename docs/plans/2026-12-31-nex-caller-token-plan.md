@@ -453,6 +453,7 @@ func (m *Module) stopCallerExecution(ctx context.Context, exec store.Execution, 
 - 撤銷：寫 `revoked_at` → `closeAll` → 拿鎖（最多等 `delegateTimeout`＋5 秒）→ 終止 `queued`、`running`。回 `{"revoked", "stopped": [], "failed": [], "engine": bool}`。拿不到鎖時照樣停掉看得到的，並回 `"pending": true`，表示可能還有一筆正在建立；由巡查接手。
 - 對已撤銷的再撤銷一次會重做後三步，讓人可以手動重試。
 
+- [ ] 撤銷時也處理 `idle` 但還有待跑輪次的 execution（規格 §4.4 第 3 步）：撤銷後，使用者在 App 裡送訊息不會啟動那一輪。
 - [ ] `TestRevoke_StopsRunning`（T13）：`queued`、`running` 停掉，`idle` 不動，沒有任何封存。
 - [ ] `TestRevoke_RacesCreate`（T13）：建立卡在引擎裡時撤銷，建立完成後那一筆被停掉；之後的建立是 401。用 channel 控制先後。
 - [ ] `TestRevoke_AdmittedNotSent`（T13）：准入通過、還沒送進引擎時撤銷，結果不留下還在跑的。

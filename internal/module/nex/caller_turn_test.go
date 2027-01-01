@@ -103,6 +103,10 @@ func TestTurn(t *testing.T) {
 			rec = f.send("POST", tc.target, tc.body)
 			assert.Equal(t, 409, rec.Code)
 			assert.JSONEq(t, `{"error":"lease_mismatch","code":"lease_mismatch"}`, rec.Body.String())
+			f.m.sys.handler = answerWith(500, `{"error":"`+secretMail+`","code":"internal","id":"`+rowMine+`"}`) // it is there, without a turn
+			rec = f.send("POST", tc.target, tc.body)
+			assert.Equal(t, 500, rec.Code)
+			assert.JSONEq(t, `{"error":"internal","code":"internal"}`, rec.Body.String())
 			f.m.sys.handler = http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(secretMail) })
 			assert.Equal(t, 500, f.send("POST", tc.target, tc.body).Code)
 
@@ -111,10 +115,10 @@ func TestTurn(t *testing.T) {
 				rejected = "rejected"
 			}
 			assert.Equal(t, []string{row + " 200  " + rowMine, row + " 200 " + rejected + " " + rowMine, row + " 409 lease_mismatch" + tc.execID,
-				row + " 500 engine_error" + tc.execID}, auditLines(t, f.m, f.id)[1:])
+				row + " 500 internal " + rowMine, row + " 500 engine_error" + tc.execID}, auditLines(t, f.m, f.id)[1:])
 			turns, _, err := f.m.callers.TurnsSince(f.id, time.Now().Add(-time.Hour))
 			require.NoError(t, err)
-			assert.Equal(t, 4, turns)
+			assert.Equal(t, 5, turns)
 		})
 	}
 }

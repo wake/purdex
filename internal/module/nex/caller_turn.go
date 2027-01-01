@@ -105,7 +105,7 @@ func (g *callerGateway) runTurn(w http.ResponseWriter, r *http.Request, cw calle
 	} else if state, _ := jsonString(out["state"]); state == string(store.StateRejected) || state == string(store.StateFailed) {
 		code = state
 	}
-	if id, ok := jsonString(out["id"]); ok {
+	if id, ok := jsonString(out["id"]); ok && execID == "" {
 		execID = id
 	}
 	if err := g.m.callers.Finish(auditID, execID, status, code); err != nil { // the turn stays counted

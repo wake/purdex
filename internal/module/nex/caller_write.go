@@ -119,7 +119,8 @@ func (g *callerGateway) bodyOf(w http.ResponseWriter, r *http.Request) ([]byte, 
 	return body, ref == nil
 }
 
-// ask sends the engine a new request, which goes on when the client leaves: what was begun gets its outcome.
+// ask sends the engine a new request, which goes on when the client leaves: what was begun gets its outcome. It returns what the
+// caller is told; or the refusal, and with it only what the audit is to know.
 func (g *callerGateway) ask(r *http.Request, cw callerWrite, id string, body []byte) (map[string]json.RawMessage, *refusal) {
 	ctx, cancel := detachedContext(r.Context(), cw.limit(g.m))
 	defer cancel()
@@ -134,16 +135,20 @@ func (g *callerGateway) ask(r *http.Request, cw callerWrite, id string, body []b
 		panicked = true
 		g.log(r, "the engine panicked")
 	}, g.m.sys.handler)).ServeHTTP(res, req)
+	obj, err := decodeObject(res.body.Bytes())
+	made := map[string]json.RawMessage{} // what there is now although it failed, for the audit
+	if id, _ := jsonString(obj["id"]); ulidPattern.MatchString(id) {
+		made["id"] = obj["id"]
+	}
 	switch {
 	case panicked:
 		return nil, &refusal{Status: http.StatusInternalServerError, Code: "engine_error"}
 	case res.code()/100 != 2 && ctx.Err() != nil:
 		g.log(r, "the engine took too long")
-		return nil, &refusal{Status: http.StatusGatewayTimeout, Code: "engine_timeout"}
+		return made, &refusal{Status: http.StatusGatewayTimeout, Code: "engine_timeout"}
 	case res.code()/100 != 2:
-		return nil, engineRefusal(res)
+		return made, engineRefusal(res)
 	}
-	obj, err := decodeObject(res.body.Bytes())
 	if err != nil || res.overflow {
 		return nil, &refusal{Status: http.StatusBadGateway, Code: "engine_error"}
 	}
