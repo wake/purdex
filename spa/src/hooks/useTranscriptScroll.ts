@@ -329,6 +329,8 @@ export function useTranscriptScroll(
     if (!m || !memo) return false
     // The bottom of a history window is not the end of the conversation: a page may have landed below while the reader was away,
     // or the window may have joined the live end that way (same generation). A window that was replaced is another one: to its end.
+    // shortcut: a store entry released and read again counts its generations from the start, so another pane's jumps could bring the
+    // same number; then the reader is put back where they left. Give windows a unique id if that matters.
     const kept = memo.detached && (m.detached || m.generation === memo.generation) && memo.anchor && turnAt(el, memo.anchor.index)
     if (memo.atBottom && !kept) return false
     // An element's offset inside the box, like scrollIntoView({ block: 'start' })
