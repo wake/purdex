@@ -110,7 +110,8 @@ export class SendNowIntent {
     this.engaged = true
     this.holdUntil = now + HOLD_MS
     this.clearHold()
-    this.holdTimer = setTimeout(() => this.host.pump(), HOLD_MS)
+    // the timer ends the hold itself: it can fire a moment before `now` reaches `holdUntil`, and nothing else would wake the queue
+    this.holdTimer = setTimeout(() => { this.holdUntil = 0; this.host.pump() }, HOLD_MS)
     this.host.emit()
     this.host.pump()
   }

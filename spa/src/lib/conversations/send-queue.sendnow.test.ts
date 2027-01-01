@@ -12,13 +12,13 @@ const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const flush = () => wait(0)
 const ROW_AT = 1_002_000
 
-function rig({ stagesHost = true, live = true } = {}) {
+function rig({ stagesHost = true, live = true, now = Date.now } = {}) {
   const calls: Array<{ text: string; id: string; resolve: (o: SendOutcome) => void }> = []
   const port: SendPort = {
     submit: (text, id) => new Promise<SendOutcome>((resolve) => { calls.push({ text, id, resolve }) }),
     interrupt: () => Promise.resolve<SendOutcome>({ kind: 'accepted' }),
   }
-  const q = new SendQueue(port)
+  const q = new SendQueue(port, now)
   if (stagesHost) q.setStagesMode(true)
   const asks: Array<(o: SendNowOutcome) => void> = []
   const run = vi.fn(() => new Promise<SendNowOutcome>((resolve) => { asks.push(resolve) }))
@@ -348,6 +348,17 @@ describe('messages sent later are held while the intent runs (they would go out 
     await wait(1)
     expect(sent(r)).toEqual(['first', 'later'])
     expect(r.rush()).toEqual(['going', undefined])
+  })
+
+  it('a limit timer that fires a moment before the clock reaches it still lets the held message go', async () => {
+    let lag = 0
+    const r = rig({ now: () => Date.now() - lag })
+    await r.queued('first')
+    await r.press()
+    r.q.enqueue('later')
+    lag = 1
+    await wait(60_000)
+    expect(sent(r)).toEqual(['first', 'later'])
   })
 
   it('the 60 s are counted from the last press that marked something new, not from a repeat', async () => {
