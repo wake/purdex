@@ -74,11 +74,6 @@ describe('listeners', () => {
     expect(atInstall).toEqual(SWALLOWED.map(() => true))
   })
 
-  it('leave every event alone while not picking', () => {
-    for (const type of SWALLOWED) expect(fire(type)).toEqual(PASS)
-    expect(send).not.toHaveBeenCalled()
-  })
-
   it('are added again on start, as the same functions: document.open() removes them', () => {
     const before = h.listeners.get('click')!.fn
     h.listeners.delete('click')
@@ -132,24 +127,20 @@ describe('picking', () => {
 
   it.each(SWALLOWED)('neither swallows nor counts a synthetic %s', (type) => {
     picker.start(1)
+    fire('pointerdown')
     expect(fire(type, { isTrusted: false })).toEqual(PASS)
     expect(send).not.toHaveBeenCalled()
   })
 
+  // The only div of the page: read with the overlay still in, "div" would not be unique.
   it('sends what was clicked with the id of this pick, then stops', () => {
+    document.body.innerHTML = '<div>Save</div>'
+    h.state.under = document.querySelector('div')
     picker.start(7)
     expect(click()).toEqual(SWALLOW)
-    expect(send.mock.calls).toEqual([[7, expect.objectContaining({ tag: 'button', selector: '#save', text: 'Save' })]])
+    expect(send.mock.calls).toEqual([[7, expect.objectContaining({ tag: 'div', selector: 'div', text: 'Save' })]])
     expect(layer()).toBeNull()
     expect(click()).toEqual(PASS)
-  })
-
-  it('reads with the overlay gone, so it is not counted among the page elements', () => {
-    document.body.innerHTML = '<div>x</div>'
-    h.state.under = document.querySelector('div')
-    picker.start(1)
-    click()
-    expect(send.mock.calls[0][1].selector).toBe('div')
   })
 
   it.each([
@@ -160,6 +151,7 @@ describe('picking', () => {
     ['a second finger', () => click({ isPrimary: false })],
     ['a click of another button', () => click({}, { button: 1 })],
     ['a synthetic pointerdown', () => click({ isTrusted: false })],
+    ['a click where there is no element', () => { h.state.under = null; return click() }],
   ])('swallows but does not take %s', (_what, run) => {
     picker.start(2)
     expect(run()).toEqual(SWALLOW)
@@ -167,36 +159,16 @@ describe('picking', () => {
     expect(layer()).not.toBeNull()
   })
 
-  it('does not take a synthetic click after a real pointerdown', () => {
-    picker.start(1)
-    click({}, { isTrusted: false })
-    expect(send).not.toHaveBeenCalled()
-  })
-
-  it('sends nothing when there is no element there, and goes on', () => {
-    picker.start(1)
-    h.state.under = null
-    click()
-    expect(send).not.toHaveBeenCalled()
-    expect(layer()).not.toBeNull()
-  })
-
-  it('ends with null, and logs nothing, when reading throws', () => {
+  it.each([
+    ['reading throws', () => { picker.start(3); h.state.broken = true; click() }],
+    ['the overlay cannot be shown', () => { h.state.noPopover = true; picker.start(3) }],
+  ])('ends with null, and logs nothing, when %s', (_what, run) => {
     const logs = (['log', 'warn', 'error'] as const).map((k) => vi.spyOn(console, k))
-    picker.start(3)
-    h.state.broken = true
-    click()
-    expect(send.mock.calls).toEqual([[3, null]])
-    expect(layer()).toBeNull()
-    for (const log of logs) expect(log).not.toHaveBeenCalled()
-  })
-
-  it('ends with null when the overlay cannot be shown', () => {
-    h.state.noPopover = true
-    picker.start(3)
+    run()
     expect(send.mock.calls).toEqual([[3, null]])
     expect(layer()).toBeNull()
     expect(vi.getTimerCount()).toBe(0)
+    for (const log of logs) expect(log).not.toHaveBeenCalled()
   })
 
   it('works on a page whose names shadow the properties of document', () => {

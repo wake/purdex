@@ -106,14 +106,11 @@ describe('picking', () => {
     expect(h.order).toEqual(['picker', 'click', 'auxclick'])
   })
 
-  it('starts and stops the picker as main says', () => {
+  it('starts and stops the picker as main says, and sends its answer with the id', () => {
     h.on.get('browser-view:pick-start')!({}, 5)
     h.on.get('browser-view:pick-stop')!({})
     expect(h.picker.start.mock.calls).toEqual([[5]])
     expect(h.picker.stop).toHaveBeenCalled()
-  })
-
-  it('sends the answer with the id of its pick', () => {
     h.picked(5, null)
     expect(send.mock.calls).toEqual([['browser-view:picked', { id: 5, picked: null }]])
   })

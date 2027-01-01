@@ -9,7 +9,7 @@ const DIRECT: Record<string, string[]> = {
   // The wrapper itself.
   'app-ipc.ts': ['ipcMain', 'ipcMain.handle(channel', 'ipcMain.on(channel'],
   // Sent by guest pages, the reverse trust direction; it checks for a registered view itself.
-  'browser-view-ipc.ts': ['ipcMain', "ipcMain.on('browser-view:link-click'"],
+  'browser-view-ipc.ts': ['ipcMain', "ipcMain.on('browser-view:link-click'", "ipcMain.on('browser-view:picked'"],
   // isSpaMainFrame is stricter than isAppSender, so switching would loosen it.
   'link-preview-ipc.ts': ['ipcMain', "ipcMain.handle('link-preview:fetch'"],
   // One-shot listeners that compare the sender with their own window and need removeListener.

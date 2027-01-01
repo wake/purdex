@@ -86,14 +86,9 @@ export function installPicker(send: (id: number, picked: PickedElement | null) =
       guarded(() => {
         const el = under(e.clientX, e.clientY)
         if (!el) return
-        const { id } = pick!
         // Gone before reading, or the overlay counts among the page's elements.
-        stop()
-        try {
-          send(id, readElement(el))
-        } catch {
-          send(id, null)
-        }
+        remove.call(pick!.layer)
+        end(readElement(el))
       })
     }
   }

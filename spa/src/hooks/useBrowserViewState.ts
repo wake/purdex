@@ -14,6 +14,8 @@ export interface BrowserViewState {
   find?: { active: number; matches: number } | null
   /** The pane's download rows. Absent from an older App. */
   downloads?: { id: number; name: string; state: 'active' | 'done' | 'unmarked' | 'failed' }[]
+  /** An element pick is under way. Absent from an older App. */
+  picking?: boolean
 }
 
 const INITIAL_STATE: BrowserViewState = {
