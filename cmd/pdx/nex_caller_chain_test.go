@@ -77,10 +77,10 @@ func otherChain(method, path string) bool {
 
 // callersOwn is the routes the callers' gateway has (spec §5.2). Here it has no engine behind it: 404 for an id, 500 for the rest.
 func callersOwn(method, path string) (status int) {
-	if method != "GET" && method != "HEAD" {
+	if method != "GET" && (method != "HEAD" || path == "/api/nex/v1/events") {
 		return 0
 	}
-	return map[string]int{"/api/nex/v1/executions": 500, "/api/nex/v1/capabilities": 500, "/api/nex/v1/executions/x": 404, "/api/nex/v1/executions/x/events": 404}[path]
+	return map[string]int{"/api/nex/v1/executions": 500, "/api/nex/v1/capabilities": 500, "/api/nex/v1/events": 400, "/api/nex/v1/executions/x": 404, "/api/nex/v1/executions/x/events": 404}[path]
 }
 
 // No route of the daemon is within a caller's reach, by any method, nor as a WebSocket handshake that also brings a good ticket

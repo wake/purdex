@@ -35,6 +35,7 @@ func (m *Module) CallerGateway() http.Handler {
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions/{id}", g.handleGet)
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions/{id}/events", g.handleEvents)
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/capabilities", g.handleCapabilities)
+	mux.HandleFunc("GET "+RoutePrefix+"/v1/events", g.handleStream)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		mux.ServeHTTP(w, r)
