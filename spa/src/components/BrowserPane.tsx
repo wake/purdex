@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback, type KeyboardEvent } from 'react'
+import { useContext, useEffect, useRef, useState, useCallback, type KeyboardEvent } from 'react'
 import { GlobeX } from '@phosphor-icons/react'
 import { BrowserToolbar } from './BrowserToolbar'
 import { BrowserLoadError } from './BrowserLoadError'
@@ -10,9 +10,10 @@ import { isFindShortcut } from '../lib/find-shortcut'
 import { modalIsUp } from '../lib/modal-up'
 import { useBrowserViewState } from '../hooks/useBrowserViewState'
 import { useBrowserViewResize } from '../hooks/useBrowserViewResize'
-import { useActivationFocus } from '../hooks/useActivationFocus'
+import { PaneIdentityContext, useActivationFocus } from '../hooks/useActivationFocus'
 import { isEditable } from './deck/focus-input'
 import { useI18nStore } from '../stores/useI18nStore'
+import { usePaneFocusStore } from '../stores/usePaneFocusStore'
 import { useUndoToast } from '../stores/useUndoToast'
 import { canOpenBrowserPane } from '../lib/browser-pane-open'
 import { isHostId } from '../lib/loopback-url'
@@ -65,6 +66,14 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
   useEffect(() => {
     if (isActive) return () => { void window.electronAPI?.browserViewFocus?.(paneId, false) }
   }, [paneId, isActive])
+
+  // PaneLayoutRenderer records the pane used last from the App's own HTML, which hears nothing of a click in the page.
+  const tabId = useContext(PaneIdentityContext)?.tabId
+  useEffect(() => {
+    if (tabId === undefined) return
+    // COMPAT(browser-focused-event) revisit:2027-04-30 使用中的 App 都會送這個事件之後，拿掉方法後面的 ?.
+    return window.electronAPI?.onBrowserViewFocused?.((id) => { if (id === paneId) usePaneFocusStore.getState().touch(tabId, paneId) })
+  }, [tabId, paneId])
 
   // Asks main for the current state, so it has to come after the open: asked first, a pane that changed host would be
   // answered with the old host's view and record its page under the new one. A pane that opens nothing does not ask.

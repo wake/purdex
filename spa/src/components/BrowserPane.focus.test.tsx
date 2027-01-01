@@ -179,3 +179,29 @@ describe('Cmd-L in a browser pane', () => {
     expect(document.activeElement).toBe(getByRole('textbox'))
   })
 })
+
+describe('a click in the page', () => {
+  const setup = () => {
+    const listeners = new Set<(id: string) => void>()
+    install({ onBrowserViewFocused: (cb: (id: string) => void) => { listeners.add(cb); return () => listeners.delete(cb) } })
+    return { listeners, focused: (id: string) => act(() => listeners.forEach((cb) => cb(id))) }
+  }
+
+  it('makes its pane the one used last, as a click in any other pane does', () => {
+    const { focused } = setup()
+    render(pane({ isFocusTarget: false }))
+    usePaneFocusStore.getState().touch('t1', 'terminal')
+    focused('p2')
+    expect(usePaneFocusStore.getState().recent.t1).toEqual(['terminal'])
+    focused('p1')
+    expect(usePaneFocusStore.getState().recent.t1).toEqual(['p1', 'terminal'])
+  })
+
+  it('is listened for only while the pane is there', () => {
+    const { listeners } = setup()
+    const { unmount } = render(pane())
+    expect(listeners.size).toBe(1)
+    unmount()
+    expect(listeners.size).toBe(0)
+  })
+})
