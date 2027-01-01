@@ -96,6 +96,18 @@ describe('a browser pane shown hands the keyboard to its page', () => {
     expect(api.browserViewFocus).not.toHaveBeenCalled()
   })
 
+  // Mounted, the bar takes the focus itself; kept alive it lost it when the tab was left.
+  it('not with the find bar open in a kept-alive tab that comes back', () => {
+    const api = install({ browserViewFind: vi.fn(), browserViewFindClose: vi.fn(), onBrowserViewFindRequested: () => () => {} })
+    requestFind(findKey('p1', 'browser'))
+    const { rerender } = render(pane())
+    rerender(pane({ isActive: false }))
+    act(() => (document.activeElement as HTMLElement).blur())
+    api.browserViewFocus.mockClear()
+    rerender(pane())
+    expect(api.browserViewFocus).not.toHaveBeenCalled()
+  })
+
   it('not from somebody typing in the address bar', () => {
     const api = install()
     const { rerender, getByRole } = render(pane({ isActive: false }))
