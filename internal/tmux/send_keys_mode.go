@@ -54,8 +54,8 @@ func modeGuard(sessionID, expectedInstance, paneID string) (cond, report string,
 	return cond, report, nil
 }
 
-// runModeGuard runs the if-shell of modeGuardArgs: `then` only if the guard holds, all decided by the one server connection, and maps a declined guard to
-// ErrGenerationMismatch / ErrPaneMismatch / ErrPaneBusy (in that order).
+// runModeGuard runs the if-shell of modeGuardArgs: `then` only if the guard holds, all decided by the one server
+// connection, and maps a declined guard to ErrGenerationMismatch / ErrPaneMismatch / ErrPaneBusy (in that order).
 func runModeGuard(cmd *observedCmd, sessionID string) error {
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -103,5 +103,5 @@ func (r *RealExecutor) CheckPaneReady(ctx context.Context, sessionID, expectedIn
 	if err != nil {
 		return err
 	}
-	return runModeGuard(tmuxCmdContext(ctx, "tmux.read.CheckPaneReady", modeGuardArgs(paneID, cond, "display-message -p ''", report)...), sessionID)
+	return runModeGuard(boundedRead(ctx, "tmux.read.CheckPaneReady", modeGuardArgs(paneID, cond, "display-message -p ''", report)...), sessionID)
 }
