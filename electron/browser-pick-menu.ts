@@ -7,6 +7,14 @@ const MAX_COPY = 4000
 const isShort = (v: unknown): v is string => typeof v === 'string' && v.length >= 1 && v.length <= 200
 // A single & marks a shortcut letter, and is not drawn.
 const shown = (label: string): string => label.replace(/&/g, '&&')
+/** Numbers the labels macOS would draw the same: it drops "(&)" and turns "..." into one character. */
+const apart = (labels: string[]): string[] => {
+  const drawn = labels.map((label) => label.replaceAll('(&)', '').replaceAll('...', '…').trim())
+  return labels.map((label, i) => {
+    const nth = drawn.slice(0, i).filter((other) => other === drawn[i]).length + 1
+    return nth === 1 ? label : `${label} #${nth}`
+  })
+}
 
 /**
  * The chosen id; null when the menu was closed, "copy" was chosen (the text is copied here), or an argument is not as it should be.
@@ -23,9 +31,10 @@ export async function choosePickTarget(win: BrowserWindow, targets: unknown, cop
     given.push({ id: item.id, label: item.label })
   }
 
+  const labels = apart(given.map((item) => item.label))
   return new Promise((resolve) => {
     Menu.buildFromTemplate([
-      ...given.map((item) => ({ label: shown(item.label), click: () => resolve(item.id) })),
+      ...given.map((item, i) => ({ label: shown(labels[i]), click: () => resolve(item.id) })),
       ...(given.length ? [{ type: 'separator' as const }] : []),
       { label: shown(label), click: () => { if (present()) clipboard.writeText(text); resolve(null) } },
       // Closing can be told before the click that closed it.

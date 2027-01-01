@@ -33,6 +33,13 @@ describe('choosePickTarget', () => {
     expect(h.popup.mock.calls[0][0]).toEqual({ window: win, callback: expect.any(Function) })
   })
 
+  it('numbers the ones macOS would draw the same, and gives the id of the one clicked', async () => {
+    const chosen = choose(['Ops', 'Ops(&)', 'Ops...', 'Ops…', 'Ops'].map((label, i) => ({ id: `p${i}`, label })))
+    expect(items().slice(0, 5).map((i) => i.label)).toEqual(['Ops', 'Ops(&&) #2', 'Ops...', 'Ops… #2', 'Ops #3'])
+    click('Ops… #2')
+    expect(await chosen).toBe('p3')
+  })
+
   it('has copy alone when there is no target', () => {
     void choose([])
     expect(items().map((i) => i.label ?? i.type)).toEqual(['Copy'])
@@ -89,7 +96,8 @@ describe('choosePickTarget', () => {
     ['a text that is not a string', TARGETS, { label: 'Copy', text: ['x'] }],
     ['a long text', TARGETS, { label: 'Copy', text: 't'.repeat(4001) }],
   ])('opens no menu for %s', async (_what, targets, copy) => {
-    expect(await choosePickTarget(win as never, targets, copy, () => true)).toBeNull()
+    const chosen = choosePickTarget(win as never, targets, copy, () => true)
     expect(h.popup).not.toHaveBeenCalled()
+    expect(await chosen).toBeNull()
   })
 })
