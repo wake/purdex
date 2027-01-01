@@ -17,9 +17,16 @@ const { append, remove, matches, setAttribute, getBoundingClientRect } = Element
 const { showPopover } = HTMLElement.prototype
 const { addEventListener } = EventTarget.prototype
 
+const open = (box: Element): boolean => matches.call(box, ':popover-open')
 // Through el.style, as the page's CSP can refuse a <style>; important, as the page's own rules may be.
 const dress = (el: HTMLElement, style: Record<string, string>) => {
   for (const [name, value] of Object.entries(style)) el.style.setProperty(name, value, 'important')
+}
+
+const BOX = {
+  position: 'fixed', inset: 'auto', margin: '0', padding: '0', 'box-sizing': 'border-box', 'max-width': 'none', 'max-height': 'none',
+  opacity: '1', visibility: 'visible', transform: 'none', 'pointer-events': 'none',
+  border: '2px solid #3b82f6', background: 'rgba(59, 130, 246, 0.15)',
 }
 
 export interface Picker {
@@ -67,7 +74,7 @@ export function installPicker(send: (id: number, picked: PickedElement | null) =
     frame = 0
     if (!current?.box || !pointer) return
     const el = under(pointer.x, pointer.y)
-    dress(current.box, { display: el ? 'block' : 'none' })
+    dress(current.box, { ...BOX, display: el ? 'block' : 'none' })
     if (!el) return
     const { left, top, width, height } = getBoundingClientRect.call(el)
     dress(current.box, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` })
@@ -83,16 +90,12 @@ export function installPicker(send: (id: number, picked: PickedElement | null) =
       current = { id }
       guarded(() => {
         const box = createElement.call(document, 'div')
-        dress(box, {
-          position: 'fixed', inset: 'auto', margin: '0', padding: '0', 'box-sizing': 'border-box', 'max-width': 'none', 'max-height': 'none',
-          display: 'block', width: '0', height: '0', opacity: '1', visibility: 'visible', transform: 'none', 'pointer-events': 'none',
-          border: '2px solid #3b82f6', background: 'rgba(59, 130, 246, 0.15)',
-        })
+        dress(box, { ...BOX, display: 'block', width: '0', height: '0' })
         // A popover goes to the top layer, above the page's own.
         setAttribute.call(box, 'popover', 'manual')
         const timer = setInterval(() => {
           // Hidden or taken out by the page: the user would be picking without a sign of it.
-          if (!matches.call(box, ':popover-open')) end(null)
+          if (!open(box)) end(null)
           // What is there can change with the pointer at rest.
           else redraw()
         }, CHECK_MS)
@@ -109,7 +112,7 @@ export function installPicker(send: (id: number, picked: PickedElement | null) =
     },
     pick(x, y) {
       guarded(() => {
-        const el = under(x, y)
+        const el = current?.box && open(current.box) ? under(x, y) : undefined
         // Gone before reading, or the box counts among the page's elements.
         if (current?.box) remove.call(current.box)
         end(el ? readElement(el) : null)

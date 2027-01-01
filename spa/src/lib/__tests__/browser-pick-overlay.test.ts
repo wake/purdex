@@ -78,8 +78,9 @@ describe('the box', () => {
     picker.move(5, 6)
     vi.advanceTimersToNextFrame()
     h.state.under = document.querySelector('a')
+    box()!.style.setProperty('opacity', '0', 'important')
     vi.advanceTimersByTime(300)
-    expect(box()!.style.width).toBe('0px')
+    expect(box()!.style).toMatchObject({ width: '0px', opacity: '1' })
   })
 
   it.each([['removed', () => box()!.remove()], ['hidden by the page', () => { h.state.open = false }], ['taken with the whole document', () => document.documentElement.replaceChildren()]])(
@@ -109,6 +110,7 @@ describe('picking', () => {
 
   it.each([
     ['reading throws', () => { picker.start(3); h.state.broken = true; picker.pick(5, 6) }],
+    ['the box went just before the click', () => { picker.start(3); box()!.remove(); picker.pick(5, 6) }],
     ['there is no element', () => { picker.start(3); h.state.under = null; picker.pick(5, 6) }],
     ['the box cannot be shown', () => { h.state.noPopover = true; picker.start(3) }],
     ['the box cannot be made, as in an SVG document', () => {

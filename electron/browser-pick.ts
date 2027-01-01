@@ -4,6 +4,8 @@ import { readPicked, type PickedElement } from './browser-pick-result'
 
 /** The second half of a double click comes after the pick: it must not press the page's button. */
 const QUIET_MS = 500
+/** A page that hangs gives no answer: the user gets the mouse back. */
+const ANSWER_MS = 2000
 
 export interface PagePick {
   readonly active: boolean
@@ -27,12 +29,14 @@ export function attachPick(wc: WebContents, { canStart, changed, origin }: {
   let active = false
   /** The left button went down during this pick. */
   let pressed = false
-  /** And up again: the page was asked what is there, and only now has an answer to give. */
-  let clicked = false
+  /** When it came up again, or 0: the page was asked what is there, and only now has an answer to give. */
+  let clicked = 0
   let quietUntil = 0
+  let answerTimer: ReturnType<typeof setTimeout> | undefined
   const end = () => {
     if (!active) return false
     active = false
+    clearTimeout(answerTimer)
     changed()
     return true
   }
@@ -50,11 +54,11 @@ export function attachPick(wc: WebContents, { canStart, changed, origin }: {
   // Here and not in the page: a frame of another site, or a document the page wrote anew, hears the mouse before the preload could.
   wc.on('before-mouse-event', (event, mouse: MouseInputEvent) => {
     if (!active && Date.now() >= quietUntil) return
+    const left = mouse.button === 'left'
     if (!active) {
-      if (mouse.type === 'mouseDown' || mouse.type === 'mouseUp') event.preventDefault()
+      if (left && (mouse.type === 'mouseDown' || mouse.type === 'mouseUp')) event.preventDefault()
       return
     }
-    const left = mouse.button === 'left'
     // The wheel goes on scrolling the page.
     if (!['mouseMove', 'mouseDown', 'mouseUp', 'contextMenu'].includes(mouse.type)) return
     event.preventDefault()
@@ -67,8 +71,8 @@ export function attachPick(wc: WebContents, { canStart, changed, origin }: {
     const zoom = wc.getZoomFactor()
     const at = [((mouse.globalX ?? 0) - x) / zoom, ((mouse.globalY ?? 0) - y) / zoom]
     if (picks) {
-      clicked = true
-      quietUntil = Date.now() + QUIET_MS
+      clicked = Date.now()
+      answerTimer = setTimeout(stop, ANSWER_MS)
     }
     wc.send(picks ? 'browser-view:pick-at' : 'browser-view:pick-move', ...at)
   })
@@ -85,7 +89,8 @@ export function attachPick(wc: WebContents, { canStart, changed, origin }: {
       if (!canStart()) return false
       if (active) return true
       active = true
-      pressed = clicked = false
+      pressed = false
+      clicked = quietUntil = 0
       wc.send('browser-view:pick-start', ++id)
       wc.focus()
       changed()
@@ -100,6 +105,7 @@ export function attachPick(wc: WebContents, { canStart, changed, origin }: {
       // No click, no element: what the page says of its own accord is not the user's.
       if (picked === null || !clicked) return null
       end()
+      quietUntil = clicked + QUIET_MS
       const element = readPicked(picked)
       // Nothing of the page's in the line.
       if (!element) console.warn('[browser-view] pick result refused')
