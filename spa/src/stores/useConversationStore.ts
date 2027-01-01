@@ -8,17 +8,19 @@
 // The loop for one conversation: a REST read first (the snapshot, or the increment from the held cursor — it is also what
 // tells "the transcript is not there" apart from "the host is down", which a browser WebSocket cannot), then the stream
 // from that cursor. A close, a `seq` gap or a failed read reconnects with backoff; every connect is a fresh ticket.
-// Paging (`loadBefore`) and jumps (`jumpTo`) are one-at-a-time navigations: a jump aborts the earlier one (a page never aborts a jump), and the model's
-// generation fence drops an answer that a snapshot or a jump has outdated.
+// Paging (`loadBefore` / `loadAfter`) and jumps (`jumpTo`) are one-at-a-time navigations: a jump aborts the earlier one (a page never aborts a jump), and the
+// model's generation fence drops an answer that a snapshot or a jump has outdated.
 import { create } from 'zustand'
 import {
   ConversationApiError, fetchConversationIncrement, fetchConversationSnapshot, fetchConversationSubagent, UNREADABLE_CODES,
   type SubagentAnswer,
 } from '../lib/conversations/api'
 import {
-  applyApprovalOp, applyApprovals, applyAround, applyCapabilities, applyChanges, applyHeader, applyOlderPage, applySnapshot, applyStages,
-  dropApprovals, emptyDoc, firstIndex, staleStages, type ConversationDoc,
+  applyAround, applyChanges, applyNewerPage, applyOlderPage, applySnapshot,
+  dropApprovals, emptyDoc, firstIndex, lastIndex, sameEpoch, staleStages, type ConversationDoc,
 } from '../lib/conversations/model'
+import { applyFrame } from '../lib/conversations/apply-frame'
+import { fetchNewerPage } from '../lib/conversations/newer-page'
 import { openConversationSocket, type ConversationSocket } from '../lib/conversations/ws'
 import type { Frame } from '../lib/conversations/types'
 
@@ -36,6 +38,8 @@ export interface ConversationEntry {
   reason: string
   /** An older page is being read. */
   paging: boolean
+  /** A newer page of a history window is being read. */
+  pagingNewer?: boolean
   subagents: Record<string, SubagentState>
 }
 
@@ -69,8 +73,8 @@ interface Runtime {
   nav: AbortController | null
   /** The navigation in flight when it is a page (a jump is cancelled by a later jump; a page is not). */
   page: AbortController | null
-  /** A page was kept out by a jump in flight: a jump that fails on its own asks for it again. */
-  pageWanted: boolean
+  /** The directions kept out by a navigation in flight: asked again when a page ends, or when a jump fails or is cancelled. */
+  pageWanted: Set<'before' | 'after'>
   /** Bumped by every jumpTo and returnToLive: the later navigation wins (#4273). */
   navId: number
   /** The returnToLive read that is out: a jump waits for it, so that its window lands after the newest one. */
@@ -85,6 +89,8 @@ interface ConversationState {
   byKey: Record<string, ConversationEntry>
   acquire: (hostId: string, sessionId: string) => () => void
   loadBefore: (hostId: string, sessionId: string) => Promise<void>
+  /** The turns after a history window's last one; the page that reaches the newest turn resumes the stream (#4567). */
+  loadAfter: (hostId: string, sessionId: string) => Promise<void>
   /** Resolves 'ok' when the window was applied; 'superseded' when a later navigation or a replacing snapshot came first; 'not_ready' while the
    *  newest window has not landed yet; else the API's error code (`item_not_found`, `item_not_shown`, …). */
   jumpTo: (hostId: string, sessionId: string, itemId: string) => Promise<string>
@@ -145,40 +151,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
 
   const onFrame = (key: string, rt: Runtime, frame: Frame) => {
     if (rt.stopped) return
-    switch (frame.type) {
-      case 'conversation.snapshot':
-        patchDoc(key, (d) => ({ ...applySnapshot(d, (frame as Extract<Frame, { type: 'conversation.snapshot' }>).value), stagesKnown: true }))
-        break
-      case 'conversation.changes':
-        patchDoc(key, (d) => applyChanges(d, (frame as Extract<Frame, { type: 'conversation.changes' }>).value))
-        break
-      case 'conversation.header': {
-        const v = (frame as Extract<Frame, { type: 'conversation.header' }>).value
-        patchDoc(key, (d) => applyHeader(d, v.header, v.cursor))
-        break
-      }
-      case 'conversation.capabilities':
-        patchDoc(key, (d) => applyCapabilities(d, (frame as Extract<Frame, { type: 'conversation.capabilities' }>).value.capabilities))
-        break
-      case 'conversation.stages': {
-        const v = (frame as Extract<Frame, { type: 'conversation.stages' }>).value
-        patchDoc(key, (d) => applyStages(d, v.stages ?? [], v.full === true && Array.isArray(v.stages))) // no list is no changes, never 「nothing left」
-        break
-      }
-      case 'approvals.snapshot':
-        patchDoc(key, (d) => applyApprovals(d, (frame as Extract<Frame, { type: 'approvals.snapshot' }>).value.approvals ?? []))
-        break
-      case 'approval': {
-        const v = (frame as Extract<Frame, { type: 'approval' }>).value
-        patchDoc(key, (d) => applyApprovalOp(d, v.op, v.approval))
-        break
-      }
-      case 'conversation.reset': // announces a snapshot that follows: until it is here the held stages are not current
-        patchDoc(key, staleStages)
-        break
-      default: // a later version's
-        break
-    }
+    patchDoc(key, (d) => applyFrame(d, frame))
     rt.backoff = BACKOFF_START_MS
     patch(key, (e) => (e.status === 'live' ? {} : { status: 'live', reason: '' }))
   }
@@ -188,7 +161,15 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
     if (!rt.nav || rt.nav === rt.page) return
     rt.nav.abort()
     rt.nav = null
-    if (rt.pageWanted) { rt.pageWanted = false; void get().loadBefore(rt.hostId, rt.sessionId) } // the window stays, so the page asked meanwhile is still wanted
+    askWanted(conversationKey(rt.hostId, rt.sessionId), rt) // the window stays, so the page asked meanwhile is still wanted
+  }
+
+  /** Each wanted direction is taken once; the one that finds the other in flight is noted again, and only a call from outside adds more. */
+  const askWanted = (key: string, rt: Runtime) => {
+    if (rt.nav || runtimes.get(key) !== rt) return
+    const wanted = [...rt.pageWanted]
+    rt.pageWanted.clear()
+    for (const dir of wanted) void get()[dir === 'before' ? 'loadBefore' : 'loadAfter'](rt.hostId, rt.sessionId)
   }
 
   /**
@@ -196,10 +177,15 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
    * that arrived while it was out) but a read of the newest window and then the stream from its cursor, in that order. Jumps wait
    * for it (`rt.returning`).
    */
-  const rereadNewest = async (key: string, rt: Runtime) => {
+  const rereadNewest = (key: string, rt: Runtime) => {
+    patchDoc(key, (d) => ({ ...d, cursor: '' }))
+    return connectAsReturn(key, rt)
+  }
+
+  /** Connects at once from the held cursor, as what jumps and `returnToLive` wait for. */
+  const connectAsReturn = async (key: string, rt: Runtime) => {
     clearTimers(rt)
     rt.backoff = BACKOFF_START_MS
-    patchDoc(key, (d) => ({ ...d, cursor: '' }))
     const run = connect(key, rt)
     rt.returning = run
     await run // never rejects: connect handles its own failures
@@ -276,7 +262,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       let rt = runtimes.get(key)
       if (!rt) {
         rt = {
-          hostId, sessionId, refs: 0, closeTimer: null, retryTimer: null, socket: null, connectAbort: null, nav: null, page: null, pageWanted: false, navId: 0, returning: null,
+          hostId, sessionId, refs: 0, closeTimer: null, retryTimer: null, socket: null, connectAbort: null, nav: null, page: null, pageWanted: new Set(), navId: 0, returning: null,
           backoff: BACKOFF_START_MS, stopped: false, attempt: 0,
         }
         runtimes.set(key, rt)
@@ -304,16 +290,19 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       const before = firstIndex(cur.doc)
       if (before === null) return
       // paging is guarded above, so a navigation in flight here is a jump: the explicit one wins (it replaces the window anyway)
-      if (rt.nav) { rt.pageWanted = true; return }
+      if (rt.nav) { rt.pageWanted.add('before'); return }
       const ac = new AbortController()
       rt.nav = ac
       rt.page = ac
       const generation = cur.doc.generation
+      let rewritten = false
       patch(key, () => ({ paging: true }))
       const deadline = setTimeout(() => ac.abort(), READ_TIMEOUT_MS)
       try {
         const snap = await fetchConversationSnapshot(hostId, sessionId, { turns: PAGE_TURNS, before, signal: ac.signal })
         if (ac.signal.aborted) return
+        const held = get().byKey[key]?.doc
+        rewritten = held?.generation === generation && !sameEpoch(held, snap.cursor)
         patchDoc(key, (d) => applyOlderPage(d, snap, generation))
       } catch {
         /* the page stays unloaded; the holder asks again when the reader reaches the top again */
@@ -321,6 +310,50 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
         clearTimeout(deadline)
         if (rt.nav === ac) rt.nav = null
         if (runtimes.get(key) === rt) patch(key, () => ({ paging: false })) // also when a jump aborted it: paging must not stay set
+        if (rewritten && !rt.returning && runtimes.get(key) === rt) void rereadNewest(key, rt)
+        else askWanted(key, rt)
+      }
+    },
+
+    loadAfter: async (hostId, sessionId) => {
+      const key = conversationKey(hostId, sessionId)
+      const rt = runtimes.get(key)
+      const cur = get().byKey[key]
+      if (!rt || !cur || cur.pagingNewer || !cur.doc.detached || rt.returning || cur.doc.cursor === '') return
+      const last = lastIndex(cur.doc)
+      if (last === null) return
+      if (rt.nav) { rt.pageWanted.add('after'); return }
+      const ac = new AbortController()
+      rt.nav = ac
+      rt.page = ac
+      const generation = cur.doc.generation
+      let rewritten = false
+      let joined = false
+      const otherEpoch = (cursor: string) => {
+        const held = get().byKey[key]?.doc
+        return held?.generation === generation && !sameEpoch(held, cursor)
+      }
+      patch(key, () => ({ pagingNewer: true }))
+      try {
+        const snap = await fetchNewerPage(hostId, sessionId, { last, turns: PAGE_TURNS, timeoutMs: READ_TIMEOUT_MS, ac, stop: (s) => otherEpoch(s.cursor) })
+        if (!snap) return
+        rewritten = otherEpoch(snap.cursor)
+        patchDoc(key, (d) => {
+          const next = applyNewerPage(d, snap, generation)
+          joined = next !== d && !next.detached
+          return next
+        })
+      } catch {
+        /* as for an older page: the holder asks again */
+      } finally {
+        if (rt.nav === ac) rt.nav = null
+        if (runtimes.get(key) === rt) {
+          patch(key, () => ({ pagingNewer: false }))
+          // no await since the patch that joined: the old stream cannot move the cursor back to the present before this reads from it
+          if (joined) void connectAsReturn(key, rt)
+          else if (rewritten && !rt.returning) void rereadNewest(key, rt)
+        }
+        askWanted(key, rt)
       }
     },
 
@@ -379,11 +412,9 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
           clearTimeout(deadline)
           if (rt.nav === ac) rt.nav = null
           // a newer jump holds `nav` again: the flag is left for its own end
-          if (rt.pageWanted && rt.nav === null) {
-            rt.pageWanted = false
-            // only a jump that failed on its own left the window as it was: a cancelled or outdated one is being replaced
-            if (failed && runtimes.get(key) === rt) void get().loadBefore(hostId, sessionId)
-          }
+          // only a jump that failed on its own left the window as it was: a cancelled or outdated one is being replaced
+          if (failed) askWanted(key, rt)
+          else if (rt.nav === null) rt.pageWanted.clear()
         }
         // the newest window has moved past the item twice over: given up, as for any window that was replaced meanwhile
         if (reread) return 'superseded'
@@ -407,6 +438,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       const id = ++rt.navId
       rt.nav?.abort()
       rt.nav = null
+      rt.pageWanted.clear() // the window these were for is being left
       // a read of the newest window already out is this one too; one that failed and waits for its retry is started over now
       await (rt.returning ?? rereadNewest(key, rt))
       const doc = get().byKey[key]?.doc
