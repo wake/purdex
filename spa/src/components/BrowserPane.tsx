@@ -7,6 +7,7 @@ import { BrowserDownloadRows } from './BrowserDownloadRows'
 import { deliverPicked } from '../lib/browser-pick/deliver'
 import { findKey, readFind, requestFind } from '../lib/conversations/find-memory'
 import { isFindShortcut } from '../lib/find-shortcut'
+import { modalIsUp } from '../lib/modal-up'
 import { useBrowserViewState } from '../hooks/useBrowserViewState'
 import { useBrowserViewResize } from '../hooks/useBrowserViewResize'
 import { useActivationFocus } from '../hooks/useActivationFocus'
@@ -55,7 +56,7 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
     // COMPAT(browser-focus) revisit:2027-04-30 使用中的 App 都有這個方法之後，拿掉這個判斷
     if (!window.electronAPI?.browserViewFocus || !canOpen || !currentUrl) return
     if (readFind(findKey(paneId, 'browser')).open) return
-    if (document.querySelector('[aria-modal="true"], dialog[open]')) return
+    if (modalIsUp()) return
     if (cause !== 'request' && isEditable(document.activeElement)) return
     void window.electronAPI.browserViewFocus(paneId, true)
   }, { raf: true })
@@ -134,9 +135,7 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
     (newUrl: string) => window.electronAPI?.navigateBrowserView?.(paneId, newUrl),
     [paneId],
   )
-  const handleFocusUrl = useCallback(() => {
-    if (isActive) void window.electronAPI?.browserViewFocus?.(paneId, false)
-  }, [paneId, isActive])
+  const handleFocusUrl = useCallback(() => { void window.electronAPI?.browserViewFocus?.(paneId, false) }, [paneId])
   // Main draws the menu natively: an HTML one would sit under the view.
   const handleMenu = useCallback(
     (at: { x: number; y: number }) => window.electronAPI?.browserViewMenu?.(paneId, at, {
@@ -170,6 +169,7 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
   return (
     <div className="flex flex-col h-full" data-browser-pane={paneId} onKeyDownCapture={handlePickEsc} onKeyDown={handleFindKey}>
       <BrowserToolbar
+        paneId={paneId}
         url={currentUrl}
         hostId={hostId}
         canGoBack={state.canGoBack}

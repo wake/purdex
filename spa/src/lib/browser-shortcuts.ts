@@ -9,6 +9,6 @@ registerTabShortcuts('browser', {
   'go-back': (_tab, pane) => { if (steers(pane)) window.electronAPI?.browserViewGoBack(pane.id) },
   'go-forward': (_tab, pane) => { if (steers(pane)) window.electronAPI?.browserViewGoForward(pane.id) },
   'reload': (_tab, pane) => { if (steers(pane)) window.electronAPI?.browserViewReload(pane.id) },
-  'focus-url': () => document.dispatchEvent(new CustomEvent('browser:focus-url')),
+  'focus-url': (_tab, pane) => document.dispatchEvent(new CustomEvent('browser:focus-url', { detail: pane.id })),
   'print': (_tab, pane) => { if (steers(pane)) window.electronAPI?.browserViewPrint(pane.id) },
 })

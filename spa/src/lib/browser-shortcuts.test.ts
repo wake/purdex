@@ -29,3 +29,12 @@ describe.each(Object.keys(CALLS) as (keyof typeof CALLS)[])('%s', (action) => {
     expect(press(action, hostId, without)).not.toHaveBeenCalled()
   })
 })
+
+it('focus-url names the pane it is for', () => {
+  const heard = vi.fn()
+  const listener = (e: Event) => heard((e as CustomEvent).detail)
+  document.addEventListener('browser:focus-url', listener)
+  getTabShortcutHandler('browser', 'focus-url')!({} as Tab, { id: 'p', content: { kind: 'browser', url: '' } } as Pane)
+  document.removeEventListener('browser:focus-url', listener)
+  expect(heard.mock.calls).toEqual([['p']])
+})

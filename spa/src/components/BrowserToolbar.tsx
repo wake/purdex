@@ -15,6 +15,7 @@ import { useHostStore } from '../stores/useHostStore'
 import { useI18nStore } from '../stores/useI18nStore'
 
 export interface BrowserToolbarProps {
+  paneId: string
   url: string
   /** A host pane: whose localhost the address bar means. */
   hostId?: string
@@ -38,6 +39,7 @@ export interface BrowserToolbarProps {
 }
 
 export function BrowserToolbar({
+  paneId,
   url,
   hostId,
   canGoBack,
@@ -80,14 +82,15 @@ export function BrowserToolbar({
   )
 
   useEffect(() => {
-    const handler = () => {
+    const handler = (e: Event) => {
+      if ((e as CustomEvent).detail !== paneId) return
       onFocusUrl?.()
       inputRef.current?.focus()
       inputRef.current?.select()
     }
     document.addEventListener('browser:focus-url', handler)
     return () => document.removeEventListener('browser:focus-url', handler)
-  }, [onFocusUrl])
+  }, [paneId, onFocusUrl])
 
   const navBtnClass = 'p-1 rounded hover:bg-surface-hover disabled:opacity-30 transition-colors'
 

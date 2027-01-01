@@ -133,7 +133,7 @@ describe('a browser pane shown hands the keyboard to its page', () => {
 })
 
 describe('Cmd-L in a browser pane', () => {
-  const focusUrl = () => act(() => { document.dispatchEvent(new CustomEvent('browser:focus-url')) })
+  const focusUrl = (paneId = 'p1') => act(() => { document.dispatchEvent(new CustomEvent('browser:focus-url', { detail: paneId })) })
 
   it('takes the keyboard back to the App page before focusing the address bar', () => {
     const api = install({ navigateBrowserView: vi.fn() }) as ReturnType<typeof install> & { navigateBrowserView: ReturnType<typeof vi.fn> }
@@ -151,11 +151,13 @@ describe('Cmd-L in a browser pane', () => {
     expect(api.navigateBrowserView).toHaveBeenCalledWith('p1', expect.stringContaining('b.example'))
   })
 
-  it('does not for a pane that is not on show', () => {
+  it('leaves alone a pane it is not for', () => {
     const api = install()
-    render(pane({ isActive: false }))
-    focusUrl()
+    const { getByRole } = render(pane())
+    api.browserViewFocus.mockClear()
+    focusUrl('p2')
     expect(api.browserViewFocus).not.toHaveBeenCalled()
+    expect(document.activeElement).not.toBe(getByRole('textbox'))
   })
 
   it('still focuses the address bar with an App that cannot', () => {

@@ -15,3 +15,9 @@ export function focusApp({ window }: Entry): void {
   if (window.isDestroyed() || window.webContents.isDestroyed() || !window.isFocused()) return
   window.webContents.focus()
 }
+
+/** Before a page is closed: the keyboard would go with it. Only its own, as the page of another pane may have it. */
+export function leavePage(entry: Entry): void {
+  const wc = entry.view.webContents
+  if (wc && !wc.isDestroyed() && wc.isFocused()) focusApp(entry)
+}

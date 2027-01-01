@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
-import { focusApp, focusPage } from './browser-focus'
+import { focusApp, focusPage, leavePage } from './browser-focus'
 
-const contents = () => ({ focus: vi.fn(), isDestroyed: vi.fn(() => false) })
+const contents = () => ({ focus: vi.fn(), isDestroyed: vi.fn(() => false), isFocused: vi.fn(() => true) })
 const entry = () => {
   const window = { webContents: contents(), isDestroyed: vi.fn(() => false), isFocused: vi.fn(() => true) }
   return { state: 'active' as string, error: null as object | null, window, view: { webContents: contents() } }
@@ -27,5 +27,19 @@ describe('focusPage and focusApp', () => {
     arrange(b)
     focusApp(b as never)
     expect(focused(b)).toEqual([0, app])
+  })
+})
+
+describe('leavePage', () => {
+  it.each<[string, (e: Entry) => void, number]>([
+    ['it has the keyboard', () => {}, 1],
+    ['the keyboard is elsewhere: another pane may have it', (e) => { e.view.webContents.isFocused.mockReturnValue(false) }, 0],
+    ['it is destroyed', (e) => { e.view.webContents.isDestroyed.mockReturnValue(true) }, 0],
+    ['the window has no focus', (e) => { e.window.isFocused.mockReturnValue(false) }, 0],
+  ])('a page about to go, when %s', (_name, arrange, app) => {
+    const e = entry()
+    arrange(e)
+    leavePage(e as never)
+    expect(focused(e)).toEqual([0, app])
   })
 })
