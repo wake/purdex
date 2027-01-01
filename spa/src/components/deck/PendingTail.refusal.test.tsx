@@ -5,6 +5,7 @@ import { TabContent } from '../TabContent'
 import { PendingTail } from './PendingTail'
 import { DeckView } from './DeckView'
 import { ChatView } from './ChatView'
+import { SessionInput } from './SessionInput'
 import { usePendingEntries } from '../../hooks/usePending'
 import { registerModule, clearModuleRegistry, type PaneRendererProps } from '../../lib/module-registry'
 import { useUISettingsStore } from '../../stores/useUISettingsStore'
@@ -211,6 +212,25 @@ describe.each([
     await send('dialog_open')
     fireEvent.click(screen.getByText('Switch to terminal'))
     expect(toTerminal).toHaveBeenCalledOnce()
+  })
+})
+
+// an empty chat draws no stream: the tail must still be there, since the pane's input leaves the queue to it
+describe('a chat with no turns yet', () => {
+  const chat = () => render(<ChatView paneKey="p" hostId={H} sessionId={SID} title="t" status="idle" turns={[]} onSwitchToTerminal={toTerminal} active visible
+    input={<SessionInput paneKey="p" hostId={H} sessionId={SID} capabilities={{ send: 'keys' }} pendingInStream onSwitchToTerminal={toTerminal} />} />)
+
+  it('shows the refused first message once, with its reason and buttons', async () => {
+    chat()
+    expect(screen.getByTestId('chat-view')).toHaveTextContent('Nothing')
+    fetchMock.mockImplementation(refuse('dialog_open'))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'hi' } })
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })
+    await tick()
+    expect(screen.getAllByTestId('queued-message')).toHaveLength(1)
+    expect(bubble()).toHaveTextContent('waiting for your answer')
+    expect(buttons()).toEqual(TERM)
+    expect(screen.getByTestId('chat-view')).not.toHaveTextContent('Nothing')
   })
 })
 
