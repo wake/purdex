@@ -34,7 +34,7 @@ export function recordDeparted(conversation: string, entries: readonly QueueEntr
     if (e.stage?.stage === 'read') { if (e.stage.item_id !== undefined) d.owned.add(e.stage.item_id); continue }
     // the row the daemon names is its own even if no header has shown the claim yet (the same pick as the covered row of a leaving entry)
     const at = e.stage?.queue_at ?? e.claimAt
-    d.entries.push({ ...e, ids: [...e.ids], held: undefined, ...(at === undefined ? {} : { matched: true, claimAt: at, claimText: e.stage?.queue_at === undefined ? e.claimText : cutRowText(e.text) }) })
+    d.entries.push({ ...e, ids: [...e.ids], held: undefined, reset: undefined, outcome: undefined, ...(at === undefined ? {} : { matched: true, claimAt: at, claimText: e.stage?.queue_at === undefined ? e.claimText : cutRowText(e.text) }) })
   }
 }
 

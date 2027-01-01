@@ -48,7 +48,7 @@ describe('marks', () => {
     const { q, id } = await handed()
     act(() => q.setStages({ [id]: st(id, 'failed', { reason: 'waiting' }) }))
     const { unmount } = render(tail(q))
-    expect(screen.getByTestId('stage-mark')).toHaveTextContent('Not sent: waiting')
+    expect(screen.getByTestId('stage-mark')).toHaveTextContent('Not sent: the terminal is waiting for your answer')
     unmount()
     act(() => q.setStages({ [id]: st(id, 'unknown', { reason: 'x' }) }))
     render(tail(q))

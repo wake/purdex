@@ -159,6 +159,7 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
   // After the older-turns hook: its place-keeping must not undo a jump made in the commit that brought the page.
   useJumpTarget({ key: findMemory, box: boxEl, units: () => chatUnits(turns), fold, release: scroll.release, generation: generation ?? 0 })
   const onScroll = (e: UIEvent<HTMLDivElement>) => { onBoxScroll(e); older.onScroll() }
+  const waiting = reason === 'empty' && (pending.some((e) => e.state !== 'superseded') || headerQueued.length > 0)
   // The search index exists only while the bar is open (#2665).
   const findUnits = useMemo<SearchUnit[]>(() => (find.open ? chatUnits(turns) : NO_UNITS), [find.open, turns])
   const closeBar = useCallback(() => {
@@ -174,10 +175,16 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
           // Nothing to read, so nothing a panel could show: no split, whatever the panel memory holds.
           <div className="flex h-full min-h-0 flex-col">
             <ChatHeader title={title} status={status} latest={latest} />
-            <div className="min-h-0 flex-1">
-              {reason === 'empty' && firstPage
-                ? <div data-testid="chat-loading" className="flex h-full items-center justify-center deck-t-up text-text-muted">{t('deck.loading')}</div>
-                : <UnreadableState reason={reason} onRetry={onRetry} onSwitchToTerminal={onSwitchToTerminal} />}
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+              {!waiting && (
+                <div className="min-h-0 flex-1">
+                  {reason === 'empty' && firstPage
+                    ? <div data-testid="chat-loading" className="flex h-full items-center justify-center deck-t-up text-text-muted">{t('deck.loading')}</div>
+                    : <UnreadableState reason={reason} onRetry={onRetry} onSwitchToTerminal={onSwitchToTerminal} />}
+                </div>
+              )}
+              {/* mounted even with nothing to draw: it reports the header's rows to the take-back, the empty list too */}
+              {reason === 'empty' && <div className="p-4 empty:hidden"><PendingTail layout="chat" paneKey={paneKey} hostId={hostId} sessionId={sessionId ?? ''} entries={pending} queued={headerQueued} onSwitchToTerminal={onSwitchToTerminal} /></div>}
             </div>
             {input}
           </div>
@@ -200,7 +207,7 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
                 </div>
               ))}
               <LiveTurnLine turns={turns} status={status} background={background} />
-              <PendingTail layout="chat" paneKey={paneKey} hostId={hostId} sessionId={sessionId ?? ''} entries={pending} queued={headerQueued} />
+              <PendingTail layout="chat" paneKey={paneKey} hostId={hostId} sessionId={sessionId ?? ''} entries={pending} queued={headerQueued} onSwitchToTerminal={onSwitchToTerminal} />
             </div>
             {scroll.placed && (!scroll.atBottom || detached) && <ToBottomButton testId="chat-to-bottom" onClick={toBottom} />}
             </div>
