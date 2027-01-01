@@ -67,6 +67,17 @@ describe('picking an element', () => {
     expect(screen.queryByTestId('find-bar')).toBeNull()
   })
 
+  it('ends with Esc in the address bar, which keeps what was typed', () => {
+    show()
+    state({ picking: true })
+    const address = screen.getByRole('textbox')
+    fireEvent.focus(address)
+    fireEvent.change(address, { target: { value: 'half an addr' } })
+    fireEvent.keyDown(address, { key: 'Escape' })
+    expect(api.browserViewPick.mock.calls).toEqual([['p1', false]])
+    expect(address).toHaveValue('half an addr')
+  })
+
   it('can start only when main says so, and can always end', () => {
     show()
     expect(button()).toBeDisabled()
