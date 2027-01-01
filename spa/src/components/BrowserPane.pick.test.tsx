@@ -8,6 +8,7 @@ vi.mock('../lib/browser-pick/deliver', () => ({ deliverPicked: deliver }))
 type Listener = (id: string, value: unknown) => void
 let onState: Listener, onPicked: Listener, onFind: (id: string) => void
 const unsubscribe = vi.fn()
+const subscribe = vi.fn((cb: Listener) => { onPicked = cb; return unsubscribe })
 const makeApi = () => ({
   browserViewFind: vi.fn(),
   browserViewFindClose: vi.fn(),
@@ -16,13 +17,13 @@ const makeApi = () => ({
   closeBrowserView: vi.fn(),
   browserViewPick: vi.fn(async () => {}),
   browserViewPickTarget: vi.fn(),
-  onBrowserViewPicked: (cb: Listener) => { onPicked = cb; return unsubscribe },
+  onBrowserViewPicked: subscribe,
   onBrowserViewStateUpdate: (cb: Listener) => { onState = cb; return () => {} },
 })
 let api: ReturnType<typeof makeApi>
 const show = () => render(<BrowserPane paneId="p1" url="https://a.example/" />)
 const button = () => screen.getByRole('button', { name: 'Select element' })
-const state = (over: object) => act(() => onState('p1', { url: 'https://a.example/', title: '', canGoBack: false, canGoForward: false, isLoading: false, loaded: { url: 'https://a.example/', from: 'https://a.example/' }, ...over }))
+const state = (over: object) => act(() => onState('p1', { url: 'https://a.example/', title: '', canGoBack: false, canGoForward: false, isLoading: false, pickable: true, ...over }))
 
 beforeEach(() => { vi.clearAllMocks(); api = makeApi(); window.electronAPI = api as never })
 afterEach(() => { cleanup(); delete window.electronAPI })
@@ -58,7 +59,7 @@ describe('picking an element', () => {
     show()
     state({ picking: true })
     act(() => onFind('p1'))
-    fireEvent.keyDown(screen.getByTestId('find-input'), { key: 'Escape' })
+    expect(fireEvent.keyDown(screen.getByTestId('find-input'), { key: 'Escape' })).toBe(false) // or the input empties itself
     expect(api.browserViewPick.mock.calls).toEqual([['p1', false]])
     expect(screen.getByTestId('find-bar')).toBeInTheDocument()
     state({})
@@ -66,20 +67,20 @@ describe('picking an element', () => {
     expect(screen.queryByTestId('find-bar')).toBeNull()
   })
 
-  it.each([['the first page is not there yet', null], ['it is not a web page', { url: 'about:blank', from: 'about:blank' }]])('cannot start while %s', (_when, loaded) => {
+  it('can start only when main says so, and can always end', () => {
     show()
-    expect(button()).toBeDisabled()
-    state({ loaded })
     expect(button()).toBeDisabled()
     state({})
     expect(button()).toBeEnabled()
+    state({ pickable: false })
+    expect(button()).toBeDisabled()
+    state({ pickable: false, picking: true })
+    expect(button()).toBeEnabled()
   })
 
-  it('cannot start on a page that failed to load, and can still end', () => {
+  it('can start in an App that does not say', () => {
     show()
-    state({ error: { code: -102, url: 'https://a.example/' } })
-    expect(button()).toBeDisabled()
-    state({ error: { code: -102, url: 'https://a.example/' }, picking: true })
+    state({ pickable: undefined })
     expect(button()).toBeEnabled()
   })
 
@@ -88,6 +89,7 @@ describe('picking an element', () => {
     expect(unsubscribe).not.toHaveBeenCalled()
     rerender(<BrowserPane paneId="p1" url="https://a.example/" isActive={false} />)
     expect(unsubscribe).toHaveBeenCalledTimes(1)
+    expect(subscribe).toHaveBeenCalledTimes(1) // and not again
   })
 
   it('delivers what was picked in this pane, and not in another', () => {

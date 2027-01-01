@@ -97,6 +97,7 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
   const handlePickEsc = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'Escape' || !state.picking || e.nativeEvent.isComposing) return
     e.stopPropagation()
+    e.preventDefault() // a search input empties itself on Esc
     pick(false)
   }
   const handleFindKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -159,8 +160,7 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
         onNavigate={handleNavigate}
         picking={state.picking}
         onPick={canPick ? () => pick(!state.picking) : undefined}
-        // As main has it: a page that is there, and is a web page.
-        pickDisabled={!state.picking && (!!state.error || !/^https?:/.test(state.loaded?.url ?? ''))}
+        pickDisabled={!state.picking && state.pickable === false}
         // COMPAT(browser-view-menu) revisit:2027-03-31 使用中的 App 都有 browserViewMenu 之後，改成一律傳 handleMenu
         onMenu={window.electronAPI?.browserViewMenu ? handleMenu : undefined}
       />

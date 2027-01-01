@@ -147,7 +147,7 @@ interface Window {
     browserViewDownloadShow?: (paneId: string, id: number) => Promise<void>
     browserViewDownloadDismiss?: (paneId: string, id: number) => Promise<void>
     requestBrowserViewState: (paneId: string) => Promise<void>
-    onBrowserViewStateUpdate: (callback: (paneId: string, state: { url: string; title: string; canGoBack: boolean; canGoForward: boolean; isLoading: boolean; error?: { code: number; url: string; reason?: string; next?: string } | null; loaded?: { url: string; from: string } | null; find?: { active: number; matches: number } | null; downloads?: { id: number; name: string; state: 'active' | 'done' | 'unmarked' | 'failed' }[]; downloadOnly?: string; picking?: boolean }) => void) => () => void
+    onBrowserViewStateUpdate: (callback: (paneId: string, state: { url: string; title: string; canGoBack: boolean; canGoForward: boolean; isLoading: boolean; error?: { code: number; url: string; reason?: string; next?: string } | null; loaded?: { url: string; from: string } | null; find?: { active: number; matches: number } | null; downloads?: { id: number; name: string; state: 'active' | 'done' | 'unmarked' | 'failed' }[]; downloadOnly?: string; picking?: boolean; pickable?: boolean }) => void) => () => void
     onBrowserViewOpenInTab: (callback: (url: string, hostId?: string) => void) => () => void
 
     // Memory Monitor

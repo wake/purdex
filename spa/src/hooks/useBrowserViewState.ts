@@ -16,6 +16,8 @@ export interface BrowserViewState {
   downloads?: { id: number; name: string; state: 'active' | 'done' | 'unmarked' | 'failed' }[]
   /** An element pick is under way. Absent from an older App. */
   picking?: boolean
+  /** An element pick can start now. Absent from an older App, which refuses without saying so. */
+  pickable?: boolean
 }
 
 const INITIAL_STATE: BrowserViewState = {
@@ -24,6 +26,7 @@ const INITIAL_STATE: BrowserViewState = {
   canGoBack: false,
   canGoForward: false,
   isLoading: false,
+  pickable: false,
 }
 
 /** A null pane has no view: nothing is asked or listened to. */
