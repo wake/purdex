@@ -5,6 +5,7 @@
 //
 // Known limits: /send-now names no conversation, so the daemon cannot check it at the moment of the key; running only while the pane watches
 // (`live`) narrows that to one request's length. A message the terminal or another pane puts on the queue meanwhile goes out with it.
+import { holdsPeerWrapper } from './peer-wrapper'
 import type { SendNowOutcome } from './send'
 import type { HeaderRow, QueueEntry } from './send-queue'
 
@@ -54,7 +55,9 @@ export interface IntentHost {
   spent(): readonly HeaderRow[]
   stagesMode(): boolean
   now(): number
-  /** The pane is watching this conversation on a settled link. */
+  /** The pane is here, on a live socket: what holds a message back. */
+  linked(): boolean
+  /** Linked, and what a send-now is judged by is current: what it takes to run one. */
   live(): boolean
   queueCut(): boolean
   stopped(): boolean
@@ -72,6 +75,8 @@ export class SendNowIntent {
   /** Busy retries used by this intent: kept across a retry that has to wait for its members again. */
   private tries = 0
   private retry: ReturnType<typeof setTimeout> | null = null
+  /** The members `tries` were used on: once none of them is among those launched, the budget is new. */
+  private batch = new Set<unknown>()
   private notice: SendNowNotice | undefined
   /** Something is marked or asked: only then is anything judged. */
   private engaged = false
@@ -84,7 +89,8 @@ export class SendNowIntent {
   constructor(host: IntentHost) { this.host = host }
 
   listed(rows: readonly HeaderRow[]): void {
-    this.rows = rows.map((r) => ({ text: r.text.trimEnd(), at: r.at }))
+    // a peer's message an old daemon calls the person's is never a member (the claims and what is drawn still see it)
+    this.rows = rows.filter((r) => !holdsPeerWrapper(r.text)).map((r) => ({ text: r.text.trimEnd(), at: r.at }))
     this.poke()
   }
 
@@ -98,7 +104,8 @@ export class SendNowIntent {
     if (fresh.length === 0 && rows.length === 0) {
       if (this.asking || this.marked()) return // a repeat
       if (!this.host.live()) {
-        this.notice = { kind: 'refused', reason: 'offline' }
+        // linked: the ledger of this connection is not whole yet, which is not a lost link
+        this.notice = { kind: 'refused', reason: this.host.linked() ? 'no_owner' : 'offline' }
         this.host.emit()
         return
       }
@@ -132,10 +139,10 @@ export class SendNowIntent {
 
   /**
    * Whether the queue must keep this one for now: the key sends Claude Code's whole queue, so what the person sends after pressing stays in the App
-   * until the intent is over. Not while the pane does not watch (it would stick in the background), and not past `HOLD_MS`.
+   * until the intent is over. Not while the pane is gone or the link down (it would stick in the background), and not past `HOLD_MS`.
    */
   holds(e: QueueEntry): boolean {
-    if (!this.host.live() || this.host.now() >= this.holdUntil) return false
+    if (!this.host.linked() || this.host.now() >= this.holdUntil) return false
     if (e.rush) return e.rush === 'wait' && this.asking !== null // marked during the request: the key may still be to come
     return this.asking !== null || this.marks.some((m) => m.rush !== 'sent') || this.host.entries().some((x) => x.rush && x.rush !== 'sent')
   }
@@ -160,8 +167,15 @@ export class SendNowIntent {
     if (this.retry) clearTimeout(this.retry)
     for (const e of this.host.entries()) delete e.rush
     this.marks = []
+    this.dropBudget()
     this.run = null
     this.engaged = false
+  }
+
+  /** The retries used, and the members they were used on (held by reference: let go with the count). */
+  private dropBudget(): void {
+    this.tries = 0
+    this.batch.clear()
   }
 
   private marked(): boolean {
@@ -205,7 +219,7 @@ export class SendNowIntent {
       this.arm(now)
     }
     this.engaged = this.asking !== null || this.marked()
-    if (!this.engaged) this.tries = 0
+    if (!this.engaged) this.dropBudget()
     this.host.pump()
   }
 
@@ -216,6 +230,7 @@ export class SendNowIntent {
     const rows = this.marks.filter((m) => m.rush === 'wait')
     if (waiting.length === 0 && rows.length === 0) return
     if (waiting.some((e) => whereIs(e, this.host.stagesMode(), now) === 'way')) return
+    if (![...waiting, ...rows].some((m) => this.batch.has(m))) this.dropBudget()
     for (const e of [...waiting, ...rows]) e.rush = 'going'
     this.asking = { members: true, cut: false } // before anything is told: a re-entry finds the request outside
     this.host.emit()
@@ -248,10 +263,11 @@ export class SendNowIntent {
     const asked = this.asking
     if (this.host.stopped() || !asked) return
     if (o.kind === 'refused' && o.reason === 'busy' && this.tries < BUSY_RETRIES) {
+      this.batch = new Set<unknown>([...this.host.entries(), ...this.marks].filter((m) => m.rush === 'going'))
       this.retry = setTimeout(() => this.again(), BUSY_RETRY_BASE_MS * 2 ** this.tries++)
       return
     }
-    this.tries = 0
+    this.dropBudget()
     const empty = o.kind === 'refused' && o.reason === 'nothing_queued'
     const cut = empty && (asked.cut || this.host.queueCut()) // the daemon may have read fewer rows than there are
     if (o.kind === 'sent_now' || (empty && !cut)) {

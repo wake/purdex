@@ -662,3 +662,58 @@ describe('two rows of one text and time', () => {
     expect(r.run).toHaveBeenCalledTimes(2) // the one still listed had not gone with the first request
   })
 })
+
+describe('the busy budget belongs to its members', () => {
+  it('they all left during a wait: what was marked since has the whole 1 / 2 / 4 s', async () => {
+    const r = rig()
+    const busy: SendNowOutcome = { kind: 'refused', reason: 'busy' }
+    const a = await r.queued('one')
+    await r.press()
+    await r.answer(busy)
+    r.stage(a, 'read')
+    await flush()
+    const b = r.q.enqueue('two')
+    await r.press()
+    await wait(1000)
+    await r.take()
+    r.stage(b, 'queued')
+    await flush()
+    expect(r.run).toHaveBeenCalledTimes(2)
+    for (const [i, delay] of [1000, 2000, 4000].entries()) {
+      await r.answer(busy)
+      await wait(delay - 1)
+      expect(r.run).toHaveBeenCalledTimes(2 + i)
+      await wait(1)
+      expect(r.run).toHaveBeenCalledTimes(3 + i)
+    }
+    await r.answer(busy)
+    expect(r.q.takeSendNowNotice()).toEqual(busy)
+  })
+})
+
+describe('what a press is told while the ledger is not here', () => {
+  it('linked but not yet watching, and nothing to mark: the session is not ready, no request', async () => {
+    const r = rig({ live: false })
+    r.evidence(false, false, true)
+    await r.press()
+    expect(r.run).not.toHaveBeenCalled()
+    expect(r.q.takeSendNowNotice()).toEqual({ kind: 'refused', reason: 'no_owner' })
+  })
+})
+
+describe('the members a busy budget was used on are let go with it', () => {
+  const batch = (q: SendQueue) => (q as unknown as { intent: { batch: Set<unknown> } }).intent.batch
+
+  it.each(['answered', 'everyone left', 'retired'])('%s', async (how) => {
+    const r = rig()
+    const id = await r.queued('one')
+    await r.press()
+    await r.answer({ kind: 'refused', reason: 'busy' })
+    expect(batch(r.q).size).toBe(1)
+    if (how === 'retired') r.q.retire(() => {})
+    else if (how === 'everyone left') { r.stage(id, 'read'); await wait(1000) }
+    else { await wait(1000); await r.answer({ kind: 'sent_now' }) }
+    await flush()
+    expect(batch(r.q).size).toBe(0)
+  })
+})
