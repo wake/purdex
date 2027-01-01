@@ -10,7 +10,7 @@
 //
 // take-back.ts is the thin coordinator: it owns the maps, the timers, the listeners and every side effect, and asks this module what to do.
 // Pure: no React, no store, no timer, no clock (the caller passes `now`).
-import type { OutcomeMessage } from './send'
+import type { OutcomeMessage, RecalledRow } from './send'
 import type { HeaderRow, QueueEntry } from './send-queue'
 
 /** Header rows the answer brought back stay hidden at most this long: `header.queued` takes about a second to empty after a recall. */
@@ -115,7 +115,7 @@ export interface QueueSnapshot {
   expected: string
 }
 
-type EntryFacts = Pick<QueueEntry, 'id' | 'state' | 'mode' | 'claimAt' | 'claimText' | 'text' | 'stage'>
+type EntryFacts = Pick<QueueEntry, 'id' | 'state' | 'mode' | 'claimAt' | 'claimText' | 'text' | 'stage' | 'lost'>
 
 /** An entry the daemon holds on Claude Code's queue: handed over and not yet echoed. */
 const handed = (e: EntryFacts): boolean => e.state === 'sent' && e.mode !== undefined
@@ -145,6 +145,26 @@ export function entriesToDismiss(q: QueueSnapshot, entries: readonly EntryFacts[
     if (k >= 0) { free.splice(k, 1); ids.push(e.id) } else if (q.loose.some((l) => l.id === e.id)) ids.push(e.id)
   }
   return ids
+}
+
+/**
+ * The entries an answer's `recalled` names. A row with an id: the entry that used it. A row without one: one other entry that claimed a row of that time
+ * AND text, unless the ledger places it elsewhere (a stage other than `queued`, not forgotten: `lost`). `queued` counts: the answer can come before a
+ * restarted daemon's empty snapshot, and the ledger may have dropped the text it would have named it by.
+ */
+export function namedToDismiss(recalled: readonly RecalledRow[], entries: readonly (EntryFacts & Pick<QueueEntry, 'ids'>)[]): string[] {
+  const ids = new Set<string>()
+  for (const { client_msg_id: named } of recalled) {
+    const e = named === undefined ? undefined : entries.find((x) => x.ids.includes(named))
+    if (e) ids.add(e.id)
+  }
+  for (const r of recalled) { // after the named ones: a row without an id must not take an entry another row names
+    if (r.client_msg_id !== undefined) continue
+    const e = entries.find((x) => !ids.has(x.id) && x.state !== 'superseded' && (x.stage === undefined || x.stage.stage === 'queued' || x.lost !== undefined)
+      && x.claimAt === r.at && x.claimText === r.text)
+    if (e) ids.add(e.id)
+  }
+  return [...ids]
 }
 
 /** The hide an answer leaves: the snapshot's rows (none: no hide). */
