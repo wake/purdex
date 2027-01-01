@@ -25,14 +25,13 @@ interface BrowserPaneProps {
   url: string
   /** A host pane: its localhost is that host's. The parent keys the pane on it, so it never changes in place. */
   hostId?: string
-  isActive?: boolean
   isFocusTarget?: boolean
 }
 
 // Every electronAPI method is called as `?.method?.(…)`: the App loads the SPA from the dev server, so its
 // preload can be older than this code and lack any one of them (#1816) — a missing method is a no-op, never a
 // TypeError.
-export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarget = false }: BrowserPaneProps) {
+export function BrowserPane({ paneId, url, hostId, isFocusTarget = false }: BrowserPaneProps) {
   const t = useI18nStore((s) => s.t)
   const hasNotice = useUndoToast((s) => s.notice !== null)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -52,7 +51,7 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
   }, [paneId, opened, hostId, canOpen])
 
   // After the open: main focuses only a view it already holds as active. In a frame, so that StrictMode's remount asks again.
-  useActivationFocus(isActive, isFocusTarget, (cause) => {
+  useActivationFocus(true, isFocusTarget, (cause) => {
     // COMPAT(browser-focus) revisit:2027-04-30 使用中的 App 都有這個方法之後，拿掉這個判斷
     if (!window.electronAPI?.browserViewFocus || !canOpen || !currentUrl) return
     if (readFind(findKey(paneId, 'browser')).open) return
@@ -60,11 +59,6 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
     if (cause !== 'request' && isEditable(document.activeElement)) return
     void window.electronAPI.browserViewFocus(paneId, true)
   }, { raf: true })
-
-  // A tab that is kept alive closes no view when it is left, and the page would keep the keyboard.
-  useEffect(() => {
-    if (isActive) return () => { void window.electronAPI?.browserViewFocus?.(paneId, false) }
-  }, [paneId, isActive])
 
   // Asks main for the current state, so it has to come after the open: asked first, a pane that changed host would be
   // answered with the old host's view and record its page under the new one. A pane that opens nothing does not ask.
@@ -107,11 +101,9 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
     && window.electronAPI.browserViewPickTarget)
   const pick = useCallback((on: boolean) => { void window.electronAPI?.browserViewPick?.(paneId, on) }, [paneId])
   useEffect(() => {
-    if (!canPick || !isActive) return // a result that comes after the tab was left is not wanted any more
+    if (!canPick) return
     return window.electronAPI?.onBrowserViewPicked?.((id, picked) => { if (id === paneId) void deliverPicked(id, picked, t) })
-  }, [paneId, canPick, isActive, t])
-  // A tab that is kept alive does not unmount when it is left.
-  useEffect(() => { if (canPick && !isActive) pick(false) }, [canPick, isActive, pick])
+  }, [paneId, canPick, t])
 
   // Esc inside the page is main's. On the way down: the find bar keeps an Esc to itself.
   const handlePickEsc = (e: KeyboardEvent<HTMLDivElement>) => {

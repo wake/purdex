@@ -101,9 +101,10 @@ function NewTabPaneWrapper({ pane }: PaneRendererProps) {
 
 function BrowserPaneWrapper({ pane, isActive, isFocusTarget }: PaneRendererProps) {
   const content = pane.content
-  if (content.kind !== 'browser') return null
+  // A tab that is kept alive is only hidden, but its page is a native layer over the App, which hiding does not reach: unmounted, it is put away.
+  if (content.kind !== 'browser' || !isActive) return null
   // Keyed on the host: the same pane on another host starts over instead of carrying the old one's page along.
-  return <BrowserPane key={content.hostId} paneId={pane.id} url={content.url} hostId={content.hostId} isActive={isActive} isFocusTarget={isFocusTarget} />
+  return <BrowserPane key={content.hostId} paneId={pane.id} url={content.url} hostId={content.hostId} isFocusTarget={isFocusTarget} />
 }
 
 function MemoryMonitorPaneWrapper() {
