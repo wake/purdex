@@ -12,13 +12,13 @@ export default defineConfig({
   plugins: [svgr(), react(), tailwindcss()],
   server: {
     proxy: {
-      '/api': { target: 'http://localhost:7860', xfwd: true },
+      '/api': { target: 'http://localhost:7860', changeOrigin: true, xfwd: true },
       '/ws': { target: 'ws://localhost:7860', ws: true, xfwd: true },
     },
   },
   preview: {
     proxy: {
-      '/api': { target: 'http://localhost:7860', xfwd: true },
+      '/api': { target: 'http://localhost:7860', changeOrigin: true, xfwd: true },
       '/ws': { target: 'ws://localhost:7860', ws: true, xfwd: true },
     },
   },
