@@ -2896,6 +2896,7 @@
   "deck.unreadable.unreachable": "連不上主機",
   "deck.dock.title": "agent 正在等你回應",
   "deck.dock.input_placeholder": "agent 正在等你回應，請在上方回答",
+  "deck.dock.input_placeholder_terminal": "agent 正在等你回應，請到終端機回答",
   "deck.dock.other": "其他",
   "deck.dock.multi": "（可複選）",
   "deck.dock.prev": "上一題",

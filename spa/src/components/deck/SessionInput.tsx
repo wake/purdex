@@ -40,6 +40,8 @@ interface Props {
   capabilities?: Capabilities
   /** A question waits in the dock: the placeholder says to answer there. */
   asking?: boolean
+  /** That question can only be answered in the terminal: the placeholder says so instead. */
+  askingInTerminal?: boolean
   /** The held and in-flight messages are drawn at the end of the stream (PendingTail), not above this box (the deck and the chat do; a bare input keeps them here). */
   pendingInStream?: boolean
   /** Absent for a worker (no terminal view). */
@@ -99,7 +101,7 @@ function drafted(dKey: string): boolean {
   return text.trim() !== '' || visibleAttachments(text, readAttachments(dKey)).length > 0 || uploadsOf(dKey).length > 0
 }
 
-function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilities, asking, pendingInStream, onSwitchToTerminal, lockedReason, active = true }: Props) {
+function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilities, asking, askingInTerminal, pendingInStream, onSwitchToTerminal, lockedReason, active = true }: Props) {
   const t = useI18nStore((s) => s.t)
   const dKey = draftKey(paneKey, hostId, sessionId)
   // The back-end this input runs on: the adapter its pane bound to the key (a worker's), else a terminal session's (U4-2)
@@ -308,7 +310,7 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
               ref={box}
               value={draft}
               rows={1}
-              placeholder={lockedReason ?? t(asking ? 'deck.dock.input_placeholder' : 'deck.send.placeholder')}
+              placeholder={lockedReason ?? t(askingInTerminal ? 'deck.dock.input_placeholder_terminal' : asking ? 'deck.dock.input_placeholder' : 'deck.send.placeholder')}
               onChange={(e) => change(e.target.value, e.target.selectionStart)}
               onPaste={(e) => {
                 // only files are taken over; a plain-text paste goes into the box as usual
