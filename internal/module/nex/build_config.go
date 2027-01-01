@@ -15,6 +15,7 @@ import (
 	"lab.protype.tw/wake/nexen/sandbox"
 
 	pdxconfig "github.com/wake/purdex/internal/config"
+	"github.com/wake/purdex/internal/nexcallers"
 )
 
 // RoutePrefix is the path prefix pdx mounts the embedded Nexen module's
@@ -123,7 +124,9 @@ func buildOptions(hostID, dataDir string, n pdxconfig.NexConfig, shutdownBudget 
 //   - "pdx:<hostID>" by default — "someone holding this host's daemon
 //     credential";
 //   - "pdx:<hostID>/<client>" when the request carries ClientHeader with a
-//     value matching clientIDPattern.
+//     value matching clientIDPattern;
+//   - callerPrincipal when the request is a scoped caller's, whatever it
+//     carries.
 //
 // The suffix exists because Nexen treats the same principal as the same
 // writer: two clients (two SPA tabs, say) sharing the host token would
@@ -135,6 +138,9 @@ func buildOptions(hostID, dataDir string, n pdxconfig.NexConfig, shutdownBudget 
 func principalAuth(hostID string) api.Authenticator {
 	base := "pdx:" + hostID
 	return api.AuthenticatorFunc(func(r *http.Request) (string, error) {
+		if p, ok := nexcallers.PrincipalFrom(r.Context()); ok {
+			return callerPrincipal(hostID, p.ID), nil
+		}
 		if c := r.Header.Get(ClientHeader); c != "" && clientIDPattern.MatchString(c) {
 			return base + "/" + c, nil
 		}

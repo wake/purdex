@@ -6,10 +6,13 @@ import (
 
 	"github.com/wake/purdex/internal/core"
 	"github.com/wake/purdex/internal/devices"
+	"github.com/wake/purdex/internal/httpx"
 	"github.com/wake/purdex/internal/middleware"
 	devicesmod "github.com/wake/purdex/internal/module/devices"
 	hosttransfermod "github.com/wake/purdex/internal/module/hosttransfer"
+	"github.com/wake/purdex/internal/module/nex"
 	peersmod "github.com/wake/purdex/internal/module/peers"
+	"github.com/wake/purdex/internal/nexcallers"
 )
 
 // registryDevices is the devices module as the token middleware reaches it: through the service registry, when the module
@@ -58,6 +61,36 @@ func (r registryTracker) Track(next http.Handler) http.Handler {
 	})
 }
 
+// registryCallers is the nex module's caller tokens as the token middleware reaches them, as registryDevices is.
+type registryCallers struct{ c *core.Core }
+
+func (r registryCallers) AuthenticateCaller(token string) (nexcallers.Principal, bool) {
+	svc, _ := r.c.Registry.Get(nex.CallerAuthKey)
+	a, ok := svc.(nexcallers.Authenticator)
+	if !ok {
+		return nexcallers.Principal{}, false
+	}
+	return a.AuthenticateCaller(token)
+}
+
+// callersApart sends a scoped caller's request to the callers' gateway, and every other one on. It comes straight after the token
+// check, so no route of the daemon is within a caller's reach, whatever is added later (caller token spec §5.1).
+func callersApart(c *core.Core, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := nexcallers.PrincipalFrom(r.Context()); !ok {
+			next.ServeHTTP(w, r)
+			return
+		}
+		svc, _ := c.Registry.Get(nex.CallerGatewayKey)
+		gateway, ok := svc.(http.Handler)
+		if !ok {
+			httpx.WriteError(w, http.StatusServiceUnavailable, "nex_unavailable", "")
+			return
+		}
+		gateway.ServeHTTP(w, r)
+	})
+}
+
 // newOuterHandler builds the daemon's outer http.Handler: /api/health
 // (CORS only), the /api/peers prefix chain (PeerAuth, no TokenAuth) and the
 // general chain (today's, minus PeerRouteAuth) for everything else.
@@ -77,7 +110,8 @@ func newOuterHandler(c *core.Core, routes *http.ServeMux, inner http.Handler, al
 	peerChain := middleware.CORS(middleware.IPWhitelist(allow)(middleware.PairingGuard(isPairing)(
 		middleware.PeerAuth(tokenFn, peersmod.HostMatcher(c), peersmod.HostRoutePolicy)(inner))))
 	general := middleware.CORS(middleware.IPWhitelist(allow)(middleware.PairingGuard(isPairing)(
-		middleware.TokenAuthWith(tokenFn, c.Tickets, registryDevices{c})(registryTracker{c}.Track(deviceScope(routes, inner))))))
+		middleware.TokenAuthWithCallers(tokenFn, c.Tickets, registryDevices{c}, registryCallers{c})(
+			callersApart(c, registryTracker{c}.Track(deviceScope(routes, inner)))))))
 
 	// The pairing claim (QR pairing spec §4.2) is the one route that takes no bearer: the phone has no credential yet and the
 	// code is it. It skips TokenAuth and so never carries a principal (the device scope has nothing to scope); the route checks

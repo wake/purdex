@@ -45,6 +45,7 @@ func (m *Module) openCallers(dataDir string) {
 		return
 	}
 	m.callers = st
+	m.core.Registry.Register(CallerAuthKey, callerAuth{st})
 }
 
 func (m *Module) registerCallerAdmin(mux *http.ServeMux) {
