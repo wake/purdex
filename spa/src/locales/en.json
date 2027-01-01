@@ -812,6 +812,7 @@
   "browser.pop_out": "Open in mini browser",
   "browser.move_to_tab": "Open in main window",
   "browser.dev_tools": "Developer Tools",
+  "browser.pick": "Select element",
   "browser.pick_copy": "Copy",
   "browser.find_placeholder": "Find in page",
   "browser.download.show": "Show in Finder",

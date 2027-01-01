@@ -30,6 +30,7 @@ describe('useBrowserViewState', () => {
       canGoBack: false,
       canGoForward: false,
       isLoading: false,
+      pickable: false,
     })
   })
 

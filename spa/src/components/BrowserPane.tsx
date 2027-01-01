@@ -4,6 +4,7 @@ import { BrowserToolbar } from './BrowserToolbar'
 import { BrowserLoadError } from './BrowserLoadError'
 import { BrowserFindBar } from './BrowserFindBar'
 import { BrowserDownloadRows } from './BrowserDownloadRows'
+import { deliverPicked } from '../lib/browser-pick/deliver'
 import { findKey, requestFind } from '../lib/conversations/find-memory'
 import { isFindShortcut } from '../lib/find-shortcut'
 import { useBrowserViewState } from '../hooks/useBrowserViewState'
@@ -20,13 +21,14 @@ interface BrowserPaneProps {
   url: string
   /** A host pane: its localhost is that host's. The parent keys the pane on it, so it never changes in place. */
   hostId?: string
+  isActive?: boolean
   isFocusTarget?: boolean
 }
 
 // Every electronAPI method is called as `?.method?.(…)`: the App loads the SPA from the dev server, so its
 // preload can be older than this code and lack any one of them (#1816) — a missing method is a no-op, never a
 // TypeError.
-export function BrowserPane({ paneId, url, hostId, isFocusTarget = false }: BrowserPaneProps) {
+export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarget = false }: BrowserPaneProps) {
   const t = useI18nStore((s) => s.t)
   const contentRef = useRef<HTMLDivElement>(null)
   const initialUrlRef = useRef(url)
@@ -79,6 +81,25 @@ export function BrowserPane({ paneId, url, hostId, isFocusTarget = false }: Brow
       if (id === paneId) requestFind(findKey(paneId, 'browser'))
     })
   }, [paneId, canFind])
+
+  // COMPAT(browser-pick) revisit:2027-04-30 使用中的 App 都有這三個方法之後，拿掉這個判斷
+  const canPick = !!(window.electronAPI?.browserViewPick && window.electronAPI.onBrowserViewPicked
+    && window.electronAPI.browserViewPickTarget)
+  const pick = useCallback((on: boolean) => { void window.electronAPI?.browserViewPick?.(paneId, on) }, [paneId])
+  useEffect(() => {
+    if (!canPick || !isActive) return // a result that comes after the tab was left is not wanted any more
+    return window.electronAPI?.onBrowserViewPicked?.((id, picked) => { if (id === paneId) void deliverPicked(id, picked, t) })
+  }, [paneId, canPick, isActive, t])
+  // A tab that is kept alive does not unmount when it is left.
+  useEffect(() => { if (canPick && !isActive) pick(false) }, [canPick, isActive, pick])
+
+  // Esc inside the page is main's. On the way down: the find bar keeps an Esc to itself.
+  const handlePickEsc = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Escape' || !state.picking || e.nativeEvent.isComposing) return
+    e.stopPropagation()
+    e.preventDefault() // a search input empties itself on Esc
+    pick(false)
+  }
   const handleFindKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!canFind || !isFindShortcut(e.nativeEvent)) return
     e.preventDefault()
@@ -125,7 +146,7 @@ export function BrowserPane({ paneId, url, hostId, isFocusTarget = false }: Brow
   }
 
   return (
-    <div className="flex flex-col h-full" data-browser-pane={paneId} onKeyDown={handleFindKey}>
+    <div className="flex flex-col h-full" data-browser-pane={paneId} onKeyDownCapture={handlePickEsc} onKeyDown={handleFindKey}>
       <BrowserToolbar
         url={currentUrl}
         hostId={hostId}
@@ -137,6 +158,9 @@ export function BrowserPane({ paneId, url, hostId, isFocusTarget = false }: Brow
         onReload={handleReload}
         onStop={handleStop}
         onNavigate={handleNavigate}
+        picking={state.picking}
+        onPick={canPick ? () => pick(!state.picking) : undefined}
+        pickDisabled={!state.picking && state.pickable === false}
         // COMPAT(browser-view-menu) revisit:2027-03-31 使用中的 App 都有 browserViewMenu 之後，改成一律傳 handleMenu
         onMenu={window.electronAPI?.browserViewMenu ? handleMenu : undefined}
       />

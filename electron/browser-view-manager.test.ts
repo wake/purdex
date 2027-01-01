@@ -1299,6 +1299,24 @@ describe('BrowserViewManager', () => {
       expect(s.wc.send.mock.calls.at(-1)).toEqual(['browser-view:pick-stop'])
     })
 
+    it('says when a pick can start: not while a host is waited for, nor on a failed page', async () => {
+      const m = await newManager()
+      const w = win()
+      const { send } = (w as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }).webContents
+      const pickable = () => send.mock.calls.filter(([channel]) => channel === 'browser-view:state-update').at(-1)?.[2].pickable
+      m.open(w, 'http://localhost:3000/', 'p1', undefined, undefined, 'hostA')
+      await vi.advanceTimersByTimeAsync(0)
+      m.pushStateNow('p1')
+      expect(pickable()).toBe(true)
+      h.hosts.prepare.mockReturnValue(new Promise(() => {}))
+      m.navigate('p1', 'http://localhost:3001/')
+      expect(pickable()).toBe(false)
+      m.stop('p1')
+      expect(pickable()).toBe(true)
+      views().at(-1)!.webContents.emit('did-fail-load', {}, -105, '', 'http://localhost:3000/', true)
+      expect(pickable()).toBe(false)
+    })
+
     // No loadURL is ever called, so no navigation event says it.
     it('a host that cannot be prepared', async () => {
       h.hosts.prepare.mockResolvedValue({ ok: false, reason: 'no-host' })

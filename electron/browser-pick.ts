@@ -9,6 +9,8 @@ const ANSWER_MS = 2000
 
 export interface PagePick {
   readonly active: boolean
+  /** Whether a pick can start now. */
+  readonly ready: boolean
   /** False when the page cannot be picked from. */
   start(): boolean
   stop(): void
@@ -85,6 +87,7 @@ export function attachPick(wc: WebContents, { canStart, changed, origin }: {
 
   return {
     get active() { return active },
+    get ready() { return canStart() },
     start() {
       if (!canStart()) return false
       if (active) return true

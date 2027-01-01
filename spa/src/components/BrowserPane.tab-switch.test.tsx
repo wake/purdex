@@ -52,6 +52,25 @@ describe('the browser error page across tab switches', () => {
   })
 })
 
+describe('an element pick across tab switches', () => {
+  it('ends when the tab is left, though a tab that is kept alive stays mounted', () => {
+    const api = { openBrowserView: vi.fn(), closeBrowserView: vi.fn(), browserViewPick: vi.fn(), browserViewPickTarget: vi.fn(), onBrowserViewPicked: () => () => {} }
+    ;(window as unknown as Record<string, unknown>).electronAPI = api
+    resetAndRegisterBuiltinModules()
+    registerModule({ id: 'dashboard', name: 'Dashboard', panes: [{ kind: 'dashboard', component: () => null }] })
+    useUISettingsStore.setState({ keepAliveCount: 1 })
+    const web = createTab({ kind: 'browser', url: 'http://localhost:1/' })
+    const dash = createTab({ kind: 'dashboard' })
+    const paneId = web.layout.type === 'leaf' ? web.layout.pane.id : ''
+
+    const { rerender } = render(<TabContent activeTab={web} allTabs={[web, dash]} />)
+    expect(api.browserViewPick).not.toHaveBeenCalled()
+    rerender(<TabContent activeTab={dash} allTabs={[web, dash]} />)
+    expect(api.closeBrowserView).not.toHaveBeenCalled() // still mounted
+    expect(api.browserViewPick.mock.calls).toEqual([[paneId, false]])
+  })
+})
+
 describe('the find bar across tab switches', () => {
   it('keeps its text and open state, shows the count main re-sends, and searches nothing again', () => {
     const states = new Set<(id: string, state: unknown) => void>()
