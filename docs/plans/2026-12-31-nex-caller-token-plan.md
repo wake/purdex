@@ -257,7 +257,7 @@ func (s *callerStreams) closeAll(callerID string)
 ```
 
 - 順序：查擁有者 → `open` → 再查一次是否有效 → 交給引擎。撤銷是先寫資料庫再 `closeAll`。
-- 串流直接寫到客戶端，不整段緩衝，但 `execution.terminal` 要逐筆改寫，和事件頁共用 `callerTerminal`（§7.5）；加一條測試：重播與即時的 `detail` 都不出現。`kind` 經 P2-3 的 `callerKinds`，和事件頁同一份名單。准 `execution_id`、`kind`，標頭 `Last-Event-ID` 必須是非負整數才帶，否則 400 `bad_last_event_id`。
+- 串流直接寫到客戶端，不整段緩衝，但 `execution.terminal` 要逐筆改寫，和事件頁共用 `callerTerminal`（§7.5）；加一條測試：重播與即時的 `detail` 都不出現。同一個函式在輸出端也丟掉不在名單上的種類，事件頁與串流都套，不只靠送給引擎的 `kind`：串流的過濾在 `N/api/sse.go`，transient frame 走另一條路。`kind` 經 P2-3 的 `callerKinds`，和事件頁同一份名單。准 `execution_id`、`kind`，標頭 `Last-Event-ID` 必須是非負整數才帶，否則 400 `bad_last_event_id`。
 - 開始串流之前引擎若回非 2xx，照 P2-3 的規則只留 `code`。包裝的 writer 要實作 `http.Flusher`，否則引擎回 500；P3-3 的稽核外包也一樣。
 
 - [ ] `TestCallerStream_ExecutionID`（T8）：沒帶、空的、兩個、壞掉的百分號編碼、用 `;` 分隔，都是 400，引擎沒被呼叫；別人的是 404。
