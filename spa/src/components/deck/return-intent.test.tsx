@@ -103,15 +103,16 @@ describe('the intent to reach the end, with the real TabContent', () => {
     expect(box(view).scrollTop).toBe(1500)
   })
 
-  it('is not spent on a box that has nothing in it yet', async () => {
+  it.each(['deck', 'chat'] as const)('is not spent on a %s that has nothing to draw yet', async (view) => {
+    shown = { ...history, view }
     const t = tabs()
-    scrollUp(box('deck'))
-    await press(screen.getByTestId('deck-to-bottom'))
+    scrollUp(box(view))
+    await press(screen.getByTestId(`${view}-to-bottom`))
     t.leave()
     show({ detached: false, turns: [] })
     t.back()
     show({ turns: [turn] })
-    expect(box('deck').scrollTop).toBe(1500)
+    expect(box(view).scrollTop).toBe(1500)
   })
 })
 
