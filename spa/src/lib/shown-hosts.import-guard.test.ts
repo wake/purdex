@@ -65,6 +65,7 @@ const READER_IMPORTERS = [
   'src/hooks/useHandoffCandidate.ts',
   'src/hooks/useRouteSync.ts',
   'src/hooks/useShortcuts.ts',
+  'src/lib/browser-pick/targets.ts', // element pick spec §5.3: a conversation of a hidden host is not offered as a place for the picked element
   'src/lib/deeplink/deeplinkResolver.ts',
   'src/lib/host-reresolve.ts',
   'src/lib/nex/handoff.ts',

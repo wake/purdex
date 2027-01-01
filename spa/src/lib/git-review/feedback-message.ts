@@ -23,7 +23,7 @@ const quoted = (s: string): string[] => { const t = normalizePrompt(s); return t
 const flat = (s: string): string => normalizePrompt(s).replace(/\n+/g, ' ')
 
 /** The largest `n` in [0, max] for which `ok(n)` holds, when `ok` is true up to some point and false after it. */
-function largest(max: number, ok: (n: number) => boolean): number {
+export function largest(max: number, ok: (n: number) => boolean): number {
   let lo = 0
   let hi = max
   while (lo < hi) {

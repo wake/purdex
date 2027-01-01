@@ -7,6 +7,7 @@ import { TabContent } from '../TabContent'
 import WorkerDeckPane from './WorkerDeckPane'
 import { registerModule, clearModuleRegistry, type PaneRendererProps } from '../../lib/module-registry'
 import { emptyDoc } from '../../lib/conversations/model'
+import { insertIntoPane } from '../../lib/conversations/pane-composer'
 import { clearAllPanels } from '../../lib/conversations/panel-memory'
 import type { ConversationItem, Turn } from '../../lib/conversations/types'
 import { useConversationStore, type ConversationEntry } from '../../stores/useConversationStore'
@@ -58,6 +59,7 @@ const Other = () => <div data-testid="other-tab" />
 const execTab: Tab = { ...createTab({ kind: 'execution', executionId: E, host: H, mode: 'deck' }), id: 't-exec' }
 const dashTab: Tab = { ...createTab({ kind: 'dashboard' }), id: 't-dash' }
 const all = [execTab, dashTab]
+const paneId = (execTab.layout as { pane: { id: string } }).pane.id
 const box = () => screen.getByRole('textbox') as HTMLTextAreaElement
 const realEnsure = useNexHostStore.getState().ensure
 
@@ -104,6 +106,23 @@ describe('the worker deck across tab switches', () => {
     expect(screen.getByTestId('deck-scroll')).toBeInTheDocument()
     expect(screen.getByTestId('worker-lifecycle')).toHaveTextContent('This worker has exited')
     expect(screen.getByTestId('worker-ended-footer')).toBeInTheDocument()
+  })
+
+  it('takes text from outside while it is away, before what was typed, with the caret at the end, and keeps it', () => {
+    const { rerender } = render(<TabContent activeTab={execTab} allTabs={all} />)
+    fireEvent.change(box(), { target: { value: 'make it blue' } })
+    rerender(<TabContent activeTab={dashTab} allTabs={all} />)
+    insertIntoPane(paneId, '> picked\n\n')
+    rerender(<TabContent activeTab={execTab} allTabs={all} />)
+    expect(box().value).toBe('> picked\n\nmake it blue')
+
+    box().setSelectionRange(3, 3)
+    act(() => insertIntoPane(paneId, '> second\n\n'))
+    const both = '> second\n\n> picked\n\nmake it blue'
+    expect([box().value, box().selectionStart]).toEqual([both, both.length])
+    rerender(<TabContent activeTab={dashTab} allTabs={all} />)
+    rerender(<TabContent activeTab={execTab} allTabs={all} />)
+    expect(box().value).toBe(both)
   })
 
   it('keeps the typed reply, and draws the deck again, when the reader switches to another tab and back', () => {
