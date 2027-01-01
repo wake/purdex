@@ -88,6 +88,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Browser View — keyboard: to the pane's page (true) or back to the App page (false).
   browserViewFocus: (paneId: string, page: boolean) =>
     ipcRenderer.invoke('browser-view:focus', paneId, page),
+  onBrowserViewFocused: (callback: (paneId: string) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, paneId: string) => callback(paneId)
+    ipcRenderer.on('browser-view:focused', handler)
+    return () => ipcRenderer.removeListener('browser-view:focused', handler)
+  },
 
   // Browser View — find in page. `find-requested`: Cmd-F was pressed inside the page.
   browserViewFind: (paneId: string, text: string, forward: boolean) =>

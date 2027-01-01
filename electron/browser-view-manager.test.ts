@@ -711,6 +711,18 @@ describe('BrowserViewManager', () => {
       expect(sent()).toBeNull()
     })
 
+    it('tells the App when the keyboard goes to the page, until the view is gone', async () => {
+      const m = await newManager()
+      const w = win() as unknown as { webContents: { send: ReturnType<typeof vi.fn> } }
+      m.open(w as never, PAGE, 'p1')
+      const { emit } = views()[0].webContents
+      emit('focus')
+      expect(w.webContents.send.mock.calls).toEqual([['browser-view:focused', 'p1']])
+      m.destroy('p1', w as never)
+      emit('focus')
+      expect(w.webContents.send).toHaveBeenCalledTimes(1)
+    })
+
     it('asks the owning page for its find bar on Cmd-F', async () => {
       const m = await newManager()
       const w = win() as unknown as { webContents: { send: ReturnType<typeof vi.fn>; focus: ReturnType<typeof vi.fn> } }

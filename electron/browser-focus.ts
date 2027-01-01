@@ -21,3 +21,9 @@ export function leavePage(entry: Entry): void {
   const wc = entry.view.webContents
   if (wc && !wc.isDestroyed() && wc.isFocused()) focusApp(entry)
 }
+
+/** The App's own record of the pane used last hears only its HTML, not a click in a page. A mini window has no panes. */
+export function pageFocused({ paneId, window, tabWindow }: Entry): void {
+  if (window !== tabWindow || window.isDestroyed() || window.webContents.isDestroyed()) return
+  window.webContents.send('browser-view:focused', paneId)
+}
