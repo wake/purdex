@@ -72,6 +72,8 @@ export class SendNowIntent {
   /** Busy retries used by this intent: kept across a retry that has to wait for its members again. */
   private tries = 0
   private retry: ReturnType<typeof setTimeout> | null = null
+  /** The members `tries` were used on: once none of them is among those launched, the budget is new. */
+  private batch = new Set<unknown>()
   private notice: SendNowNotice | undefined
   /** Something is marked or asked: only then is anything judged. */
   private engaged = false
@@ -216,6 +218,7 @@ export class SendNowIntent {
     const rows = this.marks.filter((m) => m.rush === 'wait')
     if (waiting.length === 0 && rows.length === 0) return
     if (waiting.some((e) => whereIs(e, this.host.stagesMode(), now) === 'way')) return
+    if (![...waiting, ...rows].some((m) => this.batch.has(m))) this.tries = 0
     for (const e of [...waiting, ...rows]) e.rush = 'going'
     this.asking = { members: true, cut: false } // before anything is told: a re-entry finds the request outside
     this.host.emit()
@@ -248,6 +251,7 @@ export class SendNowIntent {
     const asked = this.asking
     if (this.host.stopped() || !asked) return
     if (o.kind === 'refused' && o.reason === 'busy' && this.tries < BUSY_RETRIES) {
+      this.batch = new Set<unknown>([...this.host.entries(), ...this.marks].filter((m) => m.rush === 'going'))
       this.retry = setTimeout(() => this.again(), BUSY_RETRY_BASE_MS * 2 ** this.tries++)
       return
     }

@@ -662,3 +662,31 @@ describe('two rows of one text and time', () => {
     expect(r.run).toHaveBeenCalledTimes(2) // the one still listed had not gone with the first request
   })
 })
+
+describe('the busy budget belongs to its members', () => {
+  it('they all left during a wait: what was marked since has the whole 1 / 2 / 4 s', async () => {
+    const r = rig()
+    const busy: SendNowOutcome = { kind: 'refused', reason: 'busy' }
+    const a = await r.queued('one')
+    await r.press()
+    await r.answer(busy)
+    r.stage(a, 'read')
+    await flush()
+    const b = r.q.enqueue('two')
+    await r.press()
+    await wait(1000)
+    await r.take()
+    r.stage(b, 'queued')
+    await flush()
+    expect(r.run).toHaveBeenCalledTimes(2)
+    for (const [i, delay] of [1000, 2000, 4000].entries()) {
+      await r.answer(busy)
+      await wait(delay - 1)
+      expect(r.run).toHaveBeenCalledTimes(2 + i)
+      await wait(1)
+      expect(r.run).toHaveBeenCalledTimes(3 + i)
+    }
+    await r.answer(busy)
+    expect(r.q.takeSendNowNotice()).toEqual(busy)
+  })
+})
