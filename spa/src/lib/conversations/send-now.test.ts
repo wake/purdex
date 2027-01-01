@@ -73,7 +73,7 @@ describe('sendNowMessage', () => {
     expect(sendNowMessage({ kind: 'sent_now' })).toEqual({ key: 'deck.sendnow.done', tone: 'ok' })
   })
   it('a known refusal has its own text, another is named by its code, unknown is a warning', () => {
-    expect(sendNowMessage({ kind: 'refused', reason: 'input_not_empty' })).toEqual({ key: 'deck.sendnow.refused.input_not_empty', tone: 'error' })
+    expect(sendNowMessage({ kind: 'refused', reason: 'input_not_empty' })).toEqual({ key: 'deck.send.refused.input_not_empty', tone: 'error' })
     expect(sendNowMessage({ kind: 'refused', reason: 'weird' })).toEqual({ key: 'deck.sendnow.refused.other', params: { code: 'weird' }, tone: 'error' })
     expect(sendNowMessage({ kind: 'refused', reason: 'busy' }).tone).toBe('warn')
     expect(sendNowMessage({ kind: 'unknown', reason: 'x' })).toEqual({ key: 'deck.sendnow.unknown', tone: 'warn' })

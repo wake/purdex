@@ -93,8 +93,8 @@ describe('send now by key', () => {
   })
 
   it.each([
-    ['input_not_empty', 'The desktop input box has unsent text'],
-    ['waiting', 'Waiting for you in the terminal'],
+    ['input_not_empty', 'Not sent: the terminal input box still has text'],
+    ['waiting', 'Not sent: the terminal is waiting for your answer'],
   ])('a refusal (%s) shows its text', async (reason, text) => {
     sendNowAnswer = () => Promise.resolve(new Response(JSON.stringify({ outcome: 'refused', reason }), { status: 409 }))
     mount()

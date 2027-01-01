@@ -213,13 +213,16 @@ export const typedSendNow = (hostId: string, target: () => SubmitTarget | null) 
   return sendNowTyped(hostId, t, newClientMsgId())
 }
 
-const SEND_NOW_REASONS = new Set(['waiting', 'nothing_queued', 'input_not_empty', 'no_owner', 'generation', 'owner_changed', 'dialog_open', 'pane_busy', 'no_instance', 'daemon_outdated', 'busy', 'offline'])
+const SEND_NOW_REASONS = new Set(['nothing_queued', 'no_owner', 'owner_changed', 'no_instance', 'daemon_outdated', 'offline'])
+/** These mean what they mean for a send: the same words (send-refusal.ts). */
+const SEND_NOW_AS_SEND = new Set(['input_not_empty', 'waiting', 'dialog_open', 'pane_busy', 'generation', 'busy'])
 
 /** The message for a send-now (i18n keys under deck.sendnow). `sent_now` says the reply in progress may be interrupted: that is what the keys do. */
 export function sendNowMessage(o: SendNowOutcome): OutcomeMessage {
   if (o.kind === 'sent_now') return { key: 'deck.sendnow.done', tone: 'ok' }
   if (o.kind === 'unknown') return { key: 'deck.sendnow.unknown', tone: 'warn' }
-  if (SEND_NOW_REASONS.has(o.reason)) return { key: `deck.sendnow.refused.${o.reason}`, tone: o.reason === 'busy' ? 'warn' : 'error' }
+  if (SEND_NOW_AS_SEND.has(o.reason)) return refusalMessage(o.reason)
+  if (SEND_NOW_REASONS.has(o.reason)) return { key: `deck.sendnow.refused.${o.reason}`, tone: 'error' }
   return { key: 'deck.sendnow.refused.other', params: { code: o.reason || '-' }, tone: 'error' }
 }
 
