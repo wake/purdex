@@ -64,6 +64,7 @@ GET /executions/{id}/events?kind=result&kind=execution.terminal
 - **第一個 `execution.terminal` 就是你建立的那一輪的結尾，回答是它前面最後一筆 `result` 的 `payload.result`。** 不要直接拿最後一筆 `result`：使用者可能在 App 裡接著問過，那是別輪的。
 - `execution.terminal` 的 `payload.reason` 是 `final_response` 才是正常答完。`interrupted` 是被停掉，可能是超過時限；`auth_failed` 是主機的登入有問題，重試沒有用，找管理者；其他（`error`、`session_expired`、`orphaned`）當成失敗。
 - `result` 的 `payload.is_error` 是 `true` 時，那段文字是錯誤訊息，不是回答。
+- `payload.parent_tool_use_id` 有值的 `result` 是子代理的，略過。正常答完但沒有其他 `result`，就是沒有回答，當成失敗。
 
 **收尾**：讀完就先終止、再封存，否則使用者的 App 清單會一直變長。
 
@@ -100,7 +101,9 @@ POST /executions/{id}/messages   {"lease_id":"…", "text":"……", "client_msg
 
 - 只有 `idle` 時能送。看到 `execution.terminal` 就馬上送，可能還是 `execution_busy`，要等 `idle`。
 - **留著回應的 `turn_id`。** 使用者可能剛好也在 App 裡送了訊息，你的會排在後面（`delivery` 是 `queued`），所以看到 `idle` 或新的 `result` 不代表是你的。
-- 讀回答時從 `after=<cursor>` 開始讀 `result` 與 `execution.terminal`，找 `payload.turn_id` 等於它的那一個 `execution.terminal`。回答是它前面、上一個 `execution.terminal` 之後的最後一筆 `result`。還沒有就是還沒結束，繼續等到你的上限。
+- 讀回答時從 `after=<cursor>` 開始，照第 3 節的規則讀 `result`、`execution.terminal`，再加上 `execution.turn_stalled`。找 `payload.turn_id` 等於它的那一個 `execution.terminal`。回答是它前面、上一個 `execution.terminal` 之後的最後一筆 `result`。還沒有就繼續等到你的上限。
+- 有 `payload.turn_id` 等於它的 `execution.turn_stalled`，代表這一則被撤下、不會跑了，不用再等。
+- daemon 中途重啟時，可能兩種都等不到。到了上限、`state` 又是 `idle`，就當成結果未知，用同一個 `client_msg_id` 重送來查（第 6 節）。
 - 控制權有期限（`expires_at`，毫秒）。過期前用 `POST …/attach/renew` 續，body 是 `{"lease_id":"…"}`；或要用時再拿一次。
 - **逾時被停掉之後，原本的控制權會失效，要重新 attach。** 使用者在 App 裡接手時也一樣。
 - 要停掉一輪：`POST …/interrupt`，帶 `lease_id` 與 `turn_id`（單筆查詢的 `live_turn_id`）。帶了 `turn_id` 才不會停到下一輪。
@@ -115,11 +118,11 @@ GET /executions?label.msg=<你的訊息編號>&include_archived=true
 
 一頁可能是空的但還有下一頁：`next_cursor` 不是空的就帶 `cursor` 繼續查。
 
-**第一次查不到還不能重送**：斷線之後，原本那個請求可能還在主機上進行，最久約一分鐘。隔一分鐘再查一次，還是沒有才重送。
+**第一次查不到還不能重送**：斷線之後，原本那個請求可能還在主機上進行，最久約一分鐘。隔一分鐘再查一次。這樣只是讓重複很少發生，不能保證不會：還是查不到時結果仍算未知，**能接受偶爾重複跑一次的才自動重送**，否則交給人決定。
 
 送訊息可以用同一個 `client_msg_id` 重送，已收過的不會再跑一次，回應的 `duplicate` 是 `true`，`turn_state` 是那一輪現在的狀態。但是：
 
-- 要等到 `idle` 才送得進去，之前會得到 `execution_busy`。已經終止的就查不到了。
+- 要等到 `idle` 才送得進去，之前會得到 `execution_busy`。已經終止的送不進去，也就確認不了。
 - 重送也算一次輪數，額度用完時一樣是 429。
 - `turn_state` 是 `stalled` 代表那一則不會跑了，要用新的 `client_msg_id`。
 
@@ -158,8 +161,9 @@ GET /executions?label.msg=<你的訊息編號>&include_archived=true
 
 ## 8. 給管理者
 
-**發權杖之前**
+**發正式權杖之前**
 
+- 已經部署到這台，而且用真的 Claude Code 驗收過：建立、串流、讀回答、逾時、撤銷（規格 §15）。
 - **帳號 email 問得出來這件事（第 1 節）已經解決，或使用者明確接受。**
 - 這台的 `/api/info` 有 `nex.callers.v1`，而且 `[nex.sandbox]` 的 `extra_profiles` 有 `confined`。
 - **這台沒有「不加轉送標頭的代理或轉送」指到 daemon 的埠。** 經過它的外部請求看起來就是本機來的。逐一看：nginx 的站、`tailscale serve`、`ssh -L`／`-R`、`socat`、舊設定的 vite dev／preview。
@@ -180,6 +184,6 @@ pdx nex caller revoke <id>
 **看稽核時要知道**
 
 - 保留 90 天，沒有 brief、訊息、label 或路徑。
-- **成功的控制動作共用一個額度，一天超過 1,000 筆之後的 `interrupt`／`terminate` 只剩數量。** 要查是哪一個 execution，得看引擎自己的事件。被拒絕的請求另有一個同樣大小的額度。
+- **成功的控制動作共用一個額度，一天超過 1,000 筆之後的 `interrupt`／`terminate` 只剩數量。** 一分鐘內超過 60 筆的也一樣。要查是哪一個 execution，得看引擎自己的事件。被拒絕的請求另有一份同樣大小的額度。
 - 認證沒過的請求（401）不在稽核裡。
 - 一輪超過時限被停掉是 `turn_timeout`，停不掉是 `turn_timeout_unconfirmed`。**停不掉的輪次不會主動通知**，只看得到稽核、daemon 的 log 與撤銷的回應；它還在花額度，也還占著名額。

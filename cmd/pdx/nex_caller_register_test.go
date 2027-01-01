@@ -34,6 +34,7 @@ echo '{"type":"system","subtype":"init","session_id":"sess-fake","capabilities":
 head -n 1 "$(dirname "$0")/go" >/dev/null
 echo '{"type":"assistant","session_id":"sess-fake","message":{"role":"assistant","content":[{"type":"text","text":"forty-two"}]}}'
 echo '{"type":"result","session_id":"sess-fake","subtype":"success","result":"forty-two"}'
+echo '{"type":"result","session_id":"sess-fake","parent_tool_use_id":"toolu_1","subtype":"success","result":"a subagent'"'"'s"}'
 cat >/dev/null
 `
 
@@ -220,14 +221,19 @@ func TestNexCaller_EndToEnd(t *testing.T) {
 		t.Helper()
 		page := do(200, "GET", fmt.Sprintf("%s/%s/events?kind=result&kind=execution.terminal&after=%.0f", executions, id, after), token, "")
 		assert.Zero(t, page["next_cursor"])
-		result := ""
+		result, subagent := "", false
 		for _, item := range page["items"].([]any) {
 			payload := item.(map[string]any)["payload"].(map[string]any)
 			switch {
 			case item.(map[string]any)["kind"] == "result":
+				if payload["parent_tool_use_id"] != nil {
+					subagent = true
+					continue
+				}
 				result = payload["result"].(string)
 			case turnID == "" || payload["turn_id"] == turnID:
 				assert.Equal(t, "final_response", payload["reason"])
+				assert.True(t, subagent, "there was one to leave out")
 				return result
 			default:
 				result = ""
@@ -279,7 +285,9 @@ func TestNexCaller_EndToEnd(t *testing.T) {
 		require.NoError(t, err)
 		kept[f] = string(b)
 	}
-	assert.True(t, strings.Contains(kept[files[0]], "invalid_labels"), "the refusals are not there")
+	for _, code := range []string{"invalid_labels", "field_not_allowed"} { // the second is written in the background
+		assert.True(t, strings.Contains(kept[files[0]], code), "%s is not there", code)
+	}
 	for where, text := range kept {
 		assert.False(t, strings.Contains(text, token), "the token is in %s", where) // not Contains, which would print it
 		assert.False(t, strings.Contains(text, "MARK-"), "what was asked is in %s", where)
