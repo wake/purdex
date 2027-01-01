@@ -1,6 +1,6 @@
 // spa/src/hooks/usePending.ts — what the end of the stream draws for messages waiting to be read (PendingTail): the pane's send queue, live, and
 // Claude Code's own queue from the header. Shared by the deck and the chat; also what their follow effect depends on.
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { draftKey } from '../lib/conversations/draft-memory'
 import { unboundSendPort } from '../lib/conversations/send'
 import { sendQueueFor, type QueueEntry } from '../lib/conversations/send-queue'
@@ -10,6 +10,12 @@ import type { HeaderQueued } from '../lib/conversations/types'
 export function usePendingEntries(paneKey: string, hostId: string, sessionId: string): readonly QueueEntry[] {
   const queue = sendQueueFor(draftKey(paneKey, hostId, sessionId), () => unboundSendPort(hostId, sessionId))
   return useSyncExternalStore(queue.subscribe, queue.entries)
+}
+
+/** Runs `fn` on each message the person sends through the pane's queue (the input, a quick reply, 「重送」). */
+export function useOnUserSend(paneKey: string, hostId: string, sessionId: string, fn: () => void): void {
+  const queue = sendQueueFor(draftKey(paneKey, hostId, sessionId), () => unboundSendPort(hostId, sessionId))
+  useEffect(() => queue.onUserSend(fn), [queue, fn])
 }
 
 const NONE: readonly HeaderQueued[] = [] // one array, so a render with nothing to show is no change for an effect that depends on it

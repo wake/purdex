@@ -16,6 +16,7 @@ import { firstPagePending, useConversationStore, type ConversationEntry } from '
 import { useI18nStore } from '../../stores/useI18nStore'
 import { StatusOverlay } from './StatusOverlay'
 import { ToBottomButton } from './ToBottomButton'
+import { NewerBelowRow } from './NewerBelowRow'
 import { DeckItem } from './DeckItem'
 import { useJumpTarget } from './useJumpTarget'
 import { lastJumpSeq } from '../../lib/conversations/jump-memory'
@@ -27,7 +28,7 @@ import type { SearchUnit } from '../../lib/nex/transcript-search'
 import { firstUserId } from '../../lib/conversations/deck-format'
 import { DoneTurnLine, LiveTurnLine } from './TurnLines'
 import { PendingTail } from './PendingTail'
-import { queuedSignature, shownHeaderQueue, usePendingEntries } from '../../hooks/usePending'
+import { queuedSignature, shownHeaderQueue, useOnUserSend, usePendingEntries } from '../../hooks/usePending'
 import { liveLine } from '../../lib/conversations/turn-line'
 import { DeckRevealContext, EAGER_TURNS, useDeckReveal } from './deck-reveal'
 import { speechStartIds } from '../../lib/conversations/deck-speech'
@@ -156,6 +157,8 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
     const at = lastJumpSeq(findMemory)
     void useConversationStore.getState().returnToLive(hostId, sessionId).then((ok) => { if (ok) { armed.current = at; setLanded((n) => n + 1) } })
   }, [doc.detached, hostId, sessionId, findMemory, scrollToBottom])
+  // A message sent from a history window would never show in it (#4567).
+  useOnUserSend(paneId, hostId, sessionId, useCallback(() => { if (doc.detached) toBottom() }, [doc.detached, toBottom]))
 
   // Older pages (see useOlderTurns): asked for at the top, again when a page landed and the reader is still there, with a back-off
   // when one fails; the place kept across the page landing above.
@@ -203,6 +206,7 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
             ) : (
               doc.turns.map((turn, i) => <TurnView key={turn.id} turn={turn} eager={i >= doc.turns.length - EAGER_TURNS} onOpenPanel={onOpenPanel} agentModel={doc.header?.usage?.model} subagents={entry.subagents} loadSubagent={loadSubagent} background={i === doc.turns.length - 1 ? background : undefined} seat={seat} />)
             )}
+            {!empty && doc.detached && <NewerBelowRow testId="deck-newer-below" onClick={toBottom} />}
             {!empty && !live?.hidden && <LiveTurnLine turns={doc.turns} status={doc.header?.status} background={background} tool={live?.tool} />}
             <PendingTail paneKey={paneId} hostId={hostId} sessionId={sessionId} entries={pending} queued={headerQueued} onSwitchToTerminal={onSwitchToTerminal} />
             {tail}

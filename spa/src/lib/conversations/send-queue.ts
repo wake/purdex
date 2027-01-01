@@ -143,6 +143,7 @@ export class SendQueue {
   /** The host's daemon reports stages (`conversations.stages.v1`): a message is confirmed by its own id or its `read` stage, never by its text. */
   private stagesMode = false
   private listeners = new Set<() => void>()
+  private userSends = new Set<() => void>()
   /** What the lost entries are judged from (null: no screen reports it), and the timer for the next one to come of age. */
   private evidence: LostEvidence | null = null
   private lostTimer: { due: number; id: ReturnType<typeof setTimeout> } | null = null
@@ -159,6 +160,8 @@ export class SendQueue {
 
   subscribe = (fn: () => void): (() => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn) } }
   entries = (): readonly QueueEntry[] => this.view
+  /** Told of each message the person sends here (`enqueue`, `resend`), never of one the queue already held. */
+  onUserSend = (fn: () => void): (() => void) => { this.userSends.add(fn); return () => { this.userSends.delete(fn) } }
 
   private clearRetry(): void {
     if (this.retry) clearTimeout(this.retry.timer)
@@ -219,6 +222,7 @@ export class SendQueue {
     const id = newClientMsgId()
     this.list.push({ id, ids: [id], text, state: 'undo', createdAt: at, undoUntil: at + UNDO_MS, startedAt: at, ...(held ? { held } : {}) })
     this.emit()
+    this.userSends.forEach((fn) => fn())
     this.pump()
     return id
   }
@@ -271,6 +275,7 @@ export class SendQueue {
     e.outcome = undefined // it may hold the composer's text, which lives only while its bubble shows it
     this.list.splice(i + 1, 0, { id: next, ids: [next], text: e.text, state: 'undo', createdAt: at, undoUntil: at, startedAt: at, resent: true, ...(reset ? { reset } : {}) })
     this.emit()
+    this.userSends.forEach((fn) => fn())
     this.pump()
     return next
   }

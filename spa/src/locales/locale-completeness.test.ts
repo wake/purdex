@@ -22,6 +22,11 @@ describe('locale completeness', () => {
     expect(zhTW).not.toHaveProperty('deck.back_live')
   })
 
+  it('the newer-messages row of a history window has its key in both', () => {
+    expect(en).toHaveProperty(['deck.newer_below'])
+    expect(zhTW).toHaveProperty(['deck.newer_below'])
+  })
+
   it('no empty translation values in en.json', () => {
     const empty = Object.entries(en).filter(([, v]) => !v.trim())
     expect(empty.map(([k]) => k), 'Empty values in en.json').toEqual([])
