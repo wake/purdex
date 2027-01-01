@@ -7,13 +7,10 @@ const MAX_COPY = 4000
 const isShort = (v: unknown): v is string => typeof v === 'string' && v.length >= 1 && v.length <= 200
 // A single & marks a shortcut letter, and is not drawn.
 const shown = (label: string): string => label.replace(/&/g, '&&')
-/** Numbers the labels macOS would draw the same: it drops "(&)" and turns "..." into one character. */
+/** Numbers every row when macOS would draw two the same: it drops "(&)" and turns "..." into one character. */
 const apart = (labels: string[]): string[] => {
-  const drawn = labels.map((label) => label.replaceAll('(&)', '').replaceAll('...', '…').trim())
-  return labels.map((label, i) => {
-    const nth = drawn.slice(0, i).filter((other) => other === drawn[i]).length + 1
-    return nth === 1 ? label : `${label} #${nth}`
-  })
+  const drawn = new Set(labels.map((label) => label.replaceAll('(&)', '').replaceAll('...', '…').trim()))
+  return drawn.size === labels.length ? labels : labels.map((label, i) => `${i + 1}. ${label}`)
 }
 
 /**

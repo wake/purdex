@@ -33,11 +33,15 @@ describe('choosePickTarget', () => {
     expect(h.popup.mock.calls[0][0]).toEqual({ window: win, callback: expect.any(Function) })
   })
 
-  it('numbers the ones macOS would draw the same, and gives the id of the one clicked', async () => {
-    const chosen = choose(['Ops', 'Ops(&)', 'Ops...', 'Ops…', 'Ops'].map((label, i) => ({ id: `p${i}`, label })))
-    expect(items().slice(0, 5).map((i) => i.label)).toEqual(['Ops', 'Ops(&&) #2', 'Ops...', 'Ops… #2', 'Ops #3'])
-    click('Ops… #2')
-    expect(await chosen).toBe('p3')
+  it.each([
+    [['Ops', 'Ops'], ['1. Ops', '2. Ops']],
+    [['Ops', 'Ops(&)'], ['1. Ops', '2. Ops(&&)']],
+    [['Ops...', 'Ops…', '1. Ops…'], ['1. Ops...', '2. Ops…', '3. 1. Ops…']],
+  ])('numbers the rows when macOS would draw two the same: %j', async (labels, drawn) => {
+    const chosen = choose(labels.map((label, i) => ({ id: `p${i}`, label })))
+    expect(items().slice(0, labels.length).map((i) => i.label)).toEqual(drawn)
+    click(drawn[1])
+    expect(await chosen).toBe('p1')
   })
 
   it('has copy alone when there is no target', () => {
