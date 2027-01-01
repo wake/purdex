@@ -11,7 +11,7 @@ import (
 const (
 	// CallerAuthKey is a nexcallers.Authenticator, there once the callers' database is open, engine or not.
 	CallerAuthKey = "nex.callers.authenticator"
-	// CallerGatewayKey is the http.Handler every caller's request goes to, there once the engine runs.
+	// CallerGatewayKey is the http.Handler every caller's request goes to, there once the module is initialized; without an engine it answers 503.
 	CallerGatewayKey = "nex.callers.gateway"
 )
 
@@ -36,10 +36,10 @@ func (m *Module) CallerGateway() http.Handler {
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions/{id}/events", g.handleEvents)
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/capabilities", g.handleCapabilities)
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/events", g.handleStream)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return m.audited(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		mux.ServeHTTP(w, r)
-	})
+	}))
 }
 
 // callerPrincipal is a caller's name to Nexen. It is below pdx:<hostID>/, so the App can take its workers over, and the colon

@@ -1,0 +1,115 @@
+package nex
+
+import (
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/wake/purdex/internal/nexcallers"
+	"github.com/wake/purdex/internal/nexcallers/callerdb"
+)
+
+// callerActions is what the audit calls the gateway's routes. A request for anything else is "other": its path is the caller's own
+// words, which the audit does not hold (caller token spec §10).
+var callerActions = map[string]string{
+	"GET " + RoutePrefix + "/v1/executions":             "list",
+	"GET " + RoutePrefix + "/v1/executions/{id}":        "get",
+	"GET " + RoutePrefix + "/v1/executions/{id}/events": "events",
+	"GET " + RoutePrefix + "/v1/capabilities":           "capabilities",
+	"GET " + RoutePrefix + "/v1/events":                 "stream",
+}
+
+// callerAnswer notes how a request was answered.
+type callerAnswer struct {
+	http.ResponseWriter
+	status int
+	code   string // callerError's
+	execID string // once it is known to be the caller's
+}
+
+func (a *callerAnswer) WriteHeader(status int) {
+	if a.status == 0 {
+		a.status = status
+	}
+	a.ResponseWriter.WriteHeader(status)
+}
+
+// Unwrap lets http.ResponseController flush and set deadlines.
+func (a *callerAnswer) Unwrap() http.ResponseWriter { return a.ResponseWriter }
+
+// audited has each request that next refuses written down, which does not hold up the request or the next one on its connection.
+func (m *Module) audited(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		a := &callerAnswer{ResponseWriter: w}
+		next.ServeHTTP(a, r)
+		if a.status < 400 || m.callers == nil {
+			return
+		}
+		action := callerActions[r.Pattern] // the mux has set it
+		if action == "" {
+			action = "other"
+		}
+		p, _ := nexcallers.PrincipalFrom(r.Context())
+		e := callerdb.Entry{CallerID: p.ID, CallerName: p.Name, Action: action, ExecutionID: a.execID, Status: a.status, Code: a.code}
+		select {
+		case m.auditing.queue <- func() {
+			if err := m.callers.Refused(e); err != nil {
+				m.logf("nex: caller %s: auditing a refused %s: %v", p.ID, action, err) // the store's errors carry no content
+			}
+		}:
+		default:
+			m.logf("nex: caller %s: a refused %s is not audited: too many wait for the database", p.ID, action)
+		}
+	})
+}
+
+const (
+	auditQueue    = 64
+	auditStopWait = 2 * time.Second
+)
+
+// auditWriter writes what is queued, one at a time.
+type auditWriter struct {
+	queue      chan func()
+	stop, done chan struct{}
+	once       sync.Once
+}
+
+func newAuditWriter() *auditWriter {
+	a := &auditWriter{queue: make(chan func(), auditQueue), stop: make(chan struct{}), done: make(chan struct{})}
+	go func() {
+		defer close(a.done)
+		for {
+			select {
+			case write := <-a.queue:
+				write()
+			case <-a.stop:
+				for {
+					select {
+					case write := <-a.queue:
+						write()
+					default:
+						return
+					}
+				}
+			}
+		}
+	}()
+	return a
+}
+
+// close waits for what is queued, but not long. The queue stays open: a request can outlive the server's shutdown.
+func (a *auditWriter) close() {
+	a.once.Do(func() { close(a.stop) })
+	select {
+	case <-a.done:
+	case <-time.After(auditStopWait):
+	}
+}
+
+// auditAdmin writes down what the admin did about a caller, which stands whether or not this can.
+func (m *Module) auditAdmin(action string, c callerdb.Caller, status int) {
+	if err := m.callers.Record(callerdb.Entry{CallerID: c.ID, CallerName: c.Name, Action: action, Status: status}); err != nil {
+		m.logf("nex: caller %s: auditing %s: %v", c.ID, action, err)
+	}
+}

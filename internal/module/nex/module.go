@@ -86,8 +86,9 @@ type Module struct {
 	callers            *callerdb.Store // scoped callers (callers_admin.go); nil when the file could not be opened
 	callersDataDir     string          // the data dir as resolved at Init
 	callerStreams      callerStreams
-	callersRoots       []string // the [nex] roots as the engine was given them
-	callersRootMissing bool     // one of them could not be resolved at Init
+	auditing           *auditWriter // there when callers is
+	callersRoots       []string     // the [nex] roots as the engine was given them
+	callersRootMissing bool         // one of them could not be resolved at Init
 
 	// initErr is why the engine is not running (spec §4.4.1 soft-fail). Set
 	// by Init for every failure past static validation; nil when the engine
@@ -397,6 +398,9 @@ func (m *Module) softFail(err error) error {
 		m.pathChanged = false
 	}
 	m.logf("nex: init failed (engine unavailable, /api/nex answers 503): %v", err)
+	m.core.Registry.Register(CallerGatewayKey, m.audited(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		callerError(w, http.StatusServiceUnavailable, "nex_unavailable")
+	})))
 	return nil
 }
 
@@ -529,6 +533,7 @@ func (m *Module) Close() error {
 	m.stopProjector(context.Background())
 	m.workerHub.close()
 	if m.callers != nil {
+		m.auditing.close()
 		if err := m.callers.Close(); err != nil {
 			m.logf("nex: closing the callers' database: %v", err)
 		}

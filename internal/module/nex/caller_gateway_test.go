@@ -2,7 +2,6 @@ package nex
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -37,15 +36,6 @@ func TestCallerServices(t *testing.T) {
 	require.NoError(t, err)
 	_, ok = auth.AuthenticateCaller(token)
 	assert.False(t, ok, "revoked")
-}
-
-// Without an engine the token is still known, and there is no gateway: the chain answers 503.
-func TestCallerServices_EngineDown(t *testing.T) {
-	f := newCallersFixture(t, errors.New("engine"))
-	_, ok := f.m.core.Registry.Get(CallerAuthKey)
-	assert.True(t, ok)
-	_, ok = f.m.core.Registry.Get(CallerGatewayKey)
-	assert.False(t, ok)
 }
 
 func TestCallerPrincipalName(t *testing.T) {
