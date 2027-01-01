@@ -31,7 +31,7 @@ var (
 )
 
 const (
-	dbFileMode    = 0o600
+	dbFileMode = 0o600
 	// The audit table came later and did not raise it: a daemon that does not know the table can use the file.
 	schemaVersion = 1
 	// lastUsedEvery: last_used_at is written at most this often per caller, not on every request.
