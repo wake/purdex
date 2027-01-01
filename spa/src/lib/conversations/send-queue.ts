@@ -12,15 +12,15 @@ import { mayHaveRun, newClientMsgId, type SendOutcome, type SendPort } from './s
 import { revokePreviewUrl, type Attachment } from './attachment-memory'
 import { adapterOf } from './deck-adapter'
 import { normalizePrompt } from './send-plan'
+import { claimRows, coveredOf, ECHO_BEFORE_MS, nearest } from './send-queue-rows'
 import type { Reset } from './send-refusal'
 import { cutRowText, judgeQueue, restartMinute, slept, type LostEvidence } from './send-queue-lost'
 import { clearDeparted, answerDeparted, conversationOf, departedOf, recordDeparted, settleDeparted } from './send-queue-departed'
 import type { Stage, UserItem } from './types'
 
 export const UNDO_MS = 1500
-// The daemon's echo pairing window (internal/promptq/echo.go): a row may be stamped 2 s before the hand-out, up to 30 s after
+// The daemon's echo pairing window (internal/promptq/echo.go): ECHO_BEFORE_MS before the hand-out, up to 30 s after
 // a result that never came (the hand timeout, 10 s, plus 30 s).
-const ECHO_BEFORE_MS = 2000
 const ECHO_AFTER_MS = 30_000
 const HAND_TIMEOUT_MS = 10_000
 // A `busy` refusal (the pane / session lock, or Claude Code's queue is full for a moment) did not send anything: retried after 1 s, 2 s, 4 s.
@@ -101,15 +101,6 @@ export interface QueueEntry {
 
 /** A row of Claude Code's own queue line, identified by (text, at). */
 export interface HeaderRow { text: string; at: number }
-
-/**
- * Of the entries that fit a row stamped `at` (handed no later than 2 s after the stamp), the nearest: the latest one handed at or before the
- * stamp (the usual case: the queue sees a message after it was handed out); failing that, the earliest one inside the 2 s of clock slack.
- */
-function nearest<T extends { handedAt?: number }>(cands: readonly T[], at: number, ref: (e: T) => number): T | undefined {
-  const before = cands.filter((e) => ref(e) <= at).sort((a, b) => ref(b) - ref(a))
-  return before[0] ?? [...cands].sort((a, b) => ref(a) - ref(b))[0]
-}
 
 /** When a `sent` entry that nothing shows turns `maybe`; undefined = time never does it. */
 function seenDeadline(e: QueueEntry): number | undefined {
@@ -206,7 +197,7 @@ export class SendQueue {
     for (const [id, t] of [...this.readTimers]) {
       if (!this.list.some((e) => e.id === id && e.stage?.stage === 'read')) { clearTimeout(t); this.readTimers.delete(id) }
     }
-    const rows = this.coveredOf(this.list, this.spent)
+    const rows = coveredOf(this.list, this.spent)
     if (rows.length !== this.covered.length || rows.some((r, i) => r.text !== this.covered[i].text || r.at !== this.covered[i].at)) this.covered = rows
     this.view = this.list.map((e) => this.viewOf(e))
     this.listeners.forEach((l) => l())
@@ -303,7 +294,7 @@ export class SendQueue {
    * `maybe`. Idempotent: it emits only on a change (the caller reports on every header change and on every queue change).
    */
   setHeaderQueue(rows: readonly HeaderRow[]): void {
-    const res = this.claimRows(this.list, this.spent, rows)
+    const res = this.claim(this.list, this.spent, rows)
     this.spent = res.spent
     if (res.changed) this.emit()
   }
@@ -314,68 +305,18 @@ export class SendQueue {
    */
   previewHeaderQueue(rows: readonly HeaderRow[]): { entries: readonly QueueEntry[]; covered: readonly HeaderRow[] } {
     const list = this.list.map((e) => this.viewOf(e))
-    const res = this.claimRows(list, [...this.spent], rows)
-    return { entries: list, covered: this.coveredOf(list, res.spent) }
+    const res = this.claim(list, [...this.spent], rows)
+    return { entries: list, covered: coveredOf(list, res.spent) }
   }
 
   private viewOf(e: QueueEntry): QueueEntry {
     return this.stagesMode ? { ...e, stagesHost: true } : { ...e }
   }
 
-  private coveredOf(list: readonly QueueEntry[], spent: readonly HeaderRow[]): HeaderRow[] {
-    return [...list.filter((e) => e.stage !== undefined && e.matched && e.claimAt !== undefined).map((e) => ({ text: e.claimText!, at: e.claimAt! })), ...spent]
-  }
-
-  private claimRows(list: QueueEntry[], spentIn: HeaderRow[], rows: readonly HeaderRow[]): { changed: boolean; spent: HeaderRow[] } {
-    const rest = rows.map((r) => ({ text: r.text.trimEnd(), at: r.at, used: false }))
-    const out = list.filter((e) => e.state === 'sending' || e.state === 'sent')
-    const handed = out.filter((e) => e.state === 'sent' && e.mode !== undefined)
-    let changed = false
-    const claim = (e: QueueEntry, r: (typeof rest)[number]) => {
-      r.used = true
-      e.matched = true
-      e.claimAt = r.at
-      e.claimText = r.text
-      changed = true
-    }
-    const stillListed = spentIn.filter((sp) => { // one to one: a row listed once keeps one spent claim, and nothing else takes it
-      const r = rest.find((x) => !x.used && x.at === sp.at && x.text === sp.text)
-      if (r) r.used = true
-      return r !== undefined
-    })
-    if (stillListed.length !== spentIn.length) changed = true
-    for (const e of list) if (!out.includes(e) && e.matched) { e.matched = false; changed = true }
-    // a claim the daemon's `queue_at` contradicts was a guess, listed or not: the take-back and the echo pairing read `claimAt` too
-    for (const e of list) {
-      const at = e.stage?.queue_at
-      if (at === undefined || e.claimAt === undefined || e.claimAt === at) continue
-      e.matched = false
-      e.claimAt = e.claimText = undefined
-      changed = true
-    }
-    // 1. a claim stands while its row is rendered
-    for (const e of out) {
-      if (!e.matched) continue
-      const r = rest.find((x) => !x.used && x.at === e.claimAt && x.text === e.claimText)
-      if (r) r.used = true
-      else { e.matched = false; changed = true }
-    }
-    // 2. the row the daemon names
-    for (const e of out) {
-      const at = e.stage?.queue_at
-      if (e.matched || at === undefined) continue
-      const text = cutRowText(e.text)
-      const r = rest.find((x) => !x.used && x.at === at && x.text === text)
-      if (r) claim(e, r)
-    }
-    // 3. rows still unclaimed, oldest first, each take the nearest unclaimed entry the daemon named no row for
-    for (const r of rest.filter((x) => !x.used).sort((a, b) => a.at - b.at)) {
-      const cands = handed.filter((e) => !e.matched && e.stage?.queue_at === undefined && e.text.trimEnd() === r.text && (e.handedAt ?? 0) <= r.at + ECHO_BEFORE_MS)
-      const best = nearest(cands, r.at, (e) => e.handedAt ?? 0)
-      if (best) claim(best, r)
-    }
-    for (const e of handed) if (!e.matched && this.staleHanded(e)) { this.markUnseen(e); changed = true }
-    return { changed, spent: stillListed }
+  private claim(list: QueueEntry[], spent: HeaderRow[], rows: readonly HeaderRow[]): { changed: boolean; spent: HeaderRow[] } {
+    const res = claimRows(list, spent, rows)
+    for (const e of list) if (e.state === 'sent' && e.mode !== undefined && !e.matched && this.staleHanded(e)) { this.markUnseen(e); res.changed = true }
+    return res
   }
 
   private staleHanded(e: QueueEntry): boolean {
