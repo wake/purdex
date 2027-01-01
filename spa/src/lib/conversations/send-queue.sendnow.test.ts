@@ -717,3 +717,19 @@ describe('the members a busy budget was used on are let go with it', () => {
     expect(batch(r.q).size).toBe(0)
   })
 })
+
+describe('a busy retry with no member and no pane', () => {
+  it('is not dropped in silence: told once that the host was busy, nothing asked again', async () => {
+    const r = rig()
+    await r.press()
+    await r.answer({ kind: 'refused', reason: 'busy' })
+    r.evidence(false)
+    await wait(10_000)
+    expect(r.run).toHaveBeenCalledTimes(1)
+    expect(r.q.takeSendNowNotice()).toEqual({ kind: 'refused', reason: 'busy' })
+    r.evidence(true)
+    await flush()
+    expect(r.run).toHaveBeenCalledTimes(1)
+    expect(r.q.takeSendNowNotice()).toBeUndefined()
+  })
+})
