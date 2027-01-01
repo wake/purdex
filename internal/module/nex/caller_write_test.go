@@ -19,7 +19,7 @@ import (
 	"github.com/wake/purdex/internal/nexcallers"
 )
 
-// callerWriteCases is a good request for each route of callerWrites, and what the engine answers it.
+// callerWriteCases is a good request for each of the routes of handleWrite, and what the engine answers it.
 var callerWriteCases = []struct {
 	method, tail, body, answer, want, action string
 	stop                                     bool

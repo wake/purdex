@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/wake/purdex/internal/httpx"
@@ -16,7 +17,6 @@ import (
 
 // callerWrite is a route that changes one of a caller's executions without starting a turn (caller token spec §5.2).
 type callerWrite struct {
-	method, tail       string
 	required, optional []string // the members of the body
 	answer             []string // the members of the engine's answer that are passed on
 	stop               bool     // it always has to work: it waits for nothing that is being started or read
@@ -25,17 +25,17 @@ type callerWrite struct {
 
 func engineOpLimit(m *Module) time.Duration { return m.engineOpTimeout }
 
-var callerWrites = []callerWrite{
-	{method: "POST", tail: "/attach", required: []string{"mode"}, limit: engineOpLimit,
-		answer: []string{"mode", "lease_id", "expires_at", "stream_url", "cursor", "state"}},
-	{method: "POST", tail: "/attach/renew", required: []string{"lease_id"}, answer: []string{"mode", "lease_id", "expires_at"}, limit: engineOpLimit},
-	{method: "DELETE", tail: "/attach", required: []string{"lease_id"}, answer: []string{"released"}, limit: engineOpLimit},
-	{method: "POST", tail: "/archive", required: []string{"archived"}, optional: []string{"lease_id"}, answer: []string{"archived"}, limit: engineOpLimit},
-	{method: "POST", tail: "/interrupt", required: []string{"lease_id"}, optional: []string{"turn_id"}, answer: []string{"turn_id", "state", "reason"},
-		stop: true, limit: func(m *Module) time.Duration { return m.engineInterruptTimeout }},
-	{method: "POST", tail: "/terminate", required: []string{"lease_id"}, answer: []string{"terminated"},
-		stop: true, limit: func(m *Module) time.Duration { return m.engineTerminateTimeout }},
-}
+var (
+	writeAttach = callerWrite{required: []string{"mode"}, answer: []string{"mode", "lease_id", "expires_at", "stream_url", "cursor", "state"},
+		limit: engineOpLimit}
+	writeRenew     = callerWrite{required: []string{"lease_id"}, answer: []string{"mode", "lease_id", "expires_at"}, limit: engineOpLimit}
+	writeRelease   = callerWrite{required: []string{"lease_id"}, answer: []string{"released"}, limit: engineOpLimit}
+	writeArchive   = callerWrite{required: []string{"archived"}, optional: []string{"lease_id"}, answer: []string{"archived"}, limit: engineOpLimit}
+	writeInterrupt = callerWrite{required: []string{"lease_id"}, optional: []string{"turn_id"}, answer: []string{"turn_id", "state", "reason"},
+		stop: true, limit: func(m *Module) time.Duration { return m.engineInterruptTimeout }}
+	writeTerminate = callerWrite{required: []string{"lease_id"}, answer: []string{"terminated"},
+		stop: true, limit: func(m *Module) time.Duration { return m.engineTerminateTimeout }}
+)
 
 // callerBody reads the body of a request. Until then the connection is as callerHandler left it: nothing more is read from it, and it
 // closes with the answer. Once the body is there it is an ordinary one again: net/http lifts the deadline to watch for the client to leave.
@@ -82,7 +82,11 @@ func (cw callerWrite) request(body []byte) ([]byte, *refusal) {
 }
 
 func (g *callerGateway) handleWrite(cw callerWrite) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+	count, slot := &g.requests, g.slot
+	if cw.stop {
+		count, slot = &g.stops, g.stopSlot
+	}
+	return count.limited(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := g.query(w, r, oneOf()); !ok {
 			return
 		}
@@ -93,10 +97,6 @@ func (g *callerGateway) handleWrite(cw callerWrite) http.HandlerFunc {
 		if ref != nil {
 			ref.write(w)
 			return
-		}
-		slot := g.slot
-		if cw.stop {
-			slot = g.stopSlot
 		}
 		e, ok := g.owned(w, r, slot)
 		if !ok {
@@ -109,7 +109,7 @@ func (g *callerGateway) handleWrite(cw callerWrite) http.HandlerFunc {
 		case out != nil:
 			httpx.WriteJSON(w, http.StatusOK, out)
 		}
-	}
+	})
 }
 
 // write has the engine do it, and returns what the caller is told; neither when the client left before anything was done. The caller's
@@ -145,7 +145,8 @@ func (g *callerGateway) write(w http.ResponseWriter, r *http.Request, cw callerW
 func (g *callerGateway) ask(r *http.Request, cw callerWrite, id string, body []byte) (map[string]json.RawMessage, *refusal) {
 	ctx, cancel := detachedContext(r.Context(), cw.limit(g.m))
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, cw.method, RoutePrefix+"/v1/executions/"+id+cw.tail, bytes.NewReader(body))
+	_, tail, _ := strings.Cut(r.Pattern, "{id}") // the mux's own words, and not the caller's path
+	req, err := http.NewRequestWithContext(ctx, r.Method, RoutePrefix+"/v1/executions/"+id+tail, bytes.NewReader(body))
 	if err != nil {
 		return nil, badRequest("bad_request")
 	}

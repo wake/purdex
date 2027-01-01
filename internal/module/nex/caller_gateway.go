@@ -40,13 +40,12 @@ func (m *Module) CallerGateway() http.Handler {
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions/{id}/events", g.requests.limited(g.handleEvents))
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/capabilities", g.requests.limited(g.handleCapabilities))
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/events", g.handleStream)
-	for _, cw := range callerWrites {
-		count := &g.requests
-		if cw.stop {
-			count = &g.stops
-		}
-		mux.HandleFunc(cw.method+" "+RoutePrefix+"/v1/executions/{id}"+cw.tail, count.limited(g.handleWrite(cw)))
-	}
+	mux.HandleFunc("POST "+RoutePrefix+"/v1/executions/{id}/attach", g.handleWrite(writeAttach))
+	mux.HandleFunc("POST "+RoutePrefix+"/v1/executions/{id}/attach/renew", g.handleWrite(writeRenew))
+	mux.HandleFunc("DELETE "+RoutePrefix+"/v1/executions/{id}/attach", g.handleWrite(writeRelease))
+	mux.HandleFunc("POST "+RoutePrefix+"/v1/executions/{id}/archive", g.handleWrite(writeArchive))
+	mux.HandleFunc("POST "+RoutePrefix+"/v1/executions/{id}/interrupt", g.handleWrite(writeInterrupt))
+	mux.HandleFunc("POST "+RoutePrefix+"/v1/executions/{id}/terminate", g.handleWrite(writeTerminate))
 	return m.callerHandler(mux)
 }
 
