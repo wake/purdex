@@ -11,6 +11,7 @@ import type { PanelTurn } from '../../lib/conversations/panel-resolve'
 import { SCROLL_ANCHOR_CLASS } from '../../lib/nex/transcript-scroll-memory'
 import { useTranscriptScroll } from '../../hooks/useTranscriptScroll'
 import { useOlderTurns } from '../../hooks/useOlderTurns'
+import { useNewerTurns } from '../../hooks/useNewerTurns'
 import { FoldContext } from '../room/fold-context'
 import { AgentBubble, UserBubble } from './ChatBubbles'
 import { ConversationHostContext } from './conversation-host'
@@ -64,6 +65,10 @@ export interface ChatViewProps {
   paging?: boolean
   /** Read the next older page (the caller owns the store). */
   onLoadOlder?: () => void
+  /** A newer page of a detached window is being read. */
+  pagingNewer?: boolean
+  /** Read the next newer page of a detached window (the caller owns the store). */
+  onLoadNewer?: () => void
   /** Changes when `turns` is another window of the conversation (a jump, a replacing snapshot), not older turns added. */
   generation?: number
   /** The turns are a window the conversation was jumped to, not its live end: the jump-to-latest button shows even at the bottom. */
@@ -116,7 +121,7 @@ export function ChatView(props: ChatViewProps) {
 
 const NO_UNITS: SearchUnit[] = []
 
-function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queued, background, turns, unreadable, pending: firstPage, onRetry, onSwitchToTerminal, input, active, visible, capabilities, hasMoreBefore, paging, onLoadOlder, generation, detached, onReturnToLive, onCancelJump }: ChatViewProps & { binding: string }) {
+function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queued, background, turns, unreadable, pending: firstPage, onRetry, onSwitchToTerminal, input, active, visible, capabilities, hasMoreBefore, paging, onLoadOlder, pagingNewer, onLoadNewer, generation, detached, onReturnToLive, onCancelJump }: ChatViewProps & { binding: string }) {
   const t = useI18nStore((s) => s.t)
   const fold = usePaneFoldStore(`${paneKey}\0${binding}`)
   const entries = useMemo(() => buildChat(turns), [turns])
@@ -128,7 +133,7 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
   // Placed from the pane's memory on the first run (a remount), then follows growth only for a reader at the bottom.
   const findMemory = findKey(paneKey, sessionId ?? '')
   const find = useFindState(findMemory)
-  const scroll = useTranscriptScroll(undefined, find.open, { paneId: chatScrollKey(paneKey, binding), view: 'chat' })
+  const scroll = useTranscriptScroll(undefined, find.open, { paneId: chatScrollKey(paneKey, binding), view: 'chat', detached, generation })
   const { attach, onScroll: onBoxScroll, follow, shiftBy } = scroll
   const liveOn = liveLine(turns, status) !== null
   // What waits to be read ends the stream: it coming and going moves the end like the live line does, so a reader at the bottom follows it.
@@ -144,9 +149,10 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
   // Older pages as the reader goes up (the deck's rule, useOlderTurns); the place is kept when one lands above.
   const load = useCallback(() => onLoadOlder?.(), [onLoadOlder])
   const older = useOlderTurns({ box: boxEl, hasMore: !!hasMoreBefore && !!onLoadOlder, paging: !!paging, firstTurn: turns[0]?.index ?? null, generation: generation ?? 0, placed: scroll.placed, load, shiftBy })
+  const newer = useNewerTurns({ box: boxEl, detached: !!detached, paging: !!pagingNewer, lastTurn: turns[turns.length - 1]?.index ?? null, generation: generation ?? 0, placed: scroll.placed, jumpKey: findMemory, load: onLoadNewer, release: scroll.release })
   // After the older-turns hook: its place-keeping must not undo a jump made in the commit that brought the page.
   useJumpTarget({ key: findMemory, box: boxEl, units: () => chatUnits(turns), fold, release: scroll.release, generation: generation ?? 0 })
-  const onScroll = (e: UIEvent<HTMLDivElement>) => { onBoxScroll(e); older.onScroll() }
+  const onScroll = (e: UIEvent<HTMLDivElement>) => { onBoxScroll(e); older.onScroll(); newer.onScroll() }
   const waiting = reason === 'empty' && (pending.some((e) => e.state !== 'superseded') || headerQueued.length > 0)
   // The search index exists only while the bar is open (#2665).
   const findUnits = useMemo<SearchUnit[]>(() => (find.open ? chatUnits(turns) : NO_UNITS), [find.open, turns])
@@ -194,7 +200,7 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
                   {(() => { const tn = turns.find((x) => x.index === g.turnIndex); return tn ? <DoneTurnLine turn={tn} background={tn === turns[turns.length - 1] ? background : undefined} /> : null })()}
                 </div>
               ))}
-              {detached && <NewerBelowRow testId="chat-newer-below" onClick={toBottom} />}
+              {detached && <NewerBelowRow testId="chat-newer-below" loading={pagingNewer} onClick={toBottom} />}
               <LiveTurnLine turns={turns} status={status} background={background} />
               <PendingTail layout="chat" paneKey={paneKey} hostId={hostId} sessionId={sessionId ?? ''} entries={pending} queued={headerQueued} onSwitchToTerminal={onSwitchToTerminal} />
             </div>

@@ -62,7 +62,8 @@
 // (`lib/nex/transcript-scroll-memory`): scrollTop, the flag, the view, the
 // first turn still on screen, and the anchor — the first turn still on
 // screen, with its offset from the box's top (#1534). The first call after a
-// mount reads it back: at the bottom → the jump to the bottom as ever;
+// mount reads it back: at the bottom → the jump to the bottom as ever (the
+// bottom of a history window is put back by its anchor instead);
 // elsewhere, the same view puts the anchor back at its offset, so turns that
 // landed while the pane was unmounted do not shift the reader (scrollTop when
 // the turn is not drawn), and the other view — a different height — brings
@@ -117,6 +118,8 @@ export interface TranscriptScrollMemory {
   view: ScrollMemo['view']
   /** The conversation is a window the store jumped to, not the live end: an anchor it does not draw will not arrive. */
   detached?: boolean
+  /** Changes when the turns are another window (a jump, a replacing snapshot), not turns added. */
+  generation?: number
   /** How many turns the conversation has (0 or absent: not known yet): an anchor past it does not exist. */
   totalTurns?: number
 }
@@ -248,7 +251,7 @@ export function useTranscriptScroll(
     const m = mem.current
     if (!m) return
     writeScrollMemo(m.paneId, {
-      scrollTop: el.scrollTop, atBottom: atBottom.current, view: m.view, firstTurn: firstVisibleTurn(el),
+      scrollTop: el.scrollTop, atBottom: atBottom.current, view: m.view, firstTurn: firstVisibleTurn(el), detached: m.detached, generation: m.generation,
       anchor: anchors.current ? firstVisibleAnchor(el, anchors.current) : undefined,
     })
   }, [])
@@ -323,7 +326,13 @@ export function useTranscriptScroll(
   const restore = useCallback((el: HTMLDivElement): boolean => {
     const m = mem.current
     const memo = m && readScrollMemo(m.paneId)
-    if (!m || !memo || memo.atBottom) return false
+    if (!m || !memo) return false
+    // The bottom of a history window is not the end of the conversation: a page may have landed below while the reader was away,
+    // or the window may have joined the live end that way (same generation). A window that was replaced is another one: to its end.
+    // shortcut: a store entry released and read again counts its generations from the start, so another pane's jumps could bring the
+    // same number; then the reader is put back where they left. Give windows a unique id if that matters.
+    const kept = memo.detached && (m.detached || m.generation === memo.generation) && memo.anchor && turnAt(el, memo.anchor.index)
+    if (memo.atBottom && !kept) return false
     // An element's offset inside the box, like scrollIntoView({ block: 'start' })
     // but without scrolling any ancestor.
     const boxTop = el.getBoundingClientRect().top
@@ -348,7 +357,9 @@ export function useTranscriptScroll(
     // one keeps the memo's "not at the bottom" (a released jump into the
     // last screen stays released).
     const landed = el.scrollTop
-    mark(landed !== top && el.scrollHeight - landed - el.clientHeight <= NEAR_BOTTOM)
+    // `atBottom` here is a history window left at its bottom: where it all fits there is no scroll event to follow again by.
+    const clamped = landed !== top || (memo.atBottom && el.scrollHeight <= el.clientHeight)
+    mark(clamped && el.scrollHeight - landed - el.clientHeight <= NEAR_BOTTOM)
     lastTop.current = landed
     return true
   }, [mark])

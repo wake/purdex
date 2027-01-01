@@ -7,6 +7,7 @@ import { FoldContext, useFoldStore } from '../room/fold-context'
 import { ConversationHostContext } from './conversation-host'
 import { useTranscriptScroll } from '../../hooks/useTranscriptScroll'
 import { useOlderTurns } from '../../hooks/useOlderTurns'
+import { useNewerTurns } from '../../hooks/useNewerTurns'
 import { useKeepPlaceOnTypeChange } from '../../hooks/useKeepPlaceOnTypeChange'
 import { noteDeckPane, usePaneFoldStore } from '../../lib/conversations/fold-memory'
 import { isRevealed, markRevealed } from '../../lib/conversations/deck-reveal-memory'
@@ -122,7 +123,7 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
   // The place is the pane's AND the session's: a pane that moves to another session (/clear, a relay) starts at the end.
   const findMemory = findKey(paneId, sessionId)
   const find = useFindState(findMemory)
-  const scroll = useTranscriptScroll(undefined, find.open, { paneId: `${paneId}\0${sessionId}`, view: 'deck', detached: doc.detached, totalTurns: doc.totalTurns })
+  const scroll = useTranscriptScroll(undefined, find.open, { paneId: `${paneId}\0${sessionId}`, view: 'deck', detached: doc.detached, generation: doc.generation, totalTurns: doc.totalTurns })
   const { attach, onScroll: onBoxScroll, follow } = scroll
   const boxRef = useRef<HTMLDivElement | null>(null)
   // The box is also held in state: the older-turns hook reads it while rendering.
@@ -151,6 +152,9 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
   const load = useCallback(() => { void useConversationStore.getState().loadBefore(hostId, sessionId) }, [hostId, sessionId])
   const older = useOlderTurns({ box: boxEl, hasMore: doc.hasMoreBefore, paging: entry.paging, firstTurn, generation: doc.generation, placed: scroll.placed, load, shiftBy: scroll.shiftBy })
 
+  const loadAfter = useCallback(() => { void useConversationStore.getState().loadAfter(hostId, sessionId) }, [hostId, sessionId])
+  const newer = useNewerTurns({ box: boxEl, detached: doc.detached, paging: !!entry.pagingNewer, lastTurn: doc.turns[doc.turns.length - 1]?.index ?? null, generation: doc.generation, placed: scroll.placed, jumpKey: findMemory, load: loadAfter, release: scroll.release })
+
   useKeepPlaceOnTypeChange(boxEl, scroll.shiftBy)
   // After useOlderTurns: its place-keeping is a layout effect too and must not undo the jump. (The follow effect runs later; `release()` stops it.)
   useJumpTarget({ key: findMemory, box: boxEl, units: () => deckUnits(doc.turns, EAGER_TURNS, entry.subagents), fold: foldStore, release: scroll.release, generation: doc.generation })
@@ -158,6 +162,7 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
   const onScroll = (e: UIEvent<HTMLDivElement>) => {
     onBoxScroll(e)
     older.onScroll()
+    newer.onScroll()
   }
 
   const items = useMemo(() => doc.turns.flatMap((turn) => turn.items), [doc.turns])
@@ -191,7 +196,7 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
             ) : (
               doc.turns.map((turn, i) => <TurnView key={turn.id} turn={turn} eager={i >= doc.turns.length - EAGER_TURNS} onOpenPanel={onOpenPanel} agentModel={doc.header?.usage?.model} subagents={entry.subagents} loadSubagent={loadSubagent} background={i === doc.turns.length - 1 ? background : undefined} seat={seat} />)
             )}
-            {!empty && doc.detached && <NewerBelowRow testId="deck-newer-below" onClick={toBottom} />}
+            {!empty && doc.detached && <NewerBelowRow testId="deck-newer-below" loading={entry.pagingNewer} onClick={toBottom} />}
             {!empty && !live?.hidden && <LiveTurnLine turns={doc.turns} status={doc.header?.status} background={background} tool={live?.tool} />}
             <PendingTail paneKey={paneId} hostId={hostId} sessionId={sessionId} entries={pending} queued={headerQueued} onSwitchToTerminal={onSwitchToTerminal} />
             {tail}
