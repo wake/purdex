@@ -78,7 +78,7 @@ describe('sendNowMessage', () => {
     expect(sendNowMessage({ kind: 'refused', reason: 'busy' }).tone).toBe('warn')
     expect(sendNowMessage({ kind: 'unknown', reason: 'x' })).toEqual({ key: 'deck.sendnow.unknown', tone: 'warn' })
   })
-  it('owner_changed says what a send says: the pane shows another conversation', () => {
-    expect(sendNowMessage({ kind: 'refused', reason: 'owner_changed' })).toEqual({ key: 'deck.send.refused.owner_changed', tone: 'error' })
+  it('owner_changed has its own words: the terminal is on another conversation, the tab may not have moved', () => {
+    expect(sendNowMessage({ kind: 'refused', reason: 'owner_changed' })).toEqual({ key: 'deck.sendnow.refused.owner_changed', tone: 'error' })
   })
 })

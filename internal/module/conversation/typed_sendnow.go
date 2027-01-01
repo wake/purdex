@@ -70,6 +70,11 @@ func (m *Module) handleSessionSendNow(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Once is enough: the owner is compared with itself again under the locks below.
+	if in.ExpectedSessionID != "" && in.ExpectedSessionID != owner.SessionID {
+		refuse(w, http.StatusConflict, "owner_changed")
+		return
+	}
 	release, ok := m.lockPaneAndSession(r.Context(), owner.TmuxPaneID, owner.SessionID, tune.lockWait)
 	if !ok {
 		refuse(w, http.StatusTooManyRequests, "busy")
@@ -83,8 +88,7 @@ func (m *Module) handleSessionSendNow(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if again.SessionID != owner.SessionID || again.TmuxPaneID != owner.TmuxPaneID ||
-		in.ExpectedSessionID != "" && in.ExpectedSessionID != again.SessionID {
+	if again.SessionID != owner.SessionID || again.TmuxPaneID != owner.TmuxPaneID {
 		refuse(w, http.StatusConflict, "owner_changed")
 		return
 	}

@@ -220,9 +220,9 @@ export const typedSendNow = (hostId: string, sessionId: string, target: () => Su
   return sendNowTyped(hostId, t, newClientMsgId(), sessionId)
 }
 
-const SEND_NOW_REASONS = new Set(['nothing_queued', 'no_owner', 'no_instance', 'daemon_outdated', 'offline'])
+const SEND_NOW_REASONS = new Set(['nothing_queued', 'no_owner', 'owner_changed', 'no_instance', 'daemon_outdated', 'offline'])
 /** These mean what they mean for a send: the same words (send-refusal.ts). */
-const SEND_NOW_AS_SEND = new Set(['input_not_empty', 'waiting', 'dialog_open', 'pane_busy', 'generation', 'busy', 'owner_changed'])
+const SEND_NOW_AS_SEND = new Set(['input_not_empty', 'waiting', 'dialog_open', 'pane_busy', 'generation', 'busy'])
 
 /** The message for a send-now (i18n keys under deck.sendnow). `sent_now` says the reply in progress may be interrupted: that is what the keys do. */
 export function sendNowMessage(o: SendNowOutcome): OutcomeMessage {

@@ -2972,6 +2972,7 @@
   "deck.sendnow.unknown": "Not sure it went out; check the terminal.",
   "deck.sendnow.refused.nothing_queued": "Nothing is queued",
   "deck.sendnow.refused.no_owner": "The session is not ready; nothing was sent, try again later",
+  "deck.sendnow.refused.owner_changed": "Not sent: the terminal is on another conversation now",
   "deck.sendnow.refused.no_instance": "This terminal was not found; nothing was sent",
   "deck.sendnow.refused.daemon_outdated": "This host's daemon is too old for send now",
   "deck.sendnow.refused.offline": "The link is down; nothing was sent",

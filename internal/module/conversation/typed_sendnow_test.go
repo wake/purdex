@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"sync"
@@ -252,4 +253,13 @@ func TestSendNow_ExpectedSessionMalformedIs400(t *testing.T) {
 	re := newRecallEnv(t, queueRow("enqueue", "a"))
 	errOf(t, re.sendNowFor("es4", "not-a-session-id"), 400, "bad_expected_session_id")
 	assert.Zero(t, re.keys.n())
+}
+
+// Another conversation is refused before the locks: a held pane does not answer busy (which the App would retry).
+func TestSendNow_ExpectedSessionMismatchIsRefusedBeforeTheLocks(t *testing.T) {
+	re := newRecallEnv(t, queueRow("enqueue", "a"))
+	release, ok := re.mod.paneLocks.acquire(context.Background(), "%5", time.Second)
+	require.True(t, ok)
+	defer release()
+	answer(t, re.sendNowFor("es5", otherSID), 409, "refused", "", "owner_changed")
 }

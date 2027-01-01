@@ -2972,6 +2972,7 @@
   "deck.sendnow.unknown": "不確定有沒有送出，請看終端機。",
   "deck.sendnow.refused.nothing_queued": "佇列裡沒有訊息",
   "deck.sendnow.refused.no_owner": "工作階段還沒準備好，沒有送出，稍後再試",
+  "deck.sendnow.refused.owner_changed": "沒有送出：終端機目前是另一個對話",
   "deck.sendnow.refused.no_instance": "找不到這個終端機，沒有送出",
   "deck.sendnow.refused.daemon_outdated": "這台主機的 daemon 太舊，沒有立刻送出的功能",
   "deck.sendnow.refused.offline": "連線中斷，沒有送出",
