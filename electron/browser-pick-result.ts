@@ -24,9 +24,13 @@ export function readPicked(data: unknown): PickedElement | null {
   const { tag, selector, name, text, width, height, outline, truncated } = data as Record<string, unknown>
   if (typeof tag !== 'string' || typeof selector !== 'string' || typeof name !== 'string' || typeof text !== 'string') return null
   if (!isPixels(width) || !isPixels(height) || !Array.isArray(outline) || typeof truncated !== 'boolean') return null
-  // Sliced before looking: a sparse array can claim billions of lines. Array.from turns its holes into undefined.
-  const lines: unknown[] = Array.from(outline.slice(0, PICK_LIMITS.outlineLines))
-  if (!lines.every((line) => typeof line === 'string')) return null
+  // By index: the array can bring a `slice` or `map` of its own along, or claim billions of lines.
+  const lines: string[] = []
+  for (let i = 0; i < Math.min(outline.length, PICK_LIMITS.outlineLines); i++) {
+    const line: unknown = outline[i]
+    if (typeof line !== 'string') return null
+    lines.push(line)
+  }
   let cutAny = truncated || outline.length > PICK_LIMITS.outlineLines
   const within = (s: string, max: number): string => {
     if (s.length > max) cutAny = true

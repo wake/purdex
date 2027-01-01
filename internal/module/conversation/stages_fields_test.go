@@ -63,7 +63,7 @@ func TestStages_ARecalledIdNamesNoQueueRow(t *testing.T) {
 	var l stageLedger
 	enterNoted(&l, "a", "x", t0, t0)
 	l.observe("s", []ccnorm.Queued{uq("x", t0)}, false, nil, t0.Add(time.Second))
-	l.recallAll("s", t0.Add(2*time.Second))
+	l.recallIDs("s", []string{"a"}, t0.Add(2*time.Second))
 	assert.Equal(t, map[string]any{"stage": stageRecalled, "entered_at": float64(ms(t0))}, wireOf(t, &l, "a"))
 }
 

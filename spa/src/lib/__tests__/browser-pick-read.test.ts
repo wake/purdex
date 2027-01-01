@@ -5,11 +5,11 @@ import { readElement } from '../../../../electron/browser-pick-read'
 // jsdom has no layout and none of these; all must exist before the reader takes them off the prototypes.
 const h = vi.hoisted(() => {
   const counts = { visibility: 0, queries: 0 }
-  const hidden = (el: Element): boolean => {
+  const hidden = (el: Element, seen = true): boolean => {
     const { display, visibility, opacity } = getComputedStyle(el)
-    return display === 'none' || visibility === 'hidden' || opacity === '0' || (!!el.parentElement && hidden(el.parentElement))
+    return display === 'none' || (seen && visibility === 'hidden') || opacity === '0' || (!!el.parentElement && hidden(el.parentElement, false))
   }
-  Element.prototype.checkVisibility = function () { counts.visibility++; return !hidden(this) && getComputedStyle(this).display !== 'contents' }
+  Element.prototype.checkVisibility = function (o) { counts.visibility++; return !hidden(this, !!o?.visibilityProperty) && getComputedStyle(this).display !== 'contents' }
   Object.defineProperty(HTMLElement.prototype, 'isContentEditable', {
     configurable: true,
     get(this: HTMLElement) { return !!this.closest('[contenteditable]:not([contenteditable="false"])') },
@@ -58,6 +58,18 @@ describe('what is never collected', () => {
     '<noscript>secret</noscript>', '<template>secret</template>', '<!-- secret -->', '<p style="display:none">secret</p>',
     '<p style="visibility:hidden" title="secret">secret</p>', '<p style="opacity:0"><b>secret</b></p>',
   ]
+  it('says so when shown text is left out at the limit', () => {
+    page(`<section><p>${'a'.repeat(500)}</p></section>`)
+    expect(read('section').truncated).toBe(false)
+    page(`<section><p>${'a'.repeat(500)}</p><p>more</p></section>`)
+    expect(read('section')).toMatchObject({ text: 'a'.repeat(500), truncated: true })
+  })
+  it('does not look through a huge attribute or text node', () => {
+    page(`<p class="${'a1b2c3 '.repeat(1000)}late" data-testid="${'x'.repeat(301)}">${'b'.repeat(6000)}</p>`)
+    expect(read('p')).toMatchObject({ selector: 'p', truncated: true })
+    page(`<img src="data:image/png;base64,${'A'.repeat(6000)}">`)
+    expect(read('img').outline).toEqual(['<img src="data:">'])
+  })
   it('leaves out text that gets no box, and what a closed <details> holds', () => {
     page('<section>shown<details>secret<summary>more</summary></details><div id="unslotted">secret</div></section>')
     expect(read('section').text).toBe('shown more')
@@ -67,6 +79,8 @@ describe('what is never collected', () => {
   it('parts the words of blocks, not those of inline elements', () => {
     page('<section><h1>Ti<b>tle</b></h1><p>Body</p></section>')
     expect(read('section').text).toBe('Title Body')
+    page('<p>First<br>Last</p>')
+    expect(read('p').text).toBe('First Last')
     page(`<section><p>a</p>${'<p></p>'.repeat(600)}<p>b</p></section>`)
     expect(read('section').text).toBe('a b')
   })
@@ -76,6 +90,10 @@ describe('what is never collected', () => {
     expect(read('div').text).toBe('shown')
     page('<section style="opacity:0"><div style="display:contents">secret</div></section><p style="display:contents;visibility:hidden">secret</p>')
     for (const at of ['section', 'div', 'p']) expect(JSON.stringify(read(at))).not.toContain('secret')
+    page('<section>shown<details><i style="display:contents">secret</i></details></section>')
+    expect(read('section').text).toBe('shown')
+    page('<section style="visibility:hidden"><div style="display:contents;visibility:visible">shown</div></section>')
+    expect(read('section').text).toBe('shown')
   })
   it.each(HIDDEN)('leaves out %s', (html) => {
     page(`<section>shown${html}</section>`)

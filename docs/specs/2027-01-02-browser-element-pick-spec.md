@@ -46,7 +46,7 @@ view 的設定與正式的相同（`contextIsolation`、`sandbox`），頁面的
 
 ### 3.3 做法
 
-- 選取時，preload 在最上層放一片透明的遮罩（`popover="manual"`，進 top layer），再用 `elementsFromPoint` 找底下的元素。有遮罩才點得到停用的按鈕，點 iframe 也不會跑進 iframe 裡。
+- 選取時，preload 在最上層放一片透明的遮罩（`popover="manual"`，進 top layer），再用 `elementsFromPoint` 找底下第一個看得見的元素：蓋在按鈕上的透明元素不是使用者要點的。有遮罩才點得到停用的按鈕，點 iframe 也不會跑進 iframe 裡。
 - modal 開著時遮罩收不到事件，所以另外在 `window` 的捕獲階段攔滑鼠事件。這些監聽在 preload 載入時就掛上，早於頁面的。
 - 只認 `isTrusted` 的事件，而且要是這一輪裡按下、放開的滑鼠左鍵。焦點在頁面按鈕上時按 Enter 也會產生可信的 `click`，那個吞掉但不算選到。
 - 樣式用 `element.style` 設，不插 `<style>`，才不受頁面 CSP 影響。
@@ -82,7 +82,7 @@ main 每開始一次就發一個編號，結果要帶同一個編號才收，而
 - 屬性只留 `id`、`class`、`name`、`type`、`role`、`data-testid`、`aria-label`、`alt`、`title`、`placeholder`、`for`、`href`、`src`。`href`、`src` 先解析：`http(s)` 去掉帳密、查詢字串與 `#`，同一個網站的只留路徑；其他的只留種類，例如 `data:`、`mailto:`。
 - `<script>`、`<style>`、`<noscript>`、`<template>`、註解，以及看不見的元素（`display`、`visibility`、透明度為 0）。看不見的字常用來藏給模型看的指令。
 
-字色和背景相同、移到視窗外、被裁掉的字分辨不出來，會收進來；使用者在輸入框看得到。
+字色和背景相同或透明（含 SVG 的填色）、移到視窗外、被裁掉的字分辨不出來，會收進來；使用者在輸入框看得到。
 
 **選擇器**優先用唯一的 `id`，再來是 `data-testid`，再往上組路徑。像建置工具產生的雜湊名稱不用。
 

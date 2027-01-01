@@ -105,6 +105,7 @@ describe('attachPick', () => {
     ['a navigation', 'did-start-navigation', { isMainFrame: true, isSameDocument: false }, false],
     ['a move within the document', 'did-start-navigation', { isMainFrame: true, isSameDocument: true }, true],
     ["a sub-frame's navigation", 'did-start-navigation', { isMainFrame: false, isSameDocument: false }, true],
+    ['another document arriving', 'did-navigate', {}, false],
     ['the process dying', 'render-process-gone', {}, false],
   ])('after %s is on: %o', (_what, event, details, active) => {
     const pick = started()
