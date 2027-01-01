@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { LinkPreview } from './link-preview-meta'
+import type { PickedElement } from './browser-pick-result'
 
 const BADGE_DOC_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`
 
@@ -94,6 +95,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('browser-view:find-requested', handler)
     return () => ipcRenderer.removeListener('browser-view:find-requested', handler)
   },
+
+  // Browser View — pick an element of the page. A result comes only for a pick started here.
+  browserViewPick: (paneId: string, on: boolean) =>
+    ipcRenderer.invoke('browser-view:pick', paneId, on),
+  onBrowserViewPicked: (callback: (paneId: string, picked: { page: string; hostId?: string; element: PickedElement }) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, paneId: string, picked: { page: string; hostId?: string; element: PickedElement }) =>
+      callback(paneId, picked)
+    ipcRenderer.on('browser-view:picked', handler)
+    return () => ipcRenderer.removeListener('browser-view:picked', handler)
+  },
+  /** The chosen id; null when the menu was closed or "copy" was chosen (main copies the text itself). */
+  browserViewPickTarget: (paneId: string, targets: { id: string; label: string }[], copy: { label: string; text: string }): Promise<string | null> =>
+    ipcRenderer.invoke('browser-view:pick-target', paneId, targets, copy),
 
   // Browser View — downloads. `id`: a row of the state's `downloads`.
   browserViewDownloadShow: (paneId: string, id: number) =>

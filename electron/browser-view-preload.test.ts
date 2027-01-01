@@ -1,7 +1,19 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from 'vitest'
 
 const send = vi.hoisted(() => vi.fn())
-vi.mock('electron', () => ({ ipcRenderer: { send } }))
+const h = vi.hoisted(() => ({
+  on: new Map<string, (...args: unknown[]) => void>(),
+  picker: { start: vi.fn(), move: vi.fn(), pick: vi.fn(), stop: vi.fn() },
+  picked: (_id: number, _picked: unknown): void => {},
+}))
+vi.mock('electron', () => ({ ipcRenderer: { send, on: (channel: string, fn: (...args: unknown[]) => void) => h.on.set(channel, fn) } }))
+// Its behaviour is tested in spa/, which has a DOM.
+vi.mock('./browser-pick-overlay', () => ({
+  installPicker: (report: typeof h.picked) => {
+    h.picked = report
+    return h.picker
+  },
+}))
 
 class Anchor {
   target = ''
@@ -79,5 +91,19 @@ describe('browser view preload', () => {
 
   it('ignores a javascript: link', () => {
     expect(fire('click', {}, { href: 'javascript:void 0', target: '_blank' })).toEqual(ignored)
+  })
+})
+
+describe('picking', () => {
+  it('does with the picker as main says, and sends its answer with the id', () => {
+    h.on.get('browser-view:pick-start')!({}, 5)
+    h.on.get('browser-view:pick-move')!({}, 1, 2)
+    h.on.get('browser-view:pick-at')!({}, 3, 4)
+    h.on.get('browser-view:pick-stop')!({})
+    expect([h.picker.move.mock.calls, h.picker.pick.mock.calls]).toEqual([[[1, 2]], [[3, 4]]])
+    expect(h.picker.start.mock.calls).toEqual([[5]])
+    expect(h.picker.stop).toHaveBeenCalled()
+    h.picked(5, null)
+    expect(send.mock.calls).toEqual([['browser-view:picked', { id: 5, picked: null }]])
   })
 })

@@ -14,9 +14,17 @@ const h = vi.hoisted(() => ({
   findClose: vi.fn(),
   show: vi.fn(),
   dismiss: vi.fn(),
+  pickStart: vi.fn(),
+  pickStop: vi.fn(),
+  copy: () => {},
+  writeText: vi.fn(),
+  // Closed at once.
+  popup: vi.fn(({ callback }: { window: unknown; callback: () => void }) => callback()),
 }))
 
 vi.mock('electron', () => ({
+  Menu: { buildFromTemplate: (items: { click?: () => void }[]) => { h.copy = items.at(-1)!.click!; return { popup: h.popup } } },
+  clipboard: { writeText: h.writeText },
   ipcMain: {
     handle: (channel: string, fn: Fn) => h.handlers.set(channel, fn),
     on: (channel: string, fn: Fn) => h.listeners.set(channel, fn),
@@ -31,6 +39,7 @@ vi.mock('electron', () => ({
 vi.mock('./browser-view-menu', () => ({ showBrowserMenu: h.showBrowserMenu }))
 
 import { registerBrowserViewIpc, openAllowedExternalUrl } from './browser-view-ipc'
+import { attachPick } from './browser-pick'
 
 const contents = (session: unknown = h.defaultSession) => ({ session, mainFrame: {} as object | null, send: vi.fn(), isDestroyed: () => false })
 type Contents = ReturnType<typeof contents>
@@ -52,6 +61,7 @@ const manager = {
     get window() { return h.sender },
     get tabWindow() { return h.sender },
     find: { find: h.find, close: h.findClose },
+    pick: { start: h.pickStart, stop: h.pickStop },
   })),
 }
 const mini = { open: vi.fn(), moveToTab: vi.fn(), moved: vi.fn() }
@@ -81,6 +91,8 @@ const CHANNELS: [string, unknown[], ReturnType<typeof vi.fn>][] = [
   ['browser-view:find-close', ['p1'], h.findClose],
   ['browser-view:download-show', ['p1', 7], h.show],
   ['browser-view:download-dismiss', ['p1', 7], h.dismiss],
+  ['browser-view:pick', ['p1', true], h.pickStart],
+  ['browser-view:pick-target', ['p1', [], { label: 'Copy', text: 'x' }], h.popup],
 ]
 
 const appPage = contents()
@@ -98,7 +110,7 @@ afterEach(() => vi.restoreAllMocks())
 describe('sender check', () => {
   it('registers exactly these channels', () => {
     expect([...h.handlers.keys()].sort()).toEqual(CHANNELS.map(([c]) => c).sort())
-    expect([...h.listeners.keys()]).toEqual(['browser-view:moved-to-tab', 'browser-view:link-click'])
+    expect([...h.listeners.keys()]).toEqual(['browser-view:moved-to-tab', 'browser-view:link-click', 'browser-view:picked'])
   })
 
   it("the answer to a move counts only from an App window's top frame, as an id and a yes or no", () => {
@@ -249,14 +261,124 @@ describe('find', () => {
   it.each([
     ['another window\'s pane', { window: otherWin, tabWindow: otherWin }],
     ['a mini window\'s pane', { window: appWin, tabWindow: {} }],
-  ])('both channels ignore %s', (_name, entry) => {
-    const own = { ...entry, find: { find: h.find, close: h.findClose } }
-    manager.getEntry.mockReturnValueOnce(own).mockReturnValueOnce(own)
+  ])('the find and pick channels ignore %s', (_name, entry) => {
+    const own = { ...entry, find: { find: h.find, close: h.findClose }, pick: { start: h.pickStart } }
+    manager.getEntry.mockReturnValueOnce(own).mockReturnValueOnce(own).mockReturnValueOnce(own).mockReturnValueOnce(own)
+    expect(invoke('browser-view:pick-target', ['p1', [], { label: 'Copy', text: 'x' }])).toBeNull()
+    invoke('browser-view:pick', ['p1', true])
     invoke('browser-view:find', ['p1', 'needle', true])
     invoke('browser-view:find-close', ['p1'])
-    expect(manager.getEntry).toHaveBeenCalledTimes(2)
+    expect(manager.getEntry).toHaveBeenCalledTimes(4)
+    expect(h.popup).not.toHaveBeenCalled()
     expect(h.find).not.toHaveBeenCalled()
     expect(h.findClose).not.toHaveBeenCalled()
+    expect(h.pickStart).not.toHaveBeenCalled()
+  })
+
+  it('asks where a pick goes in the window showing the pane, and waits for the answer', async () => {
+    const answer = invoke('browser-view:pick-target', ['p1', [{ id: 'p2', label: 'Two' }], { label: 'Copy', text: 'x' }])
+    expect(h.popup.mock.calls[0][0].window).toBe(appWin)
+    expect(await answer).toBeNull()
+  })
+
+  it('copies a pick only while the same pane is there, in the same window', () => {
+    const own = { paneId: 'p1', window: appWin as object, tabWindow: appWin as object }
+    const open = () => { manager.getEntry.mockReturnValueOnce(own as never); void invoke('browser-view:pick-target', ['p1', [], { label: 'Copy', text: 'x' }]) }
+    open()
+    manager.getEntry.mockReturnValueOnce(own as never)
+    h.copy()
+    expect(h.writeText.mock.calls).toEqual([['x']])
+    open()
+    manager.getEntry.mockReturnValueOnce({ ...own } as never)
+    h.copy()
+    open()
+    own.window = {}
+    manager.getEntry.mockReturnValueOnce(own as never)
+    h.copy()
+    expect(h.writeText).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops a pick on false', () => {
+    invoke('browser-view:pick', ['p1', false])
+    expect(h.pickStop).toHaveBeenCalled()
+  })
+})
+
+// With the real pick state, so that what a hostile page sends meets every check there is.
+describe('picked', () => {
+  const element = { tag: 'button', selector: '#a', name: '', text: 'Save', width: 1, height: 2, outline: ['<button>'], truncated: false }
+  const guestView = () => {
+    const wc = {
+      ...contents({}),
+      on: vi.fn(),
+      focus: vi.fn(),
+      getZoomFactor: () => 1,
+      getURL: vi.fn(() => 'https://u:p@site.example/path?token=1#x'),
+    }
+    const host = { ...contents(), focus: vi.fn() }
+    const window = { webContents: host, isDestroyed: vi.fn(() => false), isFocused: vi.fn(() => true) }
+    const pick = attachPick(wc as never, { canStart: () => true, changed: () => {}, origin: () => ({ x: 0, y: 0 }) })
+    const click = () => {
+      const mouse = wc.on.mock.calls.find(([event]) => event === 'before-mouse-event')![1]
+      for (const type of ['mouseDown', 'mouseUp']) mouse({ preventDefault: () => {} }, { type, button: 'left' })
+    }
+    const entry = { paneId: 'p9', hostId: 'host-1' as string | undefined, state: 'active', window, pick }
+    manager.getEntryByWebContents.mockImplementation((sender) => (sender === wc ? entry : undefined))
+    const answer = (data: unknown, sender: Contents = wc, frame: object | null = wc.mainFrame) =>
+      h.listeners.get('browser-view:picked')!(from(sender, frame), data)
+    pick.start()
+    click()
+    return { wc, host, window, entry, pick, answer, click }
+  }
+  const good = { id: 1, picked: element }
+
+  it('focuses the App page, then hands it the element, once, with main\'s own page and host', () => {
+    const { host, answer } = guestView()
+    answer({ ...good, page: 'https://evil.example/', hostId: 'evil', picked: { ...element, page: 'x', hostId: 'evil' } })
+    answer(good)
+    expect(host.send.mock.calls).toEqual([['browser-view:picked', 'p9', { page: 'https://site.example/path', hostId: 'host-1', element }]])
+    expect(host.focus.mock.invocationCallOrder[0]).toBeLessThan(host.send.mock.invocationCallOrder[0])
+  })
+
+  it.each([
+    ['an unregistered sender', (v: ReturnType<typeof guestView>) => v.answer(good, contents({}))],
+    ['a null senderFrame', (v) => v.answer(good, v.wc, null)],
+    ['a sub-frame', (v) => v.answer(good, v.wc, {})],
+    ['the id of an earlier pick', (v) => { v.pick.stop(); v.pick.start(); v.click(); v.answer(good) }],
+    ['an answer before any click', (v) => { v.pick.stop(); v.pick.start(); v.answer({ ...good, id: 2 }) }],
+    ['an answer after a cancel', (v) => { v.pick.stop(); v.answer(good) }],
+    ['a view in the background', (v) => { v.entry.state = 'background'; v.answer(good) }],
+    ['a page that is not http(s)', (v) => { v.wc.getURL.mockReturnValue('file:///etc/passwd'); v.answer(good) }],
+    ['a destroyed window', (v) => { v.window.isDestroyed.mockReturnValue(true); v.answer(good) }],
+    ['a destroyed App page', (v) => { v.host.isDestroyed = () => true; v.answer(good) }],
+    ['wrong types', (v) => v.answer({ id: 1, picked: { ...element, text: ['Save'] } })],
+    ['__proto__ for an element', (v) => v.answer(JSON.parse('{"id":1,"picked":{"__proto__":{"polluted":1}}}'))],
+  ] as [string, (v: ReturnType<typeof guestView>) => void][])('forwards nothing for %s, and logs nothing of the page\'s', (_name, run) => {
+    const logs = (['log', 'info', 'warn', 'error'] as const).map((k) => vi.spyOn(console, k).mockImplementation(() => {}))
+    const view = guestView()
+    expect(() => run(view)).not.toThrow()
+    expect(view.host.send).not.toHaveBeenCalled()
+    expect(view.host.focus).not.toHaveBeenCalled()
+    expect(JSON.stringify(logs.flatMap((log) => log.mock.calls))).not.toMatch(/Save|button|site\.example|passwd/)
+  })
+
+  it('does not take the focus from another window', () => {
+    const { host, window, answer } = guestView()
+    window.isFocused.mockReturnValue(false)
+    answer(good)
+    expect(host.focus).not.toHaveBeenCalled()
+    expect(host.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('cuts oversized fields and forwards exactly the known keys', () => {
+    const { host, answer } = guestView()
+    const hostile = JSON.parse('{"__proto__":{"polluted":1},"constructor":{"prototype":{"polluted":1}}}')
+    answer({ id: 1, picked: Object.assign(hostile, element, { text: 'x'.repeat(100_000), outline: Array(1000).fill('y'.repeat(1000)) }) })
+    const sent = host.send.mock.calls[0][2].element
+    expect(Object.keys(sent).sort()).toEqual(Object.keys(element).sort())
+    expect([sent.text.length, sent.outline.length, sent.outline[0].length, sent.truncated]).toEqual([500, 30, 160, true])
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+    expect(Object.getPrototypeOf(sent)).toBe(Object.prototype)
   })
 })
 

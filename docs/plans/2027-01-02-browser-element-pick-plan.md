@@ -205,7 +205,7 @@ export function pickTargets(fromPaneId: string, t: TFunction): PickTarget[]
 - 走 `useTabStore` 的每個分頁與 `collectLeaves`。
 - `ready` 是 `composerOf(paneId) !== undefined`。不從 adapter 推：`/clear` 之後舊的 adapter 還在，已結束的 worker 也有。
 - `tmux-session`：`useSessionViewStore` 有這個 pane 的紀錄，而且 `binding` 等於 `sessionBinding(hostId, sessionCode)`；已結束的不算。`execution`：`readWorkerSummary` 有資料而且是已結束的不算。兩種都要 `isRefShownNow(hostId)`。
-- `label` 用 `paneDisplayLabelNow`；有同名的就在後面加主機名稱；還是同名就加序號。
+- `label` 用 `paneDisplayLabelNow`；有同名的就在後面加主機名稱；還是同名的由選單把每一列加上列號（`browser-pick-menu.ts`，照 macOS 畫出來的樣子比）。
 - 同分頁的在前，其餘照 `tabOrder`。最多 30 個。
 
 測試：指揮台、對話、worker 各在；終端機畫面不在；換了 session 的舊紀錄不在；已結束的 worker、隱藏的主機、被關閉的 session 不在；31 個只給 30 個；分割的分頁標 `sameTab`；同主機兩個同名的分得出來。

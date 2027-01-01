@@ -136,6 +136,10 @@ export class BrowserViewManager {
       pick: attachPick(view.webContents, {
         canStart: () => entry.state === 'active' && !entry.error && !entry.pending && isAllowedUrl(view.webContents.getURL()),
         changed: () => this.pushStateNow(paneId),
+        origin: () => {
+          const [win, own] = [entry.window.getContentBounds(), entry.view.getBounds()]
+          return { x: win.x + own.x, y: win.y + own.y }
+        },
       }),
       state: 'active',
       lastActiveAt: Date.now(),

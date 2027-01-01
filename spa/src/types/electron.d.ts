@@ -139,11 +139,15 @@ interface Window {
     browserViewFind?: (paneId: string, text: string, forward: boolean) => Promise<void>
     browserViewFindClose?: (paneId: string) => Promise<void>
     onBrowserViewFindRequested?: (callback: (paneId: string) => void) => () => void
+    // Older Apps cannot pick an element.
+    browserViewPick?: (paneId: string, on: boolean) => Promise<void>
+    onBrowserViewPicked?: (callback: (paneId: string, picked: { page: string; hostId?: string; element: import('../../../electron/browser-pick-result').PickedElement }) => void) => () => void
+    browserViewPickTarget?: (paneId: string, targets: { id: string; label: string }[], copy: { label: string; text: string }) => Promise<string | null>
     // Older Apps have no download rows.
     browserViewDownloadShow?: (paneId: string, id: number) => Promise<void>
     browserViewDownloadDismiss?: (paneId: string, id: number) => Promise<void>
     requestBrowserViewState: (paneId: string) => Promise<void>
-    onBrowserViewStateUpdate: (callback: (paneId: string, state: { url: string; title: string; canGoBack: boolean; canGoForward: boolean; isLoading: boolean; error?: { code: number; url: string; reason?: string; next?: string } | null; loaded?: { url: string; from: string } | null; find?: { active: number; matches: number } | null; downloads?: { id: number; name: string; state: 'active' | 'done' | 'unmarked' | 'failed' }[]; downloadOnly?: string }) => void) => () => void
+    onBrowserViewStateUpdate: (callback: (paneId: string, state: { url: string; title: string; canGoBack: boolean; canGoForward: boolean; isLoading: boolean; error?: { code: number; url: string; reason?: string; next?: string } | null; loaded?: { url: string; from: string } | null; find?: { active: number; matches: number } | null; downloads?: { id: number; name: string; state: 'active' | 'done' | 'unmarked' | 'failed' }[]; downloadOnly?: string; picking?: boolean }) => void) => () => void
     onBrowserViewOpenInTab: (callback: (url: string, hostId?: string) => void) => () => void
 
     // Memory Monitor
