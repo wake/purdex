@@ -591,10 +591,10 @@ describe('jump to latest button', () => {
     expect(g.scrollTo).not.toHaveBeenCalled()
   })
 
-  it('a call that answers false does not scroll, even when the live window lands in the same commit', async () => {
+  it('a live window that lands in the same commit as a false answer still takes the reader to the end', async () => {
     const { resolve, g, show } = detachedSetup()
     await act(async () => { show({ detached: false, generation: 1 }); resolve(false) })
-    expect(g.scrollTo).not.toHaveBeenCalled()
+    expect(g.scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 2000 }))
   })
 
   it('a press while detached asks for live and does not scroll before the call is over', () => {
@@ -603,12 +603,12 @@ describe('jump to latest button', () => {
     expect(g.scrollTo).not.toHaveBeenCalled()
   })
 
-  it('a live window that lands before the call is over does not take the reader to the end, nor does another detached one', () => {
+  it('a live window that lands before the call is over takes the reader to the end; another detached one does not', () => {
     const { g, show } = detachedSetup()
     act(() => show({ detached: true, generation: 1 }))
     expect(g.scrollTo).not.toHaveBeenCalled()
     act(() => show({ detached: false, generation: 2 }))
-    expect(g.scrollTo).not.toHaveBeenCalled()
+    expect(g.scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 2000 }))
   })
 
   it('when the call ends with the live window in, it goes to the end once', async () => {
@@ -619,12 +619,12 @@ describe('jump to latest button', () => {
     expect(screen.queryByTestId('chat-to-bottom')).toBeNull()
   })
 
-  it('when the call ends and the document is still detached (it failed), the intent is void: a live window later does not take the reader to the end', async () => {
+  it('when the call ends and the document is still detached (it failed), the intent stays: a live window a retry brings later takes the reader to the end', async () => {
     const { resolve, g, show } = detachedSetup()
     await act(async () => { resolve(false) })
     expect(g.scrollTo).not.toHaveBeenCalled()
     act(() => show({ detached: false, generation: 3 }))
-    expect(g.scrollTo).not.toHaveBeenCalled()
+    expect(g.scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 2000 }))
   })
 
   it('when not detached, a press goes to the end at once', () => {

@@ -7,7 +7,7 @@ import { ConversationApiError, searchConversation, type SearchHit } from '../../
 import { userCaption } from '../../lib/conversations/deck-format'
 import { findKey, readFind, seekFind, useFindState } from '../../lib/conversations/find-memory'
 import { agentUnitId, chatUnits, deckUnits, outputUnitId, userUnitId } from '../../lib/conversations/find-units'
-import { requestJump } from '../../lib/conversations/jump-memory'
+import { dropEnd, requestJump } from '../../lib/conversations/jump-memory'
 import { collapseSidebar, readSidebar, setSidebarList } from '../../lib/conversations/sidebar-memory'
 import type { SidebarContentProps } from '../../lib/conversations/sidebar-tabs'
 import { normalizeQuery, searchPattern } from '../../lib/nex/transcript-search'
@@ -83,6 +83,7 @@ function Results({ paneKey, binding, hostId, sessionId, narrow, chat, q }: Sideb
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const open = async (r: SearchHit) => {
+    dropEnd(findKey(paneKey, sessionId))
     setGone(null)
     const result = await useConversationStore.getState().jumpTo(hostId, sessionId, r.item_id)
     if (result === 'item_not_found' || result === 'item_not_shown') setGone(r.item_id)
