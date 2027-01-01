@@ -43,13 +43,20 @@ const list = (q: SendQueue, ...texts: string[]) => {
   setHeaderUserRows(KEY, rows)
   return rows
 }
-const takeBackWith = async (q: SendQueue, text: string, recalled: Array<{ at: number; client_msg_id?: string }>) => {
+const takeBackWith = async (q: SendQueue, text: string, recalled: Array<{ at: number; text: string; client_msg_id?: string }>) => {
   const p = takeBackQueued(KEY, q)
   answerRecall({ kind: 'back', text, recalled })
   await vi.advanceTimersByTimeAsync(0)
   await p
 }
 const left = (q: SendQueue) => q.entries().map((e) => e.text)
+/** Two `hi` handed one after the other, each holding its own row of one time (the second is handed at T + 3000, so the rows are stamped T + 1500). */
+const twoClaimed = async (q: SendQueue) => {
+  const rows = [{ text: 'hi', at: T + 1500 }, { text: 'hi', at: T + 1500 }]
+  q.setHeaderQueue(rows)
+  setHeaderUserRows(KEY, rows)
+  expect(q.entries().map((e) => e.claimAt)).toEqual([T + 1500, T + 1500])
+}
 const hidden = (row: { text: string; at: number }) => isRowHidden(renderHook(() => useTakeBackState(KEY)).result.current, row)
 
 describe('a take-back answered with `recalled`', () => {
@@ -57,7 +64,7 @@ describe('a take-back answered with `recalled`', () => {
     const { q, send, stages } = realQueue()
     stages({ [await send('a')]: 'entered' })
     stages({ [q.entries()[0].id]: 'entered', [await send('b')]: 'entered' })
-    await takeBackWith(q, 'a\nb', [{ at: T }])
+    await takeBackWith(q, 'a\nb', [{ at: T, text: 'a\nb' }])
     expect(readDraft(KEY)).toBe('a\nb')
     expect(left(q)).toEqual(['a', 'b'])
   })
@@ -65,7 +72,7 @@ describe('a take-back answered with `recalled`', () => {
   it('the same text, not named by the daemon: it stays', async () => {
     const { q, send, stages } = realQueue()
     stages({ [await send('dup')]: 'entered' })
-    await takeBackWith(q, 'dup', [{ at: T }])
+    await takeBackWith(q, 'dup', [{ at: T, text: 'dup' }])
     expect(left(q)).toEqual(['dup'])
   })
 
@@ -76,7 +83,7 @@ describe('a take-back answered with `recalled`', () => {
     await settle({ kind: 'handed', mode: 'fill' })
     const retry = q.entries()[0].ids[1]
     expect(retry).not.toBe(first)
-    await takeBackWith(q, 'anything', [{ at: T, client_msg_id: retry }])
+    await takeBackWith(q, 'anything', [{ at: T, text: 'hi', client_msg_id: retry }])
     expect(left(q)).toEqual([])
   })
 
@@ -86,7 +93,7 @@ describe('a take-back answered with `recalled`', () => {
     list(q, 'hi')
     stages({})
     expect(q.entries()[0].lost).toBeDefined()
-    await takeBackWith(q, 'anything', [{ at: T }])
+    await takeBackWith(q, 'anything', [{ at: T, text: 'hi' }])
     expect(left(q)).toEqual([])
   })
 
@@ -98,7 +105,7 @@ describe('a take-back answered with `recalled`', () => {
     const shown = rows.map((r) => ({ ...r, source: 'user' }))
     q.setEvidence({ items: [], stages: {}, shownRows: shown, rawRows: shown, queueCut: false, coveredFrom: -Infinity, live: true })
     expect(q.entries()[0]).toMatchObject({ stage: { stage: 'queued' }, lost: {}, claimAt: T })
-    await takeBackWith(q, 'anything', [{ at: T }])
+    await takeBackWith(q, 'anything', [{ at: T, text: 'hi' }])
     expect(left(q)).toEqual([])
   })
 
@@ -106,17 +113,53 @@ describe('a take-back answered with `recalled`', () => {
     const { q, send, stages } = realQueue()
     stages({ [await send('hi')]: 'entered' })
     list(q, 'hi')
-    await takeBackWith(q, 'hi', [{ at: T }])
+    await takeBackWith(q, 'hi', [{ at: T, text: 'hi' }])
     expect(left(q)).toEqual(['hi'])
+  })
+
+  it('two rows of one millisecond: A had left, only the terminal\'s B came back: A stays', async () => {
+    const { q, send, stages } = realQueue()
+    stages({ [await send('A')]: 'entered' })
+    list(q, 'A')
+    stages({})
+    list(q, 'A', 'B')
+    await takeBackWith(q, 'B', [{ at: T, text: 'B' }])
+    expect(left(q)).toEqual(['A'])
+  })
+
+  it('the answer comes before the restarted daemon\'s empty snapshot (the App still says `queued`): it goes and stays gone', async () => {
+    const { q, send, stages } = realQueue()
+    stages({ [await send('hi')]: 'queued' })
+    list(q, 'hi')
+    await takeBackWith(q, 'hi', [{ at: T, text: 'hi' }])
+    expect(left(q)).toEqual([])
+    stages({})
+    expect(left(q)).toEqual([])
+  })
+
+  it('a `queued` one the daemon could not name (its text was evicted from the ledger) goes by its claim', async () => {
+    const { q, send, stages } = realQueue()
+    stages({ [await send('hi')]: 'queued' })
+    list(q, 'hi')
+    await takeBackWith(q, 'anything', [{ at: T, text: 'hi' }])
+    expect(left(q)).toEqual([])
+  })
+
+  it('an unnamed row never takes the entry a later row names', async () => {
+    const { q, send } = realQueue()
+    const first = await send('hi')
+    await send('hi')
+    await twoClaimed(q)
+    await takeBackWith(q, 'anything', [{ at: T + 1500, text: 'hi' }, { at: T + 1500, text: 'hi', client_msg_id: first }])
+    expect(left(q)).toEqual([])
   })
 
   it('one row takes one claiming entry', async () => {
     const { q, send } = realQueue()
     await send('hi')
     await send('hi')
-    list(q, 'hi', 'hi')
-    setHeaderUserRows(KEY, [{ text: 'hi', at: T }])
-    await takeBackWith(q, 'hi', [{ at: T }])
+    await twoClaimed(q)
+    await takeBackWith(q, 'hi', [{ at: T + 1500, text: 'hi' }])
     expect(left(q)).toEqual(['hi'])
   })
 
@@ -125,7 +168,7 @@ describe('a take-back answered with `recalled`', () => {
     await send('a')
     list(q, 'a')
     list(q, 'b')
-    await takeBackWith(q, 'b', [{ at: T }])
+    await takeBackWith(q, 'b', [{ at: T, text: 'b' }])
     expect(left(q)).toEqual(['a'])
   })
 
@@ -141,7 +184,7 @@ describe('a take-back answered with `recalled`', () => {
   it('every row shown at the press is hidden, whether or not the text matches', async () => {
     const { q } = realQueue()
     const rows = list(q, 'x', 'y')
-    await takeBackWith(q, 'something else', [{ at: T }])
+    await takeBackWith(q, 'something else', [{ at: T, text: 'x' }])
     expect(rows.map(hidden)).toEqual([true, true])
   })
 })

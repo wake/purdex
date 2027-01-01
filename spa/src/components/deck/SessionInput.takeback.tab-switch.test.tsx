@@ -80,7 +80,7 @@ describe('a take-back across a tab switch', () => {
     fireEvent.click(screen.getByTestId('queued-message'))
 
     rerender(<TabContent activeTab={dashTab} allTabs={all} />)
-    await act(async () => { answerRecall(new Response(JSON.stringify({ text: 'as the terminal had it', recalled: [{ at: 1, client_msg_id }] }))); await vi.advanceTimersByTimeAsync(0) })
+    await act(async () => { answerRecall(new Response(JSON.stringify({ text: 'as the terminal had it', recalled: [{ at: 1, text: 'queued by claude', client_msg_id }] }))); await vi.advanceTimersByTimeAsync(0) })
 
     rerender(<TabContent activeTab={sessionTab} allTabs={all} />)
     expect(box().value).toBe('as the terminal had it')

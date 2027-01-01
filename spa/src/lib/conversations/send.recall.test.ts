@@ -18,12 +18,12 @@ describe('recallTyped', () => {
   })
 
   it('200 {text, recalled} = back with the rows the daemon names', async () => {
-    const recalled = [{ at: 1, client_msg_id: 'a' }, { at: 2 }]
+    const recalled = [{ at: 1, text: 'x', client_msg_id: 'a' }, { at: 2, text: 'y' }]
     fetchMock.mockImplementation(() => json(200, { text: 'x', recalled }))
     await expect(recallTyped('h', T, 'c1')).resolves.toEqual({ kind: 'back', text: 'x', recalled })
   })
 
-  it.each([['not a list', {}], ['null', null], ['a row that is null', [null]], ['an `at` that is not a number', [{ at: 1 }, { at: '2' }]]])('a `recalled` that is %s counts as absent', async (_, recalled) => {
+  it.each([['not a list', {}], ['null', null], ['a row that is null', [null]], ['an `at` that is not a number', [{ at: 1, text: 'x' }, { at: '2', text: 'y' }]], ['a row with no `text`', [{ at: 1 }]], ['a `text` that is not a string', [{ at: 1, text: 2 }]]])('a `recalled` that is %s counts as absent', async (_, recalled) => {
     fetchMock.mockImplementation(() => json(200, { text: 'x', recalled }))
     await expect(recallTyped('h', T, 'c1')).resolves.toStrictEqual({ kind: 'back', text: 'x' })
   })

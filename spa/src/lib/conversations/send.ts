@@ -123,8 +123,8 @@ export async function submitTyped(hostId: string, target: SubmitTarget, text: st
   }
 }
 
-/** One row a recall took (`at` = its header row's), with its client_msg_id when the daemon's ledger knows it. */
-export interface RecalledRow { at: number; client_msg_id?: string }
+/** One row a recall took (`at` = its header row's, `text` = its text without trailing whitespace), with its client_msg_id when the daemon's ledger knows it. */
+export interface RecalledRow { at: number; text: string; client_msg_id?: string }
 
 /** How a take-back ended (K-2b, mirrors typed_recall.go): the text came back, nothing was popped, or Up may have been pressed without the text reaching us. */
 export type RecallOutcome =
@@ -153,7 +153,7 @@ export async function recallTyped(hostId: string, target: SubmitTarget, clientMs
       const code = typeof json?.error === 'string' && json.error ? json.error : typeof json?.reason === 'string' ? json.reason : ''
       if (res.ok) {
         if (typeof json?.text === 'string' && json.text !== '') {
-          const named = Array.isArray(json.recalled) && json.recalled.every((r) => typeof r?.at === 'number')
+          const named = Array.isArray(json.recalled) && json.recalled.every((r) => typeof r?.at === 'number' && typeof r.text === 'string')
           return { kind: 'back', text: json.text, ...(named ? { recalled: json.recalled } : {}) }
         }
         return { kind: 'may_have_popped', reason: json?.outcome === 'unknown' && json.reason ? json.reason : 'unreadable' }

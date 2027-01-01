@@ -148,21 +148,20 @@ export function entriesToDismiss(q: QueueSnapshot, entries: readonly EntryFacts[
 }
 
 /**
- * The entries an answer's `recalled` names. A row with an id: the entry that used it. A row without one: one entry that claimed that row of `shown` (the
- * header rows at the press; same time AND text) and that the ledger does not speak of (no stage) or has forgotten (`lost`). `recalled` is in queue order,
- * so rows of one time take `shown`'s in turn.
+ * The entries an answer's `recalled` names. A row with an id: the entry that used it. A row without one: one other entry that claimed a row of that time
+ * AND text, unless the ledger places it elsewhere (a stage other than `queued`, not forgotten: `lost`). `queued` counts: the answer can come before a
+ * restarted daemon's empty snapshot, and the ledger may have dropped the text it would have named it by.
  */
-export function namedToDismiss(recalled: readonly RecalledRow[], shown: readonly HeaderRow[], entries: readonly (EntryFacts & Pick<QueueEntry, 'ids'>)[]): string[] {
-  const free = [...shown]
+export function namedToDismiss(recalled: readonly RecalledRow[], entries: readonly (EntryFacts & Pick<QueueEntry, 'ids'>)[]): string[] {
   const ids = new Set<string>()
-  for (const r of recalled) {
-    const k = free.findIndex((x) => x.at === r.at)
-    const [row] = k < 0 ? [] : free.splice(k, 1)
-    const named = r.client_msg_id
-    const e = named !== undefined
-      ? entries.find((x) => x.ids.includes(named))
-      : row && entries.find((x) => !ids.has(x.id) && x.state !== 'superseded' && (x.stage === undefined || x.lost !== undefined)
-        && x.claimAt === row.at && (x.claimText ?? trimmed(x.text)) === row.text)
+  for (const { client_msg_id: named } of recalled) {
+    const e = named === undefined ? undefined : entries.find((x) => x.ids.includes(named))
+    if (e) ids.add(e.id)
+  }
+  for (const r of recalled) { // after the named ones: a row without an id must not take an entry another row names
+    if (r.client_msg_id !== undefined) continue
+    const e = entries.find((x) => !ids.has(x.id) && x.state !== 'superseded' && (x.stage === undefined || x.stage.stage === 'queued' || x.lost !== undefined)
+      && x.claimAt === r.at && x.claimText === r.text)
     if (e) ids.add(e.id)
   }
   return [...ids]

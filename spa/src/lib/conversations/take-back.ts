@@ -117,7 +117,7 @@ export async function takeBackQueued(key: string, queue: SendQueue): Promise<voi
   let queued // the rows at the press that are gone now
   if (recalled) {
     queued = guesses[0] // the take-back empties the queue: every row shown then was taken back or had already left
-    for (const id of namedToDismiss(recalled, queued.snapshot, queue.entries())) queue.dismiss(id)
+    for (const id of namedToDismiss(recalled, queue.entries())) queue.dismiss(id)
   } else {
     // COMPAT(recall-by-text) revisit:2027-03-31 delete once every daemon answers `recalled` (with snapshotOf's `loose` / `wide`, answerMatches, entriesToDismiss)
     queued = guesses.find((q) => answerMatches(q, text))
