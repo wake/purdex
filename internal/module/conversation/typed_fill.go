@@ -63,6 +63,10 @@ func (m *Module) fillSubmit(w http.ResponseWriter, r *http.Request, c *typedCtx,
 	default: // unknown: our text may be in the composer
 		if res.Reason == "client_gone" || ctx.Err() != nil {
 			m.spawnFinaliser(c, tune)
+		} else if res.Reason == "fill_mismatch" {
+			// The mod leaves a changed fill where it is (#4561): only a composer holding exactly our text is cleared.
+			m.cleanAndRefuse(w, c, res.Reason)
+			return
 		} else {
 			m.cleanup(td, c.id, "") // the answer is unknown whether or not this clears
 		}

@@ -51,7 +51,8 @@ const MaxNoticeBytes = 4000
 // {"stream","job_id","status":"accepted|dropped|busy|unknown","reason"?,"filled_at"?,"text"?}: filled_at (unix ms, read from the
 // mod's clock right after a successful fill) on an accepted fill; text on an accepted read. Drop reasons of a fill:
 // session_changed, input_not_empty (with the composer's text / truncated; the queue answers input_has_attachment for a
-// picture or paste placeholder), dialog_open, no_composer, refused, fill_mismatch; of a clear_if: not_ours, or why the
+// picture or paste placeholder), dialog_open, no_composer, refused, fill_mismatch (the composer reads back empty; a fill that
+// reads back other text is unknown with this reason, and the mod does not clear it); of a clear_if: not_ours, or why the
 // clearing was refused. A fill job's expect names a composer text that may be replaced.
 // A fill result is posted once by the mod (no retries): a lost report is `unknown` here.
 
