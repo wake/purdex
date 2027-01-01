@@ -11,7 +11,7 @@ internal/module/agent/module.go	1232
 internal/module/agent/probe_intent_dispatcher.go	978
 internal/module/peers/module.go	1369
 internal/module/team/module.go	870
-internal/tmux/executor.go	1128
+internal/tmux/executor.go	1116
 internal/tmux/fake_executor.go	1369
 spa/src/components/ApprovalDialogHost.tsx	800
 spa/src/components/MemoryMonitorPage.tsx	800
