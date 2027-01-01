@@ -143,6 +143,7 @@ export function FindBar({ memoryKey, owner, container, units, fold, onClose, onJ
       patchFind(memoryKey, { query: value, sel: null })
       return
     }
+    dropEnd(memoryKey)
     if (sel) {
       const { matches: refined } = search(value, win)
       patchFind(memoryKey, { query: value, sel: matchIdentity(units, refined, findCurrent(units, refined, sel)) })

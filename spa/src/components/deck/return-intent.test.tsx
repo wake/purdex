@@ -183,4 +183,13 @@ describe.each(['deck', 'chat'] as const)('the intent to reach the end with the â
     rerender(draw(view, 'p-a', false, hits))
     expect(box(view).scrollTop).toBe(100)
   })
+
+  it('is void when the reader types another word that has a hit before the window lands', async () => {
+    open('p-a')
+    const { rerender } = render(draw(view, 'p-a', true, hits))
+    await press(screen.getByTestId(`${view}-to-bottom`))
+    fireEvent.change(screen.getByTestId('find-input'), { target: { value: 'needle two' } })
+    rerender(draw(view, 'p-a', false, hits))
+    expect(box(view).scrollTop).toBe(100)
+  })
 })
