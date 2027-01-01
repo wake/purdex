@@ -205,15 +205,6 @@ func TestTypedReset_AScrolledPaneIsLeftOnceAndOnlyForAReset(t *testing.T) {
 	}
 }
 
-// The two routes share the replay ledger: an id sent through one is answered, not typed again, through the other.
-func TestTypedReset_TheRoutesShareTheReplayLedger(t *testing.T) {
-	te := newTEnv(t)
-	answer(t, te.reset("s1", nil), 200, "handed", "fill", "")
-	answer(t, te.on("submit", "s1", nil), 200, "handed", "fill", "")
-	assert.Equal(t, 1, te.keys.n())
-	assert.Equal(t, 1, te.fm.count(promptq.KindFill))
-}
-
 // A reset runs to the end though the App hangs up: cancelled with the request, the fill would replace the draft and the
 // clean-up would then take our text out, with nothing sent. The draft goes only when it is the one that was shown.
 func TestTypedReset_AHangUpDoesNotStopIt(t *testing.T) {
@@ -291,6 +282,7 @@ func TestTypedReset_OnlyTheShownTextIsReplaced(t *testing.T) {
 
 	answer(t, te.reset("p2", resetReq{"expected_input": heldText + " "}), 409, "refused", "", "input_not_empty")
 	answer(t, te.reset("p3", resetReq{"expected_input": heldText}), 200, "handed", "fill", "")
+	answer(t, te.on("submit", "p3", nil), 200, "handed", "fill", "") // the two routes share the replay ledger
 	assert.Equal(t, 1, te.keys.n())
 	var expects []string
 	for _, j := range te.fm.jobs {

@@ -697,8 +697,7 @@ func (q *Queue) Result(stream, jobID string, o Outcome) error {
 	default:
 		res := Result{Status: Dropped, Reason: o.Reason}
 		if e.job.Kind == KindFill && o.Reason == "input_not_empty" {
-			// What the composer holds is parked for the waiting request, never in res: the row keeps only status and reason. The
-			// attachment reason is decided here so every later answer says the same.
+			// Parked for the waiting request, never in res. The attachment reason is decided here: every later answer agrees.
 			if !e.gone {
 				e.input, e.cut = o.Text, o.Truncated
 			}

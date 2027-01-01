@@ -13,9 +13,8 @@ import (
 // POST /api/sessions/{code}/submit (K-1a-2, spec docs/specs/2026-10-11-keystroke-submit-spec.md §3): put the message into
 // Claude Code's composer and press Enter, so Claude Code's own queue owns it. With the Purdex mod: the mod fills the composer
 // (promptq fill), the daemon checks it is still fresh and presses Enter through the generation / pane-mode guard. Without a
-// mod, after 10 s of no owner: blind typing, marked mode "keys". /submit-reset (the person's choice) also leaves copy mode and
-// may replace the composer text the App showed, and never types blind. The route says which it is, never the body: an older
-// daemon answers 404 / 403 for a reset instead of typing it as a plain submit.
+// mod, after 10 s of no owner: blind typing, marked mode "keys". /submit-reset also leaves copy mode, may replace the composer
+// text the App showed, and never types blind. The route says which, never the body: an older daemon answers 404 / 403.
 //
 // Order: validate the body, answer a known id from the ledgers (a replay is correct even if the session vanished), resolve
 // the session and owner, take the pane lock then the session lock, re-resolve everything under the locks, then send.

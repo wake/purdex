@@ -29,8 +29,7 @@ func (m *Module) fillSubmit(w http.ResponseWriter, r *http.Request, c *typedCtx,
 	td := c.td
 	ctx := r.Context()
 	if c.reset {
-		// A reset runs to the end: cancelled with the request, the draft would be replaced and then our text cleared, with
-		// nothing sent. The queue's own wait and hand-out limits still bound it.
+		// Cancelled with the request, the draft would be replaced and our text then cleared; the queue's own limits still hold.
 		ctx = context.WithoutCancel(ctx)
 	}
 	res, err := td.q.SubmitFill(ctx, c.owner.SessionID, c.id, c.text, c.expect)
