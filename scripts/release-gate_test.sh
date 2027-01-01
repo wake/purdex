@@ -259,6 +259,10 @@ for delay in 0 0.05 0.1 0.15 0.2 0.3 0.4 0.6; do
 	: > "$tmp/pids"
 	FAKE_PIDS="$tmp/pids" sh "$gate" --pdx "$tmp/pdx-slow" --clone "$clone" --remote "$remote" "$c2" > "$tmp/slow.out" 2>&1 &
 	gpid=$!
+	# not before the fork has exec'd the gate: until then it has this script's handlers (the EXIT trap), and a TERM they take is lost (#4584)
+	n=0; until ps -ww -o command= -p "$gpid" | grep -qF -- "sh $gate "; do
+		sleep 0.01; n=$((n + 1)); [ $n -lt 500 ] || fail "the gate did not start: $(cat "$tmp/slow.out")"
+	done
 	sleep "$delay"
 	kill -TERM "$gpid" 2>/dev/null || true
 	set +e; wait "$gpid"; grc=$?; set -e
