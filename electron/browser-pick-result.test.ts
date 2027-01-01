@@ -31,7 +31,7 @@ describe('readPicked', () => {
     expect(readPicked({ ...GOOD, tag: `${'x'.repeat(39)}😀` })!.tag).toBe('x'.repeat(39))
   })
 
-  it.each([
+  it.each<[string, unknown]>([
     ['null', null],
     ['a string', 'button'],
     ['an array', [GOOD]],
@@ -42,7 +42,7 @@ describe('readPicked', () => {
     ['a non-string line', { ...GOOD, outline: ['<a>', 2] }],
     ['a sparse outline', { ...GOOD, outline: new Array(4_000_000_000) }],
     ['a string flag', { ...GOOD, truncated: 'no' }],
-    ...[NaN, -1, Infinity, 10.5, '1'].map((width) => [`width ${width}`, { ...GOOD, width }] as const),
+    ...[NaN, -1, Infinity, 10.5, '1'].map((width) => [`width ${width}`, { ...GOOD, width }] as [string, unknown]),
     ['a bad height', { ...GOOD, height: null }],
   ])('refuses %s', (_what, data) => {
     expect(readPicked(data)).toBeNull()
