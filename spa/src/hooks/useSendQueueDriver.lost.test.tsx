@@ -689,7 +689,7 @@ describe('two panes of one conversation', () => {
     stages([enter(q(), 1_001_000)])
     lose()
     ui.unmount()
-    act(() => { releasePane(paneId); releasePane(twinPane) })
+    act(() => { releasePane(twinPane); releasePane(paneId) }) // the message's pane is the last to go
     render(show(sessionTab))
     await tick(20_000)
     changes()
