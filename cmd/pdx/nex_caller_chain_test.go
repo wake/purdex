@@ -75,8 +75,14 @@ func otherChain(method, path string) bool {
 		path == "/api/health" && (method == "GET" || method == "HEAD") || method == "POST" && path == hosttransfermod.ClaimRoute
 }
 
-// callersOwn is the routes the callers' gateway has (spec §5.2). Here it has no engine behind it: 404 for an id, 500 for the rest.
+// callersOwn is the routes the callers' gateway has (spec §5.2). Here it has no engine behind it: 404 for an id, 500 for the rest,
+// and 400 for a request that needs a body.
 func callersOwn(method, path string) (status int) {
+	switch method + " " + path {
+	case "POST /api/nex/v1/executions/x/attach", "POST /api/nex/v1/executions/x/attach/renew", "DELETE /api/nex/v1/executions/x/attach",
+		"POST /api/nex/v1/executions/x/archive", "POST /api/nex/v1/executions/x/interrupt", "POST /api/nex/v1/executions/x/terminate":
+		return 400
+	}
 	if method != "GET" && (method != "HEAD" || path == "/api/nex/v1/events") {
 		return 0
 	}
