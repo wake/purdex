@@ -43,7 +43,7 @@ func TestTypedSubmit_EvictedEnteredRowReplaysAsHanded(t *testing.T) {
 	te := newTEnv(t)
 	answer(t, te.submit("ev1", "x"), 200, "handed", "fill", "")
 	te.q.Now = func() time.Time { return time.Now().Add(time.Hour) }
-	_, _ = te.q.SubmitFill(context.Background(), sid, "sweeper", "y") // runs the sweep that evicts ev1
+	_, _ = te.q.SubmitFill(context.Background(), sid, "sweeper", "y", "") // runs the sweep that evicts ev1
 	answer(t, te.submit("ev1", "x"), 200, "handed", "fill", "")
 	if te.fm.count(promptq.KindFill) != 2 || te.keys.n() != 1 { // ev1 and the sweeper's own fill; one Enter
 		t.Fatalf("the replay created a job: fills=%d keys=%d", te.fm.count(promptq.KindFill), te.keys.n())

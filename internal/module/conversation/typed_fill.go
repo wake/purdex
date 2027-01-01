@@ -25,7 +25,7 @@ type typedCtx struct {
 // fillSubmit is the mod path: the mod fills the composer, then the daemon presses Enter. Locks are held by the caller.
 func (m *Module) fillSubmit(w http.ResponseWriter, r *http.Request, c *typedCtx, tune typedTuning) {
 	td := c.td
-	res, err := td.q.SubmitFill(r.Context(), c.owner.SessionID, c.id, c.text)
+	res, err := td.q.SubmitFill(r.Context(), c.owner.SessionID, c.id, c.text, "")
 	switch {
 	case errors.Is(err, promptq.ErrBusy):
 		refuse(w, http.StatusTooManyRequests, "busy")

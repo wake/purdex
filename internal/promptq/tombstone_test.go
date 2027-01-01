@@ -24,7 +24,7 @@ func evictAfterAnHour(t *testing.T, q *Queue, id string) {
 
 func replayNeverTypes(t *testing.T, q *Queue, id, text string) Result {
 	t.Helper()
-	r, err := q.SubmitFill(context.Background(), "s1", id, text)
+	r, err := q.SubmitFill(context.Background(), "s1", id, text, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -38,7 +38,9 @@ func (q *Queue) Lookup(clientMsgID string) (Result, bool) {
 		}
 		return Result{}, false
 	}
-	return q.view(e), true
+	r := q.view(e)
+	r.Text, r.Truncated = "", false // composer text is for the request that waited for it
+	return r, true
 }
 
 // step moves a settled fill row from one of the allowed phases to the next; anything else is ErrBadTransition.

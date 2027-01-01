@@ -15,7 +15,7 @@ import (
 // TypedQueue is the part of promptq.Queue the route drives.
 type TypedQueue interface {
 	Lookup(clientMsgID string) (promptq.Result, bool)
-	SubmitFill(ctx context.Context, sessionID, clientMsgID, text string) (promptq.Result, error)
+	SubmitFill(ctx context.Context, sessionID, clientMsgID, text, expect string) (promptq.Result, error)
 	ClearFilled(ctx context.Context, clientMsgID, reason string) (promptq.Result, error)
 	ClearIf(ctx context.Context, sessionID, text string) (promptq.Result, error)
 	MarkEntering(id string) error

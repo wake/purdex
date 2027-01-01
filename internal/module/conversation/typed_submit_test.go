@@ -451,7 +451,7 @@ func TestTypedSubmit_LedgerReplayAnswersTheRecordedPhaseAndNeverTypes(t *testing
 		out    string
 	}{{promptq.PhaseEntered, 200, "handed"}, {promptq.PhaseEntering, 200, "unknown"}, {promptq.PhaseUnknown, 200, "unknown"}, {promptq.PhaseFilled, 200, "unknown"}, {promptq.PhaseCleared, 409, "refused"}} {
 		te := newTEnv(t)
-		if _, err := te.q.SubmitFill(context.Background(), sid, "r1", "x"); err != nil {
+		if _, err := te.q.SubmitFill(context.Background(), sid, "r1", "x", ""); err != nil {
 			t.Fatal(err)
 		}
 		switch c.phase {
