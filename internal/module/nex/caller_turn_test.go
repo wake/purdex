@@ -361,25 +361,26 @@ func TestCallerWrite_RealEngine(t *testing.T) {
 	assert.Equal(t, "confined", got["effective_profile"])
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+RoutePrefix+"/v1/events?execution_id="+id+"&kind=execution.terminal", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+RoutePrefix+"/v1/events?execution_id="+id+"&kind=execution.state_changed", nil)
 	require.NoError(t, err)
 	req.Header.Set("X-Test-Caller", c.ID)
 	stream, err := srv.Client().Do(req)
 	require.NoError(t, err)
 	defer stream.Body.Close()
 	lines := bufio.NewScanner(stream.Body)
-	turnOver := func() (state string) { // what the next turn to end leaves the execution in
+	// what the execution is next: written with the state itself, where execution.terminal comes before it
+	nextState := func() (state string) {
 		t.Helper()
 		for lines.Scan() {
 			if data, ok := strings.CutPrefix(lines.Text(), "data: "); ok {
-				state, _ = fieldsOf(t, []byte(data))["state"].(string)
+				state, _ = fieldsOf(t, []byte(data))["to"].(string)
 				return state
 			}
 		}
 		t.Fatal("the stream ended")
 		return ""
 	}
-	require.Equal(t, "idle", turnOver())
+	require.Equal(t, "idle", nextState())
 	e, err := f.m.sys.store.Get(ctx, id)
 	require.NoError(t, err)
 	assert.Equal(t, callerPrincipal(f.hostID, c.ID), e.PrincipalID)
@@ -387,7 +388,7 @@ func TestCallerWrite_RealEngine(t *testing.T) {
 	require.NotEmpty(t, lease)
 	message := func(text string) string { return `{"lease_id":"` + lease + `","text":"` + text + `"}` }
 	assert.Equal(t, "delivered", do("POST", "/v1/executions/"+id+"/messages", message("again"))["delivery"])
-	require.Equal(t, "idle", turnOver())
+	require.Equal(t, "idle", nextState())
 	starts := func() int {
 		b, err := os.ReadFile(started)
 		require.NoError(t, err)
@@ -402,8 +403,11 @@ func TestCallerWrite_RealEngine(t *testing.T) {
 	req.Header.Set("X-Test-Caller", c.ID)
 	resp, err := srv.Client().Do(req)
 	require.NoError(t, err)
+	refused, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
 	resp.Body.Close()
-	assert.NotEqual(t, 200, resp.StatusCode)
+	assert.Equal(t, 409, resp.StatusCode)
+	assert.JSONEq(t, `{"error":"turn_failed_to_launch","code":"turn_failed_to_launch"}`, string(refused))
 	assert.Equal(t, 2, starts(), "the swapped directory")
 
 	assert.Equal(t, true, do("POST", "/v1/executions/"+id+"/terminate", `{"lease_id":"`+lease+`"}`)["terminated"])
