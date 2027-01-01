@@ -5,6 +5,8 @@ import type { PickedElement } from './browser-pick-result'
 // The mouse events a page could act on.
 const SWALLOWED = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu']
 const CHECK_MS = 200
+/** The second half of a double click comes after the pick: it must not press the page's button. */
+const QUIET_MS = 500
 
 // Taken once, off the prototypes: a named form or image shadows properties of document and window.
 function getter<T>(proto: object, key: string): (of: object) => T {
@@ -12,18 +14,20 @@ function getter<T>(proto: object, key: string): (of: object) => T {
   return (of) => get.call(of) as T
 }
 const documentElement = getter<Element>(Document.prototype, 'documentElement')
-const isConnected = getter<boolean>(Node.prototype, 'isConnected')
 // One overload only: `.call` on the whole of them takes the last one, Electron's <webview>.
 const createElement = Document.prototype.createElement as (this: Document, tag: string) => HTMLElement
 const { elementsFromPoint } = Document.prototype
-const { append, remove, getBoundingClientRect } = Element.prototype
+const { append, remove, matches, getBoundingClientRect } = Element.prototype
 const { showPopover } = HTMLElement.prototype
 const { addEventListener } = EventTarget.prototype
 
-const div = (style: Partial<CSSStyleDeclaration>): HTMLDivElement => {
+// Through el.style, as the page's CSP can refuse a <style>; important, as the page's own rules may be.
+const dress = (el: HTMLElement, style: Record<string, string>) => {
+  for (const [name, value] of Object.entries(style)) el.style.setProperty(name, value, 'important')
+}
+const div = (style: Record<string, string>): HTMLDivElement => {
   const el = createElement.call(document, 'div') as HTMLDivElement
-  // Through el.style: the page's CSP can refuse a <style>.
-  Object.assign(el.style, { position: 'fixed', margin: '0', padding: '0', ...style })
+  dress(el, { position: 'fixed', margin: '0', padding: '0', opacity: '1', visibility: 'visible', ...style })
   return el
 }
 
@@ -33,6 +37,7 @@ export function installPicker(send: (id: number, picked: PickedElement | null) =
   let pressed = false
   let pointer: { x: number; y: number } | null = null
   let frame = 0
+  let quietUntil = 0
 
   const stop = () => {
     if (!pick) return
@@ -64,10 +69,10 @@ export function installPicker(send: (id: number, picked: PickedElement | null) =
     frame = 0
     if (!pick || !pointer) return
     const el = under(pointer.x, pointer.y)
-    pick.box.style.display = el ? 'block' : 'none'
+    dress(pick.box, { display: el ? 'block' : 'none' })
     if (!el) return
     const { left, top, width, height } = getBoundingClientRect.call(el)
-    Object.assign(pick.box.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` })
+    dress(pick.box, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` })
   })
   const redraw = () => {
     if (pick && pointer) frame ||= requestAnimationFrame(draw)
@@ -79,15 +84,17 @@ export function installPicker(send: (id: number, picked: PickedElement | null) =
   }
 
   const swallow = (e: PointerEvent) => {
-    if (!pick || !e.isTrusted) return
+    if (!e.isTrusted || (!pick && !(e.timeStamp < quietUntil))) return
     e.preventDefault()
     e.stopImmediatePropagation()
+    if (!pick) return
     if (e.type === 'pointerdown') pressed ||= e.isPrimary && e.button === 0
     // detail 0: Enter or Space on a focused button, not a click on the page.
     else if (e.type === 'click' && pressed && e.button === 0 && e.detail > 0) {
       guarded(() => {
         const el = under(e.clientX, e.clientY)
         if (!el) return
+        quietUntil = e.timeStamp + QUIET_MS
         // Gone before reading, or the overlay counts among the page's elements.
         remove.call(pick!.layer)
         end(readElement(el))
@@ -109,16 +116,19 @@ export function installPicker(send: (id: number, picked: PickedElement | null) =
     start(id) {
       stop()
       listen()
+      quietUntil = 0
       const layer = div({
-        inset: '0', width: '100vw', height: '100vh', border: '0', background: 'transparent', cursor: 'crosshair', zIndex: '2147483647',
+        display: 'block', inset: '0', width: '100vw', height: '100vh', 'max-width': 'none', 'max-height': 'none',
+        border: '0', background: 'transparent', cursor: 'crosshair', 'pointer-events': 'auto', transform: 'none',
       })
       const box = div({
-        display: 'none', boxSizing: 'border-box', pointerEvents: 'none', border: '2px solid #3b82f6', background: 'rgba(59, 130, 246, 0.15)',
+        display: 'none', 'box-sizing': 'border-box', 'pointer-events': 'none', border: '2px solid #3b82f6', background: 'rgba(59, 130, 246, 0.15)',
       })
       // A popover goes to the top layer, above the page's own.
       layer.setAttribute('popover', 'manual')
       const timer = setInterval(() => {
-        if (!isConnected(layer)) end(null)
+        // Also when the page cancelled its showing, or hid it again.
+        if (!matches.call(layer, ':popover-open')) end(null)
       }, CHECK_MS)
       pick = { id, layer, box, timer }
       guarded(() => {

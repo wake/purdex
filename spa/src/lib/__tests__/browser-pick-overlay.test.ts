@@ -4,7 +4,7 @@ import { installPicker } from '../../../../electron/browser-pick-overlay'
 
 // Stubbed before the module reads the prototypes. No dispatched event is trusted: listeners are recorded, then faked.
 const h = vi.hoisted(() => {
-  const state = { under: null as Element | null, broken: false, noPopover: false, lookups: 0 }
+  const state = { under: null as Element | null, broken: false, noPopover: false, open: true, lookups: 0 }
   const listeners = new Map<string, { fn: (e: unknown) => void; capture: unknown }>()
   // The test environment's `window` is Node's global, which jsdom's own methods refuse.
   vi.stubGlobal('window', (globalThis as unknown as { jsdom: { window: Window } }).jsdom.window)
@@ -26,6 +26,8 @@ const h = vi.hoisted(() => {
     return (this.id === 'save' ? { left: 1, top: 2, width: 30, height: 40 } : { left: 0, top: 0, width: 0, height: 0 }) as DOMRect
   }
   HTMLElement.prototype.showPopover = function () { if (state.noPopover) throw new Error('no popover') }
+  const { matches } = Element.prototype
+  Element.prototype.matches = function (this: Element, s: string) { return s === ':popover-open' ? this.isConnected && state.open : matches.call(this, s) }
   Element.prototype.checkVisibility = () => { if (state.broken) throw new Error('secret of the page'); return true }
   Object.defineProperty(HTMLElement.prototype, 'isContentEditable', { configurable: true, get: () => false })
   vi.stubGlobal('CSS', { escape: (s: string) => s })
@@ -59,7 +61,7 @@ const PASS = [0, 0]
 beforeEach(() => {
   vi.useFakeTimers()
   vi.clearAllMocks()
-  Object.assign(h.state, { broken: false, noPopover: false, lookups: 0 })
+  Object.assign(h.state, { broken: false, noPopover: false, open: true, lookups: 0 })
   document.body.innerHTML = '<a href="/x"><button id="save">Save</button></a>'
   h.state.under = document.querySelector('button')
 })
@@ -105,7 +107,7 @@ describe('overlay', () => {
     expect(box().style.display).toBe('none')
   })
 
-  it.each([['removed', () => layer()!.remove()], ['taken with the whole document', () => document.documentElement.replaceChildren()]])(
+  it.each([['removed', () => layer()!.remove()], ['hidden by the page', () => { h.state.open = false }], ['taken with the whole document', () => document.documentElement.replaceChildren()]])(
     'ends the pick with null, once, when the overlay is %s',
     (_how, gone) => {
       picker.start(4)
@@ -168,6 +170,16 @@ describe('picking', () => {
     expect(layer()).toBeNull()
     expect(vi.getTimerCount()).toBe(0)
     for (const log of logs) expect(log).not.toHaveBeenCalled()
+  })
+
+  it('swallows the rest of a double click, and then lets the page have its clicks', () => {
+    picker.start(1)
+    click({}, { timeStamp: 1000 })
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(fire('pointerdown', { timeStamp: 1499 })).toEqual(SWALLOW)
+    expect(fire('click', { timeStamp: 1499, detail: 2 })).toEqual(SWALLOW)
+    expect(fire('click', { timeStamp: 1500 })).toEqual(PASS)
+    expect(send).toHaveBeenCalledTimes(1)
   })
 
   it('works on a page whose names shadow the properties of document', () => {
