@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 
@@ -73,7 +73,11 @@ func TestTypedMismatch_ExactlyOurTextIsClearedAndRefused(t *testing.T) {
 func TestTypedMismatch_AGoneClientIsLeftToTheFinaliser(t *testing.T) {
 	te := newTEnv(t)
 	mismatched(te, promptq.Accepted)
-	te.fm.fillDelay = 100 * time.Millisecond
+	release := make(chan struct{})
+	report := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(report) // runs before the mod is stopped: a failed test must not leave it blocked
+	fill := te.fm.onFill
+	te.fm.onFill = func(j promptq.Job) (promptq.Outcome, bool) { <-release; return fill(j) }
 	ctx, cancel := context.WithCancel(context.Background())
 	req := httptest.NewRequest(http.MethodPost, "/api/sessions/"+tCode+"/submit", strings.NewReader(body("cg1", "x", tInst))).WithContext(ctx)
 	done := make(chan struct{})
@@ -81,10 +85,16 @@ func TestTypedMismatch_AGoneClientIsLeftToTheFinaliser(t *testing.T) {
 	eventually(t, "the fill is handed out", func() bool { return te.fm.count(promptq.KindFill) == 1 })
 	cancel()
 	<-done
+	te.mod.finMu.Lock()
+	_, finalising := te.mod.finalising["cg1"]
+	te.mod.finMu.Unlock()
+	assert.True(t, finalising, "the handler returned without leaving a finaliser")
+	report() // only now: nothing of the request is left to clean up
 	eventually(t, "the finaliser cleans up", func() bool {
 		r, ok := te.q.Lookup("cg1")
 		return ok && r.Phase == promptq.PhaseCleared
 	})
 	answer(t, te.submit("cg1", "x"), http.StatusConflict, "refused", "", "fill_mismatch")
+	assert.Equal(t, 1, te.fm.count(promptq.KindClearIf))
 	assert.Zero(t, te.keys.n())
 }
