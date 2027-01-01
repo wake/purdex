@@ -88,9 +88,9 @@ describe('Claude Code\'s queue line', () => {
   it.each(['peer', 'brand-new-source'])('a %s line stays text and reads nothing', async (source) => {
     render(withHost(tail([line(source)])))
     await flush()
-    expect(screen.getByTestId('header-queued').textContent).toContain(MARK)
-    expect(screen.queryByTestId('sent-image-tag')).toBeNull()
     expect(mocks.read).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('sent-image-tag')).toBeNull()
+    expect(screen.getByTestId('header-queued').textContent).toContain(MARK)
   })
 })
 
