@@ -340,7 +340,7 @@ func (m *Module) admitTurn(ctx context.Context, callerID, action, execID string)
 ```go
 const callerBodyMax = 512 << 10
 func strictObject(body []byte, allowed ...string) (map[string]json.RawMessage, *refusal)
-func resolveCallerCwd(registered, asked string) (string, bool) // §6.2
+func callerCwdPath(registered, asked string) (string, bool) // §6.2
 ```
 
 - `strictObject` 用 `json.Decoder` 逐 token 讀最上層：不是物件、有尾巴、重複鍵、名單外的鍵都拒絕。只有 §6.1 列出名字的禁用欄位才在錯誤裡寫出欄位名，其他不回顯。`mounts` 的元素用同一個函式再查一次，只准 `path`、`role`、`writable`。
