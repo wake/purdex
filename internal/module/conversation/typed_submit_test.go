@@ -55,6 +55,7 @@ type tMod struct {
 	onFill    func(promptq.Job) (promptq.Outcome, bool) // false: never report
 	onClear   func(n int) promptq.Outcome
 	onJob     func(promptq.Job) promptq.Outcome // read / clear_if, when set (takes both over)
+	input     string                            // what the last accepted fill left in the composer
 }
 
 func (m *tMod) run(ctx context.Context) {
@@ -64,6 +65,12 @@ func (m *tMod) run(ctx context.Context) {
 			continue
 		}
 		m.mu.Lock()
+		if j.Kind == promptq.KindRead && m.onJob == nil { // the read before the Enter: the composer as filled, not kept in jobs
+			text := m.input
+			m.mu.Unlock()
+			_ = m.q.Result("mod1", j.ID, promptq.Outcome{Status: promptq.Accepted, Text: text})
+			continue
+		}
 		m.jobs = append(m.jobs, j)
 		n := 0
 		for _, k := range m.jobs {
@@ -86,6 +93,11 @@ func (m *tMod) run(ctx context.Context) {
 				out, report = m.onFill(j)
 			}
 			if report {
+				if out.Status == promptq.Accepted {
+					m.mu.Lock()
+					m.input = j.Text
+					m.mu.Unlock()
+				}
 				_ = m.q.Result("mod1", j.ID, out)
 			}
 		case promptq.KindClearIf:
