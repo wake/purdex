@@ -139,8 +139,10 @@ export function parsePromptJob(res) {
   if (j.kind === 'submit' && typeof j.text === 'string' && j.text.trim() !== '' && j.text.length <= MAX_PROMPT_TEXT) {
     return { id: j.id, kind: 'submit', sessionId: j.session_id, text: j.text }
   }
-  if ((j.kind === 'fill' || j.kind === 'clear_if') && typeof j.text === 'string' && j.text.trim() !== '' && cutUtf8(j.text, MAX_TYPED_TEXT_BYTES).length === j.text.length) {
-    return { id: j.id, kind: j.kind, sessionId: j.session_id, text: j.text }
+  if ((j.kind === 'fill' || j.kind === 'clear_if') && typeof j.text === 'string' && j.text.trim() !== '' && fits(j.text)) {
+    const job = { id: j.id, kind: j.kind, sessionId: j.session_id, text: j.text }
+    if (j.kind !== 'fill' || j.expect === undefined) return job
+    return typeof j.expect === 'string' && fits(j.expect) ? { ...job, expect: j.expect } : null // expect: composer text this fill may replace
   }
   if (j.kind === 'read') return { id: j.id, kind: 'read', sessionId: j.session_id, text: '' }
   if (j.kind === 'compact') return { id: j.id, kind: 'compact', sessionId: j.session_id, text: '' }
@@ -150,6 +152,7 @@ export function parsePromptJob(res) {
   return null
 }
 
+const fits = (s) => cutUtf8(s, MAX_TYPED_TEXT_BYTES).length === s.length
 const PROMPT_KINDS = new Set(['interrupt', 'submit', 'fill', 'clear_if', 'read', 'compact'])
 
 // fillRefusal is the drop reason of a `$.prompt.fill` answer that did not fill: dialog_open | no_composer | refused (the hook's
@@ -177,6 +180,20 @@ export function cutUtf8(s, max) {
   }
   return out
 }
+
+// composerText is the composer's text for a report, cut on a character boundary at the daemon's limit and flagged, not refused.
+export function composerText(text) {
+  const cut = cutUtf8(text, MAX_TYPED_TEXT_BYTES)
+  return cut.length === text.length ? { text } : { text: cut, truncated: true }
+}
+
+// clearRefusal is why a `$.prompt.fill` of '' did not empty the composer, or '' when it did.
+export function clearRefusal(f) {
+  return fillRefusal(f) || (f.text === '' ? '' : 'refused')
+}
+
+// errName is all a log says of an error around the composer: a bridge error may quote the request, which holds what the person typed.
+export const errName = (err) => (typeof err?.name === 'string' ? err.name : 'error')
 
 // promptResultBody is the request of `prompt/result`: status accepted | dropped | busy | unknown, and for dropped / unknown the reason.
 // `extra` carries {filledAt} of an accepted fill (unix ms) and {text, truncated} of an accepted read.

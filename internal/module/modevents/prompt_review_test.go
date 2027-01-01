@@ -41,7 +41,7 @@ func TestPrompt_UnknownAndTruncatedCrossTheSocket(t *testing.T) {
 		}
 		return <-got
 	}
-	r := run(func() promptq.Result { r, _ := q.SubmitFill(context.Background(), sidP, "cm-u", "x"); return r },
+	r := run(func() promptq.Result { r, _ := q.SubmitFill(context.Background(), sidP, "cm-u", "x", ""); return r },
 		func(id string) string {
 			return `{"stream":"` + stream + `","job_id":"` + id + `","status":"unknown","reason":"fill_error"}`
 		})

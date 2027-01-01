@@ -111,7 +111,7 @@ func TestFillAndClearIf_RejectBlankOrOverlongTextAtOnce(t *testing.T) {
 	q, _ := newQ(t)
 	long := strings.Repeat("中", MaxTextBytes/3+1) // fewer characters than bytes: only a byte count catches it
 	for name, text := range map[string]string{"blank": " \n\t", "empty": "", "long": long} {
-		if r, err := q.SubmitFill(context.Background(), "s1", "c-"+name, text); err != nil || r.Status != Dropped || r.Reason != "bad_text" {
+		if r, err := q.SubmitFill(context.Background(), "s1", "c-"+name, text, ""); err != nil || r.Status != Dropped || r.Reason != "bad_text" {
 			t.Fatalf("fill %s: %+v %v", name, r, err)
 		}
 		if r, err := q.ClearIf(context.Background(), "s1", text); err != nil || r.Status != Dropped || r.Reason != "bad_text" {
@@ -178,10 +178,10 @@ func TestFill_TooManyOpenTypedRowsIsBusy(t *testing.T) {
 		q.ledger[id] = &entry{key: id, job: Job{Kind: KindFill, SessionID: "s1", Text: "x"}, state: stDone, phase: PhaseUnknown, finishedAt: q.Now(), done: make(chan struct{})}
 	}
 	q.mu.Unlock()
-	if r, err := q.SubmitFill(context.Background(), "s1", "new", "x"); err != nil || r.Status != Busy {
+	if r, err := q.SubmitFill(context.Background(), "s1", "new", "x", ""); err != nil || r.Status != Busy {
 		t.Fatalf("new fill: %+v %v", r, err)
 	}
-	if r, _ := q.SubmitFill(context.Background(), "s1", "open-0s", "x"); r.Phase != PhaseUnknown {
+	if r, _ := q.SubmitFill(context.Background(), "s1", "open-0s", "x", ""); r.Phase != PhaseUnknown {
 		t.Fatalf("a repeat of an open row must still answer it: %+v", r)
 	}
 }

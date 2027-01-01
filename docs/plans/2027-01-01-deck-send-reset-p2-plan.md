@@ -46,7 +46,7 @@
 - 既有的 `expect` 為空時行為完全照舊。
 
 ### B3　submit 路由
-- 請求加 `reset bool`、`expected_input string`。`reset` 時 `expected_session_id` 必填，否則 400 `bad_expected_session_id`；`expected_input` 沒有 `reset` 或超過 16 KB 回 400 `bad_reset`。確認 `decodeBodyErr` 的上限容得下兩段各 16 KB、全部被 JSON 跳脫的字。
+- 請求加 `expected_input string`。重置時 `expected_session_id` 必填，否則 400 `bad_expected_session_id`；`expected_input` 用在一般送出，或超過 16 KB 回 400 `bad_reset`。確認 `decodeBodyErr` 的上限容得下兩段各 16 KB、全部被 JSON 跳脫的字。
 - 回答加 `input`、`input_truncated`，只在 `input_not_empty`／`input_has_attachment` 時有。
 - **含圖片或貼上內容**：`promptq` 的一個函式判斷，字裡有 `[Image #N`、`[Pasted text #N`、`[...Truncated text #N` 就回獨立的原因 `input_has_attachment`。`reset` 帶來的 `expected_input` 含這些字也回同一原因，不送 job、不退出捲動。判斷只在 daemon 這一處，使用者若決定開放，只改這裡，不必動 mod。使用者自己打了同樣的字會被當成附件，偏保守。
 - **階段帳本**：`stageWriter` 只留回答的前 4 KB，長的 `input` 會讓 JSON 解不開而漏記階段，也會把字留在裡面。`writeTyped` 遇到 `stageWriter` 時，給它的那一份先拿掉 `input`。
@@ -60,13 +60,17 @@
 - 能力：`sessions.submit_reset.v1`，宣告在 conversation 模組可用的那一段。
 - 接受的代價：清掉之後、按 Enter 之前出現對話框或使用者又捲動，會停下並清掉這則；使用者原本的字已經沒了（按下前畫面完整顯示過）。鎖內查完 owner 到取消捲動之間使用者剛好 `/clear`，新對話的捲動會被退出一次，但 mod 會核對對話編號，不會清它的輸入框。tmux 與 mod 之間做不到原子。讀與換之間不是原子的，沿用 `2026-10-11-keystroke-submit-spec.md` 已接受的風險。
 - 舊 mod 忽略 `expect`，回 `input_not_empty` 而沒有字：不會誤清，App 沒有字就不給重置。
-- 舊 daemon（App 的能力快取最多 60 秒）會忽略 `reset`，當成一般送出：輸入框空的才送、不清任何字、不動捲動，所以不另開路由。
+- **重置是獨立路徑** `POST /api/sessions/{code}/submit-reset`，由路徑決定是不是重置，不看 body；一般的 `/submit` 收到 `expected_input` 回 400 `bad_reset`。原因：App 的能力快取最多 60 秒，期間 daemon 若退回舊版，舊版會忽略 `reset` 欄位，外掛又剛好離線超過 10 秒時，會把這則盲打在沒看過的草稿後面一起送出。舊 daemon 對不認得的路徑回 404（裝置憑證是 403），App 兩者都當成沒有執行，不可改送 `/submit`。
+- **按下重置就做完**：重置的填字不隨 HTTP 中斷取消（佇列自己的等待與交付期限仍在）。否則草稿被換掉之後，收尾只會清掉我們的字，草稿沒了、訊息也沒送。結果由階段與同一 id 的重送得知。一般送出照舊。
+- **對話再核對一次**：mod 讀完輸入框、填字之前，同步核對沒有正在切換、目前的對話仍是這個工作的；不是就回 `session_changed`，不帶字。
+- **帳本不留字**：輸入框的字不寫進帳本列，只暫放到原本等待的請求取走為止，取一次就清；那個請求已經離開就不放。
+- 接受：取消捲動前會再確認一次 mod 在線，但之後才離線、或 2 秒用完時，捲動位置已經回不來，同一 id 再送也可能再退出一次。這不清字、不送出。
 - 測試：上面每一條；`reset` 沒帶對話編號；顯示草稿後 mod 離線並超過 keys 的門檻 → 沒有取消捲動、打字或 Enter；檢查後又進捲動、fill 後換對話；附件原因的首次回答、列與 tombstone 一致；`/clear` 換了對話 → `owner_changed`，不取消捲動、不送 job；捲動＋有字 → 退出、帶回字、不清，第二次帶同一段字才清並送出；16 KB 的 `input` 仍記到階段 `failed` 而且帳本與 frame 沒有那段字；log 沒有；`/send-now` 與 `/recall` 的既有測試不改就過。
 
 ## P2b　SPA：白話原因與按鈕（約 600 行）
 
 ### C1　資料
-- `send.ts`：refused 的 outcome 加 `input`、`inputTruncated`；submit 可帶 `reset`、`expected_input`、`expected_session_id`。能力從 `useNexHostStore` 讀。
+- `send.ts`：refused 的 outcome 加 `input`、`inputTruncated`；重置送到 `/submit-reset`，帶 `expected_input`、`expected_session_id`；404／403 當成沒有執行，不改送 `/submit`。能力從 `useNexHostStore` 讀。
 - 新檔 `send-refusal.ts`：reason → 文案鍵與按鈕清單，一張表。`send-queue.ts` 只剩 47 行餘裕，重置的參數放在 entry 的一個欄位，組法放這個新檔。
 - `resend(id, { reset, expectedInput })`：沿用新 id、舊則 superseded 的做法；`busy` 自動重試時參數要還在。重置再次被擋時，新則帶新的原因與字。
 - `text_left_in_terminal` 仍是「可能已送出」，不給重置。

@@ -122,6 +122,11 @@ type tKeys struct {
 	onCall func(keyCall)
 	checks []keyCall // CheckPaneReady calls (no keys)
 	notNow error     // what CheckPaneReady answers
+	// cancels: CancelPaneMode calls; it leaves the mode (notNow becomes nil) unless stuck; cancelErr is its own failure.
+	cancels   []keyCall
+	stuck     bool
+	cancelErr error
+	onCheck   func() // runs inside CheckPaneReady: what changes between the checks and the fill
 	// hang: CheckPaneReady does not answer until its context ends (or, so that a missing deadline fails instead of hanging,
 	// a second passes); hanging gets a signal, ctxErr what ended it.
 	hang    bool
@@ -149,7 +154,20 @@ func (k *tKeys) CheckPaneReady(ctx context.Context, s, inst, pane string) error 
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.checks = append(k.checks, keyCall{sid: s, inst: inst, pane: pane})
+	if k.onCheck != nil {
+		k.onCheck()
+	}
 	return k.notNow
+}
+
+func (k *tKeys) CancelPaneMode(_ context.Context, s, inst, pane string) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.cancels = append(k.cancels, keyCall{sid: s, inst: inst, pane: pane})
+	if k.cancelErr == nil && !k.stuck {
+		k.notNow = nil
+	}
+	return k.cancelErr
 }
 
 func (k *tKeys) SendKeysIfInstanceAndMode(s, inst, pane string, keys ...string) error {
@@ -451,7 +469,7 @@ func TestTypedSubmit_LedgerReplayAnswersTheRecordedPhaseAndNeverTypes(t *testing
 		out    string
 	}{{promptq.PhaseEntered, 200, "handed"}, {promptq.PhaseEntering, 200, "unknown"}, {promptq.PhaseUnknown, 200, "unknown"}, {promptq.PhaseFilled, 200, "unknown"}, {promptq.PhaseCleared, 409, "refused"}} {
 		te := newTEnv(t)
-		if _, err := te.q.SubmitFill(context.Background(), sid, "r1", "x"); err != nil {
+		if _, err := te.q.SubmitFill(context.Background(), sid, "r1", "x", ""); err != nil {
 			t.Fatal(err)
 		}
 		switch c.phase {

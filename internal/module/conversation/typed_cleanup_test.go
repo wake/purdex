@@ -85,7 +85,7 @@ func TestTypedCleanup_ARowSweptBeforeTheCleanupIsNotCalledClean(t *testing.T) {
 	te.keys.errs = []error{tmux.ErrPaneBusy}
 	te.keys.onCall = func(keyCall) {
 		te.skew.Store(int64(promptq.OpenTypedMaxAge + time.Minute))
-		_, _ = te.q.SubmitFill(context.Background(), "other-session", "sweeper", "y") // any later submit sweeps
+		_, _ = te.q.SubmitFill(context.Background(), "other-session", "sweeper", "y", "") // any later submit sweeps
 	}
 	answer(t, te.submit("sw1", "x"), 409, "refused", "fill", "text_left_in_terminal")
 	assert.Zero(t, te.fm.count(promptq.KindClearIf), "the row is gone: no clear can be asked for")

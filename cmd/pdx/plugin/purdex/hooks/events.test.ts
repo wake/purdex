@@ -7,7 +7,7 @@
 // Every POST goes out from a $.clock.after timer, so each step settles or advances the mocked
 // clock before it looks at what was posted.
 import { test, expect, mock } from 'claude-code/testing'
-import { COMPACT_CONTEXT_WAIT_MS, REQUEST_DEADLINE_MS, fillRefusal, parseCompaction, parsePromptJob } from './workbook.js'
+import { COMPACT_CONTEXT_WAIT_MS, REQUEST_DEADLINE_MS, composerText, fillRefusal, parseCompaction, parsePromptJob } from './workbook.js'
 
 const SID1 = 'aaaaaaaa-1111-4111-8111-111111111111'
 const SID2 = 'bbbbbbbb-2222-4222-8222-222222222222'
@@ -2416,6 +2416,102 @@ for (const found of ['someone else\'s draft', '', 'ours too']) {
     expect(w.fillCalls).toHaveLength(0)
     expect(w.composer).toBe(found)
     expect(pqResult(w)[0].body).toMatchObject({ status: 'dropped', reason: 'not_ours' })
+  })
+}
+
+// ---- P2a-2: what the composer holds goes back, and only the shown text is replaced ----
+
+// A synthetic string no code path would produce by itself: it must reach the daemon's report and never the debug log.
+const HELD = 'zqx-9431 held words'
+
+// Mutation gate: clear without expect, compare loosely, or report no text -> red.
+for (const [name, extra, filled] of [
+  ['no expect', {}, false],
+  ['the expected text', { expect: HELD }, true],
+  ['an expect that differs by one space', { expect: HELD + ' ' }, false],
+] as [string, any, boolean][]) {
+  test(`a fill over ${name} ${filled ? 'replaces it' : 'is dropped with the text and leaves it'}`, async ($, on) => {
+    const w = evWorld(on, { promptNext: nextOnce(FJOB(extra)), composer: HELD })
+    await start($, w)
+    await w.clock.settle()
+    expect(w.composer).toBe(filled ? 'typed\nby the app ' : HELD)
+    expect(pqResult(w)[0].body).toMatchObject(filled ? { status: 'accepted' } : { status: 'dropped', reason: 'input_not_empty', text: HELD })
+  })
+}
+
+test('a matching expect whose fill a dialog refuses is dropped and the words stay', async ($, on) => {
+  const w = evWorld(on, { promptNext: nextOnce(FJOB({ expect: HELD })), composer: HELD, fill: () => ({ isFilled: false, text: '', cursor: 0 }) })
+  await start($, w)
+  await w.clock.settle()
+  expect(w.composer).toBe(HELD)
+  expect(pqResult(w)[0].body).toMatchObject({ status: 'dropped', reason: 'refused' })
+})
+
+// The conversation can change while prompt.read is out. Mutation gate: check the session only before the read -> red.
+for (const [name, switched] of [['a /clear has begun', false], ['the session has switched', true]] as [string, boolean][]) {
+  test(`a fill whose read comes back after ${name} is dropped session_changed, with no text and no fill`, async ($, on) => {
+    let answerRead: (() => void) | undefined
+    const w = evWorld(on, { promptNext: nextOnce(FJOB()), read: () => new Promise((r) => { answerRead = () => r({ text: HELD, cursor: 0 }) }) })
+    await start($, w)
+    await w.clock.settle()
+    await end($, 'clear', SID1)
+    if (switched) {
+      w.sid = SID2
+      await $.classic.SessionStart({ source: 'clear' })
+    }
+    answerRead!()
+    await w.clock.settle()
+    expect(w.fillCalls).toHaveLength(0)
+    expect(pqResult(w)[0].body).toEqual({ stream: expect.any(String), job_id: 'pj-' + PJ, status: 'dropped', reason: 'session_changed' })
+  })
+}
+
+test('composerText cuts at the daemon\'s byte limit and says so', () => {
+  expect(composerText('ab')).toEqual({ text: 'ab' })
+  expect(composerText('é'.repeat(8193))).toEqual({ text: 'é'.repeat(8192), truncated: true })
+})
+
+for (const [name, expectOf] of [['not a string', 5], ['over the limit', 'x'.repeat(16385)]] as [string, any][]) {
+  test(`a fill whose expect is ${name} is not run`, async ($, on) => {
+    const w = evWorld(on, { promptNext: nextOnce(FJOB({ expect: expectOf })) })
+    await start($, w)
+    await w.clock.advance(1100)
+    await w.clock.settle()
+    expect(w.fillCalls).toHaveLength(0)
+    expect(pqResult(w)).toHaveLength(0)
+  })
+}
+
+// A clearing the engine did not do must not be reported as done. Mutation gate: ignore the answer of prompt.fill -> red.
+for (const [name, refused] of [['refuses', { isFilled: false, text: '', cursor: 0 }], ['leaves text', { isFilled: true, text: 'ours', cursor: 4 }]] as [string, any][]) {
+  test(`clear_if whose clearing the engine ${name} is dropped refused`, async ($, on) => {
+    const w = evWorld(on, { promptNext: nextOnce(PJOB({ kind: 'clear_if', text: 'ours' })), composer: 'ours', fill: () => refused })
+    await start($, w)
+    await w.clock.settle()
+    expect(pqResult(w)[0].body).toMatchObject({ status: 'dropped', reason: 'refused' })
+  })
+  test(`a fill clean-up whose clearing the engine ${name} is reported unknown`, async ($, on) => {
+    const w = evWorld(on, { promptNext: nextOnce(FJOB()), fill: (_e: any, n: number) => { if (n > 1) return refused; w.composer = 'other'; return { isFilled: true, text: 'other', cursor: 5 } } })
+    await start($, w)
+    await w.clock.settle()
+    expect(pqResult(w)[0].body).toMatchObject({ status: 'unknown', reason: 'fill_mismatch' })
+  })
+}
+
+// The bridge's errors may carry the request: only the error's name goes to the log. Mutation gate: log String(err) -> red.
+const boom = () => ({ deny: 'boom ' + HELD }) // a deny carries its words in the rejection; a thrown hook does not
+for (const [name, world] of [
+  ['the read', { promptNext: nextOnce(FJOB()), read: boom }],
+  ['the fill and its clean-up', { promptNext: nextOnce(FJOB()), fill: () => { throw new Error('no') }, read: (_e: any, n: number) => (n === 1 ? { text: '', cursor: 0 } : boom()) }],
+  ['the report', { promptNext: nextOnce(PJOB({ kind: 'read', text: undefined })), composer: HELD, promptResult: () => { throw new Error(HELD) } }],
+] as [string, any][]) {
+  test(`an error thrown by ${name} is logged without the text`, async ($, on) => {
+    const w = evWorld(on, world)
+    await start($, w)
+    await w.clock.settle()
+    await w.clock.advance(5000)
+    expect(w.logs.filter((l) => l.includes('prompt') || l.includes('composer')).length).toBeGreaterThan(0)
+    expect(w.logs.join('\n')).not.toContain(HELD)
   })
 }
 

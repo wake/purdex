@@ -12,7 +12,7 @@ import (
 func fillAsync(q *Queue, sid, id, text string) chan answer {
 	ch := make(chan answer, 1)
 	go func() {
-		r, err := q.SubmitFill(context.Background(), sid, id, text)
+		r, err := q.SubmitFill(context.Background(), sid, id, text, "")
 		ch <- answer{r, err}
 	}()
 	return ch
@@ -63,7 +63,7 @@ func TestFill_DroppedIsClearedAndKeepsTheReason(t *testing.T) {
 func TestFill_NoModWhenNoOwner(t *testing.T) {
 	q, o := newQ(t)
 	o.set("s1", "")
-	if r, err := q.SubmitFill(context.Background(), "s1", "c1", "x"); err != nil || r.Status != NoMod {
+	if r, err := q.SubmitFill(context.Background(), "s1", "c1", "x", ""); err != nil || r.Status != NoMod {
 		t.Fatalf("%+v %v", r, err)
 	}
 }
@@ -131,7 +131,7 @@ func TestFill_ReplayAnswersTheRecordedStateAndNeverReruns(t *testing.T) {
 	q, _ := newQ(t)
 	fillOK(t, q, "c1", "x", 7)
 	q.MarkEntering("c1")
-	r, err := q.SubmitFill(context.Background(), "s1", "c1", "x")
+	r, err := q.SubmitFill(context.Background(), "s1", "c1", "x", "")
 	if err != nil || r.Status != Accepted || r.Phase != PhaseEntering || r.FilledAt <= 0 {
 		t.Fatalf("replay = %+v %v", r, err)
 	}
@@ -143,7 +143,7 @@ func TestFill_ReplayAnswersTheRecordedStateAndNeverReruns(t *testing.T) {
 func TestFill_SameIDAsASubmitOrOtherTextIsReuse(t *testing.T) {
 	q, _ := newQ(t)
 	fillOK(t, q, "c1", "x", 1)
-	if r, _ := q.SubmitFill(context.Background(), "s1", "c1", "other"); r.Reason != "client_msg_id_reused" {
+	if r, _ := q.SubmitFill(context.Background(), "s1", "c1", "other", ""); r.Reason != "client_msg_id_reused" {
 		t.Fatalf("other text: %+v", r)
 	}
 	if r, _ := q.Submit(context.Background(), "s1", "c1", "x"); r.Reason != "client_msg_id_reused" {

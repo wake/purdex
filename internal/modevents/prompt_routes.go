@@ -27,8 +27,8 @@ type PromptResult struct {
 	Status   string `json:"status"` // accepted | dropped | busy
 	Reason   string `json:"reason"`
 	FilledAt int64  `json:"filled_at,omitempty"` // accepted fill: unix ms
-	Text     string `json:"text,omitempty"`      // accepted read: the composer text
-	// Truncated: accepted read whose text the mod cut to the daemon's limit.
+	Text     string `json:"text,omitempty"`      // accepted read, or a fill dropped input_not_empty: the composer text
+	// Truncated: that text was cut by the mod to the daemon's limit.
 	Truncated bool `json:"truncated,omitempty"`
 }
 
