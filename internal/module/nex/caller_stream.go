@@ -120,7 +120,7 @@ func (g *callerGateway) handleStream(w http.ResponseWriter, r *http.Request) {
 	var req *http.Request
 	release := func() {}
 	defer func() { release() }()
-	g.limited(func(w http.ResponseWriter, r *http.Request) { // until it is a stream it is a request like the others
+	g.requests.limited(func(w http.ResponseWriter, r *http.Request) { // until it is a stream it is a request like the others
 		if req = g.streamRequest(w, r, ctx); req == nil {
 			return
 		}
@@ -212,7 +212,7 @@ func (g *callerGateway) streamRequest(w http.ResponseWriter, r *http.Request, ct
 
 // mayStream says whether a stream that has been entered goes to the engine, and counts it. False when that is answered.
 func (g *callerGateway) mayStream(w http.ResponseWriter, r *http.Request, ctx context.Context, callerID string) bool {
-	if _, ok := g.owned(w, r.WithContext(ctx)); !ok {
+	if _, ok := g.owned(w, r.WithContext(ctx), g.slot); !ok {
 		if a, ok := w.(*callerAnswer); ok && a.status == 0 { // it ended meanwhile, which count says the reason of
 			_, err := g.m.callerStreams.count(ctx, callerID)
 			g.noStream(w, r, 0, err)

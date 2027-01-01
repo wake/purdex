@@ -46,10 +46,10 @@ func (c *callerRequests) enter(w http.ResponseWriter, r *http.Request) (leave fu
 	}, true
 }
 
-// limited is next as one of a caller's few requests. It is open until the client has the answer, if next has given one.
-func (g *callerGateway) limited(next http.HandlerFunc) http.HandlerFunc {
+// limited is next as one of the few requests counted here. It is open until the client has the answer, if next has given one.
+func (c *callerRequests) limited(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		leave, ok := g.requests.enter(w, r)
+		leave, ok := c.enter(w, r)
 		if !ok {
 			return
 		}
@@ -61,13 +61,13 @@ func (g *callerGateway) limited(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// inSlot runs fn when no other read does, for all callers together: the engine's database has one connection, a list counts every
+// inSlot runs fn when no other read does in that slot, for all callers together: the engine's database has one connection, a list counts every
 // event there is, and a page is held in memory. False when fn has not ended well in time, and that is answered; what fn sets is then
 // not to be looked at, since it may still run. The slot is free only once fn has ended, however long that takes. Nothing is sent to
 // a client while it is held, so a slow one does not keep it.
-func (g *callerGateway) inSlot(w http.ResponseWriter, r *http.Request, fn func(context.Context)) bool {
+func (g *callerGateway) inSlot(w http.ResponseWriter, r *http.Request, slot chan struct{}, fn func(context.Context)) bool {
 	select {
-	case g.slot <- struct{}{}:
+	case slot <- struct{}{}:
 	case <-time.After(g.m.listSlotWait()):
 		callerError(w, http.StatusServiceUnavailable, "nex_busy")
 		return false
@@ -81,7 +81,7 @@ func (g *callerGateway) inSlot(w http.ResponseWriter, r *http.Request, fn func(c
 		ok := false
 		defer func() {
 			_ = recover() // nothing above this would, and the daemon would end
-			<-g.slot
+			<-slot
 			ended <- ok
 		}()
 		fn(ctx)
