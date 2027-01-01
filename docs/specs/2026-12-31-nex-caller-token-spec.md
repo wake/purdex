@@ -178,7 +178,7 @@ IP 白名單在認證之前，不在名單裡的來源照舊得到 403，和權�
 
 - **路徑**：`{id}` 必須是 ULID 的形狀，用它組出路徑。
 - **查詢參數**：嚴格解析，只留白名單內的參數，重新編碼。解析失敗回 400。
-- **body**：上限 512 KiB。只認白名單欄位，鍵名大小寫須完全相同，出現不認得或重複的欄位回 400 `field_not_allowed`。§6.1 列出名字的禁用欄位才寫出欄位名，其他一律不回顯，因為鍵名也是呼叫者送來的內容。檢查完重新序列化。
+- **body**：上限 512 KiB。只認白名單欄位，鍵名大小寫須完全相同，出現不認得或重複的欄位回 400 `field_not_allowed`（`labels` 裡重複的鍵回 `label_not_allowed`）。§6.1 列出名字的禁用欄位才寫出欄位名，其他一律不回顯，因為鍵名也是呼叫者送來的內容。檢查完重新序列化。
 - **標頭**：只帶 `Content-Type` 與 `Last-Event-ID`。`Authorization` 與 `X-Pdx-Client` 不往下傳。
 
 理由：Go 的 JSON 解碼不分大小寫，重複鍵取最後一個，Nexen 也會略過不認得的欄位。若檢查的是一份、執行的是另一份，就能用 `Sandbox_Profile` 這類寫法繞過。重建之後，引擎看到的就是檢查過的那一份。
@@ -192,18 +192,18 @@ IP 白名單在認證之前，不在名單裡的來源照舊得到 403，和權�
 | `provider` | 必帶，`claude` | 400 `provider_not_allowed` |
 | `sandbox_profile` | 必帶，`confined` | 400 `profile_not_allowed` |
 | `mounts` | 剛好一個，`role` 為 `cwd`，路徑見 §6.2 | 400 `cwd_not_allowed` |
-| `brief` | 必帶，不可空白，長度由 Nexen 檢查（64 KiB） | 400 |
+| `brief` | 必帶，不可空白，長度由 Nexen 檢查（64 KiB） | 400 `invalid_brief` |
 | `model`、`effort` | 必帶，要在登記的名單裡 | 400 `model_not_allowed`、`effort_not_allowed` |
 | `writable_paths` | 可不帶；每一項都要在登記的名單裡 | 400 `writable_path_not_allowed` |
 | `title` | 可帶 | |
-| `labels` | 可帶，鍵不可用 `pdx.` 開頭 | 400 `label_not_allowed` |
+| `labels` | 可帶，鍵不可用 `pdx.` 或 `purdex.` 開頭。後者是 Purdex 自己寫的：使用者把 execution 接到終端機時，模型與 effort 會先看 `purdex.model`、`purdex.effort`。`source` 可帶，它只決定 App 列表裡的分組 | 400 `label_not_allowed` |
 | `resume_session_id`、`start_idle`、`attachments`、`permission_timeout_s`、`origin`、`disable_auto_memory`，以及其他任何欄位 | 不准帶 | 400 `field_not_allowed` |
 
 等級不降級也不套預設：漏帶、空字串、別的名稱都直接拒絕。`confined` 在 Nexen 那邊也不會被降級，主機沒列出時回 400（`N/sandbox/profile.go` 的 `Clamp`）。所以就算這層檢查寫錯放過 `confined` 以外的值，那是我們的 bug，Nexen 不會替我們擋，這條一定要有測試。
 
 三個要不要限制的欄位：
 
-- **`writable_paths`：要，逐把登記名單，預設空的（不能寫任何檔）。** Nexen 以執行時的工作目錄解讀相對路徑，所以只有 `cwd` 剛好是登記的目錄時才准帶；選了子目錄又帶它，回 400 `writable_path_not_allowed`。否則同一個名稱在子目錄會變成另一個檔。 Nexen 只擋 `CLAUDE.md`、`.claude`、`.mcp.json` 這幾個名字，其他檔都能列。brief 是別人推過來的，不限制的話，拿到權杖的人可以覆寫目錄裡的任何資料檔。
+- **`writable_paths`：要，逐把登記名單，預設空的（不能寫任何檔）。** Nexen 以執行時的工作目錄解讀相對路徑，所以只有 `cwd` 剛好是登記的目錄時才准帶；選了子目錄又帶它（空陣列不算），回 400 `writable_path_not_allowed`。否則同一個名稱在子目錄會變成另一個檔。 Nexen 只擋 `CLAUDE.md`、`.claude`、`.mcp.json` 這幾個名字，其他檔都能列。brief 是別人推過來的，不限制的話，拿到權杖的人可以覆寫目錄裡的任何資料檔。
 - **`model`：要。** 它直接決定花費。漏帶時 CLI 會用自己的預設，那可能是最貴的，所以必帶。
 - **`effort`：要，理由同上。**
 
@@ -213,12 +213,15 @@ IP 白名單在認證之前，不在名單裡的來源照舊得到 403，和權�
 
 每次建立都做：
 
-1. 重新解析登記的目錄。結果和存的不同（被搬走、換成 symlink、磁碟沒掛上）就拒絕，不自動採用新位置。
-2. 要求的路徑必須是絕對路徑，用 `filepath.EvalSymlinks` 解析掉 symlink 與 `..`。
-3. 結果必須等於登記的目錄，或以「登記的目錄＋`/`」開頭。所以 `/a/chat-2` 不算在 `/a/chat` 底下。
-4. 把**解析後**的路徑交給 Nexen。
+1. 先只比名稱：`filepath.Clean` 之後必須等於登記的目錄，或以「登記的目錄＋`/`」開頭。所以 `/a/chat-2` 不算在 `/a/chat` 底下。不符就拒絕，不碰檔案系統，範圍外有沒有那個路徑因此問不出來。
+2. 再用 `filepath.EvalSymlinks` 解析，結果必須和第 1 步的字串完全相同。路徑上有任何 symlink 都拒絕，不管它指向哪裡、解不解析得了。
+3. 它必須是目錄。把這個字串交給 Nexen。
 
-Nexen 自己會再解析一次，並在每一輪啟動前重查（`N/execution/admission.go` 的 `recheckCwd`）。第 2 步和 Nexen 解析之間，本機上能改目錄的人仍可能換掉它。呼叫者自己做不到，因為 `confined` 只能寫一般檔案，不能建立 symlink。
+也就是：必須是登記的目錄或其下的真目錄，路徑上不可有 symlink。登記時存的是解析過的路徑，照登記值送就會過。登記的目錄不見了或換成 symlink 時一律拒絕，不採用新位置。
+
+Nexen 自己會再解析一次，並在每一輪啟動前重查（`N/execution/admission.go` 的 `recheckCwd`）。第 2 步和 Nexen 解析之間，本機上能改目錄的人仍可能換掉它。呼叫者自己做不到，因為 `confined` 只有讀檔、搜尋、寫檔、改檔這幾個工具，不能建立 symlink。
+
+比對的是名稱，不是目錄的身分。登記的位置換成另一個同名的真目錄時擋不住，例如磁碟卸載後，掛載點底下剛好有同名的目錄。這要本機上有人先放好那個目錄。
 
 所有失敗回同一個代碼，不說明路徑是否存在。
 
@@ -446,7 +449,7 @@ daemon 的 log 只寫呼叫者 id、名稱、動作與結果。
 |---|---|
 | `confined` 啟動時讓 CLI 拿不到帳號身分 | 已確認模型看得到帳號 email（§7.5）。可能的做法是給子行程獨立的設定目錄，可行性未驗 |
 | 委派可帶單輪時限 | 只有全主機一個設定，現在由 Purdex 巡查代替（§8.3） |
-| 列表可用 `principal_id` 過濾 | 現在靠 label 查、再逐筆核對（§7.3） |
+| 列表可用 `principal_id` 過濾 | 現在靠 label 查、再逐筆核對（§7.3）。數同時執行數時也一樣（§8.1）：管理者若建了超過 500 筆帶某個呼叫者 label、又在排隊或執行中的 execution，那個呼叫者會一直收到 `caller_busy`。呼叫者自己造不出這種列（§6.1） |
 | 列表只算當頁的事件數 | 現在每次列表都掃整張事件表。Purdex 只限制呼叫者合計同時一個讀取、等不到名額回 503 `nex_busy` |
 | 事件頁有位元組上限 | 現在只限筆數，整頁先進記憶體。超過 32 MiB 回 502 `response_too_large`，要縮小 `limit` |
 | 引擎自己的 log 不寫錯誤原文 | 標題刷新失敗等會寫出路徑。只在主機的 log 裡，不會給呼叫者 |

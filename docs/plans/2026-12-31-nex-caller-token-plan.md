@@ -327,7 +327,11 @@ func (m *Module) admitTurn(ctx context.Context, callerID, action, execID string)
 
 ## PR 4：寫入
 
-分支 `nex-caller-p4`。
+分三張，能停先於能開始，這樣任何一版都不會開得了卻停不掉（2027-01-01 與 lead 定案，和下面任務的編號順序不同）：
+
+1. P4a（分支 `nex-caller-p4a`）：P4-1，加 P4-2 的 `buildCreate`。純檢查與重組，不開路由。
+2. P4b：P4-3 裡不走 `runTurn` 的路由，以及寫入請求的本文處理。每條都要有「別人的 execution」的測試。
+3. P4c：`runTurn`、建立、送訊息。准入查引擎時走共用的讀取名額，要有測試。真機驗收前先問 lead。
 
 ### P4-1 嚴格的 JSON 與目錄比對
 
@@ -336,7 +340,7 @@ func (m *Module) admitTurn(ctx context.Context, callerID, action, execID string)
 ```go
 const callerBodyMax = 512 << 10
 func strictObject(body []byte, allowed ...string) (map[string]json.RawMessage, *refusal)
-func resolveCallerCwd(registered, asked string) (string, bool) // §6.2
+func callerCwdPath(registered, asked string) (string, bool) // §6.2
 ```
 
 - `strictObject` 用 `json.Decoder` 逐 token 讀最上層：不是物件、有尾巴、重複鍵、名單外的鍵都拒絕。只有 §6.1 列出名字的禁用欄位才在錯誤裡寫出欄位名，其他不回顯。`mounts` 的元素用同一個函式再查一次，只准 `path`、`role`、`writable`。
