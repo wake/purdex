@@ -69,7 +69,7 @@ func (m *Module) sessionSubmit(w http.ResponseWriter, r *http.Request, reset boo
 		fail(w, http.StatusBadRequest, "bad_reset")
 		return
 	}
-	text, code := sanitizePrompt(in.Text) // the one sanitiser; a leading "/" or "!" is refused in both modes
+	text, code := sanitizePrompt(in.Text) // the one sanitiser; a slash command or a "!" line is refused in both modes
 	if code != "" {
 		fail(w, http.StatusBadRequest, code)
 		return
