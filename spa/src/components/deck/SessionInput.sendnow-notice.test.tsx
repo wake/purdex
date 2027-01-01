@@ -59,6 +59,19 @@ describe('the result of a send now', () => {
     expect(hint() ?? '').toMatch(/not ready/)
   })
 
+  it('and a failed attachment that both came while the input was away are both there, once', async () => {
+    await act(async () => { startUploads(KEY, () => Promise.reject(new Error('boom')), [new File(['x'], 'a.txt')]); await vi.advanceTimersByTimeAsync(0) })
+    await say(refused)
+    const a = render(input)
+    const lines = () => screen.queryAllByTestId('session-input-hint').map((e) => e.textContent)
+    expect(lines()).toEqual([expect.stringContaining('a.txt'), expect.stringMatching(/not ready/)])
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'x' } })
+    expect(lines()).toEqual([])
+    a.unmount()
+    render(input)
+    expect(lines()).toEqual([])
+  })
+
   it('says the link is down when nothing could be asked', async () => {
     queue().setEvidence({ ...live, live: false, linked: false })
     render(input)

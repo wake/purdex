@@ -101,8 +101,11 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
   const queue = sendQueueFor(dKey, adapter.port)
   const entries = useSyncExternalStore(queue.subscribe, queue.entries)
   const [draft, setDraft] = useState(() => readDraft(dKey) ?? '')
-  // `sendNow`: a send now put it there, and only such a one may a later send now take away
-  const [hint, setHint] = useState<(OutcomeMessage & { sendNow?: true }) | null>(null)
+  const [hint, setHint] = useState<OutcomeMessage | null>(null)
+  // a send now's result has its own line: it and a failed upload can both be waiting on return
+  const [sent, setSent] = useState<OutcomeMessage | null>(null)
+  /** What the person just did says this, or nothing: both lines give way. */
+  const say = (m: OutcomeMessage | null) => { setHint(m); setSent(null) }
   const guard = useRef(new DestructiveGuard())
   // Send now (D8): Ctrl+Enter, or Ctrl+X then Ctrl+S inside the chord window. The live capability decides: without it Ctrl+Enter is a plain Enter.
   const canSendNow = adapter.sendNow !== undefined && capabilities?.send_now === 'keys'
@@ -168,14 +171,14 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
   // The queue is driven by the pane (`useSendQueueDriver`, under every view); this input only types and shows.
   // the live capability is the only authority: a 409 no_mod fails that one message and disables nothing by itself
   const noMod = !adapter.canSend(capabilities)
-  const change = (v: string, caret?: number) => { setDraft(v); writeDraft(dKey, v, caret); reconcileAttachments(dKey, v); setHint(null); if (v !== '') discardCleared(dKey) } // typing something new ends the undo window
+  const change = (v: string, caret?: number) => { setDraft(v); writeDraft(dKey, v, caret); reconcileAttachments(dKey, v); say(null); if (v !== '') discardCleared(dKey) } // typing something new ends the undo window
   const canUndoClear = useHasCleared(dKey)
   const restoreCleared = () => {
     const text = undoClear(dKey)
     if (text === null) return
     setDraft(text)
     setChips(readAttachments(dKey))
-    setHint(null)
+    say(null)
     box.current?.focus()
   }
 
@@ -201,13 +204,13 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
   }
 
   const send = () => {
-    if (lockedReason) { setHint({ key: 'execution.input.disconnected', tone: 'warn' }); return }
+    if (lockedReason) { say({ key: 'execution.input.disconnected', tone: 'warn' }); return }
     // a message sent while a file is still on its way would leave without it
-    if (uploading.length > 0) { setHint({ key: 'deck.attach.busy', tone: 'warn' }); return }
+    if (uploading.length > 0) { say({ key: 'deck.attach.busy', tone: 'warn' }); return }
     // the draft holds the short `[Image #N]`; what is sent is the marker the agent reads (the draft itself stays as it is until it is sent)
     const plan = planSend(expandPlaceholders(draft, shown))
-    if (!plan.ok) { if (plan.refusal !== 'empty') setHint({ key: REFUSAL_KEY[plan.refusal], tone: 'warn' }); return }
-    if (guard.current.check(plan.text) === 'confirm') { setHint({ key: 'deck.send.confirm', tone: 'warn' }); return }
+    if (!plan.ok) { if (plan.refusal !== 'empty') say({ key: REFUSAL_KEY[plan.refusal], tone: 'warn' }); return }
+    if (guard.current.check(plan.text) === 'confirm') { say({ key: 'deck.send.confirm', tone: 'warn' }); return }
     // the queue keeps the box as typed (placeholders) and its chips (previews alive) while the App holds the message: Undo and Up bring it back whole
     queue.enqueue(plan.text, { draft, chips: takeAttachments(dKey) })
     discardCleared(dKey)
@@ -220,11 +223,12 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
     setDraft(readDraft(dKey) ?? '')
     setChips(readAttachments(dKey))
     setHint(null)
+    setSent(null)
     box.current?.focus()
   }), [dKey])
   const undo = (id: string) => { takeBackHeld(dKey, queue, id) }
   const tb = useTakeBackState(dKey)
-  const interrupt = async () => setHint(outcomeMessage(await queue.interrupt()))
+  const interrupt = async () => say(outcomeMessage(await queue.interrupt()))
   // The queue remembers a press and runs it once, maybe long after (send-now-intent.ts); how it ended is taken from it once, here or on return.
   // A layout effect: the subscription of a pane that was just hidden must be gone before anything else can tell it.
   useLayoutEffect(() => {
@@ -232,19 +236,17 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
     const tell = () => {
       const n = queue.takeSendNowNotice()
       if (!n) return
-      if (n.kind !== 'nothing_to_send') { setHint({ ...sendNowMessage(n), sendNow: true }); return }
+      if (n.kind !== 'nothing_to_send') { setSent(sendNowMessage(n)); return }
       // it never sends the draft: say so when there is one, read as it is now
       const text = readDraft(dKey) ?? ''
       const drafted = text.trim() !== '' || visibleAttachments(text, readAttachments(dKey)).length > 0 || uploadsOf(dKey).length > 0
-      if (drafted) setHint({ key: 'deck.sendnow.draft_only', tone: 'warn', sendNow: true })
-      else setHint((h) => (h?.sendNow ? null : h))
+      setSent(drafted ? { key: 'deck.sendnow.draft_only', tone: 'warn' } : null)
     }
     tell()
     return queue.subscribe(tell)
   }, [queue, dKey, active])
   const sendNow = () => { if (adapter.sendNow) queue.sendNow(adapter.sendNow) }
 
-  const hintText = hint ? t(hint.key, hint.params) : ''
   return (
     <div data-testid="session-input">
       {!pendingInStream && <QueuedMessages entries={entries} onUndo={undo} onTakeBack={canTakeBack(dKey) ? () => { void takeBackQueued(dKey, queue) } : undefined} busy={tb.busy} onResend={(id) => { queue.resend(id) }} onSwitchToTerminal={onSwitchToTerminal} onDismiss={(id) => queue.dismiss(id)} />}
@@ -255,7 +257,7 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
         </div>
       ) : (
         <div>
-          {hintText && <div data-testid="session-input-hint" role="status" className={`mb-1 px-3 pt-1 deck-t-down ${hint?.tone === 'error' ? 'text-status-error' : 'text-text-muted'}`}>{hintText}</div>}
+          {[hint, sent].map((m, i) => m && <div key={i} data-testid="session-input-hint" role="status" className={`mb-1 px-3 pt-1 deck-t-down ${m.tone === 'error' ? 'text-status-error' : 'text-text-muted'}`}>{t(m.key, m.params)}</div>)}
           {(shown.length > 0 || uploading.length > 0) && (
             // v3: tinted only, apart from the messages above (a top line would double the input row's own line)
             <div data-testid="attachment-area" className="flex flex-wrap gap-2 bg-text-primary/5 px-3 py-2">
@@ -318,7 +320,7 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
                 if (e.key === 'Escape' && (draft !== '' || uploading.length > 0)) { // what is on screen (hidden chips ride along with a clear, but do not by themselves take an Esc)
                   e.preventDefault(); e.stopPropagation()
                   clearDraft(dKey)
-                  setDraft(''); setChips([]); setHint(null)
+                  setDraft(''); setChips([]); say(null)
                   return
                 }
                 if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && hasCleared(dKey)) { e.preventDefault(); restoreCleared() }
@@ -344,7 +346,7 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
                   if (!step) return
                   e.preventDefault()
                   atEnd.current = true
-                  setDraft(step.draft); setChips(readAttachments(dKey)); setHint(null)
+                  setDraft(step.draft); setChips(readAttachments(dKey)); say(null)
                 }
               }}
               style={{ overflowWrap: 'anywhere' }}
