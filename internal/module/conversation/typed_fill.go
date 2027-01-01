@@ -75,11 +75,27 @@ func (m *Module) fillSubmit(w http.ResponseWriter, r *http.Request, c *typedCtx,
 	}
 }
 
-// enter: the fill is in the composer. C1: only a fresh result and a light that is still not waiting get an Enter; the
-// `entering` mark is written before the keys go out (the at-most-once line).
+// fillFresh: the accepted fill is still recent enough for an Enter (C1).
+func fillFresh(res promptq.Result, now time.Time) bool {
+	return res.ReceivedAt > 0 && now.Sub(time.UnixMilli(res.ReceivedAt)) <= enterFreshness
+}
+
+// enter: the fill is in the composer. C1: only a fresh result, a composer that still reads exactly our text and a light
+// that is still not waiting get an Enter; the `entering` mark is written before the keys go out (the at-most-once line).
 func (m *Module) enter(w http.ResponseWriter, c *typedCtx, res promptq.Result, tune typedTuning) {
 	td := c.td
-	if res.ReceivedAt <= 0 || tune.now().Sub(time.UnixMilli(res.ReceivedAt)) > enterFreshness {
+	if !fillFresh(res, tune.now()) {
+		m.cleanAndRefuse(w, c, "stale")
+		return
+	}
+	// The person may have typed over or sent our text since the fill. Not the request's context: a hang-up must not stop the Enter.
+	left := time.UnixMilli(res.ReceivedAt).Add(enterFreshness).Sub(tune.now())
+	ctx, cancel := context.WithTimeout(context.Background(), min(enterReadTimeout, left))
+	asked := tune.now()
+	now, readErr := td.q.Read(ctx, c.owner.SessionID)
+	cancel()
+	// A late answer can be ready together with the expired context and still come back accepted: the clock decides.
+	if tune.now().Sub(asked) > enterReadTimeout || readErr != nil || now.Status != promptq.Accepted || now.Truncated || now.Text != c.text {
 		m.cleanAndRefuse(w, c, "stale")
 		return
 	}
@@ -90,6 +106,10 @@ func (m *Module) enter(w http.ResponseWriter, c *typedCtx, res promptq.Result, t
 	}
 	if st == "waiting" {
 		m.cleanAndRefuse(w, c, "waiting")
+		return
+	}
+	if !fillFresh(res, tune.now()) { // the read took its share
+		m.cleanAndRefuse(w, c, "stale")
 		return
 	}
 	if err := td.q.MarkEntering(c.id); err != nil {

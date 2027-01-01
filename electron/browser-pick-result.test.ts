@@ -23,7 +23,9 @@ describe('readPicked', () => {
 
   it('does not call what an array brought along', () => {
     const outline = Object.assign(['<a>'], { slice: 1, every: 1, map: 1, forEach: 1, [Symbol.iterator]: 1 })
-    expect(readPicked({ ...GOOD, outline })?.outline).toEqual(['<a>'])
+    let got: ReturnType<typeof readPicked> = null
+    expect(() => { got = readPicked({ ...GOOD, outline }) }).not.toThrow()
+    expect(got).toMatchObject({ outline: ['<a>'] })
   })
 
   it('drops an over-long selector whole, and cuts the outline both ways', () => {

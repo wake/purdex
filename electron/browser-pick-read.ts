@@ -36,18 +36,17 @@ const { setStart, setEnd, getClientRects } = Range.prototype
 const attr = (el: Element, name: string): string => getAttribute.call(el, name) ?? ''
 const editable = (el: Element): boolean => el instanceof HTMLElement && isContentEditable(el)
 const closedDetails = (el: Element): boolean => localName(el) === 'details' && getAttribute.call(el, 'open') === null
-/** checkVisibility says no to every `display: contents`, which has no box but shows what is in it. */
-export const visible = (el: Element): boolean => {
-  if (checkVisibility.call(el, { opacityProperty: true, visibilityProperty: true })) return true
-  if (getComputedStyle(el).visibility !== 'visible') return false
-  let box: Element | null = el
-  while (box && getComputedStyle(box).display === 'contents') {
-    box = parentElement(box)
-    if (box && closedDetails(box)) return false
-  }
-  // Its own visibility is known; that of the box around it does not reach it.
-  return !!box && box !== el && checkVisibility.call(box, { opacityProperty: true })
+const boxless = (el: Element): boolean => getComputedStyle(el).display === 'contents'
+const boxShown = (el: Element): boolean => checkVisibility.call(el, { opacityProperty: true })
+/** Whether the nearest box around `el` is shown, apart from its `visibility`: an element can set its own. */
+const aroundShown = (el: Element): boolean => {
+  for (let at = parentElement(el); at && !closedDetails(at); at = parentElement(at)) if (!boxless(at)) return boxShown(at)
+  return false
 }
+/** checkVisibility says no to every `display: contents`, which has no box but shows what is in it. */
+export const visible = (el: Element, around = () => aroundShown(el)): boolean =>
+  checkVisibility.call(el, { opacityProperty: true, visibilityProperty: true }) ||
+  (boxless(el) && getComputedStyle(el).visibility === 'visible' && around())
 /** A closed <details> still gives its text a box; text a shadow root has no slot for gets none. Blank text goes through: it parts words. */
 const shownText = (text: Node, data: string, parent: Element): boolean => {
   if (closedDetails(parent)) return false
@@ -116,10 +115,11 @@ function selectorOf(el: Element): string {
 
 /** http(s) without credentials, query or fragment, just the path on the page's own site; else only the scheme. */
 function safeAddress(value: string): string {
+  const [bare] = value.slice(0, MAX_CHARS).split(/[?#]/, 1)
   // An inlined file, not worth parsing.
-  if (value.length > MAX_CHARS) return /^[a-z][a-z\d+.-]*:/i.exec(value)?.[0].toLowerCase() ?? ''
+  if (bare.length === MAX_CHARS) return /^[a-z][a-z\d+.-]{0,30}:/i.exec(bare)?.[0].toLowerCase() ?? ''
   try {
-    const url = new URL(value, baseURI(document))
+    const url = new URL(bare, baseURI(document))
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return url.protocol
     return url.origin === new URL(documentURL(document)).origin ? url.pathname : url.origin + url.pathname
   } catch {
@@ -153,8 +153,11 @@ export function readElement(el: Element): PickedElement {
     truncated = true
     return cut(s, max)
   }
-  const walk = (node: Element, depth: number): void => {
-    const shown = visible(node)
+  // `around` is handed down, so that nested boxless elements do not each walk up again.
+  const walk = (node: Element, depth: number, around: () => boolean): void => {
+    const shown = visible(node, around)
+    let inside: boolean | undefined
+    const aroundChild = () => (inside ??= !closedDetails(node) && (boxless(node) ? around() : boxShown(node)))
     if (!depth) named = shown
     if (shown && depth <= 2) {
       if (outline.length < PICK_LIMITS.outlineLines) outline.push(within(outlineLine(node, depth, typed), PICK_LIMITS.outlineLine))
@@ -183,12 +186,12 @@ export function readElement(el: Element): PickedElement {
         const block = localName(inner) === 'br' || !/^(inline|contents)/.test(getComputedStyle(inner).display)
         const part = () => { if (block && text && !text.endsWith(' ')) text += ' ' }
         part()
-        walk(inner, depth + 1)
+        walk(inner, depth + 1, aroundChild)
         part()
       }
     }
   }
-  walk(el, 0)
+  walk(el, 0, () => aroundShown(el))
 
   const selector = selectorOf(el)
   if (!selector || selector.length > PICK_LIMITS.selector) truncated = true

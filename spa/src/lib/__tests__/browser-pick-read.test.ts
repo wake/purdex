@@ -4,12 +4,14 @@ import { readElement } from '../../../../electron/browser-pick-read'
 
 // jsdom has no layout and none of these; all must exist before the reader takes them off the prototypes.
 const h = vi.hoisted(() => {
-  const counts = { visibility: 0, queries: 0 }
+  const counts = { visibility: 0, queries: 0, styles: 0 }
+  const styleOf = getComputedStyle
+  vi.stubGlobal('getComputedStyle', (el: Element) => { counts.styles++; return styleOf(el) })
   const hidden = (el: Element, seen = true): boolean => {
-    const { display, visibility, opacity } = getComputedStyle(el)
+    const { display, visibility, opacity } = styleOf(el)
     return display === 'none' || (seen && visibility === 'hidden') || opacity === '0' || (!!el.parentElement && hidden(el.parentElement, false))
   }
-  Element.prototype.checkVisibility = function (o) { counts.visibility++; return !hidden(this, !!o?.visibilityProperty) && getComputedStyle(this).display !== 'contents' }
+  Element.prototype.checkVisibility = function (o) { counts.visibility++; return !hidden(this, !!o?.visibilityProperty) && styleOf(this).display !== 'contents' }
   Object.defineProperty(HTMLElement.prototype, 'isContentEditable', {
     configurable: true,
     get(this: HTMLElement) { return !!this.closest('[contenteditable]:not([contenteditable="false"])') },
@@ -25,7 +27,7 @@ const page = (html: string) => { document.body.innerHTML = html }
 const $ = (s: string) => document.body.querySelector(s)!
 const read = (s: string) => readElement($(s))
 
-beforeEach(() => { h.counts.visibility = 0; h.counts.queries = 0 })
+beforeEach(() => { Object.assign(h.counts, { visibility: 0, queries: 0, styles: 0 }) })
 
 describe('selector', () => {
   it.each([
@@ -69,6 +71,13 @@ describe('what is never collected', () => {
     expect(read('p')).toMatchObject({ selector: 'p', truncated: true })
     page(`<img src="data:image/png;base64,${'A'.repeat(6000)}">`)
     expect(read('img').outline).toEqual(['<img src="data:">'])
+    page(`<a href="https://u:p@other.test/checkout?t=${'A'.repeat(6000)}">x</a>`)
+    expect(read('a').outline).toEqual(['<a href="https://other.test/checkout">'])
+  })
+  it('asks for styles in proportion to the nodes, however deep the boxless ones nest', () => {
+    page(`<section>${'<i style="display:contents">'.repeat(100)}shown${'</i>'.repeat(100)}</section>`)
+    expect(read('section').text).toBe('shown')
+    expect(h.counts.styles).toBeLessThan(100 * 10)
   })
   it('leaves out text that gets no box, and what a closed <details> holds', () => {
     page('<section>shown<details>secret<summary>more</summary></details><div id="unslotted">secret</div></section>')
@@ -139,6 +148,9 @@ describe('the result', () => {
   it('is not fooled by fields and images that shadow DOM properties', () => {
     page(`<img name="querySelectorAll"><img name="documentElement"><form id="f" title="T">ok
       <input name="id"><input name="localName"><input name="getAttribute"><input name="childNodes"><input name="firstChild"></form>`)
+    // What a browser does for a form's fields, and jsdom does not (its own selector engine reads the other two).
+    for (const name of ['getAttribute', 'childNodes', 'firstChild']) Object.defineProperty($('form'), name, { value: $(`[name=${name}]`) })
+    expect(() => read('form')).not.toThrow()
     expect(read('form')).toMatchObject({ tag: 'form', selector: '#f', name: 'T', text: 'ok' })
   })
 
