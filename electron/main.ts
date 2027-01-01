@@ -13,6 +13,7 @@ import { registerTrayIpc } from './tray-ipc'
 import { registerBadgeIpc } from './badge-ipc'
 import { registerAvatarIpc } from './avatar-ipc'
 import { registerLinkPreviewIpc } from './link-preview-ipc'
+import { registerUnresolvedSendsIpc } from './unresolved-sends-ipc'
 import { loadAppPrefs } from './app-prefs'
 import { startPresence, type PresenceHandle } from './presence/start'
 import { getAppInfo, checkUpdate, applyUpdate, streamCheck } from './updater'
@@ -378,6 +379,7 @@ if (!gotInstanceLock) {
     registerBadgeIpc()
     registerAvatarIpc()
     registerLinkPreviewIpc(windowManager)
+    registerUnresolvedSendsIpc(windowManager)
     // Push presence (PA-2): the Mac reports "at the computer" from the main process, which outlives
     // every window. Tokens handed over by the renderer stay in memory here.
     presence = startPresence({
