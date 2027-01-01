@@ -28,7 +28,8 @@ const nextElement = getter<Element | null>(Element.prototype, 'nextElementSiblin
 const textData = getter<string>(CharacterData.prototype, 'data')
 const isContentEditable = getter<boolean>(HTMLElement.prototype, 'isContentEditable')
 const { getAttribute, getBoundingClientRect, checkVisibility } = Element.prototype
-const { querySelectorAll } = Document.prototype
+const { querySelectorAll, createRange } = Document.prototype
+const { selectNodeContents, getClientRects } = Range.prototype
 
 const attr = (el: Element, name: string): string => getAttribute.call(el, name) ?? ''
 const editable = (el: Element): boolean => el instanceof HTMLElement && isContentEditable(el)
@@ -37,6 +38,14 @@ const visible = (el: Element, parentShown: () => boolean): boolean => {
   if (checkVisibility.call(el, { opacityProperty: true, visibilityProperty: true })) return true
   const { display, visibility } = getComputedStyle(el)
   return display === 'contents' && visibility === 'visible' && parentShown()
+}
+/** A closed <details> still gives its text a box; text a shadow root has no slot for gets none. Blank text goes through: it parts words. */
+const shownText = (text: Node, data: string, parent: Element): boolean => {
+  if (localName(parent) === 'details' && getAttribute.call(parent, 'open') === null) return false
+  if (!data.trim()) return true
+  const range = createRange.call(document)
+  selectNodeContents.call(range, text)
+  return getClientRects.call(range).length > 0
 }
 const shownAbove = (el: Element): boolean => {
   const parent = parentElement(el)
@@ -151,6 +160,7 @@ export function readElement(el: Element): PickedElement {
       if (nodeType(child) === Node.TEXT_NODE) {
         if (silent || full) continue
         const data = textData(child)
+        if (!shownText(child, data, node)) continue
         if (data.length > 5000) truncated = true
         text = oneLine(text + data.slice(0, 5000)).trimStart()
       } else if (nodeType(child) === Node.ELEMENT_NODE) {
@@ -158,7 +168,12 @@ export function readElement(el: Element): PickedElement {
         if (SKIPPED.has(localName(inner)) || attr(inner, 'type').toLowerCase() === 'hidden' || (!typed && editable(inner))) continue
         // Below the outline only text is left to find.
         if (depth >= 2 && (typed || full)) continue
+        // Blocks are apart on the page with or without white space between their tags.
+        const block = !/^(inline|contents)/.test(getComputedStyle(inner).display)
+        const part = () => { if (block && text && !text.endsWith(' ')) text += ' ' }
+        part()
         walk(inner, depth + 1, () => shown)
+        part()
       }
     }
   }

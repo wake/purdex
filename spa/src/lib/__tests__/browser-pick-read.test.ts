@@ -14,6 +14,7 @@ const h = vi.hoisted(() => {
     configurable: true,
     get(this: HTMLElement) { return !!this.closest('[contenteditable]:not([contenteditable="false"])') },
   })
+  Range.prototype.getClientRects = function () { return (this.startContainer.parentElement?.id === 'unslotted' ? [] : [{}]) as unknown as DOMRectList }
   vi.stubGlobal('CSS', { escape: (s: string) => s.replace(/[^\w-]/g, '\\$&') })
   const query = Document.prototype.querySelectorAll
   Document.prototype.querySelectorAll = function (this: Document, s: string) { counts.queries++; return query.call(this, s) } as typeof query
@@ -57,6 +58,18 @@ describe('what is never collected', () => {
     '<noscript>secret</noscript>', '<template>secret</template>', '<!-- secret -->', '<p style="display:none">secret</p>',
     '<p style="visibility:hidden" title="secret">secret</p>', '<p style="opacity:0"><b>secret</b></p>',
   ]
+  it('leaves out text that gets no box, and what a closed <details> holds', () => {
+    page('<section>shown<details>secret<summary>more</summary></details><div id="unslotted">secret</div></section>')
+    expect(read('section').text).toBe('shown more')
+    page('<section><details open>shown</details></section>')
+    expect(read('section').text).toBe('shown')
+  })
+  it('parts the words of blocks, not those of inline elements', () => {
+    page('<section><h1>Ti<b>tle</b></h1><p>Body</p></section>')
+    expect(read('section').text).toBe('Title Body')
+    page(`<section><p>a</p>${'<p></p>'.repeat(600)}<p>b</p></section>`)
+    expect(read('section').text).toBe('a b')
+  })
   it('reads through display: contents, unless what is around it is hidden', () => {
     page('<section><div style="display:contents">shown</div></section>')
     expect(read('section').text).toBe('shown')
