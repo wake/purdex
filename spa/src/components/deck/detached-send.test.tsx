@@ -17,6 +17,7 @@ const entry = (detached: boolean): ConversationEntry => ({
 })
 const footer: DeckViewProps['footer'] = (ctx) => <SessionInput {...ctx} pendingInStream />
 const returnToLive = vi.fn(async () => true)
+const cancelJump = vi.fn()
 
 const views = {
   deck: (detached: boolean) => <DeckView paneId="p-send" hostId="h" sessionId="s" entry={entry(detached)} footer={footer} />,
@@ -31,7 +32,8 @@ const send = async () => {
 beforeEach(() => {
   HTMLElement.prototype.scrollTo = (() => {}) as never
   returnToLive.mockClear()
-  useConversationStore.setState({ returnToLive, loadBefore: vi.fn(async () => {}) })
+  cancelJump.mockClear()
+  useConversationStore.setState({ returnToLive, cancelJump, loadBefore: vi.fn(async () => {}) })
 })
 afterEach(() => { cleanup(); clearAllDrafts(); clearAllSendQueues(); forgetScrollMemosWithPrefix('p-send'); vi.useRealTimers() })
 
@@ -52,6 +54,7 @@ describe.each(['deck', 'chat'] as const)('sending from a history window in the %
     await send()
     expect(screen.getByTestId('queued-message')).toBeInTheDocument()
     expect(returnToLive).not.toHaveBeenCalled()
+    expect(cancelJump).not.toHaveBeenCalled() // a jump still being read is not the send's to drop
   })
 
   it('sending a failed message again goes back too', async () => {
