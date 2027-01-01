@@ -166,6 +166,11 @@ func (m *Module) sessionSubmit(w http.ResponseWriter, r *http.Request, reset boo
 	}
 	err = ready()
 	if reset && errors.Is(err, tmux.ErrPaneBusy) { // leave copy / view mode; another mode stays and is still busy
+		if !td.q.HasOwner(again.SessionID) { // the mod left meanwhile: the scroll position cannot be given back
+			cancelReady()
+			refuse(w, http.StatusConflict, "no_owner_yet")
+			return
+		}
 		if err = td.keys.CancelPaneMode(readyCtx, info.TmuxID, in.ExpectedTmuxInstance, again.TmuxPaneID); err == nil {
 			err = ready()
 		}

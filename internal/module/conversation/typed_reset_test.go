@@ -173,11 +173,16 @@ func TestTypedReset_AScrolledPaneIsLeftOnceAndOnlyForAReset(t *testing.T) {
 		{"a mode that stays", "pane_busy", true, func(k *tKeys) { k.stuck = true }, 1, 2},
 		{"the cancel cannot run", "tmux_unavailable", true, func(k *tKeys) { k.cancelErr = errors.New("tmux gone") }, 1, 1},
 		{"another tmux server", "generation", true, func(k *tKeys) { k.notNow = tmux.ErrGenerationMismatch }, 0, 1},
+		{"the mod leaves during the check", "no_owner_yet", true, nil, 0, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			te := newTEnv(t)
 			te.keys.notNow = tmux.ErrPaneBusy
-			c.prep(te.keys)
+			if c.prep == nil {
+				te.keys.onCheck = te.owners.drop
+			} else {
+				c.prep(te.keys)
+			}
 			var w *httptest.ResponseRecorder
 			if c.reset {
 				w = te.reset("c1", nil)
