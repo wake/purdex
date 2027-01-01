@@ -223,7 +223,8 @@ func TestCallersAdmin_Validation(t *testing.T) {
 func TestCallersAdmin_Revoke(t *testing.T) {
 	f := newCallersFixture(t, nil)
 	id, token := f.create(t, "chat")
-	for _, want := range []string{`{"revoked":true}`, `{"revoked":false}`} {
+	for _, want := range []string{`{"revoked":true,"stopped":[],"failed":[],"pending":false,"engine":false}`,
+		`{"revoked":false,"stopped":[],"failed":[],"pending":false,"engine":false}`} {
 		rec := f.do(adminCtx, "DELETE", "/api/nex-callers/"+id, "")
 		assert.Equal(t, http.StatusOK, rec.Code)
 		assert.JSONEq(t, want, rec.Body.String())
@@ -242,7 +243,7 @@ func TestCallersAdmin_EngineDown(t *testing.T) {
 	f := newCallersFixture(t, errors.New("boom"))
 	id, _ := f.create(t, "chat")
 	assert.Contains(t, f.do(adminCtx, "GET", "/api/nex-callers", "").Body.String(), id)
-	assert.JSONEq(t, `{"revoked":true}`, f.do(adminCtx, "DELETE", "/api/nex-callers/"+id, "").Body.String())
+	assert.JSONEq(t, `{"revoked":true,"stopped":[],"failed":[],"pending":false,"engine":false}`, f.do(adminCtx, "DELETE", "/api/nex-callers/"+id, "").Body.String())
 }
 
 func TestCallersAdmin_StoreDown(t *testing.T) {

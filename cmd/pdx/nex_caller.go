@@ -148,16 +148,32 @@ func runNexCallerCmd(ctx context.Context, args []string, stdout, stderr io.Write
 			return usage("revoke takes one id, as `pdx nex caller list` shows it")
 		}
 		run = func(c *daemonclient.Client) int {
-			revoked, err := revokeNexCaller(ctx, c, fs.Arg(0))
+			out, err := revokeNexCaller(ctx, c, fs.Arg(0))
 			if err != nil {
 				return nexCallerFailed(stderr, err)
 			}
 			state := "revoked"
-			if !revoked {
+			if !*out.Revoked {
 				state = "was already revoked"
 			}
 			fmt.Fprintf(stdout, "%s %s\n", fs.Arg(0), state)
-			return ExitOK
+			if len(out.Stopped) > 0 {
+				fmt.Fprintf(stdout, "stopped: %s\n", sanitizeCell(strings.Join(out.Stopped, " ")))
+			}
+			if out.Engine != nil && !*out.Engine {
+				fmt.Fprintln(stderr, "pdx nex caller: the engine is not running, so its executions were not looked at")
+			}
+			if len(out.Failed) == 0 && !out.Pending {
+				return ExitOK
+			}
+			if len(out.Failed) > 0 {
+				fmt.Fprintf(stderr, "pdx nex caller: not stopped yet: %s\n", sanitizeCell(strings.Join(out.Failed, " ")))
+			}
+			if out.Pending {
+				fmt.Fprintln(stderr, "pdx nex caller: there may be executions that were not looked at")
+			}
+			fmt.Fprintln(stderr, "pdx nex caller: the token no longer works; the daemon goes on stopping what runs every 5 seconds, and the same command tries it at once")
+			return ExitError
 		}
 	default:
 		return usage(fmt.Sprintf("unknown subcommand %q", args[0]))
@@ -270,13 +286,20 @@ func refusedCreate(err error) bool {
 	return errors.Is(err, daemonclient.ErrUnsupported) || errors.Is(err, syscall.ECONNREFUSED)
 }
 
-func revokeNexCaller(ctx context.Context, c *daemonclient.Client, id string) (bool, error) {
-	var out struct{ Revoked *bool }
+// revokedCaller is the daemon's answer. An older one has only Revoked.
+type revokedCaller struct {
+	Revoked         *bool
+	Stopped, Failed []string
+	Pending         bool
+	Engine          *bool
+}
+
+func revokeNexCaller(ctx context.Context, c *daemonclient.Client, id string) (out revokedCaller, err error) {
 	status, err := c.Do(ctx, http.MethodDelete, nexCallersPath+"/"+id, nil, &out, daemonclient.Idempotent())
 	if err == nil && (status != http.StatusOK || out.Revoked == nil) {
 		err = errors.New("the daemon's answer does not say the caller was revoked")
 	}
-	return err == nil && *out.Revoked, err
+	return out, err
 }
 
 func listNexCallers(ctx context.Context, c *daemonclient.Client, stdout, stderr io.Writer) int {

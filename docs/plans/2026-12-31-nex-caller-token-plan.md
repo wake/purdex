@@ -413,7 +413,7 @@ func (g *callerGateway) runTurn(w http.ResponseWriter, r *http.Request, c caller
 
 ### P5-1 巡查一次 ⟳
 
-**Files:** Create `internal/module/nex/caller_sweep.go`、`caller_sweep_test.go`。Modify `engine_iface.go`（`nexStore` 加 `LiveTurn(ctx, id) (store.Turn, bool, error)` 與 `ExecutionsWithPendingTurns(ctx) ([]string, error)`）、`handoff_fakes_test.go`。
+**Files:** Create `internal/module/nex/caller_sweep.go`、`caller_sweep_test.go`。Modify `engine_iface.go`（新介面 `nexTurns`：`RunningTurns`、`ExecutionsWithPendingTurns`）。
 
 ```go
 const callerSweepEvery = 5 * time.Second
@@ -424,7 +424,7 @@ func callerStopFor(c callerdb.Caller, known bool, turn store.Turn, live bool, no
 func (m *Module) stopCallerExecution(ctx context.Context, exec store.Execution, st callerStop) error
 ```
 
-- 候選是 `queued`、`running`，加上 `ExecutionsWithPendingTurns` 回的（狀態可能是 `idle`）；撤銷與巡查共用同一個找候選的函式。
+- 候選是 `RunningTurns` 與 `ExecutionsWithPendingTurns` 的聯集，逐筆 `Get` 核對擁有者（2027-01-01 改：不必翻列表，輪次自帶開始時間）；撤銷與巡查共用 `callerRuns`。
 - 沒有任何呼叫者登記過就直接返回。讀呼叫者、列表、待跑輪次、`LiveTurn` 任一出錯：跳過那一筆或整次，不動手。
 - 只碰 `principal_id` 能完整解析成 `pdx:<本機 hostID>/caller:<合法 id>` 的列。`stopCallerExecution` 裡再檢查一次，作為獨立於選擇條件的防線。
 - `turn_timeout`：`takeControl` 之後呼叫 `interruptExecution`，帶 `TurnID`。引擎回 `ErrTurnNotLive` 是正常結果，不記稽核也不算失敗。`revoked`：`terminateExecution`，不封存。
@@ -434,37 +434,37 @@ func (m *Module) stopCallerExecution(ctx context.Context, exec store.Execution, 
 
 - 保底：記憶體裡記 `execution id → {turn id, 次數}`。只有 `interruptExecution` 回錯（`ErrTurnNotLive` 除外）才加一；拿不到 lease 不算。換了一輪就歸零，成功或那一輪不在了就刪掉。次數已經是 3 時，這一次改呼叫 `terminateExecution`，成功記 `turn_timeout_terminated`。失敗就留著次數，下一次再試終止。
 
-- [ ] `TestCallerStopFor`：剛好等於上限不動，多 1 毫秒才動；沒有進行中的一輪不動；`StartedAt` 為 0 時用那一輪的 `CreatedAt`；已撤銷與查無此人是 `revoked`。
-- [ ] `TestSweep_OnlyCallers`（T17）：同時有管理者的、別的主機名稱的、`pdx:h/callerx`、帶偽造 label 的、已封存的呼叫者列，只停該停的。
-- [ ] `TestSweep_TurnChanged`：讀完 `LiveTurn` 之後、`Interrupt` 之前換成 turn B（在假引擎的 `AcquireLease` 裡換），turn B 沒被停，也沒有 `Terminate` 呼叫。
-- [ ] `TestSweep_PendingOnIdle`：已撤銷的呼叫者有一筆 `idle` 但有待跑輪次，撤銷當下終止失敗，下一次巡查停掉；沒有待跑輪次的 `idle` 不動。
-- [ ] `TestSweep_ReadErrors`：四種讀取各自出錯，停止次數都是 0。
-- [ ] `TestSweep_Retry`：第一次失敗，下一次成功；稽核只有一筆。
-- [ ] `TestSweep_Escalates`：中斷一直不被確認時，前三次巡查各中斷一次、沒有終止，第四次終止一次，稽核是 `turn_timeout_terminated`；第三次之後換了 turn B，turn B 超時從中斷重新開始；第四次終止也失敗，第五次再終止。
-- [ ] `TestSweep_AppHoldsLease`：lease 在 `pdx:<hostID>/tab-1` 手上：接手成功、退而借用兩條路都停得掉，借用時送出的是對方的名稱；自己拿的 lease 有釋放，借來的沒有。
-- [ ] `TestSweep_OldExecutionNewTurn`：昨天建立的 execution，剛開始一輪，不動。
-- [ ] `TestSweep_Fair`：25 筆，前 20 筆永遠失敗，第二次巡查處理得到後 5 筆。
-- [ ] 改壞：讀呼叫者出錯當成查無此人；`Interrupt` 不帶 `TurnID`；次數不隨換輪歸零；前綴比對改成包含 `caller`；拿掉第二道檢查並同時放寬選擇條件；每次都從頭開始。
-- [ ] 實作、commit。
+- [x] `TestCallerStopFor`：剛好等於上限不動，多 1 毫秒才動；沒有進行中的一輪不動；`StartedAt` 為 0 時用那一輪的 `CreatedAt`；已撤銷與查無此人是 `revoked`。
+- [x] `TestSweep_OnlyCallers`（T17）：同時有管理者的、別的主機名稱的、`pdx:h/callerx`、帶偽造 label 的、已封存的呼叫者列，只停該停的。
+- [x] `TestSweep_TurnChanged`：讀完 `LiveTurn` 之後、`Interrupt` 之前換成 turn B（在假引擎的 `AcquireLease` 裡換），turn B 沒被停，也沒有 `Terminate` 呼叫。
+- [x] `TestSweep_PendingOnIdle`：已撤銷的呼叫者有一筆 `idle` 但有待跑輪次，撤銷當下終止失敗，下一次巡查停掉；沒有待跑輪次的 `idle` 不動。
+- [x] `TestSweep_ReadErrors`：四種讀取各自出錯，停止次數都是 0。
+- [x] `TestSweep_Retry`：第一次失敗，下一次成功；稽核只有一筆。
+- [x] `TestSweep_Escalates`：中斷一直不被確認時，前三次巡查各中斷一次、沒有終止，第四次終止一次，稽核是 `turn_timeout_terminated`；第三次之後換了 turn B，turn B 超時從中斷重新開始；第四次終止也失敗，第五次再終止。
+- [x] `TestSweep_AppHoldsLease`：lease 在 `pdx:<hostID>/tab-1` 手上：接手成功、退而借用兩條路都停得掉，借用時送出的是對方的名稱；自己拿的 lease 有釋放，借來的沒有。
+- [x] `TestSweep_OldExecutionNewTurn`：昨天建立的 execution，剛開始一輪，不動。
+- [x] `TestSweep_Fair`：25 筆，前 20 筆永遠失敗，第二次巡查處理得到後 5 筆。
+- [x] 改壞：讀呼叫者出錯當成查無此人；`Interrupt` 不帶 `TurnID`；次數不隨換輪歸零；前綴比對改成包含 `caller`；拿掉第二道檢查並同時放寬選擇條件；每次都從頭開始。
+- [x] 實作、commit。
 
 ### P5-2 生命週期與撤銷 ⟳
 
 **Files:** Modify `module.go`（`Start`、`Stop`、`Close`）、`callers_admin.go`、`cmd/pdx/nex_caller.go` 與測試檔。
 
 - `Start` 起一個 goroutine，先跑一次再每 5 秒一次。`Stop` 在引擎排空之前取消並等它結束，有時限，做法同 `stopProjector`。巡查在每一筆動手之前先看是否已取消，所以取消後不再開始新的；已經送出的那一筆可能還在跑，由引擎的排空處理。
-- 撤銷：寫 `revoked_at` → `closeAll` → 拿鎖（最多等 `delegateTimeout`＋5 秒）→ 終止候選（同 P5-1）。回 `{"revoked", "stopped": [], "failed": [], "engine": bool}`。拿不到鎖時照樣停掉看得到的，並回 `"pending": true`，表示可能還有一筆正在建立；由巡查接手。
+- 撤銷：寫 `revoked_at` → `closeAll` → 拿鎖（最多等 10 秒）→ 同時終止候選（同 P5-1），全部最多 20 秒，`pdx` 等回應的時限是 30 秒。回 `{"revoked", "stopped": [], "failed": [], "engine": bool}`。拿不到鎖時照樣停掉看得到的，並回 `"pending": true`，表示可能還有一筆正在建立；由巡查接手。
 - 對已撤銷的再撤銷一次會重做後三步，讓人可以手動重試。
 
-- [ ] 撤銷時也處理 `idle` 但還有待跑輪次的 execution（規格 §4.4 第 3 步）：撤銷後，使用者在 App 裡送訊息不會啟動那一輪。
-- [ ] `TestRevoke_StopsRunning`（T13）：`queued`、`running` 停掉，`idle` 不動，沒有任何封存。
-- [ ] `TestRevoke_RacesCreate`（T13）：建立卡在引擎裡時撤銷，建立完成後那一筆被停掉；之後的建立是 401。用 channel 控制先後。
-- [ ] `TestRevoke_AdmittedNotSent`（T13）：准入通過、還沒送進引擎時撤銷，結果不留下還在跑的。
-- [ ] `TestRevoke_LockTimeout`：等鎖逾時回 `pending`；建立完成後，下一次巡查把它停掉。
-- [ ] `TestRevoke_EngineDown`：仍然成功，`engine` 是 false。
-- [ ] `TestCallerSweep_StopsBeforeEngine`：`Stop` 開始之後不再開始新的停止呼叫。
-- [ ] `TestNexCaller_RevokeFailed`：`failed` 不為空、`pending` 為真，兩種 CLI 結束碼都非 0。
-- [ ] 改壞：撤銷先列出再拿鎖。
-- [ ] 實作、commit。
+- [x] 撤銷時也處理 `idle` 但還有待跑輪次的 execution（規格 §4.4 第 3 步）：撤銷後，使用者在 App 裡送訊息不會啟動那一輪。
+- [x] `TestRevoke_StopsRunning`（T13）：`queued`、`running` 停掉，`idle` 不動，沒有任何封存。
+- [x] `TestRevoke_RacesCreate`（T13）：建立卡在引擎裡時撤銷，建立完成後那一筆被停掉；之後的建立是 401。用 channel 控制先後。
+- [x] `TestRevoke_AdmittedNotSent`（T13）：准入通過、還沒送進引擎時撤銷，結果不留下還在跑的。
+- [x] `TestRevoke_LockTimeout`：等鎖逾時回 `pending`；建立完成後，下一次巡查把它停掉。
+- [x] `TestRevoke_EngineDown`：仍然成功，`engine` 是 false。
+- [x] `TestCallerSweep_StopsBeforeEngine`：`Stop` 開始之後不再開始新的停止呼叫。
+- [x] `TestNexCaller_RevokeFailed`：`failed` 不為空、`pending` 為真，兩種 CLI 結束碼都非 0。
+- [x] 改壞：撤銷先列出再拿鎖。
+- [x] 實作、commit。
 
 ---
 

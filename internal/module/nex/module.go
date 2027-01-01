@@ -38,6 +38,7 @@ type engine struct {
 	close    func() error
 	service  nexService // nil on a fake engine that never delegates
 	store    nexStore   // nil on a fake engine that never reads rows
+	turns    nexTurns   // nil on a fake engine whose callers are not stopped
 	bus      frameBus   // nil on a fake engine: no projector (projector.go)
 }
 
@@ -60,6 +61,7 @@ func realAssemble(ctx context.Context, opts nexen.Options) (engine, error) {
 		close:    sys.Close,
 		service:  sys.Service,
 		store:    sys.Store,
+		turns:    sys.Store,
 		bus:      sys.Bus,
 	}, nil
 }
@@ -153,6 +155,8 @@ type Module struct {
 	listWait time.Duration
 	// The limits of a caller's request (caller_requests.go); set by tests only.
 	callerWriteWait, callerEngineWait time.Duration
+	callerRevokeWait                  time.Duration // for a revocation to stop things; set by tests only
+	sweep                             *callerSweep  // set by Start
 
 	// The projector (projector.go), which pushes changed execution rows on
 	// /ws/host-events: started by Start when the engine has a bus, stopped
@@ -488,6 +492,7 @@ func (m *Module) Start(context.Context) error {
 		m.startConversationScan()
 	}
 	m.startProjector()
+	m.startCallerSweep()
 	return nil
 }
 
@@ -519,6 +524,7 @@ func profilesText(maxProfile, defaultProfile string) string {
 // walks this Module); the stop steps run either way.
 func (m *Module) Stop(ctx context.Context) error {
 	m.callerStreams.stop()
+	m.stopCallerSweep(ctx)
 	m.stopProjector(ctx)
 	m.workerHub.close() // after the projector: nothing publishes any more
 	m.stopManualResume(ctx)
@@ -535,6 +541,7 @@ func (m *Module) Stop(ctx context.Context) error {
 // store.
 func (m *Module) Close() error {
 	m.stopProjector(context.Background())
+	m.stopCallerSweep(context.Background())
 	m.workerHub.close()
 	if m.callers != nil {
 		m.auditing.close()
