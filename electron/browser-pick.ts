@@ -49,11 +49,12 @@ export function attachPick(wc: WebContents, { canStart, changed, origin }: {
   })
   // Here and not in the page: a frame of another site, or a document the page wrote anew, hears the mouse before the preload could.
   wc.on('before-mouse-event', (event, mouse: MouseInputEvent) => {
-    const left = mouse.button === 'left'
+    if (!active && Date.now() >= quietUntil) return
     if (!active) {
-      if ((mouse.type === 'mouseDown' || mouse.type === 'mouseUp') && Date.now() < quietUntil) event.preventDefault()
+      if (mouse.type === 'mouseDown' || mouse.type === 'mouseUp') event.preventDefault()
       return
     }
+    const left = mouse.button === 'left'
     // The wheel goes on scrolling the page.
     if (!['mouseMove', 'mouseDown', 'mouseUp', 'contextMenu'].includes(mouse.type)) return
     event.preventDefault()

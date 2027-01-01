@@ -136,10 +136,26 @@ describe('attachPick', () => {
     click()
     answer(pick, { id: 1, picked: ELEMENT })
     vi.advanceTimersByTime(499)
-    expect(click()).toEqual([true, true])
+    expect([mouse('mouseMove'), ...click()]).toEqual([false, true, true])
     vi.advanceTimersByTime(1)
     expect(click()).toEqual([false, false])
     vi.useRealTimers()
+  })
+
+  it.each([
+    ['a cancel, as on going to the background', (pick) => pick.stop()],
+    ['Escape', () => key({})],
+    ['a navigation', () => listeners.get('did-start-navigation')!({ isMainFrame: true, isSameDocument: false })],
+    ['another document arriving', () => listeners.get('did-navigate')!()],
+    ['the page\'s process dying', () => listeners.get('render-process-gone')!()],
+    ['the box being taken away', (pick) => answer(pick, { id: 1, picked: null })],
+    ['the page no longer being one to pick from', (pick) => { allowed = false; pick.recheck() }],
+  ] as [string, (pick: ReturnType<typeof attach>) => void][])('gives the page its mouse back at once after %s', (_what, end) => {
+    const pick = started()
+    expect(mouse('mouseDown')).toBe(true)
+    end(pick)
+    expect(pick.active).toBe(false)
+    expect([mouse('mouseMove'), ...click(), mouse('contextMenu')]).toEqual([false, false, false, false])
   })
 
   it.each(['Enter', ' '])('keeps %j from the button that has the focus, and stays on', (k) => {
