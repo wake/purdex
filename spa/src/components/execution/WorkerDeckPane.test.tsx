@@ -12,6 +12,8 @@ import { clearAllDrafts } from '../../lib/conversations/draft-memory'
 import { clearAllWorkerDrafts, readWorkerDraft } from '../../lib/nex/worker-draft-memory'
 import { clearAllPermissionCards } from '../../lib/nex/permission-card-memory'
 import WorkerDeckPane from './WorkerDeckPane'
+import { hasNoComposer } from '../../lib/conversations/pane-composer'
+import { useExecutionSubscription } from '../../hooks/useExecutionSubscription'
 import { sendReview } from '../../lib/git-review/send-review'
 import { useReviewCommentsStore } from '../../stores/useReviewCommentsStore'
 import { emptyDoc } from '../../lib/conversations/model'
@@ -872,5 +874,26 @@ describe('WorkerDeckPane', () => {
     seed(summary({ state: 'queued', session_id: undefined }))
     render(ui())
     expect(within(screen.getByTestId('worker-deck-handoff')).getByTestId('worker-chips')).toBeInTheDocument()
+  })
+})
+
+describe('WorkerDeckPane — a pane that draws no input says so', () => {
+  it.each([
+    ['an ended worker', () => seed(summary({ state: 'terminated' }))],
+    ['an unreadable conversation', () => { seed(summary()); useConversationStore.setState({ byKey: { [`${H}\0${SID}`]: { ...entry(), status: 'unreadable', reason: 'not_found' } } } as never) }],
+    ['a worker that cannot be shown', () => { seed(summary()); vi.mocked(useExecutionSubscription).mockReturnValue({ problem: 'not_found', paused: false } as never) }],
+  ])('for %s', (_what, given) => {
+    given()
+    const { unmount } = render(ui())
+    expect(hasNoComposer('p-w')).toBe(true)
+    unmount()
+    expect(hasNoComposer('p-w')).toBe(false)
+    vi.mocked(useExecutionSubscription).mockReturnValue({ problem: null, paused: false } as never)
+  })
+
+  it('not while the session id is still to come', () => {
+    seed(summary({ session_id: undefined, state: 'queued' }))
+    render(ui())
+    expect(hasNoComposer('p-w')).toBe(false)
   })
 })
