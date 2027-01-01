@@ -4,6 +4,7 @@ import { BrowserToolbar } from '../BrowserToolbar'
 
 function makeProps(overrides: Partial<Parameters<typeof BrowserToolbar>[0]> = {}) {
   return {
+    paneId: 'p1',
     url: 'https://github.com/',
     canGoBack: true,
     canGoForward: false,

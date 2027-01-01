@@ -1,6 +1,7 @@
 // Find in page for a pane's WebContentsView. The bar is drawn by the App page; main owns the search and its result.
 import type { BrowserWindow, WebContents } from 'electron'
 import type { BrowserViewManager } from './browser-view-manager'
+import { focusPage } from './browser-focus'
 
 export interface PageFind {
   result: { active: number; matches: number } | null
@@ -67,11 +68,8 @@ export function requestFind(win: BrowserWindow, paneId: string): void {
   win.webContents.send('browser-view:find-requested', paneId)
 }
 
-/** Closes the search and gives the page the keyboard back, unless that would steal it or the page is not on show. */
+/** Closes the search and gives the page the keyboard back. */
 export function closeFind(entry: NonNullable<ReturnType<BrowserViewManager['getEntry']>>): void {
   entry.find.close()
-  const { view, window, state, error } = entry
-  if (state !== 'active' || error || window.isDestroyed() || !window.isFocused()) return
-  const wc = view.webContents
-  if (wc && !wc.isDestroyed()) wc.focus()
+  focusPage(entry)
 }

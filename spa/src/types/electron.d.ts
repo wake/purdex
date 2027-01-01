@@ -135,6 +135,8 @@ interface Window {
     browserViewMoveToTab: (paneId: string) => Promise<void>
     // Older Apps have no native "⋯" menu. `at`: window content coordinates.
     browserViewMenu?: (paneId: string, at: { x: number; y: number }, labels: { openExternal?: string; copyUrl?: string; popOut?: string; moveToTab?: string; devTools?: string }) => Promise<void>
+    // Older Apps cannot hand the keyboard to a page or take it back.
+    browserViewFocus?: (paneId: string, page: boolean) => Promise<void>
     // Older Apps have no find in page.
     browserViewFind?: (paneId: string, text: string, forward: boolean) => Promise<void>
     browserViewFindClose?: (paneId: string) => Promise<void>

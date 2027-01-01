@@ -18,6 +18,8 @@ const h = vi.hoisted(() => ({
   pickStop: vi.fn(),
   copy: () => {},
   writeText: vi.fn(),
+  focusPage: vi.fn(), leavePage: vi.fn(),
+  focusApp: vi.fn(),
   // Closed at once.
   popup: vi.fn(({ callback }: { window: unknown; callback: () => void }) => callback()),
 }))
@@ -37,6 +39,7 @@ vi.mock('electron', () => ({
 }))
 
 vi.mock('./browser-view-menu', () => ({ showBrowserMenu: h.showBrowserMenu }))
+vi.mock('./browser-focus', () => ({ focusPage: h.focusPage, leavePage: h.leavePage, focusApp: h.focusApp }))
 
 import { registerBrowserViewIpc, openAllowedExternalUrl } from './browser-view-ipc'
 import { attachPick } from './browser-pick'
@@ -93,6 +96,7 @@ const CHANNELS: [string, unknown[], ReturnType<typeof vi.fn>][] = [
   ['browser-view:download-dismiss', ['p1', 7], h.dismiss],
   ['browser-view:pick', ['p1', true], h.pickStart],
   ['browser-view:pick-target', ['p1', [], { label: 'Copy', text: 'x' }], h.popup],
+  ['browser-view:focus', ['p1', true], h.focusPage],
 ]
 
 const appPage = contents()
@@ -232,6 +236,14 @@ describe('destroy', () => {
   it('names the sending window, so only its own view goes', () => {
     invoke('browser-view:destroy', ['p1'])
     expect(manager.destroy.mock.calls).toEqual([['p1', appWin]])
+    expect(h.leavePage.mock.invocationCallOrder[0]).toBeLessThan(manager.destroy.mock.invocationCallOrder[0])
+  })
+
+  it.each([['another window\'s view', { window: {} }], ['a discarded view', undefined]])('moves no keyboard for %s', (_name, entry) => {
+    manager.getEntry.mockReturnValueOnce(entry)
+    invoke('browser-view:destroy', ['p1'])
+    expect(h.leavePage).not.toHaveBeenCalled()
+    expect(manager.destroy).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -247,6 +259,29 @@ describe('menu', () => {
   it('does nothing for an unknown pane', () => {
     invoke('browser-view:menu', ['unknown', at, labels])
     expect(h.showBrowserMenu).not.toHaveBeenCalled()
+  })
+})
+
+describe('focus', () => {
+  it('goes to the page on true, to the App on false, nowhere on anything else', () => {
+    invoke('browser-view:focus', ['p1', true])
+    expect([h.focusPage.mock.calls.length, h.focusApp.mock.calls.length]).toEqual([1, 0])
+    invoke('browser-view:focus', ['p1', false])
+    expect([h.focusPage.mock.calls.length, h.focusApp.mock.calls.length]).toEqual([1, 1])
+    for (const value of [undefined, 1, 'true', null]) invoke('browser-view:focus', ['p1', value])
+    expect([h.focusPage.mock.calls.length, h.focusApp.mock.calls.length]).toEqual([1, 1])
+  })
+
+  it.each([
+    ['another window\'s pane', { window: {}, tabWindow: {} }],
+    ['a mini window\'s pane', { window: appWin, tabWindow: {} }],
+    ['an unknown pane', undefined],
+  ])('ignores %s', (_name, entry) => {
+    manager.getEntry.mockReturnValueOnce(entry).mockReturnValueOnce(entry)
+    invoke('browser-view:focus', ['p1', true])
+    invoke('browser-view:focus', ['p1', false])
+    expect(h.focusPage).not.toHaveBeenCalled()
+    expect(h.focusApp).not.toHaveBeenCalled()
   })
 })
 

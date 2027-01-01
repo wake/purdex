@@ -85,6 +85,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     labels: { openExternal?: string; copyUrl?: string; popOut?: string; moveToTab?: string; devTools?: string },
   ) => ipcRenderer.invoke('browser-view:menu', paneId, at, labels),
 
+  // Browser View — keyboard: to the pane's page (true) or back to the App page (false).
+  browserViewFocus: (paneId: string, page: boolean) =>
+    ipcRenderer.invoke('browser-view:focus', paneId, page),
+
   // Browser View — find in page. `find-requested`: Cmd-F was pressed inside the page.
   browserViewFind: (paneId: string, text: string, forward: boolean) =>
     ipcRenderer.invoke('browser-view:find', paneId, text, forward),
