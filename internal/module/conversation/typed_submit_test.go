@@ -122,9 +122,30 @@ type tKeys struct {
 	onCall func(keyCall)
 	checks []keyCall // CheckPaneReady calls (no keys)
 	notNow error     // what CheckPaneReady answers
+	// hang: CheckPaneReady does not answer until its context ends (or, so that a missing deadline fails instead of hanging,
+	// a second passes); hanging gets a signal, ctxErr what ended it.
+	hang    bool
+	hanging chan struct{}
+	ctxErr  error
 }
 
-func (k *tKeys) CheckPaneReady(s, inst, pane string) error {
+func (k *tKeys) CheckPaneReady(ctx context.Context, s, inst, pane string) error {
+	k.mu.Lock()
+	hang := k.hang
+	k.mu.Unlock()
+	if hang {
+		if k.hanging != nil {
+			k.hanging <- struct{}{}
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+		}
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		k.hang, k.ctxErr = false, ctx.Err()
+		return ctx.Err()
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.checks = append(k.checks, keyCall{sid: s, inst: inst, pane: pane})

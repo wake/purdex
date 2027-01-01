@@ -3,6 +3,7 @@
 package tmux_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"strings"
@@ -117,18 +118,18 @@ func TestCheckPaneReady_CopyModeBeforeAndAfter(t *testing.T) {
 	p := catPane(t)
 	x := &tmux.RealExecutor{}
 	before := p.run("capture-pane", "-p", "-t", p.paneID)
-	if err := x.CheckPaneReady(p.sessionID, p.inst, p.paneID); err != nil {
+	if err := x.CheckPaneReady(context.Background(), p.sessionID, p.inst, p.paneID); err != nil {
 		t.Fatalf("a normal pane: %v", err)
 	}
 	p.run("copy-mode", "-t", p.paneID)
-	if err := x.CheckPaneReady(p.sessionID, p.inst, p.paneID); !errors.Is(err, tmux.ErrPaneBusy) {
+	if err := x.CheckPaneReady(context.Background(), p.sessionID, p.inst, p.paneID); !errors.Is(err, tmux.ErrPaneBusy) {
 		t.Fatalf("copy-mode: err = %v, want ErrPaneBusy", err)
 	}
 	if got := p.run("display-message", "-p", "-t", p.paneID, "#{pane_in_mode}"); got != "1" {
 		t.Fatalf("the check left the pane mode = %q", got)
 	}
 	p.run("send-keys", "-t", p.paneID, "-X", "cancel")
-	if err := x.CheckPaneReady(p.sessionID, p.inst, p.paneID); err != nil {
+	if err := x.CheckPaneReady(context.Background(), p.sessionID, p.inst, p.paneID); err != nil {
 		t.Fatalf("after copy-mode: %v", err)
 	}
 	if got := p.run("capture-pane", "-p", "-t", p.paneID); got != before {
@@ -141,13 +142,24 @@ func TestCheckPaneReady_WrongGenerationOrSession(t *testing.T) {
 	p.run("new-session", "-d", "-s", "other", "-c", os.TempDir(), "cat")
 	other := p.run("display-message", "-p", "-t", "=other:", "#{pane_id}")
 	x := &tmux.RealExecutor{}
-	if err := x.CheckPaneReady(p.sessionID, "1:2", p.paneID); !errors.Is(err, tmux.ErrGenerationMismatch) {
+	if err := x.CheckPaneReady(context.Background(), p.sessionID, "1:2", p.paneID); !errors.Is(err, tmux.ErrGenerationMismatch) {
 		t.Fatalf("err = %v, want ErrGenerationMismatch", err)
 	}
-	if err := x.CheckPaneReady(p.sessionID, p.inst, other); !errors.Is(err, tmux.ErrPaneMismatch) {
+	if err := x.CheckPaneReady(context.Background(), p.sessionID, p.inst, other); !errors.Is(err, tmux.ErrPaneMismatch) {
 		t.Fatalf("err = %v, want ErrPaneMismatch", err)
 	}
-	if err := x.CheckPaneReady(p.sessionID, p.inst, "%1'"); err == nil {
+	if err := x.CheckPaneReady(context.Background(), p.sessionID, p.inst, "%1'"); err == nil {
 		t.Fatal("an unsafe pane id must be refused")
+	}
+}
+
+// The check has a deadline: once the context is over it does not answer "ready", nor any of the guard's refusals.
+func TestCheckPaneReady_EndedContextIsAnError(t *testing.T) {
+	p := catPane(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := (&tmux.RealExecutor{}).CheckPaneReady(ctx, p.sessionID, p.inst, p.paneID)
+	if err == nil || errors.Is(err, tmux.ErrPaneBusy) || errors.Is(err, tmux.ErrGenerationMismatch) || errors.Is(err, tmux.ErrPaneMismatch) {
+		t.Fatalf("err = %v, want a plain failure", err)
 	}
 }

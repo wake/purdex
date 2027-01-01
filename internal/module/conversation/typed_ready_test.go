@@ -1,8 +1,13 @@
 package conversation
 
 import (
+	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 
@@ -51,4 +56,32 @@ func TestTypedReady_ScrolledAfterTheCheckIsStillStoppedAtEnter(t *testing.T) {
 	answer(t, te.submit("r1", "x"), 409, "refused", "", "pane_busy")
 	assert.Len(t, te.keys.checks, 1)
 	assert.Equal(t, 1, te.fm.count(promptq.KindClearIf))
+}
+
+// A tmux that does not answer must not keep the pane and session locks.
+func TestTypedReady_AHungCheckTimesOutAndFreesTheLocks(t *testing.T) {
+	te := newTEnv(t)
+	te.mod.tune.readyFor = 20 * time.Millisecond
+	te.keys.hang = true
+	answer(t, te.submit("h1", "x"), 409, "refused", "", "tmux_unavailable")
+	assert.ErrorIs(t, te.keys.ctxErr, context.DeadlineExceeded)
+	assert.Empty(t, te.fm.jobs)
+	answer(t, te.submit("h2", "x"), 200, "handed", "fill", "")
+}
+
+func TestTypedReady_ACancelledRequestEndsTheCheckAndFreesTheLocks(t *testing.T) {
+	te := newTEnv(t)
+	te.mod.tune.readyFor = time.Hour
+	te.keys.hang, te.keys.hanging = true, make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions/"+tCode+"/submit", strings.NewReader(body("cx1", "x", tInst))).WithContext(ctx)
+	w, done := httptest.NewRecorder(), make(chan struct{})
+	go func() { te.mux.ServeHTTP(w, req); close(done) }()
+	<-te.keys.hanging
+	cancel()
+	<-done
+	assert.ErrorIs(t, te.keys.ctxErr, context.Canceled)
+	answer(t, w, 409, "refused", "", "tmux_unavailable")
+	assert.Empty(t, te.fm.jobs)
+	answer(t, te.submit("cx2", "x"), 200, "handed", "fill", "")
 }

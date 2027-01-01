@@ -3,6 +3,7 @@
 package tmux
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -30,6 +31,11 @@ var (
 // modeRefusedSentinel starts the else branch's report; the rest are the three facts the condition looked at.
 const modeRefusedSentinel = "pdx-send-refused"
 
+// modeGuardArgs is the one invocation: then when cond holds, report otherwise.
+func modeGuardArgs(paneID, cond, then, report string) []string {
+	return []string{"if-shell", "-F", "-t", paneID, cond, then, report}
+}
+
 // modeGuard is what the guarded send and CheckPaneReady share: the arguments validated, the condition (generation, session,
 // not in a mode) and the report the declined branch prints.
 func modeGuard(sessionID, expectedInstance, paneID string) (cond, report string, err error) {
@@ -48,10 +54,9 @@ func modeGuard(sessionID, expectedInstance, paneID string) (cond, report string,
 	return cond, report, nil
 }
 
-// runModeGuard runs `then` only if the guard holds, all decided by the one server connection, and maps a declined guard to
+// runModeGuard runs the if-shell of modeGuardArgs: `then` only if the guard holds, all decided by the one server connection, and maps a declined guard to
 // ErrGenerationMismatch / ErrPaneMismatch / ErrPaneBusy (in that order).
-func runModeGuard(sessionID, paneID, cond, then, report string) error {
-	cmd := tmuxCmd("if-shell", "-F", "-t", paneID, cond, then, report)
+func runModeGuard(cmd *observedCmd, sessionID string) error {
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -88,14 +93,15 @@ func (r *RealExecutor) SendKeysIfInstanceAndMode(sessionID, expectedInstance, pa
 			fmt.Fprintf(&send, " %02x", k[i])
 		}
 	}
-	return runModeGuard(sessionID, paneID, cond, send.String(), report)
+	return runModeGuard(tmuxCmd(modeGuardArgs(paneID, cond, send.String(), report)...), sessionID)
 }
 
-// CheckPaneReady is the guard of SendKeysIfInstanceAndMode with nothing sent.
-func (r *RealExecutor) CheckPaneReady(sessionID, expectedInstance, paneID string) error {
+// CheckPaneReady is the guard of SendKeysIfInstanceAndMode with nothing sent. It only reads, so it ends with ctx; the send
+// takes no deadline on purpose (a timed-out send is an unknown outcome).
+func (r *RealExecutor) CheckPaneReady(ctx context.Context, sessionID, expectedInstance, paneID string) error {
 	cond, report, err := modeGuard(sessionID, expectedInstance, paneID)
 	if err != nil {
 		return err
 	}
-	return runModeGuard(sessionID, paneID, cond, "display-message -p ''", report)
+	return runModeGuard(tmuxCmdContext(ctx, "tmux.read.CheckPaneReady", modeGuardArgs(paneID, cond, "display-message -p ''", report)...), sessionID)
 }
