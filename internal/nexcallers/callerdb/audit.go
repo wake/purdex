@@ -90,18 +90,18 @@ func (s *Store) Refused(e Entry) error {
 		return err
 	}
 	defer tx.Rollback()
-	var ofMinute, ofDay, last int64
-	if err := tx.QueryRow(`SELECT COALESCE(SUM(at >= ? AND at < ?), 0), COUNT(*), COALESCE(MAX(id), 0) FROM audit
-		WHERE caller_id = ? AND at >= ? AND at < ? AND refused = 1`,
-		minute.UnixMilli(), inMinute.UnixMilli(), e.CallerID, day.UnixMilli(), inDay.UnixMilli()).Scan(&ofMinute, &ofDay, &last); err != nil {
+	var ofMinute, ofDay, lastOfMinute, lastOfDay int64
+	if err := tx.QueryRow(`SELECT COUNT(*), COALESCE(MAX(id), 0), COUNT(minute), COALESCE(MAX(minute), 0)
+		FROM (SELECT id, IIF(at >= ? AND at < ?, id, NULL) AS minute FROM audit WHERE caller_id = ? AND at >= ? AND at < ? AND refused = 1)`,
+		minute.UnixMilli(), inMinute.UnixMilli(), e.CallerID, day.UnixMilli(), inDay.UnixMilli()).Scan(&ofDay, &lastOfDay, &ofMinute, &lastOfMinute); err != nil {
 		return err
 	}
 	switch {
 	case ofDay >= refusedPerDay:
-		s.held[e.CallerID] = &heldRefusals{day, inDay, last, 1}
+		s.held[e.CallerID] = &heldRefusals{day, inDay, lastOfDay, 1}
 		return nil
 	case ofMinute >= refusedPerMinute:
-		s.held[e.CallerID] = &heldRefusals{minute, inMinute, last, 1}
+		s.held[e.CallerID] = &heldRefusals{minute, inMinute, lastOfMinute, 1}
 		return nil
 	}
 	if _, err := tx.Exec(insertAudit, e.values(now, true)...); err != nil {

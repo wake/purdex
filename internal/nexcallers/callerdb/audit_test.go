@@ -177,6 +177,25 @@ func TestAudit_RefusedClockBack(t *testing.T) {
 	assert.Equal(t, []int{10, 0}, []int{rows[59].Dropped, rows[60].Dropped})
 }
 
+// And of two minutes of one day that are full, each counts its own.
+func TestAudit_RefusedClockBackInDay(t *testing.T) {
+	noon := time.UnixMilli(1_800_000_000_000).Truncate(24 * time.Hour).Add(12 * time.Hour)
+	ck := &clock{noon}
+	s := openAt(t, filepath.Join(t.TempDir(), "c.db"), ck.now)
+	for _, step := range []struct {
+		at time.Duration
+		n  int
+	}{{0, 60}, {time.Minute, 60}, {0, 5}} {
+		ck.t = noon.Add(step.at)
+		for range step.n {
+			require.NoError(t, s.Refused(Entry{CallerID: "a", Action: "get", Status: 404}))
+		}
+	}
+	rows := auditOf(t, s, "a")
+	require.Len(t, rows, 120)
+	assert.Equal(t, []int{5, 0}, []int{rows[59].Dropped, rows[119].Dropped})
+}
+
 // v1File is the file of the version that had no audit, as that version made it, with one caller in it.
 func v1File(t *testing.T) (path, token string) {
 	path, token = filepath.Join(t.TempDir(), "c.db"), nexcallers.TokenPrefix+strings.Repeat("a", 64)
@@ -206,7 +225,8 @@ func v1File(t *testing.T) (path, token string) {
 	return path, token
 }
 
-func TestStore_MigratesFromV1(t *testing.T) {
+// A file of the version before the audit keeps its callers, and that version can still open it: a daemon can be put back.
+func TestStore_AddsAudit(t *testing.T) {
 	path, token := v1File(t)
 	s := openAt(t, path, time.Now)
 	got, ok := s.Authenticate(token)
@@ -214,10 +234,13 @@ func TestStore_MigratesFromV1(t *testing.T) {
 	assert.Equal(t, "chat", got.Name)
 	require.NoError(t, s.Record(Entry{CallerID: got.ID, Action: "x"}))
 	assert.Len(t, auditOf(t, s, got.ID), 1)
+	var v int
+	require.NoError(t, s.db.QueryRow(`PRAGMA user_version`).Scan(&v))
+	assert.Equal(t, 1, v)
 }
 
-// A migration that fails leaves the file as it was.
-func TestStore_MigrationFails(t *testing.T) {
+// When the table cannot be added the file stays as it was.
+func TestStore_AddsAuditFails(t *testing.T) {
 	path, token := v1File(t)
 	db, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
@@ -226,9 +249,6 @@ func TestStore_MigrationFails(t *testing.T) {
 	require.NoError(t, err)
 	_, err = Open(path, time.Now)
 	require.Error(t, err)
-	var v int
-	require.NoError(t, db.QueryRow(`PRAGMA user_version`).Scan(&v))
-	assert.Equal(t, 1, v)
 	_, err = db.Exec(`DROP TABLE audit`)
 	require.NoError(t, err)
 	_, ok := openAt(t, path, time.Now).Authenticate(token)

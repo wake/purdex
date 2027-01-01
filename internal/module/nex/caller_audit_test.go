@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -102,6 +103,22 @@ func TestAudit_NoDelay(t *testing.T) {
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, 403, resp.StatusCode)
+	body, err := io.ReadAll(resp.Body)
+	assert.NoError(t, err, "all of it")
+	assert.JSONEq(t, `{"error":"caller_forbidden","code":"caller_forbidden"}`, string(body))
+
+	// as many as may wait for the database do, and the next is let go
+	for range cap(f.m.auditing) - 1 {
+		f.m.auditing <- struct{}{}
+	}
+	done := make(chan struct{})
+	go func() { f.get("/x"); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Error("one too many waits")
+	}
+	assert.Contains(t, f.logs.String(), "not audited")
 }
 
 // Without an engine the callers are still known, and told 503.

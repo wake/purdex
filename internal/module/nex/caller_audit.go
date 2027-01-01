@@ -51,6 +51,13 @@ func (m *Module) audited(next http.Handler) http.Handler {
 		}
 		p, _ := nexcallers.PrincipalFrom(r.Context())
 		e := callerdb.Entry{CallerID: p.ID, CallerName: p.Name, Action: action, ExecutionID: a.execID, Status: a.status, Code: a.code}
+		select {
+		case m.auditing <- struct{}{}:
+			defer func() { <-m.auditing }()
+		default:
+			m.logf("nex: caller %s: a refused %s is not audited: too many wait for the database", p.ID, action)
+			return
+		}
 		if err := m.callers.Refused(e); err != nil {
 			m.logf("nex: caller %s: auditing a refused %s: %v", p.ID, action, err) // the store's errors carry no content
 		}

@@ -38,6 +38,7 @@ func (m *Module) openCallers(dataDir string) {
 	var st *callerdb.Store
 	if err == nil { // the resolved path: SQLite opens it again for each new connection
 		m.callersDataDir = dir
+		m.auditing = make(chan struct{}, 16)
 		st, err = callerdb.Open(filepath.Join(dir, callersDBFile), time.Now)
 	}
 	if err != nil {
