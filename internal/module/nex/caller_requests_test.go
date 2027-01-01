@@ -18,12 +18,29 @@ import (
 	"github.com/wake/purdex/internal/nexcallers"
 )
 
+// watchedCtx tells when somebody waits for its end. In the gateway that is inSlot, once the request is one of the caller's few.
+type watchedCtx struct {
+	context.Context
+	watched func()
+}
+
+func (c watchedCtx) Done() <-chan struct{} {
+	c.watched()
+	return c.Context.Done()
+}
+
 // asker sends the gateway requests side by side.
 func asker(m *Module) func(callerID, target string) chan *httptest.ResponseRecorder {
+	ask := watchedAsker(m)
+	return func(callerID, target string) chan *httptest.ResponseRecorder { return ask(callerID, target, func() {}) }
+}
+
+func watchedAsker(m *Module) func(callerID, target string, watched func()) chan *httptest.ResponseRecorder {
 	gateway := m.CallerGateway()
-	return func(callerID, target string) chan *httptest.ResponseRecorder {
+	return func(callerID, target string, watched func()) chan *httptest.ResponseRecorder {
 		out := make(chan *httptest.ResponseRecorder, 1)
 		r := httptest.NewRequest("GET", RoutePrefix+target, nil)
+		r = r.WithContext(watchedCtx{r.Context(), watched})
 		go func() {
 			rec := httptest.NewRecorder()
 			gateway.ServeHTTP(rec, r.WithContext(nexcallers.WithPrincipal(r.Context(), nexcallers.Principal{ID: callerID})))
@@ -45,31 +62,33 @@ func answerOf(t *testing.T, out chan *httptest.ResponseRecorder) *httptest.Respo
 }
 
 func TestCallerRequests_Limit(t *testing.T) {
-	reached, gate := make(chan struct{}, callerMaxRequests), make(chan struct{})
+	gate := make(chan struct{})
 	release := sync.OnceFunc(func() { close(gate) })
 	defer release()
 	f := newGatewayFixture(t, nil)
 	f.m.sys.handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		reached <- struct{}{}
 		<-gate
 		w.Write([]byte(`{}`))
 	})
 	f.m.listWait, f.m.callerEngineWait = time.Hour, time.Hour // none of them ends before it is let go
-	ask := asker(f.m)
+	watchedAsk := watchedAsker(f.m)
+	ask := func(callerID, target string) chan *httptest.ResponseRecorder {
+		return watchedAsk(callerID, target, func() {})
+	}
 	var open []chan *httptest.ResponseRecorder
 	for range callerMaxRequests {
-		open = append(open, ask(f.id, "/v1/capabilities"))
-	}
-	<-reached
-	// one has the slot; the others wait for it, and are in when a fifth is refused
-	waitFor(t, "the fifth to be refused", func() bool {
-		rec := httptest.NewRecorder()
+		in := make(chan struct{})
+		out := watchedAsk(f.id, "/v1/capabilities", sync.OnceFunc(func() { close(in) }))
 		select {
-		case rec = <-ask(f.id, "/v1/host"):
-		case <-time.After(time.Second):
+		case <-in: // one has the slot, and the others wait for it
+		case rec := <-out:
+			t.Fatalf("answered %d", rec.Code)
 		}
-		return rec.Code == 429 && errorOf(rec) == "too_many_requests"
-	})
+		open = append(open, out)
+	}
+	fifth := answerOf(t, ask(f.id, "/v1/host")) // not asked before: it would be one of the four while it lasts
+	assert.Equal(t, 429, fifth.Code)
+	assert.Equal(t, "too_many_requests", errorOf(fifth))
 	assert.Equal(t, 429, answerOf(t, ask(f.id, "/v1/events?execution_id="+rowMine)).Code, "finding a stream's owner is one too")
 	assert.Equal(t, 429, answerOf(t, ask(f.id, "/v1/events?bad=%zz")).Code, "and so is reading what it asks for")
 	assert.Equal(t, 403, answerOf(t, ask(otherID, "/v1/host")).Code, "another caller has its own")
@@ -89,14 +108,16 @@ func TestCallerRequests_EngineStuck(t *testing.T) {
 		<-release
 		w.Write([]byte(`{}`))
 	})
-	f.m.callerEngineWait, f.m.listWait = 10*time.Millisecond, 10*time.Millisecond
+	f.m.callerEngineWait, f.m.listWait = 10*time.Millisecond, time.Hour // the first has the slot, however slow the host is
 	ask := asker(f.m)
 	for range 3 {
 		rec := answerOf(t, ask(f.id, "/v1/capabilities"))
 		assert.Equal(t, 503, rec.Code)
 		assert.Equal(t, "nex_busy", errorOf(rec))
+		f.m.listWait = 10 * time.Millisecond
 	}
-	assert.Len(t, calls, 1, "one read at a time, also when it is late")
+	<-calls // the first may have given up before its read had begun
+	assert.Empty(t, calls, "one read at a time, also when it is late")
 	close(release)
 	f.m.listWait, f.m.callerEngineWait = 10*time.Second, 10*time.Second
 	assert.Equal(t, 200, answerOf(t, ask(f.id, "/v1/capabilities")).Code)
