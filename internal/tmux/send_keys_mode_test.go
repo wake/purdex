@@ -111,3 +111,43 @@ func TestSendKeysIfInstanceAndMode_TextAndEnterAreAllOrNothing(t *testing.T) {
 		t.Fatal("a refused call typed its text")
 	}
 }
+
+// The pre-typing check answers what the guarded send would, and types nothing either way.
+func TestCheckPaneReady_CopyModeBeforeAndAfter(t *testing.T) {
+	p := catPane(t)
+	x := &tmux.RealExecutor{}
+	before := p.run("capture-pane", "-p", "-t", p.paneID)
+	if err := x.CheckPaneReady(p.sessionID, p.inst, p.paneID); err != nil {
+		t.Fatalf("a normal pane: %v", err)
+	}
+	p.run("copy-mode", "-t", p.paneID)
+	if err := x.CheckPaneReady(p.sessionID, p.inst, p.paneID); !errors.Is(err, tmux.ErrPaneBusy) {
+		t.Fatalf("copy-mode: err = %v, want ErrPaneBusy", err)
+	}
+	if got := p.run("display-message", "-p", "-t", p.paneID, "#{pane_in_mode}"); got != "1" {
+		t.Fatalf("the check left the pane mode = %q", got)
+	}
+	p.run("send-keys", "-t", p.paneID, "-X", "cancel")
+	if err := x.CheckPaneReady(p.sessionID, p.inst, p.paneID); err != nil {
+		t.Fatalf("after copy-mode: %v", err)
+	}
+	if got := p.run("capture-pane", "-p", "-t", p.paneID); got != before {
+		t.Fatalf("the check typed something: %q", got)
+	}
+}
+
+func TestCheckPaneReady_WrongGenerationOrSession(t *testing.T) {
+	p := catPane(t)
+	p.run("new-session", "-d", "-s", "other", "-c", os.TempDir(), "cat")
+	other := p.run("display-message", "-p", "-t", "=other:", "#{pane_id}")
+	x := &tmux.RealExecutor{}
+	if err := x.CheckPaneReady(p.sessionID, "1:2", p.paneID); !errors.Is(err, tmux.ErrGenerationMismatch) {
+		t.Fatalf("err = %v, want ErrGenerationMismatch", err)
+	}
+	if err := x.CheckPaneReady(p.sessionID, p.inst, other); !errors.Is(err, tmux.ErrPaneMismatch) {
+		t.Fatalf("err = %v, want ErrPaneMismatch", err)
+	}
+	if err := x.CheckPaneReady(p.sessionID, p.inst, "%1'"); err == nil {
+		t.Fatal("an unsafe pane id must be refused")
+	}
+}

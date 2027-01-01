@@ -119,6 +119,15 @@ type tKeys struct {
 	calls  []keyCall
 	errs   []error
 	onCall func(keyCall)
+	checks []keyCall // CheckPaneReady calls (no keys)
+	notNow error     // what CheckPaneReady answers
+}
+
+func (k *tKeys) CheckPaneReady(s, inst, pane string) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.checks = append(k.checks, keyCall{sid: s, inst: inst, pane: pane})
+	return k.notNow
 }
 
 func (k *tKeys) SendKeysIfInstanceAndMode(s, inst, pane string, keys ...string) error {

@@ -7,6 +7,7 @@ import (
 	"github.com/wake/purdex/internal/module/agent"
 	"github.com/wake/purdex/internal/module/session"
 	"github.com/wake/purdex/internal/promptq"
+	"github.com/wake/purdex/internal/tmux"
 )
 
 // The services and timings of POST /api/sessions/{code}/submit (K-1a-2, spec docs/specs/2026-10-11-keystroke-submit-spec.md §3).
@@ -35,7 +36,12 @@ type SessionLookup interface {
 // PaneKeySender is the guarded Enter / typing (tmux.RealExecutor).
 type PaneKeySender interface {
 	SendKeysIfInstanceAndMode(sessionID, expectedInstance, paneID string, keys ...string) error
+	// CheckPaneReady is the same guard with nothing sent.
+	CheckPaneReady(sessionID, expectedInstance, paneID string) error
 }
+
+// The daemon reaches this by a type assertion: a missing method would silently turn the typed routes off.
+var _ PaneKeySender = (*tmux.RealExecutor)(nil)
 
 type typedDeps struct {
 	q        TypedQueue

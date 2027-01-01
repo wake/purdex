@@ -127,6 +127,15 @@ func (m *Module) handleSessionSubmit(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusConflict, "waiting")
 		return
 	}
+	// A scrolled pane would swallow the Enter: say so before anything is typed, not after (the Enter's own guard stays).
+	if err := td.keys.CheckPaneReady(info.TmuxID, in.ExpectedTmuxInstance, again.TmuxPaneID); err != nil {
+		reason, ok := guardReason(err)
+		if !ok {
+			reason = "tmux_unavailable" // it could not be checked: nothing was typed, and nothing is let through
+		}
+		refuse(w, http.StatusConflict, reason)
+		return
+	}
 	c := &typedCtx{stageTok: tok, td: td, id: in.ClientMsgID, text: text, expected: in.ExpectedTmuxInstance, tmuxID: info.TmuxID, owner: again}
 	if td.q.HasOwner(again.SessionID) {
 		m.fillSubmit(w, r, c, tune)
