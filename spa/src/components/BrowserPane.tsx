@@ -87,15 +87,19 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
     && window.electronAPI.browserViewPickTarget)
   const pick = useCallback((on: boolean) => { void window.electronAPI?.browserViewPick?.(paneId, on) }, [paneId])
   useEffect(() => {
-    if (!canPick) return
+    if (!canPick || !isActive) return // a result that comes after the tab was left is not wanted any more
     return window.electronAPI?.onBrowserViewPicked?.((id, picked) => { if (id === paneId) void deliverPicked(id, picked, t) })
-  }, [paneId, canPick, t])
+  }, [paneId, canPick, isActive, t])
   // A tab that is kept alive does not unmount when it is left.
   useEffect(() => { if (canPick && !isActive) pick(false) }, [canPick, isActive, pick])
 
-  const handleKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    // Esc inside the page is main's.
-    if (e.key === 'Escape' && state.picking) pick(false)
+  // Esc inside the page is main's. On the way down: the find bar keeps an Esc to itself.
+  const handlePickEsc = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Escape' || !state.picking || e.nativeEvent.isComposing) return
+    e.stopPropagation()
+    pick(false)
+  }
+  const handleFindKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!canFind || !isFindShortcut(e.nativeEvent)) return
     e.preventDefault()
     requestFind(findKey(paneId, 'browser'))
@@ -141,7 +145,7 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
   }
 
   return (
-    <div className="flex flex-col h-full" data-browser-pane={paneId} onKeyDown={handleKey}>
+    <div className="flex flex-col h-full" data-browser-pane={paneId} onKeyDownCapture={handlePickEsc} onKeyDown={handleFindKey}>
       <BrowserToolbar
         url={currentUrl}
         hostId={hostId}
@@ -155,7 +159,8 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
         onNavigate={handleNavigate}
         picking={state.picking}
         onPick={canPick ? () => pick(!state.picking) : undefined}
-        pickDisabled={!!state.error && !state.picking}
+        // As main has it: a page that is there, and is a web page.
+        pickDisabled={!state.picking && (!!state.error || !/^https?:/.test(state.loaded?.url ?? ''))}
         // COMPAT(browser-view-menu) revisit:2027-03-31 使用中的 App 都有 browserViewMenu 之後，改成一律傳 handleMenu
         onMenu={window.electronAPI?.browserViewMenu ? handleMenu : undefined}
       />
