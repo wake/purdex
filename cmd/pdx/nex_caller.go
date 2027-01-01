@@ -37,12 +37,22 @@ const (
 type tokenFile interface {
 	WriteString(string) (int, error)
 	Stat() (os.FileInfo, error)
+	Chmod(os.FileMode) error
 	Sync() error
 	Close() error
 }
 
 var openTokenFile = func(path string) (tokenFile, error) {
 	return os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+}
+
+// absAsGiven makes p absolute and leaves the rest: filepath.Abs drops ".." by name, where a symlink before it has to be followed.
+func absAsGiven(p string) (string, error) {
+	if filepath.IsAbs(p) {
+		return p, nil
+	}
+	wd, err := os.Getwd()
+	return wd + "/" + p, err
 }
 
 func isNexCaller(args []string) bool { return len(args) > 0 && args[0] == "caller" }
@@ -101,12 +111,17 @@ func runNexCallerCmd(ctx context.Context, args []string, stdout, stderr io.Write
 		if name == "" || dir == "" || out == "" || len(models) == 0 || len(efforts) == 0 {
 			return usage("--name, --dir, --model, --effort and --out are needed")
 		}
-		if !filepath.IsAbs(dir) {
-			wd, err := os.Getwd()
+		dir, err := absAsGiven(dir)
+		if err != nil {
+			return nexCallerFailed(stderr, err)
+		}
+		again := "" // what a command run by hand needs to reach the same daemon, from wherever it is run
+		if *cfgPath != "" {
+			p, err := absAsGiven(*cfgPath)
 			if err != nil {
 				return nexCallerFailed(stderr, err)
 			}
-			dir = wd + "/" + dir // not Join: it drops ".." by name, and the daemon has to follow symlinks first
+			again = " --config " + shellQuote(p)
 		}
 		body := map[string]any{"name": name, "dir": dir, "models": models, "efforts": efforts, "writable_paths": writable}
 		fs.Visit(func(f *flag.Flag) { // the daemon has the defaults
@@ -115,7 +130,7 @@ func runNexCallerCmd(ctx context.Context, args []string, stdout, stderr io.Write
 			}
 		})
 		run = func(c *daemonclient.Client) int {
-			return createNexCaller(ctx, c, name, out, *cfgPath, body, stdout, stderr)
+			return createNexCaller(ctx, c, name, out, again, body, stdout, stderr)
 		}
 	case "list":
 		if err := fs.Parse(args[1:]); err != nil {
@@ -171,27 +186,29 @@ func nexCallerFailed(stderr io.Writer, err error) int {
 
 // createNexCaller has the file before the caller, and leaves neither behind when a step fails. It undoes first and talks
 // after.
-func createNexCaller(ctx context.Context, c *daemonclient.Client, name, out, cfgPath string, body map[string]any, stdout, stderr io.Writer) int {
+func createNexCaller(ctx context.Context, c *daemonclient.Client, name, out, again string, body map[string]any, stdout, stderr io.Writer) int {
 	f, err := openTokenFile(out)
 	if err != nil {
 		return nexCallerFailed(stderr, err)
 	}
-	made, statErr := f.Stat()
+	made, setupErr := f.Stat()
+	errReplaced := fmt.Errorf("%s is no longer the file made here and was left alone", out)
+	ours := func() bool {
+		now, err := os.Lstat(out)
+		return made != nil && err == nil && os.SameFile(made, now)
+	}
 	discard := func() error {
 		f.Close()
-		if now, serr := os.Lstat(out); statErr != nil || serr != nil || !os.SameFile(made, now) {
-			return fmt.Errorf("%s is no longer the file made here and was left alone", out)
+		if !ours() {
+			return errReplaced
 		}
 		return os.Remove(out)
 	}
-	if statErr != nil {
-		return nexCallerFailed(stderr, errors.Join(statErr, discard()))
+	if setupErr == nil {
+		setupErr = f.Chmod(0o600) // whatever the umask took away
 	}
-	sub := func(verb string) string { // a command to run by hand, on the same daemon
-		if cfgPath != "" {
-			verb += " --config " + shellQuote(cfgPath)
-		}
-		return "pdx nex caller " + verb
+	if setupErr != nil {
+		return nexCallerFailed(stderr, errors.Join(setupErr, discard()))
 	}
 
 	var raw daemonclient.RawBody
@@ -209,7 +226,7 @@ func createNexCaller(ctx context.Context, c *daemonclient.Client, name, out, cfg
 			nexCallerFailed(stderr, derr)
 		}
 		if !refusedCreate(err) {
-			fmt.Fprintf(stderr, "The caller may have been created. Do not just try again: look for %q with `%s` and revoke it.\n", name, sub("list"))
+			fmt.Fprintf(stderr, "The caller may have been created. Do not just try again: look for %q with `pdx nex caller list%s` and revoke it.\n", name, again)
 		}
 		return ExitError
 	}
@@ -221,16 +238,19 @@ func createNexCaller(ctx context.Context, c *daemonclient.Client, name, out, cfg
 			err = f.Close()
 		}
 	}
+	if err == nil && !ours() {
+		err = errors.New("the token did not end up at --out")
+	}
 	if err != nil {
-		_, rerr := revokeNexCaller(context.WithoutCancel(ctx), c, got.ID) // an interrupted create still takes its caller back
 		derr := discard()
+		_, rerr := revokeNexCaller(context.WithoutCancel(ctx), c, got.ID) // an interrupted create still takes its caller back
 		nexCallerFailed(stderr, err)
 		if derr != nil {
 			nexCallerFailed(stderr, derr)
 		}
 		if rerr != nil {
 			nexCallerFailed(stderr, rerr)
-			fmt.Fprintf(stderr, "Caller %s exists and could not be revoked. Run: %s %s\n", got.ID, sub("revoke"), got.ID)
+			fmt.Fprintf(stderr, "Caller %s exists and could not be revoked. Run: pdx nex caller revoke%s %s\n", got.ID, again, got.ID)
 		} else {
 			fmt.Fprintf(stderr, "Caller %s was revoked again.\n", got.ID)
 		}
@@ -245,15 +265,15 @@ func createNexCaller(ctx context.Context, c *daemonclient.Client, name, out, cfg
 func refusedCreate(err error) bool {
 	var se *daemonclient.StatusError
 	if errors.As(err, &se) {
-		return se.API.Error != "" && (se.Status >= 400 && se.Status < 500 || se.API.Error == "nex_callers_unavailable")
+		return se.API.Error != "" && (se.Status >= 400 && se.Status < 500 || se.Status == http.StatusServiceUnavailable && se.API.Error == "nex_callers_unavailable")
 	}
 	return errors.Is(err, daemonclient.ErrUnsupported) || errors.Is(err, syscall.ECONNREFUSED)
 }
 
 func revokeNexCaller(ctx context.Context, c *daemonclient.Client, id string) (bool, error) {
 	var out struct{ Revoked *bool }
-	_, err := c.Do(ctx, http.MethodDelete, nexCallersPath+"/"+id, nil, &out, daemonclient.Idempotent())
-	if err == nil && out.Revoked == nil {
+	status, err := c.Do(ctx, http.MethodDelete, nexCallersPath+"/"+id, nil, &out, daemonclient.Idempotent())
+	if err == nil && (status != http.StatusOK || out.Revoked == nil) {
 		err = errors.New("the daemon's answer does not say the caller was revoked")
 	}
 	return err == nil && *out.Revoked, err

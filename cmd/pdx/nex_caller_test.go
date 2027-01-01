@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -152,6 +153,11 @@ func TestNexCaller_WriteFails(t *testing.T) {
 				d.revoke = answerWith(500, `{"error":"store_failed"}`)
 			}
 			out := filepath.Join(t.TempDir(), "token")
+			answer := d.revoke
+			d.revoke = func(w http.ResponseWriter, r *http.Request) {
+				assert.NoFileExists(t, out, "the token must not lie there while the revoke is waited for")
+				answer(w, r)
+			}
 			code, stdout, stderr := driveCaller(t, d, createArgs(out)...)
 			assert.Equal(t, ExitError, code, step)
 			assert.Empty(t, stdout, step)
@@ -241,6 +247,50 @@ func TestNexCaller_ListRevoke(t *testing.T) {
 	assert.Contains(t, stderr, "caller_not_found")
 }
 
+// The path is another file when the token is written: nobody would find the token there.
+func TestNexCaller_OutReplacedThenCreated(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "token")
+	d := &callerDaemon{revoke: answerWith(200, `{"revoked":true}`), create: func(w http.ResponseWriter, r *http.Request) {
+		os.Rename(out, out+".moved")
+		os.WriteFile(out, []byte("mine"), 0o600)
+		createdCaller(w, r)
+	}}
+	code, _, stderr := driveCaller(t, d, createArgs(out)...)
+	assert.Equal(t, ExitError, code)
+	assert.Len(t, d.calls, 2)
+	assert.Contains(t, stderr, "did not end up")
+	raw, _ := os.ReadFile(out)
+	assert.Equal(t, "mine", string(raw))
+}
+
+func TestNexCaller_Umask(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "token")
+	real := openTokenFile
+	t.Cleanup(func() { openTokenFile = real })
+	openTokenFile = func(path string) (tokenFile, error) {
+		defer syscall.Umask(syscall.Umask(0o777))
+		return real(path)
+	}
+	code, _, stderr := driveCaller(t, &callerDaemon{create: createdCaller}, createArgs(out)...)
+	require.Equal(t, ExitOK, code, stderr)
+	st, err := os.Stat(out)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), st.Mode().Perm())
+}
+
+// The hint works from another directory.
+func TestNexCaller_HintHasAbsoluteConfig(t *testing.T) {
+	srv, cfg := fakePeersDaemon(t, (&callerDaemon{create: answerWith(500, "")}).serve)
+	defer srv.Close()
+	t.Chdir(filepath.Dir(cfg))
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	var out, errs bytes.Buffer
+	args := createArgs(filepath.Join(t.TempDir(), "token"), "--config", filepath.Base(cfg))
+	assert.Equal(t, ExitError, runNexCallerCmd(context.Background(), args, &out, &errs))
+	assert.Contains(t, errs.String(), "list --config '"+filepath.Join(wd, filepath.Base(cfg))+"'")
+}
+
 // A 200 that does not say so is not a revoked caller.
 func TestNexCaller_RevokeUnconfirmed(t *testing.T) {
 	for _, body := range []string{"", "{}", `{"revoked":null}`} {
@@ -248,6 +298,8 @@ func TestNexCaller_RevokeUnconfirmed(t *testing.T) {
 		assert.Equal(t, ExitError, code, body)
 		assert.Empty(t, stdout, body)
 	}
+	code, _, _ := driveCaller(t, &callerDaemon{revoke: answerWith(202, `{"revoked":true}`)}, "revoke", callerTestID)
+	assert.Equal(t, ExitError, code, "not done yet")
 }
 
 // The path is another file by the time the create fails: that one is not ours to delete.
