@@ -86,15 +86,15 @@ func (m *Module) admitTurn(ctx context.Context, callerID, action, execID string)
 		retry := min(max(oldest.Add(time.Hour).Sub(now), time.Second), time.Hour)
 		return 0, &refusal{Status: http.StatusTooManyRequests, Code: "caller_rate_limited", RetryAfter: retry}
 	}
-	running, err := m.callerRunning(ctx, callerID)
+	running, more, err := m.callerRunning(ctx, callerID)
 	if err != nil {
 		m.logf("nex: caller %s: %s: counting what runs failed", callerID, action)
 		return 0, &refusal{Status: http.StatusServiceUnavailable, Code: "nex_unavailable"}
 	}
-	if running >= c.MaxRunning {
+	if more || running >= c.MaxRunning {
 		return 0, &refusal{Status: http.StatusTooManyRequests, Code: "caller_busy", Detail: map[string]any{"limit": c.MaxRunning, "running": running}}
 	}
-	auditID, err = m.callers.Begin(callerdb.Entry{CallerID: callerID, CallerName: c.Name, Action: action, ExecutionID: execID, Turn: true, At: now})
+	auditID, err = m.callers.Begin(callerdb.Entry{CallerID: callerID, CallerName: c.Name, Action: action, ExecutionID: execID, Turn: true})
 	if err != nil {
 		return 0, m.auditFailed(callerID, action, err)
 	}
@@ -106,29 +106,26 @@ func (m *Module) auditFailed(callerID, action string, err error) *refusal {
 	return &refusal{Status: http.StatusServiceUnavailable, Code: "audit_unavailable"}
 }
 
-// callerRunning is how many of the caller's executions are queued or running, whoever started the turn. The label narrows what is
-// read; who made a row decides. The queued ones are read first, so that one which starts in between is not missed. One that ends in
-// between is still counted: the caller is told to come back a moment too long.
-func (m *Module) callerRunning(ctx context.Context, callerID string) (int, error) {
+// callerRunning is how many of the caller's executions are queued or running, whoever started the turn, and whether there are more
+// than a page of them: those cannot be counted while they start and end. The label narrows what is read; who made a row decides. The
+// queued ones are read first, so that one which starts in between is not missed. One that ends in between is still counted: the
+// caller is told to come back a moment too long.
+func (m *Module) callerRunning(ctx context.Context, callerID string) (n int, more bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, m.callerEngineLimit())
 	defer cancel()
 	self, ids := callerPrincipal(m.opts.Config.HostID, callerID), map[string]bool{}
 	for _, state := range []store.State{store.StateQueued, store.StateRunning} {
-		opts := store.ListOptions{State: state, IncludeArchived: true, Labels: map[string]string{callerLabel: callerID}, Limit: 200}
-		for {
-			page, err := m.sys.store.List(ctx, opts)
-			if err != nil {
-				return 0, err
-			}
-			for _, e := range page.Items {
-				if e.PrincipalID == self {
-					ids[e.ID] = true
-				}
-			}
-			if opts.Cursor = page.NextCursor; opts.Cursor == "" {
-				break
+		page, err := m.sys.store.List(ctx, store.ListOptions{State: state, IncludeArchived: true,
+			Labels: map[string]string{callerLabel: callerID}, Limit: store.MaxPageSize})
+		if err != nil {
+			return 0, false, err
+		}
+		for _, e := range page.Items {
+			if e.PrincipalID == self {
+				ids[e.ID] = true
 			}
 		}
+		more = more || page.NextCursor != ""
 	}
-	return len(ids), nil
+	return len(ids), more, nil
 }

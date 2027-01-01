@@ -1,6 +1,7 @@
 package nex
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -14,12 +15,13 @@ import (
 	"lab.protype.tw/wake/nexen/store"
 )
 
-// listedRows is a store that lists one row a page.
+// listedRows is a store whose page is page rows, 10 if that is 0.
 type listedRows struct {
 	rowsByID
 	rows []store.Execution // Labels is the caller's label here
 	err  error             // for the running ones
-	then func()            // after the last page of a state
+	then func()            // after each page
+	page int
 }
 
 func (s *listedRows) List(ctx context.Context, o store.ListOptions) (store.ListPage, error) {
@@ -31,13 +33,13 @@ func (s *listedRows) List(ctx context.Context, o store.ListOptions) (store.ListP
 		if e.State != o.State || e.Labels != o.Labels[callerLabel] || e.ArchivedAt != 0 && !o.IncludeArchived || e.ID <= o.Cursor {
 			continue
 		}
-		if len(page.Items) == 1 {
-			page.NextCursor = page.Items[0].ID
+		if len(page.Items) == cmp.Or(s.page, 10) {
+			page.NextCursor = page.Items[len(page.Items)-1].ID
 			break
 		}
 		page.Items = append(page.Items, e)
 	}
-	if page.NextCursor == "" && s.then != nil {
+	if s.then != nil {
 		s.then()
 	}
 	return page, ctx.Err()
@@ -70,7 +72,7 @@ func TestAdmit_Running(t *testing.T) {
 		row("b", "pdx:"+f.m.opts.Config.HostID+"/tab-1", f.id, store.StateRunning, 0),
 		row("c", f.self, f.id, store.StateIdle, 0),
 		row("d", f.self, f.id, store.StateTerminated, 0),
-		row("e", f.self, f.id, store.StateQueued, 1), // on the second page, and archived
+		row("e", f.self, f.id, store.StateQueued, 1), // archived
 	}
 	assert.Nil(t, f.admit(t), "one of two")
 	rows.rows = append(rows.rows, row("e", f.self, f.id, store.StateRunning, 1))
@@ -99,6 +101,29 @@ func TestAdmit_Running(t *testing.T) {
 	assert.Equal(t, "caller_busy", a.code)
 	assert.JSONEq(t, `{"error":"caller_busy","code":"caller_busy","limit":2,"running":2}`, w.Body.String())
 	assert.Equal(t, before, auditLines(t, f.m, f.id), "no turn is written down")
+}
+
+// More than a page cannot be counted page by page while they start and end, so it is too many.
+func TestAdmit_MoreThanAPage(t *testing.T) {
+	f, rows, _ := admitFixture(t)
+	rows.page = 1
+	rows.rows = []store.Execution{{ID: "a", PrincipalID: f.self, Labels: f.id, State: store.StateRunning}}
+	assert.Nil(t, f.admit(t))
+	rows.rows = append(rows.rows, store.Execution{ID: "b", PrincipalID: "pdx:x/tab-1", Labels: f.id, State: store.StateRunning})
+	ref := f.admit(t)
+	require.NotNil(t, ref)
+	assert.Equal(t, "caller_busy", ref.Code)
+}
+
+// A turn counts from when it goes to the engine, not from when it was asked for.
+func TestAdmit_CountsFromTheStart(t *testing.T) {
+	f, rows, now := admitFixture(t)
+	asked := *now
+	rows.then = func() { *now = now.Add(4 * time.Second) } // twice
+	require.Nil(t, f.admit(t))
+	_, oldest, err := f.m.callers.TurnsSince(f.id, asked.Add(-time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, 8*time.Second, oldest.Sub(asked))
 }
 
 func TestAdmit_Rate(t *testing.T) {
