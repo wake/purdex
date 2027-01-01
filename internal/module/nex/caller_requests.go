@@ -46,7 +46,7 @@ func (c *callerRequests) enter(w http.ResponseWriter, r *http.Request) (leave fu
 	}, true
 }
 
-// limited is next for a request that ends with its answer: one of a caller's few, and the client has to take the answer in time.
+// limited is next as one of a caller's few requests. It is open until the client has the answer, if next has given one.
 func (g *callerGateway) limited(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		leave, ok := g.requests.enter(w, r)
@@ -54,11 +54,10 @@ func (g *callerGateway) limited(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		defer leave()
-		if a, ok := w.(*callerAnswer); ok {
-			a.limit = g.m.callerWriteLimit()
-		}
 		next(w, r)
-		_ = http.NewResponseController(w).Flush() // it is open until the client has it
+		if a, ok := w.(*callerAnswer); ok && a.status != 0 {
+			_ = http.NewResponseController(w).Flush()
+		}
 	}
 }
 

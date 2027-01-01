@@ -400,7 +400,7 @@ func (m *Module) softFail(err error) error {
 		m.pathChanged = false
 	}
 	m.logf("nex: init failed (engine unavailable, /api/nex answers 503): %v", err)
-	m.core.Registry.Register(CallerGatewayKey, m.audited(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	m.core.Registry.Register(CallerGatewayKey, m.callerHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		callerError(w, http.StatusServiceUnavailable, "nex_unavailable")
 	})))
 	return nil

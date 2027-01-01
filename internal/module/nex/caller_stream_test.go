@@ -165,8 +165,11 @@ func TestCallerStream_Stop(t *testing.T) {
 	_, err := body.ReadByte()
 	assert.Error(t, err)
 	assert.NotErrorIs(t, err, context.DeadlineExceeded, "the daemon ended it")
-	status, _, _ = open(f.id)
+	f.m.sys.store = nil // it is not asked any more
+	status, body, _ = open(f.id)
 	assert.Equal(t, 503, status, "none opens after that")
+	line, _ := body.ReadString('\n')
+	assert.Contains(t, line, "nex_unavailable")
 }
 
 // openStreams is a gateway whose engine holds every stream until its context ends.

@@ -187,6 +187,32 @@ func TestAudit_At(t *testing.T) {
 	assert.LessOrEqual(t, at, refused)
 }
 
+// lateFlush is a client that takes its answer in the next millisecond.
+type lateFlush struct {
+	*httptest.ResponseRecorder
+	from int64
+}
+
+func (w *lateFlush) Flush() {
+	for w.from = time.Now().UnixMilli(); time.Now().UnixMilli() <= w.from; {
+	}
+}
+
+// Nor does it have the time the client took the answer.
+func TestAudit_AtRefusal(t *testing.T) {
+	f := newGatewayFixture(t, answerWith(200, "{}"))
+	w := &lateFlush{ResponseRecorder: httptest.NewRecorder()}
+	f.m.CallerGateway().ServeHTTP(w, f.request("/x"))
+	require.NotZero(t, w.from)
+	auditsWritten(f.m)
+	db, err := sql.Open("sqlite", auditPath(f.m))
+	require.NoError(t, err)
+	defer db.Close()
+	var at int64
+	require.NoError(t, db.QueryRow(`SELECT at FROM audit WHERE action = 'other'`).Scan(&at))
+	assert.LessOrEqual(t, at, w.from)
+}
+
 // An audit that cannot be written changes no answer.
 func TestAudit_Unwritable(t *testing.T) {
 	f := newGatewayFixture(t, answerWith(200, "{}"))

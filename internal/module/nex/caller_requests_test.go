@@ -2,11 +2,13 @@ package nex
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,17 +45,16 @@ func answerOf(t *testing.T, out chan *httptest.ResponseRecorder) *httptest.Respo
 }
 
 func TestCallerRequests_Limit(t *testing.T) {
-	reached, release := make(chan struct{}), make(chan struct{})
+	reached, gate := make(chan struct{}, callerMaxRequests), make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
 	f := newGatewayFixture(t, nil)
 	f.m.sys.handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		select {
-		case reached <- struct{}{}:
-			<-release
-		default:
-		}
+		reached <- struct{}{}
+		<-gate
 		w.Write([]byte(`{}`))
 	})
-	f.m.listWait = time.Hour
+	f.m.listWait, f.m.callerEngineWait = time.Hour, time.Hour // none of them ends before it is let go
 	ask := asker(f.m)
 	var open []chan *httptest.ResponseRecorder
 	for range callerMaxRequests {
@@ -70,8 +71,9 @@ func TestCallerRequests_Limit(t *testing.T) {
 		return rec.Code == 429 && errorOf(rec) == "too_many_requests"
 	})
 	assert.Equal(t, 429, answerOf(t, ask(f.id, "/v1/events?execution_id="+rowMine)).Code, "finding a stream's owner is one too")
+	assert.Equal(t, 429, answerOf(t, ask(f.id, "/v1/events?bad=%zz")).Code, "and so is reading what it asks for")
 	assert.Equal(t, 403, answerOf(t, ask(otherID, "/v1/host")).Code, "another caller has its own")
-	close(release)
+	release()
 	for _, out := range open {
 		assert.Equal(t, 200, answerOf(t, out).Code)
 	}
@@ -132,9 +134,68 @@ func TestCallerRequests_SlowClient(t *testing.T) {
 	}
 }
 
+// timedWriter counts the times a client is given to take what is written.
+type timedWriter struct {
+	*httptest.ResponseRecorder
+	given int
+}
+
+func (w *timedWriter) SetWriteDeadline(time.Time) error {
+	w.given++
+	return nil
+}
+
+// Every answer has its time but a stream that has begun.
+func TestCallerRequests_EveryAnswerTimed(t *testing.T) {
+	given := func(gateway http.Handler, r *http.Request, status int) int {
+		w := &timedWriter{ResponseRecorder: httptest.NewRecorder()}
+		gateway.ServeHTTP(w, r)
+		assert.Equal(t, status, w.Code, r.URL)
+		return w.given
+	}
+	f := newGatewayFixture(t, answerWith(200, `{}`))
+	assert.Equal(t, 1, given(f.m.CallerGateway(), f.request("/v1/capabilities"), 200))
+	assert.Equal(t, 1, given(f.m.CallerGateway(), f.request("/v1/events?bad=x"), 400))
+	assert.Equal(t, 0, given(f.m.CallerGateway(), f.request("/v1/events?execution_id="+rowMine), 200))
+
+	g := &callerGateway{m: f.m, slot: make(chan struct{}, 1), requests: callerRequests{open: map[string]int{f.id: callerMaxRequests}}}
+	full := f.m.callerHandler(g.limited(func(http.ResponseWriter, *http.Request) { t.Error("let in") }))
+	assert.Equal(t, 1, given(full, f.request("/x"), 429))
+
+	broken := newCallersFixture(t, errors.New("boom"))
+	svc, ok := broken.m.core.Registry.Get(CallerGatewayKey)
+	require.True(t, ok)
+	assert.Equal(t, 1, given(svc.(http.Handler), f.request("/v1/executions"), 503))
+}
+
+// Without an engine too, a body that never comes holds up neither the answer nor the connection.
+func TestCallerRequests_BodyNoEngine(t *testing.T) {
+	f := newCallersFixture(t, errors.New("boom"))
+	svc, ok := f.m.core.Registry.Get(CallerGatewayKey)
+	require.True(t, ok)
+	srv := httptest.NewServer(svc.(http.Handler))
+	defer srv.Close()
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	require.NoError(t, err)
+	defer conn.Close()
+	require.NoError(t, conn.SetDeadline(time.Now().Add(20*time.Second)))
+	_, err = io.WriteString(conn, "POST "+RoutePrefix+"/v1/executions HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nab")
+	require.NoError(t, err)
+	answer, err := io.ReadAll(conn)
+	assert.NoError(t, err, "answered and closed")
+	assert.Contains(t, string(answer), "503 Service Unavailable")
+}
+
 // The time of one answer is not that of the next on the same connection.
 func TestCallerRequests_KeepAlive(t *testing.T) {
-	f := newGatewayFixture(t, answerWith(200, `{}`))
+	f := newGatewayFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/events" {
+			w.WriteHeader(200)
+			io.WriteString(w, "event: result\ndata: 1\n\n")
+			return
+		}
+		io.WriteString(w, "{}")
+	})
 	f.m.callerWriteWait = 50 * time.Millisecond
 	srv := serveCaller(t, f.m)
 	conns := 0
@@ -159,10 +220,6 @@ func TestCallerRequests_KeepAlive(t *testing.T) {
 	<-time.After(2 * f.m.callerWriteWait) // the first one's time is over
 
 	// a stream sets no time of its own, so one that was left would end it
-	f.m.sys.handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(200)
-		io.WriteString(w, "event: result\ndata: 1\n\n")
-	})
 	resp, err = get("/v1/events?execution_id=" + rowMine)
 	require.NoError(t, err)
 	body, err := io.ReadAll(resp.Body)
@@ -201,4 +258,24 @@ func TestCallerStream_Rate(t *testing.T) {
 	now = now.Add(2 * time.Hour)
 	assert.Equal(t, 401, open().Code)
 	assert.Empty(t, f.m.callerStreams.opened)
+}
+
+// One that does not get to the engine does not count, whatever kept it.
+func TestCallerStream_RateOnlyEngine(t *testing.T) {
+	f := newGatewayFixture(t, answerWith(200, ""))
+	require.NoError(t, f.m.callers.Close())
+	assert.Equal(t, 503, f.get("/v1/events?execution_id="+rowMine).Code)
+	assert.Empty(t, f.m.callerStreams.opened)
+	assert.Empty(t, f.m.callerStreams.open)
+
+	// a revocation between the last look at the caller and the engine
+	s, ctx, cancel := &callerStreams{}, context.Background(), context.CancelFunc(nil)
+	ctx, cancel = context.WithCancel(ctx)
+	release, err := s.add("a", cancel)
+	require.NoError(t, err)
+	defer release()
+	s.closeAll("a")
+	_, err = s.count(ctx, "a")
+	assert.ErrorIs(t, err, errStreamEnded)
+	assert.Empty(t, s.opened)
 }

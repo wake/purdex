@@ -38,13 +38,18 @@ func (m *Module) CallerGateway() http.Handler {
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions/{id}/events", g.limited(g.handleEvents))
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/capabilities", g.limited(g.handleCapabilities))
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/events", g.handleStream)
+	return m.callerHandler(mux)
+}
+
+// callerHandler is what holds for every answer to a caller, with an engine or without.
+func (m *Module) callerHandler(next http.Handler) http.Handler {
 	return m.audited(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.ContentLength != 0 { // no route takes a body. Go reads it before it sends an answer, for as long as it takes to come
 			w.Header().Set("Connection", "close")
 			_ = http.NewResponseController(w).SetReadDeadline(time.Now())
 		}
-		mux.ServeHTTP(w, r)
+		next.ServeHTTP(w, r)
 	}))
 }
 
