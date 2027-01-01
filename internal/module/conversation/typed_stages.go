@@ -53,8 +53,11 @@ func stageOfAnswer(status int, body []byte) (stage, reason, mode string) {
 			reason = "unknown"
 		}
 		return stageUnknown, reason, a.Mode
-	case a.Reason == "text_left_in_terminal": // keys mode: typed, the Enter did not go cleanly
-		return stageUnknown, a.Reason, "keys"
+	case a.Reason == "text_left_in_terminal": // typed, and the Enter did not go cleanly (keys) or the clean-up failed (fill)
+		if a.Mode == "" {
+			a.Mode = "keys" // the keys refusals name no mode
+		}
+		return stageUnknown, a.Reason, a.Mode
 	case a.Outcome == "refused" || status >= 400:
 		reason = a.Reason
 		if reason == "" {

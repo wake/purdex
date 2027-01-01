@@ -7,6 +7,7 @@ import (
 	"github.com/wake/purdex/internal/module/agent"
 	"github.com/wake/purdex/internal/module/session"
 	"github.com/wake/purdex/internal/promptq"
+	"github.com/wake/purdex/internal/tmux"
 )
 
 // The services and timings of POST /api/sessions/{code}/submit (K-1a-2, spec docs/specs/2026-10-11-keystroke-submit-spec.md §3).
@@ -15,7 +16,7 @@ import (
 type TypedQueue interface {
 	Lookup(clientMsgID string) (promptq.Result, bool)
 	SubmitFill(ctx context.Context, sessionID, clientMsgID, text string) (promptq.Result, error)
-	ClearFilled(ctx context.Context, clientMsgID string) (promptq.Result, error)
+	ClearFilled(ctx context.Context, clientMsgID, reason string) (promptq.Result, error)
 	ClearIf(ctx context.Context, sessionID, text string) (promptq.Result, error)
 	MarkEntering(id string) error
 	MarkEntered(id string) error
@@ -35,7 +36,12 @@ type SessionLookup interface {
 // PaneKeySender is the guarded Enter / typing (tmux.RealExecutor).
 type PaneKeySender interface {
 	SendKeysIfInstanceAndMode(sessionID, expectedInstance, paneID string, keys ...string) error
+	// CheckPaneReady is the same guard with nothing sent.
+	CheckPaneReady(ctx context.Context, sessionID, expectedInstance, paneID string) error
 }
+
+// The daemon reaches this by a type assertion: a missing method would silently turn the typed routes off.
+var _ PaneKeySender = (*tmux.RealExecutor)(nil)
 
 type typedDeps struct {
 	q        TypedQueue
@@ -48,6 +54,7 @@ type typedDeps struct {
 // typedTuning: zero values are the spec's; tests shorten them.
 type typedTuning struct {
 	lockWait, poll, finaliseFor, keysAfter time.Duration
+	readyFor                               time.Duration // deadline of the pane check before anything is typed
 	keysSettle                             time.Duration // keys mode: pause between the typed text and its Enter (K-1c, measured)
 	recallSettle                           time.Duration // recall: pause between the reads that wait for the TUI to draw what Up popped
 	recallReadBudget, recallAfterUp        time.Duration // recall: how long those reads may go on; the deadline of everything after Up
@@ -66,6 +73,9 @@ func (m *Module) tuning() typedTuning {
 	}
 	if t.poll <= 0 {
 		t.poll = 25 * time.Millisecond
+	}
+	if t.readyFor <= 0 {
+		t.readyFor = 2 * time.Second
 	}
 	if t.finaliseFor <= 0 {
 		t.finaliseFor = promptq.DefaultHandTimeout + 5*time.Second

@@ -19,6 +19,7 @@ type typedCtx struct {
 	expected string
 	tmuxID   string
 	owner    agentOwner
+	filledAt time.Time // when the mod's accepted fill landed
 }
 
 // fillSubmit is the mod path: the mod fills the composer, then the daemon presses Enter. Locks are held by the caller.
@@ -35,11 +36,11 @@ func (m *Module) fillSubmit(w http.ResponseWriter, r *http.Request, c *typedCtx,
 	}
 	switch res.Status {
 	case promptq.Accepted:
-		filledAt := tune.now()
+		c.filledAt = tune.now()
 		if res.FilledAt > 0 {
-			filledAt = time.UnixMilli(res.FilledAt)
+			c.filledAt = time.UnixMilli(res.FilledAt)
 		}
-		m.stages.setAttempt(c.owner.SessionID, c.id, c.stageTok, stageFilled, "", "fill", filledAt)
+		m.stages.setAttempt(c.owner.SessionID, c.id, c.stageTok, stageFilled, "", "fill", c.filledAt)
 		// Once the fill is accepted the Enter goes out even if the client disconnected meanwhile: sending beats leaving text
 		// behind in the composer (spec §5).
 		m.enter(w, c, res, tune)
@@ -55,7 +56,7 @@ func (m *Module) fillSubmit(w http.ResponseWriter, r *http.Request, c *typedCtx,
 		if res.Reason == "client_gone" || r.Context().Err() != nil {
 			m.spawnFinaliser(c, tune)
 		} else {
-			m.cleanup(td, c.id)
+			m.cleanup(td, c.id, "") // the answer is unknown whether or not this clears
 		}
 		writeTyped(w, http.StatusOK, typedAnswer{Outcome: "unknown", Mode: "fill"})
 	}
@@ -66,24 +67,20 @@ func (m *Module) fillSubmit(w http.ResponseWriter, r *http.Request, c *typedCtx,
 func (m *Module) enter(w http.ResponseWriter, c *typedCtx, res promptq.Result, tune typedTuning) {
 	td := c.td
 	if res.ReceivedAt <= 0 || tune.now().Sub(time.UnixMilli(res.ReceivedAt)) > enterFreshness {
-		m.cleanup(td, c.id)
-		refuse(w, http.StatusConflict, "stale")
+		m.cleanAndRefuse(w, c, "stale")
 		return
 	}
 	st, lightOK := m.freshLight(c.owner)
 	if !lightOK { // fail closed: a dialog may have appeared during the fill
-		m.cleanup(td, c.id)
-		refuse(w, http.StatusConflict, "light_unavailable")
+		m.cleanAndRefuse(w, c, "light_unavailable")
 		return
 	}
 	if st == "waiting" {
-		m.cleanup(td, c.id)
-		refuse(w, http.StatusConflict, "waiting")
+		m.cleanAndRefuse(w, c, "waiting")
 		return
 	}
 	if err := td.q.MarkEntering(c.id); err != nil {
-		m.cleanup(td, c.id) // the row is not ours to enter, but our text may still be in the composer
-		refuse(w, http.StatusConflict, "conflict")
+		m.cleanAndRefuse(w, c, "conflict") // the row is not ours to enter, but our text may still be in the composer
 		return
 	}
 	m.stages.noteEnter(c.owner.SessionID, c.id, c.stageTok, tune.now())
@@ -97,8 +94,7 @@ func (m *Module) enter(w http.ResponseWriter, c *typedCtx, res promptq.Result, t
 		// tmux declined: nothing was sent, so the row steps back and the composer is cleaned
 		m.stages.noteEnter(c.owner.SessionID, c.id, c.stageTok, time.Time{})
 		_ = td.q.MarkEnterRefused(c.id)
-		m.cleanup(td, c.id)
-		refuse(w, http.StatusConflict, reason)
+		m.cleanAndRefuse(w, c, reason)
 		return
 	}
 	// tmux could not be completed: the Enter may or may not have gone. The row is unknown; our text is cleared best effort
@@ -120,15 +116,33 @@ func (m *Module) enter(w http.ResponseWriter, c *typedCtx, res promptq.Result, t
 }
 
 // cleanup clears our text out of the composer (best effort, one retry) and always lets the row reach an end state: when both
-// tries fail the row is settled as cleanup_gave_up, so it stops counting toward the open typed rows. Callers hold the locks.
-func (m *Module) cleanup(td *typedDeps, id string) {
+// tries fail the row is settled as cleanup_gave_up, so it stops counting toward the open typed rows. reason is why the
+// message was not sent ("" when the caller does not answer with one). false: our text may still be in the composer. Clean
+// means the mod cleared it, or the row already says cleared; any other not_clearable row (evicted by the sweep while tmux
+// hung, say) leaves nothing to ask with but proves nothing about the composer. Callers hold the locks.
+func (m *Module) cleanup(td *typedDeps, id, reason string) bool {
 	for i := 0; i < 2; i++ {
 		ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
-		res, err := td.q.ClearFilled(ctx, id)
+		res, err := td.q.ClearFilled(ctx, id, reason)
 		cancel()
-		if err == nil && (res.Status == promptq.Accepted || res.Reason == "not_clearable") {
-			return
+		if err == nil && res.Status == promptq.Accepted {
+			return true
+		}
+		if err == nil && res.Reason == "not_clearable" {
+			row, ok := td.q.Lookup(id)
+			return ok && row.Phase == promptq.PhaseCleared && row.Reason != "cleanup_gave_up"
 		}
 	}
 	_ = td.q.MarkGaveUp(id)
+	return false
+}
+
+// cleanAndRefuse refuses with reason once our text is out of the composer; when it may still be there, that is the answer.
+func (m *Module) cleanAndRefuse(w http.ResponseWriter, c *typedCtx, reason string) {
+	if !m.cleanup(c.td, c.id, reason) {
+		m.stages.noteLeft(c.owner.SessionID, c.id, c.stageTok, c.filledAt) // before the answer makes the stage unknown
+		leftInComposer(w)
+		return
+	}
+	refuse(w, http.StatusConflict, reason)
 }

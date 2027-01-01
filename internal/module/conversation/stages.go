@@ -50,7 +50,8 @@ const (
 	maxStageRows = 512
 	// The floor (floor()) is the earliest stamp an item of an id's message may carry. With the Enter time noted it is the items'
 	// own clock, so a hair of slack is enough and an earlier message with the same text is not taken; the same holds after a
-	// declined Enter took that time back. With none ever noted textFrom is only the daemon's mark, and the slack is wider.
+	// declined Enter took that time back. With none ever noted textFrom is only the daemon's mark, and the slack is wider, except
+	// for a text left in the composer (noteLeft), whose fill time is the floor with no slack.
 	stageEnterSlack = 500 * time.Millisecond
 	stageItemBefore = 2 * time.Second
 	// An id that never reached Claude Code's queue is read by an item stamped up to this long after its Enter.
@@ -72,6 +73,7 @@ type stageRow struct {
 	textFrom time.Time
 	enterAt  time.Time   // when the Enter was about to go out (the items' clock); zero when not noted or not sent
 	declined bool        // a noted Enter was taken back: floor() keeps the narrow slack
+	leftFrom time.Time   // the fill of a text left in the composer with no Enter ever noted: floor() is exactly this
 	claim    *stageClaim // set while the id is queued: the header row that is this message
 	queueAt  int64       // that row's time, kept after claim is cleared: a read still names the row
 	itemID   string      // the transcript item that read it
@@ -219,12 +221,35 @@ func (l *stageLedger) noteEnter(sid, id string, attempt uint64, at time.Time) {
 	}
 }
 
+// noteLeft records, for the request that owns the id, when a fill it could not clear went into the composer: sent from the
+// terminal later, its item is stamped from then on, and an earlier one with the same text is another message. A row that noted
+// an Enter (declined or not) keeps its floor, and no floor ever moves back (see floor()).
+func (l *stageLedger) noteLeft(sid, id string, attempt uint64, filled time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if s := l.sessions[sid]; s != nil {
+		if r := s.rows[id]; r != nil && r.attempt == attempt && r.enterAt.IsZero() && !r.declined && filled.UnixMilli() > r.floor() {
+			r.leftFrom = filled
+		}
+	}
+}
+
 // beforeEnter says an item is older than the row's noted Enter: only the slack lets it match, so any later one is better.
 func (r *stageRow) beforeEnter(at int64) bool {
 	return !r.enterAt.IsZero() && at < r.enterAt.UnixMilli()
 }
 
+// floor is what this row's pairing filters on.
 func (r *stageRow) floor() int64 {
+	if !r.leftFrom.IsZero() {
+		return r.leftFrom.UnixMilli()
+	}
+	return r.baseFloor()
+}
+
+// baseFloor is floor() without the raise of noteLeft. The window uses it: used items are forgotten below the window, and one
+// forgotten because a row's own floor rose could be given to another id.
+func (r *stageRow) baseFloor() int64 {
 	if !r.enterAt.IsZero() || r.declined {
 		return r.textFrom.Add(-stageEnterSlack).UnixMilli()
 	}
@@ -399,9 +424,10 @@ func (l *stageLedger) observe(sid string, queue []ccnorm.Queued, lossy bool, ite
 		}
 	}
 	consumed := make([]bool, len(qs))
-	take := func(text string, at int64, minAt int64) int {
+	// stamped: a row with no time is not taken (a left text's row must be shown to be from its fill on)
+	take := func(text string, at, minAt int64, stamped bool) int {
 		for i, q := range qs {
-			if !consumed[i] && normText(q.Text) == text && (at < 0 || q.At == at) && (q.At == 0 || q.At >= minAt) {
+			if !consumed[i] && normText(q.Text) == text && (at < 0 || q.At == at) && (q.At >= minAt || q.At == 0 && !stamped) {
 				return i
 			}
 		}
@@ -414,7 +440,7 @@ func (l *stageLedger) observe(sid string, queue []ccnorm.Queued, lossy bool, ite
 		if r.stage != stageQueued || r.claim == nil || r.text == "" {
 			continue
 		}
-		if i := take(normText(ccnorm.ShownQueued(r.text)), r.claim.at, 0); i >= 0 {
+		if i := take(normText(ccnorm.ShownQueued(r.text)), r.claim.at, 0, false); i >= 0 {
 			consumed[i] = true
 		} else if !s.lossy {
 			left = append(left, r)
@@ -449,7 +475,7 @@ func (l *stageLedger) observe(sid string, queue []ccnorm.Queued, lossy bool, ite
 		if (r.stage != stageEntered && r.stage != stageUnknown) || r.text == "" {
 			continue
 		}
-		if i := take(normText(ccnorm.ShownQueued(r.text)), -1, r.floor()); i >= 0 {
+		if i := take(normText(ccnorm.ShownQueued(r.text)), -1, r.floor(), !r.leftFrom.IsZero()); i >= 0 {
 			consumed[i] = true
 			r.claim = &stageClaim{at: qs[i].At}
 			r.queueAt = qs[i].At
@@ -462,14 +488,14 @@ func (l *stageLedger) observe(sid string, queue []ccnorm.Queued, lossy bool, ite
 	s.trimUsed()
 }
 
-// windowFromOf is the time before which no item can be an in-flight id's message (ms): the earliest floor of the rows
+// windowFromOf is the time before which no item can be an in-flight id's message (ms): the earliest base floor of the rows
 // that still wait for one. found is false when no id does.
 func windowFromOf(rows []*stageRow) (from int64, found bool) {
 	for _, r := range rows {
 		if terminalStage(r.stage) || r.text == "" {
 			continue
 		}
-		f := r.floor()
+		f := r.baseFloor()
 		if !found || f < from {
 			from, found = f, true
 		}

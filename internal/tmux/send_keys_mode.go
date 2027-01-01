@@ -3,6 +3,7 @@
 package tmux
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -30,45 +31,37 @@ var (
 // modeRefusedSentinel starts the else branch's report; the rest are the three facts the condition looked at.
 const modeRefusedSentinel = "pdx-send-refused"
 
-// conditionalModeSendArgs builds the single invocation; the keys travel as hex like conditionalSendArgs.
-func conditionalModeSendArgs(sessionID, expectedInstance, paneID string, keys ...string) ([]string, error) {
-	if !sessionIDPattern.MatchString(sessionID) {
-		return nil, fmt.Errorf("tmux send-keys: %q is not a session id", sessionID)
-	}
-	if !paneIDPattern.MatchString(paneID) {
-		return nil, fmt.Errorf("tmux send-keys: %q is not a pane id", paneID)
-	}
-	if !instancePattern.MatchString(expectedInstance) {
-		return nil, fmt.Errorf("%w: %q", ErrUnsafeInstance, expectedInstance)
-	}
-	var send strings.Builder
-	fmt.Fprintf(&send, "send-keys -t '%s' -H", paneID)
-	for _, k := range keys {
-		for i := 0; i < len(k); i++ {
-			fmt.Fprintf(&send, " %02x", k[i])
-		}
-	}
-	gen := fmt.Sprintf("#{==:#{pid}:#{start_time},%s}", expectedInstance)
-	cond := fmt.Sprintf("#{&&:%s,#{&&:#{==:#{pane_in_mode},0},#{==:#{session_id},%s}}}", gen, sessionID)
-	report := fmt.Sprintf("display-message -p -t '%s' '%s gen=%s mode=#{pane_in_mode} sess=#{session_id}'", paneID, modeRefusedSentinel, gen)
-	return []string{"if-shell", "-F", "-t", paneID, cond, send.String(), report}, nil
+// modeGuardArgs is the one invocation: then when cond holds, report otherwise.
+func modeGuardArgs(paneID, cond, then, report string) []string {
+	return []string{"if-shell", "-F", "-t", paneID, cond, then, report}
 }
 
-// SendKeysIfInstanceAndMode sends keys to one explicit pane only if the server generation equals expectedInstance, the pane
-// is in sessionID and `#{pane_in_mode}` is 0, all decided by the one server connection that sends. nil: sent. A declined
-// condition is ErrGenerationMismatch / ErrPaneMismatch / ErrPaneBusy (in that order); any other error means the invocation
-// could not be completed (nothing was sent).
-func (r *RealExecutor) SendKeysIfInstanceAndMode(sessionID, expectedInstance, paneID string, keys ...string) error {
-	args, err := conditionalModeSendArgs(sessionID, expectedInstance, paneID, keys...)
-	if err != nil {
-		return err
+// modeGuard is what the guarded send and CheckPaneReady share: the arguments validated, the condition (generation, session,
+// not in a mode) and the report the declined branch prints.
+func modeGuard(sessionID, expectedInstance, paneID string) (cond, report string, err error) {
+	if !sessionIDPattern.MatchString(sessionID) {
+		return "", "", fmt.Errorf("tmux pane guard: %q is not a session id", sessionID)
 	}
-	cmd := tmuxCmd(args...)
+	if !paneIDPattern.MatchString(paneID) {
+		return "", "", fmt.Errorf("tmux pane guard: %q is not a pane id", paneID)
+	}
+	if !instancePattern.MatchString(expectedInstance) {
+		return "", "", fmt.Errorf("%w: %q", ErrUnsafeInstance, expectedInstance)
+	}
+	gen := fmt.Sprintf("#{==:#{pid}:#{start_time},%s}", expectedInstance)
+	cond = fmt.Sprintf("#{&&:%s,#{&&:#{==:#{pane_in_mode},0},#{==:#{session_id},%s}}}", gen, sessionID)
+	report = fmt.Sprintf("display-message -p -t '%s' '%s gen=%s mode=#{pane_in_mode} sess=#{session_id}'", paneID, modeRefusedSentinel, gen)
+	return cond, report, nil
+}
+
+// runModeGuard runs the if-shell of modeGuardArgs: `then` only if the guard holds, all decided by the one server
+// connection, and maps a declined guard to ErrGenerationMismatch / ErrPaneMismatch / ErrPaneBusy (in that order).
+func runModeGuard(cmd *observedCmd, sessionID string) error {
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return fmt.Errorf("tmux if-shell send-keys: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("tmux if-shell pane guard: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	s := strings.TrimSpace(string(out))
 	if !strings.HasPrefix(s, modeRefusedSentinel) {
@@ -82,4 +75,33 @@ func (r *RealExecutor) SendKeysIfInstanceAndMode(sessionID, expectedInstance, pa
 	default:
 		return ErrPaneBusy
 	}
+}
+
+// SendKeysIfInstanceAndMode sends keys to one explicit pane only if the server generation equals expectedInstance, the pane
+// is in sessionID and `#{pane_in_mode}` is 0. nil: sent. A declined condition is ErrGenerationMismatch / ErrPaneMismatch /
+// ErrPaneBusy; any other error means the invocation could not be completed (nothing was sent). The keys travel as hex like
+// conditionalSendArgs.
+func (r *RealExecutor) SendKeysIfInstanceAndMode(sessionID, expectedInstance, paneID string, keys ...string) error {
+	cond, report, err := modeGuard(sessionID, expectedInstance, paneID)
+	if err != nil {
+		return err
+	}
+	var send strings.Builder
+	fmt.Fprintf(&send, "send-keys -t '%s' -H", paneID)
+	for _, k := range keys {
+		for i := 0; i < len(k); i++ {
+			fmt.Fprintf(&send, " %02x", k[i])
+		}
+	}
+	return runModeGuard(tmuxCmd(modeGuardArgs(paneID, cond, send.String(), report)...), sessionID)
+}
+
+// CheckPaneReady is the guard of SendKeysIfInstanceAndMode with nothing sent. It only reads, so it ends with ctx; the send
+// takes no deadline on purpose (a timed-out send is an unknown outcome).
+func (r *RealExecutor) CheckPaneReady(ctx context.Context, sessionID, expectedInstance, paneID string) error {
+	cond, report, err := modeGuard(sessionID, expectedInstance, paneID)
+	if err != nil {
+		return err
+	}
+	return runModeGuard(boundedRead(ctx, "tmux.read.CheckPaneReady", modeGuardArgs(paneID, cond, "display-message -p ''", report)...), sessionID)
 }

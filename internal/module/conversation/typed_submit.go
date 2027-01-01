@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/wake/purdex/internal/module/agent"
@@ -125,6 +126,18 @@ func (m *Module) handleSessionSubmit(w http.ResponseWriter, r *http.Request) {
 	light := m.lightOf(again)
 	if light == "waiting" {
 		refuse(w, http.StatusConflict, "waiting")
+		return
+	}
+	// A scrolled pane would swallow the Enter: say so before anything is typed, not after (the Enter's own guard stays).
+	readyCtx, cancelReady := context.WithTimeout(r.Context(), tune.readyFor) // the locks are held: a hung tmux must not keep them
+	err = td.keys.CheckPaneReady(readyCtx, info.TmuxID, in.ExpectedTmuxInstance, again.TmuxPaneID)
+	cancelReady()
+	if err != nil {
+		reason, ok := guardReason(err)
+		if !ok {
+			reason = "tmux_unavailable" // it could not be checked: nothing was typed, and nothing is let through
+		}
+		refuse(w, http.StatusConflict, reason)
 		return
 	}
 	c := &typedCtx{stageTok: tok, td: td, id: in.ClientMsgID, text: text, expected: in.ExpectedTmuxInstance, tmuxID: info.TmuxID, owner: again}

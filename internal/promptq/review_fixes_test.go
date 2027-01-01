@@ -59,13 +59,13 @@ func TestFill_UnknownMayBeClearedUnlessEnterMayHaveGone(t *testing.T) {
 	if r := take(t, ch); r.Phase != PhaseUnknown {
 		t.Fatalf("%+v", r)
 	}
-	if err := q.MarkCleared("lost"); err != nil {
+	if err := q.MarkCleared("lost", ""); err != nil {
 		t.Fatalf("unknown -> cleared: %v", err)
 	}
 	fillOK(t, q, "sent", "x", 1)
 	q.MarkEntering("sent")
 	q.MarkUnknown("sent")
-	if err := q.MarkCleared("sent"); err != ErrBadTransition {
+	if err := q.MarkCleared("sent", ""); err != ErrBadTransition {
 		t.Fatalf("cleared after Enter may have gone: %v", err)
 	}
 }
@@ -77,7 +77,7 @@ func TestClearFilled_UnknownRowIsClearedThroughTheMod(t *testing.T) {
 	next(t, q, "mod1", "s1")
 	take(t, ch) // unknown
 	out := make(chan answer, 1)
-	go func() { r, err := q.ClearFilled(context.Background(), "lost"); out <- answer{r, err} }()
+	go func() { r, err := q.ClearFilled(context.Background(), "lost", ""); out <- answer{r, err} }()
 	j := next(t, q, "mod1", "s1")
 	if j.Kind != KindClearIf || j.Text != "typed text" {
 		t.Fatalf("job = %+v", j)
@@ -95,10 +95,10 @@ func TestClearFilled_NotAfterEnterAndNotForUnknownIDs(t *testing.T) {
 	q, _ := newQ(t)
 	fillOK(t, q, "e", "x", 1)
 	q.MarkEntering("e")
-	if r, err := q.ClearFilled(context.Background(), "e"); err != nil || r.Status != Dropped || r.Reason != "not_clearable" {
+	if r, err := q.ClearFilled(context.Background(), "e", ""); err != nil || r.Status != Dropped || r.Reason != "not_clearable" {
 		t.Fatalf("entering: %+v %v", r, err)
 	}
-	if r, _ := q.ClearFilled(context.Background(), "nope"); r.Status != Dropped || r.Reason != "not_clearable" {
+	if r, _ := q.ClearFilled(context.Background(), "nope", ""); r.Status != Dropped || r.Reason != "not_clearable" {
 		t.Fatalf("no such id: %+v", r)
 	}
 	if _, ok := q.Next(context.Background(), "mod1", "s1", 60*time.Millisecond); ok {
@@ -194,5 +194,32 @@ func TestRead_TruncatedFlagRides(t *testing.T) {
 	q.Result("mod1", j.ID, Outcome{Status: Accepted, Text: "cut", Truncated: true})
 	if r := take(t, ch); r.Text != "cut" || !r.Truncated {
 		t.Fatalf("result = %+v", r)
+	}
+}
+
+// MarkCleared records why, and never overwrites a row that gave up or one whose Enter was marked.
+func TestMarkCleared_RecordsTheReasonOnAClearableRowOnly(t *testing.T) {
+	q, _ := newQ(t)
+	reasonOf := func(id string) string {
+		r, _ := q.Lookup(id)
+		return r.Reason
+	}
+	fillOK(t, q, "why", "x", 1)
+	if err := q.MarkCleared("why", "waiting"); err != nil || reasonOf("why") != "waiting" {
+		t.Fatalf("err = %v reason = %q", err, reasonOf("why"))
+	}
+	fillOK(t, q, "gave", "x", 1)
+	q.MarkGaveUp("gave")
+	if err := q.MarkCleared("gave", "stale"); err != ErrBadTransition || reasonOf("gave") != "cleanup_gave_up" {
+		t.Fatalf("err = %v reason = %q", err, reasonOf("gave"))
+	}
+	fillOK(t, q, "sent", "x", 1)
+	q.MarkEntering("sent")
+	if err := q.MarkCleared("sent", "stale"); err != ErrBadTransition || reasonOf("sent") != "" {
+		t.Fatalf("entering: err = %v reason = %q", err, reasonOf("sent"))
+	}
+	q.MarkEntered("sent")
+	if err := q.MarkCleared("sent", "stale"); err != ErrBadTransition || reasonOf("sent") != "" {
+		t.Fatalf("entered: err = %v reason = %q", err, reasonOf("sent"))
 	}
 }
