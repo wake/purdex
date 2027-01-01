@@ -150,6 +150,7 @@ describe('the result', () => {
       <input name="id"><input name="localName"><input name="getAttribute"><input name="childNodes"><input name="firstChild"></form>`)
     // What a browser does for a form's fields, and jsdom does not (its own selector engine reads the other two).
     for (const name of ['getAttribute', 'childNodes', 'firstChild']) Object.defineProperty($('form'), name, { value: $(`[name=${name}]`) })
+    expect(() => read('form')).not.toThrow()
     expect(read('form')).toMatchObject({ tag: 'form', selector: '#f', name: 'T', text: 'ok' })
   })
 

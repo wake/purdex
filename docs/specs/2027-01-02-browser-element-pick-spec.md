@@ -82,7 +82,7 @@ main 每開始一次就發一個編號，結果要帶同一個編號才收，而
 - 屬性只留 `id`、`class`、`name`、`type`、`role`、`data-testid`、`aria-label`、`alt`、`title`、`placeholder`、`for`、`href`、`src`。`href`、`src` 先解析：`http(s)` 去掉帳密、查詢字串與 `#`，同一個網站的只留路徑；其他的只留種類，例如 `data:`、`mailto:`。
 - `<script>`、`<style>`、`<noscript>`、`<template>`、註解，以及看不見的元素（`display`、`visibility`、透明度為 0）。看不見的字常用來藏給模型看的指令。
 
-字色和背景相同或透明（含 SVG 的填色）、移到視窗外、被裁掉的字分辨不出來，會收進來；使用者在輸入框看得到。
+字色和背景相同或透明（含 SVG 的填色）、移到視窗外、被裁掉、放進透明的 shadow DOM 插槽的字分辨不出來，會收進來；使用者在輸入框看得到。
 
 **選擇器**優先用唯一的 `id`，再來是 `data-testid`，再往上組路徑。像建置工具產生的雜湊名稱不用。
 
