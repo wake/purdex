@@ -555,3 +555,22 @@ func TestRevoke_LockTimeout(t *testing.T) {
 	f.once()
 	assert.Equal(t, "made", strings.Join(f.svc.TerminateIDs()[1:], " "))
 }
+
+// Once an hour, whether or not it works.
+func TestSweep_Prunes(t *testing.T) {
+	f := newSweepFixture(t)
+	begun := f.now
+	entry := func(at time.Time) {
+		require.NoError(t, f.m.callers.Record(callerdb.Entry{CallerID: f.id, CallerName: "chat", Action: "create", At: at}))
+	}
+	entry(begun.Add(-callerAuditKept - time.Millisecond))
+	entry(begun.Add(-callerAuditKept))
+	f.sweep.prune(context.Background())
+	assert.Len(t, auditLines(t, f.m, f.id), 2)
+	f.now = begun.Add(callerPruneEvery - time.Millisecond)
+	f.sweep.prune(context.Background())
+	assert.Len(t, auditLines(t, f.m, f.id), 2)
+	f.now = begun.Add(callerPruneEvery)
+	f.sweep.prune(context.Background())
+	assert.Len(t, auditLines(t, f.m, f.id), 1)
+}

@@ -1,6 +1,10 @@
 package callerdb
 
-import "time"
+import (
+	"context"
+	"math"
+	"time"
+)
 
 // How many refused requests of a caller are kept a minute, and a (UTC) day. The rest are only counted, so that a client that keeps
 // asking does not fill the disk.
@@ -171,4 +175,57 @@ func (s *Store) TurnsSince(callerID string, since time.Time) (n int, oldest time
 		return 0, time.Time{}, err
 	}
 	return n, time.UnixMilli(at), nil
+}
+
+// AuditRow is an entry as it was kept. Dropped is how many more of its kind were only counted, on the last one before the limit.
+type AuditRow struct {
+	ID int64
+	Entry
+	Dropped int
+}
+
+// Audit is up to limit of a caller's entries, the newest first; with before, only those with a smaller id.
+func (s *Store) Audit(callerID string, before int64, limit int) ([]AuditRow, error) {
+	if err := s.writeDropped(); err != nil {
+		return nil, err
+	}
+	if before == 0 {
+		before = math.MaxInt64
+	}
+	rows, err := s.db.Query(`SELECT id, at, caller_id, caller_name, action, execution_id, status, code, turn, dropped FROM audit
+		WHERE caller_id = ? AND id < ? ORDER BY id DESC LIMIT ?`, callerID, before, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AuditRow{}
+	for rows.Next() {
+		var r AuditRow
+		var at int64
+		if err := rows.Scan(&r.ID, &at, &r.CallerID, &r.CallerName, &r.Action, &r.ExecutionID, &r.Status, &r.Code, &r.Turn, &r.Dropped); err != nil {
+			return nil, err
+		}
+		r.At = time.UnixMilli(at)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// pruneBatch is how many entries are deleted at a time: nobody else can write meanwhile, and a turn or a revocation may have to.
+const pruneBatch = 1000
+
+// PruneAudit deletes the entries from before then. When ctx ends it stops between two batches.
+func (s *Store) PruneAudit(ctx context.Context, then time.Time) (n int64, err error) {
+	for ctx.Err() == nil {
+		res, err := s.db.Exec(`DELETE FROM audit WHERE id IN (SELECT id FROM audit WHERE at < ? LIMIT ?)`, then.UnixMilli(), pruneBatch)
+		if err != nil {
+			return n, err
+		}
+		of, err := res.RowsAffected()
+		n += of
+		if err != nil || of < pruneBatch {
+			return n, err
+		}
+	}
+	return n, ctx.Err()
 }

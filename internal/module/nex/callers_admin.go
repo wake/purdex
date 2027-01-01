@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -25,6 +26,9 @@ const (
 	callersDBFile = "nex_callers.db"
 	callersPath   = "/api/nex-callers"
 	callersBody   = 8 << 10
+
+	auditPage    = 100 // entries, unless the request says how many
+	auditPageMax = 500
 
 	defaultCallerRunning  = 2
 	defaultCallerTurns    = 30
@@ -50,6 +54,7 @@ func (m *Module) openCallers(dataDir string) {
 func (m *Module) registerCallerAdmin(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+callersPath, m.callersAdmin(m.handleCreateCaller))
 	mux.HandleFunc("GET "+callersPath, m.callersAdmin(m.handleListCallers))
+	mux.HandleFunc("GET "+callersPath+"/{id}/audit", m.callersAdmin(m.handleCallerAudit))
 	mux.HandleFunc("DELETE "+callersPath+"/{id}", m.callersAdmin(m.handleRevokeCaller))
 }
 
@@ -200,6 +205,54 @@ func (m *Module) handleListCallers(w http.ResponseWriter, _ *http.Request) {
 		items[i] = row{viewCaller(c), c.LastUsedAt, c.RevokedAt}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (m *Module) handleCallerAudit(w http.ResponseWriter, r *http.Request) {
+	limit, before := int64(auditPage), int64(0)
+	for name, v := range r.URL.Query() {
+		n, err := strconv.ParseInt(v[0], 10, 64)
+		switch {
+		case err != nil || n < 1 || len(v) != 1:
+		case name == "limit" && n <= auditPageMax:
+			limit = n
+			continue
+		case name == "before":
+			before = n
+			continue
+		}
+		httpx.WriteError(w, http.StatusBadRequest, "bad_query", "limit is 1 to "+strconv.Itoa(auditPageMax)+", before is an id")
+		return
+	}
+	id := r.PathValue("id")
+	_, err := m.callers.Get(id)
+	if errors.Is(err, callerdb.ErrNotFound) {
+		httpx.WriteError(w, http.StatusNotFound, "caller_not_found", "")
+		return
+	}
+	var rows []callerdb.AuditRow
+	if err == nil {
+		rows, err = m.callers.Audit(id, before, int(limit)+1) // one more tells whether there are more
+	}
+	if err != nil {
+		m.callersFailed(w, "audit", err)
+		return
+	}
+	type row struct {
+		ID          int64  `json:"id"`
+		At          int64  `json:"at"`
+		Action      string `json:"action"`
+		ExecutionID string `json:"execution_id"`
+		Status      int    `json:"status"` // 0: no outcome is known
+		Code        string `json:"code"`
+		Dropped     int    `json:"dropped"`
+	}
+	more := len(rows) > int(limit)
+	items := make([]row, min(len(rows), int(limit)))
+	for i := range items {
+		e := rows[i]
+		items[i] = row{e.ID, e.At.UnixMilli(), e.Action, e.ExecutionID, e.Status, e.Code, e.Dropped}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "more": more})
 }
 
 func (m *Module) handleRevokeCaller(w http.ResponseWriter, r *http.Request) {

@@ -25,7 +25,7 @@ const (
 // callerDaemon answers the callers' routes and notes what it was asked.
 type callerDaemon struct {
 	create, revoke http.HandlerFunc
-	list           string
+	list, audit    string
 	calls          []string // "METHOD path", without the health probes
 	body           map[string]any
 }
@@ -43,6 +43,11 @@ func (d *callerDaemon) serve(w http.ResponseWriter, r *http.Request) {
 	case http.MethodDelete:
 		d.revoke(w, r)
 	default:
+		if strings.HasSuffix(r.URL.Path, "/audit") {
+			d.calls[len(d.calls)-1] += "?" + r.URL.RawQuery
+			io.WriteString(w, d.audit)
+			return
+		}
 		io.WriteString(w, d.list)
 	}
 }
@@ -96,6 +101,7 @@ func TestNexCaller_CreateWritesFileOnly(t *testing.T) {
 func TestNexCaller_Usage(t *testing.T) {
 	for _, args := range [][]string{
 		nil, {"nope"}, {"list", "x"}, {"revoke"}, {"revoke", "../devices"}, {"revoke", callerTestID, "x"},
+		{"audit"}, {"audit", "../devices"}, {"audit", "--limit", "0", callerTestID},
 		{"create", "--name", "chat", "--dir", "/r", "--model", "m", "--effort", "e"}, // no --out
 		createArgs("/nowhere/x", "extra"),
 		{"create", "--dir", "/r", "--model", "m", "--effort", "e", "--out", "/nowhere/x"},
@@ -230,6 +236,11 @@ func TestNexCaller_ListRevoke(t *testing.T) {
 	}
 	code, stdout, stderr := driveCaller(t, d, "list")
 	require.Equal(t, ExitOK, code, stderr)
+	assert.NotContains(t, stdout, callerTestID)
+	assert.Contains(t, stderr, "1 revoked not shown")
+	code, stdout, stderr = driveCaller(t, d, "list", "--all")
+	require.Equal(t, ExitOK, code, stderr)
+	assert.Empty(t, stderr)
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
 	require.Len(t, lines, 2)
 	for _, want := range []string{callerTestID, "chat", "haiku,sonnet", "low", "30", "300", "never", "revoked"} {
@@ -245,6 +256,40 @@ func TestNexCaller_ListRevoke(t *testing.T) {
 	code, _, stderr = driveCaller(t, d, "revoke", callerTestID)
 	assert.Equal(t, ExitError, code)
 	assert.Contains(t, stderr, "caller_not_found")
+}
+
+func TestNexCaller_Audit(t *testing.T) {
+	d := &callerDaemon{audit: `{"items":[{"id":9,"at":1,"action":"create","execution_id":"x1","status":0,"code":"","dropped":0},` +
+		`{"id":7,"at":1,"action":"other","execution_id":"","status":403,"code":"\u001b[31mnot_allowed","dropped":12}],"more":true}`}
+	code, stdout, stderr := driveCaller(t, d, "audit", "--limit", "2", "--before", "11", callerTestID)
+	require.Equal(t, ExitOK, code, stderr)
+	assert.Equal(t, []string{"GET /api/nex-callers/" + callerTestID + "/audit?limit=2&before=11"}, d.calls)
+	lines := strings.Split(strings.TrimSpace(stdout), "\n")
+	require.Len(t, lines, 3)
+	assert.Regexp(t, `^9 .*create +unknown +- +x1 +0`, lines[1])
+	assert.Regexp(t, `^7 .*other +403 .*not_allowed +- +12`, lines[2])
+	assert.NotContains(t, stdout, "\x1b")
+	assert.Contains(t, stderr, "--before 7")
+}
+
+// The token is not put where the caller works, by whatever name.
+func TestNexCaller_OutInDir(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o755))
+	link := filepath.Join(t.TempDir(), "link")
+	require.NoError(t, os.Symlink(filepath.Join(dir, "sub"), link))
+	t.Chdir(dir)
+	for _, out := range []string{filepath.Join(dir, "token"), filepath.Join(dir, "sub", "token"), filepath.Join(link, "token"), link + "/../token", "token", "sub/token"} {
+		d := &callerDaemon{create: createdCaller}
+		code, _, stderr := driveCaller(t, d, createArgs(out, "--dir", dir)...)
+		assert.Equal(t, ExitError, code, out)
+		assert.Contains(t, stderr, "--out is in --dir", out)
+		assert.Empty(t, d.calls, out)
+		assert.NoFileExists(t, out)
+	}
+	code, _, stderr := driveCaller(t, &callerDaemon{create: createdCaller}, createArgs(dir+"-token", "--dir", dir)...)
+	assert.Equal(t, ExitOK, code, stderr)
+	os.Remove(dir + "-token")
 }
 
 // What still runs is said, and is no success.
