@@ -249,6 +249,8 @@ export class SendNowIntent {
   private send(): void {
     if (this.host.stopped() || !this.asking) return
     if (!this.host.live()) {
+      // with nothing marked there is no member to wait again: the press would end in silence
+      if (!this.asking.members && !this.marked()) this.notice = { kind: 'refused', reason: this.tries > 0 ? 'busy' : 'offline' }
       this.settle('wait')
       this.asking = null
       this.host.emit()
