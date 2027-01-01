@@ -125,3 +125,12 @@ func TestWindow_TurnsThatAreDroppedDoNotSetOmittedItems(t *testing.T) {
 		}
 	}
 }
+
+// A history window pages forward by asking `before` = last held + 1 + n (spa newer-page.ts): past the end it must give the newest n.
+func TestWindow_BeforePastTheEndGivesTheNewest(t *testing.T) {
+	e := filled(t, 10)
+	w := e.Window(3, 25, everything)
+	if fmt.Sprint(indexes(w)) != "[7 8 9]" || w.LastIndex != 9 || w.TotalTurns != 10 || !w.HasMoreBefore {
+		t.Fatalf("3 before 25 = %+v", w)
+	}
+}
