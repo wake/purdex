@@ -295,3 +295,23 @@ func TestCapabilitiesPinResumeSessionIDAndHandoffProfile(t *testing.T) {
 	assert.True(t, body.List.SessionFilter, "list.session_filter: %s", rec.Body.String())
 	assert.Contains(t, body.SandboxProfiles, "handoff", "sandbox_profiles: %s", strings.Join(body.SandboxProfiles, ","))
 }
+
+// The daemon reads the keychain, where the login may be; only who asks for it is kept from it.
+func TestWithoutHostKeychain(t *testing.T) {
+	for _, without := range []bool{false, true} {
+		cfg := baseConfig(t)
+		m := New()
+		if without {
+			m = m.WithoutHostKeychain()
+		}
+		m.logf = discardLogf
+		var got *nexen.Options
+		m.assemble = func(_ context.Context, opts nexen.Options) (engine, error) {
+			got = &opts
+			return noopEngine(), nil
+		}
+		if err := m.Init(newTestCore(&cfg)); err != nil || got == nil || got.DisableHostKeychain != without {
+			t.Errorf("without = %v: Init() error = %v, options = %+v", without, err, got)
+		}
+	}
+}

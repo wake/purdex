@@ -13,7 +13,9 @@ import (
 // config it was assembled with. Read by core through core.StatusReporter so
 // core never imports this package.
 func (m *Module) Status() map[string]any {
-	return buildStatus(m.initErr, m.opts, m.expanded, m.pathPrefix, m.sys.handler != nil)
+	st := buildStatus(m.initErr, m.opts, m.expanded, m.pathPrefix, m.sys.handler != nil)
+	st["callers"] = m.callers != nil // scoped callers can be known
+	return st
 }
 
 // buildStatus is Status()'s pure core, taking every input as a parameter so

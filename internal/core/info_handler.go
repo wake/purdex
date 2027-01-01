@@ -151,6 +151,9 @@ func (c *Core) capabilityList() []string {
 	if c.moduleReady("nex") {
 		out = append(out, "conversation.backend.v1") // the conversation.backend host event (?nex=v1 subscribers only): which side, terminal or a nex worker, now owns a conversation; only while the nex module runs
 	}
+	if c.moduleReady("nex") && c.moduleFlag("nex", "callers") {
+		out = append(out, "nex.callers.v1") // POST/GET /api/nex-callers, GET /api/nex-callers/{id}/audit, DELETE /api/nex-callers/{id} (admin token only), and caller tokens (pdxn_) as bearers of a part of /api/nex (docs/nex-callers.md); only while the engine runs and the callers' database is open
+	}
 	if c.moduleReady("devices") {
 		out = append(out, "devices.v1") // POST/GET/DELETE /api/devices, PUT /api/devices/self; device tokens (pdxd_) as bearers
 	}

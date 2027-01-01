@@ -141,9 +141,10 @@ type Module struct {
 	ownerVisibleTimeout time.Duration
 	recentResumes       recentResumeSet
 
-	assemble assembleFn        // default realAssemble; test seam
-	isDir    func(string) bool // default statIsDir; test seam
-	logf     func(string, ...any)
+	noKeychain bool              // WithoutHostKeychain
+	assemble   assembleFn        // default realAssemble; test seam
+	isDir      func(string) bool // default statIsDir; test seam
+	logf       func(string, ...any)
 
 	// The read slot every client-visible nex read goes through (spec
 	// 2026-10-08 §3.1, readslot.go), built on first use by reads(). listWait
@@ -306,6 +307,7 @@ func (m *Module) Init(c *core.Core) error {
 	if err != nil {
 		return m.softFail(fmt.Errorf("nex: init: %w", err))
 	}
+	opts.DisableHostKeychain = m.noKeychain
 	m.opts = opts
 
 	if err := os.MkdirAll(opts.Config.DataDir, 0o755); err != nil {
@@ -325,6 +327,13 @@ func (m *Module) Init(c *core.Core) error {
 	c.Registry.Register(ConversationOwnerKey, ConversationOwnerSource(m))
 	c.Registry.Register(CallerGatewayKey, m.CallerGateway())
 	return nil
+}
+
+// WithoutHostKeychain keeps the engine from this machine's keychain. It is for a test of another package that runs the real engine in a
+// home of its own: the keychain does not follow $HOME. The daemon needs the keychain, which may be where the login is.
+func (m *Module) WithoutHostKeychain() *Module {
+	m.noKeychain = true
+	return m
 }
 
 // resolveProviders looks up the session and agent services the handoff
