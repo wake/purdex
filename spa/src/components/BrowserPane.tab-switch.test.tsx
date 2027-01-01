@@ -201,3 +201,23 @@ describe('a host pane across tab switches', () => {
     expect(api.openBrowserView).not.toHaveBeenCalled()
   })
 })
+
+describe('the keyboard across tab switches', () => {
+  it.each([['remounted', 0], ['kept alive', 1]])('goes to the page each time a %s browser tab is shown', (_name, keepAliveCount) => {
+    const api = { openBrowserView: vi.fn(), closeBrowserView: vi.fn(), browserViewFocus: vi.fn() }
+    ;(window as unknown as Record<string, unknown>).electronAPI = api
+    resetAndRegisterBuiltinModules()
+    registerModule({ id: 'dashboard', name: 'Dashboard', panes: [{ kind: 'dashboard', component: () => null }] })
+    useUISettingsStore.setState({ keepAliveCount })
+    const web = createTab({ kind: 'browser', url: 'http://localhost:1/' })
+    const dash = createTab({ kind: 'dashboard' })
+    const paneId = web.layout.type === 'leaf' ? web.layout.pane.id : ''
+    const all = [web, dash]
+
+    const { rerender } = render(<TabContent activeTab={web} allTabs={all} />)
+    rerender(<TabContent activeTab={dash} allTabs={all} />)
+    expect(api.browserViewFocus).toHaveBeenCalledTimes(1)
+    rerender(<TabContent activeTab={web} allTabs={all} />)
+    expect(api.browserViewFocus.mock.calls).toEqual([[paneId, true], [paneId, true]])
+  })
+})

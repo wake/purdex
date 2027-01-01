@@ -5,10 +5,12 @@ import { BrowserLoadError } from './BrowserLoadError'
 import { BrowserFindBar } from './BrowserFindBar'
 import { BrowserDownloadRows } from './BrowserDownloadRows'
 import { deliverPicked } from '../lib/browser-pick/deliver'
-import { findKey, requestFind } from '../lib/conversations/find-memory'
+import { findKey, readFind, requestFind } from '../lib/conversations/find-memory'
 import { isFindShortcut } from '../lib/find-shortcut'
 import { useBrowserViewState } from '../hooks/useBrowserViewState'
 import { useBrowserViewResize } from '../hooks/useBrowserViewResize'
+import { useActivationFocus } from '../hooks/useActivationFocus'
+import { isEditable } from './deck/focus-input'
 import { useI18nStore } from '../stores/useI18nStore'
 import { useUndoToast } from '../stores/useUndoToast'
 import { canOpenBrowserPane } from '../lib/browser-pane-open'
@@ -47,6 +49,16 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
     else window.electronAPI.openHostBrowserView?.(opened.at, paneId, opened.from, hostId)
     return () => { window.electronAPI?.closeBrowserView?.(paneId) }
   }, [paneId, opened, hostId, canOpen])
+
+  // After the open: main focuses only a view it already holds as active. Read at activation time.
+  useActivationFocus(isActive, isFocusTarget, (cause) => {
+    // COMPAT(browser-focus) revisit:2027-04-30 使用中的 App 都有這個方法之後，拿掉這個判斷
+    if (!window.electronAPI?.browserViewFocus || !canOpen || !currentUrl) return
+    if (readFind(findKey(paneId, 'browser')).open) return
+    if (document.querySelector('[aria-modal="true"], dialog[open]')) return
+    if (cause !== 'request' && isEditable(document.activeElement)) return
+    void window.electronAPI.browserViewFocus(paneId, true)
+  })
 
   // Asks main for the current state, so it has to come after the open: asked first, a pane that changed host would be
   // answered with the old host's view and record its page under the new one. A pane that opens nothing does not ask.

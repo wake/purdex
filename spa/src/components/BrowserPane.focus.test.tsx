@@ -1,0 +1,104 @@
+import { describe, it, expect, afterEach, vi } from 'vitest'
+import { act, render, cleanup } from '@testing-library/react'
+import { BrowserPane } from './BrowserPane'
+import { PaneIdentityContext } from '../hooks/useActivationFocus'
+import { usePaneFocusStore } from '../stores/usePaneFocusStore'
+import { clearAllFinds, findKey, requestFind } from '../lib/conversations/find-memory'
+
+afterEach(() => {
+  cleanup()
+  clearAllFinds()
+  usePaneFocusStore.setState({ focusRequest: null, recent: {} })
+  document.body.replaceChildren()
+  delete (window as unknown as Record<string, unknown>).electronAPI
+})
+
+function install(extra: Record<string, unknown> = {}) {
+  const api = { openBrowserView: vi.fn(), closeBrowserView: vi.fn(), browserViewFocus: vi.fn(), ...extra }
+  ;(window as unknown as Record<string, unknown>).electronAPI = api
+  return api
+}
+
+const pane = (props: Partial<Parameters<typeof BrowserPane>[0]> = {}) => (
+  <PaneIdentityContext.Provider value={{ tabId: 't1', paneId: 'p1' }}>
+    <BrowserPane paneId="p1" url="https://example.com" isActive isFocusTarget {...props} />
+  </PaneIdentityContext.Provider>
+)
+
+const field = (html: string) => {
+  document.body.insertAdjacentHTML('beforeend', html)
+  return document.body.lastElementChild as HTMLElement
+}
+
+describe('a browser pane shown hands the keyboard to its page', () => {
+  it('on the first mount, after the view was asked for', () => {
+    const api = install()
+    render(pane())
+    expect(api.browserViewFocus.mock.calls).toEqual([['p1', true]])
+    expect(api.openBrowserView.mock.invocationCallOrder[0]).toBeLessThan(api.browserViewFocus.mock.invocationCallOrder[0])
+  })
+
+  it('again each time a kept-alive tab comes back', () => {
+    const api = install()
+    const { rerender } = render(pane())
+    rerender(pane({ isActive: false }))
+    expect(api.browserViewFocus).toHaveBeenCalledTimes(1)
+    rerender(pane())
+    expect(api.browserViewFocus.mock.calls).toEqual([['p1', true], ['p1', true]])
+  })
+
+  it('not when another pane of the tab is the focus target', () => {
+    const api = install()
+    render(pane({ isFocusTarget: false }))
+    expect(api.browserViewFocus).not.toHaveBeenCalled()
+  })
+
+  it('not when it only becomes the target while already on screen', () => {
+    const api = install()
+    const { rerender } = render(pane({ isFocusTarget: false }))
+    rerender(pane())
+    expect(api.browserViewFocus).not.toHaveBeenCalled()
+  })
+
+  it('not with the find bar open', () => {
+    const api = install({ browserViewFind: vi.fn(), browserViewFindClose: vi.fn(), onBrowserViewFindRequested: () => () => {} })
+    requestFind(findKey('p1', 'browser'))
+    render(pane())
+    expect(api.browserViewFocus).not.toHaveBeenCalled()
+  })
+
+  it('not from somebody typing in the address bar', () => {
+    const api = install()
+    const { rerender, getByRole } = render(pane({ isActive: false }))
+    act(() => getByRole('textbox').focus())
+    rerender(pane())
+    expect(api.browserViewFocus).not.toHaveBeenCalled()
+  })
+
+  it.each(['<div aria-modal="true"></div>', '<dialog open></dialog>'])('not while %s is up', (html) => {
+    const api = install()
+    field(html)
+    render(pane())
+    expect(api.browserViewFocus).not.toHaveBeenCalled()
+  })
+
+  it('not for a pane with no url', () => {
+    const api = install()
+    render(pane({ url: '' }))
+    expect(api.browserViewFocus).not.toHaveBeenCalled()
+  })
+
+  it('on an explicit request, even from a field in use', () => {
+    const api = install()
+    render(pane())
+    act(() => field('<input>').focus())
+    api.browserViewFocus.mockClear()
+    act(() => usePaneFocusStore.getState().requestFocus('t1', 'p1'))
+    expect(api.browserViewFocus.mock.calls).toEqual([['p1', true]])
+  })
+
+  it('and does nothing with an App that cannot', () => {
+    install({ browserViewFocus: undefined })
+    expect(() => render(pane())).not.toThrow()
+  })
+})
