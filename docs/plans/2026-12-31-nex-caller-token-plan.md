@@ -317,7 +317,7 @@ func (m *Module) admitTurn(ctx context.Context, callerID, action, execID string)
 
 **Files:** Modify `caller_gateway.go`、`callers_admin.go` 與測試檔。
 
-- 閘道外包一層：4xx、5xx 記 `Refused`，但已經 `Begin` 過的只由 `Finish` 記結果，一個請求只有一筆。認證就被擋下的 401 不記（§10）。外包的 writer 保留 `http.Flusher`。動作名用固定的字（例如 `get`、`stream`、`other`），不記路徑。建立與撤銷權杖用 `Record`。這些寫不進去只記 log，不影響回應。
+- 閘道外包一層：4xx、5xx 記 `Refused`，但已經 `Begin` 過的只由 `Finish` 記結果，一個請求只有一筆。認證就被擋下的 401 不記（§10）。外包的 writer 實作 `Unwrap`，讓 `http.ResponseController` 能送出與設期限。動作名用固定的字（例如 `get`、`stream`、`other`），不記路徑。建立與撤銷權杖用 `Record`。這些寫不進去只記 log，不影響回應。
 
 - [ ] `TestAudit_NoContent`（T16）：路徑、查詢、標頭、body 都放標記字串，跑完各種拒絕後，資料庫檔與 log 都找不到標記與權杖。
 - [ ] `TestAudit_OneRowPerRequest`：引擎回 4xx 的寫入只有一筆，帶狀態與代碼；串流經過外包後仍能逐筆送出。
