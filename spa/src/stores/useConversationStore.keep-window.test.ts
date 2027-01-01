@@ -329,4 +329,35 @@ describe('a page read across a daemon restart, in a history window', () => {
     expect(indexes()).toEqual(range(58, 62))
     expect(doc()).toMatchObject({ detached: true, cursor: 'f:1' })
   })
+
+  // rt.returning then holds a reconnect that keeps the window: it is no read of the newest one.
+  it.each(['loadBefore', 'loadAfter'] as const)('%s: returnToLive made while it reconnects reads the newest window, and the late answer changes nothing', async (load) => {
+    await jumped()
+    dropped()
+    const inc = deferred<unknown>()
+    api.increment.mockImplementationOnce(() => inc.promise)
+    await store()[load](H, S)
+    const back = store().returnToLive(H, S)
+    await flush()
+    expect(indexes()).toEqual(range(80, 99))
+    inc.resolve({ kind: 'snapshot', snapshot: window(0, 20) })
+    await flush()
+    expect(await back).toBe(true)
+    expect(indexes()).toEqual(range(80, 99))
+    expect(doc()).toMatchObject({ detached: false, cursor: 'f:1' })
+  })
+
+  it('returnToLive shares the resume of a window that joined the newest turn', async () => {
+    daemon.total = 25
+    await jumped(3)
+    const newest = newestReads()
+    const inc = deferred<unknown>()
+    api.increment.mockImplementationOnce(() => inc.promise)
+    await store().loadAfter(H, S)
+    const back = store().returnToLive(H, S)
+    inc.resolve({ kind: 'changes', increment: changes('e:2') })
+    expect(await back).toBe(true)
+    expect(api.increment).toHaveBeenCalledTimes(1)
+    expect(newestReads()).toBe(newest)
+  })
 })
