@@ -2,6 +2,7 @@ package nex
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/wake/purdex/internal/nexcallers"
 	"github.com/wake/purdex/internal/nexcallers/callerdb"
@@ -23,22 +24,32 @@ func (a callerAuth) AuthenticateCaller(token string) (nexcallers.Principal, bool
 }
 
 type callerGateway struct {
-	m    *Module
-	slot chan struct{} // held while the engine answers a read
+	m        *Module
+	slot     chan struct{} // held while the engine answers a read
+	requests callerRequests
 }
 
 // CallerGateway is all of the daemon a caller can reach (caller token spec §5.2): the routes here, and 403 for anything else.
 func (m *Module) CallerGateway() http.Handler {
-	g, mux := &callerGateway{m, make(chan struct{}, 1)}, http.NewServeMux()
-	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { callerError(w, http.StatusForbidden, "caller_forbidden") })
-	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions", g.handleList)
-	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions/{id}", g.handleGet)
-	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions/{id}/events", g.handleEvents)
-	mux.HandleFunc("GET "+RoutePrefix+"/v1/capabilities", g.handleCapabilities)
+	g, mux := &callerGateway{m: m, slot: make(chan struct{}, 1)}, http.NewServeMux()
+	mux.HandleFunc("/", g.limited(func(w http.ResponseWriter, _ *http.Request) { callerError(w, http.StatusForbidden, "caller_forbidden") }))
+	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions", g.limited(g.handleList))
+	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions/{id}", g.limited(g.handleGet))
+	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions/{id}/events", g.limited(g.handleEvents))
+	mux.HandleFunc("GET "+RoutePrefix+"/v1/capabilities", g.limited(g.handleCapabilities))
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/events", g.handleStream)
+	return m.callerHandler(mux)
+}
+
+// callerHandler is what holds for every answer to a caller, with an engine or without.
+func (m *Module) callerHandler(next http.Handler) http.Handler {
 	return m.audited(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		mux.ServeHTTP(w, r)
+		if r.ContentLength != 0 { // no route takes a body. Go reads it before it sends an answer, for as long as it takes to come
+			w.Header().Set("Connection", "close")
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+		}
+		next.ServeHTTP(w, r)
 	}))
 }
 

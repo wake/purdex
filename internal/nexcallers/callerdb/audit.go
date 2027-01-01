@@ -31,6 +31,14 @@ type Entry struct {
 	CallerID, CallerName, Action, ExecutionID, Code string
 	Status                                          int
 	Turn                                            bool
+	At                                              time.Time // when it happened; now if it is zero
+}
+
+func (s *Store) at(e Entry) time.Time {
+	if e.At.IsZero() {
+		return s.now()
+	}
+	return e.At
 }
 
 const insertAudit = `INSERT INTO audit (at, caller_id, caller_name, action, execution_id, status, code, turn, refused) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -42,7 +50,7 @@ func (e Entry) values(at time.Time, refused bool) []any {
 // Begin writes down what is about to be done. What cannot be written down is not to be done: the turns an hour are counted here.
 func (s *Store) Begin(e Entry) (int64, error) {
 	e.Status, e.Code = 0, ""
-	res, err := s.db.Exec(insertAudit, e.values(s.now(), false)...)
+	res, err := s.db.Exec(insertAudit, e.values(s.at(e), false)...)
 	if err != nil {
 		return 0, err
 	}
@@ -57,7 +65,7 @@ func (s *Store) Finish(id int64, executionID string, status int, code string) er
 
 // Record writes down what has been done.
 func (s *Store) Record(e Entry) error {
-	_, err := s.db.Exec(insertAudit, e.values(s.now(), false)...)
+	_, err := s.db.Exec(insertAudit, e.values(s.at(e), false)...)
 	return err
 }
 
@@ -73,7 +81,7 @@ type heldRefusals struct {
 func (s *Store) Refused(e Entry) error {
 	s.refusedMu.Lock()
 	defer s.refusedMu.Unlock()
-	now, h := s.now(), s.held[e.CallerID]
+	now, h := s.at(e), s.held[e.CallerID]
 	if h != nil {
 		if !now.Before(h.from) && now.Before(h.until) {
 			h.n++

@@ -23,13 +23,18 @@ var callerActions = map[string]string{
 type callerAnswer struct {
 	http.ResponseWriter
 	status int
-	code   string // callerError's
-	execID string // once it is known to be the caller's
+	code   string        // callerError's
+	execID string        // once it is known to be the caller's
+	at     time.Time     // when that was
+	limit  time.Duration // for the client to take the answer; 0 for a stream that has begun
 }
 
 func (a *callerAnswer) WriteHeader(status int) {
 	if a.status == 0 {
-		a.status = status
+		a.status, a.at = status, time.Now()
+		if a.limit > 0 { // net/http lifts it when the request is over
+			_ = http.NewResponseController(a.ResponseWriter).SetWriteDeadline(time.Now().Add(a.limit))
+		}
 	}
 	a.ResponseWriter.WriteHeader(status)
 }
@@ -40,7 +45,7 @@ func (a *callerAnswer) Unwrap() http.ResponseWriter { return a.ResponseWriter }
 // audited has each request that next refuses written down, which does not hold up the request or the next one on its connection.
 func (m *Module) audited(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		a := &callerAnswer{ResponseWriter: w}
+		a := &callerAnswer{ResponseWriter: w, limit: m.callerWriteLimit()}
 		next.ServeHTTP(a, r)
 		if a.status < 400 || m.callers == nil {
 			return
@@ -50,7 +55,7 @@ func (m *Module) audited(next http.Handler) http.Handler {
 			action = "other"
 		}
 		p, _ := nexcallers.PrincipalFrom(r.Context())
-		e := callerdb.Entry{CallerID: p.ID, CallerName: p.Name, Action: action, ExecutionID: a.execID, Status: a.status, Code: a.code}
+		e := callerdb.Entry{CallerID: p.ID, CallerName: p.Name, Action: action, ExecutionID: a.execID, Status: a.status, Code: a.code, At: a.at}
 		select {
 		case m.auditing.queue <- func() {
 			if err := m.callers.Refused(e); err != nil {
