@@ -121,6 +121,33 @@ describe('rows', () => {
     expect(screen.getAllByTestId('header-queued').map(emphasized)).toEqual([false, true])
   })
 
+  // #4575: an old daemon calls a peer's wrapper the person's when a preface line (or the escaped form) comes first
+  describe.each(['<cross-session-message from="x">', '<\\cross-session-message from="x">'])('a peer\'s wrapper called the person\'s (%s)', (open) => {
+    const wrapped = row(`Another session sent a message:\n${open}hi`, 1_002_000)
+
+    it('is shown, without the mark', async () => {
+      const r = rig()
+      await r.handed('one', 'entered')
+      await r.list([wrapped])
+      await r.press()
+      expect(screen.getByTestId('header-queued').textContent).toContain('Another session')
+      expect(screen.getByTestId('header-queued').className).not.toContain('ring-')
+      expect(marks()).toHaveLength(1)
+    })
+
+    it('does not keep an intent going once the person\'s own message was read', async () => {
+      const r = rig()
+      const id = await r.handed('one', 'entered')
+      await r.list([wrapped])
+      const run = vi.fn(() => new Promise<SendNowOutcome>(() => {}))
+      act(() => r.q.sendNow(run))
+      await flush()
+      act(() => r.q.setStages({ [id]: { client_msg_id: id, stage: 'read', at: 1_004_000 } }))
+      await flush()
+      expect(run).not.toHaveBeenCalled()
+    })
+  })
+
   it('a host with no stages: the row that stands for a marked message is emphasized', async () => {
     const r = rig({ stagesHost: false })
     await r.handed('hi')

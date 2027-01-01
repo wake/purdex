@@ -17,11 +17,7 @@ import { TAKE_BACK_BOX, activateProps } from './take-back-ui'
 import { PENDING_RUSH, PENDING_USER_BOX, PENDING_USER_BOX_CHAT, PENDING_USER_CAPTION } from './UserBlock'
 import { UserText } from './UserText'
 import { OWN_TEXT_SOURCES } from '../../lib/conversations/image-sniff'
-
-// COMPAT(queue-peer-preface) revisit:2027-02-28 #4575 修好（daemon 分得出前言之後與跳脫形式的 peer 包裝）之後拿掉
-// A peer's wrapper the daemon still calls the person's: at the start, or after one preface line that ends in a colon, plain or
-// escaped (the transcript's rule, ccnorm leadingPeerWrapper). Such a line is not read for pictures; one quoted mid-sentence is.
-const PEER_WRAPPER = /^\s*(?:[^\n]{0,79}[:：][^\S\n]*\n\s*)?<\\?cross-session-message/u
+import { holdsPeerWrapper } from '../../lib/conversations/peer-wrapper'
 
 function HeaderQueuedLine({ item, rushed, onTakeBack, busy, layout }: { item: HeaderQueued; rushed: boolean; onTakeBack?: () => void; busy: boolean; layout: 'deck' | 'chat' }) {
   const t = useI18nStore((s) => s.t)
@@ -38,7 +34,7 @@ function HeaderQueuedLine({ item, rushed, onTakeBack, busy, layout }: { item: He
   const block = (
     <div data-testid="header-queued" data-source="user" aria-busy={onTakeBack && busy ? true : undefined} {...act} className={`${chat ? PENDING_USER_BOX_CHAT : PENDING_USER_BOX} px-3 py-2 ${onTakeBack ? TAKE_BACK_BOX : ''} ${rushed ? PENDING_RUSH : ''}`}>
       <div className={`mb-1 deck-t-down font-medium ${PENDING_USER_CAPTION}`}>{rushed && <RushMark />}{t('deck.user.queued')}{onTakeBack && busy && <> <TakeBackSpinner /></>}</div>
-      <div className="whitespace-pre-wrap break-words deck-t-up text-text-primary">{OWN_TEXT_SOURCES.has(item.source) && !PEER_WRAPPER.test(item.text) ? <UserText text={item.text} /> : item.text}</div>
+      <div className="whitespace-pre-wrap break-words deck-t-up text-text-primary">{OWN_TEXT_SOURCES.has(item.source) && !holdsPeerWrapper(item.text) ? <UserText text={item.text} /> : item.text}</div>
       <div className="deck-t-down text-text-system">{t('deck.user.queued_terminal')}</div>
     </div>
   )

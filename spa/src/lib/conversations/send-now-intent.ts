@@ -5,6 +5,7 @@
 //
 // Known limits: /send-now names no conversation, so the daemon cannot check it at the moment of the key; running only while the pane watches
 // (`live`) narrows that to one request's length. A message the terminal or another pane puts on the queue meanwhile goes out with it.
+import { holdsPeerWrapper } from './peer-wrapper'
 import type { SendNowOutcome } from './send'
 import type { HeaderRow, QueueEntry } from './send-queue'
 
@@ -88,7 +89,8 @@ export class SendNowIntent {
   constructor(host: IntentHost) { this.host = host }
 
   listed(rows: readonly HeaderRow[]): void {
-    this.rows = rows.map((r) => ({ text: r.text.trimEnd(), at: r.at }))
+    // a peer's message an old daemon calls the person's is never a member (the claims and what is drawn still see it)
+    this.rows = rows.filter((r) => !holdsPeerWrapper(r.text)).map((r) => ({ text: r.text.trimEnd(), at: r.at }))
     this.poke()
   }
 
