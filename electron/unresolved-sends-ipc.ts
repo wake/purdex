@@ -15,5 +15,5 @@ export function registerUnresolvedSendsIpc(windowManager: WindowManager): void {
   appIpc.handle('unresolved-sends:put', (event, page: unknown, conversation: unknown, held: unknown, adopted: unknown) =>
     isSpaMainFrame(event, windowManager.getAllWindows()) ? sends.put(event.sender, page, conversation, held, adopted) : false,
   )
-  setInterval(() => sends.sweep(), SWEEP_MS).unref() // an idle App must not keep text past its expiry
+  setInterval(() => sends.sweep(), SWEEP_MS).unref() // an idle App keeps text at most about an hour past its expiry; a read never answers it
 }

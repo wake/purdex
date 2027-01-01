@@ -119,7 +119,8 @@ describe('parts and pages', () => {
 })
 
 describe('limits', () => {
-  const page = (h: HeldSends, conv?: string, name = 'p1') => put(owner(), name, h, [], conv)
+  // each write is a page of its own, so each needs an id of its own
+  const page = (h: HeldSends, conv?: string, name = conv ?? 'p1') => put(owner(), name, h, [], conv)
 
   it('keeps 100 conversations, dropping the one written longest ago', () => {
     const a = owner()
@@ -151,9 +152,20 @@ describe('limits', () => {
     expect(ids()).toContain('a0')
   })
 
-  it('validates at most the last 200 entries of a write', () => {
-    expect(page(held([...many(1, 'bad').map((e) => ({ ...e, state: 'nope' as never })), ...many(200, 'a')]))).toBe(true)
+  it('validates at most the 200 newest entries of a write', () => {
+    const oldBad = entry('bad', { state: 'nope' as never, startedAt: NOW - 1000 })
+    expect(page(held([...many(200, 'a'), oldBad]))).toBe(true)
     expect(ids()).toHaveLength(50)
+  })
+
+  it('cuts a write over 200 by startedAt, not by place', () => {
+    page(held([entry('newest'), ...many(200, 'a', (i) => NOW - 1000 + i)]))
+    expect(ids()).toContain('newest')
+  })
+
+  it('does not cut away an entry whose startedAt is no number: the write is refused', () => {
+    expect(page(held([entry('bad', { startedAt: 'x' as never }), ...many(200, 'a')]))).toBe(false)
+    expect(warn.mock.calls).toEqual([['[unresolved-sends] rejected', 'startedAt']])
   })
 
   it('keeps the last 500 owned and the last 100 spent', () => {
@@ -213,6 +225,8 @@ describe('untrusted input', () => {
   const good = () => entry('a', { stage: { stage: 'queued', at: 1 }, lost: { from: 1, at: 2, sawQueued: true } })
   const withEntry = (over: Record<string, unknown>) => ({ held: held([{ ...good(), ...over } as never]) })
   const long = (n: number) => 'x'.repeat(n)
+  /** `[<hole>, value]` */
+  const holey = <T,>(value: T) => Object.assign(new Array<T>(2), { 1: value })
   const BAD: [string, string, { page?: unknown; conversation?: unknown; held?: unknown; adopted?: unknown }][] = [
     ['an empty page', 'page', { page: '' }],
     ['a long page', 'page', { page: long(65) }],
@@ -260,6 +274,11 @@ describe('untrusted input', () => {
     ['101 adopted', 'adopted', { adopted: Array(101).fill('p0') }],
     ['a bad adopted page', 'adopted', { adopted: [long(65)] }],
     ['a field that throws', 'unreadable', { held: held([Object.defineProperty(good(), 'text', { get: () => { throw new Error('synthetic secret') } })]) }],
+    ['a hole in entries', 'entry', { held: { entries: holey(good()), owned: [], spent: [] } }],
+    ['a hole in ids', 'ids', withEntry({ ids: holey('a') })],
+    ['a hole in owned', 'owned', { held: held([], holey('a')) }],
+    ['a hole in spent', 'spent', { held: held([], [], holey({ text: 'x', at: 1 })) }],
+    ['a hole in adopted', 'adopted', { adopted: holey('p0') }],
   ]
 
   it.each(BAD)('refuses a whole write with %s, and keeps what was there', (_what, code, bad) => {
@@ -269,6 +288,25 @@ describe('untrusted input', () => {
     expect(store.put(a, args.page, args.conversation, args.held, args.adopted)).toBe(false)
     expect(ids()).toEqual(['kept'])
     expect(warn.mock.calls).toEqual([['[unresolved-sends] rejected', code]])
+  })
+
+  it('refuses a page id another live webContents is using, and leaves its part alone', () => {
+    const a = owner()
+    put(a, 'p1', held([entry('a')]))
+    expect(put(owner(), 'p1', held([]))).toBe(false)
+    expect(put(owner(), 'p1', held([]), [], '|h|other')).toBe(false)
+    expect(read()).toMatchObject([{ page: 'p1', gone: false, held: { entries: [{ id: 'a' }] } }])
+    expect(warn.mock.calls[0]).toEqual(['[unresolved-sends] rejected', 'page'])
+    a.dead = true
+    expect(put(owner(), 'p1', held([]))).toBe(true)
+  })
+
+  it('does not take a refused write as the webContents moving to another page id', () => {
+    const a = owner()
+    put(a, 'p1', held([entry('a')]))
+    expect(put(a, 'p2', null as never)).toBe(false)
+    expect(put(a, 'p3', held([]), 'x' as never)).toBe(false)
+    expect(read().map((p) => p.gone)).toEqual([false])
   })
 
   it('does not delete an adopted part on a refused write', () => {

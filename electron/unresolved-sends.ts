@@ -55,6 +55,15 @@ function list(v: unknown, code: string): unknown[] {
   check(Array.isArray(v), code)
   return v
 }
+/** `map` skips a hole, which would leave it unchecked: as `undefined` it is refused like any bad value. Cut or check the length first. */
+const dense = (a: unknown[]): unknown[] => Array.from(a)
+/** Where an entry not yet checked sorts: a bad `startedAt` counts as newest, so the cut cannot hide it from the check. */
+function rank(v: unknown): number {
+  const at = (v as { startedAt?: unknown } | null)?.startedAt
+  return Number.isFinite(at) ? (at as number) : Number.MAX_VALUE
+}
+/** The MAX_RAW_ENTRIES newest. A sort puts holes last, so they survive the cut. */
+const newest = (a: unknown[]): unknown[] => (a.length > MAX_RAW_ENTRIES ? a.slice().sort((x, y) => rank(x) - rank(y)).slice(-MAX_RAW_ENTRIES) : a)
 /** `{ [key]: parsed }`, or nothing when the field is absent. */
 function opt<K extends string, T>(from: Record<string, unknown>, key: K, parse: (v: unknown, code: string) => T, code: string = key): { [P in K]?: T } {
   const v = from[key]
@@ -80,7 +89,7 @@ function parseEntry(v: unknown): HeldEntry {
   const ids = list(e.ids, 'ids')
   check(ids.length >= 1 && ids.length <= MAX_IDS, 'ids')
   return {
-    id: str(e.id, 'id'), ids: ids.map((i) => str(i, 'ids')), text: text(e.text, 'text'), state: oneOf(e.state, STATES, 'state'),
+    id: str(e.id, 'id'), ids: dense(ids).map((i) => str(i, 'ids')), text: text(e.text, 'text'), state: oneOf(e.state, STATES, 'state'),
     createdAt: num(e.createdAt, 'createdAt'), undoUntil: num(e.undoUntil, 'undoUntil'), startedAt: num(e.startedAt, 'startedAt'),
     ...opt(e, 'settledAt', num), ...opt(e, 'handedAt', num), ...opt(e, 'mode', (m, c) => oneOf(m, MODES, c)),
     ...opt(e, 'matched', bool), ...opt(e, 'claimAt', num), ...opt(e, 'claimText', text), ...opt(e, 'stage', parseStage), ...opt(e, 'lost', parseLost),
@@ -91,13 +100,13 @@ function parseEntry(v: unknown): HeldEntry {
 function parseHeld(v: unknown, receivedAt: number): HeldSends {
   const h = obj(v, 'held')
   return {
-    entries: list(h.entries, 'entries').slice(-MAX_RAW_ENTRIES).map((raw) => {
+    entries: dense(newest(list(h.entries, 'entries'))).map((raw) => {
       const e = parseEntry(raw)
       e.startedAt = Math.min(e.startedAt, receivedAt) // a start in the future would outlive the expiry
       return e
     }),
-    owned: list(h.owned, 'owned').slice(-MAX_OWNED).map((i) => str(i, 'owned')),
-    spent: list(h.spent, 'spent').slice(-MAX_SPENT).map((raw) => {
+    owned: dense(list(h.owned, 'owned').slice(-MAX_OWNED)).map((i) => str(i, 'owned')),
+    spent: dense(list(h.spent, 'spent').slice(-MAX_SPENT)).map((raw) => {
       const row = obj(raw, 'spent')
       return { text: text(row.text, 'spent.text'), at: num(row.at, 'spent.at') }
     }),
@@ -147,11 +156,15 @@ export class UnresolvedSends {
     try {
       const me = str(page, 'page', MAX_PAGE)
       const key = str(conversation, 'conversation', MAX_CONVERSATION)
-      this.current.set(owner, me)
+      for (const parts of this.data.values()) {
+        const theirs = parts.get(me)
+        check(!theirs || theirs.owner === owner || this.gone(me, theirs), 'page') // another live webContents is using this id
+      }
       const next = parseHeld(held, this.now())
       const names = list(adopted, 'adopted')
       check(names.length <= MAX_ADOPTED, 'adopted')
-      const drop = names.map((n) => str(n, 'adopted', MAX_PAGE))
+      const drop = dense(names).map((n) => str(n, 'adopted', MAX_PAGE))
+      this.current.set(owner, me) // only now: a refused write must not make this webContents' other part look gone
 
       const parts = this.data.get(key) ?? new Map<string, Part>()
       this.data.delete(key)
