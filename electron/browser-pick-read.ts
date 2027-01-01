@@ -6,6 +6,8 @@ const MAX_NODES = 2000
 const MAX_DEPTH = 12
 const MAX_SIBLINGS = 200
 const MAX_QUERIES = 24
+/** What is looked at of one text node or attribute. */
+const MAX_CHARS = 5000
 const ATTRS = ['id', 'class', 'name', 'type', 'role', 'data-testid', 'aria-label', 'alt', 'title', 'placeholder', 'for', 'href', 'src']
 const NAMES = ['aria-label', 'alt', 'title', 'placeholder']
 const SKIPPED = new Set(['script', 'style', 'noscript', 'template'])
@@ -29,27 +31,31 @@ const textData = getter<string>(CharacterData.prototype, 'data')
 const isContentEditable = getter<boolean>(HTMLElement.prototype, 'isContentEditable')
 const { getAttribute, getBoundingClientRect, checkVisibility } = Element.prototype
 const { querySelectorAll, createRange } = Document.prototype
-const { selectNodeContents, getClientRects } = Range.prototype
+const { setStart, setEnd, getClientRects } = Range.prototype
 
 const attr = (el: Element, name: string): string => getAttribute.call(el, name) ?? ''
 const editable = (el: Element): boolean => el instanceof HTMLElement && isContentEditable(el)
+const closedDetails = (el: Element): boolean => localName(el) === 'details' && getAttribute.call(el, 'open') === null
 /** checkVisibility says no to every `display: contents`, which has no box but shows what is in it. */
-const visible = (el: Element, parentShown: () => boolean): boolean => {
+export const visible = (el: Element): boolean => {
   if (checkVisibility.call(el, { opacityProperty: true, visibilityProperty: true })) return true
-  const { display, visibility } = getComputedStyle(el)
-  return display === 'contents' && visibility === 'visible' && parentShown()
+  if (getComputedStyle(el).visibility !== 'visible') return false
+  let box: Element | null = el
+  while (box && getComputedStyle(box).display === 'contents') {
+    box = parentElement(box)
+    if (box && closedDetails(box)) return false
+  }
+  // Its own visibility is known; that of the box around it does not reach it.
+  return !!box && box !== el && checkVisibility.call(box, { opacityProperty: true })
 }
 /** A closed <details> still gives its text a box; text a shadow root has no slot for gets none. Blank text goes through: it parts words. */
 const shownText = (text: Node, data: string, parent: Element): boolean => {
-  if (localName(parent) === 'details' && getAttribute.call(parent, 'open') === null) return false
+  if (closedDetails(parent)) return false
   if (!data.trim()) return true
   const range = createRange.call(document)
-  selectNodeContents.call(range, text)
+  setStart.call(range, text, 0)
+  setEnd.call(range, text, data.length)
   return getClientRects.call(range).length > 0
-}
-const shownAbove = (el: Element): boolean => {
-  const parent = parentElement(el)
-  return !!parent && visible(parent, () => shownAbove(parent))
 }
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ')
 
@@ -84,15 +90,17 @@ function selectorOf(el: Element): string {
     return found.length === 1 && found[0] === target
   }
   const testId = attr(el, 'data-testid')
-  for (const own of [idSelector(el), testId && `[data-testid="${CSS.escape(testId)}"]`]) {
+  for (const own of [idSelector(el), testId && testId.length <= PICK_LIMITS.selector && `[data-testid="${CSS.escape(testId)}"]`]) {
     if (own && only(own, el)) return own
   }
   let path = ''
   for (let node: Element | null = el, depth = 0; node && depth < MAX_DEPTH; node = parentElement(node), depth++) {
     const anchor = depth ? idSelector(node) : ''
     if (anchor && only(anchor, node)) return only(`${anchor} > ${path}`, el) ? `${anchor} > ${path}` : ''
-    const classes = attr(node, 'class').split(/\s+/).filter(usable).slice(0, 2)
-    let part = CSS.escape(localName(node)) + classes.map((c) => `.${CSS.escape(c)}`).join('')
+    const names = attr(node, 'class')
+    const classes = names.slice(0, MAX_CHARS).split(/\s+/)
+    if (names.length > MAX_CHARS) classes.pop() // half a name
+    let part = CSS.escape(localName(node)) + classes.filter(usable).slice(0, 2).map((c) => `.${CSS.escape(c)}`).join('')
     const joined = () => (path ? `${part} > ${path}` : part)
     if (only(joined(), el)) return joined()
     const nth = nthOfType(node)
@@ -108,6 +116,8 @@ function selectorOf(el: Element): string {
 
 /** http(s) without credentials, query or fragment, just the path on the page's own site; else only the scheme. */
 function safeAddress(value: string): string {
+  // An inlined file, not worth parsing.
+  if (value.length > MAX_CHARS) return /^[a-z][a-z\d+.-]*:/i.exec(value)?.[0].toLowerCase() ?? ''
   try {
     const url = new URL(value, baseURI(document))
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return url.protocol
@@ -143,8 +153,8 @@ export function readElement(el: Element): PickedElement {
     truncated = true
     return cut(s, max)
   }
-  const walk = (node: Element, depth: number, parentShown: () => boolean): void => {
-    const shown = visible(node, parentShown)
+  const walk = (node: Element, depth: number): void => {
+    const shown = visible(node)
     if (!depth) named = shown
     if (shown && depth <= 2) {
       if (outline.length < PICK_LIMITS.outlineLines) outline.push(within(outlineLine(node, depth, typed), PICK_LIMITS.outlineLine))
@@ -158,26 +168,27 @@ export function readElement(el: Element): PickedElement {
       }
       const full = text.length > PICK_LIMITS.text
       if (nodeType(child) === Node.TEXT_NODE) {
-        if (silent || full) continue
-        const data = textData(child)
+        if (silent) continue
+        const all = textData(child)
+        const data = all.slice(0, MAX_CHARS)
         if (!shownText(child, data, node)) continue
-        if (data.length > 5000) truncated = true
-        text = oneLine(text + data.slice(0, 5000)).trimStart()
+        if (all.length > MAX_CHARS || (full && data.trim())) truncated = true
+        if (!full) text = oneLine(text + data).trimStart()
       } else if (nodeType(child) === Node.ELEMENT_NODE) {
         const inner = child as Element
         if (SKIPPED.has(localName(inner)) || attr(inner, 'type').toLowerCase() === 'hidden' || (!typed && editable(inner))) continue
         // Below the outline only text is left to find.
-        if (depth >= 2 && (typed || full)) continue
+        if (depth >= 2 && (typed || truncated && full)) continue
         // Blocks are apart on the page with or without white space between their tags.
-        const block = !/^(inline|contents)/.test(getComputedStyle(inner).display)
+        const block = localName(inner) === 'br' || !/^(inline|contents)/.test(getComputedStyle(inner).display)
         const part = () => { if (block && text && !text.endsWith(' ')) text += ' ' }
         part()
-        walk(inner, depth + 1, () => shown)
+        walk(inner, depth + 1)
         part()
       }
     }
   }
-  walk(el, 0, () => shownAbove(el))
+  walk(el, 0)
 
   const selector = selectorOf(el)
   if (!selector || selector.length > PICK_LIMITS.selector) truncated = true

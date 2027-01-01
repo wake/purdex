@@ -21,6 +21,11 @@ describe('readPicked', () => {
     expect(got.truncated).toBe(true)
   })
 
+  it('does not call what an array brought along', () => {
+    const outline = Object.assign(['<a>'], { slice: 1, every: 1, map: 1, forEach: 1, [Symbol.iterator]: 1 })
+    expect(readPicked({ ...GOOD, outline })?.outline).toEqual(['<a>'])
+  })
+
   it('drops an over-long selector whole, and cuts the outline both ways', () => {
     expect(readPicked({ ...GOOD, selector: over(PICK_LIMITS.selector) })).toMatchObject({ selector: '', truncated: true })
     expect(readPicked({ ...GOOD, outline: Array(31).fill('<a>') })).toMatchObject({ outline: Array(30).fill('<a>'), truncated: true })
@@ -38,6 +43,7 @@ describe('readPicked', () => {
     ['a missing field', { ...GOOD, name: undefined }],
     ['a number for a string', { ...GOOD, text: 1 }],
     ['an object for a string', { ...GOOD, selector: { toString: null } }],
+    ['a non-string line behind its own methods', { ...GOOD, outline: Object.assign([2], { slice: 1, every: 1, map: 1, [Symbol.iterator]: 1 }) }],
     ['a string outline', { ...GOOD, outline: '<a>' }],
     ['a non-string line', { ...GOOD, outline: ['<a>', 2] }],
     ['a sparse outline', { ...GOOD, outline: new Array(4_000_000_000) }],

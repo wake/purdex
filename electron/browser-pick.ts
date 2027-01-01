@@ -37,6 +37,8 @@ export function attachPick(wc: WebContents, { canStart, changed }: { canStart: (
   wc.on('did-start-navigation', (details) => {
     if (details.isMainFrame && !details.isSameDocument) stop()
   })
+  // One started while a navigation was already under way: the overlay goes with the old document.
+  wc.on('did-navigate', stop)
   wc.on('render-process-gone', end)
 
   return {
