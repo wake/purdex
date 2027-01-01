@@ -99,11 +99,12 @@ POST /executions/{id}/attach     {"mode":"control"}   → lease_id、expires_at
 POST /executions/{id}/messages   {"lease_id":"…", "text":"……", "client_msg_id":"<你的訊息編號>"}   → turn_id
 ```
 
+- **送之前才拿 `cursor`，而且那次回應的 `state` 要是 `idle`**，不是就等一下重拿。太早拿的會讀到上一輪的回答。
 - 只有 `idle` 時能送。看到 `execution.terminal` 就馬上送，可能還是 `execution_busy`，要等 `idle`。
 - **留著回應的 `turn_id`。** 使用者可能剛好也在 App 裡送了訊息，你的會排在後面（`delivery` 是 `queued`），所以看到 `idle` 或新的 `result` 不代表是你的。
 - 讀回答時從 `after=<cursor>` 開始，照第 3 節的規則讀 `result`、`execution.terminal`，再加上 `execution.turn_stalled`。找 `payload.turn_id` 等於它的那一個 `execution.terminal`。回答是它前面、上一個 `execution.terminal` 之後的最後一筆 `result`。還沒有就繼續等到你的上限。
 - 有 `payload.turn_id` 等於它的 `execution.turn_stalled`，代表這一則被撤下、不會跑了，不用再等。
-- daemon 中途重啟時，可能兩種都等不到。到了上限、`state` 又是 `idle`，就當成結果未知，用同一個 `client_msg_id` 重送來查（第 6 節）。
+- daemon 中途重啟時，可能兩種都等不到。到了上限、`state` 又是 `idle`，就當成**結果未知**：那一輪可能做過事、也可能沒答完。用同一個 `client_msg_id` 重送（第 6 節）只能確認有沒有收到過。不要自動換編號重跑，除非能接受重複。
 - 控制權有期限（`expires_at`，毫秒）。過期前用 `POST …/attach/renew` 續，body 是 `{"lease_id":"…"}`；或要用時再拿一次。
 - **逾時被停掉之後，原本的控制權會失效，要重新 attach。** 使用者在 App 裡接手時也一樣。
 - 要停掉一輪：`POST …/interrupt`，帶 `lease_id` 與 `turn_id`（單筆查詢的 `live_turn_id`）。帶了 `turn_id` 才不會停到下一輪。
@@ -120,7 +121,7 @@ GET /executions?label.msg=<你的訊息編號>&include_archived=true
 
 **第一次查不到還不能重送**：斷線之後，原本那個請求可能還在主機上進行，最久約一分鐘。隔一分鐘再查一次。這樣只是讓重複很少發生，不能保證不會：還是查不到時結果仍算未知，**能接受偶爾重複跑一次的才自動重送**，否則交給人決定。
 
-送訊息可以用同一個 `client_msg_id` 重送，已收過的不會再跑一次，回應的 `duplicate` 是 `true`，`turn_state` 是那一輪現在的狀態。但是：
+送訊息可以用同一個 `client_msg_id` 重送，已收過的不會再跑一次，回應的 `duplicate` 是 `true`，`turn_state` 是那一輪現在的狀態；`done` 只代表結束了，不代表答完了。另外：
 
 - 要等到 `idle` 才送得進去，之前會得到 `execution_busy`。已經終止的送不進去，也就確認不了。
 - 重送也算一次輪數，額度用完時一樣是 429。
