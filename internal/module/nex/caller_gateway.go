@@ -3,7 +3,6 @@ package nex
 import (
 	"net/http"
 
-	"github.com/wake/purdex/internal/httpx"
 	"github.com/wake/purdex/internal/nexcallers"
 	"github.com/wake/purdex/internal/nexcallers/callerdb"
 )
@@ -23,10 +22,22 @@ func (a callerAuth) AuthenticateCaller(token string) (nexcallers.Principal, bool
 	return nexcallers.Principal{ID: c.ID, Name: c.Name}, ok
 }
 
-// NewCallerGateway is all of the daemon a caller can reach. It has no routes yet: a caller is known, and may do nothing.
-func NewCallerGateway() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		httpx.WriteError(w, http.StatusForbidden, "caller_forbidden", "")
+type callerGateway struct {
+	m    *Module
+	slot chan struct{} // held while the engine answers a read
+}
+
+// CallerGateway is all of the daemon a caller can reach (caller token spec §5.2): the routes here, and 403 for anything else.
+func (m *Module) CallerGateway() http.Handler {
+	g, mux := &callerGateway{m, make(chan struct{}, 1)}, http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { callerError(w, http.StatusForbidden, "caller_forbidden") })
+	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions", g.handleList)
+	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions/{id}", g.handleGet)
+	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions/{id}/events", g.handleEvents)
+	mux.HandleFunc("GET "+RoutePrefix+"/v1/capabilities", g.handleCapabilities)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		mux.ServeHTTP(w, r)
 	})
 }
 

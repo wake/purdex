@@ -18,6 +18,12 @@ import (
 // reaches that path, i.e. the opt-in profile is advertised only when listed and refused (400 profile_not_allowed) when not.
 func realNexMux(t *testing.T, extra []string) *http.ServeMux {
 	t.Helper()
+	_, mux := realNex(t, extra)
+	return mux
+}
+
+func realNex(t *testing.T, extra []string) (*Module, *http.ServeMux) {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PATH", launchdPath)
 	cfg := baseConfig(t)
@@ -37,7 +43,7 @@ func realNexMux(t *testing.T, extra []string) *http.ServeMux {
 	})
 	mux := http.NewServeMux()
 	m.RegisterRoutes(mux)
-	return mux
+	return m, mux
 }
 
 func TestExtraProfilesAdvertisedOnlyWhenListed(t *testing.T) {

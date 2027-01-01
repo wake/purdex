@@ -313,7 +313,7 @@ func (m *Module) Init(c *core.Core) error {
 	c.Registry.Register(execpeers.RegistryKey, &execPeers{m: m})
 	c.Registry.Register(WorkerNotifyKey, WorkerNotifyFeed(m))
 	c.Registry.Register(ConversationOwnerKey, ConversationOwnerSource(m))
-	c.Registry.Register(CallerGatewayKey, NewCallerGateway())
+	c.Registry.Register(CallerGatewayKey, m.CallerGateway())
 	return nil
 }
 
