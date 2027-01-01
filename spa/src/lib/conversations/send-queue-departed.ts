@@ -1,5 +1,5 @@
 // spa/src/lib/conversations/send-queue-departed.ts — what messages that left a queue (removed, pane closed or moved on) still count for, per conversation,
-// until the App closes. In memory only, never localStorage or a log: the entries hold message text.
+// until the page is gone, like the queues. In memory only, never localStorage or a log: the entries hold message text.
 import type { HeaderRow, QueueEntry } from './send-queue'
 import { cutRowText, type LostEvidence } from './send-queue-lost'
 import { mayHaveRun, type SendOutcome } from './send'
@@ -50,7 +50,8 @@ export function answerDeparted(conversation: string, id: string, o: SendOutcome)
 
 /**
  * What the evidence says of those that left, as `setStages` does for the listed ones. One the daemon calls `read`, or an item carries the id of, stops
- * competing and its item is owned from then on; one it took back, or whose id in use failed, was not sent. Otherwise its newest stage is taken over.
+ * competing and its item is owned from then on; one whose id in use failed was not sent. Otherwise its newest stage is taken over, `recalled` too:
+ * `recallAll` marks more than what came back.
  */
 export function settleDeparted(conversation: string, ev: LostEvidence): void {
   const d = departed.get(conversation)
@@ -64,9 +65,8 @@ export function settleDeparted(conversation: string, ev: LostEvidence): void {
     const id = [...e.ids].reverse().find((i) => ev.stages[i])
     if (id === undefined) return true
     const s = ev.stages[id]
-    if (s.stage === 'recalled') return false
     if (s.stage === 'failed') return id !== e.ids[e.ids.length - 1] // an older id's `failed/busy` says nothing of the try after it
-    e.stage = s
+    e.stage = { ...s, entered_at: s.entered_at ?? e.lost?.from ?? e.stage?.entered_at } // a stage with no Enter time keeps the start it had
     e.lost = undefined // the daemon speaks of it: its start, not the one the App kept
     if (e.state === 'failed') e.state = 'maybe' // `failed` was the App's own verdict
     if (s.queue_at !== undefined) { e.matched = true; e.claimAt = s.queue_at; e.claimText = cutRowText(e.text) }

@@ -681,7 +681,7 @@ describe('two panes of one conversation', () => {
     api.post.mockImplementationOnce(() => new Promise<Response>((resolve) => { answer.with = resolve }))
     return answer
   }
-  const reply = (body: object, status = 200) => new Response(JSON.stringify(body), { status })
+  const reply = (body: object | string, status = 200) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status })
 
   it('every pane gone and opened again: the old message still competes for its item', async () => {
     const ui = await open()
@@ -722,6 +722,7 @@ describe('two panes of one conversation', () => {
     ['refused', { outcome: 'refused', reason: 'input_not_empty' }, 409, []],
     ['refused as busy, with nobody left to try again', { outcome: 'refused', reason: 'busy' }, 409, []],
     ['handed over', { outcome: 'handed', mode: 'fill' }, 200, ['unknown']],
+    ['a 409 cut off before its body', '{"outc', 409, ['unknown']],
   ])('the answer after the pane left is %s', async (_name, body, status, left) => {
     const answer = pending()
     const { ui } = await both()
@@ -733,12 +734,30 @@ describe('two panes of one conversation', () => {
     expect(qb().entries().map((e) => e.stage?.stage)).toEqual(left)
   })
 
-  it.each(['recalled', 'failed'])('the daemon calls it %s after it left: out of the way', async (stage) => {
+  /** The first pane's message entered, the pane gone, then the daemon names its stage (no Enter time) and no other. */
+  async function afterLeaving(stage: string) {
     const { ui, a } = await both()
     stages([enter(q(), 1_001_000)])
     closeFirst(ui)
     stages([{ client_msg_id: a, stage, at: 1_005_000 }], true) // a whole list: the second pane's message is lost with it
+  }
+
+  it('the daemon calls it failed after it left: out of the way', async () => {
+    await afterLeaving('failed')
     changes([echo(1_004_000)])
+    expect(qb().entries()).toEqual([])
+  })
+
+  // `recallAll` marks every queued one in the ledger, more than what actually came back
+  it('the daemon calls it recalled after it left: it still competes', async () => {
+    await afterLeaving('recalled')
+    changes([echo(1_004_000)])
+    expect(qb().entries().map((e) => e.stage?.stage)).toEqual(['unknown'])
+  })
+
+  it('a stage with no Enter time keeps the start it had', async () => {
+    await afterLeaving('recalled')
+    changes([echo(1_002_000), echo(1_004_000)])
     expect(qb().entries()).toEqual([])
   })
 
