@@ -28,7 +28,7 @@ type typedAnswer struct {
 func writeTyped(w http.ResponseWriter, status int, a typedAnswer) {
 	b, _ := json.Marshal(a)
 	if sw, ok := w.(*stageWriter); ok && a.Input != "" {
-		// The stage ledger keeps what it is given (4 KB of it, so a long input would also lose the stage): it gets no input.
+		// The stage ledger has no use for the person's words: its copy of the answer carries none.
 		a.Input, a.InputTruncated = "", false
 		short, _ := json.Marshal(a)
 		sw.status = status

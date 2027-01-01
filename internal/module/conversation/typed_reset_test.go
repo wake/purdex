@@ -202,3 +202,14 @@ func TestTypedReset_OnlyTheShownTextIsReplaced(t *testing.T) {
 	}
 	assert.Equal(t, []string{"", heldText + " ", heldText}, expects)
 }
+
+// The stage ledger reads a copy of the answer: that copy holds none of the composer text, the App's holds all of it.
+func TestTypedReset_TheStageCopyOfTheAnswerHasNoInput(t *testing.T) {
+	rec := httptest.NewRecorder()
+	sw := &stageWriter{ResponseWriter: rec}
+	writeTyped(sw, 409, typedAnswer{Outcome: "refused", Reason: "input_not_empty", Input: heldText, InputTruncated: true})
+	assert.Contains(t, rec.Body.String(), heldText)
+	assert.NotContains(t, sw.body.String(), heldText)
+	stage, reason, _ := stageOfAnswer(sw.status, sw.body.Bytes())
+	assert.Equal(t, []string{stageFailed, "input_not_empty"}, []string{stage, reason})
+}
