@@ -183,7 +183,7 @@ async function settle($, next, work) {
 // remoteSide keeps a card open for the dialog until there is a remote answer, the dialog
 // settles, or the dispatch is abandoned. It returns what the terminal side needs to report —
 // `id`, the row to report on ('' = none); `begin`, the begin still in flight (else null) and
-// `since`, taken before the first begin since the last known id — and `done`, a promise of { who: 'remote' | 'remote-chat'
+// `since`, taken before the first begin since the last known id; `earlier`, whether such a begin came before `begin` — and `done`, a promise of { who: 'remote' | 'remote-chat'
 // | 'remote-end' } that never rejects. Once the dialog has settled it starts no pdx call.
 function remoteSide($, e, cfg, sid, next, dialog) {
   const quit = new AbortController()
@@ -195,7 +195,7 @@ function remoteSide($, e, cfg, sid, next, dialog) {
   }
   dialog.then(stop)
 
-  const side = { id: '', begin: null, since: 0, done: null }
+  const side = { id: '', begin: null, since: 0, earlier: false, done: null }
   let step = 0
   // pause is false when the host refuses the sleep: without one there is no retrying, only spinning.
   const pause = async () => {
@@ -212,6 +212,7 @@ function remoteSide($, e, cfg, sid, next, dialog) {
         // Taken before the first begin whose row id is not known yet (a begin whose reply was lost may have opened it): a report by tool use only looks at rows created after it. It is compared with the
         // daemon's wall clock (created_at is time.Now in epoch ms), so it is the real clock, not the engine's: that one is
         // another clock domain and may be ahead (never a 404 to the end) or behind (no filter at all), as register.js notes.
+        side.earlier = !!side.since // an earlier begin may have opened a row this mod never learned of
         if (!side.since) side.since = Date.now()
         side.begin = (async () => ask($, cfg, ['begin', '--session', String(sid || ''), '--tool-use', String(e.tool_use_id || ''), '--kind', 'hook_ask',
           '--payload', JSON.stringify({ questions: e.questions })], CALL_TIMEOUT_MS))()
@@ -310,8 +311,9 @@ export function register(on) {
       }))
       if (opened && !reported) await detachReport($, cfg, opened, outcome)
       // Begin has not replied at all: the row may still open (a daemon busy or restarting, the CLI waits up to 30 s) and a remote
-      // client may answer it first. Without an id the report goes by the tool use (#1848).
-      else if (!answered && sid && e.tool_use_id) await detachReportByToolUse($, cfg, String(sid), String(e.tool_use_id), side.since, outcome)
+      // client may answer it first. Without an id the report goes by the tool use (#1848). The same when it did reply without an
+      // id but an earlier one may have opened the row (#4634).
+      else if ((!answered || (!opened && side.earlier)) && sid && e.tool_use_id) await detachReportByToolUse($, cfg, String(sid), String(e.tool_use_id), side.since, outcome)
     } else if (side.id) {
       // Step 3 / 6 (and step 5: if a remote decide won the CAS meanwhile, the daemon
       // records terminal_override — the terminal's answer still stands).

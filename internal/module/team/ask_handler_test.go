@@ -818,3 +818,45 @@ func TestAskBegin_ARowClosedAnyOtherWayIsOpenedAgain(t *testing.T) {
 		t.Fatal("begin handed back a decided hook_permission row")
 	}
 }
+
+// An answer to other questions is never handed out, whatever the ids say: a reply in words would even end the new dialog
+// unchecked. Mutation gate: do not compare the questions ⇒ red.
+func TestAskBegin_AnAnswerToOtherQuestionsIsNotHandedBack(t *testing.T) {
+	f := newFixture(t)
+	id := f.askBegin("toolu_1")
+	reply := team.DecideRequest{Decision: "deny", Hook: &team.HookDecision{Message: "先聊聊"}, Client: appClient()}
+	if code, body := f.do(http.MethodPost, "/api/team/approvals/"+id+"/decide", reply); code != http.StatusOK {
+		t.Fatalf("decide = %d %s", code, body)
+	}
+	other := askBeginBody("sid-1", "toolu_1")
+	other.Payload = json.RawMessage(`{"questions":[{"question":"別的題目？"}]}`)
+	code, body := f.do(http.MethodPost, "/api/ask/begin", other)
+	var out team.AskBeginResponse
+	if err := json.Unmarshal(body, &out); err != nil || code != http.StatusCreated || out.ID == id {
+		t.Fatalf("begin with other questions = %d %s, want 201 and a new row", code, body)
+	}
+}
+
+// With no responder the begin only reads: it does not queue behind the lock the creations hold.
+func TestAskBegin_NoRespondersDoesNotWaitForCreateMu(t *testing.T) {
+	f := newFixture(t)
+	f.core.Events.RemoveTestSubscriber(f.sub)
+	f.m.createMu.Lock()
+	done := make(chan int, 1)
+	go func() {
+		code, _ := f.do(http.MethodPost, "/api/ask/begin", askBeginBody("sid-1", "toolu_1"))
+		done <- code
+	}()
+	select {
+	case code := <-done:
+		f.m.createMu.Unlock()
+		if code != http.StatusConflict {
+			t.Fatalf("begin = %d", code)
+		}
+	case <-time.After(2 * time.Second):
+		f.m.createMu.Unlock()
+		<-done
+		t.Fatal("begin with no responder waited for createMu")
+	}
+	f.sub = f.core.Events.AddTestSubscriber() // for the fixture's Cleanup
+}

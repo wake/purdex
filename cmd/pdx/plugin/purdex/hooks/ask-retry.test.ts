@@ -214,6 +214,27 @@ test('answered while a second begin is in flight, the first having failed ⇒ si
   expect(Number(report[report.indexOf('--since') + 1])).toBeLessThanOrEqual(t1)
 })
 
+// The same when that second begin does come back within the settle cap, but without an id: the row the first one may have
+// opened is still there.
+test('answered while a second begin is in flight that then fails, the first having failed ⇒ reported by the tool use', async ($, on) => {
+  let t1 = 0
+  let inFlight = false
+  const r0 = rig(on, (sub, n) => {
+    if (sub !== 'begin') return ok('{}')
+    if (n === 1) { t1 = Date.now(); return tick(30).then(() => DOWN) }
+    inFlight = true
+    return tick(20).then(() => DOWN)
+  })
+  const p = ask($)
+  await until(() => inFlight)
+  r0.answer()
+  await p
+  const reports = r0.calls.filter((a) => a[2] === 'report')
+  expect(reports.length).toBe(1)
+  expect(reports[0]).toContain('--detach')
+  expect(Number(reports[0][reports[0].indexOf('--since') + 1])).toBeLessThanOrEqual(t1)
+})
+
 for (const [name, script] of [
   ['closed dismissed', (sub: string) => (sub === 'begin' ? row('j1') : closed('dismissed'))],
   ['begin exit 21', () => ok('', 21, 'pdx ask: x unsupported\n')],
