@@ -62,10 +62,13 @@ describe('picking an element', () => {
     await import('./preload')
     const api = h.api as unknown as {
       browserViewPick(paneId: string, on: boolean): void
+      browserViewPickTarget(...a: unknown[]): void
       onBrowserViewPicked(cb: (...a: unknown[]) => void): () => void
     }
     api.browserViewPick('p1', true)
     expect(h.invoke).toHaveBeenCalledWith('browser-view:pick', 'p1', true)
+    api.browserViewPickTarget('p1', ['targets'], 'copy')
+    expect(h.invoke).toHaveBeenCalledWith('browser-view:pick-target', 'p1', ['targets'], 'copy')
     const picked = vi.fn()
     const off = api.onBrowserViewPicked(picked)
     const handler = h.listeners.get('browser-view:picked')!

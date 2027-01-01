@@ -105,6 +105,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('browser-view:picked', handler)
     return () => ipcRenderer.removeListener('browser-view:picked', handler)
   },
+  /** The chosen id; null when the menu was closed or "copy" was chosen (main copies the text itself). */
+  browserViewPickTarget: (paneId: string, targets: { id: string; label: string }[], copy: { label: string; text: string }): Promise<string | null> =>
+    ipcRenderer.invoke('browser-view:pick-target', paneId, targets, copy),
 
   // Browser View — downloads. `id`: a row of the state's `downloads`.
   browserViewDownloadShow: (paneId: string, id: number) =>

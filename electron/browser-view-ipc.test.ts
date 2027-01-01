@@ -16,9 +16,13 @@ const h = vi.hoisted(() => ({
   dismiss: vi.fn(),
   pickStart: vi.fn(),
   pickStop: vi.fn(),
+  // Closed at once.
+  popup: vi.fn(({ callback }: { window: unknown; callback: () => void }) => callback()),
 }))
 
 vi.mock('electron', () => ({
+  Menu: { buildFromTemplate: () => ({ popup: h.popup }) },
+  clipboard: {},
   ipcMain: {
     handle: (channel: string, fn: Fn) => h.handlers.set(channel, fn),
     on: (channel: string, fn: Fn) => h.listeners.set(channel, fn),
@@ -86,6 +90,7 @@ const CHANNELS: [string, unknown[], ReturnType<typeof vi.fn>][] = [
   ['browser-view:download-show', ['p1', 7], h.show],
   ['browser-view:download-dismiss', ['p1', 7], h.dismiss],
   ['browser-view:pick', ['p1', true], h.pickStart],
+  ['browser-view:pick-target', ['p1', [], { label: 'Copy', text: 'x' }], h.popup],
 ]
 
 const appPage = contents()
@@ -256,14 +261,22 @@ describe('find', () => {
     ['a mini window\'s pane', { window: appWin, tabWindow: {} }],
   ])('the find and pick channels ignore %s', (_name, entry) => {
     const own = { ...entry, find: { find: h.find, close: h.findClose }, pick: { start: h.pickStart } }
-    manager.getEntry.mockReturnValueOnce(own).mockReturnValueOnce(own).mockReturnValueOnce(own)
+    manager.getEntry.mockReturnValueOnce(own).mockReturnValueOnce(own).mockReturnValueOnce(own).mockReturnValueOnce(own)
+    expect(invoke('browser-view:pick-target', ['p1', [], { label: 'Copy', text: 'x' }])).toBeNull()
     invoke('browser-view:pick', ['p1', true])
     invoke('browser-view:find', ['p1', 'needle', true])
     invoke('browser-view:find-close', ['p1'])
-    expect(manager.getEntry).toHaveBeenCalledTimes(3)
+    expect(manager.getEntry).toHaveBeenCalledTimes(4)
+    expect(h.popup).not.toHaveBeenCalled()
     expect(h.find).not.toHaveBeenCalled()
     expect(h.findClose).not.toHaveBeenCalled()
     expect(h.pickStart).not.toHaveBeenCalled()
+  })
+
+  it('asks where a pick goes in the window showing the pane, and waits for the answer', async () => {
+    const answer = invoke('browser-view:pick-target', ['p1', [{ id: 'p2', label: 'Two' }], { label: 'Copy', text: 'x' }])
+    expect(h.popup.mock.calls[0][0].window).toBe(appWin)
+    expect(await answer).toBeNull()
   })
 
   it('stops a pick on false', () => {
