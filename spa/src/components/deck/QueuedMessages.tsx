@@ -13,6 +13,7 @@ import { stageMarkOf } from '../../lib/conversations/stage-mark'
 import { formatClock } from '../../lib/conversations/deck-format'
 import { TAKE_BACK_BOX, activateProps } from './take-back-ui'
 import { PENDING_USER_BOX, PENDING_USER_BOX_CHAT, PENDING_USER_CAPTION } from './UserBlock'
+import { UserText } from './UserText'
 
 /** The spinner on a row whose take-back is on its way. */
 export const TakeBackSpinner = () => <CircleNotch data-testid="take-back-spinner" size={12} className="inline animate-spin text-accent" />
@@ -75,7 +76,7 @@ export function QueuedMessages({ entries, onUndo, onResend, onDismiss, className
           return (
             <div key={e.id} data-testid="queued-message" data-state={e.state} data-mode={e.mode} aria-busy={handed && busy ? true : undefined} {...act} className={`${chat ? PENDING_USER_BOX_CHAT : PENDING_USER_BOX} px-3 py-2 ${held || handed ? TAKE_BACK_BOX : ''}`}>
               <div data-testid="queued-caption" className={`mb-1 deck-t-down font-medium ${PENDING_USER_CAPTION}`}>{label}{handed && busy && <> <TakeBackSpinner /></>}</div>
-              <div className="whitespace-pre-wrap break-words deck-t-up text-text-primary">{e.text}</div>
+              <div className="whitespace-pre-wrap break-words deck-t-up text-text-primary"><UserText text={e.text} /></div>
               <div className="flex items-baseline gap-2">
                 {e.state === 'undo' && canUndo && <button type="button" className="rounded px-0 deck-t-down text-accent underline-offset-2 hover:underline" onClick={(ev) => { ev.stopPropagation(); onUndo(e.id) }}>{t('deck.send.undo')}</button>}
                 {/* the transcript's row is what takes it away; one whose row never comes (or reads differently) must not leave it here for good */}
@@ -93,7 +94,7 @@ export function QueuedMessages({ entries, onUndo, onResend, onDismiss, className
               // the whole text, as it stands in the terminal: a reset clears only what was shown
               <div data-testid="refused-input" tabIndex={0} role="group" aria-labelledby={`queued-reason-${e.id}`} className="my-1 max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded border border-border-subtle bg-surface-primary px-2 py-1 deck-t-down text-text-secondary">{input}</div>
             )}
-            <div className="whitespace-pre-wrap break-words deck-t-up text-text-primary">{e.text}</div>
+            <div className="whitespace-pre-wrap break-words deck-t-up text-text-primary"><UserText text={e.text} /></div>
             <div className="flex gap-1">
               {acts?.reset && <button type="button" className={btn} onClick={() => onResend(e.id, acts.reset)}>{t('deck.send.reset_send')}</button>}
               {toTerminal && onSwitchToTerminal && <button type="button" className={btn} onClick={onSwitchToTerminal}>{t('deck.to_terminal')}</button>}
