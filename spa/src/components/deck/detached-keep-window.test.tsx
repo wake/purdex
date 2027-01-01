@@ -49,11 +49,13 @@ it('leaves the scroll position and the newer-messages row as they were', async (
   useConversationStore.getState().acquire('h', 's')
   render(<Pane />)
   await flush()
-  await act(async () => { await useConversationStore.getState().jumpTo('h', 's', 'u10') })
+  // The layout first: at jsdom's zero height the reader is at the bottom, and the landed window would read its newer pages by itself.
   const box = screen.getByTestId('deck-scroll')
   Object.defineProperty(box, 'scrollHeight', { configurable: true, value: 2000 })
   Object.defineProperty(box, 'clientHeight', { configurable: true, value: 500 })
   Object.defineProperty(box, 'scrollTop', { configurable: true, writable: true, value: 300 })
+  const asked = api.snapshot.mock.calls.length
+  await act(async () => { await useConversationStore.getState().jumpTo('h', 's', 'u10') })
   fireEvent.scroll(box)
   box.scrollTop = 250 // up: the reader's own move ends the smooth follow of the jump
   fireEvent.scroll(box)
@@ -71,4 +73,5 @@ it('leaves the scroll position and the newer-messages row as they were', async (
   expect(screen.getByTestId('deck-newer-below')).toBeTruthy()
   expect(screen.getByText('q8')).toBeTruthy()
   expect(screen.queryByText('q99')).toBeNull()
+  expect(api.snapshot.mock.calls.slice(asked).filter((c) => c[2].before !== undefined)).toEqual([]) // no page of either end since the jump
 })
