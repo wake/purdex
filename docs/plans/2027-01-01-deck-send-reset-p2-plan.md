@@ -14,7 +14,7 @@
 ## P2a-1　daemon：送前查捲動、重播原因（約 350 行）
 
 ### A1　填字之前查捲動
-- `internal/tmux/send_keys_mode.go`：把條件（世代、session、`pane_in_mode`）與拒絕回報抽成共用，加 `CheckPaneReady(sessionID, expectedInstance, paneID string) error`。條件與 `SendKeysIfInstanceAndMode` 相同，但不送任何鍵；錯誤也相同（`ErrGenerationMismatch`／`ErrPaneMismatch`／`ErrPaneBusy`）。
+- `internal/tmux/send_keys_mode.go`：把條件（世代、session、`pane_in_mode`）與拒絕回報抽成共用，加 `CheckPaneReady(ctx, sessionID, expectedInstance, paneID) error`。它只讀，所以有期限：請求的 context 加 2 秒上限，逾時回 `tmux_unavailable` 並放開兩把鎖。送鍵的那個不加期限（逾時會變成結果不明）。條件與 `SendKeysIfInstanceAndMode` 相同，但不送任何鍵；錯誤也相同（`ErrGenerationMismatch`／`ErrPaneMismatch`／`ErrPaneBusy`）。
 - 不加進 `tmux.Executor` 介面（`fake_executor.go` 已在行數上限），只加進 `typed_deps.go` 的 `PaneKeySender`。
 - `handleSessionSubmit`：鎖內，燈號 `waiting` 檢查之後、分 fill／keys 之前呼叫。被條件擋下回原本的 reason；tmux 呼叫失敗回 409 `tmux_unavailable`（什麼都還沒打，不放行）。
 - 按 Enter 時的條件式檢查不動。
@@ -23,6 +23,8 @@
 ### A2　同一 id 重送時回原本的原因
 - `cleanup(td, id, reason)` → `ClearFilled(ctx, id, reason)` → `MarkCleared(id, reason)`，把 `pane_busy`／`waiting`／`stale`／`light_unavailable`／`generation`／`pane_mismatch`／`conflict` 記到那一列。沒有原因的呼叫（結果不明後的清理、`spawnFinaliser`）傳空字串，重播照舊回 `cleared`。
 - **清不掉時**：`cleanup` 回傳有沒有清乾淨。兩次都失敗，代表我們的字可能還在輸入框，首次 HTTP 回答改成 `text_left_in_terminal`（現在回的是 `pane_busy` 之類），重播遇到 `cleanup_gave_up` 的列也回 `text_left_in_terminal`，階段跟著首次回答。App 已經把這個原因當「可能已送出」，不會給直接重送。
+  - 只有 mod 回報清掉，或那一列已經是 `cleared`（原因不是 `cleanup_gave_up`）才算清乾淨。列被清掃掉（tmux 卡住超過 10 分鐘）時首次回 `text_left_in_terminal`、重播回 `unknown`，兩者 App 都當「可能已送出」。
+  - 這種訊息的階段是 `unknown`，之後從終端機送出時可以認領項目；從沒記過 Enter 時間的，只認填字之後的項目，不留餘裕。已經記過 Enter 的下限不動。
 - 測試：每個原因重播一次，帳本列與 tombstone 都要對；清不掉時首次回答、階段、帳本列重播、tombstone 重播四處一致。既有測試 `typed_submit_test.go` 固定「首次 `pane_busy`、列 `cleanup_gave_up`」的那條依新規則改寫。
 
 ### A3　規格補句（文件）
@@ -34,6 +36,7 @@
 - `workbook.js`：加純函式 `composerText(text)`，回 `{ text }` 或 `{ text, truncated: true }`（上限 `MAX_TYPED_TEXT_BYTES`）；`parsePromptJob` 的 `fill` 多讀選填的 `expect`（字串、不超過上限；不合格就整個 job 不收）。
 - `events.js`：`pqRead` 改用 `composerText`；`pqFill` 的條件改成「不是空的，而且不等於 `job.expect`」才回 `input_not_empty`，並帶 `composerText(cur.text)`。`$` 不能跨模組傳（M-U1-2），所以這兩個函式留在原檔；改完淨增 0 行，不需要搬移。
 - 測試（`events.test.ts`、`workbook` 的既有測試檔）：沒有 `expect` 時不清並帶回原字；相同才換；差一個空白就不換並帶回新的字；讀到之後 fill 被對話框拒絕 → `dialog_open`，原字不動；超過上限有 `truncated`；log 沒有那段字。
+- **清掉要真的清掉**：`pqClearIf` 與 `clearIfOurs` 現在不看 `prompt.fill` 的回答，對話框擋住時也回報清掉了。改成 `isFilled` 是 true 而且回傳文字是空的才算：`pqClearIf` 否則回 dropped 與拒絕原因，`clearIfOurs` 否則回 `failed`。測試：清除被對話框拒絕 → 首次回答是 `text_left_in_terminal`，不是 `waiting`。已經在跑的 session 要重啟才會換成新 mod。
 - 輸入框工作（`pq*`）與 `pqLoop` 外層的錯誤紀錄改成只記固定代碼與 `err.name`，不記 `String(err)`：bridge 的例外可能帶著請求內容。測試注入訊息裡含那段字的例外（讀、填、回報三處），log 不得出現。
 
 ### B2　promptq
