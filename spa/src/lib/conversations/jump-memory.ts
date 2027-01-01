@@ -14,32 +14,25 @@ export interface JumpRequest extends JumpTarget { seq: number }
 const requests = new Map<string, JumpRequest>()
 const listeners = new Map<string, Set<() => void>>()
 let lastSeq = 0
-/** The seq of each key's last request, kept after it is done: how a pending intent learns that a jump came after it. */
-const lastOfKey = new Map<string, number>()
-
-/** Keys that asked to be taken to the end once the live window shows, with the lastJumpSeq of the asking. */
-const endOfKey = new Map<string, number>()
+/** Keys that asked to be taken to the end once the live window shows. */
+const ends = new Set<string>()
 
 const notify = (key: string) => listeners.get(key)?.forEach((fn) => fn())
 
 export function requestJump(key: string, target: JumpTarget): number {
   const seq = ++lastSeq
   requests.set(key, { seq, ...target })
-  lastOfKey.set(key, seq)
+  ends.delete(key) // the later action wins (#4273)
   notify(key)
   return seq
 }
 
-export const lastJumpSeq = (key: string): number => lastOfKey.get(key) ?? 0
-
-export const wantEnd = (key: string): void => { endOfKey.set(key, lastJumpSeq(key)) }
-
-/** Takes the intent of `key`: true when there was one and no jump was asked for since (the later action wins, #4273). */
-export function takeEnd(key: string): boolean {
-  const at = endOfKey.get(key)
-  endOfKey.delete(key)
-  return at === lastJumpSeq(key)
-}
+export const wantEnd = (key: string): void => { ends.add(key) }
+/** The reader went somewhere else: by a click or a step of theirs, from the moment they make it. */
+export const dropEnd = (key: string): void => { ends.delete(key) }
+export const hasEnd = (key: string): boolean => ends.has(key)
+/** Takes the intent of `key`: true when there was one. */
+export const takeEnd = (key: string): boolean => ends.delete(key)
 
 export const readJump = (key: string): JumpRequest | null => requests.get(key) ?? null
 
@@ -52,10 +45,9 @@ export function clearJump(key: string, seq: number): void {
 
 /** Every request and intent of a pane, whatever session it was on. `keep` spares the keys it returns true for. */
 export function forgetJumpsOfPane(paneId: string, keep?: (key: string) => boolean): void {
-  for (const key of new Set([...lastOfKey.keys(), ...endOfKey.keys()])) {
+  for (const key of new Set([...requests.keys(), ...ends])) {
     if (!key.startsWith(`${paneId}\0`) || keep?.(key)) continue
-    lastOfKey.delete(key)
-    endOfKey.delete(key)
+    ends.delete(key)
     if (requests.delete(key)) notify(key)
   }
 }

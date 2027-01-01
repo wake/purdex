@@ -13,7 +13,7 @@
 //   touch the units — without scrolling: only moving scrolls.
 // - The stream holds its bottom-follow while the bar is open (`useTranscriptScroll` hold), so a streaming reply cannot pull the reader off a
 //   match; every jump releases it too (`onJump`), since a match on the last screen leaves the box close enough to the end to read as "at the bottom".
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FindBarFrame } from '../FindBarFrame'
 import { useI18nStore } from '../../stores/useI18nStore'
 import {
@@ -22,6 +22,7 @@ import {
 } from '../../lib/nex/transcript-search'
 import { clearSearchHighlights, firstUnitInView, highlightSearch } from '../../lib/nex/search-highlight'
 import { patchFind, useFindAutoFocus, useFindState } from '../../lib/conversations/find-memory'
+import { dropEnd, hasEnd } from '../../lib/conversations/jump-memory'
 import type { FoldStore } from '../room/fold-context'
 
 export interface FindBarProps {
@@ -68,8 +69,10 @@ export function FindBar({ memoryKey, owner, container, units, fold, onClose, onJ
   const { query, sel, win, focus, seek } = find
   const autoFocus = useFindAutoFocus(find, isFocusTarget)
   // Set by whatever moves to a match (typing, next, previous, coming back to the bar); the layout effect scrolls once and clears it.
-  // A bar that mounts with a search already in it (a tab or view switch) takes the reader to the match again.
-  const wantScroll = useRef(true)
+  // A bar that mounts with a search already in it (a tab or view switch) takes the reader to the match again — unless they have
+  // asked for the end since and it is not there yet (#4567): neither this mount nor the seek it finds may pull them back.
+  const [mount] = useState(() => ({ toEnd: hasEnd(memoryKey), seek }))
+  const wantScroll = useRef(!mount.toEnd)
   const searching = normalizeQuery(query) !== null
   const search = useMemo(() => finder(units), [units])
 
@@ -86,7 +89,7 @@ export function FindBar({ memoryKey, owner, container, units, fold, onClose, onJ
   const current = useMemo(() => findCurrent(units, matches, sel), [units, matches, sel])
 
   // `seekFind` from outside the bar (a sidebar result). Declared before the effect below, which does the scrolling.
-  useLayoutEffect(() => { if (seek) wantScroll.current = true }, [seek])
+  useLayoutEffect(() => { if (seek && !(mount.toEnd && seek === mount.seek)) wantScroll.current = true }, [seek, mount])
 
   // A mount with no current match takes the reader to the bottom, where a stream opens (it does not place itself while the bar holds it).
   const toBottom = useRef(true)
@@ -164,6 +167,7 @@ export function FindBar({ memoryKey, owner, container, units, fold, onClose, onJ
   const move = (delta: 1 | -1) => {
     const n = matches.length
     if (n === 0) return
+    dropEnd(memoryKey)
     wantScroll.current = true
     const i = current < 0 ? 0 : current + delta
     if (i >= 0 && i < n) {

@@ -9,7 +9,7 @@ import { fetchPrompts, type PromptEntry } from '../../lib/conversations/api'
 import { findKey } from '../../lib/conversations/find-memory'
 import { userText, userUnitId } from '../../lib/conversations/find-units'
 import { OWN_TEXT_SOURCES } from '../../lib/conversations/image-sniff'
-import { requestJump } from '../../lib/conversations/jump-memory'
+import { dropEnd, requestJump } from '../../lib/conversations/jump-memory'
 import { collapseSidebar, readSidebar, setSidebarList, setSidebarMarked, useSidebar } from '../../lib/conversations/sidebar-memory'
 import type { SidebarContentProps } from '../../lib/conversations/sidebar-tabs'
 import { isKnownItem, type Turn, type UserItem } from '../../lib/conversations/types'
@@ -107,6 +107,7 @@ export function PromptsTab({ paneKey, binding, hostId, sessionId, narrow }: Side
   useLayoutEffect(() => { narrowRef.current = narrow })
   const marked = useSidebar(paneKey, binding).marked
   const open = async (p: PromptEntry) => {
+    dropEnd(findKey(paneKey, sessionId))
     setGone(null)
     const since = readSidebar(paneKey, binding).scroll
     const result = await useConversationStore.getState().jumpTo(hostId, sessionId, p.id)

@@ -7,7 +7,8 @@ import { TabContent } from '../TabContent'
 import { registerModule, clearModuleRegistry, type PaneRendererProps } from '../../lib/module-registry'
 import { createTab, type Tab } from '../../types/tab'
 import { emptyDoc } from '../../lib/conversations/model'
-import { findKey } from '../../lib/conversations/find-memory'
+import { clearAllFinds, findKey, patchFind, requestFind, seekFind } from '../../lib/conversations/find-memory'
+import { userUnitId } from '../../lib/conversations/find-units'
 import { forgetJumpsOfPane, requestJump } from '../../lib/conversations/jump-memory'
 import { forgetScrollMemosWithPrefix } from '../../lib/nex/transcript-scroll-memory'
 import type { ConversationItem, Turn } from '../../lib/conversations/types'
@@ -49,6 +50,11 @@ beforeEach(() => {
   Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 500 })
   Object.defineProperty(HTMLElement.prototype, 'scrollTop', { configurable: true, get(this: Element) { return tops.get(this) ?? 0 }, set(this: Element, v: number) { tops.set(this, v) } })
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value(this: HTMLElement, o: ScrollToOptions) { tops.set(this, Math.min(o.top ?? 0, 1500)) } })
+  // where the search bar takes the reader: a hit is at 100
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value(this: HTMLElement) {
+    const b = this.closest('[data-testid$="-scroll"]')
+    if (b) tops.set(b, 100)
+  } })
   shown = history
   subs.clear()
   returnToLive.mockClear()
@@ -62,7 +68,8 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
-  for (const k of ['scrollHeight', 'clientHeight', 'scrollTop', 'scrollTo']) Reflect.deleteProperty(HTMLElement.prototype, k)
+  clearAllFinds()
+  for (const k of ['scrollHeight', 'clientHeight', 'scrollTop', 'scrollTo', 'scrollIntoView']) Reflect.deleteProperty(HTMLElement.prototype, k)
   for (const p of [PANE, 'p-a', 'p-b']) { forgetJumpsOfPane(p); forgetScrollMemosWithPrefix(p) }
 })
 
@@ -140,5 +147,40 @@ describe.each(['deck', 'chat'] as const)('the intent to reach the end in the %s'
     rerender(both(true, [turn]))
     rerender(both(false, [turn]))
     expect([a.scrollTop, b.scrollTop]).toEqual([300, 300])
+  })
+})
+
+describe.each(['deck', 'chat'] as const)('the intent to reach the end with the ⌘F bar open in the %s', (view) => {
+  const said = (id: string, index: number, text: string): Turn => ({ ...turn, id: `t${index}`, index, items: [{ type: 'user', id, at: 1, index: 0, text, source: 'user' } as ConversationItem] })
+  const hits = [said('u0', 0, 'needle one'), said('u1', 1, 'needle two')]
+  const open = (paneId: string) => {
+    const key = findKey(paneId, 's')
+    requestFind(key)
+    patchFind(key, { query: 'needle' })
+    return key
+  }
+
+  it('is not undone by the bar placing itself again on a remount', async () => {
+    shown = { view, detached: true, turns: hits }
+    const key = open(PANE)
+    seekFind(key, { unitId: userUnitId('u0'), ordinal: 0, unitPos: -1 }) // a sidebar result from before: its seek must not count either
+    const t = tabs()
+    t.leave()
+    t.back()
+    expect(box(view).scrollTop).toBe(100) // no intent: the bar takes the reader to the hit again
+    await press(screen.getByTestId(`${view}-to-bottom`))
+    t.leave()
+    show({ detached: false })
+    t.back()
+    expect(box(view).scrollTop).toBe(1500)
+  })
+
+  it('is void when the reader steps to another match before the window lands', async () => {
+    open('p-a')
+    const { rerender } = render(draw(view, 'p-a', true, hits))
+    await press(screen.getByTestId(`${view}-to-bottom`))
+    await press(screen.getByTestId('find-next'))
+    rerender(draw(view, 'p-a', false, hits))
+    expect(box(view).scrollTop).toBe(100)
   })
 })
