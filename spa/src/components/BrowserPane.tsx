@@ -60,6 +60,11 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
     void window.electronAPI.browserViewFocus(paneId, true)
   })
 
+  // A tab that is kept alive closes no view when it is left, and the page would keep the keyboard.
+  useEffect(() => {
+    if (isActive) return () => { void window.electronAPI?.browserViewFocus?.(paneId, false) }
+  }, [paneId, isActive])
+
   // Asks main for the current state, so it has to come after the open: asked first, a pane that changed host would be
   // answered with the old host's view and record its page under the new one. A pane that opens nothing does not ask.
   const state = useBrowserViewState(canOpen ? paneId : null)

@@ -216,8 +216,8 @@ describe('the keyboard across tab switches', () => {
 
     const { rerender } = render(<TabContent activeTab={web} allTabs={all} />)
     rerender(<TabContent activeTab={dash} allTabs={all} />)
-    expect(api.browserViewFocus).toHaveBeenCalledTimes(1)
+    expect(api.browserViewFocus.mock.calls).toEqual([[paneId, true], [paneId, false]])
     rerender(<TabContent activeTab={web} allTabs={all} />)
-    expect(api.browserViewFocus.mock.calls).toEqual([[paneId, true], [paneId, true]])
+    expect(api.browserViewFocus.mock.calls.slice(2)).toEqual([[paneId, true]])
   })
 })

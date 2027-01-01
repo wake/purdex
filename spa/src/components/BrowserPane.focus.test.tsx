@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { act, render, cleanup } from '@testing-library/react'
+import { act, fireEvent, render, cleanup } from '@testing-library/react'
 import { BrowserPane } from './BrowserPane'
 import { PaneIdentityContext } from '../hooks/useActivationFocus'
 import { usePaneFocusStore } from '../stores/usePaneFocusStore'
@@ -38,13 +38,19 @@ describe('a browser pane shown hands the keyboard to its page', () => {
     expect(api.openBrowserView.mock.invocationCallOrder[0]).toBeLessThan(api.browserViewFocus.mock.invocationCallOrder[0])
   })
 
-  it('again each time a kept-alive tab comes back', () => {
+  it('again each time a kept-alive tab comes back, and gives it up when that tab is left: its view stays active', () => {
     const api = install()
     const { rerender } = render(pane())
     rerender(pane({ isActive: false }))
-    expect(api.browserViewFocus).toHaveBeenCalledTimes(1)
+    expect(api.browserViewFocus.mock.calls).toEqual([['p1', true], ['p1', false]])
     rerender(pane())
-    expect(api.browserViewFocus.mock.calls).toEqual([['p1', true], ['p1', true]])
+    expect(api.browserViewFocus.mock.calls.slice(2)).toEqual([['p1', true]])
+  })
+
+  it('and takes it from nobody by being mounted in the back', () => {
+    const api = install()
+    render(pane({ isActive: false }))
+    expect(api.browserViewFocus).not.toHaveBeenCalled()
   })
 
   it('not when another pane of the tab is the focus target', () => {
@@ -107,7 +113,7 @@ describe('Cmd-L in a browser pane', () => {
   const focusUrl = () => act(() => { document.dispatchEvent(new CustomEvent('browser:focus-url')) })
 
   it('takes the keyboard back to the App page before focusing the address bar', () => {
-    const api = install()
+    const api = install({ navigateBrowserView: vi.fn() }) as ReturnType<typeof install> & { navigateBrowserView: ReturnType<typeof vi.fn> }
     const { getByRole } = render(pane())
     api.browserViewFocus.mockClear()
     const input = getByRole('textbox')
@@ -116,6 +122,10 @@ describe('Cmd-L in a browser pane', () => {
     expect(api.browserViewFocus.mock.calls).toEqual([['p1', false]])
     expect(api.browserViewFocus.mock.invocationCallOrder[0]).toBeLessThan(focus.mock.invocationCallOrder[0])
     expect(document.activeElement).toBe(input)
+    // what is typed next goes there, and Enter opens it
+    fireEvent.change(document.activeElement!, { target: { value: 'b.example' } })
+    fireEvent.keyDown(document.activeElement!, { key: 'Enter' })
+    expect(api.navigateBrowserView).toHaveBeenCalledWith('p1', expect.stringContaining('b.example'))
   })
 
   it('does not for a pane that is not on show', () => {
