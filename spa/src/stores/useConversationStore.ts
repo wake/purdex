@@ -73,8 +73,8 @@ interface Runtime {
   nav: AbortController | null
   /** The navigation in flight when it is a page (a jump is cancelled by a later jump; a page is not). */
   page: AbortController | null
-  /** The directions kept out by a navigation in flight: asked again when a page ends, or when a jump fails or is cancelled. */
-  pageWanted: Set<'before' | 'after'>
+  /** The directions kept out by a navigation or a resume in flight, each with the window's generation: asked again when it ends, if the window is still that one. */
+  pageWanted: Map<'before' | 'after', number>
   /** Bumped by every jumpTo and returnToLive: the later navigation wins (#4273). */
   navId: number
   /** The returnToLive read that is out: a jump waits for it, so that its window lands after the newest one. */
@@ -166,10 +166,11 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
 
   /** Each wanted direction is taken once; the one that finds the other in flight is noted again, and only a call from outside adds more. */
   const askWanted = (key: string, rt: Runtime) => {
-    if (rt.nav || runtimes.get(key) !== rt) return
+    if (rt.nav || rt.returning || runtimes.get(key) !== rt) return
     const wanted = [...rt.pageWanted]
     rt.pageWanted.clear()
-    for (const dir of wanted) void get()[dir === 'before' ? 'loadBefore' : 'loadAfter'](rt.hostId, rt.sessionId)
+    const generation = get().byKey[key]?.doc.generation
+    for (const [dir, asked] of wanted) if (asked === generation) void get()[dir === 'before' ? 'loadBefore' : 'loadAfter'](rt.hostId, rt.sessionId)
   }
 
   /**
@@ -189,7 +190,11 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
     const run = connect(key, rt)
     rt.returning = run
     await run // never rejects: connect handles its own failures
-    if (rt.returning === run) rt.returning = null
+    if (rt.returning !== run) return
+    rt.returning = null
+    // no stream: the read failed, and a page sent before the retry has caught up could be older than what the increment skips
+    if (!rt.socket) rt.pageWanted.clear()
+    askWanted(key, rt)
   }
 
   async function connect(key: string, rt: Runtime): Promise<void> {
@@ -262,7 +267,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       let rt = runtimes.get(key)
       if (!rt) {
         rt = {
-          hostId, sessionId, refs: 0, closeTimer: null, retryTimer: null, socket: null, connectAbort: null, nav: null, page: null, pageWanted: new Set(), navId: 0, returning: null,
+          hostId, sessionId, refs: 0, closeTimer: null, retryTimer: null, socket: null, connectAbort: null, nav: null, page: null, pageWanted: new Map(), navId: 0, returning: null,
           backoff: BACKOFF_START_MS, stopped: false, attempt: 0,
         }
         runtimes.set(key, rt)
@@ -290,7 +295,8 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       const before = firstIndex(cur.doc)
       if (before === null) return
       // paging is guarded above, so a navigation in flight here is a jump: the explicit one wins (it replaces the window anyway)
-      if (rt.nav) { rt.pageWanted.add('before'); return }
+      // a resume in flight too: a page read before it has caught up could be older than what the increment skips
+      if (rt.nav || rt.returning) { rt.pageWanted.set('before', cur.doc.generation); return }
       const ac = new AbortController()
       rt.nav = ac
       rt.page = ac
@@ -322,7 +328,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       if (!rt || !cur || cur.pagingNewer || !cur.doc.detached || rt.returning || cur.doc.cursor === '') return
       const last = lastIndex(cur.doc)
       if (last === null) return
-      if (rt.nav) { rt.pageWanted.add('after'); return }
+      if (rt.nav) { rt.pageWanted.set('after', cur.doc.generation); return }
       const ac = new AbortController()
       rt.nav = ac
       rt.page = ac
@@ -336,7 +342,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       patch(key, () => ({ pagingNewer: true }))
       try {
         const snap = await fetchNewerPage(hostId, sessionId, { last, turns: PAGE_TURNS, timeoutMs: READ_TIMEOUT_MS, ac, stop: (s) => otherEpoch(s.cursor) })
-        if (!snap) return
+        if (!snap || ac.signal.aborted) return // it can be aborted between the helper's return and this line
         rewritten = otherEpoch(snap.cursor)
         patchDoc(key, (d) => {
           const next = applyNewerPage(d, snap, generation)
@@ -442,7 +448,8 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       // a read of the newest window already out is this one too; one that failed and waits for its retry is started over now
       await (rt.returning ?? rereadNewest(key, rt))
       const doc = get().byKey[key]?.doc
-      // the cursor was emptied above: only a window that landed gives it one again, so an empty one means this read failed
+      // A newest read empties the cursor, so there empty means it failed. A shared resume of a joined window keeps its cursor: true even
+      // when that read failed (the window is the newest stretch already, the retry fills in the changes). No caller uses the value today.
       return runtimes.get(key) === rt && rt.navId === id && doc?.detached === false && doc.cursor !== ''
     },
 

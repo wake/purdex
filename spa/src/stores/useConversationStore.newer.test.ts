@@ -24,10 +24,10 @@ vi.mock('../lib/conversations/ws', () => ({
 const H = 'h1'
 const S = 's1'
 const item = (n: number, text = `said ${n}`): ConversationItem => ({ type: 'user', id: `u${n}`, at: 1, index: 0, text, source: 'user' }) as ConversationItem
-const turn = (n: number): Turn => ({ id: `t${n}`, index: n, started_at: n, outcome: 'done', items: [item(n)] })
+const turn = (n: number): Turn => ({ id: `t${n}`, index: n, started_at: n, outcome: 'done', items: [item(n, daemon.edits[n])] })
 const header = { title: 'T', status: 'idle' as const, backend: 'terminal' as const, live: true }
 
-const daemon = { total: 100, cursor: 'e:1', hole: 0 }
+const daemon = { total: 100, cursor: 'e:1', hole: 0, edits: {} as Record<number, string> }
 const window = (from: number, to: number): Snapshot => ({
   conversation: { key: { host_id: H, provider: 'claude', session_id: S }, backend: 'terminal', provider: 'claude', title: 'T', status: 'idle', capabilities: { source: 'transcript' }, turns: Array.from({ length: to - from }, (_, i) => turn(from + i)) },
   header,
@@ -71,7 +71,7 @@ const jumped = async (at = 10) => {
 beforeEach(() => {
   vi.useFakeTimers()
   socks.list = []
-  daemon.total = 100; daemon.cursor = 'e:1'; daemon.hole = 0
+  daemon.total = 100; daemon.cursor = 'e:1'; daemon.hole = 0; daemon.edits = {}
   api.snapshot.mockReset().mockImplementation(serve)
   api.increment.mockReset().mockImplementation(async (_h, _s, cursor: string) => ({ kind: 'changes', increment: changes(`${cursor}+`) }))
   resetConversationStore()
@@ -258,4 +258,90 @@ describe('a page kept out is asked for again', () => {
     await flush()
     expect(befores().sort((a, b) => a! - b!)).toEqual([8, 33])
   })
+})
+
+describe('loadAfter cancelled after its answer is in', () => {
+  it.each([
+    ['returnToLive', () => { void store().returnToLive(H, S) }, range(5, 24)],
+    ['a jump', () => { holdRead(); void store().jumpTo(H, S, 'u60') }, range(1, 5)],
+  ])('applies nothing and resumes nothing when %s comes before the store goes on', async (_name, cancel, left) => {
+    daemon.total = 25
+    await jumped(3)
+    const page = holdRead()
+    const run = store().loadAfter(H, S)
+    page.resolve(answer({ turns: 20, before: 26 }))
+    await null // the reading helper has handed its answer back; the store has not gone on yet
+    cancel()
+    await run
+    await flush()
+    expect(api.increment).not.toHaveBeenCalled()
+    expect(indexes()).toEqual(left)
+  })
+})
+
+describe('a stream being resumed', () => {
+  /** A history window joined to the live end, its catch-up read still out. */
+  const joining = async (before: () => Promise<unknown> = async () => {}) => {
+    daemon.total = 25
+    await jumped(3)
+    const inc = deferred<unknown>()
+    api.increment.mockImplementationOnce(() => inc.promise)
+    const page = holdRead()
+    const run = store().loadAfter(H, S)
+    await before()
+    page.resolve(answer({ turns: 20, before: 26 }))
+    await run
+    await flush()
+    return inc
+  }
+  const olderAsked = () => paged().filter((p) => p[0] === 1).length
+  const caughtUp = { kind: 'changes', increment: changes('e:2', [item(0, 'edited')], 0) }
+
+  it.each([
+    ['kept out by the newer page', true],
+    ['asked for while it resumes', false],
+  ])('sends the older page %s only once caught up, so it is not older than what the increment skipped', async (_name, early) => {
+    const inc = await joining(early ? () => store().loadBefore(H, S) : undefined)
+    // the older page is answered with the daemon as it is when asked, and arrives last
+    const late = deferred<void>()
+    api.snapshot.mockImplementationOnce((_h, _s, o: Opts) => { const snap = answer(o); return late.promise.then(() => snap) })
+    if (!early) void store().loadBefore(H, S)
+    await flush()
+    expect(olderAsked()).toBe(0)
+    daemon.edits[0] = 'edited'
+    inc.resolve(caughtUp)
+    await flush()
+    expect(olderAsked()).toBe(1)
+    late.resolve()
+    await flush()
+    expect(doc().turns[0].items[0]).toMatchObject({ text: 'edited' })
+  })
+
+  it('drops the older page kept out when the catch-up answers with another window', async () => {
+    const inc = await joining(() => store().loadBefore(H, S))
+    inc.resolve({ kind: 'snapshot', snapshot: window(5, 25) })
+    await flush()
+    expect(olderAsked()).toBe(0)
+  })
+
+  it('drops the older page kept out when the catch-up fails', async () => {
+    const inc = await joining(() => store().loadBefore(H, S))
+    inc.reject(new ConversationApiError(500, 'boom'))
+    await flush()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(olderAsked()).toBe(0)
+  })
+
+  it('does not ask for a page kept out for a window that a snapshot replaced', async () => {
+    await jumped()
+    const page = holdRead()
+    const run = store().loadAfter(H, S)
+    await store().loadBefore(H, S)
+    lastSock().opts.onFrame({ type: 'conversation.snapshot', seq: 2, value: window(70, 100) } as Frame)
+    page.resolve(answer({ turns: 20, before: 33 }))
+    await run
+    await flush()
+    expect(paged()).toEqual([[33, 20]])
+  })
+
 })
