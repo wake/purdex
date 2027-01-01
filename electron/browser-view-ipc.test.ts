@@ -16,13 +16,15 @@ const h = vi.hoisted(() => ({
   dismiss: vi.fn(),
   pickStart: vi.fn(),
   pickStop: vi.fn(),
+  copy: () => {},
+  writeText: vi.fn(),
   // Closed at once.
   popup: vi.fn(({ callback }: { window: unknown; callback: () => void }) => callback()),
 }))
 
 vi.mock('electron', () => ({
-  Menu: { buildFromTemplate: () => ({ popup: h.popup }) },
-  clipboard: {},
+  Menu: { buildFromTemplate: (items: { click?: () => void }[]) => { h.copy = items.at(-1)!.click!; return { popup: h.popup } } },
+  clipboard: { writeText: h.writeText },
   ipcMain: {
     handle: (channel: string, fn: Fn) => h.handlers.set(channel, fn),
     on: (channel: string, fn: Fn) => h.listeners.set(channel, fn),
@@ -277,6 +279,23 @@ describe('find', () => {
     const answer = invoke('browser-view:pick-target', ['p1', [{ id: 'p2', label: 'Two' }], { label: 'Copy', text: 'x' }])
     expect(h.popup.mock.calls[0][0].window).toBe(appWin)
     expect(await answer).toBeNull()
+  })
+
+  it('copies a pick only while the same pane is there, in the same window', () => {
+    const own = { paneId: 'p1', window: appWin as object, tabWindow: appWin as object }
+    const open = () => { manager.getEntry.mockReturnValueOnce(own as never); void invoke('browser-view:pick-target', ['p1', [], { label: 'Copy', text: 'x' }]) }
+    open()
+    manager.getEntry.mockReturnValueOnce(own as never)
+    h.copy()
+    expect(h.writeText.mock.calls).toEqual([['x']])
+    open()
+    manager.getEntry.mockReturnValueOnce({ ...own } as never)
+    h.copy()
+    open()
+    own.window = {}
+    manager.getEntry.mockReturnValueOnce(own as never)
+    h.copy()
+    expect(h.writeText).toHaveBeenCalledTimes(1)
   })
 
   it('stops a pick on false', () => {

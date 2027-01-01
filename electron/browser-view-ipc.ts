@@ -118,7 +118,10 @@ export function registerBrowserViewIpc(
     if (on === true) entry.pick.start()
     else if (on === false) entry.pick.stop()
   })
-  handleTabPane('browser-view:pick-target', (entry, targets, copy) => choosePickTarget(entry.window, targets, copy))
+  handleTabPane('browser-view:pick-target', (entry, targets, copy) => {
+    const win = entry.window
+    return choosePickTarget(win, targets, copy, () => manager.getEntry(entry.paneId) === entry && entry.window === win)
+  })
 
   // Download rows: only the window showing the pane. The path of a saved file is looked up here, never sent in.
   const handleDownload = (channel: string, run: (paneId: string, id: number) => void) => {

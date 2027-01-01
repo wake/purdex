@@ -18,12 +18,13 @@ import { choosePickTarget } from './browser-pick-menu'
 const win = {}
 const TARGETS = [{ id: 'p1', label: 'R&D' }, { id: 'p2', label: 'Two' }]
 const COPY = { label: 'Copy', text: 'picked' }
-const choose = (targets: unknown = TARGETS, copy: unknown = COPY) => choosePickTarget(win as never, targets, copy)
+let present = true
+const choose = (targets: unknown = TARGETS, copy: unknown = COPY) => choosePickTarget(win as never, targets, copy, () => present)
 const items = () => h.template as Item[]
 const click = (label: string) => items().find((i) => i.label === label)!.click!()
 const close = () => h.popup.mock.calls[0][0].callback()
 
-beforeEach(() => { vi.clearAllMocks(); h.template = [] })
+beforeEach(() => { vi.clearAllMocks(); h.template = []; present = true })
 
 describe('choosePickTarget', () => {
   it('lists the targets, then copy, in the window that asked, at the mouse', () => {
@@ -53,6 +54,14 @@ describe('choosePickTarget', () => {
     expect(h.writeText.mock.calls).toEqual([['picked']])
   })
 
+  it('copies nothing once the pane picked from is gone', async () => {
+    const chosen = choose()
+    present = false
+    click('Copy')
+    expect(await chosen).toBeNull()
+    expect(h.writeText).not.toHaveBeenCalled()
+  })
+
   it('gives null, and copies nothing, when it is closed', async () => {
     const chosen = choose()
     close()
@@ -80,7 +89,7 @@ describe('choosePickTarget', () => {
     ['a text that is not a string', TARGETS, { label: 'Copy', text: ['x'] }],
     ['a long text', TARGETS, { label: 'Copy', text: 't'.repeat(4001) }],
   ])('opens no menu for %s', async (_what, targets, copy) => {
-    expect(await choosePickTarget(win as never, targets, copy)).toBeNull()
+    expect(await choosePickTarget(win as never, targets, copy, () => true)).toBeNull()
     expect(h.popup).not.toHaveBeenCalled()
   })
 })
