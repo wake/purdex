@@ -1,7 +1,7 @@
 cmd/pdx/msg.go	899
 cmd/pdx/msg_selftest.go	807
 cmd/pdx/peers.go	1438
-cmd/pdx/plugin/purdex/hooks/events.js	1281
+cmd/pdx/plugin/purdex/hooks/events.js	1280
 cmd/pdx/plugin/purdex/hooks/register.js	1745
 electron/local-daemon/index.ts	800
 internal/agent/codex/hooks.go	820
