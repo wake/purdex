@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,7 +23,7 @@ import (
 
 func TestAudit_Refusals(t *testing.T) {
 	f := newGatewayFixture(t, answerWith(500, `{"error":"`+secretMail+`","code":"bus_down"}`))
-	release := holdAudits(f.m)                                                                  // as if the database were busy
+	release := holdAudits(t, f.m)                                                               // as if the database were busy
 	f.m.CallerGateway().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil)) // nobody's
 	for _, target := range []string{"/v1/executions", "/v1/executions/" + rowOther, "/v1/executions/" + rowMine + "/events?other=x",
 		"/v1/capabilities", "/v1/events", "/v1/host", "/v1/executions/" + rowMine} {
@@ -88,12 +89,14 @@ func TestAudit_NoContent(t *testing.T) {
 	}
 }
 
-// holdAudits keeps the background writer from writing until release is called.
-func holdAudits(m *Module) (release func()) {
+// holdAudits keeps the background writer from writing until release is called, or the test is over.
+func holdAudits(t *testing.T, m *Module) (release func()) {
 	held, gate := make(chan struct{}), make(chan struct{})
 	m.auditing.queue <- func() { close(held); <-gate }
 	<-held
-	return func() { close(gate) }
+	release = sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release)
+	return release
 }
 
 // auditsWritten waits for what is queued.
@@ -103,15 +106,21 @@ func auditsWritten(m *Module) {
 	<-done
 }
 
-// While the writer is held up, neither a refusal nor the next request on its connection waits, and no more than the queue holds
+// While somebody has the database, neither a refusal nor the next request on its connection waits, and no more than the queue holds
 // is kept.
 func TestAudit_NoDelay(t *testing.T) {
 	f := newGatewayFixture(t, answerWith(200, "{}"))
 	srv := serveCaller(t, f.m)
-	defer holdAudits(f.m)()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second) // one that waited would wait for good
+	holdAudits(t, f.m)
+	db, err := sql.Open("sqlite", "file:"+auditPath(f.m)+"?_txlock=immediate")
+	require.NoError(t, err)
+	defer db.Close()
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second) // the store waits for 5: no time for four that do
 	defer cancel()
-	for i := range auditQueue + 1 {
+	for i := range auditQueue + 5 {
 		req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+"/x", nil)
 		require.NoError(t, err)
 		req.Header.Set("X-Test-Caller", f.id)
@@ -131,16 +140,17 @@ func TestAudit_Close(t *testing.T) {
 	held := make(chan struct{})
 	f.m.auditing.queue <- func() { close(held); <-f.m.auditing.stop } // nothing is written before the daemon stops
 	<-held
-	for range 3 {
-		f.get("/x")
+	for range auditQueue - 4 { // a writer that stops at once takes some of the queue by chance, and not all of these
+		f.m.auditing.queue <- func() {}
 	}
+	f.get("/x")
 	require.NoError(t, f.m.Close())
 	db, err := sql.Open("sqlite", auditPath(f.m))
 	require.NoError(t, err)
 	defer db.Close()
 	var n int
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM audit WHERE action = 'other'`).Scan(&n))
-	assert.Equal(t, 3, n)
+	assert.Equal(t, 1, n)
 	f.get("/x") // one that outlived the server's shutdown does no harm
 }
 
