@@ -25,6 +25,12 @@ export interface NewerTurnsOptions {
   release: () => void
 }
 
+/** A write of scrollTop, even of the same value, ends a smooth scroll in flight. */
+function stopGlide(box: HTMLElement): void {
+  const top = box.scrollTop
+  box.scrollTop = top
+}
+
 export function useNewerTurns({ box, detached, paging, lastTurn, generation, placed, jumpKey, load, release }: NewerTurnsOptions): { onScroll: () => void } {
   const committed = useRef({ detached, generation, lastTurn })
   useLayoutEffect(() => {
@@ -33,8 +39,7 @@ export function useNewerTurns({ box, detached, paging, lastTurn, generation, pla
     if (!box || !prev.detached || prev.generation !== generation || prev.lastTurn === null || lastTurn === null || lastTurn <= prev.lastTurn) return
     // Content that all fits never scrolls, so a reader released in it would not be followed again.
     if (hasEnd(jumpKey) || box.scrollHeight <= box.clientHeight) return
-    const top = box.scrollTop
-    box.scrollTop = top
+    stopGlide(box)
     release()
   })
   const near = useCallback((el: HTMLElement) => !hasEnd(jumpKey) && el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_REACH, [jumpKey])
