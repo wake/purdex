@@ -1,7 +1,6 @@
 package callerdb
 
 import (
-	"context"
 	"math"
 	"time"
 )
@@ -147,7 +146,8 @@ func (s *Store) keep(e Entry, kind int) error {
 // writeHeld needs heldMu.
 func (s *Store) writeHeld(whose limited) error {
 	h := s.held[whose]
-	if _, err := s.db.Exec(`UPDATE audit SET dropped = dropped + ? WHERE id = ?`, h.n, h.last); err != nil {
+	// whose it is, too: once the row is pruned, its id can be somebody else's
+	if _, err := s.db.Exec(`UPDATE audit SET dropped = dropped + ? WHERE id = ? AND caller_id = ? AND refused = ?`, h.n, h.last, whose.callerID, whose.kind); err != nil {
 		return err
 	}
 	delete(s.held, whose)
@@ -215,21 +215,12 @@ func (s *Store) Audit(callerID string, before int64, limit int) ([]AuditRow, err
 // pruneBatch is how many entries are deleted at a time: nobody else can write meanwhile, and a turn or a revocation may have to.
 const pruneBatch = 1000
 
-// PruneAudit deletes the entries from before then. When ctx ends it stops between two batches.
-func (s *Store) PruneAudit(ctx context.Context, then time.Time) (n int64, err error) {
-	if err := s.writeDropped(); err != nil { // the row it belongs to may go, and its id to somebody else's
-		return 0, err
+// PruneAudit deletes one batch of the entries from before then, and tells whether there may be more.
+func (s *Store) PruneAudit(then time.Time) (more bool, err error) {
+	res, err := s.db.Exec(`DELETE FROM audit WHERE id IN (SELECT id FROM audit WHERE at < ? LIMIT ?)`, then.UnixMilli(), pruneBatch)
+	if err != nil {
+		return false, err
 	}
-	for ctx.Err() == nil {
-		res, err := s.db.Exec(`DELETE FROM audit WHERE id IN (SELECT id FROM audit WHERE at < ? LIMIT ?)`, then.UnixMilli(), pruneBatch)
-		if err != nil {
-			return n, err
-		}
-		of, err := res.RowsAffected()
-		n += of
-		if err != nil || of < pruneBatch {
-			return n, err
-		}
-	}
-	return n, ctx.Err()
+	n, err := res.RowsAffected()
+	return n == pruneBatch, err
 }

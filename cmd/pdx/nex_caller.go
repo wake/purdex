@@ -57,12 +57,16 @@ func absAsGiven(p string) (string, error) {
 	return wd + "/" + p, err
 }
 
-// fileIsIn tells whether the file at path would be in dir or below it, whatever links lead there. The daemon refuses a directory
-// that cannot be looked at.
+// fileIsIn tells whether the file at path would be in dir or below it, whatever links lead there. The directory
+// is resolved as the daemon does it, which refuses one that cannot be.
 func fileIsIn(path, dir string) bool {
-	top, err := os.Stat(dir)
+	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return false
+	}
+	top, err := os.Stat(dir)
+	if err != nil {
+		return true // it cannot be told
 	}
 	at, _ := filepath.Split(path)
 	at, err = filepath.EvalSymlinks(at)

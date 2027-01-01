@@ -565,12 +565,27 @@ func TestSweep_Prunes(t *testing.T) {
 	}
 	entry(begun.Add(-callerAuditKept - time.Millisecond))
 	entry(begun.Add(-callerAuditKept))
-	f.sweep.prune(context.Background())
+	f.sweep.prune()
 	assert.Len(t, auditLines(t, f.m, f.id), 2)
 	f.now = begun.Add(callerPruneEvery - time.Millisecond)
-	f.sweep.prune(context.Background())
+	f.sweep.prune()
 	assert.Len(t, auditLines(t, f.m, f.id), 2)
 	f.now = begun.Add(callerPruneEvery)
-	f.sweep.prune(context.Background())
+	f.sweep.prune()
+	assert.Len(t, auditLines(t, f.m, f.id), 1)
+}
+
+// One batch at a sweep, and on with the next one.
+func TestSweep_PrunesInBatches(t *testing.T) {
+	f := newSweepFixture(t)
+	db, err := sql.Open("sqlite", auditPath(f.m))
+	require.NoError(t, err)
+	defer db.Close()
+	_, err = db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1500)
+		INSERT INTO audit (at, caller_id, caller_name, action, execution_id, status, code, turn) SELECT 1, ?, '', 'old', '', 0, '', 0 FROM n`, f.id)
+	require.NoError(t, err)
+	f.sweep.prune()
+	assert.Len(t, auditLines(t, f.m, f.id), 501)
+	f.sweep.prune()
 	assert.Len(t, auditLines(t, f.m, f.id), 1)
 }

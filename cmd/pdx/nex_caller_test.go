@@ -287,6 +287,14 @@ func TestNexCaller_OutInDir(t *testing.T) {
 		assert.Empty(t, d.calls, out)
 		assert.NoFileExists(t, out)
 	}
+	// the daemon can resolve this one, though nobody can look through it
+	shut := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(shut, "in"), 0o000))
+	d := &callerDaemon{create: createdCaller}
+	code, _, _ := driveCaller(t, d, createArgs(filepath.Join(shut, "token"), "--dir", shut+"/in/..")...)
+	assert.Equal(t, ExitError, code)
+	assert.Empty(t, d.calls)
+
 	code, _, stderr := driveCaller(t, &callerDaemon{create: createdCaller}, createArgs(dir+"-token", "--dir", dir)...)
 	assert.Equal(t, ExitOK, code, stderr)
 	os.Remove(dir + "-token")

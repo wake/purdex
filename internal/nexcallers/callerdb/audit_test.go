@@ -1,7 +1,6 @@
 package callerdb
 
 import (
-	"context"
 	"database/sql"
 	"path/filepath"
 	"strings"
@@ -345,14 +344,11 @@ func TestAudit_Prune(t *testing.T) {
 		2*pruneBatch+1, then.UnixMilli()-1)
 	require.NoError(t, err)
 	require.NoError(t, s.Record(Entry{CallerID: "a", Action: "just", At: then}))
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	n, err := s.PruneAudit(ctx, then)
-	assert.ErrorIs(t, err, context.Canceled)
-	assert.Zero(t, n)
-	n, err = s.PruneAudit(context.Background(), then)
-	require.NoError(t, err)
-	assert.EqualValues(t, 2*pruneBatch+1, n)
+	for _, want := range []bool{true, true, false} {
+		more, err := s.PruneAudit(then)
+		require.NoError(t, err)
+		assert.Equal(t, want, more)
+	}
 	assert.Equal(t, []auditRow{{Action: "just"}}, auditOf(t, s, "a"))
 }
 
@@ -377,7 +373,7 @@ func TestAudit_PruneTakesTheCount(t *testing.T) {
 		require.NoError(t, s.Refused(Entry{CallerID: "a", Status: 403}))
 	}
 	now = now.Add(time.Hour)
-	_, err := s.PruneAudit(context.Background(), now)
+	_, err := s.PruneAudit(now)
 	require.NoError(t, err)
 	for range keptPerMinute {
 		require.NoError(t, s.Record(Entry{CallerID: "b", Action: "create"}))

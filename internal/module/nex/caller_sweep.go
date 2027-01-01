@@ -186,7 +186,7 @@ func (m *Module) startCallerSweep(parent context.Context) {
 		defer tick.Stop()
 		for {
 			s.once(ctx)
-			s.prune(ctx)
+			s.prune()
 			select {
 			case <-tick.C:
 			case <-ctx.Done():
@@ -265,14 +265,18 @@ func (s *callerSweep) once(ctx context.Context) {
 	}
 }
 
-// prune deletes the old entries of the audit, once an hour whether or not it works.
-func (s *callerSweep) prune(ctx context.Context) {
+// prune deletes the old entries of the audit, once an hour whether or not it works. It does one batch at a sweep: a turn may have to
+// be stopped.
+func (s *callerSweep) prune() {
 	now := s.m.callerTime()
-	if since := now.Sub(s.pruned); ctx.Err() != nil || since >= 0 && since < callerPruneEvery {
+	if since := now.Sub(s.pruned); since >= 0 && since < callerPruneEvery {
 		return
 	}
-	s.pruned = now
-	if _, err := s.m.callers.PruneAudit(ctx, now.Add(-callerAuditKept)); err != nil {
+	more, err := s.m.callers.PruneAudit(now.Add(-callerAuditKept))
+	if !more {
+		s.pruned = now
+	}
+	if err != nil {
 		s.m.logf("nex: deleting old entries of the callers' audit: %v", err) // the store's errors carry no content
 	}
 }

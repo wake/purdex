@@ -86,7 +86,7 @@ root 與 `data_dir` 在 daemon 啟動時解析一次，引擎和這裡用同一�
 | 建立 | `POST /api/nex-callers` | `pdx nex caller create --name <名稱> --dir <目錄> --model <m> --effort <e> [--writable <相對路徑>] [--max-running N] [--max-turns-per-hour N] [--max-turn-seconds N] --out <檔案>` |
 | 列出 | `GET /api/nex-callers` | `pdx nex caller list [--all]`，不加 `--all` 只列有效的 |
 | 撤銷 | `DELETE /api/nex-callers/{id}` | `pdx nex caller revoke <id>` |
-| 看稽核 | `GET /api/nex-callers/{id}/audit?limit=&before=`，新的在前，一次 1～500 筆，預設 100 | `pdx nex caller audit [--limit N] [--before <列號>] <id>` |
+| 看稽核 | `GET /api/nex-callers/{id}/audit?limit=&before=`，列號大的在前（和發生的先後可能略有不同，§10），一次 1～500 筆，預設 100 | `pdx nex caller audit [--limit N] [--before <列號>] <id>` |
 
 - `--writable` 的路徑以登記的目錄為基準，建立時就用 Nexen 的 `sandbox.ValidateWritablePaths` 檢查，不等到委派才失敗。
 - `--model`、`--effort`、`--writable` 可重複。`--model` 與 `--effort` 至少各一個。
@@ -440,7 +440,7 @@ mlab 沒有設 `[nex.timeouts]`，所以現在任何 worker 的一輪都沒有�
 - 每筆的時間是事情發生的當下，不是寫入的當下：被拒絕的請求可能晚一點才寫，所以列的順序（id）不等於發生的順序，要看先後就比時間。每分鐘與每天的上限也照發生的時間算。
 - 被拒絕的請求由背景依序寫入，資料庫忙碌時不拖慢回應。最多 64 筆等著寫，再多的只記 log；daemon 關閉時先等 2 秒寫完，沒寫完的放棄。只有別的程式正鎖著這個檔時，已經在寫的那一筆會讓關閉再多等幾秒（SQLite 每次最多等 5 秒）。比關閉還晚結束的請求可能漏記。
 - 稽核表是加在既有檔案上的，不升 schema 版號：退回沒有這張表的版本，權杖照樣能用、能撤銷。
-- 保留 90 天，每小時清一次，每批最多刪 1,000 筆，免得長時間鎖住資料庫、拖到撤銷。清理掛在巡查上，引擎沒起來時不清，起來後再清。
+- 保留 90 天，每小時清一次。每次巡查最多刪一批 1,000 筆，沒清完的下一次巡查接著清，免得長時間鎖住資料庫、拖到撤銷與停止。清理掛在巡查上，引擎沒起來時不清，起來後再清。
 
 daemon 的 log 只寫呼叫者 id、名稱、動作與結果。
 
