@@ -7,6 +7,13 @@ import type { ConversationItem, HeaderQueued, Stage, Turn, UserItem } from './ty
 /** The daemon reads an item or a row as a message's from this long before its Enter (stageEnterSlack). */
 const SLACK_MS = 500
 const ABSENT_AFTER_MS = 60_000
+/** A timer this far past its time means the machine stopped in between (a sleep): what is held may be the evidence from before it. */
+const SLEPT_MS = 5000
+export const slept = (due: number, now: number): boolean => now - due > SLEPT_MS
+/** The messages not yet called `absent` get their minute again from `now`: it did not run on evidence that could be trusted. */
+export function restartMinute(list: readonly QueueEntry[], now: number): void {
+  for (const e of list) if (e.lost && e.stage?.reason !== 'not_delivered') e.lost.at = now
+}
 /** The daemon's cut of a queued text (ccnorm.maxQueuedText), in code points. */
 const ROW_CUT = 2000
 
@@ -33,7 +40,7 @@ export interface LostEvidence {
   live: boolean
   /** `coveredFrom` of the loaded window (host clock). */
   coveredFrom: number
-  /** `draftKey('', host, session)`: the suffix of every pane's queue of this conversation; their messages are judged along. */
+  /** `draftKey('', host, session)` (`conversationOf` of every pane's queue of this conversation): their messages are judged along. */
   scope?: string
 }
 
@@ -135,7 +142,10 @@ export function judgeQueue(list: readonly QueueEntry[], spent: readonly HeaderRo
   const since = (e: QueueEntry): number => Math.max(handedAt(e), e.lost!.at)
   // every message but the ones judged here; rows another message already stands for, one to one
   const rest = [...list.filter((e) => !judged.includes(e)), ...others]
-  const claims = [...spent.map((s) => ({ ...s, of: undefined })), ...rest.filter((e) => e.matched && e.claimAt !== undefined).map((e) => ({ text: e.claimText!, at: e.claimAt!, of: e }))]
+  // entries first: one that was removed has its row both as its claim and as a covered one, and it must know the row is its own
+  // shortcut: a removed entry also stands in `spent`, so two rows with its text and the same `at` are both taken by it (it reads as not sure).
+  // Needs two messages of one text queued in one millisecond; give claims an owner id if that shows up
+  const claims = [...rest.filter((e) => e.matched && e.claimAt !== undefined).map((e) => ({ text: e.claimText!, at: e.claimAt!, of: e })), ...spent.map((s) => ({ ...s, of: undefined }))]
   const onRow = new Set<QueueEntry>()
   const shownRows = ev.shownRows.filter((r) => {
     const i = claims.findIndex((c) => c.at === r.at && c.text === r.text.trimEnd())
@@ -145,13 +155,15 @@ export function judgeQueue(list: readonly QueueEntry[], spent: readonly HeaderRo
     return false
   })
   // a `superseded` one stays in: the item may be its own. A refused one sent nothing (`failed` with `lost` is the App's verdict, not a refusal).
-  const tracked = rest.filter((e) => e.state !== 'undo' && (e.state !== 'failed' || e.lost !== undefined) && e.stage?.stage !== 'read')
+  const tracked = rest.filter((e) => e.state !== 'undo' && !e.unsent && (e.state !== 'failed' || e.lost !== undefined) && e.stage?.stage !== 'read')
     .map((e) => ({ text: e.text, hostFrom: e.lost?.from ?? e.stage?.entered_at, onRow: onRow.has(e) }))
   const lost = judged.map((e) => ({ id: e.id, text: e.text, hostFrom: e.lost!.from, appSince: since(e), sawQueued: e.lost!.sawQueued }))
   const verdicts = judgeLost(lost, tracked, { ...ev, shownRows }, owned, now)
   for (const e of judged) {
     const v = verdicts.get(e.id)!
-    const due = since(e) + ABSENT_AFTER_MS
+    let due = since(e) + ABSENT_AFTER_MS
+    // blocked when its time came: the minute runs again, so that while this is undecided there is a time to be late for (`slept`)
+    if (v.kind === 'unsure' && !e.lost!.sawQueued && due <= now) { e.lost!.at = now; due = now + ABSENT_AFTER_MS }
     if (due > now && (out.next === undefined || due < out.next)) out.next = due
     if (v.kind === 'read') { out.read.push({ entry: e, itemId: v.itemId }); continue }
     if (v.kind === 'queued') {

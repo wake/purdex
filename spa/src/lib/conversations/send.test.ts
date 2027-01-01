@@ -216,6 +216,11 @@ describe('submitTyped (POST /api/sessions/{code}/submit)', () => {
     await expect(run()).resolves.toEqual({ kind: 'unknown' })
   })
 
+  it('a 409 whose body cannot be read may be text_left_in_terminal: unknown', async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(new Response('{"outc', { status: 409 })))
+    await expect(run()).resolves.toEqual({ kind: 'unknown' })
+  })
+
   it('a lost connection is `network`', async () => {
     fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'))
     await expect(run()).resolves.toEqual({ kind: 'network' })
