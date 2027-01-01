@@ -22,6 +22,8 @@ export const LEASE_IDLE_MULTIPLIER = 2
 export const LEASE_MIN_REMAINING_MS = 5000
 
 const heartbeatMs = (ttlMs: number) => Math.max(1000, ttlMs / 3)
+/** The next tick could come too late to renew this lease (the margin covers the request itself). */
+const renewDue = (expiresAt: number, ttlMs: number) => expiresAt - Date.now() <= heartbeatMs(ttlMs) + LEASE_MIN_REMAINING_MS
 
 export interface ExecutionLeaseApi {
   ensureLease(): Promise<string>
@@ -77,8 +79,9 @@ export function useExecutionLease(hostId: string, executionId: string, options?:
     const id = cur.leaseId
     try {
       const r = await renewLease(hostId, executionId, id)
-      const stillCurrent = useExecutionStore.getState().executions[key]?.lease?.leaseId === id
-      if (!releasing.current && stillCurrent) writeLease({ leaseId: r.lease_id, expiresAt: r.expires_at })
+      const now = useExecutionStore.getState().executions[key]?.lease
+      // Two renews can be out at once and answer in either order: never move the expiry back.
+      if (!releasing.current && now?.leaseId === id) writeLease({ leaseId: r.lease_id, expiresAt: Math.max(now.expiresAt, r.expires_at) })
     } catch (e) {
       if (e instanceof NexApiError && (e.code === 'lease_expired' || e.code === 'lease_mismatch')) {
         // A stale expired/mismatch for an id nobody holds any more must
@@ -100,15 +103,15 @@ export function useExecutionLease(hostId: string, executionId: string, options?:
   }, [renewTick, stopTimer])
 
   // A hold on a still-valid lease renews it at once when the next tick could
-  // come too late: the idle policy stopped the heartbeat (re-arm it), or less
-  // than one interval is left. No lease → nothing to hold.
+  // come too late: the idle policy stopped the heartbeat (re-arm it), or the
+  // lease is due (renewDue). No lease → nothing to hold.
   useEffect(() => {
     holdRef.current = hold
     if (!hold || disposed.current || releasing.current) return
     const cur = useExecutionStore.getState().executions[key]?.lease
     if (!cur || cur.expiresAt <= Date.now()) return
     if (!timer.current) startTimer()
-    else if (cur.expiresAt - Date.now() >= heartbeatMs(ttlMs.current)) return
+    else if (!renewDue(cur.expiresAt, ttlMs.current)) return
     void renewTick()
   }, [hold, key, startTimer, renewTick])
 
@@ -125,13 +128,11 @@ export function useExecutionLease(hostId: string, executionId: string, options?:
     if (cur && cur.expiresAt - Date.now() > LEASE_MIN_REMAINING_MS) {
       // The idle policy may have stopped the heartbeat while this lease was
       // still valid; reusing it here must re-arm the timer, not just hand
-      // back the id. With less than one interval left, the first tick would
-      // come too late: renew now, without making the caller wait.
-      if (!timer.current) {
-        lastActivity.current = Date.now()
-        startTimer()
-        if (cur.expiresAt - Date.now() < heartbeatMs(ttlMs.current)) void renewTick()
-      }
+      // back the id. If the next tick could come too late (no timer yet, or
+      // earlier ticks failed), renew now, without making the caller wait.
+      lastActivity.current = Date.now()
+      if (!timer.current) startTimer()
+      if (renewDue(cur.expiresAt, ttlMs.current)) void renewTick()
       return Promise.resolve(cur.leaseId)
     }
     if (inflight.current) return inflight.current
