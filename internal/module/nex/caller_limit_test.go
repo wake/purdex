@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -127,31 +128,42 @@ func TestAdmit_CountsFromTheStart(t *testing.T) {
 }
 
 func TestAdmit_Rate(t *testing.T) {
-	f, _, now := admitFixture(t)
+	f, rows, now := admitFixture(t)
 	for range 29 {
 		require.Nil(t, f.admit(t))
 		*now = now.Add(time.Second)
 	}
-	// two for the last place
-	refs := make(chan *refusal, 2)
-	for range 2 {
+	// two for the last place, the second while the first is being looked at
+	admit := func() chan *refusal {
+		out := make(chan *refusal, 1)
 		go func() {
 			unlock, err := f.m.lockCaller(context.Background(), f.id)
 			if err != nil {
-				refs <- &refusal{Code: err.Error()}
+				out <- &refusal{Code: err.Error()}
 				return
 			}
 			defer unlock()
 			_, ref := f.m.admitTurn(context.Background(), f.id, "create", "")
-			refs <- ref
+			out <- ref
 		}()
+		return out
 	}
-	one, two := <-refs, <-refs
-	if one == nil {
-		one, two = two, one
+	looking, goOn := make(chan struct{}), make(chan struct{})
+	rows.then = sync.OnceFunc(func() { close(looking); <-goOn })
+	first := admit()
+	<-looking
+	rows.then = nil
+	second := admit()
+	select {
+	case ref := <-second:
+		t.Errorf("the second did not wait: %v", ref)
+		second <- ref
+	case <-time.After(100 * time.Millisecond): // passes however slow the host is
 	}
+	close(goOn)
+	assert.Nil(t, <-first)
+	one := <-second
 	require.NotNil(t, one)
-	assert.Nil(t, two)
 	assert.Equal(t, "caller_rate_limited", one.Code)
 
 	retryAfter := func() string {
