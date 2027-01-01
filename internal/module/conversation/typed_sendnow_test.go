@@ -216,3 +216,40 @@ func TestCapsKey_SendNowIsPartOfTheKey(t *testing.T) {
 		t.Fatal("send_now must move the capabilities key")
 	}
 }
+
+// expected_session_id (#4593): a pane that shows another conversation now is refused, nothing read, nothing pressed.
+func (re *recallEnv) sendNowFor(id, expectedSession string) *httptest.ResponseRecorder {
+	b, _ := json.Marshal(map[string]string{"expected_tmux_instance": tInst, "client_msg_id": id, "expected_session_id": expectedSession})
+	return re.post("/api/sessions/"+tCode+"/send-now", string(b))
+}
+
+func TestSendNow_ExpectedSessionMismatchSendsNothingAndIsNotRecorded(t *testing.T) {
+	re := newRecallEnv(t, queueRow("enqueue", "a"))
+	answer(t, re.sendNowFor("es1", otherSID), 409, "refused", "", "owner_changed")
+	assert.Zero(t, re.keys.n())
+	assert.Zero(t, re.fm.count(promptq.KindRead))
+	sentNow(t, re.sendNowFor("es1", sid)) // same id: the refusal was not recorded
+	assert.Equal(t, 1, re.sendNowKeys())
+}
+
+// Guard (green before #4593 too): the existing owner check covers a move between the first look and the locks.
+func TestSendNow_ExpectedSessionMovedWhileWaitingForTheLocks(t *testing.T) {
+	re := newRecallEnv(t, queueRow("enqueue", "a"))
+	moved := tOwner
+	moved.SessionID = otherSID
+	re.mod.td.owners = &tFlip{first: tOwner, then: moved}
+	answer(t, re.sendNowFor("es2", sid), 409, "refused", "", "owner_changed")
+	assert.Zero(t, re.keys.n())
+}
+
+func TestSendNow_ExpectedSessionMatchIsSent(t *testing.T) {
+	re := newRecallEnv(t, queueRow("enqueue", "a"))
+	sentNow(t, re.sendNowFor("es3", sid))
+	assert.Equal(t, 1, re.sendNowKeys())
+}
+
+func TestSendNow_ExpectedSessionMalformedIs400(t *testing.T) {
+	re := newRecallEnv(t, queueRow("enqueue", "a"))
+	errOf(t, re.sendNowFor("es4", "not-a-session-id"), 400, "bad_expected_session_id")
+	assert.Zero(t, re.keys.n())
+}

@@ -22,6 +22,8 @@ import (
 type sendNowRequest struct {
 	ClientMsgID          string `json:"client_msg_id"`
 	ExpectedTmuxInstance string `json:"expected_tmux_instance"`
+	// Optional: the conversation the caller means, as on /submit.
+	ExpectedSessionID string `json:"expected_session_id"`
 }
 
 func (m *Module) handleSessionSendNow(w http.ResponseWriter, r *http.Request) {
@@ -41,6 +43,9 @@ func (m *Module) handleSessionSendNow(w http.ResponseWriter, r *http.Request) {
 		return
 	case !tmux.ValidInstance(in.ExpectedTmuxInstance):
 		fail(w, http.StatusBadRequest, "bad_expected_tmux_instance")
+		return
+	case in.ExpectedSessionID != "" && !sessionIDRe.MatchString(in.ExpectedSessionID):
+		fail(w, http.StatusBadRequest, "bad_expected_session_id")
 		return
 	}
 	tune := m.tuning()
@@ -78,7 +83,8 @@ func (m *Module) handleSessionSendNow(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if again.SessionID != owner.SessionID || again.TmuxPaneID != owner.TmuxPaneID {
+	if again.SessionID != owner.SessionID || again.TmuxPaneID != owner.TmuxPaneID ||
+		in.ExpectedSessionID != "" && in.ExpectedSessionID != again.SessionID {
 		refuse(w, http.StatusConflict, "owner_changed")
 		return
 	}
