@@ -44,7 +44,7 @@ func newCallerChain(allow []string, services ...string) *callerChainFixture {
 		case nex.CallerGatewayKey:
 			f.c.Registry.Register(s, http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				f.gateway++
-				nex.NewCallerGateway().ServeHTTP(w, r)
+				nex.New().CallerGateway().ServeHTTP(w, r)
 			})))
 		}
 	}
@@ -75,6 +75,14 @@ func otherChain(method, path string) bool {
 		path == "/api/health" && (method == "GET" || method == "HEAD") || method == "POST" && path == hosttransfermod.ClaimRoute
 }
 
+// callersOwn is the routes the callers' gateway has (spec §5.2). Here it has no engine behind it: 404 for an id, 500 for the rest.
+func callersOwn(method, path string) (status int) {
+	if method != "GET" && method != "HEAD" {
+		return 0
+	}
+	return map[string]int{"/api/nex/v1/executions": 500, "/api/nex/v1/capabilities": 500, "/api/nex/v1/executions/x": 404, "/api/nex/v1/executions/x/events": 404}[path]
+}
+
 // No route of the daemon is within a caller's reach, by any method, nor as a WebSocket handshake that also brings a good ticket
 // of the admin. The routes come from the source, so one added later is tried too.
 func TestCallerChain_NeverReachesMainMux(t *testing.T) {
@@ -82,6 +90,10 @@ func TestCallerChain_NeverReachesMainMux(t *testing.T) {
 	ticket, err := f.c.Tickets.GenerateFor(devices.Caller{Admin: true})
 	require.NoError(t, err)
 	paths := map[string]bool{"/": true, "/nothing/here": true}
+	for _, p := range []string{"", "/v1/host", "/v1/events", "/v1/executions/x/prelude", "/v1/executions/x/tasks", "/v1/executions/x/attachments/x",
+		"/v1/executions/x/messages/void", "/v1/executions/x/peer-messages", "/v1/executions/x/permissions/x", "/v1/executions/x/attach"} {
+		paths["/api/nex"+p] = true // the engine's own, which are not in this source
+	}
 	for _, pattern := range scanRoutes(t) {
 		paths[requestFor(pattern).URL.Path] = true
 	}
@@ -92,11 +104,15 @@ func TestCallerChain_NeverReachesMainMux(t *testing.T) {
 			}
 			before := f.gateway
 			rec := f.do(method, p, chainCallerToken)
-			require.Equal(t, http.StatusForbidden, rec.Code, "%s %s", method, p)
-			require.Contains(t, rec.Body.String(), "caller_forbidden", "%s %s", method, p)
+			if own := callersOwn(method, p); own != 0 {
+				require.Equal(t, own, rec.Code, "%s %s", method, p)
+			} else {
+				require.Equal(t, http.StatusForbidden, rec.Code, "%s %s", method, p)
+				require.Contains(t, rec.Body.String(), "caller_forbidden", "%s %s", method, p)
+			}
 			require.Equal(t, before+1, f.gateway, "%s %s", method, p)
 		}
-		if !otherChain("GET", p) {
+		if !otherChain("GET", p) && callersOwn("GET", p) == 0 {
 			rec := f.do("GET", p+"?ticket="+ticket, chainCallerToken, func(r *http.Request) { wsUpgrade(r) })
 			require.Equal(t, http.StatusForbidden, rec.Code, "handshake %s", p)
 			require.Contains(t, rec.Body.String(), "caller_forbidden", "handshake %s", p)
@@ -149,7 +165,7 @@ func TestCallerChain_RealTCP(t *testing.T) {
 	get := func(allow []string, token, header string) [2]int {
 		f := newCallerChain(allow, nex.CallerAuthKey, nex.CallerGatewayKey)
 		srv := httptest.NewServer(f.outer)
-		req, err := http.NewRequest("GET", srv.URL+"/api/nex/v1/executions", nil)
+		req, err := http.NewRequest("GET", srv.URL+"/api/sessions", nil)
 		require.NoError(t, err)
 		req.Header.Set("Authorization", "Bearer "+token)
 		if header != "" {
