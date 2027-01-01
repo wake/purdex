@@ -355,3 +355,34 @@ func TestAudit_Prune(t *testing.T) {
 	assert.EqualValues(t, 2*pruneBatch+1, n)
 	assert.Equal(t, []auditRow{{Action: "just"}}, auditOf(t, s, "a"))
 }
+
+// It looks only at what is to go: whoever wants to write waits meanwhile.
+func TestAudit_PruneUsesIndex(t *testing.T) {
+	s := open(t)
+	rows, err := s.db.Query(`EXPLAIN QUERY PLAN SELECT id FROM audit WHERE at < ? LIMIT ?`, 1, 1)
+	require.NoError(t, err)
+	defer rows.Close()
+	require.True(t, rows.Next())
+	var id, parent, unused int
+	var detail string
+	require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+	assert.Contains(t, detail, "audit_at (at<?)")
+}
+
+// The count of what was not kept goes with its row. The next row, which has its id, is somebody else's.
+func TestAudit_PruneTakesTheCount(t *testing.T) {
+	now := time.UnixMilli(1_800_000_000_000)
+	s := openAt(t, filepath.Join(t.TempDir(), "c.db"), func() time.Time { return now })
+	for range keptPerMinute + 3 {
+		require.NoError(t, s.Refused(Entry{CallerID: "a", Status: 403}))
+	}
+	now = now.Add(time.Hour)
+	_, err := s.PruneAudit(context.Background(), now)
+	require.NoError(t, err)
+	for range keptPerMinute {
+		require.NoError(t, s.Record(Entry{CallerID: "b", Action: "create"}))
+	}
+	for _, r := range auditOf(t, s, "b") {
+		assert.Zero(t, r.Dropped)
+	}
+}

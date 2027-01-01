@@ -298,7 +298,7 @@ func TestCallersAdmin_Audit(t *testing.T) {
 		assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
 	}
 	assert.NotContains(t, get(other, "").Body.String(), "x1")
-	for _, query := range []string{"?limit=0", "?limit=501", "?limit=x", "?before=-1", "?limit=1&limit=2", "?caller=x", "?limit="} {
+	for _, query := range []string{"?limit=0", "?limit=501", "?limit=x", "?before=-1", "?limit=1&limit=2", "?caller=x", "?limit=", "?before=%ZZ"} {
 		rec := get(id, query)
 		assert.Equal(t, 400, rec.Code, query)
 		assert.Equal(t, "bad_query", errorOf(rec), query)

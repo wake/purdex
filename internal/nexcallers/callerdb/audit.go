@@ -27,7 +27,8 @@ const auditSchema = `
 		refused INTEGER NOT NULL DEFAULT 0,
 		dropped INTEGER NOT NULL DEFAULT 0
 	);
-	CREATE INDEX IF NOT EXISTS audit_caller_at ON audit (caller_id, at);`
+	CREATE INDEX IF NOT EXISTS audit_caller_at ON audit (caller_id, at);
+	CREATE INDEX IF NOT EXISTS audit_at ON audit (at);`
 
 // Entry is one thing a caller did, or that was done about it (caller token spec §10): never what was in it. Action and Code are the
 // daemon's own words. Status 0 is one without an outcome yet; Turn is one that counts against the turns an hour.
@@ -216,6 +217,9 @@ const pruneBatch = 1000
 
 // PruneAudit deletes the entries from before then. When ctx ends it stops between two batches.
 func (s *Store) PruneAudit(ctx context.Context, then time.Time) (n int64, err error) {
+	if err := s.writeDropped(); err != nil { // the row it belongs to may go, and its id to somebody else's
+		return 0, err
+	}
 	for ctx.Err() == nil {
 		res, err := s.db.Exec(`DELETE FROM audit WHERE id IN (SELECT id FROM audit WHERE at < ? LIMIT ?)`, then.UnixMilli(), pruneBatch)
 		if err != nil {

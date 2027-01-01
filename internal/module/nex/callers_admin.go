@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -209,7 +210,11 @@ func (m *Module) handleListCallers(w http.ResponseWriter, _ *http.Request) {
 
 func (m *Module) handleCallerAudit(w http.ResponseWriter, r *http.Request) {
 	limit, before := int64(auditPage), int64(0)
-	for name, v := range r.URL.Query() {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		query = url.Values{"": {""}} // refused below
+	}
+	for name, v := range query {
 		n, err := strconv.ParseInt(v[0], 10, 64)
 		switch {
 		case err != nil || n < 1 || len(v) != 1:
@@ -224,7 +229,7 @@ func (m *Module) handleCallerAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	_, err := m.callers.Get(id)
+	_, err = m.callers.Get(id)
 	if errors.Is(err, callerdb.ErrNotFound) {
 		httpx.WriteError(w, http.StatusNotFound, "caller_not_found", "")
 		return
