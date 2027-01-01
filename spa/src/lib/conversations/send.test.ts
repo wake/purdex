@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import en from '../../locales/en.json'
 import zhTW from '../../locales/zh-TW.json'
-import { DestructiveGuard, SUBMIT_TIMEOUT_MS, interruptSession, outcomeMessage, submitTyped, typedSendPort, mayHaveRun } from './send'
+import { DestructiveGuard, SUBMIT_TIMEOUT_MS, interruptMessage, interruptSession, outcomeMessage, submitTyped, typedSendPort, mayHaveRun } from './send'
 import { isDestructive, normalizePrompt, planSend } from './send-plan'
 
 const fetchMock = vi.hoisted(() => vi.fn())
@@ -54,13 +54,20 @@ describe('outcomeMessage', () => {
 
 // #4566: a code of the mod's is never words for a person.
 describe('outcomeMessage — a dropped interrupt', () => {
-  it.each([['not_running', 'deck.send.refused.not_running', 'warn'], ['weird_code', 'deck.send.refused_other', 'error']] as const)('%s is said in words', (reason, key, tone) => {
+  it.each([['not_running', 'deck.send.refused.not_running', 'warn'], ['interrupt_failed', 'deck.send.refused.interrupt_failed', 'warn'], ['weird_code', 'deck.send.refused_other', 'error']] as const)('%s is said in words', (reason, key, tone) => {
     expect(outcomeMessage({ kind: 'dropped', reason })).toEqual({ key, tone })
   })
 
-  // the mod also answers `not_running` when the interrupt call threw: the words must not promise that nothing is running
-  it('not_running does not say the turn is over', () => {
-    expect([en['deck.send.refused.not_running'], zhTW['deck.send.refused.not_running']]).toEqual(['Nothing was stopped; if it is still running, check the terminal', '沒有停下任何東西；如果還在執行，請看終端機'])
+  // the turn may still run after a call that threw: only not_running says that nothing does
+  it('interrupt_failed does not say the turn is over; not_running does', () => {
+    expect([en['deck.send.refused.interrupt_failed'], zhTW['deck.send.refused.interrupt_failed']]).toEqual(['The interrupt failed; if it is still running, stop it in the terminal', '中斷沒有成功；如果還在執行，請到終端機中斷'])
+    expect([en['deck.send.refused.not_running'], zhTW['deck.send.refused.not_running']]).toEqual(['Nothing is running', '目前沒有在執行'])
+  })
+
+  // Stop's own words for a reason the table lacks: nothing was being sent
+  it('an unknown reason to Stop does not speak of a message; a known one keeps its words', () => {
+    expect(interruptMessage({ kind: 'dropped', reason: 'weird_code' })).toEqual({ key: 'deck.send.refused.interrupt_failed', tone: 'warn' })
+    expect(interruptMessage({ kind: 'dropped', reason: 'not_running' })).toEqual({ key: 'deck.send.refused.not_running', tone: 'warn' })
   })
 })
 
