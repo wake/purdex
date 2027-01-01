@@ -11,10 +11,12 @@ import (
 // the terminal, or one the ledger no longer holds).
 type recalledRow struct {
 	At          int64  `json:"at"`
+	Text        string `json:"text"` // as Up pops it (trimQueued)
 	ClientMsgID string `json:"client_msg_id,omitempty"`
 }
 
-// nameRows matches each row of the queue with a queued id that claimed that time and holds that text, one to one in queue order.
+// nameRows matches each row of the queue with a queued id that claimed that time and holds that very text (trailing whitespace
+// aside; not normText, which pairs by words), one to one in queue order.
 // Read-only: the queue must be the one the caller's observe saw; a row that does not match is answered without an id.
 func (l *stageLedger) nameRows(sid string, queue []ccnorm.Queued) []recalledRow {
 	l.mu.Lock()
@@ -25,10 +27,9 @@ func (l *stageLedger) nameRows(sid string, queue []ccnorm.Queued) []recalledRow 
 	}
 	out := make([]recalledRow, len(queue))
 	for i, q := range queue {
-		out[i].At = q.At
-		text := normText(q.Text)
+		out[i].At, out[i].Text = q.At, trimQueued(q.Text)
 		j := slices.IndexFunc(rows, func(r *stageRow) bool {
-			return r.stage == stageQueued && r.claim != nil && r.claim.at == q.At && r.text != "" && normText(ccnorm.ShownQueued(r.text)) == text
+			return r.stage == stageQueued && r.claim != nil && r.claim.at == q.At && r.text != "" && trimQueued(ccnorm.ShownQueued(r.text)) == out[i].Text
 		})
 		if j >= 0 {
 			out[i].ClientMsgID = rows[j].id
@@ -48,6 +49,10 @@ func (l *stageLedger) recallIDs(sid string, ids []string, now time.Time) {
 		return
 	}
 	s.lossy = false
+	// A look that found rows gone while lossy judged nothing and is cached by revision: a new seq has the next one judge again,
+	// also when no id below changes.
+	l.gseq++
+	s.seq = l.gseq
 	for _, id := range ids {
 		if r := s.rows[id]; r != nil {
 			l.advanceLocked(s, r, stageRecalled, "", "", now)

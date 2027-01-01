@@ -252,11 +252,14 @@ func allUser(q []ccnorm.Queued) bool {
 	return true
 }
 
+// trimQueued is a queued text as Up pops it.
+func trimQueued(s string) string { return strings.TrimRightFunc(s, unicode.IsSpace) }
+
 // joinQueued is what Up pops: the items, each trailing whitespace trimmed, joined by one "\n" (spec §2 step 0).
 func joinQueued(q []ccnorm.Queued) string {
 	parts := make([]string, len(q))
 	for i, e := range q {
-		parts[i] = strings.TrimRightFunc(e.Text, unicode.IsSpace)
+		parts[i] = trimQueued(e.Text)
 	}
 	return strings.Join(parts, "\n")
 }

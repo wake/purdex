@@ -39,7 +39,7 @@ func TestStages_RecallMarksOnlyTheRowsThatCameBack(t *testing.T) {
 	require.Equal(t, "queued", stageOf(t, &l, "s", "a").Stage)
 	named := l.nameRows("s", []ccnorm.Queued{rowC})
 	l.recallIDs("s", namedIDs(named), t0.Add(6*time.Second))
-	assert.Equal(t, []recalledRow{{At: rowC.At, ClientMsgID: "c"}}, named)
+	assert.Equal(t, []recalledRow{{At: rowC.At, Text: "c", ClientMsgID: "c"}}, named)
 	assert.Equal(t, "recalled", stageOf(t, &l, "s", "c").Stage)
 	assert.Equal(t, "queued", stageOf(t, &l, "s", "a").Stage, "its row was not among those that came back")
 	l.observe("s", nil, false, []stageItem{item("u1", "same", t0.Add(4500*time.Millisecond))}, t0.Add(7*time.Second))
@@ -55,7 +55,8 @@ func TestStages_NameRowsIsOneToOne(t *testing.T) {
 	row := uq("dup", t0.Add(time.Second))
 	l.observe("s", []ccnorm.Queued{row, row}, false, nil, t0.Add(2*time.Second))
 	named := l.nameRows("s", []ccnorm.Queued{row, row, row, uq("typed in the terminal", t0), uq("dup", t0.Add(3*time.Second))})
-	assert.Equal(t, []recalledRow{{At: row.At, ClientMsgID: "a"}, {At: row.At, ClientMsgID: "b"}, {At: row.At}, {At: ms(t0)}, {At: ms(t0.Add(3 * time.Second))}}, named)
+	assert.Equal(t, []recalledRow{{At: row.At, Text: "dup", ClientMsgID: "a"}, {At: row.At, Text: "dup", ClientMsgID: "b"}, {At: row.At, Text: "dup"},
+		{At: ms(t0), Text: "typed in the terminal"}, {At: ms(t0.Add(3 * time.Second)), Text: "dup"}}, named)
 	assert.Equal(t, "queued", stageOf(t, &l, "s", "a").Stage, "naming marks nothing")
 }
 
@@ -69,6 +70,47 @@ func TestStages_RecallEndsLossy(t *testing.T) {
 	assert.Equal(t, "queued", stageOf(t, &l, "s", "a").Stage)
 	l.observe("s", nil, false, []stageItem{item("u1", "same", t0.Add(3*time.Second))}, t0.Add(5*time.Second))
 	assert.Equal(t, "read", stageOf(t, &l, "s", "a").Stage)
+}
+
+// observe pairs by words (normText), so the App's `a\nb`, kept by a dialog, claims the terminal's `a b`. The recall names by the
+// text itself: only trailing whitespace is ignored, as Up pops it.
+func TestStages_NameRowsComparesTheTextItself(t *testing.T) {
+	var l stageLedger
+	enteredAt(&l, "a", "a\nb", t0)
+	enteredAt(&l, "t", "kept  \n", t0)
+	queue := []ccnorm.Queued{uq("a b", t0.Add(time.Second)), uq("kept", t0.Add(time.Second))}
+	l.observe("s", queue, false, nil, t0.Add(2*time.Second))
+	require.Equal(t, "queued", stageOf(t, &l, "s", "a").Stage, "the premise: observe took the row")
+	assert.Equal(t, []recalledRow{{At: queue[0].At, Text: "a b"}, {At: queue[1].At, Text: "kept", ClientMsgID: "t"}}, l.nameRows("s", queue))
+}
+
+// A look that found the queue empty while lossy is cached by its revision; ending lossy must let the same revision be judged again,
+// also when the recall named no id.
+func TestStages_RecallThatEndsLossyIsLookedAtAgain(t *testing.T) {
+	re := newRecallEnv(t)
+	base := time.UnixMilli(1791378000000)
+	re.mod.tune.now = func() time.Time { return base.Add(time.Minute) }
+	l := &re.mod.stages
+	stageNow := func() string { // not stagesOf: it sweeps by the real clock, months after base
+		all, _ := l.snapshot(sid, base.Add(time.Minute))
+		require.Len(t, all, 1)
+		return all[0].Stage
+	}
+	l.begin(sid, "a", "question 0", base)
+	l.set(sid, "a", stageEntered, "", "fill", base)
+	l.observe(sid, []ccnorm.Queued{uq("question 0", base)}, false, nil, base)
+	l.observe(sid, []ccnorm.Queued{uq("other", base)}, true, nil, base)
+	_, _, ok := re.mod.queuedNow(t.Context(), sid)
+	require.True(t, ok)
+	entry, release, err := re.mod.cache.Acquire(t.Context(), sid)
+	require.NoError(t, err)
+	defer release()
+	re.mod.observeStages(sid, entry)
+	require.Equal(t, stageQueued, stageNow())
+	require.True(t, l.seenAlready(sid, entry.Cursor()))
+	l.recallIDs(sid, nil, base.Add(time.Minute))
+	re.mod.observeStages(sid, entry)
+	assert.Equal(t, stageRead, stageNow())
 }
 
 // recalledOf is the answer's `recalled`, nil when the field is absent.
@@ -99,6 +141,7 @@ func TestRecall_AnswerNamesWhatCameBackAndReplaysTheSame(t *testing.T) {
 	require.NotNil(t, got)
 	require.Len(t, *got, 2)
 	assert.Equal(t, []string{"a", ""}, namedIDs(*got))
+	assert.Equal(t, []string{"mine", "theirs"}, []string{(*got)[0].Text, (*got)[1].Text})
 	assert.Equal(t, []int64{shown[0].At, shown[1].At}, []int64{(*got)[0].At, (*got)[1].At})
 	assert.Equal(t, stageRecalled, stagesOf(re.mod)["a"].Stage)
 	assert.JSONEq(t, w.Body.String(), re.recall("rc").Body.String())
