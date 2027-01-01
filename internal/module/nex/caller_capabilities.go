@@ -25,7 +25,7 @@ func (g *callerGateway) handleCapabilities(w http.ResponseWriter, r *http.Reques
 	p, _ := nexcallers.PrincipalFrom(r.Context())
 	c, err := g.m.callers.Get(p.ID)
 	if err != nil {
-		g.m.logf("nex: caller gateway: reading caller %s: %v", p.ID, err)
+		g.log(r, "reading the caller failed")
 		callerError(w, http.StatusServiceUnavailable, "nex_unavailable")
 		return
 	}

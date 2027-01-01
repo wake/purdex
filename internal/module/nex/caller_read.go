@@ -30,9 +30,7 @@ var callerRowFields = []string{
 // callerEventKinds is the events a caller sees, as the engine wrote them. Spec §7.5 says why each other one is not here.
 var callerEventKinds = []string{
 	"assistant", "user", "result", "tool_use", "tool_result", "stream_event", "stream_snapshot",
-	"execution.terminal", "execution.interrupted", "execution.message_accepted", "execution.interrupt_requested", "execution.turn_stalled",
-	"execution.turn_orphaned", "execution.state_changed", "execution.terminated", "execution.archived", "execution.unarchived",
-	"execution.title_changed",
+	"execution.terminal", "execution.interrupted", "execution.turn_stalled", "execution.state_changed", "execution.title_changed",
 }
 
 var (
@@ -60,10 +58,16 @@ func (g *callerGateway) owned(w http.ResponseWriter, r *http.Request) (store.Exe
 	case err == nil || errors.Is(err, store.ErrNotFound):
 		callerError(w, http.StatusNotFound, "execution_not_found")
 	default:
-		g.m.logf("nex: caller gateway: reading an execution: %v", err)
+		g.log(r, "reading the execution failed")
 		callerError(w, http.StatusServiceUnavailable, "nex_unavailable")
 	}
 	return store.Execution{}, false
+}
+
+// log says who asked for what and how it went, and no text of an error: that can hold a path or an account (spec §10).
+func (g *callerGateway) log(r *http.Request, result string) {
+	p, _ := nexcallers.PrincipalFrom(r.Context())
+	g.m.logf("nex: caller %s: %s: %s", p.ID, r.Pattern, result)
 }
 
 // self is the caller's name to Nexen.
@@ -73,14 +77,25 @@ func (g *callerGateway) self(r *http.Request) string {
 }
 
 // read asks the engine and returns the object it answered. Otherwise it has answered, with no more of a failure than its code. The
-// request is a new one: nothing of the caller's gets to the engine but what was checked.
+// request is a new one: nothing of the caller's gets to the engine but what was checked. One read runs at a time, for all callers
+// together: the engine's database has one connection, a list counts every event there is, and a page is held in memory.
 func (g *callerGateway) read(w http.ResponseWriter, r *http.Request, path string, q url.Values) (map[string]json.RawMessage, bool) {
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, RoutePrefix+path+"?"+q.Encode(), nil)
 	if err != nil {
 		callerError(w, http.StatusBadRequest, "bad_query")
 		return nil, false
 	}
-	res, panicked := g.m.runList(g.m.sys.handler, req)
+	select {
+	case g.slot <- struct{}{}:
+		defer func() { <-g.slot }()
+	case <-r.Context().Done():
+		return nil, false // the client is gone
+	}
+	panicked, res := false, newBufferedResponse(listBodyLimit)
+	http.StripPrefix(RoutePrefix, recoverer(func(string, ...any) {
+		panicked = true
+		g.log(r, "the engine panicked")
+	}, g.m.sys.handler)).ServeHTTP(res, req)
 	switch {
 	case panicked:
 		callerError(w, http.StatusInternalServerError, "engine_error")
@@ -162,6 +177,10 @@ func (g *callerGateway) handleList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if len(q) > store.MaxLabelCount { // each label is a subquery, and no execution has more
+		callerError(w, http.StatusBadRequest, "bad_query")
+		return
+	}
 	p, _ := nexcallers.PrincipalFrom(r.Context())
 	q.Set("label."+callerLabel, p.ID)
 	page, ok := g.read(w, r, "/v1/executions", q)
@@ -206,7 +225,7 @@ func (g *callerGateway) handleEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 // callerKinds is the kinds to ask the engine for: all a caller may see when it names none, since no filter would mean every event
-// there is. False when it names another.
+// there is. Each once, however often it was named. False when it names another.
 func callerKinds(asked []string) ([]string, bool) {
 	if len(asked) == 0 {
 		return callerEventKinds, true
@@ -216,7 +235,7 @@ func callerKinds(asked []string) ([]string, bool) {
 			return nil, false
 		}
 	}
-	return asked, true
+	return slices.DeleteFunc(slices.Clone(callerEventKinds), func(k string) bool { return !slices.Contains(asked, k) }), true
 }
 
 // callerRow is an execution as a caller sees it.

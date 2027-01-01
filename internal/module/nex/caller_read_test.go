@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -112,7 +114,8 @@ func TestCallerRead_NotMine(t *testing.T) {
 	f.m.sys.store = brokenStore{}
 	rec := f.get("/v1/executions/" + rowMine)
 	assert.Equal(t, 503, rec.Code)
-	assert.NotContains(t, rec.Body.String(), secretMail)
+	assert.NotContains(t, rec.Body.String()+f.logs.String(), secretMail)
+	assert.Contains(t, f.logs.String(), f.id)
 }
 
 // What reaches the engine is built here: no header of the caller's, and its own context.
@@ -178,10 +181,14 @@ func TestCallerList_ForgedLabel(t *testing.T) {
 
 func TestCallerRead_Query(t *testing.T) {
 	f := newGatewayFixture(t, answerWith(200, `{"items":[],"next_cursor":0}`))
+	var manyLabels string
+	for i := range store.MaxLabelCount + 1 {
+		manyLabels += fmt.Sprintf("label.k%d=v&", i)
+	}
 	for _, target := range []string{"/v1/executions?label.pdx.caller=" + otherID, "/v1/executions?session_id=x", "/v1/executions?pdx=retry",
 		"/v1/executions?limit=1&limit=2", "/v1/executions?cursor=%zz", "/v1/executions?limit=1;state=idle", "/v1/executions?State=idle",
 		"/v1/executions/" + rowMine + "?x=1", "/v1/executions/" + rowMine + "/events?execution_id=" + rowOther,
-		"/v1/executions/" + rowMine + "/events?after=1&after=2", "/v1/capabilities?x=1"} {
+		"/v1/executions/" + rowMine + "/events?after=1&after=2", "/v1/capabilities?x=1", "/v1/executions?" + manyLabels} {
 		rec := f.get(target)
 		assert.Equal(t, 400, rec.Code, target)
 		assert.Equal(t, "bad_query", errorOf(rec), target)
@@ -197,12 +204,16 @@ func TestCallerEvents_Kinds(t *testing.T) {
 	assert.Equal(t, url.Values{"after": {"3"}, "limit": {"4"}, "kind": callerEventKinds}, f.asked[0].URL.Query())
 	f.get(events + "?kind=assistant&kind=result")
 	assert.Equal(t, url.Values{"kind": {"assistant", "result"}}, f.asked[1].URL.Query())
-	for _, kind := range []string{"execution.delegated", "assistant&kind=system", ""} {
+	f.get(events + "?kind=result&kind=assistant&kind=result")
+	assert.Equal(t, f.asked[1].URL.Query(), f.asked[2].URL.Query(), "a repeated kind is asked for once")
+	// these name who did it, or carry a pid or an error text
+	for _, kind := range []string{"execution.delegated", "assistant&kind=system", "", "execution.message_accepted", "execution.terminated",
+		"execution.archived", "execution.unarchived", "execution.turn_orphaned", "execution.interrupt_requested"} {
 		rec := f.get(events + "?kind=" + kind)
 		assert.Equal(t, 400, rec.Code, kind)
 		assert.Equal(t, "kind_not_allowed", errorOf(rec), kind)
 	}
-	assert.Len(t, f.asked, 2)
+	assert.Len(t, f.asked, 3)
 }
 
 func TestCallerRead_EngineError(t *testing.T) {
@@ -231,10 +242,43 @@ func TestCallerRead_EngineError(t *testing.T) {
 			assert.JSONEq(t, `{"error":"`+tc.code+`","code":"`+tc.code+`"}`, rec.Body.String(), "%s %s", tc.name, target)
 		}
 	}
+	assert.NotContains(t, f.logs.String(), secretMail)
+	assert.Contains(t, f.logs.String(), "panicked")
 	for _, body := range []string{`{}`, `{"items":{},"next_cursor":""}`, `{"items":["` + secretMail + `"],"next_cursor":""}`} {
 		answer = answerWith(200, body)
 		rec := f.get("/v1/executions")
 		assert.Equal(t, 502, rec.Code, body)
 		assert.NotContains(t, rec.Body.String(), secretMail)
 	}
+}
+
+// One read at a time gets to the engine, whoever asks: its database has one connection, and a page is held in memory.
+func TestCallerRead_OneAtATime(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	f := newGatewayFixture(t, nil)
+	var calls atomic.Int32
+	f.m.sys.handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+		w.Write([]byte(`{}`))
+	})
+	gateway := f.m.CallerGateway()
+	ask := func(ctx context.Context) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		gateway.ServeHTTP(rec, httptest.NewRequest("GET", RoutePrefix+"/v1/capabilities", nil).
+			WithContext(nexcallers.WithPrincipal(ctx, nexcallers.Principal{ID: f.id})))
+		return rec
+	}
+	first := make(chan int)
+	go func() { first <- ask(context.Background()).Code }()
+	<-entered
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	ask(gone)
+	assert.EqualValues(t, 1, calls.Load(), "the second waited, and its client left")
+	close(release)
+	assert.Equal(t, 200, <-first)
+	assert.Equal(t, 200, ask(context.Background()).Code, "the slot is free again")
 }

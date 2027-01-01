@@ -43,9 +43,8 @@ func TestCallerCapabilities(t *testing.T) {
 		assert.Equal(t, map[string]any{
 			"verbs": []any{"get", "list"}, "providers": []any{"claude"},
 			"sandbox_profiles": profiles, "sandbox_default_profile": "", "sandbox_max_profile": "",
-			"events": []any{"execution.terminal", "execution.interrupted", "execution.message_accepted", "execution.interrupt_requested", "execution.turn_stalled",
-				"execution.turn_orphaned", "execution.state_changed", "execution.terminated", "execution.archived", "execution.unarchived",
-				"execution.title_changed", "tool_use", "tool_result"},
+			"events": []any{"execution.terminal", "execution.interrupted", "execution.turn_stalled", "execution.state_changed", "execution.title_changed",
+				"tool_use", "tool_result"},
 			"provider_events": []any{"assistant", "user", "result"}, "transient_events": []any{"stream_event", "stream_snapshot"},
 			"delegate": map[string]any{"model_effort": true, "title": true, "writable_paths": false, "resume_session_id": false, "attachments": false,
 				"start_idle": false, "disable_auto_memory": false},
@@ -76,9 +75,8 @@ func sortedEvents(got map[string]any) map[string]any {
 }
 
 var eventOrder = []string{"assistant", "user", "result", "stream_event", "stream_snapshot",
-	"execution.terminal", "execution.interrupted", "execution.message_accepted", "execution.interrupt_requested", "execution.turn_stalled",
-	"execution.turn_orphaned", "execution.state_changed", "execution.terminated", "execution.archived", "execution.unarchived",
-	"execution.title_changed", "tool_use", "tool_result"}
+	"execution.terminal", "execution.interrupted", "execution.turn_stalled", "execution.state_changed", "execution.title_changed",
+	"tool_use", "tool_result"}
 
 // Every kind on the list is one this Nexen has: a renamed one turns this red instead of vanishing. The list read works on it too.
 func TestCallerLists_MatchEngine(t *testing.T) {

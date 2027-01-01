@@ -284,14 +284,14 @@ Nexen 的列表沒有 `principal_id` 這個過濾條件，所以分兩步：
 
 **事件**不改寫內容，但只給白名單內的種類。事件頁（`/v1/executions/{id}/events`）與串流（`/v1/events`）套同一份名單。Nexen 的這兩條路由本來就支援 `kind` 過濾，閘道每次都帶上名單；呼叫者自己帶的 `kind` 只能縮小它，帶名單外的回 400 `kind_not_allowed`。
 
-- 給：`assistant`、`user`、`result`、`tool_use`、`tool_result`、`stream_event`、`stream_snapshot`、`execution.terminal`、`execution.interrupted`、`execution.message_accepted`、`execution.interrupt_requested`、`execution.turn_stalled`、`execution.turn_orphaned`、`execution.state_changed`、`execution.terminated`、`execution.archived`、`execution.unarchived`、`execution.title_changed`。
+- 給：`assistant`、`user`、`result`、`tool_use`、`tool_result`、`stream_event`、`stream_snapshot`、`execution.terminal`、`execution.interrupted`、`execution.turn_stalled`、`execution.state_changed`、`execution.title_changed`。
 - 「等結束、拿回答」需要的都在名單裡：
 
 | 要做的事 | 看哪一種 |
 |---|---|
 | 這一輪結束了沒、怎麼結束的 | `execution.terminal`（帶 `turn_id`、`reason`、`state`） |
 | 最後的回答 | `result`；逐段的內容是 `assistant`，邊跑邊顯示用 `stream_event` |
-| 被停掉 | `execution.interrupted`、`execution.terminated` |
+| 被停掉 | `execution.interrupted`；正在跑的那一輪被終止時也有它 |
 | 一開始就被拒絕 | 不看事件：建立的回應 `state` 就是 `rejected` |
 
 - 不給，理由各異：
@@ -301,6 +301,9 @@ Nexen 的列表沒有 `principal_id` 這個過濾條件，所以分兩步：
 | `execution.delegated` | 帶 `account_id` |
 | `execution.running` | 帶 `transcript_path`、`pid`、`session_id` |
 | `execution.credential_repaired` | 帶帳號的 uuid 與憑證狀態 |
+| `execution.message_accepted`、`execution.terminated`、`execution.archived`、`execution.unarchived` | 帶操作者名稱，可能是使用者的 App |
+| `execution.turn_orphaned` | 帶 `pid`。只在 daemon 重啟後出現，那時連線已斷，對方本來就要查 `state` |
+| `execution.interrupt_requested` | 可能帶錯誤原文 |
 | `execution.rejected`、`execution.error` | 錯誤原文，可能帶帳號 uuid |
 | `lease.*` | 帶持有者名稱，可能是使用者的 App |
 | `rate_limit_event` | 帳號的用量 |
@@ -373,7 +376,7 @@ mlab 沒有設 `[nex.timeouts]`，所以現在任何 worker 的一輪都沒有�
 - **為什麼用巡查**：狀態都從 Nexen 讀，daemon 重啟後不必重建計時器，使用者在 App 裡送的訊息也一樣受限。
 - **誤差**：平常最多晚 5 秒。巡查是逐筆停的，前面有停不下來的時，後面的會再晚一點；一次最多處理 20 筆，下一次從沒處理到的接著做，所以不會有人一直輪不到。
 - 使用者的 App 握有 lease 時用現有的 `takeControl` 接手。它可能退而借用對方的 lease，這時事件上的署名是 App，不是 daemon。是誰停的以稽核為準。
-- 呼叫者看到的是 `execution.interrupted` 與 `execution.terminal`；保底終止時另有 `execution.terminated`。
+- 呼叫者看到的是 `execution.interrupted` 與 `execution.terminal`；保底終止後單筆的 `state` 是 `terminated`，`execution.terminated` 不在名單裡（§7.5）。
 - 時鐘可注入，測試直接呼叫單次巡查，不真的等。
 
 ### 8.4 這些上限管不到的

@@ -22,11 +22,14 @@ func (a callerAuth) AuthenticateCaller(token string) (nexcallers.Principal, bool
 	return nexcallers.Principal{ID: c.ID, Name: c.Name}, ok
 }
 
-type callerGateway struct{ m *Module }
+type callerGateway struct {
+	m    *Module
+	slot chan struct{} // held while the engine answers a read
+}
 
 // CallerGateway is all of the daemon a caller can reach (caller token spec §5.2): the routes here, and 403 for anything else.
 func (m *Module) CallerGateway() http.Handler {
-	g, mux := &callerGateway{m}, http.NewServeMux()
+	g, mux := &callerGateway{m, make(chan struct{}, 1)}, http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { callerError(w, http.StatusForbidden, "caller_forbidden") })
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions", g.handleList)
 	mux.HandleFunc("GET "+RoutePrefix+"/v1/executions/{id}", g.handleGet)
