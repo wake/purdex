@@ -21,6 +21,8 @@ import { useHostStore } from '../stores/useHostStore'
 export const LEASE_IDLE_MULTIPLIER = 2
 export const LEASE_MIN_REMAINING_MS = 5000
 
+const heartbeatMs = (ttlMs: number) => Math.max(1000, ttlMs / 3)
+
 export interface ExecutionLeaseApi {
   ensureLease(): Promise<string>
   release(): Promise<void>
@@ -94,18 +96,19 @@ export function useExecutionLease(hostId: string, executionId: string, options?:
 
   const startTimer = useCallback(() => {
     stopTimer()
-    timer.current = setInterval(() => { void renewTick() }, Math.max(1000, ttlMs.current / 3))
+    timer.current = setInterval(() => { void renewTick() }, heartbeatMs(ttlMs.current))
   }, [renewTick, stopTimer])
 
-  // A hold that starts after the idle policy stopped the heartbeat, on a lease
-  // that is still valid, renews it at once and re-arms the timer — waiting a
-  // full interval could let it expire first. No lease → nothing to hold.
+  // A hold on a still-valid lease renews it at once when the next tick could
+  // come too late: the idle policy stopped the heartbeat (re-arm it), or less
+  // than one interval is left. No lease → nothing to hold.
   useEffect(() => {
     holdRef.current = hold
-    if (!hold || timer.current || disposed.current || releasing.current) return
+    if (!hold || disposed.current || releasing.current) return
     const cur = useExecutionStore.getState().executions[key]?.lease
     if (!cur || cur.expiresAt <= Date.now()) return
-    startTimer()
+    if (!timer.current) startTimer()
+    else if (cur.expiresAt - Date.now() >= heartbeatMs(ttlMs.current)) return
     void renewTick()
   }, [hold, key, startTimer, renewTick])
 
@@ -122,10 +125,12 @@ export function useExecutionLease(hostId: string, executionId: string, options?:
     if (cur && cur.expiresAt - Date.now() > LEASE_MIN_REMAINING_MS) {
       // The idle policy may have stopped the heartbeat while this lease was
       // still valid; reusing it here must re-arm the timer, not just hand
-      // back the id.
+      // back the id. With less than one interval left, the first tick would
+      // come too late: renew now, without making the caller wait.
       if (!timer.current) {
         lastActivity.current = Date.now()
         startTimer()
+        if (cur.expiresAt - Date.now() < heartbeatMs(ttlMs.current)) void renewTick()
       }
       return Promise.resolve(cur.leaseId)
     }
@@ -166,7 +171,7 @@ export function useExecutionLease(hostId: string, executionId: string, options?:
     })()
     inflight.current = p
     return p
-  }, [hostId, executionId, key, writeLease, startTimer])
+  }, [hostId, executionId, key, writeLease, startTimer, renewTick])
 
   const release = useCallback(async () => {
     releasing.current = true

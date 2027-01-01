@@ -308,4 +308,71 @@ describe('useExecutionLease', () => {
       expect(id).toBe('ls_2')
     })
   })
+
+  // #4527: ttl 30 s → a heartbeat every 10 s. The idle policy stops it at t=70 on a lease renewed at t=60
+  // (expires t=90); at t=83 it has 7 s left — reusable (> 5 s), but gone before the first tick at t=93.
+  describe('a reused lease with less than one heartbeat interval left', () => {
+    const renews = () => vi.mocked(api.renewLease).mock.calls.length
+    const setup = async (at: number) => {
+      const view = renderHook(({ hold }: { hold: boolean }) => useExecutionLease(H, E, { hold }), { initialProps: { hold: false } })
+      await act(async () => { await view.result.current.ensureLease() })
+      await act(async () => { await vi.advanceTimersByTimeAsync(at) })
+      return view
+    }
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+
+    it('is renewed before it expires when ensureLease reuses it', async () => {
+      const { result } = await setup(83_000)
+      expect(lease()!.expiresAt - Date.now()).toBe(7_000)
+      const before = renews()
+      await act(async () => { await result.current.ensureLease() })
+      await advance(6_999)
+      expect(renews(), 'renewed before expiry').toBeGreaterThan(before)
+    })
+
+    it('is renewed before it expires when a hold starts right after ensureLease', async () => {
+      const { result, rerender } = await setup(83_000)
+      const before = renews()
+      await act(async () => { await result.current.ensureLease() })
+      rerender({ hold: true })
+      await advance(6_999)
+      expect(renews(), 'renewed before expiry').toBeGreaterThan(before)
+    })
+
+    it('is renewed again by a hold when the immediate renew failed', async () => {
+      const { result, rerender } = await setup(83_000)
+      const before = renews()
+      vi.mocked(api.renewLease).mockRejectedValueOnce(new Error('network'))
+      await act(async () => { await result.current.ensureLease() })
+      rerender({ hold: true })
+      await advance(0)
+      expect(renews()).toBe(before + 2)
+      expect(lease()!.expiresAt - Date.now()).toBe(30_000)
+    })
+
+    it('is not renewed early by ensureLease when a full interval or more is left', async () => {
+      const { result } = await setup(73_000) // heartbeat stopped, 17 s left
+      const before = renews()
+      await act(async () => { await result.current.ensureLease() })
+      await advance(0)
+      expect(renews()).toBe(before)
+    })
+
+    it('is not renewed early by a hold when the heartbeat runs and time is ample', async () => {
+      const { rerender } = await setup(0)
+      rerender({ hold: true })
+      await advance(0)
+      expect(renews()).toBe(0)
+    })
+
+    it('is dropped, and the heartbeat stopped, when the immediate renew says lease_expired', async () => {
+      const { result } = await setup(83_000)
+      const before = renews()
+      vi.mocked(api.renewLease).mockRejectedValueOnce(new NexApiError(409, 'lease_expired', 'gone'))
+      await act(async () => { await result.current.ensureLease() })
+      expect(lease()).toBeNull()
+      await advance(30_000)
+      expect(renews()).toBe(before + 1)
+    })
+  })
 })
