@@ -8,7 +8,8 @@ import { SessionPaneContent } from '../components/SessionPaneContent'
 import { registerModule, clearModuleRegistry, type PaneRendererProps } from '../lib/module-registry'
 import { clearAllDrafts, draftKey } from '../lib/conversations/draft-memory'
 import { clearAllAdapters } from '../lib/conversations/deck-adapter'
-import { clearAllSendQueues, sendQueueFor, UNDO_MS } from '../lib/conversations/send-queue'
+import { clearAllSendQueues, sendQueueFor, READ_GRACE_MS, UNDO_MS } from '../lib/conversations/send-queue'
+import { releasePane, retireStaleSessions } from '../lib/conversations/pane-release'
 import { unboundSendPort } from '../lib/conversations/send'
 import { BACKOFF_START_MS, resetConversationStore, useConversationStore } from '../stores/useConversationStore'
 import { useUnattendedStore } from '../stores/useUnattendedStore'
@@ -37,15 +38,18 @@ vi.mock('../lib/conversations/api', async (orig) => ({
   fetchConversationSnapshot: api.snapshot,
   fetchConversationIncrement: api.increment,
 }))
+/** The conversation the pane reads, when a test moves it off `S`. */
+const reads = vi.hoisted(() => ({ session: '' }))
 const socks = vi.hoisted(() => ({ list: [] as Array<ConversationSocketOptions & { seq?: number }> }))
 vi.mock('../lib/conversations/ws', () => ({
   openConversationSocket: (opts: ConversationSocketOptions) => { socks.list.push(opts); return { close: () => {} } },
 }))
 vi.mock('./useConversationOfPane', () => ({
   useConversationOfPane: () => {
-    const entry = useConversationStore((s) => s.byKey[`${H}\0${S}`])
-    useEffect(() => useConversationStore.getState().acquire(H, S), [])
-    return entry ? { state: 'ready' as const, hostId: H, sessionId: S, entry } : { state: 'loading' as const }
+    const id = reads.session || S
+    const entry = useConversationStore((s) => s.byKey[`${H}\0${id}`])
+    useEffect(() => useConversationStore.getState().acquire(H, id), [id])
+    return entry ? { state: 'ready' as const, hostId: H, sessionId: id, entry } : { state: 'loading' as const }
   },
 }))
 vi.mock('./useConversationViewGate', () => ({ useConversationViewGate: () => ({ ok: true, reason: null }) }))
@@ -124,6 +128,7 @@ beforeEach(() => {
   cleanup()
   vi.useFakeTimers(); vi.setSystemTime(1_000_000)
   socks.list = []
+  reads.session = ''
   api.snapshot.mockReset().mockResolvedValue(snapshot())
   api.increment.mockReset().mockResolvedValue({ kind: 'changes', increment: { changes: [], header: header(), cursor: 'e:2' } })
   api.post.mockReset().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ outcome: 'handed', mode: 'fill' }))))
@@ -488,6 +493,97 @@ describe('only time on a settled link counts towards the minute', () => {
   })
 })
 
+// a tab the alive pool keeps mounted is only hidden: it sees the link as a shown one does
+describe('a hidden tab that stays mounted', () => {
+  async function hidden() {
+    useUISettingsStore.setState({ keepAliveCount: 1 })
+    const { ui } = await entered()
+    lose()
+    ui.rerender(show(dashTab))
+    expect(screen.queryByTestId('queued-message')).not.toBeNull() // still mounted
+  }
+
+  it('the minute runs', async () => {
+    await hidden()
+    await tick(60_000)
+    expect(mark()).toBe(t('deck.stage.not_delivered'))
+  })
+
+  it('a dropped link starts it again', async () => {
+    await hidden()
+    await tick(40_000)
+    await reconnect()
+    changes()
+    lose()
+    await tick(59_000)
+    expect(mark()).toBe(t('deck.stage.unknown'))
+    await tick(1_000)
+    expect(mark()).toBe(t('deck.stage.not_delivered'))
+  })
+})
+
+// after a sleep the evidence held may be the one from before it
+describe('a sleep does not count towards the minute', () => {
+  const sleep = () => vi.setSystemTime(Date.now() + 10 * 60_000)
+
+  it.each([
+    ['its own timer', () => {}],
+    ['an ordinary update', () => changes()],
+  ])('the first thing to run after it is %s, far past the due time: a full minute from then', async (_name, first) => {
+    await entered()
+    lose()
+    sleep()
+    first()
+    if (_name === 'its own timer') await tick(60_000)
+    expect(mark()).toBe(t('deck.stage.unknown'))
+    await tick(60_000)
+    expect(mark()).toBe(t('deck.stage.not_delivered'))
+  })
+
+  it('blocked when the minute ran out: a sleep after it is still seen', async () => {
+    await entered()
+    changes([], { queue_cut: true })
+    lose()
+    await tick(60_000)
+    sleep()
+    changes() // the block is gone in the first thing that runs on waking
+    expect(mark()).toBe(t('deck.stage.unknown'))
+    await tick(60_000)
+    expect(mark()).toBe(t('deck.stage.not_delivered'))
+  })
+
+  it('a blocked minute that runs again draws nothing', async () => {
+    await entered()
+    changes([], { queue_cut: true })
+    lose()
+    let emits = 0
+    const off = q().subscribe(() => { emits++ })
+    await tick(60_000)
+    off()
+    expect(emits).toBe(0)
+  })
+
+  it('with no timer pending, an update long after restarts nothing', async () => {
+    await sent() // seen on the queue: never `absent`, so no second minute
+    lose()
+    await tick(60_000)
+    const at = q().entries()[0].lost!.at
+    sleep()
+    changes()
+    expect(q().entries()[0].lost!.at).toBe(at)
+  })
+
+  it('「沒有送到」 reached before it stands', async () => {
+    await undelivered()
+    await typeAndSend()
+    stages([{ client_msg_id: q().entries()[1].id, stage: 'entered', at: 1_070_000, entered_at: 1_070_000 }])
+    lose()
+    sleep()
+    changes()
+    expect(q().entries().map((e) => e.stage?.reason)).toEqual(['not_delivered', 'ledger_lost'])
+  })
+})
+
 // the same conversation open in two panes: one item may not stand for a message in each
 describe('two panes of one conversation', () => {
   const twin: Tab = { ...createTab({ kind: 'tmux-session', hostId: H, sessionCode: CODE, mode: 'terminal', cachedName: CODE, tmuxInstance: 'i' }), id: 't-session-2' }
@@ -498,9 +594,10 @@ describe('two panes of one conversation', () => {
   async function open() {
     useTabStore.setState({ tabs: { [sessionTab.id]: sessionTab, [twin.id]: twin }, tabOrder: [sessionTab.id, twin.id] })
     useSessionViewStore.getState().setView(twin.id, twinPane, sessionBinding(H, CODE), 'deck')
-    render(<><TabContent activeTab={sessionTab} allTabs={[sessionTab]} /><TabContent activeTab={twin} allTabs={[twin]} /></>)
+    const ui = render(<><TabContent activeTab={sessionTab} allTabs={[sessionTab]} /><TabContent activeTab={twin} allTabs={[twin]} /></>)
     await tick(0)
     changes()
+    return ui
   }
   async function send(box: number) {
     const input = screen.getAllByRole('textbox')[box]
@@ -534,5 +631,315 @@ describe('two panes of one conversation', () => {
     lose()
     expect(qb().entries()).toHaveLength(1)
     expect(stageOf(qb())).toBe('unknown')
+  })
+
+  /** The first pane's message is called `read` (the item not loaded) and leaves after its grace; then the ledger forgets it. */
+  async function firstLeavesRead(over: Partial<Stage>) {
+    stages([{ ...enter(q(), 1_001_000), stage: 'read', ...over }])
+    await tick(READ_GRACE_MS)
+    expect(q().entries()).toEqual([])
+  }
+
+  it('a row the other pane covers is not this one\'s', async () => {
+    await open()
+    await send(0)
+    await send(1)
+    stages([enter(q(), 1_001_000), enter(qb(), 1_003_000)])
+    const late = { ...row, at: 1_004_000 } // after both Enters, so either could be its owner
+    changes([], { queued: [late] })
+    await firstLeavesRead({ queue_at: late.at })
+    lose()
+    expect(stageOf(qb())).toBe('unknown')
+  })
+
+  it('the item the other pane\'s message was read as is not this one\'s, loaded or not', async () => {
+    await open()
+    await send(0)
+    await send(1)
+    stages([enter(q(), 1_001_000), enter(qb(), 1_003_000)])
+    await firstLeavesRead({ item_id: 'u1004000' })
+    lose()
+    changes([echo(1_004_000)])
+    expect(qb().entries()).toHaveLength(1)
+    expect(stageOf(qb())).toBe('unknown')
+  })
+
+  const closeFirst = (ui: Awaited<ReturnType<typeof open>>) => {
+    ui.rerender(<>{false}<TabContent activeTab={twin} allTabs={[twin]} /></>)
+    act(() => releasePane(paneId))
+  }
+  /** Both send; the second pane's message is entered and will be the one the ledger loses. */
+  async function both() {
+    const ui = await open()
+    await send(0)
+    await send(1)
+    stages([enter(qb(), 1_003_000)])
+    return { ui, a: q().entries()[0].id }
+  }
+  const pending = () => {
+    const answer: { with: (r: Response) => void } = { with: () => {} }
+    api.post.mockImplementationOnce(() => new Promise<Response>((resolve) => { answer.with = resolve }))
+    return answer
+  }
+  const reply = (body: object | string, status = 200) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status })
+
+  it('every pane gone and opened again: the old message still competes for its item', async () => {
+    const ui = await open()
+    await send(0)
+    stages([enter(q(), 1_001_000)])
+    lose()
+    ui.unmount()
+    act(() => { releasePane(twinPane); releasePane(paneId) }) // the message's pane is the last to go
+    render(show(sessionTab))
+    await tick(20_000)
+    changes()
+    await typeAndSend()
+    stages([{ client_msg_id: q().entries()[0].id, stage: 'entered', at: 1_030_000, entered_at: 1_030_000 }])
+    lose()
+    changes([echo(1_031_000)])
+    expect(q().entries().map((e) => e.stage?.stage)).toEqual(['unknown'])
+  })
+
+  it('another conversation in the same pane: what the old one left does not compete', async () => {
+    const ui = await open()
+    await send(0)
+    stages([enter(q(), 1_001_000)])
+    lose()
+    ui.unmount()
+    reads.session = 'bbbbbbbb-2222-4222-8222-222222222222'
+    const q2 = () => sendQueueFor(draftKey(paneId, H, reads.session), () => unboundSendPort(H, reads.session))
+    render(show(sessionTab))
+    await tick(0)
+    changes()
+    await typeAndSend()
+    stages([{ client_msg_id: q2().entries()[0].id, stage: 'entered', at: 1_003_000, entered_at: 1_003_000 }])
+    lose()
+    changes([echo(1_004_000)])
+    expect(q2().entries()).toEqual([])
+  })
+
+  it.each([
+    ['refused', { outcome: 'refused', reason: 'input_not_empty' }, 409, []],
+    ['refused as busy, with nobody left to try again', { outcome: 'refused', reason: 'busy' }, 409, []],
+    ['handed over', { outcome: 'handed', mode: 'fill' }, 200, ['unknown']],
+    ['a 409 cut off before its body', '{"outc', 409, ['unknown']],
+  ])('the answer after the pane left is %s', async (_name, body, status, left) => {
+    const answer = pending()
+    const { ui } = await both()
+    lose()
+    closeFirst(ui)
+    answer.with(reply(body, status))
+    await tick(0)
+    changes([echo(1_004_000)])
+    expect(qb().entries().map((e) => e.stage?.stage)).toEqual(left)
+  })
+
+  /** The first pane's message entered, the pane gone, then the daemon names its stage (no Enter time) and no other. */
+  async function afterLeaving(stage: string) {
+    const { ui, a } = await both()
+    stages([enter(q(), 1_001_000)])
+    closeFirst(ui)
+    stages([{ client_msg_id: a, stage, at: 1_005_000 }], true) // a whole list: the second pane's message is lost with it
+  }
+
+  it('the daemon calls it failed after it left: out of the way', async () => {
+    await afterLeaving('failed')
+    changes([echo(1_004_000)])
+    expect(qb().entries()).toEqual([])
+  })
+
+  // `recallAll` marks every queued one in the ledger, more than what actually came back
+  it('the daemon calls it recalled after it left: it still competes', async () => {
+    await afterLeaving('recalled')
+    changes([echo(1_004_000)])
+    expect(qb().entries().map((e) => e.stage?.stage)).toEqual(['unknown'])
+  })
+
+  it('a stage with no Enter time keeps the start it had', async () => {
+    await afterLeaving('recalled')
+    changes([echo(1_002_000), echo(1_004_000)])
+    expect(qb().entries()).toEqual([])
+  })
+
+  it('an older id\'s `failed/busy` says nothing of the try still on its way', async () => {
+    api.post.mockImplementationOnce(() => Promise.resolve(reply({ outcome: 'refused', reason: 'busy' }, 409)))
+    pending()
+    const ui = await open()
+    await send(0)
+    await tick(1_000) // the retry goes out
+    await send(1)
+    stages([enter(qb(), 1_003_000)])
+    const { ids } = q().entries()[0]
+    expect(ids).toHaveLength(2)
+    closeFirst(ui)
+    stages([{ client_msg_id: ids[0], stage: 'failed', at: 1_004_000, reason: 'busy' }], true)
+    changes([echo(1_006_000)])
+    expect(qb().entries().map((e) => e.stage?.stage)).toEqual(['unknown'])
+  })
+
+  it('a start the daemon gives after it left is used', async () => {
+    pending()
+    const { ui, a } = await both()
+    closeFirst(ui)
+    stages([{ client_msg_id: a, stage: 'entered', at: 1_001_000, entered_at: 1_001_000 }], true)
+    changes([echo(1_002_000), echo(1_004_000)])
+    expect(qb().entries()).toEqual([])
+  })
+
+  it('a row the daemon names after it left is its own', async () => {
+    pending()
+    const { ui, a } = await both()
+    closeFirst(ui)
+    // its row is the later one: by time alone it would be given the first
+    const queued = [{ ...row, at: 1_004_000 }, { ...row, at: 1_006_000 }]
+    changes([], { queued })
+    stages([{ client_msg_id: a, stage: 'queued', at: 1_006_000, entered_at: 1_001_000, queue_at: 1_006_000 }], true)
+    changes([echo(1_000_000, { id: 'x', text: 'other' })], { queued })
+    expect(qb().entries()[0].stage).toMatchObject({ stage: 'queued', queue_at: 1_004_000 })
+  })
+
+  // the first pane's messages and what it owns outlive it, for as long as the other shows the conversation
+  describe.each([
+    ['closed', () => releasePane(paneId)],
+    ['moved to another session', () => retireStaleSessions(paneId, H, 'another-session')],
+  ])('the first pane %s', (_name, goes) => {
+    const leave = (ui: Awaited<ReturnType<typeof open>>) => {
+      ui.rerender(<>{false}<TabContent activeTab={twin} allTabs={[twin]} /></>)
+      act(goes)
+    }
+
+    it('the item it claimed stays its own', async () => {
+      const ui = await open()
+      await send(0)
+      stages([enter(q(), 1_001_000)])
+      lose()
+      changes([echo(1_004_000)])
+      expect(q().entries()).toEqual([])
+      await send(1)
+      stages([enter(qb(), 1_003_000)])
+      lose()
+      leave(ui)
+      changes([echo(1_004_000), echo(1_000_000, { id: 'x', text: 'other' })])
+      expect(qb().entries()).toHaveLength(1)
+      expect(stageOf(qb())).toBe('unknown')
+    })
+
+    it('its lost message still competes', async () => {
+      const ui = await open()
+      await send(0)
+      await send(1)
+      stages([enter(q(), 1_001_000), enter(qb(), 1_003_000)])
+      lose()
+      leave(ui)
+      changes([echo(1_004_000)])
+      expect(qb().entries()).toHaveLength(1)
+      expect(stageOf(qb())).toBe('unknown')
+    })
+
+    it('a message still going out competes too', async () => {
+      api.post.mockImplementationOnce(() => new Promise<Response>(() => {}))
+      const ui = await open()
+      await send(0)
+      await send(1)
+      stages([enter(qb(), 1_003_000)])
+      lose()
+      leave(ui)
+      changes([echo(1_004_000)])
+      expect(stageOf(qb())).toBe('unknown')
+    })
+
+    it('one waiting to retry a busy refusal was never sent: it does not', async () => {
+      api.post.mockImplementationOnce(() => Promise.resolve(new Response(JSON.stringify({ outcome: 'refused', reason: 'busy' }), { status: 409 })))
+      const ui = await open()
+      await send(0)
+      leave(ui)
+      await send(0)
+      stages([enter(qb(), 1_003_000)])
+      lose()
+      changes([echo(1_004_000)])
+      expect(qb().entries()).toEqual([])
+    })
+  })
+})
+
+describe('a message that left without an answer', () => {
+  it.each([['kept', false], ['removed', true]])('one refused and sent again never competes (%s)', async (_name, removed) => {
+    api.post.mockImplementationOnce(() => Promise.resolve(new Response(JSON.stringify({ outcome: 'refused', reason: 'input_not_empty' }), { status: 409 })))
+    render(show(sessionTab))
+    await tick(0)
+    changes()
+    await typeAndSend()
+    const [old] = q().entries()
+    expect(old.state).toBe('failed')
+    act(() => { q().resend(old.id) })
+    await tick(UNDO_MS)
+    if (removed) act(() => { q().dismiss(old.id) })
+    const id = q().entries()[q().entries().length - 1].id
+    stages([{ client_msg_id: id, stage: 'entered', at: 1_003_000, entered_at: 1_003_000 }])
+    lose()
+    changes([echo(1_004_000)])
+    expect(q().entries().filter((e) => e.id === id)).toEqual([])
+  })
+
+  /** Two of one text from one pane, both lost. */
+  async function pair(seen?: () => void) {
+    const ui = render(show(sessionTab))
+    await tick(0)
+    changes()
+    await typeAndSend()
+    await typeAndSend()
+    const ids = q().entries().map((e) => e.id)
+    stages(ids.map((id, i) => ({ client_msg_id: id, stage: 'entered', at: 1_001_000 + i * 2000, entered_at: 1_001_000 + i * 2000 })))
+    seen?.()
+    lose()
+    return { ui, ids }
+  }
+  const dismissFirst = () => act(() => { fireEvent.click(screen.getAllByRole('button', { name: t('deck.send.dismiss') })[0]) })
+  const other = echo(1_000_000, { id: 'x', text: 'other' })
+  const left = () => q().entries().map((e) => e.stage?.stage)
+
+  it('removed by the person: the other one of its text does not take its item', async () => {
+    await pair()
+    changes([echo(1_004_000)])
+    expect(left()).toEqual(['unknown', 'unknown'])
+    dismissFirst()
+    changes([echo(1_004_000), other])
+    expect(left()).toEqual(['unknown'])
+  })
+
+  it('the daemon calls it read, naming its item: out of the way, and the item stays its own', async () => {
+    const { ids } = await pair()
+    changes([echo(1_004_000)])
+    dismissFirst()
+    stages([{ client_msg_id: ids[0], stage: 'read', at: 1_005_000, item_id: 'u1004000' }])
+    lose() // the ledger forgets it again: it must not come back
+    await tick(60_000)
+    expect(left()).toEqual(['failed'])
+  })
+
+  it('the daemon calls it read with no item named: out of the way', async () => {
+    const { ids } = await pair()
+    dismissFirst()
+    stages([{ client_msg_id: ids[0], stage: 'read', at: 1_005_000 }])
+    lose()
+    changes([echo(1_004_000)])
+    expect(q().entries()).toEqual([])
+  })
+
+  it('an item carries its id: out of the way', async () => {
+    const { ids } = await pair()
+    dismissFirst()
+    changes([echo(1_002_000, { client_msg_id: ids[0] })])
+    changes([echo(1_004_000)])
+    expect(q().entries()).toEqual([])
+  })
+
+  it('its queue row stays its own: the other one has the second row', async () => {
+    const queued = [row, { ...row, at: 1_004_000 }]
+    await pair(() => changes([], { queued }))
+    expect(left()).toEqual(['queued', 'queued'])
+    dismissFirst()
+    changes([other], { queued })
+    expect(left()).toEqual(['queued'])
   })
 })

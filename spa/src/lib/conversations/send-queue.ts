@@ -12,7 +12,8 @@ import { mayHaveRun, newClientMsgId, type SendOutcome, type SendPort } from './s
 import { revokePreviewUrl, type Attachment } from './attachment-memory'
 import { adapterOf } from './deck-adapter'
 import { normalizePrompt } from './send-plan'
-import { cutRowText, judgeQueue, type LostEvidence } from './send-queue-lost'
+import { cutRowText, judgeQueue, restartMinute, slept, type LostEvidence } from './send-queue-lost'
+import { clearDeparted, answerDeparted, conversationOf, departedOf, recordDeparted, settleDeparted } from './send-queue-departed'
 import type { Stage, UserItem } from './types'
 
 export const UNDO_MS = 1500
@@ -87,6 +88,8 @@ export interface QueueEntry {
    * `at`: when the App found the loss, or the link last came back (its clock); `sawQueued`: the message was, or may have been, seen on the queue.
    */
   lost?: { from: number; at: number; sawQueued: boolean }
+  /** A refused one that was sent again: `superseded` no longer tells that it never reached Claude Code. */
+  unsent?: boolean
   /** Set on the view while the host reports stages: before the daemon's first stage the entry is 「在本機」 (still on this device). */
   stagesHost?: boolean
 }
@@ -137,10 +140,12 @@ export class SendQueue {
   private listeners = new Set<() => void>()
   /** What the lost entries are judged from (null: no screen reports it), and the timer for the next one to come of age. */
   private evidence: LostEvidence | null = null
-  private lostTimer: ReturnType<typeof setTimeout> | null = null
+  private lostTimer: { due: number; id: ReturnType<typeof setTimeout> } | null = null
 
   private readonly port: SendPort
   private readonly now: () => number
+  /** Set by the registry: where what leaves this queue is remembered (send-queue-departed.ts). */
+  conversation?: string
 
   constructor(port: SendPort, now: () => number = Date.now) {
     this.port = port
@@ -160,7 +165,7 @@ export class SendQueue {
     this.seen.clear()
     for (const t of this.readTimers.values()) clearTimeout(t)
     this.readTimers.clear()
-    if (this.lostTimer) clearTimeout(this.lostTimer)
+    if (this.lostTimer) clearTimeout(this.lostTimer.id)
     this.lostTimer = null
   }
 
@@ -255,6 +260,7 @@ export class SendQueue {
     if (!e || (e.state !== 'maybe' && e.state !== 'failed')) return undefined
     const at = this.now()
     const next = newClientMsgId()
+    if (e.state === 'failed' && !e.lost) e.unsent = true
     e.state = 'superseded'
     e.supersededBy = next
     this.list.splice(i + 1, 0, { id: next, ids: [next], text: e.text, state: 'undo', createdAt: at, undoUntil: at, startedAt: at })
@@ -264,7 +270,11 @@ export class SendQueue {
   }
 
   dismiss(id: string): void {
-    for (const x of this.list) if (x.id === id && x.state !== 'sending') { this.release(x); this.leave(x) }
+    for (const x of this.list) if (x.id === id && x.state !== 'sending') {
+      this.release(x)
+      this.leave(x)
+      if (this.conversation !== undefined) recordDeparted(this.conversation, [x])
+    }
     this.list = this.list.filter((x) => x.id !== id || x.state === 'sending')
     this.emit()
   }
@@ -450,24 +460,27 @@ export class SendQueue {
   setEvidence(ev: LostEvidence | null): void {
     // time without a settled link does not count towards the minute, nor does time with the pane unmounted (nobody saw whether the link held);
     // a verdict already reached is not taken back
-    if (ev?.live && !this.evidence?.live) {
-      for (const e of this.list) if (e.lost && e.stage?.reason !== 'not_delivered') e.lost.at = this.now()
-    }
+    if (ev?.live && !this.evidence?.live) restartMinute(this.list, this.now())
     this.evidence = ev
     this.judge()
   }
 
   /** Without a live link nothing is concluded, and what was concluded stands (judgeQueue). */
   private judge(): void {
-    if (this.lostTimer) clearTimeout(this.lostTimer)
+    if (this.lostTimer && slept(this.lostTimer.due, this.now())) restartMinute(this.list, this.now()) // whatever runs first after it
+    if (this.lostTimer) clearTimeout(this.lostTimer.id)
     this.lostTimer = null
     if (this.disposed || this.retiredDone || !this.evidence) return
-    // the conversation may be open in other panes: their messages and what they own count here too (read only)
+    // the conversation may be open in other panes: their messages and what they own count here too (read only), and so does what left a queue of it
     const scope = this.evidence.scope
-    const others = scope === undefined ? [] : [...queues].filter(([k, q]) => q !== this && k.endsWith(scope)).map(([, q]) => q)
+    const others = scope === undefined ? [] : [...queues].filter(([k, q]) => q !== this && conversationOf(k) === scope).map(([, q]) => q)
     const all = [this, ...others]
-    const res = judgeQueue(this.list, all.flatMap((q) => q.spent), this.evidence, new Set(all.flatMap((q) => [...q.claimed, ...q.reserved])), this.now(), others.flatMap((q) => q.list))
-    if (res.next !== undefined) this.lostTimer = setTimeout(() => this.judge(), res.next - this.now())
+    // only on a live link: the stages held otherwise are an old connection's
+    if (scope !== undefined && this.evidence.live) settleDeparted(scope, this.evidence)
+    const gone = scope === undefined ? undefined : departedOf(scope)
+    const res = judgeQueue(this.list, [...all.flatMap((q) => q.spent), ...(gone?.spent ?? [])], this.evidence,
+      new Set([...all.flatMap((q) => [...q.claimed, ...q.reserved]), ...(gone?.owned ?? [])]), this.now(), [...others.flatMap((q) => q.list), ...(gone?.entries ?? [])])
+    if (res.next !== undefined) this.lostTimer = { due: res.next, id: setTimeout(() => this.judge(), res.next - this.now()) }
     for (const { entry, itemId } of res.read) {
       this.claimed.add(itemId)
       this.release(entry)
@@ -541,6 +554,12 @@ export class SendQueue {
 
   interrupt(): Promise<SendOutcome> { return this.port.interrupt() }
 
+  /** The queue leaves the registry: what it held still counts for its conversation. */
+  depart(): void {
+    // one waiting to retry a busy refusal sent nothing
+    if (this.conversation !== undefined) recordDeparted(this.conversation, this.list.filter((e) => e.id !== this.retry?.id), [...this.claimed, ...this.reserved], this.spent)
+  }
+
   /**
    * The queue's conversation will not be shown again (the pane moved to another session): everything not yet handed out (undo
    * window, waiting for idle, a settled entry) is dropped, since the old text must never reach another session and nobody is
@@ -606,6 +625,8 @@ export class SendQueue {
   }
 
   private settle(e: QueueEntry, o: SendOutcome): void {
+    // the queue has left: what is remembered of the message takes the answer
+    if ((this.disposed || this.retiredDone) && this.conversation !== undefined) answerDeparted(this.conversation, e.id, o)
     if (this.disposed) return
     if (this.retiredDone) {
       // retired: the answer changes nothing and starts nothing; the last one in flight frees the queue
@@ -658,7 +679,11 @@ const queues = new Map<string, SendQueue>()
 /** The pane's queue: it survives the component (a tab switch unmounts the pane). Made on the port of the adapter bound to `key` (a worker's), else on `make` (a terminal's). */
 export function sendQueueFor(key: string, make: () => SendPort): SendQueue {
   let q = queues.get(key)
-  if (!q) { q = new SendQueue((adapterOf(key)?.port ?? make)()); queues.set(key, q) }
+  if (!q) {
+    q = new SendQueue((adapterOf(key)?.port ?? make)())
+    q.conversation = conversationOf(key)
+    queues.set(key, q)
+  }
   return q
 }
 
@@ -671,8 +696,9 @@ export function releaseSendQueues(match: (key: string) => boolean): number {
   let n = 0
   for (const [key, q] of [...queues]) {
     if (!match(key)) continue
-    q.dispose()
     queues.delete(key)
+    q.depart() // before `dispose` empties it
+    q.dispose()
     n++
   }
   return n
@@ -704,6 +730,7 @@ export function retireSendQueues(match: (key: string) => boolean): void {
   for (const [key, q] of [...queues]) {
     if (!match(key)) continue
     queues.delete(key)
+    q.depart() // before `retire` drops what is not in flight
     retiring++
     retiringByKey.set(key, (retiringByKey.get(key) ?? 0) + 1)
     q.retire(() => {
@@ -722,4 +749,5 @@ export function clearAllSendQueues(): void {
   retiringByKey.clear()
   queues.forEach((q) => q.dispose())
   queues.clear()
+  clearDeparted()
 }

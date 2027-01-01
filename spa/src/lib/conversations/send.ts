@@ -103,6 +103,7 @@ export async function submitTyped(hostId: string, target: SubmitTarget, text: st
       return { kind: 'unknown', ...(json?.reason ? { reason: json.reason } : {}) } // unknown, or an answer we cannot read: it may have run
     }
     if ((res.status === 409 || res.status === 429) && json?.outcome === 'refused') return { kind: 'refused', reason: code, status: res.status }
+    if (res.status === 409 && !json) return { kind: 'unknown' } // a 409 may be text_left_in_terminal, which may have run
     if (res.status === 400 && code === 'needs_terminal') return { kind: 'needs_terminal' }
     if (res.status === 400 && (code === 'empty_text' || code === 'too_long' || code === 'bad_text')) return { kind: 'invalid', code }
     // Go's mux answers an unknown route 404 in plain text: a daemon older than the submit route. Ours always carries error / reason.
