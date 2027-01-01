@@ -2962,7 +2962,7 @@
   "deck.send.refused.no_owner_yet": "沒有送出：現在看不到終端機的輸入框，請稍後再試",
   "deck.send.refused.text_left_in_terminal": "文字可能留在終端機，請看終端機",
   "deck.send.refused.busy": "沒有送出：終端機忙碌中，請稍後再試",
-  "deck.send.refused.not_running": "現在沒有在執行，不用停止",
+  "deck.send.refused.not_running": "沒有停下任何東西；如果還在執行，請看終端機",
   "deck.send.refused.owner_changed": "沒有送出：這個分頁已換成別的對話",
   "deck.send.refused_other": "沒有送出，請看終端機",
   "deck.send.reset_send": "重置後送出",
