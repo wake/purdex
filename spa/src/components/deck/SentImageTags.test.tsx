@@ -258,6 +258,20 @@ describe('a tag is read when it comes into view, not before', () => {
     expect(mocks.read).toHaveBeenCalledTimes(1)
   })
 
+  it('a tag that takes over while the read is still out does not read again before it is seen', async () => {
+    mocks.read.mockReturnValue(new Promise(() => {})) // never answers
+    const v = render(withHost(<UserBlock key="a" item={user(MSG)} />))
+    act(() => { observers[0].cb([{ isIntersecting: true }]) })
+    await flush()
+    expect(mocks.read).toHaveBeenCalledTimes(1)
+    v.rerender(withHost(<UserBlock key="b" item={user(MSG)} />)) // one commit lets the holder go and brings the new tag
+    await flush()
+    expect(mocks.read).toHaveBeenCalledTimes(1)
+    act(() => { observers[observers.length - 1].cb([{ isIntersecting: true }]) })
+    await flush()
+    expect(mocks.read).toHaveBeenCalledTimes(2)
+  })
+
   it('a tag that goes away before it was seen never reads', async () => {
     const v = render(withHost(<UserBlock item={user(MSG)} />))
     v.unmount()

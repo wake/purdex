@@ -91,16 +91,18 @@ function acquire(hostId: string, path: string, onChange: () => void): () => void
   }
 }
 
-/** The image at `path` on `hostId`; `enabled` false reads nothing (idle). */
-export function useFsImage(hostId: string, path: string, enabled = true): FsImage {
+/**
+ * The image at `path` on `hostId`; `enabled` false reads nothing (idle). With `shareHeld` a picture that is held already (read, or
+ * being read) is shown even so, and no read is ever started for it: a row that takes over from another shows it from its first frame.
+ */
+export function useFsImage(hostId: string, path: string, enabled = true, shareHeld = false): FsImage {
   const [, bump] = useReducer((n: number) => n + 1, 0)
-  useEffect(() => (enabled ? acquire(hostId, path, bump) : undefined), [hostId, path, enabled])
-  if (!enabled) return IDLE
-  return entries.get(keyOf(hostId, path))?.snap ?? LOADING // the first render comes before the effect starts the read
+  const key = keyOf(hostId, path)
+  // looked up again when the effect runs: the holder may have let go in this very commit, and sharing must not start a read
+  useEffect(() => (enabled || (shareHeld && entries.has(key)) ? acquire(hostId, path, bump) : undefined), [hostId, path, key, enabled, shareHeld])
+  if (!enabled && !(shareHeld && entries.has(key))) return IDLE
+  return entries.get(key)?.snap ?? LOADING // the first render comes before the effect starts the read
 }
-
-/** Whether (host, path) is held already: read, or being read. */
-export const hasFsImage = (hostId: string, path: string): boolean => entries.has(keyOf(hostId, path))
 
 /** Tests only: module state outlives a test. */
 export function clearFsImages(): void {

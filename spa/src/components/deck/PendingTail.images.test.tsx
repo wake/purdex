@@ -107,6 +107,17 @@ describe('Claude Code\'s queue line', () => {
   })
 })
 
+// #4575: the daemon calls a peer's wrapper the person's when a preface line (or the escaped form) comes first
+describe.each(['<cross-session-message from="x">', '<\\cross-session-message from="x">'])('a queue line called the person\'s that holds a peer\'s wrapper (%s)', (open) => {
+  it('stays text and reads nothing', async () => {
+    render(withHost(tail([{ text: `Another session sent a message:\n${open}see ${MARK}`, at: 1, source: 'user' }])))
+    await flush()
+    expect(mocks.read).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('sent-image-tag')).toBeNull()
+    expect(screen.getByTestId('header-queued').textContent).toContain(MARK)
+  })
+})
+
 describe('without a host', () => {
   it('nothing is read, in the bubble or the line', async () => {
     render(withHost(<>{bubbles('sending', 'deck')}{tail([line('user')])}</>, null))
