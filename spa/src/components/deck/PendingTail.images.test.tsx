@@ -118,6 +118,13 @@ describe.each(['<cross-session-message from="x">', '<\\cross-session-message fro
   })
 })
 
+describe('a wrapper the person quotes in the middle of their own words', () => {
+  it('does not take the pictures of that line away', async () => {
+    render(withHost(tail([{ text: `what does <cross-session-message> mean in ${MARK}`, at: 1, source: 'user' }])))
+    expect(screen.getByTestId('sent-image-tag')).toBeInTheDocument()
+  })
+})
+
 describe('without a host', () => {
   it('nothing is read, in the bubble or the line', async () => {
     render(withHost(<>{bubbles('sending', 'deck')}{tail([line('user')])}</>, null))

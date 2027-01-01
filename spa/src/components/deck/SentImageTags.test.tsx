@@ -272,6 +272,21 @@ describe('a tag is read when it comes into view, not before', () => {
     expect(mocks.read).toHaveBeenCalledTimes(2)
   })
 
+  it('a tag not seen yet takes no share of a read that is still out: the read ends with its last reader', async () => {
+    mocks.read.mockReturnValue(new Promise(() => {})) // never answers
+    const both = (a: boolean) => withHost(<>{a && <UserBlock key="a" item={user(MSG)} />}<div key="gap" /><UserBlock key="b" item={user(MSG, { id: 'u2' })} /></>)
+    const v = render(withHost(<><UserBlock key="a" item={user(MSG)} /><div key="gap" /></>))
+    act(() => { observers[0].cb([{ isIntersecting: true }]) })
+    await flush()
+    const signal = mocks.read.mock.calls[0][1] as AbortSignal
+    v.rerender(both(true)) // b comes while a's read is out
+    await flush()
+    v.rerender(both(false)) // a goes, b still off screen
+    await flush()
+    expect(signal.aborted).toBe(true)
+    expect(mocks.read).toHaveBeenCalledTimes(1)
+  })
+
   it('a tag that goes away before it was seen never reads', async () => {
     const v = render(withHost(<UserBlock item={user(MSG)} />))
     v.unmount()

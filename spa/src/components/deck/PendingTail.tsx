@@ -18,9 +18,10 @@ import { PENDING_USER_BOX, PENDING_USER_BOX_CHAT, PENDING_USER_CAPTION } from '.
 import { UserText } from './UserText'
 import { OWN_TEXT_SOURCES } from '../../lib/conversations/image-sniff'
 
-// shortcut: the daemon calls a peer's wrapper the person's when a preface line or the escaped form comes first (#4575), so a line
-// that holds one is not read for pictures; drop this when the daemon tells them apart.
-const PEER_WRAPPER = /<\\?cross-session-message/
+// COMPAT(queue-peer-preface) revisit:2027-02-28 #4575 修好（daemon 分得出前言之後與跳脫形式的 peer 包裝）之後拿掉
+// A peer's wrapper the daemon still calls the person's: at the start, or after one preface line that ends in a colon, plain or
+// escaped (the transcript's rule, ccnorm leadingPeerWrapper). Such a line is not read for pictures; one quoted mid-sentence is.
+const PEER_WRAPPER = /^\s*(?:[^\n]{0,79}[:：][^\S\n]*\n\s*)?<\\?cross-session-message/u
 
 function HeaderQueuedLine({ item, onTakeBack, busy, layout }: { item: HeaderQueued; onTakeBack?: () => void; busy: boolean; layout: 'deck' | 'chat' }) {
   const t = useI18nStore((s) => s.t)
