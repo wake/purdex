@@ -86,7 +86,7 @@ func TestTombstone_ReplayAfterEvictionNeverTypesAgain(t *testing.T) {
 	if r, ok := q.Lookup("c1"); !ok || r.Phase != PhaseUnknown || r.Status != Unknown {
 		t.Fatalf("lookup after eviction = %+v %v", r, ok)
 	}
-	r, err := q.SubmitFill(context.Background(), "s1", "c1", "hello")
+	r, err := q.SubmitFill(context.Background(), "s1", "c1", "hello", "")
 	if err != nil || r.Status != Unknown || r.Phase != PhaseUnknown {
 		t.Fatalf("replay = %+v %v", r, err)
 	}

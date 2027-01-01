@@ -15,7 +15,7 @@ import (
 // TypedQueue is the part of promptq.Queue the route drives.
 type TypedQueue interface {
 	Lookup(clientMsgID string) (promptq.Result, bool)
-	SubmitFill(ctx context.Context, sessionID, clientMsgID, text string) (promptq.Result, error)
+	SubmitFill(ctx context.Context, sessionID, clientMsgID, text, expect string) (promptq.Result, error)
 	ClearFilled(ctx context.Context, clientMsgID, reason string) (promptq.Result, error)
 	ClearIf(ctx context.Context, sessionID, text string) (promptq.Result, error)
 	MarkEntering(id string) error
@@ -38,6 +38,8 @@ type PaneKeySender interface {
 	SendKeysIfInstanceAndMode(sessionID, expectedInstance, paneID string, keys ...string) error
 	// CheckPaneReady is the same guard with nothing sent.
 	CheckPaneReady(ctx context.Context, sessionID, expectedInstance, paneID string) error
+	// CancelPaneMode leaves copy / view mode under the same generation and session guard.
+	CancelPaneMode(ctx context.Context, sessionID, expectedInstance, paneID string) error
 }
 
 // The daemon reaches this by a type assertion: a missing method would silently turn the typed routes off.

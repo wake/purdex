@@ -46,6 +46,9 @@ var deviceAllowed = map[string]bool{
 	"POST /api/sessions/{code}/read":       true, // read sync (badge spec §7): the phone opened a session; the cursor it read through
 	"GET /api/sessions/{code}/provenance":  true,
 	"GET /api/sessions/{code}/transcript":  true,
+
+	"POST /api/sessions/{code}/submit-reset": true, // /submit, first clearing copy mode and the shown composer text (P2a-2)
+
 	// conversations
 	"GET /api/conversations/{provider}/{session_id}":                      true,
 	"GET /api/conversations/{provider}/{session_id}/subagents/{agent_id}": true,

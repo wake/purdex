@@ -33,7 +33,7 @@
 //   a matcher too (`component: 'ToolUse'`). A Go test over the embedded files keeps it so
 //   (cmd/pdx/plugin/embed_test.go).
 
-import { CAPS, COMPACT_APPEND_DELAY_MS, COMPACT_HOLD_MAX_MS, COMPACT_CONTEXT_URL, COMPACT_CONTEXT_WAIT_MS, compactContextBody, parseCompaction, parseCompactContext, DEFAULT_TIMEOUT_MS, MAX_JOBS_PER_DRAIN, MODEL_SLACK_MS, NEXT_URL, PROMPT_BACKOFF_MS, PROMPT_IDLE_MS, PROMPT_NEXT_URL, PROMPT_RESULT_BUDGET_MS, PROMPT_RESULT_POST_MS, PROMPT_RESULT_RETRY_MS, PROMPT_RESULT_TRIES, PROMPT_RESULT_URL, PROMPT_WAIT_MS, parsePromptJob, promptNextBody, promptResultBody, fillRefusal, cutUtf8, MAX_TYPED_TEXT_BYTES, RESULT_URL, REQUEST_DEADLINE_MS, WAIT_MS, completeRequest, moreOf, nextBody, parseNext, refusedBody, resultBody, shouldAsk } from './workbook.js'
+import { CAPS, COMPACT_APPEND_DELAY_MS, COMPACT_HOLD_MAX_MS, COMPACT_CONTEXT_URL, COMPACT_CONTEXT_WAIT_MS, compactContextBody, parseCompaction, parseCompactContext, DEFAULT_TIMEOUT_MS, MAX_JOBS_PER_DRAIN, MODEL_SLACK_MS, NEXT_URL, PROMPT_BACKOFF_MS, PROMPT_IDLE_MS, PROMPT_NEXT_URL, PROMPT_RESULT_BUDGET_MS, PROMPT_RESULT_POST_MS, PROMPT_RESULT_RETRY_MS, PROMPT_RESULT_TRIES, PROMPT_RESULT_URL, PROMPT_WAIT_MS, parsePromptJob, promptNextBody, promptResultBody, fillRefusal, clearRefusal, composerText, errName, RESULT_URL, REQUEST_DEADLINE_MS, WAIT_MS, completeRequest, moreOf, nextBody, parseNext, refusedBody, resultBody, shouldAsk } from './workbook.js'
 import { createTurnRefusal } from './turn-refusal.js'
 
 const URL = 'http://pdx/mod/v1/events' // the host is not read; the socket is the address
@@ -423,7 +423,7 @@ function pqStart($) {
   const gen = wb.gen
   pq.loop = gen
   $.clock.after(0, () => {
-    void pqLoop($, gen).catch((err) => log($, 'prompt loop failed: ' + String(err))).finally(() => { if (pq.loop === gen) pq.loop = 0 })
+    void pqLoop($, gen).catch((err) => log($, 'prompt loop failed: ' + errName(err))).finally(() => { if (pq.loop === gen) pq.loop = 0 })
   })
 }
 
@@ -465,7 +465,7 @@ async function pqRun($, job) {
     else out = await pqInterrupt($)
   } catch (err) {
     out = pqOut('dropped', job.kind === 'interrupt' ? 'not_running' : 'refused')
-    log($, 'prompt job ' + job.kind + ' failed: ' + String(err))
+    log($, 'prompt job ' + job.kind + ' failed: ' + errName(err))
   }
   // The job has run (or been refused): its report must get through. A lost answer or a busy daemon is tried again, a few
   // times; a 409 means the daemon has settled it already (expired, or the first try did arrive) and there is nothing to
@@ -508,10 +508,9 @@ async function clearIfOurs($, own) {
     const cur = await $.prompt.read()
     if (!isObject(cur) || typeof cur.text !== 'string') return 'failed'
     if (cur.text !== own) return 'gone'
-    await $.prompt.fill({ text: '', mode: 'replace' })
-    return 'cleared'
+    return clearRefusal(await $.prompt.fill({ text: '', mode: 'replace' })) ? 'failed' : 'cleared'
   } catch (err) {
-    log($, 'composer clean-up failed: ' + String(err))
+    log($, 'composer clean-up failed: ' + errName(err))
     return 'failed'
   }
 }
@@ -538,14 +537,15 @@ async function pqSubmit($, job) {
   return pqOut('accepted')
 }
 
-// Typed submit (K-1): the text goes into the empty composer WITHOUT Enter; the daemon presses Enter. Allowed mid-turn
+// Typed submit (K-1): the text goes into the composer (empty, or holding exactly job.expect) WITHOUT Enter; the daemon presses Enter. Allowed mid-turn
 // (fill/read return at once, unlike submit). Never mixes with a draft someone is typing in the terminal. Whatever goes
 // wrong after the fill started, our text is taken back if it is there; if we cannot tell, the report is `unknown`, never
 // `dropped` (a dropped fill promises that nothing was left in the composer).
 async function pqFill($, job) {
   const cur = await $.prompt.read()
+  if (ev.switching || ev.sid !== job.sessionId) return pqOut('dropped', 'session_changed') // again, no await before the fill: the read takes time
   if (!isObject(cur) || typeof cur.text !== 'string') return pqOut('dropped', 'no_composer') // fail closed: we cannot see the composer
-  if (cur.text !== '') return pqOut('dropped', 'input_not_empty')
+  if (cur.text !== '' && cur.text !== job.expect) return pqOut('dropped', 'input_not_empty', composerText(cur.text))
   try {
     const f = await $.prompt.fill({ text: job.text, mode: 'replace' })
     const why = fillRefusal(f)
@@ -553,7 +553,7 @@ async function pqFill($, job) {
     if (f.text !== job.text) return pqCleaned(await clearIfOurs($, f.text), 'fill_mismatch')
     return pqOut('accepted', '', { filledAt: await $.clock.now() }) // right after the fill: the daemon presses Enter only while it is fresh
   } catch (err) {
-    log($, 'prompt job fill failed: ' + String(err))
+    log($, 'prompt job fill failed: ' + errName(err))
     return pqCleaned(await clearIfOurs($, job.text), 'fill_error')
   }
 }
@@ -565,16 +565,15 @@ const pqCleaned = (cleanup, reason) => (cleanup === 'failed' ? pqOut('unknown', 
 async function pqClearIf($, job) {
   const cur = await $.prompt.read()
   if (!isObject(cur) || cur.text !== job.text) return pqOut('dropped', 'not_ours')
-  await $.prompt.fill({ text: '', mode: 'replace' })
-  return pqOut('accepted')
+  const why = clearRefusal(await $.prompt.fill({ text: '', mode: 'replace' }))
+  return why ? pqOut('dropped', why) : pqOut('accepted')
 }
 
-// A read of the composer; a text over the daemon's limit is cut on a character boundary and flagged, not refused.
+// A read of the composer.
 async function pqRead($) {
   const cur = await $.prompt.read()
   if (!isObject(cur) || typeof cur.text !== 'string') return pqOut('dropped', 'no_composer')
-  const text = cutUtf8(cur.text, MAX_TYPED_TEXT_BYTES)
-  return pqOut('accepted', '', text.length === cur.text.length ? { text } : { text, truncated: true })
+  return pqOut('accepted', '', composerText(cur.text))
 }
 
 // The relay state machine and the auto compaction decision live in register.js (which imports this file): it hands over its hooks once, at

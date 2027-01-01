@@ -262,7 +262,12 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
 
 // decodeBodyErr decodes exactly one JSON value; code is "" on success, else the error code and its HTTP status.
 func decodeBodyErr(w http.ResponseWriter, r *http.Request, v any) (status int, code string) {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSubmitBody))
+	return decodeBodyMax(w, r, v, maxSubmitBody)
+}
+
+// decodeBodyMax is decodeBodyErr with the route's own size limit.
+func decodeBodyMax(w http.ResponseWriter, r *http.Request, v any, limit int64) (status int, code string) {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	if err := dec.Decode(v); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {

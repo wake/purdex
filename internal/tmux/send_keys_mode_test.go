@@ -163,3 +163,37 @@ func TestCheckPaneReady_EndedContextIsAnError(t *testing.T) {
 		t.Fatalf("err = %v, want a plain failure", err)
 	}
 }
+
+// CancelPaneMode leaves copy / view mode only, and only on the server and in the session named.
+func TestCancelPaneMode(t *testing.T) {
+	p := catPane(t)
+	x := &tmux.RealExecutor{}
+	p.run("new-session", "-d", "-s", "other", "cat")
+	other := strings.TrimSpace(p.run("display-message", "-p", "-t", "=other:", "#{session_id}"))
+	mode := func() string {
+		return strings.TrimSpace(p.run("display-message", "-p", "-t", p.paneID, "#{pane_mode}"))
+	}
+	cancel := func(sid, inst, pane string) error { return x.CancelPaneMode(context.Background(), sid, inst, pane) }
+	if err := cancel(p.sessionID, p.inst, p.paneID); err != nil {
+		t.Fatalf("no mode: %v", err)
+	}
+	p.run("copy-mode", "-t", p.paneID)
+	for name, c := range map[string]struct{ sid, inst string }{"generation": {p.sessionID, "1:2"}, "session": {other, p.inst}} {
+		if err := cancel(c.sid, c.inst, p.paneID); err != nil || mode() != "copy-mode" {
+			t.Fatalf("wrong %s: err = %v, mode = %q", name, err, mode())
+		}
+	}
+	if err := cancel(p.sessionID, p.inst, p.paneID); err != nil || mode() != "" {
+		t.Fatalf("err = %v, mode = %q", err, mode())
+	}
+	p.run("choose-tree", "-t", p.paneID)
+	if mode() != "tree-mode" {
+		t.Fatalf("mode = %q", mode())
+	}
+	if err := cancel(p.sessionID, p.inst, p.paneID); err != nil || mode() != "tree-mode" {
+		t.Fatalf("a chooser is not to be closed: err = %v, mode = %q", err, mode())
+	}
+	if err := cancel(p.sessionID, p.inst, "%1'"); err == nil {
+		t.Fatal("an unsafe pane id must be an error")
+	}
+}

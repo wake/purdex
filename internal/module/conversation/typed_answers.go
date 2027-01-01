@@ -10,7 +10,8 @@ import (
 	"github.com/wake/purdex/internal/tmux"
 )
 
-// One answer shape for every status of the typed route: {outcome?, mode?, reason?, error?}. A non-2xx answer always carries
+// One answer shape for every status of the typed route: {outcome?, mode?, reason?, error?}; a fill refused for what the
+// composer holds adds {input, input_truncated} (that answer only: no log, no ledger, no stage). A non-2xx answer always carries
 // reason and error (the same code), so the Mac and iOS apps parse one shape. outcome is "refused" when the request was
 // understood and declined, "unknown" / "handed" on 200, and absent for a malformed or unservable request.
 type typedAnswer struct {
@@ -19,10 +20,21 @@ type typedAnswer struct {
 	Reason  string `json:"reason,omitempty"`
 	Error   string `json:"error,omitempty"`
 	Text    string `json:"text,omitempty"` // recall: the queued messages that came back
+	// Input is what the composer holds; the person's words, for the waiting App only.
+	Input          string `json:"input,omitempty"`
+	InputTruncated bool   `json:"input_truncated,omitempty"`
 }
 
 func writeTyped(w http.ResponseWriter, status int, a typedAnswer) {
 	b, _ := json.Marshal(a)
+	if sw, ok := w.(*stageWriter); ok && a.Input != "" {
+		// The stage ledger has no use for the person's words: its copy of the answer carries none.
+		a.Input, a.InputTruncated = "", false
+		short, _ := json.Marshal(a)
+		sw.status = status
+		sw.body.Write(short)
+		w = sw.ResponseWriter
+	}
 	writeJSON(w, status, b)
 }
 

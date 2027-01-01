@@ -17,6 +17,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -49,7 +50,9 @@ const MaxNoticeBytes = 4000
 // interrupt | fill | clear_if | read | compact (text: submit, fill, clear_if; compact accepts with reason now | turn_end). The mod reports with prompt/result
 // {"stream","job_id","status":"accepted|dropped|busy|unknown","reason"?,"filled_at"?,"text"?}: filled_at (unix ms, read from the
 // mod's clock right after a successful fill) on an accepted fill; text on an accepted read. Drop reasons of a fill:
-// session_changed, input_not_empty, dialog_open, no_composer, refused, fill_mismatch; of a clear_if: not_ours.
+// session_changed, input_not_empty (with the composer's text / truncated; the queue answers input_has_attachment for a
+// picture or paste placeholder), dialog_open, no_composer, refused, fill_mismatch; of a clear_if: not_ours, or why the
+// clearing was refused. A fill job's expect names a composer text that may be replaced.
 // A fill result is posted once by the mod (no retries): a lost report is `unknown` here.
 
 // Statuses an App is answered, and a mod reports (accepted | dropped | busy).
@@ -123,6 +126,8 @@ type Job struct {
 	Kind      string `json:"kind"`
 	SessionID string `json:"session_id"`
 	Text      string `json:"text,omitempty"`
+	// Expect (fill): a composer holding exactly this is replaced instead of refused. "" is none; cleared once the row settles.
+	Expect string `json:"expect,omitempty"`
 }
 
 // Outcome is the mod's report.
@@ -169,6 +174,9 @@ type entry struct {
 	settled    bool          // fill only: an open row the sweep gave up on (phase unknown); no longer counted as open
 	done       chan struct{} // closed when state becomes stDone
 	stream     string        // the stream it was handed to
+	input      string        // fill only: the composer text for the waiting request, never part of res
+	cut        bool          // input was truncated
+	gone       bool          // that request has left: nothing more is held for it
 	queuedAt   time.Time
 	handedAt   time.Time
 	finishedAt time.Time
@@ -272,6 +280,7 @@ func (q *Queue) finish(e *entry, res Result) {
 		return
 	}
 	e.state, e.res, e.finishedAt = stDone, res, q.Now()
+	e.job.Expect = "" // composer text: not kept past the row's use
 	if e.job.Kind == KindFill {
 		switch res.Status {
 		case Accepted:
@@ -353,7 +362,6 @@ func (q *Queue) evict(k string, e *entry) {
 	noticeSent := e.job.Kind == KindNotice && e.res.Status != Busy && e.res.Status != Timeout
 	if (e.job.Kind == KindFill || noticeSent) && k != "" {
 		res := q.view(e)
-		res.Text = "" // the answer, not the user's text
 		if res.Phase == PhaseUnknown {
 			res.Status = Unknown // a row the sweep settled: it may or may not have been sent
 		}
@@ -385,17 +393,17 @@ func (q *Queue) tombstone(id string, res Result) {
 // Submit queues a prompt for the session and waits for the mod's report (or the wait to end). clientMsgID identifies the
 // request for the at-most-once ledger. The Result's status is accepted | dropped | busy | timeout | unknown | no_mod.
 func (q *Queue) Submit(ctx context.Context, sessionID, clientMsgID, text string) (Result, error) {
-	return q.submitKeyed(ctx, KindSubmit, sessionID, clientMsgID, text)
+	return q.submitKeyed(ctx, KindSubmit, sessionID, clientMsgID, text, "")
 }
 
 // SubmitFill types text into the session's composer through the mod (no Enter) and waits for the report: accepted carries
 // FilledAt and Phase "filled". It shares Submit's ledger and key space: a repeat of the id answers the recorded phase and
 // never types again. The route drives the later phases with MarkEntering / MarkEntered / MarkCleared / MarkUnknown.
-func (q *Queue) SubmitFill(ctx context.Context, sessionID, clientMsgID, text string) (Result, error) {
+func (q *Queue) SubmitFill(ctx context.Context, sessionID, clientMsgID, text, expect string) (Result, error) {
 	if badText(text) {
 		return Result{Status: Dropped, Reason: "bad_text"}, nil
 	}
-	return q.submitKeyed(ctx, KindFill, sessionID, clientMsgID, text)
+	return q.submitKeyed(ctx, KindFill, sessionID, clientMsgID, text, expect)
 }
 
 // SubmitNotice sends the session a notice as a plugin message and waits for the mod's report: accepted, dropped,
@@ -408,10 +416,10 @@ func (q *Queue) SubmitNotice(ctx context.Context, sessionID, key, text string) (
 	if strings.TrimSpace(text) == "" || len(text) > MaxNoticeBytes {
 		return Result{Status: Dropped, Reason: "bad_text"}, nil
 	}
-	return q.submitKeyed(ctx, KindNotice, sessionID, key, text)
+	return q.submitKeyed(ctx, KindNotice, sessionID, key, text, "")
 }
 
-func (q *Queue) submitKeyed(ctx context.Context, kind, sessionID, clientMsgID, text string) (Result, error) {
+func (q *Queue) submitKeyed(ctx context.Context, kind, sessionID, clientMsgID, text, expect string) (Result, error) {
 	q.mu.Lock()
 	q.sweepLedger()
 	if e, ok := q.ledger[clientMsgID]; ok && clientMsgID != "" {
@@ -442,14 +450,21 @@ func (q *Queue) submitKeyed(ctx context.Context, kind, sessionID, clientMsgID, t
 		q.mu.Unlock()
 		return Result{Status: Busy}, nil // rows that may hold our text are never forgotten, so they are capped instead
 	}
-	e := &entry{key: clientMsgID, job: Job{ID: newID(), Kind: kind, SessionID: sessionID, Text: text}, done: make(chan struct{}), queuedAt: q.Now()}
+	e := &entry{key: clientMsgID, job: Job{ID: newID(), Kind: kind, SessionID: sessionID, Text: text, Expect: expect}, done: make(chan struct{}), queuedAt: q.Now()}
 	if clientMsgID != "" {
 		q.ledger[clientMsgID] = e
 	}
 	q.queues[sessionID] = append(q.queues[sessionID], e)
 	q.signal(sessionID)
 	q.mu.Unlock()
-	return q.await(ctx, e), nil
+	r := q.await(ctx, e)
+	q.mu.Lock() // this request takes the composer text once; whether it got an answer or left, nothing is held after
+	if r.Status == Dropped {
+		r.Text, r.Truncated = e.input, e.cut
+	}
+	e.input, e.cut, e.gone = "", false, true
+	q.mu.Unlock()
+	return r, nil
 }
 
 // Interrupt asks the mod to abort the session's running turn; there is no ledger (an abort twice is harmless).
@@ -680,10 +695,26 @@ func (q *Queue) Result(stream, jobID string, o Outcome) error {
 	case Unknown: // the mod could not tell what its job left in the composer
 		q.finish(e, Result{Status: Unknown, Reason: o.Reason})
 	default:
-		q.finish(e, Result{Status: Dropped, Reason: o.Reason})
+		res := Result{Status: Dropped, Reason: o.Reason}
+		if e.job.Kind == KindFill && o.Reason == "input_not_empty" {
+			// Parked for the waiting request, never in res. The attachment reason is decided here: every later answer agrees.
+			if !e.gone {
+				e.input, e.cut = o.Text, o.Truncated
+			}
+			if HasAttachment(o.Text) {
+				res.Reason = "input_has_attachment"
+			}
+		}
+		q.finish(e, res)
 	}
 	return nil
 }
+
+var attachmentRe = regexp.MustCompile(`\[(Image|Pasted text|\.\.\.Truncated text) #[0-9]`)
+
+// HasAttachment: the composer shows a picture or a paste by a placeholder, which typing the text back would not restore. A
+// person who typed the same characters is taken for one too (the careful side).
+func HasAttachment(text string) bool { return attachmentRe.MatchString(text) }
 
 // badText: a fill / clear_if text the mod would refuse (blank, or over MaxTextBytes bytes) is refused here at once.
 func badText(text string) bool {
