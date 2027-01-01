@@ -203,6 +203,10 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
     askWanted(key, rt)
   }
 
+  /** A page of another epoch (a daemon restart): connecting from the held cursor keeps a history window (#4589); else the newest window. */
+  const rereadRewritten = (key: string, rt: Runtime) =>
+    get().byKey[key]?.doc.detached && get().byKey[key]?.doc.cursor ? connectAsReturn(key, rt) : rereadNewest(key, rt)
+
   async function connect(key: string, rt: Runtime): Promise<void> {
     if (rt.stopped) return
     const attempt = ++rt.attempt
@@ -317,7 +321,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
         clearTimeout(deadline)
         if (rt.nav === ac) rt.nav = null
         if (runtimes.get(key) === rt) patch(key, () => ({ paging: false })) // also when a jump aborted it: paging must not stay set
-        if (rewritten && !rt.returning && runtimes.get(key) === rt) void rereadNewest(key, rt)
+        if (rewritten && !rt.returning && runtimes.get(key) === rt) void rereadRewritten(key, rt)
         else askWanted(key, rt)
       }
     },
@@ -358,7 +362,7 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
           patch(key, () => ({ pagingNewer: false }))
           // no await since the patch that joined: the old stream cannot move the cursor back to the present before this reads from it
           if (joined) void connectAsReturn(key, rt)
-          else if (rewritten && !rt.returning) void rereadNewest(key, rt)
+          else if (rewritten && !rt.returning) void rereadRewritten(key, rt)
         }
         askWanted(key, rt)
       }
@@ -449,8 +453,9 @@ export const useConversationStore = create<ConversationState>()((set, get) => {
       rt.nav?.abort()
       rt.nav = null
       rt.pageWanted.clear() // the window these were for is being left
-      // a read of the newest window already out is this one too; one that failed and waits for its retry is started over now
-      await (rt.returning ?? rereadNewest(key, rt))
+      const held = get().byKey[key]?.doc
+      // A newest read already out is this one too. Still detached with a cursor, what is out keeps that window (#4589): start over instead.
+      await ((held?.detached && held.cursor ? null : rt.returning) ?? rereadNewest(key, rt))
       const doc = get().byKey[key]?.doc
       // A newest read empties the cursor, so there empty means it failed. A shared resume of a joined window keeps its cursor: true even
       // when that read failed (the window is the newest stretch already, the retry fills in the changes). No caller uses the value today.

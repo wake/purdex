@@ -292,4 +292,24 @@ describe('FindBar: seek', () => {
     expect(scrolled).toEqual([])
     expect(onJump).not.toHaveBeenCalled()
   })
+
+  // #4573: a step that wraps round to the same match changes nothing the scrolling effect watches, yet the reader may have scrolled away.
+  it.each([['next', false], ['previous', true]])('%s with a single match scrolls back to it', (_name, shiftKey) => {
+    mountBar()
+    act(() => patchFind(KEY, { query: 'needle one' }))
+    scrolled.length = 0
+    onJump.mockClear()
+    fireEvent.keyDown(input(), { key: 'Enter', shiftKey })
+    fireEvent.keyDown(input(), { key: 'Enter', shiftKey })
+    expect(scrolled).toEqual(['u:a', 'u:a'])
+    expect(onJump).toHaveBeenCalledTimes(2)
+  })
+
+  it('with several matches a step scrolls once, and a render without a step scrolls nowhere', () => {
+    mountBar()
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(scrolled).toEqual(['u:b'])
+    act(() => patchFind(KEY, { sel: { unitId: 'u:a', ordinal: 0, unitPos: 0 } }))
+    expect(scrolled).toEqual(['u:b'])
+  })
 })

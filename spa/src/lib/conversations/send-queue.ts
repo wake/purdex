@@ -390,7 +390,9 @@ export class SendQueue {
     for (const e of this.list) {
       if (e.state === 'superseded') continue
       let s: Stage | undefined
-      for (let i = e.ids.length - 1; i >= 0 && !s; i--) s = stages[e.ids[i]]
+      // a retry that did not get it through: only its own id speaks, not an earlier attempt's `failed/busy`
+      const from = e.state === 'failed' || e.state === 'maybe' ? e.ids.length - 1 : 0
+      for (let i = e.ids.length - 1; i >= from && !s; i--) s = stages[e.ids[i]]
       if (!s) {
         // The ledger lost what it had told (the daemon restarted, or forgot the id): where the message is is not known any more, and its text must not settle it.
         // A failure both the answer and the ledger told stands; a `failed` stage on a `maybe` / `sent` entry does not (mark and buttons would disagree).
@@ -655,6 +657,7 @@ export class SendQueue {
     else if (mayHaveRun(o)) e.state = 'maybe'
     else e.state = 'failed'
     if (e.state === 'failed') e.lost = undefined // a refusal is an answer: nothing left to judge
+    if (e.state !== 'sent' && e.ids.length > 1 && e.stage?.stage === 'failed' && e.stage.reason === 'busy') e.stage = undefined // an earlier attempt's
     this.recover(e) // the stage may have beaten the answer
     this.emit()
     this.pump()

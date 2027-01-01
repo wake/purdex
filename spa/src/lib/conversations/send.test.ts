@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import en from '../../locales/en.json'
+import zhTW from '../../locales/zh-TW.json'
 import { DestructiveGuard, SUBMIT_TIMEOUT_MS, interruptSession, outcomeMessage, submitTyped, typedSendPort, mayHaveRun } from './send'
 import { isDestructive, normalizePrompt, planSend } from './send-plan'
 
@@ -46,7 +48,19 @@ describe('outcomeMessage', () => {
       { kind: 'rejected', status: 503, code: 'unavailable' }, { kind: 'network' },
     ] as const).map((o) => outcomeMessage(o).key)
     expect(new Set(keys).size).toBe(keys.length)
-    expect(outcomeMessage({ kind: 'dropped', reason: 'session_changed' }).params).toEqual({ reason: 'session_changed' })
+    expect(outcomeMessage({ kind: 'dropped', reason: 'session_changed' })).toEqual({ key: 'deck.send.refused.owner_changed', tone: 'error' })
+  })
+})
+
+// #4566: a code of the mod's is never words for a person.
+describe('outcomeMessage — a dropped interrupt', () => {
+  it.each([['not_running', 'deck.send.refused.not_running', 'warn'], ['weird_code', 'deck.send.refused_other', 'error']] as const)('%s is said in words', (reason, key, tone) => {
+    expect(outcomeMessage({ kind: 'dropped', reason })).toEqual({ key, tone })
+  })
+
+  // the mod also answers `not_running` when the interrupt call threw: the words must not promise that nothing is running
+  it('not_running does not say the turn is over', () => {
+    expect([en['deck.send.refused.not_running'], zhTW['deck.send.refused.not_running']]).toEqual(['Nothing was stopped; if it is still running, check the terminal', '沒有停下任何東西；如果還在執行，請看終端機'])
   })
 })
 

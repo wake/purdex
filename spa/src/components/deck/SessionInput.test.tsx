@@ -252,6 +252,16 @@ describe('SessionInput outcomes', () => {
     expect(screen.getByRole('textbox')).toBeInTheDocument()
   })
 
+  // #4566
+  it.each([['not_running', 'Nothing was stopped; if it is still running, check the terminal'], ['weird_code', 'Not sent; check the terminal']])('Stop dropped as %s is said in words, never the code', async (reason, words) => {
+    fetchMock.mockImplementation(() => answer(200, { status: 'dropped', reason }))
+    render(ui())
+    fireEvent.click(screen.getByRole('button', { name: /^(stop|interrupt)$/i }))
+    await tick(0)
+    expect(screen.getByTestId('session-input-hint')).toHaveTextContent(words)
+    expect(document.body.textContent).not.toContain(reason)
+  })
+
   it('Interrupt posts to /interrupt and says so', async () => {
     fetchMock.mockImplementationOnce(() => answer(200, { status: 'accepted' })) // the mod route's own answer shape
     render(ui())
