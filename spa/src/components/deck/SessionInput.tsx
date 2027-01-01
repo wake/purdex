@@ -10,7 +10,7 @@ import { reconcileAttachments, readAttachments, removeAttachment, removeAttachme
 import { registerDropTarget } from '../../lib/conversations/pane-drop'
 import { pickAdapter } from '../../lib/conversations/deck-adapter'
 import { paneSendTarget, terminalAdapter } from '../../lib/conversations/terminal-adapter'
-import { startUploads, subscribeUploads, takeUnseenFailures, useUploads } from '../../lib/conversations/attachment-upload'
+import { startUploads, subscribeUploads, takeUnseenFailures, uploadsOf, useUploads } from '../../lib/conversations/attachment-upload'
 import { caretAfter, type Landing } from '../../lib/conversations/insertion-anchor'
 import { draftKey, readDraft, writeDraft } from '../../lib/conversations/draft-memory'
 import { clearDraft, discardCleared, hasCleared, undoClear, useHasCleared } from '../../lib/conversations/draft-clear'
@@ -104,7 +104,6 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
   // Send now (D8): Ctrl+Enter, or Ctrl+X then Ctrl+S inside the chord window. The live capability decides: without it Ctrl+Enter is a plain Enter.
   const canSendNow = adapter.sendNow !== undefined && capabilities?.send_now === 'keys'
   const chordAt = useRef<number | null>(null)
-  const sendNowOut = useRef(false)
   const [chips, setChips] = useState<readonly Attachment[]>(() => readAttachments(dKey))
   const fileInput = useRef<HTMLInputElement>(null)
   const box = useRef<HTMLTextAreaElement>(null)
@@ -223,11 +222,21 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
   const undo = (id: string) => { takeBackHeld(dKey, queue, id) }
   const tb = useTakeBackState(dKey)
   const interrupt = async () => setHint(outcomeMessage(await queue.interrupt()))
-  const sendNow = async () => {
-    if (!adapter.sendNow || sendNowOut.current) return // one request at a time, however many presses
-    sendNowOut.current = true
-    try { setHint(sendNowMessage(await adapter.sendNow())) } finally { sendNowOut.current = false }
-  }
+  // The queue remembers a press and runs it once, maybe long after (send-now-intent.ts); how it ended is taken from it once, here or on return.
+  useEffect(() => {
+    const tell = () => {
+      const n = queue.takeSendNowNotice()
+      if (!n) return
+      if (n.kind !== 'nothing_to_send') { setHint(sendNowMessage(n)); return }
+      // it never sends the draft: say so when there is one, read as it is now
+      const text = readDraft(dKey) ?? ''
+      const drafted = text.trim() !== '' || visibleAttachments(text, readAttachments(dKey)).length > 0 || uploadsOf(dKey).length > 0
+      setHint(drafted ? { key: 'deck.sendnow.draft_only', tone: 'warn' } : null)
+    }
+    tell()
+    return queue.subscribe(tell)
+  }, [queue, dKey])
+  const sendNow = () => { if (adapter.sendNow) queue.sendNow(adapter.sendNow) }
 
   const hintText = hint ? t(hint.key, hint.params) : ''
   return (
@@ -296,7 +305,7 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
                   const k = sendNowKey(e, chordAt.current, Date.now())
                   chordAt.current = k.armedAt
                   // a held key repeats keydown: it is one press (the repeats neither send again nor fall into the plain Enter)
-                  if (k.action === 'send_now') { e.preventDefault(); if (!e.repeat) void sendNow(); return }
+                  if (k.action === 'send_now') { e.preventDefault(); if (!e.repeat) sendNow(); return }
                 }
                 if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); return }
                 // Esc clears the draft and its attachments (undo for a few seconds); with nothing to clear it does nothing at all

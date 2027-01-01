@@ -2981,6 +2981,7 @@
   "deck.sendnow.refused.no_instance": "This terminal was not found; nothing was sent",
   "deck.sendnow.refused.daemon_outdated": "This host's daemon is too old for send now",
   "deck.sendnow.refused.busy": "Busy; try again shortly",
+  "deck.sendnow.refused.offline": "The link is down; nothing was sent",
   "deck.sendnow.refused.other": "Not sent now ({{code}})",
   "deck.recall.title": "Click to take it back",
   "deck.recall.input_not_empty": "The terminal input has text; nothing was taken back",

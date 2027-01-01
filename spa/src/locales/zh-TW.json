@@ -2981,6 +2981,7 @@
   "deck.sendnow.refused.no_instance": "找不到這個終端機，沒有送出",
   "deck.sendnow.refused.daemon_outdated": "這台主機的 daemon 太舊，沒有立刻送出的功能",
   "deck.sendnow.refused.busy": "忙碌中，稍後再試",
+  "deck.sendnow.refused.offline": "連線中斷，沒有送出",
   "deck.sendnow.refused.other": "沒有立刻送出（{{code}}）",
   "deck.recall.title": "點一下拉回",
   "deck.recall.input_not_empty": "終端機輸入框有字，沒有拉回",

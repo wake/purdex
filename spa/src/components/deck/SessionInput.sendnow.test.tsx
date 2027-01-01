@@ -8,6 +8,7 @@ import { clearAllDrafts, draftKey, readDraft } from '../../lib/conversations/dra
 import { UNDO_MS, clearAllSendQueues, sendQueueFor } from '../../lib/conversations/send-queue'
 import { bindAdapter, clearAllAdapters } from '../../lib/conversations/deck-adapter'
 import { terminalAdapter } from '../../lib/conversations/terminal-adapter'
+import { unboundSendPort } from '../../lib/conversations/send'
 import { clearAllTakeBack } from '../../lib/conversations/take-back'
 import { CHORD_MS } from '../../lib/conversations/send-now-keys'
 import type { Capabilities } from '../../lib/conversations/types'
@@ -23,6 +24,8 @@ let sendNowAnswer: () => Promise<Response>
 
 function mount(capabilities: Capabilities = { send: 'keys', send_now: 'keys' }) {
   bindAdapter(KEY, terminalAdapter(H, SID, undefined, () => ({ code: 'dev001', instance: 'g1' })))
+  // a send now runs only while the pane reports that it is watching (the driver's job in the app)
+  sendQueueFor(KEY, () => unboundSendPort(H, SID)).setEvidence({ items: [], stages: {}, shownRows: [], rawRows: [], queueCut: false, coveredFrom: Infinity, live: true, linked: true })
   return render(<SessionInput paneKey={PANE} hostId={H} sessionId={SID} capabilities={capabilities} onSwitchToTerminal={() => {}} />)
 }
 const ctrl = (key: string) => fireEvent.keyDown(box(), { key, ctrlKey: true })
@@ -92,12 +95,27 @@ describe('send now by key', () => {
   it.each([
     ['input_not_empty', 'The desktop input box has unsent text'],
     ['waiting', 'Waiting for you in the terminal'],
-    ['nothing_queued', 'Nothing is queued'],
   ])('a refusal (%s) shows its text', async (reason, text) => {
     sendNowAnswer = () => Promise.resolve(new Response(JSON.stringify({ outcome: 'refused', reason }), { status: 409 }))
     mount()
     await act(async () => { ctrl('Enter'); await vi.advanceTimersByTimeAsync(0) })
     expect(screen.getByText(new RegExp(text))).toBeTruthy()
+  })
+
+  it('with nothing queued and an empty box says nothing', async () => {
+    sendNowAnswer = () => Promise.resolve(new Response(JSON.stringify({ outcome: 'refused', reason: 'nothing_queued' }), { status: 409 }))
+    mount()
+    await act(async () => { ctrl('Enter'); await vi.advanceTimersByTimeAsync(0) })
+    expect(calls('send-now')).toHaveLength(1)
+    expect(screen.queryByTestId('session-input-hint')).toBeNull()
+  })
+
+  it('with nothing queued and a draft says the draft has not been sent', async () => {
+    sendNowAnswer = () => Promise.resolve(new Response(JSON.stringify({ outcome: 'refused', reason: 'nothing_queued' }), { status: 409 }))
+    mount()
+    fireEvent.change(box(), { target: { value: 'half' } })
+    await act(async () => { ctrl('Enter'); await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByText('The text in the box has not been sent yet')).toBeTruthy()
   })
 
   it('without the capability Ctrl+Enter is today\'s Enter: the draft is submitted', async () => {
