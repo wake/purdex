@@ -168,6 +168,16 @@ describe('what is written', () => {
     expect(main.held()).toEqual([])
   })
 
+  it('what a judgement takes off the remembered ones is written, with no change of the queue', async () => {
+    const p = openPage()
+    await flush()
+    record([heldEntry('a')])
+    p.q.setStagesMode(false)
+    p.q.setStagesMode(true)
+    p.see(byId(st('a', 'read', { item_id: 'u1' })))
+    expect(main.held()).toEqual([])
+  })
+
   it('a text over the limit is left out, the rest is written', async () => {
     const p = openPage()
     await flush()
@@ -222,13 +232,14 @@ describe('what is written', () => {
     expect(main.held()).toEqual([])
   })
 
-  it('a message waiting to retry a busy refusal is dropped from the copy when its queue leaves', async () => {
+  it('a message waiting to retry a busy refusal is not stored', async () => {
     const p = openPage({ pinned: false })
     await flush()
     p.q.enqueue('hi')
     await vi.advanceTimersByTimeAsync(UNDO_MS)
     p.calls[0].resolve({ kind: 'refused', reason: 'busy', status: 429 })
     await flush()
+    expect(main.held()).toEqual([])
     releaseSendQueues(() => true)
     expect(main.held()).toEqual([])
   })

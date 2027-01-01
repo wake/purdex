@@ -79,6 +79,18 @@ describe('while the read has not come back', () => {
     expect(p.q.entries()[0].stage?.reason).toBe('ledger_lost')
   })
 
+  it('what was held back is judged as soon as the read is over', async () => {
+    const reply = deferred<HeldPart[] | null>()
+    main.take.mockImplementationOnce(() => reply.promise)
+    const p = openPage({ pinned: false })
+    const b = await lostB(p)
+    itemArrives(p, late())
+    expect(ids(p)).toEqual([b])
+    reply.resolve([])
+    await flush()
+    expect(ids(p)).toEqual([])
+  })
+
   it('a row seen in one frame is noted: the message is not called not delivered', async () => {
     const reply = deferred<HeldPart[] | null>()
     main.take.mockImplementationOnce(() => reply.promise)
