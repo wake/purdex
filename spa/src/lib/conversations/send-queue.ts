@@ -68,6 +68,8 @@ export interface QueueEntry {
   outcome?: SendOutcome
   /** The box as it was when this was queued, kept while the message can still come back (the send buffer, in flight): what a recall puts back. Let go when the daemon takes the message or it is dropped. */
   held?: HeldDraft
+  /** The person pressed to send it again: the daemon refuses it when the pane shows another conversation by now. */
+  resent?: true
   /** Sent as 「重置後送出」: a busy retry keeps it; 「再試一次」 makes an entry without it. */
   reset?: Reset
   /** The id of the message that replaced this one after a manual resend (the old entry is kept for the audit trail). */
@@ -267,7 +269,7 @@ export class SendQueue {
     e.state = 'superseded'
     e.supersededBy = next
     e.outcome = undefined // it may hold the composer's text, which lives only while its bubble shows it
-    this.list.splice(i + 1, 0, { id: next, ids: [next], text: e.text, state: 'undo', createdAt: at, undoUntil: at, startedAt: at, ...(reset ? { reset } : {}) })
+    this.list.splice(i + 1, 0, { id: next, ids: [next], text: e.text, state: 'undo', createdAt: at, undoUntil: at, startedAt: at, resent: true, ...(reset ? { reset } : {}) })
     this.emit()
     this.pump()
     return next
@@ -619,7 +621,7 @@ export class SendQueue {
     e.startedAt = this.now()
     this.emit()
     const id = e.ids[e.ids.length - 1]
-    void (e.reset ? this.port.submit(e.text, id, { reset: e.reset }) : this.port.submit(e.text, id)).then((o) => this.settle(e, o))
+    void (e.resent ? this.port.submit(e.text, id, { sameSession: true, ...(e.reset ? { reset: e.reset } : {}) }) : this.port.submit(e.text, id)).then((o) => this.settle(e, o))
   }
 
   /** The retry timer fired: the next attempt, under the id chosen when it was scheduled. */

@@ -117,3 +117,14 @@ describe('the composer text does not outlive the bubble that shows it', () => {
     expect(JSON.stringify(departedOf(conversationOf(KEY))?.entries)).not.toContain('zq-synthetic-draft')
   })
 })
+
+describe('a press to send again stays on this conversation', () => {
+  it('the first send does not name it; 「再試一次」 and its busy retry do', async () => {
+    const { q, id } = await refusedOnce('owner_changed', {})
+    expect(bodyOf(0)).not.toHaveProperty('expected_session_id')
+    fetchMock.mockImplementationOnce(answer(429, refusedBody('busy'))).mockImplementation(answer(200, { outcome: 'handed' }))
+    q.resend(id)
+    await tick(1000)
+    expect([bodyOf(1).expected_session_id, bodyOf(2).expected_session_id]).toEqual([SID, SID])
+  })
+})
