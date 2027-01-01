@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -48,7 +49,12 @@ func newCallersFixture(t *testing.T, engineErr error) *callersFixture {
 	require.NoError(t, os.Symlink(f.root, f.rootLink))
 	require.NoError(t, os.Symlink(f.dataDir, f.dataLink))
 	cfg.DataDir, cfg.Nex.RepoRoots, cfg.Nex.ServiceRoots = f.dataLink, []string{f.rootLink}, []string{f.serviceRoot}
-	f.m.logf = func(format string, a ...any) { fmt.Fprintf(&f.logs, format+"\n", a...) }
+	var mu sync.Mutex
+	f.m.logf = func(format string, a ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		fmt.Fprintf(&f.logs, format+"\n", a...)
+	}
 	f.m.assemble = newFakeAssemble(&f.assembled, noopEngine(), engineErr)
 	require.NoError(t, f.m.Init(newTestCore(&cfg)))
 	t.Cleanup(func() { f.m.Close() })

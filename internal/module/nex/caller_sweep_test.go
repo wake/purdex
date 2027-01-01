@@ -26,12 +26,17 @@ type fakeRuns struct {
 	rows                      map[string]store.Execution
 	turns                     map[string]store.Turn // the running one, by execution
 	waiting                   []string
+	reading                   func() // at each look at what runs
+	gets, failGet             int    // every failGet-th Get fails
 	getErr, turnsErr, waitErr error
 }
 
 func (s *fakeRuns) Get(_ context.Context, id string) (store.Execution, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.gets++; s.failGet != 0 && s.gets%s.failGet == 0 {
+		return store.Execution{}, errors.New("busy")
+	}
 	if s.getErr != nil {
 		return store.Execution{}, s.getErr
 	}
@@ -47,6 +52,9 @@ func (*fakeRuns) List(context.Context, store.ListOptions) (store.ListPage, error
 }
 
 func (s *fakeRuns) RunningTurns(context.Context) (out []store.Turn, err error) {
+	if s.reading != nil {
+		s.reading()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, t := range s.turns {
@@ -174,10 +182,11 @@ func TestSweep_TurnOver(t *testing.T) {
 func TestSweep_ReadErrors(t *testing.T) {
 	boom := errors.New(secretMail)
 	for name, spoil := range map[string]func(*sweepFixture){
-		"waiting": func(f *sweepFixture) { f.runs.waitErr = boom },
-		"running": func(f *sweepFixture) { f.runs.turnsErr = boom },
-		"rows":    func(f *sweepFixture) { f.runs.getErr = boom },
-		"callers": func(f *sweepFixture) { require.NoError(t, f.m.callers.Close()) },
+		"waiting":  func(f *sweepFixture) { f.runs.waitErr = boom },
+		"running":  func(f *sweepFixture) { f.runs.turnsErr = boom },
+		"rows":     func(f *sweepFixture) { f.runs.getErr = boom },
+		"callers":  func(f *sweepFixture) { require.NoError(t, f.m.callers.Close()) },
+		"a caller": func(f *sweepFixture) { f.runs.reading = func() { f.m.callers.Close() } },
 	} {
 		f := newSweepFixture(t)
 		f.runs.run("e", f.self, f.now.Add(-long))
@@ -217,7 +226,44 @@ func TestSweep_Escalates(t *testing.T) {
 	assert.Equal(t, []string{"chat turn_timeout_terminated 200  e"}, auditLines(t, f.m, f.id)[1:])
 }
 
-// A lease that cannot be had says nothing about the turn.
+// A caller that is made while the sweep looks is one.
+func TestSweep_NewCaller(t *testing.T) {
+	f := newSweepFixture(t)
+	f.runs.reading = func() {
+		f.runs.reading = nil
+		id, _ := f.create(t, "new")
+		f.runs.run("e", callerPrincipal(f.m.opts.Config.HostID, id), f.now)
+	}
+	f.once()
+	assert.Contains(t, f.runs.rows, "e")
+	assert.Empty(t, f.svc.Calls())
+}
+
+// The turn ends and another begins while the sweep takes the lease to end the execution.
+func TestSweep_TurnOverBeforeForce(t *testing.T) {
+	f := newSweepFixture(t)
+	f.runs.run("e", f.self, f.now.Add(-long))
+	f.sweep.tries["e"] = stopTries{"t-e", callerStopTries}
+	f.svc.onRecord = func(string) {
+		f.runs.mu.Lock()
+		defer f.runs.mu.Unlock()
+		f.runs.turns["e"] = store.Turn{ID: "t2", ExecutionID: "e", StartedAt: f.now.UnixMilli()}
+	}
+	f.once()
+	assert.Equal(t, []string{"acquire", "release"}, f.svc.Calls())
+}
+
+// The daemon stops while the sweep takes the lease.
+func TestSweep_StoppedBeforeTheCall(t *testing.T) {
+	f := newSweepFixture(t)
+	f.runs.run("e", f.self, f.now.Add(-long))
+	ctx, cancel := context.WithCancel(context.Background())
+	f.svc.onRecord = func(string) { cancel() }
+	f.sweep.once(ctx)
+	assert.Equal(t, []string{"acquire", "release"}, f.svc.Calls())
+}
+
+// A lease that cannot be had, or is lost again, says nothing about the turn.
 func TestSweep_NoLease(t *testing.T) {
 	f := newSweepFixture(t)
 	f.runs.run("e", f.self, f.now.Add(-long))
@@ -227,8 +273,17 @@ func TestSweep_NoLease(t *testing.T) {
 	}
 	assert.Empty(t, f.interrupted())
 	f.svc.acquireErr = nil
-	f.once()
-	assert.Equal(t, []string{"e t-e"}, f.interrupted())
+	f.runs.gets, f.runs.failGet = 0, 2 // the one right before it is asked
+	for range callerStopTries + 1 {
+		f.once()
+	}
+	assert.Empty(t, f.interrupted())
+	f.runs.failGet = 0
+	f.svc.interruptErr = store.ErrLeaseMismatch
+	for range callerStopTries + 1 {
+		f.once()
+	}
+	assert.Len(t, f.interrupted(), callerStopTries+1)
 	assert.Empty(t, f.svc.TerminateIDs())
 }
 
@@ -348,7 +403,36 @@ func TestRevoke_Failed(t *testing.T) {
 	assert.Contains(t, f.revoke(t), `"pending":true`, "what runs cannot be read")
 }
 
-// It answers in time, whatever the engine does.
+// The sweep is ending the execution already: the revocation waits for that, and does not do it again.
+func TestRevoke_RacesSweep(t *testing.T) {
+	f := newSweepFixture(t)
+	f.runs.run("e", f.self, f.now)
+	_, err := f.m.callers.Revoke(f.id)
+	require.NoError(t, err)
+	in, gate := make(chan struct{}, 2), make(chan struct{})
+	f.svc.onTerminate = func(execution.TerminateRequest) {
+		in <- struct{}{}
+		<-gate
+		f.runs.mu.Lock()
+		defer f.runs.mu.Unlock()
+		f.runs.rows["e"] = store.Execution{ID: "e", PrincipalID: f.self, State: store.StateTerminated}
+	}
+	swept, revoked := make(chan struct{}), make(chan string, 1)
+	go func() { defer close(swept); f.once() }()
+	<-in
+	go func() { revoked <- f.do(adminCtx, "DELETE", "/api/nex-callers/"+f.id, "").Body.String() }()
+	select {
+	case <-in:
+		t.Error("both at once")
+	case <-time.After(100 * time.Millisecond): // passes however slow the host is
+	}
+	close(gate)
+	<-swept
+	assert.JSONEq(t, `{"revoked":false,"stopped":["e"],"failed":[],"pending":false,"engine":true}`, <-revoked)
+	assert.Equal(t, []string{"e"}, f.svc.TerminateIDs())
+}
+
+// It answers in time, whatever the engine does, and whoever has the database of the audit.
 func TestRevoke_EngineHangs(t *testing.T) {
 	f := newSweepFixture(t)
 	f.m.callerRevokeWait = 100 * time.Millisecond
@@ -356,6 +440,13 @@ func TestRevoke_EngineHangs(t *testing.T) {
 	f.svc.terminateGate = make(chan struct{})
 	defer close(f.svc.terminateGate)
 	assert.JSONEq(t, `{"revoked":true,"stopped":[],"failed":["e"],"pending":false,"engine":true}`, f.revoke(t))
+
+	f = newSweepFixture(t)
+	f.runs.run("e", f.self, f.now)
+	release := holdAudits(t, f.m)
+	assert.Contains(t, f.revoke(t), `"stopped":["e"]`)
+	release()
+	assert.Contains(t, auditLines(t, f.m, f.id), "chat revoked 200  e")
 }
 
 // An execution that is being made when its caller is revoked is there, and ended, when the revocation is answered.
