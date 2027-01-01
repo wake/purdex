@@ -11,7 +11,7 @@ import { workerEndedKind } from '../nex/worker-ended'
 import { liveWorkerSummary, rowWorkerSummary } from '../nex/worker-summary'
 import { paneDisplayLabelNow } from '../pane-display-label'
 import type { TFunction } from '../pane-labels'
-import { collectLeaves } from '../pane-tree'
+import { collectLeaves, findPane } from '../pane-tree'
 import { isRefShownNow } from '../shown-hosts'
 
 // What main's menu takes (electron/browser-pick-menu.ts).
@@ -47,6 +47,13 @@ function conversationIn(tabId: string, { id, content }: Pane): { hostId: string;
       ? { hostId, conversation: [content.kind, hostId, executionId].join('\0') } : null
   }
   return null
+}
+
+/** The conversation a pane offers now, if it offers one: for a target that was chosen, wherever the list would have it by now. */
+export function conversationAt(tabId: string, paneId: string): string | undefined {
+  const tab = useTabStore.getState().tabs[tabId]
+  const pane = tab && findPane(tab.layout, paneId)
+  return pane && conversationIn(tabId, pane)?.conversation
 }
 
 /** Those of the tab of `fromPaneId` first, then in the order of the tabs. */

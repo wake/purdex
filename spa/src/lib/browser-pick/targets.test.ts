@@ -4,7 +4,7 @@ import { useExecutionListStore } from '../../stores/useExecutionListStore'
 import { useExecutionStore } from '../../stores/useExecutionStore'
 import { useTabStore } from '../../stores/useTabStore'
 import { createTab, type PaneContent, type Tab } from '../../types/tab'
-import { pickTargets } from './targets'
+import { conversationAt, pickTargets } from './targets'
 
 const h = vi.hoisted(() => ({ hidden: new Set<string>(), ready: new Set<string>(), labels: new Map<string, string>() }))
 vi.mock('../shown-hosts', async (orig) => ({ ...(await orig<typeof import('../shown-hosts')>()), isRefShownNow: (ref: string) => !h.hidden.has(ref) }))
@@ -104,5 +104,11 @@ describe('pickTargets', () => {
     h.labels.set('e0', 'x'.repeat(300))
     const targets = pickTargets('b', t)
     expect([targets.length, targets[0].label.length]).toEqual([30, 200])
+  })
+
+  it('conversationAt finds a pane the list has no room for, and nothing where there is no conversation', () => {
+    show([['b', BROWSER]], ...Array.from({ length: 31 }, (_, i): [string, PaneContent][] => [[`p${i}`, worker(`e${i}`)]]))
+    expect(['p0', 'p30'].map((id, i) => conversationAt(i ? 't31' : 't1', id))).toEqual(['execution\0h1\0e0', 'execution\0h1\0e30'])
+    expect([conversationAt('t0', 'b'), conversationAt('t1', 'p30'), conversationAt('gone', 'p0')]).toEqual([undefined, undefined, undefined])
   })
 })

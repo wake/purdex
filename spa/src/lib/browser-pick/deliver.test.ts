@@ -5,7 +5,10 @@ import { deliverPicked } from './deliver'
 import type { PickTarget } from './targets'
 
 const h = vi.hoisted(() => ({ targets: [] as PickTarget[], insert: vi.fn(), activate: vi.fn() }))
-vi.mock('./targets', () => ({ pickTargets: () => h.targets }))
+vi.mock('./targets', () => ({
+  pickTargets: () => h.targets,
+  conversationAt: (tabId: string, paneId: string) => h.targets.find((x) => x.tabId === tabId && x.paneId === paneId)?.conversation,
+}))
 vi.mock('../conversations/pane-composer', () => ({ insertIntoPane: h.insert }))
 vi.mock('../open-session-tab', () => ({ activateTabPane: h.activate }))
 vi.mock('../host-look', () => ({ hostLookOf: (ref: string) => ref, hostLabel: (ref: string) => ref }))

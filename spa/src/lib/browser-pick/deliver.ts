@@ -7,7 +7,7 @@ import { activateTabPane } from '../open-session-tab'
 import type { TFunction } from '../pane-labels'
 import { findPane } from '../pane-tree'
 import { elementMessage, type Picked } from './element-message'
-import { pickTargets } from './targets'
+import { conversationAt, pickTargets } from './targets'
 
 const THIS_MAC = '執行 App 的這台 Mac'
 
@@ -28,10 +28,10 @@ export async function deliverPicked(paneId: string, picked: Picked, t: TFunction
     ? here[0].paneId
     : await window.electronAPI?.browserViewPickTarget?.(paneId, targets.map((target) => ({ id: target.paneId, label: target.label })), { label: t('browser.pick_copy'), text })
   // The menu can stay open for long: what was there may be gone.
-  const was = targets.find((x) => x.paneId === chosen)
-  const now = () => pickTargets(paneId, t).find((x) => x.paneId === chosen && x.conversation === was?.conversation)
-  const target = now()
-  if (!target || !isStillThere(paneId, hostId)) return
-  insertIntoPane(target.paneId, text, () => now() !== undefined)
+  const target = targets.find((x) => x.paneId === chosen)
+  if (!target) return
+  const stillMeant = () => conversationAt(target.tabId, target.paneId) === target.conversation
+  if (!stillMeant() || !isStillThere(paneId, hostId)) return
+  insertIntoPane(target.paneId, text, stillMeant)
   activateTabPane(target.tabId, target.paneId)
 }
