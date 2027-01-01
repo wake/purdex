@@ -2,13 +2,16 @@ package conversation
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -204,6 +207,71 @@ func TestTypedReset_TheRoutesShareTheReplayLedger(t *testing.T) {
 	answer(t, te.on("submit", "s1", nil), 200, "handed", "fill", "")
 	assert.Equal(t, 1, te.keys.n())
 	assert.Equal(t, 1, te.fm.count(promptq.KindFill))
+}
+
+// A reset runs to the end though the App hangs up: cancelled with the request, the fill would replace the draft and the
+// clean-up would then take our text out, with nothing sent. The draft goes only when it is the one that was shown.
+func TestTypedReset_AHangUpDoesNotStopIt(t *testing.T) {
+	for _, when := range []string{"queued", "handed to the mod"} {
+		for _, c := range []struct {
+			expected, reason string
+			keys             int
+		}{{heldText, "", 1}, {"something else", "input_not_empty", 0}} {
+			t.Run(when+"/"+c.expected, func(t *testing.T) {
+				te := newTEnv(t)
+				holding(te, heldText, false)
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				if when == "queued" {
+					te.keys.onCheck = cancel
+				} else {
+					fill := te.fm.onFill
+					te.fm.onFill = func(j promptq.Job) (promptq.Outcome, bool) {
+						cancel()
+						<-time.After(30 * time.Millisecond) // a wait that ended with the request would be over by now
+						return fill(j)
+					}
+				}
+				req := httptest.NewRequest(http.MethodPost, "/api/sessions/"+tCode+"/submit-reset", strings.NewReader(resetBody("h1", resetReq{"expected_input": c.expected}))).WithContext(ctx)
+				te.mux.ServeHTTP(httptest.NewRecorder(), req)
+				assert.Equal(t, c.keys, te.keys.n(), "Enter")
+				assert.Zero(t, te.fm.count(promptq.KindClearIf))
+				again := te.reset("h1", resetReq{"expected_input": c.expected})
+				if c.reason == "" {
+					answer(t, again, 200, "handed", "fill", "")
+				} else {
+					answer(t, again, 409, "refused", "", c.reason)
+				}
+				assert.Equal(t, c.keys, te.keys.n(), "a resend types nothing")
+			})
+		}
+	}
+}
+
+// clearsSeen records how many clean-ups had run when the answer was written.
+type clearsSeen struct {
+	*httptest.ResponseRecorder
+	fm *tMod
+	n  int
+}
+
+func (w *clearsSeen) Write(b []byte) (int, error) {
+	w.n = w.fm.count(promptq.KindClearIf)
+	return w.ResponseRecorder.Write(b)
+}
+
+// A reset whose fill was never reported is a real unknown even with the App gone: cleaned up under this request's locks,
+// not left to the finaliser of a caller that left.
+func TestTypedReset_ALostFillIsCleanedBeforeTheAnswer(t *testing.T) {
+	te := newTEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	te.fm.onFill = func(promptq.Job) (promptq.Outcome, bool) { cancel(); return promptq.Outcome{}, false }
+	w := &clearsSeen{ResponseRecorder: httptest.NewRecorder(), fm: te.fm}
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions/"+tCode+"/submit-reset", strings.NewReader(resetBody("l1", nil))).WithContext(ctx)
+	te.mux.ServeHTTP(w, req)
+	answer(t, w.ResponseRecorder, 200, "unknown", "fill", "")
+	assert.Equal(t, 1, w.n)
 }
 
 // Scrolled with a draft: the first press leaves copy mode and shows the draft; only a second press naming it replaces it.

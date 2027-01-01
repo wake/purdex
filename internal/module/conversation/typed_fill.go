@@ -20,13 +20,20 @@ type typedCtx struct {
 	tmuxID   string
 	owner    agentOwner
 	expect   string    // reset: the composer text the fill may replace
+	reset    bool      // the fill runs on though the App hangs up
 	filledAt time.Time // when the mod's accepted fill landed
 }
 
 // fillSubmit is the mod path: the mod fills the composer, then the daemon presses Enter. Locks are held by the caller.
 func (m *Module) fillSubmit(w http.ResponseWriter, r *http.Request, c *typedCtx, tune typedTuning) {
 	td := c.td
-	res, err := td.q.SubmitFill(r.Context(), c.owner.SessionID, c.id, c.text, c.expect)
+	ctx := r.Context()
+	if c.reset {
+		// A reset runs to the end: cancelled with the request, the draft would be replaced and then our text cleared, with
+		// nothing sent. The queue's own wait and hand-out limits still bound it.
+		ctx = context.WithoutCancel(ctx)
+	}
+	res, err := td.q.SubmitFill(ctx, c.owner.SessionID, c.id, c.text, c.expect)
 	switch {
 	case errors.Is(err, promptq.ErrBusy):
 		refuse(w, http.StatusTooManyRequests, "busy")
@@ -55,7 +62,7 @@ func (m *Module) fillSubmit(w http.ResponseWriter, r *http.Request, c *typedCtx,
 	case promptq.Timeout:
 		refuse(w, http.StatusConflict, "mod_timeout") // never handed out: nothing typed, safe to send again
 	default: // unknown: our text may be in the composer
-		if res.Reason == "client_gone" || r.Context().Err() != nil {
+		if res.Reason == "client_gone" || ctx.Err() != nil {
 			m.spawnFinaliser(c, tune)
 		} else {
 			m.cleanup(td, c.id, "") // the answer is unknown whether or not this clears

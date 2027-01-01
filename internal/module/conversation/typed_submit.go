@@ -179,7 +179,7 @@ func (m *Module) sessionSubmit(w http.ResponseWriter, r *http.Request, reset boo
 		refuse(w, http.StatusConflict, reason)
 		return
 	}
-	c := &typedCtx{stageTok: tok, td: td, id: in.ClientMsgID, text: text, expected: in.ExpectedTmuxInstance, tmuxID: info.TmuxID, owner: again, expect: in.ExpectedInput}
+	c := &typedCtx{stageTok: tok, td: td, id: in.ClientMsgID, text: text, expected: in.ExpectedTmuxInstance, tmuxID: info.TmuxID, owner: again, expect: in.ExpectedInput, reset: reset}
 	if reset || td.q.HasOwner(again.SessionID) {
 		m.fillSubmit(w, r, c, tune)
 		return

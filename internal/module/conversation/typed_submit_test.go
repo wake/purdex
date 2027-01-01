@@ -126,6 +126,7 @@ type tKeys struct {
 	cancels   []keyCall
 	stuck     bool
 	cancelErr error
+	onCheck   func() // runs inside CheckPaneReady: what changes between the checks and the fill
 	// hang: CheckPaneReady does not answer until its context ends (or, so that a missing deadline fails instead of hanging,
 	// a second passes); hanging gets a signal, ctxErr what ended it.
 	hang    bool
@@ -153,6 +154,9 @@ func (k *tKeys) CheckPaneReady(ctx context.Context, s, inst, pane string) error 
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.checks = append(k.checks, keyCall{sid: s, inst: inst, pane: pane})
+	if k.onCheck != nil {
+		k.onCheck()
+	}
 	return k.notNow
 }
 
