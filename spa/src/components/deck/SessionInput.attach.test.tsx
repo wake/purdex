@@ -6,7 +6,7 @@ import { SessionInput } from './SessionInput'
 import { clearAllDrafts, draftKey, readDraft, writeDraft } from '../../lib/conversations/draft-memory'
 import { clearAllAttachments, readAttachments } from '../../lib/conversations/attachment-memory'
 import { clearAllUploads } from '../../lib/conversations/attachment-upload'
-import { clearAllSendQueues } from '../../lib/conversations/send-queue'
+import { clearAllSendQueues, sendQueueFor } from '../../lib/conversations/send-queue'
 import { releasePane, retireStaleSessions } from '../../lib/conversations/pane-release'
 
 const mocks = vi.hoisted(() => ({ fetch: vi.fn(), upload: vi.fn() }))
@@ -138,7 +138,8 @@ describe('SessionInput attachments', () => {
     expect(screen.queryByTestId('attachment-uploading')).toBeNull()
     expect(box().value).toBe('hello [Image #1] ')
     fireEvent.keyDown(box(), { key: 'Enter' })
-    expect(screen.getByTestId('queued-message')).toHaveTextContent('[Image: source: /up/dev001/shot.png]')
+    expect(sendQueueFor(KEY, () => { throw new Error('no queue') }).entries()[0].text).toContain('[Image: source: /up/dev001/shot.png]')
+    expect(within(screen.getByTestId('queued-message')).getByTestId('sent-image-tag')).toBeInTheDocument() // and the input draws its bubble
   })
 
   it('the user can keep typing while an upload runs, and the text is not lost when it lands', async () => {

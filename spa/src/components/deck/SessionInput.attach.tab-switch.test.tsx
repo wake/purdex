@@ -14,7 +14,7 @@ import { clearAllDrafts, draftKey, readDraft } from '../../lib/conversations/dra
 import { clearAllAttachments, readAttachments } from '../../lib/conversations/attachment-memory'
 import { clearAllUploads } from '../../lib/conversations/attachment-upload'
 import { releasePane } from '../../lib/conversations/pane-release'
-import { clearAllSendQueues } from '../../lib/conversations/send-queue'
+import { clearAllSendQueues, sendQueueFor } from '../../lib/conversations/send-queue'
 
 const mocks = vi.hoisted(() => ({ fetch: vi.fn(), upload: vi.fn() }))
 vi.mock('../../lib/host-api', () => ({ pinnedHostFetch: mocks.fetch, agentUploadToPath: mocks.upload }))
@@ -102,7 +102,8 @@ describe('session input attachments across tab switches', () => {
     expect(screen.getByTestId('draft-tags').querySelectorAll('mark')).toHaveLength(2)
 
     fireEvent.keyDown(box(), { key: 'Enter' })
-    expect(screen.getByTestId('queued-message')).toHaveTextContent('see [Image: source: /up/dev001/b.png] and [Image: source: /up/dev001/a.png]')
+    expect(sendQueueFor(key, () => { throw new Error('no queue') }).entries()[0].text).toContain('see [Image: source: /up/dev001/b.png] and [Image: source: /up/dev001/a.png]')
+    expect(within(screen.getByTestId('queued-message')).getAllByTestId('sent-image-tag')).toHaveLength(2) // and the input draws its bubble
   })
 
   // an upload settled by hand

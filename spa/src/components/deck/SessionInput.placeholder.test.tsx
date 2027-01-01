@@ -7,7 +7,7 @@ import { clearAllDrafts, draftKey, readDraft } from '../../lib/conversations/dra
 import { clearAllAttachments, readAttachments } from '../../lib/conversations/attachment-memory'
 import { clearAllUploads } from '../../lib/conversations/attachment-upload'
 import { clearFsImages } from '../../lib/conversations/fs-image'
-import { clearAllSendQueues, releaseSendQueues } from '../../lib/conversations/send-queue'
+import { clearAllSendQueues, releaseSendQueues, sendQueueFor } from '../../lib/conversations/send-queue'
 
 const mocks = vi.hoisted(() => ({ fetch: vi.fn(), upload: vi.fn() }))
 vi.mock('../../lib/host-api', () => ({ pinnedHostFetch: mocks.fetch, agentUploadToPath: mocks.upload }))
@@ -24,7 +24,8 @@ const flush = () => act(async () => { await Promise.resolve(); await Promise.res
 const attach = async (...files: File[]) => { paste(...files); await flush() }
 const type = (v: string) => fireEvent.change(box(), { target: { value: v } })
 const enter = () => fireEvent.keyDown(box(), { key: 'Enter' })
-const sent = () => screen.getByTestId('queued-message')
+// the bubble draws tags for the markers, so what went out is read from the queue
+const sent = (key = KEY) => sendQueueFor(key, () => { throw new Error('no queue') }).entries().map((e) => e.text).join()
 
 beforeEach(() => {
   let n = 0
@@ -83,8 +84,8 @@ describe('sending expands the placeholders', () => {
     await attach(png('a.png'), png('b.png'))
     type('check [Image #2] first,\nthen [Image #1] please')
     enter()
-    expect(sent()).toHaveTextContent('check [Image: source: /up/dev001/b.png] first, then [Image: source: /up/dev001/a.png] please')
-    expect(sent().textContent).not.toContain('#')
+    expect(sent()).toBe('check [Image: source: /up/dev001/b.png] first,\nthen [Image: source: /up/dev001/a.png] please')
+    expect(sent()).not.toContain('#')
     expect(box().value).toBe('')
     expect(screen.queryByTestId('attachment-chip')).toBeNull()
   })
@@ -96,7 +97,7 @@ describe('sending expands the placeholders', () => {
     expect(screen.getAllByTestId('attachment-chip')).toHaveLength(1) // shown: only the one the draft still holds
     expect(readAttachments(KEY).map((a) => a.seq)).toEqual([1, 2]) // kept: an undo may bring the placeholder back
     enter()
-    expect(sent()).toHaveTextContent('[Image #1 and [Image: source: /up/dev001/b.png]')
+    expect(sent()).toContain('[Image #1 and [Image: source: /up/dev001/b.png]')
   })
 
   it('a number no chip owns is sent as typed', async () => {
@@ -104,7 +105,7 @@ describe('sending expands the placeholders', () => {
     await attach(png('a.png'))
     type('[Image #9] vs [Image #1]')
     enter()
-    expect(sent()).toHaveTextContent('[Image #9] vs [Image: source: /up/dev001/a.png]')
+    expect(sent()).toContain('[Image #9] vs [Image: source: /up/dev001/a.png]')
   })
 
   it('the same placeholder twice expands twice, with one chip', async () => {
@@ -113,7 +114,7 @@ describe('sending expands the placeholders', () => {
     type('[Image #1] and again [Image #1]')
     expect(screen.getAllByTestId('attachment-chip')).toHaveLength(1)
     enter()
-    expect(sent()).toHaveTextContent('[Image: source: /up/dev001/a.png] and again [Image: source: /up/dev001/a.png]')
+    expect(sent()).toContain('[Image: source: /up/dev001/a.png] and again [Image: source: /up/dev001/a.png]')
   })
 
   it('a send that is refused keeps the draft with its placeholders, and the chips', async () => {
@@ -148,7 +149,7 @@ describe('sending expands the placeholders', () => {
     await attach(png('a.png'))
     type('look at [Image #1]')
     enter()
-    expect(sent()).toHaveTextContent('look at [Image: source: /up/dev001/a.png]')
+    expect(sent()).toContain('look at [Image: source: /up/dev001/a.png]')
   })
 })
 
@@ -206,8 +207,8 @@ describe('undo brings the attachment back', () => {
     expect(screen.getByRole('img', { name: 'a.png' })).toHaveAttribute('src', src)
 
     enter()
-    expect(sent()).toHaveTextContent('[Image: source: /up/dev001/a.png] [Image: source: /up/dev001/b.png]')
-    expect(sent().textContent).not.toContain('#')
+    expect(sent()).toContain('[Image: source: /up/dev001/a.png] [Image: source: /up/dev001/b.png]')
+    expect(sent()).not.toContain('#')
   })
 
   it('while the placeholder is gone the picture is not sent, whatever the memory holds', async () => {
@@ -215,8 +216,8 @@ describe('undo brings the attachment back', () => {
     await attach(png('a.png'))
     type('look')
     enter()
-    expect(sent()).toHaveTextContent('look')
-    expect(sent().textContent).not.toContain('source')
+    expect(sent()).toContain('look')
+    expect(sent()).not.toContain('source')
   })
 
   it('a send takes every attachment with it, the hidden ones too (their pictures stay alive while the App holds the message, then are let go)', async () => {
@@ -309,8 +310,8 @@ describe('two panes never share a number', () => {
     await attach(png('b.png'))
     type(`${foreign} and ${box().value}`)
     enter()
-    expect(sent().textContent).toContain(foreign)
-    expect(sent().textContent).toContain('/up/dev001/b.png')
-    expect(sent().textContent).not.toContain('/up/dev001/a.png')
+    expect(sent(KEY2)).toContain(foreign)
+    expect(sent(KEY2)).toContain('/up/dev001/b.png')
+    expect(sent(KEY2)).not.toContain('/up/dev001/a.png')
   })
 })

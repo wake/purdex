@@ -245,6 +245,48 @@ describe('a tag is read when it comes into view, not before', () => {
     expect(observers[0].disconnected).toBe(true)
   })
 
+  it('a picture already held (the pending bubble showed it) is drawn at once, before the tag is seen, with no second read', async () => {
+    const first = render(withHost(<UserBlock item={user(MSG)} />))
+    act(() => { observers[0].cb([{ isIntersecting: true }]) })
+    await flush()
+    expect(screen.getByRole('img', { name: 'a.png' })).toBeInTheDocument()
+    first.unmount()
+    render(withHost(<UserBlock item={user(MSG)} />))
+    expect(screen.getByRole('img', { name: 'a.png' })).toBeInTheDocument() // not a skeleton for a frame
+    expect(screen.queryByTestId('attachment-skeleton')).toBeNull()
+    await flush()
+    expect(mocks.read).toHaveBeenCalledTimes(1)
+  })
+
+  it('a tag that takes over while the read is still out does not read again before it is seen', async () => {
+    mocks.read.mockReturnValue(new Promise(() => {})) // never answers
+    const v = render(withHost(<UserBlock key="a" item={user(MSG)} />))
+    act(() => { observers[0].cb([{ isIntersecting: true }]) })
+    await flush()
+    expect(mocks.read).toHaveBeenCalledTimes(1)
+    v.rerender(withHost(<UserBlock key="b" item={user(MSG)} />)) // one commit lets the holder go and brings the new tag
+    await flush()
+    expect(mocks.read).toHaveBeenCalledTimes(1)
+    act(() => { observers[observers.length - 1].cb([{ isIntersecting: true }]) })
+    await flush()
+    expect(mocks.read).toHaveBeenCalledTimes(2)
+  })
+
+  it('a tag not seen yet takes no share of a read that is still out: the read ends with its last reader', async () => {
+    mocks.read.mockReturnValue(new Promise(() => {})) // never answers
+    const both = (a: boolean) => withHost(<>{a && <UserBlock key="a" item={user(MSG)} />}<div key="gap" /><UserBlock key="b" item={user(MSG, { id: 'u2' })} /></>)
+    const v = render(withHost(<><UserBlock key="a" item={user(MSG)} /><div key="gap" /></>))
+    act(() => { observers[0].cb([{ isIntersecting: true }]) })
+    await flush()
+    const signal = mocks.read.mock.calls[0][1] as AbortSignal
+    v.rerender(both(true)) // b comes while a's read is out
+    await flush()
+    v.rerender(both(false)) // a goes, b still off screen
+    await flush()
+    expect(signal.aborted).toBe(true)
+    expect(mocks.read).toHaveBeenCalledTimes(1)
+  })
+
   it('a tag that goes away before it was seen never reads', async () => {
     const v = render(withHost(<UserBlock item={user(MSG)} />))
     v.unmount()
