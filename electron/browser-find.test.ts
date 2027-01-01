@@ -131,6 +131,46 @@ describe('Cmd-F', () => {
   })
 })
 
+describe('Cmd-G in the page', () => {
+  const press = (input: object = {}) => {
+    const event = { preventDefault: vi.fn() }
+    wc.emit('before-input-event', event, { type: 'keyDown', meta: true, control: false, alt: false, shift: false, key: 'g', code: 'KeyG', ...input })
+    return event.preventDefault.mock.calls.length
+  }
+
+  it.each([
+    ['Cmd-G', {}, true],
+    ['Shift-Cmd-G', { shift: true, key: 'G' }, false],
+    ['a non-Latin layout', { key: 'ㄕ' }, true],
+  ])('%s moves within the search', (_name, input, forward) => {
+    attach().find('a', true)
+    expect(press(input)).toBe(1)
+    expect(wc.findInPage.mock.calls.slice(1)).toEqual([['a', { forward, findNext: false }]])
+    expect(requested).not.toHaveBeenCalled()
+  })
+
+  it('is the page\'s with no search, before one and after it', () => {
+    const find = attach()
+    expect(press()).toBe(0)
+    find.find('a', true)
+    find.close()
+    expect(press()).toBe(0)
+    expect(wc.findInPage).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['keyUp', { type: 'keyUp' }],
+    ['no Cmd', { meta: false }],
+    ['Ctrl too', { control: true }],
+    ['Alt too', { alt: true }],
+    ['the key of another letter in that place (Dvorak)', { key: 'i' }],
+  ])('leaves %s to the page', (_name, input) => {
+    attach().find('a', true)
+    expect(press(input)).toBe(0)
+    expect(wc.findInPage).toHaveBeenCalledTimes(1)
+  })
+})
+
 const fakeWin = () => {
   const page = fakeContents()
   return { webContents: page, isDestroyed: vi.fn(() => false), isFocused: vi.fn(() => true) }

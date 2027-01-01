@@ -50,7 +50,14 @@ export function attachFind(wc: WebContents, { changed, requested }: { changed: (
 
   if (requested) {
     wc.on('before-input-event', (event, input) => {
-      if (input.type !== 'keyDown' || !input.meta || input.control || input.alt || input.shift) return
+      if (input.type !== 'keyDown' || !input.meta || input.control || input.alt) return
+      // Cmd-G, with Shift backwards: the page's own when nothing is searched for. `code` only where the key types no Latin letter.
+      if (text && (input.key.toLowerCase() === 'g' || (input.code === 'KeyG' && !/^[a-z]$/i.test(input.key)))) {
+        event.preventDefault()
+        page.find(text, !input.shift)
+        return
+      }
+      if (input.shift) return
       // `code` covers layouts that type no Latin f.
       if (input.key !== 'f' && input.code !== 'KeyF') return
       event.preventDefault()

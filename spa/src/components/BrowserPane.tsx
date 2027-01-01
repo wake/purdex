@@ -6,7 +6,7 @@ import { BrowserFindBar } from './BrowserFindBar'
 import { BrowserDownloadRows } from './BrowserDownloadRows'
 import { deliverPicked } from '../lib/browser-pick/deliver'
 import { findKey, readFind, requestFind } from '../lib/conversations/find-memory'
-import { isFindShortcut } from '../lib/find-shortcut'
+import { findStep, isFindShortcut } from '../lib/find-shortcut'
 import { modalIsUp } from '../lib/modal-up'
 import { useBrowserViewState } from '../hooks/useBrowserViewState'
 import { useBrowserViewResize } from '../hooks/useBrowserViewResize'
@@ -122,7 +122,16 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
     pick(false)
   }
   const handleFindKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (!canFind || !isFindShortcut(e.nativeEvent)) return
+    if (!canFind) return
+    // Inside the page it is main's (electron/browser-find.ts).
+    const step = findStep(e.nativeEvent)
+    const { open, query } = readFind(findKey(paneId, 'browser'))
+    if (step && open) {
+      e.preventDefault()
+      if (query) window.electronAPI?.browserViewFind?.(paneId, query, step === 1)
+      return
+    }
+    if (!isFindShortcut(e.nativeEvent)) return
     e.preventDefault()
     requestFind(findKey(paneId, 'browser'))
   }
