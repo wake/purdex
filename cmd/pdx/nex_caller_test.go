@@ -247,6 +247,26 @@ func TestNexCaller_ListRevoke(t *testing.T) {
 	assert.Contains(t, stderr, "caller_not_found")
 }
 
+// What still runs is said, and is no success.
+func TestNexCaller_RevokeNotStopped(t *testing.T) {
+	for _, tc := range []struct {
+		answer string
+		code   int
+		stderr string
+	}{
+		{`{"revoked":true,"stopped":["e1"],"failed":[],"pending":false,"engine":true}`, ExitOK, ""},
+		{`{"revoked":false,"stopped":["e1"],"failed":["e2"],"pending":false,"engine":true}`, ExitError, "not stopped yet: e2"},
+		{`{"revoked":true,"stopped":["e1"],"failed":[],"pending":true,"engine":true}`, ExitError, "may be executions"},
+		{`{"revoked":true,"stopped":["e1"],"failed":[],"pending":false,"engine":false}`, ExitOK, "the engine is not running"},
+	} {
+		code, stdout, stderr := driveCaller(t, &callerDaemon{revoke: answerWith(200, tc.answer)}, "revoke", callerTestID)
+		assert.Equal(t, tc.code, code, tc.answer)
+		assert.Contains(t, stdout, "stopped: e1", tc.answer)
+		assert.Contains(t, stderr, tc.stderr)
+		assert.Equal(t, tc.stderr == "", stderr == "", stderr)
+	}
+}
+
 // The path is another file when the token is written: nobody would find the token there.
 func TestNexCaller_OutReplacedThenCreated(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "token")

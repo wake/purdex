@@ -31,7 +31,14 @@ type nexStore interface {
 	List(ctx context.Context, opts store.ListOptions) (store.ListPage, error)
 }
 
+// nexTurns finds the executions that cost something now or may soon, without reading through all of them.
+type nexTurns interface {
+	RunningTurns(ctx context.Context) ([]store.Turn, error)
+	ExecutionsWithPendingTurns(ctx context.Context) ([]string, error)
+}
+
 var (
+	_ nexTurns   = (*store.Store)(nil)
 	_ nexService = (*execution.Service)(nil)
 	_ nexStore   = (*store.Store)(nil)
 )

@@ -51,7 +51,7 @@ func (m *Module) callerTime() time.Time {
 // lockCaller waits until nothing else is being started for the caller, or ctx ends. The lock is held from before the limits are looked
 // at until the engine has answered, so of two requests for the last place one gets it.
 func (m *Module) lockCaller(ctx context.Context, callerID string) (unlock func(), err error) {
-	v, _ := m.callerLocks.LoadOrStore(callerID, make(chan struct{}, 1)) // kept: there are as many as the admin made callers
+	v, _ := m.callerLocks.LoadOrStore(callerID, make(chan struct{}, 1)) // kept: there are as many as callers, and as executions that were stopped
 	lock := v.(chan struct{})
 	select {
 	case lock <- struct{}{}:
@@ -62,6 +62,18 @@ func (m *Module) lockCaller(ctx context.Context, callerID string) (unlock func()
 		return func() { <-lock }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+}
+
+// tryCallerLock is lockCaller without waiting.
+func (m *Module) tryCallerLock(id string) (unlock func(), ok bool) {
+	v, _ := m.callerLocks.LoadOrStore(id, make(chan struct{}, 1))
+	lock := v.(chan struct{})
+	select {
+	case lock <- struct{}{}:
+		return func() { <-lock }, true
+	default:
+		return nil, false
 	}
 }
 
