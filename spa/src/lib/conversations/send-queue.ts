@@ -12,6 +12,7 @@ import { mayHaveRun, newClientMsgId, type SendOutcome, type SendPort } from './s
 import { revokePreviewUrl, type Attachment } from './attachment-memory'
 import { adapterOf } from './deck-adapter'
 import { normalizePrompt } from './send-plan'
+import type { Reset } from './send-refusal'
 import { cutRowText, judgeQueue, restartMinute, slept, type LostEvidence } from './send-queue-lost'
 import { clearDeparted, answerDeparted, conversationOf, departedOf, recordDeparted, settleDeparted } from './send-queue-departed'
 import type { Stage, UserItem } from './types'
@@ -67,6 +68,8 @@ export interface QueueEntry {
   outcome?: SendOutcome
   /** The box as it was when this was queued, kept while the message can still come back (the send buffer, in flight): what a recall puts back. Let go when the daemon takes the message or it is dropped. */
   held?: HeldDraft
+  /** Sent as 「重置後送出」: a busy retry keeps it; 「再試一次」 makes an entry without it. */
+  reset?: Reset
   /** The id of the message that replaced this one after a manual resend (the old entry is kept for the audit trail). */
   supersededBy?: string
   /** Busy retries used. */
@@ -254,7 +257,7 @@ export class SendQueue {
    * would run a second time under the old id). The old entry stays, marked superseded. The caller confirms first for a
    * `maybe` (it may have run). Returns the new id.
    */
-  resend(id: string): string | undefined {
+  resend(id: string, reset?: Reset): string | undefined {
     const i = this.list.findIndex((x) => x.id === id)
     const e = this.list[i]
     if (!e || (e.state !== 'maybe' && e.state !== 'failed')) return undefined
@@ -263,7 +266,8 @@ export class SendQueue {
     if (e.state === 'failed' && !e.lost) e.unsent = true
     e.state = 'superseded'
     e.supersededBy = next
-    this.list.splice(i + 1, 0, { id: next, ids: [next], text: e.text, state: 'undo', createdAt: at, undoUntil: at, startedAt: at })
+    e.outcome = undefined // it may hold the composer's text, which lives only while its bubble shows it
+    this.list.splice(i + 1, 0, { id: next, ids: [next], text: e.text, state: 'undo', createdAt: at, undoUntil: at, startedAt: at, ...(reset ? { reset } : {}) })
     this.emit()
     this.pump()
     return next
@@ -614,7 +618,8 @@ export class SendQueue {
     e.state = 'sending'
     e.startedAt = this.now()
     this.emit()
-    void this.port.submit(e.text, e.ids[e.ids.length - 1]).then((o) => this.settle(e, o))
+    const id = e.ids[e.ids.length - 1]
+    void (e.reset ? this.port.submit(e.text, id, { reset: e.reset }) : this.port.submit(e.text, id)).then((o) => this.settle(e, o))
   }
 
   /** The retry timer fired: the next attempt, under the id chosen when it was scheduled. */

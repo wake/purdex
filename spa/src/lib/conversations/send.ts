@@ -6,6 +6,7 @@
 // no_mod / not_owner) are what the INTERRUPT route still answers; no submit produces them any more.
 import { pinnedHostFetch } from '../host-api'
 import { isDestructive } from './send-plan'
+import type { Reset } from './send-refusal'
 
 /** The daemon answers within 10 s (its own hand-out timeout); the client waits longer so it hears that answer. */
 export const SUBMIT_TIMEOUT_MS = 30_000
@@ -15,7 +16,8 @@ export type SendOutcome =
   /** The daemon typed the message into the session (K-2): `fill` = the composer was filled and Enter pressed, `keys` = typed without a mod's confirmation. */
   | { kind: 'handed'; mode: 'fill' | 'keys' }
   /** The daemon understood the request and declined it (409 / 429): nothing was sent, except `text_left_in_terminal`. */
-  | { kind: 'refused'; reason: string; status: number }
+  /** `input`: the composer's text (`input_not_empty` / `input_has_attachment` only). Memory only: never stored or logged. */
+  | { kind: 'refused'; reason: string; status: number; input?: string; inputTruncated?: boolean }
   /** Local: neither the pane nor the session list knows the tmux generation, so nothing is sent. */
   | { kind: 'no_instance' }
   | { kind: 'dropped'; reason: string }
@@ -26,7 +28,8 @@ export type SendOutcome =
   | { kind: 'no_mod' }
   | { kind: 'needs_terminal' }
   | { kind: 'invalid'; code: string }
-  | { kind: 'rejected'; status: number; code: string }
+  /** `typed`: from the terminal's route, whose codes are not words for a person; a worker's are shown. */
+  | { kind: 'rejected'; status: number; code: string; typed?: true }
   | { kind: 'network' }
 
 /** The request may have run (or still run): never resent automatically, settled from the transcript. */
@@ -35,7 +38,7 @@ export const mayHaveRun = (o: SendOutcome): boolean =>
 
 export interface SendPort {
   /** `sameSession`: the daemon refuses (owner_changed, nothing typed) when the pane shows another conversation than this port's. */
-  submit(text: string, clientMsgId: string, o?: { sameSession?: true }): Promise<SendOutcome>
+  submit(text: string, clientMsgId: string, o?: { sameSession?: true; reset?: Reset }): Promise<SendOutcome>
   interrupt(): Promise<SendOutcome>
   /**
    * How the transcript echoes a message this port handed over, when it is not the terminal's (a row stamped within seconds of the hand-out, source
@@ -87,22 +90,24 @@ function fromStatus(status?: string, reason?: string): SendOutcome {
  * POST /api/sessions/{code}/submit (K-2): the daemon types the message. One answer shape `{outcome?, mode?, reason?, error?}`:
  * 200 handed / unknown, 409 / 429 refused (nothing sent, except text_left_in_terminal), 400 / 404 / 500 / 503 without an outcome (not run).
  */
-export async function submitTyped(hostId: string, target: SubmitTarget, text: string, clientMsgId: string, expectedSession?: string): Promise<SendOutcome> {
+export async function submitTyped(hostId: string, target: SubmitTarget, text: string, clientMsgId: string, expectedSession?: string, reset?: Reset): Promise<SendOutcome> {
   const ac = new AbortController()
   const timer = setTimeout(() => ac.abort(), SUBMIT_TIMEOUT_MS)
   try {
-    const res = await pinnedHostFetch(hostId, `/api/sessions/${encodeURIComponent(target.code)}/submit`, {
+    const res = await pinnedHostFetch(hostId, `/api/sessions/${encodeURIComponent(target.code)}/${reset ? 'submit-reset' : 'submit'}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ac.signal,
-      body: JSON.stringify({ text, client_msg_id: clientMsgId, expected_tmux_instance: target.instance, ...(expectedSession ? { expected_session_id: expectedSession } : {}) }),
+      body: JSON.stringify({ text, client_msg_id: clientMsgId, expected_tmux_instance: target.instance, ...(expectedSession ? { expected_session_id: expectedSession } : {}), ...(reset?.expectedInput !== undefined ? { expected_input: reset.expectedInput } : {}) }),
     })
-    let json: { outcome?: string; mode?: string; reason?: string; error?: string } | null = null
+    let json: { outcome?: string; mode?: string; reason?: string; error?: string; input?: string; input_truncated?: boolean } | null = null
     try { json = await res.json() } catch { /* no JSON body: the status alone */ }
     const code = typeof json?.error === 'string' && json.error ? json.error : typeof json?.reason === 'string' ? json.reason : ''
     if (res.ok) {
       if (json?.outcome === 'handed') return { kind: 'handed', mode: json.mode === 'keys' ? 'keys' : 'fill' }
       return { kind: 'unknown', ...(json?.reason ? { reason: json.reason } : {}) } // unknown, or an answer we cannot read: it may have run
     }
-    if ((res.status === 409 || res.status === 429) && json?.outcome === 'refused') return { kind: 'refused', reason: code, status: res.status }
+    if ((res.status === 409 || res.status === 429) && json?.outcome === 'refused') {
+      return { kind: 'refused', reason: code, status: res.status, ...(typeof json.input === 'string' ? { input: json.input } : {}), ...(json.input_truncated ? { inputTruncated: true } : {}) }
+    }
     if (res.status === 409 && !json) return { kind: 'unknown' } // a 409 may be text_left_in_terminal, which may have run
     if (res.status === 400 && code === 'needs_terminal') return { kind: 'needs_terminal' }
     if (res.status === 400 && (code === 'empty_text' || code === 'too_long' || code === 'bad_text')) return { kind: 'invalid', code }
@@ -234,7 +239,7 @@ export function interruptSession(hostId: string, sessionId: string): Promise<Sen
  * submit route is gone for a terminal pane, and a typed submit needs the pane's target, which only the bound adapter has.
  */
 export const unboundSendPort = (hostId: string, sessionId: string): SendPort => ({
-  submit: async () => ({ kind: 'rejected', status: 0, code: 'unbound' }),
+  submit: async () => ({ kind: 'rejected', status: 0, code: 'unbound', typed: true }),
   interrupt: () => interruptSession(hostId, sessionId),
 })
 
@@ -246,7 +251,8 @@ export const typedSendPort = (hostId: string, sessionId: string, target: () => S
   submit: async (text, id, o) => {
     const t = target()
     if (!t || !t.code || !t.instance) return { kind: 'no_instance' }
-    return submitTyped(hostId, t, text, id, o?.sameSession ? sessionId : undefined)
+    const out = await submitTyped(hostId, t, text, id, o?.sameSession || o?.reset ? sessionId : undefined, o?.reset)
+    return out.kind === 'rejected' ? { ...out, typed: true } : out
   },
   interrupt: () => interruptSession(hostId, sessionId),
 })
