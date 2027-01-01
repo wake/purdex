@@ -22,9 +22,11 @@ const (
 	callerSweepStopWait = 5 * time.Second
 	// callerStopMax is how many executions one sweep or one revocation stops, the ones that fail included.
 	callerStopMax = 20
-	// callerAuditKept is how long the audit is kept; callerPruneEvery is how often it is looked through.
+	// callerAuditKept is how long the audit is kept; callerPruneEvery is how often it is looked through, and
+	// callerPruneAgain how soon after that has failed.
 	callerAuditKept  = 90 * 24 * time.Hour
 	callerPruneEvery = time.Hour
+	callerPruneAgain = time.Minute
 	// callerRevokeTime is how long a revocation goes on stopping things; pdx waits longer for its answer (nexCallerTimeout).
 	callerRevokeTime = 20 * time.Second
 )
@@ -186,7 +188,7 @@ func (m *Module) startCallerSweep(parent context.Context) {
 		defer tick.Stop()
 		for {
 			s.once(ctx)
-			s.prune()
+			s.prune(ctx)
 			select {
 			case <-tick.C:
 			case <-ctx.Done():
@@ -265,19 +267,19 @@ func (s *callerSweep) once(ctx context.Context) {
 	}
 }
 
-// prune deletes the old entries of the audit, once an hour whether or not it works. It does one batch at a sweep: a turn may have to
-// be stopped.
-func (s *callerSweep) prune() {
+// prune deletes the old entries of the audit, once an hour. It does one batch at a sweep: a turn may have to be stopped.
+func (s *callerSweep) prune(ctx context.Context) {
 	now := s.m.callerTime()
-	if since := now.Sub(s.pruned); since >= 0 && since < callerPruneEvery {
+	if since := now.Sub(s.pruned); ctx.Err() != nil || since >= 0 && since < callerPruneEvery {
 		return
 	}
 	more, err := s.m.callers.PruneAudit(now.Add(-callerAuditKept))
-	if !more {
-		s.pruned = now
-	}
-	if err != nil {
+	switch {
+	case err != nil:
+		s.pruned = now.Add(callerPruneAgain - callerPruneEvery)
 		s.m.logf("nex: deleting old entries of the callers' audit: %v", err) // the store's errors carry no content
+	case !more:
+		s.pruned = now
 	}
 }
 

@@ -294,8 +294,10 @@ func TestNexCaller_OutInDir(t *testing.T) {
 	code, _, _ := driveCaller(t, d, createArgs(filepath.Join(shut, "token"), "--dir", shut+"/in/..")...)
 	assert.Equal(t, ExitError, code)
 	assert.Empty(t, d.calls)
+	code, _, stderr := driveCaller(t, d, createArgs(filepath.Join(t.TempDir(), "token"), "--dir", shut+"/in/..")...)
+	assert.Equal(t, ExitOK, code, stderr)
 
-	code, _, stderr := driveCaller(t, &callerDaemon{create: createdCaller}, createArgs(dir+"-token", "--dir", dir)...)
+	code, _, stderr = driveCaller(t, &callerDaemon{create: createdCaller}, createArgs(dir+"-token", "--dir", dir)...)
 	assert.Equal(t, ExitOK, code, stderr)
 	os.Remove(dir + "-token")
 }
