@@ -135,3 +135,23 @@ describe('GlobalUndoToast — a notice with a button', () => {
     expect(screen.getByRole('alert').className).toBe('bg-zinc-800 border border-red-500/50 rounded-lg px-4 py-3 flex items-center gap-3 shadow-lg')
   })
 })
+
+// What is drawn over the App's HTML (a browser pane's page) makes room for it.
+describe('GlobalUndoToast — the room a notice takes', () => {
+  const room = () => document.documentElement.style.getPropertyValue('--notice-room')
+  beforeEach(() => useUndoToast.setState({ toast: null, notice: null, queued: [] }))
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('is the measured height of everything shown, while there is a notice', () => {
+    let measure = () => {}
+    vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { measure = cb } observe() {} disconnect() {} })
+    render(<GlobalUndoToast />)
+    act(() => useUndoToast.getState().show('lost', () => {}, 'Copy', { persistent: true }))
+    const stack = screen.getByRole('alert').parentElement!
+    Object.defineProperty(stack, 'offsetHeight', { configurable: true, value: 140 })
+    act(() => measure())
+    expect(room()).toBe('164px')
+    act(() => useUndoToast.getState().dismissNotice())
+    expect(room()).toBe('')
+  })
+})

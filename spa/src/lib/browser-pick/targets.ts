@@ -64,6 +64,7 @@ export function conversationAt(tabId: string, paneId: string): string | undefine
 
 /** For a pane of another tab, which is likely not mounted: is it already known that it has no input? One that cannot be told is listed. */
 function knownWithoutInput({ id, content }: Pane): boolean {
+  if (composerOf(id) !== undefined) return false
   if (hasNoComposer(id)) return true
   if (content.kind !== 'tmux-session') return false
   const { hostId, sessionCode, rebuild } = content

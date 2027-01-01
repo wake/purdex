@@ -58,6 +58,11 @@ export function insertIntoPane(paneId: string, text: string, stillMeant: () => b
   waiting.set(paneId, [...(waiting.get(paneId) ?? []), entry])
 }
 
+/** Text waiting for a pane that is not on screen any more: no input is coming, also when the closed tab is kept to be reopened. */
+export function loseWaitingOutside(onScreen: ReadonlySet<string>): void {
+  for (const paneId of [...waiting.keys()]) if (!onScreen.has(paneId)) forgetPaneComposer(paneId)
+}
+
 export function forgetPaneComposer(paneId: string): void {
   for (const { lost } of takeWaiting(paneId)) lost()
 }

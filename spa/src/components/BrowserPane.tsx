@@ -174,7 +174,7 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
         {state.error && !state.isLoading && <BrowserLoadError error={state.error} hostId={hostId} onRetry={handleReload} />}
       </div>
       {/* The view would cover the window's notice (GlobalUndoToast) */}
-      {hasNotice && <div data-testid="browser-notice-room" className="h-20 shrink-0" />}
+      {hasNotice && <div data-testid="browser-notice-room" className="h-[var(--notice-room,5rem)] shrink-0" />}
     </div>
   )
 }

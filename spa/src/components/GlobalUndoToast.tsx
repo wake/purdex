@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react'
 import { useUndoToast } from '../stores/useUndoToast'
 import { useI18nStore } from '../stores/useI18nStore'
 
+const MARGIN = 24 // the 16px below the stack (bottom-4), and 8 above it
+
 export function GlobalUndoToast() {
   const toast = useUndoToast((s) => s.toast)
   const notice = useUndoToast((s) => s.notice)
@@ -18,11 +20,23 @@ export function GlobalUndoToast() {
     }
   }, [toast, dismiss])
 
+  const stackRef = useRef<HTMLDivElement>(null)
+  const hasNotice = notice !== null
+  // BrowserPane keeps this much free: its page is drawn over the App's HTML.
+  useEffect(() => {
+    const stack = stackRef.current
+    if (!hasNotice || !stack || typeof ResizeObserver === 'undefined') return
+    const { style } = document.documentElement
+    const observer = new ResizeObserver(() => style.setProperty('--notice-room', `${stack.offsetHeight + MARGIN}px`))
+    observer.observe(stack)
+    return () => { observer.disconnect(); style.removeProperty('--notice-room') }
+  }, [hasNotice])
+
   if (!toast && !notice) return null
 
   // The notice (a persistent failure) and the toast are kept apart and shown together: a later toast never hides it.
   return (
-    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 z-50">
+    <div ref={stackRef} className="fixed bottom-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 z-50">
       {notice && (
         <div
           role="alert"

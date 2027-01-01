@@ -153,6 +153,14 @@ describe('pickTargets', () => {
     expect(ids()).toEqual(['p'])
   })
 
+  it('keeps one of another tab whose mounted input is there, whatever is held for the session it ran before', () => {
+    show([['b', BROWSER]], [['p', rebuilt()]])
+    view('t1', 'p', 's1')
+    caps('not_wired')
+    h.ready.add('p')
+    expect(ids()).toEqual(['p'])
+  })
+
   it('leaves out a worker of another tab that said it has no input', () => {
     show([['b', BROWSER]], [['w', worker('e1')]])
     h.none.add('w')

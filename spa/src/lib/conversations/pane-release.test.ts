@@ -14,6 +14,7 @@ import { useHistoryStore } from '../../stores/useHistoryStore'
 import { useWorkspaceStore } from '../../features/workspace/store'
 import { useLocalProfilesStore } from '../../stores/useLocalProfilesStore'
 import { clearAllTreeMemory, getTreeMemory, updateTreeMemory } from '../file-tree-memory'
+import { insertIntoPane } from './pane-composer'
 import { installPaneRelease, releasePane, retireStaleSessions } from './pane-release'
 import { clearAllSendQueues, hasSendQueue, retiringQueueCount, sendQueueCount, sendQueueFor } from './send-queue'
 import type { SendOutcome, SendPort } from './send'
@@ -235,6 +236,25 @@ describe('what leaves the tab world is released; a tab switch is not', () => {
   })
 })
 
+
+describe('text waiting for the input of a pane (pane-composer)', () => {
+  it('is lost as soon as its tab is closed, though the closed tab keeps its draft to be reopened', async () => {
+    useTabStore.setState({ tabs: { ta: tabA, tb: tabB }, tabOrder: ['ta', 'tb'], activeTabId: 'ta' })
+    await settle()
+    fill(A, 's1')
+    const lostA = vi.fn()
+    const lostB = vi.fn()
+    insertIntoPane(A, 'picked', () => true, lostA)
+    insertIntoPane(B, 'picked', () => true, lostB)
+    useHistoryStore.getState().recordClose(tabA)
+    useTabStore.setState({ tabs: { tb: tabB }, tabOrder: ['tb'], activeTabId: 'tb' })
+    await settle()
+    expect(lostA).toHaveBeenCalledTimes(1)
+    expect(lostB).not.toHaveBeenCalled()
+    expect(has(A, 's1').draft).toBe(true)
+    releasePane(B)
+  })
+})
 
 describe('a profile switch is not a deletion (the old world is parked, and may come back)', () => {
   const world = (...tabs: Tab[]) => ({ tabs: Object.fromEntries(tabs.map((t) => [t.id, t])), workspaces: [], activeWorkspaceId: null, activeTabId: tabs[0]?.id ?? null })
