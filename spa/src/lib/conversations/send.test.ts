@@ -84,6 +84,17 @@ describe('planSend', () => {
     expect(planSend('\n​/clear')).toEqual({ ok: false, refusal: 'needs_terminal' })
     expect(planSend('use /tmp').ok).toBe(true)
   })
+  it.each([
+    '/private/tmp/a.zip', '/private/tmp/a.zip 看這個', '/private/tmp/a.zip\n看這個', '/x/y', '/private/tmp/',
+    '/a.b', '/a.b x', '/中文', '//',
+    '  /cmd', // leading spaces stay through normalizing, so the slash is not first
+  ])('sends %j as a message: its first word is not a command name', (text) => {
+    expect(planSend(text)).toEqual({ ok: true, text })
+  })
+  it.each(['/cmd', '/cmd arg', '/cmd\narg', '/plugin:cmd', '/a_b-c', '/cmd\u3000arg', '/', '/ 文字', '!ls', '\n\n/cmd'])(
+    'refuses %j: it needs the terminal', (text) => {
+      expect(planSend(text)).toEqual({ ok: false, refusal: 'needs_terminal' })
+    })
 })
 
 describe('planSend — every format character but the joiners and the prepended marks', () => {
