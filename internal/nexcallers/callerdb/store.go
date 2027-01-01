@@ -31,7 +31,7 @@ var (
 
 const (
 	dbFileMode    = 0o600
-	schemaVersion = 1
+	schemaVersion = 2 // 2 adds the audit table
 	// lastUsedEvery: last_used_at is written at most this often per caller, not on every request.
 	lastUsedEvery = time.Minute
 
@@ -128,7 +128,8 @@ func migrate(db *sql.DB) error {
 			last_used_at INTEGER NOT NULL DEFAULT 0,
 			revoked_at INTEGER NOT NULL DEFAULT 0
 		);
-		PRAGMA user_version = %d;`, schemaVersion)); err != nil {
+		%s
+		PRAGMA user_version = %d;`, auditSchema, schemaVersion)); err != nil {
 		return err
 	}
 	return tx.Commit()
