@@ -138,17 +138,21 @@ func TestCallerStream_Head(t *testing.T) {
 func TestCallerStream_Body(t *testing.T) {
 	f, _ := openStreams(t)
 	srv := serveCaller(t, f.m)
-	for _, body := range []string{"Content-Length: 5\r\n\r\nab", "Transfer-Encoding: chunked\r\n\r\n5\r\nab"} {
+	for _, tc := range []struct{ method, body, status string }{
+		{"GET", "Content-Length: 5\r\n\r\nab", "400 Bad Request"},
+		{"GET", "Content-Length: 2\r\n\r\nab", "400 Bad Request"}, // all of it
+		{"GET", "Transfer-Encoding: chunked\r\n\r\n5\r\nab", "400 Bad Request"},
+		{"HEAD", "Content-Length: 5\r\n\r\nab", "403 Forbidden"},
+	} {
 		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
 		require.NoError(t, err)
 		defer conn.Close()
 		require.NoError(t, conn.SetDeadline(time.Now().Add(10*time.Second)))
-		_, err = io.WriteString(conn, "GET "+RoutePrefix+"/v1/events?execution_id="+rowMine+" HTTP/1.1\r\nHost: x\r\nX-Test-Caller: "+f.id+"\r\n"+body)
+		_, err = io.WriteString(conn, tc.method+" "+RoutePrefix+"/v1/events?execution_id="+rowMine+" HTTP/1.1\r\nHost: x\r\nX-Test-Caller: "+f.id+"\r\n"+tc.body)
 		require.NoError(t, err)
 		answer, err := io.ReadAll(conn)
-		assert.NoError(t, err, "answered and closed at once")
-		assert.Contains(t, string(answer), "400 Bad Request")
-		assert.Contains(t, string(answer), "body_not_allowed")
+		assert.NoError(t, err, "%v is answered and closed at once", tc)
+		assert.Contains(t, string(answer), tc.status)
 	}
 }
 
@@ -285,6 +289,7 @@ exit 3
 	require.NotEmpty(t, id, rec.Body.String())
 
 	srv := serveCaller(t, f.m)
+	var terminals []string // the data of each execution.terminal a stream gave
 	// connect opens a stream; until reads on to the first event of a kind and returns the kinds seen since it was opened.
 	connect := func() (until func(kind string) []string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -297,7 +302,7 @@ exit 3
 		t.Cleanup(func() { resp.Body.Close() })
 		require.Equal(t, 200, resp.StatusCode)
 		lines, seen := bufio.NewScanner(resp.Body), []string{}
-		streamed := ""
+		streamed := "" // the last line
 		return func(kind string) []string {
 			// to the end of the frame, for its data
 			for !(slices.Contains(seen, kind) && streamed == "") && lines.Scan() {
@@ -306,10 +311,12 @@ exit 3
 					seen = append(seen, k)
 				}
 				if data, ok := strings.CutPrefix(streamed, "data: "); ok && seen[len(seen)-1] == "execution.terminal" {
+					terminals = append(terminals, data)
 					assert.ElementsMatch(t, []string{"turn_id", "reason", "state"}, slices.Collect(maps.Keys(fieldsOf(t, []byte(data)))))
 				}
 			}
 			require.Contains(t, seen, kind)
+			require.Empty(t, streamed, "a whole frame")
 			return seen
 		}
 	}
@@ -328,16 +335,17 @@ exit 3
 	middle = connect()
 	assert.Equal(t, "stream_snapshot", middle("stream_snapshot")[0])
 	open("finish")
+	// a replay only once it is in the store; the engine's own has a detail, so the streams are given less
+	waitFor(t, "the engine's terminal event", func() bool {
+		return slices.ContainsFunc(f.events(t, id), func(e eventView) bool {
+			return e.Kind == "execution.terminal" && strings.Contains(string(e.Payload), `"detail"`)
+		})
+	})
 	for name, until := range map[string]func(string) []string{"live": live, "middle": middle, "replay": connect()} {
 		seen := until("execution.terminal")
 		assert.Subset(t, callerEventKinds, seen, name)
 		assert.Contains(t, seen, "assistant", name)
 	}
-	var terminal string
-	for _, e := range f.events(t, id) {
-		if e.Kind == "execution.terminal" {
-			terminal = string(e.Payload)
-		}
-	}
-	assert.Contains(t, terminal, `"detail"`, "the engine's own has one, so the streams above were given less")
+	require.Len(t, terminals, 3)
+	assert.Equal(t, []string{terminals[0], terminals[0]}, terminals[1:])
 }

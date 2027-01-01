@@ -79,12 +79,16 @@ func (s *callerStreams) stop() {
 
 // handleStream is the events of one execution of the caller's as they happen (caller token spec §7.4).
 func (g *callerGateway) handleStream(w http.ResponseWriter, r *http.Request) {
+	body := r.ContentLength != 0
+	if body { // Go reads it before it sends an answer, for as long as it takes to come
+		w.Header().Set("Connection", "close")
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+	}
 	if r.Method != http.MethodGet { // the route takes HEAD too, which has no body to stream into
 		callerError(w, http.StatusForbidden, "caller_forbidden")
 		return
 	}
-	if r.ContentLength != 0 { // Go reads it before the first byte of the stream, for as long as it takes to come
-		_ = http.NewResponseController(w).SetReadDeadline(time.Now()) // nor is it waited for to send this answer
+	if body {
 		callerError(w, http.StatusBadRequest, "body_not_allowed")
 		return
 	}
@@ -261,6 +265,7 @@ func callerFrame(frame []byte) []byte {
 		return nil
 	}
 	var out bytes.Buffer
+	out.Grow(len(frame) + len("\n\n")) // once: a payload is as large as it likes
 	if id != nil {
 		fmt.Fprintf(&out, "id: %s\n", id)
 	}
