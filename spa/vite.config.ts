@@ -26,5 +26,8 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: './src/test-setup.ts',
     passWithNoTests: true,
+    // A limit for a test that hangs, not for a slow host: under load a whole pane takes seconds to render, and one test cut off
+    // in its `act()` fails every test after it in the file (#4602).
+    testTimeout: 20_000,
   },
 })
