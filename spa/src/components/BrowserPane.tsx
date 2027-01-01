@@ -129,6 +129,9 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
     (newUrl: string) => window.electronAPI?.navigateBrowserView?.(paneId, newUrl),
     [paneId],
   )
+  const handleFocusUrl = useCallback(() => {
+    if (isActive) void window.electronAPI?.browserViewFocus?.(paneId, false)
+  }, [paneId, isActive])
   // Main draws the menu natively: an HTML one would sit under the view.
   const handleMenu = useCallback(
     (at: { x: number; y: number }) => window.electronAPI?.browserViewMenu?.(paneId, at, {
@@ -172,6 +175,7 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
         onReload={handleReload}
         onStop={handleStop}
         onNavigate={handleNavigate}
+        onFocusUrl={handleFocusUrl}
         picking={state.picking}
         onPick={canPick ? () => pick(!state.picking) : undefined}
         pickDisabled={!state.picking && state.pickable === false}

@@ -102,3 +102,33 @@ describe('a browser pane shown hands the keyboard to its page', () => {
     expect(() => render(pane())).not.toThrow()
   })
 })
+
+describe('Cmd-L in a browser pane', () => {
+  const focusUrl = () => act(() => { document.dispatchEvent(new CustomEvent('browser:focus-url')) })
+
+  it('takes the keyboard back to the App page before focusing the address bar', () => {
+    const api = install()
+    const { getByRole } = render(pane())
+    api.browserViewFocus.mockClear()
+    const input = getByRole('textbox')
+    const focus = vi.spyOn(input, 'focus')
+    focusUrl()
+    expect(api.browserViewFocus.mock.calls).toEqual([['p1', false]])
+    expect(api.browserViewFocus.mock.invocationCallOrder[0]).toBeLessThan(focus.mock.invocationCallOrder[0])
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('does not for a pane that is not on show', () => {
+    const api = install()
+    render(pane({ isActive: false }))
+    focusUrl()
+    expect(api.browserViewFocus).not.toHaveBeenCalled()
+  })
+
+  it('still focuses the address bar with an App that cannot', () => {
+    install({ browserViewFocus: undefined })
+    const { getByRole } = render(pane())
+    focusUrl()
+    expect(document.activeElement).toBe(getByRole('textbox'))
+  })
+})
