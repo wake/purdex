@@ -38,6 +38,7 @@ export function useNewerTurns({ box, detached, paging, lastTurn, generation, pla
     committed.current = { detached, generation, lastTurn }
     if (!box || !prev.detached || prev.generation !== generation || prev.lastTurn === null || lastTurn === null || lastTurn <= prev.lastTurn) return
     // Content that all fits never scrolls, so a reader released in it would not be followed again.
+    // `hasEnd` keeps a smooth scroll to the latest from being cut short (jsdom cannot see that: no test guards it).
     if (hasEnd(jumpKey) || box.scrollHeight <= box.clientHeight) return
     stopGlide(box)
     release()
