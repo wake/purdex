@@ -48,6 +48,7 @@ type approvalPush struct {
 	gen      uint64         // bumped by every start: a callback of an earlier run must not push into this one
 	inflight sync.WaitGroup // push paths between "reserved" and "done"; Stop waits for them
 	states   map[string]*apEntry
+	asked    askedQuestions // questions whose push was queued (asked.go); its own lock
 }
 
 func (p *approvalPush) start() {
@@ -55,6 +56,7 @@ func (p *approvalPush) start() {
 	p.running = true
 	p.gen++
 	p.states = map[string]*apEntry{}
+	p.asked = askedQuestions{}
 	p.mu.Unlock()
 }
 
@@ -119,6 +121,14 @@ func (m *Module) openedApproval(a team.Approval, pa push.Approval) {
 	}
 	p.prune(m.apNow())
 	gen := p.gen
+	// The same question on a new row (the mod re-opened it): no second push, and everything else as if it had been pushed.
+	if p.asked.has(a) {
+		p.states[a.ID] = &apEntry{state: apPushed, at: m.apNow()}
+		p.mu.Unlock()
+		m.asks.Opened(a)
+		logApproval(a, "not pushed: same_question")
+		return
+	}
 	p.mu.Unlock()
 	if !m.presence.AtComputer() {
 		m.pushApproval(a, pa, gen, false, false)
@@ -293,6 +303,7 @@ func (m *Module) pushApproval(a team.Approval, pa push.Approval, gen uint64, lat
 		return push.ApprovalContent(pa, d.HostLabel, d.Locale)
 	}}) {
 		settle(apPushed)
+		p.asked.add(a)
 		m.asks.Opened(a)
 		if !late {
 			logApproval(a, "pushed")
