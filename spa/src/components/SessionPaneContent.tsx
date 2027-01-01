@@ -16,6 +16,7 @@ import { shownHeaderQueue } from '../hooks/usePending'
 import { bindAdapter } from '../lib/conversations/deck-adapter'
 import { draftKey } from '../lib/conversations/draft-memory'
 import { paneSendTarget, terminalAdapter } from '../lib/conversations/terminal-adapter'
+import { terminalWaitingAsk, useHeldAsk, withTerminalAsk } from '../lib/conversations/terminal-ask'
 import { useConversationViewGate } from '../hooks/useConversationViewGate'
 import { useLaunchPlanCandidate } from '../hooks/useLaunchPlanCandidate'
 import { ChatPane } from './deck/ChatPane'
@@ -174,6 +175,7 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
     // a kept-alive pane that is hidden is not watched: a remembered send now waits, and holds nothing back
     linked: isActive && conversation.state === 'ready' && conversation.entry?.status === 'live',
   })
+  const waitingAsk = useHeldAsk(readyDoc ? terminalWaitingAsk(readyDoc) : null)
   const switchToTerminal = () => useSessionViewStore.getState().setView(tabId, pane.id, sessionBinding(hostId, sessionCode), 'terminal')
 
   // The terminal layer's own panel (#4118). When it closes, the keyboard goes back to the terminal: if focus is nowhere (the ✕ it
@@ -194,7 +196,7 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
   }, [panelOpen])
 
   // The footer of the deck AND the chat, top to bottom: [dock cards (U3-4 stacks them here)] → quick replies → input → status row.
-  const footer = (ctx: DeckFooterContext) => (
+  const drawFooter = (ctx: DeckFooterContext) => (
     // With a question card open the footer is capped, and the card's content gives way (it scrolls): the card gets about 45% of the column
     // (9.5rem is the room of the input and the status row under it), and 3rem always stays for the conversation.
     <div data-testid="session-footer" className="flex flex-col has-[[data-question-dock]]:max-h-[min(calc(100%_-_3rem),calc(45%_+_9.5rem))]">
@@ -206,6 +208,8 @@ export function SessionPaneContent({ pane, isActive, isFocusTarget = false }: Pa
       </div>
     </div>
   )
+
+  const footer = (ctx: DeckFooterContext) => drawFooter(withTerminalAsk(ctx, waitingAsk))
 
   if (content.kind === 'tmux-session' && content.terminated) {
     if (isGuardian) return <WatchLaunchPanel title={t('watch.launch.not_running')} />

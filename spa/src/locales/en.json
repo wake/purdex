@@ -2897,6 +2897,7 @@
   "deck.unreadable.unreachable": "Cannot reach the host",
   "deck.dock.title": "The agent is waiting for your answer",
   "deck.dock.input_placeholder": "The agent is waiting for your answer — answer above",
+  "deck.dock.input_placeholder_terminal": "The agent is waiting for your answer — answer in the terminal",
   "deck.dock.other": "Other",
   "deck.dock.multi": "(choose any)",
   "deck.dock.prev": "Back",

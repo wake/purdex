@@ -23,7 +23,8 @@ export function QuestionDock({ ctx }: { ctx: DeckFooterContext }) {
   const askChat = useNexHostStore(selectAskChatV1(ctx.hostId))
   useEffect(() => noteDeckPane(ctx.paneKey), [ctx.paneKey])
   const t = useI18nStore((s) => s.t)
-  const card = cards[0]
+  // The card-less ask stands in only when there is no card at all (a closing one's note included), and leaves none behind.
+  const card: DockCard | undefined = cards[0] ?? (ctx.terminalAsk && { ask: ctx.terminalAsk, phase: { kind: 'open' }, send: undefined })
   if (!card) return null
   return (
     <div data-testid="question-dock" data-question-dock className="flex min-h-0 flex-col border-t border-border-subtle px-3 pt-2">
