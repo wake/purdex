@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,6 +21,7 @@ import (
 	"github.com/wake/purdex/internal/devices"
 	"github.com/wake/purdex/internal/middleware"
 	"github.com/wake/purdex/internal/nexcallers"
+	"github.com/wake/purdex/internal/nexcallers/callerdb"
 )
 
 // callersFixture is an initialised module whose data dir and service root are both inside its repo root, so that a refusal of
@@ -111,7 +113,7 @@ func TestCallersAdmin_AdminOnly(t *testing.T) {
 		"a caller": nexcallers.WithPrincipal(bg, nexcallers.Principal{ID: id, Name: "kept"}),
 		"nobody":   bg,
 	} {
-		for _, r := range [][2]string{{"POST", "/api/nex-callers"}, {"GET", "/api/nex-callers"}, {"DELETE", "/api/nex-callers/" + id}} {
+		for _, r := range [][2]string{{"POST", "/api/nex-callers"}, {"GET", "/api/nex-callers"}, {"DELETE", "/api/nex-callers/" + id}, {"GET", "/api/nex-callers/" + id + "/audit"}} {
 			rec := f.do(ctx, r[0], r[1], f.createBody(t, "new", nil))
 			assert.Equal(t, http.StatusForbidden, rec.Code, "%s %s", who, r)
 			assert.Equal(t, "admin_only", errorOf(rec), "%s %s", who, r)
@@ -269,4 +271,41 @@ func TestCallersAdmin_StoreDown(t *testing.T) {
 		assert.Equal(t, "nex_callers_unavailable", errorOf(rec), r)
 	}
 	require.NoError(t, f.m.Close())
+}
+
+func TestCallersAdmin_Audit(t *testing.T) {
+	f := newCallersFixture(t, nil)
+	now := time.UnixMilli(1_800_000_000_000)
+	f.m.callerNow = func() time.Time { return now }
+	id, _ := f.create(t, "chat")
+	other, _ := f.create(t, "other")
+	now = now.Add(time.Second)
+	require.NoError(t, f.m.callers.Record(callerdb.Entry{CallerID: id, CallerName: "chat", Action: "create", ExecutionID: "x1", Status: 429, Code: "caller_busy"}))
+	get := func(id, query string) *httptest.ResponseRecorder {
+		return f.do(adminCtx, "GET", "/api/nex-callers/"+id+"/audit"+query, "")
+	}
+	newest := fmt.Sprintf(`{"id":3,"at":%d,"action":"create","execution_id":"x1","status":429,"code":"caller_busy","dropped":0}`, now.UnixMilli())
+	oldest := fmt.Sprintf(`{"id":1,"at":%d,"action":"caller_create","execution_id":"","status":201,"code":"","dropped":0}`, now.Add(-time.Second).UnixMilli())
+	for query, want := range map[string]string{
+		"":                  `{"items":[` + newest + `,` + oldest + `],"more":false}`,
+		"?limit=1":          `{"items":[` + newest + `],"more":true}`,
+		"?limit=1&before=3": `{"items":[` + oldest + `],"more":false}`,
+		"?before=1":         `{"items":[],"more":false}`,
+	} {
+		rec := get(id, query)
+		assert.Equal(t, 200, rec.Code, query)
+		assert.JSONEq(t, want, rec.Body.String(), query)
+		assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+	}
+	assert.NotContains(t, get(other, "").Body.String(), "x1")
+	for _, query := range []string{"?limit=0", "?limit=501", "?limit=x", "?before=-1", "?limit=1&limit=2", "?caller=x", "?limit=", "?before=%ZZ"} {
+		rec := get(id, query)
+		assert.Equal(t, 400, rec.Code, query)
+		assert.Equal(t, "bad_query", errorOf(rec), query)
+	}
+	rec := get(otherID, "")
+	assert.Equal(t, 404, rec.Code)
+	assert.Equal(t, "caller_not_found", errorOf(rec))
+	require.NoError(t, f.m.callers.Close())
+	assert.Equal(t, 500, get(id, "").Code)
 }

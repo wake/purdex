@@ -1,6 +1,9 @@
 package callerdb
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // How many refused requests of a caller are kept a minute, and a (UTC) day. The rest are only counted, so that a client that keeps
 // asking does not fill the disk.
@@ -23,7 +26,8 @@ const auditSchema = `
 		refused INTEGER NOT NULL DEFAULT 0,
 		dropped INTEGER NOT NULL DEFAULT 0
 	);
-	CREATE INDEX IF NOT EXISTS audit_caller_at ON audit (caller_id, at);`
+	CREATE INDEX IF NOT EXISTS audit_caller_at ON audit (caller_id, at);
+	CREATE INDEX IF NOT EXISTS audit_at ON audit (at);`
 
 // Entry is one thing a caller did, or that was done about it (caller token spec §10): never what was in it. Action and Code are the
 // daemon's own words. Status 0 is one without an outcome yet; Turn is one that counts against the turns an hour.
@@ -142,7 +146,8 @@ func (s *Store) keep(e Entry, kind int) error {
 // writeHeld needs heldMu.
 func (s *Store) writeHeld(whose limited) error {
 	h := s.held[whose]
-	if _, err := s.db.Exec(`UPDATE audit SET dropped = dropped + ? WHERE id = ?`, h.n, h.last); err != nil {
+	// whose it is, too: once the row is pruned, its id can be somebody else's
+	if _, err := s.db.Exec(`UPDATE audit SET dropped = dropped + ? WHERE id = ? AND caller_id = ? AND refused = ?`, h.n, h.last, whose.callerID, whose.kind); err != nil {
 		return err
 	}
 	delete(s.held, whose)
@@ -171,4 +176,51 @@ func (s *Store) TurnsSince(callerID string, since time.Time) (n int, oldest time
 		return 0, time.Time{}, err
 	}
 	return n, time.UnixMilli(at), nil
+}
+
+// AuditRow is an entry as it was kept. Dropped is how many more of its kind were only counted, on the last one before the limit.
+type AuditRow struct {
+	ID int64
+	Entry
+	Dropped int
+}
+
+// Audit is up to limit of a caller's entries, the newest first; with before, only those with a smaller id.
+func (s *Store) Audit(callerID string, before int64, limit int) ([]AuditRow, error) {
+	if err := s.writeDropped(); err != nil {
+		return nil, err
+	}
+	if before == 0 {
+		before = math.MaxInt64
+	}
+	rows, err := s.db.Query(`SELECT id, at, caller_id, caller_name, action, execution_id, status, code, turn, dropped FROM audit
+		WHERE caller_id = ? AND id < ? ORDER BY id DESC LIMIT ?`, callerID, before, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AuditRow{}
+	for rows.Next() {
+		var r AuditRow
+		var at int64
+		if err := rows.Scan(&r.ID, &at, &r.CallerID, &r.CallerName, &r.Action, &r.ExecutionID, &r.Status, &r.Code, &r.Turn, &r.Dropped); err != nil {
+			return nil, err
+		}
+		r.At = time.UnixMilli(at)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// pruneBatch is how many entries are deleted at a time: nobody else can write meanwhile, and a turn or a revocation may have to.
+const pruneBatch = 1000
+
+// PruneAudit deletes one batch of the entries from before then, and tells whether there may be more.
+func (s *Store) PruneAudit(then time.Time) (more bool, err error) {
+	res, err := s.db.Exec(`DELETE FROM audit WHERE id IN (SELECT id FROM audit WHERE at < ? LIMIT ?)`, then.UnixMilli(), pruneBatch)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == pruneBatch, err
 }

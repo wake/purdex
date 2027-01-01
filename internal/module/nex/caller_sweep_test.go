@@ -555,3 +555,48 @@ func TestRevoke_LockTimeout(t *testing.T) {
 	f.once()
 	assert.Equal(t, "made", strings.Join(f.svc.TerminateIDs()[1:], " "))
 }
+
+// Once an hour, whether or not it works.
+func TestSweep_Prunes(t *testing.T) {
+	f := newSweepFixture(t)
+	begun := f.now
+	entry := func(at time.Time) {
+		require.NoError(t, f.m.callers.Record(callerdb.Entry{CallerID: f.id, CallerName: "chat", Action: "create", At: at}))
+	}
+	entry(begun.Add(-callerAuditKept - time.Millisecond))
+	entry(begun.Add(-callerAuditKept))
+	f.sweep.prune(context.Background())
+	assert.Len(t, auditLines(t, f.m, f.id), 2)
+	f.now = begun.Add(callerPruneEvery - time.Millisecond)
+	f.sweep.prune(context.Background())
+	assert.Len(t, auditLines(t, f.m, f.id), 2)
+	f.now = begun.Add(callerPruneEvery)
+	f.sweep.prune(context.Background())
+	assert.Len(t, auditLines(t, f.m, f.id), 1)
+}
+
+// One batch at a sweep, and on with the next one.
+func TestSweep_PrunesInBatches(t *testing.T) {
+	f := newSweepFixture(t)
+	db, err := sql.Open("sqlite", auditPath(f.m))
+	require.NoError(t, err)
+	defer db.Close()
+	_, err = db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1500)
+		INSERT INTO audit (at, caller_id, caller_name, action, execution_id, status, code, turn) SELECT 1, ?, '', 'old', '', 0, '', 0 FROM n`, f.id)
+	require.NoError(t, err)
+	f.sweep.prune(context.Background())
+	assert.Len(t, auditLines(t, f.m, f.id), 501)
+	stopped, cancel := context.WithCancel(context.Background())
+	cancel()
+	f.sweep.prune(stopped)
+	_, err = db.Exec("ALTER TABLE audit RENAME TO gone")
+	require.NoError(t, err)
+	f.sweep.prune(context.Background())
+	_, err = db.Exec("ALTER TABLE gone RENAME TO audit")
+	require.NoError(t, err)
+	f.sweep.prune(context.Background())
+	assert.Len(t, auditLines(t, f.m, f.id), 501, "neither when the daemon stops nor at once after a failure")
+	f.now = f.now.Add(callerPruneAgain)
+	f.sweep.prune(context.Background())
+	assert.Len(t, auditLines(t, f.m, f.id), 1)
+}
