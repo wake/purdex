@@ -152,20 +152,19 @@ describe('limits', () => {
     expect(ids()).toContain('a0')
   })
 
-  it('validates at most the 200 newest entries of a write', () => {
-    const oldBad = entry('bad', { state: 'nope' as never, startedAt: NOW - 1000 })
-    expect(page(held([...many(200, 'a'), oldBad]))).toBe(true)
-    expect(ids()).toHaveLength(50)
+  it('refuses a write of 201 entries, and keeps what was there', () => {
+    const a = owner()
+    put(a, 'p1', held([entry('kept')]))
+    expect(put(a, 'p1', held(many(201, 'a')))).toBe(false)
+    expect(ids()).toEqual(['kept'])
+    expect(warn.mock.calls).toEqual([['[unresolved-sends] rejected', 'entries']])
   })
 
-  it('cuts a write over 200 by startedAt, not by place', () => {
-    page(held([entry('newest'), ...many(200, 'a', (i) => NOW - 1000 + i)]))
-    expect(ids()).toContain('newest')
-  })
-
-  it('does not cut away an entry whose startedAt is no number: the write is refused', () => {
-    expect(page(held([entry('bad', { startedAt: 'x' as never }), ...many(200, 'a')]))).toBe(false)
-    expect(warn.mock.calls).toEqual([['[unresolved-sends] rejected', 'startedAt']])
+  it('takes a write of 200 entries and keeps the 50 newest by startedAt', () => {
+    // 7 shares no factor with 200: every age once, in a mixed order
+    const mixed = many(200, 'a', (i) => NOW - ((i * 7) % 200))
+    expect(page(held(mixed))).toBe(true)
+    expect(ids()).toEqual(mixed.filter((e) => e.startedAt > NOW - 50).map((e) => e.id).sort())
   })
 
   it('keeps the last 500 owned and the last 100 spent', () => {

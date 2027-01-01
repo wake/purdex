@@ -15,8 +15,8 @@ const MAX_MESSAGES = 50
 const MAX_OWNED = 500
 const MAX_SPENT = 100
 const MAX_BYTES = 8 * 1024 * 1024
-/** Entries looked at in one write: bounds the validation, well above MAX_MESSAGES so that `startedAt` can pick once validated. */
-const MAX_RAW_ENTRIES = 200
+/** A page sends only its MAX_MESSAGES newest: this bounds what one write can make the main process validate. */
+const MAX_ENTRIES_PER_WRITE = 200
 const MAX_IDS = 32
 const MAX_ADOPTED = 100
 const MAX_PAGE = 64
@@ -57,13 +57,6 @@ function list(v: unknown, code: string): unknown[] {
 }
 /** `map` skips a hole, which would leave it unchecked: as `undefined` it is refused like any bad value. Cut or check the length first. */
 const dense = (a: unknown[]): unknown[] => Array.from(a)
-/** Where an entry not yet checked sorts: a bad `startedAt` counts as newest, so the cut cannot hide it from the check. */
-function rank(v: unknown): number {
-  const at = (v as { startedAt?: unknown } | null)?.startedAt
-  return Number.isFinite(at) ? (at as number) : Number.MAX_VALUE
-}
-/** The MAX_RAW_ENTRIES newest. A sort puts holes last, so they survive the cut. */
-const newest = (a: unknown[]): unknown[] => (a.length > MAX_RAW_ENTRIES ? a.slice().sort((x, y) => rank(x) - rank(y)).slice(-MAX_RAW_ENTRIES) : a)
 /** `{ [key]: parsed }`, or nothing when the field is absent. */
 function opt<K extends string, T>(from: Record<string, unknown>, key: K, parse: (v: unknown, code: string) => T, code: string = key): { [P in K]?: T } {
   const v = from[key]
@@ -96,11 +89,13 @@ function parseEntry(v: unknown): HeldEntry {
   }
 }
 
-/** A checked copy holding only the known fields, its lists cut to their limits. */
+/** A checked copy holding only the known fields, `owned` and `spent` cut to their limits. */
 function parseHeld(v: unknown, receivedAt: number): HeldSends {
   const h = obj(v, 'held')
+  const entries = list(h.entries, 'entries')
+  check(entries.length <= MAX_ENTRIES_PER_WRITE, 'entries')
   return {
-    entries: dense(newest(list(h.entries, 'entries'))).map((raw) => {
+    entries: dense(entries).map((raw) => {
       const e = parseEntry(raw)
       e.startedAt = Math.min(e.startedAt, receivedAt) // a start in the future would outlive the expiry
       return e
