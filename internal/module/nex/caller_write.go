@@ -20,6 +20,7 @@ type callerWrite struct {
 	required, optional []string // the members of the body
 	answer             []string // the members of the engine's answer that are passed on
 	stop               bool     // it always has to work: it waits for nothing that is being started or read
+	routine            bool     // it is done over and over, so the audit has only those that are refused
 	limit              func(*Module) time.Duration
 }
 
@@ -28,7 +29,7 @@ func engineOpLimit(m *Module) time.Duration { return m.engineOpTimeout }
 var (
 	writeAttach = callerWrite{required: []string{"mode"}, answer: []string{"mode", "lease_id", "expires_at", "stream_url", "cursor", "state"},
 		limit: engineOpLimit}
-	writeRenew     = callerWrite{required: []string{"lease_id"}, answer: []string{"mode", "lease_id", "expires_at"}, limit: engineOpLimit}
+	writeRenew     = callerWrite{required: []string{"lease_id"}, answer: []string{"mode", "lease_id", "expires_at"}, routine: true, limit: engineOpLimit}
 	writeRelease   = callerWrite{required: []string{"lease_id"}, answer: []string{"released"}, limit: engineOpLimit}
 	writeArchive   = callerWrite{required: []string{"archived"}, optional: []string{"lease_id"}, answer: []string{"archived"}, limit: engineOpLimit}
 	writeInterrupt = callerWrite{required: []string{"lease_id"}, optional: []string{"turn_id"}, answer: []string{"turn_id", "state", "reason"},
@@ -136,7 +137,7 @@ func (g *callerGateway) write(w http.ResponseWriter, r *http.Request, cw callerW
 		}
 	}
 	if a, ok := w.(*callerAnswer); ok {
-		a.wrote = true
+		a.done = !cw.routine
 	}
 	return g.ask(r, cw, e.ID, body)
 }

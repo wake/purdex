@@ -32,7 +32,7 @@ type callerAnswer struct {
 	status int
 	code   string        // callerError's
 	execID string        // once it is known to be the caller's
-	wrote  bool          // the engine was asked to change something
+	done   bool          // the engine was asked for something that is to be written down when it worked too
 	at     time.Time     // when that was
 	limit  time.Duration // for the client to take the answer; 0 for a stream that has begun
 }
@@ -50,13 +50,13 @@ func (a *callerAnswer) WriteHeader(status int) {
 // Unwrap lets http.ResponseController flush and set deadlines.
 func (a *callerAnswer) Unwrap() http.ResponseWriter { return a.ResponseWriter }
 
-// audited has each request that next refuses or that changed something written down, which does not hold up the request or the next one
+// audited has each request that next refuses or that did something written down, which does not hold up the request or the next one
 // on its connection.
 func (m *Module) audited(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a := &callerAnswer{ResponseWriter: w, limit: m.callerWriteLimit()}
 		next.ServeHTTP(a, r)
-		if a.status < 400 && !a.wrote || m.callers == nil {
+		if a.status < 400 && !a.done || m.callers == nil {
 			return
 		}
 		action := callerActions[r.Pattern] // the mux has set it
@@ -65,9 +65,9 @@ func (m *Module) audited(next http.Handler) http.Handler {
 		}
 		p, _ := nexcallers.PrincipalFrom(r.Context())
 		e := callerdb.Entry{CallerID: p.ID, CallerName: p.Name, Action: action, ExecutionID: a.execID, Status: a.status, Code: a.code, At: a.at}
-		write := m.callers.Refused // of these only so many are kept
+		write := m.callers.Refused
 		if a.status < 400 {
-			write = m.callers.Record
+			write = m.callers.Done
 		}
 		select {
 		case m.auditing.queue <- func() {
