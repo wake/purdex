@@ -71,6 +71,7 @@ export function BrowserPane({ paneId, url, hostId, isActive = true, isFocusTarge
   const tabId = useContext(PaneIdentityContext)?.tabId
   useEffect(() => {
     if (tabId === undefined) return
+    // COMPAT(browser-focused-event) revisit:2027-04-30 使用中的 App 都會送這個事件之後，拿掉方法後面的 ?.
     return window.electronAPI?.onBrowserViewFocused?.((id) => { if (id === paneId) usePaneFocusStore.getState().touch(tabId, paneId) })
   }, [tabId, paneId])
 

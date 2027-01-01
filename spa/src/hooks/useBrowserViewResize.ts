@@ -24,7 +24,7 @@ export function useBrowserViewResize(paneId: string, ref: RefObject<HTMLDivEleme
       height: Math.round(rect.height),
     })
     if (!shown) {
-      if (placed.current) send(placed.current, OFF_SCREEN)
+      send(placed.current ?? el.getBoundingClientRect(), OFF_SCREEN)
       return
     }
 
