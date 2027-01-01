@@ -32,7 +32,7 @@ import { ToBottomButton } from './ToBottomButton'
 import { DoneTurnLine, LiveTurnLine } from './TurnLines'
 import { liveLine } from '../../lib/conversations/turn-line'
 import { PendingTail } from './PendingTail'
-import { queuedSignature, shownHeaderQueue, usePendingEntries } from '../../hooks/usePending'
+import { queuedSignature, shownHeaderQueue, useOnUserSend, usePendingEntries } from '../../hooks/usePending'
 import type { Capabilities, HeaderBackground, HeaderQueued } from '../../lib/conversations/types'
 import { UnreadableState, type UnreadableReason } from './UnreadableState'
 
@@ -151,6 +151,8 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
     const at = lastJumpSeq(findMemory)
     void onReturnToLive?.().then((ok) => { if (ok) { armed.current = at; setLanded((n) => n + 1) } })
   }, [detached, onReturnToLive, onCancelJump, findMemory, scrollToBottom])
+  // A message sent from a history window would never show in it (#4567).
+  useOnUserSend(paneKey, hostId, sessionId ?? '', useCallback(() => { if (detached) toBottom() }, [detached, toBottom]))
   const [boxEl, setBoxEl] = useState<HTMLDivElement | null>(null)
   const setBox = useCallback((node: HTMLDivElement | null) => { setBoxEl(node); attach(node) }, [attach])
   // Older pages as the reader goes up (the deck's rule, useOlderTurns); the place is kept when one lands above.

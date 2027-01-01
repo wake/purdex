@@ -27,7 +27,7 @@ import type { SearchUnit } from '../../lib/nex/transcript-search'
 import { firstUserId } from '../../lib/conversations/deck-format'
 import { DoneTurnLine, LiveTurnLine } from './TurnLines'
 import { PendingTail } from './PendingTail'
-import { queuedSignature, shownHeaderQueue, usePendingEntries } from '../../hooks/usePending'
+import { queuedSignature, shownHeaderQueue, useOnUserSend, usePendingEntries } from '../../hooks/usePending'
 import { liveLine } from '../../lib/conversations/turn-line'
 import { DeckRevealContext, EAGER_TURNS, useDeckReveal } from './deck-reveal'
 import { speechStartIds } from '../../lib/conversations/deck-speech'
@@ -156,6 +156,8 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
     const at = lastJumpSeq(findMemory)
     void useConversationStore.getState().returnToLive(hostId, sessionId).then((ok) => { if (ok) { armed.current = at; setLanded((n) => n + 1) } })
   }, [doc.detached, hostId, sessionId, findMemory, scrollToBottom])
+  // A message sent from a history window would never show in it (#4567).
+  useOnUserSend(paneId, hostId, sessionId, useCallback(() => { if (doc.detached) toBottom() }, [doc.detached, toBottom]))
 
   // Older pages (see useOlderTurns): asked for at the top, again when a page landed and the reader is still there, with a back-off
   // when one fails; the place kept across the page landing above.
