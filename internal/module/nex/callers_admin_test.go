@@ -161,6 +161,7 @@ func TestCallersAdmin_TokenOnce(t *testing.T) {
 	assert.Equal(t, "no-store", list.Header().Get("Cache-Control"))
 	require.Contains(t, list.Body.String(), id)
 	require.Contains(t, f.logs.String(), id)
+	assert.NotContains(t, f.logs.String(), "created for", "the log has no directory")
 	hash := nexcallers.Hash(token)
 	for where, text := range map[string]string{"the list": list.Body.String(), "the log": f.logs.String()} {
 		if strings.Contains(text, strings.TrimPrefix(token, nexcallers.TokenPrefix)) || strings.Contains(text, hex.EncodeToString(hash[:])) {

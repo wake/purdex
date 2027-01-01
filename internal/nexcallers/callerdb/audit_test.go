@@ -20,6 +20,7 @@ type auditRow struct {
 
 func auditOf(t *testing.T, s *Store, callerID string) []auditRow {
 	t.Helper()
+	require.NoError(t, s.writeDropped())
 	rows, err := s.db.Query(`SELECT action, execution_id, code, status, dropped FROM audit WHERE caller_id = ? ORDER BY id`, callerID)
 	require.NoError(t, err)
 	defer rows.Close()
@@ -131,6 +132,49 @@ func TestAudit_RefusedDay(t *testing.T) {
 	ck.t = ck.t.Add(24 * time.Hour)
 	refuse()
 	assert.Len(t, auditOf(t, s, "a"), 1001, "the next day")
+}
+
+// What is past a limit does not go to the database one by one: a caller that keeps asking is not to hold up a revocation.
+func TestAudit_RefusedUnwritten(t *testing.T) {
+	ck := &clock{time.UnixMilli(1_800_000_000_000).Truncate(time.Minute)}
+	path := filepath.Join(t.TempDir(), "c.db")
+	s := openAt(t, path, ck.now)
+	refuse := func() { require.NoError(t, s.Refused(Entry{CallerID: "a", Action: "get", Status: 404})) }
+	for range 61 {
+		refuse()
+	}
+	dropped := func() (n int) {
+		require.NoError(t, s.db.QueryRow(`SELECT SUM(dropped) FROM audit`).Scan(&n))
+		return n
+	}
+	before := dropped()
+	refuse()
+	refuse()
+	assert.Equal(t, before, dropped(), "held back")
+	ck.t = ck.t.Add(time.Minute)
+	refuse()
+	assert.Equal(t, 3, dropped(), "written with the next one that is kept")
+	for range 62 {
+		refuse()
+	}
+	require.NoError(t, s.Close())
+	s = openAt(t, path, ck.now)
+	assert.Equal(t, 6, dropped(), "or when the store is closed")
+}
+
+// A clock that is set back finds the limits of the minute and the day it is in.
+func TestAudit_RefusedClockBack(t *testing.T) {
+	midnight := time.UnixMilli(1_800_000_000_000).Truncate(24 * time.Hour)
+	ck := &clock{midnight}
+	s := openAt(t, filepath.Join(t.TempDir(), "c.db"), ck.now)
+	for range 70 {
+		require.NoError(t, s.Refused(Entry{CallerID: "a", Action: "get", Status: 404}))
+	}
+	ck.t = midnight.Add(-time.Second)
+	require.NoError(t, s.Refused(Entry{CallerID: "a", Action: "late", Status: 404}))
+	rows := auditOf(t, s, "a")
+	require.Len(t, rows, 61)
+	assert.Equal(t, []int{10, 0}, []int{rows[59].Dropped, rows[60].Dropped})
 }
 
 // v1File is the file of the version that had no audit, as that version made it, with one caller in it.

@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wake/purdex/internal/nexcallers"
@@ -59,6 +60,9 @@ type Store struct {
 	db  *sql.DB
 	now func() time.Time
 
+	refusedMu sync.Mutex
+	held      map[string]*heldRefusals // by caller
+
 	beforeNote func() // test seam: runs before Authenticate writes last_used_at (nil in production)
 }
 
@@ -76,7 +80,7 @@ func Open(path string, now func() time.Time) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate nex callers db: %w", err)
 	}
-	return &Store{db: db, now: now}, nil
+	return &Store{db: db, now: now, held: map[string]*heldRefusals{}}, nil
 }
 
 // restrict makes the file owner-only BEFORE SQLite opens it: the rows are hashes of credentials and the data dir is
@@ -135,7 +139,9 @@ func migrate(db *sql.DB) error {
 	return tx.Commit()
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	return errors.Join(s.writeDropped(), s.db.Close())
+}
 
 // Create registers a caller and returns it with its token, which is not stored and cannot be read again. The name and the
 // directory are free among the live callers when the row is written.

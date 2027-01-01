@@ -22,6 +22,7 @@ type callerAnswer struct {
 	http.ResponseWriter
 	status int
 	code   string // callerError's
+	execID string // once it is known to be the caller's
 }
 
 func (a *callerAnswer) WriteHeader(status int) {
@@ -34,7 +35,8 @@ func (a *callerAnswer) WriteHeader(status int) {
 // Unwrap lets http.ResponseController flush and set deadlines.
 func (a *callerAnswer) Unwrap() http.ResponseWriter { return a.ResponseWriter }
 
-// audited writes down each request that next refuses. That it cannot is logged and no more: the request is over.
+// audited writes down each request that next refuses, after the answer: the database may be busy. That it cannot is logged and no
+// more.
 func (m *Module) audited(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a := &callerAnswer{ResponseWriter: w}
@@ -42,12 +44,14 @@ func (m *Module) audited(next http.Handler) http.Handler {
 		if a.status < 400 || m.callers == nil {
 			return
 		}
+		_ = http.NewResponseController(w).Flush()
 		action := callerActions[r.Pattern] // the mux has set it
 		if action == "" {
 			action = "other"
 		}
 		p, _ := nexcallers.PrincipalFrom(r.Context())
-		if err := m.callers.Refused(callerdb.Entry{CallerID: p.ID, CallerName: p.Name, Action: action, Status: a.status, Code: a.code}); err != nil {
+		e := callerdb.Entry{CallerID: p.ID, CallerName: p.Name, Action: action, ExecutionID: a.execID, Status: a.status, Code: a.code}
+		if err := m.callers.Refused(e); err != nil {
 			m.logf("nex: caller %s: auditing a refused %s: %v", p.ID, action, err) // the store's errors carry no content
 		}
 	})

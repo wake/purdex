@@ -58,6 +58,9 @@ func (g *callerGateway) owned(w http.ResponseWriter, r *http.Request) (store.Exe
 	}
 	switch {
 	case err == nil && e.PrincipalID == g.self(r):
+		if a, ok := w.(*callerAnswer); ok {
+			a.execID = e.ID
+		}
 		return e, true
 	case err == nil || errors.Is(err, store.ErrNotFound):
 		callerError(w, http.StatusNotFound, "execution_not_found")

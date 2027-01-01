@@ -1,7 +1,9 @@
 package nex
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,7 +33,7 @@ func TestAudit_Refusals(t *testing.T) {
 
 	assert.Equal(t, []string{
 		"chat caller_create 201 ", "chat list 500 bus_down", "chat get 404 execution_not_found", "chat events 400 bad_query",
-		"chat capabilities 500 bus_down", "chat stream 400 execution_id_required", "chat other 403 caller_forbidden", "chat get 500 bus_down",
+		"chat capabilities 500 bus_down", "chat stream 400 execution_id_required", "chat other 403 caller_forbidden", "chat get 500 bus_down " + rowMine,
 		"chat caller_revoke 200 ",
 	}, auditLines(t, f.m, f.id))
 	assert.Equal(t, []string{" other 403 caller_forbidden"}, auditLines(t, f.m, ""))
@@ -42,7 +45,7 @@ func auditLines(t *testing.T, m *Module, callerID string) (lines []string) {
 	db, err := sql.Open("sqlite", auditPath(m))
 	require.NoError(t, err)
 	defer db.Close()
-	rows, err := db.Query(`SELECT caller_name || ' ' || action || ' ' || status || ' ' || code FROM audit WHERE caller_id = ? ORDER BY id`, callerID)
+	rows, err := db.Query(`SELECT caller_name || ' ' || action || ' ' || status || ' ' || code || IIF(execution_id = '', '', ' ' || execution_id) FROM audit WHERE caller_id = ? ORDER BY id`, callerID)
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {
@@ -78,6 +81,41 @@ func TestAudit_NoContent(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotContains(t, string(b), mark, name)
 	}
+}
+
+// The answer does not wait for the audit, which waits for whoever has the database.
+func TestAudit_NoDelay(t *testing.T) {
+	f := newGatewayFixture(t, answerWith(200, "{}"))
+	srv := serveCaller(t, f.m)
+	db, err := sql.Open("sqlite", "file:"+auditPath(f.m)+"?_txlock=immediate")
+	require.NoError(t, err)
+	defer db.Close()
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+"/x", nil)
+	require.NoError(t, err)
+	req.Header.Set("X-Test-Caller", f.id)
+	resp, err := srv.Client().Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	assert.Equal(t, 403, resp.StatusCode)
+}
+
+// Without an engine the callers are still known, and told 503.
+func TestAudit_NoEngine(t *testing.T) {
+	f := newCallersFixture(t, errors.New("boom"))
+	id, _ := f.create(t, "chat")
+	svc, ok := f.m.core.Registry.Get(CallerGatewayKey)
+	require.True(t, ok)
+	r := httptest.NewRequest("GET", RoutePrefix+"/v1/executions", nil)
+	rec := httptest.NewRecorder()
+	svc.(http.Handler).ServeHTTP(rec, r.WithContext(nexcallers.WithPrincipal(r.Context(), nexcallers.Principal{ID: id, Name: "chat"})))
+	assert.Equal(t, 503, rec.Code)
+	assert.Equal(t, "nex_unavailable", errorOf(rec))
+	assert.Equal(t, []string{"chat caller_create 201 ", "chat other 503 nex_unavailable"}, auditLines(t, f.m, id))
 }
 
 // An audit that cannot be written changes no answer.

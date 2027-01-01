@@ -61,28 +61,75 @@ func (s *Store) Record(e Entry) error {
 	return err
 }
 
-// Refused writes down a request that was turned away. Past either limit, the last one kept counts the rest.
+// heldRefusals is the refusals of a caller that are past a limit and not in the database yet.
+type heldRefusals struct {
+	from, until time.Time // while the limit holds
+	last        int64     // the row to count them on
+	n           int
+}
+
+// Refused writes down a request that was turned away. Past either limit the last one kept counts the rest, all at once with the next
+// one that is kept: a caller that keeps asking is not to keep the database from a revocation.
 func (s *Store) Refused(e Entry) error {
+	s.refusedMu.Lock()
+	defer s.refusedMu.Unlock()
+	now, h := s.now(), s.held[e.CallerID]
+	if h != nil {
+		if !now.Before(h.from) && now.Before(h.until) {
+			h.n++
+			return nil
+		}
+		if err := s.writeHeld(e.CallerID); err != nil {
+			return err
+		}
+	}
+	minute, day := now.Truncate(time.Minute), now.Truncate(24*time.Hour)
+	inMinute, inDay := minute.Add(time.Minute), day.Add(24*time.Hour)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	now := s.now()
-	var minute, day, last int64
-	if err := tx.QueryRow(`SELECT COALESCE(SUM(at >= ?), 0), COUNT(*), COALESCE(MAX(id), 0) FROM audit WHERE caller_id = ? AND at >= ? AND refused = 1`,
-		now.Truncate(time.Minute).UnixMilli(), e.CallerID, now.Truncate(24*time.Hour).UnixMilli()).Scan(&minute, &day, &last); err != nil {
+	var ofMinute, ofDay, last int64
+	if err := tx.QueryRow(`SELECT COALESCE(SUM(at >= ? AND at < ?), 0), COUNT(*), COALESCE(MAX(id), 0) FROM audit
+		WHERE caller_id = ? AND at >= ? AND at < ? AND refused = 1`,
+		minute.UnixMilli(), inMinute.UnixMilli(), e.CallerID, day.UnixMilli(), inDay.UnixMilli()).Scan(&ofMinute, &ofDay, &last); err != nil {
 		return err
 	}
-	if minute < refusedPerMinute && day < refusedPerDay {
-		_, err = tx.Exec(insertAudit, e.values(now, true)...)
-	} else {
-		_, err = tx.Exec(`UPDATE audit SET dropped = dropped + 1 WHERE id = ?`, last)
+	switch {
+	case ofDay >= refusedPerDay:
+		s.held[e.CallerID] = &heldRefusals{day, inDay, last, 1}
+		return nil
+	case ofMinute >= refusedPerMinute:
+		s.held[e.CallerID] = &heldRefusals{minute, inMinute, last, 1}
+		return nil
 	}
-	if err != nil {
+	if _, err := tx.Exec(insertAudit, e.values(now, true)...); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// writeHeld needs refusedMu.
+func (s *Store) writeHeld(callerID string) error {
+	h := s.held[callerID]
+	if _, err := s.db.Exec(`UPDATE audit SET dropped = dropped + ? WHERE id = ?`, h.n, h.last); err != nil {
+		return err
+	}
+	delete(s.held, callerID)
+	return nil
+}
+
+// writeDropped brings the counts in the database up to date.
+func (s *Store) writeDropped() error {
+	s.refusedMu.Lock()
+	defer s.refusedMu.Unlock()
+	for id := range s.held {
+		if err := s.writeHeld(id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // TurnsSince is how many turns a caller has started after since, and when the first of them was; the zero time if there is none. One

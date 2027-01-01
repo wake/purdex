@@ -11,7 +11,7 @@ import (
 const (
 	// CallerAuthKey is a nexcallers.Authenticator, there once the callers' database is open, engine or not.
 	CallerAuthKey = "nex.callers.authenticator"
-	// CallerGatewayKey is the http.Handler every caller's request goes to, there once the engine runs.
+	// CallerGatewayKey is the http.Handler every caller's request goes to, there once the module is initialized; without an engine it answers 503.
 	CallerGatewayKey = "nex.callers.gateway"
 )
 
