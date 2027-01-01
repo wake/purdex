@@ -113,6 +113,14 @@ describe('rows', () => {
     expect(screen.getAllByTestId('header-queued').map(emphasized)).toEqual([true, false])
   })
 
+  it('of two with one text, the mark follows the stamp', async () => {
+    const r = rig()
+    await r.list([row('same', 1_002_000)])
+    await r.press()
+    await r.list([row('same', 1_001_000), row('same', 1_002_000)])
+    expect(screen.getAllByTestId('header-queued').map(emphasized)).toEqual([false, true])
+  })
+
   it('a host with no stages: the row that stands for a marked message is emphasized', async () => {
     const r = rig({ stagesHost: false })
     await r.handed('hi')
