@@ -1,4 +1,10 @@
 import { ipcRenderer } from 'electron'
+import { installPicker } from './browser-pick-overlay'
+
+// Before the link listeners below, so that a click being picked never reaches them.
+const picker = installPicker((id, picked) => ipcRenderer.send('browser-view:picked', { id, picked }))
+ipcRenderer.on('browser-view:pick-start', (_event, id: number) => picker.start(id))
+ipcRenderer.on('browser-view:pick-stop', () => picker.stop())
 
 function onLinkClick(e: MouseEvent): void {
   // A page can dispatch clicks itself; those keep the browser's default, so they count as window.open.

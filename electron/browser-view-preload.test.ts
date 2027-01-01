@@ -1,7 +1,21 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from 'vitest'
 
 const send = vi.hoisted(() => vi.fn())
-vi.mock('electron', () => ({ ipcRenderer: { send } }))
+const h = vi.hoisted(() => ({
+  on: new Map<string, (...args: unknown[]) => void>(),
+  order: [] as string[],
+  picker: { start: vi.fn(), stop: vi.fn() },
+  picked: (_id: number, _picked: unknown): void => {},
+}))
+vi.mock('electron', () => ({ ipcRenderer: { send, on: (channel: string, fn: (...args: unknown[]) => void) => h.on.set(channel, fn) } }))
+// Its behaviour is tested in spa/, which has a DOM.
+vi.mock('./browser-pick-overlay', () => ({
+  installPicker: (report: typeof h.picked) => {
+    h.order.push('picker')
+    h.picked = report
+    return h.picker
+  },
+}))
 
 class Anchor {
   target = ''
@@ -13,7 +27,10 @@ const listeners = new Map<string, (e: unknown) => void>()
 beforeAll(async () => {
   vi.stubGlobal('HTMLAnchorElement', Anchor)
   vi.stubGlobal('document', {
-    addEventListener: (type: string, fn: (e: unknown) => void) => listeners.set(type, fn),
+    addEventListener: (type: string, fn: (e: unknown) => void) => {
+      h.order.push(type)
+      listeners.set(type, fn)
+    },
     querySelector: () => (baseTarget ? { target: baseTarget } : null),
   })
   await import('./browser-view-preload')
@@ -79,5 +96,25 @@ describe('browser view preload', () => {
 
   it('ignores a javascript: link', () => {
     expect(fire('click', {}, { href: 'javascript:void 0', target: '_blank' })).toEqual(ignored)
+  })
+})
+
+
+describe('picking', () => {
+  // Registered first, its listeners see a click before the link ones.
+  it('installs the picker before the link listeners', () => {
+    expect(h.order).toEqual(['picker', 'click', 'auxclick'])
+  })
+
+  it('starts and stops the picker as main says', () => {
+    h.on.get('browser-view:pick-start')!({}, 5)
+    h.on.get('browser-view:pick-stop')!({})
+    expect(h.picker.start.mock.calls).toEqual([[5]])
+    expect(h.picker.stop).toHaveBeenCalled()
+  })
+
+  it('sends the answer with the id of its pick', () => {
+    h.picked(5, null)
+    expect(send.mock.calls).toEqual([['browser-view:picked', { id: 5, picked: null }]])
   })
 })
