@@ -28,4 +28,18 @@ describe('previewHeaderQueue', () => {
     expect(q.coveredRows()).toEqual([])
     expect(on).not.toHaveBeenCalled()
   })
+
+  it('a preview neither drops a remembered send-now\'s mark nor runs it', async () => {
+    const q = new SendQueue(port)
+    q.enqueue('hi')
+    await vi.advanceTimersByTimeAsync(UNDO_MS)
+    q.setEvidence({ items: [], stages: {}, shownRows: [], rawRows: [], queueCut: false, coveredFrom: Infinity, live: true })
+    const run = vi.fn(() => Promise.resolve({ kind: 'sent_now' as const }))
+    q.sendNow(run)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(q.previewHeaderQueue([{ text: 'hi', at: 1_002_000 }]).entries[0]).toMatchObject({ matched: true, rush: 'wait' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(q.entries()[0].rush).toBe('wait')
+    expect(run).not.toHaveBeenCalled()
+  })
 })
