@@ -202,10 +202,10 @@ func (s *callerSweep) once(ctx context.Context) {
 	if err != nil {
 		m.logf("nex: caller sweep: reading what runs failed")
 	}
-	if err == nil { // only the turns that still run are kept
+	if err == nil { // only of what still runs
 		tries := map[string]stopTries{}
 		for _, run := range runs {
-			if t := s.tries[run.exec.ID]; t.turnID == run.turn.ID {
+			if t, there := s.tries[run.exec.ID]; there {
 				tries[run.exec.ID] = t
 			}
 		}

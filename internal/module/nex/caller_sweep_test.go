@@ -232,20 +232,28 @@ func TestSweep_NoLease(t *testing.T) {
 	assert.Empty(t, f.svc.TerminateIDs())
 }
 
-// The App has the lease: it is taken over, and ours is given back.
+// The App has the lease: it is taken over, and ours is given back. If it cannot be taken over, the turn is stopped with it all the same.
 func TestSweep_AppHoldsLease(t *testing.T) {
-	f := newSweepFixture(t)
-	f.runs.run("e", f.self, f.now.Add(-long))
-	tab := store.Lease{ID: "theirs", PrincipalID: "pdx:" + f.m.opts.Config.HostID + "/tab-1", ExpiresAt: nowMs() + 60_000}
-	row := f.runs.rows["e"]
-	row.LeaseID, row.LeasePrincipalID, row.LeaseExpiresAt = tab.ID, tab.PrincipalID, tab.ExpiresAt
-	f.runs.rows["e"] = row
-	f.svc.enforceLease = true
-	f.svc.setHeldLease(tab)
-	f.once()
-	assert.Equal(t, []string{"e t-e"}, f.interrupted())
-	assert.Equal(t, releaseCall{"e", "ours", f.m.internalPrincipal()}, f.svc.releases[len(f.svc.releases)-1])
-	assert.Len(t, auditLines(t, f.m, f.id), 2)
+	for _, borrowed := range []bool{false, true} {
+		f := newSweepFixture(t)
+		f.runs.run("e", f.self, f.now.Add(-long))
+		tab := store.Lease{ID: "theirs", PrincipalID: "pdx:" + f.m.opts.Config.HostID + "/tab-1", ExpiresAt: nowMs() + 60_000}
+		row := f.runs.rows["e"]
+		row.LeaseID, row.LeasePrincipalID, row.LeaseExpiresAt = tab.ID, tab.PrincipalID, tab.ExpiresAt
+		f.runs.rows["e"] = row
+		f.svc.enforceLease = true
+		f.svc.setHeldLease(tab)
+		want := execution.InterruptRequest{ExecutionID: "e", TurnID: "t-e", LeaseID: "ours", PrincipalID: f.m.internalPrincipal()}
+		if borrowed {
+			f.svc.releaseErr = errors.New("no")
+			want.LeaseID, want.PrincipalID = tab.ID, tab.PrincipalID
+		}
+		f.once()
+		assert.Equal(t, []execution.InterruptRequest{want}, f.svc.interruptReqs)
+		ours := slices.Contains(f.svc.releases, releaseCall{"e", "ours", f.m.internalPrincipal()})
+		assert.Equal(t, !borrowed, ours)
+		assert.Len(t, auditLines(t, f.m, f.id), 2)
+	}
 }
 
 // Some that cannot be stopped do not keep the sweep from the rest.
