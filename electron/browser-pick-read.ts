@@ -8,6 +8,8 @@ const MAX_SIBLINGS = 200
 const MAX_QUERIES = 24
 /** What is looked at of one text node or attribute. */
 const MAX_CHARS = 5000
+/** Nested `display: contents` looked through for the box around them: more count as not shown. */
+const MAX_BOXLESS = 16
 const ATTRS = ['id', 'class', 'name', 'type', 'role', 'data-testid', 'aria-label', 'alt', 'title', 'placeholder', 'for', 'href', 'src']
 const NAMES = ['aria-label', 'alt', 'title', 'placeholder']
 const SKIPPED = new Set(['script', 'style', 'noscript', 'template'])
@@ -41,7 +43,7 @@ export const visible = (el: Element): boolean => {
   if (checkVisibility.call(el, { opacityProperty: true, visibilityProperty: true })) return true
   if (getComputedStyle(el).visibility !== 'visible') return false
   let box: Element | null = el
-  while (box && getComputedStyle(box).display === 'contents') {
+  for (let i = 0; box && i < MAX_BOXLESS && getComputedStyle(box).display === 'contents'; i++) {
     box = parentElement(box)
     if (box && closedDetails(box)) return false
   }
@@ -116,10 +118,11 @@ function selectorOf(el: Element): string {
 
 /** http(s) without credentials, query or fragment, just the path on the page's own site; else only the scheme. */
 function safeAddress(value: string): string {
+  const [bare] = value.slice(0, MAX_CHARS).split(/[?#]/, 1)
   // An inlined file, not worth parsing.
-  if (value.length > MAX_CHARS) return /^[a-z][a-z\d+.-]*:/i.exec(value)?.[0].toLowerCase() ?? ''
+  if (bare.length === MAX_CHARS) return /^[a-z][a-z\d+.-]{0,30}:/i.exec(bare)?.[0].toLowerCase() ?? ''
   try {
-    const url = new URL(value, baseURI(document))
+    const url = new URL(bare, baseURI(document))
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return url.protocol
     return url.origin === new URL(documentURL(document)).origin ? url.pathname : url.origin + url.pathname
   } catch {
