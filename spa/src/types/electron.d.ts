@@ -13,6 +13,12 @@ interface ElectronLinkPreview {
   favicon?: string
 }
 
+// Messages sent with no outcome known, as the main process keeps them (electron/unresolved-sends.ts declares the same).
+interface HeldStage { stage: string; at: number; reason?: string; mode?: 'fill' | 'keys'; entered_at?: number; queue_at?: number; item_id?: string }
+interface HeldEntry { id: string; ids: string[]; text: string; state: 'sending' | 'sent' | 'maybe' | 'failed' | 'superseded'; createdAt: number; undoUntil: number; startedAt: number; settledAt?: number; handedAt?: number; mode?: 'fill' | 'keys'; matched?: boolean; claimAt?: number; claimText?: string; stage?: HeldStage; lost?: { from: number; at: number; sawQueued: boolean } }
+interface HeldSends { entries: HeldEntry[]; owned: string[]; spent: { text: string; at: number }[] }
+interface HeldPart { page: string; gone: boolean; held: HeldSends }
+
 interface ElectronBounds {
   x: number
   y: number
@@ -174,6 +180,10 @@ interface Window {
     // Link hover card: the page's title / description / site name, plain text (show it as text, never as HTML), or null
     // for anything the main process will not or could not read. Optional: an app build older than the SPA has no bridge.
     fetchLinkPreview?: (url: string) => Promise<ElectronLinkPreview | null>
+
+    // Other pages' parts of a conversation (`gone`: that page no longer exists), and this page's own. Optional: older App builds.
+    takeUnresolvedSends?: (page: string, conversation: string) => Promise<HeldPart[] | null>
+    putUnresolvedSends?: (page: string, conversation: string, held: HeldSends, adopted: string[]) => Promise<boolean>
 
     // Deeplink (purdex://execution/<id>[?host=<hint>]) — consumed by the P.12 resolver
     onDeeplinkNavigate: (callback: (payload: { executionId: string; host?: string }) => void) => () => void

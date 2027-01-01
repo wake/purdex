@@ -187,6 +187,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   fetchLinkPreview: (url: string): Promise<LinkPreview | null> =>
     ipcRenderer.invoke('link-preview:fetch', url),
 
+  // Messages sent with no outcome known, kept in the main process across reloads and closed windows.
+  takeUnresolvedSends: (page: string, conversation: string) => ipcRenderer.invoke('unresolved-sends:take', page, conversation),
+  putUnresolvedSends: (page: string, conversation: string, held: unknown, adopted: string[]) =>
+    ipcRenderer.invoke('unresolved-sends:put', page, conversation, held, adopted),
+
   // Deeplink (purdex://execution/<id>[?host=<hint>]) — main parses the OS
   // protocol URL and broadcasts here; the SPA resolver (P.12) navigates.
   onDeeplinkNavigate: (callback: (payload: { executionId: string; host?: string }) => void) => {
