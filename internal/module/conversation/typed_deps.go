@@ -65,7 +65,10 @@ type typedTuning struct {
 
 const (
 	enterFreshness = 1500 * time.Millisecond // C1: the fill result may be at most this old when Enter goes out
-	cleanupTimeout = promptq.DefaultWait + 2*time.Second
+	// The read before the Enter. A mod whose report fails sends the same snapshot again after PROMPT_RESULT_RETRY_MS
+	// (hooks/workbook.js); this must stay shorter, or an old composer would decide the Enter.
+	enterReadTimeout = 600 * time.Millisecond
+	cleanupTimeout   = promptq.DefaultWait + 2*time.Second
 )
 
 func (m *Module) tuning() typedTuning {
