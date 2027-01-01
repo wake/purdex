@@ -8,7 +8,9 @@
 //  - an item whose `index` is below the turn's `omitted_items` is one of the omitted ones: skipped, it stays counted in
 //    「前面還有 N 步未顯示」;
 //  - a change for a turn older than the loaded `first_index` is ignored (it arrives again when the client pages back);
-//  - the cursor moves only on `conversation.*` live frames, never on a paging (`before=` / `around=`) answer.
+//  - the cursor moves only on `conversation.*` live frames, never on a paging (`before=` / `around=`) answer — except that
+//    the page which brings a history window to the newest turn hands the cursor back to `windowCursor` (`applyNewerPage`);
+//  - a page from another epoch (the transcript was rewritten) is not applied: its indexes may name other turns.
 import type {
   Capabilities, Change, ConversationApproval, ConversationItem, Header, Increment, Snapshot, Stage, Turn, TurnHeader, Window,
 } from './types'
@@ -24,6 +26,8 @@ export interface ConversationDoc {
   hasMoreBefore: boolean
   /** The window shows a stretch around a jump and does not reach the newest turn: live changes are not merged in. */
   detached: boolean
+  /** The cursor of the jump snapshot: every page read since is newer, so resuming from it fills in all a history window missed. '' = not a window. */
+  windowCursor: string
   totalTurns: number
   /** The open approvals of this conversation (the WebSocket's set; a snapshot replaces it). */
   approvals: ConversationApproval[]
@@ -42,7 +46,7 @@ export interface ConversationDoc {
 }
 
 export function emptyDoc(): ConversationDoc {
-  return { turns: [], header: null, capabilities: null, cursor: '', hasMoreBefore: false, detached: false, totalTurns: 0, approvals: [], approvalsKnown: false, stages: {}, stagesKnown: false, generation: 0 }
+  return { turns: [], header: null, capabilities: null, cursor: '', hasMoreBefore: false, detached: false, windowCursor: '', totalTurns: 0, approvals: [], approvalsKnown: false, stages: {}, stagesKnown: false, generation: 0 }
 }
 
 const byIndex = (a: { index: number }, b: { index: number }) => a.index - b.index
@@ -70,19 +74,50 @@ export function applySnapshot(doc: ConversationDoc, snap: Snapshot): Conversatio
     cursor: snap.cursor,
     hasMoreBefore: snap.window.has_more_before,
     detached: false,
+    windowCursor: '',
     totalTurns: snap.window.total_turns,
     stages: stagesOf(snap.stages ?? []), // absent = an older daemon, or an empty ledger: what the last epoch held is not this one's
     generation: doc.generation + 1,
   }
 }
 
+const epochOf = (cursor: string): string => cursor.slice(0, Math.max(0, cursor.lastIndexOf(':')))
+
+/** Whether a page read at `cursor` belongs to the document's epoch; not comparable (either side without one) counts as yes. */
+export function sameEpoch(doc: ConversationDoc, cursor: string): boolean {
+  const held = epochOf(doc.windowCursor || doc.cursor)
+  const page = epochOf(cursor ?? '')
+  return !held || !page || held === page
+}
+
 /** An older page (`before=`): its turns go in front. The cursor, header and capabilities stay: they are the live ones. */
 export function applyOlderPage(doc: ConversationDoc, snap: Snapshot, generation: number): ConversationDoc {
-  if (generation !== doc.generation) return doc // asked under an epoch that a snapshot has since replaced
+  if (generation !== doc.generation || !sameEpoch(doc, snap.cursor)) return doc // asked under an epoch that has since been replaced
   const incoming = (snap.conversation.turns ?? []).map(normalizeTurn)
   const have = new Set(doc.turns.map((t) => t.index))
   const merged = [...incoming.filter((t) => !have.has(t.index)), ...doc.turns].sort(byIndex)
   return { ...doc, turns: merged, hasMoreBefore: snap.window.has_more_before, totalTurns: Math.max(doc.totalTurns, snap.window.total_turns) }
+}
+
+/**
+ * A page after the last turn of a history window (`before=`, which the daemon fills from the newest end). The same document comes back
+ * when there is nothing to take: a hole after the last held turn, no progress, another generation or epoch. The page that reaches the
+ * newest turn ends the detachment and puts the cursor back to `windowCursor`; the caller then resumes the stream from it.
+ */
+export function applyNewerPage(doc: ConversationDoc, snap: Snapshot, generation: number): ConversationDoc {
+  if (!doc.detached || generation !== doc.generation || !sameEpoch(doc, snap.cursor)) return doc
+  const incoming = (snap.conversation.turns ?? []).map(normalizeTurn).sort(byIndex)
+  const last = lastIndex(doc)
+  if (last === null || incoming.length === 0 || incoming[0].index > last + 1) return doc
+  const fresh = incoming.filter((t) => t.index > last)
+  const atEnd = snap.window.last_index >= snap.window.total_turns - 1
+  if (fresh.length === 0 && !atEnd) return doc
+  return {
+    ...doc,
+    turns: [...doc.turns, ...fresh],
+    totalTurns: Math.max(doc.totalTurns, snap.window.total_turns),
+    ...(atEnd ? { detached: false, cursor: doc.windowCursor, windowCursor: '' } : {}),
+  }
 }
 
 /**
@@ -94,11 +129,13 @@ export function applyAround(doc: ConversationDoc, snap: Snapshot, generation: nu
   if (generation !== doc.generation) return doc
   const turns = (snap.conversation.turns ?? []).map(normalizeTurn).sort(byIndex)
   const w: Window = snap.window
+  const detached = w.last_index < w.total_turns - 1
   return {
     ...doc,
     turns,
     hasMoreBefore: w.has_more_before,
-    detached: w.last_index < w.total_turns - 1,
+    detached,
+    windowCursor: detached ? snap.cursor : '',
     totalTurns: w.total_turns,
     generation: doc.generation + 1, // a page asked before the jump must not be prepended to the new window
   }
@@ -244,4 +281,9 @@ export function hasItem(doc: ConversationDoc, itemId: string): boolean {
 /** The lowest turn index held (the paging edge), or null. */
 export function firstIndex(doc: ConversationDoc): number | null {
   return doc.turns.length > 0 ? doc.turns[0].index : null
+}
+
+/** The highest turn index held, or null. */
+export function lastIndex(doc: ConversationDoc): number | null {
+  return doc.turns.length > 0 ? doc.turns[doc.turns.length - 1].index : null
 }
