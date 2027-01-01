@@ -239,7 +239,7 @@ function SessionInputBody({ paneKey, hostId, sessionId, sessionCode, capabilitie
     setSent(null)
     box.current?.focus()
   }), [dKey])
-  usePaneComposer(paneKey, dKey)
+  usePaneComposer(paneKey, noMod ? undefined : dKey)
   const undo = (id: string) => { takeBackHeld(dKey, queue, id) }
   const tb = useTakeBackState(dKey)
   // the lines give way at the press; the answer may come after a newer send now's, which it leaves

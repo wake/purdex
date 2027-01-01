@@ -10,9 +10,10 @@ const waiting = new Map<string, { text: string; until: number }[]>()
 
 export const composerOf = (paneId: string): string | undefined => composers.get(paneId)
 
-/** The mounted input of a pane says which draft is its own. Call it after `subscribeRecall`, or the text lands unseen. */
-export function usePaneComposer(paneId: string, key: string): void {
+/** The mounted input of a pane says which draft is its own; undefined: it has no box to type in. Call it after `subscribeRecall`, or the text lands unseen. */
+export function usePaneComposer(paneId: string, key: string | undefined): void {
   useEffect(() => {
+    if (key === undefined) return
     composers.set(paneId, key)
     const texts = waiting.get(paneId) ?? []
     waiting.delete(paneId)
@@ -25,7 +26,7 @@ export function usePaneComposer(paneId: string, key: string): void {
 export function insertIntoPane(paneId: string, text: string): void {
   const key = composers.get(paneId)
   if (key !== undefined) prependToDraft(key, text)
-  else waiting.set(paneId, [...(waiting.get(paneId) ?? []), { text, until: Date.now() + WAIT_MS }])
+  else waiting.set(paneId, [...(waiting.get(paneId) ?? []).filter(({ until }) => Date.now() < until), { text, until: Date.now() + WAIT_MS }])
 }
 
 export function forgetPaneComposer(paneId: string): void {

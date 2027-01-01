@@ -1,13 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSessionViewStore, sessionBinding } from '../../stores/useSessionViewStore'
+import { useExecutionListStore } from '../../stores/useExecutionListStore'
+import { useExecutionStore } from '../../stores/useExecutionStore'
 import { useTabStore } from '../../stores/useTabStore'
 import { createTab, type PaneContent, type Tab } from '../../types/tab'
 import { pickTargets } from './targets'
 
-const h = vi.hoisted(() => ({ hidden: new Set<string>(), ready: new Set<string>(), summaries: new Map<string, unknown>(), labels: new Map<string, string>() }))
+const h = vi.hoisted(() => ({ hidden: new Set<string>(), ready: new Set<string>(), labels: new Map<string, string>() }))
 vi.mock('../shown-hosts', async (orig) => ({ ...(await orig<typeof import('../shown-hosts')>()), isRefShownNow: (ref: string) => !h.hidden.has(ref) }))
 vi.mock('../conversations/pane-composer', () => ({ composerOf: (id: string) => (h.ready.has(id) ? 'key' : undefined) }))
-vi.mock('../nex/worker-summary', () => ({ readWorkerSummary: (_host: string, id: string) => h.summaries.get(id) ?? null }))
 vi.mock('../host-look', () => ({ hostLookOf: (ref: string) => ref, hostLabel: (ref: string) => ref.toUpperCase() }))
 vi.mock('../pane-display-label', () => ({
   paneDisplayLabelNow: (c: PaneContent) => { const id = c.kind === 'tmux-session' ? c.sessionCode : c.kind === 'execution' ? c.executionId : ''; return h.labels.get(id) ?? id },
@@ -33,8 +34,10 @@ const view = (tabId: string, paneId: string, code: string, v: 'deck' | 'chat' = 
 const ids = () => pickTargets('b', t).map((x) => x.paneId)
 
 beforeEach(() => {
-  h.hidden.clear(); h.ready.clear(); h.summaries.clear(); h.labels.clear()
+  h.hidden.clear(); h.ready.clear(); h.labels.clear()
   useSessionViewStore.setState({ byPane: {} })
+  useExecutionListStore.setState({ byHost: {} })
+  useExecutionStore.setState({ executions: {} })
 })
 
 describe('pickTargets', () => {
@@ -53,19 +56,40 @@ describe('pickTargets', () => {
     expect(ids()).toEqual([])
   })
 
-  it.each([[{ state: 'terminated' }, []], [{ state: 'failed' }, []], [{ state: 'idle', archived: true }, []], [{ state: 'running' }, ['w']], [null, ['w']]])('a worker that is %j', (summary, expected) => {
+  const list = (items: object[], over = {}) => useExecutionListStore.setState({ byHost: { h1: { items, phase: 'ready', complete: true, ...over } } } as never)
+  const row = (over: object) => ({ id: 'e1', state: 'idle', archived: false, ...over })
+  it.each([
+    ['ended by its row', () => list([row({ state: 'terminated' })]), []],
+    ['failed', () => list([row({ state: 'failed' })]), []],
+    ['archived: gone from a complete list, whatever its pane last heard', () => { useExecutionStore.getState().setSummary('h1', 'e1', row({}) as never); list([]) }, []],
+    ['ended by its pane, with no list yet', () => useExecutionStore.getState().setSummary('h1', 'e1', row({ state: 'terminated' }) as never), []],
+    ['missing from a list that was cut', () => list([], { complete: false }), ['w']],
+    ['running', () => list([row({ state: 'running' })]), ['w']],
+    ['not known yet', () => {}, ['w']],
+  ] as [string, () => void, string[]][])('a worker that is %s', (_what, given, expected) => {
     show([['b', BROWSER]], [['w', worker('e1')]])
-    if (summary) h.summaries.set('e1', { archived: false, ...summary })
+    given()
     expect(ids()).toEqual(expected)
+  })
+
+  it('tells a pane that came to show another conversation', () => {
+    const shown = () => pickTargets('b', t).map((x) => x.conversation)
+    const seen = [worker('e1'), worker('e2'), worker('e1', 'h2'), session('s1'), session('s1', 'h1', { tmuxInstance: 'later' })].map((content) => {
+      show([['b', BROWSER]], [['p', content]])
+      view('t1', 'p', 's1')
+      return shown()[0]
+    })
+    expect(new Set(seen).size).toBe(5)
+    expect(seen).not.toContain(undefined)
   })
 
   it('puts those of the same tab first, and says which have an input now', () => {
     show([['a', worker('e1')]], [['b', BROWSER], ['c', worker('e2')]], [['d', worker('e3')]])
     h.ready.add('c')
     expect(pickTargets('b', t)).toEqual([
-      { tabId: 't1', paneId: 'c', label: 'e2', sameTab: true, ready: true },
-      { tabId: 't0', paneId: 'a', label: 'e1', sameTab: false, ready: false },
-      { tabId: 't2', paneId: 'd', label: 'e3', sameTab: false, ready: false },
+      { tabId: 't1', paneId: 'c', conversation: 'execution\0h1\0e2', label: 'e2', sameTab: true, ready: true },
+      { tabId: 't0', paneId: 'a', conversation: 'execution\0h1\0e1', label: 'e1', sameTab: false, ready: false },
+      { tabId: 't2', paneId: 'd', conversation: 'execution\0h1\0e3', label: 'e3', sameTab: false, ready: false },
     ])
   })
 

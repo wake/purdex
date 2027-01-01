@@ -10,6 +10,8 @@ const INTRO = '我在內建瀏覽器選了這個元素。引用的部分來自�
 const CUT = '（已截斷）'
 /** Half of what one message may hold: the rest is the user's. */
 const MAX_BYTES = 2000
+/** Of a host's name, which the user can make as long as they like. */
+const MAX_HOST = 60
 
 // Claude Code reads @path as a file, and the composer swaps [Image #1] for the user's own picture.
 const clean = (s: string): string => normalizePrompt(s).replace(/\n+/g, ' ').replace(/@/g, '＠').replace(/\[(?=image)/gi, '［').replace(/`/g, "'")
@@ -18,7 +20,7 @@ const clean = (s: string): string => normalizePrompt(s).replace(/\n+/g, ' ').rep
 export function elementMessage({ page, element }: Picked, loopbackOf: string | undefined): string {
   const { width, height } = element
   const tag = clean(element.tag)
-  const whose = loopbackOf === undefined ? '' : `（${clean(loopbackOf)} 的 localhost）`
+  const whose = loopbackOf === undefined ? '' : `（${Array.from(clean(loopbackOf)).slice(0, MAX_HOST).join('')} 的 localhost）`
   const name = clean(element.name)
   const text = clean(element.text)
   const all = { page: clean(page), name, text: text === name ? '' : text, selector: clean(element.selector), outline: element.outline.map(clean) }

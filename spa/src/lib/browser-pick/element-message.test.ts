@@ -86,6 +86,10 @@ describe('elementMessage', () => {
       expect(message).toMatch(/https:\/\/a\.example\/頁{400,699}\n/)
     })
 
+    it('however long the name of the host is', () => {
+      expect(cut({ ...all }, `http://localhost/${'頁'.repeat(700)}`, '機'.repeat(1400))).toContain(`（${'機'.repeat(60)} 的 localhost）`)
+    })
+
     it('does not leave half a character', () => {
       expect(cut({ text: '😀'.repeat(600), outline: [] })).not.toMatch(/\p{Cs}/u)
     })

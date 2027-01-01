@@ -7,7 +7,7 @@ import { releasePane } from './pane-release'
 
 const KEY = draftKey('p1', 'h', 's1')
 const NEXT = draftKey('p1', 'h', 's2')
-const mount = (key = KEY) => renderHook(({ k }) => usePaneComposer('p1', k), { initialProps: { k: key }, wrapper: StrictMode })
+const mount = (key: string | undefined = KEY) => renderHook(({ k }: { k: string | undefined }) => usePaneComposer('p1', k), { initialProps: { k: key }, wrapper: StrictMode })
 
 beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.useRealTimers(); releasePane('p1') })
@@ -50,6 +50,12 @@ describe('insertIntoPane', () => {
     mount()
     expect(readDraft(KEY)).toBeUndefined()
   })
+})
+
+it('there is no composer while the input has no box to type in', () => {
+  const { rerender } = mount()
+  rerender({ k: undefined })
+  expect(composerOf('p1')).toBeUndefined()
 })
 
 it('composerOf names the draft while the input is mounted', () => {

@@ -12,7 +12,7 @@ vi.mock('../host-look', () => ({ hostLookOf: (ref: string) => ref, hostLabel: (r
 
 const element = { tag: 'b', selector: 'b', name: '', text: 'Hi', width: 1, height: 1, outline: [], truncated: false }
 const t = (key: string) => key
-const target = (paneId: string, over: Partial<PickTarget> = {}): PickTarget => ({ tabId: `t-${paneId}`, paneId, label: paneId, sameTab: true, ready: true, ...over })
+const target = (paneId: string, over: Partial<PickTarget> = {}): PickTarget => ({ tabId: `t-${paneId}`, paneId, conversation: 'c1', label: paneId, sameTab: true, ready: true, ...over })
 const menu = vi.fn<(...a: unknown[]) => Promise<string | null>>()
 const source = (content: PaneContent) => {
   const tab: Tab = { ...createTab(content), id: 't', layout: { type: 'leaf', pane: { id: 'b', content } } }
@@ -60,6 +60,7 @@ describe('deliverPicked', () => {
   it.each([
     ['the menu is closed', () => null],
     ['the conversation is gone by then', () => { h.targets = []; return 'p1' }],
+    ['the pane shows another conversation by then', () => { h.targets = [target('p1', { sameTab: false, conversation: 'c2' })]; return 'p1' }],
     ['the page is closed by then', () => { useTabStore.setState({ tabs: {}, tabOrder: [] }); return 'p1' }],
     ['the pane shows something else by then', () => { source({ kind: 'dashboard' }); return 'p1' }],
     ['the pane is on another host by then', () => { source({ kind: 'browser', url: 'http://localhost/', hostId: 'h2' }); return 'p1' }],
