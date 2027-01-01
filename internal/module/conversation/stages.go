@@ -17,7 +17,7 @@ import (
 // Per id the stages run received < filled < entered < queued < read. read, failed and recalled are terminal, a stage never
 // moves back, and unknown (the outcome is not known) may still advance to queued / read by matching. The HTTP handlers write
 // received .. entered, failed and unknown; observe() writes queued and read by comparing the header's queue and the
-// conversation's user items with the ids still in flight; recallAll() writes recalled.
+// conversation's user items with the ids still in flight; recallIDs() (stages_recall.go) writes recalled.
 
 const (
 	stageReceived = "received"
@@ -355,22 +355,6 @@ func (l *stageLedger) advanceLocked(s *sessionStages, r *stageRow, stage, reason
 	}
 	l.bump(s, r, at)
 	return true
-}
-
-// recallAll marks every id that is queued as taken back: a successful recall pops Claude Code's whole queue. The recall
-// request's own id is not an id of the ledger.
-func (l *stageLedger) recallAll(sid string, now time.Time) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	s := l.sessions[sid]
-	if s == nil {
-		return
-	}
-	for _, r := range s.sorted() {
-		if r.stage == stageQueued {
-			l.advanceLocked(s, r, stageRecalled, "", "", now)
-		}
-	}
 }
 
 func (s *sessionStages) sorted() []*stageRow {

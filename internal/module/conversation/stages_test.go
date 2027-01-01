@@ -164,7 +164,7 @@ func TestStages_BusyRetryIdsAreIndependent(t *testing.T) {
 	assert.Equal(t, "read", stageOf(t, &l, "s", "id1").Stage)
 }
 
-func TestStages_RecallTakesBackEveryQueuedIdOnly(t *testing.T) {
+func TestStages_RecallTakesBackTheNamedIdsOnly(t *testing.T) {
 	var l stageLedger
 	for _, id := range []string{"a", "b"} {
 		l.begin("s", id, "m-"+id, t0)
@@ -173,9 +173,9 @@ func TestStages_RecallTakesBackEveryQueuedIdOnly(t *testing.T) {
 	l.observe("s", []ccnorm.Queued{uq("m-a", t0.Add(1100*time.Millisecond)), uq("m-b", t0.Add(1200*time.Millisecond))}, false, nil, t0.Add(2*time.Second))
 	l.begin("s", "c", "m-c", t0.Add(3*time.Second))
 	l.set("s", "c", "entered", "", "fill", t0.Add(3*time.Second)) // not queued yet
-	l.recallAll("s", t0.Add(4*time.Second))
+	l.recallIDs("s", []string{"a", "c"}, t0.Add(4*time.Second))
 	assert.Equal(t, "recalled", stageOf(t, &l, "s", "a").Stage)
-	assert.Equal(t, "recalled", stageOf(t, &l, "s", "b").Stage)
+	assert.Equal(t, "queued", stageOf(t, &l, "s", "b").Stage, "not named")
 	assert.Equal(t, "entered", stageOf(t, &l, "s", "c").Stage)
 	// the request id of the recall itself is only an idempotency key: no row for it
 	all, _ := l.snapshot("s", t0.Add(5*time.Second))
@@ -517,9 +517,11 @@ func TestStages_LossyStaysUntilTheQueueIsSeenEmpty(t *testing.T) {
 	assert.Equal(t, "queued", stageOf(t, &l, "s", "a").Stage, "the overflow is remembered")
 	l.observe("s", nil, false, []stageItem{item("u1", "same", t0.Add(4*time.Second))}, t0.Add(6*time.Second))
 	assert.Equal(t, "queued", stageOf(t, &l, "s", "a").Stage, "an empty header proves nothing while an id is still queued")
-	l.recallAll("s", t0.Add(7*time.Second)) // the person took the queue back: nothing is queued, the tracker is whole again
-	l.observe("s", nil, false, nil, t0.Add(8*time.Second))
+	l.recallIDs("s", nil, t0.Add(7*time.Second)) // the person took the queue back, without a's row: the tracker is whole again
+	assert.Equal(t, "queued", stageOf(t, &l, "s", "a").Stage, "not named, so not recalled")
+	l.observe("s", nil, false, []stageItem{item("u1", "same", t0.Add(4*time.Second))}, t0.Add(8*time.Second))
 	assert.False(t, l.sessions["s"].lossy)
+	assert.Equal(t, "read", stageOf(t, &l, "s", "a").Stage)
 }
 
 func TestStages_UsedItemsAreBoundedByCountWhateverTheTraffic(t *testing.T) {
