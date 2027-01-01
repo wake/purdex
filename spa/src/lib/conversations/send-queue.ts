@@ -8,7 +8,7 @@
 // and an echo carrying any of them settles it. `unknown`, a lost connection and `text_left_in_terminal` leave the entry `maybe`: it is
 // settled by the transcript or brought back to `sent` by the daemon's stage (`recover`), and otherwise stays 「可能已送出」 until the person decides.
 // One whose stage the daemon's ledger lost is judged from what the App holds instead (`setEvidence`, send-queue-lost.ts).
-import { mayHaveRun, newClientMsgId, type SendOutcome, type SendPort } from './send'
+import { mayHaveRun, newClientMsgId, type SendNowOutcome, type SendOutcome, type SendPort } from './send'
 import { revokePreviewUrl, type Attachment } from './attachment-memory'
 import { adapterOf } from './deck-adapter'
 import { normalizePrompt } from './send-plan'
@@ -16,6 +16,7 @@ import { claimRows, coveredOf, ECHO_BEFORE_MS, nearest } from './send-queue-rows
 import type { Reset } from './send-refusal'
 import { cutRowText, judgeQueue, restartMinute, slept, type LostEvidence } from './send-queue-lost'
 import { clearDeparted, answerDeparted, conversationOf, departedOf, recordDeparted, settleDeparted } from './send-queue-departed'
+import { SendNowIntent, type Rush, type SendNowNotice } from './send-now-intent'
 import type { Stage, UserItem } from './types'
 
 export const UNDO_MS = 1500
@@ -97,6 +98,8 @@ export interface QueueEntry {
   unsent?: boolean
   /** Set on the view while the host reports stages: before the daemon's first stage the entry is 「在本機」 (still on this device). */
   stagesHost?: boolean
+  /** A remembered 「強制送出」 (send-now-intent.ts). */
+  rush?: Rush
 }
 
 /** A row of Claude Code's own queue line, identified by (text, at). */
@@ -138,6 +141,18 @@ export class SendQueue {
   /** What the lost entries are judged from (null: no screen reports it), and the timer for the next one to come of age. */
   private evidence: LostEvidence | null = null
   private lostTimer: { due: number; id: ReturnType<typeof setTimeout> } | null = null
+
+  private readonly intent = new SendNowIntent({
+    entries: () => this.list,
+    spent: () => this.spent,
+    stagesMode: () => this.stagesMode,
+    now: () => this.now(),
+    live: () => this.watching(),
+    queueCut: () => this.evidence?.queueCut === true,
+    stopped: () => this.disposed || this.retiredDone !== null,
+    emit: () => this.emit(),
+    pump: () => this.pump(),
+  })
 
   private readonly port: SendPort
   private readonly now: () => number
@@ -201,6 +216,7 @@ export class SendQueue {
     if (rows.length !== this.covered.length || rows.some((r, i) => r.text !== this.covered[i].text || r.at !== this.covered[i].at)) this.covered = rows
     this.view = this.list.map((e) => this.viewOf(e))
     this.listeners.forEach((l) => l())
+    this.intent.poke()
   }
 
   /** Let the held box go (the message left the App's hands, or was dropped): its previews are revoked, nothing of it comes back. */
@@ -297,16 +313,17 @@ export class SendQueue {
     const res = this.claim(this.list, this.spent, rows)
     this.spent = res.spent
     if (res.changed) this.emit()
+    this.intent.listed(rows)
   }
 
   /**
    * What the entries and the covered rows will be once `rows` is reported (setHeaderQueue), without touching the queue: PendingTail draws from this, so a
    * header frame that arrives before the driver's effect has run is already one bubble in the render it arrives in.
    */
-  previewHeaderQueue(rows: readonly HeaderRow[]): { entries: readonly QueueEntry[]; covered: readonly HeaderRow[] } {
+  previewHeaderQueue(rows: readonly HeaderRow[]): { entries: readonly QueueEntry[]; covered: readonly HeaderRow[]; rushed: readonly HeaderRow[] } {
     const list = this.list.map((e) => this.viewOf(e))
     const res = this.claim(list, [...this.spent], rows)
-    return { entries: list, covered: coveredOf(list, res.spent) }
+    return { entries: list, covered: coveredOf(list, res.spent), rushed: this.intent.rushed(list, res.spent, rows) }
   }
 
   private viewOf(e: QueueEntry): QueueEntry {
@@ -416,8 +433,16 @@ export class SendQueue {
     // time without a settled link does not count towards the minute, nor does time with the pane unmounted (nobody saw whether the link held);
     // a verdict already reached is not taken back
     if (ev?.live && !this.evidence?.live) restartMinute(this.list, this.now())
+    const watched = this.watching()
     this.evidence = ev
+    if (watched && !this.watching()) this.pump() // nothing is held while nobody watches
     this.judge()
+    this.intent.poke()
+  }
+
+  /** Whether a send-now may go out: the pane is on a live socket and, where the host reports stages, has the whole ledger of this connection. */
+  private watching(): boolean {
+    return this.evidence?.linked === true && (this.evidence.live || !this.stagesMode)
   }
 
   /** Without a live link nothing is concluded, and what was concluded stands (judgeQueue). */
@@ -507,6 +532,12 @@ export class SendQueue {
     this.pump()
   }
 
+  /** 「強制送出」: remembered until the messages it marks are on Claude Code's queue, then `run` once (send-now-intent.ts). */
+  sendNow(run: () => Promise<SendNowOutcome>): void { this.intent.press(run) }
+
+  /** The result of the last send-now not told yet; each is handed out once (subscribers are woken when one arrives). */
+  takeSendNowNotice(): SendNowNotice | undefined { return this.intent.take() }
+
   interrupt(): Promise<SendOutcome> { return this.port.interrupt() }
 
   /** The queue leaves the registry: what it held still counts for its conversation. */
@@ -526,6 +557,7 @@ export class SendQueue {
     const waiting = this.retry?.id
     for (const e of this.list) if (e.state !== 'sending' || e.id === waiting) this.release(e)
     this.list = this.list.filter((e) => e.state === 'sending' && e.id !== waiting)
+    this.intent.stop()
     this.clearRetry()
     this.clearSeen()
     if (this.timer) clearTimeout(this.timer)
@@ -542,6 +574,7 @@ export class SendQueue {
    */
   dispose(): void {
     this.disposed = true
+    this.intent.stop()
     this.clearRetry()
     this.clearSeen()
     for (const e of this.list) this.release(e)
@@ -552,12 +585,13 @@ export class SendQueue {
     this.listeners.clear()
   }
 
-  // One at a time: nothing goes while any entry is being sent (a resend is spliced in before it), else the first one in its undo window is next.
+  // One at a time: nothing goes while any entry is being sent (a resend is spliced in before it), else the first one in its undo window that a
+  // remembered send-now does not hold back is next.
   private pump(): void {
     if (this.disposed || this.retiredDone) return
     if (this.timer) { clearTimeout(this.timer); this.timer = null }
     if (this.list.some((e) => e.state === 'sending')) return
-    const head = this.list.find((e) => e.state === 'undo')
+    const head = this.list.find((e) => e.state === 'undo' && !this.intent.holds(e))
     if (!head) return
     const left = head.undoUntil - this.now()
     if (left > 0) { this.timer = setTimeout(() => this.pump(), left); return }
