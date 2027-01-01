@@ -188,16 +188,22 @@ func TestCallerWrite_AuditWaits(t *testing.T) {
 	assert.Len(t, auditLines(t, f.m, f.id), 1+len(callerWriteCases)-1, "the admin's, and all but the renewal")
 }
 
-// What the engine does or refuses for a caller is written down 60 times a minute, and this takes less than two.
+// What the engine does or refuses for a caller is written down 60 times a minute each, and this takes less than two.
 func TestCallerWrite_AuditIsLimited(t *testing.T) {
-	for _, status := range []int{200, 409} {
-		f := newGatewayFixture(t, answerWith(status, `{"code":"lease_mismatch"}`))
-		const sent = 150
+	f := newGatewayFixture(t, nil)
+	const sent = 150
+	for _, status := range []int{409, 200} { // what was refused first does not hide what is done after it
+		f.m.sys.handler = answerWith(status, `{"code":"lease_mismatch"}`)
 		for range sent {
 			require.Equal(t, status, f.send("POST", "/v1/executions/"+rowMine+"/terminate", `{"lease_id":"l1"}`).Code)
 			auditsWritten(f.m)
 		}
-		assert.Less(t, len(auditLines(t, f.m, f.id)), sent, status)
+	}
+	lines := strings.Join(auditLines(t, f.m, f.id), "\n")
+	for _, row := range []string{"terminate 409 ", "terminate 200 "} {
+		n := strings.Count(lines, row)
+		assert.GreaterOrEqual(t, n, 60, row)
+		assert.Less(t, n, sent, row)
 	}
 }
 

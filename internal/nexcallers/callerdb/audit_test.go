@@ -128,6 +128,25 @@ func TestAudit_Cap(t *testing.T) {
 	}
 }
 
+// Past the limit of both at once, each is counted on its own last one.
+func TestAudit_CapOfBoth(t *testing.T) {
+	ck := &clock{time.UnixMilli(1_800_000_000_000).Truncate(time.Minute)}
+	s := openAt(t, filepath.Join(t.TempDir(), "c.db"), ck.now)
+	for i := range 90 {
+		if i < 70 {
+			require.NoError(t, s.Refused(Entry{CallerID: "a", Action: "refused"}))
+		}
+		require.NoError(t, s.Done(Entry{CallerID: "a", Action: "done"}))
+	}
+	kept, dropped := map[string]int{}, map[string]int{}
+	for _, r := range auditOf(t, s, "a") {
+		kept[r.Action]++
+		dropped[r.Action] += r.Dropped
+	}
+	assert.Equal(t, map[string]int{"refused": 60, "done": 60}, kept)
+	assert.Equal(t, map[string]int{"refused": 10, "done": 30}, dropped)
+}
+
 // A client that is refused all day, as fast as the minute allows.
 func TestAudit_RefusedDay(t *testing.T) {
 	ck := &clock{time.UnixMilli(1_800_000_000_000).Truncate(24 * time.Hour)}
