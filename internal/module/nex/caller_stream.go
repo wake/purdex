@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -19,11 +20,17 @@ import (
 // callerMaxStreams is how many event streams a caller can have open. Without a Last-Event-ID each reads the whole event table.
 const callerMaxStreams = 4
 
+// callerStreamsPerHour is how many a caller can open in an hour. The engine writes two events for each, one when it opens and one
+// when it closes, into the table that is everybody's.
+const callerStreamsPerHour = 120
+
 // callerStreams is the open event streams, by caller. The zero value is ready.
 type callerStreams struct {
 	mu      sync.Mutex
 	stopped bool
 	open    map[string]map[*context.CancelFunc]struct{}
+	opened  map[string][]time.Time // the last hour's, oldest first: callerStreamsPerHour at most
+	now     func() time.Time       // time.Now when nil
 }
 
 var (
@@ -31,19 +38,29 @@ var (
 	errStreamsStopped = errors.New("nex: caller streams: stopped")
 )
 
-// add enters a stream that cancel ends.
-func (s *callerStreams) add(callerID string, cancel context.CancelFunc) (release func(), err error) {
+// add enters a stream that cancel ends. retry is when there can be another, if that is a matter of time. One that is refused does not
+// count for the hour: it does not get to the engine.
+func (s *callerStreams) add(callerID string, cancel context.CancelFunc) (release func(), retry time.Duration, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stopped {
-		return nil, errStreamsStopped
+		return nil, 0, errStreamsStopped
 	}
 	if len(s.open[callerID]) >= callerMaxStreams {
-		return nil, errTooManyStreams
+		return nil, 0, errTooManyStreams
+	}
+	now := time.Now()
+	if s.now != nil {
+		now = s.now()
+	}
+	hour := slices.DeleteFunc(s.opened[callerID], func(t time.Time) bool { return now.Sub(t) >= time.Hour })
+	if len(hour) >= callerStreamsPerHour {
+		return nil, hour[0].Add(time.Hour).Sub(now), errTooManyStreams
 	}
 	if s.open == nil {
-		s.open = map[string]map[*context.CancelFunc]struct{}{}
+		s.open, s.opened = map[string]map[*context.CancelFunc]struct{}{}, map[string][]time.Time{}
 	}
+	s.opened[callerID] = append(hour, now)
 	if s.open[callerID] == nil {
 		s.open[callerID] = map[*context.CancelFunc]struct{}{}
 	}
@@ -54,12 +71,14 @@ func (s *callerStreams) add(callerID string, cancel context.CancelFunc) (release
 		if delete(s.open[callerID], &cancel); len(s.open[callerID]) == 0 {
 			delete(s.open, callerID)
 		}
-	}, nil
+	}, 0, nil
 }
 
+// closeAll ends a revoked caller's streams and forgets it.
 func (s *callerStreams) closeAll(callerID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	delete(s.opened, callerID)
 	for cancel := range s.open[callerID] {
 		(*cancel)()
 	}
@@ -79,16 +98,11 @@ func (s *callerStreams) stop() {
 
 // handleStream is the events of one execution of the caller's as they happen (caller token spec §7.4).
 func (g *callerGateway) handleStream(w http.ResponseWriter, r *http.Request) {
-	body := r.ContentLength != 0
-	if body { // Go reads it before it sends an answer, for as long as it takes to come
-		w.Header().Set("Connection", "close")
-		_ = http.NewResponseController(w).SetReadDeadline(time.Now())
-	}
 	if r.Method != http.MethodGet { // the route takes HEAD too, which has no body to stream into
 		callerError(w, http.StatusForbidden, "caller_forbidden")
 		return
 	}
-	if body {
+	if r.ContentLength != 0 {
 		callerError(w, http.StatusBadRequest, "body_not_allowed")
 		return
 	}
@@ -113,19 +127,28 @@ func (g *callerGateway) handleStream(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	r.SetPathValue("id", q.Get("execution_id"))
-	if _, ok := g.owned(w, r); !ok {
+	leave, ok := g.requests.enter(w, r) // until it is a stream it is a request like the others
+	if !ok {
+		return
+	}
+	_, ok = g.owned(w, r)
+	leave()
+	if !ok {
 		return
 	}
 
 	p, _ := nexcallers.PrincipalFrom(r.Context())
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	release, err := g.m.callerStreams.add(p.ID, cancel)
+	release, retry, err := g.m.callerStreams.add(p.ID, cancel)
 	switch {
 	case errors.Is(err, errStreamsStopped):
 		callerError(w, http.StatusServiceUnavailable, "nex_unavailable")
 		return
 	case err != nil:
+		if retry > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(int((retry+time.Second-1)/time.Second)))
+		}
 		callerError(w, http.StatusTooManyRequests, "too_many_streams")
 		return
 	}
@@ -133,6 +156,7 @@ func (g *callerGateway) handleStream(w http.ResponseWriter, r *http.Request) {
 	// Again, now that a revocation finds this stream: one that came before it was entered is seen here.
 	switch c, err := g.m.callers.Get(p.ID); {
 	case errors.Is(err, callerdb.ErrNotFound) || err == nil && c.RevokedAt != 0:
+		g.m.callerStreams.closeAll(p.ID) // it has just been entered again
 		callerError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	case err != nil:

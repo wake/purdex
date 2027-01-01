@@ -196,6 +196,24 @@ func TestAudit_RefusedClockBackInDay(t *testing.T) {
 	assert.Equal(t, []int{5, 0}, []int{rows[59].Dropped, rows[119].Dropped})
 }
 
+// An entry has the time of what it is about, which can be well before it is written, and counts in that minute.
+func TestAudit_At(t *testing.T) {
+	noon := time.UnixMilli(1_800_000_000_000).Truncate(time.Hour)
+	ck := &clock{noon.Add(time.Minute)}
+	s := openAt(t, filepath.Join(t.TempDir(), "c.db"), ck.now)
+	require.NoError(t, s.Record(Entry{CallerID: "a", Action: "caller_revoke"}))
+	for range 61 {
+		require.NoError(t, s.Refused(Entry{CallerID: "a", Action: "get", Status: 404, At: noon}))
+	}
+	require.NoError(t, s.Refused(Entry{CallerID: "a", Action: "get", Status: 404}))
+	rows := auditOf(t, s, "a")
+	require.Len(t, rows, 1+60+1, "the next minute is not full")
+	assert.Equal(t, 1, rows[60].Dropped)
+	var early int
+	require.NoError(t, s.db.QueryRow(`SELECT COUNT(*) FROM audit WHERE at = ?`, noon.UnixMilli()).Scan(&early))
+	assert.Equal(t, 60, early)
+}
+
 // v1File is the file of the version that had no audit, as that version made it, with one caller in it.
 func v1File(t *testing.T) (path, token string) {
 	path, token = filepath.Join(t.TempDir(), "c.db"), nexcallers.TokenPrefix+strings.Repeat("a", 64)

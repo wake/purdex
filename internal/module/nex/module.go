@@ -149,6 +149,8 @@ type Module struct {
 	slotOnce sync.Once
 	slot     *readSlot
 	listWait time.Duration
+	// The limits of a caller's request (caller_requests.go); set by tests only.
+	callerWriteWait, callerEngineWait time.Duration
 
 	// The projector (projector.go), which pushes changed execution rows on
 	// /ws/host-events: started by Start when the engine has a bus, stopped

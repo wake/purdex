@@ -23,13 +23,17 @@ var callerActions = map[string]string{
 type callerAnswer struct {
 	http.ResponseWriter
 	status int
-	code   string // callerError's
-	execID string // once it is known to be the caller's
+	code   string        // callerError's
+	execID string        // once it is known to be the caller's
+	limit  time.Duration // for the client to take the answer, if there is one
 }
 
 func (a *callerAnswer) WriteHeader(status int) {
 	if a.status == 0 {
 		a.status = status
+		if a.limit > 0 { // net/http lifts it when the request is over
+			_ = http.NewResponseController(a.ResponseWriter).SetWriteDeadline(time.Now().Add(a.limit))
+		}
 	}
 	a.ResponseWriter.WriteHeader(status)
 }
@@ -50,7 +54,7 @@ func (m *Module) audited(next http.Handler) http.Handler {
 			action = "other"
 		}
 		p, _ := nexcallers.PrincipalFrom(r.Context())
-		e := callerdb.Entry{CallerID: p.ID, CallerName: p.Name, Action: action, ExecutionID: a.execID, Status: a.status, Code: a.code}
+		e := callerdb.Entry{CallerID: p.ID, CallerName: p.Name, Action: action, ExecutionID: a.execID, Status: a.status, Code: a.code, At: time.Now()}
 		select {
 		case m.auditing.queue <- func() {
 			if err := m.callers.Refused(e); err != nil {
