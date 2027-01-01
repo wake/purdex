@@ -16,6 +16,7 @@ import { firstPagePending, useConversationStore, type ConversationEntry } from '
 import { useI18nStore } from '../../stores/useI18nStore'
 import { StatusOverlay } from './StatusOverlay'
 import { ToBottomButton } from './ToBottomButton'
+import { NewerBelowRow } from './NewerBelowRow'
 import { DeckItem } from './DeckItem'
 import { useJumpTarget } from './useJumpTarget'
 import { lastJumpSeq } from '../../lib/conversations/jump-memory'
@@ -205,6 +206,7 @@ export function DeckView({ paneId, hostId, sessionId, entry, onSwitchToTerminal,
             ) : (
               doc.turns.map((turn, i) => <TurnView key={turn.id} turn={turn} eager={i >= doc.turns.length - EAGER_TURNS} onOpenPanel={onOpenPanel} agentModel={doc.header?.usage?.model} subagents={entry.subagents} loadSubagent={loadSubagent} background={i === doc.turns.length - 1 ? background : undefined} seat={seat} />)
             )}
+            {!empty && doc.detached && <NewerBelowRow testId="deck-newer-below" onClick={toBottom} />}
             {!empty && !live?.hidden && <LiveTurnLine turns={doc.turns} status={doc.header?.status} background={background} tool={live?.tool} />}
             <PendingTail paneKey={paneId} hostId={hostId} sessionId={sessionId} entries={pending} queued={headerQueued} />
             {tail}

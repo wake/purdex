@@ -29,6 +29,7 @@ import { SessionSidebar } from './SessionSidebar'
 import { SystemRow } from './ThinkingSystem'
 import { StatusOverlay } from './StatusOverlay'
 import { ToBottomButton } from './ToBottomButton'
+import { NewerBelowRow } from './NewerBelowRow'
 import { DoneTurnLine, LiveTurnLine } from './TurnLines'
 import { liveLine } from '../../lib/conversations/turn-line'
 import { PendingTail } from './PendingTail'
@@ -201,6 +202,7 @@ function ChatViewBody({ binding, paneKey, hostId, sessionId, title, status, queu
                   {(() => { const tn = turns.find((x) => x.index === g.turnIndex); return tn ? <DoneTurnLine turn={tn} background={tn === turns[turns.length - 1] ? background : undefined} /> : null })()}
                 </div>
               ))}
+              {detached && <NewerBelowRow testId="chat-newer-below" onClick={toBottom} />}
               <LiveTurnLine turns={turns} status={status} background={background} />
               <PendingTail layout="chat" paneKey={paneKey} hostId={hostId} sessionId={sessionId ?? ''} entries={pending} queued={headerQueued} />
             </div>

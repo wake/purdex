@@ -2882,6 +2882,7 @@
   "deck.history_start": "Start of the conversation",
   "deck.reconnecting": "Reconnecting…",
   "deck.to_bottom": "Jump to latest",
+  "deck.newer_below": "Newer messages below",
   "sidebar.rail": "Sidebar",
   "sidebar.toggle": "Show sidebar",
   "sidebar.prompts": "My messages",

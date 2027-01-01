@@ -2882,6 +2882,7 @@
   "deck.history_start": "已到對話開頭",
   "deck.reconnecting": "重新連線中…",
   "deck.to_bottom": "跳到最新",
+  "deck.newer_below": "後面還有較新的訊息",
   "sidebar.rail": "側欄",
   "sidebar.toggle": "顯示側欄",
   "sidebar.prompts": "我的發言",
