@@ -194,6 +194,12 @@ describe('submitTyped (POST /api/sessions/{code}/submit)', () => {
     [404, { reason: 'not_found', error: 'not_found' }, { kind: 'rejected', status: 404, code: 'not_found' }],
     [500, { reason: 'internal', error: 'internal' }, { kind: 'rejected', status: 500, code: 'internal' }],
     [503, { reason: 'unavailable', error: 'unavailable' }, { kind: 'rejected', status: 503, code: 'unavailable' }],
+    // a proxy's answer says nothing of whether the daemon ran it
+    [502, { reason: 'bad_gateway', error: 'bad_gateway' }, { kind: 'unknown' }],
+    [504, {}, { kind: 'unknown' }],
+    [500, {}, { kind: 'unknown' }],
+    [503, { message: 'upstream' }, { kind: 'unknown' }],
+    [409, { error: 'pane_busy' }, { kind: 'unknown' }],
   ])('%i %j -> %j', async (status, body, want) => {
     fetchMock.mockImplementation(() => json(status, body))
     await expect(run()).resolves.toEqual(want)

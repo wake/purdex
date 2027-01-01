@@ -88,7 +88,8 @@ function fromStatus(status?: string, reason?: string): SendOutcome {
 
 /**
  * POST /api/sessions/{code}/submit (K-2): the daemon types the message. One answer shape `{outcome?, mode?, reason?, error?}`:
- * 200 handed / unknown, 409 / 429 refused (nothing sent, except text_left_in_terminal), 400 / 404 / 500 / 503 without an outcome (not run).
+ * 200 handed / unknown; 409 / 429 `outcome: refused` (nothing sent, except text_left_in_terminal); 400 / 403 / 404, and a 500 / 503 that names a
+ * code, did not run. 502 / 504 (a proxy's), a 5xx with no code and any other 409 may have run: unknown.
  */
 export async function submitTyped(hostId: string, target: SubmitTarget, text: string, clientMsgId: string, expectedSession?: string, reset?: Reset): Promise<SendOutcome> {
   const ac = new AbortController()
@@ -101,6 +102,7 @@ export async function submitTyped(hostId: string, target: SubmitTarget, text: st
     let json: { outcome?: string; mode?: string; reason?: string; error?: string; input?: string; input_truncated?: boolean } | null = null
     try { json = await res.json() } catch { /* no JSON body: the status alone */ }
     const code = typeof json?.error === 'string' && json.error ? json.error : typeof json?.reason === 'string' ? json.reason : ''
+    if (res.status === 502 || res.status === 504) return { kind: 'unknown' }
     if (res.ok) {
       if (json?.outcome === 'handed') return { kind: 'handed', mode: json.mode === 'keys' ? 'keys' : 'fill' }
       return { kind: 'unknown', ...(json?.reason ? { reason: json.reason } : {}) } // unknown, or an answer we cannot read: it may have run
@@ -108,7 +110,7 @@ export async function submitTyped(hostId: string, target: SubmitTarget, text: st
     if ((res.status === 409 || res.status === 429) && json?.outcome === 'refused') {
       return { kind: 'refused', reason: code, status: res.status, ...(typeof json.input === 'string' ? { input: json.input } : {}), ...(json.input_truncated ? { inputTruncated: true } : {}) }
     }
-    if (res.status === 409 && !json) return { kind: 'unknown' } // a 409 may be text_left_in_terminal, which may have run
+    if (res.status === 409 || (res.status >= 500 && !code)) return { kind: 'unknown' } // a 409 may be text_left_in_terminal
     if (res.status === 400 && code === 'needs_terminal') return { kind: 'needs_terminal' }
     if (res.status === 400 && (code === 'empty_text' || code === 'too_long' || code === 'bad_text')) return { kind: 'invalid', code }
     // Go's mux answers an unknown route 404 in plain text: a daemon older than the submit route. Ours always carries error / reason.
