@@ -188,3 +188,32 @@ describe('find in page', () => {
     },
   )
 })
+
+describe('Cmd-G', () => {
+  const cmdG = (el: Element, shiftKey = false) => fireEvent.keyDown(el, { key: shiftKey ? 'G' : 'g', shiftKey, metaKey: IS_MAC, ctrlKey: !IS_MAC })
+
+  it('goes to the next match, with Shift to the previous, from the bar and from the address bar', () => {
+    mount()
+    cmdF()
+    type('abc')
+    send({ active: 1, matches: 3 })
+    api.browserViewFind.mockClear()
+    expect(cmdG(input())).toBe(false) // default prevented
+    cmdG(input(), true)
+    cmdG(screen.getByRole('textbox'))
+    expect(api.browserViewFind.mock.calls).toEqual([['p1', 'abc', true], ['p1', 'abc', false], ['p1', 'abc', true]])
+  })
+
+  it('does nothing with the bar closed, its text remembered or not, or with no text', () => {
+    mount()
+    expect(cmdG(pane())).toBe(true)
+    cmdF()
+    cmdG(input())
+    expect(api.browserViewFind).not.toHaveBeenCalled()
+    type('abc')
+    fireEvent.click(screen.getByTestId('find-close'))
+    api.browserViewFind.mockClear()
+    expect(cmdG(pane())).toBe(true)
+    expect(api.browserViewFind).not.toHaveBeenCalled()
+  })
+})

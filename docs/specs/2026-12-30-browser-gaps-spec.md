@@ -148,6 +148,7 @@ App 頁面呼叫的每個 `browser-view:*` 與 `shell:open-external` handler 都
 
 - Cmd-F：焦點在網頁裡時由 `before-input-event` 接並攔下，焦點在 pane 的 DOM 上時由 SPA 接。不加全域快捷鍵，否則會搶走對話與變更面板既有的 Cmd-F。
 - 搜尋列在工具列下方，和對話的 `FindBar` 同一個外觀：輸入框、第幾個／共幾個、上一個、下一個、關閉。Enter 下一個、Shift-Enter 上一個、Esc 關閉。
+- Cmd-G 下一個、Shift-Cmd-G 上一個（#222）：焦點在尋找列、工具列或網頁裡都可以。沒有在搜尋時留給網頁。
 - 關閉後網頁停在目前的符合處，鍵盤焦點回到網頁。
 - 開關狀態與文字放在元件外，切走分頁再切回還在；數字由 main 記著，跟著 view 的狀態一起補送。
 - 網頁換頁後搜尋繼續有效，數字由 Chromium 自己更新。
