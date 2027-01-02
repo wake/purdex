@@ -114,7 +114,8 @@ func (n *Normalizer) removeBare() bool {
 	return i >= 0
 }
 
-// queueRemove pairs a remove row with its enqueue: by normalised content, then (peers) by body, then the oldest
+// queueRemove pairs a remove row with its enqueue: by normalised content, then (peers) by body, then (notices) the
+// oldest notice: an unmatched notice remove had one queued 33 of 33 times, a peer or user one its own kind 0 of 5037. Then the oldest
 // contentless entry (common, so ahead of the guess that follows), then the oldest entry of
 // the same source class — Claude Code absorbs queued commands in FIFO order. Measured on the 60 largest local
 // transcripts: 1413 of 1428 removes match exactly, 14 of the other 15 match by peer body (the wrapper is re-serialised,
@@ -133,6 +134,13 @@ func (n *Normalizer) queueRemove(text string) {
 				n.removeAt(i)
 				return
 			}
+		}
+	}
+	if want.notice {
+		if i := slices.IndexFunc(n.queue, func(q qEntry) bool { return q.notice }); i >= 0 {
+			n.removeAt(i)
+			n.skip("queue:remove-fifo")
+			return
 		}
 	}
 	if n.removeBare() {
@@ -160,8 +168,8 @@ func (n *Normalizer) queueRemove(text string) {
 // queuePopAll is Up taking messages back into the input: one row per message of the person's, with its exact text (two
 // queued gave two rows, 0-1 ms apart). All 30 local rows carried one message; with notices queued (3 times) none held
 // their text. A peer message stays queued (measured on 2.1.358). A row with no content stands for one contentless entry.
+// A row proves one message left, not an empty queue, so it leaves maybeMissing alone.
 func (n *Normalizer) queuePopAll(l *rawLine) {
-	n.maybeMissing = false // its readers care about the person's messages only
 	text, ok := jsonString(l.Content)
 	if !ok {
 		n.removeBare()
