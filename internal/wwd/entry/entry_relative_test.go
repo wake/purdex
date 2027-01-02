@@ -60,6 +60,21 @@ args = "packages"
 [tasks.vet]
 run  = "go vet example.com/m/x"
 args = "none"
+[tasks.regexp]
+run  = "go test -run .*Scan {packages}"
+args = "packages"
+[tasks.chdir]
+run  = "go test -C fixtures/unit"
+args = "none"
+[tasks.gofile]
+run  = "go vet cases/smoke.go"
+args = "none"
+[tasks.coverage]
+run  = "go test -coverpkg=fmt,./lib {packages}"
+args = "packages"
+[tasks.here]
+run  = "go vet ."
+args = "none"
 `)
 	spa := filepath.Join(root, "spa")
 	for name, c := range map[string]struct {
@@ -74,6 +89,11 @@ args = "none"
 		"an absolute path":           {root, spa, []string{"pnpm", "tsc", "-p", "/etc/ci.json"}, ActionRewrite},
 		"go's -run is no path":       {root, filepath.Join(root, "internal"), []string{"go", "test", "-run", "TestA/sub", "./foo"}, ActionRewrite},
 		"go's import path is no dir": {root, filepath.Join(root, "internal"), []string{"go", "vet", "example.com/m/x"}, ActionRewrite},
+		"a regexp with a dot first":  {root, filepath.Join(root, "internal"), []string{"go", "test", "-run", ".*Scan", "./foo"}, ActionRewrite},
+		"go's own directory":         {root, filepath.Join(root, "internal"), []string{"go", "test", "-C", "fixtures/unit"}, ActionDeny},
+		"a file of go":               {root, filepath.Join(root, "internal"), []string{"go", "vet", "cases/smoke.go"}, ActionDeny},
+		"a path in a list":           {root, filepath.Join(root, "internal"), []string{"go", "test", "-coverpkg=fmt,./lib", "./foo"}, ActionDeny},
+		"the directory itself":       {root, filepath.Join(root, "internal"), []string{"go", "vet", "."}, ActionDeny},
 	} {
 		assert.Equal(t, ActionRewrite, Match(c.dir, c.argv).Action, name+", in the task's directory")
 		assert.Equal(t, c.fromBelow, Match(c.below, c.argv).Action, name+", below it")

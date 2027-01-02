@@ -251,14 +251,18 @@ func equal(a, b []string) bool {
 	return true
 }
 
-// relativePath says whether a word of tool's command, or the value joined to a flag, reads as a path relative to the working directory. go
-// takes only what starts with a dot for one (`internal/x` is an import path, `-run TestA/sub` a regexp); for another tool a slash is enough,
-// and a word that is no path after all costs the match, never a wrong one. A bare name (`-p tsconfig.json`) cannot be told from a word.
+// relativePath says whether a word of tool's command, or the value joined to a flag, reads as a path relative to the working directory: one
+// written with a dot directory, also in a list (`fmt,./lib`). go takes little else for one (`internal/x` is an import path, `-run TestA/sub` a
+// regexp): a source file, and -C, whose value is a directory. For another tool a slash is enough, and a word that is no path after all costs
+// the match, never a wrong one. A bare name (`-p tsconfig.json`) cannot be told from a word.
 func relativePath(tool, w string) bool {
+	if tool == "go" && (flagName(w) == "-C" || strings.HasSuffix(w, ".go")) {
+		return true
+	}
 	if strings.HasPrefix(w, "-") {
 		_, w, _ = strings.Cut(w, "=")
 	}
-	return strings.HasPrefix(w, ".") || (tool != "go" && strings.Contains(w, "/") && !filepath.IsAbs(w))
+	return w == "." || w == ".." || strings.Contains(w, "./") || (tool != "go" && strings.Contains(w, "/") && !filepath.IsAbs(w))
 }
 
 // flagName is a flag without a value joined to it.
