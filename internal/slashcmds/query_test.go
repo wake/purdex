@@ -74,7 +74,7 @@ func fakeClaude(mode string) {
 		_ = os.WriteFile(filepath.Join(dir, "seen"), seen, 0o600)
 		fmt.Println("not json at all")
 		fmt.Println(`{"type":"system","subtype":"ui_invalidate"}`)
-		answer("success", "someone-else")
+		answer("error", "someone-else") // not ours: taking it would fail the query
 		answer("success", req.RequestID)
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		// keeps writing after the answer: the reader must go on taking it
