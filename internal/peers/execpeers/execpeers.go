@@ -100,6 +100,9 @@ type ExecPeers interface {
 	// MailboxEnabled reports whether the assembled engine accepts peer
 	// messages ([nex.peer].enabled).
 	MailboxEnabled() bool
+	// MailboxNative reports whether it hands them to Claude Code's own inbox
+	// ([nex.peer].delivery "native") rather than wrapping them in a prompt.
+	MailboxNative() bool
 	// Send hands m to the execution's peer mailbox and waits for the outcome,
 	// which can take about a minute. Ending ctx does not stop a delivery that
 	// has begun. m.MsgID must be new for every message. Every error is a

@@ -51,24 +51,29 @@ func TestFindReplier_NeverAnExecution(t *testing.T) {
 }
 
 // Another host is told an execution takes messages from its own host only; an
-// admin sees the row as it is, and a mailbox that is off stays off for both.
+// admin sees the row as it is, and a mailbox that is off stays off for both. Not
+// native is for the admin only: turning it on would not let another host in.
 func TestHandlePeers_ExecutionRowsPerPrincipal(t *testing.T) {
 	host := middleware.Principal{Kind: middleware.PrincipalHost, Alias: remoteAlias, HostID: remoteHostID}
 	admin := middleware.Principal{Kind: middleware.PrincipalAdmin}
 	cases := map[string]struct {
 		principal middleware.Principal
 		mailbox   bool
+		prompt    bool
 		want      string
 	}{
-		"host":               {host, true, ipeers.ReasonMailboxLocalOnly},
-		"host, mailbox off":  {host, false, ipeers.ReasonMailboxDisabled},
-		"admin":              {admin, true, ""},
-		"admin, mailbox off": {admin, false, ipeers.ReasonMailboxDisabled},
+		"host":               {host, true, false, ipeers.ReasonMailboxLocalOnly},
+		"host, mailbox off":  {host, false, false, ipeers.ReasonMailboxDisabled},
+		"admin":              {admin, true, false, ""},
+		"admin, mailbox off": {admin, false, false, ipeers.ReasonMailboxDisabled},
+		"host, not native":   {host, true, true, ipeers.ReasonMailboxLocalOnly},
+		"admin, not native":  {admin, true, true, ipeers.ReasonMailboxNotNative},
+		"off and not native": {admin, false, true, ipeers.ReasonMailboxDisabled},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			s := newSendEnv(t, envOpts{})
-			s.withExecutions(&fakeExecPeers{mailbox: tc.mailbox, rows: []execpeers.Row{{ExecutionID: "E1", SessionID: execSessionID, Cwd: "/w", State: "idle"}}})
+			s.withExecutions(&fakeExecPeers{mailbox: tc.mailbox, prompt: tc.prompt, rows: []execpeers.Row{{ExecutionID: "E1", SessionID: execSessionID, Cwd: "/w", State: "idle"}}})
 			rr := doGetPeersWithContext(t, s.m, "/api/peers", middleware.WithPrincipal(context.Background(), tc.principal))
 			var env ipeers.Envelope
 			if err := json.Unmarshal(rr.Body.Bytes(), &env); err != nil {
